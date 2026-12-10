@@ -965,6 +965,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
         }
     };
     std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1> seen_actors{};  // LiveSeenActor(): the same
+    std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1> drawn_actors{};  // LiveDrawnActor() (hv-aim fix 2)
     if (input_.main_base == 0) {
         live_mask_.store(0, std::memory_order_relaxed);
         CoopNativeGuard::ClearSeats();  // row 509: no game, no seat Link (a new game's tables may reuse the words)
@@ -1425,6 +1426,13 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                                 "' by itself (not their command): their donor stands in until it stands or moves");
                         }
                     }
+                    // review-0141 (hv-aim fix 2): a shown real Player, of any kind (a plain CoopNative copy too), is
+                    // its player's drawn body (LiveDrawnActor); parked or settling, its drawn donor sets it below.
+                    if (const Target* t = Wanted(slot.number); t != nullptr && RemoteNative(slot) &&
+                        slot.probe.Failed().empty() && slot.number < drawn_actors.size() &&
+                        input_.scene == slot.scene && NativeShown(*t)) {
+                        drawn_actors[slot.number] = slot.actor;
+                    }
                     // rc17 (native-pvp-0130, review-c123-34): LivePvpActor is the body that is SHOWN. The real
                     // Player's PvP twin only while it is shown; while it is parked its _Pvp donor stands in (below).
                     // Parked, it is that player's other _Pvp body (LivePvpParkedActor: its Life kept held for the swap back).
@@ -1466,6 +1474,9 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                 ClothRun(slot, guest);  // row 375: every live copy, parked donors too (shown on their next move)
                 if (TargetDrawn(*t) && owner < 32) {
                     live |= 1u << owner;
+                }
+                if (TargetDrawn(*t) && owner < drawn_actors.size()) {
+                    drawn_actors[owner] = slot.actor;  // hv-aim fix 2: LiveDrawnActor
                 }
                 if (TargetDrawn(*t) && owner < seen_actors.size() &&
                     SeenPuppetActor(slot.actor_name, perceived_.load())) {
@@ -1638,6 +1649,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
         }
     }
     for (std::size_t n = 0; n < seen_actors.size(); ++n) live_seen_actor_[n].store(seen_actors[n], std::memory_order_relaxed);
+    for (std::size_t n = 0; n < drawn_actors.size(); ++n) live_drawn_actor_[n].store(drawn_actors[n], std::memory_order_relaxed);
     // gear-refused-0130 (patch 0058, DressedByUs): every actor whose gear we wear, the same rule as Next's Equip
     // (a puppet or donor, or another player's real Player; a local co-op player's real Player wears its own save).
     std::size_t dressed = 0;

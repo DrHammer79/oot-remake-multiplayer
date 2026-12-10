@@ -145,6 +145,15 @@ proto::HvSide Book::SideOf(std::uint8_t player) const {
     return Valid(player) ? sides_[player] : proto::HvSide::hero;
 }
 
+std::vector<std::uint8_t> Book::AimTargets(const proto::HvSettings& s, std::uint8_t self) const {
+    std::vector<std::uint8_t> out;
+    const proto::HvSide mine = SideOf(self);
+    for (std::uint8_t n = 1; n <= proto::kMaxPlayers; ++n) {
+        if (n != self && AimAt(s, mine, SideOf(n))) out.push_back(n);
+    }
+    return out;
+}
+
 std::vector<std::string> Book::OnSides(const proto::SideState& s, std::uint8_t self, const Names& name) {
     std::vector<std::string> lines;
     std::array<proto::HvSide, proto::kMaxPlayers + 1> now{};

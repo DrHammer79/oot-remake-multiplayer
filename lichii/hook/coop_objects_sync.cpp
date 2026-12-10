@@ -1729,7 +1729,7 @@ std::vector<proto::Vec3> Sync::OthersHere(std::uint64_t now_us) const {
     std::vector<proto::Vec3> out;
     std::lock_guard lock(inbox_mutex_);
     for (const auto& [player, seen] : scenes_) {
-        if (player == self_ || player == 0 || !fresh(seen.second) || seen.first != scene_) {
+        if (player == self_ || player == 0 || !fresh(seen.second) || seen.first != scene_ || bodiless_.contains(player)) {
             continue;
         }
         const auto place = places_.find(player);

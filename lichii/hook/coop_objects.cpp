@@ -81,7 +81,9 @@
 #include "coop_pvp_native.h"
 #include "coop_horse_hit.h"
 #include "coop_heroes_villains_game.h"
+#include "coop_hv_mode.h"
 #include "coop_hv_probe.h"
+#include "coop_hv_side_game.h"
 #include "coop_hv_spirit_game.h"
 #include "coop_ride.h"
 #include "coop_pvp_native_game.h"
@@ -3244,6 +3246,19 @@ public:
             sync_.SetDying(g_dying);
         }
         sync_.SetAwayHeld(AwayHeld(r));  // sweep-fix-b2: actors off the list our game still holds keep their owner
+        {
+            // NEXT110 R2: a Villain's Link is a spirit or an enemy form (hidden), so it presses no switch and rides
+            // no lift (Sync::OthersHere leaves these players out).
+            std::set<std::uint8_t> bodiless;
+            if (CoopHvMode::InForce().on) {
+                for (std::uint8_t p = 1; p <= coop::protocol::kMaxPlayers; ++p) {
+                    if (p != self && CoopHvSideGame::SideOf(p) == coop::protocol::HvSide::villain) {
+                        bodiless.insert(p);
+                    }
+                }
+            }
+            sync_.SetBodiless(std::move(bodiless));
+        }
         sync_.Tick(*scene, self, server_now_us, seen, send, writes);
         {
             // bsc-watch (design-boss-sync-complete phase 1): this walk's bosses for coop_boss_game's watch.

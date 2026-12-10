@@ -186,6 +186,12 @@ proto::HvSide SideOf(std::uint8_t player) {
     return g.book.SideOf(player);
 }
 
+std::vector<std::uint8_t> AimTargets(const proto::HvSettings& s) {
+    Glue& g = TheGlue();
+    std::lock_guard lock(g.mutex);
+    return g.book.AimTargets(s, g.self);
+}
+
 proto::HvSide MySide() {
     Glue& g = TheGlue();
     std::lock_guard lock(g.mutex);

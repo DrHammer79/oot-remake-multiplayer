@@ -1608,8 +1608,16 @@ public:
     // Links stand within kRollNearM of `at`, we among them: the others in our
     // scene whose last place (under kSceneStaleUs old) is that near.
     std::size_t PlayersNear(const coop::protocol::Vec3& at, std::uint64_t now_us) const;
-    // jabu-lifts (#65): where the other players of our scene are, from their fresh samples.
+    // jabu-lifts (#65): where the other players of our scene are, from their fresh samples. The one answer to "is
+    // another player's body here" for lifts (Ridden), held switches (Stood), the switch sharer and platform rides:
+    // a player set with SetBodiless is left out.
     std::vector<coop::protocol::Vec3> OthersHere(std::uint64_t now_us) const;
+    // NEXT110 R2: the players whose Link is no body in the world (Heroes vs Villains: a Villain is a spirit or an
+    // enemy form, its Link hidden), set each tick. They stand on no switch and ride no lift.
+    void SetBodiless(std::set<std::uint8_t> players) {
+        std::lock_guard lock(inbox_mutex_);
+        bodiless_ = std::move(players);
+    }
     // Native boss sync: each copy's latest owner's boss verbs, by the
     // copy's address (coop_boss_native.h puts them into the game).
     std::vector<std::pair<std::uint64_t, coop::protocol::BossBsa>> BossVerbsIn() const;
@@ -2181,6 +2189,7 @@ private:
     std::map<std::uint8_t, std::pair<std::string, std::uint64_t>> scenes_;
     // Where the other players stand (same guard), with the sample's server time.
     std::map<std::uint8_t, std::pair<coop::protocol::Vec3, std::uint64_t>> places_;
+    std::set<std::uint8_t> bodiless_;          // SetBodiless (same guard)
     std::map<std::string, unsigned> order_;    // next order per name, this scene visit
     std::map<coop::protocol::ObjectId, Owner> owners_;
     std::vector<coop::protocol::ObjectPresence> present_sent_;

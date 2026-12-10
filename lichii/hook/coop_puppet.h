@@ -1139,6 +1139,13 @@ public:
     std::uint64_t LivePvpAimActor(std::uint8_t number) const {
         return number < live_pvp_aim_.size() ? live_pvp_aim_[number].load(std::memory_order_relaxed) : 0;
     }
+    // Any thread (hv-aim fix 2): player `number`'s copy DRAWN here (shown or held, never hidden), whatever its kind
+    // (a plain copy, a _Pvp one) and whether enemies see it (a downed player's too), as of the last calc frame; 0 none.
+    // An enemy form's aim with no lock-on falls back to it (LivePvpAimActor first), as the mode-off walk aims at
+    // every puppet.
+    std::uint64_t LiveDrawnActor(std::uint8_t number) const {
+        return number < live_drawn_actor_.size() ? live_drawn_actor_[number].load(std::memory_order_relaxed) : 0;
+    }
     // Any thread (row 177): player `number`'s puppet actor while it is live, shown and seen by enemies here (a
     // pack with perception, not its quiet copy), as of the last calc frame; 0 otherwise. A hit that player made
     // on an enemy of ours names it as the attacker (CoopHitReplay::ReplayAttacker).
@@ -1967,6 +1974,7 @@ private:
     std::array<std::array<std::atomic<std::uint64_t>, kPvpParkedMax>, coop::protocol::kMaxPlayers + 1>
         live_pvp_parked_all_{};  // LivePvpParkedActors() (row 433)
     std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1> live_seen_actor_{};  // LiveSeenActor()
+    std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1> live_drawn_actor_{};  // LiveDrawnActor()
     std::array<std::atomic<std::uint64_t>, kDressedMax> dressed_actor_{};  // DressedByUs()
     std::uint64_t equip_coop_link_ = 0;   // row 499: our Link while another player's actor was dressed in its life
     EquipGuard equip_guard_;              // row 499 / review C1: no write back of a Link being torn down

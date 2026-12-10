@@ -11,6 +11,7 @@
 #include <string_view>
 #include <vector>
 
+#include "coop/protocol/heroes_villains.hpp"
 #include "coop/protocol/messages.hpp"
 
 namespace coop::host {
@@ -32,6 +33,8 @@ std::vector<std::string> TakeLines();
 // This game's side as the server last said (a Hero outside a session), and whether a round runs. Any thread.
 coop::protocol::HvSide MySide();
 coop::protocol::HvSide SideOf(std::uint8_t player);
+// The players this game's enemy form aims at with no lock-on (CoopHvSide::Book::AimTargets). Any thread.
+std::vector<std::uint8_t> AimTargets(const coop::protocol::HvSettings& s);
 bool RoundRunning();
 // Of `players`, the Heroes (CoopHvSide::Book::Heroes). Any thread.
 std::size_t Heroes(std::size_t players);

@@ -3080,7 +3080,13 @@ TEST_CASE("form attack aim: fix-form-attack-direction-0141, AimFor picks lock, e
     std::tie(yaw, by) = Driver::AimFor(p);
     CHECK(by == Driver::AimBy::facing);
     p.no_input = false;
-    p.lock_at = std::array<float, 3>{3, 0, 0};  // due +x of the body at the origin
+    // Row 4: no lock-on, another player in reach: at them, ahead of the held stick.
+    p.foe_at = std::array<float, 3>{0, 0, -4};  // due -z of the body at the origin
+    std::tie(yaw, by) = Driver::AimFor(p);
+    REQUIRE(yaw);
+    CHECK(*yaw == doctest::Approx(std::atan2(0.0f, -1.0f)));
+    CHECK(by == Driver::AimBy::foe);
+    p.lock_at = std::array<float, 3>{3, 0, 0};  // due +x of the body at the origin: the lock still wins over the foe
     std::tie(yaw, by) = Driver::AimFor(p);
     CHECK(*yaw == doctest::Approx(std::atan2(1.0f, 0.0f)));
     CHECK(by == Driver::AimBy::lock);

@@ -56,6 +56,9 @@ public:
     static std::vector<std::string> OnScore(const coop::protocol::HvScore& s, const Names& name);
 
     coop::protocol::HvSide SideOf(std::uint8_t player) const;
+    // Row 4 (hv-aim fix 1): the player numbers (1 to kMaxPlayers, never `self`) an enemy form played by `self`
+    // aims at with no lock-on (AimAt): every player of the other side, whatever their number.
+    std::vector<std::uint8_t> AimTargets(const coop::protocol::HvSettings& s, std::uint8_t self) const;
     const coop::protocol::RoundState& Round() const { return round_; }
     // POSSESS_STATE: who is in an enemy.
     void OnPossess(const coop::protocol::PossessState& p);
