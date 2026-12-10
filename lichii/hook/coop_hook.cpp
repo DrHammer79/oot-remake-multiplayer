@@ -110,6 +110,7 @@
 #include "coop_ngplus.h"
 #include "coop_drops.h"
 #include "coop_every.h"
+#include "coop_frame_top.h"
 #include "coop_event_owner.h"  // G1: whose the running event is
 #include "coop_event_result.h"  // row 98(2): another player's gimmick event gives our room its result, no replay
 #include "coop_dungeon.h"
@@ -1347,6 +1348,7 @@ public:
                                         "progress stays"
                                       : "loaded a save (its own load nodes)");
         }
+        CoopFrameTop::Here("flags-read-and-reading");  // fix-283: the part that just ran (coop_frame_top.h)
         // The game's own flag writes since the last frame (the applier's wrap, coop_flag_native.h): the watcher
         // reads those flags, not the whole list.
         CoopFlagNative::Feed(*session_);
@@ -1372,6 +1374,7 @@ public:
                 }
             }
         }
+        CoopFrameTop::Here("flag-events");  // fix-283: the part that just ran (coop_frame_top.h)
         CoopMapRefresh::TheRefresher().SetInPlay(reading.has_value(), SteadyMs());  // rows 63/76: no refresh off play (session)
         CoopLifeGauge::TheRefresher().SetInPlay(reading.has_value());  // row 238: nor of the HUD gauges
         if (memory) {  // minimap-b: the current dungeon's map or compass going 1 -> 0, logged with its context
@@ -2014,6 +2017,7 @@ public:
                 if (!out.chat.empty()) chat_.Add(std::move(out.chat), true);
             }
         }
+        CoopFrameTop::Here("in-play-and-hud-checks");  // fix-283: the part that just ran (coop_frame_top.h)
         // Issue 144: changes from the others to actors near our Link wait while
         // our Link is in an event (a talk, a cutscene).
         // G1: any event in our game lets the actors it binds here act for it; only our Link's own
@@ -2086,17 +2090,21 @@ public:
                 return shown;
             });
         }
+        CoopFrameTop::Here("event-and-presence");  // fix-283: the part that just ran (coop_frame_top.h)
         // Local co-op (coop_local_game.h): the first Link this frame, then its Core's step, before the puppets are planned.
         CoopLocalGame::Frame({view.game && view.scene.has_value(), view.position,
                               view.age == coop::protocol::Age::adult});
+        CoopFrameTop::Here("local-game");  // fix-283: the part that just ran (coop_frame_top.h)
         // design-forms-native-463 P1 (b): a player whose enemy form's copy is live here has no Link body.
         CoopPuppet::SetFormed(CoopFormCopiesGame::HideLinkOf());
         CoopPuppet::Publish(view.game ? base_ : 0, view.scene, view.position, event,
                             report.connected ? session_.get() : nullptr, report.server_now_us);
+        CoopFrameTop::Here("puppets");  // fix-283: the part that just ran (coop_frame_top.h)
         // Proximity voice (docs/voice.md): our microphone out, theirs at their Links.
         CoopVoice::SetHostMuted(CoopLobby::OwnVoiceMuted());
         CoopVoice::Frame(view.game ? view.position : std::nullopt, view.others, view.unheard,
                          report.connected ? session_.get() : nullptr);
+        CoopFrameTop::Here("voice");  // fix-283: the part that just ran (coop_frame_top.h)
         // Our Ocarina's notes for the other games (issue 152, coop_ocarina_sound.h).
         CoopOcarinaSound::Frame(system,
                                 reading && reading->animation
@@ -2163,6 +2171,7 @@ public:
             CoopLookShare::SetCharacter(CoopLookShare::PickShown(picked));
             CoopLookShare::SetCustom(0);
         }
+        CoopFrameTop::Here("ocarina-charsel-look");  // fix-283: the part that just ran (coop_frame_top.h)
         // Our look of several parts, chosen in the Multiplayer tab (coop_look_share.h).
         CoopLookShare::Frame(report.connected ? session_.get() : nullptr);
         // The sounds the game starts on our own Link, for the other games (coop_link_sound.h).
@@ -2170,15 +2179,18 @@ public:
                              static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
                                                             std::chrono::steady_clock::now().time_since_epoch())
                                                             .count()));
+        CoopFrameTop::Here("look-share-link-sound");  // fix-283: the part that just ran (coop_frame_top.h)
         // Row 342 P3: our form said to the others, their forms' copies made (before the puppets: a formed
         // player's Link copy is hidden, coop_form_copies_game.h).
         CoopFormCopiesGame::Frame(view.game ? base_ : 0, view.scene, report.connected ? session_.get() : nullptr,
                                   report.server_now_us);
+        CoopFrameTop::Here("form-copies");  // fix-283: the part that just ran (coop_frame_top.h)
         CoopFairy::Publish(view.game ? base_ : 0, view.scene, view.position, event,
                            report.connected ? session_.get() : nullptr, report.server_now_us);
         // Row 316: our own Navi's place, for the others' fairies of us (coop_fairy.h ShareNavi).
         CoopFairy::ShareNavi(system, view.game ? base_ : 0, report.connected ? session_.get() : nullptr,
                              view.position, reading ? reading->rotation : std::nullopt);
+        CoopFrameTop::Here("fairy-navi");  // fix-283: the part that just ran (coop_frame_top.h)
         // Issue 199: our horse sent while we ride; a copy of theirs under each
         // riding puppet (coop_ride.h).
         CoopRide::Frame(system, view.game ? base_ : 0, report.connected ? session_.get() : nullptr,
@@ -2238,6 +2250,7 @@ public:
                 LOG_INFO(Core, "coop: enemy form: {}", line);
             }
         }
+        CoopFrameTop::Here("ride-and-before-forms");  // fix-283: the part that just ran (coop_frame_top.h)
         // Row 342: our enemy form (coop_enemy_forms_game.h), solo too: hold the left stick in.
         CoopEnemyFormsGame::Frame(view.game ? base_ : 0, view.scene,
                                   reading && reading->event_running.value_or(false),
@@ -2250,13 +2263,18 @@ public:
         // Race mode (coop/protocol/race.hpp): the world's parts run as alone, so this game owns all its enemies,
         // bosses, drops, spawns and its clock; the players still see each other, chat and talk.
         coop::host::Session* const world = report.connected && !report.race ? session_.get() : nullptr;
+        CoopFrameTop::Here("enemy-forms");  // fix-283: the part that just ran (coop_frame_top.h)
         // jitter-b: stamped with the game frame the objects were read from (coop_frame_clock.h).
         CoopObjects::Share(system, world, view.scene,
                            coop::host::frame_aligned_us(report.server_now_us, CoopFrameClock::PresentAgeUs()));
+        CoopFrameTop::Here("objects-share-rest");  // fix-283: the part that just ran (coop_frame_top.h)
         CoopHud::Frame(report.connected ? session_.get() : nullptr);  // our hearts (PLAYER_LIFE)
+        CoopFrameTop::Here("hud");  // fix-283: the part that just ran (coop_frame_top.h)
         CoopSpawn::Frame(system, world, view.scene, report.server_now_us);
+        CoopFrameTop::Here("spawn");  // fix-283: the part that just ran (coop_frame_top.h)
         CoopDrops::Frame(system, world, view.scene, report.server_now_us);
         if (!reading) CoopTime::Loading(report.server_now_us);  // issue 159: a reload, a death
+        CoopFrameTop::Here("drops");  // fix-283: the part that just ran (coop_frame_top.h)
         CoopTime::Frame(system, view.game ? base_ : 0, world,
                         report.server_now_us,
                         reading && reading->event_running.value_or(false),  // issue 192: no nudge in a cutscene
@@ -2285,15 +2303,18 @@ public:
                 }
             }
         }
+        CoopFrameTop::Here("time-to-boss");  // fix-283: the part that just ran (coop_frame_top.h)
         CoopBoss::Frame(system, view.game ? base_ : 0, view.scene, view.position,
                         reading && reading->event_running.value_or(false), boss_shut_in,
                         world, report.server_now_us);
+        CoopFrameTop::Here("boss");  // fix-283: the part that just ran (coop_frame_top.h)
         // /teleport <player> (docs/setup.md "Chat commands"), after the boss
         // rooms: it reads whether our boss fight runs.
         CoopTeleport::Frame(system, view.game ? base_ : 0, reading, report.connected ? session_.get() : nullptr);
         for (auto& line : CoopBoss::TakeLines()) {
             chat_.Add(std::move(line), true);
         }
+        CoopFrameTop::Here("teleport");  // fix-283: the part that just ran (coop_frame_top.h)
         // Wait for the party (docs/party-wait.md), after the boss rooms (it reads whether a fight runs): notices on
         // our banner, and one line to the others when a wait starts. Off or no session: returns before any read.
         CoopPartyWait::Frame(view.scene, view.position, report.connected ? session_.get() : nullptr,
@@ -2304,6 +2325,7 @@ public:
         for (const auto& line : CoopPartyWait::TakeChatLines()) {
             LOG_INFO(Core, "coop: party wait: said to the others: {}{}", line, SendChat(line) ? "" : " (not sent)");
         }
+        CoopFrameTop::Here("party-wait");  // fix-283: the part that just ran (coop_frame_top.h)
         // LICHII_COOP_SCENE_PROBE=1 only (docs/scenes.md "Free-play scene change").
         CoopSceneProbe::Frame(system, view.game ? base_ : 0, reading);
         for (auto& line : CoopTeleport::TakeLines()) {
@@ -2312,6 +2334,7 @@ public:
         for (auto& line : CoopEmote::TakeLines()) {
             chat_.Add(std::move(line), true);
         }
+        CoopFrameTop::Here("scene-probe");  // fix-283: the part that just ran (coop_frame_top.h)
         // PvP (docs/play-online.md "PvP"), after the objects and spawn syncs:
         // their swings and shots of this frame, and our Link's life.
         CoopPvp::Frame(view.scene, reading, report.connected ? session_.get() : nullptr,
@@ -2319,17 +2342,21 @@ public:
         for (auto& line : CoopPvp::TakeLines()) {
             chat_.Add(std::move(line), true);
         }
+        CoopFrameTop::Here("pvp");  // fix-283: the part that just ran (coop_frame_top.h)
         // Native puppets phase 3, lifting another player (docs/native-puppets.md): on unless
         // LICHII_COOP_LIFT_PLAYER=0 (then nothing runs here); not connected, it only resets.
         CoopLiftPlayerGame::Frame(view.scene, reading, report.connected ? session_.get() : nullptr,
                                   report.server_now_us);
+        CoopFrameTop::Here("lift");  // fix-283: the part that just ran (coop_frame_top.h)
         // Row 11, the real second Player (docs/native-player.md): only with the input wraps (Hookshot patch 0017);
         // sends our Link's input while connected, says which actor is each player's real Player.
         CoopNativePlayerGame::Frame(report.connected ? session_.get() : nullptr, view.game ? base_ : 0);
+        CoopFrameTop::Here("native-player");  // fix-283: the part that just ran (coop_frame_top.h)
         // Native puppets phase 4, PvP on real bodies (docs/native-puppets.md section 5): off unless
         // LICHII_COOP_PVP_NATIVE=1 (then nothing runs here).
         CoopPvpNativeGame::Frame(view.scene, reading, report.connected ? session_.get() : nullptr,
                                  report.server_now_us);
+        CoopFrameTop::Here("pvp-native");  // fix-283: the part that just ran (coop_frame_top.h)
         // Down but not out (docs/play-online.md), after the walk read our
         // Link's life and after PvP's hurts.
         CoopDbno::Frame(view.scene, reading, report.connected ? session_.get() : nullptr,
@@ -2346,11 +2373,13 @@ public:
         for (const auto& line : CoopHallway::TakeChatLines()) {
             LOG_INFO(Core, "coop: hallway: said to the players inside: {}{}", line, SendChat(line) ? "" : " (not sent)");
         }
+        CoopFrameTop::Here("dbno-to-lobby");  // fix-283: the part that just ran (coop_frame_top.h)
         // The Lobby (docs/play-online.md "Lobby"): the tab's host actions go out.
         CoopLobby::Frame(report.connected ? session_.get() : nullptr);
         for (auto& line : CoopLobby::TakeLines()) {
             chat_.Add(std::move(line), true);
         }
+        CoopFrameTop::Here("lobby");  // fix-283: the part that just ran (coop_frame_top.h)
         // Difficulty (docs/play-online.md "Difficulty"): the host's choice goes out.
         CoopDifficulty::Frame(report.connected ? session_.get() : nullptr);
         for (auto& line : CoopDifficulty::TakeLines()) {
@@ -2364,6 +2393,7 @@ public:
         for (auto& line : CoopNgPlus::TakeLines()) {
             chat_.Add(std::move(line), true);
         }
+        CoopFrameTop::Here("difficulty-to-mods");  // fix-283: the part that just ran (coop_frame_top.h)
         // Mods (docs/mods.md "Mods in co-op"): our list, the host's shared settings, a warning when they differ.
         CoopModShare::Frame(report.connected ? session_.get() : nullptr);
         CoopModData::Frame(report.connected ? session_.get() : nullptr, SteadyMs());  // MOD_DATA (issue 250)
@@ -2379,7 +2409,9 @@ public:
             LOG_INFO(Core, "coop: notice: {}", line);
             chat_.Add(std::move(line), true);
         }
+        CoopFrameTop::Here("mod-share-data");  // fix-283: the part that just ran (coop_frame_top.h)
         Place(view);
+        CoopFrameTop::Here("place");  // fix-283: the part that just ran (coop_frame_top.h)
 
         std::lock_guard lock(view_mutex_);
         frame_ = std::move(view);
@@ -4961,7 +4993,9 @@ void OnFrameBody(Core::System& system) {
                           });
     }
 #endif
+    CoopFrameTop::Here("pick-guard-and-stuck-load");  // fix-283: the part that just ran (coop_frame_top.h)
     CoopObjects::OnFrame(system);
+    CoopFrameTop::Here("objects-frame");  // fix-283: the part that just ran (coop_frame_top.h)
     {   // player report 120: the slot our game plays (Hookshot's patch 0025; solo too). Its own guard: a slot folder
         // that throws (a path the PC's code page cannot hold, no memory) costs only the slot, not the frame's co-op.
         static CoopBoundary::Site site{"CoopSave::PollSlotOpens"};
@@ -4971,8 +5005,11 @@ void OnFrameBody(Core::System& system) {
                                               "frame", where, what, n);
                           });
     }
+    CoopFrameTop::Here("slot-opens");  // fix-283: the part that just ran (coop_frame_top.h)
     CoopTestInput::OnFrame(system);
+    CoopFrameTop::Here("test-input");  // fix-283: the part that just ran (coop_frame_top.h)
     Start();
+    CoopFrameTop::Here("start");  // fix-283: the part that just ran (coop_frame_top.h)
     // g_coop only changes in Start (before this), End (which keeps the old
     // one alive until Shutdown) and Shutdown (after
     // emulation has stopped), so it stays valid for this frame.
@@ -5006,9 +5043,11 @@ void OnFrameBody(Core::System& system) {
             bosses.Publish({});
         }
     }
+    CoopFrameTop::Here("session-change-and-mod-check");  // fix-283: the part that just ran (coop_frame_top.h)
     switch (CoopSessionEnd::PathOf(coop != nullptr, g_mod_refused)) {
     case CoopSessionEnd::Path::session:
         coop->Frame(system);
+        CoopFrameTop::Here("session-frame");  // fix-283: the part that just ran (coop_frame_top.h)
         break;
     case CoopSessionEnd::Path::solo:
         CoopSave::SoloFrame();   // remount-leave: a guest that left goes back to its own saves on the title
