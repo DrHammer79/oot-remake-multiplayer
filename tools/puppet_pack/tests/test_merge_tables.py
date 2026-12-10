@@ -2555,6 +2555,85 @@ class MergeMembersTest(unittest.TestCase):
         self.assertTrue(got.startswith(b"seed T+rows:"), got)
         self.assertEqual(got, b"seed T+rows:" + str(len(mt.title_menu.rows_for(MALS))).encode())
 
+    def _title_keys_merge(self, pack_keys):
+        # native-tabs P6 (review CHANGES 1): real layouts, no mocks. The pack's Title_00 (rows, keys when pack_keys) and
+        # its PaGuideKey_00 copies, a seed's own Title_00 (a button moved) without either.
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import test_title_menu as ttm
+        tm = mt.title_menu
+        title = tm.TITLE_ARCHIVE
+        game = ttm.make_layout()
+        seed = bytearray(game)
+        button = next(p for p in tm.read_layout(game)[0] if p.name == "Pa_Button_00")
+        struct.pack_into("<f", seed, button.record + 0x1c, 123.0)   # (the seed's change: not the game's copy)
+        seed = bytes(seed)
+        made = tm.add_menu(game)
+        if pack_keys:
+            made = tm.add_keys(made)
+        key = tm.KEY_LAYOUT + ".buil"
+        self.put(os.path.join(self.romfs, *title.split("/")), self.archive([(tm.TITLE_LAYOUT, game)] * 2))
+        pack = [(tm.TITLE_LAYOUT, made)] * 2 + ([(key, ttm.make_layout())] * tm.COPIES if pack_keys else [])
+        self.put(os.path.join(self.pack, "romfs", *title.split("/")), self.archive(pack))
+        before = [(tm.TITLE_LAYOUT, seed)] * 2
+        self.put(os.path.join(self.mod, "romfs", *title.split("/")), self.archive(before))
+        failed, _ = self.merge()
+        self.assertEqual(failed, 0)
+        raw = read(os.path.join(self.mod, "romfs", *title.split("/")))
+        entries = sarc.read_entries(zstandard.ZstdDecompressor().decompressobj().decompress(raw))
+        return tm, before, entries, key, seed
+
+    def test_a_seeds_title_layout_gets_the_packs_footer_keys_and_their_layout(self):
+        tm, before, entries, key, seed = self._title_keys_merge(pack_keys=True)
+        names = [n for n, _ in entries]
+        self.assertEqual(names.count(key), tm.COPIES)                    # the key part's layout carried in
+        ui_pack.check_own_parts(before, entries, tm.TITLE_ARCHIVE)        # (no part without its layout)
+        layouts = [d for n, d in entries if n == tm.TITLE_LAYOUT]
+        self.assertEqual(len(layouts), 2)
+        for d in layouts:
+            panes, _ = tm.read_layout(d)
+            got = [p.name for p in panes]
+            for name, _, _, _ in tm.KEYS:
+                self.assertEqual(got.count(name), 1)                     # each of the 5 keys exactly once
+            self.assertEqual(got.count(tm.MARKER), 1)
+            self.assertEqual(tm._xy(d, "Pa_Button_00")[0], 123.0)        # the seed's own change kept
+            self.assertEqual(dict(ui_pack.part_layouts(d))[tm.KEYS[0][0]], tm.KEY_LAYOUT)
+        self.assertIn("Both changed Title_00.buil: co-op's part made on", next(l for l in self.lines if tm.TITLE_ARCHIVE in l))
+        self.merge()   # the next start: the same archive, the keys still once
+        raw = read(os.path.join(self.mod, "romfs", *tm.TITLE_ARCHIVE.split("/")))
+        again = sarc.read_entries(zstandard.ZstdDecompressor().decompressobj().decompress(raw))
+        self.assertEqual(again, entries)
+
+    def test_a_seeds_title_layout_gets_no_keys_from_a_pack_without_them(self):
+        tm, before, entries, key, seed = self._title_keys_merge(pack_keys=False)
+        self.assertNotIn(key, [n for n, _ in entries])
+        ui_pack.check_own_parts(before, entries, tm.TITLE_ARCHIVE)
+        layouts = [d for n, d in entries if n == tm.TITLE_LAYOUT]
+        self.assertEqual(len(layouts), 2)
+        for d in layouts:
+            self.assertFalse(tm.has_keys(d))
+            self.assertEqual([p.name for p in tm.read_layout(d)[0]].count(tm.MARKER), 1)   # the rows still made
+
+    def test_a_seeds_title_messages_get_the_key_labels_in_the_seeds_own_words(self):
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import test_title_menu as ttm
+        tm = mt.title_menu
+        msg = ttm.make_msbt(["0000"], ["seed"])
+        guide = ttm.make_msbt(["Pa_Guide_00-T_Guide_00", "Pa_Guide_02-T_Guide_00"], ["Choose", "Return"])
+        made = mt.pack_edit(MALS, tm.MSG_FILE, {tm.MSG_FILE: [msg], tm.GUIDE_MSG: [guide]})
+        self.assertEqual(len(made), 1)
+        _, _, labels, texts = tm.read_msbt(made[0])
+        text = lambda l: texts[labels[l]].decode("utf-8").rstrip("\0")
+        self.assertEqual(text("Pa_CoopKeyA_00-T_Guide_00"), "Choose")   # the seed's ShortCut_01 words
+        self.assertEqual(text("Pa_CoopKeyB_00-T_Guide_00"), "Return")
+        self.assertEqual(text("Pa_CoopKeyY_00-T_Guide_00"), "Refresh")
+        self.assertEqual(text("0000"), "seed")
+        for name, _, _, _ in tm.KEYS:
+            self.assertEqual(sum(1 for l in labels if l == name + "-T_Guide_00"), 1)
+        # (no ShortCut_01 in the winner or the game: the English words)
+        made = mt.pack_edit(MALS, tm.MSG_FILE, {tm.MSG_FILE: [msg]})
+        _, _, labels, texts = tm.read_msbt(made[0])
+        self.assertEqual(texts[labels["Pa_CoopKeyA_00-T_Guide_00"]].decode("utf-8").rstrip("\0"), "Select")
+
     def test_a_title_layout_that_cannot_take_the_rows_keeps_the_winners(self):
         title = mt.title_menu.TITLE_ARCHIVE
         game = {"Title_00.buil": b"game title"}

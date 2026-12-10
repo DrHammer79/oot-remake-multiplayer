@@ -431,6 +431,12 @@ private:
         std::optional<std::uint64_t> blow_at;
         bool blasted = false;         // added to TheBlasts once
         bool landed = false;          // counted in landed_ once (issue 166)
+        // The proof line (coop_seen.h, #85) of a boomerang or hook copy: when it was first live here, where, the
+        // farthest its tip got from there, and whether the line went.
+        std::uint64_t seen_live_us = 0;
+        Vec3 seen_from{};
+        float seen_reach = 0;
+        bool seen_said = false;
         bool impacted = false;        // its impacts asked for once (issue 166)
         bool hidden_said = false;     // fix-owner5b-u4: "held, not made here" said once for this key
         bool effect_asked = false;    // its hit effect was asked for once (issue 166)

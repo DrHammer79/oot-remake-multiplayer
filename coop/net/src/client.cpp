@@ -128,6 +128,7 @@ std::string_view to_string(EventKind kind) {
     case EventKind::player_joined: return "player joined";
     case EventKind::player_left: return "player left";
     case EventKind::player_status: return "player status";
+    case EventKind::player_renamed: return "player renamed";
     case EventKind::flag_state: return "flag state";
     case EventKind::flag_snapshot: return "flag snapshot";
     case EventKind::flag_reset: return "flag reset";
@@ -364,6 +365,7 @@ void Client::service(std::uint32_t wait_ms) {
           if (claimed && proto::encode(hello, hello_packet_) == proto::Error::none &&
               send_packet(hello_packet_, proto::channel_of(hello))) {
             hello_sent_us_ = now_us();
+            hello_name_ = hello.nickname;
             challenge_answered_ = false;
             state_ = State::handshaking;
           } else {
@@ -742,6 +744,21 @@ bool Client::apply_room(const proto::Message& message, std::uint8_t channel,
     event.kind = EventKind::player_equip;
     event.player = equip->player_number;
     event.equipment = *known->equipment;
+  } else if (const auto* name = std::get_if<proto::PlayerName>(&message)) {
+    Player* known = player_entry(name->player_number);
+    if (known == nullptr) return false;
+    event.kind = EventKind::player_renamed;
+    event.player = name->player_number;
+    event.nickname = name->nickname;
+    event.text = known->nickname;
+    known->nickname = name->nickname;
+    if (known->self) {  // the server's answer, one for each name asked, in order
+      if (!names_asked_.empty()) {
+        event.rename_refused = names_asked_.front() != name->nickname;
+        names_asked_.pop_front();
+      }
+      if (names_asked_.empty()) config_.hello.nickname = name->nickname;  // the next join asks for this one
+    }
   } else if (const auto* chat = std::get_if<proto::Chat>(&message)) {
     const Player* known = find_player(chat->player_number);
     if (known == nullptr || known->self) return false;
@@ -767,7 +784,7 @@ void Client::on_welcome(const proto::Welcome& welcome) {
   clear_shared();
   Player self;
   self.number = welcome.player_number;
-  self.nickname = config_.hello.nickname;
+  self.nickname = hello_name_;
   self.self = true;
   players_.push_back(std::move(self));
   for (const proto::PlayerInfo& info : welcome.players) {
@@ -793,6 +810,12 @@ void Client::on_welcome(const proto::Welcome& welcome) {
   event.welcome = welcome;
   ever_welcomed_ = true;
   push(std::move(event));
+
+  // A name set while this HELLO was out (set_nickname): the session is told now.
+  names_asked_.clear();
+  if (config_.hello.nickname != hello_name_ && send(proto::PlayerName{proto::kPlayerSelf, config_.hello.nickname})) {
+    names_asked_.push_back(config_.hello.nickname);
+  }
 
   std::vector<EarlyMessage> early = std::move(early_);
   early_.clear();
@@ -831,6 +854,16 @@ bool Client::send_on(const proto::Message& message, std::uint8_t channel) {
                                                equip->equipment);
     }
   }
+  return true;
+}
+
+bool Client::set_nickname(const std::string& nickname) {
+  std::vector<std::uint8_t> bytes;
+  const proto::PlayerName change{proto::kPlayerSelf, nickname};
+  if (proto::encode(change, bytes) != proto::Error::none) return false;
+  if (nickname == config_.hello.nickname) return true;
+  config_.hello.nickname = nickname;
+  if (state_ == State::connected && send(change)) names_asked_.push_back(nickname);
   return true;
 }
 

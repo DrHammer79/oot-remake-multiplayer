@@ -863,3 +863,56 @@ TEST_CASE("boss-3p G3: our own AI's sleep of the record it held lets it go (the 
     CHECK_FALSE(t.Step(g, false, 0, kMain, 1100 + Table::kOrphanMs));  // nothing left to put back
     CHECK(t.GetCounts().orphan_put_back == 0);
 }
+
+// #374 (check-376-374-v4): Twinrova has about one bullet per name, so the owner's game wakes the same bullet again after
+// its flight (asleep, state 6) with the game's own prepare. A copy makes each of those prepares and shoots with the
+// game's own verbs too (no state of a bullet is looked for or written), each once, and holds no record after a shoot.
+TEST_CASE("check-376-374: the owner's same record prepared and shot again and again is made each time on a copy") {
+    Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    g.Boss(kBoss, kShooter);
+    t.Publish(Part(Role::copy));
+    OwnPrepare(t, g, kLightBall, 0, 100);  // this game's AI built the key's prepare block once
+    g.Put<std::uint32_t>(kParams + addr::kShootKey, kLightBall);
+    {
+        Seen own;
+        t.OnCall(ReaderOf(g), Kind::shoot, kShooter, kParams, 0, false, &own);  // and its shoot block
+    }
+    t.Receive(kBoss, List(0, {}));
+    std::vector<Shot> recent;
+    std::uint32_t seq = 0;
+    std::uint64_t now = 1000;
+    bool malloced = false;
+    for (int flight = 1; flight <= 4; ++flight) {
+        CAPTURE(flight);
+        recent.push_back(PrepareShot(++seq, kLightBall, 2));  // the owner's record 2 each time
+        recent.push_back(ShootShot(++seq, kLightBall, 2));
+        t.Receive(kBoss, List(seq, recent));
+        auto call = t.Step(g, false, 0, kMain, now);
+        REQUIRE(call);
+        if (!malloced) {
+            CHECK(call->function == kMain + addr::kMalloc);
+            call = t.Step(g, true, kBlock, kMain, now);
+            REQUIRE(call);
+            malloced = true;
+        }
+        CHECK(call->function == kMain + addr::kPrepare);
+        call = t.Step(g, true, 7, kMain, now);  // the game gives our record 7 again (its bullet woken from 6)
+        REQUIRE(call);
+        CHECK(call->function == kMain + addr::kShoot);
+        CHECK(g.Get<std::int32_t>(kBlock + addr::kPrepareSize + addr::kShootIndex) == 7);
+        CHECK_FALSE(t.Step(g, true, 1, kMain, now));
+        now += 500;
+    }
+    const Counts c = t.GetCounts();
+    CHECK(c.made == 8);
+    CHECK(c.refused == 0);
+    CHECK(c.not_prepared == 0);
+    CHECK(c.no_template == 0);
+    CHECK(c.dropped == 0);
+    // Handed to us now: no record prepared for the old owner is left to put back (each was shot).
+    t.Publish(Part(Role::owner, 1));
+    CHECK_FALSE(t.Step(g, false, 0, kMain, now));
+    CHECK(t.GetCounts().put_back == 0);
+}
