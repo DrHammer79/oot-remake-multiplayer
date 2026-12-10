@@ -154,6 +154,21 @@ std::optional<Result> ParseResult(std::string_view text) {
     return r;
 }
 
+std::optional<std::string> ParseWorking(std::string_view text) {
+    if (CoopTitleMenu::IniGet(text, "started")) return std::nullopt;   // (the answer is there)
+    const auto working = CoopTitleMenu::IniGet(text, "working");
+    if (!working) return std::nullopt;
+    std::string line(CoopTitleMenu::Trim(*working));
+    if (line.size() > kWorkingChars) line = line.substr(0, kWorkingChars - 3) + "...";
+    return line;
+}
+
+Waited WaitVerdict(std::uint64_t now_ms, std::uint64_t heard_ms, Launcher launcher) {
+    if (launcher == Launcher::kEnded) return Waited::kGone;
+    const std::uint64_t quiet = now_ms > heard_ms ? now_ms - heard_ms : 0;
+    return quiet > (launcher == Launcher::kRunning ? kHungMs : kAnswerMs) ? Waited::kSilent : Waited::kWait;
+}
+
 std::string ResultNote(const Result& r) {
     // (a native list line holds 46 letters: the most important first, the problem line in the page's help)
     if (!r.lost.empty()) return "Did not come back: player " + Commas(r.lost) + ".";

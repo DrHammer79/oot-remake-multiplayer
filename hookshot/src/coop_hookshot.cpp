@@ -1167,6 +1167,10 @@ void NativeTags(void* ctx) {
 void RunCalls(void* ctx) {
     BridgeGuest guest;
     HoldBodies();  // row 469
+    // fix-form-held-pack-0141 (row 576): a form swap refused because the pack is held (solo too): the chat says why.
+    if (CoopEnemyFormsGame::TakeHeldRefusal()) {
+        if (CoopRando::Rando* r = CoopModsRuntime::Rando(); r != nullptr) r->SayHeld();
+    }
     CoopCallers::RunFrame(guest, SteadyMs(), CoopSvc::kCallsPerFrame, [ctx, &guest](const CoopPuppet::Call& c) {
         if (Refused(c)) {
             return std::optional<std::uint64_t>(0);  // as the game refusing it: asked again later
@@ -2827,6 +2831,14 @@ bool Start(const HosCoopApi* api) {
     if (Env("LICHII_COOP_ONE_TIME_KEYS").empty()) {
         CoopFiles::SetEnv("LICHII_COOP_ONE_TIME_KEYS",
                           CoopFiles::Utf8Path(CoopProfileMods::LoaderModsDir(CoopRuntime::GameDir()) / CoopPickups::kOneTimeFile));
+    }
+    // fix-local-coop-profile-files-0141 (row 543): what this game's start merge said (each v4 profile's game runs its
+    // own: coop_start_merge.h), for the hook's refusal lines when the list or our Link's LiftableRef is missing.
+    if (Env(CoopPickups::kStartMergeOutEnv).empty()) {
+        if (const auto profile = CoopProfileMods::ProfileFromEnv(); !profile.empty()) {
+            CoopFiles::SetEnv(CoopPickups::kStartMergeOutEnv,
+                              CoopFiles::Utf8Path(CoopStartMerge::OutFile(CoopStartMerge::Home(CoopRuntime::GameDir()), profile)));
+        }
     }
     // Original game (coop_original.h): the module stays off, all of it, and Longshot's F1 menu gets one tab with the
     // switch alone, so the player can turn it back.
