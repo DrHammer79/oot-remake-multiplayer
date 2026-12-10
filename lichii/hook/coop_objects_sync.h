@@ -43,6 +43,7 @@
 #include <vector>
 
 #include "coop/protocol/messages.hpp"
+#include "coop_boss_watch.h"
 #include "coop_digest.h"
 #include "coop_npc_anim.h"
 #include "coop_guard.h"
@@ -1589,6 +1590,11 @@ public:
     // Sync digest (coop_digest.h): every shared object we hold (owner known), once per id, by id: name, owner,
     // epoch, life, max, dead; for a copy also local.owner_life, its owner's last life as its samples said.
     std::vector<CoopDigest::Entry> DigestEntries() const;
+    // bsc-watch (design-boss-sync-complete phase 1): every boss root (IsBoss) and own-owner part (SH5) we hold, ours
+    // or a copy, with what Sync keeps of it: its animation as last read and its owner's newest sample's (LOD suffix
+    // off), its life and its owner's, its parts alive here and by their owners' word (verbs: the hook adds them from
+    // CoopBossNative). Empty before we have a player number. Read only.
+    std::vector<CoopBossWatch::Read> BossWatchReads(std::uint64_t now_us) const;
     // The player who owns the object at `address` (0: the server, none: not
     // known). For coop_enemy_shots.
     std::optional<std::uint8_t> OwnerOf(std::uint64_t address) const;
