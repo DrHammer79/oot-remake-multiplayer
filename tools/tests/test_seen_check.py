@@ -35,6 +35,25 @@ GOOD = [
     P + "seen: p2 activity HorseRide",
 ]
 
+# Lines the game already writes (shapes copied from the owner's 0.14.0 logs; probe-unseen-known-issues).
+H = "[hos sead::MainThread] coop: "
+KNOWN = [
+    "[hos Presentation Thread] coop: ride: P2 rides Animal_Epona_Adult (horse copy CoopRide_Epona, the same copy)",
+    "[hos Presentation Thread] coop: ride: P2's Animal_Epona_Adult is here, nobody on her (horse copy CoopRide_Epona)",
+    H + "party hud: watch (row 434): 3 of the game's own heart parts under Pa_HeartGauge_00 found by path",
+    H + 'party hud: text Pa_CoopName_0: set on 2 text pane(s): "x"',
+    H + "seed gate: the host's game refused this one for the randomizer seed: x plays randomizer seed ABCD1234",
+    "[hos BaseProcExecutor2] coop: multiplayer tab: difficulty asked",
+    "[hos BaseProcExecutor0] coop: multiplayer tab: the room name copied from the pause menu's Multiplayer page",
+    H + "spawn: CoopShotTrail_Seed: copy 1 played its landing sound through the game's own emit",
+    "[hos Presentation Thread] coop: teleport: respawn at the entrance Entrance of FireTemple_Boss: place move to 1.0 2.0 3.0: ok",
+    H + "enemy form: anchor: form body 0x1234 on entity layer Player (was 5): floor switches see the form",
+    H + "items: a reward Bool 0x12345678 had come: put back, not sent (row 272)",
+    H + "pause tab: the Characters page is held (L on the tab left of it): x",
+    "[hos host] coop: flags: Gold Skulltulas not shared: our race with this host put back 3 keys",
+]
+ALL = GOOD + KNOWN
+
 
 def verdicts(*logs: list[str]) -> dict[str, str]:
     table = seen_check.check([(f"L{i}", lines) for i, lines in enumerate(logs)])
@@ -43,8 +62,8 @@ def verdicts(*logs: list[str]) -> dict[str, str]:
 
 class SeenCheckTest(unittest.TestCase):
     def test_all_seen(self):
-        got = verdicts(GOOD)
-        self.assertEqual(len(got), 16)
+        got = verdicts(ALL)
+        self.assertEqual(len(got), len(GOOD) + len(KNOWN))
         for name, verdict in got.items():
             self.assertTrue(verdict.startswith("SEEN (1)"), f"{name}: {verdict}")
 
@@ -55,7 +74,7 @@ class SeenCheckTest(unittest.TestCase):
             self.assertEqual(verdict, "NOT REACHED", name)
 
     def test_two_logs_are_read_together(self):
-        got = verdicts(GOOD[:6], GOOD[6:])
+        got = verdicts(ALL[:6], ALL[6:])
         self.assertTrue(all(v.startswith("SEEN") for v in got.values()), got)
 
     def test_wrong_lines(self):
@@ -87,12 +106,30 @@ class SeenCheckTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             good, bad = os.path.join(d, "a.log"), os.path.join(d, "b.log")
             with open(good, "w", encoding="utf-8") as f:
-                f.write("\n".join(GOOD))
+                f.write("\n".join(ALL))
             with open(bad, "w", encoding="utf-8") as f:
                 f.write(P + "seen: local p2 moved by pad 3\n")
             self.assertEqual(seen_check.main(["x", good]), 0)
             self.assertEqual(seen_check.main(["x", good, bad]), 1)
             self.assertEqual(seen_check.main(["x"]), 2)
+
+    def test_known_lines_name_what_they_saw(self):
+        got = verdicts(KNOWN)
+        self.assertEqual(got["#199 Epona ridden by another player"], "SEEN (1) Animal_Epona_Adult")
+        self.assertEqual(got["shots landing sound of another player's shot"], "SEEN (1) Seed")
+        self.assertEqual(got["row 289 respawn in a boss room"], "SEEN (1) FireTemple_Boss")
+
+    def test_known_lines_wrong(self):
+        ring = H + "party hud: watch (row 434): OURS drawn at the canvas centre: Pa_CoopHeart_0_00 (menu state 0): x"
+        switch = H + ("enemy form: anchor: form body 0x1234 still on entity layer 5 after 30 frames: the layer change did not "
+                      "take, the form presses no floor switch (F1a)")
+        got = verdicts([KNOWN[2], ring, switch])
+        self.assertTrue(got["row 434 no white ring of hearts (watch ran)"].startswith("WRONG (L0 line 2:"))
+        self.assertTrue(got["forms form floor switch"].startswith("WRONG (L0 line 3:"))
+
+    def test_respawn_outside_a_boss_room_is_not_it(self):
+        got = verdicts(["[hos x] coop: teleport: respawn at the entrance FireTemple of FireTemple"])
+        self.assertEqual(got["row 289 respawn in a boss room"], "NOT REACHED")
 
     def test_self_test(self):
         self.assertEqual(seen_check.self_test(), 0)
