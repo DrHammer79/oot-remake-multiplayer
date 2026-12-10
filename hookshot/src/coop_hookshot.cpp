@@ -176,6 +176,7 @@
 #include "coop_title_menu.h"
 #include "core/core.h"
 #include "coop_host_menu.h"
+#include "coop_mem_probe.h"
 #include "coop_null_page.h"
 #include "hos_coop_api.h"
 #include "hos_coop_actors.h"
@@ -3047,6 +3048,17 @@ void Frame(void* ctx, int site) {
                     text += "; " + CoopHostMenu::ProcessHeapsText();
                 }
                 LOG_INFO(Core, "coop: memory: {}", text);
+                // Issue #242: the PC's free commit and our per-actor tables (coop_mem_probe.h); and once per low
+                // spell, the player is told the PC is nearly out of memory (the log and, in a session, the chat).
+                const std::optional<std::uint64_t> commit_free = CoopHostMenu::CommitFreeMb();
+                LOG_INFO(Core, "coop: {}", CoopMemProbe::Line(commit_free, CoopMemProbe::Read()));
+                static CoopMemProbe::LowCommit low;   // (this Slot runs one job at a time)
+                if (commit_free) {
+                    if (auto warning = low.Check(*commit_free)) {
+                        LOG_WARNING(Core, "coop: memory: low: {}", *warning);
+                        CoopMemProbe::PostNotice(std::move(*warning));
+                    }
+                }
                 UiHeapLog(false);   // row 500 Part B: the UI screens' heap, on this same off-frame thread
             });
         }

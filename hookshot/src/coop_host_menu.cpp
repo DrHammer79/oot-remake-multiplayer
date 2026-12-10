@@ -208,7 +208,37 @@ std::string ProcessHeapsText() {
     }
     return out;
 }
+
+std::optional<std::uint64_t> CommitFreeMb() {
+    MEMORYSTATUSEX status{};
+    status.dwLength = sizeof status;
+    if (!GlobalMemoryStatusEx(&status)) {
+        return std::nullopt;
+    }
+    return status.ullAvailPageFile / (1024 * 1024);
+}
 #else
+std::optional<std::uint64_t> CommitFreeMb() {
+    std::ifstream info("/proc/meminfo");
+    std::string key;
+    std::uint64_t value = 0, available = 0, swap_free = 0;
+    bool have_available = false;
+    std::string unit;
+    while (info >> key >> value) {
+        std::getline(info, unit);
+        if (key == "MemAvailable:") {
+            available = value;
+            have_available = true;
+        } else if (key == "SwapFree:") {
+            swap_free = value;
+        }
+    }
+    if (!have_available) {
+        return std::nullopt;
+    }
+    return (available + swap_free) / 1024;
+}
+
 std::string ProcessMemoryText() {
     std::ifstream status("/proc/self/status");
     std::string line, out = "process:";
