@@ -136,6 +136,14 @@ struct Kind {
     Ask attack2{};                 // X: the second swing
     Ask special{};                 // ZR
     Ask jump{};                    // A (a hide kind: unused, A is the hide pair)
+    // fix-owner8-form-attacks (owner 12-09: "All jumps/ jump attacks should be mapped to the jump button. jump takes
+    // priority if a form has both. just set the jump attack to smth else."): A while no lock-on target holds the slot
+    // `jump` needs. The plain Jump of the Stalfos, the Wolfos, the Dinolfos and the Lizalfos is class T (appendix T2 c:
+    // EnemyCommon.common.CalcAngledPosBehindTarget reads the Target slot actor): asked blind it never left the slot's
+    // Wait (owner 12-09 game 1: "verb 13 command none (rest clips only), 288 frames ... clips: Wait"). So A asks the
+    // plain Jump only with ZL on a target, else this: the kind's own jump with no target (StepJump 31, a hop to the
+    // place), or, on the Stalfos which has none, its jump attack (JumpAttack:Chance, also its ZR).
+    Ask jump_free{};
     // The hide pair (a burrower): A sinks (`sink`) and, sunk, rises (`rise`), the stick and every other button doing
     // nothing while sunk (the Stalchild's Disappear/Appear). 0: not a burrower.
     std::int32_t sink = 0;
@@ -189,14 +197,16 @@ inline constexpr std::array<Kind, 20> kKinds{{
      .attack_frames = 90, .a_frames = 90, .r_frames = 0},
     {.enemy = "Enemy_Stalfos", .actor = "CoopForm_Stalfos", .age = Age::any, .walk = 4, .run = 0,
      .attack = {.verb = 112}, .attack2 = {.verb = 180, .root_only = true},
-     .special = {.verb = 114, .variant = "Chance", .root_only = true}, .jump = {.verb = 13},
+     .special = {.verb = 114, .variant = "Chance", .root_only = true}, .jump = {.verb = 13, .needs_target = true},
+     .jump_free = {.verb = 114, .variant = "Chance", .root_only = true},
      .evade = {.verb = 9}, .evade_left = {.verb = 8, .variant = "Left"}, .evade_right = {.verb = 8, .variant = "Right"},
      .poses = {{{.ask = {.verb = 80}}, {.ask = {.verb = 78, .variant = "Appear"}}}},
      .places = true, .reach_m = 2.0f, .camera_radius_m = 2.5f, .appear = 95,
      .attack_frames = 72, .a_frames = 72, .r_frames = 48},
     {.enemy = "Enemy_Wolfos", .actor = "CoopForm_Wolfos", .age = Age::any, .walk = 1, .run = 4,
      .attack = {.verb = 112}, .special = {.verb = 13, .variant = "ToBehind", .needs_target = true},
-     .jump = {.verb = 13}, .evade = {.verb = 9}, .evade_back = {.verb = 10}, .evade_fwd = {.verb = 31},
+     .jump = {.verb = 13, .needs_target = true}, .jump_free = {.verb = 31},
+     .evade = {.verb = 9}, .evade_back = {.verb = 10}, .evade_fwd = {.verb = 31},
      .poses = {{{.ask = {.verb = 80}}, {.ask = {.verb = 73, .root_only = true}}}},
      .places = true, .reach_m = 2.0f, .camera_radius_m = 2.0f, .appear = 95,
      .attack_frames = 60, .a_frames = 72, .r_frames = 54},
@@ -205,7 +215,8 @@ inline constexpr std::array<Kind, 20> kKinds{{
     // The Dinolfos: Y is its plain swing (as its sibling the Lizalfos), ZR its charge (T1 slot rule).
     {.enemy = "Enemy_Dinolfos", .actor = "CoopForm_Dinolfos", .age = Age::any, .walk = 1, .run = 4,
      .attack = {.verb = 112, .root_only = true}, .attack2 = {.verb = 112, .variant = "Fast", .root_only = true},
-     .special = {.verb = 116}, .jump = {.verb = 13},
+     .special = {.verb = 116}, .jump = {.verb = 13, .needs_target = true},
+     .jump_free = {.verb = 31, .root_only = true},
      .evade = {.verb = 9}, .evade_left = {.verb = 8, .variant = "Left"}, .evade_right = {.verb = 8, .variant = "Right"},
      .evade_fwd = {.verb = 31, .root_only = true},
      .poses = {{{.ask = {.verb = 78}}, {.ask = {.verb = 72}}, {.ask = {.verb = 89, .root_only = true}}}},
@@ -221,8 +232,9 @@ inline constexpr std::array<Kind, 20> kKinds{{
      .places = true, .reach_m = 2.0f, .camera_radius_m = 2.5f, .appear = 0,
      .attack_frames = 90, .a_frames = 0, .r_frames = 0},
     // design-form-move P1 (3) R2: walk = Run 4, run 0 (its Walk is a wander, not steered; design-form-kinds-a R2).
+    // fix-owner8-form-attacks: its attack is its leap (appendix T1), its only jump attack and no jump: on A too.
     {.enemy = "Enemy_TorchSlug", .actor = "CoopForm_TorchSlug", .age = Age::any, .walk = 4, .run = 0,
-     .attack = {.verb = 112}, .special = {.verb = 102},
+     .attack = {.verb = 112}, .special = {.verb = 102}, .jump = {.verb = 112},
      .poses = {{{.ask = {.verb = 51}}}},
      .places = true, .reach_m = 1.5f, .camera_radius_m = 1.4f, .appear = 0,
      .attack_frames = 60, .a_frames = 0, .r_frames = 0},
@@ -249,7 +261,8 @@ inline constexpr std::array<Kind, 20> kKinds{{
      .attack_frames = 108, .a_frames = 108, .r_frames = 0},
     {.enemy = "Enemy_Wolfos_White", .actor = "CoopForm_Wolfos_White", .age = Age::any, .walk = 1, .run = 4,
      .attack = {.verb = 112}, .special = {.verb = 13, .variant = "ToBehind", .needs_target = true},
-     .jump = {.verb = 13}, .evade = {.verb = 9}, .evade_back = {.verb = 10}, .evade_fwd = {.verb = 31},
+     .jump = {.verb = 13, .needs_target = true}, .jump_free = {.verb = 31},
+     .evade = {.verb = 9}, .evade_back = {.verb = 10}, .evade_fwd = {.verb = 31},
      .poses = {{{.ask = {.verb = 80}}, {.ask = {.verb = 73, .root_only = true}}}},
      .places = true, .reach_m = 2.0f, .camera_radius_m = 2.2f, .appear = 95,
      .attack_frames = 60, .a_frames = 72, .r_frames = 54},
@@ -273,8 +286,8 @@ inline constexpr std::array<Kind, 20> kKinds{{
      .attack_frames = 90, .a_frames = 72, .r_frames = 0},
     {.enemy = "Enemy_MiddleBoss_Lizalfos", .actor = "CoopForm_MiddleBoss_Lizalfos", .age = Age::any, .walk = 1,
      .run = 4, .attack = {.verb = 112}, .attack2 = {.verb = 112, .variant = "Fast"},
-     .special = {.verb = 13, .variant = "Bend", .needs_target = true}, .jump = {.verb = 13},
-     .evade_fwd = {.verb = 31, .root_only = true},
+     .special = {.verb = 13, .variant = "Bend", .needs_target = true}, .jump = {.verb = 13, .needs_target = true},
+     .jump_free = {.verb = 31, .root_only = true}, .evade_fwd = {.verb = 31, .root_only = true},
      .poses = {{{.ask = {.verb = 80}}, {.ask = {.verb = 78, .root_only = true}}, {.ask = {.verb = 48}},
                 {.ask = {.verb = 89}}, {.ask = {.verb = 72}}}},
      .places = true, .reach_m = 2.0f, .camera_radius_m = 2.3f, .appear = 0,

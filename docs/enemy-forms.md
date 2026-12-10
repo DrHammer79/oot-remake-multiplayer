@@ -147,6 +147,31 @@ forward.
 | Stalfos (`CoopForm_Stalfos`) | both | Run | BasicAttack | Jump | BackStep | 3, 4, 8, 9, 13, 22, 40, 78, 80, 95, 112 |
 | Wolfos (`CoopForm_Wolfos`) | both | Walk, Run | BasicAttack | Jump | BackFlip | 1, 4, 9, 10, 13, 22, 31, 40, 80, 95, 112, ... |
 
+### The jump button and the status effects (owner 12-09, fix-owner8-form-attacks)
+
+Owner: "All jumps/ jump attacks should be mapped to the jump button. jump takes priority if a form has both. just set
+the jump attack to smth else." A is every form's jump. The plain Jump of the Stalfos, both Wolfos, the Dinolfos and the
+Lizalfos needs a target (its AI module works out a place behind the target actor), so A asks it only while ZL holds a
+target; without one A asks the kind's own jump that needs none:
+
+| Kind | A, no target | A, ZL on a target | the jump attack (not on A) |
+|---|---|---|---|
+| Stalfos | JumpAttack:Chance (its only jump without a target) | Jump | ZR JumpAttack:Chance |
+| Wolfos, White Wolfos | StepJump (also R + forward) | Jump | ZR Jump:ToBehind (target) |
+| Dinolfos, Lizalfos | StepJump (also R + forward) | Jump | Lizalfos: ZR Jump:Bend (target) |
+| Tektite blue, red | Jump (its first big jump) | Jump | B / Y (the hop that hits) |
+| Big Octo | Jump | Jump | - |
+| Torch Slug | BasicAttack (its leap, also B / Y) | BasicAttack | - |
+
+Stalchild, Baby Dodongo and Freezard keep A as their sink / rise; the other kinds have no jump.
+
+A formed player's attacks put the enemy's own status on the player they hit (PvP on, the victim's Foe copy), as the
+enemy's AttackParam element says: the White Wolfos' claws and the Freezard's breath FREEZE (the Player's own
+`Frozen`, 65 frames, out of it by `BreakFrozen`), the Torch Slug's attacks and the Dodongo's breath BURN (`Combust`,
+65 frames), the ReDead / Gibdo scream PARALYSES (`SleepParalysis`, 210 frames, no heart lost; within 5.5 m, 45
+degrees of its facing, one floor). Each is held as the Deku Nut's stun is (`coop_pvp_stun.h` Reaction): a hit ends
+it early, as in the game. Dodongo and Baby Dodongo bites (Bomb) and every other attack only take hearts.
+
 The Stalchild stays exactly as P1 shipped it: its Run is kept although none of its AI asks Run
 (`enemy_forms.P1_KEPT`, checked against its action root only). The Moblin with club is not a kind: its AI asks only Wait, Search and BasicAttack, so nothing it asks moves it.
 
