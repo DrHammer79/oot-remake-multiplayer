@@ -10,6 +10,7 @@
 #include <fstream>
 #include <iterator>
 #include <optional>
+#include <tuple>
 #include <ostream>
 #include <set>
 #include <string>
@@ -2973,4 +2974,103 @@ TEST_CASE("form hearts: the enemy's set-up writing its max again gets Link's pai
     CHECK_FALSE(h.Keep(9, 72));  // given up: the form keeps the game's
     CHECK_FALSE(h.Taken());
     CHECK_FALSE(h.Back(5, false, 80, 80));
+}
+
+TEST_CASE("form attack aim: fix-form-attack-direction-0141, AimFor picks lock, else stick, else the body's facing") {
+    Pad p = LinkPad(0.0f, 0.5f);  // (stick at rest: the stick's yaw is no aim)
+    p.body_facing_yaw = 1.0f;
+    auto [yaw, by] = Driver::AimFor(p);
+    REQUIRE(yaw);
+    CHECK(*yaw == doctest::Approx(1.0f));
+    CHECK(by == Driver::AimBy::facing);
+    p.stick = 1.0f;
+    p.stick_yaw = -2.0f;
+    std::tie(yaw, by) = Driver::AimFor(p);
+    CHECK(*yaw == doctest::Approx(-2.0f));
+    CHECK(by == Driver::AimBy::stick);
+    p.no_input = true;  // (the strip / a menu has the stick: no stick aim)
+    std::tie(yaw, by) = Driver::AimFor(p);
+    CHECK(by == Driver::AimBy::facing);
+    p.no_input = false;
+    p.lock_at = std::array<float, 3>{3, 0, 0};  // due +x of the body at the origin
+    std::tie(yaw, by) = Driver::AimFor(p);
+    CHECK(*yaw == doctest::Approx(std::atan2(1.0f, 0.0f)));
+    CHECK(by == Driver::AimBy::lock);
+}
+
+TEST_CASE("form attack aim: fix-form-attack-direction-0141, an attack is aimed along the stick and held while it plays") {
+    const Kind& k = Row("CoopForm_Wolfos");
+    Driver d(k);
+    Run(d, LinkPad(0.0f), 1, 9);
+    Pad p = LinkPad(1.0f, 1.5f);  // stick held toward yaw 1.5, the body (and Link) still facing 0
+    p.facing_yaw = 0.0f;
+    p.body_facing_yaw = 0.0f;
+    p.attack = true;
+    auto m = d.Step(p, 10, Slot{verb::kRun, false});
+    REQUIRE(m);
+    CHECK(m->verb == verb::kBasicAttack);
+    REQUIRE(d.AimYaw());
+    CHECK(*d.AimYaw() == doctest::Approx(1.5f));
+    CHECK(d.AimSource() == Driver::AimBy::stick);
+    REQUIRE(m->place);  // the ask's place ahead along the aim, not along the old facing
+    CHECK((*m->place)[0] == doctest::Approx(Driver::kAbilityAheadM * std::sin(1.5f)));
+    CHECK((*m->place)[2] == doctest::Approx(Driver::kAbilityAheadM * std::cos(1.5f)));
+    d.Answer(true, 10);
+    REQUIRE(d.Playing());
+    // The stick swings and the body turns while it plays: the aim stays the press's.
+    Pad later = LinkPad(1.0f, -1.0f);
+    later.body_facing_yaw = 0.7f;
+    d.Step(later, 11, Slot{verb::kBasicAttack, false});
+    REQUIRE(d.AimYaw());
+    CHECK(*d.AimYaw() == doctest::Approx(1.5f));
+    // Its end: the locomotion ask drops the aim.
+    for (std::uint64_t f = 12; f <= 200 && d.AimYaw(); ++f) {
+        d.Step(LinkPad(1.0f), f, Slot{d.Playing() ? verb::kBasicAttack : verb::kRun, false});
+        d.Answer(true, f);
+    }
+    CHECK_FALSE(d.AimYaw());
+    CHECK(d.AimSource() == Driver::AimBy::none);
+}
+
+TEST_CASE("form attack aim: fix-form-attack-direction-0141 round 2, a Tektite's hop after an attack takes the stick's way, not the attack's") {
+    const Kind& k = Row("CoopForm_Tektite_Blue");
+    REQUIRE(k.hop);
+    Driver d(k);
+    Run(d, LinkPad(0.0f), 1, 9);
+    Pad p = LinkPad(0.0f);
+    p.body_facing_yaw = 0.0f;
+    p.attack = true;
+    auto m = d.Step(p, 10, Slot{verb::kWait, false});
+    REQUIRE(m);
+    REQUIRE(d.AimYaw());
+    CHECK(*d.AimYaw() == doctest::Approx(0.0f));  // (stick at rest: the body's facing)
+    d.Answer(true, 10);
+    // The stick is held another way at once (no rest between: no Wait drops the attack's aim): the hop's own aim.
+    std::optional<float> hop_aim;
+    for (std::uint64_t f = 11; f <= 400 && !hop_aim; ++f) {
+        Pad h = LinkPad(0.5f, 0.1f);  // held toward yaw 0.1 (within the head's turn of the facing 0)
+        h.body_facing_yaw = 0.0f;
+        const bool was_playing = d.Playing();
+        if (auto a = d.Step(h, f, Slot{was_playing ? verb::kBasicAttack : verb::kWait, false})) {
+            if (!d.AskedCarryOn() && a->verb == k.walk) {
+                REQUIRE(d.AimYaw());
+                hop_aim = d.AimYaw();
+                CHECK(d.AimSource() == Driver::AimBy::stick);
+            }
+        }
+        d.Answer(true, f);
+    }
+    REQUIRE(hop_aim);
+    CHECK(*hop_aim == doctest::Approx(0.1f).epsilon(0.02));
+}
+
+TEST_CASE("form attack aim: fix-form-attack-direction-0141, R's evade is not aimed") {
+    const Kind& k = Row("CoopForm_Wolfos");
+    Driver d(k);
+    Run(d, LinkPad(0.0f), 1, 9);
+    Pad p = LinkPad(1.0f, 1.5f);
+    p.evade = true;
+    p.dir = Dir::back;
+    d.Step(p, 10, Slot{verb::kRun, false});
+    CHECK_FALSE(d.AimYaw());
 }

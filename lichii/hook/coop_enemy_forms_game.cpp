@@ -371,6 +371,13 @@ public:
                 // (one move a frame; owner8 form control P1: then this frame's controller call, if any)
                 return DriveNext(guest, main);
             }
+            case Pending::aim:
+                // fix-form-attack-direction-0141 round 2: Link is along the aim; now the held ask.
+                if (auto c = std::exchange(aim_ask_, std::nullopt)) {
+                    pending_ = Pending::move;
+                    return c;
+                }
+                return std::nullopt;
             case Pending::drive:
                 return std::nullopt;  // (the drive's call is the frame's last of this caller)
             case Pending::none:
@@ -378,6 +385,7 @@ public:
             }
         } else {
             frame_ = {};
+            aim_ask_.reset();  // (fix-form-attack-direction-0141 round 2: never a held ask into another frame)
             NewFrame(guest, main, now_ms);
         }
         if (main == 0) {
@@ -415,7 +423,11 @@ public:
     }
 
 private:
-    enum class Pending : std::uint8_t { none, malloc, anchor, move, drive };
+    enum class Pending : std::uint8_t { none, malloc, anchor, move, drive, aim };
+    // fix-form-attack-direction-0141 round 2: the ask held while Link is put along the aim (Pending::aim), and the
+    // "form aim: next frame" line due (the form's facing one frame after an aimed ask, against its aim).
+    std::optional<CoopPuppet::Call> aim_ask_;
+    std::optional<float> aim_next_;
     struct Frame {
         bool malloc_tried = false;
         bool move_done = false;
@@ -611,6 +623,7 @@ private:
             lock_noted_ = 0;
             started_ = false;
             slots_noted_.clear();  // (P3: the first ask of each move logs the Target slots again)
+            aims_noted_ = 0;
         }
         std::uint64_t bsa = 0;
         if (form != 0) {
@@ -697,6 +710,10 @@ private:
                                   s.ground_close.load(std::memory_order_acquire),
                                   s.pad_reads.load(std::memory_order_acquire)});
         }
+        // fix-form-attack-direction-0141: an aimed move (an attack, the jump) plays: our hidden Link, the target its
+        // own attack turns and runs to, is held along the player's aim from the press, not the form's turning facing;
+        // a lock-on target's bearing is followed while it moves.
+        anchor_.SetAim(form != 0 ? AimNow() : std::nullopt);
         anchor_.Begin(guest, main, link_, form, form_at_, rows, keep_hidden);
         if (form != 0) {
             // fix-navi-form-choppy-0141: the place Link is set to this frame and the form root it is taken from, for
@@ -1294,6 +1311,11 @@ private:
             strip_open = s.strip_open;
         }
         LookLine(look, p.stick);  // owner8 form control N6
+        if (const auto aimed = std::exchange(aim_next_, std::nullopt); aimed && aims_noted_ <= 24) {
+            // fix-form-attack-direction-0141 round 2: did the form turn to the aim? Its facing one frame after the ask.
+            Say("form aim: next frame facing " + Deg(form_facing_) + ", aim " +
+                Deg(std::optional<float>(*aimed / kRadPerDeg)) + (driver_.Playing() ? "" : " (the move is not playing)"));
+        }
         if (!ef::FormMayMove(life_)) {
             // design-form-damage D1 (G1): the form is dying: nothing asked, the presses above and any PvP flinch dropped.
             s.hit.store(false, std::memory_order_release);
@@ -1480,6 +1502,13 @@ private:
             // target's, else ahead) put into slot 0 when it already holds one. A NEEDS TARGET ask whose write did not
             // land is dropped (momentary: the button stays live), never asked blind.
             NoteSlots(guest, a.verb, move->variant);
+            // fix-form-attack-direction-0141 (one line per aimed press, the first 24 of a form): what aimed it.
+            if (driver_.AimYaw() && aims_noted_++ < 24) {
+                Say("form aim: verb " + VerbText(a.verb, move->variant) + " by " +
+                    std::string(ef::Driver::AimName(driver_.AimSource())) + ", yaw " +
+                    Deg(std::optional<float>(*driver_.AimYaw() / kRadPerDeg)) + ", facing " + Deg(form_facing_) +
+                    (lock_at_ ? ", lock-on held" : ""));
+            }
             const TargetSlot now = ReadTargetSlot(guest, form_, kAimSlot);
             const bool put = move->place && PutAimPlace(guest, now, *move->place);
             if (driver_.AskedNeedsTarget() && (!put || !lock_at_)) {
@@ -1503,6 +1532,10 @@ private:
         c.function = main + bn::addr::kRequestActionVerb;
         c.x[0] = bsa_;
         c.x[1] = block_;
+        // fix-form-attack-direction-0141 round 2 (review CHANGE 2): the frame an aimed move is asked, Link (the target
+        // its attack turns to) still stood along the form's facing (the Anchor's set ran before this Step): he is put
+        // along the aim first, then the ask follows (Pending::aim), so a kind that reads its direction only at the
+        // start turns the right way too. A carry-on re-ask already has him there (Begin, AimNow).
         // design-form-move P1 (4), fact 2: a locomotion ask is "changed" 0 as the game's own AI asks (a repeat only
         // stores the new place; another verb starts by itself, fact 4); abilities and hops stay "changed" 1.
         c.x[2] = move->changed ? 1 : 0;
@@ -1513,6 +1546,16 @@ private:
         asked_variant_ = move->variant;
         asked_slot_ = driver_.AskedButton();
         asked_ = a;
+        if (driver_.AskedButton() && driver_.AimYaw()) {
+            aim_next_ = driver_.AimYaw();  // (the "form aim: next frame" line)
+        }
+        if (!asked_loco_ && !asked_carry_ && driver_.AimYaw()) {
+            if (auto set = anchor_.PlaceAim(guest, *driver_.AimYaw())) {
+                aim_ask_ = c;
+                pending_ = Pending::aim;
+                return set;
+            }
+        }
         return c;
     }
 
@@ -1766,6 +1809,21 @@ private:
     std::optional<ef::Slot> slot_;        // the form's main action slot this frame (none: unread)
     std::array<float, 3> link_at_{};      // Link's place this frame
     std::optional<float> link_facing_;    // Link's facing yaw this frame (none: unread)
+    std::uint32_t aims_noted_ = 0;        // fix-form-attack-direction-0141: "form aim" lines this form
+    // fix-form-attack-direction-0141: the aim of the move playing now (none: no aimed move plays): the lock-on
+    // target's bearing from the form while one is held (it moves), else the driver's aim from the press.
+    std::optional<float> AimNow() const {
+        if (!driver_.Playing() || !driver_.AimYaw()) {
+            return std::nullopt;
+        }
+        if (driver_.AimSource() == ef::Driver::AimBy::lock && lock_at_) {
+            const float dx = (*lock_at_)[0] - form_at_[0], dz = (*lock_at_)[2] - form_at_[2];
+            if (std::isfinite(dx) && std::isfinite(dz) && std::hypot(dx, dz) > 1e-3f) {
+                return std::atan2(dx, dz);
+            }
+        }
+        return driver_.AimYaw();
+    }
     std::optional<std::array<float, 3>> prev_body_at_;  // the form's place last frame (body speed, log only)
     float body_speed_ = 0;                // the body's ground speed this frame (m/s, log only)
     ef::Stall stall_;                     // design-form-move N9

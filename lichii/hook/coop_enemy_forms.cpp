@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <tuple>
 
 namespace CoopEnemyForms {
 
@@ -345,11 +346,14 @@ std::optional<Driver::EndBy> Driver::AnimEnd(Play& now, const Pad& pad, std::uin
     return frames >= bound ? std::optional<EndBy>(EndBy::count) : std::nullopt;
 }
 
-std::array<float, 3> Driver::Ahead(const Pad& pad, float m) const {
-    if (!pad.facing_yaw) {
+std::array<float, 3> Driver::Ahead(const Pad& pad, float m, std::optional<float> yaw) const {
+    if (!yaw) {
+        yaw = pad.facing_yaw;
+    }
+    if (!yaw) {
         return pad.link_at;
     }
-    const float y = *pad.facing_yaw;
+    const float y = *yaw;
     return {pad.link_at[0] + m * std::sin(y), pad.link_at[1], pad.link_at[2] + m * std::cos(y)};
 }
 
@@ -363,6 +367,36 @@ std::optional<std::array<float, 3>> Driver::Lead(const Pad& pad) {
     return std::array<float, 3>{b[0] + kLeadM * std::sin(y), b[1], b[2] + kLeadM * std::cos(y)};
 }
 
+std::pair<std::optional<float>, Driver::AimBy> Driver::AimFor(const Pad& pad) {
+    if (pad.lock_at && pad.body_at) {
+        const float dx = (*pad.lock_at)[0] - (*pad.body_at)[0];
+        const float dz = (*pad.lock_at)[2] - (*pad.body_at)[2];
+        if (std::isfinite(dx) && std::isfinite(dz) && std::hypot(dx, dz) > 1e-3f) {
+            return {std::atan2(dx, dz), AimBy::lock};
+        }
+    }
+    if (!pad.no_input && pad.stick > kStickDeadZone && pad.stick_yaw && std::isfinite(*pad.stick_yaw)) {
+        return {*pad.stick_yaw, AimBy::stick};
+    }
+    if (pad.body_facing_yaw && std::isfinite(*pad.body_facing_yaw)) {
+        return {*pad.body_facing_yaw, AimBy::facing};
+    }
+    if (pad.facing_yaw && std::isfinite(*pad.facing_yaw)) {
+        return {*pad.facing_yaw, AimBy::facing};
+    }
+    return {std::nullopt, AimBy::none};
+}
+
+std::string_view Driver::AimName(AimBy by) {
+    switch (by) {
+    case AimBy::lock: return "lock-on target";
+    case AimBy::stick: return "stick";
+    case AimBy::facing: return "facing";
+    case AimBy::none: break;
+    }
+    return "none";
+}
+
 std::optional<Move> Driver::Ability(const Ask& a, std::uint64_t frames, const Pad& pad) {
     Move m;
     m.verb = a.verb;
@@ -372,7 +406,9 @@ std::optional<Move> Driver::Ability(const Ask& a, std::uint64_t frames, const Pa
     m.start_over = (last_ability_ == a.verb && last_variant_ == a.variant) || VariantSwitch(a.verb, a.variant);
     if (kind_->places) {
         // At Link's lock-on target (ZL), as the enemy's own AI puts its foe there, else just ahead of his facing.
-        m.place = pad.lock_at ? *pad.lock_at : Ahead(pad, kAbilityAheadM);
+        // fix-form-attack-direction-0141: "else" ahead along the aim taken at the press (AimFor: the stick's way, else
+        // the body's facing), not Link's facing (the form's own, which the move itself turns).
+        m.place = pad.lock_at ? *pad.lock_at : Ahead(pad, kAbilityAheadM, aim_yaw_);
     }
     asked_ = m;
     asked_frames_ = std::max<std::uint64_t>(frames, 1);
@@ -385,6 +421,8 @@ std::optional<Move> Driver::PressFor(Button b, Dir dir, const Pad& pad) {
         // The hide pair (A): sink, and sunk, rise; with no place (as P1's Stalchild).
         Move m;
         m.verb = sunk_ ? k.rise : k.sink;
+        aim_yaw_.reset();
+        aim_by_ = AimBy::none;
         asked_ = m;
         asked_frames_ = CountFor(Button::jump);
         asked_button_ = b;
@@ -396,6 +434,14 @@ std::optional<Move> Driver::PressFor(Button b, Dir dir, const Pad& pad) {
     const auto a = AskOf(b, dir, Aimed(pad));
     if (!a) {
         return std::nullopt;
+    }
+    // fix-form-attack-direction-0141: the attacks and the jump go where the player aims at the press; R's evade (its
+    // own left / right / back, by the stick's direction) and L's pose keep the body's own way.
+    if (b == Button::attack || b == Button::attack2 || b == Button::special || b == Button::jump) {
+        std::tie(aim_yaw_, aim_by_) = AimFor(pad);
+    } else {
+        aim_yaw_.reset();
+        aim_by_ = AimBy::none;
     }
     auto m = Ability(*a, CountFor(b), pad);
     asked_button_ = b;
@@ -411,6 +457,8 @@ std::optional<Move> Driver::PressFor(Button b, Dir dir, const Pad& pad) {
 }
 
 std::optional<Move> Driver::Locomotion(std::int32_t want, std::optional<std::array<float, 3>> place) {
+    aim_yaw_.reset();  // (fix-form-attack-direction-0141: no aim held past the aimed move)
+    aim_by_ = AimBy::none;
     Move m;
     m.verb = want;
     m.place = place;
@@ -472,6 +520,8 @@ std::optional<Move> Driver::Step(const Pad& pad, std::uint64_t frame, std::optio
     }
     if (appear_due_) {
         appear_due_ = false;  // (a busy answer asks it again through retry_)
+        aim_yaw_.reset();
+        aim_by_ = AimBy::none;
         Move m;
         m.verb = k.appear;
         asked_ = m;
@@ -493,6 +543,8 @@ std::optional<Move> Driver::Step(const Pad& pad, std::uint64_t frame, std::optio
         after_.reset();
         posed_.reset();  // (the reaction takes the body out of its pose, as the game's own)
         loco_ = 0;  // (the locomotion want is asked again after it)
+        aim_yaw_.reset();
+        aim_by_ = AimBy::none;
         Move m;
         m.verb = verb::kInterruptSmallHit;
         m.start_over = last_ability_ == m.verb;
@@ -583,6 +635,8 @@ std::optional<Move> Driver::Step(const Pad& pad, std::uint64_t frame, std::optio
             if (press && *press != Button::pose) {
                 after_ = Kept{*press, frame, press_dir};
             }
+            aim_yaw_.reset();
+            aim_by_ = AimBy::none;
             auto m = Ability(leave, CountFor(Button::pose), pad);
             asked_button_ = Button::pose;
             return m;
@@ -622,6 +676,18 @@ std::optional<Move> Driver::Step(const Pad& pad, std::uint64_t frame, std::optio
         if (place) {
             if (k.hop) {
                 // C3: one whole hop, asked as an ability with the lead place; the runner ends it.
+                // fix-form-attack-direction-0141 round 2 (review CHANGE 1): the hop goes past Locomotion, so the aim
+                // of an earlier attack was kept while it played (Link held along that old way, the hop chasing it):
+                // the hop's own aim is its lead place's bearing (the stick's way, turned as the head allows).
+                const auto& b = pad.body_at ? *pad.body_at : *place;
+                const float dx = (*place)[0] - b[0], dz = (*place)[2] - b[2];
+                if (pad.body_at && std::isfinite(dx) && std::isfinite(dz) && std::hypot(dx, dz) > 1e-3f) {
+                    aim_yaw_ = std::atan2(dx, dz);
+                    aim_by_ = AimBy::stick;
+                } else {
+                    aim_yaw_.reset();
+                    aim_by_ = AimBy::none;
+                }
                 Move m;
                 m.verb = k.walk;
                 m.place = place;
