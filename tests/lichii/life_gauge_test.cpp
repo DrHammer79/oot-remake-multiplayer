@@ -356,6 +356,79 @@ TEST_CASE("life gauge: owner8: a gauge another intake keeps on Link's pair gets 
     CHECK(s.Heals() == 0);
 }
 
+// fix-form-hp-0140 (owner 12-10 "hit player one while they were a form: their max HP became 3"): the game's update
+// changes the containers only at full shown life or while its container timer runs, and refuses every new pair while
+// the shown max differs from the max. Containers it cannot change by itself get the game's own refresh asked.
+TEST_CASE("life gauge: fix-form-hp-0140: a form that died below its max leaves stuck containers: the refresh is asked") {
+    using W = CoopLifeGauge::FormGaugeSteps::Write;
+    using S = CoopLifeGauge::FormGaugeSteps;
+    CHECK(CoopLifeGauge::addr::kGaugeContainerTimer == 1916);
+    S s;
+    // A Wolfos (9 of 9): hit down to 0 by player 2 (the game's update takes each hit in: nothing asked).
+    for (int i = 0; i < 20; ++i) CHECK(s.Decide(Words(9, 9), {9, 9}) == W::kNone);
+    CoopLifeGauge::GaugeWords dead = Words(0, 9);
+    for (int i = 0; i < 20; ++i) CHECK(s.Decide(dead, {0, 9}) == W::kNone);  // 3 containers = the form's own max
+    // The form ended (owner log 2989): the update took Link's 80 of 80 in, the shown floats kept 0 of 9.
+    s.StartEndWatch();
+    CHECK(s.Watching());
+    CoopLifeGauge::GaugeWords stuck;
+    stuck.life = 80;
+    stuck.max = 80;
+    stuck.shown_life = 0.0f;
+    stuck.shown_max = 9.0f;
+    CHECK(S::ContainersOff(stuck));
+    int asked = 0, first = -1;
+    for (int i = 0; i < 40; ++i) {
+        stuck.shown_life = i < 9 ? static_cast<float>(i) : 80.0f;  // the update's refill past 9, then at rest
+        if (s.DecideEnd(stuck) == W::kRefresh) {
+            ++asked;
+            if (first < 0) first = i;
+        }
+    }
+    CHECK(first == 9 + S::kStuckFrames);  // only once the shown floats stood still kStuckFrames frames
+    CHECK(asked >= 1);
+    CHECK(asked <= 40 / S::kStuckFrames);  // throttled
+    // The refresh ran: its container timer runs (shown max moving): nothing more asked; then settled.
+    CoopLifeGauge::GaugeWords growing = stuck;
+    growing.container_timer = 60.0f;
+    for (int i = 0; i < 30; ++i) CHECK(s.DecideEnd(growing) == W::kNone);
+    for (int i = 0; i < 30; ++i) CHECK(s.DecideEnd(Words(80, 80)) == W::kNone);
+    // The watch ends after kEndWatchFrames frames: solo / idle never watched again.
+    for (int i = 0; i < S::kEndWatchFrames; ++i) s.DecideEnd(Words(80, 80));
+    CHECK_FALSE(s.Watching());
+    CHECK(s.DecideEnd(stuck) == W::kNone);
+}
+
+TEST_CASE("life gauge: fix-form-hp-0140: a form started while Link is hurt: Link's containers kept: the refresh is asked") {
+    using W = CoopLifeGauge::FormGaugeSteps::Write;
+    using S = CoopLifeGauge::FormGaugeSteps;
+    S s;
+    // Link 46 of 80 becomes a Wolfos: the update took 9 of 9 in (words hold it), the shown max stays 80, shown life
+    // eases 46 -> 9 and rests: 20 containers, and the form's hits refused for good.
+    CoopLifeGauge::GaugeWords g;
+    g.life = 9;
+    g.max = 9;
+    g.shown_max = 80.0f;
+    int first = -1;
+    for (int i = 0; i < 60; ++i) {
+        g.shown_life = i < 37 ? 46.0f - static_cast<float>(i) : 9.0f;
+        if (s.Decide(g, {9, 9}) == W::kRefresh && first < 0) first = i;
+    }
+    CHECK(first == 37 + S::kStuckFrames);
+    // A normal start (Link full: the update changes the containers itself, shown max moving): nothing asked.
+    S t;
+    for (int i = 0; i < 60; ++i) {
+        CoopLifeGauge::GaugeWords n = Words(9, 9);
+        n.shown_max = i < 20 ? 80.0f - static_cast<float>(i) * 3.55f : 9.0f;
+        n.shown_life = n.shown_max;
+        CHECK(t.Decide(n, {9, 9}) == W::kNone);
+    }
+    // A container change the game is still timing (container timer > 0) is never asked over.
+    CoopLifeGauge::GaugeWords timed = g;
+    timed.container_timer = 30.0f;
+    CHECK_FALSE(S::ContainersOff(timed));
+}
+
 // owner5b U5 (symptom 7): the magic gauge's half only for a co-op write of a magic flag.
 TEST_CASE("life gauge: the refresh says whether a magic flag was written") {
     CoopLifeGauge::Refresher r;
