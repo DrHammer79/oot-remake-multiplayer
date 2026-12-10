@@ -2831,6 +2831,14 @@ bool Start(const HosCoopApi* api) {
         CoopFiles::SetEnv("LICHII_COOP_ONE_TIME_KEYS",
                           CoopFiles::Utf8Path(CoopProfileMods::LoaderModsDir(CoopRuntime::GameDir()) / CoopPickups::kOneTimeFile));
     }
+    // fix-local-coop-profile-files-0141 (row 543): what this game's start merge said (each v4 profile's game runs its
+    // own: coop_start_merge.h), for the hook's refusal lines when the list or our Link's LiftableRef is missing.
+    if (Env(CoopPickups::kStartMergeOutEnv).empty()) {
+        if (const auto profile = CoopProfileMods::ProfileFromEnv(); !profile.empty()) {
+            CoopFiles::SetEnv(CoopPickups::kStartMergeOutEnv,
+                              CoopFiles::Utf8Path(CoopStartMerge::OutFile(CoopStartMerge::Home(CoopRuntime::GameDir()), profile)));
+        }
+    }
     // Original game (coop_original.h): the module stays off, all of it, and Longshot's F1 menu gets one tab with the
     // switch alone, so the player can turn it back.
     // The mods list in step with the switch first (CoopOriginal::Sync: a list an older kit wrote, the switch set or
