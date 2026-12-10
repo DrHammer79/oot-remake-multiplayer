@@ -356,6 +356,34 @@ class Kit(unittest.TestCase):
         self.assertEqual(pr.check_zip(z, USER, PC), "")
         self.assertIsNone(self.add([log]))
 
+    def test_devlost_record_sent_with_log_lines_and_gpu(self):
+        # tooling-devlost-context-0141: a 'device lost' crash record goes with the last 40 lines of its run's log before it
+        # and the GPU / driver line, masked; another reason gets none.
+        pr.set_choice(self.kit, True)
+        lines = (["[hos Presentation Thread] vulkan: GPU: NVIDIA Test 9000, driver 999.1, VRAM 2.6 of 30.7 GB"]
+                 + [f"[hos host] frame line {i} of /home/testuser/game" for i in range(1, 46)]
+                 + ["[hos host] net: peer 192.168.7.8 gone", "[hos Presentation Thread] error: VK_ERROR_DEVICE_LOST (VkResult -4)"])
+        log = self.log("longshot_log.6.txt", "6" * 32, lines)
+        pend = self.game / "bug-reports" / "pending"
+        pend.mkdir(parents=True, exist_ok=True)
+        (pend / "crash-20261122T100000Z.txt").write_text(f"reason: device lost\nrun_id: {'6' * 32}\nlog: /home/testuser/logs/longshot_log.6.txt\n")
+        (pend / "crash-20261122T110000Z.txt").write_text(f"reason: exception\nrun_id: {'6' * 32}\n")
+        z = self.add([log])
+        files = zip_text(z)
+        dl, other = files["crash-record-1.txt"], files["crash-record-2.txt"]
+        self.assertIn("frame line 45 ", dl)
+        self.assertIn("frame line 7 ", dl)
+        self.assertNotIn("frame line 6 ", dl)
+        self.assertIn("DEVICE_LOST", dl)
+        self.assertIn("GPU / driver lines: 1", dl)
+        self.assertIn("NVIDIA Test 9000, driver 999.1", dl)
+        self.assertIn("/home/<user>/game", dl)
+        self.assertNotIn("testuser", dl)
+        self.assertNotIn("192.168.7.8", dl)
+        self.assertNotIn("frame line", other)
+        self.assertNotIn("GPU / driver", other)
+        self.assertEqual(pr.check_zip(z, USER, PC), "")
+
     def test_name_before_join(self):
         log = self.log("longshot_log.4.txt", "4" * 32, [
             "[hos host] coop: net: Nabooru timed out",
