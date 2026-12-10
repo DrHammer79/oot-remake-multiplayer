@@ -43,6 +43,7 @@
 #include <vector>
 
 #include "coop/protocol/messages.hpp"
+#include "coop_boss_watch.h"
 #include "coop_digest.h"
 #include "coop_npc_anim.h"
 #include "coop_guard.h"
@@ -594,6 +595,10 @@ inline constexpr std::uint64_t kEncounterWaitUs = 1'500'000;
 bool IsRunTimeSpawn(std::string_view name);
 inline constexpr float kSpawnTwinReachM = 20.0f;
 inline constexpr std::uint64_t kSpawnTwinUs = 5'000'000;
+// fix-discord-u16-b1-3: a boss part's own death here names its boss (BossesWithPartsDying) for this long at most
+// from its first life-0 read on our walk: Barinade's jellyfish is gone ~2 s after it; a part left at 0 longer is a
+// step of its fight (Kotake/Koume at the fusion), not a death in the way of the next phase.
+inline constexpr std::uint64_t kPartDyingUs = 3'000'000;
 // Player report 200 (Gerudo Fortress): an encounter is the game's whose logic made it. A copy of it in another game
 // stands for the owner's enemy; its death there runs that game's own consequences of an encounter that game never
 // began. The jail guard (Enemy_MiddleBoss_GerudoThief*) is the case: the cell's logic
@@ -673,6 +678,27 @@ bool WaitsOnCeilingForLink(std::string_view actor, std::string_view animation);
 inline constexpr float kCeilingUnderM = 4.0f;
 inline constexpr float kCeilingDropM = 30.0f;
 bool UnderCeilingEnemy(const coop::protocol::Vec3& enemy, const coop::protocol::Vec3& link);
+
+// fix-skulltula-ceiling-turn (known issue: a ceiling Gold Skulltula that turns to a player stays still on the other
+// screen). The module path is whole: the owner sends its actor's 3x3 (+0x328) when it turns 1 degree or more, and a
+// copy's 3x3 is written from it every frame through the game's set-matrix call. What is not known is whether the
+// game's turn is the actor's 3x3 at all (it may be a bone or a look IK). The probe line, in every game, on each turn
+// start of the actor's 3x3 of a Skulltula (plain, Gold, wall; any animation):
+//   `enemy: skulltula turn owner=<slot> yaw=<deg> side=<owner|copy>`
+// The owner's line with no copy line: the copy's write does not land. No line at all while it visibly turns: the turn
+// is not the actor's 3x3. Only with an owner known (never solo); a Not shared Gold Skulltula is not in the sync.
+bool IsSkulltula(std::string_view actor);  // Enemy_Skulltula*, Enemy_Skullwalltula*
+// The heading of the 3x3's third column (as the Forest Temple floor's turn note): degrees, -180..180.
+float YawDegrees(const Mat3& m);
+// A turn starts when the 3x3 has moved 1 degree or more from the last one taken, after kTurnRestUs with none.
+inline constexpr std::uint64_t kTurnRestUs = 500'000;
+struct TurnProbe {
+    std::optional<Mat3> taken;     // the 3x3 last taken (moved 1 degree or more from the one before)
+    std::uint64_t moved_at = 0;    // when it was taken (0: never moved)
+    // This walk's 3x3: true on a turn start.
+    bool Step(const Mat3& now_m, std::uint64_t now_us);
+};
+std::string TurnLine(std::uint8_t owner, const Mat3& m, bool ours);
 
 // Issue 150: a boss animation that plays while it is stunned or knocked down
 // ("Stun_Lp", "Down_Start", "Fall_St" when Gohma drops from the ceiling): the
@@ -1197,6 +1223,11 @@ public:
         std::array<std::uint32_t, coop::protocol::kStrikeKindWords> kind{};
     };
     std::vector<LinkStrike> TakeLinkStrikes() { return std::exchange(strikes_, {}); }
+    // fix-owner5c-u9: the kind words of the newest real scream seen here (our own screamer's on our Link, or another
+    // game's shared one), for a formed player's Foe copy's scream (CoopFormCopiesGame::LearnScreamKind).
+    std::optional<std::array<std::uint32_t, coop::protocol::kStrikeKindWords>> ScreamKindSeen() const {
+        return scream_kind_;
+    }
 
     // Issue 200 (npc-anim). Present thread, before Tick: whether our Link is
     // in an event (a cutscene or a talk, PlayerReading::event_running). While
@@ -1580,6 +1611,11 @@ public:
     // Sync digest (coop_digest.h): every shared object we hold (owner known), once per id, by id: name, owner,
     // epoch, life, max, dead; for a copy also local.owner_life, its owner's last life as its samples said.
     std::vector<CoopDigest::Entry> DigestEntries() const;
+    // bsc-watch (design-boss-sync-complete phase 1): every boss root (IsBoss) and own-owner part (SH5) we hold, ours
+    // or a copy, with what Sync keeps of it: its animation as last read and its owner's newest sample's (LOD suffix
+    // off), its life and its owner's, its parts alive here and by their owners' word (verbs: the hook adds them from
+    // CoopBossNative). Empty before we have a player number. Read only.
+    std::vector<CoopBossWatch::Read> BossWatchReads(std::uint64_t now_us) const;
     // The player who owns the object at `address` (0: the server, none: not
     // known). For coop_enemy_shots.
     std::optional<std::uint8_t> OwnerOf(std::uint64_t address) const;
@@ -1602,6 +1638,10 @@ public:
     // The owner of the copy at `address` said it died: its life 0 in the owner's samples, or its
     // ObjectRemove dead (one boss death for everyone: the copy's Life step lets it die then).
     bool OwnerSaysDead(std::uint64_t address) const;
+    // fix-discord-u16-b1: the bosses (their actor addresses) one of whose parts (IsBossPart) is dying in our game:
+    // read at life 0 here and on our walk this tick (its own death not over: the game has not deleted it yet). Each once.
+    // fix-discord-u16-b1-3: only a part our walk read alive and then at 0 (a death here), for kPartDyingUs from that.
+    std::vector<std::uint64_t> BossesWithPartsDying() const;
     // Report 200: the copy at `address` (a director's copy of another player's late encounter) is to die now, and
     // it is one that never dies by its own death here (CopyGoesWithoutDeath): it goes so from now on (deleted
     // with the dead ones, never given its killing life, left out of the boss sync; its kill stays remembered for an
@@ -1674,6 +1714,7 @@ private:
         coop::protocol::Vec3 velocity{};
         std::uint64_t seen_at = 0;
         std::string name;
+        TurnProbe turn;  // fix-skulltula-ceiling-turn: a Skulltula's 3x3 turn starts (probe line)
         std::uint64_t fight_until = 0;
         bool late = false;       // to announce: a placed IsAnnounced actor first seen after kLateUs, or any IsLateEncounter
         bool announced = false;  // its OBJECT_SPAWN went out
@@ -1810,6 +1851,11 @@ private:
         bool received_seed = false;
         // Our own hit took its life to 0 here (the DAMAGE resend's mark).
         std::uint64_t killed_at = 0;
+        // fix-discord-u16-b1-3 (BossesWithPartsDying): read alive (life > 0) on our walk once, and when our walk
+        // then first read it at life 0 (0: not since it was last alive). A part that is at 0 from its start here
+        // (Meg's dummies, Gohma's eggs) never died here.
+        bool walk_alive = false;
+        std::uint64_t walk_zero_at = 0;
         // Issue 133: resends of a DAMAGE for a copy we killed here, and when
         // its owner said it died (OBJECT_REMOVE dead; 0 = not said).
         int resent = 0;
@@ -2029,6 +2075,7 @@ private:
     };
     std::vector<LinkHit> link_hits_;
     std::vector<LinkStrike> strikes_;
+    std::optional<std::array<std::uint32_t, coop::protocol::kStrikeKindWords>> scream_kind_;  // (ScreamKindSeen)
     bool in_event_ = false;  // issue 200: SetEvent
     std::uint64_t event_end_ = 0;  // when the last event here ended (SetEvent)
     bool event_ours_ = false;  // G1: our Link is in it (SetEvent's ours)

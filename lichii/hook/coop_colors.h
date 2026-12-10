@@ -181,9 +181,34 @@ using HurtLooks = ModelLooks<Hurt>;
 // (from their PVP_RESULT: a nut's stun taken, for its time). The bodies are looked up each frame (a copy's shown
 // body may change), and a body that had the look and has it no more (the stun over, or another body shown now) gets
 // the 0 once. Not thread-safe: one owner (CoopPvpStunGame, under its lock).
-// F1: an AS command name that is the Player's paralysis pose (the standing Paralysis_St* of Paralyze 149,
-// reports/down-crawl-b.md:76; coop_objects_sync.cpp reads 'Paralysis' as a no-life stun the same way).
-inline bool IsParalysisPose(std::string_view anim) { return anim.find("Paralysis") != std::string_view::npos; }
+// F1: an AS command name that is the Player's stun pose. The game's Paralyze (149, the verb our stun round asks
+// for) plays 'DamageShock' on a Player (owner5c: the victim's "our Link plays 'DamageShock' 0.5 s in (Paralyze
+// held)", and the attacker's copy follows it: "its AS leaves 'Wait' for 'DamageShock'"), not the Paralysis_St*
+// reports/down-crawl-b.md:76 guessed; SleepParalysis (239, a ReDead's scream) plays 'Paralysis*'. Both are a held,
+// no-life stun pose (coop_objects_sync.cpp reads 'Paralysis' as a no-life stun the same way).
+inline bool IsParalysisPose(std::string_view anim) {
+    return anim == "DamageShock" || anim.find("Paralysis") != std::string_view::npos;
+}
+// F1: the anim of the shown body (the slot whose actor is `body`, PlayerStuns' body_of), nullptr when no slot holds
+// it. Matched by actor, not by the slot's number: while a player's real Player is parked (row 11 native mode) their
+// _Pvp look donor (kDonorBase + n) is the shown body and plays the poses, and the parked Player's own slot keeps a
+// stale anim (owner5c u3: the only DamageShock line was donor P66's, so a look by slot number 2 never went on).
+// owner8 (boomerang stun not blue on the attacker's screen): the slot's player command (their_anim) first, its last
+// play (anim_name) only when there is none. A body the pose copy moves has its anim_name cleared (coop_puppet.cpp:
+// "what the slot last played is forgotten"), and a real Player twin is run by the game, not played: both read '' while
+// they visibly show the stun ("never showed the stun pose in 2000 ms (last '')", rc-0140 game 1).
+template <class Slots>
+const std::string* ShownAnim(const Slots& slots, std::uint64_t body) {
+    if (body == 0) {
+        return nullptr;
+    }
+    for (const auto& slot : slots) {
+        if (slot.actor == body) {
+            return slot.their_anim.empty() ? &slot.anim_name : &slot.their_anim;
+        }
+    }
+    return nullptr;
+}
 
 class PlayerStuns {
 public:
@@ -208,6 +233,7 @@ public:
     void EndAll() {
         until_ms_.clear();
         on_pose_.clear();
+        pose_notes_.clear();  // (a scene change: no stale note line after it)
     }
     bool On(std::uint8_t key, std::uint64_t now_ms) const {
         const auto it = until_ms_.find(key);
@@ -227,12 +253,18 @@ public:
         std::set<std::uint64_t> shown;
         for (auto it = until_ms_.begin(); it != until_ms_.end();) {
             if (now_ms >= it->second) {
+                if (const auto p = on_pose_.find(it->first); p != on_pose_.end() && !p->second) {
+                    pose_notes_.push_back({it->first, false});  // the time ended, the pose never came
+                }
                 on_pose_.erase(it->first);
                 it = until_ms_.erase(it);
                 continue;
             }
             if (const auto p = on_pose_.find(it->first); p != on_pose_.end()) {
                 if (pose_ok(it->first)) {
+                    if (!p->second) {
+                        pose_notes_.push_back({it->first, true});
+                    }
                     p->second = true;
                 } else {
                     if (p->second) {  // the pose left paralysis: free again
@@ -259,8 +291,18 @@ public:
         return out;
     }
 
+    // F1 log notes (one per on_pose look): seen = the body first showed the stun pose (the look goes on); not
+    // seen = the look's time ended without it (the victim's game refused the round, or the pose is not one
+    // IsParalysisPose knows). Taken (cleared) by the caller.
+    struct PoseNote {
+        std::uint8_t key;
+        bool seen;
+    };
+    std::vector<PoseNote> TakePoseNotes() { return std::exchange(pose_notes_, {}); }
+
 private:
     static constexpr std::uint64_t kForever = ~std::uint64_t{0};
+    std::vector<PoseNote> pose_notes_;
     std::map<std::uint8_t, std::uint64_t> until_ms_;
     std::map<std::uint8_t, bool> on_pose_;  // F1: looks shown only on the paralysis pose (true: seen it)
     std::set<std::uint64_t> shown_;  // bodies given the look last frame

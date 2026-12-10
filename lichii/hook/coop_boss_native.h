@@ -450,6 +450,9 @@ struct Counts {
     std::uint64_t copy_own_move = 0;  // row 222: a copy's own asks of the owner's move run in the game (OnActionVerb)
     std::uint64_t own_move_renamed = 0;  // row 222: ... with its plug set to the owner's variation
     std::uint64_t owner_move_left = 0;   // row 222: the owner's repeats of a move the copy's own asks run, left out
+    std::uint64_t part_holds = 0;  // fix-discord-u16-b1: a copy's owner changes held while a part of it died here
+    std::uint64_t part_hold_own = 0;      // fix-discord-u16-b1-3: ... ended because its own game went on
+    std::uint64_t part_held_already = 0;  // fix-discord-u16-b1-3: a held brain verb its own game took (or passed) meanwhile, left out
     std::uint64_t brain_applied = 0;  // owner's brain verbs put into a copy
     std::uint64_t brain_came = 0;     // owner's brain verbs a copy took from its queue (a change, or a resync's state);
                                       // one queued and then replaced by a resync is not counted
@@ -629,6 +632,14 @@ public:
     void SetEvent(bool running);
     // design-pause-run-v2 phase 3: the boss and boss-part actors the table knows now (for BossEventHolds).
     std::vector<std::uint64_t> Actors() const;
+    // bsc-watch (design-boss-sync-complete phase 1): each copy's brain verb as its last step read it and its owner's
+    // latest (only copies with both). Read only.
+    struct CopyVerb {
+        std::uint64_t actor = 0;
+        std::int32_t ours = 0;
+        std::int32_t owner = 0;
+    };
+    std::vector<CopyVerb> CopyBrainVerbs() const;
     // Our game took a hit of its own on this copy that took no life (the Objects walk: its Life's last hit id
     // moved, not to one we replayed, and OwnHitTookLife is false; or our shot ended at it; or, `stun`, its own stun
     // plays here, row 169: Sync::TakeOwnStuns, every walk while it plays). design-enemy-sync phase 6: no own time
@@ -722,6 +733,22 @@ public:
     // wait as a stuck move (Geno's first boss run: Gohma asleep, "stuck, its AI chooses again" twice before
     // anyone was in her room). A body that lost life in our sight is in its fight whatever the list says.
     void SetNotBegun(std::vector<std::string> bodies);
+    // fix-discord-u16-b1 (Barinade, a guest crash: memset through a null ModelBind from
+    // ExecuteBarinadeJellyfishActionUnstick): the boss actors whose part is dying in our game now (read at life 0 here,
+    // its actor still on our walk; CoopObjects Sync::BossesWithPartsDying, every walk). A copy named here takes none of
+    // its owner's changes until that part is gone (its own death deletes it) or kPartHoldSteps have passed: its game
+    // only goes on to the next phase once the part is gone, and the next phase's own code (her Unstick) runs over
+    // every part it still lists. The owner's phase verb came 5 lines after our last jellyfish's death began.
+    void SetPartsDying(std::vector<std::uint64_t> bosses);
+    // fix-discord-u16-b1-3: 3 s (a jellyfish is gone ~2 s after its death; Sync names a part for kPartDyingUs at
+    // most). The hold also ends at once when the copy's own game goes, from the brain verb it had when the hold
+    // began, to one of the held owner's brain verbs: its game went past the part by itself (Twinrova's fusion).
+    static constexpr std::uint64_t kPartHoldSteps = 180;
+    // The copies SetPartsDying holds now (their blackboard keys are not put back meanwhile: CoopBrainState runs_own).
+    std::vector<std::uint64_t> CopiesHeldForParts() const;
+    // fix-discord-u16-b1-3: the copies whose blackboard keys stay their own now (CoopBrainState's runs_own, set by
+    // CoopObjects every walk): CopiesRunningOwn and CopiesHeldForParts, each actor once.
+    std::vector<std::uint64_t> CopiesKeepingOwnKeys() const;
 
     // The game's Life step (patch 0007, any game thread), after every other
     // change to the frame's damage `sum`: for a copy boss's Life component
@@ -884,6 +911,7 @@ private:
         bool have_mine = false;
         // Copy: the owner's latest, and its changes still to make here.
         std::optional<BossBsa> wanted;
+        std::optional<std::int32_t> read_brain;  // bsc-watch: the brain verb its last step read (StepOne)
         std::optional<BossVariants> wanted_variants;  // row 222 part 2: the owner's, with `wanted`
         // Owner (row 222 part 2): the variations of our action changes in mine.recent, and of our action now.
         std::vector<BossVariant> mine_variants;
@@ -891,6 +919,9 @@ private:
         struct Due {
             BossChange change;
             bool resync = false;  // the state now, not a call the owner made: skipped when already so
+            // fix-discord-u16-b1-3: waited out a part hold (HoldsForParts): a brain verb the copy's own game went
+            // to meanwhile is skipped as already so (forced again it would start that phase a second time).
+            bool part_held = false;
             bool counted = false; // (a brain verb: counted in brain_came once, also when asked again)
             std::optional<std::string> variant = std::nullopt;  // row 222 part 2: an action's, the owner's (nothing: not known)
             std::array<std::optional<coop::protocol::Vec3>, 3> variant_places{};  // row 222: a named ask's places
@@ -968,6 +999,9 @@ private:
         bool dying = false;                // its death has begun (SetDying, or Boss::own_death): its own game runs it
         bool body_dead = false;            // a boss body's Boss::own_death (kept through SetDying)
         bool plain = false;                // (Boss::plain)
+        std::uint64_t part_hold_since = 0;  // fix-discord-u16-b1: the step its hold began (0: none)
+        bool part_hold_spent = false;       // ... held kPartHoldSteps: not again until no part of it is dying
+        std::optional<std::int32_t> part_hold_verb;  // fix-discord-u16-b1-3: its brain verb when the hold began
         // Owner (row 149): the move it holds now (animation, brain verb, last action verb, life), since which
         // step, the action requests its AI made since, and how often it was re-chosen in this move. `rechoose`:
         // Step sets its brain verb again (a stall, or a copy just made ours whose AI did not run its body).
@@ -1114,6 +1148,10 @@ private:
     bool Dying(std::string_view name) const;
     std::vector<std::string> not_begun_;  // the bodies whose fight has not begun here (SetNotBegun)
     bool NotBegun(std::string_view name) const;
+    std::vector<std::uint64_t> parts_dying_;  // fix-discord-u16-b1 (SetPartsDying)
+    bool PartDying(const Entry& e) const;
+    // (StepOne: true while the copy's owner changes wait; `now` its brain verb read this step, if `read`)
+    bool HoldsForParts(Entry& e, bool read, std::int32_t now);
     void Release(std::uint64_t component);  // its held_life_ slot: let die
     std::uint64_t steps_ = 0;      // Step calls (game frames)
     struct ShotEnd {

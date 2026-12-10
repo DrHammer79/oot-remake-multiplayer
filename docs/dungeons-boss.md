@@ -750,6 +750,32 @@ Not proven in a game yet: the probe run (two games, hs-twinrova-native) must sho
 `N owner's put in, M own skipped` in the copy's, and both games' sisters in the same attack through a forced
 hand-over.
 
+## Mirror Shield state: the manager reads the shield of the player who reflected (fix-twinrova-0140, 0.14.0)
+
+Phase 1 of Twinrova moves on when her battle manager (Enemy_KotakeKoumeBattleManager) sees the Mirror Shield of the
+actor it targets charge and fire: its AI query QueryKotakeKoumeGetBattleTargetMirrorShieldState (calc main+0x2a455e0)
+asks main+0x3062350, which reads the target's EquipmentUser slot 4 (the shield) and returns the shield's state
+(`[[[shield+0x270]+0x3c8]+0x31c]`, 0 with no shield). With one manager for every game (above), that manager is the boss
+owner's, and it reads the shield of the actor it targets in the owner's game: the owner's own Link, or another player's
+copy, whose shield never charged (the beam hit that player's real shield, in their game). The first blast's hit is
+replayed (row 178), but the state after it never came: the sisters circled in their runprovoke
+(`Move_Attack_Charge`, "25 s with no hit: stuck") until the room was left (player log 20261209-060645, report #532).
+
+- Each player sends their Link's shield state in PLAYER_SAMPLE component 11 (`shield_state`, u32; no protocol bump,
+  older builds skip it), read by the same chain (coop/host/mirror_shield.hpp, PlayerReader); a change sends a sample.
+- main+0x3062350 has one caller, the query. It runs in wrap 13 (HOS_COOP_WRAP_BOSS_SHIELD; v3 patch 0083, patches-v4
+  0037 site coop.wrap.bossShield). Phase 0 finds the target (the link x0 points at); phase 1, when the target is
+  another player's copy (CoopNativeGuard::CopyOf), answers that player's carried state (lichii/hook/coop_boss_shield.h);
+  a player who sent none (an older build) keeps the game's answer. Our own Link and every other actor keep the game's.
+- Log: `coop: bosses: Twinrova's Mirror Shield query wrapped` at the start; one line per change of target or answer,
+  `Mirror Shield query: target P<n>'s copy, answered <s>` or, for our own Link, the game's state beside the module's
+  own read of the same chain (they must agree: the proof that what each player sends is what the game reads).
+- Related: the stage-2 shield blast reads the same query. Tests: mirror_shield_test (the chain over fake memory),
+  codec_test (component 11), module_test (patches, wrap 13, the answer).
+
+Not proven in a game yet: two games, Spirit Temple boss room with a Mirror Shield; the copy player reflects a beam into
+a sister and the fight goes on to the next phase.
+
 ## Variations: the owner's attack variation reaches every copy (row 222 part 2, Twinrova's fire/ice)
 
 A boss move asked "by plug" carries a short name the game adds to the action's command (main+0xbe070 builds
@@ -1386,3 +1412,50 @@ rule.
 to an unready finder), `objects_test` (row 303: the names; under her, 6 m across, ours already). In game:
 `tools/autotest/ingame/test_boss_stuck.py` (B, not her owner, looks up under her: she must leave the ceiling within the
 solo trigger's wait; then the fight, both world lists every second, the kill and her death in both).
+
+## Leftover boss keys: who writes them (boss-sync-complete phase 5, read only, 0.14.1)
+
+Read gate for phase 6 (bsc-leftover-rows). Sources: the RomFS AI dumps in coord `reports/design-boss-sync-adult2-tools/out`
+(Ganon, Ganondorf, Twinrova; the BB lists in its `scan-*.txt`), Phantom Ganon's in `design-boss-sync-adult1-tools/out`, his
+painting dumped with the same `dump.py` into `reports/bsc-leftover-read-tools/out`; code at release-0140 5aa97e49a.
+Rule: a key gets a row (`coop_brain_state.h` kKeys) only with a writer in the boss's own trees and a reader whose
+effect differs on a copy; no writer = stays per game. **Result: no row is proven, so phase 6 has nothing to build.**
+
+- **Ganon, `DungeonBossGanon_IsRequestedMiddleDemo`:** written by action.root [37] (command
+  `ChargeAttack:DoubleAttack_Demo`, on the AS trigger `QueryASGetTriggerEventFadeStart` [35]) and brain.root [37] (Leave
+  of the `BossCommon.StartEvent 'MiddleDemo'` state [38]). Read by nothing: it is in no Ganon .ainb's blackboard list
+  and no condition names it. No row.
+- **Ganon, `DungeonBossGanon_IsStartMiddleDemoStartAction`:** written by brain.root [107] (Enter) / [168] (Leave) of
+  state [106], under the `CurrentSequenceType` selector (already carried, `coop_brain_state.h`:326), and action.root [40]
+  (`ExecuteOnce=False`, inside the same demo attack). One reader: utility.root [78], and only while
+  `QueryEventMemberIsEventMemver` [52] is true (an event plays): look-IK off + whole-body animation [25]. Cosmetic,
+  inside an event, and it follows a carried key in each game. No row.
+- **Ganon, `DungeonBossGanon_CurrentEffectType`:** no `ExecuteBlackboardSet*` names it in any Ganon tree. Only
+  utility.root holds it, where the native node [58] `ExecuteDungeonBossGanonEffectTypeProc` (no parameters in the
+  dump) is the only candidate. No writer in the trees: it stays per game (his effects). No row.
+- **Ganon's middle scene:** the brain asks `'MiddleDemo'` [33], but his `DungeonBossCommonParam` names only `Die`
+  (`InsideGanonCastle_Dungeon_Boss_GetMasterSword` at 1% life; `Default` names none). That event is already shared
+  (`coop_boss_scenes.cpp`:41 "Ganon (the sword falls)"). The demo attack's body and animation come from the owner's samples.
+- **Ganondorf's `Parry` on a copy:** action.root command `Parry` [0] (`action.parry.module`). Its rally state is
+  module-local (`BlackboardType=0`: `ParrySuccessNum` [25], `CurrentRallyNum` [152], `NextParryType` [112]/[36],
+  `IsReflectedOnce` [37]) or AS-side (type 3: `ParryASPlayRate` [49]/[57]). None of these is an actor key that kKeys
+  can carry. A copy's own volley already runs: `NoteOwnRally` (`coop_boss_native.h`:643-650,
+  `coop_objects_sync.h`:776-784, enemy-sync phase 6) lets the copy's own `Parry*` / `LightBallDamage_*` run when our
+  Link sends the ball back. The "Open" note in `docs/boss-multiplayer.md` (Ganondorf, row 211) is older than that path.
+  Not seen in a game. No row.
+- **Phantom Ganon's painting (P1):** `Obj_ForestTemple_PhantomGanonPainting_A_01.root`: its state is the native
+  `SelectorPhantomGanonAppearPointActor` [12] (Appear / Disappear / BattleStartDisappear / Dummy), told by its own
+  game's Phantom Ganon (`ExecutePhantomGanonRequestAppearPointShuffle`, LandBattle actionseq [7];
+  `OneShotPhantomGanonRequestSendDisappearNotification` in his disappear, disappearbackwards and interruptsmalldamage
+  modules). Its light and sound are its own nodes: `ExecuteModelRigLightIntensity` [43], `ExecutePhantomGanonPaintingProc`,
+  XLink emit/fade, `ExecuteControlPhantomGanonRunSE` [67], AS `BrushStroke_Move`. Its keys
+  (`PhantomGanonAppearPointActor_IsTrig*`) are written by its own tree every frame from [12]. So the lit state is its own AI
+  and effects, not his AS slot 0. Nothing outside its own game writes it: per game, cosmetic (the riders are grouped,
+  "His painting show follows him" above). No row (the same as adult1 r6).
+- **Twinrova, `Twinrova_MoveDir` / `_CurrentTargetPosIndex` / `_PreTargetPosIndex`:** written (`ExecuteOnce=True`) from
+  the native `QueryTwinrovaSelectMoveTargetPos` [114] (`OutputOnlyOnEnter`) in the LandBattle actionseq ([115]/[84]/[13],
+  [131]/[130]/[129]), _Middle and _Climax (same nodes), and rushattack.module [102]/[17]. Read by run.module (MoveDir to the
+  AS-side `FlyMoveDir` [6]) and rushattack.module (`FlyMoveDir` [103], the index to `TargetPos` [19]). On a copy her
+  place is the owner's samples and a put-in names the owner's places (`coop_boss_native.h`:213-225). After a hand-over the
+  new owner's actionseq picks again when it enters. A proven effect is at most the fly lean. No row. They stay watch keys
+  (`coop_brain_state.h`:377-379), so the boss watch (phase 1) shows any drift.

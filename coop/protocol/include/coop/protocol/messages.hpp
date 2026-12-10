@@ -239,6 +239,7 @@ enum class MessageType : std::uint16_t {
   kill_credit = 572,
   horse_hit = 575,  // 575 to 579: hits on another player's Epona (docs/protocol.md, "Horse hits")
   emote = 615,  // 615 to 619: emotes and pings (docs/protocol.md, "Emotes")
+  player_name = 630,  // 630 to 634: names (docs/protocol.md, "Changing the name")
 };
 
 // PLAYER_SAMPLE component ids.
@@ -253,6 +254,7 @@ enum class SampleComponent : std::uint16_t {
   as_vars = 8,  // row 307: AsVars (older builds skip it as unknown)
   as_ints = 9,  // row 324: AsVars::ints, s32 each (older builds skip it as unknown)
   as_move = 10,  // row 380: AsVars::move, u8 count + f32 each + u32 bits (older builds skip it as unknown)
+  shield_state = 11,  // fix-twinrova-0140: u32, the Link's Mirror Shield state (older builds skip it as unknown)
 };
 
 // PLAYER_EQUIP component ids. 1 to 8 are the game's equipped actor names
@@ -475,6 +477,16 @@ struct PlayerJoined {
   std::uint8_t player_number = 1;  // 1 to 4
   std::string nickname;
   bool operator==(const PlayerJoined&) const = default;
+};
+
+// PLAYER_NAME (630): a player's new nickname in a running session. A client sends it with player 0; the
+// server checks the name as it checks HELLO's, keeps it and sends it to every player with the sender's
+// number, the sender included. A name it refuses is answered to the sender alone with the name it still has.
+// A reader that does not know the type skips it.
+struct PlayerName {
+  std::uint8_t player_number = kPlayerSelf;  // 0 from a client, 1 to 16 from the server
+  std::string nickname;                      // 1 to kMaxNicknameChars
+  bool operator==(const PlayerName&) const = default;
 };
 
 enum class LeaveReason : std::uint8_t {
@@ -746,6 +758,9 @@ struct PlayerSample {
   std::optional<Age> age;
   std::optional<Animation> animation;
   std::optional<AsVars> as_vars;
+  // fix-twinrova-0140 (component 11, no bump): the sender's Link's Mirror Shield state, as the game's main+0x3062350
+  // returns it (coop/host/mirror_shield.hpp; 0 with no shield). Nothing: an older sender or a failed read.
+  std::optional<std::uint32_t> shield_state;
   bool operator==(const PlayerSample&) const = default;
 };
 
@@ -2772,7 +2787,7 @@ using Message = std::variant<Hello, Welcome, Refused, PlayerJoined, PlayerLeft,
                              BossScene, BossHeart, PlayerLook, SwitchState, JoinKnock, JoinAllow,
                              BombTake, BombAnswer, BombShare, LiftAsk, LiftAnswer, LiftPlace,
                              LiftShare, PvpStrike, PvpResult, PvpNative, BossAlive, Emote, PartyWaitMode, NaviSample, NaviState,
-                             PlayerInput, PlayerForm, FormMoves, KillCredit, HorseHit>;
+                             PlayerInput, PlayerForm, FormMoves, KillCredit, HorseHit, PlayerName>;
 
 MessageType type_of(const Message& message);
 

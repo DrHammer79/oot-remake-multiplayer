@@ -50,7 +50,6 @@ struct Row {
     bool has_files = false;
     bool has_code = false;
     bool can_switch = false;  // SetOn works; when not, `note` says why
-    bool can_move = false;    // Move works
     std::size_t settings = 0;
     std::string note;         // a problem or a hint in plain English; empty: none
 };
@@ -123,6 +122,12 @@ public:
 
     std::vector<Row> Rows() const;
     bool SetOn(std::string_view name, bool on, std::string* problem = nullptr);
+    // The module's own switch (a randomizer seed, the seed gate), not the player's: SetOn is the page's. v4: through
+    // the Squadala window when it can edit, else (a game the kit starts has no window) asked at the next start
+    // (CoopProfileMods::AskAtStart: the boot call makes it before the game reads the list) and sent to a window that
+    // comes in this run. Either way the row shows it at once (Rows' `on`; on_now stays this run's, so "Restart
+    // needed"), so a caller that plans from the rows asks once. v3: SetOn.
+    bool AskOn(std::string_view name, bool on, std::string* problem = nullptr);
     // A mod whose row is always on (the randomizer's control mod: its own On setting is the switch, row 470). Switched
     // on now when its row was off (saved), then SetOn(off) is refused and its row cannot be switched. True when its row
     // was off. No manifest field: a mod cannot pin itself.
@@ -148,6 +153,10 @@ public:
     // One of the host's values as it came, also for a key no manifest of this game has (the randomizer's hand_seed):
     // nullopt when not a guest or the host sent none.
     std::optional<std::string> HostValue(std::string_view id, std::string_view key) const;
+    // A shared setting whose host value is never kept as this player's own (SetHostValues keeps the others'): leaving
+    // the co-op game brings the player's own saved value back. For a switch the player opts in to (Enemy forms,
+    // forms-default-off-0140 r2: a guest of a host with forms on must not have them on in their own games after).
+    void KeepOwn(std::string_view id, std::string_view key);
 
     Restart RestartNeeded() const;
     // Something changed a mod's files under the running game (the randomizer made a new seed): a restart is needed
@@ -210,15 +219,22 @@ private:
     bool ModuleOnlyLocked(const Mod& m) const;
     bool ModuleOnlyIdLocked(std::string_view id) const;   // locked: the row with that IdOf is module-only
     void DropModuleOnlyLocked(State& state) const;        // locked: module-only rows taken out of state.off
+    void ApplyAskedLocked();                              // locked, v4: asked_ over state_ (dropped once the list has it)
+    // locked, v4: m's earlier ask is done with: out of asked_ and when_window_, and (`file`) out of the profile's
+    // coop-switch.txt, so the next boot never makes an older choice. True when there was one in asked_ or when_window_.
+    bool ForgetAskLocked(const Mod& m, bool file);
 
     const std::filesystem::path root_;
     const Hooks hooks_;
     const Profile p4_;
     const bool v4_;
     bool list_ok_ = true;                           // v4: profile.json is a list
+    CoopProfileMods::List list_;                    // v4: profile.json as last read (PlaceOwnPacks)
     std::string read_only_;                         // v4: the window said edits cannot be made now (safe start)
     std::map<std::string, std::string> ids_;        // v4: row name -> profile id
     std::vector<std::pair<std::string, bool>> when_window_;   // v4: SetWhenWindow's, by row name
+    std::vector<std::pair<std::string, bool>> asked_;         // v4: AskOn's (and the boot's leftovers), by row name, until
+                                                              // profile.json has them
     struct WhenIds {
         std::vector<std::pair<std::string, bool>> ids_on;
         std::function<void(bool ok)> done;
@@ -239,6 +255,7 @@ private:
     std::map<std::string, std::string> skipped_;         // name -> why: its code crashed or hung the last start
     std::vector<SettingFn> on_setting_;
     std::vector<std::string> pinned_;                    // PinOn
+    std::vector<std::string> keep_own_;                  // "id\nkey": KeepOwn
     std::optional<std::map<std::string, std::string>> host_values_;  // id + newline + key -> the host's value
 };
 

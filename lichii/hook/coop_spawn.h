@@ -207,6 +207,11 @@ public:
     bool BombShare() const { return bomb_share_; }
     // Present thread, before Tick: the pouch's "Bomb" count (a stash).
     void SetPouch(std::optional<int> count, std::uint64_t now_us) { pouch_.Read(count, now_us); }
+    // fix-owner5b-u4, present thread, before Tick: the pouch's "Bombchu" count (a bombchu put away).
+    void SetChuPouch(std::optional<int> count, std::uint64_t now_us) { chu_pouch_.Read(count, now_us); }
+    // fix-owner5b-u4, present thread, before Tick: where the other players' puppets are drawn here (their number,
+    // CoopPuppet::ShownPlace), for our bombchus' touch (CoopBombShare::ChuTouches). Empty: none known.
+    void SetPuppetPlaces(std::vector<std::pair<std::uint8_t, Vec3>> places) { puppet_places_ = std::move(places); }
     // Present thread, before Tick (bomb-putaway-0131): the copies (Copy::key) our Link's Lifter holds now, as the
     // director read them on the game's thread (Director::LiftedByUs): the game's own word on our lift.
     void SetLiftedByUs(std::set<std::uint64_t> keys) { lifted_by_us_ = std::move(keys); }
@@ -216,6 +221,9 @@ public:
     void SetOurHeld(std::optional<CoopLiftPlayer::GameHeld> held) { our_held_ = held; }
     // Row 501 F3a, present thread, before Tick: the copies live as their held stand-in (Director::HeldStandInsLive).
     void SetHeldStandIns(std::set<std::uint64_t> keys) { held_stand_ins_ = std::move(keys); }
+    // fix-owner5c-u6, present thread, before Tick: the pack has a usable held bombchu stand-in
+    // (Director::HeldStandInReady): another player's held bombchu is made as it, else not made (HiddenWhileHeld).
+    void SetHeldChuStandIn(bool has) { held_chu_stand_in_ = has; }
     // Our taken bombs whose fuse ran out this Tick: the director sets their
     // life to 0 (the game's own explosion) if the actor still has `vtable`.
     const std::vector<Doomed>& BlowOwn() const { return blow_own_; }
@@ -405,6 +413,7 @@ private:
         bool blown = false;
         std::uint64_t vtable = 0;
         bool flower = false;  // row 332: a lifted bomb flower fruit (placed: never handed on, never deleted)
+        bool touched = false;  // fix-owner5b-u4: our bombchu touched a puppet and was blown (`blown` too)
     };
     struct Remote {
         std::uint64_t key = 0;
@@ -423,6 +432,7 @@ private:
         bool blasted = false;         // added to TheBlasts once
         bool landed = false;          // counted in landed_ once (issue 166)
         bool impacted = false;        // its impacts asked for once (issue 166)
+        bool hidden_said = false;     // fix-owner5b-u4: "held, not made here" said once for this key
         bool effect_asked = false;    // its hit effect was asked for once (issue 166)
         std::string effect;           // ... and, in copy mode, the key its copy plays from then on
         std::string sound;            // ... and its landing sound's key (HitSound)
@@ -549,9 +559,12 @@ private:
     std::vector<coop::protocol::Message> bomb_inbox_;  // under inbox_mutex_
     CoopBombShare::Takes takes_;
     CoopBombShare::PouchWatch pouch_;
+    CoopBombShare::PouchWatch chu_pouch_;  // fix-owner5b-u4: SetChuPouch
+    std::vector<std::pair<std::uint8_t, Vec3>> puppet_places_;  // fix-owner5b-u4: SetPuppetPlaces
     std::set<std::uint64_t> lifted_by_us_;  // SetLiftedByUs
     std::optional<CoopLiftPlayer::GameHeld> our_held_;  // SetOurHeld (row 390)
     std::set<std::uint64_t> held_stand_ins_;  // SetHeldStandIns (row 501 F3a)
+    bool held_chu_stand_in_ = false;          // SetHeldChuStandIn (fix-owner5c-u6)
     CoopBombShare::Announce announce_;
     std::vector<Doomed> blow_own_;
     std::vector<std::string> bomb_notes_;
@@ -704,6 +717,8 @@ public:
     std::set<std::uint64_t> LiftedByUs() const;
     // Row 501 F3a (design-fix-501 F3 a2): the copies (Copy::key) live as their held stand-in this frame.
     std::set<std::uint64_t> HeldStandInsLive() const;
+    // fix-owner5c-u6: the pack has `actor`'s held stand-in (HeldStandIn) and it was not dropped kStandInTries times.
+    bool HeldStandInReady(std::string_view actor) const;
     // Row 390: what our Link's Lifter held at the director's last step (its state and held actor id); nothing
     // when it could not be read (no Link yet).
     std::optional<CoopLiftPlayer::GameHeld> OurHeld() const;

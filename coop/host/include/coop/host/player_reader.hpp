@@ -45,10 +45,16 @@ struct PlayerReading {
   // G1 (event_owner.hpp): whose the running event is. The reader cannot know (it reads one game
   // frame); the hook's EventOwnerTracker sets it. `ours` by default: what event_running meant before.
   EventWhose event_whose = EventWhose::ours;
+  // U13 round 2: that `ocarina` kind is the free play by the game's Dm_SY_Ocarina request (EventOwnerTracker::
+  // FreePlayByRequest), not by our Link's animation. The hook's tracker sets it with event_whose.
+  bool free_play = false;
   std::optional<protocol::Animation> animation;  // AS command in the main slot
   // Row 307: the AS variables the 'Move' blend reads (coop/host/as_vars.hpp). Read only by a reader given an
   // AsVarsMemo (the sampler's); nothing otherwise or when a read failed.
   std::optional<protocol::AsVars> as_vars;
+  // fix-twinrova-0140: the Link's Mirror Shield state (coop/host/mirror_shield.hpp), sent in PLAYER_SAMPLE component
+  // 11; nothing when no Link was found or a read failed.
+  std::optional<std::uint32_t> shield_state;
   std::optional<protocol::Equipment> equipment;  // what the player wears
   // PLAYER_STATUS's away bits (docs/protocol.md), which the reader cannot see in one frame of memory: the hook sets
   // them from the game's own state (docs/puppet.md, "Away"). Nothing: not known in this build (kept as 0, never sent).

@@ -218,6 +218,71 @@ const char* TabName() {
     return "Lobby";
 }
 
+namespace {
+
+constexpr int kNativeTurn = -1;   // (a queued ZL / ZR: not one of hos_coop_menu.h's events)
+std::mutex g_native_mutex;        // the queue and the snapshot below; nothing is called while it is held
+std::vector<std::pair<int, int>> g_native_queued;
+std::uint64_t g_native_sent = 0, g_native_done = 0;
+Native g_native;
+bool g_native_shown = false;      // (NativeTick only) SHOW came and no HIDE since
+
+}  // namespace
+
+void NativeInput(int event, int arg) {
+    std::lock_guard lock(g_native_mutex);
+    if (g_native_queued.size() < 64) g_native_queued.emplace_back(event, arg);   // (one frame's presses)
+    ++g_native_sent;
+}
+
+void NativeTurn(int dir) {
+    NativeInput(kNativeTurn, dir);
+}
+
+Native NativeNow() {
+    std::lock_guard lock(g_native_mutex);
+    Native n = g_native;
+    n.fresh = g_native_done == g_native_sent;
+    return n;
+}
+
+void NativeTick() {
+    std::vector<std::pair<int, int>> queued;
+    std::uint64_t sent = 0;
+    {
+        std::lock_guard lock(g_native_mutex);
+        queued.swap(g_native_queued);
+        sent = g_native_sent;
+    }
+    for (const auto& [event, arg] : queued) {
+        if (event == kNativeTurn) {
+            MenuTurn(arg);
+            continue;
+        }
+        MenuInput(event, arg, 0);
+        if (event == HOS_COOP_MENU_SHOW || event == HOS_COOP_MENU_HIDE) {
+            g_native_shown = event == HOS_COOP_MENU_SHOW;
+            std::lock_guard lock(g_mutex);
+            g_tab.SetChatRows(g_native_shown ? arg : 0);   // (the native list windows the chat; the window scrolls)
+        }
+    }
+    Native n;
+    if (g_native_shown) {
+        if (queued.empty()) Refresh(false);   // (a press refreshed already)
+        std::lock_guard lock(g_mutex);
+        n.top = g_tab.Top();
+        n.page = g_tab.view();
+        n.at_top = g_tab.page() == Page::kTop;
+        for (std::size_t r = 0; r < n.top.rows.size(); ++r) {
+            n.preview.push_back(g_tab.Preview(r));
+            n.help.push_back(g_tab.Top(r).help);
+        }
+    }
+    std::lock_guard lock(g_native_mutex);
+    g_native = std::move(n);
+    g_native_done = sent;
+}
+
 // The tab's page, refreshed (the session's reads: the network lock, then this tab's), and whether Back on it goes
 // somewhere (a player's page: the list). The game's main thread only (CoopPause::Tick): never the present's (row 279).
 bool MenuView(CoopPauseMenu::View* out, bool* back_taken) {

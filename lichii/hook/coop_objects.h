@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "coop_boss_watch.h"  // bsc-watch: CoopBossWatch::Read
 #include "coop_hit_taken.h"  // CoopHitReplay::TakenCopy
 
 namespace Core {
@@ -26,6 +27,10 @@ class Session;
 }
 namespace coop::net {
 struct Event;
+}
+
+namespace CoopPuppet {
+class Guest;
 }
 
 namespace CoopObjects {
@@ -126,6 +131,10 @@ void NoteOurLinkStepHit(std::uint64_t print, const std::array<std::uint32_t, 0x9
 // flash, sparks and sound, nothing is taken. Any thread.
 void ReplayOnCopy(std::uint64_t actor, std::int32_t amount, const std::array<float, 3>& at,
                   const std::array<std::uint32_t, kPvpKindWords>& kind);
+// design-owner5c-u10 (any thread; `guest` only reads; no Director lock): whose form made a hit whose attacker the game
+// names `attacker`: 0 our live form or a piece it holds (CoopEnemyFormsGame::OurFormActor / IsForm), n player n's live
+// Foe copy or a piece it holds (CoopFormCopiesGame::FoeCopyOf, the Foe is their LivePvpActor), nothing for any other.
+std::optional<std::uint8_t> FormerOfAttacker(CoopPuppet::Guest& guest, std::uint64_t attacker);
 // design-form-damage D1 step 2 (coop_pvp_native_game.cpp): a PvP strike on our enemy form `form` (its live actor,
 // CoopEnemyFormsGame::OurFormActor) is the game's own hit on the form's Life, as the enemy copies' hits are given
 // (Mover::Hit, D10): `amount` (the hitter's game applied the enemy's defence; the form takes it as it is, N6), at `at`
@@ -180,6 +189,13 @@ void SetUnreadyBosses(std::vector<std::string> bodies);
 // The boss bodies whose death has begun in some game (player report #105): a refused hit is given to their Life
 // step after the wait (Sync::SetDying). Any thread; used by the next share.
 void SetDyingBosses(std::vector<std::string> bodies);
+// bsc-watch (design-boss-sync-complete phase 1): the newest walk's bosses (Sync::BossWatchReads) at its server time,
+// once each (nothing: no new walk since the last take; none in solo, where no walk shares). Any thread.
+struct BossWatchWalk {
+    std::uint64_t at_us = 0;
+    std::vector<CoopBossWatch::Read> reads;
+};
+std::optional<BossWatchWalk> TakeBossWatch();
 // Small keys to give back to our game (the SmallKeyNum flag of the dungeon,
 // once each): a door's lock this game opened after another player already
 // had, or at the same moment with the higher player number (docs/dungeon.md,
