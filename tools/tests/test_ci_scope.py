@@ -257,7 +257,7 @@ class RealGit(unittest.TestCase):
         run(self.repo, "git", "push", "-q", "origin", "HEAD:refs/heads/work/dev")
         self.assertEqual(cs.auto_base(), "dev")
         out, err = self.main_out("auto")
-        self.assertEqual(out, "full=false\nlongshot=false")
+        self.assertEqual(out, "full=false\nlongshot=false\nkit=false\nbuilder=false")
         self.assertIn("(base dev auto)", err)
 
     def test_auto_base_none_is_full(self):
