@@ -137,3 +137,19 @@ TEST_CASE("form drive (f): the probes print frames 0/3/6/12/30 and 0/3/6/12/60 o
     rest.Reset();
     CHECK(rest.Step(true) == std::optional<std::uint32_t>(0));
 }
+
+TEST_CASE("form drive: only the proven controller class and slot are called") {
+    constexpr std::uint64_t main = 0x8000000;
+    const std::uint64_t vt = main + addr::kControllerVtable;
+    CHECK(CallOk(main, vt, main + 0x539e20, Want::head));
+    CHECK(CallOk(main, vt, main + 0x539cd0, Want::stop));
+    CHECK_FALSE(CallOk(main, vt, main + 0x539cd0, Want::head));  // (the wrong slot for the want)
+    CHECK_FALSE(CallOk(main, vt + 8, main + 0x539e20, Want::head));  // (another class)
+    CHECK_FALSE(CallOk(main, vt, main + 0x539e20, Want::none));
+    CHECK_FALSE(CallOk(0, vt, main + 0x539e20, Want::head));
+    // The offsets as the dump reads them: the mover is a pointer at cct+0x28; speed +0x1d8, direction +0x1c0.
+    CHECK(addr::kMover == 0x28);
+    CHECK(addr::kMoverSpeed == 0x1d8);
+    CHECK(addr::kMoverDir == 0x1c0);
+    CHECK(addr::kChain == std::array<std::uint64_t, 5>{0x270, 0x50, 0x20, 0x10, 8});
+}

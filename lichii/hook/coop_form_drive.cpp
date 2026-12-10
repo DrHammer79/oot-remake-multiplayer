@@ -36,6 +36,13 @@ std::array<float, 3> DirOf(float yaw) {
     return {std::sin(yaw), 0.0f, std::cos(yaw)};
 }
 
+bool CallOk(std::uint64_t main, std::uint64_t vtable, std::uint64_t function, Want want) {
+    if (main == 0 || want == Want::none || vtable != main + addr::kControllerVtable) {
+        return false;
+    }
+    return function == main + (want == Want::head ? addr::kSetDir : addr::kSetVelocity);
+}
+
 Out Step(const In& in) {
     Out out;
     if (in.busy) {
