@@ -160,6 +160,18 @@ echo 'key-four' >"$note"; touch "$ver/fail-build"
 out=$(inst); code=$?
 check 'shaders: a build that fails after the retry: said it is tried at the next start, the install fails as before' bash -c '[[ $1 == 1 && $2 == *"tried once more at the next start"* ]]' _ "$code" "$out"
 rm -f "$ver/fail-build" "$note"
+# --- A Longshot version update: the player's own co-op files go to the new version's module home --------------------
+echo 'name = Tester' >"$ver/squadala/coop.ini"
+echo mine >"$ver/squadala/player-key.txt"
+echo mine >"$ver/squadala/coop-options.ini"
+mkdir -p "$ver/squadala/gold-race" && echo mine >"$ver/squadala/gold-race/playthroughs.txt"
+ver41=$sq/longshot-4.1.0
+mkdir -p "$ver41/squadala" && echo 'already there' >"$ver41/squadala/coop-options.ini"
+squadala_install_module "$kit" "$ver41" "$ver"
+check 'new version: the name, key and race records are carried, a file already there is kept' eq \
+    "$(cat "$ver41/squadala/coop.ini" "$ver41/squadala/player-key.txt" "$ver41/squadala/gold-race/playthroughs.txt" "$ver41/squadala/coop-options.ini" 2>&1)" \
+    $'name = Tester\nmine\nmine\nalready there'
+rm -rf "$ver41"
 
 # --- Saves: a 0.13 game in the kit comes first (a second PC user: a fresh Squadala home) ----------------------------
 mkdir -p "$kit/data/game/user/save/acct" "$kit/data/game/user/save/acct-coop"
