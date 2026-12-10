@@ -191,6 +191,7 @@ void Kids(Memory& m, std::initializer_list<std::tuple<std::uint64_t, const char*
         m.Put64(n, first);
         m.Put64(n + 8, sentinel);
         m.Put64(at + 0x20, name_at);
+        m.Put64(at + 0x28, at + 0x100);   // its memory, after the heap object
         m.Put64(at + 0x30, size);
         char text[48] = {};
         std::memcpy(text, name, std::min(std::strlen(name), sizeof text - 1));
@@ -216,8 +217,9 @@ TEST_CASE("ui heap: the child heaps are listed by name and size, and only change
     CHECK(first[1].size == 0x180000);
     auto lines = U::ChildLines({}, first);
     REQUIRE(lines.size() == 2);
-    CHECK(lines[0] == "screen heap \"CoopFormSwap_00\" 576 KB");
-    CHECK(lines[1] == "screen heap \"LoadingFade_00\" 1536 KB");
+    CHECK(lines[0] == "screen heap \"CoopFormSwap_00\" 576 KB at 0x90200100-0x90290100");
+    CHECK(lines[1] == "screen heap \"LoadingFade_00\" 1536 KB at 0x90001100-0x90181100");
+    CHECK(first[1].start == kStart + 0x1100);
     CHECK(U::ChildLines(first, first).empty());
 
     // LoadingFade_00 freed, a new screen made and CoopFormSwap_00 shrunk
@@ -226,8 +228,8 @@ TEST_CASE("ui heap: the child heaps are listed by name and size, and only change
     REQUIRE(U::Children(m.Reader(), r, second));
     lines = U::ChildLines(first, second);
     REQUIRE(lines.size() == 3);
-    CHECK(lines[0] == "screen heap \"PauseMenu_00\" 128 KB");
-    CHECK(lines[1] == "screen heap \"CoopFormSwap_00\" 256 KB");
+    CHECK(lines[0] == "screen heap \"PauseMenu_00\" 128 KB at 0x90300100-0x90320100");
+    CHECK(lines[1] == "screen heap \"CoopFormSwap_00\" 256 KB at 0x90200100-0x90240100");
     CHECK(lines[2] == "screen heap \"LoadingFade_00\" gone");
 }
 
