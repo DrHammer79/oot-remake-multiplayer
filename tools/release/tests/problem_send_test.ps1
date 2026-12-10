@@ -291,6 +291,10 @@ Check ((Read-ProblemSendState $sf2).send -eq 'off') 'problem-send.ps1 nosend'
 [System.IO.File]::WriteAllText($sf2, '{"send":"off","install":"","asked":"2026-12-01","crashes":[]}')
 $out = Invoke-Kit 'problem-send.ps1' @('-AtStart')
 Check ([bool]($out -match '\(Y/n\)') -and (Read-ProblemSendState $sf2).send -eq 'on') 'an old answer: asked once again'
+$null = Invoke-Kit 'problem-report.ps1' @('note', 'off')
+Check ((Read-ProblemSendState $sf2).note -eq 'off') 'problem-report.cmd note off'
+$null = Invoke-Kit 'problem-report.ps1' @('note', 'on')
+Check ((Read-ProblemSendState $sf2).note -eq 'on') 'problem-report.cmd note on'
 $env:OOT_COOP_KIT, $env:OOT_COOP_PROBLEM_SEND_URL, $env:OOT_COOP_PROBLEM_ADDRESS_LOOKUP = $saved
 
 # No kit script dot-sources a script whose param() names one of its own parameters (that rebinds the caller's).
@@ -325,6 +329,110 @@ Check ($st.StartsWith('stuck-20261121T200000Z.txt') -and $st -match 'C:\\Users\\
 Check ($st -match 'not found'' lines of that load: 1' -and $st -match 'Mt_Missing_Alb' -and $st -notmatch 'Before_Alb') 'with the missing files of that load only'
 Check ((Test-ProblemSendZip $stuckZip 'Testuser' 'TESTPC-01') -eq '') 'the stuck record''s zip passes the gate'
 Check ($null -eq (Add-ProblemSendReport $kit 'kit: x' @($stuckLog) @($game) 'Testuser' 'TESTPC-01')) 'and is never sent twice'
+
+# The player's note (design-auto-report-description-0141, Windows): "What happened?" after a sent crash report
+$kit3 = Join-Path $tmp 'kit3'
+New-Item -ItemType Directory -Path (Join-Path $kit3 'logs') -Force | Out-Null
+$st3 = Set-ProblemSendChoice $kit3 $true
+$q3 = Get-ProblemSendDir $kit3
+New-Item -ItemType Directory -Path $q3 -Force | Out-Null
+$rid = 'f' * 32
+$crashZip = Join-Path $q3 "20261210-120000-$rid.zip"
+New-TestZip $crashZip @{ 'problem-report.txt' = $head + '1x coop: lost <public-1>'; 'crash-record-1.txt' = "crash-x.txt`r`nboom" }
+$warnZip = Join-Path $tmp 'warn-20261210-120000.zip'
+New-TestZip $warnZip @{ 'problem-report.txt' = $head + '1x coop: lost <public-1>' }
+$s = Read-ProblemSendState (Get-ProblemSendStateFile $kit3)
+Check (Test-ProblemNoteDue $crashZip $s '2026-12-10') 'note due: a crash or stuck-load report always'
+Check (Test-ProblemNoteDue $crashZip $s '2026-12-10') 'note due: a crash report again the same day'
+$s.note_day = ''
+Check ((Test-ProblemNoteDue $warnZip $s '2026-12-10') -and $s.note_day -eq '2026-12-10') 'note due: problem lines only, the first of the day'
+Check (-not (Test-ProblemNoteDue $warnZip $s '2026-12-10')) 'note not due: problem lines only, again that day'
+Check (Test-ProblemNoteDue $warnZip $s '2026-12-11') 'note due: problem lines only, the next day'
+Check (-not (Test-ProblemNoteDue '' $s)) 'note not due: a quiet game (nothing queued)'
+$s.note = 'off'
+Check (-not (Test-ProblemNoteDue $crashZip $s)) 'note not due: note off'
+$s.note = ''; $s.send = 'off'
+Check (-not (Test-ProblemNoteDue $crashZip $s)) 'note not due: sending off'
+
+# the masking
+$nlog = New-Log 'longshot_log.7.txt' '77777777777777777777777777777777' @('[hos host] coop: player 2 joined: Saria')
+$nn = New-Object 'System.Collections.Generic.HashSet[string]'
+Get-ProblemLogNames @($nlog) $nn
+$typed = "Saria fell in the well at 192.168.1.20 and C:\Users\Testuser\game on TESTPC-01 crashed. invite code: ABCDE-FGHJK-LMNPQ. My server is myhost.duckdns.org! The end"
+$nl = @(Protect-ProblemNoteText $typed $nn 'Testuser' 'TESTPC-01')
+$nj = $nl -join ' '
+Check ($nl.Count -ge 1 -and @($nl | Where-Object { $_ -notmatch '^Note: ' -or $_.Length -gt 200 }).Count -eq 0) 'the note: "Note: " lines of at most 200 characters'
+Check ($nj -notmatch 'Saria' -and $nj -match '<name> fell') 'the note: a player''s name of the logs masked'
+Check ($nj -notmatch '192\.168' -and $nj -match '<lan-1>') 'the note: an IP address masked'
+Check ($nj -notmatch 'Testuser' -and $nj -notmatch 'TESTPC' -and $nj -match '<user>' -and $nj -match '<pc>') 'the note: user and PC names masked'
+Check ($nj -notmatch 'ABCDE' -and $nj -match '\(removed\)') 'the note: an invite code masked'
+Check ($nj -notmatch 'duckdns' -and $nj -match '\(a part with an address was left out\) The end') 'the note: a part with a host name left out, the rest kept'
+$long = @(Protect-ProblemNoteText (('word ' * 200) + 'TAIL') $null 'Testuser' 'TESTPC-01')
+Check ((($long -replace '^Note: ', '') -join ' ').Length -le 500 -and ($long -join ' ') -notmatch 'TAIL') 'the note: 500 characters at most'
+Check (@(Protect-ProblemNoteText "  `r`n`t  " $null).Count -eq 0) 'the note: only spaces is nothing'
+Check (((Protect-ProblemNoteText "a`r`nb`tc`ad" $null) -join '') -eq 'Note: a b cd') 'the note: line breaks and tabs a space, control characters out'
+
+# the note's zip
+$nz = New-ProblemNoteZip $kit3 $crashZip $typed 'kit: Squadala 0.14.1' 'Testuser' 'TESTPC-01' $nn ([datetime]'2026-12-10 11:00:00')
+Check ($nz -and (Split-Path -Leaf $nz) -match '^20261210-120001-[0-9a-f]{32}\.zip$' -and (Split-Path -Leaf $nz) -notmatch $rid) 'the note zip: its own id, named one second after its report (sorts after it)'
+$nf = if ($nz) { Read-ZipText $nz } else { @{} }
+$nlines = @("$($nf['problem-report.txt'])" -split "`r`n")
+Check (@($nf.Keys).Count -eq 1 -and $nlines[0] -eq "Squadala! problem report: player note for report $rid" -and $nlines[1] -eq 'Kit: kit: Squadala 0.14.1') 'the note zip: problem-report.txt only, the header names the report'
+Check ($nlines[2] -match '^Addresses, names, codes and passwords are masked' -and $nlines[3] -eq '' -and $nlines[4] -match '^Note: <name> fell') 'the note zip: the masking line, then the "Note: " lines'
+Check (@($nlines | Where-Object { $_ -match '^\d+x ' }).Count -eq 0) 'the note zip: no problem lines (nothing the bot counts)'
+Check ((Test-ProblemSendZip $nz 'Testuser' 'TESTPC-01') -eq '') 'the note zip passes the gate'
+$nz2 = New-ProblemNoteZip $kit3 $crashZip 'later' '' 'Testuser' 'TESTPC-01' $null ([datetime]'2026-12-10 13:00:00')
+Check ((Split-Path -Leaf $nz2) -match '^20261210-130000-') 'the note zip: named by its own time when that is later'
+Check ($null -eq (New-ProblemNoteZip $kit3 $crashZip '   ' '' 'Testuser' 'TESTPC-01')) 'an empty note: no zip'
+Remove-Item -LiteralPath $nz, $nz2 -Force
+New-TestZip "$g\note.zip" @{ 'problem-report.txt' = "Squadala! problem report: player note for report $rid`r`nKit: x`r`n`r`nNote: it broke at 203.0.113.9 for Testuser" }
+Check ((Test-ProblemSendZip "$g\note.zip" 'Testuser' 'TESTPC-01') -ne '') 'the gate stops a hand-made unmasked note'
+
+# the order: the report queued and its upload started BEFORE the window; then the note queued after it and sent
+$order = New-Object System.Collections.ArrayList
+$sentIds = New-Object System.Collections.ArrayList
+$startSend = { [void]$order.Add('send-started') }.GetNewClosure()
+$askSend = { [void]$order.Add('asked'); @{ Text = 'It froze when Saria opened the door.'; NoAsk = $false } }.GetNewClosure()
+$noGame = { $false }
+$upload = { param($z, $u, $i, $id) [void]$sentIds.Add($id); @{ Result = 'sent'; Why = 'report #9' } }.GetNewClosure()
+$r = Invoke-ProblemNote $kit3 $crashZip 'kit: x' $startSend $askSend $noGame $upload @($nlog) 'Testuser' 'TESTPC-01' 'https://reports.example.org/v1/problem-report'
+Check ($r.Due -and $r.Note -and ($order -join ',') -eq 'send-started,asked') 'the report''s upload starts before the window opens'
+Check ($sentIds.Count -eq 2 -and $sentIds[0] -eq $rid -and $sentIds[1] -ne $rid) 'the queue sends the report first, then the note'
+$sentNote = Join-Path (Join-Path $q3 'sent') (Split-Path -Leaf $r.Note)
+Check ((Test-Path -LiteralPath $sentNote) -and (Read-ZipText $sentNote)['problem-report.txt'] -match 'Note: It froze when <name> opened the door\.') 'the note sent, masked'
+# skip, time out, empty Send: nothing queued
+New-TestZip $crashZip @{ 'problem-report.txt' = $head; 'crash-record-1.txt' = 'x' }
+foreach ($a in @({ $null }, { @{ Text = ''; NoAsk = $false } }, { @{ Text = '   '; NoAsk = $false } })) {
+    $r = Invoke-ProblemNote $kit3 $crashZip '' { } $a $noGame { throw 'must not be called' } @($nlog) 'Testuser' 'TESTPC-01' 'https://reports.example.org/v1/problem-report'
+    Check ($r.Due -and -not $r.Note -and @(Get-ChildItem $q3 -Filter *.zip).Count -eq 1) "skip / time out / an empty box: no note ($a)"
+}
+# a game running again: the window waits for it
+$script:NoteWaitPoll = 0
+$polls = New-Object System.Collections.ArrayList
+$twice = { [void]$polls.Add(1); $polls.Count -le 2 }.GetNewClosure()
+$order.Clear()
+$r = Invoke-ProblemNote $kit3 $crashZip '' $startSend { [void]$order.Add('asked'); $null }.GetNewClosure() $twice { } @($nlog)
+Check ($polls.Count -eq 3 -and ($order -join ',') -eq 'send-started,asked') 'a game running: the window waits for it to close'
+$order.Clear()
+$always = { $true }
+Check (-not (Wait-ProblemNoGame $always 0 0)) 'a game still running at the cap: no window'
+$script:NoteWaitPoll = 10
+# Don't ask again: the note is off, with either button
+$r = Invoke-ProblemNote $kit3 $crashZip '' { } { @{ Skip = $true; NoAsk = $true } } $noGame { } @($nlog)
+Check ((Read-ProblemSendState (Get-ProblemSendStateFile $kit3)).note -eq 'off') '"Don''t ask again": the note is off'
+$r = Invoke-ProblemNote $kit3 $crashZip '' { throw 'must not start' } { throw 'must not ask' } $noGame { } @($nlog)
+Check ($null -eq $r) 'note off: no window, the queue is sent as before'
+[void](Set-ProblemNoteChoice $kit3 $true)
+Check ((Read-ProblemSendState (Get-ProblemSendStateFile $kit3)).note -eq 'on' -and (Read-ProblemSendState (Get-ProblemSendStateFile $kit3)).send -eq 'on') 'note on again; sending untouched'
+# a window that cannot open: no note, nothing else changes
+$r = Invoke-ProblemNote $kit3 $crashZip '' { } { throw 'no WinForms' } $noGame { throw 'must not be called' } @($nlog)
+Check ($r.Due -and -not $r.Note) 'the window fails: no note'
+# the real window closes itself while empty (1 s)
+if ([Environment]::UserInteractive) {
+    $t0 = Get-Date
+    $w = Read-ProblemNote $null 1 5
+    Check ($null -eq $w -and ((Get-Date) - $t0).TotalSeconds -lt 15) 'the real window: empty, it closes itself (skip)'
+}
 
 Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 if ($failed) { Write-Host "$failed check(s) failed"; exit 1 }
