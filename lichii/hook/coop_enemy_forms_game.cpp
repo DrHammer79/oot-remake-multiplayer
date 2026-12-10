@@ -813,8 +813,8 @@ private:
     }
 
     // design-form-damage D1 step 4 + design-fix-496 G2 (row 496): the heart gauge shows the form's pair while a form is
-    // on (CoopLifeGauge::FormGauge: patch 0074's intake hook hands it to the game's own gauge code; the life gauge
-    // caller writes it at once at the start and puts Link's pair back at once at the end). Run-time switch: only once
+    // on (CoopLifeGauge::FormGauge: patch 0074's intake hook hands it to the game's own gauge code; the game's heart
+    // gauge's own update takes it in and, at the end, Link's back; owner8: no hand write). Run-time switch: only once
     // this Hookshot's gauge intake hook has called the module (FormGauge::Hooked); without it (the Lichii emulator, an
     // older Hookshot) no pair, the HUD keeps Link's hearts as row 475's stop-gap did (no refill loop).
     void PublishGauge(std::uint64_t) {
