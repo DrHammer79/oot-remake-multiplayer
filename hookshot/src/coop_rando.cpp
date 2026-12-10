@@ -1781,9 +1781,10 @@ std::map<std::string, bool> Rando::ProbePresets(const fs::path& ootrr, const fs:
         const int code = run(ootrr, GenerateArgs(p, "PROBE", stage / (std::string(p) + ".ootrr")), out);
         if (code == kStopped) {
             // The game closes: nothing is written (the cache and the manifest stay as they were; the next start
-            // tries the rest), and the build that asked for it ends at its own run.
+            // tries the rest), and the build that asked for it ends here (Build: no generate is started at the close).
             fs::remove_all(stage, ec);
-            if (hooks_.log) hooks_.log("randomizer: the presets' try was ended by the game's close: the next start tries them");
+            const std::lock_guard lock(mutex_);
+            stopped_ = true;
             return {};
         }
         if (code == 0) {
@@ -2446,6 +2447,12 @@ void Rando::Build(const Plan& plan, const Want& want) {
     // is said plainly.
     if (hooks_.probe_presets) {
         const auto ok = ProbePresets(*ootrr, control);
+        bool closing = false;
+        {
+            const std::lock_guard lock(mutex_);
+            closing = stopped_;
+        }
+        if (closing) return closed("presets' try");  // (the seed is made at the next start)
         const std::string preset = want.preset.empty() ? "default" : want.preset;
         if (const auto it = ok.find(preset); it != ok.end() && !it->second && preset != "default") {
             bool hosts_preset = false;
