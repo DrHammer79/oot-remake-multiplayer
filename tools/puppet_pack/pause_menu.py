@@ -442,6 +442,44 @@ def _global_xy(layout, name):
     return off[0] + x, off[1] + y
 
 
+def _copy_picture(src, dst, source, name):
+    """A copy of the picture pane `source` of the editor `src` named `name`, for the editor `dst`: its material, passes
+    and textures (by name) with it; its colours and alpha are indices into its layout's own tables (root +0x1c8,
+    +0x1e8): each is given the index of the same value in dst's tables (none: refused)."""
+    from . import snail_uiedit
+    new = src.clone(source, name)
+    if new.material is None or new.typed is None or new.ext is not None:
+        raise PauseMenuError("%s is not a picture pane with a material" % source)
+    have, want = snail_uiedit.palette(dst.lay), snail_uiedit.palette(src.lay)
+    colours = []
+    for i in new.material.get("<6I", 0x18):
+        if i >= len(want):
+            raise PauseMenuError("%s's colour %d is not in its layout's palette" % (source, i))
+        if want[i] not in have:   # (a colour dst has no entry for: put at the palette's end, no other index moves)
+            _palette_add(dst.lay, want[i])
+            have.append(want[i])
+        colours.append(have.index(want[i]))
+    new.material.set("<6I", 0x18, *colours)
+    alphas = [bytes(x.buf[:20]) for x in dst.lay.root.ptr[0x1E8].items]   # (5 floats; the last one padded to 8)
+    view = new.view
+    a = view.alpha_index
+    theirs = src.lay.root.ptr[0x1E8].items
+    if a >= len(theirs) or bytes(theirs[a].buf[:20]) not in alphas:
+        raise PauseMenuError("%s's alpha %d is not in the layout's table" % (source, a))
+    view.alpha_index = alphas.index(bytes(theirs[a].buf[:20]))
+    return new
+
+
+def _palette_add(lay, rgba):
+    """One more colour at the end of a layout's palette (root +0x1c8: {entries, count, 16}, 4 floats each)."""
+    r = lay.root
+    n = r.get("<I", 0x1C8 + 8)[0]
+    leaf = r.ptr[0x1C8]
+    del leaf.buf[16 * n:]
+    leaf.buf += struct.pack("<4f", *rgba)
+    r.set("<I", 0x1C8 + 8, n + 1)
+
+
 def add_column(d, pages):
     """PaSystemMenu_00.buil with COLUMN: a copy of the System page's own column panel (pages: PlusMenu_00.buil's
     COLUMN_SOURCE) where it stands on the System page (its place on the + pages' strip less the System page's), the
@@ -456,23 +494,8 @@ def add_column(d, pages):
             raise PauseMenuError("the pages' layout has no %s" % name)
     if COLUMN in dst.names():
         raise PauseMenuError("the layout has %s already" % COLUMN)
-    new = src.clone(COLUMN_SOURCE, COLUMN)
-    if new.material is None or new.typed is None or new.ext is not None:
-        raise PauseMenuError("%s is not a picture pane with a material" % COLUMN_SOURCE)
-    have, want = snail_uiedit.palette(dst.lay), snail_uiedit.palette(src.lay)
-    colours = []
-    for i in new.material.get("<6I", 0x18):
-        if i >= len(want) or want[i] not in have:
-            raise PauseMenuError("%s's colour %d is not in the layout's palette" % (COLUMN_SOURCE, i))
-        colours.append(have.index(want[i]))
-    new.material.set("<6I", 0x18, *colours)
-    alphas = [bytes(x.buf[:20]) for x in dst.lay.root.ptr[0x1E8].items]   # (5 floats; the last one padded to 8)
+    new = _copy_picture(src, dst, COLUMN_SOURCE, COLUMN)
     view = new.view
-    a = view.alpha_index
-    theirs = src.lay.root.ptr[0x1E8].items
-    if a >= len(theirs) or bytes(theirs[a].buf[:20]) not in alphas:
-        raise PauseMenuError("%s's alpha %d is not in the layout's table" % (COLUMN_SOURCE, a))
-    view.alpha_index = alphas.index(bytes(theirs[a].buf[:20]))
     bx, by = _global_xy(pages, COLUMN_SOURCE)
     px, py = _global_xy(pages, SYSTEM_PAGE)
     view.pos = (bx - px, by - py)
@@ -497,6 +520,66 @@ def with_column(d, pages, log=print):
         return add_column(d, pages)
     except (PauseMenuError, AssertionError, KeyError, IndexError, ValueError, struct.error) as e:
         log("pause menu: the - page's buttons stand on the backdrop, no column panel (%s: %s)" % (type(e).__name__, e))
+        return d
+
+
+# Owner 12-09 (owner8: "our native tabs are all not aligned properly"): the list's card. Row 339b showed the System page's
+# own card behind our list through its capture (PaSystemController_00: P_BG_00 under the capture C_Base_00, drawn by
+# P_Base_00 from _CapturePane_2), the one capture-drawn thing on our page. A capture does not follow the transform the
+# menus are fitted with on a window narrower than 16:9 (Longshot's host/hos_wide_ui.c: "a capture's wider transform does
+# not widen what it captures"): in local co-op's 960 x 1032 windows the card came out about 0.84 of its size against our
+# rows, the first row above it. CARD is a copy of the card's own picture P_BG_00 itself (textures CmnPaperWindowBurn_00,
+# CmnPaperWindowMask_00, Paper_00), a plain picture in our layout, so it is drawn and fitted as the rows are at every
+# window size; and it is laid out round the rows with even margins (CARD_PAD each side, left = right, top = bottom),
+# where the captured one was the System page's size with 15 to spare above and below the rows.
+CARD = "P_CoopCard_00"
+CARD_LAYOUT = "PaSystemController_00.buil"   # (the System page's controls guide: its card under its capture)
+CARD_SOURCE = "P_BG_00"
+CARD_PAD = (200.0, 100.0)   # (x: the ZL / ZR icons stand 90 outside the rows' ends, 108 wide; y: the footer's
+                            # guide starts near -990, so the card ends clear of it)
+
+
+def card_rect():
+    """(x, y, w, h) of CARD in the System layout: centred on the list's rows (add_rows: ROWS rows, ROW_SIZE, ROW_STEP
+    apart from ROW_TOP at ROW_X), CARD_PAD beyond them on each side."""
+    top = ROW_TOP + ROW_SIZE[1] / 2.0
+    bottom = ROW_TOP + ROW_STEP * (ROWS - 1) - ROW_SIZE[1] / 2.0
+    w, h = ROW_SIZE[0] + 2.0 * CARD_PAD[0], top - bottom + 2.0 * CARD_PAD[1]
+    return ROW_X, (top + bottom) / 2.0, w, h
+
+
+def add_card(d, controller):
+    """PaSystemMenu_00.buil with CARD: a copy of the System page's card picture (controller: CARD_LAYOUT's
+    CARD_SOURCE) at card_rect(), the RootPane's first child (drawn first: behind the list), stored hidden: only the
+    module shows it (on our - page, while the list shows a line)."""
+    from . import snail_layout, snail_uiedit
+    src = snail_uiedit.Editor(snail_layout.Layout(bytes(controller)))
+    dst = snail_uiedit.Editor(snail_layout.Layout(bytes(d)))
+    if CARD_SOURCE not in src.names():
+        raise PauseMenuError("%s has no %s" % (CARD_LAYOUT, CARD_SOURCE))
+    if CARD in dst.names():
+        raise PauseMenuError("the layout has %s already" % CARD)
+    new = _copy_picture(src, dst, CARD_SOURCE, CARD)
+    x, y, w, h = card_rect()
+    if y + h / 2.0 >= COLUMN_TOP or y - h / 2.0 <= SCREEN_BOTTOM + HELP_MARGIN:
+        raise PauseMenuError("the list's card does not fit between the strip's header band and the screen's bottom")
+    view = new.view
+    view.pos, view.size, view.scale = (x, y), (w, h), (1.0, 1.0)
+    view.visible = False
+    dst.insert(TAB_ROOT, [new], at=1)
+    return snail_layout.build(dst.lay)
+
+
+def with_card(d, controller, log=print):
+    """d with the list's card (add_card) when it can be made, else d as it is (said once): the module then shows the
+    System page's captured card as before (or none)."""
+    if controller is None:
+        log("pause menu: the list keeps the captured card: no %s in the archive" % CARD_LAYOUT)
+        return d
+    try:
+        return add_card(d, controller)
+    except (PauseMenuError, AssertionError, KeyError, IndexError, ValueError, struct.error) as e:
+        log("pause menu: the list keeps the captured card (%s: %s)" % (type(e).__name__, e))
         return d
 
 
@@ -553,7 +636,8 @@ def make(reader, dicts, recompress, strings=ui_pack.STRINGS, minus_page=True):
     place, size = shown_page(pages[0])
     overlay = (lambda d: add_guide_key(add_minus_page(add_tab(d), place, size))) if minus_page \
         else (lambda d: add_guide_key(add_tab(d)))   # (row 339b: the footer's A key last, found by name)
-    system = lambda d: with_column(_system_layout(d), pages[0])
+    controllers = [data for name, data in entries if name == CARD_LAYOUT]
+    system = lambda d: with_card(with_column(_system_layout(d), pages[0]), controllers[0] if controllers else None)
     for layout, edit in ((OVERLAY_LAYOUT, overlay), (PAGES_LAYOUT, add_page), (SYSTEM_LAYOUT, system)):
         olds = [data for name, data in entries if name == layout]
         if not olds:
