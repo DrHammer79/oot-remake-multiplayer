@@ -249,6 +249,53 @@ squadala_build_words() {   # BUILT(0|1) CACHE
     else say 'Building the game for the first time on this PC: about 10 minutes.'; fi
 }
 
+# squadala_shader_retry GAMEDIR TRIED RESTART(0|1): the Windows kit's Get-SquadalaShaderRetry (longshot-install.ps1), same rules.
+# A shader preparation that stopped (Longshot's watchdog: nothing moved for 300 s; vk_main.cpp writes cache/longshot_prepare_skipped)
+# leaves cache/longshot_prepare_failed_key.txt (shaders.rs note_failed), and Longshot's own check (would_prepare) never prepares
+# again for that key. We try ONCE more per failed key: the note is removed before the build, so this build prepares again. The key
+# tried is kept in install.json (shader_retry): the same key again is said and left (no loop). Not on a restart from the game's
+# menu. Says its lines; leaves SQUADALA_SHADER_ACTION (none|retry|tried|later|builder) and SQUADALA_SHADER_KEY. Never fails a start.
+squadala_shader_retry() {
+    local dir=${1-} tried=${2-} restart=${3-0} failed key= skip=0 stopped
+    SQUADALA_SHADER_ACTION=none SQUADALA_SHADER_KEY=
+    [[ -n $dir ]] || return 0
+    failed=$dir/cache/longshot_prepare_failed_key.txt
+    [[ -f $dir/cache/longshot_prepare_skipped ]] && skip=1
+    if [[ -f $failed ]]; then key=$(tr -d '\r' <"$failed" 2>/dev/null | head -n1); key=${key#"${key%%[![:space:]]*}"}; key=${key%"${key##*[![:space:]]}"}; fi
+    ((skip)) || [[ -n $key ]] || return 0
+    SQUADALA_SHADER_KEY=$key
+    stopped='The last shader preparation on this PC stopped (nothing moved for 5 minutes: the GPU driver or low memory), so the game builds each shader the first time it is drawn and loading screens are long.'
+    say "$stopped"
+    if [[ -z $key ]]; then
+        # (no failed note: Longshot's own check prepares again in this build)
+        SQUADALA_SHADER_ACTION=builder
+        say '  shaders: Longshot prepares them again in this build.'
+    elif [[ $key == "$tried" ]]; then
+        SQUADALA_SHADER_ACTION=tried
+        say "  shaders: already tried once more for this driver and game, not again. Update the GPU driver and close big programs (a new driver tries again by itself), or delete $failed to try at the next start."
+    elif ((restart)); then
+        SQUADALA_SHADER_ACTION=later
+        say '  shaders: tried once more at the next start from start-squadala.sh (not on a restart from the game).'
+    elif rm -f -- "$failed" 2>/dev/null && [[ ! -e $failed ]]; then
+        SQUADALA_SHADER_ACTION=retry
+        say "  Preparing the shaders once more in this build (a few minutes). If it stops again, the game still starts and it is not tried again."
+    else
+        say "  shaders: $failed could not be removed: not tried again."
+    fi
+    return 0
+}
+
+# squadala_shader_retry_result GAMEDIR ACTION CODE: after the build, how the one retry above ended ('' when there was none).
+squadala_shader_retry_result() {
+    local dir=${1-} action=${2-} code=${3-0}
+    [[ $action == retry || $action == builder ]] && [[ -n $dir ]] || return 0
+    if ((code != 0)); then say '  shaders: the build did not finish, so the preparation is tried once more at the next start.'
+    elif [[ -f $dir/cache/longshot_prepare_failed_key.txt || -f $dir/cache/longshot_prepare_skipped ]]; then
+        say '  shaders: the preparation stopped again: the game builds each shader when it is first drawn (not tried again for this driver).'
+    else say '  shaders: prepared again: loading screens should be short again.'; fi
+    return 0
+}
+
 # squadala_run PROGRAM CACHE WHAT ARGS...: our program with LONGSHOT_CACHE = CACHE, a line every 10 s while it runs.
 # Returns its exit code. (9>&-: it gets no copy of the start lock.)
 squadala_run() {
@@ -353,6 +400,126 @@ for f in sys.argv[1:]:
         if ((code == 0)); then say "  $f: its code patch accepted (the kit installed it), so it is in this build"
         else say "  $f: its code patch was not accepted (exit $code). Accept it in the Mods tab."; fi
     done <<<"$pick"
+    return 0
+}
+
+# squadala_pack_step KIT PROFILE CACHE GAME (phase I6 on Linux, as puppet-pack.ps1): the puppet pack (how you see the other
+# players, and the title menu's Host/Join rows) made from the game file into the profile's manual mod mods/coop-puppet,
+# which Longshot 4 loads as local/coop-puppet. Made into mods/_coop-puppet.new (Longshot skips a folder that starts with _)
+# and swapped in by renames, so a make that fails or is cut off leaves the pack from before. Made again only when its
+# stamp changes (the pack tool's files, Character Select's characters), when a file its manifest names is gone
+# (squadala_pack_gap), or with SQUADALA_PACK_FRESH=1 (--pack). On every start a pack in place is switched on in Longshot's
+# list by squadala_enable_mod (so an enable that failed once is tried again); one the player switched off in the Mods tab
+# stays off.
+# Run before the build, which reads the pack. Never stops the start (a pack that cannot be made is said).
+# Not here yet (Windows has them): the make beside the build, kept packs for other Character Select sets (data/pack-variants).
+squadala_pack_python() {   # the first python that runs (Windows has a python3 stub that only opens the Store)
+    local x
+    for x in python3 python; do
+        command -v "$x" >/dev/null 2>&1 && "$x" -c '' >/dev/null 2>&1 </dev/null && { command -v "$x"; return 0; }
+    done
+    return 1
+}
+squadala_pack_stamp() {   # KIT PROFILE: one line that changes when the pack must be made again
+    local tool=$1/data/tools/puppet_pack cs_json cs_name models stamp
+    stamp="pack:4 menus:1 tool:$(cd "$tool" && LC_ALL=C sha256sum -- *.py $(compgen -G "*.json") | sha256sum | cut -d' ' -f1)"
+    for cs_json in "$2"/mods/*/characters.json; do   # (the Character Select mod, as build.sh: its characters and NPC models)
+        [[ -f $cs_json && -d ${cs_json%/*}/romfs/Model ]] || continue
+        cs_name=${cs_json#"$2"/mods/}; cs_name=${cs_name%/characters.json}
+        [[ $cs_name == [-_.]* ]] && continue
+        models=$(cd "${cs_json%/*}/romfs/Model" && LC_ALL=C ls -1 | { grep -E '^Player_(Child|Adult)_C[0-9]{3}\.Player_(Child|Adult)\.bfres\.zs$' || true; } | sha256sum | cut -d' ' -f1)
+        stamp+=" characters:$(sha256_of "$cs_json") models:$models"
+        break
+    done
+    printf '%s' "$stamp"
+}
+# squadala_pack_gap PY MOD: the first file the pack's manifest names that is gone (a make cut off half way, a hand-copied
+# pack): the look files and each tunic's files, as v3 build.sh pack_gap and Windows Get-KitPuppetPackGaps. Empty: none.
+squadala_pack_gap() {
+    [[ -f $2/coop_puppet.json ]] || return 0
+    "$1" -I -B -c '
+import json, os, sys
+d = sys.argv[1]
+try:
+    m = json.load(open(os.path.join(d, "coop_puppet.json"), encoding="utf-8"))
+except Exception:
+    print("coop_puppet.json"); sys.exit()
+if not isinstance(m, dict):
+    print("coop_puppet.json"); sys.exit()
+want = list((m.get("look_files") or {}).values())
+want += ["romfs/" + f for fs in (m.get("tunics") or {}).values() for f in (fs or [])]
+gone = [f for f in want if f and not os.path.isfile(os.path.join(d, f))]
+if gone:
+    print(gone[0])
+' "$2" 2>/dev/null </dev/null || true
+}
+SQUADALA_PACK_MADE=0   # 1 when the step ends with a current pack in place (--pack says so)
+squadala_pack_step() {   # the make (squadala_pack_make), then the pack in place switched on in Longshot's list
+    local program=${SQUADALA_PROGRAM-}
+    squadala_pack_make "$@"
+    [[ -n $program && -f $2/mods/coop-puppet/coop_puppet.json ]] && squadala_enable_mod "$program" "$2" "$3" coop-puppet
+    return 0
+}
+squadala_pack_make() {
+    SQUADALA_PACK_MADE=0
+    local kit=$1 profile=$2 cache=$3 game=$4 tool=$1/data/tools/puppet_pack py stamp mod new old rc had=0 gap
+    mod=$profile/mods/coop-puppet new=$profile/mods/_coop-puppet.new old=$profile/mods/_coop-puppet.old
+    # (a kill between the two renames below left the pack as _coop-puppet.old: put it back before anything is removed)
+    [[ ! -e $mod && -f $old/coop_puppet.json ]] && mv "$old" "$mod"
+    if [[ ! -f $tool/build.py ]]; then
+        say "  No puppet pack: this kit has no pack tool ($tool/build.py). The other players show as names only."
+        return 0
+    fi
+    py=$(squadala_pack_python) || {
+        say "  No puppet pack this time (no python3 on this PC): the other players show as names only. The next start tries again."
+        return 0
+    }
+    stamp=$(squadala_pack_stamp "$kit" "$profile") || stamp=
+    [[ -f $mod/coop_puppet.json ]] && had=1
+    if [[ -z ${SQUADALA_PACK_FRESH-} && -n $stamp && -f $mod/coop_puppet.json && $(cat "$mod/.coop-stamp" 2>/dev/null) == "$stamp" ]]; then
+        gap=$(squadala_pack_gap "$py" "$mod")
+        if [[ -z $gap ]]; then
+            say '  puppet pack: up to date (made again only when the pack tool or the Character Select characters change)'
+            SQUADALA_PACK_MADE=1
+            return 0
+        fi
+        say "  puppet pack: $gap is missing from it, so it is made again."
+    fi
+    say '  Making the puppet pack (how you see the other players; 1 to 4 minutes; with the Character Select mod about 20 minutes the FIRST time: its characters'\'' voices are made from your game, then kept for later updates) ... The lines below count up: it is working, keep this window open.'
+    # (numpy makes Character Select's voices from the game's own clips; without it they are silent, by design)
+    "$py" -I -c 'import numpy' 2>/dev/null ||
+        say "  numpy is not installed for $py: Character Select's characters stay silent (pip install numpy, then start with --pack)."
+    rm -rf "$new" "$old"
+    mkdir -p "$profile/mods" "$kit/data/voice-cache"
+    rc=$kit/data/pack-make.rc
+    rm -f "$rc"
+    { "$py" -I -B -u "$tool/build.py" --romfs "$game" --mod-dir "$new" --title-rows --pause-tab --puppet-body=auto \
+            --puppet-liftable=auto --puppet-pvp=auto --enemy-forms --puppet-carry --voice-cache "$kit/data/voice-cache" \
+            </dev/null 9>&- 2>&1 && echo 0 >"$rc" || echo $? >"$rc"; } | sed 's/^/    /'   # (the make's own exit code, not sed's)
+    if [[ $(cat "$rc" 2>/dev/null) != 0 || ! -f $new/coop_puppet.json ]]; then
+        rm -f "$rc"
+        rm -rf "$new"
+        if ((had)); then say '  The puppet pack could not be made (the lines above say why): the one from before stays. Every start tries again.'
+        else say '  The puppet pack could not be made (the lines above say why): the game starts, and the other players show as names only until it is made. Every start tries again.'
+        fi
+        return 0
+    fi
+    rm -f "$rc"
+    printf '%s' "$stamp" >"$new/.coop-stamp"
+    if [[ -e $mod ]] && ! mv "$mod" "$old"; then
+        rm -rf "$new"
+        say '  The puppet pack was made but could not be put in place (is a file in it held open?): the one from before stays. Every start tries again.'
+        return 0
+    fi
+    if ! mv "$new" "$mod"; then
+        [[ -e $old ]] && mv "$old" "$mod"
+        rm -rf "$new"
+        say '  The puppet pack was made but could not be put in place: the one from before stays. Every start tries again.'
+        return 0
+    fi
+    rm -rf "$old"
+    SQUADALA_PACK_MADE=1
+    say '  Puppet pack: made.'
     return 0
 }
 
@@ -489,7 +656,7 @@ print(c + ": " + t if c else "")
 squadala_install() {
     local kit=$1 repair=0 game_arg= sq list bases was_from= none= asked= found line how base= facts= theirs tag version_dir
     local base_exe= base_sha= base_tag= base_profile= base_upscalers= base_game= cache= profile game= stored= v3= built=0 code=0
-    local kit_release module_sha was_release was_module was_sha info build_dir record free
+    local kit_release module_sha was_release was_module was_sha info build_dir record free was_retry= retry_key=
     shift
     while (($#)); do
         case $1 in
@@ -605,17 +772,28 @@ squadala_install() {
         longshot_from "${base:-$asked}" longshot_none "$([[ -n $base ]] && echo no || echo yes)" longshot_tag "$base_tag"
         longshot_sha256 "$base_sha" cache "$cache" profile_from "$base_profile" game "$game"
         kit_version "$kit_release" module_sha256 "$module_sha")
+    # (the failed shader key the kit already tried once more: kept across starts, squadala_shader_retry)
+    was_retry=$(squadala_install_get shader_retry) || was_retry=
+    record+=(shader_retry "$was_retry")
     build_dir=$(squadala_install_get game_dir) || build_dir=
     [[ -n $build_dir && -d $build_dir ]] && built=1
     squadala_write_install "$sq" "${record[@]}" game_dir "$build_dir" || return 1
 
     squadala_build_words "$built" "$cache"
+    # (a shader preparation that stopped last time: tried once more in this build; never stops the start)
+    squadala_shader_retry "$([[ $built == 1 ]] && echo "$build_dir")" "$was_retry" "${SQUADALA_RESTART:-0}"
+    if [[ $SQUADALA_SHADER_ACTION == retry ]]; then
+        record=("${record[@]:0:${#record[@]}-2}" shader_retry "$SQUADALA_SHADER_KEY")
+        squadala_write_install "$sq" "${record[@]}" game_dir "$build_dir" || return 1
+    fi
     export OOT_COOP_KIT=$kit/data
     squadala_charsel "$kit" "$profile" "$game" "$SQUADALA_PROGRAM" "$cache"   # (before the code approval and the build: his ExeFS in this build)
+    squadala_pack_step "$kit" "$profile" "$cache" "$game"
     squadala_approve_kit_code "$SQUADALA_PROGRAM" "$profile" "$cache" "$kit"   # (the kit's own mods' code in this build)
     code=0
     squadala_run "$SQUADALA_PROGRAM" "$cache" Building build --profile "$profile" --game "$game" --output user || code=$?
     squadala_charsel_done "$kit" "$profile" "$code"
+    squadala_shader_retry_result "$([[ $built == 1 ]] && echo "$build_dir")" "$SQUADALA_SHADER_ACTION" "$code"
     if ((code == 123)); then say 'Squadala is already running (or building in another window).'; return 1; fi
     if ((code != 0)); then
         say "The game build did not finish (code $code). The builder said why above; its log is build.log in $cache/work."

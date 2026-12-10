@@ -144,6 +144,8 @@
 #include "coop_window_brand.h"
 #include "coop_local_pace.h"
 #include "coop_pose.h"
+#include "coop_ride.h"
+#include "coop_spawn.h"
 #include "coop_chat_history.h"
 #include "coop_puppet.h"
 #include "coop_puppet_config.h"
@@ -199,6 +201,7 @@
 #include "hos_coop_kill_count.h"
 #include "coop_kill_gate.h"
 #include "hos_coop_navi_pos.h"
+#include "hos_coop_navi_pick.h"
 #include "coop_navi_pos.h"
 #include "hos_coop_local_layers.h"
 #include "hos_coop_navi_glow.h"
@@ -3261,6 +3264,10 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                      WrapIn(HOS_COOP_WRAP_NAVI_POS)
                          ? "wrapped (another player's body counts as an enemy there: she flies over their head)"
                          : "not wrapped in this hookshot.exe (patch 0075): she waits beside another player's face");
+            LOG_INFO(Core, "coop: navi pick: Navi's own pick {}",
+                     WrapIn(HOS_COOP_WRAP_NAVI_PICK)
+                         ? "wrapped (another player's body our ZL lock does not hold: she goes on to the next target)"
+                         : "not wrapped in this hookshot.exe (patch 0086): she waits by our Link on another player's body");
             LOG_INFO(Core, "coop: world hooks: hookshot.exe has level {} (this module {}), wraps {:#x}{}", level.version,
                      HOS_COOP_WORLD_VERSION, level.wraps,
                      level.version < HOS_COOP_WORLD_VERSION ? ": an older Hookshot build, some hooks are missing" : "");
@@ -4230,17 +4237,22 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         if (phase == 0) {
             // owner8 form control P2: a slot holding OUR Link while we are in a form reads the form's root (she
             // follows the body, not the hidden Link set on it after it moved); our own Link is in no other list.
-            if (CoopNaviPos::EnterOwnForm(read, write, x[0], CoopNaviPos::TheOwnForm().Get(), held)) {
+            // fix-navi-swap-0140: a parked slot, and one on another player's drawn body our ZL lock does not hold (in
+            // TheParked too), is measured from our form's root while a form is live (HomeRoot), else our Link's.
+            const auto own_form = CoopNaviPos::TheOwnForm().Get();
+            if (CoopNaviPos::EnterOwnForm(read, write, x[0], own_form, held)) {
                 CoopNaviPos::TheFollowSeen().Note(held.points_was[0], held.points_put[0]);
             } else if (CoopNaviPos::EnterParked(read, write, x[0], CoopNaviPos::TheParked(),
-                                         CoopNaviPos::TheLinkPlace().Get(), held)) {
+                                                CoopNaviPos::HomeRoot(own_form, CoopNaviPos::TheLinkPlace().Get()),
+                                                held)) {
                 static std::atomic<std::uint32_t> said_parked{CoopNaviPos::kNoId};
                 if (said_parked.exchange(held.id, std::memory_order_relaxed) != held.id) {
                     const auto& p = held.points_was;
-                    LOG_INFO(Core, "coop: navi pos: her target slot holds body {}, parked away from its player: "
-                             "measured from our Link (she stays by our Link); slot root ({:.1f} {:.1f} {:.1f}), "
+                    LOG_INFO(Core, "coop: navi pos: her target slot holds body {}, parked away from its player or not held by "
+                             "our ZL lock: measured from our Link{} (she stays by our Link); slot root ({:.1f} {:.1f} {:.1f}), "
                              "mode-8 root ({:.1f} {:.1f} {:.1f}), attention ({:.1f} {:.1f} {:.1f}) -> ours", held.id,
-                             p[0][0], p[0][1], p[0][2], p[1][0], p[1][1], p[1][2], p[2][0], p[2][1], p[2][2]);
+                             own_form ? " (our form's root)" : "", p[0][0], p[0][1], p[0][2], p[1][0], p[1][1], p[1][2], p[2][0],
+                             p[2][1], p[2][2]);
                 }
             } else if (CoopNaviPos::Enter(read, write, x[0], CoopNaviPos::TheBodies(), held)) {
                 static std::atomic<std::uint32_t> said{CoopNaviPos::kNoId};
@@ -4251,6 +4263,37 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         } else if (phase == 1) {
             CoopNaviPos::Leave(read, write, held);
         }
+        return 0;
+    }
+    if (id == HOS_COOP_WRAP_NAVI_PICK) {
+        // fix-navi-swap-0140-2 (patch 0086, hos_coop_navi_pick.h, coop_navi_pos.h "Navi's OWN pick"): the receiver's
+        // n-th target of a category (x0 receiver, x1 -> category, x2 link, w3 n). Only Navi's own refill (return
+        // address main+0x498074, category 1, n 0): when entry 0 of the lock-on list is another player's body our ZL
+        // lock does not hold (TheParked), n goes to the next valid target that is not one, so she flies on to it as
+        // with stock Link. Not while ZL is held or her LockingOn reads 1 (a ZL lock on a player stays the game's).
+        // Hot (every lock-on query): anything else returns at once, before any read. The function always runs.
+        if (phase != 0 || x[30] != CoopRuntime::MainBase() + CoopNaviPos::pick::kNaviPickReturn) return 0;
+        const std::optional<std::int32_t> locking_on = CoopFairy::OwnLockingOn();
+        const bool held = CoopFairy::OwnZlHeld() || (locking_on && *locking_on != 0);
+        const bool skip_on = !held && !CoopNaviPos::TheParked().Empty();
+        const bool form = CoopNaviPos::TheOwnForm().Get().has_value();
+        if (!skip_on && !form) return 0;  // (solo, PvP off, no other player near: nothing read)
+        const auto read = [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); };
+        std::uint32_t category = 0;
+        if (x[1] == 0 || !read(x[1], &category, sizeof category) ||
+            !CoopNaviPos::IsNaviPickCall(CoopRuntime::MainBase(), x[30], category, x[3])) {
+            return 0;
+        }
+        const std::vector<CoopNaviPos::PickEntry> list = CoopNaviPos::ReadLockOnList(read, x[0]);
+        CoopNaviPos::PickChoice choice;
+        if (skip_on) {
+            choice = CoopNaviPos::ChoosePick(list, [](std::uint32_t body) { return CoopNaviPos::TheParked().Has(body); });
+            if (choice.skip) x[3] = choice.index;
+        }
+        static std::mutex log_mutex;  // (her update may run on more than one thread)
+        static CoopNaviPos::PickLog log;
+        std::lock_guard lock(log_mutex);
+        if (const auto line = log.Line(SteadyMs(), list, choice, form, held)) LOG_INFO(Core, "{}", *line);
         return 0;
     }
     if (id == HOS_COOP_WRAP_BRAIN_VERB && phase == 0) {
@@ -5161,8 +5204,8 @@ void DressCharacters(void* ctx) {
     // is a model of the menu's own, so the eyes chosen showed on your Link in the field but not in the picture,
     // lane-0119 13:03. Your Link there: an actor of the field player's own actor name, while you are Link; never the
     // picker's other characters (review). Each its own cell: 0 your Link's, 1..4 the menu's slots)
-    static std::array<std::uint64_t, 7> cells{};   // (5: the gear parameters' dresser, 6: our Navi's body, below)
-    static std::array<bool, 7> cells_asked{};
+    static std::array<std::uint64_t, 8> cells{};   // (5: the gear parameters' dresser, 6: our Navi's body, 7: our Epona)
+    static std::array<bool, 8> cells_asked{};
     const auto cell = [&](std::size_t i) {
         if (cells[i] == 0 && !cells_asked[i]) {
             cells_asked[i] = true;
@@ -5289,6 +5332,62 @@ void DressCharacters(void* ctx) {
                 }
             }
             if (fairy_cells[i] != 0) fairies[i].Frame(g, fairy, fairy_cells[i], body);
+        }
+    }
+    // Each player's Epona in their colours (CoopCharColours::HorseLook, look parts 33 to 36): our own (found by name,
+    // as our Navi: solo too) and each other player's copy of theirs (coop_ride.h's CoopRide_Epona, ridden or free).
+    // No colour chosen: nothing is searched or written.
+    {
+        const auto part = [](const auto& look, CoopLook::Part p) -> std::optional<std::uint32_t> {
+            const std::optional<std::uint32_t> c = look[p];
+            return c ? std::optional<std::uint32_t>(*c & 0xFFFFFFu) : std::nullopt;
+        };
+        const auto colours_of = [&part](const CoopLook::Look& look) {
+            return CoopCharColours::HorseColours{part(look, CoopLook::Part::horse_coat),
+                                                 part(look, CoopLook::Part::horse_mane),
+                                                 part(look, CoopLook::Part::horse_saddle),
+                                                 part(look, CoopLook::Part::horse_eyes)};
+        };
+        static CoopCharColours::HorseLook own;
+        const CoopCharColours::HorseColours mine = colours_of(shown);
+        if (mine.Any() || own.Active()) {
+            static std::uint64_t horse = 0, search_ms = 0;
+            static bool searched = false;
+            BridgeGuest guest;
+            if (horse != 0 && !CoopFairy::ActorNamed(guest, horse, "Animal_Epona_Adult")) horse = 0;
+            const std::uint64_t now_ms = SteadyMs();
+            if (horse == 0 && (!searched || now_ms - std::min(now_ms, search_ms) >= 500)) {
+                searched = true;
+                search_ms = now_ms;
+                horse = CoopFairy::FindActor(guest, g.main_base, "Animal_Epona_Adult");
+            }
+            if (horse != 0) own.Frame(g, horse, cell(7), mine);
+        }
+        static std::array<CoopCharColours::HorseLook, coop::protocol::kMaxPlayers> others;
+        static std::array<std::uint64_t, coop::protocol::kMaxPlayers> other_cells{};
+        static std::array<bool, coop::protocol::kMaxPlayers> other_cells_asked{};
+        for (const CoopPose::CopyTarget& t : CoopRide::PoseTargets(CoopSpawn::TheDirector().Live())) {
+            const std::size_t i = static_cast<std::size_t>(t.number - 1);   // (1..kMaxPlayers: PoseTargets)
+            CoopCharColours::HorseColours theirs;
+            if (const std::optional<CoopLookShare::Parts> parts = CoopLookShare::Of(t.number)) {
+                std::vector<std::pair<std::uint8_t, std::uint32_t>> wire;
+                for (const auto& p : *parts) wire.emplace_back(p.part, p.colour);
+                theirs = colours_of(CoopLook::FromWire(wire));
+            }
+            if (!theirs.Any() && !others[i].Active()) continue;
+            if (other_cells[i] == 0 && !other_cells_asked[i]) {   // (as cell() above: once, the game's malloc)
+                other_cells_asked[i] = true;
+                HosCoopCall k{};
+                k.function = CoopRuntime::MainBase() + CoopPuppet::addr::kMalloc;
+                k.x[0] = CoopCharColours::kCellBytes;
+                std::uint64_t x0 = 0;
+                if (g_api->call(ctx, &k, &x0) && x0 != 0) {
+                    const std::array<std::uint8_t, CoopCharColours::kCellBytes> zero{};
+                    CoopRuntime::Write(x0, zero.data(), zero.size());
+                    other_cells[i] = x0;
+                }
+            }
+            if (other_cells[i] != 0) others[i].Frame(g, t.actor, other_cells[i], theirs);
         }
     }
     if (targets.empty()) return;
