@@ -824,6 +824,55 @@ void write_keyed(const KeyedValues& k, Writer& w) {
   }
 }
 
+// Component 23's body (BossOrders), also each part's in component 32.
+Error check_orders(const BossOrders& b) {
+  if (b.recent.size() > kMaxBossOrders) return Error::bad_value;
+  std::uint32_t before = 0;
+  for (const BossOrder& o : b.recent) {
+    if (o.seq == 0 || o.seq <= before || o.seq > b.seq) return Error::bad_value;
+    before = o.seq;
+  }
+  return Error::none;
+}
+
+void write_orders(const BossOrders& b, Writer& w) {
+  w.u32(b.seq);
+  w.u8(static_cast<std::uint8_t>(b.recent.size()));
+  for (const BossOrder& o : b.recent) {
+    w.u32(o.seq);
+    w.u32(o.type);
+    w.bytes(o.payload.data(), o.payload.size());
+  }
+}
+
+Error read_orders(Reader& c, BossOrders& b) {
+  std::uint8_t count = 0;
+  COOP_READ(c.u32(b.seq));
+  COOP_READ(c.u8(count));
+  if (count > kMaxBossOrders) return Error::bad_value;
+  std::uint32_t before = 0;
+  for (std::uint8_t i = 0; i < count; ++i) {
+    BossOrder& o = b.recent.emplace_back();
+    COOP_READ(c.u32(o.seq));
+    COOP_READ(c.u32(o.type));
+    if (o.seq == 0 || o.seq <= before || o.seq > b.seq) return Error::bad_value;
+    before = o.seq;
+    for (std::uint8_t& byte : o.payload) COOP_READ(c.u8(byte));
+  }
+  return Error::none;
+}
+
+// Component 32 (design-boss-part-targets S4): at most kMaxBossPartOrders parts, each `to` once, each as component 23.
+Error check_part_orders(const BossPartOrders& p) {
+  if (p.parts.size() > kMaxBossPartOrders) return Error::bad_value;
+  std::array<bool, 256> seen{};
+  for (const BossPartOrder& part : p.parts) {
+    if (std::exchange(seen[part.to], true)) return Error::bad_value;
+    COOP_TRY(check_orders(part.orders));
+  }
+  return Error::none;
+}
+
 Error check_object_state(const ObjectState& s) {
   if (s.position && !all_finite(*s.position)) return Error::bad_value;
   if (s.velocity && !all_finite(*s.velocity)) return Error::bad_value;
@@ -873,14 +922,8 @@ Error check_object_state(const ObjectState& s) {
   for (const auto* k : {&s.brain, &s.plugs, &s.clocks, &s.events}) {
     if (*k) COOP_TRY(check_keyed(**k));
   }
-  if (s.orders) {
-    if (s.orders->recent.size() > kMaxBossOrders) return Error::bad_value;
-    std::uint32_t before = 0;
-    for (const BossOrder& o : s.orders->recent) {
-      if (o.seq == 0 || o.seq <= before || o.seq > s.orders->seq) return Error::bad_value;
-      before = o.seq;
-    }
-  }
+  if (s.orders) COOP_TRY(check_orders(*s.orders));
+  if (s.part_orders) COOP_TRY(check_part_orders(*s.part_orders));
   if (s.look) {
     const ObjectLook& l = *s.look;
     for (const float v : {l.stun, l.stun_shown, l.hurt[0], l.hurt[1], l.hurt[2], l.hurt[3], l.damage, l.damage_shown}) {
@@ -1019,13 +1062,14 @@ void write_object_state(const ObjectState& s, Writer& w) {
     });
   }
   if (s.orders) {
-    component(ObjectComponent::orders, [&] {
-      w.u32(s.orders->seq);
-      w.u8(static_cast<std::uint8_t>(s.orders->recent.size()));
-      for (const BossOrder& o : s.orders->recent) {
-        w.u32(o.seq);
-        w.u32(o.type);
-        w.bytes(o.payload.data(), o.payload.size());
+    component(ObjectComponent::orders, [&] { write_orders(*s.orders, w); });
+  }
+  if (s.part_orders) {
+    component(ObjectComponent::part_orders, [&] {  // design-boss-part-targets S4
+      w.u8(static_cast<std::uint8_t>(s.part_orders->parts.size()));
+      for (const BossPartOrder& p : s.part_orders->parts) {
+        w.u8(p.to);
+        write_orders(p.orders, w);
       }
     });
   }
@@ -2099,20 +2143,19 @@ Error decode_component(ObjectComponent id, Reader& c, ObjectState& s, bool& know
       for (std::uint32_t& word : h.record) COOP_READ(c.u32(word));
       return Error::none;
     }
-    case ObjectComponent::orders: {
-      BossOrders& b = s.orders.emplace();
+    case ObjectComponent::orders:
+      return read_orders(c, s.orders.emplace());
+    case ObjectComponent::part_orders: {  // design-boss-part-targets S4
+      BossPartOrders& p = s.part_orders.emplace();
       std::uint8_t count = 0;
-      COOP_READ(c.u32(b.seq));
       COOP_READ(c.u8(count));
-      if (count > kMaxBossOrders) return Error::bad_value;
-      std::uint32_t before = 0;
+      if (count > kMaxBossPartOrders) return Error::bad_value;
+      std::array<bool, 256> seen{};
       for (std::uint8_t i = 0; i < count; ++i) {
-        BossOrder& o = b.recent.emplace_back();
-        COOP_READ(c.u32(o.seq));
-        COOP_READ(c.u32(o.type));
-        if (o.seq == 0 || o.seq <= before || o.seq > b.seq) return Error::bad_value;
-        before = o.seq;
-        for (std::uint8_t& byte : o.payload) COOP_READ(c.u8(byte));
+        BossPartOrder& part = p.parts.emplace_back();
+        COOP_READ(c.u8(part.to));
+        if (std::exchange(seen[part.to], true)) return Error::bad_value;
+        COOP_TRY(read_orders(c, part.orders));
       }
       return Error::none;
     }
@@ -2261,7 +2304,7 @@ Error decode_component(ObjectComponent id, Reader& c, ObjectState& s, bool& know
 // The rest of the body: components, as in PLAYER_SAMPLE. time is required.
 Error read_object_state(Reader& r, ObjectState& s) {
   s = ObjectState{};
-  std::uint32_t seen = 0;
+  std::uint64_t seen = 0;  // bit per known component id (32, part_orders, is the first over 31)
   while (r.left() > 0) {
     std::uint16_t id = 0;
     std::uint16_t length = 0;
@@ -2269,8 +2312,8 @@ Error read_object_state(Reader& r, ObjectState& s) {
     COOP_READ(r.u16(length));
     std::span<const std::uint8_t> data;
     if (!r.take(length, data)) return Error::bad_length;
-    const bool may_be_known = id >= 1 && id <= 31;
-    if (may_be_known && (seen & (1u << id))) return Error::duplicate_component;
+    const bool may_be_known = id >= 1 && id <= 63;
+    if (may_be_known && (seen & (std::uint64_t{1} << id))) return Error::duplicate_component;
     Reader c(data);
     bool known = false;
     const Error e = decode_component(static_cast<ObjectComponent>(id), c, s, known);
@@ -2278,9 +2321,9 @@ Error read_object_state(Reader& r, ObjectState& s) {
     if (e == Error::truncated) return Error::bad_length;
     if (e != Error::none) return e;
     if (c.left() != 0) return Error::bad_length;
-    seen |= 1u << id;
+    seen |= std::uint64_t{1} << id;
   }
-  if (!(seen & (1u << static_cast<unsigned>(ObjectComponent::time)))) {
+  if (!(seen & (std::uint64_t{1} << static_cast<unsigned>(ObjectComponent::time)))) {
     return Error::missing_component;
   }
   return Error::none;

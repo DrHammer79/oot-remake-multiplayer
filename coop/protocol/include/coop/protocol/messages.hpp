@@ -51,7 +51,11 @@ namespace coop::protocol {
 // A protocol 20 server's check_group refuses the bit as bad_value and drops the whole message with every entry in it
 // (no group link, no boss fight lock, the parts do not follow), so mixed versions are refused at HELLO. HORSE_HIT
 // (575) and LIFT_PLACE's throw mark (its heading now used) came in the same release and ride on this bump.
-inline constexpr std::uint16_t kProtocolVersion = 21;
+// 22 (0.14.1): object component 32 part_orders (design-boss-part-targets S4: a root's orders per part). A protocol 21
+// server keeps the decoded state, which has no 32, as an object's last state and re-encodes what it relays, so the
+// orders would never reach the other games, a new owner (HANDOVER_STATE) or a player who comes later; mixed versions
+// are refused at HELLO. Component 33 is kept for ocarina-songs-p1, which rides on this bump.
+inline constexpr std::uint16_t kProtocolVersion = 22;
 // A public game (anyone joins without typing a password) lists itself on the relay's room list with this bit
 // on top of kProtocolVersion; the relay repeats the version as given. A listing without it is a private game
 // (or an older kit's): the joiner asks for the host's password and never tries the public one on it.
@@ -1140,6 +1144,9 @@ enum class ObjectComponent : std::uint16_t {
   shots = 29,   // Twinrova hand-over: the owner's boss's bullets awake now (BossShots below)
   shooter = 30,  // rows 222, 286: the calls a boss part's Shooter took on its owner's game (BossShooterCalls below)
   look = 31,     // row 344: how the owner's game draws its model now (ObjectLook below)
+  // design-boss-part-targets S4 (0.14.1): a group root's orders to each of its parts, in the root's samples
+  // (BossPartOrders below). The first id over 31: read_object_state's seen mask is 64 bits wide.
+  part_orders = 32,
 };
 
 struct ObjectLife {
@@ -1269,6 +1276,24 @@ struct BossOrders {
   std::uint32_t seq = 0;  // the newest order's seq
   std::vector<BossOrder> recent;
   bool operator==(const BossOrders&) const = default;
+};
+
+// Component 32 (design-boss-part-targets S4, 0.14.1): the orders a group root's game gave each of its parts, sent in
+// the ROOT's samples. The deciding game is the root's owner's, also for a part with a player of its own
+// (object_group::own_owner), so a part's game takes them from the root's samples, not from the part's. `to` is the
+// part's place in the root's fixed part-name list (lichii/hook/coop_objects_sync.h OrdersPartIndex), each at most
+// once, and `orders` is as component 23 (same seqs: the root owner's own count for that part). Protocol 22: a game
+// skips 32 by its length, but a protocol 21 server re-encodes the samples it relays and keeps without 32, so mixed
+// versions are refused at HELLO. Ganondorf's floor tiles never ride here (his tiles entry stays in component 23).
+inline constexpr std::size_t kMaxBossPartOrders = 8;
+struct BossPartOrder {
+  std::uint8_t to = 0;
+  BossOrders orders;
+  bool operator==(const BossPartOrder&) const = default;
+};
+struct BossPartOrders {
+  std::vector<BossPartOrder> parts;  // at most kMaxBossPartOrders, each `to` once
+  bool operator==(const BossPartOrders&) const = default;
 };
 
 // Component 24 (row 222 part 2, protocol 17: an older reader skips it by its length, but a protocol 16 server keeps
@@ -1440,6 +1465,7 @@ struct ObjectState {
   std::optional<BossShots> shots;                   // Twinrova hand-over: its owner's shots (component 29, no bump)
   std::optional<BossShooterCalls> shooter;          // rows 222, 286: its Shooter's calls (component 30)
   std::optional<ObjectLook> look;                   // row 344: its model's stun look (component 31)
+  std::optional<BossPartOrders> part_orders;        // design-boss-part-targets S4: a root's orders per part (32)
   bool operator==(const ObjectState&) const = default;
 };
 // The server's keep rule for components 25-28: each of s's keyed lists merged onto kept's (MergeKeyed); a list s

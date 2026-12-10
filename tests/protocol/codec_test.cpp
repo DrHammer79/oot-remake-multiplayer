@@ -4345,3 +4345,55 @@ TEST_CASE("horse hits: type 575, round-trip and refuse bad values") {
   CHECK(set_sender(relayed, 1));
   CHECK(std::get<HorseHit>(relayed).player_number == 1);
 }
+
+TEST_CASE("object samples carry a root's orders to each of its parts, component 32 (design-boss-part-targets S4)") {
+  CHECK(static_cast<int>(ObjectComponent::part_orders) == 32);
+  // A protocol 21 server re-encodes samples without 32 (relay and kept state): it needs protocol 22.
+  CHECK(kProtocolVersion >= 22);
+  ObjectSample s{0, test::kPlacedId, 3, {}};
+  s.state.time = {100, 1};
+  BossOrder a{4, 0x70210000u, {}};
+  for (std::size_t i = 0; i < a.payload.size(); ++i) a.payload[i] = static_cast<std::uint8_t>(0x30 + i);
+  BossOrder b{2, 0x70210001u, {}};
+  s.state.orders = BossOrders{4, {a}};  // component 23 beside it
+  s.state.part_orders = BossPartOrders{{{0, BossOrders{4, {a}}}, {1, BossOrders{2, {b}}}}};
+  Message back;
+  REQUIRE(decode(must_encode(s), back) == Error::none);
+  CHECK(std::get<ObjectSample>(back) == s);
+  // An older sender: none.
+  ObjectSample plain{0, test::kPlacedId, 3, {}};
+  plain.state.time = {100, 1};
+  REQUIRE(decode(must_encode(plain), back) == Error::none);
+  CHECK_FALSE(std::get<ObjectSample>(back).state.part_orders);
+  // Refused: a `to` twice, a part's orders as component 23 refuses them, more than kMaxBossPartOrders.
+  Bytes out;
+  s.state.part_orders->parts[1].to = 0;
+  CHECK(encode(s, out) == Error::bad_value);
+  s.state.part_orders->parts[1].to = 1;
+  s.state.part_orders->parts[1].orders.recent[0].seq = 3;  // above its seq
+  CHECK(encode(s, out) == Error::bad_value);
+  s.state.part_orders->parts[1].orders.recent[0].seq = 2;
+  s.state.part_orders->parts.clear();
+  for (std::size_t i = 0; i <= kMaxBossPartOrders; ++i) {
+    s.state.part_orders->parts.push_back({static_cast<std::uint8_t>(i), BossOrders{2, {b}}});
+  }
+  CHECK(encode(s, out) == Error::bad_value);
+  // The decoder refuses a `to` twice too.
+  s.state.part_orders->parts.resize(2);
+  s.state.part_orders->parts[1].to = 7;
+  s.state.orders.reset();
+  Bytes raw = must_encode(s);
+  REQUIRE(decode(raw, back) == Error::none);
+  // The second part's `to` byte: the one byte that differs from the same sample with `to` 9.
+  s.state.part_orders->parts[1].to = 9;
+  const Bytes nine = must_encode(s);
+  REQUIRE(nine.size() == raw.size());
+  std::vector<std::size_t> differ;
+  for (std::size_t i = 0; i < raw.size(); ++i) {
+    if (raw[i] != nine[i]) differ.push_back(i);
+  }
+  REQUIRE(differ.size() == 1);
+  REQUIRE(raw[differ[0]] == 7);
+  raw[differ[0]] = 0;
+  CHECK(decode_bytes(raw) == Error::bad_value);
+}
