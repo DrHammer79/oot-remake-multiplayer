@@ -19,6 +19,7 @@
 #include "coop_event_shield.h"
 #include "coop_native_ui.h"
 #include "coop_pause_world_mode.h"
+#include "coop_log_quiet.h"
 #include "hos_coop_api.h"
 
 namespace CoopEventRun {
@@ -30,7 +31,8 @@ bool Read(std::uint64_t a, void* out, std::size_t n) {
     return g_api != nullptr && g_api->read != nullptr && g_api->read(a, out, n) != 0;
 }
 void Log(const std::string& line) {
-    if (g_api != nullptr && g_api->log != nullptr) g_api->log(line.c_str());
+    // (co-op's family: the crash report's filter skips the line, lichii/hook/coop_log_quiet.h CoopFamily)
+    if (g_api != nullptr && g_api->log != nullptr) g_api->log(CoopLogQuiet::CoopFamily(line).c_str());
 }
 std::uint64_t NowMs() {
     return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
