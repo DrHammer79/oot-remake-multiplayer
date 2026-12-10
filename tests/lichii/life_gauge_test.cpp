@@ -429,6 +429,37 @@ TEST_CASE("life gauge: fix-form-hp-0140: a form started while Link is hurt: Link
     CHECK_FALSE(S::ContainersOff(timed));
 }
 
+// review fix-form-hp-0140 CHANGE 1: the end watch's asks must not carry over to the next form.
+TEST_CASE("life gauge: fix-form-hp-0140: a new form after an end watch with asks starts with fresh counters") {
+    using W = CoopLifeGauge::FormGaugeSteps::Write;
+    using S = CoopLifeGauge::FormGaugeSteps;
+    S s;
+    for (int i = 0; i < 5; ++i) s.Decide(Words(9, 9), {9, 9});
+    s.StartEndWatch();
+    // A refresh that never takes: stuck all through the watch.
+    CoopLifeGauge::GaugeWords stuck;
+    stuck.life = 80;
+    stuck.max = 80;
+    stuck.shown_life = 80.0f;
+    stuck.shown_max = 9.0f;
+    int asked = 0;
+    for (int i = 0; i < 100; ++i) asked += s.DecideEnd(stuck) == W::kRefresh;
+    CHECK(asked > S::kFoughtWrites);
+    CHECK(s.Heals() == asked);
+    CHECK(s.Watching());
+    // The next form starts: fresh counters, no false STILL FOUGHT, the end watch over.
+    CHECK(s.Decide(Words(9, 9), {9, 9}) == W::kNone);
+    CHECK(s.Heals() == 0);
+    CHECK_FALSE(s.TakeFought());
+    CHECK_FALSE(s.Watching());
+    // A max change inside the same form keeps its counters (not a new form).
+    for (int i = 0; i < 4; ++i) s.Decide(Words(80, 80), {9, 9});  // another intake: one refresh asked
+    const int heals = s.Heals();
+    CHECK(heals == 1);
+    s.Decide(Words(6, 6), {6, 6});
+    CHECK(s.Heals() == heals);
+}
+
 // owner5b U5 (symptom 7): the magic gauge's half only for a co-op write of a magic flag.
 TEST_CASE("life gauge: the refresh says whether a magic flag was written") {
     CoopLifeGauge::Refresher r;
