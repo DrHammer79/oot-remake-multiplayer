@@ -1532,6 +1532,38 @@ TEST_CASE("rando: a guest's build of the host's seed ended by the game's close t
     CHECK_FALSE(AnyHas(chat, "could not"));
 }
 
+TEST_CASE("rando: the presets' try ended by the game's close starts no generate and is no failure") {
+    World w;
+    w.probe = true;
+    w.stop_at = 0;  // the first preset's try
+    {
+        CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
+        loader.Start();
+        Rando rando(loader, w.Hooks());
+        rando.Start();
+        w.Settings(loader);
+        REQUIRE(loader.Set(kFolder, "seed", "PROBE1"));
+        REQUIRE(loader.Set(kFolder, "on", "1"));
+        rando.Wait();
+        CHECK(w.runs.size() == 1);  // no generate of the seed at the close
+        CHECK(rando.Status().find("ended by the game's close") != std::string::npos);
+        const auto chat = rando.TakeLines();
+        CHECK_FALSE(AnyHas(chat, "could not"));
+        CHECK_FALSE(AnyHas(chat, "plays without it"));
+        CHECK_FALSE(fs::exists(w.mods / FolderFor("PROBE1", "default")));
+    }
+    // The next start: the presets are tried and the seed is made.
+    w.stop_at = -1;
+    CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
+    loader.Start();
+    Rando rando(loader, w.Hooks());
+    rando.Start();
+    REQUIRE(loader.Set(kFolder, "on", "0"));
+    REQUIRE(loader.Set(kFolder, "on", "1"));
+    rando.Wait();
+    CHECK(fs::is_regular_file(w.mods / FolderFor("PROBE1", "default") / kSeedFile));
+}
+
 TEST_CASE("rando: a build over its time limit fails and says the limit") {
     World w;
     w.timeout_at = 1;
