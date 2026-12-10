@@ -1099,20 +1099,64 @@ private:
                  guest.Read(slot + ba::kTargetSlotPos, t.place.data(), sizeof t.place);
         return t;
     }
-    static constexpr std::uint32_t kProbeLines = 40;
+    // Row 4 probe 2 (read only): the first actor named Enemy_Mob* that is not our own form, on every game (probe 1 looked
+    // for exactly "Enemy_Moblin" and found none on A). Each line: its name, its place, our Link's, and its slots 0-3.
+    static constexpr std::uint32_t kProbeLines = 60;
+    static constexpr std::uint64_t kProbeEvery = 120;  // (2 s at 60 frames)
+    static std::string ActorNameText(CoopPuppet::Guest& guest, std::uint64_t actor) {
+        std::uint64_t text = 0;
+        std::array<char, 48> buf{};
+        if (!guest.Read(actor + CoopFairy::addr::kActorName, &text, sizeof text) || text == 0 ||
+            !guest.Read(text, buf.data(), buf.size() - 1)) {
+            return {};
+        }
+        return std::string(buf.data());
+    }
+    static std::string PlaceText(CoopPuppet::Guest& guest, std::uint64_t actor) {
+        std::array<float, 3> p{};
+        if (actor == 0 || !guest.Read(actor + CoopPuppet::addr::kActorPosition, p.data(), sizeof p)) {
+            return "unread";
+        }
+        char text[64];
+        std::snprintf(text, sizeof text, "(%.2f, %.2f, %.2f)", static_cast<double>(p[0]), static_cast<double>(p[1]),
+                      static_cast<double>(p[2]));
+        return text;
+    }
     void ProbeMoblin(CoopPuppet::Guest& guest, std::uint64_t main) {
         if (probe_lines_ >= kProbeLines) {
             return;
         }
-        if (probe_moblin_ != 0 && !CoopFairy::ActorPresent(guest, probe_moblin_)) {
+        if (probe_moblin_ != 0 && (probe_moblin_ == form_ || !CoopFairy::ActorPresent(guest, probe_moblin_))) {
             probe_moblin_ = 0;
         }
         if (probe_moblin_ == 0) {
             if (frames_ % kFindEveryFrames != 1) {
                 return;
             }
-            probe_moblin_ = CoopFairy::FindActor(guest, main, "Enemy_Moblin");  // (exact: not the club Moblin)
+            std::string enemies;  // (the Enemy_* names on the list, said once per new set)
+            std::string name;
+            probe_moblin_ = 0;
+            CoopFairy::WalkActors(guest, main, [&](std::uint64_t a) {
+                if (!CoopFairy::ActorPresent(guest, a)) {
+                    return false;
+                }
+                const std::string n = ActorNameText(guest, a);
+                if (n.rfind("Enemy_", 0) == 0 && enemies.size() < 400) {
+                    enemies += (enemies.empty() ? "" : ", ") + n + (a == form_ ? " (our form)" : "");
+                }
+                if (probe_moblin_ == 0 && a != form_ && n.rfind("Enemy_Mob", 0) == 0) {
+                    probe_moblin_ = a;
+                    name = n;
+                }
+                return false;
+            });
+            if (enemies != probe_enemies_) {
+                probe_enemies_ = enemies;
+                ++probe_lines_;
+                Say("probe: enemies on the list: " + (enemies.empty() ? std::string("none") : enemies));
+            }
             probe_have_ = false;
+            probe_name_ = name;
             if (probe_moblin_ == 0) {
                 return;
             }
@@ -1121,16 +1165,18 @@ private:
         for (std::uint32_t n = 0; n < ef::kProbeSlots; ++n) {
             now[n] = ReadSlotSeen(guest, probe_moblin_, n);
         }
-        if (probe_have_ && ef::SameShape(now, probe_last_)) {
+        if (!ef::ProbeLineDue(probe_have_, ef::SameShape(now, probe_last_), frames_ - probe_at_, kProbeEvery)) {
             return;
         }
         probe_have_ = true;
         probe_last_ = now;
+        probe_at_ = frames_;
         ++probe_lines_;
         std::uint32_t link_id = 0;
         guest.Read(link_ + CoopFormAnchor::addr::kActorId, &link_id, sizeof link_id);
-        Say("probe: plain Moblin " + Hex(probe_moblin_) + " target slots (our Link id " + Hex(link_id) +
-            "): " + ef::ProbeText(now));
+        Say("probe: " + probe_name_ + " " + Hex(probe_moblin_) + " at " + PlaceText(guest, probe_moblin_) +
+            ", our Link (id " + Hex(link_id) + ") at " + PlaceText(guest, link_) + ", our form " + Hex(form_) +
+            "; target slots: " + ef::ProbeText(now));
     }
 
     // Step 1 (read-only): the form's Target slots 0-3 at the first ask of each move of this form (N2's data).
@@ -1703,6 +1749,9 @@ private:
     ef::SlotsSeen probe_last_{};
     bool probe_have_ = false;
     std::uint32_t probe_lines_ = 0;
+    std::uint64_t probe_at_ = 0;
+    std::string probe_name_;
+    std::string probe_enemies_;
     std::set<std::string> slots_noted_;  // P3 step 1: the moves whose first ask logged the Target slots (this form)
     int aim_noted_ = 0;                  // P3: the "slot 0 <- lock-on place" lines
     std::uint64_t kept_hidden_frames_ = 0;  // form to form: frames Link was kept hidden with no form (phase 4)
