@@ -170,6 +170,7 @@ struct StripPad {
     bool select = false;  // A (P-MENU: a new press while open takes the slot under the cursor, as the guide says)
     float stick_x = 0;    // the left stick, -1 left .. 1 right
     float stick_rx = 0;   // the right stick, -1 left .. 1 right (row 467: moves the open strip too)
+    float stick_ry = 0;   // the right stick, -1 down .. 1 up (only to know it is back at the centre: Out::keep_right)
 };
 
 // The pad bits the strip takes from the game (the glue clears Out::eat_mask; hookshot's pad bits:
@@ -222,6 +223,8 @@ constexpr bool StickToGame(bool held, std::uint64_t eat_mask) { return held && (
 //   closes it with no pick (a B / A already held when it opened must be let go first, review-a105-4); the rest of a
 //   hold that closed it is ours. A slot on the way (`locked`, design-form-unlock-counts) is never taken: a let go on it
 //   closes with no change, A on it does nothing (the strip stays open); both say `refused`.
+// - The camera (fix-owner8-swap-camera): the right stick is kept from the game from an armed hold's first read until
+//   the hold ends, and then until the stick is back under kStickOff (Out::keep_right).
 class Strip {
 public:
     static constexpr std::uint64_t kOpenMs = 500;  // CoopEnemyForms::HoldToggle::kHoldMs: the hold the owner has
@@ -244,6 +247,8 @@ public:
         std::size_t cursor = 0;     // the slot under the cursor (open only)
         std::optional<std::size_t> pick;  // take entries[*pick] now
         bool refused = false;       // a let go / A on a slot on the way (locked): no change (for the log)
+        bool keep_right = false;    // the glue keeps the right stick's axes from the game (the camera) this read:
+                                    // fix-owner8-swap-camera, see Step
     };
 
     // `count`: the strip's slots now (StripEntries' size, Link counted); `in_form`: a form is on; `current`: its slot
@@ -277,6 +282,7 @@ private:
     bool game_hold_ = false;   // this hold is the game's (began unarmed, or R3), until let go
     bool open_in_form_ = false;  // design-fix-496 F2: `in_form` when it opened (a change closes it with no pick)
     std::uint64_t kept_ = 0;          // pad::kKeptUntilLetGo bits kept from the game, until each is let go
+    bool right_kept_ = false;         // the right stick is kept from the camera until back under kStickOff (Step)
 };
 
 }  // namespace CoopEnemyFormsUi
