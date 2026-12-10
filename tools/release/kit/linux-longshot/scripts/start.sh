@@ -16,8 +16,8 @@
 #   bash start-squadala.sh --no-update         no update check this time
 #   bash start-squadala.sh --logs              collect the logs for a bug report, start nothing
 #   bash start-squadala.sh --pack              make the puppet pack again (how you see the others), start nothing
-#   bash start-squadala.sh --problem-reports send|nosend|on|off   send problem reports after games (or not); local
-#                                              reports at each start (or not); off turns both off (docs: problem-reports)
+#   bash start-squadala.sh --problem-reports send|nosend|on|off|note-on|note-off   send problem reports after games
+#                                              (or not); local ones at each start; off: both; note-off: no "What happened?"
 # Started without a terminal (Steam's Game Mode, a desktop shortcut) it asks nothing: an update is
 # left for the next start from a terminal, and a game that is not built yet is said in a dialog.
 set -euo pipefail
@@ -52,7 +52,7 @@ while (($#)); do
             pr_py=$DATA/builder/image/usr/python/bin/python3
             [[ -x $pr_py ]] || pr_py=$(command -v python3 || true)
             [[ -n $pr_py ]] || fail 'Problem reports need Python 3 (python3), which this PC does not have.'
-            case ${2-} in send | nosend | on | off) ;; *) fail 'Use: --problem-reports send, nosend, on or off' ;; esac
+            case ${2-} in send | nosend | on | off | note-on | note-off) ;; *) fail 'Use: --problem-reports send, nosend, on, off, note-on or note-off' ;; esac
             exec "$pr_py" -I -B "$KIT/scripts/problem_report.py" --kit "$KIT" "$2" ;;
         -h | --help) sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) fail "Unknown option: $1 (bash start-squadala.sh --help lists them)" ;;

@@ -8,9 +8,12 @@ import http.server
 import io
 import json
 import os
+import re
+import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -453,6 +456,205 @@ class Kit(unittest.TestCase):
         self.assertEqual(got["headers"]["X-Squadala-Report"], "2" * 32)
         self.assertTrue(got["body"].startswith(b"PK\x03\x04"))
         self.assertEqual(pr.upload(z, url, "1" * 32, "2" * 32, 2)[0], "retry")   # nobody listening now
+
+
+class Note(unittest.TestCase):
+    """reports/design-auto-report-description-0141.md 4.4 + phase 3: the "What happened?" note on the Linux kit."""
+
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory()
+        self.root = Path(self._td.name)
+        self.kit = pr.Kit(self.root / "kit")
+        self.kit.logs.mkdir(parents=True)
+        (self.root / "kit" / "scripts").mkdir()
+        self.game = self.root / "game"
+        (self.game / "bug-reports" / "pending").mkdir(parents=True)
+        pr.set_choice(self.kit, True)
+
+    def tearDown(self):
+        self._td.cleanup()
+
+    def report(self, crash=False, run_id="2" * 32):
+        log = self.game / f"longshot_log.{run_id[:4]}.txt"
+        log.write_text("\r\n".join([f"[hos host] run_id: {run_id}"] + PROBLEMS), encoding="utf-8")
+        if crash:
+            (self.game / "bug-reports" / "pending" / f"crash-20261210T1{run_id[:1]}0000Z.txt").write_text("Exception\n")
+        return [str(log)]
+
+    def run_after(self, logs, text="the boss room door never opened for Saria at 192.168.1.20", running=None, env=None):
+        calls = []
+        sent = []
+
+        def spawn(kit, cmd):
+            calls.append(("spawn", cmd, sorted(z.name for z in self.kit.send_dir.glob("*.zip"))))
+
+        def ask():
+            calls.append(("ask",))
+            return text
+
+        def send(z, url, install, rid):
+            sent.append(z.name)
+            return "sent", "report #1"
+
+        old = pr.upload
+        pr.upload = send
+        os.environ["OOT_COOP_PROBLEM_SEND_URL"] = "https://x.example.org/v1/problem-report"
+        try:
+            note = pr.after_game(self.kit, "kit: test", USER, PC, logs, [self.game], ask, spawn,
+                                 running or (lambda: False), lambda s: calls.append(("sleep", s)), lambda: True)
+        finally:
+            pr.upload = old
+            os.environ.pop("OOT_COOP_PROBLEM_SEND_URL", None)
+        return note, calls, sent
+
+    def test_crash_report_asks_after_its_upload_started(self):
+        note, calls, sent = self.run_after(self.report(crash=True))
+        self.assertEqual([c[0] for c in calls], ["spawn", "ask"])
+        self.assertEqual(calls[0][1], "send-pending")
+        self.assertEqual(len(calls[0][2]), 1)   # (the report was queued before the upload started and the box opened)
+        rep = calls[0][2][0]
+        self.assertIsNotNone(note)
+        self.assertGreater(note.name, rep)   # (sorted after the report: the report always goes first)
+        self.assertEqual(sent, [rep, note.name])
+        text = (self.kit.send_dir / "sent" / note.name)
+        files = zip_text(text)
+        self.assertEqual(list(files), ["problem-report.txt"])
+        lines = files["problem-report.txt"].split("\r\n")
+        self.assertEqual(lines[0], "Squadala! problem report: player note for report " + rep[16:48])
+        self.assertTrue(lines[0].startswith("Squadala! problem report"))
+        self.assertEqual(lines[1], "Kit: kit: test")
+        self.assertEqual(lines[2], pr.NOTE_MASKED)
+        self.assertEqual(lines[4], "Note: the boss room door never opened for <name> at <lan-1>")
+        self.assertEqual(pr.check_zip(self.kit.send_dir / "sent" / note.name, USER, PC), "")
+        self.assertFalse(any(re.match(r"^\d+x ", l) for l in lines))
+
+    def test_due_rules(self):
+        # problem lines only: once a day; quiet: no report, no box
+        note, calls, _ = self.run_after(self.report())
+        self.assertEqual([c[0] for c in calls], ["spawn", "ask"])
+        self.assertEqual(pr.read_send_state(self.kit.send_state)["note_day"], time.strftime("%Y-%m-%d"))
+        note, calls, _ = self.run_after(self.report(run_id="3" * 32))
+        self.assertEqual((note, calls), (None, []))
+        note, calls, _ = self.run_after([])
+        self.assertEqual((note, calls), (None, []))
+        # a crash: always, the same day too
+        note, calls, _ = self.run_after(self.report(crash=True, run_id="4" * 32))
+        self.assertEqual([c[0] for c in calls], ["spawn", "ask"])
+        # note off: no box, the report goes as before
+        pr.main(["--kit", str(self.root / "kit"), "note-off"])
+        self.assertEqual(pr.read_send_state(self.kit.send_state)["note"], "off")
+        note, calls, sent = self.run_after(self.report(crash=True, run_id="5" * 32))
+        self.assertEqual((note, calls, len(sent)), (None, [], 1))
+        pr.main(["--kit", str(self.root / "kit"), "note-on"])
+        self.assertEqual(pr.read_send_state(self.kit.send_state)["note"], "on")
+        # sending off: nothing at all
+        pr.set_choice(self.kit, False)
+        z = self.kit.send_dir / "x.zip"
+        pr.write_zip({"problem-report.txt": "x", "crash-record-1.txt": "y"}, z)
+        self.assertFalse(pr.note_due(self.kit, z))
+        # the setting survives the other answers
+        pr.set_choice(self.kit, True)
+        pr.main(["--kit", str(self.root / "kit"), "note-off"])
+        pr.set_choice(self.kit, True)
+        self.assertEqual(pr.read_send_state(self.kit.send_state)["note"], "off")
+
+    def test_skip_and_timeout_queue_nothing(self):
+        for i, text in enumerate((None, "", "   ")):
+            note, calls, sent = self.run_after(self.report(crash=True, run_id=str(6 + i) * 32), text)
+            self.assertIsNone(note)
+            self.assertEqual(len(list((self.kit.send_dir / "sent").glob("*.zip"))), 0)   # (the spawn is a fake)
+        self.assertEqual(len(list(self.kit.send_dir.glob("*.zip"))), 3)
+
+    def test_waits_for_a_running_game(self):
+        state = {"n": 3}
+
+        def running():
+            state["n"] -= 1
+            return state["n"] >= 0
+
+        note, calls, _ = self.run_after(self.report(crash=True), running=running)
+        self.assertEqual([c[0] for c in calls], ["spawn", "sleep", "sleep", "sleep", "ask"])
+        self.assertIsNotNone(note)
+        # a game that never closes: no box at all (6 h cap)
+        note, calls, _ = self.run_after(self.report(crash=True, run_id="9" * 32), running=lambda: True)
+        self.assertNotIn(("ask",), calls)
+        self.assertEqual(sum(1 for c in calls if c[0] == "sleep"), pr.NOTE_GAME_CAP // pr.NOTE_GAME_POLL)
+
+    def test_masking(self):
+        names = {"Mido"}
+        m = pr.mask_note("Mido hosted on 192.168.1.20.\tInvite code: ABCDE-FGHJK-LMNPQ! testuser on testpc-01 saw it?\x07 "
+                         "Then myhost.duckdns.org went away. The end", USER, PC, names)
+        for secret in ("Mido", "192.168", "ABCDE", "testuser", "testpc", "duckdns", "\x07", "\t"):
+            self.assertNotIn(secret, m, secret)
+        self.assertIn("<name> hosted on <lan-1>.", m)
+        self.assertIn("(a part with an address was left out)", m)
+        self.assertIn("<user> on <pc> saw it?", m)
+        self.assertTrue(m.endswith("The end"))
+        self.assertEqual(len(pr.mask_note("x" * 900)), pr.NOTE_MAX)
+        self.assertEqual(pr.mask_note("line one\r\nline two"), "line one line two")
+        # "3x crash" typed in a note is a Note: line, never a problem line; lines stay <= 200 and pass the gate
+        rep = self.kit.send_dir / ("20261210-120000-" + "a" * 32 + ".zip")
+        z = pr.new_note_zip(self.kit, rep, "3x crash " + "word " * 120, "kit: test", USER, PC)
+        lines = zip_text(z)["problem-report.txt"].split("\r\n")
+        self.assertTrue(lines[4].startswith("Note: 3x crash"))
+        self.assertTrue(all(len(l) <= pr.NOTE_LINE for l in lines))
+        self.assertGreater(len([l for l in lines if l.startswith("Note: ")]), 1)
+        self.assertEqual(pr.check_zip(z, USER, PC), "")
+        self.assertGreater(z.name, rep.name)
+        self.assertIsNone(pr.new_note_zip(self.kit, rep, " \x00 ", "kit: test", USER, PC))
+
+    def test_gate_holds_a_hand_made_unmasked_note(self):
+        head = "Squadala! problem report: player note for report " + "b" * 32 + "\r\nKit: x\r\n\r\n"
+        for bad in ("Note: host 192.168.1.20", "Note: invite code: ABCDE-FGHJK-LMNPQ", "Note: testuser here"):
+            p = self.kit.send_dir / "bad.zip"
+            pr.write_zip({"problem-report.txt": head + bad + "\r\n"}, p)
+            self.assertNotEqual(pr.check_zip(p, USER, PC), "", bad)
+
+    def test_box(self):
+        desk = {"DISPLAY": ":0"}
+        ran = []
+
+        def run(cmd, **k):
+            ran.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, "it froze\n", "")
+
+        tools = lambda have: (lambda n: f"/usr/bin/{n}" if n in have else None)
+        self.assertEqual(pr.ask_note(desk, tools({"zenity", "kdialog"}), run), "it froze")
+        self.assertEqual(ran[-1][:2], ["/usr/bin/zenity", "--entry"])
+        self.assertIn(f"--timeout={pr.NOTE_ASK_SECONDS}", ran[-1])
+        self.assertIn("Please leave out names.", ran[-1][ran[-1].index("--text") + 1])
+        self.assertEqual(pr.ask_note({"WAYLAND_DISPLAY": "wayland-0"}, tools({"kdialog"}), run), "it froze")
+        self.assertEqual(ran[-1][:2], ["/usr/bin/kdialog", "--title"])
+        n = len(ran)
+        for env in ({}, {"DISPLAY": ":0", "XDG_CURRENT_DESKTOP": "gamescope"}, {"DISPLAY": ":0", "SteamGamepadUI": "1"},
+                    {"DISPLAY": ":0", "GAMESCOPE_WAYLAND_DISPLAY": "gamescope-0"}):
+            self.assertIsNone(pr.ask_note(env, tools({"zenity"}), run), env)
+        self.assertIsNone(pr.ask_note(desk, tools(set()), run))
+        self.assertEqual(len(ran), n)
+        # Cancel / timeout (exit 1, zenity's timeout 5), a tool that fails
+        self.assertIsNone(pr.ask_note(desk, tools({"zenity"}), lambda c, **k: subprocess.CompletedProcess(c, 5, "", "")))
+        self.assertIsNone(pr.ask_note(desk, tools({"zenity"}), lambda c, **k: subprocess.CompletedProcess(c, 1, "x", "")))
+
+        def boom(c, **k):
+            raise subprocess.TimeoutExpired(c, 1)
+
+        self.assertIsNone(pr.ask_note(desk, tools({"kdialog"}), boom))
+
+    def test_no_desktop_sends_as_before(self):
+        logs = self.report(crash=True)
+        calls = []
+        sent = []
+        old = pr.upload
+        pr.upload = lambda z, *a: (sent.append(z.name), ("sent", ""))[1]
+        os.environ["OOT_COOP_PROBLEM_SEND_URL"] = "https://x.example.org/v1/problem-report"
+        try:
+            self.assertIsNone(pr.after_game(self.kit, "kit: test", USER, PC, logs, [self.game],
+                                            lambda: calls.append("ask"), lambda *a: calls.append("spawn"),
+                                            lambda: False, lambda s: None, lambda: pr.note_display({})))
+        finally:
+            pr.upload = old
+            os.environ.pop("OOT_COOP_PROBLEM_SEND_URL", None)
+        self.assertEqual((calls, len(sent)), ([], 1))
 
 
 if __name__ == "__main__":
