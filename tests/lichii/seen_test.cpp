@@ -73,4 +73,7 @@ TEST_CASE("seen: #86 hide changes say one line each, a first show says nothing")
     CHECK(CoopSeen::HideChange(&shown, ours, 2) == "seen: p2 hidden (our cutscene)");
     CHECK(CoopSeen::HideChange(&ours, theirs, 2) == "seen: p2 held (their cutscene)");
     CHECK(CoopSeen::HideChange(&theirs, "", 2) == "seen: p2 shown");
+    const std::string crawl = "crawlspace";  // issue 86: the Planner's why for a crawler
+    CHECK(CoopSeen::HideChange(&shown, crawl, 2) == "seen: p2 hidden (crawlspace)");
+    CHECK(CoopSeen::HideChange(&crawl, "", 2) == "seen: p2 shown");
 }
