@@ -564,10 +564,11 @@ public:
     // none: no aimed ability asked (locomotion, a hit, Appear, R's evade, L's pose) or nothing read to aim by. The
     // caller sets the hidden Link (the enemy's own attack target) along it, so the move goes where the player aimed.
     std::optional<float> AimYaw() const { return aim_yaw_; }
-    enum class AimBy : std::uint8_t { none, lock, stick, facing };
+    enum class AimBy : std::uint8_t { none, lock, stick, facing, foe };
     AimBy AimSource() const { return aim_by_; }
     static std::string_view AimName(AimBy by);
-    // The aim of an attack pressed now: at the lock-on target (its bearing from the body); else the stick's world yaw
+    // The aim of an attack pressed now: at the lock-on target (its bearing from the body); else (row 4) at the nearest
+    // other player in reach (Pad::foe_at), as at a lock; else the stick's world yaw
     // when it is held past kStickDeadZone (and ours to read); else the body's own facing (Link's when the body's is
     // unread). Yaw atan2(x, z), radians.
     static std::pair<std::optional<float>, AimBy> AimFor(const Pad& pad);
