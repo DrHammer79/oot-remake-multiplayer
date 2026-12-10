@@ -29,6 +29,7 @@
 #include <vector>
 
 #include "coop_enemy_forms_kinds.h"
+#include "coop_form_drive.h"
 
 namespace CoopEnemyForms {
 
@@ -272,6 +273,9 @@ struct Pad {
     // The form's own place this frame (actor +0x31c, read before the Anchor puts Link on it): the walk's place goes
     // kLeadM from here. None: unread (no locomotion asked).
     std::optional<std::array<float, 3>> body_at;
+    // owner8 form control P1 (review rule B1): the BODY's own facing this frame, radians atan2(x, z) of its rotation rows'
+    // forward (as facing_yaw, but the form's rows, not Link's). None: unread (no head call; the place goes along the stick).
+    std::optional<float> body_facing_yaw;
     // design-form-move P1 (3) M3: the player's stick is not ours to steer with this frame: the swap strip, the pause
     // menu, text, a cutscene / event, no game. The want is Wait (asked once while the slot holds our walk or run).
     bool no_input = false;
@@ -412,6 +416,8 @@ public:
     std::int32_t WantFor(float stick, std::int32_t now = verb::kWait) const;
     // `frame`: the caller's count, raised once a frame. `slot`: the main slot now (none: unread).
     std::optional<Move> Step(const Pad& pad, std::uint64_t frame, std::optional<Slot> slot = std::nullopt);
+    // owner8 form control P1: what the form's controller is told this frame (set by Step; none on every busy frame).
+    CoopFormDrive::Out Drive() const { return drive_; }
     // The game's answer to the last asked move (taken, or busy: an ability is asked again next frame; a locomotion
     // ask is asked anyway next frame), in the frame it was asked.
     void Answer(bool taken, std::uint64_t frame);
@@ -558,6 +564,7 @@ private:
     std::optional<Kept> kept_;   // the newest press made while a move played
     std::optional<Kept> after_;  // a press that asked a pose's leave first: asked at the leave's end
     bool sunk_ = false;
+    CoopFormDrive::Out drive_;  // owner8 form control P1: this frame's controller want (Step)
     bool appear_due_ = false;   // Start: Appear asked next
     bool hit_refused_ = false;  // design-forms-pvp-hit P2: HitRefused
     bool wait_refused_ = false;  // the game refused our Wait for good: not asked every frame (until a taken locomotion)
