@@ -11,7 +11,7 @@ had it, so the module's hos_coop_camera_wanted / hos_coop_camera were never call
   Linux the loaded object whose file is hookshot_coop.so (dl_iterate_phdr: host/coop_bridge.c dlopens it by its full
   path, RTLD_LOCAL, and a CMake MODULE has no soname), opened again with RTLD_NOLOAD. Looked for every 4096 scene draws
   until loaded; a module without them is said once in the log and never looked for again.
-- note_scene_draw: v3's checks (a B10G11R11 colour target of at least 640x360 with depth, the block at least 0x130
+- note_scene_draw: v3's checks (a B10G11R11 colour target of at least 160x90 (was 640x360: a smaller render had no camera) with depth, the block at least 0x130
   bytes), the module's wanted(frame, w, h) (the largest scene target of a frame wins), then the vertex stage's uniform
   buffer 3 (NVN's binding 0), its first 0x130 bytes as the submission had them (memory_read_as_submitted): the game's own
   world-to-clip matrix at 0x30 (the projection it drew with, so the Field of view setting is in it) and the target's
@@ -110,7 +110,7 @@ index 000000000..63607e075
 +        if (!cw) return;
 +    }
 +    // (the scene's colour target, as v3: B10G11R11 with depth, not a small pass: reflections, shadows, half-size copies)
-+    if (!color0 || !camera || camera_size < 0x130 || width < 640 || height < 360 ||
++    if (!color0 || !camera || camera_size < 0x130 || width < 160 || height < 90 ||
 +        color0->format != VK_FORMAT_B10G11R11_UFLOAT_PACK32)
 +        return;
 +    const uint64_t frame = texture_frame_no();
