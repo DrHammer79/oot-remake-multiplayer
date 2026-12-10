@@ -190,6 +190,9 @@ void NoteHeldCopyStilled(u64 actor);  // rows 435/436 (CoopLiftPlayer::HeldCopyG
 std::mutex g_unready_mutex;
 std::vector<std::string> g_unready;
 std::vector<std::string> g_dying;  // SetDyingBosses (same mutex)
+// bsc-watch: the newest walk's boss reads, not taken yet (TakeBossWatch).
+std::mutex g_watch_mutex;
+std::optional<BossWatchWalk> g_watch;
 namespace {
 
 constexpr u64 kOcarinaProgramId = 0x0400486024DEC000ULL;
@@ -3200,6 +3203,12 @@ public:
         }
         sync_.SetAwayHeld(AwayHeld(r));  // sweep-fix-b2: actors off the list our game still holds keep their owner
         sync_.Tick(*scene, self, server_now_us, seen, send, writes);
+        {
+            // bsc-watch (design-boss-sync-complete phase 1): this walk's bosses for coop_boss_game's watch.
+            BossWatchWalk walk{server_now_us, sync_.BossWatchReads(server_now_us)};
+            std::lock_guard lock(g_watch_mutex);
+            g_watch = std::move(walk);
+        }
         {
             EntryCounts counts = sync_.Entries();  // fix-527-boss phase 1: for coop_boss_game's entry line
             counts.listed = sync_.EnemiesListed();
@@ -9312,6 +9321,11 @@ std::optional<bool> LastBossOurs(std::span<const std::string_view> bodies) {
 void SetUnreadyBosses(std::vector<std::string> bodies) {
     std::lock_guard lock(g_unready_mutex);
     g_unready = std::move(bodies);
+}
+
+std::optional<BossWatchWalk> TakeBossWatch() {
+    std::lock_guard lock(g_watch_mutex);
+    return std::exchange(g_watch, std::nullopt);
 }
 
 void SetDyingBosses(std::vector<std::string> bodies) {

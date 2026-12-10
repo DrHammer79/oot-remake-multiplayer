@@ -632,6 +632,14 @@ public:
     void SetEvent(bool running);
     // design-pause-run-v2 phase 3: the boss and boss-part actors the table knows now (for BossEventHolds).
     std::vector<std::uint64_t> Actors() const;
+    // bsc-watch (design-boss-sync-complete phase 1): each copy's brain verb as its last step read it and its owner's
+    // latest (only copies with both). Read only.
+    struct CopyVerb {
+        std::uint64_t actor = 0;
+        std::int32_t ours = 0;
+        std::int32_t owner = 0;
+    };
+    std::vector<CopyVerb> CopyBrainVerbs() const;
     // Our game took a hit of its own on this copy that took no life (the Objects walk: its Life's last hit id
     // moved, not to one we replayed, and OwnHitTookLife is false; or our shot ended at it; or, `stun`, its own stun
     // plays here, row 169: Sync::TakeOwnStuns, every walk while it plays). design-enemy-sync phase 6: no own time
@@ -903,6 +911,7 @@ private:
         bool have_mine = false;
         // Copy: the owner's latest, and its changes still to make here.
         std::optional<BossBsa> wanted;
+        std::optional<std::int32_t> read_brain;  // bsc-watch: the brain verb its last step read (StepOne)
         std::optional<BossVariants> wanted_variants;  // row 222 part 2: the owner's, with `wanted`
         // Owner (row 222 part 2): the variations of our action changes in mine.recent, and of our action now.
         std::vector<BossVariant> mine_variants;
