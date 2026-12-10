@@ -327,7 +327,7 @@ ExecuteOnce=True). "Row?" says what phase 4 may add; an empty cell = nothing pro
 
 | Mini-boss | Parts (ActorHolder / Shooter) | Shots | Keys with a writer read by another module (row candidates) | Events / flags | Row? |
 |---|---|---|---|---|---|
-| Big Octo (Jabu) | Shabom_BigOctoChild (max 24, kSummoned), _Attention (in PartRules) | Shabom made by ExecuteBigOcto*ShabomShoot (minions, not Shooter) | RotateFrontCount s32 (interruptboomerang[35], action.root[7]); IsSpinAttackStun (interruptboomerang[6]/[36], action.root[11], spin[8]); IsWarpRequest (interruptboomerang[47], LandBattle actionseq[16]); IsLogicRotate / IsLogicReverseRotate (run[18]-[22], read utility.root: the way round) | death event in its own event.root; flags InsideJabuJabuBelly_MiddleBoss_BigOcto_NormalRotation, Get_StoneOfWater_BigOctoDefeat (coop_dungeon) | kKeys: RotateFrontCount. IsLogicRotate / IsLogicReverseRotate dropped (node check below) |
+| Big Octo (Jabu) | Shabom_BigOctoChild (max 24, kSummoned), _Attention (in PartRules) | Shabom made by ExecuteBigOcto*ShabomShoot (minions, not Shooter) | RotateFrontCount s32 (interruptboomerang[35], action.root[7]); IsSpinAttackStun (interruptboomerang[6]/[36], action.root[11], spin[8]); IsWarpRequest (interruptboomerang[47], LandBattle actionseq[16]); IsLogicRotate / IsLogicReverseRotate (run[18]-[22], read utility.root: the way round) | death event in its own event.root; flags InsideJabuJabuBelly_MiddleBoss_BigOcto_NormalRotation, Get_StoneOfWater_BigOctoDefeat (coop_dungeon) | no kKeys row: RotateFrontCount NOT proven (only constant Sets, no AI reader; node check below). IsLogicRotate / IsLogicReverseRotate dropped (node check below) |
 | Dark Link (Water) | EffectLocater (Shooter, max 1, in PartRules) | InterruptSmash ExecuteShooterPrepare[2]/OneShotShooterShoot[3]; appearpreberserk sleep[52] | IsPlayedBerserkStartAnim /Once (action.root[76], utility.root[7]); IsEnabledArmor (action.root[108], brain.root[53]); IsAllowRideJump /Once (ridejump[12], utility.root[34]/[39]/[40]); CurrentAttackStickInputType (Charge[9], action.root[103], brain.root[12]). Player* keys mirror ITS game's Link (per game, never carried) | WaterTemple_DarkLink_* flags + kill trigger IsDeathEventPlay (coop_event_result) | kKeys: IsPlayedBerserkStartAnim (IsEnabledArmor dropped, node check below); shooter-table row for the EffectLocater shot NOT proven (no copy log) |
 | Flare Dancer (Fire) | FireBody (in PartRules) | FireBody's ExecuteFlareDancerShootFireBall: FlareDancer_Bullet_ (kShots + kSplit already) | RideOffLife s32 /Once (utility.root[25], read interruptsmallhit, Escape actionseq: life the phase began at, as Gohma GroundModeEnterLife); IsAfterRideOffSetUp (action.root[31], utility.root[32]/Once, fall[16], interruptstruggle[8]/Once); IsBeganRun (RideFireBody run[7]/Once, LandBattle actionseq[12]). FireBody ColorType / CurrentBattlePhase: no writer in its AI | FireTemple_Room03/24_FlareDancerisDead | kKeys: RideOffLife, IsAfterRideOffSetUp |
 | Gerudo thief (Fortress, 4 packs, same AI) | none | none | IsRequestSpinAttack /Once (utility.root[5], LandBattle actionseq[28]); IsRequestArrestEvent /Once (LargeAttack[3], read brain.root) | EventStartParameters: Arrest = GerudoFortress_MiddleBossLose, Death = GerudoFortress_MiddleBossDefeat_01 (_Dream); InterruptDie OneShotSetNonStructGameDataBool[1] writes the placement's BoolGameDataRecordingDeath. Neither event name is in our code | kKeys: IsRequestSpinAttack. Arrest (a loss event of ONE Link) = per player: no row, needs its own design |
@@ -338,8 +338,7 @@ ExecuteOnce=True). "Row?" says what phase 4 may add; an empty cell = nothing pro
 
 Node-level check of the row candidates (COMMAND trees of the dump; the dump shows linked inputs but not constant
 values, so "true/false" of a Set is not read, only where and when it runs):
-- Kept (state a new owner cannot rebuild from place or anim): BigOcto RotateFrontCount (boomerang Root[35] := QueryMathAddS32[38]
-  under a LessOrEqualS32 count test; reset in InterruptWeakPointHit[7]); DarkLink IsPlayedBerserkStartAnim (/Once in GetAngry
+- Kept (state a new owner cannot rebuild from place or anim): DarkLink IsPlayedBerserkStartAnim (/Once in GetAngry
   Update[76] and utility Root[7], beside IsBerserk); FlareDancer RideOffLife (/Once := QueryActorLife[26], snapshot) and
   IsAfterRideOffSetUp (InterruptDownDamage[31], fall[16], interruptstruggle Enter[8], utility[32]: phase flag); GerudoThief
   IsRequestSpinAttack (utility Root[5] /Once at start; LandBattle[28] /Once deep under SelectorGameBalanceAttackPermission:
@@ -351,6 +350,11 @@ values, so "true/false" of a Set is not read, only where and when it runs):
   SelectorMathCompareFloat[14] over QueryBigOctoCalcCircle[16]: the way round follows from place and target, set again on
   every Run by the new owner); DarkLink IsEnabledArmor (brain Root Update[53] sets it EVERY frame from
   QueryLogicalConjunction[55]; the Wait:Chance Enter[108] write is per action: a new owner's brain sets it on its first frame).
+- NOT proven (no row): BigOcto RotateFrontCount (s32, InitVal 0). Its only writers are two Sets with no linked input (constants):
+  interruptboomerang Update[35] under the if_true of SelectorMathLessOrEqualS32[32], and action.root InterruptWeakPointHit[7].
+  QueryMathAddS32[38] feeds local SumLife[39], not this key. No AINB node reads it (refs.txt: only the writers name it), and no
+  incrementer is in the dumps (a C++ ExecuteBigOcto* node may use it; not shown). A key the AI sets only to constants and
+  never reads is not shown to be state a new owner cannot rebuild.
 
 Not carried anywhere: F32 / Vec3 keys (MoveRadius, StartJumpPos, CorePos, MoveCenterPos ...: from place, or no
 carried kind), one-module triggers (WasQuickGuarded, IsWeakPointOpen, IsEscape), keys with no writer.
