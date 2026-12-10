@@ -41,8 +41,10 @@
 #include "coop_fairy.h"
 #include "coop_form_anchor.h"
 #include "coop_form_camera.h"
+#include "coop_form_copies.h"  // row 4: the Target slot helpers (fc::AimSlotAt)
 #include "coop_form_copies_game.h"
 #include "coop_form_grab.h"
+#include "coop_pvp_native.h"  // row 4: ActorLink::Set, the actor id
 #include "coop_hit_replay.h"  // design-form-damage D1: who hit the form (ResolveLifeAttacker)
 #include "coop_life_gauge.h"
 #include "coop_hv_mode.h"
@@ -406,9 +408,15 @@ public:
                 } else if (taken && taken_noted_++ < 4) {
                     Say("verb " + std::to_string(asked_verb_) + " asked and taken");
                 }
+                aim_next_ = 0;
+                aim_due_ = taken && asked_verb_ == ef::verb::kRushAttack && aim_actor_ != 0;
+                if (auto c = AimNext(guest, main)) return c;
                 // (one move a frame; owner8 form control P1: then this frame's controller call, if any)
                 return DriveNext(guest, main);
             }
+            case Pending::aim:
+                if (auto c = AimNext(guest, main)) return c;
+                return DriveNext(guest, main);
             case Pending::drive:
                 return std::nullopt;  // (the drive's call is the frame's last of this caller)
             case Pending::none:
@@ -453,7 +461,7 @@ public:
     }
 
 private:
-    enum class Pending : std::uint8_t { none, malloc, anchor, move, drive };
+    enum class Pending : std::uint8_t { none, malloc, anchor, move, aim, drive };
     struct Frame {
         bool malloc_tried = false;
         bool move_done = false;
@@ -1210,8 +1218,16 @@ private:
     // other player's puppet (CoopPuppet_*, CoopNative_*).
     static constexpr float kFoeReachM = 8.0f;  // (ef::Driver's kRushAheadM: the charge's own length)
     static constexpr std::uint64_t kFoeEveryFrames = 10;
-    static std::vector<std::array<float, 3>> OtherBodies(CoopPuppet::Guest& guest, std::uint64_t main) {
-        std::vector<std::array<float, 3>> out;
+    struct Bodies {
+        std::vector<std::array<float, 3>> at;
+        std::vector<std::uint64_t> actor;  // (the same order as `at`)
+        void Add(std::uint64_t a, const std::array<float, 3>& p) {
+            at.push_back(p);
+            actor.push_back(a);
+        }
+    };
+    static Bodies OtherBodies(CoopPuppet::Guest& guest, std::uint64_t main) {
+        Bodies out;
         const coop::protocol::HvSettings hv = CoopHvMode::InForce();
         if (hv.on) {
             const coop::protocol::HvSide mine = CoopHvSideGame::MySide();
@@ -1223,7 +1239,7 @@ private:
                 std::array<float, 3> at{};
                 if (a != 0 && CoopFairy::ActorPresent(guest, a) &&
                     guest.Read(a + CoopPuppet::addr::kActorPosition, at.data(), sizeof at)) {
-                    out.push_back(at);
+                    out.Add(a, at);
                 }
             }
             return out;
@@ -1237,12 +1253,81 @@ private:
                 std::array<float, 3> at{};
                 if ((n.starts_with("CoopPuppet_") || n.starts_with("CoopNative_")) &&
                     guest.Read(a + CoopPuppet::addr::kActorPosition, at.data(), sizeof at)) {
-                    out.push_back(at);
+                    out.Add(a, at);
                 }
             }
-            return out.size() >= 64;
+            return out.at.size() >= 64;
         });
         return out;
+    }
+
+    // Row 4 (NEXT2-32): after the charge (verb 116) is taken with no lock-on, the form's Target slots 0 and 1 (the
+    // Moblin's RushAttack reads slot 1) hold the nearest player's body, as the A side's Foe copy holds A's Link
+    // (CoopFormCopies Aim): its place, affiliation Player, kind actor, and the slot's ActorLink set by the game's own
+    // Set (it keeps the actor's ref count). One call per slot that names another actor.
+    std::optional<CoopPuppet::Call> AimNext(CoopPuppet::Guest& guest, std::uint64_t main) {
+        namespace fc = CoopFormCopies;
+        if (!aim_due_ || form_ == 0 || aim_actor_ == 0 || !CoopFairy::ActorPresent(guest, aim_actor_)) {
+            aim_due_ = false;
+            return std::nullopt;
+        }
+        std::uint32_t actor_id = CoopPvpNative::kNoLockId;
+        std::uint64_t table = 0, component = 0;
+        std::array<float, 3> aim_at{};
+        if (!guest.Read(aim_actor_ + CoopPvpNative::kActorId, &actor_id, sizeof actor_id) ||
+            actor_id == CoopPvpNative::kNoLockId || (aim_id_ != CoopPvpNative::kNoLockId && actor_id != aim_id_)) {
+            aim_actor_ = 0;  // (gone, or its address now holds another actor)
+            aim_due_ = false;
+            return std::nullopt;
+        }
+        aim_id_ = actor_id;
+        if (!guest.Read(aim_actor_ + CoopPuppet::addr::kActorPosition, aim_at.data(), sizeof aim_at) ||
+            !guest.Read(form_ + kActorComponents, &table, sizeof table) ||
+            table == 0 || table == ~std::uint64_t{0} ||
+            !guest.Read(table + CoopBrainState::addr::kComponentTarget, &component, sizeof component)) {
+            aim_due_ = false;
+            return std::nullopt;
+        }
+        while (aim_next_ < fc::aim::kAimSlots.size()) {
+            const std::uint32_t n = fc::aim::kAimSlots[aim_next_++];
+            const auto slot = fc::AimSlotAt(component, n);
+            if (!slot) {
+                if (aim_said_ < 8) {
+                    ++aim_said_;
+                    Say("form aim: no Target component: the charge has no target");
+                }
+                break;
+            }
+            std::uint32_t id = 0, flags = 0;
+            std::uint8_t kind = 0;
+            if (!guest.Read(slot->actor_id, &id, sizeof id) || !guest.Read(slot->kind, &kind, sizeof kind) ||
+                !guest.Read(slot->flags, &flags, sizeof flags)) {
+                continue;
+            }
+            const std::uint8_t player = fc::aim::kPlayer, actor_kind = fc::aim::kActorKind;
+            flags |= fc::aim::kHasPlace;
+            guest.Write(slot->place, aim_at.data(), sizeof aim_at);
+            guest.Write(slot->affiliation, &player, sizeof player);
+            guest.Write(slot->flags, &flags, sizeof flags);
+            guest.Write(slot->kind, &actor_kind, sizeof actor_kind);
+            if (!fc::AimLinkStale(id, kind, actor_id)) {
+                continue;
+            }
+            if (aim_said_ < 8) {
+                ++aim_said_;
+                Say("form aim: the charge targets the nearest player's body (Target slot " + std::to_string(n) +
+                    ", it held id " + std::to_string(id) + ")");
+            }
+            CoopPuppet::Call c;
+            c.function = main + CoopPvpNative::kActorLinkSet;
+            c.x[0] = slot->link;
+            c.x[1] = aim_actor_;
+            c.x[2] = 0;
+            pending_ = Pending::aim;
+            return c;
+        }
+        aim_due_ = false;
+        return std::nullopt;
     }
 
     bool PutAimPlace(CoopPuppet::Guest& guest, const TargetSlot& t, const std::array<float, 3>& place) {
@@ -1284,9 +1369,14 @@ private:
         // press and every kFoeEveryFrames (a press the Driver keeps for a move's end is asked on a later frame).
         if (lock_at_ || form_ == 0) {
             foe_at_.reset();
+            foe_actor_ = 0;
+            aim_actor_ = 0;  // (a lock-on or no form: the charge's carry-on asks no longer aim at the body)
         } else if (p.attack || p.attack2 || p.special || frames_ % kFoeEveryFrames == 0) {
             const auto was = foe_at_;
-            foe_at_ = ef::NearestFoe(form_at_, OtherBodies(guest, main), kFoeReachM);
+            const Bodies bodies = OtherBodies(guest, main);
+            const auto i = ef::NearestFoeIndex(form_at_, bodies.at, kFoeReachM);
+            foe_at_ = i ? std::optional<std::array<float, 3>>(bodies.at[*i]) : std::nullopt;
+            foe_actor_ = i ? bodies.actor[*i] : 0;
             if (foe_at_.has_value() != was.has_value() && foe_noted_ < 8) {
                 ++foe_noted_;
                 Say(foe_at_ ? "form aim: no lock-on, moves aim at the nearest player (" + Fixed((*foe_at_)[0]) + ", " +
@@ -1513,6 +1603,10 @@ private:
             // target's, else ahead) put into slot 0 when it already holds one. A NEEDS TARGET ask whose write did not
             // land is dropped (momentary: the button stays live), never asked blind.
             NoteSlots(guest, a.verb, move->variant);
+            // Row 4 (NEXT2-32): the charge with no lock-on runs at the nearest player's body: its Target slots get
+            // that body (AimNext, after the ask is taken). With a place only it plays Find -> Run on the spot.
+            aim_actor_ = a.verb == ef::verb::kRushAttack && !lock_at_ && foe_at_ ? foe_actor_ : 0;
+            aim_id_ = CoopPvpNative::kNoLockId;  // (read at its first AimNext; later ones need the same actor)
             const TargetSlot now = ReadTargetSlot(guest, form_, kAimSlot);
             const bool put = move->place && PutAimPlace(guest, now, *move->place);
             if (driver_.AskedNeedsTarget() && (!put || !lock_at_)) {
@@ -1749,6 +1843,12 @@ private:
     std::uint64_t key_ = 0;
     std::uint64_t form_ = 0;
     std::optional<std::array<float, 3>> foe_at_;  // row 4: the nearest other player in reach (no lock-on)
+    std::uint64_t foe_actor_ = 0;                 // (its body, the actor)
+    std::uint64_t aim_actor_ = 0;                 // row 4: the charge's target body (AimNext)
+    std::uint32_t aim_id_ = 0xffffffffu;          // (its actor id, kept from the first AimNext)
+    bool aim_due_ = false;
+    std::size_t aim_next_ = 0;
+    std::uint32_t aim_said_ = 0;
     std::uint32_t foe_noted_ = 0;
     std::uint64_t bsa_ = 0;
     // owner8 form control P1 (DriveNext / DriveLines)
