@@ -44,9 +44,9 @@ KNOWN = [
     H + 'party hud: text Pa_CoopName_0: set on 2 text pane(s): "x"',
     H + "seed gate: the host's game refused this one for the randomizer seed: x plays randomizer seed ABCD1234",
     "[hos BaseProcExecutor2] coop: multiplayer tab: difficulty asked",
-    "[hos BaseProcExecutor0] coop: multiplayer tab: the room name copied from the pause menu's Multiplayer page",
+    "[hos host] coop: join: room \"games\" found on the relay: connecting through it",
     H + "spawn: CoopShotTrail_Seed: copy 1 played its landing sound through the game's own emit",
-    "[hos Presentation Thread] coop: teleport: respawn at the entrance Entrance of FireTemple_Boss: place move to 1.0 2.0 3.0: ok",
+    "[hos Presentation Thread] coop: teleport: respawn at the entrance Entrance of FireTemple in our boss fight: place move to 1.0 2.0 3.0: asked",
     H + "enemy form: anchor: form body 0x1234 on entity layer Player (was 5): floor switches see the form",
     H + "items: a reward Bool 0x12345678 had come: put back, not sent (row 272)",
     H + "pause tab: the Characters page is held (L on the tab left of it): x",
@@ -117,7 +117,7 @@ class SeenCheckTest(unittest.TestCase):
         got = verdicts(KNOWN)
         self.assertEqual(got["#199 Epona ridden by another player"], "SEEN (1) Animal_Epona_Adult")
         self.assertEqual(got["shots landing sound of another player's shot"], "SEEN (1) Seed")
-        self.assertEqual(got["row 289 respawn in a boss room"], "SEEN (1) FireTemple_Boss")
+        self.assertEqual(got["row 289 respawn in our boss fight"], "SEEN (1) FireTemple")
 
     def test_known_lines_wrong(self):
         ring = H + "party hud: watch (row 434): OURS drawn at the canvas centre: Pa_CoopHeart_0_00 (menu state 0): x"
@@ -127,9 +127,29 @@ class SeenCheckTest(unittest.TestCase):
         self.assertTrue(got["row 434 no white ring of hearts (watch ran)"].startswith("WRONG (L0 line 2:"))
         self.assertTrue(got["forms form floor switch"].startswith("WRONG (L0 line 3:"))
 
-    def test_respawn_outside_a_boss_room_is_not_it(self):
-        got = verdicts(["[hos x] coop: teleport: respawn at the entrance FireTemple of FireTemple"])
-        self.assertEqual(got["row 289 respawn in a boss room"], "NOT REACHED")
+    def test_respawn_outside_a_boss_fight_is_not_it(self):
+        got = verdicts(["[hos x] coop: teleport: respawn at the entrance FireTemple of FireTemple",
+                        "[hos x] coop: teleport: respawn at the entrance Start_00 of FireTemple: place move to 1.0 2.0 3.0: "
+                        "asked"])
+        self.assertEqual(got["row 289 respawn in our boss fight"], "NOT REACHED")
+
+    def test_room_name_setting_is_no_relay_join(self):
+        got = verdicts(["[hos x] coop: multiplayer tab: the room name set (from the pause menu's Multiplayer page; x)",
+                        "[hos x] coop: multiplayer tab: the room name copied from the pause menu's Multiplayer page",
+                        "[hos x] coop: pause tab: a room name typed: saved",
+                        '[hos host] coop: join: the relay has no room "games" right now: check the name with the host'])
+        self.assertEqual(got["#261 relay room joined by its name"], "NOT REACHED")
+
+    def test_ring_watch_spent_on_held_out_lines_is_blind(self):
+        held = H + "party hud: watch (row 434): OURS drawn while held out: Pa_CoopHeart_0_00 (menu state 0): x"
+        spent = [KNOWN[2]] + [held] * seen_check.RING_CAP
+        got = verdicts(spent)
+        self.assertTrue(got["row 434 no white ring of hearts (watch ran)"].startswith("BLIND (1 log(s)"), got)
+        got = verdicts(spent, [KNOWN[2]] + [held] * (seen_check.RING_CAP - 1))
+        self.assertEqual(got["row 434 no white ring of hearts (watch ran)"], "SEEN (1); BLIND in 1 log(s)")
+        ring = H + "party hud: watch (row 434): OURS drawn at the canvas centre: Pa_CoopHeart_0_00 (menu state 0): x"
+        got = verdicts(spent[:-1] + [ring])
+        self.assertTrue(got["row 434 no white ring of hearts (watch ran)"].startswith("WRONG"), got)
 
     def test_self_test(self):
         self.assertEqual(seen_check.self_test(), 0)
