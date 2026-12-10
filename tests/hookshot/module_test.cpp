@@ -2781,6 +2781,8 @@ TEST_CASE("hookshot: every switch of the save folder marks the game's save list 
     CHECK(done < arrange);
     CHECK(arrange < gave_up);
     CHECK(title.find("case R::Action::stopped:") > gave_up);
+    // A switch during the read is asked again next step: the list stays not ready (join's auto-Continue waits).
+    CHECK(title.find("g_list_open = g_list.pending();", done) < title.find("ArrangeTitle(ctx, mgr)"));
     CHECK(title.find("g_title_set_up = true;", title.find("if (event == HOS_COOP_TITLE_SETUP) {")) != std::string::npos);
     CHECK(title.find("ArrangeTitle(ctx, mgr)", arrange + 1) == std::string::npos);   // called nowhere else
     // The game's own request path's layout, checked against the title's before any call; the frame is stopped only

@@ -1385,7 +1385,7 @@ void RefreshSaveList(void* ctx) {
         in.busy = !busy || (*busy & 1) != 0;
     }
     if (g_title_set_up.exchange(false) && g_list.Left()) {
-        g_list_open = false;   // (the way back to the title read the list; its OpenTitle arranged this title)
+        g_list_open = g_list.pending() || in.stale;   // (the way back read the list; a switch meanwhile is asked next)
         LOG_INFO(Core, "coop: title: save list: the title was left during the re-read: the new title has the game's "
                        "list ({}; state {})", found ? CaptionLine(mgr) : "no caption manager", state);
     }
@@ -1424,7 +1424,7 @@ void RefreshSaveList(void* ctx) {
         return;
     }
     case R::Action::done:
-        g_list_open = false;
+        g_list_open = g_list.pending();   // (a switch during the read: asked again at the next step, not ready)
         LOG_INFO(Core, "coop: title: save list: read again by the game after {} ms: {}", in.now_ms - asked_ms,
                  CaptionLine(mgr));
         if (g_menu.load()) {
@@ -1446,7 +1446,7 @@ void RefreshSaveList(void* ctx) {
                     "watched", R::kSlowMs / 1000, state, in.busy ? "reading" : "idle", CaptionLine(mgr));
         return;
     case R::Action::stopped:
-        g_list_open = false;
+        g_list_open = g_list.pending();
         LOG_WARNING(Core, "coop: title: save list: the game's re-read never ran after {} s (state {}; {}): the new "
                     "list shows when the title opens again", R::kSlowMs / 1000, state, CaptionLine(mgr));
         return;
