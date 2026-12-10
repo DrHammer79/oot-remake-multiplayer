@@ -1360,10 +1360,10 @@ bool Cas32(std::uint64_t address, std::uint32_t expected, std::uint32_t desired,
 void Log(const std::string& line) {
     if (g_api != nullptr && g_api->log != nullptr) {
         // log-quiet phase 2 (coop_log_quiet.h): dev lines and repeated summaries go out as "debug: ", which a
-        // release game holds back (patch coop-log-quiet) and HOS_LOG_ALL=1 writes.
-        static CoopLogQuiet::SummaryGate gate;
-        const std::string marked = CoopLogQuiet::Mark(gate, line, static_cast<std::int64_t>(SteadyMs()));
-        g_api->log(marked.c_str());
+        // release game holds back (patch coop-log-quiet) and HOS_LOG_ALL=1 writes. Every line starts with "coop: "
+        // (CoopFamily: the crash report's filter skips it) and the gate is never destroyed (a late line at exit).
+        const std::string out = CoopLogQuiet::Out(line, static_cast<std::int64_t>(SteadyMs()));
+        g_api->log(out.c_str());
     }
 }
 bool PadButtons(std::uint64_t& out) {
