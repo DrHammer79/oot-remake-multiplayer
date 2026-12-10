@@ -529,6 +529,10 @@ public:
     bool LayoutsMissing() const { return layouts_out_.load(); }
     // LayoutsLine into the chat again (the page was asked for). Any thread.
     void SayLayouts();
+    // fix-form-held-pack-0141 (row 576): a form swap was refused because the pack is held (HoldPack): the line that
+    // says why into the chat again (RowsLine, OutsideLine, the restart still due). Nothing while the seed is only being
+    // checked (no line yet: the hold ends with that check or its RefreshLine). Any thread.
+    void SayHeld();
     // The host's MOD_SETTINGS value for the hand-put seed this run plays (kHandSeedKey), once its files are hashed (the
     // first call starts that, off the caller's thread); nullopt meanwhile and when none. Cheap: called every frame.
     std::optional<std::string> HandValue();

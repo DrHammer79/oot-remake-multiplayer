@@ -83,6 +83,20 @@ foreach ($l in @(
     '[hos host] coop: host: refused a connection, reason 11',
     '[hos host] warning: coop: flags: a load window open for 12 s (title menu up: yes)',
     '[hos host] CRASH:   x0 0000000000000001 x1 0000000000000002',
+    '[hos host] coop: host: UPnP: could not remove the forward of UDP port 7777: the router drops it by itself within 60 minutes',
+    '[hos host] coop: multiplayer tab: local co-op: launcher: 2 started, 0 ran already, 0 did not start; restart asked [], restarted [], lost [], not refit []',
+    '[hos host] coop: lift: P2''s copy is left to our Link''s lift (carrying Pot), not asked: asked already in this lift (refused or ended)',
+    '[hos host] coop: drops: P2 Rupee lost, actor deleted',
+    '[hos host] coop: puppet: P2: create refused 10 times; trying again every 5 s',
+    '[hos host] coop: hearts: save check: MaxLife 12 expected 14 (a b) -> refused: a randomizer seed is served (its placements may hold other items)',
+    '[hos host] coop: hearts: save check: MaxLife 12 expected 14 (a b) -> refused: a mod''s saved values list is served',
+    '[hos host] coop: multiplayer tab: host: a pasted answer code was not taken: No answer code found in what you copied',
+    '[hos host] coop: puppet: P2 lift: our Link''s lift would take it, but its game is known to refuse (carrying Pot): not left to the game, placed again (no rise, no ask)',
+    '[hos host] coop: puppet: P2''s real Player is taken out from under our thrown Link (it stood 1.13 m under it, 0.15 m flat): parked until the throw is over, its donor stands in (the game''s throw is one speed, lost at once by a Link that stands on something)',
+    '[hos host] coop: drops: P1#0x2ade188 Obj_Rupee_Green lost to P2#0xf6b875a, actor kept',
+    '[hos host] coop: puppet: P66: Ocarina module 0x108a9ef5a8, user +0x40 0x108a9ef908 '''' accessor 0x0 flags 0x2 fails the user check, back link 0x108a9ef658, its +0x8 0x108a9ef6a8 ''Ocarina'' accessor 0x108a65f908 passes the user check',
+    '[hos host] coop: puppet: P66 shield ''Weapon_Shield_Deku_Look1_A'': its slot holds nothing (the game''s equip from our save, after ours on a new actor): worn again (gear-refused-0130)',
+    '[hos host] coop: world: efdc0a94a9a0cc67 sign word c+0x268+0x98 not written: holds 42fec1154304d300 here (a pointer or two floats), 42dd6b2ec225545d not written over it',
     '[hos host] CRASH: [x1+00000] 00 11 22 33')) { Check (-not (Test-ProblemLine $l)) "routine: $l" }
 foreach ($l in @(
     '[hos host] coop: puppet: P2 real Player''s poses, last 60 frames: 60 seen, 5 refused',
@@ -95,6 +109,15 @@ foreach ($l in @(
     '[hos host] coop: net: lost the link, no packets from the server for 10 s',
     '[hos host] coop: lift: Pot has no Liftable, refused',
     '[hos host] coop: owner: the owner''s move for Pot was not taken',
+    '[hos host] coop: host: UPnP: could not remove the forward of UDP port 7777: remove it in the router''s page',
+    '[hos host] coop: multiplayer tab: local co-op: launcher: 1 started, 0 ran already, 1 did not start; restart asked [], restarted [], lost [], not refit []',
+    '[hos host] coop: multiplayer tab: local co-op: launcher: 2 started, 0 ran already, 0 did not start; restart asked [], restarted [], lost [2], not refit []',
+    '[hos host] coop: multiplayer tab: local co-op: launcher: 2 started, 0 ran already, 0 did not start; restart asked [], restarted [], lost [], not refit []: the launcher failed',
+    '[hos host] coop: puppet: P2: create refused (most often the game does not know Octorok: no row); trying again each second',
+    '[hos host] coop: hearts: save check: MaxLife 12 expected 14 (a b) -> refused: no one-time list with heart lines',
+    '[hos host] coop: multiplayer tab: host: a pasted answer code was not taken: it could not be used',
+    '[hos host] coop: puppet: P66: the Ocarina sound user is lost',
+    '[hos host] coop: world: efdc0a94a9a0cc67 sign word c+0x268+0x98 not written: the component moved',
     '[hos host] coop: pvp native: the client refused to send message type 12 (1 so far)')) { Check (Test-ProblemLine $l) "still a problem: $l" }
 Check (-not (Test-ProblemLine '[hos host] coop: scene: Lost Woods, entrance 3')) 'a scene named Lost Woods is not a problem'
 Check (-not (Test-ProblemLine '[hos host] coop: guard: crash handler is on')) 'a note that mentions a crash is not a problem'

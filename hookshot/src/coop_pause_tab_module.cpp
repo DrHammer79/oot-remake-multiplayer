@@ -113,11 +113,10 @@ std::array<std::atomic<int>, kMenuMost + 1> g_menu_line_row{};
 std::array<std::atomic<bool>, kMenuMost + 1> g_menu_line_pick{};
 // The page co-op's menu shows for this view (CoopPause::OpenNative; -1 none): FollowMenu's, on the pad's thread.
 std::atomic<int> g_menu_open{-1};
-// design-menu-ux G3a: the - menu's Multiplayer tab draws co-op's menu's tree (kTabTree, TreeRows): the menu's row under
-// each button as MinusWords last drew them (g_mutex), whether the list's page was opened from a button (TreeFollow,
+// design-menu-ux G3a: the - menu's Multiplayer tab draws co-op's menu's tree (kTabTree, TreeRows; the menu's row under
+// each button is taken from the menu at the press, TreeFollow: native-tabs P5, A7), whether the list's page was opened from a button (TreeFollow,
 // the pad's thread only), when the pad last read with the tree shown (ShowLobby), and the Lobby tab asked for by the
 // menu's Players row (1 the tab's Players page, 2 its Let in page; the pad's next read; F6 too).
-std::array<int, kRows> g_tree_rows{-1, -1, -1, -1, -1};
 bool g_tree_entered = false;
 std::atomic<int> g_tree_go{-1};   // (F1's page for the tree, ShowRunPage; TreeFollow opens it)
 std::atomic<std::uint64_t> g_tree_ms{0};
@@ -186,6 +185,16 @@ int g_lines_press = -1;
 // The pad's and the mouse's last state for the cells (OnPad, g_mutex).
 CoopMenuNav::Repeat g_lists_repeat;   // the + page's lists (Find a game cells, Settings, Settings and look): OnPad
 float g_cells_mouse_x = 0, g_cells_mouse_y = 0;
+// native-tabs P5 (A10): the mouse's last place over the typing keys and when it was read (KbMouseMoved). g_mutex.
+float g_kb_mouse_x = 0, g_kb_mouse_y = 0;
+std::uint64_t g_kb_mouse_ms = 0;
+// Whether the mouse moved since the keys' last read (a read 200 ms or more ago, as when typing begins: not a move, so
+// a mouse resting where the keys come up picks nothing).
+bool KbMouseMoved(float x, float y, std::uint64_t now) {
+    const bool moved = now - g_kb_mouse_ms < 200 && (std::abs(x - g_kb_mouse_x) > 2 || std::abs(y - g_kb_mouse_y) > 2);
+    g_kb_mouse_x = x, g_kb_mouse_y = y, g_kb_mouse_ms = now;
+    return moved;
+}
 bool g_cells_held = false;
 int g_cells_press = -1;
 // What the page's last action came to when co-op did not start (CoopPause::PageSays), shown on the Session view from
@@ -1160,15 +1169,16 @@ const char* StopAnimAt(void* ctx, std::uint64_t anim, bool last) {
 // row's N_Cursor_00), shown and hidden by the button's Select animation (lane R1 20261121-085053: the pane alone made
 // visible drew nothing), found once per opening. SetFrame puts it from the page's one cursor (CoopPauseTab::CursorAt) at
 // every update: the panes' shown bits each time (the part's own animations may set them back), the animation when it
-// changes, when it could not be stopped, and every kFrameAgainMs (the game's controller may play Select / UnSelect on
-// a copy of its button: the frame then followed the game's focus, not ours, until our cursor moved again).
+// changes, when it could not be stopped, and at once when the game's controller played Select / UnSelect on a copy of
+// its button (W_Select_00's shown bit not ours at the update: native-tabs P5, A6). It used to be stopped again every
+// 250 ms whatever happened, so a frame the game lit under the mouse (a heading, an empty pane) showed until the next
+// stop and went again: it flashed.
 struct FocusFrame {
     std::uint64_t select = 0, cursor = 0;   // W_Select_00, N_Cursor_00 (0: not in the part)
     std::uint64_t anim = 0;                 // the part's Select animation (0: not found; the panes alone then)
     bool select_own = false, cursor_own = false;   // W_Select_00, N_Cursor_00 shown at the opening (AllOwn)
     int set = -1;                           // the animation as last stopped: 1 its last frame, 0 its first, -1 not set
 };
-constexpr std::uint64_t kFrameAgainMs = 250;
 
 // `part` the part layout holding the button `name`; `layout` and `anim_path` its Select animation's.
 FocusFrame LookFrame(void* ctx, std::uint64_t part, const char* name, std::uint64_t layout, const std::string& anim_path) {
@@ -1185,6 +1195,8 @@ FocusFrame LookFrame(void* ctx, std::uint64_t part, const char* name, std::uint6
 
 // The frame shown (`on`) or not; `again` the animation stopped again even if unchanged. nullptr when done, else why not.
 const char* SetFrame(void* ctx, FocusFrame& f, bool on, bool again) {
+    // (the game played the part's Select / UnSelect since the last update: its frame's shown bit is not ours)
+    if (f.select != 0 && ((Read<std::uint32_t>(f.select + 0xa8) & 1u) != 0) != on) again = true;
     if (f.select != 0) SetVisible(ctx, f.select, on);
     if (f.cursor != 0) SetVisible(ctx, f.cursor, on);
     if (f.anim == 0 || (f.set == (on ? 1 : 0) && !again)) return nullptr;
@@ -1224,7 +1236,6 @@ std::array<FocusFrame, kRows> g_plus_row_frames{};
 std::array<FocusFrame, kLinePanes> g_plus_line_frames{};
 CoopPauseTab::PageCursor g_plus_cursor{};   // from LiveCells' pick (frame_line: the list's pane; list: it has the pad)
 bool g_plus_frames_ours = false;            // the frames set by PlusFrames (false: the game's)
-std::uint64_t g_plus_frames_ms = 0;
 CoopPauseTab::PageCursor g_plus_cursor_set{};
 
 // The rows with nothing on them not shown; the game's cursor on one goes on to the nearest shown (RowSkip, OnPad).
@@ -1383,10 +1394,8 @@ void PlusFrames(void* ctx, std::uint64_t gen, bool shown) {
                  game_on.empty() ? std::string("none") : game_on, g.row, g.line, rows_sel, lines_sel);
         return;
     }
-    const std::uint64_t now = NowMs();
     const bool moved = !g_plus_frames_ours || !(c == g_plus_cursor_set);
-    const bool again = moved || now - g_plus_frames_ms >= kFrameAgainMs;
-    if (again) g_plus_frames_ms = now;
+    const bool again = moved;
     for (FocusFrame& q : g_plus_row_frames) SetFrame(ctx, q, false, again);
     std::string why_all;
     for (int i = 0; i < kLinePanes; ++i) {
@@ -2608,7 +2617,6 @@ std::array<FocusFrame, kRows> g_minus_row_frames{};
 std::array<FocusFrame, kLinePanes> g_minus_line_frames{};
 CoopPauseTab::PageCursor g_minus_cursor{};   // the cursor as last set (-1s: none)
 bool g_minus_cursor_set = false;             // (false: set again at the next update, the frames with it)
-std::uint64_t g_minus_frames_ms = 0;         // the frames' animations last stopped again (kFrameAgainMs)
 std::vector<std::uint64_t> g_minus_hide;               // (that layout's panes ours never shows)
 // The page's list on the right (its Pa_List_00..07, the game's Options rows, as the + page's was): a view's details,
 // the game browser's games, the typing keys, co-op's menu's page (Co-op settings) or the Mods tab's. Their panes, each
@@ -2751,6 +2759,9 @@ std::array<int, kLinePanes> g_minus_pane_line = [] {   // (g_mutex) each Pa_List
     return a;
 }();
 std::array<CoopTabLayout::Kind, kLinePanes> g_minus_pane_kind{};   // (g_mutex) its look (CoopTabLayout::LookOf)
+// native-tabs P5 (A10, A11): the - page's line under the mouse (ReadCursor's units), from the frame's table and the
+// lines MinusWords put in its slots (CoopPauseTab::FrameLineAt): -1 none. g_mutex.
+int MinusLineAt(float x, float y) { return CoopPauseTab::FrameLineAt(g_minus_pane_line, g_minus_pane_kind, x, y); }
 bool g_minus_foot_want = false;     // FOOT in use: the foot line shows (MapLines' look.foot). g_mutex
 // Row 370: the list's ZL / ZR keys as MinusWords last said: the list pages (its heading's `paged`, read before
 // BottomHeading). g_mutex
@@ -2920,7 +2931,7 @@ void LookMinusPage(void* ctx, std::uint64_t layout, std::uint64_t gen) {
     g_minus_page = 0, g_minus_part = 0, g_minus_buttons = {}, g_minus_row_frames = {}, g_minus_line_frames = {};
     g_minus_hide.clear();
     g_minus_vis = -1, g_minus_page_tab = -1, g_minus_shown_rows = ~0u, g_minus_rows_ms = 0;
-    g_minus_cursor_set = false, g_minus_frames_ms = 0, g_minus_pickable = 0, g_minus_words_picked = -1, g_minus_raw = false;
+    g_minus_cursor_set = false, g_minus_pickable = 0, g_minus_words_picked = -1, g_minus_raw = false;
     g_minus_texts = {};
     g_map_hide = false, g_minus_on = false;   // (a new opening: nothing of ours shown yet)
     ++g_minus_live_epoch;                     // (its panes' texts set again: MinusWords)
@@ -3154,9 +3165,8 @@ int ApplyMinusPage(void* ctx, std::uint64_t gen) {
     // (the frame itself is the button's own Select animation, as the game's buttons show it: lane R1 20261121-085053, the
     // pane alone made visible drew nothing, as PaCommonBtnThin_00's FunctionalAnimSelect / UnSelect key it and no
     // button controller plays them on the strip's copies; native, on CoopMenu_00, the game's may: stopped again every
-    // kFrameAgainMs. The framed one's Select at its last frame, the others' at its first.)
-    const bool again = moved || now - g_minus_frames_ms >= kFrameAgainMs;
-    if (again) g_minus_frames_ms = now;
+    // at once when it did (SetFrame, A6). The framed one's Select at its last frame, the others' at its first.)
+    const bool again = moved;
     std::string anim_why;
     for (int r = 0; r < kRows; ++r) {
         const std::size_t k = static_cast<std::size_t>(r);
@@ -3322,7 +3332,9 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
         const TreeButtons b = TreeRows(CoopPause::NativeFirst());
         rows = b.rows;
         const int mrow = b.menu_row[static_cast<std::size_t>(std::clamp(row_now, 0, kRows - 1))];
-        if (in_list) {
+        // (native-tabs P5, A8: the list has the pad but the menu still on its first page (TreeFollow opens the button's
+        // page at the pad's next read): the button's page as previewed, not one frame of the first page)
+        if (in_list && CoopPause::NativePage() != CoopPauseMenu::Page::kMain) {
             const CoopPauseMenu::View mv = CoopPause::NativeView();
             int top = g_menu_top.load();
             menu_list(mv, -1, &top, "");
@@ -3334,8 +3346,6 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
             picked = -1;
             menu_help = !b.note.empty() ? b.note : CoopPause::NativeFirst(mrow).help;
         }
-        std::lock_guard lock(g_mutex);
-        g_tree_rows = b.menu_row;
     } else if (lobby) {
         // (G3b: the buttons the Lobby's top page (Players / Chat / Let in); the list the page of the button under the
         // cursor (Tab::Preview) or, while it has the pad, the page open; out of a game the top page's one note, which
@@ -4174,11 +4184,9 @@ void FollowMenu(bool tree = false) {
 void TreeFollow() {
     bool in_list = false;
     int row = 0;
-    std::array<int, kRows> rows{};
     {
         std::lock_guard lock(g_mutex);
         in_list = g_page.MinusInList(), row = g_page.MinusRow();
-        rows = g_tree_rows;
     }
     if (!CoopPause::NativeOpen()) return;
     using P = CoopPauseMenu::Page;
@@ -4220,6 +4228,9 @@ void TreeFollow() {
         g_live_poke = true;
         return;
     }
+    // (native-tabs P5, A7: the menu's row under the button from the menu as it is now, not as the last draw had it: a
+    // note row that came between the draw and this press shifted it by one for that press)
+    const std::array<int, kRows> rows = TreeRows(CoopPause::NativeFirst()).menu_row;
     const int mrow = row >= 0 && row < kRows ? rows[static_cast<std::size_t>(row)] : -1;
     if (mrow >= 0) {
         CoopPause::NativeInput(HOS_COOP_MENU_SELECT, mrow);
@@ -4755,8 +4766,10 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                 float x = 0, y = 0;
                 bool left = false;
                 if (ReadCursor(&x, &y, &left)) {
-                    const int cell = CellAt(ReadCellBoxes(), x, y);   // (the list's row under the header: a letter row)
-                    const int key = cell >= 0 && cell < static_cast<int>(g_page.TypingRows().rows.size()) ? cell : -1;
+                    // (native-tabs P5, A11: the frame's slot under the mouse, the table's rects; lines 1.. the letter rows)
+                    const int line = MinusLineAt(x, y);
+                    const int key = line >= 1 && line - 1 < static_cast<int>(g_page.TypingRows().rows.size()) ? line - 1 : -1;
+                    if (KbMouseMoved(x, y, now) && key >= 0) g_page.HoverKey(key);   // (A10: moved onto a row: it picks it)
                     if (left && !g_kb_held) g_kb_press = key;
                     if (!left && g_kb_held && key >= 0 && g_kb_press == key) {
                         g_page.PressKey(key);
@@ -4855,8 +4868,14 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                     float x = 0, y = 0;
                     bool left = false;
                     if (ReadCursor(&x, &y, &left)) {   // (a click on a key's row presses it, as on the page's fields)
-                        const int cell = CellAt(ReadCellBoxes(), x, y);
-                        const int key = cell - g_menu_keys_skip >= 0 && cell - g_menu_keys_skip < nrows ? cell - g_menu_keys_skip : -1;
+                        // (native-tabs P5, A11: the frame's slot under the mouse; the letter rows under the chat's history)
+                        const int line = MinusLineAt(x, y) - 1 - g_menu_keys_skip;
+                        const int key = line >= 0 && line < nrows ? line : -1;
+                        if (KbMouseMoved(x, y, now) && key >= 0 && key != g_menu_key) {   // (A10: moved onto a row picks it)
+                            g_menu_key = key;
+                            CoopMenuNav::KeyRowsStep(0, 0, false, kMenuKeys, &g_menu_key, &g_menu_letter);
+                            g_page.Sound(CoopMenuNav::kSoundMove);
+                        }
                         if (left && !g_kb_held) g_kb_press = key;
                         if (!left && g_kb_held && key >= 0 && g_kb_press == key) press(key), g_kb_click_ms = now;
                         g_kb_held = left;
