@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <doctest/doctest.h>
+#include "coop_test_paths.hpp"
 
 #include <cmath>
 #include <cstring>

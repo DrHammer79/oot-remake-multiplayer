@@ -113,7 +113,8 @@ typedef struct HosCoopStatus {
     uint8_t upnp_open;       /* the router forwards the port */
     uint8_t same_network_open;   /* host: players from a private address join without the join password (the
                                     options' same_network_open), so a line for them needs none; 0 in older modules */
-    uint8_t reserved;
+    uint8_t no_invite;       /* host: this session makes no invite code (HosCoopHostOptions::invite off: local co-op,
+                                a test host, a public game), so none is coming; 0 in older modules (was reserved) */
     char invite[160];        /* the invite code for friends (host) */
     char relay_code[160];    /* "<code>@<relay>" (host with a relay) */
     char answer[160];        /* the ANSWER CODE to send to the host (guest, WAIT_HOST) */

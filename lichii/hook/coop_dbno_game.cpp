@@ -340,6 +340,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     if (connected) {
         remotes = CoopPuppet::Collect(session, server_now_us);
     }
+    std::uint32_t downed_bits = 0;  // issue 86: CoopPuppet::SetDownedPlayers
     {
         std::lock_guard lock(g.mutex);
         for (const auto& r : remotes) {
@@ -349,6 +350,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             Teammate t;
             t.number = r.number;
             t.state = g.roster.StateOf(r.number);
+            if (t.state != State::up && r.number < 32) downed_bits |= 1u << r.number;
             t.in_game = r.scene.has_value() && !r.scene->empty() && (r.status & proto::status::loading) == 0;
             t.loading = (r.status & proto::status::loading) != 0;
             t.status = r.status;
@@ -365,6 +367,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             }
         }
     }
+    CoopPuppet::SetDownedPlayers(downed_bits);
 
     for (const auto& h : holds) {
         g.machine.Hold(h.from, h.holding, now_us);

@@ -309,6 +309,7 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         g.seedless.clear();
         return;
     case EventKind::player_joined:
+    case EventKind::player_renamed:
         g.names[event.player] = event.nickname;
         return;
     case EventKind::refused:

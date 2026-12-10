@@ -3,6 +3,7 @@
 // the table's lines, the lines the tab builds around a number, a name or a
 // code (Tr()'s shapes), and the English a table does not have.
 #include <doctest/doctest.h>
+#include "coop_test_paths.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -690,6 +691,26 @@ TEST_CASE("coop i18n: a character not downloaded (Snail's Character Select, coop
 // menu-parity-0119 (the owner: "no English left on zh games"): every row the pause menu's native co-op pages show, in
 // every view and every state of co-op the rows have words for, is a line (or a shape) of both Chinese tables, and so
 // is every row and help of Co-op settings, host rows included. A row left English fails here with its words.
+// design-native-tabs-redesign P2: its new keys and row helps are English only for now (no new zh lines in P2;
+// the zh tables were only trimmed). A row or help that is one of them is not "English left over".
+const char* const kEnOnlyP2[] = {
+    "The host sets this",
+    "Sets the rules for the next game you host",
+    "Start the games?",
+    "Games near you",
+    "Public games",
+    "Type an address",
+    "List options",
+    "Leave this game first (Your game page).",
+    "A search, what to show and the order, and Refresh.",
+    "The games hosted on your home network.",
+    "The public games on your relay: anyone can join them.",
+    "A room name, or the host's IP address or PC name, with its port and the join password.",
+};
+bool EnOnlyP2(const std::string& s) {
+    return std::find(std::begin(kEnOnlyP2), std::end(kEnOnlyP2), s) != std::end(kEnOnlyP2);
+}
+
 TEST_CASE("coop i18n: every native co-op row in every view and state has its Chinese") {
     using namespace CoopPauseTab;
     const CoopI18n::Lang* langs[] = {ByCode("zh-Hans"), ByCode("zh-Hant")};
@@ -784,7 +805,7 @@ TEST_CASE("coop i18n: every native co-op row in every view and state has its Chi
                                             r.name == "Revive hold" || r.name == "Revive hearts";
             if (!host_row) continue;   // (the other rows' words: the 0.11.7 and 0.11.8 cases above)
             CHECK_MESSAGE(!english(r.name), r.name);
-            if (static_cast<std::size_t>(mv.selected) == i) CHECK_MESSAGE(!english(mv.help), mv.help);
+            if (static_cast<std::size_t>(mv.selected) == i) CHECK_MESSAGE((EnOnlyP2(mv.help) || !english(mv.help)), mv.help);
         }
         }
     }
@@ -1265,4 +1286,14 @@ TEST_CASE("coop i18n (help pages): the title's hint line shows every help in par
     CHECK(next.hint != first.hint);
     CHECK(next.hint.rfind(CoopListPages::Line(0, first.pages, true) + "   ", 0) == 0);
     CHECK(CoopTitleNative::LookFor(v, 0).hint == first.hint);   // (no pager: the first part)
+}
+
+TEST_CASE("coop i18n: the lines of a new name") {
+    const CoopI18n::Lang* hans = ByCode("zh-Hans");
+    const CoopI18n::Lang* hant = ByCode("zh-Hant");
+    CHECK(CoopI18n::Tr(hans, "Saria is now called Malon") == "Saria 现在叫 Malon");
+    CHECK(CoopI18n::Tr(hant, "you are now called Malon") == "你現在叫 Malon");
+    CHECK(CoopI18n::Tr(hans, "that name is in use here or not allowed: you are still Saria") ==
+          "这个名字这里有人在用，或者不允许：你还叫 Saria");
+    CHECK(CoopI18n::Tr(hant, "Saved. Your new name counts now.") == "已儲存。新名字現在就生效。");
 }

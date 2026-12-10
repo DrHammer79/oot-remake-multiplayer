@@ -87,8 +87,19 @@ enum class Part : std::uint8_t {
     navi_body = 30,
     navi_glow = 31,
     navi_wings = 32,
+    // Your Epona's colours, on your own horse (solo too) and on its copy in the others' games: the coat, the mane and
+    // tail, the saddle and the eyes (CoopCharColours::HorseLook: the model's own material params, no texture painting).
+    // Unset: the game's own. A kit before it passes 33 to 36 over (her game colours).
+    horse_coat = 33,
+    horse_mane = 34,
+    horse_saddle = 35,
+    horse_eyes = 36,
 };
-inline constexpr std::size_t kParts = 33;
+inline constexpr std::size_t kParts = 37;
+// An Epona part (the Epona page; on every character: the horse is always yours).
+inline constexpr bool IsHorsePart(Part p) {
+    return p == Part::horse_coat || p == Part::horse_mane || p == Part::horse_saddle || p == Part::horse_eyes;
+}
 // Row 316: a Navi part (the Navi page; on every character, Link or not: Navi is always yours).
 inline constexpr bool IsNaviPart(Part p) {
     return p == Part::navi_body || p == Part::navi_glow || p == Part::navi_wings;
