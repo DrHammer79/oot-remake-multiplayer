@@ -56,10 +56,10 @@ namespace coop::protocol {
 // orders would never reach the other games, a new owner (HANDOVER_STATE) or a player who comes later; mixed versions
 // are refused at HELLO. Component 33 is kept for ocarina-songs-p1, which rides on this bump.
 // 23 (#363, on top of 0.14.1's 22; #365 takes the same step): DIFFICULTY's scaled byte and Custom level, BOSS_DIFFICULTY (481).
-// 23: Heroes vs Villains (SIDE_PICK 580 to ROUND_STATE 584, docs/heroes-villains.md; #363's difficulty change takes the
-// same step). An older game would skip POSSESS_STATE and keep showing, and fighting, an enemy a Villain has taken, and an
-// older server would not keep sides apart in PvP, so mixed versions are refused at HELLO.
-inline constexpr std::uint16_t kProtocolVersion = 23;
+// 24 (on top of #363's 23): Heroes vs Villains (SIDE_PICK 580 to ROUND_STATE 584, docs/heroes-villains.md). An older
+// game would skip POSSESS_STATE and keep showing, and fighting, an enemy a Villain has taken, and an older server would
+// not keep sides apart in PvP, so mixed versions are refused at HELLO.
+inline constexpr std::uint16_t kProtocolVersion = 24;
 // A public game (anyone joins without typing a password) lists itself on the relay's room list with this bit
 // on top of kProtocolVersion; the relay repeats the version as given. A listing without it is a private game
 // (or an older kit's): the joiner asks for the host's password and never tries the public one on it.
@@ -248,7 +248,7 @@ enum class MessageType : std::uint16_t {
   form_moves = 571,
   kill_credit = 572,
   horse_hit = 575,  // 575 to 579: hits on another player's Epona (docs/protocol.md, "Horse hits")
-  side_pick = 580,  // 580 to 589: Heroes vs Villains (docs/heroes-villains.md, protocol 23; 586, 587, 589 kept)
+  side_pick = 580,  // 580 to 589: Heroes vs Villains (docs/heroes-villains.md, protocol 24; 586, 587, 589 kept)
   side_state = 581,
   possess_ask = 582,
   possess_state = 583,
