@@ -288,6 +288,19 @@ Strip::Out Strip::Step(const StripPad& p, std::uint64_t now_ms, bool armed, std:
                                (p.up ? pad::up : 0) | (p.right ? pad::right : 0) | (p.down ? pad::down : 0);
     kept_ = (kept_ | (o.eat_mask & pad::kKeptUntilLetGo)) & held;
     o.eat_mask |= kept_;
+    // fix-owner8-swap-camera (the owner 12-09: "when quick swapping, prevent the right stick from moving the camera"):
+    // the open strip already kept both sticks from the game (o.eat), but the right stick, the thumb that moves the
+    // cursor, still turned the camera on both sides of it: in the kOpenMs of the hold before it opens (the player
+    // already pushing to pick), and at the let go that takes, the stick still out from the last step. Now the right
+    // stick is kept from the camera from the hold's first armed read (stick_ours_, as the press itself) while the hold
+    // is the strip's, and after it ends until the stick is back under kStickOff: at once when it is already centred, so
+    // the camera is never held by a stick at rest. Not the left stick: it is Link's walk, the hold never had it.
+    if (stick_ours_ || o.eat) {
+        right_kept_ = true;
+    } else if (right_kept_ && std::fabs(p.stick_rx) < kStickOff && std::fabs(p.stick_ry) < kStickOff) {
+        right_kept_ = false;
+    }
+    o.keep_right = right_kept_;
     return o;
 }
 
