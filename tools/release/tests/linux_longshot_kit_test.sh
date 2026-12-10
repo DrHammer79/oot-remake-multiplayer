@@ -1410,6 +1410,34 @@ bash "$kit/scripts/collect-logs.sh" >"$tmp/logs4.txt" 2>&1
 out=$(ls "$kit"/coop-logs-*.zip 2>/dev/null | head -n1)
 check 'collect-logs: game-output.log goes in and counts as the game log (row 433)' bash -c 'python3 -c "import sys, zipfile; print(*zipfile.ZipFile(sys.argv[1]).namelist(), sep=chr(10))" "$1" | grep -qx "logs/game-output.log" && ! grep -q "not in this file" "$2"' _ "$out" "$tmp/logs4.txt"
 rm -f "$D/logs/game-output.log" "$kit"/coop-logs-*.zip
+# fix-collect-logs-budget: the game logs' copies are thinned (Longshot's statistics: the first 3 of each and one in 30
+# after, all of the last 3000 lines), cut to their caps (start and end kept, one marker), and each takes from the 48
+# budget what it kept, not its cap. OOT_COOP_LOG_UNIT=1024: caps 20/6/1 KB, budget 48 KB. The newest logs are small
+# (2 KB each, 4 KB of the budget), so all four runs before them get their 6 KB (charged by cap, .3 and .4 got 1 KB).
+printf 'coop: joined 192.168.1.20\n%.0s' $(seq 80) >"$D/game/longshot_log.txt"
+printf 'coop: module loaded\n%.0s' $(seq 100) >"$D/logs/game-output.log"
+for n in 1 2 3 4; do
+    { echo "coop: run $n started at 192.168.1.20"
+      awk 'BEGIN { for (i = 1; i <= 5000; i++) printf "[hos host] vk: %d presents, %d.5 fps\n", i * 120, i }'
+      echo "CRASH END run $n"; } >"$D/game/longshot_log.$n.txt"
+    touch -d "-$n min" "$D/game/longshot_log.$n.txt"
+done
+OOT_COOP_LOG_UNIT=1024 bash "$kit/scripts/collect-logs.sh" >"$tmp/logs5.txt" 2>&1
+out=$(ls "$kit"/coop-logs-*.zip 2>/dev/null | head -n1)
+check 'collect-logs budget: a zip' [ -n "$out" ]
+if [[ -n $out ]]; then
+    mkdir -p "$tmp/logs5" && python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$out" "$tmp/logs5"
+    check 'collect-logs budget: the small newest logs are whole (no header, no marker)' bash -c \
+        '[ "$(wc -l <"$1")" -eq 80 ] && [ "$(wc -l <"$2")" -eq 100 ] && ! grep -q "^collect-logs:" "$1" "$2"' _ "$tmp/logs5/game/longshot_log.txt" "$tmp/logs5/logs/game-output.log"
+    for n in 1 2 3 4; do
+        f=$tmp/logs5/game/longshot_log.$n.txt
+        check "collect-logs budget: run .$n thinned (header first), its start and end kept, one marker" bash -c \
+            'head -n1 "$1" | grep -q "^collect-logs: [0-9]* lines of the emulator.s repeated statistics" && sed -n 2p "$1" | grep -q "^coop: run $2 started at <lan-1>" && [ "$(tail -n1 "$1")" = "CRASH END run $2" ] && [ "$(grep -c "^collect-logs: \.\.\. " "$1")" -eq 1 ]' _ "$f" "$n"
+        check "collect-logs budget: run .$n gets its whole 6 KB cap, not the 1 KB floor ($(wc -c <"$f") bytes)" bash -c \
+            's=$(wc -c <"$1"); [ "$s" -gt 5500 ] && [ "$s" -lt 6600 ]' _ "$f"
+    done
+fi
+rm -f "$D/game/longshot_log.txt" "$D"/game/longshot_log.[1-4].txt "$D/logs/game-output.log" "$kit"/coop-logs-*.zip
 
 # --- The real make_kit_linux.sh: its MANIFEST.txt lists only files that are in the kit (Linux only: ELF stand-ins) ---
 if [[ $(uname -s) == Linux ]]; then

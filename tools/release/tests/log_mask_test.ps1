@@ -239,6 +239,30 @@ public static class FakeLongshotInfo {
             Check ($t -match '^collect-logs: \d+ lines of the emulator''s repeated statistics' -and $t -match '<lan-1>') 'collect-logs v4 zip: the game folder''s log thinned and masked'
         } finally { $z.Dispose() }
     }
+    # fix-collect-logs-budget: each game log's copy takes from the 48 budget what it kept, not its cap. OOT_COOP_LOG_UNIT=1024:
+    # caps 20/6/1 KB, budget 48 KB. The newest (the game folder's log, cut to 20 KB) and five small ones take about 20 KB, so
+    # the oldest (longshot_log.1.txt) still gets its whole 6 KB (charged by cap it got the 1 KB floor).
+    $now = Get-Date
+    (Get-Item -LiteralPath (Join-Path $gameDir 'logs\longshot_log.txt')).LastWriteTime = $now
+    (Get-Item -LiteralPath (Join-Path $gameDir 'logs\longshot_log.1.txt')).LastWriteTime = $now.AddHours(-2)
+    Get-ChildItem -LiteralPath $kit -Filter 'coop-logs-*.zip' -File | Remove-Item -Force
+    Start-Sleep -Milliseconds 1100
+    $env:OOT_COOP_LOG_UNIT = '1024'
+    try { $out = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $kit 'scripts\collect-logs.ps1') 2>&1 | Out-String } finally { Remove-Item Env:OOT_COOP_LOG_UNIT }
+    $made = @(Get-ChildItem -LiteralPath $kit -Filter 'coop-logs-*.zip' -File)
+    Check ($LASTEXITCODE -eq 0 -and $made.Count -eq 1) "collect-logs budget: ran, wrote one zip [$(Get-CollectOut $out)]"
+    if ($made.Count -eq 1) {
+        $z = [System.IO.Compression.ZipFile]::OpenRead($made[0].FullName)
+        try {
+            foreach ($c in @(@('longshot_log.txt', 20), @('longshot_log.1.txt', 6))) {
+                $r = New-Object System.IO.StreamReader($z.GetEntry("longshot4/game-b1/$($c[0])").Open())
+                $t = $r.ReadToEnd(); $r.Dispose()
+                $l = $t.TrimEnd([char]10).Split([char]10)
+                Check ($t.Length -gt ($c[1] - 0.6) * 1024 -and $t.Length -lt ($c[1] + 0.6) * 1024 -and $l[0] -match '^collect-logs: \d+ lines' -and
+                    $l[-1] -match '^\[hos host\] vk: 480000 presents' -and @($l | Where-Object { $_ -match '^collect-logs: \.\.\. ' }).Count -eq 1) "collect-logs budget: $($c[0]) thinned and cut to its whole $($c[1]) KB cap, end kept ($($t.Length) chars)"
+            }
+        } finally { $z.Dispose() }
+    }
 } finally {
     if ($envKeep) { foreach ($e in $envKeep.Keys) { [Environment]::SetEnvironmentVariable($e, $envKeep[$e]) } }
     Remove-Item -LiteralPath $zt -Recurse -Force -ErrorAction SilentlyContinue

@@ -158,8 +158,12 @@ FNR == 1 { if (outfile != "") close(outfile); outfile = FILENAME ".masked" }
 # renderer statistics (vk:, vi:, nvn:, vcores: lines every few seconds, most of a long log) keep their first 3 lines each
 # (numbers aside) and one in 30 after; all of the last 3000 lines stay. Then the newest log first gets up to 20 MB (a run
 # before it, .1 to .4, 6 MB), each at least 1 MB, all of them 48 MB: its start and its end. The files on the PC keep it all.
+# fix-collect-logs-budget: each copy takes from the budget what it kept (thinned, then cut to its cap), not its whole cap.
+# OOT_COOP_LOG_UNIT (tests only): the bytes of one "MB" here, so a small log can run over a small budget.
 thin_game_logs() {  # thin_game_logs DIR
-    local f lines left cap size head budget=$((48 * 1048576))
+    local f lines left cap size head unit=1048576
+    [[ ${OOT_COOP_LOG_UNIT:-} =~ ^[1-9][0-9]{0,9}$ ]] && unit=$OOT_COOP_LOG_UNIT
+    local budget=$((48 * unit))
     while IFS= read -r f; do
         lines=$(wc -l < "$f")
         left=$(LC_ALL=C awk -v tail_from=$((lines - 3000)) -v keep=3 -v every=30 -v out="$f.thin" '
@@ -176,11 +180,11 @@ thin_game_logs() {  # thin_game_logs DIR
             cat -- "$f.thin" 2>/dev/null
         } > "$f.new" && mv -f -- "$f.new" "$f"
         rm -f -- "$f.thin"
-        case ${f##*/} in *.[0-9].txt | *.[0-9].log) cap=$((6 * 1048576)) ;; *) cap=$((20 * 1048576)) ;; esac
+        case ${f##*/} in *.[0-9].txt | *.[0-9].log) cap=$((6 * unit)) ;; *) cap=$((20 * unit)) ;; esac
         ((cap > budget)) && cap=$budget
-        ((cap < 1048576)) && cap=1048576
-        budget=$((budget - cap))
+        ((cap < unit)) && cap=$unit
         size=$(wc -c < "$f")
+        budget=$((budget - (size < cap ? size : cap)))
         if ((size > cap)); then
             head=$((cap / 8))
             ((head > 2097152)) && head=2097152
