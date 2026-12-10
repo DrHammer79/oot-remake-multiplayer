@@ -3,9 +3,11 @@
 // puppet (lichii/hook/coop_puppet_sound.cpp). Guest memory is fake pages.
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -621,4 +623,328 @@ TEST_CASE("a +0x8 word that is no user named Ocarina is never played on") {
     g.Put<std::uint64_t>(kBank + snd::addr::kModuleUserInner, 0);
     CHECK(snd::OcarinaModuleUser(g, kModule) == 0);
     CHECK(snd::OcarinaModuleUser(g, 0) == 0);
+}
+
+// --- design-ocarina-songs-heard phase 1 ---------------------------------------------------------------------------
+
+namespace os = coop::protocol::ocarina_sound;
+
+TEST_CASE("the Ocarina list: notes 1 to 19, the twelve playbacks from 32, nothing else") {
+    CHECK(SoundId("Ocarina_LowB") == 1);
+    CHECK(SoundId("Ocarina_D") == 4);
+    CHECK(SoundId("Ocarina_HighF") == 19);
+    CHECK(SoundId("Ocarina_ZeldaLullaby") == 32);
+    CHECK(SoundId("Ocarina_LightPrelude") == 43);
+    CHECK(SoundName(32) == "Ocarina_ZeldaLullaby");
+    CHECK(SoundName(40) == "Ocarina_WaterSerenade");
+    CHECK(SoundName(4) == "Ocarina_D");
+    CHECK(SoundName(20).empty());
+    CHECK(SoundName(44).empty());
+    for (std::uint8_t id = kSongFirst; id < kSongFirst + kSongCount; ++id) {
+        CHECK(SoundId(SoundName(id)) == id);
+        CHECK(SoundName(id).size() + 1 <= snd::block::kLongTextCapacity);
+    }
+    for (const char* never : {"System_Ocarina_D", "ExampleMelody_ZeldaLullaby", "Piccolo_D", "Ocarina_Finger_L",
+                              "Ocarina_Putaway", "Ocarina_Correct", "Ocarina_", "ocarina_D"}) {
+        CHECK(SoundId(never) == 0);
+    }
+    CHECK(kSongFirst == coop::protocol::kOcarinaSoundFirst);
+    CHECK(kSongFirst + kSongCount - 1 <= coop::protocol::kOcarinaSoundLast);
+}
+
+TEST_CASE("the songs' session: the playing command opens it, a 12 s tail, a scene change, a form or down close it") {
+    SessionRule r;
+    CHECK_FALSE(r.Update(std::string("Wait"), "s", false, 0).open);
+    CHECK_FALSE(r.Update(std::string("DemoOcarinaMelodyGet"), "s", false, 10).open);  // song-teaching: never
+    auto s = r.Update(std::string("DemoOcarina"), "s", false, 100);
+    CHECK(s.open);
+    CHECK_FALSE(s.closed_now);
+    CHECK(r.Update(std::string("OcarinaPlay"), "s", false, 200).open);
+    CHECK(r.Update(std::string("Wait"), "s", false, 200 + kTailMs - 1).open);  // the tail
+    s = r.Update(std::string("Wait"), "s", false, 200 + kTailMs);
+    CHECK_FALSE(s.open);
+    CHECK(s.closed_now);
+    CHECK_FALSE(r.Update(std::string("Wait"), "s", false, 200 + kTailMs + 1).closed_now);  // once
+    r.Update(std::string("DemoOcarina"), "s", false, 20000);
+    s = r.Update(std::string("Wait"), "t", false, 20010);  // a scene change: at once
+    CHECK(s.closed_now);
+    CHECK_FALSE(s.open);
+    r.Update(std::string("DemoOcarina"), "t", false, 30000);
+    s = r.Update(std::string("DemoOcarina"), "t", true, 30010);  // a form or down
+    CHECK(s.closed_now);
+    CHECK_FALSE(r.Update(std::string("DemoOcarina"), "t", true, 30020).open);
+    CHECK_FALSE(r.Update(std::nullopt, "t", false, 30030).open);
+}
+
+TEST_CASE("the tracker: limiter, list entry binding, stop on leaving the list") {
+    SongTracker t;
+    constexpr std::uint64_t kU = 0x5000;
+    CHECK_FALSE(t.Catch(4, kU, 0));   // a note: never through here
+    CHECK(t.Catch(32, kU, 1000));
+    CHECK_FALSE(t.Catch(32, kU, 1000 + kRepeatMs - 1));  // the same id again this soon
+    // Another player's replay of the same song already plays on the game-wide user (entry 0xA): known before.
+    CHECK(t.Watch(kU, Events{{0xA, "Ocarina_ZeldaLullaby"}}, 1001).empty());  // ours not in the list yet: waits
+    CHECK(t.Watch(kU, Events{{0xA, "Ocarina_ZeldaLullaby"}, {0xB, "Ocarina_ZeldaLullaby"}}, 1020).empty());
+    // The replay (0xA) ends: not ours, nothing sent.
+    CHECK(t.Watch(kU, Events{{0xB, "Ocarina_ZeldaLullaby"}}, 1500).empty());
+    CHECK(t.Users() == std::vector<std::uint64_t>{kU});
+    // Ours (0xB) leaves the list: its stop.
+    CHECK(t.Watch(kU, Events{}, 9000) == std::vector<std::uint8_t>{32});
+    CHECK(t.empty());
+    // Never seen in the list within kBindMs: ended.
+    CHECK(t.Catch(33, kU, 10000));
+    CHECK(t.Watch(kU, Events{}, 10000 + kBindMs - 1).empty());
+    CHECK(t.Watch(kU, Events{}, 10000 + kBindMs) == std::vector<std::uint8_t>{33});
+    // At most kStartsPerSecond starts a second.
+    SongTracker many;
+    std::uint32_t sent = 0;
+    for (std::uint8_t id = 32; id < 44; ++id) sent += many.Catch(id, kU, 50000) ? 1 : 0;
+    CHECK(sent == kStartsPerSecond);
+}
+
+TEST_CASE("the sender: a listed emit in an open session is sent once; replays, unlisted and closed never") {
+    ResetSender();
+    snd::ClearBlocks();
+    constexpr std::uint64_t kU = 0x6000;
+    // Closed (co-op idle / not playing): nothing caught, nothing sent.
+    CHECK_FALSE(SessionOpen());
+    Caught("Ocarina_ZeldaLullaby", kU, false, 100);
+    auto out = Step(std::string("Wait"), "s", false, 100);
+    CHECK(out.sends.empty());
+    CHECK(out.lines.empty());
+    out = Step(std::string("DemoOcarina"), "s", false, 200);
+    CHECK(SessionOpen());
+    CHECK(out.lines == std::vector<std::string>{"ocarina heard: session open (cmd 'DemoOcarina')"});
+    Caught("Ocarina_D", kU, false, 210);                  // a note: logged, not sent (the pad path)
+    Caught("System_Ocarina_D", kU + 8, false, 211);       // the score window: never
+    Caught("ExampleMelody_ZeldaLullaby", kU, false, 212);
+    Caught("Piccolo_D", kU, false, 213);
+    Caught("Ocarina_SariaSong", kU, true, 214);           // a replay (puppet block): never
+    Caught("Ocarina_ZeldaLullaby", kU, false, 300);
+    Caught("Ocarina_ZeldaLullaby", kU, false, 310);       // the same again at once: once
+    CHECK(OwnOcarinaUser() == kU);
+    out = Step(std::string("DemoOcarina"), "s", false, 320);
+    REQUIRE(out.sends.size() == 1);
+    CHECK(out.sends[0].id == 32);
+    CHECK(out.sends[0].what == os::start);
+    REQUIRE(out.lines.size() == 6);
+    CHECK(out.lines[0] == "ocarina heard: our game started 'Ocarina_D' on user 0x6000 (cmd 'DemoOcarina'): note, still "
+                          "sent by the pad path");
+    CHECK(out.lines[1].ends_with("'System_Ocarina_D' on user 0x6008 (cmd 'DemoOcarina'): not on the list"));
+    CHECK(out.lines[4].ends_with("'Ocarina_SariaSong' on user 0x6000 (cmd 'DemoOcarina'): a replay (its cell is in a "
+                                 "puppet block): not sent"));
+    CHECK(out.lines[5].ends_with("'Ocarina_ZeldaLullaby' on user 0x6000 (cmd 'DemoOcarina'): sent id 32"));
+    // The walk: its entry appears, then leaves: a stop.
+    CHECK(WatchedUsers() == std::vector<std::uint64_t>{kU});
+    Watch(kU, Events{{0xC, "Ocarina_ZeldaLullaby"}}, 400);
+    CHECK(Step(std::string("Wait"), "s", false, 500).sends.empty());
+    Watch(kU, Events{}, 6000);
+    out = Step(std::string("Wait"), "s", false, 6000);
+    REQUIRE(out.sends.size() == 1);
+    CHECK(out.sends[0].id == 32);
+    CHECK(out.sends[0].what == os::stop);
+    // A scene change closes the session: a stop all, and the wrap is closed again.
+    Caught("Ocarina_SunSong", kU, false, 6100);
+    out = Step(std::string("Wait"), "t", false, 6200);
+    REQUIRE(out.sends.size() == 2);
+    CHECK(out.sends[0].what == os::start);
+    CHECK(out.sends[1].id == 0);
+    CHECK(out.sends[1].what == os::stop_all);
+    CHECK_FALSE(SessionOpen());
+    CHECK(WatchedUsers().empty());
+    // No session (co-op idle) blocks it: never opens.
+    out = Step(std::string("DemoOcarina"), "t", true, 7000);
+    CHECK_FALSE(SessionOpen());
+    CHECK(out.sends.empty());
+    ResetSender();
+}
+
+TEST_CASE("the puppet blocks: a cell inside one is a replay; the edges; a cleared slot; full at 8") {
+    snd::ClearBlocks();
+    constexpr std::uint64_t kB = 0x300000000;
+    CHECK_FALSE(snd::InBlock(kB));  // every slot 0: outside
+    CHECK(snd::AddBlock(kB));
+    CHECK(snd::AddBlock(kB));       // already listed
+    CHECK(snd::InBlock(kB));
+    CHECK(snd::InBlock(kB + snd::block::kAsset));
+    CHECK(snd::InBlock(kB + snd::block::kLongAsset));
+    CHECK(snd::InBlock(kB + CoopPuppet::block::kSize - 1));
+    CHECK_FALSE(snd::InBlock(kB + CoopPuppet::block::kSize));
+    CHECK_FALSE(snd::InBlock(kB - 1));
+    snd::RemoveBlock(kB);
+    CHECK_FALSE(snd::InBlock(kB + snd::block::kAsset));
+    for (std::uint64_t i = 0; i < snd::kBlocksMax; ++i) CHECK(snd::AddBlock(kB + 0x10000 * (i + 1)));
+    CHECK_FALSE(snd::AddBlock(kB + 0x10000 * 20));  // full
+    CHECK(snd::InBlock(kB + 0x10000 * 8 + 4));
+    CHECK(snd::block::kLongEnd == CoopPuppet::block::kSize);
+    snd::ClearBlocks();
+}
+
+namespace {
+
+constexpr std::uint64_t kSongUser = 0x400060000;
+constexpr std::uint64_t kSongAccessor = 0x400080000;
+
+// A puppet whose own user's list reaches the game's "Ocarina" user (as the notes' test above).
+FakeGuest GameWithSongUser() {
+    FakeGuest g = PuppetWithSound();
+    g.Map(kBlock, CoopPuppet::block::kSize);
+    constexpr std::uint64_t kRes = 0x400070000;
+    constexpr std::uint64_t kHead = 0x400090000;
+    g.Put<std::uint64_t>(kSongUser + snd::addr::kUserResource, kRes);
+    g.Put<std::uint64_t>(kRes + snd::addr::kResourceAccessor, kSongAccessor);
+    g.Put<std::uint64_t>(kRes + snd::addr::kResourceName, kRes + 0x100);
+    g.PutText(kRes + 0x100, "Ocarina");
+    g.Put<std::uint64_t>(kSongUser + snd::addr::kUserFirstLink, kSongUser + snd::addr::kUserEvents);
+    g.Put<std::int32_t>(kSongUser + snd::addr::kUserLinkOffset, 0x10);
+    g.Put<std::uint64_t>(kUser + 0x40, kHead);
+    g.Put<std::uint64_t>(kHead, kSongUser + 0x40);
+    g.Put<std::uint64_t>(kSongUser + 0x40, kUser + 0x40);
+    return g;
+}
+
+struct Long {
+    FakeGuest g = GameWithSongUser();
+    snd::LongState s;
+    snd::State notes;
+    Run run;
+    std::optional<CoopPuppet::Call> Next(std::uint64_t now, bool hear = true, bool silence = false) {
+        return snd::NextLong(s, notes, g, kBase, kActor, kBlock, now, hear, silence, "hidden or past 40 m", kSongUser,
+                             "P1", run.say());
+    }
+    void Finish(std::uint64_t result, std::uint64_t now) { snd::FinishLong(s, result, now, "P1", run.say()); }
+    // Start id at `now` all the way (search, emit).
+    void Start(std::uint8_t id, std::uint64_t now) {
+        snd::PushLong(s, snd::LongEvent{id, os::start, now});
+        auto c = Next(now);
+        REQUIRE(c.has_value());
+        REQUIRE(c->function == kBase + snd::addr::kSearchAsset);
+        Finish(1, now);
+        c = Next(now);
+        REQUIRE(c.has_value());
+        REQUIRE(c->function == kBase + snd::addr::kEmit);
+        Finish(1, now);
+    }
+};
+
+} // namespace
+
+TEST_CASE("a received song is searched and emitted on the Ocarina user with its own cells, and stopped") {
+    Long l;
+    snd::PushLong(l.s, snd::LongEvent{32, os::start, 1000});
+    auto c = l.Next(1010);
+    REQUIRE(c.has_value());
+    CHECK(c->function == kBase + snd::addr::kSearchAsset);
+    CHECK(c->x[0] == kSongAccessor);
+    CHECK(c->x[1] == kBlock + snd::block::kLongAsset);
+    CHECK(c->x[2] == kBlock + snd::block::kLongText);
+    CHECK(l.g.TextAt(kBlock + snd::block::kLongText) == "Ocarina_ZeldaLullaby");
+    CHECK(std::find(l.run.said.begin(), l.run.said.end(),
+                    "ocarina heard: P1's sounds go to user 0x400060000 ; our own notes use 0x400060000 (the same: "
+                    "one user)") != l.run.said.end());
+    CHECK_FALSE(l.Next(1011).has_value());  // one call at a time
+    l.Finish(1, 1012);
+    c = l.Next(1013);
+    REQUIRE(c.has_value());
+    CHECK(c->function == kBase + snd::addr::kEmit);
+    CHECK(c->x[0] == kSongUser);
+    CHECK(c->x[1] == kBlock + snd::block::kLongAsset);
+    CHECK(c->x[2] == kBlock + snd::block::kLongHandle);
+    l.Finish(1, 1014);
+    CHECK(l.run.said.back() == "P1 ocarina sound 'Ocarina_ZeldaLullaby' started");
+    CHECK(l.s.voices[0].id == 32);
+    CHECK_FALSE(l.Next(2000).has_value());
+    snd::PushLong(l.s, snd::LongEvent{32, os::stop, 5000});
+    c = l.Next(5001);
+    REQUIRE(c.has_value());
+    CHECK(c->function == kBase + snd::addr::kKill);
+    CHECK(c->x[0] == kBlock + snd::block::kLongHandle);
+    l.Finish(0, 5002);
+    CHECK(l.run.said.back() == "P1 ocarina sound 'Ocarina_ZeldaLullaby' stopped (stop)");
+    CHECK_FALSE(l.s.sounding());
+}
+
+TEST_CASE("long voices: three at once, stop all, the 20 s cap, hidden or far, late starts, a gone user") {
+    Long l;
+    l.Start(32, 100);
+    l.Start(33, 110);
+    l.Start(34, 120);
+    CHECK(l.s.voices[2].id == 34);
+    // A fourth: the oldest voice stops first, then it starts there.
+    snd::PushLong(l.s, snd::LongEvent{35, os::start, 130});
+    auto c = l.Next(130);
+    REQUIRE(c.has_value());
+    CHECK(c->function == kBase + snd::addr::kKill);
+    CHECK(c->x[0] == kBlock + snd::block::kLongHandle);
+    l.Finish(0, 130);
+    c = l.Next(131);
+    REQUIRE(c.has_value());
+    CHECK(c->function == kBase + snd::addr::kSearchAsset);
+    l.Finish(1, 131);
+    c = l.Next(132);
+    REQUIRE(c.has_value());
+    CHECK(c->x[2] == kBlock + snd::block::kLongHandle);
+    l.Finish(1, 132);
+    CHECK(l.s.voices[0].id == 35);
+    // Stop all: every voice, one kill a call.
+    snd::PushLong(l.s, snd::LongEvent{0, os::stop_all, 200});
+    int kills = 0;
+    while (auto k = l.Next(200)) {
+        CHECK(k->function == kBase + snd::addr::kKill);
+        l.Finish(0, 200);
+        ++kills;
+    }
+    CHECK(kills == 3);
+    CHECK_FALSE(l.s.sounding());
+    // No stop came: stopped after 20 s.
+    l.Start(36, 1000);
+    CHECK_FALSE(l.Next(1000 + snd::kLongLongestMs - 1).has_value());
+    c = l.Next(1000 + snd::kLongLongestMs);
+    REQUIRE(c.has_value());
+    CHECK(c->function == kBase + snd::addr::kKill);
+    l.Finish(0, 1000 + snd::kLongLongestMs);
+    CHECK(l.run.said.back() == "P1 ocarina sound 'Ocarina_SunSong' stopped (no stop in 20 s)");
+    // Hidden or past 40 m: a sounding voice stops; a start then is not begun.
+    l.Start(37, 30000);
+    c = l.Next(30001, false, true);
+    REQUIRE(c.has_value());
+    CHECK(c->function == kBase + snd::addr::kKill);
+    l.Finish(0, 30001);
+    CHECK(l.run.said.back() == "P1 ocarina sound 'Ocarina_TimeSong' stopped (hidden or past 40 m)");
+    snd::PushLong(l.s, snd::LongEvent{38, os::start, 30002});
+    CHECK_FALSE(l.Next(30003, false, true).has_value());
+    CHECK_FALSE(l.s.sounding());
+    // Not shown or past 30 m (not heard), not far enough to stop: not started.
+    snd::PushLong(l.s, snd::LongEvent{38, os::start, 30010});
+    CHECK_FALSE(l.Next(30011, false, false).has_value());
+    CHECK(l.run.said.back() == "P1 ocarina sound 'Ocarina_StormSong' not started (not heard: hidden or past 30 m)");
+    // A start older than 1.5 s on arrival: dropped (a late joiner never hears half a song).
+    snd::PushLong(l.s, snd::LongEvent{38, os::start, 40000});
+    CHECK_FALSE(l.Next(40000 + snd::kStaleMs + 1).has_value());
+    CHECK(l.run.said.back().find("not started (") != std::string::npos);
+    // The Ocarina user gone between the search and the emit: never emitted on.
+    snd::PushLong(l.s, snd::LongEvent{39, os::start, 50000});
+    c = l.Next(50000);
+    REQUIRE(c.has_value());
+    l.Finish(1, 50000);
+    l.g.Put<std::uint64_t>(0x400070000 + snd::addr::kResourceName, 0x400070000 + 0x200);
+    l.g.PutText(0x400070000 + 0x200, "Other");
+    CHECK_FALSE(l.Next(50001).has_value());
+    CHECK(l.run.said.back().find("not started (the Ocarina sound user 0x400060000 is gone)") != std::string::npos);
+    CHECK_FALSE(l.s.sounding());
+    CHECK(l.notes.ocarina_user == 0);
+}
+
+TEST_CASE("long voices wait while the notes' search or emit runs, and a call not made is asked again") {
+    Long l;
+    l.notes.step = snd::State::Step::emit;
+    snd::PushLong(l.s, snd::LongEvent{32, os::start, 100});
+    CHECK_FALSE(l.Next(100).has_value());
+    l.notes.step = snd::State::Step::none;
+    auto c = l.Next(101);
+    REQUIRE(c.has_value());
+    l.s.pending = snd::LongState::Step::none;  // the director could not make it
+    c = l.Next(102);
+    REQUIRE(c.has_value());
+    CHECK(c->function == kBase + snd::addr::kSearchAsset);
 }

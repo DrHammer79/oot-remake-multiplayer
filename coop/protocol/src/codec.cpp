@@ -2440,6 +2440,31 @@ Error encode_body(const OcarinaNote& m, Writer& w) {
   return Error::none;
 }
 
+Error check_ocarina_sound(const OcarinaSound& m) {
+  if (!valid_player_or_self(m.player_number)) return Error::bad_value;
+  if (m.what == ocarina_sound::stop_all) return m.id == 0 ? Error::none : Error::bad_value;
+  if (m.what != ocarina_sound::start && m.what != ocarina_sound::stop) return Error::bad_value;
+  return m.id >= kOcarinaSoundFirst && m.id <= kOcarinaSoundLast ? Error::none : Error::bad_value;
+}
+
+Error encode_body(const OcarinaSound& m, Writer& w) {
+  COOP_TRY(check_ocarina_sound(m));
+  w.u8(m.player_number);
+  w.u8(m.id);
+  w.u8(m.what);
+  w.u8(m.seq);
+  return Error::none;
+}
+
+Error decode_body(Reader& r, OcarinaSound& m) {
+  m = OcarinaSound{};
+  COOP_READ(r.u8(m.player_number));
+  COOP_READ(r.u8(m.id));
+  COOP_READ(r.u8(m.what));
+  COOP_READ(r.u8(m.seq));
+  return check_ocarina_sound(m);
+}
+
 Error check_voice_frame(const VoiceFrame& m) {
   if (!valid_player_or_self(m.player_number) || (m.flags & ~voice::end) != 0) return Error::bad_value;
   const bool end = (m.flags & voice::end) != 0;
@@ -4350,6 +4375,7 @@ MessageType type_of(const Message& message) {
       MessageType::player_form, MessageType::form_moves, MessageType::kill_credit,
       MessageType::horse_hit,
       MessageType::player_name,
+      MessageType::ocarina_sound,
   };
   static_assert(std::size(kTypes) == std::variant_size_v<Message>);
   return kTypes[message.index()];
@@ -4456,6 +4482,7 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::lobby_mutes:
     case MessageType::lobby_result:
     case MessageType::ocarina_note:
+    case MessageType::ocarina_sound:
     case MessageType::dbno_mode:
     case MessageType::dbno_state:
     case MessageType::dbno_threat:
@@ -4615,6 +4642,7 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::pvp_hit:
     case MessageType::pvp_hurt:
     case MessageType::ocarina_note:
+    case MessageType::ocarina_sound:
     case MessageType::dbno_mode:
     case MessageType::dbno_state:
     case MessageType::dbno_revive:
@@ -4672,7 +4700,7 @@ auto* player_field(M& message) {
                       std::is_same_v<T, DungeonEvent> || std::is_same_v<T, SwitchState> ||
                       std::is_same_v<T, PlayerRide> || std::is_same_v<T, NaviSample> || std::is_same_v<T, NaviState> ||
                       std::is_same_v<T, PlayerInput> ||
-                      std::is_same_v<T, OcarinaNote> ||
+                      std::is_same_v<T, OcarinaNote> || std::is_same_v<T, OcarinaSound> ||
                       std::is_same_v<T, PlatformClock> ||
                       std::is_same_v<T, PlatformCounter> ||
                       std::is_same_v<T, DbnoStatus> || std::is_same_v<T, DbnoRevive> ||
@@ -4789,6 +4817,7 @@ Error decode(std::span<const std::uint8_t> bytes, Message& out) {
     case MessageType::flag_reset: return decode_as<FlagReset>(body, out);
     case MessageType::flag_origin: return decode_as<FlagOrigin>(body, out);
     case MessageType::ocarina_note: return decode_as<OcarinaNote>(body, out);
+    case MessageType::ocarina_sound: return decode_as<OcarinaSound>(body, out);
     case MessageType::link_sound: return decode_as<LinkSound>(body, out);
     case MessageType::link_effect: return decode_as<LinkEffect>(body, out);
     case MessageType::player_look: return decode_as<PlayerLook>(body, out);

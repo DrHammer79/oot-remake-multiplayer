@@ -1759,6 +1759,61 @@ TEST_CASE("an ocarina note has its number, channel and layout") {
   CHECK(decode(bad, m) == Error::bad_value);
 }
 
+TEST_CASE("an ocarina sound has its number, channel and layout") {
+  CHECK(static_cast<int>(MessageType::ocarina_sound) == 141);
+  CHECK(channel_of(MessageType::ocarina_sound) == kChannelSession);
+  CHECK_FALSE(allowed_on_channel(MessageType::ocarina_sound, kChannelPlayerSamples));
+  CHECK(may_send(Sender::client, MessageType::ocarina_sound));
+  CHECK(may_send(Sender::server, MessageType::ocarina_sound));
+  Message n = OcarinaSound{0, 32, ocarina_sound::start, 7};
+  CHECK(check_received(n, Sender::client, kChannelSession) == Error::none);
+  CHECK(set_sender(n, 3));
+  CHECK(sender_of(n) == 3);
+  const Bytes b = must_encode(OcarinaSound{0, 43, ocarina_sound::stop, 255});
+  REQUIRE(b.size() == kHeaderSize + 4);
+  Message back;
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(std::get<OcarinaSound>(back) == OcarinaSound{0, 43, ocarina_sound::stop, 255});
+  CHECK(decode(must_encode(OcarinaSound{0, 0, ocarina_sound::stop_all, 1}), back) == Error::none);
+  Bytes out;
+  CHECK(encode(OcarinaSound{0, 19, ocarina_sound::start, 0}, out) == Error::bad_value);   // a note: never
+  CHECK(encode(OcarinaSound{0, 64, ocarina_sound::start, 0}, out) == Error::bad_value);
+  CHECK(encode(OcarinaSound{0, 32, 0, 0}, out) == Error::bad_value);
+  CHECK(encode(OcarinaSound{0, 32, 4, 0}, out) == Error::bad_value);
+  CHECK(encode(OcarinaSound{0, 32, ocarina_sound::stop_all, 0}, out) == Error::bad_value);
+  CHECK(encode(OcarinaSound{17, 32, ocarina_sound::start, 0}, out) == Error::bad_value);
+  Bytes bad = must_encode(OcarinaSound{0, 32, ocarina_sound::start, 0});
+  bad[kHeaderSize + 1] = 4;  // a note number
+  Message m;
+  CHECK(decode(bad, m) == Error::bad_value);
+}
+
+TEST_CASE("an ocarina sound is skipped by a build without it (no version bump)") {
+  // A reader of protocol 21 as it was before OCARINA_SOUND: 141 was no type, so its dispatch reads the header and
+  // gives unknown_type ("skip it", codec.hpp), and the session goes on (the next message reads normally).
+  const Bytes b = must_encode(OcarinaSound{0, 32, ocarina_sound::start, 0});
+  const auto type = static_cast<std::uint16_t>(b[0] | (b[1] << 8));
+  CHECK(type == 141);
+  const auto old_decode = [](const Bytes& bytes, Message& out) {
+    if (bytes.size() < kHeaderSize) return Error::truncated;
+    const auto t = static_cast<std::uint16_t>(bytes[0] | (bytes[1] << 8));
+    if (t == 141) {
+      const auto length = static_cast<std::size_t>(bytes[2] | (bytes[3] << 8));
+      return length == bytes.size() - kHeaderSize ? Error::unknown_type : Error::truncated;
+    }
+    return decode(bytes, out);
+  };
+  Message old;
+  CHECK(old_decode(b, old) == Error::unknown_type);
+  CHECK(old_decode(must_encode(OcarinaNote{0, 4}), old) == Error::none);
+  CHECK(std::get<OcarinaNote>(old).note == 4);
+  // And this build skips a type in the Ocarina range it does not know yet (142, phase 4's bend).
+  Bytes future;
+  put_u16(future, 142);
+  put_u16(future, 0);
+  CHECK(decode_bytes(future) == Error::unknown_type);
+}
+
 TEST_CASE("a voice frame has its number, channel and layout") {
   CHECK(static_cast<int>(MessageType::voice_frame) == 420);
   CHECK(channel_of(MessageType::voice_frame) == kChannelVoice);

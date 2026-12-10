@@ -178,6 +178,7 @@ enum class MessageType : std::uint16_t {
   sign_cut = 80,   // 80 to 84: signs (docs/world.md, "Signs")
   flag_reset = 135,  // 135 to 139: the host's save load (docs/protocol.md, "Saves")
   ocarina_note = 140,  // 140 to 144: the other players' Ocarina (docs/protocol.md, "Ocarina")
+  ocarina_sound = 141,
   flag_origin = 150,  // 150 to 154: who made a shared change (docs/protocol.md, "Who did it")
   join_challenge = 191,  // 191 to 195: the join password (docs/protocol.md, "Join password")
   join_proof = 192,
@@ -1671,6 +1672,29 @@ struct OcarinaNote {
   bool operator==(const OcarinaNote&) const = default;
 };
 
+// OCARINA_SOUND (141, design-ocarina-songs-heard): a long Ocarina sound the
+// sender's own game started (a song played back, later the "song correct"
+// jingle), caught in the emit wrap, never guessed. `id`: the module's fixed
+// table (coop_ocarina_sound.h kOcarinaSounds), never a note: 32 to 43 the
+// twelve song playbacks, 48 to 63 kept for the jingle. `what`: 1 start, 2
+// stop (it left the sender's user), 3 stop all (id 0: the sender's session
+// closed). `seq` goes up by one per message (wraps). An older game skips
+// the type (unknown_type): nothing is heard there, nothing breaks.
+inline constexpr std::uint8_t kOcarinaSoundFirst = 32;
+inline constexpr std::uint8_t kOcarinaSoundLast = 63;
+namespace ocarina_sound {
+inline constexpr std::uint8_t start = 1;
+inline constexpr std::uint8_t stop = 2;
+inline constexpr std::uint8_t stop_all = 3;
+}  // namespace ocarina_sound
+struct OcarinaSound {
+  std::uint8_t player_number = kPlayerSelf;  // 0 from a client, 1 to 16 relayed
+  std::uint8_t id = 0;                       // kOcarinaSoundFirst..Last; 0 with stop_all
+  std::uint8_t what = ocarina_sound::start;
+  std::uint8_t seq = 0;
+  bool operator==(const OcarinaSound&) const = default;
+};
+
 // LINK_SOUND (500, issues 131 and 152): a sound the game itself started on the
 // sender's own Link (its SLink user), by the asset's name ("Pl_Voice_Attack",
 // "Ocarina_D"), relayed to everyone else, who start the same asset on that
@@ -2787,7 +2811,8 @@ using Message = std::variant<Hello, Welcome, Refused, PlayerJoined, PlayerLeft,
                              BossScene, BossHeart, PlayerLook, SwitchState, JoinKnock, JoinAllow,
                              BombTake, BombAnswer, BombShare, LiftAsk, LiftAnswer, LiftPlace,
                              LiftShare, PvpStrike, PvpResult, PvpNative, BossAlive, Emote, PartyWaitMode, NaviSample, NaviState,
-                             PlayerInput, PlayerForm, FormMoves, KillCredit, HorseHit, PlayerName>;
+                             PlayerInput, PlayerForm, FormMoves, KillCredit, HorseHit, PlayerName,
+                             OcarinaSound>;
 
 MessageType type_of(const Message& message);
 
