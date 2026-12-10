@@ -56,6 +56,10 @@ void SetColor(std::optional<std::uint32_t> color);
 // off.
 void SetJoinPassword(const std::string& password);
 
+// The player saved a new nickname: the running client tells the session (PLAYER_NAME) and joins with it from now
+// on, however co-op was started. Any thread; nothing with co-op off (the next start reads coop.ini).
+void SetName(const std::string& name);
+
 // The game is held now (the play-test bridge's hold, hookshot/src/coop_playtest.h): no frame runs, so the network
 // thread sends our last sample again each keep-alive time (coop::host::Session::set_held), and the others keep a
 // still puppet of us instead of fading us out. Any thread, lock-free; nothing with co-op off.

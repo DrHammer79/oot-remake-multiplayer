@@ -271,9 +271,9 @@ TEST_CASE("pause world: PicturePlan, every row x open/shut x live x already hidd
     using K = P::MenuKind;
     constexpr auto kAllScreens = static_cast<P::ScreenSet>((1u << P::kPictureScreens.size()) - 1u);
     const P::PaneSet all = P::RowsOf(kAllScreens);
-    CHECK(all == 0xfff);   // (10 rows, phase 1; 2 rows, phase 2)
+    CHECK(all == 0x3fff);   // (10 rows, phase 1; 2 rows, phase 2; 2 rows, fix-owner8-pause-live-3)
     CHECK(P::RowsOf(0x1) == 0x409);   // MenuBG_00: P_Capture_00 + P_Noise_00 + P_Equipment3DFade_00 (phase 2)
-    CHECK(P::RowsOf(0x20) == 0x800);  // PlusMenu_00: P_Equipment3DFade_00 (phase 2)
+    CHECK(P::RowsOf(0x20) == 0x3800);  // PlusMenu_00: P_Equipment3DFade_00 (phase 2), P_3DFade_01/02 (cause 3)
     CHECK(P::WithScreens() == 0x20);  // (PlusMenu_00 comes with the + menu: counted only by its own open state)
     CHECK(P::WithScreens(K::kMenu) == 0x20);
     CHECK(P::WithScreens(K::kQuick) == 0);
@@ -355,6 +355,10 @@ TEST_CASE("pause world: PicturePlan, every row x open/shut x live x already hidd
     CHECK(P::kPicturePanes[10].screen == 0);
     CHECK(std::string(P::kPicturePanes[11].pane) == "P_Equipment3DFade_00");
     CHECK(P::kPicturePanes[11].screen == 5);
+    CHECK(std::string(P::kPicturePanes[12].pane) == "P_3DFade_01");
+    CHECK(P::kPicturePanes[12].screen == 5);
+    CHECK(std::string(P::kPicturePanes[13].pane) == "P_3DFade_02");
+    CHECK(P::kPicturePanes[13].screen == 5);
     CHECK_FALSE(P::kPicturePanes[10].essential);   // (not found: skipped and said once; the other rows work)
     CHECK_FALSE(P::kPicturePanes[11].essential);
     // Phase 2: the Equipment fills go under the + menu whose world runs, on every page (no page test: design C1 read);
@@ -541,4 +545,39 @@ TEST_CASE("pause world: the menu layer's index, as SeqOneShotSetLayerVisible's r
     CHECK(P::LayerIndex(m.Reader(), kReg, P::kMenuLayerTag) == 7);
     CHECK(P::LayerIndex(m.Reader(), 0, P::kMenuLayerTag) == -1);
     CHECK(P::LayerIndex(Memory{}.Reader(), kReg, P::kMenuLayerTag) == -1);
+}
+
+// fix-owner8-pause-live-3 (design-owner8-pause-live causes 2 and 3): the rows whose visible bit the game's own layout
+// animations key (60 02: IsMask, the + pages' steps) are also held off screen by their place; PlusMenu_00's
+// P_3DFade_01/02 (the model's captures) are hidden while the world runs under the + menu and shown at every drop.
+TEST_CASE("pause world: the rows the game's animations show again are held by their place too") {
+    using K = P::MenuKind;
+    CHECK(P::MovedRows() == 0x3c01);   // MenuBG_00 P_Capture_00, both P_Equipment3DFade_00, P_3DFade_01/02
+    CHECK((P::MovedRows() & P::RowsOf(0x1E)) == 0);   // (R item choice, System dialogs, log, enemy info: unchanged)
+    CHECK(P::HeldX(-1080.0f) == -1080.0f + P::kHoldAway);
+    CHECK(P::HeldX(1080.0f) - 1080.0f >= 3840.0f);   // (off a 3840-wide screen from any own x the panes have)
+    CHECK(P::PutBack(P::HeldX(0.0f), P::HeldX(0.0f)));
+    CHECK_FALSE(P::PutBack(5.0f, P::HeldX(0.0f)));   // (placed by the game since: left as it made it)
+    CHECK(P::kPaneOwnX == 0x6c);
+    CHECK(P::kPaneMovedFn == 0x152af50);
+    const P::PaneSet fades = 0x3000;
+    const P::PaneSet plus = P::RowsOf(0x20);
+    // + menu up, world runs, PlusMenu_00 open: both fades hidden with the rest of the + rows and MenuBG_00's.
+    P::PictureOut out = P::PicturePlan(P::PictureIn{true, K::kMenu, true, -1, plus, 0, false});
+    CHECK(out.layer_on);
+    CHECK((out.hide & fades) == fades);
+    CHECK(out.hide == static_cast<P::PaneSet>(plus | P::RowsOf(0x1)));
+    // Held: nothing more to hide, nothing to restore.
+    out = P::PicturePlan(P::PictureIn{true, K::kMenu, true, -1, plus, out.hide, false});
+    CHECK(out.hide == 0);
+    CHECK(out.restore == 0);
+    const P::PaneSet held = static_cast<P::PaneSet>(plus | P::RowsOf(0x1));
+    // Every drop restores them the same update: the world held again, the menu shut, the session over.
+    CHECK(P::PicturePlan(P::PictureIn{false, K::kMenu, false, -1, plus, held, false}).restore == held);
+    CHECK(P::PicturePlan(P::PictureIn{false, K::kNone, false, -1, 0, held, false}).restore == held);
+    CHECK(P::PicturePlan(P::PictureIn{true, K::kNone, true, 1, 0, held, false}).restore == held);
+    // Not under another menu kind: the R item choice never hides PlusMenu_00's rows.
+    CHECK((P::PicturePlan(P::PictureIn{true, K::kQuick, true, -1, plus, 0, false}).hide & fades) == 0);
+    // Solo / world held under the + menu: nothing hidden (0.12.0's pause, the game's own picture).
+    CHECK(P::PicturePlan(P::PictureIn{false, K::kMenu, true, -1, plus, 0, false}).hide == 0);
 }

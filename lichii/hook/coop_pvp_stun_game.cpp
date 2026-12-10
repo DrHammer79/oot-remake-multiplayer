@@ -38,8 +38,10 @@ const char* Name(std::int32_t v) {
     case 136: return "HugeHit";
     case 141: return "PreDie";
     case 144: return "GuardBreak";
-    case 147: return "Combust";
-    case 148: return "Frozen";
+    case CoopPvpStun::kCombust: return "Combust";
+    case CoopPvpStun::kFrozen: return "Frozen";
+    case CoopPvpStun::kSleepParalysis: return "SleepParalysis";
+    case CoopPvpStun::kBreakFrozen: return "BreakFrozen";
     case 155: return "FallDamage";
     case 156: return "PreAbyss";
     case 159: return "PreEvent";
@@ -98,9 +100,9 @@ void LogEnded(State& s) {
                      e->after_ms, Name(e->verb), e->verb, e->attacker, e->seq, c.asked, c.taken, c.busy, c.refused,
                      c.reasks, c.skipped, c.passed);
         } else {
-            LOG_INFO(Core, "coop: pvp stun: ended after {} ms ({}; {} round; P{}'s strike {}; asked {}, taken {}, "
+            LOG_INFO(Core, "coop: pvp stun: ended after {} ms ({}; {} {} round; P{}'s strike {}; asked {}, taken {}, "
                            "busy {}, refused {}, again {}, skipped {}, passed {}, form gone {}, free flinch {})",
-                     e->after_ms, CoopPvpStun::EndName(e->why),
+                     e->after_ms, CoopPvpStun::EndName(e->why), s.round.rule().name,
                      e->mode == CoopPvpStun::Mode::form ? "form" : "Link", e->attacker, e->seq, c.asked, c.taken,
                      c.busy, c.refused, c.reasks, c.skipped, c.passed, c.form_gone, c.free_reactions);
         }
@@ -111,7 +113,10 @@ void LogEnded(State& s) {
 // copies of stunned players, the 0 where it ends. A body is written only while it is our Link or one of the players'
 // live _Pvp bodies (shown or parked): a deleted copy's memory is never written.
 void ShowLooks(State& s, CoopPuppet::Guest& guest, std::uint64_t now_ms) {
-    if (s.round.On() && s.round.mode() == CoopPvpStun::Mode::link) {
+    // (fix-owner8-form-attacks: the blue stun look is the nut's Paralyze only; a scream, the ice and the fire are the
+    // game's own reaction poses, no look of ours on them)
+    if (s.round.On() && s.round.mode() == CoopPvpStun::Mode::link &&
+        s.round.reaction() == CoopPvpStun::Reaction::paralyze) {
         s.stuns.Keep(0);
     } else {
         s.stuns.End(0);
@@ -200,11 +205,12 @@ std::optional<CoopPuppet::Call> Ask(State& s, CoopPuppet::Guest& guest, std::uin
 
 }  // namespace
 
-bool Start(std::uint8_t attacker, std::uint32_t seq, bool form, bool after_hit) {
+bool Start(std::uint8_t attacker, std::uint32_t seq, bool form, bool after_hit, CoopPvpStun::Reaction reaction) {
     State& s = S();
     std::lock_guard lock(s.mutex);
     const std::uint64_t now = SteadyMs();
-    if (!s.round.Start(now, attacker, seq, form ? CoopPvpStun::Mode::form : CoopPvpStun::Mode::link, after_hit)) {
+    if (!s.round.Start(now, attacker, seq, form ? CoopPvpStun::Mode::form : CoopPvpStun::Mode::link, after_hit,
+                       reaction)) {
         return false;
     }
     Sync(s);
@@ -291,8 +297,9 @@ void Frame(bool pvp_on, const std::optional<std::string>& scene, bool downed, bo
     if (s.round.On() && s.round.mode() == CoopPvpStun::Mode::link && !s.anim_noted &&
         now >= s.round.StartMs() + 500) {
         s.anim_noted = true;
-        LOG_INFO(Core, "coop: pvp stun: our Link plays '{}' 0.5 s in (Paralyze {})",
-                 anim ? std::string(*anim) : std::string("not read"), s.round.Held() ? "held" : "not taken yet");
+        LOG_INFO(Core, "coop: pvp stun: our Link plays '{}' 0.5 s in ({} {})",
+                 anim ? std::string(*anim) : std::string("not read"), s.round.rule().name,
+                 s.round.Held() ? "held" : "not taken yet");
     }
     if (s.round.TakeInputNote()) {
         LOG_INFO(Core, "coop: pvp stun: our Link's button verb {} (Guard) skipped, not passed: the stun goes on",
@@ -367,7 +374,7 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
     }
     if (was == Pending::ask) {
         s.round.Answer(s.asked, result, now);
-        if (s.answer_lines < 4 || s.asked == CoopPvpStun::kWait) {
+        if (s.answer_lines < 4 || s.asked == CoopPvpStun::kWait || s.asked == CoopPvpStun::kBreakFrozen) {
             ++s.answer_lines;
             LOG_INFO(Core, "coop: pvp stun: {} asked -> {} ({})", Name(s.asked), result,
                      result == CoopPvpStun::kAnswerTaken  ? "taken"
