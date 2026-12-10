@@ -93,6 +93,10 @@ try {
     $h = 0; foreach ($c in $Worktree.ToLowerInvariant().ToCharArray()) { $h = ($h * 31 + [int]$c) % 2000 }
     $env:SCCACHE_SERVER_PORT = [string](42260 + $h)
     $env:SCCACHE_IDLE_TIMEOUT = '3600'
+    # No direct mode (12-10, ntr-p1-frame-2): with SCCACHE_BASEDIRS it served another worktree's object for a source
+    # whose header differed there (client.cpp / race.cpp built against wt-ocarina-songs-p1's messages.hpp: link
+    # errors on coop::protocol's variant). The preprocessed-output key sees every header's real content.
+    $env:SCCACHE_DIRECT = 'false'
     # A server indexes the cache folder when it starts and does not see entries other servers write later (12-10: a
     # server left running missed every entry a newer worktree build wrote). So each run starts a fresh server and stops it.
     & $sc --stop-server *> $null
