@@ -733,6 +733,7 @@ void Follow(const HosCoopStatus& st) {
         const auto code = CoopTitleMenu::IniGet(*g_outside->ini, "last_invite");
         g_last_game = code && !code->empty();
         g_auto_rejoin_on = g_outside->options->auto_rejoin;
+        CoopDifficulty::SetDamageTaken(g_outside->options->damage_taken);
         g_reconnect_on = g_outside->options->reconnect;
     }
     // (once, from what Gather read, with last_invite; cleared at once, as Joined writes: a later start does not join
@@ -875,12 +876,16 @@ bool Host(const CoopTitleMenu::Options& o, bool test) {
     h.pvp = o.pvp ? 1 : 0;
     h.party_wait = o.party_wait ? 1 : 0;
     // The lobby's difficulty, picked on the Host page (or Host settings) as it is made: the server starts with it, and
-    // the game lists show it (CoopDifficulty::NextLobby: automatic when none was picked).
+    // the game lists show it (CoopDifficulty::NextLobby: Normal, scaled, when none was picked).
     const CoopDifficulty::Choice lobby = CoopDifficulty::NextLobby();
-    h.difficulty = lobby.auto_scale ? 0 : static_cast<std::uint8_t>(static_cast<int>(lobby.preset) + 1);
+    const bool plain = lobby.auto_scale && lobby.preset == CoopDifficulty::Preset::normal;
+    h.difficulty = plain ? 0 : static_cast<std::uint8_t>(static_cast<int>(lobby.preset) + 1);
+    h.difficulty_no_scale = lobby.auto_scale ? 0 : 1;
     h.difficulty_life = lobby.custom.hp_pct;
     h.difficulty_damage = lobby.custom.damage_pct;
     h.difficulty_enemies = lobby.custom.count_pct;
+    h.difficulty_boss_life = lobby.custom.boss_hp_pct;
+    h.difficulty_boss_damage = lobby.custom.boss_damage_pct;
     h.approve_joins = o.approve_joins ? 1 : 0;
     h.same_network_open = o.same_network_open ? 1 : 0;   // (on, the default: this network's players need no password)
     h.max_players = static_cast<std::uint8_t>(o.max_players);
@@ -1093,6 +1098,7 @@ void Save() {
     CoopHookshot::SetChatKey(g_menu.options().chat_key);   // the chat key too
     CoopHookshot::SetMapOptions(g_menu.options().map_players, g_menu.options().map_names);   // at once too
     g_auto_rejoin_on = g_menu.options().auto_rejoin;   // (the Auto-rejoin row: counts at once, as the files have it now)
+    CoopDifficulty::SetDamageTaken(g_menu.options().damage_taken);
     g_reconnect_on = g_menu.options().reconnect;
     {   // Original game (coop_original.h): the mods list follows the switch now; the rest counts from the next start
         std::string why;
@@ -3259,7 +3265,8 @@ bool TestMenu(const std::string& page) {
             {"set-hosting", CoopPauseMenu::Page::kSetHosting}, {"set-game", CoopPauseMenu::Page::kSetGame},
             {"who-can-join", CoopPauseMenu::Page::kWhoCanJoin}, {"down-but-not-out", CoopPauseMenu::Page::kDownButNotOut},
             {"shared-items", CoopPauseMenu::Page::kSharedItems}, {"difficulty", CoopPauseMenu::Page::kDifficulty},
-            {"address", CoopPauseMenu::Page::kAddress},       {"find-options", CoopPauseMenu::Page::kFindOptions}};
+            {"address", CoopPauseMenu::Page::kAddress},       {"find-options", CoopPauseMenu::Page::kFindOptions},
+            {"custom-difficulty", CoopPauseMenu::Page::kCustomDifficulty}};
         const std::string_view which = std::string_view(page).substr(5);
         for (const auto& [word, at] : kPages) {
             if (which == word) {
