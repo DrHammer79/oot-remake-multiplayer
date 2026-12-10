@@ -1068,6 +1068,10 @@ TEST_CASE("puppet animation: play the command, set its frame, correct only when 
     // No AS chain yet: nothing to play on.
     d.SetInput(Wants({Playing("Wait", 4.0f, 1)}));
     CHECK(Frame(d, g, 20).empty());
+    // owner8 boomerang stun: nothing played yet, but the slot view carries their command (what CoopColors::ShownAnim
+    // reads first)
+    CHECK(d.Slots()[0].anim_name.empty());
+    CHECK(d.Slots()[0].their_anim == "Wait");
 
     GiveAnimation(g, 0.0f);
     auto calls = Frame(d, g, 30);
