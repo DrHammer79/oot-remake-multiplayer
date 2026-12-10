@@ -3300,6 +3300,7 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
         picked = ml.picked >= 0 ? ml.picked + 1 : -1;
     };
     std::string menu_help;   // (co-op's menu's or the Mods tab's help for their row picked)
+    std::string mods_title;  // (native-tabs P4: a mod's page's own title, the mod's name; "" the tab's)
     std::vector<bool> mods_pickable;
     int mods_selected = -1;
     bool mods_read = false;
@@ -3307,7 +3308,7 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
     if (mods) {
         CoopPauseMenu::View mv;
         if (CoopModsTab::View(&mv, &raw_back)) {
-            menu_list(mv, -1, &g_minus_mods_top, "Mods"), menu_help = mv.help;
+            menu_list(mv, -1, &g_minus_mods_top, "Mods"), menu_help = mv.help, mods_title = mv.title;
             for (const CoopPauseMenu::Row& r : mv.rows) {
                 mods_pickable.push_back(r.kind != CoopPauseMenu::RowKind::kHeading && r.kind != CoopPauseMenu::RowKind::kNote);
             }
@@ -3425,6 +3426,7 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
     std::string title;   // (row 339b: the page's title, its words translated one by one; "" none)
     if (const CoopPauseTab::PageTitleWords t = CoopPauseTab::PageTitle(tab); title_pane && t.tab != nullptr) {
         title = CoopI18n::Tr(t.tab);
+        if (!mods_title.empty()) title = mods_title;   // (native-tabs P4: a mod's page: its name, off the sheet)
     }
     {
         std::lock_guard lock(g_live_mutex);

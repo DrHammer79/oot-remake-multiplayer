@@ -109,13 +109,15 @@ TEST_CASE("mods tab: a mod's page moves it and changes each kind of setting") {
     tab.Press(Input::kDecide);  // Big HUD's page
     CHECK(tab.on_mod_page());
     auto v = tab.view();
-    CHECK(v.rows[0].kind == RowKind::kHeading);
-    CHECK(v.rows[0].name == "Big HUD");
-    CHECK(RowNamed(v, "By someone, version 2") > 0);
+    // (native-tabs P4 review 1: the mod's name is the page's title in the left column, its By line the first line of
+    // its About: neither takes a slot of the sheet)
+    CHECK(v.title == "Big HUD");
+    for (const auto& r : v.rows) CHECK(r.kind != RowKind::kHeading);
+    CHECK(RowNamed(v, "By someone, version 2") < 0);
     // owner6: a one-page About is no row (A on it did nothing): the page opens on On, the description first in its help
     CHECK(RowNamed(v, "About") < 0);
     CHECK(v.rows[v.selected].name == "On");
-    CHECK(v.help == "Bigger hearts. Off: the game leaves this mod out from its next start.");
+    CHECK(v.help == "By someone, version 2\nBigger hearts. Off: the game leaves this mod out from its next start.");
 
     // owner6 (2026-12-09): no Move up / Move down rows (they did nothing a v4 game plays by)
     CHECK(RowNamed(tab.view(), "Move up") < 0);
@@ -276,7 +278,6 @@ TEST_CASE("mods tab: the host's value is locked, and co-op has its line") {
     REQUIRE(seed > 0);
     CHECK(v.rows[seed].fixed);
     CHECK(v.rows[seed].value == "HOST");
-    CHECK(v.rows[seed].value == "HOST");
     tab.Select(static_cast<std::size_t>(seed));
     CHECK(tab.view().help == "The host sets this");   // (native-tabs P4, D7: the locked row says so where it stands)
     tab.Click(static_cast<std::size_t>(seed), 0);
@@ -318,7 +319,7 @@ TEST_CASE("mods tab: the randomizer's row is its own On/Off box, A opens its pag
     tab.Click(static_cast<std::size_t>(row), 0);  // the name: its page
     CHECK(tab.on_mod_page());
     v = tab.view();
-    CHECK(RowNamed(v, "Randomizer: seed AB is ready") > 0);
+    CHECK(RowNamed(v, "Randomizer: seed AB is ready") >= 0);   // (the page's first row: the title is the left column's)
     const int sw = RowNamed(v, "Randomizer");
     REQUIRE(sw > 0);
     CHECK(v.rows[sw].kind == RowKind::kToggle);
@@ -332,6 +333,31 @@ TEST_CASE("mods tab: the randomizer's row is its own On/Off box, A opens its pag
     CHECK(switch_on() != sw_was);
     CHECK(tab.Press(Input::kDecide));  // A: its page
     CHECK(tab.on_mod_page());
+}
+
+TEST_CASE("mods tab: as a guest the randomizer's row is fixed and says the host sets it (native-tabs P4 review 2)") {
+    Mods m;
+    Put(m.root / CoopRando::kFolder / "mod.json", CoopRando::ManifestText());
+    m.loader->Refresh();
+    m.loader->SetHostValues(std::vector<CoopMods::SharedValue>{{CoopRando::kId, "on", "1"}});
+    Tab tab({m.loader.get(), nullptr, nullptr});
+    tab.Show();
+    auto v = tab.view();
+    const int row = RowNamed(v, "OoT Remake Randomizer");
+    REQUIRE(row >= 0);
+    CHECK(v.rows[row].kind == RowKind::kToggle);
+    CHECK(v.rows[row].fixed);   // (looks locked, as the Enemy forms row and a locked setting)
+    tab.Select(static_cast<std::size_t>(row));
+    v = tab.view();
+    REQUIRE(v.selected == row);
+    CHECK(v.help == "The host sets this");
+    const std::string before = m.loader->Value(CoopRando::kId, "on");
+    tab.Press(Input::kRight);   // (no change: the host's)
+    CHECK(m.loader->Value(CoopRando::kId, "on") == before);
+    CHECK(tab.view().gold == "The host sets this");
+    CHECK(tab.Press(Input::kDecide));   // A still opens its page
+    CHECK(tab.on_mod_page());
+    CHECK(tab.view().title == "OoT Remake Randomizer");
 }
 
 // Row 447 (Deeder): a ~700-character OOTRR settings string was refused ("longer than this setting takes (400)").
@@ -598,14 +624,13 @@ TEST_CASE("mods tab: a mod's title, settings and text are its author's own words
     for (const auto& r : v.rows) CHECK(r.own_name);
     tab.Press(Input::kDecide);  // Big HUD's page
     v = tab.view();
-    bool heading = false, caption = false, text = false;
+    bool caption = false, text = false;
+    CHECK(v.title == "Big HUD");   // (its author's own name as the page's title, never looked up in the table)
     for (const auto& r : v.rows) {
-        if (r.kind == RowKind::kHeading && r.name == "Big HUD") heading = r.own_name;
         if (r.name == "Size") caption = r.own_name && r.own_value;
         if (r.name == "Label") text = r.own_name && r.own_value;
         if (r.name == "On" || r.name == "Settings") CHECK_FALSE(r.own_name);   // (the tab's own words)
     }
-    CHECK(heading);
     CHECK(caption);
     CHECK(text);
 }
@@ -633,7 +658,7 @@ TEST_CASE("mods tab (row 355 d): the row picked stays picked when the randomizer
     CHECK(tab.view().selected == sw);
     status = "seed JQT2YXCT (default) is built now";   // (the note comes, above the rows)
     v = tab.view();
-    REQUIRE(RowNamed(v, "Randomizer: seed JQT2YXCT (default) is built now") > 0);
+    REQUIRE(RowNamed(v, "Randomizer: seed JQT2YXCT (default) is built now") >= 0);
     const int moved = RowNamed(v, "Randomizer");
     CHECK(moved == sw + 1);
     CHECK(v.selected == moved);   // (the cursor on it, not on the row now at its old place)
@@ -822,7 +847,7 @@ TEST_CASE("mods tab (owner6): the kit's own mods have no On row on their page, o
     tab.Select(static_cast<std::size_t>(RowNamed(tab.view(), "Big HUD 2")));
     tab.Press(Input::kDecide);
     REQUIRE(tab.on_mod_page());
-    CHECK(RowNamed(tab.view(), "On") > 0);
+    CHECK(RowNamed(tab.view(), "On") >= 0);
     CHECK(RowNamed(tab.view(), "Move down") < 0);
 }
 
@@ -959,10 +984,12 @@ TEST_CASE("mods tab (native-tabs P4): a mod's page spends no slot on a Settings 
     tab.Click(static_cast<std::size_t>(RowNamed(tab.view(), "Big HUD 2")), 0);
     REQUIRE(tab.on_mod_page());
     const auto v = tab.view();
-    // (title, By line, On, 5 settings: 8 rows. Past the frame's 7 slots the page turns with ZL / ZR, FrameMenuLines;
-    // before P4 the Settings heading made it 9)
-    CHECK(v.rows.size() == 8);
+    // (On + 5 settings: 6 rows, inside the sheet's 7 slots, so no ZL / ZR paging. The title is the left column's
+    // page title and the By line is in the About help (review 1); before P4 a Settings heading made it 9)
+    CHECK(v.rows.size() <= 7);
+    CHECK(v.rows.size() == 6);
+    CHECK(v.title == "Big HUD");
     for (const auto& r : v.rows) CHECK_FALSE((r.kind == RowKind::kHeading && r.name == "Settings"));
-    CHECK(RowNamed(v, "On") > 0);
+    CHECK(RowNamed(v, "On") >= 0);
     CHECK(RowNamed(v, "Seed") > RowNamed(v, "On"));   // (the settings follow the On row)
 }
