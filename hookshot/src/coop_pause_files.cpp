@@ -304,16 +304,28 @@ static_assert(kMaxClipboardChars > CoopMods::kMaxSettingValue, "a too-long paste
 static_assert(CoopClipboard::kMaxPasteBytes > CoopMods::kMaxSettingValue, "a too-long paste must be seen as too long");
 #endif
 
+#ifdef _WIN32
+namespace {
+// Another program (a chat app, a clipboard manager) may hold the clipboard for a moment: try for about half a second
+// (Sleep(15) is one 15.6 ms timer tick or two). Only on the clipboard's own thread (coop_clipboard_jobs.h, coop_pause.cpp
+// CopyThen / PasteThen): these waits held the menu's lock ~200 ms when they ran in the press (row 565).
+bool OpenClipboardTrying() {
+    for (int i = 0; i < 32; ++i) {
+        if (OpenClipboard(nullptr) != 0) {
+            return true;
+        }
+        Sleep(15);
+    }
+    return false;
+}
+}  // namespace
+#endif
+
 std::optional<std::string> ReadClipboard() {
     std::string out;
 #ifdef _WIN32
-    // Another program (a chat app, a clipboard manager) may hold the clipboard for a moment: try a few times.
-    bool open = false;
-    for (int i = 0; i < 10 && !(open = OpenClipboard(nullptr) != 0); ++i) {
-        Sleep(15);
-    }
-    if (!open) {
-        return std::nullopt;
+    if (!OpenClipboardTrying()) {
+        return std::nullopt;   // (said on the page: "another program had it open: press this again")
     }
     // Read no further than the block holds (a program may leave the text unterminated), and at most kMaxClipboardChars.
     if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) {
@@ -348,7 +360,7 @@ std::string ClipboardText() {
 bool SetClipboardText(const std::string& text) {
 #ifdef _WIN32
     const std::wstring w = Wide(text);
-    if (!OpenClipboard(nullptr)) {
+    if (!OpenClipboardTrying()) {
         return false;
     }
     EmptyClipboard();
