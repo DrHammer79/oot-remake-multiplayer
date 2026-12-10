@@ -14,6 +14,7 @@
 
 #include "coop/protocol/messages.hpp"
 #include "coop_navi_state.h"  // fix-owner6-nayru: FindIndex, the xlink chain
+#include "coop_ocarina_sound.h"  // design-ocarina-songs-heard: the songs' catch
 #include "coop_puppet.h"
 #include "coop_spawn.h"  // design-nayru-puppet: CastFieldStandIn (Din's Fire is never repeated nor carried)
 
@@ -426,6 +427,14 @@ bool OnEmit(std::uint64_t user, std::uint64_t asset_cell, const Read& read) {
         }
         if (piece == 0 && OurNaviEffectUser() == user) {
             piece = kNaviPiece;  // row 316: our own Navi's (her lock-on, talk)
+        }
+    }
+    // design-ocarina-songs-heard: while our Link's Ocarina session is open (one atomic read when it is not), every
+    // emit's name is looked at: a listed one on the game's own cell (not a puppet block's replay) goes out as
+    // OCARINA_SOUND (CoopOcarinaSound::Caught). The game's Ocarina user is not our Link's, so before the return below.
+    if (user != 0 && CoopOcarinaSound::SessionOpen()) {
+        if (const std::string heard = NameAt(asset_cell, read); !heard.empty()) {
+            CoopOcarinaSound::Caught(heard, user, CoopPuppetSound::InBlock(asset_cell), SteadyMs());
         }
     }
     if (user == 0 || (!probe && user != ours && user != our_effects && piece == 0)) {

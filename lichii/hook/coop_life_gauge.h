@@ -60,6 +60,7 @@ inline constexpr std::uint64_t kGaugeShownMax = 1880;      // float
 inline constexpr std::uint64_t kGaugeMax = 1884;           // s32
 inline constexpr std::uint64_t kGaugeShownLife = 1872;     // float
 inline constexpr std::uint64_t kGaugeFlags = 1920;         // u16
+inline constexpr std::uint64_t kGaugeContainerTimer = 1916;  // float: the container change timer (read only)
 }  // namespace addr
 
 // The flags whose change the gauges show: PlayerStatus.MaxLife, Life, MPMax, MP.
@@ -298,13 +299,16 @@ private:
 // f_71033bc100). (design-form-damage D15, "the refresh is the only intake", was wrong: superseded by design-fix-496.)
 // Patch 0074 (hos_coop_gauge_intake.h, event 17) hands that pair to the module where the gauge has just read it;
 // FormGauge::Intake answers with the form's pair while one is on, so the game's own gauge code draws, drains and
-// flashes the form's hearts: a hit needs no write of ours. The life gauge caller (coop_hook.cpp AddLifeGaugeCaller)
-// writes the words only AT ONCE (G3): at a form start, a max change and a form end (then Link's pair), as the refresh's
-// at-once path L_71033bc204 writes them: flags +1920 = (flags & ~0x30) | 0x21, life +1876, shown life +1872 =
-// (float)life, max +1884, shown max +1880 = (float)max; so no drain, refill or container animation plays for a swap.
-// Any other write (FormGaugeSteps::kSelfHeal) means another intake took Link's pair in (STILL FOUGHT, the proof line for
-// sites 3-4 of the design). Without patch 0074 (the Lichii emulator, an older Hookshot) site 1 never calls,
-// Hooked() stays false and no form pair is published: the gauge keeps Link's hearts (row 475's stop-gap, no loop).
+// flashes the form's hearts: a hit needs no write of ours. Owner 12-09 (owner8, "when i form swap hp becomes weird"):
+// the gauge's words are NEVER written by hand. G3's at-once write (flags, life, max and their shown floats, as the
+// refresh's L_71033bc204) skipped the rest of the update's own state (its heart panes' set f_71002d7070, the glow cache
+// +1888, the container timer +1916), so after "forms off" from a 2-of-2 Tektite the row kept the form's look on Link's
+// 20 hearts. Every start, max change and end is taken in by the game's own update (f_710017de20: a new pair while
+// the containers rest; the owner's log shows each form-to-form end already held Link's pair). Only when the pair has
+// stood still kSettleFrames frames and the gauge still holds another (another intake took Link's pair in) does the
+// life gauge caller ask the game's own refresh (FormGaugeSteps::kRefresh, Refresher), whose intakes (sites 2-3) hand
+// it the form's pair. Without patch 0074 (the Lichii emulator, an older Hookshot) site 1 never calls, Hooked() stays
+// false and no form pair is published: the gauge keeps Link's hearts (row 475's stop-gap, no loop).
 // PlayerStatus and Link's Life are never written.
 struct FormPair {
     std::int32_t life = 0;
@@ -316,33 +320,10 @@ struct GaugeWords {
     float shown_life = 0.0f;     // +1872
     float shown_max = 0.0f;      // +1880
     std::int32_t max = 0;        // +1884
-    std::uint16_t flags = 0;     // +1920
+    float container_timer = 0.0f;  // +1916 (the refresh sets 60 to change the containers)
 };
-inline constexpr std::uint16_t kRefreshClears = 0x30, kRefreshSets = 0x21;  // f_71033bc100's flag writes
-// The words of `pair` shown at once over `now` (the refresh's at-once path), whatever `now` holds.
-inline GaugeWords AtOnce(const GaugeWords& now, FormPair pair) {
-    GaugeWords w;
-    w.life = pair.life;
-    w.shown_life = static_cast<float>(pair.life);
-    w.max = pair.max;
-    w.shown_max = static_cast<float>(pair.max);
-    w.flags = static_cast<std::uint16_t>((now.flags & ~kRefreshClears) | kRefreshSets);
-    return w;
-}
-// The words to write over `now` for the form's pair; none when the gauge already holds it (life and max).
-inline std::optional<GaugeWords> FormWords(const GaugeWords& now, FormPair form) {
-    if (now.life == form.life && now.max == form.max) return std::nullopt;
-    return AtOnce(now, form);
-}
-// The at-once words for a start, a max change or an end: none only when life, max AND the shown floats already match
-// (the game's update may have taken the new pair in first and begun a drain or refill from the old shown life).
-inline std::optional<GaugeWords> AtOnceWords(const GaugeWords& now, FormPair pair) {
-    if (now.life == pair.life && now.max == pair.max && now.shown_life == static_cast<float>(pair.life) &&
-        now.shown_max == static_cast<float>(pair.max)) {
-        return std::nullopt;
-    }
-    return AtOnce(now, pair);
-}
+// True when the gauge's words hold `pair` (life and max; the shown floats may still be easing toward them).
+inline bool Holds(const GaugeWords& now, FormPair pair) { return now.life == pair.life && now.max == pair.max; }
 
 // The forms caller sets the pair each frame (none: no form); the intake hook and the life gauge caller take it. Any
 // thread (the hook runs on the game thread that runs the HUD).
@@ -394,43 +375,93 @@ private:
     std::atomic<bool> hooked_{false};
 };
 
-// The life gauge caller's choice each frame with a form on (the gauge's words just read): kAtOnce at the form's start
-// and at a max change (G3); kSelfHeal when the pair has stood still for kSettleFrames frames and the gauge still holds
-// another (with patch 0074 in the game's update takes a hit in within a frame, so this means another intake took Link's
-// pair in); kNone otherwise: a hit is drawn by the game's own update and drain, never written by us.
+// The life gauge caller's choice each frame with a form on (the gauge's words just read): kRefresh when the pair has
+// stood still for kSettleFrames frames and the gauge still holds another (with patch 0074 the game's update takes a new
+// pair in by itself, so this means another intake took Link's pair in: the game's refresh takes the form's back in);
+// kNone otherwise: a start, a max change and a hit are the game's own update's, never written by us.
 class FormGaugeSteps {
 public:
-    enum class Write { kNone, kAtOnce, kSelfHeal };
+    enum class Write { kNone, kRefresh };
     static constexpr int kSettleFrames = 3;
-    static constexpr int kFoughtWrites = 8;  // more self-heals than this in one form: STILL FOUGHT (logged once)
+    static constexpr int kFoughtWrites = 8;  // more refreshes than this in one form: STILL FOUGHT (logged once)
+    static constexpr int kStuckFrames = 10;      // shown floats still this long with the containers off: refresh
+    static constexpr int kEndWatchFrames = 600;  // frames the containers are watched after a form's end
 
     Write Decide(const GaugeWords& now, FormPair pair) {
-        if (!shown_ || shown_->max != pair.max) {
-            shown_ = last_ = pair;
+        if (!seen_ || last_ != pair) {
+            // review fix-form-hp-0140: a new form's first pair gets fresh counters. The end watch of the form before
+            // counts its asks in heals_ (and its shown floats / stuck frames); carried over they gave the new form a
+            // false STILL FOUGHT at once and hid its "refresh asked" lines. The watch itself ends: a form is on.
+            if (!seen_) Reset();
+            seen_ = true;
+            last_ = pair;
             still_ = 0;
-            return AtOnceWords(now, pair) ? Write::kAtOnce : Write::kNone;
+            Containers(now);  // (keeps the shown floats' last frame)
+            return Write::kNone;
         }
-        still_ = pair == last_ ? still_ + 1 : 0;
-        last_ = pair;
-        if (still_ < kSettleFrames || !FormWords(now, pair)) return Write::kNone;
-        ++heals_;
-        return Write::kSelfHeal;
+        if (++still_ >= kSettleFrames && !Holds(now, pair)) {
+            still_ = 0;  // one refresh, then kSettleFrames more frames for the game to take it in
+            return Ask();
+        }
+        return Containers(now);
     }
     // A form ended (no pair): the next pair is a new form's start.
-    void Reset() {
-        shown_.reset();
-        still_ = 0;
-        heals_ = 0;
-        fought_said_ = false;
+    void Reset() { *this = FormGaugeSteps{}; }
+    // The form's end: Link's pair is the game's own update's, but a form that ended below its max (died, or let go
+    // hurt) can leave the containers stuck: they are watched kEndWatchFrames more frames (DecideEnd).
+    void StartEndWatch() {
+        Reset();
+        end_left_ = kEndWatchFrames;
+    }
+    bool Watching() const { return end_left_ > 0; }
+    Write DecideEnd(const GaugeWords& now) {
+        if (end_left_ <= 0) return Write::kNone;
+        --end_left_;
+        return Containers(now);
+    }
+    // fix-form-hp-0140 (owner 12-10 "hit player one while they were a form: their max HP became 3"): the game's update
+    // (c_008.cpp f_710017de20) changes the containers (shown max +1880) only when the shown life equals the shown max
+    // (L_710017e03c -> L_710017e5b0) or while the container timer +1916 runs (flag bit 5, L_710017e5cc), and it
+    // REFUSES every new pair while the shown max differs from its max word (L_710017e364 -> L_710017dff8). The game
+    // never changes a max below full life, so it never meets this; a form does: a Wolfos that died at 0 of 9 left
+    // "shown 0 of 9" under Link's 80 of 80 (owner log 12-10, profile 2989): 3 containers for good, and Link's later
+    // life never taken in. Same for a form started while Link is hurt (Link's containers kept, the form's hits
+    // refused). The cure is the game's own refresh (c_296.cpp f_71033bc100: max word + container timer 60, or max and
+    // shown max at once), asked when the shown max differs from the max, no container timer runs and the shown floats
+    // stood still kStuckFrames frames.
+    static bool ContainersOff(const GaugeWords& now) {
+        return now.shown_max != static_cast<float>(now.max) && !(now.container_timer > 0.0f);
     }
     int Heals() const { return heals_; }
-    // True once per form, when its self-heals passed kFoughtWrites.
+    // True once per form, when its refreshes passed kFoughtWrites.
     bool TakeFought() { return heals_ > kFoughtWrites && !std::exchange(fought_said_, true); }
 
 private:
-    std::optional<FormPair> shown_;  // the pair of the last at-once write (start / max change)
-    FormPair last_;                  // the pair of the last frame
-    int still_ = 0;                  // frames the pair stood still
+    Write Ask() {
+        ++heals_;
+        stuck_ = 0;
+        return Write::kRefresh;
+    }
+    Write Containers(const GaugeWords& now) {
+        const bool moved = !shown_seen_ || now.shown_life != last_shown_life_ || now.shown_max != last_shown_max_;
+        shown_seen_ = true;
+        last_shown_life_ = now.shown_life;
+        last_shown_max_ = now.shown_max;
+        if (moved || !ContainersOff(now)) {
+            stuck_ = 0;
+            return Write::kNone;
+        }
+        if (++stuck_ < kStuckFrames) return Write::kNone;
+        return Ask();  // then kStuckFrames more frames for the refresh to start the change
+    }
+
+    bool shown_seen_ = false;
+    float last_shown_life_ = 0.0f, last_shown_max_ = 0.0f;
+    int stuck_ = 0;      // frames the shown floats stood still with the containers off
+    int end_left_ = 0;   // frames of the end watch left
+    bool seen_ = false;  // a pair seen since the form started
+    FormPair last_;      // the pair of the last frame
+    int still_ = 0;      // frames the pair stood still
     int heals_ = 0;
     bool fought_said_ = false;
 };
