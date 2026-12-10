@@ -201,6 +201,8 @@ find "$stage" -type f ! -path '*/crash_dumps/*' | while IFS= read -r f; do
     { awk -v user="$(id -un 2>/dev/null)" -v pc="$host" "$mask_awk" "$f" && mv -f "$f.masked" "$f"; } || rm -f "$f" "$f.masked"   # never an unmasked file in the zip
 done
 # A zip: python3 (the system's, else the one the first start set up), else zip, else bsdtar. None of them: a .tar.gz.
+# Each zip holds the files only, named with '/' and without './' or folder entries, as the Windows kit's (log-mask.ps1
+# Write-LogZip; fix-log-mask-zip: zip -r . wrote folder entries and bsdtar -C . wrote './' names).
 py=$(command -v python3 || true)
 [[ -n $py ]] || py=$DATA/builder/image/usr/python/bin/python3
 if [[ -x $py ]]; then
@@ -215,9 +217,9 @@ with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
             z.write(p, os.path.relpath(p, root))
 ZIP
 elif command -v zip >/dev/null 2>&1; then
-    (cd "$stage" && zip -qr "$out" .)
+    (cd "$stage" && zip -qrD "$out" .)
 elif command -v bsdtar >/dev/null 2>&1; then
-    bsdtar -a -cf "$out" -C "$stage" .
+    (cd "$stage" && find . -type f | sed 's|^\./||' | bsdtar -a -cf "$out" -n -T -)
 else
     out=${out%.zip}.tar.gz
     tar -czf "$out" -C "$stage" .
