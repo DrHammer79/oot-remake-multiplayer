@@ -26,7 +26,7 @@ Input Hidden(std::uint64_t now) {
 }  // namespace
 
 TEST_CASE("mapin fallback: the game's MapIn routine (main+0x33dea80) after 3 s at alpha 0, once") {
-    CHECK(CoopMapInFallback::kPlayMapIn == 0x33dea80);
+    CHECK(CoopMapInFallback::kNotTheHudsMapIn == 0x33dea80);   // (never called: fix-minimap-dodongo-0140)
     Gate g;
     CHECK(g.Step(Hidden(1000)) == Act::none);
     CHECK(g.Step(Hidden(3999)) == Act::none);

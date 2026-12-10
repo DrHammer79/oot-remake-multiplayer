@@ -18,7 +18,13 @@
 
 namespace CoopMapInFallback {
 
-constexpr std::uint64_t kPlayMapIn = 0x33dea80;   // main+: UIMapMenuScreen's MapIn play (x0 = the screen)
+// fix-minimap-dodongo-0140: main+0x33dea80 is NEVER called on the HUD screen any more, on any thread. It is not the
+// HUD's routine: its object keeps floats at +0x2e0/+0x2e4 (main+0x33de834..0x33de8b4), the HUD screen an anim pointer
+// at +0x2e0 (main+0xf70d84). Its store of MapIn's frame count to +0x2e4 (6.0f = 0x40c00000) broke that pointer's high
+// half; the HUD's dungeon map set-up (mode 2: main+0x33e222c -> main+0xb28380 -> main+0xf70d60) then crashed in
+// main+0x2d2d90 (owner 0140-14, Dodongo's Cavern, both games: x0 0x40c000008cfd4630, x20 the HUD screen). Not a race:
+// the Handoff below is kept but never asked. Act::play now means: write N_InOut_00's own alpha to 1, nothing else.
+constexpr std::uint64_t kNotTheHudsMapIn = 0x33dea80;   // main+: named only for the tests; never called
 constexpr std::uint64_t kWaitMs = 3000;           // N_InOut_00 at own alpha 0 this long after the load
 constexpr std::uint64_t kLookMs = 1000;           // the look after the play
 constexpr std::uint64_t kEventGraceMs = 1000;     // no event this long after one before the play (review CHANGE 2)
