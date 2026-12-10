@@ -990,6 +990,24 @@ set he was no longer a site and kept the last colour). The mod's six option Ints
 Not done: a character whose iris texture is not the common blue one (Impa, Sheik) gets an eye colour shifted by its
 texture's hue (the mod's per-character hue table is not read).
 
+### Your Epona's colours
+
+The Customize pages end with an Epona page on every character: Coat, Mane and Tail, Saddle and Eyes, any colour. They
+are look parts 33 to 36, saved as `look_horse_*` and sent in `PLAYER_LOOK` like the others ([protocol.md](protocol.md)).
+`CoopCharColours::HorseLook` puts them on your own `Animal_Epona_Adult` (solo too) and on each other player's copy of
+their horse (`CoopRide_Epona`, [Riding](#riding-issue-199)), ridden or not. No texture is painted: each part is a
+parameter of the horse model's own materials, set per model, so two horses in one scene differ.
+
+| Part | Materials | Parameter |
+|---|---|---|
+| Coat | `Mt_Body` | `p_model_blend_color`: the colour, blended over the texture by `kHorseBlend` |
+| Mane and tail | `Mt_Hair`, `Mt_DetailHair` | `ns_param_color0`, `ns_param_color1`, as Link's hair |
+| Saddle | `Mt_Saddle` | `p_model_blend_color`, as the coat |
+| Eyes | `Mt_Eye_Inner` | `ns_param_color2`, as Link's eyes |
+
+A part with no colour is never written, so what the game itself puts there stays. A colour taken off puts the file's
+value back. Before Epona is yours, the ranch's own Epona is the one found, so she shows your colours. Not done: young Epona, the leg hair and hooves, and a pick of another horse model.
+
 ### Character Select's options on Link (look-link-cs, player report 293)
 
 Player report (KaminoX, 0.11.12): "double coloured tunics and hair colour" were gone. Since 0.11.9 (022b3bd6a) the mod's
