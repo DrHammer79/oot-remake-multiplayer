@@ -1109,3 +1109,36 @@ TEST_CASE("R6: a formed player's tag counts their form's copy as live") {
     CHECK(TagLiveMask(1u << 3, {}) == (1u << 3));
     CHECK(TagLiveMask(0u, {40}) == 0u);   // past the mask: nothing
 }
+
+TEST_CASE("row 4 (a): a Foe copy's charge targets our Link through its Target slots") {
+    // Slot n of the component at C: C + 0x28 + n * 0x130; link +0x8, id +0x18, affiliation +0xdf, place +0xe0,
+    // flags +0x120, kind +0x12a.
+    const auto s1 = AimSlotAt(0x1000, 1);
+    REQUIRE(s1.has_value());
+    CHECK(s1->slot == 0x1000 + 0x28 + 0x130);
+    CHECK(s1->link == s1->slot + 0x8);
+    CHECK(s1->actor_id == s1->slot + 0x18);
+    CHECK(s1->affiliation == s1->slot + 0xdf);
+    CHECK(s1->place == s1->slot + 0xe0);
+    CHECK(s1->flags == s1->slot + 0x120);
+    CHECK(s1->kind == s1->slot + 0x12a);
+    CHECK_FALSE(AimSlotAt(0, 0).has_value());
+    CHECK_FALSE(AimSlotAt(~std::uint64_t{0}, 0).has_value());
+    CHECK_FALSE(AimSlotAt(0x1000, 16).has_value());
+    CHECK(aim::kAimSlots == std::array<std::uint32_t, 2>{0, 1});
+
+    // Only the charge of a Foe copy, our Link within 8 m on the ground and 5 m in height.
+    const Place copy{0, 0, 0};
+    CHECK(AimsAtUs(116, true, copy, {3, 1, 4}));
+    CHECK_FALSE(AimsAtUs(116, false, copy, {3, 1, 4}));
+    CHECK_FALSE(AimsAtUs(118, true, copy, {3, 1, 4}));
+    CHECK_FALSE(AimsAtUs(116, true, copy, {6, 0, 6}));    // 8.5 m off
+    CHECK_FALSE(AimsAtUs(116, true, copy, {1, 500, 1}));  // a parked body
+    CHECK_FALSE(AimsAtUs(116, true, copy, {std::nanf(""), 0, 0}));
+
+    // The link is set again only when it names another actor or the slot is not an actor slot.
+    CHECK(AimLinkStale(0xffffffffu, 0, 42));
+    CHECK(AimLinkStale(7, 2, 42));
+    CHECK(AimLinkStale(42, 0, 42));
+    CHECK_FALSE(AimLinkStale(42, 2, 42));
+}
