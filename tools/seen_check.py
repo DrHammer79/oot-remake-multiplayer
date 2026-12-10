@@ -17,15 +17,17 @@ The game that DREW another player's action writes one line per event (lichii/hoo
   coop: seen: p<n> activity <name>                                puppet activity names
 
 Lines the game already wrote before (probe-unseen-known-issues, docs/known-issues.md "not yet seen"): another
-player riding Epona (#199), the row 434 heart-ring watch (WRONG on "OURS drawn at the canvas centre"), the party
-labels (row 291), the seed gate (row 274), the lobby's difficulty and room name, another player's shot's landing
-sound, a respawn in a boss room (row 289), a form on a floor switch, the row 272 and row 288 guards, the Gold
+player riding Epona (#199), the row 434 heart-ring watch (WRONG on "OURS drawn at the canvas centre"; BLIND in a log
+whose watch spent its 8 lines on held-out parts), the party labels (row 291), the seed gate (row 274), the lobby's
+difficulty, a guest joining a relay room by its name (#261), another player's shot's landing sound, a respawn during
+our boss fight (row 289), a form on a floor switch, the row 272 and row 288 guards, the Gold
 Skulltula race put back.
 
 Usage: seen_check.py <log> [<log> ...]     (give both players' logs)
        seen_check.py --self-test
 
-Prints one row per check: SEEN (count), NOT REACHED (no line: not played, or not drawn), or
+Prints one row per check: SEEN (count), NOT REACHED (no line: not played, or not drawn), BLIND (the game
+stopped writing the check before the end of every log that ran it), or
 WRONG (line N: the line) when a line shows it drawn wrong (a floor that jumped instead of falling,
 a shot never drawn, a pad driving another player). Exit 1 when any row is WRONG.
 """
@@ -89,6 +91,11 @@ class Row:
     full: bool = False
     bad: Optional[re.Pattern] = None
     group: Optional[int] = None
+    # blind: a line that spends the check's log budget; a log with blind_cap of them may stop writing the bad line
+    # part way, so its SEEN lines prove nothing for that log (counted in blind_logs instead).
+    blind: Optional[re.Pattern] = None
+    blind_cap: int = 0
+    blind_logs: int = 0
 
 
 def rows() -> list[Row]:
@@ -118,12 +125,17 @@ RIDE = re.compile(r"coop: ride: P\d+ rides (\S+) \(horse copy")
 HORSE_HERE = re.compile(r"coop: ride: P\d+'s (\S+) is here, nobody on her")
 RING_WATCH = re.compile(r"coop: party hud: watch \(row 434\): \d+ of the game's own heart parts")
 RING_BAD = re.compile(r"coop: party hud: watch \(row 434\): OURS drawn at the canvas centre")
+# Held-out and centre lines share one budget (coop_party_hud.h kWatchLines = 8, coop_party_hud.cpp Hud::Watch).
+RING_SPENT = re.compile(r"coop: party hud: watch \(row 434\): OURS drawn ")
+RING_CAP = 8
 LABEL = re.compile(r"coop: party hud: text (Pa_Coop(?:Name|Self|More)\w*): set on [1-9]")
 SEED_GATE = re.compile(r"coop: seed gate: the host's game refused this one for the randomizer seed")
 LOBBY_DIFF = re.compile(r"coop: multiplayer tab: difficulty (asked|kept for the next lobby)")
-ROOM_NAME = re.compile(r"coop: (?:pause tab: a room name typed: saved|multiplayer tab: the room name )")
+# The guest's lookup by room name (server/relay_link.cpp lookup_text, kOk with a room and no join code).
+ROOM_JOIN = re.compile(r'coop: join: room "[^"]+" found on the relay: connecting through it')
 LANDING = re.compile(r"coop: spawn: CoopShotTrail_(\w+): copy \d+ played its landing sound")
-RESPAWN = re.compile(r"coop: teleport: respawn at the entrance \S+ of ([^\s:]*Boss[^\s:]*)")
+# A boss room runs inside its dungeon's scene: the line says when our boss fight ran (coop_teleport_game.cpp Frame).
+RESPAWN = re.compile(r"coop: teleport: respawn at the entrance \S+ of ([^\s:]+) in our boss fight")
 FORM_SWITCH = re.compile(r"coop: .*anchor: form body \S+ on entity layer Player .*: floor switches see the form")
 FORM_SWITCH_BAD = re.compile(r"coop: .*anchor: form body \S+ still on entity layer .*the layer change did not take")
 REWARD_GUARD = re.compile(r"had come: put back, not sent \(row 272\)")
@@ -136,13 +148,14 @@ def known_rows() -> list[Row]:
     return [
         Row("Epona ridden by another player", "#199", RIDE, full=True, group=1),
         Row("another player's Epona standing", "#199", HORSE_HERE, full=True, group=1),
-        Row("no white ring of hearts (watch ran)", "row 434", RING_WATCH, full=True, bad=RING_BAD),
+        Row("no white ring of hearts (watch ran)", "row 434", RING_WATCH, full=True, bad=RING_BAD,
+            blind=RING_SPENT, blind_cap=RING_CAP),
         Row("party heart labels set", "row 291", LABEL, full=True, group=1),
         Row("seed mismatch explained", "row 274", SEED_GATE, full=True),
         Row("difficulty in the lobby", "lobby", LOBBY_DIFF, full=True, group=1),
-        Row("room name saved", "room", ROOM_NAME, full=True),
+        Row("relay room joined by its name", "#261", ROOM_JOIN, full=True),
         Row("landing sound of another player's shot", "shots", LANDING, full=True, group=1),
-        Row("respawn in a boss room", "row 289", RESPAWN, full=True, group=1),
+        Row("respawn in our boss fight", "row 289", RESPAWN, full=True, group=1),
         Row(FORM_SWITCH_ROW, "forms", FORM_SWITCH, full=True, bad=FORM_SWITCH_BAD),
         Row("duplicate reward put back", "row 272", REWARD_GUARD, full=True),
         Row("Characters page held, no crash", "row 288", CHARS_HELD, full=True),
@@ -153,8 +166,13 @@ def known_rows() -> list[Row]:
 def check(logs: list[tuple[str, list[str]]]) -> list[Row]:
     table = rows()
     for label, lines in logs:
+        before = {id(row): row.seen for row in table if row.blind}
+        spent = dict.fromkeys(before, 0)
         for i, line in enumerate(lines, 1):
             line = line.rstrip("\r")
+            for row in table:
+                if row.blind and row.blind.search(line):
+                    spent[id(row)] += 1
             for row in table:
                 if row.full and row.bad and row.bad.search(line):
                     row.first_wrong = row.first_wrong or f"{label} line {i}: {line.strip()[:200]}"
@@ -179,6 +197,10 @@ def check(logs: list[tuple[str, list[str]]]) -> list[Row]:
                     row.seen += 1
                     if row.pattern is ACTIVITY:
                         row.names.add(m.group(2))
+        for row in table:
+            if row.blind and spent[id(row)] >= row.blind_cap:
+                row.seen = before[id(row)]
+                row.blind_logs += 1
     return table
 
 
@@ -192,6 +214,11 @@ def report(table: list[Row]) -> list[str]:
             verdict = f"SEEN ({row.seen})"
             if row.names:
                 verdict += " " + ", ".join(sorted(row.names))
+            if row.blind_logs:
+                verdict += f"; BLIND in {row.blind_logs} log(s)"
+        elif row.blind_logs:
+            verdict = (f"BLIND ({row.blind_logs} log(s) spent the check's {row.blind_cap} lines early: "
+                       "a bad draw after that is not written)")
         else:
             verdict = "NOT REACHED"
         out.append(f"{row.issue} {row.name}: {verdict}")
