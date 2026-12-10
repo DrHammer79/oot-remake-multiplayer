@@ -22,9 +22,33 @@ namespace CoopMapInFallback {
 // HUD's routine: its object keeps floats at +0x2e0/+0x2e4 (main+0x33de834..0x33de8b4), the HUD screen an anim pointer
 // at +0x2e0 (main+0xf70d84). Its store of MapIn's frame count to +0x2e4 (6.0f = 0x40c00000) broke that pointer's high
 // half; the HUD's dungeon map set-up (mode 2: main+0x33e222c -> main+0xb28380 -> main+0xf70d60) then crashed in
-// main+0x2d2d90 (owner 0140-14, Dodongo's Cavern, both games: x0 0x40c000008cfd4630, x20 the HUD screen). Not a race:
-// the Handoff below is kept but never asked. Act::play now means: write N_InOut_00's own alpha to 1, nothing else.
+// main+0x2d2d90 (owner 0140-14, Dodongo's Cavern, both games: x0 0x40c000008cfd4630, x20 the HUD screen).
+// fix-minimap-load-0141: Act::play now means only "logged": N_InOut_00 is left as the game has it (a load with no
+// minimap until an entrance cutscene looks the same). The Handoff carries only the repair (PlanFor).
 constexpr std::uint64_t kNotTheHudsMapIn = 0x33dea80;   // main+: named only for the tests; never called
+// fix-minimap-load-0141: a pane's drawn alpha (+0x78) is written only by the layout's alpha calc, which runs for a pane
+// only while its dirty word (pane+0) has bit 5. The game's own-alpha setter main+0x2d8ac0 (x0 pane, s0 alpha) is the
+// one place that sets it: if [pane+0x74] == alpha it returns; else it stores the alpha and, if [pane+4] has bit 5 and
+// [pane+0] has not, ORs bit 5 into [pane+0] and tail-calls main+0x15257d0 (dump c_016.cpp f_71002d8ac0). The fallback
+// wrote +0x74 raw before: never drawn (+0x78 stayed 0), and the game's own later MapIn found "no change" and never
+// marked it dirty either (owner 12-10, Dodongo's Cavern reloads). Every own-alpha change goes through the setter now,
+// on the HUD screen's own update (Handoff), never a raw write.
+constexpr std::uint64_t kOwnAlphaSetter = 0x2d8ac0;
+constexpr std::uint32_t kDirtyAlphaBit = 0x20;   // pane+0 (dirty) and pane+4 (the bit's enable), as the setter reads them
+
+// The repair asked of the HUD's update: N_InOut_00 own above 0 but drawn 0 for 3 s (a raw write of an older dll left it
+// so): the setter with 0 then 1, the first changes the value so it marks the pane dirty. Nothing when it is drawn, its
+// own alpha is 0 (the game has no minimap there yet: never forced) or a read is not a number.
+struct Plan {
+    int n = 0;
+    float alpha[2] = {};
+};
+inline Plan PlanFor(float own, float drawn) {
+    Plan p;
+    if (own != own || drawn != drawn) return p;   // (NaN)
+    if (own > 0.0f && drawn <= 0.0f) p.n = 2, p.alpha[0] = 0.0f, p.alpha[1] = 1.0f;
+    return p;
+}
 constexpr std::uint64_t kWaitMs = 3000;           // N_InOut_00 at own alpha 0 this long after the load
 constexpr std::uint64_t kLookMs = 1000;           // the look after the play
 constexpr std::uint64_t kEventGraceMs = 1000;     // no event this long after one before the play (review CHANGE 2)
@@ -93,11 +117,14 @@ constexpr std::uint64_t kAskMs = 1000;
 
 class Handoff {
 public:
-    // Frame's thread: the HUD screen at `screen` should play MapIn.
-    void Ask(std::uint64_t screen, std::uint64_t now) {
+    // Frame's thread: the HUD screen at `screen` should repair its pane `pane` (N_InOut_00 found in it).
+    void Ask(std::uint64_t screen, std::uint64_t now, std::uint64_t pane = 0) {
         at_.store(now, std::memory_order_relaxed);
+        pane_.store(pane, std::memory_order_relaxed);
         screen_.store(screen, std::memory_order_release);
     }
+    // (read after a Take that returned true; the release store of the screen orders it)
+    std::uint64_t Pane() const { return pane_.load(std::memory_order_relaxed); }
     // Frame's thread: a load or the title: nothing asked any more.
     void Drop() { screen_.store(0, std::memory_order_release); }
     bool Pending() const { return screen_.load(std::memory_order_acquire) != 0; }
@@ -113,6 +140,7 @@ public:
 private:
     std::atomic<std::uint64_t> screen_{0};
     std::atomic<std::uint64_t> at_{0};
+    std::atomic<std::uint64_t> pane_{0};
 };
 
 }  // namespace CoopMapInFallback
