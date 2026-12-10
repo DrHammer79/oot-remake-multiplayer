@@ -13,11 +13,18 @@
 // main+0x3287c20 would once armed, under the same rule: only while no event runs.
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 
 namespace CoopMapInFallback {
 
-constexpr std::uint64_t kPlayMapIn = 0x33dea80;   // main+: UIMapMenuScreen's MapIn play (x0 = the screen)
+// fix-minimap-dodongo-0140: main+0x33dea80 is NEVER called on the HUD screen any more, on any thread. It is not the
+// HUD's routine: its object keeps floats at +0x2e0/+0x2e4 (main+0x33de834..0x33de8b4), the HUD screen an anim pointer
+// at +0x2e0 (main+0xf70d84). Its store of MapIn's frame count to +0x2e4 (6.0f = 0x40c00000) broke that pointer's high
+// half; the HUD's dungeon map set-up (mode 2: main+0x33e222c -> main+0xb28380 -> main+0xf70d60) then crashed in
+// main+0x2d2d90 (owner 0140-14, Dodongo's Cavern, both games: x0 0x40c000008cfd4630, x20 the HUD screen). Not a race:
+// the Handoff below is kept but never asked. Act::play now means: write N_InOut_00's own alpha to 1, nothing else.
+constexpr std::uint64_t kNotTheHudsMapIn = 0x33dea80;   // main+: named only for the tests; never called
 constexpr std::uint64_t kWaitMs = 3000;           // N_InOut_00 at own alpha 0 this long after the load
 constexpr std::uint64_t kLookMs = 1000;           // the look after the play
 constexpr std::uint64_t kEventGraceMs = 1000;     // no event this long after one before the play (review CHANGE 2)
@@ -72,6 +79,40 @@ private:
     std::uint64_t zero_since_ = 0;
     bool event_seen_ = false;
     std::uint64_t event_last_ = 0;   // ms: the last frame an event ran
+};
+
+// fix-crash-dodongo-0140: the play is handed to the HUD screen's own update. main+0x33dea80 plays MapIn with
+// main+0x2ce030, which unlinks and relinks the animation in its layout's list of playing animations ([[anim+0x18]+0x28]
+// +0x78). The HUD's own update walks and relinks that list on its thread (ModuleSystemWorker*, e.g. main+0x2d2d90 from
+// the HUD update main+0x33e12c0). Run from Frame's thread (sead::MainThread) the two raced: the list broke and the HUD's
+// next update read through a bad link (owner test 0140-14, Dodongo's Cavern: both games, 0xc0000005 on
+// ModuleSystemWorker1, x20 = the HUD screen, right after the fallback's play). The game plays MapIn only from its HUD
+// update (main+0x3287c20); so does the fallback now. Frame's thread asks (Ask), the HUD screen's update takes it (Take)
+// and plays there. An ask not taken in kAskMs (the HUD does not update: a menu, a load) is dropped.
+constexpr std::uint64_t kAskMs = 1000;
+
+class Handoff {
+public:
+    // Frame's thread: the HUD screen at `screen` should play MapIn.
+    void Ask(std::uint64_t screen, std::uint64_t now) {
+        at_.store(now, std::memory_order_relaxed);
+        screen_.store(screen, std::memory_order_release);
+    }
+    // Frame's thread: a load or the title: nothing asked any more.
+    void Drop() { screen_.store(0, std::memory_order_release); }
+    bool Pending() const { return screen_.load(std::memory_order_acquire) != 0; }
+    // The update of the screen at `screen` (its own thread): true once, for the screen asked, within kAskMs.
+    bool Take(std::uint64_t screen, std::uint64_t now) {
+        std::uint64_t want = screen_.load(std::memory_order_acquire);
+        if (want == 0 || want != screen) return false;
+        if (!screen_.compare_exchange_strong(want, 0, std::memory_order_acq_rel)) return false;
+        const std::uint64_t at = at_.load(std::memory_order_relaxed);
+        return now >= at && now - at <= kAskMs;
+    }
+
+private:
+    std::atomic<std::uint64_t> screen_{0};
+    std::atomic<std::uint64_t> at_{0};
 };
 
 }  // namespace CoopMapInFallback

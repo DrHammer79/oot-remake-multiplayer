@@ -426,10 +426,10 @@ namespace {
 // fix-owner8-minimap-6, fix-minimap-save-0140: on co-op with "World never pauses", a Continue load never shows the
 // HUD minimap: N_InOut_00 stays at its own alpha 0 because the game never plays the minimap's MapIn (UIMapMenuScreen
 // +0x2b0). The game plays it only with main+0x33dea80 from main+0x3287c20 once main+0x328a760 has armed it (not done
-// on those loads) and while no event runs (coop_mapin_fallback.h). Fallback: once per load, when N_InOut_00's own
+// on those loads) and while no event runs (coop_mapin_fallback.h; fix-minimap-dodongo-0140: that routine is not the
+// HUD's and is no longer called, see MapInFallback). Fallback: once per load, when N_InOut_00's own
 // alpha (+0x74) has stayed 0 for 3 s while the HUD runs with no menu, the minimap was found and no event runs, the
-// game's own MapIn routine is run on the HUD screen. A second later, if the pane is still at 0, its own alpha is set to
-// 1 (last resort) and the parent chain is logged. Only while "World never pauses" is in force (a session): solo, co-op
+// pane's own alpha is set to 1 and, a second later, the parent chain is logged. Only while "World never pauses" is in force (a session): solo, co-op
 // idle and the option off never come here. Once N_InOut_00 is above 0 in a load (the game played MapIn itself)
 // nothing is done until the next load.
 // The game's event session: an event runs while [[main + 0x4e94840] + 0x68] is set (coop_pause_tab_module.cpp
@@ -441,8 +441,11 @@ struct MapInFallbackState {
     CoopMapInFallback::Gate gate;   // this load: when the game's MapIn routine is run (once)
     std::uint64_t check_at = 0;     // ms: the fallback's look a second later (0: none due)
     std::uint64_t inout = 0, inout_from = 0;   // N_InOut_00 and the HUD screen it was found in
+    bool hold = false;              // fix-minimap-dodongo-0140: after the write, N_InOut_00 kept at 1 this load
+    std::uint32_t held = 0;         // times the game put it back to 0 and it was set to 1 again (said once)
 };
 MapInFallbackState g_mapin;   // (Frame's thread only)
+CoopMapInFallback::Handoff g_mapin_handoff;   // fix-crash-dodongo-0140: Frame asks, the HUD screen's update plays
 
 // fix-owner8-minimap-8 (0.14.1, read-only): an old save kept the minimap hidden with N_InOut_00 forced to 1 while a
 // new game showed it (owner 12-10), so another of N_MiniMap_00's parents holds it (fix-owner8-minimap-3: N_MiniMap_00 <
@@ -479,17 +482,25 @@ void MapInFallback(void* ctx, const HosCoopApi* api, const Menu& menu, std::uint
     if (s.check_at != 0 && now >= s.check_at) {   // (the look after the play; the same pane, same HUD screen)
         s.check_at = 0;
         float own = -1.0f;
-        if (s.inout != 0 && s.inout_from == menu.hud_screen && CoopRuntime::Read(s.inout + kPaneOwnAlpha, &own, sizeof own) &&
-            std::isfinite(own) && own <= 0.0f) {
-            const float one = 1.0f;
-            const bool wrote = CoopRuntime::Write(s.inout + kPaneOwnAlpha, &one, sizeof one);
-            LOG_INFO(Core, "coop: map: minimap MapIn fallback: N_InOut_00 still at own alpha 0 a second after the game's "
-                           "MapIn routine: own alpha set to 1 ({})", wrote ? "written" : "not written");
-        } else {
-            LOG_INFO(Core, "coop: map: minimap MapIn fallback: N_InOut_00 own alpha now {:.2f} (a second after the game's "
-                           "MapIn routine; above 0: the minimap shows)", own);
-        }
+        if (s.inout != 0 && s.inout_from == menu.hud_screen) CoopRuntime::Read(s.inout + kPaneOwnAlpha, &own, sizeof own);
+        LOG_INFO(Core, "coop: map: minimap fallback: N_InOut_00 own alpha now {:.2f} (a second after the write; the game "
+                       "set it back if 0)", own);
         LogMiniChain(ctx, api, menu);
+    }
+    // fix-minimap-dodongo-0140: a one-time write was put back to 0 by the game (2f51fbc6a, probe #2), so after the
+    // fallback's write N_InOut_00 is held at 1 for the rest of this load: only while in force, the same HUD screen of the
+    // HUD's class runs with no menu and no Map page, and no event runs (the game hides its HUD in events itself).
+    if (s.hold && CoopPauseWorldMode::InForce() && s.inout != 0 && s.inout_from == menu.hud_screen && !menu.menu_open &&
+        !menu.map_page && menu.HudRuns() && Read64(menu.hud_screen) == CoopRuntime::MainBase() + kHudVtable &&
+        EventSession() == 0) {
+        float own = -1.0f;
+        if (CoopRuntime::Read(s.inout + kPaneOwnAlpha, &own, sizeof own) && std::isfinite(own) && own <= 0.0f) {
+            const float one = 1.0f;
+            if (CoopRuntime::Write(s.inout + kPaneOwnAlpha, &one, sizeof one) && s.held++ == 0) {
+                LOG_INFO(Core, "coop: map: minimap fallback: the game put N_InOut_00 back to 0: held at 1 this load "
+                               "(said once a load)");
+            }
+        }
     }
     if (s.gate.Done() || !CoopPauseWorldMode::InForce()) return;
     CoopMapInFallback::Input in;
@@ -513,19 +524,36 @@ void MapInFallback(void* ctx, const HosCoopApi* api, const Menu& menu, std::uint
     in.event_runs = session != 0;
     const std::uint64_t zero_since = s.gate.ZeroSince();
     if (s.gate.Step(in) != CoopMapInFallback::Act::play) return;
-    if (Read64(menu.hud_screen) != CoopRuntime::MainBase() + kHudVtable) return;   // (checked again just before the call)
-    HosCoopCall k{};
-    k.function = CoopRuntime::MainBase() + CoopMapInFallback::kPlayMapIn;
-    k.x[0] = menu.hud_screen;
-    std::uint64_t x0 = 0;
-    const bool played = api->call(ctx, &k, &x0);
+    // fix-minimap-dodongo-0140: no game routine is called here any more. main+0x33dea80 is not the HUD's: its object
+    // keeps floats at +0x2e0/+0x2e4, while the HUD screen keeps an anim pointer at +0x2e0. Run on the HUD it wrote MapIn's
+    // frame count (6.0f, 0x40c00000) over that pointer's high half; the HUD's dungeon map set-up (mode 2: main+0x33e222c
+    // -> main+0xb28380 -> main+0xf70d60) then used it and both owner games crashed in Dodongo's Cavern (owner 0140-14,
+    // guest x0 0x40c000008cfd4630, x20 the HUD screen). Only N_InOut_00's own alpha is written now.
+    if (Read64(menu.hud_screen) != CoopRuntime::MainBase() + kHudVtable) return;   // (checked again just before the write)
+    const float one = 1.0f;
+    const bool wrote = CoopRuntime::Write(s.inout + kPaneOwnAlpha, &one, sizeof one);
     s.check_at = now + CoopMapInFallback::kLookMs;
-    LOG_INFO(Core, "coop: map: minimap MapIn fallback: N_InOut_00 {:#x} at own alpha 0 for {} ms after the load (HUD screen "
-                   "{:#x}), no event running for 1 s: the game's MapIn routine main+{:#x} run: {} (guess: the game never armed "
-                   "MapIn on this load; fix-minimap-save-0140)",
-             s.inout, now - zero_since, menu.hud_screen, CoopMapInFallback::kPlayMapIn, played ? "yes" : "no");
+    s.hold = wrote;
+    LOG_INFO(Core, "coop: map: minimap fallback: N_InOut_00 {:#x} at own alpha 0 for {} ms after the load (HUD screen "
+                   "{:#x}), no event running for 1 s: own alpha set to 1 ({}; no game routine called, fix-minimap-dodongo-0140)",
+             s.inout, now - zero_since, menu.hud_screen, wrote ? "written" : "not written");
 }
 }  // namespace
+
+// fix-crash-dodongo-0140: every game screen's update, on that screen's own thread (patch 0030's screen hook). The
+// fallback's MapIn play runs here, in the HUD's update, as the game's own main+0x3287c20 does (coop_mapin_fallback.h
+// Handoff): never beside it from Frame's thread.
+void HudUpdate(void* ctx, const HosCoopApi* api, std::uint64_t screen) {
+    // fix-minimap-dodongo-0140: main+0x33dea80 is never run on the HUD, on any thread: it is another class's routine,
+    // and its float store at +0x2e4 broke the HUD's anim pointer at +0x2e0 (coop_mapin_fallback.h). Nothing asks any
+    // more; an ask that still came is dropped here unplayed.
+    (void)ctx, (void)api;
+    if (!g_mapin_handoff.Pending()) return;
+    if (g_mapin_handoff.Take(screen, NowMs())) {
+        LOG_INFO(Core, "coop: map: minimap fallback: an ask of the HUD screen {:#x} dropped (no game routine is run; "
+                       "fix-minimap-dodongo-0140)", screen);
+    }
+}
 
 void Frame(void* ctx, const HosCoopApi* api) {
     if (ctx == nullptr || !CanCall(api)) {
@@ -551,6 +579,7 @@ void Frame(void* ctx, const HosCoopApi* api) {
         ForgetStatus();
         g_status_panes = CoopScreen::ScreenPanes{};
         g_mapin = MapInFallbackState{};   // fix-owner8-minimap-6: looked at again after the load
+        g_mapin_handoff.Drop();           // fix-crash-dodongo-0140: an ask of the screen before the load is dropped
         if (!load_said) {
             LOG_INFO(Core, "coop: map: {}: the panes found are forgotten, looked for again after it",
                      CoopNativeUi::SceneLoading() ? "a scene loads" : "the title is up");
