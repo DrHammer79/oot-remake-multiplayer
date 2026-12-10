@@ -21,6 +21,15 @@ the plan; [dungeons-boss.md](dungeons-boss.md) says how the sync works today.
   attack in its owner's game (4 s at least with one player, `boss_turn_us`, so a quick combo is not split), so its
   AI fights each player in turn. A player who is down, dead or paused is skipped, and is in the round again at the
   next attack's end once up (their puppet is seen by enemies again then too).
+- **Turn length per boss** (design-boss-part-targets S2/S3, `server/boss_turns.hpp` `turn_rule`): a turn waits for
+  the boss's row: Queen Gohma and Ganon (both halves) 2 attack ends and 6 s with one player (she reaches the player
+  she crawls at; his tail gets time behind him), Twinrova (the sisters' manager and the fused Twinrova, her own root
+  in stage 2) 4 attack ends and 12 s (the Mirror Shield charges on three shots of one player); every other boss the
+  rule above. Counted again from each change of owner. Bongo Bongo: an attack end of either hand (his hands' phase
+  has no attack on the body) turns his whole group, never while a hand attacks or was hit lately. Log: the turn
+  line adds ` (attack N of M)` for a row of more than one, and says `a part's attack ended` for a hand's. The way
+  back: `SessionConfig::boss_turn_table = false` (every boss on the default row). Tests: `boss_parts_test.cpp`
+  (rows), `session_test.cpp` (`bpt S2`, `bpt S3`). The rows are reasoned, not measured.
 - **Never stuck on a player who cannot fight** (2026-11-21, every enemy): a boss, or any enemy in its fight, leaves
   an owner who goes down or dies at once and one paused after 2 s (`fight_owner_dead_us`, `fight_owner_paused_us`;
   out of a fight the old 10 s and 6 s), for a player up and playing. With nobody up it stays where it is.
@@ -55,7 +64,7 @@ except the split shots below.
 | Tool | What it does | State |
 |---|---|---|
 | Turns | the boss fights each player in turn, between attacks | in (proof runs) |
-| Turn length | per boss: every attack, every second attack, every N s | to build (a server table by boss) |
+| Turn length | per boss: every attack, every second attack, every N s | in (server table `boss_turns.hpp`; not seen in a game) |
 | Split shot | an attack's shot made in **every** game, aimed at that game's own Link: each player gets the ball / the rock / the beam at the same moment | in for Phantom Ganon's bolt, shockwaves and balls and Ganondorf's `DungeonBossGanondrof_Bullet_*` (#308, `CoopEnemyShots::IsSplitShot`); the rest to build |
 | Half split | a split shot in half the games, the other half the next time (every other attack) | to build on split shot |
 | Part targets | a boss of several bodies (Bongo Bongo's hands, Twinrova's sisters, Morpha's tentacles) gives each body its own target player | to build (owner per group member) |
