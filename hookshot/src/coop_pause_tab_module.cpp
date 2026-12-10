@@ -119,7 +119,14 @@ std::array<int, kRows> g_tree_rows{-1, -1, -1, -1, -1};
 bool g_tree_entered = false;
 std::atomic<int> g_tree_go{-1};   // (F1's page for the tree, ShowRunPage; TreeFollow opens it)
 std::atomic<std::uint64_t> g_tree_ms{0};
-std::atomic<int> g_lobby_want{0};
+// native-tabs P3 (L6): the Lobby tab's page wanted from the Multiplayer tab (1 Players, 2 Let in), kept until one of
+// our tabs shows (CoopLobbyTab::Want), never dropped by the menu closing in between. g_lobby_want_mutex.
+std::mutex g_lobby_want_mutex;
+CoopLobbyTab::Want g_lobby_want;
+void WantLobby(int want, std::uint64_t now_ms) {
+    std::lock_guard lock(g_lobby_want_mutex);
+    g_lobby_want.Put(want, now_ms);
+}
 // design-menu-ux G3b: the - menu's Lobby tab draws CoopLobbyTab's pages (NativeNow), as the tree above: the top page's
 // row under each button as MinusWords last drew them (g_mutex), the list's first line (MenuLines), and on the pad's
 // thread only (LobbyFollow): whether a page was opened from a button, the tab shown at its last read (SHOW sent),
@@ -138,6 +145,7 @@ int g_menu_key = 0;
 std::size_t g_menu_letter = 0;
 bool g_menu_caps = false;
 std::vector<ListLine> g_menu_typing_lines;
+int g_menu_keys_skip = 0;   // native-tabs P3: the chat history lines above the keys in g_menu_typing_lines (L2)
 // (the letters Letter offers on co-op's menu's rows; the menu itself takes only those its row allows, Menu::Char)
 constexpr std::string_view kMenuLetters = CoopPauseTab::kMenuTypingLetters;
 bool g_menu_typed_last = false;
@@ -1061,7 +1069,7 @@ SessionView ViewNow() {
             v.typing_key = g_page.TypingKey();
         } else if (!g_menu_typing_lines.empty()) {   // (co-op's menu types into its row: Settings and look)
             v.typing_lines = g_menu_typing_lines;
-            v.typing_key = g_menu_key;
+            v.typing_key = g_menu_key + g_menu_keys_skip;   // (the keys' lines start under the history's)
         }
     }
     if (v.s.hosting) v.asking = CoopLobby::Asking();
@@ -3361,7 +3369,7 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
         picked = v.typing_key + 1;
         pickable = 0;
         for (std::size_t k = 1; k < lines.size() && k < 32; ++k) {
-            if (!lines[k].name.empty()) pickable |= 1u << k;
+            if (!lines[k].name.empty() && !lines[k].note) pickable |= 1u << k;   // (P3: not the chat's history)
         }
         raw = true;
     }
@@ -4138,6 +4146,7 @@ void FollowMenu(bool tree = false) {
         {
             std::lock_guard lock(g_mutex);
             g_menu_typing_lines.clear();
+            g_menu_keys_skip = 0;
         }
         LOG_INFO(Core, "coop: pause tab: settings and look: closed (Link wears the look chosen)");
     } else {
@@ -4233,6 +4242,7 @@ void LobbyFollow(bool now, bool left) {
     if (!now) {
         if (g_lobby_shown) CoopLobbyTab::NativeInput(HOS_COOP_MENU_HIDE);
         g_lobby_shown = false, g_lobby_entered = false, g_lobby_open = 0;
+        (void)CoopLobbyTab::TakeToMultiplayer();   // (P3: a jump the tab did not live to take is not kept)
         return;
     }
     if (!g_lobby_shown) {
@@ -4806,7 +4816,8 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
             {
                 const bool tree_keys = !g_page.Shown() && g_page.MinusTab() == static_cast<int>(MinusPage::kMultiplayer);   // (G3a: the tree's pages type too)
                 // (G3b: the Lobby's Say something: CoopPause::Key / Char hand its keys to CoopLobbyTab first)
-                const bool lobby_keys = !g_page.Shown() && g_page.MinusTab() == static_cast<int>(MinusPage::kLobby) && CoopLobbyTab::KeysTaken();
+                // (native-tabs P3, L1 / L2: only while it is typed with the pad: with a keyboard the tab's own page shows)
+                const bool lobby_keys = !g_page.Shown() && g_page.MinusTab() == static_cast<int>(MinusPage::kLobby) && CoopLobbyTab::PadKeysTaken();
                 const bool menu_typing = CoopPauseTab::MenuKeysOn(g_page.Shown(), g_page.MinusTab(), g_page.Typing(),
                                                                   tree_keys || lobby_keys,
                                                                   mv.typing || lobby_keys);   // (row 297)
@@ -4840,7 +4851,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                     bool left = false;
                     if (ReadCursor(&x, &y, &left)) {   // (a click on a key's row presses it, as on the page's fields)
                         const int cell = CellAt(ReadCellBoxes(), x, y);
-                        const int key = cell >= 0 && cell < nrows ? cell : -1;
+                        const int key = cell - g_menu_keys_skip >= 0 && cell - g_menu_keys_skip < nrows ? cell - g_menu_keys_skip : -1;
                         if (left && !g_kb_held) g_kb_press = key;
                         if (!left && g_kb_held && key >= 0 && g_kb_press == key) press(key), g_kb_click_ms = now;
                         g_kb_held = left;
@@ -4867,6 +4878,11 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                     // (the keys' foot: the field typed into, its name and text: the Lobby's Say something from the
                     // Lobby's page (owner8: co-op's menu's view is the tree's, not that page), else co-op's menu's row)
                     const CoopPauseMenu::View fv = lobby_keys ? CoopLobbyTab::NativeNow().page : mv;
+                    // (native-tabs P3, L2, B8: Say something's keys keep the chat's last lines above them, the slots the
+                    // letter rows leave; the typed text on FOOT)
+                    const std::vector<CoopPauseMenu::Row> history =
+                        lobby_keys ? CoopLobbyTab::TypingHistory(fv, CoopLobbyTab::HistoryAboveKeys(nrows))
+                                   : std::vector<CoopPauseMenu::Row>{};
                     const bool sel_ok = fv.selected >= 0 && static_cast<std::size_t>(fv.selected) < fv.rows.size();
                     std::vector<ListLine> lines = KeyLines(kMenuKeys, g_menu_key, g_menu_letter, g_menu_caps);
                     lines[0] = {sel_ok ? fv.rows[static_cast<std::size_t>(fv.selected)].name : std::string("Type"),
@@ -4881,7 +4897,23 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                         }
                         return true;
                     };
+                    if (!history.empty()) {
+                        std::vector<ListLine> with(std::max(lines.size(), 1 + history.size() + static_cast<std::size_t>(nrows)));
+                        with[0] = lines[0];
+                        for (std::size_t h = 0; h < history.size(); ++h) {
+                            ListLine& l = with[h + 1];
+                            l.name = history[h].name, l.value = history[h].value;
+                            l.own_name = l.own_value = true;   // (said as typed; notices already in the player's language)
+                            l.tint = history[h].tint;
+                            l.note = true;   // (read, never picked: the pad's cursor is on the keys)
+                        }
+                        for (int k = 0; k < nrows && k + 1 < static_cast<int>(lines.size()); ++k) {
+                            with[history.size() + 1 + static_cast<std::size_t>(k)] = lines[static_cast<std::size_t>(k) + 1];
+                        }
+                        lines = std::move(with);
+                    }
                     if (!same(lines, g_menu_typing_lines) || dr != 0) g_live_poke = true;
+                    g_menu_keys_skip = static_cast<int>(history.size());
                     g_menu_typing_lines = std::move(lines);
                     in = 0;   // (the page sees no press: B is typing's Cancel, not the view's Back)
                     // (the list's own view of the mouse kept current meanwhile: the keys are its lines, and the last
@@ -4891,6 +4923,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                     g_cells_press = -1;
                 } else if (!g_menu_typing_lines.empty()) {
                     g_menu_typing_lines.clear();
+                    g_menu_keys_skip = 0;
                     g_live_poke = true;
                 }
             }
@@ -4920,7 +4953,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                         if (g_players_to_main.load()) {
                             ShowRunPage(g_run_page.exchange(-1));   // (it says which view)
                         } else {
-                            g_lobby_want = 1;   // (design-menu-ux G3b: the Lobby tab's Players page, as Your game's row)
+                            WantLobby(1, NowMs());   // (design-menu-ux G3b: the Lobby tab's Players page, as Your game's row)
                             LOG_INFO(Core, "coop: pause tab: F6: to the Lobby tab's Players page, after {} Minus press(es) and {} tap(s)",
                                      g_players_run.presses(), g_players_run.taps());
                         }
@@ -4994,12 +5027,27 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                 minus_page_step = g_page.TakeMinusPageStep();
                 if (minus_tab == static_cast<int>(MinusPage::kMods) && g_page.MinusInList()) ModsClick(&minus_moves);
                 // (G3a: Your game's Players row: the Lobby tab, as R would; its Let in view for "NAME asks to join")
-                if (const int want = g_lobby_want.exchange(0); want != 0 && minus_tab == static_cast<int>(MinusPage::kMultiplayer)) {
+                // (native-tabs P3, L6: from any of our tabs, the want kept until one shows)
+                int want = 0;
+                {
+                    std::lock_guard want_lock(g_lobby_want_mutex);
+                    want = g_lobby_want.Take(true, NowMs());
+                }
+                if (want != 0) {
                     g_lobby_open = want;   // (LobbyFollow opens its page once the tab shows)
-                    g_page.MinusShowTab(static_cast<int>(MinusPage::kLobby));
-                    minus_tab = g_page.MinusTab();
+                    if (minus_tab != static_cast<int>(MinusPage::kLobby)) {
+                        g_page.MinusShowTab(static_cast<int>(MinusPage::kLobby));
+                        minus_tab = g_page.MinusTab();
+                    }
                     minus_list_back = false, minus_line = -1, minus_moves = 0, minus_page_step = 0;
                     LOG_INFO(Core, "coop: pause tab: the Lobby tab from Your game's {} row", want == 2 ? "asks to join" : "Players");
+                } else if (minus_tab == static_cast<int>(MinusPage::kLobby) && CoopLobbyTab::TakeToMultiplayer()) {
+                    // (native-tabs P3, L8: the Lobby's "Host or join a game": the Multiplayer tab, on its buttons)
+                    g_page.MinusShowTab(static_cast<int>(MinusPage::kMultiplayer));
+                    g_page.MinusLeaveList();
+                    minus_tab = g_page.MinusTab();
+                    minus_list_back = false, minus_line = -1, minus_moves = 0, minus_page_step = 0;
+                    LOG_INFO(Core, "coop: pause tab: the Multiplayer tab from the Lobby's Host or join a game");
                 }
             }
             if (g_page.TakeCustomizeOpen()) {   // (the Customize Link button: Settings and look's Customize page)
@@ -5526,7 +5574,7 @@ void SetFreePlay(bool free_play) noexcept {
 bool ShowLobby(bool let_in) noexcept {
     // (the tree shown at the pad's last reads: the - menu's Multiplayer tab is up; else the caller says where)
     if (NowMs() - g_tree_ms.load() > 500) return false;
-    g_lobby_want = let_in ? 2 : 1;
+    WantLobby(let_in ? 2 : 1, NowMs());   // (L6: kept until our tabs show, CoopLobbyTab::Want)
     g_live_poke = true;
     return true;
 }
