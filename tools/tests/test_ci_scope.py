@@ -144,7 +144,8 @@ class KitAndBuilder(unittest.TestCase):
     def test_parts_files(self):
         self.assertEqual(cs.parts_files(D, WORK, True, ["a"], ""), ["a"])
         for event, ref in (("push", "refs/heads/main"), ("push", "refs/tags/v1"), ("pull_request", "refs/pull/1/merge"),
-                           (D, "refs/heads/integrate-0141"), ("push", "refs/heads/release-0141")):
+                           (D, "refs/heads/integrate-0141"), ("push", "refs/heads/release-0141"),
+                           ("push", "refs/heads/squadala-builder/x")):
             self.assertIsNone(cs.parts_files(event, ref, False, [], "a" * 40), (event, ref))
         self.assertIsNone(cs.pushed_files("0" * 40))
         self.assertIsNone(cs.pushed_files("HEAD; rm -rf /"))

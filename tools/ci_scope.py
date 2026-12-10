@@ -26,7 +26,7 @@ Each is false only when a KNOWN, NON-EMPTY diff touches none of that job's input
     no kit test or kit script reads from the repo; hookshot/src IS read, by local_coop_test.ps1);
   - the builder is skipped when no changed file is a builder input (BUILDER_INPUTS: PIN-v4, patches-v4, mods/,
     tools/release, tools/hookshot, tools/squadala_ui_mod.py and the workflow itself).
-The diff: a manual run on a work branch, the merge-base diff above; a PUSH to integrate-* or dev (or squadala-builder/*),
+The diff: a manual run on a work branch, the merge-base diff above; a PUSH to integrate-* or dev,
 --before..HEAD (the push's own commits; GitHub's github.event.before). main, release-*, tags, pull requests, a manual
 run on main / integrate-* / release-* and a push whose before is unknown (new branch, all zeros, not fetched) run both.
 A Build that skipped windows-kit is no publish proof (publish.ps1 -ProofJobs): a manual run with full_run, or a
@@ -84,7 +84,8 @@ KIT_NEVER_READ_FILES = ("CMakeLists.txt", "hookshot/CMakeLists.txt", ".github/wo
 BUILDER_INPUTS = ("hookshot/PIN-v4", "hookshot/patches-v4/", "mods/", "tools/release/", "tools/hookshot/",
                   "tools/squadala_ui_mod.py", ".github/workflows/squadala-builder.yml")
 # A push to one of these is diffed against its github.event.before (kit / builder); main stays the full proof.
-PUSH_DIFF_REF = re.compile(r"^refs/heads/(dev|integrate-.*|squadala-builder/.*)$")
+# Not squadala-builder/*: a push there asks for a build, and its newer push cancels the older run (never skip it).
+PUSH_DIFF_REF = re.compile(r"^refs/heads/(dev|integrate-.*)$")
 SHA = re.compile(r"^[0-9a-f]{40}$")
 
 # KIT-READ docs (review-mod-153-2 2026-11-28 00:26): SCOPED has docs/** and **.md, but the kits copy or read some of them
