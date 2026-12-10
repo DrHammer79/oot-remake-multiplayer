@@ -242,6 +242,83 @@ rm -rf "$cs/exefs"; : >"$ver/calls.txt"; out=$(inst)
 check 'code: no exefs, no call' bash -c '! grep -q "^mod " "$1"' _ "$ver/calls.txt"
 rm -rf "$cs" "$sq/profile/mods/hand"; unset FAKE_INSTALLED
 
+# --- The puppet pack (phase I6): made into mods/_coop-puppet.new before the build, swapped in, switched on once -------
+if { python3 -c '' || python -c ''; } >/dev/null 2>&1 </dev/null; then
+tooldir="$kit/data/tools/puppet_pack"
+mkdir -p "$tooldir"
+cat >"$tooldir/build.py" <<'PY'
+import os, sys
+a = sys.argv
+mod = a[a.index("--mod-dir") + 1]
+os.makedirs(mod, exist_ok=True)
+with open(os.environ["PACK_RUNS"], "a") as f:
+    f.write("%s %s\n" % (a[a.index("--romfs") + 1], os.path.basename(mod)))
+if os.environ.get("FAKE_PACK_FAIL"):
+    open(os.path.join(mod, "half.txt"), "w").write("half")
+    sys.exit(5)
+look = {"gear": "coop_look/gear.bin"}
+os.makedirs(os.path.join(mod, "coop_look"), exist_ok=True)
+open(os.path.join(mod, "coop_look", "gear.bin"), "w").write("g")
+open(os.path.join(mod, "coop_puppet.json"), "w").write('{"body": "%s", "look_files": {"gear": "coop_look/gear.bin"}}' % os.environ.get("FAKE_PACK_BODY", ""))
+PY
+export PACK_RUNS="$tmp/pack-runs.txt"; : >"$PACK_RUNS"
+pk=$sq/profile/mods/coop-puppet
+: >"$ver/calls.txt"
+out=$(FAKE_PACK_BODY=v1 inst); code=$?
+check 'pack: made from the game file into the profile, stamped, no half folder left' bash -c '
+    [[ $1 == 0 && $(cat "$2/coop_puppet.json") == *v1* && -s $2/.coop-stamp && ! -e $3/mods/_coop-puppet.new ]] && grep -q " _coop-puppet.new$" "$4"' _ "$code" "$pk" "$sq/profile" "$PACK_RUNS"
+((code == 0)) || printf '%s\n' "$out"
+check 'pack: a new one is switched on, before the build' bash -c '
+    seq=$(cut -d"|" -f1 "$1" | grep -E "^(mod |build )" | tr "\n" "#"); [[ $seq == *"enable local/coop-puppet #build --profile"* ]]' _ "$ver/calls.txt"
+: >"$ver/calls.txt"; : >"$PACK_RUNS"
+out=$(inst)
+check 'pack: the next start does not make it again' bash -c '[[ $2 == *"puppet pack: up to date"* && ! -s $1 && $(cat "$3/coop_puppet.json") == *v1* ]]' _ "$PACK_RUNS" "$out" "$pk"
+echo '# tool changed' >>"$tooldir/build.py"
+FAKE_PACK_FAIL=1 FAKE_PACK_BODY=v2 squadala_install "$kit" </dev/null >"$tmp/pack-fail.out" 2>&1; code=$?
+check 'pack: a failed make says so for --pack (SQUADALA_PACK_MADE 0)' eq "$SQUADALA_PACK_MADE" 0
+out=$(cat "$tmp/pack-fail.out")
+check 'pack: a make that fails leaves the one from before, no half folder, the start goes on' bash -c '
+    [[ $1 == 0 && $2 == *"the one from before stays"* && $(cat "$3/coop_puppet.json") == *v1* && ! -e $4/mods/_coop-puppet.new ]]' _ "$code" "$out" "$pk" "$sq/profile"
+: >"$ver/calls.txt"
+# (killed between the two renames: the pack sits in _coop-puppet.old and mods/coop-puppet is gone)
+mv "$pk" "$sq/profile/mods/_coop-puppet.old"
+out=$(FAKE_PACK_FAIL=1 inst)
+check 'pack: killed between the renames: the pack in _coop-puppet.old is put back, not deleted' bash -c '
+    [[ $(cat "$1/coop_puppet.json") == *v1* && ! -e $2/mods/_coop-puppet.old ]]' _ "$pk" "$sq/profile"
+printf '{"v":1,"game":"%s","mods":[{"id":"local/coop-puppet","on":true}]}
+' "$game" >"$sq/profile/profile.json"
+: >"$ver/calls.txt"
+out=$(FAKE_PACK_BODY=v2 inst); code=$?
+check 'pack: the tool changed: made again and swapped in, not switched on again' bash -c '
+    [[ $1 == 0 && $(cat "$2/coop_puppet.json") == *v2* && ! -e $3/mods/_coop-puppet.old ]] && ! grep -q " enable " "$4"' _ "$code" "$pk" "$sq/profile" "$ver/calls.txt"
+: >"$PACK_RUNS"
+SQUADALA_PACK_FRESH=1 FAKE_PACK_BODY=v3 squadala_install "$kit" </dev/null >"$tmp/pack-fresh.out" 2>&1
+check 'pack: --pack made it (SQUADALA_PACK_MADE 1)' eq "$SQUADALA_PACK_MADE" 1
+check 'pack: --pack (FRESH) makes it whatever the stamp says' bash -c '[[ $(cat "$1/coop_puppet.json") == *v3* && -s $2 ]]' _ "$pk" "$PACK_RUNS"
+# (an enable that failed once: Longshot's own record is off and "copied": switched on at the next start, not made again)
+printf '{"v":1,"game":"%s","mods":[{"id":"local/coop-puppet","on":false,"copied":true}]}
+' "$game" >"$sq/profile/profile.json"
+: >"$ver/calls.txt"; : >"$PACK_RUNS"
+out=$(inst)
+check 'pack: off and "copied" (a failed enable): switched on at the next start, before the build' bash -c '
+    seq=$(cut -d"|" -f1 "$1" | grep -E "^(mod |build )" | tr "
+" "#"); [[ $seq == *"enable local/coop-puppet #build --profile"* && ! -s $2 ]]' _ "$ver/calls.txt" "$PACK_RUNS"
+printf '{"v":1,"game":"%s","mods":[{"id":"local/coop-puppet","on":false}]}
+' "$game" >"$sq/profile/profile.json"
+: >"$ver/calls.txt"
+out=$(inst)
+check 'pack: switched off by the player: left off, said' bash -c '[[ $1 == *"coop-puppet: left off (switched off in Squadala"* ]] && ! grep -q " enable " "$2"' _ "$out" "$ver/calls.txt"
+# (pack_gap: a file the manifest names is gone: made again though the stamp is the same)
+rm -f "$pk/coop_look/gear.bin"; : >"$PACK_RUNS"
+out=$(FAKE_PACK_BODY=v4 inst)
+check 'pack: a file its manifest names is gone: made again' bash -c '[[ $1 == *"coop_look/gear.bin is missing"* && -s $2 && -f $3/coop_look/gear.bin && $(cat "$3/coop_puppet.json") == *v4* ]]' _ "$out" "$PACK_RUNS" "$pk"
+: >"$PACK_RUNS"
+out=$(inst)
+check 'pack: whole again: up to date' bash -c '[[ $1 == *"puppet pack: up to date"* && ! -s $2 ]]' _ "$out" "$PACK_RUNS"
+else
+    echo "skip pack: (no python3 on this box)"
+fi
+
 # --- fix-linux-v4-charsel: Character Select on Longshot 4, the 0.13 start's own step (scripts/charsel.sh) on Squadala's
 # profile mods: asked (no terminal: the Characters page alone), his release from the downloads (offline here: zip and
 # characters.json already in <home>/downloads/charsel), switched on with Longshot's `mod enable` before the code
@@ -291,11 +368,11 @@ check 'charsel v4: built: nothing kept for an undo' bash -c '[[ ! -e $1/_OoT\ Ch
 # (the next start: there already, not asked; on in the list: no enable)
 printf '{"v":1,"game":"%s","mods":[{"id":"local/OoT Character Select","on":true}]}\n' "$game" >"$sq/profile/profile.json"
 : >"$ver/calls.txt"; out=$(inst)
-check 'charsel v4: next start: there already, not asked, no enable' bash -c '[[ $1 == *"(there already)"* && $1 != *"press y"* ]] && ! grep -q " enable " "$2"' _ "$out" "$ver/calls.txt"
+check 'charsel v4: next start: there already, not asked, no enable' bash -c '[[ $1 == *"(there already)"* && $1 != *"press y"* ]] && ! grep -q " enable local/OoT Character Select" "$2"' _ "$out" "$ver/calls.txt"
 # (switched off by the player in the Mods tab: left off, said)
 printf '{"v":1,"game":"%s","mods":[{"id":"local/OoT Character Select","on":false}]}\n' "$game" >"$sq/profile/profile.json"
 : >"$ver/calls.txt"; out=$(inst)
-check 'charsel v4: off by the player: left off, said' bash -c '[[ $1 == *"left off (switched off in Squadala"* ]] && ! grep -q " enable " "$2"' _ "$out" "$ver/calls.txt"
+check 'charsel v4: off by the player: left off, said' bash -c '[[ $1 == *"left off (switched off in Squadala"* ]] && ! grep -q " enable local/OoT Character Select" "$2"' _ "$out" "$ver/calls.txt"
 # (owner5b 1: the last game picked an NPC character: asked again, the note goes)
 printf 'coop-charsel-wanted 1\npick 7\n' >"$sq/profile/mods/coop-charsel-wanted.txt"
 out=$(inst)
@@ -341,6 +418,12 @@ if [[ $(uname -s) == Linux && $(id -u) != 0 ]]; then
     code=$?
     check 'start.sh: builds, then plays our profile' bash -c '[[ $1 == 0 ]] && grep -q "^play --profile .*/squadala/profile --output user" "$2"' _ "$code" "$ver/calls.txt"
     ((code == 0)) || cat "$tmp/start.out"
+    : >"$ver/calls.txt"   # (the play line of the case above is not this one's)
+    OOT_COOP_NO_SHORTCUT=1 FAKE_PACK_FAIL=1 bash "$kit/scripts/start.sh" --pack </dev/null >"$tmp/pack1.out" 2>&1; code=$?
+    check 'start.sh --pack: a failed make fails, no game started' bash -c '[[ $1 != 0 && $(grep -c "^play " "$2") == 0 ]] && grep -q "was not made" "$3"' _ "$code" "$ver/calls.txt" "$tmp/pack1.out"
+    : >"$ver/calls.txt"
+    OOT_COOP_NO_SHORTCUT=1 bash "$kit/scripts/start.sh" --pack </dev/null >"$tmp/pack2.out" 2>&1; code=$?
+    check 'start.sh --pack: made, builds, no game started, no update check' bash -c '[[ $1 == 0 && $(grep -c "^play " "$2") == 0 ]] && grep -q "Done: the puppet pack" "$3"' _ "$code" "$ver/calls.txt" "$tmp/pack2.out"
     echo 'coop: a line' >"$ver/builds/sq/logs/longshot_log.txt"
     mkdir -p "$kit/data/game" && echo 'coop: another game' >"$kit/data/game/longshot_log.txt"
     bash "$kit/scripts/collect-logs.sh" </dev/null >"$tmp/logs.out" 2>&1
