@@ -155,6 +155,7 @@
 #include "coop_time_sync.h"  // pause-run-v2 phase 3: CoopTime::ClockMayStand
 #include "coop_pause_world_mode.h"  // pause-run-v2 phase 3: the host's "World runs" in force (InForce)
 #include "coop_testinput.h"
+#include "coop_background_scan.h"
 #include "coop_boundary.h"
 #include "coop_world.h"
 #include "coop_char_ages.h"
@@ -2131,18 +2132,16 @@ public:
             // Our own pick: PickGuardFrame (every frame of the module, co-op on or off, the title too). Here: its chat
             // line in a session, and the others' picks.
             static CoopCharSlots::Others other_slots;
-            static std::map<std::uint16_t, std::uint16_t> slot_files;
-            static std::uint32_t slot_tick = 0;
             if (g_pick_said.exchange(false)) chat_.Add(CoopCharSlots::MissingLine(true), true);
             if (g_stuck_said.exchange(false)) {   // black-01112 (StuckLoadFrame)
                 chat_.Add("The game has been loading for 2 minutes. If the screen stays black, close the game and "
                           "send /bugreport on Discord with the zip of collect-logs.cmd.",
                           true);
             }
-            if (view.game && report.connected) {
-                if (slot_tick++ % 600 == 0) slot_files = CoopPuppetConfig::CharacterFiles();   // (the pack's, every 10 s)
+            // (the pack's files, as PickGuardFrame's worker last found them)
+            if (const auto scan = CoopPuppetConfig::Characters(); scan && view.game && report.connected) {
                 for (std::uint8_t n = 1; n < CoopCharSlots::Others::kNumbers; ++n) {
-                    if (other_slots.Tell(n, CoopLookShare::CharacterOf(n), slot_files)) {
+                    if (other_slots.Tell(n, CoopLookShare::CharacterOf(n), scan->pack)) {
                         chat_.Add(CoopCharSlots::MissingLine(false, "Player " + std::to_string(n)), true);
                     }
                 }
@@ -2193,7 +2192,7 @@ public:
                         });
         // Row 342 kill gate (coop_enemy_forms_unlock.h): the form kinds killed on this save, from the game's own
         // DefeatedEnemyNum.<kind> counters; another game's kills for us (KILL_CREDIT) are added to them here. The
-        // owner's playtest kit (LICHII_COOP_FORMS_ALL=1) has every kind unlocked from the start. forms-off-0131: none of
+        // forms on have every kind unlocked from the start (fix-forms-locked-0140; LICHII_COOP_FORMS_ALL=0: the kill gate). forms-off-0131: none of
         // it runs while CoopEnemyForms::kBuilt is false (SwitchOn and AllUnlocked are false; 0.13.0 has no forms).
         {
             std::vector<std::string_view> kinds;
@@ -2461,6 +2460,14 @@ public:
         session_->with_client([&](coop::net::Client& c) { c.set_join_password(password); });
     }
 
+    // The player's new nickname, saved while co-op is on (coop_hook.h). Any thread.
+    void SetName(const std::string& name) {
+        const bool ok = session_->with_client([&](coop::net::Client& c) { return c.set_nickname(name); });
+        if (!ok) {
+            LOG_WARNING(Core, "coop: the new name cannot be sent; this session keeps the old one");
+        }
+    }
+
     // Chat and the player list (coop_hook.h). Any thread.
     bool SendChat(const std::string& text) {
         if (CoopTeleport::OnChat(text, *session_)) {
@@ -2558,7 +2565,8 @@ public:
                          [](const PlayerRow& a, const PlayerRow& b) { return a.self && !b.self; });
         if (!on) {
             // The client drops the room on a lost connection; still show ourselves.
-            PlayerRow self{0, settings_.name, true};
+            const std::string own_name = session_->with_client([](coop::net::Client& c) { return c.nickname(); });
+            PlayerRow self{0, own_name, true};
             self.state = net.name_retry ? "name in use, asking again"
                          : welcomed_once_ && net.state != coop::net::State::refused
                              ? "reconnecting"
@@ -2626,11 +2634,28 @@ private:
                                   guest.Read(hearts + lg::kGaugeLife, &now.life, sizeof now.life) &&
                                   guest.Read(hearts + lg::kGaugeShownLife, &now.shown_life, sizeof now.shown_life) &&
                                   guest.Read(hearts + lg::kGaugeMax, &now.max, sizeof now.max) &&
-                                  guest.Read(hearts + lg::kGaugeShownMax, &now.shown_max, sizeof now.shown_max);
+                                  guest.Read(hearts + lg::kGaugeShownMax, &now.shown_max, sizeof now.shown_max) &&
+                                  guest.Read(hearts + lg::kGaugeContainerTimer, &now.container_timer,
+                                             sizeof now.container_timer);
                 const auto pair = CoopLifeGauge::TheFormGauge().Pair();
+                // fix-form-hp-0140: containers the game's update cannot change by itself (a form that ended or started
+                // below full life) get the game's own refresh (FormGaugeSteps::Containers).
+                const auto stuck_refresh = [&] {
+                    CoopLifeGauge::TheRefresher().Want(SteadyMs());
+                    if (s.form_steps.Heals() <= 4) {
+                        LOG_INFO(Core, "coop: enemy form: form gauge: the containers are stuck (gauge {} of {}, shown "
+                                       "{:.0f} of {:.0f}, {}): the game's refresh asked",
+                                 now.life, now.max, now.shown_life, now.shown_max, pair ? "a form on" : "after a form");
+                    }
+                };
                 if (!pair) {
-                    s.form_steps.Reset();
-                    if (!CoopLifeGauge::TheFormGauge().TakeEnd()) return;
+                    if (!CoopLifeGauge::TheFormGauge().TakeEnd()) {
+                        if (read && s.form_steps.DecideEnd(now) == CoopLifeGauge::FormGaugeSteps::Write::kRefresh) {
+                            stuck_refresh();
+                        }
+                        return;
+                    }
+                    s.form_steps.StartEndWatch();
                     const auto link = CoopObjects::OurLife();
                     LOG_INFO(Core, "coop: enemy form: form gauge: the form ended: the game's update takes Link's {} of {} "
                                    "back in (gauge {} of {}, shown {:.0f} of {:.0f}; no write of ours)",
@@ -2640,6 +2665,10 @@ private:
                 }
                 if (!read) return;
                 if (s.form_steps.Decide(now, *pair) == CoopLifeGauge::FormGaugeSteps::Write::kNone) return;
+                if (CoopLifeGauge::Holds(now, *pair)) {
+                    stuck_refresh();
+                    return;
+                }
                 CoopLifeGauge::TheRefresher().Want(SteadyMs());
                 if (s.form_steps.Heals() <= 2) {
                     LOG_INFO(Core, "coop: enemy form: form gauge: the gauge holds {} of {}, not the form's {} of {}: the "
@@ -2670,7 +2699,8 @@ private:
                 if (idle) s.max_before = -1;
                 s.form_find = false;
                 if (next == Call::kNone && base_ != 0 && CoopLifeGauge::TheRefresher().InPlay() &&
-                    (CoopLifeGauge::TheFormGauge().Pair() || CoopLifeGauge::TheFormGauge().EndPending())) {
+                    (CoopLifeGauge::TheFormGauge().Pair() || CoopLifeGauge::TheFormGauge().EndPending() ||
+                     s.form_steps.Watching())) {
                     s.form_find = true;  // the Runner has nothing this frame: FormGauge's own lookup
                     next = Call::kFind;
                 }
@@ -3208,7 +3238,8 @@ private:
             if (name_retries != name_retries_logged_) {
                 name_retries_logged_ = name_retries;
                 LOG_INFO(Core, "coop: name {} is in use on the server; asking again (retry {})",
-                         settings_.name, name_retries - name_retries_base_);
+                         session_->with_client([](coop::net::Client& c) { return c.nickname(); }),
+                         name_retries - name_retries_base_);
             }
             if (!name_retrying) name_retries_base_ = name_retries;
             // Issue 143: the server PINGs every 250 ms. Seconds without a
@@ -3286,6 +3317,14 @@ private:
         case EventKind::player_left:
             LOG_INFO(Core, "coop: player {} '{}' left", event.player, event.nickname);
             break;
+        case EventKind::player_renamed:
+            if (event.rename_refused) {
+                LOG_INFO(Core, "coop: the server kept our name '{}': the new one is in use or not allowed",
+                         event.nickname);
+            } else if (event.text != event.nickname) {
+                LOG_INFO(Core, "coop: player {} '{}' is now '{}'", event.player, event.text, event.nickname);
+            }
+            break;
         default:
             break;
         }
@@ -3337,6 +3376,15 @@ private:
             break;
         case EventKind::player_left:
             chat_.Add(name(event.player, event.nickname) + " left", true);
+            break;
+        case EventKind::player_renamed:
+            if (event.rename_refused) {
+                chat_.Add("that name is in use here or not allowed: you are still " + event.nickname, true);
+            } else if (event.text != event.nickname) {
+                chat_.Add((event.player == client.player_number() ? std::string("you are") : event.text + " is") +
+                              " now called " + event.nickname,
+                          true);
+            }
             break;
         default:
             break;
@@ -4240,9 +4288,17 @@ void Stop(bool quiet) {
     }
 }
 
+void StopWorkers();   // (below)
+
 struct AtExit {
     ~AtExit() {
         Stop(true);
+#ifndef COOP_HOOKSHOT
+        // A program ended without Shutdown (Lichii and Linux run the static destructors on a normal exit): the workers
+        // stop before more of them go. Never on Longshot: it ends with ExitProcess, which kills the workers first, maybe
+        // with a lock of theirs held (hookshot/src/coop_exit_thread.h).
+        StopWorkers();
+#endif
     }
 } g_at_exit;
 
@@ -4557,12 +4613,18 @@ CoopCharAges::Picks& CharAges() {   // (with g_char_ages_mutex)
     }();
     return picks;
 }
-void SaveCharAges(const CoopCharAges::Stored& s) {
-    std::ofstream(CharAgesFile(), std::ios::trunc) << CoopCharAges::Format(s);
+CoopBackgroundScan::WriteLater& CharAgesWrites() {
+    // Never destroyed, as CoopPuppetConfig's character scan: Shutdown stops it (StopWorkers).
+    static auto* file = new CoopBackgroundScan::WriteLater(CharAgesFile(), [](const char* what) {
+        LOG_WARNING(Core, "coop: characters: coop-character-ages.txt not saved: {}", what);
+    });
+    return *file;
 }
+// (with g_char_ages_mutex, so the writes keep the changes' order; the file is written on a worker)
+void SaveCharAges(const CoopCharAges::Stored& s) { CharAgesWrites().Write(CoopCharAges::Format(s)); }
 
 // What the game thread's wraps read (AtSaveLoaded): a copy of the picks and of the installed models, so a wrap never
-// waits on g_char_ages_mutex (held over a file write) nor reads a file.
+// waits on g_char_ages_mutex nor reads a file.
 struct CharAgesView {
     CoopCharAges::Stored stored;
     std::optional<std::map<std::uint16_t, std::uint16_t>> files;
@@ -4643,7 +4705,7 @@ void CharAgesFrame(EmulatorMemory& memory, std::optional<std::int32_t> pick,
     CoopCharAges::Step step;
     CoopCharAges::Stored stored;
     static bool published = false;
-    {   // (the file is written under the lock too: the menu's SetOn and SetPick write it from another thread)
+    {   // (the save is asked under the lock too: the menu's SetOn and SetPick ask from another thread)
         std::lock_guard lock(g_char_ages_mutex);
         step = CharAges().Frame(in, files);
         stored = CharAges().stored();
@@ -4744,9 +4806,9 @@ void PickGuardFrame(Core::System& system) {
     static const std::uint32_t pick_hash = coop::host::flag_hash("CharacterMenu_SelectedCharacter");
     static const bool save_fix_set = [] {
         CoopSave::SetSaveFix([](std::vector<std::uint8_t>& progress) -> std::string {
-            const auto files = CoopPuppetConfig::OwnCharacterFiles();
-            if (!files) return {};   // (Character Select's list unreadable: a pick is kept)
-            const auto fix = CoopCharSlots::FixSavePick(progress.data(), progress.size(), pick_hash, *files);
+            const auto scan = CoopPuppetConfig::CharactersWait();
+            if (!scan || !scan->own) return {};   // (Character Select's list unreadable: a pick is kept)
+            const auto fix = CoopCharSlots::FixSavePick(progress.data(), progress.size(), pick_hash, *scan->own);
             if (!fix.changed) return {};
             return fmt::format("Character Select pick {} has no model here (NPC characters not downloaded): stored "
                                "as Link in the save, so the world loads",
@@ -4788,18 +4850,23 @@ void PickGuardFrame(Core::System& system) {
         EmulatorMemory memory(system.ApplicationMemory(), base);
         OwnCharacterFrame(memory, coop::host::GameFlags(memory).get_int(pick_hash));
     }
-    if (tick++ % 600 == 0) {   // (Character Select's own model files, every 10 s; row 519 3.2: not the pack's map)
-        files = CoopPuppetConfig::OwnCharacterFiles();
+    // Character Select's own model files (row 519 3.2: not the pack's map), scanned again every 10 s on a worker: the
+    // present thread never waits for the disk (a hitch every 10 s on a hard disk or an SD card).
+    if (tick++ % 600 == 0) {
+        CoopPuppetConfig::RescanCharacters();
+        CharAgesWrites().Retry();   // (a failed save of the picks, tried again)
+    }
+    static std::shared_ptr<const CoopPuppetConfig::CharacterScan> scan;
+    if (auto latest = CoopPuppetConfig::Characters(); latest != scan) {
+        scan = std::move(latest);
+        files = scan->own;
         PublishCharFiles(files);
         static bool said_maps = false;   // (once per run: picks use the mod's files, puppets the pack's)
-        if (files && !said_maps && CoopPuppetConfig::HasPack()) {
-            const auto pack = CoopPuppetConfig::CharacterFiles();
-            if (pack != *files) {
-                said_maps = true;
-                LOG_INFO(Core, "coop: characters: Character Select has {} models, the puppet pack {}: picks use the "
-                               "mod's, puppets the pack's",
-                         files->size(), pack.size());
-            }
+        if (files && !said_maps && scan->has_pack && scan->pack != *files) {
+            said_maps = true;
+            LOG_INFO(Core, "coop: characters: Character Select has {} models, the puppet pack {}: picks use the mod's, "
+                           "puppets the pack's",
+                     files->size(), scan->pack.size());
         }
     }
     EmulatorMemory memory(system.ApplicationMemory(), base);
@@ -4960,8 +5027,18 @@ void OnFrameBody(Core::System& system) {
 }
 }  // namespace
 
+namespace {
+// The disk workers (the character scan, the picks' file) stopped and joined, a pick still waiting written: from
+// Shutdown (Lichii's window close, Longshot's co-op stop), while every thread is alive and before any static goes.
+void StopWorkers() {
+    CoopPuppetConfig::StopCharacterScans();
+    CharAgesWrites().Stop();
+}
+}  // namespace
+
 void Shutdown() {
     Stop(false);
+    StopWorkers();
 }
 
 std::string OwnRelease() {
@@ -5008,6 +5085,13 @@ void SetJoinPassword(const std::string& password) {
     if (g_coop) {
         g_coop->SetJoinPassword(password);
         LOG_INFO(Core, "coop: this game's own reconnect uses the new join password");   // (never the password)
+    }
+}
+
+void SetName(const std::string& name) {
+    std::lock_guard lock(g_mutex);
+    if (g_coop) {
+        g_coop->SetName(name);
     }
 }
 

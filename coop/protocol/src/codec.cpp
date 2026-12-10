@@ -378,6 +378,16 @@ Error encode_body(const PlayerJoined& m, Writer& w) {
   return Error::none;
 }
 
+// PLAYER_NAME: u8 player, nickname (1 to kMaxNicknameChars).
+Error encode_body(const PlayerName& m, Writer& w) {
+  if (!valid_player_or_self(m.player_number)) return Error::bad_value;
+  COOP_TRY(check_string(m.nickname, kMaxNicknameChars));
+  if (m.nickname.empty()) return Error::bad_value;
+  w.u8(m.player_number);
+  w.str(m.nickname);
+  return Error::none;
+}
+
 Error encode_body(const PlayerLeft& m, Writer& w) {
   if (!valid_player(m.player_number)) return Error::bad_value;
   w.u8(m.player_number);
@@ -1451,6 +1461,14 @@ Error decode_body(Reader& r, RejoinClaim& m) { return read_array(r, m.token); }
 Error decode_body(Reader& r, PlayerJoined& m) {
   COOP_READ(r.u8(m.player_number));
   if (!valid_player(m.player_number)) return Error::bad_value;
+  COOP_TRY(r.str(m.nickname, kMaxNicknameChars));
+  if (m.nickname.empty()) return Error::bad_value;
+  return Error::none;
+}
+
+Error decode_body(Reader& r, PlayerName& m) {
+  COOP_READ(r.u8(m.player_number));
+  if (!valid_player_or_self(m.player_number)) return Error::bad_value;
   COOP_TRY(r.str(m.nickname, kMaxNicknameChars));
   if (m.nickname.empty()) return Error::bad_value;
   return Error::none;
@@ -4331,6 +4349,7 @@ MessageType type_of(const Message& message) {
       MessageType::player_input,
       MessageType::player_form, MessageType::form_moves, MessageType::kill_credit,
       MessageType::horse_hit,
+      MessageType::player_name,
   };
   static_assert(std::size(kTypes) == std::variant_size_v<Message>);
   return kTypes[message.index()];
@@ -4407,6 +4426,7 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::welcome:
     case MessageType::refused:
     case MessageType::player_joined:
+    case MessageType::player_name:
     case MessageType::player_left:
     case MessageType::ping:
     case MessageType::pong:
@@ -4616,6 +4636,7 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::form_moves:
     case MessageType::kill_credit:
     case MessageType::horse_hit:
+    case MessageType::player_name:
       return true;
   }
   return false;
@@ -4666,7 +4687,7 @@ auto* player_field(M& message) {
                       std::is_same_v<T, PvpStrike> || std::is_same_v<T, PvpResult> ||
                       std::is_same_v<T, PvpNative> || std::is_same_v<T, PlayerForm> ||
                       std::is_same_v<T, FormMoves> || std::is_same_v<T, KillCredit> ||
-                      std::is_same_v<T, HorseHit>) {
+                      std::is_same_v<T, HorseHit> || std::is_same_v<T, PlayerName>) {
           field = &m.player_number;
         }
       },
@@ -4838,6 +4859,7 @@ Error decode(std::span<const std::uint8_t> bytes, Message& out) {
     case MessageType::boss_heart: return decode_as<BossHeart>(body, out);
     case MessageType::boss_alive: return decode_as<BossAlive>(body, out);
     case MessageType::emote: return decode_as<Emote>(body, out);
+    case MessageType::player_name: return decode_as<PlayerName>(body, out);
     case MessageType::player_form: return decode_as<PlayerForm>(body, out);
     case MessageType::form_moves: return decode_as<FormMoves>(body, out);
     case MessageType::kill_credit: return decode_as<KillCredit>(body, out);

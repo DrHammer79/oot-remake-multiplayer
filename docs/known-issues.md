@@ -47,10 +47,12 @@ This is an early test release. Everything under "Works" was seen in our two-game
 Playing as the enemies you beat ([enemy-forms.md](enemy-forms.md)) is **experimental** in 0.14.0 and **off by default**. To try it: in the game press **−**, open the **Mods** tab and turn **Enemy forms** on (no restart; in co-op the host's switch is everyone's, and after you leave a game your own switch counts again). Players coming from 0.13.x start with it off too (no earlier release saved this switch). With it off, holding the left stick in does what the game does, no form strip, no unlock banner and no form hearts are shown, and solo play is the game's own.
 
 Known issues with enemy forms on:
-- A form's hearts are wrong after a hit (a form showed 3 as its most hearts) and do not show properly.
+- A form's hearts are wrong after a swap or a hit (a form showed 3 as its most hearts) and do not show properly.
 - Forms glide instead of walking on the ground.
 - A form's attacks aim in random directions.
 - Z-targeting does not work while you are in a form (row 493).
+- Navi moves in jerky steps while you are in a form.
+- A ReDead form's abilities do not show all their effects.
 
 ## New in 0.14.0
 
@@ -60,6 +62,7 @@ In 0.14.0 (protocol 21: it does not play with 0.13.x). Squadala moves to Longsho
 - **Local co-op**: `Start Squadala Local Co-op.bat` opens a setup window (players, layout, a monitor per player, names and tunic colours) and keeps up to three setups ([local-coop.md](local-coop.md)). On Longshot 4 there is no single-window split screen; Nucleus Co-op is for 0.13 kits only.
 - **Enemy forms** are experimental and off by default ([above](#enemy-forms-in-0140-experimental-off-by-default)).
 - The fixes of 0.13.7 are in 0.14.0 too.
+- **Still open**: after you swap to another character, or while you hold another player, Navi can jump to a player every few frames; loading your save fixes it. Send `/bugreport` from both PCs if you see it.
 
 ## New in 0.13.7
 
@@ -267,6 +270,7 @@ In 0.11.8. Watched working in a two-game run (marked *seen*): the Gold Skulltula
 - **Host crash under heavy memory use**: a host crashed twice in Zora's Domain while the PC was nearly out of memory. Not fixed yet; `collect-logs` records memory use, so if it happens to you, attach its zip to `/bugreport` on the Discord ([#242](https://github.com/daurosk/oot-remake-multiplayer/issues/242)).
 - **The graphics driver can reset**: rarely, an NVIDIA driver resets and the game closes with `VK_ERROR_DEVICE_LOST`. It is not caused by co-op (it happens in the game's own drawing); start the game again and rejoin.
 - **Older AMD Radeon drivers can crash while shaders are prepared**: the "Preparing shaders" step (or one of the first starts) can stop with "the shaders were not prepared now (... exit status 3221226505)". The driver itself crashes compiling one of the game's own shaders; it is not caused by co-op, and Longshot skips that shader on the next start. Fix: update the AMD driver (Adrenalin), then start again (tracker row 154).
+- **Long loading screens after a shader preparation that stopped**: if the build's **Preparing shaders** stops (its log says nothing in the shader programs has finished, waiting on the GPU driver or the disk), the game still runs but builds each shader the first time it is drawn, so loading screens and first fights are slow. 0.14.1 notices this at the next start and prepares the shaders once more in that build; if it stops again it says so and does not retry until the GPU driver or the game changes. On 0.13.x: update the GPU driver, close big programs, delete `hookshot\game\cache\longshot_prepare_skipped` in the kit folder, then start once: the game prepares the shaders behind its own screen at that start; let it finish.
 - **Customize Link, partly**: 0.11.6 paints the metal parts (shields, blades, gauntlets) so they take the colour you pick: seen on your own Link (the Hylian Shield's frame in its picked colour, no longer much darker); on the other players' screens not yet checked. Tell us if a part of your gear stays in the game's colours ([#202](https://github.com/daurosk/oot-remake-multiplayer/issues/202)).
 - **The Customize page's picture next to a ledge or step**: the camera that turns around your Link sat low, so a step or ledge edge in front of him could hide his feet and legs (seen at the Kakariko entrance). It now looks down on him more steeply, so his feet show over an edge up to about 0.5 m high (seen in a test game at the Kakariko entrance) ([puppet.md, The Link customizer](puppet.md#the-link-customizer)).
 - **The Customize page's picture in a narrow passage or under a low ceiling**: where the walls are close (seen in the Bottom of the Well, in a test game on 2026-11-23), the camera could end up against a wall and the frame showed rock or was dark. The picture now keeps its last clear view while the camera is against a wall, and opened with no clear view it shows the flat outline while the camera turns and rises to look over the wall (not yet checked in a game). If it still shows rock or a dark frame, step into an open place to see him.
@@ -341,5 +345,5 @@ These are fixed or built in, but no two-game test has reached them yet, or reach
 - **Mods**: every game tells the others which mods it runs; when yours differ from the host's, the chat says so and the Mods tab lists what differs. You can still play, but a mod that changes the world (items, chests, enemies) can make your games disagree ([mods.md, Mods in co-op](mods.md#mods-in-co-op)).
 - Windows may warn about the kit's programs the first time (unsigned): **More info**, then **Run anyway**. Windows Firewall may ask to allow `coop_server.exe` (on the host) and the game: allow them on Private networks (and Public for Hamachi or Radmin VPN, [play-online.md](play-online.md)).
 - Hosting: **Host** in the Multiplayer tab copies an invite code for friends over the internet ([play-online.md](play-online.md)). It asks api.ipify.org (HTTPS) for the internet address; `public_address_lookup = no` in `coop-options.ini` turns that off. If friends cannot connect, try a VPN or port forwarding ([play-online.md](play-online.md)).
-- **Your name and your invite code are private**: a new player gets a random name (like *Goron-4821*); change it in **Multiplayer**, **Settings**. An invite code holds your internet address and the join password: **share it in DMs only**, never in a public channel.
+- **Your name and your invite code are private**: a new player gets a random name (like *Goron-4821*); change it in **Multiplayer**, **Settings** (the others see the new name at once, no restart). An invite code holds your internet address and the join password: **share it in DMs only**, never in a public channel.
 - If a game is killed (not closed) and started again at once, joining takes a moment: the game asks again by itself for up to 12 seconds while the server lets the old one go.

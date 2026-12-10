@@ -271,6 +271,24 @@ std::optional<std::uint32_t> Sync::TakeNudge() {
     return n;
 }
 
+std::optional<bool> ClockGateHolds(const GameTimeLocks& locks) {
+    if (locks.deku_quest && *locks.deku_quest == kQuestReady) {
+        return false;
+    }
+    const bool flags_hold = (locks.arrived && !*locks.arrived) || (locks.first_night && *locks.first_night);
+    const bool flags_free = locks.arrived && *locks.arrived && locks.first_night && !*locks.first_night;
+    if (!flags_hold && !flags_free) {
+        return std::nullopt;  // a flag the answer needs was not read
+    }
+    if (flags_free) {
+        return false;
+    }
+    if (!locks.deku_quest) {
+        return std::nullopt;
+    }
+    return true;
+}
+
 void Sync::NudgeNotWritten() {
     if (nudge_tries_ > 0) --nudge_tries_;
     nudge_at_ = 0;
