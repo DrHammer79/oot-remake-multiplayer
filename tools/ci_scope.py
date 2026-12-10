@@ -45,7 +45,7 @@ SCOPED = (
     "tools/check_actions_test.py",
 )
 
-ALWAYS_FULL_REF = re.compile(r"^refs/(heads/(main|integrate-.*|release-.*)|tags/.*)$")
+ALWAYS_FULL_REF = re.compile(r"^refs/(heads/(main|dev|integrate-.*|release-.*)|tags/.*)$")
 # linux-longshot is skipped in the branch tier only when EVERY changed file is one it never reads (review-mod-153-2
 # 2026-11-28 00:23: it builds CMakeLists.txt, cmake/, coop/, server/, hookshot/, reads tools/release (make_kit_linux.sh,
 # linux_longshot_kit_test.sh, linux_longshot_find_test.sh (it reads hookshot/PIN-v4), kit-paths.ps1, tests/fixtures),
@@ -185,10 +185,11 @@ def changed_files(base):
 
 
 def auto_base():
-    """The integrate-* branch whose merge-base with HEAD is the newest commit (committer time), or None."""
+    """The dev or integrate-* branch whose merge-base with HEAD is the newest commit (committer time), or None."""
     try:
-        heads = [l.split("refs/heads/", 1)[1] for l in git("ls-remote", "--heads", "origin", "integrate-*").splitlines()
+        heads = [l.split("refs/heads/", 1)[1] for l in git("ls-remote", "--heads", "origin", "integrate-*", "dev").splitlines()
                  if "refs/heads/" in l]
+        heads = [h for h in heads if h == "dev" or h.startswith("integrate-")]
     except (subprocess.CalledProcessError, OSError):
         return None
     best = None
@@ -210,7 +211,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--event", default=os.environ.get("GITHUB_EVENT_NAME", ""))
     p.add_argument("--ref", default=os.environ.get("GITHUB_REF", ""))
-    p.add_argument("--base", default="auto", help="integrate-* branch to diff against; auto = newest merge-base")
+    p.add_argument("--base", default="auto", help="dev or integrate-* branch to diff against; auto = newest merge-base")
     a = p.parse_args(argv)
     branch = a.event == "workflow_dispatch" and not ALWAYS_FULL_REF.match(a.ref)
     base = a.base
