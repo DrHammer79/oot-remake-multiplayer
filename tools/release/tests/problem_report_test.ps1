@@ -77,6 +77,7 @@ foreach ($l in @(
     '[hos host] coop: refused: server the host ended the session',
     '[hos host] coop: actors: ''Octorok'' not made: a copy enemy''s own shot',
     '[hos host] coop: save: our game''s gate took the autosave ask after 0 refusals',
+    '[hos sead::MainThread] coop: save: our game''s gate took the autosave ask (an earlier ask was still marked) after 0 refusals: it saves at its own next step',
     '[hos host] coop: stuck load: it ended after all',
     '[hos host] coop: title: a load never ended last time',
     '[hos host] coop: puppet: P2 real Player''s poses, last 60 frames: 60 seen, 0 refused',
@@ -97,8 +98,11 @@ foreach ($l in @(
     '[hos host] coop: puppet: P66: Ocarina module 0x108a9ef5a8, user +0x40 0x108a9ef908 '''' accessor 0x0 flags 0x2 fails the user check, back link 0x108a9ef658, its +0x8 0x108a9ef6a8 ''Ocarina'' accessor 0x108a65f908 passes the user check',
     '[hos host] coop: puppet: P66 shield ''Weapon_Shield_Deku_Look1_A'': its slot holds nothing (the game''s equip from our save, after ours on a new actor): worn again (gear-refused-0130)',
     '[hos host] coop: world: efdc0a94a9a0cc67 sign word c+0x268+0x98 not written: holds 42fec1154304d300 here (a pointer or two floats), 42dd6b2ec225545d not written over it',
-    '[hos host] CRASH: [x1+00000] 00 11 22 33')) { Check (-not (Test-ProblemLine $l)) "routine: $l" }
+    '[hos host] CRASH: [x1+00000] 00 11 22 33',
+    '[hos host] coop: host: refused a connection, reason 9: the host left before answering')) { Check (-not (Test-ProblemLine $l)) "routine: $l" }
 foreach ($l in @(
+    '[hos host] coop: host: refused a connection, reason 9: the host did not like it',
+    '[hos host] coop: host: refused a connection, reason 4',
     '[hos host] coop: puppet: P2 real Player''s poses, last 60 frames: 60 seen, 5 refused',
     '[hos host] warning: coop: flags: a load window open for 12 s (title menu up: no)',
     '[hos host] warning: coop: flags: a load window open for 12 s',
@@ -108,6 +112,8 @@ foreach ($l in @(
     '[hos host] coop: stuck load: the load has run 30 s',
     '[hos host] coop: net: lost the link, no packets from the server for 10 s',
     '[hos host] coop: lift: Pot has no Liftable, refused',
+    '[hos host] coop: save: our game''s gate took the autosave ask (an earlier ask was still marked) after 3 refusals: it saves at its own next step',
+    '[hos host] warning: coop: save: our game did not save within 30 s of the ask',
     '[hos host] coop: owner: the owner''s move for Pot was not taken',
     '[hos host] coop: host: UPnP: could not remove the forward of UDP port 7777: remove it in the router''s page',
     '[hos host] coop: multiplayer tab: local co-op: launcher: 1 started, 0 ran already, 1 did not start; restart asked [], restarted [], lost [], not refit []',
@@ -119,6 +125,10 @@ foreach ($l in @(
     '[hos host] coop: puppet: P66: the Ocarina sound user is lost',
     '[hos host] coop: world: efdc0a94a9a0cc67 sign word c+0x268+0x98 not written: the component moved',
     '[hos host] coop: pvp native: the client refused to send message type 12 (1 so far)')) { Check (Test-ProblemLine $l) "still a problem: $l" }
+# 0.14.1 filter-6: the frame-time lines end with a part name that can hold a problem word
+foreach ($l in @('[hos sead::MainThread] coop: frame: 1 of 290 calls of our frame work took over 25 ms in 5.0 s (the slowest 28.6 ms, site 1, part pick-guard-and-stuck-load 23.4 ms)', '[hos sead::MainThread] coop: boss kill frame: 40.1 ms ours=28.6 ms top=pick-guard-and-stuck-load 23.4 ms')) { Check (-not (Test-ProblemLine $l)) "routine: $l" }
+Check (Test-ProblemLine '[hos host] coop: stuck load: a scene load Kokiri Forest has run 120 s and not ended') 'the stuck load warning stays a problem'
+Check (Test-ProblemLine '[hos host] coop: net: lost the link, no packets from the server for 10 s') 'a problem line beside a frame line stays'
 Check (-not (Test-ProblemLine '[hos host] coop: scene: Lost Woods, entrance 3')) 'a scene named Lost Woods is not a problem'
 Check (-not (Test-ProblemLine '[hos host] coop: guard: crash handler is on')) 'a note that mentions a crash is not a problem'
 Check (-not (Test-ProblemLine '[hos host] coop: actors: unfailing wrongness')) 'the words are whole words'

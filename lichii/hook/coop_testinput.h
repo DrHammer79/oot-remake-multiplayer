@@ -446,7 +446,7 @@ inline constexpr std::array<std::string_view, 25> kMenuPages{
     "set-game", "who-can-join", "down-but-not-out", "shared-items", "difficulty", "game-modes",
     // design-native-tabs-redesign P2: Join a game > Type an address, a found-games list's List options. Checked against
     // CoopPauseMenu::PageWord by tests/hookshot/pause_menu_test.cpp (ctest) as well as the python test above.
-    "address", "find-options"};
+    "address", "find-options", "custom-difficulty"};
 // The menu step's doer: the Hookshot module sets it (coop_pause.cpp TestMenu): a kMenuWords word, or "open PAGE".
 // True when asked. Unset (the emulator): the step logs that it is not here.
 using MenuOpener = std::function<bool(const std::string& page)>;

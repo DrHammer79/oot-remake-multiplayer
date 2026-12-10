@@ -848,6 +848,19 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     on_difficulty(id, c, *wish);
     return;
   }
+  if (std::holds_alternative<BossDifficulty>(message)) {
+    on_boss_hit(c);
+    return;
+  }
+  if (const auto* room = std::get_if<BossRoom>(&message)) {
+    // Noted for the boss fight's player count, then relayed (below).
+    if (room->state != BossState::left) {
+      c.boss_room = room->room;
+    } else if (c.boss_room == room->room) {
+      c.boss_room.reset();
+    }
+    tell_boss_difficulty();
+  }
   if (std::holds_alternative<ModList>(message) || std::holds_alternative<ModSettings>(message)) {
     on_mods(id, c, message, now_us);
     return;
@@ -1113,7 +1126,8 @@ Difficulty Session::difficulty() const {
   Difficulty d;
   d.set_by = difficulty_set_by_;
   d.auto_scale = difficulty_.auto_scale;
-  d.preset = difficulty_.auto_scale ? DifficultyPreset::normal : difficulty_.preset;
+  d.preset = difficulty_.preset;
+  d.custom = difficulty_.custom;
   d.values = ngplus_difficulty(difficulty_in_force(difficulty_, scaled_players()), ngplus_);
   return d;
 }
@@ -1140,6 +1154,7 @@ void Session::set_ngplus(std::uint8_t level) {
   if (level > kMaxNgPlus) level = kMaxNgPlus;
   if (level == ngplus_) return;
   ngplus_ = level;
+  tell_boss_difficulty();
   const Difficulty now = difficulty();
   log("New Game+ " + std::to_string(level) + ": life " + std::to_string(now.values.hp_pct) + "%, damage " +
       std::to_string(now.values.damage_pct) + "%, bosses life " + std::to_string(now.values.boss_hp_pct) + "%");
@@ -1159,16 +1174,14 @@ void Session::tell_difficulty_all() {
 
 // The host chooses the difficulty for everyone. Anyone else's is ignored
 // and answered with what is in force, as is a choice that changes nothing.
-// The host's sliders are kept through a preset or the automatic scaler, so
-// custom comes back as it was left.
+// The host's sliders are kept through another level, so Custom comes back as
+// it was left.
 void Session::on_difficulty(ConnectionId id, Connection& c, const Difficulty& m) {
   const bool hosts = hosts_rules(id);
   DifficultyChoice wish = difficulty_;
   wish.auto_scale = m.auto_scale;
-  if (!m.auto_scale) {
-    wish.preset = m.preset;
-    if (m.preset == DifficultyPreset::custom) wish.custom = clamp_difficulty(m.values);
-  }
+  wish.preset = m.preset;
+  if (m.preset == DifficultyPreset::custom) wish.custom = clamp_difficulty(m.custom);
   if (!hosts || wish == difficulty_) {
     if (!hosts) ++stats_.difficulty_refused;
     send(id, kChannelSession, difficulty());
@@ -1180,10 +1193,68 @@ void Session::on_difficulty(ConnectionId id, Connection& c, const Difficulty& m)
   difficulty_told_ = now.values;
   send(id, kChannelSession, now);
   send_to_others(id, kChannelSession, now);
+  tell_boss_difficulty();
   log("difficulty set by player " + std::to_string(c.number) + ": " +
-      (now.auto_scale ? "automatic" : "fixed") + ", life " + std::to_string(now.values.hp_pct) +
+      std::string(now.preset == DifficultyPreset::easy     ? "easy"
+                  : now.preset == DifficultyPreset::normal ? "normal"
+                  : now.preset == DifficultyPreset::hard   ? "hard"
+                                                           : "custom") +
+      (now.auto_scale ? ", scaled with players" : ", not scaled") + ", life " + std::to_string(now.values.hp_pct) +
       "%, damage " + std::to_string(now.values.damage_pct) + "%, enemies " +
       std::to_string(now.values.count_pct) + "%");
+}
+
+// In that boss room: its own game says so (a game's extra local players with it).
+bool Session::in_boss_room(const Connection& c, std::uint8_t boss_room) const {
+  if (c.state != State::joined) return false;
+  if (c.boss_room == boss_room) return true;
+  if (!c.parent) return false;
+  const auto game = connections_.find(*c.parent);
+  return game != connections_.end() && game->second.boss_room == boss_room;
+}
+
+// The players a boss fight is scaled for: those whose game is in that boss
+// room (a game's extra local players with it). The one place that says who
+// counts (Heroes vs Villains: leave the Villains out here).
+std::size_t Session::counted_players(std::uint8_t boss_room) const {
+  return static_cast<std::size_t>(std::count_if(connections_.begin(), connections_.end(), [&](const auto& entry) {
+    const Connection& c = entry.second;
+    // Paused, dead or downed: no sword in this fight.
+    return in_boss_room(c, boss_room) && (c.status & (status::paused | status::dead)) == 0 &&
+           c.dbno == DbnoState::up;
+  }));
+}
+
+// A boss took a hit in `c`'s game: in a boss room with no fight yet, the fight
+// starts and its count is fixed. Joining and leaving change nothing after that.
+void Session::on_boss_hit(const Connection& c) {
+  if (!c.boss_room || boss_fights_.contains(*c.boss_room)) return;
+  const std::size_t players = std::max<std::size_t>(counted_players(*c.boss_room), 1);
+  boss_fights_[*c.boss_room] = players;
+  log("boss fight in room " + std::to_string(*c.boss_room) + ": fixed for " + std::to_string(players) + " player(s)");
+  tell_boss_difficulty();
+}
+
+// A fight with nobody left in its room is over. Each game whose answer changed
+// is told: its fight's values, or none.
+void Session::tell_boss_difficulty() {
+  std::erase_if(boss_fights_, [&](const auto& fight) {
+    return std::none_of(connections_.begin(), connections_.end(),
+                        [&](const auto& entry) { return in_boss_room(entry.second, fight.first); });
+  });
+  for (auto& [id, c] : connections_) {
+    if (c.state != State::joined || c.parent) continue;
+    BossDifficulty now;
+    if (c.boss_room) {
+      if (const auto fight = boss_fights_.find(*c.boss_room); fight != boss_fights_.end()) {
+        const DifficultyValues v = ngplus_difficulty(difficulty_in_force(difficulty_, fight->second), ngplus_);
+        now = {static_cast<std::uint8_t>(fight->second), v.boss_hp_pct, v.boss_damage_pct};
+      }
+    }
+    if (now == c.boss_told) continue;
+    c.boss_told = now;
+    send(id, kChannelSession, now);
+  }
 }
 
 DifficultyChoice Session::lobby_difficulty() const {
@@ -1929,6 +2000,8 @@ bool Session::set_scene(ConnectionId id, Connection& c, const std::string& scene
   const std::string left = std::exchange(c.scene, scene);
   hv_.place(c.number, scene);
   c.position.reset();  // the old scene's place means nothing here
+  c.boss_room.reset();
+  tell_boss_difficulty();
   c.replay_due = true;
   c.owners_told_at = now_us;
   drop_all_objects(id, c.number, present, now_us);
@@ -4546,6 +4619,7 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
     difficulty_ = lobby_difficulty();
     difficulty_set_by_ = 0;
     difficulty_told_ = {};
+    boss_fights_.clear();
     mod_settings_.reset();
     race_ = false;
     hv_.reset();
@@ -4592,7 +4666,10 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
     }
     recheck_world_waits(now_us);
   }
-  if (player_count() > 0) tell_difficulty_change(id);
+  if (player_count() > 0) {
+    tell_difficulty_change(id);
+    tell_boss_difficulty();
+  }
 }
 
 void Session::tick(std::uint64_t now_us) {

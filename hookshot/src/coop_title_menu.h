@@ -123,6 +123,7 @@ struct Options {
     bool same_network_open = true;    // the host's: on, the default, players from a private address join without
                                       // the join password; off (same_network_password = on), they need it too
     bool auto_rejoin = false;      // auto_rejoin (join the last friend's game again by itself: coop_auto_rejoin.h)
+    int damage_taken = 100;        // damage_taken (our own "Damage taken", percent: coop_difficulty.h)
     bool reconnect = true;         // reconnect = off (a dropped friend's game tried again even with auto_rejoin off:
                                    // on by default, defaults-0130; no menu row, the ini line only; never written)
     bool original_game = false;    // original_game (from the next start: the game as it came, coop_original.h)
@@ -481,22 +482,33 @@ public:
         std::uint8_t state = 0;      // its state byte
         std::uint64_t now_ms = 0;
     };
-    enum class Action { none, ask, done, gave_up };
+    // slow: the read runs past kSlowMs (said once; still watched, never asked twice while the game reads);
+    // stopped: past kSlowMs the game is idle with its list cleared (state 0): its read never ran, nothing more comes.
+    enum class Action { none, ask, done, slow, stopped };
     // Why nothing is asked yet (for a log line once per wait): nothing pending, no title, no manager, the game busy.
     enum class Wait { none, title, manager, busy };
     static constexpr std::uint8_t kRead = 4;            // the state byte once the game's read is done
-    static constexpr std::uint64_t kGiveUpMs = 10000;   // not read after this: said once, not asked again
+    static constexpr std::uint64_t kSlowMs = 10000;     // not read after this: said once, still watched (row 560)
 
     Action Step(const Input& in);
     // The ask could not be made (the game's reset said no: a save screen is busy): asked again at a later step.
-    void Refused() { asked_ = false; pending_ = true; }
+    void Refused() { asked_ = false; slow_ = false; pending_ = true; }
+    // The title was left (a new one set up): the way back to the title re-reads the list itself and its OpenTitle
+    // arranges the new title, so an ask still watched ends here. True when one was.
+    bool Left() {
+        const bool was = asked_;
+        asked_ = false, slow_ = false;
+        return was;
+    }
     bool pending() const { return pending_; }
     bool asked() const { return asked_; }
+    std::uint64_t asked_ms() const { return asked_ms_; }
     Wait waiting() const { return wait_; }
 
 private:
     bool pending_ = false;   // a switch happened, the game has not re-read its list since
     bool asked_ = false;
+    bool slow_ = false;      // past kSlowMs, said once
     Wait wait_ = Wait::none;
     std::uint64_t asked_ms_ = 0;
 };

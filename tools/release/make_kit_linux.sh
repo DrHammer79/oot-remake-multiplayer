@@ -23,7 +23,7 @@
 #   start-squadala.sh (the one start file; its old name start-oot-coop.sh is gone from v0.11.4 on: update.sh --tidy
 #   points the menu and Steam entries at start-squadala.sh), revert.sh (back to the version before the last update), uninstall-character-select.sh and reinstall-character-select.sh
 #   (Snail's mod out of the game, or made again: scripts/character-select.sh sets the answer, then the start runs), README.txt, VERSION.txt, MANIFEST.txt
-#   scripts/      start.sh, build.sh, charsel.sh, update.sh, collect-logs.sh, lib.sh, longshot-find.sh, longshot-install.sh,
+#   scripts/      start.sh, build.sh, charsel.sh, update.sh, collect-logs.sh, lib.sh, longshot-find.sh, longshot-install.sh, local-coop.sh,
 #                 apply_patch.py, coop.ini.template, squadala-builders.json and zstd (with --builders)
 #   data/         coop-options.ini, server/coop_server, longshot/ (PIN, LINUX.txt, patches/, hookshot_coop.so),
 #                 tools/puppet_pack/, docs/ (SETUP-LINUX.md, KNOWN-ISSUES.md), licenses/
@@ -67,7 +67,7 @@ linux_pin=$repo/hookshot/LINUX.txt
 name=Squadala-${release:-dev}-linux
 mkdir -p "$out" && out=$(cd "$out" && pwd)   # absolute: the zip step below runs inside it
 # The layout (design reports/design-kit-cleanup.md, phase K6; scripts/kit-layout.sh): "clean" = top holds
-# start-squadala.sh, collect-logs.sh, Tools/ and "Squadala files" (kit = home, every other file); "old" = the flat
+# start-squadala.sh, start-squadala-local-coop.sh, collect-logs.sh, Tools/ and "Squadala files" (kit = home, every other file); "old" = the flat
 # layout up to 0.14.0, built as the Linux bridge (its update.sh takes clean zips). One place says which: LAYOUT.txt.
 [[ -n $layout ]] || layout=$(tr -d '\r' <"$src/LAYOUT.txt" | sed -n 's/^layout=//p')
 [[ $layout == clean || $layout == old ]] || die "--layout: clean or old (linux-longshot/LAYOUT.txt), not '$layout'"
@@ -82,6 +82,7 @@ text() {   # text FROM TO: LF line ends
     tr -d '\r' <"$1" >"$2"
 }
 text "$src/start-squadala.sh" "$top/start-squadala.sh"
+text "$src/start-squadala-local-coop.sh" "$top/start-squadala-local-coop.sh"   # (local co-op: design-linux-local-coop P1)
 tools=$top/Tools
 if [[ $layout == clean ]]; then
     text "$src/collect-logs.sh" "$top/collect-logs.sh"
@@ -92,7 +93,7 @@ else
     tr -d '\r' <"$src/Tools/README.txt" | sed -e '/^This folder: /d' -e 's#"Squadala files/\([^"]*\)"#\1#g' -e 's#Tools/##g' >"$top/README.txt"
 fi
 for f in revert.sh uninstall-character-select.sh reinstall-character-select.sh; do text "$src/Tools/$f" "$tools/$f"; done
-for f in start.sh build.sh charsel.sh update.sh collect-logs.sh lib.sh kit-layout.sh character-select.sh longshot-find.sh longshot-install.sh; do
+for f in start.sh build.sh charsel.sh update.sh collect-logs.sh lib.sh kit-layout.sh character-select.sh longshot-find.sh longshot-install.sh local-coop.sh; do
     text "$src/scripts/$f" "$kit/scripts/$f"
 done
 if [[ -n $builders ]]; then
@@ -119,7 +120,7 @@ text "$repo/tools/release/kit/scripts/game-core-files.txt" "$kit/scripts/game-co
 text "$repo/tools/release/kit/coop.ini.template" "$kit/scripts/coop.ini.template"
 text "$repo/tools/release/kit/coop-options.ini" "$kit/data/coop-options.ini"
 cp -- "$repo/tools/release/kit/assets/squadala-icon.png" "$kit/data/squadala-icon.png"   # (the window and menu icon, start.sh)
-chmod 755 "$top/start-squadala.sh" "$tools"/*.sh "$kit"/scripts/*.sh
+chmod 755 "$top/start-squadala.sh" "$top/start-squadala-local-coop.sh" "$tools"/*.sh "$kit"/scripts/*.sh
 [[ $layout == old ]] || chmod 755 "$top/collect-logs.sh"
 install -m 755 "$server" "$kit/data/server/coop_server"
 install -m 644 "$module" "$kit/data/longshot/hookshot_coop.so"

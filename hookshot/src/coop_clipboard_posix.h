@@ -16,6 +16,8 @@
 #include <optional>
 #include <string>
 
+#include "coop_clipboard_jobs.h"   // (Done; the clipboard's thread, CopyLater / PasteLater)
+
 namespace CoopClipboard {
 
 // Puts `text` on the clipboard. False when no tool did it. Waits for the tool (up to 2 s): never on the game's
@@ -30,10 +32,6 @@ std::uint64_t PasteLater();
 // SDL's clipboard when this is SDL's thread (OnSdlThread) and it has text (trimmed as Paste); else nothing, at once.
 std::optional<std::string> PasteNow();
 // A job's result once it is done (and then forgotten); nothing while it runs. Copy: `ok`. Paste: `text`, as Paste.
-struct Done {
-    bool ok = false;
-    std::optional<std::string> text;
-};
 std::optional<Done> Take(std::uint64_t ticket);
 
 // What Paste gives back, at most: above the longest setting a paste goes into (coop_pause_files.h
