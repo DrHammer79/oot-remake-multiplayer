@@ -3381,6 +3381,19 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
         std::lock_guard lock(g_mutex);
         g_lobby_rows = b.menu_row;
     }
+    // (owner8: a field typed into on the tree's or the Lobby's page (co-op's menu's row, Say something): the list is its
+    // typing keys, the on-screen keyboard the pad types with (the pad block's g_menu_typing_lines), the field's name and
+    // text at its foot, as the list was before G3a put the tree's and the Lobby's pages first and the keys were never
+    // drawn again. The page stays the menu's own (raw): its list keeps the pad, the keys are not the Page's lines)
+    if (!mods && !v.typing_lines.empty()) {
+        lines = v.typing_lines;
+        picked = v.typing_key + 1;
+        pickable = 0;
+        for (std::size_t k = 1; k < lines.size() && k < 32; ++k) {
+            if (!lines[k].name.empty()) pickable |= 1u << k;
+        }
+        raw = true;
+    }
     {   // (the bridge's `menu` state: what this page draws now; DetailLines' own page rule, coop_pause_tab.cpp)
         CoopMenuState::Minus drawn;
         drawn.open = true;
@@ -4856,13 +4869,16 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                     if ((d & kPadY) != 0) menu_keys.push_back(0x08);
                     if ((d & kPadX) != 0 && kMenuKeys.caps) g_menu_caps = !g_menu_caps, g_page.Sound(CoopMenuNav::kSoundMove);
                     if ((d & kPadPlus) != 0) menu_keys.push_back(0x0D);
-                    const bool sel_ok = mv.selected >= 0 && static_cast<std::size_t>(mv.selected) < mv.rows.size();
+                    // (the keys' foot: the field typed into, its name and text: the Lobby's Say something from the
+                    // Lobby's page (owner8: co-op's menu's view is the tree's, not that page), else co-op's menu's row)
+                    const CoopPauseMenu::View fv = lobby_keys ? CoopLobbyTab::NativeNow().page : mv;
+                    const bool sel_ok = fv.selected >= 0 && static_cast<std::size_t>(fv.selected) < fv.rows.size();
                     std::vector<ListLine> lines = KeyLines(kMenuKeys, g_menu_key, g_menu_letter, g_menu_caps);
-                    lines[0] = {sel_ok ? mv.rows[static_cast<std::size_t>(mv.selected)].name : std::string("Type"),
-                                sel_ok ? mv.rows[static_cast<std::size_t>(mv.selected)].value : std::string()};
+                    lines[0] = {sel_ok ? fv.rows[static_cast<std::size_t>(fv.selected)].name : std::string("Type"),
+                                sel_ok ? fv.rows[static_cast<std::size_t>(fv.selected)].value : std::string()};
                     // (the field's text is the player's own, a letter is not the table's word; a mod setting's caption is the mod's)
                     lines[0].own_value = true;
-                    lines[0].own_name = sel_ok && mv.rows[static_cast<std::size_t>(mv.selected)].own_name;
+                    lines[0].own_name = sel_ok && fv.rows[static_cast<std::size_t>(fv.selected)].own_name;
                     const auto same = [](const std::vector<ListLine>& a, const std::vector<ListLine>& b) {
                         if (a.size() != b.size()) return false;
                         for (std::size_t i = 0; i < a.size(); ++i) {
