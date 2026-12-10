@@ -180,12 +180,11 @@ function Remove-SquadalaTree([string]$Path) {
 # the game cache leaves them (saves, user\, mods\ with the puppet pack, local players, coop.ini, the options, logs), plus
 # a player's own swapped DLL kept as <file>.yours (Save-KitGameExtras).
 $script:SquadalaV3KeepDirs = @('user', 'save', 'autotest-save', 'mods', 'local-players', 'nucleus-players', 'logs')
-$script:SquadalaV3KeepFiles = @('coop.ini', 'coop-options.ini', 'coop-player.ini', 'player-key.txt', 'longshot_options.ini',
-    'language.txt', 'control.json', 'game-files.txt')
+# (the player's files of that folder: kit-paths.ps1 $KitV3PlayerFiles, the one place that names a game file)
 function Test-SquadalaV3Keep([System.IO.FileSystemInfo]$Item) {
     if (Test-SquadalaDiskKeep $Item) { return $true }
     if ($Item -is [System.IO.DirectoryInfo]) { return $script:SquadalaV3KeepDirs -contains $Item.Name.ToLowerInvariant() }
-    return ($script:SquadalaV3KeepFiles -contains $Item.Name.ToLowerInvariant()) -or $Item.Name -like '*.yours'
+    return ($script:KitV3PlayerFiles -contains $Item.Name.ToLowerInvariant()) -or $Item.Name -like '*.yours'
 }
 
 # fix-update-disk-size-0141: what 0.13 built in this kit and 0.14 never uses, removed after Squadala's own game is built
