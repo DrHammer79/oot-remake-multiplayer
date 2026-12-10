@@ -1034,6 +1034,9 @@ public:
         std::vector<std::uint64_t> stray_players;
         Show shown = Show::show;  // design-forms-pvp-hit: Slot::shown (poses) and Slot::seen (drawn), for tests
         Show seen = Show::show;
+        // owner8 boomerang stun: their AS command now (its target's), "" none. What the body SHOWS while the pose copy
+        // moves it (anim_name is cleared then) or the game runs it (a real Player): CoopColors::ShownAnim reads it first.
+        std::string their_anim;
     };
     std::vector<SlotView> Slots() const;  // the calc thread, or tests
     // Every live puppet, for co-op's own Customize colours (coop_char_colours.h): its actor, its block's dress
