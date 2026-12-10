@@ -735,6 +735,12 @@ void AgreeStartTunic() {
     const char* set = std::getenv("LICHII_COOP_SELF_TUNIC");
     const std::string hint = set != nullptr ? set : "";
     const fs::path pack = LookDir().parent_path();
+    // fix-v4-pack-missing-0141: no pack at all is said as that, once, with what the kit's start said of it; the
+    // tile and tunic-file lines below would name a wrong cause (an old pack, a start without the launcher).
+    const std::string missing = CoopProfileMods::PackMissingLine(CoopRuntime::GameDir());
+    if (!missing.empty()) {
+        LOG_WARNING(Core, "{}", missing);
+    }
     // Your own tile (colour-agree packs), else an older pack's tile over the game's.
     std::string own = "Angin_Tile_S_Alb.";
     auto tile = ReadFile(pack / "romfs" / "Tex" / "Angin_Tile_S_Alb.bntx.zs");
@@ -749,7 +755,7 @@ void AgreeStartTunic() {
     if (tile) {
         LOG_INFO(Core, "coop: look: tunic texels from coop_look/green.bin; your own tile in the pack: {}",
                  own.empty() ? "Angin_Tile_A_Alb (an older pack's)" : "Angin_Tile_S_Alb");
-    } else {
+    } else if (missing.empty()) {
         LOG_WARNING(Core, "coop: look: no own tunic tile in the puppet pack's romfs/Tex (the kit's start puts it in: "
                           "Set-KitSelfTunic): your Link's tunic keeps the game's or a mod model's colours, the others "
                           "see yours");
@@ -769,7 +775,7 @@ void AgreeStartTunic() {
     const auto chosen = CoopHook::LoadSettings(ini, errors).color;
     std::error_code no_file;
     const bool painted = fs::exists(LookDir() / "green.bin", no_file);
-    const bool off = painted ? start != "green" : (chosen && TunicName(chosen) != start);
+    const bool off = missing.empty() && (painted ? start != "green" : (chosen && TunicName(chosen) != start));
     if (off && NucleusWrote(CoopFiles::ReadText(ini))) {
         LOG_INFO(Core, "coop: look: your Link starts in the puppet pack's {} tunic and is repainted in your colour, {}, "
                        "once the game's textures are found (a Nucleus game: its instances share the kit's pack)",
@@ -837,9 +843,11 @@ void StartModule() {
     std::error_code no_file;
     if (!fs::exists(LookDir().parent_path() / "coop_self" / "green.Angin_Tile_S_Alb.bntx.zs", no_file)) {
         host.file = [](const std::string&) -> std::optional<std::vector<std::uint8_t>> { return std::nullopt; };
-        LOG_WARNING(Core, "coop: look: the puppet pack is older than this module (no own green tunic copies): your "
-                          "Link's tunic colour is not changed in the game, so the Kokiri keep theirs (make the "
-                          "puppet pack again; the others see your colour all the same)");
+        if (CoopProfileMods::PackPresent(CoopRuntime::GameDir())) {   // (no pack: AgreeStartTunic said so)
+            LOG_WARNING(Core, "coop: look: the puppet pack is older than this module (no own green tunic copies): "
+                              "your Link's tunic colour is not changed in the game, so the Kokiri keep theirs (make "
+                              "the puppet pack again; the others see your colour all the same)");
+        }
     }
     host.log = [](const std::string& line) { LOG_INFO(Core, "{}", line); };
     if (const char* self = std::getenv("LICHII_COOP_SELF_TUNIC")) {
