@@ -47,6 +47,8 @@ echo "the game of ${prof##*/}"
 [[ ${FAKE_DIE-} == "${prof##*/}" ]] && exit 3
 "$FAKE_GAME" "${FAKE_SECONDS:-3}" &
 wait $!
+[[ ${FAKE_EXIT-} == "${prof##*/}:"* ]] && exit "${FAKE_EXIT#*:}"
+exit 0
 EOF
 chmod +x "$prog"
 export SQUADALA_PROGRAM=$prog SQUADALA_PROFILE=$SQUADALA_HOME/profile SQUADALA_CACHE=$tmp/cache
@@ -83,6 +85,20 @@ check 'shape: 4 players = quarters; Steam Deck 1280x800 two = 640x720; too small
     grep -qx HOS_OUTPUT_RES=960x456 <<<"$(local_coop_shape 1920 1080 4 4)" &&
     grep -qx HOS_ASPECT=960:460 <<<"$(local_coop_shape 1920 1080 4 4)" &&
     grep -qx HOS_WINDOW_SIZE=640x720 <<<"$(local_coop_shape 1280 800 2 2)" && [ -z "$(local_coop_shape 1280 800 4 1)" ]'
+# A long xrandr (several outputs, hundreds of modes: more than one pipe write) under start.sh's set -euo pipefail.
+mkdir -p "$tmp/xr"
+{ echo '#!/usr/bin/env bash'; echo 'echo "Screen 0: minimum 8 x 8, current 4480 x 1440, maximum 32767 x 32767"'
+  echo 'echo "DP-1 connected 1920x1080+0+0 (normal left inverted right x axis y axis) 527mm x 296mm"'
+  echo 'for ((i = 0; i < 400; i++)); do echo "   $((800 + i))x600     60.00 +  59.94    50.00    30.00    29.97    25.00    24.00  "; done'
+  echo 'echo "HDMI-1 connected primary 2560x1440+1920+0 (normal left inverted right x axis y axis) 597mm x 336mm"'
+  echo 'for ((i = 0; i < 400; i++)); do echo "   $((800 + i))x700     60.00 +  59.94  "; done'
+  echo 'echo "DP-2 disconnected (normal left inverted right x axis y axis)"'; } >"$tmp/xr/xrandr"
+chmod +x "$tmp/xr/xrandr"
+check 'screen: a long xrandr under set -euo pipefail: the primary output (not the first), no SIGPIPE loss' lc '
+    set -euo pipefail; unset KIT_LOCAL_SCREEN; DISPLAY=:0 PATH='"$tmp/xr"':$PATH; s=$(local_coop_screen); [[ $s == "2560 1440" ]]'
+sed -i 's/ primary / /' "$tmp/xr/xrandr"
+check 'screen: no primary output: the first connected one' lc '
+    set -euo pipefail; unset KIT_LOCAL_SCREEN; DISPLAY=:0 PATH='"$tmp/xr"':$PATH; s=$(local_coop_screen); [[ $s == "1920 1080" ]]'
 check 'screen: none without X or xrandr (each game its own size)' lc 'unset KIT_LOCAL_SCREEN DISPLAY; ! local_coop_screen'
 
 # --- player 2's profile, mods and files ---------------------------------------------------------------------------------
@@ -159,6 +175,18 @@ check 'local_fps 30: game 1 HOS_FPS_MAX=30, game 2 frame_rate_cap=-1; its colour
     ! grep -q HOS_ASPECT "$1/profile.env" && ! grep -q output_res "$1/profile.args"' _ "$FAKE_DIR"
 check 'a game 2 that closes at once: its code and log said, game 1 plays on (code 0)' bash -c '[ "$(cat "$1/code")" = 0 ] &&
     grep -q "game 2 closed (code 3). Its log: .*game-output-player2.log" "$1/out"' _ "$tmp"
+
+start 2 FAKE_EXIT=profile:2
+check 'game 1 ends with its own code 2: code 2, game 2 had started, the session end said' bash -c '[ "$(cat "$1/code")" = 2 ] &&
+    grep -q "game 1 closed (code 2): the session ended" "$1/out" && [ -e "$2/profileB.args" ]' _ "$tmp" "$FAKE_DIR"
+check 'game 1 code 2: LOCAL_COOP_SOLO stays empty (start.sh opens no extra solo game)' lc '
+    export FAKE_EXIT=profile:2; LOCAL_COOP_SOLO=x; c=0; local_coop_start 2 >/dev/null 2>&1 || c=$?; ((c == 2)) && [[ -z $LOCAL_COOP_SOLO ]]'
+check 'no python3: LOCAL_COOP_SOLO=1, no game started, the reason said' lc '
+    command() { [[ ${2-} == python3 ]] && return 1; builtin command "$@"; }
+    rm -f "$FAKE_DIR"/*; local_coop_start 2 >"$FAKE_DIR/out" 2>&1 || true; grep -q "needs Python 3" "$FAKE_DIR/out" &&
+    [[ $LOCAL_COOP_SOLO == 1 ]] && [[ ! -e $FAKE_DIR/profile.args ]]'
+check 'start.sh: the solo fall-back follows LOCAL_COOP_SOLO, not an exit code' bash -c '
+    grep -qF "if [[ -z \$LOCAL_COOP_SOLO ]]; then" "$1" && ! grep -q "code != 2" "$1"' _ "$src/scripts/start.sh"
 
 # --- the start files --------------------------------------------------------------------------------------------------
 mkdir -p "$tmp/top"

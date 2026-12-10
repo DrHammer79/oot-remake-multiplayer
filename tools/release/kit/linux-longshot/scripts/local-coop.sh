@@ -217,10 +217,14 @@ local_coop_player_files() {   # DIR PLAYER PORT PASSWORD
 local_coop_screen() {
     if [[ -n ${KIT_LOCAL_SCREEN-} ]]; then printf '%s\n' "$KIT_LOCAL_SCREEN"; return 0; fi
     [[ -n ${DISPLAY-} ]] && command -v xrandr >/dev/null 2>&1 || return 1
-    xrandr --current 2>/dev/null | awk '
-        / connected/ { for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]+x[0-9]+\+/) { split($i, a, /[x+]/)
-            if ($0 ~ / primary /) { print a[1], a[2]; found = 1; exit } if (!first) first = a[1] " " a[2] } }
-        END { if (!found && first) print first; exit !(found || first) }'
+    # (xrandr read whole first and awk reads to the end: an awk that quits early under start.sh's pipefail kills a long
+    # xrandr with SIGPIPE, and the pipe's code 141 threw the size away)
+    local out
+    out=$(xrandr --current 2>/dev/null) || return 1
+    awk '
+        !found && / connected/ { for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]+x[0-9]+\+/) { split($i, a, /[x+]/)
+            if ($0 ~ / primary /) { primary = a[1] " " a[2]; found = 1 } else if (!first) first = a[1] " " a[2]; break } }
+        END { if (found) print primary; else if (first) print first; exit !(found || first) }' <<<"$out"
 }
 
 # local_coop_shape W H COUNT PLAYER: the switches for one game's window (Get-KitLocalShapeEnv over the tile of
@@ -329,14 +333,18 @@ local_coop_launch() {
     LOCAL_COOP_PID=$!
 }
 
-# local_coop_start N: the whole start (Start-KitLocalCoopV4). Its exit code: game 1's.
+# local_coop_start N: the whole start (Start-KitLocalCoopV4). Its exit code: game 1's (any number, 2 too). When it could
+# not start local co-op and the solo game should open instead, it says why and sets LOCAL_COOP_SOLO=1 (out of band:
+# no exit code of game 1 can be mistaken for it).
 local_coop_start() {
     local n=$1 py main dir port pw fps screen p shape code=0 alive t
     local -a dirs=() logs=() pids=() closed=()
+    LOCAL_COOP_SOLO=
     py=$(command -v python3 || true)
     if [[ -z $py ]]; then
         warn 'Local co-op needs Python 3 (python3) on this PC: this start opens one game.'
-        return 2
+        LOCAL_COOP_SOLO=1
+        return 1
     fi
     main=$SQUADALA_PROFILE
     port=$(local_coop_port "$py")

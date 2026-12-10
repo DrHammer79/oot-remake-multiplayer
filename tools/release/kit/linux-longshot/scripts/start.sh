@@ -290,7 +290,10 @@ if ((v4)); then
     if [[ -n $py && -f $KIT/scripts/problem_report.py ]]; then
         "$py" -I -B "$KIT/scripts/problem_report.py" --kit "$KIT" at-start || true
     fi
-    step 'Starting the game: Host or Join in its menu (Multiplayer)'
+    case ${OOT_COOP_LOCAL_PLAYERS-} in
+        2 | 3 | 4) step "Starting local co-op: $OOT_COOP_LOCAL_PLAYERS games, game 1 hosts and the others join it" ;;
+        *) step 'Starting the game: Host or Join in its menu (Multiplayer)' ;;
+    esac
     export LONGSHOT_NO_UPDATE_CHECK=1 OOT_COOP_KIT=$DATA LONGSHOT_CACHE=$SQUADALA_CACHE
     kit_window_env
     kit_steam_input_hint
@@ -319,9 +322,9 @@ if ((v4)); then
             if local_coop_gamescope; then
                 warn 'Local co-op on one Steam Deck needs Desktop Mode (or a docked screen in Desktop Mode): Game Mode shows one game window at a time. This start opens one game.'
             else
-                code=0
+                code=0 LOCAL_COOP_SOLO=
                 local_coop_start "$local_n" || code=$?
-                if ((code != 2)); then   # (2: it said why it could not start; the solo game below)
+                if [[ -z $LOCAL_COOP_SOLO ]]; then   # (LOCAL_COOP_SOLO=1: it said why it could not start; the solo game below)
                     if [[ -n $py && -f $KIT/scripts/problem_report.py ]] && grep -qs '"send": "on"' "$LOGS/problem-send.json"; then
                         "$py" -I -B "$KIT/scripts/problem_report.py" --kit "$KIT" after-game-bg >/dev/null 2>&1 9>&- || true
                     fi
