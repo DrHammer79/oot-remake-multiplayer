@@ -1,6 +1,6 @@
 coop: v4 Longshot Settings opens the Insert menu (v3 0037): game_insert_menu_show through the bridge's host_sym
 
-Base: Longshot v4.1.0 + patches-v4 0001-0040. Apply with: git apply hookshot/patches-v4/0041-coop-v4-longshot-menu.patch
+Base: Longshot v4.1.0 + patches-v4 0001-0044. Apply with: git apply hookshot/patches-v4/0045-coop-v4-longshot-menu.patch
 
 The pause menu's System page has the co-op button Longshot Settings (oot-remake-multiplayer hookshot/src
 coop_pause_tab_module.cpp OpenLongshotMenu). On v3 it opens Longshot's own menu through hos_coop_menu_wanted's
@@ -19,7 +19,7 @@ index 6cb659117..8cb6a826b 100644
      c_int::from(menu::is_open())
  }
  
-+/// (co-op patch-v4 0041) Opens the Insert menu as its key opens it (`Menu::open`: once, an open one stays open): the
++/// (co-op patch-v4 0045) Opens the Insert menu as its key opens it (`Menu::open`: once, an open one stays open): the
 +/// co-op pause menu's Longshot Settings button, through the bridge's host_sym. Any thread.
 +#[unsafe(no_mangle)]
 +pub extern "C" fn game_insert_menu_show() {
@@ -37,7 +37,7 @@ index 0fabff912..6871aee69 100644
  // Whether the Insert menu is open, 1 or 0. Any thread.
  int game_insert_menu_open(void);
  
-+// (co-op patch-v4 0041) Opens the Insert menu as its key opens it (an open one stays open). Any thread.
++// (co-op patch-v4 0045) Opens the Insert menu as its key opens it (an open one stays open). Any thread.
 +void game_insert_menu_show(void);
 +
  // A present's start, before the renderer takes the UI's keys: the menu's keys and buttons taken and acted on
@@ -51,7 +51,7 @@ index 4a94d173b..aa2dc5485 100644
      {"hos_coop_pad_info", (void *)hos_coop_pad_info},                 /* (patch-v4 0029: host/nn_hid.c) */
      {"hos_coop_pad_read", (void *)hos_coop_pad_read},
      {"hos_coop_pad_take", (void *)hos_coop_pad_take},
-+    /* (patch-v4 0041) the pause menu's Longshot Settings button opens the Insert menu (game/game.h; v3's patch 0037
++    /* (patch-v4 0045) the pause menu's Longshot Settings button opens the Insert menu (game/game.h; v3's patch 0037
 +       HOS_COOP_MENU_WANT_LONGSHOT has no reader in v4: no hos_coop_menu tabs there) */
 +    {"game_insert_menu_show", (void *)game_insert_menu_show},
  };
