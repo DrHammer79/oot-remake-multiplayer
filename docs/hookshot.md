@@ -431,7 +431,7 @@ Why that parent is short (row 500 Part B) is not known yet. The module logs it (
 no game patch): once a minute and as each scene load starts, `coop: memory: ui screens' heap <heap> class main+<vtable>
 name "<name>" size <n> KB, free <n> KB, largest block <n> KB, screens <made> made of <kinds>` (the parent every screen
 heap comes out of; free and largest only for the heap classes whose numbers are plain fields or a bounded block list), and
-`coop: memory: screen heap "<screen>" <n> KB` / `... gone` for each screen heap that came, changed size or went since
+`coop: memory: screen heap "<screen>" <n> KB at 0x<start>-0x<end>` / `... gone` for each screen heap that came, changed size or went since
 the last time (at most 3000 such lines a run). Plain guest reads off the game's thread: no lock, no game call, no write;
 build e0f3ccfa only; a failed read writes nothing. Solo too. Tests: `tests/hookshot/ui_heap_test.cpp`.
 
@@ -471,6 +471,37 @@ classes test the slot before they make anything (main+0x28e8ae4, main+0x9c1624, 
 as it is, and `ExecuteWaitLoadScreen` ends on its first step. Every other screen unloads as shipped. Build e0f3ccfa only,
 every word checked. The game's log says `coop: screens: LoadingFade_00 kept: an unload of it skipped (<n> so far ...)`
 the first time and each 64th. Tests: `tools/hookshot/tests/test_loading_fade_keep.py`.
+
+## Character Select's screens freed
+
+Patch 0087 (`nx2/coop_charsel_screens_free.py`, crash-0140-13: a crash at an in-game Load). Character Select's
+`CharacterMenu_00` (2991 KB with his own Common.bntx, 766 KB with DualSense_Standard's) and `CharacterCustomize_00`
+(597 KB) stay made after his page is closed (see "Loading screen kept"). Every screen made on demand with no
+`HeapInitialSize` takes StaticScreenHeap's largest free block (main+0x9c00b0, size 0 -> `[parent+0x90]`) and shrinks
+after its build. In the owner's crash (0.14.0 test 13) the live screen heaps were 26880 KB of 29244 (40 screens: the
+pause menu's MapMenu_00 6335, PlusMenu_00 3647, MenuOverlay_00 1497; ours CoopTalk_00 1293 and CoopFormSwap_00 748;
+his CharacterMenu_00 2991), and the in-game Load's `SystemLoadList_00` got a 10.7 KB block right below
+CharacterMenu_00's reverse heap: a 0x2c0-byte array came back null and the game wrote to guest 0x98.
+
+Every on-demand make comes to main+0x9c1670 (maker, name hash, w2), from the load nodes (main+0x9c15c0) and through
+main+0x3bc7230. The guard at main+0x9c1688 (`mov x19, x0`, before the maker's lock at main+0x9c1698): when the screen
+asked for is not one of his, each of his two screens that is made and closed (state u8 +0x1a6 0 and pending s8 +0x1a5 not
+above 0: `SeqSelectorScreenOpenCloseState`'s Closed, main+0x33036a0) is unloaded through main+0xe44720(maker, hash, 0),
+as the game's own unload nodes call it; neither when either is up (his Characters and customize pages go back to each
+other). His load nodes test the slot and make the screen again when he next opens it. The registers x0 to x18 and x30
+are put back, then the replaced mov runs. Log: `coop: screens: <name> freed before another screen is made ...` (the
+first time and each 64th). Tests: `tools/hookshot/tests/test_charsel_screens_free.py` (the C harness needs a C compiler).
+
+Margin (owner's crash numbers): the freed reverse heap and the 10.7 KB block below it make one block of about 3015 KB at
+the heap's top (StaticScreenHeap ends 0x1080166a88; the 10.7 KB block ended 3004 KB below it). The in-game Load needs
+SystemLoadList_00 1722 KB, then the question SystemSaveLoad_00 1253 KB and SystemWindow_00 105 KB (both seen made
+together with the list at the title). Live total after the free: 23889 KB, so 5355 KB free in all, 3080 KB needed.
+
+On Longshot v4: `patches-v4/0043-coop-v4-charsel-screens-free.patch`, a `replace` site `coop.screens.charselFree` on the
+same `mov x19, x0` (f_809e1670 +0x18; Longshot names the function `saves.screenLoad`), its handler
+`hos_coop_site_charsel_free` in host/coop_bridge.c the same guard with `game_call` (the name lookup, then the unload
+f_80e64720), build e0f3ccfa only. The v4 game's logs give the same heap numbers (StaticScreenHeap 29244 KB, CoopTalk_00
+1293, CoopFormSwap_00 748, CharacterMenu_00 2991), so the same crash and the same margin.
 
 ## Emulator and Hookshot players together
 

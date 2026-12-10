@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -49,11 +50,25 @@ std::vector<std::string> PackManifestTexts();
 // Row 316: the pack's item copies as the puppets have them (PlannerSettings::look_items; none with
 // LICHII_COOP_LOOK_ITEMS=0 or off), for the fairies' Dm_Npc_Navi copies (coop_fairy.cpp).
 CoopPuppet::LookItems LookItems();
-std::map<std::uint16_t, std::uint16_t> CharacterFiles();
-// Our own pick's map (rows 239/240/241, row 519 3.2): the Character Select mod's own romfs/Model files by stored number
-// (coop_char_ages.h OwnFiles), whatever the pack has; no such mod: empty (Link); its list unreadable: nothing (unknown:
-// picks are kept). CharacterFiles() (the pack's) is only for other players' puppets. coop_puppet_config.cpp.
-std::optional<std::map<std::uint16_t, std::uint16_t>> OwnCharacterFiles();
+// What the mods folders hold of the Character Select characters. Scanned on a worker thread (coop_background_scan.h):
+// the game's threads never read these files themselves.
+struct CharacterScan {
+    // Our own pick's map (rows 239/240/241, row 519 3.2): the Character Select mod's own romfs/Model files by stored
+    // number (coop_char_ages.h OwnFiles), whatever the pack has; no such mod: empty (Link); its list unreadable:
+    // nothing (unknown: picks are kept).
+    std::optional<std::map<std::uint16_t, std::uint16_t>> own;
+    std::string list;   // the Character Select mod's characters.json text, or empty (coop_char_ages.h ParseCharacters)
+    std::map<std::uint16_t, std::uint16_t> pack;   // the puppet pack's map: only for other players' puppets
+    bool has_pack = false;                         // HasPack
+};
+void RescanCharacters();   // asks for a new scan; returns at once
+// Ends the scan's worker and waits for it (CoopHook::Shutdown): Rescan does nothing afterwards, CharactersWait no longer
+// waits.
+void StopCharacterScans();
+std::shared_ptr<const CharacterScan> Characters();   // the last scan, or null before the first; never waits
+// As Characters, but waits for the first scan when none has finished (the save fix and the menu, which need an answer);
+// null only when it failed.
+std::shared_ptr<const CharacterScan> CharactersWait();
 // Row 519 (3.5): coop-charsel-values.txt's text (tools/puppet_pack/merge_tables.py write_charsel_values, beside the mods
 // where ModRoots look; the first found), or nothing.
 std::optional<std::string> CharselValuesText();
@@ -62,8 +77,6 @@ std::optional<std::string> CharselValuesText();
 // mod's folder ("coop-charsel-wanted 1", then "pick <n>"), so the kit's next start downloads them by default
 // (kit-paths.ps1 Get-KitCharacterSelectWanted; it removes the note once it has asked). No such mod or pick <= 0: nothing.
 void NoteWantedPick(std::int32_t pick);
-// The Character Select mod's characters.json text, or empty (coop_char_ages.h ParseCharacters reads it).
-std::string CharacterListText();
 #endif
 
 }  // namespace CoopPuppetConfig

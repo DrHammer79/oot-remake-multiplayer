@@ -133,7 +133,8 @@ sha=$(sha256sum "$appimage" | cut -d' ' -f1)
 
 kit="$tmp/OoT Coop kit"   # (a space in the path, as players' folders have)
 mkdir -p "$kit/scripts" "$kit/data/longshot/patches" "$kit/data/server" "$kit/data/tools/puppet_pack"
-cp "$src/start-squadala.sh" "$src/README.txt" "$src/revert.sh" "$src/uninstall-character-select.sh" "$src/reinstall-character-select.sh" "$kit/"
+# (the old flat layout with the new scripts: the Linux bridge, make_kit_linux.sh --layout old; the clean layout: linux_update_layout_test.sh)
+cp "$src/start-squadala.sh" "$src/Tools/README.txt" "$src/Tools/revert.sh" "$src/Tools/uninstall-character-select.sh" "$src/Tools/reinstall-character-select.sh" "$kit/"
 check "the kit has one start file (no start-oot-coop.sh from v0.11.4 on)" [ ! -e "$src/start-oot-coop.sh" ]
 cp "$src"/scripts/*.sh "$src/scripts/problem_report.py" "$release/kit/scripts/apply_patch.py" "$kit/scripts/"
 cp "$release/kit/coop.ini.template" "$kit/scripts/"
@@ -1410,6 +1411,34 @@ bash "$kit/scripts/collect-logs.sh" >"$tmp/logs4.txt" 2>&1
 out=$(ls "$kit"/coop-logs-*.zip 2>/dev/null | head -n1)
 check 'collect-logs: game-output.log goes in and counts as the game log (row 433)' bash -c 'python3 -c "import sys, zipfile; print(*zipfile.ZipFile(sys.argv[1]).namelist(), sep=chr(10))" "$1" | grep -qx "logs/game-output.log" && ! grep -q "not in this file" "$2"' _ "$out" "$tmp/logs4.txt"
 rm -f "$D/logs/game-output.log" "$kit"/coop-logs-*.zip
+# fix-collect-logs-budget: the game logs' copies are thinned (Longshot's statistics: the first 3 of each and one in 30
+# after, all of the last 3000 lines), cut to their caps (start and end kept, one marker), and each takes from the 48
+# budget what it kept, not its cap. OOT_COOP_LOG_UNIT=1024: caps 20/6/1 KB, budget 48 KB. The newest logs are small
+# (2 KB each, 4 KB of the budget), so all four runs before them get their 6 KB (charged by cap, .3 and .4 got 1 KB).
+printf 'coop: joined 192.168.1.20\n%.0s' $(seq 80) >"$D/game/longshot_log.txt"
+printf 'coop: module loaded\n%.0s' $(seq 100) >"$D/logs/game-output.log"
+for n in 1 2 3 4; do
+    { echo "coop: run $n started at 192.168.1.20"
+      awk 'BEGIN { for (i = 1; i <= 5000; i++) printf "[hos host] vk: %d presents, %d.5 fps\n", i * 120, i }'
+      echo "CRASH END run $n"; } >"$D/game/longshot_log.$n.txt"
+    touch -d "-$n min" "$D/game/longshot_log.$n.txt"
+done
+OOT_COOP_LOG_UNIT=1024 bash "$kit/scripts/collect-logs.sh" >"$tmp/logs5.txt" 2>&1
+out=$(ls "$kit"/coop-logs-*.zip 2>/dev/null | head -n1)
+check 'collect-logs budget: a zip' [ -n "$out" ]
+if [[ -n $out ]]; then
+    mkdir -p "$tmp/logs5" && python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$out" "$tmp/logs5"
+    check 'collect-logs budget: the small newest logs are whole (no header, no marker)' bash -c \
+        '[ "$(wc -l <"$1")" -eq 80 ] && [ "$(wc -l <"$2")" -eq 100 ] && ! grep -q "^collect-logs:" "$1" "$2"' _ "$tmp/logs5/game/longshot_log.txt" "$tmp/logs5/logs/game-output.log"
+    for n in 1 2 3 4; do
+        f=$tmp/logs5/game/longshot_log.$n.txt
+        check "collect-logs budget: run .$n thinned (header first), its start and end kept, one marker" bash -c \
+            'head -n1 "$1" | grep -q "^collect-logs: [0-9]* lines of the emulator.s repeated statistics" && sed -n 2p "$1" | grep -q "^coop: run $2 started at <lan-1>" && [ "$(tail -n1 "$1")" = "CRASH END run $2" ] && [ "$(grep -c "^collect-logs: \.\.\. " "$1")" -eq 1 ]' _ "$f" "$n"
+        check "collect-logs budget: run .$n gets its whole 6 KB cap, not the 1 KB floor ($(wc -c <"$f") bytes)" bash -c \
+            's=$(wc -c <"$1"); [ "$s" -gt 5500 ] && [ "$s" -lt 6600 ]' _ "$f"
+    done
+fi
+rm -f "$D/game/longshot_log.txt" "$D"/game/longshot_log.[1-4].txt "$D/logs/game-output.log" "$kit"/coop-logs-*.zip
 
 # --- The real make_kit_linux.sh: its MANIFEST.txt lists only files that are in the kit (Linux only: ELF stand-ins) ---
 if [[ $(uname -s) == Linux ]]; then
@@ -1420,21 +1449,49 @@ if [[ $(uname -s) == Linux ]]; then
     so=$(ls /lib/x86_64-linux-gnu/libc.so.6 /usr/lib/x86_64-linux-gnu/libm.so.6 2>/dev/null | head -n1)
     cp "$so" "$mk/hookshot_coop.so"
     cp "$(command -v ls)" "$mk/coop_server"
-    bash "$release/make_kit_linux.sh" --module "$mk/hookshot_coop.so" --server "$mk/coop_server" --licenses "$mk/build"         --release v0.0.0-test --out "$mk/out" --no-zip >"$tmp/mk.txt" 2>&1 || tail -n5 "$tmp/mk.txt"
-    mkit=$mk/out/Squadala-v0.0.0-test-linux
-    check 'make_kit_linux.sh: a kit was built' [ -f "$mkit/MANIFEST.txt" ]
-    check 'make_kit_linux.sh: MANIFEST.txt names no MANIFEST.txt.tmp' bash -c '! grep -q "MANIFEST.txt.tmp" "$1/MANIFEST.txt"' _ "$mkit"
-    check 'make_kit_linux.sh: MANIFEST.txt lists MANIFEST.txt once and every file it names is in the kit' bash -c         '[ "$(grep -cx MANIFEST.txt "$1/MANIFEST.txt")" = 1 ] && ! grep -v "^#" "$1/MANIFEST.txt" | while IFS= read -r f; do [ -f "$1/$f" ] || echo "$f"; done | grep -q .' _ "$mkit"
-    check 'make_kit_linux.sh: no temp file left in the kit' bash -c '[ -z "$(find "$1" -name "*.tmp")" ]' _ "$mkit"
-    # row 489: every kit 0.12.0-0.13.1 had voices.py but not the voice table it reads (Character Select made no voices)
-    check 'make_kit_linux.sh: voice_table.json is in the kit beside voices.py, byte for byte, and in MANIFEST.txt' bash -c \
-        'cmp -s "$2/tools/puppet_pack/voice_table.json" "$1/data/tools/puppet_pack/voice_table.json" && [ -f "$1/data/tools/puppet_pack/voices.py" ] && grep -qx "data/tools/puppet_pack/voice_table.json" "$1/MANIFEST.txt"' _ "$mkit" "$repo"
+    # Both layouts (K6): clean (LAYOUT.txt) and old (the Linux bridge); with a zip when this PC has zip.
+    zarg=--no-zip
+    command -v zip >/dev/null && zarg=
+    for lay in clean old; do
+        bash "$release/make_kit_linux.sh" --module "$mk/hookshot_coop.so" --server "$mk/coop_server" --licenses "$mk/build" \
+            --release v0.0.0-test --out "$mk/out-$lay" --layout $lay $zarg >"$tmp/mk.txt" 2>&1 || tail -n5 "$tmp/mk.txt"
+        mtop=$mk/out-$lay/Squadala-v0.0.0-test-linux mkit=$mtop pre=
+        [[ $lay == clean ]] && { mkit="$mtop/Squadala files"; pre='Squadala files/'; }
+        check "make_kit_linux.sh $lay: a kit was built" [ -f "$mkit/MANIFEST.txt" ]
+        check "make_kit_linux.sh $lay: MANIFEST.txt names no MANIFEST.txt.tmp" bash -c '! grep -q "MANIFEST.txt.tmp" "$1/MANIFEST.txt"' _ "$mkit"
+        check "make_kit_linux.sh $lay: MANIFEST.txt lists itself once and every file of the folder, top-relative" bash -c \
+            '[ "$(grep -cxF -- "${3}MANIFEST.txt" "$1/MANIFEST.txt")" = 1 ] && diff <(grep -v "^#" "$1/MANIFEST.txt") <(cd "$2" && find . -type f | sed "s|^\./||" | LC_ALL=C sort)' _ "$mkit" "$mtop" "$pre"
+        check "make_kit_linux.sh $lay: no temp file left in the kit" bash -c '[ -z "$(find "$1" -name "*.tmp")" ]' _ "$mtop"
+        # row 489: every kit 0.12.0-0.13.1 had voices.py but not the voice table it reads (Character Select made no voices)
+        check "make_kit_linux.sh $lay: voice_table.json is in the kit beside voices.py, byte for byte, and in MANIFEST.txt" bash -c \
+            'cmp -s "$2/tools/puppet_pack/voice_table.json" "$1/data/tools/puppet_pack/voice_table.json" && [ -f "$1/data/tools/puppet_pack/voices.py" ] && grep -qxF -- "${3}data/tools/puppet_pack/voice_table.json" "$1/MANIFEST.txt"' _ "$mkit" "$repo" "$pre"
+        check "make_kit_linux.sh $lay: scripts/kit-layout.sh is in it (the layout move, also in the bridge)" [ -f "$mkit/scripts/kit-layout.sh" ]
+        if [[ $lay == clean ]]; then
+            check 'make_kit_linux.sh clean: the top is start-squadala.sh, collect-logs.sh, Tools, "Squadala files"' \
+                [ "$(cd "$mtop" && ls -A | LC_ALL=C sort | tr '\n' '|')" = 'Squadala files|Tools|collect-logs.sh|start-squadala.sh|' ]
+            check 'make_kit_linux.sh clean: Tools holds README.txt, revert.sh and the Character Select files, executable' bash -c \
+                '[ "$(cd "$1/Tools" && ls | tr "\n" "|")" = "README.txt|reinstall-character-select.sh|revert.sh|uninstall-character-select.sh|" ] && [ -x "$1/Tools/revert.sh" ] && [ -x "$1/collect-logs.sh" ]' _ "$mtop"
+        else
+            check 'make_kit_linux.sh old: the flat top of 0.14.0 (revert.sh, README.txt, VERSION.txt at the top; no Tools)' bash -c \
+                '[ -x "$1/revert.sh" ] && [ -f "$1/README.txt" ] && [ -f "$1/VERSION.txt" ] && [ ! -e "$1/Tools" ] && [ ! -e "$1/Squadala files" ] && ! grep -q "Tools/\|Squadala files/" "$1/README.txt"' _ "$mtop"
+        fi
+        if [[ -z $zarg ]]; then
+            z=$mk/out-$lay/Squadala-v0.0.0-test-linux
+            if [[ $lay == clean ]]; then
+                check 'make_kit_linux.sh clean: the checksum is Squadala-<tag>-linux.sha256 (no .zip.sha256)' bash -c \
+                    '[ -f "$1.sha256" ] && [ ! -e "$1.zip.sha256" ] && grep -qx "[0-9a-f]\{64\}  ${1##*/}.zip" "$1.sha256"' _ "$z"
+            else
+                check 'make_kit_linux.sh old: the checksum is Squadala-<tag>-linux.zip.sha256 (what 0.11.3-0.14.0 updaters take)' bash -c \
+                    '[ -f "$1.zip.sha256" ] && [ ! -e "$1.sha256" ]' _ "$z"
+            fi
+        fi
+    done
 else
     echo "skip make_kit_linux.sh cases (not Linux)"
 fi
 
 # --- The scripts parse ---------------------------------------------------------------------
-for f in "$src/start-squadala.sh" "$src"/scripts/*.sh "$release/make_kit_linux.sh"; do
+for f in "$src/start-squadala.sh" "$src/collect-logs.sh" "$src"/Tools/*.sh "$src"/scripts/*.sh "$release/make_kit_linux.sh"; do
     check "bash -n ${f#"$repo"/}" bash -n "$f"
 done
 

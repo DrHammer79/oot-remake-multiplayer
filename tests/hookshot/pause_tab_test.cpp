@@ -2983,33 +2983,175 @@ TEST_CASE("pause tab: co-op's menu's list says its count when it scrolls (row 36
     CHECK(foot.value.ends_with(" >"));
 }
 
-TEST_CASE("pause tab: the list's lines move up one place and the heading's pane to the foot (row 365)") {
-    // (pause_menu.py: the rows ROW_STEP -172 apart from ROW_TOP 420, eight panes)
-    std::array<float, kMenuMost + 1> ys{};
-    for (int i = 0; i <= kMenuMost; ++i) ys[static_cast<std::size_t>(i)] = 420.0f - 172.0f * static_cast<float>(i);
-    const std::uint32_t all = (1u << (kMenuMost + 1)) - 1u;
-    const ListPlaces p = FootHeadingPlaces(ys, all);
-    REQUIRE(p.ok);
-    CHECK(p.y[1] == 420.0f);                                    // (line 1 on the top row)
-    CHECK(p.y[2] == 420.0f - 172.0f);
-    CHECK(p.y[0] == 420.0f - 172.0f * kMenuMost);               // (the heading's pane at the foot)
-    CHECK(p.head_drop == -172.0f * kMenuMost);
-    // (a layout opened again: the panes where the first call put them; the same places again)
-    const ListPlaces again = FootHeadingPlaces(p.y, all);
-    REQUIRE(again.ok);
-    CHECK(again.y == p.y);
-    CHECK(again.head_drop == p.head_drop);
-    // (seven panes, no Pa_List_07: the seventh place is the foot)
-    const ListPlaces seven = FootHeadingPlaces(ys, all >> 1);
-    REQUIRE(seven.ok);
-    CHECK(seven.y[0] == 420.0f - 172.0f * (kMenuMost - 1));
-    CHECK(seven.y[kMenuMost] == 0.0f);
-    // (a gap, one pane, or two panes at one y: left as they are)
-    CHECK_FALSE(FootHeadingPlaces(ys, all & ~2u).ok);
-    CHECK_FALSE(FootHeadingPlaces(ys, 1u).ok);
-    std::array<float, kMenuMost + 1> same = ys;
-    same[1] = same[0];
-    CHECK_FALSE(FootHeadingPlaces(same, all).ok);
+TEST_CASE("pause tab (native-tabs P1): the list's lines in the frame's slots, line 0 at FOOT") {
+    const auto line = [](const char* name, const char* value = "", bool arrows = false) {
+        ListLine l;
+        l.name = name, l.value = value, l.arrows = arrows;
+        return l;
+    };
+    // (a short page: rows from slot 1 in order, an empty line skipped, no FOOT)
+    std::vector<ListLine> lines(kMenuMost + 1);
+    lines[1] = line("Host a game"), lines[2] = line("Copy invite code", "ABCD"), lines[4] = line("Speed", "1", true);
+    FrameMap m = MapLines(lines, false, false, false);
+    CHECK(m.pane_line[0] == 1);
+    CHECK(m.pane_line[1] == 2);
+    CHECK(m.pane_line[2] == 4);
+    CHECK(m.pane_line[3] == -1);
+    CHECK(m.line_pane[3] == -1);
+    CHECK(m.line_pane[4] == 2);
+    CHECK(m.line_pane[0] == -1);
+    CHECK(m.kind[0] == CoopTabLayout::Kind::kButton);
+    CHECK(m.kind[1] == CoopTabLayout::Kind::kInfo);
+    CHECK(m.kind[2] == CoopTabLayout::Kind::kChoice);
+    CHECK_FALSE(m.look.foot);
+    CHECK(m.look.rows_shown == 3);
+    // (a note: rows from slot 3)
+    m = MapLines(lines, true, false, false);
+    CHECK(m.pane_line[0] == -1);
+    CHECK(m.pane_line[2] == 1);
+    CHECK(m.look.note);
+    // (7 rows fill SLOT 1..7; with the foot shown the 7th has no slot (P2 caps pages): cut, never on FOOT's pane)
+    for (int i = 1; i <= kMenuMost; ++i) lines[static_cast<std::size_t>(i)] = line(("Row " + std::to_string(i)).c_str());
+    m = MapLines(lines, false, false, false);
+    CHECK(m.look.rows_shown == 7);
+    CHECK(m.pane_line[6] == 7);
+    lines[0] = line("Chat", "Page 1/2");
+    m = MapLines(lines, false, true, false);
+    CHECK(m.look.foot);
+    CHECK(m.look.keys);
+    CHECK(m.pane_line[6] == 0);
+    CHECK(m.line_pane[0] == 6);
+    CHECK(m.line_pane[7] == -1);
+    CHECK(m.look.rows_cut == 1);
+    // (paging with no foot words: the keys alone, slot 7 empty)
+    lines[0] = ListLine{};
+    m = MapLines(lines, false, true, false);
+    CHECK(m.look.keys);
+    CHECK(m.pane_line[6] == -1);
+    CHECK(m.line_pane[0] == -1);
+    // (a typed field's foot: a field's look, box and text)
+    lines[0] = line("Name", "Link");
+    m = MapLines(lines, false, false, true);
+    CHECK(m.kind[6] == CoopTabLayout::Kind::kField);
+    // (every pane shows one line at most, every line one pane at most)
+    for (std::size_t p = 0; p < m.pane_line.size(); ++p) {
+        if (m.pane_line[p] >= 0) CHECK(m.line_pane[static_cast<std::size_t>(m.pane_line[p])] == static_cast<int>(p));
+    }
+}
+
+TEST_CASE("pause tab (native-tabs P1 step 6): every page of co-op's menu on the frame: first row, order, Up/Down stay") {
+    // (MapLines decides which pane draws each line since P1: on every page, idle and hosting, with and without the note,
+    // the cursor's line opens on the first line that can be picked, is drawn in a pane, panes keep the lines' order,
+    // and Up / Down keep the cursor on a drawn line of the same page: it never leaves the list's column)
+    using CoopPauseMenu::Input;
+    using CoopPauseMenu::Page;
+    std::vector<CoopPauseMenu::Session> sessions(2);
+    sessions[1].state = CoopPauseMenu::Session::State::kHosting;
+    sessions[1].hosting = true, sessions[1].players = 2, sessions[1].code = "ABCDE-FGHJK", sessions[1].code_done = true;
+    int pages_seen = 0;
+    for (const auto& session : sessions) {
+        for (int pg = 0; pg <= static_cast<int>(Page::kFindOptions); ++pg) {
+            const Page page = static_cast<Page>(pg);
+            {
+                CoopPauseMenu::Menu m;
+                m.Show({});
+                m.SetSession(session);
+                m.Open(page);
+                if (m.page() != page || m.view().typing) continue;
+                int top = 0;
+                MenuList ml = FrameMenuLines(m.view(), -1, top, true, kMenuMost);
+                top = ml.top;
+                bool note = false;
+                const auto map = [&] {   // (as MinusWords: an empty list's note goes in the note box, its line not drawn)
+                    const int k = NoteLine(ml.lines);
+                    note = k >= 0;
+                    if (note) ml.lines[static_cast<std::size_t>(k)].name.clear();
+                    ml.lines[0] = BottomHeading(ml.lines[0], false);   // (a scrolling page's count on FOOT)
+                    return MapLines(ml.lines, note, ml.lines[0].paged, false);
+                };
+                FrameMap f = map();
+                INFO("page " << pg << " hosting " << session.hosting << " note " << note);
+                // (panes in the lines' order; the foot's line 0 only on FOOT)
+                int last = 0;
+                for (int p = 0; p < CoopTabLayout::kSlots; ++p) {
+                    const int l = f.pane_line[static_cast<std::size_t>(p)];
+                    if (l <= 0) continue;
+                    CHECK(l > last);
+                    CHECK(p >= CoopTabLayout::FirstSlot(note));
+                    CHECK(f.line_pane[static_cast<std::size_t>(l)] == p);
+                    last = l;
+                }
+                if (f.line_pane[0] >= 0) CHECK(f.line_pane[0] == CoopTabLayout::kSlots - 1);
+                if (ml.picked < 0) continue;
+                ++pages_seen;
+                // (first cursor row: the menu's selected row on opening, on a line that can be picked, drawn in a pane)
+                CHECK(ml.selectable[static_cast<std::size_t>(ml.picked + 1)]);
+                CHECK(f.line_pane[static_cast<std::size_t>(ml.picked + 1)] >= 0);
+                // (Up / Down: the same page, the cursor's line always drawn in a pane of the list)
+                for (const Input step : {Input::kDown, Input::kDown, Input::kDown, Input::kDown, Input::kDown,
+                                         Input::kDown, Input::kDown, Input::kDown, Input::kUp, Input::kUp, Input::kUp,
+                                         Input::kUp, Input::kUp, Input::kUp, Input::kUp, Input::kUp, Input::kUp}) {
+                    m.Press(step);
+                    (void)m.TakeRequest();
+                    REQUIRE(m.page() == page);
+                    ml = FrameMenuLines(m.view(), -1, top, true, kMenuMost);
+                    top = ml.top;
+                    f = map();
+                    REQUIRE(ml.picked >= 0);
+                    const int line = ml.picked + 1;
+                    CHECK(ml.selectable[static_cast<std::size_t>(line)]);
+                    CHECK(f.line_pane[static_cast<std::size_t>(line)] >= 0);
+                }
+            }
+        }
+    }
+    CHECK(pages_seen > 20);
+}
+
+TEST_CASE("pause tab (native-tabs P1 step 6): Up / Down on the buttons never go into the list, Right does, B and L leave it") {
+    Page p = UsablePage();
+    p.SetMinusTabsUsable(true);
+    std::uint64_t now = 1000;
+    const auto press = [&](std::uint64_t b) {
+        p.OnScreen(Strip(0x9000, 8, kMapCategory, kMinusMode), now);
+        p.OnPad(b, now + 2), p.OnPad(0, now + 4);
+        now += 10;
+    };
+    press(kPadR);
+    REQUIRE(p.MinusTab() == 0);
+    p.SetMinusRows(0b11111);
+    p.SetMinusLines(0b110, true);
+    p.SetMinusRawBackKeeps(true);
+    CHECK(p.MinusRow() == 0);   // (first cursor row on opening: button 1)
+    for (int i = 0; i < 7; ++i) {
+        press(kPadDown);
+        CHECK_FALSE(p.MinusInList());
+        CHECK(p.MinusRow() >= 0);
+        CHECK(p.MinusRow() <= 4);
+    }
+    for (int i = 0; i < 9; ++i) {
+        press(kPadUp);
+        CHECK_FALSE(p.MinusInList());
+        CHECK(p.MinusRow() >= 0);
+        CHECK(p.MinusRow() <= 4);
+    }
+    const int row = p.MinusRow();
+    press(kPadRight);
+    REQUIRE(p.MinusInList());
+    for (const std::uint64_t b : {kPadDown, kPadDown, kPadUp, kPadDown, kPadUp, kPadUp}) {
+        press(b);
+        CHECK(p.MinusInList());     // (Up / Down are the list's: the menu's moves, never the buttons')
+        CHECK(p.MinusRow() == row);
+    }
+    press(kPadB);
+    CHECK(p.TakeMinusListBack());
+    p.MinusLeaveList();
+    CHECK_FALSE(p.MinusInList());
+    CHECK(p.MinusRow() == row);
+    press(kPadRight);
+    REQUIRE(p.MinusInList());
+    press(kPadL);   // (L from the list: the tab before, on its buttons)
+    CHECK_FALSE(p.MinusInList());
 }
 
 TEST_CASE("pause tab (owner6): the buttons' column panel stands behind its title and help too, rows or none") {
@@ -3036,22 +3178,6 @@ TEST_CASE("pause tab (owner6): in co-op's own menus' lists the frame goes only o
     CHECK(MinusLineAlpha(3, pickable, FramedLine(3, pickable, true), true) == 0.55f);
     CHECK(MinusLineAlpha(1, pickable, FramedLine(1, pickable, true), true) == 1.0f);
     CHECK(MinusLineAlpha(2, pickable, FramedLine(1, pickable, true), true) == 0.45f);
-}
-
-TEST_CASE("pause tab: the list's card shows while any line shows (the chat's too), not behind the note box (row 339b)") {
-    std::vector<ListLine> lines(kListRows);   // (a list with one line shown)
-    lines[1].name = "Mido's game";
-    CHECK(ListCardShown(lines, false));
-    CHECK_FALSE(ListCardShown(lines, true));    // (an empty list: the game's message box alone)
-    std::vector<ListLine> none(kListRows);             // (nothing shown: no card on the bare backdrop)
-    CHECK_FALSE(ListCardShown(none, false));
-    CHECK_FALSE(ListCardShown({}, false));
-    std::vector<ListLine> later(kListRows);            // (a line under an unset heading still has its card)
-    later[3].name = "Saria";
-    CHECK(ListCardShown(later, false));
-    SessionView d;   // (the Session view's details)
-    d.s.in_one = true, d.s.hosting = true;
-    CHECK(ListCardShown(DetailLines(d), false));
 }
 
 TEST_CASE("pause tab: the footer's A key hides when the game lays it on a shown key of its own (row 339b safety)") {
