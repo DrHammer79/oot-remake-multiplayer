@@ -2950,6 +2950,38 @@ TEST_CASE("form attack aim: fix-form-attack-direction-0141, an attack is aimed a
     CHECK(d.AimSource() == Driver::AimBy::none);
 }
 
+TEST_CASE("form attack aim: fix-form-attack-direction-0141 round 2, a Tektite's hop after an attack takes the stick's way, not the attack's") {
+    const Kind& k = Row("CoopForm_Tektite_Blue");
+    REQUIRE(k.hop);
+    Driver d(k);
+    Run(d, LinkPad(0.0f), 1, 9);
+    Pad p = LinkPad(0.0f);
+    p.body_facing_yaw = 0.0f;
+    p.attack = true;
+    auto m = d.Step(p, 10, Slot{verb::kWait, false});
+    REQUIRE(m);
+    REQUIRE(d.AimYaw());
+    CHECK(*d.AimYaw() == doctest::Approx(0.0f));  // (stick at rest: the body's facing)
+    d.Answer(true, 10);
+    // The stick is held another way at once (no rest between: no Wait drops the attack's aim): the hop's own aim.
+    std::optional<float> hop_aim;
+    for (std::uint64_t f = 11; f <= 400 && !hop_aim; ++f) {
+        Pad h = LinkPad(0.5f, 0.1f);  // held toward yaw 0.1 (within the head's turn of the facing 0)
+        h.body_facing_yaw = 0.0f;
+        const bool was_playing = d.Playing();
+        if (auto a = d.Step(h, f, Slot{was_playing ? verb::kBasicAttack : verb::kWait, false})) {
+            if (!d.AskedCarryOn() && a->verb == k.walk) {
+                REQUIRE(d.AimYaw());
+                hop_aim = d.AimYaw();
+                CHECK(d.AimSource() == Driver::AimBy::stick);
+            }
+        }
+        d.Answer(true, f);
+    }
+    REQUIRE(hop_aim);
+    CHECK(*hop_aim == doctest::Approx(0.1f).epsilon(0.02));
+}
+
 TEST_CASE("form attack aim: fix-form-attack-direction-0141, R's evade is not aimed") {
     const Kind& k = Row("CoopForm_Wolfos");
     Driver d(k);

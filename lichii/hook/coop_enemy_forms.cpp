@@ -676,6 +676,18 @@ std::optional<Move> Driver::Step(const Pad& pad, std::uint64_t frame, std::optio
         if (place) {
             if (k.hop) {
                 // C3: one whole hop, asked as an ability with the lead place; the runner ends it.
+                // fix-form-attack-direction-0141 round 2 (review CHANGE 1): the hop goes past Locomotion, so the aim
+                // of an earlier attack was kept while it played (Link held along that old way, the hop chasing it):
+                // the hop's own aim is its lead place's bearing (the stick's way, turned as the head allows).
+                const auto& b = pad.body_at ? *pad.body_at : *place;
+                const float dx = (*place)[0] - b[0], dz = (*place)[2] - b[2];
+                if (pad.body_at && std::isfinite(dx) && std::isfinite(dz) && std::hypot(dx, dz) > 1e-3f) {
+                    aim_yaw_ = std::atan2(dx, dz);
+                    aim_by_ = AimBy::stick;
+                } else {
+                    aim_yaw_.reset();
+                    aim_by_ = AimBy::none;
+                }
                 Move m;
                 m.verb = k.walk;
                 m.place = place;
