@@ -5712,6 +5712,27 @@ TEST_CASE("objects: who said an enemy died outlives its owner's dead remove, and
     CHECK(sync.SceneDecider(2, 100 * kMs + Sync::kSceneStaleUs) == 2);  // player 1 gone: we decide
 }
 
+TEST_CASE("objects: a bodiless player (a Heroes vs Villains Villain) is not among the others here (NEXT110 R2)") {
+    // A Villain's spirit over a held switch must not press it, nor ride a lift: OthersHere is what Stood, Ridden,
+    // the switch sharer and the platform rides read.
+    Sync sync;
+    Tick(sync, 0, {}, 2);
+    auto at = [](std::uint8_t player, float x) {
+        proto::PlayerSample p = Where(player, kScene, 100 * kMs);
+        p.position = proto::Vec3{x, 0.0f, 0.0f};
+        return p;
+    };
+    sync.Receive(at(1, 1.0f));
+    sync.Receive(at(3, 3.0f));
+    CHECK(sync.OthersHere(200 * kMs).size() == 2);
+    sync.SetBodiless({3});
+    const auto others = sync.OthersHere(200 * kMs);
+    REQUIRE(others.size() == 1);
+    CHECK(others[0][0] == 1.0f);
+    sync.SetBodiless({});  // the mode off, or player 3 a Hero again
+    CHECK(sync.OthersHere(200 * kMs).size() == 2);
+}
+
 TEST_CASE("objects: a life write held through our event lands later and is no hit of ours (#144)") {
     // The owner's hit asks for life 4 -> 3; the write waits 2 s (our Link in a talk with it),
     // so the walk reads 4 all that time. Then it lands: with Written the drop is ours, no DAMAGE.

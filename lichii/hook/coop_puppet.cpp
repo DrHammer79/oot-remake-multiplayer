@@ -1426,6 +1426,13 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                                 "' by itself (not their command): their donor stands in until it stands or moves");
                         }
                     }
+                    // review-0141 (hv-aim fix 2): a shown real Player, of any kind (a plain CoopNative copy too), is
+                    // its player's drawn body (LiveDrawnActor); parked or settling, its drawn donor sets it below.
+                    if (const Target* t = Wanted(slot.number); t != nullptr && RemoteNative(slot) &&
+                        slot.probe.Failed().empty() && slot.number < drawn_actors.size() &&
+                        input_.scene == slot.scene && NativeShown(*t)) {
+                        drawn_actors[slot.number] = slot.actor;
+                    }
                     // rc17 (native-pvp-0130, review-c123-34): LivePvpActor is the body that is SHOWN. The real
                     // Player's PvP twin only while it is shown; while it is parked its _Pvp donor stands in (below).
                     // Parked, it is that player's other _Pvp body (LivePvpParkedActor: its Life kept held for the swap back).

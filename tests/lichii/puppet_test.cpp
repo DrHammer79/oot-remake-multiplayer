@@ -5822,6 +5822,50 @@ TEST_CASE("hv-aim fix 2: a player's drawn plain copy is their aim body, a hidden
     for (int i = 0; i < 4; ++i, now += 33) FrameBlocks(d, g, now, heaps);
     CHECK(d.LiveDrawnActor(1) == 0u);
 }
+// review-0141 on hv-aim fix 2: a remote player shown here as a real Player (a plain CoopNative copy, no _Pvp) is their
+// drawn body too: its donor while that stands in, the real Player once it is shown.
+TEST_CASE("hv-aim fix 2: a shown plain native copy is its player's drawn body, its donor while that stands in") {
+    NativeReset reset;
+    Game g;
+    g.guest.Map(kActor2, 0x400);
+    g.guest.Map(kRequest2, 0x30);
+    Director d;
+    Target t = At(1, 3, 0, 0, "CoopNative_Child");
+    t.donor = "CoopPuppet_Child_Red";
+    d.SetInput(Wants({t}));
+    std::vector<std::uint64_t> heaps;
+    int creates = 0;
+    std::uint64_t now = 100;
+    for (; now < 2000 && creates < 2; now += 33) {
+        for (const auto& c : FrameBlocks(d, g, now, heaps)) {
+            if (c.function != kBase + addr::kCreate) continue;
+            if (creates++ == 0) {
+                g.Spawn(c.x[3]);
+                g.guest.Set(kActor, kBase + addr::kActorVtable);
+                GiveComponents(g);
+            } else {
+                SpawnSecond(g, c.x[3]);
+            }
+        }
+    }
+    REQUIRE(creates == 2);
+    const auto actor_of = [&d](std::uint8_t number) {
+        for (const auto& s : d.Slots()) {
+            if (s.number == number) return s.actor;
+        }
+        return std::uint64_t{0};
+    };
+    for (int i = 0; i < 4; ++i, now += 33) FrameBlocks(d, g, now, heaps);
+    const std::uint64_t real = actor_of(1), donor = actor_of(CoopPuppet::kDonorBase + 1);
+    REQUIRE(real != 0);
+    REQUIRE(donor != 0);
+    REQUIRE(real != donor);
+    CHECK(d.LivePvpAimActor(1) == 0u);   // (no _Pvp body)
+    CHECK(d.LiveDrawnActor(1) == donor);  // not dressed yet: the donor stands in
+    d.SetNativeDressed(1, real);
+    for (int i = 0; i < 3; ++i, now += 33) FrameBlocks(d, g, now, heaps);
+    CHECK(d.LiveDrawnActor(1) == real);
+}
 // design-form-damage D3 step 1: a formed player's Foe (CoopFormFoe_<X>, SetFormFoes) is their shown hit body and their
 // lock-on target; their hidden plain _Pvp puppet is no target and goes to the parked bodies (CopyLives keeps holding
 // it, the lock-on lets go of it). Design-forms-pvp-hit P1's unseen hurt body is gone: hidden as every other body.
