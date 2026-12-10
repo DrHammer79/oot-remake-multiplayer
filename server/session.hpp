@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "coop/protocol/codec.hpp"
+#include "boss_parts.hpp"
 #include "coop/protocol/messages.hpp"
 #include "world.hpp"
 
@@ -341,6 +342,9 @@ struct SessionConfig {
   // samples read no attacks (no attack_read: an older build) keeps its boss, as before the turns. A boss in a
   // phase with no attack (Phantom Ganon in his paintings, Gohma on the ceiling) is never handed over there.
   std::uint64_t boss_turn_edge_us = 1'000'000;
+  // design-boss-part-targets S2: the per-boss turn table (boss_turns.hpp turn_rule). Phase 1: an own part's rotation
+  // (boss_parts.hpp) reads its root's row. false: the default row for every boss (one attack end, boss_turn_us).
+  bool boss_turn_table = true;
   // Never mid-attack (enemy survey, 2026-11-21): while an enemy's owner says its attack runs, no rule but a turn
   // (which waits for the attack's end) and an unfit owner moves it: not a nearer player, not a chase, not the
   // near rule. A grab or hold (Like Like, Redead, Wallmaster, Floormaster, Dead Hand, a Bubble) stays on the
@@ -583,6 +587,7 @@ struct Stats {
   std::uint64_t boss_to_grabbed = 0;    // row 232: a boss asked over to a game whose Link its summoned piece holds
   std::uint64_t carried_to_holder = 0;  // row 306: a non-boss asked over to the game whose Link holds it
   std::uint64_t boss_turns = 0;          // a boss asked over to the next player's turn (boss_turn_us)
+  std::uint64_t boss_part_moves = 0;     // design-boss-part-targets S1: an own part asked over (pick_part_owner)
   std::uint64_t keyed_dropped = 0;       // protocol 18: keyed values (components 25-28) not kept, list full
   std::uint64_t enemy_turns = 0;         // a plain enemy asked over to the next player's turn (enemy_turns)
   std::uint64_t boss_from_cutscene = 0;  // a boss asked away from an owner in a cutscene of its own
@@ -1016,6 +1021,9 @@ class Session {
     bool attacking = false;           // in its attack sequence
     std::uint16_t attack_epoch = 0;   // the epoch those two are of
     std::uint64_t attack_ended_at = 0;  // its newest attack's end in that epoch; 0: none
+    // design-boss-part-targets S1: its attack ends since its last change of owner (reset by change_owner and by a
+    // new epoch in its samples), for an own part's rotation (the root's turn_rule count).
+    std::uint32_t attack_ends = 0;
     // Row 215: its finish was logged (a boss root at life 0 or in its death, kept by its owner's game); cleared
     // when it is no longer in one (a refill for its next phase), so the next finish logs again.
     bool finish_noted = false;
@@ -1180,11 +1188,15 @@ class Session {
   // `why`: the rule that asks, for the 'hand-over:' log line (change_owner).
   bool ask_handover(const protocol::ObjectId& oid, Object& o, ConnectionId to,
                     std::uint64_t now_us, std::string why);
-  // SH5 (design-boss-sync-adult1): the player a boss part with object_group::own_owner should have. Keeps `owner`
-  // while it is fit, has the part loaded, is ready for the root's fight, and is not holding 2+ of this root's own
-  // parts while a fit player holds none; else the fit, loaded, ready, not busy player of o.present holding the fewest
-  // (lowest number on a tie); none: the root's owner. Never tied to the root's owner otherwise.
-  std::optional<ConnectionId> part_owner(const Object& o, ConnectionId owner, std::uint64_t now_us) const;
+  // SH5 (design-boss-sync-adult1) + design-boss-part-targets S1: the player a boss part with object_group::own_owner
+  // should have, and why. Fills boss_parts::View (fit = not unfit, not unfit for a fight, loaded, ready for the root's
+  // fight; held counts this root's own parts, an asked one for the player it goes to) and asks pick_part_owner: the
+  // owner is kept while fit (even out: not with 2+ while a fit player holds none); at the part's own attack end,
+  // after its root's turn_rule count and time, it goes round; unfit or no owner: the fewest held, nearest, lowest
+  // number; nobody fit: the root's owner. Never tied to the root's owner otherwise. to: none when no root.
+  boss_parts::Pick part_owner(const Object& o, ConnectionId owner, std::uint64_t now_us) const;
+  // Its probe line: `boss part: <root actor> part <member actor> -> player <n> (<why>)`, one per hand-over asked.
+  void log_part_move(const Object& o, ConnectionId to, const std::string& why);
   // Row 215: a boss root whose owner's last state says it is at life 0 or plays its death (anim::IsDeath).
   static bool boss_finishing(const Object& o);
   // Row 303: a boss whose owner's last state plays its wait before the fight (anim::IsPreBattle: Gohma's
