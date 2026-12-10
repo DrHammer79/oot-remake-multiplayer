@@ -35,11 +35,14 @@
 // game made meanwhile are found at the first connected frame.
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
 #include <mutex>
 #include <optional>
+#include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -175,10 +178,25 @@ class Session {
   void wake();
 
   // Runs `f(client)` under the network lock. Any thread.
+  // Row 544: a hold of the network lock over kSlowHoldMs (the pump waits on it) is kept with its caller's file and
+  // line for take_slow_hold.
   template <typename F>
-  decltype(auto) with_client(F&& f) {
+  decltype(auto) with_client(F&& f, const char* file = __builtin_FILE(), int line = __builtin_LINE()) {
     std::lock_guard lock(net_mutex_);
+    const HoldTimer timer(*this, file, line);
     return f(client_);
+  }
+
+  // Row 544: the longest hold of the network lock over kSlowHoldMs since the last call (a with_client caller's
+  // file:line, or "service: <event>" for a handler the network thread ran under it), or none. Any thread.
+  static constexpr std::uint32_t kSlowHoldMs = 500;
+  struct SlowHold {
+    std::uint32_t ms = 0;
+    std::string where;
+  };
+  std::optional<SlowHold> take_slow_hold() {
+    std::lock_guard lock(slow_hold_mutex_);
+    return std::exchange(slow_hold_, std::nullopt);
   }
   // Runs `f(presence)` under the presence lock. Any thread; frame() does not
   // take it, so the emulator thread can use this to draw (Presence::shown
@@ -361,6 +379,35 @@ class Session {
   bool scene_readable_ = true;  // set_scene_readable
   bool title_up_ = false;       // set_title_up
   PlayerReader::DrawnState drawn_state_{};  // frame(GameMemory&)'s readers share it
+
+  // Row 544: with_client's hold timer (net_mutex_ held while it lives).
+  class HoldTimer {
+   public:
+    HoldTimer(Session& session, const char* file, int line)
+        : session_(session), file_(file), line_(line), from_(std::chrono::steady_clock::now()) {}
+    ~HoldTimer() {
+      const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - from_);
+      if (ms.count() >= kSlowHoldMs) {
+        std::string at = file_ != nullptr ? file_ : "?";
+        if (const auto cut = at.find_last_of("/\\"); cut != std::string::npos) at.erase(0, cut + 1);
+        session_.note_slow_hold(static_cast<std::uint32_t>(ms.count()), at + ":" + std::to_string(line_));
+      }
+    }
+    HoldTimer(const HoldTimer&) = delete;
+    HoldTimer& operator=(const HoldTimer&) = delete;
+
+   private:
+    Session& session_;
+    const char* file_;
+    int line_;
+    std::chrono::steady_clock::time_point from_;
+  };
+  void note_slow_hold(std::uint32_t ms, std::string where) {
+    std::lock_guard lock(slow_hold_mutex_);
+    if (!slow_hold_ || ms > slow_hold_->ms) slow_hold_ = SlowHold{ms, std::move(where)};
+  }
+  std::mutex slow_hold_mutex_;  // a leaf lock: nothing is taken under it
+  std::optional<SlowHold> slow_hold_;
 
   // Guarded by net_mutex_.
   std::mutex net_mutex_;

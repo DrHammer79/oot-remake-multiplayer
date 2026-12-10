@@ -709,9 +709,21 @@ public:
         CoopPickups::SetOneTime({});
         one_time_.reset();
         heart_check_.Arm();  // rows 514/515: the host's save in the game now is checked too (host only, below)
+        // fix-local-coop-profile-files-0141 (row 543): why this session has no list (with heart lines), for the
+        // heart check's refusal line, which the problem report keeps (the lines here and the merge's it drops).
+        one_time_why_.clear();
+        if (!pickups_) one_time_why_ = "one-time pickups are not shared here (LICHII_COOP_PICKUPS, or sharing off)";
+        else if (EnvString("LICHII_COOP_ONE_TIME_KEYS").empty()) one_time_why_ = "LICHII_COOP_ONE_TIME_KEYS is not set";
         if (const std::string file = EnvString("LICHII_COOP_ONE_TIME_KEYS"); pickups_ && !file.empty()) {
             std::string note;
-            if (const auto list = CoopPickups::LoadOneTime(file, note)) {
+            const auto list = CoopPickups::LoadOneTime(file, note);
+            if (!list || list->hearts.empty()) {
+                one_time_why_ = list ? file + " has no heart lines" : note;
+                if (const std::string said = CoopPickups::StartMergeSaid("One-time pickups:"); !said.empty()) {
+                    one_time_why_ += "; the start merge said: " + said;
+                }
+            }
+            if (list) {
                 for (const std::uint64_t key : list->pickups) {
                     session_->share_pickup(coop::protocol::FlagKey::key64_flag(key));
                 }
@@ -2031,7 +2043,7 @@ public:
                 CoopLinkLife::GameLinkLife link(system, base_);  // (MaxLife: our Link's component first)
                 CoopCheatGive::LinkBackedFlags hearts(*game_store, &link);
                 auto out = heart_check_.Frame(hearts, seeds ? std::optional<bool>(!seeds->empty()) : std::nullopt,
-                                              one_time_ ? &*one_time_ : nullptr);
+                                              one_time_ ? &*one_time_ : nullptr, one_time_why_);
                 if (!out.log.empty()) LOG_INFO(Core, "coop: {}", out.log);
                 if (!out.chat.empty()) chat_.Add(std::move(out.chat), true);
             }
@@ -3275,7 +3287,25 @@ private:
 
     void Run() {
         auto last_state = coop::net::State::idle;
+        // Row 544: never behind the game's own threads (coop::net::raise_network_thread_priority).
+        if (coop::net::raise_network_thread_priority()) {
+            LOG_INFO(Core, "coop: network thread at the game's highest thread priority");
+        }
+        std::uint64_t round_ms = 0;  // when the last round began (SteadyMs)
         while (!stop_) {
+            // Row 544: a round that began kLateRoundMs or more after the last one: this thread did not run (a long load
+            // or a busy PC kept it off every core, or the network lock was held: the slow hold line says by whom).
+            const std::uint64_t now_round_ms = SteadyMs();
+            if (round_ms != 0 && now_round_ms - std::min(now_round_ms, round_ms) >= kLateRoundMs) {
+                const std::uint64_t late = now_round_ms - round_ms;
+                held_up_ms_ = std::max(held_up_ms_, late);
+                LOG_WARNING(Core, "coop: this game's network thread ran {} ms late (a long load or a busy PC held it up)",
+                            late);
+            }
+            round_ms = now_round_ms;
+            if (const auto slow = session_->take_slow_hold()) {
+                LOG_WARNING(Core, "coop: the network lock was held {} ms by {}", slow->ms, slow->where);
+            }
             session_->set_held(g_game_held.load(std::memory_order_relaxed));  // SetHeld
             session_->service();
             session_->with_client([](coop::net::Client& c) { CoopPose::Send(c, SteadyMs()); });
@@ -3310,13 +3340,25 @@ private:
             // packet while connected means its packets do not reach us.
             if (room.state == coop::net::State::connected) {
                 const auto link = session_->with_client([](coop::net::Client& c) { return c.link(); });
+                if (link.quiet_ms < kQuietWarnMs / 3) held_up_ms_ = 0;  // (a quiet spell's own hold-ups only)
                 if (!quiet_warned_ && link.quiet_ms >= kQuietWarnMs) {
                     quiet_warned_ = true;
+                    // Row 544: the firewall advice only where it fits. The hosting game's own server is on this PC, never
+                    // behind a firewall or VPN, and a spell this thread itself was held up through is not the line. (Not
+                    // the address: a guest's join helper is 127.0.0.1 too, and the host behind it may be far away.)
+                    const bool on_this_pc = settings_.hosting;
+                    const std::string why =
+                        held_up_ms_ >= kLateRoundMs
+                            ? "this game's network thread was held up " + std::to_string(held_up_ms_) +
+                                  " ms (a long load or a busy PC), not the network"
+                        : on_this_pc ? std::string("the server runs on this PC, so not a firewall or VPN: its "
+                                                   "thread was held up (a long load or a busy PC)")
+                                     : std::string("a firewall or VPN may be dropping them (docs/setup.md, "
+                                                   "Troubleshooting)");
                     LOG_WARNING(Core,
                                 "coop: no packets from the server for {} ms (round trip {} ms, "
-                                "loss {}%, datagram {} bytes): a firewall or VPN may be "
-                                "dropping them (docs/setup.md, Troubleshooting)",
-                                link.quiet_ms, link.round_trip_ms, link.loss_percent, link.mtu);
+                                "loss {}%, datagram {} bytes): {}",
+                                link.quiet_ms, link.round_trip_ms, link.loss_percent, link.mtu, why);
                 } else if (quiet_warned_ && link.quiet_ms < kQuietWarnMs / 3) {
                     quiet_warned_ = false;
                     LOG_INFO(Core, "coop: packets from the server again");
@@ -3559,6 +3601,7 @@ private:
     std::uint32_t boss_shut_in_hash_ = 0;
     bool pickups_ = false;  // one-time pickups are shared (coop_pickups.h)
     std::optional<CoopPickups::OneTime> one_time_;  // the session's one-time list (rows 514/515: its heart lines)
+    std::string one_time_why_;  // why there is none with heart lines (fix-local-coop-profile-files-0141)
     CoopHeartRestore::Check heart_check_;  // rows 514/515: the host's heart check at its own save load
     std::uint64_t doubled_since_ms_ = 0;  // issue 195: a reopened chest's take-back is armed
     bool doubled_event_seen_ = false;     // its get scene (our Link's event) began
@@ -4316,6 +4359,9 @@ private:
     // Network thread (Run): the "no packets from the server" warning is out (issue 143).
     bool quiet_warned_ = false;
     static constexpr std::uint32_t kQuietWarnMs = 3000;
+    // Row 544 (Run): a round this late is logged, and the longest in the quiet spell names the cause in its warning.
+    static constexpr std::uint64_t kLateRoundMs = 1000;
+    std::uint64_t held_up_ms_ = 0;
     std::uint32_t name_retries_logged_ = 0;  // network thread (Run), issue 108
     std::uint32_t name_retries_base_ = 0;    // the total when this window began
     std::thread thread_;
@@ -4961,6 +5007,7 @@ void StuckLoadFrame(Core::System& system) {
     static u64 base = 0;
     static std::uint32_t tick = 0;
     static CoopProblemAsk::StuckRecord record;   // the record this run made (taken back when the load ends after all)
+    static std::uint64_t requests = 0;           // the game's event requests read so far (the opening's: kOpeningMs)
     auto* process = system.ApplicationProcess();
     if (process == nullptr || system.GetApplicationProcessProgramID() != kOcarinaProgramId ||
         CoopGameBuild::Find(Hex(system.GetApplicationProcessBuildID(), 8)) == nullptr) {
@@ -4976,6 +5023,11 @@ void StuckLoadFrame(Core::System& system) {
     sample.title_up = CoopSave::TitleUp();
     sample.loading = coop::host::GameFlags(memory).get_bool(loading_hash).value_or(false);
     sample.link = !sample.title_up && !sample.loading && coop::host::PlayerReader(memory).read().has_value();
+    // fix-stuck-load-0141: New Game's load plays the opening's movie (coop_stuck_load.h kOpeningMs); the game's own
+    // request for the opening, as New Game+ reads it (coop_ngplus.cpp Frame), tells that load.
+    for (const auto& r : CoopLiveEvents::TheGameRequests().Since(requests)) {
+        if (r.taken && CoopNgPlus::IsNewFileOpening(r.name)) sample.opening = true;
+    }
     const std::uint64_t now = SteadyMs();
     switch (watch.Frame(sample, now)) {
     case CoopStuckLoad::Step::stuck: {
@@ -4985,8 +5037,9 @@ void StuckLoadFrame(Core::System& system) {
         const std::string line =
             fmt::format("a scene load (the game's Sequence_IsLoadingBanc) has run {} s and not ended: the game waits "
                         "for something that does not come (row 242: a mod's file naming a file no folder has). "
-                        "Longshot's 'fs: ... not found' lines above name the missing files",
-                        watch.LoadMs() / 1000);
+                        "Longshot's 'fs: ... not found' lines above name the missing files{}",
+                        watch.LoadMs() / 1000,
+                        watch.Opening() ? " (a new file's opening: its movie's time allowed on top)" : "");
         const bool kept = record.Write(CoopFiles::BugReports(), CoopProblemAsk::StuckName(now_s), line + "\n");
         LOG_WARNING(Core, "coop: stuck load: {}; {}", line,
                     kept ? "the next title asks for /bugreport (bug-reports\\coop-stuck\\" + record.name() + ")"

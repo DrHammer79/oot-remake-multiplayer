@@ -268,6 +268,14 @@ Row NamedNote(const std::string& before, const std::string& text, const std::str
 // The first words when a dim row is pressed, before why (its help).
 const char* const kNotNow = "Not now.";
 
+// A page to join from while this game hosts (player report 12-10: the rows dim and "Not now." with the row's own
+// help, so they read as broken): each dim row says why and the way out. The title's Host page has Stop hosting; the
+// pause menu's is under Your game.
+const char* const kHostingNoJoinTitle =
+    "You are hosting a game. To join a friend's game instead, stop hosting first: Host, then Stop hosting.";
+const char* const kHostingNoJoin =
+    "You are hosting a game. To join a friend's game instead, stop hosting first: Your game, then Stop hosting.";
+
 const char* const kByLauncher =
     "Co-op started with the game (Host.bat, Join.bat or coop.ini). To host or join another game, quit and start the "
     "game again.";
@@ -1299,6 +1307,12 @@ std::vector<Menu::Line> Menu::Lines() const {
         default: break;
         }
     }
+    // (hosting: every page that joins has its rows dim; each says so, not its own help, which reads as a fault)
+    if (host && !seed_offer_ && (page_ == Page::kJoin || page_ == Page::kAddress || page_ == Page::kFind)) {
+        for (Line& line : out) {
+            if (line.row.fixed && line.act != Act::kNone) line.help = title_ ? kHostingNoJoinTitle : kHostingNoJoin;
+        }
+    }
     return out;
 }
 
@@ -1427,7 +1441,7 @@ void Menu::TitleListLines(std::vector<Line>& out, bool off) const {
         const std::string kind = !g.online ? "This network" : g.is_public ? "Public" : "Public, password";
         const std::string value = !g.joinable ? g.players : g.players + "  " + kind;
         out.push_back({Action(TitleGameName(g.name, g.host, 2 + value.size()), value, off || !g.joinable), Act::kFindGame,
-                       !g.joinable ? "This game is full, or runs another version of co-op."
+                       !g.joinable ? (g.why.empty() ? "This game is full, or runs another version of co-op." : g.why)
                                    : "Joins your friend's game."});   // (native-tabs P6: the keys are the footer's)
     }
     if (games.empty()) out.push_back({Note("Looking for games..."), Act::kNone, {}});
@@ -3652,7 +3666,7 @@ void Menu::FoundLines(std::vector<Line>& out) const {
             out.push_back({Action(g.name, g.players, !g.joinable), Act::kFindGame,
                            g.joinable ? "Fills in the Join page with this game: then Join (with its password, if "
                                         "it asks one)."
-                                      : "This game is full, or runs another version of co-op."});
+                                      : g.why.empty() ? "This game is full, or runs another version of co-op." : g.why});
         }
         if (games.empty()) {
             const std::string none = !found_.empty() ? std::string("None match the search or Show")

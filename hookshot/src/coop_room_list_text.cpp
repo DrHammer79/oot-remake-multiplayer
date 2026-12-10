@@ -9,13 +9,14 @@
 #include "coop/protocol/messages.hpp"
 #include "coop_i18n.h"
 #include "coop_room_list.h"
+#include "coop_version_names.h"
 
 namespace CoopRoomList {
 
 std::string CellText(const Room& r, int my_protocol) {
     std::string tail;
     if (r.protocol != my_protocol) {
-        tail = " (other version)";
+        tail = CoopVersionNames::Cell(r.protocol, my_protocol);
     } else if (r.max > 0 && r.players >= r.max) {
         tail = " (full)";
     } else if (r.max > 0) {
