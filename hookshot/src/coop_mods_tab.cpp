@@ -266,6 +266,9 @@ std::vector<std::string> NoteLines(const std::string& text) {
 
 namespace {
 // Does the text fit the help box whole (no cut, no "...")? A fifth line would show as a cut.
+// native-tabs P4 (D7): a setting the co-op host sets, on a guest's page (the same words as the guest's Game rules note)
+const char* const kHostSetsThis = "The host sets this";
+
 bool FitsHelp(const std::string& text) {
     const std::string shown = CoopPauseTab::HelpText(text, CoopPauseTab::kHelpWidth, CoopPauseTab::kHelpLines + 1);
     return std::count(shown.begin(), shown.end(), '\n') + 1 <= static_cast<std::ptrdiff_t>(CoopPauseTab::kHelpLines);
@@ -345,7 +348,7 @@ void Tab::Poll() {
 void Tab::Show() {
     if (src_.loader != nullptr) src_.loader->Refresh();
     note_.clear();
-    reset_armed_ = false;
+    asking_ = false;
     Clamp();   // (row 355 (d): the row picked where it is now; the rows may have changed while hidden)
 }
 
@@ -359,7 +362,7 @@ const std::string* Tab::PendingFor(const CoopMods::SettingRow& s) const {
 
 void Tab::Hide() {
     DropPending();
-    reset_armed_ = false;
+    asking_ = false;
     typing_ = false;
     typed_.clear();
     paste_wanted_ = false;
@@ -379,6 +382,24 @@ std::vector<Tab::Line> Tab::Lines() const {
         l.act = Act::kNote;
         out.push_back(std::move(l));
     };
+    if (asking_) {   // native-tabs P4 (N11, A13): the question page, as co-op's menu's (No, stay first; B is No)
+        Line title;
+        title.row = Make("Reset the game?", "", RowKind::kHeading);
+        out.push_back(title);
+        const std::string help = "Closes the game, lets Squadala bring it up to date with your mods and randomizer, and "
+                                 "starts it again. Save first.";
+        Line no;
+        no.row = Make("No, stay", "", RowKind::kAction);
+        no.act = Act::kNo;
+        no.help = help;
+        out.push_back(no);
+        Line yes;
+        yes.row = Make("Yes", "", RowKind::kAction);
+        yes.act = Act::kYes;
+        yes.help = help;
+        out.push_back(yes);
+        return out;
+    }
     if (mod_.empty()) {
         const CoopMods::Restart restart = src_.loader->RestartNeeded();
         for (const std::string& why : restart.why) {
@@ -416,10 +437,11 @@ std::vector<Tab::Line> Tab::Lines() const {
                     l.name = s.setting.key;
                     l.mod = m.name;
                     if (s.locked) {
-                        l.help = "In this co-op game the host sets this.";
+                        l.help = kHostSetsThis;
                     } else {
-                        const std::vector<std::string>& about = AboutPages(AboutText(m, kit));
-                        l.help = about.empty() ? std::string() : about.front();
+                        // (D1: its whole About, not its first page: it has no page of its own with an About row; the
+                        // - page's help shows a long help a page at a time, HelpPager)
+                        l.help = AboutText(m, kit);
                         l.own_help = true;   // (already in the player's language)
                     }
                 }
@@ -434,6 +456,19 @@ std::vector<Tab::Line> Tab::Lines() const {
                 // (forms-default-off-0140: its own "Enemy forms" toggle is the switch, the row is always on).
                 l.row = Make(m.title, "Settings", RowKind::kAction);
                 l.row.own_name = false;  // (the kit's: its name has table lines)
+                // native-tabs P4 (B9: every mod row is an On/Off box): the randomizer's row is its own switch, its
+                // setting "on" (Left / Right flip it; in co-op the host's: a press says so), A opens its page.
+                for (const CoopMods::SettingRow& s : src_.loader->Settings(m.name)) {
+                    if (m.id != CoopRando::kId || s.setting.key != "on" ||
+                        s.setting.type != CoopMods::SettingType::Toggle) {
+                        continue;
+                    }
+                    l.row = Make(m.title, "", RowKind::kToggle);
+                    l.row.own_name = false;
+                    l.row.on = s.value == "1";
+                    l.key = s.setting.key;
+                    l.mod = m.name;
+                }
             } else {
                 l.row = Make(m.title + (m.version.empty() || m.version == "0" ? "" : " " + m.version), "",
                              RowKind::kToggle);
@@ -451,7 +486,7 @@ std::vector<Tab::Line> Tab::Lines() const {
         }
         if (restart_) {   // (rows 472 + 473: last, below every mod; pressed twice, as Longshot's Gameplay Restart)
             Line r;
-            r.row = Make("Reset game", reset_armed_ ? "Press again to confirm" : "", RowKind::kAction);
+            r.row = Make("Reset game", "", RowKind::kAction);
             r.act = Act::kReset;
             r.help = "Closes the game, lets Squadala bring it up to date with your mods and randomizer, and starts it "
                      "again. Save first.";
@@ -516,12 +551,9 @@ std::vector<Tab::Line> Tab::Lines() const {
         on.help = "Off: the game leaves this mod out from its next start.";
         out.push_back(on);
     }
+    // (native-tabs P4: no "Settings" heading row: it took one of the sheet's 7 slots and named nothing to pick; the
+    // settings follow the On row, as on co-op's own pages)
     const std::vector<CoopMods::SettingRow> settings = src_.loader->Settings(mod_);
-    if (!settings.empty()) {
-        Line h;
-        h.row = Make("Settings", "", RowKind::kHeading);
-        out.push_back(h);
-    }
     for (const CoopMods::SettingRow& s : settings) {
         Line l;
         l.act = Act::kSetting;
@@ -566,7 +598,7 @@ std::vector<Tab::Line> Tab::Lines() const {
         // The setting's own help and the restart note are two lines of the table,
         // put together here: the joined paragraph ("... (for it). Counts after a
         // restart.") is not a line of any table, so it would stay English.
-        l.help = s.locked ? CoopI18n::Tr("In this co-op game the host sets this.") : s.setting.help;
+        l.help = s.locked ? CoopI18n::Tr(kHostSetsThis) : s.setting.help;
         l.own_help = !kit && !s.locked;
         if (s.setting.restart) {
             l.help += (l.help.empty() ? "" : " ") + CoopI18n::Tr("Counts after a restart.");
@@ -672,10 +704,14 @@ void Tab::Change(const Line& l, int step) {
     switch (l.act) {
     case Act::kMod:
     case Act::kOn: {
-        const std::string name = l.act == Act::kMod ? l.name : mod_;
-        if (l.row.kind == RowKind::kToggle && ((step > 0) != l.row.on)) {
-            ok = loader.SetOn(name, step > 0, &problem);
+        // native-tabs P4 (D4, N10): an On/Off box flips on Left and on Right alike (both ways always work)
+        if (l.row.kind != RowKind::kToggle) break;
+        if (!l.key.empty()) {   // (the randomizer's row: its own switch setting)
+            FlipSetting(l.mod, l.key, l.row.on);
+            return;
         }
+        const std::string name = l.act == Act::kMod ? l.name : mod_;
+        ok = loader.SetOn(name, !l.row.on, &problem);
         break;
     }
     case Act::kAbout:
@@ -687,7 +723,7 @@ void Tab::Change(const Line& l, int step) {
             if (s.setting.key != l.name) continue;
             if (s.locked) {
                 ok = false;
-                problem = "In this co-op game the host sets this.";
+                problem = kHostSetsThis;
                 break;
             }
             // Row 359: a "restart" choice or number is browsed (pending_*), set by A (Decide) only.
@@ -697,7 +733,7 @@ void Tab::Change(const Line& l, int step) {
             const std::string from = pending != nullptr ? *pending : s.value;
             std::string value = from;
             if (s.setting.type == CoopMods::SettingType::Toggle) {
-                value = step > 0 ? "1" : "0";
+                value = l.row.on ? "0" : "1";   // (native-tabs P4, D4: Left and Right both flip it)
             } else if (s.setting.type == CoopMods::SettingType::Choice) {
                 const auto& c = s.setting.choices;
                 auto at = std::find_if(c.begin(), c.end(), [&](const auto& p) { return p.first == from; });
@@ -746,19 +782,22 @@ void Tab::Decide(const Line& l) {
     case Act::kAbout:
         Change(l, 1);
         return;
-    case Act::kReset:
-        if (!reset_armed_) {
-            reset_armed_ = true;
-            Say("Press again to reset the game. Back cancels.");
-        } else {
-            reset_armed_ = false;
-            Say("Resetting the game...");
-            if (restart_) restart_();
-        }
+    case Act::kReset:   // (native-tabs P4: asks first, on its question page; No, stay under the cursor)
+        DropPending();
+        asking_ = true;
+        selected_ = 1;
+        picked_known_ = false;
+        Clamp();
+        return;
+    case Act::kNo:
+        Answer(false);
+        return;
+    case Act::kYes:
+        Answer(true);
         return;
     case Act::kSetting:
         if (l.row.fixed) {
-            Say("In this co-op game the host sets this.");
+            Say(kHostSetsThis);
             return;
         }
         if (l.row.kind == RowKind::kToggle) {
@@ -788,6 +827,38 @@ void Tab::Decide(const Line& l) {
     }
 }
 
+void Tab::Answer(bool yes) {
+    asking_ = false;
+    // (back on the Reset game row, wherever the list has it now)
+    const std::vector<Line> list = Lines();
+    for (std::size_t i = 0; i < list.size(); ++i) {
+        if (list[i].act == Act::kReset) selected_ = i;
+    }
+    picked_known_ = false;
+    Remember(list);
+    if (yes) {
+        Say("Resetting the game...");
+        if (restart_) restart_();
+    }
+}
+
+bool Tab::FlipSetting(const std::string& mod, const std::string& key, bool on) {
+    for (const CoopMods::SettingRow& s : src_.loader->Settings(mod)) {
+        if (s.setting.key != key) continue;
+        if (s.locked) {
+            Say(kHostSetsThis);
+            return false;
+        }
+        std::string problem;
+        if (!src_.loader->Set(mod, key, on ? "0" : "1", &problem)) {
+            Say(problem);
+            return false;
+        }
+        return true;
+    }
+    return false;
+}
+
 bool Tab::Press(Input input) {
     if (src_.loader == nullptr) return false;
     const std::vector<Line> lines = Lines();
@@ -805,15 +876,9 @@ bool Tab::Press(Input input) {
         return true;
     }
     note_.clear();
-    {   // (rows 472 + 473: any press but a second Decide on the Reset game row drops its first press; Back only that)
-        const bool on_reset = selected_ < lines.size() && lines[selected_].act == Act::kReset;
-        if (reset_armed_ && !(input == Input::kDecide && on_reset)) {
-            reset_armed_ = false;
-            if (input == Input::kBack) {
-                Clamp();
-                return true;
-            }
-        }
+    if (asking_ && input == Input::kBack) {   // (the question page: B is No, stay)
+        Answer(false);
+        return true;
     }
     switch (input) {
     case Input::kUp: Move(-1); break;
@@ -858,7 +923,7 @@ void Tab::Select(std::size_t row) {
     if (typing_) return;
     const std::vector<Line> lines = Lines();
     if (row < lines.size() && Selectable(lines[row])) {
-        if (row != selected_) DropPending(), reset_armed_ = false;
+        if (row != selected_) DropPending();
         selected_ = row, Remember(lines);
     }
 }
@@ -893,7 +958,7 @@ std::size_t Tab::MaxLength(const std::string& key) const {
 
 void Tab::AskPaste(const Line& l) {
     if (l.row.fixed) {
-        Say("In this co-op game the host sets this.");
+        Say(kHostSetsThis);
         return;
     }
     paste_wanted_ = true;
@@ -992,8 +1057,9 @@ CoopPauseMenu::View Tab::view() const {
     const bool on_text = !typing_ && selected < lines.size() && IsText(lines[selected]) && !lines[selected].row.fixed;
     v.change = typing_ ? "" : CoopI18n::Tr(on_text ? "Paste" : "Switch");
     const bool on_reset = !typing_ && selected < lines.size() && lines[selected].act == Act::kReset;
-    v.confirm = typing_ ? CoopI18n::Tr("Done") : CoopI18n::Tr(on_reset ? "Reset" : mod_.empty() ? "Open" : "Choose");
-    v.back = CoopI18n::Tr(mod_.empty() && !typing_ ? "Close" : "Back");
+    v.confirm = typing_ ? CoopI18n::Tr("Done")
+                        : CoopI18n::Tr(on_reset ? "Reset" : mod_.empty() && !asking_ ? "Open" : "Choose");
+    v.back = CoopI18n::Tr(mod_.empty() && !typing_ && !asking_ ? "Close" : "Back");
     return v;
 }
 
