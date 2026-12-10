@@ -86,6 +86,7 @@
 #include "coop_carried_pose.h"
 #include "coop_dbno_game.h"
 #include "coop_pvp_native.h"
+#include "coop_hv_side_game.h"
 #include "coop_horse_hit.h"
 #include "coop_pvp_stun_game.h"
 #include "coop_enemy_forms_game.h"
@@ -1679,7 +1680,7 @@ const CoopDraw::MapShown* MapScene(bool camera, std::uint8_t self) {
         } else {
             p.scene.reset();
         }
-        p.fade = o.fade;
+        p.fade = CoopHvSideGame::MapShown(o.number) ? o.fade : 0.0f;   // (Heroes vs Villains: a hidden Villain)
         p.rgb = TagTunicColour(o.number, self);   // (row 387: the names on the maps in the tunic's colour too)
         if (names) {
             if (o.name.empty()) {
