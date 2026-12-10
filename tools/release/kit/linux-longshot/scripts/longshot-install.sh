@@ -662,6 +662,13 @@ print(c + ": " + t if c else "")
     return 0
 }
 
+# squadala_is_nup FILE: FILE is a .nup package (it starts with NUP 01, as Longshot's builder and the pack tool read it).
+SQUADALA_NUP_WORDS='Your game file is the .nup your dumper wrote when you dumped the game: one big file (about 25 GB) whose name ends in .nup.'
+squadala_is_nup() {
+    [[ -f $1 ]] || return 1
+    [[ $(head -c 4 -- "$1" 2>/dev/null | od -An -tx1 | tr -d ' \n') == 4e555001 ]]
+}
+
 # squadala_install KIT [--game FILE] [--repair]: find, say, install, build. Leaves SQUADALA_PROGRAM, SQUADALA_PROFILE
 # and SQUADALA_CACHE for the start. Fails (said) when the game is not ready.
 squadala_install() {
@@ -740,22 +747,29 @@ squadala_install() {
     # (every stored path is checked before it is used: the profile's game file that is gone (moved, renamed, its drive not
     # mounted, a reinstall after an uninstall that kept the profile) is said and the next source is asked; the answer is
     # stored in the profile below, so a dead path is never taken again; Resolve-SquadalaGame on Windows)
+    # (a file is the game only when it is a .nup, NUP 01 at its start, as Longshot's builder reads it: report Sammy-Sama
+    # 12-10 (0.14.0, Windows) gave longshot.exe, which was stored and built from; Test-SquadalaNupFile on Windows)
     stored=$(squadala_profile_game "$profile") || stored=
     if [[ -z $game && -n $stored ]]; then
-        if [[ -f $stored ]]; then game=$stored
+        if squadala_is_nup "$stored"; then game=$stored
+        elif [[ -f $stored ]]; then say "Squadala's stored game file is wrong: $stored is not a .nup. $SQUADALA_NUP_WORDS"
         else say "Your game file is not at $stored any more (moved, renamed, or its drive is not mounted)."; fi
     fi
-    [[ -z $game && -n $base_game && -f $base_game ]] && game=$base_game
+    [[ -z $game && -n $base_game ]] && squadala_is_nup "$base_game" && game=$base_game
     if [[ -z $game && -f $kit/data/game-files.txt ]]; then
         IFS= read -r game <"$kit/data/game-files.txt" || true
         game=${game%$'\r'}
-        [[ $game == *.nup && -f $game ]] || game=
+        [[ $game == *.nup ]] && squadala_is_nup "$game" || game=
     fi
     if [[ -z $game ]] && kit_tty; then
         read -r -p 'Drag your game file (the .nup) into this window, then press Enter: ' game || game=
         game=${game#[\"\']}; game=${game%[\"\' ]}; game=${game%[\"\']}
     fi
-    if [[ -z $game || ! -f $game ]]; then
+    if [[ -n $game && -f $game ]] && ! squadala_is_nup "$game"; then
+        say "$game is not your game file (not a .nup). $SQUADALA_NUP_WORDS"
+        game=
+    fi
+    if [[ -z $game ]]; then
         say 'Squadala needs your game file (the .nup) to build the game: start it from a terminal and drag the file in, or start with --game <your .nup>.'
         return 1
     fi
