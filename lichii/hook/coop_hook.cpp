@@ -708,9 +708,21 @@ public:
         CoopPickups::SetOneTime({});
         one_time_.reset();
         heart_check_.Arm();  // rows 514/515: the host's save in the game now is checked too (host only, below)
+        // fix-local-coop-profile-files-0141 (row 543): why this session has no list (with heart lines), for the
+        // heart check's refusal line, which the problem report keeps (the lines here and the merge's it drops).
+        one_time_why_.clear();
+        if (!pickups_) one_time_why_ = "one-time pickups are not shared here (LICHII_COOP_PICKUPS, or sharing off)";
+        else if (EnvString("LICHII_COOP_ONE_TIME_KEYS").empty()) one_time_why_ = "LICHII_COOP_ONE_TIME_KEYS is not set";
         if (const std::string file = EnvString("LICHII_COOP_ONE_TIME_KEYS"); pickups_ && !file.empty()) {
             std::string note;
-            if (const auto list = CoopPickups::LoadOneTime(file, note)) {
+            const auto list = CoopPickups::LoadOneTime(file, note);
+            if (!list || list->hearts.empty()) {
+                one_time_why_ = list ? file + " has no heart lines" : note;
+                if (const std::string said = CoopPickups::StartMergeSaid("One-time pickups:"); !said.empty()) {
+                    one_time_why_ += "; the start merge said: " + said;
+                }
+            }
+            if (list) {
                 for (const std::uint64_t key : list->pickups) {
                     session_->share_pickup(coop::protocol::FlagKey::key64_flag(key));
                 }
@@ -2029,7 +2041,7 @@ public:
                 CoopLinkLife::GameLinkLife link(system, base_);  // (MaxLife: our Link's component first)
                 CoopCheatGive::LinkBackedFlags hearts(*game_store, &link);
                 auto out = heart_check_.Frame(hearts, seeds ? std::optional<bool>(!seeds->empty()) : std::nullopt,
-                                              one_time_ ? &*one_time_ : nullptr);
+                                              one_time_ ? &*one_time_ : nullptr, one_time_why_);
                 if (!out.log.empty()) LOG_INFO(Core, "coop: {}", out.log);
                 if (!out.chat.empty()) chat_.Add(std::move(out.chat), true);
             }
@@ -3550,6 +3562,7 @@ private:
     std::uint32_t boss_shut_in_hash_ = 0;
     bool pickups_ = false;  // one-time pickups are shared (coop_pickups.h)
     std::optional<CoopPickups::OneTime> one_time_;  // the session's one-time list (rows 514/515: its heart lines)
+    std::string one_time_why_;  // why there is none with heart lines (fix-local-coop-profile-files-0141)
     CoopHeartRestore::Check heart_check_;  // rows 514/515: the host's heart check at its own save load
     std::uint64_t doubled_since_ms_ = 0;  // issue 195: a reopened chest's take-back is armed
     bool doubled_event_seen_ = false;     // its get scene (our Link's event) began
