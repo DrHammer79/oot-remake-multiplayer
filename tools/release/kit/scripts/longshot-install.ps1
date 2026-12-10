@@ -427,12 +427,164 @@ function Invoke-SquadalaBuilder([string]$Exe, [string[]]$Arguments, [string]$Cac
     } finally { $env:LONGSHOT_CACHE = $had }
 }
 
+# --- An earlier kit's game (fix-update-unknown-longshot, player report #535: 0.13.7 -> 0.14.0 asked "Where is your
+# Longshot?", took the old kit's hookshot\game for a Longshot "of an unknown version" and asked for the .nup the player had
+# deleted long ago). A 0.13 (or older) kit built Longshot 3's game in its own hookshot\game, with the game's files
+# unpacked there: romfs\ and the game's code as read, .longshot_exefs\ (ls32 nx2/make_game.py:3148). Longshot 4's builder
+# takes such files as a dump folder (build.md: "--game is a .nup, or a folder with romfs/ and exefs/"), so an update
+# from such a kit needs neither the .nup nor the Longshot question. A 0.14 kit is unzipped beside the old one (the
+# 0.11.3-0.13.7 updaters never take 0.14.0, update.ps1), so the old kit is found through %LOCALAPPDATA%\OoT-Coop\kits.txt
+# (start.ps1 Register-KitFolder: every kit since 0.11 adds itself), else through the folder the player pastes.
+
+# The folder (the game's image dir, or the game folder) that holds an earlier game's unpacked files, or ''.
+function Get-SquadalaV3GameFiles([string]$V3Game) {
+    if (-not $V3Game) { return '' }
+    try {
+        if ((Get-Command Test-KitPathDrive -ErrorAction SilentlyContinue) -and -not (Test-KitPathDrive $V3Game)) { return '' }
+        $dirs = @((Join-Path $V3Game 'bin'), $V3Game)
+        foreach ($d in $dirs) {
+            if ((Test-Path -LiteralPath (Join-Path $d 'romfs') -PathType Container) -and
+                (Test-Path -LiteralPath (Join-Path $d '.longshot_exefs\main') -PathType Leaf)) { return [string]$d }
+        }
+    } catch { }
+    return ''
+}
+
+# When the earlier game was last played (its newest save file, else its game's code): the newest kit's game first.
+function Get-SquadalaV3Played([string]$V3Game) {
+    $t = [DateTime]::MinValue
+    try {
+        foreach ($d in @((Join-Path $V3Game 'bin'), $V3Game)) {
+            $s = Join-Path $d 'user\save'
+            if (-not (Test-Path -LiteralPath $s -PathType Container)) { continue }
+            foreach ($f in @(Get-ChildItem -LiteralPath $s -Recurse -File -Force -ErrorAction SilentlyContinue)) { if ($f.LastWriteTimeUtc -gt $t) { $t = $f.LastWriteTimeUtc } }
+        }
+        if ($t -eq [DateTime]::MinValue) {
+            $files = Get-SquadalaV3GameFiles $V3Game
+            if ($files) { $t = (Get-Item -LiteralPath (Join-Path $files '.longshot_exefs\main')).LastWriteTimeUtc }
+        }
+    } catch { }
+    return $t
+}
+
+# An earlier game in a folder the player names: the game folder itself (...\Squadala files\hookshot\game, report #535),
+# its hookshot folder, a kit folder (hookshot\game-folder.txt or hookshot\game: Get-KitHookshotGame) or a kit's top folder
+# (the kit one folder down, "Squadala files"). @{ Game; Files } or $null.
+function Get-SquadalaV3GameIn([string]$Path) {
+    if (-not $Path) { return $null }
+    try {
+        if (-not (Test-Path -LiteralPath $Path -PathType Container)) { return $null }
+        $games = @($Path, (Join-Path $Path 'game'))
+        $kits = @($Path)
+        $kits += @(Get-ChildItem -LiteralPath $Path -Directory -ErrorAction SilentlyContinue | Where-Object {
+            Test-Path -LiteralPath (Join-Path $_.FullName 'hookshot') -PathType Container } | ForEach-Object { $_.FullName })
+        foreach ($k in $kits) {
+            $kg = if (Get-Command Get-KitHookshotGame -ErrorAction SilentlyContinue) { Get-KitHookshotGame $k } else { Join-Path $k 'hookshot\game' }
+            $games += $kg
+        }
+        foreach ($g in $games) {
+            $files = Get-SquadalaV3GameFiles $g
+            if ($files) { return [pscustomobject]@{ Game = [string]$g; Files = $files } }
+        }
+    } catch { }
+    return $null
+}
+
+# Every earlier kit's game on this PC with its files, the one played last first: this kit's own (a kit updated in place),
+# then the kits started on this PC (kits.txt; a kit moved since or on a drive that is gone is not there: asked then).
+function Find-SquadalaV3Games([string]$Kit) {
+    $kits = @($Kit)
+    $list = Join-Path (Get-LongshotLocalAppData) 'OoT-Coop\kits.txt'
+    try { if (Test-Path -LiteralPath $list) { $kits += @(Get-Content -LiteralPath $list | ForEach-Object { "$_".Trim() } | Where-Object { $_ }) } } catch { }
+    $out = @()
+    $seen = @{}
+    foreach ($k in $kits) {
+        try {
+            if ((Get-Command Test-KitPathDrive -ErrorAction SilentlyContinue) -and -not (Test-KitPathDrive $k)) { continue }
+            $g = if (Get-Command Get-KitHookshotGame -ErrorAction SilentlyContinue) { Get-KitHookshotGame $k } else { Join-Path $k 'hookshot\game' }
+            $files = Get-SquadalaV3GameFiles $g
+            if (-not $files) { continue }
+            $key = [System.IO.Path]::GetFullPath($files).TrimEnd('\').ToLowerInvariant()
+            if ($seen[$key]) { continue }
+            $seen[$key] = $true
+            $out += [pscustomobject]@{ Game = [string]$g; Files = $files; Played = (Get-SquadalaV3Played $g) }
+        } catch { }
+    }
+    return @($out | Sort-Object -Property Played -Descending)
+}
+
+# A path as compared (no \\?\ prefix, full, no trailing \), '' when it is none.
+function Get-SquadalaPathKey([string]$Path) {
+    if (-not $Path) { return '' }
+    $p = $Path
+    if ($p.StartsWith('\\?\')) { $p = $p.Substring(4) }
+    try { return [System.IO.Path]::GetFullPath($p).TrimEnd('\').ToLowerInvariant() } catch { return $p.TrimEnd('\').ToLowerInvariant() }
+}
+
+# The dump folder Longshot 4 builds from: <home>\game-files\ with romfs and exefs as junctions to the earlier game's
+# romfs\ and .longshot_exefs\ (nothing copied here; the builder copies the romfs into its game folder, hard links on one
+# drive). The builder refuses a link INSIDE a dump's romfs or exefs, never the folder it is given (game-files checks.rs
+# refuse_dump_links, called on romfs and on exefs: "The folder itself may be one"). A junction naming another game is
+# made again; a real folder there is never touched. Returns the folder, or '' (said why).
+function New-SquadalaV3GameDump([string]$SqHome, [string]$Files) {
+    $dump = Join-Path $SqHome 'game-files'
+    $want = @{ romfs = (Join-Path $Files 'romfs'); exefs = (Join-Path $Files '.longshot_exefs') }
+    try {
+        New-Item -ItemType Directory -Force -Path $dump | Out-Null
+        foreach ($n in 'romfs', 'exefs') {
+            $l = Join-Path $dump $n
+            $it = Get-Item -LiteralPath $l -Force -ErrorAction SilentlyContinue
+            if ($it) {
+                if (-not $it.LinkType) { throw "$l is a folder of its own, not Squadala's link" }
+                if ((Get-SquadalaPathKey "$(@($it.Target)[0])") -eq (Get-SquadalaPathKey $want[$n])) { continue }
+                [System.IO.Directory]::Delete($l)   # (the junction only, never what it names)
+            }
+            New-Item -ItemType Junction -Path $l -Value $want[$n] | Out-Null
+        }
+        return $dump
+    } catch {
+        Write-Host "The game files of your earlier kit ($Files) could not be used: $($_.Exception.Message)" -ForegroundColor Yellow
+        return ''
+    }
+}
+
+# Is $Game a game Longshot 4 can build from: a file (.nup, .nx), or a dump folder with romfs\ and exefs\main (through
+# the dump's junctions: an earlier kit deleted since leaves them naming nothing).
+function Test-SquadalaGameSource([string]$Game) {
+    if (-not $Game) { return $false }
+    try {
+        if (Test-Path -LiteralPath $Game -PathType Leaf) { return $true }
+        return ((Test-Path -LiteralPath (Join-Path $Game 'romfs') -PathType Container) -and (Test-Path -LiteralPath (Join-Path $Game 'exefs\main') -PathType Leaf))
+    } catch { return $false }
+}
+
+# Bytes the builder copies onto Squadala's drive from a dump on another drive (the game's unpacked files: about 24 GB,
+# docs/setup.md "Before you start"); one on the same drive is hard-linked (nothing).
+$script:SquadalaDumpCopyBytes = 26GB
+function Get-SquadalaDumpCopyBytes([string]$SqHome, [string]$Game) {
+    if (-not $Game -or (Test-Path -LiteralPath $Game -PathType Leaf)) { return 0 }
+    try {
+        $romfs = Join-Path $Game 'romfs'
+        $it = Get-Item -LiteralPath $romfs -Force -ErrorAction Stop
+        $from = if ($it.LinkType) { "$(@($it.Target)[0])" } else { $romfs }
+        if ($from.StartsWith('\\?\')) { $from = $from.Substring(4) }
+        $a = [System.IO.Path]::GetPathRoot([System.IO.Path]::GetFullPath($from))
+        $b = [System.IO.Path]::GetPathRoot([System.IO.Path]::GetFullPath($SqHome))
+        if ($a -ieq $b) { return 0 }
+    } catch { }
+    return $script:SquadalaDumpCopyBytes
+}
+
 # Where install.json, the finder and the question put the player's Longshot. $Remembered: install.json's folder.
 # Asks once when none is found ("Where is your Longshot? (Enter = I don't have it)"); the answer is kept by the caller.
-function Read-SquadalaLongshotFolder {
+function Read-SquadalaLongshotFolder([string]$Tag = '4') {
     if (Get-Command Clear-KitKeysAhead -ErrorAction SilentlyContinue) { [void](Clear-KitKeysAhead) }
-    $line = Read-Host 'Where is your Longshot? Paste its folder (the one with Longshot.exe, or your Longshot launcher''s folder). (Enter = I don''t have it)'
-    return ($line.Trim().Trim('"'))
+    # (owner 12-10, report #535: players pasted their earlier Squadala kit here; it is only for a Longshot 4 of their own, and
+    # an earlier kit pasted anyway is still used as that kit: Get-SquadalaV3GameIn)
+    Write-Host "Only if you already have your own Longshot $Tag build (installed yourself, not by Squadala): paste its folder (the one with Longshot.exe, or your Longshot launcher's folder)."
+    Write-Host 'No Longshot of your own (an earlier Squadala kit is not one)? Press Enter with nothing typed to skip: Squadala brings its own.'
+    Write-Host "Your Longshot $Tag folder (Enter = skip):"
+    return (Read-SquadalaLine)
 }
 
 # The Squadala profile's game file (profile.json "game"; a relative one is the profile's, as the builder reads it,
@@ -445,16 +597,31 @@ function Get-SquadalaProfileGame([string]$ProfileDir, $Pj) {
 }
 
 # The game file this start builds from. Every stored path is checked before it is used: $Stored (the Squadala
-# profile's, Get-SquadalaProfileGame), else the found Longshot profile's ($Base.Game), else the 0.13 kit's remembered
-# file or the question (Get-SquadalaGameFile). A stored file that is gone (moved, renamed, its drive not there, a
-# reinstall after an uninstall that kept the profile) is said and the next source is asked, so a dead path is never
-# taken again; the caller stores the answer in the profile (Set-SquadalaProfileGame). '' when none is there.
-function Resolve-SquadalaGame([string]$Kit, [string]$Stored, $Base) {
+# profile's, Get-SquadalaProfileGame), else the found Longshot profile's ($Base.Game), else the .nup this kit remembers
+# (hookshot\game-files.txt; start.ps1 Copy-KitGameFilesFrom puts an earlier kit's there), else the earlier kit's game
+# files ($V3Files: Find-SquadalaV3Games / Get-SquadalaV3GameIn, named through New-SquadalaV3GameDump in $SqHome), else
+# the question (Get-SquadalaGameFile) after one line saying why. A stored file that is gone (moved, renamed, its drive
+# not there, a reinstall after an uninstall that kept the profile, an earlier kit deleted) is said and the next source
+# is asked, so a dead path is never taken again; the caller stores the answer in the profile (Set-SquadalaProfileGame).
+# '' when none is there.
+function Resolve-SquadalaGame([string]$Kit, [string]$Stored, $Base, [string]$V3Files = '', [string]$SqHome = '') {
     if ($Stored) {
-        if (Test-Path -LiteralPath $Stored) { return $Stored }
+        if (Test-SquadalaGameSource $Stored) { return $Stored }
         Write-Host "Your game file is not at $Stored any more (moved, renamed, or its drive is not there)." -ForegroundColor Yellow
     }
-    if ($Base -and $Base.Game -and (Test-Path -LiteralPath $Base.Game)) { return [string]$Base.Game }
+    if ($Base -and $Base.Game -and (Test-SquadalaGameSource $Base.Game)) { return [string]$Base.Game }
+    $g = Get-SquadalaNotedGame $Kit
+    if ($g) { return [System.IO.Path]::GetFullPath($g) }
+    $why = 'no Longshot 4 with your game, no .nup an earlier kit remembers, and no earlier kit''s built game was found on this PC'
+    if ($V3Files -and $SqHome) {
+        $d = New-SquadalaV3GameDump $SqHome $V3Files
+        if ($d -and (Test-SquadalaGameSource $d)) {
+            Write-Host "Your game is built from your earlier kit's game files ($V3Files): no .nup needed. Keep that kit folder (or your .nup) for later updates."
+            return $d
+        }
+        $why = 'your earlier kit''s game files could not be used (said above)'
+    }
+    Write-Host "Squadala needs your game file (.nup) once to build the game: $why." -ForegroundColor Yellow
     $g = Get-SquadalaGameFile $Kit
     if ($g -and (Test-Path -LiteralPath $g)) { return [System.IO.Path]::GetFullPath($g) }
     return ''
@@ -547,9 +714,8 @@ function Set-SquadalaProfileGame([string]$ProfileDir, [string]$Game) {
     }
 }
 
-# The game file when there is no Longshot profile to take it from: the 0.13 kit's remembered file
-# (hookshot\game-files.txt), else asked once.
-function Get-SquadalaGameFile([string]$Kit) {
+# The .nup this kit remembers (hookshot\game-files.txt) when it is still there, else ''.
+function Get-SquadalaNotedGame([string]$Kit) {
     $note = Join-Path $Kit 'hookshot\game-files.txt'
     if (Test-Path -LiteralPath $note) {
         foreach ($l in Get-Content -LiteralPath $note) {
@@ -557,9 +723,47 @@ function Get-SquadalaGameFile([string]$Kit) {
             if ($f -and $f -like '*.nup' -and (Test-Path -LiteralPath $f -PathType Leaf)) { return $f }
         }
     }
+    return ''
+}
+
+# The game file when there is no Longshot profile to take it from: the 0.13 kit's remembered file
+# (hookshot\game-files.txt), else asked once.
+function Get-SquadalaGameFile([string]$Kit) {
+    $f = Get-SquadalaNotedGame $Kit
+    if ($f) { return $f }
+    return (Read-SquadalaGameAnswer)
+}
+
+# One line typed, pasted or dragged in, read as the 0.13 start reads its questions (console-mode.ps1 Read-KitPath:
+# keys typed before the question cleared, then key by key until Enter; quotes of a drag taken off; Enter alone with a
+# file copied in Explorer takes that file). Not Read-Host: report #535 (0.14.0, hiddenblitz) shows the .nup question
+# ending at once with nothing typed, and the start quitting ("Start Squadala again"): an Enter left in the window from
+# the question before (row 87 had the same with the 0.13 start, which then moved to Read-TimedLine).
+# $null = the console's (Read-KitPath, Read-Host when console-mode.ps1 is not there); tests give a scriptblock.
+function Read-SquadalaLine($ReadLine = $null, [scriptblock]$Fits = $null) {
+    if ($ReadLine) { return "$(& $ReadLine)".Trim().Trim('"') }
+    if (-not (Get-Command Read-KitPath -ErrorAction SilentlyContinue)) {
+        $cm = Join-Path $PSScriptRoot 'console-mode.ps1'
+        if (Test-Path -LiteralPath $cm) { . $cm }
+    }
+    if (Get-Command Read-KitPath -ErrorAction SilentlyContinue) { return "$(Read-KitPath 0 $Fits)".Trim().Trim('"') }
     if (Get-Command Clear-KitKeysAhead -ErrorAction SilentlyContinue) { [void](Clear-KitKeysAhead) }
-    $line = Read-Host 'Drag your game file (the .nup) into this window, then press Enter'
-    return ($line.Trim().Trim('"'))
+    return "$(Read-Host)".Trim().Trim('"')
+}
+
+# The game file asked for until one is given: an empty line or a path that is no file is said and asked again (never
+# the start's end with "Start Squadala again"). Input that is no console (a scripted start): asked once.
+# $ReadLine / $Redirected: tests.
+function Read-SquadalaGameAnswer($ReadLine = $null, $Redirected = $null) {
+    if ($null -eq $Redirected) { $Redirected = $true; try { $Redirected = [Console]::IsInputRedirected } catch { } }
+    for ($i = 0; ; $i++) {
+        Write-Host 'Drag your game file (the .nup) into this window, then press Enter:'
+        $line = Read-SquadalaLine $ReadLine { param($p) $p -like '*.nup' }
+        if ($line -and (Test-Path -LiteralPath $line -PathType Leaf)) { return $line }
+        if ($Redirected -or ($ReadLine -and $i -ge 20)) { return $line }
+        if ($line) { Write-Host "There is no file at $line. Drag the .nup file itself into this window." -ForegroundColor Yellow }
+        else { Write-Host 'Nothing arrived. Drag the .nup file into this window (or paste its path), then press Enter. Close the window to stop.' -ForegroundColor Yellow }
+    }
 }
 
 # The desktop shortcut "Squadala": runs this kit's Start Squadala.bat, never Longshot.exe (only the script sets
@@ -912,12 +1116,26 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     $was = Read-SquadalaInstallJson $sq
     $remembered = if ($was -and $was.longshot_from) { [string]$was.longshot_from } else { '' }
     $installs = @(Find-LongshotInstalls $remembered)
+    # (fix-update-unknown-longshot, report #535: an earlier kit's game on this PC gives the saves and the game's files; with one
+    # found the Longshot question is not asked: it is only for a Longshot 4 the finder missed)
+    $v3 = @(Find-SquadalaV3Games $Kit)
+    if (-not $v3 -and $remembered) { $r = Get-SquadalaV3GameIn $remembered; if ($r) { $v3 = @($r) } }   # (a 0.14.0 install.json that kept an old kit's game as its Longshot)
+    $v3Game = if ($v3) { [string]$v3[0].Game } else { '' }
+    $v3Files = if ($v3) { [string]$v3[0].Files } else { '' }
+    if ($v3) { Write-Host "Found your earlier Squadala kit's game ($v3Game): your saves and its game files are used." }
     $asked = ''
-    if (-not $installs -and -not ($was -and $was.longshot_none)) {
-        $asked = Read-SquadalaLongshotFolder
+    if (-not $installs -and -not $v3 -and -not ($was -and $was.longshot_none)) {
+        $asked = Read-SquadalaLongshotFolder $Source.MadeFor.TrimStart('v')   # (the pin's tag, hookshot/PIN-v4: 4.1.0)
         if ($asked) {
-            $installs = @(Find-LongshotIn $asked 'asked' (Get-LongshotLocalAppData))
-            if (-not $installs) { Write-Host "No Longshot.exe in $asked. Squadala goes on with its own copy." -ForegroundColor Yellow }
+            $r = Get-SquadalaV3GameIn $asked
+            if ($r) {
+                $v3Game = [string]$r.Game; $v3Files = [string]$r.Files
+                Write-Host "That is an earlier Squadala kit's game ($v3Game), not a Longshot 4: your saves and its game files are used."
+                $asked = ''
+            } else {
+                $installs = @(Find-LongshotIn $asked 'asked' (Get-LongshotLocalAppData))
+                if (-not $installs) { Write-Host "No Longshot.exe in $asked. Squadala goes on with its own copy." -ForegroundColor Yellow }
+            }
         }
     }
     $base = Select-LongshotBase $installs $Source.Bases
@@ -965,12 +1183,24 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     $profileDir = Join-Path $sq 'profile'
     $pj = Read-LongshotJson (Join-Path $profileDir 'profile.json')
     $stored = Get-SquadalaProfileGame $profileDir $pj
-    $game = Resolve-SquadalaGame $Kit $stored $base
+    $game = Resolve-SquadalaGame $Kit $stored $base $v3Files $sq
     if (-not $game) {
         Write-Host 'Squadala needs your game file (the .nup) to build the game. Start Squadala again and drag it into the window.' -ForegroundColor Yellow
         return 1
     }
-    $v3Game = if (Get-Command Get-KitHookshotGame -ErrorAction SilentlyContinue) { Get-KitHookshotGame $Kit } else { '' }
+    # (an earlier kit's game files on another drive: the builder copies them onto Squadala's drive, about 24 GB)
+    $copyBytes = Get-SquadalaDumpCopyBytes $sq $game
+    if ($copyBytes -and $stored -ne $game) {   # (once, when the build first takes them; a game built from them before has its copy)
+        try {
+            $free = (New-Object System.IO.DriveInfo($drive)).AvailableFreeSpace
+            if ($free -lt ($script:SquadalaFreeBytes + $copyBytes)) {
+                Write-Host ("Squadala copies your earlier kit's game files onto {0} for the build: it needs about {1:N0} GB free there (it has {2:N1} GB). Free some space, or drag your .nup in once it asks, then start Squadala again." -f $drive, (($script:SquadalaFreeBytes + $copyBytes) / 1GB), ($free / 1GB)) -ForegroundColor Yellow
+                return 1
+            }
+        } catch { }
+    }
+    # (the saves: the earlier kit's game found above, else this kit's own game folder: a kit updated in place)
+    if (-not $v3Game) { $v3Game = if (Get-Command Get-KitHookshotGame -ErrorAction SilentlyContinue) { Get-KitHookshotGame $Kit } else { '' } }
     $made = New-SquadalaProfile $profileDir $(if ($base) { $base.Profile } else { '' }) $game $v3Game
     # (a profile made before keeps the game file it named: a new one found or asked this start is stored in it, so the
     # next start reads the file that is there and asks nothing; Resolve-SquadalaGame)
@@ -1027,7 +1257,7 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     $pack = $null
     if (Get-Command Start-SquadalaPackMake -ErrorAction SilentlyContinue) {
         try { $pack = Start-SquadalaPackMake $Kit $sq $profileDir $game }
-        catch { Write-Host "  The puppet pack could not be started: $($_.Exception.Message)" -ForegroundColor Yellow }
+        catch { Write-Host "  The puppet pack could not be started: $($_.Exception.Message)" -ForegroundColor Yellow; $script:SquadalaPackWhy = "the make could not be started: $($_.Exception.Message)" }
     }
     # (the kit's own mods on in Longshot's list before the build reads it, design-v4-kit-mods P1: a pack put back or
     # switched in by the make's start above is in place now; one being made goes in after the build, below)
@@ -1058,6 +1288,8 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     # in by Invoke-SquadalaBuilder's Update-SquadalaPackMake (Complete-SquadalaPackMake, Done already), one that ended
     # after it by the wait above; so whenever a make ran, not only when it was still running after the build)
     if ($pack) { [void](Set-SquadalaSelfTunic $profileDir -Quiet) }
+    # (fix-v4-pack-missing-0141: no whole pack now -> why, for the game's log; this start's games inherit it)
+    if (Get-Command Set-SquadalaPackWhyEnv -ErrorAction SilentlyContinue) { Set-SquadalaPackWhyEnv $profileDir }
     # (the build records the list: a pack switched in after it began is entered off ("copied") by Longshot, so the
     # same rule runs again; when it switched a mod on, the game is built again with it, at most two builds a start)
     if ($code -eq 0 -and (Enable-SquadalaMods $exe $profileDir $cache $kitMods $modsFailed) -gt 0) {
