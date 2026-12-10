@@ -364,7 +364,7 @@ public:
     // page: `join` its room name or its address, `port` its port (0: the default), then Join.
     struct Found {
         std::string name;      // "Saria's game: kokiri", "kokiri (Saria)"
-        std::string players;   // "1/4", "Full", "Other version"
+        std::string players;   // "1/4", "Full", "Runs 0.13.7", "Newer version"
         std::string join;      // a room name, or an address
         int port = 0;
         bool joinable = true;
@@ -373,6 +373,7 @@ public:
         bool same_version = true;
         bool is_public = false;    // a public game (CoopRoomList::Room::is_public): joined at once, no password
         bool online = false;       // the title's list (both kinds): a relay room (else a game on this network)
+        std::string why{};         // one that cannot be joined: why, and what to do (CoopPauseTab::ListWhy)
         bool operator==(const Found&) const = default;
     };
     void SetFound(std::vector<Found> games, std::string state);

@@ -723,10 +723,15 @@ struct StartWorld {
     // design-fix-496 F3 (row 497): Link's lethal loss is owed (a form left with form_dead and LethalLoss has not given
     // it yet): a form now would hide Link and the loss would land whenever that form ends. Refused as `dead`.
     bool dying = false;
+    // fix-form-held-pack-0141 (row 576): the module holds every create of the chosen kind's actor this run
+    // (CoopPuppet::CreateHeld: a randomizer seed's size table being checked or made again, another mod's size table, an
+    // actor table without the pack's rows: coop_rando.h HoldPack). The form would never be made (Link frozen kMakeMs,
+    // then Leave::not_made): no swap starts, and the chat says why (CoopEnemyFormsGame::TakeHeldRefusal).
+    bool pack_held = false;
 };
 enum class NoStart : std::uint8_t {
     none, switch_off, not_in_pack, not_killed, event, menu, in_air, adult, dead, carrying, carried, held, stunned,
-    downed
+    downed, pack_held
 };
 NoStart CanStart(const StartWorld& w);
 std::string_view NoStartName(NoStart n);
