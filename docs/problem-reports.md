@@ -131,6 +131,20 @@ or 30 days, then kept in `held\`. Refused by the bot (400, 404, 405, 411, 413, 4
 result is one line in `logs\problem-send\result.txt`, and the next start shows it (`Last: Problem report sent to the
 Squadala! team (report #N): ...`). The queue: `logs\problem-send\<date>-<report id>.zip`.
 
+**The note (Linux kit).** After a game whose report holds a crash record (a crash or a load that never ended), and
+after a warnings-only report at most once a day, `problem_report.py after-game` starts that report's upload first (in
+its own process) and then, on a desktop, shows a small box (`zenity`, else `kdialog`): "What happened? (optional)".
+It never shows over a running game (it waits for the game to close, 6 h at most), nor without a display or in Steam's
+Game Mode (gamescope), nor without one of those two tools. An untouched zenity box closes itself after 2 minutes;
+Cancel or an empty box sends nothing. The text is made one line, 500 characters at most, and masked sentence by
+sentence as the logs are (addresses, invite codes, the user and PC names, players' names from the logs; a sentence
+still holding an address becomes `(a part with an address was left out)`); names the logs never gave cannot be
+masked, so the box asks to leave names out. It is queued as its own zip after the report: `problem-report.txt` only,
+first line `Squadala! problem report: player note for report <report id>`, the kit line, the masking line, then the
+text as `Note: ` lines of 200 characters at most; the gate checks it as any zip. Turn the box off or on:
+`bash start-squadala.sh --problem-reports note-off` (`note-on`); sending off means no box either. The setting is
+`"note"` in `logs/problem-send.json` (`"note_day"`: the last day a warnings-only report asked).
+
 **The crash ask on the title.** After a crash the game's title asks the player once to send it with `/bugreport`
 (`hookshot/src/coop_problem_ask.h`). A crash record the kit has sent (the bot took the zip that held it) is listed in
 `<game>\bug-reports\coop-sent.txt`, and the title does not ask about it: the team has it already. With sending off that
