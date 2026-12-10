@@ -1267,6 +1267,17 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         } else {
                             CoopNativeGuard::SetStarter(slot.number, 0, 0);
                         }
+                        // Row 548: and its BSA, so its own PreAbyss (the void-out reaction) is answered as taken on
+                        // the action-verb wrap: a copy never judges its own fall. Not listed while our Link's BSA
+                        // cannot be read (never our Link's own).
+                        static_assert(CoopNativeGuard::kTableBsa == CoopBossNative::addr::kComponentBsa);
+                        std::uint64_t bsa = 0, local_bsa = 0;
+                        if (!(listed && local_table != 0 &&
+                              ReadValue(guest, table + CoopNativeGuard::kTableBsa, bsa) &&
+                              ReadValue(guest, local_table + CoopNativeGuard::kTableBsa, local_bsa) &&
+                              CoopNativeGuard::SetBsa(slot.number, bsa, local_bsa))) {
+                            CoopNativeGuard::SetBsa(slot.number, 0, 0);
+                        }
                         static std::uint32_t s_key_said = 0;  // bit n: player n's line logged (once a session)
                         const std::uint32_t bit = slot.number < 32 ? 1u << slot.number : 0u;
                         if ((starter == CoopNativeGuard::Starter::ours ||

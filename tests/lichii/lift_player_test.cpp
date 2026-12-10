@@ -4250,6 +4250,14 @@ TEST_CASE("row 461: our Link in another player's hands does not take its own Pre
     CHECK(src.rfind("if (!t_own_call && crawl.IsOurs(x[0])) {", a) > src.rfind("HOS_COOP_WRAP_ACTION_VERB", a));
     const std::string puppet = SourceOf("coop_puppet.cpp");
     CHECK(puppet.find("== OurCarry::held &&\n           g_our_lifter_holds.load(") != std::string::npos);
+    // Row 548: a listed native copy's own PreAbyss is answered as taken on the same wrap, before the crawl, never for
+    // our own call; the wrap reads a copy's request even with boss actions off; the guard's BSA offset is the BSA's.
+    const auto k = src.find("copy_ask && CoopNativeGuard::CopySkipsVerb(copy_ask->verb)");
+    REQUIRE(k != std::string::npos);
+    CHECK(k < c);
+    CHECK(src.rfind("HOS_COOP_WRAP_ACTION_VERB", k) == src.rfind("HOS_COOP_WRAP_ACTION_VERB", a));
+    CHECK(src.find("!CoopFormCopiesGame::IsCopy(x[0]) && CoopNativeGuard::CopyOfBsa(x[0]) == 0)) {") < k);
+    CHECK(puppet.find("CoopNativeGuard::SetBsa(slot.number, bsa, local_bsa)") != std::string::npos);
 }
 
 
