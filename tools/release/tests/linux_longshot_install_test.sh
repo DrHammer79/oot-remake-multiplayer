@@ -418,6 +418,8 @@ check 'a hand-downloaded builder is found once (not the deltas, not the Windows 
     "$(squadala_stray_builders "$tmp/dl" "$tmp/dl" "$(squadala_home)" "$tmp/none")" "$(cd "$tmp/dl" && pwd -P)/squadala-builder-1.0-linux-x64"
 check 'co-op in a game: started' eq "$(printf '[hos host] coop: module found (/s/squadala/hookshot_coop.so): it starts\n' | squadala_coop_said)" started
 check 'co-op in a game: failed' eq "$(printf '[hos host] coop: /s/hookshot_coop.so did not load (x): co-op off\n' | squadala_coop_said)" failed
+check 'co-op in a game: failed (found, then stays off)' eq "$(printf '[hos host] coop: module found (/s/m.so): it starts\n[hos Main] coop: the module stays off\n' | squadala_coop_said)" failed
+check 'co-op in a game: failed (lacks an export)' eq "$(printf '[hos host] coop: /s/m.so lacks an export: co-op off\n' | squadala_coop_said)" failed
 check 'co-op in a game: none (the game ran, no co-op line)' eq "$(printf '[hos host] video: ok\n' | squadala_coop_said)" none
 check 'co-op in a game: nogame (builder lines only)' eq "$(printf 'Building 40%%\n' | squadala_coop_said)" nogame
 mkdir -p "$tmp/clogs"
