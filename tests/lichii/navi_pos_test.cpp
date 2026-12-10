@@ -654,6 +654,50 @@ TEST_CASE("fix-navi-swap-0140: her own pick of a drawn body (no ZL) is measured 
     CHECK(Root(f.m, kSlot + 0x1000) == body);
 }
 
+TEST_CASE("fix-navi-form-choppy-0141 round 2: a Player body in none of our lists waits by our Link, ours never") {
+    ParkedFixture f;
+    const auto rd = [&f](std::uint64_t a, void* o, std::size_t n) { return f.m.Read(a, o, n); };
+    const auto wr = [&f](std::uint64_t a, const void* i, std::size_t n) { return f.m.Write(a, i, n); };
+    const std::uint64_t slot = kSlot + 0x2000;
+    const std::array<float, 3> body{-8.2f, 97.0f, 47.9f};  // a body a character swap left, at its player's place
+    Slot(f.m, slot, kActorSlot, kPlayer, 0x342);
+    f.m.Put(slot + addr::kSlotRoot, body);
+    f.m.Put(slot + addr::kSlotRootB, body);
+    f.m.Put(slot + addr::kSlotAttention, std::array<float, 3>{body[0], body[1] + 0.6f, body[2]});
+    SUBCASE("measured from our Link during the call, put back after") {
+        REQUIRE(EnterStray(rd, wr, slot, kOwn, kLinkRoot, f.held));
+        CHECK(f.held.id == 0x342);
+        CHECK(f.held.parked);
+        CHECK(Root(f.m, slot) == kLinkRoot);
+        CHECK(f.m.Byte(slot + addr::kSlotAffiliation) == kPlayer);
+        CHECK(f.Leave());
+        CHECK(Root(f.m, slot) == body);
+    }
+    SUBCASE("our own Link, no id known (solo, PvP off), no home root, another byte, another kind: nothing") {
+        Slot(f.m, slot, kActorSlot, kPlayer, kOwn);
+        CHECK_FALSE(EnterStray(rd, wr, slot, kOwn, kLinkRoot, f.held));
+        Slot(f.m, slot, kActorSlot, kPlayer, 0x342);
+        CHECK_FALSE(EnterStray(rd, wr, slot, kNoId, kLinkRoot, f.held));
+        CHECK_FALSE(EnterStray(rd, wr, slot, kOwn, std::nullopt, f.held));
+        Slot(f.m, slot, kActorSlot, kEnemy, 0x342);
+        CHECK_FALSE(EnterStray(rd, wr, slot, kOwn, kLinkRoot, f.held));
+        Slot(f.m, slot, 1, kPlayer, 0x342);
+        CHECK_FALSE(EnterStray(rd, wr, slot, kOwn, kLinkRoot, f.held));
+        CHECK(f.m.writes == 0);
+        CHECK(Root(f.m, slot) == body);
+    }
+    SUBCASE("one slot held per thread") {
+        f.held.slot = kSlot;
+        CHECK_FALSE(EnterStray(rd, wr, slot, kOwn, kLinkRoot, f.held));
+    }
+    SUBCASE("the published id") {
+        OwnLink own;
+        CHECK(own.Get() == kNoId);
+        own.Publish(kOwn);
+        CHECK(own.Get() == kOwn);
+    }
+}
+
 TEST_CASE("fix-navi-swap-0140: in a form a parked slot is measured from the form's root, else our Link's") {
     const std::array<float, 3> form_root{3.0f, 110.0f, 4.0f};
     OwnFormPlace form;
