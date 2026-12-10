@@ -30,7 +30,11 @@
 
 #include "common/logging.h"
 #include "coop/host/game_items.hpp"
+#include "coop_boss_native.h"  // ActionVerbAt (state: our Link's verb)
 #include "coop_camera.h"
+#include "coop_dbno_body.h"    // TheCrawl().OurBsa
+#include "coop_dbno_game.h"    // OurBsaNow
+#include "coop_objects.h"      // SoloLinkBsa, SoloLinkRiding
 #include "coop_exit_thread.h"
 #include "coop_cheat_give.h"
 #include "coop_cheats.h"
@@ -46,6 +50,7 @@
 #include "coop_navi_probe.h"
 #include "coop_playtest_core.h"
 #include "coop_mod_screens.h"
+#include "coop_ride.h"    // WeRide
 #include "coop_runtime.h"
 #include "coop_screen_watch.h"
 #include "coop_puppet.h"  // row 499: equip_slot_ours (CoopPuppet::TheDirector().EquipSlotOurs)
@@ -83,6 +88,7 @@ constexpr SocketHandle kNoSocket = -1;
 
 namespace CoopPlaytest {
 namespace {
+static_assert(kVerbSwim == CoopDbno::Body::verb::kSwim && kVerbWaterDive == CoopDbno::Body::verb::kWaterDive);
 
 using namespace std::chrono_literals;
 using CoopModJson::Value;
@@ -391,6 +397,36 @@ std::string StateMembers(bool full_world = false, std::optional<Value> status = 
     {
         auto& store = CoopWorldSnapshot::TheStore();
         out += BodyMember(store.Enabled() ? store.Get() : std::nullopt, WorldListNow());
+    }
+    {
+        // mcp-swim: our Link's main action verb (swimming) and the ride module's read (riding).
+        std::optional<std::int32_t> verb;
+        // The crawl's copy is set only by the DBNO frame (connected); the objects walk's own copy always.
+        std::uint64_t bsa = CoopDbno::Body::TheCrawl().OurBsa();
+        if (bsa == 0) bsa = CoopDbno::OurBsaNow();
+        if (bsa == 0) bsa = CoopObjects::SoloLinkBsa();  // solo: the objects walk does not run (needs a session)
+        std::string probe_why;
+        int probe_riding = -1;
+        if (bsa == 0 || !CoopRide::WeRide()) {
+            std::uint64_t probed = 0;
+            CoopObjects::ProbeLink(*g_system, CoopRuntime::MainBase(), &probed, &probe_riding, &probe_why);
+            if (bsa == 0) bsa = probed;
+        }
+        std::int32_t v = 0;
+        const bool read = bsa != 0 && CoopRuntime::Read(CoopBossNative::addr::ActionVerbAt(bsa, 0), &v, sizeof v);
+        if (read) verb = v;
+        auto riding = CoopRide::WeRide();
+        if (!riding) {
+            if (const int solo = CoopObjects::SoloLinkRiding(); solo >= 0) riding = solo == 1;
+            else if (probe_riding >= 0) riding = probe_riding == 1;
+        }
+        static int logged = 0;
+        if ((!read || !riding) && logged < 3) {
+            ++logged;
+            LOG_INFO(Core, "coop: playtest: motion read: verb {} (bsa {:#x}), riding {}; probe: {}", read ? "ok" : "none", bsa,
+                     riding ? "ok" : "none (no own animation reading)", probe_why.empty() ? "found" : probe_why);
+        }
+        out += MotionMembers(verb, riding);
     }
     {
         const auto camera = CoopCamera::Latest();

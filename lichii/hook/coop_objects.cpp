@@ -2276,6 +2276,15 @@ std::atomic<u64>& TheLinkLifeAt() {
     return ms;
 }
 // Rows 93/103 (OurLinkActor): our Link's actor as the last walk saw it, and when (steady ms; 0: never).
+std::atomic<u64>& SoloLinkBsaAtomic() {
+    static std::atomic<u64> v{0};
+    return v;
+}
+std::atomic<int>& SoloLinkRidingAtomic() {
+    static std::atomic<int> v{-1};
+    return v;
+}
+
 std::atomic<u64>& TheLinkActor() {
     static std::atomic<u64> actor{0};
     return actor;
@@ -3002,11 +3011,16 @@ public:
                 CoopBossShots::TheTable().Leave();       // no owner or copy: no shot is sent or counted
                 sharing_ = false;
             }
-            if (CoopWorldSnapshot::TheStore().Enabled() && scene && !scene->empty() && Ready(system)) {
+            // (No scene check: SoloWorld does not use it, and a scene the reader cannot name, as in the adult field, must not
+            // stop the play-test's world, BSA and ride reads.)
+            if (CoopWorldSnapshot::TheStore().Enabled() && Ready(system)) {
                 SoloWorld(system);  // the play-test bridge's world list in solo play (off: the one atomic load)
-            } else if (!solo_names_.empty()) {
+            } else {
+                if (CoopWorldSnapshot::TheStore().Enabled()) SoloSay("the game is not ready (process or build id)");
+                if (!solo_names_.empty()) {
                 solo_names_.clear();
                 solo_stamps_.clear();
+                }
             }
             return;
         }
@@ -5029,11 +5043,14 @@ private:
         Reader r(system.ApplicationMemory());
         std::vector<u64> actors;
         if (!List(r, actors)) {
+            SoloSay("the actor list could not be read whole (changed under the read, or no manager)");
             return;
         }
         std::unordered_map<u64, std::pair<std::string, u64>> names;
         std::unordered_map<u64, ActorStamp> stamps;
         std::optional<coop::protocol::Vec3> player;
+        bool link_seen = false;
+        std::string player_like;
         for (const u64 a : actors) {
             const u64 name_at = r.Ptr(a + kActorName).value_or(0);
             const ActorStamp stamp{name_at, name_at ? r.Get<u64>(name_at).value_or(0) : 0,
@@ -5053,18 +5070,64 @@ private:
                                         link ? r.Get<std::array<float, 3>>(link + kActorPosition) : std::nullopt);
                 }
             }
+            if (known.first.starts_with("Player") && player_like.size() < 120) player_like += known.first + " ";
             if (known.first == "Player_Child" || known.first == "Player_Adult") {
+                link_seen = true;
                 if (const auto at = r.Get<std::array<float, 3>>(a + kActorPosition)) {
                     player = coop::protocol::Vec3{(*at)[0], (*at)[1], (*at)[2]};
                 }
+                // mcp-swim: the play-test state's motion read, solo (the BSA and the ride activity).
+                const auto table = r.Ptr(a + kActorComponents);
+                const auto bsa = table ? r.Ptr(*table + CoopDbno::Body::addr::kComponentBsa) : std::nullopt;
+                SoloLinkBsaAtomic().store(bsa.value_or(0), std::memory_order_release);
+                const auto anim = Animation(r, a);
+                SoloLinkRidingAtomic().store(
+                    anim ? (coop::host::activity_of(std::string_view(anim->name)) == coop::host::Activity::riding ? 1
+                                                                                                                  : 0)
+                         : -1,
+                    std::memory_order_release);
             }
             stamps.emplace(a, stamp);
             names.emplace(a, std::move(known));
         }
         solo_names_ = std::move(names);
         solo_stamps_ = std::move(stamps);
+        SoloSay(link_seen ? "our Link found" : fmt::format("no Player_Child/Player_Adult among {} actors (Player-like "
+                                                           "names: [{}])", actors.size(), player_like));
         PublishWorld(r, player, frame, solo_names_, true);
     }
+    // mcp-swim: the play-test state's own read of our Link (any thread, reads only, no walk state touched): needs no
+    // session, no solo walk and no store. `why` says what is missing.
+public:
+    void ProbeLink(Core::System& system, u64 main, u64* bsa, int* riding, std::string* why) {
+        Reader r(system.ApplicationMemory());
+        std::vector<u64> actors;
+        if (main == 0 || !ListActors(r, main, actors)) {
+            *why = main == 0 ? "no game main base" : "the actor list could not be read whole";
+            return;
+        }
+        for (const u64 a : actors) {
+            const std::string name = r.Name(a);
+            if (name != "Player_Child" && name != "Player_Adult") continue;
+            const auto table = r.Ptr(a + kActorComponents);
+            *bsa = (table ? r.Ptr(*table + CoopDbno::Body::addr::kComponentBsa) : std::nullopt).value_or(0);
+            const auto anim = Animation(r, a);
+            *riding = anim ? (coop::host::activity_of(std::string_view(anim->name)) == coop::host::Activity::riding
+                                  ? 1 : 0)
+                           : -1;
+            *why = *bsa ? "" : "our Link found but its BSA pointer reads 0";
+            return;
+        }
+        *why = fmt::format("no Player_Child/Player_Adult among {} actors", actors.size());
+    }
+private:
+    // mcp-swim: one line each time the solo walk's state changes, so an empty motion read explains itself.
+    void SoloSay(const std::string& why) {
+        if (why == solo_said_) return;
+        solo_said_ = why;
+        LOG_INFO(Core, "coop: playtest: solo world walk: {}", why);
+    }
+    std::string solo_said_;
     std::unordered_map<u64, std::pair<std::string, u64>> solo_names_;  // SoloWorld's cache (solo play only)
     std::unordered_map<u64, ActorStamp> solo_stamps_;
 
@@ -8738,6 +8801,13 @@ std::optional<std::uint64_t> OurLinkGuardWords() {
     }
     return words;
 }
+
+void ProbeLink(Core::System& system, std::uint64_t main, std::uint64_t* bsa, int* riding, std::string* why) {
+    Instance().ProbeLink(system, main, bsa, riding, why);
+}
+
+std::uint64_t SoloLinkBsa() { return SoloLinkBsaAtomic().load(std::memory_order_acquire); }
+int SoloLinkRiding() { return SoloLinkRidingAtomic().load(std::memory_order_acquire); }
 
 std::optional<std::uint64_t> OurLinkActor() {
     const u64 at = TheLinkActorAt().load();
