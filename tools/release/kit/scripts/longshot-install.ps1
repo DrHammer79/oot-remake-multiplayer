@@ -135,16 +135,37 @@ function Complete-SquadalaProgram([string]$VersionDir) {
 # A folder removed with what is in it, never through a folder link (local co-op links parts of the 0.13 game into
 # local-players\: a junction is removed as a link, what it points at is not touched). Files that cannot be removed (open,
 # denied) are left. Returns the bytes removed.
+# review-fix-update-disk-size-0141: never removed, wherever it sits: a .nup (a player may keep it in the kit's
+# hookshot\game) and the game files the kit or the build was given (hookshot\game-files.txt, the build's -Game): a
+# folder that holds one is emptied around it and stays (its non-recursive delete fails).
+$script:SquadalaDiskKeep = @{}
+function Set-SquadalaDiskKeep([string]$Kit, [string[]]$Also = @()) {
+    $script:SquadalaDiskKeep = @{}
+    $list = @($Also)
+    $note = if ($Kit) { Join-Path $Kit 'hookshot\game-files.txt' } else { '' }
+    if ($note -and (Test-Path -LiteralPath $note -PathType Leaf)) { $list += @(Get-Content -LiteralPath $note -ErrorAction SilentlyContinue) }
+    foreach ($l in $list) {
+        $f = "$l".Trim().Trim('"')
+        if (-not $f) { continue }
+        try { $script:SquadalaDiskKeep[[System.IO.Path]::GetFullPath($f).TrimEnd('\').ToLowerInvariant()] = $true } catch { }
+    }
+}
+function Test-SquadalaDiskKeep([System.IO.FileSystemInfo]$Item) {
+    if ($Item -isnot [System.IO.DirectoryInfo] -and $Item.Name -like '*.nup') { return $true }
+    return $script:SquadalaDiskKeep.ContainsKey($Item.FullName.TrimEnd('\').ToLowerInvariant())
+}
+
 function Remove-SquadalaTree([string]$Path) {
     $freed = [long]0
     $d = New-Object System.IO.DirectoryInfo($Path)
-    if (-not $d.Exists) { return $freed }
+    if (-not $d.Exists -or (Test-SquadalaDiskKeep $d)) { return $freed }
     if ($d.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
         try { [System.IO.Directory]::Delete($d.FullName, $false) } catch { }
         return $freed
     }
     foreach ($e in @($d.EnumerateFileSystemInfos())) {
         if ($e -is [System.IO.DirectoryInfo]) { $freed += Remove-SquadalaTree $e.FullName; continue }
+        if (Test-SquadalaDiskKeep $e) { continue }
         try {
             $n = $e.Length
             if ($e.Attributes -band [System.IO.FileAttributes]::ReadOnly) { $e.Attributes = [System.IO.FileAttributes]::Normal }
@@ -162,6 +183,7 @@ $script:SquadalaV3KeepDirs = @('user', 'save', 'autotest-save', 'mods', 'local-p
 $script:SquadalaV3KeepFiles = @('coop.ini', 'coop-options.ini', 'coop-player.ini', 'player-key.txt', 'longshot_options.ini',
     'language.txt', 'control.json', 'game-files.txt')
 function Test-SquadalaV3Keep([System.IO.FileSystemInfo]$Item) {
+    if (Test-SquadalaDiskKeep $Item) { return $true }
     if ($Item -is [System.IO.DirectoryInfo]) { return $script:SquadalaV3KeepDirs -contains $Item.Name.ToLowerInvariant() }
     return ($script:SquadalaV3KeepFiles -contains $Item.Name.ToLowerInvariant()) -or $Item.Name -like '*.yours'
 }
@@ -174,9 +196,10 @@ function Test-SquadalaV3Keep([System.IO.FileSystemInfo]$Item) {
 # A game folder hookshot\game-folder.txt puts somewhere else (-Out) is not touched. Never touched either: the .nup,
 # hookshot\tools (the Python the puppet pack falls back on), hookshot\downloads (OOTRR, Character Select's files).
 # Returns the bytes removed (0: nothing of 0.13 was there).
-function Remove-SquadalaV3Build([string]$Kit) {
+function Remove-SquadalaV3Build([string]$Kit, [string]$Game = '') {
     $freed = [long]0
     if (-not $Kit) { return $freed }
+    Set-SquadalaDiskKeep $Kit @($Game)
     $hs = Join-Path $Kit 'hookshot'
     $own = Join-Path $hs 'game'
     $game = if (Get-Command Get-KitHookshotGame -ErrorAction SilentlyContinue) { Get-KitHookshotGame $Kit } else { $own }
@@ -209,9 +232,10 @@ function Remove-SquadalaV3Build([string]$Kit) {
 # program, its module home and the game builds in it, about 2 GB each), removed after a good build in $VersionDir. The
 # player's own files in their module homes were copied into this one first (Install-SquadalaModule). Only folders named
 # longshot-<version> directly in Squadala home; never $VersionDir. Returns the bytes removed.
-function Remove-SquadalaOldVersions([string]$SqHome, [string]$VersionDir) {
+function Remove-SquadalaOldVersions([string]$SqHome, [string]$VersionDir, [string]$Kit = '', [string]$Game = '') {
     $freed = [long]0
     if (-not $SqHome -or -not $VersionDir -or -not (Test-Path -LiteralPath (Join-Path $VersionDir 'Longshot.exe') -PathType Leaf)) { return $freed }
+    Set-SquadalaDiskKeep $Kit @($Game)
     $keep = [System.IO.Path]::GetFullPath($VersionDir).TrimEnd('\')
     foreach ($d in @(Get-ChildItem -LiteralPath $SqHome -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^longshot-v?\d' })) {
         if ($d.FullName.TrimEnd('\') -ieq $keep) { continue }
@@ -1191,7 +1215,7 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     Update-SquadalaRandoSeeds $sq $profileDir $game
     if (Complete-SquadalaProgram $versionDir) { Write-Host 'The new game is built: the program from before this update was removed.' }
     # (fix-update-disk-size-0141: the 0.13 build in the kit and older Squadala versions, only now that this game is built)
-    $freedWords = Get-SquadalaFreedWords (Remove-SquadalaV3Build $Kit) (Remove-SquadalaOldVersions $sq $versionDir)
+    $freedWords = Get-SquadalaFreedWords (Remove-SquadalaV3Build $Kit $game) (Remove-SquadalaOldVersions $sq $versionDir $Kit $game)
     if ($freedWords) { Write-Host $freedWords }
     $r = Get-SquadalaProgramRecord $prog.From $exe
     foreach ($k in $r.Keys) { $record[$k] = $r[$k] }

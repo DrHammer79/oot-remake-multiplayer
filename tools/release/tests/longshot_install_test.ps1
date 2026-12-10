@@ -1292,13 +1292,20 @@ try {
     Write-File (Join-Path $dk 'hookshot\tools\python\python.exe') 'py'
     Write-File (Join-Path $dk 'hookshot\downloads\ootrr.zip') 'zip'
     Write-File (Join-Path $dsRoot 'game.nup') 'nup'
+    # (review: a .nup kept in the game folder and game files hookshot\game-files.txt names there are never removed)
+    Write-File (Join-Path $g 'my game.nup') 'nup in game'
+    Write-File (Join-Path $g 'bin\other.nup') 'nup in bin'
+    Write-File (Join-Path $g 'given\romfs\a.bin') 'given romfs'
+    Write-File (Join-Path $g 'given\drop.bin') ('d' * 50)
+    Write-File (Join-Path $dk 'hookshot\game-files.txt') ("$(Join-Path $g 'given\romfs')")
     # (a local co-op link into the game: removed as a link, what it points at stays)
     $outside = Join-Path $dsRoot 'outside'
     Write-File (Join-Path $outside 'keep.txt') 'not the kit''s'
     $lp = Join-Path $g 'linkdir'
     cmd /c mklink /J "$lp" "$outside" | Out-Null
     $freed = Remove-SquadalaV3Build $dk
-    Check ($freed -eq 5500) "disk: the 0.13 build-made files, work and kept builds counted ($freed bytes)"
+    Check ($freed -eq 5550) "disk: the 0.13 build-made files, work and kept builds counted ($freed bytes)"
+    Check ((Read-Text (Join-Path $g 'my game.nup')) -eq 'nup in game' -and (Read-Text (Join-Path $g 'bin\other.nup')) -eq 'nup in bin' -and (Read-Text (Join-Path $g 'given\romfs\a.bin')) -eq 'given romfs' -and -not (Test-Path (Join-Path $g 'given\drop.bin'))) 'disk: a .nup in the game folder and the game files game-files.txt names stay'
     Check (-not (Test-Path (Join-Path $g 'bin\image.bin')) -and -not (Test-Path (Join-Path $g 'bin\longshot.exe')) -and -not (Test-Path (Join-Path $g 'shaders')) -and -not (Test-Path (Join-Path $g 'romfs'))) 'disk: the 0.13 game''s build-made files removed'
     Check ((Read-Text (Join-Path $g 'bin\user\save\acct\slot_00')) -eq 'my save' -and (Read-Text (Join-Path $g 'coop.ini')) -eq 'name = me' -and (Test-Path (Join-Path $g 'longshot_options.ini')) -and (Test-Path (Join-Path $g 'SDL3.dll.yours')) -and (Test-Path (Join-Path $g 'mods\mine\a.txt'))) 'disk: saves, coop.ini, options, own files and mods stay'
     Check (-not (Test-Path (Join-Path $dk 'hookshot\work')) -and -not (Test-Path (Join-Path $dk 'hookshot\game-variants'))) 'disk: hookshot\work and game-variants removed'
