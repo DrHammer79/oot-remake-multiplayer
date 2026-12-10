@@ -71,6 +71,12 @@ class Masking(unittest.TestCase):
         self.assertTrue(pr.is_problem("[hos host] CRASH: access violation at 0x1234"))
         self.assertTrue(pr.is_problem("[hos host] Warning: coop: x"))
 
+    def test_frame_lines_filter6(self):
+        for line in ["[hos sead::MainThread] coop: frame: 1 of 290 calls of our frame work took over 25 ms in 5.0 s (the slowest 28.6 ms, site 1, part pick-guard-and-stuck-load 23.4 ms)", "[hos sead::MainThread] coop: boss kill frame: 40.1 ms ours=28.6 ms top=pick-guard-and-stuck-load 23.4 ms"]:
+            self.assertFalse(pr.is_problem(line), line)
+        self.assertTrue(pr.is_problem("[hos host] coop: stuck load: a scene load Kokiri Forest has run 120 s and not ended"))
+        self.assertTrue(pr.is_problem("[hos host] coop: net: lost the link, no packets from the server for 10 s"))
+
     def test_routine_lines_0141(self):
         for line in ["[hos host] coop: flags: traffic: 415 not sent, 3 failures",
                      "[hos host] coop: host: stopping; relayed 12 not sent",
