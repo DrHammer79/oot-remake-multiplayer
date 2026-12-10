@@ -60,8 +60,6 @@ std::array<std::uint64_t, kPicturePanes.size()> g_hidden_layout{};
 std::atomic<unsigned> g_hidden_state{0};   // g_hidden for the bridge's state and OurInputOff (any thread; review B2)
 ScreenCache g_cache;
 std::uint64_t g_layer = 0;                 // the layer of kMenuLayerTag, looked up once per menu (0: not yet)
-int g_pouch_was = -1, g_pouch_page = -1;   // the + menu's display type we replaced and its page (PouchPlan; -1 none)
-std::atomic<bool> g_look_model{false};     // Settings and look's Link shows (LookModel, the pages' update)
 MenuKind g_kind = MenuKind::kNone;         // OnScreen's menu last time
 bool g_free = false;                       // this update: in force, not failed, no hold held after the release
 bool g_watch = false;                      // this update: in force and the manager read (screens read, lines per open)
@@ -83,9 +81,17 @@ struct Episode {
     std::string hid;          // the panes hidden
     bool said = false;
     std::int32_t page = -1;   // the + menu's page last said (phase 2: a line at each page change)
+    // fix-owner8-pause-live-2 probe: the page as shown (PageKey: + page, or 100 + the - menu's category), since when,
+    // and whether its one steady-state line was said
+    std::int32_t probe_key = -1;
+    std::uint64_t probe_since_us = 0;
+    bool probe_said = false;
 };
 Episode g_episode;
 PaneSet g_reshown_said = 0;   // rows said "the game showed it again" this session (phase 2's check of its read)
+// fix-owner8-pause-live-2 probe: per held row, how many times the game showed it again on the page shown now (reset at
+// each page; the "said once a session" line above hid how often it happens)
+std::array<std::uint32_t, kPicturePanes.size()> g_reshown_count{};
 // A screen opened with no menu kind of its own (SystemBG_00, MessageLog_01, EnemyInfo_00): its open, as last seen.
 struct LoneOpen {
     bool open = false, said = false;
@@ -343,6 +349,57 @@ std::string PlusLook(void* ctx) {
     return ", page " + std::to_string(page) + ", pouch type " + std::to_string(type) + ", P_Equipment3DFade_00 " +
            (fade < 0 ? std::string("?") : std::to_string(fade));
 }
+// The page as shown: the + menu's page, or 100 + the - menu's category while a - category is current (manager +0x53c;
+// docs/game-ui.md "The page index"). The + page (+0x530) stays at the last + page under the - menu: the 0.14.0 owner
+// log's `menu up ... page 4, pouch type 4` (squadala-run.log:1839) was the - menu (Map), not Items.
+std::int32_t PageKey() {
+    const std::uint64_t mgr = Read64(Base() + kPlusManager);
+    std::int32_t minus_on = 0, minus = -1;
+    if (mgr != 0 && Read(mgr + kMinusOn, &minus_on, sizeof minus_on) && minus_on == 1 &&
+        Read(mgr + kMinusPage, &minus, sizeof minus) && minus >= 0) {
+        return 100 + minus;
+    }
+    return PlusPage();
+}
+std::string PaneLook(void* ctx, std::size_t screen, const char* name) {
+    const ScreenSlot& sl = g_cache.slots[screen];
+    std::uint64_t pane = 0;
+    if (CanPicture() && sl.layout != 0) pane = Game(ctx).find_pane(sl.layout, name);
+    std::uint8_t flags = 0;
+    float alpha = -1.0f;
+    if (pane == 0 || !Read(pane + kPaneFlags, &flags, 1)) return std::string(" ") + name + " ?";
+    if (!Read(pane + kPaneDrawAlpha, &alpha, sizeof alpha)) alpha = -1.0f;
+    char buf[96];
+    std::snprintf(buf, sizeof buf, " %s %u/%.2f", name, static_cast<unsigned>(flags & 1u), static_cast<double>(alpha));
+    return buf;
+}
+// One line per page shown (+ or -) while the world runs, kProbeSettleUs after the page settled: the open guesses for
+// the still on every page but System (reports/fix-owner8-pause-live-2.md): (1) the game shows a held picture pane again
+// every frame on that page (count per row since the page came), (2) PlusMenu_00's P_3DFade_01/02 (drawing
+// C_3DFade_00/01's captures) stay over the world, (3) the pouch display type there (steady, not at the page flip).
+void ProbePage(void* ctx, std::uint64_t now_us) {
+    const std::int32_t key = PageKey();
+    if (key != g_episode.probe_key) {
+        g_episode.probe_key = key;
+        g_episode.probe_since_us = now_us;
+        g_episode.probe_said = false;
+        g_reshown_count.fill(0);
+        return;
+    }
+    if (g_episode.probe_said || now_us < g_episode.probe_since_us + kProbeSettleUs) return;
+    g_episode.probe_said = true;
+    std::string again;
+    for (std::size_t i = 0; i < kPicturePanes.size(); ++i) {
+        if (g_reshown_count[i] == 0) continue;
+        again += std::string(again.empty() ? "" : " ") + kPictureScreens[kPicturePanes[i].screen].name + "/" +
+                 kPicturePanes[i].pane + " x" + std::to_string(g_reshown_count[i]);
+    }
+    SayLine(std::string("coop: pause world: probe: ") + (key >= 100 ? "- category " + std::to_string(key - 100)
+                                                                     : "+ page " + std::to_string(key)) +
+            " steady" + PlusLook(ctx) + ", shown again by the game: " + (again.empty() ? std::string("none") : again) +
+            ";" + PaneLook(ctx, 5, "P_3DFade_01") + PaneLook(ctx, 5, "P_3DFade_02") + PaneLook(ctx, 5, "C_3DFade_00") +
+            PaneLook(ctx, 0, "P_Capture_00") + PaneLook(ctx, 0, "C_Capture_00"));
+}
 
 // This update's picture (PicturePlan, design-pause-live-world). false + `why`: a read or call failed (the caller falls
 // back). Order: screens read (cache) -> rows no longer ours forgotten -> layer read (no menu kind) -> plan -> restore ->
@@ -394,6 +451,7 @@ bool Picture(void* ctx, bool world_runs, MenuKind kind, std::string& why) {
             if (g_hidden_pane[i] == 0 || g_cache.slots[s].layout != g_hidden_layout[i]) continue;
             std::uint8_t flags = 0;
             if (!Read(g_hidden_pane[i] + kPaneFlags, &flags, 1) || (flags & 1u) == 0) continue;
+            ++g_reshown_count[i];
             if (((g_reshown_said >> i) & 1u) == 0) {
                 g_reshown_said = static_cast<PaneSet>(g_reshown_said | (1u << i));
                 Log(std::string("coop: pause world: ") + kPictureScreens[s].name + " " + kPicturePanes[i].pane +
@@ -510,6 +568,7 @@ void SayEpisode(void* ctx, MenuKind kind, bool world_runs) {
         // (phase 2: the + menu's page changes while the world runs, one line each: which page, what we hold hidden on
         // MenuBG_00 / PlusMenu_00; the owner's look at the Equipment page goes with it)
         if (kind != MenuKind::kMenu || !world_runs) return;
+        ProbePage(ctx, NowUs());
         const std::int32_t page = PlusPage();
         if (page == g_episode.page) return;
         g_episode.page = page;
@@ -518,7 +577,10 @@ void SayEpisode(void* ctx, MenuKind kind, bool world_runs) {
         return;
     }
     g_episode.said = true;
-    if (kind == MenuKind::kMenu) g_episode.page = PlusPage();
+    if (kind == MenuKind::kMenu) {
+        g_episode.page = PlusPage();
+        if (world_runs) ProbePage(ctx, NowUs());
+    }
     SayLine(std::string("coop: pause world: ") + MenuName(kind) + " up: holds " +
             (g_episode.holds.empty() ? std::string("none") : g_episode.holds) + ", released " +
             std::to_string(g_episode.released) + ", world_runs " + (world_runs ? "1" : "0") + ", layer " +
@@ -533,6 +595,7 @@ void ResetPictureSession() {
     g_cache = ScreenCache{};
     g_lone = {};
     g_row_skipped = 0, g_open_lines = 0, g_more_said = false, g_layer = 0, g_reshown_said = 0;
+    g_reshown_count.fill(0);
 }
 
 // One update's look at the holds that are not the menu's (kMenuHolds): a key held kOtherUpdates updates in a row is
@@ -566,33 +629,6 @@ void SayOtherHolds(const Snapshot& s) {
     }
 }
 
-// The + menu's 3D model under a running world (PouchPlan, coop_pause_world.h): type 4 asked with the game's own call
-// while the world runs under the + / - menu, the page's own given back if it stops with the menu still on that page.
-// One line per call.
-void Pouch(void* ctx, bool live, MenuKind kind) {
-    const bool menu = kind == MenuKind::kMenu;
-    const std::uint64_t mgr = menu ? Read64(Base() + kPlusManager) : 0;
-    const std::uint64_t holder = mgr != 0 ? Read64(mgr + kPlusPouch) : 0;
-    std::int32_t type = -1;
-    if (holder == 0 || !Read(holder + kPouchType, &type, sizeof type)) type = -1;
-    const PouchOut out = PouchPlan(PouchIn{live, menu, g_look_model.load(std::memory_order_relaxed), menu ? PlusPage() : -1,
-                                           type, g_pouch_was, g_pouch_page});
-    g_pouch_was = out.was, g_pouch_page = out.was_page;
-    if (out.set < 0 || !CanCall()) return;
-    if (!Call2(ctx, Base() + kSetPouchType, holder, static_cast<std::uint64_t>(out.set))) {
-        g_pouch_was = g_pouch_page = -1;
-        return;
-    }
-    char line[200];
-    std::snprintf(line, sizeof line,
-                  out.set == kPouchNone
-                      ? "coop: pause world: page %d: the menu's model (display type %d) off while the world runs "
-                        "(type 4, as System: its model scene is the still picture)"
-                      : "coop: pause world: page %d: the world held again: the menu's model back (display type %d)",
-                  PlusPage(), out.set == kPouchNone ? type : out.set);
-    Log(line);
-}
-
 void LogFallback(const std::string& why) {
     if (std::exchange(g_fallback_logged, true)) return;
     Log("coop: pause world: " + why + ": menus pause the world as in 0.12.0 (fallback; said once a session)");
@@ -613,7 +649,6 @@ void Follow(void* ctx, bool runs, MenuKind kind) {
         std::string ignored;
         Picture(ctx, false, kind, ignored);
     }
-    Pouch(ctx, g_world_runs.load(), kind);
     if (runs && g_world_runs.load()) SayEpisode(ctx, kind, true);
 }
 
@@ -774,10 +809,6 @@ bool OurInputOff() noexcept {
     const bool picture_live = g_hidden_state.load(std::memory_order_relaxed) != 0 &&
                               Fresh(g_last_us.load(std::memory_order_relaxed), NowUs());
     return InputOff(WorldRuns(), g_runs_kind.load(std::memory_order_relaxed), picture_live);
-}
-
-void LookModel(bool shown) noexcept {
-    g_look_model.store(shown, std::memory_order_relaxed);
 }
 
 bool OcarinaOpen(const std::uint64_t* screens, std::uint32_t count) noexcept {

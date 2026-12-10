@@ -321,26 +321,30 @@ section 2's first offsets are the starts of the records; the value is the record
 - Not proven: whether the 3D model's own scene (`3DUICamera`, Pouch env) also covers the world behind Link. If the owner
   still sees no world on Equipment, owner question 3 a is ready: `PictureIn.keep_capture` for that page only.
 
-### 6. The menu's 3D model is the still picture (owner 2026-12-09, fix-owner8-pause-live)
+### 6. A still on every page but System (owner 2026-12-09): open, probed
 
-- The owner's test of 0.14.0 (kit owner-kit-0140-10): the world was live only on the System page; on every other page
-  a still picture of the moment the menu opened. The log had the world running there (`menu up: holds 0xb584333e,
-  released 1, world_runs 1, layer 1->1, hid P_Capture_00 P_Noise_00 P_Equipment3DFade_00`, then a `menu page change`
-  line on pages 0, 3, 4 and 5 with the same panes hidden), so neither the holds nor the panes made the still.
-- What differs is the pouch actor's display type (`f_80e01af0`, main+0xde1af0, read with capstone on `main.plain`):
-  types 0 to 3 (a model shown: Link on Equipment, the item on Collection and Items) make layer 6 of the layer table
-  visible and set bit 1 of the layer registry's `+0x118` (main+0xde1ed8..0xde1ff0: the menu's model scene); types 4
-  (System) and 5 hide layer 6 (main+0xde1ff4) and hide every visible layer of the model's tag through main+0xe7f810
-  (each with main+0x11745c0, the layer-visible write; kept in the registry's `+0x110`, `+0x118` bit 0). With the model
-  scene on, the world behind it is the scene's still picture, whatever our panes and the menu layer do.
-- Fix (design-pause-live-world Q3 b, on every page): while the world runs under the + / - menu, the module asks type 4
-  with the game's own call (`PouchPlan`, `coop_pause_world_module.cpp` `Pouch`, one line per call: `page <n>: the
-  menu's model (display type <t>) off while the world runs`). A page change sets the page's own type again; it is
-  asked off again at the next update. If the world is held again with the menu still on that page, the page's own type
-  is given back (`the world held again: the menu's model back`). A shut menu is never touched. Settings and look's Link
-  (`MenuModel`) keeps its type while it shows.
-- Cost: no 3D model on Equipment, Collection and Items while the world runs in a session (solo and "World runs in
-  menus" off keep it). Not proven by a run: the owner's check.
+- The owner's test of 0.14.0 (kit owner-kit-0140-10): the world was live only on the System page; on the other pages a
+  still picture of the moment the menu opened. The log had the world running there (`world_runs 1`, the same panes
+  hidden on pages 0, 3, 4 and 5), so neither the holds nor our hides are page-gated.
+- Not the cause: the pouch display type alone. `f_80e01af0` (main+0xde1af0) sends types 0, 1, 3 and System's 4 through
+  the same tail (layer 6 shown, layer registry `+0x118` bit 1); only type 5 hides layer 6. Types 0/1 differ from 4 by
+  the slot actor shown, `+0x30c` (3, against 0) and type 0's `f_80b7a990`; the holder's update (main+0x3394d2c) runs
+  `f_83396fe0` for every type but 4 and 5. A first fix that asked type 4 on every page (a87c94979) was reverted: it
+  dropped the Link / item 3D preview.
+- `menu up ... page 4, pouch type 4` (squadala-run.log:1839) was the - menu (the tab strip's line before it: "the Minus
+  menu, lights category 2", Map): `+0x530` keeps the last + page under the - menu. The probe keys pages on `+0x53c` /
+  `+0x52c` too.
+- The layouts (romfs Common blarc, 2026-12-10): no + page layout (`PaCollectMenu_00`, `PaEquipmentMenu_00`,
+  `PaItemMenu_00`, `PaSystemMenu_00`) has a capture pane. `PlusMenu_00` has `C_3DFade_00/01` (captures) drawn by
+  `P_3DFade_01/02` (1680x2000 at x -1080 / +1080: the screen but a 480-wide middle strip). `MenuBG_00` has `In`, `Out`,
+  `SystemIn` (0 to 8 frames, a colour 1 -> 0.62) and `IsMask` (two frames, two targets, step keys 1 -> 0).
+  `MapMenu_00` and `ChallengeMenu_01` have capture panes of their own (`C_CaptureMap_00`, `C_CapU_00`, ...).
+- Open guesses, one probe line each page (+ or -), 1 s after the page came, while the world runs:
+  `coop: pause world: probe: + page <n> | - category <c> steady, page <n>, pouch type <t>, P_Equipment3DFade_00 <bit>,
+  shown again by the game: <screen/pane xN ...>; P_3DFade_01 <visible>/<alpha> P_3DFade_02 ... C_3DFade_00 ...
+  P_Capture_00 ... C_Capture_00 ...`. (1) A held picture pane shown again every frame on that page (`IsMask` or a page
+  step keying `P_Capture_00`): a count in the hundreds there and 0 on System. (2) `P_3DFade_01/02` left visible at
+  alpha 1 over the world: `1/1.00` there and `0` or `/0.00` on System. (3) The steady pouch type per page.
 
 ## Events stop only their own cast (design-pause-run-v2, 0.13.2)
 
