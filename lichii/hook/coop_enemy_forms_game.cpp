@@ -42,6 +42,8 @@
 #include "coop_form_anchor.h"
 #include "coop_form_camera.h"
 #include "coop_form_copies_game.h"
+#include "coop_form_copies.h"        // IsScreamAsk
+#include "coop_form_scream_game.h"  // fix-redead-ability-effects-0141: our scream on real enemies
 #include "coop_form_grab.h"
 #include "coop_hit_replay.h"  // design-form-damage D1: who hit the form (ResolveLifeAttacker)
 #include "coop_life_gauge.h"
@@ -350,6 +352,16 @@ public:
                     // row 342 P3: the others' copies ask it too; design-form-move P1 (4): a locomotion verb only when
                     // it changed (never a per-frame repeat); design-form-actions-all P2: with its variation.
                     CoopFormCopiesGame::OurMoveTaken(asked_, asked_variant_);
+                }
+                if (taken && !asked_carry_) {
+                    // fix-redead-ability-effects-0141: our ReDead / Gibdo scream: the game's own sensor attack has no
+                    // taker in our game (a Player is its only one: the others' Links are frozen in their games by the
+                    // Foe copy); the real enemies it reaches are asked their own paralysis (coop_form_scream_game.h).
+                    coop::protocol::FormMove scream;
+                    scream.variant = std::string(asked_variant_);
+                    if (CoopFormCopies::IsScreamAsk(kind_->enemy, scream)) {
+                        CoopFormScream::OurScream(kind_->enemy, form_at_, form_rows_);
+                    }
                 }
                 if (asked_slot_ && result != bn::addr::kActionSlotBusy &&
                     (asks_noted_ < 12 || asks_noted_ % 50 == 0)) {
@@ -673,6 +685,7 @@ private:
             // design-forms-487 P0: the form's place and facing, and our Link's offset from it as the game's physics
             // left him (read above, before Begin puts him on the form), for the DRIFT lines.
             form_facing_ = rows ? ef::FacingDeg(*rows) : std::nullopt;
+            form_rows_ = rows;  // (fix-redead-ability-effects-0141: the scream's front)
             DriftKeep(at_read ? std::optional<std::array<float, 2>>(std::array<float, 2>{
                                     link_at_[0] - form_at_[0], link_at_[2] - form_at_[2]})
                               : std::nullopt);
@@ -1722,6 +1735,7 @@ private:
     std::deque<std::optional<std::array<float, 2>>> drift_off_;  // Link - form (x, z) at each frame's start
     std::array<float, 3> drift_from_{};                          // the form's place at the run's first frame
     std::optional<float> form_facing_;                           // the form's facing this frame (degrees)
+    std::optional<std::array<float, 9>> form_rows_;              // its rotation rows this frame (the scream's front)
     int drift_ended_noted_ = 0;
     std::optional<std::uint64_t> prev_body_ms_;  // BodySpeed's last call
     bool speed_real_ = false;                    // body_speed_ was over the real time step
