@@ -21,6 +21,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import desync_check  # noqa: E402
 import live  # noqa: E402
+import kit_exits  # noqa: E402
 import kit_fight  # noqa: E402
 import kit_look  # noqa: E402
 import kit_move  # noqa: E402
@@ -90,6 +91,12 @@ TOOLS = [
      "inputSchema": {"type": "object", "required": ["player"],
                      "properties": {"player": {"type": "string", "enum": ["A", "B"]}, "boot": {"type": "string"},
                                     "no_load": {"type": "boolean"}, "restore": {"type": "boolean"}}}},
+    {"name": "client", "description": "A third player: `start` joins the session's server with a coop_test client "
+     "(a player named `name`, default p3, that sends presence; no game, no bridge); `stop` makes it leave. Stop and "
+     "start in the middle of a fight to leave and join. At most 4; the session's end ends them (live.py client).",
+     "inputSchema": {"type": "object", "required": ["action"],
+                     "properties": {"action": {"type": "string", "enum": ["start", "stop"]},
+                                    "name": {"type": "string"}}}},
     {"name": "wait_log", "description": "Wait until a game's log (this run of the game) has at least `min` lines "
      "matching `pattern` (a regular expression; default 1), at most `timeout_s` seconds (default 60). With `max`, "
      "also fails when more lines than that match (`max` 0: none may). A failed check stops a script (a proof's line).",
@@ -462,7 +469,9 @@ PLAYER_TOOLS = [
      "[x,y,z] in metres, distance, life, owner (\"server\", a player number or null = unknown), alive. `kind` and "
      "`within_m` filter; at most `limit` (50 by default, 200 at most) come back, with `matched` and `truncated`. The "
      "list exists only while the games are connected and sharing: an EMPTY list with a `why` is not 'nothing here'. "
-     "Read `why`. `kill` and `hit` take the `name`, and with the `id` the exact actor (not in solo). No frame passes.",
+     "Read `why`. `kill` and `hit` take the `name`, and with the `id` the exact actor (not in solo). `exits` are the "
+     "ways out of the scene, nearest first (`recorded`: walked before, with `to_scene`; `entrance`: the game's start "
+     "point by a loading zone, where it leads not known yet); `exits_note` says more. No frame passes.",
      "inputSchema": {"type": "object", "properties": {"kind": {"type": "string", "enum": list(pc.KINDS)},
                                                        "within_m": {"type": "number", "minimum": 0},
                                                        "limit": {"type": "integer", "minimum": 1, "maximum": 200}}}},
@@ -482,11 +491,15 @@ PLAYER_TOOLS = [
          "condition": {"type": "string"}, "max_frames": {"type": "integer", "minimum": 1, "maximum": kit_wait.MAX_FRAMES}}}},
     {"name": "go_to", "description": "Walk to a place and end with a `look`. Give ONE of: `place` (a position name from the "
      "scene's recorded data, tools/playtest/data; it walks the recorded routes, nearest start within 6 m, else a "
-     "straight line and says so), `id` + `name` (an actor, as go_to_actor), or `x` + `z`. Stops early and says why: a "
-     "scene change (through a door: that is the way out), a load, an event, hurt, a stuck walk (with the recorded "
-     "stuck-spot note if there is one). It does not climb, jump or read the game's collision. " + HELPER_NOTE,
+     "straight line and says so), `id` + `name` (an actor, as go_to_actor), or `x` + `z`. With `scene` (another "
+     "scene's name, as get_state gives it) it first walks there through the recorded exits (get_world `exits`), one "
+     "loading zone after another, then to `place` or `x` + `z` of that scene if given; `hops` and `legs` say each "
+     "step. Stops early and says why: a scene change (through a door: that is the way out), a load, an event, hurt, "
+     "a walk that got nowhere (`blocked`: water, ledge, door, fence, object or wall, with what said so), the "
+     "recorded stuck-spot note if there is one. It does not climb, jump or read the game's collision. " + HELPER_NOTE,
      "inputSchema": {"type": "object", "properties": dict(ACTOR_ARGS, place={"type": "string"}, x={"type": "number"},
-                                                          z={"type": "number"}, near_m={"type": "number"})}},
+                                                          z={"type": "number"}, near_m={"type": "number"},
+                                                          scene={"type": "string"})}},
     {"name": "record_route", "description": "Save a played walk as a route for the next tester. `action` start (begin "
      "sampling Link's place from every reply of this game), save (needs `name`, lowercase words with hyphens, and an "
      "optional `note`; writes tools/playtest/data/<scene>.json with points named NAME-1, NAME-2 ...; a point is kept "
@@ -513,8 +526,11 @@ PLAYER_TOOLS = [
      "`0x...` address). Not found says why (gone, outside the 200 nearest, or no list at all). No frame passes.",
      "inputSchema": {"type": "object", "required": ["id"], "properties": {"id": {"type": ["integer", "string"]}}}},
     {"name": "walk_to", "description": "Walk Link to a point (x, z in metres) by world direction (the module "
-     "makes the stick from each frame's camera), a few frames at a time. Stops on arrival (within tolerance metres), a scene change, a load or an event, or "
-     "after max_frames; says why, the frames used and the distance left.",
+     "makes the stick from each frame's camera), a few frames at a time. Stops on arrival (within tolerance metres), a scene change, a load or an event, "
+     "a walk that got no nearer for 15 pushes (reason `blocked: ...`), or after max_frames; says why, the frames used "
+     "and the distance left. A walk that stopped short with no gain has `blocked`: `by` water, ledge, door, fence, "
+     "object or wall, a `detail` (what to do) and `from` (the A prompt, the heights, the world list, or no progress). "
+     "A walk that crosses into another scene records that exit for go_to (`exit_recorded`).",
      "inputSchema": {"type": "object", "required": ["x", "z"],
                      "properties": {"x": {"type": "number"}, "z": {"type": "number"},
                                     "tolerance": {"type": "number", "minimum": 0.05}, "max_frames": FRAMES}}},
@@ -668,6 +684,12 @@ PLAYER_TOOLS = [
 ]
 
 
+# The tools under which Link walks through an exit (kit_exits.Watch). Only the moves set the place before the exit;
+# the waits and reads may only finish a crossing a move started (a door's event, then its load).
+EXIT_MOVE_TOOLS = {"walk_to", "go_to", "go_to_actor", "interact", "open", "press", "climb", "jump", "push"}
+EXIT_WAIT_TOOLS = {"step", "step_until", "wait_until", "get_state", "look", "get_world"}
+
+
 class Game:
     """One game's tools: its bridge client, which player it is, and the run's log folder (shared by every game's
     server, so desync_check sees them all)."""
@@ -678,6 +700,7 @@ class Game:
         self.match_offsets = {}   # one cursor per `log` match (the plain cursor is not moved by a match)
         self.recorder = None   # a route being recorded (record_route)
         self.route_dir = kit_route.DATA_DIR
+        self.exit_watch = kit_exits.Watch()   # records an exit when a movement tool crosses into another scene
         self.last_look = None   # what the last `look` saw (the next one says what changed)
         self.offsets = None   # this server's own place in the game's log (two servers never write one session file)
         self.check_offset = None   # where check_logs read to (None: from the boot)
@@ -769,8 +792,18 @@ class Game:
             live.touch(self.session)          # the session's watchdog counts this as a tester command
         since = _since(args) if name == "get_state" else None   # (refused before anything is asked of the game)
         try:
+            # a scene change is an exit only under a walk or a wait: any other tool (warp, setup, a song...) may move
+            # Link itself, so it forgets the last place and records nothing
+            watch = getattr(self, "exit_watch", None) or kit_exits.Watch()
+            saved = len(watch.saved)
+            if name in EXIT_MOVE_TOOLS or name in EXIT_WAIT_TOOLS:
+                watch.begin(moving=name in EXIT_MOVE_TOOLS)
+            else:
+                watch.reset()
             # no reply carries the whole inventory or the world list unless asked for (get_state inventory=true)
             raw = self._call(name, args)
+            if len(watch.saved) > saved and isinstance(raw, dict):
+                raw["exit_recorded"] = ["%s: %s" % x for x in watch.saved[saved:]]
             out = pc.slim_state(raw, inventory=name == "get_state" and bool(args.get("inventory")))
             if name == "get_state":
                 out = self.history.reply({self.player: out}, since)[self.player]
@@ -779,9 +812,25 @@ class Game:
             if self.session:
                 live.touch(self.session)      # (a long walk_to or warp is not idle time)
 
+    def _exits(self, c):
+        """get_world's `exits`: the scene's ways out (kit_exits.exits_here) and the note that says what they are."""
+        st = pc.game_of(c.state())
+        if not st.get("scene"):
+            return {"exits": [], "exits_note": "no scene in the state yet"}
+        return {"exits": kit_exits.exits_here(st["scene"], st.get("pos"), self.route_dir),
+                "exits_note": kit_exits.EXITS_NOTE}
+
     def _go_to(self, args):
         c = self._driver()
-        if args.get("place") is not None:
+        here = pc.game_of(c.state()).get("scene")
+        if args.get("scene") is not None and _word(args, "scene") != here:
+            if args.get("id") is not None:
+                raise ValueError("go_to: `scene` goes with `place` or `x` + `z`, not an actor (its id is this scene's)")
+            xz = ("x" in args and "z" in args)
+            out = kit_exits.go_to_scene(c, _word(args, "scene"), place=_word(args, "place") if args.get("place") is not None else None,
+                                        x=_num(args, "x") if xz else None, z=_num(args, "z") if xz else None,
+                                        folder=self.route_dir)
+        elif args.get("place") is not None:
             st = pc.game_of(c.state())
             data = kit_route.load(st.get("scene") or "", self.route_dir)
             out = kit_route.go_to(c, data, goal=_word(args, "place"))
@@ -871,8 +920,14 @@ class Game:
         return out
 
     def _driver(self):
-        """The client, wrapped to sample Link's place into the route being recorded (if any)."""
-        return kit_route.Sampling(self.client, self.recorder) if self.recorder is not None else self.client
+        """The client, wrapped to sample Link's place into the route being recorded (if any), and while a movement tool
+        runs, to record an exit when the walk crosses into another scene (kit_exits.Watch)."""
+        c = kit_route.Sampling(self.client, self.recorder) if self.recorder is not None else self.client
+        watch = getattr(self, "exit_watch", None)
+        if watch is not None and watch.active:
+            watch.folder = self.route_dir
+            c = kit_exits.Watching(c, watch)
+        return c
 
     def _call(self, name, args):
         c = self._driver()
@@ -881,11 +936,14 @@ class Game:
             s.update(pc.world_words(s))   # life_word, enemy_near, danger beside the numbers
             return s
         if name == "get_world":
+            exits = self._exits(c)   # (before the world dump: the dump is the last thing the game is asked)
             r = c.world()
             if r["world"] is None:
-                return {"frame": r["frame"], "actors": [], "why": "this module has no world list (an older build)"}
-            return dict(pc.select_actors(r["world"], args.get("kind"), args.get("within_m"),
-                                         args.get("limit", 50)), frame=r["frame"], world_frame=r["world"].get("frame"))
+                return dict({"frame": r["frame"], "actors": [], "why": "this module has no world list (an older build)"},
+                            **exits)
+            out = dict(pc.select_actors(r["world"], args.get("kind"), args.get("within_m"),
+                                        args.get("limit", 50)), frame=r["frame"], world_frame=r["world"].get("frame"))
+            return dict(out, **exits)
         if name == "look":
             text, self.last_look = kit_look.look(c.state(), self.last_look)
             return text
@@ -1161,6 +1219,9 @@ def call(session, name, args):
     if name == "relaunch":
         return _done(live.relaunch(Args(session=session, player=args["player"], boot=args.get("boot"),
                                         no_load=bool(args.get("no_load")), restore=bool(args.get("restore")))))
+    if name == "client":
+        return _done(live.client_cmd(Args(session=session, action=args["action"], name=args.get("name", "p3"),
+                                          seconds=0, exe=None)))
     if name == "wait_log":
         return _done(live.wait_log(session, args["player"], args["pattern"], args.get("min", 1), args.get("max"),
                                    args.get("timeout_s", 60)))
@@ -1245,6 +1306,7 @@ def serve(session, game=None, calllog=None):
 
 
 def main(argv=None):
+    kit_exits.RECORD = True
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--session", help="a two-game session (live.py start): the tools state, act, shot, checkpoint, "
                    "desync_check; with --player: the session whose watchdog each call keeps awake")
