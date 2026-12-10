@@ -326,6 +326,11 @@ Check ($st -match 'not found'' lines of that load: 1' -and $st -match 'Mt_Missin
 Check ((Test-ProblemSendZip $stuckZip 'Testuser' 'TESTPC-01') -eq '') 'the stuck record''s zip passes the gate'
 Check ($null -eq (Add-ProblemSendReport $kit 'kit: x' @($stuckLog) @($game) 'Testuser' 'TESTPC-01')) 'and is never sent twice'
 
+# Auto-send only from a kit whose version line holds a release tag
+foreach ($c in @(@('v0.14.1', $true), @('v0.14.1-rc2', $true), @('Squadala kit v0.14.1', $true), @('lane-0141', $false), @('', $false), @('v0.14', $false))) {
+    Check ((Test-ProblemReleaseVersion $c[0]) -eq $c[1]) "version '$($c[0])' sends by itself: $($c[1])"
+}
+
 Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 if ($failed) { Write-Host "$failed check(s) failed"; exit 1 }
 Write-Host 'all problem-send checks passed'

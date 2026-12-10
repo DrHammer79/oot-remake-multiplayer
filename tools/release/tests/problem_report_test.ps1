@@ -97,8 +97,11 @@ foreach ($l in @(
     '[hos host] coop: puppet: P66: Ocarina module 0x108a9ef5a8, user +0x40 0x108a9ef908 '''' accessor 0x0 flags 0x2 fails the user check, back link 0x108a9ef658, its +0x8 0x108a9ef6a8 ''Ocarina'' accessor 0x108a65f908 passes the user check',
     '[hos host] coop: puppet: P66 shield ''Weapon_Shield_Deku_Look1_A'': its slot holds nothing (the game''s equip from our save, after ours on a new actor): worn again (gear-refused-0130)',
     '[hos host] coop: world: efdc0a94a9a0cc67 sign word c+0x268+0x98 not written: holds 42fec1154304d300 here (a pointer or two floats), 42dd6b2ec225545d not written over it',
-    '[hos host] CRASH: [x1+00000] 00 11 22 33')) { Check (-not (Test-ProblemLine $l)) "routine: $l" }
+    '[hos host] CRASH: [x1+00000] 00 11 22 33',
+    '[hos host] coop: host: refused a connection, reason 9: the host left before answering')) { Check (-not (Test-ProblemLine $l)) "routine: $l" }
 foreach ($l in @(
+    '[hos host] coop: host: refused a connection, reason 9: the host did not like it',
+    '[hos host] coop: host: refused a connection, reason 4',
     '[hos host] coop: puppet: P2 real Player''s poses, last 60 frames: 60 seen, 5 refused',
     '[hos host] warning: coop: flags: a load window open for 12 s (title menu up: no)',
     '[hos host] warning: coop: flags: a load window open for 12 s',

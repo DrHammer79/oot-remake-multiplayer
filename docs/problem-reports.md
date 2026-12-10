@@ -69,6 +69,12 @@ skipped, and tried again at the next start, while the others are still read.
 
 ## Sending
 
+**Only release kits send by themselves.** The after-game and at-start sending (and the queue's retry) happen only when
+the first line of the kit's `VERSION.txt` holds a release tag (`v<digits>.<digits>.<digits>`: `v0.14.1`, and an
+rc such as `v0.14.1-rc2` too). Any other kit (a dev or test build, `lane-0141`, no version) writes its local report as
+before and sends nothing by itself, so its reports do not land in the player tracker as if a player sent them. Sending
+by hand (`problem-report.cmd -Now`; Linux the same command) stays possible.
+
 **The question.** On screen it is one short question and one line under it (the full text below is what it stands for):
 
 > Send automatic problem reports to the Squadala team? (Y/n)
