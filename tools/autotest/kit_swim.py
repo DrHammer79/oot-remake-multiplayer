@@ -48,6 +48,8 @@ WALK_FRAMES_PER_M = 25    # the walk's frame budget per metre to a far horse (NE
 WALK_SLACK = 120          # ... plus this many frames
 HORSE_WAIT = 600          # frames `mount` waits for a called horse to enter the world list (NEXT111b: about 400)
 HORSE_LOOK = 10
+EVENT_WAIT = 900          # frames `mount` waits for a running event to end before it walks (NEXT111c: Epona's Song
+                          # leaves the state's `event` on while the called horse runs in; the walk stops on an event)
 SIDESTEP_M = 3.0          # a stuck walk: step this far to one side (then the other), walk again
 SIDESTEP_TRIES = 2
 SIDESTEP_FRAMES = 90      # at most this many frames per sidestep
@@ -320,6 +322,20 @@ def _wait_horse(client, name, out):
         out["waited_for_horse"] = used
 
 
+def _wait_event_over(client, out):
+    """Steps up to EVENT_WAIT frames, looking every HORSE_LOOK, until the state's `event` is off. True when it is off
+    (or was never on); `event_waited` says how many frames it took."""
+    used = 0
+    while km._st(client).get("event"):
+        if used >= EVENT_WAIT:
+            return False
+        client.step(HORSE_LOOK)
+        used += HORSE_LOOK
+        out["frames"] += HORSE_LOOK
+        out["event_waited"] = used
+    return True
+
+
 def _sidestep(client, ident, side, out):
     """Walks about SIDESTEP_M to the `side` (+1 left, -1 right) of the line to the horse. True when it moved."""
     here = km._pos(km._st(client))
@@ -342,9 +358,10 @@ def _sidestep(client, ident, side, out):
 
 def mount(client, ident=None, name=EPONA, max_frames=MAX_FRAMES):
     """Get on the horse: the nearest `name` (or the actor `ident` from get_world), walked to within MOUNT_NEAR_M,
-    turned to, A pressed PRESS_FRAMES frames, then up to MOUNT_WAIT frames for `riding`; MOUNT_TRIES rounds. Results:
-    mounted, already riding, no horse (none in the world list), not reached (the walk stopped; `walk` says why),
-    not mounted (A gave no ride), no read."""
+    turned to, A pressed PRESS_FRAMES frames, then up to MOUNT_WAIT frames for `riding`; MOUNT_TRIES rounds.
+    Waits first for a running event to end (Epona's Song keeps one on while she runs in). Results:
+    mounted, already riding, no horse (none in the world list), event (still on after EVENT_WAIT frames), not reached
+    (the walk stopped; `walk` says why), not mounted (A gave no ride), no read."""
     st = km._st(client)
     out = km._base(st)
     if _flag(st, "riding") is None:
@@ -359,6 +376,9 @@ def mount(client, ident=None, name=EPONA, max_frames=MAX_FRAMES):
             return km._out(out, "no horse", "no %s in the world list after %d frames (adult Link in Hyrule Field or "
                            "Lon Lon Ranch; Epona's Song calls her)" % (name, HORSE_WAIT), st)
         ident = horse.get("id")
+    if not _wait_event_over(client, out):
+        return km._out(out, "event", "an event still runs %d frames after %s came (the walk stops on an event)"
+                       % (EVENT_WAIT, name), km._st(client))
     waited = out["frames"]
     horse_pos = _horse_at(client, ident)
     here = km._pos(km._st(client))

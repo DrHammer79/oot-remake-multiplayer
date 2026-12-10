@@ -46,6 +46,7 @@ class Sim:
         self.held = 0
         self.wall_x = None
         self.appear_at = None      # the horse enters the world list at this frame
+        self.event_until = None    # the state's `event` is on until this frame (Epona's Song's call-horse cutscene)
         self.block = None          # (x0, x1, z_max): walking on foot into it is stopped when z < z_max
 
     def swimming(self):
@@ -54,7 +55,8 @@ class Sim:
     def state(self):
         sw = self.swimming()
         shown = self.mount_pos if self.frozen_ride_pos and self.riding else self.pos
-        st = {"frame": self.frame, "scene": "Lake", "pos": list(shown), "life": 12, "event": False,
+        st = {"frame": self.frame, "scene": "Lake", "pos": list(shown), "life": 12,
+              "event": self.event_until is not None and self.frame < self.event_until,
               "loading": False, "facing": 0.0, "camera": 0.0,
               "view": {"clip": [1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 1.0, 0]}}
         if self.ride_read:
@@ -178,6 +180,20 @@ class KitSwimTest(unittest.TestCase):
         g = Sim(horse=(5.0, 0.0, 0.0))
         g.appear_at = g.frame + 5000
         self.assertEqual(ks.mount(g)["result"], "no horse")
+
+    def test_mount_waits_for_the_song_event_to_end(self):
+        # NEXT111c: Epona was listed 53 m away while the song's event still ran; the walk stopped at once on 'event'.
+        g = Sim(horse=(40.0, 0.0, 0.0))
+        g.appear_at = g.frame + 90
+        g.event_until = g.frame + 400
+        out = ks.mount(g)
+        self.assertEqual(out["result"], "mounted", out)
+        self.assertGreater(out.get("event_waited", 0), 0)
+        g = Sim(horse=(5.0, 0.0, 0.0))
+        g.event_until = g.frame + 5000
+        out = ks.mount(g)
+        self.assertEqual(out["result"], "event", out)
+        self.assertFalse(g.riding)
 
     def test_mount_sidesteps_a_blocking_rock_and_says_where_it_is_stuck(self):
         # NEXT111b: stuck at (184, 310) with rocks between Link and Epona.

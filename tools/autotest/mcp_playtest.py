@@ -409,9 +409,10 @@ SWIM_TOOLS = [
      "inputSchema": {"type": "object", "properties": {
          "button": {"type": "string"}, "frames": {"type": "integer", "minimum": 8, "maximum": 240}}}},
     {"name": "mount", "description": "Get on Epona: walk to the nearest Animal_Epona_Adult (or `id` + `name` from "
-     "get_world) within 1.5 m, turn to her, A, then wait for `riding`; two tries. `result`: mounted, already riding, "
+     "get_world) within 1.5 m, turn to her, A, then wait for `riding`; two tries. It first waits for a running event "
+     "to end (the song's call-horse cutscene runs while she comes). `result`: mounted, already riding, "
      "no horse (none in the world list: adult Link in Hyrule Field or Lon Lon Ranch, or call her with Epona's Song), "
-     "not reached, not mounted, no read. Needs the world list." + SWIM_NOTE,
+     "event (still on after 900 frames), not reached, not mounted, no read. Needs the world list." + SWIM_NOTE,
      "inputSchema": {"type": "object", "properties": dict(ACTOR_ARGS, max_frames={
          "type": "integer", "minimum": 30, "maximum": kit_swim.MAX_FRAMES})}},
     {"name": "ride", "description": "Ride Epona to (`x`, `z`): the stick toward the point while `riding` stays true; "
