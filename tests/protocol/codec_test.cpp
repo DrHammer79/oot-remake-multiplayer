@@ -4293,6 +4293,8 @@ TEST_CASE("horse hits: type 575, round-trip and refuse bad values") {
 
 TEST_CASE("object samples carry a root's orders to each of its parts, component 32 (design-boss-part-targets S4)") {
   CHECK(static_cast<int>(ObjectComponent::part_orders) == 32);
+  // A protocol 21 server re-encodes samples without 32 (relay and kept state): it needs protocol 22.
+  CHECK(kProtocolVersion >= 22);
   ObjectSample s{0, test::kPlacedId, 3, {}};
   s.state.time = {100, 1};
   BossOrder a{4, 0x70210000u, {}};
