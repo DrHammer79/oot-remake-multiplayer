@@ -94,6 +94,7 @@
 #include "coop_emote_body.h"
 #include "coop_fairy.h"
 #include "coop_dbno_game.h"
+#include "coop_ocarina_sound.h"  // design-ocarina-songs-heard: the end watch
 #include "coop_svc.h"
 #include "coop_testinput.h"
 
@@ -5878,6 +5879,12 @@ private:
                         CoopLinkSound::TrackOurEffects(
                             navi_now ? CoopPuppetSound::Playing(guest, navi_now) : std::string(), now,
                             CoopLinkSound::kNaviPiece);
+                    }
+                    // design-ocarina-songs-heard: a song we sent that left its user's running list goes out as a
+                    // stop (matched by its list entry, not its name). Nothing while no session is open.
+                    for (const u64 user : CoopOcarinaSound::WatchedUsers()) {
+                        ReaderGuest guest(r);
+                        CoopOcarinaSound::Watch(user, CoopPuppetSound::Events(guest, user), now);
                     }
                 }
                 coop::protocol::Vec3 at{};

@@ -417,7 +417,7 @@ void SetFairyOf(FairyOf of);
 // A puppet's memory block, from the game's malloc, kept for the whole run.
 
 namespace block {
-inline constexpr std::uint64_t kSize = 0xb88;  // (0xab0 to 0xb88: kWalkRequest; 0xaa0 to 0xab0: kThrowFlyDir; 0xa90 to 0xaa0: kNativeStill) to 0x778: coop_puppet_flame.h's key and handle; then kDress; 0x880 to 0x980: coop_link_sound.h's effect cells (row 310: the Link's, then its held pieces'); then kNativeLook; 0x990 to 0xa10: her Navi's effect cells (row 316); 0xa10 to 0xa60: her Navi's red (CoopLinkSound::block::kNaviRed*); 0xa60 to 0xa80: the third-game hold's link and name (kThirdLink, kThirdName)
+inline constexpr std::uint64_t kSize = 0xbe0;  // (0xb88 to 0xbe0: CoopPuppetSound::block::kLong*, design-ocarina-songs-heard; 0xab0 to 0xb88: kWalkRequest; 0xaa0 to 0xab0: kThrowFlyDir; 0xa90 to 0xaa0: kNativeStill) to 0x778: coop_puppet_flame.h's key and handle; then kDress; 0x880 to 0x980: coop_link_sound.h's effect cells (row 310: the Link's, then its held pieces'); then kNativeLook; 0x990 to 0xa10: her Navi's effect cells (row 316); 0xa10 to 0xa60: her Navi's red (CoopLinkSound::block::kNaviRed*); 0xa60 to 0xa80: the third-game hold's link and name (kThirdLink, kThirdName)
 // Character Select's colours on the puppet (coop_char_colours.h: names and arguments of its calls).
 inline constexpr std::uint64_t kDress = 0x780;      // CoopCharColours::kCellBytes
 // Row 11 looks: a real Player's texture copier's argument (CoopNativeLook::kCellBytes).
@@ -853,6 +853,12 @@ struct Target {
     // LINK_SOUNDs received since the last frame, near enough to hear
     // (coop_link_sound.h): the director takes each one once.
     std::vector<CoopLinkSound::Sound> sounds;
+    // design-ocarina-songs-heard: OCARINA_SOUNDs received since the last frame (the player's own slot plays them),
+    // whether a start may begin (shown, within CoopLinkSound::kHearDistance) and whether sounding ones stop
+    // (hidden, or past CoopPuppetSound::kLongKillDistance).
+    std::vector<CoopPuppetSound::LongEvent> ocarina_sounds;
+    bool ocarina_heard = false;
+    bool ocarina_silence = false;
     // design-nayru-puppet: the player is heard this frame by the Planner's rule (shown and InHearing), whether a key
     // came or not: the Director then carries their held Link effects to whichever of their bodies is shown.
     bool effects_heard = false;
@@ -1608,6 +1614,8 @@ private:
         std::optional<Vec3> body_last;      // the place last written
         std::optional<Vec3> body_parked;    // where the body was last parked (hidden); unset: shown
         CoopPuppetSound::State sound;       // the player's Ocarina on it (issue 152)
+        CoopPuppetSound::LongState long_sound;  // their songs played back (design-ocarina-songs-heard)
+        bool block_listed = false;          // its block is in CoopPuppetSound's list (a replay is never re-sent)
         CoopPuppetSound::StepsWatch steps_watch;  // row 510 F3: a real Player copy's footsteps line, once per copy
         CoopLinkSound::Player link_sound;   // the player's own sounds on it (issues 131, 152)
         // the player's own effects on it (row 310: spin charge, trail, Din's Fire), on its ELink user
@@ -1674,8 +1682,13 @@ private:
     enum class Pending {
         none, malloc, create, take, drop, remove, play, frame, sync, equip, unequip, hold, gravity,
         hold_check, move, sound, link_sound, link_effect, link_piece, link_navi, navi_red, stray, own_state, head_show, head_hair, flame, dress, as_var,
-        late_take, late_drop, carrier_pose, throw_kind, nayru, our_nayru
+        late_take, late_drop, carrier_pose, throw_kind, nayru, our_nayru, long_sound
     };
+    // design-ocarina-songs-heard: the player's long Ocarina sounds on their own slot (CoopPuppetSound::NextLong).
+    std::optional<Call> OcarinaLongCall(Slot& slot, const Target* t, Guest& guest, std::uint64_t now_ms);
+    // The slot's block in CoopPuppetSound's list before it plays an Ocarina sound (said once when all are in use).
+    void ListBlock(Slot& slot);
+    bool blocks_full_said_ = false;
     // A late create's next call (Slot::Late), if any is due; Finish of its take or drop.
     std::optional<Call> LateStep(Slot& slot, Guest& guest);
     void LateTaken(Slot& slot, Guest& guest, const Slot::Late& late, std::uint64_t actor, std::uint64_t now_ms);
@@ -2033,6 +2046,7 @@ struct Remote {
     std::optional<std::string> tunic_copy;
     CoopPuppetSound::Wanted ocarina;                 // as Target::ocarina
     std::vector<CoopLinkSound::Sound> sounds;        // received since the last TakeSounds (Publish); Collect: none
+    std::vector<CoopPuppetSound::LongEvent> ocarina_sounds;  // OCARINA_SOUND, the same way
     // The item copy painted in the player's gear colours
     // (CoopLookShare::CopyOf): their puppet wears it.
     std::optional<std::size_t> look_copy;
