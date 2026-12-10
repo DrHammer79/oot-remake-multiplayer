@@ -26,6 +26,7 @@ GOOD = [
     P + "seen: shot hook of p2 drawn 640 ms, reach 8.2 m",
     P + "seen: p3 hidden (other area)",
     P + "seen: p3 hidden (our cutscene)",
+    P + "seen: p3 hidden (crawlspace)",
     P + "seen: p3 held (their cutscene)",
     P + "seen: p3 shown",
     P + "seen: ocarina in hand of p2",
