@@ -28,11 +28,11 @@ inline std::string ManifestText() {
   "name": "Enemy forms",
   "version": "1",
   "author": "the co-op mod",
-  "description": "Play as the enemies you beat: hold the left stick in (keyboard: Ctrl) to pick one. Off by default. In co-op the host's switch is everyone's.",
+  "description": "Experimental. Play as the enemies you beat: hold the left stick in (keyboard: Ctrl) to pick one. Off by default. In co-op the host's switch is everyone's.",
   "coop": "everyone",
   "settings": [
     {"key": "on", "name": "Enemy forms", "type": "toggle", "shared": true,
-     "help": "On: hold the left stick in to turn into an enemy you have beaten. In co-op the host's switch is everyone's."}
+     "help": "Experimental. On: hold the left stick in to turn into an enemy you have beaten. In co-op the host's switch is everyone's."}
   ]
 }
 )";

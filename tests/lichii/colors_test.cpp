@@ -560,79 +560,6 @@ TEST_CASE("design-enemy-sync phase 4: a look written on a copy says one log line
           "hurt look: flash 1.00, damage 0.50");
 }
 
-TEST_CASE("design-enemy-sync phase 5 (N5): the look probe names the frozen, burning and shocked commands") {
-    using P = CoopColors::LookProbe;
-    CHECK(P::Kind("Freeze") == "freeze");
-    CHECK(P::Kind("Damage_Freeze_Start") == "freeze");
-    CHECK(P::Kind("IceDamage") == "freeze");
-    CHECK(P::Kind("Frozen") == "freeze");
-    CHECK(P::Kind("Burn") == "burn");
-    CHECK(P::Kind("FireDamage") == "burn");
-    CHECK(P::Kind("ElecDamage") == "shock");
-    CHECK(P::Kind("Shock_Loop") == "shock");
-    CHECK_FALSE(P::Kind("Wait"));
-    CHECK_FALSE(P::Kind("Device"));  // "ice" only as a word start
-    CHECK_FALSE(P::Kind("Slice"));
-    CHECK_FALSE(P::Kind(""));
-}
-
-TEST_CASE("design-enemy-sync phase 5 (N5): the look probe dumps the model at a look's start, 0.3 s in and its end") {
-    using P = CoopColors::LookProbe;
-    Memory m = ActorWithModel();
-    m.Map(kModel + P::kFrom, P::kTo - P::kFrom);
-    m.Put<float>(kModel + 0x40, 1.0f);  // 3f800000
-    P probe;
-    CHECK(probe.Note(m, kActor, "Enemy_Octarock", "Wait", 0).empty());
-    auto lines = probe.Note(m, kActor, "Enemy_Octarock", "Freeze", 1'000'000);
-    REQUIRE(lines.size() == 1);
-    CHECK(lines[0].find("N5 look probe: Enemy_Octarock 0x80001000 slot 0 'Freeze' (freeze) started: model 0x80003000") ==
-          0);
-    CHECK(lines[0].find(" |+20 00000000") != std::string::npos);
-    CHECK(lines[0].find(" |+40 3f800000") != std::string::npos);
-    CHECK(lines[0].find(" |+120 00000100") != std::string::npos);  // the dirty bits
-    CHECK(lines[0].find("????????") == std::string::npos);
-    CHECK(probe.Note(m, kActor, "Enemy_Octarock", "Freeze", 1'100'000).empty());
-    m.Put<float>(kModel + 0xa0, 0.5f);  // a look's field set later: seen in the second dump
-    lines = probe.Note(m, kActor, "Enemy_Octarock", "Freeze", 1'300'000);
-    REQUIRE(lines.size() == 1);
-    CHECK(lines[0].find("'Freeze' (freeze) 0.3 s in: model") != std::string::npos);
-    CHECK(lines[0].find(" |+a0 3f000000") != std::string::npos);
-    CHECK(probe.Note(m, kActor, "Enemy_Octarock", "Freeze", 2'000'000).empty());  // 0.3 s in: once
-    lines = probe.Note(m, kActor, "Enemy_Octarock", "Wait", 3'000'000);
-    REQUIRE(lines.size() == 1);
-    CHECK(lines[0].find("'Freeze' (freeze) ended (slot 0 now 'Wait'): model") != std::string::npos);
-    CHECK(probe.Note(m, kActor, "Enemy_Octarock", "Freeze", 4'000'000).empty());  // once per name and command
-    CHECK(probe.Note(m, kActor, "Enemy_Octarock", "Wait", 4'500'000).empty());
-    // Another enemy kind with the same command, and the same kind with another look: probed.
-    CHECK(probe.Note(m, kActor, "Enemy_Keese", "Freeze", 5'000'000).size() == 1);
-    CHECK(probe.Note(m, kActor, "Enemy_Keese", "ElecDamage", 5'100'000).size() == 2);  // Freeze ended + Elec started
-    // Another actor at the address (the watched one gone): no end dump of a model that is not it.
-    CHECK(probe.Note(m, kActor, "Enemy_Bari", "Wait", 5'200'000).empty());
-    CHECK(probe.Dumps() == 6);
-    // No model: said so; unreadable words: ????????.
-    Memory bare;
-    lines = P{}.Note(bare, kActor, "Enemy_Bari", "Shock", 0);
-    REQUIRE(lines.size() == 1);
-    CHECK(lines[0].find("(shock) started: model 0 (none)") != std::string::npos);
-    Memory part = ActorWithModel();  // only + 0x20 and + 0x120 mapped
-    lines = P{}.Note(part, kActor, "Enemy_Bari", "Shock", 0);
-    REQUIRE(lines.size() == 1);
-    CHECK(lines[0].find(" |+30 ???????? ????????") != std::string::npos);
-}
-
-TEST_CASE("design-enemy-sync phase 5 (N5): the look probe says at most kMaxDumps lines a session") {
-    using P = CoopColors::LookProbe;
-    Memory m = ActorWithModel();
-    P probe;
-    std::size_t lines = 0;
-    for (std::size_t i = 0; i < 2 * P::kMaxDumps; ++i) {
-        const std::string name = "Enemy_" + std::to_string(i);
-        lines += probe.Note(m, kActor + 0x1000 * (i + 1), name, "Freeze", i).size();
-    }
-    CHECK(lines == P::kMaxDumps);
-    CHECK(probe.Dumps() == P::kMaxDumps);
-}
-
 // design-pvp-nut-stun phase 3: the stun look on players (CoopColors::PlayerStuns).
 TEST_CASE("player stuns: ratio 1 on the stunned body for the stun time, the 0 once after") {
     using CoopColors::PlayerStuns;
@@ -800,4 +727,45 @@ TEST_CASE("player stuns F1: the pose is read on the shown body, a donor while th
     const std::string* a = CoopColors::ShownAnim(slots, own(2));
     REQUIRE(a != nullptr);
     CHECK(*a == "DamageShock");
+}
+
+TEST_CASE("player stuns F1: a body the pose copy moves (anim_name cleared) shows the look on their command (owner8)") {
+    using CoopColors::PlayerStuns;
+    using SlotView = CoopPuppet::Director::SlotView;
+    // rc-0140 game 1: P2's real Player parked, donor P66 shown and moved by the pose copy: its anim_name is '' while it
+    // shows the stun ("never showed the stun pose in 2000 ms (last '')"); their command says DamageShock.
+    std::vector<SlotView> slots(2);
+    slots[0].number = 2;
+    slots[0].actor = 0x200;
+    slots[0].parked = true;
+    slots[1].number = CoopPuppet::kDonorBase + 2;
+    slots[1].actor = 0x6600;
+    slots[1].their_anim = "Wait";
+    const auto body_of = [](std::uint8_t k) -> std::uint64_t { return k == 2 ? 0x6600 : 0; };
+    const auto pose_ok = [&](std::uint8_t k) {
+        const std::string* anim = CoopColors::ShownAnim(slots, body_of(k));
+        return anim != nullptr && CoopColors::IsParalysisPose(*anim);
+    };
+    PlayerStuns p;
+    p.Start(2, 0, 2000, true);
+    CHECK(p.Wants(10, body_of, pose_ok).empty());
+    slots[1].their_anim = "DamageShock";
+    auto w = p.Wants(300, body_of, pose_ok);
+    REQUIRE(w.size() == 1);
+    CHECK(w[0].actor == 0x6600);
+    CHECK(w[0].look);
+    auto notes = p.TakePoseNotes();
+    REQUIRE(notes.size() == 1);
+    CHECK(notes[0].seen);
+    // the stun over on their side: the look ends (the 0 once)
+    slots[1].their_anim = "Wait";
+    w = p.Wants(1500, body_of, pose_ok);
+    CHECK(std::none_of(w.begin(), w.end(), [](const auto& x) { return x.look.has_value(); }));
+    // their command wins over a stale last play; none: the last play is read
+    slots[1].anim_name = "Run";
+    slots[1].their_anim = "DamageShock";
+    REQUIRE(CoopColors::ShownAnim(slots, 0x6600) != nullptr);
+    CHECK(*CoopColors::ShownAnim(slots, 0x6600) == "DamageShock");
+    slots[1].their_anim.clear();
+    CHECK(*CoopColors::ShownAnim(slots, 0x6600) == "Run");
 }

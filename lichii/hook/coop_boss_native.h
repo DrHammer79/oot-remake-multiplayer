@@ -452,7 +452,7 @@ struct Counts {
     std::uint64_t owner_move_left = 0;   // row 222: the owner's repeats of a move the copy's own asks run, left out
     std::uint64_t part_holds = 0;  // fix-discord-u16-b1: a copy's owner changes held while a part of it died here
     std::uint64_t part_hold_own = 0;      // fix-discord-u16-b1-3: ... ended because its own game went on
-    std::uint64_t part_held_already = 0;  // fix-discord-u16-b1-3: a held brain verb its own game took meanwhile, left out
+    std::uint64_t part_held_already = 0;  // fix-discord-u16-b1-3: a held brain verb its own game took (or passed) meanwhile, left out
     std::uint64_t brain_applied = 0;  // owner's brain verbs put into a copy
     std::uint64_t brain_came = 0;     // owner's brain verbs a copy took from its queue (a change, or a resync's state);
                                       // one queued and then replaced by a resync is not counted
@@ -490,6 +490,11 @@ struct Counts {
     // so the owner's move is asked again next frame (action_busy_again), at most kBusyAsks times.
     std::uint64_t action_slot_busy = 0;
     std::uint64_t action_busy_again = 0;
+    // fix-enemy-move-not-taken-0141: a busy answer whose slot the copy's own AI took this frame by asking this same
+    // move on (the game runs it: taken, not said, not asked again); and its own repeats of the put move held one frame
+    // so the owner's next move for that slot, answered busy by such a repeat, goes in (OnActionVerb, OwnerMoveWaits).
+    std::uint64_t action_busy_own_runs = 0;
+    std::uint64_t own_repeats_held = 0;
     std::uint64_t action_refused = 0;
     // Row 222 part 2: the owner's action requests whose variation we keep to send (plain or a plug name); a copy's
     // put-ins named by the owner's variation (plain: no plug; a name: our pooled string), by its own AI's as before
@@ -523,6 +528,7 @@ struct Counts {
     std::uint64_t owner_repeat_left = 0;
     std::uint64_t heal_asks = 0;
     std::uint64_t heal_given_up = 0;
+    std::uint64_t heal_own_runs = 0;  // fix-enemy-move-not-taken-0141: no heal: its own AI asks the move on (it runs)
     std::uint64_t early_asks_learnt = 0;
     // enemy-sync phase 2 (held from the first frame): our bosses and enemies whose state now (the brain verb its
     // BSA is in) went out before any change of theirs was kept; copies first held from such a state.
@@ -632,6 +638,14 @@ public:
     void SetEvent(bool running);
     // design-pause-run-v2 phase 3: the boss and boss-part actors the table knows now (for BossEventHolds).
     std::vector<std::uint64_t> Actors() const;
+    // bsc-watch (design-boss-sync-complete phase 1): each copy's brain verb as its last step read it and its owner's
+    // latest (only copies with both). Read only.
+    struct CopyVerb {
+        std::uint64_t actor = 0;
+        std::int32_t ours = 0;
+        std::int32_t owner = 0;
+    };
+    std::vector<CopyVerb> CopyBrainVerbs() const;
     // Our game took a hit of its own on this copy that took no life (the Objects walk: its Life's last hit id
     // moved, not to one we replayed, and OwnHitTookLife is false; or our shot ended at it; or, `stun`, its own stun
     // plays here, row 169: Sync::TakeOwnStuns, every walk while it plays). design-enemy-sync phase 6: no own time
@@ -903,6 +917,7 @@ private:
         bool have_mine = false;
         // Copy: the owner's latest, and its changes still to make here.
         std::optional<BossBsa> wanted;
+        std::optional<std::int32_t> read_brain;  // bsc-watch: the brain verb its last step read (StepOne)
         std::optional<BossVariants> wanted_variants;  // row 222 part 2: the owner's, with `wanted`
         // Owner (row 222 part 2): the variations of our action changes in mine.recent, and of our action now.
         std::vector<BossVariant> mine_variants;
@@ -1085,6 +1100,12 @@ private:
     void Hold(Entry& e, const Boss& b);   // the owner's stall check (Publish)
     void Fall(Entry& e, const Boss& b);   // row 178's fall guard (Publish; a boss, owner or copy: its start)
     bool OwnTime(const Entry& e) const;   // the copy's own changes run now
+    // fix-enemy-move-not-taken-0141: the front change is an owner's move for the slot answered busy (row 211): it goes
+    // in again this frame, so the copy's own repeat of the put move waits.
+    bool OwnerMoveWaits(const Entry& e, std::int32_t slot) const;
+    // fix-enemy-move-not-taken-0141: the asked front move is put_action in its variation (no new start, or the state
+    // now) and the copy's own AI asked it on this frame or the last (own_moves): the game runs it.
+    bool OwnRunsDue(const Entry& e) const;
     bool OwnWindow(const Entry& e) const; // ... because of an after-time (own_until, rally_until), not the event/death
     bool LeavesPlace(const Entry& e) const;  // its place is its own now (our event, its death, own_until)
     void SetRestart(Entry& e);            // row 178: its put move starts over as ours (Publish, EndSession)
