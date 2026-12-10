@@ -342,8 +342,9 @@ struct SessionConfig {
   // samples read no attacks (no attack_read: an older build) keeps its boss, as before the turns. A boss in a
   // phase with no attack (Phantom Ganon in his paintings, Gohma on the ceiling) is never handed over there.
   std::uint64_t boss_turn_edge_us = 1'000'000;
-  // design-boss-part-targets S2: the per-boss turn table (boss_turns.hpp turn_rule). Phase 1: an own part's rotation
-  // (boss_parts.hpp) reads its root's row. false: the default row for every boss (one attack end, boss_turn_us).
+  // design-boss-part-targets S2: the per-boss turn table (boss_turns.hpp turn_rule). A boss root's turns (next_turn) and
+  // an own part's rotation (boss_parts.hpp, its root's row) read it. false: the default row for every boss (one attack
+  // end, boss_turn_us, no part edges): the way back if a row's number is wrong.
   bool boss_turn_table = true;
   // Never mid-attack (enemy survey, 2026-11-21): while an enemy's owner says its attack runs, no rule but a turn
   // (which waits for the attack's end) and an unfit owner moves it: not a nearer player, not a chase, not the
@@ -1298,7 +1299,13 @@ class Session {
   std::size_t fighting_enemies(ConnectionId owner, std::uint64_t now_us) const;
   // Boss turns (boss_turn_us): the player whose turn it is now, if a boss
   // root in its fight is due for one at a calm moment.
-  std::optional<ConnectionId> next_turn(Object& o, ConnectionId owner, std::uint64_t now_us);
+  // design-boss-part-targets S2/S3: what a turn was due to, for its log line.
+  struct TurnNote {
+    bool part_edge = false;          // S3: a plain part's attack end (Bongo Bongo's hands), not the root's own
+    std::uint32_t attack_ends = 0;   // attack ends with this owner (the root's, plus its plain parts' under S3)
+    std::uint32_t per_turn = 1;      // the row's attack_ends_per_turn
+  };
+  std::optional<ConnectionId> next_turn(Object& o, ConnectionId owner, std::uint64_t now_us, TurnNote* note = nullptr);
   // Boss turns: the owner's attack edge from a sample of `epoch` (Object::attack_*).
   void note_attack(Object& o, std::uint16_t epoch, const protocol::ObjectState& sample, std::uint64_t now_us);
   // Not handed to `to` yet (counted): `to` gave `o` up less than

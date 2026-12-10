@@ -468,8 +468,10 @@ std::optional<CoopPuppet::Call> Next(State& state, const Wanted& wanted, CoopPup
         Reset(state);  // made again: nothing sounds on it, and its handle is old
         state.actor = actor;
     }
-    if (state.step == State::Step::none && wanted.serial != 0 && wanted.serial != state.serial_done) {
+    if (state.step == State::Step::none && wanted.serial != 0 &&
+        (wanted.serial != state.serial_done || wanted.at_ms != state.at_done)) {
         state.serial_done = wanted.serial;
+        state.at_done = wanted.at_ms;
         const bool stale = now_ms > wanted.at_ms && now_ms - wanted.at_ms > kStaleMs;
         state.want = stale ? 0 : wanted.note;
         if (state.sounding != 0) {

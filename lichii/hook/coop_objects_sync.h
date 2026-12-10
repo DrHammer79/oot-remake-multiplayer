@@ -1098,6 +1098,9 @@ public:
     static constexpr std::uint64_t kStepWaitUs = 300'000;
     static constexpr std::uint64_t kStepGivenUs = 1'000'000;
     std::size_t LooseDrops() const { return loose_drops_; }
+    // fix-boss-refill-hits: life of our hits on boss copies below their owner's life that their own Life step cut
+    // (an owner's refill not taken here yet) and that went to the owner all the same.
+    std::size_t BehindHits() const { return behind_hits_; }
     // Hookshot with patch 0007: the game accepted a delete request for this
     // actor (its own code asked: killed, broken, taken, or our own remove).
     // It is gone at the first walk that misses it, not the second: off the
@@ -1806,6 +1809,8 @@ private:
         std::int32_t step_given = 0;
         std::uint64_t step_given_until = 0;
         std::int32_t step_rest = 0;
+        // fix-boss-refill-hits: of step_wait, what came while a boss copy stood below its owner's life (StepHits).
+        std::int32_t step_behind = 0;
         // Owner side: life a copy bomb's blast took here (BlastNear).
         std::int32_t blast_credit = 0;
         std::uint64_t blast_until = 0;
@@ -1867,6 +1872,10 @@ private:
         std::int32_t boss_stand_in_life = 0;   // a boss copy: the owner's life its stand-in hit was replayed for (once each)
         std::optional<std::int32_t> owner_life;  // its owner's last life, from the owner's samples (KeepBossLives)
         bool owner_life_rose = false;  // a boss copy: its owner's life went back up (a refill) and ours has not followed yet
+        // fix-boss-refill-hits: the same rise, kept until our life reads level with the owner's (owner_life_rose is
+        // dropped when the raise is asked; the copy is behind until its game took it). Only a rise of the owner's
+        // life marks a copy behind: one below it by our own hit not yet in the owner's samples is not.
+        bool refill_behind = false;
         bool death_given = false;      // a dying copy boss's remaining life went to its own Life step (once)
         // row 342 P3 / design-form-unlock-counts 2b: the players a KILL_CREDIT was sent to for its death. CreditKill
         // (the last hitter) puts in the first and only killer; the shared-kill fan-out (Flush) every other player in
@@ -1909,7 +1918,11 @@ private:
     // Takes `o` down to `life`: a hurt when hurt is on, else a write.
     // The hits the game's Life step dealt o that count now (SetLifeEvents);
     // o.step_rest gets the part of `fell` that no step explains.
-    std::int32_t StepHits(Object& o, std::int32_t fell, std::int32_t life, std::uint64_t now_us);
+    // `behind`: a boss copy of another player's below its owner's life before this walk (fix-boss-refill-hits): the
+    // part of its steps its own game cut (o.step_behind) counts too, at once when held at 1, else when the wait ends.
+    std::int32_t StepHits(Object& o, std::int32_t fell, std::int32_t life, std::uint64_t now_us, bool behind = false);
+    // Counts `owed` (a cut part of a behind copy's step) as our hit, said once per count (BehindHits).
+    std::int32_t OwedBehind(Object& o, std::int32_t owed, std::int32_t life);
     // Rows 257/258: a boss's part (Barinade's jellyfish) whose boss is still alive here is never deleted from
     // outside after kDeadGraceUs: its boss holds it (a jellyfish stuck to Barinade, unstuck in her next phase),
     // and a part deleted under it is a null write in the boss's own code. Its own death ends it. Returns that boss
@@ -2162,6 +2175,7 @@ private:
     bool hurt_ = false;
     bool life_events_ = false;
     std::size_t loose_drops_ = 0;
+    std::size_t behind_hits_ = 0;
     std::uint8_t self_ = 0;
     // Take(): each key taken in this scene, and the actors that had it in the
     // two Ticks after it came (the first walk was collected before Taken()

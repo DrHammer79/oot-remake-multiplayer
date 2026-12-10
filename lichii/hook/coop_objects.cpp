@@ -3583,7 +3583,11 @@ public:
             CoopSpawn::TheDirector().SetEnemies(main_, std::move(enemies));
         }
         for (const auto& note : sync_.TakeNotes()) {
-            LOG_INFO(Core, "coop: objects: share {}", note);
+            if (note.starts_with("seen: ")) {
+                LOG_INFO(Core, "coop: {}", note);  // a proof line (coop_seen.h)
+            } else {
+                LOG_INFO(Core, "coop: objects: share {}", note);
+            }
         }
         // Breaks and moves of placed world objects (docs/world.md).
         {
@@ -3682,7 +3686,10 @@ public:
                 }
             }
             for (const auto& note : world.notes) {
-                if (world_lines_ < 2000) {
+                // (a proof line, coop_seen.h, is one per event: never cut by the cap)
+                if (note.starts_with("seen: ")) {
+                    LOG_INFO(Core, "coop: {}", note);
+                } else if (world_lines_ < 2000) {
                     ++world_lines_;
                     LOG_INFO(Core, "coop: {}", note);
                 }
