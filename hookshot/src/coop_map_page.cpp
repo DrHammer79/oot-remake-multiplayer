@@ -26,7 +26,9 @@
 #include "coop_hud_layout.h"
 #include "coop_map_shake.h"   // row 521 phase 1
 #include "coop_native_ui.h"   // SceneLoading: no screen's layout called into while a scene loads
+#include "coop_hookshot.h"    // GameBoolNow: the minimap probe
 #include "coop_pause_files.h"
+#include "coop_pause_world.h"  // Take: the minimap probe's held holds
 #include "coop_runtime.h"
 #include "coop_screen_panes.h"
 
@@ -582,6 +584,8 @@ void Diagnose(const Menu& menu, bool dungeon, bool placed) {
 // the cause. Logged at the first "not placed" and once more 2000 calls later (does anything change); a read only.
 constexpr std::uint64_t kProbeLayoutOfPane = 0x18, kProbeLayoutPanes = 0x100, kProbeLayoutCount = 0x13c,
                         kProbeLayoutRes = 0xf8, kProbeResNames = 0x20, kProbePaneSize = 0xb0, kProbeMapIsMini = 0x2350;
+// MapIconDeactivateByAreaActor (Longshot game-core layout/travel.rs MAP_ICON_DEACTIVATE): the live map-hiding Bool.
+constexpr std::uint32_t kProbeMapIconHidden = 0x9a4dd779;
 void ProbeTree(const Menu& menu, std::uint64_t root) {
     static std::atomic<int> calls{0};
     const int n = calls.fetch_add(1);
@@ -598,6 +602,16 @@ void ProbeTree(const Menu& menu, std::uint64_t root) {
     LOG_INFO(Core, "coop: map: minimap probe #{}: root {:#x} layout {:#x} panes {:#x} count {} names {:#x}, hud screen "
                    "{:#x} +0x2350 (IsMiniMap) {}",
              n == 0 ? 1 : 2, root, layout, panes, count, names, menu.hud_screen, mini);
+    {   // fix-owner8-minimap-3 (design-owner8-minimap plan step 1): the live map-hiding Bool and the holds held now
+        const auto holds = CoopPauseWorld::Take(
+            [](std::uint64_t a, void* out, std::size_t size) { return CoopRuntime::Read(a, out, size); },
+            CoopRuntime::MainBase());
+        std::string held;
+        for (const auto& h : holds.held) held += fmt::format(" {:#x}x{}", h.key, h.count);
+        LOG_INFO(Core, "coop: map: minimap probe #{}: MapIconDeactivateByAreaActor (live) {}, holds held:{}",
+                 n == 0 ? 1 : 2, CoopHookshot::GameBoolNow(kProbeMapIconHidden),
+                 !holds.ok ? " (not read: " + holds.why + ")" : held.empty() ? std::string(" none") : held);
+    }
     if (panes == 0 || count == 0 || count > 2000) return;
     std::string line;
     int in_line = 0, lit = 0;

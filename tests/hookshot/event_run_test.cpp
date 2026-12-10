@@ -207,3 +207,37 @@ TEST_CASE("event shield: only in force, gate live and our Link held, 0.5 s tail 
     CHECK(t.Frame(true, 5000));
     CHECK(kTailMs == 500);
 }
+
+TEST_CASE("event run: the game's system actors keep the game's pause (owner8 minimap: UISystemActor's un-pause fades the HUD's minimap in)") {
+    for (const char* n : {"UISystemActor", "GameSystemActor", "EventSystemActor", "SoundSystemActor", "PouchSystemActor",
+                          "ChallengeSystemActor", "TerrainSystemActor", "SupplyItemResetSystemActor",
+                          "DevelopEventSystemActor"}) {
+        CAPTURE(n);
+        CHECK(SystemActorName(n));
+    }
+    for (const char* n : {"", "SystemActor_", "Npc_Kokiri_005", "Enemy_Deku_Baba", "Player", "SystemTextNPC",
+                          "MapIconEntranceAnchor", "CoopPuppet_Child_Blue_Carry_Pvp", "UISystem"}) {
+        CAPTURE(n);
+        CHECK_FALSE(SystemActorName(n));
+    }
+    // The name is a char* at actor +0x260; a failed read is no name (the actor is refused as before).
+    std::map<std::uint64_t, std::string> mem;
+    const std::uint64_t actor = 0x1000, text = 0x9000;
+    const ReadFn read = [&](std::uint64_t a, void* out, std::size_t n) {
+        if (a == actor + addr::kActorNameText && n == 8) {
+            std::memcpy(out, &text, 8);
+            return true;
+        }
+        if (a == text) {
+            std::memset(out, 0, n);
+            std::memcpy(out, "UISystemActor", 13);
+            return true;
+        }
+        return false;
+    };
+    std::string name;
+    CHECK(ReadActorName(read, actor, &name));
+    CHECK(name == "UISystemActor");
+    CHECK_FALSE(ReadActorName(read, 0x2000, &name));
+    CHECK_FALSE(ReadActorName(read, 0, &name));
+}
