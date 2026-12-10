@@ -4965,6 +4965,7 @@ void StuckLoadFrame(Core::System& system) {
     static u64 base = 0;
     static std::uint32_t tick = 0;
     static CoopProblemAsk::StuckRecord record;   // the record this run made (taken back when the load ends after all)
+    static std::uint64_t requests = 0;           // the game's event requests read so far (the opening's: kOpeningMs)
     auto* process = system.ApplicationProcess();
     if (process == nullptr || system.GetApplicationProcessProgramID() != kOcarinaProgramId ||
         CoopGameBuild::Find(Hex(system.GetApplicationProcessBuildID(), 8)) == nullptr) {
@@ -4980,6 +4981,11 @@ void StuckLoadFrame(Core::System& system) {
     sample.title_up = CoopSave::TitleUp();
     sample.loading = coop::host::GameFlags(memory).get_bool(loading_hash).value_or(false);
     sample.link = !sample.title_up && !sample.loading && coop::host::PlayerReader(memory).read().has_value();
+    // fix-stuck-load-0141: New Game's load plays the opening's movie (coop_stuck_load.h kOpeningMs); the game's own
+    // request for the opening, as New Game+ reads it (coop_ngplus.cpp Frame), tells that load.
+    for (const auto& r : CoopLiveEvents::TheGameRequests().Since(requests)) {
+        if (r.taken && CoopNgPlus::IsNewFileOpening(r.name)) sample.opening = true;
+    }
     const std::uint64_t now = SteadyMs();
     switch (watch.Frame(sample, now)) {
     case CoopStuckLoad::Step::stuck: {
@@ -4989,8 +4995,9 @@ void StuckLoadFrame(Core::System& system) {
         const std::string line =
             fmt::format("a scene load (the game's Sequence_IsLoadingBanc) has run {} s and not ended: the game waits "
                         "for something that does not come (row 242: a mod's file naming a file no folder has). "
-                        "Longshot's 'fs: ... not found' lines above name the missing files",
-                        watch.LoadMs() / 1000);
+                        "Longshot's 'fs: ... not found' lines above name the missing files{}",
+                        watch.LoadMs() / 1000,
+                        watch.Opening() ? " (a new file's opening: its movie's time allowed on top)" : "");
         const bool kept = record.Write(CoopFiles::BugReports(), CoopProblemAsk::StuckName(now_s), line + "\n");
         LOG_WARNING(Core, "coop: stuck load: {}; {}", line,
                     kept ? "the next title asks for /bugreport (bug-reports\\coop-stuck\\" + record.name() + ")"
