@@ -671,6 +671,63 @@ def stuck_fs_lines(logs):
     return []
 
 
+DEVLOST_TAIL = 40
+DEVLOST_GPU_MAX = 6
+_DEVLOST_RE = re.compile(r"device[ _]lost|vulkan fatal", re.I)
+
+
+def devlost_record(path):
+    """(run_id, log file name) of a crash record whose reason is 'device lost' or 'Vulkan fatal' (tooling-devlost-context-0141),
+    else None. The record is data: only its 'reason:', 'run_id:' and 'log:' lines are looked at."""
+    reason, run_id, logname = "", "", ""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for _, line in zip(range(200), f):
+                m = re.match(r"\s*reason:\s*(.*?)\s*$", line, re.I)
+                if m and not reason:
+                    reason = m.group(1)
+                m = re.search(r"run_id:\s*([0-9a-f]{16,})", line)
+                if m and not run_id:
+                    run_id = m.group(1)
+                m = re.match(r"\s*log:\s*(.+?)\s*$", line, re.I)
+                if m and not logname:
+                    logname = re.split(r"[\\/]", m.group(1))[-1]
+    except OSError:
+        return None
+    return (run_id, logname) if _DEVLOST_RE.search(reason) else None
+
+
+def devlost_lines(path, logs):
+    """For a 'device lost' crash record: (the 40 lines of that run's log before its last 'device lost' line, that line
+    included; the log's GPU / driver / VRAM lines, at most 6), raw (the caller masks them). The run is the one with the
+    record's run_id, else the log the record names. ([], []) for another reason or no such log."""
+    rec = devlost_record(path)
+    if rec is None:
+        return [], []
+    run_id, logname = rec
+    pick = None
+    for log in logs:
+        try:
+            if run_id and run_key(log) == run_id:
+                pick = log
+                break
+        except OSError:
+            continue
+        if logname and Path(log).name == logname and pick is None:
+            pick = log
+    if pick is None:
+        return [], []
+    try:
+        with open(pick, encoding="utf-8", errors="replace") as f:
+            lines = [l.rstrip("\r\n") for l in f]
+            lines = [l for l in lines if l.strip()]
+    except OSError:
+        return [], []
+    end = next((i for i in range(len(lines) - 1, -1, -1) if _DEVLOST_RE.search(lines[i])), len(lines) - 1)
+    gpu = [l for l in lines if re.search(r"\bGPU\b|\bVRAM\b|\bdriver\b", l, re.I)][:DEVLOST_GPU_MAX]
+    return lines[max(0, end - DEVLOST_TAIL):end + 1], gpu
+
+
 def crash_text(path, mask, user, pc, names=None):
     """A crash record masked as a problem line is: addresses and the rest, players' names (names, and any the record
     itself gives) as <name>, a line the address gate stops left out; 64 KB at most (the first 4000 lines)."""
@@ -740,6 +797,13 @@ def add_report(kit, version="", logs=None, game_dirs=None, user="", pc="", wait=
                 for l in stuck_fs:
                     m = protect_names(protect(l, mask, user, pc), names)
                     text += ("(a line with an address was left out)" if has_address(m) else m) + "\r\n"
+            tail, gpu = devlost_lines(c, logs)
+            if tail:   # (tooling-devlost-context-0141: what the game was doing, and which GPU and driver)
+                for title, group in ((f"The log's last {len(tail)} line(s) up to the 'device lost' line:", tail), (f"The log's GPU / driver lines: {len(gpu)}", gpu)):
+                    text += title + "\r\n"
+                    for l in group:
+                        m = protect_names(protect(l, mask, user, pc), names)
+                        text += ("(a line with an address was left out)" if has_address(m) else m) + "\r\n"
             files[f"crash-record-{n}.txt"] = text
         out = kit.send_dir / f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(16)}.zip"
         write_zip(files, out)
