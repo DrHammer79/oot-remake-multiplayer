@@ -692,6 +692,11 @@ private:
                                   s.pad_reads.load(std::memory_order_acquire)});
         }
         anchor_.Begin(guest, main, link_, form, form_at_, rows, keep_hidden);
+        if (form != 0) {
+            // fix-navi-form-choppy-0141: the place Link is set to this frame and the form root it is taken from, for
+            // the patch-0075 wrap: a Navi slot root matching it is answered with THIS form root (FormRootFor).
+            CoopNaviPos::TheOwnForm().NotePlace(anchor_.PlaceAt(), form_at_);
+        }
         PublishView(form);
         if (form == 0 && keep_hidden && anchor_.Hidden()) {
             ++kept_hidden_frames_;  // (form to form: Link kept hidden between, logged at the next form's first frame)
@@ -1076,7 +1081,9 @@ private:
         Say("navi follow: f " + std::to_string(navi_seen_frames_ - 1) + ": navi " + navi + ", link " + v3(link_at_) +
             ", form " + v3(form_at_) + ", Link " + Fixed(flat(link_at_, form_at_)) + " m off; wrap " +
             (seen.calls == 0 ? std::string("no own-form call (no slot of hers held our Link)")
-                             : std::to_string(seen.calls) + " calls, slot root " + v3(seen.slot_root) + " -> " +
+                             : std::to_string(seen.calls) + " calls (" + std::to_string(seen.placed) +
+                                   " from Link's placement, " + std::to_string(seen.mixed) +
+                                   " frames with two answers), slot root " + v3(seen.slot_root) + " -> " +
                                    v3(seen.put)));
     }
 
