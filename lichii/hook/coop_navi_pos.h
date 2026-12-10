@@ -585,6 +585,49 @@ inline Bodies& TheParked() {
     return bodies;
 }
 
+// fix-navi-form-choppy-0141 round 2 (owner 12-10: "When I swap to an npc, Navi becomes choppy and doesn't work. Also
+// when you hold a player, the same thing happens. Navi just stops working and teleports to the players location every
+// couple frames ... Navi gets fixed with a load of the save"; review-navi-form-choppy-0141 items 1-2). Every answer
+// above works from a LIST of other players' bodies (TheBodies / TheParked: Director::LivePvpAimActor, LivePvpActor,
+// LivePvpParkedActor(s)), so a body that is in none of them still takes the game's Player branch, measured from THAT
+// body's root: she flies to that player's place (or 500 m away to a parked one) and back to ours when her pick moves on.
+// A character swap and a lift each make new bodies and drop old ones from those lists (owner log 0140-14 #4: at P1's
+// character swap "Navi's target id 0x342 = no player body (1 bodies)", a body the lists had named "P1's body" a
+// moment before); such a body, still in the scene with the Player affiliation, stays in her lock-on list until the
+// scene is made again, which a save load does. The rule that needs no list: with our Link's id known (published by
+// the calc thread each frame while the lists are on), the Player branch is for OUR Link only. A slot with the Player
+// byte on any other id is answered as a parked one (EnterParked: our Link's or our form's root, put back after).
+// Solo, PvP off, no session: our id is not published (kNoId), nothing changes.
+class OwnLink {
+public:
+    void Publish(std::uint32_t id) { id_.store(id, std::memory_order_release); }
+    std::uint32_t Get() const { return id_.load(std::memory_order_acquire); }
+
+private:
+    std::atomic<std::uint32_t> id_{kNoId};
+};
+inline OwnLink& TheOwnLink() {
+    static OwnLink link;
+    return link;
+}
+// Phase 0, after every list answer said no: an actor slot whose byte reads Player and whose id is neither none nor
+// our own Link (`own_id`, kNoId: off) is measured from `home_root` as EnterParked does. Returns true when it stored.
+template <class Read, class Write>
+bool EnterStray(Read&& read, Write&& write, std::uint64_t slot, std::uint32_t own_id,
+                const std::optional<std::array<float, 3>>& home_root, Held& held) {
+    if (held.slot != 0 || slot == 0 || own_id == kNoId || !home_root) return false;
+    std::uint8_t kind = 0, affiliation = 0;
+    std::uint32_t id = kNoId;
+    if (!read(slot + addr::kSlotKind, &kind, sizeof kind) || kind != kActorSlot ||
+        !read(slot + addr::kSlotAffiliation, &affiliation, sizeof affiliation) || affiliation != kPlayer ||
+        !read(slot + addr::kSlotActorId, &id, sizeof id) || id == kNoId || id == own_id) {
+        return false;
+    }
+    Bodies one;
+    one.Publish({id}, own_id);
+    return EnterParked(read, write, slot, one, home_root, held);
+}
+
 // --- fix-navi-swap-0140-2: Navi's OWN pick skips another player's body our ZL lock does not hold ---
 //
 // Owner 0140-13: "I switched to an npc and Navi ... didn't fly to another target, this happens while in a form too".
