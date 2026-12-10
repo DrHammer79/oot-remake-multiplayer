@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -12,6 +14,7 @@
 #include "coop_colors.h"
 #include "coop_difficulty.h"
 #include "coop_pause_menu.h"
+#include "coop_testinput.h"
 #include "hos_coop_menu.h"
 
 using namespace CoopPauseMenu;
@@ -1855,11 +1858,28 @@ bool Fits(const Row& r) {
     return r.name.size() <= 30 && r.value.size() <= 16;
 }
 
-const Row* RowNamed(const View& v, const std::string& name) {
+// The row called NAME, a copy it owns (or none: == nullptr). A copy, not a Row* into the View: m.view() is a
+// temporary, and a pointer kept past its full expression read freed memory (tsan, Build 48604599216).
+struct FoundRow {
+    std::optional<Row> row;
+    const Row* operator->() const { return &*row; }
+    const Row& operator*() const { return *row; }
+    bool operator==(std::nullptr_t) const { return !row; }
+    bool operator!=(std::nullptr_t) const { return row.has_value(); }
+};
+
+// Every Page: the enum from kMain until PageWord names no more (its switch names each value; "unknown" past the last).
+std::vector<Page> AllPages() {
+    std::vector<Page> all;
+    for (int i = 0; std::string(PageWord(static_cast<Page>(i))) != "unknown"; ++i) all.push_back(static_cast<Page>(i));
+    return all;
+}
+
+FoundRow RowNamed(const View& v, const std::string& name) {
     for (const Row& r : v.rows) {
-        if (r.name == name) return &r;
+        if (r.name == name) return {r};
     }
-    return nullptr;
+    return {};
 }
 
 }  // namespace
@@ -1875,8 +1895,7 @@ TEST_CASE("pause tab: Settings: List my room and Auto-rejoin, under Room name, o
     CHECK(room[1] == "List my room");   // (next to the room it lists)
     for (const char* name : {"List my room", "Auto-rejoin"}) {
         if (std::string(name) == "Auto-rejoin") m.Open(Page::kSetGame);   // (Settings > Game)
-        const View v = m.view();
-        const Row* r = RowNamed(v, name);
+        const auto r = RowNamed(m.view(), name);
         REQUIRE(r != nullptr);
         CHECK(r->kind == RowKind::kToggle);
         CHECK_FALSE(r->on);
@@ -2559,7 +2578,7 @@ TEST_CASE("pause tab: Co-op settings' host rows in a friend's game: the host's r
     m.Open(Page::kRules);   // (design-menu-ux 3.1: Your game > Game rules)
     // (P2: INFO rows, read, not dim: no arrows, the value as words; A does nothing)
     const auto info = [&](const char* name) {
-        const Row* row = RowNamed(m.view(), name);
+        const auto row = RowNamed(m.view(), name);
         REQUIRE(row != nullptr);
         CHECK_FALSE(row->fixed);
         CHECK_FALSE(row->left);
@@ -2826,13 +2845,23 @@ TEST_CASE("pause menu: every page has the word the play-test bridge's coop_menu 
     CHECK(std::string(PageWord(Page::kCustomize)) == "customize");
     CHECK(std::string(PageWord(Page::kFind)) == "find");
     CHECK(std::string(PageWord(Page::kSetYou)) == "set-you");   // (G2b: words with '-', as kMenuPages has them)
-    for (const Page p : {Page::kMain, Page::kHost, Page::kJoin, Page::kLocal, Page::kSettings, Page::kCommands,
-                         Page::kCustomize, Page::kFind, Page::kYourGame, Page::kInvite, Page::kConnection, Page::kRules,
-                         Page::kQuestion, Page::kSetYou, Page::kSetVoice, Page::kSetControls, Page::kSetMap,
-                         Page::kSetHosting, Page::kSetGame, Page::kWhoCanJoin, Page::kDownButNotOut,
-                         Page::kSharedItems, Page::kDifficulty}) {
-        CHECK(std::string(PageWord(p)) != "unknown");
+    // Every page has a word: the enum walked up to the first value PageWord does not name (no hand list to forget).
+    CHECK(AllPages().size() == static_cast<std::size_t>(Page::kFindOptions) + 1);
+    for (const Page p : AllPages()) CHECK(std::string(PageWord(p)) != "unknown");
+}
+
+// CoopTestInput::kMenuPages (the bridge's `menu open PAGE` words) is every page's word but the question page's (only
+// a row asks one). In ctest, so dev-build -Test fails when a page is added and the list is not (fix-ntr-p2-red: P2's
+// address + find-options reached hookshot.py, not the header; only the CI python-tools job compared them).
+TEST_CASE("pause tab: kMenuPages names every page a step can open, PageWord's words") {
+    std::vector<std::string> want;
+    for (const Page p : AllPages()) {
+        if (p != Page::kQuestion) want.emplace_back(PageWord(p));
     }
+    std::vector<std::string> have(CoopTestInput::kMenuPages.begin(), CoopTestInput::kMenuPages.end());
+    std::sort(want.begin(), want.end());
+    std::sort(have.begin(), have.end());
+    CHECK(have == want);
 }
 
 TEST_CASE("pause tab: Settings: Shared floor switches, on unless turned off, kept in coop-options.ini") {
