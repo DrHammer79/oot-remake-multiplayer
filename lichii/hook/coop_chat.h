@@ -87,12 +87,12 @@ inline const char* NotSentName(NotSent why) {
 // The notice the chat shows (a notice line, as "the host muted your chat: nobody sees it").
 inline std::string NotSentLine(NotSent why) {
     switch (why) {
-    case NotSent::no_session: return "not sent: not connected: Host or Join first";
+    case NotSent::no_session: return "not sent: Host or Join first";
     case NotSent::co_op_off: return "not sent: co-op is off (a code mod is installed)";
-    case NotSent::joining: return "not sent: still joining: try again in a moment";
-    case NotSent::reconnecting: return "not sent: connection lost, reconnecting: try again in a moment";
-    case NotSent::not_in_room: return "not sent: not in a room any more: Host or Join again";
-    case NotSent::line_refused: return "not sent: chat cannot carry this line (too long, or a character it does not take)";
+    case NotSent::joining: return "not sent: still joining, try again soon";
+    case NotSent::reconnecting: return "not sent: reconnecting, try again soon";
+    case NotSent::not_in_room: return "not sent: not in a room, Host or Join again";
+    case NotSent::line_refused: return "not sent: chat cannot carry this line";
     }
     return "not sent";
 }
