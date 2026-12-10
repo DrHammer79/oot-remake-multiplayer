@@ -26,6 +26,8 @@ inline constexpr std::uint64_t kSetVelocity = 0x539cd0;        // main+ (thrown_
 inline constexpr std::uint64_t kMover = 0x28;                  // cct -> its mover (a POINTER step)
 inline constexpr std::uint64_t kMoverDir = 0x1c0;              // mover+ wanted direction (3 x f32)
 inline constexpr std::uint64_t kMoverSpeed = 0x1d8;            // mover+ wanted speed (f32, m/s)
+// actor -> cct (the getter QueryPhysicsCctGetForwardSpeedMps main+0x2aa9e40; CoopLiftPlayer::carried_gravity::kChain)
+inline constexpr std::array<std::uint64_t, 5> kChain{0x270, 0x50, 0x20, 0x10, 8};
 }  // namespace addr
 
 // The most the head direction is turned from the body's facing in one frame (degrees). The kinds' walk modules turn
@@ -61,6 +63,9 @@ Out Step(const In& in);
 float TurnToward(float from, float to, float max_deg);
 // The angle between two yaws, degrees 0..180.
 float AngleDeg(float a, float b);
+// Only the proven class is called: the controller's vtable is main+kControllerVtable and the slot to call reads the
+// proven function (head: slot 0x50 = main+kSetDir; stop: slot 0x78 = main+kSetVelocity). Else no call (today's ask).
+bool CallOk(std::uint64_t main, std::uint64_t vtable, std::uint64_t function, Want want);
 // The flat unit vector of a yaw.
 std::array<float, 3> DirOf(float yaw);
 
