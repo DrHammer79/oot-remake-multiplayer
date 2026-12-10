@@ -19,6 +19,7 @@ import ipc from "longshot/ipc";
 import settingsHost from "longshot/settings-host";
 import modsHost from "longshot/mods-host";
 import { every } from "longshot/time";
+import { frame as gameFrame } from "longshot/game";
 import { info as logInfo } from "longshot/log";
 import { action } from "longshot/input";
 import { ButtonPrompt, Canvas, Pressable, Scroll, Text, Window, mount, screen, styles } from "longshot/ui";
@@ -35,11 +36,12 @@ const MOD_VERSION = "0.1.0";
 const TITLE = "Squadala";
 const RETRY_SECONDS = 2;
 // Rounds of endpoints with no module answering before the window stops saying "Connecting" and says co-op is not in this
-// game (fix-linux-no-mp-menu-fr-0141): the module's endpoint is up within seconds of the game's start, so 10 rounds
-// (about 20 s) with none is a game with no module (the builder or Longshot started on its own, or the module did not load).
+// game (fix-linux-no-mp-menu-fr-0141): the bridge loads the module at the game's first frame and its endpoint is up
+// within seconds, so 10 rounds (about 20 s) counted from the first game frame with none is a game with no module (the
+// builder or Longshot started on its own, or the module did not load). Rounds before the first game frame (a slow
+// first start: ROM load, shader builds) never count: longshot/time is wall time and runs while loading.
 const NO_MODULE_ROUNDS = 10;
-const NO_MODULE_NOTE = "Co-op is not running in this game. Start the game with the Squadala kit (Start Squadala): " +
-  "Longshot or the Squadala builder started on its own has no co-op.";
+const NO_MODULE_NOTE = "Co-op is not running in this game. Start it with the Squadala kit.";
 const PICTURE_SIZE = 320;   // (virtual px: the flat picture's square over the help card)
 const CHROME = 8;           // (virtual px the window's border adds round its body)
 
@@ -84,6 +86,8 @@ let conn: ReturnType<typeof ipc.connect> | null = null;
 let tried = 0;          // the endpoint tried now (endpoints()'s index)
 let waiting = false;    // between two rounds of endpoints
 let emptyRounds = 0;    // rounds since the last answer in which no endpoint answered (NO_MODULE_ROUNDS)
+let gameRunning = false; // the game has had its first frame (the bridge loads the module there): rounds count from then
+const firstFrame = gameFrame.on(() => { gameRunning = true; firstFrame.off(); });
 let seq = 0;
 const backs = new Map<number, number>();   // a Back's seq: its tab
 
@@ -97,7 +101,7 @@ function connectNext(): void {
   if (tried >= list.length) {   // (none answered: again in a while; the module may not be up yet)
     tried = 0;
     waiting = true;
-    if (++emptyRounds === NO_MODULE_ROUNDS) {   // (once: the log line a player's log answers "was co-op in this game?" with)
+    if (gameRunning && ++emptyRounds === NO_MODULE_ROUNDS) {   // (once: the log line a player's log answers "was co-op in this game?" with)
       logInfo(`squadala: no co-op module answered at ${list.join(", ")} for ${NO_MODULE_ROUNDS * RETRY_SECONDS} s: ` +
         "this game has no co-op (started without the kit, or the module did not load)");
       render();
