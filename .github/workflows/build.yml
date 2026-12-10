@@ -827,6 +827,7 @@ jobs:
         run: |
           bash tools/release/tests/linux_longshot_kit_test.sh
           bash tools/release/tests/linux_update_layout_test.sh
+          bash tools/release/tests/linux_local_coop_test.sh
       - name: Linux Longshot finder and installer tests (I3)
         if: matrix.job == 'gcc'
         run: |
@@ -1030,6 +1031,7 @@ jobs:
           "$(find build-tests -name coop_tests -type f -perm -u+x | head -n1)" -tc='Linux clipboard*'
           bash tools/release/tests/linux_longshot_kit_test.sh
           bash tools/release/tests/linux_update_layout_test.sh
+          bash tools/release/tests/linux_local_coop_test.sh
           bash tools/release/tests/linux_longshot_find_test.sh
           bash tools/release/tests/linux_longshot_install_test.sh
       - name: ccache stats
