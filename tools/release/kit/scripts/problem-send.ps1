@@ -226,8 +226,8 @@ function Set-ProblemSendChoice([string]$Kit, [bool]$On) {
     $s
 }
 
-# Longshot's crash records (crash-<UTC>.txt in the game's pending folder, Get-KitCrashPendingDir, as coop_problem_ask.h reads them; not the
-# "unclean-" ones) and the module's stuck-load records (stuck-<UTC>.txt in coop-stuck beside pending: a load that never
+# Longshot's crash records (crash-<UTC>.txt in the game's pending folder, Get-KitCrashPendingDir, as coop_problem_ask.h reads them; an
+# "unclean-" one only when its 'log_tail_device_lost: yes' flag says the log ended in a lost GPU device: tooling-devlost-send-0141) and the module's stuck-load records (stuck-<UTC>.txt in coop-stuck beside pending: a load that never
 # ended, fix-stuck-load-0141) that no report had yet, oldest first, at most 3.
 function Get-ProblemCrashRecords([string[]]$GameDirs, [string[]]$Known, [string]$Version = '', $Installed = $null,
                                  [System.Collections.ArrayList]$Old = $null) {
@@ -236,6 +236,8 @@ function Get-ProblemCrashRecords([string[]]$GameDirs, [string[]]$Known, [string]
         $p = Get-KitCrashPendingDir $d
         $found += @(Get-ChildItem -LiteralPath $p -Filter 'crash-*.txt' -File -ErrorAction SilentlyContinue |
             Where-Object { $_.Name -match '^crash-\d{8}T\d{6}Z' -and $Known -notcontains $_.Name })
+        $found += @(Get-ChildItem -LiteralPath $p -Filter 'unclean-*.txt' -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match '^unclean-\d{8}T\d{6}Z' -and $Known -notcontains $_.Name -and (Test-ProblemUncleanDevLost $_.FullName) })
         $found += @(Get-ChildItem -LiteralPath (Join-Path (Split-Path -Parent $p) 'coop-stuck') -Filter 'stuck-*.txt' -File -ErrorAction SilentlyContinue |
             Where-Object { $_.Name -match '^stuck-\d{8}T\d{6}Z' -and $Known -notcontains $_.Name })
     }
@@ -244,7 +246,19 @@ function Get-ProblemCrashRecords([string[]]$GameDirs, [string[]]$Known, [string]
     foreach ($f in $found) {
         if (Test-ProblemCrashCurrent $f $Version $Installed) { $cur += $f } elseif ($null -ne $Old) { [void]$Old.Add($f) }
     }
-    @($cur | Sort-Object { $_.Name -replace '^(crash|stuck)-', '' } | Select-Object -Last 3)
+    @($cur | Sort-Object { $_.Name -replace '^(crash|stuck|unclean)-', '' } | Select-Object -Last 3)
+}
+
+# An unclean-<UTC>.txt record (the game ended without its own exit) whose 'log_tail_device_lost:' line says yes: the log's end
+# shows the GPU device was lost, so it is a crash in all but name. Any other unclean record (a closed window, a power cut) is no
+# problem and is not sent. Only that one line is read (the record is data).
+function Test-ProblemUncleanDevLost([string]$Path) {
+    try {
+        foreach ($l in @(Get-Content -LiteralPath $Path -TotalCount 200 -ErrorAction Stop)) {
+            if ($l -match '^\s*log_tail_device_lost:\s*(\S+)') { return ($Matches[1] -ieq 'yes') }
+        }
+    } catch { }
+    $false
 }
 
 # Whether a crash record was made by this kit's game: its 'version:' line is the installed version ($Version, the kit's
@@ -263,7 +277,7 @@ function Test-ProblemCrashCurrent($File, [string]$Version, $Installed) {
         }
     } catch { }
     if ($ver -and $Version -and $Version.IndexOf($ver, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
-    if ($null -eq $when -and $File.Name -match '^(?:crash|stuck)-(\d{8})T(\d{6})Z') {
+    if ($null -eq $when -and $File.Name -match '^(?:crash|stuck|unclean)-(\d{8})T(\d{6})Z') {
         $t = [datetime]::MinValue
         if ([datetime]::TryParseExact($Matches[1] + $Matches[2], 'yyyyMMddHHmmss', [System.Globalization.CultureInfo]::InvariantCulture,
                 [System.Globalization.DateTimeStyles]'AdjustToUniversal, AssumeUniversal', [ref]$t)) { $when = $t }
@@ -305,7 +319,7 @@ function Get-ProblemDevLostLines([string]$Record, [string[]]$Logs) {
             if (-not $logName -and $l -match '^\s*log:\s*(.+?)\s*$') { $logName = ($Matches[1] -split '[\\/]')[-1] }
         }
     } catch { return @{ Tail = @(); Gpu = @() } }
-    if ($reason -notmatch '(?i)device[ _]lost|vulkan fatal') { return @{ Tail = @(); Gpu = @() } }
+    if ($reason -notmatch '(?i)device[ _]lost|vulkan fatal' -and -not ((Split-Path -Leaf $Record) -like 'unclean-*' -and (Test-ProblemUncleanDevLost $Record))) { return @{ Tail = @(); Gpu = @() } }
     $pick = $null
     foreach ($log in @($Logs)) {
         $head = ''

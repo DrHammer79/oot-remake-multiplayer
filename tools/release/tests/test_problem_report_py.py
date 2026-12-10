@@ -401,6 +401,27 @@ class Kit(unittest.TestCase):
         self.assertNotIn("GPU / driver", other)
         self.assertEqual(pr.check_zip(z, USER, PC), "")
 
+    def test_unclean_device_lost_sent_like_a_crash(self):
+        # tooling-devlost-send-0141: an unclean-*.txt with 'log_tail_device_lost: yes' is sent (once) with the log lines; 'no' is not.
+        pr.set_choice(self.kit, True)
+        log = self.log("longshot_log.7.txt", "7" * 32, ["[hos host] vulkan: GPU: NVIDIA Test 9000, driver 999.1",
+                                                        "[hos host] frame line of /home/testuser/game",
+                                                        "[hos Presentation Thread] error: VK_ERROR_DEVICE_LOST (VkResult -4)"])
+        pend = self.game / "bug-reports" / "pending"
+        pend.mkdir(parents=True, exist_ok=True)
+        (pend / "unclean-20261123T100000Z.txt").write_text(f"reason: ended without a clean exit\nrun_id: {'7' * 32}\nlog_tail_device_lost: yes\n")
+        (pend / "unclean-20261123T110000Z.txt").write_text(f"reason: ended without a clean exit\nrun_id: {'7' * 32}\nlog_tail_device_lost: no\n")
+        z = self.add([log])
+        files = zip_text(z)
+        self.assertEqual(sorted(files), ["crash-record-1.txt", "problem-report.txt"])
+        rec = files["crash-record-1.txt"]
+        self.assertTrue(rec.startswith("unclean-20261123T100000Z.txt"))
+        self.assertIn("frame line of /home/<user>/game", rec)
+        self.assertIn("GPU / driver lines: 1", rec)
+        self.assertNotIn("testuser", rec)
+        self.assertEqual(pr.check_zip(z, USER, PC), "")
+        self.assertIsNone(self.add([log]))
+
     def test_name_before_join(self):
         log = self.log("longshot_log.4.txt", "4" * 32, [
             "[hos host] coop: net: Nabooru timed out",

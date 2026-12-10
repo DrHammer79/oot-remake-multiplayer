@@ -632,7 +632,7 @@ def crash_current(path, version, installed):
     if ver and version and ver.lower() in version.lower():
         return True
     if when is None:
-        m = re.match(r"^(?:crash|stuck)-(\d{8}T\d{6}Z)", Path(path).name)
+        m = re.match(r"^(?:crash|stuck|unclean)-(\d{8}T\d{6}Z)", Path(path).name)
         if m:
             when = calendar.timegm(time.strptime(m.group(1), "%Y%m%dT%H%M%SZ"))
     if installed is not None and when is not None:
@@ -640,8 +640,23 @@ def crash_current(path, version, installed):
     return not (ver and version)
 
 
+def unclean_devlost(path):
+    """True for an unclean-<UTC>.txt record whose 'log_tail_device_lost:' line says yes (the log ended in a lost GPU device:
+    a crash in all but name); any other unclean record (a closed window, a power cut) is no problem and is not sent."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for _, line in zip(range(200), f):
+                m = re.match(r"\s*log_tail_device_lost:\s*(\S+)", line, re.I)
+                if m:
+                    return m.group(1).lower() == "yes"
+    except OSError:
+        pass
+    return False
+
+
 def crash_records(game_dirs, known, version="", installed=None, old=None):
-    """Longshot's crash records (crash-<UTC>.txt in pending) and the module's stuck-load records (stuck-<UTC>.txt in
+    """Longshot's crash records (crash-<UTC>.txt in pending; an unclean-<UTC>.txt only with 'log_tail_device_lost: yes',
+    tooling-devlost-send-0141) and the module's stuck-load records (stuck-<UTC>.txt in
     coop-stuck beside pending: a load that never ended, fix-stuck-load-0141) no report had yet, oldest first, at most 3."""
     found = []
     for d in game_dirs:
@@ -649,13 +664,15 @@ def crash_records(game_dirs, known, version="", installed=None, old=None):
             found += [f for f in p.glob("crash-*.txt") if re.match(r"^crash-\d{8}T\d{6}Z", f.name) and f.name not in known]
             found += [f for f in (p.parent / "coop-stuck").glob("stuck-*.txt")
                       if re.match(r"^stuck-\d{8}T\d{6}Z", f.name) and f.name not in known]
+            found += [f for f in p.glob("unclean-*.txt") if re.match(r"^unclean-\d{8}T\d{6}Z", f.name) and f.name not in known
+                      and unclean_devlost(f)]
     cur = []
     for f in found:   # (an older record, of an earlier game version, is counted in old and not sent)
         if crash_current(f, version, installed):
             cur.append(f)
         elif old is not None:
             old.append(f)
-    return sorted(cur, key=lambda f: re.sub(r"^(crash|stuck)-", "", f.name))[-3:]
+    return sorted(cur, key=lambda f: re.sub(r"^(crash|stuck|unclean)-", "", f.name))[-3:]
 
 
 STUCK_FS_MAX = 40
@@ -707,7 +724,9 @@ def devlost_record(path):
                     logname = re.split(r"[\\/]", m.group(1))[-1]
     except OSError:
         return None
-    return (run_id, logname) if _DEVLOST_RE.search(reason) else None
+    if _DEVLOST_RE.search(reason) or (Path(path).name.startswith("unclean-") and unclean_devlost(path)):
+        return (run_id, logname)
+    return None
 
 
 def devlost_lines(path, logs):
