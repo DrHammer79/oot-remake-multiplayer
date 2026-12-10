@@ -5791,6 +5791,37 @@ TEST_CASE("native PvP: LivePvpActor is the shown body, the _Pvp donor while the 
     CHECK(d.LivePvpActor(1) == twin);
     CHECK(d.LivePvpActor(CoopPuppet::kDonorBase + 1) == 0);   // (never a number of its own)
 }
+// hv-aim fix 2: a Villain's form aims (no lock-on) at an other-side player's DRAWN body, as the mode-off walk aims at
+// every puppet: a plain copy (no _Pvp: LivePvpAimActor 0) or one enemies do not see (downed: LiveSeenActor 0) too.
+// A parked (hidden) body is no aim.
+TEST_CASE("hv-aim fix 2: a player's drawn plain copy is their aim body, a hidden one is not") {
+    NativeReset reset;
+    Game g;
+    Director d;
+    Target t = At(1, 3, 0, 0, "CoopPuppet_Child_Red");
+    d.SetInput(Wants({t}));
+    std::vector<std::uint64_t> heaps;
+    bool made = false;
+    std::uint64_t now = 100;
+    for (; now < 2000 && !made; now += 33) {
+        for (const auto& c : FrameBlocks(d, g, now, heaps)) {
+            if (c.function != kBase + addr::kCreate || made) continue;
+            made = true;
+            g.Spawn(c.x[3]);
+            g.guest.Set(kActor, kBase + addr::kActorVtable);
+            GiveComponents(g);
+        }
+    }
+    REQUIRE(made);
+    for (int i = 0; i < 4; ++i, now += 33) FrameBlocks(d, g, now, heaps);
+    CHECK(d.LivePvpAimActor(1) == 0u);   // (no _Pvp copy)
+    CHECK(d.LiveDrawnActor(1) == kActor);
+    CHECK(d.LiveDrawnActor(2) == 0u);
+    t.show = CoopPuppet::Show::hide;
+    d.SetInput(Wants({t}));
+    for (int i = 0; i < 4; ++i, now += 33) FrameBlocks(d, g, now, heaps);
+    CHECK(d.LiveDrawnActor(1) == 0u);
+}
 // design-form-damage D3 step 1: a formed player's Foe (CoopFormFoe_<X>, SetFormFoes) is their shown hit body and their
 // lock-on target; their hidden plain _Pvp puppet is no target and goes to the parked bodies (CopyLives keeps holding
 // it, the lock-on lets go of it). Design-forms-pvp-hit P1's unseen hurt body is gone: hidden as every other body.

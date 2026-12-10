@@ -1336,7 +1336,7 @@ private:
     // Step 2 (runtime gate, row 361's own rule): write `place` into slot kAimSlot ONLY when it already holds a place;
     // a slot is never turned on by us (no flag written, no actor). True: the place is in.
     // Row 4: the other players' bodies on our game, their places. Heroes vs Villains on: only the other side's
-    // (CoopHvSide::AimAt), each player's drawn body (Director::LivePvpAimActor, else LiveSeenActor). Off: every
+    // (CoopHvSide::AimAt), each player's drawn body (Director::LivePvpAimActor, else LiveDrawnActor). Off: every
     // other player's puppet (CoopPuppet_*, CoopNative_*).
     static constexpr float kFoeReachM = 8.0f;  // (ef::Driver's kRushAheadM: the charge's own length)
     static constexpr std::uint64_t kFoeEveryFrames = 10;
@@ -1352,12 +1352,11 @@ private:
         Bodies out;
         const coop::protocol::HvSettings hv = CoopHvMode::InForce();
         if (hv.on) {
-            const coop::protocol::HvSide mine = CoopHvSideGame::MySide();
             const auto& director = CoopPuppet::TheDirector();
-            for (std::uint8_t n = 1; n <= coop::protocol::kMaxPlayers; ++n) {
-                if (!CoopHvSide::AimAt(hv, mine, CoopHvSideGame::SideOf(n))) continue;
+            for (const std::uint8_t n : CoopHvSideGame::AimTargets(hv)) {   // (every other-side player, any number)
                 std::uint64_t a = director.LivePvpAimActor(n);
-                if (a == 0) a = director.LiveSeenActor(n);
+                // hv-aim fix 2: else their drawn copy, any kind (a plain copy, a downed player's), as the mode-off walk
+                if (a == 0) a = director.LiveDrawnActor(n);
                 std::array<float, 3> at{};
                 if (a != 0 && CoopFairy::ActorPresent(guest, a) &&
                     guest.Read(a + CoopPuppet::addr::kActorPosition, at.data(), sizeof at)) {

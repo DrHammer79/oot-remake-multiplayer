@@ -4,6 +4,8 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
+
 #include "coop_hv_side.h"
 #include "coop_pvp_native.h"
 
@@ -211,3 +213,27 @@ TEST_CASE("Row 4: a form with no lock-on aims at the other side only, any player
     CHECK(CoopHvSide::AimAt(s, HvSide::hero, HvSide::hero));
 }
 
+
+TEST_CASE("Row 4 (hv-aim fix 1): a Villain's form aims at every Hero, any player number, never itself") {
+    using proto::HvSide;
+    using E = proto::SideEntry;
+    Book b;
+    b.Reset();
+    const auto name = [](std::uint8_t n) { return "P" + std::to_string(n); };
+    // P1 Villain (this game), P2 and P3 Heroes, P4 Villain, P9 a Hero (no entry: a Hero).
+    b.OnSides({{E{1, HvSide::villain}, E{2, HvSide::hero}, E{3, HvSide::hero}, E{4, HvSide::villain}}}, 1, name);
+    proto::HvSettings s{};
+    s.on = true;
+    const auto t = b.AimTargets(s, 1);
+    CHECK(std::find(t.begin(), t.end(), 2) != t.end());
+    CHECK(std::find(t.begin(), t.end(), 3) != t.end());
+    CHECK(std::find(t.begin(), t.end(), 9) != t.end());
+    CHECK(std::find(t.begin(), t.end(), 1) == t.end());
+    CHECK(std::find(t.begin(), t.end(), 4) == t.end());
+    CHECK(t.size() == proto::kMaxPlayers - 2);
+    // A Hero (P3) aims at the two Villains only.
+    CHECK(b.AimTargets(s, 3) == std::vector<std::uint8_t>{1, 4});
+    // Mode off: every other player.
+    s.on = false;
+    CHECK(b.AimTargets(s, 1).size() == proto::kMaxPlayers - 1);
+}
