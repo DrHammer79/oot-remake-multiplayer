@@ -50,10 +50,16 @@ PartView view(std::optional<PlayerKey> owner, std::vector<PartPlayer> players, P
 const TurnRule kTwinrova = turn_rule("Enemy_KotakeKoumeBattleManager", 4 * kS);
 }  // namespace
 
-TEST_CASE("turn_rule: the default row is today's rule, Twinrova 4 attack ends and 12 s, the table off is the default") {
+TEST_CASE("turn_rule: the default row is today's rule, the changed rows, the table off is the default") {
   CHECK(turn_rule("Enemy_DungeonBoss_Morpha", 4 * kS) == TurnRule{1, 4 * kS, false});
   CHECK(turn_rule("", 4 * kS) == TurnRule{1, 4 * kS, false});
-  CHECK(turn_rule("Enemy_DungeonBoss_Gohma", 7 * kS) == TurnRule{1, 7 * kS, false});  // phase 2 adds her row
+  CHECK(turn_rule("Enemy_DungeonBoss_Dodongo", 4 * kS) == TurnRule{1, 4 * kS, false});
+  CHECK(turn_rule("Enemy_DungeonBoss_Gohma", 7 * kS) == TurnRule{2, 6 * kS, false});
+  CHECK(turn_rule("Enemy_DungeonBoss_Ganon", 4 * kS) == TurnRule{2, 6 * kS, false});
+  CHECK(turn_rule("Enemy_DungeonBoss_Ganon_SecondHalfBattle", 4 * kS) == TurnRule{1, 4 * kS, false});  // a part
+  CHECK(turn_rule("Enemy_DungeonBoss_BongoBongo", 4 * kS) == TurnRule{1, 4 * kS, true});
+  CHECK(turn_rule("Enemy_DungeonBoss_BongoBongo", 4 * kS, false) == TurnRule{1, 4 * kS, false});
+  CHECK(turn_rule("Enemy_DungeonBoss_Gohma", 4 * kS, false) == TurnRule{1, 4 * kS, false});
   CHECK(turn_rule("Enemy_KotakeKoumeBattleManager", 4 * kS) == TurnRule{4, 12 * kS, false});
   CHECK(turn_rule("Enemy_DungeonBoss_Twinrova", 4 * kS) == TurnRule{4, 12 * kS, false});
   CHECK(turn_rule("Enemy_DungeonBoss_Twinrova", 4 * kS, false) == TurnRule{1, 4 * kS, false});

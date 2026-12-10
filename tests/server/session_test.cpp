@@ -10111,6 +10111,172 @@ TEST_CASE("bpt S1: boss turns off (boss_turn_us 0): no rotation") {
   CHECK(h.asks() == 0);
 }
 
+// design-boss-part-targets phase 2 (S2 + S3): a boss root's turn by its row; Bongo Bongo's hands turn his group.
+namespace {
+// Players 1 and 2 taking turns; boss 7 (player 1's, named `actor`) with plain parts 8 and 9 (a boss's hands, or
+// Gohma's larvae), all in reach.
+struct TableHarness : OwnerHarness {
+  explicit TableHarness(const char* actor, SessionConfig config, std::vector<std::string>* lines = nullptr)
+      : OwnerHarness(with_log(std::move(config), lines)) {
+    const std::vector<ObjectId> ids{placed(7), placed(8), placed(9)};
+    for (ConnectionId id : {1, 2}) {
+      receive(id, turns_present("Field", ids), kChannelOwnership);
+      receive(id, turns_present("Field", ids), kChannelOwnership);
+      stand(id, static_cast<float>(id * 5));
+    }
+    receive(1, ObjectSpawn{0, placed(7), actor, 0, attack_state(11, false)}, kChannelOwnership);
+    receive(1, ObjectGroup{0,
+                           {{placed(7), placed(7), object_group::boss},
+                            {placed(8), placed(7), object_group::boss},
+                            {placed(9), placed(7), object_group::boss}}},
+            kChannelOwnership);
+    receive(1, ObjectSample{0, placed(7), 0, attack_state(11, false)}, kChannelObjectSamples);  // the fight
+    clear();
+  }
+  static SessionConfig with_log(SessionConfig config, std::vector<std::string>* lines) {
+    config.boss_turn_us = SessionConfig{}.boss_turn_us;
+    if (lines != nullptr) config.log = [lines](const std::string& line) { lines->push_back(line); };
+    return config;
+  }
+  void answer(ConnectionId from, std::uint16_t epoch) {
+    receive(from, HandoverState{0, placed(7), epoch, attack_state(11, false)}, kChannelOwnership);
+  }
+  // Part `id`'s attack runs and ends in `owner`'s game.
+  void part_attack_ends(ConnectionId owner, const ObjectId& id, std::uint16_t epoch) {
+    receive(owner, ObjectSample{0, id, epoch, attack_state(3, true)}, kChannelObjectSamples);
+    run(250'000);
+    receive(owner, ObjectSample{0, id, epoch, attack_state(3, false)}, kChannelObjectSamples);
+  }
+  std::vector<HandoverAsk> root_asks(ConnectionId to) {
+    std::vector<HandoverAsk> out;
+    for (const auto& a : messages_to<HandoverAsk>(*this, to)) {
+      if (a.id == placed(7)) out.push_back(a);
+    }
+    return out;
+  }
+};
+
+bool said(const std::vector<std::string>& lines, const std::string& text) {
+  return std::count(lines.begin(), lines.end(), text) == 1;
+}
+}  // namespace
+
+TEST_CASE("bpt S2: Queen Gohma turns at her second attack end and 6 s with one owner, counted again per owner") {
+  std::vector<std::string> lines;
+  TableHarness h("Enemy_DungeonBoss_Gohma", quiet_config(), &lines);
+  REQUIRE(h.session.object_owner(placed(7)) == owned(1, 0));
+  h.run(7 * kSecond);
+  attack_ends(h, 1, 0, 11);  // her first claw (7 s in): today a turn, now she stays
+  h.run(250'000);
+  CHECK(h.root_asks(1).empty());
+  h.run(kSecond);
+  attack_ends(h, 1, 0, 11);  // the second: player 2's turn
+  h.run(250'000);
+  REQUIRE(h.root_asks(1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+  CHECK(said(lines, "boss turns: Enemy_DungeonBoss_Gohma of player 1: its attack ended: to player 2 (turn 1) (attack 2 of 2)"));
+  h.answer(1, 0);
+  REQUIRE(h.session.object_owner(placed(7)) == owned(2, 1));
+  h.clear();
+  // Player 2: two attack ends within 6 s are not enough, nor one after 6 s (counted from player 2's own first).
+  h.run(kSecond);
+  attack_ends(h, 2, 1, 11);
+  h.run(kSecond);
+  attack_ends(h, 2, 1, 11);
+  h.run(250'000);
+  CHECK(h.root_asks(2).empty());  // 2 ends, 2.5 s
+  h.run(4 * kSecond);
+  attack_ends(h, 2, 1, 11);  // the third, 6.75 s: back to player 1
+  h.run(250'000);
+  CHECK(h.root_asks(2) == std::vector<HandoverAsk>{{placed(7), 1, 1}});
+}
+
+TEST_CASE("bpt S2: the turn table off gives Gohma today's rule (every attack end, 4 s)") {
+  SessionConfig config = quiet_config();
+  config.boss_turn_table = false;
+  std::vector<std::string> lines;
+  TableHarness h("Enemy_DungeonBoss_Gohma", config, &lines);
+  h.run(2 * kSecond);
+  attack_ends(h, 1, 0, 11);  // (a quick first attack: under 4 s, as in today's default case)
+  h.run(5 * kSecond);
+  attack_ends(h, 1, 0, 11);
+  h.run(250'000);
+  CHECK(h.root_asks(1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+  CHECK(said(lines, "boss turns: Enemy_DungeonBoss_Gohma of player 1: its attack ended: to player 2 (turn 1)"));
+}
+
+TEST_CASE("bpt S2: the fused Twinrova (her own root) turns after 4 attack ends and 12 s, a boss not listed at 1") {
+  {
+    TableHarness h("Enemy_DungeonBoss_Twinrova", quiet_config());
+    for (int i = 0; i < 3; ++i) {
+      h.run(4 * kSecond);
+      attack_ends(h, 1, 0, 11);
+      h.run(250'000);
+    }
+    CHECK(h.root_asks(1).empty());  // 3 ends, 13 s
+    attack_ends(h, 1, 0, 11);
+    h.run(250'000);
+    CHECK(h.root_asks(1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+  }
+  {
+    TableHarness h("Enemy_DungeonBoss_Volvagia", quiet_config());
+    h.run(2 * kSecond);
+    attack_ends(h, 1, 0, 11);
+    h.run(5 * kSecond);
+    attack_ends(h, 1, 0, 11);
+    h.run(250'000);
+    CHECK(h.root_asks(1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+  }
+}
+
+TEST_CASE("bpt S3: a hand's attack end turns Bongo Bongo's group, never while a hand attacks or was hit lately") {
+  std::vector<std::string> lines;
+  TableHarness h("Enemy_DungeonBoss_BongoBongo", quiet_config(), &lines);
+  REQUIRE(h.session.object_owner(placed(8)) == owned(1, 0));
+  REQUIRE(h.session.object_owner(placed(9)) == owned(1, 0));
+  h.run(2 * kSecond);
+  h.part_attack_ends(1, placed(8), 0);  // under 4 s with one owner: no turn
+  h.run(250'000);
+  CHECK(h.asks() == 0);
+  h.run(3 * kSecond);
+  // The left hand's attack ends while the right hand's still runs: no turn.
+  h.receive(1, ObjectSample{0, placed(9), 0, attack_state(3, true)}, kChannelObjectSamples);
+  h.part_attack_ends(1, placed(8), 0);
+  h.run(250'000);
+  CHECK(h.asks() == 0);
+  // A hit on the left hand (player 2's arrow) just now: no turn at the right hand's end either.
+  h.receive(2, Damage{0, placed(8), 0, 1, 0, {}, {}}, kChannelOwnership);
+  h.receive(1, ObjectSample{0, placed(9), 0, attack_state(3, false)}, kChannelObjectSamples);
+  h.run(250'000);
+  CHECK(h.root_asks(1).empty());
+  h.run(3 * kSecond);
+  // Calm, and the right hand's next attack ends (the body itself reads no attack: his hands' phase): the group turns.
+  h.part_attack_ends(1, placed(9), 0);
+  h.run(250'000);
+  CHECK(h.root_asks(1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+  CHECK(said(lines, "boss turns: Enemy_DungeonBoss_BongoBongo of player 1: a part's attack ended: to player 2 (turn 1)"));
+}
+
+TEST_CASE("bpt S3: only Bongo Bongo's row: a Gohma larva's attack end does not turn her, nor Bongo Bongo's hand with the table off") {
+  {
+    TableHarness h("Enemy_DungeonBoss_Gohma", quiet_config());
+    h.run(7 * kSecond);
+    h.part_attack_ends(1, placed(8), 0);
+    h.run(250'000);
+    h.part_attack_ends(1, placed(9), 0);
+    h.run(250'000);
+    CHECK(h.root_asks(1).empty());
+  }
+  {
+    SessionConfig config = quiet_config();
+    config.boss_turn_table = false;
+    TableHarness h("Enemy_DungeonBoss_BongoBongo", config);
+    h.run(5 * kSecond);
+    h.part_attack_ends(1, placed(8), 0);
+    h.run(250'000);
+    CHECK(h.root_asks(1).empty());
+  }
+}
+
 namespace {
 HorseHit horse_hit_on(std::uint8_t owner, std::uint32_t seq) {
   HorseHit m;
