@@ -3,6 +3,7 @@
 #include "coop_pause_tab.h"
 
 #include "coop_browse.h"
+#include "coop_version_names.h"
 #include "coop_i18n.h"
 #include "coop_chat_history.h"
 #include "coop_fresh.h"
@@ -1534,10 +1535,16 @@ std::string FitTo(std::string t, std::size_t n) { return CoopTextFit::Fit(t, n);
 
 }  // namespace
 
-std::string ListValue(int players, int max, bool same_version) {
-    if (!same_version) return "Other version";
+std::string ListValue(int players, int max, int protocol, int my_protocol) {
+    if (protocol != my_protocol) return CoopVersionNames::Value(protocol, my_protocol);
     if (max > 0 && players >= max) return "Full";
     return max > 0 ? std::to_string(players) + "/" + std::to_string(max) : std::to_string(players);
+}
+
+std::string ListWhy(int players, int max, int protocol, int my_protocol) {
+    if (protocol != my_protocol) return CoopVersionNames::Why(protocol, my_protocol);
+    if (max > 0 && players >= max) return CoopVersionNames::kFullWhy;
+    return {};
 }
 
 std::string ListName(const std::string& shown, const std::string& room) {
