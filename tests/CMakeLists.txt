@@ -125,6 +125,7 @@ add_executable(coop_tests
   lichii/testinput_test.cpp
   lichii/time_test.cpp
   lichii/every_test.cpp
+  lichii/frame_top_test.cpp
   lichii/digest_test.cpp
   lichii/hud_test.cpp
   lichii/fresh_test.cpp

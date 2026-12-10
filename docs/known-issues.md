@@ -148,7 +148,7 @@ In 0.13.0 (protocol 19; Longshot v3.2.0). Everything below is on in a new kit wi
 - **The world on every screen**: pots, crates and rocks follow smoothly where they are carried or thrown, animals play their owner's animation, the other player's fairy no longer blinks, and a running player no longer jumps back about 1.6 m every second. Not seen in a game yet.
 - **Menus**: the - menu lists' names fit their rows, no crash when you join or pick Continue after a quit to the title (issue #340), menu sounds only play when the game's sound is ready, and the Lobby tab says when a session is a race. Not seen in a game yet.
 - **collect-logs** now includes the game's crash records, so the zip you send after a crash holds what we need.
-- **Still open in 0.13.0**: Auto-rejoin (join the last game at start) stays Off by default on purpose; boss final blows can drop frames for a guest (row 283: send `/bugreport` right after it happens); and enemies in some fights may be right only for the player they target (needs logs: send `/bugreport` right after you see it).
+- **Still open in 0.13.0**: Auto-rejoin (join the last game at start) stays Off by default on purpose; boss final blows can drop frames (row 283: see Known issues below); and enemies in some fights may be right only for the player they target (needs logs: send `/bugreport` right after you see it).
 
 ## New in 0.12.0
 
@@ -224,6 +224,7 @@ In 0.11.8. Watched working in a two-game run (marked *seen*): the Gold Skulltula
 
 ## Known issues
 
+- **A short stutter when a cutscene starts, a boss's death too** (row 283): the 0.13.x logs show co-op's own frame work taking 50 to 120 ms on about 5 frames when a cutscene or talk with your Link begins (after every boss death in them, also on a PC that did not land the blow). It is ours, not the game's; 0.14.1 adds a line that names the part that takes the time (`boss kill frame:` / `event start frame:` in the log). Send `/bugreport` after a boss kill.
 - **The loading-zone crash: likely cause, not proven** (rows 448 and 500): 0.13.3 removes the most likely cause (the memory the form swap screen, new in 0.13.2, had set aside) and catches the crash (patch 0076: one screen skipped for that trip). The cause is inferred from the game's screen table and when the crashes started; how much memory the change frees is not measured. One rare case is not caught (the very first loading message of a session made when that memory is already short): it crashes as before. If the game still crashes for you, send `/bugreport` or run `collect-logs`: the log says how full that memory is.
 - **Enemy forms, still rough**: Z-targeting does not work while you are in a form (row 493). In a form a floor switch now goes down under the form, as under Link (0.14.0; not yet seen in a game: if it stays up, change back to Link and send `/bugreport`).
 - **A ceiling Gold Skulltula does not turn for the other player**: when a ceiling Gold Skulltula turns to face a player, it stays still on the other player's screen. Killing it and its token are shared as before.
