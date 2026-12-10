@@ -25,7 +25,7 @@ Online and local co-op for the Ocarina of Time remake on PC: up to 16 players se
 
 Get **[the newest release (v0.14.0, Latest)](https://github.com/daurosk/oot-remake-multiplayer/releases/latest)**, unzip it to a short folder such as `C:\Squadala` and double-click **Start Squadala.bat**. The first start asks for your game file (a `.nup`, dragged into the window) and builds the game from it: about 10 minutes and about 4 GB free on the Windows drive, once. Then choose **Host** or **Join** in the game's menu, **Multiplayer** tab (F1 in play). Full steps: **[docs/setup.md](docs/setup.md)**. Kit already installed: it offers the update on start, or run `Update.bat`.
 
-Still on Longshot 3.2.0? Use [Squadala 0.13.7](https://github.com/daurosk/oot-remake-multiplayer/releases/tag/v0.13.7); 0.14.x needs Longshot 4.2.
+Still on Longshot 3.2.0? Use [Squadala 0.13.7](https://github.com/daurosk/oot-remake-multiplayer/releases/tag/v0.13.7); 0.14.x needs Longshot 4 (it is built on 4.1.0).
 
 What you need:
 
