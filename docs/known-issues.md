@@ -47,22 +47,20 @@ This is an early test release. Everything under "Works" was seen in our two-game
 Playing as the enemies you beat ([enemy-forms.md](enemy-forms.md)) is **experimental** in 0.14.0 and **off by default**. To try it: in the game press **−**, open the **Mods** tab and turn **Enemy forms** on (no restart; in co-op the host's switch is everyone's, and after you leave a game your own switch counts again). Players coming from 0.13.x start with it off too (no earlier release saved this switch). With it off, holding the left stick in does what the game does, no form strip, no unlock banner and no form hearts are shown, and solo play is the game's own.
 
 Known issues with enemy forms on:
-- A form's hearts are wrong after a swap or a hit (a form showed 3 as its most hearts) and do not show properly.
 - Forms glide instead of walking on the ground.
-- A form's attacks aim in random directions.
 - Z-targeting does not work while you are in a form (row 493).
-- Navi moves in jerky steps while you are in a form.
-- A ReDead form's abilities do not show all their effects.
 
 ## New in 0.14.0
 
 In 0.14.0 (protocol 21: it does not play with 0.13.x). Squadala moves to Longshot v4.1.0 and sits beside your own Longshot 4 in `%LOCALAPPDATA%\Squadala` ([setup.md](setup.md#from-0140-squadala-on-your-longshot-4)): the first 0.14 start builds the game once (about 10 minutes) and copies your 0.13 save slots over once; later updates mostly change only the co-op files. The randomizer is OOTRR 0.9.1 (a seed is made again once: finish a 0.13 run first or start a new save).
 
-- **Minimap in co-op**: the minimap shows after a load in co-op too.
+- **Minimap in co-op**: the minimap shows in dungeons and after a load in co-op too.
+- **Crashes fixed**: in Dodongo Cavern about a minute after loading a save there, and when loading a save from the game after Character Select.
+- **Navi** no longer jumps between players after you swap to another character or while you hold another player.
+- **Enemy forms** (when on): a form uses Link's own hearts, its attacks aim where you point, Navi follows it smoothly, and a ReDead or Gibdo form's scream stuns nearby enemies with its red flash.
 - **Local co-op**: `Start Squadala Local Co-op.bat` opens a setup window (players, layout, a monitor per player, names and tunic colours) and keeps up to three setups ([local-coop.md](local-coop.md)). On Longshot 4 there is no single-window split screen; Nucleus Co-op is for 0.13 kits only.
 - **Enemy forms** are experimental and off by default ([above](#enemy-forms-in-0140-experimental-off-by-default)).
 - The fixes of 0.13.7 are in 0.14.0 too.
-- **Still open**: after you swap to another character, or while you hold another player, Navi can jump to a player every few frames; loading your save fixes it. Send `/bugreport` from both PCs if you see it.
 
 ## New in 0.13.7
 
