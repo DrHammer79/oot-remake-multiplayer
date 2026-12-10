@@ -330,6 +330,24 @@ Check ($st -match 'not found'' lines of that load: 1' -and $st -match 'Mt_Missin
 Check ((Test-ProblemSendZip $stuckZip 'Testuser' 'TESTPC-01') -eq '') 'the stuck record''s zip passes the gate'
 Check ($null -eq (Add-ProblemSendReport $kit 'kit: x' @($stuckLog) @($game) 'Testuser' 'TESTPC-01')) 'and is never sent twice'
 
+# tooling-devlost-context-0141: a 'device lost' crash record goes with the last 40 log lines of its run before it and the GPU line, masked
+$dlLines = @('[hos Presentation Thread] vulkan: GPU: NVIDIA Test 9000, driver 999.1, VRAM 2.6 of 30.7 GB') +
+    @(1..45 | ForEach-Object { "[hos host] frame line $_ of C:\Users\Testuser\game" }) +
+    @('[hos host] net: peer 192.168.7.8 gone', '[hos Presentation Thread] error: VK_ERROR_DEVICE_LOST (VkResult -4)')
+$dlLog = New-Log 'longshot_log.6.txt' '66666666666666666666666666666666' $dlLines
+$pend = Get-KitCrashPendingDir $game
+New-Item -ItemType Directory -Path $pend -Force | Out-Null
+[System.IO.File]::WriteAllText((Join-Path $pend 'crash-20261122T100000Z.txt'), "reason: device lost`r`nrun_id: 66666666666666666666666666666666`r`nlog: C:\Users\Testuser\logs\longshot_log.6.txt`r`n")
+[System.IO.File]::WriteAllText((Join-Path $pend 'crash-20261122T110000Z.txt'), "reason: exception`r`nrun_id: 66666666666666666666666666666666`r`n")
+$dlZip = Add-ProblemSendReport $kit 'kit: x' @($dlLog) @($game) 'Testuser' 'TESTPC-01'
+$df = if ($dlZip) { Read-ZipText $dlZip } else { @{} }
+$d1 = "$($df['crash-record-1.txt'])"; $d2 = "$($df['crash-record-2.txt'])"
+Check ($d1 -match 'device lost' -and $d1 -match 'frame line 45 ' -and $d1 -match 'frame line 7 ' -and $d1 -notmatch 'frame line 6 ' -and $d1 -match 'DEVICE_LOST') 'a device-lost record comes with the last 40 lines before it'
+Check ($d1 -match 'GPU / driver lines: 1' -and $d1 -match 'NVIDIA Test 9000, driver 999\.1') 'and the GPU and driver line'
+Check ($d1 -match 'C:\\Users\\<user>\\game' -and $d1 -notmatch 'Testuser' -and $d1 -notmatch '192\.168\.7\.8') 'masked (names, addresses)'
+Check ($d2 -notmatch 'frame line' -and $d2 -notmatch 'GPU / driver') 'another reason gets none'
+Check ((Test-ProblemSendZip $dlZip 'Testuser' 'TESTPC-01') -eq '') 'the device-lost zip passes the gate'
+
 # The player's note (design-auto-report-description-0141, Windows): "What happened?" after a sent crash report
 $kit3 = Join-Path $tmp 'kit3'
 New-Item -ItemType Directory -Path (Join-Path $kit3 'logs') -Force | Out-Null
