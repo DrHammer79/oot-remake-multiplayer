@@ -104,6 +104,9 @@ class KeptSwitches(unittest.TestCase):
         self.assertEqual(live.kept_switches(a)[1], [])
 
 
+COOP_TEST = "coop_test.exe" if live.lanes.hs.WINDOWS else "coop_test"   # (the name live.client_exe looks for)
+
+
 class ThirdPlayer(unittest.TestCase):
     class Proc:
         def __init__(self, pid):
@@ -114,7 +117,7 @@ class ThirdPlayer(unittest.TestCase):
 
     def setUp(self):
         self.d, _ = session()
-        exe = os.path.join(self.d, "tools", "coop_test", "coop_test.exe")
+        exe = os.path.join(self.d, "tools", "coop_test", COOP_TEST)
         os.makedirs(os.path.dirname(exe))
         with open(exe, "w"):
             pass
@@ -157,7 +160,7 @@ class ThirdPlayer(unittest.TestCase):
                           lambda p: (self.killed.append(p), self.up.discard(p)), 0, lambda: 0, lambda s: None)
         self.assertEqual((out["client p3"], 71 in self.killed), ("killed", True))
         self.assertEqual(json.load(open(os.path.join(self.d, "pids.json")))["client_images"]["p3"],
-                         os.path.join(self.d, "tools", "coop_test", "coop_test.exe"))
+                         os.path.join(self.d, "tools", "coop_test", COOP_TEST))
 
 
 class CleanupAtClose(unittest.TestCase):
