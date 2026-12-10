@@ -120,7 +120,7 @@ struct Member {
     std::string name;
     Role part_role = Role::owner;               // the part's own role (the probe line's "part ours|copy")
     std::uint64_t root = 0;                     // its root's actor in the walk (0: none found)
-    std::optional<std::uint8_t> part_index;     // its place in the root's part-name list (OrdersPartIndex)
+    std::optional<std::uint8_t> part_index{};   // its place in the root's part-name list (OrdersPartIndex)
 };
 
 struct Counts {
