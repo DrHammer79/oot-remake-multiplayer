@@ -388,6 +388,90 @@ public static class FakeLongshot {
     Write-File $pgFile 'not json'
     Check ((Set-SquadalaProfileGame $pg 'E:\g.nup') -ne '' -and (Read-Text $pgFile) -eq 'not json') 'set game: an unreadable profile is said and left as it is'
 
+    # --- 14d. fix-update-unknown-longshot (report #535): an earlier kit's game, 0.13.7 -> 0.14.0 unzipped beside it ---
+    # The old kit (Squadala files\hookshot\game: Longshot 3's longshot.exe, the build stamp, the unpacked romfs and
+    # .longshot_exefs, a save slot) and its .nup deleted long ago: found through kits.txt, no question, saves copied,
+    # the build given <home>\game-files with romfs/exefs naming the old game's files.
+    function New-OldKit([string]$Top) {
+        $k = Join-Path $Top 'Squadala files'
+        Write-File (Join-Path $k 'VERSION.txt') 'kit: Squadala-v0.13.7 (release v0.13.7)'
+        $g = Join-Path $k 'hookshot\game'
+        Write-File (Join-Path $g 'longshot.exe') 'v3'
+        Write-File (Join-Path $g 'image.bin') 'img'
+        Write-File (Join-Path $g 'coop-built-from.txt') 'release=v3.2.0'
+        Write-File (Join-Path $g 'romfs\Pack\a.pack') 'romfs'
+        Write-File (Join-Path $g '.longshot_exefs\main') 'nso'
+        Write-File (Join-Path $g 'user\save\0123456789abcdef\slot_00') 'old save'
+        Write-File (Join-Path $k 'hookshot\game-files.txt') ((Join-Path $Top 'deleted long ago.nup') + "`n")
+        return $k
+    }
+    $oldTop = Join-Path $root 'old kit\Squadala-v0.11.5'
+    $oldKit = New-OldKit $oldTop
+    $oldGame = Join-Path $oldKit 'hookshot\game'
+    $env:SQUADALA_LOCALAPPDATA = Join-Path $root 'lad-v3'
+    $env:SQUADALA_HOME = Join-Path $root 'home-v3\Squadala'
+    Write-File (Join-Path $env:SQUADALA_LOCALAPPDATA 'OoT-Coop\kits.txt') ("$oldKit`n$kit`n")
+    Check (Test-LongshotV3Game $oldGame) 'v3: an earlier kit''s game folder is a Longshot 3 game'
+    Check (@(Find-LongshotIn $oldGame 'asked' $env:SQUADALA_LOCALAPPDATA).Count -eq 0) 'v3: an earlier kit''s game is never taken for a Longshot 4 "of an unknown version"'
+    Check ((Get-SquadalaV3GameIn $oldGame).Files -eq $oldGame -and (Get-SquadalaV3GameIn $oldTop).Files -eq $oldGame -and
+        (Get-SquadalaV3GameIn $oldKit).Files -eq $oldGame -and (Get-SquadalaV3GameIn (Join-Path $oldKit 'hookshot')).Files -eq $oldGame) 'v3: found from the game folder, its hookshot folder, the kit and the kit''s top folder'
+    Check ($null -eq (Get-SquadalaV3GameIn (Join-Path $root 'old kit')) -and $null -eq (Get-SquadalaV3GameIn (Join-Path $root 'nowhere'))) 'v3: nothing two folders up or in a folder that is not there'
+    $found = @(Find-SquadalaV3Games $kit)
+    Check ($found.Count -eq 1 -and $found[0].Game -eq $oldGame) "v3: kits.txt's earlier kit found [$($found.Count)]"
+    $script:askedLongshot = 0; $script:askedGame = 0
+    $all = @(Invoke-SquadalaV4Start $kit $source 6>&1)
+    $said = ($all | ForEach-Object { "$_" }) -join "`n"
+    $vdir3 = Join-Path $env:SQUADALA_HOME 'longshot-4.0.0'
+    $b = (Read-Text (Join-Path $vdir3 'build.txt')) -split "`n"
+    $dump = Join-Path $env:SQUADALA_HOME 'game-files'
+    Check ("$($all[-1])" -eq '0' -and $script:askedLongshot -eq 0 -and $script:askedGame -eq 0) "v3 start: nothing asked (no Longshot question, no .nup) [$($all[-1]) $($script:askedLongshot) $($script:askedGame)]"
+    Check ($b[4] -eq $dump -and (Read-Text (Join-Path $dump 'romfs\Pack\a.pack')) -eq 'romfs' -and (Read-Text (Join-Path $dump 'exefs\main')) -eq 'nso') "v3 start: built from <home>\game-files naming the old game's romfs and .longshot_exefs [$($b[4])]"
+    Check ((Get-Item -LiteralPath (Join-Path $dump 'romfs') -Force).LinkType -eq 'Junction' -and (Test-Path (Join-Path $oldGame 'romfs\Pack\a.pack'))) 'v3 start: junctions only, the old game left as it is'
+    Check ((Read-Text (Join-Path $env:SQUADALA_HOME 'profile\saves\save\0123456789abcdef\slot_00')) -eq 'old save' -and $said -match 'saves from this kit') 'v3 start: the earlier kit''s saves copied into Squadala'
+    Check ($said -notmatch 'unknown version' -and $said -match 'no \.nup needed') 'v3 start: no "unknown version", says the game is built from the earlier kit''s files'
+    $j = Get-Content -Raw -LiteralPath (Join-Path $env:SQUADALA_HOME 'profile\profile.json') | ConvertFrom-Json
+    Check ($j.game -eq $dump -and (Invoke-SquadalaV4Start $kit $source) -eq 0 -and $script:askedGame -eq 0 -and $script:askedLongshot -eq 0) 'v3 start: the profile names the dump; the next start asks nothing'
+    Check ((Get-SquadalaDumpCopyBytes $env:SQUADALA_HOME $dump) -eq 0 -and (Get-SquadalaDumpCopyBytes $env:SQUADALA_HOME $script:gameAnswer) -eq 0) 'v3: same drive (or a .nup): nothing copied, no extra space asked'
+    # (the dump made again for another game; a real folder there never touched)
+    $old2 = New-OldKit (Join-Path $root 'second kit')
+    Check ((New-SquadalaV3GameDump $env:SQUADALA_HOME (Join-Path $old2 'hookshot\game')) -eq $dump -and (Get-SquadalaPathKey "$(@((Get-Item -LiteralPath (Join-Path $dump 'romfs') -Force).Target)[0])") -eq (Get-SquadalaPathKey (Join-Path $old2 'hookshot\game\romfs'))) 'v3 dump: made again for another earlier game'
+    $real = Join-Path $root 'home-real'
+    Write-File (Join-Path $real 'game-files\romfs\mine.txt') 'mine'
+    Check ((New-SquadalaV3GameDump $real $oldGame 6>$null) -eq '' -and (Read-Text (Join-Path $real 'game-files\romfs\mine.txt')) -eq 'mine') 'v3 dump: a real folder there is left as it is (said, not used)'
+    # (the earlier kit deleted after: the dump names nothing, said, the next source)
+    Remove-Item -LiteralPath (Join-Path $root 'second kit') -Recurse -Force
+    Check (-not (Test-SquadalaGameSource $dump)) 'v3: a dump whose earlier kit is gone is no game'
+    Check (-not (Test-SquadalaGameSource (Join-Path $root 'nowhere')) -and (Test-SquadalaGameSource $oldGame) -eq $false) 'v3: a folder without exefs\main is no game'
+
+    # --- 14e. Not in kits.txt (a moved kit): the old kit's game pasted as "your Longshot" (the player's answer, report #535) ---
+    $env:SQUADALA_HOME = Join-Path $root 'home-v3b\Squadala'
+    Remove-Item -LiteralPath (Join-Path $env:SQUADALA_LOCALAPPDATA 'OoT-Coop\kits.txt') -Force
+    function Read-SquadalaLongshotFolder { $script:askedLongshot++; return $script:longshotAnswer }
+    $script:longshotAnswer = $oldGame
+    $script:askedLongshot = 0; $script:askedGame = 0
+    $all = @(Invoke-SquadalaV4Start $kit $source 6>&1)
+    $said = ($all | ForEach-Object { "$_" }) -join "`n"
+    $b = (Read-Text (Join-Path (Join-Path $env:SQUADALA_HOME 'longshot-4.0.0') 'build.txt')) -split "`n"
+    $ij = Get-Content -Raw -LiteralPath (Join-Path $env:SQUADALA_HOME 'install.json') | ConvertFrom-Json
+    Check ("$($all[-1])" -eq '0' -and $script:askedLongshot -eq 1 -and $script:askedGame -eq 0 -and $b[4] -eq (Join-Path $env:SQUADALA_HOME 'game-files')) "pasted old game: asked once, no .nup asked, built from its files [$($all[-1]) $($script:askedGame) $($b[4])]"
+    Check ($said -match 'not a Longshot 4' -and $said -notmatch 'unknown version' -and -not $ij.longshot_from) 'pasted old game: said plainly, not remembered as a Longshot'
+    # (nothing anywhere: the one line why, then the question)
+    $env:SQUADALA_HOME = Join-Path $root 'home-v3c\Squadala'
+    $script:longshotAnswer = ''
+    $script:gameAnswer = $moved
+    $all = @(Invoke-SquadalaV4Start $kit $source 6>&1)
+    $said = ($all | ForEach-Object { "$_" }) -join "`n"
+    Check ($script:askedGame -eq 1 -and $said -match 'needs your game file \(\.nup\) once to build the game: no Longshot 4 with your game') "nothing found: one line says why the .nup is asked [$($script:askedGame)]"
+    function Read-SquadalaLongshotFolder { $script:askedLongshot++; return '' }
+    # --- 14f. The .nup question waits (report #535: it ended at once, empty, and the start quit): an empty line or a path
+    # that is no file is said and asked again; a scripted (redirected) start is asked once ---
+    $script:answers = @('', ('"' + (Join-Path $root 'no such.nup') + '"'), ('"' + $moved + '"'))
+    $script:answerAt = 0
+    $o = @(Read-SquadalaGameAnswer { $script:answers[$script:answerAt]; $script:answerAt++ } $false 6>&1)
+    $said = ($o | ForEach-Object { "$_" }) -join "|"
+    Check ("$($o[-1])" -eq $moved -and $said -match 'Nothing arrived' -and $said -match 'There is no file at' -and $script:answerAt -eq 3) "nup question: empty and wrong answers asked again, the dragged file taken [$($o[-1])] [$said] [$($script:answerAt)]"
+    Check ((Read-SquadalaGameAnswer { '' } $true 6>$null) -eq '') 'nup question: a scripted start (input redirected) is asked once'
+
     # --- 15. Phase I4: update, keep the old program until built, fast check, repair, 0.13 saves, hs-cache, uninstall ---
     $env:SQUADALA_LOCALAPPDATA = $lad
     $env:SQUADALA_HOME = Join-Path $root 'home3\Squadala'
