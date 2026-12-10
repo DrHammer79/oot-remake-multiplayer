@@ -234,6 +234,115 @@ bool EnterParked(Read&& read, Write&& write, std::uint64_t slot, const Bodies& p
     return true;
 }
 
+// owner8 form control P2 (reports/design-owner8-form-control.md section 3 P2, fact 8/10): while OUR player is in an
+// enemy form, our hidden Link is set on the form once a frame AFTER the form moved (main+0x4c6580), so his root runs
+// 0.09-0.18 m behind the body and her wait place (shoulder offset + the slot's root) chops after it. For a slot holding
+// OUR Link, during the call only, the three slot points read the FORM's root (the parked path's swap, same put-back;
+// the byte stays Player, it is our Link): the game's own Player branch then puts her beside the form. Published by
+// the forms caller (coop_enemy_forms_game.cpp, calc thread) once a frame while a form is live, cleared otherwise.
+struct OwnFormPlace {
+    std::uint32_t link_id = kNoId;
+    std::array<float, 3> root{};
+};
+class OwnForm {
+public:
+    void Publish(std::uint32_t link_id, const std::array<float, 3>& root) {
+        for (std::size_t i = 0; i < 3; ++i) at_[i].store(root[i], std::memory_order_relaxed);
+        id_.store(link_id, std::memory_order_relaxed);
+        valid_.store(link_id != kNoId && Finite(root), std::memory_order_release);
+    }
+    void Clear() { valid_.store(false, std::memory_order_release); }
+    std::optional<OwnFormPlace> Get() const {
+        if (!valid_.load(std::memory_order_acquire)) return std::nullopt;
+        OwnFormPlace p;
+        p.link_id = id_.load(std::memory_order_relaxed);
+        for (std::size_t i = 0; i < 3; ++i) p.root[i] = at_[i].load(std::memory_order_relaxed);
+        return p;
+    }
+
+private:
+    std::array<std::atomic<float>, 3> at_{};
+    std::atomic<std::uint32_t> id_{kNoId};
+    std::atomic<bool> valid_{false};
+};
+inline OwnForm& TheOwnForm() {
+    static OwnForm form;
+    return form;
+}
+
+// P2, phase 0: the slot is an actor slot holding OUR Link (`form->link_id`) with the Player byte: its three points are
+// stored as PointsFor(form root, was) (the attention point keeps Link's own lift over his root). Nothing held on this
+// thread first; a refused write puts back what was stored. Returns true when it stored (then `held` names the slot,
+// parked with byte_was Player, so Leave never touches the byte).
+template <class Read, class Write>
+bool EnterOwnForm(Read&& read, Write&& write, std::uint64_t slot, const std::optional<OwnFormPlace>& form,
+                  Held& held) {
+    if (held.slot != 0 || slot == 0 || !form || form->link_id == kNoId || !Finite(form->root)) return false;
+    std::uint8_t kind = 0, affiliation = 0;
+    std::uint32_t id = kNoId;
+    if (!read(slot + addr::kSlotKind, &kind, sizeof kind) || kind != kActorSlot ||
+        !read(slot + addr::kSlotActorId, &id, sizeof id) || id != form->link_id ||
+        !read(slot + addr::kSlotAffiliation, &affiliation, sizeof affiliation) || affiliation != kPlayer) {
+        return false;
+    }
+    std::array<std::array<float, 3>, 3> was{};
+    for (std::size_t i = 0; i < kSlotPoints.size(); ++i) {
+        if (!read(slot + kSlotPoints[i], was[i].data(), sizeof was[i])) return false;
+    }
+    const auto put = PointsFor(form->root, was);
+    for (std::size_t i = 0; i < kSlotPoints.size(); ++i) {
+        if (!write(slot + kSlotPoints[i], put[i].data(), sizeof put[i])) {
+            for (std::size_t j = 0; j < i; ++j) write(slot + kSlotPoints[j], was[j].data(), sizeof was[j]);
+            return false;
+        }
+    }
+    held = Held{};
+    held.slot = slot;
+    held.id = id;
+    held.parked = true;
+    held.byte_was = kPlayer;
+    held.points_was = was;
+    held.points_put = put;
+    return true;
+}
+
+// D1 N4 (P1's "navi follow:" line): the last own-form swap the wrap made (any thread), read by the forms caller once
+// in 30 frames: how many calls swapped since the last read, and the slot root the game held there (our Link's root as
+// the game's refresh copied it) -> what it read instead. Each float its own atomic (a mix of two calls at worst).
+class FollowSeen {
+public:
+    void Note(const std::array<float, 3>& slot_root, const std::array<float, 3>& put) {
+        for (std::size_t i = 0; i < 3; ++i) {
+            was_[i].store(slot_root[i], std::memory_order_relaxed);
+            put_[i].store(put[i], std::memory_order_relaxed);
+        }
+        calls_.fetch_add(1, std::memory_order_release);
+    }
+    struct FollowSnapshot {
+        std::uint32_t calls = 0;
+        std::array<float, 3> slot_root{};
+        std::array<float, 3> put{};
+    };
+    FollowSnapshot Take() {
+        FollowSnapshot s;
+        s.calls = calls_.exchange(0, std::memory_order_acquire);
+        for (std::size_t i = 0; i < 3; ++i) {
+            s.slot_root[i] = was_[i].load(std::memory_order_relaxed);
+            s.put[i] = put_[i].load(std::memory_order_relaxed);
+        }
+        return s;
+    }
+
+private:
+    std::array<std::atomic<float>, 3> was_{};
+    std::array<std::atomic<float>, 3> put_{};
+    std::atomic<std::uint32_t> calls_{0};
+};
+inline FollowSeen& TheFollowSeen() {
+    static FollowSeen seen;
+    return seen;
+}
+
 // Phase 1 (after the game's function). Enemy switch: puts Player back only when its byte still reads Enemy. Parked
 // (round 3/4): puts each slot point back only when it still reads what we stored, and the byte only when it still reads
 // the Player we stored. A value anyone else wrote meanwhile is theirs. Always forgets the held slot. True when it stored.

@@ -30,6 +30,7 @@ target_sources(core PRIVATE
     "${_coop_hook}/coop_dbno_body.cpp"
     "${_coop_hook}/coop_carried_pose.cpp"
     "${_coop_hook}/coop_enemy_forms.cpp"
+    "${_coop_hook}/coop_form_drive.cpp"
     "${_coop_hook}/coop_enemy_forms_game.cpp"
     "${_coop_hook}/coop_enemy_forms_unlock.cpp"
     "${_coop_hook}/coop_form_unlock_notice.cpp"

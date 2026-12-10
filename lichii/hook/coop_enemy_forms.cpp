@@ -446,6 +446,7 @@ bool Driver::VariantSwitch(std::int32_t verb, std::string_view variant) const {
 
 std::optional<Move> Driver::Step(const Pad& pad, std::uint64_t frame, std::optional<Slot> slot) {
     step_frame_ = frame;
+    drive_ = {};  // (owner8 form control P1: every return before the locomotion / rest branch is "busy": no call)
     carry_asked_ = false;
     if (!retry_) {
         asked_pose_ = false;
@@ -596,8 +597,29 @@ std::optional<Move> Driver::Step(const Pad& pad, std::uint64_t frame, std::optio
     if (sunk_) {
         return std::nullopt;  // under the ground: only A brings it up (the game's Stalchild walks only above)
     }
+    // owner8 form control P1 (design-owner8-form-control-2 (a1), (a2), (b); review rule B1): the controller's want this
+    // frame. Held: the head direction, turned from the BODY's facing toward the stick by at most the kind's turn, and
+    // the walk's place kLeadM along it (so the walk's turn test, against the facing, never sees more than that angle
+    // and never falls into Turn). At rest on the kind's Wait / Walk / Run: the stop, every frame (the caller calls it).
+    namespace fd = CoopFormDrive;
+    fd::In in;
+    in.held = want_ != verb::kWait;
+    in.stick_yaw = pad.stick_yaw;
+    in.facing_yaw = pad.body_facing_yaw;
+    in.turn_deg = k.turn_deg;
+    in.hop_now = k.hop || k.head_off;
+    in.rest_verb = slot && !slot->world &&
+                   (slot->verb == verb::kWait || slot->verb == k.walk || (k.run != 0 && slot->verb == k.run));
+    drive_ = fd::Step(in);
     if (want_ != verb::kWait) {
-        if (const auto place = Lead(pad)) {
+        auto place = Lead(pad);
+        if (drive_.want == fd::Want::head && pad.body_at) {
+            const auto& b = *pad.body_at;
+            place = std::array<float, 3>{b[0] + kLeadM * drive_.dir[0], b[1], b[2] + kLeadM * drive_.dir[2]};
+        } else if (drive_.want == fd::Want::head) {
+            drive_ = {};  // (no place: no head either)
+        }
+        if (place) {
             if (k.hop) {
                 // C3: one whole hop, asked as an ability with the lead place; the runner ends it.
                 Move m;
