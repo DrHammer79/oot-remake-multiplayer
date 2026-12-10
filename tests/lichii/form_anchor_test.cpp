@@ -1383,3 +1383,43 @@ TEST_CASE("form anchor: fix-form-control-0140, LeadPlace") {
     // A facing too short to read: the form's place.
     CHECK(LeadPlace(at, std::array<float, 9>{}) == at);
 }
+
+TEST_CASE("form anchor: fix-form-attack-direction-0141, AimPlace") {
+    const std::array<float, 3> at{1, 2, 3};
+    const auto p = AimPlace(at, 0.0f);  // yaw 0: +z
+    CHECK(p[0] == doctest::Approx(1.0f));
+    CHECK(p[1] == doctest::Approx(2.0f));
+    CHECK(p[2] == doctest::Approx(3.0f + addr::kLeadM));
+    const auto q = AimPlace(at, 1.5707964f);  // +x
+    CHECK(q[0] == doctest::Approx(1.0f + addr::kLeadM));
+    CHECK(q[2] == doctest::Approx(3.0f));
+    CHECK(AimPlace(at, std::nan("")) == at);
+}
+
+TEST_CASE("form anchor: fix-form-attack-direction-0141 round 2, PlaceAim puts Link along the aim after this frame's set") {
+    Mem g;
+    Lay(g);
+    Anchor a([](const std::string&) {});
+    const std::array<float, 9> rows{0, 0, 1, 0, 1, 0, -1, 0, 0};  // (facing +x)
+    CHECK_FALSE(a.PlaceAim(g, 0.0f));  // (no frame, no form: nothing written)
+    for (int frame = 0; frame < 3; ++frame) {
+        a.Begin(g, kMain, kLink, kForm, {7.0f, 1.0f, -2.0f}, rows);
+        for (int i = 0; i < 32; ++i) {
+            const auto c = a.Next(g);
+            if (!c) {
+                break;
+            }
+            a.Answer(c->function == kMain + CoopBossNative::addr::kMalloc ? kBlock : 0);
+        }
+    }
+    CHECK(g.Get<float>(kLink + CoopPuppet::addr::kActorPosition) == doctest::Approx(7.0f + addr::kLeadM));
+    const auto c = a.PlaceAim(g, 0.0f);  // the press frame's aim: +z, not the facing's +x
+    REQUIRE(c);
+    CHECK(c->function == kMain + CoopPuppet::addr::kSetMatrix);
+    CHECK(c->x[0] == kLink);
+    CHECK(g.Get<float>(kLink + CoopPuppet::addr::kActorPosition) == doctest::Approx(7.0f));
+    CHECK(g.Get<float>(kLink + CoopPuppet::addr::kActorPosition + 8) == doctest::Approx(-2.0f + addr::kLeadM));
+    CHECK_FALSE(a.PlaceAim(g, std::nanf("")));
+    a.Begin(g, kMain, kLink, 0, {});  // (form gone: never)
+    CHECK_FALSE(a.PlaceAim(g, 0.0f));
+}
