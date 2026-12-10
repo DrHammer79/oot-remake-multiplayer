@@ -178,6 +178,26 @@ std::optional<proto::PvpHurt> HurtOf(const FoeHit& h) {
     return hurt;
 }
 
+HitStatus HitStatusOf(std::string_view enemy, std::int32_t verb) {
+    constexpr std::int32_t kBasicAttack = 112;  // (the breath of the Freezard and the Dodongo)
+    if (enemy == "Enemy_Wolfos_White" || (enemy == "Enemy_Freezard" && verb == kBasicAttack)) {
+        return HitStatus::frozen;
+    }
+    if (enemy == "Enemy_TorchSlug" || (enemy == "Enemy_Dodongo" && verb == kBasicAttack)) {
+        return HitStatus::burning;
+    }
+    return HitStatus::none;
+}
+
+std::string_view HitStatusName(HitStatus s) {
+    switch (s) {
+    case HitStatus::none: return "none";
+    case HitStatus::frozen: return "frozen";
+    case HitStatus::burning: return "burning";
+    }
+    return "?";
+}
+
 std::string FoeHitLine(const FoeHit& h, std::string_view kind) {
     char strength[16];
     std::snprintf(strength, sizeof strength, "%#x", h.strength);

@@ -13,7 +13,8 @@
 #     only when that release has none: the kits carry the list of the files published with it, and a second build's
 #     bytes need not be the same, so a release's file is never replaced (a set that does not match its list fails).
 # It runs by hand (workflow_dispatch: the branch tier for a patches-v4/PIN-v4/kit change), on a push to a
-# squadala-builder/* branch, and on v* tags.
+# squadala-builder/* branch, and on v* tags. A run on dev saves the builder caches (Rust downloads, cargo target
+# folders, the packager) that every later run on dev restores; tags never restore them.
 name: Squadala builder
 
 on:
@@ -67,6 +68,47 @@ jobs:
           mkdir -p "$W/out" "$W/bin"
           echo "Squadala $v; builder version $lstag-squadala-$v; files for $tag"
 
+      # Builder caches (design-dev-speed row 8; PATCH TRAIN unchanged): the pinned Rust's and the crates' downloads
+      # (checked by SHA-256 on every use), the cargo target folders (program + packager, and the game's Rust) and the
+      # packager itself, keyed by PIN-v4 and patches-v4. Saved by a run on dev only; tags restore nothing, so a release
+      # is always built from scratch (Longshot's own rule for its releases). Crates.io crates are fingerprinted by
+      # version, so a patches-v4 change recompiles only Longshot's own crates. The target folders fall back only to an
+      # entry of the same PIN-v4 (key pin-src, restore-key pin-): a new pin starts clean, so no old rustc's output piles up.
+      - name: Builder cache keys
+        id: sqb
+        run: |
+          set -eu
+          echo "pin=${{ hashFiles('hookshot/PIN-v4') }}" >> "$GITHUB_OUTPUT"
+          echo "src=${{ hashFiles('hookshot/PIN-v4', 'hookshot/patches-v4/**', 'tools/squadala_ui_mod.py', 'mods/squadala-ui/**') }}" >> "$GITHUB_OUTPUT"
+      - name: Builder cache, downloads
+        id: sqb-dl
+        if: github.ref_type != 'tag'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: |
+            ${{ env.W }}/rust
+            ${{ env.W }}/tools-cache
+          key: sqb-dl-${{ matrix.platform }}-${{ steps.sqb.outputs.pin }}
+          restore-keys: sqb-dl-${{ matrix.platform }}-
+      - name: Builder cache, cargo target folders
+        id: sqb-target
+        if: github.ref_type != 'tag'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: |
+            ${{ env.W }}/rust-work/target
+            ${{ env.W }}/rust-game-work/target
+          key: sqb-target-${{ matrix.platform }}-${{ steps.sqb.outputs.pin }}-${{ steps.sqb.outputs.src }}
+          restore-keys: |
+            sqb-target-${{ matrix.platform }}-${{ steps.sqb.outputs.pin }}-
+      - name: Builder cache, packager
+        id: sqb-packager
+        if: github.ref_type != 'tag'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: ${{ env.W }}/bin/longshot-packager
+          key: sqb-packager-${{ matrix.platform }}-${{ steps.sqb.outputs.pin }}-${{ steps.sqb.outputs.src }}
+
       - name: zstd from source (PIN-v4 zstd-pack; the runner's own is another version, whose keys reuse nothing)
         run: |
           set -eu
@@ -115,7 +157,8 @@ jobs:
       - name: Patch-v4 0026's shared cache writes on the patched source
         run: python3 -I -B tools/hookshot/zs_shared_test.py "$W/longshot" --cc gcc
 
-      - name: longshot-packager (Longshot's scripts/longshot_builder.py)
+      - name: longshot-packager (Longshot's scripts/longshot_builder.py; a cached one with the same key is kept)
+        if: steps.sqb-packager.outputs.cache-hit != 'true'
         run: |
           set -eu
           cd "$W/longshot"
@@ -227,6 +270,32 @@ jobs:
           OOT_COOP_FETCH_LOCAL=1 squadala_fetch_builder "$W/local-builders.json" "$W/kit-made" "$STOCK" "$base_sha"
           echo "made $SQUADALA_PROGRAM by $SQUADALA_VIA"
           [ "$SQUADALA_VIA" = delta ]
+
+      # (dev only, after a good build, each cache once per key; the target folders without cargo's incremental files)
+      - name: Builder cache save, downloads
+        if: ${{ success() && github.ref == 'refs/heads/dev' && steps.sqb-dl.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: |
+            ${{ env.W }}/rust
+            ${{ env.W }}/tools-cache
+          key: sqb-dl-${{ matrix.platform }}-${{ steps.sqb.outputs.pin }}
+      - name: Builder cache save, cargo target folders
+        if: ${{ success() && github.ref == 'refs/heads/dev' && steps.sqb-target.outputs.cache-hit != 'true' }}
+        run: find "$W/rust-work/target" "$W/rust-game-work/target" -maxdepth 4 -type d -name incremental -prune -exec rm -rf {} + || true
+      - if: ${{ success() && github.ref == 'refs/heads/dev' && steps.sqb-target.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: |
+            ${{ env.W }}/rust-work/target
+            ${{ env.W }}/rust-game-work/target
+          key: sqb-target-${{ matrix.platform }}-${{ steps.sqb.outputs.pin }}-${{ steps.sqb.outputs.src }}
+      - name: Builder cache save, packager
+        if: ${{ success() && github.ref == 'refs/heads/dev' && steps.sqb-packager.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: ${{ env.W }}/bin/longshot-packager
+          key: sqb-packager-${{ matrix.platform }}-${{ steps.sqb.outputs.pin }}-${{ steps.sqb.outputs.src }}
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:

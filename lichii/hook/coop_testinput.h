@@ -430,20 +430,24 @@ bool SetStringArrayElement(Core::System& system, std::string_view name, std::str
 bool SetEnumHash(Core::System& system, std::string_view name, std::uint32_t value);
 
 // The menu step's words, ONE list each: the parser here, tools/autotest/hookshot.py (MENU_WORDS, MENU_PAGES: checked
-// against these by tools/autotest/tests/test_ingame_menu_pages.py) and CoopPause::TestMenu.
+// against these by tools/autotest/tests/test_ingame_menu_pages.py) and CoopPause::TestMenu; kMenuPages against
+// CoopPauseMenu::PageWord in ctest too, tests/hookshot/pause_menu_test.cpp).
 // `menu WORD`: "customize" opens the Customize page, "close" closes the menu, "host" hosts through the Host page's Host
 // row, "paste" joins with the clipboard's code, "leave" leaves as the Leave row does, "main" opens the Multiplayer page
 // (row 170; the same as `menu open main`).
 inline constexpr std::array<std::string_view, 6> kMenuWords{"customize", "close", "host", "paste", "leave", "main"};
 // `menu open PAGE` (B #138, port-g7): any page of the Multiplayer tab opened, nothing pressed, as the title's rows open
 // them (CoopPause::Open). The words are CoopPauseMenu::PageWord's, the same the bridge state's menu.coop.page shows.
-inline constexpr std::array<std::string_view, 24> kMenuPages{
+inline constexpr std::array<std::string_view, 26> kMenuPages{
     "main", "host", "join", "local", "settings", "commands", "customize", "find",
     // design-menu-ux 3.1 (G2b): the tree's new pages (CoopPauseMenu::Menu::Open walks each from the page above it).
     // Not the question page: only a row asks one (Menu::Open has no way to it on its own).
     "your-game", "invite", "connection", "rules", "set-you", "set-voice", "set-controls", "set-map", "set-hosting",
     "set-game", "who-can-join", "down-but-not-out", "shared-items", "difficulty",
-    "custom-difficulty", "game-modes"};
+    "custom-difficulty", "game-modes",
+    // design-native-tabs-redesign P2: Join a game > Type an address, a found-games list's List options. Checked against
+    // CoopPauseMenu::PageWord by tests/hookshot/pause_menu_test.cpp (ctest) as well as the python test above.
+    "address", "find-options"};
 // The menu step's doer: the Hookshot module sets it (coop_pause.cpp TestMenu): a kMenuWords word, or "open PAGE".
 // True when asked. Unset (the emulator): the step logs that it is not here.
 using MenuOpener = std::function<bool(const std::string& page)>;
