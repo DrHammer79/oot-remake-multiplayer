@@ -34,7 +34,8 @@ permissions:
 
 jobs:
   attest-release:
-    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+    # (not a builders-<version> release: the Squadala builder files the kit downloads, no kit to sign there)
+    if: (github.event_name == 'release' && !startsWith(github.event.release.tag_name, 'builders-')) || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
     runs-on: ubuntu-latest
     permissions:
       contents: read
