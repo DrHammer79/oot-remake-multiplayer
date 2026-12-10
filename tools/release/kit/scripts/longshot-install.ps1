@@ -132,6 +132,103 @@ function Complete-SquadalaProgram([string]$VersionDir) {
     try { Remove-Item -LiteralPath $prev -Force -ErrorAction Stop; return $true } catch { return $false }
 }
 
+# A folder removed with what is in it, never through a folder link (local co-op links parts of the 0.13 game into
+# local-players\: a junction is removed as a link, what it points at is not touched). Files that cannot be removed (open,
+# denied) are left. Returns the bytes removed.
+function Remove-SquadalaTree([string]$Path) {
+    $freed = [long]0
+    $d = New-Object System.IO.DirectoryInfo($Path)
+    if (-not $d.Exists) { return $freed }
+    if ($d.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+        try { [System.IO.Directory]::Delete($d.FullName, $false) } catch { }
+        return $freed
+    }
+    foreach ($e in @($d.EnumerateFileSystemInfos())) {
+        if ($e -is [System.IO.DirectoryInfo]) { $freed += Remove-SquadalaTree $e.FullName; continue }
+        try {
+            $n = $e.Length
+            if ($e.Attributes -band [System.IO.FileAttributes]::ReadOnly) { $e.Attributes = [System.IO.FileAttributes]::Normal }
+            $e.Delete(); $freed += $n
+        } catch { }
+    }
+    try { $d.Delete($false) } catch { }
+    return $freed
+}
+
+# What of a 0.13 game folder (and of its bin\, where image.bin may be) is the player's: as hookshot-build.ps1's copy from
+# the game cache leaves them (saves, user\, mods\ with the puppet pack, local players, coop.ini, the options, logs), plus
+# a player's own swapped DLL kept as <file>.yours (Save-KitGameExtras).
+$script:SquadalaV3KeepDirs = @('user', 'save', 'autotest-save', 'mods', 'local-players', 'nucleus-players', 'logs')
+$script:SquadalaV3KeepFiles = @('coop.ini', 'coop-options.ini', 'coop-player.ini', 'player-key.txt', 'longshot_options.ini',
+    'language.txt', 'control.json', 'game-files.txt')
+function Test-SquadalaV3Keep([System.IO.FileSystemInfo]$Item) {
+    if ($Item -is [System.IO.DirectoryInfo]) { return $script:SquadalaV3KeepDirs -contains $Item.Name.ToLowerInvariant() }
+    return ($script:SquadalaV3KeepFiles -contains $Item.Name.ToLowerInvariant()) -or $Item.Name -like '*.yours'
+}
+
+# fix-update-disk-size-0141: what 0.13 built in this kit and 0.14 never uses, removed after Squadala's own game is built
+# (the 0.14 start builds in <Squadala home>, design-longshot4-install): the build-made files of the kit's own
+# hookshot\game (about 35 GB: the game's unpacked files and its shaders), hookshot\work (the 0.13 build's work folder) and
+# hookshot\game-variants\ (kept 0.13 builds, about 650 MB each). The player's files in the game folder stay where 0.13
+# reads them (Test-SquadalaV3Keep), so Revert.bat to 0.13 builds that game again (as its first start) with the same saves.
+# A game folder hookshot\game-folder.txt puts somewhere else (-Out) is not touched. Never touched either: the .nup,
+# hookshot\tools (the Python the puppet pack falls back on), hookshot\downloads (OOTRR, Character Select's files).
+# Returns the bytes removed (0: nothing of 0.13 was there).
+function Remove-SquadalaV3Build([string]$Kit) {
+    $freed = [long]0
+    if (-not $Kit) { return $freed }
+    $hs = Join-Path $Kit 'hookshot'
+    $own = Join-Path $hs 'game'
+    $game = if (Get-Command Get-KitHookshotGame -ErrorAction SilentlyContinue) { Get-KitHookshotGame $Kit } else { $own }
+    $isOwn = $game -and ([System.IO.Path]::GetFullPath($game).TrimEnd('\') -ieq [System.IO.Path]::GetFullPath($own).TrimEnd('\'))
+    if ($isOwn -and (Test-Path -LiteralPath $own -PathType Container)) {
+        $gd = New-Object System.IO.DirectoryInfo($own)
+        if (-not ($gd.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+            foreach ($e in @($gd.EnumerateFileSystemInfos())) {
+                if (Test-SquadalaV3Keep $e) { continue }
+                if ($e -is [System.IO.DirectoryInfo] -and $e.Name -ieq 'bin' -and -not ($e.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+                    # (bin\ holds the image and, beside it, user\ with the saves: only its build-made files go)
+                    foreach ($b in @($e.EnumerateFileSystemInfos())) {
+                        if (Test-SquadalaV3Keep $b) { continue }
+                        if ($b -is [System.IO.DirectoryInfo]) { $freed += Remove-SquadalaTree $b.FullName }
+                        else { try { $n = $b.Length; $b.Attributes = [System.IO.FileAttributes]::Normal; $b.Delete(); $freed += $n } catch { } }
+                    }
+                    if (-not @($e.EnumerateFileSystemInfos()).Count) { try { $e.Delete($false) } catch { } }
+                    continue
+                }
+                if ($e -is [System.IO.DirectoryInfo]) { $freed += Remove-SquadalaTree $e.FullName }
+                else { try { $n = $e.Length; $e.Attributes = [System.IO.FileAttributes]::Normal; $e.Delete(); $freed += $n } catch { } }
+            }
+        }
+    }
+    foreach ($sub in 'work', 'game-variants') { $freed += Remove-SquadalaTree (Join-Path $hs $sub) }
+    return $freed
+}
+
+# fix-update-disk-size-0141: Squadala's version folders of other Longshot tags (<Squadala home>\longshot-<tag>\: the
+# program, its module home and the game builds in it, about 2 GB each), removed after a good build in $VersionDir. The
+# player's own files in their module homes were copied into this one first (Install-SquadalaModule). Only folders named
+# longshot-<version> directly in Squadala home; never $VersionDir. Returns the bytes removed.
+function Remove-SquadalaOldVersions([string]$SqHome, [string]$VersionDir) {
+    $freed = [long]0
+    if (-not $SqHome -or -not $VersionDir -or -not (Test-Path -LiteralPath (Join-Path $VersionDir 'Longshot.exe') -PathType Leaf)) { return $freed }
+    $keep = [System.IO.Path]::GetFullPath($VersionDir).TrimEnd('\')
+    foreach ($d in @(Get-ChildItem -LiteralPath $SqHome -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^longshot-v?\d' })) {
+        if ($d.FullName.TrimEnd('\') -ieq $keep) { continue }
+        $freed += Remove-SquadalaTree $d.FullName
+    }
+    return $freed
+}
+
+# The line the start says for what was removed ('' for nothing).
+function Get-SquadalaFreedWords([long]$V3, [long]$Old) {
+    $parts = @()
+    if ($V3 -gt 0) { $parts += ('the 0.13 game this kit built ({0:N1} GB; your saves and settings in it stay)' -f ($V3 / 1GB)) }
+    if ($Old -gt 0) { $parts += ('Squadala''s program for an older Longshot ({0:N1} GB)' -f ($Old / 1GB)) }
+    if (-not $parts) { return '' }
+    return ('Removed what this version no longer uses: ' + ($parts -join ' and ') + '.')
+}
+
 # Squadala's program into <home>\longshot-<tag>\ from $Source (Get-SquadalaProgramSource), for every start, update and
 # -Repair. Returns { Sha256 (install.json's program_sha256: for the list, the file AS RELEASED); Via (present | delta |
 # full | kit); From (the file the fast check records with the program: the list or the kit's program) }, and sets
@@ -980,7 +1077,7 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     }
     if ($made) {
         switch ($script:SquadalaSavesFrom) {
-            'v3' { Write-Host 'Your saves from this kit''s 0.13 game were copied once into Squadala. That game folder is left as it is.' }
+            'v3' { Write-Host 'Your saves from this kit''s 0.13 game were copied once into Squadala. That game folder keeps them too.' }
             'kept' { Write-Host 'Your Squadala saves kept by the last uninstall are used again.' }
             'longshot' { Write-Host "Your Longshot saves were copied once (from $($base.Profile)). Squadala keeps its own from now on." }
         }
@@ -1093,6 +1190,9 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     # (the pack and every other size-table mod in place now, the game not started: Update-SquadalaRandoSeeds above)
     Update-SquadalaRandoSeeds $sq $profileDir $game
     if (Complete-SquadalaProgram $versionDir) { Write-Host 'The new game is built: the program from before this update was removed.' }
+    # (fix-update-disk-size-0141: the 0.13 build in the kit and older Squadala versions, only now that this game is built)
+    $freedWords = Get-SquadalaFreedWords (Remove-SquadalaV3Build $Kit) (Remove-SquadalaOldVersions $sq $versionDir)
+    if ($freedWords) { Write-Host $freedWords }
     $r = Get-SquadalaProgramRecord $prog.From $exe
     foreach ($k in $r.Keys) { $record[$k] = $r[$k] }
     Write-SquadalaInstallJson $sq $record
