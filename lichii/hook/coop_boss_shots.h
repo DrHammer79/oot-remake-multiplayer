@@ -25,6 +25,9 @@
 // - A copy game counts the owner's shots once each and pairs them with its own AI's wakes (Counts): which of the
 //   owner's shots had no bullet here, and which of ours the owner never fired.
 // Hand-over: the new owner's own AI fires from then on; a game made a copy starts again from the new owner's.
+// Probe (#374, check-376-374-v4): while she is listed (an owner or a copy, never solo) each change of a known bullet's
+// actor state is noted, `twinrova bullet id=<n> name=<name> state=<s> side=<owner|copy>` (id: the order its create was
+// kept in, in this game; state 3 kept, 4 awake, 6 asleep, `gone` when dropped). Reads only, like the rest.
 #pragma once
 
 #include <cstddef>
@@ -138,6 +141,8 @@ private:
         bool awake = false;          // awake when last read
         bool room = false;           // known while a boss of her room was listed (that scene left: dropped)
         std::uint32_t seq = 0;       // ours: its wake's seq
+        std::uint32_t id = 0;        // the probe's: the order its create was kept in
+        std::uint32_t state = 0;     // the probe's: its actor state when last read (0: not yet)
         coop::protocol::Vec3 position{};
     };
     struct Pending {
@@ -156,6 +161,7 @@ private:
     enum class Look : std::uint8_t { bullet, making, other };
     Look LookAt(CoopPuppet::Guest& guest, std::uint64_t actor, const std::string& name, std::uint32_t& state);
     void Note(std::string text);
+    void NoteState(const Entry& e, const Bullet& b, std::string_view state);  // the probe (#374)
     void DropGame();     // (mutex_ held, as all below)
     void ForgetShots();  // the bullets in flight are no one's shot; the next wake is
     void ReadActors(CoopPuppet::Guest& guest, std::uint64_t now_us);
@@ -169,6 +175,7 @@ private:
     std::vector<Bullet> bullets_;
     std::string scene_;             // her room's, once a boss of it was listed there
     std::uint32_t newest_seq_ = 0;  // ours: never goes back in this process, over hand-overs and rejoins
+    std::uint32_t next_id_ = 0;     // the probe's bullet ids
     bool class_noted_ = false;
     Counts counts_{};
     std::vector<std::string> notes_;
