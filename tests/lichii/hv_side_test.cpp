@@ -197,3 +197,17 @@ TEST_CASE("hv side: Row 4 R4 2026-12-09: with /pvp off a Hero's strike on a Vill
     CHECK_FALSE(CoopHvSide::PvpFor(false, s, HvSide::hero, HvSide::villain));
     CHECK(CoopHvSide::PvpFor(true, s, HvSide::hero, HvSide::villain));
 }
+
+TEST_CASE("Row 4: a form with no lock-on aims at the other side only, any player with the mode off") {
+    using proto::HvSide;
+    proto::HvSettings s{};
+    s.on = true;
+    s.friendly_fire = true;   // (friendly fire lets Heroes hurt Heroes; the aim still takes the other side only)
+    CHECK(CoopHvSide::AimAt(s, HvSide::villain, HvSide::hero));
+    CHECK(CoopHvSide::AimAt(s, HvSide::hero, HvSide::villain));
+    CHECK_FALSE(CoopHvSide::AimAt(s, HvSide::villain, HvSide::villain));
+    CHECK_FALSE(CoopHvSide::AimAt(s, HvSide::hero, HvSide::hero));
+    s.on = false;
+    CHECK(CoopHvSide::AimAt(s, HvSide::hero, HvSide::hero));
+}
+

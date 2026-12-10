@@ -111,6 +111,10 @@ bool PvpWith(const proto::HvSettings& s, proto::HvSide mine, proto::HvSide other
     return mine == proto::HvSide::hero && s.friendly_fire;
 }
 
+bool AimAt(const proto::HvSettings& s, proto::HvSide mine, proto::HvSide other) {
+    return !s.on || mine != other;
+}
+
 bool PvpFor(bool pvp_on, const proto::HvSettings& s, proto::HvSide mine, proto::HvSide other) {
     return pvp_on || PvpWith(s, mine, other);
 }
