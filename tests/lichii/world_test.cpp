@@ -1354,10 +1354,14 @@ TEST_CASE("world: our copy of a rock another player throws breaks here: the thro
         }
         CHECK(breaks == 0);
         CHECK_FALSE(w.Broken(0x11));
-        // The thrower's own break, when its rock lands, is the one that counts.
+        // The thrower's own break, when its rock lands, is the one that counts: our held break is dropped.
         w.Receive(BreakOf(0x11));
         Walk(w, 2700 * kMs, {});
         CHECK(w.Broken(0x11));
+        for (std::uint64_t t = 2800; t < 5000; t += 100) {
+            breaks += Sent<proto::WorldBreak>(Walk(w, t * kMs, {})).size();
+        }
+        CHECK(breaks == 0);
     }
     // A rock our own Link carries is ours: another game's life is not written into it (MovesHere).
     WorldSync own;
@@ -1366,6 +1370,66 @@ TEST_CASE("world: our copy of a rock another player throws breaks here: the thro
     CHECK(own.MovesHere(0x100));
     CHECK_FALSE(own.MovesHere(0x200));
     // And a rock nobody else moves still breaks here as before (the test above this one).
+}
+
+TEST_CASE("world: a copy the stand-in dropped while the mover put it down whole sends no break (fix-rock-midair-0140)") {
+    const char* rock = "Obj_LiftRock_A_01";
+    WorldSync w;
+    Walk(w, 1000 * kMs, {Thing(0x100, 0x11, 1, rock)});
+    w.Receive(MoveOf(0x11, 1050 * kMs, 1.5f));
+    Walk(w, 1100 * kMs, {Thing(0x100, 0x11, 1, rock, {1.5f, 2.0f, 3.0f})});
+    w.Receive(MoveOf(0x11, 1150 * kMs, 2.0f));
+    Walk(w, 1200 * kMs, {Thing(0x100, 0x11, 1, rock, {2.0f, 2.0f, 3.0f})});
+    std::size_t breaks =
+        Sent<proto::WorldBreak>(Walk(w, 1250 * kMs, {Thing(0x100, 0x11, 0, rock, {2.0f, 2.0f, 3.0f})})).size();
+    w.Receive(PlaceOf(0x11, 2.0f));  // the mover set it down whole
+    for (std::uint64_t t = 1300; t < 5000; t += 100) {
+        breaks += Sent<proto::WorldBreak>(Walk(w, t * kMs, {Thing(0x100, 0x11, 0, rock, {2.0f, 2.0f, 3.0f})})).size();
+    }
+    CHECK(breaks == 0);
+    CHECK_FALSE(w.Broken(0x11));
+}
+
+TEST_CASE("world: a real hit on a copy another player moved is sent once the mover stopped (fix-rock-midair-0140)") {
+    const char* pot = "Obj_Pot_A_01";
+    for (const bool placed : {false, true}) {
+        CAPTURE(placed);
+        WorldSync w;
+        Walk(w, 1000 * kMs, {Thing(0x100, 0x11, 1, pot)});
+        w.Receive(MoveOf(0x11, 1050 * kMs, 1.5f));
+        Walk(w, 1100 * kMs, {Thing(0x100, 0x11, 1, pot, {1.5f, 2.0f, 3.0f})});
+        w.Receive(MoveOf(0x11, 1150 * kMs, 2.0f));
+        Walk(w, 1200 * kMs, {Thing(0x100, 0x11, 1, pot, {2.0f, 2.0f, 3.0f})});
+        if (placed) {
+            w.Receive(PlaceOf(0x11, 2.0f));  // set down before our hit: no news after it
+        }
+        Walk(w, 1300 * kMs, {Thing(0x100, 0x11, 1, pot, {2.0f, 2.0f, 3.0f})});
+        // Our player hits it 0.2 s after the last live move: held, not lost.
+        std::size_t early = Sent<proto::WorldBreak>(Walk(w, 1400 * kMs, {Thing(0x100, 0x11, 0, pot, {2.0f, 2.0f, 3.0f})})).size();
+        std::size_t breaks = 0;
+        std::uint64_t sent_at = 0;
+        for (std::uint64_t t = 1500; t < 5000; t += 100) {
+            const std::size_t n = Sent<proto::WorldBreak>(Walk(w, t * kMs, {Thing(0x100, 0x11, 0, pot, {2.0f, 2.0f, 3.0f})})).size();
+            if (n != 0 && sent_at == 0) {
+                sent_at = t;
+            }
+            breaks += n;
+        }
+        CHECK(early == 0);
+        CHECK(breaks == 1);
+        CHECK(sent_at >= 2900);  // the quiet window from our break
+        CHECK(w.Broken(0x11));
+    }
+    // Review (a): a pot another player only put down (a rest place, no live moves) breaks here at once.
+    WorldSync set;
+    Walk(set, 1000 * kMs, {Thing(0x100, 0x11, 1, pot)});
+    set.Receive(PlaceOf(0x11, 2.0f));
+    Walk(set, 1100 * kMs, {Thing(0x100, 0x11, 1, pot)});
+    CHECK(Sent<proto::WorldBreak>(Walk(set, 1500 * kMs, {Thing(0x100, 0x11, 0, pot, {2.0f, 2.0f, 3.0f})})).size() == 1);
+    // Solo: nobody else moves it: sent in the same walk, as before.
+    WorldSync solo;
+    Walk(solo, 1000 * kMs, {Thing(0x100, 0x11, 1, pot)});
+    CHECK(Sent<proto::WorldBreak>(Walk(solo, 1100 * kMs, {Thing(0x100, 0x11, 0, pot)})).size() == 1);
 }
 
 TEST_CASE("world: pots that leave with their whole area were not broken") {
