@@ -190,6 +190,8 @@ void Probe::handle(const net::Event& event) {
     case net::EventKind::chat:
     case net::EventKind::player_joined:
     case net::EventKind::player_left:
+    case net::EventKind::player_renamed:
+      break;
     case net::EventKind::player_status:
     case net::EventKind::flag_state:
     case net::EventKind::flag_snapshot:

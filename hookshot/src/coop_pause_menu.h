@@ -31,7 +31,11 @@ enum class Page { kMain, kHost, kJoin, kLocal, kSettings, kCommands, kCustomize,
                   kSetYou, kSetVoice, kSetControls, kSetMap, kSetHosting, kSetGame,
                   // design-menu-ux 3.1 (DESIGN QUESTION 12-07): Your game > Who can join; Game rules > Down but not
                   // out, Shared items, Difficulty
-                  kWhoCanJoin, kDownButNotOut, kSharedItems, kDifficulty, kCustomDifficulty };   // (kFind: the Join page's Find a game)
+                  kWhoCanJoin, kDownButNotOut, kSharedItems, kDifficulty,
+                  // design-native-tabs-redesign P2 (pages <= 7 rows): Join a game > Type an address (Address, Port,
+                  // Password, Join), and a found-games list's List options (Search, Show, Sort, Refresh). Off the
+                  // title, kFind is the list of one kind (Games near you or Public games: find_online_).
+                  kAddress, kFindOptions, kCustomDifficulty };
 
 // The chat's commands, as the Commands page lists them (docs/setup.md "Chat
 // commands"): what is typed, and what it does. A new command adds its line here.
@@ -53,7 +57,8 @@ inline constexpr const char* kCommandsHelp = "The chat's commands, and the key t
 // The word the play-test bridge's `menu` state member shows for a page (docs/playtest.md): "main", "host", "join",
 // "local", "settings", "commands", "customize", "find", and G2b's "your-game", "invite", "connection", "rules",
 // "question", "set-you", "set-voice", "set-controls", "set-map", "set-hosting", "set-game", "who-can-join",
-// "down-but-not-out", "shared-items", "difficulty", "custom-difficulty" (words with '-': the test parsers take [\w-]+).
+// "down-but-not-out", "shared-items", "difficulty", P2's "address", "find-options", and "custom-difficulty" (words with '-': the test
+// parsers take [\w-]+).
 const char* PageWord(Page page);
 // The key that opens the chat box, in words, from LICHII_COOP_CHAT_KEY ("T"
 // by default; "off": none).
@@ -158,6 +163,7 @@ struct Session {
     int players = 0;           // in the session, this one included (0: not known)
     std::string code;          // the invite code (hosting), or the answer code (kWaitHost)
     bool code_done = false;    // hosting: the code's making ended (an empty `code` then: none could be made)
+    bool no_code = false;      // hosting: this session makes no invite code at all (local co-op: this PC's games only)
     std::vector<std::string> lines;   // what it is doing or what went wrong, in plain words
     std::string password;      // the host's join password while it hosts ("" none): shown on A, never logged
     std::vector<std::string> asking;  // who asks to join this host now, oldest first (CoopLobby::Asking)
@@ -242,6 +248,9 @@ struct View {
     int selected = -1;         // -1: the page has no row to select
     bool typing = false;       // the keyboard types into the selected row
     std::string help_title;
+    // native-tabs P4: the page's own title in the left column (the Mods tab: a mod's name on its page), already in
+    // the player's language; "" the tab's name
+    std::string title;
     std::string help;          // a paragraph
     std::string hint;          // set off under it: a code
     std::string gold;          // one short line at the foot
@@ -430,7 +439,9 @@ private:
         kOpenYourGame, kOpenInvite, kOpenConnection, kOpenRules,
         kOpenSetYou, kOpenSetVoice, kOpenSetControls, kOpenSetMap, kOpenSetHosting, kOpenSetGame,
         kYes, kNo, kPasteJoin, kOpenLobby, kResync,
-        kOpenLetIn, kOpenWhoCanJoin, kOpenDownButNotOut, kOpenSharedItems, kOpenDifficulty
+        kOpenLetIn, kOpenWhoCanJoin, kOpenDownButNotOut, kOpenSharedItems, kOpenDifficulty,
+        // design-native-tabs-redesign P2: Join's rows to its lists and its address page; a list's List options
+        kOpenNear, kOpenPublic, kOpenAddress, kOpenFindOptions
     };
     struct Line;   // a row, what it does and its help
     std::vector<Line> Lines() const;
@@ -446,11 +457,18 @@ private:
     // there is one, "None" when none could be made (the page's help says why).
     std::string CodeValue() const;
     void HostRuleLines(std::vector<Line>& out, bool guest) const;
-    void FoundLines(std::vector<Line>& out) const;   // the games found, a page of them (Join a game)
+    void FoundLines(std::vector<Line>& out) const;   // the games found, a page of them (Games near you, Public games)
+    void JoinFormLines(std::vector<Line>& out, bool off) const;   // Type an address's rows
     void YourGameLines(std::vector<Line>& out, bool host) const;
     void WhoCanJoinLines(std::vector<Line>& out) const;   // (hosting: Your game > Who can join)
     const char* QuestionTitle() const;
-    void Ask(Act act);   // a question page (No, stay / Yes) before `act`
+    void Ask(Act act);   // a question page (No, stay / Yes) before `act` (kLeave, kLocalStart)
+    // Local co-op's Start / Place now asks first (P2: a question page, no "Press again"): this game restarts (row 446)
+    // or the kit named games that restart to fit (row R2, local_reshape_).
+    bool LocalAsks() const;
+    void LocalStartNow();   // Local co-op's Start / Place as asked: the request
+    // The page the join form is on: the title's Join page, else Join a game > Type an address (P2).
+    Page JoinForm() const { return title_ ? Page::kJoin : Page::kAddress; }
     static Page SettingsGroup(Act act);   // the Settings group page a Settings row is on
     static std::optional<Page> Opens(Act act);   // the page a row opens
     bool PasteText(std::string_view text);
@@ -477,9 +495,8 @@ private:
                                    // it holds an invite code or an address line (a pad has no Ctrl+V)
     bool drop_open_paste_ = false;  // a key was typed before that clipboard came (on Linux it can come late): unused
     bool replace_typed_ = false;   // the Join field was opened with a code in it: a typed character starts a new one
-    bool confirm_restart_ = false;   // row 446: Start the games restarts this game: the next press does it
-    // row R2: LocalGames::confirm stands: Place the windows' next press confirms it (kLocalStart's " 2,3"). Kept
-    // while the menu closes (the players save in the game); forgotten when the page is left with Back or its Games on
+    // row R2: LocalGames::confirm stands: the question page's Yes confirms it (kLocalStart's " 2,3"). Kept while the
+    // menu closes (the players save in the game); forgotten by No, when the page is left with Back or its Games on
     // this PC, Layout or Picture row changes (another plan: the kit asks again).
     bool local_reshape_ = false;
     Act question_act_ = Act::kNone;   // the question page asks before this (kLeave)

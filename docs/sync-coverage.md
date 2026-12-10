@@ -223,6 +223,7 @@ Merged into `integrate-p11`, with unit tests and review. None of it is proven in
 | Story scenes, quest steps, time of day, cutscene positions | #173 #192, #193, #194 | time-story, threads-of-time, cutscene-snap |
 | Fishing: two players at once, each with their own catch | #151 | fishing-3 |
 | Riding Epona | #199 | epona-ride |
+| Each player's Epona in their colours: coat, mane and tail, saddle, eyes ([puppet.md](puppet.md#your-eponas-colours)) | | horse-custom |
 | NPCs' moves copied from one game | #200 | npc-anim |
 | Navi in the right room | #145 | navi-room-2 |
 | A guest's save load no longer resets the host's world | #159 | world-reset |

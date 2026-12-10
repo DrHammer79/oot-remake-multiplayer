@@ -68,13 +68,16 @@ std::string Line(const Reading& r);
 struct Child {
     std::uint64_t heap = 0;
     std::string name;
+    std::uint64_t start = 0;   // its memory: [start, start + size) (crash-0140-13: a crash record's block is matched to it)
     std::uint64_t size = 0;
-    bool operator==(const Child& o) const { return heap == o.heap && name == o.name && size == o.size; }
+    bool operator==(const Child& o) const {
+        return heap == o.heap && name == o.name && start == o.start && size == o.size;
+    }
 };
 // The parent heap's children, in list order; false (out left empty) on any failed read or bad node.
 bool Children(const ReadFn& read, const Reading& parent, std::vector<Child>& out);
-// The lines for what changed from `before` to `now` (by child heap address): `screen heap "<name>" <N> KB` for a new or
-// resized child, `screen heap "<name>" gone` for one no longer listed. Empty when nothing changed.
+// The lines for what changed from `before` to `now` (by child heap address): `screen heap "<name>" <N> KB at
+// 0x<start>-0x<end>` for a new, moved or resized child, `screen heap "<name>" gone` for one no longer listed. Empty when nothing changed.
 std::vector<std::string> ChildLines(const std::vector<Child>& before, const std::vector<Child>& now);
 
 }  // namespace CoopUiHeap

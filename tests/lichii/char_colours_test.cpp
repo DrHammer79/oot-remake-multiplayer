@@ -944,3 +944,72 @@ TEST_CASE("NaviBody: the other player's fairy gets her player's body on Mt_Body_
     fairy.Frame(g, FakeGame::kActor, FakeGame::kCell, std::nullopt);
     CHECK_FALSE(fairy.Active());
 }
+
+// A player's Epona (HorseLook): each part on its own materials only, a part with no colour never written, the file's
+// values back when it is taken off, and a copy made again (a new model) coloured again.
+TEST_CASE("HorseLook: coat, mane and tail, saddle and eyes on their own materials, the file's values back") {
+    FakeGame f({
+        {"Mt_Body", 1, 1, {"p_model_blend_color"}},
+        {"Mt_Hair", 1, 1, {"ns_param_color0", "ns_param_color1"}},
+        {"Mt_DetailHair", 1, 1, {"ns_param_color0", "ns_param_color1"}},
+        {"Mt_Saddle", 1, 1, {"p_model_blend_color"}},
+        {"Mt_Eye_Inner", 1, 1, {"x", "y", "ns_param_color2"}},
+        {"Mt_Hooves", 1, 1, {"p_model_blend_color"}},
+    });
+    f.set_writes = true;
+    const Game g = f.AsGame();
+    HorseLook horse;
+    CHECK(horse.Frame(g, FakeGame::kActor, FakeGame::kCell, {}) == 0);   // Default: no call at all
+    CHECK(f.calls == 0);
+
+    HorseColours coat;
+    coat.coat = 0x204080u;
+    horse.Frame(g, FakeGame::kActor, FakeGame::kCell, coat);
+    REQUIRE(f.sets.size() == 1);   // (the coat alone: nothing else is written)
+    CHECK(f.sets[0].mat == 0);
+    CHECK(f.sets[0].f[0] == doctest::Approx(0x20 / 255.0));
+    CHECK(f.sets[0].f[2] == doctest::Approx(0x80 / 255.0));
+    CHECK(f.sets[0].f[3] == doctest::Approx(kHorseBlend));
+    CHECK(horse.Frame(g, FakeGame::kActor, FakeGame::kCell, coat) == 0);   // steady: reads only
+
+    HorseColours all = coat;
+    all.mane = 0xF0F0F0u, all.saddle = 0xFF0000u, all.eyes = 0x00FF00u;
+    f.sets.clear();
+    horse.Frame(g, FakeGame::kActor, FakeGame::kCell, all);
+    REQUIRE(f.sets.size() == 6);
+    std::vector<std::int64_t> mats;
+    for (const auto& s : f.sets) mats.push_back(s.mat);
+    CHECK(mats == std::vector<std::int64_t>{1, 1, 2, 2, 3, 4});   // never the hooves
+    CHECK(f.sets[0].f[0] == doctest::Approx(HairParam(0xF0F0F0u)[0][0]));
+    CHECK(f.sets[1].f[0] == doctest::Approx(HairParam(0xF0F0F0u)[1][0]));
+    CHECK(f.sets[0].f[3] == doctest::Approx(0.75));   // (hair and eyes keep the file's fourth)
+    CHECK(f.sets[5].f[1] == doctest::Approx(EyeParam(0x00FF00u)[1]));
+
+    // every colour taken off: the file's values back on all seven, then nothing more
+    f.sets.clear();
+    horse.Frame(g, FakeGame::kActor, FakeGame::kCell, {});
+    REQUIRE(f.sets.size() == 7);
+    CHECK(f.sets[0].f[0] == doctest::Approx(0.1));
+    CHECK(f.sets[0].f[3] == doctest::Approx(0.75));
+    horse.Frame(g, FakeGame::kActor, FakeGame::kCell, {});
+    CHECK_FALSE(horse.Active());
+    const std::size_t after = f.calls;
+    CHECK(horse.Frame(g, FakeGame::kActor, FakeGame::kCell, {}) == 0);
+    CHECK(f.calls == after);
+}
+
+TEST_CASE("HorseLook: a value the game put back is set again, a model without a saddle gets the rest") {
+    FakeGame f({{"Mt_Body", 1, 1, {"p_model_blend_color"}}, {"Mt_Eye_Inner", 1, 1, {"x", "y", "ns_param_color2"}}});
+    f.set_writes = true;
+    const Game g = f.AsGame();
+    HorseLook horse;
+    HorseColours c;
+    c.coat = 0x102030u, c.saddle = 0xFF0000u;
+    horse.Frame(g, FakeGame::kActor, FakeGame::kCell, c);
+    REQUIRE(f.sets.size() == 1);
+    const std::array<float, 4> file{0.1f, 0.2f, 0.3f, 0.75f};   // the game put it back: the file's value
+    f.W(FakeGame::Rec(0) + 0xA00, file.data(), 16);
+    horse.Frame(g, FakeGame::kActor, FakeGame::kCell, c);
+    REQUIRE(f.sets.size() == 2);
+    CHECK(f.sets[1].f[2] == doctest::Approx(0x30 / 255.0));
+}
