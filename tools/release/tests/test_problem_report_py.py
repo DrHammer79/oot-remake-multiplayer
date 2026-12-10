@@ -167,9 +167,11 @@ class Kit(unittest.TestCase):
         import time, problem_report as pr
         old, pr.ADDRESS_LOOKUP_TIMEOUT = pr.ADDRESS_LOOKUP_TIMEOUT, 0.3
         try:
+            # the lookup sleeps far past the cut and the bound sits well under it: a loaded CI runner
+            # (2.58 s seen on a self-hosted runner for a 0.3 s cut) still shows the lookup was not waited for
             t0 = time.time()
-            self.assertEqual(self.kit.update_address(lambda: time.sleep(3) or "https://y.example.org/a"), "")
-            self.assertLess(time.time() - t0, 2)
+            self.assertEqual(self.kit.update_address(lambda: time.sleep(20) or "https://y.example.org/a"), "")
+            self.assertLess(time.time() - t0, 8)
         finally:
             pr.ADDRESS_LOOKUP_TIMEOUT = old
         self.kit.update_address(lambda: "https://new.example.org/v1/problem-report\n")
