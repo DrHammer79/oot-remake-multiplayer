@@ -197,6 +197,22 @@ public static class FakeLongshot {
             Console.WriteLine("{\"ok\": true}");
             return 0;
         }
+        if (what == "mod" && Array.IndexOf(args, "installed") >= 0) {
+            // (fix-native-tabs-cs: mod --profile P --output json installed: FAKE_INSTALLED is the rows Longshot gives)
+            string rows = Environment.GetEnvironmentVariable("FAKE_INSTALLED");
+            Console.WriteLine("{\"ok\": true, \"command\": \"installed\", \"result\": {\"mods\": " + (string.IsNullOrEmpty(rows) ? "[]" : rows) + "}, \"notes\": []}");
+            return 0;
+        }
+        if (what == "mod" && Array.IndexOf(args, "allow") >= 0) {
+            // (mod --profile P --output json allow ID --yes --sha256 H: FAKE_ALLOW_FAIL's id answers content_changed)
+            string aid = args[Array.IndexOf(args, "allow") + 1];
+            if (aid == Environment.GetEnvironmentVariable("FAKE_ALLOW_FAIL")) {
+                Console.WriteLine("{\"ok\": false, \"error\": {\"code\": \"content_changed\", \"text\": \"" + aid + ": its files are not the ones shown\"}}");
+                return 1;
+            }
+            Console.WriteLine("{\"ok\": true, \"command\": \"allow\", \"result\": {\"accepted\": true}}");
+            return 0;
+        }
         if (what == "mod") {
             // (mod --profile P --output json enable ID: FAKE_ENABLE_FAIL's id answers needs_trust; any other is switched
             // on in profile.json as Longshot does: an off "copied" entry turns on, a missing one is added on)
@@ -466,6 +482,25 @@ public static class FakeLongshot {
     Check (-not (Test-Path $env:SQUADALA_HOME)) 'I4: uninstall delete: the Squadala folder is gone'
     Check ((@(Invoke-SquadalaUninstall $env:SQUADALA_HOME 'keep' '') -join ' ') -match 'not installed') 'I4: uninstall with nothing installed says so'
 
+    # --- A Longshot version update: the player's own co-op files go to the new version's module home ------------
+    $env:SQUADALA_HOME = Join-Path $root 'home-newver\Squadala'
+    Check ((Invoke-SquadalaV4Start $kit $source 6>$null) -eq 0) 'new version: the start before it: exit 0'
+    $oldHome = Join-Path $env:SQUADALA_HOME 'longshot-4.0.0\squadala'
+    $newHome = Join-Path $env:SQUADALA_HOME 'longshot-4.1.0\squadala'
+    $mine = @('coop.ini', 'coop-options.ini', 'player-key.txt', 'coop-name-checked.txt', 'coop-player.ini', 'coop-saves.ini',
+        'coop-difficulty.ini', 'coop-ngplus.ini', 'coop-character-ages.txt', 'gold-race\playthroughs.txt')
+    foreach ($n in $mine) { Write-File (Join-Path $oldHome $n) "mine: $n" }
+    Write-File (Join-Path $oldHome 'coop-bans.txt') 'old bans'
+    Write-File (Join-Path $oldHome 'coop-start-merge.txt') 'an old run''s output'
+    Write-File (Join-Path $newHome 'coop-bans.txt') 'already there'
+    $src41 = $source.PSObject.Copy(); $src41.MadeFor = 'v4.1.0'
+    Check ((Invoke-SquadalaV4Start $kit $src41 6>$null) -eq 0) 'new version: its first start: exit 0'
+    $lost = @($mine | Where-Object { (Read-Text (Join-Path $newHome $_)) -ne "mine: $_" })
+    Check (-not $lost) "new version: the player's files are in the new folder (not: $($lost -join ', '))"
+    Check ((Read-Text (Join-Path $newHome 'coop-bans.txt')) -eq 'already there') 'new version: a file already there is not written over'
+    Check (-not (Test-Path (Join-Path $newHome 'coop-start-merge.txt'))) 'new version: a run''s output is not carried'
+    Check ((Read-Text (Join-Path $oldHome 'player-key.txt')) -eq 'mine: player-key.txt') 'new version: the folder before is left as it is'
+
     # --- 16. design-v4-kit-mods P1: the kit's own mods switched on with Longshot's own `mod enable` ---
     $env:SQUADALA_LOCALAPPDATA = $lad
     $env:SQUADALA_HOME = Join-Path $root 'home4\Squadala'
@@ -526,6 +561,58 @@ public static class FakeLongshot {
     $cl = @((Read-Text $calls) -split "`n" | Where-Object { $_ })
     Check ($n -eq 1 -and $cl.Count -eq 2 -and $cl[1] -eq "7:mod|--profile|$p4|--output|json|enable|local/OoT Character Select") "p1 space id: one argument, the other id still on, an absent folder skipped [$($cl -join ' / ')]"
     Check ((Get-SquadalaModEntry $p4 'OoT Character Select').On -and $null -eq (Get-SquadalaModEntry $p4 'coop-puppet')) 'p1: the failed id is left as it was'
+    # (g) fix-native-tabs-cs: the kit's Character Select copy brings an ExeFS patch that waits for the player's yes
+    # (Longshot 4.1, a mod without mod.toml too): accepted with Longshot's own hash before the build. A folder without
+    # exefs asks nothing (no call); one accepted already is left; a refusal is one line and the start goes on.
+    Set-P1Profile ''
+    $csKit = Join-Path $p4 'mods\OoT Character Select'
+    Remove-Item -LiteralPath $csKit -Recurse -Force -ErrorAction SilentlyContinue
+    Write-File (Join-Path $csKit 'romfs\x.txt') 'x'
+    $exeP = Join-Path $v4dir 'Longshot.exe'
+    $kitF = @('OoT Character Select', 'coop-puppet')
+    Check ((Approve-SquadalaKitModCode $exeP $p4 'c' $kitF 6>$null) -eq 0 -and -not (Test-Path -LiteralPath $calls)) 'code (g): no exefs, no call'
+    Write-File (Join-Path $csKit 'exefs\E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348.ips') 'ips'
+    # (fix-owner5b-u3, review CHANGES 1: the kit accepts only its own code, pinned: Character Select's code_sha256=)
+    $gKit = Join-Path $root 'g-kit'
+    $gIps = (Get-FileHash -LiteralPath (Join-Path $csKit 'exefs\E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348.ips') -Algorithm SHA256).Hash.ToLowerInvariant()
+    Write-File (Join-Path $gKit 'hookshot\CHARACTER-SELECT.txt') ("release=v1`nurl=https://example.invalid/cs`nzip=CS.zip`nzip_sha256=$('0' * 64)`nzip_folder=CS/mods/OoT Character Select`nfolder=OoT Character Select`noverlay_url=https://example.invalid/c.json`noverlay_sha256=$('1' * 64)`ncode_sha256=$gIps`n")
+    $asks = '[{"id": "local/coop-puppet", "kind": "manual", "trust": {"accepted": true, "asks": false}, "sha256": null}, {"id": "local/OoT Character Select", "kind": "files", "trust": {"accepted": false, "asks": true}, "sha256": "ab12"}]'
+    $env:FAKE_INSTALLED = $asks
+    $said = @(Approve-SquadalaKitModCode $exeP $p4 'c' $kitF 6>&1)
+    Check ("$($said[-1])" -eq '0' -and -not ((Read-Text $calls) -match '\|allow\|') -and ((($said | ForEach-Object { "$_" }) -join "`n") -match 'code the kit did not put there')) 'code (g): no kit pin (no code_sha256): not accepted by the kit, said'
+    Remove-Item -LiteralPath $calls -Force
+    Write-File (Join-Path $csKit 'exefs\other.ips') 'foreign'
+    $said = @(Approve-SquadalaKitModCode $exeP $p4 'c' $kitF $gKit 6>&1)
+    Check ("$($said[-1])" -eq '0' -and -not ((Read-Text $calls) -match '\|allow\|') -and ((($said | ForEach-Object { "$_" }) -join "`n") -match 'did not put there \(other\.ips\)')) 'code (g): a foreign .ips beside the kit''s code: no allow call, the file named'
+    Remove-Item -LiteralPath (Join-Path $csKit 'exefs\other.ips') -Force
+    Remove-Item -LiteralPath $calls -Force
+    $packIps = Join-Path $PSScriptRoot '..\..\puppet_pack\charsel\data\charsel-native.ips'
+    Check ((Get-FileHash -LiteralPath $packIps -Algorithm SHA256).Hash.ToLowerInvariant() -eq $script:SquadalaPackCodeSha256) 'code (g): the pack''s pinned code is charsel-native.ips as the repo has it'
+    $said = @(Approve-SquadalaKitModCode $exeP $p4 'c' $kitF $gKit 6>&1)
+    $cl = @((Read-Text $calls) -split "`n" | Where-Object { $_ })
+    Check ("$($said[-1])" -eq '1' -and $cl.Count -eq 2 -and $cl[0] -eq "6:mod|--profile|$p4|--output|json|installed" -and $cl[1] -eq "10:mod|--profile|$p4|--output|json|allow|local/OoT Character Select|--yes|--sha256|ab12") "code (g): installed, then allow with Longshot's hash [$($cl -join ' / ')]"
+    Check ((($said | ForEach-Object { "$_" }) -join "`n") -match 'OoT Character Select: its code patch accepted') 'code (g): said'
+    Remove-Item -LiteralPath $calls -Force
+    $env:FAKE_INSTALLED = $asks.Replace('"accepted": false, "asks": true', '"accepted": true, "asks": false')
+    $n = Approve-SquadalaKitModCode $exeP $p4 'c' $kitF $gKit 6>$null
+    Check ($n -eq 0 -and @((Read-Text $calls) -split "`n" | Where-Object { $_ }).Count -eq 1) 'code (g): accepted already: no allow'
+    Remove-Item -LiteralPath $calls -Force
+    $env:FAKE_INSTALLED = $asks
+    $env:FAKE_ALLOW_FAIL = 'local/OoT Character Select'
+    $said = @(Approve-SquadalaKitModCode $exeP $p4 'c' $kitF $gKit 6>&1)
+    $env:FAKE_ALLOW_FAIL = ''
+    Check ("$($said[-1])" -eq '0' -and ((($said | ForEach-Object { "$_" }) -join "`n") -match 'OoT Character Select: its code patch was not accepted \(content_changed: local/OoT Character Select: its files are not the ones shown\)\. Accept it in the Mods tab\.')) 'code (g): refused: one line, the start goes on'
+    # (the start: the kit's mods' code accepted after their switch, before the one build; here the pack's own exefs)
+    Set-P1Profile '{"id": "local/coop-puppet", "path": "mods/coop-puppet", "on": true}' -Folder
+    New-Item -ItemType Directory -Force -Path (Join-Path $p4 'mods\coop-puppet\exefs') | Out-Null
+    Copy-Item -LiteralPath $packIps -Destination (Join-Path $p4 'mods\coop-puppet\exefs\x.ips') -Force   # (the kit's own pack code)
+    $env:FAKE_INSTALLED = '[{"id": "local/coop-puppet", "kind": "files", "trust": {"accepted": false, "asks": true}, "sha256": "cd34"}]'
+    $r = Invoke-P1Start
+    $env:FAKE_INSTALLED = ''
+    Remove-Item -LiteralPath (Join-Path $p4 'mods\coop-puppet\exefs') -Recurse -Force
+    $cl = @((Read-Text $calls) -split "`n" | Where-Object { $_ } | ForEach-Object { ((($_ -replace '^\d+:', '') -split '\|') | Where-Object { $_ -in 'installed', 'allow', 'build', 'play' }) -join '' })
+    Check ($r.Code -eq '0' -and (($cl | Where-Object { $_ }) -join ',') -eq 'installed,allow,build,play') "code (g): the start accepts before its build [$($cl -join ',')]"
+    Remove-Item -LiteralPath $csKit -Recurse -Force -ErrorAction SilentlyContinue
     # --- 17. design-v4-kit-mods P3: the randomizer on Longshot 4 (OOTRR into <home>\tools\ootrr, seeds in profile\mods) ---
     # (a stand-in ootrr.exe, compiled here: 'shuffle 1 1' ends with 0 as OOTRR's does; zipped as a release with its SHA-256)
     $oSrc = Join-Path $root 'fake-ootrr'
@@ -717,7 +804,7 @@ public static class FakeLongshot {
 } finally {
     $env:OOT_COOP_HS_CACHE = $had.V
     $env:SQUADALA_LOCALAPPDATA = $had.L; $env:SQUADALA_HOME = $had.H; $env:OOT_COOP_DESKTOP = $had.D; $env:LONGSHOT_CACHE = $had.C
-    $env:FAKE_BUILD_EXIT = ''; $env:FAKE_BUILD_MAKES = ''; $env:FAKE_ENABLE_FAIL = ''; $env:FAKE_BUILD_TABLE = ''
+    $env:FAKE_BUILD_EXIT = ''; $env:FAKE_BUILD_MAKES = ''; $env:FAKE_ENABLE_FAIL = ''; $env:FAKE_BUILD_TABLE = ''; $env:FAKE_INSTALLED = ''; $env:FAKE_ALLOW_FAIL = ''
     Start-Sleep -Milliseconds 300
     # (the fake Longshot.exe kept for P4's one-copy step below, in its folder, removed with it)
     $fakeP4Dir = Join-Path ([System.IO.Path]::GetFullPath($env:TEMP)) "oot-p4-cs-$PID\fake"
@@ -1112,6 +1199,42 @@ nup.write_nup(sys.argv[2], [(0x0100F2C0115B6000, 0, nup.KIND_BASE, base), (0x010
     Start-Sleep -Milliseconds 300
     Remove-Item -LiteralPath $csRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
+# owner5c symptom 2: the v4 start puts your own tunic files into the profile's co-op pack (Set-SquadalaSelfTunic), as
+# the 0.13 start's Use-KitPuppetPack: without the own tile the game's start merge leaves Character Select's Link models
+# on the game's shared tunic and your colour never shows on your own Link.
+$stRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('sq-selftunic-' + [guid]::NewGuid().ToString('N'))
+try {
+    $stProfile = Join-Path $stRoot 'profile'
+    $stPack = Join-Path $stProfile 'mods\coop-puppet'
+    $stTile = Join-Path $stPack 'romfs\Tex\Angin_Tile_S_Alb.bntx.zs'
+    $savedColor = $env:LICHII_COOP_COLOR; $savedSelf = $env:LICHII_COOP_SELF_TUNIC; $savedTunics = $env:LICHII_COOP_TUNICS
+    Remove-Item env:LICHII_COOP_TUNICS -ErrorAction SilentlyContinue
+    $env:LICHII_COOP_SELF_TUNIC = 'stale'
+    Check ((Set-SquadalaSelfTunic $stProfile -Quiet) -eq '' -and -not $env:LICHII_COOP_SELF_TUNIC) 'self tunic v4: no pack in the profile: nothing, the switch cleared'
+    Write-File (Join-Path $stPack 'coop_self\green.Angin_Tile_S_Alb.bntx.zs') 'GREENS'
+    Write-File (Join-Path $stPack 'coop_self\red.Angin_Tile_S_Alb.bntx.zs') 'REDS'
+    Write-File (Join-Path $stPack 'coop_look\green.bin') 'LOOK'
+    Write-File (Join-Path $stPack 'coop_puppet.json') ('{"tunics":{"green":"x","red":"y"},"look_files":{"green":"coop_look/green.bin"},' +
+        '"self_files":{"green":{"Tex/Angin_Tile_S_Alb.bntx.zs":"coop_self/green.Angin_Tile_S_Alb.bntx.zs"},' +
+        '"red":{"Tex/Angin_Tile_S_Alb.bntx.zs":"coop_self/red.Angin_Tile_S_Alb.bntx.zs"}}}')
+    $env:LICHII_COOP_COLOR = 'red'
+    Check ((Set-SquadalaSelfTunic $stProfile -Quiet) -eq 'green' -and (Read-Text $stTile) -eq 'GREENS' -and $env:LICHII_COOP_SELF_TUNIC -eq 'green') 'self tunic v4: the pack paints: green''s own tile put in whatever the colour, LICHII_COOP_SELF_TUNIC green'
+    Remove-Item -LiteralPath (Join-Path $stPack 'coop_look\green.bin')
+    Check ((Set-SquadalaSelfTunic $stProfile -Quiet) -eq 'red' -and (Read-Text $stTile) -eq 'REDS') 'self tunic v4: an older pack (no green.bin): your colour''s tile'
+    $env:LICHII_COOP_COLOR = $savedColor; $env:LICHII_COOP_SELF_TUNIC = $savedSelf; $env:LICHII_COOP_TUNICS = $savedTunics
+} finally { Remove-Item -LiteralPath $stRoot -Recurse -Force -ErrorAction SilentlyContinue }
+# review-owner5c-u5 (1): a make that ends DURING the build is switched in by Invoke-SquadalaBuilder's
+# Update-SquadalaPackMake (Done set there); the own tunic files go in after the build whenever a make ran, not only
+# when it still ran after the build. Checked on the start's code: after the build, a Set-SquadalaSelfTunic call guarded
+# by $pack alone, not inside the "$pack -and -not $pack.Done" wait block.
+$stAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $scripts 'longshot-install.ps1'), [ref]$null, [ref]$null)
+$stFn = $stAst.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-SquadalaV4Start' }, $true)
+$stBuild = $stFn.Body.Find({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Invoke-SquadalaBuilder' }, $true)
+$stAfter = @($stFn.Body.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Set-SquadalaSelfTunic' -and $n.Extent.StartOffset -gt $stBuild.Extent.StartOffset }, $true))
+$stGuards = @($stAfter | ForEach-Object {
+    $p = $_.Parent; while ($p -and -not ($p -is [System.Management.Automation.Language.IfStatementAst])) { $p = $p.Parent }
+    if ($p) { $p.Clauses[0].Item1.Extent.Text.Trim() } else { '' } })
+Check ($stAfter.Count -ge 1 -and ($stGuards -contains '$pack') -and -not ($stGuards | Where-Object { $_ -match 'Done' })) 'self tunic v4: after the build whenever a make ran (also a make that ended during the build, Done already)'
 # --- fix-shader-prepare-retry: a shader preparation that stopped is tried once more, never in a loop ----------------
 $srRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("squadala-sr-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
 try {

@@ -159,6 +159,7 @@ struct Session {
     int players = 0;           // in the session, this one included (0: not known)
     std::string code;          // the invite code (hosting), or the answer code (kWaitHost)
     bool code_done = false;    // hosting: the code's making ended (an empty `code` then: none could be made)
+    bool no_code = false;      // hosting: this session makes no invite code at all (local co-op: this PC's games only)
     std::vector<std::string> lines;   // what it is doing or what went wrong, in plain words
     std::string password;      // the host's join password while it hosts ("" none): shown on A, never logged
     std::vector<std::string> asking;  // who asks to join this host now, oldest first (CoopLobby::Asking)
@@ -249,6 +250,9 @@ struct View {
     std::string change;        // the prompts' words; "": no such prompt
     std::string confirm;
     std::string back;
+    // design-menu-ux 3.4.3: open at the END of the rows and stay there while rows are added, unless the player scrolled
+    // (the chat). The v4 window's `page` field `end` (G6); the native list windows the rows itself (CoopLobbyTab).
+    bool end = false;
 };
 
 class Menu {

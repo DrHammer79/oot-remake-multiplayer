@@ -81,6 +81,7 @@ inline constexpr const char* kNoColourOptions = "This character has no colour op
 inline constexpr std::size_t kCharacterGroup = 4;
 inline constexpr std::size_t kLinkModGroup = 5;   // (look-link-cs: Character Select's options on Link)
 inline constexpr std::size_t kNaviGroup = 6;      // (row 316: your Navi's colours, on every character)
+inline constexpr std::size_t kHorseGroup = 7;     // (your Epona's colours, on every character)
 
 // The preset colours, after the game's own (unset): CoopColors' names.
 const std::vector<std::string>& Presets();

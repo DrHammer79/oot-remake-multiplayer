@@ -74,7 +74,7 @@ Squadala home is `%LOCALAPPDATA%\Squadala` (Linux `~/.local/share/squadala`):
 | `longshot-<tag>/Longshot.exe` | our program |
 | `longshot-<tag>/builds/<name>/` | the game the builder made |
 | `longshot-<tag>/squadala/` | the module home: `hookshot_coop`, `coop.ini`, our data (patch-v4 0027) |
-| `profile/` | `profile.json`, `settings/`, `saves/`, `mods/` (the puppet pack is a mod here) |
+| `profile/` | `profile.json`, `settings/`, `saves/`, `mods/` (the puppet pack is a mod here; every module reader of the pack's files, from the forms menu to rooms, maps and the HUD, looks in this `mods/` through `CoopProfileMods::ModsDir`) |
 | `install.json` | what was found and made, with the program's SHA-256 |
 
 The module home sits two folders above the game program because a profile with accepted code mods plays
@@ -200,7 +200,7 @@ module owns the selection and the page wins over the window's focus.
 | 0004 title Host/Join, 0030 pause tab, 0018 map state | native, as 0.13 (patch-v4 0017) |
 | 0012, 0031 menu tabs and column | the Squadala window |
 | 0019 menu picture | shapes are drawn in the window; the live Link is shown in the game beside it, camera from patch-v4 0018 |
-| 0022 typing | a real text field; the whole text is sent (`coop_menu_set_text`) |
+| 0022 typing | a real text field; the whole text is sent (`coop_menu_set_text`). The in-game chat box (T) keeps `hos_coop_key` / `hos_coop_char` / `hos_coop_keys_taken`: patches-v4 0041 offers the window's keys and typed text to the module first (Windows and Linux) |
 | 0028 skip title | v4's own setting. When it is on the title is passed by: Host and Join are in the pause tab and the window, and Co-op Settings says so |
 | 0032 settings | the game's own settings through the bridge (patch-v4 0019) |
 | 0037 Longshot Settings | the window opens Longshot's menu |
@@ -212,7 +212,10 @@ module owns the selection and the page wins over the window's focus.
 
 `mods/squadala-ui/` is the source. `tools/squadala_ui_mod.py` copies it into the patched tree as `game/mods/squadala`,
 so the game and the builder both embed it (the builder checks ipc endpoints against its own copy). It adds files only,
-needs no prompt, and a change to it needs a new program and game build to ship.
+needs no prompt, and a change to it needs a new program and game build to ship. The squadala-builder workflow copies
+it into the tree it builds and writes its stamp (`squadala_ui_mod.py --stamp`) into squadala-builders.json as
+`squadala_ui`; `make_kit_hookshot.ps1 -Builders` refuses a list without this repo's stamp. A game whose window never
+connects logs "Squadala window: no client after 30 s" once.
 
 ## 4. Phase P4 (design-longshot4-p4)
 
@@ -230,9 +233,9 @@ needs no prompt, and a change to it needs a new program and game build to ship.
 | G1 host functions and host save | R1, 2.1 | 0008, 0025 | 0022 |
 | G2 voice | 2.2 | 0009, 0033 | 0023 |
 | G3 pads, local co-op, split screen | 2.3 | 0015, 0016, 0050, 0047 | 0029 |
-| G4 camera and textures | 2.4, 2.5 | 0040, 0043, 0020 | 0024 |
+| G4 camera and textures | 2.4, 2.5 | 0040, 0043, 0020, 0001 (scene camera) | 0024, 0034 |
 | G5 crash report | 2.7 | 0027 | 0025 |
-| G6 two renderer rows | 2.8 | 0077, 0061 | 0034, 0035 |
+| G6 two renderer rows | 2.8 | 0077, 0061 | 0035, 0036 |
 | G7 Mods page, start merge, shared cache | 2.9 | 0011, 0073, 0035 | 0026 |
 
 **2.1 Host save.** The staged-save code is still in `host/nn_fs.c`; the save root is the profile's `saves/`. The guest
@@ -256,12 +259,12 @@ list is not offered, and co-op's own log lines are left out of what a report wou
 
 **2.8 Two renderer rows.** v4 still has both causes, so both are fixed in the host, not inside the draw job (whose
 sites lose the GPU device on v4, as v3 0077 placed them).
-- Row 502 (crash when putting on a tunic, v3 0077), patch-v4 0034: the game still ends a null command buffer when two
+- Row 502 (crash when putting on a tunic, v3 0077), patch-v4 0035: the game still ends a null command buffer when two
   jobs share overflow slot 0, and v4's `n_nvnCommandBufferEndRecording` (`host/nvn_native.c`) used it without a check.
   Every `nvnCommandBuffer*` call now goes through one null guard: a null buffer's end returns an empty recording, the
   other calls do nothing, and one log line ("row 502 guard") names which of the two slot counts was behind it. The two
   jobs still share the slot for that frame, so one pass may miss a frame.
-- Row 379 (a flash when the pause menu opens, v3 0061), patch-v4 0035: after a GPU buffer write v4 still uploads a
+- Row 379 (a flash when the pause menu opens, v3 0061), patch-v4 0036: after a GPU buffer write v4 still uploads a
   drawn image whole over what was drawn (`gpu/vk/vk_texture.cpp`) and leaves out write-backs over 1 MB
   (`vk_memory.cpp`). 0061's "only the parts written" is applied to both write histories, the B-tree one v4 uses by
   default included; one count line ("vk: drawn parts (row 379)"). Tests: `tools/hookshot/drawn_writeback_test.py`.

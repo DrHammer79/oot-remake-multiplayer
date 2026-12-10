@@ -42,10 +42,29 @@ inline std::filesystem::path ProfileFromEnv() {
 }
 // The pack's row name (relative to the mods folder the game reads, '/' between parts).
 inline std::string PackName() { return ProfileFromEnv().empty() ? kPackV3 : kPackV4; }
+// The folder whose subfolders are the mods the game reads (the pack's coop_puppet.json, coop_rooms.txt, coop_maps.txt,
+// coop_hud, the Character Select mod): v4 <profile>/mods, v3 <game_dir>/mods/contents/<title id>. Every reader of the
+// pack's files looks here (lichii/hook/coop_pack_dir.h), never at a folder of its own (fix-form-menu-access: on v4 the
+// module's readers looked in <game>/mods/contents/<title id>, found no pack, and the forms menu never opened).
+inline std::filesystem::path ModsDir(const std::filesystem::path& game_dir) {
+    if (const std::filesystem::path profile = ProfileFromEnv(); !profile.empty()) return profile / "mods";
+    return game_dir / "mods" / "contents" / "0400486024DEC000";
+}
+// The mods folder as Longshot's loader finds it (Hookshot host/mods.c): HOS_MODS, else v4 <profile>/mods, else
+// <game_dir>/mods. Its own files live here: coop-mods.list (v3), coop-one-time-keys.txt (merge_tables.py writes it to
+// --profile's mods on v4). One rule for every reader (coop_mods_runtime ModsRoot, the one-time list in coop_hookshot;
+// fix-form-menu-access-2: the one-time list was read from <game>/mods on v4, where it never is).
+inline std::filesystem::path LoaderModsDir(const std::filesystem::path& game_dir) {
+    if (const char* mods = std::getenv("HOS_MODS"); mods != nullptr && *mods != '\0') {
+        const std::string s(mods);
+        return std::filesystem::path(std::u8string(s.begin(), s.end()));
+    }
+    if (const std::filesystem::path profile = ProfileFromEnv(); !profile.empty()) return profile / "mods";
+    return game_dir / "mods";
+}
 // The pack's folder: v4 <profile>/mods/coop-puppet, v3 under `game_dir`.
 inline std::filesystem::path PackDir(const std::filesystem::path& game_dir) {
-    if (const std::filesystem::path profile = ProfileFromEnv(); !profile.empty()) return profile / "mods" / kPackV4;
-    return game_dir / "mods" / "contents" / "0400486024DEC000" / "coop-puppet";
+    return ModsDir(game_dir) / kPackV4;   // (the folder is coop-puppet on both)
 }
 
 struct Entry {
@@ -100,6 +119,39 @@ std::filesystem::path GameFile(const std::filesystem::path& profile);
 // call came (an older game), and the Loader's own read at its start stands in.
 void SetBoot(List list);
 std::optional<List> Boot();
+
+// owner5b 5c (fix-owner5b-u3): Longshot 4 writes no <game>/exefs_patches.txt (the v3 build list): it builds every code
+// mod into the game behind a switch, on while the mod is on and its ExeFS is accepted (<profile>/trust.json "granted"
+// has "exefs"; host log "mods: local/OoT Character Select: ExeFS ...: built into the game behind a switch: on"). Read
+// as the v3 list, the module took Character Select's code as absent (P1 26874 "a Characters tab's code in the game
+// ...: no"), so the - strip's row was laid out for three game tabs while his Characters tab drew (a "???" tab among
+// ours), and the Customize home and the randomizer's Characters layouts went the same wrong way. The same list in
+// exefs_patches.txt's format ("<mod>\t<file>\t<hash>\t<kind>\t<note>", '#' a comment) from `list` (the boot list):
+// each entry on, with a manual folder holding code files (HasCode): kind "code" when trust.json grants it exefs, else
+// "other" (not applied). Empty for no profile or a list that is not ok. Never writes.
+std::string BuiltCodeList(const std::filesystem::path& profile, const List& list);
+
+// The module's own switches (CoopMods::Loader::AskOn: a randomizer seed, the seed gate) asked while no Squadala window
+// could make them: a game the kit starts has no window, so they wait for the next start, whose boot call
+// (CoopStartMerge::BootSwitches) makes them in profile.json before the game reads it. One a line,
+// "on<TAB><id><TAB><path>" or "off<TAB><id><TAB><path>" (path: the entry's "mods/<folder>"); the last line of an id wins.
+// In <profile>/squadala/ (CoopStartMerge::SavedHome), each profile its own (local co-op's profileB-D too).
+inline constexpr const char* kSwitchFile = "coop-switch.txt";
+struct Switch {
+    std::string id;
+    std::string path;
+    bool on = false;
+};
+std::filesystem::path SwitchFile(const std::filesystem::path& profile);
+std::vector<Switch> ParseSwitches(std::string_view text);
+std::string SwitchesText(const std::vector<Switch>& switches);
+std::vector<Switch> ReadSwitches(const std::filesystem::path& profile);
+// One switch added to the profile's file (an earlier one of the same id replaced). false and `error`: not written.
+bool AskAtStart(const std::filesystem::path& profile, const Switch& s, std::string* error);
+// Those ids taken out of the profile's file (the file removed when none is left): a switch made since (the window, the
+// page's SetOn, profile.json has it now) is the last choice, so the next boot must not make an older ask. true when
+// there was nothing to take out; false and `error`: the file could not be written.
+bool ForgetAtStart(const std::filesystem::path& profile, const std::vector<std::string>& ids, std::string* error);
 
 }  // namespace CoopProfileMods
 #endif

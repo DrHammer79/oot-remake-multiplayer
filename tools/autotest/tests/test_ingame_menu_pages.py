@@ -107,10 +107,11 @@ class PageShown(unittest.TestCase):
             return {"menu": {"minus": minus or {"open": False}, "coop": coop or {"open": False}}}
         self.assertIsNone(T.page_shown(st()))
         self.assertIsNone(T.page_shown({}))
-        for view, page in (("main", "main"), ("join", "join"), ("host", "host"), ("lan", "find")):
-            self.assertEqual(T.page_shown(st({"open": True, "tab": "multiplayer", "view": view})), ("minus", page))
-        native = st({"open": True, "tab": "multiplayer", "view": "menu"}, {"open": True, "page": "settings"})
-        self.assertEqual(T.page_shown(native), ("minus", "settings"))   # (Settings and look: co-op's page natively)
+        # (G3b: the - menu's view is "main" always; a page of the tree other than main is co-op's own page natively)
+        self.assertEqual(T.page_shown(st({"open": True, "tab": "multiplayer", "view": "main"})), ("minus", "main"))
+        for page in ("join", "host", "settings", "set-you", "difficulty"):
+            native = st({"open": True, "tab": "multiplayer", "view": "main"}, {"open": True, "page": page})
+            self.assertEqual(T.page_shown(native), ("minus", page))
         self.assertEqual(T.page_shown(st(None, {"open": True, "page": "join"})), ("longshot", "join"))
         self.assertIsNone(T.page_shown(st({"open": True, "tab": "lobby", "view": "main"})))   # (not Multiplayer)
         self.assertEqual(T.MINUS_OPEN_FRAMES, 300)   # (F1's run: kMostMs 8000 at 30 fps, and 2 s over)
@@ -118,14 +119,17 @@ class PageShown(unittest.TestCase):
     def test_minus_pages_are_the_fakes_and_the_modules(self):
         import test_menu_pages as T
         from fakes import menu_pages as F   # (ingame/fakes)
-        self.assertEqual(sorted(T.MINUS_PAGES), sorted(F.MINUS_VIEW))
-        self.assertTrue(set(T.MINUS_PAGES) <= set(hookshot.MENU_PAGES))
+        self.assertEqual(sorted(T.MINUS_PAGES), sorted(hookshot.MENU_PAGES))
+        # (G3b: ShowRunPage opens any page of the tree, as its button would: the page's enum, TreeFollow takes it)
         src = read("hookshot/src/coop_pause_tab_module.cpp")
         run = src[src.index("void ShowRunPage(int page) {"):]
         run = run[:run.index("\n}\n")]
-        for p in T.MINUS_MENU_PAGES[4:]:   # (the groups: Co-op settings, then the page)
-            enum = "".join(w.capitalize() for w in p.split("-"))
-            self.assertIn("case P::k%s:" % enum, run, "ShowRunPage has no %r" % p)
+        self.assertIn("static_cast<P>(page)", run)
+        self.assertIn("g_tree_go", run)
+        # (B one page back in the fake: a group's parent is a page of the tree, and every page has a parent chain to main)
+        for page, parent in F.PARENT.items():
+            self.assertIn(page, T.MINUS_PAGES)
+            self.assertIn(parent, T.MINUS_PAGES)
 
     def test_minus_frames_cite_the_module(self):
         src = read("hookshot/src/coop_players_open.h")

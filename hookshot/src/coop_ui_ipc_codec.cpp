@@ -201,25 +201,73 @@ std::optional<int> InputEvent(std::string_view ev) {
     return std::nullopt;
 }
 
-static std::string PageBody(int tab, const HosCoopMenuPage& p) {
-    std::string s = "\"tab\":" + std::to_string(tab) + ",\"rows\":[";
+static std::string RowJson(const HosCoopMenuRow& r, std::uint8_t tint) {
+    std::string s = "{\"name\":" + Str(r.name) + ",\"value\":" + Str(r.value) + ",\"kind\":" + std::to_string(r.kind) +
+                    ",\"on\":" + std::to_string(r.on) + ",\"left\":" + std::to_string(r.left) +
+                    ",\"right\":" + std::to_string(r.right) + ",\"fixed\":" + std::to_string(r.fixed);
+    if (tint != 0) s += ",\"tint\":" + std::to_string(tint);
+    return s + "}";
+}
+
+// (a row the player cannot select: history on an `end` page, which the budget may drop)
+static bool TextRow(const HosCoopMenuRow& r) {
+    return r.kind == HOS_COOP_MENU_HEADING || r.kind == HOS_COOP_MENU_NOTE;
+}
+
+// cut: the rows dropped at the front (kPageBudget).
+static std::string PageBody(int tab, const HosCoopMenuPage& p, const PageExtra* x, int* cut) {
     const int n = p.rows != nullptr && p.rows_n > 0 ? p.rows_n : 0;
+    const auto tint_of = [x](int i) -> std::uint8_t {
+        return x != nullptr && static_cast<std::size_t>(i) < x->tint.size() ? x->tint[static_cast<std::size_t>(i)] : 0;
+    };
+    std::vector<std::string> rows;
+    rows.reserve(static_cast<std::size_t>(n));
+    std::size_t bytes = 0;
+    bool player_tint = false;
     for (int i = 0; i < n; ++i) {
-        const HosCoopMenuRow& r = p.rows[i];
-        if (i > 0) s.push_back(',');
-        s += "{\"name\":" + Str(r.name) + ",\"value\":" + Str(r.value) + ",\"kind\":" + std::to_string(r.kind) +
-             ",\"on\":" + std::to_string(r.on) + ",\"left\":" + std::to_string(r.left) +
-             ",\"right\":" + std::to_string(r.right) + ",\"fixed\":" + std::to_string(r.fixed) + "}";
+        const std::uint8_t t = tint_of(i);
+        player_tint = player_tint || (t >= 1 && t <= 16);
+        rows.push_back(RowJson(p.rows[i], t));
+        bytes += rows.back().size() + 1;
     }
-    s += "],\"selected\":" + std::to_string(p.selected) + ",\"typing\":" + std::to_string(p.typing ? 1 : 0) +
+    // design-menu-ux 3.3: an `end` page (the chat) over the budget drops its oldest messages: a row, then the untinted
+    // NOTE rows under it (the text of the message whose name row went), until it fits or a selectable row is first.
+    int first = 0;
+    const bool end = x != nullptr && x->end;
+    while (end && bytes > kPageBudget && first < n && TextRow(p.rows[first])) {
+        do {
+            bytes -= rows[static_cast<std::size_t>(first)].size() + 1;
+            ++first;
+        } while (first < n && p.rows[first].kind == HOS_COOP_MENU_NOTE && tint_of(first) == 0);
+    }
+    if (cut != nullptr) *cut = first;
+    std::string s = "\"tab\":" + std::to_string(tab) + ",\"rows\":[";
+    for (int i = first; i < n; ++i) {
+        if (i > first) s.push_back(',');
+        s += rows[static_cast<std::size_t>(i)];
+    }
+    const int selected = p.selected >= first ? p.selected - first : p.selected < 0 ? p.selected : -1;
+    s += "],\"selected\":" + std::to_string(selected) + ",\"typing\":" + std::to_string(p.typing ? 1 : 0) +
          ",\"help_title\":" + Str(p.help_title) + ",\"help\":" + Str(p.help) + ",\"hint\":" + Str(p.hint) +
          ",\"gold\":" + Str(p.gold) + ",\"change\":" + Str(p.change) + ",\"confirm\":" + Str(p.confirm) +
          ",\"back\":" + Str(p.back);
+    if (end) s += ",\"end\":1";
+    if (first > 0) s += ",\"cut\":" + std::to_string(first);
+    if (player_tint) {
+        s += ",\"tint_rgb\":[";
+        for (std::size_t k = 0; k < x->player_rgb.size(); ++k) {
+            char hex[8];
+            std::snprintf(hex, sizeof hex, "#%06x", static_cast<unsigned>(x->player_rgb[k] & 0xFFFFFFu));
+            if (k > 0) s.push_back(',');
+            s += "\"" + std::string(hex) + "\"";
+        }
+        s += "]";
+    }
     return s;
 }
 
-std::string PageJson(int tab, std::uint64_t rev, const HosCoopMenuPage& page) {
-    return "{\"t\":\"page\",\"rev\":" + std::to_string(rev) + "," + PageBody(tab, page) + "}";
+std::string PageJson(int tab, std::uint64_t rev, const HosCoopMenuPage& page, const PageExtra* extra) {
+    return "{\"t\":\"page\",\"rev\":" + std::to_string(rev) + "," + PageBody(tab, page, extra, nullptr) + "}";
 }
 
 std::string PictureBody(int tab, bool filled, const HosCoopMenuPicture& picture) {
@@ -300,7 +348,11 @@ bool Session::Receive(std::string_view json) {
         int taken = 0;
         if (ev && tab >= 0 && tab < menu_.tabs()) {
             if (tab != shown_) Show(tab);   // (a press on a tab is on the tab the window shows)
-            taken = menu_.input(tab, *ev, Int(*v, "arg").value_or(0), Int(*v, "arg2").value_or(0)) != 0 ? 1 : 0;
+            int arg = Int(*v, "arg").value_or(0);
+            if ((*ev == HOS_COOP_MENU_SELECT || *ev == HOS_COOP_MENU_CLICK) && tab == shown_ && arg >= 0) {
+                arg += row_cut_;   // (the window's row numbers start after the rows the budget cut)
+            }
+            taken = menu_.input(tab, *ev, arg, Int(*v, "arg2").value_or(0)) != 0 ? 1 : 0;
         }
         out_.Push(Outbox::Kind::kAnswer, Frame("{\"t\":\"input_r\",\"seq\":" + std::to_string(seq) +
                                                 ",\"taken\":" + std::to_string(taken) + "}"));
@@ -310,7 +362,7 @@ bool Session::Receive(std::string_view json) {
     } else if (t == "text") {
         const int row = Int(*v, "row").value_or(-1);
         if (tab >= 0 && tab < menu_.tabs() && row >= 0 && menu_.set_text) {
-            menu_.set_text(tab, row, DecodeUtf8(v->Text("value").value_or("")));
+            menu_.set_text(tab, tab == shown_ ? row + row_cut_ : row, DecodeUtf8(v->Text("value").value_or("")));
         }
     } else if (t == "mods_r") {
         if (menu_.mods) {
@@ -428,9 +480,13 @@ void Session::SendPage(int tab, bool force) {
     p.size = sizeof(HosCoopMenuPage);
     p.selected = -1;
     if (menu_.page(tab, &p) == 0) return;
-    std::string body = PageBody(tab, p);   // (copied at once: the strings hold until the next call)
+    PageExtra extra;
+    const bool has_extra = menu_.page_extra && menu_.page_extra(tab, &extra);
+    int cut = 0;
+    std::string body = PageBody(tab, p, has_extra ? &extra : nullptr, &cut);   // (copied at once: the strings hold until the next call)
     if (!force && body == last_page_) return;
     last_page_ = std::move(body);
+    row_cut_ = cut;
     std::string json = "{\"t\":\"page\",\"rev\":" + std::to_string(++rev_) + "," + last_page_ + "}";
     std::string frame = Frame(json);
     if (frame.empty()) {   // (over 60000 bytes: the rows' help cut; never seen with the module's pages)

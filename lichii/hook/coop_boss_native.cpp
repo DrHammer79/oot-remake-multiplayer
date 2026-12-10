@@ -1251,6 +1251,99 @@ void Table::SetNotBegun(std::vector<std::string> bodies) {
     not_begun_ = std::move(bodies);
 }
 
+void Table::SetPartsDying(std::vector<std::uint64_t> bosses) {
+    std::lock_guard lock(mutex_);
+    parts_dying_ = std::move(bosses);
+}
+
+bool Table::PartDying(const Entry& e) const {
+    return e.role == Role::copy && !e.dying && !e.plain &&
+           std::find(parts_dying_.begin(), parts_dying_.end(), e.actor) != parts_dying_.end();
+}
+
+bool Table::HoldsForParts(Entry& e, bool read, std::int32_t now) {
+    if (!PartDying(e)) {
+        if (e.part_hold_since != 0 && !e.part_hold_spent) {
+            Note(e.name + ": its part is gone here after " + std::to_string(steps_ - e.part_hold_since) +
+                 " frames: the owner's changes go in");
+        }
+        e.part_hold_since = 0;
+        e.part_hold_spent = false;
+        e.part_hold_verb.reset();
+        return false;
+    }
+    if (e.part_hold_spent) {
+        return false;
+    }
+    if (e.part_hold_since == 0) {
+        e.part_hold_since = std::max<std::uint64_t>(steps_, 1);
+        e.part_hold_verb = read ? std::optional<std::int32_t>(now) : std::nullopt;
+        ++counts_.part_holds;
+        Note(e.name + ": a part of it is dying here: the owner's changes wait until it is gone (fix-discord-u16-b1)");
+    } else if (read && !e.part_hold_verb) {
+        e.part_hold_verb = now;
+    }
+    for (Entry::Due& d : e.due) {
+        d.part_held = true;  // fix-discord-u16-b1-3 (a verb its own game reaches meanwhile: skipped)
+    }
+    const auto reached = !read || !e.part_hold_verb || now == *e.part_hold_verb
+                             ? e.due.end()
+                             : std::find_if(e.due.begin(), e.due.end(), [now](const Entry::Due& d) {
+                                   const auto* brain = std::get_if<BossBrain>(&d.change.what);
+                                   return brain != nullptr && brain->verb == now;
+                               });
+    if (reached != e.due.end()) {
+        // fix-discord-u16-b1-3: its own game went on, with the part still at 0, to the brain verb its owner's went
+        // to (a phase step of its fight, as Twinrova's fusion): its game is past the part, so the owner's changes go
+        // in now. Any other verb of its own keeps the hold.
+        // fix-boss-hold-multiverb: its game is past every held change up to that verb too (as a resync takes the
+        // owner's state now over its queue): they are dropped with it, so an earlier held verb (5 of 5, 6 with its
+        // own at 6) is not forced back and the one it is in not forced again. The first such verb: the owner's
+        // changes after it are new to its game (5, 6, 5 with its own at 5: 6 then 5 go in).
+        const auto end = std::next(reached);
+        if (e.asking == Entry::Asking::due) {
+            e.asking = Entry::Asking::none;  // (its asked change is gone: the call, if made, takes nothing out)
+        }
+        for (auto it = e.due.begin(); it != end; ++it) {
+            if (std::holds_alternative<BossBrain>(it->change.what)) {
+                if (!std::exchange(it->counted, true)) {
+                    ++counts_.brain_came;
+                }
+                ++counts_.brain_already;
+                ++counts_.part_held_already;
+            }
+        }
+        e.due.erase(e.due.begin(), end);
+        e.part_hold_spent = true;
+        ++counts_.part_hold_own;
+        Note(e.name + ": its own game went on (brain verb " + std::to_string(*e.part_hold_verb) + " -> " +
+             std::to_string(now) + ") after " + std::to_string(steps_ - e.part_hold_since) +
+             " frames: the owner's changes go in");
+        return false;
+    }
+    if (steps_ - e.part_hold_since >= kPartHoldSteps) {
+        e.part_hold_spent = true;
+        Note(e.name + ": its dying part still here after " + std::to_string(kPartHoldSteps) +
+             " frames: the owner's changes go in");
+        return false;
+    }
+    return true;
+}
+
+std::vector<std::uint64_t> Table::CopiesHeldForParts() const {
+    std::lock_guard lock(mutex_);
+    std::vector<std::uint64_t> out;
+    if (!brain_on_) {
+        return out;
+    }
+    for (const auto& [bsa, e] : by_bsa_) {
+        if (e.part_hold_since != 0 && !e.part_hold_spent && PartDying(e)) {
+            out.push_back(e.actor);
+        }
+    }
+    return out;
+}
+
 void Table::SetDying(std::vector<std::string> bodies) {
     std::lock_guard lock(mutex_);
     if (bodies == dying_) {
@@ -1316,6 +1409,17 @@ std::vector<std::uint64_t> Table::Actors() const {
     out.reserve(by_bsa_.size());
     for (const auto& [bsa, e] : by_bsa_) {
         if (e.actor != 0) out.push_back(e.actor);
+    }
+    return out;
+}
+
+std::vector<Table::CopyVerb> Table::CopyBrainVerbs() const {
+    std::lock_guard lock(mutex_);
+    std::vector<CopyVerb> out;
+    for (const auto& [bsa, e] : by_bsa_) {
+        if (e.actor != 0 && e.role == Role::copy && e.wanted && e.read_brain) {
+            out.push_back({e.actor, *e.read_brain, e.wanted->brain_verb});
+        }
     }
     return out;
 }
@@ -1645,6 +1749,16 @@ std::vector<std::uint64_t> Table::CopiesRunningOwn() const {
     return out;
 }
 
+std::vector<std::uint64_t> Table::CopiesKeepingOwnKeys() const {
+    std::vector<std::uint64_t> out = CopiesRunningOwn();
+    for (const std::uint64_t held : CopiesHeldForParts()) {
+        if (std::find(out.begin(), out.end(), held) == out.end()) {
+            out.push_back(held);
+        }
+    }
+    return out;
+}
+
 bool Table::CopyInOwnEvent(std::span<const std::string_view> names) const {
     std::lock_guard lock(mutex_);
     if (!brain_on_) {
@@ -1805,6 +1919,7 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
     std::int32_t now = 0;
     const bool read = guest.Read(bsa + addr::kBsaBrainVerb, &now, sizeof now);
     if (read) {
+        e.read_brain = now;  // bsc-watch (CopyBrainVerbs): this read, kept
         SwitchOwnAsks(e, now);
     }
     if (e.start_hold && steps_ - e.start_hold->asked > kOwnStartLapseSteps) {
@@ -1942,6 +2057,10 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
         Resync(e, *e.wanted);
         Note(e.name + ": the copy takes the owner's state again");
     }
+    if (HoldsForParts(e, read, now)) {
+        // fix-discord-u16-b1: a part of it is dying here: the owner's changes (its next phase) wait, kept in order.
+        return false;
+    }
     const bool zero = read && now == 0 && e.wanted->brain_verb != 0 && e.due.empty() && !e.dying && !e.released;
     if (!zero) {
         e.zero_steps = 0;
@@ -1966,8 +2085,13 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
             if (!std::exchange(d.counted, true)) {
                 ++counts_.brain_came;
             }
-            if (d.resync && read && now == brain->verb) {
+            if ((d.resync || d.part_held) && read && now == brain->verb) {
+                // fix-discord-u16-b1-3: also one held for a dying part that its own game took meanwhile (forced
+                // again, its phase would start a second time: another wave of jellyfish).
                 ++counts_.brain_already;
+                if (d.part_held) {
+                    ++counts_.part_held_already;
+                }
                 e.due.pop_front();  // already so
                 continue;
             }
@@ -2473,6 +2597,7 @@ void Table::Reset() {
         slot.store(0, std::memory_order_relaxed);
     }
     not_begun_.clear();
+    parts_dying_.clear();
     dying_.clear();
     shot_ends_.clear();
     stream_notes_ = 0;

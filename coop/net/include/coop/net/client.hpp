@@ -205,6 +205,9 @@ enum class EventKind : std::uint8_t {
   player_joined,   // `player`, `nickname`
   player_left,     // `player`, `nickname` (as it was), `leave_reason`
   player_status,   // `player`, `status_flags`
+  // PLAYER_NAME, after its `message` event: `nickname` is the player's name now, `text` the one before.
+  // With `player` our own number and `rename_refused`, the server kept our old name (`nickname`).
+  player_renamed,
   // Shared flags. flag_state follows the `message` event of a FLAG_STATE
   // (`player` = the host), or of a FLAG_SET this host answered (`player` =
   // our own number); `flags` holds the values to apply, flags() is updated.
@@ -287,7 +290,8 @@ struct Event {
   std::uint8_t channel = 0;           // message, and the four after it
   std::uint8_t player = 0;            // chat, player_*: 1 to 4
   std::string text;                   // chat
-  std::string nickname;               // player_joined, player_left
+  std::string nickname;               // player_joined, player_left, player_renamed
+  bool rename_refused = false;        // player_renamed (our own)
   protocol::LeaveReason leave_reason{};  // player_left; raw value kept
   std::uint8_t status_flags = 0;      // player_status; unknown bits kept
   std::vector<protocol::FlagEntry> flags;    // flag_state, flag_snapshot
@@ -349,6 +353,12 @@ class Client {
   // The join password from the next connection on (the host changed it while
   // this game is in: a reconnect proves the new one). Same thread as service().
   void set_join_password(std::string password) { config_.join_password = std::move(password); }
+  // A new nickname: every HELLO from now on carries it, and a running session is told (PLAYER_NAME). players()
+  // changes when the server's answer is in. False, with nothing changed, for a name no message can carry. A
+  // server that does not know PLAYER_NAME says nothing: the others see the new name from the next join.
+  // Same thread as service().
+  bool set_nickname(const std::string& nickname);
+  const std::string& nickname() const { return config_.hello.nickname; }
   // Says goodbye to the server if connected and stops for good.
   void stop();
 
@@ -557,6 +567,8 @@ class Client {
 
   ClockEstimator clock_;
   std::vector<Player> players_;  // sorted by number
+  std::string hello_name_;              // the nickname the last HELLO carried
+  std::deque<std::string> names_asked_;  // PLAYER_NAMEs sent and not yet answered
   std::deque<Event> events_;
   std::size_t rejected_ = 0;
   bool race_ = false;

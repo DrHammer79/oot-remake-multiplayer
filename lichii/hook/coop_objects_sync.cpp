@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "coop_objects_sync.h"
+
+#include <cstdio>  // std::snprintf (TurnLine)
 #include "coop/protocol/animation_words.hpp"
 #include "coop_core_switches.h"
 #include "coop_sensor_claim.h"
@@ -1113,6 +1115,34 @@ bool UnderCeilingEnemy(const proto::Vec3& enemy, const proto::Vec3& link) {
     return dx * dx + dz * dz <= kCeilingUnderM * kCeilingUnderM && above > 0.0f && above <= kCeilingDropM;
 }
 
+bool IsSkulltula(std::string_view actor) {
+    return actor.starts_with("Enemy_Skulltula") || actor.starts_with("Enemy_Skullwalltula");
+}
+
+float YawDegrees(const Mat3& m) {
+    return std::atan2(m[2], m[8]) * 57.29578f;
+}
+
+bool TurnProbe::Step(const Mat3& now_m, std::uint64_t now_us) {
+    if (!taken) {
+        taken = now_m;  // first sight: the rest it turns from
+        return false;
+    }
+    if (!Turned(QuatOf(*taken), QuatOf(now_m))) {
+        return false;  // under 1 degree from the last taken (a slow turn adds up here)
+    }
+    const bool start = moved_at == 0 || now_us < moved_at || now_us - moved_at >= kTurnRestUs;
+    taken = now_m;
+    moved_at = now_us;
+    return start;
+}
+
+std::string TurnLine(std::uint8_t owner, const Mat3& m, bool ours) {
+    char yaw[16];
+    std::snprintf(yaw, sizeof yaw, "%.1f", YawDegrees(m));
+    return "enemy: skulltula turn owner=" + std::to_string(owner) + " yaw=" + yaw + " side=" + (ours ? "owner" : "copy");
+}
+
 bool IsStunAnimation(std::string_view name) {
     const std::string_view base = AnimationBase(name);
     const std::string_view first = base.substr(0, base.find('_'));
@@ -1813,6 +1843,26 @@ const Sync::Object* Sync::HeldByItsBoss(const Object& o) const {
     return nullptr;
 }
 
+std::vector<std::uint64_t> Sync::BossesWithPartsDying() const {
+    std::vector<std::uint64_t> out;
+    for (const auto& [address, o] : objects_) {
+        // (on this walk only: a part the game deleted stays in objects_ for its grace time, off the walk)
+        // fix-discord-u16-b1-3: a death here only (read alive, then 0), and only kPartDyingUs from it.
+        if (!IsBossPart(o.name) || !o.life || *o.life > 0 || !ZeroIsDeath(o) || !ticked_ ||
+            o.seen_at != last_tick_us_ || o.walk_zero_at == 0 || last_tick_us_ - o.walk_zero_at >= kPartDyingUs) {
+            continue;
+        }
+        const GroupPart* part = PartOf(o.name);
+        for (const auto& [boss_address, boss] : objects_) {
+            if (std::find(part->roots.begin(), part->roots.end(), boss.name) != part->roots.end() &&
+                std::find(out.begin(), out.end(), boss_address) == out.end()) {
+                out.push_back(boss_address);
+            }
+        }
+    }
+    return out;
+}
+
 bool Sync::GoesWithoutDeath(std::uint64_t address, std::uint64_t now_us) {
     const auto it = objects_.find(address);
     if (it == objects_.end()) {
@@ -1889,6 +1939,59 @@ std::vector<CoopDigest::Entry> Sync::DigestEntries() const {
     out.reserve(by_id.size());
     for (auto& [id, e] : by_id) {
         out.push_back(std::move(e));
+    }
+    return out;
+}
+
+std::vector<CoopBossWatch::Read> Sync::BossWatchReads(std::uint64_t now_us) const {
+    std::vector<CoopBossWatch::Read> out;
+    if (self_ == 0) {
+        return out;
+    }
+    for (const auto& [address, o] : objects_) {
+        const GroupPart* part = PartOf(o.name);
+        if (!IsBoss(o.name) && !(part != nullptr && part->own_owner)) {
+            continue;
+        }
+        CoopBossWatch::Read r;
+        r.key = address;
+        r.actor = o.name;
+        const auto owner = owners_.find(o.id);
+        r.owner = owner != owners_.end() ? owner->second.player : 0;
+        r.copy = r.owner != 0 && r.owner != self_;
+        r.event = o.event_until > now_us || o.own_event_until > now_us || o.owner_event_until > now_us;
+        r.dead = o.owner_life_zero || o.dead_at != 0;
+        if (o.animation) {
+            r.anim_ours = std::string(AnimationBase(o.animation->name));
+        }
+        if (const std::string owner_anim = OwnerAnimationNow(o); !owner_anim.empty()) {
+            r.anim_owner = std::string(AnimationBase(owner_anim));
+        }
+        r.life_ours = o.life;
+        r.life_owner = r.copy ? o.owner_life : o.life;
+        // Its parts (PartRules parts naming it as a root): alive here (life read above 0), and alive by their
+        // owners' word (a copy part: not said dead, its owner's last life above 0; a part of ours: as read here).
+        std::int32_t parts = 0, alive_here = 0, alive_owner = 0;
+        for (const auto& [pa, p] : objects_) {
+            const GroupPart* pp = PartOf(p.name);
+            if (pa == address || pp == nullptr || IsBoss(p.name) ||
+                std::find(pp->roots.begin(), pp->roots.end(), std::string_view(o.name)) == pp->roots.end()) {
+                continue;
+            }
+            ++parts;
+            const bool here = p.life && *p.life > 0;
+            alive_here += here ? 1 : 0;
+            const auto po = owners_.find(p.id);
+            const bool copy = po != owners_.end() && po->second.player != self_;
+            const bool there = copy ? !p.owner_life_zero && p.dead_at == 0 && p.owner_life.value_or(p.life.value_or(0)) > 0
+                                    : here;
+            alive_owner += there ? 1 : 0;
+        }
+        if (parts != 0) {
+            r.parts_ours = alive_here;
+            r.parts_owner = alive_owner;
+        }
+        out.push_back(std::move(r));
     }
     return out;
 }
@@ -2980,6 +3083,12 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             if (life->life > 0) {
                 o.killed_at = 0;  // alive again: a later kill is a new one
             }
+            if (life->life > 0) {
+                o.walk_alive = true;  // fix-discord-u16-b1-3
+                o.walk_zero_at = 0;
+            } else if (o.walk_alive && o.walk_zero_at == 0) {
+                o.walk_zero_at = std::max<std::uint64_t>(now_us, 1);
+            }
             if (o.kill_given_until != 0) {
                 const auto own = owners_.find(o.id);
                 if (now_us >= o.kill_given_until || own == owners_.end() || own->second.player != self) {
@@ -3208,6 +3317,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         if (s->life) {
             o.life = s->life->life;
             o.max = s->life->max;
+            o.walk_alive = s->life->life > 0;  // fix-discord-u16-b1-3 (first seen at 0: no death of ours)
         }
         if (const auto bound = bound_.find(s->address); bound != bound_.end()) {
             // A copy the director made of a decided or announced one.
@@ -3583,6 +3693,12 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         }
         const auto owner = owners_.find(o.id);
         const bool known = owner != owners_.end() && owner->second.player != 0;
+        // fix-skulltula-ceiling-turn: the probe line on each turn start of a Skulltula's 3x3, owner and copy alike
+        // (the copy's as read back after our writes). Never solo (no owner known).
+        if (known && o.rotation && IsSkulltula(o.name) && now_seen.contains(address) &&
+            o.turn.Step(*o.rotation, now_us)) {
+            notes_.push_back(TurnLine(owner->second.player, *o.rotation, owner->second.player == self));
+        }
         // Our hits on a copy, summed over 100 ms, go to the owner.
         if (o.hit_sum > 0 && now_us - o.hit_since >= kDamageSumUs &&
             (known || now_us - o.hit_since >= kHitKeepUs)) {
@@ -3683,6 +3799,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                                     std::to_string(hit.took) + " quarters): not a scream, not shared");
             } else {
                 o.strike_out = proto::ObjectStrike{++o.strike_seq, hit.kind};
+                scream_kind_ = hit.kind;  // fix-owner5c-u9 (ScreamKindSeen)
                 o.strike_show_until = now_us + kHitShowUs;
                 o.sent_once = false;  // at once, not at the next sample
                 notes_.emplace_back("scream: our " + o.name + " froze our Link ('" + anim + "', " +
@@ -4863,6 +4980,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             if (sample->state.strike && sample->state.strike->seq != o->strike_seq_in) {
                 // Row 230: the owner's Link was frozen by this one's scream: ours too when it stands in its reach.
                 o->strike_seq_in = sample->state.strike->seq;
+                if (IsScreamer(o->name)) {
+                    scream_kind_ = sample->state.strike->kind;  // fix-owner5c-u9 (ScreamKindSeen)
+                }
                 const proto::Vec3 at =
                     sample->state.position && Finite(*sample->state.position) ? *sample->state.position : o->position;
                 const std::optional<proto::Quat> facing = sample->state.rotation;

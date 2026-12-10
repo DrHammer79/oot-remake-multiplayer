@@ -296,6 +296,12 @@ bool Presence::apply(const protocol::Message& message) {
   if (const auto* m = std::get_if<protocol::PlayerJoined>(&message)) return on_joined(*m);
   if (const auto* m = std::get_if<protocol::PlayerLeft>(&message)) return on_left(*m);
   if (const auto* m = std::get_if<protocol::PlayerStatus>(&message)) return on_status(*m);
+  if (const auto* m = std::get_if<protocol::PlayerName>(&message)) {
+    Player* p = find(m->player_number);  // never our own: presence holds the others
+    if (p == nullptr) return false;
+    p->nickname_ = m->nickname;
+    return true;
+  }
   if (const auto* m = std::get_if<protocol::PlayerSample>(&message)) {
     const SampleResult r = on_sample(*m);
     return r == SampleResult::buffered || r == SampleResult::state_only;
