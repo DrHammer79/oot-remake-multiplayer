@@ -1758,7 +1758,8 @@ TEST_CASE("hookshot: Navi's fly-to point (patch 0075, design-fix-494 C) is one r
     // off the main thread), the bodies and our Link's root from the once-a-frame snapshots.
     const std::size_t parked = branch.find("CoopNaviPos::EnterParked(read, write, x[0], CoopNaviPos::TheParked(),");
     REQUIRE(parked != std::string::npos);
-    CHECK(branch.find("CoopNaviPos::TheLinkPlace().Get(), held)") != std::string::npos);
+    // fix-navi-swap-0140: measured from our form's root while a form is live, else our Link's (HomeRoot).
+    CHECK(branch.find("CoopNaviPos::HomeRoot(own_form, CoopNaviPos::TheLinkPlace().Get())") != std::string::npos);
     CHECK(branch.find("mode-8 root") != std::string::npos);  // round 4: the log names all three slot points
     CHECK(parked < branch.find("CoopNaviPos::Enter("));
     CHECK(branch.find("return 1;") == std::string::npos);  // never skipped
@@ -1772,6 +1773,8 @@ TEST_CASE("hookshot: Navi's fly-to point (patch 0075, design-fix-494 C) is one r
     const std::string objects = ReadFile(kRepo / "lichii" / "hook" / "coop_objects.cpp");
     CHECK(objects.find("NaviPosBodies(guest, on, player);") != std::string::npos);  // once a frame (fix-owner5c-u4)
     CHECK(objects.find("CoopNaviPos::TheParked().Publish(parked, own)") != std::string::npos);  // round 2
+    // fix-navi-swap-0140: the other players' drawn bodies our ZL lock does not hold wait by our Link too.
+    CHECK(objects.find("CoopNaviPos::WaitBodyIds(held, all)") != std::string::npos);
     CHECK(objects.find("CoopNaviPos::TheLinkPlace().Publish(root);") != std::string::npos);  // round 3
     CHECK(objects.find("if (n == held) add(shown, n, aim, false);") != std::string::npos);  // the aim body only (item 2)
     CHECK(objects.find("CoopFairy::PlayerBodies(guest)) ids.push_back") == std::string::npos);  // never every body

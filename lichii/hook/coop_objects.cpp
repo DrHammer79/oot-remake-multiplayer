@@ -2373,9 +2373,11 @@ private:
             }
         }
         const std::vector<std::uint32_t> ids = CoopNaviPos::HeldBodyIds(held, shown);
-        const std::vector<std::uint32_t> parked = CoopNaviPos::ParkedBodyIds(all);
+        // fix-navi-swap-0140: the other players' drawn bodies our ZL lock does not hold wait by our Link too.
+        const std::vector<std::uint32_t> parked = CoopNaviPos::WaitBodyIds(held, all);
+        const std::size_t unheld = parked.size() - CoopNaviPos::ParkedBodyIds(all).size();
         static CoopNaviPos::PublishLog publish_log;  // one caller: NaviOverrideFrame (calc thread)
-        if (const auto line = publish_log.Line(held, ids.size(), parked.size())) LOG_INFO(Core, "{}", *line);
+        if (const auto line = publish_log.Line(held, ids.size(), parked.size(), unheld)) LOG_INFO(Core, "{}", *line);
         std::uint32_t own = CoopNaviPos::kNoId;
         const auto link = OurLinkActor();
         if (link && *link != 0) guest.Read(*link + CoopPvpNative::kActorId, &own, sizeof own);

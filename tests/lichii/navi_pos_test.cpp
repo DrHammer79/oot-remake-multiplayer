@@ -551,3 +551,65 @@ TEST_CASE("navi pos P2: the own-form snapshot and the follow record") {
     CHECK(s.put == kFormRoot);
     CHECK(seen.Take().calls == 0);
 }
+
+TEST_CASE("fix-navi-swap-0140: another player's drawn body not held by our ZL lock waits by our Link") {
+    // P2 drawn 711 (aim) and parked twin 710; P3 drawn 900. No lock: both drawn bodies wait by our Link, after the parked.
+    const std::vector<Candidate> all{{2, 711, false}, {2, 710, true}, {3, 900, false}, {3, 900, false},
+                                     {0, 5, false},   {2, kNoId, false}};
+    CHECK(UnheldBodyIds(0, all) == std::vector<std::uint32_t>{711, 900});
+    CHECK(WaitBodyIds(0, all) == std::vector<std::uint32_t>{710, 711, 900});
+    // ZL holds P2: P2's drawn body is Enemy (HeldBodyIds) and never waits; P3's still does.
+    CHECK(UnheldBodyIds(2, all) == std::vector<std::uint32_t>{900});
+    CHECK(WaitBodyIds(2, all) == std::vector<std::uint32_t>{710, 900});
+    CHECK(HeldBodyIds(2, all) == std::vector<std::uint32_t>{711});
+    // Solo / PvP off: nothing.
+    CHECK(WaitBodyIds(0, {}).empty());
+}
+
+TEST_CASE("fix-navi-swap-0140: her own pick of a drawn body (no ZL) is measured from our Link, put back after") {
+    ParkedFixture f;
+    f.parked.Publish(WaitBodyIds(0, {{2, 711, false}}), kOwn);
+    const std::array<float, 3> body{-0.7f, 110.0f, 1.6f};
+    Slot(f.m, kSlot + 0x1000, kActorSlot, kPlayer, 711);
+    f.m.Put(kSlot + 0x1000 + addr::kSlotRoot, body);
+    f.m.Put(kSlot + 0x1000 + addr::kSlotRootB, body);
+    f.m.Put(kSlot + 0x1000 + addr::kSlotAttention, std::array<float, 3>{body[0], body[1] + 0.6f, body[2]});
+    REQUIRE(f.Enter(kLinkRoot, kSlot + 0x1000));
+    CHECK(Root(f.m, kSlot + 0x1000) == kLinkRoot);
+    CHECK(f.m.Byte(kSlot + 0x1000 + addr::kSlotAffiliation) == kPlayer);
+    CHECK(f.Leave());
+    CHECK(Root(f.m, kSlot + 0x1000) == body);
+}
+
+TEST_CASE("fix-navi-swap-0140: in a form a parked slot is measured from the form's root, else our Link's") {
+    const std::array<float, 3> form_root{3.0f, 110.0f, 4.0f};
+    OwnFormPlace form;
+    form.link_id = kOwn;
+    form.root = form_root;
+    CHECK(HomeRoot(form, kLinkRoot) == std::optional<std::array<float, 3>>(form_root));
+    CHECK(HomeRoot(std::nullopt, kLinkRoot) == std::optional<std::array<float, 3>>(kLinkRoot));
+    CHECK_FALSE(HomeRoot(std::nullopt, std::nullopt));
+    OwnFormPlace bad = form;
+    bad.root = {std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f};
+    CHECK(HomeRoot(bad, kLinkRoot) == std::optional<std::array<float, 3>>(kLinkRoot));
+    bad = form;
+    bad.link_id = kNoId;
+    CHECK(HomeRoot(bad, kLinkRoot) == std::optional<std::array<float, 3>>(kLinkRoot));
+    ParkedFixture f;
+    REQUIRE(f.Enter(HomeRoot(form, kLinkRoot)));
+    CHECK(Root(f.m, kSlot) == form_root);
+    CHECK(f.Leave());
+    CHECK(Root(f.m, kSlot) == kTwinRoot);
+}
+
+TEST_CASE("fix-navi-swap-0140: the publish line names the unheld drawn bodies only when there are some") {
+    PublishLog log;
+    const auto line = log.Line(0, 0, 3, 1);
+    REQUIRE(line);
+    CHECK(line->find("; 3 parked body(ies): she waits by our Link on them (1 of them drawn") != std::string::npos);
+    CHECK_FALSE(log.Line(0, 0, 3, 1));
+    const auto two = log.Line(0, 0, 3);
+    REQUIRE(two);
+    CHECK(*two == "coop: navi pos: bodies published: none (no held lock); 3 parked body(ies): she waits by our Link on "
+                  "them");
+}
