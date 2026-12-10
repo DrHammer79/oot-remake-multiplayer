@@ -686,6 +686,9 @@ int Menu::Join(const HosCoopJoinOptions* o) {
 }
 
 void Menu::RunJoin(JoinJob job) {
+    // Row 544: this thread carries every packet of the session between the game and the host (the join helper), so it
+    // waits behind the game's threads no more than the game's own pump does (coop::net::raise_network_thread_priority).
+    coop::net::raise_network_thread_priority();
     try {
         if (enet_initialize() != 0) {
             Fail("the network did not start (ENet)", HOS_COOP_PROBLEM_NETWORK);
@@ -783,6 +786,7 @@ void Menu::RunRelayJoin(RelayJoinJob job_in) {
         relay::RelayJoin join;
     } job{std::move(job_in.name), std::move(job_in.password),
           relay::RelayJoin{std::move(job_in.code), std::move(job_in.room), std::move(job_in.relay_host), job_in.relay_port}};
+    coop::net::raise_network_thread_priority();   // row 544: the direct way's join helper runs here (RunJoin)
     try {
         if (enet_initialize() != 0) {
             Fail("the network did not start (ENet)", HOS_COOP_PROBLEM_NETWORK);

@@ -3322,10 +3322,10 @@ private:
                 if (link.quiet_ms < kQuietWarnMs / 3) held_up_ms_ = 0;  // (a quiet spell's own hold-ups only)
                 if (!quiet_warned_ && link.quiet_ms >= kQuietWarnMs) {
                     quiet_warned_ = true;
-                    // Row 544: the firewall advice only where it fits. A server on this PC (the hosting game's own) is
-                    // never behind a firewall or VPN, and a spell this thread itself was held up through is not the line.
-                    const bool on_this_pc = settings_.server == "127.0.0.1" || settings_.server == "localhost" ||
-                                            settings_.server == "::1";
+                    // Row 544: the firewall advice only where it fits. The hosting game's own server is on this PC, never
+                    // behind a firewall or VPN, and a spell this thread itself was held up through is not the line. (Not
+                    // the address: a guest's join helper is 127.0.0.1 too, and the host behind it may be far away.)
+                    const bool on_this_pc = settings_.hosting;
                     const std::string why =
                         held_up_ms_ >= kLateRoundMs
                             ? "this game's network thread was held up " + std::to_string(held_up_ms_) +
