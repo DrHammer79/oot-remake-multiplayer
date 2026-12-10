@@ -62,8 +62,13 @@ building the older game described on the rest of this page. **Your Longshot is o
   Both stay as they are.
 - `--rebuild` repairs: the game is built again where needed and Longshot checks every file of the game folder (a damaged
   file is put back). The downloaded program is kept as long as it is whole.
-  `--game <your .nup>` names the game file. `--dlss`, `--fsr4` and `--pack` do nothing there yet, so other players show
-  as their names without a Link.
+- The **puppet pack** (how you see the other players' Link) is made from your game file before the build, into your Squadala
+  profile's `mods/coop-puppet` (1 to 4 minutes; with the Character Select mod about 20 minutes the first time, its voices
+  need `numpy` for python3). It is made again when the pack tool or the Character Select characters change, or with
+  `bash start-squadala.sh --pack`, which makes it and builds the game with it, without starting the game. It is also
+  made again when a file in it is missing. Without python3 the other players show as their names without a Link. Each
+  start switches it on if it is not on yet; if you switch it off in the Mods tab it stays off.
+  `--game <your .nup>` names the game file. `--dlss` and `--fsr4` do nothing there yet.
 - To remove it: delete the kit folder, `~/.local/share/applications/oot-coop.desktop` and `~/.local/share/squadala`
   (keep `squadala/profile/saves` if you want your saves).
 
@@ -104,21 +109,29 @@ Longshot has **AMD FSR 4** and **AMD FSR 4 Native AA** only in a game built with
 
 ## Going back to an older version
 
-`bash revert.sh` in the kit folder puts back the version the kit had before its last update. Every update keeps the version it replaces in `previous/` (the last two; only the kit's own files).
+`bash Tools/revert.sh` in the kit folder (`bash revert.sh` in a kit with the older flat folder, below) puts back the version the kit had before its last update. Every update keeps the version it replaces in `previous/` (the last two; only the kit's own files). Going back to a version with the flat folder puts the folder back the way that version had it.
 
 - **Every player in a session needs the same version** (the versions do not talk to each other): tell your friends to go back too.
-- Your saves, settings, `data/coop-options.ini` and the built game are kept, and so is the version you left: `bash scripts/update.sh` goes forward again.
+- Your saves, settings, `data/coop-options.ini` and the built game are kept, and so is the version you left: `bash scripts/update.sh` (in the tidy folder `bash "Squadala files/scripts/update.sh"`) goes forward again.
 - The next start updates the game for that version (a few minutes when only co-op's patches differ; built again when it is on another Longshot).
 - Starting the kit does not update straight back: it asks again only when a release newer than the one you left comes out.
-- Any older release by its tag: `bash scripts/update.sh --version v0.11.0` (SHA-256 checked, as an update is).
+- Any older release by its tag: `bash scripts/update.sh --version v0.11.0` (tidy folder: `bash "Squadala files/scripts/update.sh" --version v0.11.0`) (SHA-256 checked, as an update is).
 
 ## What is where
+
+A newer kit has a tidy folder, like the Windows kit: four things at the top.
 
 | Path | What |
 |---|---|
 | `start-squadala.sh` | The one file you start. |
-| `README.txt` | The short version of this page. |
-| `revert.sh` | Back to the version before the last update (above); `previous/` holds the versions kept for it. |
+| `collect-logs.sh` | Packs the logs into one zip to send with a problem report. |
+| `Tools/` | `README.txt` (the short version of this page), `revert.sh` (above), Uninstall/Reinstall Character Select. |
+| `Squadala files/` | Everything else: the kit's `scripts/`, `data/`, `VERSION.txt`, `MANIFEST.txt` and `previous/` (the paths below are inside it). |
+
+An older kit (flat folder) has everything at the top: `start-squadala.sh`, `README.txt`, `revert.sh`, the Character Select scripts, `scripts/`, `data/`. Updating it to a tidy kit moves your files into `Squadala files/` for you (saves, settings, `data/coop-options.ini`, the built game, logs and any file of your own the kit did not put there stay yours; a file of your own at the top stays at the top). The menu entry follows. If an update or start stops half-way, the next start finishes the move. Unzipping a new kit over an old folder is fine too: the next start tidies it.
+
+| Path (in `Squadala files/`, or at the top of an older kit) | What |
+|---|---|
 | `scripts/` | The kit's scripts (start, build, update, logs). |
 | `data/game/` | The built game, your saves and settings (`logs/longshot_log.txt` is its log; before Longshot rc.4, `longshot_log.txt`). Kept by updates. |
 | `data/coop-options.ini` | Co-op's settings (the Multiplayer tab writes them). Updates keep your values. |

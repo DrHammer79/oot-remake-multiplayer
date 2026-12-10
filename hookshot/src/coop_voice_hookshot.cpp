@@ -19,6 +19,7 @@
 #include "coop_hookshot.h"
 #include "coop_longshot_settings.h"
 #include "coop_voice.h"
+#include "coop_voice_table.h"
 #include "hos_coop_voice.h"
 #include "coop_export_guard.h"
 
@@ -105,7 +106,9 @@ bool KeyDown(std::uint32_t vk) {
     }
     return (GetAsyncKeyState(static_cast<int>(vk)) & 0x8000) != 0;
 #else
-    return false;
+    // Linux: the game's own key state through the table (patches-v4 0044's key_held: its window focused); a game
+    // without it: no key (open mic still works).
+    return CoopVoiceTable::KeyHeldByGame(g_voice, vk, false);
 #endif
 }
 
@@ -168,7 +171,7 @@ COOP_HOOKSHOT_EXPORT int hos_coop_voice_attach(const HosCoopVoiceApi* api) {
         b.codecs.decoder = [] { return std::make_unique<VoiceDecoder>(); };
         b.now_us = [] { return g_voice->now_us(); };
         b.key_down = KeyDown;
-        if (api->size >= sizeof(HosCoopVoiceApi) && api->mic_list != nullptr && api->mic_choose != nullptr) {
+        if (CoopVoiceTable::HasMicChoose(api)) {   // (by its own end: a later field never hides it)
             b.mic_list = MicList;
             b.mic_choose = [](const std::string& name) { g_voice->mic_choose(name.c_str()); };
         }

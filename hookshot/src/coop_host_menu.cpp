@@ -208,7 +208,37 @@ std::string ProcessHeapsText() {
     }
     return out;
 }
+
+std::optional<std::uint64_t> CommitFreeMb() {
+    MEMORYSTATUSEX status{};
+    status.dwLength = sizeof status;
+    if (!GlobalMemoryStatusEx(&status)) {
+        return std::nullopt;
+    }
+    return status.ullAvailPageFile / (1024 * 1024);
+}
 #else
+std::optional<std::uint64_t> CommitFreeMb() {
+    std::ifstream info("/proc/meminfo");
+    std::string key;
+    std::uint64_t value = 0, available = 0, swap_free = 0;
+    bool have_available = false;
+    std::string unit;
+    while (info >> key >> value) {
+        std::getline(info, unit);
+        if (key == "MemAvailable:") {
+            available = value;
+            have_available = true;
+        } else if (key == "SwapFree:") {
+            swap_free = value;
+        }
+    }
+    if (!have_available) {
+        return std::nullopt;
+    }
+    return (available + swap_free) / 1024;
+}
+
 std::string ProcessMemoryText() {
     std::ifstream status("/proc/self/status");
     std::string line, out = "process:";
@@ -383,6 +413,7 @@ int Menu::HostStart(const HosCoopHostOptions* o) {
         status_.size = sizeof status_;
         status_.state = HOS_COOP_STARTING;
         status_.same_network_open = job.same_network_open ? 1 : 0;   // (the lines for this network's players)
+        status_.no_invite = job.invite ? 0 : 1;   // (owner8: no STUN round, so invite_done never comes)
         CopyText(status_.password, sizeof status_.password, job.password);
     }
     stop_ = false;

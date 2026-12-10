@@ -60,6 +60,11 @@ void Table::Note(std::string text) {
     }
 }
 
+void Table::NoteState(const Entry& e, const Bullet& b, std::string_view state) {
+    Note("twinrova bullet id=" + std::to_string(b.id) + " name=" + b.name + " state=" + std::string(state) +
+         " side=" + (e.member.role == Role::owner ? "owner" : "copy"));
+}
+
 // Whether `actor` is the bullet `name`: the name, the actor class's vtable, then a state that is not a delete's.
 // `state` is its actor state. An actor with no class or name yet is being made (or its memory is free).
 Table::Look Table::LookAt(CoopPuppet::Guest& guest, std::uint64_t actor, const std::string& name,
@@ -108,6 +113,7 @@ void Table::ReadActors(CoopPuppet::Guest& guest, std::uint64_t now_us) {
                 b.actor = actor;
                 b.handle = 0;
                 b.awake = state == addr::kStateAwake;  // (awake already: no wake of it was seen)
+                b.state = state;
             } else if (now_us > b.since_us + kReadUs) {
                 ++counts_.lost;
                 bullets_.erase(bullets_.begin() + static_cast<std::ptrdiff_t>(i));
@@ -126,6 +132,7 @@ void Table::KeepBullet(std::uint64_t handle, std::string_view name) {
     Bullet made;
     made.handle = handle;
     made.name = std::string(name);
+    made.id = ++next_id_;
     for (Bullet& b : bullets_) {
         if (b.handle == handle) {
             b = std::move(made);  // (its actor was never read, and the slot is this create's now)
@@ -297,6 +304,10 @@ void Table::ReadWakes(CoopPuppet::Guest& guest, Entry* e, std::uint64_t now_us) 
             }
             b.seq = 0;
         }
+        if (e != nullptr && (!itself || state != b.state)) {
+            NoteState(*e, b, itself ? std::to_string(state) : std::string("gone"));
+        }
+        b.state = state;
         if (!itself) {
             ++counts_.lost;
             bullets_.erase(bullets_.begin() + static_cast<std::ptrdiff_t>(i));

@@ -751,3 +751,23 @@ TEST_CASE("time: a clock that jumps inside a pause or an event makes nothing up 
     CHECK_FALSE(host.TakeNudge());  // not 10 s x 120 on top of the morning
     CHECK(host.CatchUps() == 0);
 }
+
+TEST_CASE("time: ClockGateHolds reads the game's clock gate (fix-time-night-days)") {
+    using CoopTime::ClockGateHolds;
+    using CoopTime::GameTimeLocks;
+    const std::uint32_t not_ready = 0x57b849f0;  // any value but Ready
+    GameTimeLocks free{false, true, not_ready, {}, {}};
+    CHECK(ClockGateHolds(free) == std::optional<bool>(false));
+    GameTimeLocks first_night{true, true, not_ready, {}, {}};
+    CHECK(ClockGateHolds(first_night) == std::optional<bool>(true));
+    GameTimeLocks never_arrived{false, false, not_ready, {}, {}};
+    CHECK(ClockGateHolds(never_arrived) == std::optional<bool>(true));
+    GameTimeLocks ready{true, false, CoopTime::kQuestReady, {}, {}};
+    CHECK(ClockGateHolds(ready) == std::optional<bool>(false));  // the quest at Ready lets the clock run
+    GameTimeLocks quest_unread{true, true, {}, {}, {}};
+    CHECK_FALSE(ClockGateHolds(quest_unread).has_value());
+    GameTimeLocks flag_unread{{}, true, not_ready, {}, {}};
+    CHECK_FALSE(ClockGateHolds(flag_unread).has_value());
+    GameTimeLocks unread_but_held{{}, false, not_ready, {}, {}};
+    CHECK(ClockGateHolds(unread_but_held) == std::optional<bool>(true));  // one holding input is enough
+}
