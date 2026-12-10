@@ -426,11 +426,18 @@ void ProbePage(void* ctx, std::uint64_t now_us) {
     }
     char away[16];
     std::snprintf(away, sizeof away, "0x%x", static_cast<unsigned>(g_moved));
+    // (cause 1's read: the render mode the model's view runs in on this page; reads only)
+    const std::uint64_t got = Read64(Base() + kRenderModeGot);
+    const std::uint64_t rm = got != 0 ? Read64(got) : 0;
+    std::uint8_t mode[2] = {0xff, 0xff};
+    const bool mode_ok = rm != 0 && Read(rm + kRenderModeNow, &mode[0], 1) && Read(rm + kRenderModeAsk, &mode[1], 1);
+    char render[32] = "?";
+    if (mode_ok) std::snprintf(render, sizeof render, "%u (asked %u)", mode[0], mode[1]);
     SayLine(std::string("coop: pause world: probe: ") + (key >= 100 ? "- category " + std::to_string(key - 100)
                                                                      : "+ page " + std::to_string(key)) +
             " steady" + PlusLook(ctx) + ", shown again by the game: " + (again.empty() ? std::string("none") : again) +
             ";" + PaneLook(ctx, 5, "P_3DFade_01") + PaneLook(ctx, 5, "P_3DFade_02") + PaneLook(ctx, 5, "C_3DFade_00") +
-            PaneLook(ctx, 0, "P_Capture_00") + PaneLook(ctx, 0, "C_Capture_00") + "; held away " + away);
+            PaneLook(ctx, 0, "P_Capture_00") + PaneLook(ctx, 0, "C_Capture_00") + "; held away " + away + "; render mode " + render);
 }
 
 // This update's picture (PicturePlan, design-pause-live-world). false + `why`: a read or call failed (the caller falls

@@ -384,6 +384,14 @@ inline constexpr std::uint64_t kMinusPage = 0x52c;            // manager +: s32 
 inline constexpr std::uint64_t kMinusOn = 0x53c;              // manager +: s32 1 while a - category is current
 inline constexpr std::uint64_t kPaneDrawAlpha = 0x78;         // pane +: f32 its alpha with its parents' (coop_pause_tab.h)
 inline constexpr std::uint64_t kProbeSettleUs = 1000000;      // a page's probe line: this long after it came
+// fix-owner8-pause-live-3, cause 1 read (capstone on dump/main.plain, 2026-12-10): the pouch display setter's tail
+// (main+0xde1f24..0xde1f5c) also writes byte +0x2e6 of the object at **(main+0x4c7e740), under its +0x2c0 mutex: the
+// type when 2 or 3, else 0. That byte is a request (0xff = none): the object's update (main+0x31bff10) moves it to
+// +0x2e7 and calls main+0xe83a30, which sets up the render view [*(main+0x4e950a8)+0x58][1] for that mode (mode 1 one
+// way, every other mode another). Read only, for the probe line: the mode each page runs the model's view in.
+inline constexpr std::uint64_t kRenderModeGot = 0x4c7e740;    // main+: -> the global holding the object
+inline constexpr std::uint64_t kRenderModeNow = 0x2e7;        // object +: u8 the mode applied
+inline constexpr std::uint64_t kRenderModeAsk = 0x2e6;        // object +: u8 the mode asked (0xff: none pending)
 
 // design-pause-live-world C5 + review B1: the screen cache. Per table screen resolve ONCE (hash -> index, the game's
 // call) and keep its INDEX, screen pointer and layout; per update only reads: mgr+kUiMgrScreens, then per resolved
