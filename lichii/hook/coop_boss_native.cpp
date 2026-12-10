@@ -1413,6 +1413,17 @@ std::vector<std::uint64_t> Table::Actors() const {
     return out;
 }
 
+std::vector<Table::CopyVerb> Table::CopyBrainVerbs() const {
+    std::lock_guard lock(mutex_);
+    std::vector<CopyVerb> out;
+    for (const auto& [bsa, e] : by_bsa_) {
+        if (e.actor != 0 && e.role == Role::copy && e.wanted && e.read_brain) {
+            out.push_back({e.actor, *e.read_brain, e.wanted->brain_verb});
+        }
+    }
+    return out;
+}
+
 void Table::SetEvent(bool running) {
     std::lock_guard lock(mutex_);
     if (running == event_) {
@@ -1908,6 +1919,7 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
     std::int32_t now = 0;
     const bool read = guest.Read(bsa + addr::kBsaBrainVerb, &now, sizeof now);
     if (read) {
+        e.read_brain = now;  // bsc-watch (CopyBrainVerbs): this read, kept
         SwitchOwnAsks(e, now);
     }
     if (e.start_hold && steps_ - e.start_hold->asked > kOwnStartLapseSteps) {

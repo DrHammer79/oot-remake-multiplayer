@@ -1913,6 +1913,59 @@ std::vector<CoopDigest::Entry> Sync::DigestEntries() const {
     return out;
 }
 
+std::vector<CoopBossWatch::Read> Sync::BossWatchReads(std::uint64_t now_us) const {
+    std::vector<CoopBossWatch::Read> out;
+    if (self_ == 0) {
+        return out;
+    }
+    for (const auto& [address, o] : objects_) {
+        const GroupPart* part = PartOf(o.name);
+        if (!IsBoss(o.name) && !(part != nullptr && part->own_owner)) {
+            continue;
+        }
+        CoopBossWatch::Read r;
+        r.key = address;
+        r.actor = o.name;
+        const auto owner = owners_.find(o.id);
+        r.owner = owner != owners_.end() ? owner->second.player : 0;
+        r.copy = r.owner != 0 && r.owner != self_;
+        r.event = o.event_until > now_us || o.own_event_until > now_us || o.owner_event_until > now_us;
+        r.dead = o.owner_life_zero || o.dead_at != 0;
+        if (o.animation) {
+            r.anim_ours = std::string(AnimationBase(o.animation->name));
+        }
+        if (const std::string owner_anim = OwnerAnimationNow(o); !owner_anim.empty()) {
+            r.anim_owner = std::string(AnimationBase(owner_anim));
+        }
+        r.life_ours = o.life;
+        r.life_owner = r.copy ? o.owner_life : o.life;
+        // Its parts (PartRules parts naming it as a root): alive here (life read above 0), and alive by their
+        // owners' word (a copy part: not said dead, its owner's last life above 0; a part of ours: as read here).
+        std::int32_t parts = 0, alive_here = 0, alive_owner = 0;
+        for (const auto& [pa, p] : objects_) {
+            const GroupPart* pp = PartOf(p.name);
+            if (pa == address || pp == nullptr || IsBoss(p.name) ||
+                std::find(pp->roots.begin(), pp->roots.end(), std::string_view(o.name)) == pp->roots.end()) {
+                continue;
+            }
+            ++parts;
+            const bool here = p.life && *p.life > 0;
+            alive_here += here ? 1 : 0;
+            const auto po = owners_.find(p.id);
+            const bool copy = po != owners_.end() && po->second.player != self_;
+            const bool there = copy ? !p.owner_life_zero && p.dead_at == 0 && p.owner_life.value_or(p.life.value_or(0)) > 0
+                                    : here;
+            alive_owner += there ? 1 : 0;
+        }
+        if (parts != 0) {
+            r.parts_ours = alive_here;
+            r.parts_owner = alive_owner;
+        }
+        out.push_back(std::move(r));
+    }
+    return out;
+}
+
 void Sync::Written(std::uint64_t address, std::int32_t life, std::uint64_t now_us) {
     const auto it = objects_.find(address);
     if (it == objects_.end()) {
