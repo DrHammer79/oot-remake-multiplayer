@@ -10823,3 +10823,22 @@ TEST_CASE("difficulty: paused and downed players in the boss room are not counte
   CHECK(messages_to<BossDifficulty>(h, 2).empty());
   CHECK(messages_to<BossDifficulty>(h, 3).empty());
 }
+
+TEST_CASE("heroes villains: a boss fight counts the Heroes in the room, not a Villain") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.join(3, "Saria");
+  h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}}}, kChannelSession);
+  h.receive(3, SidePick{1}, kChannelSession);
+  const BossRoom in{0, "InsideTheDekuTree", 0, BossState::in_room};
+  for (const ConnectionId id : {1, 2, 3}) {
+    h.receive(id, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);
+    h.receive(id, in, kChannelSession);
+  }
+  h.clear();
+  h.receive(1, BossDifficulty{}, kChannelSession);
+  const DifficultyValues v = auto_difficulty(2);
+  CHECK(messages_to<BossDifficulty>(h, 1) ==
+        std::vector<BossDifficulty>{BossDifficulty{2, v.boss_hp_pct, v.boss_damage_pct}});
+}
