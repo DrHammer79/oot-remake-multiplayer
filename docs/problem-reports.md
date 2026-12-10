@@ -26,6 +26,9 @@ side: a few lines a session, and only problems not reported before.
 - **Changing the answer:** `scripts\problem-report.cmd on` or `scripts\problem-report.cmd off` (off turns sending off
   too), `scripts\problem-report.cmd send` or `nosend` (the kit's README says so too). Linux:
   `bash start-squadala.sh --problem-reports on|off|send|nosend`.
+- **What happened?** After a sent report with a crash or a stuck load (one with problem lines only: once a day), a small
+  kit window asks what happened (optional; "Sending", "The note"). `scripts\problem-report.cmd note off` (or the
+  window's "Don't ask again") stops it; `note on` asks again.
 
 ## What is in the zip
 
@@ -130,6 +133,24 @@ nor the PC name is in it). A zip that fails is moved to `logs\problem-send\held\
 or 30 days, then kept in `held\`. Refused by the bot (400, 404, 405, 411, 413, 415, 422): `held\`, never again. The last
 result is one line in `logs\problem-send\result.txt`, and the next start shows it (`Last: Problem report sent to the
 Squadala! team (report #N): ...`). The queue: `logs\problem-send\<date>-<report id>.zip`.
+
+**The note.** (owner, 2026-12-10: "an option for players to type a description of what happened"; design
+`design-auto-report-description-0141`.) When the report this game end queued holds a crash or stuck-load record
+(always), or only problem lines (once a day, `"note_day"` in `logs/problem-send.json`), the report's upload starts
+first in its own hidden window; then a small window, "Squadala! problem report", asks: "A problem report from your last
+game was sent to the Squadala team. What happened? (optional)", with "Please leave out names. Names, addresses and codes
+from the logs are masked. 500 characters at most." Send queues the line; Skip, Esc, closing it, an empty box, or 120 s
+with nothing typed (15 min at most once typing started) sends nothing. A game started again meanwhile: the window waits
+until it closes (no window over a game; 6 h at most). "Don't ask again", or `scripts\problem-report.cmd note off`, sets
+`"note": "off"`; `note on` asks again; with sending off it never asks. The line is masked as the logs are (each sentence
+with `Protect-LogText` and the players' names of the logs; a sentence that still holds an address becomes `(a part
+with an address was left out)`), then sent as a second upload in the same queue: a zip holding only
+`problem-report.txt`, first line `Squadala! problem report: player note for report <report id>`, the `Kit:` line, the
+masking line, then `Note: ` lines of at most 200 characters. It has its own report id and its name sorts after the
+report's, so the queue always sends the report first; it passes the same gate. The bot adds the note to that report's
+row (`Player note (untrusted)`) and its `description.txt`. A friend's real name typed in it cannot be masked: the window
+asks to leave names out. Linux: the same with zenity or kdialog on a desktop (no window in Steam Deck Game Mode or
+without a display).
 
 **The crash ask on the title.** After a crash the game's title asks the player once to send it with `/bugreport`
 (`hookshot/src/coop_problem_ask.h`). A crash record the kit has sent (the bot took the zip that held it) is listed in
