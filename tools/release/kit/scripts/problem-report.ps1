@@ -9,7 +9,8 @@
 # problem-report.cmd (-Now) makes one at once, whatever the answer (the player asked for it); problem-report.cmd on (or
 # off) changes the answer; off turns sending off too. problem-report.cmd send (or nosend) turns sending on or off.
 # Dot-source it for its functions (tools\release\tests\problem_report_test.ps1); run as a script for the above.
-param([Parameter(Position = 0)][ValidateSet('on', 'off', 'send', 'nosend')][string]$Turn, [switch]$AtStart, [switch]$Now)
+param([Parameter(Position = 0)][ValidateSet('on', 'off', 'send', 'nosend', 'note')][string]$Turn,
+      [Parameter(Position = 1)][ValidateSet('on', 'off')][string]$Value, [switch]$AtStart, [switch]$Now)
 
 # The module's problems: its own warnings and errors, lines that say something failed, was refused, gave up, timed out or
 # was lost, faults the guard caught, and crashes. The words are whole words, as the module writes them (lower case), so a
@@ -278,6 +279,7 @@ $ErrorActionPreference = 'Stop'
 $kit = if ($env:OOT_COOP_KIT) { $env:OOT_COOP_KIT } else { Split-Path -Parent $PSScriptRoot }
 $stateFile = Get-ProblemStateFile $kit
 if ($Turn -in 'send', 'nosend') { & (Join-Path $PSScriptRoot 'problem-send.ps1') $Turn; return }
+if ($Turn -eq 'note') { if ($Value) { & (Join-Path $PSScriptRoot 'problem-send.ps1') note $Value } else { & (Join-Path $PSScriptRoot 'problem-send.ps1') note }; return }
 # (the lock problem-send.ps1 makes its reports under: a game's end may be making one now)
 $lock = New-Object System.Threading.Mutex($false, 'Local\SquadalaProblem-reports')
 try { [void]$lock.WaitOne(30000) } catch [System.Threading.AbandonedMutexException] { }
