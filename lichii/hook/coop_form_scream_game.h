@@ -15,7 +15,16 @@
 // enemy (Enemy_*) the scream reaches (coop_form_copies.h ScreamReaches: 5.5 m, 45 degrees, one floor; RedeadParam's
 // numbers) is asked its own paralysis reaction through the game's request function (main+0xc08f0), as the game asks it
 // from a Deku Nut's hit: InterruptParalyze (149) first, InterruptSleepParalysis (239) if the enemy refuses that. The
-// enemy's own module plays its stun (pose, look, sound, length): nothing of ours is drawn or timed.
+// enemy's own module plays its stun (pose, look, sound, length).
+//
+// Round 2 (review-redead-ability-effects-0141):
+// - Solo too: the enemies are found by this file's own walk of the game's actor list at the scream's sensor frame
+//   (CoopFairy::WalkActors, as the forms find our Link solo), not by the co-op objects' walk, and the caller is
+//   registered by the forms' own caller (coop_enemy_forms_game.cpp UseCaller, which runs with no session).
+// - The red flash: each enemy that took the stun gets the game's own hit flash, the colour the AI node
+//   ExecuteSetAndCountModelDamageColor sets ((1, 0, 0, 1), written the 0x2e1d200 way by CoopColors::Apply), held
+//   kFlashMs and then ended with 0 (only while it is still our red: a hit's own flash meanwhile is left to the game).
+//   In co-op the enemy's owner sends that colour as its look (row 349), so the others see it too.
 #pragma once
 
 #include <array>
@@ -32,11 +41,12 @@ namespace CoopFormScream {
 inline constexpr std::int32_t kInterruptParalyze = 149;       // ActionVerb InterruptParalyze (a Deku Nut's stun)
 inline constexpr std::int32_t kInterruptSleepParalysis = 239; // ActionVerb InterruptSleepParalysis (the scream's own)
 inline constexpr std::uint64_t kArmDelayMs = 500;   // the Shout's sensor frame after the ask (fix-owner5c-u9)
-inline constexpr std::uint64_t kFreshMs = 1500;     // an enemy list older than this is not used
 inline constexpr std::size_t kMaxTargets = 8;       // enemies asked per scream
 inline constexpr int kMaxBusy = 10;                 // frames an enemy's busy slot is asked again
+inline constexpr std::uint64_t kFlashMs = 300;      // the red flash's length on a stunned enemy (guess: a hit's flash)
+inline constexpr std::size_t kMaxNameBytes = 48;    // an actor name read for the walk ("Enemy_" + its kind)
 
-// A living real enemy of the objects' walk: its actor, its name stamp (the name pointer and its first 8 bytes, checked
+// A living real enemy of this file's walk: its actor, its name stamp (the name pointer and its first 8 bytes, checked
 // again in the game's frame before the ask: a freed or reused address is never asked) and its place.
 struct Foe {
     std::uint64_t actor = 0;
@@ -45,9 +55,6 @@ struct Foe {
     std::array<float, 3> at{};
 };
 
-// coop_objects' walk, once a walk: the living Enemy_* actors (our form and the others' copies are not Enemy_*).
-void NoteEnemies(std::vector<Foe> foes);
-
 // coop_enemy_forms_game: our own form's scream ask was taken (first ask, not a carry-on). `enemy` the kind's enemy.
 void OurScream(std::string_view enemy, const std::array<float, 3>& at, const std::optional<std::array<float, 9>>& rows);
 
@@ -55,7 +62,7 @@ void OurScream(std::string_view enemy, const std::array<float, 3>& at, const std
 std::vector<Foe> Reached(const std::array<float, 3>& at, const std::optional<std::array<float, 9>>& rows,
                          const std::vector<Foe>& foes);
 
-// The svc-cave caller (CoopCallerOrders::kFormScream). Times are this file's own steady clock (now_ms unused).
+// The svc-cave caller (CoopCallerOrders::kFormScream, registered by coop_enemy_forms_game.cpp: solo too). Times are this file's own steady clock (now_ms unused).
 std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result, std::uint64_t now_ms,
                                      std::uint64_t main_base);
 
