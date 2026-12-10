@@ -450,6 +450,31 @@ struct MapInFallbackState {
 };
 MapInFallbackState g_mapin;   // (Frame's thread only)
 
+// fix-owner8-minimap-8 (0.14.1, read-only): an old save kept the minimap hidden with N_InOut_00 forced to 1 while a
+// new game showed it (owner 12-10), so another of N_MiniMap_00's parents holds it (fix-owner8-minimap-3: N_MiniMap_00 <
+// N_InChallenge_00 (InChallenge +0x330) < N_MenuIn_00 (MenuIn +0x2b8) < N_EventEndIn_00 (EventEndIn +0x348) <
+// N_InOut_00 (MapIn +0x2b0); FadeMiniMap +0x340). One line: each pane's own alpha, alpha with parents, hidden bit.
+constexpr std::uint64_t kChainAlphaWithParents = 0x78, kChainFlags = 0xa8;
+void LogMiniChain(void* ctx, const HosCoopApi* api, const Menu& menu) {
+    static constexpr const char* kChain[] = {"N_InOut_00", "N_EventEndIn_00", "N_MenuIn_00", "N_InChallenge_00",
+                                             "N_MiniMap_00"};
+    const std::uint64_t layout = menu.hud_screen != 0 ? Read64(menu.hud_screen + kScreenLayout) : 0;
+    if (layout == 0) return;
+    std::string line;
+    for (const char* name : kChain) {
+        const std::uint64_t p = FindPane(ctx, api, layout, name);
+        float own = -1.0f, with = -1.0f;
+        std::uint8_t flags = 0;
+        if (p != 0) {
+            CoopRuntime::Read(p + kPaneOwnAlpha, &own, sizeof own);
+            CoopRuntime::Read(p + kChainAlphaWithParents, &with, sizeof with);
+            CoopRuntime::Read(p + kChainFlags, &flags, sizeof flags);
+        }
+        line += fmt::format(" {} {:.2f}/{:.2f}{}", name, own, with, p == 0 ? " (not found)" : (flags & 1) ? "" : " h");
+    }
+    LOG_INFO(Core, "coop: map: minimap MapIn fallback: chain (own/with parents, h hidden):{}", line);
+}
+
 void MapInFallback(void* ctx, const HosCoopApi* api, const Menu& menu, std::uint64_t now) {
     auto& s = g_mapin;
     if (s.check_at != 0 && now >= s.check_at) {   // (the look after the fallback; the same pane, same HUD screen)
@@ -461,6 +486,7 @@ void MapInFallback(void* ctx, const HosCoopApi* api, const Menu& menu, std::uint
             const bool wrote = CoopRuntime::Write(s.inout + kPaneOwnAlpha, &one, sizeof one);
             LOG_INFO(Core, "coop: map: minimap MapIn fallback: N_InOut_00 still at own alpha 0 after MapIn's last frame: "
                            "own alpha set to 1 ({})", wrote ? "written" : "not written");
+            LogMiniChain(ctx, api, menu);
         } else {
             LOG_INFO(Core, "coop: map: minimap MapIn fallback: N_InOut_00 own alpha now {:.2f}", own);
         }
