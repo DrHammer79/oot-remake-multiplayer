@@ -2108,6 +2108,35 @@ TEST_CASE("client: the flag and join event kinds are named") {
   CHECK(to_string(EventKind::host_changed) == "host changed");
 }
 
+TEST_CASE("client: a new name is asked for, applied when the server says so, and the next join carries it") {
+  FakeServer server;
+  Client client(config_for(server));
+  Events events;
+  REQUIRE(client.start());
+  welcome_client(client, server);  // we are 2, Saria is 1
+  REQUIRE(wait_event(client, server, events, EventKind::welcomed));
+
+  server.send(proto::PlayerName{1, "Impa"}, proto::kChannelSession);
+  REQUIRE(wait_event(client, server, events, EventKind::player_renamed));
+  CHECK(client.find_player(1)->nickname == "Impa");
+
+  CHECK_FALSE(client.set_nickname(""));
+  REQUIRE(client.set_nickname("Sheik"));
+  CHECK(client.nickname() == "Sheik");  // every HELLO from now on
+  CHECK(client.find_player(2)->nickname == "Link");  // until the server answers
+  server.send(proto::PlayerName{2, "Sheik"}, proto::kChannelSession);
+  REQUIRE(wait_event(client, server, events, EventKind::player_renamed));
+  CHECK(client.find_player(2)->nickname == "Sheik");
+  CHECK_FALSE(events.all[*events.find(EventKind::player_renamed, events.all.size() - 1)].rename_refused);
+
+  // Refused (somebody else's name): we keep ours, and the next join asks for it.
+  REQUIRE(client.set_nickname("Impa"));
+  server.send(proto::PlayerName{2, "Sheik"}, proto::kChannelSession);
+  REQUIRE(wait_event(client, server, events, EventKind::player_renamed));
+  CHECK(events.all.back().rename_refused);
+  CHECK(client.nickname() == "Sheik");
+}
+
 TEST_CASE("client: equipment is kept per player and ours goes to each newcomer") {
   FakeServer server;
   Client client(config_for(server));

@@ -992,3 +992,26 @@ TEST_CASE("owner5c-u10: a Foe miss is downed, guard or no damage, only a guard i
     h.miss = fc::FoeMiss::guard;
     CHECK_FALSE(fc::HurtOf(h));
 }
+
+TEST_CASE("fix-owner8-form-attacks: a Foe hit's state is the enemy's own AttackParam element") {
+    using CoopFormCopies::HitStatus;
+    using CoopFormCopies::HitStatusOf;
+    // Frozen: the White Wolfos' claws (any move), the Freezard's breath (BasicAttack 112) but not its body's touch.
+    CHECK(HitStatusOf("Enemy_Wolfos_White", 112) == HitStatus::frozen);
+    CHECK(HitStatusOf("Enemy_Wolfos_White", 13) == HitStatus::frozen);
+    CHECK(HitStatusOf("Enemy_Freezard", 112) == HitStatus::frozen);
+    CHECK(HitStatusOf("Enemy_Freezard", 4) == HitStatus::none);
+    CHECK(HitStatusOf("Enemy_Freezard", 0) == HitStatus::none);  // (no move known: no state)
+    // Fire: the Torch Slug's attacks, the Dodongo's breath (112), not its tail (117).
+    CHECK(HitStatusOf("Enemy_TorchSlug", 112) == HitStatus::burning);
+    CHECK(HitStatusOf("Enemy_TorchSlug", 0) == HitStatus::burning);
+    CHECK(HitStatusOf("Enemy_Dodongo", 112) == HitStatus::burning);
+    CHECK(HitStatusOf("Enemy_Dodongo", 117) == HitStatus::none);
+    // No state: the plain Wolfos, the Baby Dodongo (Bomb), the ReDead's grab (its scream is asked at the scream), "".
+    for (const char* e : {"Enemy_Wolfos", "Enemy_BabyDodongo", "Enemy_ReDead", "Enemy_Gibdo", "Enemy_Stalfos", ""}) {
+        CAPTURE(e);
+        CHECK(HitStatusOf(e, 112) == HitStatus::none);
+    }
+    CHECK(CoopFormCopies::HitStatusName(HitStatus::frozen) == "frozen");
+    CHECK(CoopFormCopies::HitStatusName(HitStatus::burning) == "burning");
+}

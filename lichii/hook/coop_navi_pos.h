@@ -164,6 +164,8 @@ struct Held {
     std::uint8_t byte_was = 0;  // parked: the byte before the call
     std::array<std::array<float, 3>, 3> points_was{};  // parked: kSlotPoints before the call
     std::array<std::array<float, 3>, 3> points_put{};  // parked: what we stored there (our Link's)
+    bool placed = false;      // own form: the root came from the matching placement (fix-navi-form-choppy-0141)
+    std::uint32_t frame = 0;  // own form: OwnForm's publish count at the call
 };
 
 // Phase 0 (before the game's function, x0 = the slot). Stores Enemy into the affiliation byte when: nothing is held
@@ -234,6 +236,225 @@ bool EnterParked(Read&& read, Write&& write, std::uint64_t slot, const Bodies& p
     return true;
 }
 
+// owner8 form control P2 (reports/design-owner8-form-control.md section 3 P2, fact 8/10): while OUR player is in an
+// enemy form, our hidden Link is set on the form once a frame AFTER the form moved (main+0x4c6580), so his root runs
+// 0.09-0.18 m behind the body and her wait place (shoulder offset + the slot's root) chops after it. For a slot holding
+// OUR Link, during the call only, the three slot points read the FORM's root (the parked path's swap, same put-back;
+// the byte stays Player, it is our Link): the game's own Player branch then puts her beside the form. Published by
+// the forms caller (coop_enemy_forms_game.cpp, calc thread) once a frame while a form is live, cleared otherwise.
+// fix-navi-form-choppy-0141: one placement of our hidden Link by the form Anchor (coop_form_anchor.cpp Next): the place
+// written to his root (LeadPlace, kLeadM ahead of the form) and the form's root it was taken from.
+struct OwnFormPlaced {
+    std::array<float, 3> link{};
+    std::array<float, 3> form{};
+};
+inline constexpr std::size_t kOwnFormPlaced = 4;   // the last placements kept (her calls see at most a frame or two old)
+inline constexpr float kPlacedMatchM = 0.05f;      // a slot root this close to a placement IS that placement
+struct OwnFormPlace {
+    std::uint32_t link_id = kNoId;
+    std::array<float, 3> root{};
+    std::uint32_t frame = 0;                                // Publish count (the log's "two answers in one frame")
+    std::size_t placed_count = 0;                           // valid entries of placed
+    std::array<OwnFormPlaced, kOwnFormPlaced> placed{};
+};
+
+// fix-navi-form-choppy-0141 (owner 0140-14: "Navi animation still choppy in forms"). Her slot root is the game's own
+// copy of our hidden Link's root (refresh c_020.cpp:8912, actor+0x31c), taken on her AI thread (BaseProcExecutor) at
+// the game's moment; P2 answered it with the form root our main-thread hook published LAST, a value of another moment.
+// Link is placed kLeadM ahead of the form along its facing (fix-form-control-0140), so the two are only the same form
+// place when the publish and her refresh fall in the same order every frame; when they do not, her calls in one frame
+// get roots up to one frame of travel apart (Wolfos 9.7 m/s: 0.32 m) and she steps back and forth. The form root that
+// belongs to the slot root she holds is the one Link was placed from: a placement whose Link place matches the slot
+// root (kPlacedMatchM) gives its form root; none (Link not placed by us, e.g. the ground window) gives the published
+// root as before. Returns which one was used in *matched.
+inline std::array<float, 3> FormRootFor(const OwnFormPlace& form, const std::array<float, 3>& slot_root, bool* matched) {
+    float best = kPlacedMatchM * kPlacedMatchM;
+    const std::array<float, 3>* root = nullptr;
+    for (std::size_t i = 0; i < form.placed_count && i < form.placed.size(); ++i) {
+        const OwnFormPlaced& p = form.placed[i];
+        if (!Finite(p.link) || !Finite(p.form)) continue;
+        float d = 0;
+        for (std::size_t k = 0; k < 3; ++k) d += (p.link[k] - slot_root[k]) * (p.link[k] - slot_root[k]);
+        if (d <= best) {
+            best = d;
+            root = &p.form;
+        }
+    }
+    if (matched != nullptr) *matched = root != nullptr;
+    return root != nullptr ? *root : form.root;
+}
+class OwnForm {
+public:
+    void Publish(std::uint32_t link_id, const std::array<float, 3>& root) {
+        for (std::size_t i = 0; i < 3; ++i) at_[i].store(root[i], std::memory_order_relaxed);
+        id_.store(link_id, std::memory_order_relaxed);
+        frame_.fetch_add(1, std::memory_order_relaxed);
+        valid_.store(link_id != kNoId && Finite(root), std::memory_order_release);
+    }
+    // fix-navi-form-choppy-0141: the Anchor placed our Link at `link` from the form's root `form` (one writer: the
+    // forms caller's thread; seqlock per cell, readers on any thread drop a cell written meanwhile).
+    void NotePlace(const std::array<float, 3>& link, const std::array<float, 3>& form) {
+        if (!Finite(link) || !Finite(form)) return;
+        Cell& c = cells_[next_++ % cells_.size()];
+        c.seq.fetch_add(1, std::memory_order_acq_rel);  // odd: being written
+        for (std::size_t i = 0; i < 3; ++i) {
+            c.v[i].store(link[i], std::memory_order_relaxed);
+            c.v[3 + i].store(form[i], std::memory_order_relaxed);
+        }
+        c.epoch.store(epoch_.load(std::memory_order_relaxed), std::memory_order_relaxed);
+        c.seq.fetch_add(1, std::memory_order_release);  // even: done
+    }
+    // Also forgets every placement (a new form starts with none).
+    void Clear() {
+        valid_.store(false, std::memory_order_release);
+        epoch_.fetch_add(1, std::memory_order_acq_rel);
+    }
+    std::optional<OwnFormPlace> Get() const {
+        if (!valid_.load(std::memory_order_acquire)) return std::nullopt;
+        OwnFormPlace p;
+        p.link_id = id_.load(std::memory_order_relaxed);
+        p.frame = frame_.load(std::memory_order_relaxed);
+        for (std::size_t i = 0; i < 3; ++i) p.root[i] = at_[i].load(std::memory_order_relaxed);
+        const std::uint32_t epoch = epoch_.load(std::memory_order_acquire);
+        for (const Cell& c : cells_) {
+            const std::uint32_t s1 = c.seq.load(std::memory_order_acquire);
+            if (s1 == 0 || (s1 & 1u) != 0) continue;
+            OwnFormPlaced e;
+            for (std::size_t i = 0; i < 3; ++i) {
+                e.link[i] = c.v[i].load(std::memory_order_relaxed);
+                e.form[i] = c.v[3 + i].load(std::memory_order_relaxed);
+            }
+            const std::uint32_t cell_epoch = c.epoch.load(std::memory_order_relaxed);
+            std::atomic_thread_fence(std::memory_order_acquire);
+            if (c.seq.load(std::memory_order_relaxed) != s1 || cell_epoch != epoch) continue;
+            p.placed[p.placed_count++] = e;
+        }
+        return p;
+    }
+
+private:
+    struct Cell {
+        std::atomic<std::uint32_t> seq{0};
+        std::atomic<std::uint32_t> epoch{0};
+        std::array<std::atomic<float>, 6> v{};
+    };
+    std::array<std::atomic<float>, 3> at_{};
+    std::atomic<std::uint32_t> id_{kNoId};
+    std::atomic<std::uint32_t> frame_{0};
+    std::atomic<bool> valid_{false};
+    std::array<Cell, kOwnFormPlaced> cells_{};
+    std::size_t next_ = 0;  // the writer's own
+    std::atomic<std::uint32_t> epoch_{1};
+};
+inline OwnForm& TheOwnForm() {
+    static OwnForm form;
+    return form;
+}
+
+// fix-navi-swap-0140: the root a parked (or unheld) slot is measured from. While our form is live (`form` valid) our
+// hidden Link is set on the form a frame late (P2 above: 0.09-0.18 m behind), so her wait place taken from his root
+// chopped after the form exactly as P2 found for her own slot: the form's root then; else our Link's (`link`).
+inline std::optional<std::array<float, 3>> HomeRoot(const std::optional<OwnFormPlace>& form,
+                                                    const std::optional<std::array<float, 3>>& link) {
+    if (form && form->link_id != kNoId && Finite(form->root)) return form->root;
+    return link;
+}
+
+// P2, phase 0: the slot is an actor slot holding OUR Link (`form->link_id`) with the Player byte: its three points are
+// stored as PointsFor(form root, was) (the attention point keeps Link's own lift over his root). Nothing held on this
+// thread first; a refused write puts back what was stored. Returns true when it stored (then `held` names the slot,
+// parked with byte_was Player, so Leave never touches the byte).
+template <class Read, class Write>
+bool EnterOwnForm(Read&& read, Write&& write, std::uint64_t slot, const std::optional<OwnFormPlace>& form,
+                  Held& held) {
+    if (held.slot != 0 || slot == 0 || !form || form->link_id == kNoId || !Finite(form->root)) return false;
+    std::uint8_t kind = 0, affiliation = 0;
+    std::uint32_t id = kNoId;
+    if (!read(slot + addr::kSlotKind, &kind, sizeof kind) || kind != kActorSlot ||
+        !read(slot + addr::kSlotActorId, &id, sizeof id) || id != form->link_id ||
+        !read(slot + addr::kSlotAffiliation, &affiliation, sizeof affiliation) || affiliation != kPlayer) {
+        return false;
+    }
+    std::array<std::array<float, 3>, 3> was{};
+    for (std::size_t i = 0; i < kSlotPoints.size(); ++i) {
+        if (!read(slot + kSlotPoints[i], was[i].data(), sizeof was[i])) return false;
+    }
+    bool matched = false;
+    const auto put = PointsFor(FormRootFor(*form, was[0], &matched), was);  // fix-navi-form-choppy-0141
+    for (std::size_t i = 0; i < kSlotPoints.size(); ++i) {
+        if (!write(slot + kSlotPoints[i], put[i].data(), sizeof put[i])) {
+            for (std::size_t j = 0; j < i; ++j) write(slot + kSlotPoints[j], was[j].data(), sizeof was[j]);
+            return false;
+        }
+    }
+    held = Held{};
+    held.slot = slot;
+    held.id = id;
+    held.parked = true;
+    held.byte_was = kPlayer;
+    held.points_was = was;
+    held.points_put = put;
+    held.placed = matched;
+    held.frame = form->frame;
+    return true;
+}
+
+// D1 N4 (P1's "navi follow:" line): the last own-form swap the wrap made (any thread), read by the forms caller once
+// in 30 frames: how many calls swapped since the last read, and the slot root the game held there (our Link's root as
+// the game's refresh copied it) -> what it read instead. Each float its own atomic (a mix of two calls at worst).
+class FollowSeen {
+public:
+    // fix-navi-form-choppy-0141: `placed` (the root came from Link's matching placement) and `frame` (OwnForm's
+    // publish count at the call) for the line's "from placement" and "frames with two answers" counts.
+    void Note(const std::array<float, 3>& slot_root, const std::array<float, 3>& put, bool placed = false,
+              std::uint32_t frame = 0) {
+        float d = 0;
+        for (std::size_t i = 0; i < 3; ++i) {
+            const float was_put = put_[i].load(std::memory_order_relaxed);
+            d += (was_put - put[i]) * (was_put - put[i]);
+            was_[i].store(slot_root[i], std::memory_order_relaxed);
+            put_[i].store(put[i], std::memory_order_relaxed);
+        }
+        if (frame != 0 && last_frame_.exchange(frame, std::memory_order_relaxed) == frame && d > 1e-4f &&
+            mixed_frame_.exchange(frame, std::memory_order_relaxed) != frame) {
+            mixed_.fetch_add(1, std::memory_order_relaxed);
+        }
+        if (placed) placed_.fetch_add(1, std::memory_order_relaxed);
+        calls_.fetch_add(1, std::memory_order_release);
+    }
+    struct FollowSnapshot {
+        std::uint32_t calls = 0;
+        std::uint32_t placed = 0;  // of calls: the root from Link's matching placement
+        std::uint32_t mixed = 0;   // frames in which her calls got two different roots
+        std::array<float, 3> slot_root{};
+        std::array<float, 3> put{};
+    };
+    FollowSnapshot Take() {
+        FollowSnapshot s;
+        s.calls = calls_.exchange(0, std::memory_order_acquire);
+        s.placed = placed_.exchange(0, std::memory_order_relaxed);
+        s.mixed = mixed_.exchange(0, std::memory_order_relaxed);
+        for (std::size_t i = 0; i < 3; ++i) {
+            s.slot_root[i] = was_[i].load(std::memory_order_relaxed);
+            s.put[i] = put_[i].load(std::memory_order_relaxed);
+        }
+        return s;
+    }
+
+private:
+    std::array<std::atomic<float>, 3> was_{};
+    std::array<std::atomic<float>, 3> put_{};
+    std::atomic<std::uint32_t> calls_{0};
+    std::atomic<std::uint32_t> placed_{0};
+    std::atomic<std::uint32_t> mixed_{0};
+    std::atomic<std::uint32_t> last_frame_{0};
+    std::atomic<std::uint32_t> mixed_frame_{0};
+};
+inline FollowSeen& TheFollowSeen() {
+    static FollowSeen seen;
+    return seen;
+}
+
 // Phase 1 (after the game's function). Enemy switch: puts Player back only when its byte still reads Enemy. Parked
 // (round 3/4): puts each slot point back only when it still reads what we stored, and the byte only when it still reads
 // the Player we stored. A value anyone else wrote meanwhile is theirs. Always forgets the held slot. True when it stored.
@@ -296,27 +517,61 @@ inline std::vector<std::uint32_t> ParkedBodyIds(const std::vector<Candidate>& bo
     return ids;
 }
 
+// fix-navi-swap-0140 (owner 0140-13: "I switched to an npc and Navi was really choppy and didn't fly to another target,
+// this happens while in a form too"). With no ZL lock, her OWN pick of another player's DRAWN body (the aim; owner5b u6
+// holds that pick back from the override and NAVI_STATE only) still took the game's Player branch of the fly-to
+// function, measured from THAT body's root: she flew to her wait place beside the other player's shoulder (owner log
+// 0140-13 game1: "navi own: on P2 (id 711): ... off body (0.79 1.16 -0.45; 0.91 m aside)"; game2: "on P1 (id 1045):
+// ... off body (... 0.48 m aside)") and back to ours each time her pick changed (game1: 32 "is Navi's own pick" /
+// "no longer held back" flips), and a player's body kept her pick instead of a real target. Each new body a character
+// swap or a lift makes re-enters her slots (game1 0x2c7 -> 0x362 -> 0x467 -> 0x476). Every other player's drawn body
+// that our ZL lock does NOT hold is answered like a parked one: she waits by our own Link (or our form) on it. The held
+// player's drawn body stays Enemy (HeldBodyIds); a player with no number is never listed.
+inline std::vector<std::uint32_t> UnheldBodyIds(std::uint8_t held, const std::vector<Candidate>& bodies) {
+    std::vector<std::uint32_t> ids;
+    for (const Candidate& c : bodies) {
+        if (c.parked || c.id == kNoId || c.player == 0 || c.player == held) continue;
+        if (std::find(ids.begin(), ids.end(), c.id) == ids.end()) ids.push_back(c.id);
+    }
+    return ids;
+}
+// The list the glue publishes as TheParked: ParkedBodyIds, then UnheldBodyIds not already in it.
+inline std::vector<std::uint32_t> WaitBodyIds(std::uint8_t held, const std::vector<Candidate>& bodies) {
+    std::vector<std::uint32_t> ids = ParkedBodyIds(bodies);
+    for (const std::uint32_t id : UnheldBodyIds(held, bodies)) {
+        if (std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id);
+    }
+    return ids;
+}
+
 // One line each time what is published changes: "for P<n> (held)" or "none (no held lock)". Nothing before the first
-// held lock (solo, PvP off).
+// held lock (solo, PvP off). fix-navi-swap-0140: `unheld` (of the parked count) the other players' drawn bodies our ZL
+// lock does not hold, said only when there are some.
 class PublishLog {
 public:
-    std::optional<std::string> Line(std::uint8_t held, std::size_t count, std::size_t parked = 0) {
-        if (held == held_ && count == count_ && parked == parked_) return std::nullopt;
+    std::optional<std::string> Line(std::uint8_t held, std::size_t count, std::size_t parked = 0,
+                                     std::size_t unheld = 0) {
+        if (held == held_ && count == count_ && parked == parked_ && unheld == unheld_) return std::nullopt;
         held_ = held;
         count_ = count;
         parked_ = parked;
+        unheld_ = unheld;
         std::string line = held == 0 || count == 0
                                ? std::string("coop: navi pos: bodies published: none (") +
                                      (held == 0 ? "no held lock" : "the held player has no shown body") + ")"
                                : "coop: navi pos: bodies published for P" + std::to_string(held) +
                                      " (held): " + std::to_string(count) + " shown body(ies)";
-        return line + "; " + std::to_string(parked) + " parked body(ies): she waits by our Link on them";
+        return line + "; " + std::to_string(parked) + " parked body(ies): she waits by our Link on them" +
+               (unheld != 0 ? " (" + std::to_string(unheld) +
+                                  " of them drawn at their player's place, not held by our ZL lock: fix-navi-swap-0140)"
+                            : std::string());
     }
 
 private:
     std::uint8_t held_ = 0;
     std::size_t count_ = 0;
     std::size_t parked_ = 0;
+    std::size_t unheld_ = 0;
 };
 
 // The one snapshot the glue publishes and the wrap reads.
@@ -329,5 +584,193 @@ inline Bodies& TheParked() {
     static Bodies bodies;
     return bodies;
 }
+
+// fix-navi-form-choppy-0141 round 2 (owner 12-10: "When I swap to an npc, Navi becomes choppy and doesn't work. Also
+// when you hold a player, the same thing happens. Navi just stops working and teleports to the players location every
+// couple frames ... Navi gets fixed with a load of the save"; review-navi-form-choppy-0141 items 1-2). Every answer
+// above works from a LIST of other players' bodies (TheBodies / TheParked: Director::LivePvpAimActor, LivePvpActor,
+// LivePvpParkedActor(s)), so a body that is in none of them still takes the game's Player branch, measured from THAT
+// body's root: she flies to that player's place (or 500 m away to a parked one) and back to ours when her pick moves on.
+// A character swap and a lift each make new bodies and drop old ones from those lists (owner log 0140-14 #4: at P1's
+// character swap "Navi's target id 0x342 = no player body (1 bodies)", a body the lists had named "P1's body" a
+// moment before); such a body, still in the scene with the Player affiliation, stays in her lock-on list until the
+// scene is made again, which a save load does. The rule that needs no list: with our Link's id known (published by
+// the calc thread each frame while the lists are on), the Player branch is for OUR Link only. A slot with the Player
+// byte on any other id is answered as a parked one (EnterParked: our Link's or our form's root, put back after).
+// Solo, PvP off, no session: our id is not published (kNoId), nothing changes.
+class OwnLink {
+public:
+    void Publish(std::uint32_t id) { id_.store(id, std::memory_order_release); }
+    std::uint32_t Get() const { return id_.load(std::memory_order_acquire); }
+
+private:
+    std::atomic<std::uint32_t> id_{kNoId};
+};
+inline OwnLink& TheOwnLink() {
+    static OwnLink link;
+    return link;
+}
+// Phase 0, after every list answer said no: an actor slot whose byte reads Player and whose id is neither none nor
+// our own Link (`own_id`, kNoId: off) is measured from `home_root` as EnterParked does. Returns true when it stored.
+template <class Read, class Write>
+bool EnterStray(Read&& read, Write&& write, std::uint64_t slot, std::uint32_t own_id,
+                const std::optional<std::array<float, 3>>& home_root, Held& held) {
+    if (held.slot != 0 || slot == 0 || own_id == kNoId || !home_root) return false;
+    std::uint8_t kind = 0, affiliation = 0;
+    std::uint32_t id = kNoId;
+    if (!read(slot + addr::kSlotKind, &kind, sizeof kind) || kind != kActorSlot ||
+        !read(slot + addr::kSlotAffiliation, &affiliation, sizeof affiliation) || affiliation != kPlayer ||
+        !read(slot + addr::kSlotActorId, &id, sizeof id) || id == kNoId || id == own_id) {
+        return false;
+    }
+    Bodies one;
+    one.Publish({id}, own_id);
+    return EnterParked(read, write, slot, one, home_root, held);
+}
+
+// --- fix-navi-swap-0140-2: Navi's OWN pick skips another player's body our ZL lock does not hold ---
+//
+// Owner 0140-13: "I switched to an npc and Navi ... didn't fly to another target, this happens while in a form too".
+// 2454f541d (WaitBodyIds) stopped the shoulder darts, but her pick itself stayed on the other player's body: she waited
+// by our Link instead of going on to the next real target. Her pick is not a search of her own (design-fix-493-2
+// section 3, game code read): her update main+0x497ea0 drops her target link (manager+0xa68) every frame and refills it
+// with main+0xbc3e0(receiver = our Link's attention receiver, &category 1, link, n = 0) at main+0x498070 (dump
+// c_026.cpp:21236-21250; main.plain: 97f090dc there, a bl to main+0xbc3e0). main+0xbc3e0 (c_004.cpp:8677) is "the
+// receiver's n-th target of one category": for category 1 (the lock-on list) it needs n < the count u32
+// receiver+0x78, takes the entry pointer [[receiver+0x80] + 8n] through main+0xbc250, and sets the link only when that
+// entry's record (entry[0]) has bit 0 (valid) of its u16 +0x20; the record's actor is [record+8] (main+0xbc960 compares
+// that actor's id [actor+0x18] with the link's +0x10). n = 0: she takes entry 0, the game's best lock-on target, or
+// nothing. Patch 0086 wraps main+0xbc3e0 (hos_coop_navi_pick.h); for THIS call only (return address main+0x498074,
+// category 1, n 0) the module may raise n before the game runs it: when entry 0 is valid and is a body in TheParked
+// (another player's parked body, or their drawn body our ZL lock does not hold: WaitBodyIds), n becomes the first later
+// entry that is valid and not such a body: the target the game ranks next (an enemy, an NPC, a sign, a chest), the one
+// she would take with stock Link and no other player there. No such entry: n stays 0 (she takes the body and waits by
+// our Link, 2454f541d). The game's own checks (n < count, valid) still run under its lock, so a list that changed since
+// our read only gives what the game's own call gives. Never while ZL is held or her LockingOn reads 1 (the glue): then
+// the game's own pick runs and a ZL lock on a player is as before (HeldPlayer needs her target to BE that body).
+// Solo, PvP off, no session: TheParked is empty, nothing is read.
+namespace pick {
+inline constexpr std::uint64_t kNaviPickReturn = 0x498074;  // main+: after the bl main+0xbc3e0 at main+0x498070
+inline constexpr std::uint32_t kLockOnCategory = 1;         // *x1 of that call
+inline constexpr std::uint64_t kLockOnCount = 0x78;         // receiver: u32 the lock-on list's count
+inline constexpr std::uint64_t kLockOnEntries = 0x80;       // receiver: -> the entry pointers (8 bytes each)
+inline constexpr std::uint64_t kRecordFlags = 0x20;         // record: u16, bit 0 valid
+inline constexpr std::uint64_t kRecordActor = 0x8;          // record: -> the actor
+inline constexpr std::uint64_t kActorId = 0x18;             // actor: u32 its id (CoopPvpNative::kActorId)
+inline constexpr std::uint32_t kMaxEntries = 32;            // at most this many entries are read
+}  // namespace pick
+
+struct PickEntry {
+    bool valid = false;
+    std::uint32_t id = kNoId;  // kNoId: no record / no actor / unread
+};
+// Whether a call of main+0xbc3e0 is Navi's own pick: return address main+kNaviPickReturn, category 1, n 0.
+inline bool IsNaviPickCall(std::uint64_t main_base, std::uint64_t return_address, std::uint32_t category,
+                           std::uint64_t n) {
+    return main_base != 0 && return_address == main_base + pick::kNaviPickReturn &&
+           category == pick::kLockOnCategory && (n & 0xffffffffu) == 0;
+}
+// The receiver's lock-on list as the game reads it (count, then each entry's record: valid bit, actor id). Empty when
+// the receiver or its count is unreadable; an entry that cannot be read is invalid with no id.
+template <class Read>
+std::vector<PickEntry> ReadLockOnList(Read&& read, std::uint64_t receiver) {
+    std::vector<PickEntry> list;
+    std::uint32_t count = 0;
+    std::uint64_t entries = 0;
+    if (receiver == 0 || !read(receiver + pick::kLockOnCount, &count, sizeof count) || count == 0 ||
+        !read(receiver + pick::kLockOnEntries, &entries, sizeof entries) || entries == 0) {
+        return list;
+    }
+    const std::uint32_t n = std::min(count, pick::kMaxEntries);
+    for (std::uint32_t i = 0; i < n; ++i) {
+        PickEntry e;
+        std::uint64_t entry = 0, record = 0, actor = 0;
+        std::uint16_t flags = 0;
+        if (read(entries + 8ull * i, &entry, sizeof entry) && entry != 0 && read(entry, &record, sizeof record) &&
+            record != 0 && read(record + pick::kRecordFlags, &flags, sizeof flags)) {
+            e.valid = (flags & 1u) != 0;
+            if (read(record + pick::kRecordActor, &actor, sizeof actor) && actor != 0) {
+                read(actor + pick::kActorId, &e.id, sizeof e.id);
+            }
+        }
+        list.push_back(e);
+    }
+    return list;
+}
+struct PickChoice {
+    bool skip = false;              // n is raised to `index`
+    std::uint32_t index = 0;
+    std::uint32_t from_id = kNoId;  // entry 0's id when it is a waiting body
+    std::uint32_t to_id = kNoId;    // the id at `index`
+};
+// The rule above: `waits(id)` is TheParked().Has(id) in the glue.
+template <class Waits>
+PickChoice ChoosePick(const std::vector<PickEntry>& list, Waits&& waits) {
+    PickChoice c;
+    if (list.empty() || !list[0].valid || list[0].id == kNoId || !waits(list[0].id)) return c;
+    c.from_id = list[0].id;
+    for (std::uint32_t i = 1; i < list.size(); ++i) {
+        if (list[i].valid && list[i].id != kNoId && !waits(list[i].id)) {
+            c.skip = true;
+            c.index = i;
+            c.to_id = list[i].id;
+            return c;
+        }
+    }
+    return c;
+}
+// The pick's log: one line when a skip starts or its two ids change, one when it ends; and while our form is live
+// (the form half of 0140-13, no navi line in a form in that log) one line when the list's count, entry 0 or her pick
+// changes, at most every kFormEveryMs. Nothing in a form-less frame with no skip (solo stays silent).
+class PickLog {
+public:
+    static constexpr std::uint64_t kFormEveryMs = 1000;
+    std::optional<std::string> Line(std::uint64_t now_ms, const std::vector<PickEntry>& list, const PickChoice& c,
+                                    bool form, bool held) {
+        const std::uint32_t first = list.empty() ? kNoId : list[0].id;
+        const std::uint32_t picked = c.skip ? c.to_id : (!list.empty() && list[0].valid ? first : kNoId);
+        if (c.skip != skip_ || (c.skip && (c.from_id != from_ || c.to_id != to_))) {
+            const bool was = skip_;
+            skip_ = c.skip;
+            from_ = c.from_id;
+            to_ = c.to_id;
+            if (c.skip) {
+                return "coop: navi pick: her own pick was body " + std::to_string(c.from_id) +
+                       " (another player's, not held by our ZL lock): the next target id " + std::to_string(c.to_id) +
+                       " (entry " + std::to_string(c.index) + " of " + std::to_string(list.size()) + ") instead" +
+                       (form ? ", in our form" : "") + " (fix-navi-swap-0140-2)";
+            }
+            if (was) {
+                return "coop: navi pick: the game's own pick again (" + std::to_string(list.size()) +
+                       " lock-on targets, entry 0 id " + Id(first) + (held ? ", ZL lock held" : "") + ")";
+            }
+        }
+        if (!form) {
+            form_said_ = false;
+            return std::nullopt;
+        }
+        if (form_said_ && list.size() == form_count_ && first == form_first_ && picked == form_picked_) {
+            return std::nullopt;
+        }
+        if (form_said_ && now_ms >= form_ms_ && now_ms - form_ms_ < kFormEveryMs) return std::nullopt;
+        form_said_ = true;
+        form_ms_ = now_ms;
+        form_count_ = list.size();
+        form_first_ = first;
+        form_picked_ = picked;
+        return "coop: navi pick: in our form: " + std::to_string(list.size()) + " lock-on targets, entry 0 id " +
+               Id(first) + (!list.empty() && !list[0].valid ? " (not valid)" : "") + ", her pick id " + Id(picked) +
+               (held ? " (ZL lock held)" : "");
+    }
+
+private:
+    static std::string Id(std::uint32_t id) { return id == kNoId ? std::string("none") : std::to_string(id); }
+    bool skip_ = false;
+    std::uint32_t from_ = kNoId, to_ = kNoId;
+    bool form_said_ = false;
+    std::uint64_t form_ms_ = 0;
+    std::size_t form_count_ = 0;
+    std::uint32_t form_first_ = kNoId, form_picked_ = kNoId;
+};
 
 }  // namespace CoopNaviPos

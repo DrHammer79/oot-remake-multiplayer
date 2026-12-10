@@ -1,5 +1,5 @@
-# Tests for sending problem reports (tools/release/kit/scripts/problem-send.ps1): the question (No by default, no key in
-# time is No), the answer kept with a random install id, a report queued only when the sessions had a problem or a crash
+# Tests for sending problem reports (tools/release/kit/scripts/problem-send.ps1): the question (Yes by default, owner
+# 2026-12-08: Enter, no key in time or no console is Yes; asked once per question version), the answer kept with a random install id, a report queued only when the sessions had a problem or a crash
 # record is new (never the same problem twice), the crash record masked, the gate before an upload, the queue (sent,
 # tried again later, held), and one real upload to a listener on this PC (headers, the bot's answer). Made-up lines only.
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\release\tests\problem_send_test.ps1
@@ -50,11 +50,11 @@ function New-Log([string]$Name, [string]$RunId, [string[]]$Lines) {
 function Key([string]$K) { $k2 = $K; { [pscustomobject]@{ Key = $k2 } }.GetNewClosure() }
 Check ((Read-ProblemSendAnswer 5 (Key 'Y')) -eq $true) 'Y sends'
 Check ((Read-ProblemSendAnswer 5 (Key 'N')) -eq $false) 'N does not'
-Check ((Read-ProblemSendAnswer 5 (Key 'Enter')) -eq $false) 'Enter is No (the default)'
+Check ((Read-ProblemSendAnswer 5 (Key 'Enter')) -eq $true) 'Enter is Yes (the default, owner 2026-12-08)'
 $shown = @(& { [void](Read-ProblemSendAnswer 5 (Key 'N')) } 6>&1 | ForEach-Object { "$_" } | Where-Object { $_.Trim() -and $_.Trim() -ne 'n' -and $_ -notmatch 'no key in \d' })
-Check ($shown.Count -eq 2 -and $shown[0] -match '\(y/n\)' -and $shown[1] -match 'problem-report\.cmd off') 'the question is one line and one line under it'
+Check ($shown.Count -eq 2 -and $shown[0] -match '\(Y/n\)' -and $shown[1] -match 'problem-report\.cmd off') 'the question is one line and one line under it'
 $t0 = Get-Date
-Check ((Read-ProblemSendAnswer 1 { $null }) -eq $false) 'no key in time is No'
+Check ((Read-ProblemSendAnswer 1 { $null }) -eq $true) 'no key in time is Yes'
 Check (((Get-Date) - $t0).TotalSeconds -lt 4) 'the question does not wait past its time'
 
 # The address
@@ -151,6 +151,19 @@ $onlyCrash = Add-ProblemSendReport $kit 'kit: x' @($quiet, $bad) @($game) 'Testu
 $f2 = Read-ZipText $onlyCrash
 Check ($f2['crash-record-1.txt'] -match 'again near <name>') 'sessions read before: their names still mask a new crash record'
 Check ($onlyCrash -and $f2['problem-report.txt'] -match '1 crash record' -and $f2['crash-record-1.txt'] -match 'again') 'a new crash alone is sent too'
+# 0.14.1: only this kit's game's crash records (version: in the kit's version, or made after its install)
+$ctmp = Join-Path ([System.IO.Path]::GetTempPath()) ('crash-age-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $ctmp | Out-Null
+$cOld = Join-Path $ctmp 'crash-20261119T180000Z.txt'; [System.IO.File]::WriteAllText($cOld, "version: 3.0.0`r`nwhen: 2026-11-19T18:00:00Z`r`nException`r`n")
+$cNew = Join-Path $ctmp 'crash-20261210T180000Z.txt'; [System.IO.File]::WriteAllText($cNew, "version: 3.2.0`r`nException`r`n")
+$cPlain = Join-Path $ctmp 'crash-20261120T180000Z.txt'; [System.IO.File]::WriteAllText($cPlain, "Exception`r`n")
+$inst = [datetime]::SpecifyKind([datetime]'2026-12-10 00:00:00', 'Utc')
+$kv = 'kit: Squadala 0.14.1 (Longshot 3.2.0)'
+Check (-not (Test-ProblemCrashCurrent (Get-Item $cOld) $kv $inst)) 'a crash record of an older version, made before the install: not sent'
+Check (Test-ProblemCrashCurrent (Get-Item $cNew) $kv $inst) 'a record of the installed version: sent'
+Check (-not (Test-ProblemCrashCurrent (Get-Item $cPlain) '' $inst)) 'a record with no version made before the install: not sent'
+Check (Test-ProblemCrashCurrent (Get-Item $cPlain) '' $null) 'no known install time and no version: kept'
+Remove-Item -LiteralPath $ctmp -Recurse -Force
 
 # The gate
 $g = Join-Path $tmp 'gate'
@@ -248,6 +261,54 @@ Check ($req -match 'Content-Type: application/zip' -and $req -match "X-Squadala-
 Check ($req -match 'PK\x03\x04') 'the zip itself'
 $res = Send-ProblemZip "$g\ok.zip" "http://127.0.0.1:$port/v1/problem-report" $install ('e' * 32) 2000
 Check ($res.Result -eq 'retry') 'nobody listening: tried again later'
+
+# The script as the kit runs it (start.ps1 5b, problem-report.cmd): a child PowerShell, input redirected (no console).
+# Up to fix-auto-reports, dot-sourcing problem-report.ps1 reset this script's -AtStart and -Turn, so these did nothing.
+$psExe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+$kit2 = Join-Path $tmp 'kit2'
+New-Item -ItemType Directory -Path (Join-Path $kit2 'logs') -Force | Out-Null
+$saved = @($env:OOT_COOP_KIT, $env:OOT_COOP_PROBLEM_SEND_URL, $env:OOT_COOP_PROBLEM_ADDRESS_LOOKUP)
+$env:OOT_COOP_KIT = $kit2; $env:OOT_COOP_PROBLEM_SEND_URL = 'http://127.0.0.1:1/v1/problem-report'; $env:OOT_COOP_PROBLEM_ADDRESS_LOOKUP = 'off'
+function Invoke-Kit([string]$Script, [string[]]$KitArgs) {
+    @('' | & $psExe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scripts $Script) @KitArgs 2>&1 | ForEach-Object { "$_" })
+}
+$sf2 = Get-ProblemSendStateFile $kit2
+$out = Invoke-Kit 'problem-send.ps1' @('-AtStart')
+Check ([bool]($out -match '^Send automatic problem reports to the Squadala team\? \(Y/n\)$')) 'run as the kit: -AtStart asks'
+$st = Read-ProblemSendState $sf2
+Check ([bool]($out -match 'no console: yes') -and $st.send -eq 'on' -and $st.ask -eq 2 -and $st.install) 'no console: yes (the default), kept'
+$out = Invoke-Kit 'problem-send.ps1' @('-AtStart')
+Check (-not ($out -match '\(Y/n\)')) 'answered: not asked again'
+$null = Invoke-Kit 'problem-report.ps1' @('off')
+Check ((Read-ProblemSendState $sf2).send -eq 'off') 'problem-report.cmd off turns sending off too'
+$out = Invoke-Kit 'problem-send.ps1' @('-AtStart')
+Check (-not ($out -match '\(Y/n\)') -and (Read-ProblemSendState $sf2).send -eq 'off') 'off by hand: stays off, not asked again'
+$null = Invoke-Kit 'problem-report.ps1' @('send')
+Check ((Read-ProblemSendState $sf2).send -eq 'on') 'problem-report.cmd send turns sending on'
+$null = Invoke-Kit 'problem-send.ps1' @('nosend')
+Check ((Read-ProblemSendState $sf2).send -eq 'off') 'problem-send.ps1 nosend'
+# a kit that answered the old default-no question (no 'ask' kept) is asked once again
+[System.IO.File]::WriteAllText($sf2, '{"send":"off","install":"","asked":"2026-12-01","crashes":[]}')
+$out = Invoke-Kit 'problem-send.ps1' @('-AtStart')
+Check ([bool]($out -match '\(Y/n\)') -and (Read-ProblemSendState $sf2).send -eq 'on') 'an old answer: asked once again'
+$env:OOT_COOP_KIT, $env:OOT_COOP_PROBLEM_SEND_URL, $env:OOT_COOP_PROBLEM_ADDRESS_LOOKUP = $saved
+
+# No kit script dot-sources a script whose param() names one of its own parameters (that rebinds the caller's).
+$params = @{}
+$kitFiles = @(Get-ChildItem -LiteralPath $scripts -Filter *.ps1)
+foreach ($f in $kitFiles) {
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$null)
+    $params[$f.Name] = if ($ast.ParamBlock) { @($ast.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath }) } else { @() }
+}
+$clash = @()
+foreach ($f in $kitFiles) {
+    foreach ($m in [regex]::Matches((Get-Content -Raw -LiteralPath $f.FullName), '\. \(Join-Path \$PSScriptRoot ''([\w.-]+\.ps1)''\)')) {
+        $t = $m.Groups[1].Value
+        $both = @($params[$t] | Where-Object { $params[$f.Name] -contains $_ })
+        if ($both -and -not ($f.Name -eq 'problem-send.ps1' -and $t -eq 'problem-report.ps1')) { $clash += "$($f.Name) . $t ($($both -join ','))" }
+    }
+}
+Check ($clash.Count -eq 0) "no dot-sourced script rebinds its caller's parameters $($clash -join '; ')"
 
 Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 if ($failed) { Write-Host "$failed check(s) failed"; exit 1 }
