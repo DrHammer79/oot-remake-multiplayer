@@ -1257,7 +1257,7 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     $pack = $null
     if (Get-Command Start-SquadalaPackMake -ErrorAction SilentlyContinue) {
         try { $pack = Start-SquadalaPackMake $Kit $sq $profileDir $game }
-        catch { Write-Host "  The puppet pack could not be started: $($_.Exception.Message)" -ForegroundColor Yellow }
+        catch { Write-Host "  The puppet pack could not be started: $($_.Exception.Message)" -ForegroundColor Yellow; $script:SquadalaPackWhy = "the make could not be started: $($_.Exception.Message)" }
     }
     # (the kit's own mods on in Longshot's list before the build reads it, design-v4-kit-mods P1: a pack put back or
     # switched in by the make's start above is in place now; one being made goes in after the build, below)
@@ -1288,6 +1288,8 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     # in by Invoke-SquadalaBuilder's Update-SquadalaPackMake (Complete-SquadalaPackMake, Done already), one that ended
     # after it by the wait above; so whenever a make ran, not only when it was still running after the build)
     if ($pack) { [void](Set-SquadalaSelfTunic $profileDir -Quiet) }
+    # (fix-v4-pack-missing-0141: no whole pack now -> why, for the game's log; this start's games inherit it)
+    if (Get-Command Set-SquadalaPackWhyEnv -ErrorAction SilentlyContinue) { Set-SquadalaPackWhyEnv $profileDir }
     # (the build records the list: a pack switched in after it began is entered off ("copied") by Longshot, so the
     # same rule runs again; when it switched a mod on, the game is built again with it, at most two builds a start)
     if ($code -eq 0 -and (Enable-SquadalaMods $exe $profileDir $cache $kitMods $modsFailed) -gt 0) {
