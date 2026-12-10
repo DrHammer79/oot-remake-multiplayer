@@ -2570,6 +2570,23 @@ public:
         return sent;
     }
 
+    // After SendChat said false: why, from the client's state (SendTypedChat's notice and log).
+    CoopChat::NotSent WhyNotSent() {
+        const coop::net::State state = session_->with_client([](coop::net::Client& c) { return c.state(); });
+        switch (state) {
+        case coop::net::State::connected: return CoopChat::NotSent::line_refused;
+        case coop::net::State::idle:
+        case coop::net::State::connecting:
+        case coop::net::State::handshaking: return CoopChat::NotSent::joining;
+        case coop::net::State::waiting_retry: return CoopChat::NotSent::reconnecting;
+        case coop::net::State::refused:
+        case coop::net::State::stopped: break;
+        }
+        return CoopChat::NotSent::not_in_room;
+    }
+
+    void Notice(std::string line) { chat_.Add(std::move(line), true); }
+
     std::vector<ChatLine> ChatLines(bool history = false) const {
         std::vector<ChatLine> out;
         const auto now = CoopChat::Clock::now();
@@ -4369,6 +4386,9 @@ std::mutex g_mutex;
 bool g_started = false;
 bool g_shut_down = false;
 std::atomic<bool> g_mod_refused{false};  // a game mod patches where co-op does (Start)
+// Notices with no session (Solo, or co-op off): a typed chat line that could not go says why here (SendTypedChat);
+// ChatLines shows them while there is no session. Cleared when a session starts.
+CoopChat::Log g_solo_chat;
 std::unique_ptr<Coop> g_coop;  // set by Start or Begin, cleared by End or Shutdown
 std::vector<std::unique_ptr<Coop>> g_ended;  // End's: kept until Shutdown (see End)
 // SetColor's colour: a session started after it wears it, not the settings' (guarded).
@@ -5177,6 +5197,7 @@ bool Begin(Settings settings) {
         return false;
     }
     g_coop = std::move(coop);
+    g_solo_chat.Clear();
     return true;
 }
 
@@ -5288,6 +5309,24 @@ bool SendChat(const std::string& text) {
     return coop && coop->SendChat(text);
 }
 
+bool SendTypedChat(const std::string& text) {
+    if (SendChat(text)) {
+        return true;
+    }
+    Coop* coop = g_mod_refused ? nullptr : Get();
+    const CoopChat::NotSent why = g_mod_refused ? CoopChat::NotSent::co_op_off
+                                  : coop        ? coop->WhyNotSent()
+                                                : CoopChat::NotSent::no_session;
+    LOG_INFO(Core, "coop: chat not sent ({}); the box stays open", CoopChat::NotSentName(why));
+    std::string line = CoopChat::NotSentLine(why);
+    if (coop) {
+        coop->Notice(std::move(line));
+    } else {
+        g_solo_chat.Add(std::move(line), true);
+    }
+    return false;
+}
+
 std::vector<ChatLine> ChatHistory() {
     if (g_mod_refused) {
         return {};
@@ -5299,13 +5338,16 @@ std::vector<ChatLine> ChatHistory() {
 }
 
 std::vector<ChatLine> ChatLines() {
-    if (g_mod_refused) {
-        return {};
-    }
-    if (auto* coop = Get()) {
+    if (auto* coop = g_mod_refused ? nullptr : Get()) {
         return coop->ChatLines();
     }
-    return {};
+    std::vector<ChatLine> out;   // no session: SendTypedChat's notices (Solo, co-op off)
+    const auto now = CoopChat::Clock::now();
+    for (auto& l : g_solo_chat.Lines()) {
+        const auto age = std::chrono::duration_cast<std::chrono::milliseconds>(now - l.at);
+        out.push_back({std::move(l.text), l.notice, static_cast<std::uint64_t>(age.count())});
+    }
+    return out;
 }
 
 std::vector<PlayerRow> PlayerList() {
