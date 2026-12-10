@@ -119,7 +119,9 @@ Longshot crash record (`<game>\bug-reports\pending\crash-<UTC>.txt`, not the `un
 `problem-report.txt` (as in the local zip) and up to three `crash-record-<n>.txt`, each masked line by line as the
 problem lines are, players' names too (every name the game's logs give, also those of sessions reported before, and
 any the record itself gives where the module writes one); a line the address gate stops becomes `(a line with an
-address was left out)`; 64 KB at most.
+address was left out)`; 64 KB at most. A graphics `device lost` (or `Vulkan fatal`) record also comes with the
+last 40 lines of that run's log before the `device lost` line and the log's GPU name, driver version and VRAM lines
+(same masking), so the team can see what the game was doing and on which card.
 Quiet sessions send nothing. Whole logs are never sent (collect-logs stays the way to send those, by hand).
 
 **The gate.** Right before each upload the zip is checked again: only those file names, small, UTF-8, and every line

@@ -290,6 +290,39 @@ function Get-ProblemStuckFsLines([string[]]$Logs) {
     @()
 }
 
+# A 'device lost' / 'Vulkan fatal' crash record (tooling-devlost-context-0141): the 40 lines of that run's log before its last
+# 'device lost' line (that line included) and the log's GPU / driver / VRAM lines (at most 6), raw (the caller masks them).
+# The run is the one with the record's run_id, else the log the record names. Only the record's reason:/run_id:/log: lines are
+# read (player text is data). Empty for another reason or no such log.
+$script:DevLostTail = 40
+$script:DevLostGpuMax = 6
+function Get-ProblemDevLostLines([string]$Record, [string[]]$Logs) {
+    $reason = ''; $runId = ''; $logName = ''
+    try {
+        foreach ($l in @(Get-Content -LiteralPath $Record -TotalCount 200 -ErrorAction Stop)) {
+            if (-not $reason -and $l -match '^\s*reason:\s*(.*?)\s*$') { $reason = $Matches[1] }
+            if (-not $runId -and $l -match 'run_id:\s*([0-9a-f]{16,})') { $runId = $Matches[1] }
+            if (-not $logName -and $l -match '^\s*log:\s*(.+?)\s*$') { $logName = ($Matches[1] -split '[\\/]')[-1] }
+        }
+    } catch { return @{ Tail = @(); Gpu = @() } }
+    if ($reason -notmatch '(?i)device[ _]lost|vulkan fatal') { return @{ Tail = @(); Gpu = @() } }
+    $pick = $null
+    foreach ($log in @($Logs)) {
+        $head = ''
+        try { $head = (Get-Content -LiteralPath $log -TotalCount 400 -ErrorAction Stop) -join "`n" } catch { continue }
+        if ($runId -and $head -match "run_id:\s*$runId") { $pick = $log; break }
+        if ($logName -and -not $pick -and (Split-Path -Leaf $log) -eq $logName) { $pick = $log }
+    }
+    if (-not $pick) { return @{ Tail = @(); Gpu = @() } }
+    $lines = @()
+    try { $lines = @(Get-Content -LiteralPath $pick -ErrorAction Stop) } catch { return @{ Tail = @(); Gpu = @() } }
+    $end = $lines.Count - 1
+    for ($i = $lines.Count - 1; $i -ge 0; $i--) { if ($lines[$i] -match '(?i)device[ _]lost|vulkan fatal') { $end = $i; break } }
+    $from = [Math]::Max(0, $end - $script:DevLostTail)
+    $gpu = @($lines | Where-Object { $_ -match '(?i)\bGPU\b|\bVRAM\b|\bdriver\b' } | Select-Object -First $script:DevLostGpuMax)
+    @{ Tail = @($lines[$from..$end]); Gpu = $gpu }
+}
+
 # A crash record, masked as a problem line is: Protect-LogText, players' names (those in $Names, from the sessions' logs,
 # and any the record itself gives where the module writes one) as <name>, then the address gate drops a line. 64 KB at
 # most (the first 4000 lines).
@@ -318,7 +351,7 @@ function Get-ProblemCrashText([string]$Path, [hashtable]$Mask, [string]$UserName
 # one when only a crash is new) and the new crash records as crash-record-<n>.txt. $null when there is nothing new.
 function New-ProblemSendZip([string]$ReportZip, [System.IO.FileInfo[]]$Crashes, [string]$OutZip, [string]$Version = '',
                             [string]$UserName = $env:USERNAME, [string]$PcName = $env:COMPUTERNAME,
-                            [System.Collections.Generic.HashSet[string]]$Names = $null, [int]$OldCrashes = 0, [string[]]$StuckFs = @()) {
+                            [System.Collections.Generic.HashSet[string]]$Names = $null, [int]$OldCrashes = 0, [string[]]$StuckFs = @(), [string[]]$Logs = @()) {
     if (-not $ReportZip -and @($Crashes).Count -eq 0) { return $null }
     $stage = Join-Path ([System.IO.Path]::GetTempPath()) ("coop-send-" + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $stage -Force | Out-Null
@@ -347,6 +380,17 @@ function New-ProblemSendZip([string]$ReportZip, [System.IO.FileInfo[]]$Crashes, 
                     $m = Protect-ProblemNames (Protect-LogText $l $mask $UserName $PcName) $Names
                     if (Test-ProblemHasAddress $m) { $m = '(a line with an address was left out)' }
                     $text += $m + "`r`n"
+                }
+            }
+            $dl = Get-ProblemDevLostLines $c.FullName $Logs   # (tooling-devlost-context-0141)
+            if (@($dl.Tail).Count) {
+                foreach ($grp in @(@("The log's last $(@($dl.Tail).Count) line(s) up to the 'device lost' line:", $dl.Tail), @("The log's GPU / driver lines: $(@($dl.Gpu).Count)", $dl.Gpu))) {
+                    $text += $grp[0] + "`r`n"
+                    foreach ($l in @($grp[1])) {
+                        $m = Protect-ProblemNames (Protect-LogText $l $mask $UserName $PcName) $Names
+                        if (Test-ProblemHasAddress $m) { $m = '(a line with an address was left out)' }
+                        $text += $m + "`r`n"
+                    }
                 }
             }
             [System.IO.File]::WriteAllText((Join-Path $stage "crash-record-$n.txt"), $text, (New-Object System.Text.UTF8Encoding $false))
@@ -542,7 +586,7 @@ function Add-ProblemSendReport([string]$Kit, [string]$Version = '', [string[]]$L
         if ($crashes) { Get-ProblemLogNames $Logs $names }
         $out = Join-Path (Get-ProblemSendDir $Kit) ((Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + (New-ProblemSendId) + '.zip')
         $stuckFs = if (@($crashes | Where-Object { $_.Name -like 'stuck-*' }).Count) { @(Get-ProblemStuckFsLines $Logs) } else { @() }
-        $zip = New-ProblemSendZip $(if ($report) { $report.Zip } else { '' }) $crashes $out $Version $UserName $PcName $names $old.Count $stuckFs
+        $zip = New-ProblemSendZip $(if ($report) { $report.Zip } else { '' }) $crashes $out $Version $UserName $PcName $names $old.Count $stuckFs $Logs
         Write-ProblemState $rf $rs
         # (an older record is known from now on: counted in one zip's header at most, never read again)
         if ($old.Count) { $ss.crashes = @($ss.crashes) + @($old | ForEach-Object { $_.Name }); Write-ProblemSendState $sf $ss }
