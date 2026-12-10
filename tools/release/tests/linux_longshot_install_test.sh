@@ -128,6 +128,39 @@ rm "$ver/fail-build"
 out=$(inst --repair); code=$?
 check 'the retry builds, removes it and checks the game folder' bash -c '[[ $1 == 0 && ! -e $2/Longshot.previous ]] && grep -q "^verify --profile .* --repair" "$2/calls.txt"' _ "$code" "$ver"
 
+# --- A shader preparation that stopped: tried once more per failed key (squadala_shader_retry; Windows: Get-SquadalaShaderRetry) ---
+gd=$ver/builds/sq
+note=$gd/cache/longshot_prepare_failed_key.txt
+mkdir -p "$gd/cache"
+out=$(inst); code=$?
+check 'shaders: nothing stopped, nothing said, no key kept' bash -c '[[ $1 == 0 && $2 != *shaders:* && $2 != *"shader preparation"* ]]' _ "$code" "$out"
+echo 'key-one' >"$note"; : >"$gd/cache/longshot_prepare_skipped"
+out=$(SQUADALA_RESTART=1 inst); code=$?
+check 'shaders: on a restart from the game the note is kept and the next start is promised' bash -c '[[ $1 == 0 && $2 == *"not on a restart"* && -f $3 ]]' _ "$code" "$out" "$note"
+out=$(inst); code=$?
+check 'shaders: one retry: said before, the note removed, the key kept, said after (the stand-in build leaves the mark)' bash -c '[[ $1 == 0 && $2 == *"stopped (nothing moved"* && $2 == *"Preparing the shaders once more"* && $2 == *"stopped again"* && ! -f $3 ]]' _ "$code" "$out" "$note"
+check 'shaders: the key is in install.json' eq "$(squadala_install_get shader_retry)" key-one
+check 'shaders: the other install.json keys are still there' bash -c '[[ -n $1 && -n $2 ]]' _ "$(squadala_install_get game_dir)" "$(squadala_install_get program_sha256)"
+echo 'key-one' >"$note"
+out=$(inst); code=$?
+check 'shaders: the same key again: said, left, not removed (no loop), the start goes on' bash -c '[[ $1 == 0 && $2 == *"not again"* && $2 != *"Preparing the shaders once more"* && -f $3 ]]' _ "$code" "$out" "$note"
+echo 'key-two' >"$note"
+out=$(inst); code=$?
+check 'shaders: a new key is tried once' bash -c '[[ $1 == 0 && $2 == *"Preparing the shaders once more"* && ! -f $3 ]]' _ "$code" "$out" "$note"
+check 'shaders: the new key is kept' eq "$(squadala_install_get shader_retry)" key-two
+rm -f "$gd/cache/longshot_prepare_skipped"
+echo 'key-three' >"$note"
+out=$(inst); code=$?
+check 'shaders: a run that gets to its end (no mark, no note after the build): prepared again' bash -c '[[ $1 == 0 && $2 == *"prepared again"* ]]' _ "$code" "$out"
+rm -f "$note"; : >"$gd/cache/longshot_prepare_skipped"
+out=$(inst); code=$?
+check 'shaders: a mark with no note: the builder prepares in this build, nothing removed' bash -c '[[ $1 == 0 && $2 == *"Longshot prepares them again"* && -f $3 ]]' _ "$code" "$out" "$gd/cache/longshot_prepare_skipped"
+rm -f "$gd/cache/longshot_prepare_skipped"
+echo 'key-four' >"$note"; touch "$ver/fail-build"
+out=$(inst); code=$?
+check 'shaders: a build that fails after the retry: said it is tried at the next start, the install fails as before' bash -c '[[ $1 == 1 && $2 == *"tried once more at the next start"* ]]' _ "$code" "$out"
+rm -f "$ver/fail-build" "$note"
+
 # --- Saves: a 0.13 game in the kit comes first (a second PC user: a fresh Squadala home) ----------------------------
 mkdir -p "$kit/data/game/user/save/acct" "$kit/data/game/user/save/acct-coop"
 echo v3 >"$kit/data/game/user/save/acct/slot_1"
