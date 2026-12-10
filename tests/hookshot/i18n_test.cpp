@@ -1266,3 +1266,13 @@ TEST_CASE("coop i18n (help pages): the title's hint line shows every help in par
     CHECK(next.hint.rfind(CoopListPages::Line(0, first.pages, true) + "   ", 0) == 0);
     CHECK(CoopTitleNative::LookFor(v, 0).hint == first.hint);   // (no pager: the first part)
 }
+
+TEST_CASE("coop i18n: the lines of a new name") {
+    const CoopI18n::Lang* hans = ByCode("zh-Hans");
+    const CoopI18n::Lang* hant = ByCode("zh-Hant");
+    CHECK(CoopI18n::Tr(hans, "Saria is now called Malon") == "Saria 现在叫 Malon");
+    CHECK(CoopI18n::Tr(hant, "you are now called Malon") == "你現在叫 Malon");
+    CHECK(CoopI18n::Tr(hans, "that name is in use here or not allowed: you are still Saria") ==
+          "这个名字这里有人在用，或者不允许：你还叫 Saria");
+    CHECK(CoopI18n::Tr(hant, "Saved. Your new name counts now.") == "已儲存。新名字現在就生效。");
+}
