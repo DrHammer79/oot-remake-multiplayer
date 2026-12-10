@@ -347,6 +347,24 @@ section 2's first offsets are the starts of the records; the value is the record
   step keying `P_Capture_00`): a count in the hundreds there and 0 on System. (2) `P_3DFade_01/02` left visible at
   alpha 1 over the world: `1/1.00` there and `0` or `/0.00` on System. (3) The steady pouch type per page.
 
+- Built (fix-owner8-pause-live-3, 2026-12-10; design-owner8-pause-live causes 2 and 3, the owner's log still to
+  decide which one it was):
+  - Cause 2, the game's own animations re-show a held pane (`60 02` is the VISIBLE bit: `IsMask` and the + page steps
+    key `P_Capture_00` and `P_Equipment3DFade_00`). Those rows (`PicturePane::moved`) are now also held off screen by
+    their place: own x (+0x6c) + 20000, the place marked changed (main+0x152af50, as the game's place setter ends),
+    checked every update (placed again by the game = held away again from its new x), and put back at the restore only
+    while the place still reads ours. The visible-bit re-hide every update stays.
+  - Cause 3, `PlusMenu_00`'s `P_3DFade_01` / `P_3DFade_02` (the model's one-shot captures): two more rows, hidden while
+    the world runs under the + menu, held the same way. Lost while the world runs: the model's 15-frame crossfade at a
+    page change. The model itself (scene 1, layer 6) is not touched.
+  - Probe line: `...; held away 0x<rows>; render mode <applied> (asked <pending>)`.
+- Cause 1 read (who draws scene 1's backdrop): the pouch setter's tail (main+0xde1f24..0xde1f5c) also writes byte
+  +0x2e6 of the object at `**(main+0x4c7e740)` (the type when 2 or 3, else 0), a request the object's update
+  (main+0x31bff10) moves to +0x2e7 and applies with main+0xe83a30 on the render view `[*(main+0x4e950a8)+0x58][1]`
+  (mode 1 one way, every other mode another: view +0x168 -> +0x540, +0x1b70 -> +0x20, +0xd14 bit 1). That is the
+  engine's render setup of the model's view, not a 2D pane: no module-level switch found that keeps the model and drops
+  only a backdrop. Open as a design question; the probe's render mode per page tells whether System differs.
+
 ## Events stop only their own cast (design-pause-run-v2, 0.13.2)
 
 The owner (2026-12-03): "I actually want the game to not pause at all in multiplayer", and "Navi hint should not pause

@@ -205,16 +205,16 @@ struct PicturePane {
 //   frames at a page change. Hidden while the world runs (cause 3): only the model's crossfade at a page change goes;
 //   the model itself is drawn by the menu's 3D pass, not by these panes.
 inline constexpr std::array<PicturePane, 14> kPicturePanes{{
-    {0, "P_Capture_00", true, true},     // MenuBG_00: the frozen picture (MultiFilter); IsMask keys its visible bit
-    {1, "P_CaptureBG_00", true},         // ShortCutBG_00: the frozen picture
-    {1, "P_CaptureClearBG_00", true},
-    {0, "P_Noise_00", false},            // MenuBG_00: noise/darkening over it (Q2 a)
-    {1, "P_Grad_00", false},             // ShortCutBG_00: the gradient darkening (Q2 a, design C4 new row)
-    {2, "P_Capture_00", false},          // SystemBG_00: picture + noise (P_Bg_00, the dialog's backing, kept)
-    {2, "P_Noise_00", false},
-    {3, "P_Capture_00", false},          // MessageLog_01: picture + noise
-    {3, "P_Noise_00", false},
-    {4, "P_Capture_00", false},          // EnemyInfo_00: the picture's right part (W_Base_00 frame kept)
+    {0, "P_Capture_00", true, true},           // MenuBG_00: the frozen picture (MultiFilter); IsMask keys its visible bit
+    {1, "P_CaptureBG_00", true, false},        // ShortCutBG_00: the frozen picture
+    {1, "P_CaptureClearBG_00", true, false},
+    {0, "P_Noise_00", false, false},           // MenuBG_00: noise/darkening over it (Q2 a)
+    {1, "P_Grad_00", false, false},            // ShortCutBG_00: the gradient darkening (Q2 a, design C4 new row)
+    {2, "P_Capture_00", false, false},         // SystemBG_00: picture + noise (P_Bg_00, the dialog's backing, kept)
+    {2, "P_Noise_00", false, false},
+    {3, "P_Capture_00", false, false},         // MessageLog_01: picture + noise
+    {3, "P_Noise_00", false, false},
+    {4, "P_Capture_00", false, false},         // EnemyInfo_00: the picture's right part (W_Base_00 frame kept)
     {0, "P_Equipment3DFade_00", false, true},  // MenuBG_00: the Equipment page's plain fill (phase 2)
     {5, "P_Equipment3DFade_00", false, true},  // PlusMenu_00: the same fill on the pages' own layout (phase 2)
     {5, "P_3DFade_01", false, true},           // PlusMenu_00: the model's captures (cause 3, fix-owner8-pause-live-3)
