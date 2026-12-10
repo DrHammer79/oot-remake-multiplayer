@@ -72,6 +72,11 @@ building the older game described on the rest of this page. **Your Longshot is o
 - To remove it: delete the kit folder, `~/.local/share/applications/oot-coop.desktop` and `~/.local/share/squadala`
   (keep `squadala/profile/saves` if you want your saves).
 
+## Local co-op on one PC
+
+2 to 4 players on this PC, a game window and a controller each: `bash start-squadala-local-coop.sh` (Longshot 4 kits;
+Steam Deck: Desktop Mode). See [local-coop.md](local-coop.md#on-linux-and-steam-deck).
+
 ## If something goes wrong
 
 The terminal says what happened and what to do. Common ones:
