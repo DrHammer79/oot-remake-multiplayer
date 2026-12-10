@@ -1042,7 +1042,7 @@ TEST_CASE("hookshot: the camera wake (patch 0043) asks the module with state -1 
         CHECK(allowed);
     }
     const std::string view = ReadFile(kRepo / "hookshot" / "src" / "coop_look_view.h");
-    CHECK(view.find("return asked && want_.has_value() && phase_ != Phase::lost;") != std::string::npos);
+    CHECK(view.find("return asked && want_.has_value() && (phase_ != Phase::lost || RetryPending());") != std::string::npos);
 }
 
 TEST_CASE("hookshot: every export's guard site has a name of its own (a crash log names the right export)") {
