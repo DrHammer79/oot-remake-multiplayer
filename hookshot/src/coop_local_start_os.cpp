@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <mutex>
 #include <system_error>
 
 #ifdef _WIN32
@@ -64,6 +65,10 @@ bool ProfileHeld(const std::filesystem::path& profile) {
     CloseHandle(f);
     return held;
 }
+
+// The last launcher's process (Launch), kept to see whether it still runs (LastLauncher).
+std::mutex g_launcher_mutex;
+HANDLE g_launcher = nullptr;
 
 }  // namespace
 
@@ -160,8 +165,17 @@ bool Launch(const std::string& command_line, const std::string& in_job_line) {
         }
     }
     CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
+    std::lock_guard lock(g_launcher_mutex);
+    if (g_launcher != nullptr) CloseHandle(g_launcher);
+    g_launcher = pi.hProcess;
     return true;
+}
+
+Launcher LastLauncher() {
+    std::lock_guard lock(g_launcher_mutex);
+    if (g_launcher == nullptr) return Launcher::kUnknown;
+    const DWORD w = WaitForSingleObject(g_launcher, 0);
+    return w == WAIT_TIMEOUT ? Launcher::kRunning : w == WAIT_OBJECT_0 ? Launcher::kEnded : Launcher::kUnknown;
 }
 
 #else
@@ -186,6 +200,9 @@ std::uint32_t ThisPid() {
 }
 bool Launch(const std::string&, const std::string&) {
     return false;
+}
+Launcher LastLauncher() {
+    return Launcher::kUnknown;
 }
 
 #endif

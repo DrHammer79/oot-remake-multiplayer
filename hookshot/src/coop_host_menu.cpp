@@ -18,6 +18,7 @@
 #include <enet/enet.h>
 
 #include "coop/net/bind_guard.hpp"
+#include "coop/net/client.hpp"
 #include "coop/protocol/difficulty.hpp"
 #include "coop/protocol/join_password.hpp"
 #include "coop/protocol/messages.hpp"
@@ -89,6 +90,7 @@ int ProblemOf(coop::server::HostProblem p) {
 
 // Host thread rounds, ms: short, so Leave and pasted codes are quick.
 constexpr std::uint32_t kRoundMs = 5;
+constexpr long long kLateRoundMs = 1000;   // row 544: a server round this late is logged (RunHost)
 
 } // namespace
 
@@ -495,9 +497,24 @@ void Menu::RunHost(HostJob job) {
                          "the server runs, but this game's co-op did not start (see the log)");
             }
         }
+        // Row 544: the server never waits behind the game's own threads (coop::net::raise_network_thread_priority), and
+        // a round that began a second or more late is logged: the players' "nothing heard" drops then name this thread.
+        if (coop::net::raise_network_thread_priority()) {
+            Say("coop: host: the server's thread is at the game's highest thread priority");
+        }
+        auto round_at = std::chrono::steady_clock::now();
         auto memory_said = std::chrono::steady_clock::now();
         CoopOffFrame::Slot memory_read;   // row 292: the process's memory read off the service loop (counters only)
         while (!stop_) {
+            {
+                const auto now = std::chrono::steady_clock::now();
+                const auto late =
+                    std::chrono::duration_cast<std::chrono::milliseconds>(now - std::exchange(round_at, now)).count();
+                if (late >= kLateRoundMs) {
+                    Say("coop: host: the server's thread ran " + std::to_string(late) +
+                        " ms late (a long load or a busy PC held it up)");
+                }
+            }
             host.set_ngplus(hooks_.ngplus_level ? hooks_.ngplus_level() : 0);   // (Navi) New Game+ (Hooks)
             host.service(kRoundMs);
             // Row 260: what the host holds, every 30 s (the host's game only; a run reads the trend from the log).
@@ -669,6 +686,9 @@ int Menu::Join(const HosCoopJoinOptions* o) {
 }
 
 void Menu::RunJoin(JoinJob job) {
+    // Row 544: this thread carries every packet of the session between the game and the host (the join helper), so it
+    // waits behind the game's threads no more than the game's own pump does (coop::net::raise_network_thread_priority).
+    coop::net::raise_network_thread_priority();
     try {
         if (enet_initialize() != 0) {
             Fail("the network did not start (ENet)", HOS_COOP_PROBLEM_NETWORK);
@@ -766,6 +786,7 @@ void Menu::RunRelayJoin(RelayJoinJob job_in) {
         relay::RelayJoin join;
     } job{std::move(job_in.name), std::move(job_in.password),
           relay::RelayJoin{std::move(job_in.code), std::move(job_in.room), std::move(job_in.relay_host), job_in.relay_port}};
+    coop::net::raise_network_thread_priority();   // row 544: the direct way's join helper runs here (RunJoin)
     try {
         if (enet_initialize() != 0) {
             Fail("the network did not start (ENet)", HOS_COOP_PROBLEM_NETWORK);
