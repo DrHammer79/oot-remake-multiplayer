@@ -267,6 +267,9 @@ public static class FakeLongshot {
     $env:LONGSHOT_CACHE = 'before'
     function Read-SquadalaLongshotFolder { $script:askedLongshot++; return '' }
     function Get-SquadalaGameFile([string]$Kit) { $script:askedGame++; return $script:gameAnswer }
+    # (the search of the whole PC for the .nup is never this PC's own here: section 14g and 16 test it on fake trees)
+    function Find-SquadalaGameOnPc([string]$Kit, [string]$SqHome, [string]$Remembered = '') { $script:searchedGame++; return $script:foundGame }
+    $script:searchedGame = 0; $script:foundGame = ''
     $script:askedLongshot = 0; $script:askedGame = 0
     Write-File (Join-Path $profs 'p-0a1b2c3d\game.nup') 'nup'   # (the player's game file, where their profile names it)
     $before = Get-TreeState (Join-Path $lad 'Longshot')
@@ -471,6 +474,23 @@ public static class FakeLongshot {
     $said = ($o | ForEach-Object { "$_" }) -join "|"
     Check ("$($o[-1])" -eq $moved -and $said -match 'Nothing arrived' -and $said -match 'There is no file at' -and $script:answerAt -eq 3) "nup question: empty and wrong answers asked again, the dragged file taken [$($o[-1])] [$said] [$($script:answerAt)]"
     Check ((Read-SquadalaGameAnswer { '' } $true 6>$null) -eq '') 'nup question: a scripted start (input redirected) is asked once'
+    # --- 14g. Owner 12-10 (0.14.1): the PC is looked through before the .nup question; the question only when none is found
+    $rgKit = Join-Path $root 'resolve-kit'
+    New-Item -ItemType Directory -Force -Path $rgKit | Out-Null
+    $rgNup = Join-Path $root 'resolve-found\OoT.nup'
+    Write-File $rgNup 'nup'
+    $script:searchedGame = 0; $script:askedGame = 0; $script:foundGame = $rgNup
+    $g = Resolve-SquadalaGame $rgKit '' $null 6>$null
+    Check ($g -eq $rgNup -and $script:searchedGame -eq 1 -and $script:askedGame -eq 0) "nup search: one found -> used, the question not reached [$g $($script:searchedGame) $($script:askedGame)]"
+    $script:searchedGame = 0; $script:askedGame = 0; $script:foundGame = ''
+    $keepAnswer = $script:gameAnswer
+    $script:gameAnswer = $rgNup
+    $g = Resolve-SquadalaGame $rgKit '' $null 6>$null
+    Check ($g -eq $rgNup -and $script:searchedGame -eq 1 -and $script:askedGame -eq 1) "nup search: none found -> asked as before [$g $($script:searchedGame) $($script:askedGame)]"
+    $script:searchedGame = 0; $script:askedGame = 0
+    $g = Resolve-SquadalaGame $rgKit $rgNup $null 6>$null
+    Check ($g -eq $rgNup -and $script:searchedGame -eq 0 -and $script:askedGame -eq 0) 'nup search: a stored file that is there is used with no search'
+    $script:gameAnswer = $keepAnswer
 
     # --- 15. Phase I4: update, keep the old program until built, fast check, repair, 0.13 saves, hs-cache, uninstall ---
     $env:SQUADALA_LOCALAPPDATA = $lad
@@ -1354,6 +1374,86 @@ try {
     Check ((Get-SquadalaShaderRetry $g '').Action -eq 'builder') 'shader retry: an empty note counts as none (shaders.rs failed_before)'
 } finally {
     Remove-Item -LiteralPath $srRoot -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# --- 16. Owner 12-10 (0.14.1): the .nup found on the PC (kit-paths.ps1 Get-KitNupPlaces / Find-KitGameNups /
+# Select-KitGameNup / Find-KitGameNupAnswer) on a fake tree; $chk stands in for dumpcheck.py (header: title + version).
+$nfRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('squadala-nupfind-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+try {
+    $chk = {
+        param($p)
+        $t = [System.IO.File]::ReadAllText($p)
+        if ($t -like 'GAME*') { return $true }
+        if ($t -like 'V100*') { return "- $p holds game data version 100; co-op needs 111 (the updated game)." }
+        return "- $p is another game (title 0100000000010000), not 0400486024DEC000."
+    }
+    $dl = Join-Path $nfRoot 'Downloads'; $desk = Join-Path $nfRoot 'Desktop'; $usb = Join-Path $nfRoot 'usb'
+    $never = { $script:readCalls++; return '9' }
+    $script:readCalls = 0
+    # 0 found: nothing anywhere, a gone place, a drive that is not there
+    $free = @([char[]]'QRSTUVWXYZ' | Where-Object { -not (Get-PSDrive -Name "$_" -ErrorAction SilentlyContinue) })[0]
+    $o = @(Find-KitGameNupAnswer '' '' $chk 0 @((Join-Path $nfRoot 'none'), "$($free):\nowhere") $never $false 6>&1)
+    Check ("$($o[-1])" -eq '' -and (($o -join ' ') -match 'No game file found') -and $script:readCalls -eq 0) "nup find: none (a gone place, a missing drive $($free):) -> '' and said [$($o -join ' | ')]"
+    # 1 found, one level down in Downloads; another game, too deep, .nupkg, excluded and dot folders left out
+    Write-File (Join-Path $dl 'switch\OoT.nup') 'GAME-1'
+    Write-File (Join-Path $dl 'other.nup') 'OTHER'
+    Write-File (Join-Path $dl 'a\b\c\deep.nup') 'GAME-deep'
+    Write-File (Join-Path $dl 'a\x.nupkg') 'GAME-pkg'
+    foreach ($ex in 'Windows', 'Program Files', 'ProgramData', 'AppData', 'node_modules', '.git', '$Recycle.Bin', 'System Volume Information') { Write-File (Join-Path $usb "$ex\Ex.nup") 'GAME-excluded' }
+    $places = @($dl, $desk, $usb)
+    $o = @(Find-KitGameNupAnswer '' '' $chk 0 $places $never $false 6>&1)
+    Check ("$($o[-1])" -eq (Join-Path $dl 'switch\OoT.nup') -and (($o -join ' ') -match 'Found your game file: ') -and $script:readCalls -eq 0) "nup find: one good file -> used and named, nothing asked [$($o -join ' | ')]"
+    # several: the same file twice (same size) counts once
+    Write-File (Join-Path $desk 'copy of OoT.nup') 'GAME-1'
+    Check (@(Find-KitGameNups '' '' $chk $places).Count -eq 1) 'nup find: the same game file in two places counts once'
+    Write-File (Join-Path $usb 'games\OoT-new.nup') 'GAME-22'
+    $f = @(Find-KitGameNups '' '' $chk $places)
+    Check ($f.Count -eq 2 -and $f[0].Path -eq (Join-Path $dl 'switch\OoT.nup') -and $f[1].Path -eq (Join-Path $usb 'games\OoT-new.nup')) "nup find: two different game files, in place order [$(@($f | ForEach-Object { $_.Path }) -join ', ')]"
+    Check ((Select-KitGameNup $f 0 { '' } $false 6>$null) -eq $f[0].Path) 'nup pick: Enter alone = number 1'
+    Check ((Select-KitGameNup $f 0 { '2' } $false 6>$null) -eq $f[1].Path) 'nup pick: a number takes that one'
+    $script:pickAt = 0; $script:picks = @('7', (Join-Path $desk 'copy of OoT.nup'))
+    Check ((Select-KitGameNup $f 0 { $script:picks[$script:pickAt]; $script:pickAt++ } $false 6>$null) -eq (Join-Path $desk 'copy of OoT.nup') -and $script:pickAt -eq 2) 'nup pick: a wrong number asked again, a dragged file taken'
+    $o = @(Select-KitGameNup $f 0 $null $true 6>&1)
+    Check ("$($o[-1])" -eq $f[0].Path -and (($o -join ' ') -match 'number 1 is used')) 'nup pick: a window nobody sits at (input redirected) takes number 1 and says so'
+    # the remembered file's name wins among several
+    $f = @(Find-KitGameNups (Join-Path $nfRoot 'gone\OoT-new.nup') '' $chk $places)
+    Check ($f[0].Path -eq (Join-Path $usb 'games\OoT-new.nup')) 'nup find: the remembered name comes first'
+    Check ((Find-KitGameNup (Join-Path $nfRoot 'gone\OoT-new.nup') '' $chk $places) -eq (Join-Path $usb 'games\OoT-new.nup') -and (Find-KitGameNup '' '' $chk $places) -eq '') 'nup find (one only): the remembered name, else none of several'
+    # wrong version only: dropped, said once in dumpcheck's words
+    $vOnly = Join-Path $nfRoot 'vonly'
+    Write-File (Join-Path $vOnly 'OoT-v100.nup') 'V100'
+    $o = @(Find-KitGameNupAnswer '' '' $chk 0 @($vOnly) $never $false 6>&1)
+    Check ("$($o[-1])" -eq '' -and (($o -join ' ') -match 'version 100; co-op needs 111')) "nup find: the only .nup is another version -> not taken, one line why [$($o -join ' | ')]"
+    # a cloud placeholder (OneDrive file not on this PC) is never read
+    $cloud = Join-Path $nfRoot 'cloud'
+    Write-File (Join-Path $cloud 'OoT.nup') 'GAME-cloud'
+    [System.IO.File]::SetAttributes((Join-Path $cloud 'OoT.nup'), [System.IO.FileAttributes]::Offline)
+    $script:checked = 0
+    Check (@(Find-KitGameNups '' '' { param($p) $script:checked++; $true } @($cloud)).Count -eq 0 -and $script:checked -eq 0) 'nup find: a cloud placeholder is skipped unread'
+    # a junction loop is never followed
+    $loop = Join-Path $nfRoot 'loop'
+    Write-File (Join-Path $loop 'in\OoT.nup') 'GAME-loop'
+    New-Item -ItemType Junction -Path (Join-Path $loop 'in\back') -Value $loop | Out-Null
+    $f = @(Find-KitGameNups '' '' $chk @([pscustomobject]@{ Path = $loop; Depth = 50 }))
+    Check ($f.Count -eq 1) "nup find: a junction loop: not followed, the file found once [$($f.Count)]"
+    # the time budget: the search stops and keeps what it found
+    $script:tick = 0
+    $f = @(Find-KitGameNups '' '' $chk $places 3000 { $script:tick += 1000; $script:tick })
+    Check ($script:KitNupBudgetHit -and $f.Count -le 1) "nup find: the time budget stops the search (found so far kept) [$($f.Count)]"
+    # the places: remembered folder first, the kit, its parent, kits.txt's kits, ..., the game list, the drives last
+    $pk = Join-Path $nfRoot 'kits\this-kit'
+    $other = Join-Path $nfRoot 'kits2\old-kit'
+    Write-File (Join-Path $pk 'emulator\user\config\qt-config.ini') ("[UI]`nPaths\gamedirs\1\path=SDMC`nPaths\gamedirs\4\path=" + ($nfRoot -replace '\\', '/') + "/games`n")
+    $savedLad = $env:SQUADALA_LOCALAPPDATA
+    $env:SQUADALA_LOCALAPPDATA = Join-Path $nfRoot 'lad'
+    Write-File (Join-Path $env:SQUADALA_LOCALAPPDATA 'OoT-Coop\kits.txt') "$other`n"
+    try { $pl = @(Get-KitNupPlaces (Join-Path $nfRoot 'gone\OoT.nup') $pk @('Y:\')) } finally { $env:SQUADALA_LOCALAPPDATA = $savedLad }
+    $paths = @($pl | ForEach-Object { $_.Path })
+    Check ($paths[0] -eq (Join-Path $nfRoot 'gone') -and $paths[1] -eq $pk -and $paths[2] -eq (Join-Path $nfRoot 'kits') -and $paths[3] -eq $other -and $paths[-1] -eq 'Y:\') "nup places: remembered, kit, parent, kits.txt, ..., drives last [$($paths -join ' | ')]"
+    Check ([array]::IndexOf($paths, (Join-Path $nfRoot 'games')) -gt 4 -and -not ($paths -contains 'SDMC') -and ($paths -contains [Environment]::GetFolderPath('Desktop'))) 'nup places: the emulator game list (not SDMC), the Desktop'
+} finally {
+    Get-ChildItem -LiteralPath $nfRoot -Recurse -Force -Attributes ReparsePoint -ErrorAction SilentlyContinue | ForEach-Object { [System.IO.Directory]::Delete($_.FullName) }
+    Remove-Item -LiteralPath $nfRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 if ($failed) { Write-Host "$failed failed"; exit 1 }
