@@ -751,6 +751,13 @@ squadala_install() {
         game=${game%$'\r'}
         [[ $game == *.nup && -f $game ]] || game=
     fi
+    if [[ -z $game ]] && declare -F kit_find_game_answer >/dev/null; then
+        # (owner 12-10, 0.14.1: the PC is looked through before the question, lib.sh kit_find_game_answer; the right game
+        # only: dumpcheck.py with the builder's Python, else the PC's)
+        kit_nup_check "$kit/data/builder/image/usr/python/bin/python3" "$kit/data/tools/puppet_pack" "$kit/data"
+        kit_find_game_answer "$kit" "$stored" "${KIT_NUP_CHECK[@]}"
+        game=$KIT_NUP_PICK
+    fi
     if [[ -z $game ]] && kit_tty; then
         read -r -p 'Drag your game file (the .nup) into this window, then press Enter: ' game || game=
         game=${game#[\"\']}; game=${game%[\"\' ]}; game=${game%[\"\']}

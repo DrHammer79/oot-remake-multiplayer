@@ -621,6 +621,9 @@ function Resolve-SquadalaGame([string]$Kit, [string]$Stored, $Base, [string]$V3F
         }
         $why = 'your earlier kit''s game files could not be used (said above)'
     }
+    # (owner 12-10, 0.14.1: the PC is looked through before anyone is asked; the question only when nothing good is there)
+    $g = Find-SquadalaGameOnPc $Kit $SqHome $Stored
+    if ($g) { return [System.IO.Path]::GetFullPath($g) }
     Write-Host "Squadala needs your game file (.nup) once to build the game: $why." -ForegroundColor Yellow
     $g = Get-SquadalaGameFile $Kit
     if ($g -and (Test-Path -LiteralPath $g)) { return [System.IO.Path]::GetFullPath($g) }
@@ -723,6 +726,25 @@ function Get-SquadalaNotedGame([string]$Kit) {
             if ($f -and $f -like '*.nup' -and (Test-Path -LiteralPath $f -PathType Leaf)) { return $f }
         }
     }
+    return ''
+}
+
+# The game file found on this PC (kit-paths.ps1 Find-KitGameNupAnswer: the usual places, every drive, the right game
+# only; several: picked from a list), checked by the kit's own dumpcheck.py with the pack's Python (Get-SquadalaPackPython
+# fetches it once when it is not there yet: the build needs it anyway). '' when nothing good was found, the check cannot
+# run (no Python, no dumpcheck.py: an unchecked file is never taken) or kit-paths.ps1 is not loaded; the caller asks then.
+# $Remembered: the stored file that is gone (its name wins among several).
+function Find-SquadalaGameOnPc([string]$Kit, [string]$SqHome, [string]$Remembered = '') {
+    try {
+        if (-not (Get-Command Find-KitGameNupAnswer -ErrorAction SilentlyContinue)) { return '' }
+        $dc = Join-Path $Kit 'tools\puppet_pack\dumpcheck.py'
+        if (-not (Test-Path -LiteralPath $dc -PathType Leaf)) { return '' }
+        $py = if (Get-Command Get-SquadalaPackPython -ErrorAction SilentlyContinue) { Get-SquadalaPackPython $Kit $SqHome } else { '' }
+        if (-not $py -or -not (Test-Path -LiteralPath $py -PathType Leaf)) { return '' }
+        $user = if ($SqHome) { $SqHome } else { $Kit }
+        $g = Find-KitGameNupAnswer $Remembered $Kit (New-KitNupCheck $py $dc $user)
+        if ($g -and (Test-Path -LiteralPath $g -PathType Leaf)) { return $g }
+    } catch { }
     return ''
 }
 

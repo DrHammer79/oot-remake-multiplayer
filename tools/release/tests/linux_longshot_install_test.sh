@@ -11,7 +11,7 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/oot-coop-install-test-XXXXXX")
 trap '[ -n "${KEEP_TMP-}" ] || rm -rf "$tmp"' EXIT
 root="$tmp/a player"   # (a space in the path)
 kit="$root/kit"
-export HOME="$root/home" KIT=$kit OOT_COOP_FETCH_LOCAL=1 KIT_FETCH_WAIT=0 OOT_COOP_TEST_FREE_KB=1
+export HOME="$root/home" KIT=$kit OOT_COOP_FETCH_LOCAL=1 KIT_FETCH_WAIT=0 OOT_COOP_TEST_FREE_KB=1 KIT_NUP_ROOTS=''
 unset XDG_DATA_HOME XDG_CACHE_HOME SQUADALA_HOME
 mkdir -p "$HOME" "$kit/scripts" "$kit/data/longshot" "$root/release"
 . "$scripts/lib.sh"
@@ -458,6 +458,49 @@ if [[ $(uname -s) == Linux && $(id -u) != 0 ]]; then
 import sys; sys.path.insert(0, sys.argv[1] + "/scripts"); import problem_report as pr
 print(pr.Kit(__import__("pathlib").Path(sys.argv[1])).squadala_game())' "$kit")" "$ver/builds/sq"
 fi
+
+# --- Owner 12-10 (0.14.1): the .nup found on the PC before the question (lib.sh kit_nup_places / kit_find_nups /
+# kit_pick_nup / kit_find_game_answer) on a fake tree; nupchk stands in for dumpcheck.py (header: title + version) ---
+nf=$tmp/nupfind
+nupchk() { case $(head -c 4 "$1") in GAME) return 0 ;; V100) echo "- $1 holds game data version 100; co-op needs 111 (the updated game)."; return 1 ;; *) echo "- $1 is another game."; return 1 ;; esac; }
+mkdir -p "$nf/dl/switch" "$nf/dl/a/b/c" "$nf/desk" "$nf/usb/games" "$nf/usb/.hidden" "$nf/usb/node_modules" "$nf/vonly" "$nf/loop/in"
+printf 'GAME-1' >"$nf/dl/switch/OoT.nup"; printf 'OTHER' >"$nf/dl/other.nup"; printf 'GAME-deep' >"$nf/dl/a/b/c/deep.nup"
+printf 'GAME-x' >"$nf/usb/.hidden/x.nup"; printf 'GAME-x' >"$nf/usb/node_modules/x.nup"
+KIT_NUP_PLACES="2 $nf/none
+2 $nf/dl
+2 $nf/desk
+2 $nf/usb"
+export KIT_NUP_PLACES
+out=$(kit_find_game_answer '' '' nupchk; printf 'PICK=%s' "$KIT_NUP_PICK")
+check 'nup find: one good file -> used and named, nothing asked (another game, too deep, dot folders, node_modules left out)' bash -c '[[ $1 == *"Found your game file: $2"* && $1 == *"PICK=$2" ]]' _ "$out" "$nf/dl/switch/OoT.nup"
+printf 'GAME-1' >"$nf/desk/copy of OoT.nup"
+kit_find_nups '' '' nupchk
+check 'nup find: the same game file twice counts once' eq "${#KIT_NUPS[@]}" 1
+printf 'GAME-22' >"$nf/usb/games/OoT-new.nup"
+kit_find_nups '' '' nupchk
+check 'nup find: two different game files, in place order' eq "${KIT_NUPS[*]}" "$nf/dl/switch/OoT.nup $nf/usb/games/OoT-new.nup"
+out=$(kit_pick_nup </dev/null; printf 'PICK=%s' "$KIT_NUP_PICK")
+check 'nup pick: no terminal -> number 1, said' bash -c '[[ $1 == *"number 1 is used"* && $1 == *"PICK=$2" ]]' _ "$out" "$nf/dl/switch/OoT.nup"
+kit_find_nups '' "$nf/gone/OoT-new.nup" nupchk
+check 'nup find: the remembered name comes first' eq "${KIT_NUPS[0]}" "$nf/usb/games/OoT-new.nup"
+printf 'V100' >"$nf/vonly/OoT-v100.nup"
+out=$(KIT_NUP_PLACES="2 $nf/vonly"; kit_find_game_answer '' '' nupchk; printf 'PICK=%s' "$KIT_NUP_PICK")
+check 'nup find: the only .nup is another version -> not taken, one line why' bash -c '[[ $1 == *"version 100; co-op needs 111"* && $1 == *"PICK=" ]]' _ "$out"
+out=$(KIT_NUP_PLACES="2 $nf/none"; kit_find_game_answer '' '' nupchk; printf 'PICK=%s' "$KIT_NUP_PICK")
+check 'nup find: nothing anywhere -> said, nothing picked' bash -c '[[ $1 == *"No game file found"* && $1 == *"PICK=" ]]' _ "$out"
+printf 'GAME-loop' >"$nf/loop/in/OoT.nup"; ln -s "$nf/loop" "$nf/loop/in/back"
+out=$(KIT_NUP_PLACES="9 $nf/loop"; kit_find_nups '' '' nupchk; printf '%s' "${#KIT_NUPS[@]}")
+check 'nup find: a link loop is not followed, the file found once' eq "$out" 1
+out=$(KIT_NUP_BUDGET=0; kit_find_nups '' '' nupchk; printf '%s %s' "$KIT_NUP_BUDGET_HIT" "${#KIT_NUPS[@]}")
+check 'nup find: the time budget stops the search' eq "$out" '1 0'
+mkdir -p "$nf/cfg/eden" "$nf/cfg/Ryujinx"
+printf '[UI]\nPaths\\gamedirs\\1\\path=SDMC\nPaths\\gamedirs\\4\\path=%s/games\n' "$nf" >"$nf/cfg/eden/qt-config.ini"
+printf '{"game_dirs": [\n "%s/ryu"\n], "x": 1}\n' "$nf" >"$nf/cfg/Ryujinx/Config.json"
+pl=$(unset KIT_NUP_PLACES; XDG_CONFIG_HOME=$nf/cfg KIT_NUP_ROOTS="$nf/usb" kit_nup_places "$nf/kit" "$nf/gone/OoT.nup")
+check 'nup places: remembered, kit, parent first; the emulator game lists (not SDMC); drives last' bash -c '
+    mapfile -t l <<<"$1"
+    [[ ${l[0]} == "2 $2/gone" && ${l[1]} == "2 $2/kit" && ${l[2]} == "2 $2" && $1 == *"2 $2/games"* && $1 == *"2 $2/ryu"* && $1 != *SDMC* && ${l[-1]} == "2 $2/usb" ]]' _ "$pl" "$nf"
+unset KIT_NUP_PLACES
 
 ((failed == 0)) || { echo "$failed failed"; exit 1; }
 echo 'All passed.'
