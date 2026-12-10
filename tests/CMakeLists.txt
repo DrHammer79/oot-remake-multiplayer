@@ -372,8 +372,13 @@ add_subdirectory(server)
 # The test tool runs a server and two clients for 3 s and loses nothing.
 add_test(NAME coop_test_two_clients COMMAND coop_test --clients 2 --seconds 3 --port 0 --report-every 0)
 
-# Where the test data files are (source paths are trimmed out of __FILE__, cmake/trim_paths.cmake).
-target_compile_definitions(coop_tests PRIVATE COOP_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+# Where the test data files are (source paths are trimmed out of __FILE__, cmake/trim_paths.cmake). No absolute path
+# is compiled in (a compile definition holding one is served from the shared sccache to other worktrees with the first
+# worktree's path, tools/dev/dev-build.ps1): coop_test_paths.cpp reads them from this file beside the program.
+target_sources(coop_tests PRIVATE coop_test_paths.cpp)
+target_include_directories(coop_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+file(GENERATE OUTPUT "$<TARGET_FILE_DIR:coop_tests>/coop_test_paths.txt" CONTENT
+  "${CMAKE_CURRENT_SOURCE_DIR}\n$<TARGET_FILE:coop_sample_mod>\n${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/samples/hello-mod/mod.json\n")
 # The drawn debug panels (F7, F8; hookshot/src/coop_debug_panels.h) are tested, so the tests build them in.
 target_compile_definitions(coop_tests PRIVATE COOP_DEBUG_PANELS)
 
@@ -381,6 +386,4 @@ target_compile_definitions(coop_tests PRIVATE COOP_DEBUG_PANELS)
 add_library(coop_sample_mod MODULE ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/samples/hello-mod/hello_mod.c)
 target_include_directories(coop_sample_mod PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src)
 set_target_properties(coop_sample_mod PROPERTIES PREFIX "" OUTPUT_NAME hello_mod C_VISIBILITY_PRESET hidden)
-add_dependencies(coop_tests coop_sample_mod)
-target_compile_definitions(coop_tests PRIVATE COOP_SAMPLE_MOD="$<TARGET_FILE:coop_sample_mod>"
-  COOP_SAMPLE_MOD_JSON="${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/samples/hello-mod/mod.json")
+add_dependencies(coop_tests coop_sample_mod)   # (its path: line 2 of coop_test_paths.txt, above)
