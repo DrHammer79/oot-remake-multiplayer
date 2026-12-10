@@ -103,6 +103,11 @@ class Coverage(unittest.TestCase):
             self.assertNotIn("load_tests", text, s["run"][1])
             self.assertEqual(pytools.argv_of(s)[1:4], ["-m", "pytest", s["run"][1]])
 
+    def test_slow_step_has_its_own_timeout(self):
+        # the in-game selftests need more than the default 1200 s when run beside the other steps (gate TIMEOUT 12-10)
+        t = [s.get("timeout", 0) for s in self.data["steps"] if "test_ingame_*.py" in " ".join(s["run"])]
+        self.assertTrue(t and min(t) >= 3000, t)
+
     def test_scenario_writer_and_reader_share_a_lock(self):
         locks = {s["run"][1]: s.get("lock") for s in self.data["steps"] if len(s["run"]) > 1}
         self.assertIsNotNone(locks["tools/autotest/tests/test_ocarina_notes.py"])
