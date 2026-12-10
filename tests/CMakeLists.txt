@@ -147,6 +147,7 @@ add_executable(coop_tests
   lichii/form_copies_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_form_copies.cpp
   lichii/form_grab_test.cpp
   lichii/form_camera_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_form_camera.cpp
+  lichii/form_drive_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_form_drive.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_shots.cpp
   lichii/form_anchor_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_form_anchor.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_enemy_forms.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_char_colours.cpp
   lichii/boss_orders_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_orders.cpp
@@ -272,6 +273,7 @@ target_sources(coop_tests PRIVATE hookshot/module_test.cpp hookshot/draw_test.cp
   hookshot/native_tags_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_native_tags.cpp
   hookshot/map_icons_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_map_icons.cpp
   hookshot/map_shake_test.cpp
+  hookshot/mapin_fallback_test.cpp
   hookshot/pause_world_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_pause_world.cpp
   hookshot/ui_heap_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_ui_heap.cpp
   hookshot/pause_world_module_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_pause_world_module.cpp

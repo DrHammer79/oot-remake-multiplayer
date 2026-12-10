@@ -4233,6 +4233,92 @@ TEST_CASE("boss shots: a woken bullet counts as a shot") {
     CHECK(t.GetCounts().owner_kept == 2);
 }
 
+// #374 (check-376-374-v4): a bullet asleep after its flight (state 6) is the game's own to wake again. On every side it
+// counts as a new shot each time it wakes from 3 or from 6, and nothing is left waiting on it.
+TEST_CASE("check-376-374: a bullet woken again from asleep (6) is a new shot on the owner and on a copy, every time") {
+    for (const bs::Role role : {bs::Role::owner, bs::Role::copy}) {
+        CAPTURE(static_cast<int>(role));
+        bs::Table t;
+        t.SetOn(true);
+        FakeGuest g;
+        const std::uint64_t ice = PutBullet(g, t, 0x7000000, kIce);
+        List(t, TwinMember(role, role == bs::Role::owner ? 1 : 2));
+        std::uint64_t now = 1000;
+        Frame(t, g, now);
+        std::uint32_t seq = 0;
+        for (int flight = 1; flight <= 4; ++flight) {
+            PutState(g, ice, bs::addr::kStateAwake);  // 3 the first time, 6 after
+            Frame(t, g, now += 1000);
+            if (role == bs::Role::copy) {
+                ++seq;
+                t.Receive(kTwinrova, Shots(seq, {{seq, kIce}}), now += 1000);
+            }
+            PutState(g, ice, bs::addr::kStateAsleep);
+            Frame(t, g, now += 1000);
+        }
+        Frame(t, g, now += bs::Table::kPairUs + 1);
+        const bs::Counts c = t.GetCounts();
+        CHECK(t.Bullets() == 1);
+        CHECK(c.lost == 0);
+        if (role == bs::Role::owner) {
+            CHECK(c.owner_kept == 4);
+            const auto shots = t.OwnerShots(kTwinrova, now - bs::Table::kPairUs);
+            REQUIRE(shots);
+            CHECK(shots->seq == 4);
+            CHECK(shots->recent.empty());  // asleep: no bullet of ours in flight
+        } else {
+            CHECK(c.own == 4);
+            CHECK(c.seen == 4);
+            CHECK(c.paired == 4);
+            CHECK(c.missing == 0);
+            CHECK(c.extra == 0);
+        }
+    }
+}
+
+TEST_CASE("check-376-374: the probe notes each state change of a bullet while she is listed, with its side") {
+    const auto probes = [](bs::Table& t) {
+        std::vector<std::string> out;
+        for (std::string& n : t.TakeNotes()) {
+            if (n.starts_with("twinrova bullet ")) {
+                out.push_back(std::move(n));
+            }
+        }
+        return out;
+    };
+    bs::Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    PutBullet(g, t, 0x7000000, kFire);
+    const std::uint64_t ice = PutBullet(g, t, 0x7100000, kIce);
+    // Not listed yet (her intro, or solo): read, never noted.
+    Frame(t, g, 1000);
+    PutState(g, ice, bs::addr::kStateAwake);
+    Frame(t, g, 2000);
+    CHECK(probes(t).empty());
+    List(t, TwinMember(bs::Role::copy, 2));
+    Frame(t, g, 3000);  // (no change since the last read: nothing)
+    CHECK(probes(t).empty());
+    PutState(g, ice, bs::addr::kStateAsleep);
+    Frame(t, g, 4000);
+    PutState(g, ice, bs::addr::kStateAwake);
+    Frame(t, g, 5000);
+    CHECK(probes(t) == std::vector<std::string>{
+                           "twinrova bullet id=2 name=Twinrova_Bullet_IceBullet state=6 side=copy",
+                           "twinrova bullet id=2 name=Twinrova_Bullet_IceBullet state=4 side=copy"});
+    // Made ours: the side follows. A bullet whose actor is another's now is noted gone, once.
+    List(t, TwinMember(bs::Role::owner, 1, 2));
+    PutState(g, ice, bs::addr::kStateAsleep);
+    Frame(t, g, 6000);
+    g.Write(ice + kNameOff, "Enemy_Other", 12);
+    Frame(t, g, 7000);
+    Frame(t, g, 8000);
+    CHECK(probes(t) == std::vector<std::string>{
+                           "twinrova bullet id=2 name=Twinrova_Bullet_IceBullet state=6 side=owner",
+                           "twinrova bullet id=2 name=Twinrova_Bullet_IceBullet state=gone side=owner"});
+    CHECK(t.Bullets() == 1);
+}
+
 TEST_CASE("boss shots: a copy counts the owner's shots against its own AI's wakes, and writes nothing") {
     bs::Table t;
     t.SetOn(true);

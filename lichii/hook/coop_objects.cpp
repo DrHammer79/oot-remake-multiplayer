@@ -2373,12 +2373,16 @@ private:
             }
         }
         const std::vector<std::uint32_t> ids = CoopNaviPos::HeldBodyIds(held, shown);
-        const std::vector<std::uint32_t> parked = CoopNaviPos::ParkedBodyIds(all);
+        // fix-navi-swap-0140: the other players' drawn bodies our ZL lock does not hold wait by our Link too.
+        const std::vector<std::uint32_t> parked = CoopNaviPos::WaitBodyIds(held, all);
+        const std::size_t unheld = parked.size() - CoopNaviPos::ParkedBodyIds(all).size();
         static CoopNaviPos::PublishLog publish_log;  // one caller: NaviOverrideFrame (calc thread)
-        if (const auto line = publish_log.Line(held, ids.size(), parked.size())) LOG_INFO(Core, "{}", *line);
+        if (const auto line = publish_log.Line(held, ids.size(), parked.size(), unheld)) LOG_INFO(Core, "{}", *line);
         std::uint32_t own = CoopNaviPos::kNoId;
         const auto link = OurLinkActor();
         if (link && *link != 0) guest.Read(*link + CoopPvpNative::kActorId, &own, sizeof own);
+        // fix-navi-form-choppy-0141 round 2: the Player branch is for our Link only (CoopNaviPos::EnterStray).
+        CoopNaviPos::TheOwnLink().Publish(on ? own : CoopNaviPos::kNoId);
         std::array<float, 3> root{};
         if (on && link && *link != 0 && guest.Read(*link + CoopNaviPos::addr::kActorPosition, root.data(), sizeof root) &&
             CoopNaviPos::Finite(root)) {
@@ -3582,6 +3586,18 @@ public:
             for (const auto& d : sync_.TakeGoldDeaths()) {
                 world_.OweToken(d.placement, d.at, server_now_us);  // row 63: the token comes from the share
             }
+            // fix-rock-midair-0140: a world object our own Link carries or throws keeps its life here: another game's
+            // life for it (the enemy sharing's owner, whose copy broke on its own) is not written into it mid-flight.
+            std::erase_if(writes, [this](const LifeWrite& w) {
+                if (w.hurt > 0 || w.heal || w.test_kill || !world_.MovesHere(w.address)) {
+                    return false;
+                }
+                if (static std::atomic<int> said{0}; said.fetch_add(1) < 20) {
+                    LOG_INFO(Core, "coop: world: {:#x} '{}': another game's life {} not written: our Link moves it "
+                                   "(fix-rock-midair-0140)", w.address, NameOf(w.address), w.life);
+                }
+                return true;
+            });
             world_.Tick(*scene, self, server_now_us, seen, player_, world);
             for (const u64 placement : world.token_keys) {
                 CoopWorld::QueueTokenKeys(placement);

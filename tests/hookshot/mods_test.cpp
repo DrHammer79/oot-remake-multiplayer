@@ -1048,12 +1048,15 @@ TEST_CASE("mods: the Enemy forms control mod: off by default, the host's in co-o
     REQUIRE_MESSAGE(m.has_value(), problem);
     CHECK(m->id == CoopFormsSwitch::kId);
     CHECK(m->name == "Enemy forms");
+    // forms-off-default-0140 (owner 12-10): off by default and labelled experimental in the Mods tab
+    CHECK(m->description.rfind("Experimental.", 0) == 0);
     CHECK(m->share == Share::Everyone);   // (its shared value is sent only for an everyone mod: Loader::SharedValues)
     REQUIRE(m->settings.size() == 1);
     CHECK(m->settings[0].key == CoopFormsSwitch::kKey);
     CHECK(m->settings[0].type == SettingType::Toggle);
     CHECK(m->settings[0].initial == "0");  // off by default: every old profile too (none ever saved a value)
     CHECK(m->settings[0].shared);
+    CHECK(m->settings[0].help.rfind("Experimental.", 0) == 0);
     CHECK_FALSE(m->settings[0].restart);   // live: CoopEnemyForms::SetTabSwitch at each change
 
     TempMods t("coop-mods-forms-switch-test");

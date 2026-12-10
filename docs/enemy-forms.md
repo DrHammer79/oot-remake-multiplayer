@@ -4,7 +4,7 @@ Status: ON again for 0.13.2 (owner 2026-12-03: "throw in everything you have bui
 enemies"). Out of 0.13.0 and 0.13.1 (forms-off-0131, owner 2026-12-01). The redo (full control, no enemy AI, the native swap screen,
 icons) is in: the CMake option `COOP_ENEMY_FORMS_BUILT` (lichii/hook/core.cmake, hookshot/CMakeLists.txt) now defaults
 to ON, so `CoopEnemyForms::kBuilt` is `true` and the kit's pack is made with `--enemy-forms`. Forms are off until the player turns
-them on: Mods > Enemy forms (off by default; in co-op the host's switch is everyone's, no restart; after leaving, your own again) turns them on; `LICHII_COOP_ENEMY_FORMS` `0` / `1` overrides it for test runs.
+them on: Mods > Enemy forms (**experimental**, off by default; in co-op the host's switch is everyone's, no restart; after leaving, your own again) turns them on; `LICHII_COOP_ENEMY_FORMS` `0` / `1` overrides it for test runs.
 
 ## The goal
 
@@ -221,16 +221,16 @@ factors and the game's own distance). Leave rules are the same for every kind.
   (`not now: not enough kills of this kind on this save yet`). With no form in the menu at all (no count read, or
   the pack has none) the left stick press stays the game's.
   Counters are read every 500 ms; the log says `unlocked kinds (kills/needed on this save): Enemy_Wolfos 8/8, ...`
-  on each change. With `LICHII_COOP_FORMS_ALL=1` the load's `form unlock notice: baseline` line also lists where
+  on each change. With every form open (the default) the load's `form unlock notice: baseline` line also lists where
   each kind not yet earned stands (`would unlock at: Enemy_Wolfos 2/8, ...`).
 - A kill that lands in another game (an enemy that game owns, killed by our hit) raises that game's counter, not
   ours: that game sends KILL_CREDIT (forms-sync-342) and `CoopEnemyFormsUnlock::Credit` sets it 0 -> 1 here through
   the Int's queued set, only while it is 0 (a copy's own death here already counts; a credit twice writes once). That
   is the only save change of ours. Credits still waiting when the save leaves (title, load) are dropped.
 - With the forms off (Mods > Enemy forms, or `LICHII_COOP_ENEMY_FORMS=0`) nothing is read or written.
-- `LICHII_COOP_FORMS_ALL=1` (or `on`): every kind is offered from the start, no kill needed, and nothing is written
-  to the save (the log says `unlocked kinds (all: LICHII_COOP_FORMS_ALL=1, no kill needed): ...`). Off unless set.
-  The normal kit never sets it; the rc builder puts that line in the owner's playtest kit's `coop-options.ini` only.
+- Every form open (first forms build, owner 2026-12-04): with the forms on, every kind is offered from the start, no
+  kill needed, and nothing is written to the save (the log says `unlocked kinds (all forms open, no kill needed; ...)`).
+  `LICHII_COOP_FORMS_ALL=0` (or `off`) keeps the kill gate above (its tests). With the forms off nothing changes.
 - Owner kits, every form unlocked in the save itself: `tools/autotest/forms_unlock_saves.py ROOT [ROOT ...]` (games
   closed) raises each kind's counter in every `slot_NN/progress.sav` under ROOT to its kind's number (never lowers
   one; a second run changes nothing) after a copy to `ROOT/forms-unlock-backup/<time>/`. ROOT is a Longshot 4 kit

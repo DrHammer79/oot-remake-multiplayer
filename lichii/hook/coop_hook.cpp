@@ -2192,7 +2192,7 @@ public:
                         });
         // Row 342 kill gate (coop_enemy_forms_unlock.h): the form kinds killed on this save, from the game's own
         // DefeatedEnemyNum.<kind> counters; another game's kills for us (KILL_CREDIT) are added to them here. The
-        // owner's playtest kit (LICHII_COOP_FORMS_ALL=1) has every kind unlocked from the start. forms-off-0131: none of
+        // forms on have every kind unlocked from the start (fix-forms-locked-0140; LICHII_COOP_FORMS_ALL=0: the kill gate). forms-off-0131: none of
         // it runs while CoopEnemyForms::kBuilt is false (SwitchOn and AllUnlocked are false; 0.13.0 has no forms).
         {
             std::vector<std::string_view> kinds;
@@ -2634,11 +2634,28 @@ private:
                                   guest.Read(hearts + lg::kGaugeLife, &now.life, sizeof now.life) &&
                                   guest.Read(hearts + lg::kGaugeShownLife, &now.shown_life, sizeof now.shown_life) &&
                                   guest.Read(hearts + lg::kGaugeMax, &now.max, sizeof now.max) &&
-                                  guest.Read(hearts + lg::kGaugeShownMax, &now.shown_max, sizeof now.shown_max);
+                                  guest.Read(hearts + lg::kGaugeShownMax, &now.shown_max, sizeof now.shown_max) &&
+                                  guest.Read(hearts + lg::kGaugeContainerTimer, &now.container_timer,
+                                             sizeof now.container_timer);
                 const auto pair = CoopLifeGauge::TheFormGauge().Pair();
+                // fix-form-hp-0140: containers the game's update cannot change by itself (a form that ended or started
+                // below full life) get the game's own refresh (FormGaugeSteps::Containers).
+                const auto stuck_refresh = [&] {
+                    CoopLifeGauge::TheRefresher().Want(SteadyMs());
+                    if (s.form_steps.Heals() <= 4) {
+                        LOG_INFO(Core, "coop: enemy form: form gauge: the containers are stuck (gauge {} of {}, shown "
+                                       "{:.0f} of {:.0f}, {}): the game's refresh asked",
+                                 now.life, now.max, now.shown_life, now.shown_max, pair ? "a form on" : "after a form");
+                    }
+                };
                 if (!pair) {
-                    s.form_steps.Reset();
-                    if (!CoopLifeGauge::TheFormGauge().TakeEnd()) return;
+                    if (!CoopLifeGauge::TheFormGauge().TakeEnd()) {
+                        if (read && s.form_steps.DecideEnd(now) == CoopLifeGauge::FormGaugeSteps::Write::kRefresh) {
+                            stuck_refresh();
+                        }
+                        return;
+                    }
+                    s.form_steps.StartEndWatch();
                     const auto link = CoopObjects::OurLife();
                     LOG_INFO(Core, "coop: enemy form: form gauge: the form ended: the game's update takes Link's {} of {} "
                                    "back in (gauge {} of {}, shown {:.0f} of {:.0f}; no write of ours)",
@@ -2648,6 +2665,10 @@ private:
                 }
                 if (!read) return;
                 if (s.form_steps.Decide(now, *pair) == CoopLifeGauge::FormGaugeSteps::Write::kNone) return;
+                if (CoopLifeGauge::Holds(now, *pair)) {
+                    stuck_refresh();
+                    return;
+                }
                 CoopLifeGauge::TheRefresher().Want(SteadyMs());
                 if (s.form_steps.Heals() <= 2) {
                     LOG_INFO(Core, "coop: enemy form: form gauge: the gauge holds {} of {}, not the form's {} of {}: the "
@@ -2678,7 +2699,8 @@ private:
                 if (idle) s.max_before = -1;
                 s.form_find = false;
                 if (next == Call::kNone && base_ != 0 && CoopLifeGauge::TheRefresher().InPlay() &&
-                    (CoopLifeGauge::TheFormGauge().Pair() || CoopLifeGauge::TheFormGauge().EndPending())) {
+                    (CoopLifeGauge::TheFormGauge().Pair() || CoopLifeGauge::TheFormGauge().EndPending() ||
+                     s.form_steps.Watching())) {
                     s.form_find = true;  // the Runner has nothing this frame: FormGauge's own lookup
                     next = Call::kFind;
                 }
