@@ -3266,7 +3266,25 @@ private:
 
     void Run() {
         auto last_state = coop::net::State::idle;
+        // Row 544: never behind the game's own threads (coop::net::raise_network_thread_priority).
+        if (coop::net::raise_network_thread_priority()) {
+            LOG_INFO(Core, "coop: network thread at the game's highest thread priority");
+        }
+        std::uint64_t round_ms = 0;  // when the last round began (SteadyMs)
         while (!stop_) {
+            // Row 544: a round that began kLateRoundMs or more after the last one: this thread did not run (a long load
+            // or a busy PC kept it off every core, or the network lock was held: the slow hold line says by whom).
+            const std::uint64_t now_round_ms = SteadyMs();
+            if (round_ms != 0 && now_round_ms - std::min(now_round_ms, round_ms) >= kLateRoundMs) {
+                const std::uint64_t late = now_round_ms - round_ms;
+                held_up_ms_ = std::max(held_up_ms_, late);
+                LOG_WARNING(Core, "coop: this game's network thread ran {} ms late (a long load or a busy PC held it up)",
+                            late);
+            }
+            round_ms = now_round_ms;
+            if (const auto slow = session_->take_slow_hold()) {
+                LOG_WARNING(Core, "coop: the network lock was held {} ms by {}", slow->ms, slow->where);
+            }
             session_->set_held(g_game_held.load(std::memory_order_relaxed));  // SetHeld
             session_->service();
             session_->with_client([](coop::net::Client& c) { CoopPose::Send(c, SteadyMs()); });
@@ -3301,13 +3319,25 @@ private:
             // packet while connected means its packets do not reach us.
             if (room.state == coop::net::State::connected) {
                 const auto link = session_->with_client([](coop::net::Client& c) { return c.link(); });
+                if (link.quiet_ms < kQuietWarnMs / 3) held_up_ms_ = 0;  // (a quiet spell's own hold-ups only)
                 if (!quiet_warned_ && link.quiet_ms >= kQuietWarnMs) {
                     quiet_warned_ = true;
+                    // Row 544: the firewall advice only where it fits. A server on this PC (the hosting game's own) is
+                    // never behind a firewall or VPN, and a spell this thread itself was held up through is not the line.
+                    const bool on_this_pc = settings_.server == "127.0.0.1" || settings_.server == "localhost" ||
+                                            settings_.server == "::1";
+                    const std::string why =
+                        held_up_ms_ >= kLateRoundMs
+                            ? "this game's network thread was held up " + std::to_string(held_up_ms_) +
+                                  " ms (a long load or a busy PC), not the network"
+                        : on_this_pc ? std::string("the server runs on this PC, so not a firewall or VPN: its "
+                                                   "thread was held up (a long load or a busy PC)")
+                                     : std::string("a firewall or VPN may be dropping them (docs/setup.md, "
+                                                   "Troubleshooting)");
                     LOG_WARNING(Core,
                                 "coop: no packets from the server for {} ms (round trip {} ms, "
-                                "loss {}%, datagram {} bytes): a firewall or VPN may be "
-                                "dropping them (docs/setup.md, Troubleshooting)",
-                                link.quiet_ms, link.round_trip_ms, link.loss_percent, link.mtu);
+                                "loss {}%, datagram {} bytes): {}",
+                                link.quiet_ms, link.round_trip_ms, link.loss_percent, link.mtu, why);
                 } else if (quiet_warned_ && link.quiet_ms < kQuietWarnMs / 3) {
                     quiet_warned_ = false;
                     LOG_INFO(Core, "coop: packets from the server again");
@@ -4307,6 +4337,9 @@ private:
     // Network thread (Run): the "no packets from the server" warning is out (issue 143).
     bool quiet_warned_ = false;
     static constexpr std::uint32_t kQuietWarnMs = 3000;
+    // Row 544 (Run): a round this late is logged, and the longest in the quiet spell names the cause in its warning.
+    static constexpr std::uint64_t kLateRoundMs = 1000;
+    std::uint64_t held_up_ms_ = 0;
     std::uint32_t name_retries_logged_ = 0;  // network thread (Run), issue 108
     std::uint32_t name_retries_base_ = 0;    // the total when this window began
     std::thread thread_;
