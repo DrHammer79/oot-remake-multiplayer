@@ -342,6 +342,36 @@ inline constexpr std::array kKeys{
     MakeKey("Enemy_DungeonBoss_Barinade", "CurrentJellyfishActionType", Kind::s32),
     MakeKey("Enemy_DungeonBoss_Barinade", "IsBeamAttackAfterChanceTime", Kind::boolean),
     MakeKey("Enemy_DungeonBoss_Barinade", "IsKnockBackAfterChanceTime", Kind::boolean),
+    // bsc-miniboss-rows (design-boss-sync-complete phase 4; writers read in docs/boss-multiplayer.md "Mini-bosses",
+    // dump coord reports/bsc-miniboss-read-tools/an.txt): a mini-boss's state its new owner cannot rebuild from place or
+    // animation. Not rows: Big Octo's RotateFrontCount (constant Sets, no reader: NOT proven) and IsLogicRotate /
+    // IsLogicReverseRotate (set again on every Run), Dark Link's IsEnabledArmor (his brain sets it every frame), the
+    // Gerudo thief's IsRequestArrestEvent (a loss event of one Link: per player), Player* keys (each game's own Link).
+    // Dark Link: his berserk start played once (GetAngry Update [76], utility Root [7], both once).
+    MakeKey("Enemy_MiddleBoss_DarkLink", "Enemy_MiddleBoss_DarkLink_IsPlayedBerserkStartAnim", Kind::boolean),
+    // Flare Dancer: the life his ride-off phase began at (utility Root [25] once := QueryActorLife, as Gohma's
+    // GroundModeEnterLife) and the ride-off set-up phase flag (action Root [31], fall [16], interruptstruggle [8]).
+    MakeKey("Enemy_MiddleBoss_FlareDancer", "RideOffLife", Kind::s32),
+    MakeKey("Enemy_MiddleBoss_FlareDancer", "FlareDancer_IsAfterRideOffSetUp", Kind::boolean),
+    // Gerudo thief (four packs, one AI): the spin attack chosen (utility Root [5] once, LandBattle actionseq [28] once).
+    MakeKey("Enemy_MiddleBoss_GerudoThief", "IsRequestSpinAttack", Kind::boolean),
+    MakeKey("Enemy_MiddleBoss_GerudoThief_02", "IsRequestSpinAttack", Kind::boolean),
+    MakeKey("Enemy_MiddleBoss_GerudoThief_03", "IsRequestSpinAttack", Kind::boolean),
+    MakeKey("Enemy_MiddleBoss_GerudoThief_04", "IsRequestSpinAttack", Kind::boolean),
+    // Iron Knuckle (Spirit Temple): his armor (Enemy_IronKnuckle InterruptSmallHit [10], on a hit).
+    MakeKey("Enemy_MiddleBoss_IronKnuckle_Nabooru", "HasArmor", Kind::boolean),
+    // Lizalfos pair (one owner for both: MiddleBossPair, lizalfos-sync-0131): the attacks in a row that missed
+    // (BasicAttack [14]/[25], Jump [18], once), and the partner's call written by the other half's CoopSwitch one-shot
+    // (OneShotSendEnemyCoopWriteBlackboardBoolMessage): a call not yet taken when the whole pair turns goes on in the
+    // new owner's game, so the waiting half still comes in (design "## Lizalfos pair").
+    MakeKey("Enemy_MiddleBoss_Lizalfos", "BasicAttackNotHitCount", Kind::s32),
+    MakeKey("Enemy_MiddleBoss_Lizalfos", "IsReceivedCoopAttackMessage", Kind::boolean),
+    MakeKey("Enemy_MiddleBoss_Lizalfos", "IsReceivedCoopStandbyMessage", Kind::boolean),
+    // Meg: her combo count (action Root [78] once := QueryMathAddS32) and her cry played (Cower [38] once).
+    MakeKey("Enemy_MiddleBoss_Poe_Meg", "PoeSisters_ComboAttackNum", Kind::s32),
+    MakeKey("Enemy_MiddleBoss_Poe_Meg", "PoeMeg_IsCried", Kind::boolean),
+    // Dead Hand: the life his land battle began at (brain.landbattle [5] once on Enter := QueryGetLife).
+    MakeKey("Enemy_DeadHand", "DeadHand_LandBattleBeginningLife", Kind::s32),
 };
 
 // An actor's keys stand in one run, no more than one component holds, and no two of them share a hash.

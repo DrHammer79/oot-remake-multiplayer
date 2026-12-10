@@ -300,17 +300,19 @@ TEST_CASE("forms gate: P7 Big Octo counts its own kills") {
     CHECK(c->counter == "Enemy_MiddleBoss_BigOcto");
 }
 
-TEST_CASE("forms gate: LICHII_COOP_FORMS_ALL is off unless 1/on") {
+TEST_CASE("forms gate: every form open unless LICHII_COOP_FORMS_ALL is 0/off (fix-forms-locked-0140)") {
     CHECK(std::string_view(kAllSwitch) == "LICHII_COOP_FORMS_ALL");
-    CHECK_FALSE(AllSwitchOn(nullptr));  // the normal kit: no line, no variable
-    CHECK_FALSE(AllSwitchOn(""));
+    // Owner test 0140-13: the kit sets no variable, so the forms on must open every kind (build 1: all forms open).
+    CHECK(AllSwitchOn(nullptr));
+    CHECK(AllSwitchOn(""));
+    CHECK(AllSwitchOn("1"));
+    CHECK(AllSwitchOn("on"));
+    CHECK(AllSwitchOn("yes please"));
+    // Only an explicit 0/off keeps the kill gate (its tests).
     CHECK_FALSE(AllSwitchOn("0"));
     CHECK_FALSE(AllSwitchOn("off"));
-    CHECK_FALSE(AllSwitchOn("yes please"));
-    CHECK(AllSwitchOn("1"));  // the owner's playtest kit: LICHII_COOP_FORMS_ALL=1 in coop-options.ini
-    CHECK(AllSwitchOn("on"));
-    CHECK(AllSwitchOn("ON"));
-    CHECK(AllSwitchOn("On"));
+    CHECK_FALSE(AllSwitchOn("OFF"));
+    CHECK_FALSE(AllSwitchOn("Off"));
 }
 
 TEST_CASE("forms gate: all unlocked offers every finished kind with no kill, and writes nothing") {
@@ -356,7 +358,7 @@ TEST_CASE("forms gate: all unlocked offers every finished kind with no kill, and
     CHECK(UnlockedKinds().empty());
     const auto lines = Frame(true, true, kinds, read, save.Writer(), 100002, true);
     REQUIRE(lines.size() == 1);
-    CHECK(lines[0].find("LICHII_COOP_FORMS_ALL=1") != std::string::npos);
+    CHECK(lines[0].find("all forms open, no kill needed") != std::string::npos);
     CHECK(UnlockedKinds() == all);
     for (const auto k : kinds) {
         CAPTURE(k);
