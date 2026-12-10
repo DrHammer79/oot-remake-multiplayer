@@ -35,6 +35,7 @@
 #include "coop_dbno_game.h"  // design-fix-496 F1: our DBNO state (OurState)
 #include "coop_enemy_forms.h"
 #include "coop_form_drive.h"  // owner8 form control P1: the form's controller calls
+#include "coop_navi_pos.h"    // owner8 form control P2: Navi reads the form's root (patch 0075 wrap)
 #include "coop_enemy_forms_ui.h"
 #include "coop_enemy_forms_unlock.h"
 #include "coop_fairy.h"
@@ -195,6 +196,7 @@ struct Shared {
     // Move as the presses are.
     float move_stick = 0;               // (pad_mutex)
     float move_x = 0, move_y = 0;       // (pad_mutex)
+    float look_stick = 0;               // (pad_mutex) owner8 form control N6: the right stick's length
     // A pressed in a form, for the frame's Session (World::a_pressed: a do-action prompt ends the form only with A).
     std::atomic<bool> a_leave{false};
     // fix-493 R3.3 (CoopFormAnchor::GroundWindow): the Anchor's ground window as told by it (on / close waiting for
@@ -444,6 +446,7 @@ private:
             FormHides(false, ef::action::kNone);
             CoopLinkSound::SetFormBody(0, {});  // design-form-sound: no body kept past a walk
             ef::ClearFormShared(s);             // row 510 F2: no stale "in a form" while our Link is gone
+            CoopNaviPos::TheOwnForm().Clear();  // owner8 form control P2
             return;
         }
         // Our Link (solo too: a walk of the actor list of our own, no session's object walk needed).
@@ -471,6 +474,7 @@ private:
             FormHides(false, ef::action::kNone);
             CoopLinkSound::SetFormBody(0, {});  // design-form-sound: no body kept past a walk
             ef::ClearFormShared(s);             // row 510 F2: no stale "in a form" while our Link is gone
+            CoopNaviPos::TheOwnForm().Clear();  // owner8 form control P2
             return;
         }
         std::array<float, 3> at{};
@@ -572,6 +576,11 @@ private:
             }
             drift_.Reset();
             drift_noted_ = 0;
+            navi_seen_frames_ = 0;
+            navi_seen_lines_ = 0;
+            look_lines_ = 0;
+            look_frames_ = 0;
+            look_prev_yaw_.reset();
             drift_ended_noted_ = 0;
             rest_asks_ = {};
             wait_refused_noted_.clear();
@@ -639,6 +648,7 @@ private:
         s.form_bsa.store(bsa, std::memory_order_release);
         s.form_live.store(form != 0, std::memory_order_release);
         s.form_actor.store(form, std::memory_order_release);
+        NaviForm(guest, main, form);  // owner8 form control P2 + N4
         {
             std::uint64_t table = 0, life = 0;
             if (form == 0 || !guest.Read(form + kActorComponents, &table, sizeof table) || table == 0 ||
@@ -1033,6 +1043,63 @@ private:
         return "?";
     }
 
+    // owner8 form control P2 (design-owner8-form-control D1 section 3 P2): while our form is live, our Link's id and
+    // the form's root (read this frame, form_at_) for the patch-0075 wrap (CoopNaviPos::EnterOwnForm): a Navi slot
+    // holding our Link reads the form's root during her fly-to call. Cleared with no form (Link's own root again).
+    // N4: one line in kNaviFollowEvery frames (at most kNaviFollowLines a form): Navi's root, Link's, the form's, and
+    // the slot root the game held -> what it read in the wrap's calls since the last line.
+    static constexpr std::uint32_t kNaviFollowEvery = 30;
+    static constexpr int kNaviFollowLines = 8;
+    void NaviForm(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t form) {
+        std::uint32_t id = CoopNaviPos::kNoId;
+        if (form == 0 || link_ == 0 || !guest.Read(link_ + CoopFormAnchor::addr::kActorId, &id, sizeof id) || id == CoopNaviPos::kNoId) {
+            CoopNaviPos::TheOwnForm().Clear();
+            return;
+        }
+        CoopNaviPos::TheOwnForm().Publish(id, form_at_);
+        if (navi_seen_frames_++ % kNaviFollowEvery != 0 || navi_seen_lines_ >= kNaviFollowLines) return;
+        ++navi_seen_lines_;
+        const auto seen = CoopNaviPos::TheFollowSeen().Take();
+        const auto v3 = [](const std::array<float, 3>& v) {
+            return "(" + Fixed(v[0]) + " " + Fixed(v[1]) + " " + Fixed(v[2]) + ")";
+        };
+        const auto flat = [](const std::array<float, 3>& a, const std::array<float, 3>& b) {
+            return std::sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[2] - b[2]) * (a[2] - b[2]));
+        };
+        std::string navi = "unread";
+        if (const std::uint64_t n = CoopFairy::FindActor(guest, main, "Npc_Navi"); n != 0) {
+            if (std::array<float, 3> at{}; guest.Read(n + kActorPosition, at.data(), sizeof at)) {
+                navi = v3(at) + " (flat " + Fixed(flat(at, form_at_)) + " m from the form, " +
+                       Fixed(flat(at, link_at_)) + " m from Link)";
+            }
+        }
+        Say("navi follow: f " + std::to_string(navi_seen_frames_ - 1) + ": navi " + navi + ", link " + v3(link_at_) +
+            ", form " + v3(form_at_) + ", Link " + Fixed(flat(link_at_, form_at_)) + " m off; wrap " +
+            (seen.calls == 0 ? std::string("no own-form call (no slot of hers held our Link)")
+                             : std::to_string(seen.calls) + " calls, slot root " + v3(seen.slot_root) + " -> " +
+                                   v3(seen.put)));
+    }
+
+    // owner8 form control N6 (D1 section 2): while the right stick is held in a form, the view's yaw change per
+    // frame, every kLookEvery frames (at most kLookLines a form), with the body's speed: "sluggish at rest" = the
+    // camera itself, "only while moving" = the turn loop. Read only.
+    static constexpr std::uint32_t kLookEvery = 15;
+    static constexpr int kLookLines = 8;
+    static constexpr float kLookHeld = 0.5f;
+    void LookLine(float look, float move) {
+        const auto yaw = CoopFormCamera::LatestViewYaw();
+        const auto prev = std::exchange(look_prev_yaw_, yaw);
+        if (look < kLookHeld) {
+            look_frames_ = 0;
+            return;
+        }
+        if (look_frames_++ % kLookEvery != 0 || look_lines_ >= kLookLines || !yaw || !prev) return;
+        ++look_lines_;
+        Say("form camera: yaw rate " + Fixed(fd::AngleDeg(*prev, *yaw)) + " deg/frame, right stick " + Fixed(look) +
+            ", left stick " + Fixed(move) + ", body " + Fixed(body_speed_) + " m/s (frame " +
+            std::to_string(look_frames_ - 1) + " of the hold)");
+    }
+
     static std::string Fixed(float v) {
         char text[24];
         std::snprintf(text, sizeof text, "%.2f", static_cast<double>(v));
@@ -1117,7 +1184,7 @@ private:
         // owner8 form control P1 (review rule B1): the BODY's own facing (its rows), radians, the head turns from it.
         p.body_facing_yaw = form_facing_ ? std::optional<float>(*form_facing_ * kRadPerDeg) : std::nullopt;
         drive_out_ = {};  // (a dying form, or no Step this frame: no controller call)
-        float sx = 0, sy = 0;
+        float sx = 0, sy = 0, look = 0;
         bool strip_open = false;
         {
             std::lock_guard lock(s.pad_mutex);
@@ -1132,8 +1199,10 @@ private:
             p.stick = s.move_stick;
             sx = s.move_x;
             sy = s.move_y;
+            look = s.look_stick;
             strip_open = s.strip_open;
         }
+        LookLine(look, p.stick);  // owner8 form control N6
         if (!ef::FormMayMove(life_)) {
             // design-form-damage D1 (G1): the form is dying: nothing asked, the presses above and any PvP flinch dropped.
             s.hit.store(false, std::memory_order_release);
@@ -1568,6 +1637,12 @@ private:
     bool drive_class_noted_ = false;
     bool drive_refused_noted_ = false;
     int stop_failed_noted_ = 0;
+    // owner8 form control P2 / N4 (NaviForm) and N6 (LookLine)
+    std::uint32_t navi_seen_frames_ = 0;
+    int navi_seen_lines_ = 0;
+    std::uint32_t look_frames_ = 0;
+    int look_lines_ = 0;
+    std::optional<float> look_prev_yaw_;
     std::array<float, 3> form_at_{};
     ef::FormLife life_;    // design-form-damage D1: the form's own life (read only)
     ef::LethalLoss lethal_;
@@ -1988,6 +2063,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
     s.move_stick = ef::StickLength(stick[0], stick[1], pad::kStickMax);
     s.move_x = static_cast<float>(stick[0]) / pad::kStickMax;
     s.move_y = static_cast<float>(stick[1]) / pad::kStickMax;
+    s.look_stick = ef::StickLength(stick[2], stick[3], pad::kStickMax);  // (after the strip kept it: what the camera gets)
     if (!s.on.load(std::memory_order_acquire)) {
         s.attack = s.attack2 = s.special = s.sink = s.evade = s.pose = false;
         s.dir = ef::Dir::none;
