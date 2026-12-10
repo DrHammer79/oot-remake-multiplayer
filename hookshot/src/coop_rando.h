@@ -363,9 +363,16 @@ std::string OutsideTellLine(std::string_view mod);
 std::wstring CommandLine(const std::filesystem::path& program, const std::vector<std::string>& args);
 
 // Runs a program with no window to its end, its output appended to `log_file`; its exit code, -1 when it could not
-// start, kStopped when it ran longer than `limit` or `stop` turned true (it is then ended) (Rando::Hooks::run).
+// start, kStopped when `stop` turned true (the game closes: not a failure, the seed is made again at the next start),
+// kTimedOut when it ran longer than `limit` (a failure); either way it is then ended (Rando::Hooks::run).
 // Windows and Linux.
 inline constexpr int kStopped = -2;
+inline constexpr int kTimedOut = -3;
+// OOTRR's time limits (coop_mods_runtime.cpp): a generate or build, and one preset's try (#16).
+inline constexpr std::chrono::minutes kRunLimit{10};
+inline constexpr std::chrono::seconds kProbeLimit{90};
+// What a failed run's code says: "exit N", "ran longer than 10 minutes" (kTimedOut), "did not start" (-1).
+std::string ExitText(int code, std::chrono::seconds limit = kRunLimit);
 int RunProgram(const std::filesystem::path& program, const std::vector<std::string>& args,
                const std::filesystem::path& log_file, std::chrono::milliseconds limit, const std::atomic<bool>* stop);
 
@@ -418,7 +425,7 @@ std::string SeeLogLine(const std::string& head);
 // character.
 std::string ChatSafe(std::string line, std::size_t max_chars = 100);
 // Whether a probe's run means OOTRR refused the preset: a real exit code above 0 with something said. A stop, a
-// timeout, a program that did not start (kStopped, -1) or a silent exit are not known: never cached as refused.
+// timeout, a program that did not start (kStopped, kTimedOut, -1) or a silent exit are not known: never cached as refused.
 bool PresetRefused(int code, std::string_view output);
 // At most the last `max_bytes` of a file (OOTRR's output can be long): empty when it cannot be read.
 inline constexpr std::size_t kTailBytes = 64 * 1024;
@@ -568,6 +575,7 @@ private:
     bool building_ = false;    // a worker runs (mutex_)
     bool again_ = false;       // the settings changed while it ran (mutex_)
     std::string last_failed_;  // the folder whose build failed last (mutex_)
+    bool stopped_ = false;     // an OOTRR run was ended by the game's close: nothing more is built in this run (mutex_)
     std::string status_;
     bool on_now_ = false;      // the switch as the game started (mutex_)
     bool on_said_ = false;     // the switch as last said (mutex_)
