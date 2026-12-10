@@ -68,6 +68,73 @@ class Masking(unittest.TestCase):
         self.assertTrue(pr.is_problem("[hos host] CRASH: access violation at 0x1234"))
         self.assertTrue(pr.is_problem("[hos host] Warning: coop: x"))
 
+    def test_routine_lines_0141(self):
+        for line in ["[hos host] coop: flags: traffic: 415 not sent, 3 failures",
+                     "[hos host] coop: host: stopping; relayed 12 not sent",
+                     "[hos host] coop: host: flags relayed 4, refused 0",
+                     "[hos host] coop: event run: Mido's non-member pauses refused 3",
+                     "[hos host] coop: event run: the first non-member pause refused",
+                     "[hos host] coop: bosses: boss shots: 4 refused",
+                     "[hos host] coop: bosses: shots: 9 refused",
+                     "[hos host] coop: objects: copies: 7 own plays refused",
+                     "[hos host] coop: pvp native: 2 refused",
+                     "[hos host] coop: pvp stun: ended, not taken",
+                     "[hos host] coop: drops: Rupee unloaded here, not taken",
+                     "[hos host] coop: refused: server refused: server full",
+                     "[hos host] coop: refused: server the host ended the session",
+                     "[hos host] coop: actors: 'Octorok' not made: a copy enemy's own shot",
+                     "[hos host] coop: save: our game's gate took the autosave ask after 0 refusals",
+                     "[hos host] coop: stuck load: it ended after all",
+                     "[hos host] coop: title: a load never ended last time",
+                     "[hos host] coop: puppet: P2 real Player's poses, last 60 frames: 60 seen, 0 refused",
+                     "[hos host] coop: host: refused a connection, reason 11",
+                     "[hos host] warning: coop: flags: a load window open for 12 s (title menu up: yes)",
+                     "[hos host] CRASH:   x0 0000000000000001 x1 0000000000000002",
+                     "[hos host] CRASH: [x1+00000] 00 11 22 33"]:
+            self.assertFalse(pr.is_problem(line), line)
+        for line in ["[hos host] coop: puppet: P2 real Player's poses, last 60 frames: 60 seen, 5 refused",
+                     "[hos host] warning: coop: flags: a load window open for 12 s (title menu up: no)",
+                     "[hos host] warning: coop: flags: a load window open for 12 s",
+                     "[hos host] CRASH: exception 0xc0000005 (read 0x8) at longshot.exe+0x1a2b3c",
+                     "[hos host] CRASH: guest backtrace 0x1 0x2",
+                     "[hos host] CRASH: host backtrace longshot.exe+0x10",
+                     "[hos host] coop: stuck load: the load has run 30 s",
+                     "[hos host] coop: net: lost the link, no packets from the server for 10 s",
+                     "[hos host] coop: lift: Pot has no Liftable, refused",
+                     "[hos host] coop: owner: the owner's move for Pot was not taken",
+                     "[hos host] coop: pvp native: the client refused to send message type 12 (1 so far)"]:
+            self.assertTrue(pr.is_problem(line), line)
+
+    def test_lock_line_one_largest_0141(self):
+        mask = pr.Mask()
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d) / "longshot_log.txt"
+            lock = "[hos sead::MainThread] warning: coop: multiplayer tab: the menu's lock %s %d ms"
+            log.write_text("\n".join([lock % ("held", 90), lock % ("waited", 200), lock % ("held", 480),
+                                      lock % ("waited", 160)]) + "\n", encoding="utf-8")
+            key, events = pr.read_run(str(log), mask, USER, PC, [])
+            self.assertEqual(len(events), 1)
+            self.assertIn("held 480 ms", list(events.values())[0]["line"])
+            log.write_text(lock % ("held", 149) + "\n", encoding="utf-8")
+            self.assertEqual(pr.read_run(str(log), pr.Mask(), USER, PC, [])[1], {})
+
+    def test_crash_record_age_0141(self):
+        with tempfile.TemporaryDirectory() as d:
+            old = Path(d) / "crash-20261119T180000Z.txt"
+            old.write_text("version: 3.0.0\nwhen: 2026-11-19T18:00:00Z\nException\n", encoding="utf-8")
+            new = Path(d) / "crash-20261210T180000Z.txt"
+            new.write_text("version: 3.2.0\nException\n", encoding="utf-8")
+            plain = Path(d) / "crash-20261120T180000Z.txt"
+            plain.write_text("Exception\n", encoding="utf-8")
+            inst = 1796860800   # 2026-12-10 00:00 UTC
+            self.assertFalse(pr.crash_current(old, "kit: Squadala 0.14.1 (Longshot 3.2.0)", inst))
+            self.assertTrue(pr.crash_current(new, "kit: Squadala 0.14.1 (Longshot 3.2.0)", inst))
+            self.assertFalse(pr.crash_current(plain, "", inst))
+            self.assertTrue(pr.crash_current(plain, "", None))
+            gone = []
+            got = pr.crash_records([d.replace("\\", "/")], [], "kit: 3.2.0", inst, gone)
+            self.assertEqual(got, [])   # (crash records are read from bug-reports/pending, not from d itself)
+
     def test_gate(self):
         self.assertTrue(pr.has_address("lost 203.0.113.9"))
         self.assertTrue(pr.has_address("lost myhost.duckdns.org"))

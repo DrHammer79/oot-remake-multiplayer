@@ -212,14 +212,45 @@ function Set-ProblemSendChoice([string]$Kit, [bool]$On) {
 
 # Longshot's crash records (crash-<UTC>.txt in the game's pending folder, Get-KitCrashPendingDir, as coop_problem_ask.h reads them; not the
 # "unclean-" ones) that no report had yet, oldest first, at most 3.
-function Get-ProblemCrashRecords([string[]]$GameDirs, [string[]]$Known) {
+function Get-ProblemCrashRecords([string[]]$GameDirs, [string[]]$Known, [string]$Version = '', $Installed = $null,
+                                 [System.Collections.ArrayList]$Old = $null) {
     $found = @()
     foreach ($d in $GameDirs) {
         $p = Get-KitCrashPendingDir $d
         $found += @(Get-ChildItem -LiteralPath $p -Filter 'crash-*.txt' -File -ErrorAction SilentlyContinue |
             Where-Object { $_.Name -match '^crash-\d{8}T\d{6}Z' -and $Known -notcontains $_.Name })
     }
-    @($found | Sort-Object Name | Select-Object -Last 3)
+    # (0.14.1: only this kit's game's records; an older one is counted in $Old, not sent)
+    $cur = @()
+    foreach ($f in $found) {
+        if (Test-ProblemCrashCurrent $f $Version $Installed) { $cur += $f } elseif ($null -ne $Old) { [void]$Old.Add($f) }
+    }
+    @($cur | Sort-Object Name | Select-Object -Last 3)
+}
+
+# Whether a crash record was made by this kit's game: its 'version:' line is the installed version ($Version, the kit's
+# VERSION.txt line, may hold it among other words), or it was made (its 'when:' line, else the UTC stamp in its name) at or
+# after $Installed (the kit's install time). A record that says nothing of either, in a kit with no known install time, is kept.
+function Test-ProblemCrashCurrent($File, [string]$Version, $Installed) {
+    $ver = ''; $when = $null
+    try {
+        foreach ($l in @(Get-Content -LiteralPath $File.FullName -TotalCount 60 -ErrorAction Stop)) {
+            if (-not $ver -and $l -match '^\s*version:\s*(.+?)\s*$') { $ver = $Matches[1] }
+            elseif ($null -eq $when -and $l -match '^\s*when:\s*(.+?)\s*$') {
+                $t = [datetime]::MinValue
+                if ([datetime]::TryParse($Matches[1], [System.Globalization.CultureInfo]::InvariantCulture,
+                        [System.Globalization.DateTimeStyles]'AdjustToUniversal, AssumeUniversal', [ref]$t)) { $when = $t }
+            }
+        }
+    } catch { }
+    if ($ver -and $Version -and $Version.IndexOf($ver, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
+    if ($null -eq $when -and $File.Name -match '^crash-(\d{8})T(\d{6})Z') {
+        $t = [datetime]::MinValue
+        if ([datetime]::TryParseExact($Matches[1] + $Matches[2], 'yyyyMMddHHmmss', [System.Globalization.CultureInfo]::InvariantCulture,
+                [System.Globalization.DateTimeStyles]'AdjustToUniversal, AssumeUniversal', [ref]$t)) { $when = $t }
+    }
+    if ($null -ne $Installed -and $null -ne $when) { return ($when -ge ([datetime]$Installed).ToUniversalTime()) }
+    -not ($ver -and $Version)
 }
 
 # A crash record, masked as a problem line is: Protect-LogText, players' names (those in $Names, from the sessions' logs,
@@ -250,7 +281,7 @@ function Get-ProblemCrashText([string]$Path, [hashtable]$Mask, [string]$UserName
 # one when only a crash is new) and the new crash records as crash-record-<n>.txt. $null when there is nothing new.
 function New-ProblemSendZip([string]$ReportZip, [System.IO.FileInfo[]]$Crashes, [string]$OutZip, [string]$Version = '',
                             [string]$UserName = $env:USERNAME, [string]$PcName = $env:COMPUTERNAME,
-                            [System.Collections.Generic.HashSet[string]]$Names = $null) {
+                            [System.Collections.Generic.HashSet[string]]$Names = $null, [int]$OldCrashes = 0) {
     if (-not $ReportZip -and @($Crashes).Count -eq 0) { return $null }
     $stage = Join-Path ([System.IO.Path]::GetTempPath()) ("coop-send-" + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $stage -Force | Out-Null
@@ -266,6 +297,7 @@ function New-ProblemSendZip([string]$ReportZip, [System.IO.FileInfo[]]$Crashes, 
             $lines = @("Squadala! problem report: 0 new problem(s) from 0 session(s), $(@($Crashes).Count) crash record(s)",
                 "Kit: $(Protect-LogText $Version $mask $UserName $PcName)",
                 'Addresses, names, codes and passwords are masked (as collect-logs masks them). Sent by the kit.', '')
+            if ($OldCrashes -gt 0) { $lines += "$OldCrashes older crash record(s) of earlier game versions were not sent." }
             [System.IO.File]::WriteAllText($report, ($lines -join "`r`n") + "`r`n", (New-Object System.Text.UTF8Encoding $false))
         }
         $n = 0
@@ -457,12 +489,17 @@ function Add-ProblemSendReport([string]$Kit, [string]$Version = '', [string[]]$L
         $ss = Read-ProblemSendState $sf
         $names = New-Object 'System.Collections.Generic.HashSet[string]'
         $report = New-ProblemReport $Logs $rs (Join-Path $Kit 'logs') $Version $UserName $PcName $names
-        $crashes = @(Get-ProblemCrashRecords $GameDirs $ss.crashes)
+        $old = New-Object System.Collections.ArrayList
+        $installed = $null
+        try { $installed = (Get-Item -LiteralPath (Join-Path $Kit 'VERSION.txt') -ErrorAction Stop).LastWriteTimeUtc } catch { }
+        $crashes = @(Get-ProblemCrashRecords $GameDirs $ss.crashes $Version $installed $old)
         # (a crash record is masked with every player's name in the logs, also those of sessions read before)
         if ($crashes) { Get-ProblemLogNames $Logs $names }
         $out = Join-Path (Get-ProblemSendDir $Kit) ((Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + (New-ProblemSendId) + '.zip')
-        $zip = New-ProblemSendZip $(if ($report) { $report.Zip } else { '' }) $crashes $out $Version $UserName $PcName $names
+        $zip = New-ProblemSendZip $(if ($report) { $report.Zip } else { '' }) $crashes $out $Version $UserName $PcName $names $old.Count
         Write-ProblemState $rf $rs
+        # (an older record is known from now on: counted in one zip's header at most, never read again)
+        if ($old.Count) { $ss.crashes = @($ss.crashes) + @($old | ForEach-Object { $_.Name }); Write-ProblemSendState $sf $ss }
         if ($crashes) {
             $ss.crashes = @($ss.crashes) + @($crashes | ForEach-Object { $_.Name }); Write-ProblemSendState $sf $ss
             # (which crash records this zip holds: once the bot took it, Add-ProblemSentCrashes tells the game)
