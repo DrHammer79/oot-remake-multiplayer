@@ -86,6 +86,7 @@
 #else
 #include "coop_clipboard_posix.h"
 #endif
+#include "coop_clipboard_jobs.h"
 
 namespace CoopPause {
 
@@ -496,43 +497,72 @@ void RefreshSession(bool now) {
     }
 }
 
-// The clipboard without stopping the game. On Linux a copy or a paste runs wl-copy / wl-paste, xclip or xsel and
-// waits for it (up to 2 s); done on the game's thread, that stopped the frames (hosting in Steam Deck Game Mode,
-// where the tool fails, fell to a few frames a second). There it runs on the clipboard's own thread
-// (CoopClipboard::CopyLater / PasteLater) and `done` runs on a later Tick (Delivered), under g_mutex; SDL's own
-// clipboard (a paste on the window's thread) is read at once. Windows: at once, as before (OpenClipboard is quick).
+// The clipboard without stopping the game (row 236's rule: no device work under g_mutex on the game's threads).
+// On Linux a copy or a paste runs wl-copy / wl-paste, xclip or xsel and waits for it (up to 2 s); done on the game's
+// thread, that stopped the frames (hosting in Steam Deck Game Mode, where the tool fails, fell to a few frames a
+// second). On Windows OpenClipboard fails while another program holds the clipboard, and its retries held the menu's
+// lock ~200 ms in NativeInput (row 565: "the menu's lock held 202 ms"). On both a copy or a paste runs on the
+// clipboard's own thread (coop_clipboard_jobs.h) and `done` runs on a later Tick (Delivered), under g_mutex; each
+// `done` checks the page, field or session that asked is still the one. SDL's own clipboard (a Linux paste on the
+// window's thread) is read at once.
 using CopyDone = std::function<void(bool)>;
 using PasteDone = std::function<void(std::optional<std::string>)>;
-#ifndef _WIN32
 std::vector<std::pair<std::uint64_t, CopyDone>> g_copying;
 std::vector<std::pair<std::uint64_t, PasteDone>> g_pasting;
+
+#ifdef _WIN32
+// Windows' clipboard thread: CoopFiles::SetClipboardText / ReadClipboard (their OpenClipboard retries) run there.
+CoopClipboard::Jobs& ClipboardJobs() {
+    static CoopClipboard::Jobs jobs;
+    return jobs;
+}
+
+std::uint64_t CopyLater(std::string text) {
+    return ClipboardJobs().Add([text = std::move(text)] {
+        CoopClipboard::Done d;
+        d.ok = SetClipboardText(text);
+        return d;
+    });
+}
+
+std::uint64_t PasteLater() {
+    return ClipboardJobs().Add([] {
+        CoopClipboard::Done d;
+        d.text = CoopFiles::ReadClipboard();
+        d.ok = d.text.has_value();
+        return d;
+    });
+}
+
+std::optional<CoopClipboard::Done> TakeClipboard(std::uint64_t ticket) {
+    return ClipboardJobs().Take(ticket);
+}
+#else
+using CoopClipboard::CopyLater;
+using CoopClipboard::PasteLater;
+std::optional<CoopClipboard::Done> TakeClipboard(std::uint64_t ticket) {
+    return CoopClipboard::Take(ticket);
+}
 #endif
 
 void CopyThen(const std::string& text, CopyDone done) {
-#ifdef _WIN32
-    done(SetClipboardText(text));
-#else
-    g_copying.emplace_back(CoopClipboard::CopyLater(text), std::move(done));
-#endif
+    g_copying.emplace_back(CopyLater(text), std::move(done));
 }
 
 void PasteThen(PasteDone done) {
-#ifdef _WIN32
-    done(CoopFiles::ReadClipboard());
-#else
+#ifndef _WIN32
     if (std::optional<std::string> now = CoopClipboard::PasteNow()) {
         done(std::move(now));
         return;
     }
-    g_pasting.emplace_back(CoopClipboard::PasteLater(), std::move(done));
 #endif
+    g_pasting.emplace_back(PasteLater(), std::move(done));
 }
 
 // The clipboard's finished jobs, handed to their `done` (each may start another job).
 void Delivered() {
-#ifndef _WIN32
     for (std::size_t i = 0; i < g_copying.size();) {
-        if (const auto d = CoopClipboard::Take(g_copying[i].first)) {
+        if (const auto d = TakeClipboard(g_copying[i].first)) {
             CopyDone done = std::move(g_copying[i].second);
             g_copying.erase(g_copying.begin() + static_cast<std::ptrdiff_t>(i));
             done(d->ok);
@@ -541,7 +571,7 @@ void Delivered() {
         }
     }
     for (std::size_t i = 0; i < g_pasting.size();) {
-        if (auto d = CoopClipboard::Take(g_pasting[i].first)) {
+        if (auto d = TakeClipboard(g_pasting[i].first)) {
             PasteDone done = std::move(g_pasting[i].second);
             g_pasting.erase(g_pasting.begin() + static_cast<std::ptrdiff_t>(i));
             done(std::move(d->text));
@@ -549,7 +579,6 @@ void Delivered() {
             ++i;
         }
     }
-#endif
 }
 
 bool Busy();
@@ -1396,7 +1425,7 @@ void Act(const Request& r) {
     }
     case Request::Kind::kLookParts: g_menu.SetNote(ChooseLookParts(g_menu.look())); break;
     case Request::Kind::kPaste:
-        // Into the field that asked only: on Linux the text may come a moment later (PasteThen), and a field the
+        // Into the field that asked only: the text comes a moment later (PasteThen, on Tick), and a field the
         // player moved to meanwhile (another row or page) does not get it.
         PasteThen([page = g_menu.page(), row = g_menu.selected(), typing = g_menu.typing()](std::optional<std::string> clip) {
             if (g_menu.page() != page || g_menu.selected() != row || g_menu.typing() != typing) {
@@ -2242,7 +2271,7 @@ bool ShownAfter(bool shown, const std::vector<CoopMenuHandoff::Event>& events) {
 
 }  // namespace
 
-// The Mods tab's paste: the clipboard (PasteThen: on Linux it may come a few frames later, then on Tick) goes to
+// The Mods tab's paste: the clipboard (PasteThen: it comes a few frames later, on Tick) goes to
 // the field that asked, if the player is still on it (Tab::Paste drops it otherwise). Under g_mutex, as the
 // Multiplayer tab's own paste is; the tab's own lock is taken inside, never the other way round.
 static void ModsPaste(bool into_typing) {
@@ -2783,7 +2812,7 @@ void JoinPasteNow() {
         return;
     }
     const std::uint64_t session = g_session;
-    // (on Linux the text may come a moment later, under g_mutex: a Host or Join started meanwhile wins)
+    // (the text comes a moment later, under g_mutex: a Host or Join started meanwhile wins)
     PasteThen([session](std::optional<std::string> clip) {
         if (session != g_session) return;
         std::string line = CoopTitleMenu::OneLine(clip.value_or(std::string()));
