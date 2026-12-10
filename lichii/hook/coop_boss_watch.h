@@ -30,6 +30,8 @@ inline constexpr std::uint64_t kGraceUs = 3'000'000;       // after becoming a c
 inline constexpr std::uint64_t kEventAfterUs = 2'000'000;  // after an event ends (events run per game)
 inline constexpr std::uint64_t kSayEveryUs = 10'000'000;   // one drift line per kind per boss at most this often
 inline constexpr std::size_t kMaxWatched = 32;             // tallies held at once (a boss room has a few)
+// bsc-scenes-ledger (phase 2): a death's end line waits this long at most for our game's death event and fight end.
+inline constexpr std::uint64_t kSceneWaitUs = 60'000'000;
 
 enum class Kind : std::uint8_t { anim, verb, life, parts };
 inline constexpr std::size_t kKinds = 4;
@@ -47,13 +49,26 @@ struct Read {
     std::optional<std::int32_t> verb_ours, verb_owner;
     std::optional<std::int32_t> life_ours, life_owner;
     std::optional<std::int32_t> parts_ours, parts_owner;
+    // bsc-scenes-ledger: the fight it belongs to, as BOSS_SCENE's boss index (nothing: not known; no scene fields).
+    std::optional<std::uint8_t> fight;
+};
+
+// bsc-scenes-ledger: our game's own scenes of one fight, by BOSS_SCENE's boss index (Step's `scenes`).
+struct Scenes {
+    bool intro = false;   // our game ran its intro event
+    bool outro = false;   // our game ran its death event
+    bool beaten = false;  // its fight ended here (our BOSS_ROOM defeated)
 };
 
 class Watch {
 public:
     // One walk at `now_us` (server time): `reads` holds every boss of the walk (a boss missing from it has left
     // our walk), `our_event`: our Link is in an event. Returns the lines to log ("boss watch: ...").
-    std::vector<std::string> Step(std::uint64_t now_us, bool our_event, std::span<const Read> reads);
+    // bsc-scenes-ledger: `scenes` by boss index (empty: none known). A tally whose Read names a fight in it ends with
+    // " intro=yes|no outro=yes|no beaten=yes|no" (each once seen stays yes), and its death's end line waits until
+    // our game ran the death and ended the fight there, or kSceneWaitUs, even once the boss left our walk.
+    std::vector<std::string> Step(std::uint64_t now_us, bool our_event, std::span<const Read> reads,
+                                  std::span<const Scenes> scenes = {});
     // A save loaded, or the session ended: every tally dropped, no line.
     void Forget() { tallies_.clear(); }
     std::size_t Watched() const { return tallies_.size(); }
@@ -74,8 +89,12 @@ private:
         std::array<std::uint64_t, kKinds> said_at{};  // last drift line (0: none)
         std::optional<Kind> worst;
         std::uint64_t worst_us = 0;
+        std::optional<std::uint8_t> fight;  // bsc-scenes-ledger
+        Scenes scenes{};                   // as seen so far (each stays true)
+        std::uint64_t died_at = 0;         // its death seen; its end line waits (0: alive)
     };
     static std::string EndLine(const Tally& t, const char* why);
+    static std::string ScenesText(const Tally& t);
     std::map<std::uint64_t, Tally> tallies_;
 };
 

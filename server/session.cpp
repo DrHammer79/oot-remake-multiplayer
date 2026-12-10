@@ -1021,6 +1021,7 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
           "'s game took its death): kept for players who join");
     }
   }
+  ledger_take(c, message, now_us);  // bsc-scenes-ledger
   if (std::holds_alternative<PlayerSample>(message) || std::holds_alternative<PlayerPose>(message)) {
     send_streamed(id, c, channel, message, now_us);
   } else {
@@ -1731,6 +1732,7 @@ void Session::on_host_reset(const std::vector<FlagEntry>& flags, std::uint64_t n
   }
   boss_hearts_.clear();
   boss_beaten_.clear();  // G2: as the claims, those bosses are alive again in the save
+  ledger_forget();       // bsc-scenes-ledger: as the deaths, those fights are new again
 }
 
 // A host's table, merged in part by part. A flag the server lacks is kept and
@@ -3163,6 +3165,90 @@ void Session::log_boss_fight(Object& o, std::uint64_t now_us, bool end) {
   }
 }
 
+// bsc-scenes-ledger (session.hpp BossLedger): what this message says of its sender's boss fight.
+void Session::ledger_take(const Connection& c, const Message& message, std::uint64_t now_us) {
+  if (c.number == 0) return;
+  std::uint8_t boss = 0;
+  const BossRoom* room = std::get_if<BossRoom>(&message);
+  const BossScene* scene = std::get_if<BossScene>(&message);
+  if (room != nullptr) {
+    if (room->room >= kLedgerRooms) return;  // the eight dungeon bosses: BOSS_SCENE's index too
+    boss = room->room;
+  } else if (scene != nullptr) {
+    boss = scene->boss;
+  } else {
+    return;
+  }
+  if (boss_ledger_closed_.count(boss) != 0) return;
+  auto it = boss_ledger_.find(boss);
+  if (it == boss_ledger_.end()) {
+    if (room != nullptr && room->state == BossState::left) return;  // leaving starts no fight
+    if (boss_ledger_.size() >= kMaxLedgers) return;
+    it = boss_ledger_.emplace(boss, BossLedger{}).first;
+  }
+  BossLedger& l = it->second;
+  BossLedger::Mark& mark = l.players[c.number];
+  if (room != nullptr) {
+    if (!l.room) l.scene = room->scene;  // the dungeon's name, over a BOSS_SCENE's
+    l.room = true;
+    if (room->state == BossState::intro_start || room->state == BossState::intro_end) mark.intro = true;
+    if (room->state == BossState::defeated) mark.beaten = true;
+    return;
+  }
+  if (l.scene.empty()) l.scene = scene->scene;
+  switch (scene->kind) {
+    case BossSceneKind::intro_start:
+    case BossSceneKind::intro_end:
+      mark.intro = true;
+      break;
+    case BossSceneKind::outro_start:
+    case BossSceneKind::outro_end:
+      mark.outro = true;
+      if (l.close_at == 0) {
+        l.close_at = stamp(now_us) + kLedgerOutroMaxUs;
+      }
+      if (scene->kind == BossSceneKind::outro_end) l.close_at = std::min(l.close_at, now_us + kLedgerAfterEndUs);
+      break;
+  }
+}
+
+void Session::ledger_close(std::uint64_t now_us) {
+  for (auto it = boss_ledger_.begin(); it != boss_ledger_.end();) {
+    const BossLedger& l = it->second;
+    if (l.close_at == 0 || now_us < l.close_at) {
+      ++it;
+      continue;
+    }
+    if (l.players.size() >= 2) {
+      std::size_t intro = 0, outro = 0, beaten = 0;
+      for (const auto& [number, m] : l.players) {
+        intro += m.intro ? 1 : 0;
+        outro += m.outro ? 1 : 0;
+        beaten += m.beaten ? 1 : 0;
+      }
+      const std::string head =
+          "boss end: " + (l.scene.empty() ? std::string("a boss") : l.scene) + " (boss " + std::to_string(it->first) + ")";
+      log(head + ": players " + std::to_string(l.players.size()) + " intro " + std::to_string(intro) + " outro " +
+          std::to_string(outro) + " beaten " + std::to_string(beaten) + (l.room ? "" : " (no boss room: outro only)"));
+      for (const auto& [number, m] : l.players) {
+        std::string missing;
+        const auto add = [&missing](const char* what) { missing += (missing.empty() ? "" : ", ") + std::string(what); };
+        if (l.room && !m.intro) add("intro");
+        if (!m.outro) add("outro");
+        if (l.room && !m.beaten) add("beaten");
+        if (!missing.empty()) log(head + ": missing " + missing + " from player " + std::to_string(number));
+      }
+    }
+    boss_ledger_closed_.insert(it->first);
+    it = boss_ledger_.erase(it);
+  }
+}
+
+void Session::ledger_forget() {
+  boss_ledger_.clear();
+  boss_ledger_closed_.clear();
+}
+
 bool Session::ask_handover(const ObjectId& oid, Object& o, ConnectionId to,
                            std::uint64_t now_us, std::string why) {
   auto target = connections_.find(to);
@@ -4318,6 +4404,8 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
   const ConnectionId game = it->second.parent.value_or(id);
   Connection c = std::move(it->second);
   connections_.erase(it);
+  // bsc-scenes-ledger: a player who left gets no "missing" line (its number may come back as someone else's).
+  for (auto& [boss, ledger] : boss_ledger_) ledger.players.erase(c.number);
   // Left or kicked: no way back with an old password (the host may have changed
   // it to keep that player out). A lost connection keeps it, for its rejoin.
   if (c.state == State::joined && !c.parent && reason != LeaveReason::timed_out) forget_old_password(c.rejoin_token);
@@ -4377,6 +4465,7 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
     dead_.clear();
     boss_hearts_.clear();  // as the flags: a new group (a new save) has its own containers
     boss_beaten_.clear();
+    ledger_forget();
   } else if (host_ == id) {
     // The remaining player in the session longest takes over. Everyone is
     // told on the progress channel, so the new host learns it hosts before
@@ -4410,6 +4499,7 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
 void Session::tick(std::uint64_t now_us) {
   run_deferred(now_us);  // reliable messages that waited for their sender's rate
   run_held_mod_data(now_us);  // MOD_DATA changes that waited for their sender's budget
+  ledger_close(now_us);       // bsc-scenes-ledger: fights whose death's wait is over
   // Wrong-password counts whose window and block are both over.
   for (auto it = wrong_guesses_.begin(); it != wrong_guesses_.end();) {
     const WrongGuesses& g = it->second;

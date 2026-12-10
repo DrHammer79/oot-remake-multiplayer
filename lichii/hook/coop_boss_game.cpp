@@ -30,6 +30,8 @@
 #include "coop_objects.h"
 #include "coop_objects_sync.h"  // fix-527-boss phase 1: EntryCounts, TheOurRoom
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <chrono>
@@ -679,8 +681,21 @@ CoopBossWatch::Watch& TheWatch() {
     return watch;
 }
 
+// bsc-scenes-ledger: the fight of our scene, as BOSS_SCENE's boss index: its dungeon boss room's, else Ganondorf's or
+// Ganon's death scene (CoopBossBeaten::DeathScene).
+std::optional<std::uint8_t> FightOfScene(const std::optional<std::string>& scene) {
+    if (!scene) return std::nullopt;
+    for (const auto& room : CoopBoss::Rooms()) {
+        if (room.scene == *scene) return room.index;
+    }
+    for (const std::uint8_t b : {std::uint8_t{8}, std::uint8_t{9}}) {
+        if (CoopBossBeaten::DeathScene(b) == std::optional<std::string_view>(*scene)) return b;
+    }
+    return std::nullopt;
+}
+
 // One step per new walk (none in solo: no walk is shared there), with each copy's brain verbs from the native table.
-void Watch(bool event_running) {
+void Watch(bool event_running, const std::optional<std::string>& scene) {
     auto walk = CoopObjects::TakeBossWatch();
     if (!walk) {
         return;
@@ -695,8 +710,22 @@ void Watch(bool event_running) {
             }
         }
     }
+    // bsc-scenes-ledger: each fight's intro / death as our game ran them, and its end here (the end line's fields).
+    const auto fight = FightOfScene(scene);
+    for (auto& r : walk->reads) {
+        r.fight = fight;
+    }
+    std::array<CoopBossWatch::Scenes, CoopBossScenes::kBossCount> scenes{};
+    const auto beaten = CoopBossBeaten::TheRecord().Rooms();
+    for (std::size_t i = 0; i < scenes.size(); ++i) {
+        const auto b = static_cast<std::uint8_t>(i);
+        scenes[i].intro = TheGlue().scenes.IntroRan(b);
+        scenes[i].outro = TheGlue().scenes.OutroRan(b);
+        scenes[i].beaten = i < 8 ? TheGlue().sync.Defeated(b)
+                                 : std::find(beaten.begin(), beaten.end(), b) != beaten.end();
+    }
     std::lock_guard lock(watch_mutex);
-    for (const auto& line : TheWatch().Step(walk->at_us, event_running, walk->reads)) {
+    for (const auto& line : TheWatch().Step(walk->at_us, event_running, walk->reads, scenes)) {
         LOG_INFO(Core, "coop: {}", line);
     }
 }
@@ -721,7 +750,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
     }
     CoopBossNative::TheTable().SetEvent(boss_event);
     TheGlue().Frame(system, main_base, scene, position, event_running, shut_in, session, server_now_us);
-    Watch(event_running);
+    Watch(event_running, scene);
 }
 
 bool Fighting() {

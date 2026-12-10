@@ -1399,6 +1399,33 @@ class Session {
   // told, so its game gets their beaten sets (G2, #241). Forgotten when the host loads a save and when the session
   // empties.
   std::map<std::pair<std::uint8_t, std::string>, protocol::BossScene> boss_beaten_;
+  // bsc-scenes-ledger (design-boss-sync-complete phase 2): per boss fight (BOSS_SCENE's boss index; BOSS_ROOM's room
+  // is the same index for the eight dungeon bosses), which games got its intro, its death (outro) and its end, from
+  // the messages the games already send: BOSS_ROOM (every game in the room: in_room, intro_start/intro_end while the
+  // intro or fight is on there, defeated) and BOSS_SCENE (intro_start/intro_end from the intro's starter, outro_start
+  // from the death's, outro_end from every game whose own death event ended). After a proven death (outro_start) the
+  // fight closes kLedgerAfterEndUs after the first outro_end (at most kLedgerOutroMaxUs after the death) with one
+  // "boss end:" line and a "missing" line per player that lacks one, when 2+ players were in it. Intro and beaten are
+  // judged only where a BOSS_ROOM of it came (Ganondorf and Ganon have no room: their death alone). A player who
+  // leaves is dropped from it. Closed bosses take nothing more until the host loads a save or the session empties.
+  struct BossLedger {
+    struct Mark {
+      bool intro = false, outro = false, beaten = false;
+    };
+    std::string scene;          // BOSS_ROOM's dungeon, else BOSS_SCENE's scene
+    bool room = false;          // a BOSS_ROOM of it came
+    std::uint64_t close_at = 0;  // 0: no proven death yet
+    std::map<std::uint8_t, Mark> players;  // by player number
+  };
+  static constexpr std::uint64_t kLedgerAfterEndUs = 30'000'000;
+  static constexpr std::uint64_t kLedgerOutroMaxUs = 120'000'000;
+  static constexpr std::size_t kMaxLedgers = 16;
+  static constexpr std::uint8_t kLedgerRooms = 8;  // BOSS_ROOM rooms that are BOSS_SCENE's boss index
+  void ledger_take(const Connection& c, const protocol::Message& message, std::uint64_t now_us);
+  void ledger_close(std::uint64_t now_us);
+  void ledger_forget();
+  std::map<std::uint8_t, BossLedger> boss_ledger_;
+  std::set<std::uint8_t> boss_ledger_closed_;
   // Difficulty (protocol/difficulty.hpp): the lobby's (SessionConfig::difficulty, automatic by default) until the
   // host chooses; the host's choice then stays whoever joins or leaves, a new host included. The lobby's again
   // when the session empties (lobby_difficulty). `difficulty_set_by_` is DIFFICULTY's set_by; `difficulty_told_`

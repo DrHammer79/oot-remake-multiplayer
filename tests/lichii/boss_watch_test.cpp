@@ -229,3 +229,63 @@ TEST_CASE("boss watch: Forget drops every tally without a line") {
     w.Forget();
     CHECK(w.Step(kStart + 2 * kStepUs, false, {}).empty());
 }
+
+TEST_CASE("bsc-scenes-ledger: the end line says our intro, outro and beaten, a death's line waits for them") {
+    using CoopBossWatch::kSceneWaitUs;
+    using CoopBossWatch::Scenes;
+    Watch w;
+    Read r = Same();
+    r.fight = 0;  // Gohma's fight
+    std::vector<Scenes> scenes(13);
+    scenes[0].intro = true;
+    for (std::uint64_t t = kStart; t < kWatching + 1'000'000; t += kStepUs) {
+        CHECK(w.Step(t, false, std::vector<Read>{r}, scenes).empty());
+    }
+    Read dead = r;
+    dead.dead = true;
+    std::uint64_t t = kWatching + 1'000'000;
+    CHECK(w.Step(t, false, std::vector<Read>{dead}, scenes).empty());  // died: waits for our death event
+    CHECK(w.Watched() == 1);
+    CHECK(w.Step(t += kStepUs, false, {}, scenes).empty());             // gone from the walk: still waits
+    scenes[0].outro = true;
+    CHECK(w.Step(t += kStepUs, false, {}, scenes).empty());             // our fight's end not yet
+    scenes[0].outro = false;                                             // (seen once: stays yes)
+    scenes[0].beaten = true;
+    const auto lines = w.Step(t += kStepUs, false, {}, scenes);
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0] == "boss watch: Enemy_DungeonBoss_Gohma end died: drifts anim=0 verb=0 life=0 parts=0 worst=none "
+                      "0 ms intro=yes outro=yes beaten=yes");
+    CHECK(w.Watched() == 0);
+    SUBCASE("never played here: the line after kSceneWaitUs, with no") {
+        Watch v;
+        Read d = r;
+        std::vector<Scenes> none(13);
+        CHECK(v.Step(kStart, false, std::vector<Read>{d}, none).empty());
+        d.dead = true;
+        CHECK(v.Step(kStart + kStepUs, false, std::vector<Read>{d}, none).empty());
+        CHECK(v.Step(kStart + kSceneWaitUs, false, {}, none).empty());
+        const auto late = v.Step(kStart + kStepUs + kSceneWaitUs, false, {}, none);
+        REQUIRE(late.size() == 1);
+        CHECK(Count(late, "end died:") == 1);
+        CHECK(Count(late, "intro=no outro=no beaten=no") == 1);
+    }
+    SUBCASE("no fight known (or no scenes given): as before, at once and no fields") {
+        Watch v;
+        Read d = Same();
+        CHECK(v.Step(kStart, false, std::vector<Read>{d}, scenes).empty());
+        d.dead = true;
+        const auto now = v.Step(kStart + kStepUs, false, std::vector<Read>{d}, scenes);
+        REQUIRE(now.size() == 1);
+        CHECK(Count(now, "intro=") == 0);
+    }
+    SUBCASE("left alive: the fields as seen") {
+        Watch v;
+        std::vector<Scenes> s(13);
+        s[0].intro = true;
+        CHECK(v.Step(kStart, false, std::vector<Read>{r}, s).empty());
+        const auto left = v.Step(kStart + kStepUs, false, {}, s);
+        REQUIRE(left.size() == 1);
+        CHECK(Count(left, "end left:") == 1);
+        CHECK(Count(left, "intro=yes outro=no beaten=no") == 1);
+    }
+}

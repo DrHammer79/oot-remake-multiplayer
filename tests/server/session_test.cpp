@@ -118,6 +118,15 @@ struct Harness {
     return config;
   }
 
+  // Lets the clock run, ticking every 250 ms as the rules do.
+  void run(std::uint64_t us) {
+    for (std::uint64_t t = 0; t < us; t += 250'000) {
+      now += 250'000;
+      session.tick(now);
+      collect();
+    }
+  }
+
   void collect() {
     for (Action& a : session.take_actions()) {
       if (auto* s = std::get_if<SendAction>(&a)) {
@@ -2707,15 +2716,6 @@ struct OwnerHarness : Harness {
 
   void stand(ConnectionId id, float x) {
     receive(id, standing("Field", x), kChannelPlayerSamples);
-  }
-
-  // Lets the clock run, ticking every 250 ms as the rules do.
-  void run(std::uint64_t us) {
-    for (std::uint64_t t = 0; t < us; t += 250'000) {
-      now += 250'000;
-      session.tick(now);
-      collect();
-    }
   }
 
   std::size_t asks() const { return messages_to<HandoverAsk>(*this, 1).size(); }
@@ -7775,6 +7775,85 @@ TEST_CASE("boss scene: relayed to everyone else with the sender's number") {
   CHECK(only_message_to<BossScene>(h, 2) == relayed);
   CHECK(only_message_to<BossScene>(h, 3) == relayed);
   CHECK(h.to(1).empty());
+}
+
+TEST_CASE("bsc-scenes-ledger: one boss end line per fight, a missing line per player that lacks a scene") {
+  std::vector<std::string> lines;
+  SessionConfig config = quiet_config();  // players stay while the clock runs
+  config.log = [&lines](const std::string& line) { lines.push_back(line); };
+  Harness h(config);
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.join(3, "Saria");
+  const auto ends = [&lines] {
+    std::vector<std::string> out;
+    for (const auto& l : lines) {
+      if (l.rfind("boss end: ", 0) == 0) out.push_back(l);
+    }
+    return out;
+  };
+  // Gohma's room (0): all three in it, intro and fight there.
+  for (std::uint8_t p = 1; p <= 3; ++p) {
+    h.receive(p, BossRoom{0, "InsideTheDekuTree", 0, BossState::in_room}, kChannelSession);
+    h.receive(p, BossRoom{0, "InsideTheDekuTree", 0, BossState::intro_end}, kChannelSession);
+  }
+  h.receive(1, BossScene{0, "InsideTheDekuTree", 0, BossSceneKind::intro_start, {}}, kChannelSession);
+  h.run(60 * 250'000);
+  CHECK(ends().empty());  // no death yet: no line
+  // Player 1's game takes the death; 1 and 2 play it to its end; 3's game never says its end.
+  h.receive(1, BossScene{0, "InsideTheDekuTree", 0, BossSceneKind::outro_start, {}}, kChannelSession);
+  h.run(10 * 1'000'000);
+  h.receive(1, BossScene{0, "InsideTheDekuTree", 0, BossSceneKind::outro_end, {}}, kChannelSession);
+  h.receive(2, BossScene{0, "InsideTheDekuTree", 0, BossSceneKind::outro_end, {}}, kChannelSession);
+  for (std::uint8_t p = 1; p <= 3; ++p) {
+    h.receive(p, BossRoom{0, "InsideTheDekuTree", 0, BossState::defeated}, kChannelSession);
+  }
+  h.run(29 * 1'000'000);
+  CHECK(ends().empty());  // 30 s after the first end
+  h.run(2 * 1'000'000);
+  REQUIRE(ends().size() == 2);
+  CHECK(ends()[0] == "boss end: InsideTheDekuTree (boss 0): players 3 intro 3 outro 2 beaten 3");
+  CHECK(ends()[1] == "boss end: InsideTheDekuTree (boss 0): missing outro from player 3");
+  // The fight is closed: a late end or a new room message of that boss adds nothing.
+  h.receive(3, BossScene{0, "InsideTheDekuTree", 0, BossSceneKind::outro_end, {}}, kChannelSession);
+  h.receive(3, BossRoom{0, "InsideTheDekuTree", 0, BossState::in_room}, kChannelSession);
+  h.run(200 * 1'000'000);
+  CHECK(ends().size() == 2);
+}
+
+TEST_CASE("bsc-scenes-ledger: a solo fight logs no boss end line") {
+  std::vector<std::string> lines;
+  SessionConfig config = quiet_config();  // players stay while the clock runs
+  config.log = [&lines](const std::string& line) { lines.push_back(line); };
+  Harness h(config);
+  h.join(1, "Link");
+  h.join(2, "Zelda");  // in the session, never in the fight
+  h.receive(1, BossRoom{0, "DodongoCavern", 1, BossState::intro_end}, kChannelSession);
+  h.receive(1, BossScene{0, "DodongoCavern", 1, BossSceneKind::outro_start, {}}, kChannelSession);
+  h.run(200 * 1'000'000);  // past the longest wait, with no end heard
+  for (const auto& l : lines) CHECK(l.rfind("boss end: ", 0) == std::string::npos);
+}
+
+TEST_CASE("bsc-scenes-ledger: no boss room (Ganon): outro alone judged, a player who left is no one missing") {
+  std::vector<std::string> lines;
+  SessionConfig config = quiet_config();  // players stay while the clock runs
+  config.log = [&lines](const std::string& line) { lines.push_back(line); };
+  Harness h(config);
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.join(3, "Saria");
+  h.receive(1, BossScene{0, "FinalBattleField", 9, BossSceneKind::intro_start, {}}, kChannelSession);
+  h.receive(3, BossScene{0, "FinalBattleField", 9, BossSceneKind::intro_end, {}}, kChannelSession);
+  h.session.disconnected(3, h.now);  // left mid-fight: not judged
+  h.receive(1, BossScene{0, "FinalBattleField", 9, BossSceneKind::outro_start, {}}, kChannelSession);
+  h.receive(2, BossScene{0, "FinalBattleField", 9, BossSceneKind::outro_end, {}}, kChannelSession);
+  h.run(31 * 1'000'000);  // 30 s after player 2's end
+  std::vector<std::string> ends;
+  for (const auto& l : lines) {
+    if (l.rfind("boss end: ", 0) == 0) ends.push_back(l);
+  }
+  REQUIRE(ends.size() == 1);
+  CHECK(ends[0] == "boss end: FinalBattleField (boss 9): players 2 intro 1 outro 2 beaten 0 (no boss room: outro only)");
 }
 
 TEST_CASE("a boss never goes to a game whose boss has not begun its fight (unready), by hit or by being near") {

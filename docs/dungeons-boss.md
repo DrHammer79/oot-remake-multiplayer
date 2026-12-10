@@ -473,8 +473,8 @@ reload brought the fight back with no container to win (#241, row 52).
 
 - **The record: proven deaths only** (review of 5d801cb9: a beaten set written on a guess would stay in an absent
   player's save for good). `CoopBossBeaten::ProvenDeath`, the same rule on the server: a `BOSS_SCENE` outro_start or
-  outro_end (a game took the boss's death event itself, by name, a copy's game only once its owner died; only that
-  game sends the end) in that boss's dungeon scene (not the boss rush); the server keeps the outro_starts and tells a
+  outro_end (a game took the boss's death event itself, by name, a copy's game only once its owner died; every
+  game whose own death event ended sends the end, bsc-scenes-ledger) in that boss's dungeon scene (not the boss rush); the server keeps the outro_starts and tells a
   joiner each as the same player's outro_end. In our own game also Sync's `beaten_here` (the walk read the boss
   gone). Never a `BOSS_ROOM` defeated:
   Sync sends it from `Died` (proven) and from `GuessedOver` (an event in the fight with the boss not read, a long
