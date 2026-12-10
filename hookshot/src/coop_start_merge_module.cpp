@@ -221,11 +221,13 @@ void BeforeMods(const fs::path& game, const fs::path& profile_given) {
     }
     if (ran == 1) {
         LastWord(out, "ended " + std::to_string(code));
+        // (fix-local-coop-profile-files-0141: "failed"/"timed out", words the problem report keeps: a merge that did not
+        // finish leaves no heart list and no LiftableRef in a mod's Player_Child, and only its lines say why)
         Say("coop: merge: ended with " + std::to_string(code) + " after " + std::to_string(ms) + " ms" +
-            (code ? " (it said why above)" : ""));
+            (code ? " (failed: it said why above)" : ""));
     } else if (ran < 0) {
         LastWord(out, "cut after " + std::to_string(ms) + " ms");
-        Say("coop: merge: did not end in " + std::to_string(ms) + " ms and was stopped; the game starts with the mods as they are");
+        Say("coop: merge: did not end in " + std::to_string(ms) + " ms (timed out) and was stopped; the game starts with the mods as they are");
     } else {
         std::ofstream(out, std::ios::binary | std::ios::trunc) << "no python\n";
         Say("coop: merge: could not be started (" + Utf8(python) + "); the game starts with the mods as they are");

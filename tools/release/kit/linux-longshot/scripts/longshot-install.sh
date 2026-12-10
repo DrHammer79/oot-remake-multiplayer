@@ -471,18 +471,23 @@ squadala_pack_step() {   # the make (squadala_pack_make), then the pack in place
     [[ -n $program && -f $2/mods/coop-puppet/coop_puppet.json ]] && squadala_enable_mod "$program" "$2" "$3" coop-puppet
     return 0
 }
+# fix-v4-pack-missing-0141: why this start has no pack, handed to the game by start.sh as SQUADALA_PACK_WHY (the module's
+# "no puppet pack at ..." line says it: a problem report carries no line of this window). Empty: none said.
+SQUADALA_PACK_WHY=
 squadala_pack_make() {
-    SQUADALA_PACK_MADE=0
+    SQUADALA_PACK_MADE=0 SQUADALA_PACK_WHY=
     local kit=$1 profile=$2 cache=$3 game=$4 tool=$1/data/tools/puppet_pack py stamp mod new old rc had=0 gap
     mod=$profile/mods/coop-puppet new=$profile/mods/_coop-puppet.new old=$profile/mods/_coop-puppet.old
     # (a kill between the two renames below left the pack as _coop-puppet.old: put it back before anything is removed)
     [[ ! -e $mod && -f $old/coop_puppet.json ]] && mv "$old" "$mod"
     if [[ ! -f $tool/build.py ]]; then
         say "  No puppet pack: this kit has no pack tool ($tool/build.py). The other players show as names only."
+        SQUADALA_PACK_WHY='this kit has no pack tool (data/tools/puppet_pack/build.py)'
         return 0
     fi
     py=$(squadala_pack_python) || {
         say "  No puppet pack this time (no python3 on this PC): the other players show as names only. The next start tries again."
+        SQUADALA_PACK_WHY='no python3 on this PC (the pack tool needs it)'
         return 0
     }
     stamp=$(squadala_pack_stamp "$kit" "$profile") || stamp=
@@ -506,8 +511,11 @@ squadala_pack_make() {
     rm -f "$rc"
     { "$py" -I -B -u "$tool/build.py" --romfs "$game" --mod-dir "$new" --title-rows --pause-tab --puppet-body=auto \
             --puppet-liftable=auto --puppet-pvp=auto --enemy-forms --puppet-carry --voice-cache "$kit/data/voice-cache" \
-            </dev/null 9>&- 2>&1 && echo 0 >"$rc" || echo $? >"$rc"; } | sed 's/^/    /'   # (the make's own exit code, not sed's)
+            </dev/null 9>&- 2>&1 && echo 0 >"$rc" || echo $? >"$rc"; } | tee "$kit/data/pack-make.log" | sed 's/^/    /'   # (the make's own exit code, not sed's)
     if [[ $(cat "$rc" 2>/dev/null) != 0 || ! -f $new/coop_puppet.json ]]; then
+        local last
+        last=$(grep -v '^[[:space:]]*$' "$kit/data/pack-make.log" 2>/dev/null | tail -n 1 | cut -c1-160) || last=
+        SQUADALA_PACK_WHY="the make failed (code $(cat "$rc" 2>/dev/null || echo '?'))${last:+; it said: $last}"
         rm -f "$rc"
         rm -rf "$new"
         if ((had)); then say '  The puppet pack could not be made (the lines above say why): the one from before stays. Every start tries again.'
@@ -520,12 +528,14 @@ squadala_pack_make() {
     if [[ -e $mod ]] && ! mv "$mod" "$old"; then
         rm -rf "$new"
         say '  The puppet pack was made but could not be put in place (is a file in it held open?): the one from before stays. Every start tries again.'
+        SQUADALA_PACK_WHY='made, but the pack in place could not be moved aside (a file in it held open?)'
         return 0
     fi
     if ! mv "$new" "$mod"; then
         [[ -e $old ]] && mv "$old" "$mod"
         rm -rf "$new"
         say '  The puppet pack was made but could not be put in place: the one from before stays. Every start tries again.'
+        SQUADALA_PACK_WHY='made, but it could not be put in place (a rename failed)'
         return 0
     fi
     rm -rf "$old"
@@ -713,6 +723,7 @@ squadala_install() {
     else
         say 'No Longshot found: Squadala brings what it needs.'
     fi
+    squadala_stray_builders_say "$kit"
     mkdir -p "$sq" || { say "Cannot make $sq."; return 1; }
     free=$(df -Pk "$sq" 2>/dev/null | awk 'NR == 2 { print $4 }')
     if [[ $free =~ ^[0-9]+$ ]] && ((free < ${OOT_COOP_TEST_FREE_KB:-$SQUADALA_FREE_KB})); then
@@ -834,4 +845,85 @@ squadala_install() {
         say 'Repair: the game folder was checked (a damaged file was put back).'
     fi
     SQUADALA_PROFILE=$profile SQUADALA_CACHE=$cache
+}
+
+# --- Co-op not in the game (fix-deck-no-mp-menu, player report "No Multiplayer menu after building", 0.14.0 Steam Deck) ---
+# On Longshot 4 co-op is only in OUR program playing from <Squadala home>/longshot-<tag>/builds/<name>/: the co-op module
+# is loaded from longshot-<tag>/squadala/ (patches-v4 0027 hos_coop_home.h), and a game anywhere else says nothing about
+# co-op at all. The release page lists the kit's own downloads (squadala-builder-<version>-linux-x64): started by hand,
+# that file is Longshot's own launcher building and playing a plain game beside itself (no Multiplayer tab, no Host/Join).
+
+# squadala_stray_builders DIR...: the squadala-builder-* programs a player downloaded by hand, at the top of each DIR (the
+# places a browser or a file manager puts them), one path a line, each once. Not the deltas (.zst), the Windows .exe or
+# the list, and never a file in Squadala's own home.
+squadala_stray_builders() {
+    local d f real sq
+    local -A seen=()
+    sq=$(squadala_home)
+    for d in "$@"; do
+        [[ -n $d && -d $d ]] || continue
+        for f in "$d"/squadala-builder-*; do
+            [[ -f $f && $f != *.zst && $f != *.exe && $f != *.json ]] || continue
+            real=$(cd "$(dirname "$f")" && pwd -P)/${f##*/}
+            [[ $real == "$sq"/* || -n ${seen[$real]-} ]] && continue
+            seen[$real]=1
+            printf '%s\n' "$real"
+        done
+    done
+    return 0
+}
+
+# squadala_stray_builders_say KIT: says each squadala-builder-* file found by hand (Downloads, Desktop, Documents, the home
+# folder, the folder the kit is in) and what to start instead. Never stops the start.
+squadala_stray_builders_say() {
+    local f top=${KIT_TOP:-$1}
+    while IFS= read -r f; do
+        say "$f is a file this kit downloads for itself. Started by itself it is plain Longshot: no Multiplayer tab, no co-op. You can delete it (and the folders it made beside it). Squadala is start-squadala.sh, or the Squadala entry in your menu and in Steam."
+    done < <(squadala_stray_builders "$HOME/Downloads" "$HOME/Desktop" "$HOME/Documents" "$HOME" "$(dirname "$top")")
+    return 0
+}
+
+# squadala_coop_said: what co-op did in a game, from its log lines (stdin): started (the module loaded), failed (it did not
+# load, lacks an export or stays off; its line says why), off (HOS_COOP=0), none (the game's own lines, "[hos ...]", but no co-op line: not a Squadala
+# game folder), nogame (no line of the game at all: it never started, or its log went elsewhere; nothing to tell from).
+squadala_coop_said() {
+    awk '/coop: .*(did not load|co-op off|stays off)/ { f = 1 } /coop: module (loaded|found|started)/ { s = 1 } /coop: off/ { o = 1 } /\[hos / { g = 1 }
+         END { print f ? "failed" : s ? "started" : o ? "off" : g ? "none" : "nogame" }'
+}
+
+# squadala_coop_after_game LOGS FROM STAMP GAMEDIR: after a game of this kit: the game's output from byte FROM of
+# LOGS/game-output.log, and GAMEDIR's longshot_log.txt when it is newer than STAMP, read by squadala_coop_said. Says it
+# when co-op was not in the game, and keeps the answer in LOGS/coop-last-game.txt (the next start and --logs see it).
+squadala_coop_after_game() {
+    local logs=$1 from=$2 stamp=$3 dir=${4-} text= log state why
+    if [[ -f $logs/game-output.log ]]; then text=$(tail -c +$((from + 1)) -- "$logs/game-output.log" 2>/dev/null) || text=; fi
+    if [[ -n $dir ]]; then
+        log=$(squadala_log_dir "$dir")/longshot_log.txt
+        if [[ -f $log && ( ! -f $stamp || $log -nt $stamp ) ]]; then text+=$'\n'$(cat -- "$log" 2>/dev/null || true); fi
+    fi
+    [[ -n ${text//[$'\n\r ']/} ]] || return 0   # (no log of this game at all: nothing to tell from)
+    state=$(printf '%s\n' "$text" | squadala_coop_said)
+    [[ $state != nogame ]] || return 0
+    printf '%s %s\n' "$(date -u '+%Y-%m-%d %H:%M:%S')" "$state" >"$logs/coop-last-game.txt" 2>/dev/null || true
+    case $state in
+        failed)
+            why=$(printf '%s\n' "$text" | grep -m1 -o -E 'coop: .*(did not load|co-op off|stays off).*' || true)
+            say "Co-op did not load in this game ($why). Send bash start-squadala.sh --logs with a problem report." ;;
+        none)
+            say "This game had no co-op (its log has no 'coop: module' line). Send bash start-squadala.sh --logs with a problem report." ;;
+    esac
+    return 0
+}
+
+# squadala_coop_last_say LOGS: at a start, what the last game's check above found, once (Steam's Game Mode shows no
+# terminal, so its game's answer is said at the next start from a terminal).
+squadala_coop_last_say() {
+    local f=$1/coop-last-game.txt line
+    [[ -f $f ]] || return 0
+    IFS= read -r line <"$f" || line=
+    case ${line##* } in
+        failed | none) say "The last game had no co-op (checked ${line% *} UTC). If it says so again, send bash start-squadala.sh --logs with a problem report." ;;
+    esac
+    rm -f -- "$f"
+    return 0
 }
