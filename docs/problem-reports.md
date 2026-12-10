@@ -36,7 +36,12 @@ The problems are the module's own warnings and errors, lines saying something fa
 gave up, timed out or was lost, faults the guard caught, and crashes. The words are matched as whole words and as the
 module writes them (lower case), so a scene's name (`Lost Woods`) or a note that only mentions a crash is not a problem.
 Routine status lines that only contain such words (the pose and actor counters, `camera lost, markers off`, the invite
-note) are left out.
+note) are left out. Since 0.14.1 also left out: the flag traffic, relay and boss-shot summaries, the normal ends of a
+session (`server full`, `the host ended the session`), the copy and PvP notes, a load window while a player sits on the
+title menu, and a crash's register and stack dump lines (the `CRASH: exception` and backtrace lines stay). The
+multiplayer tab's lock lines make one line, the largest wait or hold, and only from 150 ms. Crash records are sent only
+when made by the installed game (their `version:` is in the kit's version, or they were made after the install); older
+ones are counted in one line of the zip's report and never read again.
 
 Every line is masked with collect-logs' own `Protect-LogText` (`scripts\log-mask.ps1`): IP addresses become their kind
 (`<lan-1>`, `<public-1>`, ...), MAC addresses `<mac>`, the Windows user name `<user>`, the PC name `<pc>`, invite codes and
