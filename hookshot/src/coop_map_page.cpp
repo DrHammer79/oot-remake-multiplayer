@@ -572,6 +572,57 @@ void Diagnose(const Menu& menu, bool dungeon, bool placed) {
     busy = false;
 }
 
+
+// Owner8 minimap probe (fix-owner8-minimap-2): the minimap stays "not placed" on v4 (its root's own alpha 1, its alpha
+// with its parents' 0 all session). Every pane of the root's layout as the game left it, named: own alpha (+0x74),
+// alpha with parents (+0x78), shown bit (+0xa8 bit 0) and translation (+0x4c/+0x50); the layout's panes and names as
+// Longshot v4.1.0's widescreen mod reads them (game/mods/widescreen/src/layout.rs: pane +0x18 its layout, layout +0x100
+// the panes (0xb0 each), +0x13c their count, +0xf8 the resource, resource +0x20 the names). Which pane holds alpha 0
+// (own 0: the one the game fades) or whether no pane has its alpha with parents' set (the layout not calculated) tells
+// the cause. Logged at the first "not placed" and once more 2000 calls later (does anything change); a read only.
+constexpr std::uint64_t kProbeLayoutOfPane = 0x18, kProbeLayoutPanes = 0x100, kProbeLayoutCount = 0x13c,
+                        kProbeLayoutRes = 0xf8, kProbeResNames = 0x20, kProbePaneSize = 0xb0, kProbeMapIsMini = 0x2350;
+void ProbeTree(const Menu& menu, std::uint64_t root) {
+    static std::atomic<int> calls{0};
+    const int n = calls.fetch_add(1);
+    if (n != 0 && n != 2000) return;
+    const std::uint64_t layout = Read64(root + kProbeLayoutOfPane);
+    const std::uint64_t panes = layout != 0 ? Read64(layout + kProbeLayoutPanes) : 0;
+    std::uint32_t count = 0;
+    if (layout != 0) CoopRuntime::Read(layout + kProbeLayoutCount, &count, sizeof count);
+    count &= 0xffffu;
+    const std::uint64_t res = layout != 0 ? Read64(layout + kProbeLayoutRes) : 0;
+    const std::uint64_t names = res != 0 ? Read64(res + kProbeResNames) : 0;
+    std::uint8_t mini = 0xff;
+    if (menu.hud_screen != 0) CoopRuntime::Read(menu.hud_screen + kProbeMapIsMini, &mini, sizeof mini);
+    LOG_INFO(Core, "coop: map: minimap probe #{}: root {:#x} layout {:#x} panes {:#x} count {} names {:#x}, hud screen "
+                   "{:#x} +0x2350 (IsMiniMap) {}",
+             n == 0 ? 1 : 2, root, layout, panes, count, names, menu.hud_screen, mini);
+    if (panes == 0 || count == 0 || count > 2000) return;
+    std::string line;
+    int in_line = 0, lit = 0;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const std::uint64_t p = panes + kProbePaneSize * i;
+        float own = -1.0f, all = -1.0f, xy[2] = {};
+        std::uint32_t flags = 0;
+        CoopRuntime::Read(p + 0x74, &own, sizeof own);
+        CoopRuntime::Read(p + 0x78, &all, sizeof all);
+        CoopRuntime::Read(p + 0x4c, xy, sizeof xy);
+        CoopRuntime::Read(p + 0xa8, &flags, sizeof flags);
+        char name[33] = {};
+        const std::uint64_t s = names != 0 ? Read64(names + 8 * i) : 0;
+        if (s != 0) CoopRuntime::Read(s, name, 32);
+        lit += all > 0.0f ? 1 : 0;
+        line += fmt::format(" {}{}={:.2f}/{:.2f}{}@{:.0f},{:.0f}", p == root ? "*" : "", name[0] != 0 ? name : "?", own, all,
+                            (flags & 1u) != 0 ? "" : "h", xy[0], xy[1]);
+        if (++in_line == 16 || i + 1 == count) {
+            LOG_INFO(Core, "coop: map: minimap probe #{} panes{}", n == 0 ? 1 : 2, line);
+            line.clear(), in_line = 0;
+        }
+    }
+    LOG_INFO(Core, "coop: map: minimap probe #{}: {} of {} panes with alpha with parents above 0 (own/with parents, h hidden)",
+             n == 0 ? 1 : 2, lit, count);
+}
 }  // namespace
 
 std::optional<map::MinimapPanes> Minimap(bool dungeon, bool diagnose) {
@@ -592,6 +643,7 @@ std::optional<map::MinimapPanes> Minimap(bool dungeon, bool diagnose) {
                         picture->alpha > 0.0f && window->alpha > 0.0f;  // (the frame alone over no picture: none)
     if (diagnose) Diagnose(*menu, dungeon, placed);
     if (!placed) {
+        if (diagnose && root != 0) ProbeTree(*menu, root);
         return std::nullopt;
     }
     map::MinimapPanes mm;
