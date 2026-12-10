@@ -385,6 +385,9 @@ public:
     int Typing() const { return typing_; }
     // A letter row pressed some other way (the mouse's click on it): that row picked, A on it (its letter typed).
     void PressKey(int row);
+    // native-tabs P5 (A10): the mouse over a letter row picks it (no letter typed; a click is PressKey). Out of range or
+    // not typing: nothing.
+    void HoverKey(int row);
     int TypingKey() const { return key_; }        // the letter row picked (TypingRows().rows)
     std::size_t TypingColumn() const { return letter_; }   // the letter picked in it
     bool TypingCaps() const { return caps_; }     // X: capitals on
@@ -1041,6 +1044,18 @@ inline FrameMap MapLines(const std::vector<ListLine>& lines, bool note, bool pag
         m.pane_line[foot] = 0, m.line_pane[0] = static_cast<int>(foot), m.kind[foot] = LineKind(lines[0], typing);
     }
     return m;
+}
+// native-tabs P5 (A10, A11): the line shown under (x, y) (layout units, LayoutPoint) on the frame MapLines laid out:
+// the slot whose rect (CoopTabLayout::kSlotRects, the table the pack placed the panes by) holds the point and shows a
+// line that is no note; -1 none. The mouse reads the same table as the drawing, never the panes' matrices (the typing
+// keys' clicks read the old + page's cells, which the - page never shows: a click on a key did nothing).
+template <std::size_t N>
+inline int FrameLineAt(const std::array<int, N>& pane_line, const std::array<CoopTabLayout::Kind, N>& kind, float x, float y) {
+    for (std::size_t s = 0; s < static_cast<std::size_t>(CoopTabLayout::kSlots) && s < N; ++s) {
+        if (pane_line[s] < 0 || kind[s] == CoopTabLayout::Kind::kNote) continue;
+        if (CoopTabLayout::kSlotRects[s].Contains(x, y)) return pane_line[s];
+    }
+    return -1;
 }
 // The list for co-op's menu's page: its header (the page, "< 2 of 5 >" with more rows than the list holds), then
 // `per_page` of its rows from `top` (kept so the selected row shows while the list has the pad). `lines` always
