@@ -443,6 +443,7 @@ struct MapInFallbackState {
     std::uint64_t inout = 0, inout_from = 0;   // N_InOut_00 and the HUD screen it was found in
 };
 MapInFallbackState g_mapin;   // (Frame's thread only)
+CoopMapInFallback::Handoff g_mapin_handoff;   // fix-crash-dodongo-0140: Frame asks, the HUD screen's update plays
 
 // fix-owner8-minimap-8 (0.14.1, read-only): an old save kept the minimap hidden with N_InOut_00 forced to 1 while a
 // new game showed it (owner 12-10), so another of N_MiniMap_00's parents holds it (fix-owner8-minimap-3: N_MiniMap_00 <
@@ -513,19 +514,42 @@ void MapInFallback(void* ctx, const HosCoopApi* api, const Menu& menu, std::uint
     in.event_runs = session != 0;
     const std::uint64_t zero_since = s.gate.ZeroSince();
     if (s.gate.Step(in) != CoopMapInFallback::Act::play) return;
-    if (Read64(menu.hud_screen) != CoopRuntime::MainBase() + kHudVtable) return;   // (checked again just before the call)
-    HosCoopCall k{};
-    k.function = CoopRuntime::MainBase() + CoopMapInFallback::kPlayMapIn;
-    k.x[0] = menu.hud_screen;
-    std::uint64_t x0 = 0;
-    const bool played = api->call(ctx, &k, &x0);
-    s.check_at = now + CoopMapInFallback::kLookMs;
+    if (Read64(menu.hud_screen) != CoopRuntime::MainBase() + kHudVtable) return;   // (checked again just before the ask)
+    // fix-crash-dodongo-0140: never called from here (Frame's thread): the HUD screen's own update plays it (HudUpdate).
+    g_mapin_handoff.Ask(menu.hud_screen, now);
+    s.check_at = now + CoopMapInFallback::kAskMs + CoopMapInFallback::kLookMs;
     LOG_INFO(Core, "coop: map: minimap MapIn fallback: N_InOut_00 {:#x} at own alpha 0 for {} ms after the load (HUD screen "
-                   "{:#x}), no event running for 1 s: the game's MapIn routine main+{:#x} run: {} (guess: the game never armed "
-                   "MapIn on this load; fix-minimap-save-0140)",
-             s.inout, now - zero_since, menu.hud_screen, CoopMapInFallback::kPlayMapIn, played ? "yes" : "no");
+                   "{:#x}), no event running for 1 s: the game's MapIn routine main+{:#x} asked of the HUD's own update "
+                   "(guess: the game never armed MapIn on this load; fix-minimap-save-0140)",
+             s.inout, now - zero_since, menu.hud_screen, CoopMapInFallback::kPlayMapIn);
 }
 }  // namespace
+
+// fix-crash-dodongo-0140: every game screen's update, on that screen's own thread (patch 0030's screen hook). The
+// fallback's MapIn play runs here, in the HUD's update, as the game's own main+0x3287c20 does (coop_mapin_fallback.h
+// Handoff): never beside it from Frame's thread.
+void HudUpdate(void* ctx, const HosCoopApi* api, std::uint64_t screen) {
+    if (!g_mapin_handoff.Pending()) return;   // (nearly every update: one atomic read)
+    if (ctx == nullptr || screen == 0 || !CanCall(api)) return;
+    if (!g_mapin_handoff.Take(screen, NowMs())) return;
+    const char* why = nullptr;
+    if (Read64(screen) != CoopRuntime::MainBase() + kHudVtable) {
+        why = "the screen is no longer the HUD";
+    } else if (EventSession() != 0) {
+        why = "an event runs (the game would not play it either)";
+    }
+    bool played = false;
+    if (why == nullptr) {
+        HosCoopCall k{};
+        k.function = CoopRuntime::MainBase() + CoopMapInFallback::kPlayMapIn;
+        k.x[0] = screen;
+        std::uint64_t x0 = 0;
+        played = api->call(ctx, &k, &x0);
+    }
+    LOG_INFO(Core, "coop: map: minimap MapIn fallback: the game's MapIn routine main+{:#x} in the HUD's own update "
+                   "(HUD screen {:#x}): {}",
+             CoopMapInFallback::kPlayMapIn, screen, why != nullptr ? why : (played ? "run" : "the call failed"));
+}
 
 void Frame(void* ctx, const HosCoopApi* api) {
     if (ctx == nullptr || !CanCall(api)) {
@@ -551,6 +575,7 @@ void Frame(void* ctx, const HosCoopApi* api) {
         ForgetStatus();
         g_status_panes = CoopScreen::ScreenPanes{};
         g_mapin = MapInFallbackState{};   // fix-owner8-minimap-6: looked at again after the load
+        g_mapin_handoff.Drop();           // fix-crash-dodongo-0140: an ask of the screen before the load is dropped
         if (!load_said) {
             LOG_INFO(Core, "coop: map: {}: the panes found are forgotten, looked for again after it",
                      CoopNativeUi::SceneLoading() ? "a scene loads" : "the title is up");
