@@ -40,6 +40,7 @@
 #include "coop_puppet.h"
 #include "coop_ride.h"
 #include "coop_pvp_native_game.h"
+#include "coop_pvp_stun_game.h"
 #include "coop_spawn.h"
 #include "coop_svc.h"
 
@@ -294,6 +295,9 @@ struct Shared {
     // design-form-damage D3 step 3: Foe hits the Life step saw, for the next TakeFoeHurts (foe_hit_mutex).
     std::mutex foe_hit_mutex;
     std::vector<fc::FoeHit> foe_hit_queue;
+    // fix-owner8-form-attacks: the move each player's Foe copy was asked last (the caller; read at a Foe hit for its
+    // state, fc::HitStatusOf: the Freezard's / Dodongo's breath is its BasicAttack). Indexed by player number.
+    std::array<std::atomic<std::int32_t>, 256> foe_verb{};
 };
 constexpr std::size_t kFoeHitsQueued = 32;
 
@@ -713,6 +717,9 @@ private:
         }
         const proto::FormMove& move = ask->move;
         st.verb_now = move.action.verb;
+        if (st.foe) {
+            TheShared().foe_verb[st.player].store(move.action.verb, std::memory_order_relaxed);
+        }
         if (fresh && (st.asks_noted < 12 || st.asks_noted % 50 == 0)) {
             std::int32_t slot = -1;
             guest.Read(bn::addr::ActionVerbAt(st.bsa, 0), &slot, sizeof slot);
@@ -743,8 +750,12 @@ private:
     }
 
     // fix-owner5c-u9 (owner5c 8c): a formed player's ReDead / Gibdo scream on its Foe copy. The copy has no AI node, so
-    // the scream's own sensor attack (on the AI's target) touches nobody: our Link takes the scream's hit here when it
-    // stands in its reach (row 230's path: the game's own no-life hit, its SleepParalysis reaction). Once per scream.
+    // the scream's own sensor attack (on the AI's target) touches nobody: our Link takes the scream here when it stands
+    // in its reach. Once per scream.
+    // fix-owner8-form-attacks: u9 replayed the scream as a no-life hit and it froze nobody (owner 12-09 game 2: "our
+    // Link plays 'LockOnWait' 0.5 s after P1's scream hit (NOT frozen)"): the hit record does not carry the state. Now
+    // our Link is held in the Player's own SleepParalysis for its 210 frames (CoopPvpStunGame, Reaction::
+    // sleep_paralysis: the request path the nut's Paralyze takes); our form on: its input door is shut as long.
     void Scream(CoopPuppet::Guest& guest, State& st, const proto::FormMove& move, const std::string& kind) {
         st.scream_seq = move.seq;
         const std::string who = "form foe: P" + std::to_string(st.player) + "'s " + kind + " scream (seq " +
@@ -764,21 +775,18 @@ private:
             Say(who + ": our Link " + metres + ", " + std::string(fc::ScreamReachName(reach)) + ": not frozen");
             return;
         }
-        std::optional<std::array<std::uint32_t, CoopObjects::kPvpKindWords>> learnt;
-        {
-            Shared& s = TheShared();
-            std::lock_guard lock(s.scream_mutex);
-            learnt = s.scream_kind;
+        const bool form_on = CoopEnemyFormsGame::OurFormOn();
+        if (!CoopPvpStunGame::Start(st.player, move.seq, form_on, false, CoopPvpStun::Reaction::sleep_paralysis)) {
+            Say(who + ": our Link " + metres + ", in its reach: a stun runs or just ended, not held again");
+            return;
         }
-        // (no real scream seen in this game yet: the kind words row 230's diag logged at our Link's Life step for a
-        // ReDead scream, reports enemies-proof-230 "kind [1 0 0x14 0 0x220000 ...]", the rest 0)
-        static constexpr std::array<std::uint32_t, CoopObjects::kPvpKindWords> kLoggedScreamKind{1, 0, 0x14, 0, 0x220000};
-        CoopObjects::HurtOurLinkNative(0, link, st.at, learnt.value_or(kLoggedScreamKind));
-        Say(who + ": our Link " + metres + ", in its reach: the game's scream hit asked on our Link, no life (kind " +
-            (learnt ? std::string("of a real scream seen here") : std::string("[1 0 0x14 0 0x220000] from row 230's log")) +
-            ")");
-        scream_look_at_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
-        scream_look_player_ = st.player;
+        Say(who + ": our Link " + metres + ", in its reach: our " + (form_on ? "form" : "Link") + " held in " +
+            CoopPvpStun::RuleOf(CoopPvpStun::Reaction::sleep_paralysis).name + " " +
+            std::to_string(CoopPvpStun::RuleOf(CoopPvpStun::Reaction::sleep_paralysis).hold_ms) + " ms, no life");
+        if (!form_on) {
+            scream_look_at_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+            scream_look_player_ = st.player;
+        }
     }
 
     // fix-owner5c-u9: whether the scream hit froze our Link: its AS command 0.5 s after it was asked ('Paralysis' when
@@ -1330,6 +1338,7 @@ bool NoteFoeStepHit(std::uint64_t attacker, std::int32_t sum, std::optional<std:
         h.life_after = life_after;
         h.strength = strength;
         h.on_form = on_form;
+        h.verb = s.foe_verb[*foe].load(std::memory_order_relaxed);
         if (sum <= 0) {
             // design-owner5c-u10: the game took nothing (sum <= 0: life after = life before). The victim's game is the
             // one judge of a form's hit: the miss is said, and a guard is told to the former's game (no flinch there).
@@ -1366,6 +1375,20 @@ std::vector<proto::PvpHurt> TakeFoeHurts() {
         }
         if (const auto hurt = fc::HurtOf(h)) {
             out.push_back(*hurt);
+        }
+        // fix-owner8-form-attacks: the enemy's own state on our Link with the hit (fc::HitStatusOf: an ice attack
+        // freezes, a fire attack burns), held as the Player's own reaction; the hit's flinch passes first (after_hit).
+        const fc::HitStatus status = fc::HitStatusOf(kind, h.verb);
+        if (status != fc::HitStatus::none && !h.miss && h.amount > 0 && !h.on_form &&
+            h.life_after.value_or(1) > 0) {
+            const auto reaction = status == fc::HitStatus::frozen ? CoopPvpStun::Reaction::frozen
+                                                                  : CoopPvpStun::Reaction::burning;
+            const bool held = CoopPvpStunGame::Start(h.player, 0, CoopEnemyFormsGame::OurFormOn(), true, reaction);
+            Say("form foe: P" + std::to_string(h.player) + "'s " + kind + " hit (verb " + std::to_string(h.verb) +
+                ") is " + std::string(fc::HitStatusName(status)) + ": our Link " +
+                (held ? "held in " + std::string(CoopPvpStun::RuleOf(reaction).name) + " " +
+                            std::to_string(CoopPvpStun::RuleOf(reaction).hold_ms) + " ms after its flinch"
+                      : std::string("not held (a stun runs or just ended)")));
         }
     }
     return out;

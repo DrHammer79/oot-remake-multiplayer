@@ -734,12 +734,12 @@ ProgressFn Counts(std::map<std::string, Count> counts) {
 
 }  // namespace
 
-TEST_CASE("unlock counts: Link, the unlocked kinds, then the kinds on the way, a never-killed kind is not listed") {
+TEST_CASE("unlock counts: Link, the unlocked kinds, the kinds on the way, then the never-killed kinds") {
     const std::set<std::string> pack{"CoopForm_Stalchild", "CoopForm_Moblin", "CoopForm_Stalfos"};
     const auto e = StripEntries(kKinds, pack, Killed({"Enemy_Stalfos"}),
                                 Counts({{"Enemy_Stalchild", {12, 50}}, {"Enemy_Moblin", {0, 4}},
                                         {"Enemy_Stalfos", {9, 8}}}));
-    REQUIRE(e.size() == 3);
+    REQUIRE(e.size() == 4);
     CHECK(e[0].IsLink());
     CHECK(e[1].enemy == "Enemy_Stalfos");  // (unlocked first, though the table has it last)
     CHECK_FALSE(e[1].locked);
@@ -748,9 +748,23 @@ TEST_CASE("unlock counts: Link, the unlocked kinds, then the kinds on the way, a
     CHECK(e[2].locked);
     CHECK(e[2].kills == 12);
     CHECK(e[2].needed == 50);
+    CHECK(e[3].enemy == "Enemy_Moblin");   // (fix-owner7-forms-hold: never killed, last, "0/4")
+    CHECK(e[3].locked);
+    CHECK(e[3].kills == 0);
+    CHECK(e[3].ShowsCount());
     CHECK(Takeable(e) == 2);
     // No count read yet: nothing on the way, as before this phase.
     CHECK(StripEntries(kKinds, pack, Killed({"Enemy_Stalfos"}), Counts({})).size() == 2);
+    // fix-owner7-forms-hold (owner 12-09): a save with nothing killed lists every kind at 0, all locked: the hold
+    // has a menu to open (Link takeable only).
+    {
+        const auto none = StripEntries(kKinds, pack, Killed({}),
+                                       Counts({{"Enemy_Stalchild", {0, 50}}, {"Enemy_Moblin", {0, 4}},
+                                               {"Enemy_Stalfos", {0, 8}}}));
+        REQUIRE(none.size() == 4);
+        CHECK(Takeable(none) == 1);
+        for (std::size_t i = 1; i < none.size(); ++i) CHECK(none[i].locked);
+    }
     // A kind the pack does not have is never listed on the way either.
     CHECK(StripEntries(kKinds, {"CoopForm_Stalfos"}, Killed({}), Counts({{"Enemy_Stalchild", {3, 50}}})).size() == 1);
 }
@@ -902,4 +916,69 @@ TEST_CASE("fix-497 F2: the form ending on the very read of the let go picks noth
     CHECK(p.closed);
     CHECK_FALSE(p.pick);
     CHECK(std::string(p.closed_by) == "a form started");
+}
+
+TEST_CASE("fix-owner8-swap-camera: the right stick never turns the camera through a quick swap") {
+    Strip s;
+    // An armed hold: the right stick is kept from the camera from its first read, before the strip opens.
+    auto p = Hold();
+    p.stick_rx = 0.8f;
+    auto o = s.Step(p, 0, true, 4, false, 0);
+    CHECK_FALSE(o.open);
+    CHECK(o.keep_right);
+    o = s.Step(p, Strip::kOpenMs - 1, true, 4, false, 0);
+    CHECK(o.keep_right);
+    o = s.Step(p, Strip::kOpenMs, true, 4, false, 0);
+    REQUIRE(o.opened);
+    CHECK(o.eat);
+    CHECK(o.keep_right);
+    // The let go takes with the right stick still out: kept until it is back under kStickOff (any axis).
+    p.opener = false;
+    o = s.Step(p, Strip::kOpenMs + 16, true, 4, false, 0);
+    CHECK(o.closed);
+    CHECK_FALSE(o.eat);
+    CHECK(o.keep_right);
+    p.stick_rx = Strip::kStickOff;   // (not under it yet)
+    CHECK(s.Step(p, Strip::kOpenMs + 32, true, 4, false, 0).keep_right);
+    p.stick_rx = 0;
+    p.stick_ry = -0.9f;              // (pulled down on the way back: still the swap's)
+    CHECK(s.Step(p, Strip::kOpenMs + 48, true, 4, false, 0).keep_right);
+    p.stick_ry = 0.1f;
+    CHECK_FALSE(s.Step(p, Strip::kOpenMs + 64, true, 4, false, 0).keep_right);
+    // Back at the centre: the camera's again, also when pushed again (no stuck camera).
+    p.stick_rx = 1.0f;
+    CHECK_FALSE(s.Step(p, Strip::kOpenMs + 80, true, 4, false, 0).keep_right);
+}
+
+TEST_CASE("fix-owner8-swap-camera: a let go with the right stick centred gives the camera back at once") {
+    Strip s;
+    s.Step(Hold(), 0, true, 4, false, 0);
+    REQUIRE(s.Step(Hold(), Strip::kOpenMs, true, 4, false, 0).opened);
+    auto p = Hold();
+    p.opener = false;
+    const auto o = s.Step(p, Strip::kOpenMs + 16, true, 4, false, 0);
+    CHECK(o.closed);
+    CHECK_FALSE(o.keep_right);
+    // A tap (no open) and the hold closed by B keep it only while held.
+    Strip t;
+    auto q = Hold();
+    q.stick_rx = 0.6f;
+    CHECK(t.Step(q, 0, true, 4, false, 0).keep_right);
+    q.opener = false;
+    q.stick_rx = 0;
+    CHECK_FALSE(t.Step(q, 50, true, 4, false, 0).keep_right);
+}
+
+TEST_CASE("fix-owner8-swap-camera: not armed or the game's hold (R3): the right stick stays the camera's") {
+    Strip s;
+    auto p = Hold();
+    p.stick_rx = 0.9f;
+    CHECK_FALSE(s.Step(p, 0, false, 4, false, 0).keep_right);       // (not armed: the press is the game's)
+    CHECK_FALSE(s.Step(p, Strip::kOpenMs, false, 4, false, 0).keep_right);
+    Strip r;
+    auto q = Hold();
+    q.stick_r = true;   // (both sticks in: OOTRR's Spawn enemies chord, the hold is the game's)
+    q.stick_rx = 0.9f;
+    CHECK_FALSE(r.Step(q, 0, true, 4, false, 0).keep_right);
+    CHECK_FALSE(r.Step(q, Strip::kOpenMs, true, 4, false, 0).keep_right);
 }

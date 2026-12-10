@@ -2,6 +2,7 @@
 // The Hookshot module (hookshot/src) and our patch to Hookshot
 // (hookshot/patches): what can be checked without the game.
 #include <doctest/doctest.h>
+#include "coop_test_paths.hpp"
 
 #include <array>
 #include <thread>
@@ -57,6 +58,7 @@
 #include "hos_coop_event_veto.h"
 #include "hos_coop_kill_count.h"
 #include "hos_coop_navi_pos.h"
+#include "hos_coop_navi_pick.h"
 #include "hos_coop_attention_pick.h"
 #include "hos_coop_crawl_turn.h"
 #include "hos_coop_steer_move.h"
@@ -66,8 +68,10 @@
 #include "coop_game_setting.h"
 #include "coop_i18n.h"
 #include "coop_boss_orders.h"
+#include "coop_navi_pos.h"
 #include "coop_shooter_probe.h"
 #include "coop_svc.h"
+#include "coop_voice_table.h"
 
 namespace {
 
@@ -244,13 +248,94 @@ TEST_CASE("hookshot: the title menu needs patch 0004's table and can be turned o
     CHECK_FALSE(CoopHookshot::TitleMenuPossible(nullptr, ""));
 }
 
+namespace {
+// patches-v4 0044's field at the table's end (design-voice-linux P1): hookshot/src's header is v3 0009's and v4 0023's
+// with exactly this appended.
+const char* const kVoiceKeyHeld =
+    "    /* (patches-v4 0044) Push to talk's key on Linux, where the module cannot read the game's keys itself: 1 while the\n"
+    "       Windows virtual key vk is held and the game's window has the focus, any thread. NULL on Windows (the module reads\n"
+    "       the key there, its own window checked). */\n"
+    "    int (*key_held)(unsigned vk);\n";
+std::string VoiceHeaderBefore0044() {
+    std::string h = ReadFile(kRepo / "hookshot" / "src" / "hos_coop_voice.h");
+    const auto at = h.find(kVoiceKeyHeld);
+    REQUIRE(at != std::string::npos);
+    return h.erase(at, std::strlen(kVoiceKeyHeld));
+}
+int g_held_vk = 0;
+int FakeKeyHeld(unsigned vk) { return static_cast<int>(vk) == g_held_vk ? 1 : 0; }
+int FakeMicList(char*, int, int) { return 0; }
+void FakeMicChoose(const char*) {}
+}  // namespace
+
 TEST_CASE("hookshot: the voice header in patch 0009 is hookshot/src's") {
     const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0009-coop-voice.patch");
-    CHECK(NewFile(patch, "host/hos_coop_voice.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_voice.h"));
+    CHECK(NewFile(patch, "host/hos_coop_voice.h") == VoiceHeaderBefore0044());   // (key_held: v4 0044 only)
     // The mixer's hunk and the module's exports it looks for.
     CHECK(patch.find("hos_coop_voice_mix(ch, vn, FRAME);") != std::string::npos);
     CHECK(patch.find("\"hos_coop_voice_attach\"") != std::string::npos);
     CHECK(patch.find("\"hos_coop_voice_render\"") != std::string::npos);
+}
+
+TEST_CASE("hookshot: patches-v4 0044 attaches the voice on Linux and appends key_held (design-voice-linux P1)") {
+    const std::string v0023 = ReadFile(kRepo / "hookshot" / "patches-v4" / "0023-coop-v4-voice.patch");
+    const std::string v0044 = ReadFile(kRepo / "hookshot" / "patches-v4" / "0044-coop-v4-voice-linux.patch");
+    CHECK(NewFile(v0023, "host/hos_coop_voice.h") == VoiceHeaderBefore0044());
+    // 0044 appends exactly hookshot/src's key_held lines after mic_choose.
+    std::istringstream kh(kVoiceKeyHeld);
+    std::string added = "     void (*mic_choose)(const char *name);\n";
+    for (std::string line; std::getline(kh, line);) added += "+" + line + "\n";
+    added += " } HosCoopVoiceApi;\n";
+    CHECK(v0044.find(added) != std::string::npos);
+    // The Linux-only branch is gone: the same attach on both; key_held filled only off Windows.
+    CHECK(v0044.find("-#ifdef _WIN32\n     if (hos_coop_is_off()) {") != std::string::npos);
+    CHECK(v0044.find("-    tried = 2;   /* (Linux: not yet; the module is a .so found another way) */") != std::string::npos);
+    CHECK(v0044.find("+#ifndef _WIN32\n+    api.key_held = voice_key_held;") != std::string::npos);
+    CHECK(v0044.find("GetForegroundWindow() && (GetAsyncKeyState((int)vk) & 0x8000)") != std::string::npos);
+    // The module: Linux's key through the table, the Microphone row by mic_choose's own end (not the whole table's size).
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_voice_hookshot.cpp");
+    CHECK(module.find("return CoopVoiceTable::KeyHeldByGame(g_voice, vk, false);") != std::string::npos);
+    CHECK(module.find("if (CoopVoiceTable::HasMicChoose(api)) {") != std::string::npos);
+    CHECK(module.find("sizeof(HosCoopVoiceApi)") == std::string::npos);
+}
+
+TEST_CASE("hookshot: the voice table's later fields count each by its own end (design-voice-linux P1)") {
+    using namespace CoopVoiceTable;
+    HosCoopVoiceApi api{};
+    api.version = HOS_COOP_VOICE_VERSION;
+    api.mic_list = FakeMicList;
+    api.mic_choose = FakeMicChoose;
+    api.key_held = FakeKeyHeld;
+    g_held_vk = 0x56;   // V
+    // A 0044 Linux game: all of it.
+    api.size = sizeof api;
+    CHECK(HasMicChoose(&api));
+    CHECK(HasKeyHeld(&api));
+    CHECK(KeyHeldByGame(&api, 0x56, false));
+    CHECK_FALSE(KeyHeldByGame(&api, 0x42, false));   // another key
+    CHECK_FALSE(KeyHeldByGame(&api, 0x56, true));    // the chat box takes the keys: typing is not talking
+    CHECK_FALSE(KeyHeldByGame(&api, 0, false));
+    CHECK_FALSE(KeyHeldByGame(&api, 0x156, false));
+    g_held_vk = 0;
+    CHECK_FALSE(KeyHeldByGame(&api, 0x56, false));   // not held
+    g_held_vk = 0x56;
+    // A game made before 0044 (every 0.14.x Windows game, any v3 game): the size ends at mic_choose. The Microphone row
+    // stays; key_held is never read (past that game's table), so no key (open mic still works).
+    api.size = static_cast<std::uint32_t>(offsetof(HosCoopVoiceApi, key_held));
+    CHECK(HasMicChoose(&api));
+    CHECK_FALSE(HasKeyHeld(&api));
+    CHECK_FALSE(KeyHeldByGame(&api, 0x56, false));
+    // Full size, key_held NULL (a 0044 Windows game): no key here (Windows reads its own).
+    api.size = sizeof api;
+    api.key_held = nullptr;
+    CHECK(HasMicChoose(&api));
+    CHECK_FALSE(HasKeyHeld(&api));
+    CHECK_FALSE(KeyHeldByGame(&api, 0x56, false));
+    // Older still: before mic_list (voice as before, the Insert menu's microphone).
+    api.size = static_cast<std::uint32_t>(offsetof(HosCoopVoiceApi, mic_list));
+    CHECK_FALSE(HasMicChoose(&api));
+    CHECK_FALSE(HasMicChoose(nullptr));
+    CHECK_FALSE(KeyHeldByGame(nullptr, 0x56, false));
 }
 
 TEST_CASE("hookshot: the patch's hook sites are the emulator cave's") {
@@ -957,7 +1042,7 @@ TEST_CASE("hookshot: the camera wake (patch 0043) asks the module with state -1 
         CHECK(allowed);
     }
     const std::string view = ReadFile(kRepo / "hookshot" / "src" / "coop_look_view.h");
-    CHECK(view.find("return asked && want_.has_value() && phase_ != Phase::lost;") != std::string::npos);
+    CHECK(view.find("return asked && want_.has_value() && (phase_ != Phase::lost || RetryPending());") != std::string::npos);
 }
 
 TEST_CASE("hookshot: every export's guard site has a name of its own (a crash log names the right export)") {
@@ -1737,6 +1822,39 @@ TEST_CASE("hookshot: the game's kill count add (patch 0070, form-unlock-counts 2
     CHECK(module.find("WrapIn(HOS_COOP_WRAP_KILL_COUNT)") != std::string::npos);  // the hello's log line
 }
 
+TEST_CASE("hookshot: Navi's own pick (patch 0086, fix-navi-swap-0140-2) is one row after 0075's, only her refill call") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0086-coop-navi-pick.patch");
+    CHECK(NewFile(patch, "host/hos_coop_navi_pick.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_navi_pick.h"));
+    // main+0xbc3e0's first words, from dump/main.plain (text at file offset 0x100): pacibsp; stp x29, x30, [sp, #-0x40]!;
+    // stp x24, x23, [sp, #0x10]; stp x22, x21, [sp, #0x20]; stp x20, x19, [sp, #0x30]; mov x29, sp.
+    CHECK(patch.find("+    (48, 0xbc3e0, (0xd503237f, 0xa9bc7bfd, 0xa9015ff8, 0xa90257f6, 0xa9034ff4, 0x910003fd)),") !=
+          std::string::npos);
+    CHECK(patch.find("     (47, 0x467340,") != std::string::npos);  // after 0075's row 47
+    CHECK(HOS_COOP_WRAP_NAVI_PICK == 48);  // 47 (0075) taken; in the hello's 64 bits
+    // The call site: main+0x498070 is bl main+0xbc3e0 (97f090dc), so the return address is main+0x498074.
+    CHECK(CoopNaviPos::pick::kNaviPickReturn == 0x498074);
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    const std::size_t from = module.find("if (id == HOS_COOP_WRAP_NAVI_PICK) {");
+    REQUIRE(from != std::string::npos);
+    const std::size_t to = NextWrapBranch(module, from);
+    REQUIRE(to != std::string::npos);
+    const std::string branch = module.substr(from, to - from);
+    // Phase 0 of her refill only, the return address tested before anything is read; never while ZL is held or her
+    // LockingOn reads 1; the game's function always runs; only w3 is changed.
+    const std::size_t ret = branch.find("x[30] != CoopRuntime::MainBase() + CoopNaviPos::pick::kNaviPickReturn");
+    REQUIRE(ret != std::string::npos);
+    CHECK(ret < branch.find("ReadLockOnList("));
+    CHECK(branch.find("CoopFairy::OwnZlHeld()") != std::string::npos);
+    CHECK(branch.find("CoopFairy::OwnLockingOn()") != std::string::npos);
+    CHECK(branch.find("CoopNaviPos::IsNaviPickCall(") != std::string::npos);
+    CHECK(branch.find("CoopNaviPos::TheParked().Has(body)") != std::string::npos);
+    CHECK(branch.find("x[3] = choice.index;") != std::string::npos);
+    CHECK(branch.find("x[0] =") == std::string::npos);
+    CHECK(branch.find("return 1;") == std::string::npos);  // never skipped
+    CHECK(module.find("id == HOS_COOP_WRAP_NAVI_PICK", to) == std::string::npos);  // (no second branch)
+    CHECK(module.find("WrapIn(HOS_COOP_WRAP_NAVI_PICK)") != std::string::npos);  // the hello's log line
+}
+
 TEST_CASE("hookshot: Navi's fly-to point (patch 0075, design-fix-494 C) is one row after 0070's, another player's body reads Enemy there") {
     const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0075-coop-navi-pos.patch");
     CHECK(NewFile(patch, "host/hos_coop_navi_pos.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_navi_pos.h"));
@@ -1758,7 +1876,8 @@ TEST_CASE("hookshot: Navi's fly-to point (patch 0075, design-fix-494 C) is one r
     // off the main thread), the bodies and our Link's root from the once-a-frame snapshots.
     const std::size_t parked = branch.find("CoopNaviPos::EnterParked(read, write, x[0], CoopNaviPos::TheParked(),");
     REQUIRE(parked != std::string::npos);
-    CHECK(branch.find("CoopNaviPos::TheLinkPlace().Get(), held)") != std::string::npos);
+    // fix-navi-swap-0140: measured from our form's root while a form is live, else our Link's (HomeRoot).
+    CHECK(branch.find("CoopNaviPos::HomeRoot(own_form, CoopNaviPos::TheLinkPlace().Get())") != std::string::npos);
     CHECK(branch.find("mode-8 root") != std::string::npos);  // round 4: the log names all three slot points
     CHECK(parked < branch.find("CoopNaviPos::Enter("));
     CHECK(branch.find("return 1;") == std::string::npos);  // never skipped
@@ -1772,6 +1891,8 @@ TEST_CASE("hookshot: Navi's fly-to point (patch 0075, design-fix-494 C) is one r
     const std::string objects = ReadFile(kRepo / "lichii" / "hook" / "coop_objects.cpp");
     CHECK(objects.find("NaviPosBodies(guest, on, player);") != std::string::npos);  // once a frame (fix-owner5c-u4)
     CHECK(objects.find("CoopNaviPos::TheParked().Publish(parked, own)") != std::string::npos);  // round 2
+    // fix-navi-swap-0140: the other players' drawn bodies our ZL lock does not hold wait by our Link too.
+    CHECK(objects.find("CoopNaviPos::WaitBodyIds(held, all)") != std::string::npos);
     CHECK(objects.find("CoopNaviPos::TheLinkPlace().Publish(root);") != std::string::npos);  // round 3
     CHECK(objects.find("if (n == held) add(shown, n, aim, false);") != std::string::npos);  // the aim body only (item 2)
     CHECK(objects.find("CoopFairy::PlayerBodies(guest)) ids.push_back") == std::string::npos);  // never every body
@@ -2411,6 +2532,62 @@ TEST_CASE("hookshot: co-op's log lines stay out of Longshot's crash report (patc
     CHECK_FALSE(hos_coop_crash_private(""));
 }
 
+TEST_CASE("hookshot: crash privacy: every co-op family with 0-4 tags and the pre-crash mark is private (fix-crash-privacy-filter)") {
+    // The families (reports/fix-crash-privacy-filter.md's table), each with a fake name, chat line, address or code.
+    const char* const families[] = {
+        "coop: on, server 203.0.113.5:9000, name 'Saria', join password hunter2",
+        "coop: player 2 'Mido' joined",
+        "coop: chat: Saria: meet at the well",
+        "coop: lobby: invite code ABCD-1234",
+        "coop voice: Saria is talking",
+        "fairy coop: P2 fairy at 1 2 3 (Saria)",
+        "fairy coop: puppet: P2: create Dm_Npc_Navi_Look1 requested",
+        "coop: fairy coop: navi state: P2 'Saria'",
+        "coop: restart: the Squadala window's question answered no",
+        "coop camera: node 0x1 flags 0 0, Saria's camera",
+        "Coop Lobby: Saria",
+        "coop-net: 198.51.100.7",
+    };
+    const char* const levels[] = {"", "debug: ", "warning: ", "error: ", "critical: ", "warning: debug: "};
+    const char* const tags[] = {"", "[hos Main] ", "[hos Main] [held] ", "[hos Main] [warn] [debug] ",
+                                "[a] [hos Main] [held] [debug] "};
+    for (const char* family : families)
+        for (const char* level : levels)
+            for (const char* tag : tags)
+                for (const char* mark : {"", "[longshot pre-crash] "}) {
+                    const std::string line = std::string(mark) + tag + level + family;
+                    INFO(line);
+                    CHECK(hos_coop_crash_private(line.c_str()));
+                    CHECK(hos_coop_crash_private((line + "\n").c_str()));
+                }
+    // patch-v4 0025's coop.rs cases, the same rule.
+    CHECK(hos_coop_crash_private("[longshot pre-crash] [hos Main] [held] coop: host: memory: 12 MB; server 203.0.113.5:9000"));
+    CHECK(hos_coop_crash_private("[hos Main] [a] [b] [c] [d] coop: invite code ABCD-1234"));
+    // Longshot's own lines always stay: the crash banner, the stack and registers, the renderer, maps, other words.
+    const char* const kept[] = {
+        "[hos main] CRASH: exception 0xc0000005 (read 0x8, guest 0x0) at hookshot_coop.dll+0x1a2b3c",
+        "[longshot pre-crash] [hos Main] [error] CRASH: thread sead::MainThread, sp 0x1000",
+        "[hos main] CRASH:   x0  0000000000000001  x1  0000000000000002",
+        "[hos main] CRASH: [x3+0x010] 0000000000000000 0000000000000000",
+        "[hos main] thread coop                     lr 0x0 sp 0x0 x0 0x0; frames 0x1 0x2",
+        "[hos main] thread sead::MainThread         lr 0x80123456 sp 0x1000 x0 0x0; frames",
+        "[hos main] thread sead::MainThread:   x3 0x1 -> \"coop: text in memory\"",
+        "[hos main] [held] vk: status: 3.1 of 15.9 GB",
+        "[hos main] [warn] vk: coop: not at the text's start",
+        "[hos Main] cooperative: not co-op's word",
+        "[hos Main] [error] coopx: another word",
+        "[hos Main] hookshot_coop.dll: loaded",
+        "[hos Main] info: coop: info is not a level word the module writes",
+        "[hos Main] coop and nothing after",
+        "[hos Main] audio in: co-op voice stream 0 started",
+        "[longshot pre-crash] [hos Main] map: Kokiri Forest",
+    };
+    for (const char* line : kept) {
+        INFO(line);
+        CHECK_FALSE(hos_coop_crash_private(line));
+    }
+}
+
 TEST_CASE("hookshot: a co-op build sends nothing to Longshot and is never a Longshot release (patch 0027)") {
     const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0027-coop-crash-report.patch");
     // No address is read, so neither Report automatically nor longshot_crash.ini's silent send is offered.
@@ -2720,7 +2897,7 @@ TEST_CASE("hookshot: F1 in free play opens co-op's - menu, elsewhere Longshot's 
     CHECK(follow_body.find("if (const int go = g_tree_go.exchange(-1); go >= 0) {") != std::string::npos);
     CHECK(follow_body.find("CoopPause::NativeGo(page);") != std::string::npos);
     CHECK(follow_body.find("g_page.MinusEnterList();") != std::string::npos);
-    CHECK(tab.find("g_lobby_want = 1;") != std::string::npos);   // (F6: the Lobby tab's Players page)
+    CHECK(tab.find("WantLobby(1, NowMs());") != std::string::npos);   // (F6: the Lobby tab's Players page; native-tabs P3 L6: kept until our tabs show)
     CHECK(tab.find("View::k") == std::string::npos);   // (G3b: the old views are gone, one home per thing)
 }
 

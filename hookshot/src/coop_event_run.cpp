@@ -20,6 +20,23 @@ bool IsMember(const ReadFn& read, std::uint64_t actor) {
     return false;
 }
 
+bool SystemActorName(std::string_view actor_name) {
+    constexpr std::string_view kSuffix = "SystemActor";
+    return actor_name.size() >= kSuffix.size() &&
+           actor_name.substr(actor_name.size() - kSuffix.size()) == kSuffix;
+}
+
+bool ReadActorName(const ReadFn& read, std::uint64_t actor, std::string* name) {
+    std::uint64_t text = 0;
+    char buf[64] = {};
+    if (actor == 0 || !read || !read(actor + addr::kActorNameText, &text, sizeof text) || text == 0 ||
+        !read(text, buf, sizeof buf - 1)) {
+        return false;
+    }
+    if (name != nullptr) name->assign(buf);
+    return true;
+}
+
 const std::array<std::string_view, kKeptCount>& KeptNames() {
     // reports/design-pause-run-v2-appendix.md A: the event names (RSDB EventSetting __RowId) of every row whose list
     // keeps the game's pause. The request wrap carries the event NAME (the arg's name at +0x1a90, as the game's

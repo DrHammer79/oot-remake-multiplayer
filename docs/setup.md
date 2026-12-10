@@ -12,6 +12,7 @@ The kit has one file to start: **`Start Squadala.bat`**. Everything else is done
 - **About 4 GB free** on your Windows drive for Squadala (the start checks this), plus room for Longshot's build cache on the first build. **0.13 kits needed about 60 GB** on the drive the kit is on, for the first build. The 0.13 kit builds Longshot on your PC with co-op built into its source; the 60 GB is the build's peak. Afterwards about 37 GB stay (measured on a built kit): the game in `hookshot\game` is 35 GB (24 GB of it your game's unpacked files, 7 GB its shader programs), and the build files in `hookshot\work`, `tools` and `downloads` are about 2 GB, kept so that updates take minutes.
 - **Your own game as a `.nup` file** (or its `romfs` and `exefs` folders): program `0400486024DEC000`, update v131072, build `e0f3ccfa`. No keys or firmware are needed. Every player needs their own copy of the game.
 - An internet connection for the first build (it downloads Longshot's build tools, about 400 MB) and to play.
+- Still on Longshot 3.2.0? Use [Squadala 0.13.7](https://github.com/daurosk/oot-remake-multiplayer/releases/tag/v0.13.7); 0.14.x needs Longshot 4 (it is built on 4.1.0).
 
 <a id="play-on-hookshot-experimental"></a>
 
@@ -121,6 +122,8 @@ The start window says what is wrong and what to do. What it checks:
 - **Note: another co-op kit is on this PC.** An older kit folder: you can delete it once this one works. The new kit takes your game file from it, so it does not ask again.
 - **The game closes at the start or the screen goes black:** check that your card has mesh shaders (above) and that its driver is up to date. Longshot's own open problems are on [Longshot's page](https://git.magicbean.dev/MagicBeanDev/Longshot/issues). To see whether co-op is the cause, try the same without co-op: from 0.14.0 in your own Longshot 4 (it has no co-op); 0.13 kits: set `HOS_COOP=0` before starting `longshot.exe`. If it crashes without co-op too, it is Longshot's problem, not co-op's.
 - **A Steam Controller (or another pad Steam Input runs) does nothing in play, or the camera only swings around:** started outside Steam while Steam is open, Steam turns the pad into a mouse and keyboard (its Desktop layout), so the menus seem to work and play does not. Add `Start Squadala.bat` to Steam (**Games > Add a Non-Steam Game to My Library**), start it from Steam, and set its controller layout (the game's page in Steam > **Controller**) to a gamepad layout. If you picked a pad in the Multiplayer tab's **Settings > Controller**, set it back to **Auto**.
+- **The game crashes in the graphics driver**: OBS game capture, Overwolf and similar overlays hook into the game's drawing, and when the log names `graphics-hook64.dll`, `ow-graphics-hook64.dll` or `nvoglv64.dll` that is the cause. Close them (in OBS use Window or Display capture), update your GPU driver, and start again.
+- **The game says `device lost` soon after the start**: it may also be an overlay, but that is not proven. Try the same: close overlays, update your GPU driver, start again. If it keeps happening, send the log.
 - **Host or Join says a router blocks the way in**, or friends cannot reach you: the Host screen says what to do (the answer code, UPnP, **Same network**, **VPN**); [play-online.md](play-online.md) has more.
 
 ## Built Longshot yourself?

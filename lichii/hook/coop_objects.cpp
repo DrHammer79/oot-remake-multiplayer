@@ -63,6 +63,7 @@
 #include "coop_event_result.h"
 #include "coop_cheat_items.h"
 #include "coop_colors.h"
+#include "coop_status.h"  // design-enemy-status-looks P0
 #include "coop_flags.h"
 #include "coop_hold.h"
 #include "coop_actor_events.h"
@@ -86,6 +87,7 @@
 #include "coop_navi_override.h"
 #include "coop_navi_pos.h"
 #include "coop_navi_state.h"
+#include "coop_mem_probe.h"
 #include "coop_camera.h"
 #include "coop_dbno_body.h"
 #include "coop_enemy_forms.h"
@@ -94,6 +96,7 @@
 #include "coop_emote_body.h"
 #include "coop_fairy.h"
 #include "coop_dbno_game.h"
+#include "coop_ocarina_sound.h"  // design-ocarina-songs-heard: the end watch
 #include "coop_svc.h"
 #include "coop_testinput.h"
 
@@ -174,6 +177,7 @@
 #include "coop_world_snapshot.h"
 #include "coop_core_switches.h"
 #include "coop_copy_gate.h"
+#include "coop_frame_top.h"
 #include <set>
 
 namespace CoopObjects {
@@ -191,6 +195,9 @@ void NoteHeldCopyStilled(u64 actor);  // rows 435/436 (CoopLiftPlayer::HeldCopyG
 std::mutex g_unready_mutex;
 std::vector<std::string> g_unready;
 std::vector<std::string> g_dying;  // SetDyingBosses (same mutex)
+// bsc-watch: the newest walk's boss reads, not taken yet (TakeBossWatch).
+std::mutex g_watch_mutex;
+std::optional<BossWatchWalk> g_watch;
 namespace {
 
 constexpr u64 kOcarinaProgramId = 0x0400486024DEC000ULL;
@@ -1228,6 +1235,7 @@ public:
             }
             work_plays_ = plays_;
             next_play_ = 0;
+            TrimPlayNotes();  // issue #242: per-actor notes of copies no longer played (coop_mem_probe.h)
             GateFrame(guest, now_ms);
             if (block_ != 0) {
                 work_node_starts_ = std::exchange(node_starts_, {});
@@ -2086,6 +2094,22 @@ private:
     std::size_t npc_framed_ = 0;
     std::unordered_map<u64, std::uint64_t> checked_sample_;  // actor: sample time checked
     std::unordered_map<u64, std::pair<std::string, u64>> played_at_;  // actor: name, ms
+    // Issue #242: checked_sample_ and played_at_ were never trimmed (every copy address a session played stayed);
+    // past kNoteCap only the copies in this play list stay. Then the probe's counts (coop_mem_probe.h).
+    void TrimPlayNotes() {
+        if (checked_sample_.size() > CoopMemProbe::kNoteCap || played_at_.size() > CoopMemProbe::kNoteCap) {
+            std::unordered_set<u64> live;
+            for (const PlayWish& w : plays_) {
+                live.insert(w.slot == 0 ? w.address : w.address ^ (static_cast<u64>(w.slot) << 56));
+            }
+            const auto is_live = [&live](u64 key) { return live.contains(key); };
+            CoopMemProbe::TrimToLive(checked_sample_, CoopMemProbe::kNoteCap, is_live);
+            CoopMemProbe::TrimToLive(played_at_, CoopMemProbe::kNoteCap, is_live);
+        }
+        CoopMemProbe::Note(CoopMemProbe::Source::plays,
+                           {0, checked_sample_.size() + played_at_.size(),
+                            CoopMemProbe::TableBytes(checked_sample_) + CoopMemProbe::TableBytes(played_at_)});
+    }
     std::vector<std::pair<u64, std::string>> took_over_;  // copies whose own AI changed slot 0, and to what
     // enemy-sync phase 1 (GateFrame, coop_copy_gate.h).
     static constexpr u64 kGateStaleMs = 2500;  // no wish list this long (Sync::kPoseStaleUs): nothing gated
@@ -2374,12 +2398,16 @@ private:
             }
         }
         const std::vector<std::uint32_t> ids = CoopNaviPos::HeldBodyIds(held, shown);
-        const std::vector<std::uint32_t> parked = CoopNaviPos::ParkedBodyIds(all);
+        // fix-navi-swap-0140: the other players' drawn bodies our ZL lock does not hold wait by our Link too.
+        const std::vector<std::uint32_t> parked = CoopNaviPos::WaitBodyIds(held, all);
+        const std::size_t unheld = parked.size() - CoopNaviPos::ParkedBodyIds(all).size();
         static CoopNaviPos::PublishLog publish_log;  // one caller: NaviOverrideFrame (calc thread)
-        if (const auto line = publish_log.Line(held, ids.size(), parked.size())) LOG_INFO(Core, "{}", *line);
+        if (const auto line = publish_log.Line(held, ids.size(), parked.size(), unheld)) LOG_INFO(Core, "{}", *line);
         std::uint32_t own = CoopNaviPos::kNoId;
         const auto link = OurLinkActor();
         if (link && *link != 0) guest.Read(*link + CoopPvpNative::kActorId, &own, sizeof own);
+        // fix-navi-form-choppy-0141 round 2: the Player branch is for our Link only (CoopNaviPos::EnterStray).
+        CoopNaviPos::TheOwnLink().Publish(on ? own : CoopNaviPos::kNoId);
         std::array<float, 3> root{};
         if (on && link && *link != 0 && guest.Read(*link + CoopNaviPos::addr::kActorPosition, root.data(), sizeof root) &&
             CoopNaviPos::Finite(root)) {
@@ -3002,6 +3030,7 @@ public:
             life_given_.clear();
             step_hits_.clear();
             boss_hit_ids_.clear();  // (actors of the scene before; an address reused here starts fresh)
+            status_probe_.Forget();  // design-enemy-status-looks P0a (the same)
             hit_lives_.clear();
             pvp_life_ = -1;  // (our Link of the scene before)
             pvp_watch_.Reset();
@@ -3031,9 +3060,11 @@ public:
         Reader r(system.ApplicationMemory());
         memory_ = &system.ApplicationMemory();
         std::vector<Seen> seen;
+        CoopFrameTop::Here("objects-share-start");  // fix-283: the part that just ran (coop_frame_top.h)
         if (!Collect(r, seen)) {
             return;
         }
+        CoopFrameTop::Here("objects-collect-walk");  // fix-283: the part that just ran (coop_frame_top.h)
         // Issue 200, row 97: our event's actors become ours (Sync::SetEvent).
         // G1: another player's event here: its bound actors act for it, none is claimed.
         sync_.SetEvent(TheLocalEvent().load(), server_now_us, TheOwnEvent().load());
@@ -3197,6 +3228,12 @@ public:
         }
         sync_.SetAwayHeld(AwayHeld(r));  // sweep-fix-b2: actors off the list our game still holds keep their owner
         sync_.Tick(*scene, self, server_now_us, seen, send, writes);
+        {
+            // bsc-watch (design-boss-sync-complete phase 1): this walk's bosses for coop_boss_game's watch.
+            BossWatchWalk walk{server_now_us, sync_.BossWatchReads(server_now_us)};
+            std::lock_guard lock(g_watch_mutex);
+            g_watch = std::move(walk);
+        }
         {
             EntryCounts counts = sync_.Entries();  // fix-527-boss phase 1: for coop_boss_game's entry line
             counts.listed = sync_.EnemiesListed();
@@ -3457,14 +3494,31 @@ public:
                 std::vector<CoopBossOrders::Member> members;
                 members.reserve(list.size());
                 for (const CoopBossNative::Boss& b : list) {
-                    members.push_back({b.actor,
-                                       b.role == CoopBossNative::Role::owner ? CoopBossOrders::Role::owner
-                                                                             : CoopBossOrders::Role::copy,
-                                       b.owner, b.name});
+                    const CoopBossOrders::Role part_role = b.role == CoopBossNative::Role::owner
+                                                               ? CoopBossOrders::Role::owner
+                                                               : CoopBossOrders::Role::copy;
+                    // S4 (design-boss-part-targets): the deciding game is the part's ROOT's owner's, also for an
+                    // own_owner part (OrdersRoot finds its root where BossPartRoot gives none). A part whose
+                    // owner is its root's (every part today) keeps the role it has.
+                    CoopBossOrders::Member m{b.actor, part_role, b.owner, b.name, part_role, 0, std::nullopt};
+                    if (const auto root = OrdersRoot(b.name, b.position.value_or(coop::protocol::Vec3{}), names,
+                                                     places);
+                        root && b.position) {
+                        m.root = seen[*root].address;
+                        m.part_index = OrdersPartIndex(names[*root], b.name);
+                        if (const auto root_owner = sync_.OwnerOf(m.root); root_owner && *root_owner != 0) {
+                            m.role = *root_owner == self ? CoopBossOrders::Role::owner : CoopBossOrders::Role::copy;
+                            m.owner = *root_owner;
+                        }
+                    }
+                    members.push_back(std::move(m));
                 }
                 orders.Publish(members);
                 for (const auto& [address, state] : sync_.BossOrdersIn()) {
                     orders.Receive(address, state);
+                }
+                for (const auto& [root, state] : sync_.BossPartOrdersIn()) {
+                    orders.ReceiveRoot(root, state);  // S4: the root owner's orders to its parts
                 }
                 for (const std::string& note : orders.TakeNotes()) {
                     LOG_INFO(Core, "coop: bosses: {}", note);
@@ -3549,7 +3603,11 @@ public:
             CoopSpawn::TheDirector().SetEnemies(main_, std::move(enemies));
         }
         for (const auto& note : sync_.TakeNotes()) {
-            LOG_INFO(Core, "coop: objects: share {}", note);
+            if (note.starts_with("seen: ")) {
+                LOG_INFO(Core, "coop: {}", note);  // a proof line (coop_seen.h)
+            } else {
+                LOG_INFO(Core, "coop: objects: share {}", note);
+            }
         }
         // Breaks and moves of placed world objects (docs/world.md).
         {
@@ -3583,6 +3641,18 @@ public:
             for (const auto& d : sync_.TakeGoldDeaths()) {
                 world_.OweToken(d.placement, d.at, server_now_us);  // row 63: the token comes from the share
             }
+            // fix-rock-midair-0140: a world object our own Link carries or throws keeps its life here: another game's
+            // life for it (the enemy sharing's owner, whose copy broke on its own) is not written into it mid-flight.
+            std::erase_if(writes, [this](const LifeWrite& w) {
+                if (w.hurt > 0 || w.heal || w.test_kill || !world_.MovesHere(w.address)) {
+                    return false;
+                }
+                if (static std::atomic<int> said{0}; said.fetch_add(1) < 20) {
+                    LOG_INFO(Core, "coop: world: {:#x} '{}': another game's life {} not written: our Link moves it "
+                                   "(fix-rock-midair-0140)", w.address, NameOf(w.address), w.life);
+                }
+                return true;
+            });
             world_.Tick(*scene, self, server_now_us, seen, player_, world);
             for (const u64 placement : world.token_keys) {
                 CoopWorld::QueueTokenKeys(placement);
@@ -3636,7 +3706,10 @@ public:
                 }
             }
             for (const auto& note : world.notes) {
-                if (world_lines_ < 2000) {
+                // (a proof line, coop_seen.h, is one per event: never cut by the cap)
+                if (note.starts_with("seen: ")) {
+                    LOG_INFO(Core, "coop: {}", note);
+                } else if (world_lines_ < 2000) {
                     ++world_lines_;
                     LOG_INFO(Core, "coop: {}", note);
                 }
@@ -3914,6 +3987,11 @@ public:
         for (const Seen& s : seen) {
             if (!s.animation || !IsShared(s.name)) {
                 continue;
+            }
+            if (anim_logged_.size() > CoopMemProbe::kNoteCap) {  // issue #242: actors of scenes left
+                CoopMemProbe::TrimToLive(anim_logged_, CoopMemProbe::kNoteCap, [&seen](u64 a) {
+                    return std::any_of(seen.begin(), seen.end(), [a](const Seen& x) { return x.address == a; });
+                });
             }
             auto& last = anim_logged_[s.address];
             if (last != s.animation->name && anim_lines_ < 400) {
@@ -4231,7 +4309,7 @@ public:
         std::optional<s32> life;
     };
     std::vector<OwnMob> own_mobs_;
-    CoopColors::LookProbe look_probe_;  // design-enemy-sync phase 5 (N5): the frozen/burning/shocked looks' fields
+    CoopStatus::Probe status_probe_;  // design-enemy-status-looks P0a: the bodies' bad conditions, log only
     bool ocarina_probe_on_ = false;           // issue 152: LICHII_COOP_OCARINA_PROBE=1
     CoopOcarina::OcarinaProbe ocarina_probe_;
     CoopOcarina::HoldProbe ocarina_hold_probe_;
@@ -4684,6 +4762,7 @@ private:
             block_retry_.clear();
             ForgetBosses();
             boss_hit_ids_.clear();
+            status_probe_.Forget();  // design-enemy-status-looks P0a
             hit_lives_.clear();
             pvp_life_ = -1;
             pvp_watch_.Reset();
@@ -4764,6 +4843,7 @@ private:
         }
         std::vector<coop::protocol::SwitchState> out;
         std::vector<std::string> notes;
+        CoopSwitchShare::TheSharer().SetsPlugs(switch_share_mode_ == 1);  // issue 194: no re-pulse in probe mode
         const auto holds = CoopSwitchShare::TheSharer().Tick(scene, seen, !sync_.OthersHere(server_now_us).empty(),
                                                              sync_.Self(), SteadyNowMs(), out, notes, switch_away_);
         for (auto& m : out) {
@@ -5662,6 +5742,7 @@ private:
         std::vector<std::string> rally_returned;  // rows 177/211: those our own Link sent back (RallyBallSentBackByUs)
         std::vector<u64> rally_returned_at;       // (their actors, for the log)
         const u64 world_frame = CoopWorldSnapshot::TheStore().Enabled() ? CoopWorldSnapshot::TheStore().Frame() : 0;
+        CoopFrameTop::Here("objects-collect-head");  // fix-283: the part that just ran (coop_frame_top.h)
         for (const u64 a : actors) {
             // Row 172 (run 053934): a scene change can put a new actor at an address an old one held without a
             // walk between (our adult Link where the last scene's TerrainScenePermanent was): the cached name
@@ -5820,6 +5901,12 @@ private:
                             navi_now ? CoopPuppetSound::Playing(guest, navi_now) : std::string(), now,
                             CoopLinkSound::kNaviPiece);
                     }
+                    // design-ocarina-songs-heard: a song we sent that left its user's running list goes out as a
+                    // stop (matched by its list entry, not its name). Nothing while no session is open.
+                    for (const u64 user : CoopOcarinaSound::WatchedUsers()) {
+                        ReaderGuest guest(r);
+                        CoopOcarinaSound::Watch(user, CoopPuppetSound::Events(guest, user), now);
+                    }
                 }
                 coop::protocol::Vec3 at{};
                 for (std::size_t i = 0; i < 3; ++i) {
@@ -5855,6 +5942,28 @@ private:
                     if (known.first == "Player_Child" || known.first == "Player_Adult") {
                         GiveDbno(r, a, value->first + 8, life,
                                  known.first == "Player_Adult");  // down but not out (coop_dbno_game.h)
+                        // design-enemy-status-looks P0a: our shown body's bad condition (our Link, and our form's
+                        // actor while we are formed), log only. U3: a formed player's hit on us shows here or not.
+                        ReaderGuest g(r);
+                        CoopStatus::Probe::BodyFacts f;
+                        f.name = known.first;
+                        f.side = "owner";
+                        if (life >= 0) f.life = life;
+                        for (const auto& line : status_probe_.Note(g, a, f)) {
+                            LOG_INFO(Core, "coop: objects: {}", line);
+                        }
+                        // Our form's actor is noted here only (the shared block below skips it), under its game
+                        // name (the walk's own name for that address), so the probe sees one name per address.
+                        if (const u64 form = CoopEnemyFormsGame::OurFormActor(); form != 0) {
+                            const std::string name = r.Name(form);
+                            CoopStatus::Probe::BodyFacts ff;
+                            ff.name = name;
+                            ff.side = "owner";
+                            ff.form = true;
+                            for (const auto& line : status_probe_.Note(g, form, ff)) {
+                                LOG_INFO(Core, "coop: objects: {}", line);
+                            }
+                        }
                     }
                     // On by default (=0 turns it off): a MaxLife raised by
                     // another player is put into the component the hearts are
@@ -6017,13 +6126,6 @@ private:
                 s.animation = PlaysByFrame(s.name)
                                   ? AnimationAt(r, a, 0, false, CoopNpcAnim::kSlotPlayFrame)
                                   : Animation(r, a);
-                {  // design-enemy-sync phase 5 (N5): where the frozen / burning / shocked looks live (log only)
-                    ReaderGuest g(r);
-                    for (const auto& line : look_probe_.Note(g, a, s.name, s.animation ? s.animation->name : "",
-                                                             CoopEvery::NowUs())) {
-                        LOG_INFO(Core, "coop: objects: {}", line);
-                    }
-                }
                 // Row 344: its model's stun look (a nut's, the boomerang's, the hookshot's blue), sent while not 0.
                 {
                     ReaderGuest g(r);
@@ -6056,6 +6158,22 @@ private:
                         max_read = r.Get<s32>(life_value->second + 8);
                     }
                 });
+                // design-enemy-status-looks P0a: its bad condition (frozen, burning, shocked ...), log only. Our
+                // form's actor is noted in the Link branch above (once a walk, one name), not here.
+                if (a != CoopEnemyFormsGame::OurFormActor()) {
+                    ReaderGuest g(r);
+                    const auto ours = sync_.Ours(a);
+                    const auto hit = boss_hit_ids_.find(a);
+                    CoopStatus::Probe::BodyFacts f;
+                    f.name = s.name;
+                    f.side = !ours ? "none" : *ours ? "owner" : "copy";
+                    f.slot0 = s.animation ? std::string_view(s.animation->name) : std::string_view{};
+                    f.life = life_read;
+                    if (hit != boss_hit_ids_.end()) f.hit = hit->second.print;
+                    for (const auto& line : status_probe_.Note(g, a, f)) {
+                        LOG_INFO(Core, "coop: objects: {}", line);
+                    }
+                }
                 // Row 138 (2)(7): whether our own hit took life (its life the walk before, and now).
                 bool own_hit_took_life = false;
                 {
@@ -6147,6 +6265,7 @@ private:
                     }
                     s.bsa = CoopBossNative::TheTable().OwnerState(a, &s.variants);
                     s.orders = CoopBossOrders::TheTable().OwnerOrders(a);  // row 222: its manager's orders, ours
+                    s.part_orders = CoopBossOrders::TheTable().RootOrders(a);  // S4: a root's orders per part, ours
                     s.shooter = CoopBossShooter::TheTable().OwnerShots(a, SteadyNowMs());  // rows 222, 286: ours
                     s.shots = CoopBossShots::TheTable().OwnerShots(a, CoopEvery::NowUs());  // PR #335: its shots, ours
                     if (own_hit_life) {
@@ -7557,6 +7676,8 @@ private:
     void EventLog(Reader& r, u64 now_us) {
         const bool running = TheLocalEvent().load();
         if (running && event_began_us_ == 0) {
+            // fix-283: our Link's event began: the slow presents of the next 10 s say which part (coop_frame_top.h)
+            CoopFrameTop::TheWindow().Open(CoopFrameTop::Why::event_start, CoopFrameTop::NowUs());
             event_began_us_ = now_us;
             event_still_us_ = now_us;
             const auto ev = CoopEventMember::ReadRunning([&r](std::uint64_t at) { return r.Get<u64>(at); }, main_);
@@ -7668,7 +7789,9 @@ private:
         std::erase_if(removes, [&](u64 a) { return sync_.EventPartner(a, now_us); });
         std::erase_if(wish, [&](const Mover::Pose& p) { return sync_.EventPartner(p.actor, now_us); });
         std::erase_if(plays, [&](const PlayWish& p) { return sync_.EventPartner(p.address, now_us); });
+        CoopFrameTop::Here("objects-npc-anim-head");  // fix-283: the part that just ran (coop_frame_top.h)
         EventLog(r, now_us);
+        CoopFrameTop::Here("objects-event-log");  // fix-283: the part that just ran (coop_frame_top.h)
         const std::size_t claimed = sync_.EventPartners(now_us);
         if ((claimed == 0) != (npc_claimed_ == 0)) {
             if (claimed != 0) {
@@ -8199,6 +8322,9 @@ private:
             it = actors_.erase(it);
         }
         first_ = false;
+        CoopMemProbe::Note(CoopMemProbe::Source::walk,  // issue #242: the once-a-minute `mem:` line's counts
+                           {actors_.size(), anim_logged_.size(),
+                            CoopMemProbe::TableBytes(actors_) + CoopMemProbe::TableBytes(anim_logged_)});
     }
 
     // The Forest Temple basement's turning floor (Obj_ForestTemple_PivotedFloor_A_01, docs/dungeon.md "The
@@ -9264,6 +9390,10 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
         // Once per body: by its own last reading (row 191: several eggs share the name).
         const BossLifeSeen* was = BossLifeOf(g_boss_lives, s.name, s.address);
         if (s.life && s.life->life <= 0 && (was == nullptr || was->life > 0)) {
+            // fix-283: a boss body died here: the slow presents of the next 10 s say which part (coop_frame_top.h)
+            if (CoopFrameTop::MainBossBody(s.name)) {
+                CoopFrameTop::TheWindow().Open(CoopFrameTop::Why::boss_kill, CoopFrameTop::NowUs());
+            }
             LOG_INFO(Core, "coop: bosses: {} {:#x} read at life 0 here ({}): its death", s.name, s.address,
                      was == nullptr ? std::string("first reading") : "from " + std::to_string(was->life));
         }
@@ -9316,6 +9446,11 @@ std::optional<bool> LastBossOurs(std::span<const std::string_view> bodies) {
 void SetUnreadyBosses(std::vector<std::string> bodies) {
     std::lock_guard lock(g_unready_mutex);
     g_unready = std::move(bodies);
+}
+
+std::optional<BossWatchWalk> TakeBossWatch() {
+    std::lock_guard lock(g_watch_mutex);
+    return std::exchange(g_watch, std::nullopt);
 }
 
 void SetDyingBosses(std::vector<std::string> bodies) {
