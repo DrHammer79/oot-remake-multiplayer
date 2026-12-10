@@ -126,6 +126,7 @@ LOCKS = {}
 
 
 def run_step(step, timeout):
+    timeout = max(timeout, step.get("timeout", 0))   # a step may need longer than --timeout (pytools.json "timeout")
     why = skip_reason(step)
     if why:
         return step, "SKIP", 0.0, why
