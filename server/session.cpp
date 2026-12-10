@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <set>
 #include <utility>
 
@@ -2656,10 +2657,10 @@ std::optional<ConnectionId> Session::grab_owner(const Object& o, ConnectionId ow
   return std::nullopt;
 }
 
-std::optional<ConnectionId> Session::part_owner(const Object& o, ConnectionId owner, std::uint64_t now_us) const {
-  if (!o.root) return std::nullopt;
+boss_parts::Pick Session::part_owner(const Object& o, ConnectionId owner, std::uint64_t now_us) const {
+  if (!o.root) return {};
   const auto r = objects_.find(*o.root);
-  if (r == objects_.end()) return std::nullopt;
+  if (r == objects_.end()) return {};
   const Object& root = r->second;
   // This root's own parts per player; a part already asked counts for the player it goes to, so one pass does not
   // send two parts to the same empty-handed player.
@@ -2673,34 +2674,52 @@ std::optional<ConnectionId> Session::part_owner(const Object& o, ConnectionId ow
       ++held[*m->second.owner];
     }
   }
-  const auto holds = [&held](ConnectionId id) {
-    const auto it = held.find(id);
-    return it == held.end() ? std::size_t{0} : it->second;
-  };
-  const auto fit = [&](ConnectionId id) {
-    const auto it = connections_.find(id);
-    return it != connections_.end() && !unfit_owner(it->second, now_us) && !unfit_fight_owner(it->second, now_us) &&
-           has_loaded(id, o) && !root.unready.contains(id);
-  };
-  std::optional<ConnectionId> best;
-  std::uint8_t best_number = 0;
+  boss_parts::PartView v;
+  v.owner = owner;
+  v.root_owner = root.owner;
+  v.rule = turn_rule(root.actor, config_.boss_turn_us, config_.boss_turn_table);
+  v.reach_m = config_.boss_turn_m;
   for (ConnectionId id : o.present) {
-    if (!fit(id)) continue;
     const auto it = connections_.find(id);
-    if (id == owner || busy(it->second)) continue;
-    const std::uint8_t number = it->second.number;
-    if (!best || holds(id) < holds(*best) || (holds(id) == holds(*best) && number < best_number)) {
-      best = id;
-      best_number = number;
+    if (it == connections_.end()) continue;
+    const Connection& c = it->second;
+    boss_parts::PartPlayer p;
+    p.id = id;
+    p.number = c.number;
+    p.fit = !unfit_owner(c, now_us) && !unfit_fight_owner(c, now_us) && has_loaded(id, o) && !root.unready.contains(id);
+    p.busy = busy(c);
+    p.takes_turns = o.takes_turns.contains(id);
+    if (const auto h = held.find(id); h != held.end()) p.held = h->second;
+    p.distance = distance_to(c, o, now_us);
+    v.players.push_back(p);
+  }
+  // The rotation's edge: as a boss turn reads it (next_turn), on the part's own samples. Boss turns off
+  // (boss_turn_us 0): no rotation either.
+  boss_parts::PartState& part = v.part;
+  part.attack_edge = config_.boss_turn_us != 0 && o.attack_read && !o.attacking && o.attack_ended_at != 0 &&
+                     o.attack_ended_at >= o.changed_at && now_us - o.attack_ended_at <= config_.boss_turn_edge_us;
+  part.attack_ends = o.attack_ends;
+  const std::uint64_t since = o.changed_at != 0 ? o.changed_at : o.first_at;
+  part.held_us = since != 0 && now_us >= since ? now_us - since : std::numeric_limits<std::uint64_t>::max();
+  if (o.last_state) {
+    if (o.last_state->life && o.last_state->life->life <= 0) part.dying = true;
+    if (const auto& a = o.last_state->animation;
+        a && (coop::protocol::anim::IsDeath(a->name) || coop::protocol::anim::IsEvent(a->name))) {
+      part.dying = true;
     }
   }
-  if (fit(owner)) {
-    // Kept while fit, unless it holds 2+ of them while a fit player holds none.
-    if (!(holds(owner) >= 2 && best && holds(*best) == 0)) return owner;
-    return best;
+  return boss_parts::pick_part_owner(v);
+}
+
+void Session::log_part_move(const Object& o, ConnectionId to, const std::string& why) {
+  std::string root_name = "a boss";
+  if (o.root) {
+    if (const auto r = objects_.find(*o.root); r != objects_.end() && !r->second.actor.empty()) root_name = r->second.actor;
   }
-  if (best) return best;
-  return root.owner;
+  std::string number = "?";
+  if (const auto it = connections_.find(to); it != connections_.end()) number = std::to_string(it->second.number);
+  log("boss part: " + root_name + " part " + (o.actor.empty() ? std::string("a part") : o.actor) + " -> player " +
+      number + " (" + why + ")");
 }
 
 bool Session::unfit_fight_owner(const Connection& c, std::uint64_t now_us) const {
@@ -2827,10 +2846,14 @@ void Session::note_attack(Object& o, std::uint16_t epoch, const ObjectState& sam
     o.attacking = attacking;
     o.attack_read = read;
     o.attack_ended_at = 0;
+    o.attack_ends = 0;
     o.attack_began_at = attacking ? stamp(now_us) : 0;
     return;
   }
-  if (read && o.attack_read && o.attacking && !attacking) o.attack_ended_at = stamp(now_us);
+  if (read && o.attack_read && o.attacking && !attacking) {
+    o.attack_ended_at = stamp(now_us);
+    ++o.attack_ends;
+  }
   if (attacking && !(o.attack_read && o.attacking)) o.attack_began_at = stamp(now_us);
   if (!attacking) o.attack_began_at = 0;
   o.attacking = attacking;
@@ -3237,6 +3260,7 @@ void Session::change_owner(const ObjectId& oid, Object& o, std::optional<Connect
   o.last_owner = old_owner;
   ++o.epoch;
   o.changed_at = stamp(now_us);
+  o.attack_ends = 0;  // design-boss-part-targets S1: counted per owner
   o.hitter_changed_at = o.changed_at;  // (finish_handover keeps the old one for a boss turn)
   o.owner_hit_at = 0;  // the new owner has not hit it yet
   o.candidate.reset();
@@ -3475,7 +3499,9 @@ void Session::run_ownership(std::uint64_t now_us) {
     if (o.root && o.own_owner) {
       if (auto r = objects_.find(*o.root); r != objects_.end() && boss_finishing(r->second)) {
         if (r->second.owner && r->second.owner != o.owner && !r->second.ask && has_loaded(*r->second.owner, o)) {
-          ask_handover(oid, o, *r->second.owner, now_us, "a part goes to its dying boss's game (row 215)");
+          if (ask_handover(oid, o, *r->second.owner, now_us, "a part goes to its dying boss's game (row 215)")) {
+            log_part_move(o, *r->second.owner, "dying boss");
+          }
         }
         continue;
       }
@@ -3483,8 +3509,23 @@ void Session::run_ownership(std::uint64_t now_us) {
         o.candidate.reset();
         continue;
       }
-      if (auto want = part_owner(o, owner, now_us); want && *want != owner) {
-        ask_handover(oid, o, *want, now_us, "a boss part to its own player (SH5)");
+      if (const auto pick = part_owner(o, owner, now_us); pick.to && *pick.to != owner) {
+        std::string why = boss_parts::why_text(pick.why);
+        if (pick.why == boss_parts::Why::owner_unfit) {
+          const auto oc_it = connections_.find(owner);
+          const auto r = objects_.find(*o.root);
+          std::string unfit = "gone";
+          if (oc_it != connections_.end()) {
+            unfit = !has_loaded(owner, o)                                           ? "not loaded"
+                    : r != objects_.end() && r->second.unready.contains(owner) ? "unready"
+                                                                                 : unfit_why(oc_it->second, now_us);
+          }
+          why += " (" + unfit + ")";
+        }
+        if (ask_handover(oid, o, *pick.to, now_us, "a boss part to its own player (SH5)")) {
+          ++stats_.boss_part_moves;
+          log_part_move(o, *pick.to, why);
+        }
       }
       continue;
     }
