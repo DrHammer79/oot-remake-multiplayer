@@ -176,6 +176,9 @@ std::string ProcessMemoryText();
 // "all N heaps: allocated X MB, committed Y MB; outside the heaps Z MB". SLOW: it walks every heap and the game
 // hitches while it runs, so only with OOT_COOP_MEMORY_HEAPS=1 (MemoryHeapsOn), for a memory hunt. Windows only.
 std::string ProcessHeapsText();
+// Issue #242: the PC's free commit in MB, what is left before the commit limit (Windows: the page file's free part,
+// GlobalMemoryStatusEx; Linux: MemAvailable + SwapFree). Nothing when it cannot be read. Cheap (no walk).
+std::optional<std::uint64_t> CommitFreeMb();
 inline constexpr const char* kMemoryHeapsEnv = "OOT_COOP_MEMORY_HEAPS";
 // True when the environment has OOT_COOP_MEMORY_HEAPS=1 (read once).
 bool MemoryHeapsOn();

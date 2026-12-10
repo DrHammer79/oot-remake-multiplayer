@@ -447,7 +447,7 @@ void HostService::say_counts() {
   // Enemy counts (issues 105, 133), at most every 5 s while they change.
   const std::uint64_t enemies =
       now.group_links + now.group_refused + now.damage_relayed + now.damage_dropped + now.damage_returned +
-      now.damage_held + now.dead_told + now.boss_turns + now.enemy_turns + now.keyed_dropped + now.boss_finish_kept;
+      now.damage_held + now.dead_told + now.boss_turns + now.boss_part_moves + now.enemy_turns + now.keyed_dropped + now.boss_finish_kept;
   if (config_.counts && enemies != shown_enemies_ && now_ms() - enemies_at_ >= 5000) {
     shown_enemies_ = enemies;
     enemies_at_ = now_ms();
@@ -455,7 +455,7 @@ void HostService::say_counts() {
         "; damage relayed " + count(now.damage_relayed) + ", dropped " + count(now.damage_dropped) +
         ", given back across a hand-over " + count(now.damage_returned) + ", kept through the owner hold " +
         count(now.damage_held) + "; kills told late " + count(now.dead_told) +
-        "; boss turns " + count(now.boss_turns) + ", enemy turns " + count(now.enemy_turns) +
+        "; boss turns " + count(now.boss_turns) + ", boss part moves " + count(now.boss_part_moves) + ", enemy turns " + count(now.enemy_turns) +
         "; keyed values not kept (list full) " + count(now.keyed_dropped) +
         "; boss finishes kept " + count(now.boss_finish_kept));  // row 215 (Session::keeps_finish)
   }

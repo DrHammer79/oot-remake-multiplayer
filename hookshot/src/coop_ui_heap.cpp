@@ -180,7 +180,8 @@ bool Children(const ReadFn& read, const Reading& parent, std::vector<Child>& out
         Child c;
         c.heap = child;
         std::uint64_t name = 0, next = 0;
-        if (!Get(read, child + 0x20, name) || !Get(read, child + 0x30, c.size) || !Get(read, n, next)) {
+        if (!Get(read, child + 0x20, name) || !Get(read, child + 0x28, c.start) || !Get(read, child + 0x30, c.size) ||
+            !Get(read, n, next)) {
             out.clear();
             return false;
         }
@@ -203,7 +204,10 @@ std::vector<std::string> ChildLines(const std::vector<Child>& before, const std:
             same = same || b == c;
         }
         if (!same) {
-            lines.push_back("screen heap \"" + c.name + "\" " + Kb(c.size));
+            char at[48];
+            std::snprintf(at, sizeof at, " at 0x%llx-0x%llx", static_cast<unsigned long long>(c.start),
+                          static_cast<unsigned long long>(c.start + c.size));
+            lines.push_back("screen heap \"" + c.name + "\" " + Kb(c.size) + at);
         }
     }
     for (const Child& b : before) {

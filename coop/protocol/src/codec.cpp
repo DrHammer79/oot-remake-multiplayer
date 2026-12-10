@@ -378,6 +378,16 @@ Error encode_body(const PlayerJoined& m, Writer& w) {
   return Error::none;
 }
 
+// PLAYER_NAME: u8 player, nickname (1 to kMaxNicknameChars).
+Error encode_body(const PlayerName& m, Writer& w) {
+  if (!valid_player_or_self(m.player_number)) return Error::bad_value;
+  COOP_TRY(check_string(m.nickname, kMaxNicknameChars));
+  if (m.nickname.empty()) return Error::bad_value;
+  w.u8(m.player_number);
+  w.str(m.nickname);
+  return Error::none;
+}
+
 Error encode_body(const PlayerLeft& m, Writer& w) {
   if (!valid_player(m.player_number)) return Error::bad_value;
   w.u8(m.player_number);
@@ -814,6 +824,55 @@ void write_keyed(const KeyedValues& k, Writer& w) {
   }
 }
 
+// Component 23's body (BossOrders), also each part's in component 32.
+Error check_orders(const BossOrders& b) {
+  if (b.recent.size() > kMaxBossOrders) return Error::bad_value;
+  std::uint32_t before = 0;
+  for (const BossOrder& o : b.recent) {
+    if (o.seq == 0 || o.seq <= before || o.seq > b.seq) return Error::bad_value;
+    before = o.seq;
+  }
+  return Error::none;
+}
+
+void write_orders(const BossOrders& b, Writer& w) {
+  w.u32(b.seq);
+  w.u8(static_cast<std::uint8_t>(b.recent.size()));
+  for (const BossOrder& o : b.recent) {
+    w.u32(o.seq);
+    w.u32(o.type);
+    w.bytes(o.payload.data(), o.payload.size());
+  }
+}
+
+Error read_orders(Reader& c, BossOrders& b) {
+  std::uint8_t count = 0;
+  COOP_READ(c.u32(b.seq));
+  COOP_READ(c.u8(count));
+  if (count > kMaxBossOrders) return Error::bad_value;
+  std::uint32_t before = 0;
+  for (std::uint8_t i = 0; i < count; ++i) {
+    BossOrder& o = b.recent.emplace_back();
+    COOP_READ(c.u32(o.seq));
+    COOP_READ(c.u32(o.type));
+    if (o.seq == 0 || o.seq <= before || o.seq > b.seq) return Error::bad_value;
+    before = o.seq;
+    for (std::uint8_t& byte : o.payload) COOP_READ(c.u8(byte));
+  }
+  return Error::none;
+}
+
+// Component 32 (design-boss-part-targets S4): at most kMaxBossPartOrders parts, each `to` once, each as component 23.
+Error check_part_orders(const BossPartOrders& p) {
+  if (p.parts.size() > kMaxBossPartOrders) return Error::bad_value;
+  std::array<bool, 256> seen{};
+  for (const BossPartOrder& part : p.parts) {
+    if (std::exchange(seen[part.to], true)) return Error::bad_value;
+    COOP_TRY(check_orders(part.orders));
+  }
+  return Error::none;
+}
+
 Error check_object_state(const ObjectState& s) {
   if (s.position && !all_finite(*s.position)) return Error::bad_value;
   if (s.velocity && !all_finite(*s.velocity)) return Error::bad_value;
@@ -863,14 +922,8 @@ Error check_object_state(const ObjectState& s) {
   for (const auto* k : {&s.brain, &s.plugs, &s.clocks, &s.events}) {
     if (*k) COOP_TRY(check_keyed(**k));
   }
-  if (s.orders) {
-    if (s.orders->recent.size() > kMaxBossOrders) return Error::bad_value;
-    std::uint32_t before = 0;
-    for (const BossOrder& o : s.orders->recent) {
-      if (o.seq == 0 || o.seq <= before || o.seq > s.orders->seq) return Error::bad_value;
-      before = o.seq;
-    }
-  }
+  if (s.orders) COOP_TRY(check_orders(*s.orders));
+  if (s.part_orders) COOP_TRY(check_part_orders(*s.part_orders));
   if (s.look) {
     const ObjectLook& l = *s.look;
     for (const float v : {l.stun, l.stun_shown, l.hurt[0], l.hurt[1], l.hurt[2], l.hurt[3], l.damage, l.damage_shown}) {
@@ -1009,13 +1062,14 @@ void write_object_state(const ObjectState& s, Writer& w) {
     });
   }
   if (s.orders) {
-    component(ObjectComponent::orders, [&] {
-      w.u32(s.orders->seq);
-      w.u8(static_cast<std::uint8_t>(s.orders->recent.size()));
-      for (const BossOrder& o : s.orders->recent) {
-        w.u32(o.seq);
-        w.u32(o.type);
-        w.bytes(o.payload.data(), o.payload.size());
+    component(ObjectComponent::orders, [&] { write_orders(*s.orders, w); });
+  }
+  if (s.part_orders) {
+    component(ObjectComponent::part_orders, [&] {  // design-boss-part-targets S4
+      w.u8(static_cast<std::uint8_t>(s.part_orders->parts.size()));
+      for (const BossPartOrder& p : s.part_orders->parts) {
+        w.u8(p.to);
+        write_orders(p.orders, w);
       }
     });
   }
@@ -1451,6 +1505,14 @@ Error decode_body(Reader& r, RejoinClaim& m) { return read_array(r, m.token); }
 Error decode_body(Reader& r, PlayerJoined& m) {
   COOP_READ(r.u8(m.player_number));
   if (!valid_player(m.player_number)) return Error::bad_value;
+  COOP_TRY(r.str(m.nickname, kMaxNicknameChars));
+  if (m.nickname.empty()) return Error::bad_value;
+  return Error::none;
+}
+
+Error decode_body(Reader& r, PlayerName& m) {
+  COOP_READ(r.u8(m.player_number));
+  if (!valid_player_or_self(m.player_number)) return Error::bad_value;
   COOP_TRY(r.str(m.nickname, kMaxNicknameChars));
   if (m.nickname.empty()) return Error::bad_value;
   return Error::none;
@@ -2081,20 +2143,19 @@ Error decode_component(ObjectComponent id, Reader& c, ObjectState& s, bool& know
       for (std::uint32_t& word : h.record) COOP_READ(c.u32(word));
       return Error::none;
     }
-    case ObjectComponent::orders: {
-      BossOrders& b = s.orders.emplace();
+    case ObjectComponent::orders:
+      return read_orders(c, s.orders.emplace());
+    case ObjectComponent::part_orders: {  // design-boss-part-targets S4
+      BossPartOrders& p = s.part_orders.emplace();
       std::uint8_t count = 0;
-      COOP_READ(c.u32(b.seq));
       COOP_READ(c.u8(count));
-      if (count > kMaxBossOrders) return Error::bad_value;
-      std::uint32_t before = 0;
+      if (count > kMaxBossPartOrders) return Error::bad_value;
+      std::array<bool, 256> seen{};
       for (std::uint8_t i = 0; i < count; ++i) {
-        BossOrder& o = b.recent.emplace_back();
-        COOP_READ(c.u32(o.seq));
-        COOP_READ(c.u32(o.type));
-        if (o.seq == 0 || o.seq <= before || o.seq > b.seq) return Error::bad_value;
-        before = o.seq;
-        for (std::uint8_t& byte : o.payload) COOP_READ(c.u8(byte));
+        BossPartOrder& part = p.parts.emplace_back();
+        COOP_READ(c.u8(part.to));
+        if (std::exchange(seen[part.to], true)) return Error::bad_value;
+        COOP_TRY(read_orders(c, part.orders));
       }
       return Error::none;
     }
@@ -2243,7 +2304,7 @@ Error decode_component(ObjectComponent id, Reader& c, ObjectState& s, bool& know
 // The rest of the body: components, as in PLAYER_SAMPLE. time is required.
 Error read_object_state(Reader& r, ObjectState& s) {
   s = ObjectState{};
-  std::uint32_t seen = 0;
+  std::uint64_t seen = 0;  // bit per known component id (32, part_orders, is the first over 31)
   while (r.left() > 0) {
     std::uint16_t id = 0;
     std::uint16_t length = 0;
@@ -2251,8 +2312,8 @@ Error read_object_state(Reader& r, ObjectState& s) {
     COOP_READ(r.u16(length));
     std::span<const std::uint8_t> data;
     if (!r.take(length, data)) return Error::bad_length;
-    const bool may_be_known = id >= 1 && id <= 31;
-    if (may_be_known && (seen & (1u << id))) return Error::duplicate_component;
+    const bool may_be_known = id >= 1 && id <= 63;
+    if (may_be_known && (seen & (std::uint64_t{1} << id))) return Error::duplicate_component;
     Reader c(data);
     bool known = false;
     const Error e = decode_component(static_cast<ObjectComponent>(id), c, s, known);
@@ -2260,9 +2321,9 @@ Error read_object_state(Reader& r, ObjectState& s) {
     if (e == Error::truncated) return Error::bad_length;
     if (e != Error::none) return e;
     if (c.left() != 0) return Error::bad_length;
-    seen |= 1u << id;
+    seen |= std::uint64_t{1} << id;
   }
-  if (!(seen & (1u << static_cast<unsigned>(ObjectComponent::time)))) {
+  if (!(seen & (std::uint64_t{1} << static_cast<unsigned>(ObjectComponent::time)))) {
     return Error::missing_component;
   }
   return Error::none;
@@ -2420,6 +2481,31 @@ Error encode_body(const OcarinaNote& m, Writer& w) {
   w.u8(m.player_number);
   w.u8(m.note);
   return Error::none;
+}
+
+Error check_ocarina_sound(const OcarinaSound& m) {
+  if (!valid_player_or_self(m.player_number)) return Error::bad_value;
+  if (m.what == ocarina_sound::stop_all) return m.id == 0 ? Error::none : Error::bad_value;
+  if (m.what != ocarina_sound::start && m.what != ocarina_sound::stop) return Error::bad_value;
+  return m.id >= kOcarinaSoundFirst && m.id <= kOcarinaSoundLast ? Error::none : Error::bad_value;
+}
+
+Error encode_body(const OcarinaSound& m, Writer& w) {
+  COOP_TRY(check_ocarina_sound(m));
+  w.u8(m.player_number);
+  w.u8(m.id);
+  w.u8(m.what);
+  w.u8(m.seq);
+  return Error::none;
+}
+
+Error decode_body(Reader& r, OcarinaSound& m) {
+  m = OcarinaSound{};
+  COOP_READ(r.u8(m.player_number));
+  COOP_READ(r.u8(m.id));
+  COOP_READ(r.u8(m.what));
+  COOP_READ(r.u8(m.seq));
+  return check_ocarina_sound(m);
 }
 
 Error check_voice_frame(const VoiceFrame& m) {
@@ -4331,6 +4417,8 @@ MessageType type_of(const Message& message) {
       MessageType::player_input,
       MessageType::player_form, MessageType::form_moves, MessageType::kill_credit,
       MessageType::horse_hit,
+      MessageType::player_name,
+      MessageType::ocarina_sound,
   };
   static_assert(std::size(kTypes) == std::variant_size_v<Message>);
   return kTypes[message.index()];
@@ -4407,6 +4495,7 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::welcome:
     case MessageType::refused:
     case MessageType::player_joined:
+    case MessageType::player_name:
     case MessageType::player_left:
     case MessageType::ping:
     case MessageType::pong:
@@ -4436,6 +4525,7 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::lobby_mutes:
     case MessageType::lobby_result:
     case MessageType::ocarina_note:
+    case MessageType::ocarina_sound:
     case MessageType::dbno_mode:
     case MessageType::dbno_state:
     case MessageType::dbno_threat:
@@ -4595,6 +4685,7 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::pvp_hit:
     case MessageType::pvp_hurt:
     case MessageType::ocarina_note:
+    case MessageType::ocarina_sound:
     case MessageType::dbno_mode:
     case MessageType::dbno_state:
     case MessageType::dbno_revive:
@@ -4616,6 +4707,7 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::form_moves:
     case MessageType::kill_credit:
     case MessageType::horse_hit:
+    case MessageType::player_name:
       return true;
   }
   return false;
@@ -4651,7 +4743,7 @@ auto* player_field(M& message) {
                       std::is_same_v<T, DungeonEvent> || std::is_same_v<T, SwitchState> ||
                       std::is_same_v<T, PlayerRide> || std::is_same_v<T, NaviSample> || std::is_same_v<T, NaviState> ||
                       std::is_same_v<T, PlayerInput> ||
-                      std::is_same_v<T, OcarinaNote> ||
+                      std::is_same_v<T, OcarinaNote> || std::is_same_v<T, OcarinaSound> ||
                       std::is_same_v<T, PlatformClock> ||
                       std::is_same_v<T, PlatformCounter> ||
                       std::is_same_v<T, DbnoStatus> || std::is_same_v<T, DbnoRevive> ||
@@ -4666,7 +4758,7 @@ auto* player_field(M& message) {
                       std::is_same_v<T, PvpStrike> || std::is_same_v<T, PvpResult> ||
                       std::is_same_v<T, PvpNative> || std::is_same_v<T, PlayerForm> ||
                       std::is_same_v<T, FormMoves> || std::is_same_v<T, KillCredit> ||
-                      std::is_same_v<T, HorseHit>) {
+                      std::is_same_v<T, HorseHit> || std::is_same_v<T, PlayerName>) {
           field = &m.player_number;
         }
       },
@@ -4768,6 +4860,7 @@ Error decode(std::span<const std::uint8_t> bytes, Message& out) {
     case MessageType::flag_reset: return decode_as<FlagReset>(body, out);
     case MessageType::flag_origin: return decode_as<FlagOrigin>(body, out);
     case MessageType::ocarina_note: return decode_as<OcarinaNote>(body, out);
+    case MessageType::ocarina_sound: return decode_as<OcarinaSound>(body, out);
     case MessageType::link_sound: return decode_as<LinkSound>(body, out);
     case MessageType::link_effect: return decode_as<LinkEffect>(body, out);
     case MessageType::player_look: return decode_as<PlayerLook>(body, out);
@@ -4838,6 +4931,7 @@ Error decode(std::span<const std::uint8_t> bytes, Message& out) {
     case MessageType::boss_heart: return decode_as<BossHeart>(body, out);
     case MessageType::boss_alive: return decode_as<BossAlive>(body, out);
     case MessageType::emote: return decode_as<Emote>(body, out);
+    case MessageType::player_name: return decode_as<PlayerName>(body, out);
     case MessageType::player_form: return decode_as<PlayerForm>(body, out);
     case MessageType::form_moves: return decode_as<FormMoves>(body, out);
     case MessageType::kill_credit: return decode_as<KillCredit>(body, out);

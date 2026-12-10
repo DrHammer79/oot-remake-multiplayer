@@ -1068,6 +1068,10 @@ TEST_CASE("puppet animation: play the command, set its frame, correct only when 
     // No AS chain yet: nothing to play on.
     d.SetInput(Wants({Playing("Wait", 4.0f, 1)}));
     CHECK(Frame(d, g, 20).empty());
+    // owner8 boomerang stun: nothing played yet, but the slot view carries their command (what CoopColors::ShownAnim
+    // reads first)
+    CHECK(d.Slots()[0].anim_name.empty());
+    CHECK(d.Slots()[0].their_anim == "Wait");
 
     GiveAnimation(g, 0.0f);
     auto calls = Frame(d, g, 30);
@@ -2455,6 +2459,39 @@ TEST_CASE("puppet planner: riding shows (issue 199), the Ocarina plays through t
         CHECK(t.show == CoopPuppet::Show::hide);
         CHECK(std::string(t.why) == "our cutscene");
     }
+}
+
+TEST_CASE("puppet planner: a crawlspace hides the crawler, a downed crawl and the way out show (issue 86)") {
+    CoopPuppet::Planner p;
+    std::vector<CoopPuppet::Remote> remotes(4);
+    const char* kCommands[] = {"Crouch", "CrouchLockOnMove", "CrouchLockOnMove", "CrouchLockOnMoveEnd"};
+    for (int i = 0; i < 4; ++i) {
+        remotes[i].number = static_cast<std::uint8_t>(i + 1);
+        remotes[i].scene = "KokiriForest_Child";
+        remotes[i].anim = CoopPuppet::Anim{kCommands[i], 0.0f, 1.0f};
+    }
+    remotes[1].status = coop::protocol::status::in_cutscene;  // a crawl their game runs as an event: not held
+    remotes[2].downed = true;                                  // DBNO's crawl in the open
+
+    auto in = p.Plan(kBase, std::string("KokiriForest_Child"), std::nullopt, false, remotes, 0);
+    REQUIRE(in.targets.size() == 4);
+    CHECK(in.targets[0].show == CoopPuppet::Show::hide);
+    CHECK(std::string(in.targets[0].why) == "crawlspace");
+    CHECK(in.targets[1].show == CoopPuppet::Show::hide);
+    CHECK(std::string(in.targets[1].why) == "crawlspace");
+    CHECK(in.targets[2].show == CoopPuppet::Show::show);  // downed: never hidden
+    CHECK(in.targets[3].show == CoopPuppet::Show::show);  // the get-up at the way out
+
+    // Out of the tunnel: shown again.
+    remotes[0].anim = CoopPuppet::Anim{"Wait", 0.0f, 1.0f};
+    in = p.Plan(kBase, std::string("KokiriForest_Child"), std::nullopt, false, remotes, 10);
+    CHECK(in.targets[0].show == CoopPuppet::Show::show);
+
+    // Our cutscene still reads as ours for a crawler.
+    remotes[0].anim = CoopPuppet::Anim{"Crouch", 0.0f, 1.0f};
+    in = p.Plan(kBase, std::string("KokiriForest_Child"), std::nullopt, true, remotes, 20);
+    CHECK(in.targets[0].show == CoopPuppet::Show::hide);
+    CHECK(std::string(in.targets[0].why) == "our cutscene");
 }
 
 TEST_CASE("puppet show changes are logged once each, with why") {
