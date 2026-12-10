@@ -604,7 +604,7 @@ TEST_CASE("form anchor: Link takes the form's rotation rows with its place (P3 f
 }
 
 // design-form-move P1 (1): the Anchor writes Link only: the form's place, rows and bodies are never written.
-TEST_CASE("form move P1: the Anchor puts Link on the form's place and rows and writes nothing to the form") {
+TEST_CASE("form move P1: the Anchor puts Link at the form's place (kLeadM ahead, fix-form-control-0140) and rows and writes nothing to the form") {
     Mem g;
     Lay(g);
     Anchor a([](const std::string&) {});
@@ -625,8 +625,8 @@ TEST_CASE("form move P1: the Anchor puts Link on the form's place and rows and w
             a.Answer(c->function == kMain + CoopBossNative::addr::kMalloc ? kBlock : 0);
         }
     }
-    CHECK(g.Get<float>(kLink + CoopPuppet::addr::kActorPosition) == 7.0f);
-    CHECK(g.Get<float>(kLink + CoopPuppet::addr::kActorPosition + 8) == -2.0f);
+    CHECK(g.Get<float>(kLink + CoopPuppet::addr::kActorPosition) == doctest::Approx(7.0f + addr::kLeadM));  // (facing +x)
+    CHECK(g.Get<float>(kLink + CoopPuppet::addr::kActorPosition + 8) == doctest::Approx(-2.0f));
     CHECK(g.Get<float>(kLink + CoopPuppet::addr::kActorRotation + 8) == 1.0f);
     for (std::uint64_t i = 0; i < 0x400; ++i) {
         CAPTURE(i);
@@ -1332,4 +1332,54 @@ TEST_CASE("form anchor: owner8 P3, only Link's damage sensors (layer Player) or 
     CHECK_FALSE(SensorNoHit(addr::kLayerPlayerAttack));
     CHECK_FALSE(SensorNoHit(addr::kLayerEnemy));
     CHECK_FALSE(SensorNoHit(19u));  // (any other sensor layer keeps its hit: the attention receiver's, if a sensor)
+}
+
+TEST_CASE("form anchor: fix-form-control-0140, Link's controller body no-hit while formed, and Link set ahead of the form") {
+    // The game's no-hit node (main+0x295f0d0) does the controller body [[[lists+0x10]+8]+0x20] first; the old Anchor
+    // never did, so Link's controller and the form's pushed each other (the rest glide).
+    Mem g;
+    Lay(g);
+    constexpr std::uint64_t kCtlBody = 0xd000;
+    g.Put<std::uint64_t>(0x8100 + addr::kControllerBody, kCtlBody);
+    Anchor a([](const std::string&) {});
+    const std::array<float, 3> at{1.0f, 2.0f, 3.0f};
+    // The form faces +x (rows[2] = 1, rows[8] = 0, as ef::FacingDeg reads them: bearing 90).
+    const std::optional<std::array<float, 9>> rows = std::array<float, 9>{0, 0, 1, 0, 1, 0, -1, 0, 0};
+    a.Begin(g, kMain, kLink, kForm, at, rows, false);
+    std::vector<CoopPuppet::Call> calls;
+    for (int i = 0; i < 32; ++i) {
+        const auto c = a.Next(g);
+        if (!c) break;
+        calls.push_back(*c);
+        a.Answer(c->function == kMain + CoopBossNative::addr::kMalloc ? kBlock : 0);
+    }
+    const auto on = std::count_if(calls.begin(), calls.end(), [&](const CoopPuppet::Call& c) {
+        return c.function == kMain + addr::kNoHitSetter && c.x[0] == kCtlBody && c.x[1] == 1;
+    });
+    CHECK(on == 1);
+    // Never a layer-mask call on it (only the no-hit flag, as the game's node).
+    CHECK(std::none_of(calls.begin(), calls.end(), [&](const CoopPuppet::Call& c) {
+        return c.function == kMain + addr::kLayerMaskSetter && c.x[0] == kCtlBody;
+    }));
+    // Link kLeadM ahead along the facing, the form's height.
+    CHECK(g.Get<float>(kLink + CoopPuppet::addr::kActorPosition) == doctest::Approx(1.0f + addr::kLeadM));
+    CHECK(g.Get<float>(kLink + CoopPuppet::addr::kActorPosition + 4) == 2.0f);
+    CHECK(g.Get<float>(kLink + CoopPuppet::addr::kActorPosition + 8) == doctest::Approx(3.0f));
+    // Leaving: the controller body's no-hit off again.
+    const auto off_calls = Frame(g, a, 0, {});
+    CHECK(std::count_if(off_calls.begin(), off_calls.end(), [&](const CoopPuppet::Call& c) {
+              return c.function == kMain + addr::kNoHitSetter && c.x[0] == kCtlBody && c.x[1] == 0;
+          }) == 1);
+}
+
+TEST_CASE("form anchor: fix-form-control-0140, LeadPlace") {
+    const std::array<float, 3> at{1.0f, 2.0f, 3.0f};
+    CHECK(LeadPlace(at, std::nullopt) == at);
+    // Facing +z, scaled rows: still kLeadM.
+    const auto p = LeadPlace(at, std::array<float, 9>{0, 0, 0, 0, 1, 0, 0, 0, 2.0f});
+    CHECK(p[0] == doctest::Approx(1.0f));
+    CHECK(p[1] == 2.0f);
+    CHECK(p[2] == doctest::Approx(3.0f + addr::kLeadM));
+    // A facing too short to read: the form's place.
+    CHECK(LeadPlace(at, std::array<float, 9>{}) == at);
 }
