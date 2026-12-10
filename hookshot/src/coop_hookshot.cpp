@@ -4743,7 +4743,7 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         CoopBossNative::Table& t = CoopBossNative::TheTable();
         CoopDbno::Body::Crawl& crawl = CoopDbno::Body::TheCrawl();
         if (x[1] == 0 || (!t.ActionsOn() && !crawl.IsOurs(x[0]) && !CoopEnemyFormsGame::IsForm(x[0]) &&
-                          !CoopFormCopiesGame::IsCopy(x[0]))) {
+                          !CoopFormCopiesGame::IsCopy(x[0]) && CoopNativeGuard::CopyOfBsa(x[0]) == 0)) {
             return 0;
         }
         CoopBossNative::Request r{};
@@ -4760,6 +4760,19 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
                                            CoopFormCopiesGame::OnRequest(x[0], r, t_own_call, &form_answer, brain)) {
             x[0] = form_answer;  // (row 342 P3: and the others' forms' copies, driven by their players' moves)
             return 1;
+        }
+        // Row 548 (fix-copy-falldown-loop-0141): another player's real Player (a listed native copy) never judges its
+        // own fall: its own PreAbyss (the void-out reaction, whose node asked DmF_SY_FallDown every frame after the
+        // event wrap's refusal) is answered as taken (coop_native_guard.h CopySkipsVerb). Its player's game judges it.
+        if (!t_own_call) {
+            if (const std::uint8_t copy = CoopNativeGuard::CopyOfBsa(x[0])) {
+                if (const auto copy_ask = CoopBossNative::ActionFromRequest(r);
+                    copy_ask && CoopNativeGuard::CopySkipsVerb(copy_ask->verb)) {
+                    CoopNativeGuard::NoteCopyVerbSkipped(copy);
+                    x[0] = CoopBossNative::addr::kActionTaken;
+                    return 1;
+                }
+            }
         }
         // Row 461 (design-fix-460-461; owner: "When I first lifted the other player the player voided out."): our Link
         // in another player's hands is not falling: its own PreAbyss (the game's void-out reaction) is answered as
