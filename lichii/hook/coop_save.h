@@ -62,6 +62,10 @@ SaveRequest TakeSaveRequest();
 // The test commands' `autosave` (rejoin-host-273-2): our game asked for its own autosave with the same call, at the
 // game-thread step. False when it cannot be: no file played, or a runtime with no such call (the emulator).
 bool AskOwnAutoSave();
+// row 583: our game refused the guests' autosave ask for its cooldown after its own save, and that cooldown outlasts
+// the round's window (Hookshot measured it): the round ends at once with our save on disk (save::Planner's
+// end_round_cooldown), so the guests do not wait the whole window for nothing.
+void EndSaveRoundCooldown();
 // rejoin-host-273-2: the title's slot fixes (rows 239/240/241) written into the folder the game already mounted
 // (Longshot 3.1 plays a work copy made at the mount): RestageDue says the folder is to be mounted again, and the
 // title's step calls RestageSaveFolder when the game is not reading its save list (the list is then re-read).
