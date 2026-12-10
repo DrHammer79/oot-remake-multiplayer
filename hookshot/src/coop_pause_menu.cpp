@@ -242,6 +242,14 @@ Row Info(Row r) {
 // design-native-tabs-redesign appendix D: the host's rules as a guest sees them, and Game rules outside a game.
 const char* const kHostSetsThis = "The host sets this";
 const char* const kNextHostRules = "Sets the rules for the next game you host";
+// Local co-op's Start (this game restarts) and Place helps: the row's, and the question page's No / Yes (P2)
+const char* const kLocalRestartHelp =
+    "Save first: this game restarts to fill its part of the screen, then the other games "
+    "start beside it (each its own window, controller, colour and name). Every player then "
+    "loads a save or presses Continue. About 10 GB of RAM a game.";
+const char* const kLocalPlaceHelp =
+    "Every game of this PC runs: puts each window where the Layout row says. When games must "
+    "restart to fit their part, it asks first: everyone saves, then Yes.";
 
 // A row whose name is built around a player's or a room's own text ("Let in Saria"): the template in the player's
 // language, the text put in as it is (never looked up, never seen by the table's shapes).
@@ -546,7 +554,7 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
                    guest ? std::string(kHostSetsThis)
                          : std::string("On: sword hits, arrows and other attacks hurt the other players too, both "
                                        "ways. In a game you host it changes at once for everyone (as /pvp on and "
-                                       "/pvp off); else it is used at your next Host.")},
+                                       "/pvp off); else it is used at your next Host."),
                    false, guest});
     const Row party_wait = Toggle("Wait for the party", live ? session_.party_wait : options_.party_wait);
     out.push_back({guest ? Info(party_wait) : party_wait, Act::kPartyWait,
@@ -554,7 +562,7 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
                          : std::string("On: before a boss door, a player whose party is "
                                        "not all there is told on the banner to wait for the others (never stopped). "
                                        "In a game you host it changes at once (as /wait on and /wait off); else it "
-                                       "is used at your next Host.")},
+                                       "is used at your next Host."),
                    false, guest});
     // (outside a game: what every game starts with, to read; there is no setting for the next Host's, so no row to
     // change: design-native-tabs-redesign P2, M9)
@@ -753,7 +761,7 @@ std::vector<Menu::Line> Menu::Lines() const {
         out.push_back({Note("Split screen (experimental): two full games on this PC."), Act::kNone, {}});
         out.push_back({Note("1. Two kits (or Nucleus Co-op), each started once."), Act::kNone, {}});
         out.push_back({Note("2. Each game its own controller: Settings > Controller."), Act::kNone, {}});
-        out.push_back({Note("3. Host in one game, Join in the other (Same network row)."), Act::kNone, {}});
+        out.push_back({Note("3. Host in one game, Join in the other."), Act::kNone, {}});
         out.push_back({Note("Steps: PLAY-LAN.md. Native split screen comes later."), Act::kNone, {}});
         break;
     case Page::kCommands: {
@@ -772,7 +780,7 @@ std::vector<Menu::Line> Menu::Lines() const {
     case Page::kSetGame:   // (the old Settings list, one group of it: SettingsGroup)
         out.push_back({Action("Your name", typing_ && typing_act_ == Act::kName ? options_.name + "_" : options_.name),
                        Act::kName,
-                       "The name the other players see: 1 to 16 characters, typed with the keyboard."});
+                       "The name the other players see: 1 to 16 characters."});
         if (!snail_home_) {   // (with Character Select's code in the game his Customize screen is the tunic's one home)
             out.push_back({Choice("Link's look", options_.colour.empty() ? std::string("By player number") : options_.colour),
                            Act::kLook,
@@ -908,7 +916,7 @@ std::vector<Menu::Line> Menu::Lines() const {
         break;
     case Page::kSettings:   // (6 groups, each a page: design-menu-ux 3.1)
         if (skip_title_) {   // (0028: the title is passed by, so its Host and Join are not seen: say where they are)
-            for (const char* line : kSkipTitleNotes) out.push_back({Note(line), Act::kNone, {}});
+            out.push_back({Note(kSkipTitleNotes[1]), Act::kNone, {}});   // (P2: one note, so the page is <= 7 rows)
         }
         out.push_back({PageRow("You", options_.name.size() > 12 ? options_.name.substr(0, Utf8Start(options_.name, 9)) + "..." : options_.name),
                        Act::kOpenSetYou, "Your name, Link's look, a character by age and the chat key."});
@@ -929,8 +937,8 @@ std::vector<Menu::Line> Menu::Lines() const {
         break;
     case Page::kInvite: {
         const bool hosting = session_.hosting && session_.state == State::kHosting;
-        if (hosting) {
-            out.push_back({Action("Copy invite code", CodeValue(), session_.code.empty()), Act::kCopyInvite,
+        if (hosting || session_.hosting) {   // (P2: a host not hosting yet sees the row, dim, until the code comes)
+            out.push_back({Action("Copy invite code", CodeValue(), !hosting || session_.code.empty()), Act::kCopyInvite,
                            "Puts the invite code on the clipboard. Send it in DMs only (it holds your internet address)."});
         } else {   // (host-only rows are absent for a guest, never dim: design-menu-ux 4.4)
             out.push_back({Note("Only the host has the invite code: ask them for it."), Act::kNone, {}});
@@ -956,9 +964,13 @@ std::vector<Menu::Line> Menu::Lines() const {
                            "Only when a friend's game shows an answer code (their way in was blocked): copy the code they "
                            "send you, then press this."});
         }
-        out.push_back({Action("Relay", options_.relay.empty() ? Ph("None") : options_.relay, true), Act::kRelay,
-                       "The relay your next game uses: Settings > Hosting changes it."});
+    {
+        Line relay{Action("Relay", options_.relay.empty() ? Ph("None") : options_.relay), Act::kRelay,
+                   "The relay your next game uses: Settings > Hosting changes it."};
+        relay.read = true;   // (M13: read, not dim: Settings > Hosting changes it)
+        out.push_back(relay);
         break;
+    }
     case Page::kRules: case Page::kDownButNotOut: case Page::kSharedItems: case Page::kDifficulty: {
         // design-menu-ux 3.1 (DESIGN QUESTION 12-07): today's rule rows and Acts, regrouped: Game rules is 7 rows in
         // the design's order; Down but not out, Shared items and Difficulty are its child pages
@@ -1002,6 +1014,12 @@ std::vector<Menu::Line> Menu::Lines() const {
         Row title = Note(QuestionTitle());
         title.kind = RowKind::kHeading;
         out.push_back({title, Act::kNone, {}});
+        if (question_act_ == Act::kLocalStart) {   // (P2: Local co-op's Start / Place asks here; no note row)
+            const char* help = LocalAllRun() ? kLocalPlaceHelp : kLocalRestartHelp;
+            out.push_back({Action("No, stay"), Act::kNo, help});
+            out.push_back({Action("Yes"), Act::kYes, help});
+            break;
+        }
         out.push_back({Note(session_.hosting ? "Everyone in your game is sent back to their own game."
                                              : "Your friend's game goes on without you."),
                        Act::kNone, {}});
@@ -1047,7 +1065,7 @@ void Menu::LocalLines(std::vector<Line>& out) const {
     }
     const bool local = local_.asked > 0;   // (this game hosts a local session)
     if (InSession() && !local) {   // (a friend's game or an online one of this game's: local co-op starts its own)
-        out.push_back({Note("Leave this game first (Host or Join page)."), Act::kNone, {}});
+        out.push_back({Note("Leave this game first (Your game page)."), Act::kNone, {}});
         out.push_back({Note("Local co-op hosts a game of its own."), Act::kNone, {}});
         return;
     }
@@ -1068,25 +1086,22 @@ void Menu::LocalLines(std::vector<Line>& out) const {
         const bool restart = !local && local_.restart;
         out.push_back({Action(local ? "Start missing games" : "Start the games",
                               local ? std::to_string(running) + " of " + std::to_string(local_count_)
-                                    : restart && confirm_restart_ ? std::string("Press again") : std::string()),
+                                    : std::string()),
                        Act::kLocalStart,
                        (local_.problem.empty() ? std::string() : local_.problem + " ") +
                        (local ? "Starts the games of this PC that are not running (one closed, or did not start), "
                                "into this session. Their players keep their saves, controller, colour and name."
                         : restart
-                            ? "Save first: this game restarts to fill its part of the screen, then the other games "
-                              "start beside it (each its own window, controller, colour and name). Every player then "
-                              "loads a save or presses Continue. Press twice. About 10 GB of RAM a game."
+                            ? kLocalRestartHelp
                             : "This game hosts a private game for this PC only, and the other games start beside it: "
                               "each its own window, controller, colour and name. Each player then loads a save or "
                               "presses Continue. About 10 GB of RAM a game.")});
     } else {
         // (row R2: a game whose picture no longer fits its part restarts, after a second press naming it)
-        out.push_back({Action("Place the windows", local_reshape_ ? std::string("Press again") : std::string()),
+        out.push_back({Action("Place the windows"),
                        Act::kLocalStart,
                        (local_.problem.empty() ? std::string() : local_.problem + " ") +
-                       "Every game of this PC runs: puts each window where the Layout row says. When games must "
-                       "restart to fit their part, the first press says which: everyone saves, then press again."});
+                       kLocalPlaceHelp});
     }
     // (design-menu-ux 3.1 / appendix G3c: the Start row first, so the page opens with the cursor on it, A starts;
     // the count is one Down away. While starting, the Start row is fixed (dim, "Starting...", A asks nothing).)
@@ -1125,13 +1140,24 @@ void Menu::SetLocal(LocalGames local) {
     const Act act = selected_ < before.size() ? before[selected_].act : Act::kNone;
     if (local.asked > local_.asked) local_count_ = std::clamp(local.asked, kLocalFewest, kLocalMost);   // (the launcher's count)
     // (row R2: a new ask arms Place's next press; an answer without one disarms it)
+    bool armed = false;
     if (local.confirm.empty()) {
         local_reshape_ = false;
     } else if (local.confirm != local_.confirm) {
         local_reshape_ = true;
+        armed = true;
     }
     local_ = std::move(local);
+    if (page_ == Page::kQuestion && question_act_ == Act::kLocalStart && !LocalAsks()) {   // (nothing left to ask)
+        question_act_ = Act::kNone;
+        Go(Page::kLocal, Act::kLocalStart);
+        return;
+    }
     if (page_ != Page::kLocal) return;
+    if (armed) {   // (P2: the kit says games must restart to fit: the question page asks, No first)
+        Ask(Act::kLocalStart);
+        return;
+    }
     const auto after = Lines();
     const auto same = std::find_if(after.begin(), after.end(), [act](const Line& l) { return l.act == act; });
     if (same != after.end()) selected_ = static_cast<std::size_t>(same - after.begin());
@@ -1253,6 +1279,7 @@ bool Menu::BackLeaves() const {
     case Page::kMain: return true;
     case Page::kJoin: return !seed_offer_ && (!title_ || InSession());   // (the title's Join page: back to the list; a seed offer: No)
     case Page::kFind: return title_;
+    case Page::kAddress: case Page::kFindOptions: return true;
     case Page::kCustomize: return false;
     case Page::kHost:
     case Page::kLocal:
@@ -1290,7 +1317,6 @@ void Menu::Go(Page page, Act select) {
     typing_ = false;
     typing_act_ = Act::kNone;
     typing_fresh_ = false;
-    confirm_restart_ = false;
     selected_ = 0;
     const auto lines = Lines();
     for (std::size_t i = 0; i < lines.size(); ++i) {
@@ -1341,14 +1367,12 @@ void Menu::Show(const CoopTitleMenu::Options& options) {
     typing_act_ = Act::kNone;
     typing_fresh_ = false;
     port_text_.clear();
-    confirm_restart_ = false;
     note_.clear();
     Clamp();
 }
 
 void Menu::Hide() {
     EndTyping(false);
-    confirm_restart_ = false;
     show_password_ = false;
     note_.clear();
 }
@@ -1368,6 +1392,8 @@ void Menu::Open(Page page) {
     case Page::kInvite: act = Act::kOpenInvite; break;
     // (the deeper pages open through the page above them, so B goes back the way the rows would have come)
     case Page::kConnection: Open(Page::kYourGame); Decide(Act::kOpenConnection); return;
+    case Page::kAddress: Open(Page::kJoin); Decide(Act::kOpenAddress); return;   // (P2: the pause Join's Type an address)
+    case Page::kFindOptions: Open(Page::kFind); Decide(Act::kOpenFindOptions); return;
     case Page::kRules: Open(InSession() ? Page::kYourGame : Page::kHost); Decide(Act::kOpenRules); return;
     case Page::kSetYou: Open(Page::kSettings); Decide(Act::kOpenSetYou); return;
     case Page::kSetVoice: Open(Page::kSettings); Decide(Act::kOpenSetVoice); return;
@@ -1413,14 +1439,16 @@ void Menu::SetSession(Session session) {
         selected_ = static_cast<std::size_t>(same - after.begin());
     } else {
         selected_ = 0;
-        confirm_restart_ = false;
     }
     Clamp();
     const bool in_game_page = page_ == Page::kYourGame || page_ == Page::kInvite || page_ == Page::kConnection ||
-                              page_ == Page::kQuestion || (page_ == Page::kWhoCanJoin && !session_.hosting);
+                              (page_ == Page::kQuestion && question_act_ != Act::kLocalStart) ||
+                              (page_ == Page::kWhoCanJoin && !session_.hosting);
     if (in_game_page && !InSession()) {   // (the game ended under it: back to the top page, button 1; design 4.4)
         question_act_ = Act::kNone;
         Go(Page::kMain);
+    } else if (page_ == Page::kAddress && InSession()) {   // (P2: joined from Type an address: the Join page shows it)
+        Go(Page::kJoin);
     }
 }
 
@@ -1433,7 +1461,7 @@ void Menu::PrefillJoin(const std::string& room) {
     join_port_.clear();
     join_password_.clear();
     UpdateJoinFromIpPort();
-    Go(Page::kJoin, Act::kJoinPassword);
+    Go(JoinForm(), Act::kJoinPassword);
     note_ = {"This game needs the host's password. Type it, then Join."};
 }
 
@@ -1488,7 +1516,7 @@ void Menu::SetSeedOffer(std::optional<SeedOffer> offer) {
 void Menu::SetRejoin(std::string host, std::string code) {
     const auto before = Lines();
     // A row that comes now is chosen (one press joins again); else the row chosen stays.
-    const bool came = rejoin_code_.empty() && !Trim(code).empty() && !typing_;
+    const bool came = title_ && rejoin_code_.empty() && !Trim(code).empty() && !typing_;   // (P2: the pause Join keeps its cursor)
     const Act act = came ? Act::kRejoin : selected_ < before.size() ? before[selected_].act : Act::kNone;
     rejoin_host_ = Trim(host).empty() ? std::string("your friend") : std::string(Trim(host));
     rejoin_code_ = std::string(Trim(code));
@@ -1863,9 +1891,6 @@ bool Menu::Press(Input input) {
     }
     const auto lines = Lines();
     const Line* line = selected_ < lines.size() && Selectable(lines[selected_]) ? &lines[selected_] : nullptr;
-    if (!(input == Input::kDecide && line != nullptr && (line->act == Act::kLeave || line->act == Act::kLocalStart))) {
-        confirm_restart_ = false;
-    }
     if (typing_) {
         const Act act = typing_act_;
         switch (input) {
@@ -1875,7 +1900,7 @@ bool Menu::Press(Input input) {
             const bool to_join = act == Act::kCode && !Trim(join_).empty();
             EndTyping(act != Act::kNewPassword);   // (a new join password goes to the host on Enter only)
             if (to_join) {
-                Go(Page::kJoin, Act::kJoinNow);
+                Go(JoinForm(), Act::kJoinNow);
             } else {
                 Go(page_, act);   // rows may have come or gone (Clear the code): step from the typed one
                 Move(input == Input::kUp ? -1 : 1);
@@ -1886,7 +1911,7 @@ bool Menu::Press(Input input) {
             EndTyping(true);
             if (note_.empty() && (act == Act::kCode || act == Act::kJoinIp || act == Act::kJoinPort || act == Act::kJoinPassword) &&
                 !Trim(join_).empty()) {
-                Go(Page::kJoin, Act::kJoinNow);
+                Go(JoinForm(), Act::kJoinNow);
             }
             return true;
         case Input::kBack:
@@ -1926,7 +1951,7 @@ bool Menu::Press(Input input) {
         }
         return true;
     case Input::kDecide:
-        if (line == nullptr) {
+        if (line == nullptr || line->read) {   // (P2: an INFO row is read: A does nothing, no prompt)
             return true;
         }
         if (line->row.fixed) {
@@ -1982,14 +2007,17 @@ bool Menu::Press(Input input) {
                 Go(Page::kMain, Act::kOpenJoin);
                 break;
             }
-            Go(Page::kJoin, Act::kOpenFind);
+            Go(Page::kJoin, find_online_ ? Act::kOpenPublic : Act::kOpenNear);   // (P2: the row that opened it)
             break;
+        case Page::kAddress: Go(Page::kJoin, Act::kOpenAddress); break;
+        case Page::kFindOptions: Go(Page::kFind, Act::kOpenFindOptions); break;
         }
         return true;
     case Input::kPaste:
         drop_open_paste_ = false;   // (Ctrl+V: the player's own paste, always used)
-        if (page_ == Page::kJoin && std::any_of(lines.begin(), lines.end(), [](const Line& l) {
-                return (l.act == Act::kCode || l.act == Act::kJoinIp || l.act == Act::kJoinPort) && !l.row.fixed;
+        if ((page_ == Page::kJoin || page_ == Page::kAddress) && std::any_of(lines.begin(), lines.end(), [](const Line& l) {
+                return (l.act == Act::kCode || l.act == Act::kJoinIp || l.act == Act::kJoinPort || l.act == Act::kPasteJoin) &&
+                       !l.row.fixed;
             })) {
             request_ = Request{Request::Kind::kPaste, {}};
             return true;
@@ -2060,15 +2088,11 @@ void Menu::Decide(Act act) {
         break;
     case Act::kLocalStart:
         if (local_.starting) break;
-        if (local_.restart && local_.asked == 0 && !confirm_restart_) {   // (row 446: this game restarts: a second press)
-            confirm_restart_ = true;
+        if (LocalAsks()) {   // (row 446 / R2: this game restarts, or games must: a question page, No first)
+            Ask(Act::kLocalStart);
             break;
         }
-        confirm_restart_ = false;
-        local_placing_ = LocalAllRun();   // (the row's words while it works: what this press does)
-        request_ = Request{Request::Kind::kLocalStart,
-                           std::to_string(local_count_) + (std::exchange(local_reshape_, false) ? " " + Commas(local_.confirm)
-                                                                                                    : std::string())};
+        LocalStartNow();
         break;
     case Act::kOpenSettings:
         Go(Page::kSettings);
@@ -2103,12 +2127,18 @@ void Menu::Decide(Act act) {
         break;
     case Act::kYes: {
         const Act asked = std::exchange(question_act_, Act::kNone);
+        if (asked == Act::kLocalStart) {
+            Go(Page::kLocal, Act::kLocalStart);
+            LocalStartNow();
+            break;
+        }
         Go(Page::kMain);
         if (asked == Act::kLeave) request_ = Request{Request::Kind::kLeave, {}};
         break;
     }
     case Act::kNo: {
         const Act asked = std::exchange(question_act_, Act::kNone);
+        if (asked == Act::kLocalStart) local_reshape_ = false;   // (row R2: No forgets the ask; the kit asks again)
         Go(question_from_, asked);
         break;
     }
@@ -2196,6 +2226,17 @@ void Menu::Decide(Act act) {
         find_page_ = 0;
         Go(Page::kFind);
         break;
+    case Act::kOpenNear:     // (P2: the pause Join's two lists, each a row of its own; the module hears the one shown)
+    case Act::kOpenPublic:
+        if (find_online_ != (act == Act::kOpenPublic)) {
+            find_online_ = act == Act::kOpenPublic;
+            found_.clear(), found_state_.clear();
+        }
+        find_page_ = 0;
+        Go(Page::kFind);
+        break;
+    case Act::kOpenAddress: Go(Page::kAddress, Act::kJoinIp); break;
+    case Act::kOpenFindOptions: Go(Page::kFindOptions); break;
     case Act::kFindList:
     case Act::kFindFilter:
     case Act::kFindSort:
@@ -2263,7 +2304,7 @@ void Menu::Decide(Act act) {
             join_password_ = coop::protocol::public_join_password(g.join);
             UpdateJoinFromIpPort();
             join_password_.clear();
-            Go(Page::kJoin, Act::kJoinNow);
+            Go(JoinForm(), Act::kJoinNow);
             request_ = Request{Request::Kind::kJoin, join_};
             break;
         }
@@ -2277,13 +2318,13 @@ void Menu::Decide(Act act) {
                 picked_ = !g.name.empty() ? g.name : g.host.empty() ? g.join : g.join + " (" + g.host + ")";
                 picked_host_ = g.host;
                 note_.clear();
-                Go(Page::kJoin, Act::kJoinPassword);
+                Go(JoinForm(), Act::kJoinPassword);
             }
             break;
         }
         join_password_.clear();
         UpdateJoinFromIpPort();
-        Go(Page::kJoin, Act::kJoinNow);
+        Go(JoinForm(), Act::kJoinNow);
         break;
     }
     case Act::kName:
@@ -2630,7 +2671,6 @@ void Menu::Select(std::size_t row) {
         return;
     }
     selected_ = row;
-    confirm_restart_ = false;
 }
 
 void Menu::Click(std::size_t row, int side) {
@@ -2669,7 +2709,6 @@ void Menu::Click(std::size_t row, int side) {
         Press(Input::kDecide);   // (a dim row: Press says why)
     } else if (side != 0) {
         note_.clear();
-        confirm_restart_ = false;
         Change(line.act, side);
     }
 }
@@ -2761,7 +2800,7 @@ bool Menu::PasteText(std::string_view text) {
             join_ = line.substr(0, Utf8Start(line, std::min(line.size(), kMaxJoinBytes)));
             SyncManualJoinFromText();
             replace_typed_ = false;
-            Go(Page::kJoin, Act::kJoinNow);
+            Go(JoinForm(), Act::kJoinNow);
             return true;
         }
     }
@@ -2782,7 +2821,7 @@ bool Menu::PasteText(std::string_view text) {
             EndTyping(true);
         }
         if (note_.empty() && !Trim(join_).empty()) {
-            Go(Page::kJoin, Act::kJoinNow);
+            Go(JoinForm(), Act::kJoinNow);
         }
         return true;
     }
@@ -2793,7 +2832,7 @@ bool Menu::PasteText(std::string_view text) {
         join_password_ = line.substr(0, Utf8Start(line, std::min(line.size(), CoopTitleMenu::kMaxPasswordBytes)));
         EndTyping(true);
         if (note_.empty() && !Trim(join_).empty()) {
-            Go(Page::kJoin, Act::kJoinNow);
+            Go(JoinForm(), Act::kJoinNow);
         }
         return true;
     }
@@ -2812,15 +2851,17 @@ bool Menu::PasteText(std::string_view text) {
         port_text_ = line.substr(0, Utf8Start(line, std::min(line.size(), kMaxPortBytes)));
         EndTyping(true);
         if (note_.empty() && was == Act::kJoinPort && !Trim(join_).empty()) {
-            Go(Page::kJoin, Act::kJoinNow);
+            Go(JoinForm(), Act::kJoinNow);
         }
         return true;
     }
-    if (page_ == Page::kJoin) {
+    if (page_ == Page::kJoin || page_ == Page::kAddress) {
         const auto lines = Lines();
         // (a code or an address line pasted on the page fills it, as the code's row did: the room or address row
-        // open to it)
-        if (std::none_of(lines.begin(), lines.end(), [](const Line& l) { return l.act == Act::kJoinIp && !l.row.fixed; })) {
+        // open to it; P2: the pause Join's Paste code and join row too)
+        if (std::none_of(lines.begin(), lines.end(), [](const Line& l) {
+                return (l.act == Act::kJoinIp || l.act == Act::kPasteJoin) && !l.row.fixed;
+            })) {
             return false;
         }
         if (line.empty()) {
@@ -2835,7 +2876,7 @@ bool Menu::PasteText(std::string_view text) {
         typing_act_ = Act::kNone;
         typing_fresh_ = false;
         replace_typed_ = false;
-        Go(Page::kJoin, Act::kJoinNow);
+        Go(JoinForm(), Act::kJoinNow);
         // (the title's Paste a code with a whole invite code: it joins at once. The code holds the address and the
         // password, so nothing is left to fill, and Join was the next press every time: one press, not two. An address
         // or a room name waits on Join, as it may still need its password)
@@ -2923,7 +2964,7 @@ View Menu::view() const {
     // What Host or Join is doing, or why it failed, on its own page: there the row's help gives way to it.
     const bool your_game = page_ == Page::kYourGame;
     const bool host_page = (page_ == Page::kHost || your_game) && session_.hosting,
-               join_page = (page_ == Page::kJoin || your_game) && !session_.hosting;
+               join_page = (page_ == Page::kJoin || page_ == Page::kAddress || your_game) && !session_.hosting;
     const bool said = !session_.by_launcher && (host_page || join_page) && !session_.lines.empty() &&
                       (mine || session_.state == State::kFailed);
     switch (page_) {
@@ -2953,7 +2994,7 @@ View Menu::view() const {
                  "of RAM each "
                  "and a strong graphics card. Start two kits (or use Nucleus Co-op), give each game its own controller"
                  " in Settings, Controller (controller 1, controller 2 or the keyboard), then Host a game in one and "
-                 "Join a game in the other with the Same network line. The steps are in PLAY-LAN.md. Native split "
+                 "Join a game in the other (Games near you). The steps are in PLAY-LAN.md. Native split "
                  "screen, one game for both, comes in a later release.");
         break;
     case Page::kSettings: v.help_title = CoopI18n::Tr("Settings"); break;
@@ -2975,16 +3016,18 @@ View Menu::view() const {
     case Page::kDifficulty: v.help_title = CoopI18n::Tr("Difficulty"); break;
     case Page::kCustomize:   // (above)
         break;
-    case Page::kFind:
-        v.help_title = CoopI18n::Tr("Browse games");
+    case Page::kFind:   // (P2: the pause Join's two lists say which; the title's page stays Browse games)
+        v.help_title = CoopI18n::Tr(title_ ? "Browse games" : find_online_ ? "Public games" : "Games near you");
         break;
+    case Page::kAddress: v.help_title = CoopI18n::Tr("Type an address"); break;
+    case Page::kFindOptions: v.help_title = CoopI18n::Tr("List options"); break;
     }
     if (page_ == Page::kJoin && seed_offer_) {   // (seed gate: its lines are the rows; the help line only says why)
         v.help = !title_ && !seed_offer_->menu_help.empty() ? seed_offer_->menu_help
                                                              : seed_offer_->help;   // (the title stays the Join page's)
     } else if (!note_.empty()) {
         v.help = JoinedTr(note_);
-    } else if (said && !(line != nullptr && confirm_restart_)) {
+    } else if (said) {
         v.help = JoinedTr(session_.lines);
     } else if (line != nullptr) {
         v.help = line->help_done ? line->help : CoopI18n::Tr(line->help);
@@ -3013,7 +3056,7 @@ View Menu::view() const {
         return v;
     }
     if (line != nullptr) {
-        if (line->act == Act::kCommand) {
+        if (line->act == Act::kCommand || line->read) {
             // (nothing to press: the row is read)
         } else if (line->row.kind == RowKind::kAction) {
             const bool typed_row = line->act == Act::kName || line->act == Act::kHostPort ||
@@ -3266,7 +3309,7 @@ void Menu::WhoCanJoinLines(std::vector<Line>& out) const {
                 }
                 out.push_back({Action("Change join password", typing_password ? Masked(new_password_) + "_" : Ph("Type")),
                                Act::kNewPassword,
-                               "A new join password, typed on the keyboard; Enter gives it to your game. Players who "
+                               "A new join password; Enter gives it to your game. Players who "
                                "join from now on need it; players already in stay. No spaces, at most 128 characters."});
             }
         }
@@ -3324,7 +3367,19 @@ void Menu::YourGameLines(std::vector<Line>& out, bool host) const {
 }
 
 const char* Menu::QuestionTitle() const {
+    if (question_act_ == Act::kLocalStart) return "Start the games?";
     return session_.hosting ? "Stop hosting?" : "Leave the game?";
+}
+
+bool Menu::LocalAsks() const {
+    return (local_.restart && local_.asked == 0 && !LocalAllRun()) || local_reshape_;
+}
+
+void Menu::LocalStartNow() {
+    local_placing_ = LocalAllRun();   // (the row's words while it works: what this press does)
+    request_ = Request{Request::Kind::kLocalStart,
+                       std::to_string(local_count_) + (std::exchange(local_reshape_, false) ? " " + Commas(local_.confirm)
+                                                                                                : std::string())};
 }
 
 void Menu::Ask(Act act) {
@@ -3359,6 +3414,9 @@ std::optional<Page> Menu::Opens(Act act) {
     case Act::kOpenCommands: return Page::kCommands;
     case Act::kOpenCustomize: return Page::kCustomize;
     case Act::kOpenFind: return Page::kFind;
+    case Act::kOpenNear: case Act::kOpenPublic: return Page::kFind;
+    case Act::kOpenAddress: return Page::kAddress;
+    case Act::kOpenFindOptions: return Page::kFindOptions;
     case Act::kOpenYourGame: return Page::kYourGame;
     case Act::kOpenInvite: return Page::kInvite;
     case Act::kOpenConnection: return Page::kConnection;
@@ -3384,7 +3442,11 @@ View Menu::Child(std::size_t row) const {
     if (!page) return {};
     Menu child = *this;   // (read only: a copy goes there; nothing is asked of the module)
     if (*page == Page::kRules) child.rules_from_ = page_;
-    child.Go(*page);
+    if (lines[row].act == Act::kOpenNear || lines[row].act == Act::kOpenPublic) {
+        child.Decide(lines[row].act);   // (its list: find_online_ as the row sets it)
+    } else {
+        child.Go(*page);
+    }
     child.request_.reset();
     return child.view();
 }
@@ -3392,7 +3454,7 @@ View Menu::Child(std::size_t row) const {
 bool Menu::Paste(std::string_view text) {
     const bool join_after = std::exchange(paste_join_, false);
     const bool used = PasteText(text);
-    if (join_after && page_ == Page::kJoin && !typing_ && note_.empty()) {   // (Paste code and join: one press)
+    if (join_after && page_ == JoinForm() && !typing_ && note_.empty()) {   // (Paste code and join: one press)
         const auto lines = Lines();
         if (selected_ < lines.size() && lines[selected_].act == Act::kJoinNow && !lines[selected_].row.fixed) {
             Decide(Act::kJoinNow);
