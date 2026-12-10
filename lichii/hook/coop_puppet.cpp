@@ -8,6 +8,7 @@
 #include "coop_emote.h"
 #include "coop_local_game.h"
 #include "coop_native_guard.h"  // row 11 G1: remote copies off the contact queries
+#include "coop_ocarina_sound.h"  // design-ocarina-songs-heard: OwnOcarinaUser (the receiver's one-user line)
 #include "coop_move_probe.h"    // row 11 animations: the character controller chain (NativeGravity)
 #include "coop_look_share.h"
 #include "coop_form_copies_game.h"  // anim-sync P4: PoseTargets (their form copies take their form's pose)
@@ -22,6 +23,7 @@
 #include "coop_ride.h"   // anim-sync-all P1: PoseTargets (their horse copies take their horse poses)
 #include "coop_spawn.h"  // row 343: CastFieldStandIn, PushFieldCast
 #include "coop_platform_carry.h"
+#include "coop_status.h"  // design-enemy-status-looks P0c: the bodies line
 
 #include <algorithm>
 #include <atomic>
@@ -44,6 +46,10 @@
 namespace CoopPuppet {
 
 namespace {
+// The kinds of the Director's seen keys (CoopSeen::Key).
+constexpr std::uint32_t kSeenNote = 1;
+constexpr std::uint32_t kSeenActivity = 2;
+
 std::atomic<FairyOf>& TheFairyOf() {
     static std::atomic<FairyOf> of{nullptr};
     return of;
@@ -131,6 +137,7 @@ std::atomic<bool> g_our_throw{false};  // lift-throw-0131: main verb Throw on th
 // The head show call's cell (#91) between the gear pointers and the Ocarina notes' cells.
 static_assert(block::kHeadOwnerEu >= block::kGearPtr + 8 * kGearCount);
 static_assert(block::kHeadOwnerEu + 8 <= CoopPuppetSound::block::kHandle);
+static_assert(CoopPuppetSound::block::kLongEnd == block::kSize);  // design-ocarina-songs-heard: the long voices' cells end it
 namespace {
 // The head show call (#91, addr::kShowHeadArmor). LICHII_COOP_MASK_SHOW=0
 // leaves it out (a mask is then worn and not drawn, as before 0.11.6).
@@ -313,8 +320,9 @@ void Director::Say(const std::string& text) const {
 std::vector<Director::SlotView> Director::Slots() const {
     std::vector<SlotView> out;
     for (const auto& s : slots_) {
+        const Target* t = Wanted(s.number);
         out.push_back({s.number, s.phase, s.block, s.actor, s.actor_name, s.anim_name, s.strays.size(), s.native_parked, {},
-                       s.shown, s.seen});
+                       s.shown, s.seen, t != nullptr && t->anim ? t->anim->name : std::string()});
         for (const auto& stray : s.strays) {
             if (stray.actor != 0 && CoopNativePlayer::IsPlayerActor(stray.name)) out.back().stray_players.push_back(stray.actor);
         }
@@ -780,6 +788,8 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
         // (link sound), never left waiting for a Finish that cannot come.
         if (pending_ == Pending::sound) {
             slot.sound.pending = CoopPuppetSound::State::Step::none;
+        } else if (pending_ == Pending::long_sound) {
+            slot.long_sound.pending = CoopPuppetSound::LongState::Step::none;  // asked again
         } else if (pending_ == Pending::link_sound) {
             CoopLinkSound::Dropped(slot.link_sound);
         } else if (pending_ == Pending::link_effect) {
@@ -847,6 +857,15 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
         input_.targets.push_back(std::move(d));
     }
     if (after_lift_) FreshCopies();  // row 408: after the donors (a donor is a copy too), before anything is drawn this frame
+    // design-ocarina-songs-heard: the player's OCARINA_SOUNDs go to their own slot only (the sound is the game-wide
+    // Ocarina user's, not placed: once per player, never on a donor or a local co-op player's slot).
+    for (const auto& t : input_.targets) {
+        if (t.ocarina_sounds.empty() || t.number < 1 || t.number > coop::protocol::kMaxPlayers) continue;
+        for (auto& slot : slots_) {
+            if (slot.number != t.number) continue;
+            for (const auto& e : t.ocarina_sounds) CoopPuppetSound::PushLong(slot.long_sound, e);
+        }
+    }
     for (auto& t : input_.targets) {
         for (auto& slot : slots_) {
             if (slot.number == t.number && !t.sounds.empty()) {
@@ -933,6 +952,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1> pvp_actors{};  // LivePvpActor(): the same
     std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1> pvp_parked{};  // LivePvpParkedActor(): the same
     std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1> pvp_aim{};  // LivePvpAimActor(): the same (row 382)
+    std::array<CoopStatus::Body, coop::protocol::kMaxPlayers + 1> aim_kind{};  // design-enemy-status-looks P0c: its kind
     // LivePvpParkedActors(): the same (row 433): every parked _Pvp body of a player, in slot order, the first kPvpParkedMax.
     std::array<std::array<std::uint64_t, kPvpParkedMax>, coop::protocol::kMaxPlayers + 1> pvp_parked_all{};
     // (LivePvpParkedActor keeps its one body as before: a spare never takes the parked twin's or donor's place there.)
@@ -1247,6 +1267,17 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         } else {
                             CoopNativeGuard::SetStarter(slot.number, 0, 0);
                         }
+                        // Row 548: and its BSA, so its own PreAbyss (the void-out reaction) is answered as taken on
+                        // the action-verb wrap: a copy never judges its own fall. Not listed while our Link's BSA
+                        // cannot be read (never our Link's own).
+                        static_assert(CoopNativeGuard::kTableBsa == CoopBossNative::addr::kComponentBsa);
+                        std::uint64_t bsa = 0, local_bsa = 0;
+                        if (!(listed && local_table != 0 &&
+                              ReadValue(guest, table + CoopNativeGuard::kTableBsa, bsa) &&
+                              ReadValue(guest, local_table + CoopNativeGuard::kTableBsa, local_bsa) &&
+                              CoopNativeGuard::SetBsa(slot.number, bsa, local_bsa))) {
+                            CoopNativeGuard::SetBsa(slot.number, 0, 0);
+                        }
                         static std::uint32_t s_key_said = 0;  // bit n: player n's line logged (once a session)
                         const std::uint32_t bit = slot.number < 32 ? 1u << slot.number : 0u;
                         if ((starter == CoopNativeGuard::Starter::ours ||
@@ -1403,6 +1434,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         if (NativeShown(*t)) {
                             pvp_actors[slot.number] = slot.actor;
                             pvp_aim[slot.number] = slot.actor;  // row 382: drawn here, a target
+                            aim_kind[slot.number] = CoopStatus::Body::twin;
                         } else {
                             pvp_parked[slot.number] = slot.actor;
                             park_body(slot.number, slot.actor);
@@ -1466,7 +1498,10 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         // reverted) the pick-up fell from main 42/sub 43 to 40/0 a few frames in (owner-final3 B 72055-72071).
                         // design-form-damage D3 step 1: a formed player's hidden body is no target; their Foe is
                         // (SetFormFoes, at the end of the calc).
-                        if (t->show != Show::hide) pvp_aim[pvp_owner] = slot.actor;
+                        if (t->show != Show::hide) {
+                            pvp_aim[pvp_owner] = slot.actor;
+                            aim_kind[pvp_owner] = donor ? CoopStatus::Body::donor : CoopStatus::Body::puppet;
+                        }
                     }
                 }
                 // Issue 194 (coop_snap.h): a held puppet (their cutscene) follows their
@@ -1508,7 +1543,13 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                 if (anim_ && their != slot.their_anim) {
                     Say("P" + std::to_string(slot.number) + " their command '" + their + "'");
                 }
+                const std::uint8_t seen_player = SeenPlayer(slot);
+                if (seen_player != 0 && their != slot.their_anim && !their.empty() && t->show != Show::hide &&
+                    seen_.First(CoopSeen::Key(seen_player, kSeenActivity, CoopSeen::Hash(their)))) {
+                    Seen(CoopSeen::Activity(seen_player, their));  // once per command per player
+                }
                 slot.their_anim = their;
+                const bool was_held = slot.ocarina_hand.Held();
                 const std::string hand = slot.ocarina_hand.Step(
                     [&guest](std::uint64_t a) -> std::optional<std::uint64_t> {
                         std::uint64_t w = 0;
@@ -1520,6 +1561,14 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         CoopOcarina::HandBind::Playing(their.empty() ? slot.anim_name : their));
                 if (!hand.empty()) {
                     Say("P" + std::to_string(slot.number) + " " + hand + " ('" + their + "')");
+                }
+                if (seen_player != 0 && !was_held && slot.ocarina_hand.Held()) {
+                    Seen(CoopSeen::OcarinaHand(seen_player));
+                } else if (seen_player != 0 && was_held && !slot.ocarina_hand.Held()) {
+                    // Put away: the next play logs its notes again.
+                    for (std::uint64_t note = 0; note < 32; ++note) {
+                        seen_.Forget(CoopSeen::Key(seen_player, kSeenNote, note));
+                    }
                 }
             }
             break;
@@ -1549,8 +1598,9 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     // design-form-damage D3 step 1: a formed player's live Foe (CoopFormCopiesGame, PvP on) is their shown hit body and
     // their lock-on target; the _Pvp body that held the place is parked (CopyLives holds it, the lock-on lets go of it).
     for (std::size_t n = 1; n < pvp_actors.size(); ++n) {
-        const FoeBodies::Swap swap =
-            FoeBodies::Apply(form_foe_[n].load(std::memory_order_relaxed), pvp_actors[n], pvp_parked[n], pvp_aim[n]);
+        const std::uint64_t foe = form_foe_[n].load(std::memory_order_relaxed);
+        const FoeBodies::Swap swap = FoeBodies::Apply(foe, pvp_actors[n], pvp_parked[n], pvp_aim[n]);
+        if (foe != 0) aim_kind[n] = CoopStatus::Body::foe;
         if (swap.parked != 0) park_body(static_cast<std::uint8_t>(n), swap.parked);
     }
     NoCopyFrame(live, now_ms);  // row 469
@@ -1569,6 +1619,17 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
         std::lock_guard lock(g_aim_mutex);
         for (std::size_t n = 0; n < aim_at.size(); ++n) {
             if (aim_at[n]) g_aim_shown[n] = ShownAt{*aim_at[n], std::max<std::uint64_t>(now_ms, 1)};
+        }
+    }
+    if (this == g_main_director.load(std::memory_order_relaxed)) {
+        // design-enemy-status-looks P0c (U4): whether each kind of shown body has a Condition component (log only;
+        // read only when a player's shown body or its kind changes).
+        static CoopStatus::Bodies bodies;  // (the main director's frame only)
+        for (std::size_t n = 1; n < pvp_aim.size(); ++n) {
+            if (const auto line = bodies.Note(guest, static_cast<std::uint8_t>(n), pvp_aim[n],
+                                              pvp_aim[n] != 0 ? aim_kind[n] : CoopStatus::Body::none)) {
+                Say(*line);
+            }
         }
     }
     for (std::size_t n = 0; n < pvp_parked_all.size(); ++n) {
@@ -1668,6 +1729,20 @@ void Director::NoCopyFrame(std::uint32_t live, std::uint64_t now_ms) {
     no_copy_mask_.store(mask, std::memory_order_relaxed);
 }
 
+// A seen line for the slot's tunic and boots when they (or its age) changed since the last one.
+void Director::SeenGear(Slot& slot) {
+    const std::uint8_t player = SeenPlayer(slot);
+    if (player == 0 || (slot.equip_index != kGearArmor && slot.equip_index != kGearBoots)) return;
+    const bool adult = CoopPuppetBody::AdultName(slot.actor_name);
+    const std::string tunic = slot.worn[kGearArmor].empty() ? "none" : slot.worn[kGearArmor];
+    const std::string boots = slot.worn[kGearBoots].empty() ? "none" : slot.worn[kGearBoots];
+    std::uint64_t key = CoopSeen::Hash(tunic + "|" + boots + (adult ? "|adult" : "|child"));
+    if (key == 0) key = 1;
+    if (key == slot.seen_gear) return;
+    slot.seen_gear = key;
+    Seen(CoopSeen::Gear(player, adult, tunic, boots));
+}
+
 void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) {
     if (pending_ == Pending::own_state) {
         // Its own clock: the hook's reader compares it with its own (coop_puppet_own.h).
@@ -1695,6 +1770,8 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
             slot.block = result;
             slot.phase = Phase::idle;
             Say(who + ": block at " + Hex(result));
+            // design-ocarina-songs-heard: listed at once (a spare is listed when it first plays an Ocarina sound).
+            if (slot.number < kFreshBase) ListBlock(slot);
         }
         break;
     case Pending::create:
@@ -1848,6 +1925,7 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
             slot.head_show = (result & 0xff) != 0 && ShowHeadArmor();   // then shown (#91)
             slot.head_hair_back = false;   // (the show call moves the hair for the new piece)
         }
+        SeenGear(slot);
         break;
     case Pending::unequip: {
         const std::size_t i = slot.equip_index;
@@ -1861,6 +1939,7 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
                 slot.head_hair_back = slot.head_shown;   // the hair as without a mask (#91)
                 slot.head_shown = false;
             }
+            SeenGear(slot);
         } else {
             // Refused: the next Equip makes the puppet again without it.
             Say(who + " takes off " + kGearNames[i] + " '" + slot.worn[i] +
@@ -1948,8 +2027,19 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
         slot.self_throw_kind = 0;
         if (result != 0) ReadValue(guest, result, slot.self_throw_kind);
         break;
-    case Pending::sound:
+    case Pending::sound: {
+        // (this path starts only the Ocarina notes, t.ocarina: their other sounds are Pending::link_sound)
+        const bool emitted = slot.sound.pending == CoopPuppetSound::State::Step::emit;
         CoopPuppetSound::Finish(slot.sound, result, who, [this](const std::string& line) { Say(line); });
+        const std::uint8_t player = SeenPlayer(slot);
+        if (emitted && player != 0 && slot.sound.sounding != 0 &&
+            seen_.First(CoopSeen::Key(player, kSeenNote, slot.sound.sounding))) {
+            Seen(CoopSeen::OcarinaNote(slot.sound.sounding, player));  // once per note per hold
+        }
+        break;
+    }
+    case Pending::long_sound:
+        CoopPuppetSound::FinishLong(slot.long_sound, result, now_ms, who, [this](const std::string& line) { Say(line); });
         break;
     case Pending::flame:
         CoopPuppetFlame::Finish(slot.flame, result, who, [this](const std::string& line) { Say(line); });
@@ -2132,6 +2222,9 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
         // Row 445: a PvP mode change (downed / up again) keeps this actor drawn while its spare is made (FreshCopies).
         if (!PvpHold(slot, t, input_.scene) && !KindSwapping(slot) && (t == nullptr || t->actor != slot.actor_name ||
                                                  input_.scene != slot.scene || slot.remake)) {
+            // design-ocarina-songs-heard: its player's long Ocarina sounds stop before the copy goes (they play on
+            // the game-wide Ocarina user, not on the copy: they would outlive it). Asked again until none sounds.
+            if (auto c = OcarinaLongCall(slot, nullptr, guest, now_ms)) return c;
             // lift-model: a copy our Link's Lifter holds is let go by the game before it is deleted.
             if (LetGoFirst(slot, guest, false, "deleted")) {
                 return LetGoCall(slot);  // (the delete is asked again on a later frame)
@@ -2218,6 +2311,7 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             if (slot.body_move) return Move(slot, guest);
             if (!RemoteNative(slot) || t == nullptr) return std::nullopt;  // a local co-op player's: its own game's
             if (auto c = Equip(slot, *t, guest, now_ms)) return c;
+            if (auto c = OcarinaLongCall(slot, t, guest, now_ms)) return c;  // design-ocarina-songs-heard
             // Row 510: their sounds and effects on their real Player while it is shown, as on a puppet (HeardCall); a
             // parked one plays none (their donor stands in and is heard), and their Navi's keys stay on this, their
             // own slot, either way (NaviKeysCall).
@@ -2263,6 +2357,8 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             Say("our sound user " + Hex(our_user_named_) + " is '" +
                 (our_user_named_ != 0 ? CoopPuppetSound::UserName(guest, our_user_named_) : std::string()) + "'");
         }
+        // design-ocarina-songs-heard: their songs played back (stopped while hidden or far, so before the show test).
+        if (auto c = OcarinaLongCall(slot, t, guest, now_ms)) return c;
         if (t->show != Show::hide) {
             if (auto c = HeardCall(slot, *t, guest, now_ms)) return c;
             if (auto c = NaviKeysCall(slot, guest, now_ms)) return c;
@@ -2754,9 +2850,43 @@ std::optional<Call> Director::Dress(Slot& slot, const Target& target, Guest& gue
 // real Player's branch of Next returned before these, so a walking player (shown by their real Player since 0.13.2)
 // was heard with none of their relayed footsteps, voice or effects, and Nayru's Love carried onto it
 // (HeldEffectsSlot) never started. A name the body already plays itself is not started again (AlreadyPlaying).
+std::optional<Call> Director::OcarinaLongCall(Slot& slot, const Target* t, Guest& guest, std::uint64_t now_ms) {
+    auto& s = slot.long_sound;
+    if (!OcarinaSoundOn() || slot.number < 1 || slot.number > coop::protocol::kMaxPlayers || slot.block == 0) {
+        return std::nullopt;  // (a local co-op player's slot: its game's own Ocarina is heard there)
+    }
+    if (s.queue.empty() && !s.sounding() && s.step == CoopPuppetSound::LongState::Step::none &&
+        s.pending == CoopPuppetSound::LongState::Step::none) {
+        return std::nullopt;  // nearly every frame
+    }
+    ListBlock(slot);
+    const std::string who = "P" + std::to_string(slot.number);
+    const bool hear = t != nullptr && t->ocarina_heard;
+    const bool silence = t == nullptr || t->ocarina_silence;
+    auto c = CoopPuppetSound::NextLong(s, slot.sound, guest, input_.main_base, slot.actor, slot.block, now_ms, hear,
+                                       silence, t == nullptr ? "its copy goes" : "hidden or past 40 m",
+                                       CoopOcarinaSound::OwnOcarinaUser(), who,
+                                       [this](const std::string& line) { Say(line); });
+    if (c) pending_ = Pending::long_sound;
+    return c;
+}
+
+void Director::ListBlock(Slot& slot) {
+    if (slot.block_listed || slot.block == 0) return;
+    if (CoopPuppetSound::AddBlock(slot.block)) {
+        slot.block_listed = true;
+    } else if (!blocks_full_said_) {
+        blocks_full_said_ = true;
+        Say("P" + std::to_string(slot.number) + ": the puppet block list is full (" +
+            std::to_string(CoopPuppetSound::kBlocksMax) + "): block " + Hex(slot.block) +
+            " not listed, so an Ocarina replay from it could be sent again (said once)");
+    }
+}
+
 std::optional<Call> Director::HeardCall(Slot& slot, const Target& t, Guest& guest, std::uint64_t now_ms) {
     const std::string who = "P" + std::to_string(slot.number);
     const auto say = [this](const std::string& line) { Say(line); };
+    if (OcarinaSoundOn()) ListBlock(slot);  // design-ocarina-songs-heard: its note replays are never re-sent
     if (VoiceLines()) {
         CoopPuppetSound::LogPlaying(slot.sound, guest, slot.actor, now_ms, who, say);
     }
@@ -7258,13 +7388,14 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
             coop::host::name_of(r.anim);
         Show show = Show::show;
         const char* why = "";
-        switch (coop::host::visibility(in.scene, local_event, theirs, r.status, anim)) {
+        // Issue 86: a downed player's crawl is shown (DBNO's own crawl in the open); only a crawlspace hides.
+        switch (coop::host::visibility(in.scene, local_event, theirs, r.status, anim, r.downed)) {
         case coop::host::Visibility::hide:
             if (!coop::host::same_place(in.scene, theirs)) {
                 continue;  // not here: no puppet (one made is deleted)
             }
-            show = Show::hide;  // our cutscene: kept, out of sight
-            why = "our cutscene";
+            show = Show::hide;  // our cutscene or their crawlspace: kept, out of sight
+            why = local_event ? "our cutscene" : "crawlspace";
             break;
         case coop::host::Visibility::ride:
             // Issue 199: shown in its riding animation; CoopRide draws a
@@ -7432,6 +7563,11 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
         t.lit = r.lit;
         t.ocarina = r.ocarina;
         t.effects_heard = show != Show::hide && CoopLinkSound::InHearing(position, r.position);
+        // design-ocarina-songs-heard: their songs start under the Link-sound rule, and stop when hidden or past 40 m.
+        t.ocarina_sounds = r.ocarina_sounds;
+        t.ocarina_heard = t.effects_heard;
+        t.ocarina_silence =
+            show == Show::hide || !CoopPuppetSound::Within(position, r.position, CoopPuppetSound::kLongKillDistance);
         if (t.effects_heard) {
             t.sounds = r.sounds;  // too far, or out of sight: not heard
         } else {
@@ -8249,6 +8385,8 @@ std::unique_ptr<Planner> g_planner;  // the present thread only
 std::mutex g_formed_mutex;
 std::set<std::uint8_t> g_formed;      // (g_formed_mutex)
 std::set<std::uint8_t> g_formed_said;  // the present thread only
+// Seen lines (#86): why each remote player was last hidden or held here ("" shown). The present thread only.
+std::map<std::uint8_t, std::string> g_seen_away;
 
 // Each remote player's newest animation, from the network thread.
 struct Received {
@@ -8268,6 +8406,7 @@ std::array<std::optional<std::uint8_t>, kNumbers> g_lit;    // the same; guarded
 std::array<std::optional<std::uint32_t>, kNumbers> g_color; // the same; guarded
 std::optional<std::uint32_t> g_own_color;                    // ours; guarded
 std::array<CoopPuppetSound::Wanted, kNumbers> g_ocarina;  // the same; guarded (issue 152)
+std::array<std::vector<CoopPuppetSound::LongEvent>, kNumbers> g_ocarina_sounds;  // the same; guarded (OCARINA_SOUND)
 std::array<std::vector<CoopLinkSound::Sound>, kNumbers> g_sounds;  // the same; guarded (LINK_SOUND)
 CoopEmote::Holds g_emotes;                                  // guarded (EMOTE, coop_emote.h)
 std::array<std::uint32_t, kNumbers> g_emote_serials{};      // goes up with each EMOTE; guarded
@@ -8337,6 +8476,7 @@ void OnEvent(const coop::net::Event& event) {
         g_lit = {};
         g_color = {};
         g_ocarina = {};
+        g_ocarina_sounds = {};
         g_sounds = {};
         g_emotes.ClearAll();
         g_emote_serials = {};
@@ -8349,6 +8489,7 @@ void OnEvent(const coop::net::Event& event) {
         g_lit[event.player].reset();
         g_color[event.player].reset();
         g_ocarina[event.player] = {};
+        g_ocarina_sounds[event.player].clear();
         g_sounds[event.player].clear();
         g_emotes.Clear(event.player);
     } else if (event.kind == EventKind::player_equip && event.player != 0 &&
@@ -8378,6 +8519,26 @@ void OnEvent(const coop::net::Event& event) {
         std::lock_guard lock(g_anim_mutex);
         auto& w = g_ocarina[note->player_number];
         w = CoopPuppetSound::Wanted{note->note, w.serial + 1, now_ms};
+    } else if (const auto* song = std::get_if<coop::protocol::OcarinaSound>(&event.message);
+               event.kind == EventKind::message && song != nullptr) {
+        // design-ocarina-songs-heard: a player's song played back. Only another game's player (a local co-op
+        // player's is heard from this game itself), never a formed player's (their form's copy is shown).
+        const std::uint8_t n = song->player_number;
+        if (n == 0 || n > coop::protocol::kMaxPlayers || n >= g_ocarina_sounds.size()) {
+            return;
+        }
+        {
+            std::lock_guard lock(g_formed_mutex);
+            if (g_formed.contains(n)) return;
+        }
+        const auto now_ms = static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now().time_since_epoch())
+                .count());
+        std::lock_guard lock(g_anim_mutex);
+        auto& queue = g_ocarina_sounds[n];
+        if (queue.size() >= CoopPuppetSound::kLongQueueMax) queue.erase(queue.begin());
+        queue.push_back(CoopPuppetSound::LongEvent{song->id, song->what, now_ms});
     } else if (const auto* sound = std::get_if<coop::protocol::LinkSound>(&event.message);
                event.kind == EventKind::message && sound != nullptr) {
         if (sound->player_number == 0 || sound->player_number >= g_sounds.size()) {
@@ -8949,9 +9110,16 @@ void TakeSounds(std::vector<Remote>& remotes) {
     for (auto& r : remotes) {
         if (r.number < g_sounds.size()) {
             r.sounds = std::exchange(g_sounds[r.number], {});
+            r.ocarina_sounds = std::exchange(g_ocarina_sounds[r.number], {});
         }
     }
 }
+
+namespace {
+std::atomic<std::uint32_t> g_downed_players{0};  // SetDownedPlayers
+}  // namespace
+
+void SetDownedPlayers(std::uint32_t bits) { g_downed_players.store(bits, std::memory_order_relaxed); }
 
 void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
              const std::optional<Vec3>& position, bool local_event,
@@ -8960,6 +9128,10 @@ void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
         return;  // puppets are off
     }
     std::vector<Remote> remotes = Collect(session, server_now_us);
+    {
+        const std::uint32_t downed = g_downed_players.load(std::memory_order_relaxed);
+        for (auto& r : remotes) r.downed = r.number < 32 && (downed & (1u << r.number)) != 0;
+    }
     TakeSounds(remotes);  // the one hand-out of the received sounds: every other Collect caller leaves them
     {
         // One log line when a puppet starts playing an emote (its serial is the emote's own: kEmoteSerialBase up).
@@ -9016,6 +9188,36 @@ void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
             g_director->Note("form copy: player " + std::to_string(n) + " shown again (their form's copy is gone)");
             return true;
         });
+    }
+    {
+        // Seen lines (#86): a player hidden for being in another area or for our cutscene, held for theirs, and
+        // shown again, as the Planner decided it (coop::host::visibility, the targets' show). Never while either
+        // scene is unknown (a load) or the player has no target yet; no "shown" when one first appears.
+        std::set<std::uint8_t> present;
+        for (const auto& r : remotes) {
+            if (r.number == 0 || r.number >= kDonorBase) continue;
+            present.insert(r.number);
+            if (!scene || scene->empty() || !r.scene || r.scene->empty()) continue;
+            std::string why;  // "": shown
+            if (!coop::host::same_place(std::optional<std::string_view>(*scene),
+                                        std::optional<std::string_view>(*r.scene))) {
+                why = "other area";
+            } else {
+                const auto t = std::find_if(input.targets.begin(), input.targets.end(),
+                                            [&](const Target& t) { return t.number == r.number; });
+                if (t == input.targets.end()) continue;  // (faded out or not planned yet: no change)
+                // Hidden: the Planner's why ("our cutscene", "crawlspace", or HideFormed's kFormHiddenWhy: before,
+                // every hide read "our cutscene", so a formed player or a crawl gave a false proof of that row).
+                why = t->show == Show::hide ? (*t->why ? t->why : "our cutscene")
+                      : t->show == Show::hold ? "their cutscene" : "";
+            }
+            const auto it = g_seen_away.find(r.number);
+            const std::string line =
+                CoopSeen::HideChange(it != g_seen_away.end() ? &it->second : nullptr, why, r.number);
+            g_seen_away[r.number] = why;
+            if (!line.empty()) g_director->Seen(line);
+        }
+        std::erase_if(g_seen_away, [&](const auto& e) { return !present.contains(e.first); });  // left: no line
     }
     input.made_ms = now_ms;
     StampDrawing(input, now_ms);

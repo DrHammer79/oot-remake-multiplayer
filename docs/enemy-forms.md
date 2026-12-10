@@ -4,7 +4,7 @@ Status: ON again for 0.13.2 (owner 2026-12-03: "throw in everything you have bui
 enemies"). Out of 0.13.0 and 0.13.1 (forms-off-0131, owner 2026-12-01). The redo (full control, no enemy AI, the native swap screen,
 icons) is in: the CMake option `COOP_ENEMY_FORMS_BUILT` (lichii/hook/core.cmake, hookshot/CMakeLists.txt) now defaults
 to ON, so `CoopEnemyForms::kBuilt` is `true` and the kit's pack is made with `--enemy-forms`. Forms are off until the player turns
-them on: Mods > Enemy forms (off by default; in co-op the host's switch is everyone's, no restart; after leaving, your own again) turns them on; `LICHII_COOP_ENEMY_FORMS` `0` / `1` overrides it for test runs.
+them on: Mods > Enemy forms (**experimental**, off by default; in co-op the host's switch is everyone's, no restart; after leaving, your own again) turns them on; `LICHII_COOP_ENEMY_FORMS` `0` / `1` overrides it for test runs.
 
 ## The goal
 
@@ -147,6 +147,31 @@ forward.
 | Stalfos (`CoopForm_Stalfos`) | both | Run | BasicAttack | Jump | BackStep | 3, 4, 8, 9, 13, 22, 40, 78, 80, 95, 112 |
 | Wolfos (`CoopForm_Wolfos`) | both | Walk, Run | BasicAttack | Jump | BackFlip | 1, 4, 9, 10, 13, 22, 31, 40, 80, 95, 112, ... |
 
+### The jump button and the status effects (owner 12-09, fix-owner8-form-attacks)
+
+Owner: "All jumps/ jump attacks should be mapped to the jump button. jump takes priority if a form has both. just set
+the jump attack to smth else." A is every form's jump. The plain Jump of the Stalfos, both Wolfos, the Dinolfos and the
+Lizalfos needs a target (its AI module works out a place behind the target actor), so A asks it only while ZL holds a
+target; without one A asks the kind's own jump that needs none:
+
+| Kind | A, no target | A, ZL on a target | the jump attack (not on A) |
+|---|---|---|---|
+| Stalfos | JumpAttack:Chance (its only jump without a target) | Jump | ZR JumpAttack:Chance |
+| Wolfos, White Wolfos | StepJump (also R + forward) | Jump | ZR Jump:ToBehind (target) |
+| Dinolfos, Lizalfos | StepJump (also R + forward) | Jump | Lizalfos: ZR Jump:Bend (target) |
+| Tektite blue, red | Jump (its first big jump) | Jump | B / Y (the hop that hits) |
+| Big Octo | Jump | Jump | - |
+| Torch Slug | BasicAttack (its leap, also B / Y) | BasicAttack | - |
+
+Stalchild, Baby Dodongo and Freezard keep A as their sink / rise; the other kinds have no jump.
+
+A formed player's attacks put the enemy's own status on the player they hit (PvP on, the victim's Foe copy), as the
+enemy's AttackParam element says: the White Wolfos' claws and the Freezard's breath FREEZE (the Player's own
+`Frozen`, 65 frames, out of it by `BreakFrozen`), the Torch Slug's attacks and the Dodongo's breath BURN (`Combust`,
+65 frames), the ReDead / Gibdo scream PARALYSES (`SleepParalysis`, 210 frames, no heart lost; within 5.5 m, 45
+degrees of its facing, one floor). Each is held as the Deku Nut's stun is (`coop_pvp_stun.h` Reaction): a hit ends
+it early, as in the game. Dodongo and Baby Dodongo bites (Bomb) and every other attack only take hearts.
+
 The Stalchild stays exactly as P1 shipped it: its Run is kept although none of its AI asks Run
 (`enemy_forms.P1_KEPT`, checked against its action root only). The Moblin with club is not a kind: its AI asks only Wait, Search and BasicAttack, so nothing it asks moves it.
 
@@ -190,19 +215,26 @@ factors and the game's own distance). Leave rules are the same for every kind.
   0x800 when the death's param bool +0x99 is 1; 0x94ba80 then reads the param's +0x157 (IsIncrementDefeatedNumOnDeath)
   and +0xf0 (the hash) and adds 1 through main+0x1100a00. No step checks who killed the enemy, so a kill made while
   in a form counts as the player's with no help of ours.
-- Until a kind's counter reaches its number: holding the left stick in does nothing of ours (StickArmed false: the button is the
-  game's as with forms off) and a start is refused (`not now: not enough kills of this kind on this save yet`).
+- Until a kind's counter reaches its number it cannot be taken: the menu (hold the left stick in) still lists it after
+  the unlocked kinds with its count ("Stalchild  0/50"; kinds not killed yet last), so a save with nothing killed
+  opens the menu on Link and shows what to beat; a pick of such a slot does nothing, and a start is refused
+  (`not now: not enough kills of this kind on this save yet`). With no form in the menu at all (no count read, or
+  the pack has none) the left stick press stays the game's.
   Counters are read every 500 ms; the log says `unlocked kinds (kills/needed on this save): Enemy_Wolfos 8/8, ...`
-  on each change. With `LICHII_COOP_FORMS_ALL=1` the load's `form unlock notice: baseline` line also lists where
+  on each change. With every form open (the default) the load's `form unlock notice: baseline` line also lists where
   each kind not yet earned stands (`would unlock at: Enemy_Wolfos 2/8, ...`).
 - A kill that lands in another game (an enemy that game owns, killed by our hit) raises that game's counter, not
   ours: that game sends KILL_CREDIT (forms-sync-342) and `CoopEnemyFormsUnlock::Credit` sets it 0 -> 1 here through
   the Int's queued set, only while it is 0 (a copy's own death here already counts; a credit twice writes once). That
   is the only save change of ours. Credits still waiting when the save leaves (title, load) are dropped.
 - With the forms off (Mods > Enemy forms, or `LICHII_COOP_ENEMY_FORMS=0`) nothing is read or written.
-- `LICHII_COOP_FORMS_ALL=1` (or `on`): every kind is offered from the start, no kill needed, and nothing is written
-  to the save (the log says `unlocked kinds (all: LICHII_COOP_FORMS_ALL=1, no kill needed): ...`). Off unless set.
-  The normal kit never sets it; the rc builder puts that line in the owner's playtest kit's `coop-options.ini` only.
+- Every form open (first forms build, owner 2026-12-04): with the forms on, every kind is offered from the start, no
+  kill needed, and nothing is written to the save (the log says `unlocked kinds (all forms open, no kill needed; ...)`).
+  `LICHII_COOP_FORMS_ALL=0` (or `off`) keeps the kill gate above (its tests). With the forms off nothing changes.
+- Owner kits, every form unlocked in the save itself: `tools/autotest/forms_unlock_saves.py ROOT [ROOT ...]` (games
+  closed) raises each kind's counter in every `slot_NN/progress.sav` under ROOT to its kind's number (never lowers
+  one; a second run changes nothing) after a copy to `ROOT/forms-unlock-backup/<time>/`. ROOT is a Longshot 4 kit
+  home (`profile*/saves/save*/...`) or a Longshot 3 game (`user/save/...`); `--check` only reports.
 
 ## Co-op: the others see the enemy (P3, `lichii/hook/coop_form_copies.h`, `coop_form_copies_game.h`)
 

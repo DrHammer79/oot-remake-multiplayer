@@ -13,6 +13,7 @@
 
 #include "coop_boss_native.h"
 #include "coop_puppet.h"
+#include "coop_pvp_stun.h"
 
 namespace CoopPvpStunGame {
 
@@ -20,7 +21,10 @@ namespace CoopPvpStunGame {
 // is on (phase 2: the form's input door is shut instead, nothing asked of the hidden Link). False: refused (one runs,
 // or the stun mercy): the strike is answered `invincible`.
 // `after_hit` (phase 4): a boomerang's stun after its hit (its flinch passes once within kPvpHitWaitMs).
-bool Start(std::uint8_t attacker, std::uint32_t seq, bool form = false, bool after_hit = false);
+// fix-owner8-form-attacks: `reaction`, the Player state the round holds (coop_pvp_stun.h RuleOf: a Foe copy's scream,
+// ice or fire hit; Paralyze for the PvP strikes as before).
+bool Start(std::uint8_t attacker, std::uint32_t seq, bool form = false, bool after_hit = false,
+           CoopPvpStun::Reaction reaction = CoopPvpStun::Reaction::paralyze);
 // Whether a new stun would be refused now (one runs, or the stun mercy).
 bool Refuses();
 bool On();
