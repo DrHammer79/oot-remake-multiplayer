@@ -56,10 +56,14 @@ Plugs ReadPlugs(const std::vector<CoopLogicProbe::Plug>& plugs) {
 std::vector<std::uint64_t> Looker::Tick(const std::vector<Sight>& seen, std::uint64_t now_ms,
                                         std::vector<std::string>& notes) {
     std::vector<std::uint64_t> out;
-    std::map<std::array<int, 3>, State> kept;
+    std::map<std::array<int, 3>, bool> here;
+    for (const Sight& s : seen) here[Place(s.at)] = true;
+    for (auto& [place, st] : places_) {
+        if (!here.count(place)) st.since_ms = 0;  // unseen (its respawn, its room away): settles again; tried is kept
+    }
     for (const Sight& s : seen) {
         const auto place = Place(s.at);
-        State st = places_.count(place) ? places_[place] : State{};
+        State& st = places_[place];
         // Our switch is pressed by our own AI (OnState 1 and nobody else holds it), or its saved input is off: no
         // look to give. Our own Link on it: our own press, the game's own way.
         const bool want = s.boot == true && (s.on == false || (s.on == true && s.held)) && !s.ours;
@@ -80,14 +84,17 @@ std::vector<std::uint64_t> Looker::Tick(const std::vector<Sight>& seen, std::uin
                                 "until the room loads again");
             }
         }
-        kept[place] = st;
     }
-    places_ = std::move(kept);  // a switch not seen (its room unloaded) is forgotten: a load brings it in pressed
     return out;
 }
 
-void Presser::Want(std::vector<CoopSwitchLook::Want> wants, std::uint64_t main) {
+void Presser::Want(std::vector<CoopSwitchLook::Want> wants, std::uint64_t main, const std::string& scene) {
     std::lock_guard lock(mutex_);
+    if (scene != scene_) {
+        scene_ = scene;
+        looker_.Clear();
+        pending_.clear();
+    }
     wants_ = std::move(wants);
     main_ = main;
 }

@@ -87,14 +87,26 @@ TEST_CASE("switch look: our own press and a switch already down are left alone")
     CHECK(looker.Tick({held}, 10000 + kSettleMs, notes).size() == 1);
 }
 
-TEST_CASE("switch look: a room left and loaded again starts over") {
+TEST_CASE("switch look: one pulse per visit, even when the respawn leaves a gap or it stays up") {
     Looker looker;
     std::vector<std::string> notes;
     CHECK(looker.Tick({Seen(0xa0, true, false)}, 0 + 1, notes).empty());
     CHECK(looker.Tick({Seen(0xa0, true, false)}, kSettleMs + 1, notes).size() == 1);
+    // The pulse's own respawn: a tick without it, then a new actor at the same place, still up (review-0141).
     CHECK(looker.Tick({}, 2000, notes).empty());
-    CHECK(looker.Tick({Seen(0xc0, true, false)}, 3000, notes).empty());
-    CHECK(looker.Tick({Seen(0xc0, true, false)}, 3000 + kSettleMs, notes).size() == 1);
+    for (std::uint64_t t = 3000; t < 20000; t += 100) {
+        CHECK(looker.Tick({Seen(0xc0, true, false)}, t, notes).empty());
+    }
+    // Another player keeps standing on it: no loop either.
+    Sight held = Seen(0xd0, true, true);
+    held.held = true;
+    for (std::uint64_t t = 20000; t < 30000; t += 100) {
+        CHECK(looker.Tick({held}, t, notes).empty());
+    }
+    // A new scene (Clear): the switch gets its try again.
+    looker.Clear();
+    CHECK(looker.Tick({Seen(0xe0, true, false)}, 40000, notes).empty());
+    CHECK(looker.Tick({Seen(0xe0, true, false)}, 40000 + kSettleMs, notes).size() == 1);
     // No RespawnTrigger to set: said, nothing pulsed.
     Looker other;
     Sight no = Seen(0xd0, true, false);

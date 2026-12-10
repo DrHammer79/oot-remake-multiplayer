@@ -15,7 +15,8 @@
 // So, once our switch's saved input reads 1 while its own OnState is 0 (or another player stands on it, so the
 // stander, not our AI, holds that OnState), we give its unwired RespawnTrigger input one pulse (the set-bool's own
 // store, coop_logic_set.h, as CoopEyeSwitch's unwired inputs; 0 put back the next frame): the switch is created again
-// and comes in the way a room load brings it, pressed. One try per placement per visit. Not when our own Link stands
+// and comes in the way a room load brings it, pressed. One pulse per placement per scene visit, never more (a switch
+// that does not come in pressed, or one another player keeps standing on, is not re-made again). Not when our own Link stands
 // on it (our own press: the game's own way), never in race mode, LICHII_COOP_SWITCH_LOOK=0 turns it off.
 // Held switches (no saved input) and the Ruto and forced-off kinds have no such input and are left alone.
 // No emulator code here: the decision (Looker) is pure (tests/lichii/switch_look_test.cpp).
@@ -80,7 +81,9 @@ private:
         std::uint64_t since_ms = 0;  // the saved input on, our press not seen, since (0: not now)
         bool tried = false;
     };
-    std::map<std::array<int, 3>, State> places_;  // by placement (decimetres): a respawned switch is a new actor
+    // By placement (decimetres): a respawned switch is a new actor at the same place. Kept while unseen (the pulse's
+    // own respawn leaves a gap), so a placement gets one pulse per scene visit at most; Clear on a scene change.
+    std::map<std::array<int, 3>, State> places_;
 };
 
 // The walk side: our step switches this walk (CoopLiftRide::Lift), who stands on which.
@@ -94,7 +97,8 @@ struct Want {
 // The calc thread: reads the wanted switches' plugs, asks the Looker, pulses (CoopCallers contract).
 class Presser {
 public:
-    void Want(std::vector<CoopSwitchLook::Want> wants, std::uint64_t main);
+    // `scene`: a new scene forgets the tries (a load brings its switches in pressed).
+    void Want(std::vector<CoopSwitchLook::Want> wants, std::uint64_t main, const std::string& scene);
     std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, bool after_call, std::uint64_t now_ms);
     std::vector<std::string> TakeNotes();
     void Clear();
@@ -103,6 +107,7 @@ private:
     std::mutex mutex_;
     std::vector<CoopSwitchLook::Want> wants_;
     std::uint64_t main_ = 0;
+    std::string scene_;
     std::vector<std::string> notes_;
     // The calc thread's own.
     Looker looker_;

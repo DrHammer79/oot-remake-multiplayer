@@ -3962,7 +3962,7 @@ public:
                 w.ours = std::find(ours.begin(), ours.end(), s.address) != ours.end();
                 wants.push_back(w);
             }
-            presser.Want(std::move(wants), main_);
+            presser.Want(std::move(wants), main_, *scene);
             for (const auto& line : presser.TakeNotes()) {
                 LOG_INFO(Core, "coop: {}", line);
             }
