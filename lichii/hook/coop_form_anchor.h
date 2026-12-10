@@ -378,6 +378,8 @@ public:
     std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest);
     void Answer(std::uint64_t result);
     bool Hidden() const { return hidden_; }
+    // fix-navi-form-choppy-0141: where Begin puts our Link this frame (LeadPlace of the form's place).
+    const std::array<float, 3>& PlaceAt() const { return place_at_; }
     // Our lock-on target this frame (set in Begin while a form is on, from the live lock SetLiveLock gave): the target
     // actor's id; none when no live lock, or it names our own form or our own hidden Link (logged).
     // design-forms-control-452 P3, design-fix-493-2 phase 1.

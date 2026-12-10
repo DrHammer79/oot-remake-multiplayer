@@ -552,6 +552,79 @@ TEST_CASE("navi pos P2: the own-form snapshot and the follow record") {
     CHECK(seen.Take().calls == 0);
 }
 
+TEST_CASE("fix-navi-form-choppy-0141: her slot root is answered with the form root Link was placed from") {
+    const std::array<float, 3> place_a{-54.13f, 96.65f, 44.26f}, form_a{-54.13f, 96.65f, 43.91f};
+    const std::array<float, 3> place_b{-53.81f, 96.65f, 44.26f}, form_b{-53.81f, 96.65f, 43.91f};
+    OwnForm form;
+    form.Publish(kOwn, form_b);
+    form.NotePlace(place_a, form_a);
+    form.NotePlace(place_b, form_b);
+    const auto got = form.Get();
+    REQUIRE(got);
+    CHECK(got->placed_count == 2);
+    bool matched = false;
+    SUBCASE("a slot root on last frame's placement: last frame's form root, not the newer published one") {
+        CHECK(FormRootFor(*got, place_a, &matched) == form_a);
+        CHECK(matched);
+        CHECK(FormRootFor(*got, place_b, &matched) == form_b);
+        CHECK(matched);
+    }
+    SUBCASE("a slot root no placement made (Link moved by the game): the published root, as P2") {
+        CHECK(FormRootFor(*got, std::array<float, 3>{-50.0f, 96.65f, 44.26f}, &matched) == form_b);
+        CHECK_FALSE(matched);
+    }
+    SUBCASE("Clear forgets every placement, a new form starts with none") {
+        form.Clear();
+        CHECK_FALSE(form.Get());
+        form.Publish(kOwn, kFormRoot);
+        REQUIRE(form.Get());
+        CHECK(form.Get()->placed_count == 0);
+        CHECK(FormRootFor(*form.Get(), place_a, &matched) == kFormRoot);
+        CHECK_FALSE(matched);
+    }
+    SUBCASE("only the last kOwnFormPlaced placements are kept, a broken one is never kept") {
+        form.NotePlace({0.0f, std::numeric_limits<float>::quiet_NaN(), 0.0f}, form_a);
+        for (std::size_t i = 0; i < kOwnFormPlaced; ++i) {
+            form.NotePlace({static_cast<float>(i), 0.0f, 0.0f}, {static_cast<float>(i), 1.0f, 0.0f});
+        }
+        const auto g = form.Get();
+        REQUIRE(g);
+        CHECK(g->placed_count == kOwnFormPlaced);
+        CHECK(FormRootFor(*g, place_a, &matched) == form_b);
+        CHECK_FALSE(matched);
+        CHECK(FormRootFor(*g, std::array<float, 3>{2.01f, 0.0f, 0.0f}, &matched) == std::array<float, 3>{2.0f, 1.0f, 0.0f});
+        CHECK(matched);
+    }
+    SUBCASE("the wrap's swap uses it: her slot (Link on place_a) reads form_a during the call") {
+        OwnFormFixture f;
+        f.m.Put(kSlot + addr::kSlotRoot, place_a);
+        OwnFormPlace p = *got;
+        p.link_id = kOwn;
+        REQUIRE(f.Enter(p));
+        CHECK(Root(f.m, kSlot) == form_a);
+        CHECK(f.held.placed);
+        CHECK(f.Leave());
+        CHECK(Root(f.m, kSlot) == place_a);
+    }
+}
+
+TEST_CASE("fix-navi-form-choppy-0141: the follow record counts placement answers and frames with two answers") {
+    FollowSeen seen;
+    seen.Note(kLinkRoot, kFormRoot, true, 7);
+    seen.Note(kLinkRoot, kFormRoot, true, 7);
+    seen.Note(kLinkRoot, std::array<float, 3>{0.0f, 0.0f, 0.0f}, false, 7);  // another root, same frame
+    seen.Note(kLinkRoot, kFormRoot, true, 7);                                 // the same frame counts once
+    seen.Note(kLinkRoot, std::array<float, 3>{1.0f, 0.0f, 0.0f}, true, 8);   // a new frame: a new root is fine
+    const auto s = seen.Take();
+    CHECK(s.calls == 5);
+    CHECK(s.placed == 4);
+    CHECK(s.mixed == 1);
+    const auto t = seen.Take();
+    CHECK(t.calls == 0);
+    CHECK(t.placed == 0);
+    CHECK(t.mixed == 0);
+}
+
 TEST_CASE("fix-navi-swap-0140: another player's drawn body not held by our ZL lock waits by our Link") {
     // P2 drawn 711 (aim) and parked twin 710; P3 drawn 900. No lock: both drawn bodies wait by our Link, after the parked.
     const std::vector<Candidate> all{{2, 711, false}, {2, 710, true}, {3, 900, false}, {3, 900, false},
@@ -579,6 +652,50 @@ TEST_CASE("fix-navi-swap-0140: her own pick of a drawn body (no ZL) is measured 
     CHECK(f.m.Byte(kSlot + 0x1000 + addr::kSlotAffiliation) == kPlayer);
     CHECK(f.Leave());
     CHECK(Root(f.m, kSlot + 0x1000) == body);
+}
+
+TEST_CASE("fix-navi-form-choppy-0141 round 2: a Player body in none of our lists waits by our Link, ours never") {
+    ParkedFixture f;
+    const auto rd = [&f](std::uint64_t a, void* o, std::size_t n) { return f.m.Read(a, o, n); };
+    const auto wr = [&f](std::uint64_t a, const void* i, std::size_t n) { return f.m.Write(a, i, n); };
+    const std::uint64_t slot = kSlot + 0x2000;
+    const std::array<float, 3> body{-8.2f, 97.0f, 47.9f};  // a body a character swap left, at its player's place
+    Slot(f.m, slot, kActorSlot, kPlayer, 0x342);
+    f.m.Put(slot + addr::kSlotRoot, body);
+    f.m.Put(slot + addr::kSlotRootB, body);
+    f.m.Put(slot + addr::kSlotAttention, std::array<float, 3>{body[0], body[1] + 0.6f, body[2]});
+    SUBCASE("measured from our Link during the call, put back after") {
+        REQUIRE(EnterStray(rd, wr, slot, kOwn, kLinkRoot, f.held));
+        CHECK(f.held.id == 0x342);
+        CHECK(f.held.parked);
+        CHECK(Root(f.m, slot) == kLinkRoot);
+        CHECK(f.m.Byte(slot + addr::kSlotAffiliation) == kPlayer);
+        CHECK(f.Leave());
+        CHECK(Root(f.m, slot) == body);
+    }
+    SUBCASE("our own Link, no id known (solo, PvP off), no home root, another byte, another kind: nothing") {
+        Slot(f.m, slot, kActorSlot, kPlayer, kOwn);
+        CHECK_FALSE(EnterStray(rd, wr, slot, kOwn, kLinkRoot, f.held));
+        Slot(f.m, slot, kActorSlot, kPlayer, 0x342);
+        CHECK_FALSE(EnterStray(rd, wr, slot, kNoId, kLinkRoot, f.held));
+        CHECK_FALSE(EnterStray(rd, wr, slot, kOwn, std::nullopt, f.held));
+        Slot(f.m, slot, kActorSlot, kEnemy, 0x342);
+        CHECK_FALSE(EnterStray(rd, wr, slot, kOwn, kLinkRoot, f.held));
+        Slot(f.m, slot, 1, kPlayer, 0x342);
+        CHECK_FALSE(EnterStray(rd, wr, slot, kOwn, kLinkRoot, f.held));
+        CHECK(f.m.writes == 0);
+        CHECK(Root(f.m, slot) == body);
+    }
+    SUBCASE("one slot held per thread") {
+        f.held.slot = kSlot;
+        CHECK_FALSE(EnterStray(rd, wr, slot, kOwn, kLinkRoot, f.held));
+    }
+    SUBCASE("the published id") {
+        OwnLink own;
+        CHECK(own.Get() == kNoId);
+        own.Publish(kOwn);
+        CHECK(own.Get() == kOwn);
+    }
 }
 
 TEST_CASE("fix-navi-swap-0140: in a form a parked slot is measured from the form's root, else our Link's") {
