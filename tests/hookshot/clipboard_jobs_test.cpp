@@ -20,6 +20,13 @@ std::optional<CoopClipboard::Done> WaitFor(CoopClipboard::Jobs& jobs, std::uint6
     return std::nullopt;
 }
 
+// What a job gives when nothing was done (OpenClipboard never opened, a copy that failed).
+CoopClipboard::Done Nothing() {
+    CoopClipboard::Done d;
+    d.ok = false;
+    return d;
+}
+
 }  // namespace
 
 TEST_CASE("clipboard jobs: a paste that blocks returns at once, the text arrives later") {
@@ -55,7 +62,7 @@ TEST_CASE("clipboard jobs: run in order, an unread clipboard and a throwing job 
     });
     const auto b = jobs.Add([&order] {
         order += "b";
-        return CoopClipboard::Done{};   // (OpenClipboard never opened: nothing)
+        return Nothing();   // (OpenClipboard never opened: nothing)
     });
     const auto c = jobs.Add([]() -> CoopClipboard::Done { throw std::runtime_error("x"); });
     const auto dc = WaitFor(jobs, c);
@@ -72,15 +79,15 @@ TEST_CASE("clipboard jobs: a result nobody asks for is not kept, the end does no
     std::shared_future<void> gate = release.get_future().share();
     {
         CoopClipboard::Jobs jobs;
-        const auto quiet = jobs.Add([] { return CoopClipboard::Done{true, std::nullopt}; }, false);
-        const auto last = jobs.Add([] { return CoopClipboard::Done{true, std::nullopt}; });
+        const auto quiet = jobs.Add([] { return [] { CoopClipboard::Done d; d.ok = true; return d; }(); }, false);
+        const auto last = jobs.Add([] { return [] { CoopClipboard::Done d; d.ok = true; return d; }(); });
         REQUIRE(WaitFor(jobs, last).has_value());
         CHECK_FALSE(jobs.Take(quiet).has_value());
         jobs.Add([gate] {
             gate.wait();
-            return CoopClipboard::Done{};
+            return Nothing();
         });
-        jobs.Add([] { return CoopClipboard::Done{}; });   // (queued behind it: dropped at the end)
+        jobs.Add([] { return Nothing(); });   // (queued behind it: dropped at the end)
         release.set_value();                               // (the running one ends; Linux's end waits for it)
     }
     CHECK(true);
