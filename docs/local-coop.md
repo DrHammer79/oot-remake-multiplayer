@@ -140,26 +140,6 @@ back in the same session, and the run's values the kit gave it (resolution, fram
 Skip title) outlive Longshot's own restart. They are never saved to `settings.toml`: a setting the player
 changes in game wins. A window dragged or resized by hand comes back in the place the kit gave it.
 
-## On Linux and Steam Deck
-
-The Linux kit (Longshot 4) has the same local co-op with one game window per player (design-linux-local-coop, phase 1).
-Start `bash start-squadala-local-coop.sh` in the kit folder instead of `start-squadala.sh`: it asks how many players
-(2, 3 or 4; no answer in 10 s: 2), or `bash start-squadala-local-coop.sh 3` asks nothing. Everything a normal start does
-runs first (update, build, checks); then game 1 opens (keyboard and controller 1, it hosts on this PC) and, once it runs,
-games 2-4 (controllers 2-4, mouse camera off), already joined to it. `start-squadala.sh` alone still opens one game.
-
-- Each player has a Squadala profile of their own beside yours (`~/.local/share/squadala/profileB`, `profileC`,
-  `profileD`): own saves, own name and colour (`profileB/squadala/coop.ini`), own controller
-  (`profileB/squadala/coop-player.ini`, `LICHII_COOP_PAD`). Your mods are mirrored into theirs at each start (hard
-  links: no extra space on the same disk).
-- With `xrandr` (an X11 desktop or XWayland), each window opens at its part of the screen (2 players: halves, 3-4:
-  quarters) and its picture has that shape. Your desktop places the windows in this version: move them where you want.
-- `local_fps = 30` or `60` in `coop-options.ini` caps every game, as on Windows.
-- The kit's log: `Squadala files/data/logs/local-coop.log`; each game's output: `data/logs/game-output-player<N>.log`
-  (`bash start-squadala.sh --logs` takes them).
-- Steam Deck: Desktop Mode only. Game Mode shows one window at a time, so there the start says so and opens one game.
-- Not yet on Linux: the setup window (layouts, monitors), placing the windows, and the game's "Start the games" button.
-
 ## How it is built
 
 | Part | How |
