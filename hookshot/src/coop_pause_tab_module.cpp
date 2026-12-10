@@ -3277,7 +3277,7 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
     std::array<int, kMenuMost + 1> menu_rows{};   // (owner6: the menu's row of each line, g_mods_pane_rows)
     menu_rows.fill(-1);
     const auto menu_list = [&](const CoopPauseMenu::View& mv, int menu_tab, int* top, const std::string& head) {
-        MenuList ml = MenuLines(mv, menu_tab, *top, in_list, per_page);
+        MenuList ml = FrameMenuLines(mv, menu_tab, *top, in_list, per_page);
         menu_rows = ml.rows;
         for (std::size_t k = 0; k < ml.lines.size() && k < static_cast<std::size_t>(kLinePanes); ++k) {
             if (g_minus_lists[k].arrows == 0) TypedArrows(&ml.lines[k]);   // (no arrows in the row: typed, as before)
@@ -3395,8 +3395,15 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
     at.tab = static_cast<MinusPage>(tab), at.list = in_list, at.typing = !v.typing_lines.empty();
     at.menu = menu_help;
     const std::string help_en = MinusHelp(at);
-    // (P1: the caption's 4 lines, HelpText; no timed pages: P2's helps fit, i18n_test checks every page's)
-    std::string help = help_en.empty() ? std::string() : HelpText(CoopI18n::Tr(help_en));
+    // (a help past the caption's 4 lines: a page at a time, never cut with "...", HelpPager. Kept in P1: 56 menu helps
+    // (en + zh) still take more than 4 lines, i18n_test "help pages"; the timer goes when they are shortened)
+    std::string help;
+    {
+        static std::mutex pager_mutex;
+        static HelpPager pager;
+        std::lock_guard pager_lock(pager_mutex);
+        help = pager.Shown(help_en.empty() ? std::string() : CoopI18n::Tr(help_en), NowMs());
+    }
     // (the words: the rows' Coop_Minus_00..04, the lines' 05.. a name and a value each)
     std::array<std::string, kRows> texts{};
     for (std::size_t k = 0; k < texts.size(); ++k) texts[k] = rows[k];
@@ -3482,7 +3489,14 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
             std::snprintf(path, sizeof path, "Pa_CoopMinus_00/Pa_List_%02d/T_Text_00", p);
             const bool valued = fit_put(kRows + 2 * p + 1, path, line.value.empty() ? std::string(" ") : line.value);
             if (!named || !valued) line.name.clear(), pickable &= ~(1u << i);   // (a line without its words: not shown)
-            if (!line.name.empty()) {                MinusList& l = g_minus_lists[static_cast<std::size_t>(p)];
+            if (!line.name.empty()) {   // (design-menu-ux G1: a chat name in its player's colour, the time dim, "New" gold)
+                if ((CoopMenuTint::IsPlayer(line.tint) || CoopMenuTint::IsPlayer(line.value_tint)) && !self_known) {
+                    self_known = true;
+                    for (const CoopLobby::PlayerSeen& seen : CoopLobby::Now().players) {
+                        if (seen.self) self_number = seen.number;
+                    }
+                }
+                MinusList& l = g_minus_lists[static_cast<std::size_t>(p)];
                 TintListText(ctx, l, 0, line.tint, self_number);
                 TintListText(ctx, l, 1, line.value_tint, self_number);
             }

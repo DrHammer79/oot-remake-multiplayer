@@ -1055,6 +1055,15 @@ struct MenuList {
     int picked = -1;
 };
 MenuList MenuLines(const CoopPauseMenu::View& menu, int tab, int top, bool list, int per_page = kCells);
+// native-tabs P1: MenuLines for the frame. A page that scrolls shows its count's heading on FOOT (BottomHeading, then
+// MapLines), so it holds one row less than the 7 slots: asked for more, its 7th row had no slot, never drawn while the
+// menu's cursor could stand on it (Commands, Customize Link, Game rules).
+inline MenuList FrameMenuLines(const CoopPauseMenu::View& menu, int tab, int top, bool list, int per_page) {
+    MenuList ml = MenuLines(menu, tab, top, list, per_page);
+    constexpr int room = CoopTabLayout::SlotRoom(false, true);
+    if (per_page > room && ml.lines[0].counted) ml = MenuLines(menu, tab, top, list, room);
+    return ml;
+}
 
 // --- design-menu-ux G3a: the Multiplayer tab draws co-op's menu's tree (3.1, 3.2) ---
 // The tab's five buttons are the first page's rows (Host a game / Join a game, or Your game / Invite a friend; Local
