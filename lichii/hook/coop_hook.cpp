@@ -146,6 +146,7 @@
 #include "coop_kill_gate.h"  // design-form-unlock-counts 2a: our scene for the hall rule
 #include "coop_enemy_forms_unlock.h"
 #include "coop_form_unlock_notice.h"
+#include "coop_form_copies.h"
 #include "coop_form_copies_game.h"
 #include "coop_voice.h"
 #include "coop_settings.h"
@@ -2081,6 +2082,9 @@ public:
                            reading->event_running.value_or(false), reading->event_whose,
                            coop::host::name_of(reading->animation));
         view.event = event;  // (the map icons, CurrentMapView)
+        // R6: a formed player's tag stands over their form's copy (CoopFormCopies::TagLiveMask); read before the
+        // presence lock (the copies' own lock is never taken under it).
+        const std::set<std::uint8_t> formed = report.connected ? CoopFormCopiesGame::HideLinkOf() : std::set<std::uint8_t>{};
         if (report.connected) {
             view.others = session_->with_presence([&](coop::presence::Presence& p) {
                 auto shown = coop::overlay::collect(p, report.server_now_us);
@@ -2101,7 +2105,7 @@ public:
                 // their copy here is not live (row 352: marker_shown), unless
                 // it will not come here at all (row 469: NoCopyPuppets).
                 const bool copies_on = CoopPuppet::PuppetsOn();
-                const std::uint32_t live = CoopPuppet::LivePuppets();
+                const std::uint32_t live = CoopFormCopies::TagLiveMask(CoopPuppet::LivePuppets(), formed);
                 const std::uint32_t no_copy = CoopPuppet::NoCopyPuppets();
                 for (const auto& s : shown) {
                     const auto* player = p.player(s.number);
