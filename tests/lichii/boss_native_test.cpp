@@ -5797,15 +5797,37 @@ TEST_CASE("native boss: fix-enemy-move-heal-giveup: a heal answered busy while i
     t.TakeNotes();
     SlotVerb(g, 40);
     REQUIRE(FramesToAsk(t, g, Table::kHealSteps + 5) > 0);  // the heal: its slot runs another verb
-    SlotVerb(g, 233);  // this frame a request we never saw put 233 in its slot first
+    SlotVerb(g, 233);  // its slot runs 233 (a request we never saw took the slot this frame)
+    const auto again = t.Totals().action_busy_again;
     CHECK_FALSE(t.Step(g, true, addr::kActionSlotBusy, kMain));
     CHECK(t.Totals().action_busy_slot_runs == 1);
     CHECK(t.Totals().action_busy_own_runs == 0);
-    CHECK(FramesToAsk(t, g, 10 * Table::kHealSteps) == 0);  // taken: never asked again
+    CHECK(t.Totals().action_busy_again == again);  // (not retried)
+    CHECK(FramesToAsk(t, g, 10 * Table::kHealSteps) == 0);  // the heal reads 233 again: taken, never asked again
+    CHECK(t.Totals().heal_slot_runs == 1);
     CHECK(t.Totals().heal_given_up == 0);
     for (const std::string& n : t.TakeNotes()) {
         CHECK(n.find("not taken") == std::string::npos);
     }
+}
+
+TEST_CASE("native boss: fix-enemy-move-heal-giveup: busy while its slot runs the verb, then the update runs another: healed") {
+    // review: +0x54 is the verb before this frame's request; the request that took the slot may be another move.
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    PutIn(t, g, 233, addr::kActionSlotBusy);
+    BusyPastRetries(t, g);
+    SlotVerb(g, 40);
+    REQUIRE(FramesToAsk(t, g, Table::kHealSteps + 5) > 0);  // the heal
+    SlotVerb(g, 233);
+    CHECK_FALSE(t.Step(g, true, addr::kActionSlotBusy, kMain));
+    CHECK(t.Totals().action_busy_slot_runs == 1);
+    SlotVerb(g, 40);  // the game's update ran the unseen request: another move
+    const auto asks = t.Totals().heal_asks;
+    REQUIRE(FramesToAsk(t, g, Table::kHealSteps + 5) > 0);  // not left: healed again
+    CHECK(t.Totals().heal_asks == asks + 1);
+    CHECK(t.Totals().heal_slot_runs == 0);
 }
 
 TEST_CASE("native boss: fix-enemy-move-heal-giveup: the owner's new start busy while its slot runs the verb is asked again") {
