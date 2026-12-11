@@ -86,6 +86,36 @@ private:
 // `forward_z`: the camera's way along the ground, length 1.
 CoopDbno::Vec3 Velocity(float stick_x, float stick_y, float forward_x, float forward_z, bool up, bool down);
 
+// The rise and the sink (fix-hv-spirit, lane NEXT2-105: X and B never changed the spirit's height). The speed set each
+// frame (Velocity's y through the controller's SetLinearVelocity) is taken over by our Link's own walk and fall, which
+// set his speed again every frame: only the stick's walk moved him, along the ground. The height is moved by place
+// instead, through the game's own setter (the door pass's CoopBoss::MoveLink), and held after: with gravity 0 nothing
+// pulls him down, and the held height is put back when the walk drops him.
+inline constexpr std::uint64_t kRiseStepMaxMs = 50;  // a longer frame (a hitch, a load) rises no more than this
+inline constexpr float kHeightNearM = 0.05f;         // this close to the held height: no move
+inline constexpr float kHeightJumpM = 3.0f;          // our Link moved this far in one frame (hop, door, load): held again from there
+class Height {
+public:
+    // Each frame while a spirit and free: our Link's place `at`, X (`up`) and B (`down`) as held, the time since the last
+    // step. The height to put our Link at now, or nothing (no move).
+    std::optional<float> Step(const CoopDbno::Vec3& at, bool up, bool down, std::uint64_t dt_ms);
+    // Not a spirit, or not free: nothing held; the next step starts at our Link's own height.
+    void Reset() { held_.reset(), last_.reset(); }
+    std::optional<float> Held() const { return held_; }
+
+private:
+    std::optional<float> held_;
+    std::optional<CoopDbno::Vec3> last_;
+};
+
+// What a frame does with our own fairy (the PLAYER_FORM said and the copy on our game). A spirit whose place is not
+// known this frame (a load) keeps both as they are: only leaving the spirit clears them.
+enum class FairyStep : std::uint8_t { keep, show, clear };
+inline FairyStep FairyStepOf(bool active, bool has_position, bool was_active) {
+    if (active) return has_position ? FairyStep::show : FairyStep::keep;
+    return was_active ? FairyStep::clear : FairyStep::keep;
+}
+
 struct Door {
     CoopDbno::Vec3 foot{};              // the middle of the doorway, at its floor
     float face_x = 0.0f, face_z = 1.0f; // through the doorway, along the ground, length 1
