@@ -6,6 +6,9 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <filesystem>
+#include <fstream>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -13,9 +16,13 @@
 #include "coop/protocol/join_password.hpp"
 #include "coop_colors.h"
 #include "coop_difficulty.h"
+#include "coop_lobby_tab.h"
+#include "coop_mods.h"
+#include "coop_mods_tab.h"
 #include "coop_pause_menu.h"
 #include "coop_testinput.h"
 #include "hos_coop_menu.h"
+#include "mod_temp.h"
 
 using namespace CoopPauseMenu;
 using State = Session::State;
@@ -3203,6 +3210,39 @@ TEST_CASE("pause tab: Settings: row 229, the Voice rows say when the microphone 
     CHECK(m.view().help == plain);
 }
 
+// Review note 1b (voice-linux P2): player 2 to 9 of this PC's local co-op has voice off for the run (game 1 has it), so
+// its Voice page shows that as a value to read, built like a guest's "The host sets this" lock; a plain game unchanged.
+TEST_CASE("pause tab: Settings: a local seat's Voice rows are locked (game 1 has voice), a plain game's are not") {
+    Menu m;
+    CoopTitleMenu::Options o;
+    o.voice = true;   // (the kit's file says on: game 1's setting)
+    m.Show(o);
+    m.SetMicrophones(std::vector<std::string>{"Mic A"});
+    m.Open(Page::kSetVoice);
+    const auto plain = Names(m);
+    CHECK(plain == std::vector<std::string>{"Proximity voice chat", "Microphone", "Voice mode"});   // (no seat: as it was)
+    m.SetLocalSeat(true);
+    m.Open(Page::kSettings);
+    SelectRow(m, "Voice");
+    CHECK(SelectedValue(m) == "Off");   // (off in this game)
+    m.Open(Page::kSetVoice);
+    REQUIRE(Names(m) == std::vector<std::string>{"Proximity voice chat"});
+    View v = m.view();
+    CHECK(v.rows[0].kind == RowKind::kAction);   // (a value to read: no arrows, not dim)
+    CHECK(v.rows[0].value == "Off");
+    CHECK_FALSE(v.rows[0].fixed);
+    CHECK(v.help.find("Game 1 has voice") != std::string::npos);
+    CHECK(v.confirm.empty());   // (nothing to press)
+    for (const Input in : {Input::kRight, Input::kLeft, Input::kDecide}) {
+        m.Press(in);
+        CHECK(m.options().voice);   // (the kit's line is not changed from a seat)
+        CHECK_FALSE(m.TakeRequest().has_value());
+    }
+    m.SetLocalSeat(false);
+    m.Open(Page::kSetVoice);
+    CHECK(Names(m) == plain);
+}
+
 // design-longshot4-ui 0028: with Longshot's Skip title screen on, the title (its Host and Join) is passed by: the
 // Settings page's first lines say where Host and Join are; the cursor stays on its row; each line fits a title button.
 TEST_CASE("pause tab: Settings: Skip title screen on, two lines say Host and Join are in the pause menu") {
@@ -4051,15 +4091,6 @@ TEST_CASE("pause menu: Resync from host is held off with its reason when the sav
 // on the page model, and again by the mouse (a click on each row's name, the last only pointed at). A keyboard sends the
 // same presses (the module's keys are these Inputs). A line that fails is an action lost: a FINDING, never a line
 // deleted to get green.
-#include <filesystem>
-#include <fstream>
-#include <functional>
-
-#include "coop_lobby_tab.h"
-#include "coop_mods.h"
-#include "coop_mods_tab.h"
-#include "mod_temp.h"
-
 namespace {
 
 // A row's name as appendix C names it: the name, or the name with its count after it ("Players (3)").
@@ -4530,6 +4561,7 @@ TEST_CASE("pause tab: P7 action map: every 0.14.0 action of appendix C found by 
                 MapCheck("Mods", line.path, who, per[who], pressed, MapClick(mouse, line.path));
                 if (who == 2 && std::string(line.path) == "Big HUD 2 > Seed") {
                     const View v = pad.view();
+                    REQUIRE(v.selected >= 0);   // (a broken walk must fail here, never index -1)
                     CHECK(v.rows[static_cast<std::size_t>(v.selected)].fixed);
                     CHECK(v.help == "The host sets this");
                 }
