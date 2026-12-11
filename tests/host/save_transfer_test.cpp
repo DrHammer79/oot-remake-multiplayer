@@ -1019,6 +1019,8 @@ TEST_CASE("save transfer: Resync from host goes only for a guest that can switch
   CHECK(save::resync_check(false, true, false) == ResyncCheck::not_guest);  // the host, solo, not connected
   CHECK(save::resync_check(true, false, false) == ResyncCheck::no_switch);  // the emulator's fixed folder
   CHECK(save::resync_check(true, true, true) == ResyncCheck::coming);       // a transfer on its way
+  // row 620: a fixed folder is the reason even when the game is not a live guest (it never decides a session)
+  CHECK(save::resync_check(false, false, false) == ResyncCheck::no_switch);
   // After a go, the guest's session starts again as on joining: it asks at once and the save waits for the title.
   save::GuestSession g;
   CHECK_FALSE(g.asked);

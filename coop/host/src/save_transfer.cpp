@@ -338,8 +338,10 @@ std::optional<fs::path> newest_slot(const fs::path& game_dir) {
 }
 
 ResyncCheck resync_check(bool connected_guest, bool can_switch, bool coming) {
-  if (!connected_guest) return ResyncCheck::not_guest;
+  // (row 620: a game whose folder cannot switch never decides a session (g_live stays off), so it is not a live
+  // guest either: the true answer is that its folder cannot switch, said first)
   if (!can_switch) return ResyncCheck::no_switch;
+  if (!connected_guest) return ResyncCheck::not_guest;
   if (coming) return ResyncCheck::coming;
   return ResyncCheck::go;
 }

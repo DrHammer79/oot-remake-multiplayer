@@ -2247,7 +2247,7 @@ TEST_CASE("hookshot: a guest that joins with a file loaded asks for the host's s
     CHECK(ask.find("Remount") == std::string::npos);
     CHECK(ask.find("g_pending = save::coop_dir_of(own);") != std::string::npos);
     CHECK(ask.find("save::GuestNotices{g_in_game}") != std::string::npos);
-    CHECK(body("void Resync(bool connected_guest) {").find("AskAtTitle();") != std::string::npos);
+    CHECK(body("void Resync(bool connected_guest, const coop::net::Client& client) {").find("AskAtTitle();") != std::string::npos);
     // Both choices reach it: the first one of a run, and a new session after one that ended during play.
     const std::string frame = body("void SwitchFrame(coop::net::Client& client) {");
     CHECK(frame.find("choice == save::FolderChoice::coop_later") != std::string::npos);

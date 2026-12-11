@@ -72,9 +72,12 @@ void EndSaveRoundCooldown();
 bool RestageDue();
 void RestageSaveFolder();
 // The Lobby tab's "Resync from host" (a guest; save::resync_check): taken at the next OnFrame, which asks the host
-// again; the chat says how it goes. CanResync: the row is shown (a connected guest on a switchable folder).
-void RequestResync();
+// again; the chat says how it goes. CanResync: the row can be pressed (a live guest of the session, on a switchable
+// folder, not keeping its own race save); ResyncHeld: why not ("" it can), the line the press would say. RequestResync
+// is true when the ask was taken (the row's note says so only then).
+bool RequestResync();
 bool CanResync();
+std::string ResyncHeld();
 
 // The host's save has been written whole into this game's co-op folder and (Hookshot) the game plays from it now:
 // a title menu may load it. Before that a guest's game stays on its own folder.
