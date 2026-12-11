@@ -209,6 +209,23 @@ TEST_CASE("drops: our roll at a kill from before we came is deleted, not told (N
     CHECK(a.sync.Quieted() == 1);
 }
 
+TEST_CASE("drops: a quiet kill takes one drop only, another enemy killed beside it keeps its own (NEXT2-72)") {
+    Game a(1);
+    a.Tick();  // the scene's first walk
+    a.sync.Quiet({5.0f, 0.0f, 0.0f}, a.now);
+    // The quiet kill's drop: two actors of one roll, in the same walk, both deleted.
+    a.seen.push_back(Lying(0x2000, 5.5f, "Obj_DekuNut"));
+    a.seen.push_back(Lying(0x2100, 4.6f, "Obj_DekuNut"));
+    a.Tick(500);
+    CHECK(Of<proto::DropSpawn>(a.send).empty());
+    CHECK(a.sync.Quieted() == 2);
+    // Another enemy killed beside it a second later (still within 3 m and 6 s): its drop is told.
+    a.seen.push_back(Lying(0x3000, 5.2f, kHeart));
+    a.Tick(1000);
+    CHECK(Of<proto::DropSpawn>(a.send).size() == 1);
+    CHECK(a.sync.Quieted() == 2);
+}
+
 TEST_CASE("drops: a drop beside something we own is told as its owner's") {
     Game a(2);
     a.Tick();

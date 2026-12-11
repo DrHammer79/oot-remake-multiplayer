@@ -145,9 +145,9 @@ void Sync::Quiet(const Vec3& at, std::uint64_t now_us) {
     if (!Finite(at)) {
         return;
     }
-    std::erase_if(quiet_, [&](const auto& q) { return q.second <= now_us; });
+    std::erase_if(quiet_, [&](const QuietKill& q) { return q.until_us <= now_us; });
     if (quiet_.size() < 64) {
-        quiet_.emplace_back(at, now_us + kQuietUs);
+        quiet_.push_back({at, now_us + kQuietUs, 0});
     }
 }
 
@@ -422,6 +422,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
     const std::uint64_t played_us =
         player && last_now_ != 0 && now_us - last_now_ <= kPlayStepUs ? now_us - last_now_ : 0;
     last_now_ = now_us;
+    ++walks_;
+    // A quiet kill that took its drop in an earlier walk has nothing more to take.
+    std::erase_if(quiet_, [&](const QuietKill& q) { return q.walk != 0 || q.until_us < now_us; });
     if (scene != scene_) {
         Reset();
         scene_ = scene;
@@ -666,9 +669,11 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         if (self == 0) {
             continue;
         }
-        if (std::any_of(quiet_.begin(), quiet_.end(), [&](const auto& q) {
-                return now_us <= q.second && Distance(q.first, s.position) < kQuietM;
-            })) {
+        const auto quiet = std::find_if(quiet_.begin(), quiet_.end(), [&](const QuietKill& q) {
+            return (q.walk == 0 || q.walk == walks_) && Distance(q.at, s.position) < kQuietM;
+        });
+        if (quiet != quiet_.end()) {
+            quiet->walk = walks_;  // its drop: every new roll near it in this walk, none after
             // NEXT2-72: our game's roll for a kill from before we came: that kill's drop was rolled long ago.
             Delete(s.address, s.name, now_us, removes);
             ++quieted_;
