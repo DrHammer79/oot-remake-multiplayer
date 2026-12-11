@@ -4818,7 +4818,12 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             if (!made) {
                 copy_killed_.erase(spawn->id);
             }
-            if (encounter) {
+            // gold-skull (NEXT2-63): an announced Gold Skulltula waits the same way. A dungeon's Gold Skulltulas
+            // stream in by room, so a game first sees most of them late and announces them; copied at once, the
+            // host made two in rooms its Link never loaded (Forest Temple: 3 on A, 1 on B), kept after their
+            // owner's room unloaded. Held, our own one streams in and takes the id, and one whose owner's samples
+            // stop is dropped; one shaken out of a tree near our Link is still copied after kEncounterWaitUs.
+            if (encounter || (!made && IsAnnounced(spawn->actor))) {
                 // Held until our Link is near (report 99): see HoldEncounters.
                 Held& h = held_[spawn->id];
                 h.name = spawn->actor;
