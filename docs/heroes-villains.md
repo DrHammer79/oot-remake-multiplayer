@@ -57,7 +57,9 @@ Two ways were weighed:
    moves the enemy to the Villain with the existing hand-over (state carried, epoch +1), locks its owner, and sends
    `POSSESS_STATE` (583) possessed to everyone.
 2. **The Villain's game** (now the owner):
-   - starts its form of the enemy's kind (kill gate skipped in this mode) at the enemy's place, not Link's; the form's
+   - starts its form of the enemy's kind (kill gate skipped in this mode) at the enemy's place, not Link's, whatever
+     Mods > Enemy forms says (the mode owns its forms: `CoopEnemyForms::FormRuns`; the switch still decides the
+     player's own forms, the left stick press and the strip); the form's
      Life is set to the enemy's life plus the host's bonus life (a share of the enemy's own max life, both in that
      enemy's own Life units; human answer 8), each as the difficulty has them (`coop_hv_life.h`): a plain enemy's hits
      are shrunk by the difficulty, a form's are not, so the form is given the longer life and is never weaker than the
