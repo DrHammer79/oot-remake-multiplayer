@@ -4684,8 +4684,9 @@ TEST_CASE("pause tab: P7 action map: every 0.14.0 action of appendix C found by 
             for (int who = 0; who < 3; ++who) {
                 if (per[who] == nullptr) continue;
                 // (a guest: the host's shared value is locked; solo and host: none)
-                loader.SetHostValues(who == 2 ? std::vector<CoopMods::SharedValue>{{"hud", "seed", "HOST"}}
-                                              : std::vector<CoopMods::SharedValue>{});
+                std::vector<CoopMods::SharedValue> host;
+                if (who == 2) host.push_back({"hud", "seed", "HOST"});
+                loader.SetHostValues(std::move(host));
                 CoopModsTab::Tab pad({&loader, nullptr, nullptr});
                 pad.OnReset([] {});
                 pad.Show();
