@@ -558,8 +558,10 @@ std::uint64_t ScreamerAt(const Objects& objects, const coop::protocol::Vec3& fro
 
 // A placed actor that may come into being in one game only, after the scene
 // loaded: the Gold Skulltula a player shakes out of a tree. Its owner names
-// it with OBJECT_SPAWN of its placed id; a game without that placement makes
-// a copy, and deletes the copy if its own one turns up.
+// it with OBJECT_SPAWN of its placed id; a game without that placement holds
+// it as a late encounter (below: a copy once its Link is near and its own one
+// did not stream in, dropped when the owner's samples stop), and deletes the
+// copy if its own one turns up.
 bool IsAnnounced(std::string_view name);
 
 // Player report 99 (issue 252): an enemy placed in the scene that a game
