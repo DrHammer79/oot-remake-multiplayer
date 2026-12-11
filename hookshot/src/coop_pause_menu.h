@@ -471,6 +471,7 @@ private:
     bool LocalAllRun() const;
     void LauncherLines(std::vector<Line>& out) const;
     void TitleListLines(std::vector<Line>& out, bool off) const;
+    Line SearchLine() const;   // List options' Search row, and the title's list's (native-tabs M18)
     void TitleCodeLines(std::vector<Line>& out, bool off) const;
     void TitleHostLines(std::vector<Line>& out, bool host, bool guest) const;
     // The Host page's Code row's value, on the title and the - page alike: the code (ShownCode), "Starting..." until
@@ -505,6 +506,7 @@ private:
     std::string* Typed();
     void SyncManualJoinFromText();
     std::vector<Found> FoundShown() const;   // the Find page's games the search keeps, in its order
+    std::vector<Found> TitleFound() const;   // the title's list: the games its Search keeps, in the order handed
     int FindPage(std::size_t games) const;   // find_page_ within the pages `games` take now
     void UpdateJoinFromIpPort();
     bool InSession() const;
