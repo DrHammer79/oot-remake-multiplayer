@@ -4266,7 +4266,7 @@ const MapLine kMapMultiplayer[] = {
     // The title's Host and Join (their pages open straight from the title's buttons)
     {"Who can join", MapSet::kTitleHost, "U4", nullptr, nullptr},
     {"Start hosting", MapSet::kTitleHost, "", nullptr, nullptr},
-    {"Enter a code or address", MapSet::kTitleJoin, "D", nullptr, nullptr},
+    {"Enter a code or address", MapSet::kTitleJoin, "D2", nullptr, nullptr},   // (past the games and the title's Search, ntr-p6b)
     {"Saria's game", MapSet::kTitleJoin, "U", nullptr, nullptr},
 };
 
