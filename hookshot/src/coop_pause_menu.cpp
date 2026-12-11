@@ -2644,7 +2644,6 @@ void Menu::Decide(Act act) {
     case Act::kNgPlus:
     case Act::kSaveSet:
     case Act::kDifficulty:
-    case Act::kDifficultyScale:
     case Act::kDifficultyLife:
     case Act::kDifficultyDamage:
     case Act::kDifficultyCount:
@@ -2690,6 +2689,7 @@ void Menu::Decide(Act act) {
     case Act::kHvScore:
     case Act::kHvFanfare:
     case Act::kHvSeeHeroes:
+    case Act::kDifficultyScale:
         Change(act, 0);   // (a two-value row: A flips it; Change(act, 1) would only set it On)
         break;
     case Act::kHvPreset:
