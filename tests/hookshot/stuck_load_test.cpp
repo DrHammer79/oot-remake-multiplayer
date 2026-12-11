@@ -268,3 +268,56 @@ TEST_CASE("stuck load: once Link is in the world (or the title is up) the next l
     t.For(kStuckMs + 1'000, kLoading);
     CHECK(t.stuck == 1);
 }
+
+namespace {
+// Runs a window of `frames` (1/60 s) frames from `from`; counts the lines.
+struct Lines {
+    WindowLog log;
+    int opening = 0, warn = 0;
+    void For(std::uint64_t from, std::uint64_t to, bool is_opening) {
+        for (std::uint64_t f = from; f < to; ++f) {
+            switch (log.Frame(f, is_opening)) {
+            case WindowLine::opening: ++opening; break;
+            case WindowLine::warn: ++warn; break;
+            case WindowLine::none: break;
+            }
+        }
+    }
+};
+}  // namespace
+
+TEST_CASE("load window line: a window that is no opening warns every minute, as before (rows 106/107)") {
+    Lines l;
+    l.For(1, 4 * kLongWindowFrames + 1, false);
+    CHECK(l.warn == 4);
+    CHECK(l.opening == 0);
+    l.log.Frame(0, false);   // (the window closed: the next one counts from 0 again)
+    l.For(1, kLongWindowFrames + 1, false);
+    CHECK(l.warn == 5);
+}
+
+TEST_CASE("load window line: a new file's opening (rows 557/621: 240 s) is one info line, no warning") {
+    Lines l;
+    l.For(1, 240 * 60 + 1, true);
+    CHECK(l.opening == 1);
+    CHECK(l.warn == 0);
+    l.log.Frame(0, false);   // Link in the world: the window ends; the next window is plain again
+    l.For(1, kLongWindowFrames + 1, false);
+    CHECK(l.warn == 1);
+}
+
+TEST_CASE("load window line: an opening that runs past its allowance warns again") {
+    Lines l;
+    l.For(1, kOpeningWindowFrames + kLongWindowFrames + 1, true);
+    CHECK(l.opening == 1);
+    CHECK(l.warn >= 1);
+}
+
+TEST_CASE("load window line: the allowance counts from the opening, not from the window's start") {
+    Lines l;
+    l.For(1, 3 * kLongWindowFrames + 1, false);   // three minutes at the title / file select first: warned as before
+    CHECK(l.warn == 3);
+    l.For(3 * kLongWindowFrames + 1, 3 * kLongWindowFrames + kOpeningWindowFrames - 1, true);
+    CHECK(l.warn == 3);
+    CHECK(l.opening == 1);
+}
