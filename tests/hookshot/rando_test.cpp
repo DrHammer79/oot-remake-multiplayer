@@ -468,7 +468,7 @@ TEST_CASE("rando: seed gate (row 643): a Yes builds a seed that failed before, a
 TEST_CASE("rando: a player's own switch turned on again builds a seed that failed before (settings string or default)") {
     // Discord 12-10: "keeps saying in the mods menu restart needed randomizer on", "even on default settings i cant get
     // rando to enable a seed": the failed folder was never tried again and the note said only "restart".
-    for (const std::string settings : {std::string(), std::string("OOTRR1-AbC_def-123")}) {
+    for (const std::string& settings : {std::string(), std::string("OOTRR1-AbC_def-123")}) {
         CAPTURE(settings);
         World w;
         w.fail_at = 1;  // the first build only
