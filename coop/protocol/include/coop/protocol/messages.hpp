@@ -272,6 +272,7 @@ enum class SampleComponent : std::uint16_t {
   as_ints = 9,  // row 324: AsVars::ints, s32 each (older builds skip it as unknown)
   as_move = 10,  // row 380: AsVars::move, u8 count + f32 each + u32 bits (older builds skip it as unknown)
   shield_state = 11,  // fix-twinrova-0140: u32, the Link's Mirror Shield state (older builds skip it as unknown)
+  guard_state = 12,  // build-pvp-shield-block-p1: u8, the Link's guard (kGuardState* bits; older builds skip it as unknown)
 };
 
 // PLAYER_EQUIP component ids. 1 to 8 are the game's equipped actor names
@@ -765,6 +766,11 @@ struct AsVars {
   bool operator==(const AsVars&) const = default;
 };
 
+// PLAYER_SAMPLE component 12's bits (build-pvp-shield-block-p1).
+inline constexpr std::uint8_t kGuardStateGuarding = 1u << 0;  // the game's guard bit (EquipmentUser +0x13a0 bit 5)
+inline constexpr std::uint8_t kGuardStateLockOn = 1u << 1;    // Z-targeting (a lock-on AS): the guard's narrower angle
+inline constexpr std::uint8_t kGuardStateBits = kGuardStateGuarding | kGuardStateLockOn;
+
 struct PlayerSample {
   std::uint8_t player_number = kPlayerSelf;  // 0 from a client, 1 to 16 relayed
   SampleTime time;
@@ -778,6 +784,10 @@ struct PlayerSample {
   // fix-twinrova-0140 (component 11, no bump): the sender's Link's Mirror Shield state, as the game's main+0x3062350
   // returns it (coop/host/mirror_shield.hpp; 0 with no shield). Nothing: an older sender or a failed read.
   std::optional<std::uint32_t> shield_state;
+  // build-pvp-shield-block-p1 (component 12, no bump): the sender's Link's guard as its game has it, kGuardState* bits
+  // (bit 0 the game's guard bit, EquipmentUser +0x13a0 bit 5; bit 1 the Z-target stance). Other bits are refused.
+  // Nothing: an older sender or a failed read.
+  std::optional<std::uint8_t> guard_state;
   bool operator==(const PlayerSample&) const = default;
 };
 

@@ -6795,6 +6795,7 @@ private:
             const auto* rec = &step.record;
             CoopPvpNative::CopyHit hit;
             hit.victim = n;
+            hit.withheld = step.withheld;  // build-pvp-shield-block-p1: its step showed no flinch
             hit.attack = (*rec)[CoopHitReplay::kRecIdAgain];
             // The actor the game takes as the attacker (the record's handle, resolved in the step): our Link or its
             // sword is our Link's hit.
@@ -9225,6 +9226,37 @@ void NoteOurLinkStepHit(std::uint64_t id, const std::array<std::uint32_t, 0x98 /
     if (TheLinkStepHits().size() < 16) {  // (a walk every two frames takes them; more would be a stuck walk)
         TheLinkStepHits().push_back({id, record, sum, SteadyNowMs()});
     }
+}
+
+std::uint8_t PvpCopyOfLife(CoopPuppet::Guest& guest, std::uint64_t life) {
+    for (std::uint8_t m = 1; life != 0 && m <= coop::protocol::kMaxPlayers; ++m) {
+        for (const u64 body : {CoopPuppet::TheDirector().LivePvpActor(m), CoopPuppet::TheDirector().LivePvpParkedActor(m)}) {
+            u64 table = 0, component = 0;
+            if (body != 0 && guest.Read(body + kActorComponents, &table, sizeof table) && table != 0 &&
+                guest.Read(table + kComponentLife, &component, sizeof component) && component == life) {
+                return m;
+            }
+        }
+    }
+    return 0;
+}
+
+bool OurHitOnCopy(CoopPuppet::Guest& guest, std::uint64_t attacker, const std::array<float, 3>& attacker_at) {
+    const auto link = OurLinkActor();
+    if (!link) return false;
+    if (IsOrHolds(guest, *link, attacker)) return true;
+    if (attacker != 0 && CoopProjectiles::TheOwnShots().Find(attacker, CoopEvery::NowUs())) return true;
+    bool other = false;
+    for (std::uint8_t m = 1; attacker != 0 && !other && m <= coop::protocol::kMaxPlayers; ++m) {
+        for (const u64 body : {CoopPuppet::TheDirector().LivePvpActor(m), CoopPuppet::TheDirector().LivePvpParkedActor(m)}) {
+            other = other || (body != 0 && IsOrHolds(guest, body, attacker));
+        }
+    }
+    std::optional<CoopPvpNative::Vec3> our_at;
+    if (CoopPvpNative::Vec3 at{}; guest.Read(*link + kActorPosition, at.data(), sizeof at)) {
+        our_at = at;
+    }
+    return CoopPvpNative::OursByPlace(attacker_at, our_at, other);
 }
 
 std::optional<std::uint8_t> FormerOfAttacker(CoopPuppet::Guest& guest, std::uint64_t attacker) {
