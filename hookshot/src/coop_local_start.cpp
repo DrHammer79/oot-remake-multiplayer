@@ -79,6 +79,11 @@ std::string Utf8(const std::filesystem::path& p) {
     return std::string(u.begin(), u.end());
 }
 
+std::string ShellPath(const std::filesystem::path& p) {   // (a word of the Linux line: always '/')
+    const auto u = p.generic_u8string();
+    return std::string(u.begin(), u.end());
+}
+
 }  // namespace
 
 int PlayerOf(const std::filesystem::path& game_dir) {
@@ -307,10 +312,10 @@ std::filesystem::path ShellScript(const std::filesystem::path& kit) {
 std::vector<std::string> ShellArgs(const std::filesystem::path& kit, const std::filesystem::path& exe, int players,
                                    const Session& session, std::uint32_t host_pid, const std::filesystem::path& result,
                                    const LineFlags& flags) {
-    std::vector<std::string> out = {"bash", Utf8(ShellScript(kit)), "--add", "--exe", Utf8(exe), "--players",
+    std::vector<std::string> out = {"bash", ShellPath(ShellScript(kit)), "--add", "--exe", ShellPath(exe), "--players",
                                     std::to_string(std::clamp(players, 2, 4)), "--port", std::to_string(session.port),
                                     "--password", session.password, "--host-pid", std::to_string(host_pid),
-                                    "--result", Utf8(result)};
+                                    "--result", ShellPath(result)};
     if (flags.place_only) {
         out.emplace_back("--place-only");   // (as -PlaceOnly: never with --restart or --reshape)
     } else {
