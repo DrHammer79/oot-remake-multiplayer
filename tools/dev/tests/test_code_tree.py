@@ -251,10 +251,15 @@ class BashExe(unittest.TestCase):
     """fix-code-tree-bash-0141: on Windows a bare "bash" is WSL's System32 bash.exe (GitHub windows-latest: exit 1)."""
 
     def _with(self, which, files, nt=True):
+        import ntpath
+        import types
         from unittest import mock
+        # Windows path rules whatever the host is: on Linux CI os.path would not split a backslash path.
+        npath = types.SimpleNamespace(dirname=ntpath.dirname, join=ntpath.join,
+                                      isfile=lambda p: p.replace("\\", "/") in files)
         with mock.patch.object(ct.os, "name", "nt" if nt else "posix"), \
                 mock.patch.object(ct.shutil, "which", side_effect=lambda n: which.get(n)), \
-                mock.patch.object(ct.os.path, "isfile", side_effect=lambda p: p.replace("\\", "/") in files):
+                mock.patch.object(ct.os, "path", npath):
             return ct.bash_exe()
 
     def test_git_bash_beside_git_first(self):
