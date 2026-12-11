@@ -500,6 +500,30 @@ same `mov x19, x0` (f_809e1670 +0x18; Longshot names the function `saves.screenL
 f_80e64720), build e0f3ccfa only. The v4 game's logs give the same heap numbers (StaticScreenHeap 29244 KB, CoopTalk_00
 1293, CoopFormSwap_00 748, CharacterMenu_00 2991), so the same crash and the same margin.
 
+## Save picture guard
+
+Patch 0088 (`nx2/coop_save_picture_guard.py`, row 651: a crash in ModuleSystemWorker1, 698 s into a v0.14.0 session, a
+read of guest 0 at guest lr main+0x9ca5a0). The save screen `UISystemSaveLoadScreen` (vtable main+0x4bef840) makes one
+picture object per save slot in its set-up (slot 93, main+0x3404eb0, with the screen's own heap): main+0x33cb610 creates
+the picture's decode heap there (heap create main+0x9bf710) and stores it in `[picture+0x240]` with no check
+(main+0x33cb808); the create returns 0 when the screen's heap has no room. When the screen shows the slots' pictures
+(slot 70 -> slot 98), main+0x33cd200 decodes the picture data `[picture+0x250]` with the JPEG decoder main+0x9ca090
+(the crash's next frame, lr main+0x33cd27c) and passes `[picture+0x240]` as its heap. With 0 the decoder falls back to
+the running thread's sead heap (`[thread+0x88]`), which a ModuleSystemWorker thread does not have: the read of guest 0.
+
+main+0x33cd200 already skips the decode when the picture's lookup fails (tbz at main+0x33cd254) or its data is 0 (cbz at
+main+0x33cd25c): both go to main+0x33cd3bc, the game's own no-picture path. The guard at main+0x33cd260 (`ldr x1,
+[x19, #0x240]`): when the heap is 0, go there too (same sp and registers as the cbz path). That slot shows no picture; a
+made heap runs as shipped. Log: `coop: screens: a save slot's picture is not decoded: its decode heap was not made ...`
+(at most 8 a run). Build e0f3ccfa only, words checked. Tests: `tools/hookshot/tests/test_save_picture_guard.py` (the C
+harness needs a C compiler). The guard removes the crash; why the save screen's heap ran out in that session (the
+screen heaps' room, see "Character Select's screens freed") is not known from the record (no game log in the 0.14.0 kit).
+
+On Longshot v4: `patches-v4/0047-coop-v4-save-picture-guard.patch`, a `jump` site `coop.screens.savePicture` before the
+same load (f_833ed200 +0x60, to +0x1bc); its handler `hos_coop_site_save_picture` in host/coop_bridge.c answers 1 when
+`[x19+0x240]` is 0. Build e0f3ccfa only; its signature and guards checked against the game's main
+(tools/hookshot/check_site_signatures.py: 126 signed sites, 0 problems).
+
 ## Emulator and Hookshot players together
 
 Yes, by design. Both run main `e0f3ccfaf50065ae` with the same co-op code, so positions, actor names, flag hashes and scene names are the same; both send the same `HELLO` with the same protocol version to the same `coop_server`, which compares only the game build. Proof (4) below checks it.
