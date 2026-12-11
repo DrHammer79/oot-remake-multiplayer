@@ -5570,7 +5570,8 @@ private:
     const CoopPlatforms::GroundNode::Hit* GroundNodeOf(Reader& r, const CoopPlatforms::PlatformSync::Driver& d) {
         const std::string_view name = d.name;
         if (!(name.starts_with("GroundControlActor_") || name.starts_with("GrouondControlActor_")) ||
-            (name.find("WaveLoop") == std::string_view::npos && name.find("Rotate") == std::string_view::npos)) {
+            (name.find("WaveLoop") == std::string_view::npos && name.find("Rotate") == std::string_view::npos &&
+             name.find("MoveTo") == std::string_view::npos)) {
             return nullptr;
         }
         const auto read = [&r](u64 a) { return r.Get<u64>(a); };
@@ -5593,7 +5594,10 @@ private:
         if (look.hit) {
             look.tries = 0;
             LOG_INFO(Core, "coop: platforms: {:016x} {}: its {} node at {:#x} ({}, {} objects / {} words looked at)",
-                     d.hash, d.name, look.hit->region == CoopPlatforms::kRegionWaveNode ? "wave" : "rotate",
+                     d.hash, d.name,
+                     look.hit->region == CoopPlatforms::kRegionWaveNode     ? "wave"
+                     : look.hit->region == CoopPlatforms::kRegionRotateNode ? "rotate"
+                                                                            : "move-to",
                      look.hit->node, look.hit->path, look.search->Looked(), look.search->Reads());
             look.search.reset();
             return &*look.hit;
