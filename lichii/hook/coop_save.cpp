@@ -179,6 +179,7 @@ int FixSlotsLocked(const fs::path& dir);
 save::WriteResult WriteSlotTo(const fs::path& dir, const save::SaveSlot& slot, bool played_from = true);
 void PendingFrame();
 std::string ResyncHeldLocked();   // (below, by Resync: why the Resync row is held off)
+bool SaveComingLocked();          // (below: a transfer of the host's save is on its way)
 void AskAtTitle();
 
 // Another player in this game's session (not this game): with them, a new host keeps the group's save (row 273).
@@ -994,7 +995,8 @@ std::optional<bool> LoadedSlotSamePlay() {
 bool RequestResync() {
     std::lock_guard lock(g_mutex);
     g_resync = true;   // (taken or not, the next OnFrame says how it goes in the chat)
-    return ResyncHeldLocked().empty();
+    // (not taken while the save is already on its way: the chat says so, no "Asked the host" note)
+    return ResyncHeldLocked().empty() && !SaveComingLocked();
 }
 
 bool CanResync() {
