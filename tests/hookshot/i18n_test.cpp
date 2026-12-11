@@ -669,7 +669,7 @@ TEST_CASE("coop i18n: 0.11.9's - menu screens and Customize (ui-tabs)") {
     CHECK(CoopI18n::Tr(hans, "Your game: 3 ask") == "你的房间：3 人申请加入");
     CHECK(CoopI18n::Tr(hans, "Saria (host)") == "Saria（房主）");
     CHECK(CoopI18n::Tr(hans, "Find a game") == "找房间");
-    CHECK(CoopI18n::Tr(hant, "Debug") == "偵錯");
+    CHECK(CoopI18n::Tr(hant, "Controls") == "操作");
 }
 
 TEST_CASE("coop i18n: a character not downloaded (Snail's Character Select, coop_char_slots.h)") {
