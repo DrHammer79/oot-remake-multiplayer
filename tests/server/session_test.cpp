@@ -10949,6 +10949,30 @@ TEST_CASE("difficulty: a boss fight is fixed for the players in the room at its 
   CHECK(messages_to<BossDifficulty>(h, 2) == std::vector<BossDifficulty>{boss(1)});
 }
 
+// Issue 402: a load straight into the boss room (a teleport from another scene) sends BOSS_ROOM before the
+// first sample of the new scene reaches the server. That scene change must not forget the room.
+TEST_CASE("difficulty: a boss room said before the scene's first sample is kept") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  const BossRoom in{0, "InsideTheDekuTree", 0, BossState::in_room};
+  for (const ConnectionId id : {1, 2}) {
+    h.receive(id, sample_in("KokiriForest"), kChannelPlayerSamples);
+  }
+  h.receive(1, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);
+  h.receive(1, in, kChannelSession);
+  h.receive(2, in, kChannelSession);  // before its first sample there
+  h.receive(2, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);
+  h.clear();
+  h.receive(1, BossDifficulty{}, kChannelSession);
+  REQUIRE(messages_to<BossDifficulty>(h, 2).size() == 1);
+  CHECK(messages_to<BossDifficulty>(h, 2)[0].players == 2);
+  // A scene change elsewhere still takes the player out of the room.
+  h.clear();
+  h.receive(2, sample_in("KokiriForest"), kChannelPlayerSamples);
+  CHECK(messages_to<BossDifficulty>(h, 2) == std::vector<BossDifficulty>{BossDifficulty{}});
+}
+
 TEST_CASE("difficulty: paused and downed players in the boss room are not counted, and keep the fight") {
   Harness h;
   h.join(1, "Link");

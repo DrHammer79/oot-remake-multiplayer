@@ -54,7 +54,11 @@ the plan; [dungeons-boss.md](dungeons-boss.md) says how the sync works today.
   (`boss_hitter_cooldown_us`), counted from the last change that was no turn (`Object::hitter_changed_at`): with a
   turn at every attack, a count from every change refused nearly every stun.
 - The difficulty scales by the number of players (2 players: boss life 160%, damage 105%), fixed at the boss's first hit
-  for the players then in the boss room ([protocol.md](protocol.md), `BOSS_DIFFICULTY`).
+  for the players then in the boss room ([protocol.md](protocol.md), `BOSS_DIFFICULTY`). The server knows who is in
+  the room from each game's `BOSS_ROOM`. A load straight into the room (a warp, a teleport, a move in from another
+  scene) sends it before the first sample of the new scene; the server keeps that room through the scene change
+  (issue 402: two players in Gohma's room counted as 1). Test: `tests/server/session_test.cpp`, "a boss room said
+  before the scene's first sample is kept". Not yet proven in game.
 - **A life refill (a phase change) is everyone's at once** (fix-boss-refill-hits, #150 tail): the owner's game alone
   judges the boss's life; every other game holds its copy at life 1 or more and sends its hits to the owner. When the
   owner's boss refills, each copy that has less takes the refilled life through its own Life step (never a write).
