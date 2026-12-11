@@ -181,10 +181,11 @@ feeds them is MVP step 3.
    between hops (3 s; 0 is none).
 3. **Flight**: free in all directions, 7 m/s along the camera's ground and 4 m/s up or down. Walls, floors and
    ceilings stay solid, because it is Link's own controller that flies: its gravity scale is 0 (the game's
-   `SetGravityScale`, as for a carried player), its controller is in the game's Free move state as under a form (issue
-   415: in the ground state the game kept him on the floor and X and B did nothing) and its speed is set each frame
-   **[game, U14]**. Gravity is the game's
-   again in an enemy, on a ladder or crawl, and as a Hero.
+   `SetGravityScale`, as for a carried player) and its speed is set each frame **[game, U14]**. The height is not
+   the speed's: Link's own walk sets his speed again every frame, so a speed's y never moved him (lane run, X and B
+   held: the height stayed). X and B move his place up or down at 4 m/s through the game's setter (the door pass's
+   move), and the height reached is held while a spirit (put back when the walk drops him, taken again after a hop,
+   a door or a load) **[game]**. Gravity is the game's again in an enemy, on a ladder or crawl, and as a Hero.
 4. **Falls cost nothing**: flying into a void, lava or deep water never takes life from a spirit (its life is put
    back) or a Villain life (the server counts only beaten enemies), and it goes back to a Hero **[game, U11]**.
 5. **Through doors, not walls**: a fairy that flies into any door (plain, locked, barred, a shutter, a cleared-room

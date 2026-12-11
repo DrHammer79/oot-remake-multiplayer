@@ -322,3 +322,49 @@ TEST_CASE("hv spirit: villain, hero, villain, hero: the other game shows our Lin
         CHECK_FALSE(frame(false));  // a Hero again: shown
     }
 }
+
+// fix-hv-spirit (lane NEXT2-105): X and B never changed the spirit's height, as the speed's y set on our own Link is
+// taken over by his walk. The height now moves by place and is held.
+TEST_CASE("hv spirit: X rises and B sinks by place, and the height is held") {
+    sp::Height h;
+    CoopDbno::Vec3 at{1.0f, 100.0f, 2.0f};
+    CHECK_FALSE(h.Step(at, false, false, 16).has_value());  // nothing asked, nothing held: no move
+    // X held one second (in frames of 16 ms): 4 m up, each frame from the height held, wherever the walk put him.
+    std::optional<float> y;
+    for (int i = 0; i < 62; ++i) {
+        y = h.Step(at, true, false, 16);
+    }
+    REQUIRE(y.has_value());
+    CHECK(*y == doctest::Approx(100.0f + sp::kRiseMps * 0.992f).epsilon(0.001));
+    // Let go: the walk dropped him back to the floor; the height held is put back.
+    const auto back = h.Step(at, false, false, 16);
+    REQUIRE(back.has_value());
+    CHECK(*back == doctest::Approx(*y));
+    at[1] = *back;
+    CHECK_FALSE(h.Step(at, false, false, 16).has_value());  // there: no move
+    // A long frame rises no more than kRiseStepMaxMs.
+    const auto hitch = h.Step(at, true, false, 1000);
+    REQUIRE(hitch.has_value());
+    CHECK(*hitch - at[1] == doctest::Approx(sp::kRiseMps * sp::kRiseStepMaxMs / 1000.0f));
+    // B sinks; a floor that holds him: the sink goes on from his own height, not from under the floor.
+    h.Reset();
+    at = {1.0f, 100.0f, 2.0f};
+    h.Step(at, false, true, 16);
+    for (int i = 0; i < 30; ++i) {
+        h.Step(at, false, true, 16);
+    }
+    REQUIRE(h.Held().has_value());
+    CHECK(*h.Held() > at[1] - 0.1f);
+    // A hop or a door (far in one frame): the height there is the new start, no pull back to the old one.
+    h.Reset();
+    h.Step({0.0f, 100.0f, 0.0f}, true, false, 16);
+    CHECK_FALSE(h.Step({20.0f, 50.0f, 0.0f}, false, false, 16).has_value());
+}
+
+TEST_CASE("hv spirit: a frame with no place keeps our fairy, only leaving the spirit clears it") {
+    CHECK(sp::FairyStepOf(true, true, false) == sp::FairyStep::show);
+    CHECK(sp::FairyStepOf(true, true, true) == sp::FairyStep::show);
+    CHECK(sp::FairyStepOf(true, false, true) == sp::FairyStep::keep);  // a load: was "no longer a spirit" each frame
+    CHECK(sp::FairyStepOf(false, true, true) == sp::FairyStep::clear);
+    CHECK(sp::FairyStepOf(false, false, false) == sp::FairyStep::keep);
+}
