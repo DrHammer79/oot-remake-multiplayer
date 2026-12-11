@@ -795,19 +795,25 @@ void ShowColumn(void* ctx, std::uint64_t screen, int buttons, bool hint,
     c.logo_off = logo_off;
 }
 
-// The screen's own menu sound by name (CoopModsRuntime::ScreenSound: the title's sound user's search, then kScreenSound,
-// xlink's searchAndEmit on that user; row 424: kScreenSound returns nothing, so the search says whether it knows the
-// name). Each name's first play, and each change of what it did, says so in the log once: a name the title's sound
-// user does not know is silent ("button_cancel", the back sound before mc_ReturnFromDetail, is in no table of the
-// game's: SLink2 checked offline, menu-title-01113), so a run's log shows which of ours the title really plays.
-void TitleSound(void* ctx, std::uint64_t screen, const char* name) {
-    const CoopModScreens::Sound got = CoopModsRuntime::ScreenSound(g_api, ctx, screen, name);
-    static std::vector<std::pair<std::string, CoopModScreens::Sound>> said;   // (the title's step only)
-    auto it = std::find_if(said.begin(), said.end(), [&](const auto& s) { return s.first == name; });
+// The screen's own menu sound (CoopModsRuntime::ScreenSound: the title's sound user's search, then kScreenSound, xlink's
+// searchAndEmit on that user; kScreenSound returns nothing, so the search says whether it knows the name). Each act's
+// first play, and each change of what it did, says so in the log once.
+// Row 424: "act" is one of ours (CoopMenuNav::kSound*); the title's sound user knows its own names only
+// (CoopMenuNav::SoundOn: mc_button_on for a step, button_decide; no back), so an act it has none for asks nothing.
+void TitleSound(void* ctx, std::uint64_t screen, const char* act) {
+    const char* name = CoopMenuNav::SoundOn(CoopMenuNav::SoundScreen::kTitle, act);
+    const int got = name == nullptr ? -1 : static_cast<int>(CoopModsRuntime::ScreenSound(g_api, ctx, screen, name));
+    static std::vector<std::pair<std::string, int>> said;   // (the title's step only)
+    auto it = std::find_if(said.begin(), said.end(), [&](const auto& s) { return s.first == act; });
     if (it != said.end() && it->second == got) return;
-    if (it == said.end()) said.emplace_back(name, got);
+    if (it == said.end()) said.emplace_back(act, got);
     else it->second = got;
-    LOG_INFO(Core, "coop: title: the menu sound {} {}", name, CoopModScreens::SoundSaid(got));
+    if (name == nullptr) {
+        LOG_INFO(Core, "coop: title: the menu sound for {}: none (the title's sound user has no such sound)", act);
+    } else {
+        LOG_INFO(Core, "coop: title: the menu sound {} ({}) {}", name, act,
+                 CoopModScreens::SoundSaid(static_cast<CoopModScreens::Sound>(got)));
+    }
 }
 
 // The game moves its cursor a step after it is asked (kSetFocus), so the cursor read back is the old one until then.
