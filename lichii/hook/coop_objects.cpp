@@ -4303,6 +4303,18 @@ public:
     };
     static constexpr std::uint64_t kOwnWaveCycleKey = CoopPlatforms::Key(CoopPlatforms::kRegionComponent + 0x60 / 8, 0x1a8);
     std::map<u64, OwnWaveLook> own_wave_looks_;
+    // PR #404 capture (log only, asked in review): each own-wave floor's cycle float c+0x60+0x1a8, its phase word
+    // c+0x60+0x1d8 and the time since load, once when its actor is first seen and once 10 s later. Load = the
+    // floor's actor first seen (its room loaded); the scene's first look is logged too.
+    struct FloorCaptureLook {
+        u64 first_us = 0;
+        bool late_told = false;
+    };
+    static constexpr std::uint64_t kOwnWavePhaseKey = CoopPlatforms::Key(CoopPlatforms::kRegionComponent + 0x60 / 8, 0x1d8);
+    static constexpr u64 kFloorCaptureLateUs = 10'000'000;
+    std::map<u64, FloorCaptureLook> floor_captures_;
+    std::string floor_capture_scene_;
+    u64 floor_capture_scene_us_ = 0;
     std::mutex platforms_mutex_;
     std::vector<coop::protocol::PlatformClock> platforms_in_;  // under platforms_mutex_
     std::vector<coop::protocol::PlatformCounter> counters_in_;  // under platforms_mutex_
@@ -4932,6 +4944,7 @@ private:
             return std::none_of(platform_drivers_.begin(), platform_drivers_.end(),
                                 [&e](const auto& d) { return d.address == e.first; });
         });
+        CaptureFloors(r, scene);
         const auto read = [&r, &scene, this](const CoopPlatforms::PlatformSync::Driver& d) {
             auto words = CoopWorld::SignProbe::Read([&r](u64 a) { return r.Get<u64>(a); }, d.address);
             if (!words.empty()) {
@@ -5642,6 +5655,51 @@ private:
             look.search.reset();
         }
         return nullptr;
+    }
+
+    // PR #404 capture (see FloorCaptureLook): every own-wave floor in the drivers list, near or not.
+    void CaptureFloors(Reader& r, const std::string& scene) {
+        const u64 now = CoopEvery::NowUs();
+        if (scene != floor_capture_scene_) {
+            floor_capture_scene_ = scene;
+            floor_capture_scene_us_ = now;
+            floor_captures_.clear();
+        }
+        std::erase_if(floor_captures_, [this](const auto& e) {
+            return std::none_of(platform_drivers_.begin(), platform_drivers_.end(),
+                                [&e](const auto& d) { return d.address == e.first; });
+        });
+        for (const auto& d : platform_drivers_) {
+            if (d.name.starts_with("GroundControlActor_") || d.name.starts_with("GrouondControlActor_") ||
+                !CoopPlatforms::PlatformSync::OwnWave(scene, d)) {
+                continue;
+            }
+            const auto [it, first] = floor_captures_.try_emplace(d.address, FloorCaptureLook{now, false});
+            FloorCaptureLook& c = it->second;
+            if (!first && (c.late_told || now - c.first_us < kFloorCaptureLateUs)) {
+                continue;
+            }
+            const auto words = CoopWorld::SignProbe::Read([&r](u64 a) { return r.Get<u64>(a); }, d.address);
+            const auto f = [&words](std::uint64_t key) -> std::string {
+                const auto w = words.find(key);
+                if (w == words.end()) {
+                    return "none";
+                }
+                const u32 bits = static_cast<u32>(w->second);
+                float v = 0.0f;
+                std::memcpy(&v, &bits, 4);
+                return fmt::format("{:.4f}", v);
+            };
+            if (!first) {
+                c.late_told = true;
+            }
+            LOG_INFO(Core,
+                     "coop: platforms: {:016x} {}: floor capture {}: at ({:.1f}, {:.1f}, {:.1f}) cycle +0x1a8 {} "
+                     "phase +0x1d8 {}; {} ms since its load, {} ms since the scene's",
+                     d.hash, d.name, first ? "load" : "+10s", d.position[0], d.position[1], d.position[2],
+                     f(kOwnWaveCycleKey), f(kOwnWavePhaseKey), (now - c.first_us) / 1000,
+                     (now - floor_capture_scene_us_) / 1000);
+        }
     }
 
     // floor-phase-3 (capture, log only; see OwnWaveLook): spread over walks like GroundNodeOf, logged once a floor.
