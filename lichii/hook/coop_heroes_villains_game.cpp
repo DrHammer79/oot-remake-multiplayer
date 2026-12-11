@@ -119,13 +119,17 @@ public:
             return Idle(guest, enemies, link, now, main);
         case State::possessing:
             return Possessing(guest, enemies, link, now, main);
+        case State::layering:  // (a chain cut short: the rest is asked again by the next frame's Step)
+            layer_calls_.clear();
+            state_ = State::possessing;
+            return Possessing(guest, enemies, link, now, main);
         default:
             return std::nullopt;
         }
     }
 
 private:
-    enum class State : std::uint8_t { idle, hiding, possessing, carrying, placing, resuming, copy };
+    enum class State : std::uint8_t { idle, hiding, possessing, carrying, layering, placing, resuming, copy };
     struct Taken {
         proto::ObjectId id;
         std::uint64_t actor = 0;
@@ -375,6 +379,7 @@ private:
         }
         if (!CoopFairy::ActorPresent(guest, t.actor)) {
             Say(t.name + " is gone (unloaded or deleted): the possession ends");
+            carried_.Reset();  // (its bodies went with it)
             CoopEnemyFormsGame::EndForm();
             Finish(now);
             return std::nullopt;
@@ -382,6 +387,13 @@ private:
         std::optional<Seen> seen;
         for (const Seen& e : enemies) {
             if (e.actor == t.actor) seen = e;
+        }
+        // fix-form-floor (hp::CarriedBodies): while the form is on, the enemy carried inside it touches neither the
+        // form nor our hidden Link; at the end its masks go back (the frame before the put-back).
+        if (started || carried_.Kept()) {
+            if (auto c = Layers(guest, t.actor, started, main)) {
+                return c;
+            }
         }
         if (started && seen && hv::NeedsCarry(seen->at, t.form_at)) {
             if (auto c = Place(guest, t.actor, seen->at, t.form_at, main)) {
@@ -403,6 +415,35 @@ private:
             }
         }
         return Resume(main);
+    }
+
+    // The enemy's entity layer calls this frame (hp::CarriedBodies), chained through Answer (State::layering).
+    std::optional<CoopPuppet::Call> Layers(CoopPuppet::Guest& guest, std::uint64_t actor, bool carried,
+                                           std::uint64_t main) {
+        const auto calls = carried_.Step(carried, CoopFormAnchor::Anchor::BodiesOf(guest, actor));
+        if (calls.empty()) return std::nullopt;
+        if (layers_said_ != carried) {  // (once each way a possession)
+            layers_said_ = carried;
+            Say(std::string(carried ? "the carried enemy's bodies off the form's layers (" : "its layers back (") +
+                std::to_string(calls.size()) + " bodies)");
+        }
+        layer_calls_.assign(calls.begin(), calls.end());
+        state_ = State::layering;
+        return NextLayer(main);
+    }
+
+    std::optional<CoopPuppet::Call> NextLayer(std::uint64_t main) {
+        if (layer_calls_.empty()) {
+            state_ = State::possessing;
+            return std::nullopt;
+        }
+        const auto [body, mask] = layer_calls_.front();
+        layer_calls_.pop_front();
+        CoopPuppet::Call c;
+        c.function = main + CoopFormAnchor::addr::kLayerMaskSetter;
+        c.x[0] = body;
+        c.x[1] = mask;
+        return c;
     }
 
     std::optional<CoopPuppet::Call> Resume(std::uint64_t main) {
@@ -433,6 +474,8 @@ private:
         case State::carrying:
             state_ = State::possessing;
             return std::nullopt;
+        case State::layering:
+            return NextLayer(main);
         case State::placing:
             return Resume(main);
         case State::resuming: {
@@ -471,11 +514,17 @@ private:
             taken_.reset();
         }
         state_ = State::idle;
+        carried_.Reset();
+        layer_calls_.clear();
+        layers_said_.reset();
         quiet_until_ms_ = now + kAfterMs;
         touch_.Reset();
     }
 
     State state_ = State::idle;
+    hp::CarriedBodies carried_;  // fix-form-floor: the possessed enemy's entity layers while carried in the form
+    std::deque<CoopFormAnchor::EntityOff::Set> layer_calls_;
+    std::optional<bool> layers_said_;
     State copy_return_ = State::idle;
     std::optional<Taken> asked_;
     std::optional<Taken> taken_;
