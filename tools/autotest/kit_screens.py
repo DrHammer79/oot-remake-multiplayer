@@ -50,7 +50,9 @@ def boot(client, slot=None, timeout_s=BOOT_TIMEOUT_S, clock=time.monotonic):
         did = "wait"
         if name in PRESS_ON and scr.get("ready"):
             index = scr.get("focused_index")
-            if name == "load_list" and slot is not None and index is not None and index != slot:
+            if name == "load_list" and slot is not None and index is None:
+                did = "wait"   # (the focus is not in the list yet: never A on a save other than `slot`)
+            elif name == "load_list" and slot is not None and index != slot:
                 did = "DOWN" if index < slot else "UP"
             else:
                 did = "A"

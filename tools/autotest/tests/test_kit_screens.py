@@ -65,6 +65,20 @@ class Boot(unittest.TestCase):
         self.assertEqual(g.loaded, 0)
         self.assertEqual([s[2] for s in r["steps"]][:3], ["wait", "wait", "A"])   # no A before the title is ready
 
+    def test_slot_waits_while_the_save_list_has_no_focus_index(self):
+        g = Title()
+        real = g.state
+
+        def no_index():
+            s = real()
+            if g.where == "load_list" and g.frame < 80:
+                s["screen"]["focused_index"] = None
+            return s
+        g.state = no_index
+        r = ks.boot(g, slot=2)
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(g.loaded, 2)   # never A on the focused save before the list says where the focus is
+
     def test_slot_moves_the_focus_first(self):
         g = Title()
         r = ks.boot(g, slot=2)
