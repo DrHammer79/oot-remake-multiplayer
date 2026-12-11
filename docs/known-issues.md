@@ -47,7 +47,6 @@ This is an early test release. Everything under "Works" was seen in our two-game
 Playing as the enemies you beat ([enemy-forms.md](enemy-forms.md)) is **experimental** in 0.14.0 and **off by default**. To try it: in the game press **−**, open the **Mods** tab and turn **Enemy forms** on (no restart; in co-op the host's switch is everyone's, and after you leave a game your own switch counts again). Players coming from 0.13.x start with it off too (no earlier release saved this switch). With it off, holding the left stick in does what the game does, no form strip, no unlock banner and no form hearts are shown, and solo play is the game's own.
 
 Known issues with enemy forms on:
-- Forms glide instead of walking on the ground.
 - Z-targeting does not work while you are in a form (row 493).
 
 ## New in 0.14.1
