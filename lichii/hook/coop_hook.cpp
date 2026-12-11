@@ -182,6 +182,9 @@ namespace {
 std::atomic<bool> g_pick_said{false};
 // black-01112 (coop_stuck_load.h): a scene load ran CoopStuckLoad::kStuckMs; a session's Frame says so in the chat once.
 std::atomic<bool> g_stuck_said{false};
+// fix-load-window-opening-0141: StuckLoadFrame's Watch::Opening() (a new file's opening is playing), for the flags'
+// load window line (CoopStuckLoad::WindowLog).
+std::atomic<bool> g_new_file_opening{false};
 
 // SetHeld: the play-test bridge holds the game; the network thread passes it to the session each round.
 std::atomic<bool> g_game_held{false};
@@ -1694,10 +1697,15 @@ public:
                 chat_.Add(std::move(line), true);
             }
         }
-        if (report.window_for == 0) {
-            long_window_logged_ = 0;
-        } else if (report.window_for >= long_window_logged_ + kLongWindowFrames) {
-            long_window_logged_ = report.window_for;
+        switch (long_window_.Frame(report.window_for, g_new_file_opening.load())) {
+        case CoopStuckLoad::WindowLine::none:
+            break;
+        case CoopStuckLoad::WindowLine::opening:
+            LOG_INFO(Core, "coop: flags: a new file's opening is playing ({} s so far): our own flag changes are sent "
+                           "once Link is in the world",
+                     report.window_for / 60);
+            break;
+        case CoopStuckLoad::WindowLine::warn: {
 #ifdef COOP_HOOKSHOT
             const bool title = CoopSave::TitleUp();
 #else
@@ -1706,6 +1714,8 @@ public:
             LOG_WARNING(Core, "coop: flags: a load window open for {} s (our Link read: {}, title menu up: {}): "
                               "our own flag changes are not sent while it lasts",
                         report.window_for / 60, reading.has_value() ? "yes" : "no", title ? "yes" : "no");
+            break;
+        }
         }
         if (report.host_reset) {
             // docs/flags.md, "Saves": the host loaded a save. Session-wide state
@@ -3740,8 +3750,7 @@ private:
     CoopEvery::Every flag_traffic_log_{10 * CoopEvery::kSecondUs};
     std::uint64_t flag_traffic_sum_ = 0;
     bool hold_timeout_told_ = false;               // rows 106/107: the chat notice once a run
-    std::uint64_t long_window_logged_ = 0;         // the open window's length (1/60 s) last logged
-    static constexpr std::uint64_t kLongWindowFrames = 60 * 60;  // a load window open a minute is logged
+    CoopStuckLoad::WindowLog long_window_;        // the load window line (a new file's opening: info once)
     CoopScrubTalk::Hold scrub_talk_;  // issue 144: scrub destroy flags wait for our event
     std::uint8_t scrub_near_ = 0;     // issue 144: the scrub groups near our Link (for the log)
     coop::host::LentKeys lent_keys_;  // dungeon-sync-b (#75): keys lent at another player's lock
@@ -5040,11 +5049,13 @@ void StuckLoadFrame(Core::System& system) {
     auto* process = system.ApplicationProcess();
     if (process == nullptr || system.GetApplicationProcessProgramID() != kOcarinaProgramId ||
         CoopGameBuild::Find(Hex(system.GetApplicationProcessBuildID(), 8)) == nullptr) {
+        g_new_file_opening = false;
         return;
     }
     if (process != seen) {
         seen = process, base = Coop::MainOf(system, process), tick = 0;
         watch = {};
+        g_new_file_opening = false;
     }
     if (base == 0 || tick++ % 6 != 0) return;
     EmulatorMemory memory(system.ApplicationMemory(), base);
@@ -5058,7 +5069,9 @@ void StuckLoadFrame(Core::System& system) {
         if (r.taken && CoopNgPlus::IsNewFileOpening(r.name)) sample.opening = true;
     }
     const std::uint64_t now = SteadyMs();
-    switch (watch.Frame(sample, now)) {
+    const CoopStuckLoad::Step step = watch.Frame(sample, now);
+    g_new_file_opening = watch.Opening();
+    switch (step) {
     case CoopStuckLoad::Step::stuck: {
         const std::int64_t now_s = std::chrono::duration_cast<std::chrono::seconds>(
                                        std::chrono::system_clock::now().time_since_epoch())

@@ -123,4 +123,46 @@ private:
     std::uint64_t unclear_since_ = 0;
 };
 
+// fix-load-window-opening-0141 (rows 557/621): the flags' load window line (coop_hook.cpp, "a load window open for
+// N s"). The window runs from the first frame without our Link to the settle after it, so a new file's opening (its
+// movie inside New Game's load, then the intro's cutscenes without Link) holds it open minutes: that is the game,
+// not a fault. While Watch::Opening() holds (the one read: the game's own opening request, kept until Link is in the
+// world) the line is said once as an info line naming the opening; past the opening's allowance (kStuckMs +
+// kOpeningMs from the opening's first frame in this window, the stuck watch's own limit for that load) it warns every
+// kLongWindowFrames as before. Any other window (no opening) warns every kLongWindowFrames as before.
+enum class WindowLine {
+    none,
+    opening,   // the window is a new file's opening: one info line
+    warn,      // the window has run another kLongWindowFrames: the warning
+};
+
+inline constexpr std::uint64_t kLongWindowFrames = 60 * 60;   // a load window open a minute is logged
+inline constexpr std::uint64_t kOpeningWindowFrames = (kStuckMs + kOpeningMs) * 60 / 1000;
+
+class WindowLog {
+public:
+    // window_frames: FlagWatcher's open window (1/60 s; 0: none). opening: Watch::Opening() this frame.
+    WindowLine Frame(std::uint64_t window_frames, bool opening) {
+        if (window_frames == 0) {
+            *this = {};
+            return WindowLine::none;
+        }
+        if (opening && !opening_seen_) opening_seen_ = true, opening_since_ = window_frames;
+        if (window_frames < logged_ + kLongWindowFrames) return WindowLine::none;
+        logged_ = window_frames;
+        if (opening && window_frames - opening_since_ < kOpeningWindowFrames) {
+            if (opening_said_) return WindowLine::none;
+            opening_said_ = true;
+            return WindowLine::opening;
+        }
+        return WindowLine::warn;
+    }
+
+private:
+    std::uint64_t logged_ = 0;          // the open window's length last logged
+    std::uint64_t opening_since_ = 0;   // the window's length when the opening was first seen in it
+    bool opening_seen_ = false;
+    bool opening_said_ = false;
+};
+
 }  // namespace CoopStuckLoad
