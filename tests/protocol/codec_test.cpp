@@ -163,13 +163,14 @@ TEST_CASE("build-pvp-shield-block-p1: a sample carries the Link's guard, compone
   b.push_back(0);
   fix_length(b);
   CHECK(decode(b, back) == Error::bad_length);
-  // Bits past 0 and 1 are refused, read and written.
+  // Bits past 0 and 1: a reader drops them (a later build may add some) and keeps the sample; a writer refuses them.
   Bytes c = encoded_sample(test::full_sample());
   put_u16(c, 12);
   put_u16(c, 1);
-  c.push_back(0x04);
+  c.push_back(0x05);
   fix_length(c);
-  CHECK(decode(c, back) == Error::bad_value);
+  REQUIRE(decode(c, back) == Error::none);
+  CHECK(std::get<PlayerSample>(back).guard_state == std::optional<std::uint8_t>(kGuardStateGuarding));
   PlayerSample bad = test::full_sample();
   bad.guard_state = 0x80;
   Bytes out;
