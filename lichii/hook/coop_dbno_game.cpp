@@ -356,6 +356,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             t.status = r.status;
             t.scene = r.scene;
             t.position = r.position;
+            t.villain = CoopHvSideGame::SideOf(r.number) == proto::HvSide::villain;
             if (const auto& th = g.threats[r.number <= proto::kMaxPlayers ? r.number : 0];
                 th && now_us < th->at_us + kThreatStaleUs) {
                 t.threat = th->enemy_near ? Threat::enemy : Threat::clear;
