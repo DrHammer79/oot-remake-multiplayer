@@ -2929,15 +2929,20 @@ private:
         if (say) said_ms.store(now, std::memory_order_relaxed);
         for (auto& s : players) {
             const auto shown = CoopPuppet::ShownPlace(s.number);
+            // hv-aim-5 (NEXT119): a formed player's tag over their form's copy (their Link copy is parked then).
+            const auto form = CoopFormCopiesGame::TagPlace(s.number);
             if (say) {
-                LOG_INFO(Core, "coop: tag place: P{} network ({:.2f}, {:.2f}, {:.2f}), drawn copy {}", s.number,
-                         s.position[0], s.position[1], s.position[2],
-                         shown ? fmt::format("({:.2f}, {:.2f}, {:.2f}): used", (*shown)[0], (*shown)[1], (*shown)[2])
-                               : std::string("none fresh"));
+                const auto at = [](const std::optional<std::array<float, 3>>& p, bool used) {
+                    return p ? fmt::format("({:.2f}, {:.2f}, {:.2f}){}", (*p)[0], (*p)[1], (*p)[2], used ? ": used" : "")
+                             : std::string("none fresh");
+                };
+                LOG_INFO(Core, "coop: tag place: P{} network ({:.2f}, {:.2f}, {:.2f}), form copy {}, drawn copy {}",
+                         s.number, s.position[0], s.position[1], s.position[2], at(form, form.has_value()),
+                         at(shown, shown && !form));
             }
-            if (shown) {
-                s.position = {(*shown)[0], (*shown)[1], (*shown)[2]};
-            }
+            const auto place =
+                CoopFormCopies::TagPlace({s.position[0], s.position[1], s.position[2]}, shown, form);
+            s.position = {place[0], place[1], place[2]};
         }
         if (debug_camera_ && view.position) {
             players.push_back({0, "you", *view.position, view.scene, 1.0f, HeadHeight(view.age)});

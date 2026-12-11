@@ -1110,6 +1110,27 @@ TEST_CASE("R6: a formed player's tag counts their form's copy as live") {
     CHECK(TagLiveMask(0u, {40}) == 0u);   // past the mask: nothing
 }
 
+TEST_CASE("hv-aim-5: a formed player's tag stands over their form's copy, not their network place") {
+    using CoopFormCopies::CopyAt;
+    using CoopFormCopies::TagPlace;
+    using CoopFormCopies::TagPlaces;
+    using P = std::array<float, 3>;
+    // NEXT119: the Villain's spirit hopped to A; the tag stayed at the hidden Link's network place far up the path.
+    const P network{2.27f, 98.48f, -9.22f}, shown{1.0f, 1.0f, 1.0f}, spirit{-4.0f, 99.0f, -30.0f};
+    CHECK(TagPlace(network, std::nullopt, spirit) == spirit);
+    CHECK(TagPlace(network, shown, spirit) == spirit);  // (a formed player's Link copy is parked: its place is not theirs)
+    CHECK(TagPlace(network, shown, std::nullopt) == shown);  // row 430 as before
+    CHECK(TagPlace(network, std::nullopt, std::nullopt) == network);
+    // Each player's live copy; the plain copy before their Foe; a copy not live here gives nothing.
+    const P foe{5.0f, 0.0f, 5.0f};
+    const auto places = TagPlaces({{2, true, true, foe}, {2, false, true, spirit}, {3, false, false, foe},
+                                   {4, true, true, foe}});
+    REQUIRE(places.size() == 2);
+    CHECK(places.at(2) == spirit);
+    CHECK(places.at(4) == foe);
+    CHECK_FALSE(places.contains(3));
+}
+
 TEST_CASE("row 4 (a): a Foe copy's charge targets our Link through its Target slots") {
     // Slot n of the component at C: C + 0x28 + n * 0x130; link +0x8, id +0x18, affiliation +0xdf, place +0xe0,
     // flags +0x120, kind +0x12a.

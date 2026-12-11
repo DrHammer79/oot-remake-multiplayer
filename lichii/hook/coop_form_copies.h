@@ -83,6 +83,33 @@ inline std::uint32_t TagLiveMask(std::uint32_t live, const std::set<std::uint8_t
     }
     return live;
 }
+// hv-aim-5 (NEXT119: a Villain's spirit hopped to the other player, yet its tag stayed at the hidden Link's network
+// place far up the path): a formed player's tag stands over their form's copy as it is drawn here. Each live copy
+// (`live`: its actor is on our list this frame) gives its player's place; a plain copy before their Foe.
+struct CopyAt {
+    std::uint8_t player = 0;
+    bool foe = false;
+    bool live = false;
+    std::array<float, 3> at{};
+};
+inline std::map<std::uint8_t, std::array<float, 3>> TagPlaces(const std::vector<CopyAt>& copies) {
+    std::map<std::uint8_t, std::array<float, 3>> out;
+    for (const CopyAt& c : copies) {
+        if (c.live && !c.foe) out[c.player] = c.at;
+    }
+    for (const CopyAt& c : copies) {
+        if (c.live && c.foe) out.try_emplace(c.player, c.at);
+    }
+    return out;
+}
+// The tag's place: the form's copy (fresh), else the drawn Link copy (row 430, CoopPuppet::ShownPlace), else the
+// network place.
+inline std::array<float, 3> TagPlace(const std::array<float, 3>& network, const std::optional<std::array<float, 3>>& shown,
+                                     const std::optional<std::array<float, 3>>& form_copy) {
+    if (form_copy) return *form_copy;
+    if (shown) return *shown;
+    return network;
+}
 bool IsFoeActor(std::string_view actor);
 // The copy actors the installed pack has, from its manifest (coop_puppet.json "forms": tools/puppet_pack/build.py
 // lists each form's copy beside it, and its Foe from phase A3p): only the copies of kinds the hook knows

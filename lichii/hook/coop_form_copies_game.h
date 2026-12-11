@@ -53,6 +53,9 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, coo
            std::uint64_t server_now_us);
 // Present thread (coop_fairy.cpp Publish): the players whose Link copy is hidden (their form's copy is live).
 std::set<std::uint8_t> HideLinkOf();
+// hv-aim-5, any thread: where `player`'s form copy (their spirit fairy, their enemy) was drawn here on the caller's
+// last frame (CoopPuppet::kShownFreshMs); nothing when they have no live form copy. Their tag goes there.
+std::optional<std::array<float, 3>> TagPlace(std::uint8_t player);
 // design-form-attack A3m (NC1), any thread: the player whose live Foe copy (CoopFormFoe_<X>) `actor` is; nothing
 // for any other actor. A hit on our Link by it is the game's own hit (the enemy's swing).
 std::optional<std::uint8_t> FoeCopyOf(std::uint64_t actor) noexcept;

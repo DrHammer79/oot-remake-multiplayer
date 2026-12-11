@@ -212,6 +212,10 @@ std::uint64_t SteadyMs() {
                                           .count());
 }
 
+// hv-aim-5 (TagPlace): each player's live form copy as the caller read it on its last frame (any thread reads it).
+std::mutex g_tag_mutex;
+std::array<CoopPuppet::ShownAt, 32> g_tag_at{};
+
 void Say(const std::string& text) {
     LOG_INFO(Core, "coop: enemy form copies: {}", text);
 }
@@ -658,6 +662,19 @@ private:
             }
         }
         states_ = std::move(next);
+        {
+            // hv-aim-5: the place each formed player's tag stands over (their form's copy as drawn here).
+            std::vector<fc::CopyAt> at;
+            for (const auto& [key, st] : states_) {
+                at.push_back({st.player, st.foe, st.actor != 0, st.at});
+            }
+            const auto places = fc::TagPlaces(at);
+            const std::uint64_t now_ms = SteadyMs();
+            std::lock_guard lock(g_tag_mutex);
+            for (const auto& [player, place] : places) {
+                if (player < g_tag_at.size()) g_tag_at[player] = CoopPuppet::ShownAt{place, std::max<std::uint64_t>(now_ms, 1)};
+            }
+        }
         // design-form-grab phase 1 (G11): held = our Rider rides a live Foe copy (the form starter's held_riding is
         // read in coop_enemy_forms_game.cpp, which runs solo too: review-0140-e-2 F1).
         cg::RiderRead read;
@@ -1411,6 +1428,14 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, coo
         if (!hidden_before.contains(n)) Say("Link of player " + std::to_string(n) + " hidden: " + s.copies.Explain(n, now_ms));
     }
     hidden_before = hidden;
+}
+
+std::optional<std::array<float, 3>> TagPlace(std::uint8_t player) {
+    if (player >= g_tag_at.size() || !SwitchOnNow()) {
+        return std::nullopt;
+    }
+    std::lock_guard lock(g_tag_mutex);
+    return CoopPuppet::FreshShown(g_tag_at[player], SteadyMs());
 }
 
 std::set<std::uint8_t> HideLinkOf() {
