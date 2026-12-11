@@ -1413,6 +1413,17 @@ std::string ChatSafe(std::string line, std::size_t max_chars) {
     return line;
 }
 
+std::string ExitText(int code, std::chrono::seconds limit) {
+    if (code == kTimedOut) {
+        const long long s = limit.count();
+        return "ran longer than " + (s % 60 == 0 ? std::to_string(s / 60) + (s == 60 ? " minute" : " minutes")
+                                                 : std::to_string(s) + " s");
+    }
+    if (code == kStopped) return "ended by the game's close";
+    if (code == -1) return "did not start";
+    return "exit " + std::to_string(code);
+}
+
 bool PresetRefused(int code, std::string_view output) {
     return code > 0 && output.find_first_not_of(" \t\r\n") != std::string_view::npos;
 }
@@ -1485,7 +1496,8 @@ int RunProgram(const fs::path& program, const std::vector<std::string>& args, co
     }
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
-    return ended ? static_cast<int>(code) : kStopped;
+    if (ended) return static_cast<int>(code);
+    return stop != nullptr && stop->load() ? kStopped : kTimedOut;
 #else
     const int log = open(log_file.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
     if (log < 0) {
@@ -1524,7 +1536,7 @@ int RunProgram(const fs::path& program, const std::vector<std::string>& args, co
     }
     kill(pid, SIGKILL);
     waitpid(pid, &status, 0);
-    return kStopped;
+    return stop != nullptr && stop->load() ? kStopped : kTimedOut;
 #endif
 }
 
@@ -1767,6 +1779,14 @@ std::map<std::string, bool> Rando::ProbePresets(const fs::path& ootrr, const fs:
         }
         const fs::path out = stage / (std::string(p) + ".txt");
         const int code = run(ootrr, GenerateArgs(p, "PROBE", stage / (std::string(p) + ".ootrr")), out);
+        if (code == kStopped) {
+            // The game closes: nothing is written (the cache and the manifest stay as they were; the next start
+            // tries the rest), and the build that asked for it ends here (Build: no generate is started at the close).
+            fs::remove_all(stage, ec);
+            const std::lock_guard lock(mutex_);
+            stopped_ = true;
+            return {};
+        }
         if (code == 0) {
             cache.ok[p] = true;
             good.emplace_back(p);
@@ -1777,8 +1797,8 @@ std::map<std::string, bool> Rando::ProbePresets(const fs::path& ootrr, const fs:
             // Stopped, timed out, not started, or an exit with nothing said: not known, offered, tried again next start.
             good.emplace_back(p);
             if (hooks_.log) {
-                hooks_.log(std::string("randomizer: the ") + p + " preset could not be tried (exit " + std::to_string(code) +
-                           "): offered, tried again at the next start");
+                hooks_.log(std::string("randomizer: the ") + p + " preset could not be tried (" +
+                           ExitText(code, kProbeLimit) + "): offered, tried again at the next start");
             }
         }
     }
@@ -2272,8 +2292,8 @@ void Rando::Check() {
             again_ = true;
             return;
         }
-        if (plan.folder == last_failed_) {
-            return;  // said already; a change of the settings (or a restart) tries again
+        if (plan.folder == last_failed_ || stopped_) {
+            return;  // said already; a change of the settings (or a restart) tries again. (stopped_: the game closes)
         }
         building_ = true;
         again_ = false;
@@ -2297,6 +2317,10 @@ void Rando::Work(Plan plan, Want want) {
             want = Wanted(nullptr);
             plan = Decide(want, Scan(loader_.Root()), loader_.Rows(), CurrentTables(), CurrentInputs());
             const std::lock_guard lock(mutex_);
+            if (stopped_) {
+                building_ = false;  // the game closes: the seed is made at the next start
+                return;
+            }
             const bool failed = (plan.what == Plan::Do::build || plan.what == Plan::Do::refresh) &&
                                 plan.folder == last_failed_;
             if (!failed && plan.what != Plan::Do::nothing) {
@@ -2356,9 +2380,16 @@ void Rando::Build(const Plan& plan, const Want& want) {
         Say(std::move(line));
         TellOthers();
     };
-    const auto exit_text = [](int code) {
-        return code == kStopped ? std::string("stopped: it ran too long or the game closed")
-                                : "exit " + std::to_string(code);
+    const auto exit_text = [](int code) { return ExitText(code); };
+    // A run ended by the game's close (Stop): not a failure. Nothing is said in the chat, told to the others or
+    // remembered as failed; the half-made files go (the caller), and Decide builds the seed (or its refresh) again at
+    // the next start, as its folder has no finished seed (or its tables are still not current).
+    const auto closed = [&](std::string_view step) {
+        {
+            const std::lock_guard lock(mutex_);
+            stopped_ = true;
+        }
+        Say("the seed's " + std::string(step) + " was ended by the game's close: the next start makes it again");
     };
     // OOTRR's own failure (player report: the tab cut the log's path off): the tab names the file plainly, the chat has
     // its full path (once per run) and its first error lines (#16), longshot_log.txt the path and OOTRR's last lines.
@@ -2416,6 +2447,12 @@ void Rando::Build(const Plan& plan, const Want& want) {
     // is said plainly.
     if (hooks_.probe_presets) {
         const auto ok = ProbePresets(*ootrr, control);
+        bool closing = false;
+        {
+            const std::lock_guard lock(mutex_);
+            closing = stopped_;
+        }
+        if (closing) return closed("presets' try");  // (the seed is made at the next start)
         const std::string preset = want.preset.empty() ? "default" : want.preset;
         if (const auto it = ok.find(preset); it != ok.end() && !it->second && preset != "default") {
             bool hosts_preset = false;
@@ -2446,6 +2483,11 @@ void Rando::Build(const Plan& plan, const Want& want) {
     const fs::path spoiler = control / (plan.folder + ".spoiler.txt");  // kept beside the seed file (kSpoilerFile)
     fs::remove(spoiler, ec);  // (one an older run left is not this generate's)
     const int made = hooks_.run(*ootrr, GenerateArgs(want.preset, want.seed, seed_file, spoiler), log);
+    if (made == kStopped) {
+        fs::remove(seed_file, ec);
+        fs::remove(spoiler, ec);
+        return closed("generate");
+    }
     if (made != 0) {
         const std::string head = "OOTRR could not make the seed (" + exit_text(made) + ")";
         return ootrr_failed(head, head, read_log());
@@ -2515,6 +2557,10 @@ void Rando::Build(const Plan& plan, const Want& want) {
         fs::rename(made_at, target, ec);
     }
     fs::remove_all(stage, ec);
+    if (built == kStopped) {
+        if (!refresh) fs::remove_all(target, ec);  // (a refresh keeps the seed as it was; the stage went above)
+        return closed(refresh ? "refresh" : "build");
+    }
     if (refresh && built == 0 && !copied) {
         return fail("the seed's new size table could not be copied into " + CoopMods::ToUtf8(target),
                     "the seed's size table could not be updated");
