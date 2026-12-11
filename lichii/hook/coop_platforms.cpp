@@ -173,6 +173,13 @@ std::optional<Hit> Search::Step(const ReadWord& read, std::size_t budget) {
             next();  // the object's end (unmapped)
             continue;
         }
+        if (mark_ && marks_.size() < kMaxMarks) {
+            for (std::uint64_t half = 0; half < 2; ++half) {
+                if (static_cast<std::uint32_t>(*w >> (32 * half)) == *mark_ && marks_.size() < kMaxMarks) {
+                    marks_.emplace_back(PathOf(i_), 8 * j_ + 4 * half);
+                }
+            }
+        }
         if (LooksLikePointer(*w) && seen_.insert(*w).second) {
             objects_.push_back({*w, o.depth + 1, i_, 8 * j_});
         }
@@ -617,18 +624,25 @@ void PlatformSync::Receive(const coop::protocol::PlatformClock& message) {
     }
 }
 
-std::uint8_t PlatformSync::OwnerOf(std::uint64_t hash, std::uint8_t self, std::uint64_t server_us) const {
+std::uint8_t PlatformSync::OwnerOf(std::uint64_t hash, std::uint8_t self, std::uint64_t server_us,
+                                   bool self_sends) const {
     // The lowest number of the games that send this driver's clock, ourselves included: the same in every game
     // (as CoopCounters' pause leader, PR 279). The earlier rule (the longest sender keeps it, the lower number only
     // when two began together) let two games each count themselves the owner when their runs were seen at
     // different times; in the Deku Tree water room (bigrun-0115) each game gave up following the other and then
     // sent its own clock, so the other followed it in turn. A game that sends nothing (no clock found, gone quiet
     // for kOwnerQuietUs) is no candidate, so a lower number with no clock never stops the others.
+    // floor-phase-3 (NEXT2-80): the same holds for ourselves. A game whose finder has no clock of the driver sends
+    // nothing; counted as owner by its lower number, it neither sent nor followed (the host never found the Fire
+    // Temple floor's clock, the guest sent it, nobody followed). With no clock we follow the lowest sender, if any.
     std::uint8_t owner = self;
+    bool other = false;
     if (const auto it = heard_.find(hash); it != heard_.end()) {
         for (const auto& [player, h] : it->second) {
-            if (player != 0 && player != self && server_us <= h.got_us + kOwnerQuietUs && player < owner) {
+            if (player != 0 && player != self && server_us <= h.got_us + kOwnerQuietUs &&
+                (player < owner || (!self_sends && !other))) {
                 owner = player;
+                other = true;
             }
         }
     }
@@ -673,6 +687,18 @@ void PlatformSync::Tick(const std::string& scene, std::uint8_t self, std::uint64
     std::sort(near.begin(), near.end(),
               [](const auto& a, const auto& b) { return a.first < b.first; });
     if (near.size() > kMaxWatched) {
+        // floor-phase-3 (capture): a driver left out for nearer ones is neither sent nor followed (logged once).
+        for (std::size_t i = kMaxWatched; i < near.size(); ++i) {
+            State& s = states_[near[i].second->hash];
+            if (!s.told_unwatched) {
+                s.told_unwatched = true;
+                char text[200];
+                std::snprintf(text, sizeof text, "%016llx %s: %.1f m away, not watched: %zu drivers nearer",
+                              static_cast<unsigned long long>(near[i].second->hash), near[i].second->name.c_str(),
+                              static_cast<double>(near[i].first), i);
+                out.notes.emplace_back(text);
+            }
+        }
         near.resize(kMaxWatched);
     }
     coop::protocol::PlatformClock message;
@@ -711,6 +737,21 @@ void PlatformSync::Tick(const std::string& scene, std::uint8_t self, std::uint64
                           static_cast<double>(drop.value), drop.why);
             out.notes.emplace_back(text);
         }
+        // floor-phase-3 (capture, log only): what our last write reads one look later. A word the game keeps would
+        // read the value written plus the clock's step since; a word it works out again from another reads its old run.
+        if (const auto wrote = std::exchange(s.readback, std::nullopt)) {
+            if (const auto v = floats.find(wrote->key); v != floats.end()) {
+                const float dt = static_cast<float>(steady_us - s.readback_us) / 1e6f;
+                char text[240];
+                std::snprintf(text, sizeof text,
+                              "%016llx %s: wrote %s %.3f over %.3f; %.0f ms later it reads %.3f (held would be %.3f)",
+                              static_cast<unsigned long long>(d->hash), d->name.c_str(), Where(wrote->key).c_str(),
+                              static_cast<double>(wrote->value), static_cast<double>(wrote->was),
+                              static_cast<double>(dt * 1000.0f), static_cast<double>(v->second),
+                              static_cast<double>(wrote->value + s.readback_rate * dt));
+                out.notes.emplace_back(text);
+            }
+        }
         for (const auto& g : s.finder.Guesses()) {
             if (s.told_guess.size() >= static_cast<std::size_t>(kMaxGuessLines) || !s.told_guess.insert(g.key).second) {
                 continue;
@@ -728,7 +769,8 @@ void PlatformSync::Tick(const std::string& scene, std::uint8_t self, std::uint64
         if (WatchOnly(d->name)) {
             continue;  // floor-phase: looked at for the log only
         }
-        const std::uint8_t owner = OwnerOf(d->hash, self, server_us);
+        const bool have_clock = s.finder.Found().has_value() || s.finder.StalledKey().has_value();
+        const std::uint8_t owner = OwnerOf(d->hash, self, server_us, have_clock);
         if (owner == self) {
             auto clock = s.finder.Found();
             if (!clock) {
@@ -878,6 +920,12 @@ void PlatformSync::Tick(const std::string& scene, std::uint8_t self, std::uint64
         const float put = wave ? WaveWrite(mine->second, want) : want;  // floor-phase: an own wave keeps its loops
         out.writes.push_back({d->address, d->hash, h.tick.key, put, mine->second});
         s.finder.Wrote(h.tick.key);  // floor-phase-2: the step across our write is not judged as the game's
+        if (s.told_readback < kMaxReadbackLines) {
+            ++s.told_readback;
+            s.readback = out.writes.back();
+            s.readback_us = steady_us;
+            s.readback_rate = h.tick.rate;
+        }
         s.written = put;
         s.last_write_us = steady_us;
         ++writes_;

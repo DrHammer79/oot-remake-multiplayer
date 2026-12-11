@@ -138,6 +138,12 @@ public:
     bool Done() const { return done_; }       // found, or nothing left to look at
     std::size_t Looked() const { return looked_; }  // objects looked at so far
     std::size_t Reads() const { return reads_; }    // words read so far
+    // floor-phase-3 (capture, log only): also note every word of the objects read whose low or high half is
+    // `bits` (a wave block's cycle float), so a run's log shows where else the floor's wave block may live.
+    // Up to kMaxMarks, as (path to the object, offset of the 4 bytes in it).
+    static constexpr std::size_t kMaxMarks = 16;
+    void Mark(std::uint32_t bits) { mark_ = bits; }
+    const std::vector<std::pair<std::string, std::uint64_t>>& Marks() const { return marks_; }
 
 private:
     struct Object {
@@ -158,6 +164,8 @@ private:
     std::size_t looked_ = 0;
     std::size_t reads_ = 0;
     std::optional<Hit> hit_;
+    std::optional<std::uint32_t> mark_;
+    std::vector<std::pair<std::string, std::uint64_t>> marks_;
 };
 // Finds `actor`'s node in one go (tests, tools); `looked` gets the number of objects read. Reads only.
 std::optional<Hit> Find(const ReadWord& read, std::uint64_t actor, std::uint64_t main, std::size_t* looked = nullptr);
@@ -334,6 +342,7 @@ public:
     // [0, 2 pi), else the nearest value of the same phase (an own wave's word is never wrapped: its loops are kept).
     static float WaveWrite(float mine, float want);
     static constexpr int kMaxGuessLines = 8;  // guess lines a driver logs per scene
+    static constexpr int kMaxReadbackLines = 6;  // floor-phase-3: write read-back lines a driver logs per scene
     // The 8-byte words of a driver (SignProbe::Read), plus its AS slot 0
     // frame under Key(kRegionAsFrame, 0) when it has one. Empty: not there.
     using ReadDriver = std::function<std::map<std::uint64_t, std::uint64_t>(const Driver&)>;
@@ -364,8 +373,10 @@ public:
 
     void Reset();
 
-    // For tests and logs.
-    std::uint8_t OwnerOf(std::uint64_t hash, std::uint8_t self, std::uint64_t server_us) const;
+    // For tests and logs. `self_sends`: we have a clock of this driver to send (floor-phase-3: a game with none is
+    // no candidate, itself included; NEXT2-80, the host with no clock of the Fire Temple floor stayed its owner and
+    // never followed the game that sent one).
+    std::uint8_t OwnerOf(std::uint64_t hash, std::uint8_t self, std::uint64_t server_us, bool self_sends = true) const;
     std::size_t Writes() const { return writes_; }
 
 private:
@@ -399,6 +410,12 @@ private:
         bool held_for_ride = false;
         std::uint64_t ride_until_us = 0;  // steady time: riding until then (kRideGraceUs after the last look)
         std::set<std::uint64_t> told_guess;  // floor-phase: guess words logged
+        // floor-phase-3 (capture, log only): what our last follower write put, to log what the next look reads.
+        int told_readback = 0;
+        std::optional<Write> readback;
+        std::uint64_t readback_us = 0;
+        float readback_rate = 0.0f;
+        bool told_unwatched = false;
     };
 
     std::string scene_;
