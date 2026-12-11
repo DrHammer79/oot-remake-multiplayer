@@ -676,7 +676,7 @@ private:
 };
 
 // The game's cursor kept on the Multiplayer page's shown rows. The game walks its cursor over every button of the
-// pages screen, hidden ones too: our rows with nothing on them (ApplyBlankRows) and System's own buttons under our page
+// pages screen, hidden ones too: our rows with nothing on them and System's own buttons under our page
 // (Pa_Button_05 and 06, below Back). A tester's run (2026-11-19) had the cursor on those, out of sight: an A there was
 // no row's ("row 5 chosen: nothing"), and the mouse's steps to Back and the one Up off a row just hidden undid each
 // other, so the cursor went between the first row and Back without end. Now the cursor on a hidden button goes on the
@@ -1454,8 +1454,6 @@ std::uint64_t CharactersHoldPad(CharactersHold& h, bool minus_open, bool ours, i
 // them one update ahead to move with the fourth, not a frame after it.
 float Ahead(float prev, float now, float limit);
 
-// The cell whose box holds (x, y) (the layout's units, LayoutPoint), -1 none.
-int CellAt(const std::array<RowBox, kCells>& boxes, float x, float y);
 const char* ActionWords(RowAction a);   // for the log
 
 // The log lines a run needs (the first step's probe, kept): a screen object's first update, its updates over its
