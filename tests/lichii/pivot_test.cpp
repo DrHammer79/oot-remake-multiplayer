@@ -370,7 +370,7 @@ TEST_CASE("pivot: row 362: a turn we drove tells the floor's AI its direction wh
     // fix-pivot-dir-keys: the keys are set in the Capstan module graph's own board with its own setter.
     const std::string text = ObjectsSource();
     REQUIRE_FALSE(text.empty());
-    CHECK(text.find("floor_dir_ = FloorDir{f.actor, f.dir};") != std::string::npos);
+    CHECK(text.find("floor_dir_ = FloorDir{f.actor, f.dir, 0, {}, {}, {}};") != std::string::npos);
     const std::string call = Body(text, "    std::optional<CoopPuppet::Call> FloorDirCall(CoopPuppet::Guest& guest) {",
                                   "\n    }\n");
     REQUIRE_FALSE(call.empty());
