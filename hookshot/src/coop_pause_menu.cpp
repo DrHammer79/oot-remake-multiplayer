@@ -996,17 +996,17 @@ std::vector<Menu::Line> Menu::Lines() const {
         // the steps by hand)
         out.push_back({Note("Split screen (experimental): two full games on this PC."), Act::kNone, {}});
         out.push_back({Note("1. Two kits (or Nucleus Co-op), each started once."), Act::kNone, {}});
-        out.push_back({Note("2. Each game its own controller: Settings > Controller."), Act::kNone, {}});
+        out.push_back({Note("2. Each game its own controller: Settings > Controls > Controller."), Act::kNone, {}});
         out.push_back({Note("3. Host in one game, Join in the other."), Act::kNone, {}});
         out.push_back({Note("Steps: PLAY-LAN.md. Native split screen comes later."), Act::kNone, {}});
         break;
     case Page::kCommands: {
         const std::string key = ChatKeyWords(options_.chat_key);
         out.push_back({Action("Open the chat", key), Act::kCommand,
-                       key == "Off" ? "The chat key is off. To chat, choose a key in Settings, Chat key."
+                       key == "Off" ? "The chat key is off. To chat, choose a key in Settings, You, Chat key."
                                     : "Press " + key + " in the game to open the chat box; Enter sends, Esc closes. "
                                       "A line that starts with / is a command, not chat. To use another key: "
-                                      "Settings, Chat key."});
+                                      "Settings, You, Chat key."});
         for (const Command& c : Commands()) {
             out.push_back({Action(c.typed), Act::kCommand, c.help});
         }
@@ -1323,7 +1323,7 @@ void Menu::LocalLines(std::vector<Line>& out) const {
     if (local_.player >= kLocalFewest) {   // (an extra game: game 1 has the rows)
         out.push_back({Note("This game is player " + std::to_string(local_.player) + " of this PC's games."), Act::kNone, {}});
         out.push_back({Note("Game 1 hosts: closing it ends the session."), Act::kNone, {}});
-        out.push_back({Note("Your controller: Settings, Controller."), Act::kNone, {}});
+        out.push_back({Note("Your controller: Settings, Controls, Controller."), Act::kNone, {}});
         return;
     }
     const bool local = local_.asked > 0;   // (this game hosts a local session)
@@ -3459,7 +3459,7 @@ View Menu::view() const {
         v.help = CoopI18n::Tr("Split screen (experimental) runs two full games on this PC, one per player: about 10 GB "
                  "of RAM each "
                  "and a strong graphics card. Start two kits (or use Nucleus Co-op), give each game its own controller"
-                 " in Settings, Controller (controller 1, controller 2 or the keyboard), then Host a game in one and "
+                 " in Settings, Controls, Controller (controller 1, controller 2 or the keyboard), then Host a game in one and "
                  "Join a game in the other (Games near you). The steps are in PLAY-LAN.md. Native split "
                  "screen, one game for both, comes in a later release.");
         break;

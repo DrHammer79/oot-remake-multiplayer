@@ -3303,3 +3303,92 @@ TEST_CASE("spawn: fix-owner5b-u4: our bombchu that touches another player's pupp
     CHECK_FALSE(CoopBombShare::ChuTouches({0.0f, 2.5f, 0.0f}, {0.0f, 0.0f, 0.0f}));
     CHECK(CoopBombShare::ChuTouches({0.0f, 1.5f, 0.2f}, {0.0f, 0.0f, 0.0f}));
 }
+
+
+// Row 622 (fix-spawn-create-giveup-0141): a create asked over a load was given up 3 s of WALL time later, before our
+// game could make any actor, and never asked again: the copy (a green rupee) never showed here.
+namespace {
+struct GiveUpRig {
+    static constexpr std::uint64_t base = 0x8000000;
+    static constexpr std::uint64_t block = 0x30000000;
+    static constexpr std::uint64_t request = 0x50000000;
+    FakeGuest guest;
+    std::vector<std::string> said;
+    CoopSpawn::Director d{[this](const std::string& s) { said.push_back(s); }};
+    GiveUpRig() {
+        namespace addr = CoopPuppet::addr;
+        guest.Map(base + addr::kActorManagerPtr, 8);
+        guest.Map(base + addr::kGotCreateDefault, 8);
+        guest.Set(base + addr::kActorManagerPtr, std::uint64_t{0x20000000});
+        guest.Map(block, CoopSpawn::Director::kSlots * CoopSpawn::Director::kSlotSize);
+        guest.Map(request, 0x10);
+        CoopSpawn::Copy copy;
+        copy.key = 7;
+        copy.actor = "Obj_Rupee_Green";
+        copy.real = true;
+        d.SetInput(base, {copy});
+    }
+    bool Said(std::string_view what) const {
+        return std::any_of(said.begin(), said.end(),
+                           [&](const std::string& s) { return s.find(what) != std::string::npos; });
+    }
+    // Frames every 16 ms from `from` to `to`; true when one of them asked a create (its handle in `handle`).
+    bool Frames(std::uint64_t from, std::uint64_t to, std::uint64_t* handle = nullptr) {
+        namespace addr = CoopPuppet::addr;
+        bool asked = false;
+        for (std::uint64_t t = from; t <= to; t += 16) {
+            auto c = d.Step(guest, false, 0, t);
+            if (c && c->function == base + addr::kMalloc) {
+                c = d.Step(guest, true, block, t);
+            }
+            if (c && c->function == base + addr::kCreate) {
+                asked = true;
+                if (handle != nullptr) *handle = c->x[3];
+                CHECK_FALSE(d.Step(guest, true, 0, t));
+            }
+        }
+        return asked;
+    }
+};
+}  // namespace
+
+TEST_CASE("spawn: no create is asked while our Link is not in the world, it is once he is (row 622)") {
+    GiveUpRig r;
+    r.d.SetOurLink(0);  // a load, the title
+    CHECK_FALSE(r.Frames(0, 2000));
+    r.d.SetOurLink(0x7000000);
+    std::uint64_t handle = 0;
+    CHECK(r.Frames(2016, 2100, &handle));
+    CHECK(handle != 0);
+}
+
+TEST_CASE("spawn: a create asked before a load is not given up over the load, made after it (row 622)") {
+    namespace addr = CoopPuppet::addr;
+    GiveUpRig r;
+    r.d.SetOurLink(0x7000000);
+    std::uint64_t handle = 0;
+    REQUIRE(r.Frames(0, 1000, &handle));
+    // A load: the main thread held (one long gap), then frames with no Link for 10 s.
+    r.d.SetOurLink(0);
+    CHECK_FALSE(r.Frames(30000, 40000));
+    // A held main thread with our Link still told: the 60 s gap is no play either.
+    r.d.SetOurLink(0x7100000);
+    CHECK_FALSE(r.Frames(100000, 101500));
+    CHECK_FALSE(r.Said("timed out"));
+    // The game answers: taken.
+    r.guest.Set(handle, GiveUpRig::request);
+    r.guest.Set(GiveUpRig::request, std::uint32_t{addr::kRequestReady});
+    const auto c = r.d.Step(r.guest, false, 0, 101516);
+    REQUIRE(c);
+    CHECK(c->function == GiveUpRig::base + addr::kTakeCreated);
+}
+
+TEST_CASE("spawn: a real no-answer still gives up after 3 s of play (row 622)") {
+    GiveUpRig r;
+    r.d.SetOurLink(0x7000000);
+    REQUIRE(r.Frames(0, 2900));
+    CHECK_FALSE(r.Said("timed out"));
+    r.Frames(2916, 3200);
+    CHECK(r.Said("Obj_Rupee_Green: create timed out (no request after 3 s of play"));
+    CHECK_FALSE(r.Frames(3216, 8000));  // not asked again
+}
