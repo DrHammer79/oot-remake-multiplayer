@@ -185,6 +185,30 @@ TEST_CASE("drops: a new scene asks, our game's drop is told once") {
     CHECK(a.sync.Live() == 1);
 }
 
+TEST_CASE("drops: our roll at a kill from before we came is deleted, not told (NEXT2-72)") {
+    // A returner's game kills its fresh copy of an enemy killed while it was away: that kill's drop was rolled
+    // in the killer's game long ago. The quiet kill comes before our first walk of the scene.
+    Game a(1);
+    a.sync.Quiet({5.0f, 0.0f, 0.0f}, a.now);
+    a.Tick();  // the scene's first walk
+    a.seen.push_back(Lying(0x2000, 5.5f, "Obj_DekuNut"));
+    a.Tick(1500);
+    CHECK(Of<proto::DropSpawn>(a.send).empty());
+    CHECK(a.removes == std::vector<Remove>{{0x2000, "Obj_DekuNut"}});
+    CHECK(a.sync.Quieted() == 1);
+    CHECK(a.sync.Live() == 0);
+    a.Gone(0x2000);
+    a.Tick();
+    // Further away, or later: a roll of its own, told as before.
+    a.seen.push_back(Lying(0x3000, 12.0f));
+    a.Tick();
+    CHECK(Of<proto::DropSpawn>(a.send).size() == 1);
+    a.seen.push_back(Lying(0x4000, 5.0f));
+    a.Tick(7000);
+    CHECK(Of<proto::DropSpawn>(a.send).size() == 1);
+    CHECK(a.sync.Quieted() == 1);
+}
+
 TEST_CASE("drops: a drop beside something we own is told as its owner's") {
     Game a(2);
     a.Tick();
