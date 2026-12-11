@@ -611,7 +611,12 @@ std::optional<Move> Driver::Step(const Pad& pad, std::uint64_t frame, std::optio
         loco_ = 0;  // (the want is asked again now, whatever was asked before the ability)
     }
     // A move the game plays on the form (a hit, Fall, Land) plays whole: nothing asked (no Wait either) until it leaves.
-    if (slot && slot->world) {
+    // Exception: InterruptDrown with the stick held. The game asks it of a form in shallow water and the slot then stays
+    // on it, so with the rule above the stick did nothing there ("verb none, slot verb 157", body speed 0). The
+    // stick's Walk is asked over it; with the stick at rest the Drown plays on as the game's own. (The code cannot tell
+    // deep from shallow water.)
+    const bool walks_over = slot && slot->verb == verb::kInterruptDrown && raw_ != verb::kWait;
+    if (slot && slot->world && !walks_over) {
         if (press) {
             kept_ = Kept{*press, frame, dir};
         }
