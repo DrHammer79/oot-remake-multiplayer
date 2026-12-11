@@ -345,6 +345,9 @@ public:
     // design-longshot4-ui 0028: Longshot's Skip title screen is on (CoopLongshotSettings::kSkipTitleKey): the title's
     // Host and Join are passed by at the start, so the Settings page says where they are (kSkipTitleNotes).
     void SetSkipTitle(bool on);
+    // Player 2 to 9 of this PC's local co-op (CoopLocalStart::LocalSeat): game 1 has voice, this game's is off for the
+    // run (coop_voice.cpp ForLocalSeat), so the Voice page shows it off as a value to read with kGame1HasVoice.
+    void SetLocalSeat(bool on) { local_seat_ = on; }
     // Row 229: what the voice's microphone gives now (CoopVoice::MicStatus): the Microphone row's words after its
     // name ("(Off in Longshot)", MicStatusWords) and one sentence after the Proximity voice chat row's help
     // (MicStatusNote); both "" when it reaches the others or is not known yet.
@@ -550,6 +553,7 @@ private:
     std::string controller_row_, keyboard_row_;
     std::optional<std::vector<std::string>> microphones_;
     bool skip_title_ = false;   // SetSkipTitle
+    bool local_seat_ = false;   // SetLocalSeat
     std::string voice_words_, voice_note_;   // SetVoiceStatus
     int ngplus_level_ = 0, ngplus_unlocked_ = 0, ngplus_hearts_ = 0;   // (Navi) New Game+ (SetNgPlus)
     struct CharAges {   // SetCharacterAges
