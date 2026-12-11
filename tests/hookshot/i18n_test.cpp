@@ -16,6 +16,7 @@
 
 #include "coop_i18n.h"
 #include "coop_list_pages.h"
+#include "coop_look_menu.h"
 #include "coop_lobby_tab.h"
 #include "coop_native_ui.h"
 #include "coop_pause_menu.h"
@@ -334,12 +335,11 @@ TEST_CASE("coop i18n: the pause menu's Multiplayer tab (the game's own page)") {
 TEST_CASE("coop i18n: the commands' help, the save notices and the teleport refusals") {
     const CoopI18n::Lang* hans = ByCode("zh-Hans");
     const CoopI18n::Lang* hant = ByCode("zh-Hant");
-    // The Longshot menu's Commands page (coop_pause_menu.cpp's Commands): the two new in 0.11.7.
-    CHECK(CoopI18n::Tr(hans, "The host only: turns away the player who asks to join. Add always to keep them out "
-                              "until you stop hosting.") .rfind("仅房主：", 0) == 0);
-    CHECK(CoopI18n::Tr(hant, "The host only, when a player asks to join (approve_joins = on in coop-options.ini): "
-                              "lets them in (the one who asked first, or by name). Add always to let them in "
-                              "without asking until you stop hosting.").rfind("僅房主：", 0) == 0);
+    // The Longshot menu's Commands page (coop_pause_menu.cpp's Commands). (fix-menu-help-fit-0141: /deny's and
+    // /allow's helps were shortened to fit the - page, English only now; two host-only helps that kept their lines)
+    CHECK(CoopI18n::Tr(hans, "The host only: takes that player out of the game. They can join again.").rfind("仅房主：", 0) == 0);
+    CHECK(CoopI18n::Tr(hant, "The host only: how long a downed player waits for a revive, 10 to 240 seconds.")
+              .rfind("僅房主：", 0) == 0);
     // The guest's save lines (coop/host/src/save_transfer.cpp's GuestNotices; the chat draws them).
     CHECK(CoopI18n::Tr(hans, "The host's save is coming: load a save once the chat says Success.") ==
           "房主的存档马上到：等聊天显示 Success 再载入存档。");
@@ -925,8 +925,15 @@ TEST_CASE("coop i18n (help-lines): every row's help on the - page has a line in 
     CHECK(std::string(CoopPauseTab::RowHelp(CoopPauseTab::RowAction::kNone)).empty());
     for (int tab = 0; tab < 5; ++tab) helps.push_back(CoopPauseTab::MenuTabHelp(tab));
     // (kTypingHelp: the letter rows' keys, design-menu-ux G4: English for now, we add no zh strings)
+    // (fix-menu-help-fit-0141, owner yes 12-11: Customize Link's and Settings' helps were shortened to fit the caption,
+    // so they lost their Chinese lines: English on a Chinese game, and they still fit)
+    const std::vector<std::string> english_only{CoopPauseMenu::kCustomizeHelp, CoopPauseMenu::kSettingsHelp};
     for (const std::string& en : helps) {
         if (en.empty()) continue;
+        if (std::find(english_only.begin(), english_only.end(), en) != english_only.end()) {
+            CheckHelpPages(en);
+            continue;
+        }
         for (const CoopI18n::Lang* lang : {hans, hant}) {
             const std::string zh = Line(*lang, en.c_str());
             CHECK_MESSAGE(!zh.empty(), lang->code << " has no line for: " << en);
@@ -1146,7 +1153,8 @@ TEST_CASE("coop i18n: the Gold Skulltulas row's joined help lines are translated
 // ---------------------------------------------------------------------------------------------------------------
 // The - page's caption holds 4 lines of 18.6 em (CoopPauseTab::HelpText). Before 0.12.0 a longer help (the
 // Settings page's Saves, Microphone, Relay, Local co-op's steps: 24 of the menu's helps) was cut with "...", the rest
-// never readable (native-ui-audit). Now it shows a page at a time (HelpPager), the same words in every language.
+// never readable (native-ui-audit). Then it showed a page at a time (HelpPager); since fix-menu-help-fit-0141 every
+// help of ours fits the 4 lines (the pager stays for a mod's About and the title's hint line).
 namespace {
 
 // Every help co-op's menu shows for a row: each page, each row, idle, hosting and joined, each switch both ways.
@@ -1183,7 +1191,48 @@ std::vector<std::string> MenuHelps() {
             }
         }
     }
+    // (fix-menu-help-fit-0141-2) The Customize page with a Character Select character picked: each row's help, then
+    // kCharacterNote after it.
+    {
+        CoopPauseMenu::Menu m;
+        m.Show({});
+        m.SetCharacter(true);
+        m.Open(Page::kCustomize);
+        const std::size_t rows = m.view().rows.size();
+        for (std::size_t r = 0; r < rows && r < 64; ++r) {
+            m.Select(r);
+            if (!m.view().typing) out.push_back(m.view().help);
+        }
+    }
+    // The look page in pages (Character Select's Customize screen, coop_snail_custom.h): every page of Link's and of a
+    // character's, with and without its gear pages, every row.
+    for (const std::uint16_t character : {std::uint16_t{0}, std::uint16_t{9}}) {
+        for (const bool gear : {false, true}) {
+            CoopLookMenu::Page p;
+            p.SetPaged(true);
+            p.Open(CoopLook::Look{});
+            p.SetCharacter(character, gear);
+            for (std::size_t g = 0; g < p.GroupsOffered(); ++g) {
+                const std::size_t rows = p.view().rows.size();
+                for (std::size_t r = 0; r < rows; ++r) {
+                    p.Select(r);
+                    out.push_back(p.view().help);
+                }
+                p.Press(CoopLookMenu::Input::kPageNext);
+            }
+        }
+    }
     for (const auto& c : CoopPauseMenu::Commands()) out.emplace_back(c.help);
+    // (Open the chat's help names the chat key: every key it can be, fix-menu-help-fit-0141)
+    for (const std::string& key : CoopTitleMenu::ChatKeys()) {
+        CoopTitleMenu::Options keyed;
+        keyed.chat_key = key;
+        CoopPauseMenu::Menu m;
+        m.Show(keyed);
+        m.Open(CoopPauseMenu::Page::kCommands);
+        m.Select(0);
+        out.push_back(m.view().help);
+    }
     std::sort(out.begin(), out.end());
     out.erase(std::unique(out.begin(), out.end()), out.end());
     out.erase(std::remove(out.begin(), out.end(), std::string()), out.end());
@@ -1227,7 +1276,6 @@ TEST_CASE("coop i18n (help pages): a help longer than the caption turns its page
 TEST_CASE("coop i18n (help pages): every help of co-op's menu shows whole on the caption, English and Chinese") {
     const std::vector<std::string> helps = MenuHelps();
     REQUIRE(helps.size() > 40);
-    std::size_t paged = 0;
     for (const std::string& en : helps) {
         std::vector<std::string> texts{en};
         for (const char* code : {"zh-Hans", "zh-Hant"}) {
@@ -1235,9 +1283,10 @@ TEST_CASE("coop i18n (help pages): every help of co-op's menu shows whole on the
             REQUIRE(lang != nullptr);
             if (std::string zh = Line(*lang, en.c_str()); !zh.empty()) texts.push_back(std::move(zh));
         }
-        for (const std::string& text : texts) paged += CheckHelpPages(text) > 1;
+        // (fix-menu-help-fit-0141, owner yes 12-11: none of ours turns pages on a timer any more, one glance reads it;
+        // a help whose English was shortened lost its Chinese line, so a Chinese game shows it in English)
+        for (const std::string& text : texts) CHECK_MESSAGE(CheckHelpPages(text) == 1, "past the caption's 4 lines: " << text);
     }
-    CHECK(paged > 0);   // (the long ones, e.g. Settings > Saves, do take pages)
 }
 
 // The title's hint line is one centred line under the buttons: a help as long as Fit's 159 letters ran past both
@@ -1286,6 +1335,8 @@ TEST_CASE("coop i18n (help pages): the title's hint line shows every help in par
     CHECK(next.hint.rfind(CoopListPages::Line(0, first.pages, true) + "   ", 0) == 0);
     CHECK(CoopTitleNative::LookFor(v, 0).hint == first.hint);   // (no pager: the first part)
 }
+
+
 
 TEST_CASE("coop i18n: the lines of a new name") {
     const CoopI18n::Lang* hans = ByCode("zh-Hans");
