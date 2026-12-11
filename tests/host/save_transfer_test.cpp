@@ -1366,6 +1366,24 @@ TEST_CASE("save transfer: which gate step refused the host game's autosave, in t
   CHECK(save::Planner::refusal(0, false, std::numeric_limits<float>::epsilon()) == R::player);   // (above epsilon only)
 }
 
+// Review note 3 (review-build-save-ask-wait-0141): the guest's line comes the same way whether the host's round was
+// extended for a talk or a cutscene (Planner::extend_round, up to kFreshSaveCapUs) or not (off bits, the 6 s limit with
+// a slow first part, a host still loading): the guest's notices hear neither, so the words must be true for both.
+TEST_CASE("save transfer: the guest's waiting line is true whether or not the host's round was extended") {
+  using N = save::GuestNotices;
+  const std::string words(N::kWaiting);
+  CHECK(words.find("talk") == std::string::npos);       // (an extended round's cause only)
+  CHECK(words.find("cutscene") == std::string::npos);
+  CHECK(words.find("host's save") != std::string::npos);
+  for (const std::uint64_t first_part_after : {N::kWaitingUs + 1, save::Planner::kFreshSaveCapUs}) {
+    N n;   // (the 6 s limit with a slow first part, then a round extended to its cap: one line each, the same)
+    n.on_asked(0);
+    CHECK(n.on_wait(N::kWaitingUs) == N::kWaiting);
+    CHECK(n.on_part(9, 40) == N::kLoading);
+    CHECK(n.on_wait(first_part_after).empty());
+  }
+}
+
 TEST_CASE("save transfer: the guest's waiting line comes once, 7 s after the first ask with nothing in (rows 600, 620)") {
   using N = save::GuestNotices;
   constexpr std::uint64_t kAsk = 1'000;

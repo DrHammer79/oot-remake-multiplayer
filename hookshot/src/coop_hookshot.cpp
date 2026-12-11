@@ -5814,6 +5814,7 @@ COOP_HOOKSHOT_EXPORT void hos_coop_leave(void) {
 }
 COOP_HOOKSHOT_EXPORT void hos_coop_status(HosCoopStatus* out) {
     static CoopBoundary::Site site{"hos_coop_status"};
+    CoopFrameTop::Timed timed("status", -1);  // review-fix-event-start-stutter-283-0141: a lock wait here shows too
     CoopExportGuard::Guard(site, [&] {
         CoopHookshot::HostMenu().Status(out);
     });
@@ -5939,6 +5940,7 @@ COOP_HOOKSHOT_EXPORT int hos_coop_title_hold(void) noexcept {
 // The mouse (hos_coop_api.h): the cheats panel's clicks.
 COOP_HOOKSHOT_EXPORT int hos_coop_mouse(float fx, float fy, int event) {
     static CoopBoundary::Site site{"hos_coop_mouse"};
+    CoopFrameTop::Timed timed("mouse", event);  // review-fix-event-start-stutter-283-0141 (Linux: SDL's thread too)
     return CoopExportGuard::Guard(site, static_cast<int>(0), [&]() -> int {
     #ifndef _WIN32
         const CoopClipboard::OnSdlThread sdl_thread;   // (the window's thread, as hos_coop_key's: a click's copy or paste

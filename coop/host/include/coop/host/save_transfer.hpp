@@ -590,7 +590,11 @@ class GuestNotices {
   static constexpr std::string_view kRaceOwn = "Race mode is on: you play your own save, not the host's.";
   // row 600/620: the host's round waits for its game's own save past Planner::kFreshSaveUs while it is in a talk or
   // a cutscene (up to Planner::kFreshSaveCapUs). Once, kWaitingUs after the first ask with no part in yet (on_wait).
-  static constexpr std::string_view kWaiting = "The host is in a talk or a cutscene: their save comes when it ends.";
+  // The guest cannot tell that wait from a round that was NOT extended (off bits, the 6 s limit with a slow first
+  // part, a host still loading whose Planner waits for its next save), so the words name no cause and are true for
+  // each (review note 3, review-build-save-ask-wait-0141).
+  static constexpr std::string_view kWaiting =
+      "Still waiting for the host's save: it comes once their game has saved and sent it.";
   static constexpr std::uint64_t kWaitingUs = 7'000'000;
   // The ask went out (the first one starts kWaiting's clock; a re-ask does not).
   void on_asked(std::uint64_t now_us) {
