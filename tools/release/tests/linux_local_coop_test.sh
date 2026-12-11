@@ -40,7 +40,8 @@ for ((i = 0; i < ${#args[@]}; i++)); do [[ ${args[i]} == --profile ]] && prof=${
 out=$FAKE_DIR/${prof##*/}
 printf '%s\n' "${args[@]}" >"$out.args"
 for k in OOT_COOP_LOCAL_HOST LICHII_COOP_PAD LICHII_COOP_KEYBOARD LICHII_COOP_COLOR HOS_FULLSCREEN HOS_FPS_MAX HOS_ASPECT \
-    HOS_OUTPUT_RES HOS_WINDOW_SIZE HOS_WINDOW_TITLE LONGSHOT_SET LONGSHOT_CACHE OOT_COOP_RESTART_LOOP OOT_COOP_KIT_START; do
+    HOS_OUTPUT_RES HOS_WINDOW_SIZE HOS_WINDOW_TITLE LONGSHOT_SET LONGSHOT_CACHE OOT_COOP_RESTART_LOOP OOT_COOP_KIT_START \
+    SDL_VIDEODRIVER LICHII_COOP_VOICE LONGSHOT_KEEP LONGSHOT_KEEP_BASE; do
     [[ -n ${!k+x} ]] && printf '%s=%s\n' "$k" "${!k}"
 done >"$out.env"
 pwd >"$out.cwd"
@@ -56,7 +57,7 @@ chmod +x "$prog"
 export SQUADALA_PROGRAM=$prog SQUADALA_PROFILE=$SQUADALA_HOME/profile SQUADALA_CACHE=$tmp/cache
 export FAKE_DIR=$tmp/fake FAKE_GAME=$tmp/game/longshot-game
 export KIT_LOCAL_WAIT=15 KIT_LOCAL_SETTLE=1 KIT_LOCAL_POLL=0.2 KIT_LOCAL_SCREEN='1920 1080'
-unset DISPLAY XDG_CURRENT_DESKTOP OOT_COOP_LOCAL_PLAYERS
+unset DISPLAY WAYLAND_DISPLAY XDG_CURRENT_DESKTOP OOT_COOP_LOCAL_PLAYERS KIT_LOCAL_MONITORS SDL_VIDEODRIVER LICHII_COOP_VOICE LONGSHOT_KEEP LONGSHOT_KEEP_BASE
 lc() {  # lc 'commands': in a shell with lib.sh and local-coop.sh loaded
     bash -c '. "$1/scripts/lib.sh"; . "$1/scripts/local-coop.sh"; eval "$2"' _ "$src" "$1"
 }
@@ -162,6 +163,18 @@ check 'start 3: shape switches, the cache, the program folder; the game logs in 
     grep -qx HOS_ASPECT=960:460 "$1/profileC.env" && grep -qx HOS_WINDOW_SIZE=960x460 "$1/profileC.env" &&
     grep -qx "LONGSHOT_CACHE=$3" "$1/profileB.env" && [ "$(cat "$1/profileB.cwd")" = "$2" ] &&
     grep -q "the game of profileB" "$4/game-output-player2.log"' _ "$FAKE_DIR" "${prog%/*}" "$SQUADALA_CACHE" "$KIT/data/logs"
+check 'start 3: voice off in games 2-3 only; LONGSHOT_KEEP = each game'"'"'s --set list, LONGSHOT_KEEP_BASE from its settings.toml' bash -c '
+    ! grep -q LICHII_COOP_VOICE "$1/profile.env" && grep -qx LICHII_COOP_VOICE=off "$1/profileB.env" && grep -qx LICHII_COOP_VOICE=off "$1/profileC.env" &&
+    for p in profile profileB profileC; do
+        k=$(sed -n "s/^LONGSHOT_KEEP=//p" "$1/$p.env"); s=$(sed -n "/^--set$/{n;p}" "$1/$p.args" | paste -sd, -)
+        [[ -n $k && $k == "$s" ]] || exit 1
+    done
+    grep -q "^LONGSHOT_KEEP=.*system/controls:mouse_camera=2" "$1/profileB.env" &&
+    k=$(sed -n "s/^LONGSHOT_KEEP=//p" "$1/profile.env" | sed "s/=[^,]*//g"); b=$(sed -n "s/^LONGSHOT_KEEP_BASE=//p" "$1/profile.env")
+    [[ $b == *"a/b:x=,"* && $b == *"system/graphics:output_res=,"* && "$(sed "s/=[^,]*//g" <<<"$b")" == "$k" ]]' _ "$FAKE_DIR"
+check 'start 3 without X: no SDL_VIDEODRIVER (nothing placed), the reason said once, the phase 1 sizes' bash -c '
+    ! grep -q SDL_VIDEODRIVER "$1"/profile*.env && [ "$(grep -c "no X display (DISPLAY is not set)" "$2/out")" = 1 ] &&
+    grep -q "screen 1920x1080: each window opens at its part" "$2/out"' _ "$FAKE_DIR" "$tmp"
 check 'start 3: instances.txt in the module home lists players 2-3' bash -c '
     [ "$(cat "$1/squadala/local-players/instances.txt")" = "$(printf "2=%s\n3=%s" "$2/profileB" "$2/profileC")" ]' _ "${prog%/*}" "$SQUADALA_HOME"
 check 'start 3: each close said; local-coop.log kept' bash -c 'grep -q "game 1 closed (code 0): the session ended" "$1/out" &&
@@ -187,6 +200,40 @@ check 'no python3: LOCAL_COOP_SOLO=1, no game started, the reason said' lc '
     command() { [[ ${2-} == python3 ]] && return 1; builtin command "$@"; }
     rm -f "$FAKE_DIR"/*; local_coop_start 2 >"$FAKE_DIR/out" 2>&1 || true; grep -q "needs Python 3" "$FAKE_DIR/out" &&
     [[ $LOCAL_COOP_SOLO == 1 ]] && [[ ! -e $FAKE_DIR/profile.args ]]'
+# --- phase 2: layouts and monitors (a fake monitor list: KIT_LOCAL_MONITORS; no X, so no placer runs) -------------------
+two='[{"name":"DP-1","x":0,"y":0,"w":1920,"h":1080,"primary":true,"work":[0,0,1920,1040]},{"name":"HDMI-1","x":1920,"y":0,"w":2560,"h":1440}]'
+one='[{"name":"eDP-1","x":0,"y":0,"w":1920,"h":1080,"primary":true,"work":[0,0,1920,1040]}]'
+printf 'local_layout = monitors\n' >"$KIT/data/coop-options.ini"
+start 2 KIT_LOCAL_MONITORS="$two"
+check 'monitors, 2 monitors: each game placed (SDL_VIDEODRIVER=x11), full screen picture of its monitor, the plan said and logged' bash -c '
+    [ "$(cat "$2/code")" = 0 ] && grep -qx SDL_VIDEODRIVER=x11 "$1/profile.env" && grep -qx SDL_VIDEODRIVER=x11 "$1/profileB.env" &&
+    grep -qx HOS_ASPECT=1920:1080 "$1/profile.env" && grep -qx HOS_ASPECT=2560:1440 "$1/profileB.env" &&
+    grep -qx -- "system/graphics:output_res=2560x1440" "$1/profileB.args" && grep -qx HOS_WINDOW_SIZE=2544x1401 "$1/profileB.env" &&
+    grep -q "player 2: monitor 2 (2560x1440, HDMI-1), full screen" "$2/out" && grep -q "Local co-op layout: monitors, 2 monitor(s)" "$3/local-coop.log" &&
+    [ -f "$3/local-place-plan.json" ]' _ "$FAKE_DIR" "$tmp" "$KIT/data/logs" || cat "$tmp/out"
+printf 'local_layout = quarters\n' >"$KIT/data/coop-options.ini"
+start 4 KIT_LOCAL_MONITORS="$one"
+check 'quarters, 1 monitor, 4 players: four quarters of the work area (less the frame), all placed' bash -c '
+    for p in profile profileB profileC profileD; do grep -qx SDL_VIDEODRIVER=x11 "$1/$p.env" && grep -qx HOS_ASPECT=944:481 "$1/$p.env" || exit 1; done
+    grep -q "player 4: monitor 1 (1920x1080, eDP-1), at 960,520 960x520" "$2/out"' _ "$FAKE_DIR" "$tmp"
+printf 'local_layout = monitors\nlocal_monitors = DP-9, HDMI-1\nlocal_full = window\n' >"$KIT/data/coop-options.ini"
+start 2 KIT_LOCAL_MONITORS="$two"
+check 'a monitor unplugged since the setup: said as a Problem, player 1 on another; local_full window: a window filling it' bash -c '
+    grep -q "Problem: Player 1'"'"'s monitor DP-9 (local_monitors) is not connected" "$1/out" &&
+    grep -q "player 1: monitor 1 (1920x1080, DP-1), at 0,0 1920x1040" "$1/out" && grep -q "player 2: monitor 2 (2560x1440, HDMI-1), full screen" "$1/out"' _ "$tmp"
+printf 'local_layout = free\n' >"$KIT/data/coop-options.ini"
+start 2 KIT_LOCAL_MONITORS="$one"
+check 'free: nothing placed, no shape, no SDL_VIDEODRIVER; F11 said' bash -c '
+    ! grep -qE "SDL_VIDEODRIVER|HOS_ASPECT" "$1"/profile*.env && grep -q F11 "$2/out"' _ "$FAKE_DIR" "$tmp"
+rm -f "$KIT/data/coop-options.ini"
+start 2 KIT_LOCAL_SCREEN= WAYLAND_DISPLAY=wayland-0
+check 'a Wayland session without X: one line says so (no "no xrandr" line), nothing placed, the games start' bash -c '
+    [ "$(cat "$1/code")" = 0 ] && [ "$(grep -c "Wayland session without X" "$1/out")" = 1 ] && ! grep -q "no xrandr" "$1/out" &&
+    ! grep -q SDL_VIDEODRIVER "$2/profileB.env"' _ "$tmp" "$FAKE_DIR"
+check 'solo / Host / Join: loading local-coop.sh sets no new variable; start.sh never calls local_place.py' bash -c '
+    env -i PATH="$PATH" bash -c ". \"\$1/scripts/lib.sh\" >/dev/null 2>&1; . \"\$1/scripts/local-coop.sh\"; [ -z \"\$(declare -p SDL_VIDEODRIVER LICHII_COOP_VOICE LONGSHOT_KEEP LONGSHOT_KEEP_BASE 2>/dev/null)\" ]" _ "$1" &&
+    ! grep -q local_place "$1/scripts/start.sh" && [ "$(grep -cE "LOCAL_COOP_PLACE\" (plan|place) " "$1/scripts/local-coop.sh")" = 2 ]' _ "$src"
+check 'python test: local_place_test.py passes (the plan math = the Windows rows)' python3 -I -B "$here/local_place_test.py"
 check 'start.sh: the solo fall-back follows LOCAL_COOP_SOLO, not an exit code' bash -c '
     grep -qF "if [[ -z \$LOCAL_COOP_SOLO ]]; then" "$1" && ! grep -q "code != 2" "$1"' _ "$src/scripts/start.sh"
 

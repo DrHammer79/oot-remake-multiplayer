@@ -118,6 +118,7 @@
   {"name": "Discord bug-report bot tests", "area": "discord-bot", "run": ["python", "tools/discord-bot/tests/test_report_core.py", "-v"], "cost": 2.0},
   {"name": "Problem-report intake tests (the bot's upload endpoint)", "area": "discord-bot", "run": ["python", "tools/discord-bot/tests/test_intake_core.py", "-v"], "cost": 2.6},
   {"name": "Linux kit problem reports (problem_report.py) tests", "area": "release", "run": ["python", "tools/release/tests/test_problem_report_py.py", "-v"], "cost": 10.1},
+  {"name": "Linux kit local co-op window places (local_place.py: the Windows plan rows, a fake X) tests", "area": "release", "run": ["python", "tools/release/tests/local_place_test.py", "-v"], "cost": 0.5},
   {"name": "Content guard tests (test names with ';')", "area": "tests", "run": ["python", "tools/tests/test_check_content.py", "-v"], "cost": 8.9},
   {"name": "Build scope (python-only runs) tests", "area": "tests", "run": ["python", "tools/tests/test_ci_scope.py", "-v"], "xdist": 8, "cost": 83.2},
   {"name": "Code tree hash and local gate helper tests (tools/dev/code_tree.py, dev-speed-4)", "area": "tests", "run": ["python", "tools/dev/tests/test_code_tree.py", "-v"], "cost": 16.0},
