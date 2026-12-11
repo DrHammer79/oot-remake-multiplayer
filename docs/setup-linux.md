@@ -82,6 +82,25 @@ building the older game described on the rest of this page. **Your Longshot is o
 2 to 4 players on this PC, a game window and a controller each: `bash start-squadala-local-coop.sh` (Longshot 4 kits;
 Steam Deck: Desktop Mode). See [local-coop.md](local-coop.md#on-linux-and-steam-deck).
 
+## Voice chat
+
+Proximity voice chat works as on Windows ([voice.md](voice.md)): turn it on in the game's co-op settings (Proximity
+voice chat), open mic or push to talk (hold **V**; on a non-US keyboard, the key in V's place). It records through
+SDL from the system's sound server (PipeWire, PulseAudio or ALSA), so the microphone must be one the system itself
+can record from:
+
+- Check it shows in your sound settings (KDE: System Settings > Audio; GNOME: Settings > Sound > Input) with its level
+  moving when you speak, and is not muted. `wpctl status` (PipeWire) or `pactl list short sources` lists it too.
+- Steam as a Flatpak: Squadala started from Steam runs inside Steam's sandbox, which needs the sound server's socket
+  (on by default). If the log says `coop: voice: the microphone did not start`, give it back with
+  `flatpak override --user --socket=pulseaudio com.valvesoftware.Steam` and start Steam again.
+- On speakers, use headphones or push to talk: open mic would send the others' voices back as an echo.
+- Steam Deck push to talk: in Game Mode, press the Steam button > **Controller settings** > **Edit layout** >
+  **Back grips**, and set **L4** (or another back grip) to the keyboard key **V**. Hold it to talk (Voice mode: Push to
+  talk). A pad button the game gets works too: `LICHII_COOP_VOICE_PAD=L3` in the kit's `coop-options.ini`
+  ([voice.md](voice.md#for-players)).
+- Local co-op on one PC: only game 1 has voice (one microphone; the others' voices heard once).
+
 ## If something goes wrong
 
 The terminal says what happened and what to do. Common ones:
