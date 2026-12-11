@@ -1387,12 +1387,15 @@ void SetFlag(Core::System& system, const std::string& name, int value) {
     bool ok = false;
     const char* type = "unknown";
     if (flags.get_int(hash) && CoopCheatGive::LinkBacked(hash) != CoopCheatGive::LinkWord::none) {
-        // PlayerStatus.Life/MaxLife: the game keeps it in our Link's Life component and writes the flag from it
-        // every frame, so the component is written first (else the next frame puts the old value back).
-        type = "int, our Link's Life component";
+        // PlayerStatus.Life/MaxLife/MP: the game keeps it in our Link's Life component (MP: its magic record) and writes
+        // the flag from it every frame, so that is written first (else the next frame puts the old value back).
+        type = CoopCheatGive::LinkBacked(hash) == CoopCheatGive::LinkWord::mp ? "int, our Link's magic record"
+                                                                              : "int, our Link's Life component";
         CoopLinkLife::GameLinkLife link(system, g_state.main);
-        const bool in = CoopCheatGive::LinkBacked(hash) == CoopCheatGive::LinkWord::max ? link.set_max(value)
-                                                                                         : link.set_life(value);
+        const auto word = CoopCheatGive::LinkBacked(hash);
+        const bool in = word == CoopCheatGive::LinkWord::max  ? link.set_max(value)
+                        : word == CoopCheatGive::LinkWord::mp ? (link.set_mp(value) || true)   // (no record: the flag alone)
+                                                              : link.set_life(value);
         ok = in && coop::host::GameFlags::set_int(memory, hash, value);
     } else if (flags.get_int(hash)) {
         type = "int";

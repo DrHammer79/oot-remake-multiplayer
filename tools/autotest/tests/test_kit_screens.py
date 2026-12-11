@@ -11,7 +11,7 @@ import mcp_playtest  # noqa: E402
 
 
 class Title:
-    """The title (opening for `opening` frames), the save list (saves 0..2, focus on 0), the load question, a load of
+    """The title (opening for `opening` frames), the save list (saves 0..2 as the game's list: it opens on the newest, index 2, DOWN lowers the index and wraps), the load question, a load of
     30 frames, then play. `dead_a`: A on the title does nothing (a stuck game)."""
 
     def __init__(self, opening=20, dead_a=False):
@@ -41,9 +41,9 @@ class Title:
         self.frame += frames
         b = buttons[0]
         if self.where == "load_list" and b in ("DOWN", "UP"):
-            self.focus = max(0, min(2, self.focus + (1 if b == "DOWN" else -1)))
+            self.focus = (self.focus + (-1 if b == "DOWN" else 1)) % 3
         elif b == "A" and self.where == "title" and not self.dead_a:
-            self.where, self.focus = "load_list", 0
+            self.where, self.focus = "load_list", 2
         elif b == "A" and self.where == "load_list":
             self.loaded, self.where, self.focus = self.focus, "load_question", 0
         elif b == "A" and self.where == "load_question":
@@ -62,7 +62,7 @@ class Boot(unittest.TestCase):
         g = Title()
         r = ks.boot(g)
         self.assertTrue(r["ok"], r)
-        self.assertEqual(g.loaded, 0)
+        self.assertEqual(g.loaded, 2)   # the newest
         self.assertEqual([s[2] for s in r["steps"]][:3], ["wait", "wait", "A"])   # no A before the title is ready
 
     def test_slot_waits_while_the_save_list_has_no_focus_index(self):
@@ -77,13 +77,41 @@ class Boot(unittest.TestCase):
         g.state = no_index
         r = ks.boot(g, slot=2)
         self.assertTrue(r["ok"], r)
-        self.assertEqual(g.loaded, 2)   # never A on the focused save before the list says where the focus is
+        plain = Title()
+        self.assertTrue(ks.boot(plain, slot=2)["ok"])
+        self.assertEqual(g.loaded, plain.loaded)   # never A on the focused save before the list says where the focus is
 
-    def test_slot_moves_the_focus_first(self):
+    def test_slot_counts_from_the_newest_and_presses_down(self):
+        # NEXT89: the list opens on index 5 (newest) and DOWN lowers it; boot slot=1 pressed UP and stopped
+        for slot, index in ((0, 2), (1, 1), (2, 0)):
+            g = Title()
+            r = ks.boot(g, slot=slot)
+            self.assertTrue(r["ok"], r)
+            self.assertEqual(g.loaded, index)
+            self.assertEqual([s[2] for s in r["steps"]].count("DOWN"), slot)
+            self.assertNotIn("UP", [s[2] for s in r["steps"]])
+
+    def test_a_slot_past_the_end_of_the_list_stops_and_says_so(self):
         g = Title()
-        r = ks.boot(g, slot=2)
-        self.assertTrue(r["ok"], r)
-        self.assertEqual(g.loaded, 2)
+        r = ks.boot(g, slot=3)
+        self.assertFalse(r["ok"])
+        self.assertIn("past the end", r["why"])
+        self.assertIsNone(g.loaded)
+
+    def test_a_list_that_does_not_move_with_down_stops_at_once_and_says_so(self):
+        # NEXT87: slot 1 on a list whose focused button (the slide list) stays put: it timed out after 180 s
+        class Stuck(Title):
+            def input(self, stick, buttons, frames):
+                if self.where == "load_list" and buttons[0] in ("DOWN", "UP"):
+                    self.frame += frames
+                    return {"ok": True}
+                return Title.input(self, stick, buttons, frames)
+        g = Stuck()
+        r = ks.boot(g, slot=1)
+        self.assertFalse(r["ok"])
+        self.assertIn("does not follow DOWN", r["why"])
+        self.assertLessEqual([s[2] for s in r["steps"]].count("DOWN"), ks.SLOT_MOVE_TRIES + 1)
+        self.assertIsNone(g.loaded)
 
     def test_stuck_says_where(self):
         r = ks.boot(Title(dead_a=True))

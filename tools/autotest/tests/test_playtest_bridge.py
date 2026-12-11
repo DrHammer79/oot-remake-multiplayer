@@ -49,6 +49,7 @@ class FakeGame:
         self.strike_seq_in_reply = True
         self.loading, self.queue_full = False, False
         self.stale = False      # Longshot's Link snapshot is old (held on a title, a pause, a load): Link members null
+        self.screen = None      # the state's `screen` member when a test sets one
         self.event = False      # an event runs: the module's warp (with an entrance) is taken only then
         self.no_teleport = {"BossStage"}   # maps Longshot's teleport list does not have
         self.via = None
@@ -116,7 +117,8 @@ class FakeGame:
                 "age": None, "event": None, "loading": None, "prompt": None} if self.stale else {
             "pos": [round(v, 4) for v in self.pos], "facing": round(self.facing, 2), "camera": self.camera, "life": 12, "max_life": 12,
             "rupees": self.rupees, "age": "child", "event": self.event, "loading": self.loading, "prompt": self.prompt}
-        return {"scene": self.scene, "room": None, **link, "equips": {}, "inventory": dict(self.items),
+        extra = {"screen": self.screen} if self.screen else {}
+        return {"scene": self.scene, "room": None, **link, **extra, "equips": {}, "inventory": dict(self.items),
                 "coop": {"state": "connected", "players": 2}, "snapshot_present": self.frame - (500 if self.stale else 0),
                 "snapshot_stale": self.stale,
                 "not_ready": "the Link sample is older than the frame" if self.stale else None,
@@ -578,7 +580,9 @@ class PlayerServer(unittest.TestCase):
 
     def test_preset_applies_a_named_start_and_a_wrong_name_lists_the_right_ones(self):
         r = self.call("p1", "preset", name="deku-before-gohma")
-        self.assertEqual([s["call"] for s in r["steps"][-2:]], [["warp", "InsideTheDekuTree", "Entrance"],
+        self.assertEqual([s["call"] for s in r["steps"][-4:]], [["warp", "InsideTheDekuTree", "Entrance"],
+                                                                ["wear", "weapon", "Weapon_Sword_Kokiri"],
+                                                                ["wear", "shield", "Weapon_Shield_Deku"],
                                                                 ["place", -12.0, 48.5, 66.5]])
         self.assertEqual(self.games["p1"].pos, [-12.0, 48.5, 66.5])   # the corridor before Gohma's door
         self.assertEqual(self.games["p1"].flags["Gohma_DefeatBoss"], 0)
