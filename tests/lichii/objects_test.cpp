@@ -4270,13 +4270,15 @@ TEST_CASE("objects: GroupsOf picks the root by name, then the nearest in reach")
     groups = CoopObjects::GroupsOf(walk);
     REQUIRE(groups.size() == 3);
     CHECK(groups[0] == proto::ObjectGroupEntry{id(10), id(12), kBoss});
-    CHECK(groups[1] == proto::ObjectGroupEntry{id(11), id(12), kBoss});
+    // (issue #150 phase 4: a witch is an own_owner part, a player of her own; the fused Twinrova a plain one)
+    const std::uint8_t kOwnWitch = kBoss | proto::object_group::own_owner;
+    CHECK(groups[1] == proto::ObjectGroupEntry{id(11), id(12), kOwnWitch});
     CHECK(groups[2] == proto::ObjectGroupEntry{id(12), id(12), kBoss});
-    // Without the manager the witches follow Twinrova.
+    // Without the manager the witches are Twinrova's.
     walk.pop_back();
     groups = CoopObjects::GroupsOf(walk);
     REQUIRE(groups.size() == 2);
-    CHECK(groups[1] == proto::ObjectGroupEntry{id(11), id(10), kBoss});
+    CHECK(groups[1] == proto::ObjectGroupEntry{id(11), id(10), kOwnWitch});
     // The entries pass the codec.
     proto::ObjectGroup g;
     g.entries = groups;
@@ -8702,7 +8704,9 @@ TEST_CASE("objects: row 149: IsBoss is the real bosses only, their parts are IsB
     CHECK_FALSE(BossPartRoot("Enemy_DungeonBoss_BongoBongo_LeftHand", places[0], names, places));  // no root here
     const std::vector<std::string_view> witches{"Enemy_DungeonBoss_Twinrova", "Enemy_DungeonBoss_Kotake"};
     const std::vector<Vec3> at{Vec3{0, 0, 0}, Vec3{5, 0, 0}};
-    CHECK(BossPartRoot("Enemy_DungeonBoss_Kotake", at[1], witches, at) == 0u);
+    // (issue #150 phase 4: a witch is an own_owner part: no root's owner for her, her orders root is still found)
+    CHECK_FALSE(BossPartRoot("Enemy_DungeonBoss_Kotake", at[1], witches, at));
+    CHECK(CoopObjects::OrdersRoot("Enemy_DungeonBoss_Kotake", at[1], witches, at) == 0u);
     // Out of reach (a larva far from Gohma): none.
     const std::vector<std::string_view> gohma{"Enemy_DungeonBoss_Gohma", "Enemy_Gohma_Larva"};
     const std::vector<Vec3> far{Vec3{0, 0, 0}, Vec3{500, 0, 0}};
@@ -8775,6 +8779,62 @@ TEST_CASE("objects: Phase 4: Morpha's tentacle is an own_owner boss part, her At
         CHECK(by_member[t].root == morpha);  // still in Morpha's group (fight lock, finish, hits on a part move the root)
         CHECK(by_member[t].flags == (proto::object_group::boss | proto::object_group::own_owner));
     }
+}
+
+TEST_CASE("objects: bpt-4: Koume and Kotake are own_owner parts of the battle manager, the fused Twinrova a plain one") {
+    // design-boss-part-targets phase 4 (issue #150): each sister gets a player of her own from the server; the
+    // manager stays the root (its row 222 rule and the orders, S4); the fused Twinrova follows the manager's owner.
+    using CoopObjects::GroupInput;
+    using CoopObjects::GroupPart;
+    using CoopObjects::GroupsOf;
+    for (const char* sister : {"Enemy_DungeonBoss_Koume", "Enemy_DungeonBoss_Kotake"}) {
+        CAPTURE(sister);
+        const GroupPart* rule = CoopObjects::PartOf(sister);
+        REQUIRE(rule != nullptr);
+        CHECK(rule->boss);
+        CHECK(rule->own_owner);
+        REQUIRE(rule->roots.size() == 2);
+        CHECK(rule->roots[0] == "Enemy_KotakeKoumeBattleManager");
+        CHECK(rule->roots[1] == "Enemy_DungeonBoss_Twinrova");
+    }
+    const GroupPart* fused = CoopObjects::PartOf("Enemy_DungeonBoss_Twinrova");
+    REQUIRE(fused != nullptr);
+    CHECK(fused->boss);
+    CHECK_FALSE(fused->own_owner);
+    CHECK(CoopObjects::PartOf("Enemy_KotakeKoumeBattleManager") == nullptr);  // the root
+    CHECK(CoopObjects::IsBattleManager("Enemy_KotakeKoumeBattleManager"));      // orders_root on the server
+    const proto::ObjectId manager{proto::ObjectKind::placed, 0, 1};
+    const proto::ObjectId koume{proto::ObjectKind::placed, 0, 2};
+    const proto::ObjectId kotake{proto::ObjectKind::placed, 0, 3};
+    const proto::ObjectId twinrova{proto::ObjectKind::placed, 0, 4};
+    const std::uint8_t kOwn = proto::object_group::boss | proto::object_group::own_owner;
+    // Stage 1: the manager and both sisters.
+    std::vector<GroupInput> walk{{manager, "Enemy_KotakeKoumeBattleManager", {0, 0, 0}},
+                                 {koume, "Enemy_DungeonBoss_Koume", {300, 0, 0}},
+                                 {kotake, "Enemy_DungeonBoss_Kotake", {-300, 0, 0}}};
+    auto groups = GroupsOf(walk);
+    std::map<proto::ObjectId, proto::ObjectGroupEntry> by_member;
+    for (const auto& e : groups) by_member[e.member] = e;
+    REQUIRE(by_member.contains(manager));
+    CHECK(by_member[manager] == proto::ObjectGroupEntry{manager, manager, proto::object_group::boss});
+    for (const auto& s : {koume, kotake}) {
+        REQUIRE(by_member.contains(s));
+        CHECK(by_member[s].root == manager);  // still the manager's group (fight lock, finish, orders)
+        CHECK(by_member[s].flags == kOwn);
+    }
+    // The merge: the sisters and (in the game) the manager go, the fused Twinrova comes. With the manager still in
+    // the walk she is its plain part (its owner's), without it a root of her own; no own_owner bit either way, so
+    // no part owner is left on her (N7).
+    walk = {{manager, "Enemy_KotakeKoumeBattleManager", {0, 0, 0}}, {twinrova, "Enemy_DungeonBoss_Twinrova", {5, 0, 0}}};
+    groups = GroupsOf(walk);
+    by_member.clear();
+    for (const auto& e : groups) by_member[e.member] = e;
+    REQUIRE(by_member.contains(twinrova));
+    CHECK(by_member[twinrova] == proto::ObjectGroupEntry{twinrova, manager, proto::object_group::boss});
+    walk = {{twinrova, "Enemy_DungeonBoss_Twinrova", {5, 0, 0}}};
+    groups = GroupsOf(walk);
+    REQUIRE(groups.size() == 1);
+    CHECK(groups[0] == proto::ObjectGroupEntry{twinrova, twinrova, proto::object_group::boss});
 }
 
 TEST_CASE("objects: row 149: a boss part never linked sends no boss lock of its own, a root still does") {
@@ -11395,13 +11455,17 @@ TEST_CASE("objects: S4: the orders root of a boss part is found for an own_owner
     CHECK(OrdersRoot("Enemy_DungeonBoss_Morpha_Tentacle", places[1], names, places) == 0u);
     CHECK_FALSE(OrdersRoot("Enemy_DungeonBoss_Morpha", places[0], names, places));  // a root follows none
     CHECK_FALSE(OrdersRoot("Enemy_Octorok", places[0], names, places));               // no boss part
-    // A plain part: the same root as BossPartRoot.
+    // The sisters are own_owner parts too since bpt-4 (issue #150): the manager is their orders root, no owner root.
     const std::vector<std::string_view> witches{"Enemy_KotakeKoumeBattleManager", "Enemy_DungeonBoss_Kotake",
                                                 "Enemy_DungeonBoss_Koume"};
     const std::vector<Vec3> at{Vec3{0, 0, 0}, Vec3{5, 0, 0}, Vec3{-5, 0, 0}};
     CHECK(OrdersRoot("Enemy_DungeonBoss_Kotake", at[1], witches, at) == 0u);
-    CHECK(OrdersRoot("Enemy_DungeonBoss_Kotake", at[1], witches, at) ==
-          CoopObjects::BossPartRoot("Enemy_DungeonBoss_Kotake", at[1], witches, at));
+    CHECK_FALSE(CoopObjects::BossPartRoot("Enemy_DungeonBoss_Kotake", at[1], witches, at));
+    // A plain part (Morpha's Attention): the same root as BossPartRoot.
+    const std::vector<std::string_view> morpha{"Enemy_DungeonBoss_Morpha", "Enemy_DungeonBoss_Morpha_Attention"};
+    CHECK(OrdersRoot("Enemy_DungeonBoss_Morpha_Attention", places[1], morpha, places) == 0u);
+    CHECK(OrdersRoot("Enemy_DungeonBoss_Morpha_Attention", places[1], morpha, places) ==
+          CoopObjects::BossPartRoot("Enemy_DungeonBoss_Morpha_Attention", places[1], morpha, places));
     // The part index: fixed per root, each name once, different for the two sisters.
     const auto kotake = OrdersPartIndex("Enemy_KotakeKoumeBattleManager", "Enemy_DungeonBoss_Kotake");
     const auto koume = OrdersPartIndex("Enemy_KotakeKoumeBattleManager", "Enemy_DungeonBoss_Koume");
