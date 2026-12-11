@@ -1792,6 +1792,10 @@ std::vector<ListLine> DetailLines(const SessionView& v) {
         if (v.problem == HOS_COOP_PROBLEM_UPNP_REFUSED) {
             // (what to forward by hand; the invite code or a room still gets friends in meanwhile)
             why = v.port > 0 ? "Forward UDP " + std::to_string(v.port) + " to this PC" : "Forward the port to this PC";
+        } else if (v.problem == HOS_COOP_PROBLEM_UPNP_PORT_TAKEN) {
+            // (UPnP is on: the router already sends the port to another device, or an old address of this PC; the
+            // Port row's A picks another one)
+            why = v.port > 0 ? "UDP " + std::to_string(v.port) + " forwarded elsewhere" : "Port forwarded elsewhere";
         } else if (v.problem == HOS_COOP_PROBLEM_NO_INVITE_CODE) {
             why = "Only this network can join";
         } else if (v.problem == HOS_COOP_PROBLEM_SYMMETRIC_NAT) {
@@ -1834,7 +1838,8 @@ std::vector<ListLine> DetailLines(const SessionView& v) {
         const std::size_t before = at;
         if (v.port_open) {
             add("Port", port + CoopI18n::Tr("open"));
-        } else if (v.problem == HOS_COOP_PROBLEM_UPNP_REFUSED || v.problem == HOS_COOP_PROBLEM_NO_INVITE_CODE) {
+        } else if (v.problem == HOS_COOP_PROBLEM_UPNP_REFUSED || v.problem == HOS_COOP_PROBLEM_UPNP_PORT_TAKEN ||
+                   v.problem == HOS_COOP_PROBLEM_NO_INVITE_CODE) {
             add("Port", port + CoopI18n::Tr("shut"));
         } else if (v.port > 0) {
             add("Port", std::to_string(v.port));

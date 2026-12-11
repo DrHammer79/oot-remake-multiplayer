@@ -758,6 +758,24 @@ TEST_CASE("pause tab: the details list: who can reach a host, the router in word
         CHECK(l.name.size() <= kListNameChars);
         CHECK(l.value.size() <= kListValueChars);
     }
+    // UPnP error 718: the router forwards the port to another device already: shut, and said so (not "forward it").
+    hv.problem = HOS_COOP_PROBLEM_UPNP_PORT_TAKEN;
+    hv.why = "the router did not open the port: it already forwards it to another device (or to an old address of "
+             "this PC)";
+    d = DetailLines(hv);
+    CHECK(d[4].value == "27510 shut");
+    CHECK(d[4].act == RowAction::kChangePort);        // (another port is one fix)
+    CHECK(d[5].name == "UDP 27510 forwarded elsewhere");
+    CHECK(d[6].name == "Release");
+    hv.port = 65535;
+    for (const ListLine& l : DetailLines(hv)) {
+        CHECK(l.name.size() <= kListNameChars);
+        CHECK(l.value.size() <= kListValueChars);
+    }
+    hv.port = 0;
+    CHECK(DetailLines(hv)[5].name == "Port forwarded elsewhere");
+    hv.port = 27510;
+    hv.problem = HOS_COOP_PROBLEM_UPNP_REFUSED;
     // No invite code and no room: this network only.
     SessionView lan;
     lan.s.hosting = lan.s.in_one = true;
