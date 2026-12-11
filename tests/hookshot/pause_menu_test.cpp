@@ -3828,11 +3828,15 @@ TEST_CASE("pause menu: Heroes vs Villains: A flips every two-value row both ways
         const std::string label = name;
         CAPTURE(label);
         m.Open(Page::kGameModes);
-        for (int page = 0; page < 12 && RowNamed(m.view(), name) == nullptr; ++page) {
+        const auto shown = [&] {   // (keep the view alive while RowNamed looks in it)
+            const auto v = m.view();
+            return RowNamed(v, name) != nullptr;
+        };
+        for (int page = 0; page < 12 && !shown(); ++page) {
             SelectRow(m, "Page");
             m.Press(Input::kRight);
         }
-        REQUIRE(RowNamed(m.view(), name) != nullptr);
+        REQUIRE(shown());
         SelectRow(m, name);
         const bool was = m.options().hv.*field;
         m.Press(Input::kDecide);
