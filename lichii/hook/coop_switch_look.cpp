@@ -74,13 +74,19 @@ std::vector<std::uint64_t> Looker::Tick(const std::vector<Sight>& seen, std::uin
                             (s.can_pulse ? "settable" : "not settable") + (s.held ? ", another player on it" : ""));
         }
         // Another player stood on it and stepped off: their press (the stander held our OnState meanwhile).
+        // Not when our plate was already down before the hold began (our own press, or the room brought it in pressed):
+        // its OnState from the last tick nobody else stood on it, read before the stander set it.
         if (s.held) {
+            if (!st.holding) st.down_before = st.free_on == true;
+            st.holding = true;
             st.was_held = true;
             st.off_ms = 0;
-        } else if (st.was_held && st.off_ms == 0) {
-            st.off_ms = now_ms == 0 ? 1 : now_ms;
+        } else {
+            st.holding = false;
+            st.free_on = s.on;
+            if (st.was_held && st.off_ms == 0) st.off_ms = now_ms == 0 ? 1 : now_ms;
         }
-        const bool stepped_off = st.was_held && st.off_ms != 0 && now_ms - st.off_ms >= kSettleMs;
+        const bool stepped_off = st.was_held && !st.down_before && st.off_ms != 0 && now_ms - st.off_ms >= kSettleMs;
         // Or its saved input is on and our own AI has not pressed it. Our own Link on it: our own press.
         const bool saved = s.boot == true && s.on == false && !s.held;
         if (!saved) {

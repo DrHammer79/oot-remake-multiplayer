@@ -14,7 +14,7 @@
 //
 // So, once another player has stood on our stay-down switch and stepped off (the stander, coop_lift_ride.h, held its
 // OnState meanwhile: lane NEXT2-53 saw the torch light on B, the plate's BootUp input on the live switch never moved, as
-// it is read at its making only), or its saved input reads 1 while its own OnState is 0, we give its unwired
+// it is read at its making only; not when our plate was already down before they stood on it), or its saved input reads 1 while its own OnState is 0, we give its unwired
 // RespawnTrigger input one pulse (the set-bool's own
 // store, coop_logic_set.h, as CoopEyeSwitch's unwired inputs; 0 put back the next frame): the switch is created again
 // and comes in the way a room load brings it, pressed. One pulse per placement per scene visit, never more (a switch
@@ -84,6 +84,9 @@ private:
     struct State {
         std::uint64_t since_ms = 0;  // the saved input on, our press not seen, since (0: not now)
         bool was_held = false;       // another player stood on it this visit
+        bool holding = false;        // another player stands on it now
+        std::optional<bool> free_on; // its OnState the last tick nobody else stood on it (the stander sets it to 1)
+        bool down_before = false;    // the hold began with the plate already down: stepping off is no press of theirs
         std::uint64_t off_ms = 0;    // they stepped off at (0: not yet)
         bool said = false;           // its first sight said (kind, inputs), once a visit
         bool tried = false;

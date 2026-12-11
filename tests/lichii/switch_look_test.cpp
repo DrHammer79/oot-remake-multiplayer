@@ -109,6 +109,21 @@ TEST_CASE("switch look: another player steps on and off ours (lane NEXT2-53: the
     CHECK(ReadPlugs(FirstOnSwitch(0, 0)).stay_down);
 }
 
+TEST_CASE("switch look: another player walks over our plate already down: no pulse (review-2)") {
+    Looker looker;
+    std::vector<std::string> notes;
+    // Our plate is down (our own press, or the room brought it in pressed); its live saved input reads 0.
+    CHECK(looker.Tick({Seen(0xa0, false, true)}, 1000, notes).empty());
+    Sight held = Seen(0xa0, false, true);
+    held.held = true;
+    CHECK(looker.Tick({held}, 2000, notes).empty());
+    CHECK(looker.Tick({held}, 3000, notes).empty());
+    // They step off: the plate stays as it was, nothing re-made.
+    for (std::uint64_t t = 3100; t < 3100 + 3 * kSettleMs; t += 100) {
+        CHECK(looker.Tick({Seen(0xa0, false, true)}, t, notes).empty());
+    }
+}
+
 TEST_CASE("switch look: one pulse per visit, even when the respawn leaves a gap or it stays up") {
     Looker looker;
     std::vector<std::string> notes;
