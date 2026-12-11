@@ -496,8 +496,8 @@ struct Counts {
     std::uint64_t action_busy_own_runs = 0;
     std::uint64_t own_repeats_held = 0;
     // fix-enemy-move-heal-giveup-0141: a busy answer for put_action in its state now (no new start) where the game's
-    // own record says the copy's slot already runs that verb (ActionVerbAt, BSA +0x54): taken, whatever request filled
-    // the slot this frame (one our wraps never saw, or an own ask not noted in own_moves).
+    // own record says the copy's slot already runs that verb (ActionVerbAt, BSA +0x54): not said, not retried, left to
+    // the heal, which reads the slot after the game's update (the request that filled the slot may be another move).
     std::uint64_t action_busy_slot_runs = 0;
     // fix-enemy-late-move-busy-0141: a copy's own move made late (copy_own_late) answered busy because its AI's ask of
     // that frame took the slot (Entry::game_asks): the same move (the game runs it: taken, not said), or another,
