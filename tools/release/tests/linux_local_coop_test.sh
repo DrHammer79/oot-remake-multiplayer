@@ -247,6 +247,120 @@ check 'start.sh: local co-op only when asked (local_coop_wanted), Game Mode said
     grep -q "if local_n=\$(local_coop_wanted); then" "$1" && grep -q "local_coop_gamescope" "$1" &&
     grep -q "export OOT_COOP_RESTART_LOOP=1" "$1" && grep -q "kit_run_game \"\$SQUADALA_PROGRAM\" play --profile \"\$SQUADALA_PROFILE\" --output user" "$1"' _ "$src/scripts/start.sh"
 
+# --- phase 3: the setup questions (local-coop.sh --setup), the looks, the menu entry ---------------------------------
+setup() {  # setup HOW [VAR=VALUE ...] < answers: bash local-coop.sh --setup; its stdout in $tmp/sout, the talk in $tmp/serr
+    local how=$1; shift
+    env KIT_LOCAL_ASK="$how" "$@" bash "$src/scripts/local-coop.sh" --setup >"$tmp/sout" 2>"$tmp/serr"
+}
+ini=$KIT/data/coop-options.ini
+rm -rf "$SQUADALA_HOME/profileB" "$SQUADALA_HOME/profileC" "$SQUADALA_HOME/profileD"
+mkdir -p "$SQUADALA_HOME/profile/squadala"
+printf 'name = Link\n' >"$SQUADALA_HOME/profile/squadala/coop.ini"
+printf '# my settings\nlocal_players = 2\nlocal_layout = side\ncolor = green\n' >"$ini"
+printf 'c\n3\n5\nAda\n2\n\n\nZed O'"'"'Hara "Z"\nblue\nDesk\n' | setup term
+check 'setup (terminal): players, layout by number, names (spaces and quotes kept), tunic by number and word, Save as' bash -c '
+    grep -qx "OOT_COOP_LOCAL_PLAYERS=3" "$1/sout" && grep -qx "OOT_COOP_LOCAL_NAME_1=Ada" "$1/sout" && grep -qx "LICHII_COOP_COLOR=orange" "$1/sout" &&
+    grep -qxF "OOT_COOP_LOCAL_NAME_3=Zed O'"'"'Hara \"Z\"" "$1/sout" && grep -qx "OOT_COOP_LOCAL_COLOR_3=blue" "$1/sout" &&
+    ! grep -q "NAME_2\|COLOR_2" "$1/sout" && grep -q "Local co-op: 2 players, side by side." "$1/serr" && grep -q "\[Link\]" "$1/serr"' _ "$tmp"
+check 'setup: the Windows keys saved (local_players, local_layout, local_monitors, local_share, local_fit, local_full, color, local_preset_1), comments kept' bash -c '
+    grep -qx "local_players = 3" "$1" && grep -qx "local_layout = quarters" "$1" && grep -qx "local_monitors = " "$1" &&
+    grep -qx "local_share = side" "$1" && grep -qx "local_fit = fill" "$1" && grep -qx "local_full = " "$1" && grep -qx "color = orange" "$1" &&
+    grep -qx "local_preset_1 = Desk | players=3 | split=off | layout=quarters | monitors= | share=side | fit=fill | full=" "$1" &&
+    grep -qx "# my settings" "$1" && [ "$(grep -c "^local_players" "$1")" = 1 ]' _ "$ini"
+check 'setup: every key it writes is a key of the Windows kit (local-coop.ps1 Save-KitLocalSetup / presets)' bash -c '
+    for k in local_players local_layout local_monitors local_share local_fit local_full color local_preset_; do
+        grep -q "[\"'"'"']$k" "$2" || { echo "not in local-coop.ps1: $k"; exit 1; }
+    done
+    [ -z "$(sed -n "s/^\([a-z_0-9]*\) = .*/\1/p" "$1" | grep -vxE "local_(players|layout|monitors|share|fit|full|preset_[1-3])|color")" ]' _ "$ini" "$(dirname "$here")/kit/scripts/local-coop.ps1"
+setup term </dev/null
+check 'setup: Enter (or no answer) starts the last setup: its players, no looks changed' bash -c '
+    [ "$(cat "$1/sout")" = "OOT_COOP_LOCAL_PLAYERS=3" ] && grep -q "1: saved setup '"'"'Desk'"'"'" "$1/serr"' _ "$tmp"
+printf 'local_preset_2 = TV | players=2 | split=off | layout=side | monitors= | share=side | fit=16:9 | full=\nlocal_preset_3 = Bad | players=7 | layout=side\n' >>"$ini"
+printf '2\nc\n4\n\n\n\n\n\n\n\n\n\n\n' | setup term
+check 'setup: a saved setup chosen, then one answer changed (4 players): the rest is the saved setup' bash -c '
+    grep -qx "OOT_COOP_LOCAL_PLAYERS=4" "$1/sout" && grep -qx "local_players = 4" "$2" && grep -qx "local_layout = side" "$2" &&
+    grep -qx "local_fit = 16:9" "$2" && grep -q "Local co-op: 2 players, side by side." "$1/serr" && ! grep -q "saved setup '"'"'Bad" "$1/serr"' _ "$tmp" "$ini"
+printf 'c\n\n2\n2\n1\n\n\n\n\n\n\n\n\n\n\nTV\n' | setup term KIT_LOCAL_MONITORS="$two"
+check 'setup: own monitor each, a monitor per player by number (saved by name); Save as an old name replaces that setup' bash -c '
+    grep -qx "local_monitors = HDMI-1,DP-1" "$2" && grep -q "1: DP-1 1920x1080, main" "$1/serr" && grep -q "2: HDMI-1 2560x1440" "$1/serr" &&
+    grep -qx "local_preset_2 = TV | players=4 | split=off | layout=monitors | monitors=HDMI-1,DP-1 | share=side | fit=16:9 | full=" "$2" &&
+    [ "$(grep -c "^local_preset_" "$2")" = 3 ]' _ "$tmp" "$ini"
+printf 'c\n2\n\n$(touch pwned)\n\n%s\n\n\n' '`touch pwned2`' | (cd "$tmp" && setup term)
+check 'setup: an answer is only text: a name like $(...) is kept as typed, nothing runs' bash -c '
+    grep -qxF "OOT_COOP_LOCAL_NAME_1=\$(touch pwned)" "$1/sout" && grep -qxF "OOT_COOP_LOCAL_NAME_2=\`touch pwned2\`" "$1/sout" &&
+    [ ! -e "$1/pwned" ] && [ ! -e "$1/pwned2" ]' _ "$tmp"
+printf 'c\n2\n\nAbcdefghijklmnopq\npurple-ish\n\n\n\n' | setup term
+check 'setup: a name over 16 letters and an unknown colour are kept as they were, and said' bash -c '
+    ! grep -q "NAME_1\|LICHII_COOP_COLOR" "$1/sout" && grep -q "name is kept: a name is 1 to 16 letters" "$1/serr" &&
+    grep -q "tunic is kept: purple-ish is not one of the colours" "$1/serr"' _ "$tmp"
+setup none </dev/null
+check 'setup: no terminal, no kdialog, no zenity: the saved setup as it is, nothing asked' bash -c '
+    [ "$(cat "$1/sout")" = "OOT_COOP_LOCAL_PLAYERS=2" ] && [ ! -s "$1/serr" ]' _ "$tmp"
+env -u KIT_LOCAL_ASK DISPLAY= WAYLAND_DISPLAY= bash "$src/scripts/local-coop.sh" --setup </dev/null >"$tmp/sout" 2>"$tmp/serr"
+check 'setup: not asked for a way: no terminal and no desktop is none (the saved setup)' bash -c '[ "$(cat "$1/sout")" = "OOT_COOP_LOCAL_PLAYERS=2" ]' _ "$tmp"
+# kdialog and zenity stand-ins: each call notes its arguments and answers the next line of $DLG_ANSWERS (CANCEL: exit 1)
+mkdir -p "$tmp/dlg"
+for t in kdialog zenity; do
+    cat >"$tmp/dlg/$t" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$DLG_LOG"
+n=$(($(cat "$DLG_N" 2>/dev/null || echo 0) + 1)); echo "$n" >"$DLG_N"
+a=$(sed -n "${n}p" "$DLG_ANSWERS")
+[ "$a" = CANCEL ] && exit 1
+printf '%b\n' "$a"
+EOF
+    chmod +x "$tmp/dlg/$t"
+done
+dlg() {  # dlg HOW 'answer lines': the setup by that dialog
+    printf '%s\n' "$2" >"$tmp/dlg.answers"; rm -f "$tmp/dlg.n" "$tmp/dlg.log"
+    setup "$1" PATH="$tmp/dlg:$PATH" DLG_ANSWERS="$tmp/dlg.answers" DLG_N="$tmp/dlg.n" DLG_LOG="$tmp/dlg.log" </dev/null
+}
+dlg kdialog "$(printf 'change\n3\nQuarters (one monitor)\nKay\n(keep)\nPlayer 2\nred\nJo Jo\npink\n')"
+check 'setup (kdialog): menu, players, layout by its words, names and colours (the default names and (keep) change nothing)' bash -c '
+    grep -qx "OOT_COOP_LOCAL_PLAYERS=3" "$1/sout" && grep -qx "OOT_COOP_LOCAL_NAME_1=Kay" "$1/sout" && ! grep -q "LICHII_COOP_COLOR" "$1/sout" &&
+    ! grep -q "NAME_2" "$1/sout" && grep -qx "OOT_COOP_LOCAL_COLOR_2=red" "$1/sout" && grep -qx "OOT_COOP_LOCAL_NAME_3=Jo Jo" "$1/sout" &&
+    grep -qx "local_layout = quarters" "$2" && grep -q -- "--menu Squadala local co-op start Start: 2 players, own monitor each change" "$1/dlg.log"' _ "$tmp" "$ini"
+dlg kdialog CANCEL
+check 'setup (kdialog): the menu closed: one game, nothing saved' bash -c '[ "$(cat "$1/sout")" = "OOT_COOP_LOCAL_PLAYERS=1" ] && grep -qx "local_players = 3" "$2"' _ "$tmp" "$ini"
+dlg zenity "$(printf 'TV\t\t\tZoe\t\t\tgreen\t\t\t\t\t')"
+check 'setup (zenity): one form; a saved setup picked, empty fields keep it, one name and colour changed' bash -c '
+    grep -qx "OOT_COOP_LOCAL_PLAYERS=4" "$1/sout" && grep -qx "OOT_COOP_LOCAL_NAME_1=Zoe" "$1/sout" && grep -qx "OOT_COOP_LOCAL_COLOR_2=green" "$1/sout" &&
+    grep -qx "local_layout = monitors" "$2" && grep -q -- "--add-combo=Saved setup --combo-values=Desk|TV" "$1/dlg.log"' _ "$tmp" "$ini"
+dlg zenity CANCEL
+check 'setup (zenity): the form closed: one game' bash -c '[ "$(cat "$1/sout")" = "OOT_COOP_LOCAL_PLAYERS=1" ]' _ "$tmp"
+check 'monitors: local_place.py lists the monitors in the plan order (1 = leftmost); none without X' bash -c '
+    [ "$(KIT_LOCAL_MONITORS="$2" python3 -I -B "$1/scripts/local_place.py" monitors | head -n 1)" = "$(printf "mon\t1\tDP-1\t1920x1080\t1")" ] &&
+    ! env -u KIT_LOCAL_MONITORS DISPLAY= python3 -I -B "$1/scripts/local_place.py" monitors' _ "$src" "$two"
+check 'looks: players 2-4 get the setup name and tunic in their own files (coop.ini name, coop-player.ini color)' lc '
+    OOT_COOP_LOCAL_NAME_2="Bo Peep" OOT_COOP_LOCAL_COLOR_2=cyan local_coop_player_files "$SQUADALA_HOME/profileB" 2 27561 pw &&
+    grep -qx "name = Bo Peep" "$SQUADALA_HOME/profileB/squadala/coop.ini" && grep -qx "color = cyan" "$SQUADALA_HOME/profileB/squadala/coop-player.ini" &&
+    OOT_COOP_LOCAL_COLOR_2=nope local_coop_player_files "$SQUADALA_HOME/profileB" 2 27561 pw &&
+    grep -qx "name = Bo Peep" "$SQUADALA_HOME/profileB/squadala/coop.ini" && grep -qx "color = cyan" "$SQUADALA_HOME/profileB/squadala/coop-player.ini"'
+start 2 OOT_COOP_LOCAL_NAME_1='Ann Lee'
+check 'looks: player 1 name from the setup goes into game 1 coop.ini' bash -c '
+    grep -qx "name = Ann Lee" "$1/profile/squadala/coop.ini" && [ "$(cat "$2/code")" = 0 ]' _ "$SQUADALA_HOME" "$tmp"
+# start-squadala-local-coop.sh with a setup that answers: only its known keys are taken, each as plain text
+mkdir -p "$tmp/top3/Squadala files/scripts"
+cp "$src/start-squadala-local-coop.sh" "$tmp/top3/"
+cat >"$tmp/top3/Squadala files/scripts/local-coop.sh" <<'EOF'
+printf '%s\n' 'OOT_COOP_LOCAL_PLAYERS=3' 'OOT_COOP_LOCAL_NAME_2=Al $(touch pwned3) "x"' 'OOT_COOP_LOCAL_COLOR_2=red' 'PATH=/nowhere' 'LICHII_COOP_COLOR=blue' 'OOT_COOP_LOCAL_COLOR_1=x'
+EOF
+printf '#!/bin/sh\necho "players=$OOT_COOP_LOCAL_PLAYERS name2=$OOT_COOP_LOCAL_NAME_2 color2=$OOT_COOP_LOCAL_COLOR_2 c1=$LICHII_COOP_COLOR x=${OOT_COOP_LOCAL_COLOR_1-unset} path=$PATH"\n' >"$tmp/top3/start-squadala.sh"
+check 'start-squadala-local-coop.sh: the setup answers taken as text (known keys only, nothing run)' bash -c '
+    out=$(cd "$1" && sh "$1/start-squadala-local-coop.sh" </dev/null) &&
+    [ "$out" = "players=3 name2=Al \$(touch pwned3) \"x\" color2=red c1=blue x=unset path=$PATH" ] && [ ! -e "$1/pwned3" ]' _ "$tmp/top3"
+check 'start-squadala-local-coop.sh 2: no setup asked' bash -c '[ "$(sh "$1/start-squadala-local-coop.sh" 2 </dev/null)" = "players=2 name2= color2= c1= x=unset path=$PATH" ]' _ "$tmp/top3"
+mkdir -p "$tmp/top4" "$tmp/xdg"
+: >"$tmp/top4/start-squadala.sh"; : >"$tmp/top4/start-squadala-local-coop.sh"
+check 'menu: a second entry "Squadala Local Co-op" starts start-squadala-local-coop.sh (written once)' bash -c '
+    eval "$(sed -n "/^kit_menu_entry() {/,/^}/p" "$1/scripts/start.sh")"
+    say() { :; }
+    KIT_TOP=$2 XDG_DATA_HOME=$3 kit_menu_entry /none
+    e=$3/applications/oot-coop-local.desktop
+    grep -qx "Name=Squadala Local Co-op" "$e" && grep -qxF "Exec=sh \"$2/start-squadala-local-coop.sh\"" "$e" &&
+    grep -qx "Terminal=false" "$e" && grep -qx "Name=Squadala" "$3/applications/oot-coop.desktop" &&
+    touch -d "2000-01-01" "$e" && KIT_TOP=$2 XDG_DATA_HOME=$3 kit_menu_entry /none && [ "$(stat -c %Y "$e")" = "$(date -d 2000-01-01 +%s)" ]' _ "$src" "$tmp/top4" "$tmp/xdg"
+
 echo
 if ((failed)); then echo "$failed FAILED"; exit 1; fi
 echo 'all passed'

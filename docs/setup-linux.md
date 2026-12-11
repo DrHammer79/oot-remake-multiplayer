@@ -86,8 +86,11 @@ building the older game described on the rest of this page. **Your Longshot is o
 
 ## Local co-op on one PC
 
-2 to 4 players on this PC, a game window and a controller each: `bash start-squadala-local-coop.sh` (Longshot 4 kits;
-Steam Deck: Desktop Mode). See [local-coop.md](local-coop.md#on-linux-and-steam-deck).
+2 to 4 players on this PC, a game window and a controller each: `bash start-squadala-local-coop.sh` or the menu entry
+**Squadala Local Co-op** (Longshot 4 kits). It shows your last setup: Enter starts it, `c` changes it (players, layout,
+a monitor per player, names and tunic colours, Save as); from the menu entry the same as kdialog or zenity dialogs.
+Steam Deck: Desktop Mode, and start Steam first so the controllers work. See
+[local-coop.md](local-coop.md#on-linux-and-steam-deck).
 
 ## Voice chat
 
