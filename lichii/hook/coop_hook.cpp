@@ -2919,8 +2919,23 @@ private:
         // Row 430: a tag sits over the copy as it is drawn here (in the hands while carried, on its throw), not over
         // its player's network place; no fresh drawn copy: the network place, as before. Tags only (the voice and
         // the map keep the network place).
+        // hv-aim-4 (NEXT117 item 3: a Villain spirit's tag gave one 'edge' marker, nothing drawn): each 10 s, the
+        // place each tag is put at and where it came from.
+        static std::atomic<std::int64_t> said_ms{0};
+        const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                             std::chrono::steady_clock::now().time_since_epoch())
+                             .count();
+        const bool say = now - said_ms.load(std::memory_order_relaxed) >= 10000;
+        if (say) said_ms.store(now, std::memory_order_relaxed);
         for (auto& s : players) {
-            if (const auto shown = CoopPuppet::ShownPlace(s.number)) {
+            const auto shown = CoopPuppet::ShownPlace(s.number);
+            if (say) {
+                LOG_INFO(Core, "coop: tag place: P{} network ({:.2f}, {:.2f}, {:.2f}), drawn copy {}", s.number,
+                         s.position[0], s.position[1], s.position[2],
+                         shown ? fmt::format("({:.2f}, {:.2f}, {:.2f}): used", (*shown)[0], (*shown)[1], (*shown)[2])
+                               : std::string("none fresh"));
+            }
+            if (shown) {
                 s.position = {(*shown)[0], (*shown)[1], (*shown)[2]};
             }
         }

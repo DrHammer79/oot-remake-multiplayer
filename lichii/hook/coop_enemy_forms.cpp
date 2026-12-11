@@ -632,8 +632,11 @@ std::optional<Move> Driver::Step(const Pad& pad, std::uint64_t frame, std::optio
                 // which its own AI turns toward the target while it chases; a form has no AI, so the run went nowhere.
                 // While a charge aimed at a target (a lock-on or the nearest player) plays, the controller is headed
                 // along the bearing taken at the press (no chase), turned by at most the kind's turn a frame.
-                if (now.verb == verb::kRushAttack && aim_yaw_ && (aim_by_ == AimBy::lock || aim_by_ == AimBy::foe) &&
-                    !k.hop && !k.head_off) {
+                // hv-aim-4 (NEXT117): only once the run clip plays (Run_St, Run). Headed from the press, the Moblin's
+                // Find ended after 80 frames and no run followed; with no head (NEXT114) Find went on to Run_St, Run.
+                const bool running = pad.anim_command && pad.anim_command->rfind("Run", 0) == 0;
+                if (now.verb == verb::kRushAttack && running && aim_yaw_ &&
+                    (aim_by_ == AimBy::lock || aim_by_ == AimBy::foe) && !k.hop && !k.head_off) {
                     CoopFormDrive::In in;
                     in.held = true;
                     in.stick_yaw = aim_yaw_;

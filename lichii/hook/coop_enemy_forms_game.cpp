@@ -762,8 +762,8 @@ private:
             // no session needed) AND the Navi manager's target id; never the cursor link (our own Link by default).
             const auto read = [&guest](std::uint64_t a, void* o, std::size_t n) { return guest.Read(a, o, n); };
             const std::uint32_t navi_id = CoopNaviState::NaviTarget(read, main, {}).navi_id;
-            anchor_.SetLiveLock(CoopFormAnchor::LiveLock(CoopFairy::OwnLockingOn(), navi_id,
-                                                                CoopFairy::OwnZlHeld()));
+            lock_in_ = {CoopFairy::OwnLockingOn(), CoopFairy::OwnZlHeld(), navi_id};
+            anchor_.SetLiveLock(CoopFormAnchor::LiveLock(lock_in_.locking_on, navi_id, lock_in_.zl));
             // fix-493 R3.2 / R3.3: the same id for the ground window (enemies, P2 or nothing near alike), and the
             // pad side's answer for it.
             anchor_.SetNaviTarget(navi_id);
@@ -1605,6 +1605,15 @@ private:
                 (lock_at_ ? SlotText(aim) : std::string("no lock-on target")) + "): the press does nothing");
         }
         const bool pressed = p.attack || p.attack2 || p.special;
+        if (pressed && lock_press_noted_ < 12) {
+            // hv-aim-4 (NEXT117 item 2: ZL+Y from a form gave no live-lock line): what the live lock read at the press.
+            ++lock_press_noted_;
+            Say("form press lock: LockingOn " +
+                (lock_in_.locking_on ? std::to_string(*lock_in_.locking_on) : std::string("unread")) + ", ZL held " +
+                (lock_in_.zl ? "yes" : "no") + ", Navi target id " + Hex(lock_in_.navi_id) + ", lock " +
+                (anchor_.LockTarget() ? Hex(*anchor_.LockTarget()) : std::string("none")) + ", lock place " +
+                (lock_at_ ? "found" : "none"));
+        }
         const auto move = driver_.Step(p, frame_no_, slot_);
         // Heroes vs Villains row 4 (hv-night): a possession's B/Y/X/ZR press left the form in Wait; what the press met.
         if (pressed && hv_press_noted_ < 8 && s.villain.load(std::memory_order_acquire)) {
@@ -2002,6 +2011,12 @@ private:
     std::uint64_t form_ = 0;
     std::optional<std::array<float, 3>> foe_at_;  // row 4: the nearest other player in reach (no lock-on)
     std::uint64_t foe_actor_ = 0;                 // (its body, the actor)
+    struct LockIn {
+        std::optional<std::int32_t> locking_on;
+        bool zl = false;
+        std::uint32_t navi_id = 0xffffffffu;
+    } lock_in_;                  // hv-aim-4: the live lock's inputs this frame (the "form press lock" line)
+    int lock_press_noted_ = 0;
     std::uint32_t charge_head_frames_ = 0;  // hv-aim item 3: frames the charge was headed (the "form charge head" line)
     int charge_head_said_ = 0;
     std::uint64_t aim_actor_ = 0;                 // row 4: the charge's target body (AimNext)

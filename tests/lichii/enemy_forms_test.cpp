@@ -1454,7 +1454,15 @@ TEST_CASE("hv-aim item 3: the Moblin's charge at a player heads the controller t
     CHECK(d.AimSource() == Driver::AimBy::foe);
     d.Answer(true, 10);
     p.attack = false;
+    // hv-aim-4 (NEXT117): headed during Find, the Moblin's search ended after 80 frames with no run (NEXT114, no
+    // head: Find -> Run_St -> Run). No head until the run clip plays.
+    p.anim_command = std::string("Find");
     m = d.Step(p, 11, Slot{verb::kRushAttack, false});
+    REQUIRE(m);
+    CHECK(d.AskedCarryOn());
+    CHECK(d.Drive().want == fd::Want::none);
+    p.anim_command = std::string("Run_St");
+    m = d.Step(p, 12, Slot{verb::kRushAttack, false});
     REQUIRE(m);
     CHECK(d.AskedCarryOn());
     const fd::Out out = d.Drive();
@@ -1469,6 +1477,7 @@ TEST_CASE("hv-aim item 3: the Moblin's charge at a player heads the controller t
     REQUIRE(e.Step(q, 10, Slot{verb::kWait, false}));
     e.Answer(true, 10);
     q.attack = false;
+    q.anim_command = std::string("Run");
     REQUIRE(e.Step(q, 11, Slot{verb::kRushAttack, false}));
     CHECK(e.Drive().want == fd::Want::none);
 }
