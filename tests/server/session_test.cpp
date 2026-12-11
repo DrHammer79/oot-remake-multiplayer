@@ -10534,6 +10534,23 @@ TEST_CASE("horse hits: a ridden horse only while PvP is on, at most 10 a second 
   CHECK(h.session.stats().horse_hits_flood == 2);
 }
 
+TEST_CASE("difficulty: a Villain in the boss room is not counted in the boss fight") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}}}, kChannelSession);
+  h.receive(2, SidePick{1}, kChannelSession);  // 2 a Villain
+  const BossRoom in{0, "InsideTheDekuTree", 0, BossState::in_room};
+  for (const ConnectionId id : {1, 2}) {
+    h.receive(id, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);
+    h.receive(id, in, kChannelSession);
+  }
+  h.clear();
+  h.receive(1, BossDifficulty{}, kChannelSession);
+  REQUIRE(messages_to<BossDifficulty>(h, 1).size() == 1);
+  CHECK(messages_to<BossDifficulty>(h, 1)[0].players == 1);
+}
+
 TEST_CASE("heroes villains: only a Hero's hit on the enemy names the Villain") {
   OwnerHarness h(quiet_config());
   h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}}}, kChannelSession);
