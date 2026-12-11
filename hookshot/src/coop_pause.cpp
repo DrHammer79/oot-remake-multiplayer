@@ -666,7 +666,7 @@ void Follow(const HosCoopStatus& st) {
             const std::string line = std::exchange(g_room_fallback, std::string());
             const auto bare = CoopTitleMenu::BareJoinName(line.substr(0, line.find('@')));
             LOG_INFO(Core, "coop: multiplayer tab: join: no game answered at that PC: as a room on the relay");
-            CoopHookshot::HostMenu().Leave();
+            CoopHookshot::HostMenu().LeaveSoon();
             Fresh();
             g_doing.clear();
             g_menu.SetNote({"No game answered at a PC called " + bare.value_or("that") + ": trying the room " +
@@ -779,7 +779,7 @@ void Follow(const HosCoopStatus& st) {
                      g_name_suffix);
             const std::string again = g_join_text;
             const bool keeps = g_join_keeps || g_join_saved;   // (it was in: this is the way back after a drop)
-            CoopHookshot::HostMenu().Leave();   // (the refused client stopped; quietly: no "Co-op stopped" note)
+            CoopHookshot::HostMenu().LeaveSoon();   // (the refused client stopped; quietly: no "Co-op stopped" note)
             Fresh();
             g_doing.clear();
             g_name_retry = true;
@@ -854,13 +854,13 @@ bool Host(const CoopTitleMenu::Options& o, bool test) {
     if (!LauncherLive()) EndLauncher("the player hosts while it is not in a game");
     if (g_doing == "hosting" && !g_coop_on) {
         Save();
-        CoopHookshot::HostMenu().Leave();
+        CoopHookshot::HostMenu().LeaveSoon();
         g_doing.clear();
     } else if (Busy()) {
         g_menu.SetNote({"Co-op is on already in this game: stop it first, or start the game again."});
         return false;
     }
-    CoopHookshot::HostMenu().Leave();   // (a failed start: clear it)
+    CoopHookshot::HostMenu().LeaveSoon();   // (a failed start: clear it)
     CoopFiles::SetCoopEnvironment(o);
     CoopGoldMode::SetChoice(o.gold_own ? CoopGoldMode::Mode::own : CoopGoldMode::Mode::shared);   // (row 63)
     CoopRaceMode::SetChoice(o.race);
@@ -991,7 +991,7 @@ bool Join(const std::string& text_in, bool keeps_game) {
         g_menu.SetNote({*err});
         return false;
     }
-    CoopHookshot::HostMenu().Leave();
+    CoopHookshot::HostMenu().LeaveSoon();
     const CoopTitleMenu::Options o = g_menu.options();
     CoopFiles::SetCoopEnvironment(o);
     const bool invite = std::holds_alternative<CoopTitleMenu::JoinInvite>(target);
@@ -1036,7 +1036,7 @@ void Leave() {
     g_join_planned = g_join_keeps = false;
     g_room_fallback.clear();
     LOG_INFO(Core, "coop: multiplayer tab: {}", g_doing == "hosting" ? "stop hosting" : "leave the friend's game");
-    CoopHookshot::HostMenu().Leave();
+    CoopHookshot::HostMenu().LeaveSoon();
     CoopTitle::StopSaveWait();
     g_doing.clear();
     g_lan_lines.clear();
