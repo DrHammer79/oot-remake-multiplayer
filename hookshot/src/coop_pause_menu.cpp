@@ -3063,8 +3063,9 @@ void Menu::Change(Act act, int step) {
         const int way = step < 0 ? -1 : 1;
         const CoopDifficulty::Choice next =
             act == Act::kDifficulty ? DifficultyAt(now, DifficultyIndex(now) + way)
-            : act == Act::kDifficultyScale
-                ? CoopDifficulty::WithAuto(now, step > 0 ? true : step < 0 ? false : !now.auto_scale)
+            : act == Act::kDifficultyScale   // (two values: A and either arrow flip it, as Save set's; RIGHT or A on
+                                             // On asked for On and did nothing, lane 1 2026-12-11)
+                ? CoopDifficulty::WithAuto(now, !now.auto_scale)
             : CoopDifficulty::WithSlider(
                   now,
                   act == Act::kDifficultyLife         ? CoopDifficulty::Slider::hp
@@ -3863,6 +3864,9 @@ void Menu::YourGameLines(std::vector<Line>& out, bool host) const {
                            : session_.resync_held});
         out.push_back({Toggle("Auto-rejoin", options_.auto_rejoin), Act::kAutoRejoin,
                        "On: when the connection drops, this game joins the same game again by itself."});
+        // (the host's rules to read: Difficulty with its In force rows, PvP, Down but not out; the Rules page shows a
+        // guest the host's values, read only. Without this row a guest had no way to them, kit2 lanes 2026-12-11)
+        out.push_back({PageRow("Game rules", ""), Act::kOpenRules, "The host's rules for this game, to read."});
     }
     out.push_back({PageRow("Leave the game", ""), Act::kLeave, "Leaves your friend's game (asks first)."});
 }
