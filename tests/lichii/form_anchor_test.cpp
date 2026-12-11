@@ -1423,3 +1423,49 @@ TEST_CASE("form anchor: fix-form-attack-direction-0141 round 2, PlaceAim puts Li
     a.Begin(g, kMain, kLink, 0, {});  // (form gone: never)
     CHECK_FALSE(a.PlaceAim(g, 0.0f));
 }
+
+TEST_CASE("owner fix revert proof: owner8 form control P3, Hide makes only Link's Player-layer or unread sensors no-hit") {
+    // test-owner-fix-revert-proof-0141: Anchor::Hide's call of SensorNoHit (aa268ab61), not only the rule.
+    const auto sensor_no_hits = [](std::optional<std::uint32_t> layer) {
+        Mem g;
+        Lay(g);
+        if (layer) {
+            g.Put<std::uint64_t>(kSensor + addr::kBodyLayerInfo, 0x30000);
+            g.Put<std::uint32_t>(0x30000 + addr::kBodyLayerInfoLayer, *layer);
+        }
+        Anchor a([](const std::string&) {});
+        const auto calls = Frame(g, a, kForm, {1.0f, 2.0f, 3.0f});
+        return std::count_if(calls.begin(), calls.end(), [](const CoopPuppet::Call& c) {
+            return c.function == kMain + addr::kNoHitSetter && c.x[0] == kSensor;
+        });
+    };
+    CHECK(sensor_no_hits(std::nullopt) == 1);  // (unread: no-hit, as before)
+    CHECK(sensor_no_hits(addr::kLayerPlayer) == 1);
+    CHECK(sensor_no_hits(addr::kLayerPlayerAttack) == 0);  // (keeps its hit: lock-on sees targets)
+    CHECK(sensor_no_hits(19u) == 0);
+}
+
+TEST_CASE("owner fix revert proof: fix-form-attack-direction-0141, an aimed Begin puts Link along the aim, the next along the facing") {
+    // test-owner-fix-revert-proof-0141: Anchor::Begin's use of SetAim (AimPlace for that Begin only), not only AimPlace.
+    Mem g;
+    Lay(g);
+    Anchor a([](const std::string&) {});
+    const std::array<float, 9> rows{0, 0, 1, 0, 1, 0, -1, 0, 0};  // (facing +x)
+    const auto frame = [&](std::optional<float> aim) {
+        a.SetAim(aim);
+        a.Begin(g, kMain, kLink, kForm, {7.0f, 1.0f, -2.0f}, rows);
+        for (int i = 0; i < 32; ++i) {
+            const auto c = a.Next(g);
+            if (!c) break;
+            a.Answer(c->function == kMain + CoopBossNative::addr::kMalloc ? kBlock : 0);
+        }
+    };
+    for (int i = 0; i < 3; ++i) frame(std::nullopt);
+    CHECK(g.Get<float>(kLink + CoopPuppet::addr::kActorPosition) == doctest::Approx(7.0f + addr::kLeadM));
+    frame(0.0f);  // the press frame's aim: +z, not the facing's +x
+    CHECK(g.Get<float>(kLink + CoopPuppet::addr::kActorPosition) == doctest::Approx(7.0f));
+    CHECK(g.Get<float>(kLink + CoopPuppet::addr::kActorPosition + 8) == doctest::Approx(-2.0f + addr::kLeadM));
+    frame(std::nullopt);  // (that Begin only: the facing again)
+    CHECK(g.Get<float>(kLink + CoopPuppet::addr::kActorPosition) == doctest::Approx(7.0f + addr::kLeadM));
+    CHECK(g.Get<float>(kLink + CoopPuppet::addr::kActorPosition + 8) == doctest::Approx(-2.0f));
+}
