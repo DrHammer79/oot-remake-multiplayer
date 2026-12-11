@@ -353,8 +353,9 @@ TEST_CASE("platforms: when the owner goes quiet the next game takes over, and a 
     CHECK(b.sync.OwnerOf(kHash, 2, time + 10'000'000) == 2);
     CHECK_FALSE(b.sent.empty());
     b.sent.clear();
-    // A comes back with its clock far off: the lowest number leads in every game (as PR 279's pause leader),
-    // so B follows A and A writes nothing.
+    // A comes back with its clock far off: the lowest number leads in every game (as PR 279's pause leader).
+    // floor-phase-3: until A's finder has its clock A sends nothing and follows B (one line-up write at most),
+    // then A leads and B follows.
     Game a2;
     a2.self = 1;
     a2.clock = 50.0f;
@@ -362,7 +363,7 @@ TEST_CASE("platforms: when the owner goes quiet the next game takes over, and a 
     CHECK(a2.sync.OwnerOf(kHash, 1, time + 10'000'000) == 1);
     CHECK(b.sync.OwnerOf(kHash, 2, time + 10'000'000) == 1);
     CHECK(std::fabs(a2.clock - b.clock) < PlatformSync::kDriftS + 0.06f);
-    CHECK(a2.sync.Writes() == 0);
+    CHECK(a2.sync.Writes() <= 1);
 }
 
 TEST_CASE("platforms: two that begin together: the lower number keeps it") {
