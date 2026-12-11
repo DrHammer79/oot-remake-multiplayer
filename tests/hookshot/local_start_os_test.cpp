@@ -144,8 +144,13 @@ TEST_CASE("local start (Linux): this game's exe and pid, Offered only for game 1
 TEST_CASE("local start (Linux): Launch runs the words (no shell), in a session of its own, with none of this game's files") {
     const fs::path t = TempDir("local-start-launch");
     const fs::path out = t / "out.txt";
-    const int held = ::open((t / "held").c_str(), O_CREAT | O_RDWR, 0600);   // (no O_CLOEXEC: as a game's socket may be)
-    REQUIRE(held >= 3);
+    // (no O_CLOEXEC: as a game's socket may be). Moved to fd 64+ so it can never share a number with the fd dash
+    // saves its stdout to (10, while "ls ... > file" runs) and show up in the child's list as a false leak.
+    const int opened = ::open((t / "held").c_str(), O_CREAT | O_RDWR, 0600);
+    REQUIRE(opened >= 3);
+    const int held = ::fcntl(opened, F_DUPFD, 64);
+    ::close(opened);
+    REQUIRE(held >= 64);
     // the child lists its own open files (one per line), then "pid=" and "sid=" lines, then the word with $ and quotes
     // (which stays one word)
     const std::string script =
