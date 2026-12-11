@@ -316,7 +316,12 @@ bool PlainDeath(std::optional<std::int32_t> life, bool owner_dead);
 // Row 149's stall check (Table::kStallSteps) judges only a fight move: an animation read, a life above 0, and
 // neither a death animation (coop::protocol::anim::IsDeath) nor a cutscene's (anim::IsEvent). Every boss and every
 // part (Twinrova's sisters, Bongo Bongo's hands, Ganon) is judged by its own animation and life.
-bool StallJudged(std::string_view animation, std::optional<std::int32_t> life);
+// fix-deadhand-wait-stall-0141: nor a wait its AI chose. `attacking` is Boss::attacking, the game's own Attack and
+// Interrupt attributes of its current action verbs (addr::InAttackSequence: a reaction's tail stays on): false is a
+// move that is neither an attack nor a reaction's tail, a wait the game leaves on a player's act (Dead Hand's
+// 'Wait_UnderGround' until a hand has caught someone), however long the players keep away. Not read: judged.
+bool StallJudged(std::string_view animation, std::optional<std::int32_t> life,
+                 std::optional<bool> attacking = std::nullopt);
 
 // Row 138 (2)(7), #238: whether our game's own hit on a copy took life (its life read before the hit, in the walk
 // before, and after it). Such a hit is the owner's to judge: its DAMAGE goes to the owner, the server keeps the boss
@@ -882,8 +887,8 @@ public:
     static constexpr std::size_t kMaxShotEnds = 16;
     // Row 149 (King Dodongo rolling forever, unwinnable): our own boss (never a plain enemy) whose AS slot 0
     // animation, brain verb and last action verb stayed the same for this many steps (about 25 s at 60 frames)
-    // with its life unchanged, while its AI kept asking actions (the held move asked again: it is in a fight,
-    // not waiting), is stuck in that move. Its brain verb is then set again (force) through the game's own
+    // with its life unchanged, while its AI kept asking actions, in an attack or a reaction's tail (StallJudged:
+    // a wait its AI chose asks itself again every frame too, Dead Hand under the ground), is stuck in that move. Its brain verb is then set again (force) through the game's own
     // function by our caller: its AI leaves the held move and chooses again, every copy does the same (the
     // change is sent as any), and the log says so. No real move holds one animation that long with no hit
     // taken (King Dodongo's roll ends at a wall within a few seconds, Barinade's spin, Bongo Bongo's hands,
