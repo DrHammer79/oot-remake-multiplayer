@@ -1927,6 +1927,34 @@ TEST_CASE("dbno P4 ring: let go or another target shows the downed value, a new 
     CHECK(ring.Frame(t += kFrame, 3, true, 0, 0.0f, 4) == doctest::Approx(0.0f));        // no hold time: told only
 }
 
+TEST_CASE("dbno: a Villain teammate is never up: no last stand, nobody to watch or come up beside") {
+    // Lane 2, 2026-12-11: a Hero downed next to a Villain's spirit respawned beside it.
+    {
+        Game g;
+        g.rules.bleed_s = 10;
+        Teammate v = Mate(2);
+        v.villain = true;
+        g.team = {v};
+        CHECK(g.Step().guard == Guard::off);  // alone with a Villain: the game's own rules
+        g.Down();
+        const Output o = g.Run(CoopDbno::kWipeGraceUs + kFrame);
+        CHECK(o.state == State::out);  // the Game Over, as with nobody else
+        CHECK(g.Saw(Event::wiped));
+        CHECK(g.beside_asks == 0);
+    }
+    {
+        Game g;
+        g.rules.bleed_s = 10;
+        Teammate v = Mate(2, {1, 0, 0});
+        v.villain = true;
+        g.team = {v, Mate(3, {20, 0, 0})};
+        g.Down();
+        const Output o = g.Run(10 * kS + kFrame);
+        CHECK(o.state == State::spectating);
+        CHECK(o.watching == 3);  // the Hero, not the nearer Villain
+    }
+}
+
 TEST_CASE("dbno: a downed player turned Villain gets up") {
     Game g;
     g.Down();
