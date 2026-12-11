@@ -79,7 +79,7 @@ except the split shots below.
 | Turn length | per boss: every attack, every second attack, every N s | in (server table `boss_turns.hpp`; not seen in a game) |
 | Split shot | an attack's shot made in **every** game, aimed at that game's own Link: each player gets the ball / the rock / the beam at the same moment | in for Phantom Ganon's bolt, shockwaves and balls and Ganondorf's `DungeonBossGanondrof_Bullet_*` (#308, `CoopEnemyShots::IsSplitShot`); the rest to build |
 | Half split | a split shot in half the games, the other half the next time (every other attack) | to build on split shot |
-| Part targets | a boss of several bodies (Bongo Bongo's hands, Twinrova's sisters, Morpha's tentacles) gives each body its own target player | to build (owner per group member) |
+| Part targets | a boss of several bodies (Bongo Bongo's hands, Twinrova's sisters, Morpha's tentacles) gives each body its own target player | in for Morpha's tentacles and Twinrova's sisters (own_owner parts, server `boss_parts.hpp` `pick_part_owner`; not seen in a game); Bongo Bongo's hands to build |
 | Stun for all | a stun in one game stuns the boss for everyone (the stun hand-over already moves him to the stunner) | in |
 
 ## Boss by boss
@@ -137,8 +137,13 @@ except the split shots below.
 
 ### Twinrova (Spirit Temple, adult)
 - **Stage 1, Koume and Kotake:** fire and ice shots, three of one kind charge the Mirror Shield.
-- **Change:** part targets: each sister has her own target player (two players each duel one sister). With more
-  players the sisters swap targets every attack.
+- **Part targets (0.14.1, issue #150, design-boss-part-targets phase 4; not seen in a game):** Koume and Kotake are
+  own_owner parts of the battle manager, so each sister runs in, aims at and shoots from her own player's game
+  (two players each duel one sister). With 3-4 players a sister moves on to the player holding none at the end of
+  her attack, after 4 of her attack ends and 12 s with one player (her root's `turn_rule`, so the Mirror Shield can
+  charge). A sister at life 0 or in her death never moves. The manager keeps its owner and row 222's rule below and
+  still decides both sisters' battle state (S4). Log: `boss part: Enemy_KotakeKoumeBattleManager part
+  Enemy_DungeonBoss_Koume -> player N (why)`.
 - **Stage 2, Twinrova:** one body, one target: turns every attack. Later: a charged Mirror Shield blast from any
   player stuns her for all (stun for all).
 - **Row 222 (sisters held in an attack, the fight never ends; reports/twinrova-222-2.md):** each game's
