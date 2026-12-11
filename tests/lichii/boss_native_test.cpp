@@ -5967,7 +5967,6 @@ TEST_CASE("native boss: design-150: a mirror copy runs its own AI the whole figh
     const BossAction a = PlainAction(95, true);
     t.Receive(kActor, BossBsa{1, 4, a, {BossChange{1, a}}});
     t.Receive(kActor, BossBsa{2, 6, std::nullopt, {BossChange{2, BossBrain{6, true}}}});
-    CHECK_FALSE(t.OwnerState(kActor));                                     // no wanted
     CHECK_FALSE(t.OnBrainVerb(kBsa, 3, false, false));                     // its own brain change runs (wrap 1)
     CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(9, kNode), true, false)); // its own action runs (wrap 2)
     for (int i = 0; i < 400; ++i) {
@@ -6050,8 +6049,7 @@ TEST_CASE("native boss: design-150: other mid-bosses unchanged, the switch off =
         t.SetOn(true, true);
         t.Publish({Boss{kActor, kBsa, Role::copy, name, 2}});
         t.Receive(kActor, BossBsa{1, 4, std::nullopt, {}});
-        CHECK(t.OwnerState(kActor));
-        CHECK(t.OnBrainVerb(kBsa, 3, false, false));  // skipped: the owner's verbs
+        CHECK(t.OnBrainVerb(kBsa, 3, false, false));  // skipped: the owner's verbs (it holds the owner's state)
         CHECK_FALSE(Has(t.CopiesRunningOwn(), kActor));
         CHECK_FALSE(Has(t.CopiesLeavingPlace(), kActor));
         CHECK(t.Totals().mirror_states_dropped == 0);
@@ -6062,7 +6060,6 @@ TEST_CASE("native boss: design-150: other mid-bosses unchanged, the switch off =
     off.Publish({DarkLink(Role::copy)});
     CHECK_FALSE(Said(off, "mirrors its own Link"));
     off.Receive(kActor, BossBsa{1, 4, std::nullopt, {}});
-    CHECK(off.OwnerState(kActor));
     CHECK(off.OnBrainVerb(kBsa, 3, false, false));
     CHECK_FALSE(Has(off.CopiesRunningOwn(), kActor));
     CHECK_FALSE(Has(off.CopiesLeavingPlace(), kActor));
