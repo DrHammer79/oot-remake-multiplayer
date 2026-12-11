@@ -3883,7 +3883,11 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         // Issue 150: our boss copy's own stun, as a DAMAGE of 0 (ai-stuns: a plain enemy's copy too).
         if (o.stun_due) {
             o.stun_due = false;
-            if (known && owner->second.player != self) {
+            if (known && owner->second.player != self && mirror_boss_ && CoopBossMirror::MirrorsOwnLink(o.name)) {
+                // design-150-darklink-mirror-0141 (n2): the owner's Dark Link is another fight: our stun stays
+                // here (its own stun runs, keep_own_stun), no DAMAGE 0, no hit record replayed, no hand-over.
+                notes_.emplace_back("dark link mirror: a stun of ours stays in our game (no DAMAGE 0): " + o.name);
+            } else if (known && owner->second.player != self) {
                 proto::Damage d;
                 d.id = o.id;
                 d.epoch = owner->second.epoch;
@@ -4307,7 +4311,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         if (std::find(unready_.begin(), unready_.end(), o.name) != unready_.end()) {
             flags |= proto::object_presence::unready;
         }
-        if (takes_turns_ && (IsBossOrPart(o.name) || TurnsAsEnemy(o.name))) {
+        if (takes_turns_ && (IsBossOrPart(o.name) || TurnsAsEnemy(o.name)) &&
+            !(mirror_boss_ && CoopBossMirror::MirrorsOwnLink(o.name))) {  // (design-150-darklink-mirror-0141: no turns)
             flags |= proto::object_presence::takes_turns;  // boss turns, ai-turns kinds: this build reads attacks
         }
         if (PresenceFlagsBattleManager(IsBattleManager(o.name), shares_orders_)) {

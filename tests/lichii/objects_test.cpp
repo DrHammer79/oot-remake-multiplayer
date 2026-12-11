@@ -11496,3 +11496,60 @@ TEST_CASE("objects: S4: the orders root of a boss part is found for an own_owner
     CHECK(CoopObjects::PartOrdersKey(one) != CoopObjects::PartOrdersKey(two));
     CHECK(CoopObjects::PartOrdersKey(one) != CoopObjects::PartOrdersKey(other));
 }
+
+
+// design-150-darklink-mirror-0141: Dark Link takes no boss turns and his copy's stun is said to nobody (mirror on).
+TEST_CASE("objects: design-150: the mirror boss lists no takes_turns, other bosses do, the switch off = before") {
+    for (const bool mirror : {true, false}) {
+        CAPTURE(mirror);
+        Sync sync;
+        sync.SetTakesTurns(true);
+        sync.SetMirrorBoss(mirror);
+        auto present = All<proto::ObjectPresent>(Tick(sync, 0,
+            {Enemy(0x100, 0x11, 20, 1.0f, "Enemy_MiddleBoss_DarkLink"),
+             Enemy(0x200, 0x22, 20, 5.0f, "Enemy_MiddleBoss_Lizalfos")}));
+        REQUIRE(present.size() == 1);
+        REQUIRE(present[0].objects.size() == 2);
+        for (const auto& e : present[0].objects) {
+            const bool dark_link = e.id.value == 0x11;
+            CHECK(((e.flags & proto::object_presence::takes_turns) != 0) == (!dark_link || !mirror));
+        }
+    }
+}
+
+TEST_CASE("objects: design-150: a mirror boss copy stunned here sends no DAMAGE 0 (the switch off: as before)") {
+    for (const bool mirror : {true, false}) {
+        CAPTURE(mirror);
+        const std::string name = "Enemy_MiddleBoss_DarkLink";
+        Sync owner;
+        Seen e = Enemy(0x100, 0x11, 12, 0.0f, name);
+        e.animation = proto::Animation{"Walk", 10.0f, 1.0f};
+        Tick(owner, 0, {e});
+        const proto::ObjectId id = *owner.IdOf(0x100);
+        Own(owner, id, 1, 4);
+        auto samples = All<proto::ObjectSample>(Tick(owner, 10 * kMs, {e}));
+        REQUIRE(samples.size() == 1);
+
+        Sync copy;
+        copy.SetMirrorBoss(mirror);
+        Seen c = Enemy(0x200, 0x11, 12, 0.0f, name);
+        c.animation = proto::Animation{"Walk", 10.0f, 1.0f};
+        Tick(copy, 0, {c}, 2);
+        Own(copy, id, 1, 4);
+        proto::ObjectSample s = samples[0];
+        s.player_number = 1;
+        s.state.time = {1000 * kMs, 1};
+        copy.Receive(s);
+        CHECK(All<proto::Damage>(Tick(copy, 1010 * kMs, {c}, 2)).empty());
+        c.animation = proto::Animation{"Stun_St_Attack_Chance", 0.0f, 1.0f};
+        copy.TakeNotes();
+        auto damage = All<proto::Damage>(Tick(copy, 1100 * kMs, {c}, 2));
+        CHECK(damage.size() == (mirror ? 0u : 1u));
+        if (mirror) {
+            const std::vector<std::string> notes = copy.TakeNotes();
+            CHECK(std::any_of(notes.begin(), notes.end(), [](const std::string& n) {
+                return n.starts_with("dark link mirror: a stun of ours stays in our game (no DAMAGE 0)");
+            }));
+        }
+    }
+}
