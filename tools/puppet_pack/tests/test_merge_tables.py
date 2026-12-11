@@ -3318,6 +3318,87 @@ class SelfModelsTest(unittest.TestCase):
         mt.merge_self_models(self.mods, "", self.lines.append)
         self.assertEqual(self.lines, [])
 
+    def keep_of(self, mod, age):
+        return os.path.join(mod, mt.MODELS_KEEP, *mt.SELF_MODELS[age].split("/"))
+
+    def test_a_model_that_names_your_own_tunic_textures_already_is_left_and_its_game_names_kept(self):
+        # (row 606 candidate A: an earlier start's output, its stamp and kept copy lost: a mod folder copied, a move)
+        mt.merge_self_models(self.mods, "", self.lines.append)
+        done = {m: (self.model(m, "Child"), self.model(m, "Adult")) for m in (self.top, self.under)}
+        for m in (self.top, self.under):
+            shutil.rmtree(os.path.join(m, mt.MODELS_KEEP))
+        self.lines = []
+        self.assertEqual(mt.merge_self_models(self.mods, "", self.lines.append), 0)
+        self.assertEqual(self.lines, [])   # (no "could not be given", no line at all)
+        for m in (self.top, self.under):
+            self.assertEqual((self.model(m, "Child"), self.model(m, "Adult")), done[m])   # (nothing written)
+            self.assertEqual(read(self.keep_of(m, "Child")), self.child)   # (the game's names kept, not our output)
+            self.assertEqual(read(self.keep_of(m, "Adult")), self.adult)
+            self.assertTrue(os.path.isfile(self.keep_of(m, "Child") + ".txt"))
+        self.assertEqual(mt.merge_self_models(self.mods, "", self.lines.append), 0)   # (the second start: silent)
+        self.assertEqual(self.lines, [])
+        mt.undo(self.mods, say=self.lines.append)   # (--undo: the mod's own names back, never co-op's left)
+        for m in (self.top, self.under):
+            self.assertEqual(self.model(m, "Child"), self.child)
+            self.assertEqual(self.model(m, "Adult"), self.adult)
+            self.assertFalse(os.path.isdir(os.path.join(m, mt.MODELS_KEEP)))
+
+    def own_tunic_mod(self):
+        # (row 606 candidate B, proven: an OOTRR 0.9.1 app seed with a tunic colour names its own Link tile)
+        for m in (self.top, self.under):
+            shutil.rmtree(os.path.join(m, "romfs"))
+        child = self.child.replace(b"Angin_Tile_A_Alb\x00", b"Angin_Tile_L_Alb\x00")
+        adult = self.adult.replace(b"Angin_Tile_A_Alb\x00", b"Angin_Tile_L_Alb\x00")
+        self.put(os.path.join(self.top, "romfs", *mt.SELF_MODELS["Child"].split("/")), child)
+        self.put(os.path.join(self.top, "romfs", *mt.SELF_MODELS["Adult"].split("/")), adult)
+        return child, adult
+
+    def test_a_model_with_its_own_tunic_textures_is_said_once_plainly(self):
+        child, adult = self.own_tunic_mod()
+        self.assertEqual(mt.merge_self_models(self.mods, "", self.lines.append), 0)
+        self.assertEqual(len(self.lines), 1)   # (one line for the mod, both models in it)
+        self.assertIn("OoT Character Select's Link wears its own tunic textures", self.lines[0])
+        self.assertIn(mt.SELF_MODELS["Child"], self.lines[0])
+        self.assertIn(mt.SELF_MODELS["Adult"], self.lines[0])
+        self.assertNotIn("could not", self.lines[0])
+        self.assertEqual((self.model(self.top, "Child"), self.model(self.top, "Adult")), (child, adult))
+        self.assertFalse(os.path.isfile(self.keep_of(self.top, "Child")))   # (no kept copy: nothing renamed)
+        self.assertFalse(os.path.isfile(self.keep_of(self.top, "Adult")))
+        self.lines = []
+        self.assertEqual(mt.merge_self_models(self.mods, "", self.lines.append), 0)   # (the second start: silent)
+        self.assertEqual(self.lines, [])
+        newer = child + b"new\x00"   # (a changed file: said again)
+        self.put(os.path.join(self.top, "romfs", *mt.SELF_MODELS["Child"].split("/")), newer)
+        mt.merge_self_models(self.mods, "", self.lines.append)
+        self.assertEqual(len(self.lines), 1)
+        self.assertIn(mt.SELF_MODELS["Child"], self.lines[0])
+        self.assertNotIn(mt.SELF_MODELS["Adult"], self.lines[0])
+        self.lines = []
+        mt.undo(self.mods, say=self.lines.append)   # (--undo: the files as they are, the stamps gone, nothing said)
+        self.assertEqual((self.model(self.top, "Child"), self.model(self.top, "Adult")), (newer, adult))
+        self.assertFalse(os.path.isdir(os.path.join(self.top, mt.MODELS_KEEP)))
+        self.assertFalse(any("Link's colours" in l for l in self.lines))
+
+    def test_the_line_of_own_tunic_textures_is_no_problem_line(self):
+        import importlib.util
+        here = os.path.dirname(os.path.abspath(__file__))
+        path = os.path.join(here, "..", "..", "release", "kit", "linux-longshot", "scripts", "problem_report.py")
+        spec = importlib.util.spec_from_file_location("problem_report_606", path)
+        pr = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pr)
+        self.own_tunic_mod()
+        mt.merge_self_models(self.mods, "", self.lines.append)
+        self.assertFalse(pr.is_problem("[hos sead::MainThread] coop: merge: " + self.lines[0]))
+        self.assertTrue(pr.is_problem("[hos sead::MainThread] coop: merge: Your Link's colours: X's Model/a could not be "
+                                      "given co-op's own tunic names (expected 1..1): with it on, your Link's tunic "
+                                      "colour does not change."))   # (a real failure stays counted)
+
+    def test_a_model_with_two_of_the_games_tunic_names_is_still_a_failure(self):
+        twice = self.child + b"Angin_Tile_A_Alb\x00"
+        self.put(os.path.join(self.top, "romfs", *mt.SELF_MODELS["Child"].split("/")), twice)
+        self.assertGreaterEqual(mt.merge_self_models(self.mods, "", self.lines.append), 1)
+        self.assertTrue(any("could not be given" in l for l in self.lines))
+
 
 class MergeGameDataUnderContentsTest(MergeGameDataTest):
     """The saved values list, both mods under contents/<title id>/ (player report 259)."""
