@@ -322,3 +322,43 @@ TEST_CASE("hv spirit: villain, hero, villain, hero: the other game shows our Lin
         CHECK_FALSE(frame(false));  // a Hero again: shown
     }
 }
+
+TEST_CASE("hv spirit: a frame with no place keeps our fairy, only leaving the spirit clears it") {
+    CHECK(sp::FairyStepOf(true, true, false) == sp::FairyStep::show);
+    CHECK(sp::FairyStepOf(true, true, true) == sp::FairyStep::show);
+    CHECK(sp::FairyStepOf(true, false, true) == sp::FairyStep::keep);  // a load: was "no longer a spirit" each frame
+    CHECK(sp::FairyStepOf(false, true, true) == sp::FairyStep::clear);
+    CHECK(sp::FairyStepOf(false, false, false) == sp::FairyStep::keep);
+}
+
+// fix-hv-barrier2 (lane NEXT2-114): pushed north into the z -85 wall, the spirit slid along it from x -3 to 4 and no
+// "stuck at" line came: the old test asked for a place still within 0.1 m.
+TEST_CASE("hv spirit: pushed into a wall and sliding along it is said stuck once") {
+    namespace sp = CoopHvSpirit;
+    sp::Stuck stuck;
+    const CoopDbno::Vec3 north{0.0f, 0.0f, sp::kFlyMps};
+    int said = 0;
+    for (std::uint64_t t = 0; t <= 6000; t += 16) {
+        const float x = -3.0f + 7.0f * static_cast<float>(t) / 6000.0f;  // along the wall, never into it
+        if (stuck.Step(1000 + t, CoopDbno::Vec3{x, 114.8f, -85.5f}, north)) ++said;
+    }
+    CHECK(said == 1);
+
+    // Free flight makes its way: never said.
+    sp::Stuck free;
+    bool any = false;
+    for (std::uint64_t t = 0; t <= 6000; t += 16) {
+        const float z = -100.0f + sp::kFlyMps * static_cast<float>(t) / 1000.0f;
+        any = any || free.Step(1000 + t, CoopDbno::Vec3{-7.0f, 118.0f, z}, north).has_value();
+    }
+    CHECK_FALSE(any);
+
+    // X held under a ceiling: the height is the way asked.
+    sp::Stuck up;
+    any = false;
+    for (std::uint64_t t = 0; t <= 2000; t += 16) {
+        any = any || up.Step(1000 + t, CoopDbno::Vec3{0.0f, 120.0f, 0.0f}, CoopDbno::Vec3{0.0f, sp::kRiseMps, 0.0f})
+                         .has_value();
+    }
+    CHECK(any);
+}
