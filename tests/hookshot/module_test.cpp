@@ -1901,18 +1901,19 @@ TEST_CASE("hookshot: Navi's fly-to point (patch 0075, design-fix-494 C) is one r
     // our Link's root and Player during the call (fix-owner5c-u4 round 3, EnterParked, tried first), else the byte goes
     // Enemy for the held player's shown body; phase 1 puts back either. The held slot per thread (AI queries may run
     // off the main thread), the bodies and our Link's root from the once-a-frame snapshots.
-    const std::size_t parked = branch.find("CoopNaviPos::EnterParked(read, write, x[0], CoopNaviPos::TheParked(),");
+    // test-owner-fix-revert-proof-0141: the steps' order (own form, parked, drawn, stray) is CoopNaviPos::EnterFirst's,
+    // held by navi_pos_test "the navi wrap's order"; here the wrap asks it with the parked and drawn lists.
+    const std::size_t parked = branch.find("CoopNaviPos::EnterFirst(");
     REQUIRE(parked != std::string::npos);
-    // fix-navi-swap-0140: measured from our form's root while a form is live, else our Link's (HomeRoot).
-    CHECK(branch.find("CoopNaviPos::HomeRoot(own_form, CoopNaviPos::TheLinkPlace().Get())") != std::string::npos);
+    CHECK(branch.find("own_form, CoopNaviPos::TheParked(), CoopNaviPos::TheBodies(),") != std::string::npos);
+    // fix-navi-swap-0140: measured from our form's root while a form is live, else our Link's (HomeRoot, in EnterFirst).
+    CHECK(branch.find("[] { return CoopNaviPos::TheLinkPlace().Get(); }") != std::string::npos);
     CHECK(branch.find("mode-8 root") != std::string::npos);  // round 4: the log names all three slot points
-    CHECK(parked < branch.find("CoopNaviPos::Enter("));
     CHECK(branch.find("return 1;") == std::string::npos);  // never skipped
     CHECK(branch.find("AnswerParked") == std::string::npos);  // round 2's manager-place branch is gone
     CHECK(branch.find("thread_local CoopNaviPos::Held held;") != std::string::npos);
-    CHECK(branch.find("CoopNaviPos::Enter(read, write, x[0], CoopNaviPos::TheBodies(), held)") != std::string::npos);
     CHECK(branch.find("CoopNaviPos::Leave(read, write, held)") != std::string::npos);
-    CHECK(branch.find("Enter(") < branch.find("Leave("));
+    CHECK(branch.find("EnterFirst(") < branch.find("Leave("));
     CHECK(module.find("id == HOS_COOP_WRAP_NAVI_POS", to) == std::string::npos);  // (no second branch)
     CHECK(module.find("WrapIn(HOS_COOP_WRAP_NAVI_POS)") != std::string::npos);  // the hello's log line
     const std::string objects = ReadFile(kRepo / "lichii" / "hook" / "coop_objects.cpp");
