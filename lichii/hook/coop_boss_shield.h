@@ -77,7 +77,8 @@ struct Candidate {
 };
 inline constexpr std::size_t kMaxCandidates = 1 + kNumbers + 4;  // ours, players 1-16, 4 seats
 
-// One for every thread that runs the query (the manager's, each sister's action sequence, merged Twinrova's).
+// One for the whole fight, shared by every thread that runs the query (the manager's, each sister's action
+// sequence, merged Twinrova's), so they all follow the same player's cycle.
 class Fight {
 public:
     // c: this game's candidates now (n of them). target: who the query asks about (0: not a player). game: the game's
