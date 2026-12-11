@@ -491,10 +491,12 @@ if [[ $(uname -s) == Linux && $(id -u) != 0 ]]; then
     check 'start.sh: builds, then plays our profile' bash -c '[[ $1 == 0 ]] && grep -q "^play --profile .*/squadala/profile --output user" "$2"' _ "$code" "$ver/calls.txt"
     ((code == 0)) || cat "$tmp/start.out"
     : >"$ver/calls.txt"   # (the play line of the case above is not this one's)
-    OOT_COOP_NO_SHORTCUT=1 FAKE_PACK_FAIL=1 bash "$kit/scripts/start.sh" --pack </dev/null >"$tmp/pack1.out" 2>&1; code=$?
+    # (the fake pack tool needs no zstandard: the start.sh --pack cases use the test Python, as the pack cases above do)
+    packpy=$(command -v python3 2>/dev/null || command -v python)
+    OOT_COOP_NO_SHORTCUT=1 OOT_COOP_PACK_PY=$packpy FAKE_PACK_FAIL=1 bash "$kit/scripts/start.sh" --pack </dev/null >"$tmp/pack1.out" 2>&1; code=$?
     check 'start.sh --pack: a failed make fails, no game started' bash -c '[[ $1 != 0 && $(grep -c "^play " "$2") == 0 ]] && grep -q "was not made" "$3"' _ "$code" "$ver/calls.txt" "$tmp/pack1.out"
     : >"$ver/calls.txt"
-    OOT_COOP_NO_SHORTCUT=1 bash "$kit/scripts/start.sh" --pack </dev/null >"$tmp/pack2.out" 2>&1; code=$?
+    OOT_COOP_NO_SHORTCUT=1 OOT_COOP_PACK_PY=$packpy bash "$kit/scripts/start.sh" --pack </dev/null >"$tmp/pack2.out" 2>&1; code=$?
     check 'start.sh --pack: made, builds, no game started, no update check' bash -c '[[ $1 == 0 && $(grep -c "^play " "$2") == 0 ]] && grep -q "Done: the puppet pack" "$3"' _ "$code" "$ver/calls.txt" "$tmp/pack2.out"
     echo 'coop: a line' >"$ver/builds/sq/logs/longshot_log.txt"
     mkdir -p "$kit/data/game" && echo 'coop: another game' >"$kit/data/game/longshot_log.txt"
