@@ -869,10 +869,13 @@ def adopt(d, job):
     except OSError:
         return {}
     games, server = game_pids(d)
+    images = (read_json(os.path.join(d, "pids.json"), {}) or {}).get("images") or {}
     want = {}
     for x, p in games.items():
         folder = ((s.get("games") or {}).get(x) or {}).get("folder")
-        if p and folder:
+        if p and folder and images.get(x):
+            want[p] = images[x]   # (a Longshot 4 home: the game runs from its build folder, hookshot.py v4_start)
+        elif p and folder:
             want[p] = os.path.join(hookshot.exe_dir(folder), "longshot.exe" if lanes.hs.WINDOWS else "longshot")
         elif p:
             want[p] = None   # (no folder known: never put in)
