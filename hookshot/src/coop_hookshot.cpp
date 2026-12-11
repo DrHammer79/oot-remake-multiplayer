@@ -1120,9 +1120,18 @@ void NativeTags(void* ctx) {
         static std::uint64_t said_ms = 0;
         if (const std::uint64_t t = SteadyMs(); t - said_ms >= 10000) {
             said_ms = t;
-            LOG_INFO(Core, "coop: native tags: {} markers, {} spots, camera {}",
+            // hv-aim item 4 (lane: a Villain spirit's marker, no spot): why each marker gave no spot, and where it is.
+            std::string why;
+            if (markers) {
+                for (const auto& m : markers->items) {
+                    if (m.self) continue;
+                    const char* r = m.tag.empty() ? "no tag" : m.edge ? "edge" : !m.tag_head ? "tag below (no head)" : "spot";
+                    why += fmt::format("; marker at ({:.0f}, {:.0f}) size {:.0f}: {}", m.x, m.y, m.size, r);
+                }
+            }
+            LOG_INFO(Core, "coop: native tags: {} markers, {} spots, camera {}{}",
                      markers ? std::to_string(markers->items.size()) : std::string("no"), spots.size(),
-                     CoopCamera::Latest() ? "yes" : "no (no hos_coop_camera from this game yet: no markers)");
+                     CoopCamera::Latest() ? "yes" : "no (no hos_coop_camera from this game yet: no markers)", why);
         }
     }
     static std::uint64_t last_tags_ms = 0;

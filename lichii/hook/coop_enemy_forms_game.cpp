@@ -762,7 +762,8 @@ private:
             // no session needed) AND the Navi manager's target id; never the cursor link (our own Link by default).
             const auto read = [&guest](std::uint64_t a, void* o, std::size_t n) { return guest.Read(a, o, n); };
             const std::uint32_t navi_id = CoopNaviState::NaviTarget(read, main, {}).navi_id;
-            anchor_.SetLiveLock(CoopFormAnchor::LiveLock(CoopFairy::OwnLockingOn(), navi_id));
+            anchor_.SetLiveLock(CoopFormAnchor::LiveLock(CoopFairy::OwnLockingOn(), navi_id,
+                                                                CoopFairy::OwnZlHeld()));
             // fix-493 R3.2 / R3.3: the same id for the ground window (enemies, P2 or nothing near alike), and the
             // pad side's answer for it.
             anchor_.SetNaviTarget(navi_id);
@@ -1828,6 +1829,16 @@ private:
             }
             return std::nullopt;
         }
+        if (asked_carry_ && asked_verb_ == ef::verb::kRushAttack && want.want == fd::Want::head &&
+            charge_head_said_ < 12 && charge_head_frames_++ % 30 == 0) {
+            ++charge_head_said_;  // hv-aim item 3: the charge headed at its target (the run's way, the body's place)
+            Say("form charge head: f " + std::to_string(charge_head_frames_ - 1) + ", head yaw " +
+                Fixed(ef::BearingDeg(want.dir[0], want.dir[2]).value_or(0.0f)) + ", facing " +
+                (form_facing_ ? Fixed(*form_facing_) : std::string("-")) + ", form at (" + Fixed(form_at_[0]) + ", " +
+                Fixed(form_at_[1]) + ", " + Fixed(form_at_[2]) + ")");
+        } else if (!asked_carry_) {
+            charge_head_frames_ = 0;
+        }
         const std::array<float, 4> v{want.dir[0], want.dir[1], want.dir[2], 0.0f};
         if (!guest.Write(block_ + kDriveVecAt, v.data(), sizeof v)) {
             return std::nullopt;
@@ -1991,6 +2002,8 @@ private:
     std::uint64_t form_ = 0;
     std::optional<std::array<float, 3>> foe_at_;  // row 4: the nearest other player in reach (no lock-on)
     std::uint64_t foe_actor_ = 0;                 // (its body, the actor)
+    std::uint32_t charge_head_frames_ = 0;  // hv-aim item 3: frames the charge was headed (the "form charge head" line)
+    int charge_head_said_ = 0;
     std::uint64_t aim_actor_ = 0;                 // row 4: the charge's target body (AimNext)
     std::uint32_t aim_id_ = 0xffffffffu;          // (its actor id, kept from the first AimNext)
     bool aim_due_ = false;

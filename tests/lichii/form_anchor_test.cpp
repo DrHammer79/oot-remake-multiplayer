@@ -443,6 +443,15 @@ TEST_CASE("form anchor: LiveLock needs LockingOn 1 and a Navi target id, nothing
     CHECK(LiveLock(5, 0x77) == 0x77u);  // (a bool property: any non-zero is on)
 }
 
+// hv-aim item 5 (lane: ZL from a form at a player gave no 'our lock-on as a form (live)'): our ZL held counts as the
+// lock too, as for Navi's target (CoopNaviState::HeldSource); still nothing without her target id.
+TEST_CASE("form anchor: LiveLock takes our ZL held as the lock") {
+    CHECK(LiveLock(0, 0x77, true) == 0x77u);
+    CHECK(LiveLock(std::nullopt, 0x77, true) == 0x77u);
+    CHECK_FALSE(LiveLock(0, addr::kNoLock, true));
+    CHECK_FALSE(LiveLock(0, 0x77, false));
+}
+
 TEST_CASE("form anchor: the lock-on target for the form's aim is the live lock only, never a cursor link id") {
     Mem g;
     Lay(g);

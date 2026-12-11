@@ -627,6 +627,20 @@ std::optional<Move> Driver::Step(const Pad& pad, std::uint64_t frame, std::optio
                 asked_ = m;
                 asked_frames_ = now.frames;
                 carry_asked_ = true;
+                // hv-aim item 3 (lane: a possessed Moblin's charge played Discover -> Run_St -> Run for 360 frames in
+                // place, facing 0 against an aim of 83): the game's run takes its direction from the body's controller,
+                // which its own AI turns toward the target while it chases; a form has no AI, so the run went nowhere.
+                // While the charge plays at a target (a lock-on or the nearest player), the controller is headed
+                // toward it each frame, turned from the body's facing by at most the kind's turn, as a held stick.
+                if (now.verb == verb::kRushAttack && aim_yaw_ && (aim_by_ == AimBy::lock || aim_by_ == AimBy::foe) &&
+                    !k.hop && !k.head_off) {
+                    CoopFormDrive::In in;
+                    in.held = true;
+                    in.stick_yaw = aim_yaw_;
+                    in.facing_yaw = pad.body_facing_yaw;
+                    in.turn_deg = k.turn_deg;
+                    drive_ = CoopFormDrive::Step(in);
+                }
                 return asked_;
             }
             return std::nullopt;

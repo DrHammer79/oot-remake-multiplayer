@@ -195,8 +195,13 @@ inline bool SelfLock(std::uint32_t lock_id, std::uint32_t form_id) {
 // (CoopNaviState::kLockingOn, read with no session check: CoopFairy::OwnLockingOn) is 1 AND her manager's target id
 // (CoopNaviState::NaviTarget navi_id, Navi manager + 0xa78) is set; the target is that id. Unread LockingOn (no Navi,
 // a load) or unread / none id: no lock.
-inline std::optional<std::uint32_t> LiveLock(std::optional<std::int32_t> locking_on, std::uint32_t navi_id) {
-    if (!locking_on || *locking_on == 0 || navi_id == addr::kNoLock) return std::nullopt;
+// hv-aim item 5: OR our own ZL is held this frame (CoopFairy::OwnZlHeld), the rule of CoopNaviState::HeldSource. A
+// ZL press on a player body (a _Pvp copy, type None) never sets her LockingOn until the Enemy override is on
+// (fix-owner5b-u6-4), so a form's ZL at a player gave no lock and its moves went to the nearest player instead.
+inline std::optional<std::uint32_t> LiveLock(std::optional<std::int32_t> locking_on, std::uint32_t navi_id,
+                                             bool zl_held = false) {
+    const bool held = (locking_on && *locking_on != 0) || zl_held;
+    if (!held || navi_id == addr::kNoLock) return std::nullopt;
     return navi_id;
 }
 

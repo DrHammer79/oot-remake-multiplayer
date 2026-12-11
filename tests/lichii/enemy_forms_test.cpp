@@ -1438,6 +1438,41 @@ TEST_CASE("form move P1: the copies hear a locomotion verb once per change, ever
     CHECK(sent.Take(verb::kRun, true));
 }
 
+// hv-aim item 3: while the charge plays at the nearest player, the controller is headed toward them every frame
+// (the run takes its direction from it); a charge by facing alone asks no head.
+TEST_CASE("hv-aim item 3: the Moblin's charge at a player heads the controller toward them while it plays") {
+    namespace fd = CoopFormDrive;
+    Driver d(Row("CoopForm_Moblin"));
+    Run(d, LinkPad(0.0f), 1, 9);
+    Pad p = LinkPad(0.0f);
+    p.body_facing_yaw = 0.0f;
+    p.foe_at = std::array<float, 3>{4.0f, 0.0f, 0.0f};  // due +x: yaw pi/2, the body facing +z
+    p.attack = true;
+    auto m = d.Step(p, 10, Slot{verb::kWait, false});
+    REQUIRE(m);
+    REQUIRE(m->verb == verb::kRushAttack);
+    CHECK(d.AimSource() == Driver::AimBy::foe);
+    d.Answer(true, 10);
+    p.attack = false;
+    m = d.Step(p, 11, Slot{verb::kRushAttack, false});
+    REQUIRE(m);
+    CHECK(d.AskedCarryOn());
+    const fd::Out out = d.Drive();
+    REQUIRE(out.want == fd::Want::head);
+    CHECK(out.dir[0] > 0.0f);  // turned from +z toward +x
+    // By facing only (no player, no lock, no stick): the run goes where it faces, no head.
+    Driver e(Row("CoopForm_Moblin"));
+    Run(e, LinkPad(0.0f), 1, 9);
+    Pad q = LinkPad(0.0f);
+    q.body_facing_yaw = 0.0f;
+    q.attack = true;
+    REQUIRE(e.Step(q, 10, Slot{verb::kWait, false}));
+    e.Answer(true, 10);
+    q.attack = false;
+    REQUIRE(e.Step(q, 11, Slot{verb::kRushAttack, false}));
+    CHECK(e.Drive().want == fd::Want::none);
+}
+
 TEST_CASE("NEXT2-15 row 4: the Moblin's RushAttack runs to a place kRushAheadM off, through a near lock-on foe") {
     Driver d(Row("CoopForm_Moblin"));
     Run(d, LinkPad(0.0f), 1, 9);
@@ -2333,6 +2368,7 @@ TEST_CASE("fix-493 P1: LockingOn read before ShareNavi's session check, forms us
     CHECK(body.find("NaviStateOff") == std::string::npos);
     const std::string game = Source("coop_enemy_forms_game.cpp");
     CHECK(game.find("CoopFormAnchor::LiveLock(CoopFairy::OwnLockingOn()") != std::string::npos);
+    CHECK(game.find("CoopFairy::OwnZlHeld())") != std::string::npos);
     const std::string anchor = Source("coop_form_anchor.cpp") + Source("coop_form_anchor.h");
     for (const char* gone : {"kLockManagerSlot", "kLockLinkId"}) {
         CAPTURE(gone);
