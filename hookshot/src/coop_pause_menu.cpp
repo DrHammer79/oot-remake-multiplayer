@@ -241,6 +241,8 @@ Row Info(Row r) {
 
 // design-native-tabs-redesign appendix D: the host's rules as a guest sees them, and Game rules outside a game.
 const char* const kHostSetsThis = "The host sets this";
+// A local seat's Voice page (SetLocalSeat), built like kHostSetsThis's lock: voice is off in this game for the run.
+const char* const kGame1HasVoice = "Game 1 has voice";
 const char* const kNextHostRules = "Sets the rules for the next game you host";
 // Local co-op's Start (this game restarts) and Place helps: the row's, and the question page's No / Yes (P2)
 const char* const kLocalRestartHelp =
@@ -1063,20 +1065,22 @@ std::vector<Menu::Line> Menu::Lines() const {
         {
             const char* voice_help = "Talk with players near your Link through your microphone; they sound quieter the "
                                      "farther away they are. Off: you neither send nor hear voices.";
-            if (options_.voice && !voice_note_.empty()) {   // (row 229: a microphone that reaches nobody says so)
+            if (local_seat_) {   // (off for the run whatever the row says: a value to read, as a guest's host rules)
+                out.push_back({Info(Toggle("Proximity voice chat", false)), Act::kVoice, kGame1HasVoice, false, true});
+            } else if (options_.voice && !voice_note_.empty()) {   // (row 229: a microphone that reaches nobody says so)
                 out.push_back({Toggle("Proximity voice chat", options_.voice), Act::kVoice,
                                CoopI18n::Tr(voice_help) + " " + CoopI18n::Tr(voice_note_), true});
             } else {
                 out.push_back({Toggle("Proximity voice chat", options_.voice), Act::kVoice, voice_help});
             }
         }
-        if (options_.voice && microphones_) {
+        if (options_.voice && !local_seat_ && microphones_) {
             out.push_back({Choice("Microphone", MicWords(options_.voice_mic, *microphones_, voice_words_)), Act::kMic,
                            "The microphone your voice is recorded from. Default: the one Longshot's Insert menu "
                            "chooses (Gameplay: Microphone), the Ocarina's too. Left and Right go through the "
                            "microphones plugged in now. One unplugged: the others hear nothing until it is back."});
         }
-        if (options_.voice) {
+        if (options_.voice && !local_seat_) {
             // The table's words around the key (data), put together here: "Push to
             // talk (T)" as one line of a table would need the key inside it.
             const std::string mode =
@@ -1161,7 +1165,7 @@ std::vector<Menu::Line> Menu::Lines() const {
         }
         out.push_back({PageRow("You", options_.name.size() > 12 ? options_.name.substr(0, Utf8Start(options_.name, 9)) + "..." : options_.name),
                        Act::kOpenSetYou, "Your name, Link's look, a character by age and the chat key."});
-        out.push_back({PageRow("Voice", options_.voice ? "On" : "Off"), Act::kOpenSetVoice,
+        out.push_back({PageRow("Voice", options_.voice && !local_seat_ ? "On" : "Off"), Act::kOpenSetVoice,
                        "Proximity voice chat, the microphone and the voice mode."});
         out.push_back({PageRow("Controls", ""), Act::kOpenSetControls,
                        "Which controller this game reads, the keyboard and mouse, and the chat's commands."});
