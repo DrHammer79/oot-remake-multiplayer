@@ -175,7 +175,9 @@ feeds them is MVP step 3.
    between hops (3 s; 0 is none).
 3. **Flight**: free in all directions, 7 m/s along the camera's ground and 4 m/s up or down. Walls, floors and
    ceilings stay solid, because it is Link's own controller that flies: its gravity scale is 0 (the game's
-   `SetGravityScale`, as for a carried player) and its speed is set each frame **[game, U14]**. Gravity is the game's
+   `SetGravityScale`, as for a carried player), its controller is in the game's Free move state as under a form (issue
+   415: in the ground state the game kept him on the floor and X and B did nothing) and its speed is set each frame
+   **[game, U14]**. Gravity is the game's
    again in an enemy, on a ladder or crawl, and as a Hero.
 4. **Falls cost nothing**: flying into a void, lava or deep water never takes life from a spirit (its life is put
    back) or a Villain life (the server counts only beaten enemies), and it goes back to a Hero **[game, U11]**.
