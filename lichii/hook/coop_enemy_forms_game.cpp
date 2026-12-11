@@ -2268,15 +2268,10 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
         // (forms-strip-fix: the D-pad from the hold's first read while it may become the strip's, and what the strip
         // kept until it is let go, so Navi's talk (D-pad) / the ocarina (D-pad Left) never fire under it)
         buttons &= ~o.eat_mask;
-        if (o.eat) {
-            // (the hold is the strip's: its B, the D-pad and the left stick are not the game's)
-            stick[0] = stick[1] = 0;
-            stick[2] = stick[3] = 0;  // (row 467: the right stick moves the strip, not the camera)
-        }
-        if (o.keep_right) {
-            // (fix-owner8-swap-camera: the hold before it opens, and the right stick still out after the let go)
-            stick[2] = stick[3] = 0;
-        }
+        // (o.eat: the hold is the strip's: its B, the D-pad and the left stick are not the game's, row 467: the right
+        // stick moves the strip, not the camera; o.keep_right, fix-owner8-swap-camera: the hold before it opens, and
+        // the right stick still out after the let go)
+        ui::StickToGame(o, true, stick);
         // P1's toggle stays idle meanwhile, unarmed with the real button: a hold under way when the banner goes is
         // never counted as a new one (review-a105-4 b).
         s.stick.Step(held, now_ms, false);
@@ -2291,7 +2286,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
         const auto o = s.strip.Step(p, now_ms, false, s.entries.size(), s.in_form, s.current);
         SayStrip(o);
         buttons &= ~o.eat_mask;
-        if (o.keep_right) stick[2] = stick[3] = 0;  // (a hold begun armed, as above: fix-owner8-swap-camera)
+        ui::StickToGame(o, false, stick);  // (keep_right: a hold begun armed, as above: fix-owner8-swap-camera)
         s.strip_open = false;
     }
     // Row 483: the hook only ever takes the stick press away, never adds one the pad did not have.

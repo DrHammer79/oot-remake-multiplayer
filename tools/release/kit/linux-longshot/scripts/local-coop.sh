@@ -8,18 +8,23 @@
 # The same files as on Windows: profileB..D beside Squadala's profile (profile.json as player 1's with its own name,
 # settings/ once, trust.json, a mirror of player 1's mods/), <profile>/squadala/coop.ini, coop-player.ini (controller N,
 # no keyboard), coop-kit.txt, player-key.txt, and <module home>/local-players/instances.txt. Each game's window has its
-# picture of its own shape (HOS_ASPECT + output_res) when the screen's size is known (xrandr); where the windows go is
-# the desktop's in this phase. Nothing here runs on a solo start.
+# picture of its own shape (HOS_ASPECT + output_res); phase 2: scripts/local_place.py reads the monitors and the setup's
+# layout (coop-options.ini local_layout, local_monitors, local_full, local_share, local_fit: the Windows kit's keys) and
+# puts each window in its place (X11 or XWayland); without X, the screen's size from xrandr and the desktop places them.
+# Nothing here runs on a solo start.
 # Tests: tools/release/tests/linux_local_coop_test.sh (a fake program). Knobs for them: KIT_LOCAL_PROC (/proc),
 # KIT_LOCAL_WAIT (s for game 1's game to show, 120), KIT_LOCAL_SETTLE (s it must still run, 10), KIT_LOCAL_SCREEN
 # ("W H": the screen, no xrandr), KIT_LOCAL_POLL (s between looks at the games, 1).
 # shellcheck shell=bash
 
 # Every variable a game of the session starts with (Set-KitLocalEnvironment's run keys; Linux has no
-# HOS_WINDOW_NOACTIVATE / HOS_COOP_WINDOW_RECT: host/posix/display_sdl.c reads neither). OOT_COOP_RESTART_LOOP is never
-# set for a local game: the menu's Restart restarts that game as before (Windows: known-issues 291).
+# HOS_WINDOW_NOACTIVATE / HOS_COOP_WINDOW_RECT: host/posix/display_sdl.c reads neither; local_place.py places the
+# windows instead, phase 2). OOT_COOP_RESTART_LOOP is never set for a local game: the menu's Restart restarts that game
+# as before (Windows: known-issues 291). LONGSHOT_KEEP / _BASE: each game's own (local_coop_launch).
 LOCAL_COOP_RUN_KEYS=(LICHII_COOP_PAD LICHII_COOP_KEYBOARD LICHII_COOP_COLOR OOT_COOP_LOCAL_HOST HOS_FULLSCREEN HOS_FPS_MAX
-    HOS_ASPECT HOS_OUTPUT_RES HOS_WINDOW_SIZE HOS_FOV_DEFAULT LONGSHOT_SET OOT_COOP_RESTART_LOOP)
+    HOS_ASPECT HOS_OUTPUT_RES HOS_WINDOW_SIZE HOS_FOV_DEFAULT LONGSHOT_SET OOT_COOP_RESTART_LOOP LONGSHOT_KEEP LONGSHOT_KEEP_BASE)
+# The placer beside this file (design-linux-local-coop phase 2: layouts, a monitor per player, full screen per seat).
+LOCAL_COOP_PLACE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/local_place.py
 # The run value every session start sets (local-coop.ps1 KitSkipTitleOff, design-longshot4-ui 0028): the title waits.
 LOCAL_COOP_SKIP_TITLE_OFF='system/skip-title:skip_title_screen=0'
 
@@ -35,8 +40,12 @@ local_coop_log() {   # say and keep in data/logs/local-coop.log
     local l
     for l in "$@"; do
         say "$l"
-        [[ -n ${LOGS-} && -d $LOGS ]] && printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$l" >>"$LOGS/local-coop.log" 2>/dev/null
+        local_coop_keep "$l"
     done
+    return 0
+}
+local_coop_keep() {   # keep in data/logs/local-coop.log only
+    [[ -n ${LOGS-} && -d $LOGS ]] && printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" >>"$LOGS/local-coop.log" 2>/dev/null
     return 0
 }
 
@@ -295,11 +304,17 @@ local_coop_wait_host() {
     kill -0 "$g" 2>/dev/null
 }
 
-# local_coop_launch PLAYER PROFILE LOG PORT PASSWORD FPS SHAPE-LINES: starts one game in the background (its builder's
-# pid in LOCAL_COOP_PID). Each game: Squadala's program, play --profile <its profile> with the run values as --set
-# (play --set replaces LONGSHOT_SET: the list's entries go in too), its output into LOG.
+# local_coop_launch PLAYER PROFILE LOG PORT PASSWORD FPS SHAPE-LINES [PLACED]: starts one game in the background (its
+# builder's pid in LOCAL_COOP_PID). Each game: Squadala's program, play --profile <its profile> with the run values as
+# --set (play --set replaces LONGSHOT_SET: the list's entries go in too), its output into LOG. The same list is
+# LONGSHOT_KEEP, with LONGSHOT_KEEP_BASE from the profile's settings.toml (kit-paths.ps1 Start-KitV4Play, patch-v4 0032,
+# fix-v4-restart-runset): the builder drops LONGSHOT_SET when Longshot restarts the game itself, the kept entries
+# bring the seat back with its window size, camera and cap (a change the player saves in the game wins). PLACED=1: the
+# window is placed by local_place.py, which X does (SDL_VIDEODRIVER=x11: an X11 session or XWayland; on Wayland a
+# client has no place of its own). Games 2..N have no voice chat (LICHII_COOP_VOICE=off: one PC, one microphone,
+# design-voice-linux phase 2: voice is game 1's).
 local_coop_launch() {
-    local p=$1 prof=$2 log=$3 port=$4 pw=$5 fps=$6 shape=$7 list l k title
+    local p=$1 prof=$2 log=$3 port=$4 pw=$5 fps=$6 shape=$7 placed=${8-} list l k title
     local -a args=(play --profile "$prof")
     list=$(local_coop_set_add "$LOCAL_COOP_BASE_SET" "$LOCAL_COOP_SKIP_TITLE_OFF")
     l=$(sed -n 's/^OUTPUT_SET=//p' <<<"$shape")
@@ -313,6 +328,9 @@ local_coop_launch() {
     local IFS=,
     for l in $list; do [[ -n $l ]] && args+=(--set "$l"); done
     unset IFS
+    local base=
+    [[ -n ${LOCAL_COOP_PY-} && -f $LOCAL_COOP_PLACE ]] &&
+        base=$("$LOCAL_COOP_PY" -I -B "$LOCAL_COOP_PLACE" keep-base --settings "$prof/settings/settings.toml" --entries "$list" 2>/dev/null)
     args+=(--output user)
     [[ -f $log ]] && mv -f -- "$log" "${log%.log}.1.log" 2>/dev/null
     title="$LOCAL_COOP_TITLE - player $p"
@@ -321,7 +339,9 @@ local_coop_launch() {
         while IFS='=' read -r k l; do
             case $k in HOS_ASPECT | HOS_OUTPUT_RES | HOS_WINDOW_SIZE) export "$k=$l" ;; esac
         done <<<"$shape"
-        export HOS_WINDOW_TITLE=$title LONGSHOT_CACHE=$SQUADALA_CACHE
+        export HOS_WINDOW_TITLE=$title LONGSHOT_CACHE=$SQUADALA_CACHE LONGSHOT_KEEP=$list LONGSHOT_KEEP_BASE=$base
+        [[ $placed == 1 ]] && export SDL_VIDEODRIVER=x11
+        ((p > 1)) && export LICHII_COOP_VOICE=off
         if ((p == 1)); then
             export OOT_COOP_LOCAL_HOST="$port:$pw" LICHII_COOP_PAD=1 LICHII_COOP_KEYBOARD=focus HOS_FULLSCREEN=0
             ((fps > 0)) && export HOS_FPS_MAX=$fps
@@ -337,8 +357,8 @@ local_coop_launch() {
 # not start local co-op and the solo game should open instead, it says why and sets LOCAL_COOP_SOLO=1 (out of band:
 # no exit code of game 1 can be mistaken for it).
 local_coop_start() {
-    local n=$1 py main dir port pw fps screen p shape code=0 alive t
-    local -a dirs=() logs=() pids=() closed=()
+    local n=$1 py main dir port pw fps screen p shape code=0 alive t line pcode=3 x11=
+    local -a dirs=() logs=() pids=() closed=() shapes=() placed=()
     LOCAL_COOP_SOLO=
     py=$(command -v python3 || true)
     if [[ -z $py ]]; then
@@ -346,6 +366,7 @@ local_coop_start() {
         LOCAL_COOP_SOLO=1
         return 1
     fi
+    LOCAL_COOP_PY=$py
     main=$SQUADALA_PROFILE
     port=$(local_coop_port "$py")
     pw=$(local_coop_hex 12)
@@ -371,20 +392,45 @@ local_coop_start() {
     else
         local_coop_log "Local co-op: instances.txt not written in $dir/local-players."
     fi
-    screen=$(local_coop_screen) || screen=
     local_coop_log "Local co-op: $n games on this PC. Game 1 (keyboard and controller 1) hosts; games 2-$n (controllers 2-$n) join it." \
         '  In each game, load your save or press Continue as usual. Closing game 1 ends the session.'
-    if [[ -n $screen ]]; then
-        local_coop_log "Local co-op: screen ${screen/ /x}: each window opens at its part of it; your desktop places them (move them where you want)."
+    # (phase 2: the monitors and the setup's layout, local_place.py plan; exit 3 = no X to ask: as phase 1, its line says why)
+    local planf=$LOGS/local-place-plan.json framef=$LOGS/local-place-frame.txt
+    if [[ -f $LOCAL_COOP_PLACE ]]; then
+        pcode=
+        while IFS= read -r line; do
+            case $line in
+                say:*) local_coop_log "${line#say:}" ;;
+                log:*) local_coop_keep "${line#log:}" ;;
+                env:*) line=${line#env:}; p=${line%%:*}; shapes[p]+="${line#*:}"$'\n' ;;
+                place:*) placed[${line#place:}]=1 ;;
+                x11) x11=1 ;;
+                code:*) pcode=${line#code:} ;;
+            esac
+        done < <("$py" -I -B "$LOCAL_COOP_PLACE" plan --data "$DATA" --players "$n" --frame "$framef" --out "$planf" 2>&1; echo "code:$?")
     else
-        local_coop_log 'Local co-op: the screen size is not known (no xrandr): each game opens at its own size; your desktop places the windows.'
+        local_coop_log 'Local co-op: scripts/local_place.py is not in this kit: the windows are where your desktop puts them.'
+    fi
+    if [[ $pcode != 0 ]]; then
+        shapes=() placed=() x11=
+        screen=$(local_coop_screen) || screen=
+        if [[ -n $screen ]]; then
+            local_coop_log "Local co-op: screen ${screen/ /x}: each window opens at its part of it; your desktop places them (move them where you want)."
+            for ((p = 1; p <= n; p++)); do shapes[p]=$(local_coop_shape ${screen% *} ${screen#* } "$n" "$p"); done
+        elif [[ $pcode != 3 ]]; then   # (3: local_place.py said why)
+            local_coop_log 'Local co-op: the screen size is not known (no xrandr): each game opens at its own size; your desktop places the windows.'
+        fi
+    elif [[ -n $x11 ]]; then
+        local_coop_log 'Local co-op: each window goes to its place once it shows (asked and got: data/logs/local-coop.log).'
     fi
     for ((p = 1; p <= n; p++)); do
         logs[p]=$LOGS/game-output-player$p.log
-        shape=
-        [[ -n $screen ]] && shape=$(local_coop_shape ${screen% *} ${screen#* } "$n" "$p")
-        local_coop_launch "$p" "${dirs[p]}" "${logs[p]}" "$port" "$pw" "$fps" "$shape"
+        local_coop_launch "$p" "${dirs[p]}" "${logs[p]}" "$port" "$pw" "$fps" "${shapes[p]-}" "${placed[p]-}"
         pids[p]=$LOCAL_COOP_PID
+        if [[ -n $x11 && ${placed[p]-} == 1 ]]; then   # (beside the seat's builder until it ends: Longshot's own restart too)
+            "$py" -I -B "$LOCAL_COOP_PLACE" place --plan "$planf" --player "$p" --pid "${pids[p]}" --log "$LOGS/local-coop.log" \
+                --frame "$framef" </dev/null >/dev/null 2>&1 9>&- &
+        fi
         ((p > 1)) && { local_coop_log "Local co-op: game $p started (its log: ${logs[p]})."; continue; }
         local_coop_log "Local co-op: game 1 started; waiting for it before games 2-$n ..."
         if ! local_coop_wait_host "${pids[1]}"; then

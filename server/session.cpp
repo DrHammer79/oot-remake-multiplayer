@@ -3212,11 +3212,17 @@ void Session::note_hold(Object& o, const ObjectState& sample, std::uint64_t now_
   // A death (its death animation, or life 0) and a cutscene's animation are never a held move: freeing the fight
   // lock there could hand a dying boss over mid-death (boss-die-0116; the game's own stall check has the same rule,
   // CoopBossNative::StallJudged).
+  const std::uint8_t state = sample.state ? *sample.state : last && last->state ? *last->state : 0;
+  const bool waits = (state & object_state::attack_read) != 0 && (state & object_state::attacking) == 0;
   const bool judged = animation && life && life->life > 0 && !coop::protocol::anim::IsDeath(animation->name) &&
                       !coop::protocol::anim::IsEvent(animation->name) &&
                       // Row 189: nor its wait before the fight, as the hook's check (StallJudged's 'Sleep', and
                       // Table::SetNotBegun: its owner's game has not begun the fight).
-                      animation->name != "Sleep" && !(o.owner && o.unready.contains(*o.owner));
+                      animation->name != "Sleep" && !(o.owner && o.unready.contains(*o.owner)) &&
+                      // Nor a wait its AI chose (fix-deadhand-wait-stall-0141): its owner's game reads its move as
+                      // neither an attack nor a reaction's tail (object_state::attack_read without attacking), as
+                      // StallJudged's `attacking`. Not read: judged.
+                      !waits;
   if (key != o.hold_key || !judged) {
     o.hold_key = std::move(key);
     o.hold_since = now_us;
