@@ -1432,6 +1432,14 @@ fight gives it on. Her first fight move (`Walk_Start`) ends the hold.
 
 **Tests.** `session_test` (issue 150: no chase hand-over during `C01`; the chase asks once `Walk_Start` comes).
 
+**Then (lane-2 NEXT2-51): the chase went to a game that had not begun her fight.** With that rule in, B owned her and
+played her intro; A's copy showed B's `C01` while A's own game had played no intro. `BossPreBattle` read `C01` as "out of
+the pre-battle pose", so `Readiness` held A ready for good (`fought_`), and once B's event ended the chase rule gave her
+to A. A's AI went on from her ceiling find: she walked off and stood, no turn, no attack, in both games. Now an event's
+animation (`anim::IsEvent`) says nothing in `BossPreBattle` (unknown, as no animation read): a copy that only mirrors the
+owner's intro stays unready, the server keeps her with the game whose intro began the fight, and a copy is ready once
+it follows a fight move (`Walk_Start`, `Walk`, ...). Test: `objects_test` (BossPreBattle, issue 150 lines).
+
 ## Leftover boss keys: who writes them (boss-sync-complete phase 5, read only, 0.14.1)
 
 Read gate for phase 6 (bsc-leftover-rows). Sources: the RomFS AI dumps in coord `reports/design-boss-sync-adult2-tools/out`
