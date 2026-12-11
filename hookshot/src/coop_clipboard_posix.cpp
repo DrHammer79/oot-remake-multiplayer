@@ -307,6 +307,7 @@ struct ForSdl {
     std::string text;
     std::chrono::steady_clock::time_point until;
     bool keep = false;
+    bool busy = false;   // (SdlTurn is copying it now, outside the lock: Take waits for its result)
 };
 constexpr std::uint64_t kOwnTicket = std::uint64_t{1} << 63;
 std::mutex g_sdl_mutex;
@@ -473,24 +474,33 @@ void SdlTurn() {
     if (!t_sdl_thread) {
         return;
     }
-    std::deque<ForSdl> now;
+    std::vector<std::pair<std::uint64_t, std::string>> now;
     {
         std::lock_guard lock(g_sdl_mutex);
         if (g_for_sdl.empty()) {
             return;
         }
         DropKept(std::chrono::steady_clock::now(), false);
-        now.swap(g_for_sdl);
+        for (ForSdl& k : g_for_sdl) {   // (they stay listed, busy: a Take meanwhile waits, never the job's failed Done)
+            k.busy = true;
+            now.emplace_back(k.ticket, k.text);
+        }
     }
-    for (ForSdl& k : now) {   // (outside the lock: SDL's call may take a moment)
-        const bool ok = SdlCopy(k.text) == true;
-        if (k.keep) {
+    for (const auto& [ticket, text] : now) {   // (outside the lock: SDL's call may take a moment)
+        const bool ok = SdlCopy(text) == true;
+        std::lock_guard lock(g_sdl_mutex);
+        const auto it = std::find_if(g_for_sdl.begin(), g_for_sdl.end(),
+                                     [t = ticket](const ForSdl& k) { return k.ticket == t; });
+        if (it == g_for_sdl.end()) {
+            continue;   // (a newer copy dropped it meanwhile: DropKept gave it its failed Done)
+        }
+        if (it->keep) {
             Done d;
             d.ok = ok;
             d.way = ok ? kWaySdl : "";
-            std::lock_guard lock(g_sdl_mutex);
-            g_sdl_done[k.ticket] = d;
+            g_sdl_done[ticket] = d;
         }
+        g_for_sdl.erase(it);
     }
 }
 
@@ -533,7 +543,7 @@ std::optional<Done> Take(std::uint64_t ticket) {
     if (kept == g_for_sdl.end()) {
         return d;
     }
-    if (kept->until <= std::chrono::steady_clock::now()) {   // (no SDL turn came in time)
+    if (!kept->busy && kept->until <= std::chrono::steady_clock::now()) {   // (no SDL turn came in time)
         g_for_sdl.erase(kept);
         return Done{};
     }
