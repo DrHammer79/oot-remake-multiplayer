@@ -118,9 +118,13 @@ public:
             return Idle(guest, enemies, link, now, main);
         case State::possessing:
             return Possessing(guest, enemies, link, now, main);
-        case State::layering:  // (a chain cut short: the rest is asked again by the next frame's Step)
-            layer_calls_.clear();
-            state_ = State::possessing;
+        case State::layering:  // (a chain cut short by the call cap)
+            if (carried_.BackPending()) {  // the give-back is resumed: its kept masks are already cleared
+                if (auto c = NextLayer(main)) return c;
+            } else {  // an Off chain: the next frame's Step reads the bodies and asks again
+                carried_.FrameCut();
+                state_ = State::possessing;
+            }
             return Possessing(guest, enemies, link, now, main);
         default:
             return std::nullopt;
@@ -411,29 +415,29 @@ private:
     // The enemy's entity layer calls this frame (hp::CarriedBodies), chained through Answer (State::layering).
     std::optional<CoopPuppet::Call> Layers(CoopPuppet::Guest& guest, std::uint64_t actor, bool carried,
                                            std::uint64_t main) {
-        const auto calls = carried_.Step(carried, CoopFormAnchor::Anchor::BodiesOf(guest, actor));
-        if (calls.empty()) return std::nullopt;
-        if (layers_said_ != carried) {  // (once each way a possession)
+        const bool resumed = carried_.BackPending();
+        const std::size_t n = carried_.Begin(carried, CoopFormAnchor::Anchor::BodiesOf(guest, actor));
+        if (n == 0) return std::nullopt;
+        if (!resumed && layers_said_ != carried) {  // (once each way a possession)
             layers_said_ = carried;
             Say(std::string(carried ? "the carried enemy's bodies off the form's layers (" : "its layers back (") +
-                std::to_string(calls.size()) + " bodies)");
+                std::to_string(n) + " bodies)");
         }
-        layer_calls_.assign(calls.begin(), calls.end());
         state_ = State::layering;
         return NextLayer(main);
     }
 
+    // The next call of the chain; it is popped in Answer, once made (a call the cap cut off is still there).
     std::optional<CoopPuppet::Call> NextLayer(std::uint64_t main) {
-        if (layer_calls_.empty()) {
+        const auto set = carried_.Next();
+        if (!set) {
             state_ = State::possessing;
             return std::nullopt;
         }
-        const auto [body, mask] = layer_calls_.front();
-        layer_calls_.pop_front();
         CoopPuppet::Call c;
         c.function = main + CoopFormAnchor::addr::kLayerMaskSetter;
-        c.x[0] = body;
-        c.x[1] = mask;
+        c.x[0] = set->first;
+        c.x[1] = set->second;
         return c;
     }
 
@@ -466,6 +470,7 @@ private:
             state_ = State::possessing;
             return std::nullopt;
         case State::layering:
+            carried_.Done();
             return NextLayer(main);
         case State::placing:
             return Resume(main);
@@ -506,7 +511,6 @@ private:
         }
         state_ = State::idle;
         carried_.Reset();
-        layer_calls_.clear();
         layers_said_.reset();
         quiet_until_ms_ = now + kAfterMs;
         touch_.Reset();
@@ -514,7 +518,6 @@ private:
 
     State state_ = State::idle;
     hp::CarriedBodies carried_;  // fix-form-floor: the possessed enemy's entity layers while carried in the form
-    std::deque<CoopFormAnchor::EntityOff::Set> layer_calls_;
     std::optional<bool> layers_said_;
     State copy_return_ = State::idle;
     std::optional<Taken> asked_;

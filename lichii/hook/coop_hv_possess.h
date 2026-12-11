@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstdint>
+#include <deque>
 #include <optional>
 #include <string>
 #include <vector>
@@ -128,10 +129,45 @@ public:
     // Masks still kept: give them back (Step false) before the put-back.
     bool Kept() const { return off_.Kept() != 0; }
     // The enemy is gone: nothing to give back.
-    void Reset() { off_.Reset(); }
+    void Reset() {
+        off_.Reset();
+        chain_.clear();
+        back_ = false;
+    }
+
+    // The frame's setter calls as a chain, one call per game call (the frame's call cap can cut it short). Begin
+    // builds it (Step); a back chain cut short last frame is resumed instead: Back cleared the kept masks when it was
+    // built, so rebuilding finds nothing and the bodies not yet called would stay off the layers for good. Returns
+    // the calls now pending.
+    std::size_t Begin(bool carried, const std::vector<CoopFormAnchor::EntityOff::Body>& now) {
+        if (!BackPending()) {
+            const auto calls = Step(carried, now);
+            chain_.assign(calls.begin(), calls.end());
+            back_ = !carried;
+        }
+        return chain_.size();
+    }
+    // The call to make next, none when the chain is done. It leaves the chain until Done (the call is made).
+    std::optional<CoopFormAnchor::EntityOff::Set> Next() const {
+        if (chain_.empty()) return std::nullopt;
+        return chain_.front();
+    }
+    // The call returned: it is made.
+    void Done() {
+        if (!chain_.empty()) chain_.pop_front();
+    }
+    // A give-back chain is cut short and has calls left.
+    bool BackPending() const { return back_ && !chain_.empty(); }
+    // The frame ended with the chain cut short: an Off chain is dropped (the next frame reads the bodies and asks
+    // again), a Back chain stays for Begin to resume.
+    void FrameCut() {
+        if (!back_) chain_.clear();
+    }
 
 private:
     CoopFormAnchor::EntityOff off_{kCarriedOffBits};
+    std::deque<CoopFormAnchor::EntityOff::Set> chain_;
+    bool back_ = false;
 };
 
 }  // namespace CoopHvPossess
