@@ -8,6 +8,8 @@
 #include <mutex>
 #include <vector>
 
+#include <fmt/format.h>
+
 #include "common/logging.h"
 #include "coop/host/session.hpp"
 #include "coop/net/client.hpp"
@@ -327,6 +329,9 @@ struct Game {
     int vertical = 0;              // fix-hv-spirit-415-0141: X held (1), B held (-1), neither (0)
     std::uint64_t hold_ms = 0;     // ... since
     std::optional<float> hold_y;   // ... our Link's height then
+    // fix-hv-barrier (lane NEXT2-110: the spirit held at every height by something unseen): the stick or X/B asks to
+    // move and our Link makes little of that way (sp::Stuck): said once with what the lane needs.
+    sp::Stuck stuck;
 };
 
 Game& TheGame() {
@@ -421,7 +426,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
     in.thrown_out = g.was_formed && !formed && CoopEnemyFormsGame::OurFormDied();
     in.life = CoopObjects::OurLinkLife();
     if (g.hop_asked) {
-        in.moved = CoopTeleport::TakeRespawnMove();
+        in.moved = CoopTeleport::TakeRespawnMove(CoopTeleport::Asker::hv_spirit);
         if (in.moved) g.hop_asked = false;
     }
     in.hop_wait_ms = static_cast<std::uint32_t>(settings.hop_s) * 1000u;
@@ -432,13 +437,14 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
     const sp::Output out = g.spirit.Step(in);  // (out.release: the possession's own, coop_heroes_villains_game.h)
     g.was_formed = formed;
     if (out.hop_to != 0) {
-        if (CoopTeleport::Beside(out.hop_to, "player " + std::to_string(out.hop_to))) {
+        if (CoopTeleport::Beside(out.hop_to, "player " + std::to_string(out.hop_to), CoopTeleport::Asker::hv_spirit)) {
             g.hop_asked = true;
             Say("hop to player " + std::to_string(out.hop_to));
         }
     }
 
-    // Flight: the stick along the camera's ground, X up, B down.
+    // Flight: the stick along the camera's ground, X up, B down (the controller in the Free move state flies the
+    // speed's y; fix-pr-416-420-428-on-dev: no place move for the height, so floors and ceilings stay solid).
     proto::Vec3 velocity{};
     if (active) {
         const float yaw = CoopFormCamera::LatestViewYaw().value_or(0.0f);
@@ -467,6 +473,21 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
         }
     }
 
+    // Held while asking to move (fix-hv-barrier, fix-hv-barrier2): one line, with what holds the spirit there.
+    const proto::Vec3 asked = velocity;  // (the stick along the ground, X or B as y)
+    if (active && position) {
+        if (const auto held_ms = g.stuck.Step(now, *position, asked)) {
+            const auto& p = *position;
+            Say(fmt::format("stuck at ({:.2f}, {:.2f}, {:.2f}) for {} ms: asks ({:.1f}, {:.1f}, {:.1f}) m/s, {}, free {}, "
+                            "hop under way {}, teleport under way {}",
+                            p[0], p[1], p[2], *held_ms, asked[0], asked[1], asked[2],
+                            asks.up ? "X held" : asks.down ? "B held" : "no X/B", free ? "yes" : "no",
+                            g.hop_asked ? "yes" : "no", CoopTeleport::Underway() ? "yes" : "no"));
+        }
+    } else {
+        g.stuck.Reset();
+    }
+
     // The fairy: ours for the others (PLAYER_FORM) and on our own game.
     if (active && !g.was_active) {
         g.epoch = kEpochBase + ++g.spells;
@@ -484,19 +505,17 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
         g.hold_ms = now;
         g.hold_y = position ? std::optional<float>((*position)[1]) : std::nullopt;
     }
-    if (active) {
-        // (fix-hv-spirit-415-0141: no place (a load) is still a spirit: nothing put, nothing said)
-        if (position) {
-            CoopFormCopiesGame::SetOurs(true, g.epoch, CoopFormCopies::kSpiritKind);
-            CoopSpawn::Copy c;
-            c.key = CoopSpawn::Director::kFormKeyBit | g.epoch;
-            c.actor = std::string(CoopFormCopies::kSpiritActor);
-            c.position = *position;
-            c.position[1] += CoopFormCopies::LiftFor(c.actor);
-            c.real = true;  // (the pack's own actor; place on: the director puts it where we are)
-            CoopSpawn::TheDirector().SetForms(main_base, {c});
-        }
-    } else if (g.was_active) {
+    const sp::FairyStep fairy = sp::FairyStepOf(active, position.has_value(), g.was_active);
+    if (fairy == sp::FairyStep::show) {
+        CoopFormCopiesGame::SetOurs(true, g.epoch, CoopFormCopies::kSpiritKind);
+        CoopSpawn::Copy c;
+        c.key = CoopSpawn::Director::kFormKeyBit | g.epoch;
+        c.actor = std::string(CoopFormCopies::kSpiritActor);
+        c.position = *position;
+        c.position[1] += CoopFormCopies::LiftFor(c.actor);
+        c.real = true;  // (the pack's own actor; place on: the director puts it where we are)
+        CoopSpawn::TheDirector().SetForms(main_base, {c});
+    } else if (fairy == sp::FairyStep::clear) {
         if (sp::FairyOursStep(active, g.was_active, formed) == sp::FairyOurs::off) {
             CoopFormCopiesGame::SetOurs(false, 0, {});  // back to Link for the others (Enemy forms off: no one else)
         }
