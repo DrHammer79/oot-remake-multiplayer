@@ -2051,7 +2051,8 @@ TEST_CASE("a player's look has its number, channel and layout, each part once") 
 TEST_CASE("bad times of day are refused") {
   Bytes out;
   CHECK(encode(TimeOfDay{0, kSecondsPerDay, 0}, out) == Error::bad_value);
-  CHECK(encode(TimeOfDay{0, 10, 2}, out) == Error::bad_value);
+  CHECK(encode(TimeOfDay{0, 10, 4}, out) == Error::bad_value);
+  CHECK(encode(TimeOfDay{0, 10, time_of_day::held}, out) == Error::none);  // clock-gate (protocol 25)
   CHECK(encode(TimeOfDay{17, 10, 0}, out) == Error::bad_value);
   Bytes b = must_encode(TimeOfDay{0, 10, 0});
   b[kHeaderSize + 5] = 0x80;  // an unknown flag
@@ -4290,7 +4291,7 @@ TEST_CASE("player form + form moves: types 570/571, session and samples channels
 TEST_CASE("heroes villains: types 580 to 584, session channel, who sends what, every refused field") {
   CHECK(static_cast<std::uint16_t>(MessageType::side_pick) == 580);
   CHECK(static_cast<std::uint16_t>(MessageType::round_state) == 584);
-  CHECK(kProtocolVersion >= 24);  // 24 took types 580-584; 25 (bpt 6a parts_join) keeps them
+  CHECK(kProtocolVersion >= 24);  // 24 took types 580-584; 25 (bpt 6a parts_join, clock-gate held) keeps them
   for (MessageType type : {MessageType::side_pick, MessageType::side_state, MessageType::possess_ask,
                            MessageType::possess_state, MessageType::round_state}) {
     CHECK(channel_of(type) == kChannelSession);
