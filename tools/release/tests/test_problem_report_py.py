@@ -183,6 +183,7 @@ class Masking(unittest.TestCase):
                      "boss end: InsideTheDekuTree (boss 0): missing outro from player 3",
                      "boss watch: BossGoma end win: drifts anim=2 verb=0 life=0 parts=0 worst=anim 40 ms"]:
             self.assertTrue(pr.is_problem(line), line)
+        self.assertFalse(pr.is_problem("boss end: InsideTheDekuTree (boss 0): players 2 intro 2 outro 2 beaten 2"))
         self.assertFalse(pr.is_problem("boss watch: BossGoma end win: drifts anim=0 verb=0 life=0 parts=0 worst=none 0 ms"))
 
     def test_lock_line_one_largest_0141(self):
