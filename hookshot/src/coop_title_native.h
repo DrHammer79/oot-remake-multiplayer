@@ -78,6 +78,14 @@ inline constexpr std::array<const char*, kKeyCount> kKeyParts{"Pa_CoopKeyB_00", 
                                                               "Pa_CoopKeyZR_00", "Pa_CoopKeyZL_00"};
 inline constexpr unsigned kKeyB = 1u << 0, kKeyA = 1u << 1, kKeyY = 1u << 2, kKeyZR = 1u << 3, kKeyZL = 1u << 4;
 unsigned KeysFor(const Look& l, bool list, bool typing);
+// The shown keys closed up (ntr-p6b): 'own' is each key's place as the pack put it (kKeyParts order, right to left);
+// the shown keys take the first places in that order, so a hidden key (Y off the list, ZL/ZR on one page) leaves no
+// gap. A hidden key keeps its own place.
+std::array<float, kKeyCount> KeyXs(unsigned keys, const std::array<float, kKeyCount>& own);
+// A row's help in the player's language for the hint (LookFor). icons: the footer shows the keys, so the key words a
+// help ends in ("   B: Back   Y: Refresh") are left off; the same parts off the translated line, which keeps the en
+// line's "   " parts (English when it does not).
+std::string HintHelp(const std::string& help, bool icons);
 // The most buttons a page uses by default (the rows and Back): a rejoin row, eight games, Enter a code or address and
 // Back. With the hint line under them the column still fits the title's screen once raised (ColumnRaise).
 inline constexpr int kListButtons = 11;

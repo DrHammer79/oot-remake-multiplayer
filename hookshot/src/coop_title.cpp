@@ -603,6 +603,7 @@ const char* StopBtnNum(void* ctx, std::uint64_t layout, float frame) {
 constexpr std::uint64_t kSetVisible = CoopPauseTab::kSetVisible, kPaneAlpha = CoopPauseTab::kPaneAlpha,
                         kPaneMoved = CoopPauseTab::kPaneMoved;
 constexpr std::uint64_t kOwnY = CoopPauseTab::kPaneOwnY;
+constexpr std::uint64_t kOwnX = kOwnY - 4;   // (f32 before its y: coop_pause_world.h kPaneOwnX 0x6c)
 constexpr float kDimAlpha = 0.4f;
 struct Column {
     std::uint64_t layout = 0;
@@ -619,6 +620,7 @@ struct Column {
     // and words set from their labels once per layout (keys_tries: tries so far, -1 set; a key never shows empty), and
     // the mask shown now
     std::array<std::uint64_t, CoopTitleNative::kKeyCount> keys{};
+    std::array<float, CoopTitleNative::kKeyCount> keys_x{};   // their own x as the pack put them (KeyXs closes them up)
     int keys_tries = 0;
     unsigned keys_on = 0;
 };
@@ -629,6 +631,18 @@ float PaneY(std::uint64_t pane) {
     float y = 0;
     CoopRuntime::Read(pane + kOwnY, &y, sizeof y);
     return y;
+}
+
+float PaneX(std::uint64_t pane) {
+    float x = 0;
+    if (pane != 0) CoopRuntime::Read(pane + kOwnX, &x, sizeof x);
+    return x;
+}
+
+void PlaceX(void* ctx, std::uint64_t pane, float x) {
+    if (pane == 0 || PaneX(pane) == x) return;
+    CoopRuntime::Write(pane + kOwnX, &x, sizeof x);
+    GameCall3(ctx, Main(kPaneMoved), pane, 0);
 }
 
 void PlaceY(void* ctx, std::uint64_t pane, float y) {
@@ -661,6 +675,9 @@ void FindColumn(void* ctx, std::uint64_t screen, std::uint64_t layout) {
         c.keys[static_cast<std::size_t>(k)] = TitlePane(ctx, layout, CoopTitleNative::kKeyParts[static_cast<std::size_t>(k)]);
     }
     if (std::any_of(c.keys.begin(), c.keys.end(), [](std::uint64_t p) { return p == 0; })) c.keys.fill(0);
+    for (std::size_t k = 0; k < c.keys.size(); ++k) {   // (the same pane again: its place as first read, not as moved)
+        c.keys_x[k] = c.keys[k] != 0 && c.keys[k] == g_column.keys[k] ? g_column.keys_x[k] : PaneX(c.keys[k]);
+    }
     g_title_keys = false;
     if (c.align != 0) c.align_y = PaneY(c.align);
     if (c.buttons[3] != 0) c.y03 = PaneY(c.buttons[3]);
@@ -718,6 +735,11 @@ void ShowKeys(void* ctx, unsigned keys) {
     Column& c = g_column;
     if (c.keys[0] == 0) return;
     if (keys != 0 && !KeysReady(ctx)) keys = 0;
+    // (ntr-p6b: the shown ones closed up, before they show: no gap where Y or ZL/ZR is hidden)
+    const std::array<float, CoopTitleNative::kKeyCount> xs = CoopTitleNative::KeyXs(keys, c.keys_x);
+    for (int k = 0; k < CoopTitleNative::kKeyCount; ++k) {
+        if ((keys & (1u << k)) != 0) PlaceX(ctx, c.keys[static_cast<std::size_t>(k)], xs[static_cast<std::size_t>(k)]);
+    }
     for (int k = 0; k < CoopTitleNative::kKeyCount; ++k) {
         const unsigned bit = 1u << k;
         if (((keys ^ c.keys_on) & bit) == 0) continue;

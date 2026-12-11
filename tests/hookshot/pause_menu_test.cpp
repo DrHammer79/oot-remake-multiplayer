@@ -2308,13 +2308,14 @@ TEST_CASE("pause tab: the title's Join opens on one list of both kinds, Enter a 
     Menu::Found full{"lost-woods (Link2)", "Full", "lost-woods", 0, false, "Link2", 4, 4, true, true, true};
     m.SetFound({lan, pub, priv, full}, "");
     const View v = m.view();
-    REQUIRE(v.rows.size() == 5);
+    REQUIRE(v.rows.size() == 6);   // (ntr-p6b: Search after the games, M18)
     CHECK(v.rows[0].value == "1/4  This network");
     CHECK(v.rows[1].value == "2/4  Public");
     CHECK(v.rows[2].value == "3/4  Public, password");
     CHECK(v.rows[3].value == "Full");
     CHECK(v.rows[3].fixed);
-    CHECK(v.rows[4].name == "Enter a code or address");
+    CHECK(v.rows[4].name == "Search");
+    CHECK(v.rows[5].name == "Enter a code or address");
     // A public game joins at once.
     SelectRow(m, "forest-4821 (dauro)");
     m.Press(Input::kDecide);
@@ -3907,4 +3908,117 @@ TEST_CASE("pause tab: P2: every page fits 7 rows, opens on its first row to pres
     CHECK_FALSE(h.TakeRequest().has_value());
     CHECK_FALSE(h.typing());
     CHECK(h.NoteLines().empty());
+}
+
+TEST_CASE("pause tab: the title's Join list has the pause Join's Search (native-tabs M18, ntr-p6b)") {
+    Menu m;
+    CoopTitleMenu::Options o;
+    o.relay = "relay.example.net:27530";
+    m.Show(o);
+    m.SetTitle(true);
+    m.Open(Page::kJoin);
+    (void)m.TakeRequest();
+    // 0 games: nothing to search, no Search row
+    CHECK(Names(m) == std::vector<std::string>{"Looking for games...", "Enter a code or address"});
+    Menu::Found lan{"Saria's game", "1/4", "192.168.1.5", 0, true, "Saria", 1, 4, true, false, false};
+    Menu::Found pub{"forest-4821 (dauro)", "2/4", "forest-4821", 0, true, "dauro", 2, 4, true, true, true};
+    Menu::Found priv{"kokiri (Mido)", "3/4", "kokiri", 0, true, "Mido", 3, 4, true, false, true};
+    Menu::Found old{"zora (Ruto)", "Runs 0.13.7", "zora", 0, false, "Ruto", 1, 4, false, true, true,
+                    "Runs another version of co-op."};
+    // 1 game: the game, Search, the code row; the first row is the game's
+    m.SetFound({lan}, "");
+    CHECK(Names(m) == std::vector<std::string>{"Saria's game", "Search", "Enter a code or address"});
+    // a Join again row stays first, never filtered out
+    m.SetRejoin("Link", "ABCD-1234");
+    m.SetFound({lan, pub, priv, old}, "");
+    CHECK(Names(m).front() == "Join Link again");
+    CHECK(Names(m).size() == 7);
+    SelectRow(m, "Search");
+    CHECK(m.view().help == "Only the games whose name, or whose host's name, holds these letters.");
+    m.Press(Input::kDecide);
+    REQUIRE(m.typing());
+    for (const char c : std::string("mI")) m.Char(static_cast<unsigned char>(c));   // (the host's name, any case)
+    CHECK(Names(m).size() == 7);   // (typing: the rows stay put under the field)
+    m.Press(Input::kDecide);
+    CHECK_FALSE(m.typing());
+    CHECK(m.find_search() == "mI");
+    CHECK(Names(m) == std::vector<std::string>{"Join Link again", "kokiri (Mido)", "Search", "Enter a code or address"});
+    CHECK(Selected(m) == "Search");   // (the selection stays on the field)
+    // B while typing: the search as it was (the field left), then B leaves the page
+    m.Press(Input::kDecide);
+    m.Char('z');
+    m.Press(Input::kBack);
+    CHECK_FALSE(m.typing());
+    CHECK(m.find_search() == "mI");
+    CHECK(m.BackLeaves());
+    // the picked game is the shown one (the filtered list's, not found_'s)
+    SelectRow(m, "kokiri (Mido)");
+    m.Press(Input::kDecide);
+    CHECK(m.page() == Page::kJoin);
+    CHECK(Names(m).front() == "kokiri (Mido) asks for a password");
+    m.Press(Input::kBack);   // (the list again, the search kept)
+    CHECK(m.page() == Page::kFind);
+    CHECK(m.find_search() == "mI");
+    // a game that leaves the list while it is filtered: none match, the Search row stays to clear it
+    m.SetFound({lan, pub, old}, "");
+    CHECK(Names(m) == std::vector<std::string>{"Join Link again", "None match the search", "Search", "Enter a code or address"});
+    // Refresh (Y): the list empties and comes back, the search kept
+    m.RefreshFound();
+    CHECK(m.find_search() == "mI");
+    CHECK(Names(m) == std::vector<std::string>{"Join Link again", "Looking for games...", "Search", "Enter a code or address"});
+    m.SetFound({lan, pub, priv, old}, "");
+    CHECK(Names(m) == std::vector<std::string>{"Join Link again", "kokiri (Mido)", "Search", "Enter a code or address"});
+    // another version: dim, its reason, when the search keeps it
+    SelectRow(m, "Search");
+    m.Press(Input::kDecide);
+    m.Press(Input::kErase);
+    m.Press(Input::kErase);
+    for (const char c : std::string("zora")) m.Char(static_cast<unsigned char>(c));
+    m.Press(Input::kDecide);
+    View v = m.view();
+    REQUIRE(v.rows.size() == 4);
+    CHECK(v.rows[1].fixed);
+    CHECK(v.rows[1].value == "Runs 0.13.7");
+    // an empty Search: all games, in the order handed (this network's first)
+    SelectRow(m, "Search");
+    m.Press(Input::kDecide);
+    for (int i = 0; i < 4; ++i) m.Press(Input::kErase);
+    m.Press(Input::kDecide);
+    CHECK(m.find_search().empty());
+    CHECK(Names(m) == std::vector<std::string>{"Join Link again", "Saria's game", "forest-4821 (dauro)", "kokiri (Mido)",
+                                               "zora (Ruto)", "Search", "Enter a code or address"});
+    // the Join page left and opened again: no search
+    SelectRow(m, "Search");
+    m.Press(Input::kDecide);
+    m.Char('x');
+    m.Press(Input::kDecide);
+    CHECK(m.find_search() == "x");
+    m.Open(Page::kJoin);
+    CHECK(m.find_search().empty());
+}
+
+TEST_CASE("pause tab: the title's Search pages with more games than a page (ntr-p6b)") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.SetTitle(true);
+    m.Open(Page::kJoin);
+    (void)m.TakeRequest();
+    std::vector<Menu::Found> many;
+    for (int i = 0; i < 20; ++i) {
+        const std::string room = (i % 2 == 0 ? "lake-" : "hill-") + std::to_string(i);
+        many.push_back({room + " (Host)", "1/4", room, 0, true, "Host", 1, 4, true, false, true});
+    }
+    m.SetFound(many, "");
+    CHECK(Names(m).size() == 22);   // (20 games, Search, the code row: the title pages them)
+    CHECK(Selected(m) == "hill-1 (Host)");   // (the cursor's row as before Search: Enter a code's index, SetFound kept it)
+    SelectRow(m, "Search");
+    m.Press(Input::kDecide);
+    for (const char c : std::string("hill")) m.Char(static_cast<unsigned char>(c));
+    m.Press(Input::kDecide);
+    CHECK(Names(m).size() == 12);
+    CHECK(Names(m).front() == "hill-1 (Host)");
+    // the picked game on the filtered list: the 3rd hill one
+    SelectRow(m, "hill-5 (Host)");
+    m.Press(Input::kDecide);
+    CHECK(Names(m).front() == "hill-5 (Host) asks for a password");
 }
