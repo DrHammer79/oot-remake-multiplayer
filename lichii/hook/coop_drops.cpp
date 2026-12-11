@@ -141,6 +141,16 @@ void Sync::Reset() {
     inbox_.clear();
 }
 
+void Sync::Quiet(const Vec3& at, std::uint64_t now_us) {
+    if (!Finite(at)) {
+        return;
+    }
+    std::erase_if(quiet_, [&](const QuietKill& q) { return q.until_us <= now_us; });
+    if (quiet_.size() < 64) {
+        quiet_.push_back({at, now_us + kQuietUs, 0});
+    }
+}
+
 std::size_t Sync::Live() const {
     return static_cast<std::size_t>(
         std::count_if(drops_.begin(), drops_.end(),
@@ -412,6 +422,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
     const std::uint64_t played_us =
         player && last_now_ != 0 && now_us - last_now_ <= kPlayStepUs ? now_us - last_now_ : 0;
     last_now_ = now_us;
+    ++walks_;
+    // A quiet kill that took its drop in an earlier walk has nothing more to take.
+    std::erase_if(quiet_, [&](const QuietKill& q) { return q.walk != 0 || q.until_us < now_us; });
     if (scene != scene_) {
         Reset();
         scene_ = scene;
@@ -654,6 +667,17 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             continue;
         }
         if (self == 0) {
+            continue;
+        }
+        const auto quiet = std::find_if(quiet_.begin(), quiet_.end(), [&](const QuietKill& q) {
+            return (q.walk == 0 || q.walk == walks_) && Distance(q.at, s.position) < kQuietM;
+        });
+        if (quiet != quiet_.end()) {
+            quiet->walk = walks_;  // its drop: every new roll near it in this walk, none after
+            // NEXT2-72: our game's roll for a kill from before we came: that kill's drop was rolled long ago.
+            Delete(s.address, s.name, now_us, removes);
+            ++quieted_;
+            Note("own " + s.name + " deleted: rolled by our kill of an enemy killed before we came");
             continue;
         }
         // Row 168: a roll of another kind for the same thing is known (both directions, one a supply kind).
@@ -976,6 +1000,9 @@ public:
         std::vector<coop::protocol::Message> send;
         std::vector<Create> creates;
         std::vector<Remove> removes;
+        for (const auto& at : CoopObjects::TakeQuietKills()) {
+            sync_.Quiet(at, now_us);  // NEXT2-72
+        }
         sync_.Tick(*scene, self, now_us, seen, player, owned, made, send, creates, removes);
 
         std::vector<CoopSpawn::Copy> copies;
