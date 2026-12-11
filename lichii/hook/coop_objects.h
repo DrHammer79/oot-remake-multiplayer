@@ -267,4 +267,8 @@ void QueueTestVerb(const std::string& name, std::int32_t verb);
 // coop_drops: a drop beside one of them is its owner's to decide).
 std::vector<std::uint64_t> OwnedActors();
 
+// Any thread (NEXT2-72): where our game killed its own fresh copy of an enemy killed before we came, since the
+// last call (Sync::TakeQuietKills), as x, y, z. coop_drops deletes the drop our game rolls there (Sync::Quiet).
+std::vector<std::array<float, 3>> TakeQuietKills();
+
 } // namespace CoopObjects

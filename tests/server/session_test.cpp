@@ -4877,21 +4877,30 @@ TEST_CASE("a copy still dying in a witness's game is no respawn, and an empty sc
   CHECK(h.session.object_owner(placed(7)) == owned(3, 0));
 }
 
-TEST_CASE("a witness that leaves the scene and comes back with the enemy listed has respawned it") {
+// Lane run NEXT2-70: A killed an Octorok, went to Zora River alone and came
+// back while B stayed. A's game loaded the scene anew and listed the
+// Octorok: it was taken as a respawn and stood alive again in A's game only.
+TEST_CASE("a witness that leaves the scene and comes back while another stayed is told the kill") {
   ObjectHarness h;
-  h.receive(1, present_in("DekuTree", {placed(7)}), kChannelOwnership);
-  h.receive(2, present_in("DekuTree", {placed(7)}), kChannelOwnership);
-  h.receive(1, ObjectRemove{0, placed(7), 0, RemoveReason::dead, {}}, kChannelOwnership);
-  h.receive(1, present_in("DekuTree", {}), kChannelOwnership);
-  // B leaves while its dying copy was still listed, and comes back: its game
-  // loaded the room anew, so the enemy is alive and shared again (owned by
-  // B), not left with no owner. A stays in the scene.
-  h.receive(2, present_in("Field", {}), kChannelOwnership);
+  h.receive(1, present_in("Valley", {placed(7)}), kChannelOwnership);
+  h.receive(2, present_in("Valley", {placed(7)}), kChannelOwnership);
+  h.receive(1, ObjectRemove{0, placed(7), 0, RemoveReason::dead, {4, 5, 6}}, kChannelOwnership);
+  h.receive(1, present_in("Valley", {}), kChannelOwnership);
+  h.receive(2, present_in("Valley", {}), kChannelOwnership);
+  // A (the owner that killed it) leaves alone; B stays.
+  h.receive(1, present_in("River", {}), kChannelOwnership);
   h.clear();
-  h.receive(2, present_in("DekuTree", {placed(7)}), kChannelOwnership);
-  CHECK(messages_to<ObjectRemove>(h, 2).empty());
-  CHECK(h.session.object_owner(placed(7)) == owned(2, 0));
-  CHECK(h.session.stats().dead_respawned == 1);
+  h.receive(1, present_in("Valley", {placed(7)}), kChannelOwnership);
+  CHECK(messages_to<ObjectRemove>(h, 1) ==
+        std::vector<ObjectRemove>{{1, placed(7), 0, RemoveReason::dead, {4, 5, 6}}});
+  CHECK_FALSE(h.session.object_owner(placed(7)).has_value());
+  CHECK(h.session.stats().dead_respawned == 0);
+  // The same for B when it goes and comes back while A stays.
+  h.receive(2, present_in("River", {}), kChannelOwnership);
+  h.clear();
+  h.receive(2, present_in("Valley", {placed(7)}), kChannelOwnership);
+  CHECK(messages_to<ObjectRemove>(h, 2).size() == 1);
+  CHECK(h.session.stats().dead_respawned == 0);
 }
 
 // ---- Security (net-security) ----

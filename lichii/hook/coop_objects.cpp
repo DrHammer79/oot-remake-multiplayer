@@ -503,6 +503,16 @@ struct ActorStamp {
 // LICHII_COOP_OBJECTS_CHEAT: what it sets is in coop_cheat_items.h.
 
 // Keys to give back for locks opened twice (WorldSync::Out::key_refunds).
+// NEXT2-72: TakeQuietKills.
+std::mutex& QuietKillMutex() {
+    static std::mutex m;
+    return m;
+}
+std::vector<std::array<float, 3>>& QuietKillQueue() {
+    static std::vector<std::array<float, 3>> q;
+    return q;
+}
+
 std::mutex& KeyRefundMutex() {
     static std::mutex m;
     return m;
@@ -3674,6 +3684,13 @@ public:
             // of a hammer switch or the box puzzle's last corner would raise our own asker's trigger here (a replay
             // that binds our Link): those world objects follow only once our game has played the event.
             world_.SetTriggerKeepers(TriggerFollowKeepers(system, *scene));
+            if (auto quiet = sync_.TakeQuietKills(); !quiet.empty()) {
+                std::lock_guard lock(QuietKillMutex());
+                auto& q = QuietKillQueue();
+                for (const auto& at : quiet) {
+                    if (q.size() < 64) q.push_back({at[0], at[1], at[2]});
+                }
+            }
             for (const auto& d : sync_.TakeGoldDeaths()) {
                 world_.OweToken(d.placement, d.at, server_now_us);  // row 63: the token comes from the share
             }
@@ -9383,6 +9400,11 @@ std::vector<std::uint64_t> OwnedActors() {
         }
     }
     return out;
+}
+
+std::vector<std::array<float, 3>> TakeQuietKills() {
+    std::lock_guard lock(QuietKillMutex());
+    return std::exchange(QuietKillQueue(), {});
 }
 
 void OwnCountDrops(const std::vector<std::uint32_t>& key_flags) {
