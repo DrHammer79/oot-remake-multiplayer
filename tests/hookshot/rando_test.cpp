@@ -61,7 +61,9 @@ struct World {
     int fail_at = -1;  // the run (0, 1, ...) that fails
     std::string fail_output;  // what OOTRR writes into its log (each run)
     std::set<std::string> bad_presets;  // presets this OOTRR cannot make (#16: OOTRR 0.5.0's full_shuffle)
-    std::set<std::string> stopped_presets;  // presets whose run is stopped (a timeout, the game closing)
+    std::set<std::string> stopped_presets;  // presets whose try runs over its time limit (kTimedOut)
+    int stop_at = -1;     // the run (0, 1, ...) the game's close ends (kStopped; every later run too, as g_stop_ootrr)
+    int timeout_at = -1;  // the run that runs over its limit (kTimedOut)
     bool probe = false;                 // Hooks::probe_presets (off: the tests count every run)
     bool spoiler = true;                // generate writes the --spoiler file (false: an OOTRR that writes none)
     bool silver = false;                // generate places Silver Rupees (a Settings string with shuffle_silver_rupees)
@@ -91,7 +93,9 @@ struct World {
             if (!fail_output.empty()) Put(log, fail_output);
             const int at = static_cast<int>(runs.size());
             runs.push_back(line);
-            if (args.size() >= 2 && args[0] == "generate" && stopped_presets.count(args[1]) != 0) return kStopped;
+            if (stop_at >= 0 && at >= stop_at) return kStopped;
+            if (at == timeout_at) return kTimedOut;
+            if (args.size() >= 2 && args[0] == "generate" && stopped_presets.count(args[1]) != 0) return kTimedOut;
             if (args.size() >= 2 && args[0] == "generate" && bad_presets.count(args[1]) != 0) {
                 Put(log, "This build cannot apply these settings yet: bridge is dungeons\n");
                 return 1;
@@ -1434,9 +1438,152 @@ TEST_CASE("rando: a preset whose try was stopped is offered, not cached, and tri
 TEST_CASE("rando: only a real refusal counts as a bad preset") {
     CHECK(PresetRefused(1, "error: This build cannot apply these settings yet: bridge is dungeons"));
     CHECK_FALSE(PresetRefused(1, " \r\n"));      // said nothing
-    CHECK_FALSE(PresetRefused(kStopped, "half"));  // a timeout or a stop
+    CHECK_FALSE(PresetRefused(kStopped, "half"));   // the game's close
+    CHECK_FALSE(PresetRefused(kTimedOut, "half"));  // a timeout
     CHECK_FALSE(PresetRefused(-1, ""));            // did not start
     CHECK_FALSE(PresetRefused(0, "fine"));
+}
+
+TEST_CASE("rando: a run's exit says a timeout with its limit, apart from the game's close") {
+    CHECK(ExitText(kTimedOut) == "ran longer than 10 minutes");
+    CHECK(ExitText(kTimedOut, kProbeLimit) == "ran longer than 90 s");
+    CHECK(ExitText(kStopped) == "ended by the game's close");
+    CHECK(ExitText(3) == "exit 3");
+    CHECK(ExitText(-1) == "did not start");
+}
+
+namespace {
+bool AnyHas(const std::vector<std::string>& lines, std::string_view word) {
+    return std::any_of(lines.begin(), lines.end(), [&](const std::string& l) { return l.find(word) != std::string::npos; });
+}
+}  // namespace
+
+TEST_CASE("rando: a build ended by the game's close is no failure, and the next start makes the seed") {
+    for (const int at : {0, 1}) {  // the generate, the build
+        CAPTURE(at);
+        World w;
+        w.stop_at = at;
+        std::vector<std::string> log;
+        std::mutex log_mutex;
+        std::string folder;
+        {
+            CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
+            loader.Start();
+            auto hooks = w.Hooks();
+            hooks.log = [&](const std::string& l) {
+                const std::lock_guard lock(log_mutex);
+                log.push_back(l);
+            };
+            Rando rando(loader, hooks);
+            rando.Start();
+            w.Settings(loader);
+            REQUIRE(loader.Set(kFolder, "on", "1"));
+            rando.Wait();
+            folder = FolderFor(loader.Value(kId, "seed"), "default");
+            CHECK(w.runs.size() == static_cast<std::size_t>(at + 1));
+            CHECK(rando.Status().find("ended by the game's close") != std::string::npos);
+            const auto chat = rando.TakeLines();
+            CHECK_FALSE(AnyHas(chat, "could not"));
+            CHECK_FALSE(AnyHas(chat, "plays without it"));
+            CHECK_FALSE(fs::exists(w.mods / folder));
+            CHECK_FALSE(fs::exists(w.mods / kFolder / "_seed-build"));
+            REQUIRE(loader.Set(kFolder, "seed", "OTHER1"));  // closing: nothing more is built in this run
+            rando.Wait();
+            CHECK(w.runs.size() == static_cast<std::size_t>(at + 1));
+        }
+        {
+            const std::lock_guard lock(log_mutex);
+            for (const std::string& l : log) {
+                CHECK_MESSAGE(l.find("could not") == std::string::npos, l);  // (no problem filter word)
+                CHECK_MESSAGE(l.find("fail") == std::string::npos, l);
+            }
+        }
+        // The next start: the same settings build the seed.
+        w.stop_at = -1;
+        CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
+        loader.Start();
+        Rando rando(loader, w.Hooks());
+        rando.Start();
+        REQUIRE(loader.Set(kFolder, "on", "0"));  // (a setting's change runs the check, as the game's start does)
+        REQUIRE(loader.Set(kFolder, "on", "1"));
+        rando.Wait();
+        const std::string seed = loader.Value(kId, "seed");
+        CHECK(fs::is_regular_file(w.mods / FolderFor(seed, "default") / kSeedFile));
+    }
+}
+
+TEST_CASE("rando: a guest's build of the host's seed ended by the game's close tells the others nothing") {
+    World w;
+    Told told;
+    auto hooks = w.Hooks();
+    hooks.tell_others = told.Hook();
+    w.stop_at = 1;
+    CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
+    loader.Start();
+    Rando rando(loader, hooks);
+    rando.Start();
+    w.Settings(loader);
+    loader.SetHostValues(std::vector<CoopMods::SharedValue>{{kId, "on", "1"}, {kId, "seed", "HOSTS1"}});
+    rando.Wait();
+    CHECK(w.runs.size() == 2);
+    CHECK(told.Get().empty());
+    const auto chat = rando.TakeLines();
+    CHECK_FALSE(AnyHas(chat, "without the host's seed"));
+    CHECK_FALSE(AnyHas(chat, "could not"));
+}
+
+TEST_CASE("rando: the presets' try ended by the game's close starts no generate and is no failure") {
+    World w;
+    w.probe = true;
+    w.stop_at = 0;  // the first preset's try
+    {
+        CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
+        loader.Start();
+        Rando rando(loader, w.Hooks());
+        rando.Start();
+        w.Settings(loader);
+        REQUIRE(loader.Set(kFolder, "seed", "PROBE1"));
+        REQUIRE(loader.Set(kFolder, "on", "1"));
+        rando.Wait();
+        CHECK(w.runs.size() == 1);  // no generate of the seed at the close
+        CHECK(rando.Status().find("ended by the game's close") != std::string::npos);
+        const auto chat = rando.TakeLines();
+        CHECK_FALSE(AnyHas(chat, "could not"));
+        CHECK_FALSE(AnyHas(chat, "plays without it"));
+        CHECK_FALSE(fs::exists(w.mods / FolderFor("PROBE1", "default")));
+    }
+    // The next start: the presets are tried and the seed is made.
+    w.stop_at = -1;
+    CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
+    loader.Start();
+    Rando rando(loader, w.Hooks());
+    rando.Start();
+    REQUIRE(loader.Set(kFolder, "on", "0"));
+    REQUIRE(loader.Set(kFolder, "on", "1"));
+    rando.Wait();
+    CHECK(fs::is_regular_file(w.mods / FolderFor("PROBE1", "default") / kSeedFile));
+}
+
+TEST_CASE("rando: a build over its time limit fails and says the limit") {
+    World w;
+    w.timeout_at = 1;
+    Told told;
+    auto hooks = w.Hooks();
+    hooks.tell_others = told.Hook();
+    CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
+    loader.Start();
+    Rando rando(loader, hooks);
+    rando.Start();
+    w.Settings(loader);
+    loader.SetHostValues(std::vector<CoopMods::SharedValue>{{kId, "on", "1"}, {kId, "seed", "HOSTT1"}});
+    rando.Wait();
+    CHECK(rando.Status().find("OOTRR could not build the seed (ran longer than 10 minutes)") != std::string::npos);
+    const auto lines = told.Get();
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0] == "[randomizer] I play without the host's seed: OOTRR could not build the seed (ran longer than 10 minutes)");
+    loader.SetHostValues(std::vector<CoopMods::SharedValue>{{kId, "on", "1"}, {kId, "seed", "HOSTT1"}});
+    rando.Wait();
+    CHECK(w.runs.size() == 2);  // remembered as failed: not built again in a loop
 }
 
 TEST_CASE("rando: OOTRR's output is read from its end, at most the cap") {

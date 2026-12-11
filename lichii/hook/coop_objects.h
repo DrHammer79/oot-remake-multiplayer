@@ -80,6 +80,13 @@ std::optional<std::int32_t> OurLinkLife();
 // Rows 93/103 (docs/items.md, "The game's own equip"): our Link's actor (Player_Child or Player_Adult) as the
 // object walk last saw it; nothing when no walk saw it in the last 1.5 s. Any thread.
 std::optional<std::uint64_t> OurLinkActor();
+// Solo play (no session: the objects walk does not run, SoloWorld does): our Link's BSA (0: none seen) and whether he
+// rides (-1 not known, 0 on foot, 1 riding). For the play-test state; any thread.
+// The play-test's own read of our Link from the actor list (any thread; no session, walk or store needed): its BSA
+// (0: none), riding (-1 unknown, 0, 1) and `why` (empty when found, else what is missing).
+void ProbeLink(Core::System& system, std::uint64_t main, std::uint64_t* bsa, int* riding, std::string* why);
+std::uint64_t SoloLinkBsa();
+int SoloLinkRiding();
 // Row 511 G1 (c): whether our current Link has a Liftable component (table+0x2c0 non-null), as the lift gate step last
 // read it; nothing until first read (solo before any read, tests): no check. Any thread.
 std::optional<bool> OurLinkHasLiftable();
@@ -96,6 +103,8 @@ struct LinkLifeWords {
     std::uint64_t max = 0;
 };
 std::optional<LinkLifeWords> FindOurLinkLife(Core::System& system, std::uint64_t main);
+// The address of our Link's magic record value (CoopMagicRecord::Find on the Player_Child/Player_Adult found as above).
+std::optional<std::uint64_t> FindOurLinkMagic(Core::System& system, std::uint64_t main);
 // Any thread: take `quarters` off our Link at the next walk, as the game's
 // own hit at `at` from `from` (Link flinches), or by writing the life when
 // the game does not take that hit within 0.4 s (LICHII_COOP_PVP_REPLAY=0:

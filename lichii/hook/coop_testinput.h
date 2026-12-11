@@ -407,6 +407,8 @@ std::vector<std::pair<std::string, std::int32_t>> SharedFlags(Core::System& syst
 // One game flag by name: an Int, or a Bool as 0 or 1; a String64. Nothing when the game has no such flag.
 std::optional<std::int32_t> FlagInt(Core::System& system, std::string_view name);
 std::optional<std::string> FlagText(Core::System& system, std::string_view name);
+// The item on the button (ZR) for "Child" or "Adult": the value name of PlayerStatus.AssignableItem.<age>; nothing when unreadable.
+std::optional<std::string> AssignedItem(Core::System& system, std::string_view age);
 // One flag read for the play-test bridge's `flag_read`: read only, writes nothing. `name` is a GameData flag name, a
 // 0x hash, or key64:0xKEY. The kinds are tried in this order: Int, Bool, Enum, UInt, String64 (key64 only for the
 // key64: form). `kind` is "int", "bool", "enum", "uint", "key64", "text", or "unknown" when the game has no such flag
@@ -438,12 +440,12 @@ bool SetEnumHash(Core::System& system, std::string_view name, std::uint32_t valu
 inline constexpr std::array<std::string_view, 6> kMenuWords{"customize", "close", "host", "paste", "leave", "main"};
 // `menu open PAGE` (B #138, port-g7): any page of the Multiplayer tab opened, nothing pressed, as the title's rows open
 // them (CoopPause::Open). The words are CoopPauseMenu::PageWord's, the same the bridge state's menu.coop.page shows.
-inline constexpr std::array<std::string_view, 25> kMenuPages{
+inline constexpr std::array<std::string_view, 26> kMenuPages{
     "main", "host", "join", "local", "settings", "commands", "customize", "find",
     // design-menu-ux 3.1 (G2b): the tree's new pages (CoopPauseMenu::Menu::Open walks each from the page above it).
     // Not the question page: only a row asks one (Menu::Open has no way to it on its own).
     "your-game", "invite", "connection", "rules", "set-you", "set-voice", "set-controls", "set-map", "set-hosting",
-    "set-game", "who-can-join", "down-but-not-out", "shared-items", "difficulty",
+    "set-game", "who-can-join", "down-but-not-out", "shared-items", "difficulty", "game-modes",
     // design-native-tabs-redesign P2: Join a game > Type an address, a found-games list's List options. Checked against
     // CoopPauseMenu::PageWord by tests/hookshot/pause_menu_test.cpp (ctest) as well as the python test above.
     "address", "find-options", "custom-difficulty"};

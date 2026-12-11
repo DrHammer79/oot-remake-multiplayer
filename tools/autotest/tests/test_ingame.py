@@ -703,11 +703,16 @@ class BootCommand(unittest.TestCase):
         self.assertIsNone(B.last_json("no json at all"))
 
     def test_refused_start_leaves_no_watchdog_or_lock(self):
+        # (a start with no boot is no longer refused: it plays the Kakariko boot, live.DEFAULT_BOOT. A boot script the
+        # runner refuses is.)
         ses = os.path.join(self.tmp, "s")
-        out = self.live("--session", ses, "--playtest", *self.games())
+        bad = os.path.join(self.tmp, "bad.txt")
+        with open(bad, "w", encoding="utf-8") as f:
+            f.write("frobnicate 3\n")
+        out = self.live("--session", ses, "--playtest", *self.games(), "--boot-a", bad, "--boot-b", bad)
         self.assertFalse(out["ok"])
         self.assertEqual(out["lock"], "not taken")
-        self.assertIn("--script-a", out["error"])
+        self.assertIn("unknown command frobnicate", out["error"])
         self.assertFalse(os.path.exists(os.path.join(ses, "watchdog.json")))
         self.assertFalse(os.path.exists(os.path.join(ses, "session.json")))
 
