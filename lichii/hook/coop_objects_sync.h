@@ -1616,6 +1616,10 @@ public:
         coop::protocol::Vec3 at{};
     };
     std::vector<GoldDeath> TakeGoldDeaths() { return std::exchange(gold_deaths_, {}); }
+    // NEXT2-72: where our game killed its own fresh copy of a kill from before we came (a late entrant, or a
+    // returner after the scene was left), since the last call. Its drop was rolled long ago in the killer's game
+    // (and told already); the drop share drops the roll our game makes there now (CoopDrops::Sync::Quiet).
+    std::vector<coop::protocol::Vec3> TakeQuietKills() { return std::exchange(quiet_kills_, {}); }
     std::optional<coop::protocol::ObjectId> IdOf(std::uint64_t address) const;
     // Difficulty's night horde (coop_difficulty.h Horde): how many players'
     // Links stand within kRollNearM of `at`, we among them: the others in our
@@ -2178,6 +2182,7 @@ private:
     // Gold Skulltula placements taken (GoldTaken), this scene.
     std::set<std::uint64_t> gold_taken_;
     std::vector<GoldDeath> gold_deaths_;
+    std::vector<coop::protocol::Vec3> quiet_kills_;  // TakeQuietKills
     void HoldEncounters(std::uint64_t now_us);
     std::map<std::uint64_t, std::uint64_t> bound_;  // actor to director key
     std::uint64_t next_key_ = 1;
