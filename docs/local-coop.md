@@ -173,7 +173,11 @@ hosts on this PC) and, once it runs, games 2-4 (controllers 2-4, mouse camera of
   (`bash start-squadala.sh --logs` takes them).
 - Steam Deck: Desktop Mode only. Game Mode shows one window at a time, so there the start says so and opens one game.
   Start Steam in Desktop Mode first, so the controllers act as controllers (without it they move the mouse).
-- Not yet on Linux: the game's "Start the games" button.
+- From the game (as on Windows): in a game started alone, **Multiplayer > Local co-op > Games on this PC** and **Start
+  the games** opens the others, already joined to this game (it keeps its save and its window); **Start missing
+  games** opens only the ones not running (a game that closed). Each new window goes to its place of the layout. The
+  launcher's own log: `data/logs/local-coop-start.log`. Game 1 is never restarted on Linux to refit its picture: start
+  it with `start-squadala-local-coop.sh` for that.
 
 ## How it is built
 
