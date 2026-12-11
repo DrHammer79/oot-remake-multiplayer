@@ -672,7 +672,11 @@ public:
     static constexpr std::uint64_t kNameCell = 0x40;
     static constexpr std::size_t kNameCells = 32;
     static constexpr std::uint64_t kBlockSize = kSlots * kSlotSize + kNameCells * kNameCell;
+    // A create the game gave no request for in this much PLAY (our Link in the world, frames a short step apart) is
+    // given up (row 622: wall time ran out over a load, before our game could make any actor).
     static constexpr std::uint64_t kCreateTimeoutMs = 3000;
+    // A step between two frames longer than this is not play: a load, or the main thread held its core.
+    static constexpr std::uint64_t kPlayStepMs = 250;
     static constexpr std::uint64_t kRemakeDelayMs = 1000;  // see Copy::remakes
 
     // Present thread.
@@ -713,7 +717,11 @@ public:
     void SetStandIns(std::set<std::string> names);
     // Row 177: our Link's actor (CoopObjects::OurLinkActor; 0 none), and the keys of the shot copies it sent back
     // since the last take (CoopShotReflect::OurHit on the copy's own hit lists), each once.
-    void SetOurLink(std::uint64_t link) { our_link_.store(link, std::memory_order_relaxed); }
+    // Row 622: also whether our Link is in the world (0: a load, the title): no create is asked while he is not.
+    void SetOurLink(std::uint64_t link) {
+        our_link_.store(link, std::memory_order_relaxed);
+        link_told_.store(true, std::memory_order_relaxed);
+    }
     // Told each copy's key when its actor is made (the calc thread, in the director's own step). Issue 337: our
     // downed child's Crawl waits for the CrawlAnchor copy to be live (coop_dbno_body.h AnchorLive). Set once at start.
     void SetOnMade(std::function<void(std::uint64_t key)> on_made) { on_made_ = std::move(on_made); }
@@ -746,6 +754,7 @@ private:
         std::uint64_t taken = 0;
         std::uint64_t vtable = 0;
         std::uint64_t since_ms = 0;
+        std::uint64_t played_ms = 0;  // row 622: play (kPlayStepMs) since its create was asked
         bool exploded = false;
         // Made from the stand-in pack (StandIn): placed as the puppet is
         // (place and the pending transform), with no setter call.
@@ -852,6 +861,12 @@ private:
     bool OurLifterHolds(CoopPuppet::Guest& guest, const std::optional<CoopLiftPlayer::GameHeld>& held,
                         const Slot& slot, std::set<std::uint64_t>& lifted) const;
     std::atomic<std::uint64_t> our_link_{0};
+    std::atomic<bool> link_told_{false};  // row 622: SetOurLink was called (else our Link is taken as in the world)
+    std::uint64_t last_frame_ms_ = 0;     // row 622: the last NewFrame's now_ms
+    std::uint64_t frame_played_ms_ = 0;   // row 622: the play since that frame (0: a load, no Link)
+    bool InWorld() const {
+        return !link_told_.load(std::memory_order_relaxed) || our_link_.load(std::memory_order_relaxed) != 0;
+    }
     std::map<std::uint64_t, std::uint64_t> done_doomed_;  // address to when deleted (ms)
     std::size_t deleted_ = 0;                        // guarded
     std::optional<CoopPuppet::Call> NextDoomed(CoopPuppet::Guest& guest, std::uint64_t now_ms);

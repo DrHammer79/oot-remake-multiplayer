@@ -2139,6 +2139,13 @@ std::optional<CoopPuppet::Call> Director::EmitCall(CoopPuppet::Guest& guest, std
 
 void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
     namespace addr = CoopPuppet::addr;
+    // Row 622: the play since the last frame. A longer gap (a load, the main thread held) and a frame without our
+    // Link (a load, the title) are not play: our game makes no actor then, so no create waits on that time.
+    frame_played_ms_ = InWorld() && last_frame_ms_ != 0 && now_ms >= last_frame_ms_ &&
+                               now_ms - last_frame_ms_ <= kPlayStepMs
+                           ? now_ms - last_frame_ms_
+                           : 0;
+    last_frame_ms_ = now_ms;
     calls_ = 0;
     setters_.clear();
     plays_.clear();
@@ -2259,13 +2266,17 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
                     slot.request = request;
                 } else if (state == 5 || state == 6) {
                     WriteValue(guest, handle, std::uint64_t{0});
-                    Say(slot.actor + ": create failed (state " + std::to_string(state) + ")");
+                    Say(slot.actor + ": create failed (the game's request state " + std::to_string(state) +
+                        ", not ready or dropped: refused here, not asked again)");
                     slot.phase = Phase::done;
                 }
             }
-            if (slot.phase == Phase::creating && slot.request == 0 &&
-                now_ms - slot.since_ms > kCreateTimeoutMs) {
-                Say(slot.actor + ": create timed out");
+            if (slot.phase == Phase::creating && slot.request == 0) {
+                slot.played_ms += frame_played_ms_;
+            }
+            if (slot.phase == Phase::creating && slot.request == 0 && slot.played_ms > kCreateTimeoutMs) {
+                Say(slot.actor + ": create timed out (no request after " + std::to_string(kCreateTimeoutMs / 1000) +
+                    " s of play; not asked again)");
                 slot.phase = Phase::done;
             }
         } else if (slot.phase == Phase::live) {
@@ -2577,7 +2588,8 @@ std::optional<CoopPuppet::Call> Director::Next(CoopPuppet::Guest& guest, std::ui
         }
     }
     std::uint64_t manager = 0, create_default = 0;
-    if (!any_new || !ReadValue(guest, base_ + addr::kActorManagerPtr, manager) || manager == 0 ||
+    // Row 622: no create while our Link is not in the world (a load, the title): asked once he is.
+    if (!any_new || !InWorld() || !ReadValue(guest, base_ + addr::kActorManagerPtr, manager) || manager == 0 ||
         !ReadValue(guest, base_ + addr::kGotCreateDefault, create_default)) {
         return std::nullopt;
     }
@@ -2767,6 +2779,9 @@ public:
     void Frame(Core::System& system, coop::host::Session* session,
                const std::optional<std::string>& scene, u64 now_us) {
         if (session == nullptr || !scene || scene->empty() || now_us == 0 || !Ready(system)) {
+            if (!scene || scene->empty()) {
+                TheDirector().SetOurLink(0);  // row 622: no scene, so our Link is not in the world (no stale actor)
+            }
             if (active_) {
                 sync_.Reset();
                 CoopShotReflect::TheQueue().Reset();
