@@ -763,7 +763,8 @@ private:
             const auto read = [&guest](std::uint64_t a, void* o, std::size_t n) { return guest.Read(a, o, n); };
             const std::uint32_t navi_id = CoopNaviState::NaviTarget(read, main, {}).navi_id;
             lock_in_ = {CoopFairy::OwnLockingOn(), CoopFairy::OwnZlHeld(), navi_id};
-            anchor_.SetLiveLock(CoopFormAnchor::LiveLock(lock_in_.locking_on, navi_id, lock_in_.zl));
+            anchor_.SetLiveLock(CoopFormAnchor::LiveLock(CoopFairy::OwnLockingOn(), navi_id,
+                                                                CoopFairy::OwnZlHeld()));
             // fix-493 R3.2 / R3.3: the same id for the ground window (enemies, P2 or nothing near alike), and the
             // pad side's answer for it.
             anchor_.SetNaviTarget(navi_id);
