@@ -529,7 +529,7 @@ her pose and `PLAYER_RIDE`. It needs no bump of its own (an older game skips the
 - **10 a second per hitter.** More are dropped. Counted in `horse_hits_relayed`, `horse_hits_dropped` and `horse_hits_flood`.
 - **The owner decides.** Its game replays the record on its Epona through the game's own hit path (as a `DAMAGE` on an object); a game whose Epona is not out ignores it. `LICHII_COOP_HORSE_HIT=0` turns it off on that game (no Life held, nothing sent, nothing replayed).
 
-### Heroes vs Villains (580 to 585 and 588, protocol 23)
+### Heroes vs Villains (580 to 585 and 588, protocol 24)
 
 A session mode where Villain players take over live enemies ([heroes-villains.md](heroes-villains.md)). Types 580 to
 585 and 588 used, 586, 587 and 589 kept. All on channel 0. The server decides sides, takes and rounds; the Villain's game decides
@@ -946,7 +946,7 @@ id=<16 lowercase hex digits the game picks at random once per run>
 - **Protocol 21** (0.14.0, design-boss-sync-adult1 SH5): `OBJECT_GROUP` flag bit 1, own owner (Morpha's tentacles). A protocol 20 server refuses the bit as bad_value and drops the whole message with every entry in it, so in a mixed session no boss part is linked to its root, there is no boss fight lock and the parts do not follow; mixed versions are refused at `HELLO`. `HORSE_HIT` (575) and `LIFT_PLACE`'s throw mark (its heading now used by the lifted game) came in the same release and need no bump of their own.
 - **Protocol 22** (0.14.1, design-boss-part-targets S4): object component 32 `part_orders`, a group root's orders per part (`u8` count up to 8, each `u8` to + a component 23 body). A game skips it by its length, but a protocol 21 server keeps the decoded state, without 32, as an object's last state (late join, `HANDOVER_STATE`) and re-encodes the samples it relays, so the orders would never reach the other games; mixed versions are refused at `HELLO`. Component 33 is reserved for ocarina-songs-p1, which rides on this bump: the one step for 0.14.1.
 - **Protocol 23** (difficulty-mp, on top of 22): `DIFFICULTY`'s second byte now says whether the level is scaled with the players (it said automatic, with the level then read as normal), and the message ends with the host's Custom level (10 more bytes). `BOSS_DIFFICULTY` (481, of the block 480 to 489 kept for difficulty) is new. An older reader would take the values of a scaled Hard for a fixed one and refuses the longer message, so the version went up; mixed versions are refused at `HELLO`.
-- **Protocol 23** (Heroes vs Villains, [heroes-villains.md](heroes-villains.md)): types 580 to 585 and 588. Protocol 22 is part_orders above; #363 (difficulty) takes the same step 23. An older game would skip `POSSESS_STATE` and keep showing, and fighting, an enemy a Villain has taken, and an older server would not keep sides apart in PvP, so mixed versions are refused at `HELLO`.
+- **Protocol 24** (Heroes vs Villains, [heroes-villains.md](heroes-villains.md), on top of 23): types 580 to 585 and 588. An older game would skip `POSSESS_STATE` and keep showing, and fighting, an enemy a Villain has taken, and an older server would not keep sides apart in PvP, so mixed versions are refused at `HELLO`.
 
 ## Who gets which stream
 
