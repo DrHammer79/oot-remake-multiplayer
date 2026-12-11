@@ -3872,8 +3872,11 @@ void Menu::YourGameLines(std::vector<Line>& out, bool host) const {
         } else {
             out.push_back({NamedNote("Host  ", rejoin_host_, ""), Act::kNone, {}});
         }
-        out.push_back({Action("Resync from host", "Resync"), Act::kResync,
-                       "Asks the host's game for its state again, when yours looks out of step."});
+        // (row 620: held off, the game's own dim row, with the line the press would say, when the save cannot ask)
+        out.push_back({Action("Resync from host", "Resync", !session_.resync_held.empty()), Act::kResync,
+                       session_.resync_held.empty()
+                           ? std::string("Asks the host's game for its state again, when yours looks out of step.")
+                           : session_.resync_held});
         out.push_back({Toggle("Auto-rejoin", options_.auto_rejoin), Act::kAutoRejoin,
                        "On: when the connection drops, this game joins the same game again by itself."});
     }
