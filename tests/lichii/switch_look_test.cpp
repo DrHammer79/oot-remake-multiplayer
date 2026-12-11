@@ -65,7 +65,7 @@ TEST_CASE("switch look: another player's press shows on ours once") {
     const auto pulse = looker.Tick({Seen(0xa0, true, false)}, 1100 + kSettleMs, notes);
     REQUIRE(pulse.size() == 1);
     CHECK(pulse[0] == 0xa0);
-    CHECK(notes.size() == 1);
+    CHECK(notes.size() == 2);  // its first sight, then the pulse
     // Once per placement, even as a new actor after the respawn.
     CHECK(looker.Tick({Seen(0xb0, true, false)}, 5000, notes).empty());
     CHECK(looker.Tick({Seen(0xb0, true, false)}, 9000, notes).empty());
@@ -80,11 +80,33 @@ TEST_CASE("switch look: our own press and a switch already down are left alone")
     CHECK(looker.Tick({ours}, 5000, notes).empty());
     CHECK(looker.Tick({Seen(0xa0, true, true)}, 6000, notes).empty());
     CHECK(looker.Tick({Seen(0xa0, true, true)}, 9000, notes).empty());
-    // The stander holds OnState while another player stands on it: still up here.
-    Sight held = Seen(0xa0, true, true);
+}
+
+TEST_CASE("switch look: another player steps on and off ours (lane NEXT2-53: the live BootUp stays 0)") {
+    Looker looker;
+    std::vector<std::string> notes;
+    // The stander holds OnState while they stand on it: nothing yet, however long.
+    Sight held = Seen(0xa0, false, true);
     held.held = true;
-    CHECK(looker.Tick({held}, 10000, notes).empty());
-    CHECK(looker.Tick({held}, 10000 + kSettleMs, notes).size() == 1);
+    CHECK(looker.Tick({held}, 1000, notes).empty());
+    CHECK(looker.Tick({held}, 9000, notes).empty());
+    // Stepped off: their press. One pulse once it settles, though our live BootUp still reads 0.
+    CHECK(looker.Tick({Seen(0xa0, false, false)}, 9100, notes).empty());
+    const auto pulse = looker.Tick({Seen(0xa0, false, false)}, 9100 + kSettleMs, notes);
+    REQUIRE(pulse.size() == 1);
+    CHECK(pulse[0] == 0xa0);
+    CHECK(looker.Tick({Seen(0xb0, false, false)}, 20000, notes).empty());
+    // A held (timed) switch, not a stay-down kind: never.
+    Looker other;
+    Sight timed = Seen(0xc0, false, true);
+    timed.held = true;
+    timed.stay_down = false;
+    other.Tick({timed}, 1, notes);
+    timed.held = false;
+    other.Tick({timed}, 2, notes);
+    CHECK(other.Tick({timed}, 2 + kSettleMs, notes).empty());
+    CHECK(ReadPlugs({Plug("BootUp", CoopLogicSet::kInputType, 1), Plug("OnState", CoopLogicProbe::kBool, 0)}).stay_down == false);
+    CHECK(ReadPlugs(FirstOnSwitch(0, 0)).stay_down);
 }
 
 TEST_CASE("switch look: one pulse per visit, even when the respawn leaves a gap or it stays up") {

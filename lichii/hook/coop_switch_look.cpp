@@ -43,6 +43,7 @@ Plugs ReadPlugs(const std::vector<CoopLogicProbe::Plug>& plugs) {
         return (*p->value & 1) != 0;
     };
     Plugs out;
+    out.stay_down = find(kFirstOn, CoopLogicSet::kInputType) != nullptr || find(kFirstOn, CoopLogicProbe::kBool) != nullptr;
     if (const auto* first_in = find(kFirstOn, CoopLogicSet::kInputType)) {
         out.boot = value(first_in);  // ActorLogicStepSwitchSteppingOn
     } else if (find(kFirstOn, CoopLogicProbe::kBool) != nullptr) {
@@ -64,19 +65,36 @@ std::vector<std::uint64_t> Looker::Tick(const std::vector<Sight>& seen, std::uin
     for (const Sight& s : seen) {
         const auto place = Place(s.at);
         State& st = places_[place];
-        // Our switch is pressed by our own AI (OnState 1 and nobody else holds it), or its saved input is off: no
-        // look to give. Our own Link on it: our own press, the game's own way.
-        const bool want = s.boot == true && (s.on == false || (s.on == true && s.held)) && !s.ours;
-        if (!want) {
+        if (!s.stay_down) continue;
+        const auto bit = [](const std::optional<bool>& b) { return b ? (*b ? "1" : "0") : "?"; };
+        if (!st.said && (s.held || s.boot == true)) {
+            st.said = true;
+            notes.push_back(std::string("switch look: stay-down step switch at ") + Where(s.at) + ": saved input " +
+                            bit(s.boot) + ", OnState " + bit(s.on) + ", RespawnTrigger " +
+                            (s.can_pulse ? "settable" : "not settable") + (s.held ? ", another player on it" : ""));
+        }
+        // Another player stood on it and stepped off: their press (the stander held our OnState meanwhile).
+        if (s.held) {
+            st.was_held = true;
+            st.off_ms = 0;
+        } else if (st.was_held && st.off_ms == 0) {
+            st.off_ms = now_ms == 0 ? 1 : now_ms;
+        }
+        const bool stepped_off = st.was_held && st.off_ms != 0 && now_ms - st.off_ms >= kSettleMs;
+        // Or its saved input is on and our own AI has not pressed it. Our own Link on it: our own press.
+        const bool saved = s.boot == true && s.on == false && !s.held;
+        if (!saved) {
             st.since_ms = 0;
         } else if (st.since_ms == 0) {
             st.since_ms = now_ms == 0 ? 1 : now_ms;
-        } else if (!st.tried && now_ms - st.since_ms >= kSettleMs) {
+        }
+        const bool settled = saved && now_ms - st.since_ms >= kSettleMs;
+        if (!st.tried && !s.ours && (stepped_off || settled)) {
             st.tried = true;
             if (s.can_pulse) {
                 out.push_back(s.address);
                 notes.push_back("switch look: our step switch at " + Where(s.at) +
-                                " has its saved press on but is not down here" + (s.held ? " (another player on it)" : "") +
+                                (stepped_off ? " was pressed by another player" : " has its saved press on but is not down here") +
                                 ": RespawnTrigger pulsed, it comes in pressed as at a room load");
             } else {
                 notes.push_back("switch look: our step switch at " + Where(s.at) +
@@ -142,10 +160,11 @@ std::optional<CoopPuppet::Call> Presser::Step(CoopPuppet::Guest& guest, bool aft
         auto plugs = CoopLogicSet::AllPlugs(guest, w.address);
         if (!plugs) continue;
         const Plugs p = ReadPlugs(*plugs);
-        if (!p.boot) continue;  // not a stay-down switch
+        if (!p.stay_down) continue;  // a held, Ruto or forced-off switch
         Sight s;
         s.address = w.address;
         s.at = w.at;
+        s.stay_down = true;
         s.boot = p.boot;
         s.on = p.on;
         s.can_pulse = p.respawn && CoopLogicSet::CanSetInput(*p.respawn);

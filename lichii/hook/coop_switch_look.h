@@ -12,8 +12,10 @@
 // actor reads it only when it is created: a room loaded with the flag on brings the switch in pressed. Setting
 // OnState (CoopLiftRide's stander) gives the outputs only, never the plate.
 //
-// So, once our switch's saved input reads 1 while its own OnState is 0 (or another player stands on it, so the
-// stander, not our AI, holds that OnState), we give its unwired RespawnTrigger input one pulse (the set-bool's own
+// So, once another player has stood on our stay-down switch and stepped off (the stander, coop_lift_ride.h, held its
+// OnState meanwhile: lane NEXT2-53 saw the torch light on B, the plate's BootUp input on the live switch never moved, as
+// it is read at its making only), or its saved input reads 1 while its own OnState is 0, we give its unwired
+// RespawnTrigger input one pulse (the set-bool's own
 // store, coop_logic_set.h, as CoopEyeSwitch's unwired inputs; 0 put back the next frame): the switch is created again
 // and comes in the way a room load brings it, pressed. One pulse per placement per scene visit, never more (a switch
 // that does not come in pressed, or one another player keeps standing on, is not re-made again). Not when our own Link stands
@@ -52,6 +54,7 @@ inline constexpr std::string_view kOnState = "OnState";
 // (ActorLogicBootUpActorIsFirstOn); nullopt for any other kind or an unreadable value. `on`: its OnState output.
 // `respawn`: its RespawnTrigger input plug (nullopt: none).
 struct Plugs {
+    bool stay_down = false;  // a FirstOn plug (input or output): one of the two stay-down kinds
     std::optional<bool> boot;
     std::optional<bool> on;
     std::optional<CoopLogicProbe::Plug> respawn;
@@ -62,6 +65,7 @@ Plugs ReadPlugs(const std::vector<CoopLogicProbe::Plug>& plugs);
 struct Sight {
     std::uint64_t address = 0;
     std::array<float, 3> at{};
+    bool stay_down = true;
     std::optional<bool> boot;
     std::optional<bool> on;
     bool can_pulse = false;    // a RespawnTrigger input we may store into
@@ -79,6 +83,9 @@ public:
 private:
     struct State {
         std::uint64_t since_ms = 0;  // the saved input on, our press not seen, since (0: not now)
+        bool was_held = false;       // another player stood on it this visit
+        std::uint64_t off_ms = 0;    // they stepped off at (0: not yet)
+        bool said = false;           // its first sight said (kind, inputs), once a visit
         bool tried = false;
     };
     // By placement (decimetres): a respawned switch is a new actor at the same place. Kept while unseen (the pulse's
