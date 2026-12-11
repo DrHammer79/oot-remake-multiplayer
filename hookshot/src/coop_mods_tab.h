@@ -95,8 +95,8 @@ private:
     const std::vector<std::string>& AboutPages(const std::string& text) const;
     static bool Selectable(const Line& l);
     // Row 355 (d): the row picked, by what it is (its act, name and caption), not only by its place: the rows above it
-    // come and go on their own (the randomizer's status note, "Randomizer: seed ... is built", appears when a seed is
-    // made), and a place alone then picked another row (rc8: the Settings heading, no cursor, A did nothing).
+    // come and go on their own (a "Restart needed: ..." note on the list; before fix-mods-rando-page-fit-0141 the
+    // randomizer's status note on its page, now its switch row's help), and a place alone then picked another row (rc8: the Settings heading, no cursor, A did nothing).
     // Resolve: its place in `lines` now (the remembered row where it is, else the nearest row that can be picked from
     // the place it had); Sync puts selected_ there before a press reads it, Remember notes the row at selected_.
     std::size_t Resolve(const std::vector<Line>& lines) const;

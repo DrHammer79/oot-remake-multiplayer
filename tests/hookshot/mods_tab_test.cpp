@@ -319,9 +319,10 @@ TEST_CASE("mods tab: the randomizer's row is its own On/Off box, A opens its pag
     tab.Click(static_cast<std::size_t>(row), 0);  // the name: its page
     CHECK(tab.on_mod_page());
     v = tab.view();
-    CHECK(RowNamed(v, "Randomizer: seed AB is ready") >= 0);   // (the page's first row: the title is the left column's)
+    // (fix-mods-rando-page-fit-0141: the status is no row: it heads the switch row's help)
+    CHECK(RowNamed(v, "Randomizer: seed AB is ready") < 0);
     const int sw = RowNamed(v, "Randomizer");
-    REQUIRE(sw > 0);
+    REQUIRE(sw >= 0);
     CHECK(v.rows[sw].kind == RowKind::kToggle);
     CHECK(tab.BackTaken());
     CHECK(tab.Press(Input::kBack));
@@ -656,12 +657,13 @@ TEST_CASE("mods tab (row 355 d): the row picked stays picked when the randomizer
     REQUIRE(sw > 0);
     tab.Select(static_cast<std::size_t>(sw));
     CHECK(tab.view().selected == sw);
-    status = "seed JQT2YXCT (default) is built now";   // (the note comes, above the rows)
+    status = "seed JQT2YXCT (default) is built now";   // (the status comes: in the switch row's help, no row moves)
     v = tab.view();
-    REQUIRE(RowNamed(v, "Randomizer: seed JQT2YXCT (default) is built now") >= 0);
+    CHECK(RowNamed(v, "Randomizer: seed JQT2YXCT (default) is built now") < 0);
     const int moved = RowNamed(v, "Randomizer");
-    CHECK(moved == sw + 1);
-    CHECK(v.selected == moved);   // (the cursor on it, not on the row now at its old place)
+    CHECK(moved == sw);   // (fix-mods-rando-page-fit-0141: no note row above it any more)
+    CHECK(v.selected == moved);
+    CHECK(v.help.rfind("Randomizer: seed JQT2YXCT (default) is built now\n", 0) == 0);
     const auto switch_value = [&] {   // (the "Randomizer" row: the setting "on" of its folder)
         for (const auto& s : m.loader->Settings(CoopRando::kFolder)) {
             if (s.setting.key == "on") return s.value;
@@ -992,4 +994,181 @@ TEST_CASE("mods tab (native-tabs P4): a mod's page spends no slot on a Settings 
     for (const auto& r : v.rows) CHECK_FALSE((r.kind == RowKind::kHeading && r.name == "Settings"));
     CHECK(RowNamed(v, "On") >= 0);
     CHECK(RowNamed(v, "Seed") > RowNamed(v, "On"));   // (the settings follow the On row)
+}
+
+
+// fix-mods-rando-page-fit-0141: every page the Mods tab can show, counted. The sheet has 7 slots; only a mod whose OWN
+// settings are more than fit (a "mods > 7" long list) may page with ZL / ZR, never because of a title, note or On row.
+namespace {
+constexpr std::size_t kSheetRows = 7;
+
+std::size_t Pickable(const CoopPauseMenu::View& v) {
+    std::size_t n = 0;
+    for (const auto& r : v.rows) n += r.kind != RowKind::kNote && r.kind != RowKind::kHeading;
+    return n;
+}
+
+// Opens the page of the list row named name (its name's half: the page, not the switch).
+void OpenPage(Tab& tab, const std::string& name) {
+    const int row = RowNamed(tab.view(), name);
+    REQUIRE(row >= 0);
+    tab.Click(static_cast<std::size_t>(row), 0);
+    REQUIRE(tab.on_mod_page());
+}
+
+std::string ManySettings(int n) {
+    std::string s = R"({"id": "many", "name": "Many", "author": "someone", "description": "Lots of knobs.", "settings": [)";
+    for (int i = 0; i < n; ++i) {
+        s += std::string(i ? "," : "") + R"({"key": "k)" + std::to_string(i) + R"(", "name": "Knob )" +
+             std::to_string(i) + R"(", "type": "toggle", "help": "A knob."})";
+    }
+    return s + "]}";
+}
+}  // namespace
+
+TEST_CASE("mods tab: page fit: the list with the kit's two mods, two folder mods and Reset game fits the sheet") {
+    Mods m;
+    Put(m.root / CoopRando::kFolder / "mod.json", CoopRando::ManifestText());
+    Put(m.root / CoopFormsSwitch::kId / "mod.json", CoopFormsSwitch::ManifestText());
+    m.loader->Refresh();
+    Tab tab({m.loader.get(), nullptr, [] { return std::string("seed AB is ready"); }});
+    tab.OnReset([] {});
+    tab.Show();
+    const auto v = tab.view();
+    CHECK(v.rows.size() == 5);   // Big HUD 2, a-tunic, the randomizer, Enemy forms, Reset game
+    CHECK(v.rows.size() <= kSheetRows);
+    CHECK(v.title.empty());      // (the list: the tab's own title, "Mods")
+    CHECK(RowNamed(v, "Randomizer: seed AB is ready") < 0);
+}
+
+TEST_CASE("mods tab: page fit: a plain mod with no settings is its On row") {
+    Mods m;
+    Tab tab({m.loader.get(), nullptr, nullptr});
+    tab.Show();
+    const int row = [&] {
+        const auto v = tab.view();
+        for (std::size_t i = 0; i < v.rows.size(); ++i) {
+            if (v.rows[i].name != "Big HUD 2" && v.rows[i].kind == RowKind::kToggle) return static_cast<int>(i);
+        }
+        return -1;
+    }();
+    REQUIRE(row >= 0);
+    const std::string name = tab.view().rows[static_cast<std::size_t>(row)].name;
+    OpenPage(tab, name);
+    const auto v = tab.view();
+    CHECK(v.rows.size() == 1);
+    CHECK(v.rows[0].name == "On");
+    CHECK(v.title == name);
+}
+
+TEST_CASE("mods tab: page fit: a mod with 5 settings is On + 5 (6), its name the left title") {
+    Mods m;
+    Tab tab({m.loader.get(), nullptr, nullptr});
+    tab.Show();
+    OpenPage(tab, "Big HUD 2");
+    const auto v = tab.view();
+    CHECK(v.rows.size() == 6);
+    CHECK(v.title == "Big HUD");
+    for (const auto& r : v.rows) CHECK(r.kind != RowKind::kNote);
+}
+
+TEST_CASE("mods tab: page fit: a mod with 6 settings fills the sheet (On + 6), with 8 only its own settings page") {
+    for (const int n : {6, 8}) {
+        CAPTURE(n);
+        Mods m;
+        Put(m.root / "c-many" / "mod.json", ManySettings(n));
+        m.loader->Refresh();
+        Tab tab({m.loader.get(), nullptr, nullptr});
+        tab.Show();
+        OpenPage(tab, "Many");
+        const auto v = tab.view();
+        CHECK(v.title == "Many");
+        CHECK(v.rows.size() == static_cast<std::size_t>(n) + 1);   // On + its settings: no note, heading or About row
+        CHECK(Pickable(v) == v.rows.size());
+        if (n <= 6) CHECK(v.rows.size() <= kSheetRows);   // (8: the frame pages it, because its own settings are > 6)
+    }
+}
+
+TEST_CASE("mods tab: page fit: the randomizer's page fits the sheet with its seed off, building, built or the host's") {
+    for (const std::string status : {std::string(), std::string("the randomizer waits for a seed"),
+                                     std::string("seed JQT2YXCT (default) is being built"),
+                                     std::string("seed JQT2YXCT (default) is built now")}) {
+        CAPTURE(status);
+        Mods m;
+        Put(m.root / CoopRando::kFolder / "mod.json", CoopRando::ManifestText());
+        m.loader->Refresh();
+        Tab tab({m.loader.get(), nullptr, [&status] { return status; }});
+        tab.Show();
+        OpenPage(tab, "OoT Remake Randomizer");
+        const auto v = tab.view();
+        CHECK(v.title == "OoT Remake Randomizer");
+        CHECK(v.rows.size() <= kSheetRows);
+        CHECK(Pickable(v) == v.rows.size());   // (every row can be picked: no note row)
+        // About (its author + description: more than one help page) + its 6 settings = 7; before this fix the status
+        // note made it 8 whenever a status was set
+        CHECK(v.rows.size() == 7);
+        CHECK(RowNamed(v, "About") == 0);
+        const int sw = RowNamed(v, "Randomizer");
+        REQUIRE(sw >= 0);
+        CHECK(v.rows[static_cast<std::size_t>(sw)].kind == RowKind::kToggle);
+        tab.Select(static_cast<std::size_t>(sw));
+        const auto picked = tab.view();
+        if (status.empty()) {
+            CHECK(picked.help.find("Randomizer: ") == std::string::npos);
+        } else {
+            CHECK(picked.help.rfind("Randomizer: " + status + "\n", 0) == 0);   // the seed first, readable
+            CHECK(picked.help.find("On: the game plays a randomized seed") != std::string::npos);
+        }
+        // Left / Right flip it on its page too
+        const std::string was = m.loader->Value(CoopRando::kId, "on");
+        CHECK(tab.Press(Input::kRight));
+        CHECK(m.loader->Value(CoopRando::kId, "on") != was);
+        CHECK(tab.Press(Input::kLeft));
+        CHECK(m.loader->Value(CoopRando::kId, "on") == was);
+    }
+}
+
+TEST_CASE("mods tab: page fit: as a guest the randomizer's page fits, its rows say the host sets them, then the seed") {
+    Mods m;
+    Put(m.root / CoopRando::kFolder / "mod.json", CoopRando::ManifestText());
+    m.loader->Refresh();
+    m.loader->SetHostValues(std::vector<CoopMods::SharedValue>{
+        {CoopRando::kId, "on", "1"}, {CoopRando::kId, "seed", "HOSTSEED"}, {CoopRando::kId, "preset", "default"}});
+    Tab tab({m.loader.get(), nullptr, [] { return std::string("the host plays the seed HOSTSEED"); }});
+    tab.Show();
+    auto v = tab.view();
+    const int row = RowNamed(v, "OoT Remake Randomizer");
+    REQUIRE(row >= 0);
+    tab.Select(static_cast<std::size_t>(row));
+    CHECK(tab.view().help == "The host sets this");   // (the list's row)
+    OpenPage(tab, "OoT Remake Randomizer");
+    v = tab.view();
+    CHECK(v.rows.size() <= kSheetRows);
+    const int sw = RowNamed(v, "Randomizer");
+    REQUIRE(sw >= 0);
+    CHECK(v.rows[static_cast<std::size_t>(sw)].fixed);
+    tab.Select(static_cast<std::size_t>(sw));
+    const std::string help = tab.view().help;   // (its own lines first, the seed's after them)
+    CHECK(help.rfind("The host sets this", 0) == 0);
+    CHECK(help.find("\nRandomizer: the host plays the seed HOSTSEED") != std::string::npos);
+    const int seed = RowNamed(v, "Seed");
+    REQUIRE(seed >= 0);
+    CHECK(v.rows[static_cast<std::size_t>(seed)].fixed);
+    tab.Select(static_cast<std::size_t>(seed));
+    CHECK(tab.view().help.rfind("The host sets this", 0) == 0);
+}
+
+TEST_CASE("mods tab: page fit: Reset game's question page is its question and two answers") {
+    Mods m;
+    Tab tab({m.loader.get(), nullptr, nullptr});
+    tab.OnReset([] {});
+    tab.Show();
+    tab.Select(static_cast<std::size_t>(RowNamed(tab.view(), "Reset game")));
+    REQUIRE(tab.Press(Input::kDecide));
+    const auto v = tab.view();
+    REQUIRE(v.rows.size() == 3);
+    CHECK(v.rows[0].name == "Reset the game?");
+    CHECK(v.rows[1].name == "No, stay");
+    CHECK(v.rows[2].name == "Yes");
+    CHECK(v.title.empty());
 }

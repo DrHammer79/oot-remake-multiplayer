@@ -521,9 +521,11 @@ std::vector<Tab::Line> Tab::Lines() const {
             by += CoopI18n::Tr(", version") + " " + m.version;
         }
     }
-    if (m.id == CoopRando::kId && src_.rando) {
-        if (std::string r = src_.rando(); !r.empty()) note("Randomizer: " + r);
-    }
+    // fix-mods-rando-page-fit-0141: the randomizer's status ("seed ... is built now") is no note row above the page
+    // (with it, About and the six settings the page was 8 rows, past the sheet's 7): it is the first line of the help of
+    // its switch row, "Randomizer", below (a guest's: after "The host sets this").
+    std::string rando_status;
+    if (m.id == CoopRando::kId && src_.rando) rando_status = src_.rando();
     // owner6 (2026-12-09, "buttons that don't do anything"): an About of one page is no row (A on it did nothing);
     // its text is the help of the page's rows with none of their own, and goes before the On row's.
     std::string about_once;
@@ -611,6 +613,13 @@ std::vector<Tab::Line> Tab::Lines() const {
         if (pending != nullptr) {
             // (row 359: A sets it; the line is already in the player's language, shown as it is)
             l.help = CoopI18n::Tr("Press again to confirm");
+            l.own_help = true;
+        } else if (!rando_status.empty() && s.setting.key == "on") {
+            // (the randomizer's status, a line of the table by itself: "Randomizer: {}"; a guest's row says first
+            // that the host sets it)
+            const std::string own = l.own_help ? l.help : CoopI18n::Tr(l.help);
+            const std::string status = CoopI18n::Tr("Randomizer: " + rando_status);
+            l.help = own.empty() ? status : s.locked ? own + "\n" + status : status + "\n" + own;
             l.own_help = true;
         }
         out.push_back(std::move(l));
