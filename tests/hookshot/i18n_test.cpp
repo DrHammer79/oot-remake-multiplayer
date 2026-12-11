@@ -16,6 +16,7 @@
 
 #include "coop_i18n.h"
 #include "coop_list_pages.h"
+#include "coop_look_menu.h"
 #include "coop_lobby_tab.h"
 #include "coop_native_ui.h"
 #include "coop_pause_menu.h"
@@ -1187,6 +1188,37 @@ std::vector<std::string> MenuHelps() {
                     (void)m.TakeRequest();
                     if (m.page() == page && !m.view().typing) out.push_back(m.view().help);
                 }
+            }
+        }
+    }
+    // (fix-menu-help-fit-0141-2) The Customize page with a Character Select character picked: each row's help, then
+    // kCharacterNote after it.
+    {
+        CoopPauseMenu::Menu m;
+        m.Show({});
+        m.SetCharacter(true);
+        m.Open(Page::kCustomize);
+        const std::size_t rows = m.view().rows.size();
+        for (std::size_t r = 0; r < rows && r < 64; ++r) {
+            m.Select(r);
+            if (!m.view().typing) out.push_back(m.view().help);
+        }
+    }
+    // The look page in pages (Character Select's Customize screen, coop_snail_custom.h): every page of Link's and of a
+    // character's, with and without its gear pages, every row.
+    for (const std::uint16_t character : {std::uint16_t{0}, std::uint16_t{9}}) {
+        for (const bool gear : {false, true}) {
+            CoopLookMenu::Page p;
+            p.SetPaged(true);
+            p.Open(CoopLook::Look{});
+            p.SetCharacter(character, gear);
+            for (std::size_t g = 0; g < p.GroupsOffered(); ++g) {
+                const std::size_t rows = p.view().rows.size();
+                for (std::size_t r = 0; r < rows; ++r) {
+                    p.Select(r);
+                    out.push_back(p.view().help);
+                }
+                p.Press(CoopLookMenu::Input::kPageNext);
             }
         }
     }

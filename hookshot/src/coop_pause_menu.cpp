@@ -89,7 +89,7 @@ const char* const kPrivateHelp =
     "Friends join with your code or room name and the password. Nobody else can.";
 // (each one literal: coop_i18n's table finds it whole)
 const char* const kPublicHelp =
-    "Public: anyone can join, no password. Players can change your save's progress.";
+    "Anyone joins, no password; your address stays hidden. Players can change your save.";
 
 // A join password is never drawn: one star per character.
 std::string Masked(const std::string& password) {
@@ -286,7 +286,7 @@ const std::vector<Command>& Commands() {
     static const std::vector<Command> list = {
         {"/teleport", "Lists the other players, with their numbers."},
         {"/teleport <player>",
-         "Takes you to a player, by name or number. Not in cutscenes or boss fights."},
+         "Elsewhere: talk or read a sign within a minute to go. Not in cutscenes or boss fights."},
         {"/tp <player>", "The same as /teleport."},
         // Emotes and pings (lichii/hook/coop_emote.cpp Parse): everyone sees your Link play a gesture.
         {"/emote", "Lists the emotes."},
@@ -322,7 +322,7 @@ const std::vector<Command>& Commands() {
         {"/ban <player>",
          "The host only: takes that player out; they cannot join again until you stop hosting."},
         {"/mute <player>",
-         "The host: nobody hears or reads that player. Anyone else: only you. Add voice or chat."},
+         "The host: nobody hears or reads them. Others: only you, and nobody is told. Add voice or chat."},
         {"/unmute <player>", "Undoes /mute (add voice or chat for only that)."},
         // Host approval (docs/play-online.md "Lobby"): with approve_joins = on, each new player waits for these.
         {"/allow, /allow <player>",
@@ -2077,6 +2077,13 @@ void Menu::EndTyping(bool keep) {
     }
 }
 
+void Menu::SetCharacter(bool picked) {
+    if (picked == character_) return;   // (asked each frame: coop_pause.cpp)
+    character_ = picked;
+    // (#308: Link's colours wait for Link; said on the page, under how the rows work, fix-menu-help-fit-0141-2)
+    customize_.SetNotes(picked ? std::vector<std::string>{kCharacterNote, kCharacterOwnNote} : std::vector<std::string>{});
+}
+
 std::size_t Menu::CustomizeFirst() const {
     const CoopLookMenu::View c = customize_.view();
     for (std::size_t i = 0; i < c.rows.size(); ++i) {
@@ -3394,8 +3401,7 @@ View Menu::view() const {
         v.help = !note_.empty() ? JoinedTr(note_)
                  : name_row && (customize_name_ || typing_)
                      ? CoopI18n::Tr("The name the other players see over your Link and in the chat: 1 to 16 characters.")
-                 : character_ ? (c.help.empty() ? CoopI18n::Tr(kCharacterNote) : CoopI18n::Tr(c.help) + " " + CoopI18n::Tr(kCharacterNote))
-                              : CoopI18n::Tr(c.help);
+                 : CoopI18n::Tr(c.help);
         v.change = c.change;
         v.confirm = c.confirm;
         v.back = c.back;

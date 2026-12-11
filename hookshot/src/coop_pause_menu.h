@@ -362,15 +362,17 @@ public:
     void SetDifficulty(const DifficultyState& state, int players);
     // Character Select (coop_char_colours.h ShownCharacter): this game shows a character, not Link, so the
     // Customize page says Link's colours wait for Link (#308's live display; the character keeps its own).
-    void SetCharacter(bool picked) { character_ = picked; }
+    void SetCharacter(bool picked);
     // Character Select's code is in the game (coop_pause_tab.h SnailCodeBuiltIn): his Customize screen, with co-op's
     // rows (coop_snail_custom.h), is the one home of Link's look (the owner, 0.11.9: "one home per thing"). The Customize
     // page keeps Your name and says where the colours are; the main page's Customize Link row says it too.
     void SetSnailHome(bool on) { snail_home_ = on; }
     bool SnailHome() const { return snail_home_; }
     static constexpr const char* kSnailHomeNote = "Link's colours are on the Characters tab: press L, pick Link, then Customize.";
-    static constexpr const char* kCharacterNote =
-        "A Character Select character is picked: it keeps its own colours (X on its Characters page); these colours show on Link when you pick Link again.";
+    // (fix-menu-help-fit-0141-2: two note lines on the page, each within a list line; after every row's help they ran
+    // past the - page's 4 lines)
+    static constexpr const char* kCharacterNote = "A character is picked: these show on Link.";
+    static constexpr const char* kCharacterOwnNote = "Its own colours: X on its Characters page.";
     // The Find a game page's list (the Join page's first row): the games on this network or the relay's public
     // rooms, as the module hears them while the page shows (find_online() says which). A game picked fills the Join
     // page: `join` its room name or its address, `port` its port (0: the default), then Join.
