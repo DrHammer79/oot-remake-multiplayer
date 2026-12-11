@@ -497,6 +497,9 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
             CoopSpawn::TheDirector().SetForms(main_base, {c});
         }
     } else if (g.was_active) {
+        if (sp::FairyOursStep(active, g.was_active, formed) == sp::FairyOurs::off) {
+            CoopFormCopiesGame::SetOurs(false, 0, {});  // back to Link for the others (Enemy forms off: no one else)
+        }
         if (!CoopEnemyFormsGame::OurFormStarted()) {
             CoopSpawn::TheDirector().SetForms(main_base, {});  // (a form started has put its own body there)
         }

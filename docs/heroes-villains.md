@@ -151,7 +151,10 @@ loads dungeon rooms around him, takes loading zones and holds the camera; the fa
   "Fairy": no AI, nothing to touch) is the stand-in.
 - **On every game**: put at the Villain's place (1 m up) each frame, our own from our Link and the others' from the
   sampled place, the same path the enemy forms' copies use: `PLAYER_FORM` with the kind `Obj_Fairy`, no `FORM_MOVES`.
-  It has no Foe variant, so PvP has nothing to hit.
+  It has no Foe variant, so PvP has nothing to hit. When the spirit ends by going back to Link (a Hero again) the
+  spirit itself says the fairy off (`PLAYER_FORM` off) once: with Enemy forms off nothing else does, and the others
+  would keep the Link hidden behind a fairy that is gone (`CoopHvSpirit::FairyOursStep`). Into an enemy, the form's own
+  `PLAYER_FORM` takes over.
 - **Colour**: the healing fairy has no colour parameter (`ObjFairyParam` holds only its flying heights), so a Villain's
   fairy looks like any other. A colour of its own would need painted texture copies, as the Navi colours are made
   (puppet.md "Fairy"); not built.
