@@ -165,7 +165,7 @@ jobs:
           ref: ${{ env.WARM_REF }}
           persist-credentials: false
       - name: Install ccache
-        run: sudo apt-get install -y -q ccache || { sudo apt-get update -q && sudo apt-get install -y -q ccache; }
+        run: bash tools/ci/apt-install.sh ccache
       - name: Settings for ${{ matrix.job }}
         env:
           JOB: ${{ matrix.job }}
@@ -222,7 +222,7 @@ jobs:
       - name: Compile the hook code (the Hookshot module)
         if: matrix.job == 'gcc'
         run: |
-          command -v g++-13 >/dev/null || sudo apt-get install -y -q g++-13
+          command -v g++-13 >/dev/null || bash tools/ci/apt-install.sh g++-13
           cmake -S . -B build-hook -DCMAKE_C_COMPILER=gcc-13 -DCMAKE_CXX_COMPILER=g++-13 -DCMAKE_BUILD_TYPE=Release -DCOOP_BUILD_HOOKSHOT=ON -DCOOP_BUILD_TESTS=OFF -DCOOP_HOOK_STRICT=ON \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DFETCHCONTENT_SOURCE_DIR_ENET="$GITHUB_WORKSPACE/.deps/enet" \
