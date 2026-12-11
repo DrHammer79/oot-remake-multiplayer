@@ -69,6 +69,39 @@ def freestanding_flags(d: dict[str, Path]) -> list[str]:
     return flags
 
 
+def host_cxx_candidates(clang: str) -> list[str]:
+    """clang++ beside the given clang, then (Windows) the clang Visual Studio ships with its STL."""
+    given = clang.replace("clang.exe", "clang++.exe") if clang.endswith("clang.exe") else clang + "++"
+    found = [given]
+    if os.name == "nt":
+        for base in (os.environ.get("llvmX64"),
+                     os.environ.get("VCINSTALLDIR") and str(Path(os.environ["VCINSTALLDIR"]) / "Tools" / "Llvm" / "x64" / "bin")):
+            if base and (Path(base) / "clang++.exe").is_file() and str(Path(base) / "clang++.exe") not in found:
+                found.append(str(Path(base) / "clang++.exe"))
+    return found
+
+
+def host_cxx(clang: str, out: Path) -> str:
+    """The clang++ that links the harness. Only the harness uses the host C++ library, and MSVC's STL refuses a clang
+    older than the one it was released with (STL1000, e.g. VS 18 / STL 14.52 wants clang 22 while a CI image's stock
+    LLVM is 20). So each candidate first compiles a probe with the harness's STL headers; the first that does links."""
+    probe = out / "host_cxx_probe.cpp"
+    probe.write_text("#include <chrono>\n#include <cstdio>\n#include <thread>\nint main() { return 0; }\n", encoding="utf-8")
+    errors = []
+    for cxx in host_cxx_candidates(clang):
+        try:
+            r = subprocess.run([cxx, "-std=c++20", "-fsyntax-only", str(probe)], capture_output=True, text=True)
+        except OSError as e:
+            errors.append(f"{cxx}: {e}")
+            continue
+        if r.returncode == 0:
+            if errors:
+                print(f"net_host: host C++ via {cxx} ({len(errors)} before it missing or refused by this host's C++ library)")
+            return cxx
+        errors.append(f"{cxx}:\n" + "\n".join((r.stdout + r.stderr).splitlines()[-4:]))
+    sys.exit("net_host: no clang++ compiles against this host's C++ library:\n" + "\n".join(errors))
+
+
 def build(clang: str, out: Path, d: dict[str, Path]) -> Path:
     out.mkdir(parents=True, exist_ok=True)
     objs = []
@@ -86,7 +119,7 @@ def build(clang: str, out: Path, d: dict[str, Path]) -> Path:
             sys.exit(f"net_host: compile failed: {src}")
         objs.append(str(obj))
     exe = out / ("net_host_harness" + (".exe" if os.name == "nt" else ""))
-    clangxx = clang.replace("clang.exe", "clang++.exe") if clang.endswith("clang.exe") else clang + "++"
+    clangxx = host_cxx(clang, out)
     cmd = [clangxx, "-std=c++20", "-O2", "-Wall", "-Wextra", "-Werror", str(HERE / "net_host_harness.cpp"), *objs,
            "-o", str(exe)]
     if os.name == "nt":
