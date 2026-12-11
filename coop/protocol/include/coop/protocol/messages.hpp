@@ -785,7 +785,7 @@ struct PlayerSample {
   // returns it (coop/host/mirror_shield.hpp; 0 with no shield). Nothing: an older sender or a failed read.
   std::optional<std::uint32_t> shield_state;
   // build-pvp-shield-block-p1 (component 12, no bump): the sender's Link's guard as its game has it, kGuardState* bits
-  // (bit 0 the game's guard bit, EquipmentUser +0x13a0 bit 5; bit 1 the Z-target stance). Other bits are refused.
+  // (bit 0 the game's guard bit, EquipmentUser +0x13a0 bit 5; bit 1 the Z-target stance). Other bits: never written, dropped on read.
   // Nothing: an older sender or a failed read.
   std::optional<std::uint8_t> guard_state;
   bool operator==(const PlayerSample&) const = default;
