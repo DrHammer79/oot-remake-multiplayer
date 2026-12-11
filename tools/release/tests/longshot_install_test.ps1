@@ -1499,6 +1499,69 @@ try {
     Remove-Item -LiteralPath $nfRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+# --- 16b. 0.14.1 (player report 12-10: a fresh .nup ignored while the old one was there): a new .nup beside the stored
+# one (kit-paths.ps1 Find-KitNewerNups / Request-KitNewerNup) and Choose Game File (longshot-install.ps1
+# Select-SquadalaAnotherGame, Select-KitGameNup -List); $nchk stands in for dumpcheck.py ---
+$nnRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('squadala-newer-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+try {
+    $script:nchecks = 0
+    $nchk = { param($p) $script:nchecks++; if ([System.IO.File]::ReadAllText($p) -match 'GAME') { return $true }; return "- $p is another game (title 0100000000010000), not 0400486024DEC000." }
+    $gdir = Join-Path $nnRoot 'games'; $top = Join-Path $nnRoot 'top'; $nkit = Join-Path $top 'Squadala files'
+    $nstored = Join-Path $gdir 'OoT.nup'; $note = Join-Path $nnRoot 'home\game-file-answers.txt'
+    $at = { param($p, $t, [datetime]$d) Write-File $p "$fakeNup $t"; [System.IO.File]::SetCreationTime($p, $d); [System.IO.File]::SetLastWriteTime($p, $d) }
+    & $at $nstored 'GAME-old' ([datetime]'2026-12-01 10:00')
+    & $at (Join-Path $gdir 'older.nup') 'GAME-older' ([datetime]'2026-11-01')
+    New-Item -ItemType Directory -Force -Path $nkit | Out-Null
+    Check (@(Find-KitNewerNups $nstored $nkit $note).Count -eq 0) 'newer nup: nothing new beside the stored file -> none (an older one is not offered)'
+    & $at (Join-Path $gdir 'OoT-fresh.nup') 'GAME-new' ([datetime]'2026-12-10 10:00')
+    & $at (Join-Path $top 'other.nup') 'OTHER' ([datetime]'2026-12-09')
+    & $at (Join-Path $gdir 'sub\deep.nup') 'GAME-deep' ([datetime]'2026-12-11')
+    & $at (Join-Path $gdir 'x.nupkg') 'GAME-pkg' ([datetime]'2026-12-11')
+    $nf = @(Find-KitNewerNups $nstored $nkit $note | ForEach-Object { $_.FullName })
+    Check (($nf -join '|') -eq ((Join-Path $gdir 'OoT-fresh.nup') + '|' + (Join-Path $top 'other.nup'))) "newer nup: beside the stored file and the kit's parent, newest first; no subfolder, no .nupkg [$($nf -join ' | ')]"
+    $script:nchecks = 0; $script:reads = 0
+    $o = @(Request-KitNewerNup $nstored $nkit $nchk $note 60 $null $true 6>&1)
+    Check ("$($o[-1])" -eq '' -and $script:nchecks -eq 0 -and -not (Test-Path -LiteralPath $note)) 'newer nup: a start nobody sits at -> not checked, not asked, nothing remembered'
+    $g = Request-KitNewerNup $nstored $nkit $nchk $note 60 { 'y' } $false 6>$null
+    Check ($g -eq (Join-Path $gdir 'OoT-fresh.nup') -and -not (Test-Path -LiteralPath $note)) 'newer nup: Y -> the new one, nothing remembered'
+    $o = @(Request-KitNewerNup $nstored $nkit $nchk $note 60 { $script:reads++; '' } $false 6>&1)
+    $said = ($o | ForEach-Object { "$_" }) -join ' | '
+    Check ("$($o[-1])" -eq '' -and $script:reads -eq 1 -and $said -match 'Found another game file: .*OoT-fresh\.nup \(0\.0 GB, 2026-12-10' -and $said -match 'Not asked about that file again') "newer nup: Enter -> kept, said [$said]"
+    Check ($said -match 'not the one co-op needs: .*another game' -and $said -notmatch 'other\.nup \(') 'newer nup: another game beside it is named by the check, never offered'
+    Check (@(Get-Content -LiteralPath $note).Count -eq 2) 'newer nup: both answers remembered (path, size, date)'
+    $script:reads = 0; $script:nchecks = 0
+    $g = Request-KitNewerNup $nstored $nkit $nchk $note 60 { $script:reads++; 'y' } $false 6>$null
+    Check ($g -eq '' -and $script:reads -eq 0 -and $script:nchecks -eq 0) 'newer nup: the next start asks nothing and checks nothing'
+    & $at (Join-Path $gdir 'OoT-fresh.nup') 'GAME-newer' ([datetime]'2026-12-11 09:00')
+    Check (@(Find-KitNewerNups $nstored $nkit $note).Count -eq 1) 'newer nup: a file replaced since its answer is new again'
+    $cp = Join-Path $gdir 'OoT - Copy.nup'
+    Copy-Item -LiteralPath $nstored -Destination $cp
+    Check (@(Find-KitNewerNups $nstored $nkit $note | Where-Object { $_.FullName -eq $cp }).Count -eq 1) 'newer nup: a fresh Explorer copy (old write time, new creation time) counts as new'
+    Remove-Item -LiteralPath $cp -Force
+    $g = Request-KitNewerNup $nstored $nkit $nchk $note 60 { $script:KitLineTimedOut = $true; '' } $false 6>$null
+    Check ($g -eq '' -and @(Get-Content -LiteralPath $note).Count -eq 2) 'newer nup: no answer in time -> kept, asked again next start (not remembered)'
+    $g = Request-KitNewerNup $nstored $nkit { param($p) '' } $note 60 { 'y' } $false 6>$null
+    Check ($g -eq '' -and @(Get-Content -LiteralPath $note).Count -eq 2) 'newer nup: a check that could not run -> not offered, not remembered'
+    # Choose Game File: one found is listed too; a dragged file taken; the newer ones beside it noted as answered
+    $script:reads = 0
+    Check ((Select-KitGameNup @([pscustomobject]@{ Path = $nstored; Size = 1; Date = (Get-Date) }) 0 { $script:reads++; '' } $false -List 6>$null) -eq $nstored -and $script:reads -eq 1) 'nup pick -List: one found is asked about too (Enter = 1)'
+    $nhome = Join-Path $nnRoot 'home'
+    $older = Join-Path $gdir 'older.nup'
+    $o = @(Select-SquadalaAnotherGame $nkit $nhome $nstored { $older } $false $nchk @($gdir) 6>&1)
+    $said = ($o | ForEach-Object { "$_" }) -join ' | '
+    Check ("$($o[-1])" -eq $older -and $said -match 'Game files \(\.nup\) found on this PC' -and $said -match 'The one you use now') "choose: the PC's list, a file dragged in taken [$said]"
+    Check (@(Find-KitNewerNups $older $nkit (Get-SquadalaNupAnswersFile $nhome)).Count -eq 0) 'choose: an older file chosen on purpose -> the newer ones beside it are not asked about next start'
+    Check ((Select-SquadalaAnotherGame $nkit $nhome $nstored { '1' } $false $nchk @($gdir) 6>$null) -eq '') 'choose: the one used now picked -> nothing changes'
+    $o = @(Select-SquadalaAnotherGame $nkit $nhome $nstored $null $true $nchk @($gdir) 6>&1)
+    Check ("$($o[-1])" -eq '' -and (($o -join ' ') -match 'needs a window')) 'choose: a window nobody sits at -> nothing changed, said'
+    # the start: no Squadala home or no Python on this PC -> the stored file, nothing asked (as before 0.14.1)
+    $script:SquadalaPackPython = ''
+    Check ((Resolve-SquadalaGame $nkit $nstored $null 6>$null) -eq $nstored) 'start: no Squadala home -> the stored file as before'
+    Check ((Resolve-SquadalaGame $nkit $nstored $null '' $nhome 6>$null) -eq $nstored) 'start: no Python yet -> the stored file, no question'
+} finally {
+    Remove-Item -LiteralPath $nnRoot -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 # fix-update-disk-size-0141: what 0.13 built in the kit and older Squadala versions go after a good build; the player's stay.
 $dsRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('sq-disk-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
 try {

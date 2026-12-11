@@ -9,6 +9,8 @@
 #
 #   bash start-squadala.sh                     all of the above
 #   bash start-squadala.sh --game FILE.nup     the game file, no question (also --exefs, --rebuild, --jobs N)
+#   bash start-squadala.sh --choose-game       another game file: the .nup files found on this PC in a numbered list,
+#                                              or one dragged in; kept for the next starts (Longshot 4 kits)
 #   bash start-squadala.sh --dlss              NVIDIA DLSS: asks for NVIDIA's license once, builds the game with it
 #                                              (--no-dlss: without it again)
 #   bash start-squadala.sh --fsr4              AMD FSR 4 and its native AA: builds the game with it (--no-fsr4: without
@@ -39,7 +41,7 @@ for a in "$@"; do
     if ((skip_next)); then skip_next=0; continue; fi
     case $a in
         --game | --exefs | --problem-reports) skip_next=1 ;;
-        --rebuild | --pack | --logs | --check-only | --no-update) ;;
+        --rebuild | --pack | --logs | --check-only | --no-update | --choose-game) ;;
         *) restart_args+=("$a") ;;
     esac
 done
@@ -50,6 +52,7 @@ while (($#)); do
         --pack) pack_only=1 ;;
         --game | --exefs | --jobs) build_args+=("$1" "${2-}"); shift ;;
         --rebuild | --check-only | --dlss | --no-dlss | --fsr4 | --no-fsr4) build_args+=("$1") ;;
+        --choose-game) build_args+=("$1") ;;   # (Longshot 4: longshot-install.sh; the 0.13 build: build.sh says so)
         --local)   # (start-squadala-local-coop.sh sets OOT_COOP_LOCAL_PLAYERS itself; exported, so an update's restart keeps it)
             case ${2-} in 2 | 3 | 4) export OOT_COOP_LOCAL_PLAYERS=$2 ;; *) fail 'Use: --local 2, 3 or 4' ;; esac
             shift ;;
@@ -285,6 +288,7 @@ if ((v4)); then
         case ${build_args[i]} in
             --game) install_args+=(--game "${build_args[i + 1]}"); i=$((i + 1)) ;;
             --rebuild) install_args+=(--repair) ;;
+            --choose-game) install_args+=(--choose-game) ;;
             --exefs | --jobs) i=$((i + 1)) ;;
             --check-only) exit 0 ;;
             *) warn "${build_args[i]} does nothing on Longshot 4." ;;
