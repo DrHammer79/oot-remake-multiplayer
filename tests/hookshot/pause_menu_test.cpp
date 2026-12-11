@@ -1398,8 +1398,10 @@ TEST_CASE("pause tab: Customize Link opens the customizer, its changes are asked
     CHECK(m.page() == Page::kCustomize);
     View v = m.view();
     CHECK(v.rows[0].name == "Your name");   // (the name first, then the parts)
-    CHECK(v.rows[1].kind == RowKind::kHeading);
-    CHECK(v.rows[1].name == "Tunic");
+    CHECK(v.rows[1].kind == RowKind::kNote);   // (fix-menu-help-fit-0141-2: how the colour rows work, on the page)
+    CHECK(v.rows[1].name == CoopLookMenu::kListHowTo);
+    CHECK(v.rows[2].kind == RowKind::kHeading);
+    CHECK(v.rows[2].name == "Tunic");
     CHECK(Selected(m) == "Kokiri Tunic");
     CHECK_FALSE(m.Picture().empty());
     CHECK_FALSE(m.TakeRequest());
@@ -1411,7 +1413,7 @@ TEST_CASE("pause tab: Customize Link opens the customizer, its changes are asked
     CHECK(m.look()[CoopLook::Part::boots] == 0x112233u);   // the rest as it was worn
     CHECK(m.options().colour == "red");                     // the Settings page's row agrees
     // The mouse: a click on a part's right half.
-    m.Click(3, 1);   // Goron Tunic (Your name, Tunic, Kokiri Tunic above it)
+    m.Click(4, 1);   // Goron Tunic (Your name, the note, Tunic, Kokiri Tunic above it)
     CHECK(m.look()[CoopLook::Part::goron_tunic] == CoopColors::Parse("red"));
     m.Press(Input::kBack);
     CHECK(m.page() == Page::kMain);
@@ -2208,11 +2210,28 @@ TEST_CASE("pause tab: Customize Link with a Character Select character picked sa
     REQUIRE(Selected(m) == "Kokiri Tunic");
     const std::string own = m.view().help;
     CHECK_FALSE(own.empty());
+    const std::size_t rows = m.view().rows.size();
     m.SetCharacter(true);
-    CHECK(m.view().help == own + " " + Menu::kCharacterNote);   // after the row's own help
-    CHECK(m.view().rows[0].name == "Your name");   // the rows stay as they are
+    // (fix-menu-help-fit-0141-2: said once on the page, two note lines under how the rows work; the row's own help
+    // stays as it is, so it fits the - page's 4 lines)
+    View v = m.view();
+    CHECK(v.help == own);
+    CHECK(v.rows[0].name == "Your name");   // the rows stay as they are
+    REQUIRE(v.rows.size() == rows + 2);
+    CHECK(v.rows[1].name == CoopLookMenu::kListHowTo);
+    CHECK(v.rows[2].kind == RowKind::kNote);
+    CHECK(v.rows[2].name == Menu::kCharacterNote);
+    CHECK(v.rows[3].name == Menu::kCharacterOwnNote);
+    CHECK(Selected(m) == "Kokiri Tunic");   // (the row picked stays picked)
+    for (const char* note : {Menu::kCharacterNote, Menu::kCharacterOwnNote}) CHECK(std::string(note).size() <= 46);
+    m.Press(Input::kDown);
+    CHECK(Selected(m) == "Goron Tunic");
     m.SetCharacter(false);
-    CHECK(m.view().help == own);
+    CHECK(m.view().rows.size() == rows);
+    CHECK(Selected(m) == "Goron Tunic");
+    m.Press(Input::kUp);
+    m.Press(Input::kUp);
+    CHECK(Selected(m) == "Your name");   // (Up from the first part, past the notes)
 }
 
 TEST_CASE("pause tab: with Character Select's code in the game, Link's colours have one home: his Customize screen") {
@@ -2524,7 +2543,7 @@ TEST_CASE("pause tab: the title's Host opens on its choices, hosts on Start host
     // (hosting: Start hosting went, the cursor lands on Code, whose help warns: DMs only, it holds the address)
     m.SetSession(s);
     CHECK(Selected(m) == "Code");
-    CHECK(m.view().help.find("Share it in DMs only") != std::string::npos);
+    CHECK(m.view().help.find("in DMs only") != std::string::npos);
     s.password = "1234567890";
     m.SetSession(s);
     const std::vector<std::string> names = Names(m);

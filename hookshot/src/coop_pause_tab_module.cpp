@@ -2674,8 +2674,8 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
     at.tab = static_cast<MinusPage>(tab), at.list = in_list, at.typing = !v.typing_lines.empty();
     at.menu = menu_help;
     const std::string help_en = MinusHelp(at);
-    // (a help past the caption's 4 lines: a page at a time, never cut with "...", HelpPager. Kept in P1: 56 menu helps
-    // (en + zh) still take more than 4 lines, i18n_test "help pages"; the timer goes when they are shortened)
+    // (a help past the caption's 4 lines: a page at a time, never cut with "...", HelpPager. Since fix-menu-help-fit-0141
+    // every help of ours fits the 4 lines (i18n_test "help pages"), so the pager only turns a mod's own long About)
     std::string help;
     {
         static std::mutex pager_mutex;
