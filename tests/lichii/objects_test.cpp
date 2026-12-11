@@ -3302,18 +3302,21 @@ TEST_CASE("objects: a Gold Skulltula shaken out of a tree is announced and copie
     relayed.player_number = 1;
     b.Receive(relayed);
     Tick(b, 5300 * kMs, {}, 2);
+    Tick(b, 5400 * kMs, {}, 2);
+    CHECK(b.Creates().empty());  // held until our Link was near for kEncounterWaitUs (no Link read: near)
+    Tick(b, 5400 * kMs + kEncounterWaitUs, {}, 2);
     auto creates = b.Creates();
     REQUIRE(creates.size() == 1);
     CHECK(creates[0].position[0] == doctest::Approx(9.0f));
     CHECK(b.OwnerOf(id) == 1);
     b.Bind({{creates[0].key, 0x900}});
-    Tick(b, 5400 * kMs, {Enemy(0x900, ~0ULL, 1, 9.0f, "Enemy_Skulltula_Gold")}, 2);
+    Tick(b, 5500 * kMs + kEncounterWaitUs, {Enemy(0x900, ~0ULL, 1, 9.0f, "Enemy_Skulltula_Gold")}, 2);
     REQUIRE(b.IdOf(0x900));
     CHECK(*b.IdOf(0x900) == id);
 
     // B shakes the same tree: its own one comes, the copy goes.
     b.Bind({{creates[0].key, 0x900}});
-    Tick(b, 5500 * kMs, {Enemy(0x900, ~0ULL, 1, 9.0f, "Enemy_Skulltula_Gold"),
+    Tick(b, 5600 * kMs + kEncounterWaitUs, {Enemy(0x900, ~0ULL, 1, 9.0f, "Enemy_Skulltula_Gold"),
                          Enemy(0x950, kHash, 1, 9.0f, "Enemy_Skulltula_Gold")}, 2);
     CHECK(*b.IdOf(0x950) == id);
     CHECK_FALSE(b.IdOf(0x900));
@@ -3344,13 +3347,16 @@ TEST_CASE("objects: skulltula-0118, a taken Gold Skulltula leaves no copy and is
     Tick(b, 0, {}, 2);
     b.Receive(relayed);
     Tick(b, 100 * kMs, {}, 2);
+    Tick(b, 150 * kMs, {}, 2);
+    Tick(b, 150 * kMs + kEncounterWaitUs, {}, 2);  // held as an encounter first (gold-skull)
+    constexpr std::uint64_t kW = kEncounterWaitUs;
     auto creates = b.Creates();
     REQUIRE(creates.size() == 1);
     b.Bind({{creates[0].key, 0x900}});
-    Tick(b, 200 * kMs, {Enemy(0x900, ~0ULL, 1, 9.0f, "Enemy_Skulltula_Gold")}, 2);
+    Tick(b, 200 * kMs + kW, {Enemy(0x900, ~0ULL, 1, 9.0f, "Enemy_Skulltula_Gold")}, 2);
     REQUIRE(b.IdOf(0x900));
     b.Take(kHash + 2);
-    Tick(b, 300 * kMs, {Enemy(0x900, ~0ULL, 1, 9.0f, "Enemy_Skulltula_Gold")}, 2);
+    Tick(b, 300 * kMs + kW, {Enemy(0x900, ~0ULL, 1, 9.0f, "Enemy_Skulltula_Gold")}, 2);
     CHECK(b.IsGoldTaken(kHash));
     CHECK(b.Taken(kHash));
     REQUIRE(b.Creates().size() == 1);
@@ -3358,9 +3364,10 @@ TEST_CASE("objects: skulltula-0118, a taken Gold Skulltula leaves no copy and is
     CHECK(b.Creates()[0].remakes == 0);
 
     // The server names it again (a reload, a late entry): no new copy.
-    Tick(b, 400 * kMs, {}, 2);
+    Tick(b, 400 * kMs + kW, {}, 2);
     b.Receive(relayed);
-    Tick(b, 500 * kMs, {}, 2);
+    Tick(b, 500 * kMs + kW, {}, 2);
+    Tick(b, 600 * kMs + 2 * kW, {}, 2);
     for (const auto& c : b.Creates()) {
         CHECK(c.removed);
     }
@@ -3418,17 +3425,71 @@ TEST_CASE("objects: the copy of an announced Gold Skulltula seen before it is bo
     relayed.state.position = proto::Vec3{9.0f, 0.0f, 0.0f};
     b.Receive(relayed);
     Tick(b, 100 * kMs, {}, 2);
+    Tick(b, 120 * kMs, {}, 2);
+    Tick(b, 120 * kMs + kEncounterWaitUs, {}, 2);  // held as an encounter first (gold-skull)
     const auto creates = b.Creates();
     REQUIRE(creates.size() == 1);
     // On the list, not bound yet: not ours, nothing sent for it.
-    const auto early = Tick(b, 150 * kMs, {Enemy(0x900, ~0ULL, 1, 9.0f, "Enemy_Skulltula_Gold")}, 2);
+    const auto early = Tick(b, 150 * kMs + kEncounterWaitUs, {Enemy(0x900, ~0ULL, 1, 9.0f, "Enemy_Skulltula_Gold")}, 2);
     CHECK_FALSE(b.IdOf(0x900));
     CHECK(All<proto::ObjectSpawn>(early).empty());
     // Bound: the copy has the placed id.
     b.Bind({{creates[0].key, 0x900}});
-    Tick(b, 200 * kMs, {Enemy(0x900, ~0ULL, 1, 9.0f, "Enemy_Skulltula_Gold")}, 2);
+    Tick(b, 200 * kMs + kEncounterWaitUs, {Enemy(0x900, ~0ULL, 1, 9.0f, "Enemy_Skulltula_Gold")}, 2);
     REQUIRE(b.IdOf(0x900));
     CHECK(*b.IdOf(0x900) == id);
+}
+
+TEST_CASE("objects: gold-skull, a Gold Skulltula another game streamed in late is copied only near our Link") {
+    // NEXT2-63 (Forest Temple, A hosts): B announced two Gold Skulltulas its rooms streamed in late; A copied them at
+    // once in rooms its Link never loaded and kept them after B's rooms unloaded (3 on A, 1 on B).
+    constexpr std::uint64_t kHash = 0x6789388e9fb9c92cULL;
+    const proto::ObjectId id{proto::ObjectKind::placed, 0, kHash};
+    proto::ObjectSpawn relayed;
+    relayed.id = id;
+    relayed.actor = "Enemy_Skulltula_Gold";
+    relayed.player_number = 2;
+    relayed.state.position = proto::Vec3{60.0f, 0.0f, 0.0f};
+    proto::ObjectSample sample;
+    sample.player_number = 2;
+    sample.id = id;
+    sample.state.position = proto::Vec3{60.0f, 0.0f, 0.0f};
+
+    // Our Link 60 m away: held while B still has it, no copy.
+    Sync a;
+    a.SetPlayer(proto::Vec3{0.0f, 0.0f, 0.0f});
+    Tick(a, 0, {}, 1);
+    a.Receive(relayed);
+    std::uint64_t t = 100 * kMs;
+    for (int i = 0; i < 6; ++i, t += 500 * kMs) {
+        a.Receive(sample);
+        Tick(a, t, {}, 1);
+    }
+    CHECK(a.Creates().empty());
+    // B's room unloaded (its samples stopped): dropped. Our Link walks there later: still no copy.
+    t += kEncounterStaleUs;
+    Tick(a, t, {}, 1);
+    a.SetPlayer(proto::Vec3{58.0f, 0.0f, 0.0f});
+    for (int i = 0; i < 4; ++i, t += 500 * kMs) {
+        Tick(a, t, {}, 1);
+    }
+    CHECK(a.Creates().empty());
+
+    // Joined after the owner was in the room (the extra check): the server names it at our entry, our own one
+    // streams in as our Link nears it and takes the id; no copy.
+    Sync c;
+    c.SetPlayer(proto::Vec3{50.0f, 0.0f, 0.0f});
+    Tick(c, 0, {}, 1);
+    c.Receive(relayed);
+    c.Receive(sample);
+    Tick(c, 100 * kMs, {}, 1);
+    c.Receive(sample);
+    Tick(c, 600 * kMs, {Enemy(0x300, kHash, 1, 60.0f, "Enemy_Skulltula_Gold")}, 1);
+    c.Receive(sample);
+    Tick(c, 600 * kMs + kEncounterWaitUs, {Enemy(0x300, kHash, 1, 60.0f, "Enemy_Skulltula_Gold")}, 1);
+    CHECK(c.Creates().empty());
+    REQUIRE(c.IdOf(0x300));
+    CHECK(*c.IdOf(0x300) == id);
 }
 
 TEST_CASE("objects: an announced Gold Skulltula this save has already taken is not copied") {
