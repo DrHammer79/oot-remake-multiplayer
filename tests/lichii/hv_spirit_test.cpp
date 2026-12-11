@@ -5,7 +5,6 @@
 #include <string>
 #include <vector>
 
-#include "coop_boss.h"
 #include "coop_enemy_forms.h"
 #include "coop_form_copies.h"
 #include "coop_hv_life.h"
@@ -324,44 +323,6 @@ TEST_CASE("hv spirit: villain, hero, villain, hero: the other game shows our Lin
     }
 }
 
-// fix-hv-spirit (lane NEXT2-105): X and B never changed the spirit's height, as the speed's y set on our own Link is
-// taken over by his walk. The height now moves by place and is held.
-TEST_CASE("hv spirit: X rises and B sinks by place, and the height is held") {
-    sp::Height h;
-    CoopDbno::Vec3 at{1.0f, 100.0f, 2.0f};
-    CHECK_FALSE(h.Step(at, false, false, 16).has_value());  // nothing asked, nothing held: no move
-    // X held one second (in frames of 16 ms): 4 m up, each frame from the height held, wherever the walk put him.
-    std::optional<float> y;
-    for (int i = 0; i < 62; ++i) {
-        y = h.Step(at, true, false, 16);
-    }
-    REQUIRE(y.has_value());
-    CHECK(*y == doctest::Approx(100.0f + sp::kRiseMps * 0.992f).epsilon(0.001));
-    // Let go: the walk dropped him back to the floor; the height held is put back.
-    const auto back = h.Step(at, false, false, 16);
-    REQUIRE(back.has_value());
-    CHECK(*back == doctest::Approx(*y));
-    at[1] = *back;
-    CHECK_FALSE(h.Step(at, false, false, 16).has_value());  // there: no move
-    // A long frame rises no more than kRiseStepMaxMs.
-    const auto hitch = h.Step(at, true, false, 1000);
-    REQUIRE(hitch.has_value());
-    CHECK(*hitch - at[1] == doctest::Approx(sp::kRiseMps * sp::kRiseStepMaxMs / 1000.0f));
-    // B sinks; a floor that holds him: the sink goes on from his own height, not from under the floor.
-    h.Reset();
-    at = {1.0f, 100.0f, 2.0f};
-    h.Step(at, false, true, 16);
-    for (int i = 0; i < 30; ++i) {
-        h.Step(at, false, true, 16);
-    }
-    REQUIRE(h.Held().has_value());
-    CHECK(*h.Held() > at[1] - 0.1f);
-    // A hop or a door (far in one frame): the height there is the new start, no pull back to the old one.
-    h.Reset();
-    h.Step({0.0f, 100.0f, 0.0f}, true, false, 16);
-    CHECK_FALSE(h.Step({20.0f, 50.0f, 0.0f}, false, false, 16).has_value());
-}
-
 TEST_CASE("hv spirit: a frame with no place keeps our fairy, only leaving the spirit clears it") {
     CHECK(sp::FairyStepOf(true, true, false) == sp::FairyStep::show);
     CHECK(sp::FairyStepOf(true, true, true) == sp::FairyStep::show);
@@ -400,14 +361,4 @@ TEST_CASE("hv spirit: pushed into a wall and sliding along it is said stuck once
                          .has_value();
     }
     CHECK(any);
-}
-
-// fix-hv-barrier2 (lane NEXT2-114: 13133 moves in B's log, the stick's way taken back each frame): the held height's
-// move keeps x and z where our Link is when it is written, not where he was when it was asked.
-TEST_CASE("hv spirit: a height move keeps the x and z our Link has when it is written") {
-    const CoopBoss::Vec now{-4.3f, 120.65f, -102.8f};
-    const CoopBoss::Vec to = CoopBoss::HeightMove(now, 121.72f);
-    CHECK(to.x == doctest::Approx(-4.3f));
-    CHECK(to.y == doctest::Approx(121.72f));
-    CHECK(to.z == doctest::Approx(-102.8f));
 }

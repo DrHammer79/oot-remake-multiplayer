@@ -181,14 +181,11 @@ feeds them is MVP step 3.
    between hops (3 s; 0 is none).
 3. **Flight**: free in all directions, 7 m/s along the camera's ground and 4 m/s up or down. Walls, floors and
    ceilings stay solid, because it is Link's own controller that flies: its gravity scale is 0 (the game's
-   `SetGravityScale`, as for a carried player) and its speed is set each frame **[game, U14]**. The height is not
-   the speed's: Link's own walk sets his speed again every frame, so a speed's y never moved him (lane run, X and B
-   held: the height stayed). X and B move his place up or down at 4 m/s through the game's setter (the door pass's
-   move), and the height reached is held while a spirit (put back when the walk drops him, taken again after a hop,
-   a door or a load) **[game]**. The held height's move sets the height alone: x and z are read as the move is
-   written, so it never takes back the way the stick flew him (fix-hv-barrier2: it wrote the x and z of the frame it
-   was asked in, every frame, and the spirit crept at about 1 m/s). Asking to move (stick, X or B) while making less
-   than a quarter of that way for 1.5 s logs one "hv spirit: stuck at" line, sliding along a wall included.
+   `SetGravityScale`, as for a carried player), its controller is in the game's Free move state as under a form (issue
+   415: in the ground state the game kept him on the floor and X and B did nothing) and its speed is set each frame,
+   X and B as its y **[game, U14]**. Let go, the speed's y is 0 and the height stays. Asking to move (stick, X or B)
+   while making less than a quarter of that way for 1.5 s logs one "hv spirit: stuck at" line, sliding along a wall
+   included. A load is no end of the spirit: our fairy stays put for the others until it really ends.
    Gravity is the game's again in an enemy, on a ladder or crawl, and as a Hero.
 4. **Falls cost nothing**: flying into a void, lava or deep water never takes life from a spirit (its life is put
    back) or a Villain life (the server counts only beaten enemies), and it goes back to a Hero **[game, U11]**.

@@ -329,9 +329,6 @@ struct Game {
     int vertical = 0;              // fix-hv-spirit-415-0141: X held (1), B held (-1), neither (0)
     std::uint64_t hold_ms = 0;     // ... since
     std::optional<float> hold_y;   // ... our Link's height then
-    sp::Height height;
-    std::uint64_t height_ms = 0;  // the last height step (0: none yet)
-    bool rising = false;          // X or B held (said once a press, with the height reached)
     // fix-hv-barrier (lane NEXT2-110: the spirit held at every height by something unseen): the stick or X/B asks to
     // move and our Link makes little of that way (sp::Stuck): said once with what the lane needs.
     sp::Stuck stuck;
@@ -446,14 +443,14 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
         }
     }
 
-    // Flight: the stick along the camera's ground. X up and B down are the height's (below), by place: the speed's
-    // y never moved our Link (sp::Height).
+    // Flight: the stick along the camera's ground, X up, B down (the controller in the Free move state flies the
+    // speed's y; fix-pr-416-420-428-on-dev: no place move for the height, so floors and ceilings stay solid).
     proto::Vec3 velocity{};
     if (active) {
         const float yaw = CoopFormCamera::LatestViewYaw().value_or(0.0f);
         velocity = sp::Velocity(static_cast<float>(s.stick_x.load(std::memory_order_relaxed)) / pad::kStickMax,
                                 static_cast<float>(s.stick_y.load(std::memory_order_relaxed)) / pad::kStickMax,
-                                std::sin(yaw), std::cos(yaw), false, false);
+                                std::sin(yaw), std::cos(yaw), asks.up, asks.down);
     }
     std::vector<sp::Door> doors;
     {
@@ -465,52 +462,27 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
     }
 
     // Doors: flying at one, through it.
-    bool moved = false;
     if (active && in.free && now - g.door_at_ms >= kDoorGapMs) {
         for (const sp::Door& d : doors) {
             const auto to = sp::PassDoor(d, *position, velocity, false);  // (no Hero-in-boss-room state yet)
             if (to && CoopBoss::MoveLink(system, main_base, CoopBoss::Vec{(*to)[0], (*to)[1], (*to)[2]})) {
                 g.door_at_ms = now;
-                moved = true;
                 Say("through a door");
                 break;
             }
         }
     }
 
-    // The height: X rises, B sinks, and the height reached is held.
-    if (active && in.free && !g.hop_asked) {
-        const std::uint64_t dt = g.height_ms != 0 ? now - std::min(now, g.height_ms) : 0;
-        g.height_ms = now;
-        const auto y = g.height.Step(*position, asks.up, asks.down, dt);
-        if (y && !moved) {
-            // (fix-hv-barrier2: the height alone; x and z stay where the stick has taken him by then)
-            CoopBoss::MoveLinkHeight(system, main_base, *y);
-        }
-        const bool rising = asks.up != asks.down;
-        if (rising != g.rising) {
-            g.rising = rising;
-            Say(fmt::format("height: {} at y {:.2f}{}", rising ? (asks.up ? "rise" : "sink") : "held", (*position)[1],
-                            g.height.Held() ? fmt::format(" (held {:.2f})", *g.height.Held()) : std::string()));
-        }
-    } else {
-        g.height.Reset();
-        g.height_ms = 0;
-        g.rising = false;
-    }
-
     // Held while asking to move (fix-hv-barrier, fix-hv-barrier2): one line, with what holds the spirit there.
-    const proto::Vec3 asked{velocity[0], asks.up == asks.down ? 0.0f : asks.up ? sp::kRiseMps : -sp::kRiseMps,
-                            velocity[2]};
+    const proto::Vec3 asked = velocity;  // (the stick along the ground, X or B as y)
     if (active && position) {
         if (const auto held_ms = g.stuck.Step(now, *position, asked)) {
             const auto& p = *position;
             Say(fmt::format("stuck at ({:.2f}, {:.2f}, {:.2f}) for {} ms: asks ({:.1f}, {:.1f}, {:.1f}) m/s, {}, free {}, "
-                            "hop under way {}, teleport under way {}, held height {}",
+                            "hop under way {}, teleport under way {}",
                             p[0], p[1], p[2], *held_ms, asked[0], asked[1], asked[2],
                             asks.up ? "X held" : asks.down ? "B held" : "no X/B", free ? "yes" : "no",
-                            g.hop_asked ? "yes" : "no", CoopTeleport::Underway() ? "yes" : "no",
-                            g.height.Held() ? fmt::format("{:.2f}", *g.height.Held()) : std::string("none")));
+                            g.hop_asked ? "yes" : "no", CoopTeleport::Underway() ? "yes" : "no"));
         }
     } else {
         g.stuck.Reset();
