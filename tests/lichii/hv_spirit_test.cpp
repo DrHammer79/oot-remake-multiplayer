@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <doctest/doctest.h>
 
+#include <set>
+#include <string>
 #include <vector>
 
 #include "coop_enemy_forms.h"
@@ -325,4 +327,44 @@ TEST_CASE("hv spirit: a frame with no place keeps our fairy, only leaving the sp
     CHECK(sp::FairyStepOf(true, false, true) == sp::FairyStep::keep);  // a load: was "no longer a spirit" each frame
     CHECK(sp::FairyStepOf(false, true, true) == sp::FairyStep::clear);
     CHECK(sp::FairyStepOf(false, false, false) == sp::FairyStep::keep);
+}
+
+// fix-hv-reshow: /side villain, hero, villain, hero with Enemy forms off. Our fairy's PLAYER_FORM is said off when
+// each spirit ends, so the other game stops hiding our Link both times (before: the second hero stayed hidden).
+TEST_CASE("hv spirit: villain, hero, villain, hero: the other game shows our Link again each time") {
+    namespace fc = CoopFormCopies;
+    fc::Sender sender;     // our game (B)
+    fc::Copies copies;     // the other game (A)
+    fc::Sender::Ours ours;  // CoopFormCopiesGame::SetOurs's state: only the spirit sets it (Enemy forms off)
+    const std::string scene = "FireTemple";
+    const std::set<std::string> pack{std::string(fc::kSpiritActor)};
+    std::uint64_t now = 1000;
+    std::uint32_t spells = 0;
+    std::uint32_t epoch = 0;
+    bool was_active = false;
+    auto frame = [&](bool villain) {
+        const bool active = sp::SpiritOn(villain, false, false, false);
+        if (active && !was_active) epoch = 0x40000000u + ++spells;
+        switch (sp::FairyOursStep(active, was_active, false)) {
+            case sp::FairyOurs::on: ours = {true, epoch, std::string(fc::kSpiritKind), scene}; break;
+            case sp::FairyOurs::off: ours = {false, 0, {}, scene}; break;
+            case sp::FairyOurs::leave: break;
+        }
+        was_active = active;
+        auto out = sender.Tick(ours, false, now);
+        if (out.form) {
+            out.form->player_number = 2;
+            copies.Form(*out.form, now);
+        }
+        for (const auto& w : copies.Plan(scene, pack, now, nullptr, {})) copies.Live(w.player, w.epoch, true);
+        now += 100;
+        return copies.HideLinkOf().contains(2);
+    };
+    for (int round = 0; round < 2; ++round) {
+        CAPTURE(round);
+        frame(true);
+        CHECK(frame(true));    // a Villain: their Link hidden behind the fairy
+        frame(false);
+        CHECK_FALSE(frame(false));  // a Hero again: shown
+    }
 }
