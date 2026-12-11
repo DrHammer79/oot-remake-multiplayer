@@ -205,12 +205,19 @@ std::string KeyName(std::uint32_t vk) {
 std::string TurnedOnTip(const Settings& s) {
     switch (s.mode) {
     case coop::voice::Mode::open_mic:
-        return "Voice chat on: open mic (change to push-to-talk in Settings)";
+        return "Voice chat on: open mic (on speakers use headphones, or push to talk in Settings)";
     case coop::voice::Mode::push_to_talk:
         return "Voice chat on: hold " + KeyName(s.key) + " to talk (change to open mic in Settings)";
     default:
         return {};
     }
+}
+
+Settings ForLocalSeat(Settings s, int player) {
+    if (player >= 2) {
+        s.mode = coop::voice::Mode::off;
+    }
+    return s;
 }
 
 Icon IconFor(bool voice_on, bool muted, bool active, bool self) {
@@ -348,6 +355,7 @@ bool g_mic_on = false;
 std::atomic<bool> g_mic_open{false};   // g_mic_on for any thread (MicOpen: our own HUD line's "mic on")
 std::atomic<bool> g_host_muted{false};   // the host muted our voice (SetHostMuted)
 bool g_tip_given = false;   // the turned-on tip: once a run
+int g_local_seat = 0;       // SetLocalSeat: 2 to 9, this PC's local co-op player whose voice is off for the run
 std::string g_notice;       // for the chat (TakeNotice)
 std::string g_mic_notice;   // the chosen microphone not connected at the start (TakeNotice, after g_notice)
 bool g_mic_checked = false; // (whether it is there: looked once, when voice is first on with one chosen)
@@ -477,7 +485,7 @@ namespace {
 
 // Under g_mutex, after ReadSettingsOnce.
 void SetLocked(const Settings& settings) {
-    Settings next = settings;
+    Settings next = ForLocalSeat(settings, g_local_seat);   // (a local seat's settings rows write the kit's file only)
     next.test = g_settings.test;  // the test switch is the start's, never the menu's
     if (next == g_settings) {
         return;
@@ -524,6 +532,24 @@ void SetMode(coop::voice::Mode mode) {
     Settings next = g_settings;
     next.mode = mode;
     SetLocked(next);
+}
+
+void SetLocalSeat(int player) {
+    std::lock_guard lock(g_mutex);
+    ReadSettingsOnce();
+    if (player < 2 || g_local_seat >= 2) {
+        return;
+    }
+    g_local_seat = player;
+    const Settings next = ForLocalSeat(g_settings, player);
+    if (next != g_settings) {
+        g_settings = next;
+        if (auto* e = g_engine.load()) {
+            e->configure(EngineSettings(g_settings, g_camera_known));
+        }
+    }
+    LOG_INFO(Core, "coop: voice: off in this game: player {} of this PC's local co-op (game 1 has the microphone and "
+                   "plays the voices, so nobody is heard twice)", player);
 }
 
 void SetMicrophone(const std::string& name) {

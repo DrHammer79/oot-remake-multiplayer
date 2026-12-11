@@ -140,8 +140,14 @@ struct SilenceWatch {
 // push-to-talk key".
 std::string KeyName(std::uint32_t vk);
 // The chat's tip when voice chat is turned on (once a run): "Voice chat on:
-// open mic (change to push-to-talk in Settings)"; "" when off.
+// open mic (on speakers use headphones, or push to talk in Settings)" (design-voice-linux P2: open mic's echo is
+// the speakers' sound coming back); "" when off.
 std::string TurnedOnTip(const Settings& s);
+// Local co-op with one game per player on this PC (design-voice-linux P2, owner question 3: voice only in game 1):
+// player 2 to 9's game has voice off for the run, whatever the kit's coop-options.ini or the settings rows say, so
+// this PC's one microphone is opened by game 1 alone and a remote voice is heard once, not once per game. player 0
+// or 1: s as it is.
+Settings ForLocalSeat(Settings s, int player);
 
 // The voice icon by a name in the player HUD (docs/voice.md, "Who is
 // talking"). Voice off here: none for anyone (nothing is heard or sent).
@@ -210,6 +216,9 @@ bool Enabled();
 void SetEnabled(bool on);
 // The Voice mode row (and On/Off together): off, open mic or push to talk.
 void SetMode(coop::voice::Mode mode);
+// This game is player `player` (2 to 9) of this PC's local co-op (CoopLocalStart::LocalSeat): voice off for the
+// run (ForLocalSeat), said once in the log; every later Set/SetEnabled/SetMode keeps it off. 0 or 1: nothing.
+void SetLocalSeat(int player);
 // The settings screen's Microphone row: the microphones there now by their
 // names (MicName; none opened), or none at all when this game cannot choose
 // one for the voice (an older patch 0009: Longshot's Insert menu chooses).

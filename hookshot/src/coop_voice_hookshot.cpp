@@ -11,12 +11,14 @@
 #include <optional>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
 #include <span>
 #include <string>
 #include <vector>
 
 #include "coop_hookshot.h"
+#include "coop_local_start.h"
 #include "coop_longshot_settings.h"
 #include "coop_voice.h"
 #include "coop_voice_table.h"
@@ -171,6 +173,11 @@ COOP_HOOKSHOT_EXPORT int hos_coop_voice_attach(const HosCoopVoiceApi* api) {
         b.codecs.decoder = [] { return std::make_unique<VoiceDecoder>(); };
         b.now_us = [] { return g_voice->now_us(); };
         b.key_down = KeyDown;
+        // design-voice-linux P2: player 2..9 of this PC's local co-op (its v4 profile, as coop_pause.cpp ThisLocalSeat
+        // and the restart rule read it): voice off for the run, game 1 has the microphone and plays the voices.
+        if (const char* profile = std::getenv(CoopLocalStart::kProfileEnv); CoopLocalStart::LocalSeat(profile)) {
+            CoopVoice::SetLocalSeat(CoopLocalStart::PlayerOfProfile(profile));
+        }
         if (CoopVoiceTable::HasMicChoose(api)) {   // (by its own end: a later field never hides it)
             b.mic_list = MicList;
             b.mic_choose = [](const std::string& name) { g_voice->mic_choose(name.c_str()); };
