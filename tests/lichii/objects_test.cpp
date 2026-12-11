@@ -11418,6 +11418,8 @@ TEST_CASE("objects: S4: the orders root of a boss part is found for an own_owner
     const BossPartOrders other{{{1, BossOrders{1, {}}}}};
     CHECK(CoopObjects::PartOrdersKey(one) != CoopObjects::PartOrdersKey(two));
     CHECK(CoopObjects::PartOrdersKey(one) != CoopObjects::PartOrdersKey(other));
+}
+
 // sync-address-reuse: the game can free an actor and make another at the same address with no walk between (row 172,
 // proven at a scene change). Sync keys objects by address: another name or placement hash there is a new actor.
 TEST_CASE("objects: another actor at the address of one said dead is a new actor, listed and not deleted") {
@@ -11573,4 +11575,23 @@ TEST_CASE("objects: another actor at the address of a copy we are deleting is no
     CHECK(sync.IdOf(0x100)->value == 0x22);
     Tick(sync, 50 * kMs, {bat}, 2);
     CHECK(sync.Removes().empty());
+}
+
+TEST_CASE("objects: a new pot at an old pot's address is a new object, not the old one's copy (pot-life)") {
+    // NEXT2-57 (Fire Temple): A broke one pot, and B's game broke two more nobody hit. A pot went and another
+    // came in at the same address between two walks: the entry kept the old pot's id, so the owner's life 0
+    // for the old pot was written into the new one, whose break went back to A.
+    Sync sync;
+    const std::string pot = "Obj_Pot_A_03";
+    Tick(sync, 0, {Enemy(0x100, 0x11, 1, 0.0f, pot)}, 2);
+    const proto::ObjectId old_id = *sync.IdOf(0x100);
+    Own(sync, old_id, 1, 1);
+    // Another pot (placement 0x22) at the same address in the very next walk (held one walk as a miss), and
+    // the owner's life 0 for the old pot (broken there) in that same walk: nothing is written into the new one.
+    sync.Receive(LifeSample(old_id, 0, 1));
+    CHECK(Tick(sync, 10 * kMs, {Enemy(0x100, 0x22, 1, 5.0f, pot)}, 2).writes.empty());
+    sync.Receive(LifeSample(old_id, 0, 1));
+    CHECK(Tick(sync, 20 * kMs, {Enemy(0x100, 0x22, 1, 5.0f, pot)}, 2).writes.empty());
+    REQUIRE(sync.IdOf(0x100).has_value());
+    CHECK(sync.IdOf(0x100)->value == 0x22);
 }

@@ -33,7 +33,7 @@ State on `main` at 99332d9 (chunk 4 merged, protocol 6). Later branches changed 
 
 | Object | Actors (romfs) | Path | Live | Proven | Risk if not shared live | P |
 |---|---|---|---|---|---|---|
-| Pots | `Obj_Pot_*` (15), `Obj_ShadowTemple_SkullPot_*`, `Obj_Gerudo_HorsebackArcheryPot_*` | objects (life) + world `WORLD_BREAK` | ? | unit | Two drops, or a pot whole on one screen. A Shadow Temple skull pot holding a key is a *keys* row, kept, not removed | P2 |
+| Pots | `Obj_Pot_*` (15), `Obj_ShadowTemple_SkullPot_*`, `Obj_Gerudo_HorsebackArcheryPot_*` | objects (life) + world `WORLD_BREAK` | ? | unit | Two drops, or a pot whole on one screen. One hit broke every pot in a room (NEXT2-57): a new pot at an old pot's address took the old one's life; fixed by the kept-address rule (objects.md, `pot-life`), unit only. A Shadow Temple skull pot holding a key is a *keys* row, kept, not removed | P2 |
 | Crates | `Obj_BrokenBox_*` (5) | objects + world | live (4.6 s late) | game (`pots`, 2026-11-09, 3 runs) | - | P3 |
 | Liftable rocks | `Obj_LiftRock_*` (7) | objects (gone near Link) + world | live | game (`rock`, thrown; chunk 3 lift) | Carried rock not seen moving | P2 |
 | Bomb and hammer rocks | `Obj_BrokenRock_*`, `Obj_*_BrokenRock_*`, `Obj_Common_Fragment_Broken*Rock` | objects + world; dungeon ones also *keys* + *take* | ? | unit | A rock that blocks a path (Dodongo, Death Mountain): open in A, closed in B. B can bomb its own | **P1** where it blocks a path B cannot open itself (no bombs yet) |

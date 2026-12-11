@@ -3726,7 +3726,17 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
 
     self_ = self;
     HoldEncounters(now_us);
+    const std::size_t applied_from = writes.size();
     Apply(self, now_us, send, writes);
+    // pot-life (NEXT2-57): an address whose replace is held this walk shows another actor already. A life the
+    // old object's owner sent is not written into it (a pot broken in one game broke the pot that took its place
+    // in ours, and that break went back to the others).
+    writes.erase(std::remove_if(writes.begin() + static_cast<std::ptrdiff_t>(applied_from), writes.end(),
+                                [this](const LifeWrite& w) {
+                                    const auto it = objects_.find(w.address);
+                                    return it != objects_.end() && it->second.replace_held;
+                                }),
+                 writes.end());
     // Copies their owner saw die that are still here after the grace.
     dead_.clear();
     for (auto& [address, o] : objects_) {
