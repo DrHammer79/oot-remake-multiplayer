@@ -5871,6 +5871,7 @@ COOP_HOOKSHOT_EXPORT void hos_coop_game_screen(void* ctx, uint64_t screen) noexc
     static CoopBoundary::Site site{"hos_coop_game_screen"};
     CoopExportGuard::Guard(site, [&] {
         if (g_on) {
+            CoopPlaytest::NoteScreen(screen);   // (the bridge's `screen` state member; nothing while the bridge is off)
             CoopMapPage::HudUpdate(ctx, g_api, screen);   // fix-crash-dodongo-0140: the minimap MapIn fallback's play
             CoopPauseTab::OnScreen(ctx, screen);
             // Row 462: the kind is worked out inside CoopPauseWorld::OnScreen's turn (one thread at a time).
