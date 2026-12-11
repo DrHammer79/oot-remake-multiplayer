@@ -1155,7 +1155,7 @@ inline constexpr int kHeartRows = 4;   // (kRows - 1: the rows a player can be o
 // past both its edges. Now a line is no wider than the page title's words box over it (pause_menu.py TITLE_SCALE: the
 // title scaled kHelpPanel / kHelpInfoBox, the game's Items page heading's share of its info box, P_InfoDeco_00), its
 // words' box PaActorName_00's T_Name_00 (kHelpNameBox wide at its scale kHelpNameScale): 824.6 of the panel's 1080,
-// so title and help are one text column inside the banner. Longer helps page (HelpPager), as before.
+// so title and help are one text column inside the banner. A mod's longer About pages (HelpPager); ours all fit.
 inline constexpr double kHelpPanel = 1080.0, kHelpInfoBox = 1600.0, kHelpNameBox = 2036.0, kHelpNameScale = 0.6,
                         kHelpEm = 60.0;   // (the caption's words: layout units an em)
 inline constexpr std::size_t kHelpWidth =
@@ -1166,7 +1166,8 @@ std::string HelpText(const std::string& utf8, std::size_t width_max = kHelpWidth
 // A help longer than the caption, shown whole a page at a time instead of cut with "...": the pages the Mods tab's
 // About text uses (CoopModsTab::HelpPages: each fits kHelpWidth x kHelpLines, ending at a stop or a space), the next
 // one every kHelpPageMs, round again after the last; a new help starts at its first page. Any language: the words
-// stay as they are (a shorter English line would lose its Chinese one).
+// stay as they are. Co-op's own helps all fit one page (fix-menu-help-fit-0141, i18n_test "help pages"): what still
+// pages is a mod's About (its author's words) and the title's one-line hint.
 inline constexpr std::uint64_t kHelpPageMs = 6000;
 // A help as one-line pages (the title's hint line): each at most `letters` letters of width and `bytes` bytes
 // (CoopTextFit's measure), ending at a space where one is in its second half; line ends read as spaces.

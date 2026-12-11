@@ -51,12 +51,8 @@ const std::vector<Command>& Commands();
 // The help of the main page's rows that open a page (Local co-op, Settings, Customize Link, Commands): the same words
 // on the - page's Settings and look rows (CoopPauseTab::MenuTabHelp), one source.
 inline constexpr const char* kLocalHelp = "Two players on this PC.";
-inline constexpr const char* kSettingsHelp =
-    "Your name, Link's look, how many players can join your game, voice chat, the chat key, which controller this "
-    "game reads, and players on the map.";
-inline constexpr const char* kCustomizeHelp =
-    "A colour for each part of your tunics, shields, swords, boots and gauntlets, with a picture. Your Link wears it "
-    "when you close the menu.";
+inline constexpr const char* kSettingsHelp = "Your name, Link's look, players, voice, the chat key, controls and the map.";
+inline constexpr const char* kCustomizeHelp = "A colour for each part of your gear. Left and Right try colours; A picks your own.";
 inline constexpr const char* kCommandsHelp = "The chat's commands, and the key that opens the chat.";
 // The word the play-test bridge's `menu` state member shows for a page (docs/playtest.md): "main", "host", "join",
 // "local", "settings", "commands", "customize", "find", and G2b's "your-game", "invite", "connection", "rules",
@@ -372,7 +368,7 @@ public:
     // page keeps Your name and says where the colours are; the main page's Customize Link row says it too.
     void SetSnailHome(bool on) { snail_home_ = on; }
     bool SnailHome() const { return snail_home_; }
-    static constexpr const char* kSnailHomeNote = "Link's colours are not on this page: press L until the Characters tab (the first tab of the - menu), pick Link, then Customize.";
+    static constexpr const char* kSnailHomeNote = "Link's colours are on the Characters tab: press L, pick Link, then Customize.";
     static constexpr const char* kCharacterNote =
         "A Character Select character is picked: it keeps its own colours (X on its Characters page); these colours show on Link when you pick Link again.";
     // The Find a game page's list (the Join page's first row): the games on this network or the relay's public

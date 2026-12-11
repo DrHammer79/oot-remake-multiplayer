@@ -2517,7 +2517,7 @@ TEST_CASE("pause tab: the title's Host opens on its choices, hosts on Start host
     // (hosting: Start hosting went, the cursor lands on Code, whose help warns: DMs only, it holds the address)
     m.SetSession(s);
     CHECK(Selected(m) == "Code");
-    CHECK(m.view().help.find("Share it in DMs only") != std::string::npos);
+    CHECK(m.view().help.find("in DMs only") != std::string::npos);
     s.password = "1234567890";
     m.SetSession(s);
     const std::vector<std::string> names = Names(m);
