@@ -20,8 +20,6 @@
 #include <utility>
 #include <vector>
 
-#include <fmt/format.h>
-
 #include "common/fs/path_util.h"
 #include "coop_pack_dir.h"
 #include "common/logging.h"

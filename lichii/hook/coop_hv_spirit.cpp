@@ -170,31 +170,6 @@ CoopDbno::Vec3 Velocity(float stick_x, float stick_y, float forward_x, float for
     return v;
 }
 
-std::optional<float> Height::Step(const CoopDbno::Vec3& at, bool up, bool down, std::uint64_t dt_ms) {
-    if (last_) {
-        const float dx = at[0] - (*last_)[0], dy = at[1] - (*last_)[1], dz = at[2] - (*last_)[2];
-        if (dx * dx + dy * dy + dz * dz > kHeightJumpM * kHeightJumpM) {
-            held_.reset();  // (a hop, a door, a load: the height there is the new start)
-        }
-    }
-    last_ = at;
-    const float rise = (up ? kRiseMps : 0.0f) - (down ? kRiseMps : 0.0f);
-    if (rise != 0.0f) {
-        float from = held_.value_or(at[1]);
-        if (rise < 0.0f && at[1] > from + kHeightNearM) {
-            from = at[1];  // (a floor held the sink: go on from where he is, not from under it)
-        }
-        held_ = from + rise * static_cast<float>(std::min(dt_ms, kRiseStepMaxMs)) / 1000.0f;
-    }
-    if (!held_) return std::nullopt;
-    if (at[1] > *held_ + kHeightNearM && rise == 0.0f) {
-        held_ = at[1];  // (a slope or a step lifted him: that is the height now)
-        return std::nullopt;
-    }
-    if (std::abs(at[1] - *held_) <= kHeightNearM) return std::nullopt;
-    return held_;
-}
-
 std::optional<CoopDbno::Vec3> PassDoor(const Door& door, const CoopDbno::Vec3& at, const CoopDbno::Vec3& asked,
                                        bool hero_in_boss_room) {
     const float dx = at[0] - door.foot[0];
