@@ -479,6 +479,20 @@ try {
     Set-KitLocalEnvironment 3 27561 'pw' 30
     Check (-not $env:OOT_COOP_LOCAL_HOST -and -not $env:LICHII_COOP_PAD -and -not $env:LICHII_COOP_KEYBOARD -and -not $env:LICHII_COOP_COLOR) 'game 3: no host, its controller and colour from its coop-player.ini (not player 1''s)'
     Check ($env:HOS_WINDOW_NOACTIVATE -eq '1' -and -not $env:HOS_FPS_MAX) 'game 3: opens behind (its cap is in its own options file)'
+    # (design-voice-linux P2: voice only in game 1; games 2..N start with LICHII_COOP_VOICE=off, game 1 as found)
+    Check ($env:LICHII_COOP_VOICE -eq 'off') 'game 3: voice off for the run (game 1 has the microphone)'
+    foreach ($pl in 2, 4) { Set-KitLocalEnvironment $pl 27561 'pw' 0; Check ($env:LICHII_COOP_VOICE -eq 'off') "game ${pl}: voice off for the run" }
+    $voiceWas = $script:KitLocalVoiceAtLoad
+    $script:KitLocalVoiceAtLoad = $null
+    Set-KitLocalEnvironment 1 27561 'pw' 0
+    Check (-not $env:LICHII_COOP_VOICE) 'game 1: no voice line of ours (the kit''s coop-options.ini decides)'
+    $script:KitLocalVoiceAtLoad = 'ptt'
+    Set-KitLocalEnvironment 1 27561 'pw' 0
+    Check ($env:LICHII_COOP_VOICE -eq 'ptt') 'game 1: the voice it was started with is kept'
+    Set-KitLocalEnvironment 2 27561 'pw' 0
+    Check ($env:LICHII_COOP_VOICE -eq 'off') 'game 2: off even when game 1 was started with ptt'
+    $script:KitLocalVoiceAtLoad = $voiceWas
+    Set-KitLocalEnvironment 3 27561 'pw' 30
     # (row 301: each game's window shape, Hookshot patch 0047's switches; none given: none set, none left from before)
     Check (-not $env:HOS_ASPECT -and -not $env:HOS_OUTPUT_RES -and -not $env:HOS_WINDOW_SIZE) 'game 3 with no shape: the game''s own picture'
     Set-KitLocalEnvironment 2 27561 'pw' 0 @{ HOS_ASPECT = '1904:2048'; HOS_OUTPUT_RES = '1904x2048'; HOS_WINDOW_SIZE = '1269x1365'; OutputSet = 'system/graphics:output_res=1904x2048' }
