@@ -12,13 +12,18 @@ End to end: starts coop_server (password, free port), a real coop_net client
 (coop_test --connect, the client Longshot games use) and the freestanding client;
 passes when the freestanding client opens WELCOME and sees the coop_test player,
 and coop_test (exit 0) heard from the server the whole time.
+The first run has host options set (HOST_OPTIONS): the module skips what it does not read and stays in.
 Then again with the module first (the session's host): coop_test must be let in, which the seed gate
 (protocol 19) does only once the module sent its MOD_LIST.
+Last, a module one protocol behind (the server newer): refused wrong_protocol_version, no crash.
+The protocol is always kProtocolVersion read from messages.hpp, so a bump that changes HELLO, WELCOME or the
+MOD_LIST without switch/net following fails here (ctest exefs_join_current_protocol, tests/CMakeLists.txt).
 """
 from __future__ import annotations
 
 import argparse
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -36,11 +41,23 @@ PROTOCOL_HPP = REPO / "coop" / "protocol" / "include" / "coop" / "protocol" / "m
 
 
 def protocol_version() -> int:
-    import re
     m = re.search(r"kProtocolVersion\s*=\s*(\d+)", PROTOCOL_HPP.read_text(encoding="utf-8"))
     if not m:
         sys.exit("net_host: kProtocolVersion not found in messages.hpp")
     return int(m.group(1))
+
+
+def refuse_reason(name: str) -> int:
+    """RefuseReason::<name>'s number in messages.hpp (the module names reasons by the same table)."""
+    m = re.search(rf"\b{name}\s*=\s*(\d+)", PROTOCOL_HPP.read_text(encoding="utf-8"))
+    if not m:
+        sys.exit(f"net_host: RefuseReason::{name} not found in messages.hpp")
+    return int(m.group(1))
+
+
+# Host options a session may have set (server/options.cpp): the server sends the joiner what they put in force after
+# WELCOME; the module reads none of them and must skip each one whole and stay in.
+HOST_OPTIONS = ["--pvp", "on", "--party-wait", "on", "--dbno", "on", "--difficulty", "custom:150,200,125"]
 
 
 def freestanding_flags(d: dict[str, Path]) -> list[str]:
@@ -88,18 +105,20 @@ def free_udp_port() -> int:
     return port
 
 
-def end_to_end(exe: Path, server: str, client: str, out: Path, module_first: bool = False) -> int:
+def end_to_end(exe: Path, server: str, client: str, out: Path, module_first: bool = False,
+               host_options: list[str] | None = None) -> int:
     """module_first: the module joins first, so it is the session's host, and coop_test joins it 3 s later. With
     the seed gate (protocol 19) the server checks coop_test against the module's empty MOD_LIST; without that list
-    coop_test would wait 30 s and be refused world_not_ready, so the module would see nobody join in its 15 s."""
+    coop_test would wait 30 s and be refused world_not_ready, so the module would see nobody join in its 15 s.
+    host_options: coop_server flags of a session with host options set (HOST_OPTIONS)."""
     port = free_udp_port()
     pw = "exefs-crossplay-test"
     proto = protocol_version()
-    tag = "-module-first" if module_first else ""
+    tag = ("-module-first" if module_first else "") + ("-host-options" if host_options else "")
     logs = {k: open(out / f"e2e{tag}-{k}.log", "w", encoding="utf-8")
             for k in ("server", "coop_test", "freestanding")}
     srv = subprocess.Popen([server, "--port", str(port), "--bind", "127.0.0.1", "--password", pw,
-                            "--run-for-ms", "40000"], stdout=logs["server"], stderr=subprocess.STDOUT)
+                            "--run-for-ms", "40000", *(host_options or [])], stdout=logs["server"], stderr=subprocess.STDOUT)
     time.sleep(1.0)
     ct_args = [client, "--connect", f"127.0.0.1:{port}", "--password", pw, "--clients", "1",
                "--seconds", "25", "--name", "longshot"]
@@ -126,7 +145,39 @@ def end_to_end(exe: Path, server: str, client: str, out: Path, module_first: boo
             print(line)
     print(f"--- coop_test exit {ct_rc} (tail) ---\n" + "\n".join(text["coop_test"].splitlines()[-6:]))
     ok = fs.returncode == 0 and ct_rc == 0
+    if host_options and ok and not re.search(r"skipped [1-9]", text["freestanding"]):
+        print(f"e2e{tag}: the module skipped no message although the host set {' '.join(host_options)}")
+        ok = False
     print(f"e2e{tag}: {'PASS' if ok else 'FAIL'} (freestanding exit {fs.returncode}, coop_test exit {ct_rc}, protocol {proto})")
+    return 0 if ok else 1
+
+
+def old_module_refused(exe: Path, server: str, out: Path) -> int:
+    """A module one protocol behind the server (the server is newer): refused wrong_protocol_version at HELLO, said by
+    the module with the server's reason, no crash (the harness exits 1 by itself, in time)."""
+    port = free_udp_port()
+    pw = "exefs-crossplay-test"
+    proto = protocol_version() - 1
+    want = refuse_reason("wrong_protocol_version")
+    log_path = out / "e2e-old-module-server.log"
+    with open(log_path, "w", encoding="utf-8") as slog:
+        srv = subprocess.Popen([server, "--port", str(port), "--bind", "127.0.0.1", "--password", pw,
+                                "--run-for-ms", "20000"], stdout=slog, stderr=subprocess.STDOUT)
+        time.sleep(1.0)
+        fs = subprocess.run([str(exe), "join", "127.0.0.1", str(port), pw, "emulator", str(proto), "10", "0"],
+                            capture_output=True, text=True, timeout=60)
+        srv.terminate()
+        srv.wait(timeout=20)
+    server_text = log_path.read_text(encoding="utf-8", errors="replace")
+    print("--- freestanding client (one protocol behind) ---\n" + fs.stdout)
+    print("--- server (refused lines) ---")
+    for line in server_text.splitlines():
+        if "refus" in line.lower():
+            print(line)
+    ok = (fs.returncode == 1 and f"REFUSED reason {want} wrong_protocol_version" in fs.stdout
+          and f"refused {want}" in fs.stdout)
+    print(f"e2e-old-module: {'PASS' if ok else 'FAIL'} (freestanding exit {fs.returncode}, protocol {proto} "
+          f"against {proto + 1}, want reason {want})")
     return 0 if ok else 1
 
 
@@ -144,8 +195,9 @@ def main() -> int:
     if r.returncode:
         return 1
     if a.server and a.client:
-        first = end_to_end(exe, a.server, a.client, out)
-        return first or end_to_end(exe, a.server, a.client, out, module_first=True)
+        return (end_to_end(exe, a.server, a.client, out, host_options=HOST_OPTIONS)
+                or end_to_end(exe, a.server, a.client, out, module_first=True)
+                or old_module_refused(exe, a.server, out))
     return 0
 
 
