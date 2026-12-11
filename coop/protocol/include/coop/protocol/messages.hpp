@@ -55,7 +55,7 @@ namespace coop::protocol {
 // server keeps the decoded state, which has no 32, as an object's last state and re-encodes what it relays, so the
 // orders would never reach the other games, a new owner (HANDOVER_STATE) or a player who comes later; mixed versions
 // are refused at HELLO. Component 33 is kept for ocarina-songs-p1, which rides on this bump.
-// 23 (#363, on top of 0.14.1's 22; #365 takes the same step): DIFFICULTY's scaled byte and Custom level, BOSS_DIFFICULTY (481).
+// 23 (#363, on top of 0.14.1's 22): DIFFICULTY's scaled byte and Custom level, BOSS_DIFFICULTY (481).
 // 24 (on top of #363's 23): Heroes vs Villains (SIDE_PICK 580 to ROUND_STATE 584, docs/heroes-villains.md). An older
 // game would skip POSSESS_STATE and keep showing, and fighting, an enemy a Villain has taken, and an older server would
 // not keep sides apart in PvP, so mixed versions are refused at HELLO.
