@@ -36,6 +36,17 @@ inline bool SpiritOn(bool villain, bool formed, bool carried, bool carrying) {
     return villain && !formed && !carried && !carrying;
 }
 
+// The spirit's fairy for the other games (CoopFormCopiesGame::SetOurs, sent as PLAYER_FORM): on while the spirit is
+// on; off once, on the frame the spirit ends, unless an enemy form took over (the forms' frame says ours then). With
+// Enemy forms off the forms' frame does not run, so nothing else turns the fairy off: without the off the others
+// keep our Link hidden behind a fairy that is gone (fix-hv-reshow).
+enum class FairyOurs { leave, on, off };
+inline FairyOurs FairyOursStep(bool active, bool was_active, bool formed) {
+    if (active) return FairyOurs::on;
+    if (was_active && !formed) return FairyOurs::off;
+    return FairyOurs::leave;
+}
+
 struct Input {
     std::uint64_t now_ms = 0;
     bool villain = false;    // our side, with the mode on
