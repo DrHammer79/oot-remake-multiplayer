@@ -3783,6 +3783,23 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                                     std::to_string(*o.life) +
                                     " given to its own Life step (the hitter's game killed it; rows 257/258): " +
                                     o.name);
+            } else if (o.life && o.owner_life && *o.owner_life == o.hurt_target && *o.life > o.hurt_target &&
+                       o.hurt_target > 0 && IsBossOrPart(o.name) && boss_owner != owners_.end() &&
+                       boss_owner->second.player != 0 && !boss_ours) {
+                // Issue 403: a player who joins (or rejoins) mid fight has a copy at full life, and the owner's
+                // samples show a lower one with no new hit record. Its stand-in hit is refused (Gohma takes no
+                // sword hit outside her eye) and is never asked again for that life (boss_stand_in_life): the copy
+                // stood at full life for the whole fight. The owner's game judged those hits: the rest goes into
+                // the copy's own Life step as its owner's life (never a write of ours; booked there as given, not
+                // our hit; the step keeps it from dying: CoopBossNative::HeldLifeStep). Only while the owner's
+                // newest life is still that life (a refill in the wait gives nothing).
+                ++hurt_missed_;
+                ++boss_hits_stepped_;
+                writes.push_back({o.address, o.hurt_target, 0, std::nullopt});
+                o.late_left = std::max(0, *o.life - o.hurt_target);  // (its fall is the owner's: no hit sent)
+                o.late_until = now_us + kHurtLateUs;
+                notes_.emplace_back("a hit the boss copy's game did not take: its owner's life " +
+                                    std::to_string(o.hurt_target) + " given to its own Life step: " + o.name);
             } else if (o.life && *o.life != o.hurt_target && IsBossOrPart(o.name)) {
                 // A boss copy is never written (boss-intro, the native rule): its game refused the owner's hit
                 // (Gohma holds her life at 1 outside her weak point), so its life stays what its own game says.
