@@ -418,6 +418,7 @@ CoopPauseMenu::Session SessionNow() {
     s.hosting = g_doing == "hosting";
     s.public_game = s.hosting && g_hosted_public;
     s.by_launcher = LauncherLive();
+    if (s.state == State::kJoined) s.resync_held = CoopSave::ResyncHeld();   // (row 620: the save's own answer)
     if (s.hosting) {
         s.players = st.players;
         s.code = ShareCode(st, false);   // (shown: never with the join password)
@@ -1553,8 +1554,8 @@ void Act(const Request& r) {
         g_seed_run.reset();
         break;
     case Request::Kind::kResync:   // (G2b) a guest's Resync from host: the host's save again (the chat says how it goes)
-        CoopSave::RequestResync();
-        g_menu.SetNote({"Asked the host for their save again."});
+        // (row 620: the note only when the ask was taken; otherwise the chat says why, with no claim it was asked)
+        if (CoopSave::RequestResync()) g_menu.SetNote({"Asked the host for their save again."});
         break;
     case Request::Kind::kOpenLobby:   // (G2b) Players / "NAME asks to join": the Lobby tab
         // (G3a: on the - menu's Multiplayer tab the Lobby tab is shown, its Let in view for an asker; elsewhere (the

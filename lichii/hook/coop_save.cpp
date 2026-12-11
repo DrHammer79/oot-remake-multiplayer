@@ -109,6 +109,7 @@ bool g_race_now = false;   // the session is in race mode now (each OnFrame; Can
 // a game being played). A new session connected in that state chooses again (save::rejoined_in_game).
 bool g_ended = false;
 bool g_live = false;   // decided and the session not over (SessionLive)
+bool g_over_now = false;   // SwitchFrame's last answer: the session the choice was made for is over (row 620's log)
 // (Navi) Solo or multiplayer saves (ChooseSaveSet): the choice kept in coop-saves.ini, read once; put in force on the
 // first title's menu.
 bool g_mp_saves = false;
@@ -177,6 +178,7 @@ bool RemountLocked(const fs::path& dir);
 int FixSlotsLocked(const fs::path& dir);
 save::WriteResult WriteSlotTo(const fs::path& dir, const save::SaveSlot& slot, bool played_from = true);
 void PendingFrame();
+std::string ResyncHeldLocked();   // (below, by Resync: why the Resync row is held off)
 void AskAtTitle();
 
 // Another player in this game's session (not this game): with them, a new host keeps the group's save (row 273).
@@ -300,6 +302,7 @@ void SwitchFrame(coop::net::Client& client) {
             over = false;
         }
         g_live = g_decided && !over;   // (decided below in this frame: on from the next one)
+        g_over_now = over;
     }
     // Race mode (coop/protocol/race.hpp): each player plays their own save. The host's setting can come a moment
     // after the guest chose to wait for the host's save: that wait ends, and the game stays on its own folder.
@@ -988,14 +991,20 @@ std::optional<bool> LoadedSlotSamePlay() {
     return same;
 }
 
-void RequestResync() {
+bool RequestResync() {
     std::lock_guard lock(g_mutex);
-    g_resync = true;
+    g_resync = true;   // (taken or not, the next OnFrame says how it goes in the chat)
+    return ResyncHeldLocked().empty();
 }
 
 bool CanResync() {
     std::lock_guard lock(g_mutex);
-    return g_guest_live && g_root && g_remount && !(g_own_race && g_race_now);
+    return ResyncHeldLocked().empty();
+}
+
+std::string ResyncHeld() {
+    std::lock_guard lock(g_mutex);
+    return ResyncHeldLocked();
 }
 
 void NoteGameSaveLoad(bool start) {
@@ -1258,7 +1267,17 @@ void TitleResync(bool connected_guest) {
     Say(std::string(save::GuestNotices::kTitleAsked));
 }
 
-void Resync(bool connected_guest) {
+// Under g_mutex: why the Resync row is held off now ("" it is not): the same lines the press says in the chat.
+std::string ResyncHeldLocked() {
+    if (!g_root || !g_remount || g_dir.empty()) {
+        return "Resync from host: this game cannot switch its save folder (see the log).";
+    }
+    if (!g_guest_live) return "Resync from host: only a guest in a session can ask for the host's save.";
+    if (g_own_race && g_race_now) return std::string(save::GuestNotices::kRaceOwn);
+    return {};
+}
+
+void Resync(bool connected_guest, const coop::net::Client& client) {
     if (connected_guest && g_own_race && g_race_now) {   // (row 378b: the ask would be given up the next frame)
         LOG_INFO(Core, "coop: save: resync from host: refused (race mode: this guest keeps its own saves)");
         Say(std::string(save::GuestNotices::kRaceOwn));
@@ -1266,7 +1285,11 @@ void Resync(bool connected_guest) {
     }
     switch (save::resync_check(connected_guest, g_root && g_remount && !g_dir.empty(), SaveComingLocked())) {
     case save::ResyncCheck::not_guest:
-        LOG_INFO(Core, "coop: save: resync from host: refused (not a guest in a session)");
+        // (row 620: the inputs, so a report names the case: a reconnect, a host migration, a choice not made yet)
+        LOG_INFO(Core, "coop: save: resync from host: refused (not a guest in a session: state {}, player {}, host "
+                       "player {}, hosts {}, live {}, decided {}, over {}, ended {}, in game {}, this client {})",
+                 static_cast<int>(client.state()), client.player_number(), client.host_number(), client.is_host(),
+                 g_live, g_decided, g_over_now, g_ended, g_in_game, &client == g_decided_client);
         Say("Resync from host: only a guest in a session can ask for the host's save.");
         return;
     case save::ResyncCheck::no_switch:
@@ -1319,7 +1342,7 @@ void OnFrame(coop::net::Client& client, bool host_reset, bool host_kept) {
     const bool connected = client.state() == coop::net::State::connected && client.host_number() != 0;
     g_race_now = client.race();
     g_guest_live = connected && !client.is_host() && g_live;
-    if (std::exchange(g_resync, false)) Resync(g_guest_live);
+    if (std::exchange(g_resync, false)) Resync(g_guest_live, client);
     if (std::exchange(g_title_ask, false)) TitleResync(g_guest_live);
     if (!connected) {
         g_outbox.clear();

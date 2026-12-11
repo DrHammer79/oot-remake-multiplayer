@@ -3908,3 +3908,23 @@ TEST_CASE("pause tab: P2: every page fits 7 rows, opens on its first row to pres
     CHECK_FALSE(h.typing());
     CHECK(h.NoteLines().empty());
 }
+
+TEST_CASE("pause menu: Resync from host is held off with its reason when the save cannot ask (row 620)") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.Open(Page::kJoin);   // (a joined game's page: as the tab shows it once the join is in)
+    Session held = Joined();
+    held.resync_held = "Resync from host: only a guest in a session can ask for the host's save.";
+    m.SetSession(held);
+    CHECK(Names(m) == std::vector<std::string>{"In your friend's game", "Resync from host", "Auto-rejoin", "Leave the game"});
+    SelectRow(m, "Resync from host");
+    CHECK(m.view().rows[1].fixed);   // the game's own dim row
+    m.Press(Input::kDecide);
+    CHECK_FALSE(m.TakeRequest());   // nothing asked: no "Asked the host" note
+    CHECK(m.view().help.find("only a guest in a session") != std::string::npos);   // "Not now." and why
+    m.SetSession(Joined());          // the save can ask again (the next frame of a live guest)
+    SelectRow(m, "Resync from host");
+    CHECK_FALSE(m.view().rows[1].fixed);
+    m.Press(Input::kDecide);
+    CHECK(m.TakeRequest()->kind == Request::Kind::kResync);
+}
