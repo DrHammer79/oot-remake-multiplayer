@@ -357,7 +357,7 @@ TEST_CASE("upnp loopback: a port the router forwards already (718) is its own re
   bool said = false;
   for (const auto& line : log) {
     // "could not": a problem report's filter carries it (tools/release/kit/scripts/problem-report.ps1 ProblemLine)
-    said = said || line.rfind("could not forward UDP port 27510: the router already forwards it to another device", 0) == 0;
+    said = said || line.rfind("UPnP: could not forward UDP port 27510: the router already forwards it to another device", 0) == 0;
     CHECK(line.find("refused") == std::string::npos);
   }
   CHECK(said);
