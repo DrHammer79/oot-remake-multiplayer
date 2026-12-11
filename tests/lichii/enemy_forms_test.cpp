@@ -1295,21 +1295,23 @@ TEST_CASE("form move P1: a world verb in the slot: nothing asked, no Wait either
     }
 }
 
-TEST_CASE("form move: InterruptDrown (157) in the slot: a held stick asks Walk over it, a stick at rest leaves it") {
-    CHECK(CoopEnemyFormsGame::WorldVerb(verb::kInterruptDrown));  // (the game's own request still runs: OnRequest)
-    Driver d(Row("CoopForm_Wolfos"));
-    Run(d, LinkPad(0.0f), 1, 5);
-    // Stick at rest: the Drown plays on, nothing asked.
-    CHECK(NoNewAsk(d, LinkPad(0.0f), 6, Slot{verb::kInterruptDrown, true}));
-    // Stick held: Walk is asked, every frame the slot is still on the Drown.
-    for (std::uint64_t f = 7; f <= 12; ++f) {
-        const auto m = d.Step(LinkPad(0.5f), f, Slot{verb::kInterruptDrown, true});
-        REQUIRE(m);
-        CHECK(m->verb == verb::kWalk);
-        d.Answer(true, f);
+TEST_CASE("form OnRequest: InterruptDrown (157) is left to the game only for a kind whose action root has the move") {
+    using CoopEnemyFormsGame::LeftToGame;
+    // The Moblin (IsDrownWhenInWater, no Drown in its action root): its Drown ask never reaches the slot, so the
+    // stick's Walk is taken in a deep stream. The Stalchild's root has the move: its Drown plays as the game's own.
+    CHECK_FALSE(LeftToGame(verb::kInterruptDrown, Row("CoopForm_Moblin")));
+    CHECK(LeftToGame(verb::kInterruptDrown, Row("CoopForm_Stalchild")));
+    for (const auto& k : kKinds) {
+        CAPTURE(k.actor);
+        CHECK(k.drowns == (k.actor == "CoopForm_Stalchild"));
+        CHECK(LeftToGame(verb::kInterruptSmallHit, k));  // (every other world verb still runs)
+        CHECK(LeftToGame(33 /* Fall */, k));
+        CHECK_FALSE(LeftToGame(verb::kWalk, k));
     }
-    // Another world verb (Fall) with the stick held: still nothing asked.
-    CHECK(NoNewAsk(d, LinkPad(0.5f), 13, Slot{33, true}));
+    // The Driver keeps its rule: a world verb in the slot plays whole, nothing asked over it.
+    Driver d(Row("CoopForm_Stalchild"));
+    Run(d, LinkPad(0.0f), 1, 5);
+    CHECK(NoNewAsk(d, LinkPad(0.5f), 6, Slot{verb::kInterruptDrown, true}));
 }
 
 TEST_CASE("form move P1 M3: strip / pause menu / text / cutscene turning on with the stick held: one Wait, no more") {
