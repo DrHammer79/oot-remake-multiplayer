@@ -505,7 +505,8 @@ bool give_up_due(const GuestSession& s, std::uint64_t now_us);
 // same path as on joining (SAVE_ASK, asked again until it is whole, GuestNotices in the chat); the save is written
 // and switched to only on the title's menu (pending_step), so a press during a cutscene, a load or play never
 // touches the running game. Refused for the host, without a session, where the save folder cannot switch (the
-// emulator: its folder is fixed at the start), and while a transfer is still coming in.
+// emulator: its folder is fixed at the start; checked first: such a game never has a live session's choice), and
+// while a transfer is still coming in.
 enum class ResyncCheck : std::uint8_t { go, not_guest, no_switch, coming };
 ResyncCheck resync_check(bool connected_guest, bool can_switch, bool coming);
 // Back on the title (the player's Quit, Game Over's Quit Game, any return), a guest who played a file in this session

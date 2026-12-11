@@ -164,6 +164,9 @@ struct Session {
     bool hosting = false;      // what was tried last: Host (else Join); tells a failed Host from a failed Join
     bool public_game = false;  // hosting: the game was started as a public game (HosCoopHostOptions::public_game)
     bool by_launcher = false;  // co-op came with the game's start (Host.bat, Join.bat, coop.ini): not stopped here
+    // kJoined: why Resync from host is held off now ("" it can be pressed: CoopSave::ResyncHeld). The page's state is
+    // the join's; this is the save's own answer (row 620: a host migration, a reconnect, a fixed save folder, race mode).
+    std::string resync_held;
     int players = 0;           // in the session, this one included (0: not known)
     std::string code;          // the invite code (hosting), or the answer code (kWaitHost)
     bool code_done = false;    // hosting: the code's making ended (an empty `code` then: none could be made)
