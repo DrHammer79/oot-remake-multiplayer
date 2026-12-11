@@ -5,7 +5,7 @@ name: Cache warm
 # on a work branch is readable only there, which is why this workflow must be on main (a schedule runs the default
 # branch's copy of this file).
 #
-# It checks out the integration branch (repository variable COOP_WARM_REF, default integrate-0141; "dev" later) and
+# It checks out the integration branch (repository variable COOP_WARM_REF, default "dev") and
 # only BUILDS: no tests, no kit, no artifacts, no secrets, read-only token. Code on that branch is unreviewed by main,
 # so nothing here may publish, comment, push or read a secret. Cache saves use the runner's own cache token, not the
 # GITHUB_TOKEN, so contents: read is enough.
@@ -24,7 +24,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: "Branch to build (default: the COOP_WARM_REF variable, else integrate-0141)"
+        description: "Branch to build (default: the COOP_WARM_REF variable, else dev)"
         required: false
         type: string
 
@@ -36,7 +36,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  WARM_REF: ${{ inputs.ref || vars.COOP_WARM_REF || 'integrate-0141' }}
+  WARM_REF: ${{ inputs.ref || vars.COOP_WARM_REF || 'dev' }}
 
 jobs:
   windows:
