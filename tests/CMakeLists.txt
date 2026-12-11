@@ -382,6 +382,22 @@ add_subdirectory(server)
 # The test tool runs a server and two clients for 3 s and loses nothing.
 add_test(NAME coop_test_two_clients COMMAND coop_test --clients 2 --seconds 3 --port 0 --report-every 0)
 
+# The ExeFS module's join (switch/net), built for this PC as the module builds it, joins this build's coop_server at
+# the CURRENT kProtocolVersion (net_host.py reads it from messages.hpp): with host options set, as the session's host
+# next to a coop_test player (seed gate: its empty MOD_LIST), and one protocol behind (refused, no crash). Fails the day
+# a protocol bump changes HELLO, WELCOME or MOD_LIST without switch/net following. Needs clang and Python (fetches the
+# ENet + Monocypher pins of cmake/*.cmake once); left out where either is missing or when cross-compiling.
+find_package(Python3 COMPONENTS Interpreter QUIET)
+find_program(COOP_EXEFS_CLANG NAMES clang HINTS "$ENV{ProgramFiles}/LLVM/bin")
+if(Python3_Interpreter_FOUND AND COOP_EXEFS_CLANG AND NOT CMAKE_CROSSCOMPILING)
+  get_filename_component(coop_exefs_llvm "${COOP_EXEFS_CLANG}" DIRECTORY)
+  add_test(NAME exefs_join_current_protocol
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../tools/switch_mod/net_host.py"
+      --llvm "${coop_exefs_llvm}" --out "${CMAKE_CURRENT_BINARY_DIR}/switch-net-host"
+      --server $<TARGET_FILE:coop_server> --client $<TARGET_FILE:coop_test>)
+  set_tests_properties(exefs_join_current_protocol PROPERTIES TIMEOUT 300 LABELS exefs)
+endif()
+
 # Where the test data files are (source paths are trimmed out of __FILE__, cmake/trim_paths.cmake). No absolute path
 # is compiled in (a compile definition holding one is served from the shared sccache to other worktrees with the first
 # worktree's path, tools/dev/dev-build.ps1): coop_test_paths.cpp reads them from this file beside the program.
