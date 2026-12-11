@@ -61,8 +61,8 @@ inline constexpr const char* kCommandsHelp = "The chat's commands, and the key t
 // The word the play-test bridge's `menu` state member shows for a page (docs/playtest.md): "main", "host", "join",
 // "local", "settings", "commands", "customize", "find", and G2b's "your-game", "invite", "connection", "rules",
 // "question", "set-you", "set-voice", "set-controls", "set-map", "set-hosting", "set-game", "who-can-join",
-// "down-but-not-out", "shared-items", "difficulty", "custom-difficulty", "game-modes", and P2's "address",
-// "find-options" (words with '-': the test parsers take [\w-]+).
+// "down-but-not-out", "shared-items", "difficulty", "game-modes", P2's "address", "find-options", and "custom-difficulty"
+// (words with '-': the test parsers take [\w-]+).
 const char* PageWord(Page page);
 // The key that opens the chat box, in words, from LICHII_COOP_CHAT_KEY ("T"
 // by default; "off": none).
@@ -459,7 +459,7 @@ private:
         kHvRoundMin, kHvInfection, kHvEject, kHvLeave, kHvHop, kHvNear, kHvSeeHeroes, kHvShowNames,
         kHvAmbush, kHvLock, kHvEngaged, kHvProtect, kHvGrace, kHvWarn, kHvWindup,
         kHvMalice, kHvMaliceStart, kHvMaliceTime, kHvMaliceLoss, kHvMaliceHit,
-        kHvSides, kHvAssign1, kHvAssign2, kHvAssign3, kHvAssign4, kHvAssign5,   // (the host's player rows, in order)
+        kHvSides, kHvAssign1, kHvAssign2, kHvAssign3, kHvAssign4, kHvAssign5,  // (the host's player rows, in order)
         // design-native-tabs-redesign P2: Join's rows to its lists and its address page; a list's List options
         kOpenNear, kOpenPublic, kOpenAddress, kOpenFindOptions
     };

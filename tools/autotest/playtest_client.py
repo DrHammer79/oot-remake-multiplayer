@@ -60,11 +60,19 @@ class Client:
     broken connection is opened again at the next request; the game ran in real time meanwhile, so it is held
     again and that reply says "reconnected". Replies are matched by id, in order."""
 
+    # A run-time clock (ingame/pair.py FakeWall.now; the fake lane's, fix-typing-blink-flaky): None waits a reply with one
+    # wall-clock socket timeout. With one, the reply is waited in SLICE_S socket waits until `wait` seconds of that clock
+    # have run, so a process stopped for minutes (the CI job tree SIGSTOPped) does not time out a reply that was sent.
+    # (A socket wait counts wall seconds: after a stop longer than it, Python raises the timeout before it reads again.)
+    clock = None
+    SLICE_S = 0.5
+
     def __init__(self, port, host=HOST, timeout=30.0, connect=socket.create_connection, hold=True):
         if host not in ("127.0.0.1", "localhost"):
             raise ValueError("the bridge is local only (127.0.0.1)")
         self.host, self.port, self.timeout, self._connect, self.hold = host, int(port), timeout, connect, hold
         self.sock = self.rfile = None
+        self._buf = b""
         self.connects = 0
         self.next_id = 1
         self.last_frame = None
@@ -79,7 +87,29 @@ class Client:
             except OSError:
                 pass
         self.sock = self.rfile = None
+        self._buf = b""
         self.held = False
+
+    def _readline(self, wait):
+        if self.clock is None:
+            return self.rfile.readline()
+        end = self.clock() + wait
+        while True:
+            i = self._buf.find(b"\n")
+            if i >= 0:
+                line, self._buf = self._buf[:i + 1], self._buf[i + 1:]
+                return line
+            left = end - self.clock()
+            if left <= 0:
+                raise socket.timeout("timed out")
+            self.sock.settimeout(min(self.SLICE_S, left))
+            try:
+                data = self.sock.recv(65536)
+            except socket.timeout:
+                continue
+            if not data:
+                return b""
+            self._buf += data
 
     def _open(self):
         self.sock = self._connect((self.host, self.port), self.timeout)
@@ -92,7 +122,7 @@ class Client:
         self.sock.settimeout(wait)
         self.sock.sendall((json.dumps(dict(args, id=rid, cmd=cmd), separators=(",", ":")) + "\n").encode())
         while True:
-            line = self.rfile.readline()
+            line = self._readline(wait)
             if not line:
                 raise ConnectionError("%s: the bridge closed the connection" % cmd)
             reply = json.loads(line.decode("utf-8"))

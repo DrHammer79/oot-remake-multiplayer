@@ -180,12 +180,11 @@ function Remove-SquadalaTree([string]$Path) {
 # the game cache leaves them (saves, user\, mods\ with the puppet pack, local players, coop.ini, the options, logs), plus
 # a player's own swapped DLL kept as <file>.yours (Save-KitGameExtras).
 $script:SquadalaV3KeepDirs = @('user', 'save', 'autotest-save', 'mods', 'local-players', 'nucleus-players', 'logs')
-$script:SquadalaV3KeepFiles = @('coop.ini', 'coop-options.ini', 'coop-player.ini', 'player-key.txt', 'longshot_options.ini',
-    'language.txt', 'control.json', 'game-files.txt')
+# (the player's files of that folder: kit-paths.ps1 $KitV3PlayerFiles, the one place that names a game file)
 function Test-SquadalaV3Keep([System.IO.FileSystemInfo]$Item) {
     if (Test-SquadalaDiskKeep $Item) { return $true }
     if ($Item -is [System.IO.DirectoryInfo]) { return $script:SquadalaV3KeepDirs -contains $Item.Name.ToLowerInvariant() }
-    return ($script:SquadalaV3KeepFiles -contains $Item.Name.ToLowerInvariant()) -or $Item.Name -like '*.yours'
+    return ($script:KitV3PlayerFiles -contains $Item.Name.ToLowerInvariant()) -or $Item.Name -like '*.yours'
 }
 
 # fix-update-disk-size-0141: what 0.13 built in this kit and 0.14 never uses, removed after Squadala's own game is built
@@ -669,12 +668,42 @@ function New-SquadalaV3GameDump([string]$SqHome, [string]$Files) {
     }
 }
 
-# Is $Game a game Longshot 4 can build from: a file (.nup, .nx), or a dump folder with romfs\ and exefs\main (through
-# the dump's junctions: an earlier kit deleted since leaves them naming nothing).
+# Is $Path a .nup package: Longshot 4's builder takes a file only when it starts with NUP 01 (ls41 builder
+# game-files/src/nup.rs, "not_a_nup"), as the pack tool does (tools/puppet_pack/nup.py is_nup). Report Sammy-Sama 12-10
+# (0.14.0): longshot.exe given at the game-file question passed (any file did), was stored in profile.json and given to
+# the builder ("is not a .nup package") and the pack ("No folder ...longshot.exe").
+function Test-SquadalaNupFile([string]$Path) {
+    if (-not $Path) { return $false }
+    $fs = $null
+    try {
+        if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+        # (.NET opens a relative path from the process folder, not PowerShell's: the full path first)
+        $full = (Resolve-Path -LiteralPath $Path).ProviderPath
+        $fs = [System.IO.File]::Open($full, 'Open', 'Read', 'ReadWrite, Delete')
+        $h = New-Object byte[] 4
+        if ($fs.Read($h, 0, 4) -ne 4) { return $false }
+        return ($h[0] -eq 0x4E -and $h[1] -eq 0x55 -and $h[2] -eq 0x50 -and $h[3] -eq 1)
+    } catch { return $false } finally { if ($fs) { $fs.Dispose() } }
+}
+
+# The plain words for a file given or stored as the game that is no .nup (Test-SquadalaNupFile): what it is, and what
+# the game file is.
+function Get-SquadalaNotNupWords([string]$Path) {
+    $name = Split-Path -Leaf $Path
+    $what = if ($name -match '(?i)^longshot(launcher)?\.exe$' -or $Path -match '(?i)[\\/]LongshotLauncher-data[\\/]') { "that is Longshot's own program, not your game" }
+            elseif ($name -match '(?i)\.(exe|dll|bat|cmd|lnk|ps1)$') { 'that is a program, not your game' }
+            elseif ($name -match '(?i)\.(nsp|xci)$') { 'that is the Switch game itself, which Longshot cannot read' }
+            elseif ($name -match '(?i)\.nup$') { 'it does not start like a .nup (damaged, or a download or copy that did not finish)' }
+            else { 'it is not a .nup game file' }
+    return "$Path is not your game file: $what. Your game file is the .nup your dumper wrote when you dumped the game: one big file (about 25 GB) whose name ends in .nup."
+}
+
+# Is $Game a game Longshot 4 can build from: a .nup file (Test-SquadalaNupFile), or a dump folder with romfs\ and
+# exefs\main (through the dump's junctions: an earlier kit deleted since leaves them naming nothing).
 function Test-SquadalaGameSource([string]$Game) {
     if (-not $Game) { return $false }
     try {
-        if (Test-Path -LiteralPath $Game -PathType Leaf) { return $true }
+        if (Test-Path -LiteralPath $Game -PathType Leaf) { return (Test-SquadalaNupFile $Game) }
         return ((Test-Path -LiteralPath (Join-Path $Game 'romfs') -PathType Container) -and (Test-Path -LiteralPath (Join-Path $Game 'exefs\main') -PathType Leaf))
     } catch { return $false }
 }
@@ -728,7 +757,10 @@ function Get-SquadalaProfileGame([string]$ProfileDir, $Pj) {
 function Resolve-SquadalaGame([string]$Kit, [string]$Stored, $Base, [string]$V3Files = '', [string]$SqHome = '') {
     if ($Stored) {
         if (Test-SquadalaGameSource $Stored) { return $Stored }
-        Write-Host "Your game file is not at $Stored any more (moved, renamed, or its drive is not there)." -ForegroundColor Yellow
+        # (a stored file that is no .nup, e.g. longshot.exe from 0.14.0's question, is said and dropped: the answer
+        # below is stored in its place, Set-SquadalaProfileGame)
+        if (Test-Path -LiteralPath $Stored -PathType Leaf) { Write-Host "Squadala's stored game file is wrong: $(Get-SquadalaNotNupWords $Stored)" -ForegroundColor Yellow }
+        else { Write-Host "Your game file is not at $Stored any more (moved, renamed, or its drive is not there)." -ForegroundColor Yellow }
     }
     if ($Base -and $Base.Game -and (Test-SquadalaGameSource $Base.Game)) { return [string]$Base.Game }
     $g = Get-SquadalaNotedGame $Kit
@@ -742,9 +774,13 @@ function Resolve-SquadalaGame([string]$Kit, [string]$Stored, $Base, [string]$V3F
         }
         $why = 'your earlier kit''s game files could not be used (said above)'
     }
+    # (owner 12-10, 0.14.1: the PC is looked through before anyone is asked; the question only when nothing good is there)
+    $g = Find-SquadalaGameOnPc $Kit $SqHome $Stored
+    if ($g -and (Test-SquadalaGameSource $g)) { return [System.IO.Path]::GetFullPath($g) }
+    if ($g) { Write-Host (Get-SquadalaNotNupWords $g) -ForegroundColor Yellow }
     Write-Host "Squadala needs your game file (.nup) once to build the game: $why." -ForegroundColor Yellow
     $g = Get-SquadalaGameFile $Kit
-    if ($g -and (Test-Path -LiteralPath $g)) { return [System.IO.Path]::GetFullPath($g) }
+    if ($g -and (Test-SquadalaGameSource $g)) { return [System.IO.Path]::GetFullPath($g) }
     return ''
 }
 
@@ -841,9 +877,28 @@ function Get-SquadalaNotedGame([string]$Kit) {
     if (Test-Path -LiteralPath $note) {
         foreach ($l in Get-Content -LiteralPath $note) {
             $f = $l.Trim().Trim('"')
-            if ($f -and $f -like '*.nup' -and (Test-Path -LiteralPath $f -PathType Leaf)) { return $f }
+            if ($f -and $f -like '*.nup' -and (Test-SquadalaNupFile $f)) { return $f }
         }
     }
+    return ''
+}
+
+# The game file found on this PC (kit-paths.ps1 Find-KitGameNupAnswer: the usual places, every drive, the right game
+# only; several: picked from a list), checked by the kit's own dumpcheck.py with the pack's Python (Get-SquadalaPackPython
+# fetches it once when it is not there yet: the build needs it anyway). '' when nothing good was found, the check cannot
+# run (no Python, no dumpcheck.py: an unchecked file is never taken) or kit-paths.ps1 is not loaded; the caller asks then.
+# $Remembered: the stored file that is gone (its name wins among several).
+function Find-SquadalaGameOnPc([string]$Kit, [string]$SqHome, [string]$Remembered = '') {
+    try {
+        if (-not (Get-Command Find-KitGameNupAnswer -ErrorAction SilentlyContinue)) { return '' }
+        $dc = Join-Path $Kit 'tools\puppet_pack\dumpcheck.py'
+        if (-not (Test-Path -LiteralPath $dc -PathType Leaf)) { return '' }
+        $py = if (Get-Command Get-SquadalaPackPython -ErrorAction SilentlyContinue) { Get-SquadalaPackPython $Kit $SqHome } else { '' }
+        if (-not $py -or -not (Test-Path -LiteralPath $py -PathType Leaf)) { return '' }
+        $user = if ($SqHome) { $SqHome } else { $Kit }
+        $g = Find-KitGameNupAnswer $Remembered $Kit (New-KitNupCheck $py $dc $user)
+        if ($g -and (Test-Path -LiteralPath $g -PathType Leaf)) { return $g }
+    } catch { }
     return ''
 }
 
@@ -872,17 +927,20 @@ function Read-SquadalaLine($ReadLine = $null, [scriptblock]$Fits = $null) {
     return "$(Read-Host)".Trim().Trim('"')
 }
 
-# The game file asked for until one is given: an empty line or a path that is no file is said and asked again (never
-# the start's end with "Start Squadala again"). Input that is no console (a scripted start): asked once.
+# The game file asked for until one is given: an empty line, a path that is no file, or a file that is no .nup
+# (longshot.exe, report Sammy-Sama 12-10; Test-SquadalaNupFile) is said and asked again (never the start's end with
+# "Start Squadala again"). Input that is no console (a scripted start): asked once; '' unless a .nup came.
 # $ReadLine / $Redirected: tests.
 function Read-SquadalaGameAnswer($ReadLine = $null, $Redirected = $null) {
     if ($null -eq $Redirected) { $Redirected = $true; try { $Redirected = [Console]::IsInputRedirected } catch { } }
     for ($i = 0; ; $i++) {
         Write-Host 'Drag your game file (the .nup) into this window, then press Enter:'
         $line = Read-SquadalaLine $ReadLine { param($p) $p -like '*.nup' }
-        if ($line -and (Test-Path -LiteralPath $line -PathType Leaf)) { return $line }
-        if ($Redirected -or ($ReadLine -and $i -ge 20)) { return $line }
-        if ($line) { Write-Host "There is no file at $line. Drag the .nup file itself into this window." -ForegroundColor Yellow }
+        if ($line -and (Test-SquadalaNupFile $line)) { return $line }
+        if ($Redirected -or ($ReadLine -and $i -ge 20)) { return '' }
+        if ($line -and (Test-Path -LiteralPath $line -PathType Leaf)) { Write-Host "$(Get-SquadalaNotNupWords $line) Drag that .nup into this window." -ForegroundColor Yellow }
+        elseif ($line -and (Test-Path -LiteralPath $line -PathType Container)) { Write-Host "$line is a folder. Drag the .nup file itself (one big file whose name ends in .nup) into this window." -ForegroundColor Yellow }
+        elseif ($line) { Write-Host "There is no file at $line. Drag the .nup file itself into this window." -ForegroundColor Yellow }
         else { Write-Host 'Nothing arrived. Drag the .nup file into this window (or paste its path), then press Enter. Close the window to stop.' -ForegroundColor Yellow }
     }
 }

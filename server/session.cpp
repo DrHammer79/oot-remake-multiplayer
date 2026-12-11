@@ -1215,11 +1215,11 @@ bool Session::in_boss_room(const Connection& c, std::uint8_t boss_room) const {
 
 // The players a boss fight is scaled for: those whose game is in that boss
 // room (a game's extra local players with it). The one place that says who
-// counts (Heroes vs Villains: leave the Villains out here).
+// counts (Heroes vs Villains: the Heroes only, as scaled_players()).
 std::size_t Session::counted_players(std::uint8_t boss_room) const {
   return static_cast<std::size_t>(std::count_if(connections_.begin(), connections_.end(), [&](const auto& entry) {
     const Connection& c = entry.second;
-    // Paused, dead or downed: no sword in this fight. A Villain is not counted either, as in scaled_players().
+    // Paused, dead or downed: no sword in this fight. A Villain fights against it.
     return in_boss_room(c, boss_room) && (c.status & (status::paused | status::dead)) == 0 &&
            c.dbno == DbnoState::up && hv_.side(c.number) != protocol::HvSide::villain;
   }));

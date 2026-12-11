@@ -432,10 +432,10 @@ const char* PageWord(Page page) {
     case Page::kDownButNotOut: return "down-but-not-out";
     case Page::kSharedItems: return "shared-items";
     case Page::kDifficulty: return "difficulty";
-    case Page::kCustomDifficulty: return "custom-difficulty";
     case Page::kGameModes: return "game-modes";
     case Page::kAddress: return "address";
     case Page::kFindOptions: return "find-options";
+    case Page::kCustomDifficulty: return "custom-difficulty";
     }
     return "unknown";
 }
@@ -1555,8 +1555,7 @@ bool Menu::BackLeaves() const {
     case Page::kSetYou: case Page::kSetVoice: case Page::kSetControls: case Page::kSetMap: case Page::kSetHosting:
     case Page::kSetGame:
     case Page::kWhoCanJoin: case Page::kDownButNotOut: case Page::kSharedItems: case Page::kDifficulty:
-    case Page::kCustomDifficulty: return true;
-    case Page::kGameModes: return true;
+    case Page::kCustomDifficulty: case Page::kGameModes: return true;
     }
     return true;
 }
@@ -1673,8 +1672,8 @@ void Menu::Open(Page page) {
     case Page::kDownButNotOut: Open(Page::kRules); Decide(Act::kOpenDownButNotOut); return;
     case Page::kSharedItems: Open(Page::kRules); Decide(Act::kOpenSharedItems); return;
     case Page::kDifficulty: Open(Page::kRules); Decide(Act::kOpenDifficulty); return;
-    case Page::kCustomDifficulty: Open(Page::kDifficulty); Decide(Act::kOpenCustomDifficulty); return;
     case Page::kGameModes: Open(Page::kRules); Decide(Act::kOpenGameModes); return;
+    case Page::kCustomDifficulty: Open(Page::kDifficulty); Decide(Act::kOpenCustomDifficulty); return;
     case Page::kQuestion: break;   // (only a row asks a question: Ask)
     }
     Go(Page::kMain, act);
@@ -2270,8 +2269,8 @@ bool Menu::Press(Input input) {
         case Page::kDownButNotOut: Go(Page::kRules, Act::kOpenDownButNotOut); break;
         case Page::kSharedItems: Go(Page::kRules, Act::kOpenSharedItems); break;
         case Page::kDifficulty: Go(Page::kRules, Act::kOpenDifficulty); break;
-        case Page::kCustomDifficulty: Go(custom_from_, Act::kOpenCustomDifficulty); break;
         case Page::kGameModes: Go(Page::kRules, Act::kOpenGameModes); break;
+        case Page::kCustomDifficulty: Go(custom_from_, Act::kOpenCustomDifficulty); break;
         case Page::kCustomize:   // (Press gave it to the page)
             break;
         case Page::kFind:
@@ -2433,14 +2432,14 @@ void Menu::Decide(Act act) {
     case Act::kOpenDownButNotOut: Go(Page::kDownButNotOut); break;
     case Act::kOpenSharedItems: Go(Page::kSharedItems); break;
     case Act::kOpenDifficulty: Go(Page::kDifficulty); break;
+    case Act::kOpenGameModes:
+        hv_page_ = 0;
+        Go(Page::kGameModes);
+        break;
     case Act::kDifficultyNow: break;   // (read only: the values in force)
     case Act::kOpenCustomDifficulty:   // (from Game rules > Difficulty, or the Host page)
         custom_from_ = page_;
         Go(Page::kCustomDifficulty);
-        break;
-    case Act::kOpenGameModes:
-        hv_page_ = 0;
-        Go(Page::kGameModes);
         break;
     case Act::kResync: request_ = Request{Request::Kind::kResync, {}}; break;
     case Act::kPasteJoin:   // (the clipboard; Paste joins at once when it held a code or an address)
@@ -3467,8 +3466,8 @@ View Menu::view() const {
     case Page::kDownButNotOut: v.help_title = CoopI18n::Tr("Down but not out"); break;
     case Page::kSharedItems: v.help_title = CoopI18n::Tr("Shared items"); break;
     case Page::kDifficulty: v.help_title = CoopI18n::Tr("Difficulty"); break;
-    case Page::kCustomDifficulty: v.help_title = CoopI18n::Tr("Custom values"); break;
     case Page::kGameModes: v.help_title = CoopI18n::Tr("Game modes"); break;
+    case Page::kCustomDifficulty: v.help_title = CoopI18n::Tr("Custom values"); break;
     case Page::kCustomize:   // (above)
         break;
     case Page::kFind:   // (P2: the pause Join's two lists say which; the title's page stays Browse games)
@@ -3919,8 +3918,8 @@ std::optional<Page> Menu::Opens(Act act) {
     case Act::kOpenDownButNotOut: return Page::kDownButNotOut;
     case Act::kOpenSharedItems: return Page::kSharedItems;
     case Act::kOpenDifficulty: return Page::kDifficulty;
-    case Act::kOpenCustomDifficulty: return Page::kCustomDifficulty;
     case Act::kOpenGameModes: return Page::kGameModes;
+    case Act::kOpenCustomDifficulty: return Page::kCustomDifficulty;
     default: return std::nullopt;
     }
 }

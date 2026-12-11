@@ -146,6 +146,17 @@ class Planner {
   // How long an ask waits for the save it asked the host's game for (well under the guest's re-ask,
   // kGuestReaskUs; the game writes a slot in about a second once it saves).
   static constexpr std::uint64_t kFreshSaveUs = 6'000'000;
+  // row 583: the host game's autosave cooldown (its AutoSaveMgr's float +0x15c; the game counts it down in a unit
+  // not known here) read at two refusals: how long it still lasts, in microseconds, at the rate it fell between the
+  // reads. nullopt when it did not fall (the game paused, the same frame) or the reads are out of order.
+  static std::optional<std::uint64_t> cooldown_left_us(float before, std::uint64_t before_us, float now,
+                                                       std::uint64_t now_us) {
+    if (now_us <= before_us || !(before > now) || !(now > 0.0f)) return std::nullopt;
+    const double per_us = static_cast<double>(before - now) / static_cast<double>(now_us - before_us);
+    const double left = static_cast<double>(now) / per_us;
+    if (!(left < 1e15)) return std::nullopt;
+    return static_cast<std::uint64_t>(left);
+  }
   // A repeated ask within kReaskUs of the last one taken is ignored, so a
   // guest cannot make the host send its save over and over; after that it is
   // taken again (a guest whose ask or answer was lost asks again: GuestSession
@@ -162,7 +173,7 @@ class Planner {
     answered_[player] = now_us;
     asks_.insert(player);
     if (fresh_after && !round_) {
-      round_ = Round{*fresh_after, now_us, true};
+      round_ = Round{*fresh_after, now_us, true, std::nullopt};
     }
     return true;
   }
@@ -174,6 +185,17 @@ class Planner {
   }
   // An ask waits for the save of a round.
   bool round_open() const { return round_.has_value(); }
+  // row 583: the host's game refused the autosave for its cooldown after a save, and that cooldown outlasts the
+  // round (the hook measured how fast it counts down: cooldown_left_us). Waiting gives nothing, so the round ends at
+  // the next look (due) with the newest save on disk. That save is the game now (Send::fresh) when it was written
+  // within kRecentSaveUs of `now` (the folder's clock): the save that started the cooldown. Older, it goes as the
+  // save on disk (not fresh), still at once. No round open: nothing.
+  static constexpr std::uint64_t kRecentSaveUs = 30'000'000;
+  void end_round_cooldown(Time now) {
+    if (round_) round_->cooled = now;
+  }
+  // Whether the round due() closed last was ended by end_round_cooldown (the host's log says which).
+  bool last_round_cooled() const { return last_round_cooled_; }
   // `slot_known`: the host knows the slot it loaded (PlayedSlot): that slot on disk is the save just loaded, so it
   // goes at once; otherwise the send waits for the game's next save (then the newest slot is the one played).
   void on_host_load(Time now, bool slot_known = false) {
@@ -215,7 +237,9 @@ class Planner {
     Time since;               // the folder's clock at the ask that opened it
     std::uint64_t start_us;   // on_ask's clock then
     bool request;             // take_save_request not taken yet
+    std::optional<Time> cooled = std::nullopt;   // end_round_cooldown: the folder's clock then
   };
+  bool last_round_cooled_ = false;
   std::optional<Round> round_;
   std::set<std::uint8_t> fresh_owed_;   // a fresh Send that could not go out (retry)
   std::set<std::uint8_t> asks_;
