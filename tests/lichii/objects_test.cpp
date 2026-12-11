@@ -21,6 +21,7 @@
 #include "coop_bomb_share.h"
 #include "coop_copy_gate.h"
 #include "coop_enemy_shots.h"
+#include "coop_boss.h"
 #include "coop_boss_native.h"  // (row 178: Table::kFallBelowStart)
 #include "coop_gold_mode.h"
 #include "coop_guard.h"
@@ -8186,6 +8187,13 @@ TEST_CASE("objects: a boss is pre-battle while a body plays Sleep or Pre_Battle_
     CHECK(CoopObjects::BossPreBattle({boss}, kGohma) == std::optional<bool>(true));
     boss.animation = proto::Animation{"Walk", 0.0f, 1.0f};
     CHECK(CoopObjects::BossPreBattle({boss}, kGohma) == std::optional<bool>(false));
+    // Issue 150 (NEXT2-51): a copy playing the owner's intro has not left its pre-battle phase in our game.
+    boss.animation = proto::Animation{"C01-Enemy_DungeonBoss_Gohma-A-0", 0.0f, 1.0f};
+    CHECK_FALSE(CoopObjects::BossPreBattle({boss}, kGohma).has_value());
+    CoopBoss::Readiness r;
+    CHECK(r.Step(0, false, true) == false);
+    CHECK(r.Step(0, false, CoopObjects::BossPreBattle({boss}, kGohma)) == false);  // not "fought"
+    boss.animation = proto::Animation{"Walk", 0.0f, 1.0f};
     Seen egg = Chest(0x970, 0);
     egg.name = "Enemy_Gohma_Egg";
     egg.animation = proto::Animation{"Sleep", 0.0f, 1.0f};
