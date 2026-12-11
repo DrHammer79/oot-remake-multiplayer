@@ -251,6 +251,11 @@ std::optional<bool> BossPreBattle(const std::vector<Seen>& seen, std::span<const
     for (const Seen& s : seen) {
         if (std::find(bodies.begin(), bodies.end(), s.name) == bodies.end() || !s.animation) continue;
         if (IsPreBattleAnimation(s.animation->name)) return true;
+        // Issue 150 (lane-2 NEXT2-51): an event's animation (Gohma's intro, 'C01-...' to 'C03-...') says nothing of
+        // our game's fight. A copy plays it from the owner's intro while our game's own boss is still in its wait
+        // before the fight: read as "left the pre-battle phase", our game was ready to own her for good (Readiness),
+        // the server's chase rule gave her to us, and her own AI here never began the fight (no attack).
+        if (coop::protocol::anim::IsEvent(s.animation->name)) continue;
         any = true;
     }
     if (!any) return std::nullopt;
@@ -2309,6 +2314,9 @@ proto::ObjectState Sync::StateOf(Object& o, std::uint64_t now_us) {
     if (o.own_event_until > now_us) {
         state.state = static_cast<std::uint8_t>(state.state.value_or(0) | proto::object_state::in_event);  // S2
     }
+    if (o.parts_join) {
+        state.state = static_cast<std::uint8_t>(state.state.value_or(0) | proto::object_state::parts_join);  // 6a
+    }
     if (state.state && *state.state == 0) {
         state.state.reset();
     }
@@ -2972,6 +2980,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         }
         o.shots = s.shots;
         o.attacking = AttackWithRally(s, rally_makers);
+        o.parts_join = s.parts_join;  // 6a
         const bool rally_held = o.attacking.value_or(false) && !s.attacking.value_or(true);
         if (rally_held && !o.rally_held) {
             notes_.emplace_back(o.name + ": its own rally ball flies here: its attack goes on, no boss turn (row 211)");
@@ -3418,6 +3427,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         }
         o.shots = s->shots;
         o.attacking = AttackWithRally(*s, rally_makers);
+        o.parts_join = s->parts_join;  // 6a
         o.seen_at = now_us;
         o.name = s->name;
         o.breakable = CoopWorld::IsBreakable(s->name);
@@ -3473,9 +3483,11 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 // Another game rolls here. A copy being made near this
                 // place may be this one, not yet on the director's list:
                 // wait. Anything else is our own roll: deleted.
+                // (design-copy-giveup-retry-0141: or while the director still makes it, SetBeingMade)
                 const bool waiting = std::any_of(decided_.begin(), decided_.end(), [&](const auto& e) {
                     const Decided& d = e.second;
-                    return d.address == 0 && !d.removed && now_us - d.got_us < kCreateWaitUs &&
+                    return d.address == 0 && !d.removed &&
+                           (now_us - d.got_us < kCreateWaitUs || being_made_.contains(e.first)) &&
                            Distance(d.position, s->position) < kClaimDistance;
                 });
                 if (!waiting) {
@@ -3491,7 +3503,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             // binds). Another player's brood near: that split is the one, ours goes. Else ours is shared.
             const bool waiting = std::any_of(decided_.begin(), decided_.end(), [&](const auto& e) {
                 const Decided& d = e.second;
-                return d.address == 0 && !d.removed && d.name == s->name && now_us - d.got_us < kCreateWaitUs &&
+                return d.address == 0 && !d.removed && d.name == s->name &&
+                       (now_us - d.got_us < kCreateWaitUs || being_made_.contains(e.first)) &&
                        Distance(d.position, s->position) < kClaimDistance;
             });
             if (waiting) {
@@ -3526,7 +3539,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             // boss that just became ours does not share the old owner's add a second time).
             const bool announced = std::any_of(decided_.begin(), decided_.end(), [&](const auto& e) {
                 const Decided& d = e.second;
-                return d.address == 0 && !d.removed && d.name == s->name && now_us - d.got_us < kCreateWaitUs &&
+                return d.address == 0 && !d.removed && d.name == s->name &&
+                       (now_us - d.got_us < kCreateWaitUs || being_made_.contains(e.first)) &&
                        Distance(d.position, s->position) < kClaimDistance;
             });
             if (announced) {
@@ -3894,7 +3908,11 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         // Issue 150: our boss copy's own stun, as a DAMAGE of 0 (ai-stuns: a plain enemy's copy too).
         if (o.stun_due) {
             o.stun_due = false;
-            if (known && owner->second.player != self) {
+            if (known && owner->second.player != self && mirror_boss_ && CoopBossMirror::MirrorsOwnLink(o.name)) {
+                // design-150-darklink-mirror-0141 (n2): the owner's Dark Link is another fight: our stun stays
+                // here (its own stun runs, keep_own_stun), no DAMAGE 0, no hit record replayed, no hand-over.
+                notes_.emplace_back("dark link mirror: a stun of ours stays in our game (no DAMAGE 0): " + o.name);
+            } else if (known && owner->second.player != self) {
                 proto::Damage d;
                 d.id = o.id;
                 d.epoch = owner->second.epoch;
@@ -4318,7 +4336,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         if (std::find(unready_.begin(), unready_.end(), o.name) != unready_.end()) {
             flags |= proto::object_presence::unready;
         }
-        if (takes_turns_ && (IsBossOrPart(o.name) || TurnsAsEnemy(o.name))) {
+        if (takes_turns_ && (IsBossOrPart(o.name) || TurnsAsEnemy(o.name)) &&
+            !(mirror_boss_ && CoopBossMirror::MirrorsOwnLink(o.name))) {  // (design-150-darklink-mirror-0141: no turns)
             flags |= proto::object_presence::takes_turns;  // boss turns, ai-turns kinds: this build reads attacks
         }
         if (PresenceFlagsBattleManager(IsBattleManager(o.name), shares_orders_)) {
@@ -4802,7 +4821,12 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             if (!made) {
                 copy_killed_.erase(spawn->id);
             }
-            if (encounter) {
+            // gold-skull (NEXT2-63): an announced Gold Skulltula waits the same way. A dungeon's Gold Skulltulas
+            // stream in by room, so a game first sees most of them late and announces them; copied at once, the
+            // host made two in rooms its Link never loaded (Forest Temple: 3 on A, 1 on B), kept after their
+            // owner's room unloaded. Held, our own one streams in and takes the id, and one whose owner's samples
+            // stop is dropped; one shaken out of a tree near our Link is still copied after kEncounterWaitUs.
+            if (encounter || (!made && IsAnnounced(spawn->actor))) {
                 // Held until our Link is near (report 99): see HoldEncounters.
                 Held& h = held_[spawn->id];
                 h.name = spawn->actor;

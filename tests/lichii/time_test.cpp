@@ -306,6 +306,21 @@ TEST_CASE("time: a held host takes no jump and says held only while its clock st
     CHECK(host.Held());
     host.Receive(From(2, 18 * 3600, true));  // a guest's Sun's Song: the gate would pin ours back, a set only remakes our world
     CHECK_FALSE(host.Tick(6 * 3600, true, 3750 * kMs, send));
+    // Issue 399 (3+ players): another guest, held to this host's word, skips that jump too (no time change now and
+    // a set back a minute later); once the host's word is no longer held, a jump is taken again.
+    const auto held_word = Sent(send).back();
+    REQUIRE(held_word.flags == proto::time_of_day::held);
+    Sync other;
+    send.clear();
+    other.Tick(6 * 3600, false, 0, send);
+    other.Receive(held_word);
+    other.Tick(6 * 3600, false, 250 * kMs, send);
+    CHECK(other.Held());
+    other.Receive(From(2, 18 * 3600, true));
+    CHECK_FALSE(other.Tick(6 * 3600, false, 500 * kMs, send));
+    other.Receive(From(1, 6 * 3600 + 10));  // plain, not held
+    other.Receive(From(2, 18 * 3600, true));
+    CHECK(other.Tick(6 * 3600, false, 750 * kMs, send) == std::optional<std::uint32_t>(18 * 3600));
     // The gate flags say it may hold, but the clock runs (the quest let it go): plain words, jumps taken.
     Sync running;
     running.SetGateMayHold(true);

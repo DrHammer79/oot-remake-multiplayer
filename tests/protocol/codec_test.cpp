@@ -2096,6 +2096,23 @@ TEST_CASE("bad object groups are refused") {
   CHECK(encode(ObjectGroup{0, {{a, c, 0}, {a, a, 0}}}, out) == Error::bad_value);  // a member twice
   CHECK(encode(ObjectGroup{0, {{a, c, 4}}}, out) == Error::bad_value);           // an unknown flag
   Bytes own;
+  // 6a: object_state::parts_join (bit 6) rides in the state byte and comes back on decode (protocol 25); an older
+  // reader keeps the byte as it is (no check on the state's bits), so a protocol 24 server relays it and never joins.
+  CHECK(kProtocolVersion >= 25);
+  CHECK(object_state::parts_join == 0x40);
+  {
+    ObjectState js;
+    js.time.server_time_us = 5;
+    js.state = static_cast<std::uint8_t>(object_state::parts_join | object_state::attack_read);
+    Message js_back;
+    REQUIRE(decode(must_encode(ObjectSample{0, a, 3, js}), js_back) == Error::none);
+    const auto* sample = std::get_if<ObjectSample>(&js_back);
+    REQUIRE(sample != nullptr);
+    CHECK(sample->state.state == js.state);
+    js.state = object_state::attack_read;  // an older game: the bit never set
+    REQUIRE(decode(must_encode(ObjectSample{0, a, 3, js}), js_back) == Error::none);
+    CHECK((std::get<ObjectSample>(js_back).state.state.value_or(0) & object_state::parts_join) == 0);
+  }
   // own_owner (SH5) is a bit a protocol 20 reader refuses with its whole message: it needs protocol 21.
   CHECK(kProtocolVersion >= 21);
   CHECK(encode(ObjectGroup{0, {{a, c, object_group::boss | object_group::own_owner}}}, own) == Error::none);  // SH5
@@ -4274,7 +4291,7 @@ TEST_CASE("player form + form moves: types 570/571, session and samples channels
 TEST_CASE("heroes villains: types 580 to 584, session channel, who sends what, every refused field") {
   CHECK(static_cast<std::uint16_t>(MessageType::side_pick) == 580);
   CHECK(static_cast<std::uint16_t>(MessageType::round_state) == 584);
-  CHECK(kProtocolVersion >= 24);  // 24: Heroes vs Villains (25: clock-gate)
+  CHECK(kProtocolVersion >= 24);  // 24 took types 580-584; 25 (bpt 6a parts_join, clock-gate held) keeps them
   for (MessageType type : {MessageType::side_pick, MessageType::side_state, MessageType::possess_ask,
                            MessageType::possess_state, MessageType::round_state}) {
     CHECK(channel_of(type) == kChannelSession);

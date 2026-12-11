@@ -266,7 +266,6 @@ void Sync::Lose(Drop& d, Drop* winner, State state, std::uint64_t now_us,
         if (d.key != 0) {  // the director's slot goes with the actor
             winner->key = d.key;
             winner->made = d.made;
-            winner->waited_us = d.waited_us;
         }
         Note(Tag(d.id) + " " + d.name + " lost to " + Tag(winner->id) + ", actor kept");
     } else if (address != 0) {
@@ -417,10 +416,6 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
     // The server time estimate can step back when the clock offset is
     // measured again; every wait here subtracts times, so keep it monotonic.
     now_us = std::max(now_us, last_now_);
-    // Row 583: the play since the last walk. A longer gap (no walk: a load) and a walk without our Link
-    // (a load, the title) are not play: our game makes no actor then, so no create waits on that time.
-    const std::uint64_t played_us =
-        player && last_now_ != 0 && now_us - last_now_ <= kPlayStepUs ? now_us - last_now_ : 0;
     last_now_ = now_us;
     ++walks_;
     // A quiet kill that took its drop in an earlier walk has nothing more to take.
@@ -775,21 +770,19 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 continue;
             }
             d.key = next_key_++;
-            d.waited_us = 0;
         }
         if (d.key == 0) {
             continue;
         }
-        if (d.address == 0) {
-            d.waited_us += played_us;
-        }
-        if (d.address == 0 && d.waited_us > kCreateWaitUs) {
+        // design-copy-giveup-retry-0141 phase 2: the director owns the create (it waits on a loading request and
+        // asks again after a failed one); away here only once it gave the copy up.
+        if (d.address == 0 && given_up_.contains(d.key)) {
             ghosts_.push_back({d.name, d.position, now_us});
             d.key = 0;
             d.state = State::away;
             d.done_us = now_us;
-            Note(Tag(id) + " " + d.name + " could not be made here: no actor after " +
-                 std::to_string(kCreateWaitUs / 1'000'000) + " s of play (the director's create line says why)");
+            Note(Tag(id) + " " + d.name + " could not be made here: the director gave its create up (its create "
+                 "lines say why)");
             continue;
         }
         creates.push_back({d.key, d.name, d.position, d.address != 0 && d.made});
@@ -996,6 +989,15 @@ public:
             if ((key & kDropKey) != 0) {
                 made[key & ~kDropKey] = actor;
             }
+        }
+        {
+            std::set<std::uint64_t> given_up;  // design-copy-giveup-retry-0141 phase 2
+            for (const auto& [key, making] : CoopSpawn::TheDirector().CreateStates()) {
+                if ((key & kDropKey) != 0 && making == CoopSpawn::Director::Making::given_up) {
+                    given_up.insert(key & ~kDropKey);
+                }
+            }
+            sync_.SetGivenUp(std::move(given_up));
         }
         std::vector<coop::protocol::Message> send;
         std::vector<Create> creates;

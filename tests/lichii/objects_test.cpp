@@ -21,6 +21,7 @@
 #include "coop_bomb_share.h"
 #include "coop_copy_gate.h"
 #include "coop_enemy_shots.h"
+#include "coop_boss.h"
 #include "coop_boss_native.h"  // (row 178: Table::kFallBelowStart)
 #include "coop_gold_mode.h"
 #include "coop_guard.h"
@@ -3301,18 +3302,21 @@ TEST_CASE("objects: a Gold Skulltula shaken out of a tree is announced and copie
     relayed.player_number = 1;
     b.Receive(relayed);
     Tick(b, 5300 * kMs, {}, 2);
+    Tick(b, 5400 * kMs, {}, 2);
+    CHECK(b.Creates().empty());  // held until our Link was near for kEncounterWaitUs (no Link read: near)
+    Tick(b, 5400 * kMs + kEncounterWaitUs, {}, 2);
     auto creates = b.Creates();
     REQUIRE(creates.size() == 1);
     CHECK(creates[0].position[0] == doctest::Approx(9.0f));
     CHECK(b.OwnerOf(id) == 1);
     b.Bind({{creates[0].key, 0x900}});
-    Tick(b, 5400 * kMs, {Enemy(0x900, ~0ULL, 1, 9.0f, "Enemy_Skulltula_Gold")}, 2);
+    Tick(b, 5500 * kMs + kEncounterWaitUs, {Enemy(0x900, ~0ULL, 1, 9.0f, "Enemy_Skulltula_Gold")}, 2);
     REQUIRE(b.IdOf(0x900));
     CHECK(*b.IdOf(0x900) == id);
 
     // B shakes the same tree: its own one comes, the copy goes.
     b.Bind({{creates[0].key, 0x900}});
-    Tick(b, 5500 * kMs, {Enemy(0x900, ~0ULL, 1, 9.0f, "Enemy_Skulltula_Gold"),
+    Tick(b, 5600 * kMs + kEncounterWaitUs, {Enemy(0x900, ~0ULL, 1, 9.0f, "Enemy_Skulltula_Gold"),
                          Enemy(0x950, kHash, 1, 9.0f, "Enemy_Skulltula_Gold")}, 2);
     CHECK(*b.IdOf(0x950) == id);
     CHECK_FALSE(b.IdOf(0x900));
@@ -3343,13 +3347,16 @@ TEST_CASE("objects: skulltula-0118, a taken Gold Skulltula leaves no copy and is
     Tick(b, 0, {}, 2);
     b.Receive(relayed);
     Tick(b, 100 * kMs, {}, 2);
+    Tick(b, 150 * kMs, {}, 2);
+    Tick(b, 150 * kMs + kEncounterWaitUs, {}, 2);  // held as an encounter first (gold-skull)
+    constexpr std::uint64_t kW = kEncounterWaitUs;
     auto creates = b.Creates();
     REQUIRE(creates.size() == 1);
     b.Bind({{creates[0].key, 0x900}});
-    Tick(b, 200 * kMs, {Enemy(0x900, ~0ULL, 1, 9.0f, "Enemy_Skulltula_Gold")}, 2);
+    Tick(b, 200 * kMs + kW, {Enemy(0x900, ~0ULL, 1, 9.0f, "Enemy_Skulltula_Gold")}, 2);
     REQUIRE(b.IdOf(0x900));
     b.Take(kHash + 2);
-    Tick(b, 300 * kMs, {Enemy(0x900, ~0ULL, 1, 9.0f, "Enemy_Skulltula_Gold")}, 2);
+    Tick(b, 300 * kMs + kW, {Enemy(0x900, ~0ULL, 1, 9.0f, "Enemy_Skulltula_Gold")}, 2);
     CHECK(b.IsGoldTaken(kHash));
     CHECK(b.Taken(kHash));
     REQUIRE(b.Creates().size() == 1);
@@ -3357,9 +3364,10 @@ TEST_CASE("objects: skulltula-0118, a taken Gold Skulltula leaves no copy and is
     CHECK(b.Creates()[0].remakes == 0);
 
     // The server names it again (a reload, a late entry): no new copy.
-    Tick(b, 400 * kMs, {}, 2);
+    Tick(b, 400 * kMs + kW, {}, 2);
     b.Receive(relayed);
-    Tick(b, 500 * kMs, {}, 2);
+    Tick(b, 500 * kMs + kW, {}, 2);
+    Tick(b, 600 * kMs + 2 * kW, {}, 2);
     for (const auto& c : b.Creates()) {
         CHECK(c.removed);
     }
@@ -3417,17 +3425,71 @@ TEST_CASE("objects: the copy of an announced Gold Skulltula seen before it is bo
     relayed.state.position = proto::Vec3{9.0f, 0.0f, 0.0f};
     b.Receive(relayed);
     Tick(b, 100 * kMs, {}, 2);
+    Tick(b, 120 * kMs, {}, 2);
+    Tick(b, 120 * kMs + kEncounterWaitUs, {}, 2);  // held as an encounter first (gold-skull)
     const auto creates = b.Creates();
     REQUIRE(creates.size() == 1);
     // On the list, not bound yet: not ours, nothing sent for it.
-    const auto early = Tick(b, 150 * kMs, {Enemy(0x900, ~0ULL, 1, 9.0f, "Enemy_Skulltula_Gold")}, 2);
+    const auto early = Tick(b, 150 * kMs + kEncounterWaitUs, {Enemy(0x900, ~0ULL, 1, 9.0f, "Enemy_Skulltula_Gold")}, 2);
     CHECK_FALSE(b.IdOf(0x900));
     CHECK(All<proto::ObjectSpawn>(early).empty());
     // Bound: the copy has the placed id.
     b.Bind({{creates[0].key, 0x900}});
-    Tick(b, 200 * kMs, {Enemy(0x900, ~0ULL, 1, 9.0f, "Enemy_Skulltula_Gold")}, 2);
+    Tick(b, 200 * kMs + kEncounterWaitUs, {Enemy(0x900, ~0ULL, 1, 9.0f, "Enemy_Skulltula_Gold")}, 2);
     REQUIRE(b.IdOf(0x900));
     CHECK(*b.IdOf(0x900) == id);
+}
+
+TEST_CASE("objects: gold-skull, a Gold Skulltula another game streamed in late is copied only near our Link") {
+    // NEXT2-63 (Forest Temple, A hosts): B announced two Gold Skulltulas its rooms streamed in late; A copied them at
+    // once in rooms its Link never loaded and kept them after B's rooms unloaded (3 on A, 1 on B).
+    constexpr std::uint64_t kHash = 0x6789388e9fb9c92cULL;
+    const proto::ObjectId id{proto::ObjectKind::placed, 0, kHash};
+    proto::ObjectSpawn relayed;
+    relayed.id = id;
+    relayed.actor = "Enemy_Skulltula_Gold";
+    relayed.player_number = 2;
+    relayed.state.position = proto::Vec3{60.0f, 0.0f, 0.0f};
+    proto::ObjectSample sample;
+    sample.player_number = 2;
+    sample.id = id;
+    sample.state.position = proto::Vec3{60.0f, 0.0f, 0.0f};
+
+    // Our Link 60 m away: held while B still has it, no copy.
+    Sync a;
+    a.SetPlayer(proto::Vec3{0.0f, 0.0f, 0.0f});
+    Tick(a, 0, {}, 1);
+    a.Receive(relayed);
+    std::uint64_t t = 100 * kMs;
+    for (int i = 0; i < 6; ++i, t += 500 * kMs) {
+        a.Receive(sample);
+        Tick(a, t, {}, 1);
+    }
+    CHECK(a.Creates().empty());
+    // B's room unloaded (its samples stopped): dropped. Our Link walks there later: still no copy.
+    t += kEncounterStaleUs;
+    Tick(a, t, {}, 1);
+    a.SetPlayer(proto::Vec3{58.0f, 0.0f, 0.0f});
+    for (int i = 0; i < 4; ++i, t += 500 * kMs) {
+        Tick(a, t, {}, 1);
+    }
+    CHECK(a.Creates().empty());
+
+    // Joined after the owner was in the room (the extra check): the server names it at our entry, our own one
+    // streams in as our Link nears it and takes the id; no copy.
+    Sync c;
+    c.SetPlayer(proto::Vec3{50.0f, 0.0f, 0.0f});
+    Tick(c, 0, {}, 1);
+    c.Receive(relayed);
+    c.Receive(sample);
+    Tick(c, 100 * kMs, {}, 1);
+    c.Receive(sample);
+    Tick(c, 600 * kMs, {Enemy(0x300, kHash, 1, 60.0f, "Enemy_Skulltula_Gold")}, 1);
+    c.Receive(sample);
+    Tick(c, 600 * kMs + kEncounterWaitUs, {Enemy(0x300, kHash, 1, 60.0f, "Enemy_Skulltula_Gold")}, 1);
+    CHECK(c.Creates().empty());
+    REQUIRE(c.IdOf(0x300));
+    CHECK(*c.IdOf(0x300) == id);
 }
 
 TEST_CASE("objects: an announced Gold Skulltula this save has already taken is not copied") {
@@ -8199,6 +8261,13 @@ TEST_CASE("objects: a boss is pre-battle while a body plays Sleep or Pre_Battle_
     CHECK(CoopObjects::BossPreBattle({boss}, kGohma) == std::optional<bool>(true));
     boss.animation = proto::Animation{"Walk", 0.0f, 1.0f};
     CHECK(CoopObjects::BossPreBattle({boss}, kGohma) == std::optional<bool>(false));
+    // Issue 150 (NEXT2-51): a copy playing the owner's intro has not left its pre-battle phase in our game.
+    boss.animation = proto::Animation{"C01-Enemy_DungeonBoss_Gohma-A-0", 0.0f, 1.0f};
+    CHECK_FALSE(CoopObjects::BossPreBattle({boss}, kGohma).has_value());
+    CoopBoss::Readiness r;
+    CHECK(r.Step(0, false, true) == false);
+    CHECK(r.Step(0, false, CoopObjects::BossPreBattle({boss}, kGohma)) == false);  // not "fought"
+    boss.animation = proto::Animation{"Walk", 0.0f, 1.0f};
     Seen egg = Chest(0x970, 0);
     egg.name = "Enemy_Gohma_Egg";
     egg.animation = proto::Animation{"Sleep", 0.0f, 1.0f};
@@ -9357,6 +9426,19 @@ TEST_CASE("objects: a Floormaster's Littles are shared by the game that split it
     for (const auto& r : gone) {
         CHECK(r.reason == proto::RemoveReason::gone);
         CHECK(r.id.maker == 2);
+    }
+    // design-copy-giveup-retry-0141 phase 2: past kCreateWaitUs, while the director still makes A's copies (retrying
+    // a failed create), ours near them are not judged yet.
+    {
+        std::set<std::uint64_t> making;
+        for (const auto& e : c.Creates()) making.insert(e.key);
+        c.SetBeingMade(making);
+        Tick(c, 3900 * kMs, with(Enemy(0x3000, 0x11, 0, 0.0f, master), littles(0x3100, 2.5f)), 2);
+        const auto held = c.Removes();
+        for (const std::uint64_t own : {0x3100, 0x3110, 0x3120}) {
+            CHECK(std::find(held.begin(), held.end(), own) == held.end());
+        }
+        c.SetBeingMade({});
     }
     // Seen again: a copy of A's being made is near (it may be one of ours being bound): waited for, then deleted.
     Tick(c, 4000 * kMs, with(Enemy(0x3000, 0x11, 0, 0.0f, master), littles(0x3100, 2.5f)), 2);
@@ -11526,4 +11608,61 @@ TEST_CASE("objects: S4: the orders root of a boss part is found for an own_owner
     const BossPartOrders other{{{1, BossOrders{1, {}}}}};
     CHECK(CoopObjects::PartOrdersKey(one) != CoopObjects::PartOrdersKey(two));
     CHECK(CoopObjects::PartOrdersKey(one) != CoopObjects::PartOrdersKey(other));
+}
+
+
+// design-150-darklink-mirror-0141: Dark Link takes no boss turns and his copy's stun is said to nobody (mirror on).
+TEST_CASE("objects: design-150: the mirror boss lists no takes_turns, other bosses do, the switch off = before") {
+    for (const bool mirror : {true, false}) {
+        CAPTURE(mirror);
+        Sync sync;
+        sync.SetTakesTurns(true);
+        sync.SetMirrorBoss(mirror);
+        auto present = All<proto::ObjectPresent>(Tick(sync, 0,
+            {Enemy(0x100, 0x11, 20, 1.0f, "Enemy_MiddleBoss_DarkLink"),
+             Enemy(0x200, 0x22, 20, 5.0f, "Enemy_MiddleBoss_Lizalfos")}));
+        REQUIRE(present.size() == 1);
+        REQUIRE(present[0].objects.size() == 2);
+        for (const auto& e : present[0].objects) {
+            const bool dark_link = e.id.value == 0x11;
+            CHECK(((e.flags & proto::object_presence::takes_turns) != 0) == (!dark_link || !mirror));
+        }
+    }
+}
+
+TEST_CASE("objects: design-150: a mirror boss copy stunned here sends no DAMAGE 0 (the switch off: as before)") {
+    for (const bool mirror : {true, false}) {
+        CAPTURE(mirror);
+        const std::string name = "Enemy_MiddleBoss_DarkLink";
+        Sync owner;
+        Seen e = Enemy(0x100, 0x11, 12, 0.0f, name);
+        e.animation = proto::Animation{"Walk", 10.0f, 1.0f};
+        Tick(owner, 0, {e});
+        const proto::ObjectId id = *owner.IdOf(0x100);
+        Own(owner, id, 1, 4);
+        auto samples = All<proto::ObjectSample>(Tick(owner, 10 * kMs, {e}));
+        REQUIRE(samples.size() == 1);
+
+        Sync copy;
+        copy.SetMirrorBoss(mirror);
+        Seen c = Enemy(0x200, 0x11, 12, 0.0f, name);
+        c.animation = proto::Animation{"Walk", 10.0f, 1.0f};
+        Tick(copy, 0, {c}, 2);
+        Own(copy, id, 1, 4);
+        proto::ObjectSample s = samples[0];
+        s.player_number = 1;
+        s.state.time = {1000 * kMs, 1};
+        copy.Receive(s);
+        CHECK(All<proto::Damage>(Tick(copy, 1010 * kMs, {c}, 2)).empty());
+        c.animation = proto::Animation{"Stun_St_Attack_Chance", 0.0f, 1.0f};
+        copy.TakeNotes();
+        auto damage = All<proto::Damage>(Tick(copy, 1100 * kMs, {c}, 2));
+        CHECK(damage.size() == (mirror ? 0u : 1u));
+        if (mirror) {
+            const std::vector<std::string> notes = copy.TakeNotes();
+            CHECK(std::any_of(notes.begin(), notes.end(), [](const std::string& n) {
+                return n.starts_with("dark link mirror: a stun of ours stays in our game (no DAMAGE 0)");
+            }));
+        }
+    }
 }
