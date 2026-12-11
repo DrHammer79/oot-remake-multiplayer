@@ -69,7 +69,8 @@ Two ways were weighed:
      requester bit in the no-hit map) **[game]: do they also stop its attack sensors?**;
    - carries the hidden real enemy with the form: whenever they are apart it is put at the form's place with the
      physics-aware setter (main+0x4c6580), so it stays loaded as far as the form walks and dies or comes back there
-     (no leash, human 2026-12-08) **[game, U10]**.
+     (no leash, human 2026-12-08) **[game, U10]**. A form that never starts (5 s, for example with Enemy forms off)
+     puts the enemy back where it was taken, never at the spirit's place (lane NEXT2-114: a Moblin put under the floor).
    - Link: the form anchor as today (hidden, no hit, carried).
 3. **Every other game** hides its copy of that enemy the same way (from `POSSESS_STATE`, object id) and shows the
    Villain's Foe copy (PvP is on between the two sides, below). Its Link copy of the Villain stays hidden (it already is
@@ -259,8 +260,9 @@ Hard or not possible now, and why:
 
 ### Taking, leaving and switching a mob
 
-- **Take**: run into an enemy of a possessable kind (touch reach above). Refused (reason in `POSSESS_STATE`, one
-  banner line) when: not a Villain, the mode is off, cooldown, the enemy is not a possessable kind, is a boss, a
+- **Take**: run into an enemy of a possessable kind (touch reach above). Refused (reason in `POSSESS_STATE`; the
+  Villain gets one chat line naming the reason and the wait left, "Not taken: Enemy_Moblin (wait after the last take,
+  2.5 s left)", and the log says the reason's number and name) when: not a Villain, the mode is off, cooldown, the enemy is not a possessable kind, is a boss, a
   group member or root, is already possessed, is dead, is in another scene, is more than 4 m away (the server's allowance
   for lag), or the Villain is paused, loading, down or in an event, or is in a boss room whose fight runs (nothing
   there is takeable), or the enemy is within "No takes near a Hero" metres (6) of a Hero
