@@ -2309,6 +2309,9 @@ proto::ObjectState Sync::StateOf(Object& o, std::uint64_t now_us) {
     if (o.own_event_until > now_us) {
         state.state = static_cast<std::uint8_t>(state.state.value_or(0) | proto::object_state::in_event);  // S2
     }
+    if (o.parts_join) {
+        state.state = static_cast<std::uint8_t>(state.state.value_or(0) | proto::object_state::parts_join);  // 6a
+    }
     if (state.state && *state.state == 0) {
         state.state.reset();
     }
@@ -2972,6 +2975,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         }
         o.shots = s.shots;
         o.attacking = AttackWithRally(s, rally_makers);
+        o.parts_join = s.parts_join;  // 6a
         const bool rally_held = o.attacking.value_or(false) && !s.attacking.value_or(true);
         if (rally_held && !o.rally_held) {
             notes_.emplace_back(o.name + ": its own rally ball flies here: its attack goes on, no boss turn (row 211)");
@@ -3418,6 +3422,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         }
         o.shots = s->shots;
         o.attacking = AttackWithRally(*s, rally_makers);
+        o.parts_join = s->parts_join;  // 6a
         o.seen_at = now_us;
         o.name = s->name;
         o.breakable = CoopWorld::IsBreakable(s->name);

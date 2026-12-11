@@ -2858,6 +2858,8 @@ boss_parts::Pick Session::part_owner(const Object& o, ConnectionId owner, std::u
   v.root_owner = root.owner;
   v.rule = turn_rule(root.actor, config_.boss_turn_us, config_.boss_turn_table);
   v.reach_m = config_.boss_turn_m;
+  v.join = root.parts_join;  // 6a
+  v.hold = root.join_hold;
   for (ConnectionId id : o.present) {
     const auto it = connections_.find(id);
     if (it == connections_.end()) continue;
@@ -3019,6 +3021,9 @@ void Session::note_attack(Object& o, std::uint16_t epoch, const ObjectState& sam
   const std::uint8_t bits = sample.state.value_or(0);
   const bool read = (bits & object_state::attack_read) != 0;
   const bool attacking = read && (bits & object_state::attacking) != 0;
+  // 6a: read on every sample, whatever its attack bits (an older game never sets it: no join).
+  o.parts_join = (bits & object_state::parts_join) != 0;
+  if (o.parts_join) o.join_hold = true;
   if (epoch != o.attack_epoch) {
     // A new owner (or its epoch): what the old one said is not this game's attack; no edge across the change.
     o.attack_epoch = epoch;
@@ -3561,6 +3566,7 @@ void Session::change_owner(const ObjectId& oid, Object& o, std::optional<Connect
   ++o.epoch;
   o.changed_at = stamp(now_us);
   o.attack_ends = 0;  // design-boss-part-targets S1: counted per owner
+  o.parts_join = false;  // 6a: the old owner's joined order; the new owner's samples say their own (join_hold stays)
   o.hitter_changed_at = o.changed_at;  // (finish_handover keeps the old one for a boss turn)
   o.owner_hit_at = 0;  // the new owner has not hit it yet
   o.candidate.reset();
@@ -3808,6 +3814,17 @@ void Session::run_ownership(std::uint64_t now_us) {
       if (mid_attack(o, now_us)) {
         o.candidate.reset();
         continue;
+      }
+      // 6a: a join's hold ends once the root's bit is gone and no own part of it is mid-attack.
+      if (auto r = objects_.find(*o.root); r != objects_.end() && r->second.join_hold && !r->second.parts_join) {
+        bool busy_part = false;
+        for (const ObjectId& id : r->second.members) {
+          const auto m = objects_.find(id);
+          if (m != objects_.end() && m->second.own_owner && !m->second.removed && mid_attack(m->second, now_us)) {
+            busy_part = true;
+          }
+        }
+        if (!busy_part) r->second.join_hold = false;
       }
       if (const auto pick = part_owner(o, owner, now_us); pick.to && *pick.to != owner) {
         std::string why = boss_parts::why_text(pick.why);
