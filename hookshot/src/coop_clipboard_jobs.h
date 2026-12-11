@@ -25,6 +25,8 @@ namespace CoopClipboard {
 struct Done {
     bool ok = false;
     std::optional<std::string> text;
+    // A Linux copy: the way that took it, for the log ("SDL's clipboard", "a clipboard tool"); "" none (and Windows).
+    const char* way = "";
 };
 
 class Jobs {
