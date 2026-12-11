@@ -11,11 +11,14 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "coop_local_start.h"
 
@@ -48,6 +51,18 @@ void FakeProcess(const fs::path& proc, int pid, const fs::path& program, const s
     fs::create_directories(d);
     if (!program.empty()) fs::create_symlink(program, d / "exe");
     Put(d / "environ", environ);
+}
+
+// The lines of text, each trimmed of spaces at both ends (whole-line compares, never substrings).
+std::vector<std::string> Lines(const std::string& text) {
+    std::vector<std::string> out;
+    std::istringstream in(text);
+    for (std::string line; std::getline(in, line);) {
+        const auto b = line.find_first_not_of(" \t\r");
+        const auto e = line.find_last_not_of(" \t\r");
+        out.push_back(b == std::string::npos ? std::string() : line.substr(b, e - b + 1));
+    }
+    return out;
 }
 
 bool WaitEnded(int ms) {
@@ -131,16 +146,31 @@ TEST_CASE("local start (Linux): Launch runs the words (no shell), in a session o
     const fs::path out = t / "out.txt";
     const int held = ::open((t / "held").c_str(), O_CREAT | O_RDWR, 0600);   // (no O_CLOEXEC: as a game's socket may be)
     REQUIRE(held >= 3);
-    // the child lists its own open files and its session; a word with $ and quotes stays one word
-    const std::string script = "ls /proc/$$/fd > \"$1\"; ps -o sid= -p $$ >> \"$1\"; echo \"$2\" >> \"$1\"";
+    // the child lists its own open files (one per line), then "pid=" and "sid=" lines, then the word with $ and quotes
+    // (which stays one word)
+    const std::string script =
+        "ls /proc/$$/fd > \"$1\"; echo \"pid=$$\" >> \"$1\"; echo \"sid=$(ps -o sid= -p $$)\" >> \"$1\"; "
+        "echo \"$2\" >> \"$1\"";
     const std::vector<std::string> words = {"sh", "-c", script, "sh", out.string(), "a 'b' $(c)"};
     REQUIRE(Launch(ShellLine(words)));
     REQUIRE(WaitEnded(10000));
     CHECK(LastLauncher() == Launcher::kEnded);   // (it stays ended, reaped once)
-    const std::string got = Get(out);
-    CHECK(got.find("a 'b' $(c)\n") != std::string::npos);
-    CHECK(got.find(std::to_string(held) + "\n") == std::string::npos);   // (the held file is not open in it)
-    CHECK(got.find(std::to_string(::getsid(0)) + "\n") == std::string::npos);   // (its own session)
+    const std::vector<std::string> lines = Lines(Get(out));
+    REQUIRE(lines.size() >= 4);
+    const auto pid_at = std::find_if(lines.begin(), lines.end(), [](const std::string& l) { return l.rfind("pid=", 0) == 0; });
+    REQUIRE(pid_at != lines.end());
+    REQUIRE(pid_at + 3 == lines.end());   // (pid=, sid=, the word: the last three lines)
+    const std::vector<std::string> fds(lines.begin(), pid_at);
+    CHECK(std::find(fds.begin(), fds.end(), "0") != fds.end());   // (the fd list is there)
+    CHECK(std::find(fds.begin(), fds.end(), std::to_string(held)) == fds.end());   // (the held file is not open in it)
+    const std::string child_pid = pid_at->substr(4);
+    const std::string sid_line = *(pid_at + 1);
+    REQUIRE(sid_line.rfind("sid=", 0) == 0);
+    const std::vector<std::string> sid = Lines(sid_line.substr(4));
+    REQUIRE(sid.size() == 1);
+    CHECK(sid[0] != std::to_string(::getsid(0)));   // (its own session)
+    CHECK(sid[0] == child_pid);                     // (setsid: the session is the child's own)
+    CHECK(*(pid_at + 2) == "a 'b' $(c)");
     ::close(held);
     CHECK_FALSE(Launch(ShellLine({"no-such-program-squadala"})));
     CHECK_FALSE(Launch("'open"));
