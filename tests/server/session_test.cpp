@@ -10534,6 +10534,224 @@ TEST_CASE("horse hits: a ridden horse only while PvP is on, at most 10 a second 
   CHECK(h.session.stats().horse_hits_flood == 2);
 }
 
+TEST_CASE("heroes villains: only a Hero's hit on the enemy names the Villain") {
+  OwnerHarness h(quiet_config());
+  h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}}}, kChannelSession);
+  h.receive(2, SidePick{1}, kChannelSession);
+  h.stand(2, 2);
+  h.receive(2, PossessAsk{0, placed(7), "Enemy_Stalchild", {0, 0, 0}, 12}, kChannelSession);
+  REQUIRE(h.session.object_owner(placed(7)) == owned(2, 1));
+  h.receive(2, ObjectSample{0, placed(7), 1, state_at(0, 12)}, kChannelObjectSamples);
+  h.clear();
+  h.receive(2, ObjectSample{0, placed(7), 1, state_at(0, 10)}, kChannelObjectSamples);  // fire, a fall
+  CHECK(messages_to<PossessState>(h, 1).empty());
+  h.receive(1, Damage{0, placed(7), 1, 2, 0, {}, {}}, kChannelOwnership);
+  h.receive(2, ObjectSample{0, placed(7), 1, state_at(0, 8)}, kChannelObjectSamples);
+  REQUIRE(messages_to<PossessState>(h, 1).size() == 1);
+  CHECK(messages_to<PossessState>(h, 1)[0].revealed);
+}
+
+TEST_CASE("heroes villains: SIDE_SET is the host's alone") {
+  OwnerHarness h(quiet_config());  // player 1 is the host
+  h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}, {"coop", "hv_sides", "host"}}}, kChannelSession);
+  h.clear();
+  h.receive(2, SideSet{2, 1}, kChannelSession);  // a guest's: nothing
+  CHECK(messages_to<SideState>(h, 1).empty());
+  h.receive(1, SideSet{2, 1}, kChannelSession);
+  const auto sides = messages_to<SideState>(h, 2);
+  REQUIRE(sides.size() == 1);
+  CHECK(sides[0].players[1].side == HvSide::villain);
+}
+
+TEST_CASE("heroes villains: a take locks the enemy to the Villain against the near rule, hits by side, a leaver frees it") {
+  SessionConfig config = quiet_config();
+  config.handover_back_us = 0;  // the near rule may give it back to the player it came from at once
+  OwnerHarness h(config);       // player 1 (the host) owns enemy 7 in the Field
+  h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}}}, kChannelSession);
+  h.receive(2, SidePick{1}, kChannelSession);
+  h.stand(2, 2);
+  h.clear();
+  // A spirit hits nobody, though PvP is off: the side rules decide.
+  h.receive(2, PvpHit{0, 1, 1, 4, {1, 2, 3}, {0, 2, 3}}, kChannelOwnership);
+  CHECK(h.to(1).empty());
+  CHECK(h.session.stats().hv_hits_dropped == 1);
+
+  h.receive(2, PossessAsk{0, placed(7), "Enemy_Stalchild", {0, 0, 0}, 12}, kChannelSession);
+  CHECK(h.session.object_owner(placed(7)) == owned(2, 1));
+  h.stand(2, 50);
+  const auto taken = messages_to<PossessState>(h, 1);
+  REQUIRE(taken.size() == 1);
+  CHECK(taken[0] == PossessState{2, placed(7), 1, PossessStatus::possessed, PossessReason::none, 0, 0});
+  // Player 1 stands on it, player 2 far off: the near rule would hand it over; the lock keeps it.
+  h.stand(1, 0);
+  h.clear();
+  h.run(10 * kSecond);  // past the hand-over cooldown (5 s) and the near rule's hold (3 s)
+  CHECK(messages_to<HandoverAsk>(h, 2).empty());
+  CHECK(h.session.object_owner(placed(7)) == owned(2, 1));
+  CHECK(h.session.stats().kept_by_possession > 0);
+  // Villain (possessing) to Hero: relayed.
+  h.clear();
+  h.receive(2, PvpHit{0, 1, 1, 4, {1, 2, 3}, {0, 2, 3}}, kChannelOwnership);
+  CHECK(messages_to<PvpHit>(h, 1).size() == 1);
+  REQUIRE(messages_to<PossessState>(h, 1).size() == 1);
+  CHECK(messages_to<PossessState>(h, 1)[0].revealed);  // its first hit names it
+  // A second ask for it from the host (a Hero) is refused.
+  h.clear();
+  h.receive(1, PossessAsk{0, placed(7), "Enemy_Stalchild", {0, 0, 0}, 12}, kChannelSession);
+  REQUIRE(messages_to<PossessState>(h, 1).size() == 1);
+  CHECK(messages_to<PossessState>(h, 1)[0].reason == PossessReason::not_villain);
+  // The Villain leaves: released to the others, the enemy back with the Hero.
+  h.clear();
+  h.session.disconnected(2, h.now);
+  h.collect();
+  const auto released = messages_to<PossessState>(h, 1);
+  REQUIRE(released.size() == 1);
+  CHECK(released[0].status == PossessStatus::released);
+  CHECK(h.session.object_owner(placed(7)) == owned(1, 2));
+}
+
+TEST_CASE("heroes villains: a take needs 4 m of reach, no event, no boss room") {
+  OwnerHarness h;
+  h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}}}, kChannelSession);
+  h.receive(2, SidePick{1}, kChannelSession);
+  const auto refusal = [&] {
+    h.clear();
+    h.receive(2, PossessAsk{0, placed(7), "Enemy_Stalchild", {0, 0, 0}, 12}, kChannelSession);
+    const auto got = messages_to<PossessState>(h, 2);
+    REQUIRE(got.size() == 1);
+    return got[0].reason;
+  };
+  CHECK(refusal() == PossessReason::range);  // no place of the Villain yet
+  h.stand(2, 5);
+  CHECK(refusal() == PossessReason::range);
+  h.stand(2, 2);
+  h.receive(2, BossRoom{0, "Field", 1, BossState::in_room}, kChannelSession);
+  CHECK(refusal() == PossessReason::event_or_boss_room);
+  h.receive(2, BossRoom{0, "Field", 1, BossState::left}, kChannelSession);
+  // Another player in the boss room: the Villain, elsewhere in the dungeon, takes as ever.
+  h.receive(1, BossRoom{0, "Field", 1, BossState::in_room}, kChannelSession);
+  CHECK(refusal() == PossessReason::none);
+}
+
+TEST_CASE("heroes villains: no take of an enemy that is fighting or has noticed a Hero") {
+  OwnerHarness h;  // player 1 (a Hero) owns enemy 7
+  h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}, {"coop", "hv_near_m", "0"}}}, kChannelSession);
+  h.receive(2, SidePick{1}, kChannelSession);
+  h.stand(2, 2);
+  const auto refusal = [&] {
+    h.clear();
+    h.receive(2, PossessAsk{0, placed(7), "Enemy_Stalchild", {0, 0, 0}, 12}, kChannelSession);
+    const auto got = messages_to<PossessState>(h, 2);
+    REQUIRE(got.size() == 1);
+    return got[0].reason;
+  };
+  ObjectPresent p = present_in("Field", {placed(7)});
+  p.objects[0].flags = object_presence::targeting;  // its owner, a Hero: it has noticed them
+  h.receive(1, p, kChannelOwnership);
+  CHECK(refusal() == PossessReason::engaged);
+  h.receive(1, present_in("Field", {placed(7)}), kChannelOwnership);
+  h.run(13 * kSecond);  // past the fight lock
+  h.stand(2, 2);
+  CHECK(refusal() == PossessReason::none);
+}
+
+TEST_CASE("heroes villains: Ambush protection off, a shorter lock, chasing only, no weak-Hero rule") {
+  OwnerHarness h;  // player 1 (a Hero) owns enemy 7
+  const auto settings = [&](std::vector<ModSetting> more) {
+    std::vector<ModSetting> all = {{"coop", "heroes_villains", "on"}, {"coop", "hv_near_m", "0"}};
+    all.insert(all.end(), more.begin(), more.end());
+    h.receive(1, ModSettings{0, all}, kChannelSession);
+  };
+  const auto refusal = [&] {
+    h.clear();
+    h.receive(2, PossessAsk{0, placed(7), "Enemy_Stalchild", {0, 0, 0}, 12}, kChannelSession);
+    const auto got = messages_to<PossessState>(h, 2);
+    REQUIRE(got.size() == 1);
+    return got[0].reason;
+  };
+  const auto present = [&](std::uint8_t flags) {
+    ObjectPresent p = present_in("Field", {placed(7)});
+    p.objects[0].flags = flags;
+    h.receive(1, p, kChannelOwnership);
+  };
+  settings({{"coop", "hv_lock_s", "3"}});
+  h.receive(2, SidePick{1}, kChannelSession);
+  h.stand(2, 2);
+  present(object_presence::in_fight);
+  CHECK(refusal() == PossessReason::engaged);  // fighting, noticed any player (the default)
+  settings({{"coop", "hv_engaged", "chasing"}});
+  CHECK(refusal() == PossessReason::none);  // a fight that chases no Hero
+  // A fresh game for the chase (that take stands in the first one).
+  h = OwnerHarness{};
+  settings({{"coop", "hv_engaged", "chasing"}, {"coop", "hv_lock_s", "3"}});
+  h.receive(2, SidePick{1}, kChannelSession);
+  h.stand(2, 2);
+  present(object_presence::targeting);  // its owner, a Hero: it chases them
+  CHECK(refusal() == PossessReason::engaged);
+  present(0);
+  CHECK(refusal() == PossessReason::engaged);  // still within the host's 3 s
+  h.run(4 * kSecond);
+  h.stand(2, 2);
+  CHECK(refusal() == PossessReason::none);
+
+  OwnerHarness off;
+  off.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}, {"coop", "hv_near_m", "0"},
+                                 {"coop", "hv_ambush", "off"}, {"coop", "hv_protect", "off"}}},
+              kChannelSession);
+  off.receive(2, SidePick{1}, kChannelSession);
+  off.stand(1, 2);
+  off.stand(2, 2);
+  off.receive(1, PlayerStatus{0, status::paused}, kChannelSession);  // a weak Hero beside it
+  ObjectPresent p = present_in("Field", {placed(7)});
+  p.objects[0].flags = object_presence::targeting;
+  off.receive(1, p, kChannelOwnership);
+  off.clear();
+  off.receive(2, PossessAsk{0, placed(7), "Enemy_Stalchild", {0, 0, 0}, 12}, kChannelSession);
+  const auto got = messages_to<PossessState>(off, 2);
+  REQUIRE(got.size() == 1);
+  CHECK(got[0].reason == PossessReason::none);
+}
+
+TEST_CASE("heroes villains: the automatic difficulty counts the Heroes only") {
+  OwnerHarness h;
+  const auto two = h.session.difficulty().values;
+  h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}}}, kChannelSession);
+  CHECK(h.session.difficulty().values == two);  // two Heroes
+  h.clear();
+  h.receive(2, SidePick{1}, kChannelSession);
+  REQUIRE(h.difficulties.size() == 2);  // both are told
+  CHECK(h.difficulties[0].second.values.hp_pct < two.hp_pct);
+  h.clear();
+  h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "off"}}}, kChannelSession);
+  REQUIRE(h.difficulties.size() == 2);
+  CHECK(h.difficulties[0].second.values == two);
+}
+
+TEST_CASE("heroes villains: off while the session is a race") {
+  OwnerHarness h;
+  h.receive(1, ModSettings{0, {{"coop", "race", "on"}, {"coop", "heroes_villains", "on"}}}, kChannelSession);
+  h.clear();
+  h.receive(2, SidePick{1}, kChannelSession);
+  const auto sides = messages_to<SideState>(h, 2);
+  REQUIRE(sides.size() == 1);
+  REQUIRE(sides[0].players.size() == 2);
+  CHECK(sides[0].players[1].side == HvSide::hero);  // the asker, player 2
+  CHECK(sides[0].players[1].reason == SideReason::mode_off);
+}
+
+TEST_CASE("horse hits: in Heroes vs Villains a ridden horse goes by the sides") {
+  Harness h;
+  pvp_three(h, false);
+  h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}}}, kChannelSession);
+  h.receive(2, SidePick{1}, kChannelSession);  // 2 a Villain
+  h.receive(2, ride_flags(kRideRiding), kChannelPlayerSamples);
+  h.receive(3, ride_flags(kRideRiding), kChannelPlayerSamples);
+  h.clear();
+  h.receive(1, horse_hit_on(3, 1), kChannelOwnership);  // Hero on Hero, friendly fire off
+  CHECK(h.to(3).empty());
+  CHECK(h.session.stats().horse_hits_dropped == 1);
+}
+
 // R4: a boss fight's values are fixed from the players in the boss room when the boss takes its first hit.
 TEST_CASE("difficulty: a boss fight is fixed for the players in the room at its first hit") {
   Harness h;
