@@ -119,12 +119,11 @@ public:
         case State::possessing:
             return Possessing(guest, enemies, link, now, main);
         case State::layering:  // (a chain cut short by the call cap)
-            if (carried_.BackPending()) {  // the give-back is resumed: its kept masks are already cleared
-                if (auto c = NextLayer(main)) return c;
-            } else {  // an Off chain: the next frame's Step reads the bodies and asks again
-                carried_.FrameCut();
-                state_ = State::possessing;
-            }
+            // Always through Possessing: its ActorPresent check runs first (an enemy that unloaded in between resets
+            // the chain: no setter call on freed bodies), then Layers resumes a cut give-back (BackPending) or asks
+            // an Off chain again from the bodies read.
+            carried_.FrameCut();
+            state_ = State::possessing;
             return Possessing(guest, enemies, link, now, main);
         default:
             return std::nullopt;
@@ -385,7 +384,7 @@ private:
         }
         // fix-form-floor (hp::CarriedBodies): while the form is on, the enemy carried inside it touches neither the
         // form nor our hidden Link; at the end its masks go back (the frame before the put-back).
-        if (started || carried_.Kept()) {
+        if (started || carried_.Kept() || carried_.BackPending()) {
             if (auto c = Layers(guest, t.actor, started, main)) {
                 return c;
             }

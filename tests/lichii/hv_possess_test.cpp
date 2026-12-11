@@ -168,3 +168,27 @@ TEST_CASE("heroes villains possess: a give-back chain cut by the call cap is res
     for (const auto& b : now) CHECK(b.mask == enemy);
     CHECK_FALSE(bodies.Kept());
 }
+
+TEST_CASE("heroes villains possess: an enemy that unloads mid give-back chain leaves no call on its bodies") {
+    // fix-form-floor-2: a cut give-back chain is resumed next frame, but only after the glue found the enemy still
+    // there. Gone: Reset (coop_heroes_villains_game.cpp Possessing) drops the chain, so no setter runs on freed bodies.
+    namespace fa = CoopFormAnchor;
+    const std::uint64_t enemy = (1ull << 2) | fa::addr::kCharacterBit | fa::addr::kPlayerBit;
+    std::vector<fa::EntityOff::Body> now;
+    for (std::size_t i = 0; i < 10; ++i) now.push_back({0x2000 + i * 0x10, enemy, true});
+    hp::CarriedBodies bodies;
+    for (const auto& c : bodies.Step(true, now)) {
+        for (auto& b : now) {
+            if (b.body == c.first) b.mask = c.second;
+        }
+    }
+    REQUIRE(bodies.Begin(false, now) == 10);
+    for (int i = 0; i < 4; ++i) bodies.Done();  // (the cap cut the frame after 4 calls)
+    bodies.FrameCut();
+    REQUIRE(bodies.BackPending());
+    bodies.Reset();  // (the enemy unloaded before the next frame)
+    CHECK_FALSE(bodies.BackPending());
+    CHECK_FALSE(bodies.Next());
+    CHECK_FALSE(bodies.Kept());
+    CHECK(bodies.Begin(false, {}) == 0);  // (nothing left to resume, nothing rebuilt)
+}
