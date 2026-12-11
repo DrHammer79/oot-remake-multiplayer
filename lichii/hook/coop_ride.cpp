@@ -473,6 +473,9 @@ std::optional<proto::Animation> Slot0(Core::Memory::Memory& memory, u64 actor) {
     return a;
 }
 
+// WeRide: -1 not known, 0 on foot, 1 riding (set by Glue::Frame in a session, read by any thread).
+std::atomic<int> g_we_ride{-1};
+
 class Glue {
 public:
     void Frame(Core::System& system, u64 main_base, coop::host::Session* session,
@@ -487,6 +490,7 @@ public:
             }
             rider_.Reset();
             SetSource(0);
+            g_we_ride.store(-1, std::memory_order_relaxed);
             return;
         }
         main_ = main_base;
@@ -494,6 +498,8 @@ public:
         const bool riding =
             own_animation &&
             coop::host::activity_of(std::string_view(own_animation->name)) == coop::host::Activity::riding;
+        // (the play-test state's WeRide: the same read, no second one per frame)
+        g_we_ride.store(own_animation ? (riding ? 1 : 0) : -1, std::memory_order_relaxed);
         // Whether this game has won Epona (OwnedHorseList.ActorName holds Animal_Epona_Adult, row 294), asked once a second
         if (owns_epona && (owns_at_us_ == 0 || now_us >= owns_at_us_ + 1'000'000)) {
             const bool owns = owns_epona();
@@ -673,9 +679,6 @@ Glue& TheGlue() {
     return glue;
 }
 
-// WeRide: -1 not known, 0 on foot, 1 riding (set by Frame, read by any thread).
-std::atomic<int> g_we_ride{-1};
-
 std::uint64_t SteadyUs() {
     return std::uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
                              std::chrono::steady_clock::now().time_since_epoch())
@@ -693,12 +696,6 @@ void Frame(Core::System& system, std::uint64_t main_base, coop::host::Session* s
     if (off) {
         return;
     }
-    g_we_ride.store(own_animation ? (coop::host::activity_of(std::string_view(own_animation->name)) ==
-                                             coop::host::Activity::riding
-                                         ? 1
-                                         : 0)
-                                  : -1,
-                    std::memory_order_relaxed);
     // Steady time on both sides: Receive stamps with it too (the network thread).
     TheGlue().Frame(system, main_base, session, scene, local_event, own_position, own_rotation,
                     own_animation, SteadyUs(), server_now_us, owns_epona);
