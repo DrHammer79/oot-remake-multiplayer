@@ -975,10 +975,7 @@ std::vector<Menu::Line> Menu::Lines() const {
         break;
     }
     case Page::kFindOptions: {   // (P2: a list's options; which list is the Join page's row that opened it)
-        const bool typing_search = typing_ && typing_act_ == Act::kFindSearch;
-        out.push_back({Action("Search", typing_search ? find_search_ + "_"
-                                        : find_search_.empty() ? Ph("Type") : find_search_),
-                       Act::kFindSearch, "Only the games whose name, or whose host's name, holds these letters."});
+        out.push_back(SearchLine());
         out.push_back({Choice("Show", CoopBrowse::FilterWords(find_filter_)), Act::kFindFilter,
                        "All games; only the ones you can join (your version, room for one more); or every game of "
                        "your version."});
@@ -1430,12 +1427,20 @@ void Menu::SetLocal(LocalGames local) {
     Clamp();
 }
 
+Menu::Line Menu::SearchLine() const {
+    const bool typing_search = typing_ && typing_act_ == Act::kFindSearch;
+    return {Action("Search", typing_search ? find_search_ + "_" : find_search_.empty() ? Ph("Type") : find_search_),
+            Act::kFindSearch, "Only the games whose name, or whose host's name, holds these letters."};
+}
+
 void Menu::TitleListLines(std::vector<Line>& out, bool off) const {
     if (!rejoin_code_.empty()) {
         out.push_back({NamedAction("Join ", rejoin_host_, " again", "", off), Act::kRejoin,
                        "Joins the last game you were in, with the same code, while your friend still hosts it."});
     }
-    const std::vector<Found>& games = found_;   // (as handed: this network's first; no search or sort here)
+    // (as handed: this network's first, no sort; native-tabs M18: the Search row after them keeps the ones it
+    // matches, the pause Join's search: TitleFound)
+    const std::vector<Found> games = TitleFound();
     for (const Found& g : games) {
         const std::string kind = !g.online ? "This network" : g.is_public ? "Public" : "Public, password";
         const std::string value = !g.joinable ? g.players : g.players + "  " + kind;
@@ -1443,7 +1448,8 @@ void Menu::TitleListLines(std::vector<Line>& out, bool off) const {
                        !g.joinable ? (g.why.empty() ? "This game is full, or runs another version of co-op." : g.why)
                                    : "Joins your friend's game."});   // (native-tabs P6: the keys are the footer's)
     }
-    if (games.empty()) out.push_back({Note("Looking for games..."), Act::kNone, {}});
+    if (games.empty()) out.push_back({Note(found_.empty() ? "Looking for games..." : "None match the search"), Act::kNone, {}});
+    if (!found_.empty() || !find_search_.empty()) out.push_back(SearchLine());   // (no games heard: nothing to search)
     out.push_back({PageRow("Enter a code or address", "", off), Act::kOpenJoin,
                    "A friend's code, or a room name, IP or PC name.   B: Back   Y: Refresh"});
 }
@@ -1645,6 +1651,10 @@ void Menu::Hide() {
 }
 
 void Menu::Open(Page page) {
+    if (title_ && (page == Page::kJoin || page == Page::kFind)) {   // (M18: the title's Join opens with no search)
+        find_search_.clear();
+        search_before_.clear();
+    }
     Act act = Act::kNone;
     switch (page) {
     case Page::kMain: break;
@@ -1973,6 +1983,10 @@ void Menu::EndTyping(bool keep) {
     }
     if (act == Act::kFindSearch) {   // (the list follows it; Esc: the search as it was)
         find_search_ = keep ? std::string(Trim(find_search_)) : search_before_;
+        // (the selection stays on Search: the title's games above it came and went with the search)
+        const auto lines = Lines();
+        const auto at = std::find_if(lines.begin(), lines.end(), [](const Line& l) { return l.act == Act::kFindSearch; });
+        if (at != lines.end()) selected_ = static_cast<std::size_t>(at - lines.begin());
         Clamp();
         return;
     }
@@ -2565,7 +2579,7 @@ void Menu::Decide(Act act) {
         const auto lines = Lines();
         std::size_t k = 0;
         for (std::size_t i = 0; i < selected_ && i < lines.size(); ++i) k += lines[i].act == Act::kFindGame ? 1 : 0;
-        const std::vector<Found> games = title_ ? found_ : FoundShown();
+        const std::vector<Found> games = title_ ? TitleFound() : FoundShown();
         if (!title_) k += static_cast<std::size_t>(FindPage(games.size())) * kFindPerPage;   // (the page's first)
         if (k >= games.size()) break;
         const Found& g = games[k];
@@ -3546,6 +3560,19 @@ void Menu::SetFound(std::vector<Found> games, std::string state) {
 
 int Menu::FindPage(std::size_t games) const {
     return std::clamp(find_page_, 0, CoopListPages::Pages(static_cast<int>(games), kFindPerPage) - 1);
+}
+
+std::vector<Menu::Found> Menu::TitleFound() const {
+    // (the pause Join's search, CoopBrowse::Order, all games; kept in the order handed. While Search is typed, the
+    // search as it was: the rows above the field stay put under the cursor; the title shows the typing keys then)
+    const std::string& search = typing_ && typing_act_ == Act::kFindSearch ? search_before_ : find_search_;
+    std::vector<CoopBrowse::Entry> entries;
+    for (const Found& g : found_) entries.push_back({g.name, g.host, g.count, g.max, g.same_version});
+    std::vector<int> kept = CoopBrowse::Order(entries, search, CoopBrowse::kAll, 0);
+    std::sort(kept.begin(), kept.end());
+    std::vector<Found> games;
+    for (const int i : kept) games.push_back(found_[static_cast<std::size_t>(i)]);
+    return games;
 }
 
 std::vector<Menu::Found> Menu::FoundShown() const {
