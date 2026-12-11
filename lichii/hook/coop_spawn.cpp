@@ -2779,6 +2779,9 @@ public:
     void Frame(Core::System& system, coop::host::Session* session,
                const std::optional<std::string>& scene, u64 now_us) {
         if (session == nullptr || !scene || scene->empty() || now_us == 0 || !Ready(system)) {
+            if (!scene || scene->empty()) {
+                TheDirector().SetOurLink(0);  // row 622: no scene, so our Link is not in the world (no stale actor)
+            }
             if (active_) {
                 sync_.Reset();
                 CoopShotReflect::TheQueue().Reset();
