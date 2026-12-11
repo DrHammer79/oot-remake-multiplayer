@@ -11,7 +11,7 @@ co-op. Design and the per-patch table: `coord-multiplayer/reports/v1-longshot-dr
 | `build.ps1` | Builds `out/winmm.dll` with the kit's llvm-mingw. |
 | `selftest.c` | Offline check on a `longshot.exe` file: symbols found, prologues hookable. `--symbols-only <exe>`: only lists which wanted symbols the exe has (see below). |
 | `fake_syms.c` | Stand-ins with every wanted symbol, one short, or stripped: the three `--symbols-only` exit codes in `test.ps1`. |
-| `test.ps1` | The test with no game: builds both, runs a stand-in game 7 ways, then `--symbols-only` on 5 stand-ins (hook on, wrong guest word, `SQUADALA_DROPIN=0`, `--crash-watch` helper). |
+| `test.ps1` | The test with no game: builds both, runs a stand-in game 7 ways, (hook on, wrong guest word, `SQUADALA_DROPIN=0`, `--crash-watch` helper), then `--symbols-only`. |
 | `proof-run.ps1` | Stock games only: `-SetupOnly` (the official tools) and `-BuildOnly` (the stock build by the release's own builder + selftest) into `C:\lsb\<tag>`. |
 | `tools/autotest/ingame/test_dropin_longshot.py` | The game start (a bridge pytest test, `--env BT_DROPIN=1`): drop in, start, `dropin: frame 600`, one hook (the game's `--crash-watch` helper only forwards), window shot, close. Longshot's report addresses are blanked in the stock stamp first. |
 

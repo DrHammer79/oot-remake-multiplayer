@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The drop-in's test with no game: builds out\winmm.dll (build.ps1), out\selftest.exe and a stand-in game
-# out\fake\longshot.exe (fake_longshot.c), then runs the stand-in seven ways, then selftest --symbols-only on 5 stand-ins (exit 0, 2, 2, 3, 64) and checks squadala-dropin.log:
+# out\fake\longshot.exe (fake_longshot.c), then runs the stand-in seven ways, then selftest --symbols-only (exit 0, 2, 2, 3, 64, 64) and checks squadala-dropin.log:
 #   1. hook on: attached, 2 of 2 symbols, hooked, the guest word, frame 1 / 600 / 1200, the game's body ran 1200 times
 #      through the trampoline, forwarded winmm calls answered;
 #   2. "badword": the guest word differs -> pass-through, no frame lines, the body still runs 1200 times;
@@ -77,6 +77,8 @@ foreach ($v in @(@('syms_all', '', 0, 'SYMBOLS 33 of 33 found: ALL'), @('syms_mo
 # the fake game's one-symbol-pair exe: partial (2 of 33), exit 2
 & $st --symbols-only (Join-Path $fake 'longshot.exe') | Out-Null
 if ($LASTEXITCODE -ne 2) { $fails++; Write-Output "CASE symbols-only stand-in FAIL: exit $LASTEXITCODE (want 2)" } else { Write-Output 'CASE symbols-only stand-in PASS (exit 2)' }
+& $st --symbols-only | Out-Null
+if ($LASTEXITCODE -ne 64) { $fails++; Write-Output "CASE symbols-only no-path FAIL: exit $LASTEXITCODE (want 64)" } else { Write-Output 'CASE symbols-only no-path PASS (exit 64)' }
 & $st --symbols-only (Join-Path $here 'test.ps1') | Out-Null
 if ($LASTEXITCODE -ne 64) { $fails++; Write-Output "CASE symbols-only not-a-PE FAIL: exit $LASTEXITCODE (want 64)" } else { Write-Output 'CASE symbols-only not-a-PE PASS (exit 64)' }
 $st = & (Join-Path $out 'selftest.exe') (Join-Path $fake 'longshot.exe') 2>&1
