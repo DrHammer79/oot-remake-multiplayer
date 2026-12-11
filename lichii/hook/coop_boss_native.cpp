@@ -2302,7 +2302,7 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
             ++e.heal_tries;  // (said once)
             ++counts_.heal_given_up;
             // fix-enemy-move-heal-giveup-0141: what was there instead (few values, so the problem report's counts
-            // still group the line): the last answer, the verb its slot runs, its AI's asks in that slot.
+            // still group the line): the verb its slot runs, its AI's asks in that slot.
             std::int32_t runs = -1;
             if (e.put_action->slot >= 0 && static_cast<std::size_t>(e.put_action->slot) < addr::kBsaActionSlots) {
                 guest.Read(addr::ActionVerbAt(bsa, static_cast<std::size_t>(e.put_action->slot)), &runs, sizeof runs);
@@ -2319,9 +2319,7 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
                     : "verb " + std::to_string(game_ask->second.first) +
                           (steps_ - game_ask->second.second <= kOwnMoveSteps ? " recent" : " old");
             Note(e.name + ": the owner's move (verb " + std::to_string(e.wanted->action->verb) + ") was asked again " +
-                 std::to_string(kHealTries) + " times, not taken: left until its next change (last answer " +
-                 (e.last_answer == ~std::uint64_t{0} ? std::string("none") : std::to_string(e.last_answer)) +
-                 ", its slot runs verb " + std::to_string(runs) + ", its AI's own run of it: " + own_run +
+                 std::to_string(kHealTries) + " times, not taken: left until its next change (its slot runs verb " + std::to_string(runs) + ", its AI's own run of it: " + own_run +
                  ", its AI's last ask there: " + last_ask + ")");
         } else if (e.heal_tries < kHealTries && steps_ >= e.heal_step) {
             ++e.heal_tries;
@@ -2414,9 +2412,6 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
             break;
         case Pending::action: {
             Entry* e = Find(pending_bsa_);
-            if (e != nullptr) {
-                e->last_answer = result;  // (fix-enemy-move-heal-giveup-0141: the give-up line says it)
-            }
             if (e != nullptr && result == addr::kActionSlotBusy && PutStateDue(*e) && !OwnRunsDue(*e) &&
                 SlotRuns(guest, pending_bsa_, e->put_action->slot, e->put_action->verb, e->put_variant)) {
                 // fix-enemy-move-heal-giveup-0141: a request we never saw (or an own ask not in own_moves) filled the

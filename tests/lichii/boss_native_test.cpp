@@ -5838,7 +5838,7 @@ TEST_CASE("native boss: fix-enemy-move-heal-giveup: given up, the line says what
     for (const std::string& n : t.TakeNotes()) {
         if (n.find("asked again 3 times, not taken") != std::string::npos) {
             said = true;
-            CHECK(n.find("(last answer 3, its slot runs verb 40, its AI's own run of it: none, its AI's last ask there: "
+            CHECK(n.find("(its slot runs verb 40, its AI's own run of it: none, its AI's last ask there: "
                          "verb 12 old)") != std::string::npos);
         }
     }
