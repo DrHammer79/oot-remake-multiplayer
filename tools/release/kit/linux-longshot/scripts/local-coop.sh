@@ -60,17 +60,19 @@ local_ini_get() {
           if (n == k) { v = substr($0, i + 1); gsub(/^[ \t]+|[ \t]+$/, "", v); got = 1 } }
         END { if (got) print v; exit !got }' "$1"
 }
-# local_ini_set FILE KEY VALUE: the key's first active line becomes key=value (later ones go), else it is added.
+# local_ini_set FILE KEY VALUE [spaced]: the key's first active line becomes key=value (later ones go), else it is
+# added; spaced: "key = value" (as Windows' Set-KitLocalIniValue -Spaced writes coop-options.ini and coop.ini).
 local_ini_set() {
-    local f=$1 tmp=$1.tmp
-    { [[ -f $f ]] && cat -- "$f"; true; } | awk -v k="$2" -v v="$3" '
+    local f=$1 tmp=$1.tmp eq==
+    [[ ${4-} == spaced ]] && eq=' = '
+    { [[ -f $f ]] && cat -- "$f"; true; } | awk -v k="$2" -v v="$3" -v eq="$eq" '
         { line = $0; sub(/\r$/, "", line) }
         line !~ /^[ \t]*[#;]/ && index(line, "=") {
             n = substr(line, 1, index(line, "=") - 1); gsub(/^[ \t]+|[ \t]+$/, "", n)
-            if (n == k) { if (!done) print k "=" v; done = 1; next }
+            if (n == k) { if (!done) print k eq v; done = 1; next }
         }
         { print line }
-        END { if (!done) print k "=" v }' >"$tmp" && mv -f -- "$tmp" "$f"
+        END { if (!done) print k eq v }' >"$tmp" && mv -f -- "$tmp" "$f"
 }
 
 # --- the session ------------------------------------------------------------------------------------------------------
@@ -197,9 +199,11 @@ with open(sys.argv[2] + ".new", "w", encoding="utf-8") as f: f.write(json.dumps(
 # name kept, else "Player N"; color/look_ lines kept), coop-player.ini (controller N and no keyboard unless the player
 # chose another there), coop-kit.txt, player-key.txt (made once).
 local_coop_player_files() {   # DIR PLAYER PORT PASSWORD
-    local sq=$1/squadala p=$2 name look
+    local sq=$1/squadala p=$2 name look want
     mkdir -p -- "$sq" || return 1
     name=$(local_ini_get "$sq/coop.ini" name 2>/dev/null) || name=
+    want=OOT_COOP_LOCAL_NAME_$p
+    want=$(local_setup_name "${!want-}") && name=$want   # (the setup's name for this start: phase 3)
     [[ -n $name ]] || name="Player $p"
     look=$(grep -E '^[[:space:]]*(color|look_[a-z_]+)[[:space:]]*=' -- "$sq/coop.ini" 2>/dev/null | tr -d '\r') || look=
     {
@@ -216,6 +220,11 @@ local_coop_player_files() {   # DIR PLAYER PORT PASSWORD
     fi
     local_ini_get "$sq/coop-player.ini" LICHII_COOP_PAD >/dev/null || local_ini_set "$sq/coop-player.ini" LICHII_COOP_PAD "$p"
     local_ini_get "$sq/coop-player.ini" LICHII_COOP_KEYBOARD >/dev/null || local_ini_set "$sq/coop-player.ini" LICHII_COOP_KEYBOARD off
+    # (the setup's tunic: this game's look file, coop-player.ini, as Write-KitLocalPlayer; coop.ini's color is not read
+    # by a local co-op game)
+    want=OOT_COOP_LOCAL_COLOR_$p
+    want=${!want-}
+    if [[ -n $want ]] && local_setup_is "$want" "${LOCAL_COOP_COLORS[@]}"; then local_ini_set "$sq/coop-player.ini" color "$want" spaced; fi
     printf '%s\n' "$(cd -- "$DATA" && pwd)" >"$sq/coop-kit.txt"
     [[ -n $(head -n 1 -- "$sq/player-key.txt" 2>/dev/null | tr -d '[:space:]') ]] || local_coop_hex 16 >"$sq/player-key.txt"
     return 0
@@ -376,6 +385,11 @@ local_coop_start() {
     LOCAL_COOP_P1_COLOR=${LICHII_COOP_COLOR-}
     LOCAL_COOP_TITLE=${HOS_WINDOW_TITLE:-Squadala!}
     : >"$LOGS/local-coop.log" 2>/dev/null || true
+    # (player 1's name from the setup into game 1's own coop.ini, where the game reads it: Set-KitLocalPlayer1Name)
+    if line=$(local_setup_name "${OOT_COOP_LOCAL_NAME_1-}"); then
+        mkdir -p -- "$main/squadala" && local_ini_set "$main/squadala/coop.ini" name "$line" spaced ||
+            local_coop_log "Local co-op: player 1's name '$line' was not saved in $main/squadala/coop.ini."
+    fi
     dirs[1]=$main
     for ((p = 2; p <= n; p++)); do
         dir=$(local_coop_profile_dir "$main" "$p")
@@ -464,8 +478,457 @@ local_coop_start() {
     return "$code"
 }
 
-# As a program (bash local-coop.sh --help): what it is. Phase 4 adds --add (the game's "Start missing games").
+# --- the setup (design-linux-local-coop phase 3: start-squadala-local-coop.sh, the "Squadala Local Co-op" menu entry) --
+# The questions of the Windows kit's setup window (scripts/local-setup.ps1): how many players, the layout, each
+# player's monitor, name and tunic colour, and Save as (a named setup); each filled with the last setup, Enter = start.
+# The answers go in the SAME coop-options.ini keys as Windows' Save-KitLocalSetup / Save-KitLocalPreset
+# (local-coop.ps1: local_players, local_layout, local_monitors, local_share, local_fit, local_full, color,
+# local_preset_1..3), so one kit folder means the same on both. Looks are this start's, as on Windows: player 1's
+# colour is the kit's color (and LICHII_COOP_COLOR), player 1's name goes into game 1's coop.ini (local_coop_start),
+# players 2-4's name and colour into their own files (local_coop_player_files) from OOT_COOP_LOCAL_NAME_N /
+# OOT_COOP_LOCAL_COLOR_N. Asked in the terminal; without one by kdialog, else zenity; else the saved setup as it is.
+# An answer is only ever data: never run, never eval'd (start-squadala-local-coop.sh takes known KEY=VALUE lines only).
+# Knobs (tests): KIT_LOCAL_ASK (term, kdialog, zenity or none instead of looking), KIT_LOCAL_ASK_SECONDS (the first
+# question's wait, 15).
+LOCAL_COOP_COLORS=(red orange yellow green cyan blue purple pink white black brown gray)   # (local-setup.ps1's list)
+LOCAL_COOP_LAYOUTS=(auto monitors side stacked quarters tile free)   # (local-coop.ps1 KitLocalLayoutWords, its order)
+LOCAL_COOP_PRESET_MAX=3   # (KitLocalPresetMax)
+
+local_setup_is() {   # WORD LIST...: WORD is one of them
+    local w=$1 x
+    shift
+    for x in "$@"; do [[ $x == "$w" ]] && return 0; done
+    return 1
+}
+local_setup_layout_words() {   # (KitLocalLayoutWords)
+    case $1 in
+        auto) echo 'Auto: own monitor each if there are enough, else shared' ;;
+        monitors) echo 'One monitor each (full screen or window per player)' ;;
+        side) echo 'Side by side (one monitor)' ;;
+        stacked) echo 'Top and bottom (one monitor)' ;;
+        quarters) echo 'Quarters (one monitor)' ;;
+        tile) echo 'Shared monitor (as before)' ;;
+        free) echo 'Free: windows as the game opens them' ;;
+        *) echo "$1" ;;
+    esac
+}
+local_setup_layout_short() {   # (KitLocalLayoutShort)
+    case $1 in
+        monitors) echo 'own monitor each' ;; side) echo 'side by side' ;; stacked) echo 'top and bottom' ;;
+        tile) echo 'shared monitor' ;; free) echo 'free windows' ;; *) echo "$1" ;;
+    esac
+}
+local_setup_summary() { echo "$LS_PLAYERS players, $(local_setup_layout_short "$LS_LAYOUT")"; }   # (Get-KitLocalSetupSummary)
+
+# A name the game takes (coop-ini.ps1 Test-CoopName): 1 to 16 letters, no control characters, outer spaces cut;
+# fails for any other.
+local_setup_name() {
+    local n=$1
+    n=${n#"${n%%[![:space:]]*}"}
+    n=${n%"${n##*[![:space:]]}"}
+    [[ -n $n && ${#n} -le 16 && $n != *[[:cntrl:]]* ]] || return 1
+    printf '%s\n' "$n"
+}
+# A setup's name as kept (Get-KitLocalPresetName): letters, digits, space, - _ . only, at most 20; '' = none.
+local_setup_preset_name() {
+    local n
+    n=$(printf '%s' "$1" | sed -E 's/[^[:alnum:] _.-]//g; s/[[:space:]]+/ /g; s/^ //; s/ $//')
+    n=${n:0:20}
+    printf '%s\n' "${n% }"
+}
+# local_setup_list TEXT: TEXT's comma list into LS_LIST (each trimmed), trailing empty ones dropped.
+local_setup_list() {
+    local IFS=, x
+    LS_LIST=()
+    for x in $1; do
+        x=${x#"${x%%[![:space:]]*}"}
+        LS_LIST+=("${x%"${x##*[![:space:]]}"}")
+    done
+    while ((${#LS_LIST[@]})) && [[ -z ${LS_LIST[-1]} ]]; do unset 'LS_LIST[-1]'; done
+}
+local_setup_join() {   # N VALUES...: the first N joined by commas, trailing empty ones dropped
+    local n=$1 out=() i
+    shift
+    for ((i = 1; i <= n && i <= $#; i++)); do out+=("${!i}"); done
+    while ((${#out[@]})) && [[ -z ${out[-1]} ]]; do unset 'out[-1]'; done
+    local IFS=,
+    printf '%s\n' "${out[*]}"
+}
+
+# local_setup_load DATA PROFILE: the last setup (Get-KitLocalSetupStart) into LS_*: LS_PLAYERS (2-4, else 2),
+# LS_LAYOUT (auto when none), LS_MONS[1..4] (local_monitors), LS_FULL[1..4], LS_SHARE, LS_FIT, and each player's
+# own name and colour now (LS_NAME, LS_COLOR: player 1's from game 1's coop.ini and the kit's color, 2-4 from their
+# profiles). LS_NEWNAME / LS_NEWCOLOR: this start's answers ('' = keep).
+local_setup_load() {
+    local ini=$1/coop-options.ini v p d i
+    LS_INI=$ini LS_PROFILE=$2
+    v=$(local_ini_get "$ini" local_players 2>/dev/null) || v=
+    [[ $v == [234] ]] || v=2
+    LS_PLAYERS=$v
+    v=$(local_ini_get "$ini" local_layout 2>/dev/null) || v=
+    v=${v,,}
+    local_setup_is "$v" "${LOCAL_COOP_LAYOUTS[@]}" || v=auto
+    LS_LAYOUT=$v
+    v=$(local_ini_get "$ini" local_share 2>/dev/null) || v=
+    v=${v,,}
+    [[ $v == side || $v == stacked || $v == quarters ]] || v=side
+    LS_SHARE=$v
+    v=$(local_ini_get "$ini" local_fit 2>/dev/null) || v=
+    v=${v,,}
+    [[ $v == fill || $v == 16:9 ]] || v=fill
+    LS_FIT=$v
+    LS_MONS=() LS_FULL=() LS_NAME=() LS_COLOR=() LS_NEWNAME=() LS_NEWCOLOR=()
+    local_setup_list "$(local_ini_get "$ini" local_monitors 2>/dev/null)"
+    for ((i = 0; i < ${#LS_LIST[@]} && i < 4; i++)); do LS_MONS[i + 1]=${LS_LIST[i]}; done
+    local_setup_list "$(local_ini_get "$ini" local_full 2>/dev/null)"
+    for ((i = 0; i < ${#LS_LIST[@]} && i < 4; i++)); do LS_FULL[i + 1]=${LS_LIST[i],,}; done
+    for ((p = 1; p <= 4; p++)); do
+        d=$(local_coop_profile_dir "$2" "$p")
+        LS_NAME[p]=$(local_ini_get "$d/squadala/coop.ini" name 2>/dev/null) || LS_NAME[p]=
+        if ((p == 1)); then
+            LS_COLOR[p]=$(local_ini_get "$ini" color 2>/dev/null) || LS_COLOR[p]=
+        else
+            LS_COLOR[p]=$(local_ini_get "$d/squadala/coop-player.ini" color 2>/dev/null) || LS_COLOR[p]=
+        fi
+        LS_NEWNAME[p]='' LS_NEWCOLOR[p]=''
+    done
+}
+
+# The setup as a local_preset line (ConvertTo-KitLocalPresetLine): Name | players=N | split=off | layout=L |
+# monitors=a,b | share=S | fit=F | full=f (looks are not part of a setup: each player keeps their own).
+local_setup_preset_line() {
+    printf '%s | players=%s | split=off | layout=%s | monitors=%s | share=%s | fit=%s | full=%s\n' "$1" "$LS_PLAYERS" \
+        "$LS_LAYOUT" "$(local_setup_join "$LS_PLAYERS" "${LS_MONS[1]-}" "${LS_MONS[2]-}" "${LS_MONS[3]-}" "${LS_MONS[4]-}")" \
+        "$LS_SHARE" "$LS_FIT" "$(local_setup_join "$LS_PLAYERS" "${LS_FULL[1]-}" "${LS_FULL[2]-}" "${LS_FULL[3]-}" "${LS_FULL[4]-}")"
+}
+# The kit's named setups (Get-KitLocalPresets), one "SLOT<TAB>NAME<TAB>LINE" each; a line that is not a setup (no
+# name, players not 2-4, a layout this kit does not have) is left out (ConvertFrom-KitLocalPresetLine).
+local_setup_presets() {
+    local i line name players layout
+    for ((i = 1; i <= LOCAL_COOP_PRESET_MAX; i++)); do
+        line=$(local_ini_get "$LS_INI" "local_preset_$i" 2>/dev/null) || continue
+        name=${line%%|*}
+        name=${name#"${name%%[![:space:]]*}"}
+        name=${name%"${name##*[![:space:]]}"}
+        [[ -n $name && $(local_setup_preset_name "$name") == "$name" ]] || continue
+        players=$(local_setup_preset_get "$line" players)
+        layout=$(local_setup_preset_get "$line" layout)
+        [[ $players == [234] ]] && local_setup_is "${layout,,}" "${LOCAL_COOP_LAYOUTS[@]}" || continue
+        printf '%s\t%s\t%s\n' "$i" "$name" "$line"
+    done
+}
+local_setup_preset_get() {   # LINE KEY: the key's value in a preset line ('' none)
+    local part k
+    local IFS='|'
+    for part in $1; do
+        k=${part%%=*}
+        k=${k//[[:space:]]/}
+        [[ $part == *=* && ${k,,} == "$2" ]] || continue
+        part=${part#*=}
+        part=${part#"${part%%[![:space:]]*}"}
+        printf '%s\n' "${part%"${part##*[![:space:]]}"}"
+        return 0
+    done
+}
+local_setup_use_preset() {   # LINE: its setup into LS_* (the looks stay as they are)
+    local v i
+    LS_PLAYERS=$(local_setup_preset_get "$1" players)
+    v=$(local_setup_preset_get "$1" layout)
+    LS_LAYOUT=${v,,}
+    v=$(local_setup_preset_get "$1" share)
+    v=${v,,}
+    [[ $v == side || $v == stacked || $v == quarters ]] || v=side
+    LS_SHARE=$v
+    v=$(local_setup_preset_get "$1" fit)
+    v=${v,,}
+    [[ $v == fill || $v == 16:9 ]] || v=fill
+    LS_FIT=$v
+    LS_MONS=() LS_FULL=()
+    local_setup_list "$(local_setup_preset_get "$1" monitors)"
+    for ((i = 0; i < ${#LS_LIST[@]} && i < 4; i++)); do LS_MONS[i + 1]=${LS_LIST[i]}; done
+    local_setup_list "$(local_setup_preset_get "$1" full)"
+    for ((i = 0; i < ${#LS_LIST[@]} && i < 4; i++)); do
+        v=${LS_LIST[i],,}
+        [[ $v == full || $v == window ]] || v=
+        LS_FULL[i + 1]=$v
+    done
+}
+# Save as (Save-KitLocalPreset): the setup kept as NAME: the same name (any case) is replaced, else the first free
+# slot; all 3 taken: nothing written. Fails with LS_WHY.
+local_setup_save_preset() {
+    local n slot= i name
+    n=$(local_setup_preset_name "$1")
+    LS_WHY=
+    [[ -n $n ]] || { LS_WHY='Type a name for this setup first (letters, digits, spaces).'; return 1; }
+    local -A have=()
+    while IFS=$'\t' read -r i name _; do
+        have[$i]=1
+        [[ ${name,,} == "${n,,}" ]] && slot=$i
+    done < <(local_setup_presets)
+    if [[ -z $slot ]]; then
+        for ((i = 1; i <= LOCAL_COOP_PRESET_MAX; i++)); do [[ -n ${have[$i]-} ]] || { slot=$i; break; }; done
+    fi
+    [[ -n $slot ]] || { LS_WHY="$LOCAL_COOP_PRESET_MAX setups are saved already: save as one of their names to replace it."; return 1; }
+    local_ini_set "$LS_INI" "local_preset_$slot" "$(local_setup_preset_line "$n")" spaced ||
+        { LS_WHY="$LS_INI could not be written."; return 1; }
+    LS_SAVED=$n
+}
+# Start (Save-KitLocalSetup): every key into the kit's coop-options.ini; player 1's colour as the kit's color.
+local_setup_save() {
+    local k v
+    for k in players layout monitors share fit full; do
+        case $k in
+            players) v=$LS_PLAYERS ;;
+            layout) v=$LS_LAYOUT ;;
+            monitors) v=$(local_setup_join 4 "${LS_MONS[1]-}" "${LS_MONS[2]-}" "${LS_MONS[3]-}" "${LS_MONS[4]-}") ;;
+            share) v=$LS_SHARE ;;
+            fit) v=$LS_FIT ;;
+            full) v=$(local_setup_join 4 "${LS_FULL[1]-}" "${LS_FULL[2]-}" "${LS_FULL[3]-}" "${LS_FULL[4]-}") ;;
+        esac
+        local_ini_set "$LS_INI" "local_$k" "$v" spaced || return 1
+    done
+    if [[ -n ${LS_NEWCOLOR[1]-} ]]; then local_ini_set "$LS_INI" color "${LS_NEWCOLOR[1]}" spaced || return 1; fi
+}
+# This start's answers for start-squadala-local-coop.sh, one KEY=VALUE a line (it takes only these keys).
+local_setup_emit() {
+    local p
+    printf 'OOT_COOP_LOCAL_PLAYERS=%s\n' "$LS_PLAYERS"
+    for ((p = 1; p <= 4 && p <= LS_PLAYERS; p++)); do
+        [[ -n ${LS_NEWNAME[p]-} ]] && printf 'OOT_COOP_LOCAL_NAME_%d=%s\n' "$p" "${LS_NEWNAME[p]}"
+        if [[ -n ${LS_NEWCOLOR[p]-} ]]; then
+            if ((p == 1)); then printf 'LICHII_COOP_COLOR=%s\n' "${LS_NEWCOLOR[p]}"
+            else printf 'OOT_COOP_LOCAL_COLOR_%d=%s\n' "$p" "${LS_NEWCOLOR[p]}"; fi
+        fi
+    done
+    return 0
+}
+# The monitors local_place.py sees (LS_MON_NAME[i], LS_MON_LABEL[i], i = 1..): none without X or Python.
+local_setup_monitors() {
+    local py k i name size prim
+    LS_MON_NAME=() LS_MON_LABEL=()
+    py=$(command -v python3) || return 0
+    [[ -f $LOCAL_COOP_PLACE ]] || return 0
+    while IFS=$'\t' read -r k i name size prim; do
+        [[ $k == mon && $i =~ ^[0-9]+$ ]] || continue
+        LS_MON_NAME[i]=$name
+        LS_MON_LABEL[i]="$name $size$([[ $prim == 1 ]] && echo ', main')"
+    done < <("$py" -I -B "$LOCAL_COOP_PLACE" monitors 2>/dev/null)
+    return 0
+}
+local_setup_own_monitors() { [[ $LS_LAYOUT == monitors || $LS_LAYOUT == auto ]] && ((${#LS_MON_NAME[@]} >= 2)); }
+local_setup_name_answer() {   # PLAYER ANSWER: a new name (said when the game would not take it)
+    local v
+    [[ -n $2 ]] || return 0
+    if v=$(local_setup_name "$2"); then
+        [[ $v == "${LS_NAME[$1]:-Player $1}" ]] || LS_NEWNAME[$1]=$v   # (the name shown as it is: kept)
+    else
+        local_setup_say "Player $1's name is kept: a name is 1 to 16 letters."
+    fi
+    return 0
+}
+local_setup_color_answer() {   # PLAYER ANSWER: a word or a number of LOCAL_COOP_COLORS
+    local v=${2,,}
+    [[ -n $v && $v != '(keep)' ]] || return 0
+    [[ $v =~ ^[0-9]+$ ]] && ((v >= 1 && v <= ${#LOCAL_COOP_COLORS[@]})) && v=${LOCAL_COOP_COLORS[v - 1]}
+    if local_setup_is "$v" "${LOCAL_COOP_COLORS[@]}"; then LS_NEWCOLOR[$1]=$v
+    else local_setup_say "Player $1's tunic is kept: $2 is not one of the colours."; fi
+    return 0
+}
+local_setup_say() { printf '%s\n' "$@" >&2; }
+local_setup_read() {   # PROMPT [SECONDS]: one answer into LS_A ('' for Enter, the end of the input or no answer in time)
+    printf '%s ' "$1" >&2
+    LS_A=
+    if [[ -n ${2-} ]]; then IFS= read -r -t "$2" LS_A || LS_A=; else IFS= read -r LS_A || LS_A=; fi
+    LS_A=${LS_A%$'\r'}
+}
+
+# In the terminal: the last setup, Enter = start with it, c = change it, 1-3 = a saved setup (then the same question).
+local_setup_ask_term() {
+    local i name line nums
+    while :; do
+        local_setup_say '' "Local co-op: $(local_setup_summary)."
+        nums=
+        while IFS=$'\t' read -r i name line; do
+            local_setup_say "  $i: saved setup '$name'"
+            nums+=$i
+        done < <(local_setup_presets)
+        local_setup_read "Enter: start. c: change the setup.${nums:+ Or the number of a saved setup.}" "${KIT_LOCAL_ASK_SECONDS:-15}"
+        case $LS_A in
+            '') return 0 ;;
+            c | C) local_setup_change_term; return 0 ;;
+            [1-9])
+                line=$(local_setup_presets | awk -F '\t' -v s="$LS_A" '$1 == s { print $3 }')
+                if [[ -n $line ]]; then local_setup_use_preset "$line"; local_setup_say 'Setup loaded.'
+                else local_setup_say "No saved setup $LS_A."; fi ;;
+            *) local_setup_say "Press Enter, c or a saved setup's number." ;;
+        esac
+    done
+}
+local_setup_change_term() {
+    local i p v
+    local_setup_read "How many players? 2, 3 or 4 [$LS_PLAYERS]:"
+    [[ $LS_A == [234] ]] && LS_PLAYERS=$LS_A
+    for ((i = 0; i < ${#LOCAL_COOP_LAYOUTS[@]}; i++)); do
+        local_setup_say "  $((i + 1)): $(local_setup_layout_words "${LOCAL_COOP_LAYOUTS[i]}")"
+    done
+    local_setup_read "Layout [$(local_setup_layout_short "$LS_LAYOUT")]:"
+    v=${LS_A,,}
+    [[ $v =~ ^[1-7]$ ]] && v=${LOCAL_COOP_LAYOUTS[v - 1]}
+    local_setup_is "$v" "${LOCAL_COOP_LAYOUTS[@]}" && LS_LAYOUT=$v
+    local_setup_monitors
+    if local_setup_own_monitors; then
+        for i in "${!LS_MON_NAME[@]}"; do local_setup_say "  $i: ${LS_MON_LABEL[i]}"; done
+        for ((p = 1; p <= LS_PLAYERS; p++)); do
+            local_setup_read "Player $p's monitor (a number; 0: auto) [${LS_MONS[p]:-auto}]:"
+            if [[ $LS_A == 0 ]]; then LS_MONS[p]=
+            elif [[ $LS_A =~ ^[0-9]+$ && -n ${LS_MON_NAME[LS_A]-} ]]; then LS_MONS[p]=${LS_MON_NAME[LS_A]}; fi
+        done
+    fi
+    local_setup_say "Tunic colours: ${LOCAL_COOP_COLORS[*]}"
+    for ((p = 1; p <= LS_PLAYERS; p++)); do
+        local_setup_read "Player $p's name [${LS_NAME[p]:-Player $p}]:"
+        local_setup_name_answer "$p" "$LS_A"
+        local_setup_read "Player $p's tunic colour [${LS_COLOR[p]:-as now}]:"
+        local_setup_color_answer "$p" "$LS_A"
+    done
+    local_setup_read 'Save this setup as (a name; Enter: not saved):'
+    if [[ -n $LS_A ]]; then
+        if local_setup_save_preset "$LS_A"; then local_setup_say "Saved as '$LS_SAVED'."; else local_setup_say "$LS_WHY"; fi
+    fi
+    return 0
+}
+
+local_setup_kd() { kdialog --title 'Squadala Local Co-op' "$@" 2>/dev/null; }
+# kdialog (KDE, the Steam Deck's Desktop Mode): a menu (start, change, a saved setup), then one small dialog per answer.
+# Cancel on the menu: one game (Windows' Start alone).
+local_setup_ask_kdialog() {
+    local a i name line
+    local -a items
+    while :; do
+        items=(start "Start: $(local_setup_summary)" change 'Change the setup')
+        while IFS=$'\t' read -r i name line; do items+=("preset$i" "Saved setup: $name"); done < <(local_setup_presets)
+        a=$(local_setup_kd --menu 'Squadala local co-op' "${items[@]}") || { LS_PLAYERS=1; return 0; }
+        case $a in
+            change) local_setup_change_kdialog; return 0 ;;
+            preset[1-9])
+                line=$(local_setup_presets | awk -F '\t' -v s="${a#preset}" '$1 == s { print $3 }')
+                [[ -n $line ]] && local_setup_use_preset "$line" ;;
+            *) return 0 ;;
+        esac
+    done
+}
+local_setup_change_kdialog() {
+    local a i p def words=() labels=()
+    a=$(local_setup_kd --combobox 'How many players?' 2 3 4 --default "$LS_PLAYERS") && [[ $a == [234] ]] && LS_PLAYERS=$a
+    for i in "${LOCAL_COOP_LAYOUTS[@]}"; do words+=("$(local_setup_layout_words "$i")"); done
+    if a=$(local_setup_kd --combobox 'Layout' "${words[@]}" --default "$(local_setup_layout_words "$LS_LAYOUT")"); then
+        for ((i = 0; i < ${#words[@]}; i++)); do [[ $a == "${words[i]}" ]] && LS_LAYOUT=${LOCAL_COOP_LAYOUTS[i]}; done
+    fi
+    local_setup_monitors
+    if local_setup_own_monitors; then
+        for i in "${!LS_MON_NAME[@]}"; do labels+=("${LS_MON_LABEL[i]}"); done
+        for ((p = 1; p <= LS_PLAYERS; p++)); do
+            def=Auto
+            for i in "${!LS_MON_NAME[@]}"; do [[ ${LS_MONS[p]-} == "${LS_MON_NAME[i]}" ]] && def=${LS_MON_LABEL[i]}; done
+            a=$(local_setup_kd --combobox "Player $p's monitor" Auto "${labels[@]}" --default "$def") || continue
+            [[ $a == Auto ]] && { LS_MONS[p]=; continue; }
+            for i in "${!LS_MON_NAME[@]}"; do [[ $a == "${LS_MON_LABEL[i]}" ]] && LS_MONS[p]=${LS_MON_NAME[i]}; done
+        done
+    fi
+    for ((p = 1; p <= LS_PLAYERS; p++)); do
+        a=$(local_setup_kd --inputbox "Player $p's name (1 to 16 letters)" "${LS_NAME[p]:-Player $p}") &&
+            local_setup_name_answer "$p" "$a"
+        a=$(local_setup_kd --combobox "Player $p's tunic colour" '(keep)' "${LOCAL_COOP_COLORS[@]}" --default "${LS_COLOR[p]:-(keep)}") &&
+            local_setup_color_answer "$p" "$a"
+    done
+    if a=$(local_setup_kd --inputbox 'Save this setup as (a name; empty: not saved)' '') && [[ -n $a ]]; then
+        local_setup_save_preset "$a" || local_setup_kd --sorry "$LS_WHY"
+    fi
+    return 0
+}
+# zenity (GNOME and others): one form; an empty field keeps the last setup; a saved setup picked there comes first,
+# the other fields change it.
+local_setup_ask_zenity() {
+    local out rest i p name line mons=Auto colors k=0 pick
+    local -a f=() names=()
+    local -a args=(--forms --title='Squadala Local Co-op' --separator=$'\t'
+        --text="Local co-op: $(local_setup_summary). An empty field keeps what it is.")
+    while IFS=$'\t' read -r i name line; do names+=("$name"); done < <(local_setup_presets)
+    colors=$(IFS='|'; echo "${LOCAL_COOP_COLORS[*]}")
+    ((${#names[@]})) && args+=(--add-combo='Saved setup' --combo-values="$(IFS='|'; echo "${names[*]}")")
+    args+=(--add-combo="Players (now $LS_PLAYERS)" --combo-values='2|3|4')
+    args+=(--add-combo="Layout (now $(local_setup_layout_short "$LS_LAYOUT"))" --combo-values="$(IFS='|'; echo "${LOCAL_COOP_LAYOUTS[*]}")")
+    local_setup_monitors
+    for i in "${!LS_MON_NAME[@]}"; do mons+="|${LS_MON_NAME[i]}"; done
+    if ((${#LS_MON_NAME[@]} >= 2)); then
+        for ((p = 1; p <= 4; p++)); do args+=(--add-combo="Player $p's monitor (now ${LS_MONS[p]:-auto})" --combo-values="$mons"); done
+    fi
+    for ((p = 1; p <= 4; p++)); do
+        args+=(--add-entry="Player $p's name (now ${LS_NAME[p]:-Player $p})")
+        args+=(--add-combo="Player $p's tunic (now ${LS_COLOR[p]:-as now})" --combo-values="$colors")
+    done
+    args+=(--add-entry='Save this setup as (empty: not saved)')
+    out=$(zenity "${args[@]}" 2>/dev/null) || { LS_PLAYERS=1; return 0; }
+    rest=${out%$'\n'}   # (split by hand: read would join empty fields, a tab being blank to it)
+    while [[ $rest == *$'\t'* ]]; do f+=("${rest%%$'\t'*}"); rest=${rest#*$'\t'}; done
+    f+=("$rest")
+    if ((${#names[@]})); then
+        pick=${f[k]-}
+        k=$((k + 1))
+        if [[ -n $pick ]]; then
+            line=$(local_setup_presets | awk -F '\t' -v n="$pick" '$2 == n { print $3 }')
+            [[ -n $line ]] && local_setup_use_preset "$line"
+        fi
+    fi
+    [[ ${f[k]-} == [234] ]] && LS_PLAYERS=${f[k]}
+    k=$((k + 1))
+    local_setup_is "${f[k]-}" "${LOCAL_COOP_LAYOUTS[@]}" && LS_LAYOUT=${f[k]}
+    k=$((k + 1))
+    if ((${#LS_MON_NAME[@]} >= 2)); then
+        for ((p = 1; p <= 4; p++)); do
+            case ${f[k]-} in '') ;; Auto) LS_MONS[p]= ;; *) LS_MONS[p]=${f[k]} ;; esac
+            k=$((k + 1))
+        done
+    fi
+    for ((p = 1; p <= 4; p++)); do
+        ((p <= LS_PLAYERS)) && local_setup_name_answer "$p" "${f[k]-}"
+        k=$((k + 1))
+        ((p <= LS_PLAYERS)) && local_setup_color_answer "$p" "${f[k]-}"
+        k=$((k + 1))
+    done
+    if [[ -n ${f[k]-} ]]; then local_setup_save_preset "${f[k]}" || zenity --error --text="$LS_WHY" 2>/dev/null; fi
+    return 0
+}
+
+# bash local-coop.sh --setup: the questions (the terminal, else kdialog, else zenity, else none: the saved setup), the
+# keys saved, this start's answers on stdout (local_setup_emit). Players 1 (a dialog closed): one game, nothing saved.
+local_setup_main() {
+    local how=${KIT_LOCAL_ASK-}
+    local_setup_load "$DATA" "${SQUADALA_PROFILE:-$(squadala_profile_dir)}"
+    if [[ -z $how ]]; then
+        if [[ -t 0 && -t 2 ]]; then how=term
+        elif [[ -n ${DISPLAY-}${WAYLAND_DISPLAY-} ]] && command -v kdialog >/dev/null 2>&1; then how=kdialog
+        elif [[ -n ${DISPLAY-}${WAYLAND_DISPLAY-} ]] && command -v zenity >/dev/null 2>&1; then how=zenity
+        else how=none; fi
+    fi
+    case $how in
+        term) local_setup_ask_term ;;
+        kdialog) local_setup_ask_kdialog ;;
+        zenity) local_setup_ask_zenity ;;
+    esac
+    if ((LS_PLAYERS < 2)); then echo 'OOT_COOP_LOCAL_PLAYERS=1'; return 0; fi
+    local_setup_save || local_setup_say "Local co-op: the setup was not saved ($LS_INI could not be written); this start uses it."
+    local_setup_emit
+}
+
+# As a program: bash local-coop.sh --setup (start-squadala-local-coop.sh's questions, phase 3); --help: what it is.
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    case ${1-} in
+        --setup)
+            . "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh" || exit 1
+            local_setup_main
+            exit $? ;;
+    esac
     sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
     exit 0
 fi
