@@ -59,7 +59,10 @@ namespace coop::protocol {
 // 24 (on top of #363's 23): Heroes vs Villains (SIDE_PICK 580 to ROUND_STATE 584, docs/heroes-villains.md). An older
 // game would skip POSSESS_STATE and keep showing, and fighting, an enemy a Villain has taken, and an older server would
 // not keep sides apart in PvP, so mixed versions are refused at HELLO.
-inline constexpr std::uint16_t kProtocolVersion = 24;
+// 25 (clock-gate, on top of 24): TIME_OF_DAY flag bit 1, held (the host's clock gate holds its clock). A protocol 24
+// game or server refuses the bit as bad_value and drops the word, so a guest would run its clock away from a held
+// host's; mixed versions are refused at HELLO.
+inline constexpr std::uint16_t kProtocolVersion = 25;
 // A public game (anyone joins without typing a password) lists itself on the relay's room list with this bit
 // on top of kProtocolVersion; the relay repeats the version as given. A listing without it is a private game
 // (or an older kit's): the joiner asks for the host's password and never tries the public one on it.
@@ -1706,6 +1709,9 @@ struct PlayerPose {
 inline constexpr std::uint32_t kSecondsPerDay = 86'400;
 namespace time_of_day {
 inline constexpr std::uint8_t jump = 1u << 0;
+// clock-gate (protocol 25): the host's word only. The game's clock gate holds the host's clock (docs/time.md "Clock
+// gate"): it stands for good, not for a time change or a room. Every guest holds its own clock to it.
+inline constexpr std::uint8_t held = 1u << 1;
 }  // namespace time_of_day
 
 // OCARINA_NOTE (issue 152): a note the sender's Link starts or stops on the
