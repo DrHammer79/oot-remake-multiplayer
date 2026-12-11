@@ -62,6 +62,8 @@ struct DoorActor {
 
 struct Shared {
     std::atomic<bool> active{false};
+    // Heroes vs Villains on, or a spirit still to undo (Frame's): off, the caller does nothing (Solo and plain co-op).
+    std::atomic<bool> on{false};
     // The pad thread's.
     std::atomic<std::uint64_t> buttons{0};
     std::atomic<std::int32_t> stick_x{0}, stick_y{0};
@@ -102,6 +104,7 @@ public:
             }
             pending_ = Pending::none;
         } else {
+            if (Idle()) return std::nullopt;  // (mode off, nothing of ours left in the game: no reads, no calls)
             Begin(guest);
         }
         if (main_ == 0) return std::nullopt;
@@ -132,6 +135,16 @@ public:
 
 private:
     enum class Pending : std::uint8_t { none, malloc, anchor, own };
+
+    bool Idle() {
+        Shared& s = TheShared();
+        if (s.on.load(std::memory_order_acquire) || active_ || anchor_.Hidden() || gravity_link_ != 0 ||
+            unseen_emitter_ != 0) {
+            return false;
+        }
+        std::lock_guard lock(s.mutex);
+        return !s.set_life;
+    }
 
     void Begin(CoopPuppet::Guest& guest) {
         Shared& s = TheShared();
@@ -348,11 +361,20 @@ void NoteActors(const std::unordered_map<std::uint64_t, std::pair<std::string, s
 void Frame(Core::System& system, std::uint64_t main_base, const std::optional<std::string>& scene,
            const std::optional<proto::Vec3>& position, std::optional<proto::Age> age, bool free,
            coop::host::Session* session, std::uint64_t server_now_us) {
-    Register();
     Shared& s = TheShared();
     Game& g = TheGame();
-    const std::uint64_t now = NowMs();
     const proto::HvSettings settings = CoopHvMode::InForce();
+    if (!settings.on && !g.was_active && !g.hop_asked) {
+        // Mode off and no spirit to undo: nothing collected, no caller (Solo and plain co-op pay nothing).
+        s.on.store(false, std::memory_order_release);
+        s.active.store(false, std::memory_order_release);
+        g.spirit.Step(sp::Input{});  // (not a Villain: the spirit's own state starts again)
+        g.was_formed = false;
+        return;
+    }
+    s.on.store(true, std::memory_order_release);
+    Register();
+    const std::uint64_t now = NowMs();
     const bool villain = settings.on && main_base != 0 && CoopHvSideGame::MySide() == proto::HvSide::villain;
     const bool formed = CoopEnemyFormsGame::OurFormStarted() || CoopEnemyFormsGame::OurFormOn();
     const bool active = CoopHvSpirit::SpiritOn(villain, formed,
@@ -362,7 +384,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
 
     // The Heroes, as down but not out builds its teammates (coop_dbno_game.cpp).
     std::vector<CoopDbno::Teammate> heroes;
-    if (session != nullptr) {
+    if (session != nullptr && villain) {  // (only a Villain's spirit hops to a Hero)
         std::uint8_t self = 0;
         session->with_client([&](coop::net::Client& c) {
             self = c.player_number();
