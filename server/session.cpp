@@ -3174,6 +3174,12 @@ bool Session::pre_battle(const Object& o) {
   return coop::protocol::anim::IsPreBattle(o.last_state->animation->name);
 }
 
+bool Session::plays_event(const Object& o) {
+  if (!o.last_state || !o.last_state->animation) return false;
+  if (o.last_state->life && o.last_state->life->life <= 0) return false;
+  return coop::protocol::anim::IsEvent(o.last_state->animation->name);
+}
+
 // Row 215 (owner's playtest, 0.11.8): Ganon at life 0 went P2 -> P1 -> P4 -> P2 -> P1 in his finish (each hit on a
 // copy asked him over to its hitter), and each new owner's verbs drove the others' copies out of their own finish:
 // nobody could stab him. Every rule that moves an object asks here (or answers in finish_handover), so this one check
@@ -3860,6 +3866,18 @@ void Session::run_ownership(std::uint64_t now_us) {
             std::to_string(oc.number) + ": player " +
             std::to_string(to != connections_.end() ? to->second.number : 0) + " is held by its summoned piece");
       }
+      continue;
+    }
+
+    // Issue 150 (lane-2 NEXT2-47): a boss in its owner's event (its intro: Gohma's 'C01'..'C03' after the owner's Link
+    // found her on the ceiling, Dm_Deku_BossIn) stays there. Her fight starts in that game's event; a near player or
+    // a chase took her mid-intro (another game's copy had found its own Link and claimed her), and the new owner's AI
+    // chose again from her ceiling wait: every game, the owner's too once its event ended, went back to that wait,
+    // and nobody's intro ever dropped her. Only the rules above (an unfit, unready, loading or gone owner; a turn,
+    // which an event never ends) move it then.
+    if (o.boss && plays_event(o)) {
+      ++stats_.boss_kept_in_event;
+      o.candidate.reset();
       continue;
     }
 

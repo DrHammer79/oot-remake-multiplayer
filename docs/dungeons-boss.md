@@ -1416,6 +1416,22 @@ to an unready finder), `objects_test` (row 303: the names; under her, 6 m across
 `tools/autotest/ingame/test_boss_stuck.py` (B, not her owner, looks up under her: she must leave the ceiling within the
 solo trigger's wait; then the fight, both world lists every second, the kill and her death in both).
 
+## Gohma's intro taken mid-way: nobody's fight began (issue 150, lane-2 NEXT2-47)
+
+**What was seen.** Two games, B owns Gohma. B's Link found her on the ceiling and B's game played her intro
+(`C01`..`C03` of `Dm_Deku_BossIn`). Her ceiling wait had stalled before (row 149), so the server held no fight lock, and
+A's copy, whose own AI had found A's Link, claimed her: the out-of-fight chase rule (`a copy chased its own player`)
+asked her over to A in the middle of B's intro. A's game had played no intro: its AI chose again from her ceiling wait
+(`made ours mid-move`), and its state pulled B's copy back to that wait once B's event ended. She never turned or
+attacked in either game, and a hit did nothing.
+
+**Rule.** A boss whose owner's last sample plays an event's animation (`anim::IsEvent`: her `C01-...`, an `AS-C..`
+cut) at a life above 0 stays with that owner: no near rule and no chase moves it (`Session::plays_event`, stat
+`boss_kept_in_event`). The rules before it still apply: an owner that stands still, leaves, loads or has not begun the
+fight gives it on. Her first fight move (`Walk_Start`) ends the hold.
+
+**Tests.** `session_test` (issue 150: no chase hand-over during `C01`; the chase asks once `Walk_Start` comes).
+
 ## Leftover boss keys: who writes them (boss-sync-complete phase 5, read only, 0.14.1)
 
 Read gate for phase 6 (bsc-leftover-rows). Sources: the RomFS AI dumps in coord `reports/design-boss-sync-adult2-tools/out`
