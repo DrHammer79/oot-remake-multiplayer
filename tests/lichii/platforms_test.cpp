@@ -1175,6 +1175,7 @@ struct OwnWaveFloor {
     std::string name = "Obj_FireTemple_MoveFloor_A_01";
     proto::Vec3 at{19.3f, 104.5f, 27.8f};
     bool frozen = false;  // a hitch or load stall: the game stands still
+    bool no_cycle = false;  // floor-phase-3: the cycle word is not read, so this game's finder finds no clock
 
     void Step(float dt) {
         if (!frozen) {
@@ -1186,8 +1187,12 @@ struct OwnWaveFloor {
         PlatformSync::Out out;
         sync.Tick(scene, self, time_us, time_us + 10'000'000, drivers, proto::Vec3{at[0], at[1], at[2] - 3.0f},
                   [this](const PlatformSync::Driver&) {
-                      return std::map<std::uint64_t, std::uint64_t>{{Key(2, 0x1a8), Bits(cycle, 0.0f)},
-                                                                    {Key(2, 0x1d8), Bits(phase, 0.0f)}};
+                      std::map<std::uint64_t, std::uint64_t> words{{Key(2, 0x1a8), Bits(cycle, 0.0f)},
+                                                                   {Key(2, 0x1d8), Bits(phase, 0.0f)}};
+                      if (no_cycle) {
+                          words.erase(Key(2, 0x1a8));
+                      }
+                      return words;
                   },
                   false, out);
         for (auto& m : out.send) {
@@ -1291,4 +1296,52 @@ TEST_CASE("platforms: a floor a placed WaveLoop moves keeps the #196 rule: its u
         dropped = dropped || n.find("is no clock: outside [0, 2 pi)") != std::string::npos;
     }
     CHECK(dropped);
+}
+
+TEST_CASE("platforms: a lower number with no clock of its own follows the game that sends one (floor-phase-3, NEXT2-80)") {
+    // NEXT2-80: the host (player 1) never found the Fire Temple floor's clock, the guest (player 2) sent it ("ours to
+    // send"). Counted as owner by its number, the host neither sent nor followed: the floors stayed metres apart.
+    OwnWaveFloor a;
+    OwnWaveFloor b;
+    a.self = 1;
+    b.self = 2;
+    a.no_cycle = true;
+    a.phase = 2.0f;
+    b.phase = 4.5f;
+    std::uint64_t time = 1'000'000;
+    PlayFloors(a, b, time, 6000);
+    CHECK(b.writes == 0);  // the one with a clock sends it
+    CHECK(a.sync.OwnerOf(kHash, 1, time + 10'000'000, false) == 2);
+    CHECK(a.writes >= 1);
+    const double gap = std::remainder(static_cast<double>(b.phase) - a.phase, static_cast<double>(kTwoPi));
+    CHECK(std::fabs(gap) / (kTwoPi / 18.0) <= PlatformSync::kDriftS + 0.05);
+    bool read_back = false;
+    for (const auto& n : a.notes) {
+        read_back = read_back || n.find("ms later it reads") != std::string::npos;
+    }
+    CHECK(read_back);  // the capture line: what a write reads one look later
+}
+
+TEST_CASE("platforms: the node search notes where a wave block's cycle float is (floor-phase-3 capture)") {
+    constexpr std::uint64_t kActor = 0x7100100000ull;
+    constexpr std::uint64_t kComponent = 0x7100200000ull;
+    std::map<std::uint64_t, std::uint64_t> mem;
+    mem[kActor + 0x40] = kComponent;
+    mem[kComponent + 0x1a8] = Bits(18.0f, 0.0f);
+    GroundNode::Search search(kActor, 0x7000000000ull);
+    std::uint32_t bits = 0;
+    const float cycle = 18.0f;
+    std::memcpy(&bits, &cycle, 4);
+    search.Mark(bits);
+    const GroundNode::ReadWord read = [&mem](std::uint64_t a) -> std::optional<std::uint64_t> {
+        if (a >= kComponent + 0x200 || (a >= kActor + 0x600 && a < kComponent)) {
+            return std::nullopt;
+        }
+        const auto it = mem.find(a);
+        return it == mem.end() ? std::uint64_t{0} : it->second;
+    };
+    CHECK_FALSE(search.Step(read, static_cast<std::size_t>(-1)));
+    REQUIRE(search.Marks().size() == 1);
+    CHECK(search.Marks()[0].first == "actor+0x40");
+    CHECK(search.Marks()[0].second == 0x1a8);
 }
