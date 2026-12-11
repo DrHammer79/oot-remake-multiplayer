@@ -1174,8 +1174,13 @@ struct OwnWaveFloor {
     std::string scene = "FireTemple";
     std::string name = "Obj_FireTemple_MoveFloor_A_01";
     proto::Vec3 at{19.3f, 104.5f, 27.8f};
+    bool frozen = false;  // a hitch or load stall: the game stands still
 
-    void Step(float dt) { phase += kTwoPi / cycle * dt; }
+    void Step(float dt) {
+        if (!frozen) {
+            phase += kTwoPi / cycle * dt;
+        }
+    }
     void Tick(std::uint64_t time_us) {
         const std::vector<PlatformSync::Driver> drivers{{0x1000, kHash, name, at, std::nullopt}};
         PlatformSync::Out out;
@@ -1235,6 +1240,31 @@ TEST_CASE("platforms: a floor that runs its own wave is put in phase, its loops 
     CHECK(b.phase > kTwoPi);  // written as the same phase near its own value, not wrapped
     CHECK(PlatformSync::WaveWrite(1.0f, 2.0f) == doctest::Approx(2.0f));
     CHECK(PlatformSync::WaveWrite(21.6f, 0.5f) == doctest::Approx(21.6 + std::remainder(0.5 - 21.6, 2 * 3.14159265)).epsilon(1e-4));
+}
+
+TEST_CASE("platforms: a follower put back by its own line-up write is put in phase again after a hitch (floor-phase-2)") {
+    // review-3: the owner is behind (a late join), so the first write moves the follower's word back. That step is
+    // ours, not the game's: it must not get the word dropped as "an own wave's phase that went back".
+    OwnWaveFloor a;
+    OwnWaveFloor b;
+    a.self = 1;
+    b.self = 2;
+    a.phase = 21.6f;
+    b.phase = 24.1f;
+    std::uint64_t time = 1'000'000;
+    PlayFloors(a, b, time, 6000);
+    const std::size_t lined_up = b.writes;
+    REQUIRE(lined_up >= 1);
+    b.frozen = true;  // the follower hitches 3 s: about 1 rad behind
+    PlayFloors(a, b, time, 3000);
+    b.frozen = false;
+    PlayFloors(a, b, time, 4000);
+    CHECK(b.writes > lined_up);
+    const double gap = std::remainder(static_cast<double>(b.phase) - a.phase, static_cast<double>(kTwoPi));
+    CHECK(std::fabs(gap) / (kTwoPi / 18.0) <= PlatformSync::kDriftS + 0.05);
+    for (const auto& n : b.notes) {
+        CHECK(n.find("is no clock") == std::string::npos);
+    }
 }
 
 TEST_CASE("platforms: a floor a placed WaveLoop moves keeps the #196 rule: its unwrapped word is no clock (floor-phase)") {

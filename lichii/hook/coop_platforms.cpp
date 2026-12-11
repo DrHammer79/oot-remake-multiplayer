@@ -324,8 +324,13 @@ void ClockFinder::Add(std::uint64_t now_us, const Floats& floats) {
         const auto i0 = a.floats.find(key);
         const auto i1 = b.floats.find(key);
         if (i0 == a.floats.end() || i1 == b.floats.end()) {
+            // floor-phase-2: a word we wrote keeps what was found about it until it has looks of its own again.
+            if (const auto w = candidates_.find(key); w != candidates_.end() && wrote_.count(key) != 0) {
+                next[key] = w->second;
+            }
             continue;
         }
+        wrote_.erase(key);
         const float v0 = i0->second;
         const float v1 = i1->second;
         if (!std::isfinite(v0) || !std::isfinite(v1) || !std::isfinite(v2) ||
@@ -549,8 +554,16 @@ std::optional<ClockFinder::Clock> ClockFinder::Found() const {
     return c;
 }
 
+void ClockFinder::Wrote(std::uint64_t key) {
+    for (Look& look : looks_) {
+        look.floats.erase(key);
+    }
+    wrote_.insert(key);
+}
+
 void ClockFinder::Reset() {
     looks_.clear();
+    wrote_.clear();
     candidates_.clear();
     chosen_.reset();
     jumped_ = false;
@@ -864,6 +877,7 @@ void PlatformSync::Tick(const std::string& scene, std::uint8_t self, std::uint64
         }
         const float put = wave ? WaveWrite(mine->second, want) : want;  // floor-phase: an own wave keeps its loops
         out.writes.push_back({d->address, d->hash, h.tick.key, put, mine->second});
+        s.finder.Wrote(h.tick.key);  // floor-phase-2: the step across our write is not judged as the game's
         s.written = put;
         s.last_write_us = steady_us;
         ++writes_;

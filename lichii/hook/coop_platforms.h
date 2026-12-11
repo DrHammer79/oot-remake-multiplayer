@@ -237,6 +237,11 @@ public:
     // Off (the default, and for a floor a placed WaveLoop moves: the Deku Tree's, worked out again from the node every
     // frame) the #196 rule holds: a wave word outside [0, 2 pi) is no clock.
     void AllowOwnWave(bool on) { own_wave_ = on; }
+    // floor-phase-2 (review-3): our own write moved this word (a follower lining it up). The step across the write is
+    // ours, not the game's: no rule may judge it (a write that puts an own wave's phase back is no "went back"). The
+    // word's looks so far are forgotten; what was found about it (rate, loop, wave) is kept, and it is judged again
+    // from the looks after the write.
+    void Wrote(std::uint64_t key);
 
 private:
     struct Candidate {
@@ -259,6 +264,7 @@ private:
     bool jumped_ = false;
     std::set<std::uint64_t> banned_;   // #196: never a clock (see Dropped)
     bool own_wave_ = false;            // floor-phase: AllowOwnWave
+    std::set<std::uint64_t> wrote_;    // floor-phase-2: words written since, not yet in every look again (Wrote)
     std::vector<Dropped> dropped_;
 };
 
