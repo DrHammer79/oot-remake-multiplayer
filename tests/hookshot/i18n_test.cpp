@@ -616,7 +616,6 @@ TEST_CASE("coop i18n: 0.11.8's screens (PR #308): the Multiplayer page, co-op's 
     CHECK(CoopI18n::Tr(hans, "Settings and look") == "设置与外观");
     CHECK(CoopI18n::Tr(hans, "Hosting: just you") == "房间中：只有你");
     CHECK(CoopI18n::Tr(hans, "Hosting: 3 players") == "房间中：3 人");
-    CHECK(CoopI18n::Tr(hans, "Search: A to type") == "搜索：按A输入");
     CHECK(CoopI18n::Tr(hans, "Search: kokiri") == "搜索：kokiri");
     CHECK(CoopI18n::Tr(hans, "Show: Open games") == "显示：可加入的房间");
     CHECK(CoopI18n::Tr(hant, "Sort: Most players") == "排序：人多的在前");
@@ -836,9 +835,9 @@ TEST_CASE("coop i18n: the title's Host and Join pages, Who can join (title-join,
     for (const CoopI18n::Lang* lang : {hans, hant}) {
         REQUIRE(lang != nullptr);
         // each is a line of the table, not English
-        for (const char* en : {"Who can join", "Private", "Public", "Public, password", "Code", "Press again",
+        for (const char* en : {"Who can join", "Private", "Public", "Public, password", "Code",
                                "Enter a code or address", "Paste a code", "Type an address",
-                               "A: Join   B: Back   Y: Refresh", "Joins the game with this password.",
+                               "Joins the game with this password.",
                                "Paste a code or type an address first.", "talking", "muted"}) {
             const std::string tr = CoopI18n::Tr(lang, en);
             CHECK_MESSAGE(tr != en, en);

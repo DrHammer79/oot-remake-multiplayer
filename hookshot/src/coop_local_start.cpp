@@ -175,8 +175,8 @@ std::string ResultNote(const Result& r) {
     if (!r.failed.empty()) return "Did not start: player " + List(r.failed) + ".";
     if (!r.restart.empty()) {
         // (every player loses what they did since their last save: the ask names them all)
-        return Has(r.restart, 1) ? std::string("Everyone save, press again: all games restart.")
-                                 : "Everyone save, press again: restarts " + Commas(r.restart) + ".";
+        return Has(r.restart, 1) ? std::string("Everyone save, then Yes: all games restart.")
+                                 : "Everyone save, then Yes: restarts " + Commas(r.restart) + ".";
     }
     if (!r.restarted.empty()) {
         return r.started.empty() ? "Restarted to fit: player " + Commas(r.restarted) + "."
