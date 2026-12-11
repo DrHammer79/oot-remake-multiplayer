@@ -207,6 +207,10 @@ void Machine::Enter(State state, std::uint64_t now_us) {
     out_alone_ = false;
 }
 
+bool Standing(const Teammate& t) {  // (the public name of Up: PR 424 and issue 423 made the same rule)
+    return Up(t);
+}
+
 void Machine::Notice(const Input& in) {
     // No Link of ours to read (our own load, a hitch): nobody is judged
     // gone; who was nearby stays so until we can see again.
