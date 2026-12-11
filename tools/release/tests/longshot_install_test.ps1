@@ -762,7 +762,7 @@ public static class FakeLongshot {
     $oSrc = Join-Path $root 'fake-ootrr'
     $fakeOotrr = Join-Path $oSrc 'OOTRR-0.9.0-windows-x64-portable\ootrr.exe'
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $fakeOotrr), (Join-Path $kit 'hookshot\downloads') | Out-Null
-    Add-Type -OutputType ConsoleApplication -OutputAssembly $fakeOotrr -TypeDefinition 'public static class FakeOotrr { public static int Main(string[] a) { if (a.Length == 3 && a[0] == "shuffle") { return 0; } if (a.Length >= 5 && a[0] == "build") { string d = System.IO.Path.Combine(a[3], a[4]); System.IO.Directory.CreateDirectory(d); System.IO.File.WriteAllText(System.IO.Path.Combine(d, "coop-seed.txt"), "built"); return 0; } return 2; } }'
+    Add-Type -OutputType ConsoleApplication -OutputAssembly $fakeOotrr -TypeDefinition 'public static class FakeOotrr { public static int Main(string[] a) { try { return Run(a); } catch (System.Exception e) { System.Console.Error.WriteLine("fake ootrr: " + e.GetType().Name + ": " + e.Message); return 97; } } static int Run(string[] a) { if (a.Length == 3 && a[0] == "shuffle") { return 0; } if (a.Length >= 5 && a[0] == "build") { string d = System.IO.Path.Combine(a[3], a[4]); System.IO.Directory.CreateDirectory(d); System.IO.File.WriteAllText(System.IO.Path.Combine(d, "coop-seed.txt"), "built"); return 0; } return 2; } }'
     $oZip = Join-Path $kit 'hookshot\downloads\OOTRR-test.zip'
     & "$env:SystemRoot\System32\tar.exe" -a -c -f $oZip -C $oSrc 'OOTRR-0.9.0-windows-x64-portable'
     $oSha = (Get-FileHash -LiteralPath $oZip -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -1180,7 +1180,13 @@ try {
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $fakePyP4) | Out-Null
     Add-Type -OutputAssembly $fakePyP4 -OutputType ConsoleApplication -Language CSharp -TypeDefinition @'
 using System; using System.IO;
-public static class FakePy { public static int Main(string[] a) {
+public static class FakePy {
+    // (never an unhandled exception: it would raise a Windows crash dialog that keeps the process alive; rc-kit-0141-2)
+    public static int Main(string[] a) {
+        try { return Run(a); }
+        catch (Exception e) { Console.Error.WriteLine("fake python: " + e.GetType().Name + ": " + e.Message); return 97; }
+    }
+    static int Run(string[] a) {
     string log = Environment.GetEnvironmentVariable("FAKE_PY_LOG");
     string[] shown = new string[a.Length];
     for (int i = 0; i < a.Length; i++) shown[i] = a[i].Contains("\n") ? "<code>" : a[i];
