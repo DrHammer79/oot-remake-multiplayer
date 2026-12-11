@@ -20,6 +20,7 @@
 #include "coop_hookshot.h"
 #include "coop_local_start.h"
 #include "coop_longshot_settings.h"
+#include "coop_runtime.h"
 #include "coop_voice.h"
 #include "coop_voice_table.h"
 #include "hos_coop_voice.h"
@@ -173,6 +174,16 @@ COOP_HOOKSHOT_EXPORT int hos_coop_voice_attach(const HosCoopVoiceApi* api) {
         b.codecs.decoder = [] { return std::make_unique<VoiceDecoder>(); };
         b.now_us = [] { return g_voice->now_us(); };
         b.key_down = KeyDown;
+        // design-voice-linux P3 (LICHII_COOP_VOICE_PAD): player 1's buttons as the game gets them (HosCoopApi's
+        // pad_buttons, the same word the Ocarina's notes and the map page read; any platform, any pad, the Steam Deck's
+        // own too); a Hookshot without it: nullopt, push to talk is the key only (coop_voice.cpp says so once).
+        b.pad_buttons = []() -> std::optional<std::uint64_t> {
+            std::uint64_t buttons = 0;
+            if (!CoopRuntime::PadButtons(buttons)) {
+                return std::nullopt;
+            }
+            return buttons;
+        };
         // design-voice-linux P2: player 2..9 of this PC's local co-op (its v4 profile, as coop_pause.cpp ThisLocalSeat
         // and the restart rule read it): voice off for the run, game 1 has the microphone and plays the voices.
         if (const char* profile = std::getenv(CoopLocalStart::kProfileEnv); CoopLocalStart::LocalSeat(profile)) {

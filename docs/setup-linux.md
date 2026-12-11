@@ -95,6 +95,10 @@ can record from:
   (on by default). If the log says `coop: voice: the microphone did not start`, give it back with
   `flatpak override --user --socket=pulseaudio com.valvesoftware.Steam` and start Steam again.
 - On speakers, use headphones or push to talk: open mic would send the others' voices back as an echo.
+- Steam Deck push to talk: in Game Mode, press the Steam button > **Controller settings** > **Edit layout** >
+  **Back grips**, and set **L4** (or another back grip) to the keyboard key **V**. Hold it to talk (Voice mode: Push to
+  talk). A pad button the game gets works too: `LICHII_COOP_VOICE_PAD=L3` in the kit's `coop-options.ini`
+  ([voice.md](voice.md#for-players)).
 - Local co-op on one PC: only game 1 has voice (one microphone; the others' voices heard once).
 
 ## If something goes wrong
