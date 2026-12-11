@@ -5337,6 +5337,7 @@ private:
                 const auto value = LifeValue(r, g.address);
                 if (value && memory.IsValidVirtualAddressRange(value->first + 8, 4) &&
                     r.Get<s32>(value->first + 8).value_or(g.life) > g.life) {
+                    PotProbe(r, g.address, "stale give written", r.Get<s32>(value->first + 8).value_or(-1), g.life);
                     memory.Write32(value->first + 8, static_cast<u32>(g.life));
                     LOG_INFO(Core, "coop: objects: {:#x} '{}': its Life step did not take the change: life written {}",
                              g.address, NameOf(g.address), g.life);
@@ -7504,12 +7505,27 @@ private:
         return true;
     }
 
+    // pot-life-2 probe (log only): which pot an address is (its placement hash and place), for a life write to a
+    // pot, so a masked log still tells the pots apart (NEXT2-59: the address map was lost with the rotated log).
+    void PotProbe(Reader& r, u64 a, const char* why, s32 old, s32 to) {
+        static std::atomic<int> said{0};
+        const auto known = names_.find(a);
+        if (known == names_.end() || !known->second.first.starts_with("Obj_Pot_") || said.fetch_add(1) >= 80) {
+            return;
+        }
+        const auto at = r.Get<std::array<float, 3>>(a + kActorPosition);
+        LOG_INFO(Core, "coop: objects: pot probe {}: {:#x} '{}' hash {:016x} at {:.1f} {:.1f} {:.1f}: life {} -> {}",
+                 why, a, known->second.first, known->second.second, at ? (*at)[0] : 0.f, at ? (*at)[1] : 0.f,
+                 at ? (*at)[2] : 0.f, old, to);
+    }
+
     void WriteLife(Core::Memory::Memory& memory, Reader& r, const LifeWrite& w) {
         const auto value = LifeValue(r, w.address);
         if (!value || !memory.IsValidVirtualAddressRange(value->first + 8, 4)) {
             return;
         }
         const s32 old = r.Get<s32>(value->first + 8).value_or(-1);
+        PotProbe(r, w.address, "write asked", old, w.life);
         // Report 200: another player's kill of our copy of their encounter (the Gerudo jail guard's death runs our
         // game's own defeat event, which warps our Link to the cell): never given, the copy goes without a death
         // (CoopObjects::CopyGoesWithoutDeath).
