@@ -8891,6 +8891,26 @@ TEST_CASE("row 149: a boss stuck in one move frees its fight lock, a new move or
   CHECK(h.session.object_in_fight(placed(7), h.now));
 }
 
+TEST_CASE("fix-deadhand-wait-stall-0141: a boss in a wait its AI chose keeps its fight lock, an attack held still stalls") {
+  SessionConfig config = quiet_config();
+  config.boss_near_hold_us = 0;
+  for (const bool attacking : {false, true}) {
+    CAPTURE(attacking);
+    OwnerHarness h(config);
+    h.receive(1, present_in("Field", {placed(7)}), kChannelOwnership);
+    h.receive(2, present_in("Field", {placed(7)}), kChannelOwnership);
+    h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
+    for (std::uint64_t t = 0; t < 2 * config.boss_stall_us; t += kSecond) {
+      ObjectState s = held_move("Wait_UnderGround", 45);
+      s.state = static_cast<std::uint8_t>(object_state::in_fight | object_state::attack_read |
+                                          (attacking ? object_state::attacking : 0));
+      h.receive(1, ObjectSample{0, placed(7), 0, s}, kChannelObjectSamples);
+      h.run(kSecond);
+    }
+    CHECK(h.session.stats().boss_stalled == (attacking ? 1u : 0u));
+  }
+}
+
 TEST_CASE("row 189: a boss waiting for its fight never stalls: asleep, or owned by a game that has not begun it") {
   SessionConfig config = quiet_config();
   config.boss_near_hold_us = 0;
