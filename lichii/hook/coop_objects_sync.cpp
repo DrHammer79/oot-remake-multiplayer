@@ -3473,9 +3473,11 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 // Another game rolls here. A copy being made near this
                 // place may be this one, not yet on the director's list:
                 // wait. Anything else is our own roll: deleted.
+                // (design-copy-giveup-retry-0141: or while the director still makes it, SetBeingMade)
                 const bool waiting = std::any_of(decided_.begin(), decided_.end(), [&](const auto& e) {
                     const Decided& d = e.second;
-                    return d.address == 0 && !d.removed && now_us - d.got_us < kCreateWaitUs &&
+                    return d.address == 0 && !d.removed &&
+                           (now_us - d.got_us < kCreateWaitUs || being_made_.contains(e.first)) &&
                            Distance(d.position, s->position) < kClaimDistance;
                 });
                 if (!waiting) {
@@ -3491,7 +3493,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             // binds). Another player's brood near: that split is the one, ours goes. Else ours is shared.
             const bool waiting = std::any_of(decided_.begin(), decided_.end(), [&](const auto& e) {
                 const Decided& d = e.second;
-                return d.address == 0 && !d.removed && d.name == s->name && now_us - d.got_us < kCreateWaitUs &&
+                return d.address == 0 && !d.removed && d.name == s->name &&
+                       (now_us - d.got_us < kCreateWaitUs || being_made_.contains(e.first)) &&
                        Distance(d.position, s->position) < kClaimDistance;
             });
             if (waiting) {
@@ -3526,7 +3529,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             // boss that just became ours does not share the old owner's add a second time).
             const bool announced = std::any_of(decided_.begin(), decided_.end(), [&](const auto& e) {
                 const Decided& d = e.second;
-                return d.address == 0 && !d.removed && d.name == s->name && now_us - d.got_us < kCreateWaitUs &&
+                return d.address == 0 && !d.removed && d.name == s->name &&
+                       (now_us - d.got_us < kCreateWaitUs || being_made_.contains(e.first)) &&
                        Distance(d.position, s->position) < kClaimDistance;
             });
             if (announced) {

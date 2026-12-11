@@ -3244,6 +3244,19 @@ public:
             sync_.SetDying(g_dying);
         }
         sync_.SetAwayHeld(AwayHeld(r));  // sweep-fix-b2: actors off the list our game still holds keep their owner
+        {
+            // design-copy-giveup-retry-0141 phase 2: the rolled copies (Creates: key | kEnemyKey, below) the director
+            // still makes; not the extra, horde or token keys (their bits 60-62).
+            std::set<std::uint64_t> being_made;
+            for (const auto& [key, making] : CoopSpawn::TheDirector().CreateStates()) {
+                using M = CoopSpawn::Director::Making;
+                if ((key >> 60) == (kEnemyKey >> 60) &&
+                    (making == M::asking || making == M::loading || making == M::retrying)) {
+                    being_made.insert(key & ~kEnemyKey);
+                }
+            }
+            sync_.SetBeingMade(std::move(being_made));
+        }
         sync_.Tick(*scene, self, server_now_us, seen, send, writes);
         {
             // bsc-watch (design-boss-sync-complete phase 1): this walk's bosses for coop_boss_game's watch.
@@ -8759,6 +8772,10 @@ Objects& Instance() {
 void SetLocalEvent(bool in_event, bool ours) {
     TheOwnEvent().store(in_event && ours);
     TheLocalEvent().store(in_event);
+}
+
+bool LocalEvent() {
+    return TheLocalEvent().load();
 }
 
 std::optional<LinkHearts> OurLife() {

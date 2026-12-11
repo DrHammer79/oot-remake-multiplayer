@@ -1275,6 +1275,10 @@ public:
     // but none is claimed (no targeting flag: it stays with the player whose event it is, so
     // two games never pull one actor to and fro), and no actor is guessed in (own_ai,
     // townsperson: our Link is not in it).
+    // design-copy-giveup-retry-0141 phase 2: the decided_ keys whose copy the spawn director is still making (asking,
+    // loading or retrying; the director's key is decided_'s key | kEnemyKey, coop_objects.cpp Creates). A roll near
+    // one is not judged ours while it is, past kCreateWaitUs too.
+    void SetBeingMade(std::set<std::uint64_t> keys) { being_made_ = std::move(keys); }
     void SetEvent(bool in_event, std::uint64_t now_us = 0, bool ours = true) {
         if (in_event && !in_event_) {
             event_since_ = now_us;
@@ -2045,6 +2049,7 @@ private:
     // before this one: an add it laid as ours is first seen now. Only this ONE walk (a copy's own add later is refused).
     bool MinionMakerJustLost(std::string_view maker, const coop::protocol::Vec3& at) const;
     std::uint64_t walk_ = 0;  // fix-527-boss K4: Ticks so far (raised at each Tick's start)
+    std::set<std::uint64_t> being_made_;  // SetBeingMade
     std::map<coop::protocol::ObjectId, std::uint64_t> lost_ours_;  // K4: boss id -> the walk_ our ownership ended in
     // Eggs we owned that left the walk alive, waiting kHatchWindowUs for the
     // hatchling that came out of them.
