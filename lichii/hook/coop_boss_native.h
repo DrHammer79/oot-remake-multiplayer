@@ -1105,9 +1105,6 @@ private:
         int heal_tries = 0;
         std::uint32_t heal_seq = 0;
         std::uint64_t heal_step = 0;
-        // fix-enemy-move-heal-giveup-0141: copy: the game's last answer to one of our owner's moves (the give-up line
-        // says it), ~0 before any.
-        std::uint64_t last_answer = ~std::uint64_t{0};
         // B3 (3.5): copy: the step its owner's move first waited for a node, and the step of its last wait note.
         std::uint64_t wait_since = 0;
         std::uint64_t wait_noted = 0;
