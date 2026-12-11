@@ -8,6 +8,9 @@ that reads the dispatch run reads the real proof.
 
 Full-tier runs only (a push or a manual run on main, integrate-* or release-*): they always run every job (ci_scope.py
 ALWAYS_FULL_REF). A work-branch dispatch (branch tier, maybe python-only) or a pull request never counts as the proof.
+A push to dev is NOT a full-tier Build (DEV TIERS in build.yml: its long legs run in Build full), so a manual Build never
+points at it. A manual Build full (--workflow build-full.yml) looks only at Build full runs (push or manual, on dev, main,
+integrate-* or release-*): FAST and FULL proofs never stand in for each other.
 A red or cancelled run never counts (a rerun after a red is wanted). Any doubt (API error, commit not fetched) = no
 match = the run builds as before. The 'full_run' input of build.yml turns the check off.
 
@@ -34,6 +37,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 FULL_BRANCH = re.compile(r"^(main|integrate-.*|release-.*)$")
 FULL_EVENTS = ("push", "workflow_dispatch")
+FULL_WORKFLOW = "build-full.yml"                  # Build full: every run of it is the FULL tier (the long legs)
+FULL_WORKFLOW_BRANCH = re.compile(r"^(main|dev|integrate-.*|release-.*)$")
 MAX_SHAS = 40          # distinct candidate commits compared at most (newest first)
 
 
@@ -47,9 +52,12 @@ def api(slug, path, token=None):
         return json.load(r)
 
 
-def full_tier(run):
-    """True for a Build that ran every job: a push or manual run on main / integrate-* / release-*."""
-    return run.get("event") in FULL_EVENTS and bool(FULL_BRANCH.match(run.get("head_branch") or ""))
+def full_tier(run, workflow="build.yml"):
+    """True for a run that is a full proof of its workflow: a Build push or manual run on main / integrate-* / release-*
+    (every job; a dev push runs only the FAST tier), or a Build full push or manual run on dev / main / integrate-* /
+    release-* (the long legs)."""
+    branch = FULL_WORKFLOW_BRANCH if workflow == FULL_WORKFLOW else FULL_BRANCH
+    return run.get("event") in FULL_EVENTS and bool(branch.match(run.get("head_branch") or ""))
 
 
 def candidates(slug, workflow, own_id, get=api):
@@ -58,7 +66,7 @@ def candidates(slug, workflow, own_id, get=api):
     for status, out in (("success", green), ("in_progress", live), ("queued", live)):
         data = get(slug, "/actions/workflows/%s/runs?status=%s&per_page=100" % (workflow, status))
         for r in data.get("workflow_runs", []):
-            if r.get("id") == own_id or not full_tier(r):
+            if r.get("id") == own_id or not full_tier(r, workflow):
                 continue
             if status == "success" and not (r.get("status") == "completed" and r.get("conclusion") == "success"):
                 continue
