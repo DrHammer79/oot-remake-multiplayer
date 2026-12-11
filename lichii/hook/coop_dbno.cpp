@@ -201,12 +201,16 @@ void Machine::Enter(State state, std::uint64_t now_us) {
     out_alone_ = false;
 }
 
+bool Standing(const Teammate& t) {
+    return ValidPlayer(t.number) && t.state == State::up && !t.villain;
+}
+
 void Machine::Notice(const Input& in) {
     // No Link of ours to read (our own load, a hitch): nobody is judged
     // gone; who was nearby stays so until we can see again.
     const bool blind = !in.life;
     for (const Teammate& t : in.team) {
-        if (!ValidPlayer(t.number) || t.state != State::up) {
+        if (!Standing(t)) {
             continue;
         }
         std::uint64_t& at = near_us_[t.number];
@@ -219,7 +223,7 @@ void Machine::Notice(const Input& in) {
 }
 
 bool Machine::Nearby(const Teammate& t, std::uint64_t now_us) const {
-    if (!ValidPlayer(t.number) || t.state != State::up) {
+    if (!Standing(t)) {
         return false;
     }
     const std::uint64_t at = near_us_[t.number];
@@ -245,7 +249,7 @@ std::uint8_t Machine::PickWatch(const Input& in) const {
     // them; one taking a door stays watched through its load), by number.
     std::vector<const Teammate*> up;
     for (const Teammate& t : in.team) {
-        if (ValidPlayer(t.number) && t.state == State::up && (t.in_game || t.loading) && Nearby(t, in.now_us)) {
+        if (Standing(t) && (t.in_game || t.loading) && Nearby(t, in.now_us)) {
             up.push_back(&t);
         }
     }
@@ -284,7 +288,7 @@ std::uint8_t Machine::PickBeside(const Input& in) const {
     float best_m = 0.0f;
     const Teammate* lowest = nullptr;
     for (const Teammate& t : in.team) {
-        if (!ValidPlayer(t.number) || t.state != State::up || !t.in_game) {
+        if (!Standing(t) || !t.in_game) {
             continue;
         }
         if (lowest == nullptr || t.number < lowest->number) {
@@ -311,11 +315,11 @@ bool Machine::Quiet(const Input& in) const {
             watched = &t;
         }
     }
-    if (watched == nullptr || watched->state != State::up || !watched->in_game) {
+    if (watched == nullptr || !Standing(*watched) || !watched->in_game) {
         return false;
     }
     for (const Teammate& t : in.team) {
-        if (t.state != State::up || !t.in_game) {
+        if (!Standing(t) || !t.in_game) {
             continue;
         }
         const bool with_them =
@@ -330,7 +334,7 @@ bool Machine::Quiet(const Input& in) const {
 std::uint8_t Machine::PickReviver(const Input& in) const {
     std::uint8_t best = 0;
     for (const Teammate& t : in.team) {
-        if (!ValidPlayer(t.number) || t.state != State::up || !t.in_game || !t.scene || !in.scene ||
+        if (!Standing(t) || !t.in_game || !t.scene || !in.scene ||
             !coop::protocol::same_place(*t.scene, *in.scene) || !t.position ||
             !InReach(in.position, *t.position, t.number == reviver_ ? kReviveKeepSlack : kReviveSlack)) {
             continue;
@@ -363,7 +367,7 @@ Output Machine::Frame(const Input& in) {
     // title screen (no scene, not loading) is not up.
     const bool someone_up =
         in.connected && std::any_of(in.team.begin(), in.team.end(), [](const Teammate& t) {
-            return ValidPlayer(t.number) && t.state == State::up && (t.in_game || t.loading);
+            return Standing(t) && (t.in_game || t.loading);
         });
     const std::int32_t revive_life =
         std::max<std::int32_t>(kDownedLife, in.max_life && *in.max_life > 0
