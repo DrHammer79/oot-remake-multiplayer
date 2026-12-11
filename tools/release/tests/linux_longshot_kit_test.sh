@@ -136,7 +136,7 @@ mkdir -p "$kit/scripts" "$kit/data/longshot/patches" "$kit/data/server" "$kit/da
 # (the old flat layout with the new scripts: the Linux bridge, make_kit_linux.sh --layout old; the clean layout: linux_update_layout_test.sh)
 cp "$src/start-squadala.sh" "$src/Tools/README.txt" "$src/Tools/revert.sh" "$src/Tools/uninstall-character-select.sh" "$src/Tools/reinstall-character-select.sh" "$kit/"
 check "the kit has one start file (no start-oot-coop.sh from v0.11.4 on)" [ ! -e "$src/start-oot-coop.sh" ]
-cp "$src"/scripts/*.sh "$src/scripts/problem_report.py" "$release/kit/scripts/apply_patch.py" "$kit/scripts/"
+cp "$src"/scripts/*.sh "$src/scripts/problem_report.py" "$src/scripts/local_place.py" "$release/kit/scripts/apply_patch.py" "$kit/scripts/"
 cp "$release/kit/coop.ini.template" "$kit/scripts/"
 cp "$release/kit/scripts/game-core-files.txt" "$kit/scripts/"   # (the one core list, as make_kit_linux.sh)
 cp "$release/kit/coop-options.ini" "$kit/data/coop-options.ini"

@@ -393,6 +393,8 @@ jobs:
         run: python tools/discord-bot/tests/test_intake_core.py -v
       - name: Linux kit problem reports (problem_report.py) tests
         run: python tools/release/tests/test_problem_report_py.py -v
+      - name: Linux kit local co-op window places (local_place.py) tests
+        run: python tools/release/tests/local_place_test.py -v
       - name: Content guard tests (test names with ';')
         run: python tools/tests/test_check_content.py -v
       - name: Build scope (python-only runs) tests
