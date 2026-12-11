@@ -3826,6 +3826,40 @@ TEST_CASE("pause menu: Game rules > Game modes > Heroes vs Villains: the host's 
     CHECK(r->text == "/round start");
 }
 
+TEST_CASE("pause menu: Heroes vs Villains: A flips every two-value row both ways") {
+    Menu m;
+    CoopTitleMenu::Options o;
+    o.hv.on = true;
+    o.hv.rounds = true;   // (so Bound to one area and Swap sides show)
+    m.Show(o);
+    using Hv = coop::protocol::HvSettings;
+    const std::pair<const char*, bool Hv::*> rows[] = {
+        {"Bound to one area", &Hv::round_area}, {"Swap sides", &Hv::swap_sides},
+        {"Hearts for a banish", &Hv::banish_hearts}, {"Round score", &Hv::score},
+        {"Banners and fanfares", &Hv::fanfare}, {"Spirit look", &Hv::navi_look},
+        {"Villains see Hero names", &Hv::see_heroes}, {"Infection", &Hv::infection},
+        {"Friendly fire", &Hv::friendly_fire}, {"Ambush protection", &Hv::ambush},
+        {"Protect weak Heroes", &Hv::protect}, {"Malice spawns", &Hv::malice},
+    };
+    for (const auto& [name, field] : rows) {
+        const std::string label = name;
+        CAPTURE(label);
+        m.Open(Page::kGameModes);
+        for (int page = 0; page < 12 && RowNamed(m.view(), name) == nullptr; ++page) {
+            SelectRow(m, "Page");
+            m.Press(Input::kRight);
+        }
+        REQUIRE(RowNamed(m.view(), name) != nullptr);
+        SelectRow(m, name);
+        const bool was = m.options().hv.*field;
+        m.Press(Input::kDecide);
+        CHECK(m.options().hv.*field == !was);
+        m.Press(Input::kDecide);
+        CHECK(m.options().hv.*field == was);
+        (void)m.TakeRequest();
+    }
+}
+
 TEST_CASE("pause tab: Local co-op: audit-v4-21: local_split = on counts for nothing on Longshot 4 (the launcher's rule)") {
     const std::string ini = "local_split = on\nlocal_layout = side\n";
     CHECK(CoopTitleMenu::Options::Read("", ini).local_split);

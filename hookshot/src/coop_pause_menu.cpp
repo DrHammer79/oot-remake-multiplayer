@@ -2690,15 +2690,16 @@ void Menu::Decide(Act act) {
     case Act::kHvAmbush:
     case Act::kHvProtect:
     case Act::kHvMalice:
-        Change(act, 0);   // (a toggle: A flips it)
-        break;
-    case Act::kHvPreset:
     case Act::kHvLook:
     case Act::kHvArea:
     case Act::kHvSwap:
     case Act::kHvHearts:
     case Act::kHvScore:
     case Act::kHvFanfare:
+    case Act::kHvSeeHeroes:
+        Change(act, 0);   // (a two-value row: A flips it; Change(act, 1) would only set it On)
+        break;
+    case Act::kHvPreset:
     case Act::kHvVillains:
     case Act::kHvLives:
     case Act::kHvRespawns:
@@ -2708,7 +2709,6 @@ void Menu::Decide(Act act) {
     case Act::kHvLeave:
     case Act::kHvHop:
     case Act::kHvNear:
-    case Act::kHvSeeHeroes:
     case Act::kHvShowNames:
     case Act::kHvSides:
     case Act::kHvLock:
