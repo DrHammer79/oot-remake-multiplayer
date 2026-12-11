@@ -5729,8 +5729,9 @@ COOP_HOOKSHOT_EXPORT void hos_coop_status(HosCoopStatus* out) {
         CoopHookshot::HostMenu().Status(out);
     });
 }
-// Typing (hos_coop_api.h): the chat box. (Linux: Longshot calls these on the window's thread, SDL's: a Ctrl+V there
-// reads SDL's clipboard, which needs no wl-paste or xclip: CoopClipboard::OnSdlThread)
+// Typing (hos_coop_api.h): the chat box. (Linux: Longshot calls these and hos_coop_mouse on the window's thread, SDL's:
+// a Ctrl+V there reads SDL's clipboard, which needs no wl-paste or xclip, and a copy no tool took is put on it:
+// CoopClipboard::OnSdlThread, SdlTurn)
 // Where co-op's menu is now (coop_menu_tabs_rule.h, f1-event-c31): our - tabs in the pack, the - menu can open now, one
 // of co-op's tabs shows in Longshot's menu. Any thread: atomics and reads only, no co-op lock (hos_coop_menu_tabs runs
 // under Longshot's menu lock, row 279).
@@ -5786,6 +5787,7 @@ COOP_HOOKSHOT_EXPORT int hos_coop_key(uint32_t vk, int repeat) {
     return CoopExportGuard::Guard(site, static_cast<int>(0), [&]() -> int {
     #ifndef _WIN32
         const CoopClipboard::OnSdlThread sdl_thread;
+        CoopClipboard::SdlTurn();   // (a copy no tool took: SDL's clipboard, here on its thread)
     #endif
         return KeyPress(vk, repeat != 0);
     });
@@ -5793,6 +5795,10 @@ COOP_HOOKSHOT_EXPORT int hos_coop_key(uint32_t vk, int repeat) {
 COOP_HOOKSHOT_EXPORT int hos_coop_char(uint32_t ch) {
     static CoopBoundary::Site site{"hos_coop_char"};
     return CoopExportGuard::Guard(site, static_cast<int>(0), [&]() -> int {
+    #ifndef _WIN32
+        const CoopClipboard::OnSdlThread sdl_thread;   // (the window's thread too, as hos_coop_key's)
+        CoopClipboard::SdlTurn();
+    #endif
         return CoopHookshot::TypeChar(ch) ? 1 : 0;
     });
 }
@@ -5845,6 +5851,10 @@ COOP_HOOKSHOT_EXPORT int hos_coop_title_hold(void) noexcept {
 COOP_HOOKSHOT_EXPORT int hos_coop_mouse(float fx, float fy, int event) {
     static CoopBoundary::Site site{"hos_coop_mouse"};
     return CoopExportGuard::Guard(site, static_cast<int>(0), [&]() -> int {
+    #ifndef _WIN32
+        const CoopClipboard::OnSdlThread sdl_thread;   // (the window's thread, as hos_coop_key's: a click's copy or paste
+        CoopClipboard::SdlTurn();                      // takes SDL's clipboard; a moved mouse gives a kept copy its turn)
+    #endif
         return CoopHookshot::Mouse(fx, fy, event) ? 1 : 0;
     });
 }
