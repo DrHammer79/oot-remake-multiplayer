@@ -362,6 +362,45 @@ local_coop_launch() {
     LOCAL_COOP_PID=$!
 }
 
+# local_coop_plan_seats N: phase 2's monitors and the setup's layout for N parts of the screen (local_place.py plan; exit
+# 3 = no X to ask: as phase 1, its line says why), into the CALLER's shapes[p], placed[p], x11 and pcode (local_coop_start
+# and local_coop_add, each with its own; py, planf and framef are theirs too).
+local_coop_plan_seats() {
+    local n=$1 line p screen
+    if [[ -f $LOCAL_COOP_PLACE ]]; then
+        pcode=
+        while IFS= read -r line; do
+            case $line in
+                say:*) local_coop_log "${line#say:}" ;;
+                log:*) local_coop_keep "${line#log:}" ;;
+                env:*) line=${line#env:}; p=${line%%:*}; shapes[p]+="${line#*:}"$'\n' ;;
+                place:*) placed[${line#place:}]=1 ;;
+                x11) x11=1 ;;
+                code:*) pcode=${line#code:} ;;
+            esac
+        done < <("$py" -I -B "$LOCAL_COOP_PLACE" plan --data "$DATA" --players "$n" --frame "$framef" --out "$planf" 2>&1; echo "code:$?")
+    else
+        local_coop_log 'Local co-op: scripts/local_place.py is not in this kit: the windows are where your desktop puts them.'
+    fi
+    if [[ $pcode != 0 ]]; then
+        shapes=() placed=() x11=
+        screen=$(local_coop_screen) || screen=
+        if [[ -n $screen ]]; then
+            local_coop_log "Local co-op: screen ${screen/ /x}: each window opens at its part of it; your desktop places them (move them where you want)."
+            for ((p = 1; p <= n; p++)); do shapes[p]=$(local_coop_shape ${screen% *} ${screen#* } "$n" "$p"); done
+        elif [[ $pcode != 3 ]]; then   # (3: local_place.py said why)
+            local_coop_log 'Local co-op: the screen size is not known (no xrandr): each game opens at its own size; your desktop places the windows.'
+        fi
+    elif [[ -n $x11 ]]; then
+        local_coop_log 'Local co-op: each window goes to its place once it shows (asked and got: data/logs/local-coop.log).'
+    fi
+}
+# local_coop_placer PLAYER BUILDER: seat PLAYER's placer, beside its builder until it ends (Longshot's own restart too).
+local_coop_placer() {
+    "$py" -I -B "$LOCAL_COOP_PLACE" place --plan "$planf" --player "$1" --pid "$2" --log "$LOGS/local-coop.log" \
+        --frame "$framef" </dev/null >/dev/null 2>&1 9>&- &
+}
+
 # local_coop_start N: the whole start (Start-KitLocalCoopV4). Its exit code: game 1's (any number, 2 too). When it could
 # not start local co-op and the solo game should open instead, it says why and sets LOCAL_COOP_SOLO=1 (out of band:
 # no exit code of game 1 can be mistaken for it).
@@ -408,43 +447,14 @@ local_coop_start() {
     fi
     local_coop_log "Local co-op: $n games on this PC. Game 1 (keyboard and controller 1) hosts; games 2-$n (controllers 2-$n) join it." \
         '  In each game, load your save or press Continue as usual. Closing game 1 ends the session.'
-    # (phase 2: the monitors and the setup's layout, local_place.py plan; exit 3 = no X to ask: as phase 1, its line says why)
+    # (phase 2: the monitors and the setup's layout; no X: phase 1's sizes)
     local planf=$LOGS/local-place-plan.json framef=$LOGS/local-place-frame.txt
-    if [[ -f $LOCAL_COOP_PLACE ]]; then
-        pcode=
-        while IFS= read -r line; do
-            case $line in
-                say:*) local_coop_log "${line#say:}" ;;
-                log:*) local_coop_keep "${line#log:}" ;;
-                env:*) line=${line#env:}; p=${line%%:*}; shapes[p]+="${line#*:}"$'\n' ;;
-                place:*) placed[${line#place:}]=1 ;;
-                x11) x11=1 ;;
-                code:*) pcode=${line#code:} ;;
-            esac
-        done < <("$py" -I -B "$LOCAL_COOP_PLACE" plan --data "$DATA" --players "$n" --frame "$framef" --out "$planf" 2>&1; echo "code:$?")
-    else
-        local_coop_log 'Local co-op: scripts/local_place.py is not in this kit: the windows are where your desktop puts them.'
-    fi
-    if [[ $pcode != 0 ]]; then
-        shapes=() placed=() x11=
-        screen=$(local_coop_screen) || screen=
-        if [[ -n $screen ]]; then
-            local_coop_log "Local co-op: screen ${screen/ /x}: each window opens at its part of it; your desktop places them (move them where you want)."
-            for ((p = 1; p <= n; p++)); do shapes[p]=$(local_coop_shape ${screen% *} ${screen#* } "$n" "$p"); done
-        elif [[ $pcode != 3 ]]; then   # (3: local_place.py said why)
-            local_coop_log 'Local co-op: the screen size is not known (no xrandr): each game opens at its own size; your desktop places the windows.'
-        fi
-    elif [[ -n $x11 ]]; then
-        local_coop_log 'Local co-op: each window goes to its place once it shows (asked and got: data/logs/local-coop.log).'
-    fi
+    local_coop_plan_seats "$n"
     for ((p = 1; p <= n; p++)); do
         logs[p]=$LOGS/game-output-player$p.log
         local_coop_launch "$p" "${dirs[p]}" "${logs[p]}" "$port" "$pw" "$fps" "${shapes[p]-}" "${placed[p]-}"
         pids[p]=$LOCAL_COOP_PID
-        if [[ -n $x11 && ${placed[p]-} == 1 ]]; then   # (beside the seat's builder until it ends: Longshot's own restart too)
-            "$py" -I -B "$LOCAL_COOP_PLACE" place --plan "$planf" --player "$p" --pid "${pids[p]}" --log "$LOGS/local-coop.log" \
-                --frame "$framef" </dev/null >/dev/null 2>&1 9>&- &
-        fi
+        [[ -n $x11 && ${placed[p]-} == 1 ]] && local_coop_placer "$p" "${pids[p]}"
         ((p > 1)) && { local_coop_log "Local co-op: game $p started (its log: ${logs[p]})."; continue; }
         local_coop_log "Local co-op: game 1 started; waiting for it before games 2-$n ..."
         if ! local_coop_wait_host "${pids[1]}"; then
@@ -921,12 +931,203 @@ local_setup_main() {
     local_setup_emit
 }
 
-# As a program: bash local-coop.sh --setup (start-squadala-local-coop.sh's questions, phase 3); --help: what it is.
+# --- the game's Start the games / Start missing games (design-linux-local-coop phase 4) ---------------------------------
+# Game 1's module (its Local co-op page; hookshot/src/coop_local_start_os.cpp Launch, a process of its own with no
+# terminal) runs: bash local-coop.sh --add --exe EXE --players N --port PORT --password PW --host-pid PID --result FILE
+# [--restart] [--reshape LIST] [--keep-host] [--place-only]: the twin of Windows' local-coop-start.ps1 /
+# Add-KitLocalCoopV4. Game 1 runs and hosts the session on PORT; the games of players 2..N that do not run are started
+# into it with the same files as local_coop_start (their profiles, mods, coop.ini, controllers, frame cap), each in its
+# part of phase 2's plan of every running seat; the running ones are left as they are. Game 1 is never closed or
+# restarted on Linux (it keeps its save, its window and its place: notrefit=1 when -Restart/-Reshape asked for it), and a
+# game Longshot restarts by itself is placed again by its own placer, so --place-only has nothing to do. While it works,
+# "working=..." lines; at the end the answer (started= running= failed= problem= restart= restarted= lost= notrefit=).
+# Its own lines: data/logs/local-coop-start.log.
+
+# local_coop_seat_pid PROFILE: the pid of a game that plays PROFILE now (its builder gives the game its profile in
+# LONGSHOT_PROFILE: /proc/*/environ of a longshot program); fails when none does. The same rule as the module's
+# RunningPlayers.
+local_coop_seat_pid() {
+    local proc=${KIT_LOCAL_PROC:-/proc} d exe v
+    for d in "$proc"/[0-9]*; do
+        exe=$(readlink -- "$d/exe" 2>/dev/null) || continue
+        [[ ${exe##*/} == *longshot* ]] || continue
+        v=$(tr '\0' '\n' <"$d/environ" 2>/dev/null | sed -n 's/^LONGSHOT_PROFILE=//p') || continue
+        v=${v%%$'\n'*}
+        v=${v%/}
+        [[ -n $v ]] || continue
+        if [[ $v == "${1%/}" || ( -d $v && $v -ef $1 ) ]]; then
+            printf '%s\n' "${d##*/}"
+            return 0
+        fi
+    done
+    return 1
+}
+local_coop_join() { local IFS=,; printf '%s' "$*"; }   # VALUES...: joined by commas
+# local_coop_answer: the launcher's answer into LOCAL_COOP_RESULT (Write-KitLocalWorking's file; the page reads it).
+local_coop_answer() {
+    [[ -n ${LOCAL_COOP_RESULT-} ]] || return 0
+    printf '%s\n' "$@" >"$LOCAL_COOP_RESULT.tmp" 2>/dev/null && mv -f -- "$LOCAL_COOP_RESULT.tmp" "$LOCAL_COOP_RESULT" 2>/dev/null
+    return 0
+}
+local_coop_working() { local_coop_keep "add: $1"; local_coop_answer "working=$1"; }
+
+# Squadala's program, profile and cache for a launcher the game started (start.sh's are not in its environment
+# for sure): the environment's, else Squadala's install.json (version_dir + scripts/squadala-builders.json's
+# program, cache) and player 1's profile (game 1's LONGSHOT_PROFILE, else Squadala's). Fails when the program is not there.
+local_coop_add_paths() {
+    local v list prog
+    if [[ -z ${SQUADALA_PROGRAM-} || ! -x $SQUADALA_PROGRAM ]]; then
+        v=$(squadala_install_get version_dir 2>/dev/null) || v=
+        list=$KIT/scripts/squadala-builders.json
+        prog=
+        [[ -f $list ]] && prog=$(json_flat_get "$(json_flat "$list")" platforms/linux-x64/program 2>/dev/null)
+        SQUADALA_PROGRAM=
+        [[ -n $v && -n $prog && $prog != */* ]] && SQUADALA_PROGRAM=$v/$prog
+    fi
+    if [[ -z ${SQUADALA_PROFILE-} ]]; then
+        v=${LONGSHOT_PROFILE-}
+        v=${v%/}
+        [[ -n $v && ${v##*/} == profile ]] || v=$(squadala_profile_dir)
+        SQUADALA_PROFILE=$v
+    fi
+    if [[ -z ${SQUADALA_CACHE-} ]]; then
+        SQUADALA_CACHE=$(squadala_install_get cache 2>/dev/null) || SQUADALA_CACHE=
+        [[ -n $SQUADALA_CACHE ]] || SQUADALA_CACHE=${LONGSHOT_CACHE-}
+    fi
+    [[ -n $SQUADALA_PROGRAM && -x $SQUADALA_PROGRAM && -d $SQUADALA_PROFILE ]]
+}
+
+# local_coop_add: the --add start (LA_* from the command line). Its exit code: 0 (the answer says what happened).
+local_coop_add() {
+    local n=$LA_PLAYERS port=$LA_PORT pw=$LA_PASSWORD py main dir p g t fps last problem= pcode=3 x11= v
+    local -a running=() started=() failed=() dirs=() shapes=() placed=() logs=() pids=() notrefit=()
+    LOCAL_COOP_RESULT=$LA_RESULT
+    [[ $n =~ ^[0-9]+$ ]] || n=2
+    ((n < 2)) && n=2
+    ((n > 4)) && n=4
+    local_coop_keep "add: players $n, port $port, game 1 pid ${LA_HOST_PID:-?} (${LA_EXE:-?})${LA_RESTART:+, restart asked}${LA_RESHAPE:+, reshape $LA_RESHAPE}${LA_KEEP_HOST:+, keep-host}"
+    if [[ -n ${LA_PLACE_ONLY-} ]]; then   # (no answer file: as Windows' -PlaceOnly)
+        local_coop_keep 'add: place only: each window has its own placer (local_place.py place), nothing to do.'
+        return 0
+    fi
+    # (game 1 is never closed or restarted here: it keeps its save and its window)
+    [[ -n ${LA_RESTART-} || ,${LA_RESHAPE-}, == *,1,* ]] && notrefit=(1)
+    if local_coop_gamescope; then
+        problem='Local co-op on one Steam Deck needs Desktop Mode (or a docked screen in Desktop Mode): Game Mode shows one game window at a time.'
+    elif ! py=$(command -v python3); then
+        problem='Local co-op needs Python 3 (python3) on this PC.'
+    elif ! [[ $port =~ ^[0-9]+$ ]] || ((port < 1 || port > 65535)) || [[ -z $pw || $pw == *[[:space:]]* ]]; then
+        problem="The game asked with no session (port $port)."
+    elif ! local_coop_add_paths; then
+        problem="Squadala's program was not found (${SQUADALA_PROGRAM:-install.json has none}). Start Squadala again."
+    fi
+    if [[ -n $problem ]]; then
+        for ((p = 2; p <= n; p++)); do failed+=("$p"); done
+        local_coop_log "Local co-op: $problem"
+        local_coop_answer "started=" "running=" "failed=$(local_coop_join "${failed[@]}")" "problem=$problem" \
+            "restart=" "restarted=" "lost=" "notrefit=$(local_coop_join "${notrefit[@]}")"
+        return 0
+    fi
+    LOCAL_COOP_PY=$py
+    main=${SQUADALA_PROFILE%/}
+    # (the launcher has game 1's environment: none of its seat's own values go on to the others)
+    unset SDL_VIDEODRIVER LICHII_COOP_VOICE LONGSHOT_PROFILE
+    LOCAL_COOP_BASE_SET=
+    local IFS=,
+    for v in ${LONGSHOT_SET-}; do
+        [[ -n $v && $v != system/graphics:output_res=* ]] && LOCAL_COOP_BASE_SET+=${LOCAL_COOP_BASE_SET:+,}$v
+    done
+    unset IFS
+    LOCAL_COOP_P1_COLOR=
+    v=${HOS_WINDOW_TITLE:-Squadala!}
+    LOCAL_COOP_TITLE=${v% - player [0-9]}
+    fps=$(local_ini_get "$DATA/coop-options.ini" local_fps 2>/dev/null) || fps=0
+    [[ $fps == 30 || $fps == 60 ]] || fps=0
+    for ((p = 2; p <= 4; p++)); do
+        dirs[p]=$(local_coop_profile_dir "$main" "$p")
+        local_coop_seat_pid "${dirs[p]}" >/dev/null && running+=("$p")
+    done
+    last=$n
+    for p in "${running[@]}"; do ((p > last)) && last=$p; done
+    local_coop_log "Local co-op: Start from game 1: players 2-$n into its session (port $port); running already: ${running[*]:-none}."
+    # (game 1's module counts the session's games from it: every running one too, as Write-KitLocalInstances)
+    dir=$(local_coop_module_home)
+    if mkdir -p -- "$dir/local-players" 2>/dev/null; then
+        for ((p = 2; p <= last; p++)); do echo "$p=${dirs[p]}"; done >"$dir/local-players/instances.txt"
+    fi
+    # (the plan of every running seat and the new ones; game 1 and the running games stay where they are)
+    local planf=$LOGS/local-place-plan.json framef=$LOGS/local-place-frame.txt
+    local_coop_plan_seats "$last"
+    for ((p = 2; p <= n; p++)); do
+        local_setup_is "$p" "${running[@]}" && continue
+        local_coop_working "Getting game $p ready..."
+        if ! { local_coop_profile "$main" "${dirs[p]}" "$p" "$py" && local_coop_player_files "${dirs[p]}" "$p" "$port" "$pw"; }; then
+            failed+=("$p")
+            [[ -n $problem ]] || problem="Player $p's files could not be written in ${dirs[p]}."
+            local_coop_log "Local co-op: $problem"
+            continue
+        fi
+        local_coop_working "Starting game $p..."
+        logs[p]=$LOGS/game-output-player$p.log
+        local_coop_launch "$p" "${dirs[p]}" "${logs[p]}" "$port" "$pw" "$fps" "${shapes[p]-}" "${placed[p]-}"
+        pids[p]=$LOCAL_COOP_PID
+        [[ -n $x11 && ${placed[p]-} == 1 ]] && local_coop_placer "$p" "${pids[p]}"
+        # (its game shows within KIT_LOCAL_WAIT s, as Get-KitV4GameProcess: else it failed, its log named)
+        g=
+        for ((t = 0; t < ${KIT_LOCAL_WAIT:-120}; t++)); do
+            g=$(local_coop_game_pid "${pids[p]}") && break
+            g=
+            kill -0 "${pids[p]}" 2>/dev/null || break
+            sleep 1
+        done
+        if [[ -n $g ]]; then
+            started+=("$p")
+            local_coop_log "Local co-op: game $p started (its log: ${logs[p]})."
+        else
+            failed+=("$p")
+            [[ -n $problem ]] || problem="Game $p closed at its start. Its log: ${logs[p]}."
+            local_coop_log "Local co-op: game $p did not start. Its log: ${logs[p]}."
+        fi
+    done
+    local within=()
+    for p in "${running[@]}"; do ((p <= n)) && within+=("$p"); done
+    local_coop_answer "started=$(local_coop_join "${started[@]}")" "running=$(local_coop_join "${within[@]}")" \
+        "failed=$(local_coop_join "${failed[@]}")" "problem=$problem" "restart=" "restarted=" "lost=" \
+        "notrefit=$(local_coop_join "${notrefit[@]}")"
+    return 0
+}
+
+# As a program: bash local-coop.sh --setup (start-squadala-local-coop.sh's questions, phase 3), --add ... (the game's
+# Start, phase 4); --help: what it is.
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     case ${1-} in
         --setup)
             . "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh" || exit 1
             local_setup_main
+            exit $? ;;
+        --add)
+            . "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh" || exit 1
+            shift
+            LA_EXE= LA_PLAYERS=2 LA_PORT= LA_PASSWORD= LA_HOST_PID= LA_RESULT= LA_RESTART= LA_RESHAPE= LA_KEEP_HOST= LA_PLACE_ONLY=
+            while (($#)); do   # (each value as it came: never run)
+                case $1 in
+                    --exe) LA_EXE=${2-}; shift ;;
+                    --players) LA_PLAYERS=${2-}; shift ;;
+                    --port) LA_PORT=${2-}; shift ;;
+                    --password) LA_PASSWORD=${2-}; shift ;;
+                    --host-pid) LA_HOST_PID=${2-}; shift ;;
+                    --result) LA_RESULT=${2-}; shift ;;
+                    --reshape) LA_RESHAPE=${2-}; shift ;;
+                    --restart) LA_RESTART=1 ;;
+                    --keep-host) LA_KEEP_HOST=1 ;;
+                    --place-only) LA_PLACE_ONLY=1 ;;
+                esac
+                shift
+            done
+            mkdir -p -- "$LOGS" 2>/dev/null
+            exec >>"$LOGS/local-coop-start.log" 2>&1   # (no terminal: started by the game; collect-logs takes logs/*.log)
+            echo "== $(date '+%Y-%m-%d %H:%M:%S') local-coop.sh --add"
+            local_coop_add
             exit $? ;;
     esac
     sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
