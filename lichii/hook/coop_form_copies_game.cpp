@@ -20,6 +20,8 @@
 #include <utility>
 #include <vector>
 
+#include <fmt/format.h>
+
 #include "common/fs/path_util.h"
 #include "coop_pack_dir.h"
 #include "common/logging.h"
@@ -436,6 +438,7 @@ private:
         int sets_said = 0;              // design-form-move P1 (3): "whole transform set" lines of this copy
         bool said_no_rotation = false;  // "has no rotation in the sample" (once a copy)
         int refusals = 0;
+        std::uint64_t proof_ms = 0;  // fix-hv-spirit: a spirit fairy's last place-and-drawn line
         std::uint32_t asks_noted = 0;
         std::uint32_t scream_seq = 0;  // fix-owner5c-u9: the scream move whose hit was judged (once per scream)
         // design-form-move round 5 P2:
@@ -586,6 +589,25 @@ private:
             }
             st.actor = actor;
             st.bsa = bsa;
+            // fix-hv-spirit (lane NEXT2-105: a live spirit fairy of P2, yet nothing seen at their place): every 5 s,
+            // where the game has a spirit's fairy (no BSA), where its player is, and whether the game draws it (the
+            // actor's two visible bits, as the Navi copies' proof line in coop_fairy.cpp). Read only.
+            if (actor != 0 && !t.bsa) {
+                constexpr std::uint64_t kProofEveryMs = 5000;
+                constexpr std::uint64_t kActorFlags = 0x4AC;
+                constexpr std::uint32_t kVisibleBits = 0x800000u | 0x10000u;
+                const std::uint64_t now = SteadyMs();
+                if (st.proof_ms == 0 || now - std::min(now, st.proof_ms) >= kProofEveryMs) {
+                    st.proof_ms = now;
+                    std::uint32_t flags = 0;
+                    const bool flags_ok = guest.Read(actor + kActorFlags, &flags, sizeof flags);
+                    Say(fmt::format("spirit fairy P{} at ({:.2f}, {:.2f}, {:.2f}), their place ({:.2f}, {:.2f}, {:.2f}), "
+                                    "drawn {} (visible bits {:#x})",
+                                    t.player, st.at[0], st.at[1], st.at[2], t.at[0], t.at[1], t.at[2],
+                                    flags_ok ? ((flags & kVisibleBits) == kVisibleBits ? "yes" : "no") : "unread",
+                                    flags & kVisibleBits));
+                }
+            }
             if (actor != 0 && !st.rows_want && !st.said_no_rotation) {
                 st.said_no_rotation = true;
                 Say("form copy: player " + std::to_string(t.player) + " has no rotation in the sample: place only");
