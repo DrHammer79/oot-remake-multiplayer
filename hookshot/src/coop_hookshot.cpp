@@ -4354,12 +4354,14 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             // follows the body, not the hidden Link set on it after it moved); our own Link is in no other list.
             // fix-navi-swap-0140: a parked slot, and one on another player's drawn body our ZL lock does not hold (in
             // TheParked too), is measured from our form's root while a form is live (HomeRoot), else our Link's.
+            // (the order: CoopNaviPos::EnterFirst, test-owner-fix-revert-proof-0141)
             const auto own_form = CoopNaviPos::TheOwnForm().Get();
-            if (CoopNaviPos::EnterOwnForm(read, write, x[0], own_form, held)) {
+            const auto entered = CoopNaviPos::EnterFirst(
+                read, write, x[0], own_form, CoopNaviPos::TheParked(), CoopNaviPos::TheBodies(),
+                [] { return CoopNaviPos::TheLinkPlace().Get(); }, [] { return CoopNaviPos::TheOwnLink().Get(); }, held);
+            if (entered == CoopNaviPos::Entered::own_form) {
                 CoopNaviPos::TheFollowSeen().Note(held.points_was[0], held.points_put[0], held.placed, held.frame);
-            } else if (CoopNaviPos::EnterParked(read, write, x[0], CoopNaviPos::TheParked(),
-                                                CoopNaviPos::HomeRoot(own_form, CoopNaviPos::TheLinkPlace().Get()),
-                                                held)) {
+            } else if (entered == CoopNaviPos::Entered::parked) {
                 static std::atomic<std::uint32_t> said_parked{CoopNaviPos::kNoId};
                 if (said_parked.exchange(held.id, std::memory_order_relaxed) != held.id) {
                     const auto& p = held.points_was;
@@ -4369,14 +4371,12 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
                              own_form ? " (our form's root)" : "", p[0][0], p[0][1], p[0][2], p[1][0], p[1][1], p[1][2], p[2][0],
                              p[2][1], p[2][2]);
                 }
-            } else if (CoopNaviPos::Enter(read, write, x[0], CoopNaviPos::TheBodies(), held)) {
+            } else if (entered == CoopNaviPos::Entered::body) {
                 static std::atomic<std::uint32_t> said{CoopNaviPos::kNoId};
                 if (said.exchange(held.id, std::memory_order_relaxed) != held.id) {
                     LOG_INFO(Core, "coop: navi pos: body {} as enemy", held.id);
                 }
-            } else if (CoopNaviPos::EnterStray(read, write, x[0], CoopNaviPos::TheOwnLink().Get(),
-                                               CoopNaviPos::HomeRoot(own_form, CoopNaviPos::TheLinkPlace().Get()),
-                                               held)) {
+            } else if (entered == CoopNaviPos::Entered::stray) {
                 // fix-navi-form-choppy-0141 round 2: a Player body that is not our Link and in none of our lists (a
                 // body a character swap or a lift made or left): she waits by our Link (or form) on it.
                 static std::atomic<std::uint32_t> said_stray{CoopNaviPos::kNoId};
