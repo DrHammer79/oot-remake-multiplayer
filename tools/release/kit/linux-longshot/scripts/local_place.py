@@ -19,6 +19,9 @@ local_fit), the same plan. Kit Python only (ctypes on libX11 / libXrandr; nothin
       XMoveResizeWindow), full screen (_NET_WM_STATE_FULLSCREEN) where the plan says; a new window (Longshot's own
       restart of the seat: a new game process) goes there again. Logs asked vs got per window; the window frame it
       measured goes to --frame for the next start's sizes.
+  local_place.py monitors
+      The monitors for local-coop.sh's setup questions (phase 3): "mon<TAB>INDEX<TAB>NAME<TAB>WxH<TAB>PRIMARY" each,
+      1 = the leftmost (the numbers local_monitors takes); exit 3 when there is no X to ask.
   local_place.py keep-base --settings FILE ENTRY,ENTRY...
       LONGSHOT_KEEP_BASE for those run entries (kit-paths.ps1 Get-KitV4KeepBase: each <mod id>:<key>'s value in the
       profile's settings.toml, an empty value for no line).
@@ -675,6 +678,11 @@ def log_to(path, line):
         pass
 
 
+# Once the running game's window is placed the placer only waits for Longshot's restart (a new game, a new window):
+# it looks SETTLED_POLL_TIMES less often (2 s at the default 0.5 s poll) instead of scanning /proc every poll.
+SETTLED_POLL_TIMES = 4
+
+
 def run_placer(x, slot, builder, log, frame_file=None, wait=None, poll=None, clock=time.monotonic, nap=time.sleep):
     """Seat slot['Player']'s windows to their slot while its builder runs (Longshot's own restart: a new game, a new
     window, placed again). Returns the number of windows placed."""
@@ -690,8 +698,10 @@ def run_placer(x, slot, builder, log, frame_file=None, wait=None, poll=None, clo
         g = game_pid(builder)
         if g and g != game:
             game, since, said = g, clock(), False
+        settled = False   # (this game's window is placed: only a restart is left to see, so the look can wait longer)
         if g:
             w = find_window(x, g)
+            settled = bool(w) and w in placed
             if w and w not in placed:
                 got, fr = place_window(x, w, slot)
                 placed.add(w)
@@ -708,7 +718,7 @@ def run_placer(x, slot, builder, log, frame_file=None, wait=None, poll=None, clo
             elif not w and not said and clock() - since > wait:
                 log_to(log, 'Local co-op: player %d: no window of its game (pid %d) in %d s: not placed (where your desktop put it).' % (p, g, wait))
                 said = True
-        nap(poll)
+        nap(poll * SETTLED_POLL_TIMES if settled else poll)
     return count
 
 
@@ -772,6 +782,20 @@ def cmd_plan(a, out=sys.stdout):
     return 0
 
 
+def cmd_monitors(out=sys.stdout):
+    """The monitors for local-coop.sh's setup questions (phase 3): "mon<TAB>index<TAB>name<TAB>WxH<TAB>primary" each,
+    in the plan's order (1 = the leftmost); 3 when X has none to give."""
+    fake = os.environ.get('KIT_LOCAL_MONITORS')
+    try:
+        mons = fake_monitors(fake) if fake else x_monitors(X())
+    except NoX:
+        return 3
+    for m in mons:
+        r = m['Rect']
+        out.write('mon\t%d\t%s\t%dx%d\t%d\n' % (m['Index'], m['Name'], r[2] - r[0], r[3] - r[1], 1 if m['Primary'] else 0))
+    return 0 if mons else 3
+
+
 def cmd_place(a):
     with open(a['plan'], encoding='utf-8') as f:
         pl = json.load(f)['plan']
@@ -797,10 +821,12 @@ def main(argv):
         return cmd_plan(a)
     if argv[0] == 'place':
         return cmd_place(a)
+    if argv[0] == 'monitors':
+        return cmd_monitors()
     if argv[0] == 'keep-base':
         print(keep_base([e.strip() for e in a.get('entries', '').split(',')], a.get('settings', '')))
         return 0
-    print('local_place.py: plan, place or keep-base (--help)', file=sys.stderr)
+    print('local_place.py: plan, place, monitors or keep-base (--help)', file=sys.stderr)
     return 2
 
 

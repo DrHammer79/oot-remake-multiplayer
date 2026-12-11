@@ -186,7 +186,9 @@ std::optional<std::uint32_t> Sync::Tick(std::optional<std::uint32_t> now, bool h
     for (const auto& t : inbox) {
         const auto off = static_cast<std::uint32_t>(std::abs(Ahead(*now, t.seconds)));
         if ((t.flags & proto::time_of_day::jump) != 0) {
-            if (off > kDriftSeconds && !(host && held_)) {  // a held host's clock cannot move
+            // A held host's clock cannot move. A guest whose host's last word was held skips a jump too (issue 399:
+            // with 3+ players another guest's Sun's Song would cost it a time change now and a set back later).
+            if (off > kDriftSeconds && !held_) {
                 target = t.seconds;
             }
             continue;

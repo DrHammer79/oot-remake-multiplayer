@@ -6,6 +6,9 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <filesystem>
+#include <fstream>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -13,9 +16,13 @@
 #include "coop/protocol/join_password.hpp"
 #include "coop_colors.h"
 #include "coop_difficulty.h"
+#include "coop_lobby_tab.h"
+#include "coop_mods.h"
+#include "coop_mods_tab.h"
 #include "coop_pause_menu.h"
 #include "coop_testinput.h"
 #include "hos_coop_menu.h"
+#include "mod_temp.h"
 
 using namespace CoopPauseMenu;
 using State = Session::State;
@@ -880,7 +887,7 @@ TEST_CASE("pause tab: Local co-op: row R2: a restart ask arms Place's next press
     REQUIRE(r);
     CHECK(r->text == "3");
     // the kit answers: games 2 and 3 no longer fit
-    l.note = "Everyone save, press again: restarts 2, 3.";
+    l.note = "Everyone save, then Yes: restarts 2, 3.";
     l.confirm = {2, 3};
     m.SetLocal(l);   // (P2: the ask comes on the Local page: a question page, No first)
     REQUIRE(m.page() == Page::kQuestion);
@@ -1012,7 +1019,7 @@ TEST_CASE("pause tab: Local co-op lists the experimental split screen steps") {
         CHECK(row.kind == RowKind::kNote);
     }
     CHECK(v.rows[0].name.find("experimental") != std::string::npos);
-    CHECK(v.rows[2].name.find("Settings > Controller") != std::string::npos);
+    CHECK(v.rows[2].name.find("Settings > Controls > Controller") != std::string::npos);
     CHECK(v.rows[4].name.find("PLAY-LAN.md") != std::string::npos);
     CHECK(v.selected == -1);   // nothing to choose
     CHECK(v.help.find("10 GB") != std::string::npos);   // the help box says what it costs
@@ -1036,7 +1043,7 @@ TEST_CASE("pause tab: Commands lists the chat key and every chat command, each w
     CHECK(v.rows[0].name == "Open the chat");
     CHECK(v.rows[0].value == "Y");
     CHECK(v.help.find("Press Y") != std::string::npos);
-    CHECK(v.help.find("Settings, Chat key") != std::string::npos);
+    CHECK(v.help.find("Settings, You, Chat key") != std::string::npos);
     CHECK(v.help.find("LICHII_") == std::string::npos);   // plain words, no file names
     CHECK(v.confirm.empty());   // read only: nothing happens on a press
     for (std::size_t i = 0; i < Commands().size(); ++i) {
@@ -1063,7 +1070,7 @@ TEST_CASE("pause tab: Commands lists the chat key and every chat command, each w
     m.Open(Page::kCommands);
     v = m.view();
     CHECK(v.rows[0].value == "Off");
-    CHECK(v.help.find("Settings, Chat key") != std::string::npos);
+    CHECK(v.help.find("Settings, You, Chat key") != std::string::npos);
     CHECK(v.help.find("LICHII_") == std::string::npos);
 }
 
@@ -1391,8 +1398,10 @@ TEST_CASE("pause tab: Customize Link opens the customizer, its changes are asked
     CHECK(m.page() == Page::kCustomize);
     View v = m.view();
     CHECK(v.rows[0].name == "Your name");   // (the name first, then the parts)
-    CHECK(v.rows[1].kind == RowKind::kHeading);
-    CHECK(v.rows[1].name == "Tunic");
+    CHECK(v.rows[1].kind == RowKind::kNote);   // (fix-menu-help-fit-0141-2: how the colour rows work, on the page)
+    CHECK(v.rows[1].name == CoopLookMenu::kListHowTo);
+    CHECK(v.rows[2].kind == RowKind::kHeading);
+    CHECK(v.rows[2].name == "Tunic");
     CHECK(Selected(m) == "Kokiri Tunic");
     CHECK_FALSE(m.Picture().empty());
     CHECK_FALSE(m.TakeRequest());
@@ -1404,7 +1413,7 @@ TEST_CASE("pause tab: Customize Link opens the customizer, its changes are asked
     CHECK(m.look()[CoopLook::Part::boots] == 0x112233u);   // the rest as it was worn
     CHECK(m.options().colour == "red");                     // the Settings page's row agrees
     // The mouse: a click on a part's right half.
-    m.Click(3, 1);   // Goron Tunic (Your name, Tunic, Kokiri Tunic above it)
+    m.Click(4, 1);   // Goron Tunic (Your name, the note, Tunic, Kokiri Tunic above it)
     CHECK(m.look()[CoopLook::Part::goron_tunic] == CoopColors::Parse("red"));
     m.Press(Input::kBack);
     CHECK(m.page() == Page::kMain);
@@ -2201,11 +2210,28 @@ TEST_CASE("pause tab: Customize Link with a Character Select character picked sa
     REQUIRE(Selected(m) == "Kokiri Tunic");
     const std::string own = m.view().help;
     CHECK_FALSE(own.empty());
+    const std::size_t rows = m.view().rows.size();
     m.SetCharacter(true);
-    CHECK(m.view().help == own + " " + Menu::kCharacterNote);   // after the row's own help
-    CHECK(m.view().rows[0].name == "Your name");   // the rows stay as they are
+    // (fix-menu-help-fit-0141-2: said once on the page, two note lines under how the rows work; the row's own help
+    // stays as it is, so it fits the - page's 4 lines)
+    View v = m.view();
+    CHECK(v.help == own);
+    CHECK(v.rows[0].name == "Your name");   // the rows stay as they are
+    REQUIRE(v.rows.size() == rows + 2);
+    CHECK(v.rows[1].name == CoopLookMenu::kListHowTo);
+    CHECK(v.rows[2].kind == RowKind::kNote);
+    CHECK(v.rows[2].name == Menu::kCharacterNote);
+    CHECK(v.rows[3].name == Menu::kCharacterOwnNote);
+    CHECK(Selected(m) == "Kokiri Tunic");   // (the row picked stays picked)
+    for (const char* note : {Menu::kCharacterNote, Menu::kCharacterOwnNote}) CHECK(std::string(note).size() <= 46);
+    m.Press(Input::kDown);
+    CHECK(Selected(m) == "Goron Tunic");
     m.SetCharacter(false);
-    CHECK(m.view().help == own);
+    CHECK(m.view().rows.size() == rows);
+    CHECK(Selected(m) == "Goron Tunic");
+    m.Press(Input::kUp);
+    m.Press(Input::kUp);
+    CHECK(Selected(m) == "Your name");   // (Up from the first part, past the notes)
 }
 
 TEST_CASE("pause tab: with Character Select's code in the game, Link's colours have one home: his Customize screen") {
@@ -2517,7 +2543,7 @@ TEST_CASE("pause tab: the title's Host opens on its choices, hosts on Start host
     // (hosting: Start hosting went, the cursor lands on Code, whose help warns: DMs only, it holds the address)
     m.SetSession(s);
     CHECK(Selected(m) == "Code");
-    CHECK(m.view().help.find("Share it in DMs only") != std::string::npos);
+    CHECK(m.view().help.find("in DMs only") != std::string::npos);
     s.password = "1234567890";
     m.SetSession(s);
     const std::vector<std::string> names = Names(m);
@@ -3260,6 +3286,39 @@ TEST_CASE("pause tab: Settings: row 229, the Voice rows say when the microphone 
     CHECK(m.view().help == plain);
 }
 
+// Review note 1b (voice-linux P2): player 2 to 9 of this PC's local co-op has voice off for the run (game 1 has it), so
+// its Voice page shows that as a value to read, built like a guest's "The host sets this" lock; a plain game unchanged.
+TEST_CASE("pause tab: Settings: a local seat's Voice rows are locked (game 1 has voice), a plain game's are not") {
+    Menu m;
+    CoopTitleMenu::Options o;
+    o.voice = true;   // (the kit's file says on: game 1's setting)
+    m.Show(o);
+    m.SetMicrophones(std::vector<std::string>{"Mic A"});
+    m.Open(Page::kSetVoice);
+    const auto plain = Names(m);
+    CHECK(plain == std::vector<std::string>{"Proximity voice chat", "Microphone", "Voice mode"});   // (no seat: as it was)
+    m.SetLocalSeat(true);
+    m.Open(Page::kSettings);
+    SelectRow(m, "Voice");
+    CHECK(SelectedValue(m) == "Off");   // (off in this game)
+    m.Open(Page::kSetVoice);
+    REQUIRE(Names(m) == std::vector<std::string>{"Proximity voice chat"});
+    View v = m.view();
+    CHECK(v.rows[0].kind == RowKind::kAction);   // (a value to read: no arrows, not dim)
+    CHECK(v.rows[0].value == "Off");
+    CHECK_FALSE(v.rows[0].fixed);
+    CHECK(v.help.find("Game 1 has voice") != std::string::npos);
+    CHECK(v.confirm.empty());   // (nothing to press)
+    for (const Input in : {Input::kRight, Input::kLeft, Input::kDecide}) {
+        m.Press(in);
+        CHECK(m.options().voice);   // (the kit's line is not changed from a seat)
+        CHECK_FALSE(m.TakeRequest().has_value());
+    }
+    m.SetLocalSeat(false);
+    m.Open(Page::kSetVoice);
+    CHECK(Names(m) == plain);
+}
+
 // design-longshot4-ui 0028: with Longshot's Skip title screen on, the title (its Host and Join) is passed by: the
 // Settings page's first lines say where Host and Join are; the cursor stays on its row; each line fits a title button.
 TEST_CASE("pause tab: Settings: Skip title screen on, two lines say Host and Join are in the pause menu") {
@@ -3845,11 +3904,15 @@ TEST_CASE("pause menu: Heroes vs Villains: A flips every two-value row both ways
         const std::string label = name;
         CAPTURE(label);
         m.Open(Page::kGameModes);
-        for (int page = 0; page < 12 && RowNamed(m.view(), name) == nullptr; ++page) {
+        const auto shown = [&] {   // (keep the view alive while RowNamed looks in it)
+            const auto v = m.view();
+            return RowNamed(v, name) != nullptr;
+        };
+        for (int page = 0; page < 12 && !shown(); ++page) {
             SelectRow(m, "Page");
             m.Press(Input::kRight);
         }
-        REQUIRE(RowNamed(m.view(), name) != nullptr);
+        REQUIRE(shown());
         SelectRow(m, name);
         const bool was = m.options().hv.*field;
         m.Press(Input::kDecide);
@@ -3858,6 +3921,28 @@ TEST_CASE("pause menu: Heroes vs Villains: A flips every two-value row both ways
         CHECK(m.options().hv.*field == was);
         (void)m.TakeRequest();
     }
+}
+
+TEST_CASE("pause menu: Difficulty: A flips Scale with players both ways") {
+    Menu s;
+    s.Show(CoopTitleMenu::Options{});
+    s.Open(Page::kDifficulty);
+    REQUIRE(RowNamed(s.view(), "Scale with players") != nullptr);
+    REQUIRE(RowNamed(s.view(), "Scale with players")->value == "On");
+    SelectRow(s, "Scale with players");
+    s.Press(Input::kDecide);
+    auto r = s.TakeRequest();
+    REQUIRE(r);
+    auto asked = CoopDifficulty::ParseChoice(r->text);
+    REQUIRE(asked);
+    CHECK_FALSE(asked->auto_scale);
+    CHECK(RowNamed(s.view(), "Scale with players")->value == "Off");
+    s.Press(Input::kDecide);
+    r = s.TakeRequest();
+    REQUIRE(r);
+    asked = CoopDifficulty::ParseChoice(r->text);
+    REQUIRE(asked);
+    CHECK(asked->auto_scale);
 }
 
 TEST_CASE("pause tab: Local co-op: audit-v4-21: local_split = on counts for nothing on Longshot 4 (the launcher's rule)") {
@@ -4142,15 +4227,6 @@ TEST_CASE("pause menu: Resync from host is held off with its reason when the sav
 // on the page model, and again by the mouse (a click on each row's name, the last only pointed at). A keyboard sends the
 // same presses (the module's keys are these Inputs). A line that fails is an action lost: a FINDING, never a line
 // deleted to get green.
-#include <filesystem>
-#include <fstream>
-#include <functional>
-
-#include "coop_lobby_tab.h"
-#include "coop_mods.h"
-#include "coop_mods_tab.h"
-#include "mod_temp.h"
-
 namespace {
 
 // A row's name as appendix C names it: the name, or the name with its count after it ("Players (3)").
@@ -4608,8 +4684,9 @@ TEST_CASE("pause tab: P7 action map: every 0.14.0 action of appendix C found by 
             for (int who = 0; who < 3; ++who) {
                 if (per[who] == nullptr) continue;
                 // (a guest: the host's shared value is locked; solo and host: none)
-                loader.SetHostValues(who == 2 ? std::vector<CoopMods::SharedValue>{{"hud", "seed", "HOST"}}
-                                              : std::vector<CoopMods::SharedValue>{});
+                std::vector<CoopMods::SharedValue> host;
+                if (who == 2) host.push_back({"hud", "seed", "HOST"});
+                loader.SetHostValues(std::move(host));
                 CoopModsTab::Tab pad({&loader, nullptr, nullptr});
                 pad.OnReset([] {});
                 pad.Show();
@@ -4621,6 +4698,7 @@ TEST_CASE("pause tab: P7 action map: every 0.14.0 action of appendix C found by 
                 MapCheck("Mods", line.path, who, per[who], pressed, MapClick(mouse, line.path));
                 if (who == 2 && std::string(line.path) == "Big HUD 2 > Seed") {
                     const View v = pad.view();
+                    REQUIRE(v.selected >= 0);   // (a broken walk must fail here, never index -1)
                     CHECK(v.rows[static_cast<std::size_t>(v.selected)].fixed);
                     CHECK(v.help == "The host sets this");
                 }
