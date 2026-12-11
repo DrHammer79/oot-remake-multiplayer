@@ -308,6 +308,31 @@ TEST_CASE("drops: a roll beside a quiet kill that does not end is told after the
     CHECK(a.sync.Quieted() == 0);
 }
 
+TEST_CASE("drops: two quiet kills ending in one walk each take only their own roll (NEXT2-72)") {
+    Game a(1);
+    a.Tick();
+    a.actors[0x900] = {5.0f, 0.0f, 0.0f};  // two enemies 2 m apart, both killed before we came
+    a.actors[0x901] = {7.0f, 0.0f, 0.0f};
+    a.sync.Quiet(0x900, {5.0f, 0.0f, 0.0f}, a.now);
+    a.sync.Quiet(0x901, {7.0f, 0.0f, 0.0f}, a.now);
+    a.Tick();
+    a.actors.clear();  // both end in one walk, each with its roll at its own place
+    a.seen.push_back(Lying(0x2000, 5.2f, "Obj_DekuNut"));
+    a.seen.push_back(Lying(0x2100, 7.1f));
+    a.Tick();
+    CHECK(Of<proto::DropSpawn>(a.send).empty());
+    CHECK(a.removes.size() == 2);
+    CHECK(a.sync.Quieted() == 2);
+    // A pot broken beside them a second later keeps its drop.
+    a.Gone(0x2000);
+    a.Gone(0x2100);
+    a.Tick(1000);
+    a.seen.push_back(Lying(0x3000, 6.0f));
+    a.Tick();
+    CHECK(Of<proto::DropSpawn>(a.send).size() == 1);
+    CHECK(a.sync.Quieted() == 2);
+}
+
 TEST_CASE("drops: a drop beside something we own is told as its owner's") {
     Game a(2);
     a.Tick();
