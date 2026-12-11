@@ -1692,7 +1692,7 @@ public:
             if (!hold_timeout_told_) {
                 hold_timeout_told_ = true;
                 std::string line = "The host's progress did not finish arriving. If keys or dungeon items look "
-                                   "wrong, use Resync from host in the Lobby tab.";
+                                   "wrong, use Resync from host on the Multiplayer tab's Your game page.";
                 LOG_INFO(Core, "coop: notice: {}", line);
                 chat_.Add(std::move(line), true);
             }

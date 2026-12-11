@@ -241,7 +241,7 @@ TEST_CASE("title menu: Host and Join in plain words, nothing about ports or pass
     CHECK(s[2] == "QWERT-YUPAS");
     CHECK(s[3].rfind("If they pasted it and nothing happens", 0) == 0);
     CHECK(s[3].find("Radmin VPN or Tailscale") != std::string::npos);
-    CHECK(s[3].find("\"VPN\" on their Host page") != std::string::npos);
+    CHECK(s[3].find("their VPN line (Your game, Connection)") != std::string::npos);
     j.problem = HOS_COOP_PROBLEM_NONE;
     for (const auto& st : {HOS_COOP_STARTING, HOS_COOP_HOSTING, HOS_COOP_JOINING, HOS_COOP_WAIT_HOST, HOS_COOP_CONNECTED,
                            HOS_COOP_FAILED}) {
