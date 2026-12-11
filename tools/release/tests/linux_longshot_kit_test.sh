@@ -1176,8 +1176,8 @@ EOF
         '! grep -q "starting already" "$1"' _ "$tmp/start-restart.txt"
     check 'restart: the one-time arguments dropped (--no-update: a restart looks for updates), the others kept (--jobs 2)' bash -c \
         'grep -q "starts again (--jobs 2)\.$" "$1"' _ "$tmp/start-restart.txt"
-    check 'restart: --game, --exefs, --problem-reports (with their values), --rebuild, --pack, --logs, --check-only are one-time' bash -c \
-        'grep -qF -- "--game | --exefs | --problem-reports) skip_next=1 ;;" "$1" && grep -qF -- "--rebuild | --pack | --logs | --check-only | --no-update) ;;" "$1"' _ "$src/scripts/start.sh"
+    check 'restart: --game, --exefs, --problem-reports (with their values), --rebuild, --pack, --logs, --check-only, --choose-game are one-time' bash -c \
+        'grep -qF -- "--game | --exefs | --problem-reports) skip_next=1 ;;" "$1" && grep -qF -- "--rebuild | --pack | --logs | --check-only | --no-update | --choose-game) ;;" "$1"' _ "$src/scripts/start.sh"
     rm -f "$D/logs/problem-send.json"
     [ -f "$tmp/problem-send-before-restart.json" ] && mv -f "$tmp/problem-send-before-restart.json" "$D/logs/problem-send.json"
     mv -f "$tmp/problem_report-before-restart.py" "$kit/scripts/problem_report.py"
