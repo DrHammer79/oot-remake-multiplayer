@@ -4644,3 +4644,44 @@ TEST_CASE("pause tab: P7 action map: every 0.14.0 action of appendix C found by 
     }
     fs::remove_all(root, ec);
 }
+
+TEST_CASE("pause menu: a guest that joined by the launcher sees the host's rules and Heroes vs Villains, read only") {
+    // (lane 2 2026-12-11: B joined from the game's start; RIGHT on Villains saved hv_villains = 2 in its options)
+    Menu m;
+    CoopTitleMenu::Options o;
+    o.hv.on = true;
+    o.hv.villains = 1;
+    m.Show(o);
+    Session s = Joined();
+    s.by_launcher = true;
+    s.rules = true;
+    s.hv.on = true;
+    s.hv.villains = 1;
+    m.SetSession(s);
+    m.Open(Page::kGameModes);
+    REQUIRE(RowNamed(m.view(), "Villains") != nullptr);
+    CHECK(RowNamed(m.view(), "Villains")->fixed);
+    CHECK(RowNamed(m.view(), "Heroes vs Villains")->fixed);
+    SelectRow(m, "Villains");
+    m.Press(Input::kRight);
+    CHECK_FALSE(m.TakeRequest().has_value());
+    CHECK(m.options().hv.villains == 1);
+    SelectRow(m, "Heroes vs Villains");
+    m.Press(Input::kDecide);
+    CHECK_FALSE(m.TakeRequest().has_value());
+    CHECK(m.options().hv.on);
+    // Your side stays the guest's own
+    REQUIRE(RowNamed(m.view(), "Your side") != nullptr);
+    CHECK_FALSE(RowNamed(m.view(), "Your side")->fixed);
+    SelectRow(m, "Your side");
+    m.Press(Input::kRight);
+    const auto r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->text == "/side switch");
+    // The Game rules page's host rules too: PvP is the host's, to read
+    m.Open(Page::kRules);
+    REQUIRE(RowNamed(m.view(), "PvP") != nullptr);
+    SelectRow(m, "PvP");
+    m.Press(Input::kDecide);
+    CHECK_FALSE(m.TakeRequest().has_value());
+}

@@ -465,6 +465,14 @@ bool Menu::InSession() const {
     return session_.by_launcher;
 }
 
+// In a friend's game: the host's rules are to read. Co-op that came with the game's start counts too: the module
+// makes such a guest Joined once the session took it in (CoopTitleMenu::LauncherState), while the launcher's host
+// keeps the menu's own state. A launcher guest's Heroes vs Villains rows were the player's own (lane 2, 2026-12-11).
+bool Menu::Guest() const {
+    if (session_.hosting) return false;
+    return session_.by_launcher ? session_.state == State::kJoined : InSession();
+}
+
 struct Menu::Line {
     Row row;
     Act act = Act::kNone;
@@ -848,7 +856,7 @@ std::size_t Menu::HostRulesRow() const {
 
 std::vector<Menu::Line> Menu::Lines() const {
     const bool mine = InSession() && !session_.by_launcher;
-    const bool host = mine && session_.hosting, guest = mine && !session_.hosting;
+    const bool host = mine && session_.hosting, guest = Guest();
     std::vector<Line> out;
     switch (page_) {
     case Page::kMain:
@@ -2931,7 +2939,7 @@ void Menu::Change(Act act, int step) {
     case Act::kHvProtect: case Act::kHvGrace: case Act::kHvWarn: case Act::kHvWindup:
     case Act::kHvMalice: case Act::kHvMaliceStart: case Act::kHvMaliceTime: case Act::kHvMaliceLoss:
     case Act::kHvMaliceHit: {
-        if (InSession() && !session_.by_launcher && !session_.hosting) break;   // (a guest sees the host's)
+        if (Guest()) break;   // (a guest sees the host's)
         if (act == Act::kHv && !options_.hv.on && step >= 0 && RaceBlocksHv()) break;   // (its row says why)
         coop::protocol::HvSettings& s = options_.hv;
         const auto flip = [&](bool& b) { b = step > 0 ? true : step < 0 ? false : !b; };
