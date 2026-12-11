@@ -5755,3 +5755,93 @@ TEST_CASE("native boss: fix-enemy-late-move-busy: late move busy by its AI's new
 TEST_CASE("native boss: fix-enemy-late-move-busy: late move busy with no ask of its AI seen is said, as before") {
     LateMoveBusy(false, LateAsk::none);
 }
+
+// fix-enemy-move-heal-giveup-0141 (row 604): the owner's move answered busy, and healed, with no own ask of it seen
+// (own_moves stale or never written: a request our wraps never saw filled the slot). The game's own record of the slot
+// (ActionVerbAt, BSA +0x54) says whether the copy's body runs that verb.
+namespace {
+void SlotVerb(FakeGuest& g, std::int32_t verb) {
+    g.Write(addr::ActionVerbAt(kBsa, 0), &verb, 4);
+}
+void BusyPastRetries(Table& t, FakeGuest& g) {
+    for (int i = 0; i < Table::kBusyAsks; ++i) {  // (row 211: a new start, retried kBusyAsks times, all busy)
+        REQUIRE(FramesToAsk(t, g, 2) > 0);
+        CHECK_FALSE(t.Step(g, true, addr::kActionSlotBusy, kMain));
+    }
+}
+}  // namespace
+
+TEST_CASE("native boss: fix-enemy-move-heal-giveup: its slot runs the owner's verb: no heal, nothing given up") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    PutIn(t, g, 233, addr::kActionSlotBusy);
+    BusyPastRetries(t, g);
+    t.TakeNotes();
+    SlotVerb(g, 233);  // (its AI asked nothing we saw: own_moves holds no 233)
+    CHECK(FramesToAsk(t, g, 10 * Table::kHealSteps) == 0);
+    CHECK(t.Totals().heal_asks == 0);
+    CHECK(t.Totals().heal_given_up == 0);
+    CHECK(t.Totals().heal_slot_runs == 1);
+    for (const std::string& n : t.TakeNotes()) {
+        CHECK(n.find("not taken") == std::string::npos);
+    }
+}
+
+TEST_CASE("native boss: fix-enemy-move-heal-giveup: a heal answered busy while its slot runs the verb is taken, not said") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    PutIn(t, g, 233, addr::kActionSlotBusy);
+    BusyPastRetries(t, g);
+    t.TakeNotes();
+    SlotVerb(g, 40);
+    REQUIRE(FramesToAsk(t, g, Table::kHealSteps + 5) > 0);  // the heal: its slot runs another verb
+    SlotVerb(g, 233);  // this frame a request we never saw put 233 in its slot first
+    CHECK_FALSE(t.Step(g, true, addr::kActionSlotBusy, kMain));
+    CHECK(t.Totals().action_busy_slot_runs == 1);
+    CHECK(t.Totals().action_busy_own_runs == 0);
+    CHECK(FramesToAsk(t, g, 10 * Table::kHealSteps) == 0);  // taken: never asked again
+    CHECK(t.Totals().heal_given_up == 0);
+    for (const std::string& n : t.TakeNotes()) {
+        CHECK(n.find("not taken") == std::string::npos);
+    }
+}
+
+TEST_CASE("native boss: fix-enemy-move-heal-giveup: the owner's new start busy while its slot runs the verb is asked again") {
+    // A new start (changed 1) must go in (its bite starts over): row 211's retries, as before.
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    SlotVerb(g, 233);
+    PutIn(t, g, 233, addr::kActionSlotBusy);
+    CHECK(t.Totals().action_busy_slot_runs == 0);
+    CHECK(t.Totals().action_busy_again == 1);
+    REQUIRE(FramesToAsk(t, g, 2) > 0);
+}
+
+TEST_CASE("native boss: fix-enemy-move-heal-giveup: given up, the line says what was there instead") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    SlotVerb(g, 40);
+    PutIn(t, g, 233, addr::kActionSlotBusy);
+    BusyPastRetries(t, g);
+    t.TakeNotes();
+    for (std::uint64_t i = 0; i < 10 * Table::kHealSteps; ++i) {
+        if (t.Step(g, false, 0, kMain)) {
+            CHECK_FALSE(t.Step(g, true, addr::kActionSlotBusy, kMain));
+        }
+    }
+    CHECK(t.Totals().heal_given_up == 1);
+    bool said = false;
+    for (const std::string& n : t.TakeNotes()) {
+        if (n.find("asked again 3 times, not taken") != std::string::npos) {
+            said = true;
+            CHECK(n.find("(last answer 3, its slot runs verb 40, its AI's own run of it: none, its AI's last ask there: "
+                         "verb 12 old)") != std::string::npos);
+        }
+    }
+    CHECK(said);
+}
+

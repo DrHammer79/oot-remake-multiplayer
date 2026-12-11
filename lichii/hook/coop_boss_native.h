@@ -495,6 +495,10 @@ struct Counts {
     // so the owner's next move for that slot, answered busy by such a repeat, goes in (OnActionVerb, OwnerMoveWaits).
     std::uint64_t action_busy_own_runs = 0;
     std::uint64_t own_repeats_held = 0;
+    // fix-enemy-move-heal-giveup-0141: a busy answer for put_action in its state now (no new start) where the game's
+    // own record says the copy's slot already runs that verb (ActionVerbAt, BSA +0x54): taken, whatever request filled
+    // the slot this frame (one our wraps never saw, or an own ask not noted in own_moves).
+    std::uint64_t action_busy_slot_runs = 0;
     // fix-enemy-late-move-busy-0141: a copy's own move made late (copy_own_late) answered busy because its AI's ask of
     // that frame took the slot (Entry::game_asks): the same move (the game runs it: taken, not said), or another,
     // newer one (the late one stale: dropped, not said).
@@ -534,6 +538,7 @@ struct Counts {
     std::uint64_t heal_asks = 0;
     std::uint64_t heal_given_up = 0;
     std::uint64_t heal_own_runs = 0;  // fix-enemy-move-not-taken-0141: no heal: its own AI asks the move on (it runs)
+    std::uint64_t heal_slot_runs = 0;  // fix-enemy-move-heal-giveup-0141: no heal: its slot runs the verb (ActionVerbAt)
     std::uint64_t early_asks_learnt = 0;
     // enemy-sync phase 2 (held from the first frame): our bosses and enemies whose state now (the brain verb its
     // BSA is in) went out before any change of theirs was kept; copies first held from such a state.
@@ -1100,6 +1105,9 @@ private:
         int heal_tries = 0;
         std::uint32_t heal_seq = 0;
         std::uint64_t heal_step = 0;
+        // fix-enemy-move-heal-giveup-0141: copy: the game's last answer to one of our owner's moves (the give-up line
+        // says it), ~0 before any.
+        std::uint64_t last_answer = ~std::uint64_t{0};
         // B3 (3.5): copy: the step its owner's move first waited for a node, and the step of its last wait note.
         std::uint64_t wait_since = 0;
         std::uint64_t wait_noted = 0;
@@ -1114,6 +1122,8 @@ private:
     // fix-enemy-move-not-taken-0141: the asked front move is put_action in its variation (no new start, or the state
     // now) and the copy's own AI asked it on this frame or the last (own_moves): the game runs it.
     bool OwnRunsDue(const Entry& e) const;
+    // ... the asked front move is put_action in its variation, no new start (the part of OwnRunsDue without own_moves).
+    bool PutStateDue(const Entry& e) const;
     bool OwnWindow(const Entry& e) const; // ... because of an after-time (own_until, rally_until), not the event/death
     bool LeavesPlace(const Entry& e) const;  // its place is its own now (our event, its death, own_until)
     void SetRestart(Entry& e);            // row 178: its put move starts over as ours (Publish, EndSession)
