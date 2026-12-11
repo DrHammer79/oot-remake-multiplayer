@@ -440,7 +440,7 @@ CoopPauseMenu::Session SessionNow() {
     if (seen.connected) {
         const CoopDbno::Rules rules = CoopDbno::Current();
         s.rules = true;
-        s.pvp = CoopPvp::On();
+        s.pvp = CoopPvp::SwitchOn();  // the switch's own value (H&V runs hits without it: CoopPvp::On)
         s.party_wait = CoopPartyWait::On();
         s.gold_own = CoopGoldMode::NotShared();
         s.race = CoopRaceMode::InForce();
