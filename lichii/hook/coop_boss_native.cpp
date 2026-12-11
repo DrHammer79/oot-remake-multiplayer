@@ -707,7 +707,7 @@ void Table::Hold(Entry& e, const Boss& b) {
         e.hit = e.hit || (e.top_life && *b.life < *e.top_life);
         e.top_life = std::max(e.top_life.value_or(*b.life), *b.life);
     }
-    if (!same || event_ || e.dying || (NotBegun(b.name) && !e.hit) || !StallJudged(b.animation, b.life)) {
+    if (!same || event_ || e.dying || (NotBegun(b.name) && !e.hit) || !StallJudged(b.animation, b.life, b.attacking)) {
         // A new move, or none to judge (our event's, its death's, a cutscene's, its wait before the fight, nothing
         // read): counted from now.
         e.hold_since = steps_;
@@ -1160,16 +1160,23 @@ bool PlainDeath(std::optional<std::int32_t> life, bool owner_dead) {
     return owner_dead || (life && *life <= 0);
 }
 
-bool StallJudged(std::string_view animation, std::optional<std::int32_t> life) {
+bool StallJudged(std::string_view animation, std::optional<std::int32_t> life, std::optional<bool> attacking) {
     // Its death (an own death move before the Director's outro: the death event refused, late, or waiting; life 0
     // whatever plays, as a Bongo Bongo hand down until it grows back) and a cutscene's animation (an event of
     // another game's, or one ours plays before SetEvent sees it) are never a held move: re-choosing there would
     // break the death or the cut (boss-die-0116).
     // Nor the sleep a boss waits in for its intro (Gohma's 'Sleep' before anyone came in): re-chosen twice there in a
-    // four-player run (2026-11-20), as if stuck. (Its ceiling wait, Pre_Battle_Ceiling_Wait, stays judged: row 149.)
+    // four-player run (2026-11-20), as if stuck. (Its ceiling wait, Pre_Battle_Ceiling_Wait, stays judged by name:
+    // row 149; held as a wait its AI chose, below, it is not.)
+    // Nor a wait its AI chose (fix-deadhand-wait-stall-0141, row 628): its current action verbs carry neither the
+    // Attack nor the Interrupt attribute and no reaction's tail runs (attacking false). Its AI asks such a move
+    // again every frame (Dead Hand's 'Wait_UnderGround', brain 40 action 40, re-chosen at 25 s four times) and
+    // leaves it on a player's act; a re-choice there only enters the same brain verb again, which asks the same
+    // wait, and every copy is told to do the same. Row 149's stuck roll is an attack; a reaction's tail (Phantom
+    // Ganon's 'Run' after a hit) reads as attacking until its next attack, so both stay judged.
     namespace anim = coop::protocol::anim;
     return !animation.empty() && animation != "Sleep" && life && *life > 0 && !anim::IsDeath(animation) &&
-           !anim::IsEvent(animation);
+           !anim::IsEvent(animation) && attacking.value_or(true);
 }
 
 bool Table::OwnTime(const Entry& e) const {

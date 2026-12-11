@@ -1612,6 +1612,65 @@ TEST_CASE("native boss: row 149: a hit, an idle boss, our event, no life read or
     }
 }
 
+TEST_CASE("fix-deadhand-wait-stall-0141: a wait its AI chose, asked again every frame, is never judged stuck") {
+    // Row 628: Dead Hand (ours) under the ground, 'Wait_UnderGround' (brain 40, action 40), its AI asking that
+    // wait each frame until a hand has caught someone: re-chosen at 25 s as if stuck.
+    FakeGuest g;
+    const std::int32_t brain = 40;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    const auto hold = [&](Table& t, std::uint64_t steps, std::optional<bool> attacking) {
+        std::optional<CoopPuppet::Call> c;
+        for (std::uint64_t i = 0; i < steps && !c; ++i) {
+            CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(40, kNode), false, false));
+            Boss b = Dodongo(Role::owner, "Wait_UnderGround", 45);
+            b.attacking = attacking;
+            t.Publish({b});
+            c = t.Step(g, false, 0, kMain);
+        }
+        return c;
+    };
+    {
+        // Neither an attack nor a reaction's tail (its own game's attributes): a wait, held as long as the players
+        // keep away.
+        Table t;
+        t.SetOn(true, true);
+        CHECK_FALSE(t.OnBrainVerb(kBsa, brain, false, false));
+        CHECK_FALSE(hold(t, Table::kStallSteps * 4, false));
+        CHECK(t.Totals().owner_stalls == 0);
+    }
+    {
+        // The same move read as an attack (or a reaction's tail): stuck, re-chosen as before (row 149).
+        Table t;
+        t.SetOn(true, true);
+        CHECK_FALSE(t.OnBrainVerb(kBsa, brain, false, false));
+        auto c = hold(t, Table::kStallSteps + 4, true);
+        REQUIRE(c);
+        CHECK(c->function == kMain + addr::kSetBrainVerb);
+        CHECK(t.Totals().owner_stalls == 1);
+    }
+    {
+        // Not read: judged, as before.
+        Table t;
+        t.SetOn(true, true);
+        CHECK_FALSE(t.OnBrainVerb(kBsa, brain, false, false));
+        CHECK(hold(t, Table::kStallSteps + 4, std::nullopt));
+    }
+    {
+        // A wait that turns into an attack held as long: counted from the attack's start.
+        Table t;
+        t.SetOn(true, true);
+        CHECK_FALSE(t.OnBrainVerb(kBsa, brain, false, false));
+        CHECK_FALSE(hold(t, Table::kStallSteps * 2, false));
+        CHECK_FALSE(hold(t, Table::kStallSteps - 2, true));
+        CHECK(hold(t, 4, true));
+    }
+    using CoopBossNative::StallJudged;
+    CHECK_FALSE(StallJudged("Wait_UnderGround", 45, false));
+    CHECK(StallJudged("Wait_UnderGround", 45, true));
+    CHECK(StallJudged("Wait_UnderGround", 45, std::nullopt));
+    CHECK_FALSE(StallJudged("Die", 45, true));  // (the other rules stand)
+}
+
 TEST_CASE("boss-die-0116: the stall check judges only fight moves: never a death, life 0 or a cutscene") {
     using CoopBossNative::StallJudged;
     // Row 149's moves (King Dodongo's roll, Gohma's ceiling walk, a Barinade spin): judged.
