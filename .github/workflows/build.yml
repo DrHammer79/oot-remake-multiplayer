@@ -428,7 +428,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           if ! command -v clang >/dev/null || ! command -v ld.lld >/dev/null; then
-            sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends clang lld
+            bash tools/ci/apt-install.sh --no-install-recommends clang lld
           fi
           clang --version | head -1
           python tools/switch_mod/build.py
@@ -753,7 +753,7 @@ jobs:
           { echo "CMAKE_BUILD_PARALLEL_LEVEL=$j"; echo "CTEST_PARALLEL_LEVEL=$j"; } >> "$GITHUB_ENV"
           echo "runner $RUNNER_NAME: $(nproc) threads / $n runners = $j parallel jobs"
       - name: Install ccache
-        run: sudo apt-get install -y -q ccache || { sudo apt-get update -q && sudo apt-get install -y -q ccache; }
+        run: bash tools/ci/apt-install.sh ccache
       # ccache (dev-speed-6): one key per job, CMake files and ISO week, no run id (one 368 MB copy per run filled the
       # 10 GB Actions cache and evicted the windows sccache objects). Restored everywhere; SAVED only by a run on the
       # integration branch (integrate-*, dev) or main, at most once per key; pull requests and work branches only read.
@@ -816,7 +816,7 @@ jobs:
       - name: Compile the hook code (the Hookshot module)
         if: matrix.job == 'gcc'
         run: |
-          command -v g++-13 >/dev/null || sudo apt-get install -y -q g++-13
+          command -v g++-13 >/dev/null || bash tools/ci/apt-install.sh g++-13
           cmake -S . -B build-hook -DCMAKE_C_COMPILER=gcc-13 -DCMAKE_CXX_COMPILER=g++-13 -DCMAKE_BUILD_TYPE=Release -DCOOP_BUILD_HOOKSHOT=ON -DCOOP_BUILD_TESTS=OFF -DCOOP_HOOK_STRICT=ON \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DFETCHCONTENT_SOURCE_DIR_ENET="$GITHUB_WORKSPACE/.deps/enet" \
@@ -858,7 +858,7 @@ jobs:
         if: matrix.job == 'gcc'
         run: |
           if ! command -v clang >/dev/null; then
-            sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends clang
+            bash tools/ci/apt-install.sh --no-install-recommends clang
           fi
           python3 tools/switch_mod/net_host.py --server build/server/coop_server --client build/tools/coop_test/coop_test
       - name: coop_test, 2 clients for 20 seconds
@@ -885,7 +885,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - name: Compilers and tools
-        run: sudo apt-get update -q && sudo apt-get install -y -q g++-12 zip
+        run: bash tools/ci/apt-install.sh g++-12 zip
       - name: Build the module and the server
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc-12 -DCMAKE_CXX_COMPILER=g++-12 \
@@ -1021,7 +1021,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - name: Compilers and tools
-        run: sudo apt-get update -q && sudo apt-get install -y -q g++-12 zip ccache
+        run: bash tools/ci/apt-install.sh g++-12 zip ccache
       # ccache keys and saving as in the linux job (dev-speed-6): no run id, saved only on integrate-*, dev and main.
       - name: ccache week
         id: ccache-week
