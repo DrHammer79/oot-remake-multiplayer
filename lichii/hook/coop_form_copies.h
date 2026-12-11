@@ -55,6 +55,24 @@ std::optional<std::string> CopyActorFor(std::string_view kind);
 // (CoopFormFoe_<X>) when PvP is on and `pack` has it; else the plain copy when `pack` has it; else none (their Link
 // copy stays). A kind with no Foe in the pack (Enemy_LikeLike: enemy_forms FOE_REFUSED) shows its plain copy.
 std::optional<std::string> CopyActorFor(std::string_view kind, bool pvp_on, const std::set<std::string>& pack);
+// Heroes vs Villains (docs/heroes-villains.md "The spirit"): a spirit's PLAYER_FORM kind and the fairy shown for it
+// on every game (tools/puppet_pack/spirit_fairy.py). CopyActorFor gives the fairy for that kind with no pack check
+// (no Foe, no FORM_MOVES); placed LiftFor metres over the player's place.
+inline constexpr std::string_view kSpiritKind = "Obj_Fairy";
+inline constexpr std::string_view kSpiritActor = "CoopSpiritFairy";
+inline std::optional<std::string> SpiritActorFor(std::string_view kind) {
+    if (kind != kSpiritKind) return std::nullopt;
+    return std::string(kSpiritActor);
+}
+inline float LiftFor(std::string_view actor) { return actor == kSpiritActor ? 1.0f : 0.0f; }
+// An enemy's copy has a BSA (its brain): live once that is read, and the caller moves it. The spirit's fairy is
+// stripped of it (docs/heroes-villains.md "The spirit": BSARef out): live once its actor is there, and the copy
+// director puts it at the Villain's place each frame (Copy::place), as it does our own fairy.
+inline bool HasBsa(std::string_view actor) { return actor != kSpiritActor; }
+// Whether the others' form copies are shown: the host's Enemy forms switch, or Heroes vs Villains (its spirits are sent as
+// forms and are drawn as copies, whatever the switch: with it off, which is the default, the Villain's Link stayed
+// drawn under the fairy).
+inline constexpr bool CopiesOn(bool forms_switch, bool hv_on) { return forms_switch || hv_on; }
 bool IsFoeActor(std::string_view actor);
 // The copy actors the installed pack has, from its manifest (coop_puppet.json "forms": tools/puppet_pack/build.py
 // lists each form's copy beside it, and its Foe from phase A3p): only the copies of kinds the hook knows

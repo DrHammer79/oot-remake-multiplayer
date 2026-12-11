@@ -19,6 +19,9 @@ std::optional<std::string> CopyActorFor(std::string_view kind) {
 }
 
 std::optional<std::string> CopyActorFor(std::string_view kind, bool pvp_on, const std::set<std::string>& pack) {
+    if (auto spirit = SpiritActorFor(kind)) {
+        return spirit;  // (a Heroes vs Villains spirit: the fairy, never a Foe)
+    }
     const auto plain = CopyActorFor(kind);
     if (!plain) {
         return std::nullopt;
