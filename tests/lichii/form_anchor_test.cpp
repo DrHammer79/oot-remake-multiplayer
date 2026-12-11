@@ -1194,7 +1194,7 @@ TEST_CASE("forms Z-target P1: one winner line per hold, each text") {
         w.Step(true);
         w.Step(true);
         w.Step(true, true);
-        CHECK(w.Said("anchor lock: zl f1: target 00000077 after 3 frames, Link 2.00 m out (kind 2.00 m, capped no), dy 0.00 m") == 1);
+        CHECK(w.Said("anchor lock: zl f1: target 0x77 after 3 frames, Link 2.00 m out (kind 2.00 m, capped no), dy 0.00 m") == 1);
         w.Step(true, true);
         w.Step(false);
         CHECK(w.Said("anchor lock: zl") == 1);  // (once per hold: no line at ZL up after a target)
@@ -1279,6 +1279,7 @@ TEST_CASE("forms Z-target P1: Solo guard, no form: no place set, no hold, no lin
 }
 
 TEST_CASE("forms Z-target P1: pad::FormZl, ZL as Link gets it in a form, nothing eaten") {
+    namespace pad = CoopEnemyFormsGame::pad;
     CHECK(pad::FormZl(pad::LinkInForm(pad::zl | pad::b | pad::a)));
     CHECK_FALSE(pad::FormZl(pad::LinkInForm(pad::b | pad::zr)));
     CHECK(pad::FormZl(pad::StunnedInForm(pad::zl)));
