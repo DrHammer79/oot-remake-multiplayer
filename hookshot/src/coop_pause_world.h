@@ -143,8 +143,8 @@ constexpr MenuGate GateFor(MenuKind k, bool tail) {
 // keeps a taken one waiting until the menu shuts. Run under the open menu, the event ended in about 1 s with no load
 // (Main's selector picks the menu case before the Event case, docs/scenes.md "Free-play scene change", so its
 // ChangeBancOnEvent never ran): our Link had no position and the picture stayed black. The request wrap refuses it
-// (x0 0, the manager's own "not taken"): its asker sees a refusal and asks again (/teleport every 3 s, an exit while
-// Link stands in it, Longshot's teleport when asked again).
+// (x0 0, the manager's own "not taken"): its asker sees a refusal (an exit asks again while Link stands in it,
+// Longshot's teleport when the player asks again; /teleport, the bridge and the respawn never ask under a game menu).
 inline bool RefuseMapChangeUnderMenu(std::string_view event_name, bool world_runs) {
     return world_runs && event_name == "Dm_SY_BancChangeGo";
 }
