@@ -2003,6 +2003,7 @@ TEST_CASE("flag watcher: a change held by a long load window goes out once our L
     w.frame(store);
   }
   CHECK_FALSE(w.settling());
+  w.frame(store);  // the window closes on the frame after the settle's last
   CHECK(w.window_for() == 0);
   CHECK(w.window_hold() == FlagWatcher::WindowHold::none);
   CHECK(w.window_held_for() == 0);
@@ -2030,7 +2031,7 @@ TEST_CASE("flag watcher: window_hold names the title menu and the game's own loa
   CHECK(w.stats().native_timeouts == 1);
   CHECK(w.window_hold() == FlagWatcher::WindowHold::settle);  // the node's limit: held no more
   CHECK(w.window_held_by() == FlagWatcher::WindowHold::save_load);
-  CHECK(w.window_held_for() >= FlagWatcher::kNativeLoadMaxFrames);
+  CHECK(w.window_held_for() >= FlagWatcher::kNativeLoadMaxFrames - 1);  // (the window opens a frame after the start)
   CHECK(w.window_held_for() < FlagWatcher::kNativeLoadMaxFrames + 4);
 }
 
