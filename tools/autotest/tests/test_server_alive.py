@@ -148,6 +148,10 @@ class PortHolder(unittest.TestCase):
         s.bind(("127.0.0.1", port))
         try:
             who = hs.udp_port_holder(port)
+            for _ in range(2):   # (netstat can time out on a loaded machine: 'an unknown process', gate dcbfe3032)
+                if not who.startswith("an unknown process"):
+                    break
+                who = hs.udp_port_holder(port)
         finally:
             s.close()
         self.assertTrue(who)
