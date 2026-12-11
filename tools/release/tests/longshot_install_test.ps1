@@ -1508,7 +1508,7 @@ try {
     $nchk = { param($p) $script:nchecks++; if ([System.IO.File]::ReadAllText($p) -match 'GAME') { return $true }; return "- $p is another game (title 0100000000010000), not 0400486024DEC000." }
     $gdir = Join-Path $nnRoot 'games'; $top = Join-Path $nnRoot 'top'; $nkit = Join-Path $top 'Squadala files'
     $nstored = Join-Path $gdir 'OoT.nup'; $note = Join-Path $nnRoot 'home\game-file-answers.txt'
-    $at = { param($p, $t, [datetime]$d) Write-File $p "$fakeNup $t"; [System.IO.File]::SetLastWriteTime($p, $d) }
+    $at = { param($p, $t, [datetime]$d) Write-File $p "$fakeNup $t"; [System.IO.File]::SetCreationTime($p, $d); [System.IO.File]::SetLastWriteTime($p, $d) }
     & $at $nstored 'GAME-old' ([datetime]'2026-12-01 10:00')
     & $at (Join-Path $gdir 'older.nup') 'GAME-older' ([datetime]'2026-11-01')
     New-Item -ItemType Directory -Force -Path $nkit | Out-Null
@@ -1534,6 +1534,10 @@ try {
     Check ($g -eq '' -and $script:reads -eq 0 -and $script:nchecks -eq 0) 'newer nup: the next start asks nothing and checks nothing'
     & $at (Join-Path $gdir 'OoT-fresh.nup') 'GAME-newer' ([datetime]'2026-12-11 09:00')
     Check (@(Find-KitNewerNups $nstored $nkit $note).Count -eq 1) 'newer nup: a file replaced since its answer is new again'
+    $cp = Join-Path $gdir 'OoT - Copy.nup'
+    Copy-Item -LiteralPath $nstored -Destination $cp
+    Check (@(Find-KitNewerNups $nstored $nkit $note | Where-Object { $_.FullName -eq $cp }).Count -eq 1) 'newer nup: a fresh Explorer copy (old write time, new creation time) counts as new'
+    Remove-Item -LiteralPath $cp -Force
     $g = Request-KitNewerNup $nstored $nkit $nchk $note 60 { $script:KitLineTimedOut = $true; '' } $false 6>$null
     Check ($g -eq '' -and @(Get-Content -LiteralPath $note).Count -eq 2) 'newer nup: no answer in time -> kept, asked again next start (not remembered)'
     $g = Request-KitNewerNup $nstored $nkit { param($p) '' } $note 60 { 'y' } $false 6>$null

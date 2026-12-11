@@ -968,6 +968,7 @@ function New-KitNupCheck([string]$Python, [string]$DumpCheck, [string]$UserDir) 
 # The answers ($Note, beside the stored answer, never in it: profile.json and game-files.txt keep their format): one
 # line per file, "<path lower case><TAB><size><TAB><write time, UTC ticks>", so a file replaced later is new again.
 function Get-KitNupAnswerKey($File) { return ('{0}' + [char]9 + '{1}' + [char]9 + '{2}') -f $File.FullName.ToLowerInvariant(), $File.Length, $File.LastWriteTimeUtc.Ticks }
+function Get-KitNupNewTime($File) { if ($File.CreationTimeUtc -gt $File.LastWriteTimeUtc) { return $File.CreationTimeUtc }; return $File.LastWriteTimeUtc }
 function Add-KitNupAnswer([string]$Note, $File) {
     try {
         $d = Split-Path -Parent $Note
@@ -1002,7 +1003,9 @@ function Find-KitNewerNups([string]$Stored, [string]$Kit, [string]$Note = '') {
                     if ($f.Extension -ine '.nup') { continue }   # (*.nup also matches *.nupkg in Windows' own search)
                     if ([int]$f.Attributes -band 0x441000) { continue }   # (cloud placeholder: never opened)
                     if ($f.FullName -ieq $s.FullName -or $fileSeen.ContainsKey($f.FullName.ToLowerInvariant())) { continue }
-                    if ($f.LastWriteTimeUtc -le $s.LastWriteTimeUtc) { continue }
+                    # (newer: written or put there after the stored file; a copy made in Explorer keeps the old file's
+                    # write time but gets a new creation time, so a fresh copy beside the old one counts too)
+                    if ((Get-KitNupNewTime $f) -le $s.LastWriteTimeUtc) { continue }
                     if ($answered.ContainsKey((Get-KitNupAnswerKey $f))) { continue }
                     $fileSeen[$f.FullName.ToLowerInvariant()] = $true
                     [void]$out.Add($f)
@@ -1010,7 +1013,7 @@ function Find-KitNewerNups([string]$Stored, [string]$Kit, [string]$Note = '') {
             } catch { }
         }
     } catch { }
-    return @($out.ToArray() | Sort-Object LastWriteTimeUtc -Descending)
+    return @($out.ToArray() | Sort-Object { Get-KitNupNewTime $_ } -Descending)
 }
 # The one question per new file: "Found another game file: <path> (<GB>, <date>). Use it?" Y -> its path (the caller
 # stores it as every answer is stored and builds from it); Enter or anything else -> kept, remembered in $Note, never asked
@@ -1033,7 +1036,7 @@ function Request-KitNewerNup([string]$Stored, [string]$Kit, [scriptblock]$Check,
             }
             continue
         }
-        Write-Host ('Found another game file: {0} ({1:N1} GB, {2}).' -f $f.FullName, ($f.Length / 1GB), $f.LastWriteTime.ToString('yyyy-MM-dd HH:mm'))
+        Write-Host ('Found another game file: {0} ({1:N1} GB, {2}).' -f $f.FullName, ($f.Length / 1GB), (Get-KitNupNewTime $f).ToLocalTime().ToString('yyyy-MM-dd HH:mm'))
         Write-Host "  The one you use now: $Stored"
         Write-Host 'Use the new one? Type Y and press Enter to use it (Enter alone = keep the one you have):'
         $script:KitLineTimedOut = $false
