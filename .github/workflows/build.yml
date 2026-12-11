@@ -621,9 +621,12 @@ jobs:
         run: cmake --build build --parallel
       # Every doctest case is its own ctest test (doctest_discover_tests: ~6000 processes), so the run is process
       # starts: one per core at a time. The tests are made for that (tests/test_temp.h: a temp folder per process,
-      # servers on port 0).
+      # servers on port 0). At most 8, as tools/dev: on a self-hosted PC, ctest -j 32 left test exes unable to start
+      # (0xc0000142); --interactive-debug-mode 0 keeps Windows from opening an error box for one.
       - name: Test
-        run: ctest --test-dir build -C Release --output-on-failure -j $env:NUMBER_OF_PROCESSORS
+        run: |
+          $j = [Math]::Min([int]$env:NUMBER_OF_PROCESSORS, 8)
+          ctest --test-dir build -C Release --output-on-failure --interactive-debug-mode 0 -j $j
       # Our Longshot patches' Windows code (host/*.c, gpu/vk/*.cpp and their includers), compiled syntax only with
       # Longshot's own llvm-mingw clang and build.py's flags: nothing else in CI compiles it for Windows (the Linux jobs
       # build the renderer alone, for Linux), and 0.11.4's patch 0025 reached a game build with a character literal
