@@ -43,6 +43,7 @@
 #include <vector>
 
 #include "coop/protocol/messages.hpp"
+#include "coop_boss_mirror.h"
 #include "coop_boss_watch.h"
 #include "coop_digest.h"
 #include "coop_npc_anim.h"
@@ -1426,6 +1427,9 @@ public:
     // Boss turns: our game reads its bosses' attacks and takes turns (LICHII_COOP_BOSS_TURNS on): every boss
     // or part is listed with object_presence::takes_turns.
     void SetTakesTurns(bool on) { takes_turns_ = on; }
+    // design-150-darklink-mirror-0141 (Table::SetMirror): the mirror boss (Dark Link) takes no turns and its copy's
+    // stun is said to nobody (no DAMAGE 0 hand-over): every game fights its own, only its life is judged by one.
+    void SetMirrorBoss(bool on) { mirror_boss_ = on; }
     // Row 222 option A (coop_boss_orders.h): this game shares its battle managers' orders. Then it does not flag a
     // manager object_presence::battle_manager (option C's server rule, for a game without the orders wrap).
     void SetSharesOrders(bool on) { shares_orders_ = on; }
@@ -2304,6 +2308,7 @@ private:
     bool wake_ = true;
     std::vector<std::string> unready_;
     bool takes_turns_ = false;  // SetTakesTurns
+    bool mirror_boss_ = true;   // SetMirrorBoss
     bool shares_orders_ = false;  // SetSharesOrders
     std::vector<std::string> dying_;  // SetDying
     // enemies-dying-01111: a copy boss whose death has begun here (SetDying: the director's outro in its area), or,
