@@ -10534,78 +10534,6 @@ TEST_CASE("horse hits: a ridden horse only while PvP is on, at most 10 a second 
   CHECK(h.session.stats().horse_hits_flood == 2);
 }
 
-// R4: a boss fight's values are fixed from the players in the boss room when the boss takes its first hit.
-TEST_CASE("difficulty: a boss fight is fixed for the players in the room at its first hit") {
-  Harness h;
-  h.join(1, "Link");
-  h.join(2, "Zelda");
-  h.join(3, "Saria");
-  h.join(4, "Darunia");  // elsewhere the whole time
-  const BossRoom in{0, "InsideTheDekuTree", 0, BossState::in_room};
-  const auto boss = [](std::size_t players) {
-    const DifficultyValues v = auto_difficulty(players);
-    return BossDifficulty{static_cast<std::uint8_t>(players), v.boss_hp_pct, v.boss_damage_pct};
-  };
-  for (const ConnectionId id : {1, 2, 3, 4}) {
-    h.receive(id, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);
-  }
-  h.clear();
-  h.receive(4, BossDifficulty{}, kChannelSession);  // a mini-boss, outside the boss room
-  h.receive(1, in, kChannelSession);
-  h.receive(2, in, kChannelSession);
-  CHECK(messages_to<BossDifficulty>(h, 1).empty());  // no hit yet
-  h.receive(1, BossDifficulty{}, kChannelSession);
-  CHECK(messages_to<BossDifficulty>(h, 1) == std::vector<BossDifficulty>{boss(2)});
-  CHECK(messages_to<BossDifficulty>(h, 2) == std::vector<BossDifficulty>{boss(2)});
-  CHECK(messages_to<BossDifficulty>(h, 4).empty());
-  // A late joiner takes the fight's values and adds nothing.
-  h.clear();
-  h.receive(3, in, kChannelSession);
-  h.receive(3, BossDifficulty{}, kChannelSession);
-  CHECK(messages_to<BossDifficulty>(h, 3) == std::vector<BossDifficulty>{boss(2)});
-  CHECK(messages_to<BossDifficulty>(h, 1).empty());
-  // Leavers do not lower it; one who walks out is back on the session's values.
-  h.clear();
-  h.receive(2, BossRoom{0, "InsideTheDekuTree", 0, BossState::left}, kChannelSession);
-  h.session.disconnected(3, h.now);
-  h.collect();
-  CHECK(messages_to<BossDifficulty>(h, 2) == std::vector<BossDifficulty>{BossDifficulty{}});
-  CHECK(messages_to<BossDifficulty>(h, 1).empty());
-  // Everyone out (here: a scene change): the fight is over, and the next one counts again.
-  h.clear();
-  h.receive(1, sample_in("KokiriForest"), kChannelPlayerSamples);
-  CHECK(messages_to<BossDifficulty>(h, 1) == std::vector<BossDifficulty>{BossDifficulty{}});
-  h.clear();
-  h.receive(2, in, kChannelSession);
-  h.receive(2, BossDifficulty{}, kChannelSession);
-  CHECK(messages_to<BossDifficulty>(h, 2) == std::vector<BossDifficulty>{boss(1)});
-}
-
-TEST_CASE("difficulty: paused and downed players in the boss room are not counted, and keep the fight") {
-  Harness h;
-  h.join(1, "Link");
-  h.join(2, "Zelda");
-  h.join(3, "Saria");
-  h.join(4, "Darunia");
-  const BossRoom in{0, "InsideTheDekuTree", 0, BossState::in_room};
-  for (const ConnectionId id : {1, 2, 3, 4}) {
-    h.receive(id, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);
-    h.receive(id, in, kChannelSession);
-  }
-  h.receive(2, PlayerStatus{0, status::paused}, kChannelSession);
-  h.receive(3, DbnoStatus{0, DbnoState::downed, 400, 0, 0}, kChannelSession);
-  h.clear();
-  h.receive(1, BossDifficulty{}, kChannelSession);
-  REQUIRE(messages_to<BossDifficulty>(h, 2).size() == 1);  // told the values, though not counted
-  CHECK(messages_to<BossDifficulty>(h, 2)[0].players == 2);
-  // The two counted leave: the paused and the downed one still hold the fight.
-  h.clear();
-  h.receive(1, BossRoom{0, "InsideTheDekuTree", 0, BossState::left}, kChannelSession);
-  h.receive(4, BossRoom{0, "InsideTheDekuTree", 0, BossState::left}, kChannelSession);
-  CHECK(messages_to<BossDifficulty>(h, 2).empty());
-  CHECK(messages_to<BossDifficulty>(h, 3).empty());
-}
-
 TEST_CASE("difficulty: a Villain in the boss room is not counted in the boss fight") {
   Harness h;
   h.join(1, "Link");
@@ -10839,4 +10767,95 @@ TEST_CASE("horse hits: in Heroes vs Villains a ridden horse goes by the sides") 
   h.receive(1, horse_hit_on(3, 1), kChannelOwnership);  // Hero on Hero, friendly fire off
   CHECK(h.to(3).empty());
   CHECK(h.session.stats().horse_hits_dropped == 1);
+}
+
+// R4: a boss fight's values are fixed from the players in the boss room when the boss takes its first hit.
+TEST_CASE("difficulty: a boss fight is fixed for the players in the room at its first hit") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.join(3, "Saria");
+  h.join(4, "Darunia");  // elsewhere the whole time
+  const BossRoom in{0, "InsideTheDekuTree", 0, BossState::in_room};
+  const auto boss = [](std::size_t players) {
+    const DifficultyValues v = auto_difficulty(players);
+    return BossDifficulty{static_cast<std::uint8_t>(players), v.boss_hp_pct, v.boss_damage_pct};
+  };
+  for (const ConnectionId id : {1, 2, 3, 4}) {
+    h.receive(id, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);
+  }
+  h.clear();
+  h.receive(4, BossDifficulty{}, kChannelSession);  // a mini-boss, outside the boss room
+  h.receive(1, in, kChannelSession);
+  h.receive(2, in, kChannelSession);
+  CHECK(messages_to<BossDifficulty>(h, 1).empty());  // no hit yet
+  h.receive(1, BossDifficulty{}, kChannelSession);
+  CHECK(messages_to<BossDifficulty>(h, 1) == std::vector<BossDifficulty>{boss(2)});
+  CHECK(messages_to<BossDifficulty>(h, 2) == std::vector<BossDifficulty>{boss(2)});
+  CHECK(messages_to<BossDifficulty>(h, 4).empty());
+  // A late joiner takes the fight's values and adds nothing.
+  h.clear();
+  h.receive(3, in, kChannelSession);
+  h.receive(3, BossDifficulty{}, kChannelSession);
+  CHECK(messages_to<BossDifficulty>(h, 3) == std::vector<BossDifficulty>{boss(2)});
+  CHECK(messages_to<BossDifficulty>(h, 1).empty());
+  // Leavers do not lower it; one who walks out is back on the session's values.
+  h.clear();
+  h.receive(2, BossRoom{0, "InsideTheDekuTree", 0, BossState::left}, kChannelSession);
+  h.session.disconnected(3, h.now);
+  h.collect();
+  CHECK(messages_to<BossDifficulty>(h, 2) == std::vector<BossDifficulty>{BossDifficulty{}});
+  CHECK(messages_to<BossDifficulty>(h, 1).empty());
+  // Everyone out (here: a scene change): the fight is over, and the next one counts again.
+  h.clear();
+  h.receive(1, sample_in("KokiriForest"), kChannelPlayerSamples);
+  CHECK(messages_to<BossDifficulty>(h, 1) == std::vector<BossDifficulty>{BossDifficulty{}});
+  h.clear();
+  h.receive(2, in, kChannelSession);
+  h.receive(2, BossDifficulty{}, kChannelSession);
+  CHECK(messages_to<BossDifficulty>(h, 2) == std::vector<BossDifficulty>{boss(1)});
+}
+
+TEST_CASE("difficulty: paused and downed players in the boss room are not counted, and keep the fight") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.join(3, "Saria");
+  h.join(4, "Darunia");
+  const BossRoom in{0, "InsideTheDekuTree", 0, BossState::in_room};
+  for (const ConnectionId id : {1, 2, 3, 4}) {
+    h.receive(id, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);
+    h.receive(id, in, kChannelSession);
+  }
+  h.receive(2, PlayerStatus{0, status::paused}, kChannelSession);
+  h.receive(3, DbnoStatus{0, DbnoState::downed, 400, 0, 0}, kChannelSession);
+  h.clear();
+  h.receive(1, BossDifficulty{}, kChannelSession);
+  REQUIRE(messages_to<BossDifficulty>(h, 2).size() == 1);  // told the values, though not counted
+  CHECK(messages_to<BossDifficulty>(h, 2)[0].players == 2);
+  // The two counted leave: the paused and the downed one still hold the fight.
+  h.clear();
+  h.receive(1, BossRoom{0, "InsideTheDekuTree", 0, BossState::left}, kChannelSession);
+  h.receive(4, BossRoom{0, "InsideTheDekuTree", 0, BossState::left}, kChannelSession);
+  CHECK(messages_to<BossDifficulty>(h, 2).empty());
+  CHECK(messages_to<BossDifficulty>(h, 3).empty());
+}
+
+TEST_CASE("heroes villains: a boss fight counts the Heroes in the room, not a Villain") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.join(3, "Saria");
+  h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}}}, kChannelSession);
+  h.receive(3, SidePick{1}, kChannelSession);
+  const BossRoom in{0, "InsideTheDekuTree", 0, BossState::in_room};
+  for (const ConnectionId id : {1, 2, 3}) {
+    h.receive(id, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);
+    h.receive(id, in, kChannelSession);
+  }
+  h.clear();
+  h.receive(1, BossDifficulty{}, kChannelSession);
+  const DifficultyValues v = auto_difficulty(2);
+  CHECK(messages_to<BossDifficulty>(h, 1) ==
+        std::vector<BossDifficulty>{BossDifficulty{2, v.boss_hp_pct, v.boss_damage_pct}});
 }

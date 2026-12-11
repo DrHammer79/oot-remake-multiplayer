@@ -21,6 +21,132 @@ say() { printf '%s\n' "$*"; }
 step() { printf '\n== %s\n' "$*"; }
 warn() { printf 'Note: %s\n' "$*" >&2; }
 
+# --- The game file (.nup) found on this PC before anyone is asked (owner 12-10, 0.14.1; on Windows kit-paths.ps1
+# Get-KitNupPlaces / Find-KitGameNups / Select-KitGameNup). Every .nup question of the kit (build.sh's game and pack
+# retry, longshot-install.sh's start) calls kit_find_game_answer first; the question only when nothing good is found.
+# kit_nup_places KIT REMEMBERED: "DEPTH DIR" lines, in the order looked in: the remembered file's folder; the kit and its
+# parent; Downloads, Desktop, Documents (xdg-user-dir, else ~/<name>); the game-list folders of the emulators whose
+# config this PC has (qt-config.ini Paths\gamedirs under ~/.config, ~/.local/share and Flatpak's ~/.var/app; Config.json
+# game_dirs, as Ryujinx writes); then drives and SD cards: /run/media/*, /run/media/*/*, /media/*/*, /mnt/*.
+kit_nup_places() {
+    local kit=$1 rem=$2 x d f cfg=${XDG_CONFIG_HOME:-$HOME/.config}
+    [[ -n $rem ]] && printf '2 %s\n' "$(dirname -- "$rem")"
+    [[ -n $kit ]] && printf '2 %s\n2 %s\n' "$kit" "$(dirname -- "$kit")"
+    for x in DOWNLOAD:Downloads DESKTOP:Desktop DOCUMENTS:Documents; do
+        d=$(xdg-user-dir "${x%%:*}" 2>/dev/null) || d=
+        [[ -n $d && ${d%/} != "${HOME%/}" ]] || d=$HOME/${x#*:}
+        printf '2 %s\n' "$d"
+    done
+    printf '2 %s\n' "$HOME"
+    for f in "$cfg"/*/qt-config.ini "$HOME"/.local/share/*/config/qt-config.ini "$HOME"/.var/app/*/config/*/qt-config.ini; do
+        [[ -f $f ]] || continue
+        sed -n 's/^Paths\\gamedirs\\[0-9]*\\path=//p' "$f" 2>/dev/null | tr -d '\r' | while IFS= read -r d; do
+            [[ -n $d && $d != SDMC && $d != UserNAND && $d != SysNAND ]] && printf '2 %s\n' "$d"
+        done
+    done
+    for f in "$cfg"/*/Config.json "$HOME"/.var/app/*/config/*/Config.json; do
+        [[ -f $f ]] && grep -q '"game_dirs"' "$f" 2>/dev/null || continue
+        tr -d '\n\r' <"$f" | grep -o '"game_dirs"[^]]*' | grep -o '"[^"]*"' | sed '1d; s/^"//; s/"$//' | while IFS= read -r d; do
+            [[ -n $d ]] && printf '2 %s\n' "$d"
+        done
+    done
+    # (KIT_NUP_ROOTS: tests, the drive places replaced: never the test box's own drives)
+    if [[ -n ${KIT_NUP_ROOTS+x} ]]; then
+        for d in $KIT_NUP_ROOTS; do [[ -d $d ]] && printf '2 %s\n' "$d"; done
+    else
+        for d in /run/media/* /run/media/*/* /media/*/* /mnt/*; do [[ -d $d ]] && printf '2 %s\n' "$d"; done
+    fi
+    return 0
+}
+# kit_find_nups KIT REMEMBERED CHECK...: KIT_NUPS (array): the good game files, in place order. CHECK (a command; the
+# file is added at its end) says whether one is the game (dumpcheck.py: title and version from its header). Names only;
+# dot folders, node_modules and lost+found never entered; links never followed (find -P); every error skipped; the
+# whole look stops after KIT_NUP_BUDGET seconds (10; KIT_NUP_BUDGET_HIT=1 then) and keeps what it found. The same file
+# twice (same size) counts once; the remembered file's name first. KIT_NUP_WHY: dumpcheck's words when the only .nup
+# found is not the game. KIT_NUP_PLACES: tests (the places as kit_nup_places prints them). Read only.
+kit_find_nups() {
+    local kit=$1 rem=$2; shift 2
+    local end=$((SECONDS + ${KIT_NUP_BUDGET:-10})) depth dir left f out size n=0 sizes=' '
+    local -a whys=() good=() first=() rest=() to=()
+    local -A seen=()
+    KIT_NUPS=() KIT_NUP_WHY='' KIT_NUP_BUDGET_HIT=0
+    command -v timeout >/dev/null 2>&1 && to=(timeout)
+    while read -r depth dir; do
+        left=$((end - SECONDS))
+        ((left > 0)) || { KIT_NUP_BUDGET_HIT=1; break; }
+        [[ -n $dir && -d $dir ]] || continue
+        while IFS= read -r f; do
+            [[ -n $f && -z ${seen[$f]-} ]] || continue
+            seen[$f]=1
+            ((SECONDS < end)) || { KIT_NUP_BUDGET_HIT=1; break; }
+            n=$((n + 1))
+            if out=$("$@" "$f" 2>&1); then good+=("$f")
+            else whys+=("$(printf '%s\n' "$out" | sed -n 's/^ *- //p' | head -n 1)"); fi
+        done < <(if ((${#to[@]})); then timeout "$left" find "$dir" -mindepth 1 -maxdepth $((depth + 1)) \
+                \( -type d \( -name '.*' -o -name node_modules -o -name lost+found \) -prune \) -o \( -type f -iname '*.nup' -print \) 2>/dev/null
+            else find "$dir" -mindepth 1 -maxdepth $((depth + 1)) \
+                \( -type d \( -name '.*' -o -name node_modules -o -name lost+found \) -prune \) -o \( -type f -iname '*.nup' -print \) 2>/dev/null; fi)
+        ((KIT_NUP_BUDGET_HIT)) && break
+    done < <(if [[ -n ${KIT_NUP_PLACES+x} ]]; then printf '%s\n' "$KIT_NUP_PLACES"; else kit_nup_places "$kit" "$rem"; fi)
+    ((n == 1 && ${#good[@]} == 0)) && KIT_NUP_WHY=${whys[0]-}
+    for f in "${good[@]}"; do
+        if [[ -n $rem && ${f##*/} == "${rem##*/}" ]]; then first+=("$f"); else rest+=("$f"); fi
+    done
+    for f in "${first[@]}" "${rest[@]}"; do
+        size=$(stat -c %s -- "$f" 2>/dev/null || wc -c <"$f")
+        [[ $sizes == *" $size "* ]] && continue
+        sizes+="$size "
+        KIT_NUPS+=("$f")
+    done
+    return 0
+}
+# kit_pick_nup: KIT_NUP_PICK = one of KIT_NUPS: one -> it, said ("Found your game file: ..."); several -> a numbered list
+# (path, size, date), Enter = 1, a number, or another file dragged in; no terminal (Game Mode, a shortcut) -> number 1,
+# said. '' when KIT_NUPS is empty.
+kit_pick_nup() {
+    local i a f
+    KIT_NUP_PICK=''
+    ((${#KIT_NUPS[@]})) || return 0
+    if ((${#KIT_NUPS[@]} == 1)); then KIT_NUP_PICK=${KIT_NUPS[0]}; say "Found your game file: $KIT_NUP_PICK"; return 0; fi
+    say 'Found more than one copy of your game file (.nup):'
+    for i in "${!KIT_NUPS[@]}"; do
+        f=${KIT_NUPS[$i]}
+        say "  $((i + 1)). $f  ($(du -h -- "$f" 2>/dev/null | cut -f1), $(date -r "$f" +%F 2>/dev/null))"
+    done
+    if ! kit_tty; then KIT_NUP_PICK=${KIT_NUPS[0]}; say "No one to ask in this window: number 1 is used ($KIT_NUP_PICK)."; return 0; fi
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        a=''
+        read -r -p 'Type the number of the one to use and press Enter (Enter alone = 1), or drag another .nup into this window: ' a || a=''
+        a=${a#\'} a=${a%\'} a=${a#\"} a=${a%\"} a=${a#file://}
+        a=${a%"${a##*[![:space:]]}"}
+        if [[ -z $a ]]; then KIT_NUP_PICK=${KIT_NUPS[0]}; return 0; fi
+        if [[ $a =~ ^[0-9]+$ ]] && ((a >= 1 && a <= ${#KIT_NUPS[@]})); then KIT_NUP_PICK=${KIT_NUPS[$((a - 1))]}; return 0; fi
+        [[ -f $a && ${a,,} == *.nup ]] && { KIT_NUP_PICK=$a; return 0; }
+        if [[ -f $a ]]; then say "  $a is not a .nup game file."; else say "  Not one of the numbers 1 to ${#KIT_NUPS[@]}, and no file at $a."; fi
+    done
+    KIT_NUP_PICK=${KIT_NUPS[0]}
+}
+# kit_find_game_answer KIT REMEMBERED CHECK...: "Looking for your game file..." then kit_find_nups and kit_pick_nup.
+# KIT_NUP_PICK '' when nothing good was found (said in one line; the caller asks as before).
+kit_find_game_answer() {
+    say 'Looking for your game file (.nup) on this PC...'
+    kit_find_nups "$@"
+    if ((${#KIT_NUPS[@]} == 0)); then
+        KIT_NUP_PICK=''
+        if [[ -n $KIT_NUP_WHY ]]; then say "  The only .nup found is not the one co-op needs: $KIT_NUP_WHY"; else say '  No game file found on this PC.'; fi
+        return 0
+    fi
+    kit_pick_nup
+}
+# kit_nup_check PY TOOLS USERDIR: KIT_NUP_CHECK (array): the check kit_find_nups runs on each file: dumpcheck.py --romfs
+# with PY (else the PC's python3). No Python or no dumpcheck.py: names only (as before 0.14.1; the build checks the
+# file itself and says why it cannot use it).
+kit_nup_check() {
+    local py=$1 dc=$2/dumpcheck.py x
+    if [[ ! -x $py ]]; then py=''; for x in python3 python; do command -v "$x" >/dev/null 2>&1 && "$x" -c '' >/dev/null 2>&1 </dev/null && { py=$(command -v "$x"); break; }; done; fi
+    if [[ -n $py && -f $dc ]]; then KIT_NUP_CHECK=("$py" -I -B "$dc" --user-dir "$3" --romfs); else KIT_NUP_CHECK=(true); fi
+}
+
 # A message for a player who has no terminal open: a desktop dialog when there is one.
 kit_dialog() {
     kit_tty && return 0

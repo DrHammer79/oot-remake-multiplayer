@@ -26,6 +26,9 @@ side: a few lines a session, and only problems not reported before.
 - **Changing the answer:** `scripts\problem-report.cmd on` or `scripts\problem-report.cmd off` (off turns sending off
   too), `scripts\problem-report.cmd send` or `nosend` (the kit's README says so too). Linux:
   `bash start-squadala.sh --problem-reports on|off|send|nosend`.
+- **What happened?** After a sent report with a crash or a stuck load (one with problem lines only: once a day), a small
+  kit window asks what happened (optional; "Sending", "The note"). `scripts\problem-report.cmd note off` (or the
+  window's "Don't ask again") stops it; `note on` asks again.
 
 ## What is in the zip
 
@@ -38,7 +41,7 @@ module writes them (lower case), so a scene's name (`Lost Woods`) or a note that
 Routine status lines that only contain such words (the pose and actor counters, `camera lost, markers off`, the invite
 note) are left out. Since 0.14.1 also left out: the flag traffic, relay and boss-shot summaries, the normal ends of a
 session (`server full`, `the host ended the session`), the copy and PvP notes, a load window while a player sits on the
-title menu, a crash's register and stack dump lines (the `CRASH: exception` and backtrace lines stay), a UPnP forward the router drops by itself, a launcher answer with 0 not started and nothing lost, a lift copy left to our Link's lift (asked already), a drop lost with its actor deleted, the repeat `create refused N times` line, the heart save check refusing for a randomizer seed or a mod's saved values list (`refused: no one-time list with heart lines` stays), a pasted answer code not taken (the page's note tells the player), and a lift our Link's lift would take that the game is known to refuse (placed again) (the first `create refused (most often ...)` line per player stays), a puppet taken out from under our thrown Link (by design, once a throw), a drop lost to another game's roll with the actor kept, the Ocarina module look-up description (other Ocarina lines stay), gear worn again (`gear-refused-0130`), and a sign word not written because it holds a pointer or two floats (every other sign reason stays). The
+title menu, a crash's register and stack dump lines (the `CRASH: exception` and backtrace lines stay), a UPnP forward the router drops by itself, a launcher answer with 0 not started and nothing lost, a lift copy left to our Link's lift (asked already), a drop lost with its actor deleted, the repeat `create refused N times` line, the heart save check refusing for a randomizer seed or a mod's saved values list (`refused: no one-time list with heart lines` stays), a pasted answer code not taken (the page's note tells the player), and a lift our Link's lift would take that the game is known to refuse (placed again) (the first `create refused (most often ...)` line per player stays), a puppet taken out from under our thrown Link (by design, once a throw), a drop lost to another game's roll with the actor kept, the Ocarina module look-up description (other Ocarina lines stay), gear worn again (`gear-refused-0130`), and a sign word not written because it holds a pointer or two floats (every other sign reason stays), and the two frame-time lines (`coop: frame: N of M calls of our frame work took over ...` and `<boss kill|event start> frame: ... ours=... top=...`), whose part name can hold a problem word such as `stuck`. The
 multiplayer tab's lock lines make one line, the largest wait or hold, and only from 150 ms. Crash records are sent only
 when made by the installed game (their `version:` is in the kit's version, or they were made after the install); older
 ones are counted in one line of the zip's report and never read again.
@@ -68,6 +71,12 @@ reading, writing and deleting), so a log another program still has open is read;
 skipped, and tried again at the next start, while the others are still read.
 
 ## Sending
+
+**Only release kits send by themselves.** The after-game and at-start sending (and the queue's retry) happen only when
+the first line of the kit's `VERSION.txt` holds a release tag (`v<digits>.<digits>.<digits>`: `v0.14.1`, and an
+rc such as `v0.14.1-rc2` too). Any other kit (a dev or test build, `lane-0141`, no version) writes its local report as
+before and sends nothing by itself, so its reports do not land in the player tracker as if a player sent them. Sending
+by hand (`problem-report.cmd -Now`; Linux the same command) stays possible.
 
 **The question.** On screen it is one short question and one line under it (the full text below is what it stands for):
 
@@ -116,7 +125,9 @@ Longshot crash record (`<game>\bug-reports\pending\crash-<UTC>.txt`, not the `un
 `problem-report.txt` (as in the local zip) and up to three `crash-record-<n>.txt`, each masked line by line as the
 problem lines are, players' names too (every name the game's logs give, also those of sessions reported before, and
 any the record itself gives where the module writes one); a line the address gate stops becomes `(a line with an
-address was left out)`; 64 KB at most.
+address was left out)`; 64 KB at most. A graphics `device lost` (or `Vulkan fatal`) record also comes with the
+last 40 lines of that run's log before the `device lost` line and the log's GPU name, driver version and VRAM lines
+(same masking), so the team can see what the game was doing and on which card.
 Quiet sessions send nothing. Whole logs are never sent (collect-logs stays the way to send those, by hand).
 
 **The gate.** Right before each upload the zip is checked again: only those file names, small, UTF-8, and every line
@@ -131,11 +142,43 @@ or 30 days, then kept in `held\`. Refused by the bot (400, 404, 405, 411, 413, 4
 result is one line in `logs\problem-send\result.txt`, and the next start shows it (`Last: Problem report sent to the
 Squadala! team (report #N): ...`). The queue: `logs\problem-send\<date>-<report id>.zip`.
 
+**The note.** (owner, 2026-12-10: "an option for players to type a description of what happened"; design
+`design-auto-report-description-0141`.) When the report this game end queued holds a crash or stuck-load record
+(always), or only problem lines (once a day, `"note_day"` in `logs/problem-send.json`), the report's upload starts
+first in its own hidden window; then a small window, "Squadala! problem report", asks: "A problem report from your last
+game was sent to the Squadala team. What happened? (optional)", with "Please leave out names. Names, addresses and codes
+from the logs are masked. 500 characters at most." Send queues the line; Skip, Esc, closing it, an empty box, or 120 s
+with nothing typed (15 min at most once typing started) sends nothing. A game started again meanwhile: the window waits
+until it closes (no window over a game; 6 h at most). "Don't ask again", or `scripts\problem-report.cmd note off`, sets
+`"note": "off"`; `note on` asks again; with sending off it never asks. The line is masked as the logs are (each sentence
+with `Protect-LogText` and the players' names of the logs; a sentence that still holds an address becomes `(a part
+with an address was left out)`), then sent as a second upload in the same queue: a zip holding only
+`problem-report.txt`, first line `Squadala! problem report: player note for report <report id>`, the `Kit:` line, the
+masking line, then `Note: ` lines of at most 200 characters. It has its own report id and its name sorts after the
+report's, so the queue always sends the report first; it passes the same gate. The bot adds the note to that report's
+row (`Player note (untrusted)`) and its `description.txt`. A friend's real name typed in it cannot be masked: the window
+asks to leave names out. Linux: the same with zenity or kdialog on a desktop (no window in Steam Deck Game Mode or
+without a display).
+
 **The crash ask on the title.** After a crash the game's title asks the player once to send it with `/bugreport`
 (`hookshot/src/coop_problem_ask.h`). A crash record the kit has sent (the bot took the zip that held it) is listed in
 `<game>\bug-reports\coop-sent.txt`, and the title does not ask about it: the team has it already. With sending off that
 file is never written and the ask is as before. A game started again before the upload finished (about 20 s after the
 crash, longer without network) still asks.
+
+**The note (Linux kit).** After a game whose report holds a crash record (a crash or a load that never ended), and
+after a warnings-only report at most once a day, `problem_report.py after-game` starts that report's upload first (in
+its own process) and then, on a desktop, shows a small box (`zenity`, else `kdialog`): "What happened? (optional)".
+It never shows over a running game (it waits for the game to close, 6 h at most), nor without a display or in Steam's
+Game Mode (gamescope), nor without one of those two tools. An untouched zenity box closes itself after 2 minutes;
+Cancel or an empty box sends nothing. The text is made one line, 500 characters at most, and masked sentence by
+sentence as the logs are (addresses, invite codes, the user and PC names, players' names from the logs; a sentence
+still holding an address becomes `(a part with an address was left out)`); names the logs never gave cannot be
+masked, so the box asks to leave names out. It is queued as its own zip after the report: `problem-report.txt` only,
+first line `Squadala! problem report: player note for report <report id>`, the kit line, the masking line, then the
+text as `Note: ` lines of 200 characters at most; the gate checks it as any zip. Turn the box off or on:
+`bash start-squadala.sh --problem-reports note-off` (`note-on`); sending off means no box either. The setting is
+`"note"` in `logs/problem-send.json` (`"note_day"`: the last day a warnings-only report asked).
 
 **A load that never ends (black-01112).** Row 242's black world was a mod's model naming textures no folder had: the
 game waited for them for good and nothing said so. Now, solo and co-op, the module watches the game's own scene load

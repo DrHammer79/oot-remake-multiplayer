@@ -670,6 +670,11 @@ bool AskOwnAutoSave() {
     return true;
 }
 
+void EndSaveRoundCooldown() {
+    std::lock_guard lock(g_mutex);
+    g_planner.end_round_cooldown(fs::file_time_type::clock::now());
+}
+
 bool HostSaveComing() {
     std::lock_guard lock(g_mutex);
     if (g_guest.unwritten) return true;   // (in: written and switched to on the title's menu)
@@ -1386,7 +1391,19 @@ void OnFrame(coop::net::Client& client, bool host_reset, bool host_kept) {
         const auto sends = g_planner.due(newest, CoopEvery::NowUs());
         if (round && !g_planner.round_open() && !sends.empty() && !sends.front().no_save &&
             sends.front().reason == proto::SaveReason::join) {
-            if (sends.front().fresh) {
+            if (g_planner.last_round_cooled()) {
+                // row 583: the game's cooldown after its own save outlasts the wait: that save is (nearly) the game now
+                if (sends.front().fresh) {
+                    LOG_INFO(Core, "coop: save: our game is in its cooldown after its own save (at most {} s ago): "
+                                   "the guests get that save at once, the game as it is now",
+                             save::Planner::kRecentSaveUs / 1'000'000);
+                } else {
+                    LOG_WARNING(Core, "coop: save: our game is in its autosave cooldown for longer than the wait and "
+                                      "its last save is more than {} s old: sending our last save on disk at once, "
+                                      "not the game as it is now",
+                                save::Planner::kRecentSaveUs / 1'000'000);
+                }
+            } else if (sends.front().fresh) {
                 LOG_INFO(Core, "coop: save: our game saved after the ask: the guests get the game as it is now");
             } else {
                 LOG_WARNING(Core, "coop: save: our game did not save within {} s of the ask (it refused: a cutscene, "

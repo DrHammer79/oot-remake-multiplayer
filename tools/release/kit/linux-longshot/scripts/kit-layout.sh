@@ -1,7 +1,8 @@
 # kit-layout.sh: the Linux kit's folder layout (design reports/design-kit-cleanup.md, phase K6; the twin of the Windows
 # kit's scripts/kit-layout.ps1). Sourced by start.sh and update.sh; it makes no change by being loaded.
 #
-# The clean layout (0.14.1 on): the kit folder ("top") holds only start-squadala.sh, collect-logs.sh, Tools/ (files a
+# The clean layout (0.14.1 on): the kit folder ("top") holds only start-squadala.sh, start-squadala-local-coop.sh,
+# collect-logs.sh, Tools/ (files a
 # player runs on purpose: revert.sh, the Character Select ones, README.txt) and "Squadala files/" (the kit's data root,
 # "home": every script finds it as the parent of its scripts/ folder, so home holds what the whole kit folder held
 # before: scripts/, data/, VERSION.txt, MANIFEST.txt, previous/, backup-*/ ...). MANIFEST.txt (in home) names the
@@ -28,7 +29,7 @@ KIT_TOOLS_NAME=Tools
 KIT_LAYOUT_JOURNAL=layout-move.txt
 KIT_LAYOUT_LEFTOVERS=leftovers
 # The top of a clean kit, besides Tools/ and home (design table T, Linux row).
-KIT_TOP_KEEP=(start-squadala.sh collect-logs.sh)
+KIT_TOP_KEEP=(start-squadala.sh start-squadala-local-coop.sh collect-logs.sh)
 # Every file a Longshot Linux kit (v0.11.0-v0.14.0, make_kit_linux.sh of each tag) put at its top: the list when the old
 # MANIFEST.txt is missing.
 KIT_OLD_TOP_FILES=(start-squadala.sh start-oot-coop.sh revert.sh README.txt uninstall-character-select.sh

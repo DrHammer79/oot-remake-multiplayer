@@ -283,88 +283,10 @@ std::optional<std::string> Trimmed(std::optional<std::string> got) {
     return out;
 }
 
-// The clipboard's own thread (CopyLater, PasteLater): started with the first job; at unload it is told to stop
-// and waited for (at most one tool's 2 s), so it never runs code that is gone. Jobs still queued then are dropped.
-class Worker {
-public:
-    std::uint64_t Add(bool copy, std::string text, bool keep) {
-        std::lock_guard lock(mutex_);
-        const std::uint64_t ticket = ++last_;
-        jobs_.push_back(Job{ticket, copy, keep, std::move(text)});
-        if (!thread_.joinable()) {
-            thread_ = std::thread([this] { Work(); });
-        }
-        wake_.notify_one();
-        return ticket;
-    }
-
-    std::optional<Done> Take(std::uint64_t ticket) {
-        std::lock_guard lock(mutex_);
-        const auto it = done_.find(ticket);
-        if (it == done_.end()) {
-            return std::nullopt;
-        }
-        Done d = std::move(it->second);
-        done_.erase(it);
-        return d;
-    }
-
-    ~Worker() {
-        {
-            std::lock_guard lock(mutex_);
-            stop_ = true;
-        }
-        wake_.notify_one();
-        if (thread_.joinable()) {
-            thread_.join();
-        }
-    }
-
-private:
-    struct Job {
-        std::uint64_t ticket = 0;
-        bool copy = false;
-        bool keep = false;
-        std::string text;
-    };
-
-    void Work() {
-        for (;;) {
-            Job job;
-            {
-                std::unique_lock lock(mutex_);
-                wake_.wait(lock, [this] { return stop_ || !jobs_.empty(); });
-                if (stop_) {
-                    return;
-                }
-                job = std::move(jobs_.front());
-                jobs_.pop_front();
-            }
-            Done d;
-            if (job.copy) {
-                d.ok = Run(true, job.text, nullptr) == Ran::kOk;
-            } else {
-                d.text = Trimmed(ToolPaste());
-                d.ok = d.text.has_value();
-            }
-            if (job.keep) {
-                std::lock_guard lock(mutex_);
-                done_[job.ticket] = std::move(d);
-            }
-        }
-    }
-
-    std::mutex mutex_;
-    std::condition_variable wake_;
-    std::deque<Job> jobs_;
-    std::map<std::uint64_t, Done> done_;
-    std::uint64_t last_ = 0;
-    bool stop_ = false;
-    std::thread thread_;
-};
-
-Worker& TheWorker() {
-    static Worker worker;
+// The clipboard's own thread (CopyLater, PasteLater): coop_clipboard_jobs.h; at unload it is told to stop and waited
+// for (at most one tool's 2 s), so it never runs code that is gone. Jobs still queued then are dropped.
+Jobs& TheWorker() {
+    static Jobs worker;
     return worker;
 }
 
@@ -417,11 +339,22 @@ std::optional<std::string> Paste() {
 }
 
 std::uint64_t CopyLater(std::string text, bool keep) {
-    return TheWorker().Add(true, std::move(text), keep);
+    return TheWorker().Add(
+        [text = std::move(text)] {
+            Done d;
+            d.ok = Run(true, text, nullptr) == Ran::kOk;
+            return d;
+        },
+        keep);
 }
 
 std::uint64_t PasteLater() {
-    return TheWorker().Add(false, {}, true);
+    return TheWorker().Add([] {
+        Done d;
+        d.text = Trimmed(ToolPaste());
+        d.ok = d.text.has_value();
+        return d;
+    });
 }
 
 std::optional<std::string> PasteNow() {

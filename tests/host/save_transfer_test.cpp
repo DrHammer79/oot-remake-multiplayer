@@ -1218,6 +1218,34 @@ TEST_CASE("save transfer: an ask while the host plays a file waits for the save 
     p.retry(sends.front());
     CHECK(p.due(saved, 3'000) == std::vector<Send>{{2, proto::SaveReason::join, false, true}});
   }
+  SUBCASE("row 583: refused for the cooldown after its own save, past the window: that save at once, as fresh") {
+    save::Planner p;
+    const auto door = ask - std::chrono::seconds(2);   // the game saved at a door 2 s before the ask
+    CHECK(p.on_ask(2, 1'000, ask));
+    CHECK(p.take_save_request());
+    CHECK(p.due(door, 2'000).empty());                 // (no word from the hook yet: it waits)
+    p.end_round_cooldown(ask + std::chrono::milliseconds(250));
+    CHECK(p.due(door, 260'000) == std::vector<Send>{{2, proto::SaveReason::join, false, true}});
+    CHECK(p.last_round_cooled());
+    CHECK_FALSE(p.round_open());
+    CHECK(p.idle());
+  }
+  SUBCASE("row 583: the cooldown outlasts the window but the save on disk is old: at once, not fresh") {
+    save::Planner p;
+    CHECK(p.on_ask(2, 1'000, ask));
+    p.end_round_cooldown(ask);
+    CHECK(p.due(t0, 2'000) == std::vector<Send>{{2, proto::SaveReason::join, false, false}});
+    CHECK(p.last_round_cooled());
+  }
+  SUBCASE("row 583: a cooldown word with no round open does nothing, a round after it waits again") {
+    save::Planner p;
+    p.end_round_cooldown(ask);
+    CHECK_FALSE(p.round_open());
+    CHECK(p.on_ask(2, 1'000, ask));
+    CHECK(p.due(t0, 2'000).empty());
+    CHECK(p.due(t0, 1'000 + kLimit) == std::vector<Send>{{2, proto::SaveReason::join, false, false}});
+    CHECK_FALSE(p.last_round_cooled());   // (the plain limit: the host's warning stays)
+  }
   SUBCASE("the host loads a save during the round: the save after the load goes to everyone") {
     save::Planner p;
     CHECK(p.on_ask(2, 1'000, ask));
@@ -1226,6 +1254,24 @@ TEST_CASE("save transfer: an ask while the host plays a file waits for the save 
     CHECK_FALSE(p.round_open());
     CHECK(p.idle());
   }
+}
+
+TEST_CASE("save transfer: how long the host game's autosave cooldown still lasts, from two reads (row 583)") {
+  using save::Planner;
+  // 400 read, then 392.5 250 ms later (30 a second): 392.5 / 30 = 13.08 s more
+  const auto left = Planner::cooldown_left_us(400.0f, 1'000'000, 392.5f, 1'250'000);
+  REQUIRE(left.has_value());
+  CHECK(*left > 13'083'333 - 1'000);
+  CHECK(*left < 13'083'333 + 1'000);
+  // counting in seconds: 0.25 fell in 250 ms, 3.75 more
+  const auto secs = Planner::cooldown_left_us(4.0f, 0, 3.75f, 250'000);
+  REQUIRE(secs.has_value());
+  CHECK(*secs > 3'749'000);
+  CHECK(*secs < 3'751'000);
+  CHECK_FALSE(Planner::cooldown_left_us(400.0f, 0, 400.0f, 250'000));   // did not fall (the game paused)
+  CHECK_FALSE(Planner::cooldown_left_us(400.0f, 0, 410.0f, 250'000));   // set again (a new save): read again
+  CHECK_FALSE(Planner::cooldown_left_us(400.0f, 250'000, 390.0f, 250'000));   // the same moment
+  CHECK_FALSE(Planner::cooldown_left_us(1.0f, 0, 0.0f, 250'000));         // over
 }
 
 TEST_CASE("save transfer: a rejoin with the game on an earlier host's save goes back to its own folder on the title") {

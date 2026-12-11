@@ -342,16 +342,12 @@ function Invoke-PuppetPackStep([string]$exeDir) {
     # place asked for 2 minutes (nothing typed: the game starts without the pack, and the next start asks again).
     if ((-not $packFrom -or -not (Test-Path -LiteralPath $packFrom)) -and (Test-Path -LiteralPath $packTool)) {
         # First the usual places (pack-retry: the .nup moved to Downloads or the Desktop, a kit unzipped beside it).
+        # (owner 12-10, 0.14.1: the whole PC's usual places, kit-paths.ps1 Find-KitGameNupAnswer; several: picked from a list)
         $dumpCheck = Join-Path $kit 'tools\puppet_pack\dumpcheck.py'
-        $isGame = {
-            param($p)
-            $ErrorActionPreference = 'Continue'
-            & $python -I -B $dumpCheck --user-dir (Join-Path $kit 'emulator\user') --romfs $p *> $null
-            return $LASTEXITCODE -eq 0
-        }
-        $found = if ((Test-Path -LiteralPath $dumpCheck) -and (Test-Path -LiteralPath $python)) { Find-KitGameNup $packFrom $kit $isGame } else { '' }
+        $isGame = New-KitNupCheck $python $dumpCheck (Join-Path $kit 'emulator\user')
+        $found = if ((Test-Path -LiteralPath $dumpCheck) -and (Test-Path -LiteralPath $python)) { Find-KitGameNupAnswer $packFrom $kit $isGame 120 } else { '' }
         if ($found) {
-            Write-Host "  Found your game file: $found (saved in hookshot\game-files.txt)"
+            Write-Host "  (saved in hookshot\game-files.txt)"
             $packFrom = $found
             [System.IO.File]::WriteAllText((Join-Path $hs 'game-files.txt'), "$packFrom`n")
         }
@@ -809,17 +805,15 @@ if (-not $Game -and (-not $gameReady -or $Rebuild -or $CheckOnly)) {
         }
     }
     if (-not $Game) {
-        # (the usual places first, as the puppet pack does: beside the kit, Downloads, the Desktop; the right game only)
+        # (the PC's usual places first, kit-paths.ps1 Find-KitGameNupAnswer: the right game only; several: picked from a list)
         $dumpCheck = Join-Path $kit 'tools\puppet_pack\dumpcheck.py'
         if ((Test-Path -LiteralPath $dumpCheck) -and (Test-Path -LiteralPath $python)) {
-            $isGame = {
-                param($p)
-                $ErrorActionPreference = 'Continue'
-                & $python -I -B $dumpCheck --user-dir (Join-Path $kit 'emulator\user') --romfs $p *> $null
-                return $LASTEXITCODE -eq 0
+            $isGame = New-KitNupCheck $python $dumpCheck (Join-Path $kit 'emulator\user')
+            $found = Find-KitGameNupAnswer '' $kit $isGame
+            if ($found) {
+                $a = Resolve-KitGameAnswer $found
+                if ($a.Why) { Write-Host "  Not taken: $($a.Why)" -ForegroundColor Yellow } else { $Game = $a.Path }
             }
-            $found = Find-KitGameNup '' $kit $isGame
-            if ($found -and -not (Resolve-KitGameAnswer $found).Why) { $Game = $found; Write-Host "Found your game: $Game" }
         }
     }
     if (-not $Game) {
