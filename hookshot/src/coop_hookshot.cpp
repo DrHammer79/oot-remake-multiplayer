@@ -4248,6 +4248,17 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
                 x[0] = 0;
                 return 1;
             }
+            // fix-tp-event: the map change event waits for the menu to shut while the world runs under it
+            // (CoopPauseWorld::RefuseMapChangeNow): run there it ended with no load and a black screen.
+            if (named && CoopPauseWorld::RefuseMapChangeNow(name)) {
+                static std::atomic<int> said{0};
+                if (said.fetch_add(1) < 8) {
+                    LOG_INFO(Core, "coop: pause world: the map change event {} is refused while the world runs under a "
+                                   "menu (asked again once the menu shuts; said 8 times at most)", name);
+                }
+                x[0] = 0;
+                return 1;
+            }
             request_arg = x[1];   // (carry-chest-0130 probe: the game's own answer is read at phase 1)
         } else if (phase == 1) {
             // carry-chest-0130 log-only probe: the manager (main+0xd7a820) refused a request our Link starts.
