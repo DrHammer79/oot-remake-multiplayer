@@ -43,11 +43,11 @@ permissions:
 
 jobs:
   msvc-module:
-    # Build's rule (build.yml `concurrency`): a newer run on a work branch cancels the older one; main, integrate-*,
-    # release-* and tags keep every commit's run (the commit is in the group). In a call from Build, github.workflow
+    # Build's rule (build.yml `concurrency`): a newer run on a work branch cancels the older one; main, integrate-*
+    # and tags keep every commit's run (the commit is in the group); dev and release-* have one group per ref (Build's rule). In a call from Build, github.workflow
     # and github.event_name are Build's, so its group never meets this workflow's own push runs.
     concurrency:
-      group: msvc-hook-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/heads/integrate-') || startsWith(github.ref, 'refs/heads/release-') || startsWith(github.ref, 'refs/tags/')) && format('-{0}', github.sha) || '' }}
+      group: msvc-hook-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/integrate-') || startsWith(github.ref, 'refs/tags/')) && format('-{0}', github.sha) || '' }}
       cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/dev' && !startsWith(github.ref, 'refs/heads/integrate-') && !startsWith(github.ref, 'refs/heads/release-') && !startsWith(github.ref, 'refs/tags/') }}
     # windows-2022 has Visual Studio 2022 (toolset 14.44); windows-latest is Visual Studio 18 (14.52), not what ships.
     runs-on: windows-2022

@@ -93,8 +93,12 @@ permissions:
 # group also holds the commit, because a group keeps only one waiting run and a third push would otherwise
 # cancel the second while the first still runs (0.11.4: back-to-back integration pushes left twelve merges
 # without a finished run).
+# dev and release-* are the exception (dev-ci-queue 0141): ONE group per ref, cancel-in-progress false, so one Build runs
+# and only the LATEST pushed commit waits (GitHub drops older pending runs). Per-sha groups had 3-5 dev Builds of 15 jobs
+# split the runner limit and the newest commit queued 14-29 min behind superseded ones. A running Build is never cancelled;
+# a release tags the newest green dev commit (publish.ps1 accepts any green Build with the same code tree).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/heads/integrate-') || startsWith(github.ref, 'refs/heads/release-') || startsWith(github.ref, 'refs/tags/')) && format('-{0}', github.sha) || '' }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/integrate-') || startsWith(github.ref, 'refs/tags/')) && format('-{0}', github.sha) || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/dev' && !startsWith(github.ref, 'refs/heads/integrate-') && !startsWith(github.ref, 'refs/heads/release-') && !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
@@ -293,10 +297,18 @@ jobs:
         run: python tools/autotest/tests/test_kit_fight.py -v
       - name: Play-test go_to and record_route (routes) tests
         run: python tools/autotest/tests/test_kit_route.py -v
+      - name: Play-test scene exits (get_world exits, go_to scene) tests
+        run: python tools/autotest/tests/test_kit_exits.py -v
       - name: Play-test kit moves tests (shoot, climb, push, jump)
         run: python tools/autotest/tests/test_kit_move.py -v
+      - name: Play-test kit swim and Epona tests (swim, dive, mount, ride, dismount)
+        run: python tools/autotest/tests/test_kit_swim.py -v
       - name: Play-test kit doctor tests
         run: python tools/autotest/tests/test_kit_doctor.py -v
+      - name: Play-test screens tests (boot, type_text)
+        run: python tools/autotest/tests/test_kit_screens.py -v
+      - name: Play-test songs tests (play_song)
+        run: python tools/autotest/tests/test_kit_songs.py -v
       - name: Shared play-test library (scripts and data) tests
         run: python tools/autotest/tests/test_kit_library.py -v
       - name: Shared play-test library check (every script and data file)

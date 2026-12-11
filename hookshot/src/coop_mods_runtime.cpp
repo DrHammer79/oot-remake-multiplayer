@@ -200,7 +200,6 @@ bool ProcessRuns(unsigned long pid) {
 }
 
 // OOTRR is stopped when the game closes, or after this long (it takes about a minute).
-constexpr std::chrono::minutes kOotrrLimit{10};
 std::atomic<bool> g_stop_ootrr{false};
 
 // The draw table a mod gets: the parts of Hookshot's it may use.
@@ -406,12 +405,12 @@ void Start() {
     }
     rando.run = [](const std::filesystem::path& program, const std::vector<std::string>& args,
                    const std::filesystem::path& log) {
-        return CoopRando::RunProgram(program, args, log, kOotrrLimit, &g_stop_ootrr);
+        return CoopRando::RunProgram(program, args, log, CoopRando::kRunLimit, &g_stop_ootrr);
     };
     // Each preset tried once per OOTRR (#16) is one short `generate`: 90 s at most (a stop is not cached).
     rando.probe_run = [](const std::filesystem::path& program, const std::vector<std::string>& args,
                          const std::filesystem::path& log) {
-        return CoopRando::RunProgram(program, args, log, std::chrono::seconds(90), &g_stop_ootrr);
+        return CoopRando::RunProgram(program, args, log, CoopRando::kProbeLimit, &g_stop_ootrr);
     };
     // (chat goes to every player: the host's chat shows this guest's name with the line)
     rando.tell_others = [](const std::string& line) { return CoopHook::SendChat(line); };

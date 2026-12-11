@@ -12,6 +12,7 @@
 #include "coop_dbno_game.h"
 #include "coop/protocol/scene_place.hpp"
 #include "coop_hallway.h"
+#include "coop_hv_side_game.h"
 
 #include <array>
 #include <atomic>
@@ -387,6 +388,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     // Link neither gets up (mode looks off) nor counts as alone.
     in.connected = connected && heard;
     in.guard_live = GuardLive();
+    in.villain = CoopHvSideGame::MySide() == proto::HvSide::villain;
     in.lethal = g.guard.TakeLethal();
     in.life = reading ? CoopObjects::OurLinkLife() : std::nullopt;
     if (const auto hearts = CoopObjects::OurLife()) {
@@ -747,6 +749,10 @@ void SetOurComponents(std::uint64_t bsa, std::uint64_t emitter, bool adult, std:
     TheGlue().adult.store(adult, std::memory_order_release);
     TheGlue().bsa.store(bsa, std::memory_order_release);
     TheGlue().emitter.store(emitter, std::memory_order_release);
+}
+
+std::uint64_t OurBsaNow() {
+    return TheGlue().bsa.load(std::memory_order_acquire);
 }
 
 std::optional<std::int32_t> TakeLifeWrite() {

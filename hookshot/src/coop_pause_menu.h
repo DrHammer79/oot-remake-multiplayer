@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "coop/protocol/difficulty.hpp"
+#include "coop/protocol/heroes_villains.hpp"
 #include "coop_look.h"
 #include "coop_look_menu.h"
 #include "coop_title_menu.h"
@@ -32,6 +33,9 @@ enum class Page { kMain, kHost, kJoin, kLocal, kSettings, kCommands, kCustomize,
                   // design-menu-ux 3.1 (DESIGN QUESTION 12-07): Your game > Who can join; Game rules > Down but not
                   // out, Shared items, Difficulty
                   kWhoCanJoin, kDownButNotOut, kSharedItems, kDifficulty, kCustomDifficulty,
+                  // Game rules > Game modes: Race mode and Heroes vs Villains (docs/heroes-villains.md "Host
+                  // options"), two pages of rows while Heroes vs Villains is on
+                  kGameModes,   // (kFind: the Join page's Find a game)
                   // design-native-tabs-redesign P2 (pages <= 7 rows): Join a game > Type an address (Address, Port,
                   // Password, Join), and a found-games list's List options (Search, Show, Sort, Refresh). Off the
                   // title, kFind is the list of one kind (Games near you or Public games: find_online_).
@@ -57,8 +61,8 @@ inline constexpr const char* kCommandsHelp = "The chat's commands, and the key t
 // The word the play-test bridge's `menu` state member shows for a page (docs/playtest.md): "main", "host", "join",
 // "local", "settings", "commands", "customize", "find", and G2b's "your-game", "invite", "connection", "rules",
 // "question", "set-you", "set-voice", "set-controls", "set-map", "set-hosting", "set-game", "who-can-join",
-// "down-but-not-out", "shared-items", "difficulty", P2's "address", "find-options", and "custom-difficulty" (words with '-': the test
-// parsers take [\w-]+).
+// "down-but-not-out", "shared-items", "difficulty", "game-modes", P2's "address", "find-options", and "custom-difficulty"
+// (words with '-': the test parsers take [\w-]+).
 const char* PageWord(Page page);
 // The key that opens the chat box, in words, from LICHII_COOP_CHAT_KEY ("T"
 // by default; "off": none).
@@ -176,6 +180,16 @@ struct Session {
     bool race = false;       // race mode in this session (CoopRaceMode::InForce)
     bool floor_switches = true;   // shared floor switches in this session (CoopSwitchStandMode::InForce)
     bool pause_world = false;     // the world runs in menus in this session (CoopPauseWorldMode::InForce)
+    coop::protocol::HvSettings hv;   // Heroes vs Villains in this session (CoopHvMode::InForce)
+    coop::protocol::HvSide side = coop::protocol::HvSide::hero;   // this player's side (the server's SIDE_STATE)
+    struct SidePlayer {
+        std::uint8_t number = 0;
+        std::string name;
+        coop::protocol::HvSide side = coop::protocol::HvSide::hero;
+        bool operator==(const SidePlayer&) const = default;
+    };
+    std::vector<SidePlayer> sides;   // hosting with Sides: Host assigns: everyone, for the host's rows
+    bool round_running = false;                                     // a Heroes vs Villains round runs
     bool dbno = true;
     int dbno_bleed_s = 45, dbno_revive_tenths = 50, dbno_revive_life = 12;
 
@@ -441,6 +455,11 @@ private:
         kOpenSetYou, kOpenSetVoice, kOpenSetControls, kOpenSetMap, kOpenSetHosting, kOpenSetGame,
         kYes, kNo, kPasteJoin, kOpenLobby, kResync,
         kOpenLetIn, kOpenWhoCanJoin, kOpenDownButNotOut, kOpenSharedItems, kOpenDifficulty,
+        kOpenGameModes, kHvPage, kHvSide, kHvRoundGo, kHv, kHvPreset, kHvLook, kHvArea, kHvSwap, kHvHearts, kHvScore, kHvFanfare, kHvVillains, kHvLives, kHvRespawns, kHvBonus, kHvFriendlyFire, kHvRounds, kHvGoal,
+        kHvRoundMin, kHvInfection, kHvEject, kHvLeave, kHvHop, kHvNear, kHvSeeHeroes, kHvShowNames,
+        kHvAmbush, kHvLock, kHvEngaged, kHvProtect, kHvGrace, kHvWarn, kHvWindup,
+        kHvMalice, kHvMaliceStart, kHvMaliceTime, kHvMaliceLoss, kHvMaliceHit,
+        kHvSides, kHvAssign1, kHvAssign2, kHvAssign3, kHvAssign4, kHvAssign5,  // (the host's player rows, in order)
         // design-native-tabs-redesign P2: Join's rows to its lists and its address page; a list's List options
         kOpenNear, kOpenPublic, kOpenAddress, kOpenFindOptions
     };
@@ -458,6 +477,9 @@ private:
     // there is one, "None" when none could be made (the page's help says why).
     std::string CodeValue() const;
     void HostRuleLines(std::vector<Line>& out, bool guest) const;
+    int HvPages() const;         // Game modes' pages while Heroes vs Villains is on
+    bool RaceBlocksHv() const;   // Race mode on (chosen, or this session's)
+    void HvLines(std::vector<Line>& out, bool guest, const Line* race) const;   // the Game modes page
     void FoundLines(std::vector<Line>& out) const;   // the games found, a page of them (Games near you, Public games)
     void JoinFormLines(std::vector<Line>& out, bool off) const;   // Type an address's rows
     void YourGameLines(std::vector<Line>& out, bool host) const;
@@ -550,6 +572,7 @@ private:
     bool find_online_ = true;                 // the Find a game page lists the relay's rooms (else this network's)
     std::string find_search_, search_before_; // its search, as typed
     int find_filter_ = 0, find_sort_ = 0;      // its filter and order (CoopBrowse)
+    int hv_page_ = 0;                          // Game modes' page of rows (from 0) while Heroes vs Villains is on
     int find_page_ = 0;                        // its page of games (kFindPerPage a page; FindPage keeps it in range)
     std::vector<Found> found_;                // what it lists now (SetFound), the search kept
     std::string found_state_;                 // why it lists none ("" looking)

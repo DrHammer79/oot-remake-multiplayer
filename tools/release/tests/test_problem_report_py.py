@@ -115,7 +115,9 @@ class Masking(unittest.TestCase):
                      "[hos host] coop: puppet: P66 shield 'Weapon_Shield_Deku_Look1_A': its slot holds nothing (the game's equip from our save, after ours on a new actor): worn again (gear-refused-0130)",
                      "[hos host] coop: world: efdc0a94a9a0cc67 sign word c+0x268+0x98 not written: holds 42fec1154304d300 here (a pointer or two floats), 42dd6b2ec225545d not written over it",
                      "[hos host] coop: host: refused a connection, reason 9: the host left before answering",
-                     "[hos host] CRASH: [x1+00000] 00 11 22 33"]:
+                     "[hos host] CRASH: [x1+00000] 00 11 22 33",
+                     "[hos host] coop: host: boss fight: a boss in InsideTheDekuTree: owner changes 1 (turn 0, stun 0, finder 0, unready 0, other 1); stuns asked 0 given 0, refused: cooldown 0, owner hit 0, ask pending 0, stunner unfit 0, finish 0 (its end)",
+                     "[hos host] coop: host: boss fight: Enemy_MiddleBoss_FlareDancer in FireTemple: owner changes 1 (turn 0, stun 0, finder 0, unready 0, other 1); stuns asked 0 given 0, refused: cooldown 2, owner hit 0, ask pending 0, stunner unfit 0, finish 0 (its end)"]:
             self.assertFalse(pr.is_problem(line), line)
         for line in ["[hos host] coop: host: refused a connection, reason 9: the host did not like it",
                      "[hos host] coop: host: refused a connection, reason 4"]:

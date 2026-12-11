@@ -44,7 +44,7 @@ bool IsSettingsPage(Page p) {
     switch (p) {
     case Page::kSettings: case Page::kSetYou: case Page::kSetVoice: case Page::kSetControls: case Page::kSetMap:
     case Page::kSetHosting: case Page::kSetGame: case Page::kRules: case Page::kDownButNotOut: case Page::kSharedItems:
-    case Page::kDifficulty: case Page::kCustomDifficulty:
+    case Page::kDifficulty: case Page::kCustomDifficulty: case Page::kGameModes:
         return true;
     default:
         return false;
@@ -58,7 +58,8 @@ bool Has(const Menu& m, const std::string& name);
 void SelectRow(Menu& m, const std::string& name) {
     if (!Has(m, name) && IsSettingsPage(m.page())) {
         for (const Page p : {Page::kSetYou, Page::kSetVoice, Page::kSetControls, Page::kSetMap, Page::kSetHosting,
-                             Page::kSetGame, Page::kRules, Page::kDownButNotOut, Page::kSharedItems, Page::kDifficulty}) {
+                             Page::kSetGame, Page::kRules, Page::kDownButNotOut, Page::kSharedItems, Page::kDifficulty,
+                             Page::kGameModes}) {
             m.Open(p);
             if (Has(m, name)) break;
         }
@@ -1031,7 +1032,7 @@ TEST_CASE("pause tab: Commands lists the chat key and every chat command, each w
     CHECK(m.page() == Page::kCommands);
     View v = m.view();
     CHECK(v.help_title == "Commands");
-    REQUIRE(v.rows.size() == 1 + Commands().size());
+    REQUIRE(v.rows.size() == 2 + Commands().size());
     CHECK(v.rows[0].name == "Open the chat");
     CHECK(v.rows[0].value == "Y");
     CHECK(v.help.find("Press Y") != std::string::npos);
@@ -1041,6 +1042,7 @@ TEST_CASE("pause tab: Commands lists the chat key and every chat command, each w
     for (std::size_t i = 0; i < Commands().size(); ++i) {
         CHECK(v.rows[i + 1].name == Commands()[i].typed);
     }
+    CHECK(v.rows.back().name == "Villain: left stick");   // (Heroes vs Villains: leave and hop)
     const auto names = Names(m);
     for (const char* typed : {"/teleport <player>", "/tp <player>", "/pvp"}) {
         CHECK(std::find(names.begin(), names.end(), std::string(typed)) != names.end());
@@ -3376,7 +3378,8 @@ Session StateOf(State st, bool host) {
 std::vector<Page> Reachable(bool in_game) {
     std::vector<Page> out{Page::kMain, Page::kLocal, Page::kSettings, Page::kSetYou, Page::kSetVoice,
                           Page::kSetControls, Page::kSetMap, Page::kSetHosting, Page::kSetGame, Page::kCommands,
-                          Page::kRules, Page::kDownButNotOut, Page::kSharedItems, Page::kDifficulty};
+                          Page::kRules, Page::kDownButNotOut, Page::kSharedItems, Page::kDifficulty,
+                          Page::kGameModes};
     if (in_game) {
         for (const Page p : {Page::kYourGame, Page::kInvite, Page::kConnection, Page::kWhoCanJoin}) out.push_back(p);
     } else {
@@ -3545,7 +3548,7 @@ TEST_CASE("pause tab: G2: Game rules in the design's order, Down but not out, Sh
     s.password = "abcde";
     m.SetSession(s);
     m.Open(Page::kRules);
-    CHECK(Names(m) == std::vector<std::string>{"PvP", "Down but not out", "Difficulty", "Race mode", "Wait for the party",
+    CHECK(Names(m) == std::vector<std::string>{"PvP", "Down but not out", "Difficulty", "Game modes", "Wait for the party",
                                                "World never pauses", "Shared items"});
     CHECK(RowNamed(m.view(), "Down but not out")->value == "On");
     SelectRow(m, "Shared items");
@@ -3579,6 +3582,190 @@ TEST_CASE("pause tab: G2: Game rules in the design's order, Down but not out, Sh
     m.Open(Page::kWhoCanJoin);
     m.SetSession(Session{});
     CHECK(m.page() == Page::kMain);
+}
+
+TEST_CASE("pause menu: Game rules > Game modes > Heroes vs Villains: the host's values, a guest sees the host's") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.Open(Page::kRules);
+    REQUIRE(RowNamed(m.view(), "Game modes") != nullptr);
+    CHECK(RowNamed(m.view(), "Game modes")->value == "Off");
+    m.Open(Page::kGameModes);
+    CHECK(Names(m) == std::vector<std::string>{"Race mode", "Heroes vs Villains"});   // (off: its values hidden)
+    SelectRow(m, "Heroes vs Villains");
+    m.Press(Input::kDecide);
+    REQUIRE(m.TakeRequest().has_value());
+    CHECK(m.options().hv.on);
+    CHECK(Names(m) == std::vector<std::string>{"Page", "Race mode", "Heroes vs Villains", "Preset", "Villains",
+                                               "Villain lives"});
+    CHECK(RowNamed(m.view(), "Preset")->value == "Casual");
+    CHECK(RowNamed(m.view(), "Villains")->value == "Automatic");
+    SelectRow(m, "Preset");
+    m.Press(Input::kRight);
+    CHECK(m.options().hv.bonus_pct == 150);
+    CHECK(RowNamed(m.view(), "Preset")->value == "Hunt");
+    m.Press(Input::kLeft);
+    CHECK(m.options().hv.bonus_pct == 100);
+    (void)m.TakeRequest();
+    SelectRow(m, "Villains");
+    m.Press(Input::kRight);
+    REQUIRE(m.TakeRequest().has_value());
+    CHECK(m.options().hv.villains == 1);
+    CHECK(RowNamed(m.view(), "Preset")->value == "Custom");
+    m.Press(Input::kRight);
+    CHECK(m.options().hv.villains == 2);
+    SelectRow(m, "Villain lives");
+    CHECK(RowNamed(m.view(), "Villain lives")->value == "Unlimited");
+    m.Press(Input::kRight);
+    CHECK(m.options().hv.villain_lives == 1);
+    SelectRow(m, "Page");
+    m.Press(Input::kRight);
+    CHECK(Names(m) == std::vector<std::string>{"Page", "Hero respawns", "Friendly fire", "Bonus life",
+                                               "Respawn time", "Wait after leaving", "Wait between hops"});
+    SelectRow(m, "Hero respawns");
+    m.Press(Input::kLeft);   // (from Automatic back round to 20)
+    CHECK(m.options().hv.hero_respawns == 20);
+    SelectRow(m, "Page");
+    m.Press(Input::kRight);
+    CHECK(Names(m) == std::vector<std::string>{"Page", "Rounds"});
+    SelectRow(m, "Page");
+    m.Press(Input::kRight);   // (rounds off: only the rewards)
+    CHECK(Names(m) == std::vector<std::string>{"Page", "Hearts for a banish", "Round score", "Banners and fanfares"});
+    m.Press(Input::kLeft);
+    SelectRow(m, "Rounds");
+    m.Press(Input::kDecide);
+    CHECK(m.options().hv.rounds);
+    CHECK(Names(m) == std::vector<std::string>{"Page", "Rounds", "Round goal", "Round length"});
+    CHECK(RowNamed(m.view(), "Round length")->value == "10 min");
+    SelectRow(m, "Page");
+    m.Press(Input::kRight);
+    CHECK(Names(m) == std::vector<std::string>{"Page", "Infection", "Bound to one area", "Swap sides",
+                                               "Hearts for a banish", "Round score", "Banners and fanfares"});
+    SelectRow(m, "Swap sides");
+    m.Press(Input::kDecide);
+    CHECK(m.options().hv.swap_sides);
+    SelectRow(m, "Infection");
+    m.Press(Input::kDecide);
+    CHECK(m.options().hv.infection);
+    SelectRow(m, "Page");
+    m.Press(Input::kRight);
+    CHECK(Names(m) == std::vector<std::string>{"Page", "Spirit look", "Villains see Hero names", "Show Villain names",
+                                               "Takeover warning", "Takeover wind-up"});
+    SelectRow(m, "Spirit look");
+    m.Press(Input::kDecide);
+    CHECK(m.options().hv.navi_look);
+    SelectRow(m, "Page");
+    m.Press(Input::kRight);
+    CHECK(Names(m) == std::vector<std::string>{"Page", "Ambush protection", "Fight lock time", "Counts as engaged",
+                                               "No takes near a Hero", "Protect weak Heroes", "Respawn grace"});
+    CHECK(RowNamed(m.view(), "No takes near a Hero")->value == "6 m");
+    CHECK(RowNamed(m.view(), "Fight lock time")->value == "12 s");
+    SelectRow(m, "Ambush protection");
+    m.Press(Input::kDecide);
+    CHECK_FALSE(m.options().hv.ambush);
+    CHECK(Names(m) == std::vector<std::string>{"Page", "Ambush protection", "No takes near a Hero",
+                                               "Protect weak Heroes", "Respawn grace"});
+    SelectRow(m, "Page");
+    m.Press(Input::kRight);
+    CHECK(Names(m) == std::vector<std::string>{"Page", "Malice spawns", "Starting raises", "A raise by time",
+                                               "Malice for a loss", "Malice for a hit"});
+    SelectRow(m, "A raise by time");
+    m.Press(Input::kDecide);
+    CHECK(m.options().hv.malice_s == 180);
+    m.Open(Page::kRules);
+    CHECK(RowNamed(m.view(), "Game modes")->value == "Heroes vs Villains");
+    // Race mode and Heroes vs Villains are never both on, either way round.
+    m.Open(Page::kGameModes);
+    (void)m.TakeRequest();
+    CHECK(RowNamed(m.view(), "Race mode")->fixed);
+    SelectRow(m, "Race mode");
+    m.Press(Input::kDecide);
+    CHECK_FALSE(m.options().race);
+    {
+        Menu raced;
+        CoopTitleMenu::Options o;
+        o.race = true;
+        raced.Show(o);
+        raced.Open(Page::kGameModes);
+        CHECK(RowNamed(raced.view(), "Heroes vs Villains")->fixed);
+        SelectRow(raced, "Heroes vs Villains");
+        raced.Press(Input::kDecide);
+        CHECK_FALSE(raced.options().hv.on);
+    }
+    {   // Sides: Host assigns, and the host's player rows (5 a page).
+        Menu a;
+        CoopTitleMenu::Options o;
+        o.hv.on = true;
+        o.hv.host_sides = true;
+        a.Show(o);
+        Session h = Hosting(7);
+        h.rules = true;
+        h.hv = o.hv;
+        for (std::uint8_t n = 1; n <= 7; ++n) {
+            h.sides.push_back({n, "P" + std::to_string(n), coop::protocol::HvSide::hero});
+        }
+        a.SetSession(h);
+        a.Open(Page::kGameModes);
+        CHECK(RowNamed(a.view(), "Your side")->fixed);
+        SelectRow(a, "Page");
+        a.Press(Input::kLeft);   // (round to the last page)
+        CHECK(Names(a) == std::vector<std::string>{"Page", "Sides", "P6", "P7"});
+        CHECK(RowNamed(a.view(), "Page")->value == "9/9");
+        (void)a.TakeRequest();
+        SelectRow(a, "P7");
+        a.Press(Input::kRight);
+        const auto set = a.TakeRequest();
+        REQUIRE(set.has_value());
+        CHECK(set->text == "/side #7 villain");
+    }
+    m.Open(Page::kRules);
+    // The options file keeps them, and reads them back.
+    std::string coop, opts;
+    m.options().Write(coop, opts);
+    CHECK(CoopTitleMenu::Options::Read(coop, opts).hv == m.options().hv);
+    CHECK(opts.find("hv_round_goal") == std::string::npos);   // (a default: no line)
+
+    (void)m.TakeRequest();   // (the last change's save)
+    Session s = Joined();
+    s.rules = true;
+    s.hv.on = true;
+    s.hv.villains = 4;
+    m.SetSession(s);
+    m.Open(Page::kGameModes);
+    REQUIRE(RowNamed(m.view(), "Villains") != nullptr);
+    CHECK(RowNamed(m.view(), "Villains")->value == "4");
+    CHECK(RowNamed(m.view(), "Villains")->fixed);
+    SelectRow(m, "Villains");
+    m.Press(Input::kRight);
+    CHECK_FALSE(m.TakeRequest().has_value());
+    CHECK(m.options().hv.villains == 2);
+    // Your side: every player's own, as /side switch
+    REQUIRE(RowNamed(m.view(), "Your side") != nullptr);
+    CHECK(RowNamed(m.view(), "Your side")->value == "Hero");
+    SelectRow(m, "Your side");
+    m.Press(Input::kRight);
+    auto r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kChat);
+    CHECK(r->text == "/side switch");
+    // The host's Start round row, on the third page with rounds on
+    Session h = StateOf(State::kHosting, true);
+    h.hv = m.options().hv;
+    m.SetSession(h);
+    m.Open(Page::kGameModes);
+    SelectRow(m, "Page");
+    m.Press(Input::kLeft);   // (round: from the first page back to the third)
+    m.Press(Input::kLeft);
+    m.Press(Input::kLeft);
+    m.Press(Input::kLeft);
+    m.Press(Input::kLeft);
+    m.Press(Input::kLeft);
+    REQUIRE(RowNamed(m.view(), "Start round") != nullptr);
+    SelectRow(m, "Start round");
+    m.Press(Input::kDecide);
+    r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->text == "/round start");
 }
 
 TEST_CASE("pause tab: Local co-op: audit-v4-21: local_split = on counts for nothing on Longshot 4 (the launcher's rule)") {
