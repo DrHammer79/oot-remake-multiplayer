@@ -77,7 +77,7 @@ except the split shots below.
 |---|---|---|
 | Turns | the boss fights each player in turn, between attacks | in (proof runs) |
 | Turn length | per boss: every attack, every second attack, every N s | in (server table `boss_turns.hpp`; not seen in a game) |
-| Split shot | an attack's shot made in **every** game, aimed at that game's own Link: each player gets the ball / the rock / the beam at the same moment | in for Phantom Ganon's bolt, shockwaves and balls and Ganondorf's `DungeonBossGanondrof_Bullet_*` (#308, `CoopEnemyShots::IsSplitShot`); the rest to build |
+| Split shot | an attack's shot made in **every** game, aimed at that game's own Link: each player gets the ball / the rock / the beam at the same moment | in for every name in `kSplit` (`coop_enemy_shots.cpp`: Phantom Ganon, Twinrova, Ganondorf, Ganon, King Dodongo's fire and more; #308, `CoopEnemyShots::IsSplitShot`); see "Who each boss attack goes at" |
 | Half split | a split shot in half the games, the other half the next time (every other attack) | to build on split shot |
 | Part targets | a boss of several bodies (Bongo Bongo's hands, Twinrova's sisters, Morpha's tentacles) gives each body its own target player | in for Morpha's tentacles and Twinrova's sisters (own_owner parts, server `boss_parts.hpp` `pick_part_owner`; not seen in a game); Bongo Bongo's hands to build |
 | Stun for all | a stun in one game stuns the boss for everyone (the stun hand-over already moves him to the stunner) | in |
@@ -176,6 +176,46 @@ except the split shots below.
 - **Stage 1:** he faces one player; the tail is the weak spot. With turns the player he faces is the bait and the
   others go for the tail: the most Four-Swords fight in the game as it is.
 - **Stage 2 (sword lost):** same; turns every swing.
+
+## Who each boss attack goes at (read-150-boss-aim-0141, issue #150, code read of dev 60c7d44af; sisters row after build-bpt-4, 6b9ec6c9f)
+
+Static reading of dev, no game run. "Owner" = the game that runs the boss (or the part). Two rules pick the target
+for every row unless the row says otherwise:
+- **Our turn rule** (`server/session.cpp` `Session::next_turn`, rows in `server/boss_turns.hpp`): at the end of an
+  attack (Gohma and Ganon: 2 ends and 6 s; Twinrova: 4 ends and 12 s; Bongo Bongo: either hand's end turns his group)
+  the boss goes to the next player by number who is in the boss's area, has played the intro, is up and playing.
+  The host is only player 1 in that order: the code has no host or guest case. A late joiner is in the round from
+  the attack end after their own intro played; a hand-over (turn, stun, owner down or paused) gives the boss to the
+  new owner's game, whose own AI chooses again.
+- **The game's own perception** in the owner's game (dungeons-boss.md "Every player is a target"): the boss sees the
+  owner's Link and every puppet of a player who can be fought; first seen, kept while seen, the last attacker drawn.
+  So the owner's AI may aim at a puppet; that player's own game then shows the attack at them.
+
+| Boss | Attack | Who picks the target | Proof | 2 players: what each screen shows | Left open |
+|---|---|---|---|---|---|
+| Queen Gohma | crawl, claw, ceiling drop | turn rule (2 ends, 6 s) + perception | boss_turns.hpp:36-38; dungeons-boss.md:268 | she goes at the turn's player on both screens | - |
+| King Dodongo | fire breath | turn rule + perception; every game makes its own fire (split), aimed at the owner's Target slot 1 place | coop_enemy_shots.cpp:66-71; coop_brain_state.h kAimSlots (fix-boss-sync-sh2-aim) | the same sweep on both screens, at the player the owner's AI faces | the SH2 "aim slot 1" log line was never read from a run |
+| King Dodongo | inhale, roll | turn rule + perception; a roll keeps its owner to its wall | "Never mid-roll" above; session.cpp row 361 | the roll goes where the owner's AI set it at its start | - |
+| Barinade | beam | each game's own beam (a lasting beam, never shared): the actor in its verb's TargetSlot 0 | fix-boss-sync-sh2-aim "Not built"; coop_enemy_shots.cpp:15-19; design-boss-part-targets "Barinade's beam" | each screen's beam should point at that screen's own Link | not checked in a game (which actor id a copy's slot holds was not read) |
+| Barinade | tentacles, jellyfish ring | turn rule + perception (plain parts of his group) | coop_objects_sync.cpp:425-428 | the ring spins at the turn's player | - |
+| Phantom Ganon | painting charge | turn rule + perception; the painting's own tree runs per game from its game's messages | coop_objects_sync.cpp:431-435; bsc-leftover-read (PG painting P1) | the rider comes at the owner's target on both screens | - |
+| Phantom Ganon | leap bolt + 4 shockwaves | no target: the room's middle; split, every game its own | coop_enemy_shots.cpp:50-53, 66 | each player dodges the same cross in their own game | - |
+| Phantom Ganon | light balls (stage 2) | split: every game's copy fires its own ball, at that game's own Link | coop_enemy_shots.cpp:53-56, 66; "Split shot" above | each player rallies their own ball at the same moment | **not seen in a game** (the #150 report: "light orbs go at player 1" was before 0.11.9) |
+| Volvagia | flight + fire breath | turn rule + perception; the breath is a lasting beam that follows the body | coop_enemy_shots.cpp:15-19 | the breath points where the owner's body points | - |
+| Volvagia | falling rocks | each game's arena, at its own Link | "Volvagia's falling rocks" below (row 234) | rocks fall on every player | whether a copy's Volvagia switches its arena on: not checked in a game |
+| Morpha | tentacle grab | each tentacle has its own player (own_owner); its search and grab run in that game | coop_objects_sync.cpp:438-444 | each player can be grabbed by their own tentacle | - |
+| Bongo Bongo | slam, clap, punch (both hands) | both hands follow the body's owner; the turn rule turns the group at either hand's end | coop_objects_sync.cpp:444-446; boss_turns.hpp:42-44 | both hands go at players picked in one game | own hands per player: design-boss-part-targets phase 6 (to build); clap aim not known (read-bpt-5) |
+| Twinrova (sisters) | fire and ice beams | each sister has her own player (own_owner, server `pick_part_owner`) and aims in that player's game; every game makes the bullet (split) at the owner's prepared place (shooter table) | coop_objects_sync.cpp:451-462; coop_boss_shooter_table.h:12-16, 37 | each sister goes at her own player on both screens | not seen in a game |
+| Twinrova (fused) | fire, ice, mixed shots | turn rule (4 ends, 12 s) + perception; split, at the owner's place | boss_turns.hpp:33-34; coop_boss_shots.cpp:37 | she shoots at the turn's player on both screens | - |
+| Ganondorf | energy balls, multi-ball | split: every game's copy fires its own, at its own Link | coop_enemy_shots.cpp:46, 66-68 | each player rallies their own | **not seen in a game**; his volley (Parry) on a copy: NoteOwnRally, not seen |
+| Ganondorf | dash, slam, shockwaves | turn rule + perception; shocks split | coop_enemy_shots.cpp:58-61 | at the turn's player | - |
+| Ganon | sword swings, tail | turn rule (2 ends, 6 s) + perception | boss_turns.hpp:39-41 | he faces the turn's player | - |
+| Dead Hand | grab (hands), bite | the hands are plain enemies (the nearer player owns each); his body: turn rule + perception | "Mini-bosses" below (row 232) | a hand grabs the player near it | - |
+| Dark Link | every move | **owner's Link only**: his Player* keys read his own game's Link and are never carried | "Mini-bosses" below (Dark Link row) | he answers the owner's moves on both screens; with turns, each player's in turn | proposed fix-150-darklink-aim |
+| Big Octo | facing, spin, Shabom | turn rule + perception; Shaboms are owner-made minions | coop_objects_sync.cpp:465-466; "Mini-bosses" below | he turns to the turn's player | - |
+
+No row keeps "always player 1". What is left of #150: attacks aimed at one player while others wait (Bongo Bongo's
+hands), Dark Link's mirroring of the owner, and the unchecked Barinade beam.
 
 ## Findings of the every-stage runs (2026-11-21, two games, the boss rush stages)
 
