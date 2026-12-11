@@ -83,6 +83,7 @@ inline constexpr std::int32_t kDisappear = 96;
 inline constexpr std::int32_t kBasicAttack = 112;
 inline constexpr std::int32_t kInterruptSmallHit = 134;
 inline constexpr std::int32_t kInterruptDie = 141;
+inline constexpr std::int32_t kInterruptDrown = 157;  // (the game asks it of a body in water; see Driver::Step)
 }  // namespace verb
 
 // The attention ActionType values (see the top). The ones that send a form back to Link (owner: doors, ladders and

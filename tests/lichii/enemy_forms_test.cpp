@@ -1295,6 +1295,23 @@ TEST_CASE("form move P1: a world verb in the slot: nothing asked, no Wait either
     }
 }
 
+TEST_CASE("form move: InterruptDrown (157) in the slot: a held stick asks Walk over it, a stick at rest leaves it") {
+    CHECK(CoopEnemyFormsGame::WorldVerb(verb::kInterruptDrown));  // (the game's own request still runs: OnRequest)
+    Driver d(Row("CoopForm_Wolfos"));
+    Run(d, LinkPad(0.0f), 1, 5);
+    // Stick at rest: the Drown plays on, nothing asked.
+    CHECK(NoNewAsk(d, LinkPad(0.0f), 6, Slot{verb::kInterruptDrown, true}));
+    // Stick held: Walk is asked, every frame the slot is still on the Drown.
+    for (std::uint64_t f = 7; f <= 12; ++f) {
+        const auto m = d.Step(LinkPad(0.5f), f, Slot{verb::kInterruptDrown, true});
+        REQUIRE(m);
+        CHECK(m->verb == verb::kWalk);
+        d.Answer(true, f);
+    }
+    // Another world verb (Fall) with the stick held: still nothing asked.
+    CHECK(NoNewAsk(d, LinkPad(0.5f), 13, Slot{33, true}));
+}
+
 TEST_CASE("form move P1 M3: strip / pause menu / text / cutscene turning on with the stick held: one Wait, no more") {
     for (const char* state : {"strip", "pause menu", "text", "cutscene"}) {
         CAPTURE(state);  // (each reaches the Driver as Pad::no_input)
