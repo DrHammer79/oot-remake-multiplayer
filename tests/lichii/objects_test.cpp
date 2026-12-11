@@ -357,7 +357,7 @@ TEST_CASE("objects: another player's hit our boss refused as a replay goes to it
     CHECK(owner.BossHitsStepped() == 1);
 }
 
-TEST_CASE("objects: a boss copy's refused owner hit is still never given here (the owner judges)") {
+TEST_CASE("objects: a boss copy's refused owner hit gives only the owner's life to its Life step (issue 403)") {
     const std::string kBoss = "Enemy_DungeonBoss_Gohma";
     Sync copy;
     copy.SetHurt(true);
@@ -374,8 +374,12 @@ TEST_CASE("objects: a boss copy's refused owner hit is still never given here (t
     REQUIRE(step.writes.size() == 1);
     CHECK_FALSE(step.writes[0].direct);
     step = Tick(copy, 600 * kMs, {Enemy(0x100, 0x11, 21, 0.0f, kBoss)});
-    CHECK(step.writes.empty());
-    CHECK(copy.BossHitsStepped() == 0);
+    // (the owner judged the hit: its life, never a hurt nor a direct hit of ours)
+    REQUIRE(step.writes.size() == 1);
+    CHECK(step.writes[0].life == 19);
+    CHECK(step.writes[0].hurt == 0);
+    CHECK_FALSE(step.writes[0].direct);
+    CHECK(copy.BossHitsStepped() == 1);
 }
 
 namespace {
@@ -8386,7 +8390,9 @@ TEST_CASE("objects: a boss copy's stand-in hit shows again after the owner's lif
     int again = 0;
     for (int i = 1; i <= 5; ++i) {  // and once only, as before
         copy.Receive(s);
-        again += static_cast<int>(Tick(copy, (26000 + 600 * i) * kMs, {Enemy(0x100, 0x11, 21, 0.0f, kBoss)}).writes.size());
+        for (const auto& w : Tick(copy, (26000 + 600 * i) * kMs, {Enemy(0x100, 0x11, 21, 0.0f, kBoss)}).writes) {
+            again += w.hurt > 0 || w.life != 17 ? 1 : 0;  // (issue 403: the owner's life given once is no hit)
+        }
     }
     CHECK(again == 0);
 }
@@ -8642,12 +8648,43 @@ TEST_CASE("objects: a boss copy replays the owner's stand-in hit once per drop o
     int again = 0;
     for (int i = 1; i <= 20; ++i) {   // refused; the owner's samples go on at 17
         copy.Receive(s);
-        again += static_cast<int>(Tick(copy, (100 + 600 * i) * kMs, {Enemy(0x100, 0x11, 21, 0.0f, kBoss)}).writes.size());
+        for (const auto& w : Tick(copy, (100 + 600 * i) * kMs, {Enemy(0x100, 0x11, 21, 0.0f, kBoss)}).writes) {
+            // (issue 403: the refused hit's end gives the owner's life to its Life step once, no hit)
+            again += w.hurt > 0 || w.life != 17 ? 1 : 0;
+        }
     }
     CHECK(again == 0);
     s.state.life = proto::ObjectLife{14, 21};   // a new hit in the owner's game: replayed once again
     copy.Receive(s);
     CHECK(Tick(copy, 13000 * kMs, {Enemy(0x100, 0x11, 21, 0.0f, kBoss)}).writes.size() == 1);
+}
+
+TEST_CASE("objects: issue 403: a boss copy that joined mid fight takes its owner's lower life through its Life step") {
+    // A guest who rejoined during Queen Gohma's fight saw her at full life (21) while the host's had 18. The owner's
+    // samples carry no new hit record, the stand-in hit is refused, and it is never asked again for that life.
+    const std::string kBoss = "Enemy_DungeonBoss_Gohma";
+    const auto body = [&kBoss](std::int32_t life) { return Enemy(0x100, 0x11, life, 0.0f, kBoss); };
+    Sync copy;
+    copy.SetHurt(true);
+    Tick(copy, 0, {body(21)});
+    const proto::ObjectId id = *copy.IdOf(0x100);
+    Own(copy, id, 2, 1);  // player 2's; we are player 1
+    copy.Receive(LifeSample(id, 18, 21));
+    auto step = Tick(copy, 100 * kMs, {body(21)});
+    REQUIRE(step.writes.size() == 1);  // the stand-in hit
+    CHECK(step.writes[0].hurt == 3);
+    // Refused: the owner's life goes to its own Life step as a life (no hit, never a direct hurt sent as ours).
+    copy.Receive(LifeSample(id, 18, 21));
+    step = Tick(copy, 700 * kMs, {body(21)});
+    REQUIRE(step.writes.size() == 1);
+    CHECK(step.writes[0].life == 18);
+    CHECK(step.writes[0].hurt == 0);
+    CHECK_FALSE(step.writes[0].direct);
+    // Its game took it: no hit of ours is sent for that fall.
+    copy.Receive(LifeSample(id, 18, 21));
+    step = Tick(copy, 800 * kMs, {body(18)});
+    CHECK(All<proto::Damage>(step).empty());
+    CHECK(step.writes.empty());
 }
 
 // Native puppets phase 2 (coop_bomb_share.h): a HANDOVER_ASK for one of the
