@@ -3877,6 +3877,13 @@ void Session::run_ownership(std::uint64_t now_us) {
     // which an event never ends) move it then.
     if (o.boss && plays_event(o)) {
       ++stats_.boss_kept_in_event;
+      o.event_hold_until = now_us + config_.boss_after_event_hold_us;
+      o.candidate.reset();
+      continue;
+    }
+    // NEXT2-54: just out of that event (her fight's first moves, no hit yet) she stays too (boss_after_event_hold_us).
+    if (o.boss && now_us < o.event_hold_until) {
+      ++stats_.boss_kept_after_event;
       o.candidate.reset();
       continue;
     }

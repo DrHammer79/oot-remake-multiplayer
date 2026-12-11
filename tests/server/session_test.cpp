@@ -8985,7 +8985,7 @@ TEST_CASE("row 303: no finder hand-over out of the pre-battle wait, nor to a gam
   }
 }
 
-TEST_CASE("issue 150: a boss in its owner's intro is not asked away by a chase or a nearer player") {
+TEST_CASE("issue 150: a boss in its owner's intro, and just after it, is not asked away by a chase or a nearer player") {
   SessionConfig config = quiet_config();
   // lane-2 NEXT2-47: player 1's Link found Gohma and its game plays her intro (C01..C03, out of a fight: her
   // ceiling wait had stalled); player 2 stands nearer and its copy claims her. Before: 'a copy chased its own
@@ -9006,10 +9006,19 @@ TEST_CASE("issue 150: a boss in its owner's intro is not asked away by a chase o
   CHECK(h.asks() == 0);
   CHECK(h.session.stats().handover_chased == 0);
   CHECK(h.session.stats().boss_kept_in_event > 0);
-  // Her intro ended (her fight's first move, no fight state yet): the chase rule applies again.
+  // Her intro ended (her fight's first move, no fight state yet). Lane-2 NEXT2-54: the chase rule took her at once,
+  // to a game whose copy had run its own AI through the event (still in her ceiling wait): its AI chose again from
+  // there, both games played her find event again and her first attack came after the 40 s watch. She stays with
+  // the owner whose game began her fight for boss_after_event_hold_us; then the chase rule applies again.
   intro.animation = Animation{"Walk_Start", 1.0f, 1.0f};
+  for (std::uint64_t t = 0; t + 250'000 < config.boss_after_event_hold_us; t += 250'000) {
+    h.receive(1, ObjectSample{0, placed(7), 0, intro}, kChannelObjectSamples);
+    h.run(250'000);
+  }
+  CHECK(h.asks() == 0);
+  CHECK(h.session.stats().boss_kept_after_event > 0);
   h.receive(1, ObjectSample{0, placed(7), 0, intro}, kChannelObjectSamples);
-  h.run(250'000);
+  h.run(2 * 250'000);
   CHECK(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
 }
 
