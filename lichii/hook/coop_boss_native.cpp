@@ -1110,6 +1110,20 @@ void Table::NoteGameAsk(Entry& e, const Request& request) {
     e.game_asks[Get<std::int32_t>(request, addr::kReqSlot)] = {Get<std::int32_t>(request, addr::kReqVerb), steps_};
 }
 
+namespace {
+// fix-enemy-move-heal-giveup-0141: the game's own record of the move the copy's body is in: the action verb of the
+// slot at BSA +0x54 (ActionVerbAt, the word main+0x507be0's queries read). Only for a plain or unknown variation: a
+// named one (a plug) runs under the same verb as its other variations, and the verb alone cannot tell them apart.
+bool SlotRuns(CoopPuppet::Guest& guest, std::uint64_t bsa, std::int32_t slot, std::int32_t verb,
+              const std::optional<std::string>& variant) {
+    if (slot < 0 || static_cast<std::size_t>(slot) >= addr::kBsaActionSlots || (variant && !variant->empty())) {
+        return false;
+    }
+    std::int32_t now = -1;
+    return guest.Read(addr::ActionVerbAt(bsa, static_cast<std::size_t>(slot)), &now, sizeof now) && now == verb;
+}
+}  // namespace
+
 bool HoldsOwnStarts(std::string_view name) {
     return name == "Enemy_DungeonBoss_Twinrova";
 }
@@ -1123,7 +1137,7 @@ bool Table::OwnerMoveWaits(const Entry& e, std::int32_t slot) const {
     return a != nullptr && a->slot == slot;
 }
 
-bool Table::OwnRunsDue(const Entry& e) const {
+bool Table::PutStateDue(const Entry& e) const {
     if (e.asking != Entry::Asking::due || e.due.empty() || !e.put_action) {
         return false;
     }
@@ -1132,9 +1146,15 @@ bool Table::OwnRunsDue(const Entry& e) const {
     if (a == nullptr || a->slot != e.put_action->slot || a->verb != e.put_action->verb || d.variant != e.put_variant) {
         return false;  // (own asks are let through only for put_action in its variation: another move is not running)
     }
-    if (!d.resync && (a->changed || (a->flags & addr::kReqStartOver) != 0)) {
-        return false;  // the owner's new start of it: asked again next frame (row 211), its repeat held (OwnerMoveWaits)
+    // the owner's new start of it: asked again next frame (row 211), its repeat held (OwnerMoveWaits)
+    return d.resync || (!a->changed && (a->flags & addr::kReqStartOver) == 0);
+}
+
+bool Table::OwnRunsDue(const Entry& e) const {
+    if (!PutStateDue(e)) {
+        return false;
     }
+    const auto* a = std::get_if<BossAction>(&e.due.front().change.what);
     const auto own = e.own_moves.find(a->slot);
     return own != e.own_moves.end() && own->second.first == a->verb && steps_ - own->second.second <= 1;
 }
@@ -2273,11 +2293,37 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
             // and its variation, which the game runs): the copy is in the owner's move, nothing to heal.
             e.put_taken = true;
             ++counts_.heal_own_runs;
+        } else if (e.busy_step != steps_ &&
+                   SlotRuns(guest, bsa, e.put_action->slot, e.put_action->verb, e.put_variant)) {
+            // fix-enemy-move-heal-giveup-0141: the game's record says its slot runs this verb (whatever request put it
+            // there, one our wraps saw or not): the copy is in the owner's move, nothing to heal. Not in a step whose
+            // ask was answered busy: +0x54 still holds the verb from before the request that took the slot.
+            e.put_taken = true;
+            ++counts_.heal_slot_runs;
         } else if (e.heal_tries == kHealTries) {
             ++e.heal_tries;  // (said once)
             ++counts_.heal_given_up;
+            // fix-enemy-move-heal-giveup-0141: what was there instead (few values, so the problem report's counts
+            // still group the line): the verb its slot runs, its AI's asks in that slot.
+            std::int32_t runs = -1;
+            if (e.put_action->slot >= 0 && static_cast<std::size_t>(e.put_action->slot) < addr::kBsaActionSlots) {
+                guest.Read(addr::ActionVerbAt(bsa, static_cast<std::size_t>(e.put_action->slot)), &runs, sizeof runs);
+            }
+            const auto own_ask = e.own_moves.find(e.put_action->slot);
+            const auto game_ask = e.game_asks.find(e.put_action->slot);
+            const std::string own_run =
+                own_ask == e.own_moves.end() || own_ask->second.first != e.put_action->verb ? "none"
+                : steps_ - own_ask->second.second <= kOwnMoveSteps                         ? "recent"
+                                                                                            : "old";
+            const std::string last_ask =
+                game_ask == e.game_asks.end()
+                    ? std::string("none")
+                    : "verb " + std::to_string(game_ask->second.first) +
+                          (steps_ - game_ask->second.second <= kOwnMoveSteps ? " recent" : " old");
             Note(e.name + ": the owner's move (verb " + std::to_string(e.wanted->action->verb) + ") was asked again " +
-                 std::to_string(kHealTries) + " times, not taken: left until its next change");
+                 std::to_string(kHealTries) + " times, not taken: left until its next change (its slot runs verb " +
+                 std::to_string(runs) + ", its AI's own run of it: " + own_run + ", its AI's last ask there: " +
+                 last_ask + ")");
         } else if (e.heal_tries < kHealTries && steps_ >= e.heal_step) {
             ++e.heal_tries;
             e.heal_step = steps_ + kHealSteps;
@@ -2369,6 +2415,21 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
             break;
         case Pending::action: {
             Entry* e = Find(pending_bsa_);
+            if (e != nullptr && result == addr::kActionSlotBusy && PutStateDue(*e) && !OwnRunsDue(*e) &&
+                SlotRuns(guest, pending_bsa_, e->put_action->slot, e->put_action->verb, e->put_variant)) {
+                // fix-enemy-move-heal-giveup-0141: a request we never saw (or an own ask not in own_moves) filled the
+                // slot, and the game's record says that slot runs this very verb. Not said, not retried, but NOT taken
+                // yet: +0x54 is the verb before this frame's request (the accept path only marks the record +0x7c; the
+                // BSA update main+0xcb9c0 applies it), and that request may be another move. The heal (StepOne) reads
+                // the slot again after the update: still this verb = taken there (heal_slot_runs), else it heals.
+                ++counts_.action_busy_slot_runs;
+                e->busy_asks = 0;
+                e->busy_step = steps_;  // (the heal does not read the slot again in this step: still the old verb)
+                e->put_taken = false;
+                ++counts_.action_applied;
+                Made(true);
+                break;
+            }
             if (e != nullptr && result == addr::kActionSlotBusy && OwnRunsDue(*e)) {
                 // fix-enemy-move-not-taken-0141: the slot was taken this frame by the copy's own AI asking this very
                 // move on (OnActionVerb lets that repeat through: the game runs it): the owner's move runs, taken.
