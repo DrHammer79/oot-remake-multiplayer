@@ -209,12 +209,33 @@ TEST_CASE("voice: the tip when voice chat is turned on names the mode and where 
     s.mode = coop::voice::Mode::off;
     CHECK(TurnedOnTip(s).empty());   // off: no tip
     s.mode = coop::voice::Mode::open_mic;
-    CHECK(TurnedOnTip(s) == "Voice chat on: open mic (change to push-to-talk in Settings)");
+    // (design-voice-linux P2: open mic's echo is the speakers' sound coming back, so the tip says headphones)
+    CHECK(TurnedOnTip(s) == "Voice chat on: open mic (on speakers use headphones, or push to talk in Settings)");
     s.mode = coop::voice::Mode::push_to_talk;
     CHECK(TurnedOnTip(s) == "Voice chat on: hold V to talk (change to open mic in Settings)");
     s.key = 0x14;   // Caps Lock: no letter to name
     CHECK(TurnedOnTip(s).find("hold the push-to-talk key") != std::string::npos);
     CHECK(KeyName('7') == "7");
+}
+
+TEST_CASE("voice: local co-op on one PC: voice only in game 1 (design-voice-linux P2)") {
+    Settings open;
+    open.mode = coop::voice::Mode::open_mic;
+    CHECK(ForLocalSeat(open, 0).mode == coop::voice::Mode::open_mic);   // not a local seat: as set
+    CHECK(ForLocalSeat(open, 1).mode == coop::voice::Mode::open_mic);   // game 1: as set
+    for (int player = 2; player <= 9; ++player) {
+        const Settings seat = ForLocalSeat(open, player);
+        CHECK(seat.mode == coop::voice::Mode::off);           // games 2..N: off, whatever the file says
+        CHECK_FALSE(MicWanted(seat, true, true, true));       // never a microphone
+        CHECK(EngineSettings(seat, true).deafened);           // nobody heard (game 1 plays the voices)
+        CHECK(TurnedOnTip(seat).empty());                     // and no tip
+    }
+    Settings ptt = open;
+    ptt.mode = coop::voice::Mode::push_to_talk;
+    ptt.key = 'B';
+    const Settings seat = ForLocalSeat(ptt, 3);
+    CHECK(seat.key == 'B');                                   // only the mode changes
+    CHECK(seat.mode == coop::voice::Mode::off);
 }
 
 TEST_CASE("voice: the HUD icon: none while voice is off, muted wins, lit while talking, ours dim when quiet") {
