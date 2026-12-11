@@ -1428,7 +1428,7 @@ attacked in either game, and a hit did nothing.
 **Rule.** A boss whose owner's last sample plays an event's animation (`anim::IsEvent`: her `C01-...`, an `AS-C..`
 cut) at a life above 0 stays with that owner: no near rule and no chase moves it (`Session::plays_event`, stat
 `boss_kept_in_event`). The rules before it still apply: an owner that stands still, leaves, loads or has not begun the
-fight gives it on. Her first fight move (`Walk_Start`) ends the hold.
+fight gives it on. Her first fight move (`Walk_Start`) ends the hold (but see NEXT2-54 below).
 
 **Tests.** `session_test` (issue 150: no chase hand-over during `C01`; the chase asks once `Walk_Start` comes).
 
@@ -1439,6 +1439,15 @@ to A. A's AI went on from her ceiling find: she walked off and stood, no turn, n
 animation (`anim::IsEvent`) says nothing in `BossPreBattle` (unknown, as no animation read): a copy that only mirrors the
 owner's intro stays unready, the server keeps her with the game whose intro began the fight, and a copy is ready once
 it follows a fight move (`Walk_Start`, `Walk`, ...). Test: `objects_test` (BossPreBattle, issue 150 lines).
+
+**Then (lane-2 NEXT2-54): the chase came right after the owner's event.** B owned her, and B's Link found her (her
+find event, `InsideTheDekuTree_BossAppear`, about 23 s). Her first move after it (`Walk_Start`) ended the hold above, and
+no hit had marked a fight yet, so the chase rule gave her to A at once. A's copy had run its own AI through B's event
+(`the copy runs its own`) and was still in her ceiling wait: A's AI chose again from there (row 149), A's game played
+her find event again, then B's copy did the same, and her first attack came after about 70 s, past the 40 s watch. Now
+she stays with that owner for `boss_after_event_hold_us` (15 s) after its event too (stat `boss_kept_after_event`). Her
+first attack's end then passes her on by a turn. Test: `session_test` (issue 150: no hand-over during `C01` or within
+the hold after it; the chase asks once the hold has passed).
 
 ## Leftover boss keys: who writes them (boss-sync-complete phase 5, read only, 0.14.1)
 
