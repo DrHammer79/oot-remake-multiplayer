@@ -446,6 +446,16 @@ non-members, and the game runs that event exactly as in solo.
 If an event breaks when the world runs (a script that needs a frozen world), its name goes in the kept table: one line,
 same mechanism.
 
+### A map change asked under a menu
+
+While the world runs under a menu, the game's map change event (`Dm_SY_BancChangeGo`: a loading zone, Longshot's
+teleport, `/teleport`, the down-but-not-out respawn) is refused at the request (`CoopPauseWorld::RefuseMapChangeUnderMenu`,
+the request wrap answers "not taken"); its asker asks again once the menu is shut. Run under the open menu it ended
+in about 1 s with no load, and the player was left on a black screen with no position (NEXT2-101, an adult teleport
+from the Fire Temple with the Multiplayer > Game rules > Difficulty page open). In solo the menu's hold keeps such an
+event waiting until the menu shuts. Log: `coop: pause world: the map change event Dm_SY_BancChangeGo is refused while
+the world runs under a menu`.
+
 ### What still stops a player's world in a session
 
 Scene loads, warps (their stop is the load: `WarpPause`), room resets, Game Over, Farore's Wind, the title and the
