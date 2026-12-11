@@ -57,7 +57,9 @@ Two ways were weighed:
    moves the enemy to the Villain with the existing hand-over (state carried, epoch +1), locks its owner, and sends
    `POSSESS_STATE` (583) possessed to everyone.
 2. **The Villain's game** (now the owner):
-   - starts its form of the enemy's kind (kill gate skipped in this mode) at the enemy's place, not Link's; the form's
+   - starts its form of the enemy's kind (kill gate skipped in this mode) at the enemy's place, not Link's, whatever
+     Mods > Enemy forms says (the mode owns its forms: `CoopEnemyForms::FormRuns`; the switch still decides the
+     player's own forms, the left stick press and the strip); the form's
      Life is set to the enemy's life plus the host's bonus life (a share of the enemy's own max life, both in that
      enemy's own Life units; human answer 8), each as the difficulty has them (`coop_hv_life.h`): a plain enemy's hits
      are shrunk by the difficulty, a form's are not, so the form is given the longer life and is never weaker than the
@@ -69,7 +71,8 @@ Two ways were weighed:
      requester bit in the no-hit map) **[game]: do they also stop its attack sensors?**;
    - carries the hidden real enemy with the form: whenever they are apart it is put at the form's place with the
      physics-aware setter (main+0x4c6580), so it stays loaded as far as the form walks and dies or comes back there
-     (no leash, human 2026-12-08) **[game, U10]**.
+     (no leash, human 2026-12-08) **[game, U10]**. A form that never starts (5 s, for example with Enemy forms off)
+     puts the enemy back where it was taken, never at the spirit's place (lane NEXT2-114: a Moblin put under the floor).
    - Link: the form anchor as today (hidden, no hit, carried).
 3. **Every other game** hides its copy of that enemy the same way (from `POSSESS_STATE`, object id) and shows the
    Villain's Foe copy (PvP is on between the two sides, below). Its Link copy of the Villain stays hidden (it already is
@@ -255,8 +258,9 @@ Hard or not possible now, and why:
 
 ### Taking, leaving and switching a mob
 
-- **Take**: run into an enemy of a possessable kind (touch reach above). Refused (reason in `POSSESS_STATE`, one
-  banner line) when: not a Villain, the mode is off, cooldown, the enemy is not a possessable kind, is a boss, a
+- **Take**: run into an enemy of a possessable kind (touch reach above). Refused (reason in `POSSESS_STATE`; the
+  Villain gets one chat line naming the reason and the wait left, "Not taken: Enemy_Moblin (wait after the last take,
+  2.5 s left)", and the log says the reason's number and name) when: not a Villain, the mode is off, cooldown, the enemy is not a possessable kind, is a boss, a
   group member or root, is already possessed, is dead, is in another scene, is more than 4 m away (the server's allowance
   for lag), or the Villain is paused, loading, down or in an event, or is in a boss room whose fight runs (nothing
   there is takeable), or the enemy is within "No takes near a Hero" metres (6) of a Hero
