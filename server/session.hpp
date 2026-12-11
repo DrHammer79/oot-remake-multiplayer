@@ -1047,6 +1047,11 @@ class Session {
     // design-boss-part-targets S1: its attack ends since its last change of owner (reset by change_owner and by a
     // new epoch in its samples), for an own part's rotation (the root's turn_rule count).
     std::uint32_t attack_ends = 0;
+    // design-boss-part-targets 6a: a group root's owner says a joined order is out to its parts (object_state::
+    // parts_join, its latest sample of this epoch; a new owner's first sample says it again). join_hold: set with it,
+    // cleared once the bit is gone and no own part of the root is mid-attack (the parts' rotation waits for that).
+    bool parts_join = false;
+    bool join_hold = false;
     // Row 215: its finish was logged (a boss root at life 0 or in its death, kept by its owner's game); cleared
     // when it is no longer in one (a refill for its next phase), so the next finish logs again.
     bool finish_noted = false;

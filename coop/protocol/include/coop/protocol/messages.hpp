@@ -59,7 +59,7 @@ namespace coop::protocol {
 // 24 (on top of #363's 23): Heroes vs Villains (SIDE_PICK 580 to ROUND_STATE 584, docs/heroes-villains.md). An older
 // game would skip POSSESS_STATE and keep showing, and fighting, an enemy a Villain has taken, and an older server would
 // not keep sides apart in PvP, so mixed versions are refused at HELLO.
-inline constexpr std::uint16_t kProtocolVersion = 24;
+inline constexpr std::uint16_t kProtocolVersion = 25;
 // A public game (anyone joins without typing a password) lists itself on the relay's room list with this bit
 // on top of kProtocolVersion; the relay repeats the version as given. A listing without it is a private game
 // (or an older kit's): the joiner asks for the host's password and never tries the public one on it.
@@ -1183,6 +1183,11 @@ inline constexpr std::uint8_t attacking = 1u << 4;
 // The sender reads attacks (the bit above means something): set on every sample of an enemy whose BSA it reads.
 // Turns only for enemies whose owner sets it, so an older owner's boss keeps its one owner.
 inline constexpr std::uint8_t attack_read = 1u << 5;
+// design-boss-part-targets 6a (protocol 25): on a group root's samples, its owner's game has a joined order out to
+// its parts (Bongo Bongo's two-hand order, the clap: both hands must run in one game). The server then gives every
+// own part of that root (object_group::own_owner) to the root's owner and holds the parts' rotation until the bit is
+// gone and no part is mid-attack (server/boss_parts.hpp). An older server ignores the bit (no join).
+inline constexpr std::uint8_t parts_join = 1u << 6;
 }  // namespace object_state
 
 // Issue 150 (protocol 10): one more AS slot of the owner's actor than slot 0

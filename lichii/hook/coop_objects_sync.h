@@ -146,6 +146,9 @@ struct Seen {
     // Boss turns (0.11.8): an enemy's attack as its own game says (CoopBossNative::AttackFlagsAt: its BSA's current
     // action verb attribute Attack). nullopt: not read (no BSA, not an enemy).
     std::optional<bool> attacking;
+    // design-boss-part-targets 6a: one of ours whose game has a joined order out to its parts (CoopBrainState
+    // Table::PartsJoin: Bongo Bongo's clap); object_state::parts_join in its samples.
+    bool parts_join = false;
     // Row 344: its model's stun look as its game draws it (CoopColors::ReadStun), only when not 0.
     std::optional<coop::protocol::ObjectLook> look;
     // Where a boss copy's own new hit landed (its game's hit record, +0x27c; IsBoss only, never one we replayed,
@@ -1715,6 +1718,7 @@ private:
         std::vector<coop::protocol::SlotAnimation> slots;  // issue 150: a boss's, as last read
         std::optional<coop::protocol::BossBsa> bsa;         // native boss sync: ours, as last read
         std::optional<bool> attacking;                       // boss turns: its game's Attack attribute (Seen)
+        bool parts_join = false;                             // 6a: its joined order is out (Seen)
         bool rally_held = false;                             // row 211: attacking only for its rally ball (said once)
         std::optional<coop::protocol::BossBsa> bsa_in;      // native boss sync: a copy's, the owner's latest
         std::optional<coop::protocol::BossVariants> variants;     // row 222 part 2: ours, with bsa

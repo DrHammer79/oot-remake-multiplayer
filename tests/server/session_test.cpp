@@ -10297,6 +10297,83 @@ TEST_CASE("bpt S1: a Twinrova sister with 3 players moves only after 4 attack en
   CHECK(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(9), 0, 3}});
 }
 
+// design-boss-part-targets 6a: a joined attack. The body's owner's game sets object_state::parts_join on the body's
+// samples while its two-hand order (the clap) is out; every own part goes to the body's owner and stays until the
+// bit is gone and no part is mid-attack.
+namespace {
+ObjectState join_state(bool join) {
+  ObjectState s = state_at(0, 11);
+  if (join) s.state = object_state::parts_join;
+  return s;
+}
+}  // namespace
+
+TEST_CASE("bpt 6a: the join bit sends both own hands to the body's owner, holds them, and lets them go after") {
+  std::vector<std::string> lines;
+  RotationHarness h("Enemy_DungeonBoss_BongoBongo", false, true, rotation_config(&lines));
+  // Without the bit (an older game never sets it): S1 spreads the hands, one each.
+  h.run(250'000);
+  REQUIRE(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(8), 0, 2}});
+  h.answer(1, placed(8), 0);
+  REQUIRE(h.session.object_owner(placed(8)) == owned(2, 1));
+  h.clear();
+  h.run(2 * kSecond);
+  CHECK(h.asks() == 0);
+  // The clap order is out in player 1's game (the body's owner): player 2's hand comes over.
+  h.receive(1, ObjectSample{0, placed(7), 0, join_state(true)}, kChannelObjectSamples);
+  h.run(250'000);
+  CHECK(messages_to<HandoverAsk>(h, 2) == std::vector<HandoverAsk>{{placed(8), 1, 1}});
+  CHECK(std::count(lines.begin(), lines.end(),
+                   "boss part: Enemy_DungeonBoss_BongoBongo part a part -> player 1 (joined attack)") == 1);
+  h.answer(2, placed(8), 1);
+  REQUIRE(h.session.object_owner(placed(8)) == owned(1, 2));
+  h.clear();
+  // Held while the bit is on: no even out (player 1 holds both, player 2 none), no rotation at a hand's attack end.
+  h.run(5 * kSecond);
+  h.part_attack_ends(1, placed(9), 0);
+  h.run(250'000);
+  CHECK(h.asks() == 0);
+  // The clap: both hands attack; the bit goes, a hand is still mid-attack: still held.
+  h.receive(1, ObjectSample{0, placed(9), 0, attack_state(3, true)}, kChannelObjectSamples);
+  h.receive(1, ObjectSample{0, placed(7), 0, join_state(false)}, kChannelObjectSamples);
+  h.run(250'000);
+  CHECK(h.asks() == 0);
+  // Its attack ends: the hold is over and S1 spreads them again.
+  h.receive(1, ObjectSample{0, placed(9), 0, attack_state(3, false)}, kChannelObjectSamples);
+  h.run(250'000);
+  CHECK(messages_to<HandoverAsk>(h, 1).size() == 1);
+}
+
+TEST_CASE("bpt 6a: a hand mid-attack is not pulled by a join: it comes once its attack ends") {
+  RotationHarness h("Enemy_DungeonBoss_BongoBongo", true, true, rotation_config());
+  h.run(250'000);
+  REQUIRE(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(8), 0, 2}});
+  h.answer(1, placed(8), 0);
+  h.clear();
+  // 3 players: the hand on player 2 is in an attack when the clap order comes out in player 1's game.
+  h.receive(2, ObjectSample{0, placed(8), 1, attack_state(3, true)}, kChannelObjectSamples);
+  h.receive(1, ObjectSample{0, placed(7), 0, join_state(true)}, kChannelObjectSamples);
+  h.run(250'000);
+  CHECK(h.asks() == 0);
+  h.receive(2, ObjectSample{0, placed(8), 1, attack_state(3, false)}, kChannelObjectSamples);
+  h.run(250'000);
+  CHECK(messages_to<HandoverAsk>(h, 2) == std::vector<HandoverAsk>{{placed(8), 1, 1}});
+  CHECK(messages_to<HandoverAsk>(h, 3).empty());  // player 3 holds none: nothing to pull
+}
+
+TEST_CASE("bpt 6a: with the hands still plain parts (dev's Bongo Bongo) the bit changes nothing") {
+  // 6b makes the hands own_owner parts; until then they follow the body's owner, bit or no bit.
+  PartHarness h(object_group::boss);
+  h.run(2 * kSecond);
+  const auto before = h.asks();
+  h.receive(1, ObjectSample{0, placed(7), 0, join_state(true)}, kChannelObjectSamples);
+  h.run(2 * kSecond);
+  CHECK(h.asks() == before);
+  CHECK(h.session.stats().boss_part_moves == 0);
+  CHECK(h.session.object_owner(placed(8)) == owned(1, 0));
+  CHECK(h.session.object_owner(placed(9)) == owned(1, 0));
+}
+
 // design-boss-part-targets phase 4 (issue #150): Koume and Kotake as the hook sends them, own_owner parts of the
 // battle manager (object_presence::battle_manager: orders_root, row 222).
 namespace {

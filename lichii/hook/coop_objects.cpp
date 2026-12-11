@@ -6333,6 +6333,7 @@ private:
                 if (const auto brain = CoopBrainState::TheTable().OwnerBoard(a)) {
                     s.brain = CoopBrainState::ToKeyed(*brain);
                 }
+                s.parts_join = CoopBrainState::TheTable().PartsJoin(a);  // design-boss-part-targets 6a
                 if (IsBossOrPart(s.name)) {
                     s.hit_ours.reset();  // issue 133: whose hit is for plain enemies (bosses: NewOwnHitAt, their sync)
                     s.slots = OtherSlots(r, a);  // issue 150

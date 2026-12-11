@@ -2038,6 +2038,23 @@ TEST_CASE("bad object groups are refused") {
   CHECK(encode(ObjectGroup{0, {{a, c, 0}, {a, a, 0}}}, out) == Error::bad_value);  // a member twice
   CHECK(encode(ObjectGroup{0, {{a, c, 4}}}, out) == Error::bad_value);           // an unknown flag
   Bytes own;
+  // 6a: object_state::parts_join (bit 6) rides in the state byte and comes back on decode (protocol 25); an older
+  // reader keeps the byte as it is (no check on the state's bits), so a protocol 24 server relays it and never joins.
+  CHECK(kProtocolVersion >= 25);
+  CHECK(object_state::parts_join == 0x40);
+  {
+    ObjectState js;
+    js.time.server_time_us = 5;
+    js.state = static_cast<std::uint8_t>(object_state::parts_join | object_state::attack_read);
+    Message js_back;
+    REQUIRE(decode(must_encode(ObjectSample{0, a, 3, js}), js_back) == Error::none);
+    const auto* sample = std::get_if<ObjectSample>(&js_back);
+    REQUIRE(sample != nullptr);
+    CHECK(sample->state.state == js.state);
+    js.state = object_state::attack_read;  // an older game: the bit never set
+    REQUIRE(decode(must_encode(ObjectSample{0, a, 3, js}), js_back) == Error::none);
+    CHECK((std::get<ObjectSample>(js_back).state.state.value_or(0) & object_state::parts_join) == 0);
+  }
   // own_owner (SH5) is a bit a protocol 20 reader refuses with its whole message: it needs protocol 21.
   CHECK(kProtocolVersion >= 21);
   CHECK(encode(ObjectGroup{0, {{a, c, object_group::boss | object_group::own_owner}}}, own) == Error::none);  // SH5
