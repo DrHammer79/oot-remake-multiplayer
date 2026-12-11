@@ -803,3 +803,67 @@ TEST_CASE("host menu: the autotest's in-game host reads PORT:PASSWORD and nothin
   CHECK_FALSE(CoopHostMenu::ParseTestHost("27520:" + std::string(65, 'p')));
   CHECK(std::string(CoopHostMenu::kTestHostEnv) == "LICHII_COOP_TEST_HOST");
 }
+
+// Rows 608/610: Stop hosting / Leave in the Multiplayer menu froze the game 201 ms: Leave joined the host thread,
+// which serves 200 ms after our own client's goodbye, on the game's thread under CoopPause's g_mutex. LeaveSoon only
+// asks; the next start's thread waits for the old one, so the port is never bound twice.
+TEST_CASE("host menu: LeaveSoon returns at once, and Host right after starts only once the old goodbye is out") {
+    EnetLife enet;
+    Game game;
+    std::atomic<int> disconnects_at_second_connect{-1};
+    CoopHostMenu::Hooks h = game.hooks();
+    h.connect = [&](const Target& t) {
+        std::lock_guard lock(game.mutex);
+        game.asked = t;
+        if (++game.connects == 2) disconnects_at_second_connect = game.disconnects.load();
+        return true;
+    };
+    CoopHostMenu::Menu menu(std::move(h));
+    HosCoopHostOptions o = host_options();
+    REQUIRE(menu.HostStart(&o) == 1);
+    REQUIRE(wait_for([&] { return status_of(menu).state == HOS_COOP_HOSTING && game.target().has_value(); }, 3000));
+
+    using clock = std::chrono::steady_clock;
+    const auto ms_since = [](clock::time_point t) {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(clock::now() - t).count();
+    };
+    const auto left = clock::now();
+    menu.LeaveSoon();
+    CHECK(ms_since(left) < 20);
+    CHECK(status_of(menu).state == HOS_COOP_IDLE);
+
+    const auto again = clock::now();
+    REQUIRE(menu.HostStart(&o) == 1);  // the same port
+    CHECK(ms_since(again) < 20);
+    REQUIRE(wait_for([&] {
+        std::lock_guard lock(game.mutex);
+        return game.connects == 2;
+    }, 3000));
+    CHECK(ms_since(left) >= 150);                  // the old session served its goodbye first
+    CHECK(disconnects_at_second_connect == 1);     // and its disconnect came before this connect, once
+    REQUIRE(wait_for([&] { return status_of(menu).state == HOS_COOP_HOSTING; }, 3000));
+    CHECK(status_of(menu).port == o.port);         // bound: the old server was closed first
+
+    menu.LeaveSoon();
+    menu.LeaveSoon();  // twice is fine
+    menu.Leave();      // waits for the end
+    CHECK(game.disconnects == 2);
+    CHECK(status_of(menu).state == HOS_COOP_IDLE);
+}
+
+TEST_CASE("host menu: a Host stopped before the old session ended never starts") {
+    EnetLife enet;
+    Game game;
+    CoopHostMenu::Menu menu(game.hooks());
+    HosCoopHostOptions o = host_options();
+    REQUIRE(menu.HostStart(&o) == 1);
+    REQUIRE(wait_for([&] { return status_of(menu).state == HOS_COOP_HOSTING && game.target().has_value(); }, 3000));
+    menu.LeaveSoon();
+    REQUIRE(menu.HostStart(&o) == 1);
+    menu.LeaveSoon();   // (the old one is still saying goodbye)
+    CHECK(status_of(menu).state == HOS_COOP_IDLE);
+    menu.Leave();
+    CHECK(game.connects == 1);
+    CHECK(game.disconnects == 1);
+    CHECK(status_of(menu).state == HOS_COOP_IDLE);
+}
