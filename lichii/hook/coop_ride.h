@@ -182,8 +182,9 @@ void Frame(Core::System& system, std::uint64_t main_base, coop::host::Session* s
 void OnEvent(const coop::net::Event& event);
 
 // Whether our Link rides now: his main AS command is a horse one (coop::host::activity_of, the same read Frame sends
-// PLAYER_RIDE by), as the last Frame saw it. Any thread (the play-test state). None: no Frame yet, no animation read
-// in the last one, or the ride module is off (LICHII_COOP_RIDE=0).
+// PLAYER_RIDE by), as the last Frame saw it. Any thread (the play-test state). None: no Frame yet, no session (solo:
+// the state reads CoopObjects::SoloLinkRiding), no animation read in the last one, or the ride module is off
+// (LICHII_COOP_RIDE=0).
 std::optional<bool> WeRide();
 
 } // namespace CoopRide
