@@ -218,6 +218,41 @@ TEST_CASE("voice: the tip when voice chat is turned on names the mode and where 
     CHECK(KeyName('7') == "7");
 }
 
+TEST_CASE("voice: push to talk on a pad button too (design-voice-linux P3)") {
+    std::vector<std::string> errors;
+    CHECK(From({}, errors).pad == 0);   // the default: none (every pad button is also the game's)
+    CHECK(From({{"LICHII_COOP_VOICE_PAD", "none"}}, errors).pad == 0);
+    CHECK(From({{"LICHII_COOP_VOICE_PAD", "zl"}}, errors).pad == (1ull << 8));
+    CHECK(From({{"LICHII_COOP_VOICE_PAD", "R3"}}, errors).pad == (1ull << 5));
+    CHECK(From({{"LICHII_COOP_VOICE_PAD", "rstick"}}, errors).pad == (1ull << 5));
+    CHECK(From({{"LICHII_COOP_VOICE_PAD", "DDown"}}, errors).pad == (1ull << 15));
+    CHECK(errors.empty());
+    CHECK(From({{"LICHII_COOP_VOICE_PAD", "L4"}}, errors).pad == 0);   // the Deck's back grips: Steam Input's, not the game's
+    REQUIRE(errors.size() == 1);
+    CHECK(errors[0].find("LICHII_COOP_VOICE_PAD 'L4'") == 0);
+    CHECK(PadButtonName(1ull << 5) == "R3");
+    CHECK(PadButtonName(0).empty());
+
+    Settings ptt;
+    ptt.mode = coop::voice::Mode::push_to_talk;
+    // none set: the pad never counts, the key as before
+    CHECK_FALSE(PushToTalkHeld(ptt, false, ~std::uint64_t{0}));
+    CHECK(PushToTalkHeld(ptt, true, std::nullopt));
+    ptt.pad = 1ull << 8;   // ZL
+    CHECK(PushToTalkHeld(ptt, false, std::uint64_t{(1ull << 8) | 1ull}));   // the pad bit held: talking
+    CHECK_FALSE(PushToTalkHeld(ptt, false, std::uint64_t{1ull}));          // another button: not
+    CHECK_FALSE(PushToTalkHeld(ptt, false, std::nullopt));                 // no pad word from the game: key only
+    CHECK(PushToTalkHeld(ptt, true, std::nullopt));
+    CHECK(PushToTalkHeld(ptt, true, std::uint64_t{1ull << 8}));            // key and pad both
+    Settings open = ptt;
+    open.mode = coop::voice::Mode::open_mic;
+    CHECK_FALSE(PushToTalkHeld(open, true, std::uint64_t{1ull << 8}));     // open mic: the gate decides, no key
+    Settings off = ptt;
+    off.mode = coop::voice::Mode::off;
+    CHECK_FALSE(PushToTalkHeld(off, true, std::uint64_t{1ull << 8}));      // voice off: never
+    CHECK(TurnedOnTip(ptt) == "Voice chat on: hold V or ZL to talk (change to open mic in Settings)");
+}
+
 TEST_CASE("voice: local co-op on one PC: voice only in game 1 (design-voice-linux P2)") {
     Settings open;
     open.mode = coop::voice::Mode::open_mic;
