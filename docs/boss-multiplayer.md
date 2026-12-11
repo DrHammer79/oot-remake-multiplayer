@@ -200,7 +200,7 @@ for every row unless the row says otherwise:
 | Queen Gohma | crawl, claw, ceiling drop | turn rule (2 ends, 6 s) + perception | boss_turns.hpp:36-38; dungeons-boss.md:268 | she goes at the turn's player on both screens | - |
 | King Dodongo | fire breath | turn rule + perception; every game makes its own fire (split), aimed at the owner's Target slot 1 place | coop_enemy_shots.cpp:66-71; coop_brain_state.h kAimSlots (fix-boss-sync-sh2-aim) | the same sweep on both screens, at the player the owner's AI faces | the SH2 "aim slot 1" log line was never read from a run |
 | King Dodongo | inhale, roll | turn rule + perception; a roll keeps its owner to its wall | "Never mid-roll" above; session.cpp row 361 | the roll goes where the owner's AI set it at its start | - |
-| Barinade | beam | each game's own beam (a lasting beam, never shared): the actor in its verb's TargetSlot 0 | fix-boss-sync-sh2-aim "Not built"; coop_enemy_shots.cpp:15-19; design-boss-part-targets "Barinade's beam" | each screen's beam should point at that screen's own Link | not checked in a game (which actor id a copy's slot holds was not read) |
+| Barinade | beam | each game's own beam (a lasting beam, never shared), aimed at a place, never an actor id: the verb's TargetPos, which the asking node copies from the actor in Target slot 0. A copy's own fight AI asks the move on every frame with its own slot 0 (its own brain's pick), and its game runs that ask; the owner's place (where the owner's target stood) goes in only at the move's start, or while the copy's own AI has not asked the move for 30 frames | AINB: `Enemy_DungeonBoss_Barinade_LandBattle_*Form.actionseq.root` [0] `ExecuteBSAInvokeActionVerbWithArgs` (verb 112, TargetSlot 0, TargetPos and AttackPos from [1] `QueryTargetGetTargetInfoActor`); `Enemy_DungeonBoss_Barinade.action.BasicAttack` [2] `QueryBSAGetActionVerbArgs` TargetPos -> [1] key TargetPos, every frame; coop_boss_native.cpp:1039-1074, 2239-2248; protocol.md component 20 (places only) | each screen's beam goes at the player its own game picked: its own Link or a puppet, so the two screens may point at different players | read-150-barinade-beam: not seen in a game; no stale id and no empty aim |
 | Barinade | tentacles, jellyfish ring | turn rule + perception (plain parts of his group) | coop_objects_sync.cpp:425-428 | the ring spins at the turn's player | - |
 | Phantom Ganon | painting charge | turn rule + perception; the painting's own tree runs per game from its game's messages | coop_objects_sync.cpp:431-435; bsc-leftover-read (PG painting P1) | the rider comes at the owner's target on both screens | - |
 | Phantom Ganon | leap bolt + 4 shockwaves | no target: the room's middle; split, every game its own | coop_enemy_shots.cpp:50-53, 66 | each player dodges the same cross in their own game | - |
@@ -219,7 +219,7 @@ for every row unless the row says otherwise:
 | Big Octo | facing, spin, Shabom | turn rule + perception; Shaboms are owner-made minions | coop_objects_sync.cpp:465-466; "Mini-bosses" below | he turns to the turn's player | - |
 
 No row keeps "always player 1". What is left of #150: attacks aimed at one player while others wait (Bongo Bongo's
-hands), Dark Link's mirroring of the owner, and the unchecked Barinade beam.
+hands) and Dark Link's mirroring of the owner. Barinade's beam is each game's own aim (row above).
 
 ## Findings of the every-stage runs (2026-11-21, two games, the boss rush stages)
 
