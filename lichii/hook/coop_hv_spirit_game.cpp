@@ -8,6 +8,8 @@
 #include <mutex>
 #include <vector>
 
+#include <fmt/format.h>
+
 #include "common/logging.h"
 #include "coop/host/session.hpp"
 #include "coop/net/client.hpp"
@@ -327,6 +329,9 @@ struct Game {
     int vertical = 0;              // fix-hv-spirit-415-0141: X held (1), B held (-1), neither (0)
     std::uint64_t hold_ms = 0;     // ... since
     std::optional<float> hold_y;   // ... our Link's height then
+    sp::Height height;
+    std::uint64_t height_ms = 0;  // the last height step (0: none yet)
+    bool rising = false;          // X or B held (said once a press, with the height reached)
 };
 
 Game& TheGame() {
@@ -438,13 +443,14 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
         }
     }
 
-    // Flight: the stick along the camera's ground, X up, B down.
+    // Flight: the stick along the camera's ground. X up and B down are the height's (below), by place: the speed's
+    // y never moved our Link (sp::Height).
     proto::Vec3 velocity{};
     if (active) {
         const float yaw = CoopFormCamera::LatestViewYaw().value_or(0.0f);
         velocity = sp::Velocity(static_cast<float>(s.stick_x.load(std::memory_order_relaxed)) / pad::kStickMax,
                                 static_cast<float>(s.stick_y.load(std::memory_order_relaxed)) / pad::kStickMax,
-                                std::sin(yaw), std::cos(yaw), asks.up, asks.down);
+                                std::sin(yaw), std::cos(yaw), false, false);
     }
     std::vector<sp::Door> doors;
     {
@@ -456,15 +462,37 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
     }
 
     // Doors: flying at one, through it.
+    bool moved = false;
     if (active && in.free && now - g.door_at_ms >= kDoorGapMs) {
         for (const sp::Door& d : doors) {
             const auto to = sp::PassDoor(d, *position, velocity, false);  // (no Hero-in-boss-room state yet)
             if (to && CoopBoss::MoveLink(system, main_base, CoopBoss::Vec{(*to)[0], (*to)[1], (*to)[2]})) {
                 g.door_at_ms = now;
+                moved = true;
                 Say("through a door");
                 break;
             }
         }
+    }
+
+    // The height: X rises, B sinks, and the height reached is held.
+    if (active && in.free && !g.hop_asked) {
+        const std::uint64_t dt = g.height_ms != 0 ? now - std::min(now, g.height_ms) : 0;
+        g.height_ms = now;
+        const auto y = g.height.Step(*position, asks.up, asks.down, dt);
+        if (y && !moved) {
+            CoopBoss::MoveLink(system, main_base, CoopBoss::Vec{(*position)[0], *y, (*position)[2]});
+        }
+        const bool rising = asks.up != asks.down;
+        if (rising != g.rising) {
+            g.rising = rising;
+            Say(fmt::format("height: {} at y {:.2f}{}", rising ? (asks.up ? "rise" : "sink") : "held", (*position)[1],
+                            g.height.Held() ? fmt::format(" (held {:.2f})", *g.height.Held()) : std::string()));
+        }
+    } else {
+        g.height.Reset();
+        g.height_ms = 0;
+        g.rising = false;
     }
 
     // The fairy: ours for the others (PLAYER_FORM) and on our own game.
@@ -484,19 +512,17 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
         g.hold_ms = now;
         g.hold_y = position ? std::optional<float>((*position)[1]) : std::nullopt;
     }
-    if (active) {
-        // (fix-hv-spirit-415-0141: no place (a load) is still a spirit: nothing put, nothing said)
-        if (position) {
-            CoopFormCopiesGame::SetOurs(true, g.epoch, CoopFormCopies::kSpiritKind);
-            CoopSpawn::Copy c;
-            c.key = CoopSpawn::Director::kFormKeyBit | g.epoch;
-            c.actor = std::string(CoopFormCopies::kSpiritActor);
-            c.position = *position;
-            c.position[1] += CoopFormCopies::LiftFor(c.actor);
-            c.real = true;  // (the pack's own actor; place on: the director puts it where we are)
-            CoopSpawn::TheDirector().SetForms(main_base, {c});
-        }
-    } else if (g.was_active) {
+    const sp::FairyStep fairy = sp::FairyStepOf(active, position.has_value(), g.was_active);
+    if (fairy == sp::FairyStep::show) {
+        CoopFormCopiesGame::SetOurs(true, g.epoch, CoopFormCopies::kSpiritKind);
+        CoopSpawn::Copy c;
+        c.key = CoopSpawn::Director::kFormKeyBit | g.epoch;
+        c.actor = std::string(CoopFormCopies::kSpiritActor);
+        c.position = *position;
+        c.position[1] += CoopFormCopies::LiftFor(c.actor);
+        c.real = true;  // (the pack's own actor; place on: the director puts it where we are)
+        CoopSpawn::TheDirector().SetForms(main_base, {c});
+    } else if (fairy == sp::FairyStep::clear) {
         if (sp::FairyOursStep(active, g.was_active, formed) == sp::FairyOurs::off) {
             CoopFormCopiesGame::SetOurs(false, 0, {});  // back to Link for the others (Enemy forms off: no one else)
         }
