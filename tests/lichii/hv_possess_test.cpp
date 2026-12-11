@@ -2,6 +2,7 @@
 #include <doctest/doctest.h>
 
 #include "coop_enemy_forms.h"
+#include "coop_form_anchor.h"
 #include "coop_hv_possess.h"
 
 namespace hp = CoopHvPossess;
@@ -91,4 +92,27 @@ TEST_CASE("heroes villains possess: our copies are shown again when we leave the
     CHECK_FALSE(hp::ShowCopy(false, 2));
     CHECK(hp::ShowCopy(true, 2));
     CHECK(hp::ShowCopy(false, 0));
+}
+
+TEST_CASE("heroes villains possess: the carried enemy's bodies leave the form's layers, and get them back") {
+    // fix-form-floor: the hidden enemy is carried onto our Link's place inside the form. With its entity bodies on the
+    // Character layer (the form's) the two pushed each other every physics step and the form sank into the floor.
+    namespace fa = CoopFormAnchor;
+    constexpr std::uint64_t kGround = 1ull << 2;
+    const std::uint64_t enemy = kGround | fa::addr::kCharacterBit | fa::addr::kPlayerBit;
+    hp::CarriedBodies bodies;
+    const auto off = bodies.Step(true, {{0xb0, enemy, true}});
+    REQUIRE(off.size() == 1);
+    CHECK(off[0].first == 0xb0);
+    CHECK((off[0].second & fa::addr::kCharacterBit) == 0);  // (the form's body: no push)
+    CHECK((off[0].second & fa::addr::kPlayerBit) == 0);     // (our hidden Link's, and the form's with F1b)
+    CHECK((off[0].second & kGround) != 0);                  // (the ground kept)
+    CHECK(bodies.Kept());
+    // Every carried frame: a mask the game wrote back is taken off again; one already off asks nothing.
+    CHECK(bodies.Step(true, {{0xb0, off[0].second, true}}).empty());
+    // The end, before the put-back: the kept mask back, nothing kept after.
+    const auto back = bodies.Step(false, {{0xb0, off[0].second, true}});
+    REQUIRE(back.size() == 1);
+    CHECK(back[0] == fa::EntityOff::Set{0xb0, enemy});
+    CHECK_FALSE(bodies.Kept());
 }
