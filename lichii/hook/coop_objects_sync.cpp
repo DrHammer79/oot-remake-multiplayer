@@ -251,6 +251,11 @@ std::optional<bool> BossPreBattle(const std::vector<Seen>& seen, std::span<const
     for (const Seen& s : seen) {
         if (std::find(bodies.begin(), bodies.end(), s.name) == bodies.end() || !s.animation) continue;
         if (IsPreBattleAnimation(s.animation->name)) return true;
+        // Issue 150 (lane-2 NEXT2-51): an event's animation (Gohma's intro, 'C01-...' to 'C03-...') says nothing of
+        // our game's fight. A copy plays it from the owner's intro while our game's own boss is still in its wait
+        // before the fight: read as "left the pre-battle phase", our game was ready to own her for good (Readiness),
+        // the server's chase rule gave her to us, and her own AI here never began the fight (no attack).
+        if (coop::protocol::anim::IsEvent(s.animation->name)) continue;
         any = true;
     }
     if (!any) return std::nullopt;
