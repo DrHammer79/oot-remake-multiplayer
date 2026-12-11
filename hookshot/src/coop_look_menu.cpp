@@ -89,7 +89,7 @@ const char* Note(Part part) {
     case Part::boots: return "The leather of every pair: the Kokiri, Hover and Iron Boots (young Link's belts too).";
     case Part::gauntlets: return "The metal of the Silver and the Golden Gauntlets.";
     case Part::cap_trim:
-        return "The cap's own trims: young Link's headband and knot, adult Link's hood trims (the cap's cloth is the tunic's). The other players see it on you too.";
+        return "The cap's trims: young Link's headband and knot, adult Link's hood trims.";
     case Part::eyes: return "The colour of the eyes, on your Link and seen by the other players.";
     case Part::hair: return "The colour of the hair and the brows, on your Link and seen by the other players.";
     case Part::char_hair: return "The colour of your character's hair and brows. The other players see it too.";
@@ -100,7 +100,7 @@ const char* Note(Part part) {
         return "A part of your character's clothes, in one of seven colours. The other players see it too.";
     case Part::char_gear: return "Your character's sword, shield and other gear shown or hidden.";
     case Part::cap_trim_hoods:
-        return "On: the Cap trim's colour on the Goron and Zora tunics' hood trims too. Off: those trims keep their tunic's colour.";
+        return "On: the Goron and Zora tunics' hood trims take the Cap trim colour too.";
     case Part::link_vest: return "Your Link's vest. The other players see it too.";
     case Part::link_leather: return "Your Link's leather and boots. The other players see it too.";
     case Part::link_gear: return "Your Link's sword, shield and other gear shown or hidden.";
@@ -465,14 +465,13 @@ std::vector<Page::Line> Page::Lines() const {
         // (both go through Tr again by the page's Keep, which changes nothing
         // once they are Chinese).
         const std::string note = CoopI18n::Tr(Note(info.part));
-        const std::string how = IsSwitch(info.part) ? CoopI18n::Tr("Left and Right change it.") : CoopI18n::Tr(
-            "Left and Right try the colours; Confirm picks any colour of your own. Your Link wears it when you close "
-            "the menu. The other players see your gear in this colour, and your tunic in the nearest of the ten tunic colours.");
-        out.push_back(
-            {{info.name, ValueText(info.part, look_[info.part]), 1, true, true}, What::kPart, info.part, note + " " + how});
+        // (fix-menu-help-fit: how a colour row works, the same for every one, is said once by the row that opens the
+        // page, kCustomizeHelp; a row's help is only what it colours, so it fits the - page's 4 lines)
+        const std::string help = IsSwitch(info.part) ? note + " " + CoopI18n::Tr("Left and Right change it.") : note;
+        out.push_back({{info.name, ValueText(info.part, look_[info.part]), 1, true, true}, What::kPart, info.part, help});
     }
     out.push_back({{"All parts to the game's own", "", 0}, What::kAllGame, Part::tunic,
-                   "Every part in the game's own colours again (the tunic: your player number's colour for the others)."});
+                   "Every part back to the game's own colours."});
     return out;
 }
 
