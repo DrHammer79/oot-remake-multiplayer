@@ -4558,6 +4558,14 @@ void OnScreen(void* ctx, std::uint64_t screen) noexcept {
                         PlaySound(ctx, PagesSoundScreen(), CoopMenuNav::SoundScreen::kPages, sound);
                     }
                 }
+                // (row 424 review: the module's own presses while our + page is not shown, the - menu's typing keys
+                // (tree_keys, lobby_keys) and a refused A on System's button: Page::Sound queues them for the + pages'
+                // update, which does not come while the - menu shows; played here on the + pages' screen instead)
+                if (!g_page.Shown()) {
+                    if (const char* sound = g_page.TakePagesSound()) {
+                        PlaySound(ctx, PagesSoundScreen(), CoopMenuNav::SoundScreen::kPages, sound);
+                    }
+                }
             }
             if (f.kind == Kind::kPages && calls) StepSlide(ctx, NowMs());   // (each update while the pages slide)
             if (f.kind == Kind::kPages && calls && now_shown && g_slide.dir == 0) KeepPageShown(ctx, g_page.Which());
