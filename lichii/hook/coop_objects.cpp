@@ -3240,10 +3240,24 @@ public:
             std::lock_guard lock(g_unready_mutex);
             sync_.SetUnready(g_unready);
             sync_.SetTakesTurns(CoopBossNative::TheTable().TurnsOn());
+            sync_.SetMirrorBoss(CoopBossNative::TheTable().MirrorOn());  // design-150-darklink-mirror-0141
             sync_.SetSharesOrders(CoopBossOrders::TheTable().On());  // row 222: option A, else C's flag
             sync_.SetDying(g_dying);
         }
         sync_.SetAwayHeld(AwayHeld(r));  // sweep-fix-b2: actors off the list our game still holds keep their owner
+        {
+            // design-copy-giveup-retry-0141 phase 2: the rolled copies (Creates: key | kEnemyKey, below) the director
+            // still makes; not the extra, horde or token keys (their bits 60-62).
+            std::set<std::uint64_t> being_made;
+            for (const auto& [key, making] : CoopSpawn::TheDirector().CreateStates()) {
+                using M = CoopSpawn::Director::Making;
+                if ((key >> 60) == (kEnemyKey >> 60) &&
+                    (making == M::asking || making == M::loading || making == M::retrying)) {
+                    being_made.insert(key & ~kEnemyKey);
+                }
+            }
+            sync_.SetBeingMade(std::move(being_made));
+        }
         sync_.Tick(*scene, self, server_now_us, seen, send, writes);
         {
             // bsc-watch (design-boss-sync-complete phase 1): this walk's bosses for coop_boss_game's watch.
@@ -3485,6 +3499,11 @@ public:
                 // fix-discord-u16-b1: so does a copy held while its part dies here (her jellyfish move).
                 const std::vector<std::uint64_t> own = bosses.CopiesKeepingOwnKeys();
                 for (const CoopBossNative::Boss& b : list) {
+                    if (bosses.Mirrors(b.name)) {
+                        // design-150-darklink-mirror-0141: no Member for a mirror boss: its berserk start
+                        // (IsPlayedBerserkStartAnim) is each game's own body's, never put back or carried.
+                        continue;
+                    }
                     members.push_back({b.actor,
                                        b.role == CoopBossNative::Role::owner ? CoopBrainState::Role::owner
                                                                              : CoopBrainState::Role::copy,
@@ -6333,6 +6352,7 @@ private:
                 if (const auto brain = CoopBrainState::TheTable().OwnerBoard(a)) {
                     s.brain = CoopBrainState::ToKeyed(*brain);
                 }
+                s.parts_join = CoopBrainState::TheTable().PartsJoin(a);  // design-boss-part-targets 6a
                 if (IsBossOrPart(s.name)) {
                     s.hit_ours.reset();  // issue 133: whose hit is for plain enemies (bosses: NewOwnHitAt, their sync)
                     s.slots = OtherSlots(r, a);  // issue 150
@@ -8759,6 +8779,10 @@ Objects& Instance() {
 void SetLocalEvent(bool in_event, bool ours) {
     TheOwnEvent().store(in_event && ours);
     TheLocalEvent().store(in_event);
+}
+
+bool LocalEvent() {
+    return TheLocalEvent().load();
 }
 
 std::optional<LinkHearts> OurLife() {

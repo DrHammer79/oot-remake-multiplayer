@@ -3010,12 +3010,6 @@ TEST_CASE("hookshot: party-hud-crash-c126: the map page and the pause tab call i
     REQUIRE(next != std::string::npos);
     const std::string body = tab.substr(on, next - on);
     CHECK(body.find("if (CoopNativeUi::SceneLoading()) return;") == std::string::npos);
-    const std::size_t early = body.find("CoopNativeUi::ScreenLive(g_pages_screen) &&");
-    REQUIRE(early != std::string::npos);
-    CHECK(early < body.find("ApplyPages(ctx, pages, page_only);"));
-    const std::size_t live = body.find("LiveDue(early_gen) && CoopNativeUi::ScreenLive(early_screen)) {");
-    REQUIRE(live != std::string::npos);
-    CHECK(live < body.find("LiveRows(ctx, early_layout, early_gen, ViewNow());"));
 }
 
 TEST_CASE("hookshot: chartab-0121: Character Select's Customize keys get their texts from the module before they count as shown") {

@@ -9005,6 +9005,79 @@ TEST_CASE("row 303: no finder hand-over out of the pre-battle wait, nor to a gam
   }
 }
 
+TEST_CASE("issue 150: a boss in its owner's intro, and just after it, is not asked away by a chase or a nearer player") {
+  SessionConfig config = quiet_config();
+  // lane-2 NEXT2-47: player 1's Link found Gohma and its game plays her intro (C01..C03, out of a fight: her
+  // ceiling wait had stalled); player 2 stands nearer and its copy claims her. Before: 'a copy chased its own
+  // player' took her mid-intro, and the new owner's AI sent her back to her ceiling wait in every game.
+  OwnerHarness h(config);
+  h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
+  h.stand(1, 40);
+  h.stand(2, 3);
+  h.clear();
+  ObjectState intro = state_at(0, 12);  // no fight state, no hit: her intro is no fight move
+  intro.animation = Animation{"C01-Enemy_DungeonBoss_Gohma-A-0", 1.0f, 1.0f};
+  h.receive(1, ObjectSample{0, placed(7), 0, intro}, kChannelObjectSamples);
+  h.receive(2, boss_presence(object_presence::awake | object_presence::targeting), kChannelOwnership);
+  for (std::uint64_t t = 0; t < 10 * kSecond; t += 250'000) {
+    h.receive(1, ObjectSample{0, placed(7), 0, intro}, kChannelObjectSamples);
+    h.run(250'000);
+  }
+  CHECK(h.asks() == 0);
+  CHECK(h.session.stats().handover_chased == 0);
+  CHECK(h.session.stats().boss_kept_in_event > 0);
+  // Her intro ended (her fight's first move, no fight state yet). Lane-2 NEXT2-54: the chase rule took her at once,
+  // to a game whose copy had run its own AI through the event (still in her ceiling wait): its AI chose again from
+  // there, both games played her find event again and her first attack came after the 40 s watch. She stays with
+  // the owner whose game began her fight for boss_after_event_hold_us; then the chase rule applies again.
+  intro.animation = Animation{"Walk_Start", 1.0f, 1.0f};
+  for (std::uint64_t t = 0; t + 250'000 < config.boss_after_event_hold_us; t += 250'000) {
+    h.receive(1, ObjectSample{0, placed(7), 0, intro}, kChannelObjectSamples);
+    h.run(250'000);
+  }
+  CHECK(h.asks() == 0);
+  CHECK(h.session.stats().boss_kept_after_event > 0);
+  h.receive(1, ObjectSample{0, placed(7), 0, intro}, kChannelObjectSamples);
+  h.run(2 * 250'000);
+  CHECK(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+}
+
+TEST_CASE("issue 150: the hold after an owner's event ends when another game takes the boss") {
+  // Its event's owner dies in the hold: the boss goes on (unfit wins), and the new owner keeps no hold of the old
+  // owner's event (a third player's chase is heard after the usual cooldown, not 15 s after the old owner's event).
+  SessionConfig config = quiet_config();
+  OwnerHarness h(config);
+  h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
+  h.stand(1, 40);
+  h.stand(2, 30);
+  ObjectState s = state_at(0, 12);
+  s.animation = Animation{"C01-Enemy_DungeonBoss_Gohma-A-0", 1.0f, 1.0f};
+  for (int i = 0; i < 8; ++i) {
+    h.receive(1, ObjectSample{0, placed(7), 0, s}, kChannelObjectSamples);
+    h.run(250'000);
+  }
+  s.animation = Animation{"Walk_Start", 1.0f, 1.0f};
+  h.receive(1, ObjectSample{0, placed(7), 0, s}, kChannelObjectSamples);
+  h.run(250'000);
+  REQUIRE(h.session.stats().boss_kept_after_event > 0);
+  h.clear();
+  h.receive(1, PlayerStatus{0, status::dead}, kChannelSession);
+  h.run(500'000);
+  REQUIRE(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+  h.receive(1, HandoverState{0, placed(7), 0, s}, kChannelOwnership);
+  REQUIRE(h.session.object_owner(placed(7)) == owned(2, 1));
+  h.join(3, "Saria");
+  h.receive(3, present_in("Field", {placed(7)}), kChannelOwnership);
+  h.stand(3, 2);
+  h.receive(3, boss_presence(object_presence::awake | object_presence::targeting), kChannelOwnership);
+  h.clear();
+  for (int i = 0; i < 24; ++i) {  // 6 s: past the 5 s cooldown, well inside the old owner's 15 s hold
+    h.receive(2, ObjectSample{0, placed(7), 1, s}, kChannelObjectSamples);
+    h.run(250'000);
+  }
+  CHECK(messages_to<HandoverAsk>(h, 2) == std::vector<HandoverAsk>{{placed(7), 1, 3}});
+}
+
 TEST_CASE("boss-die-0116: a boss dying or in a cutscene never stalls: its fight lock stays (no hand-over mid-death)") {
   SessionConfig config = quiet_config();
   config.boss_near_hold_us = 0;
@@ -10295,6 +10368,83 @@ TEST_CASE("bpt S1: a Twinrova sister with 3 players moves only after 4 attack en
   h.part_attack_ends(1, placed(9), 0);  // the fourth
   h.run(250'000);
   CHECK(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(9), 0, 3}});
+}
+
+// design-boss-part-targets 6a: a joined attack. The body's owner's game sets object_state::parts_join on the body's
+// samples while its two-hand order (the clap) is out; every own part goes to the body's owner and stays until the
+// bit is gone and no part is mid-attack.
+namespace {
+ObjectState join_state(bool join) {
+  ObjectState s = state_at(0, 11);
+  if (join) s.state = object_state::parts_join;
+  return s;
+}
+}  // namespace
+
+TEST_CASE("bpt 6a: the join bit sends both own hands to the body's owner, holds them, and lets them go after") {
+  std::vector<std::string> lines;
+  RotationHarness h("Enemy_DungeonBoss_BongoBongo", false, true, rotation_config(&lines));
+  // Without the bit (an older game never sets it): S1 spreads the hands, one each.
+  h.run(250'000);
+  REQUIRE(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(8), 0, 2}});
+  h.answer(1, placed(8), 0);
+  REQUIRE(h.session.object_owner(placed(8)) == owned(2, 1));
+  h.clear();
+  h.run(2 * kSecond);
+  CHECK(h.asks() == 0);
+  // The clap order is out in player 1's game (the body's owner): player 2's hand comes over.
+  h.receive(1, ObjectSample{0, placed(7), 0, join_state(true)}, kChannelObjectSamples);
+  h.run(250'000);
+  CHECK(messages_to<HandoverAsk>(h, 2) == std::vector<HandoverAsk>{{placed(8), 1, 1}});
+  CHECK(std::count(lines.begin(), lines.end(),
+                   "boss part: Enemy_DungeonBoss_BongoBongo part a part -> player 1 (joined attack)") == 1);
+  h.answer(2, placed(8), 1);
+  REQUIRE(h.session.object_owner(placed(8)) == owned(1, 2));
+  h.clear();
+  // Held while the bit is on: no even out (player 1 holds both, player 2 none), no rotation at a hand's attack end.
+  h.run(5 * kSecond);
+  h.part_attack_ends(1, placed(9), 0);
+  h.run(250'000);
+  CHECK(h.asks() == 0);
+  // The clap: both hands attack; the bit goes, a hand is still mid-attack: still held.
+  h.receive(1, ObjectSample{0, placed(9), 0, attack_state(3, true)}, kChannelObjectSamples);
+  h.receive(1, ObjectSample{0, placed(7), 0, join_state(false)}, kChannelObjectSamples);
+  h.run(250'000);
+  CHECK(h.asks() == 0);
+  // Its attack ends: the hold is over and S1 spreads them again.
+  h.receive(1, ObjectSample{0, placed(9), 0, attack_state(3, false)}, kChannelObjectSamples);
+  h.run(250'000);
+  CHECK(messages_to<HandoverAsk>(h, 1).size() == 1);
+}
+
+TEST_CASE("bpt 6a: a hand mid-attack is not pulled by a join: it comes once its attack ends") {
+  RotationHarness h("Enemy_DungeonBoss_BongoBongo", true, true, rotation_config());
+  h.run(250'000);
+  REQUIRE(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(8), 0, 2}});
+  h.answer(1, placed(8), 0);
+  h.clear();
+  // 3 players: the hand on player 2 is in an attack when the clap order comes out in player 1's game.
+  h.receive(2, ObjectSample{0, placed(8), 1, attack_state(3, true)}, kChannelObjectSamples);
+  h.receive(1, ObjectSample{0, placed(7), 0, join_state(true)}, kChannelObjectSamples);
+  h.run(250'000);
+  CHECK(h.asks() == 0);
+  h.receive(2, ObjectSample{0, placed(8), 1, attack_state(3, false)}, kChannelObjectSamples);
+  h.run(250'000);
+  CHECK(messages_to<HandoverAsk>(h, 2) == std::vector<HandoverAsk>{{placed(8), 1, 1}});
+  CHECK(messages_to<HandoverAsk>(h, 3).empty());  // player 3 holds none: nothing to pull
+}
+
+TEST_CASE("bpt 6a: with the hands still plain parts (dev's Bongo Bongo) the bit changes nothing") {
+  // 6b makes the hands own_owner parts; until then they follow the body's owner, bit or no bit.
+  PartHarness h(object_group::boss);
+  h.run(2 * kSecond);
+  const auto before = h.asks();
+  h.receive(1, ObjectSample{0, placed(7), 0, join_state(true)}, kChannelObjectSamples);
+  h.run(2 * kSecond);
+  CHECK(h.asks() == before);
+  CHECK(h.session.stats().boss_part_moves == 0);
+  CHECK(h.session.object_owner(placed(8)) == owned(1, 0));
+  CHECK(h.session.object_owner(placed(9)) == owned(1, 0));
 }
 
 // design-boss-part-targets phase 4 (issue #150): Koume and Kotake as the hook sends them, own_owner parts of the

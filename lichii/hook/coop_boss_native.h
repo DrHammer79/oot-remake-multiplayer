@@ -54,6 +54,7 @@
 #include <vector>
 
 #include "coop/protocol/messages.hpp"
+#include "coop_boss_mirror.h"
 #include "coop_caller_orders.h"
 #include "coop_puppet.h"
 
@@ -384,6 +385,8 @@ constexpr bool TurnsSwitch(std::string_view value) { return value != "0"; }
 // enemy-sync (reports/design-enemy-sync.md, "a copy is a body"): LICHII_COOP_COPY_BODY's text; on unless "0" (the
 // kill switch until phase 7). Phase 2 here: Table::SetHeldFromFirst.
 constexpr bool CopyBodySwitch(std::string_view value) { return value != "0"; }
+// design-150-darklink-mirror-0141: LICHII_COOP_DARKLINK_MIRROR's text; on unless "0" (Table::SetMirror).
+constexpr bool MirrorSwitch(std::string_view value) { return CoopBossMirror::MirrorSwitch(value); }
 
 // What a copy that becomes ours does (Table::Publish), condition (1) of the boss turns: a hand-over between moves
 // must let the new owner's own brain go on from where the copy stands, not start the phase or the move over.
@@ -468,6 +471,13 @@ struct Counts {
     std::uint64_t drift_fixes = 0;    // a copy's brain verb put back after it differed for long
     std::uint64_t minions_stopped = 0; // a copy boss's own minion not made (the owner's comes)
     std::uint64_t copy_own_run = 0;   // a copy's own change run (our event, its death, a rally sent back)
+    // design-150-darklink-mirror-0141: a mirror copy's (Dark Link's) own brain and action changes run (it mirrors
+    // our Link), the owner's states it dropped, our hits on it that took life (sent whole to the owner), and its
+    // owner changes (the reasons are on the server's line).
+    std::uint64_t mirror_own_steps = 0;
+    std::uint64_t mirror_states_dropped = 0;
+    std::uint64_t mirror_hits_sent = 0;
+    std::uint64_t mirror_owner_changes = 0;
     std::uint64_t copy_own_late = 0;  // a copy's own skipped change made late (an event; made ours after our hit)
     std::uint64_t copy_life_held = 0; // a copy's own Life step that would have killed it, held at 1
     std::uint64_t copy_killed = 0;    // a copy let die by its Life step after its owner's died
@@ -595,6 +605,14 @@ public:
     // held (its own changes skipped, the owner's made) from the owner's first sample. Off: as before.
     void SetHeldFromFirst(bool on);
     bool HeldFromFirstOn() const;
+    // design-150-darklink-mirror-0141 (on by default; LICHII_COOP_DARKLINK_MIRROR=0 turns it off): a copy of the
+    // mirror boss (CoopBossMirror::MirrorsOwnLink: Dark Link) runs its own AI, body, animation and place for the
+    // whole fight: OwnTime and LeavesPlace hold for it, Receive drops the owner's states (nothing put in, no
+    // resync, no put-back, no hand-over re-choice), its early asks are not learnt. Its life stays held (HeldLifeStep)
+    // and dies with the owner's. Off: as before (every copy plays the owner's mirror).
+    void SetMirror(bool on);
+    bool MirrorOn() const;
+    bool Mirrors(std::string_view name) const;  // on, and the mirror boss (or a part of it)
     bool BrainOn() const;
     bool ActionsOn() const;
 
@@ -1020,6 +1038,8 @@ private:
         bool dying = false;                // its death has begun (SetDying, or Boss::own_death): its own game runs it
         bool body_dead = false;            // a boss body's Boss::own_death (kept through SetDying)
         bool plain = false;                // (Boss::plain)
+        bool mirror = false;               // design-150-darklink-mirror-0141: Dark Link with the mirror on (SetMirror)
+        bool mirror_said = false;          // ... "a copy mirrors its own Link" said (once per entry)
         std::uint64_t part_hold_since = 0;  // fix-discord-u16-b1: the step its hold began (0: none)
         bool part_hold_spent = false;       // ... held kPartHoldSteps: not again until no part of it is dying
         std::optional<std::int32_t> part_hold_verb;  // fix-discord-u16-b1-3: its brain verb when the hold began
@@ -1171,6 +1191,7 @@ private:
     bool actions_on_ = false;
     bool turns_ = false;
     bool held_from_first_ = true;  // (enemy-sync phase 2: SetHeldFromFirst)
+    bool mirror_ = true;           // (design-150-darklink-mirror-0141: SetMirror)
     // Row 524 (design-fix-523 3.3): the highest seq any entry of ours has held. A re-made entry of ours goes on above
     // it, so a copy that lived through our entry's absence never holds a higher seq of us. Never cleared (not by
     // EndSession, a new game or Reset): a seq that only rises is harmless.

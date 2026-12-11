@@ -1254,7 +1254,7 @@ void PasteAnswer() {
         g_menu.SetNote({st.state != HOS_COOP_HOSTING
                             ? "Host a game first: a friend's answer code is pasted while you host."
                             : "There is no invite code this time, so no answer code: friends on the same network or "
-                              "a VPN use the Same network or the VPN row."});
+                              "a VPN paste your address line instead."});
         return;
     }
     const std::uint64_t session = g_session;
@@ -1340,6 +1340,7 @@ void OpenRows(const Opening& o) {
     g_menu.SetInputRows(o.input ? o.controller : std::string(), o.input ? o.keyboard : std::string());
     g_menu.SetMicrophones(o.options.voice ? o.microphones : std::nullopt);
     g_menu.SetSkipTitle(o.skip_title);
+    g_menu.SetLocalSeat(ThisLocalSeat());   // (game 1 has voice: the Voice page reads it, review note 1b)
 }
 
 // Seed gate (docs/seed-gate.md): a join the host refused for the randomizer seed, its offer on the Join page, and what
