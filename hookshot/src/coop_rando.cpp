@@ -1914,6 +1914,57 @@ std::string Rando::Status() const {
     return status_;
 }
 
+void Rando::Retry() {
+    const std::lock_guard lock(mutex_);
+    last_failed_.clear();
+    failed_why_.clear();
+    switch_said_.clear();
+}
+
+Rando::Outcome Rando::For(const std::string& folder) {
+    Outcome o;
+    const auto settled = [&] {  // mutex_ held: a build runs, or it ended without the folder
+        if (building_) {
+            o.building = true;
+            return true;
+        }
+        if (stopped_) {
+            o.why = "the game closes: the seed is made at its next start";
+            return true;
+        }
+        if (!last_failed_.empty() && CoopMods::NameSame(last_failed_, folder)) {
+            o.why = failed_why_.empty() ? std::string("its build failed") : failed_why_;
+            return true;
+        }
+        return false;
+    };
+    {
+        const std::lock_guard lock(mutex_);
+        if (settled()) return o;
+    }
+    const Want want = Wanted(nullptr);
+    const Plan plan = Decide(want, Scan(loader_.Root()), loader_.Rows(), CurrentTables(), CurrentInputs());
+    if (!want.on) {
+        o.why = !plan.why.empty() ? plan.why : std::string("the randomizer is switched off");
+        return o;
+    }
+    if (plan.folder.empty() || !CoopMods::NameSame(plan.folder, folder)) {
+        o.why = plan.folder.empty() ? plan.why : "the randomizer's settings ask for another seed: " + plan.folder;
+        return o;
+    }
+    if (plan.what == Plan::Do::build || plan.what == Plan::Do::refresh) {
+        Check();  // (a check that returned before its build: it starts now, or says why not)
+        const std::lock_guard lock(mutex_);
+        if (!settled()) o.why = "the randomizer did not start the build: " + status_;
+        return o;
+    }
+    const std::lock_guard lock(mutex_);
+    o.why = !switch_failed_.empty() ? switch_failed_
+            : !plan.why.empty()     ? plan.why + ": not switched on"
+                                    : folder + " is built but not switched on";
+    return o;
+}
+
 void Rando::Wait() {
     // Not from the worker itself. A build started while waiting is waited for too, and a hand-put seed's hash
     // (HashLater) first: its end may start one.
@@ -2168,6 +2219,7 @@ void Rando::Switch(const Plan& plan) {
         for (const std::string& n : plan.on) key += "\n+" + n;
         for (const std::string& n : plan.off) key += "\n-" + n;
         const std::lock_guard lock(mutex_);
+        switch_failed_ = failed.empty() ? std::string() : plan.why + ": not switched (" + failed + ")";
         if (key == switch_said_) return;
         switch_said_ = std::move(key);
     }
@@ -2357,6 +2409,7 @@ void Rando::Build(const Plan& plan, const Want& want) {
         {
             const std::lock_guard lock(mutex_);
             last_failed_ = plan.folder;
+            failed_why_ = line;
             if (refresh && !plan.for_tables) {
                 // The seed plays as it is: only its spoiler.txt / settings.txt are missing.
                 lines_.push_back(ChatSafe("Randomizer: the seed's spoiler.txt and settings.txt could not be made "
