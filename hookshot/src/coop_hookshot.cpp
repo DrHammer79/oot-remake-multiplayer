@@ -1218,6 +1218,10 @@ constexpr std::uint64_t kAutoSaveMark = 5;             // state+: the request by
 constexpr std::uint64_t kAutoSaveMgrOff = 0x158;       // mgr: u32; bit 2 or 3 and the gate refuses at once
 constexpr std::uint64_t kAutoSaveCooldown = 0x15c;     // mgr: float; above 0 and the gate refuses (after a save)
 constexpr std::uint64_t kAutoSaveRetryUs = 250'000;
+// row 620: the gate's step 2 reads this game Bool (main+0x20fd90 on the GameDataMgr, disasm main+0xba733c..0xba734c):
+// set, every path refuses. Earlier reports call it the autosave-off setting; not named here (not hashed against
+// GameDataList). Read only.
+constexpr std::uint32_t kAutoSaveOffBool = 0x7c138e1f;
 constexpr std::uint64_t kTestAutoSaveUs = 30'000'000;
 
 struct AutoSaveAsk {   // the calc thread's ask still open (RequestHostAutoSave only)
@@ -1225,6 +1229,8 @@ struct AutoSaveAsk {   // the calc thread's ask still open (RequestHostAutoSave 
     std::uint64_t until_us = 0;
     std::uint64_t next_us = 0;
     unsigned refusals = 0;
+    std::uint64_t start_us = 0;    // the ask's start (row 600/620: the extended window is start + kFreshSaveCapUs)
+    bool extended = false;         // row 600/620: the round was told the game will save soon (NoteSaveTaken)
     float cooldown = 0.0f;         // row 583: the cooldown at the last refusal for it alone (0: none read yet)
     std::uint64_t cooldown_us = 0;
 };
@@ -1246,19 +1252,37 @@ std::uint64_t AutoSaveNowUs() {
             .count());
 }
 
-// The gate's inputs we can read (main+0xba72d0): why it refused, for the log.
-std::string AutoSaveRefusal(std::uint64_t mgr) {
+// The gate's inputs we can read (main+0xba72d0): which of its steps refused (save::Planner::refusal, in the gate's
+// order), and the log's words for it. An unreadable Bool counts as 0 (row 620: then step 4, the player state).
+coop::host::save::Planner::Refusal AutoSaveRefusalStep(std::uint64_t mgr, std::string* why) {
     std::uint32_t off = 0;
     float cooldown = 0.0f;
     g_api->read(mgr + kAutoSaveMgrOff, &off, sizeof off);
     g_api->read(mgr + kAutoSaveCooldown, &cooldown, sizeof cooldown);
-    if ((off & 0xc) != 0) return fmt::format("the manager's own off bits, +0x158 = {:#x}", off);
-    if (cooldown > 0.0f) return fmt::format("its cooldown after a save, +0x15c = {}", cooldown);
-    return fmt::format("the game's autosave-off setting or a player state it does not save in, +0x158 = {:#x}, "
-                       "no cooldown",
-                       off);
+    const bool bool_set = CoopHookshot::GameBoolNow(kAutoSaveOffBool) == 1;
+    using Refusal = coop::host::save::Planner::Refusal;
+    const auto step = coop::host::save::Planner::refusal(off, bool_set, cooldown);
+    if (why != nullptr) {
+        switch (step) {
+        case Refusal::off_bits:
+            *why = fmt::format("step 1, the manager's own off bits, +0x158 = {:#x}", off);
+            break;
+        case Refusal::off:
+            *why = fmt::format("step 2, the game's autosave-off Bool {:#x} is set, +0x158 = {:#x}", kAutoSaveOffBool,
+                               off);
+            break;
+        case Refusal::cooldown:
+            *why = fmt::format("step 3, its cooldown after a save, +0x15c = {}", cooldown);
+            break;
+        case Refusal::player:
+            *why = fmt::format("step 4, a player state it does not save in (a talk or a cutscene), +0x158 = {:#x}, "
+                               "Bool {:#x} clear, no cooldown",
+                               off, kAutoSaveOffBool);
+            break;
+        }
+    }
+    return step;
 }
-
 void RequestHostAutoSave(void* ctx) {
     const auto request = CoopSave::TakeSaveRequest();
     if (request == CoopSave::SaveRequest::none && g_autosave_ask.kind == CoopSave::SaveRequest::none) return;
@@ -1272,6 +1296,8 @@ void RequestHostAutoSave(void* ctx) {
                                                                        : coop::host::save::Planner::kFreshSaveUs);
         g_autosave_ask.next_us = now;
         g_autosave_ask.refusals = 0;
+        g_autosave_ask.start_us = now;
+        g_autosave_ask.extended = false;
     }
     if (now < g_autosave_ask.next_us) return;
     // (the test commands' `autosave`, rejoin-host-273-2: the same call; no guest waits for it)
@@ -1328,13 +1354,40 @@ void RequestHostAutoSave(void* ctx) {
     }
     if (marked(state)) {
         LOG_INFO(Core, "coop: save: our game's gate took the autosave ask{} after {} refusals: it saves at its own "
-                       "next step",
-                 before ? " (an earlier ask was still marked)" : "", g_autosave_ask.refusals);
+                       "next step{}",
+                 before ? " (an earlier ask was still marked)" : "", g_autosave_ask.refusals,
+                 test ? "" : fmt::format(" (the end of a talk or a cutscene): the guests wait for that save, at most {} s",
+                                         coop::host::save::Planner::kFreshSaveCapUs / 1'000'000));
+        // row 600/620: the round waits for that save past its first 6 s, up to the cap (guests' asks only)
+        if (!test) CoopSave::NoteSaveTaken();
         return end(nullptr);
+    }
+    std::string why;
+    const auto step = AutoSaveRefusalStep(mgr, &why);
+    using Refusal = coop::host::save::Planner::Refusal;
+    if (!test && step == Refusal::off) {
+        // row 620, gate step 2: the game's own autosave-off Bool; it refuses for good, so waiting gives nothing
+        LOG_INFO(Core, "coop: save: our game's gate refused the autosave ask ({}) after {} refusals: the guests get "
+                       "our last save on disk at once",
+                 why, g_autosave_ask.refusals);
+        CoopSave::NoteSaveOff();
+        return end(nullptr);
+    }
+    if (!test && step == Refusal::player && !g_autosave_ask.extended) {
+        // row 600/620, gate step 4 alone: it lasts while the event lasts, then the gate takes the ask. The ask goes
+        // on every kAutoSaveRetryUs up to the cap, and the round waits as long (the same note as "took").
+        g_autosave_ask.extended = true;
+        g_autosave_ask.until_us = g_autosave_ask.start_us + coop::host::save::Planner::kFreshSaveCapUs;
+        CoopSave::NoteSaveTaken();
+        if (g_autosave_ask.refusals != 0) {
+            LOG_INFO(Core, "coop: save: our game's gate refuses the autosave ask for its player state alone ({}): "
+                           "asked again every {} ms, the guests wait at most {} s",
+                     why, kAutoSaveRetryUs / 1000, coop::host::save::Planner::kFreshSaveCapUs / 1'000'000);
+        }
     }
     if (g_autosave_ask.refusals++ == 0) {
         LOG_INFO(Core, "coop: save: our game's gate refused the autosave ask ({}): asked again every {} ms for {} s",
-                 AutoSaveRefusal(mgr), kAutoSaveRetryUs / 1000, (g_autosave_ask.until_us - now) / 1'000'000);
+                 why, kAutoSaveRetryUs / 1000, (g_autosave_ask.until_us - now) / 1'000'000);
     }
     // row 583: refused for its cooldown after a save alone. Two reads give how fast the game counts it down (its
     // unit is not known here); when it outlasts the window, the game will not save in it: the guests get the save
@@ -1351,7 +1404,7 @@ void RequestHostAutoSave(void* ctx) {
         if (left && *left > g_autosave_ask.until_us - now) {
             LOG_INFO(Core, "coop: save: our game's autosave cooldown after its own save ({}) lasts about {} s more, "
                            "past the {} s wait: the guests get that save on disk at once",
-                     cooldown, *left / 1'000'000, coop::host::save::Planner::kFreshSaveUs / 1'000'000);
+                     cooldown, *left / 1'000'000, (g_autosave_ask.until_us - now) / 1'000'000);
             CoopSave::EndSaveRoundCooldown();
             return end(nullptr);
         }
