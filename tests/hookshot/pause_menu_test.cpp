@@ -4021,6 +4021,7 @@ TEST_CASE("pause tab: the title's Search pages with more games than a page (ntr-
     SelectRow(m, "hill-5 (Host)");
     m.Press(Input::kDecide);
     CHECK(Names(m).front() == "hill-5 (Host) asks for a password");
+}
 
 TEST_CASE("pause menu: Resync from host is held off with its reason when the save cannot ask (row 620)") {
     Menu m;
