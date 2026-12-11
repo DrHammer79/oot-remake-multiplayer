@@ -77,7 +77,8 @@ static int symbols_only(const wchar_t *exe) {
 }
 
 int main(int argc, char **argv) {
-    if (argc >= 3 && !strcmp(argv[1], "--symbols-only")) {
+    if (argc >= 2 && !strcmp(argv[1], "--symbols-only")) {
+        if (argc < 3) return 64;
         wchar_t x[MAX_PATH];
         MultiByteToWideChar(CP_UTF8, 0, argv[2], -1, x, MAX_PATH);
         return symbols_only(x);
