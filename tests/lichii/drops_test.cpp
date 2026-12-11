@@ -747,18 +747,37 @@ TEST_CASE("drops: taken while its copy is being made: the late copy is not our r
     CHECK(b.removes.empty());
 }
 
-TEST_CASE("drops: a create that never comes is given up") {
+TEST_CASE("drops: a create the director gave up is away (copy-giveup-retry P2)") {
     Game b(2);
     b.Tick();
     b.sync.Receive(Told(1, 7, 5.0f, b.now));
     b.Tick();
     b.Tick(600);
     REQUIRE(b.creates.size() == 1);
-    for (std::uint64_t ms = 0; ms <= CoopDrops::Sync::kCreateWaitUs / kMs; ms += 100) {
-        b.Tick(100);
-    }
+    b.sync.SetGivenUp({b.creates[0].key});
+    b.Tick(100);
     CHECK(b.creates.empty());
     CHECK(b.sync.Live() == 0);
+}
+
+// design-copy-giveup-retry-0141 phase 2: the director asks again after a failed create; the drop waits for it.
+TEST_CASE("drops: a create the director retries for 8 s is not away, and is live once made (copy-giveup-retry P2)") {
+    Game b(2);
+    b.Tick();
+    b.sync.Receive(Told(1, 7, 5.0f, b.now));
+    b.Tick();
+    b.Tick(600);
+    REQUIRE(b.creates.size() == 1);
+    const std::uint64_t key = b.creates[0].key;
+    for (int i = 0; i < 80; ++i) {
+        b.Tick(100);
+        REQUIRE(b.creates.size() == 1);  // still asked: the director's retry
+    }
+    CHECK(b.sync.Live() == 1);
+    b.made[key] = 0x7000;
+    b.seen = {Lying(0x7000, 5.0f)};
+    b.Tick();
+    CHECK(b.sync.IdOf(0x7000) == Id(1, 7));
 }
 
 TEST_CASE("drops: a drop told during our load is asked once our Link is in the world (row 583)") {
@@ -806,20 +825,19 @@ TEST_CASE("drops: a create asked just before a load is not given up over the loa
     CHECK(b.sync.IdOf(0x7000) == Id(1, 7));
 }
 
-TEST_CASE("drops: a real refusal in play is still given up after kCreateWaitUs, a late actor is not our roll") {
+TEST_CASE("drops: a create the director gave up leaves a ghost: its late actor is not our roll") {
     Game b(2);
     b.Tick();
     b.sync.Receive(Told(1, 7, 5.0f, b.now));
     b.Tick();
     b.Tick(600);
     REQUIRE(b.creates.size() == 1);
-    for (int i = 0; i < 45; ++i) {
+    for (int i = 0; i < 55; ++i) {
         b.Tick(100);
     }
-    CHECK(b.creates.size() == 1);  // 4.5 s of play: still waiting
-    for (int i = 0; i < 10; ++i) {
-        b.Tick(100);
-    }
+    REQUIRE(b.creates.size() == 1);  // no clock of ours: still asked after 5.5 s of play
+    b.sync.SetGivenUp({b.creates[0].key});
+    b.Tick(100);
     CHECK(b.creates.empty());
     CHECK(b.sync.Live() == 0);
     bool noted = false;
