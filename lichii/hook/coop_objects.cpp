@@ -503,8 +503,8 @@ std::mutex& QuietKillMutex() {
     static std::mutex m;
     return m;
 }
-std::vector<std::array<float, 3>>& QuietKillQueue() {
-    static std::vector<std::array<float, 3>> q;
+std::vector<QuietKill>& QuietKillQueue() {
+    static std::vector<QuietKill> q;
     return q;
 }
 
@@ -3688,8 +3688,8 @@ public:
             if (auto quiet = sync_.TakeQuietKills(); !quiet.empty()) {
                 std::lock_guard lock(QuietKillMutex());
                 auto& q = QuietKillQueue();
-                for (const auto& at : quiet) {
-                    if (q.size() < 64) q.push_back({at[0], at[1], at[2]});
+                for (const auto& k : quiet) {
+                    if (q.size() < 64) q.push_back({k.address, {k.at[0], k.at[1], k.at[2]}});
                 }
             }
             for (const auto& d : sync_.TakeGoldDeaths()) {
@@ -9403,7 +9403,7 @@ std::vector<std::uint64_t> OwnedActors() {
     return out;
 }
 
-std::vector<std::array<float, 3>> TakeQuietKills() {
+std::vector<QuietKill> TakeQuietKills() {
     std::lock_guard lock(QuietKillMutex());
     return std::exchange(QuietKillQueue(), {});
 }
