@@ -134,6 +134,9 @@ public:
     static constexpr std::uint64_t kTakeHoldUs = 500'000;
     static constexpr unsigned kSendsPerSecond = 20;
     static constexpr std::size_t kMaxDrops = 256;
+    // NEXT2-72: a roll our game makes this near a quiet kill (Quiet), this soon after it, is deleted, never told.
+    static constexpr float kQuietM = 3.0f;
+    static constexpr std::uint64_t kQuietUs = 6'000'000;
 
     // Network thread: DROP_SPAWN, DROP_TAKE, DROP_ASK. Applied on the next Tick.
     void Receive(const coop::protocol::Message& message);
@@ -148,6 +151,13 @@ public:
               std::vector<Remove>& removes);
 
     void Reset();
+
+    // NEXT2-72: our game is killing its own fresh copy of an enemy killed before we came (a late entrant, or a
+    // returner after the scene was left: CoopObjects::TakeQuietKills). That kill's drop was rolled in the
+    // killer's game long ago; the roll our game makes for it now (kQuietM, kQuietUs) is deleted and not told,
+    // so no second drop appears in any game. Kept across a scene change (the kill comes right after it).
+    void Quiet(const Vec3& at, std::uint64_t now_us);
+    std::size_t Quieted() const { return quieted_; }  // own rolls deleted at a quiet kill
 
     // How near our Link must be for a drop that left the list to count as
     // blinked out (kNearM; 0: never, only pickups are told).
@@ -264,6 +274,8 @@ private:
     std::map<std::uint64_t, Unloaded> unloaded_;
     static constexpr std::size_t kMaxUnloaded = 1024;
     std::vector<std::pair<Vec3, std::uint64_t>> sources_;  // owned things: place, last seen
+    std::vector<std::pair<Vec3, std::uint64_t>> quiet_;    // Quiet: place, until
+    std::size_t quieted_ = 0;
     std::uint64_t counter_ = 0;
     std::uint64_t next_key_ = 1;
     std::uint64_t tell_at_ = 0;  // answer a DROP_ASK then

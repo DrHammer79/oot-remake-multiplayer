@@ -141,6 +141,16 @@ void Sync::Reset() {
     inbox_.clear();
 }
 
+void Sync::Quiet(const Vec3& at, std::uint64_t now_us) {
+    if (!Finite(at)) {
+        return;
+    }
+    std::erase_if(quiet_, [&](const auto& q) { return q.second <= now_us; });
+    if (quiet_.size() < 64) {
+        quiet_.emplace_back(at, now_us + kQuietUs);
+    }
+}
+
 std::size_t Sync::Live() const {
     return static_cast<std::size_t>(
         std::count_if(drops_.begin(), drops_.end(),
@@ -656,6 +666,15 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         if (self == 0) {
             continue;
         }
+        if (std::any_of(quiet_.begin(), quiet_.end(), [&](const auto& q) {
+                return now_us <= q.second && Distance(q.first, s.position) < kQuietM;
+            })) {
+            // NEXT2-72: our game's roll for a kill from before we came: that kill's drop was rolled long ago.
+            Delete(s.address, s.name, now_us, removes);
+            ++quieted_;
+            Note("own " + s.name + " deleted: rolled by our kill of an enemy killed before we came");
+            continue;
+        }
         // Row 168: a roll of another kind for the same thing is known (both directions, one a supply kind).
         bool keep_own = false;
         for (auto& [id, other] : drops_) {
@@ -976,6 +995,9 @@ public:
         std::vector<coop::protocol::Message> send;
         std::vector<Create> creates;
         std::vector<Remove> removes;
+        for (const auto& at : CoopObjects::TakeQuietKills()) {
+            sync_.Quiet(at, now_us);  // NEXT2-72
+        }
         sync_.Tick(*scene, self, now_us, seen, player, owned, made, send, creates, removes);
 
         std::vector<CoopSpawn::Copy> copies;
