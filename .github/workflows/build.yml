@@ -297,6 +297,8 @@ jobs:
         run: python tools/autotest/tests/test_kit_exits.py -v
       - name: Play-test kit moves tests (shoot, climb, push, jump)
         run: python tools/autotest/tests/test_kit_move.py -v
+      - name: Play-test kit swim and Epona tests (swim, dive, mount, ride, dismount)
+        run: python tools/autotest/tests/test_kit_swim.py -v
       - name: Play-test kit doctor tests
         run: python tools/autotest/tests/test_kit_doctor.py -v
       - name: Play-test screens tests (boot, type_text)

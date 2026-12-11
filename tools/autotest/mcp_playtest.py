@@ -27,6 +27,7 @@ import kit_look  # noqa: E402
 import kit_move  # noqa: E402
 import kit_route  # noqa: E402
 import kit_screens  # noqa: E402
+import kit_swim  # noqa: E402
 import kit_setup  # noqa: E402
 import kit_songs  # noqa: E402
 import ocarina_notes  # noqa: E402
@@ -399,6 +400,41 @@ MOVE_TOOLS = [
                                                                                     "maximum": kit_move.MAX_FRAMES}}}},
 ]
 
+SWIM_NOTE = (" The state's `swimming` (Link's action verb Swim or WaterDive) and `riding` (the ride module's read) "
+             "decide it; null there gives `no read`." + MOVE_NOTE)
+SWIM_TOOLS = [
+    {"name": "swim", "description": "Swim on the surface to (`x`, `z`): the stick toward the point while the state's "
+     "`swimming` stays true. `result`: arrived, stuck (no nearer for 4 looks), left (out of the water), not swimming "
+     "(start in the water), no read, or a stop (hurt, an event, a scene change, timed out). `trace` is [frames, x, y, z]."
+     + SWIM_NOTE,
+     "inputSchema": {"type": "object", "required": ["x", "z"], "properties": {
+         "x": {"type": "number"}, "z": {"type": "number"}, "tolerance": {"type": "number", "minimum": 0.2, "maximum": 5},
+         "max_frames": {"type": "integer", "minimum": 8, "maximum": kit_swim.MAX_FRAMES}}}},
+    {"name": "dive", "description": "Dive from the water's surface: `button` (A by default; not proven on this build) "
+     "pressed, then `frames` frames watched. `result`: dived (Link went 0.5 m or more below the surface; `depth_m`), "
+     "no dive, not swimming, no read, or a stop. `verbs` lists the action verbs seen." + SWIM_NOTE,
+     "inputSchema": {"type": "object", "properties": {
+         "button": {"type": "string"}, "frames": {"type": "integer", "minimum": 8, "maximum": 240}}}},
+    {"name": "mount", "description": "Get on Epona: walk to the nearest Animal_Epona_Adult (or `id` + `name` from "
+     "get_world) within 1.5 m, turn to her, A, then wait for `riding`; two tries. `result`: mounted, already riding, "
+     "no horse (none in the world list: adult Link in Hyrule Field or Lon Lon Ranch, or call her with Epona's Song), "
+     "not reached, not mounted, no read. Needs the world list." + SWIM_NOTE,
+     "inputSchema": {"type": "object", "properties": dict(ACTOR_ARGS, max_frames={
+         "type": "integer", "minimum": 30, "maximum": kit_swim.MAX_FRAMES})}},
+    {"name": "ride", "description": "Ride Epona to (`x`, `z`): the stick toward the point while `riding` stays true; "
+     "`spur` presses A before each push (a carrot); without it A follows a look with no progress (`spurs`). Progress is judged by the horse's place in the world list "
+     "(`pos_from`: horse, or link when she is not listed); `horse_pos` and `move` (reads, stick) show what moved. On her the stick is held through each spur (`steer`: input, the camera view's stick, or move). `stuck` also when she moved under 0.5 m in 60 frames (a wall, a ledge). "
+     "`result`: arrived, stuck, left (off the horse), not riding, no read, or a stop. `trace` is [frames, x, y, z]."
+     + SWIM_NOTE,
+     "inputSchema": {"type": "object", "required": ["x", "z"], "properties": {
+         "x": {"type": "number"}, "z": {"type": "number"}, "spur": {"type": "boolean"},
+         "tolerance": {"type": "number", "minimum": 0.5, "maximum": 10},
+         "max_frames": {"type": "integer", "minimum": 8, "maximum": kit_swim.MAX_FRAMES}}}},
+    {"name": "dismount", "description": "Get off Epona: no stick until the horse stands (up to 240 frames; "
+     "`settled`), B for 12 frames, then up to 120 frames for `riding` false; then the same with A (`buttons`, `prompts`, `verbs`). `result`: dismounted, still riding, not riding, no read." + SWIM_NOTE,
+     "inputSchema": {"type": "object", "properties": {}}},
+]
+
 # One game's tools (--player): that game's play-test bridge (docs/playtest.md, "Bridge protocol").
 PLAYER_TOOLS = [
     {"name": "get_state", "description": "This game's state: scene and room, Link's position [x,y,z] in metres, "
@@ -593,7 +629,7 @@ PLAYER_TOOLS = [
      "get_state with inventory=true shows it without a step. Bombs and arrows are counts per player: `bombs` gives the small "
      "bag and 20 bombs; a bomb that can be lifted also needs PlayerStatus.LiftGrade (docs/items.md).",
      "inputSchema": {"type": "object", "required": ["item"], "properties": {"item": {"type": "string"}}}},
-] + ACT_TOOLS + HELPER_TOOLS + MOVE_TOOLS + [
+] + ACT_TOOLS + HELPER_TOOLS + MOVE_TOOLS + SWIM_TOOLS + [
     {"name": "checkpoint", "description": "Write this game's shared flags and state under a tag (letters, digits, "
      "- and _) with its frame count, to the run's checkpoint log. Take the same tag on EVERY game after each "
      "action that should sync, then run desync_check.",
@@ -850,6 +886,27 @@ class Game:
         out["look"], self.last_look = kit_look.look(c.state(), self.last_look)
         return out
 
+    def _swim(self, name, args):
+        c = self._driver()
+        frames = int(_bounded(args, "max_frames", kit_swim.MAX_FRAMES, 1, kit_swim.MAX_FRAMES))
+        if name == "swim":
+            out = kit_swim.swim(c, float(_num(args, "x")), float(_num(args, "z")),
+                                tolerance=float(_bounded(args, "tolerance", 0.8, 0.2, 5)), max_frames=frames)
+        elif name == "ride":
+            out = kit_swim.ride(c, float(_num(args, "x")), float(_num(args, "z")),
+                                tolerance=float(_bounded(args, "tolerance", 2.0, 0.5, 10)),
+                                spur=bool(args.get("spur")), max_frames=frames)
+        elif name == "dive":
+            out = kit_swim.dive(c, _button(args, "A"), int(_bounded(args, "frames", kit_swim.DIVE_FRAMES, 8, 240)))
+        elif name == "mount":
+            ident = _ident(args)
+            out = kit_swim.mount(c, ident, _word(args, "name") if ident is not None else kit_swim.EPONA,
+                                 max_frames=frames)
+        else:
+            out = kit_swim.dismount(c)
+        out["look"], self.last_look = kit_look.look(c.state(), self.last_look)
+        return out
+
     def _driver(self):
         """The client, wrapped to sample Link's place into the route being recorded (if any), and while a movement tool
         runs, to record an exit when the walk crosses into another scene (kit_exits.Watch)."""
@@ -965,6 +1022,8 @@ class Game:
                                   int(_bounded(args, "max_frames", ph.MAX_FRAMES, 1, ph.MAX_FRAMES)))
         if name in kit_move.VERBS:
             return self._move(name, args)
+        if name in kit_swim.VERBS:
+            return self._swim(name, args)
         if name == "face":
             return ph.face(c, _need_id(args), _word(args, "name"))
         if name == "attack":
