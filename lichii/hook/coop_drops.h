@@ -135,6 +135,7 @@ public:
     static constexpr unsigned kSendsPerSecond = 20;
     static constexpr std::size_t kMaxDrops = 256;
     // NEXT2-72: a roll our game makes this near a quiet kill (Quiet), this soon after it, is deleted, never told.
+    // A quiet kill takes the rolls of one walk only (that kill's one drop), so another enemy killed beside it keeps its own.
     static constexpr float kQuietM = 3.0f;
     static constexpr std::uint64_t kQuietUs = 6'000'000;
 
@@ -156,6 +157,7 @@ public:
     // returner after the scene was left: CoopObjects::TakeQuietKills). That kill's drop was rolled in the
     // killer's game long ago; the roll our game makes for it now (kQuietM, kQuietUs) is deleted and not told,
     // so no second drop appears in any game. Kept across a scene change (the kill comes right after it).
+    // It takes the new rolls of the first walk that sees one near it (one drop's actors come together), then ends.
     void Quiet(const Vec3& at, std::uint64_t now_us);
     std::size_t Quieted() const { return quieted_; }  // own rolls deleted at a quiet kill
 
@@ -274,7 +276,13 @@ private:
     std::map<std::uint64_t, Unloaded> unloaded_;
     static constexpr std::size_t kMaxUnloaded = 1024;
     std::vector<std::pair<Vec3, std::uint64_t>> sources_;  // owned things: place, last seen
-    std::vector<std::pair<Vec3, std::uint64_t>> quiet_;    // Quiet: place, until
+    struct QuietKill {
+        Vec3 at{};
+        std::uint64_t until_us = 0;
+        std::uint64_t walk = 0;  // the walk whose rolls it took; 0: none yet
+    };
+    std::vector<QuietKill> quiet_;
+    std::uint64_t walks_ = 0;  // Tick count, never reset
     std::size_t quieted_ = 0;
     std::uint64_t counter_ = 0;
     std::uint64_t next_key_ = 1;
