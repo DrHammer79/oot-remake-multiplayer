@@ -97,7 +97,7 @@ const char* Note(Part part) {
     case Part::char_cloth1:
     case Part::char_cloth2:
     case Part::char_cloth3:
-        return "A part of your character's clothes, in one of seven colours. The other players see it too.";
+        return "A part of your character's clothes, one of seven colours. The other players see it too.";
     case Part::char_gear: return "Your character's sword, shield and other gear shown or hidden.";
     case Part::cap_trim_hoods:
         return "On: the Goron and Zora tunics' hood trims take the Cap trim colour too.";
@@ -387,6 +387,16 @@ std::uint32_t Shown(const CoopLook::Look& look, Part part) {
     return look[part] ? (*look[part] & 0xFFFFFFu) : GameColour(part);
 }
 
+// A colour row's help: what it colours (a switch: and that Left and Right flip it). How the colour rows work is said
+// once, by the list's first line (kListHowTo) and the row that opens the page (kCustomizeHelp): with it every row's
+// help ran past the - page's 4 lines (fix-menu-help-fit-0141). The same on the whole list and the paged one.
+namespace {
+std::string RowHelp(Part part) {
+    const std::string note = CoopI18n::Tr(Note(part));
+    return IsSwitch(part) ? note + " " + CoopI18n::Tr("Left and Right change it.") : note;
+}
+}  // namespace
+
 struct Page::Line {
     Row row;
     What what = What::kHeading;
@@ -440,19 +450,19 @@ std::vector<Page::Line> Page::Lines() const {
                        What::kHeading, g.parts[0], ""});
         for (const Part p : g.parts) {
             if (!RowOnModel(p, rows_)) continue;   // (never a row that does nothing: one the model has not)
-            out.push_back({{PagedName(p), ValueText(p, look_[p]), 1, true, true}, What::kPart, p,
-                           CoopI18n::Tr(Note(p)) + " " +
-                               CoopI18n::Tr(PresetOnly(p) ? "Left and Right change it."
-                                                          : "Left and Right try the colours; A picks any colour of your own.")});
+            out.push_back({{PagedName(p), ValueText(p, look_[p]), 1, true, true}, What::kPart, p, RowHelp(p)});
         }
         if (offered[shown] == kNaviGroup) {
             out.push_back({{"Navi Preset", CoopI18n::Tr(NaviPresetText(look_)), 1, true, true}, What::kNaviPreset,
                            Part::navi_body,
-                           CoopI18n::Tr("Left and Right: all of Navi in the game's own colours, or Dark (a deep indigo "
-                                        "body, a red glow, pale wings).")});
+                           CoopI18n::Tr("Left and Right: Navi in the game's own colours, or Dark: an indigo body, a red "
+                                        "glow, pale wings.")});
         }
         return out;
     }
+    // (fix-menu-help-fit-0141-2: how every colour row works, said once on the page itself, its first line)
+    out.push_back({{kListHowTo, "", 4}, What::kNote, Part::tunic, ""});
+    for (const std::string& note : notes_) out.push_back({{note, "", 4}, What::kNote, Part::tunic, ""});
     std::string item;
     for (const PartInfo& info : CoopLook::Parts()) {
         if (CoopLook::IsCharacterPart(info.part)) continue;   // (Link's list: a character's are on its own page)
@@ -460,19 +470,20 @@ std::vector<Page::Line> Page::Lines() const {
             item = info.item;
             out.push_back({{item, "", 3}, What::kHeading, info.part, ""});
         }
-        // What the colour covers, then how the row works: two lines of the
-        // table put together here, because the joined paragraph is not one
-        // (both go through Tr again by the page's Keep, which changes nothing
-        // once they are Chinese).
-        const std::string note = CoopI18n::Tr(Note(info.part));
-        // (fix-menu-help-fit: how a colour row works, the same for every one, is said once by the row that opens the
-        // page, kCustomizeHelp; a row's help is only what it colours, so it fits the - page's 4 lines)
-        const std::string help = IsSwitch(info.part) ? note + " " + CoopI18n::Tr("Left and Right change it.") : note;
-        out.push_back({{info.name, ValueText(info.part, look_[info.part]), 1, true, true}, What::kPart, info.part, help});
+        out.push_back({{info.name, ValueText(info.part, look_[info.part]), 1, true, true}, What::kPart, info.part,
+                       RowHelp(info.part)});
     }
     out.push_back({{"All parts to the game's own", "", 0}, What::kAllGame, Part::tunic,
                    "Every part back to the game's own colours."});
     return out;
+}
+
+std::size_t Page::First() const {
+    const auto lines = Lines();
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        if (lines[i].what != What::kHeading && lines[i].what != What::kNote) return i;
+    }
+    return 0;
 }
 
 bool Page::Selectable(std::size_t row) const {
@@ -483,7 +494,7 @@ bool Page::Selectable(std::size_t row) const {
 void Page::SetPaged(bool on) {
     paged_ = on;
     group_ = 0;
-    selected_ = 1;
+    selected_ = First();
 }
 
 void Page::SetCharacter(std::uint16_t character, bool gear_shows) {
@@ -491,7 +502,7 @@ void Page::SetCharacter(std::uint16_t character, bool gear_shows) {
     character_ = character, gear_shows_ = gear_shows;
     editing_.reset();
     group_ = 0;
-    selected_ = 1;
+    selected_ = First();
 }
 
 void Page::ResetAll() {
@@ -501,11 +512,26 @@ void Page::ResetAll() {
     }
 }
 
+void Page::SetNotes(std::vector<std::string> notes) {
+    if (notes == notes_) return;
+    // (the whole list's notes are above its rows: the row picked, and the one the mixer goes back to, move with them)
+    const std::size_t was = notes_.size();
+    notes_ = std::move(notes);
+    if (paged_) return;
+    const auto moved = [&](std::size_t row) { return row + notes_.size() - was; };
+    if (editing_) {
+        list_selected_ = moved(list_selected_);
+    } else {
+        selected_ = moved(selected_);
+        if (!Selectable(selected_)) selected_ = First();
+    }
+}
+
 void Page::SetRows(std::uint8_t rows) {
     if (rows == rows_) return;
     rows_ = rows;
     if (editing_ && !RowOnModel(*editing_, rows_)) editing_.reset();
-    if (!Selectable(selected_)) selected_ = 1;
+    if (!Selectable(selected_)) selected_ = First();
 }
 
 std::vector<std::size_t> Page::Offered() const {
@@ -536,8 +562,8 @@ void Page::TurnPage(int step) {
     const std::size_t n = Offered().size();
     if (!paged_ || editing_ || n == 0) return;
     group_ = (group_ + n + static_cast<std::size_t>(step > 0 ? 1 : n - 1)) % n;
-    selected_ = 1;
-    Focus(Lines()[1].part);
+    selected_ = First();
+    Focus(Lines()[selected_].part);
 }
 
 void Page::Open(const CoopLook::Look& look) {
@@ -545,7 +571,7 @@ void Page::Open(const CoopLook::Look& look) {
     editing_.reset();
     changed_ = false;
     if (!Selectable(selected_)) {
-        selected_ = 1;   // the first part, under its heading
+        selected_ = First();   // the first part, under the note and its heading
     }
     const auto lines = Lines();
     if (selected_ < lines.size()) {
