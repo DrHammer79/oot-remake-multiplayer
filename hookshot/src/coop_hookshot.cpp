@@ -4174,6 +4174,9 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             // carry-chest-0130 log-only probe: the manager (main+0xd7a820) refused a request our Link starts.
             if (x[0] == 0 && request_arg != 0) SayOurRefusedRequest(request_arg, named ? name : "");
             request_arg = 0;
+            // fix-event-start-stutter-283-0141: the manager took an event: the next 10 s's slow presents are said
+            // (coop_frame_top.h), co-op idle and Solo too (the session's own opener needs a session).
+            if (x[0] != 0) CoopFrameTop::TheWindow().Open(CoopFrameTop::Why::event_start, CoopFrameTop::NowUs());
             if (named) {
                 named = false;
                 if (std::string_view(name) == "OutOfNoEscapeArea") SayNoEscapeAsk(x[0] != 0);  // row 509 (F3)
@@ -5619,6 +5622,10 @@ COOP_HOOKSHOT_EXPORT void hos_coop_frame(void* ctx, int site) {
     // fix-283-final-blow-frames: which part (CoopFrameTop marks in the frame work), said for each slow present in the
     // 10 s after a boss kill or our Link's event start (coop_frame_top.h).
     thread_local std::uint64_t last_present_us = 0;
+    // fix-event-start-stutter-283-0141: the every-frame / rare sites run on the game's calc thread inside the present's
+    // interval: part of ours= (coop_frame_top.h Outside), timed only while a window is open; the present call is
+    // timed below (it only nests what it calls).
+    CoopFrameTop::Timed timed(site == HOS_COOP_SITE_PRESENT ? nullptr : "frame-site", site);
     const auto began = std::chrono::steady_clock::now();
     const auto us = [](std::chrono::steady_clock::time_point t) {
         return static_cast<std::uint64_t>(
@@ -5637,12 +5644,14 @@ COOP_HOOKSHOT_EXPORT void hos_coop_frame(void* ctx, int site) {
         // The present's interval: from the last present call's start to this one's (one call a present).
         const std::uint64_t frame_us = last_present_us != 0 ? us(began) - last_present_us : 0;
         last_present_us = us(began);
-        if (auto line = CoopFrameTop::TheWindow().Note(frame_us, us(ended) - us(began), top, us(ended))) {
+        if (auto line = CoopFrameTop::TheWindow().Note(frame_us, us(ended) - us(began), top, us(ended),
+                                                       CoopFrameTop::TheOutside().Take())) {
             LOG_INFO(Core, "coop: {}", *line);
         }
     }
 }
 COOP_HOOKSHOT_EXPORT uint32_t hos_coop_hold(uint64_t component, uint32_t bits) {
+    CoopFrameTop::Timed timed("hold", -1);  // fix-event-start-stutter-283-0141
     static CoopBoundary::Site site{"hos_coop_hold"};
     return CoopExportGuard::Guard(site, static_cast<uint32_t>(bits), [&]() -> uint32_t {
         return CoopHookshot::Hold(component, bits);
@@ -5650,12 +5659,14 @@ COOP_HOOKSHOT_EXPORT uint32_t hos_coop_hold(uint64_t component, uint32_t bits) {
 }
 // The world hooks (hos_coop_world.h): Hookshot's host/coop_world.c, on the game's threads.
 COOP_HOOKSHOT_EXPORT int hos_coop_world(uint32_t event, uint64_t a, uint64_t b) {
+    CoopFrameTop::Timed timed("world", static_cast<int>(event));  // fix-event-start-stutter-283-0141
     static CoopBoundary::Site site{"hos_coop_world"};
     return CoopExportGuard::Guard(site, static_cast<int>(0), [&]() -> int {
         return CoopHookshot::World(event, a, b);
     });
 }
 COOP_HOOKSHOT_EXPORT int hos_coop_wrap(uint32_t id, int phase, uint64_t* x, void* ctx) {
+    CoopFrameTop::Timed timed("wrap", static_cast<int>(id));  // fix-event-start-stutter-283-0141
     if (id < g_wrap_entry_calls.size() && phase == 0)
         g_wrap_entry_calls[id].fetch_add(1, std::memory_order_relaxed);
     static CoopBoundary::Site site{"hos_coop_wrap"};
@@ -5858,6 +5869,7 @@ COOP_HOOKSHOT_EXPORT int hos_coop_menu_mouse_held(void) noexcept {
 // Drawing over the picture (hos_coop_draw.h), on Hookshot's render thread.
 // The title menu (hos_coop_api.h, patch 0004): the game's title screen and the pad first.
 COOP_HOOKSHOT_EXPORT void hos_coop_title(void* ctx, uint64_t screen, int event) {
+    CoopFrameTop::Timed timed("title", -1);  // fix-event-start-stutter-283-0141
     static CoopBoundary::Site site{"hos_coop_title"};
     CoopExportGuard::Guard(site, [&] {
         if (g_on) {
@@ -5869,6 +5881,7 @@ COOP_HOOKSHOT_EXPORT void hos_coop_title(void* ctx, uint64_t screen, int event) 
 // and the page the mouse's tab strip counts (4 while our page shows, else -1).
 // The code mods' menu screens (coop_mod_api.h version 2) from the same call: read only when a mod asked for them.
 COOP_HOOKSHOT_EXPORT void hos_coop_game_screen(void* ctx, uint64_t screen) noexcept {
+    CoopFrameTop::Timed timed("game-screen", -1);  // fix-event-start-stutter-283-0141
     static CoopBoundary::Site site{"hos_coop_game_screen"};
     CoopExportGuard::Guard(site, [&] {
         if (g_on) {
@@ -5909,6 +5922,7 @@ COOP_HOOKSHOT_EXPORT void hos_coop_game_screen(void* ctx, uint64_t screen) noexc
     });
 }
 COOP_HOOKSHOT_EXPORT int hos_coop_game_pause_page(void) noexcept {
+    CoopFrameTop::Timed timed("game-pause-page", -1);  // fix-event-start-stutter-283-0141
     static CoopBoundary::Site site{"hos_coop_game_pause_page"};
     return CoopExportGuard::Guard(site, static_cast<int>(-2), [&]() -> int {
         return g_on ? CoopPauseTab::MousePage() : -2;   // (-2: no page of ours: the mouse keeps the fifth tab out)
@@ -5917,6 +5931,7 @@ COOP_HOOKSHOT_EXPORT int hos_coop_game_pause_page(void) noexcept {
 // The Multiplayer tab of Hookshot's menu (hos_coop_menu.h, patch 0012), from Hookshot's menu tick and present thread.
 // (original game, coop_original.h: one tab, the switch alone, from Hookshot's threads: g_original_mutex)
 COOP_HOOKSHOT_EXPORT int hos_coop_menu_tabs(void) {
+    CoopFrameTop::Timed timed("menu-tabs", -1);  // fix-event-start-stutter-283-0141
     static CoopBoundary::Site site{"hos_coop_menu_tabs"};
     return CoopExportGuard::Guard(site, static_cast<int>(0), [&]() -> int {
         // (co-op's home is the game's - menu; co-op's tabs in Longshot's F1 menu whenever it cannot open now (an event,
@@ -5933,6 +5948,7 @@ COOP_HOOKSHOT_EXPORT int hos_coop_menu_tabs(void) {
     });
 }
 COOP_HOOKSHOT_EXPORT const char* hos_coop_menu_tab_name(int tab) {
+    CoopFrameTop::Timed timed("menu-tab-name", -1);  // fix-event-start-stutter-283-0141
     static CoopBoundary::Site site{"hos_coop_menu_tab_name"};
     return CoopExportGuard::Guard(site, static_cast<const char*>(nullptr), [&]() -> const char* {
         if (!g_on) return g_original_on && tab == 0 ? g_original.Name() : nullptr;
@@ -5940,6 +5956,7 @@ COOP_HOOKSHOT_EXPORT const char* hos_coop_menu_tab_name(int tab) {
     });
 }
 COOP_HOOKSHOT_EXPORT int hos_coop_menu_page(int tab, HosCoopMenuPage* out) {
+    CoopFrameTop::Timed timed("menu-page", -1);  // fix-event-start-stutter-283-0141
     static CoopBoundary::Site site{"hos_coop_menu_page"};
     return CoopExportGuard::Guard(site, static_cast<int>(0), [&]() -> int {
         if (!g_on) {
@@ -5951,6 +5968,7 @@ COOP_HOOKSHOT_EXPORT int hos_coop_menu_page(int tab, HosCoopMenuPage* out) {
     });
 }
 COOP_HOOKSHOT_EXPORT int hos_coop_menu_input(int tab, int event, int arg, int arg2) {
+    CoopFrameTop::Timed timed("menu-input", -1);  // fix-event-start-stutter-283-0141
     static CoopBoundary::Site site{"hos_coop_menu_input"};
     return CoopExportGuard::Guard(site, static_cast<int>(0), [&]() -> int {
         if (!g_on) {
@@ -5962,6 +5980,7 @@ COOP_HOOKSHOT_EXPORT int hos_coop_menu_input(int tab, int event, int arg, int ar
     });
 }
 COOP_HOOKSHOT_EXPORT int hos_coop_menu_wanted(void) {
+    CoopFrameTop::Timed timed("menu-wanted", -1);  // fix-event-start-stutter-283-0141
     static CoopBoundary::Site site{"hos_coop_menu_wanted"};
     return CoopExportGuard::Guard(site, static_cast<int>(HOS_COOP_MENU_WANT_NOTHING), [&]() -> int {
         return g_on ? CoopPause::Wanted() : HOS_COOP_MENU_WANT_NOTHING;
@@ -5969,6 +5988,7 @@ COOP_HOOKSHOT_EXPORT int hos_coop_menu_wanted(void) {
 }
 // The picture beside the tab's page (hos_coop_menu_picture.h, patch 0019): the Customize page's Link.
 COOP_HOOKSHOT_EXPORT int hos_coop_menu_picture(int tab, HosCoopMenuPicture* out) {
+    CoopFrameTop::Timed timed("menu-picture", -1);  // fix-event-start-stutter-283-0141
     static CoopBoundary::Site site{"hos_coop_menu_picture"};
     return CoopExportGuard::Guard(site, static_cast<int>(0), [&]() -> int {
         return g_on && CoopPause::Picture(tab, out) ? 1 : 0;
@@ -6041,6 +6061,7 @@ COOP_HOOKSHOT_EXPORT void hos_coop_set_quit(void (*quit)(int code)) {
 // The player camera's angles (hos_coop_turn.h, patch 0040): turned with the Customize page's orbit, so the game's
 // own collision places the eye.
 COOP_HOOKSHOT_EXPORT int hos_coop_turn(float* yaw, float* pitch, int state) {
+    CoopFrameTop::Timed timed("turn", -1);  // fix-event-start-stutter-283-0141
     static CoopBoundary::Site site{"hos_coop_turn"};
     return CoopExportGuard::Guard(site, static_cast<int>(0), [&]() -> int {
         // (also with co-op off: a camera still turned is put back once)
@@ -6049,6 +6070,7 @@ COOP_HOOKSHOT_EXPORT int hos_coop_turn(float* yaw, float* pitch, int state) {
 }
 // The gameplay camera (hos_coop_view.h, patch 0019): around your own Link while the Customize page shows him.
 COOP_HOOKSHOT_EXPORT int hos_coop_view(double eye[3], double target[3]) {
+    CoopFrameTop::Timed timed("view", -1);  // fix-event-start-stutter-283-0141
     static CoopBoundary::Site site{"hos_coop_view"};
     return CoopExportGuard::Guard(site, static_cast<int>(0), [&]() -> int {
         if (!g_on || eye == nullptr || target == nullptr) {
@@ -6111,6 +6133,7 @@ COOP_HOOKSHOT_EXPORT int hos_coop_view(double eye[3], double target[3]) {
 }
 static_assert(CoopPadOrder::kHoldAll == COOP_MOD_HOLD_ALL);
 COOP_HOOKSHOT_EXPORT uint64_t hos_coop_pad(uint64_t buttons, int32_t stick[4]) noexcept {
+    CoopFrameTop::Timed timed("pad", -1);  // fix-event-start-stutter-283-0141
     if (!g_on || stick == nullptr) {
         return buttons;
     }
@@ -6177,6 +6200,7 @@ COOP_HOOKSHOT_EXPORT uint64_t hos_coop_pad(uint64_t buttons, int32_t stick[4]) n
     }
 }
 COOP_HOOKSHOT_EXPORT int hos_coop_draw_wanted(void) {
+    CoopFrameTop::Timed timed("draw-wanted", -1);  // fix-event-start-stutter-283-0141
     static CoopBoundary::Site site{"hos_coop_draw_wanted"};
     return CoopExportGuard::Guard(site, static_cast<int>(0), [&]() -> int {
         return g_on && (CoopDraw::Wanted(CoopHookshot::DrawScene()) || CoopModsRuntime::OverlayWanted())
@@ -6185,6 +6209,7 @@ COOP_HOOKSHOT_EXPORT int hos_coop_draw_wanted(void) {
     });
 }
 COOP_HOOKSHOT_EXPORT void hos_coop_draw(const HosCoopDraw* d) {
+    CoopFrameTop::Timed timed("draw", -1);  // fix-event-start-stutter-283-0141
     static CoopBoundary::Site site{"hos_coop_draw"};
     CoopExportGuard::Guard(site, [&] {
         if (g_on && d != nullptr) {
@@ -6215,12 +6240,14 @@ COOP_HOOKSHOT_EXPORT void hos_coop_draw(const HosCoopDraw* d) {
 // the emulator's renderer does (lichii/hook/coop_camera_track.h), the largest scene target of a frame. The game's
 // clip y runs up, as on the emulator ("clip y up"); LICHII_COOP_CAMERA_FLIP_Y turns the markers over if not.
 COOP_HOOKSHOT_EXPORT int hos_coop_camera_wanted(uint64_t frame, float width, float height) {
+    CoopFrameTop::Timed timed("camera-wanted", -1);  // fix-event-start-stutter-283-0141
     static CoopBoundary::Site site{"hos_coop_camera_wanted"};
     return CoopExportGuard::Guard(site, static_cast<int>(0), [&]() -> int {
         return g_on && CoopCamera::Wanted() && CoopCamera::Better(frame, width, height) ? 1 : 0;
     });
 }
 COOP_HOOKSHOT_EXPORT void hos_coop_camera(uint64_t frame, const float* block, float width, float height) {
+    CoopFrameTop::Timed timed("camera", -1);  // fix-event-start-stutter-283-0141
     static CoopBoundary::Site site{"hos_coop_camera"};
     CoopExportGuard::Guard(site, [&] {
         if (!g_on || !CoopHookshot::CameraBlockOk(block, width, height)) {
@@ -6245,6 +6272,7 @@ static void DrawGameLook(const HosCoopDraw& d) {
     CoopModsRuntime::Overlay(d);
 }
 COOP_HOOKSHOT_EXPORT void hos_coop_draw3(const HosCoopDraw* d) {
+    CoopFrameTop::Timed timed("draw3", -1);  // fix-event-start-stutter-283-0141
     static CoopBoundary::Site site{"hos_coop_draw3"};
     CoopExportGuard::Guard(site, [&] {
         if (g_on && d != nullptr) {
@@ -6255,6 +6283,7 @@ COOP_HOOKSHOT_EXPORT void hos_coop_draw3(const HosCoopDraw* d) {
 // A Hookshot from before draw_image_turned calls this one: its table ends at draw_image (the rest left empty here;
 // the maps then show names only).
 COOP_HOOKSHOT_EXPORT void hos_coop_draw2(const HosCoopDraw* d) {
+    CoopFrameTop::Timed timed("draw2", -1);  // fix-event-start-stutter-283-0141
     static CoopBoundary::Site site{"hos_coop_draw2"};
     CoopExportGuard::Guard(site, [&] {
         if (g_on && d != nullptr) {
