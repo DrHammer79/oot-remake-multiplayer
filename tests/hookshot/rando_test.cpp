@@ -407,6 +407,48 @@ TEST_CASE("rando: a failed build is said once and not tried again until the sett
     CHECK(On(loader, "randomizer-GOOD2"));
 }
 
+TEST_CASE("rando: seed gate (row 643): a Yes builds a seed that failed before, and its outcome is never a stale line") {
+    World w;
+    w.fail_at = 1;  // the first build only
+    CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
+    loader.Start();
+    Rando rando(loader, w.Hooks());
+    rando.Start();
+    w.Settings(loader);
+    REQUIRE(loader.Set(kFolder, "seed", "FAIL1"));
+    REQUIRE(loader.Set(kFolder, "on", "1"));
+    rando.Wait();
+    REQUIRE(w.runs.size() == 2);
+    const std::string folder = FolderFor("FAIL1", "default");
+    // AdoptSeed's steps without a Retry (as before the fix): off, then on. The failed folder is passed over and the
+    // last line said is the off step's, the line row 643 showed four times.
+    REQUIRE(loader.Set(kFolder, "on", "0"));
+    REQUIRE(loader.Set(kFolder, "on", "1"));
+    rando.Wait();
+    CHECK(w.runs.size() == 2);
+    CHECK(rando.Status() == "the randomizer is off: its seeds are switched off");
+    // For says the build's own failure, not that line.
+    Rando::Outcome o = rando.For(folder);
+    CHECK_FALSE(o.building);
+    CHECK(o.why.find("OOTRR could not build the seed (exit 3)") != std::string::npos);
+    // Another seed asked for: the plan says so.
+    o = rando.For(FolderFor("OTHER", "default"));
+    CHECK(o.why.find("another seed: " + folder) != std::string::npos);
+    // A Yes (Retry, then AdoptSeed's off / on): built again, and switched on.
+    rando.Retry();
+    REQUIRE(loader.Set(kFolder, "on", "0"));
+    REQUIRE(loader.Set(kFolder, "on", "1"));
+    rando.Wait();
+    CHECK(w.runs.size() == 4);
+    CHECK(On(loader, folder));
+    // The randomizer off: For gives the plan's own reason.
+    REQUIRE(loader.Set(kFolder, "on", "0"));
+    rando.Wait();
+    o = rando.For(folder);
+    CHECK_FALSE(o.building);
+    CHECK_FALSE(o.why.empty());
+}
+
 TEST_CASE("rando: without OOTRR or the game folder it says what to set") {
     World w;
     CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
