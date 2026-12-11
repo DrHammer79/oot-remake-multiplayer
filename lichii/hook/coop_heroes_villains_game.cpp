@@ -415,7 +415,22 @@ private:
     std::optional<CoopPuppet::Call> Layers(CoopPuppet::Guest& guest, std::uint64_t actor, bool carried,
                                            std::uint64_t main) {
         const bool resumed = carried_.BackPending();
-        const std::size_t n = carried_.Begin(carried, CoopFormAnchor::Anchor::BodiesOf(guest, actor));
+        std::size_t entities = 0;
+        bool controller = false;
+        const auto bodies = CoopFormAnchor::Anchor::BodiesWithControllerOf(guest, actor, &entities, &controller);
+        if (carried && !diag_said_) {  // (once a possession: what was read, even when nothing is to be turned off)
+            diag_said_ = true;
+            std::string masks;
+            for (const auto& b : bodies) {
+                char buf[40];
+                std::snprintf(buf, sizeof buf, " %llx%s", static_cast<unsigned long long>(b.mask),
+                              b.settled ? "" : "(pending)");
+                masks += buf;
+            }
+            Say("the carried enemy's bodies read: " + std::to_string(entities) + " entity, controller " +
+                (controller ? "yes" : "no or listed") + ", masks" + (masks.empty() ? " none" : masks));
+        }
+        const std::size_t n = carried_.Begin(carried, bodies);
         if (n == 0) return std::nullopt;
         if (!resumed && layers_said_ != carried) {  // (once each way a possession)
             layers_said_ = carried;
@@ -511,6 +526,7 @@ private:
         state_ = State::idle;
         carried_.Reset();
         layers_said_.reset();
+        diag_said_ = false;
         quiet_until_ms_ = now + kAfterMs;
         touch_.Reset();
     }
@@ -518,6 +534,7 @@ private:
     State state_ = State::idle;
     hp::CarriedBodies carried_;  // fix-form-floor: the possessed enemy's entity layers while carried in the form
     std::optional<bool> layers_said_;
+    bool diag_said_ = false;
     State copy_return_ = State::idle;
     std::optional<Taken> asked_;
     std::optional<Taken> taken_;
