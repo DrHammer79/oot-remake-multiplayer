@@ -338,9 +338,10 @@ class XList(unittest.TestCase):
 
 
 class Placer(unittest.TestCase):
-    def run_seat(self, x, slot, script, wait=5):
+    def run_seat(self, x, slot, script, wait=5, naps=None):
         """script: per poll, a callable run before the look (adds windows, ends the builder: returns False)."""
         steps = iter(script)
+        naps = [] if naps is None else naps
         state = {'alive': True, 'game': 0}
         lp_alive, lp_game = lp.alive, lp.game_pid
         lp.alive = lambda pid: state['alive']
@@ -352,7 +353,8 @@ class Placer(unittest.TestCase):
                 orig_sleep = lp.time.sleep
                 lp.time.sleep = lambda s: None
                 try:
-                    def nap(_):
+                    def nap(s):
+                        naps.append(s)
                         t[0] += 1
                         try:
                             next(steps)(state)
@@ -386,6 +388,27 @@ class Placer(unittest.TestCase):
         self.assertIn('player 2 window: asked 960,0 960x1040, got 960,0 960x1040 (frame 1,30,1,1).', text)
         self.assertIn('player 2 window again (a new game)', text)
         self.assertEqual(frame.split(), ['1', '30', '1', '1'])
+
+    def test_placed_window_looks_less_often_until_a_restart(self):
+        # review-build-linux-local-coop-p2 note: /proc every 0.5 s for as long as each seat runs; once placed it waits longer.
+        x = FakeX(frame=(1, 30, 1, 1))
+        slot = {'Player': 2, 'Monitor': 1, 'Rect': [960, 0, 960, 1040], 'Full': False, 'Screen': [0, 0, 1920, 1080]}
+
+        def show(pid, win):
+            def f(st):
+                st['game'] = pid
+                x.wins[win] = {'pid': pid, 'view': True, 'geo': [100, 100, 640, 480]}
+            return f
+
+        def restart(st):   # (Longshot's restart: a new game, its window not up yet)
+            x.wins.pop(7, None)
+            st['game'] = 51
+        naps = []
+        n, _, _ = self.run_seat(x, slot, [lambda st: None, show(50, 7), lambda st: None, restart, show(51, 8)], naps=naps)
+        self.assertEqual(n, 2)
+        slow = lp.SETTLED_POLL_TIMES
+        # (each look, then its nap: none; none; placed now; placed before: slow; the new game's window not up; placed)
+        self.assertEqual(naps, [1, 1, 1, slow, 1, 1])
 
     def test_full_screen(self):
         x = FakeX(frame=(0, 0, 0, 0))

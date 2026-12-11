@@ -2858,6 +2858,8 @@ boss_parts::Pick Session::part_owner(const Object& o, ConnectionId owner, std::u
   v.root_owner = root.owner;
   v.rule = turn_rule(root.actor, config_.boss_turn_us, config_.boss_turn_table);
   v.reach_m = config_.boss_turn_m;
+  v.join = root.parts_join;  // 6a
+  v.hold = root.join_hold;
   for (ConnectionId id : o.present) {
     const auto it = connections_.find(id);
     if (it == connections_.end()) continue;
@@ -3019,6 +3021,9 @@ void Session::note_attack(Object& o, std::uint16_t epoch, const ObjectState& sam
   const std::uint8_t bits = sample.state.value_or(0);
   const bool read = (bits & object_state::attack_read) != 0;
   const bool attacking = read && (bits & object_state::attacking) != 0;
+  // 6a: read on every sample, whatever its attack bits (an older game never sets it: no join).
+  o.parts_join = (bits & object_state::parts_join) != 0;
+  if (o.parts_join) o.join_hold = true;
   if (epoch != o.attack_epoch) {
     // A new owner (or its epoch): what the old one said is not this game's attack; no edge across the change.
     o.attack_epoch = epoch;
@@ -3269,6 +3274,12 @@ bool Session::pre_battle(const Object& o) {
   if (!o.last_state || !o.last_state->animation) return false;
   if (o.last_state->life && o.last_state->life->life <= 0) return false;
   return coop::protocol::anim::IsPreBattle(o.last_state->animation->name);
+}
+
+bool Session::plays_event(const Object& o) {
+  if (!o.last_state || !o.last_state->animation) return false;
+  if (o.last_state->life && o.last_state->life->life <= 0) return false;
+  return coop::protocol::anim::IsEvent(o.last_state->animation->name);
 }
 
 // Row 215 (owner's playtest, 0.11.8): Ganon at life 0 went P2 -> P1 -> P4 -> P2 -> P1 in his finish (each hit on a
@@ -3561,8 +3572,10 @@ void Session::change_owner(const ObjectId& oid, Object& o, std::optional<Connect
   ++o.epoch;
   o.changed_at = stamp(now_us);
   o.attack_ends = 0;  // design-boss-part-targets S1: counted per owner
+  o.parts_join = false;  // 6a: the old owner's joined order; the new owner's samples say their own (join_hold stays)
   o.hitter_changed_at = o.changed_at;  // (finish_handover keeps the old one for a boss turn)
   o.owner_hit_at = 0;  // the new owner has not hit it yet
+  o.event_hold_until = 0;  // issue 150: the after-event hold is the game's whose event began the fight, not a new owner's
   o.candidate.reset();
   o.ask.reset();
   o.orphan_since = 0;
@@ -3809,6 +3822,17 @@ void Session::run_ownership(std::uint64_t now_us) {
         o.candidate.reset();
         continue;
       }
+      // 6a: a join's hold ends once the root's bit is gone and no own part of it is mid-attack.
+      if (auto r = objects_.find(*o.root); r != objects_.end() && r->second.join_hold && !r->second.parts_join) {
+        bool busy_part = false;
+        for (const ObjectId& id : r->second.members) {
+          const auto m = objects_.find(id);
+          if (m != objects_.end() && m->second.own_owner && !m->second.removed && mid_attack(m->second, now_us)) {
+            busy_part = true;
+          }
+        }
+        if (!busy_part) r->second.join_hold = false;
+      }
       if (const auto pick = part_owner(o, owner, now_us); pick.to && *pick.to != owner) {
         std::string why = boss_parts::why_text(pick.why);
         if (pick.why == boss_parts::Why::owner_unfit) {
@@ -3962,6 +3986,25 @@ void Session::run_ownership(std::uint64_t now_us) {
             std::to_string(oc.number) + ": player " +
             std::to_string(to != connections_.end() ? to->second.number : 0) + " is held by its summoned piece");
       }
+      continue;
+    }
+
+    // Issue 150 (lane-2 NEXT2-47): a boss in its owner's event (its intro: Gohma's 'C01'..'C03' after the owner's Link
+    // found her on the ceiling, Dm_Deku_BossIn) stays there. Her fight starts in that game's event; a near player or
+    // a chase took her mid-intro (another game's copy had found its own Link and claimed her), and the new owner's AI
+    // chose again from her ceiling wait: every game, the owner's too once its event ended, went back to that wait,
+    // and nobody's intro ever dropped her. Only the rules above (an unfit, unready, loading or gone owner; a turn,
+    // which an event never ends) move it then.
+    if (o.boss && plays_event(o)) {
+      ++stats_.boss_kept_in_event;
+      o.event_hold_until = now_us + config_.boss_after_event_hold_us;
+      o.candidate.reset();
+      continue;
+    }
+    // NEXT2-54: just out of that event (her fight's first moves, no hit yet) she stays too (boss_after_event_hold_us).
+    if (o.boss && now_us < o.event_hold_until) {
+      ++stats_.boss_kept_after_event;
+      o.candidate.reset();
       continue;
     }
 

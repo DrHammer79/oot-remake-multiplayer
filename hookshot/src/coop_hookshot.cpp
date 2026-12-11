@@ -604,6 +604,12 @@ void SetBossNative() {
         LOG_INFO(Core, "coop: bosses: copies held from the owner's first state {} (LICHII_COOP_COPY_BODY)",
                  held ? "on" : "off");
     }
+    // design-150-darklink-mirror-0141: each game's Dark Link mirrors its own Link (kill switch).
+    const bool mirror = CoopBossNative::MirrorSwitch(Env("LICHII_COOP_DARKLINK_MIRROR"));
+    if (t.MirrorOn() != mirror) {
+        t.SetMirror(mirror);
+        LOG_INFO(Core, "coop: bosses: dark link mirror {} (LICHII_COOP_DARKLINK_MIRROR)", mirror ? "on" : "off");
+    }
     if (t.BrainOn() == brain && t.ActionsOn() == actions) {
         return;
     }
@@ -826,6 +832,26 @@ void LogBossNative() {
              g_plug_unread.load(), c.own_starts_held, c.own_start_reasks, c.own_start_holds_capped,
              c.own_start_holds_met, c.made_ours_own_other, c.owner_repeats, c.owner_repeat_left, c.early_asks_learnt,
              c.heal_asks, c.heal_given_up);
+}
+
+// design-150-darklink-mirror-0141 (phase 1 proof line, NP1/NP2/NP5): every 10 s while a mirror boss's counts move.
+void LogDarkLinkMirror() {
+    static std::uint64_t said_ms = 0;
+    static CoopBossNative::Counts said{};
+    const std::uint64_t now = SteadyMs();
+    if (now - said_ms < 10'000) {
+        return;
+    }
+    const CoopBossNative::Counts c = CoopBossNative::TheTable().Totals();
+    if (c.mirror_own_steps == said.mirror_own_steps && c.mirror_states_dropped == said.mirror_states_dropped &&
+        c.mirror_hits_sent == said.mirror_hits_sent && c.mirror_owner_changes == said.mirror_owner_changes) {
+        return;
+    }
+    said_ms = now;
+    said = c;
+    LOG_INFO(Core, "coop: bosses: dark link mirror: own steps {}, owner states dropped {}, held at 1 {} (all copies), "
+                   "hits sent {}, owner changed {} (reasons: the server's line)",
+             c.mirror_own_steps, c.mirror_states_dropped, c.copy_life_held, c.mirror_hits_sent, c.mirror_owner_changes);
 }
 
 // fix-528 phase 1 (design-fix-528 section 3): beside the counts line, every 10 s while a room-table boss is on our
@@ -3272,6 +3298,7 @@ void Frame(void* ctx, int site) {
         NativeStep(ctx);            // chat in the game's own message window and banner (coop_native_ui.h)
         NativeTags(ctx);            // the name tags on the game's balloons (coop_native_tags.h)
         LogBossNative();
+        LogDarkLinkMirror();
         LogBossFight();  // fix-528 phase 1
         LogBossOrders();
         LogBossShooter();
@@ -4245,6 +4272,17 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             // The Forest Temple's twisting hallway never turns under another player standing in it
             // (coop_hallway.h): the eye's turn is not run, and the lines say who is in the way.
             if (named && CoopHallway::RefuseAsk(name)) {
+                x[0] = 0;
+                return 1;
+            }
+            // fix-tp-event: the map change event waits for the menu to shut while the world runs under it
+            // (CoopPauseWorld::RefuseMapChangeNow): run there it ended with no load and a black screen.
+            if (named && CoopPauseWorld::RefuseMapChangeNow(name)) {
+                static std::atomic<int> said{0};
+                if (said.fetch_add(1) < 8) {
+                    LOG_INFO(Core, "coop: pause world: the map change event {} is refused while the world runs under a "
+                                   "menu (asked again once the menu shuts; said 8 times at most)", name);
+                }
                 x[0] = 0;
                 return 1;
             }
@@ -5814,6 +5852,7 @@ COOP_HOOKSHOT_EXPORT void hos_coop_leave(void) {
 }
 COOP_HOOKSHOT_EXPORT void hos_coop_status(HosCoopStatus* out) {
     static CoopBoundary::Site site{"hos_coop_status"};
+    CoopFrameTop::Timed timed("status", -1);  // review-fix-event-start-stutter-283-0141: a lock wait here shows too
     CoopExportGuard::Guard(site, [&] {
         CoopHookshot::HostMenu().Status(out);
     });
@@ -5939,6 +5978,7 @@ COOP_HOOKSHOT_EXPORT int hos_coop_title_hold(void) noexcept {
 // The mouse (hos_coop_api.h): the cheats panel's clicks.
 COOP_HOOKSHOT_EXPORT int hos_coop_mouse(float fx, float fy, int event) {
     static CoopBoundary::Site site{"hos_coop_mouse"};
+    CoopFrameTop::Timed timed("mouse", event);  // review-fix-event-start-stutter-283-0141 (Linux: SDL's thread too)
     return CoopExportGuard::Guard(site, static_cast<int>(0), [&]() -> int {
     #ifndef _WIN32
         const CoopClipboard::OnSdlThread sdl_thread;   // (the window's thread, as hos_coop_key's: a click's copy or paste
