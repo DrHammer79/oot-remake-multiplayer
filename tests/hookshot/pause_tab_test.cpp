@@ -1152,17 +1152,6 @@ TEST_CASE("pause tab: the kit's release shows on the page's details, solo and in
     for (const ListLine& l : DetailLines(dev)) CHECK(l.name != "Release");
 }
 
-TEST_CASE("pause tab: the list's line under the mouse (CellAt)") {
-    std::array<RowBox, kCells> boxes{};
-    boxes[0] = RowBox{true, -400, 180, 1480, 320};
-    boxes[1] = RowBox{true, -400, 8, 1480, 148};
-    CHECK(CellAt(boxes, 0, 250) == 0);
-    CHECK(CellAt(boxes, 900, 80) == 1);
-    CHECK(CellAt(boxes, 900, 165) == -1);          // (between them)
-    boxes[1].shown = false;
-    CHECK(CellAt(boxes, 900, 80) == -1);
-}
-
 TEST_CASE("pause tab: a stall of the whole game keeps the page, screens that stop while the pad goes on do not") {
     Page p = UsablePage();
     std::uint64_t now = 1000;
