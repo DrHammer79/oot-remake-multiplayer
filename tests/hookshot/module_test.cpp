@@ -2332,7 +2332,21 @@ TEST_CASE("hookshot: a guest's ask makes the host's game save first, with the ca
     CHECK(ask.find("g_autosave_ask.next_us = now + kAutoSaveRetryUs;") != std::string::npos);
     CHECK(ask.find("if (now >= g_autosave_ask.until_us) {") != std::string::npos);
     CHECK(ask.find(": coop::host::save::Planner::kFreshSaveUs);") != std::string::npos);
-    CHECK(module.find("std::string AutoSaveRefusal(std::uint64_t mgr) {") != std::string::npos);
+    CHECK(module.find("coop::host::save::Planner::Refusal AutoSaveRefusalStep(std::uint64_t mgr, std::string* why) {") !=
+          std::string::npos);
+    // row 600/620: the refusal log names the gate's step; step 2 (the Bool, read only) ends the round at once, step 4
+    // alone extends both the ask's window and the round (the same note as "took"); a test's ask never notes
+    CHECK(module.find("constexpr std::uint32_t kAutoSaveOffBool = 0x7c138e1f;") != std::string::npos);
+    CHECK(module.find("CoopHookshot::GameBoolNow(kAutoSaveOffBool) == 1") != std::string::npos);
+    CHECK(ask.find("if (!test) CoopSave::NoteSaveTaken();") < ask.find("std::string why;"));
+    const auto off_at = ask.find("if (!test && step == Refusal::off) {");
+    REQUIRE(off_at != std::string::npos);
+    CHECK(ask.find("CoopSave::NoteSaveOff();", off_at) < ask.find("if (!test && step == Refusal::player", off_at));
+    const auto player_at = ask.find("if (!test && step == Refusal::player && !g_autosave_ask.extended) {");
+    REQUIRE(player_at != std::string::npos);
+    CHECK(ask.find("g_autosave_ask.until_us = g_autosave_ask.start_us + coop::host::save::Planner::kFreshSaveCapUs;",
+                   player_at) != std::string::npos);
+    CHECK(ask.find("CoopSave::NoteSaveTaken();", player_at) != std::string::npos);
     CHECK(ask.find("base + kSystemComponent") != std::string::npos);
     CHECK(ask.find("base + kRequestAutoSave") != std::string::npos);
     CHECK(ask.find("g_api->write") == std::string::npos);   // the game's own call; nothing written by us
