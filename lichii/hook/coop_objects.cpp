@@ -3262,7 +3262,8 @@ public:
             for (const auto& [key, making] : CoopSpawn::TheDirector().CreateStates()) {
                 using M = CoopSpawn::Director::Making;
                 if ((key >> 60) == (kEnemyKey >> 60) &&
-                    (making == M::asking || making == M::loading || making == M::retrying)) {
+                    (making == M::asking || making == M::loading || making == M::retrying ||
+                     making == M::queued)) {  // (fix-hv-spirit-415-0141: not asked yet is still being made)
                     being_made.insert(key & ~kEnemyKey);
                 }
             }
