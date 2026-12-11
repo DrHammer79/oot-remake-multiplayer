@@ -3641,12 +3641,27 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
         // no flinch); the victim's PVP_HURT replays the game's hit on it when the hit really landed. Read only on a
         // frame with damage that is not our own replay.
         std::optional<std::uint8_t> form_former;
+        // build-pvp-shield-block-p1 (coop_pvp_native.h CopyGuards): a hit of our Link or our shot on a _Pvp copy whose
+        // shown guard faces us (TheCopyGuardFlags, set each frame by CoopPvpNativeGame) takes nothing either (sum 0 at
+        // the CopyLives step below: no flinch); the strike still goes out with the game's count (read below) and the
+        // victim's PVP_RESULT settles it (taken: the game's hit replayed then).
+        std::uint8_t withhold_victim = 0;
         if (*sum > 0 && replay_taken == CoopHitReplay::kNoId && CoopPvpNative::TheCopyLives().Holds(a)) {
             CoopPvpNative::CopyRecord rec{};
             if (CoopRuntime::Read(a + CoopHitReplay::kHitRecord, rec.data(), sizeof rec) &&
                 CoopPvpNative::RecordHasAttack(rec)) {
                 BridgeGuest guest;
-                form_former = CoopObjects::FormerOfAttacker(guest, CoopHitReplay::ResolveAttacker(rec, CoopRuntimeRead));
+                const std::uint64_t attacker = CoopHitReplay::ResolveAttacker(rec, CoopRuntimeRead);
+                form_former = CoopObjects::FormerOfAttacker(guest, attacker);
+                if (!form_former) {
+                    const std::uint8_t victim = CoopObjects::PvpCopyOfLife(guest, a);
+                    std::array<float, 3> from{};
+                    std::memcpy(from.data(), &rec[CoopHitReplay::kRecFrom], sizeof from);
+                    if (victim != 0 && CoopPvpNative::TheCopyGuardFlags().Guards(victim) &&
+                        CoopObjects::OurHitOnCopy(guest, attacker, from)) {
+                        withhold_victim = victim;
+                    }
+                }
             }
         }
         // pvp-knockdown-2 (coop_pvp_native.h CopySteps): a _Pvp copy's hits, read here too, where its step has them.
@@ -3666,6 +3681,7 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
             if (CoopRuntime::Read(a + CoopHitReplay::kHitRecord, hit.record.data(), sizeof hit.record) &&
                 CoopPvpNative::RecordHasAttack(hit.record)) {
                 hit.attacker = CoopHitReplay::ResolveAttacker(hit.record, CoopRuntimeRead);
+                hit.withheld = withhold_victim != 0;
                 CoopPvpNative::TheCopySteps().Note(hit);
             }
         }
@@ -3776,6 +3792,15 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                          foe ? "Foe copy" : "copy",
                          *form_former == 0 ? std::string("our form") : "P" + std::to_string(*form_former) + "'s Foe",
                          *sum, n);
+            }
+            *sum = 0;
+        } else if (withhold_victim != 0) {
+            // build-pvp-shield-block-p1: P guards toward us on our screen: no flinch here (the victim judges). The
+            // strike line in CoopPvpNativeGame says it per strike.
+            static std::atomic<std::uint32_t> withheld_said{0};
+            if (const auto n = withheld_said.fetch_add(1, std::memory_order_relaxed) + 1; n <= 16 || (n & (n - 1)) == 0) {
+                LOG_INFO(Core, "coop: pvp: P{}'s copy guards toward us: our hit's sum {} -> 0 in its Life step ({} so far)",
+                         withhold_victim, *sum, n);
             }
             *sum = 0;
         }

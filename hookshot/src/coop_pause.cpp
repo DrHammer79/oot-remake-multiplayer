@@ -1252,7 +1252,7 @@ void PasteAnswer() {
         g_menu.SetNote({st.state != HOS_COOP_HOSTING
                             ? "Host a game first: a friend's answer code is pasted while you host."
                             : "There is no invite code this time, so no answer code: friends on the same network or "
-                              "a VPN use the Same network or the VPN row."});
+                              "a VPN paste your address line instead."});
         return;
     }
     const std::uint64_t session = g_session;

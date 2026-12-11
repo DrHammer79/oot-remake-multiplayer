@@ -880,7 +880,7 @@ TEST_CASE("pause tab: Local co-op: row R2: a restart ask arms Place's next press
     REQUIRE(r);
     CHECK(r->text == "3");
     // the kit answers: games 2 and 3 no longer fit
-    l.note = "Everyone save, press again: restarts 2, 3.";
+    l.note = "Everyone save, then Yes: restarts 2, 3.";
     l.confirm = {2, 3};
     m.SetLocal(l);   // (P2: the ask comes on the Local page: a question page, No first)
     REQUIRE(m.page() == Page::kQuestion);
@@ -1012,7 +1012,7 @@ TEST_CASE("pause tab: Local co-op lists the experimental split screen steps") {
         CHECK(row.kind == RowKind::kNote);
     }
     CHECK(v.rows[0].name.find("experimental") != std::string::npos);
-    CHECK(v.rows[2].name.find("Settings > Controller") != std::string::npos);
+    CHECK(v.rows[2].name.find("Settings > Controls > Controller") != std::string::npos);
     CHECK(v.rows[4].name.find("PLAY-LAN.md") != std::string::npos);
     CHECK(v.selected == -1);   // nothing to choose
     CHECK(v.help.find("10 GB") != std::string::npos);   // the help box says what it costs
@@ -1036,7 +1036,7 @@ TEST_CASE("pause tab: Commands lists the chat key and every chat command, each w
     CHECK(v.rows[0].name == "Open the chat");
     CHECK(v.rows[0].value == "Y");
     CHECK(v.help.find("Press Y") != std::string::npos);
-    CHECK(v.help.find("Settings, Chat key") != std::string::npos);
+    CHECK(v.help.find("Settings, You, Chat key") != std::string::npos);
     CHECK(v.help.find("LICHII_") == std::string::npos);   // plain words, no file names
     CHECK(v.confirm.empty());   // read only: nothing happens on a press
     for (std::size_t i = 0; i < Commands().size(); ++i) {
@@ -1063,7 +1063,7 @@ TEST_CASE("pause tab: Commands lists the chat key and every chat command, each w
     m.Open(Page::kCommands);
     v = m.view();
     CHECK(v.rows[0].value == "Off");
-    CHECK(v.help.find("Settings, Chat key") != std::string::npos);
+    CHECK(v.help.find("Settings, You, Chat key") != std::string::npos);
     CHECK(v.help.find("LICHII_") == std::string::npos);
 }
 

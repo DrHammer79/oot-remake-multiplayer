@@ -143,11 +143,12 @@ try {
         Step 'content' 'check_content.py (whole tree)' { & $py -B (Join-Path $Worktree 'tools\check_content.py') 2>&1 }
     }
 
-    # 4. brace-scan: a struct that grew and a short aggregate init of it (gcc/clang -Werror, B #209/#219)
+    # 4. brace-scan: a struct that grew and a short aggregate init of it (gcc/clang -Werror, B #209/#219); only hits
+    # the merge base does not already have fail the step
     $bs = Join-Path $coord 'tools\brace-scan.py'
     if (-not $known -or $cpp.Count -eq 0) { Skip 'brace-scan' 'no C/C++ file in a known diff' }
     elseif (-not (Test-Path $bs)) { Step 'brace-scan' $bs { "brace-scan.py not found at $bs"; $global:LASTEXITCODE = 1 } }
-    else { Step 'brace-scan' "brace-scan.py --grown $($info.merge_base.Substring(0, 9))" { & $py -B $bs $Worktree --grown $info.merge_base --head $sha 2>&1 } }
+    else { Step 'brace-scan' "brace-scan.py --grown $($info.merge_base.Substring(0, 9)) --new-vs" { & $py -B $bs $Worktree --grown $info.merge_base --head $sha --new-vs $info.merge_base 2>&1 } }
 
     # 5. workflows load as YAML (B #220; tools-venv has no pyyaml)
     if ($Tier -eq 'release') { $wf = @(Get-ChildItem (Join-Path $Worktree '.github\workflows') -Filter *.yml | ForEach-Object { ".github/workflows/$($_.Name)" }) }

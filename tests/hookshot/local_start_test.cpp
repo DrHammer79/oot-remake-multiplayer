@@ -213,8 +213,8 @@ TEST_CASE("local start: row R2: the note's order and every line within 46 letter
     // lost > failed > ask > restarted (+started) > started > notrefit > placed
     CHECK(note("started=4\nfailed=3\nrestart=2\nrestarted=2\nlost=2,3,4\nnotrefit=1\n") == "Did not come back: player 2, 3, 4.");
     CHECK(note("started=4\nfailed=3\nrestart=2\nrestarted=2\nnotrefit=1\n") == "Did not start: player 3.");
-    CHECK(note("started=4\nrestart=2,3,4\nrestarted=2\nnotrefit=1\n") == "Everyone save, press again: restarts 2, 3, 4.");
-    CHECK(note("started=\nrestart=1,2,3\n") == "Everyone save, press again: all games restart.");
+    CHECK(note("started=4\nrestart=2,3,4\nrestarted=2\nnotrefit=1\n") == "Everyone save, then Yes: restarts 2, 3, 4.");
+    CHECK(note("started=\nrestart=1,2,3\n") == "Everyone save, then Yes: all games restart.");
     CHECK(note("started=4\nrestarted=2,3\nnotrefit=1\n") == "Restarted 2, 3; started 4. They join soon.");
     CHECK(note("started=\nrestarted=2,3\nnotrefit=1\n") == "Restarted to fit: player 2, 3.");
     CHECK(note("started=2\nnotrefit=1\n") == "Started: player 2. They join soon.");
