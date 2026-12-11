@@ -9042,6 +9042,42 @@ TEST_CASE("issue 150: a boss in its owner's intro, and just after it, is not ask
   CHECK(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
 }
 
+TEST_CASE("issue 150: the hold after an owner's event ends when another game takes the boss") {
+  // Its event's owner dies in the hold: the boss goes on (unfit wins), and the new owner keeps no hold of the old
+  // owner's event (a third player's chase is heard after the usual cooldown, not 15 s after the old owner's event).
+  SessionConfig config = quiet_config();
+  OwnerHarness h(config);
+  h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
+  h.stand(1, 40);
+  h.stand(2, 30);
+  ObjectState s = state_at(0, 12);
+  s.animation = Animation{"C01-Enemy_DungeonBoss_Gohma-A-0", 1.0f, 1.0f};
+  for (int i = 0; i < 8; ++i) {
+    h.receive(1, ObjectSample{0, placed(7), 0, s}, kChannelObjectSamples);
+    h.run(250'000);
+  }
+  s.animation = Animation{"Walk_Start", 1.0f, 1.0f};
+  h.receive(1, ObjectSample{0, placed(7), 0, s}, kChannelObjectSamples);
+  h.run(250'000);
+  REQUIRE(h.session.stats().boss_kept_after_event > 0);
+  h.clear();
+  h.receive(1, PlayerStatus{0, status::dead}, kChannelSession);
+  h.run(500'000);
+  REQUIRE(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+  h.receive(1, HandoverState{0, placed(7), 0, s}, kChannelOwnership);
+  REQUIRE(h.session.object_owner(placed(7)) == owned(2, 1));
+  h.join(3, "Saria");
+  h.receive(3, present_in("Field", {placed(7)}), kChannelOwnership);
+  h.stand(3, 2);
+  h.receive(3, boss_presence(object_presence::awake | object_presence::targeting), kChannelOwnership);
+  h.clear();
+  for (int i = 0; i < 24; ++i) {  // 6 s: past the 5 s cooldown, well inside the old owner's 15 s hold
+    h.receive(2, ObjectSample{0, placed(7), 1, s}, kChannelObjectSamples);
+    h.run(250'000);
+  }
+  CHECK(messages_to<HandoverAsk>(h, 2) == std::vector<HandoverAsk>{{placed(7), 1, 3}});
+}
+
 TEST_CASE("boss-die-0116: a boss dying or in a cutscene never stalls: its fight lock stays (no hand-over mid-death)") {
   SessionConfig config = quiet_config();
   config.boss_near_hold_us = 0;
