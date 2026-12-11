@@ -29,6 +29,13 @@ inline constexpr float kDoorHalfM = 2.0f;
 inline constexpr float kDoorHighM = 4.0f;
 inline constexpr float kDoorOutM = 1.8f;         // put this far past the plane (over kDoorReachM: no pass back)
 
+// The spirit is on for a Villain who is not in an enemy and not in a carry of players: carried (or our input still
+// off from one), or our Link holding another player. As an enemy form refuses to start while carried
+// (coop_enemy_forms_game.cpp), the spirit waits until the carry ends; once on, no lift starts (FormedForLift).
+inline bool SpiritOn(bool villain, bool formed, bool carried, bool carrying) {
+    return villain && !formed && !carried && !carrying;
+}
+
 struct Input {
     std::uint64_t now_ms = 0;
     bool villain = false;    // our side, with the mode on
