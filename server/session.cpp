@@ -3563,6 +3563,7 @@ void Session::change_owner(const ObjectId& oid, Object& o, std::optional<Connect
   o.attack_ends = 0;  // design-boss-part-targets S1: counted per owner
   o.hitter_changed_at = o.changed_at;  // (finish_handover keeps the old one for a boss turn)
   o.owner_hit_at = 0;  // the new owner has not hit it yet
+  o.event_hold_until = 0;  // issue 150: the after-event hold is the game's whose event began the fight, not a new owner's
   o.candidate.reset();
   o.ask.reset();
   o.orphan_since = 0;
