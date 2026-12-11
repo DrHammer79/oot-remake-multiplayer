@@ -999,14 +999,6 @@ float Ahead(float prev, float now, float limit) {
     return next;
 }
 
-int CellAt(const std::array<RowBox, kCells>& boxes, float x, float y) {
-    for (int i = 0; i < kCells; ++i) {
-        const RowBox& b = boxes[static_cast<std::size_t>(i)];
-        if (b.shown && x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1) return i;
-    }
-    return -1;
-}
-
 std::pair<float, float> LayoutPoint(int px, int py, int w, int h) {
     if (w <= 0 || h <= 0) return {0.0f, 0.0f};
     const float sw = 3840.0f / static_cast<float>(w), sh = 2160.0f / static_cast<float>(h);
