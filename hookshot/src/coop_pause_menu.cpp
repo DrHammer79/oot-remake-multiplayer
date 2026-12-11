@@ -2435,6 +2435,7 @@ void Menu::Decide(Act act) {
     case Act::kOpenGameModes:
         hv_page_ = 0;
         Go(Page::kGameModes);
+        break;
     case Act::kDifficultyNow: break;   // (read only: the values in force)
     case Act::kOpenCustomDifficulty:   // (from Game rules > Difficulty, or the Host page)
         custom_from_ = page_;
@@ -3466,7 +3467,6 @@ View Menu::view() const {
     case Page::kSharedItems: v.help_title = CoopI18n::Tr("Shared items"); break;
     case Page::kDifficulty: v.help_title = CoopI18n::Tr("Difficulty"); break;
     case Page::kGameModes: v.help_title = CoopI18n::Tr("Game modes"); break;
-        break;
     case Page::kCustomDifficulty: v.help_title = CoopI18n::Tr("Custom values"); break;
     case Page::kCustomize:   // (above)
         break;
