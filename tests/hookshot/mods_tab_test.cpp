@@ -1090,7 +1090,7 @@ TEST_CASE("mods tab: page fit: a mod with 6 settings fills the sheet (On + 6), w
 }
 
 TEST_CASE("mods tab: page fit: the randomizer's page fits the sheet with its seed off, building, built or the host's") {
-    for (const std::string status : {std::string(), std::string("the randomizer waits for a seed"),
+    for (const std::string& status : {std::string(), std::string("the randomizer waits for a seed"),
                                      std::string("seed JQT2YXCT (default) is being built"),
                                      std::string("seed JQT2YXCT (default) is built now")}) {
         CAPTURE(status);
