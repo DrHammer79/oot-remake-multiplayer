@@ -1115,6 +1115,10 @@ public:
     // fix-boss-refill-hits: life of our hits on boss copies below their owner's life that their own Life step cut
     // (an owner's refill not taken here yet) and that went to the owner all the same.
     std::size_t BehindHits() const { return behind_hits_; }
+    // sync-address-reuse: objects ended because another actor took their address (Reused), and the
+    // log-only signs of one (life back from 0, still listed after the game's delete) counted so far.
+    std::size_t Replaced() const { return replaced_; }
+    std::size_t ReuseSigns() const { return reuse_signs_; }
     // Hookshot with patch 0007: the game accepted a delete request for this
     // actor (its own code asked: killed, broken, taken, or our own remove).
     // It is gone at the first walk that misses it, not the second: off the
@@ -1871,6 +1875,13 @@ private:
         int missed = 0;                         // walks in a row without it
         std::uint64_t deleted_until = 0;        // GameDeleted: gone at the first miss until then
         bool game_deleted = false;              // ... and the game's own request, not one of ours (Left)
+        // sync-address-reuse: its placement hash when made, so another actor at the same address is told
+        // apart (Reused), and when the game's own delete request for it came (0: none; logged only).
+        std::uint64_t hash = 0;
+        std::uint64_t game_deleted_at = 0;
+        bool reuse_said = false;  // the "still listed after its delete request" line went out once
+        bool replaced = false;    // another actor took its address: gone at this walk (Reused)
+        bool replace_held = false;  // ... seen for one walk with no game delete: held as a miss first (Reused)
         // Chasing our Link (NoteDrift): the run of steps towards it.
         std::uint64_t chase_first = 0;
         std::uint64_t chase_last = 0;
@@ -2184,6 +2195,17 @@ private:
     std::set<std::string, std::less<>> minion_loop_;
     // Row 232: the bosses whose summoned piece we own holds our Link now (GrabbingSummoner), as last told.
     std::set<std::string, std::less<>> grabbing_;
+    // sync-address-reuse: lines said (at most kReuseLines), objects replaced and log-only signs counted (Reused).
+    std::size_t reuse_lines_ = 0;
+    std::size_t replaced_ = 0;
+    std::size_t reuse_signs_ = 0;
+    static constexpr std::size_t kReuseLines = 40;
+    static constexpr std::uint64_t kReuseListedUs = 3'000'000;  // listed this long after the game's delete
+    // True when the actor the walk shows at a kept address is another one: another name or placement hash.
+    bool Reused(const Seen& s, Object& o, std::uint64_t now_us);
+    // A replace waits one walk (a real miss) unless the old actor is already ending: deleted by its game or by us,
+    // dead, or its address on Removes() (else the module would delete the new actor there; review r12 P6).
+    bool HoldReplace(std::uint64_t address, const Object& o) const;
     // Each other player's scene and the server time of its latest sample
     // (guarded by inbox_mutex_: PLAYER_SAMPLE comes too often for the inbox).
     std::map<std::uint8_t, std::pair<std::string, std::uint64_t>> scenes_;

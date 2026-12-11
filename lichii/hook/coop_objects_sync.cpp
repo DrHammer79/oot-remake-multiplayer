@@ -2075,6 +2075,62 @@ void Sync::Written(std::uint64_t address, std::int32_t life, std::uint64_t now_u
     }
 }
 
+// Lines go out through the notes ("coop: objects: another actor at a kept address: ..." and "reuse sign (log only)"),
+// at most kReuseLines; every one is counted (Replaced, ReuseSigns).
+namespace {
+// 0 and ~0: an actor the game made (no placement). Either reads as made.
+bool SameHash(std::uint64_t a, std::uint64_t b) {
+    const auto made = [](std::uint64_t h) { return h == 0 || h == ~0ULL; };
+    return a == b || (made(a) && made(b));
+}
+} // namespace
+
+// sync-address-reuse: the game can free an actor and make another at the same address with no walk between
+// (row 172, proven at a scene change; not seen inside a scene in the lane run). Sync keys objects by address, so
+// another name or placement hash there is a new actor: the old object ends as if it left, the new one is fresh.
+// A new actor of the same kind and placement (a spawner's) cannot be told this way; its signs are only logged.
+bool Sync::HoldReplace(std::uint64_t address, const Object& o) const {
+    const bool ending = o.deleted_until != 0 || o.game_deleted || o.dead_at != 0 || o.dead_said ||
+                        hidden_.contains(address) || refused_.contains(address) || dead_.contains(address);
+    return !ending && !o.replace_held;
+}
+
+bool Sync::Reused(const Seen& s, Object& o, std::uint64_t now_us) {
+    std::string sign;
+    bool other = false;
+    if (s.name != o.name) {
+        sign = "another name (was '" + o.name + "')";
+        other = true;
+    } else if (!SameHash(s.hash, o.hash)) {
+        sign = "another placement hash";
+        other = true;
+    } else if (o.life && s.life && (*o.life <= 0 || o.dead_said) && s.life->life > 0) {
+        sign = "life back from " + std::to_string(*o.life) + (o.dead_said ? " (said dead)" : "") + " to " +
+               std::to_string(s.life->life);
+    } else if (o.game_deleted_at != 0 && !o.reuse_said && now_us - o.game_deleted_at > kReuseListedUs) {
+        o.reuse_said = true;
+        sign = "still listed " + std::to_string((now_us - o.game_deleted_at) / 1000) + " ms after the game's delete";
+    }
+    if (sign.empty()) {
+        return false;
+    }
+    if (other && HoldReplace(s.address, o)) {
+        return true;  // held one walk first (Tick); said when it is replaced
+    }
+    ++(other ? replaced_ : reuse_signs_);
+    if (reuse_lines_ < kReuseLines) {
+        ++reuse_lines_;
+        const std::uint64_t since = o.game_deleted_at != 0 ? (now_us - o.game_deleted_at) / 1000 : 0;
+        notes_.emplace_back(std::string(other ? "another actor at a kept address: " : "reuse sign (log only): ") +
+                            s.name + " at " + std::to_string(s.address) + " (id " + std::to_string(o.id.value) +
+                            "): " + sign +
+                            (o.game_deleted_at != 0 ? ", game delete " + std::to_string(since) + " ms ago"
+                                                    : ", no game delete seen") +
+                            (other ? "; the old one ends, the new one is shared" : ""));
+    }
+    return other;
+}
+
 void Sync::GameHit(std::uint64_t address, std::int32_t amount) {
     const auto it = objects_.find(address);
     if (it != objects_.end() && amount > 0) {
@@ -2096,6 +2152,9 @@ void Sync::GameDeleted(std::uint64_t address, std::uint64_t now_us, bool by_coop
     if (it != objects_.end()) {
         it->second.deleted_until = now_us + kDeletedKeepUs;
         it->second.game_deleted = !by_coop;
+        if (!by_coop && it->second.game_deleted_at == 0) {
+            it->second.game_deleted_at = now_us;
+        }
     }
     if (!by_coop) {
         std::erase_if(game_deletes_, [now_us](std::uint64_t at) { return at + 2 * kDeleteBurstUs < now_us; });
@@ -2562,6 +2621,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
     std::map<std::uint64_t, const Seen*> now_seen;
     const std::vector<std::string_view>& rally_makers = rally_makers_;  // row 211: its attack goes on
     std::vector<const Seen*> fresh;
+    std::vector<const Seen*> replaced;  // sync-address-reuse: new actors at a kept address (Reused)
     std::set<std::uint64_t> hidden;
     {
         std::vector<std::uint64_t> takes;
@@ -2877,6 +2937,24 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             continue;
         }
         Object& o = it->second;
+        if (Reused(s, o, now_us)) {
+            // Another actor with no game delete seen for the old one: held one walk, counted as a miss (the
+            // normal grace). The walk can show a new scene's actors one walk before the scene name changes; the
+            // reset then forgets the old one with nothing said (no ObjectRemove for our own made enemy, which the
+            // server hands over), and the new one is not made under the old scene's name (review r12).
+            if (HoldReplace(s.address, o)) {
+                o.replace_held = true;
+                now_seen.erase(s.address);  // a real miss: nothing reads the new actor as the old object
+                continue;
+            }
+            // Another actor: the old object ends at this walk as one that left (below), the new one is fresh.
+            o.replaced = true;
+            now_seen.erase(s.address);
+            replaced.push_back(&s);
+            fresh.push_back(&s);
+            continue;
+        }
+        o.replace_held = false;  // the same actor again: a held replace was a one-walk misread
         if (now_us > o.seen_at && now_us - o.seen_at < 500'000 && Finite(s.position)) {
             const float dt = static_cast<float>(now_us - o.seen_at) / 1e6f;
             for (std::size_t i = 0; i < 3; ++i) {
@@ -3230,7 +3308,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             continue;
         }
         // (the game's own delete request was seen for it: no second walk needed)
-        const bool deleted = it->second.deleted_until != 0 && now_us < it->second.deleted_until;
+        // (another actor took its address: gone at once, Reused)
+        const bool deleted =
+            it->second.replaced || (it->second.deleted_until != 0 && now_us < it->second.deleted_until);
         if (++it->second.missed < kMissedWalks && !deleted) {
             ++it;
             continue;
@@ -3351,6 +3431,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         it = objects_.erase(it);
     }
     Flush(self, now_us, gone, send);
+    for (const Seen* r : replaced) {
+        now_seen[r->address] = r;  // the new actor there is on this walk
+    }
     // Off our walk: its owner is forgotten with it (see OBJECT_OWNER in
     // Apply). Another actor with the same placed id still here keeps it.
     for (const Object& o : gone) {
@@ -3415,6 +3498,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         o.attacking = AttackWithRally(*s, rally_makers);
         o.seen_at = now_us;
         o.name = s->name;
+        o.hash = s->hash;
         o.breakable = CoopWorld::IsBreakable(s->name);
         o.reacts = s->name.starts_with("Enemy_");
         o.fish = IsFish(s->name);
@@ -3642,7 +3726,17 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
 
     self_ = self;
     HoldEncounters(now_us);
+    const std::size_t applied_from = writes.size();
     Apply(self, now_us, send, writes);
+    // pot-life (NEXT2-57): an address whose replace is held this walk shows another actor already. A life the
+    // old object's owner sent is not written into it (a pot broken in one game broke the pot that took its place
+    // in ours, and that break went back to the others).
+    writes.erase(std::remove_if(writes.begin() + static_cast<std::ptrdiff_t>(applied_from), writes.end(),
+                                [this](const LifeWrite& w) {
+                                    const auto it = objects_.find(w.address);
+                                    return it != objects_.end() && it->second.replace_held;
+                                }),
+                 writes.end());
     // Copies their owner saw die that are still here after the grace.
     dead_.clear();
     for (auto& [address, o] : objects_) {

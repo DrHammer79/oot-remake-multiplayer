@@ -11440,3 +11440,179 @@ TEST_CASE("objects: S4: the orders root of a boss part is found for an own_owner
     CHECK(CoopObjects::PartOrdersKey(one) != CoopObjects::PartOrdersKey(two));
     CHECK(CoopObjects::PartOrdersKey(one) != CoopObjects::PartOrdersKey(other));
 }
+
+// sync-address-reuse: the game can free an actor and make another at the same address with no walk between (row 172,
+// proven at a scene change). Sync keys objects by address: another name or placement hash there is a new actor.
+TEST_CASE("objects: another actor at the address of one said dead is a new actor, listed and not deleted") {
+    Sync sync;
+    sync.SetHurt(true);
+    const auto skull = [](std::int32_t life) { return Enemy(0x100, 0x11, life, 0.0f, "Enemy_Skulltula"); };
+    Tick(sync, 0, {skull(2)});
+    const proto::ObjectId old_id = *sync.IdOf(0x100);
+    Own(sync, old_id, 1, 3);
+    proto::Damage d;
+    d.player_number = 2;
+    d.id = old_id;
+    d.amount = 2;
+    sync.Receive(d);
+    Tick(sync, 10 * kMs, {skull(2)});
+    Tick(sync, 430 * kMs, {skull(2)});
+    REQUIRE(All<proto::ObjectRemove>(Tick(sync, 500 * kMs, {skull(0)})).size() == 1);  // said dead
+    // Freed and another made at the same address before the next walk. The old one is already ending (said
+    // dead): replaced at once, no held walk.
+    const Seen keese = Enemy(0x100, 0x22, 2, 0.0f, "Enemy_Keese");
+    const auto step = Tick(sync, 600 * kMs, {keese});
+    REQUIRE(sync.IdOf(0x100).has_value());
+    CHECK(sync.IdOf(0x100)->value == 0x22);
+    CHECK(Listed(step, *sync.IdOf(0x100)));  // on our presence list: shared
+    CHECK(All<proto::ObjectRemove>(step).empty());  // the old one was said dead once already
+    // The old one's delete (3 s after its death) never hits the new actor.
+    Tick(sync, 3600 * kMs, {keese});
+    Tick(sync, 4000 * kMs, {keese});
+    CHECK(sync.Removes().empty());
+    CHECK(sync.IdOf(0x100)->value == 0x22);
+}
+
+TEST_CASE("objects: another placement at the address of one at life 0 is a new actor with its own life") {
+    Sync sync;
+    Tick(sync, 0, {Enemy(0x100, 0x11, 2)});
+    const proto::ObjectId old_id = *sync.IdOf(0x100);
+    Own(sync, old_id, 1, 4);
+    Tick(sync, 10 * kMs, {Enemy(0x100, 0x11, 2)});
+    Tick(sync, 100 * kMs, {Enemy(0x100, 0x11, 0)});  // read at life 0
+    // A Stalchild of another placement at the same address, life 2 (held one walk, then new).
+    const auto held = Tick(sync, 150 * kMs, {Enemy(0x100, 0x33, 2)});
+    CHECK(All<proto::Damage>(held).empty());
+    const auto step = Tick(sync, 200 * kMs, {Enemy(0x100, 0x33, 2)});
+    REQUIRE(sync.IdOf(0x100).has_value());
+    CHECK(sync.IdOf(0x100)->value == 0x33);
+    CHECK(Listed(step, *sync.IdOf(0x100)));
+    // Its life 2 is no hit and no revive of the old one; the old one ends as dead, once.
+    CHECK(All<proto::Damage>(step).empty());
+    std::size_t old_removes = 0;
+    auto removes = All<proto::ObjectRemove>(held);
+    for (const auto& r : All<proto::ObjectRemove>(step)) {
+        removes.push_back(r);
+    }
+    for (const auto& r : removes) {
+        CHECK(r.id == old_id);
+        CHECK(r.reason == proto::RemoveReason::dead);
+        ++old_removes;
+    }
+    const auto later = Tick(sync, 300 * kMs, {Enemy(0x100, 0x33, 2)});
+    for (const auto& r : All<proto::ObjectRemove>(later)) {
+        CHECK(r.id != old_id);
+    }
+    CHECK(old_removes <= 1);
+    CHECK(sync.Removes().empty());
+}
+
+TEST_CASE("objects: a scene change that puts new actors at old addresses ends nothing twice") {
+    // The scene name changed in the same walk: the reset forgets every object first, nothing is said.
+    Sync sync;
+    Tick(sync, 0, {Enemy(0x100, 0x11, 2), Enemy(0x200, 0x22, 2, 1.0f)});
+    auto step = Tick(sync, 100 * kMs, {Enemy(0x100, 0x55, 2, 0.0f, "Enemy_Keese"),
+                                       Enemy(0x200, 0x66, 2, 1.0f, "Enemy_Keese")},
+                     1, "Spot_Field");
+    CHECK(All<proto::ObjectRemove>(step).empty());
+    CHECK(sync.IdOf(0x100)->value == 0x55);
+    CHECK(sync.IdOf(0x200)->value == 0x66);
+
+    // The walk sees the new scene's actors one walk before the scene name changes: held one walk (no game delete),
+    // then the reset forgets the old ones with nothing said.
+    Sync late;
+    Tick(late, 0, {Enemy(0x100, 0x11, 2), Enemy(0x200, 0x22, 2, 1.0f)});
+    const std::vector<Seen> next = {Enemy(0x100, 0x55, 2, 0.0f, "Enemy_Keese"),
+                                    Enemy(0x200, 0x66, 2, 1.0f, "Enemy_Keese")};
+    step = Tick(late, 100 * kMs, next);
+    CHECK(All<proto::ObjectRemove>(step).empty());
+    CHECK(All<proto::ObjectSpawn>(step).empty());
+    CHECK(late.Replaced() == 0);
+    step = Tick(late, 200 * kMs, next, 1, "Spot_Field");
+    CHECK(All<proto::ObjectRemove>(step).empty());
+    CHECK(late.IdOf(0x100)->value == 0x55);
+    step = Tick(late, 300 * kMs, next, 1, "Spot_Field");
+    CHECK(All<proto::ObjectRemove>(step).empty());
+}
+
+TEST_CASE("objects: the same actor at its address stays the same object") {
+    Sync sync;
+    Tick(sync, 0, {Enemy(0x100, 0x11, 2)});
+    const proto::ObjectId id = *sync.IdOf(0x100);
+    Tick(sync, 100 * kMs, {Enemy(0x100, 0x11, 1, 3.0f)});
+    Tick(sync, 200 * kMs, {Enemy(0x100, 0x11, 1, 4.0f)});
+    CHECK(*sync.IdOf(0x100) == id);
+}
+
+TEST_CASE("objects: our own rolled Stalchild at an address the next scene's actor takes before the name changes is not removed") {
+    // review r12: the walk can show a new scene's actors one walk before the scene name changes. Our made enemy
+    // there gets no ObjectRemove (the reset forgets it, the server hands it to a player still in the scene), and
+    // the new actor is not made under the old scene's name.
+    Sync b;
+    b.Receive(Where(1, "Spot_Field", 0));
+    const Step rolled = Tick(b, 0, {Enemy(0x500, ~0ULL, 2)}, 2);
+    REQUIRE(All<proto::ObjectSpawn>(rolled).size() == 1);
+    const proto::ObjectId made = All<proto::ObjectSpawn>(rolled)[0].id;
+    REQUIRE(b.OwnerOf(made) == 2);
+    const std::vector<Seen> next = {Enemy(0x500, ~0ULL, 2, 0.0f, "Enemy_Keese")};
+    std::size_t removes = 0;
+    std::size_t spawns = 0;
+    for (std::uint64_t t : {100, 200, 300}) {
+        const Step step = Tick(b, t * kMs, next, 2, t == 100 ? kScene : "Spot_Field");
+        removes += All<proto::ObjectRemove>(step).size();
+        spawns += All<proto::ObjectSpawn>(step).size();
+    }
+    CHECK(removes == 0);
+    CHECK(spawns <= 1);  // made once, under the new scene
+    CHECK(b.Removes().empty());
+}
+
+TEST_CASE("objects: another actor at a kept address for one walk only is no new actor") {
+    Sync sync;
+    Tick(sync, 0, {Enemy(0x100, 0x11, 2)});
+    const proto::ObjectId id = *sync.IdOf(0x100);
+    Tick(sync, 100 * kMs, {Enemy(0x100, 0x22, 2, 0.0f, "Enemy_Keese")});  // a misread, held
+    Tick(sync, 200 * kMs, {Enemy(0x100, 0x11, 2)});
+    CHECK(*sync.IdOf(0x100) == id);
+    CHECK(sync.Replaced() == 0);
+}
+
+TEST_CASE("objects: another actor at the address of a copy we are deleting is not deleted with it") {
+    // review r12 P6: the owner said gone, so Removes() lists the address. Another actor there is replaced at once
+    // (no held walk): else the module would delete the new actor at that address.
+    Sync sync;
+    const Seen keese = Enemy(0x100, 0x11, 2, 0.0f, "Enemy_Keese");
+    Tick(sync, 0, {keese}, 2);
+    const proto::ObjectId id = *sync.IdOf(0x100);
+    Own(sync, id, 1, 1);
+    Tick(sync, 10 * kMs, {keese}, 2);
+    sync.Receive(proto::ObjectRemove{1, id, 1, proto::RemoveReason::gone, {}});
+    Tick(sync, 30 * kMs, {keese}, 2);
+    REQUIRE(sync.Removes() == std::vector<std::uint64_t>{0x100});
+    const Seen bat = Enemy(0x100, 0x22, 2, 0.0f, "Enemy_FireKeese");
+    Tick(sync, 40 * kMs, {bat}, 2);
+    CHECK(sync.Removes().empty());
+    REQUIRE(sync.IdOf(0x100).has_value());
+    CHECK(sync.IdOf(0x100)->value == 0x22);
+    Tick(sync, 50 * kMs, {bat}, 2);
+    CHECK(sync.Removes().empty());
+}
+
+TEST_CASE("objects: a new pot at an old pot's address is a new object, not the old one's copy (pot-life)") {
+    // NEXT2-57 (Fire Temple): A broke one pot, and B's game broke two more nobody hit. A pot went and another
+    // came in at the same address between two walks: the entry kept the old pot's id, so the owner's life 0
+    // for the old pot was written into the new one, whose break went back to A.
+    Sync sync;
+    const std::string pot = "Obj_Pot_A_03";
+    Tick(sync, 0, {Enemy(0x100, 0x11, 1, 0.0f, pot)}, 2);
+    const proto::ObjectId old_id = *sync.IdOf(0x100);
+    Own(sync, old_id, 1, 1);
+    // Another pot (placement 0x22) at the same address in the very next walk (held one walk as a miss), and
+    // the owner's life 0 for the old pot (broken there) in that same walk: nothing is written into the new one.
+    sync.Receive(LifeSample(old_id, 0, 1));
+    CHECK(Tick(sync, 10 * kMs, {Enemy(0x100, 0x22, 1, 5.0f, pot)}, 2).writes.empty());
+    sync.Receive(LifeSample(old_id, 0, 1));
+    CHECK(Tick(sync, 20 * kMs, {Enemy(0x100, 0x22, 1, 5.0f, pot)}, 2).writes.empty());
+    REQUIRE(sync.IdOf(0x100).has_value());
+    CHECK(sync.IdOf(0x100)->value == 0x22);
+}
