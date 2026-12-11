@@ -3843,6 +3843,28 @@ TEST_CASE("pause menu: Heroes vs Villains: A flips every two-value row both ways
     }
 }
 
+TEST_CASE("pause menu: Difficulty: A flips Scale with players both ways") {
+    Menu s;
+    s.Show(CoopTitleMenu::Options{});
+    s.Open(Page::kDifficulty);
+    REQUIRE(RowNamed(s.view(), "Scale with players") != nullptr);
+    REQUIRE(RowNamed(s.view(), "Scale with players")->value == "On");
+    SelectRow(s, "Scale with players");
+    s.Press(Input::kDecide);
+    auto r = s.TakeRequest();
+    REQUIRE(r);
+    auto asked = CoopDifficulty::ParseChoice(r->text);
+    REQUIRE(asked);
+    CHECK_FALSE(asked->auto_scale);
+    CHECK(RowNamed(s.view(), "Scale with players")->value == "Off");
+    s.Press(Input::kDecide);
+    r = s.TakeRequest();
+    REQUIRE(r);
+    asked = CoopDifficulty::ParseChoice(r->text);
+    REQUIRE(asked);
+    CHECK(asked->auto_scale);
+}
+
 TEST_CASE("pause tab: Local co-op: audit-v4-21: local_split = on counts for nothing on Longshot 4 (the launcher's rule)") {
     const std::string ini = "local_split = on\nlocal_layout = side\n";
     CHECK(CoopTitleMenu::Options::Read("", ini).local_split);
