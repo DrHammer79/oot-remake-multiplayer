@@ -173,6 +173,8 @@ void HurtOurForm(std::uint64_t form, std::int32_t amount, const std::array<float
 // wait, coop_guard.h, issue 144, and our event claims its actors). Another
 // player's event replayed here is in_event without ours.
 void SetLocalEvent(bool in_event, bool ours);
+// The last SetLocalEvent's in_event (design-copy-giveup-retry-0141: the spawn director's create lines say it).
+bool LocalEvent();
 
 // Network thread, from the session's on_event: takes the object messages.
 void OnEvent(const coop::net::Event& event);

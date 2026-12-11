@@ -9314,6 +9314,19 @@ TEST_CASE("objects: a Floormaster's Littles are shared by the game that split it
         CHECK(r.reason == proto::RemoveReason::gone);
         CHECK(r.id.maker == 2);
     }
+    // design-copy-giveup-retry-0141 phase 2: past kCreateWaitUs, while the director still makes A's copies (retrying
+    // a failed create), ours near them are not judged yet.
+    {
+        std::set<std::uint64_t> making;
+        for (const auto& e : c.Creates()) making.insert(e.key);
+        c.SetBeingMade(making);
+        Tick(c, 3900 * kMs, with(Enemy(0x3000, 0x11, 0, 0.0f, master), littles(0x3100, 2.5f)), 2);
+        const auto held = c.Removes();
+        for (const std::uint64_t own : {0x3100, 0x3110, 0x3120}) {
+            CHECK(std::find(held.begin(), held.end(), own) == held.end());
+        }
+        c.SetBeingMade({});
+    }
     // Seen again: a copy of A's being made is near (it may be one of ours being bound): waited for, then deleted.
     Tick(c, 4000 * kMs, with(Enemy(0x3000, 0x11, 0, 0.0f, master), littles(0x3100, 2.5f)), 2);
     const auto removes_c = c.Removes();
