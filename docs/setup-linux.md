@@ -74,6 +74,13 @@ building the older game described on the rest of this page. **Your Longshot is o
   made again when a file in it is missing. Without python3 the other players show as their names without a Link. Each
   start switches it on if it is not on yet; if you switch it off in the Mods tab it stays off.
   `--game <your .nup>` names the game file. `--dlss` and `--fsr4` do nothing there yet.
+- **A new game file** (from 0.14.1): put a new `.nup` beside the one Squadala uses (or in the kit folder, or the folder
+  the kit is in) and the next start from a terminal asks once: `Found another game file: <path> (<size>, <date>). Use
+  it?` Type **y** and Enter to build from it from then on; Enter alone keeps yours, and that file is not asked about
+  again. Only a newer file of this game in the right version is offered; a start without a terminal (Game Mode, the
+  menu entry) never asks. `bash start-squadala.sh --choose-game` lists the `.nup` files found on this PC (or takes
+  one you drag in) and builds from the one you choose; `--game <your .nup>` names one directly. Longshot's build
+  cache knows a `.nup` by the file itself (its size and its table of contents' SHA-256), not its name or place, so nothing built from the old file is reused for a different one.
 - To remove it: delete the kit folder, `~/.local/share/applications/oot-coop.desktop` and `~/.local/share/squadala`
   (keep `squadala/profile/saves` if you want your saves).
 
