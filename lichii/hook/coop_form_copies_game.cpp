@@ -1382,9 +1382,8 @@ std::vector<proto::PvpHurt> TakeFoeHurts() {
         }
         // fix-owner8-form-attacks: the enemy's own state on our Link with the hit (fc::HitStatusOf: an ice attack
         // freezes, a fire attack burns), held as the Player's own reaction; the hit's flinch passes first (after_hit).
-        const fc::HitStatus status = fc::HitStatusOf(kind, h.verb);
-        if (status != fc::HitStatus::none && !h.miss && h.amount > 0 && !h.on_form &&
-            h.life_after.value_or(1) > 0) {
+        const fc::HitStatus status = fc::HeldStatusOf(h, kind);  // (test-owner-fix-revert-proof-0141: moved there)
+        if (status != fc::HitStatus::none) {
             const auto reaction = status == fc::HitStatus::frozen ? CoopPvpStun::Reaction::frozen
                                                                   : CoopPvpStun::Reaction::burning;
             const bool held = CoopPvpStunGame::Start(h.player, 0, CoopEnemyFormsGame::OurFormOn(), true, reaction);

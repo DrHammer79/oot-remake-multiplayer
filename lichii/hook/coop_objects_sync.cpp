@@ -448,12 +448,17 @@ const std::vector<PartRule>& PartRules() {
              {"Enemy_DungeonBoss_Ganon_Attention", "Enemy_DungeonBoss_Ganon_Crystal",
               "Enemy_DungeonBoss_Ganon_LegAttention", "Enemy_DungeonBoss_Ganon_SecondHalfBattle"},
              kAny);
-        // Twinrova: the two witches and the fused one follow the battle
-        // manager when it is loaded, else Twinrova.
+        // Twinrova: the two witches are parts of the battle manager when it is loaded, else of Twinrova. Issue
+        // #150 (design-boss-part-targets phase 4): each sister has a player of her own (own_owner, the server's
+        // pick_part_owner: 2 players one each, 3-4 by her root's turn_rule), so each sister's own target search and
+        // shots run in her own player's game; with both on the manager's owner only that player was ever shot at.
+        // The battle state still comes from the manager's owner's game (S4: CoopObjects::OrdersRoot finds the
+        // manager for an own_owner part), and the manager keeps row 222's rule (orders_root). The fused Twinrova
+        // stays a plain part of the manager (below). An older server ignores the bit: both follow the manager's owner.
         for (std::string_view w : {"Enemy_DungeonBoss_Kotake", "Enemy_DungeonBoss_Koume"}) {
             r.push_back({w, GroupPart{{"Enemy_KotakeKoumeBattleManager",
                                        "Enemy_DungeonBoss_Twinrova"},
-                                      kAny, true, false}});
+                                      kAny, true, true}});
         }
         boss("Enemy_KotakeKoumeBattleManager", {"Enemy_DungeonBoss_Twinrova"}, kAny);
         // Mini-bosses.

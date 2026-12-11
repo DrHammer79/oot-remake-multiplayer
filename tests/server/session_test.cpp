@@ -8891,6 +8891,26 @@ TEST_CASE("row 149: a boss stuck in one move frees its fight lock, a new move or
   CHECK(h.session.object_in_fight(placed(7), h.now));
 }
 
+TEST_CASE("fix-deadhand-wait-stall-0141: a boss in a wait its AI chose keeps its fight lock, an attack held still stalls") {
+  SessionConfig config = quiet_config();
+  config.boss_near_hold_us = 0;
+  for (const bool attacking : {false, true}) {
+    CAPTURE(attacking);
+    OwnerHarness h(config);
+    h.receive(1, present_in("Field", {placed(7)}), kChannelOwnership);
+    h.receive(2, present_in("Field", {placed(7)}), kChannelOwnership);
+    h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
+    for (std::uint64_t t = 0; t < 2 * config.boss_stall_us; t += kSecond) {
+      ObjectState s = held_move("Wait_UnderGround", 45);
+      s.state = static_cast<std::uint8_t>(object_state::in_fight | object_state::attack_read |
+                                          (attacking ? object_state::attacking : 0));
+      h.receive(1, ObjectSample{0, placed(7), 0, s}, kChannelObjectSamples);
+      h.run(kSecond);
+    }
+    CHECK(h.session.stats().boss_stalled == (attacking ? 1u : 0u));
+  }
+}
+
 TEST_CASE("row 189: a boss waiting for its fight never stalls: asleep, or owned by a game that has not begun it") {
   SessionConfig config = quiet_config();
   config.boss_near_hold_us = 0;
@@ -10275,6 +10295,119 @@ TEST_CASE("bpt S1: a Twinrova sister with 3 players moves only after 4 attack en
   h.part_attack_ends(1, placed(9), 0);  // the fourth
   h.run(250'000);
   CHECK(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(9), 0, 3}});
+}
+
+// design-boss-part-targets phase 4 (issue #150): Koume and Kotake as the hook sends them, own_owner parts of the
+// battle manager (object_presence::battle_manager: orders_root, row 222).
+namespace {
+// Players 1 and 2 (3 too when `three`) taking turns; the manager 7 (player 1's) and its sisters Koume 8 and
+// Kotake 9, all in reach.
+struct SistersHarness : RotationHarness {
+  explicit SistersHarness(bool three, std::vector<std::string>* lines = nullptr)
+      : RotationHarness("Enemy_KotakeKoumeBattleManager", three, true, rotation_config(lines)) {
+    for (ConnectionId id : {1, 2, 3}) {
+      if (id == 3 && !three) continue;
+      ObjectPresent p = turns_present("Field", {placed(7), placed(8), placed(9)});
+      p.objects[0].flags = static_cast<std::uint8_t>(p.objects[0].flags | object_presence::battle_manager);
+      receive(id, p, kChannelOwnership);
+    }
+    receive(1, ObjectSpawn{0, placed(8), "Enemy_DungeonBoss_Koume", 0, state_at(0, 11)}, kChannelOwnership);
+    receive(1, ObjectSpawn{0, placed(9), "Enemy_DungeonBoss_Kotake", 0, state_at(0, 11)}, kChannelOwnership);
+    clear();
+  }
+};
+}  // namespace
+
+TEST_CASE("bpt-4: 2 players: one sister each, kept for the stage, the manager stays on its owner") {
+  std::vector<std::string> lines;
+  SistersHarness h(false, &lines);
+  h.run(250'000);
+  // Player 1 holds both, player 2 none: Koume (the first) goes to player 2.
+  REQUIRE(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(8), 0, 2}});
+  CHECK(std::count(lines.begin(), lines.end(),
+                   "boss part: Enemy_KotakeKoumeBattleManager part Enemy_DungeonBoss_Koume -> player 2 (even out)") == 1);
+  h.answer(1, placed(8), 0);
+  REQUIRE(h.session.object_owner(placed(8)) == owned(2, 1));
+  h.clear();
+  // Each sister's attacks end in her own player's game, again and again: one each, kept (no rotation at parity).
+  for (int i = 0; i < 6; ++i) {
+    h.run(4 * kSecond);
+    h.part_attack_ends(1, placed(9), 0);
+    h.part_attack_ends(2, placed(8), 1);
+    h.run(250'000);
+  }
+  CHECK(h.asks() == 0);
+  CHECK(h.session.object_owner(placed(7)) == owned(1, 0));  // the manager: never turned (row 222)
+  CHECK(h.session.object_owner(placed(8)) == owned(2, 1));
+  CHECK(h.session.object_owner(placed(9)) == owned(1, 0));
+  // A third player joins mid-fight: nobody holds two, so no sister changes player at the join.
+  h.join(3, "Saria");
+  ObjectPresent p = turns_present("Field", {placed(7), placed(8), placed(9)});
+  p.objects[0].flags = static_cast<std::uint8_t>(p.objects[0].flags | object_presence::battle_manager);
+  h.receive(3, p, kChannelOwnership);
+  h.receive(3, p, kChannelOwnership);
+  h.stand(3, 15);
+  h.receive(1, ObjectSample{0, placed(9), 0, attack_state(3, true)}, kChannelObjectSamples);  // Kotake mid-attack
+  h.run(5 * kSecond);
+  CHECK(h.asks() == 0);
+}
+
+TEST_CASE("bpt-4: 3 players: a sister goes to the free player after 4 of her attack ends, a dying one never") {
+  std::vector<std::string> lines;
+  {
+    SistersHarness h(true, &lines);
+    h.run(250'000);
+    REQUIRE(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(8), 0, 2}});
+    h.answer(1, placed(8), 0);
+    h.clear();
+    lines.clear();
+    for (int i = 0; i < 3; ++i) {
+      h.run(4 * kSecond);
+      h.part_attack_ends(1, placed(9), 0);
+      h.run(250'000);
+    }
+    CHECK(h.asks() == 0);
+    h.part_attack_ends(1, placed(9), 0);  // the fourth
+    h.run(250'000);
+    CHECK(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(9), 0, 3}});
+    CHECK(std::count(lines.begin(), lines.end(),
+                     "boss part: Enemy_KotakeKoumeBattleManager part Enemy_DungeonBoss_Kotake -> player 3 "
+                     "(rotation: its attack ended)") == 1);
+    CHECK(messages_to<HandoverAsk>(h, 2).empty());  // Koume stays with player 2
+  }
+  {
+    // The same, but Kotake's fourth attack end comes with her life at 0 (her death flow): she stays.
+    SistersHarness h(true);
+    h.run(250'000);
+    h.answer(1, placed(8), 0);
+    h.clear();
+    for (int i = 0; i < 3; ++i) {
+      h.run(4 * kSecond);
+      h.part_attack_ends(1, placed(9), 0);
+      h.run(250'000);
+    }
+    h.part_attack_ends(1, placed(9), 0);
+    h.receive(1, ObjectSample{0, placed(9), 0, state_at(0, 0)}, kChannelObjectSamples);
+    h.run(5 * kSecond);
+    CHECK(messages_to<HandoverAsk>(h, 1).empty());
+    CHECK(h.session.object_owner(placed(9)) == owned(1, 0));
+  }
+}
+
+TEST_CASE("bpt-4: the manager's owner unfit: the manager and that player's sister move, the other sister stays") {
+  SistersHarness h(true);
+  h.run(250'000);
+  REQUIRE(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(8), 0, 2}});
+  h.answer(1, placed(8), 0);
+  h.clear();
+  h.receive(1, PlayerStatus{0, status::paused}, kChannelSession);
+  h.run(3 * kSecond);
+  std::vector<ObjectId> moved;
+  for (const HandoverAsk& a : messages_to<HandoverAsk>(h, 1)) moved.push_back(a.id);
+  CHECK(std::count(moved.begin(), moved.end(), placed(7)) == 1);  // the manager: from an unfit owner (row 222)
+  CHECK(std::count(moved.begin(), moved.end(), placed(9)) == 1);  // Kotake: her owner unfit
+  CHECK(messages_to<HandoverAsk>(h, 2).empty());                  // Koume stays with player 2
+  CHECK(h.session.object_owner(placed(8)) == owned(2, 1));
 }
 
 TEST_CASE("bpt S1: the turn table off gives a Twinrova sister the default row (1 attack end, 4 s)") {
