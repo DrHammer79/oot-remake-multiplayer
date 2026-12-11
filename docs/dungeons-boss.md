@@ -1462,3 +1462,44 @@ effect differs on a copy; no writer = stays per game. **Result: no row is proven
   place is the owner's samples and a put-in names the owner's places (`coop_boss_native.h`:213-225). After a hand-over the
   new owner's actionseq picks again when it enters. A proven effect is at most the fly lean. No row. They stay watch keys
   (`coop_brain_state.h`:377-379), so the boss watch (phase 1) shows any drift.
+
+## Bongo Bongo's messages: who sends, who takes (boss-part-targets phase 5, read only, 0.14.1)
+
+Read gate for phases 6a/6b (issue 150; design `design-boss-part-targets` B2, N2). Sources: the RomFS AI dumps in coord
+`reports/design-boss-sync-adult2-tools/out` (body, RightHand, LeftHand: the LeftHand actor runs the RightHand trees and
+keys), node inputs decoded from the same packs and main (build e0f3ccfa, `dump/main.plain`, addresses main+X, read with
+capstone); the scripts and their outputs are in coord `reports/read-bpt-5-bongo-tools/`. A message is the game's actor
+message, as Twinrova's ("Battle manager orders" above): +0 the sender's actor id, +4 the type, the payload after it,
+posted through main+0x28bbf60. Bongo's types are `0x3426000N` (the node input `MessageId`).
+
+| message | sender | receiver | when | proven by (file/offset/name) |
+|---|---|---|---|---|
+| `0x34260000` order, payload {s32 `StateId`, the body's matrix} | body: `OneShotBongoBongoMessageSend` (vtable main+0x49f4be8, execute main+0x28bc3e0). Input `HandIndex`: 0 both, 1 RightHand, 2 LeftHand, each found by name in the body's ActorHolder (main+0x2db8070) | the hand: `ExecuteBongoBongoHnadUtility` (vtable main+0x4983c30, receivers made at main+0x264eb20), handler slot 39 main+0x264ecb0: hand key `..._RightHand_ActionState` (s32) = StateId, `..._RightHand_ParentMtx` = matrix | LandBattle actionseq: Attack [4] Right / [6] Left (StateId = selector [7] outputs `SendIdRight` / `SendIdLeft`), then [53]/[54] record it in `RightHandState` / `LeftHandState`; Counter [9]/[11] and PreCounter [32]/[34] (same outputs); Attack follow-ups [77]/[74] (2), [66]/[63] (11); AllHandDown [26]/[27] (6), [18] (both, 5); Frozen [45]/[47] (14); Wait [1] (both, 0), [36] (both, 11); Counter-false [84] (both, 11); ReturnInterrupt [93] (both, 0); action.frozen [24]/[25] (0); smallDamage [12] (both, 12); rushAttack [58] (both, 13) | node inputs `io-msg.txt`; `dis-hand-handler.txt`; main+0x28bc3e0 (HandIndex 0 falls through RightHand into LeftHand, 2 = `"LeftHand"`) |
+| `0x34260001` action end | each hand: `OneShotBongoBongoHandMessageSend` (vtable main+0x49f4a48, execute main+0x28bbba0). No target input: the node walks its actor's links and takes the one named `Enemy_DungeonBoss_BongoBongo` | the body: `ExecuteBongoBongoUtility` (vtable main+0x4984048, receivers made at main+0x2650180), handler slot 39 main+0x2650550, receiver +0x40: body key `ActionEnd` = true (after a check against each living hand, main+0x2650628..0x2650974) | hand LandBattle: Leave of every attack state ([7] 1, [13] 8, [22] 4, [27] 9, [32] 3 Clap, [37] 14), the default state's [15]; interruptfrozen [26] | `dis-send-clapcheck.txt`; `dis-body-handler*.txt` |
+| `0x34260002` ready | hand: `BodyAttackPre` module [14] | body handler, receiver +0xa8: `PreparationRight` / `PreparationLeft` = true, chosen by comparing the sender id with the ActorHolder's RightHand / LeftHand actor id (+0x3e8) | the hand's body-attack lead-in | main+0x2650678..0x2650798 |
+| `0x34260005` clap ready | hand: clap module [136] | body handler, receiver +0x110: `PreparationClapRight` / `PreparationClapLeft` = true, by sender id as above | in `BasicAttack:Clap`, before the clap | main+0x26507a4..0x26508cc |
+| (no message) clap go | — | each hand reads the BODY's blackboard: `QueryBongoBongoClapMessageCheck` [143] (execute main+0x29ca460) walks its links to the body and is true only when `PreparationClapRight` and `PreparationClapLeft` are both true | while both hands wait in the clap | main+0x29ca4e0..0x29ca548 |
+| `0x34260003` counter interrupt | body `OneShotBongoBongoMessageSend` [42] Right / [43] Left | hand handler +0xa8: `IsInterruptAttack` = true | LandBattle Counter branch | `io-msg.txt`; main+0x264ed6c |
+| `0x34260004` force interrupt end | body: `SelectorBongoBongoActionSeq` itself (vtable main+0x4afad18, update main+0x2b13d40 calls main+0x2b156f0 at +0x2b14178), to RightHand or LeftHand by its index +0xd0 (name table main+0x4afacf8) | hand handler +0x110: `IsForceInterruptEnd` = true | when both of the selector's interrupt flags (+0xe2, +0xe3) are set, before it goes to its interrupt child | main+0x2b14080..0x2b1417c |
+
+Hand states (the hand's LandBattle selector [1], S32 cases, each attack's `ExecuteBSASetActionVerb` verb 112 + variation):
+1 `BasicAttack` (punch), **3 `BasicAttack:Clap`**, 4 `:Swipe`, 8 `:Crush`, 9 `:NigiNigi`; 2 verb 12, 12 verb 132, 14 verb
+131, 0/10/11 verb 40. Targets: the body's selector reads the body's own target (`TargetPos` <- [30]
+`QueryTargetGetTargetInfoActor`); no message carries a target or a player; each hand runs its own target nodes
+(`QueryTargetGetTargetInfoActor` x8, `QueryMathCalcDirAndDistToTarget` x46, `Common.MinimumPerceptionSetTarget`).
+
+**two-hand order = the order `0x34260000` with StateId 3 (`BasicAttack:Clap`) to both hands (Attack [4] and [6]),
+out while the body's `RightHandState` and `LeftHandState` are both 3 and its `ActionEnd` is still false** (Attack's
+Enter sets `ActionEnd`, `PreparationClapRight` and `PreparationClapLeft` to false, [23]/[90]/[91]; the hands'
+`0x34260001` sets `ActionEnd` again). The only joined step is the clap go: both ready flags live in the body's game.
+
+For 6b: the hand takes orders in one place (main+0x264ecb0, a wrap like 0036's) and the body takes answers in one place
+(main+0x2650550), which matches the sender id against its own game's hand actors: a carried answer must be put with
+that game's hand id as sender. A copy hand's own AI also posts 1/2/5 to its game's body.
+
+**NOT proven:** the clap's aim (`QueryBongoBongoClapAtChoice`, main+0x29ca0a0: reads the body's
+`IsInterruptLeftHand`/`IsInterruptRightHand`; its aim inputs are not decoded), so whether both hands aim at one
+actor; that the selector [1]'s input key is the hand's `ActionState` (a blackboard input, read); the exact check before
+`ActionEnd`; how the selector picks `SendIdRight`/`SendIdLeft` (native, attack list in `BongoBongoParam`, not dumped)
+and whether it still picks the clap with one hand dead; HandIndex 1's branch (main+0x28bc5c0, read as RightHand); who writes
+`IsInterruptLeftHand`/`IsInterruptRightHand` (native main+0x264c728, owner class not named). Not seen in a game.
