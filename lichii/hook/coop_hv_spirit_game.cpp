@@ -138,8 +138,10 @@ private:
 
     bool Idle() {
         Shared& s = TheShared();
-        if (s.on.load(std::memory_order_acquire) || active_ || anchor_.Hidden() || gravity_link_ != 0 ||
-            unseen_emitter_ != 0) {
+        // (review-fix-hv-spirit-415-0141: the Free move state we set stays ours until it is given back to the ground,
+        // as a state unread on the spirit's last frame would otherwise leave him in Free with the caller idle)
+        if (s.on.load(std::memory_order_acquire) || active_ || anchor_.Hidden() || anchor_.FreeOurs() ||
+            gravity_link_ != 0 || unseen_emitter_ != 0) {
             return false;
         }
         std::lock_guard lock(s.mutex);
