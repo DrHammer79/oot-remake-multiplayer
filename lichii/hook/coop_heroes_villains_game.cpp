@@ -515,6 +515,7 @@ private:
 
     void Finish(std::uint64_t now) {
         Taken& t = *taken_;
+        const std::uint64_t given_back = t.actor;  // (t goes with taken_ below)
         if (!t.server_ended) {
             std::uint8_t killer = 0;
             {
@@ -537,7 +538,7 @@ private:
         layers_said_.reset();
         diag_said_ = false;
         quiet_until_ms_ = now + kAfterMs;
-        touch_.Reset();
+        touch_.Spare(given_back);  // (fix-spirit-flight: not taken again until the spirit has left it once)
     }
 
     State state_ = State::idle;
