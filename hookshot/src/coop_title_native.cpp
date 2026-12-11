@@ -8,6 +8,7 @@
 #include "coop_text_fit.h"
 
 #include <algorithm>
+#include <string_view>
 #include <vector>
 
 namespace CoopTitleNative {
@@ -178,7 +179,7 @@ Look LookFor(const CoopPauseMenu::View& v, int top, int buttons, CoopPauseTab::H
     const std::size_t lead_letters = (CoopTextFit::Halves(lead) + 1) / 2;
     std::string help;
     if (!v.help.empty() && lead_letters + 8 < kHintLetters && lead.size() + 8 < kHintBytes) {
-        const std::string said = CoopI18n::Tr(v.help);
+        const std::string said = HintHelp(v.help, icons);
         const std::size_t letters = kHintLetters - lead_letters, bytes = kHintBytes - lead.size();
         if (pager != nullptr) {
             help = pager->Shown(said, now_ms, letters, bytes);
@@ -188,6 +189,54 @@ Look LookFor(const CoopPauseMenu::View& v, int top, int buttons, CoopPauseTab::H
     }
     l.hint = Fit(lead + help, kHintBytes);
     return l;
+}
+
+namespace {
+std::vector<std::string_view> HelpParts(std::string_view s) {
+    std::vector<std::string_view> parts;
+    for (std::size_t at = 0;;) {
+        const std::size_t cut = s.find("   ", at);
+        parts.push_back(s.substr(at, cut == std::string_view::npos ? std::string_view::npos : cut - at));
+        if (cut == std::string_view::npos) return parts;
+        at = cut + 3;
+    }
+}
+// "B: Back", "ZL: Page", "Y：刷新": one or two capital letters, then a colon (the game's or the full-width one).
+bool KeyWords(std::string_view p) {
+    std::size_t n = 0;
+    while (n < p.size() && n < 2 && p[n] >= 'A' && p[n] <= 'Z') ++n;
+    if (n == 0) return false;
+    const std::string_view rest = p.substr(n);
+    return rest.rfind(": ", 0) == 0 || rest.rfind("\xEF\xBC\x9A", 0) == 0;
+}
+std::string Joined(const std::vector<std::string_view>& parts, std::size_t count) {
+    std::string out;
+    for (std::size_t i = 0; i < count; ++i) {
+        if (i > 0) out += "   ";
+        out += parts[i];
+    }
+    return out;
+}
+}  // namespace
+
+std::string HintHelp(const std::string& help, bool icons) {
+    const std::string said = CoopI18n::Tr(help);
+    if (!icons) return said;
+    const std::vector<std::string_view> en = HelpParts(help);
+    std::size_t keys = 0;
+    while (keys < en.size() && KeyWords(en[en.size() - 1 - keys])) ++keys;
+    if (keys == 0) return said;
+    const std::vector<std::string_view> tr = HelpParts(said);
+    return tr.size() == en.size() ? Joined(tr, tr.size() - keys) : Joined(en, en.size() - keys);
+}
+
+std::array<float, kKeyCount> KeyXs(unsigned keys, const std::array<float, kKeyCount>& own) {
+    std::array<float, kKeyCount> xs = own;
+    std::size_t place = 0;
+    for (int k = 0; k < kKeyCount; ++k) {
+        if ((keys & (1u << k)) != 0) xs[static_cast<std::size_t>(k)] = own[place++];
+    }
+    return xs;
 }
 
 unsigned KeysFor(const Look& l, bool list, bool typing) {
