@@ -72,6 +72,8 @@
   {"name": "Play-test go_to and record_route (routes) tests", "area": "autotest", "run": ["python", "tools/autotest/tests/test_kit_route.py", "-v"], "cost": 4.1},
   {"name": "Play-test kit moves tests (shoot, climb, push, jump)", "area": "autotest", "run": ["python", "tools/autotest/tests/test_kit_move.py", "-v"], "cost": 4.5},
   {"name": "Play-test kit doctor tests", "area": "autotest", "run": ["python", "tools/autotest/tests/test_kit_doctor.py", "-v"], "cost": 6.7},
+  {"name": "Play-test screens tests (boot, type_text)", "area": "autotest", "run": ["python", "tools/autotest/tests/test_kit_screens.py", "-v"], "cost": 1.5},
+  {"name": "Play-test songs tests (play_song)", "area": "autotest", "run": ["python", "tools/autotest/tests/test_kit_songs.py", "-v"], "cost": 1.4},
   {"name": "Shared play-test library (scripts and data) tests", "area": "autotest", "run": ["python", "tools/autotest/tests/test_kit_library.py", "-v"], "cost": 8.1},
   {"name": "Shared play-test library check (every script and data file)", "area": "autotest", "run": ["python", "tools/autotest/kit_library.py", "check"], "cost": 1.8},
   {"name": "Play-test bridge proof checks tests", "area": "autotest", "run": ["python", "tools/autotest/tests/test_bridge_proof.py", "-v"], "cost": 2.3},
