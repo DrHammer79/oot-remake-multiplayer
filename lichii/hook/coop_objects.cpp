@@ -80,7 +80,9 @@
 #include "coop_pvp_game.h"
 #include "coop_pvp_native.h"
 #include "coop_horse_hit.h"
+#include "coop_heroes_villains_game.h"
 #include "coop_hv_probe.h"
+#include "coop_hv_spirit_game.h"
 #include "coop_ride.h"
 #include "coop_pvp_native_game.h"
 #include "coop_pvp_stun.h"  // kPvpHitWaitMs (shared with the boomerang's stun, design-pvp-nut-stun phase 4)
@@ -5773,6 +5775,8 @@ private:
         std::vector<coop::protocol::Vec3> foes;  // down but not out: living enemies, where they stand
         std::vector<CoopHvProbe::Seen> hv_seen;  // Heroes vs Villains step 0 (LICHII_COOP_HV_PROBE)
         const bool hv_probe = CoopHvProbe::On();
+        std::vector<CoopHvGame::Seen> hv_game_seen;  // Heroes vs Villains step 3 (coop_heroes_villains_game.h)
+        const bool hv_game = CoopHvGame::On();
         // Issue 144 and the scrubs' one-time sales: the scrubs whose flags may delete them from under
         // an event of ours (coop_scrub_talk.h, coop_scrub_sale.h).
         struct TalkScrub {
@@ -5870,6 +5874,10 @@ private:
                     if (hv_probe) {
                         hv_seen.push_back({a, known.first, {at[0], at[1], at[2]},
                                            r.Get<s32>(value->first + 8).value_or(0)});
+                    }
+                    if (hv_game) {
+                        hv_game_seen.push_back({a, known.first, {at[0], at[1], at[2]},
+                                                r.Get<s32>(value->first + 8).value_or(0), sync_.IdOf(a)});
                     }
                 }
             }
@@ -6393,6 +6401,7 @@ private:
             names.emplace(a, std::move(known));
         }
         names_ = std::move(names);
+        CoopHvSpiritGame::NoteActors(names_);  // Heroes vs Villains: a spirit's doors (coop_hv_spirit_game.h)
         NoteFallingRocks();  // row 234: Volvagia's rocks, per game
         if (CoopWorldSnapshot::TheStore().Enabled() &&  // the play-test bridge's world (off: this one atomic load)
             world_every_.Due(CoopEvery::NowUs())) {
@@ -6415,6 +6424,11 @@ private:
             const std::array<float, 3> link_at = player ? std::array<float, 3>{(*player)[0], (*player)[1], (*player)[2]}
                                                         : std::array<float, 3>{};
             CoopHvProbe::NoteEnemies(main_, std::move(hv_seen), player ? &link_at : nullptr);
+        }
+        if (hv_game) {
+            const std::array<float, 3> link_at = player ? std::array<float, 3>{(*player)[0], (*player)[1], (*player)[2]}
+                                                        : std::array<float, 3>{};
+            CoopHvGame::NoteEnemies(main_, std::move(hv_game_seen), player ? &link_at : nullptr);
         }
         sync_.SetPlayer(player);
         NoteOurLinkHit();  // row 230: a Redead's or Gibdo's scream on our Link (its Life step's hits)

@@ -121,7 +121,7 @@ Dungeon state is in named flags that the room logic reads ([dungeon.md](dungeon.
 | What | Path | Proven |
 |---|---|---|
 | Sides and rounds | the server decides; `SIDE_PICK`, `SIDE_STATE`, `ROUND_STATE` | unit tests only |
-| Possessing an enemy | server rules and `POSSESS_ASK` / `POSSESS_STATE`; the game part is not built | no |
+| Possessing an enemy | server rules and `POSSESS_ASK` / `POSSESS_STATE`; the Villain's game hides the enemy and makes `CoopFormVillain_<X>` at its place; the other games hide their copy by object id (`coop_heroes_villains_game.cpp`) | unit tests only |
 
 ## Per-player state (not shared on purpose)
 
