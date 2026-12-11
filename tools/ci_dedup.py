@@ -39,6 +39,7 @@ FULL_BRANCH = re.compile(r"^(main|integrate-.*|release-.*)$")
 FULL_EVENTS = ("push", "workflow_dispatch")
 FULL_WORKFLOW = "build-full.yml"                  # Build full: every run of it is the FULL tier (the long legs)
 FULL_WORKFLOW_BRANCH = re.compile(r"^(main|dev|integrate-.*|release-.*)$")
+SHA_RUN_TITLE = "Build full of "                 # build-full.yml run-name with input sha: built that, not head_sha
 MAX_SHAS = 40          # distinct candidate commits compared at most (newest first)
 
 
@@ -57,6 +58,8 @@ def full_tier(run, workflow="build.yml"):
     (every job; a dev push runs only the FAST tier), or a Build full push or manual run on dev / main / integrate-* /
     release-* (the long legs)."""
     branch = FULL_WORKFLOW_BRANCH if workflow == FULL_WORKFLOW else FULL_BRANCH
+    if workflow == FULL_WORKFLOW and (run.get("display_title") or "").startswith(SHA_RUN_TITLE):
+        return False
     return run.get("event") in FULL_EVENTS and bool(branch.match(run.get("head_branch") or ""))
 
 

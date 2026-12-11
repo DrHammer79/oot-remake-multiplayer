@@ -1,5 +1,9 @@
 name: Build full
 
+# A run started with input sha builds that commit, but the run list's head_sha stays the branch head. The run name
+# marks it, so tools/ci_dedup.py never takes it as the proof of the head's code tree. ('' = GitHub's default name.)
+run-name: ${{ inputs.sha && format('Build full of {0}', inputs.sha) || '' }}
+
 # DEV TIERS (build.yml header; design-ci-queue-seconds-0141 3.2, owner yes 1 via coordinator 12-10): the long legs of a
 # dev commit (linux gcc, asan, tsan; python-tools ubuntu 3.10 and windows 3.10 / 3.12) leave the per-push Build and run
 # here, by workflow_call of build.yml with tier=full (scope runs first; windows, windows-kit, windows-hook and the
