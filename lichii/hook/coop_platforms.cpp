@@ -47,7 +47,8 @@ bool ClockLike(float rate) {
 }  // namespace
 
 std::optional<float> WavePhaseCycle(const Floats& floats, std::uint64_t key, float rate) {
-    if (const std::uint64_t region = key >> 32; region == kRegionWaveNode || region == kRegionRotateNode) {
+    if (const std::uint64_t region = key >> 32; region == kRegionWaveNode || region == kRegionRotateNode ||
+                                               region == kRegionMoveToNode) {
         return NodePhaseCycle(floats, key);  // known from the node's code, whatever the frame time's unit
     }
     if ((key & 0xffffffffULL) < kWavePhaseFromCycle) {
@@ -102,6 +103,9 @@ std::uint64_t RegionOf(const ReadWord& read, std::uint64_t node, std::uint64_t a
     }
     if (*vtable == main + kRotateVtable) {
         return kRegionRotateNode;
+    }
+    if (*vtable == main + kMoveToVtable) {
+        return kRegionMoveToNode;
     }
     return 0;
 }
@@ -208,9 +212,9 @@ bool IsDriver(std::string_view name) {
     if (!name.starts_with("Obj_") && !name.starts_with("Land_")) {
         return false;
     }
-    static constexpr std::array<std::string_view, 11> kParts{
+    static constexpr std::array<std::string_view, 12> kParts{
         "ElevatorLift", "_Elevator_", "MoveFloor", "RotateFloor", "RotateBlade", "MoveSpike",
-        "ExtendingPlatform", "_lift_", "ElevatorMirror", "ElevatorPit", "UpDown"};
+        "ExtendingPlatform", "_lift_", "ElevatorMirror", "ElevatorPit", "UpDown", "FloatFloor"};
     for (const std::string_view p : kParts) {
         if (name.find(p) != std::string_view::npos) {
             return true;
@@ -250,6 +254,8 @@ std::string Where(std::uint64_t key) {
         std::snprintf(text, sizeof text, "wave-node+0x%llx", offset);
     } else if (region == kRegionRotateNode) {
         std::snprintf(text, sizeof text, "rotate-node+0x%llx", offset);
+    } else if (region == kRegionMoveToNode) {
+        std::snprintf(text, sizeof text, "moveto-node+0x%llx", offset);
     } else if (region == kRegionActor) {
         std::snprintf(text, sizeof text, "actor+0x%llx", offset);
     } else {
@@ -347,10 +353,16 @@ void ClockFinder::Add(std::uint64_t now_us, const Floats& floats) {
             cand.stalled = 0;
             cand.top = std::max(cand.top, std::max(v1, v2));
             if (const auto loop = WavePhaseCycle(c.floats, key, r2)) {
-                if (!InLoop(v0, *loop) || !InLoop(v1, *loop) || !InLoop(v2, *loop)) {
+                const std::uint64_t region = key >> 32;
+                const bool node = region == kRegionWaveNode || region == kRegionRotateNode || region == kRegionMoveToNode;
+                const bool in_loop = InLoop(v0, *loop) && InLoop(v1, *loop) && InLoop(v2, *loop);
+                // floor-phase: an own wave's phase is never wrapped: never below 0, only going on (r2 > 0 here).
+                const bool own = own_wave_ && !node && !in_loop && v0 >= 0.0f && v1 >= v0 && v2 >= v1;
+                if (!in_loop && !own) {
                     ban(key, v2, "outside [0, 2 pi): worked out from another word, not the wave's phase");
                     continue;
                 }
+                cand.unwrapped = own;
                 cand.wave = true;
                 cand.cycle = *loop;  // known from the game's code: no loop needs to be seen first
             }
@@ -371,7 +383,11 @@ void ClockFinder::Add(std::uint64_t now_us, const Floats& floats) {
         // that swings (sin of the phase), not the phase. A step back to its start (a switch or a reload setting the
         // phase to 0 again, review-platform-phase-r1) is a jump, not a swing.
         const bool to_start = cand.rate > 0 ? v2 < kWaveResetSlack : v2 > cand.cycle - kWaveResetSlack;
-        if (cand.wave && !stalled &&
+        if (cand.wave && cand.unwrapped && !stalled && backwards) {
+            ban(key, v2, "an own wave's phase that went back: not its phase");
+            continue;
+        }
+        if (cand.wave && !cand.unwrapped && !stalled &&
             (!InLoop(v2, cand.cycle) ||
              (backwards && !to_start &&
               !(cand.rate > 0 ? v1 > 0.5f * cand.cycle && v2 < 0.5f * cand.cycle
@@ -444,6 +460,53 @@ bool ClockFinder::Trusted(std::uint64_t key, bool wave) {
     return wave || (key >> 32) == kRegionAsFrame;
 }
 
+std::vector<ClockFinder::Guess> ClockFinder::Guesses() const {
+    std::vector<Guess> out;
+    if (looks_.empty()) {
+        return out;
+    }
+    const Floats& last = looks_.back().floats;
+    for (const auto& [key, cand] : candidates_) {
+        if (cand.good < kKeepAfter || cand.bad != 0 || Trusted(key, cand.wave)) {
+            continue;
+        }
+        const auto v = last.find(key);
+        out.push_back({key, cand.rate, v == last.end() ? 0.0f : v->second, cand.cycle});
+    }
+    return out;
+}
+
+bool PlatformSync::WatchOnly(std::string_view name) {
+    return name.find("FloatFloor") != std::string_view::npos;
+}
+
+bool PlatformSync::OwnWave(const std::string& scene, const Driver& d) {
+    if (d.name.starts_with("GroundControlActor_") || d.name.starts_with("GrouondControlActor_")) {
+        return false;
+    }
+    for (const auto& p : CoopRoomObjects::Placements()) {
+        if (p.scene != scene || p.name != "GroundControlActor_WaveLoop") {
+            continue;
+        }
+        const float dx = p.place[0] - d.position[0];
+        const float dy = p.place[1] - d.position[1];
+        const float dz = p.place[2] - d.position[2];
+        if (dx * dx + dy * dy + dz * dz <= kNearM * kNearM) {
+            return false;
+        }
+    }
+    return true;
+}
+
+float PlatformSync::WaveWrite(float mine, float want) {
+    if (ClockFinder::InLoop(mine, kTwoPi)) {
+        return want;
+    }
+    return static_cast<float>(static_cast<double>(mine) +
+                              std::remainder(static_cast<double>(want) - static_cast<double>(mine),
+                                             static_cast<double>(kTwoPi)));
+}
+
 std::optional<std::string> PlatformSync::OwnLogic(const std::string& scene, const Driver& d) {
     if (d.ride_plug.has_value()) {
         return std::string("RideOnPlayer, live");  // a rider lift: CoopLiftRide drives it
@@ -479,6 +542,9 @@ std::optional<ClockFinder::Clock> ClockFinder::Found() const {
     c.rate = it->second.rate;
     c.value = v->second;
     c.cycle = it->second.cycle;
+    if (it->second.unwrapped) {
+        c.value = static_cast<float>(std::fmod(static_cast<double>(c.value), static_cast<double>(kTwoPi)));
+    }
     c.at_us = looks_.back().at_us;
     return c;
 }
@@ -621,6 +687,8 @@ void PlatformSync::Tick(const std::string& scene, std::uint8_t self, std::uint64
             continue;
         }
         s.last_look_us = steady_us;
+        const bool own_wave = OwnWave(scene, *d);
+        s.finder.AllowOwnWave(own_wave);
         const Floats floats = FloatsOf(words);
         s.finder.Add(steady_us, floats);
         for (const auto& drop : s.finder.TakeDropped()) {
@@ -629,6 +697,23 @@ void PlatformSync::Tick(const std::string& scene, std::uint8_t self, std::uint64
                           static_cast<unsigned long long>(d->hash), d->name.c_str(), Where(drop.key).c_str(),
                           static_cast<double>(drop.value), drop.why);
             out.notes.emplace_back(text);
+        }
+        for (const auto& g : s.finder.Guesses()) {
+            if (s.told_guess.size() >= static_cast<std::size_t>(kMaxGuessLines) || !s.told_guess.insert(g.key).second) {
+                continue;
+            }
+            char text[240];
+            std::snprintf(text, sizeof text,
+                          "%016llx %s: %s steps %.3f a second (now %.3f, loop %.3f) at %.1f %.1f %.1f: a guess, "
+                          "watched, never sent",
+                          static_cast<unsigned long long>(d->hash), d->name.c_str(), Where(g.key).c_str(),
+                          static_cast<double>(g.rate), static_cast<double>(g.value), static_cast<double>(g.cycle),
+                          static_cast<double>(d->position[0]), static_cast<double>(d->position[1]),
+                          static_cast<double>(d->position[2]));
+            out.notes.emplace_back(text);
+        }
+        if (WatchOnly(d->name)) {
+            continue;  // floor-phase: looked at for the log only
         }
         const std::uint8_t owner = OwnerOf(d->hash, self, server_us);
         if (owner == self) {
@@ -704,7 +789,8 @@ void PlatformSync::Tick(const std::string& scene, std::uint8_t self, std::uint64
         // fights the game. Only a wave's loop is known from the code; any other clock's cycle is an estimate from
         // the one jump the owner saw (a frame lift's top can lie a step past it), so it is not judged by it.
         const bool wave = WavePhaseCycle(floats, h.tick.key, h.tick.rate).has_value();
-        if (s.finder.Banned(h.tick.key) || (wave && !ClockFinder::InLoop(mine->second, kTwoPi))) {
+        if (s.finder.Banned(h.tick.key) ||
+            (wave && !ClockFinder::InLoop(mine->second, kTwoPi) && !(own_wave && mine->second >= 0.0f))) {
             s.gave_up = true;
             char text[240];
             std::snprintf(text, sizeof text,
@@ -776,8 +862,9 @@ void PlatformSync::Tick(const std::string& scene, std::uint8_t self, std::uint64
                           static_cast<double>(drift));
             out.notes.emplace_back(text);
         }
-        out.writes.push_back({d->address, d->hash, h.tick.key, want, mine->second});
-        s.written = want;
+        const float put = wave ? WaveWrite(mine->second, want) : want;  // floor-phase: an own wave keeps its loops
+        out.writes.push_back({d->address, d->hash, h.tick.key, put, mine->second});
+        s.written = put;
         s.last_write_us = steady_us;
         ++writes_;
     }
