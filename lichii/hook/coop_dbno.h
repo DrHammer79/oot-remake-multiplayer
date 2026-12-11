@@ -282,6 +282,9 @@ struct Teammate {
     // a nearby teammate (up, here, or here within kNearbyGraceUs) keeps a
     // downed or spectating player waiting.
     bool here = false;
+    // Heroes vs Villains: a Villain (CoopHvSideGame::SideOf). Never counted as up: nobody to come up beside,
+    // watch or be revived by (heroes-villains.md, "Down but not out with Villains").
+    bool villain = false;
 };
 
 // Whether `them` at `at` is near enough to `self` to revive, `slack` times
