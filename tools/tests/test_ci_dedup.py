@@ -127,6 +127,22 @@ class Find(Repo):
         self.assertFalse(cd.full_tier(run(1, "x", "main", "pull_request")))
         self.assertFalse(cd.full_tier(run(1, "x", "v0.14.0", "push")))
 
+    def test_fast_and_full_proofs_stay_apart(self):
+        # DEV TIERS (build.yml): a dev push Build is the FAST tier, never a manual Build's proof; Build full runs prove
+        # only Build full (its own workflow's run list), on dev too.
+        self.assertFalse(cd.full_tier(run(1, "x", "dev")))
+        self.assertFalse(cd.full_tier(run(1, "x", "dev"), "build.yml"))
+        self.assertTrue(cd.full_tier(run(1, "x", "dev"), "build-full.yml"))
+        self.assertTrue(cd.full_tier(run(1, "x", "dev", "workflow_dispatch"), "build-full.yml"))
+        self.assertFalse(cd.full_tier(run(1, "x", "fix-x", "workflow_dispatch"), "build-full.yml"))
+        self.assertFalse(cd.full_tier(run(1, "x", "dev", "pull_request"), "build-full.yml"))
+        api = FakeApi(green=[run(7, self.base, "dev")])
+        r, why = cd.find(self.d, "o/r", 1, self.docs, workflow="build-full.yml", get=api)
+        self.assertEqual(7, r["id"], why)
+        self.assertTrue(all(p.startswith("/actions/workflows/build-full.yml/runs") for p in api.calls), api.calls)
+        r, why = cd.find(self.d, "o/r", 1, self.docs, get=FakeApi(green=[run(7, self.base, "dev")]))
+        self.assertIsNone(r, why)
+
     def test_green_run_on_a_docs_parent_is_the_proof(self):
         r, why = self.find(FakeApi(green=[run(7, self.base)]))
         self.assertEqual(7, r["id"], why)
