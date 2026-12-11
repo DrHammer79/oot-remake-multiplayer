@@ -21,7 +21,9 @@ import imagecheck         # noqa: E402
 def pytest_run(args, cwd=INGAME, env=None):
     e = dict(os.environ)
     e.update(env or {})
-    p = subprocess.run([sys.executable, "-m", "pytest"] + args, cwd=cwd, capture_output=True, text=True, timeout=600,
+    # (a guard against a hang, not a speed budget: on a PC at 100% CPU one collection of the real suite, normally
+    # ~15 s, took 5-9 min, and test_fake_lane_ok failed the gate at 600 s: gate-brace-baseline-0141)
+    p = subprocess.run([sys.executable, "-m", "pytest"] + args, cwd=cwd, capture_output=True, text=True, timeout=1800,
                        env=e)
     return p
 
