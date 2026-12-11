@@ -5926,3 +5926,145 @@ TEST_CASE("native boss: fix-enemy-move-heal-giveup: given up, the line says what
     CHECK(said);
 }
 
+
+// design-150-darklink-mirror-0141 phase 1: each game's Dark Link mirrors its own Link (one life, one death).
+TEST_CASE("native boss: design-150: the mirror boss is Dark Link (and his parts), the switch is on unless 0") {
+    CHECK(CoopBossMirror::MirrorsOwnLink("Enemy_MiddleBoss_DarkLink"));
+    CHECK(CoopBossMirror::MirrorsOwnLink("Enemy_MiddleBoss_DarkLink_EffectLocater"));
+    CHECK_FALSE(CoopBossMirror::MirrorsOwnLink("Enemy_MiddleBoss_DarkLinkX"));
+    CHECK_FALSE(CoopBossMirror::MirrorsOwnLink("Enemy_MiddleBoss_Lizalfos"));
+    CHECK_FALSE(CoopBossMirror::MirrorsOwnLink("Enemy_MiddleBoss_Poe_Meg"));
+    CHECK_FALSE(CoopBossMirror::MirrorsOwnLink("Enemy_IronKnuckle"));
+    CHECK(MirrorSwitch(""));
+    CHECK(MirrorSwitch("1"));
+    CHECK_FALSE(MirrorSwitch("0"));
+    Table t;
+    CHECK(t.MirrorOn());  // default on
+    CHECK(t.Mirrors("Enemy_MiddleBoss_DarkLink"));
+    t.SetMirror(false);
+    CHECK_FALSE(t.Mirrors("Enemy_MiddleBoss_DarkLink"));
+}
+
+namespace {
+Boss DarkLink(Role role, std::uint8_t owner = 2, std::uint64_t life = 0) {
+    return Boss{kActor, kBsa, role, "Enemy_MiddleBoss_DarkLink", owner, life};
+}
+bool Has(const std::vector<std::uint64_t>& v, std::uint64_t a) { return std::find(v.begin(), v.end(), a) != v.end(); }
+bool Said(Table& t, std::string_view what) {
+    const std::vector<std::string> notes = t.TakeNotes();
+    return std::any_of(notes.begin(), notes.end(), [&](const std::string& n) { return n.find(what) != std::string::npos; });
+}
+} // namespace
+
+TEST_CASE("native boss: design-150: a mirror copy runs its own AI the whole fight, nothing of the owner's is put in") {
+    FakeGuest g;
+    const std::int32_t brain = 2;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    Table t;
+    t.SetOn(true, true);
+    t.Publish({DarkLink(Role::copy)});
+    CHECK(Said(t, "Enemy_MiddleBoss_DarkLink: a copy mirrors its own Link (mirror per game)"));
+    const BossAction a = PlainAction(95, true);
+    t.Receive(kActor, BossBsa{1, 4, a, {BossChange{1, a}}});
+    t.Receive(kActor, BossBsa{2, 6, std::nullopt, {BossChange{2, BossBrain{6, true}}}});
+    CHECK_FALSE(t.OwnerState(kActor));                                     // no wanted
+    CHECK_FALSE(t.OnBrainVerb(kBsa, 3, false, false));                     // its own brain change runs (wrap 1)
+    CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(9, kNode), true, false)); // its own action runs (wrap 2)
+    for (int i = 0; i < 400; ++i) {
+        CHECK_FALSE(t.Step(g, false, 0, kMain));  // nothing put in: no brain verb, no action, no put-back, no heal
+    }
+    const Counts c = t.Totals();
+    CHECK(c.mirror_states_dropped == 2);
+    CHECK(c.mirror_own_steps == 2);
+    CHECK(c.copy_skipped == 0);
+    CHECK(c.brain_applied == 0);
+    CHECK(c.action_applied == 0);
+    CHECK(c.resyncs == 0);
+    CHECK(c.drift_fixes == 0);
+    CHECK_FALSE(Said(t, "held from the owner's first state"));
+    // Its own animation, its own place, its own blackboard keys (the objects layer reads these lists).
+    CHECK(Has(t.CopiesRunningOwn(), kActor));
+    CHECK(Has(t.CopiesLeavingPlace(), kActor));
+    CHECK(Has(t.CopiesKeepingOwnKeys(), kActor));
+    // Our hit that took life goes whole to the owner (the Sync's DAMAGE): counted for the proof line.
+    t.NoteOwnDamage(kActor);
+    CHECK(t.Totals().mirror_hits_sent == 1);
+}
+
+TEST_CASE("native boss: design-150: a mirror copy's hand-overs take no made-ours branch and no re-choice") {
+    FakeGuest g;
+    const std::int32_t brain = 2;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    Table t;
+    t.SetOn(true, true);
+    t.SetTurns(true);
+    t.Publish({DarkLink(Role::copy)});
+    (void)t.OnActionVerb(kBsa, GameRequest(9, kNode), true, false);  // its own AI in a move
+    t.Receive(kActor, BossBsa{1, 4, PlainAction(95, true), {}});
+    t.Publish({DarkLink(Role::owner)});  // copy -> owner (the life judge moved here)
+    t.StateChanged(kActor);
+    for (int i = 0; i < 5; ++i) {
+        (void)t.Step(g, false, 0, kMain);
+    }
+    t.Publish({DarkLink(Role::copy, 3)});  // owner -> copy of another player
+    t.Publish({DarkLink(Role::copy, 2)});  // copy of a new owner
+    const Counts c = t.Totals();
+    CHECK(c.owner_rechosen == 0);
+    CHECK(c.owner_restarted == 0);
+    CHECK(c.made_ours_late == 0);
+    CHECK(c.mirror_owner_changes == 3);
+    CHECK(Has(t.CopiesRunningOwn(), kActor));  // a copy again: still its own
+}
+
+TEST_CASE("native boss: design-150: a mirror copy's early asks are not learnt") {
+    Table t;
+    t.SetOn(true, true);
+    CHECK_FALSE(t.OnActionVerb(kBsa, PlainAsk(40, kNode), false, false, std::nullopt, nullptr, nullptr, 2));
+    t.Publish({DarkLink(Role::copy)});
+    CHECK(t.Totals().early_asks_learnt == 0);
+    CHECK(t.EarlyBsas() == 0);  // (erased)
+}
+
+TEST_CASE("native boss: design-150: a mirror copy is held at life 1 and dies with the owner's (one death)") {
+    constexpr std::uint64_t kLife = 0x7000000;
+    Table t;
+    t.SetOn(true, true);
+    Boss dl = DarkLink(Role::copy, 2, kLife);
+    t.Publish({dl});
+    CHECK(t.HeldLifeStep(kLife, 3, 5) == 2);  // never dies of its own (NP1: held at 1)
+    CHECK(t.HeldLifeStep(kLife, 3, 2) == 2);  // a smaller hit takes its life (the owner's lower life too)
+    CHECK(t.Totals().copy_life_held == 1);
+    (void)t.TakeNotes();
+    dl.owner_dead = true;  // the owner's Dark Link at life 0
+    t.Publish({dl});
+    CHECK(Said(t, "dark link mirror: the owner's death taken (released life)"));
+    CHECK(t.HeldLifeStep(kLife, 3, 5) == 5);  // released: ours dies with it
+    CHECK(t.Totals().copy_killed == 1);
+    CHECK_FALSE(t.OnBrainVerb(kBsa, 7, false, false));  // its own death's brain changes run
+}
+
+TEST_CASE("native boss: design-150: other mid-bosses unchanged, the switch off = the code before") {
+    for (const char* name : {"Enemy_MiddleBoss_Lizalfos", "Enemy_MiddleBoss_Poe_Meg", "Enemy_IronKnuckle"}) {
+        CAPTURE(std::string(name));
+        Table t;
+        t.SetOn(true, true);
+        t.Publish({Boss{kActor, kBsa, Role::copy, name, 2}});
+        t.Receive(kActor, BossBsa{1, 4, std::nullopt, {}});
+        CHECK(t.OwnerState(kActor));
+        CHECK(t.OnBrainVerb(kBsa, 3, false, false));  // skipped: the owner's verbs
+        CHECK_FALSE(Has(t.CopiesRunningOwn(), kActor));
+        CHECK_FALSE(Has(t.CopiesLeavingPlace(), kActor));
+        CHECK(t.Totals().mirror_states_dropped == 0);
+    }
+    Table off;
+    off.SetOn(true, true);
+    off.SetMirror(false);
+    off.Publish({DarkLink(Role::copy)});
+    CHECK_FALSE(Said(off, "mirrors its own Link"));
+    off.Receive(kActor, BossBsa{1, 4, std::nullopt, {}});
+    CHECK(off.OwnerState(kActor));
+    CHECK(off.OnBrainVerb(kBsa, 3, false, false));
+    CHECK_FALSE(Has(off.CopiesRunningOwn(), kActor));
+    CHECK_FALSE(Has(off.CopiesLeavingPlace(), kActor));
+    CHECK(off.Totals().mirror_own_steps == 0);
+}
