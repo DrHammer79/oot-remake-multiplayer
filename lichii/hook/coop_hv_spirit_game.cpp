@@ -170,7 +170,9 @@ private:
         malloc_asked_ = false;
         built_ = false;
         calls_.clear();
-        anchor_.BeginHidden(guest, main_, link_, active_ && link_ != 0);
+        // fix-hv-spirit-415-0141 (issue 415: X and B never changed the height): his controller in the game's Free move
+        // state as under a form; in the ground state the game kept him on the floor and the speed we set lost its up.
+        anchor_.BeginHidden(guest, main_, link_, active_ && link_ != 0, true);
     }
 
     void Build(CoopPuppet::Guest& guest) {
@@ -320,6 +322,9 @@ struct Game {
     std::uint64_t epoch = 0;
     std::uint64_t spells = 0;
     std::uint64_t door_at_ms = 0;
+    int vertical = 0;              // fix-hv-spirit-415-0141: X held (1), B held (-1), neither (0)
+    std::uint64_t hold_ms = 0;     // ... since
+    std::optional<float> hold_y;   // ... our Link's height then
 };
 
 Game& TheGame() {
@@ -465,15 +470,30 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
         g.epoch = kEpochBase + ++g.spells;
         Say("a spirit (our Link hidden, a fairy shown)");
     }
-    if (active && position) {
-        CoopFormCopiesGame::SetOurs(true, g.epoch, CoopFormCopies::kSpiritKind);
-        CoopSpawn::Copy c;
-        c.key = CoopSpawn::Director::kFormKeyBit | g.epoch;
-        c.actor = std::string(CoopFormCopies::kSpiritActor);
-        c.position = *position;
-        c.position[1] += CoopFormCopies::LiftFor(c.actor);
-        c.real = true;  // (the pack's own actor; place on: the director puts it where we are)
-        CoopSpawn::TheDirector().SetForms(main_base, {c});
+    // fix-hv-spirit-415-0141 (issue 415 U14 proof, one line a hold): how far X or B moved our Link while held.
+    const int vertical = active ? (asks.up ? 1 : 0) - (asks.down ? 1 : 0) : 0;
+    if (vertical != g.vertical) {
+        if (g.vertical != 0 && position && g.hold_y) {
+            Say(std::string(g.vertical > 0 ? "X" : "B") + " held " + std::to_string(now - g.hold_ms) +
+                " ms: height " + std::to_string((*position)[1] - *g.hold_y) + " m (asked " +
+                std::to_string(g.vertical * sp::kRiseMps) + " m/s)");
+        }
+        g.vertical = vertical;
+        g.hold_ms = now;
+        g.hold_y = position ? std::optional<float>((*position)[1]) : std::nullopt;
+    }
+    if (active) {
+        // (fix-hv-spirit-415-0141: no place (a load) is still a spirit: nothing put, nothing said)
+        if (position) {
+            CoopFormCopiesGame::SetOurs(true, g.epoch, CoopFormCopies::kSpiritKind);
+            CoopSpawn::Copy c;
+            c.key = CoopSpawn::Director::kFormKeyBit | g.epoch;
+            c.actor = std::string(CoopFormCopies::kSpiritActor);
+            c.position = *position;
+            c.position[1] += CoopFormCopies::LiftFor(c.actor);
+            c.real = true;  // (the pack's own actor; place on: the director puts it where we are)
+            CoopSpawn::TheDirector().SetForms(main_base, {c});
+        }
     } else if (g.was_active) {
         if (!CoopEnemyFormsGame::OurFormStarted()) {
             CoopSpawn::TheDirector().SetForms(main_base, {});  // (a form started has put its own body there)
