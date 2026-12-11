@@ -3885,6 +3885,66 @@ TEST_CASE("pause menu: Game rules > Game modes > Heroes vs Villains: the host's 
     CHECK(r->text == "/round start");
 }
 
+TEST_CASE("pause menu: Heroes vs Villains: A flips every two-value row both ways") {
+    Menu m;
+    CoopTitleMenu::Options o;
+    o.hv.on = true;
+    o.hv.rounds = true;   // (so Bound to one area and Swap sides show)
+    m.Show(o);
+    using Hv = coop::protocol::HvSettings;
+    const std::pair<const char*, bool Hv::*> rows[] = {
+        {"Bound to one area", &Hv::round_area}, {"Swap sides", &Hv::swap_sides},
+        {"Hearts for a banish", &Hv::banish_hearts}, {"Round score", &Hv::score},
+        {"Banners and fanfares", &Hv::fanfare}, {"Spirit look", &Hv::navi_look},
+        {"Villains see Hero names", &Hv::see_heroes}, {"Infection", &Hv::infection},
+        {"Friendly fire", &Hv::friendly_fire}, {"Ambush protection", &Hv::ambush},
+        {"Protect weak Heroes", &Hv::protect}, {"Malice spawns", &Hv::malice},
+    };
+    for (const auto& [name, field] : rows) {
+        const std::string label = name;
+        CAPTURE(label);
+        m.Open(Page::kGameModes);
+        const auto shown = [&] {   // (keep the view alive while RowNamed looks in it)
+            const auto v = m.view();
+            return RowNamed(v, name) != nullptr;
+        };
+        for (int page = 0; page < 12 && !shown(); ++page) {
+            SelectRow(m, "Page");
+            m.Press(Input::kRight);
+        }
+        REQUIRE(shown());
+        SelectRow(m, name);
+        const bool was = m.options().hv.*field;
+        m.Press(Input::kDecide);
+        CHECK(m.options().hv.*field == !was);
+        m.Press(Input::kDecide);
+        CHECK(m.options().hv.*field == was);
+        (void)m.TakeRequest();
+    }
+}
+
+TEST_CASE("pause menu: Difficulty: A flips Scale with players both ways") {
+    Menu s;
+    s.Show(CoopTitleMenu::Options{});
+    s.Open(Page::kDifficulty);
+    REQUIRE(RowNamed(s.view(), "Scale with players") != nullptr);
+    REQUIRE(RowNamed(s.view(), "Scale with players")->value == "On");
+    SelectRow(s, "Scale with players");
+    s.Press(Input::kDecide);
+    auto r = s.TakeRequest();
+    REQUIRE(r);
+    auto asked = CoopDifficulty::ParseChoice(r->text);
+    REQUIRE(asked);
+    CHECK_FALSE(asked->auto_scale);
+    CHECK(RowNamed(s.view(), "Scale with players")->value == "Off");
+    s.Press(Input::kDecide);
+    r = s.TakeRequest();
+    REQUIRE(r);
+    asked = CoopDifficulty::ParseChoice(r->text);
+    REQUIRE(asked);
+    CHECK(asked->auto_scale);
+}
+
 TEST_CASE("pause tab: Local co-op: audit-v4-21: local_split = on counts for nothing on Longshot 4 (the launcher's rule)") {
     const std::string ini = "local_split = on\nlocal_layout = side\n";
     CHECK(CoopTitleMenu::Options::Read("", ini).local_split);
@@ -4624,8 +4684,9 @@ TEST_CASE("pause tab: P7 action map: every 0.14.0 action of appendix C found by 
             for (int who = 0; who < 3; ++who) {
                 if (per[who] == nullptr) continue;
                 // (a guest: the host's shared value is locked; solo and host: none)
-                loader.SetHostValues(who == 2 ? std::vector<CoopMods::SharedValue>{{"hud", "seed", "HOST"}}
-                                              : std::vector<CoopMods::SharedValue>{});
+                std::vector<CoopMods::SharedValue> host;
+                if (who == 2) host.push_back({"hud", "seed", "HOST"});
+                loader.SetHostValues(std::move(host));
                 CoopModsTab::Tab pad({&loader, nullptr, nullptr});
                 pad.OnReset([] {});
                 pad.Show();
@@ -4660,4 +4721,45 @@ TEST_CASE("pause tab: P7 action map: every 0.14.0 action of appendix C found by 
                       CoopModsTab::Input::kDecide) == "A D");
     }
     fs::remove_all(root, ec);
+}
+
+TEST_CASE("pause menu: a guest that joined by the launcher sees the host's rules and Heroes vs Villains, read only") {
+    // (lane 2 2026-12-11: B joined from the game's start; RIGHT on Villains saved hv_villains = 2 in its options)
+    Menu m;
+    CoopTitleMenu::Options o;
+    o.hv.on = true;
+    o.hv.villains = 1;
+    m.Show(o);
+    Session s = Joined();
+    s.by_launcher = true;
+    s.rules = true;
+    s.hv.on = true;
+    s.hv.villains = 1;
+    m.SetSession(s);
+    m.Open(Page::kGameModes);
+    REQUIRE(RowNamed(m.view(), "Villains") != nullptr);
+    CHECK(RowNamed(m.view(), "Villains")->fixed);
+    CHECK(RowNamed(m.view(), "Heroes vs Villains")->fixed);
+    SelectRow(m, "Villains");
+    m.Press(Input::kRight);
+    CHECK_FALSE(m.TakeRequest().has_value());
+    CHECK(m.options().hv.villains == 1);
+    SelectRow(m, "Heroes vs Villains");
+    m.Press(Input::kDecide);
+    CHECK_FALSE(m.TakeRequest().has_value());
+    CHECK(m.options().hv.on);
+    // Your side stays the guest's own
+    REQUIRE(RowNamed(m.view(), "Your side") != nullptr);
+    CHECK_FALSE(RowNamed(m.view(), "Your side")->fixed);
+    SelectRow(m, "Your side");
+    m.Press(Input::kRight);
+    const auto r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->text == "/side switch");
+    // The Game rules page's host rules too: PvP is the host's, to read
+    m.Open(Page::kRules);
+    REQUIRE(RowNamed(m.view(), "PvP") != nullptr);
+    SelectRow(m, "PvP");
+    m.Press(Input::kDecide);
+    CHECK_FALSE(m.TakeRequest().has_value());
 }

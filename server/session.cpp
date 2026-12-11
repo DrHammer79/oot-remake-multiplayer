@@ -2009,12 +2009,13 @@ bool Session::set_scene(ConnectionId id, Connection& c, const std::string& scene
   c.replay_due = true;
   c.owners_told_at = now_us;
   drop_all_objects(id, c.number, present, now_us);
-  // Its game unloads the scene: none of its dying copies is listed there
-  // any more, so coming back with the enemy on its list is a respawn.
+  // Its game unloads the scene and loads it anew if it comes back, so on
+  // return it is no witness: while another player stays there the kill
+  // holds, and its fresh enemy is told dead like a newcomer's (lane run
+  // NEXT2-70: an Octorok alive again only for the player who came back).
+  // Once nobody is left, forget_empty_dead drops the kills.
   if (auto ds = dead_.find(left); ds != dead_.end()) {
-    for (auto& [oid, d] : ds->second) {
-      if (auto w = d.witnesses.find(id); w != d.witnesses.end()) w->second = false;
-    }
+    for (auto& [oid, d] : ds->second) d.witnesses.erase(id);
   }
   forget_empty_grass(left);
   forget_empty_world(left);
