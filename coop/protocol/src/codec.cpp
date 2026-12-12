@@ -2869,6 +2869,30 @@ Error decode_body(Reader& r, DungeonEvent& m) {
   return check_dungeon_event(m);
 }
 
+// STORY_END: u8 player, u32 name hash, u8 bits.
+Error check_story_end(const StoryEnd& m) {
+  if (!valid_player_or_self(m.player_number) || m.name == 0 || (m.bits & ~story_end::skipped) != 0) {
+    return Error::bad_value;
+  }
+  return Error::none;
+}
+
+Error encode_body(const StoryEnd& m, Writer& w) {
+  COOP_TRY(check_story_end(m));
+  w.u8(m.player_number);
+  w.u32(m.name);
+  w.u8(m.bits);
+  return Error::none;
+}
+
+Error decode_body(Reader& r, StoryEnd& m) {
+  m = StoryEnd{};
+  COOP_READ(r.u8(m.player_number));
+  COOP_READ(r.u32(m.name));
+  COOP_READ(r.u8(m.bits));
+  return check_story_end(m);
+}
+
 // SWITCH_STATE: u8 player, scene, name, 3 x f32 place, u32 plug, u8 on.
 Error check_switch_state(const SwitchState& m) {
   if (!valid_player_or_self(m.player_number) || m.scene.empty() || m.name.empty() || m.plug == 0 ||
@@ -4456,11 +4480,11 @@ Error decode_body(Reader& r, PvpHurt& m) {
 }
 
 // DBNO_MODE: u8 set by (0 server, 1 to 16), u8 mode (0 off, 1 on), u8 bleed-out
-// seconds, u8 revive tenths of a second, u8 revive life (quarter hearts).
+// seconds, u8 revive tenths of a second, u8 revive life (quarter hearts), u8 boss grow percent (protocol 26).
 Error check_dbno_mode(const DbnoMode& m) {
   if (m.set_by > kMaxPlayers || m.bleed_s < kDbnoMinBleedS || m.bleed_s > kDbnoMaxBleedS ||
       m.revive_tenths < kDbnoMinReviveTenths || m.revive_tenths > kDbnoMaxReviveTenths ||
-      m.revive_life < kDbnoMinReviveLife || m.revive_life > kDbnoMaxReviveLife) {
+      m.revive_life < kDbnoMinReviveLife || m.revive_life > kDbnoMaxReviveLife || m.boss_grow > kDbnoMaxBossGrow) {
     return Error::bad_value;
   }
   return Error::none;
@@ -4473,6 +4497,7 @@ Error encode_body(const DbnoMode& m, Writer& w) {
   w.u8(m.bleed_s);
   w.u8(m.revive_tenths);
   w.u8(m.revive_life);
+  w.u8(m.boss_grow);
   return Error::none;
 }
 
@@ -4484,20 +4509,25 @@ Error decode_body(Reader& r, DbnoMode& m) {
   COOP_READ(r.u8(m.bleed_s));
   COOP_READ(r.u8(m.revive_tenths));
   COOP_READ(r.u8(m.revive_life));
+  COOP_READ(r.u8(m.boss_grow));
   if (mode > 1) return Error::bad_value;
   m.on = mode == 1;
   return check_dbno_mode(m);
 }
 
 // DBNO_STATE: u8 player, u8 state (0 up, 1 downed, 2 out, 3 spectating), u16 bleed-out
-// tenths left, u8 reviver (0 nobody; not the player), u8 progress. Only a
-// downed player has time left, and only one with a reviver has progress.
+// tenths left, u8 reviver (0 nobody; not the player), u8 progress, u8 hold tenths (protocol 26). Only a
+// downed player has time left and a hold (5 to 100), and only one with a reviver has progress.
 Error check_dbno_status(const DbnoStatus& m) {
   if (!valid_player_or_self(m.player_number) || m.state > DbnoState::spectating ||
       m.left_tenths > kDbnoMaxLeftTenths || m.reviver > kMaxPlayers) {
     return Error::bad_value;
   }
-  if (m.state != DbnoState::downed && (m.left_tenths != 0 || m.reviver != 0)) return Error::bad_value;
+  if (m.state != DbnoState::downed && (m.left_tenths != 0 || m.reviver != 0 || m.hold_tenths != 0)) return Error::bad_value;
+  if (m.state == DbnoState::downed &&
+      (m.hold_tenths < kDbnoMinReviveTenths || m.hold_tenths > kDbnoMaxReviveTenths)) {
+    return Error::bad_value;
+  }
   if (m.reviver == 0 && m.progress != 0) return Error::bad_value;
   if (m.reviver != 0 && m.reviver == m.player_number) return Error::bad_value;
   return Error::none;
@@ -4510,6 +4540,7 @@ Error encode_body(const DbnoStatus& m, Writer& w) {
   w.u16(m.left_tenths);
   w.u8(m.reviver);
   w.u8(m.progress);
+  w.u8(m.hold_tenths);
   return Error::none;
 }
 
@@ -4521,6 +4552,7 @@ Error decode_body(Reader& r, DbnoStatus& m) {
   COOP_READ(r.u16(m.left_tenths));
   COOP_READ(r.u8(m.reviver));
   COOP_READ(r.u8(m.progress));
+  COOP_READ(r.u8(m.hold_tenths));
   if (state > static_cast<std::uint8_t>(DbnoState::spectating)) return Error::bad_value;
   m.state = static_cast<DbnoState>(state);
   return check_dbno_status(m);
@@ -4737,12 +4769,131 @@ MessageType type_of(const Message& message) {
       MessageType::possess_state, MessageType::round_state, MessageType::side_set,
       MessageType::hv_score,
       MessageType::ocarina_bend,
+      MessageType::story_end,
   };
   static_assert(std::size(kTypes) == std::variant_size_v<Message>);
   return kTypes[message.index()];
 }
 
 std::uint8_t channel_of(const Message& message) { return channel_of(type_of(message)); }
+
+std::string type_name(std::uint16_t type) {
+  switch (static_cast<MessageType>(type)) {
+    case MessageType::hello: return "HELLO";
+    case MessageType::welcome: return "WELCOME";
+    case MessageType::refused: return "REFUSED";
+    case MessageType::player_joined: return "PLAYER_JOINED";
+    case MessageType::player_left: return "PLAYER_LEFT";
+    case MessageType::ping: return "PING";
+    case MessageType::pong: return "PONG";
+    case MessageType::player_status: return "PLAYER_STATUS";
+    case MessageType::chat: return "CHAT";
+    case MessageType::player_sample: return "PLAYER_SAMPLE";
+    case MessageType::test_payload: return "TEST_PAYLOAD";
+    case MessageType::join_partner: return "JOIN_PARTNER";
+    case MessageType::flag_set: return "FLAG_SET";
+    case MessageType::flag_state: return "FLAG_STATE";
+    case MessageType::flag_snapshot: return "FLAG_SNAPSHOT";
+    case MessageType::host: return "HOST";
+    case MessageType::player_equip: return "PLAYER_EQUIP";
+    case MessageType::object_present: return "OBJECT_PRESENT";
+    case MessageType::object_owner: return "OBJECT_OWNER";
+    case MessageType::handover_ask: return "HANDOVER_ASK";
+    case MessageType::handover_state: return "HANDOVER_STATE";
+    case MessageType::object_spawn: return "OBJECT_SPAWN";
+    case MessageType::object_sample: return "OBJECT_SAMPLE";
+    case MessageType::object_remove: return "OBJECT_REMOVE";
+    case MessageType::damage: return "DAMAGE";
+    case MessageType::player_pose: return "PLAYER_POSE";
+    case MessageType::time_of_day: return "TIME_OF_DAY";
+    case MessageType::grass_cut: return "GRASS_CUT";
+    case MessageType::object_group: return "OBJECT_GROUP";
+    case MessageType::world_break: return "WORLD_BREAK";
+    case MessageType::world_move: return "WORLD_MOVE";
+    case MessageType::world_place: return "WORLD_PLACE";
+    case MessageType::world_hit: return "WORLD_HIT";
+    case MessageType::drop_spawn: return "DROP_SPAWN";
+    case MessageType::drop_take: return "DROP_TAKE";
+    case MessageType::drop_ask: return "DROP_ASK";
+    case MessageType::boss_room: return "BOSS_ROOM";
+    case MessageType::sign_cut: return "SIGN_CUT";
+    case MessageType::flag_reset: return "FLAG_RESET";
+    case MessageType::ocarina_note: return "OCARINA_NOTE";
+    case MessageType::ocarina_sound: return "OCARINA_SOUND";
+    case MessageType::ocarina_bend: return "OCARINA_BEND";
+    case MessageType::flag_origin: return "FLAG_ORIGIN";
+    case MessageType::join_challenge: return "JOIN_CHALLENGE";
+    case MessageType::join_proof: return "JOIN_PROOF";
+    case MessageType::save_ask: return "SAVE_ASK";
+    case MessageType::save_part: return "SAVE_PART";
+    case MessageType::pvp_mode: return "PVP_MODE";
+    case MessageType::pvp_hit: return "PVP_HIT";
+    case MessageType::pvp_hurt: return "PVP_HURT";
+    case MessageType::player_life: return "PLAYER_LIFE";
+    case MessageType::fish_lure: return "FISH_LURE";
+    case MessageType::rejoin_token: return "REJOIN_TOKEN";
+    case MessageType::rejoin_claim: return "REJOIN_CLAIM";
+    case MessageType::switch_state: return "SWITCH_STATE";
+    case MessageType::dungeon_event: return "DUNGEON_EVENT";
+    case MessageType::player_ride: return "PLAYER_RIDE";
+    case MessageType::platform_clock: return "PLATFORM_CLOCK";
+    case MessageType::platform_counter: return "PLATFORM_COUNTER";
+    case MessageType::dbno_mode: return "DBNO_MODE";
+    case MessageType::dbno_state: return "DBNO_STATE";
+    case MessageType::dbno_revive: return "DBNO_REVIVE";
+    case MessageType::dbno_threat: return "DBNO_THREAT";
+    case MessageType::difficulty: return "DIFFICULTY";
+    case MessageType::boss_difficulty: return "BOSS_DIFFICULTY";
+    case MessageType::voice_frame: return "VOICE_FRAME";
+    case MessageType::mod_list: return "MOD_LIST";
+    case MessageType::mod_settings: return "MOD_SETTINGS";
+    case MessageType::mod_data: return "MOD_DATA";
+    case MessageType::lobby_action: return "LOBBY_ACTION";
+    case MessageType::lobby_mutes: return "LOBBY_MUTES";
+    case MessageType::lobby_result: return "LOBBY_RESULT";
+    case MessageType::local_join: return "LOCAL_JOIN";
+    case MessageType::local_joined: return "LOCAL_JOINED";
+    case MessageType::local_leave: return "LOCAL_LEAVE";
+    case MessageType::local_sample: return "LOCAL_SAMPLE";
+    case MessageType::local_message: return "LOCAL_MESSAGE";
+    case MessageType::player_look: return "PLAYER_LOOK";
+    case MessageType::link_sound: return "LINK_SOUND";
+    case MessageType::link_effect: return "LINK_EFFECT";
+    case MessageType::boss_scene: return "BOSS_SCENE";
+    case MessageType::boss_heart: return "BOSS_HEART";
+    case MessageType::boss_alive: return "BOSS_ALIVE";
+    case MessageType::join_knock: return "JOIN_KNOCK";
+    case MessageType::join_allow: return "JOIN_ALLOW";
+    case MessageType::bomb_take: return "BOMB_TAKE";
+    case MessageType::bomb_answer: return "BOMB_ANSWER";
+    case MessageType::bomb_share: return "BOMB_SHARE";
+    case MessageType::lift_ask: return "LIFT_ASK";
+    case MessageType::lift_answer: return "LIFT_ANSWER";
+    case MessageType::lift_place: return "LIFT_PLACE";
+    case MessageType::lift_share: return "LIFT_SHARE";
+    case MessageType::pvp_strike: return "PVP_STRIKE";
+    case MessageType::pvp_result: return "PVP_RESULT";
+    case MessageType::pvp_native: return "PVP_NATIVE";
+    case MessageType::navi_sample: return "NAVI_SAMPLE";
+    case MessageType::navi_state: return "NAVI_STATE";
+    case MessageType::player_input: return "PLAYER_INPUT";
+    case MessageType::party_wait_mode: return "PARTY_WAIT_MODE";
+    case MessageType::player_form: return "PLAYER_FORM";
+    case MessageType::form_moves: return "FORM_MOVES";
+    case MessageType::kill_credit: return "KILL_CREDIT";
+    case MessageType::horse_hit: return "HORSE_HIT";
+    case MessageType::side_pick: return "SIDE_PICK";
+    case MessageType::side_state: return "SIDE_STATE";
+    case MessageType::possess_ask: return "POSSESS_ASK";
+    case MessageType::possess_state: return "POSSESS_STATE";
+    case MessageType::round_state: return "ROUND_STATE";
+    case MessageType::side_set: return "SIDE_SET";
+    case MessageType::hv_score: return "HV_SCORE";
+    case MessageType::emote: return "EMOTE";
+    case MessageType::player_name: return "PLAYER_NAME";
+  }
+  return "type " + std::to_string(type);
+}
 
 std::uint8_t channel_of(MessageType type) {
   switch (type) {
@@ -4831,6 +4982,7 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::sign_cut:
     case MessageType::switch_state:
     case MessageType::dungeon_event:
+    case MessageType::story_end:
     case MessageType::save_ask:
     case MessageType::save_part:
     case MessageType::pvp_mode:
@@ -5006,6 +5158,7 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::sign_cut:
     case MessageType::switch_state:
     case MessageType::dungeon_event:
+    case MessageType::story_end:
     case MessageType::save_ask:
     case MessageType::save_part:
     case MessageType::pvp_mode:
@@ -5076,7 +5229,7 @@ auto* player_field(M& message) {
                       std::is_same_v<T, SignCut> || std::is_same_v<T, SaveAsk> ||
                       std::is_same_v<T, SavePart> || std::is_same_v<T, PlayerLife> ||
                       std::is_same_v<T, PvpHit> || std::is_same_v<T, PvpHurt> ||
-                      std::is_same_v<T, DungeonEvent> || std::is_same_v<T, SwitchState> ||
+                      std::is_same_v<T, DungeonEvent> || std::is_same_v<T, SwitchState> || std::is_same_v<T, StoryEnd> ||
                       std::is_same_v<T, PlayerRide> || std::is_same_v<T, NaviSample> || std::is_same_v<T, NaviState> ||
                       std::is_same_v<T, PlayerInput> ||
                       std::is_same_v<T, OcarinaNote> || std::is_same_v<T, OcarinaSound> || std::is_same_v<T, OcarinaBend> ||
@@ -5241,6 +5394,7 @@ Error decode(std::span<const std::uint8_t> bytes, Message& out) {
     case MessageType::world_hit: return decode_as<WorldHit>(body, out);
     case MessageType::sign_cut: return decode_as<SignCut>(body, out);
     case MessageType::dungeon_event: return decode_as<DungeonEvent>(body, out);
+    case MessageType::story_end: return decode_as<StoryEnd>(body, out);
     case MessageType::switch_state: return decode_as<SwitchState>(body, out);
     case MessageType::platform_clock: return decode_as<PlatformClock>(body, out);
     case MessageType::platform_counter: return decode_as<PlatformCounter>(body, out);
