@@ -115,11 +115,14 @@ function Protect-ProblemNames([string]$Text, [System.Collections.Generic.HashSet
 
 # The problem a masked line is, the same for every occurrence: its thread tag, the masks' numbers (<lan-1>, <lan-2>),
 # addresses and numbers blanked (names are <name> already).
-function Get-ProblemFingerprint([string]$Masked) {
+# -Exact (a census line): its hashes and counts are its content, so only the prefix goes (as problem_report.py)
+function Get-ProblemFingerprint([string]$Masked, [switch]$Exact) {
     $s = $Masked -replace '^\[[^\]]*\]\s*', ''
-    $s = $s -replace '<([a-z]+)-\d+>', '<$1>'
-    $s = $s -replace '0x[0-9a-fA-F]+|\b[0-9a-f]{8,}\b', '#'
-    $s = $s -replace '\d+(\.\d+)?', '#'
+    if (-not $Exact) {
+        $s = $s -replace '<([a-z]+)-\d+>', '<$1>'
+        $s = $s -replace '0x[0-9a-fA-F]+|\b[0-9a-f]{8,}\b', '#'
+        $s = $s -replace '\d+(\.\d+)?', '#'
+    }
     $sha = [System.Security.Cryptography.SHA1]::Create()
     try { -join ($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($s))[0..7] | ForEach-Object { $_.ToString('x2') }) }
     finally { $sha.Dispose() }
@@ -254,7 +257,7 @@ function Read-ProblemRun([string]$Path, [hashtable]$Mask, [string]$UserName = $e
         foreach ($t in $lines.Keys) {
             $masked = Protect-ProblemNames (Protect-LogText $t $Mask $UserName $PcName) $Names
             if (Test-ProblemHasAddress $masked) { continue }
-            $fp = Get-ProblemFingerprint $masked
+            $fp = Get-ProblemFingerprint $masked -Exact:($kinds[$t] -eq 'census')
             if ($events.Contains($fp)) { $events[$fp].Count += $lines[$t] }
             else { $events[$fp] = @{ Line = $masked.Substring(0, [Math]::Min($(if ($masked.Contains('CRASH:')) { 2000 } elseif ($kinds[$t] -eq 'census') { $script:ProblemCensusCut } else { 300 }), $masked.Length)); Count = $lines[$t]; Kind = $(if ($kinds.ContainsKey($t)) { $kinds[$t] } else { 'problem' }) } }
         }

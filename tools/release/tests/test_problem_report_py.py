@@ -627,6 +627,12 @@ class Kit(unittest.TestCase):
         self.assertIn("0x1a2b3c4d Bool 1 in Field", tail)
         self.assertIn("END", tail)                                    # uncut
         self.assertNotIn("could not answer", tail)
+        # two census lines naming other flags (same shape, other hashes) are two lines, not one print
+        other = census.replace("0x1a2b3c4d", "0x5e6f7a8b").replace("0x0badf00d", "0x0c0ffee0")
+        rep = report(3, [census, other, near])
+        tail = rep[2].split("Flags no list has", 1)[1]
+        self.assertIn("0x1a2b3c4d", tail)
+        self.assertIn("0x5e6f7a8b", tail)
 
     def test_older_sessions_not_read_filter10(self):
         old = self.log("longshot_log.8.txt", "8" * 32, ["[hos host] coop: net: CRASH: exception 0xc0000005 at longshot.exe+0xf9f3dae"])
