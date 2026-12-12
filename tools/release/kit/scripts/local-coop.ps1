@@ -1193,7 +1193,15 @@ function Merge-KitLocalPlace([object[]]$Places, $Now, $Seat) {
     if (-not $Now -or -not $key) { return , $Places }
     $slotFull = "$($Seat['slot_full'])" -eq '1'
     $slotRect = ConvertFrom-KitLocalRectText "$($Seat['slot_rect'])"
-    $same = ($Now.Full -eq $slotFull) -and ($slotFull -or (Test-KitLocalPlaceNear $Now.Rect $slotRect))
+    # (full screen in both: the same place only on the slot's monitor; F11 out, drag to another monitor, F11 in is a
+    # place of its own. A monitor or slot rect not known: the same, as before)
+    $onSlotMonitor = $true
+    $mr = $Now.MonitorRect
+    if ($slotFull -and $slotRect -and $mr) {
+        $cx = $slotRect[0] + [int]($slotRect[2] / 2); $cy = $slotRect[1] + [int]($slotRect[3] / 2)
+        $onSlotMonitor = $cx -ge $mr[0] -and $cx -lt ($mr[0] + $mr[2]) -and $cy -ge $mr[1] -and $cy -lt ($mr[1] + $mr[3])
+    }
+    $same = ($Now.Full -eq $slotFull) -and ($(if ($slotFull) { $onSlotMonitor } else { Test-KitLocalPlaceNear $Now.Rect $slotRect }))
     $rest = @($Places | Where-Object { $_.Key -ne $key })
     if ($same) { return , $rest }
     return , @(@(@{ Key = $key; Rect = $Now.Rect; Full = $Now.Full; MonitorRect = $Now.MonitorRect; Dpi = $Now.Dpi; MonitorId = $Now.MonitorId }) + $rest)

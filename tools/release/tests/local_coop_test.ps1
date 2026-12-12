@@ -1490,6 +1490,9 @@ try {
     Check ($mg2.Count -eq 1 -and $mg2[0].Key -eq 'other') 'memory [note 2]: a window at its slot''s place (WM_CLOSE writes always; a few px off) forgets the slot''s entry'
     Check ((Merge-KitLocalPlace @() (& $nowAt @(960, 0, 960, 1040) $true) $seat).Count -eq 1) 'memory: full screen by hand on a window slot is remembered'
     Check ((Merge-KitLocalPlace @() (& $nowAt @(0, 0, 1920, 1040) $true) @{ slot = 'f'; slot_rect = '0,0,1920,1040'; slot_full = '1' }).Count -eq 0) 'memory: a full-screen slot still full screen: nothing to remember'
+    $nowM2 = @{ Rect = @(2100, 200, 1280, 760); Full = $true; MonitorRect = @(1920, 0, 2560, 1440); Dpi = 144; MonitorId = 'id2' }
+    $mgF = Merge-KitLocalPlace @() $nowM2 @{ slot = 'f'; slot_rect = '0,0,1920,1040'; slot_full = '1' }
+    Check ($mgF.Count -eq 1 -and $mgF[0].Full -and ($mgF[0].MonitorRect -join ',') -eq '1920,0,2560,1440') 'memory: a full-screen slot put full screen on another monitor by hand is remembered there'
     Check ((Merge-KitLocalPlace $old (& $nowAt @(200, 100, 800, 600) $false) @{ rect = '1,1,640,480' }).Count -eq 1) 'memory: no slot= in run-shape.txt (an older start): nothing folded'
     $many = @(1..9 | ForEach-Object { @{ Key = "k$_"; Rect = @(0, 0, 640, 480); Full = $false; MonitorRect = $null; Dpi = 0; MonitorId = '' } })
     $profM = Join-Path $root 'memseat\profileB'
