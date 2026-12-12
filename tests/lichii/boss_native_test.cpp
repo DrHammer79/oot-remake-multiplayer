@@ -156,6 +156,65 @@ TEST_CASE("native boss: a copy runs as before until the owner's state comes, the
     CHECK_FALSE(t.Step(g, false, 0, kMain));
 }
 
+// design-copy-no-node-ask-0142: a copy whose own AI names no node waits kNoNodeGraceSteps from its first wait, then
+// asks the owner's move with node 0 (the game's own node-less ask, main+0xc3290); a node it names later is used.
+TEST_CASE("native boss: a copy's action waits the grace for its own node, then asks with node 0, then with its node") {
+    Table t;
+    t.SetOn(true, true);
+    t.Publish({Gohma(Role::copy)});
+    BossAction a = *ActionFromRequest(GameRequest(11, 0xdead));
+    t.Receive(kActor, BossBsa{1, 2, a, {}});
+    FakeGuest g;
+    const std::int32_t verb = 2;
+    g.Write(kBsa + addr::kBsaBrainVerb, &verb, 4);  // (brain verb already the owner's)
+    for (std::uint64_t i = 0; i < Table::kNoNodeGraceSteps; ++i) {
+        CHECK_FALSE(t.Step(g, false, 0, kMain));  // no node of its own seen yet: waits
+    }
+    CHECK(t.Totals().action_waiting == Table::kNoNodeGraceSteps);
+    CHECK(t.Totals().action_no_node == 0);
+    auto c = t.Step(g, false, 0, kMain);  // the grace is over: a block for the request
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kMalloc);
+    c = t.Step(g, true, kBlock, kMain);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kRequestActionVerb);
+    CHECK(g.Get<std::int32_t>(kBlock + addr::kReqVerb) == 11);
+    CHECK(g.Get<std::uint64_t>(kBlock + addr::kReqNode) == addr::kNoNode);  // node 0, never the owner's
+    CHECK(t.Totals().action_no_node == 1);
+    CHECK_FALSE(t.Step(g, true, addr::kActionTaken, kMain));
+    CHECK(t.Totals().action_applied == 1);
+    int said = 0;
+    for (const std::string& n : t.TakeNotes()) {
+        said += n.find("asked as the game's node-less ask") != std::string::npos ? 1 : 0;
+    }
+    CHECK(said == 1);
+    // The owner's next move goes in at once (the grace was paid), still node 0: no wait.
+    const std::uint64_t waited = t.Totals().action_waiting;
+    BossAction b = *ActionFromRequest(GameRequest(13, 0xdead));
+    t.Receive(kActor, BossBsa{2, 2, b, {BossChange{2, b}}});
+    c = t.Step(g, false, 0, kMain);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kRequestActionVerb);
+    CHECK(g.Get<std::int32_t>(kBlock + addr::kReqVerb) == 13);
+    CHECK(g.Get<std::uint64_t>(kBlock + addr::kReqNode) == addr::kNoNode);
+    CHECK_FALSE(t.Step(g, true, addr::kActionTaken, kMain));
+    CHECK(t.Totals().action_waiting == waited);
+    CHECK(t.Totals().action_no_node == 2);
+    for (const std::string& n : t.TakeNotes()) {
+        CHECK(n.find("asked as the game's node-less ask") == std::string::npos);  // noted once per entry
+    }
+    // Its AI names a node: the next move asks with it.
+    CHECK(t.OnActionVerb(kBsa, GameRequest(12, kNode), true, false));
+    a = *ActionFromRequest(GameRequest(11, 0xdead));
+    t.Receive(kActor, BossBsa{3, 2, a, {BossChange{3, a}}});
+    c = t.Step(g, false, 0, kMain);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kRequestActionVerb);
+    CHECK(g.Get<std::uint64_t>(kBlock + addr::kReqNode) == kNode);
+    CHECK_FALSE(t.Step(g, true, addr::kActionTaken, kMain));
+    CHECK(t.Totals().action_no_node == 2);
+}
+
 TEST_CASE("native boss: a copy's action waits for its own node, then is asked with the owner's values") {
     Table t;
     t.SetOn(true, true);
@@ -165,8 +224,12 @@ TEST_CASE("native boss: a copy's action waits for its own node, then is asked wi
     FakeGuest g;
     const std::int32_t verb = 2;
     g.Write(kBsa + addr::kBsaBrainVerb, &verb, 4);  // (brain verb already the owner's)
-    CHECK_FALSE(t.Step(g, false, 0, kMain));  // no node of its own seen yet
+    CHECK_FALSE(t.Step(g, false, 0, kMain));  // no node of its own seen yet (within the grace)
     CHECK(t.Totals().action_waiting == 1);
+    // design-copy-no-node-ask-0142: a node learnt within the grace goes in with that node (as before).
+    for (std::uint64_t i = 0; i + 2 < Table::kNoNodeGraceSteps; ++i) {
+        CHECK_FALSE(t.Step(g, false, 0, kMain));
+    }
     // The copy's own AI asks (skipped): its node is learnt.
     CHECK(t.OnActionVerb(kBsa, GameRequest(12, kNode), true, false));
     auto c = t.Step(g, false, 0, kMain);  // first a block for the request
@@ -183,6 +246,7 @@ TEST_CASE("native boss: a copy's action waits for its own node, then is asked wi
     CHECK(std::isnan(g.Get<float>(kBlock + addr::kReqPlaces + 12)));
     CHECK_FALSE(t.Step(g, true, 0, kMain));
     CHECK(t.Totals().action_applied == 1);
+    CHECK(t.Totals().action_no_node == 0);
 }
 
 TEST_CASE("native boss: a hand-over keeps the state, and switches off leave the game alone") {
@@ -4970,19 +5034,24 @@ TEST_CASE("native boss: B3: a copy with no node holds the owner's state now, not
     CHECK_FALSE(t.Step(g, true, 0, kMain));
     const std::int32_t now = 7;
     g.Write(kBsa + addr::kBsaBrainVerb, &now, 4);
-    CHECK_FALSE(t.Step(g, false, 0, kMain));  // no action call: no node
-    // Its AI names a node: the owner's move now goes in, and only that one.
-    CHECK(t.OnActionVerb(kBsa, PlainAsk(12, kNode), true, false));
-    c = t.Step(g, false, 0, kMain);
+    // design-copy-no-node-ask-0142: no node of its own: the action waits the grace, then the state-now move goes in
+    // with node 0 (the game's node-less ask), and only that one.
+    int calls = 0;
+    for (int i = 0; i < static_cast<int>(Table::kNoNodeGraceSteps) + 5 && calls == 0; ++i) {
+        c = t.Step(g, false, 0, kMain);
+        calls += c ? 1 : 0;
+    }
     REQUIRE(c);
     CHECK(c->function == kMain + addr::kMalloc);
     c = t.Step(g, true, kBlock, kMain);
     REQUIRE(c);
     CHECK(c->function == kMain + addr::kRequestActionVerb);
     CHECK(g.Get<std::int32_t>(kBlock + addr::kReqVerb) == a.verb);
+    CHECK(g.Get<std::uint64_t>(kBlock + addr::kReqNode) == addr::kNoNode);
     CHECK_FALSE(t.Step(g, true, addr::kActionTaken, kMain));
     CHECK(FramesToAsk(t, g, 5) == 0);
     CHECK(t.Totals().action_applied == 1);
+    CHECK(t.Totals().action_no_node == 1);
 }
 
 TEST_CASE("native boss: B3: a copy learns its AI's asks made before its entry, so the owner's first move goes in") {
@@ -5067,23 +5136,66 @@ TEST_CASE("native boss: B3: a copy learns its AI's asks made before its entry, s
     }
 }
 
-TEST_CASE("native boss: B3: a copy whose AI names no node says so, at most every kWaitNoteSteps") {
+TEST_CASE("native boss: a copy whose AI names no node says so once, at its first node-0 ask") {
     Table t;
     t.SetOn(true, true);
     t.Publish({Gohma(Role::copy)});
     FakeGuest g;
     const std::int32_t brain = 2;
     g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
-    const BossAction a = PlainAction(95, true);
+    BossAction a = PlainAction(95, true);
     t.Receive(kActor, BossBsa{1, 2, a, {BossChange{1, a}}});
-    for (std::uint64_t i = 0; i < 2 * Table::kWaitNoteSteps + 10; ++i) {
-        CHECK_FALSE(t.Step(g, false, 0, kMain));
+    int asked = 0;
+    for (std::uint64_t i = 0; i < 600; ++i) {
+        if (auto c = t.Step(g, false, 0, kMain)) {
+            if (c->function == kMain + addr::kMalloc) {
+                c = t.Step(g, true, kBlock, kMain);
+                REQUIRE(c);
+            }
+            CHECK(c->function == kMain + addr::kRequestActionVerb);
+            CHECK_FALSE(t.Step(g, true, addr::kActionTaken, kMain));
+            ++asked;
+        }
+        if (i == 300) {
+            a = PlainAction(96, true);
+            t.Receive(kActor, BossBsa{2, 2, a, {BossChange{2, a}}});
+        }
     }
+    CHECK(asked == 2);
+    CHECK(t.Totals().action_no_node == 2);
     int said = 0;
     for (const std::string& n : t.TakeNotes()) {
-        said += n.find("the owner's move waits: its own AI has named no node for") != std::string::npos ? 1 : 0;
+        said += n.find("its own AI named no node: asked as the game's node-less ask") != std::string::npos ? 1 : 0;
+        CHECK(n.find("the owner's move waits") == std::string::npos);
     }
-    CHECK(said == 2);
+    CHECK(said == 1);
+}
+
+TEST_CASE("native boss: a copy's own late ask with no node goes in with node 0 (not dropped)") {
+    // design-copy-no-node-ask-0142: Ask() with own_node 0: its own AI asked node-less, so node 0 is what its game asked.
+    FakeGuest g;
+    const std::int32_t at = 4;
+    g.Write(kBsa + addr::kBsaBrainVerb, &at, 4);
+    Table t;
+    t.SetOn(true, true);
+    t.Publish({Gohma(Role::copy)});
+    t.Receive(kActor, BossBsa{3, 4, std::nullopt, {}});
+    CHECK_FALSE(t.Step(g, false, 0, kMain));
+    CHECK(t.OnActionVerb(kBsa, GameRequest(30, 0), true, false));  // its stun's ask, node-less: skipped
+    t.NoteOwnHit(kActor);
+    CHECK_FALSE(t.Step(g, false, 0, kMain));
+    t.Publish({Gohma(Role::owner)});  // made ours within kHitLateSteps: its asks since the hit are made
+    CHECK(t.Totals().made_ours_late == 1);
+    auto c = t.Step(g, false, 0, kMain);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kMalloc);
+    c = t.Step(g, true, kBlock, kMain);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kRequestActionVerb);
+    CHECK(g.Get<std::int32_t>(kBlock + addr::kReqVerb) == 30);
+    CHECK(g.Get<std::uint64_t>(kBlock + addr::kReqNode) == addr::kNoNode);
+    CHECK_FALSE(t.Step(g, true, 0, kMain));
+    CHECK(t.Totals().copy_own_late == 1);
 }
 
 TEST_CASE("native boss: B3: a busy scene's per-frame asks keep one early ask per BSA, the copy's among them") {
@@ -5909,7 +6021,8 @@ TEST_CASE("native boss: fix-enemy-move-heal-giveup: given up, the line says what
     PutIn(t, g, 233, addr::kActionSlotBusy);
     BusyPastRetries(t, g);
     t.TakeNotes();
-    for (std::uint64_t i = 0; i < 10 * Table::kHealSteps; ++i) {
+    // (fix-enemy-move-heal-residual-0142: verb 40 holds the slot past kHealHoldSteps: the tries go on, said)
+    for (std::uint64_t i = 0; i < Table::kHealHoldSteps + 10 * Table::kHealSteps; ++i) {
         if (t.Step(g, false, 0, kMain)) {
             CHECK_FALSE(t.Step(g, true, addr::kActionSlotBusy, kMain));
         }
@@ -5924,6 +6037,112 @@ TEST_CASE("native boss: fix-enemy-move-heal-giveup: given up, the line says what
         }
     }
     CHECK(said);
+    CHECK(t.Totals().heal_held == 1);
+}
+
+// fix-enemy-move-heal-residual-0142 (row 822, v0.14.1): Withered Deku Baba's slot runs verb 40, its AI's last ask there
+// is the owner's 233 (old), and every ask of 233 is answered busy: verb 40 holds the slot. The heal waits for it to end
+// and asks then: taken, nothing given up.
+namespace {
+void Busy(Table& t, FakeGuest& g) {  // (a heal's ask answered busy, and row 211's kBusyAsks retries)
+    CHECK_FALSE(t.Step(g, true, addr::kActionSlotBusy, kMain));
+    BusyPastRetries(t, g);
+}
+void Row822(Table& t, FakeGuest& g) {
+    PutIn(t, g, 233, addr::kActionTaken);
+    CHECK_FALSE(t.OnActionVerb(kBsa, PlainAsk(233, kNode), false, false));  // its AI asks 233 on: the game runs it
+    CHECK(FramesToAsk(t, g, 2 * Table::kOwnMoveSteps) == 0);
+    const BossAction run = PlainAction(40, true);  // the owner's usual swap: 40, then 233 again
+    t.Receive(kActor, BossBsa{3, 2, run, {BossChange{3, run}}});
+    REQUIRE(FramesToAsk(t, g, 2) > 0);
+    CHECK_FALSE(t.Step(g, true, addr::kActionTaken, kMain));
+    SlotVerb(g, 40);
+    const BossAction back = PlainAction(233, true);
+    t.Receive(kActor, BossBsa{4, 2, back, {BossChange{4, back}}});
+    REQUIRE(FramesToAsk(t, g, 2) > 0);
+    Busy(t, g);
+    t.TakeNotes();
+    REQUIRE(FramesToAsk(t, g, Table::kHealSteps + 5) > 0);  // the heal's first try
+    Busy(t, g);
+}
+}  // namespace
+
+TEST_CASE("native boss: fix-enemy-move-heal-residual: verb 40 holds the slot: the owner's 233 asked once it ends") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    Row822(t, g);
+    CHECK(FramesToAsk(t, g, 10 * Table::kHealSteps) == 0);  // held: no try spent inside it, nothing said
+    CHECK(t.Totals().heal_held == 1);
+    CHECK(t.Totals().heal_given_up == 0);
+    SlotVerb(g, 12);  // verb 40 ended (its idle)
+    REQUIRE(FramesToAsk(t, g, 2) > 0);  // asked at once
+    CHECK(g.Get<std::int32_t>(kBlock + addr::kReqVerb) == 233);
+    CHECK_FALSE(t.Step(g, true, addr::kActionTaken, kMain));
+    CHECK(t.Totals().heal_hold_ended == 1);
+    CHECK(FramesToAsk(t, g, Table::kHealHoldSteps + 10 * Table::kHealSteps) == 0);  // taken: never asked again
+    CHECK(t.Totals().heal_asks == 2);
+    CHECK(t.Totals().heal_given_up == 0);
+    for (const std::string& n : t.TakeNotes()) {
+        CHECK(n.find("asked again 3 times") == std::string::npos);
+    }
+}
+
+TEST_CASE("native boss: fix-enemy-move-heal-residual: the last try spent on a hold is asked again when it ends") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    SlotVerb(g, 40);
+    PutIn(t, g, 233, addr::kActionSlotBusy);
+    BusyPastRetries(t, g);
+    // Every try answered busy; verb 40 holds past kHealHoldSteps (two tries), then verb 41 from the last try on.
+    for (std::uint64_t i = 0; i < Table::kHealHoldSteps + 10 * Table::kHealSteps; ++i) {
+        if (t.Step(g, false, 0, kMain)) {
+            Busy(t, g);
+            if (t.Totals().heal_asks == Table::kHealTries - 1) {
+                break;  // (the second try answered)
+            }
+        }
+    }
+    REQUIRE(t.Totals().heal_asks == Table::kHealTries - 1);  // (the first hold ran past kHealHoldSteps)
+    SlotVerb(g, 41);  // another move holds it from the last try on
+    REQUIRE(FramesToAsk(t, g, Table::kHealSteps + 5) > 0);
+    Busy(t, g);
+    CHECK(FramesToAsk(t, g, 5 * Table::kHealSteps) == 0);  // not given up: held
+    CHECK(t.Totals().heal_given_up == 0);
+    SlotVerb(g, 12);
+    REQUIRE(FramesToAsk(t, g, 2) > 0);  // the last try, given back, asked now
+    CHECK_FALSE(t.Step(g, true, addr::kActionTaken, kMain));
+    CHECK(FramesToAsk(t, g, 10 * Table::kHealSteps) == 0);
+    CHECK(t.Totals().heal_asks == Table::kHealTries + 1);
+    CHECK(t.Totals().heal_given_up == 0);
+}
+
+TEST_CASE("native boss: fix-enemy-move-heal-residual: a last-try hold that ends with nothing running is asked again") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    SlotVerb(g, 40);
+    PutIn(t, g, 233, addr::kActionSlotBusy);
+    BusyPastRetries(t, g);
+    for (std::uint64_t i = 0; i < Table::kHealHoldSteps + 10 * Table::kHealSteps; ++i) {
+        if (t.Step(g, false, 0, kMain)) {
+            Busy(t, g);
+            if (t.Totals().heal_asks == Table::kHealTries - 1) {
+                break;
+            }
+        }
+    }
+    REQUIRE(t.Totals().heal_asks == Table::kHealTries - 1);
+    SlotVerb(g, 41);
+    REQUIRE(FramesToAsk(t, g, Table::kHealSteps + 5) > 0);
+    Busy(t, g);
+    CHECK(FramesToAsk(t, g, 5 * Table::kHealSteps) == 0);  // held
+    SlotVerb(g, 0);  // the move ended, the slot runs nothing
+    REQUIRE(FramesToAsk(t, g, 2) > 0);  // the last try, given back, asked now (not given up)
+    CHECK_FALSE(t.Step(g, true, addr::kActionTaken, kMain));
+    CHECK(t.Totals().heal_hold_ended == 1);
+    CHECK(t.Totals().heal_given_up == 0);
 }
 
 
