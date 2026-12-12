@@ -3737,21 +3737,29 @@ TEST_CASE("pause tab: Local co-op previewed from the first page: offered kept, i
         return n;
     };
     CHECK(pickable(m.Child(row)) == 0);   // (not known: the by-hand steps)
-    m.SetLocalOffered(true);
+    m.SetLocalKnown(0, true);
     CHECK(m.local().offered);
     CHECK(m.page() == Page::kMain);
     const View child = m.Child(row);
     REQUIRE(!child.rows.empty());
     CHECK(child.rows[0].name == "Start the games");
     CHECK(pickable(child) > 0);
-    // (an extra game keeps its own notes; the value set again changes nothing)
-    LocalGames extra;
-    extra.player = 2;
+    // (an extra game, not counted yet: its own notes in the preview, and its main row is not "Leave game first")
     Menu e;
     e.Show(CoopTitleMenu::Options{});
-    e.SetLocal(extra);
-    e.SetLocalOffered(true);
+    e.SetSession(StateOf(State::kJoined, false));
+    e.SetLocalKnown(2, true);
     CHECK_FALSE(e.local().offered);
+    CHECK(e.local().player == 2);
+    e.Open(Page::kMain);
+    std::size_t er = 0;
+    const auto erows = e.view().rows;
+    while (er < erows.size() && erows[er].name != "Local co-op") ++er;
+    REQUIRE(er < erows.size());
+    CHECK(erows[er].value == "2 players");
+    const View echild = e.Child(er);
+    REQUIRE(!echild.rows.empty());
+    CHECK(echild.rows[0].value.find("player 2") != std::string::npos);
 }
 
 TEST_CASE("pause tab: the first page's Local co-op row says Leave game first in a session not its own") {
