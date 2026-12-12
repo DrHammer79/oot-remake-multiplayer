@@ -3759,7 +3759,7 @@ TEST_CASE("pause tab: Local co-op previewed from the first page: offered kept, i
     CHECK(erows[er].value == "2 players");
     const View echild = e.Child(er);
     REQUIRE(!echild.rows.empty());
-    CHECK(echild.rows[0].value.find("player 2") != std::string::npos);
+    CHECK(echild.rows[0].name.find("player 2") != std::string::npos);
 }
 
 TEST_CASE("pause tab: the first page's Local co-op row says Leave game first in a session not its own") {
