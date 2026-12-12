@@ -62,6 +62,12 @@ and `coop: seen:` lines as a tally (the first line of each kind with its count, 
 
 Filter-14 (0142) quiets five more by-design lines: the lift probe's `the manager refused our Link's request` dump, a boss copy key line with `0 refused` (above 0 stays a problem), `another game's life 0 not written: our Link moves it`, the autosave gate's cooldown refusal info line (the two save warnings stay), and `server refused: the host restarted its server` (a turn-away with its advice).
 
+Filter-19 (0142) quiets the three lines of a join turned away for `wrong protocol version` (the host runs another
+release; the Multiplayer page says to update), the same three lines for a join turned away because the host plays another
+randomizer seed (`docs/seed-gate.md`), and fixes the quiet autosave-cooldown line, which the game writes with
+`step 3, ` in it. A start merge that failed or timed out now brings the last 5 `coop: merge: ` lines before it (the
+merge tool's own reason) into the report's text, not counted.
+
 Filter-17 (0142) quiets `server refused: the host took you out of the game` (the host removed this player with the menu's row; the player saw the same words in chat). Any other `server refused: <reason>` (wrong password, version) and `host: player N left: ... (timed out: ...)` stay problems.
 
 Since filter-13 there is a third class beside the problem and routine patterns, **context** (`PROBLEM_CONTEXT` in `problem_report.py`, `$ProblemContext` in `problem-report.ps1`): the notice `the game was not started with Start Squadala` (the title and the chat already tell the player). It never makes a report by itself and is not counted as a problem; when a report is sent for other lines it stays in the text (it explains stale-pack lines), and it is not marked as sent. A fourth, **pair** lines (`PROBLEM_PAIR`): `request 0x.. in handle slot 0x.. timed out before it gave an actor` is a problem only when the same report also has a `its create timed out` line (the abandon line); alone it is routine and left out. Routine too: `player N asked for our save again within 10 s: ignored` (the host answers the first ask). Also routine: `the host's save not written: this game uses its own saves (<path>)` (a local co-op game 2 or a guest keeps its own saves; any other reason still counts). Routine too: the info note `pvp stun: our Link plays '<anim>' 0.5 s in (<rule> held|not taken yet)`.
@@ -89,6 +95,27 @@ A session's key comes from the start of its log only, so a session read before i
 new reads 64 KB a log). A new session is read a line at a time. Logs are opened as collect-logs opens them (shared for
 reading, writing and deleting), so a log another program still has open is read; one that cannot be opened at all is
 skipped, and tried again at the next start, while the others are still read.
+
+## The net line
+
+Every joined game writes one `coop: net:` line every 30 s, and one last line for the part played when its connection
+ends (a solo session has none). It is how a "laggy" report is read: what the game's line carried, and how late the
+others came.
+
+    coop: net: 30 s: out 14.2 KB/s (PLAYER_POSE 11.0, PLAYER_SAMPLE 1.9, NAVI_SAMPLE 0.6, other 0.7), in 27.9 KB/s (...),
+    refused 0, skipped 0, waiting 0 B, queued 0 B, round trip 48 ms, late P2 112 ms P3 240 ms
+
+- **out / in**: KB (1000 bytes) a second over the time named, messages as the protocol writes them (header included,
+  before encryption; docs/protocol.md names the kinds). The three biggest kinds each way by name, the rest as
+  `other`. A kind this build has no name for shows as `type N`. The first line covers the join (save transfer, flags).
+- **refused**: messages that came and were dropped (did not decode or check). **skipped**: our unreliable messages not
+  queued because ENet still held a backlog to the server (`queued` over its limit).
+- **waiting / queued**: what ENet holds for us / to send to the server, in bytes, at the time of the line.
+- **round trip**: ENet's estimate to the server. **late P2 112 ms**: how old player 2's newest sample was at the time of
+  the line (the Lobby tab's number); `-`: none came yet.
+
+A line or more with `queued` and `skipped` growing means our upload does not keep up; a big `late` with a small round
+trip points at the other player's path to the server.
 
 ## Sending
 

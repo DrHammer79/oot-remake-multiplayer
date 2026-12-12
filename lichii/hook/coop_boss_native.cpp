@@ -314,8 +314,8 @@ void Table::SwitchOwnAsks(Entry& e, std::int32_t to) {
 }
 
 void Table::LearnOwnAsk(Entry& e, const Request& request, const std::optional<std::string>& plug_name) {
-    // The node (and plug) its own AI names for this move, for the owner's same move (AskFor). The game's callers
-    // always name the asking node.
+    // The node (and plug) its own AI names for this move, for the owner's same move (AskFor). Node 0: the game's own
+    // node-less ask (main+0xc3290), nothing to learn (design-copy-no-node-ask-0142).
     std::uint64_t node = 0;
     std::memcpy(&node, request.data() + addr::kReqNode, sizeof node);
     if (node == 0) {
@@ -993,8 +993,8 @@ bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed
     if (own) {
         return false;
     }
-    // A copy's own ask: its node is the one our calls name (the game's
-    // callers always name the asking node).
+    // A copy's own ask: its node is the one our calls name (or 0: the game's
+    // own node-less ask, main+0xc3290).
     std::uint64_t node = 0;
     std::memcpy(&node, request.data() + addr::kReqNode, sizeof node);
     if (brain) {
@@ -1131,6 +1131,47 @@ bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed
 
 void Table::NoteGameAsk(Entry& e, const Request& request) {
     e.game_asks[Get<std::int32_t>(request, addr::kReqSlot)] = {Get<std::int32_t>(request, addr::kReqVerb), steps_};
+}
+
+bool Table::HealHeld(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e) {
+    // fix-enemy-move-heal-residual-0142 (row 822): Withered Deku Baba's slot ran verb 40 through all kHealTries asks
+    // of the owner's 233, every one answered busy, while its AI asked nothing there (its last ask: 233, old). A move
+    // that holds its slot (its AI waits for it to end; the request that keeps the record taken each frame is not its
+    // AI's) takes no request: kHealSteps-timed tries were all spent inside it. Such a try is not counted: the heal
+    // waits until the slot runs another verb (the move ended), then asks at once; a try spent on the hold is given back.
+    // Not a hold: a refusal (no busy answer since), its AI asking in that slot (the timed tries as before), verb 0
+    // (nothing runs), or kHealHoldSteps past the hold's first try (the tries go on, the give-up is said).
+    const bool waited = std::exchange(e.heal_waiting, false);
+    const std::int32_t slot = e.put_action->slot;
+    std::int32_t runs = -1;
+    const bool read = slot >= 0 && static_cast<std::size_t>(slot) < addr::kBsaActionSlots &&
+                      guest.Read(addr::ActionVerbAt(bsa, static_cast<std::size_t>(slot)), &runs, sizeof runs);
+    if (waited && (!read || runs != e.heal_held_verb)) {
+        // The hold ended, whatever the slot runs now (another move, nothing, or the owner's verb): the try spent on
+        // the hold is asked now, not given up.
+        ++counts_.heal_hold_ended;
+        e.heal_tries = std::min(e.heal_tries, kHealTries - 1);
+    }
+    if (!read || runs <= 0 || runs == e.put_action->verb) {
+        e.heal_held_verb = -1;
+        return false;
+    }
+    if (runs != e.heal_held_verb) {
+        e.heal_held_verb = runs;  // (this try is made: the hold, if any, starts here)
+        e.heal_held_since = steps_;
+        return false;
+    }
+    const bool busy_since = e.busy_step != ~std::uint64_t{0} && e.busy_step >= e.heal_held_since;
+    const auto ask = e.game_asks.find(slot);
+    const bool ai_asked = ask != e.game_asks.end() && ask->second.second > e.heal_held_since;
+    if (!busy_since || ai_asked || steps_ - e.heal_held_since >= kHealHoldSteps) {
+        return false;
+    }
+    if (!waited) {
+        ++counts_.heal_held;
+    }
+    e.heal_waiting = true;
+    return true;
 }
 
 namespace {
@@ -2265,16 +2306,16 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
                 Resync(e, *e.wanted);
                 continue;
             }
-            ++counts_.action_waiting;  // (asked again next frame; the changes after it wait too)
-            if (e.wait_since == 0) {
+            // design-copy-no-node-ask-0142: within the grace from its first wait its AI may still name one (asked
+            // again next frame; the changes after it wait too). After it, the move goes in with node 0 (below), as
+            // the game's own node-less ask (main+0xc3290): a resting kind (a hanging Skulltula) asks nothing.
+            if (!e.wait_since) {
                 e.wait_since = steps_;
             }
-            if (steps_ - e.wait_since >= kWaitNoteSteps && steps_ - e.wait_noted >= kWaitNoteSteps) {
-                e.wait_noted = steps_;  // B3 (3.5): what is left of the wait (N1 of the design)
-                Note(e.name + ": the owner's move waits: its own AI has named no node for " +
-                     std::to_string(steps_ - e.wait_since) + " frames");
+            if (steps_ - *e.wait_since < kNoNodeGraceSteps) {
+                ++counts_.action_waiting;
+                break;
             }
-            break;
         }
         if (block_ == 0) {
             if (allocating_) {
@@ -2310,6 +2351,12 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
         if (!guest.Write(block_, r.data(), r.size())) {
             break;
         }
+        if (ask.node == addr::kNoNode) {
+            ++counts_.action_no_node;
+            if (!std::exchange(e.no_node_noted, true)) {
+                Note(e.name + ": its own AI named no node: asked as the game's node-less ask");
+            }
+        }
         if (action.changed && moved) {
             ++counts_.variant_node_moved;
         }
@@ -2317,7 +2364,8 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
             ++counts_.variant_node_conflict;
         }
         Stream(e, "owner's put in: slot " + std::to_string(action.slot) + " verb " + std::to_string(action.verb) +
-                      " (changed " + std::to_string(action.changed ? 1 : 0) + ", node " + Hex(ask.node) + ": " +
+                      " (changed " + std::to_string(action.changed ? 1 : 0) + ", node " + Hex(ask.node) +
+                      (ask.node == addr::kNoNode ? " the game's node-less ask: " : ": ") +
                       std::string(AskRuleName(rule)) +
                       (!d.variant           ? std::string(r[addr::kReqHasPlug] == 1 ? ", our plug)" : ")")
                        : d.variant->empty() ? std::string(", the owner's: plain)")
@@ -2343,6 +2391,8 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
             e.heal_seq = e.wanted->seq;
             e.heal_tries = 0;
             e.heal_step = steps_ + kHealSteps;
+            e.heal_held_verb = -1;
+            e.heal_waiting = false;
         }
         const auto own = e.own_moves.find(e.put_action->slot);
         if (own != e.own_moves.end() && own->second.first == e.put_action->verb &&
@@ -2358,6 +2408,9 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
             // ask was answered busy: +0x54 still holds the verb from before the request that took the slot.
             e.put_taken = true;
             ++counts_.heal_slot_runs;
+        } else if ((e.heal_tries == kHealTries || (e.heal_tries < kHealTries && steps_ >= e.heal_step)) &&
+                   HealHeld(guest, bsa, e)) {
+            // fix-enemy-move-heal-residual-0142: the move holding its slot runs on: asked once it ends.
         } else if (e.heal_tries == kHealTries) {
             ++e.heal_tries;  // (said once)
             ++counts_.heal_given_up;
@@ -2484,6 +2537,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 e->busy_asks = 0;
                 e->busy_step = steps_;  // (the heal does not read the slot again in this step: still the old verb)
                 e->put_taken = false;
+                e->heal_held_verb = -1;  // (fix-enemy-move-heal-residual-0142: a move after this one is a new hold)
                 ++counts_.action_applied;
                 Made(true);
                 break;
@@ -2720,10 +2774,8 @@ std::optional<CoopPuppet::Call> Table::Ask(CoopPuppet::Guest& guest, Entry& e, s
         return c;
     }
     const BossAction& action = std::get<BossAction>(what);
-    if (e.own_node == 0) {
-        *made = true;  // (no node to ask with: dropped)
-        return std::nullopt;
-    }
+    // design-copy-no-node-ask-0142: own_node 0 here means its own AI asked node-less too (LearnOwnAsk keeps none):
+    // the request below asks with node 0 (AskFor names nothing, value_or gives OwnAsk{0}), as its game did.
     if (block_ == 0) {
         if (allocating_) {
             return std::nullopt;
