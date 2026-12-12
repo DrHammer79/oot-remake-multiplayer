@@ -4948,6 +4948,8 @@ std::string type_name(std::uint16_t type) {
     case MessageType::side_set: return "SIDE_SET";
     case MessageType::hv_score: return "HV_SCORE";
     case MessageType::emote: return "EMOTE";
+    case MessageType::flag_digest: return "FLAG_DIGEST";
+    case MessageType::flag_digest_ask: return "FLAG_DIGEST_ASK";
     case MessageType::player_name: return "PLAYER_NAME";
   }
   return "type " + std::to_string(type);
