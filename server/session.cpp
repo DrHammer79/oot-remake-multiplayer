@@ -1051,6 +1051,14 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     ++stats_.relayed;
     return;
   }
+  if (std::holds_alternative<StoryEnd>(message)) {
+    // story-skip-together: relayed to the others in the sender's scene now (the start went there), never kept.
+    set_sender(message, c.number);
+    if (c.scene.empty()) return;
+    send_to_scene(c.scene, id, channel, message);
+    ++stats_.relayed;
+    return;
+  }
   if (const auto* name = std::get_if<PlayerName>(&message)) {
     on_player_name(id, c, name->nickname);
     return;
@@ -1743,7 +1751,8 @@ void Session::on_dbno_mode(ConnectionId id, Connection& c, const DbnoMode& m) {
   send_to_others(id, kChannelSession, dbno_);
   log(std::string("down but not out ") + (dbno_.on ? "on" : "off") + " (bleed " +
       std::to_string(dbno_.bleed_s) + " s, hold " + std::to_string(dbno_.revive_tenths) +
-      " tenths, " + std::to_string(dbno_.revive_life) + " quarter hearts) by player " +
+      " tenths, " + std::to_string(dbno_.revive_life) + " quarter hearts, boss grow " +
+      std::to_string(dbno_.boss_grow) + " %) by player " +
       std::to_string(c.number));
 }
 
@@ -4531,31 +4540,11 @@ std::string rate_limited_text(const Stats& stats, std::size_t most) {
   std::vector<std::pair<std::uint64_t, std::pair<std::uint8_t, std::uint16_t>>> all;
   for (const auto& [key, n] : stats.rate_limited_by) all.push_back({n, key});
   std::stable_sort(all.begin(), all.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
-  const auto name = [](std::uint16_t type) -> std::string {
-    switch (static_cast<MessageType>(type)) {
-      case MessageType::player_sample: return "PLAYER_SAMPLE";
-      case MessageType::player_pose: return "PLAYER_POSE";
-      case MessageType::player_input: return "PLAYER_INPUT";
-      case MessageType::navi_sample: return "NAVI_SAMPLE";
-      case MessageType::navi_state: return "NAVI_STATE";
-      case MessageType::player_ride: return "PLAYER_RIDE";
-      case MessageType::horse_hit: return "HORSE_HIT";
-      case MessageType::lift_place: return "LIFT_PLACE";
-      case MessageType::form_moves: return "FORM_MOVES";
-      case MessageType::local_sample: return "LOCAL_SAMPLE";
-      case MessageType::object_sample: return "OBJECT_SAMPLE";
-      case MessageType::world_move: return "WORLD_MOVE";
-      case MessageType::platform_clock: return "PLATFORM_CLOCK";
-      case MessageType::platform_counter: return "PLATFORM_COUNTER";
-      case MessageType::voice_frame: return "VOICE_FRAME";
-      case MessageType::test_payload: return "TEST_PAYLOAD";
-      default: return "type " + std::to_string(type);
-    }
-  };
+
   std::string out;
   for (std::size_t i = 0; i < all.size() && i < most; ++i) {
     if (!out.empty()) out += ", ";
-    out += "player " + std::to_string(all[i].second.first) + " " + name(all[i].second.second) + " " +
+    out += "player " + std::to_string(all[i].second.first) + " " + type_name(all[i].second.second) + " " +
            std::to_string(static_cast<unsigned long long>(all[i].first));
   }
   return out;
