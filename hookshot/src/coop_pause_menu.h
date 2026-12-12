@@ -331,11 +331,11 @@ public:
     void SetSession(Session session);
     // This PC's games (the Local co-op page's rows follow them).
     void SetLocal(LocalGames local);
-    // Whether this game can start the others, known while the menu stands on another page (the module counts the games
+    // This game's player (0 game 1, else 2..) and whether it can start the others, known while the menu stands on another page (the module counts the games
     // only while the Local co-op page itself shows): the - menu's tree previews that page from its first one
     // (Menu::Child), and its list takes the pad only on a row it can pick. Unknown there, an in-game page never opened
     // before showed the by-hand steps, notes only, and could not be entered (0.14.1, a player's shot).
-    void SetLocalOffered(bool offered);
+    void SetLocalKnown(int player, bool offered);
     const LocalGames& local() const { return local_; }
     bool local_reshape() const { return local_reshape_; }   // row R2: Place's next press confirms local().confirm
     int local_count() const { return local_count_; }

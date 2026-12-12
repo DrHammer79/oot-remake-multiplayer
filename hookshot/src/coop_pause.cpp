@@ -2007,7 +2007,10 @@ void LocalStep(std::uint64_t now, const LocalOutside& o) {
     }
     if (!o.counted) {
         // (not counted: the menu stands on another page; its previews of the Local co-op page still need offered)
-        if (o.offered_known) g_menu.SetLocalOffered(o.offered);
+        if (o.offered_known) {   // (an extra game too: its own notes, not the by-hand steps or "Leave game first")
+            const int p = CoopLocalStart::ThisPlayer(CoopRuntime::GameDir(), std::getenv(CoopLocalStart::kProfileEnv));
+            g_menu.SetLocalKnown(p >= CoopPauseMenu::kLocalFewest ? p : 0, o.offered);
+        }
         return;
     }
     g_local.counted_ms = now;

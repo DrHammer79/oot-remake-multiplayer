@@ -891,7 +891,8 @@ std::vector<Menu::Line> Menu::Lines() const {
             out.push_back({PageRow("Join a game", "Off"), Act::kOpenJoin,
                            "Joins a friend's game with their code. You play on their save; yours are not touched."});
         }
-        if (InSession() && local_.asked == 0) {   // (a friend's game or an online one: local co-op hosts its own)
+        if (InSession() && local_.asked == 0 && local_.player < kLocalFewest) {   // (a friend's game or an online one:
+                                                                                  // local co-op hosts its own)
             out.push_back({PageRow("Local co-op", "Leave game first"), Act::kOpenLocal, kLocalLeaveHelp});
         } else {
             out.push_back({PageRow("Local co-op", "2 players"), Act::kOpenLocal, kLocalHelp});
@@ -1414,9 +1415,11 @@ void Menu::LocalLines(std::vector<Line>& out) const {
     if (!local_.note.empty()) out.push_back({Note(local_.note), Act::kNone, {}});
 }
 
-void Menu::SetLocalOffered(bool offered) {
-    if (local_.offered == offered || local_.player >= kLocalFewest) return;   // (an extra game's rows are its own)
+void Menu::SetLocalKnown(int player, bool offered) {
+    offered = player == 0 && offered;   // (as LocalStep counts it: an extra game's rows are its own)
+    if (local_.offered == offered && local_.player == player) return;
     LocalGames l = local_;
+    l.player = player;
     l.offered = offered;
     SetLocal(std::move(l));
 }
