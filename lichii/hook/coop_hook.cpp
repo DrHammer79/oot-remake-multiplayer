@@ -1032,12 +1032,15 @@ public:
     void End(bool quiet) {
         CoopCamera::SetWanted(false);
         if (session_) {  // the flag census's last line: what is left untold, then the session's totals
-            if (const auto line = session_->take_census_line()) {
-                LOG_INFO(Core, "coop: flags: census: {}", *line);
+            if (!quiet) {  // (quiet: the log may be gone)
+                if (const auto line = session_->take_census_line()) {
+                    LOG_INFO(Core, "coop: flags: census: {}", *line);
+                }
+                if (const auto line = session_->census_end_line()) {
+                    LOG_INFO(Core, "coop: flags: census: {}", *line);
+                }
             }
-            if (const auto line = session_->census_end_line()) {
-                LOG_INFO(Core, "coop: flags: census: {}", *line);
-            }
+            session_->census_on(false);  // told once: a second End (a mod refused, then Stop) logs nothing again
         }
         quiet_ = quiet;
         stop_ = true;

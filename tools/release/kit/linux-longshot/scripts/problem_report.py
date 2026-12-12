@@ -242,11 +242,14 @@ def protect_names(text, names):
     return text
 
 
-def fingerprint(masked):
+def fingerprint(masked, exact=False):
+    # exact (a census line): its hashes and counts are its content, so only the prefix goes; masked as a problem's,
+    # two census lines naming other flags would share one print and the report would keep only the first.
     s = re.sub(r"^\[[^\]]*\]\s*", "", masked)
-    s = re.sub(r"<([a-z]+)-\d+>", r"<\1>", s)
-    s = re.sub(r"0x[0-9a-fA-F]+|\b[0-9a-f]{8,}\b", "#", s)
-    s = re.sub(r"\d+(\.\d+)?", "#", s)
+    if not exact:
+        s = re.sub(r"<([a-z]+)-\d+>", r"<\1>", s)
+        s = re.sub(r"0x[0-9a-fA-F]+|\b[0-9a-f]{8,}\b", "#", s)
+        s = re.sub(r"\d+(\.\d+)?", "#", s)
     return hashlib.sha1(s.encode("utf-8")).hexdigest()[:16]
 
 
@@ -430,7 +433,7 @@ def read_run(path, mask, user, pc, known, names=None):
         masked = protect_names(protect(t, mask, user, pc), names)
         if has_address(masked):
             continue
-        fp = fingerprint(masked)
+        fp = fingerprint(masked, kinds.get(t) == "census")
         if fp in events:
             events[fp]["count"] += count
         else:

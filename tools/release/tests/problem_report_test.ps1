@@ -183,6 +183,9 @@ Check ((Get-ProblemKind $census14) -eq 'census' -and -not (Test-ProblemLine $cen
 Check ($null -eq (Get-Report13 'c1' @($start14, $census14, $census14))) 'the census alone makes no report'
 $rc2 = Get-Report13 'c2' @($census14, $near13)
 Check ($null -ne $rc2 -and $rc2.Count -eq 1 -and $rc2.Text -match '(?s)Flags no list has \(the flag census; not problems\):\r?\n.*0x1a2b3c4d Bool 1 in Field.*END') 'the census beside a problem is the last section, uncut'
+$census14b = $census14.Replace('0x1a2b3c4d', '0x5e6f7a8b').Replace('0x0badf00d', '0x0c0ffee0')
+$rc3 = Get-Report13 'c3' @($census14, $census14b, $near13)
+Check ($null -ne $rc3 -and $rc3.Text -match '0x1a2b3c4d' -and $rc3.Text -match '0x5e6f7a8b') 'two census lines naming other flags are both in the report'
 Check ($null -ne $r4 -and $r4.Count -eq 2 -and $r4.Text -match 'timed out before it gave an actor') 'a pair line beside its abandon line is a problem'
 $r5 = Get-Report13 '5' @($pair13, $near13)
 Check ($null -ne $r5 -and $r5.Count -eq 1 -and $r5.Text -notmatch 'timed out before it gave an actor') 'a pair line beside another problem is dropped'
