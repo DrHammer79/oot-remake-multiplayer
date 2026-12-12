@@ -179,6 +179,11 @@ void DoorSeen::Tick(std::uint64_t now_us, const std::vector<Door>& doors,
             continue;
         }
         it->shown = it->shown || shows;
+        if (shows && IsOpening(it->command)) {
+            // Shown once: the Mover plays a wish again whenever slot 0 is not its name, so an opening still allowed
+            // over rest would start again from frame 0 each time the door's own graph went back to rest.
+            it->only_over = it->command;
+        }
         if (shows && IsShutting(it->command)) {
             Note(out, what + " shown here: shut, at rest");
             it = plays_.erase(it);

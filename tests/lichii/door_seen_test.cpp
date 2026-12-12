@@ -166,6 +166,24 @@ TEST_CASE("door seen: another player's opening is played only over rest, then th
     CHECK(b.Said("watch"));  // slot 0 logged after the plays (proof)
 }
 
+TEST_CASE("door seen: an opening shown once is never played again over the rest it went back to") {
+    Game b;
+    b.link = kFar;
+    b.Tick(0, {House("Wait")});
+    b.seen.Receive(Message("Push_R_ByPlayer"), 50 * kMs);
+    b.Tick(100 * kMs, {House("Wait")});
+    REQUIRE(b.seen.Plays().size() == 1);
+    CHECK(b.seen.Plays()[0].only_over == "Wait|Close_");
+    b.Tick(200 * kMs, {House("Push_R_ByPlayer")});
+    REQUIRE(b.seen.Plays().size() == 1);
+    CHECK(b.seen.Plays()[0].only_over == "Push_R_ByPlayer");
+    // The door's own graph goes back to rest: left to the door, not played again.
+    b.Tick(1200 * kMs, {House("Wait")});
+    CHECK(b.seen.Plays().empty());
+    CHECK(b.Said("took over"));
+    CHECK(b.sent.empty());
+}
+
 TEST_CASE("door seen: our own opening is never fought") {
     Game b;
     b.Tick(0, {House("Push_L_ByPlayer")});
