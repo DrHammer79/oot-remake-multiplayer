@@ -163,7 +163,10 @@ std::optional<NewKey> Table::Write(std::uint32_t id, const std::uint64_t* x, con
     if (s == nullptr) return std::nullopt;
     Touch(*s);
     const std::uint32_t d = s->depth.load(std::memory_order_relaxed);
-    if (d == 0) return std::nullopt;
+    if (d == 0) {   // (a stale slot whose notes Touch just dropped: free it, as Leave does, or "open" never falls)
+        Release(*s);
+        return std::nullopt;
+    }
     const Entry& e = s->e[d - 1];
     const Kind k = KindOf(e.kind);
     writes_[k].fetch_add(1, std::memory_order_relaxed);

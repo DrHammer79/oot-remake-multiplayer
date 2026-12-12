@@ -94,6 +94,14 @@ TEST_CASE("copy ctx: a note whose update never returned is closed below it (SP) 
     t.Leave(kA, 0x2000);
     CHECK(t.Totals().leaks == 3);
     CHECK(t.Open() == 0);
+    // A stale note first touched by a setter's write: dropped, the slot freed ("open" back to 0), nothing logged.
+    t.Enter(HOS_COOP_KIND_COPY, kCopyActor, kA, 0x1000);
+    CHECK(t.Open() == 1);
+    for (std::uint32_t f = 0; f <= CoopCopyCtx::kStaleFrames + 1; ++f) t.OnFrame(1000);
+    auto x = Regs(1, 0, 0xd59b0d24, 0x80628228);
+    CHECK_FALSE(t.Write(HOS_COOP_WRAP_SAVE_SET_W3, x.data(), kA));
+    CHECK(t.Open() == 0);
+    CHECK(t.Totals().leaks == 4);
 }
 
 TEST_CASE("copy ctx: a write in a note is logged once per setter kind, hash, caller and kind") {
