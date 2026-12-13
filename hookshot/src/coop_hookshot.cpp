@@ -85,6 +85,7 @@
 #include "coop_shooter_probe.h"
 #include "coop_drop_probe.h"
 #include "coop_drops.h"
+#include "coop_stance_probe.h"
 #include "coop_discord_rpc.h"
 #include "coop_hallway.h"
 #include "coop_dbno_body.h"
@@ -728,6 +729,17 @@ void ShooterProbe() {
                CoopRuntime::MainBase(), SteadyMs());
     for (const std::string& line : probe.TakeLines()) {
         LOG_INFO(Core, "coop: shooterprobe: {}", line);
+    }
+}
+
+// design-battle-stance-per-player-0142 P0 (coop_stance_probe.h): the game's "in battle" state and the enemies holding
+// it, counted every 30 s while a session's walk runs. Log only; Solo reads nothing.
+void StanceProbe() {
+    CoopStanceProbe::Probe& probe = CoopStanceProbe::TheProbe();
+    probe.Frame([](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); },
+                CoopRuntime::MainBase(), CoopObjects::OurLinkActor().value_or(0), SteadyMs());
+    for (const std::string& line : probe.TakeLines()) {
+        LOG_INFO(Core, "coop: {}", line);
     }
 }
 
@@ -3421,6 +3433,7 @@ void Frame(void* ctx, int site) {
         LogBossShooter();
         ShooterProbe();
         DropProbe();
+        StanceProbe();   // design-battle-stance-per-player-0142 P0
         LogBossShots();
         CoopMapPage::Frame(ctx, g_api);   // the Map page's panes, found once while the game plays
         if (const auto menu = CoopMapPage::MenuState()) {  // minimap-b: the drop log's menu state (patch 0018)
