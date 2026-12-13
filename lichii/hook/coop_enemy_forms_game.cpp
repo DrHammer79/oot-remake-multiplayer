@@ -250,6 +250,11 @@ struct Shared {
     std::uint64_t hold_not_form = 0;
     std::uint64_t hold_since_ms = 0;
     std::atomic<bool> form_live{false};
+    std::atomic<bool> ask_on{false};  // fix-hv-kinds-0143: OurFormAsk (the frame's stick way, while ours)
+    std::atomic<float> ask_x{0.0f};
+    std::atomic<float> ask_z{0.0f};
+    std::atomic<bool> slope_on{false};  // ... OurFormSlope
+    std::atomic<float> slope{0.0f};
     std::atomic<std::uint64_t> form_bsa{0};  // the wrap's fast check (0 none)
     std::atomic<std::uint64_t> form_life{0};  // design-form-attack A1 4b: the live form's Life component (0 none)
     std::atomic<bool> hit{false};  // design-forms-pvp-hit P2: AskReaction, taken by the caller's Move
@@ -847,6 +852,12 @@ private:
         // a lock-on target's bearing is followed while it moves.
         anchor_.SetAim(form != 0 ? AimNow() : std::nullopt);
         anchor_.Begin(guest, main, link_, form, form_at_, rows, keep_hidden);
+        {  // fix-hv-kinds-0143 (L1): the slope under the form, for OurFormSlope
+            const auto slope = anchor_.Slope();
+            Shared& sh = TheShared();
+            if (slope) sh.slope.store(*slope, std::memory_order_relaxed);
+            sh.slope_on.store(form != 0 && slope.has_value(), std::memory_order_release);
+        }
         if (form != 0) {
             // fix-navi-form-choppy-0141: the place Link is set to this frame and the form root it is taken from, for
             // the patch-0075 wrap: a Navi slot root matching it is answered with THIS form root (FormRootFor).
@@ -1627,6 +1638,7 @@ private:
         // owner8 form control P1 (review rule B1): the BODY's own facing (its rows), radians, the head turns from it.
         p.body_facing_yaw = form_facing_ ? std::optional<float>(*form_facing_ * kRadPerDeg) : std::nullopt;
         drive_out_ = {};  // (a dying form, or no Step this frame: no controller call)
+        s.ask_on.store(false, std::memory_order_release);  // (fix-hv-kinds-0143: set again below while the stick asks)
         float sx = 0, sy = 0, look = 0;
         bool strip_open = false;
         {
@@ -1694,6 +1706,13 @@ private:
         p.stick_yaw = ef::MoveYaw(CoopFormCamera::LatestViewYaw(),
                                   camera ? std::optional<std::array<float, 16>>(camera->clip_from_world) : std::nullopt,
                                   sx, sy);
+        // fix-hv-kinds-0143 (L1): the stick's way on the ground, for Heroes vs Villains' "hv form: held" line.
+        const bool asks = !p.no_input && p.stick > ef::Driver::kStickDeadZone && p.stick_yaw.has_value();
+        if (asks) {
+            s.ask_x.store(std::sin(*p.stick_yaw), std::memory_order_relaxed);
+            s.ask_z.store(std::cos(*p.stick_yaw), std::memory_order_relaxed);
+        }
+        s.ask_on.store(asks, std::memory_order_release);
         // design-form-move P1 (5): the form's own animation (its AS controller's slot-0 command and frame).
         // design-forms-0433 F1 (2), round 2: read every frame. A command is learned as one of the form's rest clips
         // only after kRestLearnFrames frames in a row as slot 0's command while the action slot holds Wait or the
@@ -3203,6 +3222,18 @@ bool TakeHeldRefusal() noexcept {
 
 bool OurFormStarted() noexcept {
     return TheShared().on.load(std::memory_order_acquire);
+}
+
+std::optional<std::array<float, 2>> OurFormAsk() noexcept {
+    const Shared& s = TheShared();
+    if (!s.form_live.load(std::memory_order_acquire) || !s.ask_on.load(std::memory_order_acquire)) return std::nullopt;
+    return std::array<float, 2>{s.ask_x.load(std::memory_order_relaxed), s.ask_z.load(std::memory_order_relaxed)};
+}
+
+std::optional<float> OurFormSlope() noexcept {
+    const Shared& s = TheShared();
+    if (!s.form_live.load(std::memory_order_acquire) || !s.slope_on.load(std::memory_order_acquire)) return std::nullopt;
+    return s.slope.load(std::memory_order_relaxed);
 }
 
 void AskReaction() noexcept {
