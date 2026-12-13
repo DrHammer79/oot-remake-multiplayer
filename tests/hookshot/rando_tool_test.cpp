@@ -393,7 +393,7 @@ TEST_CASE("rando tool: the real OOTRR through RunProgram - schema, fixture reque
         MESSAGE("COOP_REAL_OOTRR not set: the real OOTRR round trip is CI's (tools/rando/real_ootrr_test.*)");
         return;
     }
-    const fs::path ootrr = fs::u8path(real);
+    const fs::path ootrr = fs::path(std::u8string(reinterpret_cast<const char8_t*>(real)));  // UTF-8 (u8path: deprecated in C++20)
     REQUIRE(fs::exists(ootrr));
     const fs::path dir = ModTestDir("coop-rando-real-ootrr-test");
     // the fixture's bytes as stdin, the fixture's token in the child's environment
