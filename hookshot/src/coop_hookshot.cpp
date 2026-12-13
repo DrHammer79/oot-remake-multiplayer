@@ -73,6 +73,7 @@
 #include "coop_counters.h"
 #include "coop_world.h"
 #include "coop_difficulty.h"
+#include "coop_rogue_effects_game.h"
 #include "coop_actor_events.h"
 #include "coop_boss_native.h"
 #include "coop_boss_orders.h"
@@ -3871,10 +3872,15 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
         }
         // Difficulty (coop_difficulty.h): what the game takes of the frame's own damage. What another
         // game's hit gives (the life table) was scaled where that hit was dealt.
-        const std::int32_t own = CoopDifficulty::TheKinds().Step(
-            a, *sum, CoopDifficulty::Now(), CoopDifficulty::SteadyMs(),
-            [a] { return CoopHitReplay::ResolveLifeAttacker(a, CoopRuntimeRead); },
-            CoopDifficulty::DamageTakenNow());
+        // Trial of Courage P0a (coop_rogue_effects_game.h): after it, a hit of the Effect Runner's own bomb (the
+        // record's attacker) takes the row's percent on an enemy and is dropped on our Link; one load while unarmed.
+        const std::int32_t own = CoopRogueEffectsGame::LifeStep(
+            a,
+            CoopDifficulty::TheKinds().Step(
+                a, *sum, CoopDifficulty::Now(), CoopDifficulty::SteadyMs(),
+                [a] { return CoopHitReplay::ResolveLifeAttacker(a, CoopRuntimeRead); },
+                CoopDifficulty::DamageTakenNow()),
+            [a] { return CoopHitReplay::ResolveLifeAttacker(a, CoopRuntimeRead); });
         t_life_pass = 0;
         t_life_dead = 0;
         bool judged = false;
