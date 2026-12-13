@@ -206,9 +206,11 @@ TEST_CASE("chat log: the newest line at the bottom, five rows at most, whole lin
                               {"f: 6", 6000}});
     const auto rows = cl::Plan(lines, 7000, {});
     REQUIRE(rows.size() == cl::kPassiveRows);
-    CHECK(rows[0].text == "f: 6");
+    CHECK(rows[0].name == "f:");
+    CHECK(rows[0].text == "6");
     CHECK(rows[0].y == doctest::Approx(cl::kLowestY));
-    CHECK(rows[4].text == "b: 2");
+    CHECK(rows[4].name == "b:");
+    CHECK(rows[4].text == "2");
     CHECK(rows[4].y == doctest::Approx(cl::kLowestY + 4 * cl::kRowGap));
     CHECK(rows[0].colour == 0x40a0ffu);
     std::string longer = "g:";
@@ -217,9 +219,44 @@ TEST_CASE("chat log: the newest line at the bottom, five rows at most, whole lin
     more.push_back({longer, 0, 6500});
     const auto r2 = cl::Plan(more, 7000, {});
     REQUIRE(r2.size() == 5);   // (3 rows of g, then f and e whole; d does not fit)
-    CHECK(r2[2].text.substr(0, 2) == "g:");   // (its first row highest)
-    CHECK(r2[3].text == "f: 6");
-    CHECK(r2[4].text == "e: 5");
+    CHECK(r2[2].name == "g:");   // (its first row highest)
+    CHECK(r2[1].name.empty());
+    CHECK(r2[3].text == "6");
+    CHECK(r2[4].text == "5");
+}
+
+TEST_CASE("chat log: the name in the speaker's colour, the text after it in the game's own (phase 5)") {
+    const auto rows = cl::Plan(Lines({{"Saria: hello there", 1000}}), 2000, {});
+    REQUIRE(rows.size() == 1);
+    CHECK(rows[0].name == "Saria:");
+    CHECK(rows[0].text == "hello there");
+    CHECK(rows[0].colour == 0x40a0ffu);
+    CHECK(rows[0].text_colour == 0u);
+    CHECK(rows[0].name_x == doctest::Approx(cl::RowX("Saria:")));
+    // (the text starts one space after the name: its left edge at kLeft + Width("Saria: "))
+    const float text_left = rows[0].x - static_cast<float>(ui::Width("hello there")) * cl::kEm / 200.0f;
+    CHECK(text_left == doctest::Approx(cl::kLeft + static_cast<float>(ui::Width("Saria: ")) * cl::kEm / 100.0f));
+    CHECK(text_left > rows[0].name_x);
+    // A private line's own copy: the whole "you -> Saria:" is the name.
+    const auto w = cl::Plan(Lines({{"you -> Saria: psst", 1000}}), 2000, {});
+    REQUIRE(w.size() == 1);
+    CHECK(w[0].name == "you -> Saria:");
+    CHECK(w[0].text == "psst");
+    // A wrapped line: later rows have no name, their text plain too.
+    std::string longer = "Saria:";
+    for (int i = 0; i < 60; ++i) longer += " word";
+    const auto wrapped = cl::Plan(Lines({{longer.c_str(), 1000}}), 2000, {});
+    REQUIRE(wrapped.size() >= 2);
+    CHECK(wrapped.back().name == "Saria:");
+    CHECK(wrapped.front().name.empty());
+    CHECK(wrapped.front().text_colour == 0u);
+    CHECK(wrapped.front().x == doctest::Approx(cl::RowX(wrapped.front().text)));
+    // No speaker: one pane, in the line's colour (as phase 1).
+    const auto bare = cl::Plan(Lines({{"no speaker here", 1000}}), 2000, {});
+    REQUIRE(bare.size() == 1);
+    CHECK(bare[0].name.empty());
+    CHECK(bare[0].text == "no speaker here");
+    CHECK(bare[0].text_colour == 0x40a0ffu);
 }
 
 TEST_CASE("chat log: a line lives 10 s, fades 0.5 s, then is gone, and hidden shows nothing") {
@@ -254,9 +291,9 @@ TEST_CASE("chat log: each new line is taken once, and lines from before the firs
     CHECK(in.lines().size() == cl::kKeep);
 }
 
-TEST_CASE("chat log: the flag is LICHII_COOP_CHAT_LOG=1 only") {
+TEST_CASE("chat log: ON by default, LICHII_COOP_CHAT_LOG=0 turns it off (phase 5)") {
     CHECK(cl::FlagOn("1"));
-    CHECK_FALSE(cl::FlagOn(""));
+    CHECK(cl::FlagOn(""));
     CHECK_FALSE(cl::FlagOn("0"));
 }
 
@@ -284,9 +321,13 @@ TEST_CASE("chat log: rows set, shown dark then lit, faded and the screen closed,
     REQUIRE(g.opens.size() == 1);
     CHECK(g.opens[0] == std::pair{kChat, ui::addr::kInfoOpenMode});
     CHECK(g.shown[g.Pane(kChatLayout, "N_Pos_00")] == 0);   // (the dialog stays hidden after the open)
-    CHECK(g.texts["Pa_CoopChatText_0/T_Text_00"] == "you: yo");
-    CHECK(g.texts["Pa_CoopChatText_1/T_Text_00"] == "Saria: hi");
-    CHECK(g.texts["Pa_CoopChatText_1/T_Text_01"] == "Saria: hi");
+    CHECK(g.texts["Pa_CoopChatText_0/T_Text_00"] == "yo");
+    CHECK(g.texts["Pa_CoopChatName_0/T_Text_00"] == "you:");
+    CHECK(g.texts["Pa_CoopChatText_1/T_Text_00"] == "hi");
+    CHECK(g.texts["Pa_CoopChatText_1/T_Text_01"] == "hi");
+    CHECK(g.texts["Pa_CoopChatName_1/T_Text_00"] == "Saria:");
+    CHECK(g.shown[g.Pane(kChatLayout, "Pa_CoopChatName_1")] == 1);   // (the name pane shown too, phase 5)
+    CHECK(g.shown.count(g.Pane(kChatLayout, "Pa_CoopChatName_2")) == 0);
     const std::uint64_t row0 = g.Pane(kChatLayout, "Pa_CoopChatText_0");
     CHECK(g.shown[row0] == 1);
     CHECK(g.alpha[row0] == 0.0f);   // (shown dark the first step)
@@ -332,11 +373,34 @@ std::vector<cl::Line> History(int n, const char* who = "Saria") {
 }
 }  // namespace
 
+TEST_CASE("chat log P5: the typing line stays one pane in its colour (no name pane), red after a refusal") {
+    const auto r = cl::TypingRow("All", "hello", false, "(not sent)", 0x40a0ffu);
+    CHECK(r.name.empty());
+    CHECK(r.text_colour == 0x40a0ffu);
+    const auto bad = cl::TypingRow("All", "hello", true, "(not sent)", 0x40a0ffu);
+    CHECK(bad.text_colour == ui::kFailedColour);
+}
+
+TEST_CASE("chat log P5: the open box splits each line's first row at the speaker as the passive rows do") {
+    std::vector<cl::Line> h{{"Saria: hi", 0x40a0ff, 0}, {"Link joined", 0, 0}, {"Saria -> you: psst", 0x40a0ff, 0}};
+    const auto [rows, box] = cl::PlanBox(h, 0, true);
+    REQUIRE(rows.size() == 3);
+    CHECK(rows[0].name == "Saria -> you:");
+    CHECK(rows[0].text == "psst");
+    CHECK(rows[0].colour == 0x40a0ffu);
+    CHECK(rows[0].text_colour == 0u);
+    CHECK(rows[1].name.empty());   // (a notice: one pane, the game's own colour)
+    CHECK(rows[1].text == "Link joined");
+    CHECK(rows[1].text_colour == 0u);
+    CHECK(rows[2].name == "Saria:");
+    CHECK(rows[2].x == doctest::Approx(cl::RowX("hi", ui::Width("Saria: "))));
+}
+
 TEST_CASE("chat log P4: the open box shows the newest 8 rows over the backing, the newest lowest, any age") {
     const auto [rows, box] = cl::PlanBox(History(12), 0, true);
     REQUIRE(rows.size() == cl::kRows);
-    CHECK(rows[0].text == "Saria: line 11");
-    CHECK(rows[7].text == "Saria: line 4");
+    CHECK(rows[0].name + " " + rows[0].text == "Saria: line 11");   // (the name pane, then the text: phase 5)
+    CHECK(rows[7].name + " " + rows[7].text == "Saria: line 4");   // (the name pane, then the text: phase 5)
     CHECK(rows[0].y == cl::kLowestY);
     CHECK(rows[7].y == doctest::Approx(-430.0f));   // (design 4.2: y -864 to -430)
     for (const auto& r : rows) CHECK(r.alpha == 1.0f);
@@ -353,7 +417,7 @@ TEST_CASE("chat log P4: the open box shows the newest 8 rows over the backing, t
     // Fewer lines than rows: all of them, from the bottom.
     const auto [few, few_box] = cl::PlanBox(History(3), 5, true);
     REQUIRE(few.size() == 3);
-    CHECK(few[0].text == "Saria: line 2");
+    CHECK(few[0].name + " " + few[0].text == "Saria: line 2");   // (the name pane, then the text: phase 5)
     CHECK(few_box.back == 0);
     CHECK(few_box.thumb == doctest::Approx(-cl::kThumbRoom));
     // No history: the backing alone (the box still opens).
@@ -388,12 +452,12 @@ TEST_CASE("chat log P4: Up / Down scroll one row, clamp at both ends, the thumb 
     v.Scroll(1);
     CHECK(v.back() == 1);
     const auto [rows, box] = cl::PlanBox(h, v.back(), true);
-    CHECK(rows[0].text == "Saria: line 18");
+    CHECK(rows[0].name + " " + rows[0].text == "Saria: line 18");   // (the name pane, then the text: phase 5)
     CHECK(box.thumb > -cl::kThumbRoom);
     for (int i = 0; i < 50; ++i) v.Scroll(1);   // (held: again on each repeat)
     CHECK(v.back() == 12);                      // (20 rows, 8 shown: the oldest view)
     const auto [old_rows, old_box] = cl::PlanBox(h, v.back(), true);
-    CHECK(old_rows[7].text == "Saria: line 0");
+    CHECK(old_rows[7].name + " " + old_rows[7].text == "Saria: line 0");   // (the name pane, then the text: phase 5)
     CHECK(old_box.thumb == doctest::Approx(cl::kThumbRoom));
     v.Scroll(-3);
     CHECK(v.back() == 9);

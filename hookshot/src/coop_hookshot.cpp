@@ -1947,8 +1947,8 @@ struct Native {
     std::uint64_t typed_ms = 0;
     std::uint64_t failed_ms = 0;  // the banner was not free: tried again a second later
     bool said_wait = false;
-    // design-chat-global-private-0143 P1: chat lines as rows in the bottom left (CoopChat_00, coop_chat_log.h) while
-    // LICHII_COOP_CHAT_LOG=1 and the screen is found; else 0.14.2's path (the FLAG RULE).
+    // design-chat-global-private-0143: chat lines as rows in the bottom left (CoopChat_00, coop_chat_log.h) while the
+    // screen is found in a session (ON by default from P5; LICHII_COOP_CHAT_LOG=0 off); else 0.14.2's path (FLAG RULE).
     CoopChatLog::Intake chat_in;
     CoopChatLog::Log chat_log;
     bool chat_found = false, said_no_chat = false;
@@ -2446,18 +2446,21 @@ void NativeStep(void* ctx) {
             LOG_INFO(Core, "coop: native ui: chat window: none (no CoopTalk_00 in the pack), chat on the banner");
         }
     }
-    // design-chat-global-private-0143 P1, the FLAG RULE: chat lines go to the bottom left log only while
-    // LICHII_COOP_CHAT_LOG=1 and CoopChat_00 is found; else everything below is 0.14.2's.
+    // design-chat-global-private-0143, the FLAG RULE: chat lines go to the bottom left log only while CoopChat_00 is
+    // found (ON by default from P5; LICHII_COOP_CHAT_LOG=0 keeps 0.14.2's) and we are in a session (a player number:
+    // SpeakerColours has "you"); else everything below is 0.14.2's. Solo (design 4.4): CoopChat_00 never opened, T
+    // as in 0.14.2 (the box in the chat window, "not sent: Host or Join first"), nothing new on screen.
     static const bool chat_log_flag = CoopChatLog::FlagOn(Env("LICHII_COOP_CHAT_LOG"));
     if (chat_log_flag && !g_native.chat_found && CoopNativeUi::GameUiUp()) {
         if (CoopNativeUi::ChatLogScreen(game) != 0) {
             g_native.chat_found = true;
-            LOG_INFO(Core, "coop: chat log: chat lines in the bottom left (CoopChat_00, LICHII_COOP_CHAT_LOG=1)");
+            LOG_INFO(Core, "coop: chat log: chat lines in the bottom left (CoopChat_00) in a session");
         } else if (!std::exchange(g_native.said_no_chat, true)) {
-            LOG_INFO(Core, "coop: chat log: LICHII_COOP_CHAT_LOG=1 but no CoopChat_00 found yet (an older pack?): chat as before");
+            LOG_INFO(Core, "coop: chat log: no CoopChat_00 found yet (an older pack, or a mod's talk window?): chat as before");
         }
     }
-    const bool log_mode = chat_log_flag && g_native.chat_found;
+    const bool in_session = colours.find("you") != colours.end();
+    const bool log_mode = chat_log_flag && g_native.chat_found && in_session;
     const bool talk_mode = g_native.talk_found;
     g_chat_log_mode = log_mode;   // (the key thread: Tab / Up / Down in the box, P3)
     std::vector<CoopNativeUi::ChatIn> in;
