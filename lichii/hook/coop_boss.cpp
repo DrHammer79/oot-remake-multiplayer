@@ -771,9 +771,13 @@ Actions Sync::Step(const Local& local, std::uint64_t now_us) {
         if (shut_in && phase_ != Phase::done && !(phase_ == Phase::outro && !provisional_)) {
             Commit(out, "shut in");
         }
-        // A defeat heard from another game while we fight: stop the heartbeat.
+        // A defeat heard from another game while we fight: stop the heartbeat. Our fight here is over too, so we say
+        // so (BOSS_ROOM defeated, as EndFight): the server's ledger counts the end per game, and a game whose copy
+        // dies after its owner's (the usual order) heard the owner's defeat first and never said its own (reports
+        // 892/896/959: "missing beaten" from a game that ran the death). No death of ours is claimed (no beaten_here).
         if ((phase_ == Phase::waiting || phase_ == Phase::fight) && beaten(*here_)) {
             phase_ = Phase::done;
+            Say(out, *here_, proto::BossState::defeated);
             out.log.push_back("boss beaten in another game");
         }
     }

@@ -771,6 +771,8 @@ void Watch(bool event_running, const std::optional<std::string>& scene) {
         const auto b = static_cast<std::uint8_t>(i);
         scenes[i].intro = TheGlue().scenes.IntroRan(b);
         scenes[i].outro = TheGlue().scenes.OutroRan(b);
+        scenes[i].death_begun = TheGlue().scenes.DeathBegun(b);  // bsc-scenes-fix-close-0144
+        scenes[i].late = TheGlue().scenes.Late(b);
         scenes[i].beaten = i < 8 ? TheGlue().sync.Defeated(b)
                                  : std::find(beaten.begin(), beaten.end(), b) != beaten.end();
     }

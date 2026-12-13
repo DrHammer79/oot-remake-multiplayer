@@ -52,8 +52,12 @@ std::string Watch::EndLine(const Tally& t, const char* why) {
 std::string Watch::ScenesText(const Tally& t) {
     if (!t.fight) return "";
     const auto yes = [](bool v) { return v ? "yes" : "no"; };
-    return std::string(" intro=") + yes(t.scenes.intro) + " outro=" + yes(t.scenes.outro) + " beaten=" +
-           yes(t.scenes.beaten);
+    const char* intro = t.scenes.intro ? "yes" : t.scenes.late ? "late" : "no";
+    return std::string(" intro=") + intro + " outro=" + yes(t.scenes.outro) + " beaten=" + yes(t.scenes.beaten);
+}
+
+bool IsFightBoss(std::string_view actor) {
+    return actor.starts_with("Enemy_DungeonBoss_");
 }
 
 std::vector<std::string> Watch::Step(std::uint64_t now_us, bool our_event, std::span<const Read> reads,
@@ -80,8 +84,10 @@ std::vector<std::string> Watch::Step(std::uint64_t now_us, bool our_event, std::
             it = tallies_.emplace(r.key, std::move(t)).first;
         }
         Tally& t = it->second;
-        if (!t.fight) {
+        t.gone_at = 0;  // in our walk (again)
+        if (!t.fight && r.fight && IsFightBoss(t.actor)) {
             t.fight = r.fight;
+            t.death_before = known(t.fight) && scenes[*t.fight].death_begun;
         }
         if (r.dead) {
             if (known(t.fight)) {
@@ -145,6 +151,11 @@ std::vector<std::string> Watch::Step(std::uint64_t now_us, bool our_event, std::
             t.scenes.intro = t.scenes.intro || s.intro;
             t.scenes.outro = t.scenes.outro || s.outro;
             t.scenes.beaten = t.scenes.beaten || s.beaten;
+            t.scenes.late = t.scenes.late || s.late;
+            // Gone from our walk alive, and its fight's death began here since the tally began: that was its death.
+            if (t.died_at == 0 && t.gone_at != 0 && s.death_begun && !t.death_before) {
+                t.died_at = t.gone_at;
+            }
         }
     }
     for (auto it = tallies_.begin(); it != tallies_.end();) {
@@ -162,7 +173,15 @@ std::vector<std::string> Watch::Step(std::uint64_t now_us, bool our_event, std::
             ++it;
             continue;
         }
-        lines.push_back(EndLine(it->second, "left"));  // gone from our walk alive: a scene change, a reload
+        Tally& g = it->second;
+        if (known(g.fight) && !g.death_before) {
+            if (g.gone_at == 0) g.gone_at = std::max<std::uint64_t>(now_us, 1);
+            if (now_us - g.gone_at < kGoneWaitUs) {
+                ++it;  // its death may be starting: waits (above: a death's line once it began)
+                continue;
+            }
+        }
+        lines.push_back(EndLine(g, "left"));  // gone from our walk alive: a scene change, a reload
         it = tallies_.erase(it);
     }
     return lines;

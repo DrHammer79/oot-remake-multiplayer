@@ -1580,9 +1580,15 @@ class Session {
   // "boss end:" line and a "missing" line per player that lacks one, when 2+ players were in it. Intro and beaten are
   // judged only where a BOSS_ROOM of it came (Ganondorf and Ganon have no room: their death alone). A player who
   // leaves is dropped from it. Closed bosses take nothing more until the host loads a save or the session empties.
+  // bsc-scenes-fix-close-0144: in a fight with a room, a player is judged only when in the fight at its death: its
+  // last BOSS_ROOM before the death was not "left" (it walked out, died out of it, or never came past the dungeon's
+  // other rooms), or its game ran the death (outro). The others are counted "away" on the end line, no missing line
+  // (reports 973/999: "missing intro, outro, beaten" from a player who was not in the room at the kill).
   struct BossLedger {
     struct Mark {
       bool intro = false, outro = false, beaten = false;
+      bool room = false;  // a BOSS_ROOM of it came from this player
+      bool away = false;  // its last BOSS_ROOM before the death was "left"
     };
     std::string scene;          // BOSS_ROOM's dungeon, else BOSS_SCENE's scene
     bool room = false;          // a BOSS_ROOM of it came
