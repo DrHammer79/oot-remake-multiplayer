@@ -66,7 +66,8 @@ void SetFlow(Flow f) noexcept;
 bool Underway() noexcept;
 // The game patch's count (the host function hos_coop_scene_guard_hits; 0 on a game without patch 0089 / patches-v4 0050).
 int GuardHits() noexcept;
-// After SetFlow: one line (GuardLine) the first time the count is above 0 in this run.
-void PollGuard(int to_title_phase, const char* menu, bool world_runs) noexcept;
+// After SetFlow: one line (GuardLine) the first time the count is above 0 in this run, with the to-title drive's phase
+// (CoopPauseTab::ToTitlePhase), the menu kind in front and WorldRuns (CoopPauseWorld), read here.
+void PollGuard() noexcept;
 
 }  // namespace CoopSceneFlow

@@ -7,6 +7,8 @@
 
 #include "common/logging.h"
 #include "coop_host_sym.h"
+#include "coop_pause_tab.h"
+#include "coop_pause_world.h"
 
 namespace CoopSceneFlow {
 namespace {
@@ -44,14 +46,15 @@ int GuardHits() noexcept {
     return fn != nullptr ? fn() : 0;
 }
 
-void PollGuard(int to_title_phase, const char* menu, bool world_runs) noexcept {
+void PollGuard() noexcept {
     if (g_said.load(std::memory_order_relaxed)) return;
     const int hits = GuardHits();
     if (!SayGuard(hits, false) || g_said.exchange(true)) return;
     try {
         const std::int64_t now = NowMs(), began = g_began_ms.load(), ended = g_ended_ms.load();
         Report r;
-        r.hits = hits, r.to_title_phase = to_title_phase, r.menu = menu != nullptr ? menu : "?", r.world_runs = world_runs;
+        r.hits = hits, r.to_title_phase = CoopPauseTab::ToTitlePhase();
+        r.menu = CoopPauseWorld::MenuName(CoopPauseWorld::RunsKind()), r.world_runs = CoopPauseWorld::WorldRuns();
         r.flow = Flow{g_loading.load(), g_event_load_waits.load()};
         r.load_began_ago_ms = began < 0 ? -1 : now - began;
         r.load_ended_ago_ms = ended < 0 ? -1 : now - ended;
