@@ -3333,6 +3333,22 @@ bool Session::keeps_roll(Object& o, const Connection& owner, bool owner_cut, std
   return true;
 }
 
+bool Session::keeps_stun(Object& o, const Connection& owner, bool owner_cut, std::uint64_t now_us) {
+  if (!o.boss || o.root || config_.boss_stun_hold_max_us == 0 || o.stun_since == 0 ||
+      now_us - o.stun_since >= config_.boss_stun_hold_max_us) {
+    return false;
+  }
+  // As keeps_roll: only a game that still runs the stun's own chance time.
+  if ((owner.status & status::loading) != 0 || owner.paused_since != 0 || owner_cut) return false;
+  if (!o.stun_hold_said) {
+    o.stun_hold_said = true;
+    log("boss stun: " + (o.actor.empty() ? std::string("a boss") : o.actor) + " of player " +
+        std::to_string(owner.number) + " lies in its stun in its owner's game (" + unfit_why(owner, now_us) +
+        "): no hand-over until its own chance time ends (fix-kd-down-stall-0144)");
+  }
+  return true;
+}
+
 bool Session::unfit_owner(const Connection& c, std::uint64_t now_us) const {
   if (c.status & status::loading) return true;
   // Downed (or out): its enemies go to a player still up, whose game's AI
@@ -3579,6 +3595,15 @@ void Session::note_hold(Object& o, const ObjectState& sample, std::uint64_t now_
     }
   } else {
     o.roll_since = 0;
+  }
+  // fix-kd-down-stall-0144: its stun, the same (boss_stun_hold_max_us).
+  if (animation && coop::protocol::anim::IsStun(animation->name)) {
+    if (o.stun_since == 0) {
+      o.stun_since = stamp(now_us);
+      o.stun_hold_said = false;
+    }
+  } else {
+    o.stun_since = 0;
   }
   std::string key = animation ? animation->name : std::string{};
   key += '|';
@@ -4245,6 +4270,11 @@ void Session::run_ownership(std::uint64_t now_us) {
     if (unfit_owner(oc, now_us) || ((o.boss || in_fight(o, now_us)) && unfit_fight_owner(oc, now_us)) || owner_cut) {
       if (keeps_roll(o, oc, owner_cut, now_us)) {
         ++stats_.boss_kept_mid_roll;
+        o.candidate.reset();
+        continue;
+      }
+      if (keeps_stun(o, oc, owner_cut, now_us)) {
+        ++stats_.boss_kept_mid_stun;
         o.candidate.reset();
         continue;
       }
