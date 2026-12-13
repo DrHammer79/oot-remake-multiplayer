@@ -13,9 +13,12 @@
 #include "coop_players_open.h"
 #include "coop_title.h"
 #include "coop_game_clock.h"
+#include "coop_nav_lock.h"
 #include "coop_show_step.h"
 #include "coop_longshot_menu.h"
 #include "coop_host_sym.h"
+#include "coop_scene_flow.h"
+#include "coop_pause_world.h"
 
 #include <algorithm>
 #include <array>
@@ -1191,6 +1194,8 @@ std::atomic<std::uint64_t> g_to_title_ms{0}, g_to_title_phase_ms{0}, g_to_title_
 std::atomic<bool> g_to_title_holding{false};
 std::uint64_t g_tap = 0, g_tap_until = 0, g_tap_next = 0;   // (a button held for a tap, then let go; g_mutex)
 std::atomic<int> g_tap_downs{0};   // (the steps toward Title Screen so far)
+// The last time the screen update saw System's question (UISystemWindowScreen) up (NowMs; rows 860 890's gate, OnPad).
+std::atomic<std::uint64_t> g_system_window_ms{0};
 std::atomic<std::uint64_t> g_pages_seen_ms{0};
 std::atomic<std::uint64_t> g_pages_seen_game_ms{0};   // (the same, on the game's clock: ToTitle)
 std::atomic<std::uint64_t> g_pages_seen_present{0};   // (the same, at which present: CoopFresh::Presents, PagesUpFrom)
@@ -2934,6 +2939,7 @@ void HopToCharacters() {
         return;
     }
     std::lock_guard lock(g_mutex);
+    if (g_hop_on.load()) return;   // (one runs: nothing new over it)
     g_hop = {};
     g_hop_on = true;
     LOG_INFO(Core, "coop: pause tab: Customize Link: on to the Characters tab (Character Select's Customize screen)");
@@ -3616,8 +3622,9 @@ void OnScreen(void* ctx, std::uint64_t screen) noexcept {
         }
         // (back to the title: the question "Return to the title screen?" open, its first button, Title Screen, chosen
         // as the player's A on it would)
+        if (f.kind == Kind::kBlocker && vtable - base == kSystemWindowVtable) g_system_window_ms = NowMs();
         if (f.kind == Kind::kBlocker && vtable - base == kSystemWindowVtable && f.state == 2 && g_to_title.load() == 2 &&
-            ctx != nullptr && CanCall()) {
+            !CoopSceneFlow::Underway() && ctx != nullptr && CanCall()) {   // (rows 860 890: not in a map change)
             const auto read = [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); };
             std::string names;
             std::uint64_t yes = 0;
@@ -3731,6 +3738,12 @@ void OnScreen(void* ctx, std::uint64_t screen) noexcept {
     }
 }
 
+// A run's pad read for CoopNavLock (its edges logged): true while the player's input is held.
+static bool NavStep(CoopNavLock::Run r, bool on, std::uint64_t player) {
+    return CoopNavLock::Step(r, on, player, CoopGameClock::NowMs(),
+                             [](const std::string& line) { LOG_INFO(Core, "{}", line); });
+}
+
 // One pad read of the way back to the title (ToTitle): the buttons the game gets (the player's wait), or kNoStep when
 // it is over. g_mutex.
 constexpr std::uint64_t kNoStep = ~0ull;
@@ -3747,15 +3760,23 @@ std::uint64_t ToTitleStep(int phase) {
     // An event in our game (a talk, a cutscene, the save's arrival) with the pause menu shut: the menu cannot open
     // until it ends, so the wait is held (a long event does not use it up) and the player's buttons reach the game (a
     // talk waits for them). With the menu up (seen) nothing is held: then it is not the event that keeps it.
-    const bool hold = phase == 1 && !seen && EventNow();
+    // Rows 860 890 (coop_scene_flow.h): nor while a map change is underway (the game's scene load, or an event's map
+    // change waiting for its load), menu up or not: the question's Title Screen answered then had the game delete the
+    // map in the middle of the load. Held the same way (no tap, the wait not counted) until it has run.
+    const bool map_change = phase != 3 && CoopSceneFlow::ToTitleWaits(CoopSceneFlow::Underway());
+    const bool hold = (phase == 1 && !seen && EventNow()) || map_change;
     static int hold_logged = 0;
     if (hold != g_to_title_holding.exchange(hold) && hold_logged < 40) {
         ++hold_logged;
         LOG_INFO(Core, "coop: pause tab: back to the title: {}",
-                 hold ? "held: an event runs (the pause menu opens after it)" : "on: the event ended");
+                 !hold       ? "on: the event or the map change ended"
+                 : map_change ? "held: a map change is underway (the game's scene load or an event's map change)"
+                              : "held: an event runs (the pause menu opens after it)");
     }
     if (hold) {
         if (now > look) g_to_title_held_ms += now - look;
+        // (Title Screen pressed and held: the question's 3 s is not used up by the hold either)
+        if (phase == 2 && now > look) g_to_title_phase_ms += now - look;
         g_tap = 0, g_tap_until = 0, g_tap_next = 0;
         return kNoStep;   // (g_to_title kept: the player's pad this read)
     }
@@ -3824,6 +3845,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                    CoopMenuNav::StickAsDpad(snail, kStickDirBits, kDpadDirBits);
         }
         bool typing = false;
+        bool nav_held = false;   // (a run of ours presses the game's menu: CoopNavLock)
         std::uint64_t out = 0;
         std::string new_password, new_relay;
         int new_port = 0;
@@ -3847,15 +3869,37 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
         // (Customize Link: a shield's part picked, Link turns his back, where the shield is)
         g_model_back = g_menu_open.load() == 0 && mv.selected >= 0 &&
                        MenuHeadingOf(mv, mv.selected).find("Shield") != std::string::npos;
-        if (const int phase = g_to_title.load(); phase != 0) {
+        // Rows 860 890 (coop_scene_flow.h, (B)): in a session the world runs under the menu, so the game's own map change
+        // can be waiting under it; the player's A on System's buttons (Title Screen, Load, ...) or on its question is
+        // kept from the game until that load has run (it deleted the map in the middle of the load). Solo: WorldRuns is
+        // false, nothing is kept.
+        if ((in & kPadA) != 0 && CoopSceneFlow::Underway() && CoopPauseWorld::WorldRuns()) {
+            const std::uint64_t now = NowMs();
+            const bool system = g_pages_seen_page.load() == kSystemPage &&
+                                PagesUpFrom(g_pages_seen_ms.load(), now, g_pages_seen_present.load(), CoopFresh::Presents());
+            const bool question = now - g_system_window_ms.load() < 400;
+            if (CoopSceneFlow::KeepMenuPick(true, true, system || question)) {
+                in &= ~kPadA;
+                static std::atomic<int> said{0};
+                if (said.fetch_add(1) == 0 || said.load() % 600 == 0) {
+                    LOG_INFO(Core, "coop: scene flow: A on {} kept from the game: a map change is underway under the "
+                                   "running world (it goes through once the load has run)",
+                             question ? "System's question" : "System's page");
+                }
+            }
+        }
+        {
             std::uint64_t steps = kNoStep;
-            {
+            if (const int phase = g_to_title.load(); phase != 0) {
                 std::lock_guard lock(g_mutex);
                 steps = ToTitleStep(phase);
             }
+            // (CoopNavLock: held while it presses; its event-held wait (kNoStep) gives the player the pad: a talk
+            // waits for their A)
+            const bool held = NavStep(CoopNavLock::kToTitle, steps != kNoStep, buttons);
             if (steps != kNoStep) {
                 FollowMenu();   // (Settings and look shut on the way: co-op's menu's page with it)
-                return steps;
+                return held ? CoopNavLock::Locked(steps, stick) : steps | buttons;   // (past the cap: the player's too)
             }
         }
         {
@@ -4034,8 +4078,12 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                     g_live_poke = true;
                 }
             }
+            // (the hop's and F6's runs: while one runs the game and our page get its taps only, no stick (CoopNavLock);
+            // nav_held keeps the sticks off below)
+            if (NavStep(CoopNavLock::kCharacters, g_hop_on.load(), buttons)) in = 0, nav_held = true;
             {   // F6: the - menu on our Multiplayer tab, Players view (coop_players_open.h): the game's own Minus, R, L
                 std::lock_guard players_lock(g_players_mutex);
+                if (NavStep(CoopNavLock::kPlayers, g_players_run.On(), buttons)) in = 0, nav_held = true;
                 if (g_players_run.On()) {
                     CoopPlayersOpen::Seen seen;
                     seen.strip_open = g_page.MinusStripOpen();
@@ -4209,6 +4257,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
         if (stick != nullptr && minus_tab >= 0 && g_page.MinusStripOpen()) {
             stick[0] = 0, stick[1] = 0, stick[2] = 0, stick[3] = 0;
         }
+        if (nav_held) (void)CoopNavLock::Locked(0, stick);   // (F6's run or the hop: no stick)
         if (new_port != 0) {   // (the port typed on the details' Port line: saved, and hosting again on it)
             const bool taken = new_port > 0 && CoopPause::SetHostPort(new_port);
             LOG_INFO(Core, "coop: pause tab: a port typed: {}", taken ? std::to_string(new_port) : std::string("not a port (1 to 65535)"));
@@ -4541,6 +4590,10 @@ void ToTitle() noexcept {
 
 bool GoingToTitle() noexcept {
     return g_to_title.load() != 0;
+}
+
+int ToTitlePhase() noexcept {
+    return g_to_title.load();
 }
 
 std::string TestState() {

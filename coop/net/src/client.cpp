@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "coop/net/enet_late_round.hpp"
 #include "coop/net/enet_path.hpp"
 #include "coop/net/enet_throttle.hpp"
 #include "coop/net/enet_waiting.hpp"
@@ -337,11 +338,36 @@ void Client::end_attempt(DropReason reason) {
   state_ = State::waiting_retry;
 }
 
+std::uint32_t link_timeout_ms(const ClientConfig& config) {
+  return std::max(config.timeout_ms, config.host_silence_timeout_ms);
+}
+
+std::uint64_t Client::late_rounds_kept() const { return late_round_ ? late_round_->kept_total() : 0; }
+
+std::uint32_t Client::last_late_round_ms() const { return late_round_ ? late_round_->last_late_ms() : 0; }
+
 void Client::service(std::uint32_t wait_ms) {
   if (host_ == nullptr || state_ == State::idle || state_ == State::stopped ||
       state_ == State::refused) {
     return;
   }
+
+  // fix-net-host-stall-guest-drop-0143: once connected, the link waits out a hosting game that stands still (its
+  // server thread stands still with it, loading or not): ClientConfig::host_silence_timeout_ms. A new attempt
+  // (begin_attempt) starts again at timeout_ms.
+  if (peer_ != nullptr && state_ == State::connected) {
+    const auto want = static_cast<enet_uint32>(link_timeout_ms(config_));
+    if (peer_->timeoutMinimum != want || peer_->timeoutMaximum != want) enet_peer_timeout(peer_, 0, want, want);
+  }
+
+  // fix-net-stall-drop-0143: a round that began late reads the socket before ENet judges the link (ENet checks its
+  // time-outs first in enet_host_service); the time-outs go back when the round ends, however it ends.
+  if (!late_round_) late_round_ = std::make_unique<LateRound>();
+  late_round_->begin(host_, enet_time_get());
+  struct RoundEnd {
+    LateRound& round;
+    ~RoundEnd() { round.end(enet_time_get()); }
+  } round_end{*late_round_};
 
   ENetEvent event;
   std::uint32_t wait = wait_ms;
@@ -425,6 +451,7 @@ void Client::service(std::uint32_t wait_ms) {
               state_ == State::connected) {
             end_attempt(to_small                          ? DropReason::small_path
                         : event.data == kDisconnectBacklog ? DropReason::backlog
+                        : event.data == kDisconnectSendRefused ? DropReason::send_refused
                                                            : DropReason::connection_lost);
           }
         }

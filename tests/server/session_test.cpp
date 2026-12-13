@@ -1350,6 +1350,53 @@ TEST_CASE("report 138 (4): the host's own changes are never fenced, a guest's th
   CHECK(h.session.stats().reset_fenced == 2);
 }
 
+TEST_CASE("a guest's fenced change is answered with the group's value, to that guest only") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.join(3, "Saria");
+  h.receive(1, FlagState{0, {flag(5, 16), flag(6, 1), flag(9, 1)}}, kChannelProgress);
+  h.receive(1, FlagReset{0, {flag(5, 12), flag(6, 0), flag(9, 0)}}, kChannelProgress);
+  // A host answer after the reset changed flag 9 again: the answer is the table's value, not the reset's.
+  h.receive(1, FlagState{0, {flag(9, 2)}}, kChannelProgress);
+  h.clear();
+  h.receive(2, FlagSet{0, {flag(5, 16), flag(6, 1), flag(9, 1), flag(7, 1),
+                           FlagEntry{8, 0, FlagKind::count_delta, 1}}},
+            kChannelProgress);
+  // The host gets the rest; the count delta passes.
+  auto relayed = messages_of<FlagSet>(h, 1);
+  REQUIRE(relayed.size() == 1);
+  CHECK(relayed[0].flags == std::vector<FlagEntry>{flag(7, 1), FlagEntry{8, 0, FlagKind::count_delta, 1}});
+  // The sender gets the group's value for each refused entry, as the host's FLAG_STATE.
+  auto answer = only_message_to<FlagState>(h, 2);
+  REQUIRE(answer.has_value());
+  CHECK(*answer == FlagState{1, {flag(5, 12), flag(6, 0), flag(9, 2)}});
+  CHECK(h.session.stats().reset_fenced == 3);
+  CHECK(h.session.stats().reset_fence_answered == 3);
+  // No one else hears of the refused entries.
+  CHECK(messages_of<FlagState>(h, 3).empty());
+  // A FLAG_SET whose entries are all refused is still answered, and nothing goes to the host.
+  h.clear();
+  h.receive(2, FlagSet{0, {flag(6, 1)}}, kChannelProgress);
+  CHECK(messages_of<FlagSet>(h, 1).empty());
+  answer = only_message_to<FlagState>(h, 2);
+  REQUIRE(answer.has_value());
+  CHECK(*answer == FlagState{1, {flag(6, 0)}});
+  // The host's own game is never fenced nor answered.
+  h.clear();
+  h.receive(1, FlagSet{0, {flag(6, 1)}}, kChannelProgress);
+  CHECK(messages_of<FlagState>(h, 1).empty());
+  CHECK(h.session.stats().reset_fence_answered == 4);
+  // After the fence a change its game held, sent again, goes through.
+  h.clear();
+  h.now += SessionConfig{}.reset_fence_us;
+  h.receive(2, FlagSet{0, {flag(6, 1)}}, kChannelProgress);
+  CHECK(messages_of<FlagState>(h, 2).empty());
+  relayed = messages_of<FlagSet>(h, 1);
+  REQUIRE(relayed.size() == 1);
+  CHECK(relayed[0].flags == std::vector<FlagEntry>{flag(6, 1)});
+}
+
 TEST_CASE("a joiner gets the table before any flag state sent after it joined") {
   Harness h;
   h.join(1, "Link");
@@ -1620,6 +1667,175 @@ TEST_CASE("a killed build restarted on the same PC takes its old place after 1 s
   h.collect();
   CHECK(h.sent.empty());
   CHECK(h.session.player_count() == 3);
+}
+
+// fix-rejoin-stale-save-0143: a game that drops and comes back by itself plays on (its join is a stay,
+// coop_auto_rejoin.h AfterJoined), so it asks for no save. A host's save load while it was away is made up to it:
+// the table as the host's FLAG_RESET (after the snapshot), the load's BOSS_ALIVE, and a SAVE_ASK in its name.
+namespace {
+// Host Link (connection 1, another PC); Zelda (2, kHomePc) goes quiet and comes back on connection 9.
+void zelda_drops(Harness& h) {
+  h.join(1, "Link", kOtherPc);
+  h.join(2, "Zelda", kHomePc);
+  h.receive(1, FlagState{0, {flag(5, 1), flag(6, 1)}}, kChannelProgress);
+  h.now += 1'500'000;   // Zelda quiet past rejoin_stale_us; the host talks
+  h.receive(1, Ping{h.now}, kChannelSession);
+}
+}  // namespace
+
+TEST_CASE("rejoin after a host's save load: the rejoiner gets that load, the host is asked for its save") {
+  Harness h;
+  zelda_drops(h);
+  h.receive(1, FlagReset{0, {flag(5, 0)}}, kChannelProgress);   // the host loads an older save: flag 5 back to 0
+  h.receive(1, BossAlive{0, 0x03e0, 0x0020}, kChannelProgress);
+  h.clear();
+  auto msgs = rejoin_on(h, 9, "Zelda", kHomePc, token_of(h, 2));
+  REQUIRE(!msgs.empty());
+  REQUIRE(std::get_if<Welcome>(&msgs[0].message) != nullptr);
+  CHECK(h.session.player_number(9) == std::optional<std::uint8_t>{2});
+  // The snapshot first, then the load as the host's FLAG_RESET (the whole table, 0s included), then BOSS_ALIVE.
+  const auto resets = messages_of<FlagReset>(h, 9);
+  REQUIRE(resets.size() == 1);
+  CHECK(resets[0].player_number == 1);
+  CHECK(resets[0].flags.size() == 2);
+  CHECK(std::find(resets[0].flags.begin(), resets[0].flags.end(), flag(5, 0)) != resets[0].flags.end());
+  CHECK(messages_of<BossAlive>(h, 9) == std::vector<BossAlive>{BossAlive{1, 0x03e0, 0x0020}});
+  std::size_t snapshot_at = 0, reset_at = 0;
+  for (std::size_t i = 0; i < msgs.size(); ++i) {
+    if (std::holds_alternative<FlagSnapshot>(msgs[i].message)) snapshot_at = i;
+    if (std::holds_alternative<FlagReset>(msgs[i].message)) {
+      reset_at = i;
+      CHECK(msgs[i].channel == kChannelProgress);
+    }
+  }
+  CHECK(snapshot_at < reset_at);
+  // The host's save, asked in the rejoiner's name (as Resync from host asks).
+  CHECK(messages_of<SaveAsk>(h, 1) == std::vector<SaveAsk>{SaveAsk{2}});
+  CHECK(h.session.stats().rejoin_load_resyncs == 1);
+  // Nobody else is sent the load again.
+  CHECK(messages_of<FlagReset>(h, 1).empty());
+}
+
+TEST_CASE("rejoin after a host load and a boss beaten since: BOSS_ALIVE has it beaten, its death after the reset") {
+  // fix-rejoin-stale-save-0143 round 2: the rejoiner's game keeps the boss the group beat after the load.
+  Harness h;
+  zelda_drops(h);
+  h.receive(1, FlagReset{0, {flag(5, 0)}}, kChannelProgress);   // the host loads a save: Gohma (0) and 1 alive
+  h.receive(1, BossAlive{0, 0x0003, 0x0003}, kChannelProgress);
+  h.receive(1, BossScene{0, "InsideTheDekuTree", 0, BossSceneKind::outro_start, {}}, kChannelSession);  // beaten again
+  h.clear();
+  auto msgs = rejoin_on(h, 9, "Zelda", kHomePc, token_of(h, 2));
+  CHECK(messages_of<BossAlive>(h, 9) == std::vector<BossAlive>{BossAlive{1, 0x0003, 0x0002}});
+  std::size_t reset_at = msgs.size(), death_at = msgs.size();
+  for (std::size_t i = 0; i < msgs.size(); ++i) {
+    if (std::holds_alternative<FlagReset>(msgs[i].message) && reset_at == msgs.size()) reset_at = i;
+    if (const auto* d = std::get_if<BossScene>(&msgs[i].message); d && d->boss == 0 && d->kind == BossSceneKind::outro_end) {
+      death_at = i;
+    }
+  }
+  REQUIRE(reset_at < msgs.size());
+  REQUIRE(death_at < msgs.size());
+  CHECK(reset_at < death_at);   // told after the load it missed: its game keeps it (Record::MarkReset)
+  // The players in during the load are sent nothing again.
+  CHECK(messages_of<BossAlive>(h, 1).empty());
+}
+
+TEST_CASE("rejoin after a kept host load (row 360, no FLAG_RESET): the host's save is asked for it, nothing reset") {
+  Harness h;
+  zelda_drops(h);
+  SavePart part;
+  part.to_player = 0;   // every guest: the host's save for its load
+  part.transfer_id = 7;
+  part.reason = SaveReason::host_load;
+  part.total_size = 3;
+  part.crc32 = 0x1234;
+  part.data = {1, 2, 3};
+  h.receive(1, part, kChannelSession);
+  h.clear();
+  rejoin_on(h, 9, "Zelda", kHomePc, token_of(h, 2));
+  CHECK(messages_of<FlagReset>(h, 9).empty());
+  CHECK(messages_of<BossAlive>(h, 9).empty());
+  CHECK(messages_of<SaveAsk>(h, 1) == std::vector<SaveAsk>{SaveAsk{2}});
+  CHECK(h.session.stats().rejoin_load_resyncs == 1);
+}
+
+TEST_CASE("rejoin after the host sent its save to one asker only: nothing made up") {
+  Harness h;
+  zelda_drops(h);
+  SavePart part;
+  part.to_player = 2;
+  part.transfer_id = 7;
+  part.reason = SaveReason::join;   // an asker's save, not a load
+  part.total_size = 3;
+  part.crc32 = 0x1234;
+  part.data = {1, 2, 3};
+  h.receive(1, part, kChannelSession);
+  h.clear();
+  rejoin_on(h, 9, "Zelda", kHomePc, token_of(h, 2));
+  CHECK(messages_of<SaveAsk>(h, 1).empty());
+  CHECK(h.session.stats().rejoin_load_resyncs == 0);
+}
+
+TEST_CASE("rejoin with no host load while away: a stay as before, nothing made up") {
+  Harness h;
+  h.join(1, "Link", kOtherPc);
+  h.join(2, "Zelda", kHomePc);
+  h.receive(1, FlagReset{0, {flag(5, 0)}}, kChannelProgress);   // a load long before the drop
+  h.now += 5'000'000;
+  h.receive(2, Ping{h.now}, kChannelSession);
+  h.now += 1'500'000;
+  h.receive(1, Ping{h.now}, kChannelSession);
+  h.clear();
+  auto msgs = rejoin_on(h, 9, "Zelda", kHomePc, token_of(h, 2));
+  REQUIRE(!msgs.empty());
+  CHECK(messages_of<FlagSnapshot>(h, 9).size() == 1);
+  CHECK(messages_of<FlagReset>(h, 9).empty());
+  CHECK(messages_of<BossAlive>(h, 9).empty());
+  CHECK(messages_of<SaveAsk>(h, 1).empty());
+  CHECK(h.session.stats().rejoin_load_resyncs == 0);
+}
+
+TEST_CASE("rejoin after a timeout and a host load: the token is kept, the load made up once") {
+  Harness h;
+  zelda_drops(h);
+  // Zelda's connection times out; the host goes on and loads a save.
+  h.session.disconnected(2, h.now + 10'000'000);
+  h.now += 10'000'000;
+  h.receive(1, FlagReset{0, {flag(6, 0)}}, kChannelProgress);
+  h.clear();
+  const RejoinTokenBytes token = token_of(h, 2);
+  rejoin_on(h, 9, "Zelda", kHomePc, token);
+  CHECK(messages_of<FlagReset>(h, 9).size() == 1);
+  CHECK(messages_of<BossAlive>(h, 9).empty());   // (this load's BOSS_ALIVE not in yet: it goes to Zelda as to all)
+  CHECK(messages_of<SaveAsk>(h, 1) == std::vector<SaveAsk>{SaveAsk{2}});
+  // A new connection showing the same old token again gets nothing more: that token was spent.
+  h.session.disconnected(9, h.now);
+  h.clear();
+  rejoin_on(h, 10, "Zelda", kHomePc, token);
+  CHECK(messages_of<FlagReset>(h, 10).empty());
+  CHECK(messages_of<SaveAsk>(h, 1).empty());
+}
+
+TEST_CASE("rejoin after a host load in race mode: each game its own save, nothing made up") {
+  Harness h;
+  zelda_drops(h);
+  h.receive(1, ModSettings{0, {{"coop", "race", "on"}}}, kChannelSession);
+  h.receive(1, FlagReset{0, {flag(5, 0)}}, kChannelProgress);
+  h.clear();
+  rejoin_on(h, 9, "Zelda", kHomePc, token_of(h, 2));
+  CHECK(messages_of<FlagReset>(h, 9).empty());
+  CHECK(messages_of<SaveAsk>(h, 1).empty());
+  CHECK(h.session.stats().rejoin_load_resyncs == 0);
+}
+
+TEST_CASE("a new join (no token) after a host load is not given the load: it takes the host's save itself") {
+  Harness h;
+  zelda_drops(h);
+  h.receive(1, FlagReset{0, {flag(5, 0)}}, kChannelProgress);
+  h.clear();
+  h.join(3, "Saria", kOtherPc);
+  CHECK(messages_of<FlagReset>(h, 3).empty());
+  CHECK(messages_of<SaveAsk>(h, 1).empty());
 }
 
 TEST_CASE("a rejoining host hands over as on any leave, alone it hosts again with the table") {
@@ -4579,6 +4795,120 @@ TEST_CASE("a kill by the old owner that crossed the hand-over still counts, for 
   }
 }
 
+TEST_CASE("fix-lost-kill-split-0143: a kill from an owner before two changes of owner dies for all, in the window") {
+  SessionConfig config = quiet_config();
+  // The test's changes go by the near rule, ~11 s apart (its hold after a change): the window is widened to hold
+  // both. In a game they come faster (a stun, a boss hit, the next owner leaving: the case below).
+  config.late_remove_us = 15'000'000;
+  OwnerHarness h(config);
+  h.join(3, "Saria");
+  h.receive(3, present_in("Field", {placed(7)}), kChannelOwnership);
+  h.stand(1, 50);
+  h.stand(2, 5);
+  h.stand(3, 90);
+  h.run(3'250'000);
+  h.receive(1, HandoverState{0, placed(7), 0, state_at(0, 12)}, kChannelOwnership);
+  REQUIRE(h.session.object_owner(placed(7)) == owned(2, 1));
+  // 2 walks off, 3 comes near: the second change.
+  h.clear();
+  h.stand(2, 90);
+  h.stand(3, 5);
+  std::uint64_t waited = 0;
+  while (messages_to<HandoverAsk>(h, 2).empty() && waited < 12'000'000) {
+    h.run(250'000);
+    waited += 250'000;
+  }
+  REQUIRE(messages_to<HandoverAsk>(h, 2).size() == 1);
+  h.receive(2, HandoverState{0, placed(7), 1, state_at(0, 12)}, kChannelOwnership);
+  REQUIRE(h.session.object_owner(placed(7)) == owned(3, 2));
+  h.clear();
+  SUBCASE("in the window: dead for everyone") {
+    h.receive(1, ObjectRemove{0, placed(7), 0, RemoveReason::dead, {1, 2, 3}}, kChannelOwnership);
+    CHECK(messages_to<ObjectRemove>(h, 3) ==
+          std::vector<ObjectRemove>{{1, placed(7), 2, RemoveReason::dead, {1, 2, 3}}});
+    CHECK(messages_to<ObjectRemove>(h, 2).size() == 1);
+    CHECK(h.session.object_owner(placed(7)) == owned(0, 2));
+    CHECK(h.session.stats().late_removes == 1);
+    // Removed already: a second one is refused.
+    h.receive(2, ObjectRemove{0, placed(7), 1, RemoveReason::dead, {}}, kChannelOwnership);
+    CHECK(h.session.stats().late_removes == 1);
+    CHECK(h.session.stats().object_refused == 1);
+  }
+  SUBCASE("outside it, or not a kill: refused and counted") {
+    h.receive(1, ObjectRemove{0, placed(7), 0, RemoveReason::gone, {}}, kChannelOwnership);
+    h.run(15'250'000);
+    h.receive(1, ObjectRemove{0, placed(7), 0, RemoveReason::dead, {}}, kChannelOwnership);
+    CHECK(messages_to<ObjectRemove>(h, 3).empty());
+    CHECK(h.session.object_owner(placed(7)) == owned(3, 2));
+    CHECK(h.session.stats().object_refused == 2);
+    CHECK(h.session.stats().late_removes == 0);
+  }
+}
+
+TEST_CASE("fix-lost-kill-split-0143: a kill from the old owner after its next owner left (no owner set) dies for all") {
+  OwnerHarness h;
+  h.stand(1, 50);
+  h.stand(2, 5);
+  h.run(3'250'000);
+  h.receive(1, HandoverState{0, placed(7), 0, state_at(0, 12)}, kChannelOwnership);
+  REQUIRE(h.session.object_owner(placed(7)) == owned(2, 1));
+  h.session.disconnected(2, h.now);
+  h.clear();
+  h.receive(1, ObjectRemove{0, placed(7), 0, RemoveReason::dead, {}}, kChannelOwnership);
+  CHECK(h.session.stats().late_removes == 1);
+  CHECK(h.session.stats().object_refused == 0);
+}
+
+TEST_CASE("fix-lost-kill-split-0143: a hitter's kill claim after its resends dies for all, only after its own hit") {
+  OwnerHarness h;
+  h.stand(1, 5);
+  h.stand(2, 6);
+  h.clear();
+  SUBCASE("no hit of its own: refused") {
+    h.receive(2, ObjectRemove{0, placed(7), 0, RemoveReason::dead, {}}, kChannelOwnership);
+    CHECK(messages_to<ObjectRemove>(h, 1).empty());
+    CHECK(h.session.stats().object_refused == 1);
+    CHECK(h.session.stats().kill_claims == 0);
+  }
+  SUBCASE("its hit, then the claim: the owner's enemy dies too") {
+    h.receive(2, Damage{0, placed(7), 0, 4, 1, {}, {}}, kChannelOwnership);
+    h.run(3'000'000);
+    h.clear();
+    h.receive(2, ObjectRemove{0, placed(7), 0, RemoveReason::dead, {4, 5, 6}}, kChannelOwnership);
+    CHECK(messages_to<ObjectRemove>(h, 1) ==
+          std::vector<ObjectRemove>{{2, placed(7), 0, RemoveReason::dead, {4, 5, 6}}});
+    CHECK(h.session.object_owner(placed(7)) == owned(0, 0));
+    CHECK(h.session.stats().kill_claims == 1);
+  }
+  SUBCASE("its hit too long before: refused, and a stale non-death remove too") {
+    h.receive(2, Damage{0, placed(7), 0, 4, 1, {}, {}}, kChannelOwnership);
+    h.run(5'250'000);
+    h.clear();
+    h.receive(2, ObjectRemove{0, placed(7), 0, RemoveReason::dead, {}}, kChannelOwnership);
+    h.receive(2, ObjectRemove{0, placed(7), 0, RemoveReason::gone, {}}, kChannelOwnership);
+    CHECK(messages_to<ObjectRemove>(h, 1).empty());
+    CHECK(h.session.stats().object_refused == 2);
+    CHECK(h.session.stats().kill_claims == 0);
+  }
+}
+
+TEST_CASE("fix-lost-kill-split-0143: no kill claim on an enemy a Villain holds (Heroes vs Villains)") {
+  SessionConfig config = quiet_config();
+  OwnerHarness h(config);  // player 1 (the host) owns enemy 7 in the Field
+  h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}}}, kChannelSession);
+  h.receive(2, SidePick{1}, kChannelSession);
+  h.stand(2, 2);
+  h.receive(2, PossessAsk{0, placed(7), "Enemy_Stalchild", {0, 0, 0}, 12}, kChannelSession);
+  REQUIRE(h.session.object_owner(placed(7)) == owned(2, 1));
+  h.run(3 * kSecond);  // past late_remove_us: the host's give-up no longer counts
+  h.receive(1, Damage{0, placed(7), 1, 4, 1, {}, {}}, kChannelOwnership);
+  h.clear();
+  h.receive(1, ObjectRemove{0, placed(7), 1, RemoveReason::dead, {}}, kChannelOwnership);
+  CHECK(messages_to<ObjectRemove>(h, 2).empty());
+  CHECK(h.session.stats().kill_claims == 0);
+  CHECK(h.session.object_owner(placed(7)) == owned(2, 1));
+}
+
 TEST_CASE("an owner that is loading, paused 2 s or dead gives up an enemy in its fight (fight_owner_*)") {
   OwnerHarness h;
   h.receive(1, ObjectSample{0, placed(7), 0, state_at(0, 11)}, kChannelObjectSamples);  // a fight
@@ -6584,6 +6914,7 @@ TEST_CASE("issue 151: a hooked fish waits for its owner: a late list, a pause") 
 
 TEST_CASE("a gimmick event start goes to the others in the sender's scene only, never kept (deku-dungeon-2)") {
   ObjectHarness h;
+  h.receive(1, sample_in("KokiriForest"), kChannelPlayerSamples);  // it came from there (the late one below)
   h.receive(1, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);
   h.receive(2, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);
   h.receive(3, sample_in("KokiriForest"), kChannelPlayerSamples);
@@ -6599,13 +6930,15 @@ TEST_CASE("a gimmick event start goes to the others in the sender's scene only, 
   CHECK(got.front().name == e.name);
   CHECK(messages_to<DungeonEvent>(h, 1).empty());
   CHECK(messages_to<DungeonEvent>(h, 3).empty());
-  // From a scene the sender is not in (late): dropped.
+  // From the scene the sender left (late): dropped and counted.
   h.clear();
   e.scene = "KokiriForest";
   h.receive(1, e, kChannelSession);
   CHECK(messages_to<DungeonEvent>(h, 3).empty());
-  // Not kept: a player entering later gets nothing.
+  CHECK(h.session.stats().scene_relay_late == 1);
+  // Not kept: a player entering later (past scene_relay_late_us) gets nothing.
   h.clear();
+  h.now += 1'500'000;
   h.receive(3, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);
   CHECK(messages_to<DungeonEvent>(h, 3).empty());
 }
@@ -6656,6 +6989,7 @@ TEST_CASE("a story cutscene's end goes to the others in the sender's scene only,
 
 TEST_CASE("a switch state goes to the others in the sender's scene only, never kept (room-objects)") {
   ObjectHarness h;
+  h.receive(1, sample_in("KokiriForest"), kChannelPlayerSamples);  // it came from there (the late one below)
   h.receive(1, sample_in("DodongoCavern"), kChannelPlayerSamples);
   h.receive(2, sample_in("DodongoCavern"), kChannelPlayerSamples);
   h.receive(3, sample_in("KokiriForest"), kChannelPlayerSamples);
@@ -6677,10 +7011,12 @@ TEST_CASE("a switch state goes to the others in the sender's scene only, never k
   s.scene = "KokiriForest";  // late, from a scene the sender left
   h.receive(1, s, kChannelSession);
   CHECK(messages_to<SwitchState>(h, 3).empty());
+  CHECK(h.session.stats().scene_relay_late == 1);
 }
 
 TEST_CASE("a platform clock goes to the others in the sender's scene only, never kept (platforms-b)") {
   ObjectHarness h;
+  h.receive(1, sample_in("KokiriForest"), kChannelPlayerSamples);  // it came from there (the late one below)
   h.receive(1, sample_in("DodongoCavern"), kChannelPlayerSamples);
   h.receive(2, sample_in("DodongoCavern"), kChannelPlayerSamples);
   h.receive(3, sample_in("KokiriForest"), kChannelPlayerSamples);
@@ -6699,7 +7035,7 @@ TEST_CASE("a platform clock goes to the others in the sender's scene only, never
   CHECK(messages_to<PlatformClock>(h, 1).empty());
   CHECK(messages_to<PlatformClock>(h, 3).empty());
   h.clear();
-  p.scene = "KokiriForest";  // a scene the sender is not in (late): dropped
+  p.scene = "KokiriForest";  // the scene the sender left (late): dropped
   h.receive(1, p, kChannelObjectSamples);
   CHECK(messages_to<PlatformClock>(h, 3).empty());
   h.clear();
@@ -6718,6 +7054,224 @@ TEST_CASE("a platform clock goes to the others in the sender's scene only, never
   CHECK(counters.front().ticks == k.ticks);
   CHECK(messages_to<PlatformCounter>(h, 1).size() == 1);  // all three are in DodongoCavern now
   CHECK(messages_to<PlatformCounter>(h, 2).empty());      // not back to the sender
+}
+
+// fix-scene-relay-order-0143: a switch hit or gimmick started in a player's first or last second in a room reaches the
+// others in that room.
+TEST_CASE("fix-scene-relay-order-0143: a switch sent before the sender's first sample of a new scene is relayed there") {
+  ObjectHarness h;
+  h.join(4, "Mido");
+  h.receive(1, sample_in("KokiriForest"), kChannelPlayerSamples);
+  h.receive(2, sample_in("KokiriForest"), kChannelPlayerSamples);
+  h.receive(3, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);
+  h.receive(4, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);
+  h.clear();
+  // Player 1 went through the door: its SWITCH_STATE (reliable) came before its first PLAYER_SAMPLE there.
+  SwitchState s;
+  s.scene = "InsideTheDekuTree";
+  s.name = "Obj_Switch_A_01";
+  s.place = {17.2f, 112.3f, -23.0f};
+  s.plug = 0x1234abcdu;
+  s.on = true;
+  h.receive(1, s, kChannelSession);
+  CHECK(messages_to<SwitchState>(h, 3).size() == 1);
+  CHECK(messages_to<SwitchState>(h, 4).size() == 1);
+  CHECK(messages_to<SwitchState>(h, 2).empty());
+  CHECK(messages_to<SwitchState>(h, 1).empty());
+  // Its sample comes: nothing again. Then a late one from the forest it left is still late.
+  h.clear();
+  h.receive(1, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);
+  CHECK(messages_to<SwitchState>(h, 3).empty());
+  s.scene = "KokiriForest";
+  h.receive(1, s, kChannelSession);
+  CHECK(messages_to<SwitchState>(h, 2).empty());
+  CHECK(h.session.stats().scene_relay_late == 1);
+  // Back through the door: its own samples say so, and the forest is its scene again.
+  h.clear();
+  h.receive(1, sample_in("KokiriForest"), kChannelPlayerSamples);
+  h.receive(1, s, kChannelSession);
+  CHECK(messages_to<SwitchState>(h, 2).size() == 1);
+}
+
+TEST_CASE("fix-scene-relay-order-0143: a switch held up past two scene loads never shuts out the scene its sender is in") {
+  ObjectHarness h;
+  h.receive(1, sample_in("KokiriForest"), kChannelPlayerSamples);
+  h.receive(2, sample_in("KokiriForest"), kChannelPlayerSamples);
+  h.receive(3, sample_in("LostWoods"), kChannelPlayerSamples);
+  h.receive(1, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);
+  h.receive(1, sample_in("LostWoods"), kChannelPlayerSamples);
+  h.clear();
+  // A reliable switch from the forest, two loads back, comes only now (resent after a lost packet).
+  SwitchState s;
+  s.scene = "KokiriForest";
+  s.name = "Obj_Switch_A_01";
+  s.place = {17.2f, 112.3f, -23.0f};
+  s.plug = 0x1234abcdu;
+  s.on = true;
+  h.receive(1, s, kChannelSession);
+  // The woods' switches still reach the woods, now and after the next sample.
+  h.clear();
+  s.scene = "LostWoods";
+  h.receive(1, s, kChannelSession);
+  CHECK(messages_to<SwitchState>(h, 3).size() == 1);
+  h.clear();
+  h.receive(1, sample_in("LostWoods"), kChannelPlayerSamples);
+  h.receive(1, s, kChannelSession);
+  CHECK(messages_to<SwitchState>(h, 3).size() == 1);
+  // Its samples move it on: the woods are the scene it left, so a late one from there is dropped.
+  h.receive(1, sample_in("SacredForestMeadow"), kChannelPlayerSamples);
+  h.clear();
+  const auto late = h.session.stats().scene_relay_late;
+  h.receive(1, s, kChannelSession);
+  CHECK(messages_to<SwitchState>(h, 3).empty());
+  CHECK(h.session.stats().scene_relay_late == late + 1);
+}
+
+TEST_CASE("fix-scene-relay-order-0143: a switch that waited over the rate is relayed to the scene it was sent in") {
+  ObjectHarness h;
+  h.receive(1, sample_in("DodongoCavern"), kChannelPlayerSamples);
+  h.receive(2, sample_in("DodongoCavern"), kChannelPlayerSamples);
+  h.receive(3, sample_in("LostWoods"), kChannelPlayerSamples);
+  h.clear();
+  // Player 1 is over its reliable rate: what it sends now waits (rate_deferred).
+  for (int i = 0; i < 130; ++i) h.receive(1, TestPayload{static_cast<std::uint32_t>(i), {}}, kChannelSession);
+  SwitchState s;
+  s.scene = "DodongoCavern";
+  s.name = "Obj_StepSwitch_A_01";
+  s.place = {17.2f, 112.3f, -23.0f};
+  s.plug = 0x1234abcdu;
+  s.on = true;
+  h.receive(1, s, kChannelSession);
+  CHECK(messages_to<SwitchState>(h, 2).empty());  // waiting
+  // It leaves before its turn comes (samples never wait).
+  h.receive(1, sample_in("LostWoods"), kChannelPlayerSamples);
+  h.clear();
+  for (int i = 0; i < 10; ++i) {
+    h.now += 100'000;
+    h.session.tick(h.now);
+  }
+  h.collect();
+  const auto got = messages_to<SwitchState>(h, 2);
+  REQUIRE(got.size() == 1);
+  CHECK(got.front().player_number == 1);
+  CHECK(messages_to<SwitchState>(h, 3).empty());
+  CHECK(h.session.stats().scene_relay_late == 0);
+}
+
+TEST_CASE("fix-scene-relay-order-0143: a player who came into the scene within a second gets its switches and gimmicks once") {
+  ObjectHarness h;
+  h.join(4, "Mido");
+  h.receive(1, sample_in("DodongoCavern"), kChannelPlayerSamples);
+  h.receive(2, sample_in("DodongoCavern"), kChannelPlayerSamples);
+  h.receive(3, sample_in("DeathMountainTrail"), kChannelPlayerSamples);
+  h.receive(4, sample_in("DeathMountainTrail"), kChannelPlayerSamples);
+  h.clear();
+  SwitchState s;
+  s.scene = "DodongoCavern";
+  s.name = "Obj_StepSwitch_A_01";
+  s.place = {17.2f, 112.3f, -23.0f};
+  s.plug = 0x1234abcdu;
+  s.on = true;
+  h.receive(1, s, kChannelSession);
+  DungeonEvent e;
+  e.scene = "DodongoCavern";
+  e.name = "DodongoCavern_Gimmick_RoomA_Door";
+  h.receive(1, e, kChannelSession);
+  CHECK(messages_to<SwitchState>(h, 2).size() == 1);
+  CHECK(messages_to<SwitchState>(h, 3).empty());  // still loading the cavern
+  // Player 3's game was loading the cavern: its first sample there comes half a second later.
+  h.clear();
+  h.now += 500'000;
+  h.receive(3, sample_in("DodongoCavern"), kChannelPlayerSamples);
+  REQUIRE(messages_to<SwitchState>(h, 3).size() == 1);
+  CHECK(messages_to<SwitchState>(h, 3).front().player_number == 1);
+  CHECK(messages_to<DungeonEvent>(h, 3).size() == 1);
+  CHECK(messages_to<SwitchState>(h, 2).empty());  // it had it
+  CHECK(messages_to<SwitchState>(h, 1).empty());  // never back to the sender
+  CHECK(h.session.stats().scene_relay_replayed == 2);
+  // Once only, even back out and in within the second.
+  h.clear();
+  h.receive(3, sample_in("DeathMountainTrail"), kChannelPlayerSamples);
+  h.receive(3, sample_in("DodongoCavern"), kChannelPlayerSamples);
+  CHECK(messages_to<SwitchState>(h, 3).empty());
+  // Player 4 comes past the second: not kept.
+  h.clear();
+  h.now += 600'000;
+  h.receive(4, sample_in("DodongoCavern"), kChannelPlayerSamples);
+  CHECK(messages_to<SwitchState>(h, 4).empty());
+  CHECK(messages_to<DungeonEvent>(h, 4).empty());
+}
+
+TEST_CASE("fix-scene-relay-order-0143: a host's save load forgets the kept switches") {
+  ObjectHarness h;
+  h.receive(1, sample_in("DodongoCavern"), kChannelPlayerSamples);
+  h.receive(2, sample_in("DodongoCavern"), kChannelPlayerSamples);
+  h.receive(3, sample_in("DeathMountainTrail"), kChannelPlayerSamples);
+  h.clear();
+  SwitchState s;
+  s.scene = "DodongoCavern";
+  s.name = "Obj_StepSwitch_A_01";
+  s.place = {17.2f, 112.3f, -23.0f};
+  s.plug = 0x1234abcdu;
+  s.on = true;
+  h.receive(2, s, kChannelSession);
+  CHECK(messages_to<SwitchState>(h, 1).size() == 1);
+  h.receive(1, FlagReset{0, {flag(5, 0)}}, kChannelProgress);  // the host loaded a save
+  REQUIRE(h.session.stats().host_resets == 1);
+  h.clear();
+  h.now += 300'000;
+  h.receive(3, sample_in("DodongoCavern"), kChannelPlayerSamples);
+  CHECK(messages_to<SwitchState>(h, 3).empty());
+  CHECK(h.session.stats().scene_relay_replayed == 0);
+}
+
+TEST_CASE("fix-scene-relay-order-0143: a player who came in gets the switch, its sender never its own") {
+  ObjectHarness h;
+  h.receive(1, sample_in("DodongoCavern"), kChannelPlayerSamples);
+  SwitchState s;
+  s.scene = "DodongoCavern";
+  s.name = "Obj_StepSwitch_A_01";
+  s.place = {17.2f, 112.3f, -23.0f};
+  s.plug = 0x1234abcdu;
+  s.on = true;
+  h.clear();
+  h.receive(1, s, kChannelSession);
+  h.now += 300'000;
+  h.receive(2, sample_in("DodongoCavern"), kChannelPlayerSamples);
+  CHECK(messages_to<SwitchState>(h, 2).size() == 1);
+  // The sender itself, back in after a trip out: never its own.
+  h.clear();
+  h.receive(1, sample_in("DeathMountainTrail"), kChannelPlayerSamples);
+  h.receive(1, sample_in("DodongoCavern"), kChannelPlayerSamples);
+  CHECK(messages_to<SwitchState>(h, 1).empty());
+}
+
+TEST_CASE("fix-scene-relay-order-0143: a flood of Link sounds and effects never holds back a FLAG_SET") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.join(3, "Saria");
+  h.clear();
+  const LinkSound sound{0, "SE_Link_Sword_Swing"};
+  for (int i = 0; i < 300; ++i) h.receive(2, sound, channel_of(Message{sound}));
+  // Their own budget: 120 at once (bursts of twice cosmetic_per_second), the rest dropped and counted, none waits.
+  CHECK(messages_to<LinkSound>(h, 1).size() == 120);
+  CHECK(h.session.stats().rate_limited == 180);
+  CHECK(h.session.stats().rate_deferred == 0);
+  h.clear();
+  h.receive(2, FlagSet{0, {flag(5, 1)}}, kChannelProgress);
+  const auto flags = messages_to<FlagSet>(h, 1);
+  REQUIRE(flags.size() == 1);
+  CHECK(flags.front() == FlagSet{2, {flag(5, 1)}});
+  CHECK(h.session.stats().rate_deferred == 0);
+  // The flags' own budget is whole: 119 more reliable messages go at once.
+  h.clear();
+  for (int i = 0; i < 119; ++i) h.receive(2, TestPayload{static_cast<std::uint32_t>(i), {}}, kChannelSession);
+  CHECK(h.session.stats().rate_deferred == 0);
+  // Emotes share the sounds' budget, which is spent: dropped, not waiting.
+  h.receive(2, Emote{0, 5}, channel_of(Message{Emote{0, 5}}));
+  CHECK(h.session.stats().rate_deferred == 0);
+  CHECK(h.session.stats().rate_limited == 181);
 }
 
 namespace {
@@ -7805,6 +8359,48 @@ TEST_CASE("lobby: a muted player who restarts the game and comes back renamed wh
   h.clear();
   h.receive(4, Chat{0, "hello"}, kChannelSession);
   CHECK(all_to<Chat>(h, 1).size() == 1);
+}
+
+TEST_CASE("flag digest: the host's to everyone else, a guest's ask to the host only, one per 10 s (design-flag-heal-0142)") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.join(3, "Saria");
+  h.clear();
+  FlagDigest d{0, 0x1234u, 10, 0, {}};
+  d.buckets[5] = 77;
+  h.receive(2, d, kChannelProgress);  // a guest's digest: dropped
+  CHECK(h.sent.empty());
+  CHECK(h.session.stats().flag_digests_refused == 1);
+  h.receive(1, FlagDigestAsk{0, 0x1234u, {5}}, kChannelProgress);  // the host's ask: dropped
+  CHECK(h.sent.empty());
+  CHECK(h.session.stats().flag_digests_refused == 2);
+  h.receive(1, d, kChannelProgress);
+  CHECK(h.to(1).empty());
+  for (ConnectionId id : {2u, 3u}) {
+    const auto& got = h.to(id);
+    REQUIRE(got.size() == 1);
+    const auto* m = std::get_if<FlagDigest>(&got[0].message);
+    REQUIRE(m != nullptr);
+    CHECK(m->player_number == 1);
+    CHECK(m->buckets[5] == 77);
+    CHECK(got[0].channel == kChannelProgress);
+  }
+  h.clear();
+  h.receive(1, d, kChannelProgress);  // again at once: over the rate
+  CHECK(h.sent.empty());
+  CHECK(h.session.stats().flag_digests_limited == 1);
+  h.receive(3, FlagDigestAsk{0, 0x1234u, {5, 9}}, kChannelProgress);
+  CHECK(h.to(2).empty());
+  CHECK(h.to(3).empty());
+  const auto& asked = h.to(1);
+  REQUIRE(asked.size() == 1);
+  CHECK(std::get<FlagDigestAsk>(asked[0].message) == FlagDigestAsk{3, 0x1234u, {5, 9}});
+  h.clear();
+  h.now += 10'000'000;  // (the clock only: no tick, so nobody times out)
+  h.receive(1, d, kChannelProgress);  // 10 s later: relayed again
+  CHECK(h.to(2).size() == 1);
+  CHECK(h.session.stats().flag_digests_relayed == 3);
 }
 
 TEST_CASE("boss alive: the host's only, relayed to everyone else after its FLAG_RESET, never kept (row 159)") {
@@ -11567,4 +12163,217 @@ TEST_CASE("chat rate: both chats together, kChatLines in kChatWindowUs per playe
   h.clear();
   h.receive(1, Chat{0, "later"}, kChannelSession);
   CHECK(only_message_to<Chat>(h, 2) == Chat{1, "later"});
+}
+
+// fix-net-stall-drop-0143 (rows 615 646 690 701): the silence rule.
+TEST_CASE("a loading player is kept past the silence limit, up to the loading limit") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.receive(2, PlayerStatus{0, status::loading}, kChannelSession);
+  h.clear();
+  CHECK(h.session.silence_limit_us(2) == 30'000'000);
+  CHECK(h.session.silence_limit_us(1) == 10'000'000);
+  CHECK(h.session.transport_timeout_ms(2, 10'000) == 30'000);  // ENet follows
+  CHECK(h.session.transport_timeout_ms(1, 10'000) == 10'000);
+  for (int i = 0; i < 119; ++i) {   // 29.75 s
+    h.now += 250'000;
+    h.receive(1, Ping{h.now}, kChannelSession);
+    h.session.tick(h.now);
+    h.collect();
+  }
+  CHECK(h.dropped.empty());
+  h.now += 250'000;   // 30 s: a truly silent loader still leaves
+  h.receive(1, Ping{h.now}, kChannelSession);
+  h.session.tick(h.now);
+  h.collect();
+  CHECK(h.dropped == std::vector<ConnectionId>{2});
+}
+
+TEST_CASE("a player whose load ended has the plain silence limit again") {
+  Harness h;
+  h.join(1, "Link");
+  h.receive(1, PlayerStatus{0, status::loading}, kChannelSession);
+  h.receive(1, PlayerStatus{0, 0}, kChannelSession);
+  CHECK(h.session.silence_limit_us(1) == 10'000'000);
+  CHECK(h.session.transport_timeout_ms(1, 10'000) == 10'000);
+}
+
+TEST_CASE("a server round that came late: the wait is not the players' silence, a silent one still leaves") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.clear();
+  // Zelda is quiet for 9 s, then the server's thread stands still 15 s (all of Link's packets wait in the socket).
+  for (int i = 0; i < 36; ++i) {
+    h.now += 250'000;
+    h.receive(1, Ping{h.now}, kChannelSession);
+    h.session.tick(h.now);
+    h.collect();
+  }
+  CHECK(h.dropped.empty());
+  h.now += 15'000'000;
+  h.receive(1, Ping{h.now}, kChannelSession);   // read before the tick (EnetServer::service)
+  h.session.tick(h.now, 15'000'000, 0);
+  h.collect();
+  CHECK(h.dropped.empty());           // 24 s of silence, 15 of them the server's own
+  CHECK(h.session.player_count() == 2);
+  for (int i = 0; i < 3; ++i) {       // 9.75 s of her own silence
+    h.now += 250'000;
+    h.receive(1, Ping{h.now}, kChannelSession);
+    h.session.tick(h.now);
+    h.collect();
+  }
+  CHECK(h.dropped.empty());
+  h.now += 250'000;                   // 10 s of her own: she leaves at the limit
+  h.receive(1, Ping{h.now}, kChannelSession);
+  h.session.tick(h.now);
+  h.collect();
+  CHECK(h.dropped == std::vector<ConnectionId>{2});
+}
+
+TEST_CASE("a round under a second late forgives nothing") {
+  Harness h;
+  h.join(1, "Link");
+  h.clear();
+  h.now += 10'000'000;
+  h.session.tick(h.now, 999'999, 0);
+  h.collect();
+  CHECK(h.dropped == std::vector<ConnectionId>{1});
+}
+
+// fix-rejoin-scene-forgotten-0143: player 2, alone in a dungeon room, broke a pot, cut grass and killed an enemy,
+// then dropped. Its auto-rejoin keeps the same game in the same room (nothing loaded anew), so the room's state is
+// kept for drop_keep_us and a player who walks in later still finds it.
+namespace {
+
+struct DropHarness : Harness {
+  DropHarness() {
+    join(1, "Link", kHomePc);
+    join(2, "Zelda", kOtherPc);
+    receive(1, sample_in("Market"), kChannelPlayerSamples);
+    receive(2, sample_in("DekuTree"), kChannelPlayerSamples);
+    receive(2, broke("DekuTree", 0x11), kChannelSession);
+    receive(2, cut_at("DekuTree", 1), kChannelSession);
+    receive(2, present_in("DekuTree", {placed(7), placed(8)}), kChannelOwnership);
+    receive(2, ObjectRemove{0, placed(7), 0, RemoveReason::dead, {1, 2, 3}}, kChannelOwnership);
+    receive(2, present_in("DekuTree", {placed(8)}), kChannelOwnership);
+    clear();
+  }
+  // The clock runs on; player 1 (and the rejoiner, when given) keep talking.
+  void pass(std::uint64_t us, std::optional<ConnectionId> also = std::nullopt) {
+    for (std::uint64_t t = 0; t < us; t += 250'000) {
+      now += 250'000;
+      receive(1, Ping{now}, kChannelSession);
+      if (also) receive(*also, Ping{now}, kChannelSession);
+      session.tick(now);
+      collect();
+    }
+  }
+  // Player 1 walks into the room: what it is told about the room's past.
+  void walk_in() {
+    clear();
+    receive(1, sample_in("DekuTree"), kChannelPlayerSamples);
+    receive(1, present_in("DekuTree", {placed(7), placed(8)}), kChannelOwnership);
+  }
+  bool told_all() {
+    const auto kills = messages_to<ObjectRemove>(*this, 1);
+    return messages_to<WorldBreak>(*this, 1).size() == 1 && messages_to<GrassCut>(*this, 1).size() == 1 &&
+           kills.size() == 1 && kills[0].id == placed(7) && kills[0].reason == RemoveReason::dead;
+  }
+  bool told_none() {
+    return messages_to<WorldBreak>(*this, 1).empty() && messages_to<GrassCut>(*this, 1).empty() &&
+           messages_to<ObjectRemove>(*this, 1).empty();
+  }
+};
+
+}  // namespace
+
+TEST_CASE("a room left empty by a drop keeps its breaks, grass and kills for the rejoin and later entrants") {
+  DropHarness h;
+  const RejoinTokenBytes token = token_of(h, 2);
+  h.pass(10'250'000);  // player 2 silent: timed out
+  REQUIRE(h.session.player_count() == 1);
+  CHECK(h.session.stats().drop_kept == 1);
+  // Back by its auto-rejoin inside the window, in the same room.
+  h.pass(20'000'000);
+  rejoin_on(h, 9, "Zelda", kOtherPc, token);
+  REQUIRE(h.session.player_count() == 2);
+  h.receive(9, sample_in("DekuTree"), kChannelPlayerSamples);
+  CHECK(messages_to<WorldBreak>(h, 9).size() == 1);  // (its own game shows it already: a repeat it ignores)
+  h.receive(9, present_in("DekuTree", {placed(8)}), kChannelOwnership);
+  h.walk_in();
+  CHECK(h.told_all());
+  // The window over, nothing is forgotten while players are in the room.
+  h.pass(120'000'000, 9);
+  CHECK(h.session.stats().drop_kept_forgotten == 0);
+  h.receive(1, sample_in("Market"), kChannelPlayerSamples);
+  h.receive(9, sample_in("Market"), kChannelPlayerSamples);  // both walk out: the games load it anew
+  h.walk_in();
+  CHECK(h.told_none());
+}
+
+TEST_CASE("a rejoin that replaces its quiet connection keeps the room too, and a later entrant is told") {
+  DropHarness h;
+  h.pass(1'500'000);  // quiet long enough for a takeover, not yet timed out
+  rejoin_on(h, 9, "Zelda", kOtherPc, token_of(h, 2));
+  REQUIRE(h.session.stats().rejoined == 1);
+  CHECK(h.session.stats().drop_kept == 1);
+  h.receive(9, sample_in("Market"), kChannelPlayerSamples);  // the rejoiner came back elsewhere
+  h.walk_in();
+  CHECK(h.told_all());
+}
+
+TEST_CASE("a dropped player's room stays kept when the others in it walk out before the rejoin") {
+  DropHarness h;
+  h.receive(1, sample_in("DekuTree"), kChannelPlayerSamples);  // player 1 is in the room too when player 2 drops
+  h.pass(10'250'000);
+  REQUIRE(h.session.player_count() == 1);
+  CHECK(h.session.stats().drop_kept == 1);
+  h.receive(1, sample_in("Market"), kChannelPlayerSamples);  // walks out: player 2's game still shows the room
+  h.walk_in();
+  CHECK(h.told_all());
+  h.receive(1, sample_in("Market"), kChannelPlayerSamples);
+  h.pass(120'000'000);  // nobody back in the window: forgotten
+  CHECK(h.session.stats().drop_kept_forgotten == 1);
+  h.walk_in();
+  CHECK(h.told_none());
+}
+
+TEST_CASE("a plain leave still forgets the empty room at once") {
+  DropHarness h;
+  h.session.disconnected(2, h.now);  // its game closed the connection: a leave
+  h.collect();
+  CHECK(h.session.stats().drop_kept == 0);
+  h.walk_in();
+  CHECK(h.told_none());
+}
+
+TEST_CASE("a dropped player's room is forgotten when nobody comes back in the window") {
+  DropHarness h;
+  h.pass(10'250'000);
+  REQUIRE(h.session.player_count() == 1);
+  h.pass(119'000'000);
+  CHECK(h.session.stats().drop_kept_forgotten == 0);
+  h.pass(1'500'000);
+  CHECK(h.session.stats().drop_kept_forgotten == 1);
+  h.walk_in();
+  CHECK(h.told_none());
+}
+
+TEST_CASE("drop_keep_us 0 forgets a dropped player's room at once, as a leave") {
+  SessionConfig off;
+  off.drop_keep_us = 0;
+  Harness h(off);
+  h.join(1, "Link", kHomePc);
+  h.join(2, "Zelda", kOtherPc);
+  h.receive(2, sample_in("DekuTree"), kChannelPlayerSamples);
+  h.receive(2, broke("DekuTree", 0x11), kChannelSession);
+  h.now += 6'000'000;
+  h.session.disconnected(2, h.now);  // silent long enough: timed out
+  h.collect();
+  CHECK(h.session.stats().drop_kept == 0);
+  h.clear();
+  h.receive(1, sample_in("DekuTree"), kChannelPlayerSamples);
+  CHECK(messages_to<WorldBreak>(h, 1).empty());
 }

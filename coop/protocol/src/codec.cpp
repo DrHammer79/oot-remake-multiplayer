@@ -2567,6 +2567,63 @@ Error decode_body(Reader& r, OcarinaBend& m) {
   return check_ocarina_bend(m);
 }
 
+Error check_flag_digest(const FlagDigest& m) {
+  return valid_player_or_self(m.player_number) ? Error::none : Error::bad_value;
+}
+
+Error encode_body(const FlagDigest& m, Writer& w) {
+  COOP_TRY(check_flag_digest(m));
+  w.u8(m.player_number);
+  w.u32(m.list_id);
+  w.u16(m.count);
+  w.u64(m.held);
+  for (const std::uint32_t b : m.buckets) w.u32(b);
+  return Error::none;
+}
+
+Error decode_body(Reader& r, FlagDigest& m) {
+  m = FlagDigest{};
+  COOP_READ(r.u8(m.player_number));
+  COOP_READ(r.u32(m.list_id));
+  COOP_READ(r.u16(m.count));
+  COOP_READ(r.u64(m.held));
+  for (std::uint32_t& b : m.buckets) COOP_READ(r.u32(b));
+  return check_flag_digest(m);
+}
+
+Error check_flag_digest_ask(const FlagDigestAsk& m) {
+  if (!valid_player_or_self(m.player_number) || m.buckets.empty() || m.buckets.size() > kFlagDigestBuckets) {
+    return Error::bad_value;
+  }
+  std::uint64_t seen = 0;
+  for (const std::uint8_t b : m.buckets) {
+    if (b >= kFlagDigestBuckets || (seen & (std::uint64_t{1} << b)) != 0) return Error::bad_value;
+    seen |= std::uint64_t{1} << b;
+  }
+  return Error::none;
+}
+
+Error encode_body(const FlagDigestAsk& m, Writer& w) {
+  COOP_TRY(check_flag_digest_ask(m));
+  w.u8(m.player_number);
+  w.u32(m.list_id);
+  w.u8(static_cast<std::uint8_t>(m.buckets.size()));
+  for (const std::uint8_t b : m.buckets) w.u8(b);
+  return Error::none;
+}
+
+Error decode_body(Reader& r, FlagDigestAsk& m) {
+  m = FlagDigestAsk{};
+  std::uint8_t n = 0;
+  COOP_READ(r.u8(m.player_number));
+  COOP_READ(r.u32(m.list_id));
+  COOP_READ(r.u8(n));
+  if (n == 0 || n > kFlagDigestBuckets) return Error::bad_value;
+  m.buckets.resize(n);
+  for (std::uint8_t& b : m.buckets) COOP_READ(r.u8(b));
+  return check_flag_digest_ask(m);
+}
+
 Error check_voice_frame(const VoiceFrame& m) {
   if (!valid_player_or_self(m.player_number) || (m.flags & ~voice::end) != 0) return Error::bad_value;
   const bool end = (m.flags & voice::end) != 0;
@@ -2926,6 +2983,35 @@ Error decode_body(Reader& r, DoorPlay& m) {
   COOP_READ(r.u64(m.placement));
   COOP_READ(r.u32(m.command));
   return check_door_play(m);
+}
+
+// PICKUP_SHARE: u8 player, u32 epoch (not 0), u32 seq, u8 kind (below kPickupShareKinds), u16 amount (1 to 1000).
+Error check_pickup_share(const PickupShare& m) {
+  if (!valid_player_or_self(m.player_number) || m.epoch == 0 || m.kind >= kPickupShareKinds || m.amount == 0 ||
+      m.amount > kMaxPickupShareAmount) {
+    return Error::bad_value;
+  }
+  return Error::none;
+}
+
+Error encode_body(const PickupShare& m, Writer& w) {
+  COOP_TRY(check_pickup_share(m));
+  w.u8(m.player_number);
+  w.u32(m.epoch);
+  w.u32(m.seq);
+  w.u8(m.kind);
+  w.u16(m.amount);
+  return Error::none;
+}
+
+Error decode_body(Reader& r, PickupShare& m) {
+  m = PickupShare{};
+  COOP_READ(r.u8(m.player_number));
+  COOP_READ(r.u32(m.epoch));
+  COOP_READ(r.u32(m.seq));
+  COOP_READ(r.u8(m.kind));
+  COOP_READ(r.u16(m.amount));
+  return check_pickup_share(m);
 }
 
 Error encode_body(const StoryEnd& m, Writer& w) {
@@ -4822,6 +4908,8 @@ MessageType type_of(const Message& message) {
       MessageType::hv_score,
       MessageType::ocarina_bend,
       MessageType::story_end, MessageType::whisper,
+      MessageType::flag_digest, MessageType::flag_digest_ask,
+      MessageType::pickup_share,
   };
   static_assert(std::size(kTypes) == std::variant_size_v<Message>);
   return kTypes[message.index()];
@@ -4943,9 +5031,12 @@ std::string type_name(std::uint16_t type) {
     case MessageType::side_set: return "SIDE_SET";
     case MessageType::hv_score: return "HV_SCORE";
     case MessageType::emote: return "EMOTE";
+    case MessageType::flag_digest: return "FLAG_DIGEST";
+    case MessageType::flag_digest_ask: return "FLAG_DIGEST_ASK";
     case MessageType::player_name: return "PLAYER_NAME";
     case MessageType::story_end: return "STORY_END";
     case MessageType::whisper: return "WHISPER";
+    case MessageType::pickup_share: return "PICKUP_SHARE";
   }
   return "type " + std::to_string(type);
 }
@@ -4970,6 +5061,8 @@ std::uint8_t channel_of(MessageType type) {
     case MessageType::flag_snapshot:
     case MessageType::host:
     case MessageType::boss_alive:
+    case MessageType::flag_digest:
+    case MessageType::flag_digest_ask:
       return kChannelProgress;
     case MessageType::object_sample:
     case MessageType::world_move:
@@ -5027,6 +5120,7 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::player_life:
     case MessageType::chat:
     case MessageType::whisper:
+    case MessageType::pickup_share:
     case MessageType::join_partner:
     case MessageType::player_equip:
     case MessageType::time_of_day:
@@ -5087,6 +5181,8 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::flag_snapshot:
     case MessageType::host:
     case MessageType::boss_alive:
+    case MessageType::flag_digest:
+    case MessageType::flag_digest_ask:
       return channel == kChannelProgress;
     case MessageType::player_sample:
     case MessageType::player_pose:
@@ -5181,6 +5277,7 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::player_life:
     case MessageType::chat:
     case MessageType::whisper:
+    case MessageType::pickup_share:
     case MessageType::player_sample:
     case MessageType::player_pose:
     case MessageType::player_ride:
@@ -5193,6 +5290,8 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::flag_state:
     case MessageType::flag_reset:
     case MessageType::flag_snapshot:
+    case MessageType::flag_digest:
+    case MessageType::flag_digest_ask:
     case MessageType::player_equip:
     case MessageType::object_present:
     case MessageType::handover_state:
@@ -5309,7 +5408,9 @@ auto* player_field(M& message) {
                       std::is_same_v<T, FormMoves> || std::is_same_v<T, KillCredit> ||
                       std::is_same_v<T, HorseHit> || std::is_same_v<T, PossessAsk> ||
                       std::is_same_v<T, PossessState> || std::is_same_v<T, PlayerName> ||
-                      std::is_same_v<T, Whisper>) {
+                      std::is_same_v<T, Whisper> ||
+                      std::is_same_v<T, FlagDigest> || std::is_same_v<T, FlagDigestAsk> ||
+                      std::is_same_v<T, PickupShare>) {
           field = &m.player_number;
         }
       },
@@ -5408,6 +5509,7 @@ Error decode(std::span<const std::uint8_t> bytes, Message& out) {
     case MessageType::player_status: return decode_as<PlayerStatus>(body, out);
     case MessageType::chat: return decode_as<Chat>(body, out);
     case MessageType::whisper: return decode_as<Whisper>(body, out);
+    case MessageType::pickup_share: return decode_as<PickupShare>(body, out);
     case MessageType::player_sample: return decode_as<PlayerSample>(body, out);
     case MessageType::test_payload: return decode_as<TestPayload>(body, out);
     case MessageType::join_partner: return decode_as<JoinPartner>(body, out);
@@ -5418,6 +5520,8 @@ Error decode(std::span<const std::uint8_t> bytes, Message& out) {
     case MessageType::ocarina_note: return decode_as<OcarinaNote>(body, out);
     case MessageType::ocarina_sound: return decode_as<OcarinaSound>(body, out);
     case MessageType::ocarina_bend: return decode_as<OcarinaBend>(body, out);
+    case MessageType::flag_digest: return decode_as<FlagDigest>(body, out);
+    case MessageType::flag_digest_ask: return decode_as<FlagDigestAsk>(body, out);
     case MessageType::link_sound: return decode_as<LinkSound>(body, out);
     case MessageType::link_effect: return decode_as<LinkEffect>(body, out);
     case MessageType::player_look: return decode_as<PlayerLook>(body, out);

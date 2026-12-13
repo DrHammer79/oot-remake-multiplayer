@@ -26,6 +26,7 @@ add_executable(coop_tests
   net/small_path_test.cpp
   net/lag_path_test.cpp
   net/encrypt_loopback_test.cpp
+  net/late_round_test.cpp
   presence/presence_test.cpp
   presence/show_delay_test.cpp
   voice/jitter_test.cpp
@@ -37,6 +38,7 @@ add_executable(coop_tests
   host/mirror_shield_test.cpp
   host/as_vars_test.cpp
   host/flags_test.cpp
+  host/flag_digest_test.cpp
   host/flag_watcher_test.cpp
   host/game_flags_test.cpp
   host/flag_events_test.cpp
@@ -187,6 +189,7 @@ add_executable(coop_tests
   lichii/rogue_effects_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_effects.cpp
   lichii/ngplus_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_ngplus_rules.cpp
   lichii/live_events_test.cpp
+  lichii/event_keep_test.cpp
   lichii/presence_gates_test.cpp
   lichii/logic_probe_test.cpp
   lichii/move_probe_test.cpp
@@ -195,6 +198,7 @@ add_executable(coop_tests
   lichii/scrubs_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_scrubs.cpp
   lichii/cheat_items_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_cheat_items.cpp
   lichii/cheat_give_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_cheat_give.cpp
+  lichii/rogue_kit_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_kit.cpp
   lichii/heart_restore_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_heart_restore.cpp
   # These hook files have no emulator code, so they are tested on their own.
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss.cpp
@@ -264,6 +268,7 @@ add_executable(coop_tests
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_race_mode.cpp
   lichii/switch_stand_mode_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_switch_stand_mode.cpp
   lichii/pause_world_mode_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_pause_world_mode.cpp
+  lichii/pickup_share_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_pickup_share.cpp
   lichii/hv_mode_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_hv_mode.cpp
   lichii/hv_side_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_hv_side.cpp
   lichii/hv_spirit_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_hv_spirit.cpp
@@ -310,6 +315,7 @@ target_sources(coop_tests PRIVATE hookshot/module_test.cpp hookshot/draw_test.cp
   hookshot/chat_log_view_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_chat_log.cpp
   hookshot/window_brand_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_window_brand.cpp
   hookshot/local_pace_test.cpp
+  hookshot/scene_flow_test.cpp
   hookshot/kit_restart_test.cpp
   hookshot/title_menu_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_title_menu.cpp
   hookshot/pause_menu_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_pause_menu.cpp

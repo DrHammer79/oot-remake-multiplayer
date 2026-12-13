@@ -363,11 +363,20 @@ const char* PhaseName(Sync::Phase phase);
 // known and Link is in no boss room, the names of CoopDungeon::NotShared() flags that are
 // still set are given back to be cleared (0) in this game. Inside a boss room they are left
 // alone (a real fight). Pure: the hook reads and writes the flags.
+// fix-boss-intro-unmade-0143: an arena floor flag (DodongoCavern_BossGroundChange, FireTemple_BossGroundChange) is
+// left alone while its boss's own appear flag is set in this save (our own fight is on: the room makes the boss from
+// that flag; the boss's death sets it back to 0). And in a session (`session`), the save a co-op build left with a
+// boss's intro played and the boss never made (the intro flow asked alone, Director::Join before this fix) gets that
+// played flag back to 0, so the room's appear asker is there again and the door makes the boss: only where the
+// room's logic deletes its asker by that flag (IntroMends: Fire Temple room 26, Volvagia), the boss's own appear
+// flag 0 and its death not played (neither its death setting nor its death flow alone).
 class StaleBossFlags {
 public:
     std::vector<std::string_view> Check(const std::optional<std::string>& scene,
                                         const std::optional<Vec>& position,
-                                        const std::function<bool(std::string_view)>& is_set);
+                                        const std::function<bool(std::string_view)>& is_set, bool session = false);
+    // Whether `name` (one Check gave) is an intro's played flag put back, not an old build's shared flag.
+    static bool IsIntroMend(std::string_view name);
 
 private:
     std::optional<std::string> scene_;
@@ -422,7 +431,8 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
 void OnEvent(const coop::net::Event& event);
 // The host loaded a save (FLAG_RESET): the fights this session knew (beaten bosses, the heart
 // container's answer and cap, an intro in progress) are forgotten, as on a disconnect.
-void ForgetFights();
+// guest: the host's FLAG_RESET taken as a guest (deaths told after it came in stay: Record::MarkReset).
+void ForgetFights(bool guest);
 
 // For /teleport (coop_teleport.h), present thread:
 // - our boss fight runs (its intro, fight or outro phase);

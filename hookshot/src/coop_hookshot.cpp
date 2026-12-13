@@ -66,6 +66,7 @@
 #include "coop_i18n.h"
 #include "coop_mod_share.h"
 #include "coop_native_ui.h"
+#include "coop_nav_lock.h"
 #include "coop_party_hud.h"
 #include "coop_race_mode.h"
 #include "coop_save.h"
@@ -96,6 +97,7 @@
 #include "coop_heroes_villains_game.h"
 #include "coop_hv_side_game.h"
 #include "coop_hv_spirit_game.h"
+#include "coop_rogue_module.h"
 #include "coop_horse_hit.h"
 #include "coop_pvp_stun_game.h"
 #include "coop_enemy_forms_game.h"
@@ -182,6 +184,7 @@
 #include "coop_pause.h"
 #include "coop_pause_tab.h"
 #include "coop_pause_world.h"
+#include "coop_scene_flow.h"
 #include "coop_ui_heap.h"
 #include "coop_event_run.h"
 #include "coop_longshot_settings.h"
@@ -1586,6 +1589,7 @@ CoopHostMenu::Menu& HostMenu() {
         h.ngplus_level = [] { return CoopNgPlus::Level(); };  // (Navi) New Game+ for our server
         h.password_changed = [](const std::string& password) { CoopHook::SetJoinPassword(password); };
         h.log = [](const std::string& line) { LOG_INFO(Core, "{}", line); };
+        h.warn = [](const std::string& line) { LOG_WARNING(Core, "{}", line); };
         h.default_name = [] {
             const auto ini = CoopFiles::CoopIni();
             std::vector<std::string> errors;
@@ -2912,7 +2916,8 @@ bool TypeKey(std::uint32_t vk, bool repeat) {
     }
     const bool taken = g_box.Key(vk, repeat);
     if (auto text = g_box.TakeSend()) {
-        g_box.Sent(CoopHook::SendTypedChat(*text));   // (not sent: the chat's notice says why, and the log)
+        // (Trial of Courage P0: /trial with LICHII_COOP_TRIAL_DEV=1 only, done here; anything else as before)
+        g_box.Sent(CoopRogueModule::OnChat(*text) || CoopHook::SendTypedChat(*text));   // (not sent: the notice says why)
     }
     return taken;
 }
@@ -3329,6 +3334,7 @@ void Frame(void* ctx, int site) {
         CoopModsRuntime::Frame();
         CoopVoiceGameMic::Poll();   // (row 229) Longshot's Insert-menu microphone, for the voice's Default
         CoopPause::Tick();   // the Multiplayer tab's follow-ups, also while the menu is closed
+        CoopRogueModule::Frame();   // (Trial of Courage P0: LICHII_COOP_TRIAL_DEV=1 only; else returns at once)
         TestState();         // (LICHII_COOP_TEST_STATE=1 only)
         CoopLook::Frame();   // a look chosen in the pause menu, once it closed
         NaviGlowFrame();     // (row 316) each Navi's halo in her player's glow, for patch 0054's wrap
@@ -3382,6 +3388,14 @@ void Frame(void* ctx, int site) {
             }
             CoopNativeUi::SetSceneLoading(loading);
             CoopEventRun::Frame();   // design-pause-run-v2: the kept latch sees every load's start and end
+            {   // rows 860 890 (coop_scene_flow.h): the scene flow for the to-title gates, and the game patch 0090's count
+                static const std::uint32_t control_hash = coop::host::flag_hash("Sequence_ControlInEvent");
+                static const std::uint32_t on_event_hash = coop::host::flag_hash("ChangeBancOnEvent");
+                const bool waits = coop::host::GameFlags(memory).get_enum(control_hash) ==
+                                   std::optional<std::uint32_t>(on_event_hash);
+                CoopSceneFlow::SetFlow(CoopSceneFlow::Flow{loading, waits});
+                CoopSceneFlow::PollGuard();
+            }
             // party-hud-crash-c126-6: the title's menu up is no play scene either (a title reached from play by the pause
             // menu's Title Screen has no scene load: the HUD and panel screens co-op knew are freed under it).
             static bool title_said = false;
@@ -4463,6 +4477,17 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
                 if (said.fetch_add(1) < 8) {
                     LOG_INFO(Core, "coop: pause world: the map change event {} is refused while the world runs under a "
                                    "menu (asked again once the menu shuts; said 8 times at most)", name);
+                }
+                x[0] = 0;
+                return 1;
+            }
+            // rows 860 890 (coop_scene_flow.h): once our drive back to the title pressed Title Screen, no map change event
+            // starts under the way to the title (the game's scene flow would delete the map in the middle of its load).
+            if (named && CoopSceneFlow::RefuseMapChangeToTitle(name, CoopPauseTab::ToTitlePhase())) {
+                static std::atomic<int> said{0};
+                if (said.fetch_add(1) < 8) {
+                    LOG_INFO(Core, "coop: scene flow: the map change event {} is refused: the way back to the title has "
+                                   "pressed Title Screen (said 8 times at most)", name);
                 }
                 x[0] = 0;
                 return 1;
@@ -6284,6 +6309,15 @@ COOP_HOOKSHOT_EXPORT int hos_coop_menu_mouse_held(void) noexcept {
     static CoopBoundary::Site site{"hos_coop_menu_mouse_held"};
     return CoopExportGuard::Guard(site, static_cast<int>(0), [&]() -> int {
         return g_on && CoopTitle::MenuMouseHeld() ? 1 : 0;
+    });
+}
+// The local co-op seats (Npad No.2-4) held while co-op drives a whole-game menu run for the player (the title's load
+// after a join, the way back to the title; coop_nav_lock.h SeatsHeld, never past its cap): Longshot patch 0091 /
+// patches-v4 0053 ask at each seat's pad read. 1 = held, the seats' buttons and sticks give the game nothing.
+COOP_HOOKSHOT_EXPORT int hos_coop_seats_held(void) noexcept {
+    static CoopBoundary::Site site{"hos_coop_seats_held"};
+    return CoopExportGuard::Guard(site, static_cast<int>(0), [&]() -> int {
+        return g_on && CoopNavLock::SeatsHeld(CoopGameClock::NowMs()) ? 1 : 0;
     });
 }
 // Drawing over the picture (hos_coop_draw.h), on Hookshot's render thread.

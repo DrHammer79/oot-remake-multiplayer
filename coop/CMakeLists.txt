@@ -44,6 +44,7 @@ target_link_libraries(coop_presence PUBLIC coop_protocol PRIVATE coop_warnings)
 add_library(coop_host STATIC
   host/src/flags.cpp
   host/src/flag_census.cpp
+  host/src/flag_digest.cpp
   host/src/flag_watcher.cpp
   host/src/game_flags.cpp
   host/src/game_flag_events.cpp

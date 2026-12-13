@@ -493,6 +493,8 @@ bool WorldRuns() noexcept;
 bool OurInputOff() noexcept;
 // fix-tp-event: RefuseMapChangeUnderMenu(event_name, WorldRuns()), for the request wrap. Any thread.
 bool RefuseMapChangeNow(std::string_view event_name) noexcept;
+// The menu kind in front as the screen update last saw it (OurInputOff's), for log lines (coop_scene_flow.h). Any thread.
+MenuKind RunsKind() noexcept;
 // The ocarina's notes screen among `screens` (patch 0018's running screens, CoopMapPage::Menu::screens): OcarinaShows
 // on each screen's vtable and state, read from the game. Any thread.
 bool OcarinaOpen(const std::uint64_t* screens, std::uint32_t count) noexcept;

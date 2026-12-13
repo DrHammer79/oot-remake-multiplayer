@@ -7732,7 +7732,7 @@ TEST_CASE("objects: a web whose burn never takes is broken as before") {
     CHECK(plays.empty());
 }
 
-TEST_CASE("objects: a copy dead here whose owner still lives after the resends is counted once") {
+TEST_CASE("objects: a copy dead here whose owner still lives after the resends and a refused claim is counted once") {
     Sync sync;
     Tick(sync, 0, {Enemy(0x100, 0x11, 2)});
     const proto::ObjectId id = *sync.IdOf(0x100);
@@ -7740,9 +7740,12 @@ TEST_CASE("objects: a copy dead here whose owner still lives after the resends i
     Tick(sync, 10 * kMs, {Enemy(0x100, 0x11, 2)});
     Tick(sync, 20 * kMs, {Enemy(0x100, 0x11, 0)});
     Tick(sync, 130 * kMs, {Enemy(0x100, 0x11, 0)});
-    for (const std::uint64_t t : {1200, 2300, 3400, 4500}) {
+    // fix-lost-kill-split-0143: after the resends the death is claimed (3400); counted only when the owner still
+    // shows life kClaimWaitUs after it (the server refused), and once.
+    for (const std::uint64_t t : {1200, 2300, 3400, 4500, 5600, 6700}) {
         sync.Receive(OwnerSample(id, 2, t * kMs, 0.0f, 2, "Wait"));
         CHECK(Tick(sync, t * kMs, {Enemy(0x100, 0x11, 0)}).writes.empty());
+        if (t == 4500) CHECK(sync.SplitKills() == 0);
     }
     CHECK(sync.SplitKills() == 1);
 }
@@ -10323,6 +10326,90 @@ TEST_CASE("objects: a boss part another game killed that our copy refused dies b
     CHECK(copy.Removes() == std::vector<std::uint64_t>{0x200});
 }
 
+TEST_CASE("objects: a boss is named from the step its part's death is decided here, before a walk reads it at 0 (rows 257/258, 865)") {
+    // fix-jabu-jellyfish-unstick-crash-0143: the owner's next phase comes right behind its part's death. Named only once
+    // a walk read the part at 0 (after the game's Life step ran), the boss took that phase on the step between, and
+    // her Unstick reached the dying jellyfish (a null ModelBind: rows 257/258, 739, 761, 764, 776, 794, 865).
+    const std::string kBoss = "Enemy_DungeonBoss_Barinade";
+    const std::string kJelly = "Enemy_DungeonBoss_Barinade_Jellyfish";
+    {
+        // Its life given to its own Life step (the replayed killing hit refused).
+        Sync copy;
+        copy.SetHurt(true);
+        const auto walk = [&](std::int32_t jelly_life) {
+            return std::vector<Seen>{Enemy(0x100, 0x11, 20, 0.0f, kBoss), Enemy(0x200, 0x12, jelly_life, 1.0f, kJelly)};
+        };
+        Tick(copy, 0, walk(1));
+        const proto::ObjectId boss = *copy.IdOf(0x100);
+        const proto::ObjectId jelly = *copy.IdOf(0x200);
+        Own(copy, boss, 2, 1);
+        Own(copy, jelly, 2, 1);
+        for (const std::uint64_t stamp : {std::uint64_t{0}, Sync::kZeroLastUs}) {
+            auto zero = LifeSample(jelly, 0, 1);
+            zero.state.time.server_time_us = stamp;
+            copy.Receive(zero);
+        }
+        auto step = Tick(copy, 100 * kMs, walk(1));
+        REQUIRE(step.writes.size() == 1);
+        CHECK_FALSE(step.writes[0].direct);
+        // The replayed killing hit (its owner's death): named from this step too (review), while it reads 1.
+        CHECK(copy.BossesWithPartsDying() == std::vector<std::uint64_t>{0x100});
+        step = Tick(copy, 600 * kMs, walk(1));
+        REQUIRE(step.writes.size() == 1);
+        CHECK(step.writes[0].direct);
+        // Given: named on this very step, while the part still reads 1.
+        CHECK(copy.BossesWithPartsDying() == std::vector<std::uint64_t>{0x100});
+        Tick(copy, 700 * kMs, walk(1));
+        CHECK(copy.BossesWithPartsDying() == std::vector<std::uint64_t>{0x100});
+        // Then read at 0: still named (its death here).
+        Tick(copy, 800 * kMs, walk(0));
+        CHECK(copy.BossesWithPartsDying() == std::vector<std::uint64_t>{0x100});
+        // Gone (off the walk): no longer.
+        Tick(copy, 900 * kMs, {Enemy(0x100, 0x11, 20, 0.0f, kBoss)});
+        CHECK(copy.BossesWithPartsDying().empty());
+    }
+    {
+        // A given death its game never ran (it stays at 1): named kPartDyingUs at most.
+        Sync copy;
+        copy.SetHurt(true);
+        const auto walk = std::vector<Seen>{Enemy(0x100, 0x11, 20, 0.0f, kBoss), Enemy(0x200, 0x12, 1, 1.0f, kJelly)};
+        Tick(copy, 0, walk);
+        const proto::ObjectId jelly = *copy.IdOf(0x200);
+        Own(copy, *copy.IdOf(0x100), 2, 1);
+        Own(copy, jelly, 2, 1);
+        for (const std::uint64_t stamp : {std::uint64_t{0}, Sync::kZeroLastUs}) {
+            auto zero = LifeSample(jelly, 0, 1);
+            zero.state.time.server_time_us = stamp;
+            copy.Receive(zero);
+        }
+        Tick(copy, 100 * kMs, walk);
+        Tick(copy, 600 * kMs, walk);
+        CHECK(copy.BossesWithPartsDying() == std::vector<std::uint64_t>{0x100});
+        Tick(copy, 600 * kMs + kPartDyingUs - kMs, walk);
+        CHECK(copy.BossesWithPartsDying() == std::vector<std::uint64_t>{0x100});
+        Tick(copy, 600 * kMs + kPartDyingUs, walk);
+        CHECK(copy.BossesWithPartsDying().empty());
+    }
+    {
+        // Its owner's dead remove, its life written to 0 here (no refused replay first): named from that step.
+        Sync copy;
+        copy.SetHurt(true);
+        const auto walk = std::vector<Seen>{Enemy(0x100, 0x11, 20, 0.0f, kBoss), Enemy(0x200, 0x12, 1, 1.0f, kJelly)};
+        Tick(copy, 0, walk);
+        const proto::ObjectId jelly = *copy.IdOf(0x200);
+        Own(copy, *copy.IdOf(0x100), 2, 1);
+        Own(copy, jelly, 2, 1);
+        Tick(copy, 100 * kMs, walk);
+        CHECK(copy.BossesWithPartsDying().empty());
+        copy.Receive(proto::ObjectRemove{2, jelly, 1, proto::RemoveReason::dead, {}});
+        const auto step = Tick(copy, 200 * kMs, walk);
+        REQUIRE(step.writes.size() == 1);
+        CHECK(step.writes[0].address == 0x200);
+        CHECK(step.writes[0].life == 0);
+        CHECK(copy.BossesWithPartsDying() == std::vector<std::uint64_t>{0x100});
+    }
+}
+
 TEST_CASE("objects: a boss whose part is dying here is named until the part is gone (fix-discord-u16-b1)") {
     // run cf386d5d: our last phase-2 jellyfish was read at life 0 here and Barinade's copy took her owner's Phase3
     // 5 lines later; her Unstick then ran over the jellyfish the game deleted meanwhile (a null ModelBind).
@@ -11965,5 +12052,94 @@ TEST_CASE("objects: a boss copy takes its owner's life 0 as a death only once it
         auto c = make("Enemy_Stalchild");
         c->Send(0, 1000 * kMs);
         CHECK(c->Dead());
+    }
+}
+
+TEST_CASE("objects: fix-lost-kill-split-0143, after the resends our copy's death goes to the server for everyone") {
+    Sync copy;
+    copy.SetHurt(true);
+    Tick(copy, 0, {Enemy(0x100, 0x11, 2)});
+    const proto::ObjectId id = *copy.IdOf(0x100);
+    Own(copy, id, 2, 1);
+    copy.Receive(LifeSample(id, 2, 2));
+    Tick(copy, 100 * kMs, {Enemy(0x100, 0x11, 2)});
+    // Our own hit kills our copy.
+    Seen hit = Enemy(0x100, 0x11, 0);
+    hit.own_hit = true;
+    Tick(copy, 200 * kMs, {hit});
+    // The owner's samples keep showing life 2: the hit goes again, then the kill claim.
+    std::vector<proto::ObjectRemove> claims;
+    std::size_t damages = 0;
+    std::uint64_t claim_at = 0;
+    for (std::uint64_t t = 300; t <= 4000; t += 100) {
+        copy.Receive(LifeSample(id, 2, 2));
+        const auto step = Tick(copy, t * kMs, {Enemy(0x100, 0x11, 0)});
+        damages += All<proto::Damage>(step).size();
+        for (const auto& r : All<proto::ObjectRemove>(step)) {
+            claims.push_back(r);
+            if (claim_at == 0) claim_at = t;
+        }
+        CHECK(step.writes.empty());  // never a revive on the killer's screen
+    }
+    CHECK(damages >= 2);  // the first DAMAGE and the resends
+    REQUIRE(claims.size() == 1);
+    CHECK(claims[0].id == id);
+    CHECK(claims[0].reason == proto::RemoveReason::dead);
+    CHECK(claims[0].epoch == 1);
+    CHECK(copy.SplitKills() == 0);
+    const auto notes = copy.TakeNotes();
+    CHECK(std::any_of(notes.begin(), notes.end(), [](const std::string& n) {
+        return n.find("(lost kill): its death sent for everyone") != std::string::npos;
+    }));
+    // The server refused it: the owner still shows life 2 s after the claim. Counted once, a problem line.
+    for (std::uint64_t t = 4100; t <= claim_at + 2600; t += 100) {
+        copy.Receive(LifeSample(id, 2, 2));
+        CHECK(All<proto::ObjectRemove>(Tick(copy, t * kMs, {Enemy(0x100, 0x11, 0)})).empty());
+    }
+    CHECK(copy.SplitKills() == 1);
+}
+
+TEST_CASE("objects: fix-lost-kill-split-0143, a DAMAGE for our enemy not on our walk is kept 2 s and given if it comes back") {
+    Sync owner;
+    owner.SetHurt(true);
+    Tick(owner, 0, {Enemy(0x100, 0x11, 4)});
+    const proto::ObjectId id = *owner.IdOf(0x100);
+    Own(owner, id, 1, 3);
+    Tick(owner, 100 * kMs, {Enemy(0x100, 0x11, 4)});
+    // It unloads (our Link left the room); the server still counts us its owner and passes a hit on.
+    Tick(owner, 200 * kMs, {});
+    Tick(owner, 300 * kMs, {});
+    proto::Damage d;
+    d.player_number = 2;
+    d.id = id;
+    d.epoch = 3;
+    d.amount = 2;
+    owner.Receive(d);
+    CHECK(Tick(owner, 400 * kMs, {}).writes.empty());
+    (void)owner.TakeNotes();
+    SUBCASE("back within 2 s and still ours: the hit is given") {
+        Tick(owner, 900 * kMs, {Enemy(0x100, 0x11, 4)});
+        Own(owner, id, 1, 3);
+        bool lowered = false;
+        for (std::uint64_t t = 1000; t <= 1600; t += 100) {
+            for (const auto& w : Tick(owner, t * kMs, {Enemy(0x100, 0x11, 4)}).writes) {
+                lowered = lowered || (w.address == 0x100 && w.hurt == 2);
+            }
+        }
+        CHECK(lowered);
+        const auto notes = owner.TakeNotes();
+        CHECK(std::any_of(notes.begin(), notes.end(), [](const std::string& n) {
+            return n.starts_with("a hit kept while our enemy was not here");
+        }));
+    }
+    SUBCASE("not back: dropped after 2 s with a problem line") {
+        Tick(owner, 2500 * kMs, {});
+        const auto notes = owner.TakeNotes();
+        CHECK(std::any_of(notes.begin(), notes.end(), [](const std::string& n) {
+            return n.starts_with("a hit for our enemy that was not here was lost");
+        }));
+        Tick(owner, 2600 * kMs, {Enemy(0x100, 0x11, 4)});
+        Own(owner, id, 1, 3);
+        CHECK(Tick(owner, 2700 * kMs, {Enemy(0x100, 0x11, 4)}).writes.empty());
     }
 }

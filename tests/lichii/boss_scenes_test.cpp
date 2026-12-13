@@ -672,11 +672,12 @@ TEST_CASE("boss scenes: row 361: nobody is moved past the door of a boss their g
     proto::BossScene start = a.Tick(at(in_room, 1, true), Took("Dm_InsideJabu_Jabu_BossIn"), 1'000'000).send.at(0);
     start.player_number = 1;
 
-    SUBCASE("during the intro: a joiner before the door sees the intro, and walks in itself") {
+    SUBCASE("during the intro: a joiner before the door gets a chat line, no intro, and walks in itself") {
         Director c;
         c.Receive(start);
         Actions out = c.Tick(at(before_door, 3), {}, 1'100'000);
-        CHECK(out.play == std::optional<std::string>("Dm_InsideJabu_Jabu_BossIn"));
+        CHECK_FALSE(out.play);  // fix-boss-intro-unmade-0143: no intro without the boss
+        REQUIRE(out.chat.size() == 1);
         CHECK_FALSE(out.move_to);
         CHECK(moved_log(out) == 1);
         CHECK_FALSE(c.Tick(at(before_door, 3), {}, 5'000'000).move_to);
@@ -709,6 +710,86 @@ TEST_CASE("boss scenes: row 361: nobody is moved past the door of a boss their g
         made.boss_made = false;  // read, and not there (gone or dead): no move
         CHECK_FALSE(c.Tick(made, {}, 40'000'000).move_to);
     }
+}
+
+TEST_CASE("boss scenes: fix-boss-intro-unmade-0143: no intro where our game has not made the boss, one chat line") {
+    // Fire Temple room 26 deletes its appear asker once HavePlayedEvent.Dm_FireTemple_BossIn is set and makes Volvagia
+    // only from her own appear flag: the intro flow asked alone left a save with the intro played and no boss.
+    constexpr std::uint8_t kVolvagia = 4;
+    const std::string fire = "FireTemple";
+    const auto* room = CoopBoss::RoomByIndex(kVolvagia);
+    REQUIRE(room != nullptr);
+    const Vec in_room{room->centre_x, room->y_low + 1.0f, room->centre_z};
+    const auto at = [&](std::uint8_t self, bool event = false) { return At(in_room, self, event, fire); };
+    // Her appear setting (the room asker's) is our game's start of her fight.
+    Director a;
+    Actions first = a.Tick(at(1, true), Took("SageOfFire_BossAppear"), 1'000'000);
+    REQUIRE(first.send.size() == 1);
+    CHECK(first.send[0].kind == proto::BossSceneKind::intro_start);
+    CHECK(a.phase(kVolvagia) == Phase::intro);
+    proto::BossScene start = first.send[0];
+    start.player_number = 1;
+
+    SUBCASE("boss not made (unread or read gone): no intro, one chat line naming the starter") {
+        Director c;
+        c.Receive(start);
+        Actions out = c.Tick(at(2), {}, 1'100'000);
+        CHECK_FALSE(out.play);
+        REQUIRE(out.chat.size() == 1);
+        CHECK(out.chat[0].player == 1);
+        CHECK(out.chat[0].text == "started the fight with Volvagia: walk in through the boss door");
+        CHECK(c.phase(kVolvagia) == Phase::intro);
+        CHECK(c.Tick(at(2), {}, 1'200'000).chat.empty());  // once per fight
+        Director d;
+        d.Receive(start);
+        Local gone = at(3);
+        gone.boss_made = false;
+        Actions out3 = d.Tick(gone, {}, 1'100'000);
+        CHECK_FALSE(out3.play);
+        CHECK(out3.chat.size() == 1);
+    }
+    SUBCASE("boss made: the intro plays here as today") {
+        Director c;
+        c.Receive(start);
+        Local made = at(2);
+        made.boss_made = true;
+        Actions out = c.Tick(made, {}, 1'100'000);
+        CHECK(out.play == std::optional<std::string>("Dm_FireTemple_BossIn"));
+        CHECK(out.chat.empty());
+    }
+    SUBCASE("walked in late through its own door: our appear setting is told as a late start, never a new fight") {
+        Director c;
+        c.Receive(start);
+        c.Tick(at(2), {}, 1'100'000);
+        c.Receive(Scene(1, kVolvagia, proto::BossSceneKind::intro_end, in_room, fire));
+        c.Tick(Local{}, {}, 20'000'000);
+        REQUIRE(c.phase(kVolvagia) == Phase::fight);
+        Actions out = c.Tick(at(2, true), Took("SageOfFire_BossAppear"), 30'000'000);
+        CHECK(out.send.empty());  // no intro_start: nobody else is asked to play it again
+        CHECK(c.phase(kVolvagia) == Phase::fight);
+    }
+    SUBCASE("Gohma (placed) and the rows with no room are played as before") {
+        Director c;
+        proto::BossScene g = Scene(1, kGohma, proto::BossSceneKind::intro_start, kInRoom);
+        c.Receive(g);
+        CHECK(c.Tick(At(kBeforeDoor, 2), {}, 1'100'000).play == std::optional<std::string>("Dm_Deku_BossIn"));
+        Director e;
+        const Vec there{0.0f, 0.0f, 0.0f};
+        e.Receive(Scene(1, kGanondorf, proto::BossSceneKind::intro_start, there, "InsideGanonCastle_Dungeon"));
+        CHECK(e.Tick(At(there, 2, false, "InsideGanonCastle_Dungeon"), {}, 1'100'000).play.has_value());
+    }
+}
+
+TEST_CASE("boss scenes: fix-boss-intro-unmade-0143: every event-appear boss's appear setting starts its intro") {
+    const std::pair<const char*, std::uint8_t> rows[] = {
+        {"Get_StoneOfFire_AppearBoss", 1}, {"ForestTemple_SageOfForest_PhantomGanonAppearance", 3},
+        {"SageOfFire_BossAppear", 4}, {"Demo_SageOfWater_BossAppears", 5}, {"ShadowTemple_BossAppear", 6},
+        {"SageOfSpirit_BossStart", 7}};
+    for (const auto& [name, boss] : rows) {
+        CHECK(CoopBossScenes::OfEvent(name) == std::pair{boss, CoopBossScenes::Kind::intro});
+    }
+    // Jabu-Jabu's door asks it at every pass (after the fight's start it only opens): not an intro.
+    CHECK_FALSE(CoopBossScenes::OfEvent("Get_StoneOfWater_BossAppear"));
 }
 
 TEST_CASE("boss scenes: during the intro every joiner is put at its spot, the starter never") {
