@@ -12,8 +12,10 @@
 // - the levelup curve: PLACEHOLDER of appendix A5 (one level per 45 s, alternating weapon / upgrade),
 // - the sheet: every row of appendix A2 / A3 with a hit or a timer, as balanced by this test (CHOICES).
 //
-// The model (appendix A5): dps(row, L) = base_hit x pct[L] / 100 x count[L] x targets / cooldown[L] / haste, x Might;
-// targets = min(enemies near, kTargets[row]); Link's own sword is in every build.
+// The model (appendix A5): dps(row, L) = hit x count[L] x targets / cooldown[L] / haste;
+// hit = Scaled(Scaled(base_hit, pct[L]), Might): each hit in whole life, rounded the way the game's hit is
+// (CoopRogueEffects::Scaled, Attribution::Judge for the row's percent, then Might again on that sum, build-rogue-arsenal-p1a);
+// targets = min(enemies near, kTargets[row]); Link's own sword is in every build (Scaled(sword hit, Might)).
 #include <doctest/doctest.h>
 
 #include <algorithm>
@@ -24,6 +26,7 @@
 #include <string_view>
 
 #include "coop_rogue_arsenal.h"
+#include "coop_rogue_effects.h"
 
 namespace {
 
@@ -114,13 +117,13 @@ struct SheetRow {
     int targets;  // kTargets (appendix A5 CHOICE): enemies one actor's hit reaches in a horde
 };
 constexpr SheetRow kSheet[]{
-    {"bomb_bloom", {5000, 4500, 4000, 3500, 3000}, {1, 1, 2, 2, 3}, {150, 190, 120, 150, 120}, 3},
+    {"bomb_bloom", {5000, 4750, 4250, 3750, 3500}, {1, 1, 1, 2, 2}, {150, 200, 250, 150, 200}, 3},
     {"megaton_tremor", {4000, 3600, 3200, 2800, 2400}, {1, 1, 1, 2, 2}, {100, 130, 160, 160, 200}, 4},
-    {"dins_ember", {9000, 8000, 7000, 6000, 5000}, {1, 1, 1, 1, 1}, {60, 70, 80, 90, 100}, 6},
+    {"dins_ember", {9000, 8000, 7000, 6000, 5500}, {1, 1, 1, 1, 1}, {67, 83, 100, 117, 133}, 6},
     {"nut_burst", {7000, 6500, 6000, 5500, 5000}, {1, 2, 3, 4, 5}, {0, 0, 0, 0, 0}, 0},
-    {"chu_pack", {8000, 7000, 6000, 5500, 5000}, {1, 1, 2, 2, 3}, {150, 185, 105, 130, 100}, 2},
+    {"chu_pack", {8000, 7000, 6000, 5500, 5000}, {1, 1, 2, 2, 3}, {300, 350, 200, 250, 200}, 2},
 };
-constexpr std::array<double, 5> kMightPct{120, 140, 160, 180, 210};
+constexpr std::array<std::uint32_t, 5> kMightPct{120, 140, 160, 180, 210};
 constexpr std::array<double, 5> kHaste{0.90, 0.82, 0.75, 0.70, 0.65};  // timer x
 constexpr std::array<int, 5> kBloomAdd{1, 1, 2, 2, 3};
 constexpr std::array<double, 5> kBloomTimer{1.0, 0.95, 0.95, 0.90, 0.85};
@@ -217,8 +220,16 @@ Build BuildAt(int wave) {
     return b;
 }
 
-double Might(int level) { return level > 0 ? kMightPct[static_cast<std::size_t>(level - 1)] / 100.0 : 1.0; }
+std::uint32_t MightPct(int level) { return level > 0 ? kMightPct[static_cast<std::size_t>(level - 1)] : 100; }
 double Haste(int level) { return level > 0 ? kHaste[static_cast<std::size_t>(level - 1)] : 1.0; }
+
+// One hit of a row's actor on an enemy, in whole life as the game makes it: the row's percent rounded per hit
+// (Attribution::Judge), then Might on that sum (rounded again).
+int Hit(const SheetRow& r, int level, int might) {
+    const std::int32_t row_hit =
+        CoopRogueEffects::Scaled(BaseHit(r.id), r.pct[static_cast<std::size_t>(level - 1)]);
+    return CoopRogueEffects::Scaled(row_hit, MightPct(might));
+}
 
 // dps(row, L) of appendix A5 with the build's Haste, Bloom and Might levels.
 double RowDps(const SheetRow& r, int level, double near, int might, int haste, int bloom) {
@@ -230,9 +241,9 @@ double RowDps(const SheetRow& r, int level, double near, int might, int haste, i
     const double timer_s = r.cooldown_ms[i] / 1000.0 * Haste(haste) *
                            (bloom > 0 ? kBloomTimer[static_cast<std::size_t>(bloom - 1)] : 1.0);
     const double targets = std::min(near, static_cast<double>(r.targets));
-    return BaseHit(r.id) * (r.pct[i] / 100.0) * count * targets / timer_s * Might(might);
+    return Hit(r, level, might) * count * targets / timer_s;
 }
-double SwordDps(int might) { return kSwordHits[0].hit * kSwingsPerS * Might(might); }
+double SwordDps(int might) { return CoopRogueEffects::Scaled(kSwordHits[0].hit, MightPct(might)) * kSwingsPerS; }
 
 double BuildDps(const Build& b, double near) {
     double dps = SwordDps(b.Level("might"));
@@ -373,10 +384,29 @@ TEST_CASE("rogue balance: the model's own parts") {
         levels += l;
     }
     CHECK(levels == 1 + (kWaveS * 29) / kLevelEveryS);
-    // dps of one bomb at L1 on a crowd: base x 150 % x 3 targets / 5 s.
+    // The game rounds each hit to whole life (Scaled): a 2-life bomb at 120 % is still 2, at 130 % it is 3.
+    CHECK(CoopRogueEffects::Scaled(2, 120) == 2);
+    CHECK(CoopRogueEffects::Scaled(2, 130) == 3);
+    CHECK(CoopRogueEffects::Scaled(1, 140) == 1);  // the Kokiri Sword's 1 life: Might L1-L2 adds nothing to it
+    // dps of one bomb at L1 on a crowd: Scaled(base, 150 %) x 3 targets / 5 s.
     const SheetRow& bomb = *Sheet("bomb_bloom");
-    CHECK(RowDps(bomb, 1, 18, 0, 0, 0) == doctest::Approx(BaseHit("bomb_bloom") * 1.5 * 3 / 5.0));
-    CHECK(RowDps(bomb, 1, 1, 0, 0, 0) == doctest::Approx(BaseHit("bomb_bloom") * 1.5 * 1 / 5.0));  // one enemy near
+    const int bomb_l1 = CoopRogueEffects::Scaled(BaseHit("bomb_bloom"), 150);
+    CHECK(Hit(bomb, 1, 0) == bomb_l1);
+    CHECK(RowDps(bomb, 1, 18, 0, 0, 0) == doctest::Approx(bomb_l1 * 3 / 5.0));
+    CHECK(RowDps(bomb, 1, 1, 0, 0, 0) == doctest::Approx(bomb_l1 * 1 / 5.0));  // one enemy near
+    // Might rounds the row's already rounded hit again (L1 120 % of a 3-life hit = 4).
+    CHECK(Hit(bomb, 1, 1) == CoopRogueEffects::Scaled(bomb_l1, 120));
+    // Every level of a hitting row makes a different hit or count than the one before (no level that only looks new).
+    for (const SheetRow& r : kSheet) {
+        if (!Hits(r)) {
+            continue;
+        }
+        for (int l = 2; l <= ra::kMaxLevel; ++l) {
+            const auto i = static_cast<std::size_t>(l - 1);
+            INFO(r.id << " L" << l);
+            CHECK(Hit(r, l, 0) * static_cast<int>(r.count[i]) != Hit(r, l - 1, 0) * static_cast<int>(r.count[i - 1]));
+        }
+    }
     CHECK(RowDps(*Sheet("nut_burst"), 5, 18, 5, 5, 5) == 0);
     CHECK(RowDps(*Sheet("megaton_tremor"), 5, 18, 5, 5, 5) == 0);
     // The live horde never passes the cap.
