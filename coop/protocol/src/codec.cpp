@@ -2928,6 +2928,35 @@ Error decode_body(Reader& r, DoorPlay& m) {
   return check_door_play(m);
 }
 
+// PICKUP_SHARE: u8 player, u32 epoch (not 0), u32 seq, u8 kind (below kPickupShareKinds), u16 amount (1 to 1000).
+Error check_pickup_share(const PickupShare& m) {
+  if (!valid_player_or_self(m.player_number) || m.epoch == 0 || m.kind >= kPickupShareKinds || m.amount == 0 ||
+      m.amount > kMaxPickupShareAmount) {
+    return Error::bad_value;
+  }
+  return Error::none;
+}
+
+Error encode_body(const PickupShare& m, Writer& w) {
+  COOP_TRY(check_pickup_share(m));
+  w.u8(m.player_number);
+  w.u32(m.epoch);
+  w.u32(m.seq);
+  w.u8(m.kind);
+  w.u16(m.amount);
+  return Error::none;
+}
+
+Error decode_body(Reader& r, PickupShare& m) {
+  m = PickupShare{};
+  COOP_READ(r.u8(m.player_number));
+  COOP_READ(r.u32(m.epoch));
+  COOP_READ(r.u32(m.seq));
+  COOP_READ(r.u8(m.kind));
+  COOP_READ(r.u16(m.amount));
+  return check_pickup_share(m);
+}
+
 Error encode_body(const StoryEnd& m, Writer& w) {
   COOP_TRY(check_story_end(m));
   w.u8(m.player_number);
@@ -4822,6 +4851,7 @@ MessageType type_of(const Message& message) {
       MessageType::hv_score,
       MessageType::ocarina_bend,
       MessageType::story_end, MessageType::whisper,
+      MessageType::pickup_share,
   };
   static_assert(std::size(kTypes) == std::variant_size_v<Message>);
   return kTypes[message.index()];
@@ -4946,6 +4976,7 @@ std::string type_name(std::uint16_t type) {
     case MessageType::player_name: return "PLAYER_NAME";
     case MessageType::story_end: return "STORY_END";
     case MessageType::whisper: return "WHISPER";
+    case MessageType::pickup_share: return "PICKUP_SHARE";
   }
   return "type " + std::to_string(type);
 }
@@ -5027,6 +5058,7 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::player_life:
     case MessageType::chat:
     case MessageType::whisper:
+    case MessageType::pickup_share:
     case MessageType::join_partner:
     case MessageType::player_equip:
     case MessageType::time_of_day:
@@ -5181,6 +5213,7 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::player_life:
     case MessageType::chat:
     case MessageType::whisper:
+    case MessageType::pickup_share:
     case MessageType::player_sample:
     case MessageType::player_pose:
     case MessageType::player_ride:
@@ -5309,7 +5342,7 @@ auto* player_field(M& message) {
                       std::is_same_v<T, FormMoves> || std::is_same_v<T, KillCredit> ||
                       std::is_same_v<T, HorseHit> || std::is_same_v<T, PossessAsk> ||
                       std::is_same_v<T, PossessState> || std::is_same_v<T, PlayerName> ||
-                      std::is_same_v<T, Whisper>) {
+                      std::is_same_v<T, Whisper> || std::is_same_v<T, PickupShare>) {
           field = &m.player_number;
         }
       },
@@ -5408,6 +5441,7 @@ Error decode(std::span<const std::uint8_t> bytes, Message& out) {
     case MessageType::player_status: return decode_as<PlayerStatus>(body, out);
     case MessageType::chat: return decode_as<Chat>(body, out);
     case MessageType::whisper: return decode_as<Whisper>(body, out);
+    case MessageType::pickup_share: return decode_as<PickupShare>(body, out);
     case MessageType::player_sample: return decode_as<PlayerSample>(body, out);
     case MessageType::test_payload: return decode_as<TestPayload>(body, out);
     case MessageType::join_partner: return decode_as<JoinPartner>(body, out);
