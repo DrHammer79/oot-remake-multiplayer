@@ -468,6 +468,8 @@ jobs:
         run: python tools/tests/test_romfs_tests.py -v
       - name: Longshot v4 patch 0046 (NVIDIA draw markers) content tests
         run: python tools/tests/test_v4_nv_draw_markers.py -v
+      - name: Longshot v4 patch 0049 (prewarm submit under the queue's lock) content tests
+        run: python tools/tests/test_v4_prewarm_queue_lock.py -v
       - name: Longshot v4 patch 0041 + module (one typing fact, every key reader) content tests
         run: python tools/tests/test_v4_typing_keys.py -v
       # No game files in CI (never uploaded): the tests that need them skip, and this prints how many ("ran 0, skipped N")
