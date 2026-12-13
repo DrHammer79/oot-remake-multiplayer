@@ -30,6 +30,11 @@ $script:ProblemRoutine = 'coop: host: boss fight: .* owner changes \d+ \(|coop: 
 $script:ProblemContext = 'warning: coop: the game was not started with Start Squadala'
 $script:ProblemPair = 'coop: puppet: P\d+: request 0x\w+ in handle slot 0x\w+ timed out before it gave an actor'
 $script:ProblemPairNeeds = 'its create timed out'
+# CENSUS lines (flag census, design-flag-census-0142): the flags the game wrote that no list of ours has. Never a problem
+# and not counted; in a report sent for other lines they are its last section, "Flags no list has", uncut to 1000.
+# (as problem_report.py)
+$script:ProblemCensus = 'coop: flags: census: '
+$script:ProblemCensusCut = 1000
 # A start merge that failed or timed out: the report keeps the last $ProblemMergeKept lines of the tool's own output
 # before it (context: in the text, not counted)
 $script:ProblemMergeEnd = 'coop: merge: (?:ended with \d+ after|did not end in \d+ ms|could not be started)'
@@ -86,8 +91,9 @@ $script:ProblemModuleRx = New-Object regex 'coop: build ([A-Za-z0-9._+-]{1,40}),
 $script:ProblemContextRx = New-Object regex $script:ProblemContext, 'Compiled'
 $script:ProblemPairRx = New-Object regex $script:ProblemPair, 'Compiled'
 
-# '' (not a problem), 'problem', 'context' or 'pair'
+# '' (not a problem), 'problem', 'context', 'pair' or 'census'
 function Get-ProblemKind([string]$Line) {
+    if ($Line.Contains($script:ProblemCensus)) { return 'census' }
     if (-not $script:ProblemLineRx.IsMatch($Line) -or $script:ProblemRoutineRx.IsMatch($Line)) { return '' }
     if ($script:ProblemContextRx.IsMatch($Line)) { return 'context' }
     if ($script:ProblemPairRx.IsMatch($Line)) { return 'pair' }
@@ -113,11 +119,14 @@ function Protect-ProblemNames([string]$Text, [System.Collections.Generic.HashSet
 
 # The problem a masked line is, the same for every occurrence: its thread tag, the masks' numbers (<lan-1>, <lan-2>),
 # addresses and numbers blanked (names are <name> already).
-function Get-ProblemFingerprint([string]$Masked) {
+# -Exact (a census line): its hashes and counts are its content, so only the prefix goes (as problem_report.py)
+function Get-ProblemFingerprint([string]$Masked, [switch]$Exact) {
     $s = $Masked -replace '^\[[^\]]*\]\s*', ''
-    $s = $s -replace '<([a-z]+)-\d+>', '<$1>'
-    $s = $s -replace '0x[0-9a-fA-F]+|\b[0-9a-f]{8,}\b', '#'
-    $s = $s -replace '\d+(\.\d+)?', '#'
+    if (-not $Exact) {
+        $s = $s -replace '<([a-z]+)-\d+>', '<$1>'
+        $s = $s -replace '0x[0-9a-fA-F]+|\b[0-9a-f]{8,}\b', '#'
+        $s = $s -replace '\d+(\.\d+)?', '#'
+    }
     $sha = [System.Security.Cryptography.SHA1]::Create()
     try { -join ($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($s))[0..7] | ForEach-Object { $_.ToString('x2') }) }
     finally { $sha.Dispose() }
@@ -228,6 +237,12 @@ function Read-ProblemRun([string]$Path, [hashtable]$Mask, [string]$UserName = $e
                     elseif ($seenKinds.Count -lt 40 -and -not $lines.Contains($t)) { $seenKinds[$kind] = $t; $lines[$t] = 1 }
                     continue
                 }
+                if ($line.Contains($script:ProblemCensus)) {
+                    $t = $line.Trim()
+                    $kinds[$t] = 'census'
+                    if ($lines.Contains($t)) { $lines[$t]++ } elseif ($lines.Count -lt 20000) { $lines[$t] = 1 }
+                    continue
+                }
                 if ($line.Contains('coop: merge: ')) {
                     if ($line -match $script:ProblemMergeEnd) {
                         if ($line -match $script:ProblemMergeFailed) {
@@ -251,9 +266,9 @@ function Read-ProblemRun([string]$Path, [hashtable]$Mask, [string]$UserName = $e
         foreach ($t in $lines.Keys) {
             $masked = Protect-ProblemNames (Protect-LogText $t $Mask $UserName $PcName) $Names
             if (Test-ProblemHasAddress $masked) { continue }
-            $fp = Get-ProblemFingerprint $masked
+            $fp = Get-ProblemFingerprint $masked -Exact:($kinds[$t] -eq 'census')
             if ($events.Contains($fp)) { $events[$fp].Count += $lines[$t] }
-            else { $events[$fp] = @{ Line = $masked.Substring(0, [Math]::Min($(if ($masked.Contains('CRASH:')) { 2000 } else { 300 }), $masked.Length)); Count = $lines[$t]; Kind = $(if ($kinds.ContainsKey($t)) { $kinds[$t] } else { 'problem' }) } }
+            else { $events[$fp] = @{ Line = $masked.Substring(0, [Math]::Min($(if ($masked.Contains('CRASH:')) { 2000 } elseif ($kinds[$t] -eq 'census') { $script:ProblemCensusCut } else { 300 }), $masked.Length)); Count = $lines[$t]; Kind = $(if ($kinds.ContainsKey($t)) { $kinds[$t] } else { 'problem' }) } }
         }
         @{ Key = $key; Events = $events; Module = $module }
     } finally { $stream.Dispose() }
@@ -305,7 +320,7 @@ function New-ProblemReport([string[]]$Logs, [hashtable]$State, [string]$OutDir, 
     $pairsOk = @($new.Values | Where-Object { $_.Kind -eq 'problem' -and $_.Line.Contains($script:ProblemPairNeeds) }).Count -gt 0
     $shown = [ordered]@{}
     foreach ($fp in $new.Keys) { if ($new[$fp].Kind -ne 'pair' -or $pairsOk) { $shown[$fp] = $new[$fp] } }
-    $counted = @($shown.Keys | Where-Object { $shown[$_].Kind -ne 'context' })
+    $counted = @($shown.Keys | Where-Object { $shown[$_].Kind -ne 'context' -and $shown[$_].Kind -ne 'census' })
     if ($counted.Count -eq 0) { return $null }
     $new = $shown
     if (-not (Test-Path -LiteralPath $OutDir)) { New-Item -ItemType Directory -Path $OutDir -Force | Out-Null }
@@ -322,7 +337,9 @@ function New-ProblemReport([string[]]$Logs, [hashtable]$State, [string]$OutDir, 
         }
         if ($mods.Count -gt $script:ProblemSessionsListed) { $lines += "... and $($mods.Count - $script:ProblemSessionsListed) more session(s)" }
         if ($mods.Count) { $lines += '' }
-        foreach ($e in @($new.Values | Sort-Object { -$_.Count })) { $lines += ('{0}x {1}' -f $e.Count, $e.Line) }
+        foreach ($e in @($new.Values | Where-Object { $_.Kind -ne 'census' } | Sort-Object { -$_.Count })) { $lines += ('{0}x {1}' -f $e.Count, $e.Line) }
+        $census = @($new.Values | Where-Object { $_.Kind -eq 'census' } | ForEach-Object { $_.Line })
+        if ($census.Count) { $lines += ''; $lines += 'Flags no list has (the flag census; not problems):'; $lines += $census }
         [System.IO.File]::WriteAllText((Join-Path $stage 'problem-report.txt'), ($lines -join "`r`n") + "`r`n",
             (New-Object System.Text.UTF8Encoding $false))
         $zip = Join-Path $OutDir ('coop-report-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.zip')

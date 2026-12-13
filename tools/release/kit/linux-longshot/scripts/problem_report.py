@@ -67,6 +67,10 @@ PROBLEM_ROUTINE = re.compile(
 PROBLEM_CONTEXT = re.compile(r"warning: coop: the game was not started with Start Squadala")
 PROBLEM_PAIR = re.compile(r"coop: puppet: P\d+: request 0x\w+ in handle slot 0x\w+ timed out before it gave an actor")
 PROBLEM_PAIR_NEEDS = "its create timed out"
+# CENSUS lines (flag census, design-flag-census-0142): the flags the game wrote that no list of ours has. Never a problem
+# and not counted; in a report sent for other lines they are its last section, "Flags no list has", uncut to 1000.
+PROBLEM_CENSUS = "coop: flags: census: "
+PROBLEM_CENSUS_CUT = 1000
 # A start merge that failed or timed out: the report keeps the last PROBLEM_MERGE_KEPT lines of the tool's own output
 # before it (context: in the text, not counted).
 PROBLEM_MERGE_END = re.compile(r"coop: merge: (?:ended with \d+ after|did not end in \d+ ms|could not be started)")
@@ -241,16 +245,21 @@ def protect_names(text, names):
     return text
 
 
-def fingerprint(masked):
+def fingerprint(masked, exact=False):
+    # exact (a census line): its hashes and counts are its content, so only the prefix goes; masked as a problem's,
+    # two census lines naming other flags would share one print and the report would keep only the first.
     s = re.sub(r"^\[[^\]]*\]\s*", "", masked)
-    s = re.sub(r"<([a-z]+)-\d+>", r"<\1>", s)
-    s = re.sub(r"0x[0-9a-fA-F]+|\b[0-9a-f]{8,}\b", "#", s)
-    s = re.sub(r"\d+(\.\d+)?", "#", s)
+    if not exact:
+        s = re.sub(r"<([a-z]+)-\d+>", r"<\1>", s)
+        s = re.sub(r"0x[0-9a-fA-F]+|\b[0-9a-f]{8,}\b", "#", s)
+        s = re.sub(r"\d+(\.\d+)?", "#", s)
     return hashlib.sha1(s.encode("utf-8")).hexdigest()[:16]
 
 
 def line_kind(line):
-    """"" (not a problem), "problem", "context" or "pair" (see PROBLEM_CONTEXT)."""
+    """"" (not a problem), "problem", "context", "pair" (see PROBLEM_CONTEXT) or "census" (PROBLEM_CENSUS)."""
+    if PROBLEM_CENSUS in line:
+        return "census"
     if not PROBLEM_LINE.search(line) or PROBLEM_ROUTINE.search(line):
         return ""
     if PROBLEM_CONTEXT.search(line):
@@ -379,7 +388,7 @@ def read_run(path, mask, user, pc, known, names=None):
         return key, None, ""
     module = ""
     lines = {}
-    kinds = {}   # line -> "context" / "pair" (a plain problem is not in it)
+    kinds = {}   # line -> "context" / "pair" / "census" (a plain problem is not in it)
     seen_kinds = {}
     lock_max, lock_line = 0, ""
     merge_tail = []
@@ -433,11 +442,12 @@ def read_run(path, mask, user, pc, known, names=None):
         masked = protect_names(protect(t, mask, user, pc), names)
         if has_address(masked):
             continue
-        fp = fingerprint(masked)
+        fp = fingerprint(masked, kinds.get(t) == "census")
         if fp in events:
             events[fp]["count"] += count
         else:
-            events[fp] = {"line": masked[:(2000 if "CRASH:" in masked else 300)], "count": count, "kind": kinds.get(t, "problem")}
+            cut = 2000 if "CRASH:" in masked else PROBLEM_CENSUS_CUT if kinds.get(t) == "census" else 300
+            events[fp] = {"line": masked[:cut], "count": count, "kind": kinds.get(t, "problem")}
     return key, events, module
 
 
@@ -514,7 +524,7 @@ def new_report(logs, state, out_dir, version="", user="", pc="", names=None, ins
     # (filter-13: a pair line counts only beside its abandon line; context never counts and is never marked sent)
     pairs_ok = any(PROBLEM_PAIR_NEEDS in e["line"] for e in new.values() if e.get("kind", "problem") == "problem")
     shown = {fp: e for fp, e in new.items() if e.get("kind", "problem") != "pair" or pairs_ok}
-    counted = [fp for fp, e in shown.items() if e.get("kind", "problem") != "context"]
+    counted = [fp for fp, e in shown.items() if e.get("kind", "problem") not in ("context", "census")]
     if not counted:
         return None
     new = shown
@@ -530,8 +540,11 @@ def new_report(logs, state, out_dir, version="", user="", pc="", names=None, ins
         lines.append(f"... and {len(mods) - SESSIONS_LISTED} more session(s)")
     if mods:
         lines.append("")
-    for e in sorted(new.values(), key=lambda e: -e["count"]):
+    for e in sorted((e for e in new.values() if e.get("kind") != "census"), key=lambda e: -e["count"]):
         lines.append(f"{e['count']}x {e['line']}")
+    census = [e["line"] for e in new.values() if e.get("kind") == "census"]
+    if census:
+        lines += ["", "Flags no list has (the flag census; not problems):"] + census
     text = "\r\n".join(lines) + "\r\n"
     zip_path = Path(out_dir) / f"coop-report-{time.strftime('%Y%m%d-%H%M%S')}.zip"
     write_zip({"problem-report.txt": text}, zip_path)
