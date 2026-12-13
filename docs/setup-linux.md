@@ -137,6 +137,8 @@ The terminal says what happened and what to do. Common ones:
 | "The co-op game's files are not from one build" | A file of the built game is not the one Longshot put there (the message names it). Nothing was changed and the game is not started. `bash start-squadala.sh --rebuild` takes the wrong files out and builds the game again (5 to 60 minutes); saves and settings stay. A game without `.longshot_installed.json` (an older Longshot) is not checked. |
 | "This kit is a test kit (data/hold-game.txt)" | Only test kits have `data/hold-game.txt`; players never need it. The kit then never builds its game for other patches or another Longshot release than the game was built from. Put `data/longshot` (PIN, LINUX.txt, patches) of the build the game came from back, or delete `data/hold-game.txt` to build it again on purpose. |
 
+**After a crash**, the next start says in one line what the crash record shows and what to try (once for each crash, whether or not you send reports, in the terminal or, from the menu entry, wherever the start's output goes): a graphics driver reset ("device lost") points to the GPU driver and overlays, any other crash says "The game closed by itself last time; a report was made." Send `bash start-squadala.sh --logs` with a problem report if it happens again.
+
 For a bug report: `bash start-squadala.sh --logs` writes `coop-logs-<time>.zip` beside it (passwords, codes,
 addresses and your user name are masked). On the [Squadala! Discord](https://discord.gg/GwtRKAqng5) type `/bugreport`, say what happened and
 attach that zip (never to a public issue). A PC with no `python3`, `zip` or `bsdtar` gets a `.tar.gz` instead: zip it first,
