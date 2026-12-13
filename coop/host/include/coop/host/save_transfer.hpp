@@ -432,17 +432,6 @@ enum class WriteResult {
 struct OwnValue;   // (below, with the row 249 helpers)
 struct OwnRecord;  // (below: design-join-host-items-0143)
 
-// Row 249: the guest's own values (keep_own_values first, from the slot there now) go into the host's progress.sav
-// before it is written; `own_kept` (optional) says how many (-1: none kept yet, the first join: a new player's values
-// are the start; row 328: never the host's wallet, bags and bottles).
-// Row 519 (3.5): with extra own values set (set_extra_own_values: Character Select's pick and options), those are the
-// guest's too: from the kept file when it vouches for them (head 2), else from `own_dir`'s newest slot (the pick made
-// in the player's own game), else the pick is 0 (Link), never the host's; the kept file is then rewritten with head 2.
-// `fix` (optional) runs on progress.sav AFTER the own values are in (rows 239-241: a pick with no model here -> Link).
-// (design-join-host-items-0143 P1: the hook's caller until P2 switches it to the OwnSource form below; P2 deletes it.)
-WriteResult write_coop_save(const std::filesystem::path& coop_dir, const SaveSlot& slot,
-                            const std::filesystem::path& own_dir, int* own_kept = nullptr,
-                            const std::function<void(std::vector<std::uint8_t>&)>& fix = {});
 // The trial folder emptied of its slot_NN folders and 'slot' written whole into slot_00 (slot_00.part, then renamed),
 // so the folder holds exactly one slot: the title's Continue loads it. option.sav and account.sav are copied in from
 // 'own_dir' when the trial folder has none. Refuses (not_coop) any folder that is not a trial folder, or 'own_dir'
