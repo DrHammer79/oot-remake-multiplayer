@@ -468,6 +468,24 @@ $s22 = @{ choice = 'on'; runs = @(); sent = [ordered]@{} }
 $log22 = New-Log 'filter22_log.txt' 'ffff2222ffff2222ffff2222ffff2222' $ctx22
 Check ($null -eq (New-ProblemReport @($log22) $s22 (Join-Path $tmp 'f22') '' 'Testuser' 'TESTPC-01')) 'filter-22: these lines alone make no report'
 
+# filter-24 (0143): the router's port-taken answer and one missed UPnP renew are context
+$ctx24 = @(
+    '[hos host] coop: host: UPnP: could not forward UDP port 27510: the router already forwards it to another device (or to an old address of this PC). Remove that forward in the router''s page, or use another port',
+    '[hos host] coop: host: UPnP: could not forward UDP port 7777: the router already forwards it to another device (or to an old address of this PC). Remove that forward in the router''s page, or use another port',
+    '[hos host] coop: host: UPnP: could not renew the forward; trying again in 60 seconds'
+)
+$s24 = @{ choice = 'on'; runs = @(); sent = [ordered]@{} }
+$i24 = 0
+foreach ($l in $ctx24) {
+    Check ((Get-ProblemKind $l) -eq 'context') "filter-24 context: $l"
+    $i24++
+    $log24 = New-Log "filter24_$($i24)_log.txt" ('a24' + $i24 + ('0' * 28)) @($l)
+    Check ($null -eq (New-ProblemReport @($log24) $s24 (Join-Path $tmp "f24_$i24") '' 'Testuser' 'TESTPC-01')) "filter-24 alone makes no report: $l"
+}
+$log24 = New-Log 'filter24_real_log.txt' 'bbbb2424bbbb2424bbbb2424bbbb2424' ($ctx24 + '[hos host] coop: host: refused a connection, reason 7: wrong thing')
+$r24 = New-ProblemReport @($log24) $s24 (Join-Path $tmp 'f24real') '' 'Testuser' 'TESTPC-01'
+Check ($null -ne $r24) 'filter-24: a real problem beside them makes a report'
+
 # filter-23 (0143): a map change event refused on purpose (under a menu, on the way to the title) is context
 $ctx23 = @(
     '[hos ModuleSystemWorker2] coop: pause world: the map change event Dm_SY_BancChangeGo is refused while the world runs under a menu (asked again once the menu shuts; said 8 times at most)',

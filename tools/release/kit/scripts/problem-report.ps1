@@ -32,6 +32,8 @@ $script:ProblemContext = 'warning: coop: the game was not started with Start Squ
     '(?:server refused: |Multiplayer page says: Turned away: |the join was turned away \()(?:wrong join password|this host asks for its join password on its own network too)|' +
     'coop: host: refused a connection, reason 6\b|too many wrong join passwords from one address: it is turned away for \d+ s\s*$|' +
     'coop: host: UPnP: could not remove the forward of UDP port \d+: remove it in the router''s page|' +
+    'coop: host: UPnP: could not forward UDP port \d+: the router already forwards it to another device|' +
+    'coop: host: UPnP: could not renew the forward; trying again in 60 seconds|' +
     'coop: pause world: the map change event \S+ is refused while the world runs under a menu|' +
     'coop: scene flow: the map change event \S+ is refused: the way back to the title has pressed Title Screen|' +
     'coop: cutscene: our game started \S+: not sent \((?:a part of a gift scene|the game has no event setting of that name|it changes the player''s own things|it turns a room of each game''s own)'
