@@ -11,6 +11,7 @@
 #include <string_view>
 #include <utility>
 
+#include "coop_form_anchor.h"
 #include "coop_objects_sync.h"
 #include "coop_pose.h"
 
@@ -495,6 +496,24 @@ bool ActorPresent(CoopPuppet::Guest& guest, std::uint64_t actor) {
 
 bool ActorNamed(CoopPuppet::Guest& guest, std::uint64_t actor, std::string_view name) {
     return NameIs(guest, actor, name);
+}
+
+IdActor::Got IdActor::Find(CoopPuppet::Guest& guest, std::uint64_t main_base, std::uint32_t id, std::uint64_t frame,
+                           std::uint64_t every) {
+    std::uint32_t now = CoopFormAnchor::addr::kNoLock;
+    if (actor_ != 0 && id_ == id && Present(guest, actor_) &&
+        guest.Read(actor_ + CoopFormAnchor::addr::kActorId, &now, sizeof now) && now == id) {
+        return {actor_, false};  // (kept)
+    }
+    if (id_ != id || actor_ != 0 || (every != 0 && frame % every == 0)) {
+        id_ = id;
+        actor_ = WalkActors(guest, main_base, [&guest, id](std::uint64_t a) {
+            std::uint32_t v = CoopFormAnchor::addr::kNoLock;
+            return guest.Read(a + CoopFormAnchor::addr::kActorId, &v, sizeof v) && v == id;
+        });
+        return {actor_, true};
+    }
+    return {actor_, false};
 }
 
 std::uint64_t WalkActors(CoopPuppet::Guest& guest, std::uint64_t main_base,
