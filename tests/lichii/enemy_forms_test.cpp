@@ -3170,6 +3170,138 @@ TEST_CASE("form hearts: the enemy's set-up writing its max again gets Link's pai
     CHECK_FALSE(h.Back(5, false, 80, 80));
 }
 
+TEST_CASE("form hearts: Mirror moves a heal of Link's hidden word into the form (design-form-world-parity-0143 P1)") {
+    FormHearts none;  // no take: nothing
+    CHECK_FALSE(none.Mirror(12, 4, 12, false, false).form);
+    CHECK_FALSE(none.Mirror(12, 4, 12, false, false).link);
+
+    FormHearts h;
+    REQUIRE(h.Take(FormHearts::Pair{12, 12}));  // swapped full
+    h.Held(true);
+    // the form lost to 4: Link's word follows it
+    auto w = h.Mirror(12, 4, 12, false, false);
+    CHECK_FALSE(w.form);
+    REQUIRE(w.link);
+    CHECK(*w.link == 4);
+    CHECK(w.moved == 0);
+    // a potion: Link 4 -> 8, the form gets it
+    w = h.Mirror(8, 4, 12, false, false);
+    REQUIRE(w.form);
+    CHECK(*w.form == 8);
+    CHECK_FALSE(w.link);  // (Link's word is 8 already)
+    CHECK(w.moved == 4);
+    // two heals in a row
+    w = h.Mirror(10, 8, 12, false, false);
+    CHECK(*w.form == 10);
+    w = h.Mirror(11, 10, 12, false, false);
+    CHECK(*w.form == 11);
+    // a heal past the max clamps at 12
+    w = h.Mirror(16, 11, 12, false, false);
+    REQUIRE(w.form);
+    CHECK(*w.form == 12);
+    REQUIRE(w.link);
+    CHECK(*w.link == 12);
+    // the form full: no change
+    w = h.Mirror(12, 12, 12, false, false);
+    CHECK_FALSE(w.form);
+    CHECK_FALSE(w.link);
+    // Back after mirroring = the form's last life
+    CHECK_FALSE(h.Back(12, false, 12, 12));  // (no change)
+    REQUIRE(h.Back(7, false, 12, 12));
+    CHECK(*h.Back(7, false, 12, 12) == 7);
+}
+
+TEST_CASE("form hearts: Mirror: a hidden-Link loss costs the form, never below 1, died, downed, life 0: no writes") {
+    FormHearts h;
+    REQUIRE(h.Take(FormHearts::Pair{8, 12}));
+    h.Held(true);
+    auto w = h.Mirror(6, 8, 12, false, false);  // his own rule: 8 -> 6
+    REQUIRE(w.form);
+    CHECK(*w.form == 6);
+    CHECK(w.moved == -2);
+    w = h.Mirror(1, 6, 12, false, false);  // a loss past the form's life leaves 1
+    REQUIRE(w.form);
+    CHECK(*w.form == 1);
+    CHECK_FALSE(w.link);
+    CHECK_FALSE(h.Mirror(5, 1, 12, true, false).form);   // died
+    CHECK_FALSE(h.Mirror(5, 1, 12, false, true).form);   // downed
+    CHECK_FALSE(h.Mirror(5, 0, 12, false, false).form);  // the form at 0 takes no heal
+    CHECK_FALSE(h.Mirror(0, 1, 12, false, false).link);  // Link's word 0: none
+}
+
+TEST_CASE("form hearts: Back after a heal on the last frame keeps the heal, a mirror not held stops it") {
+    FormHearts h;
+    REQUIRE(h.Take(FormHearts::Pair{12, 12}));
+    h.Held(true);
+    REQUIRE(h.Mirror(12, 4, 12, false, false).link);  // Link's word 4
+    // a potion lands on the last frame, unmirrored: Link 4 -> 8, the form still 4
+    REQUIRE(h.Back(4, false, 8, 12));
+    CHECK(*h.Back(4, false, 8, 12) == 8);
+
+    FormHearts f;  // the form's write not held: taken stays, the heal is still in Back's sum
+    REQUIRE(f.Take(FormHearts::Pair{12, 12}));
+    f.Held(true);
+    REQUIRE(f.Mirror(12, 4, 12, false, false).link);
+    REQUIRE(f.Mirror(8, 4, 12, false, false).form);
+    f.MirrorNotHeld(false, 8);
+    CHECK(f.MirrorStopped());
+    CHECK_FALSE(f.Mirror(10, 4, 12, false, false).form);  // stopped
+    CHECK(*f.Back(4, false, 8, 12) == 8);
+
+    FormHearts l;  // the form took it, Link's write not held: Back = the form's life
+    REQUIRE(l.Take(FormHearts::Pair{12, 12}));
+    l.Held(true);
+    REQUIRE(l.Mirror(12, 4, 12, false, false).link);
+    l.MirrorNotHeld(true, 12);  // (Link's word still 12)
+    CHECK(*l.Back(4, false, 12, 12) == 4);
+}
+
+TEST_CASE("form pickup watch: N1 lines for a pickup near the form (design-form-world-parity-0143 P1)") {
+    CHECK(IsFormPickup("Obj_Heart"));
+    CHECK(IsFormPickup("Obj_Rupee_Green"));
+    CHECK(IsFormPickup("Obj_MagicJar_Small"));
+    CHECK(IsFormPickup("Item_Token_Gold"));
+    CHECK_FALSE(IsFormPickup("Obj_Pot"));
+    PickupWatch p;
+    using S = PickupWatch::Seen;
+    CHECK(p.Step({S{1, "Obj_Heart", 0.5f}, S{2, "Obj_Rupee_Blue", 3.0f}}, 0).empty());
+    CHECK(p.Step({S{1, "Obj_Heart", 0.5f}, S{2, "Obj_Rupee_Blue", 3.0f}}, 24).empty());
+    auto lines = p.Step({S{1, "Obj_Heart", 0.4f}, S{2, "Obj_Rupee_Blue", 0.8f}}, 30);
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0] == "form pickup: Obj_Heart at 0.40 m for 30 frames, still there");
+    lines = p.Step({S{1, "Obj_Heart", 0.4f}}, 36);  // the rupee went while near
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0] == "form pickup: Obj_Rupee_Blue went at 0.80 m");
+    CHECK(p.Step({S{1, "Obj_Heart", 2.0f}}, 42).empty());  // walked off: no line
+    CHECK(p.Step({}, 48).empty());                       // (not near any more: no "went")
+}
+
+TEST_CASE("link no-hit window: N2 counts bit 1 after a drop of Link's life outside a form") {
+    NoHitWindow n;
+    int bit_frames = 3;
+    const auto bit = [&]() -> std::optional<bool> { return bit_frames-- > 0; };
+    CHECK_FALSE(n.Step(12, true, bit).done);
+    CHECK_FALSE(n.Watching());
+    CHECK_FALSE(n.Step(10, true, bit).done);  // the drop: bit held (1)
+    CHECK(n.Watching());
+    CHECK_FALSE(n.Step(10, true, bit).done);  // (2)
+    CHECK_FALSE(n.Step(10, true, bit).done);  // (3)
+    auto out = n.Step(10, true, bit);         // cleared
+    CHECK(out.done);
+    CHECK(out.seen);
+    CHECK(out.frames == 3);
+    // a drop with no bit at all: done after kWaitFrames
+    const auto never = []() -> std::optional<bool> { return false; };
+    CHECK_FALSE(n.Step(8, true, never).done);
+    for (int i = 1; i + 1 < NoHitWindow::kWaitFrames; ++i) CHECK_FALSE(n.Step(8, true, never).done);
+    out = n.Step(8, true, never);
+    CHECK(out.done);
+    CHECK_FALSE(out.seen);
+    // in a form: nothing watched
+    CHECK_FALSE(n.Step(4, false, bit).done);
+    CHECK_FALSE(n.Watching());
+}
+
 TEST_CASE("form attack aim: fix-form-attack-direction-0141, AimFor picks lock, else stick, else the body's facing") {
     Pad p = LinkPad(0.0f, 0.5f);  // (stick at rest: the stick's yaw is no aim)
     p.body_facing_yaw = 1.0f;
