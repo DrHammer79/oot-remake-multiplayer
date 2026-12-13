@@ -66,6 +66,7 @@
 #include "coop_i18n.h"
 #include "coop_mod_share.h"
 #include "coop_native_ui.h"
+#include "coop_nav_lock.h"
 #include "coop_party_hud.h"
 #include "coop_race_mode.h"
 #include "coop_save.h"
@@ -6288,6 +6289,15 @@ COOP_HOOKSHOT_EXPORT int hos_coop_menu_mouse_held(void) noexcept {
     static CoopBoundary::Site site{"hos_coop_menu_mouse_held"};
     return CoopExportGuard::Guard(site, static_cast<int>(0), [&]() -> int {
         return g_on && CoopTitle::MenuMouseHeld() ? 1 : 0;
+    });
+}
+// The local co-op seats (Npad No.2-4) held while co-op drives a whole-game menu run for the player (the title's load
+// after a join, the way back to the title; coop_nav_lock.h SeatsHeld, never past its cap): Longshot patch 0091 /
+// patches-v4 0053 ask at each seat's pad read. 1 = held, the seats' buttons and sticks give the game nothing.
+COOP_HOOKSHOT_EXPORT int hos_coop_seats_held(void) noexcept {
+    static CoopBoundary::Site site{"hos_coop_seats_held"};
+    return CoopExportGuard::Guard(site, static_cast<int>(0), [&]() -> int {
+        return g_on && CoopNavLock::SeatsHeld(CoopGameClock::NowMs()) ? 1 : 0;
     });
 }
 // Drawing over the picture (hos_coop_draw.h), on Hookshot's render thread.
