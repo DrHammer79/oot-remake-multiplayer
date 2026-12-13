@@ -25,6 +25,7 @@ Files (data/logs): problem-reports.json (local reports' answer, sessions read, p
 
 import calendar
 import threading
+import collections
 import hashlib
 import io
 import ipaddress
@@ -67,6 +68,10 @@ PROBLEM_ROUTINE = re.compile(
 PROBLEM_CONTEXT = re.compile(r"warning: coop: the game was not started with Start Squadala")
 PROBLEM_PAIR = re.compile(r"coop: puppet: P\d+: request 0x\w+ in handle slot 0x\w+ timed out before it gave an actor")
 PROBLEM_PAIR_NEEDS = "its create timed out"
+# CENSUS lines (flag census, design-flag-census-0142): the flags the game wrote that no list of ours has. Never a problem
+# and not counted; in a report sent for other lines they are its last section, "Flags no list has", uncut to 1000.
+PROBLEM_CENSUS = "coop: flags: census: "
+PROBLEM_CENSUS_CUT = 1000
 # A start merge that failed or timed out: the report keeps the last PROBLEM_MERGE_KEPT lines of the tool's own output
 # before it (context: in the text, not counted).
 PROBLEM_MERGE_END = re.compile(r"coop: merge: (?:ended with \d+ after|did not end in \d+ ms|could not be started)")
@@ -76,10 +81,16 @@ PROBLEM_MERGE_KEPT = 5
 # The module's own start line ("coop: build v0.14.1, protocol 25"): which module made a session (player text: untrusted).
 PROBLEM_MODULE = re.compile(r"coop: build ([A-Za-z0-9._+-]{1,40}), protocol (\d{1,4})\b")
 SESSIONS_LISTED = 20
+# (crash-context: a run that ended in a CRASH record brings its last coop: lines before the CRASH line, not counted: the
+# newest CRASH_TAIL_RUNS crashed runs of one report)
+CRASH_TAIL_LINES = 30
+CRASH_TAIL_RUNS = 3
+CRASH_TAIL_HEADING = f"Before the crash (the last {CRASH_TAIL_LINES} coop: lines of each crashed run, not counted):"
 PROBLEM_LOCK = re.compile(r"multiplayer tab: the menu's lock (?:held|waited) (\d+) ms")
 PROBLEM_LOCK_MIN = 150
 NAME_AT = re.compile(r"player \d+ (?:joined|left): (?P<a>[^(]+?)(?= \(|$)|player \d+ '(?P<b>[^']+)'|"
-                     r"Mods: player \d+ \((?P<c>[^)]+)\)|name '(?P<d>[^']+)'")
+                     r"Mods: player \d+ \((?P<c>[^)]+)\)|name '(?P<d>[^']+)'|"
+                     r"join_lan: joining (?P<e>.+?)'s game on this network")
 FILE_EXT = re.compile(r"^(?i:exe|dll|txt|log|ini|json|zip|cpp|hpp|h|ps1|cmd|bat|pak|sav|bin|png|dds|cfg|toml|md|nup|pdb|so|sh|py)$")
 ZIPS_KEPT = 10
 SEND_ASK_SECONDS = 20
@@ -241,16 +252,21 @@ def protect_names(text, names):
     return text
 
 
-def fingerprint(masked):
+def fingerprint(masked, exact=False):
+    # exact (a census line): its hashes and counts are its content, so only the prefix goes; masked as a problem's,
+    # two census lines naming other flags would share one print and the report would keep only the first.
     s = re.sub(r"^\[[^\]]*\]\s*", "", masked)
-    s = re.sub(r"<([a-z]+)-\d+>", r"<\1>", s)
-    s = re.sub(r"0x[0-9a-fA-F]+|\b[0-9a-f]{8,}\b", "#", s)
-    s = re.sub(r"\d+(\.\d+)?", "#", s)
+    if not exact:
+        s = re.sub(r"<([a-z]+)-\d+>", r"<\1>", s)
+        s = re.sub(r"0x[0-9a-fA-F]+|\b[0-9a-f]{8,}\b", "#", s)
+        s = re.sub(r"\d+(\.\d+)?", "#", s)
     return hashlib.sha1(s.encode("utf-8")).hexdigest()[:16]
 
 
 def line_kind(line):
-    """"" (not a problem), "problem", "context" or "pair" (see PROBLEM_CONTEXT)."""
+    """"" (not a problem), "problem", "context", "pair" (see PROBLEM_CONTEXT) or "census" (PROBLEM_CENSUS)."""
+    if PROBLEM_CENSUS in line:
+        return "census"
     if not PROBLEM_LINE.search(line) or PROBLEM_ROUTINE.search(line):
         return ""
     if PROBLEM_CONTEXT.search(line):
@@ -353,7 +369,7 @@ def run_key(path):
 
 def add_names(line, names):
     """The players' names a line gives where the module writes a name, added to names."""
-    if "player " in line or "name '" in line:
+    if "player " in line or "name '" in line or "join_lan: joining " in line:
         protect_names(line, names)
 
 
@@ -368,25 +384,33 @@ def log_names(logs, names):
             pass
 
 
-def read_run(path, mask, user, pc, known, names=None):
+def read_run(path, mask, user, pc, known, names=None, crash_tail=None):
     """One session: (key, events, module), events None for a known session; module is 'v0.14.1 (protocol 25)' from the
     module's start line, '' when the log has none (an older module). Players' names are masked once the whole session
     is read, with every name it gave (a problem line before the player's join line too) and those already in names
-    (other sessions read now); the session's names are added to names."""
+    (other sessions read now); the session's names are added to names. crash_tail (a list) gets the masked coop: lines
+    before the session's first CRASH line."""
     names = set() if names is None else names
     key = run_key(path)
     if key in known:
         return key, None, ""
     module = ""
     lines = {}
-    kinds = {}   # line -> "context" / "pair" (a plain problem is not in it)
+    kinds = {}   # line -> "context" / "pair" / "census" (a plain problem is not in it)
     seen_kinds = {}
     lock_max, lock_line = 0, ""
     merge_tail = []
+    coop_tail = collections.deque(maxlen=CRASH_TAIL_LINES)
+    before_crash = None   # set at the first CRASH line
     with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
             line = line.rstrip("\r\n")
             add_names(line, names)
+            if before_crash is None:
+                if "CRASH:" in line:
+                    before_crash = list(coop_tail)
+                elif "coop:" in line:
+                    coop_tail.append(line)
             if not module and "coop: build " in line:
                 mm = PROBLEM_MODULE.search(line)
                 if mm:
@@ -433,11 +457,16 @@ def read_run(path, mask, user, pc, known, names=None):
         masked = protect_names(protect(t, mask, user, pc), names)
         if has_address(masked):
             continue
-        fp = fingerprint(masked)
+        fp = fingerprint(masked, kinds.get(t) == "census")
         if fp in events:
             events[fp]["count"] += count
         else:
-            events[fp] = {"line": masked[:(2000 if "CRASH:" in masked else 300)], "count": count, "kind": kinds.get(t, "problem")}
+            cut = 2000 if "CRASH:" in masked else PROBLEM_CENSUS_CUT if kinds.get(t) == "census" else 300
+            events[fp] = {"line": masked[:cut], "count": count, "kind": kinds.get(t, "problem")}
+    if crash_tail is not None:
+        for t in before_crash or []:
+            masked = protect_names(protect(t.strip(), mask, user, pc), names)
+            crash_tail.append("(a line with an address was left out)" if has_address(masked) else masked[:300])
     return key, events, module
 
 
@@ -474,14 +503,16 @@ def installed_time(kit_dir):
     return at
 
 
-def new_report(logs, state, out_dir, version="", user="", pc="", names=None, installed=None):
+def new_report(logs, state, out_dir, version="", user="", pc="", names=None, installed=None, crash_tails=None):
     """The new problems of the logs not read before: (zip path, count, text) or None. state is brought up to date;
-    names gets the players' names met (the crash records are masked with them)."""
+    names gets the players' names met (the crash records are masked with them). crash_tails (a list) gets the crashed
+    runs' lines under their heading, also when no report is made (they are then sent with the record)."""
     names = set() if names is None else names
     mask = Mask()
     new = {}
     read = []
     mods = []   # the module of each session read, in step with read
+    crashed = []   # (session number, lines) of the crashed runs, oldest first
     older = []   # filter-10: sessions last written before the kit was installed: an earlier kit's games, not read
     for log in logs:
         if not os.path.isfile(log):
@@ -495,14 +526,17 @@ def new_report(logs, state, out_dir, version="", user="", pc="", names=None, ins
                     continue
             except OSError:
                 pass
+        tail = []
         try:
-            key, events, module = read_run(log, mask, user, pc, set(state["runs"]) | set(read), names)
+            key, events, module = read_run(log, mask, user, pc, set(state["runs"]) | set(read), names, tail)
         except OSError:
             continue
         if events is None:
             continue
         read.append(key)
         mods.append(module)
+        if tail:
+            crashed.append((len(read), tail))
         for fp, e in events.items():
             if fp in state["sent"]:
                 continue
@@ -511,10 +545,15 @@ def new_report(logs, state, out_dir, version="", user="", pc="", names=None, ins
             else:
                 new[fp] = e
     state["runs"] = state["runs"] + older + read
+    tails = [CRASH_TAIL_HEADING] if crashed else []
+    for session, tail in crashed[-CRASH_TAIL_RUNS:]:
+        tails += [f"Session {session}:"] + ["  " + t for t in tail]
+    if crash_tails is not None:
+        crash_tails += tails
     # (filter-13: a pair line counts only beside its abandon line; context never counts and is never marked sent)
     pairs_ok = any(PROBLEM_PAIR_NEEDS in e["line"] for e in new.values() if e.get("kind", "problem") == "problem")
     shown = {fp: e for fp, e in new.items() if e.get("kind", "problem") != "pair" or pairs_ok}
-    counted = [fp for fp, e in shown.items() if e.get("kind", "problem") != "context"]
+    counted = [fp for fp, e in shown.items() if e.get("kind", "problem") not in ("context", "census")]
     if not counted:
         return None
     new = shown
@@ -530,8 +569,13 @@ def new_report(logs, state, out_dir, version="", user="", pc="", names=None, ins
         lines.append(f"... and {len(mods) - SESSIONS_LISTED} more session(s)")
     if mods:
         lines.append("")
-    for e in sorted(new.values(), key=lambda e: -e["count"]):
+    for e in sorted((e for e in new.values() if e.get("kind") != "census"), key=lambda e: -e["count"]):
         lines.append(f"{e['count']}x {e['line']}")
+    census = [e["line"] for e in new.values() if e.get("kind") == "census"]
+    if census:
+        lines += ["", "Flags no list has (the flag census; not problems):"] + census
+    if tails:
+        lines += [""] + tails
     text = "\r\n".join(lines) + "\r\n"
     zip_path = Path(out_dir) / f"coop-report-{time.strftime('%Y%m%d-%H%M%S')}.zip"
     write_zip({"problem-report.txt": text}, zip_path)
@@ -897,7 +941,8 @@ def add_report(kit, version="", logs=None, game_dirs=None, user="", pc="", wait=
         ss = read_send_state(kit.send_state)
         names = set()
         installed = installed_time(kit.kit)
-        rep = new_report(logs, rs, kit.logs, version, user, pc, names, installed)
+        tails = []
+        rep = new_report(logs, rs, kit.logs, version, user, pc, names, installed, tails)
         old = []
         crashes = crash_records(game_dirs, ss["crashes"], version, installed, old)
         if old:   # (known from now on: counted in one zip's header at most, never read again)
@@ -916,7 +961,9 @@ def add_report(kit, version="", logs=None, game_dirs=None, user="", pc="", wait=
                 f"Squadala! problem report: 0 new problem(s) from 0 session(s), {len(crashes)} crash record(s)",
                 f"Kit: {protect(version, mask, user, pc)}",
                 "Addresses, names, codes and passwords are masked (as collect-logs masks them). Sent by the kit.", ""]
-                + ([f"{len(old)} older crash record(s) of earlier game versions were not sent."] if old else [])) + "\r\n"}
+                + ([f"{len(old)} older crash record(s) of earlier game versions were not sent."] if old else [])
+                # (a crash seen before makes no report: the run's lines still go with the record)
+                + ([""] + tails if tails else [])) + "\r\n"}
         stuck_fs = stuck_fs_lines(logs) if any(c.name.startswith("stuck-") for c in crashes) else []
         for n, c in enumerate(crashes, 1):
             name = re.sub(r"-\d+-\d+(?=\.txt$)", "", c.name)

@@ -1392,3 +1392,73 @@ TEST_CASE("session: sizes of an empty session are all 0, and the host's memory l
                 "world 8 in 1 scenes, actions 0; enet: 2 peers, out 2048 B (largest 1500), in 64 B, unreliable not "
                 "queued 9, dropped for backlog 1");
 }
+
+// fix-net-silent-drops-0143: a reliable message ENet would not take was gone without a word, leaving a hole in what
+// its player holds. Now it is counted by type and that player is dropped with kDisconnectSendRefused, so its rejoin
+// brings the whole state; the host's line names it.
+TEST_CASE("loopback: a reliable message ENet refuses is counted, and its player is dropped to rejoin (fix-net-silent-drops-0143)") {
+  EnetLife enet;
+  ServerOptions options = server_options();
+  EnetServer server(options);
+  REQUIRE(server.start());
+  const std::uint16_t port = server.port();
+  Client a;
+  Client b;
+  a.connect(port);
+  REQUIRE(pump_until(server, {&a}, [&] { return a.connected; }));
+  a.send(hello_from("Link"), kChannelSession);
+  REQUIRE(pump_until(server, {&a}, [&] { return a.find<Welcome>() != nullptr; }));
+  b.connect(port);
+  REQUIRE(pump_until(server, {&a, &b}, [&] { return b.connected; }));
+  b.send(hello_from("Zelda"), kChannelSession);
+  REQUIRE(pump_until(server, {&a, &b}, [&] { return b.find<Welcome>() != nullptr; }));
+  CHECK(server.refused_sends().reliable == 0);
+
+  server.test_refuse_type(static_cast<std::uint16_t>(MessageType::test_payload));
+  a.send(TestPayload{1, std::vector<std::uint8_t>(8, 'x')}, kChannelSession);
+  REQUIRE(pump_until(server, {&a, &b}, [&] { return b.disconnected; }));
+  CHECK(b.disconnect_data == coop::net::kDisconnectSendRefused);
+  const EnetServer::RefusedSends& refused = server.refused_sends();
+  CHECK(refused.reliable == 1);
+  CHECK(refused.unreliable == 0);
+  CHECK(refused.drops == 1);
+  CHECK(refused.by_type.at(static_cast<std::uint16_t>(MessageType::test_payload)) == 1);
+  CHECK(server.session().player_count() == 1);
+  CHECK_FALSE(a.disconnected);
+  const std::string line = refused_sends_line(refused);
+  CHECK(line.rfind("messages the server could not send: reliable 1, unreliable 0 (", 0) == 0);
+  CHECK(line.find(" 1); players dropped to rejoin 1") != std::string::npos);
+}
+
+TEST_CASE("loopback: an unreliable message ENet refuses is only counted (fix-net-silent-drops-0143)") {
+  EnetLife enet;
+  ServerOptions options = server_options();
+  EnetServer server(options);
+  REQUIRE(server.start());
+  const std::uint16_t port = server.port();
+  Client a;
+  Client b;
+  a.connect(port);
+  REQUIRE(pump_until(server, {&a}, [&] { return a.connected; }));
+  a.send(hello_from("Link"), kChannelSession);
+  REQUIRE(pump_until(server, {&a}, [&] { return a.find<Welcome>() != nullptr; }));
+  b.connect(port);
+  REQUIRE(pump_until(server, {&a, &b}, [&] { return b.connected; }));
+  b.send(hello_from("Zelda"), kChannelSession);
+  REQUIRE(pump_until(server, {&a, &b}, [&] { return b.find<Welcome>() != nullptr; }));
+
+  server.test_refuse_type(static_cast<std::uint16_t>(MessageType::player_sample));
+  PlayerSample sample;
+  sample.time = {1000, 1};
+  sample.position = Vec3{4.0f, 5.0f, 6.0f};
+  a.send(sample, kChannelPlayerSamples);
+  REQUIRE(pump_until(server, {&a, &b}, [&] { return server.refused_sends().unreliable >= 1; }));
+  // A while longer: nobody is dropped for it.
+  const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
+  pump_until(server, {&a, &b}, [&] { return std::chrono::steady_clock::now() >= until; });
+  CHECK(server.refused_sends().reliable == 0);
+  CHECK(server.refused_sends().drops == 0);
+  CHECK(server.refused_sends().by_type.at(static_cast<std::uint16_t>(MessageType::player_sample)) >= 1);
+  CHECK_FALSE(b.disconnected);
+  CHECK(server.session().player_count() == 2);
+}
