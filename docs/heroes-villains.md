@@ -216,15 +216,18 @@ game's normal camera, on its hidden Link.
 
 ### First kinds
 
-The possessable kinds are the forms kinds that have a Foe copy in the pack (`enemy_forms.py` KINDS, Foe from
-`make_foe_variant`; Like Like has none, `FOE_REFUSED`). MVP: five.
+The possessable kinds (`kHvKinds`, coop/protocol heroes_villains.hpp) are the forms kinds whose Foe copy in the pack
+swings its attacks (`enemy_forms.py` KINDS, Foe from `make_foe_variant`), but for the mini-bosses and the Iron
+Knuckles: 14 since 0.14.3 (design-hv-villain-world-0143 V3; `tools/puppet_pack/tests/test_hv_kinds.py` keeps the list
+in step with KINDS). MVP: five. A Villain touching any other live enemy is told in the chat: "Not taken: <name> (not a
+kind a Villain takes)", once per enemy per 5 s.
 
 | Kind | Why | Where to meet it |
 |---|---|---|
 | **Stalchild** (MVP) | The first form, the most run; endless spawns at night, so a Villain always has a body | Hyrule Field, child, night |
 | **Moblin** (MVP) | Big, readable attacks (rush, dodge); both ages | Sacred Forest Meadow (child), Lost Woods |
 | Stalfos, Wolfos, Dinolfos (MVP), Iron Knuckles | Already kinds; good duel enemies; the dungeon cases | Stalfos, Wolfos, Dinolfos in the MVP (dungeons on); Iron Knuckles later |
-| Tektites, Dodongos, Freezard, Torch Slug, Gibdo, ReDead | Already kinds; ReDead and Gibdo grab (design-form-grab) | Phase 3 |
+| White Wolfos, Tektites, Dodongos, Freezard, Torch Slug, Gibdo, ReDead | Already kinds; ReDead and Gibdo grab (design-form-grab) | Phase 3 (0.14.3) |
 
 Hard or not possible now, and why:
 
@@ -232,7 +235,8 @@ Hard or not possible now, and why:
   `check_form` refuses them; they need a "turret" driver (aim and shoot from one place). A ceiling Skulltula also has
   its own owner rule (objects.md). Phase 3 at the earliest.
 - **Keese, Guay, Peahat, flying**: forms phase 4 (flying families) is not built.
-- **Like Like**: no Foe copy (`FOE_REFUSED`), so its attacks could not reach a Hero.
+- **Like Like**: its Foe swings no attack (`FOE_ATTACK_OFF`: where its swallow keeps the shield / tunic is not read), so
+  it could not reach a Hero.
 - **Bosses and mini-bosses**: groups with parts, the boss room move (`BOSS_ROOM`), boss native sync, intros and
   cutscenes, and the dungeon's own flags. Never in the MVP; mini-bosses (two are form kinds) only behind a host
   setting later.

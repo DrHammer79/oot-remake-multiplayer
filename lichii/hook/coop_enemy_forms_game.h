@@ -246,6 +246,11 @@ std::uint64_t OurFormLife() noexcept;
 // carry-form (any thread): the frame's Session is on (s.on: from the form's start, also the up-to-4 s before its copy
 // is live and OurFormOn turns true). Our player is then never lifted (CoopLiftPlayer::Local::formed).
 bool OurFormStarted() noexcept;
+// fix-hv-kinds-0143 (Heroes vs Villains line L1, any thread): while our form is live, the way the player's stick asks it
+// to go on the ground (x, z, length 1; none: the stick at rest or not ours this frame) and the slope under it (the
+// Anchor's: height per metre over its last 0.5 m walked; none: not walked yet). Log only.
+std::optional<std::array<float, 2>> OurFormAsk() noexcept;
+std::optional<float> OurFormSlope() noexcept;
 // fix-form-held-pack-0141 (any thread): a swap was refused since the last call because the module holds the form's
 // actor this run (NoStart::pack_held); the module then puts the hold's line into the chat (coop_rando.h SayHeld).
 bool TakeHeldRefusal() noexcept;
