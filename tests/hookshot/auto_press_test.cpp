@@ -113,6 +113,25 @@ TEST_CASE("nav lock: the log lines, and the menu mouse held while any run's lock
     }
 }
 
+TEST_CASE("nav lock: the seats are held for the title's load and the way back only, never past the cap") {
+    const auto log = [](const std::string&) {};
+    CHECK_FALSE(CoopNavLock::SeatsHeld(3000));   // (solo / co-op idle: no run, seats as today)
+    for (const auto run : {CoopNavLock::kPlayers, CoopNavLock::kCharacters}) {   // (F6 / the hop: player 1's own)
+        CHECK(CoopNavLock::Step(run, true, 0, 3000, log));
+        CHECK(CoopNavLock::AnyHeld(3000));
+        CHECK_FALSE(CoopNavLock::SeatsHeld(3000));
+        CHECK_FALSE(CoopNavLock::Step(run, false, 0, 3016, log));
+    }
+    for (const auto run : {CoopNavLock::kTitleLoad, CoopNavLock::kToTitle}) {
+        CHECK(CoopNavLock::Step(run, true, 0, 4000, log));
+        CHECK(CoopNavLock::SeatsHeld(4000));
+        CHECK(CoopNavLock::SeatsHeld(4000 + CoopNavLock::kCapMs));
+        CHECK_FALSE(CoopNavLock::SeatsHeld(4000 + CoopNavLock::kCapMs + 1));   // (never stuck: no Note since, still off)
+        CHECK_FALSE(CoopNavLock::Step(run, false, 0, 4100, log));              // (the run ended: off at the next read)
+        CHECK_FALSE(CoopNavLock::SeatsHeld(4100));
+    }
+}
+
 // The way back to the title (coop_pause_tab_module.cpp OnPad) as it uses the rule: kNoStep (its event-held wait, or not
 // running) gives the player the pad; every pressing phase gives the steps only.
 TEST_CASE("nav lock: back to the title: an event's wait passes the player's pad, its presses pass none") {

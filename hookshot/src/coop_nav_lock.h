@@ -101,6 +101,14 @@ inline bool AnyHeld(std::uint64_t now_ms) {
     return false;
 }
 
+// The local co-op seats' pads (Npad No.2-4, Longshot patch 0091 / patches-v4 0053 via hos_coop_seats_held) are held
+// only for the whole-game runs: the title's load after a join and the way back to the title. F6/F1's run and the hop to
+// the Characters tab stay player 1's own (the pause menu is player 1's; the seats' Links keep playing in the no-pause
+// world). Held() obeys the cap, so the seats are never held past kCapMs even with no Note.
+inline bool SeatsHeld(std::uint64_t now_ms) {
+    return Of(kTitleLoad).Held(now_ms) || Of(kToTitle).Held(now_ms);
+}
+
 // The log line of an edge, "" for none: once on, once off, per run.
 inline std::string Line(Run r, const Edge& e);
 

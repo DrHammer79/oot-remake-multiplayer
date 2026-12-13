@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <set>
@@ -327,6 +328,66 @@ inline std::optional<std::array<float, 3>> NearestFoe(const std::array<float, 3>
                                                       const std::vector<std::array<float, 3>>& bodies, float max_m) {
     const auto i = NearestFoeIndex(from, bodies, max_m);
     return i ? std::optional<std::array<float, 3>>(bodies[*i]) : std::nullopt;
+}
+
+// fix-form-moblin-rush-0143: the nearest of `bodies` within `max_m` of `from` on the ground (x, z), not more than
+// NearestFoeIndex's 5 m above or below, whose bearing (atan2(dx, dz), radians) is within `half_rad` of `yaw`; none: no
+// such body (or `yaw` not finite). The charge's enemy target (ChargeTargetFor): the one the player aims the charge at.
+inline std::optional<std::size_t> NearestAlong(const std::array<float, 3>& from, float yaw,
+                                               const std::vector<std::array<float, 3>>& bodies, float max_m,
+                                               float half_rad) {
+    constexpr float kMaxDyM = 5.0f, kPi = 3.14159265f;
+    if (!std::isfinite(yaw)) return std::nullopt;
+    std::optional<std::size_t> best;
+    float best_d2 = max_m * max_m;
+    for (std::size_t i = 0; i < bodies.size(); ++i) {
+        const auto& b = bodies[i];
+        const float dx = b[0] - from[0], dy = b[1] - from[1], dz = b[2] - from[2];
+        if (!std::isfinite(dx + dy + dz) || dy * dy > kMaxDyM * kMaxDyM) continue;
+        const float d2 = dx * dx + dz * dz;
+        if (d2 < 1e-6f || d2 > best_d2) continue;
+        float off = std::atan2(dx, dz) - yaw;
+        off = std::remainder(off, 2.0f * kPi);
+        if (std::fabs(off) > half_rad) continue;
+        best_d2 = d2;
+        best = i;
+    }
+    return best;
+}
+
+// fix-form-moblin-rush-0143 (issue 400 item 1): the actor the charge's (verb::kRushAttack) Target slots 0 and 1 get
+// (CoopEnemyFormsGame AimNext, PR 389's mechanism). Its RushAttack reads the slot's ACTOR (QueryTargetGetTargetInfoActor,
+// TargetSlot 1, 0, 0), as its own AI's perception fills it: with a place only it plays Discover -> Run_St -> Run on the
+// spot (issue 400: 360 frames, 0.2 m). PR 389 gave it an actor only when the aim went at the nearest player (PvP or
+// Heroes vs Villains on); a plain co-op form, a ZL lock-on or an enemy ahead got none. The order: the live lock-on
+// target (ZL, `lock_actor` 0: none), the player the aim went at (AimBy::foe), the nearest enemy along the aim
+// (NearestAlong). None of them: no actor (a place only).
+enum class ChargeBy : std::uint8_t { none, lock, player, enemy };
+struct ChargeTarget {
+    std::uint64_t actor = 0;
+    ChargeBy by = ChargeBy::none;
+};
+inline ChargeTarget ChargeTargetFor(std::int32_t asked_verb, std::uint64_t lock_actor, bool aimed_at_player,
+                                    std::uint64_t player_actor, std::uint64_t enemy_actor) {
+    if (asked_verb != verb::kRushAttack) return {};
+    if (lock_actor != 0) return {lock_actor, ChargeBy::lock};
+    if (aimed_at_player && player_actor != 0) return {player_actor, ChargeBy::player};
+    if (enemy_actor != 0) return {enemy_actor, ChargeBy::enemy};
+    return {};
+}
+inline std::string_view ChargeByName(ChargeBy by) {
+    switch (by) {
+    case ChargeBy::lock: return "the lock-on target";
+    case ChargeBy::player: return "the nearest player's body";
+    case ChargeBy::enemy: return "the nearest enemy along the aim";
+    case ChargeBy::none: break;
+    }
+    return "none";
+}
+// The ground (x, z) distance between two places (the "form anim" end line's "moved" figure); not finite: -1.
+inline float FlatMoved(const std::array<float, 3>& from, const std::array<float, 3>& to) {
+    const float d = std::hypot(to[0] - from[0], to[2] - from[2]);
+    return std::isfinite(d) ? d : -1.0f;
 }
 
 struct Pad {
@@ -1136,6 +1197,41 @@ void ClearFormShared(S& s) {
     s.form_actor.store(0, std::memory_order_release);
     s.form_life.store(0, std::memory_order_release);
     s.form_life_now.store(-1, std::memory_order_release);
+}
+
+// fix-form-place-move-0143: a place move asked for our Link (CoopBoss::MoveLink, the one funnel of every co-op move:
+// the teleport to a player and its arrival, the downed respawn at the entrance, the boss pulls and entries, the Heroes vs
+// Villains spirit's doors) while a form is on. The caller puts our hidden Link on the form's transform every frame
+// (CoopFormAnchor::Anchor), so a move of Link alone was undone the next frame. The answer has no move kind in it: every
+// path that asks gets the same one.
+// - a live form (its death playing included): the FORM is put there with the game's own physics-aware setter (as the
+//   others' form copies are put every frame, coop_form_copies_game.cpp) and the Anchor puts Link on it the next frame:
+//   the player arrives as the form (a dying form's death ends there, Link shown there, Leave::form_dead as always);
+// - asked or switching but no live form yet (the make, or a form-to-form switch's gap): Link is moved as with no form
+//   (nothing carries him back), and the next form's first live frame is put there too when it was made elsewhere
+//   (asked at the old place before the move: kPlaceHoldMs, kPlaceJumpM);
+// - no form (none asked, none switching): Link is moved as always (solo, forms off, downed: unchanged).
+struct PlaceMoveWorld {
+    bool on = false;         // a form is asked or on (the frame's Shared::on)
+    bool switching = false;  // a form-to-form switch runs (Shared::switching)
+    bool form_live = false;  // the form's actor is live (Shared::form_live)
+    bool form_died = false;  // its life ran out, its death plays (Shared::form_died)
+};
+struct PlaceMoveOut {
+    bool formed = false;     // false: no form, Link is moved as always
+    bool move_form = false;  // the live form is put there (Link follows on the Anchor); false: Link is put there
+    bool hold_next = false;  // the next form's first live frame is put there too (when farther than kPlaceJumpM)
+};
+PlaceMoveOut PlaceMoveFor(const PlaceMoveWorld& w);
+// The `<what was done>` of the move's one log line ("coop: enemy form: place move while formed: ...").
+std::string PlaceMoveText(const PlaceMoveWorld& w, const PlaceMoveOut& o);
+// The held place waits for the next form this long from the caller's first sight of it (the switch's hold, 3000 ms as
+// coop_enemy_forms_game.cpp kSwitchHoldMs, plus the make's Session::kMakeMs), and moves it only when it is farther than
+// this (a placement, as the caller's kDriftJumpM: a form made at the moved Link's place stays where it is).
+inline constexpr std::uint64_t kPlaceHoldMs = 3000 + Session::kMakeMs;
+inline constexpr float kPlaceJumpM = 1.0f;
+constexpr bool HeldPlaceTaken(float off_m, std::uint64_t age_ms) {
+    return age_ms <= kPlaceHoldMs && off_m > kPlaceJumpM;
 }
 
 }  // namespace CoopEnemyForms
