@@ -15,6 +15,7 @@ target_sources(core PRIVATE
     "${_coop_hook}/coop_stance_probe.cpp"
     "${_coop_hook}/coop_boss_shots.cpp"
     "${_coop_hook}/coop_boss_scenes.cpp"
+    "${_coop_hook}/coop_boss_door.cpp"
     "${_coop_hook}/coop_boss_watch.cpp"
     "${_coop_hook}/coop_teleport.cpp"
     "${_coop_hook}/coop_teleport_game.cpp"
