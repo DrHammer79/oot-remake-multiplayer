@@ -95,7 +95,8 @@ class FlagHeal {
   void receive(const protocol::FlagDigest& digest);
   // Host: a guest's ask (answered at the next settled frame, from our game as it is then).
   void asked(const protocol::FlagDigestAsk& ask);
-  // Guest: a FLAG_STATE that came (before the watcher applies it): the host's values of asked buckets' keys.
+  // Guest: a FLAG_STATE (or the host's FLAG_RESET) that came, before the watcher applies it: the host's values of
+  // asked buckets' keys, and the end of a guest-ahead fold whose host value it moves.
   void note_state(const std::vector<protocol::FlagEntry>& flags);
 
   // One frame. `settled`: connected, not in a load window or its settle frames, no join snapshot held, no table
@@ -147,6 +148,7 @@ class FlagHeal {
   std::array<std::optional<Asked>, kDigestBuckets> asked_{};
   std::array<int, kDigestBuckets> tries_{};
   std::uint64_t given_up_ = 0;                   // buckets past kTries (said once)
+  std::uint64_t writing_ = 0;                    // answered buckets whose heal is still being written (check_asked)
   std::uint64_t ask_us_ = 0;                     // the last ask's time
   std::map<FlagKey, protocol::FlagEntry> answered_;  // the host's values of asked buckets' keys
   std::map<FlagKey, Ahead> ahead_;

@@ -31,7 +31,10 @@ class Store : public FlagStore {
     if (it == values.end()) return std::nullopt;
     return it->second;
   }
+  std::vector<FlagKey> busy_keys;  // the game's queue has no room for these now (issue 175)
+  bool busy(FlagKey key) override { return std::find(busy_keys.begin(), busy_keys.end(), key) != busy_keys.end(); }
   bool write(const proto::FlagEntry& e) override {
+    if (busy(e.key)) return false;
     values[e.key] = e;
     return true;
   }
@@ -325,6 +328,27 @@ TEST_CASE("flag heal: a guest lacking a pickup asks after two digests and is hea
   CHECK_FALSE(p.round());
   CHECK(has(p.lines, "coop: flags: heal: healed: key64:0x2fa4c1d09b7e6a35=1 taken from the host"));
   CHECK(has(p.lines, "digests equal"));
+  CHECK(p.sent_up.empty());
+}
+
+TEST_CASE("flag heal: an answer whose write waits (the game busy) is not asked again, and is healed once written") {
+  HealPair p;
+  p.g.set(kSkull, 0);
+  p.g.busy_keys = {kSkull};
+  p.start();
+  p.round();
+  REQUIRE(p.round());  // asked; the answer came, its write waits
+  CHECK(p.g.values[kSkull].value == 0u);
+  p.lines.clear();
+  CHECK_FALSE(p.round());  // the answer is in: not asked again, no line yet
+  CHECK_FALSE(has(p.lines, "asked"));
+  CHECK_FALSE(has(p.lines, "healed"));
+  p.g.busy_keys.clear();
+  for (const auto& f : sets(p.guest.frame(p.g))) p.sent_up.push_back(f);  // the waiting write goes in
+  CHECK(p.g.values[kSkull].value == 1u);
+  p.lines.clear();
+  CHECK_FALSE(p.round());
+  CHECK(has(p.lines, "healed: key64:0x2fa4c1d09b7e6a35=1 taken from the host"));
   CHECK(p.sent_up.empty());
 }
 

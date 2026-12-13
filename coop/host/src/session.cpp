@@ -93,6 +93,8 @@ FrameReport Session::frame(const std::optional<PlayerReading>& reading, FlagStor
           continue;
         }
         heal_.note_state(state->flags);
+      } else if (const auto* reset = std::get_if<protocol::FlagReset>(&std::get<protocol::Message>(in))) {
+        heal_.note_state(reset->flags);  // the host's values after its save load: a guest-ahead fold they move ends
       }
       watcher_->receive(std::get<protocol::Message>(in));
     }

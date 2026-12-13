@@ -141,6 +141,7 @@ void FlagHeal::reset() {
   asked_.fill(std::nullopt);
   tries_.fill(0);
   given_up_ = 0;
+  writing_ = 0;
   ask_us_ = 0;
   answered_.clear();
   ahead_.clear();
@@ -191,6 +192,7 @@ FlagHealStep FlagHeal::frame(const FlagWatcher& watcher, FlagStore& store, bool 
     asks_.reset();
     asked_.fill(std::nullopt);
     answered_.clear();
+    writing_ = 0;
     return step;
   }
   if (settled_since_us_ == 0) settled_since_us_ = now_us == 0 ? 1 : now_us;
@@ -266,6 +268,7 @@ void FlagHeal::fold_ahead(DigestFold& ours) {
 void FlagHeal::check_asked(const protocol::FlagDigest& host, DigestFold& ours, std::vector<std::string>& lines) {
   std::string healed;
   std::string ahead;
+  writing_ = 0;
   for (std::uint8_t b = 0; b < kDigestBuckets; ++b) {
     if (!asked_[b]) continue;
     const std::uint64_t bit = std::uint64_t{1} << b;
@@ -281,6 +284,13 @@ void FlagHeal::check_asked(const protocol::FlagDigest& host, DigestFold& ours, s
     std::uint32_t folded = 0;
     for (const protocol::FlagEntry& e : ours.keys[b]) folded ^= digest_entry(host_value(e));
     if (!equal && folded != host.buckets[b]) continue;  // the answer is not (all) in yet
+    // The answer is in but a key is still below the host's: its write waits (the game's queue busy, issue 175).
+    // Looked at again at the next digest, not asked again meanwhile (asking would only spend a try).
+    if (!equal && std::any_of(ours.keys[b].begin(), ours.keys[b].end(),
+                              [&](const protocol::FlagEntry& e) { return above(host_value(e), e); })) {
+      writing_ |= bit;
+      continue;
+    }
     for (const protocol::FlagEntry& e : ours.keys[b]) {
       const auto& before = asked_[b]->ours;
       const auto was = std::find_if(before.begin(), before.end(), [&](const protocol::FlagEntry& o) { return o.key == e.key; });
@@ -345,7 +355,7 @@ FlagHeal::Result FlagHeal::compare(const protocol::FlagDigest& host, const Diges
     if (mark && mark->host == h && mark->ours == o) {
       r.twice |= bit;
       if (mode_ == FlagHealMode::heal) {
-        if ((given_up_ & bit) != 0) continue;
+        if ((given_up_ & bit) != 0 || (writing_ & bit) != 0) continue;
         if (tries_[b] >= kTries) {
           given_up_ |= bit;
           give_up.push_back(b);
