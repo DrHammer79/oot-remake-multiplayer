@@ -226,6 +226,47 @@ TEST_CASE("flag watcher: a local change is kept until the host answers") {
   CHECK(w.pending() == 0);
 }
 
+TEST_CASE("flag watcher: the server's answer to a change refused after the host's save load puts the value back") {
+  FakeStore store = game();
+  FlagWatcher w(shared(), FlagRole::player);
+  w.frame(store);
+  store.set(kDoor, 1);
+  w.frame(store);
+  w.receive(proto::FlagReset{1, {entry(kDoor, 0)}});
+  w.frame(store);
+  REQUIRE(store.get(kDoor) == 0);
+  // The room sets it again right after the reset: sent, and refused by the server's fence.
+  store.set(kDoor, 1);
+  CHECK(only<proto::FlagSet>(w.frame(store)) == std::vector{entry(kDoor, 1)});
+  REQUIRE(w.pending() == 1);
+  // The server's answer (the host's number, the group's value): written back, no longer pending, nothing resent.
+  w.receive(state({entry(kDoor, 0)}));
+  CHECK(w.frame(store).empty());
+  CHECK(store.get(kDoor) == 0);
+  CHECK(w.pending() == 0);
+}
+
+TEST_CASE("flag watcher: a one-way change refused after the host's save load is sent again, not left pending") {
+  FakeStore store = game();
+  FlagWatcher w(shared(), FlagRole::player);
+  CHECK(w.share_one_way(kChest));  // a room's own switch state
+  w.frame(store);
+  w.receive(proto::FlagReset{1, {entry(kChest, 0)}});
+  w.frame(store);
+  // The room presses it again right after the reset: sent, and refused by the server's fence.
+  store.set(kChest, 1);
+  CHECK(only<proto::FlagSet>(w.frame(store)) == std::vector{entry(kChest, 1)});
+  REQUIRE(w.pending() == 1);
+  // The server's answer is a 0: never written over a one-way 1, and ours is sent again.
+  w.receive(state({entry(kChest, 0)}));
+  CHECK(only<proto::FlagSet>(w.frame(store)) == std::vector{entry(kChest, 1)});
+  CHECK(store.get(kChest) == 1);
+  // The host's answer once the fence is over clears it.
+  w.receive(state({entry(kChest, 1)}));
+  CHECK(w.frame(store).empty());
+  CHECK(w.pending() == 0);
+}
+
 TEST_CASE("flag watcher: a snapshot is held until its last part, then written") {
   FakeStore store = game();
   store.set(kKey1, 1);
@@ -4978,4 +5019,39 @@ TEST_CASE("flag watcher, host: the loaded slot's playthrough decides over the gr
       CHECK(std::ranges::find(sent, entry(kR360Other, 1)) != sent.end());
     }
   }
+}
+
+// Row 669 (fix-boss-alive-send-lost-0141): the host's save load's FLAG_RESET refused in a drop. The reconnect's table
+// goes as FLAG_RESET (a FLAG_SNAPSHOT only adds what the server lacks), and it is no new load for this game.
+TEST_CASE("flag watcher, host: a refused save load's FLAG_RESET goes again as FLAG_RESET at the reconnect") {
+  FakeStore store = game();
+  store.set(kChest, 1);
+  FlagWatcher w(shared(), FlagRole::host);
+  w.frame(store);  // in play
+  w.request_table_reset();
+  CHECK(w.table_owed());
+  const auto sent = decode(w.frame(store));
+  REQUIRE(sent.size() == 1);
+  const auto* reset = std::get_if<proto::FlagReset>(&sent[0]);
+  REQUIRE(reset);
+  CHECK(reset->flags.size() == 4);
+  CHECK_FALSE(w.table_owed());
+  CHECK(w.stats().table_resets == 1);
+  CHECK(w.stats().host_resets == 0);  // the load was counted when it was made
+  CHECK_FALSE(w.take_reset());         // nothing for this game to clear again
+  CHECK(w.frame(store).empty());       // sent once
+}
+
+TEST_CASE("flag watcher: a refused FLAG_RESET is dropped when we stop hosting") {
+  FakeStore store = game();
+  FlagWatcher w(shared(), FlagRole::host);
+  w.frame(store);
+  w.request_table_reset();
+  w.set_role(FlagRole::player);
+  w.set_role(FlagRole::host);
+  w.request_snapshot();  // the next host change: a plain table again
+  const auto sent = decode(w.frame(store));
+  REQUIRE(sent.size() == 1);
+  CHECK(std::holds_alternative<proto::FlagSnapshot>(sent[0]));
+  CHECK(w.stats().table_resets == 0);
 }

@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 namespace CoopHeroesVillains {
 
@@ -54,6 +55,15 @@ inline bool NeedsCarry(const Place& enemy, const Place& form) {
     return d2 > kCarryM * kCarryM;
 }
 
+// The hidden enemy is held this far above the form while the form is on: on the form's own place, the form's attack
+// sensors struck it, and that hit ended the form's attack (a charge stopped in AttackHit and never reached anyone).
+// Its copies on the other games follow it up there. At the end it is put back on the form's place.
+inline constexpr float kHeldAboveM = 10.0f;
+
+inline Place HeldPlace(const Place& form) {
+    return {form[0], form[1] + kHeldAboveM, form[2]};
+}
+
 // A possession ends because the place changes: a new scene, an event, or in a dungeon another room (a door, a shutter,
 // a crawl: the room's actors unload). Distance alone never ends it.
 constexpr bool PlaceEnds(bool new_scene, bool event, bool dungeon, bool new_room) {
@@ -63,10 +73,40 @@ constexpr bool PlaceEnds(bool new_scene, bool event, bool dungeon, bool new_room
 // The touch hold: the same enemy (its key: the actor, or the object id's hash) touched every step for kTouchHoldMs.
 // Step answers the key once when the hold is done; a step touching another enemy or none starts again. After a take
 // the same key never fires again until a step without it.
+// fix-spirit-flight (lane NEXT2-126: after a leave the spirit sat on the ground, "flight off"): the enemy a form just
+// gave back stands where the spirit starts, so its touch fired again once the take wait was over and the Villain was
+// in it again unasked. Spare(key) keeps that key from firing until a step without it; Reset (the quiet time after an
+// end or a refusal) keeps the spare.
+// The touched enemy to give TouchHold::Step: the first touched one that is not `spared`, else the spared one (so its
+// hold still sees it touched and keeps the spare). Two enemies under the spirit after a leave: the other one is taken
+// as usual while the spirit still sits on the one given back. `touched`: per candidate, whether it is touched.
+// `spared_touched` (when given): whether the spared one is touched too (TouchHold::Step keeps the spare then).
+template <class T, class Touched, class KeyOf>
+const T* PickTouched(const std::vector<T>& all, std::uint64_t spared, Touched touched, KeyOf key_of,
+                     bool* spared_touched = nullptr) {
+    const T* pick = nullptr;
+    const T* fallback = nullptr;
+    for (const T& e : all) {
+        if (!touched(e)) continue;
+        if (spared != 0 && key_of(e) == spared) {
+            if (!fallback) fallback = &e;
+        } else if (!pick) {
+            pick = &e;
+        }
+    }
+    if (spared_touched) *spared_touched = fallback != nullptr;
+    return pick ? pick : fallback;
+}
+
 class TouchHold {
 public:
-    std::optional<std::uint64_t> Step(std::optional<std::uint64_t> touching, std::uint64_t now_ms) {
-        if (!touching || *touching == 0) {
+    // `spared_touched`: the spared enemy is touched too, though another one was picked (PickTouched): the spare stays.
+    std::optional<std::uint64_t> Step(std::optional<std::uint64_t> touching, std::uint64_t now_ms,
+                                      bool spared_touched = false) {
+        if (spared_ != 0 && !spared_touched && (!touching || *touching != spared_)) {
+            spared_ = 0;  // (left it once: it may be taken again)
+        }
+        if (!touching || *touching == 0 || *touching == spared_) {
             key_ = 0;
             fired_ = false;
             return std::nullopt;
@@ -86,8 +126,15 @@ public:
         key_ = 0;
         fired_ = false;
     }
+    void Spare(std::uint64_t key) {
+        Reset();
+        spared_ = key;
+    }
+    // The spared key (0: none). The touch pick prefers any other touched enemy over it (Pick).
+    std::uint64_t Spared() const { return spared_; }
 
 private:
+    std::uint64_t spared_ = 0;
     std::uint64_t key_ = 0;
     std::uint64_t since_ms_ = 0;
     bool fired_ = false;

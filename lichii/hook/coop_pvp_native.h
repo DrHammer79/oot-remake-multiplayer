@@ -746,6 +746,10 @@ struct Tables {
     float damage_rate = 1.0f;
     // Life units per point of attack (the game's own; U7 reads it).
     std::int32_t life_per_attack = 1;
+    // build-pvp-shield-block-p2b: each shield's ShieldParam BadConditionAttackGuard, by ShieldId, as a mask of
+    // BadCondition bits (bit set = the shield guards a strike that carries that condition). A shield not named here
+    // guards every strike (today's rule).
+    std::map<std::uint32_t, std::uint16_t> shield_guards;
 };
 
 // The amount our game counts for a strike's kind with the attacker's weapon,
@@ -963,21 +967,67 @@ inline NativeMatch NativeHitFrom(const std::vector<NativeBody>& bodies, std::uin
 //   CoopHitReplay::ResolveAttacker; the raw +0x240 word is a handle, never the actor), or by place alone;
 // - a place match of a player whose sword is surely on 7 (gate closed, nothing pending): an enemy's hit beside its
 //   copy, untouched. An exact word match while closed is refused all the same.
+// - fix-pvp-gate-closed-hits-0142: a hit that would be refused while that player has a path-B take still OWED
+//   (`owed` > 0, OwedTakes: its strike came first, its replay not taken yet) and the game counted it (sum > 0)
+//   CARRIES that take: the game's own hit deals the strike's amount with its own reaction, once. The caller takes the
+//   owed take off (OwedTakes::Take) and withdraws the replay. A guarded touch (sum 0) is refused as before.
 struct NativeStepCall {
     std::int32_t take = 0;
     bool credit = false;
     bool refused = false;
+    bool carried = false;
 };
 inline NativeStepCall NativeStep(const NativeMatch& m, std::int32_t sum, std::uint32_t open_bits,
-                                 std::uint32_t hot_bits) {
+                                 std::uint32_t hot_bits, std::int32_t owed = 0) {
     // A negative sum is a heal or a raise (pvp-feel's one heal path, CoopActorEvents::HealInStep, writes it as life
     // after us): never a copy's touch, never ours to change.
     if (m.number == 0 || m.number > proto::kMaxPlayers || sum < 0) return {sum, false, false};
     const std::uint32_t bit = 1u << m.number;
     if ((open_bits & bit) != 0) return {sum, true, false};
-    if (m.exact || (hot_bits & bit) != 0) return {0, false, true};
+    if (m.exact || (hot_bits & bit) != 0) {
+        if (owed > 0 && sum > 0) return {owed, false, false, true};
+        return {0, false, true};
+    }
     return {sum, false, false};
 }
+
+// fix-pvp-gate-closed-hits-0142: per player, the sword take path B decided last (DecidePathB took it, the replay is
+// queued) that the replay has not dealt yet. Our copy of that player shows its swing one trip + buffer late, so its
+// sword usually reaches our Link after the strike closed its gate: that hit (NativeStep's refusal) carries the take
+// instead of the game playing a reaction for nothing and the replay landing 0.4 s later. Owed until taken (a carry),
+// cleared when the replay is taken or the life written, gone after kNetPaidUs (the paid window it lives in).
+class OwedTakes {
+public:
+    struct Owed {
+        std::int32_t amount = 0;
+        std::uint32_t seq = 0;  // the strike's
+        std::uint64_t at_us = 0;
+    };
+    void Owe(std::uint8_t number, std::int32_t amount, std::uint32_t seq, std::uint64_t now_us) {
+        if (number < 1 || number > proto::kMaxPlayers) return;
+        owed_[number] = amount > 0 ? Owed{amount, seq, now_us == 0 ? 1 : now_us} : Owed{};
+    }
+    // The take still owed for `number` now (not taken off), or nothing.
+    std::optional<Owed> Peek(std::uint8_t number, std::uint64_t now_us) const {
+        if (number < 1 || number > proto::kMaxPlayers) return std::nullopt;
+        const Owed& o = owed_[number];
+        if (o.amount <= 0 || now_us < o.at_us || now_us - o.at_us >= kNetPaidUs) return std::nullopt;
+        return o;
+    }
+    // Takes it off: a second contact of the same swing finds nothing owed (refused as before).
+    std::optional<Owed> Take(std::uint8_t number, std::uint64_t now_us) {
+        const auto o = Peek(number, now_us);
+        Clear(number);
+        return o;
+    }
+    void Clear(std::uint8_t number) {
+        if (number >= 1 && number <= proto::kMaxPlayers) owed_[number] = Owed{};
+    }
+    void Reset() { owed_.fill(Owed{}); }
+
+private:
+    std::array<Owed, proto::kMaxPlayers + 1> owed_{};
+};
 
 // The victim's ledger (present thread): native hits taken, waiting for the attacker's strike that settles each.
 class NativeLedger {
@@ -1308,10 +1358,88 @@ inline std::uint32_t WeaponOf(std::string_view weapon) {
 // Master Sword 2, Biggoron / Giant's Knife 4, Megaton Hammer 3, Deku Stick 2). The kinds' multipliers are NOT
 // filled: their keys (the record's kind words) are read by U2/U7; until then a strike takes the count the
 // attacker's game made on our copy (CountPathB), and a multiplier row added later wins over it.
+// --- build-pvp-shield-block-p2b: the shield fails where the game says (BadConditionAttackGuard) ---
+// No guard break between players: the game's own rule (Life/DamageParameters/Player, both ages:
+// ExternalDamageParameters.OnlyAffectedByGuardBreakStrong = true; no row of GameBalance/AttackParam/Player(_Child)
+// carries GuardBreakStrong; design-native-puppets-next "Changes" 12-11). So nothing here breaks a raised guard by a
+// weapon's power: a guard fails only where the shield's own table says it does not guard that strike's condition.
+
+// The shield ids, from the shield PLAYER_EQUIP names (gear slot "shield": "Weapon_Shield_Deku", "..._Look1" one shield).
+enum ShieldId : std::uint32_t {
+    kShieldNone = 0,
+    kShieldDeku = 1,
+    kShieldHylian = 2,
+    kShieldMirror = 3,
+};
+
+inline std::uint32_t ShieldOf(std::string_view shield) {
+    if (shield.substr(0, 14) != "Weapon_Shield_") return kShieldNone;
+    if (Has(shield, "Deku")) return kShieldDeku;
+    if (Has(shield, "Mirror")) return kShieldMirror;
+    // Weapon_Shield_DarkLinkShield's pack carries Weapon_Shield_Hylian's ShieldParam.
+    if (Has(shield, "Hylian") || Has(shield, "DarkLinkShield")) return kShieldHylian;
+    return kShieldNone;
+}
+
+// The game's bad-condition types, in the game's own order (main's enum name table at main+0x3ef74ef: Burning,
+// Frozen, ElectricShock, SleepParalysis, Restraint, ScorchingEnv, DekuNut, Boomerang, Hookshot, Hammer). These are
+// the keys of ShieldParam.BadConditionAttackGuard (registered at main+0xabb8dc, field +0x14e).
+enum class BadCondition : std::uint8_t {
+    burning = 0,
+    frozen = 1,
+    electric_shock = 2,
+    sleep_paralysis = 3,
+    restraint = 4,
+    scorching_env = 5,
+    deku_nut = 6,
+    boomerang = 7,
+    hookshot = 8,
+    hammer = 9,
+};
+inline constexpr std::uint16_t ConditionBit(BadCondition c) { return static_cast<std::uint16_t>(1u << static_cast<unsigned>(c)); }
+
+// The condition a strike carries, from the game's own AttackParam rows of the attack:
+// - a fire arrow: NormalArrow AttackParams[1] DamageElements [Fire] -> Burning; an ice arrow: AttackParams[2]
+//   DamageElements [Frozen] -> Frozen (the light arrow's [Light] is no bad condition);
+// - Din's Fire (a cast, source other; its actor ExpandFireField, CoopSpawn::CastFieldKey): ExpandFireField
+//   AttackParams[0] DamageElements [Fire], DamageType Fire -> Burning.
+// Nothing: no condition or not known (a sword, the hammer, a bomb, a seed, an unknown object, a form): the guard
+// holds as before. The lit Deku Stick's rows (Player(_Child) AttackParam 1335702026 / 1726199609, DamageElements
+// [Fire]) are not told apart from an unlit stick's on the wire, so a stick strike holds too.
+inline std::optional<BadCondition> StrikeCondition(proto::PvpSource source, std::optional<std::uint8_t> object_cause) {
+    using C = proto::DamageCause;
+    if (source == proto::PvpSource::other) return BadCondition::burning;  // Din's Fire: the only cast
+    if (source != proto::PvpSource::shot || !object_cause) return std::nullopt;
+    switch (static_cast<C>(*object_cause)) {
+        case C::fire_arrow: return BadCondition::burning;
+        case C::ice_arrow: return BadCondition::frozen;
+        default: return std::nullopt;
+    }
+}
+
+// The shield fails this strike (PathBInput::guard_fails): our shield is in the tables and its
+// BadConditionAttackGuard does not guard the strike's condition. An unknown shield or condition: the guard holds.
+inline bool GuardFails(const Tables& t, std::uint32_t shield, std::optional<BadCondition> condition) {
+    if (!condition) return false;
+    const auto it = t.shield_guards.find(shield);
+    if (it == t.shield_guards.end()) return false;
+    return (it->second & ConditionBit(*condition)) == 0;
+}
+
 inline Tables FirstTables() {
     Tables t;
     t.base_attack = {{kWeaponKokiri, 1}, {kWeaponMaster, 2}, {kWeaponBiggoron, 4},
                      {kWeaponGiant, 4},  {kWeaponHammer, 3}, {kWeaponStick, 2}};
+    // ShieldParam BadConditionAttackGuard (Pack/Actor/Weapon_Shield_<name>.pack.zs,
+    // Component/ShieldParam/Weapon_Shield_<name>.game__component__ShieldParam.bgyml): every shield guards
+    // ElectricShock, DekuNut, Boomerang, Hookshot, Hammer and not SleepParalysis, Restraint, ScorchingEnv (none of
+    // which a shield can meet: a grab, a sleep, the hot air); Hylian and Mirror guard Burning and Frozen, the Deku
+    // Shield does not (its wood MaterialParam IsBurn = true).
+    constexpr std::uint16_t every = ConditionBit(BadCondition::electric_shock) | ConditionBit(BadCondition::deku_nut) |
+                                    ConditionBit(BadCondition::boomerang) | ConditionBit(BadCondition::hookshot) |
+                                    ConditionBit(BadCondition::hammer);
+    constexpr std::uint16_t metal = every | ConditionBit(BadCondition::burning) | ConditionBit(BadCondition::frozen);
+    t.shield_guards = {{kShieldDeku, every}, {kShieldHylian, metal}, {kShieldMirror, metal}};
     return t;
 }
 

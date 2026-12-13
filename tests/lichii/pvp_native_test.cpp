@@ -2270,3 +2270,192 @@ TEST_CASE("pvp shield block: forget and the bound drop withheld strikes, a third
     CHECK(PlayResult(BlockResult(2, 1, 5, O::taken), 3) == ResultPlay::replay_on_copy);
     CHECK(PlayResult(BlockResult(2, 1, 5, O::guarded), 1) == ResultPlay::attacker_recoil);
 }
+
+TEST_CASE("pvp native: p2b: a shield fails only where its BadConditionAttackGuard says (no guard break by weapon)") {
+    using C = proto::DamageCause;
+    using S = proto::PvpSource;
+    const Tables t = FirstTables();
+    // The shields by their PLAYER_EQUIP names (look copies are the same shield).
+    CHECK(ShieldOf("Weapon_Shield_Deku") == kShieldDeku);
+    CHECK(ShieldOf("Weapon_Shield_Deku_Look1") == kShieldDeku);
+    CHECK(ShieldOf("Weapon_Shield_Hylian_Look2") == kShieldHylian);
+    CHECK(ShieldOf("Weapon_Shield_Mirror") == kShieldMirror);
+    CHECK(ShieldOf("Weapon_Sword_Kokiri") == kShieldNone);
+    CHECK(ShieldOf("") == kShieldNone);
+    // The strike's condition: fire arrow and Din's Fire burn, the ice arrow freezes; nothing else carries one.
+    CHECK(StrikeCondition(S::shot, std::uint8_t(C::fire_arrow)) == BadCondition::burning);
+    CHECK(StrikeCondition(S::shot, std::uint8_t(C::ice_arrow)) == BadCondition::frozen);
+    CHECK(StrikeCondition(S::other, std::nullopt) == BadCondition::burning);
+    CHECK_FALSE(StrikeCondition(S::shot, std::uint8_t(C::light_arrow)));
+    CHECK_FALSE(StrikeCondition(S::shot, std::uint8_t(C::arrow)));
+    CHECK_FALSE(StrikeCondition(S::shot, std::uint8_t(C::seed)));
+    CHECK_FALSE(StrikeCondition(S::shot, std::uint8_t(C::boomerang)));
+    CHECK_FALSE(StrikeCondition(S::shot, std::nullopt));  // an object the spawn sync never told us
+    CHECK_FALSE(StrikeCondition(S::blast, std::uint8_t(C::bomb)));
+    CHECK_FALSE(StrikeCondition(S::sword, std::nullopt));  // every weapon, the hammer, a stick, a form's body
+    // Each shield x condition pair of the tables.
+    const BadCondition every[] = {BadCondition::electric_shock, BadCondition::deku_nut, BadCondition::boomerang,
+                                  BadCondition::hookshot, BadCondition::hammer};
+    for (const auto shield : {kShieldDeku, kShieldHylian, kShieldMirror}) {
+        for (const auto c : every) CHECK_FALSE(GuardFails(t, shield, c));
+        CHECK(GuardFails(t, shield, BadCondition::restraint));
+        CHECK(GuardFails(t, shield, BadCondition::sleep_paralysis));
+        CHECK(GuardFails(t, shield, BadCondition::scorching_env));
+    }
+    CHECK(GuardFails(t, kShieldDeku, BadCondition::burning));
+    CHECK(GuardFails(t, kShieldDeku, BadCondition::frozen));
+    CHECK_FALSE(GuardFails(t, kShieldHylian, BadCondition::burning));
+    CHECK_FALSE(GuardFails(t, kShieldHylian, BadCondition::frozen));
+    CHECK_FALSE(GuardFails(t, kShieldMirror, BadCondition::burning));
+    CHECK_FALSE(GuardFails(t, kShieldMirror, BadCondition::frozen));
+    // Unknown shield or no condition: the guard holds (today's rule). Every weapon x shield with no condition holds:
+    // the game breaks no player's guard by a weapon (OnlyAffectedByGuardBreakStrong, no GuardBreakStrong row).
+    CHECK_FALSE(GuardFails(t, kShieldNone, BadCondition::burning));
+    CHECK_FALSE(GuardFails(Tables{}, kShieldDeku, BadCondition::burning));
+    for (const auto shield : {kShieldNone, kShieldDeku, kShieldHylian, kShieldMirror}) {
+        CHECK_FALSE(GuardFails(t, shield, std::nullopt));
+    }
+}
+
+TEST_CASE("pvp native: p2b: fire on a raised Deku Shield lands as guard_broken, Hylian and Mirror still guard") {
+    using C = proto::DamageCause;
+    using S = proto::PvpSource;
+    using O = proto::PvpOutcome;
+    const Tables t = FirstTables();
+    Scene sc;
+    SeqGate seq;
+    Mercy mercy;
+    std::uint32_t n = 0;
+    const auto decide = [&](std::uint32_t weapon, std::uint32_t shield, S source, std::optional<std::uint8_t> cause) {
+        PathBInput in{weapon, true, GuardFails(t, shield, StrikeCondition(source, cause))};
+        ++n;  // (before the call: Strike(n) and the clock read it, so no unsequenced ++n)
+        return DecidePathB(Strike(n), true, sc.view, in, t, seq, mercy, kNow + n * 1'000'000ull);
+    };
+    // Din's Fire and a fire arrow on the Deku Shield: the guard fails, the hit lands.
+    auto d = decide(kWeaponNone, kShieldDeku, S::other, std::nullopt);
+    REQUIRE(d);
+    CHECK(d->result.outcome == O::guard_broken);
+    CHECK(d->replay);
+    d = decide(kWeaponKokiri, kShieldDeku, S::shot, std::uint8_t(C::fire_arrow));
+    REQUIRE(d);
+    CHECK(d->result.outcome == O::guard_broken);
+    d = decide(kWeaponKokiri, kShieldDeku, S::shot, std::uint8_t(C::ice_arrow));
+    REQUIRE(d);
+    CHECK(d->result.outcome == O::guard_broken);
+    // The same strikes on Hylian and Mirror: guarded, nothing taken.
+    for (const auto shield : {kShieldHylian, kShieldMirror}) {
+        d = decide(kWeaponMaster, shield, S::other, std::nullopt);
+        REQUIRE(d);
+        CHECK(d->result.outcome == O::guarded);
+        CHECK(d->take == 0);
+        d = decide(kWeaponMaster, shield, S::shot, std::uint8_t(C::fire_arrow));
+        REQUIRE(d);
+        CHECK(d->result.outcome == O::guarded);
+    }
+    // Every weapon on every shield (a sword strike, no condition): guarded; the Kokiri Sword on the Hylian Shield too.
+    for (const auto w : {kWeaponKokiri, kWeaponMaster, kWeaponBiggoron, kWeaponGiant, kWeaponBroken, kWeaponHammer,
+                         kWeaponStick, kWeaponNone}) {
+        for (const auto shield : {kShieldNone, kShieldDeku, kShieldHylian, kShieldMirror}) {
+            d = decide(w, shield, S::sword, std::nullopt);
+            REQUIRE(d);
+            CHECK(d->result.outcome == O::guarded);
+        }
+    }
+    // Not guarding: a fire strike is a plain hit (taken), never guard_broken.
+    ++n;
+    d = DecidePathB(Strike(n), true, sc.view, PathBInput{kWeaponKokiri, false, false}, t, seq, mercy,
+                    kNow + n * 1'000'000ull);
+    REQUIRE(d);
+    CHECK(d->result.outcome == O::taken);
+    // PvP off: nothing runs.
+    CHECK_FALSE(DecidePathB(Strike(++n), false, sc.view, PathBInput{kWeaponKokiri, true, true}, t, seq, mercy, kNow));
+    // Third games replay a broken guard as a hit (as before); the attacker's withheld flinch replays once.
+    CHECK(PlayResult(BlockResult(2, 1, 5, O::guard_broken), 3) == ResultPlay::replay_on_copy);
+    Withheld w;
+    w.Note(2, 5);
+    CHECK(SettleWithheld(w, BlockResult(2, 1, 5, O::guard_broken), 1) == WithheldSettle::replay);
+}
+
+TEST_CASE("pvp native fix-pvp-gate-closed-hits-0142: a closed gate's hit carries the strike path B still owes") {
+    const NativeMatch by_place{1, false};
+    const NativeMatch exact{1, true};
+    const std::uint32_t closed = 0;
+    const std::uint32_t hot1 = 1u << 1;
+    // Hot and owed: the game's own hit deals the strike's amount (not its own sum), once, with its reaction.
+    auto c = NativeStep(by_place, 12, closed, hot1, 8);
+    CHECK(c.carried);
+    CHECK(c.take == 8);
+    CHECK_FALSE(c.refused);
+    CHECK_FALSE(c.credit);
+    // Exact (the copy's sword or body) while closed: the same.
+    c = NativeStep(exact, 12, closed, 0, 8);
+    CHECK(c.carried);
+    CHECK(c.take == 8);
+    // Nothing owed: refused as before.
+    c = NativeStep(by_place, 12, closed, hot1, 0);
+    CHECK(c.refused);
+    CHECK_FALSE(c.carried);
+    CHECK(c.take == 0);
+    // Owed, but the game counted 0 (our guard): refused, nothing carried.
+    c = NativeStep(exact, 0, closed, hot1, 8);
+    CHECK(c.refused);
+    CHECK_FALSE(c.carried);
+    // Not hot, a place match: an enemy's hit beside the copy, untouched even while owed.
+    c = NativeStep(by_place, 12, closed, 0, 8);
+    CHECK(c.take == 12);
+    CHECK_FALSE(c.carried);
+    CHECK_FALSE(c.refused);
+    // Open gate: credited as before; a heal is never touched.
+    c = NativeStep(by_place, 12, hot1, hot1, 8);
+    CHECK(c.credit);
+    CHECK(c.take == 12);
+    CHECK_FALSE(c.carried);
+    c = NativeStep(exact, -8, closed, hot1, 8);
+    CHECK(c.take == -8);
+    CHECK_FALSE(c.carried);
+    // Another player's owed take is not this one's: the caller peeks P(m.number)'s only (OwedTakes below).
+}
+
+TEST_CASE("pvp native fix-pvp-gate-closed-hits-0142: an owed take is carried once and gone after kNetPaidUs") {
+    OwedTakes owed;
+    CHECK_FALSE(owed.Peek(1, 1000).has_value());
+    owed.Owe(1, 8, 42, 1000);
+    auto o = owed.Peek(1, 1000 + kNetPaidUs - 1);
+    REQUIRE(o.has_value());
+    CHECK(o->amount == 8);
+    CHECK(o->seq == 42);
+    CHECK_FALSE(owed.Peek(2, 1000).has_value());  // only P1's
+    CHECK_FALSE(owed.Peek(1, 999).has_value());   // a clock step back: none
+    CHECK_FALSE(owed.Peek(1, 1000 + kNetPaidUs).has_value());  // expired with the paid window
+    // Taken once: a second contact of the same swing finds nothing.
+    CHECK(owed.Take(1, 1500).has_value());
+    CHECK_FALSE(owed.Peek(1, 1500).has_value());
+    CHECK_FALSE(owed.Take(1, 1500).has_value());
+    // A newer strike replaces the older one; a 0 take owes nothing; cleared when the replay dealt it.
+    owed.Owe(1, 4, 1, 2000);
+    owed.Owe(1, 6, 2, 2100);
+    REQUIRE(owed.Peek(1, 2200).has_value());
+    CHECK(owed.Peek(1, 2200)->amount == 6);
+    owed.Clear(1);
+    CHECK_FALSE(owed.Peek(1, 2200).has_value());
+    owed.Owe(1, 0, 3, 3000);
+    CHECK_FALSE(owed.Peek(1, 3000).has_value());
+    owed.Owe(3, 4, 4, 3000);
+    owed.Reset();
+    CHECK_FALSE(owed.Peek(3, 3000).has_value());
+    // Out of range numbers are ignored.
+    owed.Owe(0, 4, 5, 3000);
+    owed.Owe(proto::kMaxPlayers + 1, 4, 5, 3000);
+    CHECK_FALSE(owed.Peek(0, 3000).has_value());
+    // The flow: a strike paid at 1 s, its swing's touch 100 ms later while P1 is hot carries it, a second touch is
+    // refused.
+    owed.Owe(1, 8, 7, 1'000'000);
+    const auto first = owed.Peek(1, 1'100'000);
+    auto c = NativeStep(NativeMatch{1, false}, 12, 0, 1u << 1, first ? first->amount : 0);
+    CHECK(c.carried);
+    if (c.carried) owed.Take(1, 1'100'000);
+    const auto second = owed.Peek(1, 1'150'000);
+    c = NativeStep(NativeMatch{1, false}, 12, 0, 1u << 1, second ? second->amount : 0);
+    CHECK(c.refused);
+    CHECK(c.take == 0);
+}

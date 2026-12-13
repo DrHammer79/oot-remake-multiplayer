@@ -96,6 +96,9 @@ struct Settings {
     std::size_t look_copies = 0;
     std::size_t look_neutral = 0;   // (LookItems::neutral; 0 none)
     std::function<std::optional<std::size_t>(std::uint8_t number)> copy_of;
+    // fix-fairy-no-pack-0142: true once the game is known not to make the copies here (CoopPuppet::Director::
+    // LookCopiesOff: it kept refusing them, none ever made): every fairy is `actor` itself, the game's own, from then.
+    std::function<bool()> copies_off;
 };
 
 // Row 316: the actor player `number`'s fairy is made as (Settings::look_copies), given their worn copy `copy`.
@@ -257,6 +260,7 @@ private:
     std::set<std::uint8_t> called_logged_;      // per player: this call's log line written
     std::map<std::uint8_t, bool> sampled_logged_;  // row 316, per player: placed from a sample, as last logged
     std::map<std::uint8_t, std::pair<std::uint8_t, bool>> over_logged_;  // phase 2, per player: target, placed over it
+    std::set<std::uint8_t> plain_said_;  // fix-fairy-no-pack-0142, per player: 'the game's own fairy' said
     static constexpr std::uint32_t kLocalKey = 0x100;  // our Link in rooms_
 };
 
@@ -287,6 +291,26 @@ std::uint64_t WalkActors(CoopPuppet::Guest& guest, std::uint64_t main_base,
 // The actor is present (state kStatePresent) / its name is exactly `name` (read at that length and its 0).
 bool ActorPresent(CoopPuppet::Guest& guest, std::uint64_t actor);
 bool ActorNamed(CoopPuppet::Guest& guest, std::uint64_t actor, std::string_view name);
+
+// The actor an actor id names (the u32 at actor + 0x18, CoopFormAnchor::addr::kActorId, the id ActorLink::Set stores):
+// the actor list is walked (WalkActors) once per new id, the actor found is then kept and checked each frame (present,
+// its id still the same); while none is found it is looked for again every `every` frames (`frame`: the caller's
+// frame count). Our forms' lock-on place (coop_enemy_forms_game.cpp LockPlace) and the enemy hearts
+// (hookshot/src/coop_enemy_hp.h, design-enemy-health-display) share this one find. The calc thread (or a test).
+class IdActor {
+public:
+    struct Got {
+        std::uint64_t actor = 0;  // the actor found or kept (0: none on the list)
+        bool walked = false;      // the list was walked this call
+    };
+    Got Find(CoopPuppet::Guest& guest, std::uint64_t main_base, std::uint32_t id, std::uint64_t frame,
+             std::uint64_t every);
+    std::uint64_t Actor() const { return actor_; }
+
+private:
+    std::uint64_t actor_ = 0;
+    std::uint32_t id_ = 0;
+};
 
 // The wing beat: the fairy actor (Dm_Npc_Navi) plays no animation of its own.
 // Row 316 (navi-316-gap): each frame a fairy takes her player's own Navi pose,

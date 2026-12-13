@@ -122,6 +122,7 @@
 #include "coop_story.h"
 #include "coop_quests.h"
 #include "coop_eye_switch.h"
+#include "coop_event_keep.h"
 #include "coop_live_events.h"
 #include "coop_local_game.h"
 #include "coop_local_net.h"
@@ -142,10 +143,14 @@
 #include "coop_ride.h"
 #include "coop_enemy_forms.h"
 #include "coop_enemy_forms_game.h"
+#include "coop_rogue_effects_game.h"
 #include "coop_kill_gate.h"  // design-form-unlock-counts 2a: our scene for the hall rule
 #include "coop_enemy_forms_unlock.h"
 #include "coop_form_unlock_notice.h"
+#include "coop_form_copies.h"
 #include "coop_form_copies_game.h"
+#include "coop_form_anchor.h"  // fix-form-target-player-0142: SentPlace
+#include "coop_navi_pos.h"     // fix-form-target-player-0142: our form's root (OwnForm)
 #include "coop_voice.h"
 #include "coop_settings.h"
 #include "coop_spawn.h"
@@ -158,6 +163,7 @@
 #include "coop_life_gauge.h"
 #include "coop_time.h"
 #include "coop_time_sync.h"  // pause-run-v2 phase 3: CoopTime::ClockMayStand
+#include "coop_pickup_share.h"  // design-shared-pickups-0143: the item pickup rule's log line
 #include "coop_pause_world_mode.h"  // pause-run-v2 phase 3: the host's "World runs" in force (InForce)
 #include "coop_testinput.h"
 #include "coop_background_scan.h"
@@ -685,16 +691,29 @@ public:
             LOG_ERROR(Core, "coop: {}; flags are not shared", flag_error);
         }
         sharing_ = session.shared.has_value();
+        // fix-chest-item-not-shared-0143: every way this session starts with items not shared is said in the chat,
+        // not only in the log (a player saw a chest's sword stay in one game and could not tell why).
+        if (!flag_error.empty()) {
+            Notice("Items and progress are not shared in this session: the shared flags file could not be read (" +
+                   flag_error + "). Fix or remove LICHII_COOP_FLAGS in coop-options.ini, then join again.");
+        } else if (EnvString("LICHII_COOP_ITEMS") == "0") {
+            Notice(sharing_ ? "Items are not shared in this session: LICHII_COOP_ITEMS=0 is set in coop-options.ini."
+                            : "Items and progress are not shared in this session: LICHII_COOP_ITEMS=0 is set in "
+                              "coop-options.ini.");
+        }
         // One-time pickups (docs/items.md): keys the object walk notes are
         // shared as they are seen, and another game's taken key is taken here
         // too. LICHII_COOP_PICKUPS=0 turns both off.
         pickups_ = sharing_ && !(std::getenv("LICHII_COOP_PICKUPS") != nullptr &&
                                  std::string_view(std::getenv("LICHII_COOP_PICKUPS")) == "0");
         session.learn_pickups = pickups_;
+        // design-flag-heal-0142 phase 1: the flag digest compares the games and logs (LICHII_COOP_FLAG_HEAL=0: off).
+        session.flag_heal = coop::host::flag_heal_mode(std::getenv("LICHII_COOP_FLAG_HEAL"));
         // Issue 106: the flag watcher's frames are 1/60 s of real time, not
         // presents (high refresh presents up to 165 a second).
         session.clock = [] { return CoopEvery::NowUs(); };
         pickups_given_ = 0;
+        sword_mended_ = false;  // fix-chest-item-not-shared-0143: a new session may equip a shared sword once
         gold_local_ = false;  // a new session's watcher shares them until the mode says not
         race_loaded_.clear();  // row 63: our race is kept only once the race save is loaded
         race_read_at_ = 0;
@@ -760,6 +779,15 @@ public:
                 LOG_INFO(Core, "coop: flags: {}", note);
             }
         }
+#ifdef COOP_HOOKSHOT
+        // The flag census (reports/design-flag-census-0142.md): the game's writes of flags no list of ours has, logged
+        // only (LogFlagCensus). On unless LICHII_COOP_FLAG_CENSUS=0; only with flags shared (the lists to check).
+        if (sharing_ && EnvString("LICHII_COOP_FLAG_CENSUS") != "0") {
+            session_->census_on(true);
+            LOG_INFO(Core, "coop: flags: census on: the game's writes of flags no list has are logged here "
+                           "(LICHII_COOP_FLAG_CENSUS=0 turns it off)");
+        }
+#endif
         // On unless LICHII_COOP_LIVE_EVENTS=0 (dungeon-switches): another
         // player's gimmick event plays here too when our Link comes near it.
         live_events_ = EnvString("LICHII_COOP_LIVE_EVENTS") != "0";
@@ -796,6 +824,27 @@ public:
                 holder == 0 || !guest.Read(holder + oc::kHolderEquipment, &equipment, sizeof equipment) ||
                 equipment == 0) {
                 ocarina_equip_.not_now();
+                return std::nullopt;
+            }
+            CoopPuppet::Call c;
+            c.function = base_ + oc::kEquipFromGameData;
+            c.x[0] = equipment;
+            c.x[1] = *slot;
+            return c;
+        });
+        // fix-chest-item-not-shared-0143: the same for another player's Kokiri Sword (slot 0), after MendSword wrote
+        // PlayerStatus.EquipWeapon.
+        CoopSvc::AddCaller(CoopCallerOrders::kSwordEquip, [this](CoopPuppet::Guest& guest, bool after_call,
+                                      std::uint64_t, std::uint64_t) -> std::optional<CoopPuppet::Call> {
+            namespace oc = coop::host::ocarina;
+            const auto slot = sword_equip_.step(after_call);
+            if (!slot) return std::nullopt;
+            const auto actor = CoopObjects::OurLinkActor();
+            std::uint64_t holder = 0, equipment = 0;
+            if (!actor || base_ == 0 || !guest.Read(*actor + oc::kActorEquipment, &holder, sizeof holder) ||
+                holder == 0 || !guest.Read(holder + oc::kHolderEquipment, &equipment, sizeof equipment) ||
+                equipment == 0) {
+                sword_equip_.not_now();
                 return std::nullopt;
             }
             CoopPuppet::Call c;
@@ -984,6 +1033,8 @@ public:
                      event.kind == coop::net::EventKind::welcomed ? "welcomed" : "the host's settings",
                      client.is_host() ? "the host" : "a guest",
                      CoopGoldMode::NotShared() ? "Not shared" : (CoopGoldMode::Told() ? "Shared" : "Shared until told"));
+            // design-shared-pickups-0143: the item pickup rule in force (CoopModShare puts it as the Gold Skulltulas').
+            LOG_INFO(Core, "{}", CoopPickupShare::ModeLine());
         }
         CoopSave::OnEvent(event, client);  // the host's save for the guests (issue 167)
         CoopHud::OnEvent(event);  // the others' hearts for the HUD (PLAYER_LIFE)
@@ -997,9 +1048,30 @@ public:
             if (const auto* e = std::get_if<coop::protocol::DungeonEvent>(&event.message)) {
                 std::lock_guard lock(dungeon_events_mutex_);
                 // A story cutscene's start (coop_shared_scenes.h) has its own queue.
-                auto& in = CoopSharedScenes::IsStory(e->name) ? story_events_in_ : dungeon_events_in_;
-                if (in.size() < 16) {
-                    in.push_back(*e);
+                // fix-event-start-lost-0143: during a long load no frame takes them; the newest start per scene and
+                // name is kept (a repeat replaces its older one), a full queue loses its oldest, counted and logged
+                // once per burst.
+                const bool story = CoopSharedScenes::IsStory(e->name);
+                auto& in = story ? story_events_in_ : dungeon_events_in_;
+                auto& drops = story ? story_drops_ : dungeon_drops_;
+                if (CoopEventKeep::PushNewest(in, *e, kStartQueueCap,
+                                              [](const auto& a, const auto& b) {
+                                                  return a.scene == b.scene && a.name == b.name;
+                                              }) &&
+                    drops.Dropped()) {
+                    LOG_INFO(Core, "coop: {}: {} others' starts wait untaken (a long load?): the oldest are dropped "
+                                   "(counted until the game takes them)",
+                             story ? "cutscene" : "dungeon", kStartQueueCap);
+                }
+            } else if (const auto* end = std::get_if<coop::protocol::StoryEnd>(&event.message)) {
+                std::lock_guard lock(dungeon_events_mutex_);  // story-skip-together: taken by SharedScenes
+                if (CoopEventKeep::PushNewest(story_ends_in_, *end, kStartQueueCap,
+                                              [](const auto& a, const auto& b) {
+                                                  return a.player_number == b.player_number && a.name == b.name;
+                                              }) &&
+                    ends_drops_.Dropped()) {
+                    LOG_INFO(Core, "coop: cutscene: {} others' story ends wait untaken (a long load?): the oldest are "
+                                   "dropped (counted until the game takes them)", kStartQueueCap);
                 }
             }
         }
@@ -1020,6 +1092,17 @@ public:
     // `quiet`: no logging, for the end of the program, when the log may be gone.
     void End(bool quiet) {
         CoopCamera::SetWanted(false);
+        if (session_) {  // the flag census's last line: what is left untold, then the session's totals
+            if (!quiet) {  // (quiet: the log may be gone)
+                if (const auto line = session_->take_census_line()) {
+                    LOG_INFO(Core, "coop: flags: census: {}", *line);
+                }
+                if (const auto line = session_->census_end_line()) {
+                    LOG_INFO(Core, "coop: flags: census: {}", *line);
+                }
+            }
+            session_->census_on(false);  // told once: a second End (a mod refused, then Stop) logs nothing again
+        }
         quiet_ = quiet;
         stop_ = true;
         if (session_) {
@@ -1118,6 +1201,9 @@ public:
                     // Issue 190: a shared ocarina is equipped too, or D-pad
                     // Left takes nothing out.
                     MendOcarina(*memory, reading && reading->event_running.value_or(false));
+                    // fix-chest-item-not-shared-0143: another player's Kokiri Sword, equipped (child only).
+                    MendSword(*memory, reading && reading->event_running.value_or(false),
+                              reading ? reading->age : std::nullopt);
                     // Row 294: Epona registered by co-op in this area, asked of the game's horse manager once she
                     // reads in the live list, outside events, menus and loads, while our Link is an adult.
                     FollowHorseCall(*memory, reading && reading->event_running.value_or(true),
@@ -1377,8 +1463,10 @@ public:
         CoopFrameTop::Here("flags-read-and-reading");  // fix-283: the part that just ran (coop_frame_top.h)
         // The game's own flag writes since the last frame (the applier's wrap, coop_flag_native.h): the watcher
         // reads those flags, not the whole list.
-        CoopFlagNative::Feed(*session_);
+        CoopFlagNative::Feed(*session_, reading && reading->scene ? std::string_view(*reading->scene)
+                                                                  : std::string_view{});
         LogFlagEvents();
+        LogFlagCensus();
 #endif
         LogFlagTraffic();
         if (auto color = TakeColor()) {  // the pause menu's look (hookshot/src/coop_look.h)
@@ -1445,6 +1533,8 @@ public:
             const bool title = start_source_.NoScene(scene_loaded);
             if (story_source_.NoScene(scene_loaded) || title) {
                 LOG_INFO(Core, "coop: live events: the title: the game's earlier event requests are forgotten");
+                dungeon_kept_.Clear();  // fix-event-start-lost-0143: nor are its starts kept
+                story_kept_.Clear();
             }
             if (sources_reset_.exchange(false)) {
                 start_source_.Reset();
@@ -1469,6 +1559,8 @@ public:
             lent_keys_.forget();  // dungeon-sync-b: the save has its own key counts
             start_source_.Reset();  // deku-sync-fix: what the game asked before the load is not ours now
             story_source_.Reset();
+            dungeon_kept_.Clear();  // fix-event-start-lost-0143: a start kept from before the load is not ours now
+            story_kept_.Clear();
             coop::host::map_drop_log().game_reset("save load seen (" + std::to_string(report.save_load_flags) +
                                                   " flags back)");
         }
@@ -1481,6 +1573,7 @@ public:
             {
                 std::lock_guard lock(dungeon_events_mutex_);
                 got.swap(dungeon_events_in_);
+                LogDrained(dungeon_drops_, "dungeon", "starts");
             }
             for (const auto& e : got) {
                 if (e.scene == hold_scene_ &&
@@ -1516,18 +1609,31 @@ public:
                     coop::protocol::DungeonEvent e;
                     e.scene = hold_scene_;
                     e.name = *found;
+                    bool sent = false;
+                    bool keep = false;
                     session_->with_client([&](coop::net::Client& c) {
-                        const bool sent = c.send(coop::protocol::Message{e});
+                        sent = c.send(coop::protocol::Message{e});
+                        keep = !sent && Rejoining(c);
                         LOG_INFO(Core, "coop: dungeon: our game started the event {}: {}", *found,
-                                 sent ? "sent to the others" : "not sent");
+                                 sent ? "sent to the others"
+                                      : keep ? "not sent (reconnecting): kept until we are back" : "not sent");
                         return 0;
                     });
+                    if (keep) {  // fix-event-start-lost-0143 (race mode: send() is true, nothing kept)
+                        dungeon_kept_.Keep(hold_scene_, *found, CoopEvery::NowUs(), running_now);
+                    }
                 }
             }
+            // fix-event-start-lost-0143: a start of ours not sent (a short reconnect) goes out once we are back, only
+            // while its event still runs in this scene and for at most CoopEventKeep::kMaxAgeUs.
+            SendKept(dungeon_kept_, view.scene.value_or(std::string()), running_now, "dungeon", "event",
+                     [](const std::string&) {});
         }
         if (!(hold && live_events_)) {
             std::lock_guard lock(dungeon_events_mutex_);
             dungeon_events_in_.clear();  // nothing takes them now: none applied late
+            LogDrained(dungeon_drops_, "dungeon", "starts");
+            dungeon_kept_.Clear();  // fix-event-start-lost-0143: no hold (co-op idle, solo): nothing of ours waits
             result_held_events_.clear();  // co-op idle or no hold: nothing of others waits (row 336 clock stops)
         }
         if (shared_scenes_) {
@@ -1744,6 +1850,7 @@ public:
             break;
         }
         }
+        for (const auto& line : report.heal_lines) LOG_INFO(Core, "{}", line);  // design-flag-heal-0142
         if (report.host_reset) {
             // docs/flags.md, "Saves": the host loaded a save. Session-wide state
             // kept outside the flags is dropped here (each owner adds its clear:
@@ -1760,7 +1867,7 @@ public:
             // Row 159: our own save load (not Game Over's Try Again): which bosses it holds alive goes to the
             // guests once our game reads the quests again (BOSS_ALIVE, after the FLAG_RESET). Also with no flag
             // changed: a boss whose quest is each game's own changes no shared flag.
-            boss_alive_due_ = true;
+            boss_alive_.Arm();
             // Row 159 (dungeon-sweep-0118-2): our own save decides, from the moment it is in. The FLAG_RESET (and
             // ForgetFights' clear of the record) comes only when the load window ends, after the new scene is read:
             // in between Apply gave our game the group's beaten set, so the host's save took a boss the group beat
@@ -1896,14 +2003,21 @@ public:
             const auto key = [](std::string_view name) {
                 return coop::protocol::FlagKey{coop::host::flag_hash(std::string(name)), 0};
             };
+            // fix-boss-intro-unmade-0143: in a session also a boss intro played with no boss made (Volvagia).
             for (const std::string_view name : stale_boss_.Check(view.scene, at, [&](std::string_view n) {
                      const auto v = game_store->read(key(n));
                      return v && v->value != 0;
-                 })) {
+                 }, report.connected)) {
                 const bool ok = game_store->write(
                     coop::protocol::FlagEntry{key(name), coop::protocol::FlagKind::boolean, 0});
-                LOG_INFO(Core, "coop: boss: {} was left set in this save (an older co-op build shared it): {}",
-                         name, ok ? "cleared" : "could not clear");
+                if (CoopBoss::StaleBossFlags::IsIntroMend(name)) {
+                    LOG_INFO(Core, "coop: boss: {} was set in this save with the boss never made here (an older co-op "
+                                   "build played the intro alone): {}, so the boss door makes the boss again",
+                             name, ok ? "cleared" : "could not clear");
+                } else {
+                    LOG_INFO(Core, "coop: boss: {} was left set in this save (an older co-op build shared it): {}",
+                             name, ok ? "cleared" : "could not clear");
+                }
             }
             // G2 (#241): a boss the group beat while our game did not see it die gets its beaten set, one way, at the
             // next load of a scene other than the boss's, never mid-scene (coop_boss_beaten.h). Solo or co-op idle: the
@@ -1931,17 +2045,30 @@ public:
             if (const auto alive = CoopBossBeaten::TheHostAlive().Take()) {
                 boss_beaten_.HostAlive(alive->known, alive->alive, CoopQuests::On());
             }
-            if (boss_alive_due_ && view.scene && at) {
-                const CoopBossBeaten::AliveBits bits = CoopBossBeaten::AliveInSave(read_flag);
-                if (bits.known != 0) {
-                    boss_alive_due_ = false;
-                    const bool sent = session_->with_client([&](coop::net::Client& c) {
-                        return c.send(coop::protocol::Message{coop::protocol::BossAlive{0, bits.known, bits.alive}}) ? 1
-                                                                                                                  : 0;
-                    }) == 1;
-                    LOG_INFO(Core, "coop: boss: our save holds bosses {:#05x} alive (of {:#05x} read): told the "
-                                   "guests{}",
-                             bits.alive, bits.known, sent ? "" : " (not sent)");
+            // Row 669: due until a send is taken (a drop refuses it: asked again, with the bits read then), and only
+            // once the table our FLAG_RESET belongs to is out (report.table_owed; send_in_order sends what frame()
+            // queued first). No longer host (a guest's game, left, the host moved): dropped.
+            if (!report.hosting) {
+                boss_alive_.Drop();
+            } else if (boss_alive_.Due() && view.scene && at && !report.table_owed) {
+                CoopBossBeaten::AliveBits bits{};
+                switch (boss_alive_.Try(CoopBossBeaten::AliveInSave(read_flag),
+                                        [&](const CoopBossBeaten::AliveBits& b) {
+                                            bits = b;
+                                            return session_->send_in_order(coop::protocol::Message{
+                                                coop::protocol::BossAlive{0, b.known, b.alive}});
+                                        })) {
+                case CoopBossBeaten::AliveDue::Step::sent:
+                    LOG_INFO(Core, "coop: boss: our save holds bosses {:#05x} alive (of {:#05x} read): told the guests",
+                             bits.alive, bits.known);
+                    break;
+                case CoopBossBeaten::AliveDue::Step::refused_first:
+                    LOG_INFO(Core, "coop: boss: our save holds bosses {:#05x} alive (of {:#05x} read): not sent yet "
+                                   "(not connected, or the reconnect's table first): sent once the connection takes it",
+                             bits.alive, bits.known);
+                    break;
+                default:
+                    break;
                 }
             }
             const CoopBossBeaten::Record& record = CoopBossBeaten::TheRecord();
@@ -2118,12 +2245,34 @@ public:
                            reading->event_running.value_or(false), reading->event_whose,
                            coop::host::name_of(reading->animation));
         view.event = event;  // (the map icons, CurrentMapView)
+        // R6: a formed player's tag stands over their form's copy (CoopFormCopies::TagLiveMask); read before the
+        // presence lock (the copies' own lock is never taken under it).
+        const std::set<std::uint8_t> formed = report.connected ? CoopFormCopiesGame::HideLinkOf() : std::set<std::uint8_t>{};
         if (report.connected) {
+            // fix-form-copy-tag-marker-0143: the players whose form copy is live here, read before the presence lock
+            // (the copies' own lock is never taken under it).
+            const auto form_shown = CoopFormCopiesGame::ShownCopies();
             view.others = session_->with_presence([&](coop::presence::Presence& p) {
                 auto shown = coop::overlay::collect(p, report.server_now_us);
                 for (auto& s : shown) {
                     const auto* player = p.player(s.number);
                     s.head = HeadHeight(player ? player->age() : std::nullopt);
+                    // fix-form-copy-tag-marker-0143: a player whose form copy is live here is shown where the copy is
+                    // (place, and a head from the kind's framing radius): their tag, minimap dot and voice sit on the
+                    // enemy we see, never on their hidden Link copy. Else today's answer (CoopFormCopies::ShownAt).
+                    {
+                        const auto f = form_shown.find(s.number);
+                        const auto at = CoopFormCopies::ShownAt(
+                            f != form_shown.end() ? std::optional<CoopFormCopies::ShownCopy>(f->second) : std::nullopt,
+                            {s.position[0], s.position[1], s.position[2]}, s.head);
+                        if (at.copy) {
+                            s.position = {at.place[0], at.place[1], at.place[2]};
+                            s.head = at.head_m;
+                        }
+                        if (const auto line = form_shown_from_.Note(s.number, at.copy)) {
+                            LOG_INFO(Core, "coop: {}", *line);
+                        }
+                    }
                     // Row 449: a carrier's tag over the player it holds up (not on the carried Link).
                     if (const std::uint8_t carried = CoopPuppet::CarriedForTag(s.number)) {
                         const auto* held = carried == CoopPuppet::kTagCarriesUs ? nullptr : p.player(carried);
@@ -2138,7 +2287,7 @@ public:
                 // their copy here is not live (row 352: marker_shown), unless
                 // it will not come here at all (row 469: NoCopyPuppets).
                 const bool copies_on = CoopPuppet::PuppetsOn();
-                const std::uint32_t live = CoopPuppet::LivePuppets();
+                const std::uint32_t live = CoopFormCopies::TagLiveMask(CoopPuppet::LivePuppets(), formed);
                 const std::uint32_t no_copy = CoopPuppet::NoCopyPuppets();
                 for (const auto& s : shown) {
                     const auto* player = p.player(s.number);
@@ -2146,7 +2295,10 @@ public:
                         coop::host::view_of(s.scene);
                     const std::optional<std::string_view> ours =
                         coop::host::view_of(view.scene);
-                    const bool copy_live = s.number < 32 && (live & (1u << s.number)) != 0;
+                    // fix-form-copy-tag-marker-0143: a live form copy IS their shown copy (their Link copy is hidden
+                    // for it, so the puppets' live bit is clear): before, a formed player had no tag at all here.
+                    const bool copy_live =
+                        s.number < 32 && ((live & (1u << s.number)) != 0 || form_shown.contains(s.number));
                     const bool copy_none = s.number < 32 && (no_copy & (1u << s.number)) != 0;
                     if (!coop::host::marker_shown(
                             coop::host::visibility(ours, event, theirs, player ? player->flags() : 0),
@@ -2179,12 +2331,17 @@ public:
         CoopFrameTop::Here("voice");  // fix-283: the part that just ran (coop_frame_top.h)
         // Our Ocarina's notes for the other games (issue 152, coop_ocarina_sound.h).
         // design-ocarina-songs-heard: and the songs' session (closed by a scene change, a form, down, co-op idle).
-        CoopOcarinaSound::Frame(system,
-                                reading && reading->animation
-                                    ? std::optional<std::string>(reading->animation->name)
-                                    : std::nullopt,
-                                report.connected ? session_.get() : nullptr, view.scene.value_or(std::string()),
-                                CoopEnemyFormsGame::OurFormOn() || CoopDbno::OurState() != CoopDbno::State::up);
+        // Phase 4: our note's bend and vibrato, read from our game only while one of our notes sounds.
+        {
+            EmulatorMemory ocarina_memory(system.ApplicationMemory(), base_);
+            CoopOcarinaSound::Frame(system,
+                                    reading && reading->animation
+                                        ? std::optional<std::string>(reading->animation->name)
+                                        : std::nullopt,
+                                    report.connected ? session_.get() : nullptr, view.scene.value_or(std::string()),
+                                    CoopEnemyFormsGame::OurFormOn() || CoopDbno::OurState() != CoopDbno::State::up,
+                                    view.game && base_ != 0 ? &ocarina_memory : nullptr);
+        }
         // Character Select's page flags left set by a swap cut short (row 202, coop_charsel_tidy.h): put back to 0 on
         // the frame his page reads closed (menu up or not), or half a second after the menu closed when his page flag
         // itself was left set. Without the mod the flags do not exist: nothing.
@@ -2334,6 +2491,11 @@ public:
                                   static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
                                                                  std::chrono::steady_clock::now().time_since_epoch())
                                                                  .count()));
+        // Trial of Courage P0a (coop_rogue_effects_game.h): the dev command's Effect Runner, solo too; returns at once
+        // while nothing is armed (LICHII_COOP_ROGUE_DEV=1 and /rogue effect only).
+        CoopRogueEffectsGame::Frame(view.game ? base_ : 0, view.scene,
+                                    reading && reading->event_running.value_or(false),
+                                    reading && reading->in_menu.value_or(false), 1 + view.others.size(), 0);
         // Heroes vs Villains step 3: a Villain in no enemy is a spirit (after the forms: its fairy's SetOurs wins).
         CoopHvSpiritGame::Frame(system, view.game ? base_ : 0, view.scene, view.position, view.age,
                                 view.game && reading && !reading->event_running.value_or(false) &&
@@ -2385,7 +2547,7 @@ public:
         CoopFrameTop::Here("time-to-boss");  // fix-283: the part that just ran (coop_frame_top.h)
         CoopBoss::Frame(system, view.game ? base_ : 0, view.scene, view.position,
                         reading && reading->event_running.value_or(false), boss_shut_in,
-                        world, report.server_now_us);
+                        world, report.server_now_us, reading && reading->in_menu.value_or(false));
         CoopFrameTop::Here("boss");  // fix-283: the part that just ran (coop_frame_top.h)
         // /teleport <player> (docs/setup.md "Chat commands"), after the boss
         // rooms: it reads whether our boss fight runs.
@@ -2422,6 +2584,9 @@ public:
             chat_.Add(std::move(line), true);
         }
         for (auto& line : CoopHvSideGame::TakeLines()) {
+            chat_.Add(std::move(line), true);
+        }
+        for (auto& line : CoopHvGame::TakeLines()) {
             chat_.Add(std::move(line), true);
         }
         CoopHvGame::Frame(report.connected ? session_.get() : nullptr);  // POSSESS_ASK / POSSESS_STATE out
@@ -2613,20 +2778,125 @@ public:
         if (CoopLobby::OnChat(text, *session_)) {
             return true;  // /kick, /ban, /mute, /unmute, /allow, /deny (the Lobby): the same
         }
+        refusal_ = -1;
+        if (const auto ask = CoopChat::ParseWhisper(text)) {
+            return SendWhisperAsk(*ask);  // /w, /r: a private line (design-chat-global-private-0143)
+        }
         if (CoopLobby::OwnChatMuted()) {
             chat_.Add("the host muted your chat: nobody sees it", true);
             return true;
         }
-        const bool sent =
-            session_->with_client([&](coop::net::Client& c) { return c.send_chat(text); });
+        const auto now = CoopChat::Clock::now();
+        if (!rate_.Allowed(now)) {
+            return Refuse(CoopChat::NotSent::too_fast);
+        }
+        std::uint8_t own = 0;
+        const bool sent = session_->with_client([&](coop::net::Client& c) {
+            own = c.player_number();
+            return c.send_chat(text);
+        });
         if (sent) {
-            chat_.Add("you: " + text, false);
+            rate_.Sent(now);
+            chat_.Add("you: " + text, false, CoopChat::Channel::all, own, 0);
         }
         return sent;
     }
 
+    // A private line to player `number` (WHISPER): refused with a reason (Refuse, WhyNotSent) when it cannot go.
+    bool SendWhisper(std::uint8_t number, const std::string& text) {
+        refusal_ = -1;
+        if (CoopLobby::OwnChatMuted()) {
+            chat_.Add("the host muted your chat: nobody sees it", true);
+            return true;
+        }
+        const std::vector<std::uint8_t> seats = CoopLocalNet::SeatNumbers();  // its own lock, not under the client's
+        const auto now = CoopChat::Clock::now();
+        std::optional<CoopChat::NotSent> why;
+        std::uint8_t own = 0;
+        std::string to_name;
+        const bool sent = session_->with_client([&](coop::net::Client& c) {
+            if (c.state() != coop::net::State::connected) {
+                return false;  // WhyNotSent says which (joining, reconnecting ...)
+            }
+            own = c.player_number();
+            if (number == own || std::find(seats.begin(), seats.end(), number) != seats.end()) {
+                why = CoopChat::NotSent::own_game;
+                return false;
+            }
+            for (const auto& p : c.players()) {
+                if (p.number == number && !p.self) {
+                    to_name = p.nickname.empty() ? "P" + std::to_string(number) : p.nickname;
+                }
+            }
+            if (to_name.empty()) {
+                why = CoopChat::NotSent::no_such_player;
+                return false;
+            }
+            if (!rate_.Allowed(now)) {
+                why = CoopChat::NotSent::too_fast;
+                return false;
+            }
+            return c.send_whisper(number, text);
+        });
+        if (why) {
+            return Refuse(*why);
+        }
+        if (sent) {
+            rate_.Sent(now);
+            chat_.Add("you -> " + to_name + ": " + text, false, CoopChat::Channel::whisper, own, number);
+        }
+        return sent;
+    }
+
+    // "/w <player> <text>", "/r <text>".
+    bool SendWhisperAsk(const CoopChat::WhisperAsk& ask) {
+        if (ask.text.empty() || (!ask.reply && ask.who.empty())) {
+            return Refuse(CoopChat::NotSent::whisper_usage);
+        }
+        if (ask.reply) {
+            const std::uint8_t last = last_whisperer_;
+            return last == 0 ? Refuse(CoopChat::NotSent::nobody_to_reply) : SendWhisper(last, ask.text);
+        }
+        std::vector<std::pair<std::uint8_t, std::string>> players;
+        session_->with_client([&](coop::net::Client& c) {
+            for (const auto& p : c.players()) {
+                players.emplace_back(p.number, p.nickname);
+            }
+        });
+        const auto number = CoopChat::FindPlayer(ask.who, players);
+        return number ? SendWhisper(*number, ask.text) : Refuse(CoopChat::NotSent::no_such_player);
+    }
+
+    std::vector<std::uint8_t> WhisperTargets() {
+        const std::vector<std::uint8_t> seats = CoopLocalNet::SeatNumbers();
+        std::vector<std::uint8_t> out;
+        session_->with_client([&](coop::net::Client& c) {
+            if (c.state() != coop::net::State::connected) {
+                return;
+            }
+            for (const auto& p : c.players()) {
+                if (!p.self && std::find(seats.begin(), seats.end(), p.number) == seats.end()) {
+                    out.push_back(p.number);
+                }
+            }
+        });
+        std::sort(out.begin(), out.end());
+        return out;
+    }
+
+    std::uint8_t LastWhisperer() const { return last_whisperer_; }
+
+    // A typed line that cannot go for a reason the client's state does not tell (WhyNotSent says it).
+    bool Refuse(CoopChat::NotSent why) {
+        refusal_ = static_cast<int>(why);
+        return false;
+    }
+
     // After SendChat said false: why, from the client's state (SendTypedChat's notice and log).
     CoopChat::NotSent WhyNotSent() {
+        if (const int why = refusal_.exchange(-1); why >= 0) {
+            return static_cast<CoopChat::NotSent>(why);
+        }
         const coop::net::State state = session_->with_client([](coop::net::Client& c) { return c.state(); });
         switch (state) {
         case coop::net::State::connected: return CoopChat::NotSent::line_refused;
@@ -2647,7 +2917,8 @@ public:
         const auto now = CoopChat::Clock::now();
         for (auto& l : history ? chat_.History() : chat_.Lines()) {
             const auto age = std::chrono::duration_cast<std::chrono::milliseconds>(now - l.at);
-            out.push_back({std::move(l.text), l.notice, static_cast<std::uint64_t>(age.count())});
+            out.push_back({std::move(l.text), l.notice, static_cast<std::uint64_t>(age.count()), l.channel, l.sender,
+                           l.peer});
         }
         return out;
     }
@@ -2970,6 +3241,9 @@ private:
         // its player's network place; no fresh drawn copy: the network place, as before. Tags only (the voice and
         // the map keep the network place).
         for (auto& s : players) {
+            // fix-form-copy-tag-marker-0143: a formed player's place is already their form copy's (OnFrame): their
+            // hidden Link copy's last drawn place (fresh for kShownFreshMs after the hide) never moves the tag back.
+            if (CoopFormCopiesGame::ShownCopyOf(s.number)) continue;
             if (const auto shown = CoopPuppet::ShownPlace(s.number)) {
                 s.position = {(*shown)[0], (*shown)[1], (*shown)[2]};
             }
@@ -3169,6 +3443,14 @@ private:
         }
         // Native puppets phase 3: lifted, what our Link plays is logged (design-carry-free-actions P3: sent unchanged).
         CoopLiftPlayerGame::CarriedPose(reading);
+        // fix-form-target-player-0142: while our enemy form is live, our place is the form's (its root, published by
+        // the forms caller each frame), never our hidden Link's kLeadM / ZL-hold place ahead of it: the others put our
+        // form's copy on this place every frame (CoopFormAnchor::SentPlace).
+        if (reading) {
+            if (const auto own = CoopNaviPos::TheOwnForm().Get()) {
+                reading->position = CoopFormAnchor::SentPlace(reading->position, own->root);
+            }
+        }
         if (reading) {
             view.position = reading->position;
             view.scene = reading->scene;
@@ -3371,6 +3653,15 @@ private:
             }
             session_->set_held(g_game_held.load(std::memory_order_relaxed));  // SetHeld
             session_->service();
+            // fix-net-stall-drop-0143: a late round read the server's packets before the link was judged.
+            if (const auto [kept, late] = session_->with_client([](coop::net::Client& c) {
+                    return std::pair{c.late_rounds_kept(), c.last_late_round_ms()};
+                });
+                kept != late_kept_logged_) {
+                late_kept_logged_ = kept;
+                LOG_INFO(Core, "coop: this game's network round came {} ms late: the server's packets were read "
+                               "before the link was judged, so it was kept", late);
+            }
             session_->with_client([](coop::net::Client& c) { CoopPose::Send(c, SteadyMs()); });
             RoomView room = session_->with_client([&](coop::net::Client& c) {
                 return RoomView{c.state(), c.player_number(), c.round_trip_us(), c.players(),
@@ -3429,11 +3720,28 @@ private:
             } else {
                 quiet_warned_ = false;
             }
+            // design-net-stats-line: one "coop: net:" line every kNetLineMs while joined, and one last line for the part
+            // played when the connection ends. Solo (never connected): nothing is counted or written.
+            {
+                const std::uint64_t now_ms = SteadyMs();
+                const bool joined = room.state == coop::net::State::connected;
+                if (joined && net_line_ms_ == 0) {
+                    net_line_ms_ = now_ms;
+                } else if (net_line_ms_ != 0 && (!joined || now_ms - std::min(now_ms, net_line_ms_) >= kNetLineMs)) {
+                    LogNetLine(now_ms - std::min(now_ms, net_line_ms_));
+                    net_line_ms_ = joined ? now_ms : 0;
+                }
+            }
             {
                 std::lock_guard view(view_mutex_);
                 room_ = std::move(room);
             }
             session_->wait(2);
+        }
+        if (net_line_ms_ != 0) {  // the session stops while joined: the last line
+            const std::uint64_t now_ms = SteadyMs();
+            LogNetLine(now_ms - std::min(now_ms, net_line_ms_));
+            net_line_ms_ = 0;
         }
         session_->with_client([&](coop::net::Client& c) {
             const bool was_connected = c.state() == coop::net::State::connected;
@@ -3448,6 +3756,41 @@ private:
         if (!quiet_) {
             LOG_INFO(Core, "coop: stopped");
         }
+    }
+
+    // design-net-stats-line: the "coop: net:" line for the last `ms` (coop/net/traffic.hpp). Network thread (Run), outside
+    // every lock: the network lock, then the presence lock, one at a time (as the lobby rows do).
+    void LogNetLine(std::uint64_t ms) {
+        struct Net {
+            coop::net::Traffic traffic;
+            coop::net::LinkInfo link;
+            std::optional<std::uint64_t> round_trip_us;
+            std::uint64_t server_now_us;
+            std::vector<coop::net::Player> players;
+        };
+        Net net = session_->with_client([](coop::net::Client& c) {
+            const bool on = c.state() == coop::net::State::connected;
+            return Net{c.traffic(), c.link(), c.round_trip_us(), on ? c.server_now_us() : 0, c.players()};
+        });
+        coop::net::TrafficLineExtras extras;
+        extras.ms = ms;
+        if (net.round_trip_us) extras.round_trip_ms = static_cast<std::uint32_t>(*net.round_trip_us / 1000);
+        extras.waiting_bytes = net.link.waiting_bytes;
+        extras.queued_bytes = net.link.outgoing_bytes;
+        session_->with_presence([&](coop::presence::Presence& p) {
+            for (const auto& player : net.players) {
+                if (player.self) continue;
+                coop::net::TrafficLineExtras::Late late{player.number, std::nullopt};
+                const auto* other = p.player(player.number);
+                if (other != nullptr && !other->samples().empty() && net.server_now_us != 0) {
+                    const auto t = other->samples().back().time.server_time_us;
+                    const auto d = net.server_now_us > t ? net.server_now_us - t : 0;
+                    late.ms = static_cast<std::uint32_t>(std::min<std::uint64_t>(d / 1000, 99999));
+                }
+                extras.late.push_back(late);
+            }
+        });
+        LOG_INFO(Core, "coop: net: {}", coop::net::traffic_line(net.traffic, extras));
     }
 
     // What the session handled, for the log and the panel. Network thread,
@@ -3526,8 +3869,11 @@ private:
             break;
         case EventKind::disconnected:
             // Row 260: dropped because too much waited to go (a line far slower than the game's traffic): said so.
+            // fix-net-silent-drops-0143: the server could not send us a message: the rejoin brings it all again.
             chat_.Add(event.drop_reason == coop::net::DropReason::backlog
                           ? "connection too slow for the game's traffic, reconnecting"
+                          : event.drop_reason == coop::net::DropReason::send_refused
+                          ? "the server could not send this game a message, reconnecting"
                           : "connection lost, reconnecting",
                       true);
             break;
@@ -3537,7 +3883,16 @@ private:
             break;
         case EventKind::chat:
             if (!CoopLobby::ChatHidden(event.player)) {  // the Lobby: muted by us
-                chat_.Add(name(event.player, {}) + ": " + event.text, false);
+                chat_.Add(name(event.player, {}) + ": " + event.text, false, CoopChat::Channel::all, event.player, 0);
+            }
+            break;
+        case EventKind::whisper:  // WHISPER: for us or a seat of our game; never logged as text
+            if (!CoopLobby::ChatHidden(event.player)) {  // the Lobby: muted by us
+                last_whisperer_ = event.player;
+                const bool ours = event.whisper_to == client.player_number();
+                chat_.Add(name(event.player, {}) + " -> " + (ours ? std::string("you") : name(event.whisper_to, {})) +
+                              ": " + event.text,
+                          false, CoopChat::Channel::whisper, event.player, event.whisper_to);
             }
             break;
         case EventKind::player_joined:
@@ -3658,7 +4013,7 @@ private:
     bool menu_world_runs_ = false;        // row 299: a menu in front with the world running at the last reading
     bool sharing_ = false;  // a flag list is shared; set by Begin
     CoopBoss::StaleBossFlags stale_boss_;  // issue 148: shut boss doors from older builds
-    bool boss_alive_due_ = false;          // row 159: BOSS_ALIVE to send after our own save load (host)
+    CoopBossBeaten::AliveDue boss_alive_;  // rows 159/669: BOSS_ALIVE due after our own save load until sent (host)
     CoopBossBeaten::Apply boss_beaten_;    // G2: a boss the group beat, given to a game that did not see it die
     std::string_view boss_shut_in_name_;  // issue 148: CoopBoss::ShutInFlag, and its hash
     std::uint32_t boss_shut_in_hash_ = 0;
@@ -3733,6 +4088,16 @@ private:
                        "{} whole-list reads (loads)", s.event_reads, s.event_misses, s.full_reads);
     }
     CoopEvery::Every flag_events_log_{10 * CoopEvery::kSecondUs};
+    // The flag census (FlagCensus::take_line): at most one line every 10 s, only when a key on no list came.
+    void LogFlagCensus() {
+        if (!session_ || !flag_census_log_.Due(CoopEvery::NowUs())) {
+            return;
+        }
+        if (const auto line = session_->take_census_line()) {
+            LOG_INFO(Core, "coop: flags: census: {}", *line);
+        }
+    }
+    CoopEvery::Every flag_census_log_{10 * CoopEvery::kSecondUs};
     std::uint64_t flag_event_reads_ = 0, flag_event_misses_ = 0, flag_full_reads_ = 0;
 #endif
     // forest-temple-b (player reports #106-#108): every 10 s while it changed, the shared flags that went out, came
@@ -3863,9 +4228,76 @@ private:
     CoopSharedScenes::Joiner shared_joiner_;
     CoopLiveEvents::StartSource story_source_;  // our own story cutscene starts
     std::uint64_t story_cursor_ = 0, story_scan_only_ = 0, story_refused_ = 0;
+    std::vector<coop::protocol::StoryEnd> story_ends_in_;  // under dungeon_events_mutex_ (story-skip-together)
+    CoopSharedScenes::SkipTogether skip_together_;
+    // The force skip asked for a joined cutscene, waiting for its outcome (CoopBoss::LastSkip) for the log.
+    struct SkipAsked {
+        std::uint32_t seq = 0;
+        std::uint8_t player = 0;
+        std::string name;
+    };
+    std::optional<SkipAsked> skip_asked_;
     std::vector<coop::protocol::DungeonEvent> story_events_in_;  // under dungeon_events_mutex_  // deku-dungeon-2: our own gimmick event starts
     std::mutex dungeon_events_mutex_;         // DUNGEON_EVENT from the network thread
     std::vector<coop::protocol::DungeonEvent> dungeon_events_in_;
+    // fix-event-start-lost-0143: the queues above keep the newest kStartQueueCap (the network thread's drops counted
+    // per burst, under dungeon_events_mutex_); our own starts not sent wait in the keepers (game frame only).
+    static constexpr std::size_t kStartQueueCap = 16;
+    CoopEventKeep::BurstDrops dungeon_drops_, story_drops_, ends_drops_;
+    CoopEventKeep::Keeper dungeon_kept_, story_kept_;
+    // Under dungeon_events_mutex_: a burst of drops on "drops" ends as the frame takes its queue; its count logged.
+    static void LogDrained(CoopEventKeep::BurstDrops& drops, const char* topic, const char* what) {
+        if (const auto n = drops.Drained(); n != 0) {
+            LOG_INFO(Core, "coop: {}: {} of the others' {} were dropped before the game took them", topic, n, what);
+        }
+    }
+    // Review of fix-event-start-lost-0143: a start not sent is kept only while a session we were welcomed in
+    // reconnects; not co-op idle, a first join, a refusal, a stop, nor a send refused while connected.
+    bool Rejoining(const coop::net::Client& c) const {
+        const auto s = c.state();
+        return welcomed_once_ && (s == coop::net::State::connecting || s == coop::net::State::handshaking ||
+                                  s == coop::net::State::waiting_retry);
+    }
+    // Once a frame: a kept start of ours (not connected when it began) sent now that we are back, or dropped.
+    template <typename OnSent>
+    void SendKept(CoopEventKeep::Keeper& keeper, const std::string& scene, bool running, const char* topic,
+                  const char* what, OnSent&& on_sent) {
+        if (keeper.Empty()) {
+            return;
+        }
+        bool gone = false;  // left, refused or idle: no session to come back to
+        session_->with_client([&](coop::net::Client& c) {
+            gone = !Rejoining(c) && c.state() != coop::net::State::connected;
+            return 0;
+        });
+        if (gone) {
+            LOG_INFO(Core, "coop: {}: {} kept start(s) of ours dropped: co-op stopped", topic, keeper.Size());
+            keeper.Clear();
+            return;
+        }
+        keeper.Frame(
+            scene, running, CoopEvery::NowUs(),
+            [&](const CoopEventKeep::Kept& k) {
+                coop::protocol::DungeonEvent e;
+                e.scene = k.scene;
+                e.name = k.name;
+                bool sent = false;
+                session_->with_client([&](coop::net::Client& c) {
+                    sent = c.send(coop::protocol::Message{e});
+                    return 0;
+                });
+                if (sent) {
+                    LOG_INFO(Core, "coop: {}: our {} {} (begun while not connected, still running): sent now we "
+                                   "are back", topic, what, k.name);
+                    on_sent(k.name);
+                }
+                return sent;
+            },
+            [&](const CoopEventKeep::Kept& k, CoopEventKeep::Drop why) {
+                LOG_INFO(Core, "coop: {}: our {} {} begun while not connected: not sent ({})", topic, what, k.name,
+                         CoopEventKeep::DropText(why));
+            });
+    }
     static bool ReadGuest(void* context, std::uint64_t address, void* out, std::size_t size) {
         return static_cast<EmulatorMemory*>(context)->read(
             address, std::span<std::uint8_t>(static_cast<std::uint8_t*>(out), size));
@@ -3917,9 +4349,13 @@ private:
                       std::optional<EmulatorMemory>& memory, std::uint64_t server_now_us) {
         namespace proto = coop::protocol;
         std::vector<proto::DungeonEvent> got;
+        std::vector<proto::StoryEnd> ends;
         {
             std::lock_guard lock(dungeon_events_mutex_);
             got.swap(story_events_in_);
+            ends.swap(story_ends_in_);
+            LogDrained(story_drops_, "cutscene", "starts");
+            LogDrained(ends_drops_, "cutscene", "story ends");
         }
         const std::uint64_t now_us = CoopEvery::NowUs();
         if (!got.empty()) {
@@ -4013,14 +4449,27 @@ private:
                 proto::DungeonEvent e;
                 e.scene = here.scene;
                 e.name = *found;
+                bool sent = false;
+                bool keep = false;
                 session_->with_client([&](coop::net::Client& c) {
-                    const bool sent = c.send(proto::Message{e});
+                    sent = c.send(proto::Message{e});
+                    keep = !sent && Rejoining(c);
                     LOG_INFO(Core, "coop: cutscene: our game started the story cutscene {}: {}", *found,
-                             sent ? "sent to the others in this scene" : "not sent");
+                             sent ? "sent to the others in this scene"
+                                  : keep ? "not sent (reconnecting): kept until we are back" : "not sent");
                     return 0;
                 });
+                if (sent) {
+                    skip_together_.Sent(*found, now_us);  // its end goes to them too (STORY_END)
+                } else if (keep) {  // fix-event-start-lost-0143 (race mode: send() is true, nothing kept)
+                    story_kept_.Keep(here.scene, *found, CoopEvery::NowUs(), running);
+                }
             }
         }
+        // fix-event-start-lost-0143: our story start not sent (a short reconnect) goes out once we are back, while it
+        // still runs in this scene (at most CoopEventKeep::kMaxAgeUs); its end then goes too (STORY_END, as above).
+        SendKept(story_kept_, here.scene, running, "cutscene", "story cutscene",
+                 [&](const std::string& n) { skip_together_.Sent(n, now_us); });
         const auto name = shared_joiner_.Next(
             here,
             [&](const std::string& n) {
@@ -4042,6 +4491,10 @@ private:
             live_requester_.Want(*name, here.scene, now_us, CoopSharedScenes::kJoinUs,
                                  here.dungeon ? here.room : std::nullopt);
         }
+        if (name) {
+            skip_together_.Joined(shared_joiner_.LastJoinedFrom(), *name, now_us);
+        }
+        SkipTogether(here, reading, memory, ends, now_us);
         // Row 333 (coop_carpenters.h): a save whose four carpenters are all freed but whose card scene never played
         // (the rescues split between players before the count followed them) gets what its own 4th rescue does.
         if (memory && sharing_ && CoopStory::On()) {
@@ -4058,6 +4511,65 @@ private:
                 LOG_INFO(Core, "coop: story: all four carpenters are freed here but the card scene never played "
                                "(row 333): the card Gerudo at her place ({}) and {} asked",
                          placed ? "set" : "not set", CoopCarpenters::kCardSceneName);
+            }
+        }
+    }
+
+    // story-skip-together (coop_shared_scenes.h SkipTogether): our own shared start's end goes to the others
+    // (STORY_END); a joined cutscene whose starter's ended is skipped here with the game's own skip.
+    void SkipTogether(const CoopSharedScenes::Here& here, const std::optional<coop::host::PlayerReading>& reading,
+                      std::optional<EmulatorMemory>& memory, const std::vector<coop::protocol::StoryEnd>& ends,
+                      std::uint64_t now_us) {
+        namespace proto = coop::protocol;
+        skip_together_.Visit(here.scene);
+        for (const auto& e : ends) {
+            skip_together_.Ended(e.player_number, e.name, e.bits, now_us);
+        }
+        if (skip_together_.Idle() && !skip_asked_) {
+            return;
+        }
+        const auto step = skip_together_.Tick(
+            reading ? reading->event_running : std::nullopt, now_us, [&](const std::string& n) {
+                // The joined cutscene is the event that runs: its name (setting or story name) or its flow.
+                if (!memory) {
+                    return false;
+                }
+                std::vector<std::string_view> names{n};
+                if (const auto flow = CoopSharedScenes::StoryOfRequest(n); flow && *flow != n) {
+                    names.push_back(*flow);
+                }
+                return CoopLiveEvents::FindRunningEvent(&ReadGuest, &*memory, base_, names).has_value();
+            });
+        for (const auto& line : skip_together_.TakeNotes()) {
+            LOG_INFO(Core, "coop: cutscene: {}", line);
+        }
+        if (step.send) {
+            session_->with_client([&](coop::net::Client& c) {
+                const bool sent = c.send(proto::Message{proto::StoryEnd{proto::kPlayerSelf, *step.send, 0}});
+                LOG_INFO(Core, "coop: cutscene: our story cutscene's end {}", sent ? "sent (STORY_END)" : "not sent");
+                return 0;
+            });
+        }
+        if (step.skip) {
+            const std::uint32_t before = CoopBoss::LastSkip().seq;
+            if (CoopBoss::ForceSkip(base_)) {
+                skip_asked_ = SkipAsked{before, step.player, step.name};
+            } else {
+                LOG_INFO(Core, "coop: cutscene: player {}'s {} ended: ours not skipped (the game's skip cannot be "
+                               "asked: LICHII_COOP_BOSS=0)", step.player, step.name);
+            }
+        }
+        if (skip_asked_) {
+            const auto last = CoopBoss::LastSkip();
+            if (last.seq != skip_asked_->seq) {
+                if (last.event != 0) {
+                    LOG_INFO(Core, "coop: cutscene: player {}'s {} ended: skipping ours (result {:#x}, event {:#x})",
+                             skip_asked_->player, skip_asked_->name, last.x0, last.event);
+                } else {
+                    LOG_INFO(Core, "coop: cutscene: player {}'s {} ended: skipping ours (result: no event to skip)",
+                             skip_asked_->player, skip_asked_->name);
+                }
+                skip_asked_.reset();
             }
         }
     }
@@ -4261,17 +4773,7 @@ private:
         // Row 103: and once per stay of our Link while one is held, also when its flags needed no write here (a save
         // an earlier mend wrote, the join snapshot, the host's file).
         ocarina_equip_.link(true, coop::host::ocarina_held(fairy, time, *current));
-        std::uint8_t status = 0;
-        if (session_) {
-            session_->with_client([&](coop::net::Client& c) {
-                if (const auto* me = c.find_player(c.player_number())) status = me->status.value_or(0);
-                return 0;
-            });
-        }
-        const bool busy =
-            in_event || menu_world_runs_ ||   // (row 299: a menu with the world running sends no in_menu)
-            (status & (coop::protocol::status::paused | coop::protocol::status::in_menu |
-                       coop::protocol::status::loading)) != 0;
+        const bool busy = EquipBusy(in_event);
         ocarina_equip_.arm(*current, CoopObjects::OurLinkActor().has_value(), busy);
         const auto want = coop::host::ocarina_equip_mend(flags.get_int(oc::kFairy).value_or(0),
                                                          flags.get_int(oc::kTime).value_or(0), *current);
@@ -4287,6 +4789,53 @@ private:
         }
     }
     bool ocarina_mend_failed_logged_ = false;
+
+    // Rows 93/103: an equip of ours is never asked in an event, a menu, the pause or a load.
+    bool EquipBusy(bool in_event) {
+        std::uint8_t status = 0;
+        if (session_) {
+            session_->with_client([&](coop::net::Client& c) {
+                if (const auto* me = c.find_player(c.player_number())) status = me->status.value_or(0);
+                return 0;
+            });
+        }
+        return in_event || menu_world_runs_ ||   // (row 299: a menu with the world running sends no in_menu)
+               (status & (coop::protocol::status::paused | coop::protocol::status::in_menu |
+                          coop::protocol::status::loading)) != 0;
+    }
+
+    // fix-chest-item-not-shared-0143 (coop::host::sword): another player's Kokiri Sword reached our pouch, but its
+    // get scene, which equips it, is each game's own, so a child Link here had nothing on the attack button. Equipped
+    // as that scene does: the name through the game's String64 push (the saved copy too), then the game's own equip
+    // from its flags (slot 0, sword_equip_ on the calc thread). Child only, nothing equipped, never in an event,
+    // menu, pause or load (our own chest's scene equips it itself), once a session.
+    void MendSword(EmulatorMemory& memory, bool in_event, std::optional<coop::protocol::Age> age) {
+        namespace sw = coop::host::sword;
+        for (const auto& line : sword_equip_.take_notes()) {
+            LOG_INFO(Core, "coop: items: {}", line);
+        }
+        coop::host::GameFlags flags(memory);
+        const auto current = flags.get_string64(sw::kEquip);
+        if (!current) return;
+        const bool busy = EquipBusy(in_event);
+        const bool link = CoopObjects::OurLinkActor().has_value();
+        sword_equip_.arm(*current, link, busy);
+        if (sword_mended_ || busy || !link) return;
+        const std::optional<bool> child =
+            age ? std::optional<bool>(*age == coop::protocol::Age::child) : std::nullopt;
+        const auto want = coop::host::sword_equip_mend(child, flags.get_int(sw::kKokiri).value_or(0), *current);
+        if (!want) return;
+        sword_mended_ = true;
+        if (coop::host::GameFlags::set_string64(memory, sw::kEquip, *want)) {
+            sword_equip_.want(*want);
+            LOG_INFO(Core, "coop: items: weapon '' -> '{}': the held sword came from another player (its get scene, "
+                           "which equips it, played in their game)", *want);
+        } else {
+            LOG_WARNING(Core, "coop: items: could not equip the held sword '{}'", *want);
+        }
+    }
+    coop::host::OcarinaEquip sword_equip_{std::vector<std::uint32_t>{coop::host::sword::kEquipSlot}, "sword"};
+    bool sword_mended_ = false;  // once a session (a sword taken off by hand stays off)
     std::string horse_probe_scene_;  // U14: the area the horse manager was last read in
     coop::host::OcarinaEquip ocarina_equip_;  // rows 93/103: the game's own equip of a shared ocarina
 
@@ -4416,6 +4965,9 @@ private:
     std::atomic<bool> quiet_ = false;
     std::string note_;  // network thread only
     CoopChat::Log chat_;  // locks itself
+    CoopChat::Rate rate_;  // locks itself: both chats' send rate
+    std::atomic<std::uint8_t> last_whisperer_ = 0;  // /r: the last player whose private line reached us
+    std::atomic<int> refusal_ = -1;  // the last typed line's CoopChat::NotSent when it was refused here, else -1
     std::atomic<bool> welcomed_once_ = false;
     std::atomic<bool> sources_reset_ = false;  // deku-sync-fix: welcomed or reconnected (network thread)
     // Network thread (Run): the "no packets from the server" warning is out (issue 143).
@@ -4424,9 +4976,17 @@ private:
     // Row 544 (Run): a round this late is logged, and the longest in the quiet spell names the cause in its warning.
     static constexpr std::uint64_t kLateRoundMs = 1000;
     std::uint64_t held_up_ms_ = 0;
+    std::uint64_t late_kept_logged_ = 0;  // Run: Client::late_rounds_kept already logged
     std::uint32_t name_retries_logged_ = 0;  // network thread (Run), issue 108
+    // Network thread (Run), design-net-stats-line: when the net line's time began; 0 while not joined.
+    static constexpr std::uint64_t kNetLineMs = 30000;
+    std::uint64_t net_line_ms_ = 0;
     std::uint32_t name_retries_base_ = 0;    // the total when this window began
     std::thread thread_;
+
+    // fix-form-copy-tag-marker-0143: where each player was last shown from (their form copy or Link), for its one
+    // log line on a change (present thread only).
+    CoopFormCopies::ShownFrom form_shown_from_;
 
     // Guarded by view_mutex_.
     std::mutex view_mutex_;
@@ -5367,10 +5927,49 @@ bool SendChat(const std::string& text) {
     return coop && coop->SendChat(text);
 }
 
+namespace {
+// A typed line was not sent: the notice says why (SendTypedChat, SendWhisper) and the log names it.
+void SayNotSent();
+} // namespace
+
+bool SendWhisper(std::uint8_t number, const std::string& text) {
+    auto* coop = g_mod_refused ? nullptr : Get();
+    if (coop && coop->SendWhisper(number, text)) {
+        return true;
+    }
+    SayNotSent();
+    return false;
+}
+
+std::vector<std::uint8_t> WhisperTargets() {
+    auto* coop = g_mod_refused ? nullptr : Get();
+    return coop ? coop->WhisperTargets() : std::vector<std::uint8_t>{};
+}
+
+std::uint8_t LastWhisperer() {
+    auto* coop = g_mod_refused ? nullptr : Get();
+    return coop ? coop->LastWhisperer() : 0;
+}
+
 bool SendTypedChat(const std::string& text) {
+    // Trial of Courage P0a: /rogue with LICHII_COOP_ROGUE_DEV=1 (solo too: no session needed); otherwise chat as ever.
+    if (auto answer = g_mod_refused ? std::nullopt : CoopRogueEffectsGame::OnChat(text)) {
+        if (Coop* coop = Get()) {
+            coop->Notice(std::move(*answer));
+        } else {
+            g_solo_chat.Add(std::move(*answer), true);
+        }
+        return true;
+    }
     if (SendChat(text)) {
         return true;
     }
+    SayNotSent();
+    return false;
+}
+
+namespace {
+void SayNotSent() {
     Coop* coop = g_mod_refused ? nullptr : Get();
     const CoopChat::NotSent why = g_mod_refused ? CoopChat::NotSent::co_op_off
                                   : coop        ? coop->WhyNotSent()
@@ -5382,7 +5981,16 @@ bool SendTypedChat(const std::string& text) {
     } else {
         g_solo_chat.Add(std::move(line), true);
     }
-    return false;
+}
+} // namespace
+
+void LocalNotice(std::string line) {
+    Coop* coop = g_mod_refused ? nullptr : Get();
+    if (coop) {
+        coop->Notice(std::move(line));
+    } else {
+        g_solo_chat.Add(std::move(line), true);
+    }
 }
 
 std::vector<ChatLine> ChatHistory() {

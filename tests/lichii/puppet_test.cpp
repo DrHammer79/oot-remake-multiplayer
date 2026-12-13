@@ -3248,7 +3248,7 @@ TEST_CASE("puppet: refused creates slow down, one with a request is waited for")
         // (row 469's 'no copy here (refused 3x)' line is the mask's, not a refusal line)
         said += line.find("refused") != std::string::npos && line.find("no copy here") == std::string::npos ? 1 : 0;
     }
-    CHECK(said == 2);  // the first and the slow-down, not every try
+    CHECK(said == 1);  // fix-fairy-no-pack-0142: one line (each second, then every 5 s), not every try or step
 
     // Returned 0 but a request is in the handle: it is waited for, no new create.
     Game g2;
@@ -3672,6 +3672,10 @@ TEST_CASE("native player G2: the pack's native_copies list, both ages or none") 
     CHECK_FALSE(PackNativeCopies(R"({"actors": ["CoopNative_Adult", "CoopNative_Child"]})"));  // a pack before G2
     CHECK_FALSE(PackNativeCopies(R"({"native_copies": ["CoopNative_Adult", ], "a": ["CoopNative_Child"]})"));
     // rc17 (native-pvp-0130): the PvP twins, both ages, beside the plain copies.
+    using CoopNativePlayer::PackNativeOwnSteps;  // row 707 phase 2 (build.py json.dumps)
+    CHECK(PackNativeOwnSteps(R"({"footsteps": "puppet", "native_footsteps": "puppet", "perception": true})"));
+    CHECK_FALSE(PackNativeOwnSteps(R"({"footsteps": "player", "native_footsteps": "player"})"));
+    CHECK_FALSE(PackNativeOwnSteps(R"({"footsteps": "puppet"})"));  // a pack made before phase 2
     using CoopNativePlayer::PackNativePvpCopies;
     CHECK(PackNativePvpCopies(R"({"native_copies": ["CoopNative_Adult", "CoopNative_Adult_Pvp", "CoopNative_Child",
                                   "CoopNative_Child_Pvp"], "pvp": true})"));
@@ -4115,8 +4119,9 @@ TEST_CASE("native player: one create timeout (a slow load) keeps the real Player
     CHECK(g_native_fails[0].second.find("2x") != std::string::npos);
 }
 
-// review-c123-29: in a row per player, no session-wide 'proven' skip: a timeout, a spawn, then one more timeout keeps
-// the real Players (a spawn resets the count); a later second timeout in a row still falls back (never invisible).
+// review-c123-29: in a row per player: a timeout, a spawn, then one more timeout keeps the real Players (a spawn resets
+// the count). Row 724 (auto-dc59fa3e): a real Player made for this player this session proves the pack, so later
+// timeouts in a row (slow phases of the game) never end it for the session; the retry goes on.
 TEST_CASE("native player: create timeouts count in a row per player, reset by a spawn") {
     NativeReset reset;
     g_native_fails.clear();
@@ -4151,9 +4156,185 @@ TEST_CASE("native player: create timeouts count in a row per player, reset by a 
     CHECK(CoopPuppet::NativeAllowed() == 0xffffu);
     CHECK(g_native_fails.empty());
     REQUIRE(made());
+    Frame(d, g, t += Director::kCreateTimeoutMs + 1);                // timeout 2 in a row: made once, kept (row 724)
+    CHECK(CoopPuppet::NativeAllowed() == 0xffffu);
+    CHECK(g_native_fails.empty());
+    REQUIRE(made());                                                  // still asked again every 5 s
+    d.ResetNativeTimeouts(1u << 1);                                   // a new session: not proven any more
+    Frame(d, g, t += 1);
+    Frame(d, g, t += Director::kCreateTimeoutMs + 1);                // timeout 1 of the new session
+    REQUIRE(made());
     Frame(d, g, t += Director::kCreateTimeoutMs + 1);                // timeout 2 in a row: the plain puppet
     CHECK(CoopPuppet::NativeAllowed() == 0u);
     CHECK(g_native_fails.size() == 1);
+}
+
+
+// Row 724 round 2: Link's real Player for player 1 made and live at t (then gone again by a load).
+static void LinkSpawnedThenGone(Director& d, Game& g, std::uint64_t& t) {
+    d.SetInput(Wants({At(1, 0, 0, 0, CoopNativePlayer::RemoteActorFor(false))}));
+    const auto asked = Frame(d, g, t);
+    REQUIRE_FALSE(asked.empty());
+    REQUIRE(asked.back().function == kBase + addr::kCreate);
+    g.Spawn(asked.back().x[3]);
+    g.guest.Set(kActor, kBase + addr::kActorVtable);
+    GiveComponents(g);
+    for (int i = 0; i < 30 && d.Slots()[0].phase != Phase::live; ++i) Frame(d, g, t += 33);
+    REQUIRE(d.Slots()[0].phase == Phase::live);
+    g.guest.Set(kActor + addr::kActorState, std::uint32_t{7});      // gone (a load)
+}
+
+// The next create asked within 400 frames (its Call), or none.
+static std::optional<Call> NextCreate(Director& d, Game& g, std::uint64_t& t) {
+    for (int i = 0; i < 400; ++i) {
+        for (const auto& c : Frame(d, g, t += 33)) {
+            if (c.function == kBase + addr::kCreate) return c;
+        }
+    }
+    return std::nullopt;
+}
+
+// Row 724 round 2 (review must-fix): the proof is per actor. Link's real Player spawning for player 1 proves nothing
+// for a Character Select character's real Player (its own model project the pack may not make): two timeouts in a row
+// of that character still show it as its puppet (the other real Players stay); before, the player stayed unseen.
+TEST_CASE("native player: a spawned Link does not prove a character's real Player: it still falls back to its puppet") {
+    NativeReset reset;
+    g_native_fails.clear();
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    CoopPuppet::SetNativeFail(&RecordNativeFail);
+    Game g;
+    Director d;
+    std::uint64_t t = 0;
+    LinkSpawnedThenGone(d, g, t);
+    const std::string character = CoopNativePlayer::NativeCharacterFor(false, 5);
+    d.SetInput(Wants({At(1, 0, 0, 0, character)}));                  // they pick a Character Select character
+    const auto first = NextCreate(d, g, t);
+    REQUIRE(first);
+    Frame(d, g, t += Director::kCreateTimeoutMs + 1);                 // no actor: timeout 1
+    CHECK(d.FailedTunics().empty());
+    REQUIRE(NextCreate(d, g, t));
+    Frame(d, g, t += Director::kCreateTimeoutMs + 1);                 // timeout 2 in a row: that character's puppet
+    CHECK(d.FailedTunics() == std::vector<std::string>{character});
+    CHECK(CoopPuppet::NativeAllowed() == 0xffffu);                    // Link's real Players stay
+    CHECK(g_native_fails.empty());
+}
+
+// The reverse: a character's real Player spawning proves only that character, never Link's real Player.
+TEST_CASE("native player: a spawned character does not prove Link's real Player: two timeouts still fall back") {
+    NativeReset reset;
+    g_native_fails.clear();
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    CoopPuppet::SetNativeFail(&RecordNativeFail);
+    Game g;
+    Director d;
+    std::uint64_t t = 0;
+    d.SetInput(Wants({At(1, 0, 0, 0, CoopNativePlayer::NativeCharacterFor(false, 5))}));
+    const auto asked = Frame(d, g, t);
+    REQUIRE_FALSE(asked.empty());
+    REQUIRE(asked.back().function == kBase + addr::kCreate);
+    g.Spawn(asked.back().x[3]);
+    g.guest.Set(kActor, kBase + addr::kActorVtable);
+    GiveComponents(g);
+    for (int i = 0; i < 30 && d.Slots()[0].phase != Phase::live; ++i) Frame(d, g, t += 33);
+    REQUIRE(d.Slots()[0].phase == Phase::live);
+    g.guest.Set(kActor + addr::kActorState, std::uint32_t{7});      // gone (a load)
+    d.SetInput(Wants({At(1, 0, 0, 0, CoopNativePlayer::RemoteActorFor(false))}));  // back to Link
+    REQUIRE(NextCreate(d, g, t));
+    Frame(d, g, t += Director::kCreateTimeoutMs + 1);                 // timeout 1
+    CHECK(CoopPuppet::NativeAllowed() == 0xffffu);
+    REQUIRE(NextCreate(d, g, t));
+    Frame(d, g, t += Director::kCreateTimeoutMs + 1);                 // timeout 2: the plain puppet
+    CHECK(CoopPuppet::NativeAllowed() == 0u);
+    CHECK(g_native_fails.size() == 1);
+}
+
+// Row 724 (auto-dc59fa3e): a phase of the game that holds new actors (made, taken, not run: state below 4) is not a
+// failed create: the actor is kept and waited for, and becomes the copy when the game runs it; held past kMadeWaitMs it
+// is made again. Round 2 (review should-fix): a hold of the whole kMadeWaitMs counts as one timeout while that real
+// Player is not proven, so a pack actor the game makes but never runs falls back after kNativeTimeouts holds (never an
+// unseen player for the session); once proven (it spawned this session), holds never count.
+TEST_CASE("native player: a made actor the game has not run yet is kept, held out it counts only while unproven") {
+    NativeReset reset;
+    g_native_fails.clear();
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    CoopPuppet::SetNativeFail(&RecordNativeFail);
+    Game g;
+    Director d;
+    d.SetInput(Wants({At(1, 0, 0, 0, CoopNativePlayer::RemoteActorFor(false))}));
+    std::uint64_t t = 0;
+    const auto made_held = [&](const std::vector<Call>& asked) {
+        REQUIRE_FALSE(asked.empty());
+        REQUIRE(asked.back().function == kBase + addr::kCreate);
+        g.Spawn(asked.back().x[3], 2);                                    // made, not run yet (state 2)
+        g.guest.Set(kActor, kBase + addr::kActorVtable);
+        for (int i = 0; i < 10 && d.Slots()[0].actor == 0; ++i) Frame(d, g, t += 33);
+        REQUIRE(d.Slots()[0].actor == kActor);
+    };
+    bool proven = false;
+    SUBCASE("unproven: two whole holds are the fallback") {}
+    SUBCASE("proven (spawned this session): holds never count") {
+        LinkSpawnedThenGone(d, g, t);
+        proven = true;
+        const auto first = NextCreate(d, g, t);
+        REQUIRE(first);
+        made_held({*first});
+    }
+    if (!proven) made_held(Frame(d, g, t));
+    Frame(d, g, t += Director::kCreateTimeoutMs + 1);                // past the timeout: kept, waited for
+    CHECK(d.Slots()[0].phase == Phase::creating);
+    CHECK(d.Slots()[0].actor == kActor);
+    CHECK(d.NativeTimeouts(1) == 0);
+    Frame(d, g, t += Director::kMadeWaitMs - Director::kCreateTimeoutMs);  // held past kMadeWaitMs: made again
+    CHECK(d.Slots()[0].phase == Phase::idle);
+    CHECK(d.Slots()[0].strays == 1);                                  // the held actor deleted (no second copy)
+    CHECK(d.NativeTimeouts(1) == (proven ? 0 : 1));
+    CHECK(CoopPuppet::NativeAllowed() == 0xffffu);
+    g.guest.Set(kActor + addr::kActorState, std::uint32_t{7});      // (the stray deleted)
+    std::vector<Call> again;
+    for (int i = 0; i < 400 && again.empty(); ++i) {
+        for (const auto& c : Frame(d, g, t += 33)) {
+            if (c.function == kBase + addr::kCreate) again.push_back(c);
+        }
+    }
+    made_held(again);                                                 // held again
+    Frame(d, g, t += Director::kMadeWaitMs + 1);
+    if (proven) {
+        CHECK(d.NativeTimeouts(1) == 0);
+        CHECK(CoopPuppet::NativeAllowed() == 0xffffu);                // no fallback for slow phases
+        CHECK(g_native_fails.empty());
+    } else {
+        CHECK(CoopPuppet::NativeAllowed() == 0u);                     // never run twice: the plain puppet
+        REQUIRE(g_native_fails.size() == 1);
+        CHECK(g_native_fails[0].second.find("not run by the game") != std::string::npos);
+    }
+}
+
+TEST_CASE("native player: a made actor run late by the game becomes the copy (not deleted and made again)") {
+    NativeReset reset;
+    g_native_fails.clear();
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    CoopPuppet::SetNativeFail(&RecordNativeFail);
+    Game g;
+    Director d;
+    d.SetInput(Wants({At(1, 0, 0, 0, CoopNativePlayer::RemoteActorFor(false))}));
+    std::uint64_t t = 0;
+    const auto asked = Frame(d, g, t);
+    REQUIRE_FALSE(asked.empty());
+    REQUIRE(asked.back().function == kBase + addr::kCreate);
+    g.Spawn(asked.back().x[3], 2);
+    g.guest.Set(kActor, kBase + addr::kActorVtable);
+    GiveComponents(g);
+    for (int i = 0; i < 10 && d.Slots()[0].actor == 0; ++i) Frame(d, g, t += 33);
+    REQUIRE(d.Slots()[0].actor == kActor);
+    Frame(d, g, t += 2 * Director::kCreateTimeoutMs);                 // two timeouts' worth: still waited for
+    REQUIRE(d.Slots()[0].phase == Phase::creating);
+    g.guest.Set(kActor + addr::kActorState, addr::kStatePresent);    // the game runs it at last
+    Frame(d, g, t += 33);
+    CHECK(d.Slots()[0].phase == Phase::live);
+    CHECK(d.Slots()[0].actor == kActor);
+    CHECK(d.Slots()[0].strays == 0);
+    CHECK(d.NativeTimeouts(1) == 0);
+    CHECK(g_native_fails.empty());
 }
 
 // CoopPose::FindPlayer's chain (as the own-drawn test) ending at `actor`: the game's local Link is `actor`.
@@ -4231,7 +4412,7 @@ TEST_CASE("native player: an actor class without the known setter ends the sessi
     CHECK(g_native_fails[0].second.find("setter") != std::string::npos);
 }
 
-TEST_CASE("native player: put back on its player's place with the game's setter, given up after 90 frames") {
+TEST_CASE("native player: put back on its player's place with the game's setter, given up after 5 put-backs") {
     NativeReset reset;
     g_native_fails.clear();
     CoopPuppet::SetNativeAllowed(0xffffu);
@@ -4246,7 +4427,6 @@ TEST_CASE("native player: put back on its player's place with the game's setter,
     CHECK(CoopPuppet::NativeAllowed() == 0xffffu);
 
     // Its player 1 m away: nudged a small step toward them (row 405, coop_native_keep.h; at most kNudgeMaxMps).
-    // 5 m away: put there with the game's setter.
     d.SetInput(Wants({At(1, 1.0f, 0, 0, "Player_Child")}));
     const auto nudge = Frame(d, g, 400);
     REQUIRE(nudge.size() == 1);
@@ -4255,22 +4435,37 @@ TEST_CASE("native player: put back on its player's place with the game's setter,
     const auto stepped = g.guest.Get<std::array<float, 3>>(kActor + addr::kActorPosition);
     CHECK(stepped[0] > 0.0f);
     CHECK(stepped[0] <= CoopNativeKeep::kNudgeMaxMps * static_cast<float>(CoopNativeKeep::kMaxStepMs) / 1000.0f);
-    d.SetInput(Wants({At(1, 5.0f, 0, 0, "Player_Child")}));
-    auto calls = Frame(d, g, 433);
+    // design-native-keep-patience-0142: 3 m away (past kNativeFarM, under kFarNowM): no put at once, it walks
+    // (a nudge on the ground plane) while the wait runs; 7 m away: put there at once with the game's setter.
+    d.SetInput(Wants({At(1, 3.0f, 0, 0, "Player_Child")}));
+    const auto waits = Frame(d, g, 433);
+    REQUIRE(waits.size() == 1);
+    const auto walked = g.guest.Get<std::array<float, 3>>(kActor + addr::kActorPosition);
+    CHECK(walked[0] > stepped[0]);
+    CHECK(walked[0] - stepped[0] <= CoopNativeKeep::kNudgeMaxMps * 0.033f + 1e-5f);
+    d.SetInput(Wants({At(1, 7.0f, 0, 0, "Player_Child")}));
+    auto calls = Frame(d, g, 466);
     REQUIRE(calls.size() == 1);
     CHECK(calls[0].function == kBase + addr::kSetMatrix);
     CHECK(calls[0].x[0] == kActor);
-    CheckPosition(g.guest, kActor + addr::kActorPosition, 5.0f, 0, 0);
-    CHECK(Frame(d, g, 466).empty());  // it stayed there: nothing more
+    CheckPosition(g.guest, kActor + addr::kActorPosition, 7.0f, 0, 0);
+    CHECK(Frame(d, g, 499).empty());  // it stayed there: nothing more
     CHECK(g_native_fails.empty());
 
-    // It never follows (the game has it back where it was each frame): the session's real Players end.
-    std::uint64_t t = 500;
-    for (std::uint32_t i = 0; i < Director::kNativeFarFrames + 5 && g_native_fails.empty(); ++i, t += 33) {
+    // It never follows (the game has it back where it was each frame): put back once every kFarWaitMs, and after
+    // kNativeFarPuts in a row (~3 s, as the 90 frames before) the session's real Players end.
+    d.SetInput(Wants({At(1, 5.0f, 0, 0, "Player_Child")}));
+    std::uint64_t t = 532;
+    const std::uint64_t from = t;
+    int puts = 0;
+    for (std::uint32_t i = 0; i < 400 && g_native_fails.empty(); ++i, t += 33) {
         g.guest.Set(kActor + addr::kActorPosition, std::array<float, 3>{0, 0, 0});
         Frame(d, g, t);
+        if (g.guest.Get<std::array<float, 3>>(kActor + addr::kActorPosition)[0] > 4.9f) ++puts;
     }
     REQUIRE(g_native_fails.size() == 1);
+    CHECK(puts == static_cast<int>(Director::kNativeFarPuts));
+    CHECK(t - from >= Director::kNativeFarPuts * static_cast<std::uint64_t>(CoopNativeKeep::kFarWaitMs) - 200);
     CHECK(g_native_fails[0].first == 1);
     CHECK(g_native_fails[0].second.find("does not follow") != std::string::npos);
     CHECK(CoopPuppet::NativeAllowed() == 0u);
@@ -4561,14 +4756,14 @@ TEST_CASE("puppet stray: an actor that spawns late after a retry is deleted, one
     d.SetInput(Wants({At(2, 0, 0, 0)}));
     auto calls = Frame(d, g, 0);
     REQUIRE(calls.size() == 2);
-    // Taken, but still loading (state 3), as in the owner's playtest.
+    // Taken, but still loading (state 3), as in the owner's playtest (row 724: waited for kMadeWaitMs, then made again).
     g.Spawn(calls[1].x[3], 3);
     calls = Frame(d, g, 10);
     REQUIRE(calls.size() == 1);
     CHECK(calls[0].function == kBase + addr::kTakeCreated);
 
     // The create times out: its actor is asked to go with the game's delete.
-    const std::uint64_t timeout = Director::kCreateTimeoutMs + 20;
+    const std::uint64_t timeout = Director::kMadeWaitMs + 20;
     calls = Frame(d, g, timeout);
     CHECK(Deletes(calls, kActor) == 1);
     CHECK(d.Slots()[0].phase == Phase::idle);
@@ -4649,10 +4844,10 @@ TEST_CASE("puppet stray: an address the engine reused for another actor is left 
     auto calls = Frame(d, g, 0);
     g.Spawn(calls[1].x[3], 3);
     Frame(d, g, 10);
-    CHECK(Deletes(Frame(d, g, Director::kCreateTimeoutMs + 20), kActor) == 1);
+    CHECK(Deletes(Frame(d, g, Director::kMadeWaitMs + 20), kActor) == 1);
     REQUIRE(d.Slots()[0].strays == 1);
     g.guest.Set(kActor, kVtable + 0x100);  // freed and made into something else
-    CHECK(Deletes(Frame(d, g, Director::kCreateTimeoutMs + 2000), kActor) == 0);
+    CHECK(Deletes(Frame(d, g, Director::kMadeWaitMs + 2000), kActor) == 0);
     CHECK(d.Slots()[0].strays == 0);
 }
 
@@ -4663,7 +4858,7 @@ TEST_CASE("puppet stray: an actor of another name at the address is left alone")
     auto calls = Frame(d, g, 0);
     g.Spawn(calls[1].x[3], 3);
     Frame(d, g, 10);
-    Frame(d, g, Director::kCreateTimeoutMs + 20);
+    Frame(d, g, Director::kMadeWaitMs + 20);
     REQUIRE(d.Slots()[0].strays == 1);
     // Same class, another actor (an NPC on the same vtable): its name differs.
     constexpr std::uint64_t kText = 0x400003000;
@@ -4671,7 +4866,7 @@ TEST_CASE("puppet stray: an actor of another name at the address is left alone")
     const char other[] = "Npc_Kokiri";
     REQUIRE(g.guest.Write(kText, other, sizeof(other)));
     g.guest.Set(kActor + 0x260, kText);
-    CHECK(Deletes(Frame(d, g, Director::kCreateTimeoutMs + 2000), kActor) == 0);
+    CHECK(Deletes(Frame(d, g, Director::kMadeWaitMs + 2000), kActor) == 0);
     CHECK(d.Slots()[0].strays == 0);
 }
 
@@ -4684,10 +4879,10 @@ TEST_CASE("puppet stray: our own Link at a stray's address is never deleted, wha
         auto calls = Frame(d, g, 0);
         g.Spawn(calls[1].x[3], 3);
         Frame(d, g, 10);
-        CHECK(Deletes(Frame(d, g, Director::kCreateTimeoutMs + 20), kActor) == 1);
+        CHECK(Deletes(Frame(d, g, Director::kMadeWaitMs + 20), kActor) == 1);
         REQUIRE(d.Slots()[0].strays == 1);
         PointFindPlayerAt(g, kActor);  // same class and name: only the pointer tells
-        CHECK(Deletes(Frame(d, g, Director::kCreateTimeoutMs + 2000), kActor) == 0);
+        CHECK(Deletes(Frame(d, g, Director::kMadeWaitMs + 2000), kActor) == 0);
         CHECK(d.Slots()[0].strays == 0);
     }
     SUBCASE("it is our Link when its delete did not finish (it would be listed)") {
@@ -4741,10 +4936,10 @@ TEST_CASE("puppet stray: a scene change lets strays go (the load deletes them)")
     auto calls = Frame(d, g, 0);
     g.Spawn(calls[1].x[3], 3);
     Frame(d, g, 10);
-    CHECK(Deletes(Frame(d, g, Director::kCreateTimeoutMs + 20), kActor) == 1);
+    CHECK(Deletes(Frame(d, g, Director::kMadeWaitMs + 20), kActor) == 1);
     REQUIRE(d.Slots()[0].strays == 1);
     d.SetInput(Wants({}, ""));  // loading
-    CHECK(Deletes(Frame(d, g, Director::kCreateTimeoutMs + 2000), kActor) == 0);
+    CHECK(Deletes(Frame(d, g, Director::kMadeWaitMs + 2000), kActor) == 0);
     CHECK(d.Slots()[0].strays == 0);
 }
 
@@ -6897,6 +7092,45 @@ TEST_CASE("row 499: a slot naming any other actor (a local co-op player's Link) 
     CHECK(e.Cur() == EquipGame::kOtherEu);
 }
 
+TEST_CASE("fix-host-tunic-equip-0142: a copy registered before the Director listed it is taken back by its Coop name") {
+    using CoopPuppet::EquipRegistration;
+    EquipGame e;
+    CoopPuppet::EquipGuard guard;
+    constexpr std::uint64_t kCopyName = 0x40003000, kOtherName = 0x50003000;
+    e.g.Map(kCopyName, 0x100);
+    e.g.Map(kOtherName, 0x100);
+    const char copy_name[] = "CoopNative_Adult";
+    const char other_name[] = "GameRomPlayer";
+    e.g.Write(kCopyName, copy_name, sizeof copy_name);
+    e.g.Write(kOtherName, other_name, sizeof other_name);
+    e.g.Set<std::uint64_t>(EquipGame::kCopy + addr::kActorName, kCopyName);
+    e.g.Set<std::uint64_t>(EquipGame::kOther + addr::kActorName, kOtherName);
+    CHECK(CoopPuppet::ActorNamedCoop(e.g, EquipGame::kCopy));
+    CHECK_FALSE(CoopPuppet::ActorNamedCoop(e.g, EquipGame::kOther));
+    CHECK_FALSE(CoopPuppet::ActorNamedCoop(e.g, EquipGame::kLink));   // no name pointer readable: not ours to take
+    CHECK_FALSE(CoopPuppet::ActorNamedCoop(e.g, 0));
+    const auto listed_none = [&e](std::uint64_t a) { return CoopPuppet::ActorNamedCoop(e.g, a); };
+    // The copy's setup ran (its eu in the empty slot), the Director has not taken it from its request yet.
+    e.Slot(EquipGame::kCopyEu, 0x1234);
+    for (std::uint32_t i = 1; i <= CoopPuppet::EquipGuard::kFrames; ++i) {
+        const auto v = CoopPuppet::ReadEquipSlot(e.g, EquipGame::kMain, EquipGame::kLink);
+        REQUIRE(v);
+        const auto need = CoopPuppet::EquipSlotNeed(*v, listed_none);
+        CHECK(need == EquipRegistration::was_dressed);
+        if (guard.Step(EquipGame::kLink, v->eu, "Field", false, need)) {
+            CHECK(i == CoopPuppet::EquipGuard::kFrames);
+            CHECK(CoopPuppet::WriteEquipSlot(e.g, *v, need));
+        }
+    }
+    CHECK(e.Cur() == EquipGame::kEu);
+    CHECK(e.CurAux() == EquipGame::kAux);
+    // A local co-op player's Link (not named Coop) is still left alone.
+    e.Slot(EquipGame::kOtherEu, 0x99);
+    const auto v = CoopPuppet::ReadEquipSlot(e.g, EquipGame::kMain, EquipGame::kLink);
+    REQUIRE(v);
+    CHECK(CoopPuppet::EquipSlotNeed(*v, listed_none) == EquipRegistration::none);
+}
+
 TEST_CASE("row 499: ours with its pair empty: only the pair, no Link or a foreign eu: nothing") {
     using CoopPuppet::EquipRegistration;
     EquipGame e;
@@ -7608,4 +7842,69 @@ TEST_CASE("puppet sounds: Collect leaves them, TakeSounds hands each out once") 
     REQUIRE(later[0].sounds.size() == 1);
     CHECK(later[0].sounds[0].name == "N_SE_JUMP");
     CoopShowDelay::Set(kSounding, 0);   // (the shown delay CollectFrom set, for the other tests)
+}
+
+TEST_CASE("puppet (fix-fairy-no-pack-0142): a look copy the game keeps refusing turns the copies off, said once") {
+    Game g;
+    g.create_result = 0;  // no row for the copy in the table the game reads (no pack there)
+    std::vector<std::string> log;
+    Director d([&](const std::string& line) { log.push_back(line); });
+    d.SetInput(Wants({At(2, 0, 0, 0, "Dm_Npc_Navi_Look16")}));
+    std::uint64_t t = 0;
+    for (; t < 60000 && !d.LookCopiesOff(); t += 250) Frame(d, g, t);
+    CHECK(d.LookCopiesOff());
+    CHECK(t < 30000);  // not an endless retry of the copy
+    // The plan names the game's own actor now (CoopFairy::FairyActorFor): asked at once, and made.
+    g.create_result = 1;
+    d.SetInput(Wants({At(2, 0, 0, 0, "Dm_Npc_Navi")}));
+    const auto calls = Frame(d, g, t + 250);
+    REQUIRE(!calls.empty());
+    CHECK(d.Slots()[0].actor_name == "Dm_Npc_Navi");
+    int guess = 0, off = 0, slow = 0;
+    for (const auto& line : log) {
+        guess += line.find("create refused (most often") != std::string::npos;
+        off += line.find("look copy Dm_Npc_Navi_Look16 refused") != std::string::npos;
+        slow += line.find("trying again every 5 s") != std::string::npos && line.find("then") == std::string::npos;
+    }
+    CHECK(guess == 1);  // once, not at each retry step
+    CHECK(off == 1);
+    CHECK(slow == 0);
+}
+
+TEST_CASE("puppet (fix-fairy-no-pack-0142): a refused pack actor names the missing pack, no guess, others keep it") {
+    Game g;
+    g.create_result = 0;
+    std::vector<std::string> log;
+    Director d([&](const std::string& line) { log.push_back(line); });
+    d.SetRefusedWhy("no puppet pack at <profile>/mods/coop-puppet (Longshot 4)");
+    d.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Child"), At(2, 0, 0, 0, "Dm_Npc_Navi")}));
+    for (std::uint64_t t = 0; t < 30000; t += 250) Frame(d, g, t);
+    int known = 0, guess = 0;
+    for (const auto& line : log) {
+        known += line.find("create refused: the game does not know CoopPuppet_Child, the puppet pack's: no puppet "
+                           "pack at") != std::string::npos;
+        guess += line.find("most often the game does not know CoopPuppet_Child") != std::string::npos;
+        guess += line.find("most often the game does not know Dm_Npc_Navi") != std::string::npos ? 10 : 0;
+    }
+    CHECK(known == 1);
+    CHECK(guess == 10);  // the game's own actor: the guess, once
+    CHECK_FALSE(d.LookCopiesOff());
+}
+
+TEST_CASE("puppet (fix-fairy-no-pack-0142): look copies made once are never turned off by later refusals") {
+    CHECK(Director::IsLookCopy("Dm_Npc_Navi_Look16"));
+    CHECK_FALSE(Director::IsLookCopy("Dm_Npc_Navi"));
+    CHECK_FALSE(Director::IsLookCopy("Dm_Npc_Navi_Look"));
+    CHECK_FALSE(Director::IsLookCopy("Weapon_Look3x"));
+    Game g;
+    Director d;
+    d.SetInput(Wants({At(2, 0, 0, 0, "Dm_Npc_Navi_Look3")}));
+    auto calls = Frame(d, g, 0);
+    REQUIRE(calls.size() == 2);
+    g.Spawn(calls[1].x[3]);
+    for (std::uint64_t t = 10; t < 2000; t += 250) Frame(d, g, t);
+    g.create_result = 0;  // a load later: refused for a while
+    d.SetInput(Wants({At(2, 0, 0, 0, "Dm_Npc_Navi_Look4")}));
+    for (std::uint64_t t = 2000; t < 60000; t += 250) Frame(d, g, t);
+    CHECK_FALSE(d.LookCopiesOff());
 }

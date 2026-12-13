@@ -27,6 +27,7 @@
 #include "coop/host/session.hpp"
 #include "coop/net/client.hpp"
 #include "coop_actor_events.h"
+#include "coop_boss.h"
 #include "coop_dbno_body.h"
 #include "coop_emote_body.h"
 #include "coop_objects.h"
@@ -341,6 +342,14 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         remotes = CoopPuppet::Collect(session, server_now_us);
     }
     std::uint32_t downed_bits = 0;  // issue 86: CoopPuppet::SetDownedPlayers
+    // Issue 423: each player's Heroes vs Villains side, read before our lock (the side book has its own). A Villain is
+    // in the team as one who never counts as up (CoopDbno::Standing), and is no fallen player to revive.
+    std::array<bool, proto::kMaxPlayers + 1> villain_of{};
+    for (const auto& r : remotes) {
+        if (r.number <= proto::kMaxPlayers) {
+            villain_of[r.number] = CoopHvSideGame::SideOf(r.number) == proto::HvSide::villain;
+        }
+    }
     {
         std::lock_guard lock(g.mutex);
         for (const auto& r : remotes) {
@@ -361,8 +370,10 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                 t.threat = th->enemy_near ? Threat::enemy : Threat::clear;
             }
             t.here = reading.has_value() && ShownHere(scene, reading->position, t);
+            t.villain = r.number <= proto::kMaxPlayers && villain_of[r.number];
+            const bool villain = t.villain;
             team.push_back(std::move(t));
-            if (g.roster.Downed(r.number)) {
+            if (!villain && g.roster.Downed(r.number)) {
                 fallen.push_back(Fallen{r.number, r.scene, r.position});
             }
         }
@@ -413,6 +424,8 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     // Row 350: the game's own Game Over is the sign of a real death (a gap in the life is not).
     const std::uint64_t game_overs = CoopSave::GameOverSaves();
     in.game_over = game_overs != std::exchange(g.game_overs, game_overs);
+    // design-dbno-boss-revive-grow-0142: our boss fight runs (present thread, as CoopBoss::Frame before us).
+    in.boss_fight = CoopBoss::Fighting();
     const Output out = g.machine.Frame(in);
     g.own_number.store(self, std::memory_order_relaxed);
     g.own_state.store(static_cast<std::uint8_t>(g.machine.Now()), std::memory_order_relaxed);
@@ -550,8 +563,9 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     const bool event = reading && coop::host::event_blocks_revive(reading->event_running.value_or(false),
                                                                   reading->event_whose);
     // Row 317: not while our Link carries a player (the director left a copy to the game's lifter).
+    // Issue 423: a Villain revives nobody (docs/heroes-villains.md "Down but not out with Villains").
     const bool able = connected && rules.on && out.state == State::up && reading.has_value() && !event &&
-                      CoopPuppet::GameHolds() == 0;
+                      CoopPuppet::GameHolds() == 0 && !in.villain;
     const Reviver::Out rev =
         g.reviver.Frame(now_us, able, g.revive_button.load(), in.position, scene, fallen);
     g.pad_mode.store(out.state == State::downed       ? PadMode::downed
@@ -627,9 +641,13 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                 View v{View::Kind::reviving, NameOf(client, rev.target), 0, 0.0f, rev.holding};
                 float told = 0.0f;
                 std::uint64_t told_at_us = 0;
+                std::uint64_t hold_us = rules.ReviveUs();
                 {
                     std::lock_guard lock(g.mutex);
-                    if (const auto e = g.roster.Downed(rev.target)) {
+                    const auto e = g.roster.Downed(rev.target);
+                    // design-dbno-boss-revive-grow-0142: the downed game's hold (longer in a boss fight) is our pace.
+                    hold_us = Roster::HoldUs(e, rules);
+                    if (e) {
                         v.left_us = Roster::LeftUs(*e, now_us);
                         told_at_us = e->at_us;
                         if (e->status.reviver == self) {
@@ -638,7 +656,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                     }
                 }
                 // P4: the ring fills from our press, pulled to the downed game's value (coop_dbno.h ReviveRing).
-                v.progress = g.ring.Frame(now_us, rev.target, rev.holding, rules.ReviveUs(), told, told_at_us);
+                v.progress = g.ring.Frame(now_us, rev.target, rev.holding, hold_us, told, told_at_us);
                 view = std::move(v);
             }
         });

@@ -49,6 +49,7 @@
 // dropped, and an actor counts as gone only when two walks in a row miss it.
 
 #include "coop_objects.h"
+#include "coop_child_probe.h"
 #include "coop_magic_record.h"
 #include "coop_dungeon.h"
 #include "coop_life_gauge.h"
@@ -74,6 +75,7 @@
 #include "coop_boss_shots.h"
 #include "coop_difficulty.h"
 #include "coop_shooter_probe.h"
+#include "coop_stance_probe.h"
 #include "coop_puppet.h"
 #include "coop_shot_reflect.h"
 #include "coop_pvp.h"
@@ -171,6 +173,7 @@
 #include "coop_sensor_claim.h"
 #include "coop_platforms.h"
 #include "coop_counters.h"
+#include "coop_door_seen.h"
 #include "coop_scrub_talk.h"
 #include "coop_scrub_sale.h"
 #include "coop_scrubs.h"
@@ -324,15 +327,10 @@ constexpr u64 kBlockNodeArgs = 0x30;
 constexpr u64 kBlockNames = 0x40;
 constexpr u64 kNameCell = 0x50;
 constexpr u64 kNameCells = 400;
-// Row 362: the s32 the game's blackboard setter takes for the turning floor's direction keys (coop_pivot.h kDirKeys).
-constexpr u64 kBlockFloorDir = kBlockNames + kNameCell * kNameCells;
 // Row 385: the zero velocity (3 x f32) a held copy's controller is given after its teleport (Mover::StillCall).
-constexpr u64 kBlockStill = kBlockFloorDir + 0x10;
+// (fix-pivot-dir-keys: the floor's direction value is passed in w2 now, no cell of its own.)
+constexpr u64 kBlockStill = kBlockNames + kNameCell * kNameCells;
 constexpr u64 kBlockSize = kBlockStill + 0x10;
-// The game's blackboard s32 setter (x0 the blackboard, x1 the key's name slot, x2 the value): coop_brain_state.h's.
-constexpr u64 kSetBoardS32 = CoopBrainState::addr::kSetS32;
-// Calls a finished turn's direction keys may take before they are given up (a key the game keeps locked).
-constexpr int kFloorDirCalls = 4;
 
 // The pause counters' ring (coop_counters.h): made once with the game's
 // malloc on the calc thread, its address put where the cave reads it.
@@ -508,8 +506,8 @@ std::mutex& QuietKillMutex() {
     static std::mutex m;
     return m;
 }
-std::vector<std::array<float, 3>>& QuietKillQueue() {
-    static std::vector<std::array<float, 3>> q;
+std::vector<QuietKill>& QuietKillQueue() {
+    static std::vector<QuietKill> q;
     return q;
 }
 
@@ -922,6 +920,11 @@ public:
     void AddHit(const Hit& hit) {
         replayer_.Add(hit, SteadyMs());
     }
+    // Present thread (fix-pvp-gate-closed-hits-0142): the newest hit of `amount` on `actor` not written yet is
+    // dropped; false: none waits (written already, or never asked).
+    bool DropQueuedHit(u64 actor, s32 amount) {
+        return replayer_.DropQueued(actor, amount);
+    }
 
     // Present thread: the enemy copies whose AI is held, and how.
     void Hold(std::vector<u64> actors, const CoopHold::Masks& masks) {
@@ -1022,54 +1025,57 @@ public:
     }
 
     // Row 362 (calc thread, under mutex_): a turn we drove is done; the floor's AI still counts pushes from its
-    // own CurrentDirIndex (coop_pivot.h kDirKeys). Each key that differs from the turn's direction is set with the
-    // game's blackboard setter, one call a step, then read back; at most kFloorDirCalls calls, then given up.
+    // own CurrentDirIndex (coop_pivot.h kDirKeys). fix-pivot-dir-keys: those keys are the Capstan module graph's own
+    // board's, not the actor's blackboard (coop_pivot.h ai): each key that differs from the turn's direction is set
+    // there with the board's own setter (its vtable +0x70, as ExecuteBlackboardSetS32 calls it), one key a step;
+    // after the last call each is read back for the log line.
     std::optional<CoopPuppet::Call> FloorDirCall(CoopPuppet::Guest& guest) {
-        if (block_ == 0 || main_ == 0) {
-            return std::nullopt;  // (the block is asked for at the next frame's start)
-        }
         FloorDir& d = *floor_dir_;
         const CoopPivot::ReadFn read = [&guest](u64 a, void* out, std::size_t n) { return guest.Read(a, out, n); };
-        const u64 board = Alive(guest, d.actor) ? CoopPivot::BlackboardOf(read, d.actor) : 0;
-        std::string missing;
-        for (const std::string_view key : CoopPivot::kDirKeys) {
-            const auto slot = CoopPivot::FindKey(read, board, key, true);
-            std::int32_t now = 0;
-            if (!slot || !guest.Read(slot->value_at, &now, 4)) {
-                missing += (missing.empty() ? "" : ", ") + std::string(key);
+        const bool alive = Alive(guest, d.actor);
+        while (alive && d.key < CoopPivot::kDirKeys.size()) {
+            const std::string_view key = CoopPivot::kDirKeys[d.key++];
+            const auto found = CoopPivot::FindAiKey(read, d.actor, key, true);
+            u64 vtable = 0, setter = 0;
+            if (!found || !guest.Read(found->board, &vtable, 8) || vtable == 0 ||
+                !guest.Read(vtable + CoopPivot::ai::kVtS32Set, &setter, 8) || setter == 0) {
+                d.missing += (d.missing.empty() ? "" : ", ") + std::string(key);
                 continue;
             }
+            const auto now = CoopPivot::BoardValue(read, found->board, found->index, true);
             if (now == d.dir) {
                 continue;
             }
-            if (d.calls >= kFloorDirCalls) {
-                LOG_WARNING(Core, "coop: pivot: our floor's AI keeps {} {} after {} sets to {} (not taken)", key, now,
-                            d.calls, d.dir);
-                floor_dir_.reset();
-                return std::nullopt;
-            }
-            if (d.was.find(std::string(key)) == std::string::npos) {
-                d.was += (d.was.empty() ? "" : ", ") + std::string(key) + " " + std::to_string(now);
-            }
-            const std::int32_t value = d.dir;
-            if (!guest.Write(block_ + kBlockFloorDir, &value, 4)) {
-                floor_dir_.reset();
-                return std::nullopt;
-            }
-            ++d.calls;
+            d.was += (d.was.empty() ? "" : ", ") + std::string(key) + " " +
+                     (now ? std::to_string(*now) : std::string("bound"));
+            d.set.push_back(*found);
             CoopPuppet::Call c;
-            c.function = main_ + kSetBoardS32;
-            c.x[0] = board;
-            c.x[1] = slot->name_slot;
-            c.x[2] = block_ + kBlockFloorDir;
+            c.function = setter;
+            c.x[0] = found->board;
+            c.x[1] = static_cast<u64>(static_cast<u32>(found->index));
+            c.x[2] = static_cast<u64>(static_cast<u32>(d.dir));
             return c;
         }
-        if (!missing.empty()) {
-            LOG_WARNING(Core, "coop: pivot: our floor's AI was not told direction {}: {} not found in its blackboard",
-                        d.dir, missing);
-        } else if (d.calls > 0) {
-            LOG_INFO(Core, "coop: pivot: our floor's AI counts pushes from direction {} now (was {}; row 362)", d.dir,
-                     d.was);
+        if (!d.missing.empty()) {
+            LOG_WARNING(Core,
+                        "coop: pivot: our floor's AI was not told direction {}: {} not found in its AI's boards ({})",
+                        d.dir, d.missing, alive ? CoopPivot::GraphFiles(CoopPivot::AiGraphsOf(read, d.actor)) : "gone");
+        }
+        if (!d.set.empty()) {
+            std::string kept;
+            for (std::size_t i = 0; i < d.set.size(); ++i) {
+                const auto now = alive ? CoopPivot::BoardValue(read, d.set[i].board, d.set[i].index, true) : std::nullopt;
+                if (now && *now != d.dir) {
+                    kept += (kept.empty() ? "" : ", ") + std::to_string(*now);
+                }
+            }
+            if (kept.empty()) {
+                LOG_INFO(Core, "coop: pivot: our floor's AI counts pushes from direction {} now (was {}; {}'s board; row 362)",
+                         d.dir, d.was, d.set.front().file);
+            } else {
+                LOG_WARNING(Core, "coop: pivot: our floor's AI keeps {} after its setter was given direction {} (was {})",
+                            kept, d.dir, d.was);
+            }
         }
         floor_dir_.reset();
         return std::nullopt;
@@ -1236,7 +1242,7 @@ public:
                 }
             }
             if (block_ == 0 && main_ != 0 && !allocating_ &&
-                (!plays_.empty() || !node_starts_.empty() || floor_.has_value() || floor_dir_.has_value() ||
+                (!plays_.empty() || !node_starts_.empty() || floor_.has_value() ||
                  std::any_of(poses_.begin(), poses_.end(), [](const Pose& p) { return p.still; })) &&
                 !alloc_tried_) {
                 allocating_ = true;
@@ -1548,7 +1554,7 @@ public:
             const u64 now = SteadyMs();
             if (f.turn.Done(now)) {
                 floor_.reset();
-                floor_dir_ = FloorDir{f.actor, f.dir, 0, {}};  // after this last write (row 362)
+                floor_dir_ = FloorDir{f.actor, f.dir, 0, {}, {}, {}};  // after this last write (row 362)
             }
             if (main_ != 0 && Alive(guest, f.actor)) {
                 const float yaw = f.turn.At(now) * 0.01745329f;
@@ -2072,8 +2078,10 @@ private:
     struct FloorDir {
         u64 actor = 0;
         int dir = 0;
-        int calls = 0;
-        std::string was;  // each key's value before ours, for the log line
+        std::size_t key = 0;               // the next of CoopPivot::kDirKeys
+        std::string was;                   // each key's value before ours, for the log line
+        std::string missing;               // keys no board of the floor's AI names
+        std::vector<CoopPivot::AiKey> set;  // the keys whose setter was called
     };
     std::optional<FloorDir> floor_dir_;
     bool floor_due_ = false;          // this game frame's write not made yet
@@ -2352,6 +2360,7 @@ public:
         } else {
             aim_chain_ = 0;
             PublishLives(guest);  // gap 7: once a frame, also with PvP off (then none)
+            CoopBoss::AimFrame(guest);  // design-boss-target-steer-0142 phase 0: read only (no boss of ours: nothing)
             NaviOverrideFrame(guest, main_base);  // design-navi-target phase 3: once a frame, also with PvP off
         }
         if (main_base == 0 || pending_ != Pending::none || !CoopPvpNativeGame::On()) {
@@ -2784,6 +2793,7 @@ struct PvpAsk {
     bool native = false;
     std::optional<CoopHitReplay::Record> record;
     u32 strength = 0;  // pvp-knockdown: the strike's strength word (CoopHitReplay::Hit::strength; 0: none)
+    std::uint8_t player = 0;  // fix-pvp-gate-closed-hits-0142: the striker (0: none named), for CarryPvpHit
 };
 std::mutex& PvpMutex() {
     static std::mutex mutex;
@@ -2810,6 +2820,13 @@ std::vector<PvpAsk>& PvpAsks() {
     static std::vector<PvpAsk> asks;
     return asks;
 }
+// fix-pvp-gate-closed-hits-0142 (CarryPvpHit): per player, the strikes the game's own hit carried since GivePvp last
+// looked (the game thread adds, the walk takes; lock-free: the Life step holds the glue's native lock).
+constexpr std::size_t kCarrySlots = CoopPvpNative::proto::kMaxPlayers + 1;
+std::array<std::atomic<u32>, kCarrySlots>& PvpCarries() {
+    static std::array<std::atomic<u32>, kCarrySlots> carries{};
+    return carries;
+}
 constexpr u64 kLinkLifeStaleMs = 1500;
 constexpr u64 kPvpHitWaitMs = CoopPvpStun::kPvpHitWaitMs;  // the game's own hit, before the life is written (400)
 
@@ -2826,6 +2843,10 @@ public:
         if (debug_) {
             Reader r(system.ApplicationMemory());
             Walk(r);
+        }
+        if (child_probe_) {  // design-child-ids-0142 phase 0: read only, off unless LICHII_COOP_CHILD_PROBE=1
+            Reader r(system.ApplicationMemory());
+            ChildProbe(r, now_us);
         }
         Pivot(system);
     }
@@ -2927,11 +2948,11 @@ public:
         }
         const auto on = coop::host::GameFlags(memory).get_bool(CoopPivot::kSwitchFlagHash);
         const CoopPivot::ReadFn read = [&r](u64 a, void* out, std::size_t n) { return r.Read(a, out, n); };
-        const u64 board = CoopPivot::BlackboardOf(read, pivot_actor_);
+        // fix-pivot-dir-keys: each key from the AI graph whose own board names it (coop_pivot.h ai), not the actor's
+        // blackboard; -1 (nothing) when no board names it or it is bound to another board.
         const auto value = [&](std::string_view key, bool is_s32) {
-            std::int32_t v = 0;
-            const auto slot = CoopPivot::FindKey(read, board, key, is_s32);
-            return slot && read(slot->value_at, &v, is_s32 ? 4u : 1u) ? (is_s32 ? v : (v & 1)) : -1;
+            const auto found = CoopPivot::FindAiKey(read, pivot_actor_, key, is_s32);
+            return found ? CoopPivot::BoardValue(read, found->board, found->index, is_s32).value_or(-1) : -1;
         };
         // The receiver's side: what our Link's A press does while a bar's Grab target is in its list.
         ReaderGuest guest(r);
@@ -3017,6 +3038,7 @@ public:
                 CoopBossShooter::TheTable().Publish({});  // rows 222, 286: our bosses' AI shoots again
                 CoopBrainState::TheTable().Publish({});   // row 149: nothing to hand over
                 CoopShooterProbe::TheProbe().Publish({});
+                CoopStanceProbe::TheProbe().Publish({}, SteadyNowMs());  // (design-battle-stance P0: nothing looked at)
                 TheMover().EndStuns();  // row 344: no copy shows another game's stun look any more
                 CoopBossShots::TheTable().Leave();       // no owner or copy: no shot is sent or counted
                 sharing_ = false;
@@ -3098,6 +3120,17 @@ public:
         // fix-527-boss K2: our room (coop_fairy publishes it), stamped on the same clock as the walk's deletes.
         sync_.SetOurRoom(TheOurRoom().load(), server_now_us);
         NoteBosses(seen, sync_.Owned(), *scene);
+        {  // design-battle-stance-per-player-0142 P0 (coop_stance_probe.h, log only): the walk's enemies, whose they are
+           // and whether they are on us, for the probe of the game's "in battle" state.
+            std::vector<CoopStanceProbe::Fight> fights;
+            for (const Seen& s : seen) {
+                if (s.name.starts_with("Enemy_")) {
+                    fights.push_back({s.address, s.name, sync_.Ours(s.address), sync_.OwnerOf(s.address),
+                                      sync_.TargetingUs(s.address, server_now_us), IsBossOrPart(s.name)});
+                }
+            }
+            CoopStanceProbe::TheProbe().Publish(std::move(fights), SteadyNowMs());
+        }
         const u8 self =
             session->with_client([](coop::net::Client& c) { return c.player_number(); });
         if (self == 0) {
@@ -3262,7 +3295,8 @@ public:
             for (const auto& [key, making] : CoopSpawn::TheDirector().CreateStates()) {
                 using M = CoopSpawn::Director::Making;
                 if ((key >> 60) == (kEnemyKey >> 60) &&
-                    (making == M::asking || making == M::loading || making == M::retrying)) {
+                    (making == M::asking || making == M::loading || making == M::retrying ||
+                     making == M::queued)) {  // (fix-hv-spirit-415-0141: not asked yet is still being made)
                     being_made.insert(key & ~kEnemyKey);
                 }
             }
@@ -3687,8 +3721,8 @@ public:
             if (auto quiet = sync_.TakeQuietKills(); !quiet.empty()) {
                 std::lock_guard lock(QuietKillMutex());
                 auto& q = QuietKillQueue();
-                for (const auto& at : quiet) {
-                    if (q.size() < 64) q.push_back({at[0], at[1], at[2]});
+                for (const auto& k : quiet) {
+                    if (q.size() < 64) q.push_back({k.address, {k.at[0], k.at[1], k.at[2]}});
                 }
             }
             for (const auto& d : sync_.TakeGoldDeaths()) {
@@ -4146,6 +4180,9 @@ public:
             });
             Platforms(r, *scene, self, server_now_us, send);
         }
+        if (door_seen_on_) {
+            DoorsSeen(r, *scene, server_now_us, send);
+        }
         if (send.empty()) {
             return;
         }
@@ -4276,6 +4313,14 @@ public:
                 counters_in_.push_back(*pk);
             }
             return;
+        } else if (const auto* dp = std::get_if<coop::protocol::DoorPlay>(&m)) {
+            if (door_seen_on_) {  // design-door-open-seen-0142: taken on the share step (DoorsSeen)
+                std::lock_guard lock(doors_mutex_);
+                if (doors_in_.size() < 64) {
+                    doors_in_.push_back(*dp);
+                }
+            }
+            return;
         }        sync_.Receive(m);
     }
 
@@ -4316,6 +4361,14 @@ public:
     std::mutex platforms_mutex_;
     std::vector<coop::protocol::PlatformClock> platforms_in_;  // under platforms_mutex_
     std::vector<coop::protocol::PlatformCounter> counters_in_;  // under platforms_mutex_
+    // design-door-open-seen-0142 (LICHII_COOP_DOOR_SEEN, off unless 1 until the owner's hand check): another
+    // player's door seen opening here (coop_door_seen.h).
+    bool door_seen_on_ = false;
+    std::mutex doors_mutex_;
+    std::vector<coop::protocol::DoorPlay> doors_in_;  // under doors_mutex_
+    CoopDoorSeen::DoorSeen doors_;
+    std::string doors_scene_;
+    std::size_t doors_here_said_ = ~std::size_t{0};
     CoopCounters::CounterSync counters_;
     // Row 164: PLAYER_STATUS bits of a game whose world stands still (a pause or quick-switch menu, a load, a
     // cutscene), and the players with one of them now (filled each share, before Platforms). pause-run-v2 phase 3:
@@ -4346,6 +4399,7 @@ public:
     bool move_probe_on_ = false;
     bool hit_probe_on_ = false;  // LICHII_COOP_HIT_PROBE=1: a fall given in place of a replay never taken, said
     std::size_t hit_probe_lines_ = 0;
+    bool child_probe_ = false;  // LICHII_COOP_CHILD_PROBE=1 (design-child-ids-0142 phase 0: opt-in, read only)
     std::vector<CoopLiftRide::Lift> ride_lifts_;  // jabu-lifts (#65): this walk's lifts
     bool lift_ride_on_ = true;                    // LICHII_COOP_LIFT_RIDE=0 turns it off
     bool puppet_carry_on_ = true;                 // N5: LICHII_COOP_PUPPET_CARRY=0 turns it off
@@ -5589,6 +5643,60 @@ private:
         for (const auto& line : out.notes) {
             LOG_INFO(Core, "coop: platforms: {}", line);
         }
+    }
+
+    // design-door-open-seen-0142: the table's doors loaded now (from the walk's names), our Link and the others in
+    // our scene, to CoopDoorSeen; its messages go out with this share, its plays go to the Mover in Place.
+    void DoorsSeen(Reader& r, const std::string& scene, u64 server_now_us, std::vector<coop::protocol::Message>& send) {
+        if (scene != doors_scene_) {
+            doors_scene_ = scene;
+            doors_.Reset();
+            doors_here_said_ = ~std::size_t{0};
+        }
+        std::vector<coop::protocol::DoorPlay> in;
+        {
+            std::lock_guard lock(doors_mutex_);
+            in.swap(doors_in_);
+        }
+        for (const auto& m : in) {
+            doors_.Receive(m, server_now_us);
+        }
+        std::vector<CoopDoorSeen::Door> doors;
+        for (const auto& [actor, known] : names_) {
+            if (CoopDoorSeen::AsOf(known.first).empty()) continue;
+            CoopDoorSeen::Door d;
+            d.address = actor;
+            d.placement = known.second;
+            d.name = known.first;
+            d.command = SlotZeroName(r, actor);
+            for (std::size_t i = 0; i < 3; ++i) {
+                d.at[i] = r.Get<float>(actor + kActorPosition + 4 * i).value_or(0.0f);
+            }
+            doors.push_back(std::move(d));
+        }
+        if (doors.size() != doors_here_said_) {
+            doors_here_said_ = doors.size();
+            LOG_INFO(Core, "coop: doors: {} doors of the table loaded in {}", doors.size(), scene);
+        }
+        const std::string link_command = our_link_ != 0 ? SlotZeroName(r, our_link_) : std::string();
+        CoopDoorSeen::DoorSeen::Out out;
+        doors_.Tick(server_now_us, doors, player_, sync_.OthersHere(server_now_us), link_command, out);
+        for (auto& m : out.send) {
+            send.emplace_back(std::move(m));
+        }
+        for (const auto& line : out.notes) {
+            LOG_INFO(Core, "coop: doors: {}", line);
+        }
+    }
+
+    // The command name AS slot 0 plays now, or "" (design-door-open-seen-0142).
+    static std::string SlotZeroName(Reader& r, u64 actor) {
+        const u64 slot = AsSlot0(r, actor);
+        const auto text = slot ? r.Ptr(slot + kAsSlotName) : std::nullopt;
+        if (!text || *text == 0) return {};
+        std::array<char, 64> buf{};
+        if (!r.Read(*text, buf.data(), buf.size() - 1)) return {};
+        return std::string(buf.data(), strnlen(buf.data(), buf.size()));
     }
 
     // The actor's AS slot 0, or 0 (the chain Animation reads).
@@ -7107,9 +7215,15 @@ private:
         // A hold read takes no new asks (they wait in PvpAsks for the next read): the held fall is booked next read
         // against the hurts waiting now only, and `life` here already has it in it (review-a38-4).
         std::vector<PvpAsk> asks;
+        std::array<u32, kCarrySlots> carries{};  // fix-pvp-gate-closed-hits-0142 (CarryPvpHit), taken after the asks
         if (!hold) {
-            std::lock_guard lock(PvpMutex());
-            asks.swap(PvpAsks());
+            {
+                std::lock_guard lock(PvpMutex());
+                asks.swap(PvpAsks());
+            }
+            for (std::size_t n = 0; n < kCarrySlots; ++n) {
+                carries[n] = PvpCarries()[n].exchange(0, std::memory_order_relaxed);
+            }
         }
         for (const PvpAsk& ask : asks) {
             if (ask.native && !(replay_ && pvp_replay_)) {
@@ -7131,8 +7245,17 @@ private:
                 LOG_INFO(Core, "coop: pvp native: our Link takes a no-life hit at life {}", life);
                 continue;
             }
+            if (ask.player < kCarrySlots && carries[ask.player] > 0) {
+                // fix-pvp-gate-closed-hits-0142: the copy's sword reached our Link before this ask was given and
+                // carried it: the game's own hit dealt it, so no replay and no write.
+                --carries[ask.player];
+                LOG_INFO(Core, "coop: pvp native: P{}'s strike of {} was carried by the game's own hit: nothing "
+                               "replayed (life {})", ask.player, ask.take, life);
+                continue;
+            }
             CoopPvp::PendingGive h;
             h.take = ask.take;
+            h.player = ask.player;
             // Row 388 (no invincible frames in PvP): a native strike the game's own hit does not take (our Link's
             // invincible frames refused the replay) is written after kPvpHitWaitMs as a 242 hit is; before, it
             // stayed not taken ("the game did not take the hit ...; nothing written", owner rc4 game-out-A).
@@ -7157,6 +7280,32 @@ private:
                      h.replayed ? "the game's hit" : "written");
             pvp_.push_back(h);
         }
+        // fix-pvp-gate-closed-hits-0142: a carry of a give already asked settles it: the game's hit dealt it with its
+        // reaction; the replay still queued or waiting in our Link's Life is withdrawn, so it can never deal the
+        // strike again after the invincible frames, and the life is never written for it.
+        for (std::size_t n = 1; n < kCarrySlots; ++n) {
+            for (auto it = pvp_.begin(); carries[n] > 0 && it != pvp_.end(); ++it) {
+                if (it->player != n || it->carried) {
+                    continue;
+                }
+                --carries[n];
+                it->carried = true;
+                it->write = false;
+                bool queued = false;
+                if (it->replayed) {
+                    queued = TheMover().DropQueuedHit(link, it->take);
+                    if (!queued) {
+                        WithdrawPvpReplay(r, link_life, true);
+                    }
+                }
+                LOG_INFO(Core, "coop: pvp native: P{}'s hit of {} was carried by the game's own hit (life {}): its "
+                               "replay {}", n, it->take, life,
+                         !it->replayed ? "was never asked" : queued ? "dropped before it was written" : "withdrawn");
+            }
+            if (carries[n] > 0) {
+                LOG_INFO(Core, "coop: pvp native: P{}'s carried hit had no give waiting ({} left)", n, carries[n]);
+            }
+        }
         for (auto it = pvp_.begin(); !hold && it != pvp_.end();) {
             if (life <= it->expect) {
                 if (it->replayed) {
@@ -7167,8 +7316,13 @@ private:
             }
             if ((!it->replayed || now >= it->asked_ms + kPvpHitWaitMs) && !it->write) {
                 // Phase 4, path B: the game's own hit only (5.5); one the game did not take stays not taken.
-                LOG_INFO(Core, "coop: pvp native: the game did not take the hit of {} (life {}); nothing written",
-                         it->take, life);
+                // A carried one: the game's hit dealt it (its fall booked as another hit's by the watch).
+                if (it->carried) {
+                    LOG_INFO(Core, "coop: pvp native: the carried hit of {} is settled (life {})", it->take, life);
+                } else {
+                    LOG_INFO(Core, "coop: pvp native: the game did not take the hit of {} (life {}); nothing written",
+                             it->take, life);
+                }
                 it = pvp_.erase(it);
                 continue;
             }
@@ -7189,6 +7343,8 @@ private:
                     life = to;
                     pvp_life_ = to;
                 }
+                // fix-pvp-gate-closed-hits-0142: written (or held back by the guard): never carried after this.
+                CoopPvpNativeGame::OwedSettled(it->player);
                 it = pvp_.erase(it);
                 continue;
             }
@@ -7943,6 +8099,16 @@ private:
                      area);
             area_claimed_ = area;
         }
+        // Row 711 (Sync::kTalkClaimM): each townsperson copy our Link came to, as it is claimed. 'own AI asks' is
+        // its own AI's animation under the owner's (a threat or notice reaction: 'Notice', 'GuardHitWait'); with
+        // an 'event without our Link' line on it before, its AI ran its near-player event for the other Link.
+        for (const auto& n : sync_.TakeTalkNotes()) {
+            LOG_INFO(Core,
+                     "coop: npc-talk: {} {:#x} copy of P{} {:.1f} m from our Link: claimed for our own AI (own AI asks "
+                     "'{}', shown '{}')",
+                     n.name, n.address, n.owner, n.metres, n.own.empty() ? "-" : n.own,
+                     n.shown.empty() ? "-" : n.shown);
+        }
         static const bool debug_npc = EnvFlag("LICHII_COOP_DEBUG_NPC");  // opt-in debug lines
         const bool every = debug_npc && now_us - npc_log_at_ >= 1'000'000;
         if (every) {
@@ -8157,6 +8323,20 @@ private:
         }
         std::vector<PlayWish> plays;
         sync_.Plays(now_us, plays);
+        if (door_seen_on_) {
+            // design-door-open-seen-0142: another player's door command, once from its start (one sample: never
+            // framed again), only over the door's rest or the opening we played (only_over).
+            for (const CoopDoorSeen::Play& d : doors_.Plays()) {
+                PlayWish w;
+                w.address = d.address;
+                w.name = d.command;
+                w.rate = 1.0f;
+                w.frame = 0.0f;
+                w.sample = d.since_us;
+                w.only_over = d.only_over;
+                plays.push_back(std::move(w));
+            }
+        }
         if (ai_hold_ != 0) {
             TheMover().Hold(sync_.Holds(now_us), CoopHold::MasksFor(ai_hold_));
         }
@@ -8454,6 +8634,72 @@ private:
                             CoopMemProbe::TableBytes(actors_) + CoopMemProbe::TableBytes(anim_logged_)});
     }
 
+    // design-child-ids-0142 phase 0 (coop_child_probe.h): each holder maker (coop_holders.inc) is noted when first
+    // seen; each made child of a holder kind (no placement hash) first seen gets one line naming the maker whose
+    // memory holds it and where (the item), the path back, its state and how long after its maker it came; a child's
+    // later state change gets one line (N3: a sleeping slot actor woken). Reads only; nothing is sent or written.
+    void ChildProbe(Reader& r, u64 now_us) {
+        std::vector<u64> list;
+        if (!List(r, list)) {
+            return;  // the list changed under us; try the next scan
+        }
+        const std::unordered_set<u64> seen(list.begin(), list.end());
+        std::vector<std::pair<u64, const ProbeActor*>> fresh;
+        for (const u64 a : seen) {
+            auto [it, added] = probe_actors_.try_emplace(a);
+            ProbeActor& p = it->second;
+            p.missed = 0;
+            const u32 state = r.Get<u32>(a + kActorState).value_or(0);
+            if (added) {
+                p.name = r.Name(a);
+                const auto placement = r.Ptr(a + kActorPlacement);
+                p.hash = placement ? r.Get<u64>(*placement + kPlacementHash).value_or(0) : 0;
+                p.first_us = now_us;
+                p.state = state;
+                p.maker = CoopChildProbe::IsMaker(p.name);
+                p.child = (p.hash == 0 || p.hash == ~u64{0}) && !CoopChildProbe::MakersOf(p.name).empty();
+                if (p.maker) {
+                    LOG_INFO(Core, "coop: child-probe: maker {} {:#x} hash {:#x} state {}", p.name, a, p.hash, state);
+                }
+                if (p.child) fresh.emplace_back(a, &p);
+                continue;
+            }
+            if (p.child && state != p.state) {
+                LOG_INFO(Core, "coop: child-probe: child {} {:#x} state {} -> {}", p.name, a, p.state, state);
+            }
+            p.state = state;
+        }
+        const auto read = [&r](u64 at, void* out, std::size_t size) { return r.Read(at, out, size); };
+        for (const auto& [a, p] : fresh) {
+            bool any = false;
+            for (const CoopChildProbe::Holder* h : CoopChildProbe::MakersOf(p->name)) {
+                for (const u64 m : seen) {
+                    const auto mk = probe_actors_.find(m);
+                    if (mk == probe_actors_.end() || mk->second.name != h->maker) continue;
+                    const auto slot = CoopChildProbe::FindPaths(read, m, a);
+                    if (slot.paths.empty() && !slot.budget) continue;  // another maker of the kind: not its child
+                    const auto back = CoopChildProbe::FindPaths(read, a, m);
+                    const long long after = static_cast<long long>((now_us - mk->second.first_us) / 1000);
+                    LOG_INFO(Core, "coop: child-probe: {}",
+                             CoopChildProbe::Line(p->name, a, h->maker, mk->second.hash, m, *h, slot, back, p->state,
+                                                  after));
+                    any = true;
+                }
+            }
+            if (!any) {
+                LOG_INFO(Core, "coop: child-probe: child {} {:#x} state {}: in no live maker's memory (searched "
+                               "every live maker of its kind)", p->name, a, p->state);
+            }
+        }
+        for (auto it = probe_actors_.begin(); it != probe_actors_.end();) {
+            if (seen.contains(it->first) || ++it->second.missed < 2) {
+                ++it;
+                continue;
+            }
+            it = probe_actors_.erase(it);  // gone (an address reused later is a new actor)
+        }
+    }
+
     // The Forest Temple basement's turning floor (Obj_ForestTemple_PivotedFloor_A_01, docs/dungeon.md "The
     // turning floor"): its yaw from its 3x3 (+0x328), said when it has turned 5 degrees or more since the last
     // line, with the time, so a push's turn (its steps and how long one takes) can be read from the log. Read only.
@@ -8745,12 +8991,23 @@ private:
     bool first_ = true;  // Walk()'s first pass (debug only): no "+" lines for what was there already
     bool list_said_ = false;  // row 267: the list head line said for this game process
     std::unordered_map<u64, Actor> actors_;
+    struct ProbeActor {  // design-child-ids-0142 phase 0 (ChildProbe)
+        std::string name;
+        u64 hash = 0;
+        u64 first_us = 0;
+        u32 state = 0;
+        unsigned missed = 0;
+        bool maker = false;
+        bool child = false;
+    };
+    std::unordered_map<u64, ProbeActor> probe_actors_;
 };
 
 Objects& Instance() {
     static Objects objects;  // first called on the present thread
     static const bool once = [] {
         objects.debug_ = EnvFlag("LICHII_COOP_DEBUG_OBJECTS");
+        objects.child_probe_ = EnvFlag("LICHII_COOP_CHILD_PROBE");  // design-child-ids-0142 phase 0: log only
         objects.aggro_ = EnvFlag("LICHII_COOP_DEBUG_AGGRO");
         objects.cheat_ = EnvFlag("LICHII_COOP_OBJECTS_CHEAT");
         objects.share_ = CoopCoreSwitches::Objects();  // on unless =0 (coop_core_switches.h)
@@ -8769,6 +9026,7 @@ Objects& Instance() {
             objects.switch_share_mode_ = share == "0" ? 0 : share == "probe" ? 2 : 1;
         }
         objects.scrubs_on_ = EnvOnUnlessZero("LICHII_COOP_SCRUBS");  // issue 149, on unless =0
+        objects.door_seen_on_ = EnvText("LICHII_COOP_DOOR_SEEN") == "1";  // design-door-open-seen-0142: off unless 1
         objects.ocarina_probe_on_ = EnvFlag("LICHII_COOP_OCARINA_PROBE");  // issue 152, reads only
         // On by default (=0 turns it off): a life an enemy must lose is given
         // to the game as a whole hit, so it flinches, is knocked back and a
@@ -9231,7 +9489,7 @@ CoopHitReplay::Record KindRecord(const std::array<std::uint32_t, kPvpKindWords>&
 } // namespace
 
 void HurtOurLinkNative(std::int32_t quarters, const std::array<float, 3>& at, const std::array<float, 3>& from,
-                       const std::array<std::uint32_t, kPvpKindWords>& kind) {
+                       const std::array<std::uint32_t, kPvpKindWords>& kind, std::uint8_t player) {
     if (quarters < 0) {
         return;
     }
@@ -9244,7 +9502,14 @@ void HurtOurLinkNative(std::int32_t quarters, const std::array<float, 3>& at, co
         ask.native = true;
         ask.record = KindRecord(kind);
         ask.strength = CoopPvpNative::KindStrength(kind);
+        ask.player = player;
         PvpAsks().push_back(ask);
+    }
+}
+
+void CarryPvpHit(std::uint8_t player) {
+    if (player >= 1 && player < kCarrySlots) {
+        PvpCarries()[player].fetch_add(1, std::memory_order_relaxed);
     }
 }
 
@@ -9402,7 +9667,7 @@ std::vector<std::uint64_t> OwnedActors() {
     return out;
 }
 
-std::vector<std::array<float, 3>> TakeQuietKills() {
+std::vector<QuietKill> TakeQuietKills() {
     std::lock_guard lock(QuietKillMutex());
     return std::exchange(QuietKillQueue(), {});
 }

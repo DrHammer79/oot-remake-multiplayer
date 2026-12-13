@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <doctest/doctest.h>
 
+#include <set>
+#include <string>
 #include <vector>
 
 #include "coop_enemy_forms.h"
@@ -256,7 +258,10 @@ TEST_CASE("hv spirit glue: doors from the walk's names and the actor's facing") 
 
 TEST_CASE("hv spirit glue: a spirit's kind shows the fairy, 1 m up, never a Foe") {
     namespace fc = CoopFormCopies;
-    CHECK(fc::CopyActorFor(fc::kSpiritKind, true, {}) == std::optional<std::string>("CoopSpiritFairy"));
+    CHECK(fc::CopyActorFor(fc::kSpiritKind, true, {"CoopSpiritFairy"}) == std::optional<std::string>("CoopSpiritFairy"));
+    // hv-night rows 1/16/R1: a pack without the fairy asks nothing (the Link copy stays shown, no create timing out).
+    CHECK_FALSE(fc::CopyActorFor(fc::kSpiritKind, true, {}));
+    CHECK(fc::PackCopiesIn(R"({"forms": [{"actor": "CoopSpiritFairy"}]})") == std::set<std::string>{"CoopSpiritFairy"});
     CHECK_FALSE(fc::SpiritActorFor("Enemy_Stalchild"));
     CHECK(fc::LiftFor("CoopSpiritFairy") == doctest::Approx(1.0f));
     CHECK(fc::LiftFor("CoopFormCopy_Stalchild") == doctest::Approx(0.0f));
@@ -279,4 +284,108 @@ TEST_CASE("hv spirit: a Villain holding a player waits until it lets go") {
     CHECK_FALSE(sp::SpiritOn(true, false, false, true));
     CHECK_FALSE(sp::SpiritOn(false, false, false, false));
     CHECK_FALSE(sp::SpiritOn(true, true, false, false));
+}
+
+// fix-hv-reshow: /side villain, hero, villain, hero with Enemy forms off. Our fairy's PLAYER_FORM is said off when
+// each spirit ends, so the other game stops hiding our Link both times (before: the second hero stayed hidden).
+TEST_CASE("hv spirit: villain, hero, villain, hero: the other game shows our Link again each time") {
+    namespace fc = CoopFormCopies;
+    fc::Sender sender;     // our game (B)
+    fc::Copies copies;     // the other game (A)
+    fc::Sender::Ours ours;  // CoopFormCopiesGame::SetOurs's state: only the spirit sets it (Enemy forms off)
+    const std::string scene = "FireTemple";
+    const std::set<std::string> pack{std::string(fc::kSpiritActor)};
+    std::uint64_t now = 1000;
+    std::uint32_t spells = 0;
+    std::uint32_t epoch = 0;
+    bool was_active = false;
+    auto frame = [&](bool villain) {
+        const bool active = sp::SpiritOn(villain, false, false, false);
+        if (active && !was_active) epoch = 0x40000000u + ++spells;
+        switch (sp::FairyOursStep(active, was_active, false)) {
+            case sp::FairyOurs::on: ours = {true, epoch, std::string(fc::kSpiritKind), scene}; break;
+            case sp::FairyOurs::off: ours = {false, 0, {}, scene}; break;
+            case sp::FairyOurs::leave: break;
+        }
+        was_active = active;
+        auto out = sender.Tick(ours, false, now);
+        if (out.form) {
+            out.form->player_number = 2;
+            copies.Form(*out.form, now);
+        }
+        for (const auto& w : copies.Plan(scene, pack, now, nullptr, {})) copies.Live(w.player, w.epoch, true, now);
+        now += 100;
+        return copies.HideLinkOf().contains(2);
+    };
+    for (int round = 0; round < 2; ++round) {
+        CAPTURE(round);
+        frame(true);
+        CHECK(frame(true));    // a Villain: their Link hidden behind the fairy
+        frame(false);
+        // a Hero again: shown once the off's bridge (kBridgeOffMs, PR 389 R4: a next form may follow) has run out
+        for (std::uint64_t waited = 0; waited < fc::Copies::kBridgeOffMs; waited += 100) frame(false);
+        CHECK_FALSE(frame(false));
+    }
+}
+
+TEST_CASE("hv spirit: a frame with no place keeps our fairy, only leaving the spirit clears it") {
+    CHECK(sp::FairyStepOf(true, true, false) == sp::FairyStep::show);
+    CHECK(sp::FairyStepOf(true, true, true) == sp::FairyStep::show);
+    CHECK(sp::FairyStepOf(true, false, true) == sp::FairyStep::keep);  // a load: was "no longer a spirit" each frame
+    CHECK(sp::FairyStepOf(false, true, true) == sp::FairyStep::clear);
+    CHECK(sp::FairyStepOf(false, false, false) == sp::FairyStep::keep);
+}
+
+// fix-hv-barrier2 (lane NEXT2-114): pushed north into the z -85 wall, the spirit slid along it from x -3 to 4 and no
+// "stuck at" line came: the old test asked for a place still within 0.1 m.
+TEST_CASE("hv spirit: pushed into a wall and sliding along it is said stuck once") {
+    namespace sp = CoopHvSpirit;
+    sp::Stuck stuck;
+    const CoopDbno::Vec3 north{0.0f, 0.0f, sp::kFlyMps};
+    int said = 0;
+    for (std::uint64_t t = 0; t <= 6000; t += 16) {
+        const float x = -3.0f + 7.0f * static_cast<float>(t) / 6000.0f;  // along the wall, never into it
+        if (stuck.Step(1000 + t, CoopDbno::Vec3{x, 114.8f, -85.5f}, north)) ++said;
+    }
+    CHECK(said == 1);
+
+    // Free flight makes its way: never said.
+    sp::Stuck free;
+    bool any = false;
+    for (std::uint64_t t = 0; t <= 6000; t += 16) {
+        const float z = -100.0f + sp::kFlyMps * static_cast<float>(t) / 1000.0f;
+        any = any || free.Step(1000 + t, CoopDbno::Vec3{-7.0f, 118.0f, z}, north).has_value();
+    }
+    CHECK_FALSE(any);
+
+    // X held under a ceiling: the height is the way asked.
+    sp::Stuck up;
+    any = false;
+    for (std::uint64_t t = 0; t <= 2000; t += 16) {
+        any = any || up.Step(1000 + t, CoopDbno::Vec3{0.0f, 120.0f, 0.0f}, CoopDbno::Vec3{0.0f, sp::kRiseMps, 0.0f})
+                         .has_value();
+    }
+    CHECK(any);
+}
+
+TEST_CASE("hv leave: one press of the forms button leaves a possession at once, no hold") {
+    // hv-night row 6: 6- and 15-frame taps never left (the half-second hold of the strip and the toggle).
+    CoopEnemyForms::PossessLeave l;
+    CHECK_FALSE(l.Step(false, true).leave);
+    auto o = l.Step(true, true);
+    CHECK(o.leave);
+    CHECK(o.eat);
+    o = l.Step(true, true);  // held on: once only, still ours
+    CHECK_FALSE(o.leave);
+    CHECK(o.eat);
+    o = l.Step(true, false);  // the possession ended under it: the press stays ours until let go
+    CHECK(o.eat);
+    CHECK_FALSE(l.Step(false, false).eat);
+    // A press begun before the possession is not one; a plain form's press is the strip's / toggle's as before.
+    CHECK_FALSE(l.Step(true, false).eat);
+    o = l.Step(true, true);
+    CHECK_FALSE(o.leave);
+    CHECK_FALSE(o.eat);
+    l.Step(false, true);
+    CHECK(l.Step(true, true).leave);
 }

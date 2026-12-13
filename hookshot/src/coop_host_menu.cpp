@@ -526,8 +526,14 @@ void Menu::RunHost(HostJob job, const std::atomic<bool>& stop) {
                 const auto late =
                     std::chrono::duration_cast<std::chrono::milliseconds>(now - std::exchange(round_at, now)).count();
                 if (late >= kLateRoundMs) {
-                    Say("coop: host: the server's thread ran " + std::to_string(late) +
-                        " ms late (a long load or a busy PC held it up)");
+                    // fix-net-stall-drop-0143: a warning, so the problem report names the host's own stall.
+                    const std::string line = "coop: host: the server's thread ran " + std::to_string(late) +
+                                             " ms late (a long load or a busy PC held it up)";
+                    if (hooks_.warn) {
+                        hooks_.warn(line);
+                    } else {
+                        Say(line);
+                    }
                 }
             }
             host.set_ngplus(hooks_.ngplus_level ? hooks_.ngplus_level() : 0);   // (Navi) New Game+ (Hooks)
@@ -843,6 +849,7 @@ void Menu::RunRelayJoin(RelayJoinJob job_in, const std::atomic<bool>& stop) {
         }
         Say("coop: join: " + relay::lookup_text(result, job.join));
         if (result != relay::LookupResult::kOk) {
+            if (result == relay::LookupResult::kUnknown || result == relay::LookupResult::kSlowDown) ++relay_no_game_;
             Fail(relay::lookup_text(result, job.join), HOS_COOP_PROBLEM_RELAY_JOIN);
             return;
         }
@@ -920,6 +927,7 @@ bool Menu::TryRelayDirect(const RelayJoinJob& job, std::uint32_t relay_host, std
                                            coop::net::test_bind());
                 if (r.found == relay::LookupResult::kUnknown || r.found == relay::LookupResult::kSlowDown) {
                     // (the relay way would only be refused the same, and count one more wrong name)
+                    ++relay_no_game_;   // (before Fail: the status' failure and this count are seen together)
                     Say("coop: join: " + relay::lookup_text(r.found, join));
                     Fail(relay::lookup_text(r.found, join), HOS_COOP_PROBLEM_RELAY_JOIN);
                     return true;

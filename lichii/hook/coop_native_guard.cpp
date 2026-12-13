@@ -3,6 +3,7 @@
 #include "coop_native_guard.h"
 
 #include <atomic>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <utility>
@@ -46,8 +47,11 @@ void ClearStarter(std::size_t i) {
 std::mutex g_refused_mutex;
 std::map<std::pair<std::uint8_t, std::string>, std::uint64_t> g_refused;  // (player, event) -> refusals
 std::vector<std::string> g_refused_lines;
+std::map<std::string, std::uint64_t, std::less<>> g_refused_window;  // (under g_refused_mutex) event -> refusals
+std::uint64_t g_refused_window_total = 0;                            // (under g_refused_mutex)
 std::uint64_t g_veto_dropped[kSlots] = {};  // (under g_refused_mutex) per player, since the last ClearAll
-std::uint64_t g_fall_skipped[kSlots] = {};  // (under g_refused_mutex) row 548: per player, since the last ClearAll
+// (under g_refused_mutex) rows 548/828: per player and kCopyJudgedVerbs entry, since the last ClearAll
+std::uint64_t g_judged_skipped[kSlots][kCopyJudgedVerbs.size()] = {};
 
 
 }  // namespace
@@ -81,7 +85,9 @@ void ClearAll() {
     }
     std::lock_guard lock(g_refused_mutex);
     for (std::uint64_t& n : g_veto_dropped) n = 0;
-    for (std::uint64_t& n : g_fall_skipped) n = 0;
+    for (auto& per : g_judged_skipped) {
+        for (std::uint64_t& n : per) n = 0;
+    }
 }
 
 bool SetBsa(std::uint8_t number, std::uint64_t bsa, std::uint64_t local_bsa) {
@@ -101,14 +107,21 @@ std::uint8_t CopyOfBsa(std::uint64_t bsa) {
     return 0;
 }
 
-void NoteCopyVerbSkipped(std::uint8_t number) {
+void NoteCopyVerbSkipped(std::uint8_t number, std::int32_t main_verb) {
     if (number < 1 || number > kSlots) return;
+    std::size_t k = 0;
+    while (k < kCopyJudgedVerbs.size() && kCopyJudgedVerbs[k] != main_verb) ++k;
+    if (k == kCopyJudgedVerbs.size()) return;
     std::lock_guard lock(g_refused_mutex);
-    const std::uint64_t n = ++g_fall_skipped[number - 1u];
+    const std::uint64_t n = ++g_judged_skipped[number - 1u][k];
     if (n != 1 && n % kRefusedEvery != 0) return;
-    g_refused_lines.push_back("P" + std::to_string(number) +
-                              "'s copy's own PreAbyss (the game's void-out reaction) not taken: its player's game "
-                              "judges its fall (" + std::to_string(n) + (n == 1 ? " time)" : " times)"));
+    const char* what = main_verb == kPreDieVerb
+                           ? "'s copy's own PreDie (the game's death reaction, it would ask Delayed_GameOver) not taken: "
+                             "its player's game judges its death ("
+                           : "'s copy's own PreAbyss (the game's void-out reaction) not taken: its player's game "
+                             "judges its fall (";
+    g_refused_lines.push_back("P" + std::to_string(number) + what + std::to_string(n) +
+                              (n == 1 ? " time)" : " times)"));
 }
 
 bool SetSeat(std::uint8_t number, std::uint64_t table, std::uint64_t local_table) {
@@ -239,12 +252,29 @@ void NoteRefused(std::uint8_t number, std::string_view event) {
     std::lock_guard lock(g_refused_mutex);
     std::uint64_t& n = g_refused[{number, std::string(event)}];
     ++n;
+    ++g_refused_window_total;
+    if (const auto it = g_refused_window.find(event); it != g_refused_window.end()) {
+        ++it->second;
+    } else if (g_refused_window.size() < kRefusedWindowNames) {
+        g_refused_window.emplace(std::string(event), 1);
+    }
     if (n == 1 || n % kRefusedEvery == 0) {
         g_refused_lines.push_back("P" + std::to_string(number) + "'s copy asked for the event " +
                                   (event.empty() ? std::string("(no name)") : std::string(event)) +
                                   ": refused (a copy never starts an event here), " + std::to_string(n) +
                                   (n == 1 ? " time" : " times"));
     }
+}
+
+std::pair<std::uint64_t, std::string> TakeRefusedWindow() {
+    std::lock_guard lock(g_refused_mutex);
+    std::pair<std::uint64_t, std::string> out{std::exchange(g_refused_window_total, 0), {}};
+    std::uint64_t most = 0;
+    for (const auto& [name, n] : g_refused_window) {
+        if (n > most) most = n, out.second = name.empty() ? "(no name)" : name;
+    }
+    g_refused_window.clear();
+    return out;
 }
 
 std::vector<std::string> TakeRefusedLines() {

@@ -37,6 +37,13 @@ struct Mode {
     std::uint8_t set_by = 0;  // 0: the server's start (coop-options.ini); else the host
 };
 
+// Whether the games run PvP hits: the PvP switch (PVP_MODE) is on, or Heroes vs Villains is on
+// (docs/heroes-villains.md "Hurting whom": the mode is PvP between the two sides). The server's side filter
+// (Session::pvp_between) still decides who may hit whom. The switch keeps its own value for when H&V goes off.
+inline bool HitsOn(bool pvp_switch, bool hv_on) {
+    return pvp_switch || hv_on;
+}
+
 // --- /pvp in the chat ---
 
 struct Command {
@@ -213,6 +220,10 @@ struct PendingGive {
     // written is its landing first (Follow).
     std::uint32_t writes_at_ask = 0;
     bool written = false;
+    // fix-pvp-gate-closed-hits-0142: the striker (0: none named), and whether the game's own hit carried this give
+    // (CoopObjects::CarryPvpHit): its replay withdrawn, never written.
+    std::uint8_t player = 0;
+    bool carried = false;
 };
 
 // Our Link's life between two reads, against the PvP hurts waiting on it. `expect` is a life, so every change that

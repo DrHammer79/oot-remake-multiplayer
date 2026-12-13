@@ -63,7 +63,9 @@ namespace coop::protocol {
 // an older server relays it but never joins a root's parts); clock-gate, TIME_OF_DAY flag bit 1, held (the host's
 // clock gate holds its clock; a protocol 24 game or server refuses the bit as bad_value and drops the word, so a guest
 // would run its clock away from a held host's). Mixed versions are refused at HELLO.
-inline constexpr std::uint16_t kProtocolVersion = 25;
+// 26 (0.14.3, on top of 25; the release's one bump): DBNO_MODE boss grow + DBNO_STATE hold tenths (dbno-boss-revive-grow);
+// WHISPER (650), private chat (docs/protocol.md, "Private chat"). Mixed versions are refused at HELLO.
+inline constexpr std::uint16_t kProtocolVersion = 26;
 // A public game (anyone joins without typing a password) lists itself on the relay's room list with this bit
 // on top of kProtocolVersion; the relay repeats the version as given. A listing without it is a private game
 // (or an older kit's): the joiner asks for the host's password and never tries the public one on it.
@@ -191,6 +193,7 @@ enum class MessageType : std::uint16_t {
   flag_reset = 135,  // 135 to 139: the host's save load (docs/protocol.md, "Saves")
   ocarina_note = 140,  // 140 to 144: the other players' Ocarina (docs/protocol.md, "Ocarina")
   ocarina_sound = 141,
+  ocarina_bend = 142,
   flag_origin = 150,  // 150 to 154: who made a shared change (docs/protocol.md, "Who did it")
   join_challenge = 191,  // 191 to 195: the join password (docs/protocol.md, "Join password")
   join_proof = 192,
@@ -205,6 +208,9 @@ enum class MessageType : std::uint16_t {
   rejoin_claim = 346,
   switch_state = 356,  // room-objects: a room switch's own state (docs/protocol.md, "Switch states")
   dungeon_event = 355,  // 355 to 359: a room gimmick's event started (docs/protocol.md, "Gimmick events")
+  door_play = 590,  // 590 to 594: a door another player opens, seen moving (docs/protocol.md, "Doors seen opening")
+  pickup_share = 595,  // 595 to 599: shared item pickups (docs/protocol.md, "Shared item pickups"; 596 to 599 kept)
+  story_end = 365,  // 365 to 369: shared story cutscenes (docs/protocol.md, "Story cutscene end")
   player_ride = 385,  // 385 to 389: riding Epona (docs/protocol.md, "Riding")
   platform_clock = 400,  // 400 to 404: moving platforms' clocks (docs/protocol.md, "Moving platforms")
   platform_counter = 401,  // looping platforms' pause counters (docs/protocol.md, "Moving platforms")
@@ -261,6 +267,9 @@ enum class MessageType : std::uint16_t {
   hv_score = 588,
   emote = 615,  // 615 to 619: emotes and pings (docs/protocol.md, "Emotes")
   player_name = 630,  // 630 to 634: names (docs/protocol.md, "Changing the name")
+  flag_digest = 640,  // 640 to 644: flag heal (docs/protocol.md, "Flag heal"; design-flag-heal-0142)
+  flag_digest_ask = 641,
+  whisper = 650,  // 650 to 654: private chat (docs/protocol.md, "Private chat", protocol 26; 651 to 654 kept)
 };
 
 // PLAYER_SAMPLE component ids.
@@ -576,6 +585,15 @@ struct Chat {
   std::uint8_t player_number = kPlayerSelf;  // 0 from a client, 1 to 16 relayed
   std::string text;  // up to 200 characters
   bool operator==(const Chat&) const = default;
+};
+
+// WHISPER (650, protocol 26): a private chat line to one player. The server writes the sender and hands it to the
+// target's game only (a split-screen seat's: its parent connection), the target kept so that game knows whom it is for.
+struct Whisper {
+  std::uint8_t player_number = kPlayerSelf;  // 0 from a client, 1 to 16 relayed (the sender)
+  std::uint8_t target = 1;                   // 1 to 16, never the sender
+  std::string text;                          // 1 to 200 characters
+  bool operator==(const Whisper&) const = default;
 };
 
 // The time of a sample is on the server clock, not the sender's: the server
@@ -1755,6 +1773,50 @@ struct OcarinaSound {
   bool operator==(const OcarinaSound&) const = default;
 };
 
+// OCARINA_BEND (142, design-ocarina-songs-heard phase 4): the pitch bend and
+// vibrato of the note the sender's Link holds, read from the sender's own game
+// (OcarinaMgr bytes +0x238 / +0x239, 128 = rest, which the game takes from the
+// stick), never from the pad. `pitch` = byte 0x238 - 128 (the game's bend is
+// pitch / 128, +/- 2 semitones); `vibrato` = max(0, byte 0x239 - 128), 0 to
+// kOcarinaVibratoMost (its depth is vibrato / 128, +/- 12.5 cents). Sent only
+// on change, at most 15 a second, and 0/0 at note end; every OCARINA_NOTE puts
+// the receiver back at rest. An older game skips the type (unknown_type).
+inline constexpr std::uint8_t kOcarinaVibratoMost = 127;
+struct OcarinaBend {
+  std::uint8_t player_number = kPlayerSelf;  // 0 from a client, 1 to 16 relayed
+  std::int8_t pitch = 0;
+  std::uint8_t vibrato = 0;                  // 0 to kOcarinaVibratoMost
+  bool operator==(const OcarinaBend&) const = default;
+};
+
+// FLAG_DIGEST (640, design-flag-heal-0142): the host's shared flags that only go up for the group (one-time
+// pickups, up-only gates, items of the any and max rules), folded into kFlagDigestBuckets buckets: each the XOR of
+// one 32-bit hash per such flag whose value is not 0 (coop/host/flag_digest.hpp). A guest folds its own game the
+// same way and compares; it never sends anything from it but FLAG_DIGEST_ASK. `list_id` and `count`: the hash
+// and number of the keys the digest covers, one-time pickups left out (the object walk shares them as seen);
+// unequal ids are not compared. `held`: bit b = bucket b holds a key the host keeps lower on purpose now (a
+// reset or cap hold, a load window's put-back): that bucket is not compared. Host only, every 15 s while settled;
+// the server relays it to every other player with the host's number. An older game skips the type.
+inline constexpr std::size_t kFlagDigestBuckets = 64;
+struct FlagDigest {
+  std::uint8_t player_number = kPlayerSelf;  // 0 from a client, 1 to 16 relayed
+  std::uint32_t list_id = 0;
+  std::uint16_t count = 0;
+  std::uint64_t held = 0;
+  std::array<std::uint32_t, kFlagDigestBuckets> buckets{};
+  bool operator==(const FlagDigest&) const = default;
+};
+
+// FLAG_DIGEST_ASK (641, design-flag-heal-0142 phase 2): a guest asks the host for the flags of buckets that
+// differed twice in a row (1 to 64 bucket numbers, each 0 to 63, none twice), for the digest of `list_id`. The
+// server relays it to the host only, with the guest's number.
+struct FlagDigestAsk {
+  std::uint8_t player_number = kPlayerSelf;  // 0 from a client, 1 to 16 relayed
+  std::uint32_t list_id = 0;
+  std::vector<std::uint8_t> buckets;
+  bool operator==(const FlagDigestAsk&) const = default;
+};
+
 // LINK_SOUND (500, issues 131 and 152): a sound the game itself started on the
 // sender's own Link (its SLink user), by the asset's name ("Pl_Voice_Attack",
 // "Ocarina_D"), relayed to everyone else, who start the same asset on that
@@ -2240,6 +2302,49 @@ struct DungeonEvent {
   bool operator==(const DungeonEvent&) const = default;
 };
 
+// DOOR_PLAY (design-door-open-seen-0142): a door the sender's Link opens or shuts now, by its placement hash and the
+// AS command its door plays (the command name's hash, lichii/hook/coop_door_seen.h CommandHash). The other games in
+// the sender's scene play that command on their own door of that placement, only over its rest. Relayed to the
+// sender's scene by the server, never kept. No scene field: the server relays to the scene it has for the sender.
+struct DoorPlay {
+  std::uint8_t player_number = kPlayerSelf;
+  std::uint64_t placement = 0;  // not 0 and not ~0 (a placed door)
+  std::uint32_t command = 0;    // not 0
+  bool operator==(const DoorPlay&) const = default;
+};
+
+// PICKUP_SHARE (595, design-shared-pickups-0143): the sender's Link really picked up a drop (a rupee, heart, magic jar
+// or ammo) with the host rule "Item pickups: Shared" in force; every other game adds the drop's nominal amount to its
+// own count of that kind, up to its own cap. Relayed to every other player by the server, never kept (a late joiner
+// is owed nothing). Repeats are told apart by (sender, epoch, seq): the epoch is random per connection of the sender.
+inline constexpr std::uint8_t kPickupShareKinds = 9;        // rupee, life, magic, arrow, seed, stick, nut, bomb, bombchu
+inline constexpr std::uint16_t kMaxPickupShareAmount = 1000;  // the most one message gives (a wallet's worth)
+struct PickupShare {
+  std::uint8_t player_number = kPlayerSelf;  // 0 from a client, 1 to 16 relayed (the taker)
+  std::uint32_t epoch = 0;                    // the sender's connection; not 0
+  std::uint32_t seq = 0;                      // + 1 per message of that connection
+  std::uint8_t kind = 0;                      // below kPickupShareKinds (CoopPickupShare::Kind)
+  std::uint16_t amount = 1;                   // 1 to kMaxPickupShareAmount
+  bool operator==(const PickupShare&) const = default;
+};
+
+// STORY_END (365, design-story-skip-together-0142, no protocol bump): a shared
+// story cutscene the sender's game started (and sent as DUNGEON_EVENT) is over
+// in the sender's game, played out or skipped. A game that joined that
+// cutscene from the sender and still runs it skips the rest of its own with
+// the game's own skip (docs/scenes.md, "Skip together"). `name` is
+// flag_hash of the name the start was sent by. Relayed to the others in the
+// sender's scene, never kept. An older game or server skips the type.
+namespace story_end {
+inline constexpr std::uint8_t skipped = 1;  // the sender's game skipped it (not yet set: phase 1 sends 0)
+}  // namespace story_end
+struct StoryEnd {
+  std::uint8_t player_number = kPlayerSelf;  // 0 from a client, 1 to 16 relayed
+  std::uint32_t name = 0;                    // flag_hash of the story name or setting; not 0
+  std::uint8_t bits = 0;                     // story_end::skipped; other bits refused
+  bool operator==(const StoryEnd&) const = default;
+};
+
 // SWITCH_STATE (room-objects; docs/protocol.md, "Switch states"): one of the sender's room switches (a timed step, eye
 // or hit switch whose output a room object reads) turned an output plug on or off by its own player's press. A game in
 // the same scene holds the same plug on its own switch while the sender's is on, so its own timers, gates and movers
@@ -2268,6 +2373,10 @@ inline constexpr std::uint8_t kDbnoMinReviveTenths = 5;  // how long a revive is
 inline constexpr std::uint8_t kDbnoMaxReviveTenths = 100;
 inline constexpr std::uint8_t kDbnoMinReviveLife = 1;    // life a revived player gets, quarter hearts
 inline constexpr std::uint8_t kDbnoMaxReviveLife = 80;
+// Protocol 26 (design-dbno-boss-revive-grow-0142): in a boss fight each earlier down of the same player makes the
+// revive hold this many percent longer (0 off; the server starts with kDbnoBossGrowDefault).
+inline constexpr std::uint8_t kDbnoMaxBossGrow = 100;
+inline constexpr std::uint8_t kDbnoBossGrowDefault = 25;
 
 // DBNO_MODE: the session's rules. From the server to each player when it
 // joins and to everyone on a change: `set_by` is 0 when the server's start
@@ -2280,6 +2389,7 @@ struct DbnoMode {
   std::uint8_t bleed_s = 45;       // kDbnoMinBleedS to kDbnoMaxBleedS
   std::uint8_t revive_tenths = 50; // kDbnoMinReviveTenths to kDbnoMaxReviveTenths
   std::uint8_t revive_life = 12;   // kDbnoMinReviveLife to kDbnoMaxReviveLife
+  std::uint8_t boss_grow = kDbnoBossGrowDefault;  // 0 to kDbnoMaxBossGrow (protocol 26)
   bool operator==(const DbnoMode&) const = default;
 };
 
@@ -2305,6 +2415,9 @@ struct DbnoStatus {
   std::uint16_t left_tenths = 0;  // downed: bleed-out time left; else 0
   std::uint8_t reviver = 0;       // downed: who is reviving (1 to kMaxPlayers, not the player); 0 nobody
   std::uint8_t progress = 0;      // downed with a reviver: 0 to 255 of the revive; else 0
+  // Protocol 26: downed: the revive hold the sender's game counts, tenths of a second (kDbnoMinReviveTenths to
+  // kDbnoMaxReviveTenths; longer than DBNO_MODE's in a boss fight); else 0. The reviver's ring runs at this pace.
+  std::uint8_t hold_tenths = 0;
   bool operator==(const DbnoStatus&) const = default;
 };
 
@@ -3010,7 +3123,7 @@ using Message = std::variant<Hello, Welcome, Refused, PlayerJoined, PlayerLeft,
                              WorldPlace, WorldHit, DropSpawn, DropTake,
                              DropAsk, BossRoom, SignCut, FlagReset, FlagOrigin,
                              JoinChallenge, JoinProof, SaveAsk, SavePart, PlayerLife,
-                             PvpMode, PvpHit, PvpHurt, FishLure, RejoinToken, RejoinClaim, DungeonEvent, PlayerRide,
+                             PvpMode, PvpHit, PvpHurt, FishLure, RejoinToken, RejoinClaim, DungeonEvent, DoorPlay, PlayerRide,
                              OcarinaNote, PlatformClock, PlatformCounter,
                              DbnoMode, DbnoStatus, DbnoRevive, DbnoThreat, Difficulty, BossDifficulty, VoiceFrame,
                              ModList, ModSettings, ModData, LobbyAction, LobbyMutes, LobbyResult,
@@ -3019,9 +3132,13 @@ using Message = std::variant<Hello, Welcome, Refused, PlayerJoined, PlayerLeft,
                              BombTake, BombAnswer, BombShare, LiftAsk, LiftAnswer, LiftPlace,
                              LiftShare, PvpStrike, PvpResult, PvpNative, BossAlive, Emote, PartyWaitMode, NaviSample, NaviState,
                              PlayerInput, PlayerForm, FormMoves, KillCredit, HorseHit, PlayerName,
-                             OcarinaSound, SidePick, SideState, PossessAsk, PossessState, RoundState, SideSet, HvScore>;
+                             OcarinaSound, SidePick, SideState, PossessAsk, PossessState, RoundState, SideSet, HvScore,
+                             OcarinaBend, StoryEnd, Whisper, FlagDigest, FlagDigestAsk, PickupShare>;
 
 MessageType type_of(const Message& message);
+// A message type's name as docs/protocol.md writes it (PLAYER_POSE); "type N" for a number this build does not name.
+// The one table of names: the game's 30 s net line (coop/net/traffic.hpp) and the server's rate-limit line use it.
+std::string type_name(std::uint16_t type);
 
 // What an envelope may carry (LOCAL_SAMPLE, LOCAL_MESSAGE).
 bool local_sample_carries(MessageType type);

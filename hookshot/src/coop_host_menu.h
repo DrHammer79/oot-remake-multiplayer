@@ -50,6 +50,8 @@ struct Hooks {
     std::function<void()> disconnect;
     // One line into the game's log ("coop: host: ..." lines).
     std::function<void(const std::string&)> log;
+    // A line a problem report should carry (a warning in the game's log). Empty: log.
+    std::function<void(const std::string&)> warn;
     // The nickname when the menu gives none (coop.ini's).
     std::function<std::string()> default_name;
     // Tests: STUN servers instead of the public ones, 127.0.0.1 allowed as an
@@ -114,6 +116,10 @@ public:
 
     // For tests and the log: the state as HOS_COOP_*.
     int State() const;
+    // Counts the relay's answers that no host has the code or room asked for, or that this address asked for too many
+    // such (kUnknown, kSlowDown): only grows. Auto-rejoin stops its tries at a new one (CoopPause: a code whose host
+    // stopped never works again, and each ask counts toward the relay's limit of wrong codes).
+    std::uint32_t RelayNoGame() const { return relay_no_game_.load(); }
 
 private:
     struct HostJob {
@@ -171,6 +177,7 @@ private:
     std::shared_ptr<std::atomic<bool>> stop_;   // (under mutex_) the running session's own stop: an ending one keeps its
     std::uint64_t session_ = 0;                 // (under mutex_) counts starts, so an ended session's Settle knows
     std::atomic<bool> loopback_next_{false};   // (LoopbackNextHost)
+    std::atomic<std::uint32_t> relay_no_game_{0};   // (RelayNoGame)
     bool direct_connected_ = false;  // a plain address: the client only, no thread
     std::mutex calls_;  // one start, join or leave at a time (the menu and the game's exit)
     mutable std::mutex mutex_;

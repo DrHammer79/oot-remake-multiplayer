@@ -1429,3 +1429,134 @@ TEST_CASE("owner fix revert proof: fix-form-attack-direction-0141, an aimed Begi
     CHECK(g.Get<float>(kLink + CoopPuppet::addr::kActorPosition) == doctest::Approx(7.0f + addr::kLeadM));
     CHECK(g.Get<float>(kLink + CoopPuppet::addr::kActorPosition + 8) == doctest::Approx(-2.0f));
 }
+
+// fix-hv-spirit-415-0141 (issue 415: X and B never changed a spirit's height): the spirit's hidden Link has his
+// controller in the Free move state as under a form (asked again when the game changes it), given back on leaving;
+// a hidden-only Begin with no `free` (as before) never asks it.
+TEST_CASE("form anchor: a Heroes vs Villains spirit's Link is hidden and in the Free move state, back on the ground after") {
+    Mem g;
+    Lay(g);
+    std::vector<std::string> said;
+    Anchor a([&](const std::string& s) { said.push_back(s); });
+    const auto hidden = [&](bool hide, bool free) {
+        a.BeginHidden(g, kMain, kLink, hide, free);
+        std::vector<CoopPuppet::Call> out;
+        for (int i = 0; i < 32; ++i) {
+            const auto c = a.Next(g);
+            if (!c) break;
+            out.push_back(*c);
+            a.Answer(c->function == kMain + CoopBossNative::addr::kMalloc ? kBlock : 0);
+        }
+        return out;
+    };
+    const auto count = [](const std::vector<CoopPuppet::Call>& calls, std::uint64_t function) {
+        return std::count_if(calls.begin(), calls.end(), [&](const CoopPuppet::Call& c) { return c.function == function; });
+    };
+    auto calls = hidden(true, true);
+    CHECK(a.Hidden());
+    CHECK(count(calls, kMain + addr::kFreeEnter) == 1);
+    CHECK(count(calls, kMain + CoopPuppet::addr::kSetMatrix) == 0);  // (no form: never placed)
+    CHECK(a.FreeOurs());
+    g.Put<std::int32_t>(kMachine + addr::kStateNow, addr::kStateFree);
+    CHECK(count(hidden(true, true), kMain + addr::kFreeEnter) == 0);  // kept
+    g.Put<std::int32_t>(kMachine + addr::kStateNow, 1);              // the game changed it (a fall)
+    CHECK(count(hidden(true, true), kMain + addr::kFreeEnter) == 1);  // asked again
+    g.Put<std::int32_t>(kMachine + addr::kStateNow, addr::kStateFree);
+    calls = hidden(false, true);  // no longer a spirit: back on the ground, shown
+    CHECK(count(calls, kMain + addr::kFreeLeave) == 1);
+    CHECK_FALSE(a.Hidden());
+    CHECK_FALSE(a.FreeOurs());
+
+    // Hidden with no `free`: no move state asked.
+    Mem g2;
+    Lay(g2);
+    Anchor b([](const std::string&) {});
+    b.BeginHidden(g2, kMain, kLink, true);
+    int frees = 0;
+    for (int i = 0; i < 32; ++i) {
+        const auto c = b.Next(g2);
+        if (!c) break;
+        frees += c->function == kMain + addr::kFreeEnter ? 1 : 0;
+        b.Answer(c->function == kMain + CoopBossNative::addr::kMalloc ? kBlock : 0);
+    }
+    CHECK(frees == 0);
+    CHECK(b.Hidden());
+}
+
+// fix-form-target-player-0142 (owner 12-12: a formed player's copy "teleports forward" on the others' screens).
+TEST_CASE("form target player: the sent place is the form's while it is live, Link's otherwise") {
+    const std::array<float, 3> link{9.25f, 1.0f, -2.0f};
+    const std::array<float, 3> form{7.0f, 1.0f, -2.0f};
+    CHECK(SentPlace(link, form) == form);
+    CHECK(SentPlace(link, std::nullopt) == link);  // (no form: our Link's own place)
+    CHECK(SentPlace(link, std::array<float, 3>{std::nanf(""), 1.0f, -2.0f}) == link);
+}
+
+// fix-form-target-player-0142 (owner 12-12: "targeting works but its very clunky"): a player up close ahead.
+TEST_CASE("form target player: NearPlayerAhead takes the nearest player ahead of the form, short of R") {
+    const std::array<float, 3> at{7.0f, 1.0f, -2.0f};
+    const auto rows = Facing(1.5707964f);  // (+x)
+    CHECK_FALSE(NearPlayerAhead(at, rows, 2.0f, {}));
+    CHECK_FALSE(NearPlayerAhead(at, std::nullopt, 2.0f, {{2, {8.0f, 1.0f, -2.0f}}}));  // (no rows: no ahead)
+    auto p = NearPlayerAhead(at, rows, 2.0f, {{2, {8.0f, 1.0f, -2.0f}}});
+    REQUIRE(p);
+    CHECK(p->number == 2);
+    CHECK(p->ahead_m == doctest::Approx(1.0f));
+    CHECK(p->flat_m == doctest::Approx(1.0f));
+    // Behind the form, at R or past it (in front of Link already), or out of reach to the side: none.
+    CHECK_FALSE(NearPlayerAhead(at, rows, 2.0f, {{2, {6.0f, 1.0f, -2.0f}}}));
+    CHECK_FALSE(NearPlayerAhead(at, rows, 2.0f, {{2, {9.5f, 1.0f, -2.0f}}}));
+    CHECK_FALSE(NearPlayerAhead(at, rows, 2.0f, {{2, {8.0f, 1.0f, 3.0f}}}));
+    CHECK_FALSE(NearPlayerAhead(at, rows, 2.0f, {{2, {std::nanf(""), 1.0f, -2.0f}}}));
+    // The nearest of two (flat distance), one to the side.
+    p = NearPlayerAhead(at, rows, 2.0f, {{2, {8.5f, 1.0f, -2.0f}}, {3, {7.5f, 1.0f, -1.0f}}});
+    REQUIRE(p);
+    CHECK(p->number == 3);
+    CHECK(p->ahead_m == doctest::Approx(0.5f));
+}
+
+TEST_CASE("form target player: a ZL hold with no lock stands Link half-way to a player up close, a live lock wins") {
+    Hold w;  // form at (7, 1, -2) facing +x, R 2.0
+    const std::vector<NearPlayer> near{{2, {8.4f, 1.0f, -2.0f}}};  // 1.4 m ahead: behind Link at R
+    w.a.SetNearPlayers(near);
+    w.Step(false);  // ZL up: kLeadM, the players change nothing
+    CHECK(w.X() == doctest::Approx(7.0f + addr::kLeadM));
+    CHECK_FALSE(w.a.NearNow());
+    w.a.SetNearPlayers(near);
+    w.Step(true);  // ZL held, no lock: half-way to the player (0.7 m), not R out (9.0)
+    REQUIRE(w.a.NearNow());
+    CHECK(w.X() == doctest::Approx(7.7f));
+    CHECK(w.Z() == doctest::Approx(-2.0f));
+    CHECK(w.a.PlaceAt()[0] == doctest::Approx(7.7f));
+    w.a.SetNearPlayers(near);
+    REQUIRE(w.a.PlaceAim(w.g, 0.0f));  // the press-frame set: the same place
+    CHECK(w.X() == doctest::Approx(7.7f));
+    w.a.SetNearPlayers(near);
+    w.Step(true, true);  // the lock goes live (target 4 m ahead): its line, R out
+    CHECK_FALSE(w.a.NearNow());
+    CHECK(w.X() == doctest::Approx(9.0f));
+    CHECK(w.Said("anchor lock: zl f2: target 0x77 after 2 frames") == 1);
+    CHECK(w.Said("; player P2 1.40 m ahead (1.40 m away): Link half-way to them") == 1);
+    w.Step(true);  // (players not given this Begin: none, R out along the facing)
+    CHECK(w.X() == doctest::Approx(9.0f));
+}
+
+TEST_CASE("form target player: the winner line says when no player was ahead within R") {
+    Hold w;
+    w.a.SetNearPlayers({{2, {12.0f, 1.0f, -2.0f}}});  // 5 m ahead: in front of Link at R already
+    w.Step(true);
+    CHECK(w.X() == doctest::Approx(9.0f));
+    w.Step(false);
+    CHECK(w.Said("no target in 1 frames (zl up)") == 1);
+    CHECK(w.Said("; no player ahead within R") == 1);
+}
+
+TEST_CASE("form target player: the lockable players' list goes stale") {
+    NearPlayers n;
+    CHECK(n.Get().empty());
+    n.Publish({{2, {1.0f, 2.0f, 3.0f}}});
+    REQUIRE(n.Get().size() == 1);
+    CHECK(n.Get()[0].number == 2);
+    n.Publish({});
+    CHECK(n.Get().empty());
+}

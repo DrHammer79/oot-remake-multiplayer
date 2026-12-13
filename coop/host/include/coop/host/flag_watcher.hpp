@@ -142,6 +142,15 @@ class FlagWatcher {
   // the host's load raised them again, each quest step showing the game's
   // 'New Event' notice (world-fails-0115).
   void request_snapshot() { snapshot_requested_ = true; }
+  // Row 669: our save load's FLAG_RESET was refused (the connection dropped before it went out). The table asked
+  // for at the reconnect goes out as FLAG_RESET, so the guests still take that save. Not a new load: take_reset()
+  // stays false for it (this game cleared what the load undoes when it was made).
+  void request_table_reset() {
+    snapshot_requested_ = true;
+    table_reset_owed_ = true;
+  }
+  // Row 669: a table asked for is still to go out (what must follow it waits).
+  bool table_owed() const { return snapshot_requested_; }
 
   // One emulated frame: writes what came in, then compares the shared flags
   // with last frame, and returns the messages to send, in order.
@@ -591,6 +600,11 @@ class FlagWatcher {
   }
   // Events were lost: the next frame reads the whole list.
   void game_wrote_all() { wrote_all_ = true; }
+  // The flag census (flag_census.hpp): a list of ours has this key (shared, pickups, one-way, containers, down-only,
+  // up-only, or kept local: one player's own on purpose). A key on none is what game_wrote ignores.
+  bool listed(FlagKey key) const;
+  // The census counts no write while a load window is open or a join snapshot is held (a load writes thousands).
+  bool in_load_window() const { return window_ || holding_; }
   static constexpr std::size_t kAuditFrames = 240;
   static constexpr std::size_t kMaxWrote = 1u << 16;
 
@@ -626,6 +640,16 @@ class FlagWatcher {
   const FlagStats& stats() const { return stats_; }
   const SharedFlags& shared() const { return shared_; }
 
+  // design-flag-heal-0142 (flag_digest.hpp), read only: how the heal digest takes a shared key. monotone: a value
+  // that only ever goes up for the group (an up-only gate, an item of the any or max rule); pickup: a one-time
+  // pickup, as monotone, but shared as the object walk sees it, so left out of the digest's list id; none: not in
+  // the digest (counts, mirror and per-player values, one-way room flags, down-only gates, unshared keys).
+  enum class DigestClass : std::uint8_t { none, monotone, pickup };
+  DigestClass digest_class(FlagKey key) const;
+  // A key this game keeps lower than the group on purpose now: a reset or cap hold (held_lower), or a load
+  // window's put-back over a higher value of ours (window_lowered_). Its digest bucket is not compared.
+  bool digest_held(FlagKey key) const { return held_lower(key).has_value() || window_lowered_.contains(key); }
+
  private:
   using Incoming = std::variant<protocol::FlagSet, protocol::FlagState, protocol::FlagSnapshot,
                                 protocol::FlagReset, protocol::FlagOrigin>;
@@ -660,7 +684,7 @@ class FlagWatcher {
   void diff(FlagStore& store, Table& changes);
   void send_snapshot(FlagStore& store, std::vector<Outgoing>& out);
   // Host: the whole table as FLAG_RESET at the end of a save load a table was asked for in (request_snapshot).
-  void send_table_reset(FlagStore& store, std::vector<Outgoing>& out);
+  void send_table_reset(FlagStore& store, std::vector<Outgoing>& out, bool again = false);
 
   // True when the entry is for a shared flag and may be applied: a pickup's
   // 0 is not, and an unknown 64-bit key set to 1 is learned first.
@@ -895,6 +919,7 @@ class FlagWatcher {
   std::set<FlagKey> restate_;  // host: counts a delta was added to this frame
   bool resend_pending_ = false;
   bool snapshot_requested_ = false;
+  bool table_reset_owed_ = false;  // row 669: request_table_reset
   bool holding_ = false;
   std::uint64_t holding_since_ = 0;  // frames_ at part 0
   bool hold_timed_out_ = false;      // take_hold_timeout

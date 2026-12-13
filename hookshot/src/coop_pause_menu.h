@@ -51,6 +51,8 @@ const std::vector<Command>& Commands();
 // The help of the main page's rows that open a page (Local co-op, Settings, Customize Link, Commands): the same words
 // on the - page's Settings and look rows (CoopPauseTab::MenuTabHelp), one source.
 inline constexpr const char* kLocalHelp = "Two players on this PC.";
+inline constexpr const char* kLocalLeaveHelp =
+    "Local co-op starts its own game: stop hosting or leave this game on the Your game page.";
 inline constexpr const char* kSettingsHelp = "Your name, Link's look, players, voice, the chat key, controls and the map.";
 inline constexpr const char* kCustomizeHelp = "A colour for each part of your gear. Left and Right try colours; A picks your own.";
 inline constexpr const char* kCommandsHelp = "The chat's commands, and the key that opens the chat.";
@@ -163,6 +165,10 @@ struct Session {
     // kJoined: why Resync from host is held off now ("" it can be pressed: CoopSave::ResyncHeld). The page's state is
     // the join's; this is the save's own answer (row 620: a host migration, a reconnect, a fixed save folder, race mode).
     std::string resync_held;
+    // kJoined: the server's HOST message names this game (CoopLobby's seen.host == seen.self, never 0): a host migration
+    // made it the session's host (fix-host-migration-page-0141). The server is another game's or a coop_server: no code,
+    // password, port or player cap of its own (RoleOf: Role::kHostNow).
+    bool host_now = false;
     int players = 0;           // in the session, this one included (0: not known)
     std::string code;          // the invite code (hosting), or the answer code (kWaitHost)
     bool code_done = false;    // hosting: the code's making ended (an empty `code` then: none could be made)
@@ -191,9 +197,21 @@ struct Session {
     bool round_running = false;                                     // a Heroes vs Villains round runs
     bool dbno = true;
     int dbno_bleed_s = 45, dbno_revive_tenths = 50, dbno_revive_life = 12;
+    bool dbno_boss = true;   // design-dbno-boss-revive-grow-0142: revives take longer in boss fights (boss_grow != 0)
 
     bool operator==(const Session&) const = default;
 };
+
+// Who this game is in its session, for every Multiplayer page, the rule rows and the footer (fix-host-migration-page-0141):
+// one answer from the connection state, what was pressed (Session::hosting) and the server's host now (Session::host_now).
+enum class Role {
+    kNone,      // not in a session (off or failed, and no co-op that came with the game's start)
+    kHost,      // this game's own server: Host was pressed
+    kHostNow,   // joined, and a host migration made this game the session's host: the host's rows the server lets it use
+                // (kick, ban, let in, the rules in force: hosts_rules), none of a server of its own; leaving hands it on
+    kGuest,
+};
+Role RoleOf(const Session& s);
 
 // Local co-op started from the game (the Local co-op page; owner 2026-11-24: two to four games on one PC, one click):
 // this PC's games as the module sees them (SetLocal; coop_local_start.h starts them).
@@ -314,6 +332,11 @@ public:
     void SetSession(Session session);
     // This PC's games (the Local co-op page's rows follow them).
     void SetLocal(LocalGames local);
+    // This game's player (0 game 1, else 2..) and whether it can start the others, known while the menu stands on another page (the module counts the games
+    // only while the Local co-op page itself shows): the - menu's tree previews that page from its first one
+    // (Menu::Child), and its list takes the pad only on a row it can pick. Unknown there, an in-game page never opened
+    // before showed the by-hand steps, notes only, and could not be entered (0.14.1, a player's shot).
+    void SetLocalKnown(int player, bool offered);
     const LocalGames& local() const { return local_; }
     bool local_reshape() const { return local_reshape_; }   // row R2: Place's next press confirms local().confirm
     int local_count() const { return local_count_; }
@@ -449,7 +472,7 @@ private:
         kOpenCustomize, kNgPlus, kSaveSet,
         kOpenFind, kFindList, kFindSearch, kFindGame, kFindFilter, kFindSort, kFindRefresh, kFindPage,
         kShowPassword, kNewPassword, kLetIn, kRefuse, kListRoom, kAutoRejoin, kDamageTaken, kOriginal,
-        kApproveJoins, kGoldSkulltulas, kRace, kFloorSwitches, kPauseWorld, kPvp, kPartyWait, kDbno, kDbnoTime, kDbnoHold, kDbnoHearts,
+        kApproveJoins, kGoldSkulltulas, kRace, kFloorSwitches, kPauseWorld, kPvp, kPartyWait, kDbno, kDbnoTime, kDbnoHold, kDbnoHearts, kDbnoBoss,
         kDifficulty, kDifficultyScale, kDifficultyLife, kDifficultyDamage, kDifficultyCount,
         kDifficultyBossLife, kDifficultyBossDamage, kDifficultyNow, kOpenCustomDifficulty,
         kCharAges, kCharChild, kCharAdult,

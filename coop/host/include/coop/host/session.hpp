@@ -46,6 +46,8 @@
 #include <variant>
 #include <vector>
 
+#include "coop/host/flag_census.hpp"
+#include "coop/host/flag_digest.hpp"
 #include "coop/host/flag_watcher.hpp"
 #include "coop/host/flags.hpp"
 #include "coop/host/game_memory.hpp"
@@ -78,6 +80,8 @@ struct SessionSettings {
   // reading taken some time after its frame gives no uneven step on the other screens.
   // Empty (tests, the emulator): stamped now, as before.
   std::function<std::uint64_t()> game_frame_age_us;
+  // design-flag-heal-0142: the flag digest (flag_digest.hpp); the hook sets it from LICHII_COOP_FLAG_HEAL.
+  FlagHealMode flag_heal = FlagHealMode::probe;
 };
 
 // What one frame() did.
@@ -101,6 +105,9 @@ struct FrameReport {
   // The host's save load reached this game this frame (FlagWatcher::
   // take_reset): drop session-wide state the save undoes (docs/flags.md, "Saves").
   bool host_reset = false;
+  // Row 669: the host's table is still to go out (a reconnect's FLAG_SNAPSHOT, or a refused save load's
+  // FLAG_RESET sent again): what must come after it (BOSS_ALIVE) waits.
+  bool table_owed = false;
   // Values other players' changes wrote into our game this frame (the chat
   // notices, coop/host/notify.hpp).
   std::vector<FlagWatcher::Received> received;
@@ -114,6 +121,8 @@ struct FrameReport {
   // Row 360: the host's own load of a save behind the group mid-session: the group's progress goes back into the
   // host's game and no FLAG_RESET goes out, so session-wide state is kept as for Try Again.
   bool save_load_kept = false;
+  // design-flag-heal-0142: the flag digest's lines for the log ("coop: flags: heal: ..."), this frame.
+  std::vector<std::string> heal_lines;
 };
 
 class Session {
@@ -182,6 +191,11 @@ class Session {
   // Ends a wait() early (to stop the network thread).
   void wake();
 
+  // Row 669: sends `message` now, after everything frame() queued before it (our save load's FLAG_RESET goes
+  // first, as docs/protocol.md asks of BOSS_ALIVE). False when the client refused it (not connected), when we do
+  // not host, or while a reconnect's reset or role change waits for frame() (its table goes first). Any thread.
+  bool send_in_order(const protocol::Message& message);
+
   // Runs `f(client)` under the network lock. Any thread.
   // Row 544: a hold of the network lock over kSlowHoldMs (the pump waits on it) is kept with its caller's file and
   // line for take_slow_hold.
@@ -234,6 +248,28 @@ class Session {
   }
   void flag_wrote_all() {
     if (watcher_) watcher_->game_wrote_all();
+  }
+  // The flag census (flag_census.hpp, reports/design-flag-census-0142.md): the game's writes of keys on no list of
+  // ours, logged only. Off until census_on(true); only while flags are shared (a watcher's lists to check against).
+  // flag_census: emulator thread, before frame(), with the write as the ring gave it (its type) and the scene now.
+  void census_on(bool on) {
+    std::lock_guard lock(census_mutex_);
+    if (on && !census_) census_.emplace();
+    if (!on) census_.reset();
+  }
+  void flag_census(const GameFlagWrite& write, std::string_view scene) {
+    if (!watcher_) return;
+    std::lock_guard lock(census_mutex_);
+    if (census_) census_->note(write, watcher_->listed(key_of(write)), watcher_->in_load_window(), scene);
+  }
+  // FlagCensus::take_line / end_line; any thread.
+  std::optional<std::string> take_census_line() {
+    std::lock_guard lock(census_mutex_);
+    return census_ ? census_->take_line() : std::nullopt;
+  }
+  std::optional<std::string> census_end_line() {
+    std::lock_guard lock(census_mutex_);
+    return census_ ? census_->end_line() : std::nullopt;
   }
   // The flag watcher's counters (all 0 when flags are not shared).
   FlagStats flag_stats() const { return watcher_ ? watcher_->stats() : FlagStats{}; }
@@ -380,9 +416,13 @@ class Session {
   std::atomic<bool> held_{false};
   // Emulator thread only.
   std::optional<FlagWatcher> watcher_;
+  std::mutex census_mutex_;              // census_: the emulator thread notes, End() may take the last line
+  std::optional<FlagCensus> census_;     // census_on
+  FlagHeal heal_;  // design-flag-heal-0142: game thread (frame()), as watcher_
   bool reset_sampler_ = false;
   bool scene_readable_ = true;  // set_scene_readable
   bool title_up_ = false;       // set_title_up
+  bool reset_owed_ = false;     // row 669: our FLAG_RESET was refused; the reconnect's table goes as FLAG_RESET
   PlayerReader::DrawnState drawn_state_{};  // frame(GameMemory&)'s readers share it
 
   // Row 544: with_client's hold timer (net_mutex_ held while it lives).
@@ -421,6 +461,7 @@ class Session {
   net::Client& client_;
   std::vector<Outbound> outbox_;
   std::vector<Inbound> inbox_;
+  bool reset_lost_ = false;  // row 669: send() had our FLAG_RESET refused while not connected (frame() takes it)
   std::function<void(const net::Event&, net::Client&)> on_event_;
   std::function<std::uint64_t()> game_frame_age_us_;  // SessionSettings::game_frame_age_us
   bool sharing_ = false;  // set once, before any thread starts
