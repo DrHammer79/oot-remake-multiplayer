@@ -439,7 +439,7 @@ void PendingFrame() {
 // come, and the slot waits for the title's menu (PendingFrame), where it is written into the co-op folder and
 // switched to. Its own saves are never touched.
 void AskAtTitle() {
-    const fs::path own = save::is_coop_dir(g_dir) ? save::own_dir_of(g_dir) : g_dir;
+    const fs::path own = save::own_dir_of(g_dir);   // (the co-op or the trial folder's own; else g_dir)
     g_guest = save::GuestSession{};
     g_lines = save::GuestNotices{g_in_game};   // (the file played now was loaded before this ask: never "too early")
     g_lines.quiet_wait();   // (each caller says the save is coming: kJoinedPlaying, kTitleAsked, Resync's line)
