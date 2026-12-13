@@ -151,7 +151,7 @@ TEST_CASE("mod labels: over the cap counted, a label set and taken away before a
 }
 
 TEST_CASE("mod labels: label_set's text check is Clean's: refused exactly when nothing is left once cleaned") {
-    for (const std::string text : {std::string("a"), std::string("\x0E"), std::string("\x0E\x01\x7F"),
+    for (const std::string& text : {std::string("a"), std::string("\x0E"), std::string("\x0E\x01\x7F"),
                                    std::string("\xC3"), std::string(" "), std::string("\x0E" "b"),
                                    std::string("\xE2\x99\xAA")}) {
         CHECK(CoopModPlugins::LabelTextProblem(text.c_str()).empty() ==

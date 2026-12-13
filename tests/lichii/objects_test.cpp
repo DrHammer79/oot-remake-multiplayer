@@ -12044,7 +12044,7 @@ TEST_CASE("objects: a boss copy takes its owner's life 0 as a death only once it
         CHECK(c->Dead());
     }
     {  // A lasting 0 (0 at t, 0 at t + 500 ms): dead, also for a boss part.
-        for (const std::string name : {kBoss, std::string("Enemy_DungeonBoss_Koume")}) {
+        for (const std::string& name : {kBoss, std::string("Enemy_DungeonBoss_Koume")}) {
             CAPTURE(name);
             auto c = make(name);
             c->Send(0, 1000 * kMs);
