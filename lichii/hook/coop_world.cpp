@@ -330,17 +330,23 @@ std::string WriteTokenKeys(coop::host::FlagStore& game, TokenKeyJob job) {
     int already = 0;
     int failed = 0;
     std::uint64_t missing = 0;  // a key the game's key list does not have: never asked again
+    bool store_reads = false;   // the placement (always in the game's list) read: the store works this frame
     for (const std::uint64_t key : {job.placement, coop::host::gold_skulltula_twin(job.placement)}) {
         const coop::protocol::FlagKey k = coop::protocol::FlagKey::key64_flag(key);
         const auto now = game.read(k);
+        if (key == job.placement) {
+            store_reads = now.has_value();
+        }
         if (now && now->value != 0) {
             ++already;
             continue;
         }
         if (game.write(coop::protocol::FlagEntry(k, coop::protocol::FlagKind::boolean, 1))) {
             ++written;
-        } else if (!now && !game.busy(k)) {
-            missing = key;  // unreadable and the queue has room: not the game's key, no retry can help
+        } else if (!now && store_reads && key != job.placement && !game.busy(k)) {
+            // The twin unreadable while the placement reads and the queue has room: not the game's key, no
+            // retry can help. With nothing readable (no flag manager yet, a load) it is a refusal: tried again.
+            missing = key;
         } else {
             ++failed;
         }

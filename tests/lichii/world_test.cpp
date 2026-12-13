@@ -3867,6 +3867,25 @@ TEST_CASE("world: a made token's key write the game refuses is tried again (revi
         CHECK(CoopWorld::TakeTokenKeys().empty());  // no retry
         CHECK(game.set.count(kPlacement) == 1);
     }
+    SUBCASE("nothing reads (no flag manager yet): a refusal, tried again, never named missing (review)") {
+        // GameFlagStore with no manager: read() is empty, write() refused, busy() false.
+        class NoManager final : public coop::host::FlagStore {
+        public:
+            std::optional<proto::FlagEntry> read(coop::host::FlagKey) override { return std::nullopt; }
+            bool write(const proto::FlagEntry&) override { return false; }
+        } game;
+        CoopWorld::QueueTokenKeys(kPlacement);
+        auto jobs = CoopWorld::TakeTokenKeys();
+        REQUIRE(jobs.size() == 1);
+        const std::string line = CoopWorld::WriteTokenKeys(game, jobs[0]);
+        CHECK(line.find("2 refused: trying again") != std::string::npos);
+        CHECK(line.find("not in the game's key list") == std::string::npos);
+        jobs = CoopWorld::TakeTokenKeys();
+        REQUIRE(jobs.size() == 1);
+        CHECK(jobs[0].placement == kPlacement);
+        CHECK(jobs[0].tries == 1);
+        CoopWorld::TakeTokenKeys();
+    }
 }
 
 TEST_CASE("world: a made token sets the two keys the game's own pickup sets, for all 100 placements "
