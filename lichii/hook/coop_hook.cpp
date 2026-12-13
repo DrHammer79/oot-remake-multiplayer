@@ -146,6 +146,7 @@
 #include "coop_enemy_forms.h"
 #include "coop_enemy_forms_game.h"
 #include "coop_rogue_effects_game.h"
+#include "coop_rogue_spawn.h"  // Trial of Courage P0: /rogue make, /rogue clear
 #include "coop_kill_gate.h"  // design-form-unlock-counts 2a: our scene for the hall rule
 #include "coop_enemy_forms_unlock.h"
 #include "coop_form_unlock_notice.h"
@@ -6187,7 +6188,15 @@ std::uint8_t LastWhisperer() {
 
 bool SendTypedChat(const std::string& text) {
     // Trial of Courage P0a: /rogue with LICHII_COOP_ROGUE_DEV=1 (solo too: no session needed); otherwise chat as ever.
-    if (auto answer = g_mod_refused ? std::nullopt : CoopRogueEffectsGame::OnChat(text)) {
+    // P0 spawn first: its /rogue make and /rogue clear (coop_rogue_spawn.h); any other /rogue line is the Runner's.
+    std::optional<std::string> answer;
+    if (!g_mod_refused && CoopRogueEffectsGame::DevOn()) {
+        answer = CoopRogueSpawn::OnChat(text);
+    }
+    if (!answer && !g_mod_refused) {
+        answer = CoopRogueEffectsGame::OnChat(text);
+    }
+    if (answer) {
         if (Coop* coop = Get()) {
             coop->Notice(std::move(*answer));
         } else {
