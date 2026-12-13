@@ -51,11 +51,13 @@ struct Row {
 };
 
 // Appendix A2. P0a: bomb_bloom only ("a bomb flower's blast opens at the nearest enemy": MAKE Item_Bomb + set_off,
-// L1 -> L5 5.0/1/100, 4.5/1/125, 4.0/2/125, 3.5/2/150, 3.0/3/175, both ages, facts 1-3).
+// both ages, facts 1-3). L1 -> L5 5.0/1/150, 4.5/1/190, 4.0/2/120, 3.5/2/150, 3.0/3/120: the balance sheet's levels
+// (appendix A5, tests/lichii/rogue_balance_test.cpp kSheet; a level where the count rises gives each bomb a smaller
+// percent, so every level adds 10-45 % to the row's damage).
 inline constexpr std::array kRows{
     Row{"bomb_bloom", "Bomb Bloom", Kind::weapon, kMaxLevel, Block::make, "Item_Bomb", true,
         Levels{5000, 4500, 4000, 3500, 3000}, Levels{1, 1, 2, 2, 3}, Levels{0, 0, 0, 0, 0},
-        Levels{100, 125, 125, 150, 175}, {}, {}, Ages::both, true, "facts 1-3"},
+        Levels{150, 190, 120, 150, 120}, {}, {}, Ages::both, true, "facts 1-3"},
 };
 
 constexpr const Row* Find(std::string_view id) {
@@ -78,7 +80,9 @@ constexpr std::uint32_t At(const Row& row, const Levels& levels, int level) {
 }
 
 // The table's own rules: unique ids, levels 1..5 (combo 1), a make row names its actor, a timed row has a cooldown
-// that never grows with the level and a count that never shrinks, a combo names two partners in the table.
+// that never grows with the level, a count that never shrinks and a whole fire (count x pct) that never shrinks
+// (a level that adds actors may give each a smaller percent, balance sheet appendix A5), a combo names two partners
+// in the table.
 constexpr bool RowOk(const Row& r) {
     if (r.id.empty() || r.name.empty() || r.max_level < 1 || r.max_level > kMaxLevel) {
         return false;
@@ -96,7 +100,7 @@ constexpr bool RowOk(const Row& r) {
             return false;
         }
         if (l > 1 && (r.cooldown_ms[i] > r.cooldown_ms[i - 1] || r.count[i] < r.count[i - 1] ||
-                      r.pct[i] < r.pct[i - 1])) {
+                      r.count[i] * r.pct[i] < r.count[i - 1] * r.pct[i - 1])) {
             return false;
         }
     }
