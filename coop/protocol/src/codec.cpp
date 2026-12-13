@@ -4944,6 +4944,8 @@ std::string type_name(std::uint16_t type) {
     case MessageType::hv_score: return "HV_SCORE";
     case MessageType::emote: return "EMOTE";
     case MessageType::player_name: return "PLAYER_NAME";
+    case MessageType::story_end: return "STORY_END";
+    case MessageType::whisper: return "WHISPER";
   }
   return "type " + std::to_string(type);
 }
