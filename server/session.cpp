@@ -2096,8 +2096,10 @@ bool Session::set_scene(ConnectionId id, Connection& c, const std::string& scene
   if (c.scene == scene) return true;
   const std::set<ObjectId> present = std::exchange(c.present, {});
   const std::string left = std::exchange(c.scene, scene);
-  // The player's own stream moved it: the newest scene it named (a scene relay may have named it first).
-  if (c.named_scene != scene) c.named_before = std::exchange(c.named_scene, scene);
+  // The player's own stream moved it: the newest scene it named (a scene relay may have named it first), and the one
+  // its samples left before it.
+  c.named_scene = scene;
+  c.named_before = left;
   hv_.place(c.number, scene);
   c.position.reset();  // the old scene's place means nothing here
   // A load straight into a boss room (a warp, a teleport, a move in from another scene) sends BOSS_ROOM on the
@@ -2139,6 +2141,9 @@ bool Session::set_scene(ConnectionId id, Connection& c, const std::string& scene
 bool Session::name_scene(Connection& c, const std::string& scene) {
   if (scene.empty()) return false;
   if (scene == c.named_scene) return true;
+  // The scene its own samples place it in is never late (as before this fix): a reliable relay held up past two scene
+  // loads names a scene older than named_before and is taken as the newest, and must not shut out the scene it is in.
+  if (scene == c.scene) return true;
   if (scene == c.named_before) return false;  // late, from the scene it left
   c.named_before = std::exchange(c.named_scene, scene);  // a scene it has not named yet: newer than its samples
   return true;

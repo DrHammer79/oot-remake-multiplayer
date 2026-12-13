@@ -6720,6 +6720,40 @@ TEST_CASE("fix-scene-relay-order-0143: a switch sent before the sender's first s
   CHECK(messages_to<SwitchState>(h, 2).size() == 1);
 }
 
+TEST_CASE("fix-scene-relay-order-0143: a switch held up past two scene loads never shuts out the scene its sender is in") {
+  ObjectHarness h;
+  h.receive(1, sample_in("KokiriForest"), kChannelPlayerSamples);
+  h.receive(2, sample_in("KokiriForest"), kChannelPlayerSamples);
+  h.receive(3, sample_in("LostWoods"), kChannelPlayerSamples);
+  h.receive(1, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);
+  h.receive(1, sample_in("LostWoods"), kChannelPlayerSamples);
+  h.clear();
+  // A reliable switch from the forest, two loads back, comes only now (resent after a lost packet).
+  SwitchState s;
+  s.scene = "KokiriForest";
+  s.name = "Obj_Switch_A_01";
+  s.place = {17.2f, 112.3f, -23.0f};
+  s.plug = 0x1234abcdu;
+  s.on = true;
+  h.receive(1, s, kChannelSession);
+  // The woods' switches still reach the woods, now and after the next sample.
+  h.clear();
+  s.scene = "LostWoods";
+  h.receive(1, s, kChannelSession);
+  CHECK(messages_to<SwitchState>(h, 3).size() == 1);
+  h.clear();
+  h.receive(1, sample_in("LostWoods"), kChannelPlayerSamples);
+  h.receive(1, s, kChannelSession);
+  CHECK(messages_to<SwitchState>(h, 3).size() == 1);
+  // Its samples move it on: the woods are the scene it left, so a late one from there is dropped.
+  h.receive(1, sample_in("SacredForestMeadow"), kChannelPlayerSamples);
+  h.clear();
+  const auto late = h.session.stats().scene_relay_late;
+  h.receive(1, s, kChannelSession);
+  CHECK(messages_to<SwitchState>(h, 3).empty());
+  CHECK(h.session.stats().scene_relay_late == late + 1);
+}
+
 TEST_CASE("fix-scene-relay-order-0143: a switch that waited over the rate is relayed to the scene it was sent in") {
   ObjectHarness h;
   h.receive(1, sample_in("DodongoCavern"), kChannelPlayerSamples);
