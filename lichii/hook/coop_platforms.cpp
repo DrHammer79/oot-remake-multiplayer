@@ -110,7 +110,26 @@ std::uint64_t RegionOf(const ReadWord& read, std::uint64_t node, std::uint64_t a
     return 0;
 }
 
-Search::Search(std::uint64_t actor, std::uint64_t main) : actor_(actor), main_(main) {
+bool IsAiNodeOf(const ReadWord& read, std::uint64_t node, std::uint64_t actor, std::uint64_t main,
+                std::uint64_t ai_vtable) {
+    const auto vtable = read(node);
+    if (ai_vtable == 0 || !vtable || *vtable != main + ai_vtable) {
+        return false;
+    }
+    const auto graph = read(node + kActor);
+    if (!graph || *graph == 0) {
+        return false;
+    }
+    if (*graph == actor) {
+        return true;
+    }
+    const auto mid = read(*graph + kAiGraphOwner);
+    const auto owner = mid && *mid != 0 ? read(*mid + kAiOwnerActor) : std::nullopt;
+    return owner && *owner == actor;
+}
+
+Search::Search(std::uint64_t actor, std::uint64_t main, std::uint64_t ai_vtable)
+    : actor_(actor), main_(main), ai_vtable_(ai_vtable) {
     objects_.push_back({actor, 0, 0, 0});
     seen_.insert(actor);
 }
@@ -152,7 +171,10 @@ std::optional<Hit> Search::Step(const ReadWord& read, std::size_t budget) {
         if (!checked_) {
             checked_ = true;
             if (i_ != 0) {
-                if (const std::uint64_t region = RegionOf(counted, o.address, actor_, main_); region != 0) {
+                const std::uint64_t region =
+                    ai_vtable_ != 0 ? (IsAiNodeOf(counted, o.address, actor_, main_, ai_vtable_) ? kRegionAiNode : 0)
+                                    : RegionOf(counted, o.address, actor_, main_);
+                if (region != 0) {
                     done_ = true;
                     looked_ = i_ + 1;
                     hit_ = Hit{o.address, region, PathOf(i_)};
@@ -184,8 +206,9 @@ std::optional<Hit> Search::Step(const ReadWord& read, std::size_t budget) {
     return hit_;
 }
 
-std::optional<Hit> Find(const ReadWord& read, std::uint64_t actor, std::uint64_t main, std::size_t* looked) {
-    Search search(actor, main);
+std::optional<Hit> Find(const ReadWord& read, std::uint64_t actor, std::uint64_t main, std::size_t* looked,
+                        std::uint64_t ai_vtable) {
+    Search search(actor, main, ai_vtable);
     auto hit = search.Step(read, static_cast<std::size_t>(-1));
     if (looked != nullptr) {
         *looked = search.Looked();
