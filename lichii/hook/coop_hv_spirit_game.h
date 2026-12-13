@@ -19,6 +19,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include "coop/protocol/messages.hpp"
 #include "coop_enemy_forms_game.h"
@@ -42,6 +43,13 @@ inline constexpr std::uint64_t kSpiritPassed =
     pad::plus | pad::minus | pad::zl | pad::stick_r | pad::stick_l_dirs | pad::stick_r_dirs;
 inline std::uint64_t SpiritPad(std::uint64_t buttons, bool a_reaches) {
     return buttons & (kSpiritPassed | (a_reaches ? pad::a : 0));
+}
+
+// design-hv-villain-world-0143 V1: what the pad gives the game, the spirit yielding or not. Yielding (an event, a
+// menu, Link's own climb or crawl): the whole pad but the forms button (left stick press: the forms' and the hop's,
+// never the game's), so text boxes close and the climb is steered. Not yielding: SpiritPad.
+inline std::uint64_t YieldPad(std::uint64_t buttons, bool yielding, bool a_reaches) {
+    return yielding ? (buttons & ~pad::stick_l) : SpiritPad(buttons, a_reaches);
 }
 
 // The pad's flight asks: X up, B down, the forms button a hop.
@@ -84,6 +92,8 @@ bool Active() noexcept;
 // The pad thread, before CoopEnemyFormsGame::OnPad (coop_hookshot.cpp): a spirit's buttons (SpiritPad); the asks
 // are kept for Frame. Not a spirit: `buttons` as they are.
 std::uint64_t OnPad(std::uint64_t buttons, const std::int32_t stick[4]) noexcept;
+// The chat lines since the last call (the buttons line on becoming a spirit). Any thread.
+std::vector<std::string> TakeLines();
 // The objects walk (coop_objects.cpp), each walk: the actors and their names; the door candidates are kept.
 void NoteActors(const std::unordered_map<std::uint64_t, std::pair<std::string, std::uint64_t>>& names);
 // Present thread, each frame, after CoopEnemyFormsGame::Frame (its SetOurs(false) is overridden here while a spirit).
