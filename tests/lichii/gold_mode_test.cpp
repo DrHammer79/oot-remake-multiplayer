@@ -762,3 +762,60 @@ TEST_CASE("gold mode: a slot sent in place of a known played slot leaves the hos
     std::error_code ec;
     fs::remove_all(dir, ec);
 }
+
+// design-join-host-items-0143 phase 2: the game id goes out in every mode, and the host's save waits for it.
+TEST_CASE("gold mode: the game id is sent Shared and Not shared, a guest takes it, and the save waits for it") {
+    const fs::path dir = FreshDir("coop_tests_game_id");
+    CoopGoldMode::ResetForTest();
+    CoopGoldMode::SetRaceDir(dir);
+    CoopGoldMode::SetOwnKey(kHostKey);
+    const std::string p1 = CoopGoldMode::NewPlaythroughId();
+    CoopGoldMode::SetPlaythrough(p1);
+    const std::string id1 = CoopGoldMode::RaceIdOf(kHostKey, p1);
+
+    for (const Mode mode : {Mode::shared, Mode::own}) {
+        CoopGoldMode::SetChoice(mode);
+        CoopGoldMode::OnConnection();
+        CoopGoldMode::OnWelcomed(true);
+        CHECK(CoopGoldMode::HostsOwn());
+        const auto game = CoopGoldMode::GameSetting();
+        REQUIRE(game.has_value());
+        CHECK(game->mod_id == "coop");
+        CHECK(game->key == "game");
+        CHECK(game->value == id1);
+        CHECK(CoopGoldMode::RaceSetting().has_value() == (mode == Mode::own));   // (gold_race: Not shared only)
+        // The save waits until the id went out (every mode), and again for a new playthrough's.
+        CHECK(CoopGoldMode::GameIdSendDue());
+        CoopGoldMode::MarkRaceSent(id1);
+        CHECK_FALSE(CoopGoldMode::GameIdSendDue());
+        const std::string p2 = CoopGoldMode::NewPlaythroughId();
+        CoopGoldMode::SetPlaythrough(p2);
+        CHECK(CoopGoldMode::GameIdSendDue());
+        CoopGoldMode::MarkRaceSent(CoopGoldMode::RaceId());
+        CHECK_FALSE(CoopGoldMode::GameIdSendDue());
+        CoopGoldMode::SetPlaythrough(p1);
+    }
+
+    // A guest in a Shared session takes the id from `game` (no gold_race there); never from another mod's entry.
+    CoopGoldMode::OnConnection();
+    CoopGoldMode::OnWelcomed(false);
+    CHECK_FALSE(CoopGoldMode::HostsOwn());
+    CoopGoldMode::OnHostSettings({{"other-mod", "game", CoopGoldMode::RaceIdOf(kOtherHostKey)}});
+    CHECK(CoopGoldMode::RaceId().empty());
+    CoopGoldMode::OnHostSettings({{"coop", "game", "../../x"}});   // (not an id: no file name from it)
+    CHECK(CoopGoldMode::RaceId().empty());
+    CoopGoldMode::OnHostSettings({CoopGoldMode::AsSetting(Mode::shared), {"coop", "game", id1}});
+    CHECK(CoopGoldMode::RaceId() == id1);
+    CHECK_FALSE(CoopGoldMode::GameIdSendDue());   // (a guest's save never waits)
+    // It becomes host after a migration: it keeps the told id, whatever its own game plays, and sends nothing new.
+    CoopGoldMode::OnHosting();
+    CoopGoldMode::SetPlaythrough(CoopGoldMode::NewPlaythroughId());
+    CHECK(CoopGoldMode::RaceId() == id1);
+    CHECK_FALSE(CoopGoldMode::HostsOwn());
+    CHECK_FALSE(CoopGoldMode::GameIdSendDue());
+    REQUIRE(CoopGoldMode::GameSetting().has_value());
+    CHECK(CoopGoldMode::GameSetting()->value == id1);
+    CoopGoldMode::ResetForTest();
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}

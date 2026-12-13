@@ -701,48 +701,8 @@ WriteResult write_slots(const fs::path& coop_dir, const SaveSlot& slot, const fs
   return WriteResult::written;
 }
 
-// Row 328's start (the P1 caller's first join until P2 switches it to the OwnSource form; P2 deletes both): 0 rupees,
-// no ammo, every bottle empty, full life and magic. Only values the save has.
-std::vector<OwnValue> row328_start(std::span<const std::uint8_t> progress);
 
 }  // namespace
-
-WriteResult write_coop_save(const fs::path& coop_dir, const SaveSlot& host_slot, const fs::path& own_dir,
-                            int* own_kept, const std::function<void(std::vector<std::uint8_t>&)>& fix) {
-  if (own_kept != nullptr) *own_kept = -1;
-  if (const auto refused = refuse_write(coop_dir, host_slot, own_dir)) return *refused;
-  // Row 249: the guest's own values (from the slot there now, else as kept at the last clear) in the host's save.
-  // Row 328: none kept yet (the first join here): a new player's values, never the host's wallet, bags and bottles.
-  keep_own_values(coop_dir);
-  SaveSlot slot = host_slot;
-  const auto kept = kept_values(coop_dir);
-  const auto extras = extra_own_values();
-  std::optional<std::string> trusted_text;
-  for (auto& f : slot.files) {
-    if (f.name != kSlotFiles[0]) continue;
-    std::vector<OwnValue> own = kept ? kept->values : row328_start(f.bytes);
-    if (!extras.empty()) {
-      own = item_values(own, extras);
-      const auto mine = own_extras(kept && kept->trusted ? &kept->values : nullptr, own_dir, extras);
-      own.insert(own.end(), mine.begin(), mine.end());
-    }
-    const int n = put_own_values(f.bytes, own);
-    if (own_kept != nullptr) *own_kept = kept ? n : -1;
-    // Rows 239-241: the save put right (a pick with no model here -> Link) after our own values are in (3.5(3)).
-    if (fix) fix(f.bytes);
-    // (row 519 3.5: the kept file vouches for the extras only once every slot holds them: written after the slots)
-    if (!extras.empty()) trusted_text = own_values_text(read_own_values(f.bytes), true);
-  }
-  if (const auto r = write_slots(coop_dir, slot, own_dir); r != WriteResult::written) return r;
-  // From now on every co-op slot descends from a write that put our own extras: the kept file vouches for them (head 2).
-  // Only now: a slot write that failed above puts the old slot back (the host's pick, from an older build), which a
-  // head-2 file would make trusted at the next join (review-fix-519-c1 CHANGE 1).
-  if (trusted_text) {
-    write_file(coop_dir / std::string(kOwnValuesFile),
-               std::span(reinterpret_cast<const std::uint8_t*>(trusted_text->data()), trusted_text->size()));
-  }
-  return WriteResult::written;
-}
 
 WriteResult write_coop_save(const fs::path& coop_dir, const SaveSlot& host_slot, const fs::path& own_dir,
                             const OwnSource& source, OwnApplied* applied,
@@ -813,7 +773,10 @@ int clear_coop_slots(const fs::path& coop_dir) {
   if (!is_coop_dir(coop_dir)) return -1;
   std::error_code ec;
   if (!fs::is_directory(coop_dir, ec)) return 0;
-  keep_own_values(coop_dir);  // (row 249: the guest's own values outlive its slots)
+  // (row 249: an older version's values outlive its slots until they are adopted once as a game's record,
+  // design-join-host-items-0143; after that the record is kept by the live game and the slots are never read for it)
+  if (!fs::exists(coop_dir / std::string(kOwnValuesAdopted), ec)) keep_own_values(coop_dir);
+  ec.clear();
   std::vector<fs::path> gone;
   for (fs::directory_iterator it(coop_dir, ec), end; !ec && it != end; it.increment(ec)) {
     if (slot_name(it->path().filename().string()) && it->is_directory(ec)) gone.push_back(it->path());
@@ -1019,28 +982,6 @@ int put_values(std::vector<std::uint8_t>& progress, std::span<const OwnValue> va
 
 namespace {
 
-std::vector<OwnValue> row328_start(std::span<const std::uint8_t> progress) {
-  static const std::uint32_t life = flag_hash("PlayerStatus.Life"), max_life = flag_hash("PlayerStatus.MaxLife");
-  static const std::uint32_t mp = flag_hash("PlayerStatus.MP"), mp_max = flag_hash("PlayerStatus.MPMax");
-  // An empty bottle's BottleItem: the Enum value "Empty" (murmur3 0xbe69de49, what every bottle of a save with no
-  // bottle content holds).
-  static const std::uint32_t empty = flag_hash("Empty");
-  std::vector<OwnValue> out;
-  for (const auto& f : item_flags()) {
-    if (!per_player_value(f) || !save_value_at(progress, f.hash)) continue;
-    if (f.hash == life || f.hash == mp) {
-      // Full: as much as this save's (shared) MaxLife / MPMax; nothing when that cannot be read.
-      const auto most = save_value_at(progress, f.hash == life ? max_life : mp_max, kSaveTypeInt);
-      if (most) out.push_back({f.hash, get_u32(progress, most->offset)});
-    } else if (f.kind == proto::FlagKind::uint32 && f.name.ends_with(".BottleItem")) {
-      out.push_back({f.hash, empty});
-    } else {
-      out.push_back({f.hash, 0});  // rupees and every ammo count
-    }
-  }
-  return out;
-}
-
 constexpr std::string_view kOwnValuesHead3 = "coop-own-values 3";
 constexpr std::string_view kCapPrefix = "cap ";
 
@@ -1158,7 +1099,7 @@ OwnReader save_reader(std::span<const std::uint8_t> progress) {
 
 std::vector<OwnValue> rejoin_values(std::span<const std::uint8_t> progress, const OwnRecord& record, int* filled) {
   static const std::uint32_t rupee = flag_hash("PlayerStatus.CurrentRupee"), life = flag_hash("PlayerStatus.Life");
-  // An empty bottle's BottleItem: the Enum value "Empty" (as row328_start).
+  // An empty bottle's BottleItem: the Enum value "Empty" (what every bottle of a save with no bottle content holds).
   static const std::uint32_t empty = flag_hash("Empty");
   int raised = 0;
   std::vector<OwnValue> out = record.values;
@@ -1188,10 +1129,14 @@ std::vector<OwnValue> rejoin_values(std::span<const std::uint8_t> progress, cons
 }
 
 std::string own_record_text(const OwnRecord& record) {
-  std::string out(kOwnValuesHead3);
+  // Head 3 (extras trusted) only for a record whose extras are this player's; an adopted head-1 file's record keeps
+  // head 1 (no caps), so reading it back never makes the older version's slot extras (the host's pick) trusted.
+  std::string out(record.trusted ? kOwnValuesHead3 : kOwnValuesHead);
   out += '\n';
   for (const auto& v : record.values) append_line(out, "", v);
-  for (const auto& v : record.caps) append_line(out, kCapPrefix, v);
+  if (record.trusted) {
+    for (const auto& v : record.caps) append_line(out, kCapPrefix, v);
+  }
   return out;
 }
 

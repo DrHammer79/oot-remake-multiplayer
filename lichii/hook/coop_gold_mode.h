@@ -180,6 +180,18 @@ void SetPlaythrough(std::string playthrough);
 void MarkRaceSent(std::string id);
 bool RaceSendDue();
 
+// design-join-host-items-0143: the session's id (RaceId) is also the GAME id: which host save the session plays. The
+// host sends it in EVERY mode as the coop entry kGameKey (kRaceKey stays, Not shared only, for older guests); a guest
+// takes either. Each player's own values (rupees, ammo, bottles, life, magic) are kept per game id on its own PC
+// (CoopOwnRecord), so a first join has the host's values and a rejoin its own. Never in a log, chat line or lobby.
+inline constexpr std::string_view kGameKey = "game";
+std::optional<coop::protocol::ModSetting> GameSetting();   // the host's entry: any mode, with a known id
+// A host of its own session whose game id is not sent yet: its save waits (as RaceSendDue, in every mode), so a guest
+// has the id before the save it keeps its own values in. MarkRaceSent covers both keys (one id).
+bool GameIdSendDue();
+// This game hosts the session it started (not a host after a migration): its game id follows its playthrough.
+bool HostsOwn();
+
 // This player's race with the session's host (RaceId), in memory and in `dir` (SetRaceDir: `gold-race` beside
 // coop.ini). Any thread. TheRace: the race so far (read from its file the first time an id is asked; none: a race from
 // 0). GrowRace: `seen` added (Race::Join) and, when it grew, written to its file at once; true when it grew. With no

@@ -102,7 +102,7 @@ void OnHostSettings(const std::vector<proto::ModSetting>& settings) {
         g_told.store(true);
     }
     for (const proto::ModSetting& s : settings) {
-        if (s.mod_id == kModId && s.key == kRaceKey && IsRaceId(s.value)) {
+        if (s.mod_id == kModId && (s.key == kRaceKey || s.key == kGameKey) && IsRaceId(s.value)) {
             std::lock_guard lock(g_race_mutex);
             g_race = s.value;
         }
@@ -251,9 +251,25 @@ bool RaceSendDue() {
     return g_host_own && !g_race.empty() && g_race != g_race_sent;
 }
 
+bool GameIdSendDue() {
+    std::lock_guard lock(g_race_mutex);
+    return g_host_own && !g_race.empty() && g_race != g_race_sent;
+}
+
+bool HostsOwn() {
+    std::lock_guard lock(g_race_mutex);
+    return g_host_own;
+}
+
 std::string RaceId() {
     std::lock_guard lock(g_race_mutex);
     return g_race;
+}
+
+std::optional<proto::ModSetting> GameSetting() {
+    std::string id = RaceId();
+    if (id.empty()) return std::nullopt;
+    return proto::ModSetting{std::string(kModId), std::string(kGameKey), std::move(id)};
 }
 
 std::optional<proto::ModSetting> RaceSetting() {

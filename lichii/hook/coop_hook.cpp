@@ -61,6 +61,8 @@
 #include "coop/version.hpp"
 #include "coop_boss.h"
 #include "coop_gold_mode.h"
+#include "coop_own_record.h"
+#include "coop_race_mode.h"
 #include "coop_boss_beaten.h"
 #include "coop_frame_clock.h"
 #include "coop_show_delay.h"  // interactions-smooth P6: the show delay's floor
@@ -1271,6 +1273,7 @@ public:
         if (session_ && gold_local_ && !race_loaded_.empty() && race_loaded_ == CoopGoldMode::RaceId() && game_store && reading && CoopSave::PlaysRaceSave()) {
             RaceFrame(*game_store);
         }
+        if (memory && reading) OwnRecordFrame(*memory);
         if (pickups_) {
             const auto keys = CoopPickups::Since(pickups_given_);
             for (const std::uint64_t key : keys) {
@@ -1582,6 +1585,8 @@ public:
             // in the game at the title) is never read into the race.
             race_loaded_ = CoopSave::PlaysRaceSave() ? CoopGoldMode::RaceId() : std::string();
             race_put_tries_ = kRacePutTries;
+            // design-join-host-items-0143: the co-op slot written with the game id is the one played from now on.
+            CoopOwnRecord::OnLoadEnd(CoopSave::FolderNow());
             lent_keys_.forget();  // dungeon-sync-b: the save has its own key counts
             start_source_.Reset();  // deku-sync-fix: what the game asked before the load is not ours now
             story_source_.Reset();
@@ -4107,6 +4112,26 @@ private:
     std::string race_loaded_;  // the race id of the race save the game loaded ("": none; another: not ours now)
     int race_put_tries_ = 0;
     std::uint64_t race_read_at_ = 0;
+
+    // design-join-host-items-0143 (coop_own_record.h): our own values for the game we play, kept from the live game.
+    void OwnRecordFrame(EmulatorMemory& memory) {
+        CoopOwnRecord::Input in;
+        in.host_own = session_ != nullptr && CoopGoldMode::HostsOwn();
+        if (in.host_own) in.host_id = CoopGoldMode::RaceId();
+        if (const auto dir = CoopGoldMode::RaceDir(); !dir.empty()) in.records = dir / "own-values";
+        in.in_game = !CoopSave::TitleUp();
+        in.formed = CoopEnemyFormsGame::OurFormOn();
+        in.race_mode = CoopRaceMode::InForce();
+        in.now_ms = static_cast<std::int64_t>(SteadyMs());
+        std::optional<coop::host::GameFlagStore> game;   // (made only when a write is due: at most once a second)
+        const std::string line = CoopOwnRecord::Frame(in, [&](std::uint32_t hash) -> std::optional<std::uint32_t> {
+            if (!game) game.emplace(memory);
+            const auto e = game->read(coop::protocol::FlagKey{hash, 0});
+            if (!e) return std::nullopt;
+            return e->value;
+        });
+        if (!line.empty()) LOG_INFO(Core, "coop: {}", line);
+    }
 
     void RaceFrame(coop::host::FlagStore& game) {
         if (race_put_tries_ > 0) {

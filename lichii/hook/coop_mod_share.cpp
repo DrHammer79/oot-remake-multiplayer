@@ -377,10 +377,16 @@ void Frame(coop::host::Session* session) {
                     race_in_settings = race->value;
                     shared.push_back(std::move(*race));
                 }
+                // design-join-host-items-0143: the game id in every mode (the save waits for it: GameIdSendDue).
+                if (auto game = CoopGoldMode::GameSetting()) {
+                    race_in_settings = game->value;
+                    shared.push_back(std::move(*game));
+                }
                 if (g.provider.shared) {
                     for (proto::ModSetting& s : g.provider.shared()) {
                         if (s.mod_id != CoopGoldMode::kModId ||
                             (s.key != CoopGoldMode::kKey && s.key != CoopGoldMode::kRaceKey &&
+                             s.key != CoopGoldMode::kGameKey &&
                              s.key != proto::kRaceKey && s.key != CoopSwitchStandMode::kKey &&
                              s.key != CoopPauseWorldMode::kKey && s.key != CoopPickupShare::kKey &&
                              !CoopHvMode::OwnKey(s))) {
