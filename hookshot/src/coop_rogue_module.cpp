@@ -24,8 +24,10 @@
 #include "coop_race_mode.h"
 #include "coop_rogue_kit.h"
 #include "coop_rogue_run.h"
+#include "coop_rogue_spawn.h"   // field arena F0: ParseHour, CentreLine
 #include "coop_save.h"
 #include "coop_teleport_game.h"
+#include "coop_time.h"          // field arena F0: /trial time (the game's own setter)
 #include "coop_testinput.h"
 #include "coop_title.h"
 
@@ -171,6 +173,37 @@ void Back(State& s) {
     s.until = s.t0 + kTitleWaitMs;
     if (!CoopSave::TitleUp()) CoopPauseTab::ToTitle();
     Log("back: to the title");
+}
+
+// ---- design-rogue-field-arena F0 (measure only, coord reports/design-rogue-field-arena.md 2 F4, F5, F7) ----
+
+// /trial here: where our Link stands, as the field arena's centre candidate (F4), and one pull-back place move onto a
+// floor point he stood on (F7: the rogue walk logs 'rogue: edge pull-back <player> ok|failed').
+void Here() {
+    CoopHook::MapView v;
+    if (!InGame(v)) return Say("load a game first");
+    const CoopRogueSpawn::Point at{v.self[0], v.self[1], v.self[2]};
+    LOG_INFO(Core, "coop: {}", CoopRogueSpawn::CentreLine(v.scene, at));
+    char text[64];
+    std::snprintf(text, sizeof text, "%.1f %.1f %.1f", at[0], at[1], at[2]);
+    Say(std::string("centre noted: ") + v.scene + " " + text +
+        (CoopRogueSpawn::IsFieldScene(v.scene) ? "" : " (not a Hyrule Field scene)"));
+    if (CoopObjects::AskRoguePullBack()) {
+        Log("edge pull-back: one place move asked for the next rogue walk");
+    } else {
+        Log("edge pull-back - failed (LICHII_COOP_ROGUE_DEV=1 is needed too: the learned points)");
+    }
+}
+
+// /trial time <h>: our clock to h:00 by the game's own setter (CoopTime::RequestSet, as a Sun's Song; F5). On a run
+// file only (the set may open the clock gate, which writes save flags) and solo (in a session it is a group jump).
+void Time(const std::string& arg) {
+    const auto h = CoopRogueSpawn::ParseHour(arg);
+    if (!h) return Say("/trial time <hour 0-23>");
+    if (!CoopSave::TrialOn()) return Say("the clock is set on a run file only: /trial kit first");
+    if (CoopSave::SessionLive()) return Say("solo only in this version (no Host/Join).");
+    if (!CoopTime::RequestSet(*h * 3600u)) return Say("the clock cannot be set now");
+    Say("clock to " + std::to_string(*h) + ":00 asked");
 }
 
 // ---- the frame steps (under g_mutex) ----
@@ -415,7 +448,7 @@ bool DevOn() {
     static const bool on = [] {
         const char* v = std::getenv("LICHII_COOP_TRIAL_DEV");
         const bool yes = v != nullptr && std::string_view(v) == "1";
-        if (yes) LOG_INFO(Core, "coop: rogue: LICHII_COOP_TRIAL_DEV=1: /trial kit, /trial arena, /trial back");
+        if (yes) LOG_INFO(Core, "coop: rogue: LICHII_COOP_TRIAL_DEV=1: /trial kit, /trial arena, /trial back, /trial here, /trial time");
         return yes;
     }();
     return on;
@@ -436,6 +469,10 @@ bool OnChat(const std::string& text) {
         EndRun(g_state);
     } else if (g_state.step != Step::idle && !(leave_cmd && g_state.step == Step::kit_loading)) {
         Say("busy with the last command");
+    } else if (cmd == "here") {
+        Here();
+    } else if (cmd == "time") {
+        Time(arg);
     } else if (cmd == "start") {
         StartRun(g_state);
     } else if (!g_run.Idle() && cmd == "back") {
@@ -449,7 +486,7 @@ bool OnChat(const std::string& text) {
     } else if (cmd == "back") {
         Back(g_state);
     } else {
-        Say("/trial start | /trial end | /trial kit | /trial arena [scene] | /trial back");
+        Say("/trial start | /trial end | /trial kit | /trial arena [scene] | /trial back | /trial here | /trial time <h>");
     }
     return true;
 }
