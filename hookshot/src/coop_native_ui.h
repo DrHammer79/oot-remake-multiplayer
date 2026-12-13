@@ -331,6 +331,9 @@ std::uint64_t ScreenByVtable(Game& game, std::uint64_t vtable_offset);
 // The same, whose layout also has the pane named by the game's string at main+`pane_name` (f_8078e2b0): two screens
 // of one class told apart by their layouts.
 std::uint64_t ScreenByVtable(Game& game, std::uint64_t vtable_offset, std::uint64_t pane_name);
+// The same with the pane's name at a guest address of ours (a name the game's own code has no string of: a pane only
+// a pack layout of ours has; Trial of Courage's screens, coop_rogue_screens.h).
+std::uint64_t ScreenByVtableName(Game& game, std::uint64_t vtable_offset, std::uint64_t guest_name);
 // chat-box-340: the pack adds CoopTalk_00 (tools/puppet_pack/coop_talk.py), a second screen of the banner's class
 // UISimpleInfoScreen on the talk window's layout. The banner is the one whose layout has T_Text_00 (SimpleInfo_00's
 // text; the talk layout and its parts have none), the chat window the one whose layout has T_Message_00 (SimpleInfo_00
