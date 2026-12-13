@@ -1386,8 +1386,8 @@ Error encode_body(const Damage& m, Writer& w) {
 
 
 // Bones in increasing order; per bone u16 bone, u8 parts, u8 flags, then the
-// parts it has: rotation 4 x s16, translation 3 x s16, scale 3 x s16. -32768
-// is refused in a rotation, so each value fits [-1, 1].
+// parts it has: rotation u32 (smallest three; a 10-bit part of 1023 is refused),
+// translation 3 x s16, scale 3 x s16.
 Error encode_body(const PlayerPose& m, Writer& w) {
   if (!valid_player_or_self(m.player_number)) return Error::bad_value;
   if (m.bones.size() > kMaxPoseBones) return Error::bad_value;
@@ -1395,11 +1395,7 @@ Error encode_body(const PlayerPose& m, Writer& w) {
     const PoseBone& b = m.bones[i];
     if (b.bone >= kMaxPoseBones) return Error::bad_value;
     if (i > 0 && b.bone <= m.bones[i - 1].bone) return Error::bad_value;
-    if (b.rotation) {
-      for (std::int16_t v : *b.rotation) {
-        if (v == std::numeric_limits<std::int16_t>::min()) return Error::bad_value;
-      }
-    }
+    if (b.rotation && !valid_pose_rotation(*b.rotation)) return Error::bad_value;
   }
   w.u8(m.player_number);
   w.u64(m.time.server_time_us);
@@ -1413,7 +1409,7 @@ Error encode_body(const PlayerPose& m, Writer& w) {
     w.u16(b.bone);
     w.u8(parts);
     w.u8(b.flags);
-    if (b.rotation) for (std::int16_t v : *b.rotation) w.u16(static_cast<std::uint16_t>(v));
+    if (b.rotation) w.u32(*b.rotation);
     if (b.translation) for (std::int16_t v : *b.translation) w.u16(static_cast<std::uint16_t>(v));
     if (b.scale) for (std::int16_t v : *b.scale) w.u16(static_cast<std::uint16_t>(v));
   }
@@ -4790,10 +4786,8 @@ Error decode_body(Reader& r, PlayerPose& m) {  m = PlayerPose{};
       return Error::bad_value;
     }
     if (parts & pose_part::rotation) {
-      COOP_TRY(read_s16s(r, b.rotation.emplace()));
-      for (std::int16_t v : *b.rotation) {
-        if (v == std::numeric_limits<std::int16_t>::min()) return Error::bad_value;
-      }
+      COOP_READ(r.u32(b.rotation.emplace()));
+      if (!valid_pose_rotation(*b.rotation)) return Error::bad_value;
     }
     if (parts & pose_part::translation) COOP_TRY(read_s16s(r, b.translation.emplace()));
     if (parts & pose_part::scale) COOP_TRY(read_s16s(r, b.scale.emplace()));

@@ -5197,7 +5197,7 @@ TEST_CASE("security: full poses with held pieces stay under the byte rate") {
     for (std::uint16_t b = 0; b < bones; ++b) {
       PoseBone bone;
       bone.bone = b;
-      bone.rotation = std::array<std::int16_t, 4>{1, 2, 3, 4};
+      bone.rotation = std::uint32_t{4};
       bone.translation = std::array<std::int16_t, 3>{1, 2, 3};
       bone.scale = std::array<std::int16_t, 3>{1, 2, 3};
       p.bones.push_back(bone);
@@ -7201,7 +7201,7 @@ PlayerPose a_pose() {
   p.skeleton = 7;
   PoseBone b;
   b.bone = 3;
-  b.rotation = std::array<std::int16_t, 4>{0, 0, 0, 32767};
+  b.rotation = std::uint32_t{0xDFF7FDFFu};
   p.bones.push_back(b);
   return p;
 }
