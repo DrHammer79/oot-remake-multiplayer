@@ -51,13 +51,14 @@ struct Row {
 };
 
 // Appendix A2. P0a: bomb_bloom only ("a bomb flower's blast opens at the nearest enemy": MAKE Item_Bomb + set_off,
-// both ages, facts 1-3). L1 -> L5 5.0/1/150, 4.5/1/190, 4.0/2/120, 3.5/2/150, 3.0/3/120: the balance sheet's levels
-// (appendix A5, tests/lichii/rogue_balance_test.cpp kSheet; a level where the count rises gives each bomb a smaller
-// percent, so every level adds 10-45 % to the row's damage).
+// both ages, facts 1-3). L1 -> L5 5.0/1/150, 4.75/1/200, 4.25/1/250, 3.75/2/150, 3.5/2/200: the balance sheet's levels
+// (appendix A5, tests/lichii/rogue_balance_test.cpp kSheet). The bomb's 2-life hit is rounded to whole life per hit
+// (CoopRogueEffects::Scaled), so the percents are whole hits: 3, 4, 5, then 2 bombs of 3 and of 4; every level adds
+// 10-45 % to the row's damage; where the count rises each bomb takes a smaller percent.
 inline constexpr std::array kRows{
     Row{"bomb_bloom", "Bomb Bloom", Kind::weapon, kMaxLevel, Block::make, "Item_Bomb", true,
-        Levels{5000, 4500, 4000, 3500, 3000}, Levels{1, 1, 2, 2, 3}, Levels{0, 0, 0, 0, 0},
-        Levels{150, 190, 120, 150, 120}, {}, {}, Ages::both, true, "facts 1-3"},
+        Levels{5000, 4750, 4250, 3750, 3500}, Levels{1, 1, 1, 2, 2}, Levels{0, 0, 0, 0, 0},
+        Levels{150, 200, 250, 150, 200}, {}, {}, Ages::both, true, "facts 1-3"},
 };
 
 constexpr const Row* Find(std::string_view id) {

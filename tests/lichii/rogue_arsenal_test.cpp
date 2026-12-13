@@ -25,15 +25,16 @@ TEST_CASE("rogue arsenal: levels clamp to the row's own, values by level") {
     CHECK(ra::ClampLevel(r, -3) == 1);
     CHECK(ra::ClampLevel(r, 3) == 3);
     CHECK(ra::ClampLevel(r, 9) == ra::kMaxLevel);
-    // balance sheet (appendix A5): 5.0/1/150, 4.5/1/190, 4.0/2/120, 3.5/2/150, 3.0/3/120
+    // balance sheet (appendix A5): 5.0/1/150, 4.75/1/200, 4.25/1/250, 3.75/2/150, 3.5/2/200
     CHECK(ra::At(r, r.cooldown_ms, 1) == 5000);
-    CHECK(ra::At(r, r.cooldown_ms, 5) == 3000);
+    CHECK(ra::At(r, r.cooldown_ms, 5) == 3500);
     CHECK(ra::At(r, r.count, 1) == 1);
-    CHECK(ra::At(r, r.count, 3) == 2);
-    CHECK(ra::At(r, r.count, 5) == 3);
+    CHECK(ra::At(r, r.count, 3) == 1);
+    CHECK(ra::At(r, r.count, 4) == 2);
+    CHECK(ra::At(r, r.count, 5) == 2);
     CHECK(ra::At(r, r.pct, 1) == 150);
     CHECK(ra::At(r, r.pct, 4) == 150);
-    CHECK(ra::At(r, r.pct, 7) == 120);
+    CHECK(ra::At(r, r.pct, 7) == 200);
 }
 
 TEST_CASE("rogue arsenal: RowOk refuses broken rows") {
@@ -55,10 +56,10 @@ TEST_CASE("rogue arsenal: RowOk refuses broken rows") {
     r.pct[1] = 90;
     CHECK_FALSE(ra::RowOk(r));  // same count, smaller percent: the fire shrinks
     r = good;
-    r.pct[2] = 90;  // L2 1 x 190 -> L3 2 x 90: the fire shrinks though each bomb is more
+    r.pct[3] = 120;  // L3 1 x 250 -> L4 2 x 120: the fire shrinks though each bomb is more
     CHECK_FALSE(ra::RowOk(r));
     r = good;
-    r.pct[2] = 95;  // 2 x 95 == 1 x 190: a level whose count rises may cut each bomb's percent
+    r.pct[3] = 125;  // 2 x 125 == 1 x 250: a level whose count rises may cut each bomb's percent
     CHECK(ra::RowOk(r));
     r = good;
     r.max_level = 0;

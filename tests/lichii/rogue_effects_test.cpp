@@ -46,15 +46,15 @@ TEST_CASE("rogue effects: the Runner fires at once, then every cooldown, holds k
 
 TEST_CASE("rogue effects: over the cap a fire is skipped and its timer kept ready, count cut to the room") {
     re::Runner r;
-    REQUIRE(r.Arm("bomb_bloom", 5) == re::Runner::Armed::ok);  // L5: 3 bombs, 120 %
+    REQUIRE(r.Arm("bomb_bloom", 5) == re::Runner::Armed::ok);  // L5: 2 bombs, 200 %
     CHECK_FALSE(r.Step(0, {}, 1, 1));                          // full
-    auto f = r.Step(10, {}, 10, 12);                           // ready: room for 2
+    auto f = r.Step(10, {}, 11, 12);                           // ready: room for 1
     REQUIRE(f);
-    CHECK(f->count == 2);
-    CHECK(f->pct == 120);
+    CHECK(f->count == 1);
+    CHECK(f->pct == 200);
     CHECK(f->level == 5);
-    CHECK_FALSE(r.Step(3009, {}, 0, 12));
-    CHECK(r.Step(3010, {}, 0, 12));
+    CHECK_FALSE(r.Step(3509, {}, 0, 12));
+    CHECK(r.Step(3510, {}, 0, 12));
 }
 
 TEST_CASE("rogue effects: a scene swap re-arms at a full cooldown, Disarm stops") {
@@ -63,8 +63,8 @@ TEST_CASE("rogue effects: a scene swap re-arms at a full cooldown, Disarm stops"
     CHECK(r.level() == 5);
     r.Rearm(100);
     CHECK_FALSE(r.Step(100, {}, 0, 12));
-    CHECK_FALSE(r.Step(3099, {}, 0, 12));
-    CHECK(r.Step(3100, {}, 0, 12));
+    CHECK_FALSE(r.Step(3599, {}, 0, 12));  // L5: 3500 ms
+    CHECK(r.Step(3600, {}, 0, 12));
     r.Disarm();
     CHECK_FALSE(r.On());
     CHECK_FALSE(r.Step(99999, {}, 0, 12));
