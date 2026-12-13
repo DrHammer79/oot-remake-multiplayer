@@ -60,6 +60,7 @@ target_sources(core PRIVATE
     "${_coop_hook}/coop_race_mode.cpp"
     "${_coop_hook}/coop_switch_stand_mode.cpp"
     "${_coop_hook}/coop_pause_world_mode.cpp"
+    "${_coop_hook}/coop_pickup_share.cpp"
     "${_coop_hook}/coop_hv_mode.cpp"
     "${_coop_hook}/coop_hv_side.cpp"
     "${_coop_hook}/coop_hv_spirit.cpp"
