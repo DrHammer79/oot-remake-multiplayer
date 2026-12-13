@@ -661,6 +661,18 @@ def merge_rows(root, romfs, say=print):
     size table the game serves, as the pack did for its own copy."""
     order = load_order(root)
     pack_path = next((p for n, p in order if is_pack(n)), None)
+    if pack_path is None:
+        # fix-rando-rows-not-merged-0143 (rows 1029/1030): the pack's folder is there but not on in the load order (off
+        # in the list, or not in it): no table can get its rows, and the game loads none of its actors. Said, where
+        # the merge before went on without a word and the module's line named a missing mark.
+        folder = next((p for n, p in find_mods(root).items() if is_pack(n)), None)
+        for fname in rsdb_tables_of(folder) if folder else []:
+            having = [n for n, p in order if fname in rsdb_tables_of(p)]
+            if having:
+                say(f"Actor tables: the co-op puppet pack ({pack_dir()}) is not on in the mods list, so {having[-1]}'s "
+                    f"RSDB/{fname} gets none of its rows: the other players show as fairies. Switch the pack on "
+                    f"(Start Squadala does it).")
+                break
     codec = Codec(romfs)
     failed, fit, marks = 0, {}, {}
     touched = set()

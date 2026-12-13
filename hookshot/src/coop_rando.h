@@ -325,10 +325,18 @@ std::vector<std::string> PackActorTables(const std::filesystem::path& mods_root)
 // <FNV-1a 64 of it> <FNV-1a 64 of the pack's copy>". True only while both files are still those bytes.
 inline constexpr const char* kRowsFile = "coop-rows.txt";
 bool RowsMergedByKit(const std::filesystem::path& mods_root, std::string_view mod, std::string_view table);
+// fix-rando-rows-not-merged-0143 (rows 1029/1030): which of RowsMergedByKit's checks failed, "" when none did: no
+// kRowsFile, one the kit did not write, no line for the table, a file gone, the table's bytes or the pack copy's
+// bytes not the ones the kit merged (a new pack since: the next merge writes them again). Said in the module's line,
+// so the next report tells the case.
+std::string RowsNotMergedWhy(const std::filesystem::path& mods_root, std::string_view mod, std::string_view table);
 // The first pack table whose winning copy (not the pack's) lacks the kit's mark: {mod, table}. Seeds count too.
+// why (optional): RowsNotMergedWhy's words, or that the pack is not in this run's indexing order (`indexed`: off in the
+// list, or not in it), when the game does not load the pack at all and no merge could have helped.
 std::optional<std::pair<std::string, std::string>> OutsideActorRows(const std::filesystem::path& mods_root,
                                                                     const std::vector<CoopMods::Row>& rows,
-                                                                    const std::vector<std::string>* indexed);
+                                                                    const std::vector<std::string>* indexed,
+                                                                    std::string* why = nullptr);
 // A refresh replaced a seed's size table (Plan::Do::refresh): the actor tables the kit merged (kept as they were in
 // <folder>/_coop-rows) go back and kRowsFile goes. How many went back; -1 when one could not be copied.
 int PutBackKeptRows(const std::filesystem::path& folder);

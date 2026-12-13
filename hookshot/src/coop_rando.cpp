@@ -1006,10 +1006,16 @@ std::vector<std::string> PackActorTables(const fs::path& mods_root) {
     return out;
 }
 
-bool RowsMergedByKit(const fs::path& mods_root, std::string_view mod, std::string_view table) {
+std::string RowsNotMergedWhy(const fs::path& mods_root, std::string_view mod, std::string_view table) {
     const fs::path folder = mods_root / CoopMods::FromUtf8(Slashed(std::string(mod)));
+    std::error_code fec;
+    if (!fs::is_regular_file(folder / kRowsFile, fec)) {
+        return std::string("no ") + kRowsFile + " from the kit's start for it";
+    }
     const std::vector<std::string> lines = LastLines(ReadAll(folder / kRowsFile), static_cast<std::size_t>(-1));
-    if (lines.empty() || lines.front() != "coop-rows 1") return false;
+    if (lines.empty() || lines.front() != "coop-rows 1") {
+        return std::string("its ") + kRowsFile + " is not one the kit's start wrote";
+    }
     for (const std::string& line : lines) {
         std::istringstream words(line);
         std::string key, name, table_hash, pack_hash;
@@ -1019,15 +1025,34 @@ bool RowsMergedByKit(const fs::path& mods_root, std::string_view mod, std::strin
         const fs::path in_pack =
             mods_root / CoopMods::FromUtf8(CoopProfileMods::PackName()) / "romfs" / "RSDB" / CoopMods::FromUtf8(name);
         std::error_code ec;
-        if (!fs::is_regular_file(in_mod, ec) || !fs::is_regular_file(in_pack, ec)) return false;
-        return Fnv64Hex(ReadAll(in_mod)) == table_hash && Fnv64Hex(ReadAll(in_pack)) == pack_hash;
+        if (!fs::is_regular_file(in_mod, ec)) return "the mod's table is gone since the kit's merge";
+        if (!fs::is_regular_file(in_pack, ec)) return "the puppet pack's copy is gone since the kit's merge";
+        if (Fnv64Hex(ReadAll(in_mod)) != table_hash) {
+            return std::string("its ") + kRowsFile + " names other bytes of the table: it changed after the kit's merge";
+        }
+        if (Fnv64Hex(ReadAll(in_pack)) != pack_hash) {
+            return std::string("its ") + kRowsFile +
+                   " names another puppet pack's copy: the pack changed after the kit's merge (the next start merges again)";
+        }
+        return "";
     }
-    return false;
+    return std::string("its ") + kRowsFile + " has no line for this table";
+}
+
+bool RowsMergedByKit(const fs::path& mods_root, std::string_view mod, std::string_view table) {
+    return RowsNotMergedWhy(mods_root, mod, table).empty();
 }
 
 std::optional<std::pair<std::string, std::string>> OutsideActorRows(const fs::path& mods_root,
                                                                     const std::vector<CoopMods::Row>& rows,
-                                                                    const std::vector<std::string>* indexed) {
+                                                                    const std::vector<std::string>* indexed,
+                                                                    std::string* why) {
+    // (the game indexes no pack this run: off in the list, or not in it; no merge gives a table rows of a pack the game
+    // does not load, so that is the cause to say, not the mark)
+    const bool pack_indexed =
+        indexed == nullptr || std::any_of(indexed->begin(), indexed->end(), [](const std::string& n) {
+            return CoopMods::NameSame(Slashed(n), CoopProfileMods::PackName());
+        });
     for (const std::string& table : PackActorTables(mods_root)) {
         const std::string winner = WinnerOf(rows, indexed, [&](const std::string& name) {
             std::error_code ec;
@@ -1035,7 +1060,13 @@ std::optional<std::pair<std::string, std::string>> OutsideActorRows(const fs::pa
                 mods_root / CoopMods::FromUtf8(Slashed(name)) / "romfs" / "RSDB" / CoopMods::FromUtf8(table), ec);
         });
         if (winner.empty() || CoopMods::NameSame(Slashed(winner), CoopProfileMods::PackName())) continue;
-        if (RowsMergedByKit(mods_root, winner, table)) continue;
+        std::string missing = RowsNotMergedWhy(mods_root, winner, table);
+        if (missing.empty()) continue;
+        if (why != nullptr) {
+            *why = pack_indexed ? std::move(missing)
+                                : "the co-op puppet pack (" + CoopProfileMods::PackName() +
+                                      ") is not in this run's mods list: off, or not listed";
+        }
         return std::make_pair(winner, table);
     }
     return std::nullopt;
@@ -1784,14 +1815,15 @@ void Rando::Start() {
         // OOTRR seed made with settings that change actors ships its own, built from the game's): the game refuses
         // every puppet create, so the others show as fairies this run and the chat says why. The kit's start merges
         // the rows in (merge_tables.py merge_rows) and marks it (kRowsFile).
+        std::string rows_why;
         if (const auto missing = OutsideActorRows(loader_.Root(), loader_.Rows(),
-                                                  loader_.ExeReadsList() ? &indexed : nullptr)) {
+                                                  loader_.ExeReadsList() ? &indexed : nullptr, &rows_why)) {
             rows_out_ = true;
             if (hooks_.log) {
+                // (fix-rando-rows-not-merged-0143: which check failed, so the next report tells the case)
                 hooks_.log("randomizer: the game reads RSDB/" + missing->second + " of the mod " + missing->first +
-                           ", without the co-op puppet pack's rows (no " + kRowsFile +
-                           " from the kit's start for it): the game would refuse every puppet; the others show as "
-                           "their fairy this run");
+                           ", without the co-op puppet pack's rows (" + rows_why +
+                           "): the game would refuse every puppet; the others show as their fairy this run");
             }
             const std::lock_guard lock(mutex_);
             rows_mod_ = missing->first;
