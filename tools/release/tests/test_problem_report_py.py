@@ -559,7 +559,9 @@ class Kit(unittest.TestCase):
         pr.set_choice(self.kit, True)
         log = self.log("longshot_log.5.txt", "5" * 32, [
             "[hos Resource Memory] fs: OpenFile(content:/Tex/Before_Alb.bntx): not found: neither the game nor any mod has it",
+            "[hos sead::MainThread] coop: native ui: the title's menu is gone: screens handed out once the game's HUD screen has run",
             "[hos sead::MainThread] coop: native ui: scene load began (Sequence_IsLoadingBanc): no screen's layout",
+            "[hos host] coop: save: the slot read from /home/testuser/saves",
             "[hos ARes Loading 1] fs: OpenFile(content:/Tex/Mt_Missing_Alb.bntx): not found: neither the game nor any mod has it",
             "[hos Presentation Thread] warning: coop: stuck load: a scene load (the game's Sequence_IsLoadingBanc) has run 120 s"])
         stuck = self.game / "bug-reports" / "coop-stuck"
@@ -573,8 +575,33 @@ class Kit(unittest.TestCase):
         self.assertIn("not found' lines of that load: 1", rec)
         self.assertIn("Mt_Missing_Alb", rec)
         self.assertNotIn("Before_Alb", rec)
+        self.assertIn("last 3 'coop:' line(s) before the stuck line", rec)
+        self.assertIn("/home/<user>/saves", rec)
         self.assertEqual(pr.check_zip(z, USER, PC), "")
         self.assertIsNone(self.add([log]))
+
+    def test_stuck_lines_boot_title(self):
+        # tooling-stuck-load-record-0143 (row 952): a first load from the boot title. The boot's load ran on with no
+        # new 'began' line, so its probes are not that load's: the load starts where the title's menu went away.
+        log = self.log("longshot_log.6.txt", "6" * 32, [
+            "[hos sead::MainThread] coop: native ui: scene load began (Sequence_IsLoadingBanc): no screen's layout",
+            "[hos ARes Loading 1] fs: OpenFile(content:/Tex/Boot_Probe_Alb.bntx): not found: neither the game nor any mod has it",
+            "[hos sead::MainThread] coop: native ui: the title's menu is gone: screens handed out once the game's HUD screen has run",
+            "[hos ARes Loading 1] fs: OpenFile(content:/Tex/After_Title_Alb.bntx): not found: neither the game nor any mod has it",
+            "[hos Presentation Thread] warning: coop: stuck load: a scene load (the game's Sequence_IsLoadingBanc) has run 120 s"])
+        fs, coop, note = pr.stuck_lines([log])
+        self.assertEqual(len(fs), 1)
+        self.assertIn("After_Title_Alb", fs[0])
+        self.assertEqual(note, "")
+        self.assertEqual(len(coop), 2)
+        self.assertIn("menu is gone", coop[1])
+        no_title = self.log("longshot_log.7.txt", "7" * 32, [
+            "[hos sead::MainThread] coop: native ui: scene load began (Sequence_IsLoadingBanc): no screen's layout",
+            "[hos ARes Loading 1] fs: OpenFile(content:/Tex/Boot_Probe_Alb.bntx): not found: neither the game nor any mod has it",
+            "[hos Presentation Thread] warning: coop: stuck load: a scene load (the game's Sequence_IsLoadingBanc) has run 120 s"])
+        fs, coop, note = pr.stuck_lines([no_title])
+        self.assertEqual(fs, [])
+        self.assertEqual(note, "no load start found after the title")
 
     def test_devlost_record_sent_with_log_lines_and_gpu(self):
         # tooling-devlost-context-0141: a 'device lost' crash record goes with the last 40 lines of its run's log before it
