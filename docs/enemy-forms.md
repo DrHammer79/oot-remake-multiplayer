@@ -62,7 +62,7 @@ Ctrl for the left, C for the right).
 | 1 | The Stalchild playable alone, behind a switch | as child in Hyrule Field at night: become a Stalchild, walk, swing, sink and rise, kill a Stalchild, lose hearts when hit, a loading zone makes you Link again | 0.13.2 |
 | 2 | The strip (game's item-choice look, pictures from the enemies' models), unlocks = kinds you killed (per save, the game's own kill record), 2-3 more ground enemies | the strip with Link and the enemies you killed, each with its picture and name | 0.13.2; every form open by default since 0.14.0 |
 | 3 | Co-op: the others see the real enemy (the owner's moves asked again on their copy, as boss copies), its shots and effects, kill credit to the killer; older games see Link | two games: one player is a Moblin, the other sees the Moblin swing with the same animation | 0.13.2 |
-| 4 | More families: flying, water, turrets, wall walkers; then mini-bosses | each new one in the strip | in part: 0.13.2 has 20 kinds, two of them mini-bosses (Lizalfos, Big Octo); no flying, water, turret or wall kind |
+| 4 | More families: flying, water, turrets, wall walkers; then mini-bosses | each new one in the strip | in part: 0.13.2 has 20 kinds, two of them mini-bosses (Lizalfos, Big Octo); 0.14.4 adds the flyers (Keese x3, Guay); no water, turret or wall kind yet |
 
 ## The game's numbers the form uses (read from the game's main and romfs, P1 step 2)
 
@@ -181,7 +181,7 @@ Link is shown again where the form was. Each end is one `coop: enemy form: back 
 
 ## The kinds (P2, `lichii/hook/coop_enemy_forms_kinds.h`, `tools/puppet_pack/enemy_forms.py` KINDS)
 
-20 kinds, one row each, the same in both files (a test checks them against each other). Each button asks one command of
+24 kinds, one row each, the same in both files (a test checks them against each other). Each button asks one command of
 the enemy's own action root (most are ones its own AI asks; a few are only in the action root). Moves are asked with a
 place ahead of the form, or at the lock-on target, where the enemy's AI puts its foe (each ask node's `TargetPos`); the
 Stalchild's take none.
@@ -212,6 +212,20 @@ player in PvP besides taking hearts.
 | Blue Tektite (`Tektite_Blue`) | both | one hop at a time | Walk (the hop that hits) | - | Jump | - | - | Discover | - |
 | Red Tektite (`Tektite_Red`) | both | one hop at a time | Walk (the hop that hits) | - | Jump | - | - | Discover | - |
 | Big Octo (`MiddleBoss_BigOcto`) | both | Walk | SpinAttack | - | Jump | - | Warp (ZL target) | TurnAround | - |
+| Keese (`Keese`) | both | Walk (flies) | BasicAttack (the swoop) | - | - | - | - | - | - |
+| Fire Keese (`Keese_Fire`) | both | Walk (flies) | BasicAttack (the swoop) | - | - | - | - | - | burns |
+| Ice Keese (`Keese_Ice`) | both | Walk (flies) | BasicAttack (the swoop) | - | - | - | - | - | freezes |
+| Guay (`Guay`) | both | Walk (flies) | BasicAttack (the swoop) | - | - | - | - | - | - |
+
+The flyers (design-form-kinds-families-0143 phase 1): the enemy's own Walk module flies it and its Wait hovers; the
+stick asks Walk toward a place ahead at the body's own height, so nothing of ours sets a height and there is no up /
+down button. Link rides at the body's place in the game's Free move state; swapping back in mid-air drops him and the
+game's own fall applies. While a flyer is the form the log has a `form air:` line once a second (its first 30, then
+every 10 s): the body's height over where it was made, the slot verb and the commanded speed. Not asked: Land, Fly,
+the Fire Keese's Metamorphose (left to the game), and Guay's Disappear: its module deletes the actor. The pack refuses
+any row whose mapped command reaches a node that ends the actor (`enemy_forms.py` FORM_FATAL_NODES: DeleteThisActor,
+ActorSleepThis, DeathRequestDeath, followed through every link and module); the Stalchild's Disappear and the Baby
+Dodongo's Dive reach one too and are kept as they shipped (FATAL_KEPT).
 
 ### The jump button and the status effects (owner 12-09, fix-owner8-form-attacks)
 

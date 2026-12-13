@@ -1475,6 +1475,8 @@ private:
             {"CoopForm_BabyDodongo", "3.0"},        {"CoopForm_Freezard", "6.0"},
             {"CoopForm_MiddleBoss_Lizalfos", "4.5/4.5"}, {"CoopForm_Tektite_Blue", "hop"},
             {"CoopForm_Tektite_Red", "hop"},        {"CoopForm_MiddleBoss_BigOcto", "circle"},
+            {"CoopForm_Keese", "1.8 fly"},          {"CoopForm_Keese_Fire", "1.8 fly"},
+            {"CoopForm_Keese_Ice", "1.8 fly"},      {"CoopForm_Guay", "3.0 fly"},
         };
         for (const auto& [a, n] : kNative) {
             if (a == actor) {
@@ -2467,6 +2469,7 @@ private:
                 " m/s, heading " + DriftHeading() + ", facing " + Deg(form_facing_) + ", stick yaw " +
                 (p.stick_yaw ? Fixed(*p.stick_yaw) : std::string("none")) + ", " + LinkOffText());
         }
+        NoteAir(guest, k);
         if (!held) {
             return;
         }
@@ -2492,6 +2495,35 @@ private:
         if (!from || form_ == 0) return {};
         return "; moved " + Fixed(ef::FlatMoved(*from, form_at_)) + " m";
     }
+
+    // design-form-kinds-families-0143 phase 1 (5), N1's check (log only): while an air row (Kind::air) is the form,
+    // "form air:" once a second (every kAirEveryFrames-th call) for the first kAirLines lines of a form, then every
+    // tenth second: the body's height over the place it was made at (our Link's feet: his last ground), the slot verb
+    // and the controller's commanded speed. Nothing is driven by it.
+    static constexpr std::uint64_t kAirEveryFrames = 60;
+    static constexpr int kAirLines = 30;
+    void NoteAir(CoopPuppet::Guest& guest, const ef::Kind& k) {
+        if (!k.air) {
+            return;
+        }
+        if (air_form_ != form_) {
+            air_form_ = form_;
+            air_ground_y_ = form_at_[1];
+            air_frames_ = 0;
+            air_noted_ = 0;
+        }
+        const std::uint64_t every = air_noted_ < kAirLines ? kAirEveryFrames : 10 * kAirEveryFrames;
+        if (air_frames_++ % every != 0) {
+            return;
+        }
+        ++air_noted_;
+        const auto cmd = CommandedSpeed(guest, form_);
+        Say("form air: kind " + std::string(k.actor) + " body y " + Fixed(form_at_[1]) + ", over Link's last ground " +
+            Fixed(form_at_[1] - air_ground_y_) + " m, slot verb " +
+            (slot_ ? std::to_string(slot_->verb) : std::string("unread")) + ", cmd " +
+            (cmd ? Fixed(*cmd) : std::string("unread")) + " m/s, body speed " + Fixed(body_speed_) + " m/s");
+    }
+
     static std::string Hex(std::uint64_t v) {
         char text[24];
         std::snprintf(text, sizeof text, "%#llx", static_cast<unsigned long long>(v));
@@ -2616,6 +2648,10 @@ private:
     ef::Stall stall_;                     // design-form-move N9
     std::uint64_t loco_frames_ = 0;       // frames this form with the stick held ("form loco" every 300th)
     int loco_noted_ = 0;  // "form loco" lines this form
+    std::uint64_t air_form_ = 0;     // the form NoteAir's place and counts are of
+    float air_ground_y_ = 0;         // its first place's height (where it was made: our Link's feet)
+    std::uint64_t air_frames_ = 0;   // NoteAir calls this form
+    int air_noted_ = 0;              // "form air" lines this form
     int anim_noted_ = 0;  // "form anim" lines this form
     // design-forms-487 P1 (6): the commands a "finished read" line was said for (this form), and the move's frame.
     static constexpr std::size_t kFinishedNotes = 12;
