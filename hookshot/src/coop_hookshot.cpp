@@ -5279,16 +5279,6 @@ void DrawWithLook(const HosCoopDraw& d) {
     CoopDraw::Draw(d, DrawScene(), g_look_state.load() == kLookOn ? g_look : CoopDraw::Look{});
 }
 
-// Row 316, Navi's halo (coop_navi_glow.h): every frame, the Navi ELink users this game has with their player's glow
-// colour, for patch 0054's wrap. Our own Npc_Navi (solo too: found again at most every 500 ms while she is not
-// there) in Customize's glow; each live puppet fairy (CoopFairy::FairyActor) in the glow her player's look sent
-// (part navi_glow). A glow left unset keeps the game's halo. LICHII_COOP_NAVI_GLOW=0 turns it off.
-// Row 354: the halo loops from her actor's start, so the wrap's emit-time tint missed every halo already running (a
-// glow chosen in the menu, a fairy spawned before the frame listed her): the frame pass (CoopNaviGlow::Live) writes
-// the glow into those running halos as the game's own override does. Once a glow was seen, a Navi with none is listed
-// as kNeutral, so a halo tinted before goes back to the game's colour.
-void NaviGlowFrame();
-
 // design-enemy-health-display phase 0 (coop_enemy_hp.h): our live Z-target (CoopFormAnchor::LiveLock: our Navi's
 // LockingOn as ShareNavi last read it, in every game, AND her manager's target id; never the cursor link), its actor
 // (CoopFairy::IdActor, the forms' LockPlace find) and its Life, read here on the game's thread and LOGGED only
@@ -5316,6 +5306,14 @@ void EnemyHpFrame() {
     for (const std::string& line : lines) LOG_INFO(Core, "coop: {}", line);
 }
 
+// Row 316, Navi's halo (coop_navi_glow.h): every frame, the Navi ELink users this game has with their player's glow
+// colour, for patch 0054's wrap. Our own Npc_Navi (solo too: found again at most every 500 ms while she is not
+// there) in Customize's glow; each live puppet fairy (CoopFairy::FairyActor) in the glow her player's look sent
+// (part navi_glow). A glow left unset keeps the game's halo. LICHII_COOP_NAVI_GLOW=0 turns it off.
+// Row 354: the halo loops from her actor's start, so the wrap's emit-time tint missed every halo already running (a
+// glow chosen in the menu, a fairy spawned before the frame listed her): the frame pass (CoopNaviGlow::Live) writes
+// the glow into those running halos as the game's own override does. Once a glow was seen, a Navi with none is listed
+// as kNeutral, so a halo tinted before goes back to the game's colour.
 void NaviGlowFrame() {
     static const bool off = Env("LICHII_COOP_NAVI_GLOW") == "0";
     static std::uint64_t own_navi = 0;
