@@ -371,6 +371,35 @@ section 2's first offsets are the starts of the records; the value is the record
   engine's render setup of the model's view, not a 2D pane: no module-level switch found that keeps the model and drops
   only a backdrop. Open as a design question; the probe's render mode per page tells whether System differs.
 
+### 7. Phases 2 and 3 (design-pause-run): the forms swap strip, no dim
+
+- **No dim pane.** Phase 2's dark picture pane was conditional ("only if shots show unreadable text") and owner question
+  1 (dim or clear) was settled by design-pause-live-world's working default Q2 a, fully clear (its C4 table hides the
+  darkening panes `P_Noise_00` and `P_Grad_00` too). So phase 2 took its own fallback, "no dim needed: forms only,
+  module only": no pack change, no patch train.
+- **The forms swap strip** (row 342 P-MENU, `CoopFormSwap_00` on a `UISimpleInfoScreen`, `coop_form_swap_screen.h`) is
+  `MenuKind::kForms`, the last kind at the call site (`hos_coop_game_screen`: item choice, ocarina, + / -, then
+  `CoopEnemyFormsGame::StripOpen()`). It takes no hold, opens no capture and makes no layer call, so:
+  - `MenuLetsGo(kForms)` is false: `GateFor` treats it as no menu kind (a menu hold held under it is the load check's
+    or an event's and is never let go; it starts no PostGamePause tail). `WorldRuns()` stays false under it, so no map
+    change is refused (`RefuseMapChangeUnderMenu`) and the scene flow is as before.
+  - `FormsInputOff(kind, world_free)`: in a session with the option in force and no hold held, our Link's input is
+    held off under the strip (both input-off wraps, through `OurInputOff`), as under the game's menus. Set in Follow,
+    the one place every OnScreen path passes; the drops come with `world_free` false.
+  - Solo / co-op idle: kIdle, nothing changes (the strip runs over a moving world as in 0.14.x; a solo world stop is
+    design-dpad-menu D3, not built).
+  - Picture: as with no menu kind (`BackdropScreens` / `WithScreens` 0, never a layer write).
+- **Log line** (once per strip open in a session, when the world is free):
+  `coop: pause world: forms up: holds none, released 0, world_runs 1, layer 0->0, hid none, menu holds held <keys|none>
+  (the strip takes none)`. The last part is the guess's check: a menu hold that comes with the strip shows there (the
+  world then stays held and nothing is let go). With the world held all the time the strip was open, the same line comes
+  at its close with `world_runs 0`.
+- **Tests:** `tests/hookshot/pause_world_test.cpp` ("the forms swap strip lets nothing go ...": gate, plan, solo,
+  input rows), `tests/hookshot/module_test.cpp` (the call site, `menu_up = MenuLetsGo(menu)`, Follow's store,
+  OurInputOff).
+- **Default:** the host's row "World never pauses" stays on by default (`lichii/hook/coop_pause_world_mode.h`, owner
+  2026-11-29); nothing new to switch.
+
 ## Events stop only their own cast (design-pause-run-v2, 0.13.2)
 
 The owner (2026-12-03): "I actually want the game to not pause at all in multiplayer", and "Navi hint should not pause
