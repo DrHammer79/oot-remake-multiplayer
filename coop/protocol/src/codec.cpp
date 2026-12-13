@@ -676,7 +676,14 @@ Error encode_body(const FlagReset& m, Writer& w) {
   if (!valid_player_or_self(m.player_number)) return Error::bad_value;
   COOP_TRY(check_flags(m.flags, 1, Deltas::refused));
   w.u8(m.player_number);
+  w.u32(m.load);
   write_flags(m.flags, w);
+  return Error::none;
+}
+
+Error encode_body(const FlagLoad& m, Writer& w) {
+  w.u32(m.room);
+  w.u32(m.load);
   return Error::none;
 }
 
@@ -1953,7 +1960,14 @@ Error decode_body(Reader& r, FlagState& m) {
 Error decode_body(Reader& r, FlagReset& m) {
   COOP_READ(r.u8(m.player_number));
   if (!valid_player_or_self(m.player_number)) return Error::bad_value;
+  COOP_READ(r.u32(m.load));
   return read_flags(r, m.flags, 1, Deltas::refused);
+}
+
+Error decode_body(Reader& r, FlagLoad& m) {
+  COOP_READ(r.u32(m.room));
+  COOP_READ(r.u32(m.load));
+  return Error::none;
 }
 
 Error decode_body(Reader& r, SaveAsk& m) {
@@ -4909,7 +4923,7 @@ MessageType type_of(const Message& message) {
       MessageType::ocarina_bend,
       MessageType::story_end, MessageType::whisper,
       MessageType::flag_digest, MessageType::flag_digest_ask,
-      MessageType::pickup_share,
+      MessageType::pickup_share, MessageType::flag_load,
   };
   static_assert(std::size(kTypes) == std::variant_size_v<Message>);
   return kTypes[message.index()];
@@ -4958,6 +4972,7 @@ std::string type_name(std::uint16_t type) {
     case MessageType::boss_room: return "BOSS_ROOM";
     case MessageType::sign_cut: return "SIGN_CUT";
     case MessageType::flag_reset: return "FLAG_RESET";
+    case MessageType::flag_load: return "FLAG_LOAD";
     case MessageType::ocarina_note: return "OCARINA_NOTE";
     case MessageType::ocarina_sound: return "OCARINA_SOUND";
     case MessageType::ocarina_bend: return "OCARINA_BEND";
@@ -5057,6 +5072,7 @@ std::uint8_t channel_of(MessageType type) {
     case MessageType::flag_set:
     case MessageType::flag_state:
     case MessageType::flag_reset:
+    case MessageType::flag_load:
     case MessageType::flag_origin:
     case MessageType::flag_snapshot:
     case MessageType::host:
@@ -5177,6 +5193,7 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::flag_set:
     case MessageType::flag_state:
     case MessageType::flag_reset:
+    case MessageType::flag_load:
     case MessageType::flag_origin:
     case MessageType::flag_snapshot:
     case MessageType::host:
@@ -5289,6 +5306,7 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::flag_set:
     case MessageType::flag_state:
     case MessageType::flag_reset:
+    case MessageType::flag_load:
     case MessageType::flag_snapshot:
     case MessageType::flag_digest:
     case MessageType::flag_digest_ask:
@@ -5516,6 +5534,7 @@ Error decode(std::span<const std::uint8_t> bytes, Message& out) {
     case MessageType::flag_set: return decode_as<FlagSet>(body, out);
     case MessageType::flag_state: return decode_as<FlagState>(body, out);
     case MessageType::flag_reset: return decode_as<FlagReset>(body, out);
+    case MessageType::flag_load: return decode_as<FlagLoad>(body, out);
     case MessageType::flag_origin: return decode_as<FlagOrigin>(body, out);
     case MessageType::ocarina_note: return decode_as<OcarinaNote>(body, out);
     case MessageType::ocarina_sound: return decode_as<OcarinaSound>(body, out);

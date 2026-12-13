@@ -124,6 +124,9 @@ bool FlagWatcher::receive(const protocol::Message& message) {
   } else if (const auto* origin = std::get_if<protocol::FlagOrigin>(&message)) {
     queue_.emplace_back(*origin);  // both roles: who asked for the next answer
     return true;
+  } else if (const auto* load = std::get_if<protocol::FlagLoad>(&message)) {
+    queue_.emplace_back(*load);  // both roles: the server's room (a host never acks, but may be a player later)
+    return true;
   }
   ++stats_.ignored_messages;
   return false;
@@ -745,6 +748,13 @@ std::vector<Outgoing> FlagWatcher::frame(FlagStore& store) {
   stats_.pending_now = pending_.size();
 
   if (role_ == FlagRole::player) {
+    // design-reset-fence-seq-0144: the FLAG_RESETs handled this frame (above, before the diff) were applied, so every
+    // change from here on is made from the game with them: their number goes back to the server FIRST, on the same
+    // channel as the FLAG_SET below. One ack for all parts of the frame, with the highest number.
+    if (std::exchange(ack_owed_, false)) {
+      push(out, protocol::FlagLoad{room_, load_});
+      ++stats_.load_acks_sent;
+    }
     push_list<protocol::FlagSet>(out, changes, stats_.entries_unsent);
   } else {
     // Answers already updated last_, so the two never hold the same flag.
@@ -802,6 +812,12 @@ void FlagWatcher::handle(FlagStore& store, Incoming& message, Table& answers) {
     apply_reset(store, reset->flags);
     recording_ = false;
     reset_seen_ = true;
+    load_ = (std::max)(load_, reset->load);
+    ack_owed_ = true;
+    return;
+  }
+  if (auto* load = std::get_if<protocol::FlagLoad>(&message)) {
+    room_ = load->room;  // phase 1: stored only (the server's join number is our snapshot's)
     return;
   }
   if (auto* state = std::get_if<protocol::FlagState>(&message)) {

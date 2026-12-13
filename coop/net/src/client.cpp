@@ -1296,6 +1296,7 @@ bool Client::apply_shared(const proto::Message& message, std::uint8_t channel,
     event.kind = EventKind::flag_reset;
     event.player = reset->player_number;
     event.flags = reset->flags;
+    event.load = reset->load;
   } else if (const auto* state = std::get_if<proto::FlagState>(&message)) {
     // Only the host's, as HOST named it: that may be a host whose
     // PLAYER_LEFT (channel 0) is already in, or us (the server's value on a

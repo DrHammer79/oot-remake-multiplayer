@@ -172,6 +172,11 @@ void Session::queue_flags(const std::vector<Outgoing>& out, std::vector<Outbound
     } else if (auto* reset = std::get_if<protocol::FlagReset>(&message)) {
       // The host's save load: sent as FLAG_RESET, in its own message.
       to.emplace_back(protocol::Message{std::move(*reset)});
+    } else if (auto* load = std::get_if<protocol::FlagLoad>(&message)) {
+      // design-reset-fence-seq-0144: the ack of a host save load, in its place. The changes gathered before it were
+      // made before it, so they go first; the ones after it (the frame's FLAG_SET) follow it.
+      if (!changes.flags.empty()) to.emplace_back(std::exchange(changes, FlagChanges{}));
+      to.emplace_back(protocol::Message{*load});
     } else if (auto* part = std::get_if<protocol::FlagSnapshot>(&message)) {
       // The client splits the table again; it wants it whole.
       table.flags.insert(table.flags.end(), part->flags.begin(), part->flags.end());
@@ -278,6 +283,10 @@ void Session::handle(const net::Event& event) {
       if (sharing && std::holds_alternative<protocol::FlagDigest>(event.message)) {
         inbox_.emplace_back(event.message);
       }
+      // design-reset-fence-seq-0144: the server's room and load number at our join, for the watcher's acks.
+      if (sharing && std::holds_alternative<protocol::FlagLoad>(event.message)) {
+        inbox_.emplace_back(event.message);
+      }
       // Who made a shared change (the chat notices): the server's FLAG_ORIGIN,
       // or, as host, the asker of a FLAG_SET our client answers next.
       if (sharing && std::holds_alternative<protocol::FlagOrigin>(event.message)) {
@@ -291,7 +300,7 @@ void Session::handle(const net::Event& event) {
       if (sharing) inbox_.emplace_back(protocol::Message{protocol::FlagState{event.player, event.flags}});
       break;
     case EventKind::flag_reset:
-      if (sharing) inbox_.emplace_back(protocol::Message{protocol::FlagReset{event.player, event.flags}});
+      if (sharing) inbox_.emplace_back(protocol::Message{protocol::FlagReset{event.player, event.flags, event.load}});
       break;
     case EventKind::host_changed:
       inbox_.emplace_back(client_.is_host() ? Control::become_host : Control::become_player);

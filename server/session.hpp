@@ -199,9 +199,11 @@ struct SessionConfig {
   std::uint32_t object_samples_per_second = 1200;     // channel 4 (object samples, world moves, platforms)
   // Report 138 (4): after the host's save load (FLAG_RESET) a guest's FLAG_SET still in flight, sent before that
   // guest's game had the reset, put its old values back (a guest's MaxLife 16 over the save's 12, a boss beaten
-  // again). For this long after a reset, a guest's change to a flag the reset set is refused, unless it is the
-  // reset's own value or a count change. 0: off.
-  std::uint64_t reset_fence_us = 2'000'000;
+  // again). design-reset-fence-seq-0144: a guest's change to a flag the reset set is refused (unless it is the
+  // reset's own value or a count change) until that guest's game sends the reset's load number back (FLAG_LOAD);
+  // this is only the longest wait for a FLAG_LOAD that never comes (= silence_timeout_us: a guest silent that long is
+  // dropped anyway). 0: off (no fence at all).
+  std::uint64_t reset_fence_us = 10'000'000;
   // VOICE_FRAME (channel 5) has a budget of its own, so talking never takes
   // the poses' and samples' messages: 50 frames a second, bursts of twice.
   std::uint32_t voice_per_second = 60;
@@ -512,6 +514,11 @@ struct Stats {
   std::uint64_t relayed = 0;         // messages passed on (once per message)
   std::uint64_t reset_fenced = 0;    // a guest's flag change refused just after a host's save load (reset_fence_us)
   std::uint64_t reset_fence_answered = 0;  // of those, answered to the sender with the group's value (all of them)
+  // design-reset-fence-seq-0144: guests' FLAG_LOAD acks taken; refused (another room's, or a number not given yet);
+  // entries let through because the ack did not come within reset_fence_us (an ack lost: read the order, no tuning).
+  std::uint64_t load_acks = 0;
+  std::uint64_t load_ack_refused = 0;
+  std::uint64_t reset_fence_timed_out = 0;
   // Proximity voice. Relayed ones count in relayed too.
   std::uint64_t voice_relayed = 0;      // VOICE_FRAME passed on (once per frame)
   std::uint64_t voice_out_of_range = 0; // a listener left out: too far from the speaker
@@ -1012,6 +1019,9 @@ class Session {
     // comes back to it or to its siblings.
     std::optional<ConnectionId> parent;
     std::uint8_t seat = 0;
+    // design-reset-fence-seq-0144: the highest FLAG_RESET load number this game has applied (its FLAG_LOAD), or the
+    // server's load_seq_ when it joined (its snapshot has every load before). Kept on the game's own connection.
+    std::uint32_t load_acked = 0;
     // The boss room its game says it is in (BOSS_ROOM; coop_boss.h's index),
     // and the BOSS_DIFFICULTY it was last told. boss_room_of: that room's scene (BOSS_ROOM's), so a scene change
     // into it keeps the room (issue 402: a load into the boss room sends BOSS_ROOM before the first sample).
@@ -1213,12 +1223,13 @@ class Session {
   void on_join_partner(ConnectionId id, Connection& c, protocol::JoinPartner& j);
   void on_flag_set(ConnectionId id, Connection& c, protocol::Message& message, std::uint64_t received_us);
   void on_flag_state(ConnectionId id, Connection& c, protocol::Message& message, std::uint64_t now_us);
+  void on_flag_load(Connection& c, const protocol::FlagLoad& load);
   void on_flag_snapshot(ConnectionId id, Connection& c, const protocol::FlagSnapshot& part);
   // The host loaded a save (its FLAG_RESET; docs/flags.md, "Saves"). Every
   // session-wide state kept outside the flag table that the host's save
   // undoes is dropped here: add each owner's clear (locked doors' kept
   // breaks, the kills-late dead list, ...). Called once per FLAG_RESET.
-  void on_host_reset(const std::vector<protocol::FlagEntry>& flags, std::uint64_t now_us);
+  void on_host_reset(const std::vector<protocol::FlagEntry>& flags, std::uint32_t load, std::uint64_t now_us);
   void on_save(ConnectionId id, Connection& c, protocol::Message& message, std::uint64_t now_us);
   // Keeps an entry in the table; false when it is new and the table is full.
   bool keep_flag(const protocol::FlagEntry& e);
@@ -1618,10 +1629,19 @@ class Session {
   // Every shared flag value the host has sent, by key. Kept when
   // the host leaves; forgotten when the session empties.
   std::map<protocol::FlagKey, protocol::FlagEntry> flags_;
-  // The last host save load's values, refused from guests until reset_fence_until_ (reset_fence_us).
-  std::map<protocol::FlagKey, std::uint32_t> reset_fence_;
-  std::uint64_t reset_fence_until_ = 0;
+  // design-reset-fence-seq-0144: each key a host save load set, with the load number of the FLAG_RESET part that
+  // last set it, its value and when. A guest's change to it is refused while that guest's game has not acked the
+  // number (Connection::load_acked), for at most reset_fence_us. Kept for the session: never more keys than flags_.
+  struct ResetFence {
+    std::uint32_t load = 0;
+    std::uint32_t value = 0;
+    std::uint64_t at_us = 0;
+  };
+  std::map<protocol::FlagKey, ResetFence> reset_fence_;
+  std::uint32_t room_id_ = 0;   // this session's random id (FLAG_LOAD's room), never 0
+  std::uint32_t load_seq_ = 0;  // the last load number given (one per relayed FLAG_RESET message)
   std::set<std::uint8_t> reset_fence_logged_;  // players whose refusal was logged since the last reset
+  std::set<std::uint8_t> reset_fence_timeout_logged_;  // players whose timed-out fence was logged since then
   // Shared objects, by id. Forgotten when no game has them loaded.
   Objects objects_;
   std::uint32_t next_serial_ = 1;
