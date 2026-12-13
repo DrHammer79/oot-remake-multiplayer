@@ -491,7 +491,8 @@ TEST_CASE("dungeon: the Deku torch plate's unnamed autogen bool is shared (deku-
     for (const auto& f : CoopDungeon::AutogenFlags()) {
         CHECK(seen.insert(f.hash).second);
         CHECK_FALSE(named.contains(f.hash));  // a named flag belongs in Flags()
-        CHECK(CoopDungeon::IsDungeonScene(f.dungeon));
+        // A dungeon's, or the overworld's Gerudo Fortress switch shutters (flag census p2).
+        CHECK((CoopDungeon::IsDungeonScene(f.scene) || std::string_view(f.scene) == "GerudoFortress"));
         CHECK(list->contains(host::FlagKey(f.hash, std::uint16_t{0})));
         CHECK_FALSE(CoopDungeon::HeldIn(f.hash).has_value());  // written at once, as the web's flag
         plate |= f.hash == 0x0f8f3fa3;
