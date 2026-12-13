@@ -118,6 +118,7 @@ if (-not $refuse) {   # another build folder's binaries, or a panels build, must
     $of = ($cc -match '^CMAKE_HOME_DIRECTORY:' | Select-Object -First 1) -replace '^[^=]*=', ''
     if ($of -and [IO.Path]::GetFullPath($of).TrimEnd('\') -ne $Worktree.TrimEnd('\')) { $refuse = "$BuildDir was configured from $of, not $Worktree (give the matching -Worktree / -BuildDir)" }
     elseif ($cc -match '^COOP_DEBUG_PANELS:BOOL=(ON|1|TRUE|YES)$') { $refuse = "$BuildDir has COOP_DEBUG_PANELS on (the cheat panels are never in a kit): reconfigure it with -DCOOP_DEBUG_PANELS=OFF and rebuild" }
+    elseif ($cc -match '^CMAKE_LINKER:[^=]*=.*lld-link') { $refuse = "$BuildDir links with lld-link (dev-build's fast local link; a kit takes link.exe output only): tools\dev\dev-build.ps1 -Worktree $Worktree -BuildDir $BuildDir -Linker link -Targets hookshot_coop,coop_server, then run this again" }
 }
 
 # ---------- up to date: ninja has nothing to compile or link for them (a dry run; the version step alone may run) ----------
