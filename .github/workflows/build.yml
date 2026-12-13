@@ -284,6 +284,8 @@ jobs:
         run: python tools/puppet_pack/tests/test_autogen_flags.py -v
       - name: Locked door open bools tests
         run: python tools/puppet_pack/tests/test_lock_doors.py -v
+      - name: Bean spots' planted bools tests
+        run: python tools/puppet_pack/tests/test_bean_spots.py -v
       - name: Song of Time signs' bools tests
         run: python tools/puppet_pack/tests/test_song_of_time.py -v
       - name: Boss beaten sets tests
