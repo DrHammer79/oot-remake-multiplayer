@@ -501,6 +501,20 @@ same `mov x19, x0` (f_809e1670 +0x18; Longshot names the function `saves.screenL
 f_80e64720), build e0f3ccfa only. The v4 game's logs give the same heap numbers (StaticScreenHeap 29244 KB, CoopTalk_00
 1293, CoopFormSwap_00 748, CharacterMenu_00 2991), so the same crash and the same margin.
 
+## Jellyfish unstick guard
+
+patches-v4 0050 (`coop.boss.jellyfishUnstick`; rows 257/258, 739, 761, 764, 776, 794, 865: a write at guest 0 of length -1,
+guest lr main+0x960a04 / main+0x960494 / main+0x2637380 / main+0x2db89e4 / main+0x2636fe0). A Barinade jellyfish's AI
+node ExecuteBarinadeJellyfishActionUnstick (update main+0x2636f10) tells its listeners when its animation ends
+(main+0x2db8950); the listener callback main+0x2637340 takes the actor to unstick and unbinds it from the boss's bone
+through its ModelBind `[[actor+0x270]+0x18]` (main+0xf55ee0, 0 when there is none), unchecked: main+0x960340 ->
+main+0x9607f0 clears the bound bone name with a memset of `[this+0x88]` for `[this+0x90]` - 1 bytes. A `jump` site before
+main+0x2637378 (`bl` main+0xf55ee0, x19 the actor): no ModelBind -> main+0x2637420, the callback's own return (same
+frame). Nothing is bound, so nothing is unbound; the other listeners go on. Log: `coop: bosses: a jellyfish's Unstick
+reached an actor with no ModelBind ...` (at most 8 a run). Build e0f3ccfa only; `tools/hookshot/check_site_signatures.py`
+finds its signature once, in f_82657340, its guards matching. The module side (why a copy's jellyfish was there without
+one): docs/dungeons-boss.md, "A boss part another game killed".
+
 ## Save picture guard
 
 Patch 0088 (`nx2/coop_save_picture_guard.py`, row 651: a crash in ModuleSystemWorker1, 698 s into a v0.14.0 session, a
@@ -524,6 +538,38 @@ On Longshot v4: `patches-v4/0047-coop-v4-save-picture-guard.patch`, a `jump` sit
 same load (f_833ed200 +0x60, to +0x1bc); its handler `hos_coop_site_save_picture` in host/coop_bridge.c answers 1 when
 `[x19+0x240]` is 0. Build e0f3ccfa only; its signature and guards checked against the game's main
 (tools/hookshot/check_site_signatures.py: 126 signed sites, 0 problems).
+
+## Load scene with no map
+
+Patch 0090 (`nx2/coop_load_scene_no_map.py` + `host/coop_scene_guard.c`, rows 860 890: a crash in ModuleSystemWorker2,
+74-149 s into a v0.14.2 session, a read of guest 0x150 at guest lr main+0x74d954, the Sequence walker's `blr` of a node's
+slot 29). The node SeqExecuteBancBasedResourceMgrRequestLoadCurrentScene (vtable main+0x4bc4b70 slot 29, the thunk
+main+0x112b3a0) runs main+0x112b3b0: x19 = the Banc module (`*main+0x4e919d0`), `cbz x19` to its own exit main+0x112b830,
+then `ldr x8, [x19, #0x38]` and `ldr x0, [x8, #0x150]` with no check. Banc+0x38 is the current map's ref-counted resource;
+main+0x955510 clears it (DeleteMap, and main+0x3bab900). Run after a DeleteMap and before a new map, the step reads
+guest 0x150. The guard at main+0x112b3e0: when `[x19+0x38]` is 0, go to main+0x112b830, the exit the game's cbz takes
+when there is no Banc module (same sp; the walker does not read w0). Nothing is asked for a map that is not there; with a
+map the step runs as shipped. Each skip is counted (`hos_coop_scene_guard_hit`; the exe exports
+`hos_coop_scene_guard_hits`) and logged `coop: scene flow: the game's RequestLoadCurrentScene ran with no map ...` (at
+most 8). Build e0f3ccfa only, words checked. Tests: `tools/hookshot/tests/test_load_scene_no_map.py` (the C harness needs a
+C compiler).
+
+The module (`hookshot/src/coop_scene_flow.h`) reads the count each frame (`CoopHostSym::Find`) and logs once a run
+`coop: scene flow: ... skipped by the game patch (N so far): to-title <phase>, menu <kind>, world runs <b>,
+Sequence_IsLoadingBanc <b>, an event's map change waits <b>, last scene load began/ended <ms> ago`, so a report names the
+flow that ran the step. It also keeps co-op's own drivers out of a map change (rows 860 890's two suspects; solo
+unchanged): while `Sequence_IsLoadingBanc` is on or an event's map change waits for its load (`Sequence_ControlInEvent`
+== ChangeBancOnEvent, counted 10 s at most: the game's enum was never seen going back to Idle, so one left standing holds
+nothing for good), (A) the way back to the title after a join with a file loaded (`CoopPauseTab::ToTitle`) holds its
+taps and its answer to the question, and (B) under a running world in a session (`CoopPauseWorld::WorldRuns`) the
+player's A on System's buttons or its question is kept from the game until the load has run; and once that way back has
+pressed Title Screen, `Dm_SY_BancChangeGo` is refused (the twin of "World runs in menus"' map change refusal).
+
+On Longshot v4: `patches-v4/0051-coop-v4-load-scene-no-map.patch`, a `jump` site `coop.scene.loadNoMap` before the same
+load (f_8114b3b0 +0x30, to +0x480); its handler `hos_coop_site_load_scene_no_map` in host/coop_bridge.c answers 1 when
+`[x19+0x38]` is 0, counts and logs; the count is the host_sym row `hos_coop_scene_guard_hits`. Build e0f3ccfa only; its
+signature and guards checked against the game's main (tools/hookshot/check_site_signatures.py: 127 signed sites, 0
+problems).
 
 ## Emulator and Hookshot players together
 

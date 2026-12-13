@@ -1395,6 +1395,32 @@ TEST_CASE("hookshot: the game's menu screens reach the module, the mouse knows a
     CHECK(module.find("return g_on && CoopTitle::MenuMouseHeld() ? 1 : 0;") != std::string::npos);
 }
 
+// build-nav-lock-seats-skip-title-0143: the local co-op seats are held during co-op's title load / way back to the title
+// (patch 0091, patches-v4 0053: one more optional export), and skip title checks a press right before it chooses.
+TEST_CASE("hookshot: the seats are held during co-op's menu runs, skip title rechecks a press (patch 0091, v4 0053)") {
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    CHECK(module.find("COOP_HOOKSHOT_EXPORT int hos_coop_seats_held(void) noexcept {") != std::string::npos);
+    CHECK(module.find("return g_on && CoopNavLock::SeatsHeld(CoopGameClock::NowMs()) ? 1 : 0;") != std::string::npos);
+    const std::string v3 = ReadFile(kRepo / "hookshot" / "patches" / "0091-coop-nav-lock-seats.patch");
+    CHECK(v3.find("+    coop_seats_held = (int (*)(void))(void *)GetProcAddress(m, \"hos_coop_seats_held\");") !=
+          std::string::npos);
+    CHECK(v3.find("+    return __atomic_load_n(&state, __ATOMIC_ACQUIRE) == 2 && coop_seats_held ? coop_seats_held() : 0;") !=
+          std::string::npos);   // (co-op off or an older module: never held)
+    CHECK(v3.find("+        const int held = rx_option(1, 0) || hos_coop_seats_held_now();") != std::string::npos);
+    CHECK(v3.find("+        if (held) local_after_menu[id] = 1;") != std::string::npos);   // (then wait for the release)
+    CHECK(v3.find("+        if (local && (held || local_after_menu[id] ||") != std::string::npos);
+    // The recheck sits right before Button::Decide (after the steady wait), with input()'s own stop line.
+    const std::size_t recheck = v3.find("+    if (__atomic_load_n(&hos_coop_pad, __ATOMIC_RELAXED) != 0) {");
+    const std::size_t decide = v3.find("     decide(c);", recheck == std::string::npos ? 0 : recheck);
+    REQUIRE(recheck != std::string::npos);
+    REQUIRE(decide != std::string::npos);
+    CHECK(v3.find("+        stop(\"stopped: a button, key or click of yours (the title is yours)\");", recheck) < decide);
+    const std::string v4 = ReadFile(kRepo / "hookshot" / "patches-v4" / "0053-coop-v4-nav-lock-seats.patch");
+    CHECK(v4.find("hos_coop_bridge_sym(\"hos_coop_seats_held\")") != std::string::npos);
+    CHECK(v4.find("+int hos_coop_seats_held_now(void) {") != std::string::npos);
+    CHECK(v4.find("+        const int menu = hos_input_held() || hos_coop_seats_held_now();") != std::string::npos);
+}
+
 TEST_CASE("hookshot: the save-load wraps (patch 0024) are four rows in 0005's table, their header hookshot/src's") {
     const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0024-coop-save-load-wrap.patch");
     CHECK(NewFile(patch, "host/hos_coop_save_load.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_save_load.h"));

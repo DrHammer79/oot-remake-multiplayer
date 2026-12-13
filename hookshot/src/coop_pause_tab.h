@@ -1349,6 +1349,9 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept;
 inline constexpr std::uint64_t kToTitleMs = 25000;
 void ToTitle() noexcept;
 bool GoingToTitle() noexcept;
+// The drive's phase: 0 none, 1 to System's Title Screen, 2 Title Screen pressed (the question comes), 3 answered. While
+// a map change is underway (CoopSceneFlow::Underway) the drive holds, as for an event (rows 860 890). Any thread.
+int ToTitlePhase() noexcept;
 // A test's view of the page (LICHII_COOP_TEST_STATE=1, CoopPause::Tick writes it): "key=value" words, one line.
 std::string TestState();
 // The System page's question's screen (UISystemWindowScreen: "Return to the title screen?").

@@ -152,7 +152,6 @@ class Masking(unittest.TestCase):
                      "[hos host] coop: stuck load: the load has run 30 s",
                      "[hos host] coop: net: lost the link, no packets from the server for 10 s",
                      "[hos host] coop: lift: Pot has no Liftable, refused",
-                     "[hos host] coop: save: our game's gate took the autosave ask (an earlier ask was still marked) after 3 refusals: it saves at its own next step",
                      "[hos host] coop: owner: the owner's move for Pot was not taken",
                      "[hos host] coop: puppet: P66: the Ocarina sound user is lost",
                      "[hos host] coop: world: efdc0a94a9a0cc67 sign word c+0x268+0x98 not written: the component moved",
@@ -217,8 +216,7 @@ class Masking(unittest.TestCase):
                 ("[hos host] warning: coop: server refused: the host restarted its server (it has a new join password now): ask the host for the new invite, then join again", True),
                 ("[hos host] warning: coop: server refused: the version differs", False),
                 ("[gst guest] warning: coop: server refused: the host took you out of the game: you can join again", True),
-                ("[gst guest] warning: coop: server refused: wrong join password: ask the host for it, then start Join.bat again and type it", False),
-                ("[hos host] warning: coop: host: player 2 left: Ann (timed out: no packets for 10 s)", False),]:
+                ("[gst guest] warning: coop: server refused: wrong join password: ask the host for it, then start Join.bat again and type it", False),]:
             self.assertEqual(pr.is_problem(line), not routine, line)
 
     def test_filter15_lines(self):
@@ -275,12 +273,12 @@ class Masking(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             log = Path(d) / "longshot_log.txt"
             lock = "[hos sead::MainThread] warning: coop: multiplayer tab: the menu's lock %s %d ms"
-            log.write_text("\n".join([lock % ("held", 90), lock % ("waited", 200), lock % ("held", 480),
+            log.write_text("\n".join([lock % ("held", 90), lock % ("waited", 200), lock % ("held", 680),
                                       lock % ("waited", 160)]) + "\n", encoding="utf-8")
             key, events, _module = pr.read_run(str(log), mask, USER, PC, [])
             self.assertEqual(len(events), 1)
-            self.assertIn("held 480 ms", list(events.values())[0]["line"])
-            log.write_text(lock % ("held", 149) + "\n", encoding="utf-8")
+            self.assertIn("held 680 ms", list(events.values())[0]["line"])
+            log.write_text(lock % ("held", 499) + "\n", encoding="utf-8")
             self.assertEqual(pr.read_run(str(log), pr.Mask(), USER, PC, [])[1], {})
 
     def test_crash_context(self):
@@ -431,6 +429,59 @@ class Kit(unittest.TestCase):
         self.kit.send_state.write_text(json.dumps({"send": "off", "install": "", "asked": "2026-12-01", "crashes": []}))
         self.assertIn("(Y/n)", self.at_start())
         self.assertEqual(pr.read_send_state(self.kit.send_state)["send"], "on")
+
+    def test_crash_hint_next_start_0143(self):
+        # kit-crash-next-start-hint-0143: the next start says the last crash in one line, once per record
+        fx = Path(__file__).resolve().parent / "fixtures" / "crash-hints.txt"
+        table = dict(l.split("\t", 1) for l in fx.read_text(encoding="utf-8").splitlines() if l and not l.startswith("#"))
+        self.assertEqual(table, pr.CRASH_HINTS)   # the Windows kit's test checks the same file
+        doc = (Path(__file__).resolve().parents[3] / "docs" / "setup.md").read_text(encoding="utf-8")
+        for t in table.values():
+            self.assertIn(t, doc)
+        (self.root / "kit" / "VERSION.txt").write_text("Squadala 0.14.3\n")
+        pend = self.kit.game / "bug-reports" / "pending"
+        pend.mkdir(parents=True)
+
+        def rec(name, body):
+            (pend / name).write_text("Longshot crash record 1\nversion: 0.14.3\nrun_id: " + "7" * 32 + "\n" + body)
+
+        def said():
+            old = sys.stdout
+            sys.stdout = io.StringIO()
+            try:
+                pr.show_crash_hint(self.kit, "Squadala 0.14.3", [self.kit.game])
+                return sys.stdout.getvalue().strip()
+            finally:
+                sys.stdout = old
+
+        self.assertEqual(said(), "")   # no record, no output
+        rec("crash-20261212T100000Z.txt", "reason: exception\nmodule_offset: graphics-hook64.dll+0x1a2b\n")
+        self.assertEqual(said(), table["overlay"])
+        self.assertEqual(said(), "")   # said once per record
+        self.assertEqual((self.kit.logs / "crash-hint.txt").read_text().strip(), "crash-20261212T100000Z.txt")
+        rec("crash-20261212T110000Z.txt", "reason: device lost\nmodule_offset: nvoglv64.dll+0x99\n")
+        self.assertEqual(said(), table["overlay"])
+        rec("crash-20261212T120000Z.txt", "reason: device lost\nmodule_offset: longshot+0x10\n")
+        self.assertEqual(said(), table["device-lost"])
+        rec("unclean-20261212T130000Z.txt", "reason: ended without a clean exit\nlog_tail_device_lost: yes\n")
+        self.assertEqual(said(), table["device-lost"])
+        rec("unclean-20261212T133000Z.txt", "reason: ended without a clean exit\nlog_tail_device_lost: no\n")
+        self.assertEqual(said(), "")   # a closed window is no crash
+        rec("crash-20261212T140000Z.txt", "reason: fatal signal\nhost_backtrace: my-graphics-hook64.dll.bak+0x1\n")
+        self.assertEqual(said(), table["other"])
+        stuck = pend.parent / "coop-stuck"
+        stuck.mkdir()
+        (stuck / "stuck-20261212T145000Z.txt").write_text("version: 0.14.3\nreason: stuck load\n")
+        self.assertEqual(said(), "")   # a stuck load is no crash
+        (pend / "crash-20261212T150000Z.txt").write_text("version: 0.13.7\nwhen: 2026-12-12T15:00:00Z\nreason: device lost\n")
+        self.assertEqual(said(), "")   # an older game version's record is ignored (written before this kit's install)
+        self.assertEqual(pr.crash_hint_id(self.root / "none.txt"), "other")
+        # at-start says it before the question, sending off and never asked alike; the line, then not again
+        (pend / "crash-20261212T160000Z.txt").write_text("version: 0.14.3\nreason: device lost\n")
+        pr.set_choice(self.kit, False)
+        out = self.at_start()
+        self.assertIn(table["device-lost"], out)
+        self.assertNotIn(table["device-lost"], self.at_start())
 
     def test_address_lookup(self):
         f = self.root / "kit" / "scripts" / "problem-send-url.txt"
@@ -626,11 +677,45 @@ class Kit(unittest.TestCase):
         self.assertIsNone(self.add([log]))
 
     def test_seen_lines_tally_filter10(self):
-        log = self.log("longshot_log.7.txt", "7" * 32, ["[hos host] coop: seen: p2 hidden (other area)",
+        log = self.log("longshot_log.7.txt", "7" * 32, ["[hos host] coop: flags: could not apply a flag", "[hos host] coop: seen: p2 hidden (other area)",
                        "[hos host] coop: seen: p3 hidden (other area)", "[hos host] coop: seen: web Obj_Web burned"])
         rep = pr.new_report([log], pr.read_report_state(self.kit.report_state), self.kit.logs, "", USER, PC)
-        self.assertIn("2x ", rep[2].split("coop: seen: p2 hidden")[0].splitlines()[-1] + "2x ")
+        self.assertIn("seen 2x [hos host] coop: seen: p2 hidden", rep[2])
+        self.assertEqual(rep[1], 1)
+
+    def test_seen_lines_are_context_filter21(self):
+        here = Path(__file__).resolve().parent
+        fx = (here / "problem_report_seen_fixture.txt").read_text(encoding="utf-8").splitlines()
+        want = (here / "problem_report_seen_expected.txt").read_text(encoding="utf-8").splitlines()
+        problems = ["[hos host] coop: save: could not write slot_01", "[hos host] coop: boss: could not hand Gohma over"]
+
+        def report(name, run_id, lines):
+            state = pr.read_report_state(self.root / (name + ".json"))
+            # (a kit before filter-21 marked the seen lines sent: they are context now and still go)
+            state["sent"].update({pr.fingerprint(l): "2026-12-01" for l in fx})
+            return pr.new_report([self.log(name, run_id, lines)], state, self.kit.logs, "", USER, PC)
+
+        self.assertIsNone(report("fx_seen.txt", "a1" * 16, fx))
+        rep = report("fx_both.txt", "a2" * 16, fx + problems)
+        text = rep[2].split("\r\n")
         self.assertEqual(rep[1], 2)
+        self.assertEqual(text[0], "Squadala! problem report: 2 new problem(s) from 1 session(s), 5 seen kind(s)")
+        self.assertEqual([l for l in text if re.match(r"(seen )?\d+x ", l)], want)
+        many = [f"[hos host] coop: seen: web Obj_{chr(65 + i // 26)}{chr(65 + i % 26)} burned" for i in range(45)]
+        rep = report("fx_many.txt", "a3" * 16, many + problems[:1])
+        self.assertEqual(rep[1], 1)
+        self.assertTrue(rep[2].split("\r\n")[0].endswith(", 40 seen kind(s)"))
+
+    def test_seen_lines_go_with_a_crash_record_filter21(self):
+        pr.set_choice(self.kit, True)
+        log = self.log("longshot_log.2.txt", "2" * 32, ["[hos host] coop: seen: p2 shown"])
+        self.assertIsNone(self.add([log]))
+        self.assertEqual(list(self.kit.send_dir.glob("*.zip")), [])
+        log = self.log("longshot_log.3.txt", "3" * 32, ["[hos host] coop: seen: p3 shown"])
+        (self.game / "bug-reports" / "pending" / "crash-20261121T190000Z-12-1.txt").write_text("Exception\n")
+        files = zip_text(self.add([log]))
+        self.assertEqual(sorted(files), ["crash-record-1.txt", "problem-report.txt"])
+        self.assertIn("seen 1x [hos host] coop: seen: p3 shown", files["problem-report.txt"])
 
     def test_context_pair_routine_filter13(self):
         ctx = "[hos sead::MainThread] warning: coop: the game was not started with Start Squadala (the kit's start file): the title and the chat say so"
@@ -660,6 +745,24 @@ class Kit(unittest.TestCase):
         rep = report(5, [pair, near])                                 # beside another problem: dropped
         self.assertEqual(rep[1], 1)
         self.assertNotIn("timed out before it gave an actor", rep[2])
+
+    def test_filter20(self):
+        for line, kind in (
+                ("[hos host] coop: ocarina heard: our game started 'NA_SE_X' on user 0x12ab (cmd 'play'): a replay (its cell is in a puppet block): not sent", ""),
+                ("[hos host] coop: ocarina heard: our game started 'NA_SE_X' on user 0x12ab (cmd 'play'): id 7 not sent (limiter)", "problem"),
+                ("[hos host] coop: world: b47325837019c730 Obj_Pot: the mover put it down whole: ours not sent", ""),
+                ("[hos host] coop: pvp: our Link's life 12 -> 8 (the game's hit was not taken)", ""),
+                ("[hos host] coop: save: our game's gate took the autosave ask after 3 refusals: it saves at its own next step", ""),
+                ("[hos host] coop: save: our game's gate took the autosave ask (an earlier ask was still marked) after 3 refusals: it saves at its own next step", ""),
+                ("[hos host] warning: coop: memory: low: This PC is almost out of memory (312 MB left). The game may close: close other programs, or make the page file larger.", "context"),
+                ("[hos host] warning: coop: this game's network thread ran 812 ms late (a long load or a busy PC held it up)", "context"),
+                ("[hos host] warning: coop: no packets from the server for 5003 ms (round trip 40 ms, loss 0%, datagram 1392 bytes): a firewall or VPN may be dropping them", "context"),
+                ("[hos host] warning: coop: connection lost; reconnecting (nothing from the server for 10000 ms, round trip 40 ms)", "context"),
+                ("[hos host] warning: coop: host: player 2 left: Ann (timed out: no packets for 10 s)", "context"),
+                ("[hos host] coop: bosses: En_Goma: the owner's move (verb 4) was asked again 3 times, not taken", "problem"),
+                ("[hos host] coop: pvp native: the client refused to send message type 542", "problem"),
+                ("[hos host] warning: coop: flags: a load window open for 12 s", "problem"),):
+            self.assertEqual(pr.line_kind(line), kind, line)
 
     def test_session_module_version_0142(self):
         a = self.log("longshot_log.a.txt", "a" * 32, ["[hos host] coop: build v0.14.0, protocol 21", "[hos host] coop: flags: could not apply a flag of mod A"])

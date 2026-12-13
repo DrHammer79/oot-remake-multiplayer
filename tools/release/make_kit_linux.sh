@@ -22,8 +22,10 @@
 # The kit:
 #   start-squadala.sh (the one start file; its old name start-oot-coop.sh is gone from v0.11.4 on: update.sh --tidy
 #   points the menu and Steam entries at start-squadala.sh), revert.sh (back to the version before the last update), uninstall-character-select.sh and reinstall-character-select.sh
-#   (Snail's mod out of the game, or made again: scripts/character-select.sh sets the answer, then the start runs), README.txt, VERSION.txt, MANIFEST.txt
-#   scripts/      start.sh, build.sh, charsel.sh, update.sh, collect-logs.sh, lib.sh, longshot-find.sh, longshot-install.sh, local-coop.sh,
+#   (Snail's mod out of the game, or made again: scripts/character-select.sh sets the answer, then the start runs),
+#   uninstall-squadala.sh (Squadala off this PC: scripts/uninstall.sh), choose-game-file.sh (start-squadala.sh --choose-game),
+#   README.txt, VERSION.txt, MANIFEST.txt
+#   scripts/      start.sh, build.sh, charsel.sh, update.sh, collect-logs.sh, lib.sh, longshot-find.sh, longshot-install.sh, local-coop.sh, uninstall.sh,
 #                 local_place.py, apply_patch.py, coop.ini.template, squadala-builders.json and zstd (with --builders)
 #   data/         coop-options.ini, server/coop_server, longshot/ (PIN, LINUX.txt, patches/, hookshot_coop.so),
 #                 tools/puppet_pack/, docs/ (SETUP-LINUX.md, KNOWN-ISSUES.md), licenses/
@@ -92,8 +94,8 @@ else
     tools=$top
     tr -d '\r' <"$src/Tools/README.txt" | sed -e '/^This folder: /d' -e 's#"Squadala files/\([^"]*\)"#\1#g' -e 's#Tools/##g' >"$top/README.txt"
 fi
-for f in revert.sh uninstall-character-select.sh reinstall-character-select.sh; do text "$src/Tools/$f" "$tools/$f"; done
-for f in start.sh build.sh charsel.sh update.sh collect-logs.sh lib.sh kit-layout.sh character-select.sh longshot-find.sh longshot-install.sh local-coop.sh; do
+for f in revert.sh uninstall-character-select.sh reinstall-character-select.sh uninstall-squadala.sh choose-game-file.sh; do text "$src/Tools/$f" "$tools/$f"; done
+for f in start.sh build.sh charsel.sh update.sh collect-logs.sh lib.sh kit-layout.sh character-select.sh longshot-find.sh longshot-install.sh local-coop.sh uninstall.sh; do
     text "$src/scripts/$f" "$kit/scripts/$f"
 done
 if [[ -n $builders ]]; then
