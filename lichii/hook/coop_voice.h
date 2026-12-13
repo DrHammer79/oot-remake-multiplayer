@@ -158,8 +158,8 @@ std::string PadButtonName(std::uint64_t bit);
 // pad's buttons now; nullopt: not read). Any other mode: false.
 bool PushToTalkHeld(const Settings& s, bool key_held, std::optional<std::uint64_t> pad_now);
 // The chat's tip when voice chat is turned on (once a run): "Voice chat on:
-// open mic (on speakers use headphones, or push to talk in Settings)" (design-voice-linux P2: open mic's echo is
-// the speakers' sound coming back); "" when off.
+// open mic (change to push to talk in Settings)" (no headphones advice: open
+// mic has its echo cancel); "" when off.
 std::string TurnedOnTip(const Settings& s);
 // Local co-op with one game per player on this PC (design-voice-linux P2, owner question 3: voice only in game 1):
 // player 2 to 9's game has voice off for the run, whatever the kit's coop-options.ini or the settings rows say, so

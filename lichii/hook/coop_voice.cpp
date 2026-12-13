@@ -271,7 +271,7 @@ bool PushToTalkHeld(const Settings& s, bool key_held, std::optional<std::uint64_
 std::string TurnedOnTip(const Settings& s) {
     switch (s.mode) {
     case coop::voice::Mode::open_mic:
-        return "Voice chat on: open mic (on speakers use headphones, or push to talk in Settings)";
+        return "Voice chat on: open mic (change to push to talk in Settings)";
     case coop::voice::Mode::push_to_talk:
         return "Voice chat on: hold " + KeyName(s.key) + (s.pad != 0 ? " or " + PadButtonName(s.pad) : std::string()) +
                " to talk (change to open mic in Settings)";
