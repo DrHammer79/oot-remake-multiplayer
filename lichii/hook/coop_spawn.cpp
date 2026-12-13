@@ -3055,6 +3055,8 @@ public:
         TheDirector().SetScene(scene.value_or(std::string{}));
         TheDirector().SetInEvent(CoopObjects::LocalEvent());
         if (session == nullptr || !scene || scene->empty() || now_us == 0 || !Ready(system)) {
+            // Row 953 review: no walk, no count (a session's last count would stay in the solo line).
+            CoopBodyCount::Set(CoopBodyCount::Field::game_actors, 0);
             if (!scene || scene->empty()) {
                 TheDirector().SetOurLink(0);  // row 622: no scene, so our Link is not in the world (no stale actor)
             }
