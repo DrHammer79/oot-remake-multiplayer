@@ -176,3 +176,26 @@ TEST_CASE("mod world: mods_same and the Heroes vs Villains preflight") {
   CHECK(proto::hv_check_line(proto::kHvCheckModsDiffer, "Mika", false) == "Mika: mods differ from yours (Mods tab says which)");
   CHECK(proto::hv_check_line(proto::kHvCheckModsDiffer, "Mika", true) == "Your mods differ from the host's: open the Mods tab");
 }
+
+TEST_CASE("mod world: the setup's place (hv_place): read, written, kept by a preset, checked by the preflight") {
+  using namespace coop::protocol;
+  HvSettings s;
+  CHECK(s.place.empty());
+  bool listed = false;
+  for (const ModSetting& e : hv_setting_entries(s)) listed = listed || e.key == "hv_place";
+  CHECK(listed);  // (every key: the ini reads it by this list)
+  s.on = true;
+  for (const ModSetting& e : hv_wire_entries(s)) CHECK(e.key != "hv_place");  // the whole world: nothing sent
+  s.place = "ShadowTemple";
+  bool sent = false;
+  for (const ModSetting& e : hv_wire_entries(s)) sent = sent || (e.key == "hv_place" && e.value == "ShadowTemple");
+  CHECK(sent);
+  CHECK(hv_settings_of(hv_wire_entries(s)).place == "ShadowTemple");
+  CHECK(hv_preset(2, s).place == "ShadowTemple");
+  CHECK(hv_preset_of(s) == 0);  // (a place is no rule: still Casual)
+  HvPlayerFacts host;
+  host.host = true;
+  CHECK((hv_preflight({host}, false, 1, 0, "ShadowTemple").session & kHvSessionPlace) == 0);
+  CHECK((hv_preflight({host}, false, 1, 0, "").session & kHvSessionPlace) == 0);
+  CHECK((hv_preflight({host}, false, 1, 0, "Market_Child").session & kHvSessionPlace) != 0);
+}

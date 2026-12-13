@@ -19,6 +19,7 @@
 #include "coop_difficulty.h"
 #include "coop_hook.h"
 #include "coop_hv_mode.h"
+#include "coop_hv_place_game.h"
 #include "coop_hv_setup.h"
 #include "coop_hv_side_game.h"
 #include "coop_mod_share.h"
@@ -88,6 +89,9 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
             g.own_told.clear();
             g.view.self = event.kind == EventKind::disconnected ? 0 : client.player_number();
         }
+        // Phase 2's place move: a new session numbers its setups again; a reconnect keeps what was moved.
+        if (event.kind == EventKind::welcomed) CoopHvPlaceGame::OnWelcome();
+        if (event.kind == EventKind::disconnected) CoopHvPlaceGame::OnDisconnect();
         // Each connection: what this game's pack holds for the mode, so the host's page can check it.
         if (event.kind != EventKind::disconnected && !client.send(PackReport())) {
             LOG_WARNING(Core, "coop: hv setup: HV_READY not sent");
@@ -97,6 +101,7 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
     if (event.kind != EventKind::message) return;
     if (const auto* s = std::get_if<proto::HvSetup>(&event.message)) {
         CoopHvMode::OnSetup(*s);
+        CoopHvPlaceGame::OnSetup(*s);   // (Phase 2: a started setup's place, once per number)
         std::string line;
         {
             std::lock_guard lock(g.mutex);

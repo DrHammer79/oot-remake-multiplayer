@@ -183,7 +183,10 @@ HvResult HeroesVillains::set_settings(const HvSettings& wanted, std::uint64_t no
   }
   // design-hv-setup-menu-0144: "on" stages the mode; it is in force only once the host's Start passed (start()).
   wanted_ = wanted.on;
-  if (!wanted_) started_ = false;
+  if (!wanted_) {
+    started_ = false;
+    place_.clear();
+  }
   HvSettings s = wanted;
   s.on = wanted_ && started_;
   settings_ = s;
@@ -237,6 +240,7 @@ HvResult HeroesVillains::start(std::uint8_t flags, std::uint64_t now_us) {
   settings_.on = true;
   ++setup_number_;
   setup_flags_ = flags;
+  place_ = protocol::hv_place_ok(settings_.place) ? settings_.place : std::string();  // (the Session refused a bad one)
   for (auto& [n, p] : players_) {
     p.cooldown_until = 0;
     p.wants.reset();
@@ -256,6 +260,7 @@ HvResult HeroesVillains::stop(std::uint64_t now_us) {
   for (auto& [n, p] : players_) release(n, PossessReason::mode_off, 0, now_us, r);
   started_ = false;
   settings_.on = false;
+  place_.clear();
   phase_ = RoundPhase::none;
   winner_ = RoundWinner::none;
   tell_sides(r);
@@ -602,8 +607,9 @@ bool HeroesVillains::round_from(bool host, std::uint8_t phase, std::uint64_t now
     if (phase_ == RoundPhase::running) return true;
     if (villains() == 0) return false;  // none could join once it runs
     if (settings_.infection && villains() == players_.size()) return false;  // no Hero to take out
+    if (!place_.empty() && scene != place_) return false;  // a setup's place: its rounds are played there only
     round_settings_ = settings_;
-    area_ = settings_.round_area ? scene : std::string();
+    area_ = !place_.empty() ? place_ : settings_.round_area ? scene : std::string();
     phase_ = RoundPhase::running;
     winner_ = RoundWinner::none;
     round_end_us_ = now_us + std::uint64_t{settings_.round_min} * 60 * kSecondUs;
