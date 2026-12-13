@@ -901,8 +901,14 @@ public static class KitLocalWin32 {
     }
     // (the game's own Fullscreen request: WM_APP + 7, wParam 1 = full screen, 0 = window; v4 host/display.c:898, v3 display.c:577)
     public static bool FullScreen(IntPtr h, bool on) { return PostMessage(h, 0x8000 + 7, new IntPtr(on ? 1 : 0), IntPtr.Zero); }
-    // (the game's full screen has no caption: v4 host/posix/windows.h:554 reads it the same way)
-    public static bool Captionless(IntPtr h) { return (GetWindowLong(h, -16) & 0x00C00000) == 0; }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetProp(IntPtr h, string name);
+    // (the game's full screen is shown: no caption (plain) OR the window property "Longshot.FramedFullscreen" (framed: the
+    // caption's style bits stay, the frame has no area; the game removes the property when it leaves full screen). The
+    // game's own rule: Longshot host/fullscreen_style.h hos_fullscreen_shown + HOS_FS_FRAMED_PROP. No window: false.)
+    public static bool FullScreenShown(IntPtr h) {
+        if (h == IntPtr.Zero) return false;
+        return (GetWindowLong(h, -16) & 0x00C00000) == 0 || GetProp(h, "Longshot.FramedFullscreen") != IntPtr.Zero;
+    }
     // (the monitor the window is on: [left, top, right, bottom])
     public static int[] MonitorOf(IntPtr h) {
         IntPtr o = Aware();
@@ -1338,7 +1344,7 @@ function Get-KitLocalWindowOf([int]$ProcessId) { return [KitLocalWin32]::MainWin
 
 # @{ Full = in the game's full screen now; Monitor = [left, top, right, bottom] of the window's monitor }.
 function Get-KitLocalWindowState([IntPtr]$Handle) {
-    return @{ Full = ([KitLocalWin32]::FillsScreen($Handle) -and [KitLocalWin32]::Captionless($Handle)); Monitor = [KitLocalWin32]::MonitorOf($Handle) }
+    return @{ Full = ([KitLocalWin32]::FillsScreen($Handle) -and [KitLocalWin32]::FullScreenShown($Handle)); Monitor = [KitLocalWin32]::MonitorOf($Handle) }
 }
 
 # Out of the game's full screen; $true once it is a window again (within $Seconds).
@@ -1374,7 +1380,8 @@ function Set-KitLocalRunningWindow([int]$ProcessId, [int]$Player, [hashtable]$La
 }
 
 # The game's own full screen for a window already on its monitor (its Insert menu's Fullscreen row, WM_APP + 7: it fills
-# the window's monitor, display.c fullscreen_target). Confirmed within $Seconds: whole monitor and no caption. Not taken:
+# the window's monitor, display.c fullscreen_target). Confirmed within $Seconds: whole monitor and the game's full screen
+# shown (FullScreenShown: no caption or the framed property). Not taken:
 # the window stays filling the work area. Full screen on another monitor (R1: the player's saved Fullscreen monitor
 # wins over the window's): back to a window, placed again. Returns "window N full screen on monitor M: yes/no ...".
 function Set-KitLocalFullScreen([IntPtr]$Handle, $Slot, [int[]]$Rect, [int]$Player, [int]$Seconds = 5) {
@@ -1383,7 +1390,7 @@ function Set-KitLocalFullScreen([IntPtr]$Handle, $Slot, [int[]]$Rect, [int]$Play
     $until = (Get-Date).AddSeconds($Seconds); $fills = $false
     do {
         Start-Sleep -Milliseconds 250
-        $fills = [KitLocalWin32]::FillsScreen($Handle) -and [KitLocalWin32]::Captionless($Handle)
+        $fills = [KitLocalWin32]::FillsScreen($Handle) -and [KitLocalWin32]::FullScreenShown($Handle)
     } while (-not $fills -and (Get-Date) -lt $until)
     if (-not $fills) { return "$($head): no (the game did not go full screen in $Seconds s). It fills the monitor as a window; F11 in that game for full screen." }
     $r = [KitLocalWin32]::MonitorOf($Handle); $w = $Slot.Screen
