@@ -148,6 +148,7 @@
   {"name": "Squadala window mod copy (squadala_ui_mod.py) tests", "area": "tests", "run": ["python", "tools/tests/test_squadala_ui_mod.py", "-v"], "cost": 1.4},
   {"name": "Study tools tests (main reader, vtables, callers)", "area": "game_scan", "run": ["python", "tools/game_scan/tests/test_game_scan.py", "-v"], "cost": 2.4},
   {"name": "Game names file tests", "area": "game_scan", "run": ["python", "tools/game_scan/tests/test_game_names.py", "-v"], "cost": 1.0},
+  {"name": "Rogue base hits tests", "area": "game_scan", "run": ["python", "tools/game_scan/tests/test_rogue_base_hits.py", "-v"], "cost": 1.0},
   {"name": "MSBT reader tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_msbt.py", "-v"], "cost": 2.4},
   {"name": "ExeFS prototype NSO converter tests", "area": "switch_mod", "run": ["python", "tools/switch_mod/elf2nso_test.py", "-v"], "cost": 1.9},
   {"name": "ExeFS module lift check tests", "area": "switch_mod", "run": ["python", "tools/switch_mod/lift_check_test.py", "-v"], "cost": 2.6},
