@@ -468,6 +468,8 @@ public:
     // The current kind's reach (LockR of its camera_radius_m); kept until set again.
     void SetLockR(const LockReach& reach) { reach_ = reach; }
     bool HoldOn() const { return hold_.on; }
+    // The slope under the form: its height change per metre over its last 0.5 m walked (none: not walked yet).
+    std::optional<float> Slope() const { return slope_; }
     // fix-form-attack-direction-0141, before Begin (that Begin only): an aimed move plays: Link goes AimPlace along
     // 'yaw' instead of LeadPlace (none: LeadPlace, the form's facing, as before).
     void SetAim(std::optional<float> yaw) { aim_set_ = yaw; }
