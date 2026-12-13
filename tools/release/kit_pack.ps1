@@ -5,7 +5,6 @@
 # coopmenu\data). One missing from the kit stops the pack on the players' PCs (0.11.12 kit, db12ad12: no charsel\data,
 # FileNotFoundError on manifest.json). Dot-source kit_text.ps1 first (Copy-KitText).
 
-# Copies the tool from <Repo>\tools\puppet_pack into <Kit>\tools\puppet_pack; returns the module names copied.
 # The CMakeCache.txt of the build that made a DLL: in a folder above the DLL, else in -BuildDir (tools/dev/kit.ps1 passes
 # a staged copy of the module, which has no build above it). $null when neither has one.
 function Find-KitBuildCache([string]$Dll, [string]$BuildDir) {
@@ -23,6 +22,7 @@ function Write-KitShellText([string]$Path, [string[]]$Lines) {
     [IO.File]::WriteAllText($Path, (($Lines -join ([string][char]10)) + [string][char]10))
 }
 
+# Copies the tool from <Repo>\tools\puppet_pack into <Kit>\tools\puppet_pack; returns the module names copied.
 function Copy-KitPack([string]$Repo, [string]$Kit, [int]$Port) {
     $packTool = Join-Path $Repo 'tools\puppet_pack'
     # (the former emulator kit builder's list: its tests and the scene-placing test helper stay out), plus every module build.py imports.
