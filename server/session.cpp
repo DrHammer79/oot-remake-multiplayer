@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <random>
 #include <set>
 #include <utility>
 
@@ -97,6 +98,10 @@ std::uint64_t Stats::dropped() const {
 Session::Session(SessionConfig config)
     : config_(std::move(config)), pvp_(config_.pvp), party_wait_(config_.party_wait), dbno_(config_.dbno) {
   dbno_.set_by = 0;
+  // design-reset-fence-seq-0144: FLAG_LOAD's room, so a game's ack from another session (a server started again)
+  // is never taken for this one's.
+  std::random_device random;
+  while (room_id_ == 0) room_id_ = static_cast<std::uint32_t>(random());
   difficulty_ = lobby_difficulty();
   for (const std::string& id : config_.kept_bans) {
     if (id.rfind("k:", 0) == 0) banned_ids_.insert(id);   // (SessionConfig::kept_bans: keys only)
@@ -618,6 +623,10 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
     if (other == id || oc.state != State::joined || oc.status == 0) continue;
     send(id, kChannelSession, PlayerStatus{oc.number, oc.status});
   }
+  // design-reset-fence-seq-0144: the snapshot below has every host save load up to now, so this game starts acked
+  // at the last load number, and is told it (and the room) on the same channel first.
+  c.load_acked = load_seq_;
+  if (!c.parent) send(id, kChannelProgress, FlagLoad{room_id_, load_seq_});
   send_snapshot(id);
   // A host's load this rejoiner missed first (fix-rejoin-stale-save-0143 round 2): its FLAG_RESET comes before the
   // deaths below, so its game keeps them through that reset's clear (CoopBossBeaten::Record::MarkReset).
@@ -880,6 +889,10 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
   }
   if (std::holds_alternative<FlagState>(message) || std::holds_alternative<FlagReset>(message)) {
     on_flag_state(id, c, message, now_us);
+    return;
+  }
+  if (const auto* load = std::get_if<FlagLoad>(&message)) {
+    on_flag_load(c, *load);
     return;
   }
   if (std::holds_alternative<SaveAsk>(message) || std::holds_alternative<SavePart>(message)) {
@@ -1906,13 +1919,18 @@ void Session::on_join_partner(ConnectionId id, Connection& c, JoinPartner& j) {
 // To the host only, the host itself included: a host's own FLAG_SET comes
 // back to it, so its build answers every FLAG_SET the same way.
 void Session::on_flag_set(ConnectionId id, Connection& c, Message& message, std::uint64_t received_us) {
-  // Report 138 (4): just after the host's save load, a guest's change to a flag the reset set was most likely sent
-  // before that guest had the reset: its old value. Refused, so the save's value stands. Judged by when it reached
-  // us (received_us), not when it is handled: one that waited over its sender's rate (run_deferred) still came
-  // before. Never the host's own game (its seats included): its changes come after its own load, so they are the
-  // save's game going on.
+  // Report 138 (4), design-reset-fence-seq-0144: a guest's change to a flag a host save load set, made before that
+  // guest's game had the load (its old value), is refused, so the save's value stands. "Made before" is exact: the
+  // guest's game sends the load number back (FLAG_LOAD) in the frame that applied the FLAG_RESET, before that frame's
+  // FLAG_SET, on the same ordered channel (one that waited over its sender's rate waits in order too), so every entry
+  // that comes while the key's load number is above the game's ack was made from the game before the load. One made
+  // after it is the guest's own, kept at once. reset_fence_us only bounds the wait for an ack that never comes
+  // (counted: reset_fence_timed_out). Never the host's own game (its seats included): its changes come after its own
+  // load, so they are the save's game going on.
   const bool from_host_game = host_ && same_game(id, *host_);
-  if (!from_host_game && received_us < reset_fence_until_ && !reset_fence_.empty()) {
+  const auto parent = c.parent ? connections_.find(*c.parent) : connections_.end();
+  const std::uint32_t acked = parent != connections_.end() ? parent->second.load_acked : c.load_acked;
+  if (!from_host_game && acked < load_seq_ && !reset_fence_.empty()) {
     auto& entries = std::get<FlagSet>(message).flags;
     const std::size_t before = entries.size();
     // Each refused entry is answered with the group's value (the table's, which a host FLAG_STATE after the reset
@@ -1921,14 +1939,28 @@ void Session::on_flag_set(ConnectionId id, Connection& c, Message& message, std:
     // apart until the host next changed that flag. A change the sender's game still holds (a one-way flag it keeps,
     // a room setting it again) comes back and goes through once the fence is over.
     std::vector<FlagEntry> answer;
+    std::size_t timed_out = 0;
     std::erase_if(entries, [&](const FlagEntry& e) {
       if (e.kind == FlagKind::count_delta) return false;
       const auto it = reset_fence_.find(e.key);
-      if (it == reset_fence_.end() || it->second == e.value) return false;
+      if (it == reset_fence_.end() || it->second.value == e.value || it->second.load <= acked) return false;
+      if (received_us >= it->second.at_us + config_.reset_fence_us) {
+        ++timed_out;  // no ack within the bound: a lost one (an order break somewhere); the change goes on
+        return false;
+      }
       const auto kept = flags_.find(e.key);
-      answer.push_back(kept != flags_.end() ? kept->second : FlagEntry{e.key, e.kind, it->second});
+      answer.push_back(kept != flags_.end() ? kept->second : FlagEntry{e.key, e.kind, it->second.value});
       return true;
     });
+    if (timed_out != 0) {
+      stats_.reset_fence_timed_out += timed_out;
+      if (reset_fence_timeout_logged_.insert(c.number).second) {
+        log("player " + std::to_string(c.number) + ": no FLAG_LOAD for the host's save load (load " +
+            std::to_string(load_seq_) + ", acked " + std::to_string(acked) + ") within " +
+            std::to_string(config_.reset_fence_us / 1000) + " ms: " + std::to_string(timed_out) +
+            " flag change(s) let through unfenced (reset_fence_timed_out)");
+      }
+    }
     if (!answer.empty()) {
       stats_.reset_fenced += answer.size();
       stats_.reset_fence_answered += answer.size();
@@ -1936,8 +1968,8 @@ void Session::on_flag_set(ConnectionId id, Connection& c, Message& message, std:
       // Once per player and reset: a change its game holds comes back every round trip until the fence is over.
       if (reset_fence_logged_.insert(c.number).second) {
         log("player " + std::to_string(c.number) + ": " + std::to_string(before - entries.size()) +
-            " flag change(s) refused just after the host's save load (sent before its game had the reset; report "
-            "138), answered with the group's value");
+            " flag change(s) refused just after the host's save load (made before its game had the reset: no "
+            "FLAG_LOAD yet; report 138), answered with the group's value");
       }
     }
     if (entries.empty()) return;
@@ -1965,10 +1997,19 @@ void Session::on_flag_state(ConnectionId id, Connection& c, Message& message, st
   }
   // FLAG_RESET (the host's save load) is kept the same way: each value
   // replaces the table's, 0s included.
-  const auto& flags = std::holds_alternative<FlagReset>(message) ? std::get<FlagReset>(message).flags
-                                                                  : std::get<FlagState>(message).flags;
+  auto* reset = std::get_if<FlagReset>(&message);
+  if (reset && reset->load != 0) {  // design-reset-fence-seq-0144: the server gives the load number, never a game
+    ++stats_.flag_refused;
+    return;
+  }
+  const auto& flags = reset ? reset->flags : std::get<FlagState>(message).flags;
   for (const FlagEntry& e : flags) keep_flag(e);
-  if (std::holds_alternative<FlagReset>(message)) on_host_reset(flags, now_us);
+  if (reset) {
+    // One load number a message: each part of a long reset its own, so a guest's ack names the parts it applied.
+    reset->load = ++load_seq_;
+    c.load_acked = load_seq_;  // the host's game made it (a host that becomes a guest later is not fenced by it)
+    on_host_reset(flags, reset->load, now_us);
+  }
   set_sender(message, c.number);
   send_to_others(id, kChannelProgress, message);
   ++stats_.flag_relayed;
@@ -2015,15 +2056,31 @@ void Session::on_save(ConnectionId id, Connection& c, Message& message, std::uin
   ++stats_.relayed;
 }
 
-void Session::on_host_reset(const std::vector<FlagEntry>& flags, std::uint64_t now_us) {
+// design-reset-fence-seq-0144: a guest game's FLAG_LOAD, the highest load number its game has applied. Another room's
+// (a game still on a session this server had before) or a number not given yet is refused and counted.
+void Session::on_flag_load(Connection& c, const FlagLoad& load) {
+  Connection* game = &c;
+  if (c.parent) {
+    const auto it = connections_.find(*c.parent);
+    if (it == connections_.end()) return;
+    game = &it->second;
+  }
+  if (load.room != room_id_ || load.load > load_seq_) {
+    ++stats_.load_ack_refused;
+    return;
+  }
+  game->load_acked = std::max(game->load_acked, load.load);
+  ++stats_.load_acks;
+}
+
+void Session::on_host_reset(const std::vector<FlagEntry>& flags, std::uint32_t load, std::uint64_t now_us) {
   ++stats_.host_resets;
   last_host_load_us_ = now_us;   // (a rejoiner away since then is given it: resync_rejoiner)
   last_boss_alive_.reset();      // (the BOSS_ALIVE of this load comes after it)
-  reset_fence_.clear();
   reset_fence_logged_.clear();
+  reset_fence_timeout_logged_.clear();
   if (config_.reset_fence_us != 0) {
-    for (const FlagEntry& e : flags) reset_fence_[e.key] = e.value;
-    reset_fence_until_ = now_us + config_.reset_fence_us;
+    for (const FlagEntry& e : flags) reset_fence_[e.key] = ResetFence{load, e.value, now_us};
   }
   // Owners of session-wide kept state add their clear here (docs/flags.md, "Saves").
   world_.forget_kept();  // locked doors' kept breaks (docs/dungeon.md, "Locked doors")
@@ -2069,7 +2126,8 @@ void Session::resync_rejoiner(ConnectionId id, const Connection& c, std::uint64_
   for (const auto& entry : flags_) table.push_back(entry.second);
   for (std::size_t at = 0; at < table.size(); at += kMaxFlagEntries) {
     const auto end = table.begin() + static_cast<std::ptrdiff_t>(std::min(table.size(), at + kMaxFlagEntries));
-    send(id, kChannelProgress, FlagReset{host, {table.begin() + static_cast<std::ptrdiff_t>(at), end}});
+    // Its snapshot already made it acked at load_seq_: the same number, no new one (no other game is fenced by it).
+    send(id, kChannelProgress, FlagReset{host, {table.begin() + static_cast<std::ptrdiff_t>(at), end}, load_seq_});
   }
   if (last_boss_alive_) {
     BossAlive alive = *last_boss_alive_;
