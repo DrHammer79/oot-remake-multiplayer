@@ -1639,3 +1639,39 @@ TEST_CASE("form anchor: hv-link-never-shown: the old start (spirit shown at star
     Drain(g, spirit);
     CHECK(Shown(g) == CoopEnemyForms::BodyHide::kBits);
 }
+
+TEST_CASE("form anchor: hv-link-never-shown review: the possession's end never clears the spirit's direct no-hit") {
+    Mem g;
+    Lay(g);  // (no key: both entity bodies set directly)
+    Anchor forms([](const std::string&) {});
+    Anchor spirit([](const std::string&) {});
+    const auto run = [&](Anchor& a) {
+        std::vector<CoopPuppet::Call> calls;
+        for (int i = 0; i < 64; ++i) {
+            const auto c = a.Next(g);
+            if (!c) break;
+            calls.push_back(*c);
+            a.Answer(c->function == kMain + CoopBossNative::addr::kMalloc ? kBlock : 0);
+        }
+        return calls;
+    };
+    const auto frame = [&](std::uint64_t form, bool spirit_on, bool possessing) {
+        forms.Begin(g, kMain, kLink, form, {});
+        auto f = run(forms);
+        spirit.BeginHidden(g, kMain, kLink, SpiritHidesLink(spirit_on, true, possessing), spirit_on);
+        run(spirit);
+        return f;
+    };
+    frame(0, true, false);  // the spirit flies: it sets both bodies' no-hit, the game lands the flags
+    REQUIRE(spirit.EntityNoHitCount() == 2);
+    g.Put<std::uint64_t>(kEntity + addr::kBodyFlags, addr::kBodyNoHitBit);
+    g.Put<std::uint64_t>(kEntityPending + addr::kBodyFlags, addr::kBodyNoHitBit);
+    frame(0, false, true);  // started
+    const auto live = frame(kForm, false, true);
+    CHECK(NoHits(live, 1).empty());  // already no-hit (the spirit's): not the forms anchor's
+    CHECK(forms.EntityNoHitCount() == 0);
+    const auto end = frame(0, true, false);
+    CHECK(NoHits(end, 0).empty());  // the forms anchor's leave clears none of them
+    CHECK(spirit.EntityNoHitCount() == 2);
+    CHECK(spirit.Hidden());
+}
