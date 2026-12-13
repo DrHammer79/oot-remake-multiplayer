@@ -610,11 +610,13 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
     send_to_others(id, kChannelSession, LobbyMutes{c.number, flags});
   }
   send_snapshot(id);
+  // A host's load this rejoiner missed first (fix-rejoin-stale-save-0143 round 2): its FLAG_RESET comes before the
+  // deaths below, so its game keeps them through that reset's clear (CoopBossBeaten::Record::MarkReset).
+  if (away_since) resync_rejoiner(id, c, *away_since);
   // G2: the dungeon bosses the group beat this session (after the snapshot: the joiner's flags first).
   for (const auto& [room, beaten] : boss_beaten_) {
     send(id, kChannelSession, beaten);
   }
-  if (away_since) resync_rejoiner(id, c, *away_since);
   log("player " + std::to_string(c.number) + " joined: " + c.nickname + " (client: " + client_label(hello.build_id) + ")");
 }
 
@@ -865,7 +867,7 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     return;
   }
   if (std::holds_alternative<SaveAsk>(message) || std::holds_alternative<SavePart>(message)) {
-    on_save(id, c, message);
+    on_save(id, c, message, now_us);
     return;
   }
   if (const auto* part = std::get_if<FlagSnapshot>(&message)) {
@@ -1913,7 +1915,7 @@ void Session::on_flag_state(ConnectionId id, Connection& c, Message& message, st
 // The host's save (docs/protocol.md, "Save transfer"). SAVE_ASK goes to the
 // host only; SAVE_PART comes from the host only and goes to the player it
 // names, or to every other player.
-void Session::on_save(ConnectionId id, Connection& c, Message& message) {
+void Session::on_save(ConnectionId id, Connection& c, Message& message, std::uint64_t now_us) {
   if (std::holds_alternative<SaveAsk>(message)) {
     if (!host_ || id == *host_) {
       ++stats_.save_refused;
@@ -1930,6 +1932,11 @@ void Session::on_save(ConnectionId id, Connection& c, Message& message) {
     return;
   }
   const std::uint8_t to = std::get<SavePart>(message).to_player;
+  // The host's save load sent to every guest, also a kept load (row 360: no FLAG_RESET, the group's progress in
+  // that save): a rejoiner away then asks for it (resync_rejoiner).
+  if (const auto& part = std::get<SavePart>(message); to == 0 && part.reason == SaveReason::host_load && part.index == 0) {
+    last_host_save_us_ = now_us;
+  }
   set_sender(message, c.number);
   if (to == 0) {
     send_to_others(id, kChannelSession, message);
@@ -1975,10 +1982,22 @@ void Session::on_host_reset(const std::vector<FlagEntry>& flags, std::uint64_t n
 // game drops the bosses, locked doors and key counts kept since that save, as theirs did), the load's BOSS_ALIVE,
 // and a SAVE_ASK in its name, as Resync from host asks: the save waits for its title, where the next load is the
 // host's. Not in race mode (each game its own save), not to the host, not without a load since it was last heard.
+// Round 2: the BOSS_ALIVE has the bosses the group beat since that load (boss_beaten_, told right after) as beaten:
+// the players in then took those deaths after it, so no rewind. A kept load (row 360: no FLAG_RESET, only the
+// host's save to every guest) is made up by the SAVE_ASK alone: the table is the group's anyway.
 void Session::resync_rejoiner(ConnectionId id, const Connection& c, std::uint64_t away_since) {
   if (race_ || !host_ || *host_ == id || c.parent) return;
-  if (last_host_load_us_ == 0 || last_host_load_us_ + kLoadMissedMarginUs < away_since) return;
+  const auto missed = [&](std::uint64_t at) { return at != 0 && at + kLoadMissedMarginUs >= away_since; };
+  const bool reset = missed(last_host_load_us_);
+  if (!reset && !missed(last_host_save_us_)) return;
   ++stats_.rejoin_load_resyncs;
+  if (!reset) {
+    send(*host_, kChannelSession, SaveAsk{c.number});
+    ++stats_.save_asks;
+    log("player " + std::to_string(c.number) + " rejoins after the host loaded a save behind the group (kept): the "
+        "host's save asked for it");
+    return;
+  }
   const std::uint8_t host = connections_.at(*host_).number;
   std::vector<FlagEntry> table;
   table.reserve(flags_.size());
@@ -1987,7 +2006,13 @@ void Session::resync_rejoiner(ConnectionId id, const Connection& c, std::uint64_
     const auto end = table.begin() + static_cast<std::ptrdiff_t>(std::min(table.size(), at + kMaxFlagEntries));
     send(id, kChannelProgress, FlagReset{host, {table.begin() + static_cast<std::ptrdiff_t>(at), end}});
   }
-  if (last_boss_alive_) send(id, kChannelProgress, *last_boss_alive_);
+  if (last_boss_alive_) {
+    BossAlive alive = *last_boss_alive_;
+    for (const auto& [key, beaten] : boss_beaten_) {
+      if (key.first < 16) alive.alive = static_cast<std::uint16_t>(alive.alive & ~(1u << key.first));
+    }
+    send(id, kChannelProgress, alive);
+  }
   send(*host_, kChannelSession, SaveAsk{c.number});
   ++stats_.save_asks;
   log("player " + std::to_string(c.number) + " rejoins after the host loaded a save: given that load (" +
@@ -4807,6 +4832,7 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
     ledger_forget();
     departed_.clear();     // (a new group: no load to make up)
     last_host_load_us_ = 0;
+    last_host_save_us_ = 0;
     last_boss_alive_.reset();
   } else if (host_ == id) {
     // The remaining player in the session longest takes over. Everyone is

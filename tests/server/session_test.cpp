@@ -1669,6 +1669,66 @@ TEST_CASE("rejoin after a host's save load: the rejoiner gets that load, the hos
   CHECK(messages_of<FlagReset>(h, 1).empty());
 }
 
+TEST_CASE("rejoin after a host load and a boss beaten since: BOSS_ALIVE has it beaten, its death after the reset") {
+  // fix-rejoin-stale-save-0143 round 2: the rejoiner's game keeps the boss the group beat after the load.
+  Harness h;
+  zelda_drops(h);
+  h.receive(1, FlagReset{0, {flag(5, 0)}}, kChannelProgress);   // the host loads a save: Gohma (0) and 1 alive
+  h.receive(1, BossAlive{0, 0x0003, 0x0003}, kChannelProgress);
+  h.receive(1, BossScene{0, "InsideTheDekuTree", 0, BossSceneKind::outro_start, {}}, kChannelSession);  // beaten again
+  h.clear();
+  auto msgs = rejoin_on(h, 9, "Zelda", kHomePc, token_of(h, 2));
+  CHECK(messages_of<BossAlive>(h, 9) == std::vector<BossAlive>{BossAlive{1, 0x0003, 0x0002}});
+  std::size_t reset_at = msgs.size(), death_at = msgs.size();
+  for (std::size_t i = 0; i < msgs.size(); ++i) {
+    if (std::holds_alternative<FlagReset>(msgs[i].message) && reset_at == msgs.size()) reset_at = i;
+    if (const auto* d = std::get_if<BossScene>(&msgs[i].message); d && d->boss == 0 && d->kind == BossSceneKind::outro_end) {
+      death_at = i;
+    }
+  }
+  REQUIRE(reset_at < msgs.size());
+  REQUIRE(death_at < msgs.size());
+  CHECK(reset_at < death_at);   // told after the load it missed: its game keeps it (Record::MarkReset)
+  // The players in during the load are sent nothing again.
+  CHECK(messages_of<BossAlive>(h, 1).empty());
+}
+
+TEST_CASE("rejoin after a kept host load (row 360, no FLAG_RESET): the host's save is asked for it, nothing reset") {
+  Harness h;
+  zelda_drops(h);
+  SavePart part;
+  part.to_player = 0;   // every guest: the host's save for its load
+  part.transfer_id = 7;
+  part.reason = SaveReason::host_load;
+  part.total_size = 3;
+  part.crc32 = 0x1234;
+  part.data = {1, 2, 3};
+  h.receive(1, part, kChannelSession);
+  h.clear();
+  rejoin_on(h, 9, "Zelda", kHomePc, token_of(h, 2));
+  CHECK(messages_of<FlagReset>(h, 9).empty());
+  CHECK(messages_of<BossAlive>(h, 9).empty());
+  CHECK(messages_of<SaveAsk>(h, 1) == std::vector<SaveAsk>{SaveAsk{2}});
+  CHECK(h.session.stats().rejoin_load_resyncs == 1);
+}
+
+TEST_CASE("rejoin after the host sent its save to one asker only: nothing made up") {
+  Harness h;
+  zelda_drops(h);
+  SavePart part;
+  part.to_player = 0;
+  part.transfer_id = 7;
+  part.reason = SaveReason::join;   // a join's save, not a load
+  part.total_size = 3;
+  part.crc32 = 0x1234;
+  part.data = {1, 2, 3};
+  h.receive(1, part, kChannelSession);
+  h.clear();
+  rejoin_on(h, 9, "Zelda", kHomePc, token_of(h, 2));
+  CHECK(messages_of<SaveAsk>(h, 1).empty());
+  CHECK(h.session.stats().rejoin_load_resyncs == 0);
+}
+
 TEST_CASE("rejoin with no host load while away: a stay as before, nothing made up") {
   Harness h;
   h.join(1, "Link", kOtherPc);
