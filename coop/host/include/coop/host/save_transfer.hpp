@@ -404,12 +404,6 @@ std::filesystem::path own_dir_of(const std::filesystem::path& coop_dir);
 inline constexpr std::string_view kTrialSuffix = "-trial";
 bool is_trial_dir(const std::filesystem::path& dir);
 std::filesystem::path trial_dir_of(const std::filesystem::path& dir);
-// The trial folder emptied of its slot_NN folders and 'slot' written whole into slot_00 (slot_00.part, then renamed),
-// so the folder holds exactly one slot: the title's Continue loads it. option.sav and account.sav are copied in from
-// 'own_dir' when the trial folder has none. Refuses (not_coop) any folder that is not a trial folder, or 'own_dir'
-// itself. Call only while the trial folder is NOT mounted (Longshot plays a work copy made at the mount).
-WriteResult write_trial_save(const std::filesystem::path& trial_dir, const SaveSlot& slot,
-                             const std::filesystem::path& own_dir);
 
 // The first multiplayer saves (the hook's solo/multiplayer save sets, coop_save ChooseSaveSet): `from` copied whole
 // to `to`. The copy goes to `to` + ".part" and is renamed to `to` only once it is complete, so a failed copy never
@@ -445,6 +439,12 @@ enum class WriteResult {
 WriteResult write_coop_save(const std::filesystem::path& coop_dir, const SaveSlot& slot,
                             const std::filesystem::path& own_dir, int* own_kept = nullptr,
                             const std::function<void(std::vector<std::uint8_t>&)>& fix = {});
+// The trial folder emptied of its slot_NN folders and 'slot' written whole into slot_00 (slot_00.part, then renamed),
+// so the folder holds exactly one slot: the title's Continue loads it. option.sav and account.sav are copied in from
+// 'own_dir' when the trial folder has none. Refuses (not_coop) any folder that is not a trial folder, or 'own_dir'
+// itself. Call only while the trial folder is NOT mounted (Longshot plays a work copy made at the mount).
+WriteResult write_trial_save(const std::filesystem::path& trial_dir, const SaveSlot& slot,
+                             const std::filesystem::path& own_dir);
 
 // Which save folder a game plays from (issue 167). Never from coop.ini's address: an invite join is 127.0.0.1
 // (the join helper) and an old address may be a friend's while this player now hosts.
