@@ -123,6 +123,7 @@
 #include "coop_story.h"
 #include "coop_quests.h"
 #include "coop_eye_switch.h"
+#include "coop_event_keep.h"
 #include "coop_live_events.h"
 #include "coop_local_game.h"
 #include "coop_local_net.h"
@@ -1042,14 +1043,30 @@ public:
             if (const auto* e = std::get_if<coop::protocol::DungeonEvent>(&event.message)) {
                 std::lock_guard lock(dungeon_events_mutex_);
                 // A story cutscene's start (coop_shared_scenes.h) has its own queue.
-                auto& in = CoopSharedScenes::IsStory(e->name) ? story_events_in_ : dungeon_events_in_;
-                if (in.size() < 16) {
-                    in.push_back(*e);
+                // fix-event-start-lost-0143: during a long load no frame takes them; the newest start per scene and
+                // name is kept (a repeat replaces its older one), a full queue loses its oldest, counted and logged
+                // once per burst.
+                const bool story = CoopSharedScenes::IsStory(e->name);
+                auto& in = story ? story_events_in_ : dungeon_events_in_;
+                auto& drops = story ? story_drops_ : dungeon_drops_;
+                if (CoopEventKeep::PushNewest(in, *e, kStartQueueCap,
+                                              [](const auto& a, const auto& b) {
+                                                  return a.scene == b.scene && a.name == b.name;
+                                              }) &&
+                    drops.Dropped()) {
+                    LOG_INFO(Core, "coop: {}: {} others' starts wait untaken (a long load?): the oldest are dropped "
+                                   "(counted until the game takes them)",
+                             story ? "cutscene" : "dungeon", kStartQueueCap);
                 }
             } else if (const auto* end = std::get_if<coop::protocol::StoryEnd>(&event.message)) {
                 std::lock_guard lock(dungeon_events_mutex_);  // story-skip-together: taken by SharedScenes
-                if (story_ends_in_.size() < 16) {
-                    story_ends_in_.push_back(*end);
+                if (CoopEventKeep::PushNewest(story_ends_in_, *end, kStartQueueCap,
+                                              [](const auto& a, const auto& b) {
+                                                  return a.player_number == b.player_number && a.name == b.name;
+                                              }) &&
+                    ends_drops_.Dropped()) {
+                    LOG_INFO(Core, "coop: cutscene: {} others' story ends wait untaken (a long load?): the oldest are "
+                                   "dropped (counted until the game takes them)", kStartQueueCap);
                 }
             }
         }
@@ -1511,6 +1528,8 @@ public:
             const bool title = start_source_.NoScene(scene_loaded);
             if (story_source_.NoScene(scene_loaded) || title) {
                 LOG_INFO(Core, "coop: live events: the title: the game's earlier event requests are forgotten");
+                dungeon_kept_.Clear();  // fix-event-start-lost-0143: nor are its starts kept
+                story_kept_.Clear();
             }
             if (sources_reset_.exchange(false)) {
                 start_source_.Reset();
@@ -1535,6 +1554,8 @@ public:
             lent_keys_.forget();  // dungeon-sync-b: the save has its own key counts
             start_source_.Reset();  // deku-sync-fix: what the game asked before the load is not ours now
             story_source_.Reset();
+            dungeon_kept_.Clear();  // fix-event-start-lost-0143: a start kept from before the load is not ours now
+            story_kept_.Clear();
             coop::host::map_drop_log().game_reset("save load seen (" + std::to_string(report.save_load_flags) +
                                                   " flags back)");
         }
@@ -1547,6 +1568,7 @@ public:
             {
                 std::lock_guard lock(dungeon_events_mutex_);
                 got.swap(dungeon_events_in_);
+                LogDrained(dungeon_drops_, "dungeon", "starts");
             }
             for (const auto& e : got) {
                 if (e.scene == hold_scene_ &&
@@ -1582,18 +1604,31 @@ public:
                     coop::protocol::DungeonEvent e;
                     e.scene = hold_scene_;
                     e.name = *found;
+                    bool sent = false;
+                    bool keep = false;
                     session_->with_client([&](coop::net::Client& c) {
-                        const bool sent = c.send(coop::protocol::Message{e});
+                        sent = c.send(coop::protocol::Message{e});
+                        keep = !sent && Rejoining(c);
                         LOG_INFO(Core, "coop: dungeon: our game started the event {}: {}", *found,
-                                 sent ? "sent to the others" : "not sent");
+                                 sent ? "sent to the others"
+                                      : keep ? "not sent (reconnecting): kept until we are back" : "not sent");
                         return 0;
                     });
+                    if (keep) {  // fix-event-start-lost-0143 (race mode: send() is true, nothing kept)
+                        dungeon_kept_.Keep(hold_scene_, *found, CoopEvery::NowUs(), running_now);
+                    }
                 }
             }
+            // fix-event-start-lost-0143: a start of ours not sent (a short reconnect) goes out once we are back, only
+            // while its event still runs in this scene and for at most CoopEventKeep::kMaxAgeUs.
+            SendKept(dungeon_kept_, view.scene.value_or(std::string()), running_now, "dungeon", "event",
+                     [](const std::string&) {});
         }
         if (!(hold && live_events_)) {
             std::lock_guard lock(dungeon_events_mutex_);
             dungeon_events_in_.clear();  // nothing takes them now: none applied late
+            LogDrained(dungeon_drops_, "dungeon", "starts");
+            dungeon_kept_.Clear();  // fix-event-start-lost-0143: no hold (co-op idle, solo): nothing of ours waits
             result_held_events_.clear();  // co-op idle or no hold: nothing of others waits (row 336 clock stops)
         }
         if (shared_scenes_) {
@@ -4200,6 +4235,64 @@ private:
     std::vector<coop::protocol::DungeonEvent> story_events_in_;  // under dungeon_events_mutex_  // deku-dungeon-2: our own gimmick event starts
     std::mutex dungeon_events_mutex_;         // DUNGEON_EVENT from the network thread
     std::vector<coop::protocol::DungeonEvent> dungeon_events_in_;
+    // fix-event-start-lost-0143: the queues above keep the newest kStartQueueCap (the network thread's drops counted
+    // per burst, under dungeon_events_mutex_); our own starts not sent wait in the keepers (game frame only).
+    static constexpr std::size_t kStartQueueCap = 16;
+    CoopEventKeep::BurstDrops dungeon_drops_, story_drops_, ends_drops_;
+    CoopEventKeep::Keeper dungeon_kept_, story_kept_;
+    // Under dungeon_events_mutex_: a burst of drops on "drops" ends as the frame takes its queue; its count logged.
+    static void LogDrained(CoopEventKeep::BurstDrops& drops, const char* topic, const char* what) {
+        if (const auto n = drops.Drained(); n != 0) {
+            LOG_INFO(Core, "coop: {}: {} of the others' {} were dropped before the game took them", topic, n, what);
+        }
+    }
+    // Review of fix-event-start-lost-0143: a start not sent is kept only while a session we were welcomed in
+    // reconnects; not co-op idle, a first join, a refusal, a stop, nor a send refused while connected.
+    bool Rejoining(const coop::net::Client& c) const {
+        const auto s = c.state();
+        return welcomed_once_ && (s == coop::net::State::connecting || s == coop::net::State::handshaking ||
+                                  s == coop::net::State::waiting_retry);
+    }
+    // Once a frame: a kept start of ours (not connected when it began) sent now that we are back, or dropped.
+    template <typename OnSent>
+    void SendKept(CoopEventKeep::Keeper& keeper, const std::string& scene, bool running, const char* topic,
+                  const char* what, OnSent&& on_sent) {
+        if (keeper.Empty()) {
+            return;
+        }
+        bool gone = false;  // left, refused or idle: no session to come back to
+        session_->with_client([&](coop::net::Client& c) {
+            gone = !Rejoining(c) && c.state() != coop::net::State::connected;
+            return 0;
+        });
+        if (gone) {
+            LOG_INFO(Core, "coop: {}: {} kept start(s) of ours dropped: co-op stopped", topic, keeper.Size());
+            keeper.Clear();
+            return;
+        }
+        keeper.Frame(
+            scene, running, CoopEvery::NowUs(),
+            [&](const CoopEventKeep::Kept& k) {
+                coop::protocol::DungeonEvent e;
+                e.scene = k.scene;
+                e.name = k.name;
+                bool sent = false;
+                session_->with_client([&](coop::net::Client& c) {
+                    sent = c.send(coop::protocol::Message{e});
+                    return 0;
+                });
+                if (sent) {
+                    LOG_INFO(Core, "coop: {}: our {} {} (begun while not connected, still running): sent now we "
+                                   "are back", topic, what, k.name);
+                    on_sent(k.name);
+                }
+                return sent;
+            },
+            [&](const CoopEventKeep::Kept& k, CoopEventKeep::Drop why) {
+                LOG_INFO(Core, "coop: {}: our {} {} begun while not connected: not sent ({})", topic, what, k.name,
+                         CoopEventKeep::DropText(why));
+            });
+    }
     static bool ReadGuest(void* context, std::uint64_t address, void* out, std::size_t size) {
         return static_cast<EmulatorMemory*>(context)->read(
             address, std::span<std::uint8_t>(static_cast<std::uint8_t*>(out), size));
@@ -4256,6 +4349,8 @@ private:
             std::lock_guard lock(dungeon_events_mutex_);
             got.swap(story_events_in_);
             ends.swap(story_ends_in_);
+            LogDrained(story_drops_, "cutscene", "starts");
+            LogDrained(ends_drops_, "cutscene", "story ends");
         }
         const std::uint64_t now_us = CoopEvery::NowUs();
         if (!got.empty()) {
@@ -4350,17 +4445,26 @@ private:
                 e.scene = here.scene;
                 e.name = *found;
                 bool sent = false;
+                bool keep = false;
                 session_->with_client([&](coop::net::Client& c) {
                     sent = c.send(proto::Message{e});
+                    keep = !sent && Rejoining(c);
                     LOG_INFO(Core, "coop: cutscene: our game started the story cutscene {}: {}", *found,
-                             sent ? "sent to the others in this scene" : "not sent");
+                             sent ? "sent to the others in this scene"
+                                  : keep ? "not sent (reconnecting): kept until we are back" : "not sent");
                     return 0;
                 });
                 if (sent) {
                     skip_together_.Sent(*found, now_us);  // its end goes to them too (STORY_END)
+                } else if (keep) {  // fix-event-start-lost-0143 (race mode: send() is true, nothing kept)
+                    story_kept_.Keep(here.scene, *found, CoopEvery::NowUs(), running);
                 }
             }
         }
+        // fix-event-start-lost-0143: our story start not sent (a short reconnect) goes out once we are back, while it
+        // still runs in this scene (at most CoopEventKeep::kMaxAgeUs); its end then goes too (STORY_END, as above).
+        SendKept(story_kept_, here.scene, running, "cutscene", "story cutscene",
+                 [&](const std::string& n) { skip_together_.Sent(n, now_us); });
         const auto name = shared_joiner_.Next(
             here,
             [&](const std::string& n) {
