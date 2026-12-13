@@ -89,6 +89,12 @@ try {
     $r = Run-Kit @('-Candidate', $a, '-Ninja', $nOk, '-Gh', $ghNone, '-NoLinux', '-Tag', 'v1.2.3')
     Check '-Tag on outputs without a version slot refused (exit 2)' ($r.code -eq 2 -and $r.out -match 'no co-op version slot') $r.out
 
+    # make_kit_hookshot.ps1 reads the build's options (enemy forms) for a staged module too
+    . (Join-Path (Split-Path -Parent (Split-Path -Parent $kit)) 'release\kit_pack.ps1')
+    $stagedDll = Join-Path $out 'bin\windows\hookshot_coop.dll'
+    Check 'a staged module takes -BuildDir''s CMakeCache' ((Find-KitBuildCache $stagedDll $build) -eq (Join-Path $build 'CMakeCache.txt'))
+    Check 'a module in its build takes that build''s CMakeCache' ((Find-KitBuildCache (Join-Path $build 'hookshot\hookshot_coop.dll') $t) -eq (Join-Path $build 'CMakeCache.txt'))
+
     Set-Content -LiteralPath (Join-Path $repo 'a.txt') 'dirty'
     $r = Run-Kit @('-Candidate', $a, '-Ninja', $nOk, '-Gh', $ghNone, '-NoLinux')
     Check 'uncommitted changes in the worktree refused (exit 2)' ($r.code -eq 2 -and $r.out -match 'uncommitted changes') $r.out
