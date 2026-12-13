@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <mutex>
 #include <optional>
+#include <random>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -19,7 +20,10 @@
 #include "coop_hook.h"
 #include "coop_objects.h"
 #include "coop_pause_tab.h"
+#include "coop_local_game.h"
+#include "coop_race_mode.h"
 #include "coop_rogue_kit.h"
+#include "coop_rogue_run.h"
 #include "coop_save.h"
 #include "coop_teleport_game.h"
 #include "coop_testinput.h"
@@ -54,10 +58,17 @@ struct State {
     int frames = 0;
     bool said_press = false;
     std::string scene;
+    bool run = false;   // (P1a) a step of the run's trip, not a dev command's
 };
 
 std::mutex g_mutex;
 State g_state;
+// The run (design-rogue-core 4.1; P1a: solo, our game owns it) and what the frame step last said of it.
+CoopRogue::Run g_run;
+bool g_in_arena = false;          // our trip reached the arena (trial_me phase in_arena)
+CoopRogue::RunState g_said_state = CoopRogue::RunState::idle;
+std::uint16_t g_said_wave = 0;
+int g_said_count = 0;             // the countdown's last number said (3, 2, 1)
 
 std::uint64_t NowMs() {
     return static_cast<std::uint64_t>(
@@ -80,9 +91,31 @@ std::optional<fs::file_time_type> WriteTime(const std::string& slot_dir) {
 
 bool InGame(CoopHook::MapView& v) { return !CoopSave::TitleUp() && CoopHook::CurrentMapView(v); }
 
+void Back(State& s);
+void RunHome();
+
+// A trip step failed. A run's trip: cancelled (idle at once) while the run file is not mounted; once it is, the run
+// ends and the trip home starts (design 6 P1a fallback: "ToTitle gives up -> run cancelled with a line, state idle").
 void Abort(State& s, const std::string& why) {
     Say(why);
+    const bool run = s.run;
+    const std::string own = s.own_dir;
     s = State{};
+    if (!run || g_run.Idle()) return;
+    if (CoopSave::TrialOn()) {
+        Say("the run ends: back to your story file.");
+        if (g_run.State() != CoopRogue::RunState::leaving) g_run.End(NowMs());
+        Back(s);
+        s.run = true;
+        return;
+    }
+    Say("the run is cancelled.");
+    if (!own.empty()) {
+        std::error_code ec;
+        fs::remove(CoopRogue::MarkerPath(own), ec);   // (nothing was mounted: the story folder never left)
+    }
+    g_run.Cancel();
+    g_in_arena = false;
 }
 
 std::string_view Trim(std::string_view s) {
@@ -206,26 +239,51 @@ void KitIn(State& s) {
         hearts = buf;
     }
     Log("run file in: " + std::to_string(s.kit_values) + " kit values, hearts " + hearts);
+    if (!s.run) {
+        s = State{};
+        return;
+    }
+    // (the run's trip: on to the arena, the game's own map change)
+    const std::string scene(CoopRogue::ArenaName(g_run.Now(NowMs()).arena));
+    if (const std::string why = CoopTestInput::WarpProblem(scene, ""); !why.empty()) return Abort(s, why);
+    if (!CoopTeleport::MapChange(scene, "")) return Abort(s, "the map change to the arena cannot be asked");
+    const std::string own = s.own_dir;
     s = State{};
+    s.run = true;
+    s.own_dir = own;
+    s.step = Step::arena;
+    s.scene = scene;
+    s.t0 = NowMs();
+    s.until = s.t0 + kArenaWaitMs;
+    Log("run: arena " + scene + " asked");
 }
 
 void ArenaStep(State& s, std::uint64_t now) {
     CoopHook::MapView v;
     if (InGame(v) && v.scene == s.scene) {
         Log("arena " + s.scene + " age " + (v.adult ? "adult" : "child") + " in");
+        if (s.run) g_in_arena = true;   // (trial_me phase in_arena: the gather's count)
         s = State{};
     } else if (now > s.until) {
         Abort(s, "the arena " + s.scene + " was not reached in " + std::to_string(kArenaWaitMs / 1000) + " s");
     }
 }
 
+// The trip home failed: the run is left idle (the line says where the game stays; /trial back tries again).
+void BackFailed(State& s, const std::string& why) {
+    const bool run = s.run;
+    Say(why + (run ? ": /trial back tries again" : ""));
+    s = State{};
+    if (run) RunHome();
+}
+
 void BackToTitle(State& s, std::uint64_t now) {
     if (!CoopSave::TitleUp()) {
-        if (now > s.until) Abort(s, "the game did not go to its title: still on the run file");
+        if (now > s.until) BackFailed(s, "the game did not go to its title: still on the run file");
         return;
     }
     if (!CoopSave::SetTrial(false)) {
-        if (now > s.until) Abort(s, "the story folder could not be mounted again: still on the run file");
+        if (now > s.until) BackFailed(s, "the story folder could not be mounted again: still on the run file");
         return;
     }
     const fs::path own = save::own_dir_of(fs::path(CoopSave::FolderNow()));
@@ -246,7 +304,109 @@ void BackToTitle(State& s, std::uint64_t now) {
         Log("back: no marker at " + marker.string() + ": nothing to compare");
     }
     CoopTitle::LoadHostSaveOnTitle(false, true);
+    if (s.run) RunHome();
     s = State{};
+}
+
+// ---- the run (P1a: solo; design 4.1) ----
+
+void RunHome() {
+    g_run.Home();
+    g_in_arena = false;
+    Log("run: idle");
+}
+
+std::uint32_t NewRunId() {
+    static std::random_device rd;
+    std::uint32_t id = rd();
+    return id == 0 ? 1 : id;
+}
+
+std::uint64_t NewSeed() {
+    static std::random_device rd;
+    return (static_cast<std::uint64_t>(rd()) << 32) | rd();
+}
+
+void StartRun(State& s) {
+    CoopRogue::StartAsk a;
+    a.run = g_run.State();
+    a.folder_switch = !CoopSave::FolderNow().empty();
+    a.session = CoopSave::SessionLive();
+    a.host = a.session;   // (P1a: solo only, refused below; a guest's refusal and a session's run: P1b/P1d)
+    a.race = CoopRaceMode::InForce();
+    a.split_seat = CoopLocalGame::HasSeats();
+    a.file = !CoopSave::PlayedSlotDir().empty();
+    // (Heroes vs Villains, a randomizer seed, an event/boss fight: P1b's refusals)
+    if (const std::string why = CoopRogue::StartProblem(a); !why.empty()) return Say(why);
+    if (a.session) return Say("solo only in this version (no Host/Join).");
+    Kit(s);   // the trip to the arena: autosave, title, run file (its own refusals said there)
+    if (s.step != Step::kit_saving) return;
+    s.run = true;
+    const std::uint64_t now = NowMs();
+    g_run.Start(now, NewRunId(), NewSeed(), 0, CoopRogue::kFlagSoloPause);
+    g_in_arena = false;
+    g_said_state = CoopRogue::RunState::gather;
+    g_said_wave = 0;
+    g_said_count = 0;
+    CoopHook::LocalNotice("Trial of Courage: saving, then the title screen.");
+    const auto r = g_run.Now(now);
+    Log("run: start (run " + std::to_string(r.run_id) + ", arena " + std::string(CoopRogue::ArenaName(r.arena)) +
+        "): gather");
+}
+
+void EndRun(State& s) {
+    if (g_run.Idle()) return Say("no run is on.");
+    if (g_run.State() == CoopRogue::RunState::leaving) return Say("on the way back already.");
+    // (mid-trip only where the trip can be left: the title waiting for Continue, or nothing under way)
+    if (s.step != Step::idle && s.step != Step::kit_loading) return Say("wait: the trip to the arena is under way.");
+    g_run.End(NowMs());
+    Log("run: end asked: leaving");
+    if (s.step == Step::kit_loading) {   // (on the title with the run file mounted: straight home)
+        Back(s);
+        s.run = true;
+    }
+}
+
+// Each frame with a run on (under g_mutex): the owner's timed steps, the lines, the trip home.
+void RunFrame(State& s, std::uint64_t now) {
+    using RS = CoopRogue::RunState;
+    if (g_run.Idle()) return;
+    // A hand quit to the title mid-run (no trip of ours): the run ends (design 4.4).
+    if (s.step == Step::idle && g_run.State() != RS::leaving && g_run.State() != RS::gather && CoopSave::TrialOn() &&
+        CoopSave::TitleUp()) {
+        Log("run: the title came up with no trip of ours: the run ends");
+        g_run.End(now);
+    }
+    g_run.Tick(now, CoopRogue::Party{1, g_in_arena ? 1 : 0});
+    const auto r = g_run.Now(now);
+    if (r.state != g_said_state) {
+        Log(std::string("run: ") + CoopRogue::StateName(r.state) + " (wave " + std::to_string(r.wave) + ", " +
+            std::to_string(r.elapsed_ms) + " ms)");
+        if (r.state == RS::countdown) CoopHook::LocalNotice("Trial of Courage: get ready!");
+        if (r.state == RS::leaving) CoopHook::LocalNotice("Trial of Courage: the run ends: back to your story file.");
+        g_said_state = r.state;
+        g_said_count = 0;
+    }
+    if (r.state == RS::countdown) {
+        const int n = static_cast<int>((r.state_left_ms + 999) / 1000);   // (5 s: 3, 2, 1 said)
+        if (n >= 1 && n <= 3 && n != g_said_count) {
+            g_said_count = n;
+            CoopHook::LocalNotice(std::to_string(n));
+        }
+    }
+    if (r.state == RS::waves && r.wave != g_said_wave) {
+        g_said_wave = r.wave;
+        CoopHook::LocalNotice("Wave " + std::to_string(r.wave));
+        Log("run: wave " + std::to_string(r.wave));
+    }
+    if (r.state == RS::leaving && s.step == Step::idle) {
+        if (CoopSave::TrialOn()) {
+            Back(s);
+            s.run = true;
+        } else {
+            RunHome();
+        }
+    }
 }
 
 }  // namespace
@@ -270,9 +430,18 @@ bool OnChat(const std::string& text) {
     const std::string_view cmd = line.substr(0, sp);
     const std::string arg(sp == std::string_view::npos ? std::string_view{} : Trim(line.substr(sp)));
     std::lock_guard lock(g_mutex);
-    // (/trial back also while the run file waits on the title to be loaded: else nothing leaves that wait)
-    if (g_state.step != Step::idle && !(cmd == "back" && g_state.step == Step::kit_loading)) {
+    // (/trial back and /trial end also while the run file waits on the title to be loaded: else nothing leaves it)
+    const bool leave_cmd = cmd == "back" || cmd == "end";
+    if (cmd == "end") {
+        EndRun(g_state);
+    } else if (g_state.step != Step::idle && !(leave_cmd && g_state.step == Step::kit_loading)) {
         Say("busy with the last command");
+    } else if (cmd == "start") {
+        StartRun(g_state);
+    } else if (!g_run.Idle() && cmd == "back") {
+        EndRun(g_state);   // (a run on: /trial back is its End)
+    } else if (!g_run.Idle()) {
+        Say("a run is on: /trial end first");
     } else if (cmd == "kit") {
         Kit(g_state);
     } else if (cmd == "arena") {
@@ -280,7 +449,7 @@ bool OnChat(const std::string& text) {
     } else if (cmd == "back") {
         Back(g_state);
     } else {
-        Say("/trial kit | /trial arena [scene] | /trial back");
+        Say("/trial start | /trial end | /trial kit | /trial arena [scene] | /trial back");
     }
     return true;
 }
@@ -290,14 +459,15 @@ void Frame() {
     std::lock_guard lock(g_mutex);
     const std::uint64_t now = NowMs();
     switch (g_state.step) {
-    case Step::idle: return;
-    case Step::kit_saving: return KitSaving(g_state, now);
-    case Step::kit_to_title: return KitToTitle(g_state, now);
-    case Step::kit_loading: return KitLoading(g_state, now);
-    case Step::kit_in: return KitIn(g_state);
-    case Step::arena: return ArenaStep(g_state, now);
-    case Step::back_to_title: return BackToTitle(g_state, now);
+    case Step::idle: break;
+    case Step::kit_saving: KitSaving(g_state, now); break;
+    case Step::kit_to_title: KitToTitle(g_state, now); break;
+    case Step::kit_loading: KitLoading(g_state, now); break;
+    case Step::kit_in: KitIn(g_state); break;
+    case Step::arena: ArenaStep(g_state, now); break;
+    case Step::back_to_title: BackToTitle(g_state, now); break;
     }
+    RunFrame(g_state, now);   // (idle run: returns at once)
 }
 
 }  // namespace CoopRogueModule
