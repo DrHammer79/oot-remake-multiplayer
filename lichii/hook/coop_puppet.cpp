@@ -753,6 +753,29 @@ std::string Director::NativeOffWords(const Slot& slot, Guest& guest, std::uint32
 
 void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     ++frames_;
+    // fix-ocarina-puppet-upside-down-0143: our own Link's side of the watcher's "hand bone" facts, once per Ocarina
+    // in our hand (OwnHand), read every kOwnHandMs while another player is here (reads only; none alone).
+    if (!slots_.empty() && now_ms - std::min(now_ms, own_hand_ms_) >= kOwnHandMs) {
+        own_hand_ms_ = now_ms;
+        const auto read_word = [&guest](std::uint64_t a) -> std::optional<std::uint64_t> {
+            std::uint64_t w = 0;
+            return guest.Read(a, &w, 8) ? std::optional<std::uint64_t>(w) : std::nullopt;
+        };
+        const std::uint64_t link = CoopPose::FindPlayer(guest, input_.main_base);
+        const std::uint64_t bind = link != 0 ? CoopOcarina::HandBind::Find(read_word, link) : 0;
+        const auto in_hand = CoopOcarina::OwnHand::InHand(read_word, bind);
+        if (own_hand_.Due(in_hand.value_or(false), now_ms)) {
+            std::string line = "our ocarina in hand: " + CoopOcarina::BindText(read_word, bind);
+            const auto bone = CoopOcarina::BindBone(read_word, bind);
+            const auto table = CoopPose::BoneTableOf(guest, link);
+            if (bone && table && *bone < table->names.size()) {
+                line += "; hand bone " + CoopOcarina::HandBoneText(table->names[*bone],
+                                                                   CoopPose::LocalRotation(guest, link, *bone),
+                                                                   std::nullopt);
+            }
+            Say(line);
+        }
+    }
     calls_ = 0;
     own_asked_ = false;
     our_nayru_asked_ = false;
@@ -1631,12 +1654,23 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         f.face_total = groups.face;
                         const std::uint64_t since =
                             now_ms - std::min<std::uint64_t>(now_ms, CoopOcarina::LookLine::kWindowMs);
-                        for (const std::uint16_t b : CoopPose::BonesHeard(slot.number, table->skeleton, since)) {
+                        // (a donor's slot number is kDonorBase + n: the poses it shows are player n's, PlayerOf)
+                        const std::uint8_t heard_number = PlayerOf(slot.number);
+                        for (const std::uint16_t b : CoopPose::BonesHeard(heard_number, table->skeleton, since)) {
                             ++f.bones;
                             const std::uint8_t k = b < groups.kind.size() ? groups.kind[b] : 0;
                             f.hand_chain += (k & CoopOcarina::kGroupHand) != 0;
                             f.finger += (k & CoopOcarina::kGroupFinger) != 0;
                             f.face += (k & CoopOcarina::kGroupFace) != 0;
+                        }
+                        // fix-ocarina-puppet-upside-down-0143: the bone the Ocarina hangs from, shown against heard,
+                        // and the bind (BindText): which of the two the in-hand turn comes from.
+                        const std::uint64_t bind = CoopOcarina::HandBind::Find(read_word, slot.actor);
+                        if (const auto bone = CoopOcarina::BindBone(read_word, bind); bone && *bone < table->names.size()) {
+                            f.hand_bone = CoopOcarina::HandBoneText(
+                                              table->names[*bone], CoopPose::LocalRotation(guest, slot.actor, *bone),
+                                              CoopPose::HeardRotation(heard_number, table->skeleton, *bone)) +
+                                          ", " + CoopOcarina::BindText(read_word, bind);
                         }
                     }
                     Say(CoopOcarina::LookText(slot.number, f));
