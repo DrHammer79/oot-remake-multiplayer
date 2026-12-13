@@ -118,6 +118,8 @@ struct _ENetPeer;
 
 namespace coop::net {
 
+class LateRound;  // enet_late_round.hpp
+
 struct ClientConfig {
   std::string host = "127.0.0.1";  // an IP, or a name (see above)
   std::uint16_t port = protocol::kDefaultPort;
@@ -504,6 +506,10 @@ class Client {
   // or connected; the server PINGs every 250 ms, so a few seconds of quiet
   // means its packets do not reach us.
   LinkInfo link() const;
+  // fix-net-stall-drop-0143 (enet_late_round.hpp): a service() that began a second or more after the last one reads
+  // the server's packets before ENet judges the link. How many times that kept the link, and the last late round's ms.
+  std::uint64_t late_rounds_kept() const;
+  std::uint32_t last_late_round_ms() const;
   // True once the path to the server lost full datagrams (DropReason
   // small_path): every connection from then on uses ENet's smallest, 576.
   bool small_datagrams() const { return small_datagrams_; }
@@ -590,6 +596,7 @@ class Client {
   std::uint64_t name_taken_since_us_ = 0;  // the first "name taken" in a row, 0: none
   std::uint64_t last_receive_us_ = 0;  // last packet from the server, 0: none this attempt
   LinkInfo link_;  // ENet's values, read after each service() with a peer
+  std::unique_ptr<LateRound> late_round_;  // service(): a late round reads before ENet judges (enet_late_round.hpp)
   std::uint32_t name_taken_retries_ = 0;
   bool small_datagrams_ = false;
   PathMark path_mark_;  // enet_path.hpp
