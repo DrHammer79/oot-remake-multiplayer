@@ -218,6 +218,10 @@ void UseTestTone(Backend& backend, std::function<std::uint64_t()> clock_us);
 // "P1 heard at 2.4 m", "P1 not heard (out of range: 24.5 m, range 10 m)",
 // "P1 not heard (quiet, 2.4 m)", "P1 not heard (not shown here)".
 std::string HeardLine(std::uint8_t player, bool heard, std::optional<float> distance_m, float range_m);
+// The echo count's log text (open mic, design-voice-echo-cancel-0143): our
+// microphone frames while the others' voices played here, how many the gate
+// sent, how many times it opened: "heard 250 frames, sent 12 of them (2 opens)".
+std::string EchoLine(std::uint64_t heard, std::uint64_t sent, std::uint64_t opens);
 
 // --- the game ---
 // The host game's backend, once (any thread; a second is ignored). Voice

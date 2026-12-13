@@ -184,6 +184,11 @@ TEST_CASE("voice test log: who is heard, and why not") {
     CHECK(HeardLine(2, false, std::nullopt, 30.0f) == "P2 not heard (not shown here)");
 }
 
+TEST_CASE("voice echo count: the summary line's words") {
+    CHECK(EchoLine(250, 12, 2) == "heard 250 frames, sent 12 of them (2 opens)");
+    CHECK(EchoLine(0, 0, 0) == "heard 0 frames, sent 0 of them (0 opens)");
+}
+
 TEST_CASE("voice microphone: push to talk opens it only while the key is held or the spurt ends") {
     Settings ptt;
     ptt.mode = coop::voice::Mode::push_to_talk;
