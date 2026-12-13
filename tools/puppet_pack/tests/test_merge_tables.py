@@ -2324,6 +2324,41 @@ class MergeMembersTest(unittest.TestCase):
         self.assertIn("co-op's part made on", line)
         self.assertFalse(any(mt.LIFT_NOTE in l for l in self.lines))
 
+    def test_a_game_built_seed_winning_player_child_gets_links_liftable_at_every_start(self):
+        # fix-lift-rando-seed-pack-0144 (rows 1149 1150, v0.14.2): a seed the game built (randomizer-*, coop-rando.txt:
+        # is_ours, 'left alone' by the size tables only) wins Player_Child over Character Select and the pack. The
+        # LiftableRef step runs for it as for any winner: merged with the ref, checked at the next start, and merged
+        # again with it after the module put the seed's own copy back (coop_rando PutBackKeptRows at a refresh) or
+        # the seed was made again (a seed built by 0.14.2 and kept after the update reaches the same path).
+        cs_path = self.mod
+        self.mod = os.path.join(self.mods, "randomizer-WTZNH2QT")
+        rel, ap = self.liftable_packs(his_ap_changed=True)
+        self.put(os.path.join(self.mod, mt.SEED_MARK), b"default\n")
+        self.assertTrue(mt.is_ours("randomizer-WTZNH2QT", self.mod))
+        game = sarc.read(zstandard.ZstdDecompressor().decompressobj().decompress(
+            read(os.path.join(self.romfs, *rel.split("/")))))
+        self.put(os.path.join(cs_path, "romfs", *rel.split("/")), self.archive(dict(game, **{"Cloth/his": b"his"})))
+
+        def has_ref():
+            got = self.served_members(rel)
+            return (byml.loads(got[ap])["Components"].get("LiftableRef") == "?" + self.LIFT_PARAM
+                    and got.get(self.LIFT_PARAM) == b"ruto's param")
+        self.assertEqual(self.merge()[0], 0)
+        self.assertTrue(has_ref())
+        self.assertEqual(self.served_members(rel)["Cloth/his"], b"his")   # Character Select's under it kept
+        self.assertEqual(byml.loads(self.served_members(rel)[ap])["SeedKey"], 7)   # the seed's own keys kept
+        self.merge()   # the next start: the stamp holds and the served file is checked
+        line = next(l for l in self.lines if "Player_Child" in l)
+        self.assertIn("Liftable (checked)", line)
+        # the module's refresh puts the seed's own copy back and drops the kept folder (PutBackKeptRows)
+        kept = os.path.join(self.mod, mt.MEMBERS_KEEP)
+        shutil.copyfile(os.path.join(kept, *rel.split("/")), os.path.join(self.mod, "romfs", *rel.split("/")))
+        shutil.rmtree(kept)
+        self.assertFalse(has_ref())
+        self.assertEqual(self.merge()[0], 0)
+        self.assertTrue(has_ref())
+        self.assertFalse(any(mt.LIFT_NOTE in l for l in self.lines), self.lines)
+
     def test_a_stamp_over_a_served_pack_without_the_liftable_ref_is_merged_again(self):
         # A kit merged by the tool before G3 (ii): the stamp holds, the served pack has no LiftableRef. Never the stamp
         # alone: merged again from the kept copy, now with the ref.
