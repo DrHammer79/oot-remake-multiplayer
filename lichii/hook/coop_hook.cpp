@@ -708,8 +708,10 @@ public:
         pickups_ = sharing_ && !(std::getenv("LICHII_COOP_PICKUPS") != nullptr &&
                                  std::string_view(std::getenv("LICHII_COOP_PICKUPS")) == "0");
         session.learn_pickups = pickups_;
-        // design-flag-heal-0142 phase 1: the flag digest compares the games and logs (LICHII_COOP_FLAG_HEAL=0: off).
+        // design-flag-heal-0142: the flag digest compares the games and heals a guest from the host
+        // (LICHII_COOP_FLAG_HEAL=probe: logs only, =0: off). LICHII_COOP_TEST_DROP_FLAG: the owner's check.
         session.flag_heal = coop::host::flag_heal_mode(std::getenv("LICHII_COOP_FLAG_HEAL"));
+        session.test_drop_flags = coop::host::test_drop_keys(std::getenv("LICHII_COOP_TEST_DROP_FLAG"));
         // Issue 106: the flag watcher's frames are 1/60 s of real time, not
         // presents (high refresh presents up to 165 a second).
         session.clock = [] { return CoopEvery::NowUs(); };
