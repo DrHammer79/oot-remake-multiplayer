@@ -90,8 +90,9 @@ std::string TitleGameName(const std::string& name, const std::string& host, std:
 constexpr int kDifficultyRows = 4;   // the Level row: Easy, Normal, Hard, Custom
 // The Find a game page (Hookshot's menu, F1) lists this many games a page, under a "Page  < 2/3 >" row that Left and
 // Right (or A) turn, round (row 264, coop_list_pages.h: every game list pages; none runs on under the menu's scroll).
-// The title's own Join list pages on its buttons instead (CoopTitleNative::LookFor).
-inline constexpr int kFindPerPage = 8;
+// The title's own Join list pages on its buttons instead (CoopTitleNative::LookFor). Five: with List options and the
+// Page row the page is the sheet's 7 rows (fix-menu-nits-pages-0141 M12; 8 made 10, the last 3 under the card).
+inline constexpr int kFindPerPage = 5;
 int DifficultyIndex(const coop::protocol::DifficultyChoice& choice);
 coop::protocol::DifficultyChoice DifficultyAt(const coop::protocol::DifficultyChoice& now, int index);
 // The session's difficulty as CoopDifficulty::Get says it (its State, field for field).

@@ -114,7 +114,6 @@ constexpr Entry kzh_Hans[] = {
     {"Split screen (experimental): two full games on this PC.", "分屏（实验性）：在这台电脑上运行两个完整游戏。"},
     {"1. Two kits (or Nucleus Co-op), each started once.", "1. 两个套件（或 Nucleus Co-op），各启动一次。"},
     {"3. Host in one game, Join in the other.", "3. 一个游戏里创建房间，另一个里加入。"},
-    {"Steps: PLAY-LAN.md. Native split screen comes later.", "步骤：PLAY-LAN.md。原生分屏以后提供。"},
 
     // ---- The Commands page -----------------------------------------------
     {"Lists the other players, with their numbers.", "列出其他玩家及编号。"},
@@ -924,7 +923,6 @@ constexpr Entry kzh_Hans[] = {
      "你下次开房时使用的设置；当前所在的房间沿用房主的设置。"},
     {"On: each player who asks to join waits until you let them in or refuse them (Let in on Your game, or /allow and /deny in the chat). Applies at your next Host.", "开启：申请加入的人要等你放行或拒绝（“你的房间”或聊天 /allow、/deny）。"},
     {"On: sword hits, arrows and other attacks hurt the other players too, both ways. In a game you host it changes at once for everyone (as /pvp on and /pvp off); else it is used at your next Host.", "开启：剑、箭等攻击也会伤到其他玩家，双向生效，开房即对所有人生效。"},
-    {"Set while you host: these rules are the session's, and each game starts with them on.", "开房时设置：这些规则属于本次联机，每局开始时默认开启。"},
     {"On: a player who loses their last heart goes down and crawls instead of a Game Over, and another player holds A beside them to revive them (as /dbno on and /dbno off).", "开启：没心的玩家倒地爬行而非死亡，他人在旁按住 A 救起。对全房间生效。"},
     {"How long a downed player has before the Game Over if nobody revives them (10 to 240 seconds, as /dbno time).", "倒地的玩家无人复活时，距离游戏结束的时间（10到240秒，同 /dbno time）。"},
     {"How long A is held beside a downed player to revive them (0.5 to 10 seconds, as /dbno hold).", "在倒地玩家旁边按住A复活所需的时间（0.5到10秒，同 /dbno hold）。"},
@@ -1432,7 +1430,6 @@ constexpr Entry kzh_Hant[] = {
     {"Split screen (experimental): two full games on this PC.", "分割畫面（實驗性）：在這台電腦上執行兩個完整遊戲。"},
     {"1. Two kits (or Nucleus Co-op), each started once.", "1. 兩個套件（或 Nucleus Co-op），各啟動一次。"},
     {"3. Host in one game, Join in the other.", "3. 一個遊戲裡建立房間，另一個裡加入。"},
-    {"Steps: PLAY-LAN.md. Native split screen comes later.", "步驟：PLAY-LAN.md。原生分割畫面以後提供。"},
 
     {"Lists the other players, with their numbers.", "列出其他玩家及編號。"},
     {"The same as /teleport.", "同 /teleport。"},
@@ -2224,7 +2221,6 @@ constexpr Entry kzh_Hant[] = {
      "你下次開房時使用的設定；目前所在的房間沿用房主的設定。"},
     {"On: each player who asks to join waits until you let them in or refuse them (Let in on Your game, or /allow and /deny in the chat). Applies at your next Host.", "開啟：申請加入的人要等你放行或拒絕（「你的房間」或聊天 /allow、/deny）。"},
     {"On: sword hits, arrows and other attacks hurt the other players too, both ways. In a game you host it changes at once for everyone (as /pvp on and /pvp off); else it is used at your next Host.", "開啟：劍、箭等攻擊也會傷到其他玩家，雙向生效，開房即對所有人生效。"},
-    {"Set while you host: these rules are the session's, and each game starts with them on.", "開房時設定：這些規則屬於本次連線，每局開始時預設開啟。"},
     {"On: a player who loses their last heart goes down and crawls instead of a Game Over, and another player holds A beside them to revive them (as /dbno on and /dbno off).", "開啟：沒心的玩家倒地爬行而非死亡，他人在旁按住 A 救起。對全房間生效。"},
     {"How long a downed player has before the Game Over if nobody revives them (10 to 240 seconds, as /dbno time).", "倒地的玩家無人復活時，距離遊戲結束的時間（10到240秒，同 /dbno time）。"},
     {"How long A is held beside a downed player to revive them (0.5 to 10 seconds, as /dbno hold).", "在倒地玩家旁邊按住A復活所需的時間（0.5到10秒，同 /dbno hold）。"},
