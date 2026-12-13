@@ -1822,8 +1822,10 @@ private:
         asked_carry_ = driver_.AskedCarryOn();
         asked_variant_ = move->variant;
         asked_slot_ = driver_.AskedButton();
-        if (asked_slot_ && !asked_carry_) {
-            move_from_ = form_at_;  // (fix-form-moblin-rush-0143: the "form anim" end line's "moved")
+        if (!asked_carry_) {
+            // (fix-form-moblin-rush-0143: the "form anim" end line's "moved", from a button move's first ask; any other
+            // new ask drops it, so an end line never names an older move's start)
+            move_from_ = asked_slot_ ? std::optional<std::array<float, 3>>(form_at_) : std::nullopt;
         }
         asked_ = a;
         if (driver_.AskedButton() && driver_.AimYaw()) {
