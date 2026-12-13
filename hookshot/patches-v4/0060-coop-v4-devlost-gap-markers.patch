@@ -112,7 +112,7 @@ index 1247a405a..d549a1bca 100644
  void checkpoint_mark(VkCommandBuffer cmd, uint64_t key, char kind);
  /// A marker of a ray tracing pass, by its name (kind R: the report prints the name), RX_VK_CHECKPOINTS. `name` is a
 diff --git a/gpu/vk/vk_memory.cpp b/gpu/vk/vk_memory.cpp
-index 247bf8538..0f984ab09 100644
+index 247bf8538..048491dc3 100644
 --- a/gpu/vk/vk_memory.cpp
 +++ b/gpu/vk/vk_memory.cpp
 @@ -42,6 +42,7 @@
@@ -153,6 +153,18 @@ index 247bf8538..0f984ab09 100644
      return v;
  }
  /// One vkQueueBindSparse that signals the binds' next timeline value (dev.present_mu held; the timeline made at the first).
+@@ -6569,9 +6578,9 @@ BufferRef gpu_buffer_bind(uint64_t gpu, uint64_t size, bool written) {
+         // some large ones (wb_learn.h)
+         const uint64_t wlo = p->lo + off, whi = p->lo + std::min(off + size, p->hi - p->lo);
+         static thread_local std::vector<std::pair<uint64_t, uint64_t>> keep;
+-        if (!wb_leave_out(wlo, whi, keep)) writebacks.push_back({p, off, whi - p->lo});
++        if (!wb_leave_out(wlo, whi, keep)) writebacks.push_back({p, off, whi - p->lo, false});
+         else {
+-            for (const auto& [klo, khi] : keep) writebacks.push_back({p, klo - p->lo, khi - p->lo});
++            for (const auto& [klo, khi] : keep) writebacks.push_back({p, klo - p->lo, khi - p->lo, false});
+             // (oot-remake-multiplayer row 379, a picture flashing at the pause menu's opening) but never the part over a
+             // texture the GPU drew: that texture is uploaded again from guest memory once this submission is done
+             // (texture_touch, "a GPU buffer wrote it"), and its drawn texels are not there either. Left out, the whole
 @@ -6580,7 +6589,7 @@ BufferRef gpu_buffer_bind(uint64_t gpu, uint64_t size, bool written) {
              for (const auto& [dlo, dhi] : drawn) {
                  const uint64_t glo = std::max(wlo, guest + (dlo - gpu)), ghi = std::min(whi, guest + (dhi - gpu));

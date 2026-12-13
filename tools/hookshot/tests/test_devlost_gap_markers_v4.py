@@ -102,12 +102,17 @@ class DevLostGapMarkers(unittest.TestCase):
         removed = [l.strip() for l in lines(self.mem, "-") + lines(self.replay, "-") + lines(self.draw, "-")]
         self.assertEqual(sorted(removed), sorted([
             "if (diff && p->shadow && p->address && p->mirror) {",
+            "if (!wb_leave_out(wlo, whi, keep)) writebacks.push_back({p, off, whi - p->lo});",
+            "for (const auto& [klo, khi] : keep) writebacks.push_back({p, klo - p->lo, khi - p->lo});",
             "writebacks.push_back({p, glo - p->lo, ghi - p->lo});",
         ]))
         added = "\n".join(lines(self.mem, "+"))
         self.assertIn("const bool as_diff = diff && p->shadow && p->address && p->mirror;", added)
         self.assertIn("if (as_diff) {", added)
         self.assertIn("writebacks.push_back({p, glo - p->lo, ghi - p->lo, true});", added)
+        # (WriteBack grew a member: every init names it, so -Wmissing-field-initializers has nothing to say)
+        self.assertIn("writebacks.push_back({p, off, whi - p->lo, false});", added)
+        self.assertIn("writebacks.push_back({p, klo - p->lo, khi - p->lo, false});", added)
         # (no wait, lock, switch or copy added)
         for word in ("vkWaitSemaphores", "vkQueueWaitIdle", "lock_guard", "getenv", "env_on", "vkCmdCopyBuffer", "vkCmdPipelineBarrier"):
             self.assertNotIn(word, added)
