@@ -796,8 +796,9 @@ TEST_CASE("a player flooding reliable messages is held to the rate, after a burs
   h.join(2, "Zelda");
   h.clear();
   // 60 a second with bursts of 120: 200 at once lets 120 through; the other 80 wait (reliable: never dropped
-  // under reliable_queue_max, row 164 follow-up).
-  for (int i = 0; i < 200; ++i) h.receive(1, Chat{0, "spam"}, kChannelSession);
+  // under reliable_queue_max, row 164 follow-up). TEST_PAYLOAD on the session channel: a reliable message with no
+  // rule of its own (CHAT has its own chat rate since protocol 26, kChatLines).
+  for (int i = 0; i < 200; ++i) h.receive(1, TestPayload{static_cast<std::uint32_t>(i), {}}, kChannelSession);
   CHECK(h.to(2).size() == 120);
   CHECK(h.session.stats().rate_limited == 0);
   CHECK(h.session.stats().rate_deferred == 80);
@@ -805,10 +806,10 @@ TEST_CASE("a player flooding reliable messages is held to the rate, after a burs
   h.clear();
   h.now += 500'000;
   h.session.tick(h.now);
-  for (int i = 0; i < 100; ++i) h.receive(1, Chat{0, "spam"}, kChannelSession);
-  std::size_t chats = 0;  // (the tick's own PING to player 2 is no chat)
-  for (const Sent& sent : h.to(2)) chats += std::holds_alternative<Chat>(sent.message) ? 1 : 0;
-  CHECK(chats == 30);
+  for (int i = 0; i < 100; ++i) h.receive(1, TestPayload{static_cast<std::uint32_t>(i), {}}, kChannelSession);
+  std::size_t relayed = 0;  // (the tick's own PING to player 2 is not one)
+  for (const Sent& sent : h.to(2)) relayed += std::holds_alternative<TestPayload>(sent.message) ? 1 : 0;
+  CHECK(relayed == 30);
   // PINGs share the budget, so a flood of them gets no flood of PONGs.
   h.clear();
   h.receive(1, Ping{1}, kChannelSession);
@@ -827,8 +828,9 @@ TEST_CASE("row 164 follow-up: reliable messages over the rate wait in order and 
   h.join(1, "Link");
   h.join(2, "Zelda");
   h.clear();
-  // A burst of 120 goes at once, 50 wait, the rest past the queue are dropped and counted.
-  for (int i = 0; i < 200; ++i) h.receive(1, Chat{0, std::to_string(i)}, kChannelSession);
+  // A burst of 120 goes at once, 50 wait, the rest past the queue are dropped and counted (TEST_PAYLOAD: a reliable
+  // message with no rule of its own; CHAT has the chat rate).
+  for (int i = 0; i < 200; ++i) h.receive(1, TestPayload{static_cast<std::uint32_t>(i), {}}, kChannelSession);
   CHECK(h.to(2).size() == 120);
   CHECK(h.session.stats().rate_deferred == 50);
   CHECK(h.session.stats().rate_limited == 30);
@@ -839,12 +841,12 @@ TEST_CASE("row 164 follow-up: reliable messages over the rate wait in order and 
     h.session.tick(h.now);
   }
   h.collect();
-  std::vector<std::string> texts;
+  std::vector<std::uint32_t> order;
   for (const auto& sent : h.to(2)) {
-    if (const auto* chat = std::get_if<Chat>(&sent.message)) texts.push_back(chat->text);
+    if (const auto* p = std::get_if<TestPayload>(&sent.message)) order.push_back(p->sequence);
   }
-  REQUIRE(texts.size() == 50);
-  for (int i = 0; i < 50; ++i) CHECK(texts[static_cast<std::size_t>(i)] == std::to_string(120 + i));
+  REQUIRE(order.size() == 50);
+  for (int i = 0; i < 50; ++i) CHECK(order[static_cast<std::size_t>(i)] == static_cast<std::uint32_t>(120 + i));
 }
 
 TEST_CASE("row 164 follow-up: the reliable messages that wait are bounded in bytes too (reliable_queue_bytes_max)") {
@@ -4959,14 +4961,16 @@ TEST_CASE("security: the protocol's own traffic stays under the byte rate") {
   sample.position = Vec3{1, 2, 3};
   sample.scene = std::string(kMaxSceneChars, 'x');
   sample.animation = Animation{std::string(kMaxAnimationChars, 'a'), 1.0f, 0.0f};
-  // 60 full samples and 10 chats of 200 characters a second for 10 seconds.
+  // 60 full samples and 10 reliable messages of a longest chat line's size a second for 10 seconds (TEST_PAYLOAD:
+  // CHAT itself is held to kChatLines in kChatWindowUs since protocol 26, far under this).
   int sent = 0;
   for (int i = 0; i < 600; ++i) {
     h.now += 16'667;
     h.receive(1, sample, kChannelPlayerSamples);
     ++sent;
     if (i % 6 == 0) {
-      h.receive(1, Chat{0, std::string(kMaxChatChars, 'c')}, kChannelSession);
+      h.receive(1, TestPayload{static_cast<std::uint32_t>(i), std::vector<std::uint8_t>(kMaxChatChars + 3, 'c')},
+                kChannelSession);
       ++sent;
     }
   }
@@ -11359,4 +11363,104 @@ TEST_CASE("heroes villains: a boss fight counts the Heroes in the room, not a Vi
   const DifficultyValues v = auto_difficulty(2);
   CHECK(messages_to<BossDifficulty>(h, 1) ==
         std::vector<BossDifficulty>{BossDifficulty{2, v.boss_hp_pct, v.boss_damage_pct}});
+}
+
+// WHISPER (protocol 26, design-chat-global-private-0143 phase 2): a private chat line to one player.
+TEST_CASE("whisper: to the named player only, the sender written, CHAT still goes to everyone else") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.join(3, "Saria");
+  h.clear();
+  h.receive(1, Whisper{0, 2, "psst"}, kChannelSession);
+  CHECK(only_message_to<Whisper>(h, 2) == Whisper{1, 2, "psst"});
+  CHECK(h.to(1).empty());  // never echoed
+  CHECK(h.to(3).empty());  // a third player gets nothing
+  CHECK(h.session.stats().whispers_relayed == 1);
+  CHECK(h.session.stats().whisper_dropped == 0);
+  h.clear();
+  h.receive(1, Chat{0, "hello"}, kChannelSession);
+  CHECK(only_message_to<Chat>(h, 2) == Chat{1, "hello"});
+  CHECK(only_message_to<Chat>(h, 3) == Chat{1, "hello"});
+  CHECK(h.to(1).empty());
+}
+
+TEST_CASE("whisper: to nobody or to the sender itself is dropped and counted") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.clear();
+  h.receive(1, Whisper{0, 5, "anyone?"}, kChannelSession);  // nobody has number 5
+  h.receive(1, Whisper{0, 1, "me"}, kChannelSession);       // itself
+  CHECK(h.to(1).empty());
+  CHECK(h.to(2).empty());
+  CHECK(h.session.stats().whisper_dropped == 2);
+  // The target left: dropped too.
+  h.session.disconnected(2, h.now);
+  h.collect();
+  h.clear();
+  h.receive(1, Whisper{0, 2, "still there?"}, kChannelSession);
+  CHECK(h.to(1).empty());
+  CHECK(h.session.stats().whisper_dropped == 3);
+  CHECK(h.session.stats().whispers_relayed == 0);
+}
+
+TEST_CASE("whisper: a player the host muted reaches nobody, as their CHAT") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.join(3, "Saria");
+  h.receive(1, LobbyAction{LobbyActionKind::mute_chat, 2}, kChannelSession);
+  h.clear();
+  h.receive(2, Whisper{0, 3, "spam"}, kChannelSession);
+  h.receive(2, Chat{0, "spam"}, kChannelSession);
+  CHECK(h.to(1).empty());
+  CHECK(h.to(3).empty());
+  CHECK(h.session.stats().chat_muted == 2);
+  CHECK(h.session.stats().whisper_dropped == 1);
+}
+
+TEST_CASE("whisper: to a split-screen seat goes to its game's connection with the target kept, to a seat of its own game dropped") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.receive(1, LocalJoin{1, "Saria"}, kChannelSession);
+  REQUIRE(local_joined_to(h, 1).player_number == 3);
+  h.clear();
+  h.receive(2, Whisper{0, 3, "hi Saria"}, kChannelSession);
+  CHECK(only_message_to<Whisper>(h, 1) == Whisper{2, 3, "hi Saria"});  // the seat's parent, for the seat
+  CHECK(h.to(2).empty());
+  CHECK(nothing_to_local_players(h));
+  CHECK(h.session.stats().whispers_relayed == 1);
+  h.clear();
+  h.receive(1, Whisper{0, 3, "same screen"}, kChannelSession);  // its own game's seat
+  CHECK(h.to(1).empty());
+  CHECK(h.to(2).empty());
+  CHECK(h.session.stats().whisper_dropped == 1);
+}
+
+TEST_CASE("chat rate: both chats together, kChatLines in kChatWindowUs per player, the next is dropped") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.join(3, "Saria");
+  h.clear();
+  for (std::size_t i = 0; i + 1 < kChatLines; ++i) h.receive(1, Chat{0, "line"}, kChannelSession);
+  h.receive(1, Whisper{0, 2, "fifth"}, kChannelSession);
+  CHECK(messages_of<Chat>(h, 3).size() == kChatLines - 1);
+  CHECK(messages_of<Whisper>(h, 2).size() == 1);
+  h.clear();
+  h.receive(1, Chat{0, "sixth"}, kChannelSession);
+  h.receive(1, Whisper{0, 2, "seventh"}, kChannelSession);
+  CHECK(h.to(2).empty());
+  CHECK(h.to(3).empty());
+  CHECK(h.session.stats().chat_limited == 2);
+  // Another player has a rate of its own.
+  h.receive(2, Chat{0, "mine"}, kChannelSession);
+  CHECK(messages_of<Chat>(h, 3).size() == 1);
+  // The window passes: it goes again.
+  h.now += kChatWindowUs;
+  h.clear();
+  h.receive(1, Chat{0, "later"}, kChannelSession);
+  CHECK(only_message_to<Chat>(h, 2) == Chat{1, "later"});
 }
