@@ -26,6 +26,7 @@ the hook's LICHII_COOP_ENEMY_FORMS=0 turns them off); a pack made without the fl
 (forms-kinds-342), each checked by check_form. Nothing from the game is in this file.
 """
 import os
+import struct
 
 from . import ainb, byml, msbt
 from .boss_beaten import murmur3
@@ -114,6 +115,14 @@ KINDS = (
     ("Enemy_MiddleBoss_BigOcto", "CoopForm_MiddleBoss_BigOcto",
      (("Walk", 1, False), ("SpinAttack", 117, False), ("Warp", 23, False), ("Jump", 13, False),
       ("TurnAround", 21, False))),
+    # design-form-kinds-families-0143 phase 1 (appendix A): the flyers. Each asks its own Walk (its module flies it:
+    # ExecutePhysicsSetForwardDirY, Keese's SetMoveUpDir), BasicAttack (the swoop, a body sensor) and Wait. Not
+    # mapped: Land 32 (a world verb), Fly 7, Fire Keese's Metamorphose 201 (left to the game), Guay's Disappear 96
+    # (deletes the actor: FORM_FATAL_NODES).
+    ("Enemy_Keese", "CoopForm_Keese", (("Walk", 1, False), ("BasicAttack", 112, False))),
+    ("Enemy_Keese_Fire", "CoopForm_Keese_Fire", (("Walk", 1, False), ("BasicAttack", 112, False))),
+    ("Enemy_Keese_Ice", "CoopForm_Keese_Ice", (("Walk", 1, False), ("BasicAttack", 112, False))),
+    ("Enemy_Guay", "CoopForm_Guay", (("Walk", 1, False), ("BasicAttack", 112, False))),
 )
 # (the enemy's actor, the form's actor). The hook (coop_enemy_forms.h kForms) makes these same ones.
 FORMS = tuple((enemy, actor) for enemy, actor, _ in KINDS)
@@ -125,6 +134,16 @@ COMMON_MOVES = (("Wait", 40, False),)
 # InterruptDie: OneShotSetNonStructGameDataBool, its "defeated" record). A form is the player, made by the game
 # at his place: it must never start its enemy's fight event or change the save. Matched as parts of the type name.
 FORM_REFUSED_NODES = ("StartEvent", "SetNonStructGameData", "SetGameData")
+# design-form-kinds-families-0143 R2 (F6): node types that END the actor (Guay, Leever and Big Leever Disappear:
+# OneShotGenericDeleteThisActor / OneShotActorSleepThis; Poe Vanish: OneShotDeathRequestDeath). A kind's mapped
+# command whose tree (fatal_moves: its root node, every link, every module it runs) holds one would delete the form
+# under the player (Leave::form_gone), so check_form refuses the row. Matched as parts of the type name.
+FORM_FATAL_NODES = ("DeleteThisActor", "ActorSleepThis", "DeathRequestDeath")
+# Shipped moves R2 would refuse, kept as they ship (as P1_KEPT): the dump romfs (read 2026-12-13) has the Stalchild's
+# Disappear module (Stalchild.action.Disappear) reach OneShotGenericDeleteThisActor and the Baby Dodongo's Dive module
+# (BabyDodongo.action.dive) reach OneShotActorSleepThis, both the hide pair's sink since 0.13 (Stalchild row 0, P1) and
+# P5. The rule holds for every other move of every row.
+FATAL_KEPT = {"CoopForm_Stalchild": ("Disappear",), "CoopForm_BabyDodongo": ("Dive",)}
 # Moves kept exactly as P1 shipped them (0.13.0, A #105 21:57: row 0 stays as it is): checked against the action root
 # only, not by asked_verbs. The Stalchild's Run is asked by none of its AI (dump romfs, 2026-11-29); no game run has
 # shown it either way. design-form-move P1 (3) R1: the Stalchild's Run is no longer a move of its row, so nothing is
@@ -877,6 +896,78 @@ def refused_nodes(members, ai_global, bsa, sched, ref_to_member):
     return sorted(out)
 
 
+def _node_children(f, i):
+    """The node indices node `i` of AI file `f` (ainb._File) links to, every link kind (a node with no body in place,
+    as a made-up file's: none)."""
+    base = ainb.HEADER + ainb.COMMAND * f.commands
+    (body,) = struct.unpack_from("<I", f.data, base + ainb.NODE * i + ainb.NODE_BODY)
+    counts = body + ainb.BODY_LINKS
+    if body < base + ainb.NODE * f.nodes or counts + 2 * ainb.LINK_KINDS > f.pool:
+        return []
+    total = sum(f.data[counts + 2 * k] for k in range(ainb.LINK_KINDS))
+    if counts + 2 * ainb.LINK_KINDS + 4 * total > f.pool:
+        return []
+    out = []
+    for link in struct.unpack_from(f"<{total}I", f.data, counts + 2 * ainb.LINK_KINDS):
+        if 0 <= link <= f.pool - 0x10:
+            (child,) = struct.unpack_from("<I", f.data, link)
+            if child < f.nodes:
+                out.append(child)
+    return out
+
+
+def _command_root(f, c):
+    (root,) = struct.unpack_from("<h", f.data, ainb.HEADER + ainb.COMMAND * c + 0x14)
+    return root
+
+
+def command_tree(members, ai_global, data, command):
+    """The node types command `command` of AI file `data` (an action root) runs: its root node, every node linked
+    from it, and every command of each module (`<X>.module`) one of them runs, from the pack or else AI.Global, each
+    module opened once (as the design's fsum.py collects them). An unreadable module is left out."""
+    out, opened = set(), set()
+
+    def walk(fdata, roots):
+        f = ainb._File(fdata)
+        names = f.node_names()
+        seen, todo = set(), list(roots)
+        while todo:
+            i = todo.pop()
+            if i in seen or not 0 <= i < f.nodes:
+                continue
+            seen.add(i)
+            out.add(names[i])
+            member = _module_member(names[i])
+            if member and member not in opened:
+                opened.add(member)
+                sub = _from(members, ai_global, member)
+                if sub:
+                    try:
+                        sf = ainb._File(sub)
+                        walk(sub, [_command_root(sf, c) for c in range(sf.commands)])
+                    except (ainb.AinbError, struct.error):
+                        pass
+            todo.extend(_node_children(f, i))
+
+    names = ainb.command_names(data)
+    if command in names:
+        walk(data, [_command_root(ainb._File(data), names.index(command))])
+    return out
+
+
+def fatal_moves(members, ai_global, root, commands):
+    """[(command, node type)] of `commands` whose tree in action root `root` (command_tree) holds a FORM_FATAL_NODES
+    node (it ends the actor), sorted."""
+    out = set()
+    for c in commands:
+        try:
+            types = command_tree(members, ai_global, root, c)
+        except (ainb.AinbError, struct.error) as e:
+            raise FormError(f"the action root's {c}: {e}") from None
+        out.update((c, t) for t in types if any(part in t for part in FORM_FATAL_NODES))
+    return sorted(out)
+
+
 def check_form(members, source, name, ai_global, flatten, ref_to_member):
     """Raise FormError unless form `name` (made from enemy `source`, its pack `members`) can be driven with no AI of its
     own: its SchedulerParam is one form_scheduler takes (no custom scheduler), its action root (BSAParam
@@ -884,7 +975,8 @@ def check_form(members, source, name, ai_global, flatten, ref_to_member):
     the game has no such move to play), each but a root_only row asked by the enemy's own AI (asked_verbs, the plain
     verb number: the game itself asks it; read from the enemy's AI though the form keeps none of it), and none of the
     AI files the form keeps (kept_ai_files: the action layer) holds a FORM_REFUSED_NODES node (an event start or a
-    GameData write), and its attack is a body sensor (attack_plan). `ai_global` is the game's AI.Global pack ({member:
+    GameData write), no mapped command ends the actor (fatal_moves, FORM_FATAL_NODES; FATAL_KEPT aside), and its attack
+    is a body sensor (attack_plan). `ai_global` is the game's AI.Global pack ({member:
     bytes}, empty when the
     romfs has none). Returns how many AI files the form keeps."""
     moves = MOVES.get(name)
@@ -924,6 +1016,9 @@ def check_form(members, source, name, ai_global, flatten, ref_to_member):
     missing = [c for c, _, _ in every if c not in commands]
     if missing:
         raise FormError(f"{source}'s action root has no {', '.join(missing)} command")
+    fatal = fatal_moves(members, ai_global, root, [c for c, _, _ in every if c not in FATAL_KEPT.get(name, ())])
+    if fatal:  # (design-form-kinds-families-0143 R2)
+        raise FormError(f"{source}'s move ends the actor: " + ", ".join(f"{c} {t}" for c, t in fatal))
     asked = asked_verbs(members, ai_global, bsa, ref_to_member, {c.split(":")[0]: v for c, v, _ in every})
     unasked = [c for c, v, root_only in every
                if not root_only and v not in asked and c not in P1_KEPT.get(name, ())]

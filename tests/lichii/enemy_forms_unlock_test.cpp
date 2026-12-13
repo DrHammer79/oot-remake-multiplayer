@@ -316,7 +316,8 @@ TEST_CASE("forms gate: every form open unless LICHII_COOP_FORMS_ALL is 0/off (fi
 }
 
 TEST_CASE("forms gate: all unlocked offers every finished kind with no kill, and writes nothing") {
-    // Every kind of the forms table (kForms, the 20 finished kinds), nothing killed on this save.
+    // Every kind of the forms table (kForms, the 24 finished kinds: 20 + the flyers of design-form-kinds-families-0143
+    // phase 1), nothing killed on this save.
     std::vector<std::string_view> kinds;
     Save save;
     for (const auto& form : CoopEnemyForms::kForms) {
@@ -325,7 +326,7 @@ TEST_CASE("forms gate: all unlocked offers every finished kind with no kill, and
             save.ints[c->hash] = 0;
         }
     }
-    REQUIRE(kinds.size() == 20);
+    REQUIRE(kinds.size() == 24);
     int reads = 0;
     const ReadInt read = [&](std::uint32_t h) {
         ++reads;
