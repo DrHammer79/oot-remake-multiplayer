@@ -132,8 +132,7 @@ class Masking(unittest.TestCase):
         for v, ok in [("v0.14.1", True), ("v0.14.1-rc2", True), ("Squadala kit v0.14.1", True),
                       ("lane-0141", False), ("", False), (None, False), ("v0.14", False)]:
             self.assertEqual(pr.is_release_version(v), ok, v)
-        for line in ["[hos host] coop: host: UPnP: could not remove the forward of UDP port 7777: remove it in the router's page",
-                     "[hos host] coop: world: b47325837019c730 Obj_LiftRock_A_01: sign word 3 not written",
+        for line in ["[hos host] coop: world: b47325837019c730 Obj_LiftRock_A_01: sign word 3 not written",
                      "[hos host] coop: teleport: B asked to come here: refused, reason 4",
                      "[hos host] coop: teleport: B asked to come here: refused, reason 11",
                      "[hos host] coop: multiplayer tab: the invite code is on the clipboard (it could not be)",
@@ -215,8 +214,7 @@ class Masking(unittest.TestCase):
                 ("[hos host] warning: coop: save: our game did not save within 6 s", False),
                 ("[hos host] warning: coop: server refused: the host restarted its server (it has a new join password now): ask the host for the new invite, then join again", True),
                 ("[hos host] warning: coop: server refused: the version differs", False),
-                ("[gst guest] warning: coop: server refused: the host took you out of the game: you can join again", True),
-                ("[gst guest] warning: coop: server refused: wrong join password: ask the host for it, then start Join.bat again and type it", False),]:
+                ("[gst guest] warning: coop: server refused: the host took you out of the game: you can join again", True),]:
             self.assertEqual(pr.is_problem(line), not routine, line)
 
     def test_filter15_lines(self):
@@ -232,7 +230,6 @@ class Masking(unittest.TestCase):
                 ("[hos host] coop: multiplayer tab: the pause menu's Multiplayer page says: Turned away: wrong protocol version", True),
                 ("[hos host] coop: multiplayer tab: the join was turned away (wrong protocol version): co-op stopped, the Join rows again", True),
                 ("[gst guest] warning: coop: server refused: wrong protocol version: this game and the server are different releases; run Update.bat in every kit, the host's too", True),
-                ("[hos host] coop: multiplayer tab: the join was turned away (wrong join password): co-op stopped, the Join rows again", False),
                 ("[hos host] coop: save: our game's gate refused the autosave ask (step 3, its cooldown after a save, +0x15c = 39.5): asked again every 250 ms for 6 s", True),
                 ("[hos host] warning: coop: save: our game did not save within 6 s: sending our last save on disk at once", False),]:
             self.assertEqual(pr.is_problem(line), not routine, line)
@@ -610,7 +607,9 @@ class Kit(unittest.TestCase):
         pr.set_choice(self.kit, True)
         log = self.log("longshot_log.5.txt", "5" * 32, [
             "[hos Resource Memory] fs: OpenFile(content:/Tex/Before_Alb.bntx): not found: neither the game nor any mod has it",
+            "[hos sead::MainThread] coop: native ui: the title's menu is gone: screens handed out once the game's HUD screen has run",
             "[hos sead::MainThread] coop: native ui: scene load began (Sequence_IsLoadingBanc): no screen's layout",
+            "[hos host] coop: save: the slot read from /home/testuser/saves",
             "[hos ARes Loading 1] fs: OpenFile(content:/Tex/Mt_Missing_Alb.bntx): not found: neither the game nor any mod has it",
             "[hos Presentation Thread] warning: coop: stuck load: a scene load (the game's Sequence_IsLoadingBanc) has run 120 s"])
         stuck = self.game / "bug-reports" / "coop-stuck"
@@ -624,8 +623,33 @@ class Kit(unittest.TestCase):
         self.assertIn("not found' lines of that load: 1", rec)
         self.assertIn("Mt_Missing_Alb", rec)
         self.assertNotIn("Before_Alb", rec)
+        self.assertIn("last 3 'coop:' line(s) before the stuck line", rec)
+        self.assertIn("/home/<user>/saves", rec)
         self.assertEqual(pr.check_zip(z, USER, PC), "")
         self.assertIsNone(self.add([log]))
+
+    def test_stuck_lines_boot_title(self):
+        # tooling-stuck-load-record-0143 (row 952): a first load from the boot title. The boot's load ran on with no
+        # new 'began' line, so its probes are not that load's: the load starts where the title's menu went away.
+        log = self.log("longshot_log.6.txt", "6" * 32, [
+            "[hos sead::MainThread] coop: native ui: scene load began (Sequence_IsLoadingBanc): no screen's layout",
+            "[hos ARes Loading 1] fs: OpenFile(content:/Tex/Boot_Probe_Alb.bntx): not found: neither the game nor any mod has it",
+            "[hos sead::MainThread] coop: native ui: the title's menu is gone: screens handed out once the game's HUD screen has run",
+            "[hos ARes Loading 1] fs: OpenFile(content:/Tex/After_Title_Alb.bntx): not found: neither the game nor any mod has it",
+            "[hos Presentation Thread] warning: coop: stuck load: a scene load (the game's Sequence_IsLoadingBanc) has run 120 s"])
+        fs, coop, note = pr.stuck_lines([log])
+        self.assertEqual(len(fs), 1)
+        self.assertIn("After_Title_Alb", fs[0])
+        self.assertEqual(note, "")
+        self.assertEqual(len(coop), 2)
+        self.assertIn("menu is gone", coop[1])
+        no_title = self.log("longshot_log.7.txt", "7" * 32, [
+            "[hos sead::MainThread] coop: native ui: scene load began (Sequence_IsLoadingBanc): no screen's layout",
+            "[hos ARes Loading 1] fs: OpenFile(content:/Tex/Boot_Probe_Alb.bntx): not found: neither the game nor any mod has it",
+            "[hos Presentation Thread] warning: coop: stuck load: a scene load (the game's Sequence_IsLoadingBanc) has run 120 s"])
+        fs, coop, note = pr.stuck_lines([no_title])
+        self.assertEqual(fs, [])
+        self.assertEqual(note, "no load start found after the title")
 
     def test_devlost_record_sent_with_log_lines_and_gpu(self):
         # tooling-devlost-context-0141: a 'device lost' crash record goes with the last 40 lines of its run's log before it
@@ -763,6 +787,28 @@ class Kit(unittest.TestCase):
                 ("[hos host] coop: pvp native: the client refused to send message type 542", "problem"),
                 ("[hos host] warning: coop: flags: a load window open for 12 s", "problem"),):
             self.assertEqual(pr.line_kind(line), kind, line)
+
+    def test_filter22_joiners_password_and_upnp_remove(self):
+        lines = [
+            "[gst guest] warning: coop: server refused: wrong join password: ask the host for it, then start Join.bat again and type it",
+            "[gst guest] warning: coop: server refused: this host asks for its join password on its own network too: type the password the host sent you, then join again",
+            "[hos host] coop: multiplayer tab: the join was turned away (wrong join password): co-op stopped, the Join rows again",
+            "[hos host] coop: multiplayer tab: the pause menu's Multiplayer page says: Turned away: wrong join password: ask the host for it",
+            "[hos host] coop: host: refused a connection, reason 6: wrong join password",
+            "[hos host] coop: host: too many wrong join passwords from one address: it is turned away for 60 s",
+            "[hos host] coop: host: UPnP: could not remove the forward of UDP port 7777: remove it in the router's page",
+        ]
+        for line in lines:
+            self.assertEqual(pr.line_kind(line), "context", line)
+        for line in [
+            "[hos host] coop: host: refused a connection, reason 7: wrong thing",
+            "[hos host] coop: host: too many wrong join passwords from one address: it is turned away for 60 s (it is this PC's own address: with a relay that is every relayed player, so new ones wait too; players already in stay)",
+            "[gst guest] warning: coop: server refused: the server did not ask for the join password, so the game did not join it unencrypted",
+        ]:
+            self.assertEqual(pr.line_kind(line), "problem", line)
+        path = self.log("longshot_log.p.txt", "f" * 32, lines)
+        state = pr.read_report_state(self.kit.report_state)
+        self.assertIsNone(pr.new_report([path], state, self.kit.logs, "kit: Squadala-v0.14.1", USER, PC, None, None))
 
     def test_session_module_version_0142(self):
         a = self.log("longshot_log.a.txt", "a" * 32, ["[hos host] coop: build v0.14.0, protocol 21", "[hos host] coop: flags: could not apply a flag of mod A"])

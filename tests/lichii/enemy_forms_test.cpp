@@ -19,6 +19,7 @@
 
 #include "coop_enemy_forms.h"
 #include "coop_enemy_forms_game.h"
+#include "coop_form_swap_effect.h"
 #include "coop_puppet.h"
 
 using namespace CoopEnemyForms;
@@ -594,6 +595,71 @@ TEST_CASE("enemy forms: R3 on the fallback: the right stick in before the toggle
     o = b.Step(true, 2616, true, true);
     CHECK_FALSE(o.to_game);
     CHECK_FALSE(o.toggle);
+}
+
+TEST_CASE("design-form-buttons-0143: the forms button is one value: the setting's text, its bits, its names") {
+    CHECK(OpenerOf("stick_l") == Opener::stick_l);
+    CHECK(OpenerOf("stick_r") == Opener::stick_r);
+    CHECK(OpenerOf("") == Opener::stick_l);         // (no value saved yet)
+    CHECK(OpenerOf("dpad_down") == Opener::stick_l);  // (anything unknown: the default)
+    CHECK(OpenerBit(Opener::stick_l) == (1ull << 4));
+    CHECK(OpenerBit(Opener::stick_r) == (1ull << 5));
+    CHECK(OtherStickBit(Opener::stick_l) == (1ull << 5));
+    CHECK(OtherStickBit(Opener::stick_r) == (1ull << 4));
+    CHECK(OpenerName(Opener::stick_l) == "left stick (hold)");
+    CHECK(OpenerName(Opener::stick_r) == "right stick (hold)");
+    CHECK(OpenerNow() == Opener::stick_l);  // (until the module sets it)
+    SetOpener(Opener::stick_r);
+    CHECK(OpenerNow() == Opener::stick_r);
+    SetOpener(Opener::stick_l);
+    CHECK(OpenerNow() == Opener::stick_l);
+}
+
+TEST_CASE("design-form-buttons-0143 R2: an unused tap of the right stick opener is the game's press for kPulseMs") {
+    // A tap kept from the game on every read, let go before anything: the game gets it from the let go for 100 ms.
+    TapPass t;
+    CHECK_FALSE(t.Step(true, true, false, true, 0));
+    CHECK_FALSE(t.Step(true, true, false, true, 50));
+    CHECK(t.Step(false, false, false, true, 66));
+    CHECK(t.Step(false, false, false, true, 66 + TapPass::kPulseMs - 1));
+    CHECK_FALSE(t.Step(false, false, false, true, 66 + TapPass::kPulseMs));
+    CHECK_FALSE(t.Step(false, false, false, true, 1000));  // (once: never doubles)
+    // A hold the forms used (the strip opened / the toggle fired): nothing at the let go.
+    TapPass u;
+    u.Step(true, true, false, true, 0);
+    u.Step(true, true, true, true, 500);
+    CHECK_FALSE(u.Step(false, false, false, true, 600));
+    // A hold the game saw on some read (unarmed then, or the other stick's chord): no second press.
+    TapPass g;
+    g.Step(true, true, false, true, 0);
+    g.Step(true, false, false, true, 100);
+    CHECK_FALSE(g.Step(false, false, false, true, 200));
+    // Not enabled (the left stick opener, a form on, not armed): never, row 483's rule for L3.
+    TapPass l;
+    l.Step(true, true, false, false, 0);
+    CHECK_FALSE(l.Step(false, false, false, false, 50));
+    // Arming ends under the pulse: it ends at once; the button back: its own press, the pulse ends.
+    TapPass e;
+    e.Step(true, true, false, true, 0);
+    CHECK(e.Step(false, false, false, true, 50));
+    CHECK_FALSE(e.Step(false, false, false, false, 60));
+    CHECK_FALSE(e.Step(false, false, false, true, 70));
+    TapPass b;
+    b.Step(true, true, false, true, 0);
+    CHECK(b.Step(false, false, false, true, 50));
+    CHECK_FALSE(b.Step(true, true, false, true, 60));
+}
+
+TEST_CASE("design-form-buttons-0143 R6: the chat box with text unarms the forms button, an empty open box does not") {
+    ArmWorld w;
+    w.switch_on = w.form_in_pack = w.in_play = true;
+    REQUIRE(StickArmed(w));
+    w.typing = true;  // (CoopHook::Typing(): the box has text)
+    CHECK_FALSE(StickArmed(w));
+    w.form_on = true;  // (in a form too: the key types)
+    CHECK_FALSE(StickArmed(w));
+    w.typing = false;  // (the box open but empty, or closed)
+    CHECK(StickArmed(w));
 }
 
 TEST_CASE("enemy forms: the forms button is watched only while a form could start or is on") {
@@ -2888,6 +2954,24 @@ TEST_CASE("fix-form-moblin-rush-0143: the charge's Target slots get the lock-on 
     CHECK(ef::ChargeByName(ef::ChargeBy::enemy) == "the nearest enemy along the aim");
 }
 
+TEST_CASE("design-form-moblin-rush-wall-0143: the charge with no actor gets the rush place for its Target slots") {
+    namespace ef = CoopEnemyForms;
+    constexpr std::int32_t kRush = ef::verb::kRushAttack;
+    const std::optional<std::array<float, 3>> ahead = std::array<float, 3>{0.f, 0.f, 8.f};
+    // Nothing ahead (a wall, open ground): the place.
+    CHECK(ef::ChargePlaceFor(kRush, ef::ChargeTargetFor(kRush, 0, false, 0, 0), ahead) == ahead);
+    // Lock-on, a player or an enemy wins: the actor path, no place target.
+    CHECK_FALSE(ef::ChargePlaceFor(kRush, ef::ChargeTargetFor(kRush, 0x10, false, 0, 0), ahead).has_value());
+    CHECK_FALSE(ef::ChargePlaceFor(kRush, ef::ChargeTargetFor(kRush, 0, true, 0x20, 0), ahead).has_value());
+    CHECK_FALSE(ef::ChargePlaceFor(kRush, ef::ChargeTargetFor(kRush, 0, false, 0, 0x30), ahead).has_value());
+    // Other verbs (every other move, every other kind): never.
+    CHECK_FALSE(ef::ChargePlaceFor(ef::verb::kBasicAttack, ef::ChargeTargetFor(ef::verb::kBasicAttack, 0, false, 0, 0),
+                                   ahead).has_value());
+    // No place, or not finite: no write (the old run on the spot).
+    CHECK_FALSE(ef::ChargePlaceFor(kRush, {}, std::nullopt).has_value());
+    CHECK_FALSE(ef::ChargePlaceFor(kRush, {}, std::array<float, 3>{0.f, std::nanf(""), 0.f}).has_value());
+}
+
 TEST_CASE("fix-form-moblin-rush-0143: NearestAlong picks the nearest body within the aim's cone") {
     namespace ef = CoopEnemyForms;
     const std::array<float, 3> form{0.f, 0.f, 0.f};
@@ -3342,4 +3426,66 @@ TEST_CASE("place move while formed: fix-form-place-move-0143, the log text and t
     CHECK_FALSE(HeldPlaceTaken(kPlaceJumpM, 10));  // (made at the moved Link's place: stays)
     CHECK_FALSE(HeldPlaceTaken(0.2f, 10));
     CHECK(kPlaceHoldMs == 3000 + Session::kMakeMs);
+}
+
+// design-form-swap-effect-0143 phase 1: the swap effect's timing rule (coop_form_swap_effect.h).
+TEST_CASE("form swap effect: in at the ask, the swirl again at a late first live frame, out at an effect leave") {
+    namespace sw = CoopFormSwapEffect;
+    using In = sw::Rule::In;
+    sw::Rule r;
+    CHECK(r.Step({}, 0).emit == sw::Emit::none);  // no body: nothing
+    // A quick make: in at the ask (Link still shown), nothing more at live.
+    CHECK(r.Step(In{.epoch = 1}, 1000).emit == sw::Emit::in);
+    CHECK(r.Step(In{.epoch = 1}, 1016).emit == sw::Emit::none);
+    auto o = r.Step(In{.epoch = 1, .live = true}, 1000 + sw::kCoverMs);
+    CHECK(o.emit == sw::Emit::none);
+    CHECK(o.went_live);
+    CHECK(o.live_after_ms == sw::kCoverMs);
+    CHECK_FALSE(r.Step(In{.epoch = 1, .live = true}, 3000).went_live);  // (once)
+    // The player's own end: out the frame the body goes; a body that went quietly: nothing.
+    CHECK(r.Step(In{.effect_leave = true}, 4000).emit == sw::Emit::out);
+    CHECK(r.Step(In{.effect_leave = true}, 4016).emit == sw::Emit::none);  // (no body any more)
+    CHECK(r.Step(In{.epoch = 2}, 5000).emit == sw::Emit::in);
+    CHECK(r.Step(In{.effect_leave = false}, 5100).emit == sw::Emit::none);  // a death, event, scene...: quiet
+    // A slow make: the swirl once more at the first live frame.
+    CHECK(r.Step(In{.epoch = 3}, 6000).emit == sw::Emit::in);
+    o = r.Step(In{.epoch = 3, .live = true}, 6000 + sw::kCoverMs + 1);
+    CHECK(o.emit == sw::Emit::cover);
+    CHECK(o.live_after_ms == sw::kCoverMs + 1);
+    // Asked and live in one frame: the in only.
+    sw::Rule q;
+    CHECK(q.Step(In{.epoch = 9, .live = true}, 100).emit == sw::Emit::in);
+}
+
+TEST_CASE("form swap effect: quiet starts, form to form, and the leave reasons that show the out") {
+    namespace sw = CoopFormSwapEffect;
+    using In = sw::Rule::In;
+    // A quiet start (a possession, a restore after a load): no in and no cover; its own end still shows when asked.
+    sw::Rule r;
+    CHECK(r.Step(In{.epoch = 1, .quiet_start = true}, 0).emit == sw::Emit::none);
+    CHECK(r.Step(In{.epoch = 1, .live = true}, 2000).emit == sw::Emit::none);
+    CHECK(r.Step(In{.effect_leave = true}, 3000).emit == sw::Emit::out);
+    // Form to form on our screen: the old body's out, the next body starts quietly (the switch), its own end shows.
+    CHECK(r.Step(In{.epoch = 2}, 4000).emit == sw::Emit::in);
+    CHECK(r.Step(In{.epoch = 2, .live = true}, 4016).emit == sw::Emit::none);
+    CHECK(r.Step(In{.effect_leave = true}, 5000).emit == sw::Emit::out);
+    CHECK(r.Step(In{.epoch = 3, .quiet_start = true}, 5016).emit == sw::Emit::none);
+    CHECK(r.Step(In{.epoch = 3, .live = true}, 6500).emit == sw::Emit::none);  // (no cover after a quiet start)
+    // Another body the same frame (a watcher's new epoch): one out, no in, no cover.
+    CHECK(r.Step(In{.epoch = 4, .effect_leave = true}, 7000).emit == sw::Emit::out);
+    CHECK(r.Epoch() == 4);
+    CHECK(r.Step(In{.epoch = 4, .live = true}, 9000).emit == sw::Emit::none);
+    CHECK(r.Step(In{.effect_leave = true}, 9100).emit == sw::Emit::out);
+    // The leave reasons (design 4.4): the player's own ends show it, every other end is quiet.
+    CHECK(sw::EffectLeave(Leave::button));
+    CHECK(sw::EffectLeave(Leave::do_action));
+    for (const Leave l : {Leave::none, Leave::not_made, Leave::no_driver, Leave::link_dead, Leave::form_gone,
+                          Leave::event, Leave::scene, Leave::void_out, Leave::switch_off, Leave::form_dead}) {
+        CHECK_FALSE(sw::EffectLeave(l));
+    }
+    // The restore's quiet start is taken once.
+    CHECK_FALSE(sw::TakeQuietNextStart());
+    sw::QuietNextStart();
+    CHECK(sw::TakeQuietNextStart());
+    CHECK_FALSE(sw::TakeQuietNextStart());
 }

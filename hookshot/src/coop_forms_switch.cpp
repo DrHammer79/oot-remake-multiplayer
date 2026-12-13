@@ -46,8 +46,19 @@ void Start(CoopMods::Loader& loader, const std::function<void(const std::string&
     const bool on = On(loader.Value(kId, kKey));
     CoopEnemyForms::SetTabSwitch(on);
     say(std::string("Mods > Enemy forms is ") + (on ? "on" : "off") + " at the start");
+    // design-form-buttons-0143: the player's own forms button (not shared: the host's never replaces it).
+    const CoopEnemyForms::Opener opener = CoopEnemyForms::OpenerOf(loader.Value(kId, kButtonKey));
+    CoopEnemyForms::SetOpener(opener);
+    say("forms button: " + std::string(CoopEnemyForms::OpenerName(opener)));
     loader.OnSetting([log](const std::string& id, const std::string& key, const std::string& value) {
-        if (id != kId || key != kKey) return;
+        if (id != kId) return;
+        if (key == kButtonKey) {
+            const CoopEnemyForms::Opener o = CoopEnemyForms::OpenerOf(value);
+            CoopEnemyForms::SetOpener(o);
+            if (log) log("enemy forms: forms button: " + std::string(CoopEnemyForms::OpenerName(o)));
+            return;
+        }
+        if (key != kKey) return;
         CoopEnemyForms::SetTabSwitch(On(value));
         if (log) log(std::string("enemy forms: Mods > Enemy forms is ") + (On(value) ? "on" : "off") + " now");
     });

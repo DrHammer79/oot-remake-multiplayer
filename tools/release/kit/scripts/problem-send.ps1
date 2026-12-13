@@ -286,22 +286,35 @@ function Test-ProblemCrashCurrent($File, [string]$Version, $Installed) {
     -not ($ver -and $Version)
 }
 
-# A stuck load's missing files (fix-stuck-load-0141): Longshot's 'fs: OpenFile(...): not found' lines between the last
-# 'scene load began' and the module's 'coop: stuck load: a scene load' line, in the newest log that has one. Raw (the
-# caller masks them); at most 40.
+# A stuck load's missing files (fix-stuck-load-0141): Longshot's 'fs: OpenFile(...): not found' lines of that load, up
+# to the module's 'coop: stuck load: a scene load' line, in the newest log that has one. Raw (the caller masks them);
+# at most 40. tooling-stuck-load-record-0143 (row 952): the load starts at the LATER of the last 'scene load began' and
+# the last "title's menu is gone" before the stuck line: the boot's load runs on through the boot title into the first
+# save load with no new 'began' line, so 'began' alone took the boot's own probes. No "menu is gone" before it: no load
+# start after the title is known, and Note says so (no boot lines). Coop: the last 30 'coop:' lines before the stuck
+# line (as a crash's lines go), raw too.
 $script:StuckFsMax = 40
-function Get-ProblemStuckFsLines([string[]]$Logs) {
+$script:StuckCoopMax = 30
+function Get-ProblemStuckLines([string[]]$Logs) {
     foreach ($log in @($Logs | Sort-Object { (Get-Item -LiteralPath $_ -ErrorAction SilentlyContinue).LastWriteTime } -Descending)) {
         $lines = @()
         try { $lines = @(Get-Content -LiteralPath $log -ErrorAction Stop) } catch { continue }
         $stuck = -1
         for ($i = $lines.Count - 1; $i -ge 0; $i--) { if ($lines[$i] -match 'coop: stuck load: a scene load') { $stuck = $i; break } }
         if ($stuck -lt 0) { continue }
-        $from = 0
-        for ($i = $stuck; $i -ge 0; $i--) { if ($lines[$i] -match 'scene load began') { $from = $i; break } }
-        return @($lines[$from..$stuck] | Where-Object { $_ -match 'fs: OpenFile\(.*\): not found' } | Select-Object -First $script:StuckFsMax)
+        $began = -1; $gone = -1
+        for ($i = $stuck; $i -ge 0 -and ($began -lt 0 -or $gone -lt 0); $i--) {
+            if ($began -lt 0 -and $lines[$i] -match 'scene load began') { $began = $i }
+            if ($gone -lt 0 -and $lines[$i] -match "title's menu is gone") { $gone = $i }
+        }
+        $coop = New-Object 'System.Collections.Generic.List[string]'
+        for ($i = $stuck - 1; $i -ge 0 -and $coop.Count -lt $script:StuckCoopMax; $i--) { if ($lines[$i] -match 'coop:') { $coop.Insert(0, $lines[$i]) } }
+        if ($gone -lt 0) { return @{ Fs = @(); Coop = $coop.ToArray(); Note = 'no load start found after the title' } }
+        $from = [Math]::Max($began, $gone)
+        return @{ Fs = @($lines[$from..$stuck] | Where-Object { $_ -match 'fs: OpenFile\(.*\): not found' } | Select-Object -First $script:StuckFsMax)
+                  Coop = $coop.ToArray(); Note = '' }
     }
-    @()
+    @{ Fs = @(); Coop = @(); Note = '' }
 }
 
 # A 'device lost' / 'Vulkan fatal' crash record (tooling-devlost-context-0141): the 40 lines of that run's log before its last
@@ -419,7 +432,7 @@ function Get-ProblemCrashText([string]$Path, [hashtable]$Mask, [string]$UserName
 # one when only a crash is new) and the new crash records as crash-record-<n>.txt. $null when there is nothing new.
 function New-ProblemSendZip([string]$ReportZip, [System.IO.FileInfo[]]$Crashes, [string]$OutZip, [string]$Version = '',
                             [string]$UserName = $env:USERNAME, [string]$PcName = $env:COMPUTERNAME,
-                            [System.Collections.Generic.HashSet[string]]$Names = $null, [int]$OldCrashes = 0, [string[]]$StuckFs = @(), [string[]]$Logs = @(), [string[]]$CrashTails = @()) {
+                            [System.Collections.Generic.HashSet[string]]$Names = $null, [int]$OldCrashes = 0, [hashtable]$Stuck = $null, [string[]]$Logs = @(), [string[]]$CrashTails = @()) {
     if (-not $ReportZip -and @($Crashes).Count -eq 0) { return $null }
     $stage = Join-Path ([System.IO.Path]::GetTempPath()) ("coop-send-" + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $stage -Force | Out-Null
@@ -444,10 +457,18 @@ function New-ProblemSendZip([string]$ReportZip, [System.IO.FileInfo[]]$Crashes, 
             $n++
             $text = "$($c.Name -replace '-\d+-\d+(?=\.txt$)', '')`r`n" + (Get-ProblemCrashText $c.FullName $mask $UserName $PcName $Names)
             if ($c.Name -like 'stuck-*') {   # (fix-stuck-load-0141: which files that load waited for, masked as the rest)
-                $text += "Longshot's 'fs: ... not found' lines of that load: $(@($StuckFs).Count)`r`n"
-                foreach ($l in @($StuckFs)) {
+                if (-not $Stuck) { $Stuck = @{ Fs = @(); Coop = @(); Note = '' } }
+                $text += "Longshot's 'fs: ... not found' lines of that load: $(if ($Stuck.Note) { $Stuck.Note } else { @($Stuck.Fs).Count })`r`n"
+                foreach ($l in @($Stuck.Fs)) {
                     $m = Protect-ProblemNames (Protect-LogText $l $mask $UserName $PcName) $Names
                     if (Test-ProblemHasAddress $m) { $m = '(a line with an address was left out)' }
+                    $text += $m + "`r`n"
+                }
+                # (tooling-stuck-load-record-0143: what the module did before it, as a crash's lines go)
+                $text += "The log's last $(@($Stuck.Coop).Count) 'coop:' line(s) before the stuck line:`r`n"
+                foreach ($l in @($Stuck.Coop)) {
+                    $m = Protect-ProblemNames (Protect-LogText $l $mask $UserName $PcName) $Names
+                    if (Test-ProblemHasAddress $m) { $m = '(a line with an address was left out)' } elseif ($m.Length -gt 300) { $m = $m.Substring(0, 300) }
                     $text += $m + "`r`n"
                 }
             }
@@ -653,8 +674,8 @@ function Add-ProblemSendReport([string]$Kit, [string]$Version = '', [string[]]$L
         # (a crash record is masked with every player's name in the logs, also those of sessions read before)
         if ($crashes) { Get-ProblemLogNames $Logs $names }
         $out = Join-Path (Get-ProblemSendDir $Kit) ((Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + (New-ProblemSendId) + '.zip')
-        $stuckFs = if (@($crashes | Where-Object { $_.Name -like 'stuck-*' }).Count) { @(Get-ProblemStuckFsLines $Logs) } else { @() }
-        $zip = New-ProblemSendZip $(if ($report) { $report.Zip } else { '' }) $crashes $out $Version $UserName $PcName $names $old.Count $stuckFs $Logs $tails.ToArray()
+        $stuck = if (@($crashes | Where-Object { $_.Name -like 'stuck-*' }).Count) { Get-ProblemStuckLines $Logs } else { $null }
+        $zip = New-ProblemSendZip $(if ($report) { $report.Zip } else { '' }) $crashes $out $Version $UserName $PcName $names $old.Count $stuck $Logs $tails.ToArray()
         Write-ProblemState $rf $rs
         # (an older record is known from now on: counted in one zip's header at most, never read again)
         if ($old.Count) { $ss.crashes = @($ss.crashes) + @($old | ForEach-Object { $_.Name }); Write-ProblemSendState $sf $ss }

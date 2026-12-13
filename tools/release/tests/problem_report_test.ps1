@@ -123,7 +123,6 @@ foreach ($l in @(
     '[hos host] coop: lift: Pot has no Liftable, refused',
     '[hos host] warning: coop: save: our game did not save within 30 s of the ask',
     '[hos host] coop: owner: the owner''s move for Pot was not taken',
-    '[hos host] coop: host: UPnP: could not remove the forward of UDP port 7777: remove it in the router''s page',
     '[hos host] coop: world: b47325837019c730 Obj_LiftRock_A_01: sign word 3 not written',
     '[hos host] coop: teleport: B asked to come here: refused, reason 4',
     '[hos host] coop: teleport: B asked to come here: refused, reason 11',
@@ -370,7 +369,6 @@ foreach ($c in @(
     @{ l = '[hos host] warning: coop: server refused: the host restarted its server (it has a new join password now): ask the host for the new invite, then join again'; r = $true }
     @{ l = '[hos host] warning: coop: server refused: the version differs'; r = $false }
     @{ l = '[gst guest] warning: coop: server refused: the host took you out of the game: you can join again'; r = $true }
-    @{ l = '[gst guest] warning: coop: server refused: wrong join password: ask the host for it, then start Join.bat again and type it'; r = $false }
 )) { Check ((Test-ProblemLine $c.l) -eq (-not $c.r)) "filter-14 routine=$($c.r): $($c.l)" }
 
 # filter-15 (0142): the own-saves line is quiet; the near lines still count
@@ -395,7 +393,6 @@ foreach ($c in @(
     @{ l = '[hos host] coop: multiplayer tab: the pause menu''s Multiplayer page says: Turned away: wrong protocol version'; r = $true }
     @{ l = '[hos host] coop: multiplayer tab: the join was turned away (wrong protocol version): co-op stopped, the Join rows again'; r = $true }
     @{ l = '[gst guest] warning: coop: server refused: wrong protocol version: this game and the server are different releases; run Update.bat in every kit, the host''s too'; r = $true }
-    @{ l = '[hos host] coop: multiplayer tab: the join was turned away (wrong join password): co-op stopped, the Join rows again'; r = $false }
     @{ l = '[hos host] coop: save: our game''s gate refused the autosave ask (step 3, its cooldown after a save, +0x15c = 39.5): asked again every 250 ms for 6 s'; r = $true }
     @{ l = '[hos host] warning: coop: save: our game did not save within 6 s: sending our last save on disk at once'; r = $false }
 )) { Check ((Test-ProblemLine $c.l) -eq (-not $c.r)) "filter-19 routine=$($c.r): $($c.l)" }
@@ -440,6 +437,26 @@ foreach ($c in @(
     @{ l = '[hos host] coop: pvp native: the client refused to send message type 542'; k = 'problem' }
     @{ l = '[hos host] warning: coop: flags: a load window open for 12 s'; k = 'problem' }
 )) { Check ((Get-ProblemKind $c.l) -eq $c.k) "filter-20 kind='$($c.k)': $($c.l)" }
+
+# filter-22 (0143): a joiner's wrong password and the router's UPnP remove answer are context; the near lines still count
+$ctx22 = @(
+    '[gst guest] warning: coop: server refused: wrong join password: ask the host for it, then start Join.bat again and type it',
+    '[gst guest] warning: coop: server refused: this host asks for its join password on its own network too: type the password the host sent you, then join again',
+    '[hos host] coop: multiplayer tab: the join was turned away (wrong join password): co-op stopped, the Join rows again',
+    '[hos host] coop: multiplayer tab: the pause menu''s Multiplayer page says: Turned away: wrong join password: ask the host for it',
+    '[hos host] coop: host: refused a connection, reason 6: wrong join password',
+    '[hos host] coop: host: too many wrong join passwords from one address: it is turned away for 60 s',
+    '[hos host] coop: host: UPnP: could not remove the forward of UDP port 7777: remove it in the router''s page'
+)
+foreach ($l in $ctx22) { Check ((Get-ProblemKind $l) -eq 'context') "filter-22 context: $l" }
+foreach ($l in @(
+    '[hos host] coop: host: refused a connection, reason 7: wrong thing',
+    '[hos host] coop: host: too many wrong join passwords from one address: it is turned away for 60 s (it is this PC''s own address: with a relay that is every relayed player, so new ones wait too; players already in stay)',
+    '[gst guest] warning: coop: server refused: the server did not ask for the join password, so the game did not join it unencrypted'
+)) { Check ((Get-ProblemKind $l) -eq 'problem') "filter-22 problem: $l" }
+$s22 = @{ choice = 'on'; runs = @(); sent = [ordered]@{} }
+$log22 = New-Log 'filter22_log.txt' 'ffff2222ffff2222ffff2222ffff2222' $ctx22
+Check ($null -eq (New-ProblemReport @($log22) $s22 (Join-Path $tmp 'f22') '' 'Testuser' 'TESTPC-01')) 'filter-22: these lines alone make no report'
 
 # filter-10: a session last written before the kit's install time is an earlier kit's game: not read, known from now on
 $oldLog = New-Log 'older_log.txt' 'aaaa0000aaaa0000aaaa0000aaaa0000' @('[hos host] coop: net: CRASH: exception 0xc0000005 at longshot.exe+0xf9f3dae')

@@ -31,6 +31,7 @@
   {"name": "Form swap screen (CoopFormSwap_00) tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_form_swap_ui.py", "-v"], "cost": 1.6},
   {"name": "Difficulty designed enemies tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_designed_enemies.py", "-v"], "cost": 0.7},
   {"name": "Enemy forms' actors (row 342) tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_enemy_forms.py", "-v"], "cost": 2.9},
+  {"name": "Heroes vs Villains kinds follow the enemy forms (design-hv-villain-world-0143 V3) tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_hv_kinds.py", "-v"], "cost": 0.5},
   {"name": "Enemy forms' swap-menu icons (row 342 P-ICONS) tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_form_icons.py", "-v"], "cost": 6.5},
   {"name": "Pack size-table guard (every new pack actor's entries vs the game's) tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_size_guard.py", "-v"], "cost": 1.6},
   {"name": "Enemy kill counters table (row 342 kill gate) tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_defeat_counters.py", "-v"], "cost": 1.9},

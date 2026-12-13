@@ -79,6 +79,36 @@ constexpr bool FormRuns(bool switch_on, bool possession, bool built = kBuilt) {
 void SetTabSwitch(bool on) noexcept;
 bool TabSwitch() noexcept;
 
+// design-form-buttons-0143 (owner 12-13 "we need to especially refine the form swapping"; 0.14.0 goal "no OOTRR button
+// conflicts"): the forms button is ONE value, the player's own Mods > Enemy forms > "Forms button" (the control mod's
+// setting `button`, never shared, hookshot/src/coop_forms_switch.h): every place that means "the forms button" (the
+// strip, P1's hold toggle, the possession's leave, the help) asks it, none reads a stick press bit of its own. The
+// default is the left stick held in (owner 12-04); "Right stick (hold)" is for a pad player whose Longshot Sprint row
+// takes the left stick press (ls32 host/nn_hid.c:886, :890-892: the module never sees it in free play).
+enum class Opener : std::uint8_t { stick_l, stick_r };
+// The setting's value ("stick_l" / "stick_r"); anything else (an old or hand-edited file, empty) is the left stick.
+constexpr Opener OpenerOf(std::string_view value) {
+    return value == "stick_r" ? Opener::stick_r : Opener::stick_l;
+}
+// The pad word's bit of the opener and of the other stick's press (Longshot's B_LS = 4 / B_RS = 5,
+// ls32-src/host/nn_hid.c:51; coop_enemy_forms_ui.h pad::stick_l / stick_r).
+constexpr std::uint64_t OpenerBit(Opener o) {
+    return o == Opener::stick_r ? (1ull << 5) : (1ull << 4);
+}
+constexpr std::uint64_t OtherStickBit(Opener o) {
+    return o == Opener::stick_r ? (1ull << 4) : (1ull << 5);
+}
+// For the log and the swap menu's line: "left stick (hold)" / "right stick (hold)"; the press itself: "left stick".
+constexpr std::string_view OpenerName(Opener o) {
+    return o == Opener::stick_r ? "right stick (hold)" : "left stick (hold)";
+}
+constexpr std::string_view OpenerStick(Opener o) {
+    return o == Opener::stick_r ? "right stick" : "left stick";
+}
+// The setting as the module last read it (start, each change): any thread. The left stick until set.
+void SetOpener(Opener o) noexcept;
+Opener OpenerNow() noexcept;
+
 // The game's action verbs a form asks (see the top).
 namespace verb {
 inline constexpr std::int32_t kWalk = 1;
@@ -196,27 +226,49 @@ private:
     bool ours_ = false;  // this press began in a possession
 };
 
-// The forms button (the left stick pressed in, design-ootrr-buttons 2.5: the D-pad is the game's and OOTRR's) while
+// The forms button (OpenerNow: the left stick pressed in by default, design-ootrr-buttons 2.5: the D-pad is the game's
+// and OOTRR's; or the right stick, design-form-buttons-0143) while
 // the game's banner cannot show the strip. Only while `armed` (StickArmed: a form could start now, or one is on) a
 // hold is counted, and the toggle fires once it has lasted HoldToggle::kHoldMs; an armed hold is kept from the game
 // from its first read until let go, also when arming ends under it (no game action reads the press in free play; an
 // event reads a held press as "hide the text box", design-ootrr-buttons B0). Not armed (a menu, an event, adult Link,
-// a pack without the form, forms off): as it comes, held too, never a toggle. R3 (design-ootrr-buttons 4.3): the right
-// stick pressed in (`stick_r`) before the toggle makes the whole hold the game's (OOTRR's Spawn enemies chord), never
-// a toggle. One Step per pad read.
+// a pack without the form, forms off): as it comes, held too, never a toggle. R3 (design-ootrr-buttons 4.3) / R1 (design-form-buttons-0143): the
+// OTHER stick pressed in (`other`: the right one for the left stick opener, and the reverse) before the toggle makes
+// the whole hold the game's (OOTRR's Spawn enemies chord), never a toggle. One Step per pad read.
 class StickButton {
 public:
     struct Out {
         bool toggle = false;   // the hold reached HoldToggle::kHoldMs this read
         bool to_game = false;  // the game gets the stick press this read
     };
-    Out Step(bool held, std::uint64_t now_ms, bool armed = true, bool stick_r = false);
+    Out Step(bool held, std::uint64_t now_ms, bool armed = true, bool other = false);
 
 private:
     HoldToggle hold_;
     bool fired_ = false;  // this hold toggled (or began unarmed): not counted again until let go
     bool ours_ = false;   // this hold is kept from the game (began or went on armed), until let go
     bool game_ = false;   // this hold began unarmed (or R3): the game's until let go
+};
+
+// design-form-buttons-0143 R2: with the right stick as the forms button, a TAP of it is still the game's Reset Camera
+// (its legend's one right stick press, design-ootrr-buttons.md:28-29). An armed press is kept from the game from its
+// first read (B0), so a tap the forms never used (let go before the strip opened or the hold toggled, kept from the
+// game on every read of it) gives the game the press for kPulseMs after the let go: a press edge it reads once. Only
+// while `enabled` (the opener is the right stick, armed, plain Link: LinkInForm drops R3 in a form anyway); never for
+// the left stick (row 483: an L3 the pad did not have hid every text box). The pulse ends at once when `enabled` ends
+// or the button comes back. One Step per pad read; true: the game gets the opener's bit this read.
+class TapPass {
+public:
+    static constexpr std::uint64_t kPulseMs = 100;
+    // `held`: the opener this read; `kept`: the hook keeps it from the game this read; `spent`: this read the hold
+    // opened / closed the strip, toggled, or was a possession's leave (the forms used it).
+    bool Step(bool held, bool kept, bool spent, bool enabled, std::uint64_t now_ms);
+
+private:
+    bool down_ = false;    // held at the last read
+    bool given_ = false;   // this hold reached the game on some read (it saw the press itself)
+    bool spent_ = false;   // the forms used this hold
+    std::optional<std::uint64_t> until_;  // the pulse runs until then
 };
 
 // Whether the forms button is ours to watch now (StickButton's `armed`), the module frame's view: a form is on, or one could
@@ -230,6 +282,10 @@ struct ArmWorld {
     // forms-gate-342: the player killed enough of this kind on this save (CoopEnemyFormsUnlock::Unlocked: its number,
     // design-form-unlock-counts).
     bool killed = true;
+    // design-form-buttons-0143 R6: our chat box is open WITH text (CoopHook::Typing(), both front ends): the forms
+    // button is not armed, so a keyboard key of the stick press (Ctrl / C) types instead of opening the strip. An open
+    // EMPTY box is not typing.
+    bool typing = false;
     bool in_play = false;
     bool event = false;
     bool menu = false;
@@ -356,9 +412,9 @@ inline std::optional<std::size_t> NearestAlong(const std::array<float, 3>& from,
 }
 
 // fix-form-moblin-rush-0143 (issue 400 item 1): the actor the charge's (verb::kRushAttack) Target slots 0 and 1 get
-// (CoopEnemyFormsGame AimNext, PR 389's mechanism). Its RushAttack reads the slot's ACTOR (QueryTargetGetTargetInfoActor,
-// TargetSlot 1, 0, 0), as its own AI's perception fills it: with a place only it plays Discover -> Run_St -> Run on the
-// spot (issue 400: 360 frames, 0.2 m). PR 389 gave it an actor only when the aim went at the nearest player (PvP or
+// (CoopEnemyFormsGame AimNext, PR 389's mechanism). design-form-moblin-rush-wall-0143: its RushAttack runs to slot 1's
+// PLACE (QueryTargetGetTargetInfoPosition, TargetSlot 1); slot 0's actor only aims the spear. With slot 1 holding no
+// place it played Discover -> Run_St -> Run on the spot (issue 400: 360 frames, 0.2 m): ChargePlaceFor below. PR 389 gave it an actor only when the aim went at the nearest player (PvP or
 // Heroes vs Villains on); a plain co-op form, a ZL lock-on or an enemy ahead got none. The order: the live lock-on
 // target (ZL, `lock_actor` 0: none), the player the aim went at (AimBy::foe), the nearest enemy along the aim
 // (NearestAlong). None of them: no actor (a place only).
@@ -374,6 +430,16 @@ inline ChargeTarget ChargeTargetFor(std::int32_t asked_verb, std::uint64_t lock_
     if (aimed_at_player && player_actor != 0) return {player_actor, ChargeBy::player};
     if (enemy_actor != 0) return {enemy_actor, ChargeBy::enemy};
     return {};
+}
+// design-form-moblin-rush-wall-0143: the charge's PLACE target: with no actor (ChargeBy::none) the Moblin's RushAttack
+// runs to Target slot 1's place (its AINB [13] -> MoveTargetPos), so the Driver's rush place goes there. Only verb 116,
+// only a finite place; a lock-on / player / enemy target keeps the actor path (none here).
+inline std::optional<std::array<float, 3>> ChargePlaceFor(std::int32_t asked_verb, const ChargeTarget& t,
+                                                         const std::optional<std::array<float, 3>>& place) {
+    if (asked_verb != verb::kRushAttack || t.actor != 0 || t.by != ChargeBy::none || !place) return std::nullopt;
+    const auto& p = *place;
+    if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) return std::nullopt;
+    return place;
 }
 inline std::string_view ChargeByName(ChargeBy by) {
     switch (by) {

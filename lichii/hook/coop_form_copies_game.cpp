@@ -475,6 +475,8 @@ private:
         bool aim_due = false;                     // row 4 (a): our Link goes into its Target slots this frame
         std::size_t aim_next = 0;                 // ... the next of fc::aim::kAimSlots
         int aim_said = 0;                         // "charge target" lines of this copy
+        std::optional<fc::Place> aim_place;       // design-form-moblin-rush-wall-0143: the charge's received place
+        std::uint8_t aim_place_cleared = 0;       // ... the slots (bit n) whose game clear was called this ask
         std::optional<float> anim_last_frame;     // its AS frame last read
         std::uint64_t gap_sets = 0;               // sets measured since the last gap line
         float gap_sum_m = 0, gap_max_m = 0;
@@ -786,8 +788,12 @@ private:
         }
         const proto::FormMove& move = ask->move;
         st.verb_now = move.action.verb;
-        st.aim_due = st.foe && move.action.verb == fc::aim::kRushAttack;
+        // design-form-moblin-rush-wall-0143: every copy asked the charge (Foe or not): our Link (Aim, AimsAtUs) or the
+        // place its player's game charged at (places[0], the sender's rush place), as its form's own slots hold it.
+        st.aim_due = move.action.verb == fc::aim::kRushAttack;
         st.aim_next = 0;
+        st.aim_place = fc::RushPlace(move.action.verb, move.action.places[0]);
+        st.aim_place_cleared = 0;
         if (st.foe) {
             TheShared().foe_verb[st.player].store(move.action.verb, std::memory_order_relaxed);
         }
@@ -831,19 +837,24 @@ private:
             st.aim_next = 0;
             return std::nullopt;
         };
+        if (st.actor == 0) {
+            return done();
+        }
         const auto link = CoopObjects::OurLinkActor();
         fc::Place link_at{};
         std::uint32_t link_id = CoopPvpNative::kNoLockId;
-        if (st.actor == 0 || !link || *link == 0 || !guest.Read(*link + kActorPosition, link_at.data(), sizeof link_at) ||
+        // design-form-moblin-rush-wall-0143: not at our Link (no Link here, Heroes vs Villains does not aim at us, a
+        // plain co-op copy, or out of reach): the place its player's form charged at (AimPlace).
+        if (!link || *link == 0 || !guest.Read(*link + kActorPosition, link_at.data(), sizeof link_at) ||
             !guest.Read(*link + CoopPvpNative::kActorId, &link_id, sizeof link_id) || link_id == CoopPvpNative::kNoLockId) {
-            return done();
+            return AimPlace(guest, st);
         }
         if (const proto::HvSettings hv = CoopHvMode::InForce();
             hv.on && !CoopHvSide::AimAt(CoopPvp::On(), hv, CoopHvSideGame::SideOf(st.player), CoopHvSideGame::MySide())) {
-            return done();
+            return AimPlace(guest, st);
         }
         if (!fc::AimsAtUs(st.verb_now, st.foe, st.at, link_at)) {
-            return done();
+            return AimPlace(guest, st);
         }
         std::uint64_t table = 0, component = 0;
         if (!guest.Read(st.actor + kActorComponents, &table, sizeof table) || table == 0 ||
@@ -886,6 +897,68 @@ private:
             c.x[2] = 0;
             pending_ = Pending::aim;
             return c;
+        }
+        return done();
+    }
+
+    // design-form-moblin-rush-wall-0143: the copy's charge with no target here: its player's rush place (FORM_MOVES'
+    // places[0]) into its Target slots 0 and 1 as the game's own OneShotTargetSetFromPosAndRot puts a place (the slot
+    // clear main+0x891ca0, then fc::PutRushPlace). A slot already holding this place is left alone (no call a frame).
+    std::optional<CoopPuppet::Call> AimPlace(CoopPuppet::Guest& guest, State& st) {
+        const auto done = [&st]() -> std::optional<CoopPuppet::Call> {
+            st.aim_due = false;
+            st.aim_next = 0;
+            return std::nullopt;
+        };
+        if (!st.aim_place) {
+            return done();
+        }
+        std::uint64_t table = 0, component = 0;
+        if (!guest.Read(st.actor + kActorComponents, &table, sizeof table) || table == 0 ||
+            !guest.Read(table + CoopBrainState::addr::kComponentTarget, &component, sizeof component)) {
+            return done();
+        }
+        while (st.aim_next < fc::aim::kAimSlots.size()) {
+            const std::uint32_t n = fc::aim::kAimSlots[st.aim_next];
+            const auto slot = fc::AimSlotAt(component, n);
+            if (!slot) {
+                if (st.aim_said++ < 4) {
+                    Say("form copy P" + std::to_string(st.player) + ": no Target component: the charge runs on the spot");
+                }
+                return done();
+            }
+            std::uint8_t kind = 0, flags = 0;
+            fc::Place at{};
+            if (!guest.Read(slot->kind, &kind, sizeof kind) || !guest.Read(slot->flags, &flags, sizeof flags) ||
+                !guest.Read(slot->place, at.data(), sizeof at)) {
+                ++st.aim_next;
+                continue;
+            }
+            const std::uint8_t bit = static_cast<std::uint8_t>(1u << n);
+            switch (fc::AimPlaceStep(kind, flags, at, *st.aim_place, (st.aim_place_cleared & bit) != 0)) {
+            case fc::PlaceStep::done:
+                ++st.aim_next;
+                continue;
+            case fc::PlaceStep::clear: {
+                st.aim_place_cleared |= bit;
+                CoopPuppet::Call c;
+                c.function = main_ + fc::aim::kTargetSlotClear;
+                c.x[0] = slot->slot;
+                c.x[1] = 0;
+                c.x[2] = 0;
+                pending_ = Pending::aim;
+                return c;  // (back here after it: the same slot's writes)
+            }
+            case fc::PlaceStep::write:
+                st.aim_place_cleared &= static_cast<std::uint8_t>(~bit);
+                ++st.aim_next;
+                if (fc::PutRushPlace(guest, *slot, *st.aim_place) && st.aim_said < 8) {
+                    ++st.aim_said;
+                    Say("form copy P" + std::to_string(st.player) + ": its charge runs to its player's place (Target slot " +
+                        std::to_string(n) + ")");
+                }
+                continue;
+            }
         }
         return done();
     }

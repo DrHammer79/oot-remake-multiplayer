@@ -1998,6 +1998,30 @@ void Receive(const proto::PlayerPose& m, std::uint64_t now_ms) {
     ++s.received;
 }
 
+std::optional<Quat> LocalRotation(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint16_t bone) {
+    const auto skel = actor != 0 ? FindSkeleton(guest, actor) : std::nullopt;
+    LocalMtx m{};
+    if (!skel || bone >= skel->count ||
+        !guest.Read(skel->local + std::uint64_t{bone} * addr::kLocalStride, &m, sizeof m)) {
+        return std::nullopt;
+    }
+    return RowsToQuat(RowsOf(m));
+}
+
+std::optional<Quat> HeardRotation(std::uint8_t number, std::uint32_t skeleton, std::uint16_t bone) {
+    State& s = S();
+    std::lock_guard lock(s.mutex);
+    if (number >= s.tracks.size()) return std::nullopt;
+    const auto it = s.tracks[number].find(skeleton);
+    if (it == s.tracks[number].end()) return std::nullopt;
+    Pose none;
+    none.skeleton = skeleton;
+    for (const BonePose& b : it->second.Fill(std::move(none)).bones) {
+        if (b.bone == bone) return b.rotation;
+    }
+    return std::nullopt;
+}
+
 std::vector<std::uint16_t> BonesHeard(std::uint8_t number, std::uint32_t skeleton, std::uint64_t since_ms) {
     State& s = S();
     std::lock_guard lock(s.mutex);
