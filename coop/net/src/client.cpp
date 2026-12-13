@@ -425,6 +425,7 @@ void Client::service(std::uint32_t wait_ms) {
               state_ == State::connected) {
             end_attempt(to_small                          ? DropReason::small_path
                         : event.data == kDisconnectBacklog ? DropReason::backlog
+                        : event.data == kDisconnectSendRefused ? DropReason::send_refused
                                                            : DropReason::connection_lost);
           }
         }
