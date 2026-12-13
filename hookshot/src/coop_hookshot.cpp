@@ -3383,7 +3383,7 @@ void Frame(void* ctx, int site) {
             }
             CoopNativeUi::SetSceneLoading(loading);
             CoopEventRun::Frame();   // design-pause-run-v2: the kept latch sees every load's start and end
-            {   // rows 860 890 (coop_scene_flow.h): the scene flow for the to-title gates, and the game patch 0089's count
+            {   // rows 860 890 (coop_scene_flow.h): the scene flow for the to-title gates, and the game patch 0090's count
                 static const std::uint32_t control_hash = coop::host::flag_hash("Sequence_ControlInEvent");
                 static const std::uint32_t on_event_hash = coop::host::flag_hash("ChangeBancOnEvent");
                 const bool waits = coop::host::GameFlags(memory).get_enum(control_hash) ==

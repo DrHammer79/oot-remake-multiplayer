@@ -1,4 +1,4 @@
-"""Tests for hookshot/patches 0089 (nx2/coop_load_scene_no_map.py) and patches-v4 0050: the guard that sends the game's
+"""Tests for hookshot/patches 0090 (nx2/coop_load_scene_no_map.py) and patches-v4 0051: the guard that sends the game's
 SeqExecuteBancBasedResourceMgrRequestLoadCurrentScene (main+0x112b3b0) to its own exit main+0x112b830 when the Banc
 module's map [Banc+0x38] is 0 (cleared by DeleteMap, no new map yet), instead of the read of [0+0x150] that closed the
 game (rows 860 890).
@@ -25,7 +25,7 @@ FILE = "nx2/coop_load_scene_no_map.py"
 HOST = "host/coop_scene_guard.c"
 
 
-def patch_text(folder=PATCHES, prefix="0089-"):
+def patch_text(folder=PATCHES, prefix="0090-"):
     name = next(n for n in sorted(os.listdir(folder)) if n.startswith(prefix))
     with open(os.path.join(folder, name), encoding="utf-8") as f:
         return name, f.read()
@@ -167,11 +167,11 @@ class HooksTest(unittest.TestCase):
 
 
 class V4Test(unittest.TestCase):
-    """patches-v4 0050's site is v3's guard: the same function, site, exit and words."""
+    """patches-v4 0051's site is v3's guard: the same function, site, exit and words."""
 
     def setUp(self):
         self.g = load()
-        _, self.text = patch_text(PATCHES_V4, "0050-")
+        _, self.text = patch_text(PATCHES_V4, "0051-")
 
     def num(self, key):
         m = re.search(r"^\+%s = (0x[0-9a-f]+)" % key, self.text, re.M)

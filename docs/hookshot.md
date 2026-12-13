@@ -527,7 +527,7 @@ same load (f_833ed200 +0x60, to +0x1bc); its handler `hos_coop_site_save_picture
 
 ## Load scene with no map
 
-Patch 0089 (`nx2/coop_load_scene_no_map.py` + `host/coop_scene_guard.c`, rows 860 890: a crash in ModuleSystemWorker2,
+Patch 0090 (`nx2/coop_load_scene_no_map.py` + `host/coop_scene_guard.c`, rows 860 890: a crash in ModuleSystemWorker2,
 74-149 s into a v0.14.2 session, a read of guest 0x150 at guest lr main+0x74d954, the Sequence walker's `blr` of a node's
 slot 29). The node SeqExecuteBancBasedResourceMgrRequestLoadCurrentScene (vtable main+0x4bc4b70 slot 29, the thunk
 main+0x112b3a0) runs main+0x112b3b0: x19 = the Banc module (`*main+0x4e919d0`), `cbz x19` to its own exit main+0x112b830,
@@ -550,7 +550,7 @@ taps and its answer to the question, and (B) under a running world in a session 
 player's A on System's buttons or its question is kept from the game until the load has run; and once that way back has
 pressed Title Screen, `Dm_SY_BancChangeGo` is refused (the twin of "World runs in menus"' map change refusal).
 
-On Longshot v4: `patches-v4/0050-coop-v4-load-scene-no-map.patch`, a `jump` site `coop.scene.loadNoMap` before the same
+On Longshot v4: `patches-v4/0051-coop-v4-load-scene-no-map.patch`, a `jump` site `coop.scene.loadNoMap` before the same
 load (f_8114b3b0 +0x30, to +0x480); its handler `hos_coop_site_load_scene_no_map` in host/coop_bridge.c answers 1 when
 `[x19+0x38]` is 0, counts and logs; the count is the host_sym row `hos_coop_scene_guard_hits`. Build e0f3ccfa only; its
 signature and guards checked against the game's main (tools/hookshot/check_site_signatures.py: 127 signed sites, 0

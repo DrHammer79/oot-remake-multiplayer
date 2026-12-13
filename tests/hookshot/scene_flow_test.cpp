@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The scene flow's gates (hookshot/src/coop_scene_flow.h, rows 860 890, fix-load-scene-no-map-0143): what co-op does
-// not do while a map change is underway, and the module's one line when the game patch 0089 skipped the step.
+// not do while a map change is underway, and the module's one line when the game patch 0090 skipped the step.
 #include <doctest/doctest.h>
 
 #include <string>

@@ -1,4 +1,4 @@
-From ab7d6dc2abd8b33118e1affd2242432f5d321615 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: coop-fetch <coop-fetch@localhost>
 Date: Sat, 12 Dec 2026 16:00:00 -0900
 Subject: [PATCH] Co-op load scene guard: the game's RequestLoadCurrentScene
@@ -22,12 +22,12 @@ most 8). Build e0f3ccfa only, words checked. Called from nx2/coop_hooks.py insta
 
 diff --git a/host/coop_scene_guard.c b/host/coop_scene_guard.c
 new file mode 100644
-index 000000000..5d5c8617b
+index 000000000..96f563903
 --- /dev/null
 +++ b/host/coop_scene_guard.c
 @@ -0,0 +1,23 @@
 +/* SPDX-License-Identifier: GPL-3.0-or-later
-+   Co-op's count of the game's "load the current scene" steps run with no map (oot-remake-multiplayer's patch 0089,
++   Co-op's count of the game's "load the current scene" steps run with no map (oot-remake-multiplayer's patch 0090,
 +   nx2/coop_load_scene_no_map.py; rows 860 890). The guard in the lifted step calls hos_coop_scene_guard_hit each time it
 +   skips the step; the co-op module reads hos_coop_scene_guard_hits (an export of the exe, found by name) to log the scene
 +   flow's state the first time. Any thread. */
@@ -50,25 +50,25 @@ index 000000000..5d5c8617b
 +    return (int)__atomic_load_n(&scene_guard_hits, __ATOMIC_RELAXED);
 +}
 diff --git a/nx2/coop_hooks.py b/nx2/coop_hooks.py
-index c579b67d3..f18f4411a 100644
+index a75b1c260..9b6a61dbb 100644
 --- a/nx2/coop_hooks.py
 +++ b/nx2/coop_hooks.py
 @@ -81,6 +81,8 @@ def install(lifter, img, build_id):
      coop_charsel_screens_free.install(lifter, img, build_id)
      import coop_save_picture_guard   # (patch 0088: a save slot's picture with no decode heap takes the game's no-picture path)
      coop_save_picture_guard.install(lifter, img, build_id)
-+    import coop_load_scene_no_map   # (patch 0089: the game's "load the current scene" step with no map takes its own exit)
++    import coop_load_scene_no_map   # (patch 0090: the game's "load the current scene" step with no map takes its own exit)
 +    coop_load_scene_no_map.install(lifter, img, build_id)
      import coop_cmdbuf_slot_guard   # (patch 0077: a draw job ends its own command buffer on the slot it started with)
      coop_cmdbuf_slot_guard.install(lifter, img, build_id)
      import coop_platform_lift   # (patch 0003: looping platforms' pause counters)
 diff --git a/nx2/coop_load_scene_no_map.py b/nx2/coop_load_scene_no_map.py
 new file mode 100644
-index 000000000..404c3484e
+index 000000000..c7a2c8f0d
 --- /dev/null
 +++ b/nx2/coop_load_scene_no_map.py
 @@ -0,0 +1,65 @@
-+"""Co-op's guard for the game's "load the current scene" step when no map is set (oot-remake-multiplayer's patch 0089,
++"""Co-op's guard for the game's "load the current scene" step when no map is set (oot-remake-multiplayer's patch 0090,
 +its docs/hookshot.md "Load scene with no map"; rows 860 890: a read of guest 0x150 in ModuleSystemWorker2).
 +
 +SeqExecuteBancBasedResourceMgrRequestLoadCurrentScene (vtable main+0x4bc4b70 slot 29, the thunk main+0x112b3a0: x0 the
@@ -133,6 +133,3 @@ index 000000000..404c3484e
 +    print("co-op load scene guard: at main+%#x (RequestLoadCurrentScene with no map takes main+%#x, its own exit)" % (
 +        SITE, EXIT))
 +    return 1
--- 
-2.56.0.windows.4
-

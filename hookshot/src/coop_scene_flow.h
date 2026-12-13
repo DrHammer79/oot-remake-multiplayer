@@ -3,7 +3,7 @@
 // 860 890, fix-load-scene-no-map-0143; docs/hookshot.md "Load scene with no map").
 //
 // The game's step SeqExecuteBancBasedResourceMgrRequestLoadCurrentScene reads the current map (Banc+0x38) unchecked; run
-// after a DeleteMap and before a new map it read guest 0x150 and the game closed (patch 0089 / patches-v4 0050 now send
+// after a DeleteMap and before a new map it read guest 0x150 and the game closed (patch 0090 / patches-v4 0051 now send
 // it to its own exit and count it). Two co-op drivers can put the menu's way to the title in the middle of a map change,
 // which solo never does: (A) our own to-title drive after a join with a file loaded (CoopPauseTab::ToTitle: taps through
 // the pause menu, then the question's Title Screen), and (B) in a session the world runs under the menu
@@ -64,7 +64,7 @@ inline std::string GuardLine(const Report& r) {
 // The frame site (coop_hookshot.cpp), each frame: the flow read off the game's flags.
 void SetFlow(Flow f) noexcept;
 bool Underway() noexcept;
-// The game patch's count (the host function hos_coop_scene_guard_hits; 0 on a game without patch 0089 / patches-v4 0050).
+// The game patch's count (the host function hos_coop_scene_guard_hits; 0 on a game without patch 0090 / patches-v4 0051).
 int GuardHits() noexcept;
 // After SetFlow: one line (GuardLine) the first time the count is above 0 in this run, with the to-title drive's phase
 // (CoopPauseTab::ToTitlePhase), the menu kind in front and WorldRuns (CoopPauseWorld), read here.
