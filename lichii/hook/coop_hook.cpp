@@ -1541,13 +1541,16 @@ public:
                     e.scene = hold_scene_;
                     e.name = *found;
                     bool sent = false;
+                    bool keep = false;
                     session_->with_client([&](coop::net::Client& c) {
                         sent = c.send(coop::protocol::Message{e});
+                        keep = !sent && Rejoining(c);
                         LOG_INFO(Core, "coop: dungeon: our game started the event {}: {}", *found,
-                                 sent ? "sent to the others" : "not sent (not connected): kept until we are back");
+                                 sent ? "sent to the others"
+                                      : keep ? "not sent (reconnecting): kept until we are back" : "not sent");
                         return 0;
                     });
-                    if (!sent) {  // fix-event-start-lost-0143 (race mode: send() is true, nothing kept)
+                    if (keep) {  // fix-event-start-lost-0143 (race mode: send() is true, nothing kept)
                         dungeon_kept_.Keep(hold_scene_, *found, CoopEvery::NowUs(), running_now);
                     }
                 }
@@ -4116,11 +4119,28 @@ private:
             LOG_INFO(Core, "coop: {}: {} of the others' {} were dropped before the game took them", topic, n, what);
         }
     }
+    // Review of fix-event-start-lost-0143: a start not sent is kept only while a session we were welcomed in
+    // reconnects; not co-op idle, a first join, a refusal, a stop, nor a send refused while connected.
+    bool Rejoining(const coop::net::Client& c) const {
+        const auto s = c.state();
+        return welcomed_once_ && (s == coop::net::State::connecting || s == coop::net::State::handshaking ||
+                                  s == coop::net::State::waiting_retry);
+    }
     // Once a frame: a kept start of ours (not connected when it began) sent now that we are back, or dropped.
     template <typename OnSent>
     void SendKept(CoopEventKeep::Keeper& keeper, const std::string& scene, bool running, const char* topic,
                   const char* what, OnSent&& on_sent) {
         if (keeper.Empty()) {
+            return;
+        }
+        bool gone = false;  // left, refused or idle: no session to come back to
+        session_->with_client([&](coop::net::Client& c) {
+            gone = !Rejoining(c) && c.state() != coop::net::State::connected;
+            return 0;
+        });
+        if (gone) {
+            LOG_INFO(Core, "coop: {}: {} kept start(s) of ours dropped: co-op stopped", topic, keeper.Size());
+            keeper.Clear();
             return;
         }
         keeper.Frame(
@@ -4298,16 +4318,18 @@ private:
                 e.scene = here.scene;
                 e.name = *found;
                 bool sent = false;
+                bool keep = false;
                 session_->with_client([&](coop::net::Client& c) {
                     sent = c.send(proto::Message{e});
+                    keep = !sent && Rejoining(c);
                     LOG_INFO(Core, "coop: cutscene: our game started the story cutscene {}: {}", *found,
                              sent ? "sent to the others in this scene"
-                                  : "not sent (not connected): kept until we are back");
+                                  : keep ? "not sent (reconnecting): kept until we are back" : "not sent");
                     return 0;
                 });
                 if (sent) {
                     skip_together_.Sent(*found, now_us);  // its end goes to them too (STORY_END)
-                } else {  // fix-event-start-lost-0143 (race mode: send() is true, nothing kept)
+                } else if (keep) {  // fix-event-start-lost-0143 (race mode: send() is true, nothing kept)
                     story_kept_.Keep(here.scene, *found, CoopEvery::NowUs(), running);
                 }
             }
