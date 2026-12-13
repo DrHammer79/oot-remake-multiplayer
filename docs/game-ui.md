@@ -769,6 +769,11 @@ keyboard of its own. These layouts of `Common` can frame one (pane names, kind 1
   has no animations. A part whose root pane is only shown stays closed and is not seen (row 300, 0.12.0). The step
   also shows the screen's own root pane (`f_80229650(layout+0x40)`, layout at `screen+0x28`) only while one of its
   NPC balloons is in front of the camera, and leaves it as it was with none. (checked: disassembly of `f_8022b900`)
+- Our name tags take parts from 15 down (`hookshot/src/coop_native_tags.h` `PlanParts`, at most 15: part 0 stays the
+  game's). The code mods' labels (mod API version 5, [mods.md](mods.md) "Text over the world") share the same parts
+  through the same one `Balloons::Step`: after the tags, on the parts left, at most 8, the nearest first, with the
+  tags' own checks (off the picture, a co-op HUD panel) and the tags' own take, name, open, close and give-back. 15
+  tags in view leave no part for a label. (ours)
 - Still to find: the part's own fields (entries `0x88` apart from `+0xc60` / `+0xe60`, an actor handle at `+0x10` /
   `+0x18`), or the request path of the AI node `OneShotRequestBalloonMessage` (`0x84a45f98`, checked). (notes)
 
