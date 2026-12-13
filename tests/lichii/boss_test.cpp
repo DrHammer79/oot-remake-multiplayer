@@ -715,6 +715,9 @@ TEST_CASE("boss: fix-boss-intro-unmade-0143: our own fight's floor is kept, an i
     CHECK(load().empty());
     set = {"HavePlayedEvent.Dm_FireTemple_BossIn", "HavePlayedEvent.SageOfFire_DefeatBoss"};
     CHECK(load().empty());
+    // Her death played here as the flow alone (a copy's: no setting, the beaten set waits for G2): left alone too.
+    set = {"HavePlayedEvent.Dm_FireTemple_BossIn", "HavePlayedEvent.Dm_FireTemple_BossOut"};
+    CHECK(load().empty());
     // In the boss room: nothing (as before).
     set = {"HavePlayedEvent.Dm_FireTemple_BossIn"};
     stale.Check(std::nullopt, std::nullopt, is_set);
