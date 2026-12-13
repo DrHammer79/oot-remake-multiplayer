@@ -8,7 +8,8 @@
 //   parts - the boss's parts alive here and alive by their owners' word.
 // A difference counts as a drift only after kDriftUs of it unbroken (lag never prints), not within kGraceUs of the
 // object becoming a copy or changing owner, and not in an event (ours, the boss's or its owner's) and kEventAfterUs
-// after. Each kind prints at most once per kSayEveryUs per boss; at the fight's end (its death, or it left our walk)
+// after. Each kind prints at most once per kSayEveryUs per boss (only a Watch made with drift_lines: the hook's
+// prints none since bsc-scenes-fix-close-0144); at the fight's end (its death, or it left our walk)
 // one summary line says how many drifts of each kind it had and the worst. A boss we own (solo, the host of the
 // fight) never gets a tally: no copy, no work, no line. Nothing here reads or writes game memory; the hook gives it
 // what Sync and the native table already keep.
@@ -78,6 +79,9 @@ bool IsFightBoss(std::string_view actor);
 
 class Watch {
 public:
+    // bsc-scenes-fix-close-0144 (design phase 8, the close): the per-drift lines are trimmed to the end line, which
+    // names the worst drift's two values; drift_lines (tests, a debugging build) keeps them.
+    explicit Watch(bool drift_lines = false) : drift_lines_(drift_lines) {}
     // One walk at `now_us` (server time): `reads` holds every boss of the walk (a boss missing from it has left
     // our walk), `our_event`: our Link is in an event. Returns the lines to log ("boss watch: ...").
     // bsc-scenes-ledger: `scenes` by boss index (empty: none known). A tally whose Read names a fight in it ends with
@@ -105,6 +109,7 @@ private:
         std::array<std::uint64_t, kKinds> said_at{};  // last drift line (0: none)
         std::optional<Kind> worst;
         std::uint64_t worst_us = 0;
+        std::string worst_values;  // " (ours=<a> owner=<b>)" of the worst drift (bsc-scenes-fix-close-0144)
         std::optional<std::uint8_t> fight;  // bsc-scenes-ledger
         Scenes scenes{};                   // as seen so far (each stays true)
         std::uint64_t died_at = 0;         // its death seen; its end line waits (0: alive)
@@ -114,6 +119,7 @@ private:
     static std::string EndLine(const Tally& t, const char* why);
     static std::string ScenesText(const Tally& t);
     std::map<std::uint64_t, Tally> tallies_;
+    bool drift_lines_ = false;
 };
 
 // ---- design-boss-target-steer-0142 phase 0 (proof N1-N3): the boss aim watch -----------------------------------

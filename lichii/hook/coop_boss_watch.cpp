@@ -45,7 +45,7 @@ std::string Watch::EndLine(const Tally& t, const char* why) {
     return "boss watch: " + t.actor + " end " + why + ": drifts anim=" + std::to_string(t.counts[0]) +
            " verb=" + std::to_string(t.counts[1]) + " life=" + std::to_string(t.counts[2]) +
            " parts=" + std::to_string(t.counts[3]) + " worst=" + (t.worst ? KindName(*t.worst) : "none") + " " +
-           Ms(t.worst_us) + " ms" + ScenesText(t);
+           Ms(t.worst_us) + " ms" + t.worst_values + ScenesText(t);
 }
 
 // bsc-scenes-ledger: our game's scenes of the tally's fight (nothing when its fight is not known).
@@ -132,13 +132,14 @@ std::vector<std::string> Watch::Step(std::uint64_t now_us, bool our_event, std::
             if (long_us > t.worst_us) {
                 t.worst_us = long_us;
                 t.worst = static_cast<Kind>(k);
+                t.worst_values = " (ours=" + shown[k].first + " owner=" + shown[k].second + ")";
             }
             if (run.counted) {
                 continue;
             }
             run.counted = true;
             ++t.counts[k];
-            if (t.said_at[k] == 0 || now_us - t.said_at[k] >= kSayEveryUs) {
+            if (drift_lines_ && (t.said_at[k] == 0 || now_us - t.said_at[k] >= kSayEveryUs)) {
                 t.said_at[k] = now_us;
                 lines.push_back("boss watch: " + t.actor + " drift " + KindName(static_cast<Kind>(k)) +
                                 " ours=" + shown[k].first + " owner=" + shown[k].second + " " + Ms(long_us) + " ms");
