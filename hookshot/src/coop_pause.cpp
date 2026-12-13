@@ -615,6 +615,8 @@ void Delivered() {
 
 bool Busy();
 bool Join(const std::string& text, bool keeps_game = false);
+void JoinLooked();   // (a join waiting for its name lookup goes on: FollowStep, each Tick)
+void DropJoinWait();   // (a join waiting for its name lookup: dropped; Host, Join, Leave)
 // A join the host turned away because the name is in use there (two PCs' Nucleus players both "Player1", a friend of
 // the same name): joined again as "<name> (2)", (3)... for this session only, the saved name kept. g_mutex.
 std::string g_name_suffix;
@@ -903,6 +905,7 @@ void Save();
 // no invite).
 bool Host(const CoopTitleMenu::Options& o, bool test) {
     Fresh();
+    DropJoinWait();   // (a join still waiting for its name lookup: dropped)
     g_player_acted = true;
     if (!LauncherLive()) EndLauncher("the player hosts while it is not in a game");
     if (g_doing == "hosting" && !g_coop_on) {
@@ -980,19 +983,79 @@ bool Host() {
 
 // False when it did not start: refused (co-op on already, the code not readable; the menu's note says why) or the
 // join could not start (the session's lines say why).
-// Whether this PC finds `name` as a PC (a name on the home network, or in DNS). The lookup blocks, as the plain
-// address join's own lookup does (CoopHostMenu::Menu::Join).
-bool PcFound(const std::string& name) {
-    if (enet_initialize() != 0) {
-        return true;   // (no network: the join itself says so)
+// A name looked up for a Join (rows 1046, 980, 833): a bare name tried as a PC first ("mypc", "forest-gang"), or a
+// host's address by its name ("mypc:27511", "friend.example.net"). The OS lookup blocks: a one-word name no PC has
+// is answered only when the home network's name lookups time out (~2.7 s on Windows), and done here, under g_mutex on
+// the game's thread, it froze the whole game ("the menu's lock held 2730 ms in MenuStep"). It runs on its own thread
+// (the clipboard's job runner, coop_clipboard_jobs.h, a second one so it never waits behind a copy) and the Join goes
+// on with the answer on a later Tick (JoinLooked, under g_mutex). Leave, Host or another Join drops it: its answer
+// never joins late. CoopHostMenu::Menu::Join is then given the address looked up (no lookup of its own).
+CoopClipboard::Jobs& LookupJobs() {
+    static CoopClipboard::Jobs jobs;
+    return jobs;
+}
+
+struct JoinWait {
+    std::uint64_t ticket = 0;
+    std::string name;   // (what is looked up)
+    std::string text;   // (the line the Join goes on with)
+    bool keeps = false, auto_join = false, name_retry = false, says = false;
+};
+std::optional<JoinWait> g_join_wait;   // the Join waiting for its lookup (one at most)
+// The answers the Join being carried on has (a bare name's, then its address's when they differ): name, "ip:port"
+// (nothing: no PC by that name).
+std::vector<std::pair<std::string, std::optional<std::string>>> g_looked_up;
+bool g_resuming = false;    // (the Join called now goes on with g_looked_up: JoinLooked)
+bool g_join_says = false;   // (the Join called now is a title or - menu row's: a refusal is said there, JoinOrSay)
+
+void DropJoinWait() {
+    if (g_join_wait) {
+        LookupJobs().Forget(g_join_wait->ticket);
+        g_join_wait.reset();
     }
-    const bool found = coop::server::nat::resolve(name, CoopTitleMenu::kDefaultPort).has_value();
-    enet_deinitialize();
-    return found;
+    g_looked_up.clear();
+}
+
+// `name`'s answer when the Join going on has it; nullptr: not looked up yet.
+const std::optional<std::string>* LookedUp(const std::string& name) {
+    for (const auto& [n, where] : g_looked_up) {
+        if (n == name) return &where;
+    }
+    return nullptr;
+}
+
+// Looks `name` up off the game's threads and returns at once (true: the Join is under way); JoinLooked goes on.
+bool LookUpThenJoin(const std::string& name, const std::string& text, bool keeps_game) {
+    if (g_join_wait) LookupJobs().Forget(g_join_wait->ticket);
+    JoinWait w;
+    w.name = name;
+    w.text = text;
+    w.keeps = keeps_game;
+    w.auto_join = g_auto_join;
+    w.name_retry = g_name_retry;
+    w.says = g_join_says;
+    w.ticket = LookupJobs().Add([name] {
+        CoopClipboard::Done d;
+        if (enet_initialize() != 0) {   // (no network: joined as typed, the join itself says so)
+            d.ok = true;
+            d.text = name;
+            return d;
+        }
+        if (const auto a = coop::server::nat::resolve(name, CoopTitleMenu::kDefaultPort)) {
+            d.ok = true;
+            d.text = coop::server::nat::show(*a);
+        }
+        enet_deinitialize();
+        return d;
+    });
+    g_join_wait = std::move(w);
+    LOG_INFO(Core, "coop: multiplayer tab: join: the name is looked up first (off the game's threads)");
+    return true;
 }
 
 bool Join(const std::string& text_in, bool keeps_game) {
     Fresh();
+    if (!g_resuming) DropJoinWait();   // (a new Join: an earlier one's lookup never joins)
     if (!g_auto_join) g_player_acted = true;
     // (the player's own Join; auto-rejoin never ends co-op that came with the game's start: it may be connecting)
     if (!g_auto_join && !LauncherLive()) EndLauncher("the player joins while it is not in a game");
@@ -1019,9 +1082,13 @@ bool Join(const std::string& text_in, bool keeps_game) {
     std::string fallback;   // (a bare name joined as a PC: its room, should no game answer there)
     const auto bare = CoopTitleMenu::BareJoinName(text);
     const std::string relay(CoopTitleMenu::Trim(g_menu.options().relay));
-    if (bare && !nat::looks_like_code(text) && PcFound(*bare)) {
+    const std::optional<std::string>* pc = nullptr;   // (a bare name: whether a PC here has it)
+    if (bare && !nat::looks_like_code(text) && (pc = LookedUp(*bare)) == nullptr) {
+        return LookUpThenJoin(*bare, text, keeps_game);
+    }
+    if (pc != nullptr && pc->has_value()) {
         if (!relay.empty()) fallback = CoopTitleMenu::RoomJoinLine(text, relay);
-    } else if (bare && !nat::looks_like_code(text)) {
+    } else if (pc != nullptr) {
         if (relay.empty()) {
             g_menu.SetNote({"No PC called " + *bare + " was found. To join a room by its name, set a relay first: "
                             "Co-op Settings, Relay. Or type the host's IP address."});
@@ -1046,11 +1113,24 @@ bool Join(const std::string& text_in, bool keeps_game) {
         g_menu.SetNote({*err});
         return false;
     }
+    const bool invite = std::holds_alternative<CoopTitleMenu::JoinInvite>(target);
+    const std::string typed_where = invite ? text : std::get<CoopTitleMenu::JoinAddress>(target).server;
+    std::string where = typed_where;
+    bool not_found = false;   // (an address by a name this PC does not find: refused as Menu::Join's own lookup did)
+    if (!invite && CoopTitleMenu::NeedsNameLookup(where)) {
+        const std::optional<std::string>* found = LookedUp(where);
+        if (found == nullptr) {
+            return LookUpThenJoin(where, text, keeps_game);
+        }
+        if (found->has_value()) {
+            where = **found;
+        } else {
+            not_found = true;
+        }
+    }
     CoopHookshot::HostMenu().LeaveSoon();
     const CoopTitleMenu::Options o = g_menu.options();
     CoopFiles::SetCoopEnvironment(o);
-    const bool invite = std::holds_alternative<CoopTitleMenu::JoinInvite>(target);
-    const std::string where = invite ? text : std::get<CoopTitleMenu::JoinAddress>(target).server;
     // Only what the player gave (the invite code, or the password after the address): never this game's own
     // server_password, which is its host secret and not the other server's.
     const std::string password = invite ? std::string() : std::get<CoopTitleMenu::JoinAddress>(target).password;
@@ -1076,17 +1156,24 @@ bool Join(const std::string& text_in, bool keeps_game) {
     ++g_session;
     g_answer_copied = false;
     g_answer_copy_tried = false;
-    if (!CoopHookshot::HostMenu().Join(&j)) {
+    const int started = not_found ? CoopHookshot::HostMenu().Refuse(
+                                        "'" + typed_where + "' is neither an invite code nor an address this PC can find",
+                                        HOS_COOP_PROBLEM_NO_TARGET)
+                                  : CoopHookshot::HostMenu().Join(&j);
+    if (!started) {
         RefreshSession(true);
         return false;
     }
-    LOG_INFO(Core, "coop: multiplayer tab: join: {}", invite ? std::string("an invite code") : "the address " + where);
+    LOG_INFO(Core, "coop: multiplayer tab: join: {}",
+             invite ? std::string("an invite code")
+                    : "the address " + where + (where != typed_where ? std::string(" (a name looked up)") : std::string()));
     RefreshSession(true);
     return true;
 }
 
 void Leave() {
     Fresh();
+    DropJoinWait();   // (a join still waiting for its name lookup: dropped, it never joins late)
     g_player_left = true;
     g_join_planned = g_join_keeps = false;
     g_room_fallback.clear();
@@ -2270,6 +2357,7 @@ static void FollowStep() {
     {
         MenuLock lock(__func__);
         Delivered();   // (each frame: a finished copy or paste shows at once)
+        JoinLooked();  // (a Join's name lookup answered: the Join goes on)
         if (!outside) {
             return;
         }
@@ -2925,6 +3013,37 @@ void SayOnPage(const char* otherwise) {
 constexpr const char* kSayLauncher = "Co-op came with the game's start: start the game again to change it.";
 constexpr const char* kSayRefused = "Co-op did not start.";
 
+// A title or - menu row's Join: refused, the page says why (also when the refusal comes with a name lookup's answer).
+bool JoinOrSay(const std::string& line) {
+    g_join_says = true;
+    const bool started = Join(line);
+    g_join_says = false;
+    if (!started) SayOnPage(kSayRefused);
+    return started;
+}
+
+// A Join's name lookup answered (FollowStep, under g_mutex): the Join goes on with it, as the player's or the
+// planner's own (g_auto_join, the name retry as when it was asked); one try for auto-rejoin, as before.
+void JoinLooked() {
+    if (!g_join_wait) return;
+    std::optional<CoopClipboard::Done> d = LookupJobs().Take(g_join_wait->ticket);
+    if (!d) return;
+    const JoinWait w = std::move(*g_join_wait);
+    g_join_wait.reset();
+    g_looked_up.emplace_back(w.name, d->ok ? d->text : std::nullopt);
+    g_auto_join = w.auto_join;
+    g_name_retry = w.name_retry;
+    g_join_says = w.says;
+    g_resuming = true;
+    const bool started = Join(w.text, w.keeps);
+    g_resuming = false;
+    g_join_says = false;
+    g_auto_join = false;
+    g_name_retry = false;
+    if (!g_join_wait) g_looked_up.clear();   // (done: a later Join looks up afresh)
+    if (!started && w.says) SayOnPage(kSayRefused);
+}
+
 // The menu on its main page, the settings as the files have them now (Host reads them from the menu), no note.
 void FreshMain() {
     g_menu.Show(ReadOptions());
@@ -3002,7 +3121,7 @@ void JoinPasteNow() {
             SayOnPage(kSayRefused);
             return;
         }
-        if (!Join(line)) SayOnPage(kSayRefused);
+        JoinOrSay(line);
     });
 }
 
@@ -3104,7 +3223,7 @@ void JoinLanNow(const std::string& address, std::uint16_t port, const std::strin
     }
     // (the same-network line: "<address>:<port> <password>", as the host's Copy network address gives it)
     const std::string line = address + ":" + std::to_string(port) + (password.empty() ? std::string() : " " + password);
-    if (!Join(line)) SayOnPage(kSayRefused);
+    JoinOrSay(line);
 }
 
 bool RelaySet() {
@@ -3128,7 +3247,7 @@ void JoinRoomNow(const std::string& room, const std::string& password) {
         return;
     }
     // (the line friends type into Join: "<room>@<relay> <password>", docs/play-online.md)
-    if (!Join(room + "@" + relay + (password.empty() ? std::string() : " " + password))) SayOnPage(kSayRefused);
+    JoinOrSay(room + "@" + relay + (password.empty() ? std::string() : " " + password));
 }
 
 bool Rejoin(std::string* host) {
@@ -3149,7 +3268,7 @@ void RejoinNow() {
         SayOnPage(live ? kSayLauncher : kSayRefused);
         return;
     }
-    if (!Join(*code)) SayOnPage(kSayRefused);
+    JoinOrSay(*code);
 }
 
 void PasteAnswerNow() {
