@@ -1034,3 +1034,45 @@ TEST_CASE("time: a guest's settime just after its load reaches the host (issue 3
     send.clear();
     CHECK_FALSE(b.Tick(10, false, 3'500 * kMs, send));
 }
+
+TEST_CASE("time: a host held by its clock gate takes a guest's settime jump (PR #385 on clock-gate)") {
+    Sync host;
+    host.SetGateMayHold(true);
+    std::vector<proto::Message> send;
+    host.Tick(6 * 3600, true, 0, send);
+    host.Tick(6 * 3600, true, 1000 * kMs, send);
+    host.Tick(6 * 3600, true, 3500 * kMs, send);
+    REQUIRE(host.Held());
+    auto settime = From(2, 0, true);
+    settime.flags |= proto::time_of_day::test_gate;
+    host.Receive(settime);
+    CHECK(host.Tick(6 * 3600, true, 3750 * kMs, send) == std::optional<std::uint32_t>(0));
+    CHECK(host.GateWanted());
+    // A guest held to that host's word takes it too.
+    Sync other;
+    send.clear();
+    other.Tick(6 * 3600, false, 0, send);
+    proto::TimeOfDay held_word{};
+    held_word.player_number = 1;
+    held_word.seconds = 6 * 3600;
+    held_word.flags = proto::time_of_day::held;
+    other.Receive(held_word);
+    other.Tick(6 * 3600, false, 250 * kMs, send);
+    REQUIRE(other.Held());
+    other.Receive(settime);
+    CHECK(other.Tick(6 * 3600, false, 500 * kMs, send) == std::optional<std::uint32_t>(0));
+}
+
+TEST_CASE("time: while our clock cannot be read only the newest jump waits (PR #385)") {
+    Sync guest;
+    std::vector<proto::Message> send;
+    guest.Tick(36'000, false, 0, send);
+    guest.Receive(From(1, 36'000));
+    guest.Receive(From(2, 3'600, true));
+    guest.Receive(From(1, 36'001));
+    guest.Receive(From(2, 7'200, true));
+    for (int i = 0; i < 300; ++i) guest.Receive(From(1, 36'002));  // a long load: more words than the inbox holds
+    CHECK_FALSE(guest.Tick(std::nullopt, false, 250 * kMs, send));
+    guest.Receive(From(2, 50'000, true));  // a jump after the load still gets in
+    CHECK(guest.Tick(36'000, false, 500 * kMs, send) == std::optional<std::uint32_t>(50'000));
+}

@@ -298,8 +298,7 @@ private:
 // (0x804aec99, the owl's flag) is 0 or HrlField_HasEnteredFirstTime_Adult (0x8592aa82) is 1. A kit save that never met the
 // owl is gated, so an asked set (`settime`) took (the log said so) and the sky stayed day. A flag that cannot be read
 // counts as open, so a build without the flag table is not held for nothing.
-inline constexpr std::uint32_t kGateArriveFlag = 0x804aec99u;  // HyruleField_ArriveEntrance
-inline constexpr std::uint32_t kGateAdultFlag = 0x8592aa82u;   // HrlField_HasEnteredFirstTime_Adult
+// The flags are kArrivedFlag and kFirstNightFlag above; LiftGate also takes the quest at Ready as open (ClockGateHolds).
 inline bool ClockGateOpen(std::optional<bool> arrive, std::optional<bool> adult) {
     return arrive != std::optional<bool>(false) && adult != std::optional<bool>(true);
 }
