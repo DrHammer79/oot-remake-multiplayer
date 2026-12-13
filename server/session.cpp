@@ -540,6 +540,7 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   c.unreliable_budget = 2.0 * config_.unreliable_per_second;
   c.object_budget = 2.0 * config_.object_samples_per_second;
   c.voice_budget = 2.0 * config_.voice_per_second;
+  c.cosmetic_budget = 2.0 * config_.cosmetic_per_second;
   c.byte_budget = 2.0 * config_.bytes_per_second;
   c.budget_time = now_us;
   if (player_count() == 1) {
@@ -746,11 +747,18 @@ void Session::on_player_message(ConnectionId id, Connection& c, std::uint8_t cha
       (std::holds_alternative<LocalSample>(message) &&
        local_player(id, std::get<LocalSample>(message).seat)) ||
       (std::holds_alternative<LocalMessage>(message) && local_player(id, std::get<LocalMessage>(message).seat));
+  // fix-scene-relay-order-0143: a Link's sounds, effects and emotes have a budget of their own (cosmetic_per_second)
+  // and never wait: a flood of them never holds back a flag, a kill or a hand-over answer behind it.
+  const bool cosmetic = std::holds_alternative<LinkSound>(message) || std::holds_alternative<LinkEffect>(message) ||
+                        std::holds_alternative<Emote>(message);
+  // A scene relay is judged by its sender's scenes as it came, not as it leaves the queue (it may wait past a scene
+  // change).
+  const bool scene_ok = arrival_scene_ok(c, message);
   // Reliable messages wait in order behind any already waiting, and over the rate they wait instead of being dropped
   // (reliable_queue_max). PING is answered at once or not at all (a late PONG would skew the clock), unreliable ones
   // are dropped as before.
   const bool waits = channel <= kChannelOwnership && !std::holds_alternative<Ping>(message) && !host_save &&
-                     !seat_envelope;
+                     !seat_envelope && !cosmetic;
   const auto defer = [&] {
     // Bounded by count and by bytes: a message may be up to 64 KiB, so 4096 of them alone would let one player
     // make the server hold 256 MiB.
@@ -763,13 +771,13 @@ void Session::on_player_message(ConnectionId id, Connection& c, std::uint8_t cha
     c.deferred_bytes += raw_bytes;
     // Its arrival time goes with it: a FLAG_SET that came before the host's save load is the guest's old value
     // even when it is handled after it (on_flag_set's reset fence).
-    c.deferred.push_back({channel, std::move(message), bytes, raw_bytes, now_us});
+    c.deferred.push_back({channel, std::move(message), bytes, raw_bytes, now_us, scene_ok});
   };
   if (waits && !c.deferred.empty()) {
     defer();
     return;
   }
-  if (!host_save && !seat_envelope && !within_rate(c, channel, bytes, now_us)) {
+  if (!host_save && !seat_envelope && !within_rate(c, channel, bytes, now_us, cosmetic)) {
     if (waits) {
       defer();
     } else {
@@ -777,7 +785,7 @@ void Session::on_player_message(ConnectionId id, Connection& c, std::uint8_t cha
     }
     return;
   }
-  dispatch_player_message(id, c, channel, message, now_us, now_us);
+  dispatch_player_message(id, c, channel, message, now_us, now_us, scene_ok);
 }
 
 void Session::run_deferred(std::uint64_t now_us) {
@@ -801,13 +809,13 @@ void Session::run_deferred(std::uint64_t now_us) {
       Connection::Deferred next = std::move(d);
       c.deferred.pop_front();
       c.deferred_bytes -= std::min(c.deferred_bytes, next.raw_bytes);
-      dispatch_player_message(id, c, next.channel, next.message, now_us, next.received_us);
+      dispatch_player_message(id, c, next.channel, next.message, now_us, next.received_us, next.scene_ok);
     }
   }
 }
 
 void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8_t channel, Message& message,
-                                      std::uint64_t now_us, std::uint64_t received_us) {
+                                      std::uint64_t now_us, std::uint64_t received_us, bool scene_ok) {
   if (const auto* ping = std::get_if<Ping>(&message)) {
     send(id, kChannelSession, Pong{ping->sender_time_us, now_us});
     return;
@@ -1054,8 +1062,11 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     set_sender(message, c.number);
     const std::string& scene = std::holds_alternative<DungeonEvent>(message) ? std::get<DungeonEvent>(message).scene
                                                                              : std::get<SwitchState>(message).scene;
-    if (scene != c.scene) return;  // late, from the scene it left
-    send_to_scene(scene, id, channel, message);
+    if (!scene_ok) {  // late, from the scene it left (fix-scene-relay-order-0143: as it came, not as it left the queue)
+      ++stats_.scene_relay_late;
+      return;
+    }
+    relay_to_scene(scene, id, channel, message, now_us);
     ++stats_.relayed;
     return;
   }
@@ -1116,7 +1127,10 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     const std::string& scene = std::holds_alternative<PlatformClock>(message)
                                    ? std::get<PlatformClock>(message).scene
                                    : std::get<PlatformCounter>(message).scene;
-    if (scene != c.scene) return;
+    if (!scene_ok) {
+      ++stats_.scene_relay_late;
+      return;
+    }
     send_to_scene(scene, id, channel, message);
     ++stats_.relayed;
     return;
@@ -1984,6 +1998,7 @@ void Session::on_host_reset(const std::vector<FlagEntry>& flags, std::uint64_t n
   // Owners of session-wide kept state add their clear here (docs/flags.md, "Saves").
   world_.forget_kept();  // locked doors' kept breaks (docs/dungeon.md, "Locked doors")
   dead_.clear();         // kills-late: the save's enemies are alive again
+  scene_relays_.clear();  // a switch hit before the load is not sent to a player coming in after it
   // Bosses beaten after the save the host loaded are alive again, their heart containers back in the
   // game: an old claim would answer the refight's pickup from the fight before (player report #52).
   if (!boss_hearts_.empty()) {
@@ -2123,6 +2138,10 @@ bool Session::set_scene(ConnectionId id, Connection& c, const std::string& scene
   if (c.scene == scene) return true;
   const std::set<ObjectId> present = std::exchange(c.present, {});
   const std::string left = std::exchange(c.scene, scene);
+  // The player's own stream moved it: the newest scene it named (a scene relay may have named it first), and the one
+  // its samples left before it.
+  c.named_scene = scene;
+  c.named_before = left;
   hv_.place(c.number, scene);
   c.position.reset();  // the old scene's place means nothing here
   // A load straight into a boss room (a warp, a teleport, a move in from another scene) sends BOSS_ROOM on the
@@ -2156,7 +2175,60 @@ bool Session::set_scene(ConnectionId id, Connection& c, const std::string& scene
       ++stats_.grass_replayed;
     }
   }
+  // The switches and gimmicks the others set off here while this game was still loading the scene.
+  replay_scene_relays(id, scene, now_us);
   return true;
+}
+
+bool Session::name_scene(Connection& c, const std::string& scene) {
+  if (scene.empty()) return false;
+  if (scene == c.named_scene) return true;
+  // The scene its own samples place it in is never late (as before this fix): a reliable relay held up past two scene
+  // loads names a scene older than named_before and is taken as the newest, and must not shut out the scene it is in.
+  if (scene == c.scene) return true;
+  if (scene == c.named_before) return false;  // late, from the scene it left
+  c.named_before = std::exchange(c.named_scene, scene);  // a scene it has not named yet: newer than its samples
+  return true;
+}
+
+bool Session::arrival_scene_ok(Connection& c, const Message& message) {
+  if (const auto* e = std::get_if<DungeonEvent>(&message)) return name_scene(c, e->scene);
+  if (const auto* s = std::get_if<SwitchState>(&message)) return name_scene(c, s->scene);
+  if (const auto* p = std::get_if<PlatformClock>(&message)) return name_scene(c, p->scene);
+  if (const auto* k = std::get_if<PlatformCounter>(&message)) return name_scene(c, k->scene);
+  return true;
+}
+
+void Session::relay_to_scene(const std::string& scene, ConnectionId from, std::uint8_t channel, const Message& m,
+                             std::uint64_t now_us) {
+  if (race_held(m)) return;
+  std::vector<std::uint8_t> bytes;
+  if (encode(m, bytes) != Error::none) return;
+  SceneRelay kept{scene, from, channel, {}, now_us, {}};
+  for (const auto& [id, c] : connections_) {
+    if (same_game(id, from) || c.state != State::joined || c.scene != scene) continue;
+    actions_.push_back(SendAction{id, channel, bytes});
+    kept.had.push_back(id);
+  }
+  if (config_.scene_relay_late_us == 0 || config_.scene_relay_kept_max == 0) return;
+  kept.bytes = std::move(bytes);
+  scene_relays_.push_back(std::move(kept));
+  while (scene_relays_.size() > config_.scene_relay_kept_max) scene_relays_.pop_front();
+}
+
+void Session::replay_scene_relays(ConnectionId id, const std::string& scene, std::uint64_t now_us) {
+  while (!scene_relays_.empty() && now_us - scene_relays_.front().at > config_.scene_relay_late_us) {
+    scene_relays_.pop_front();
+  }
+  for (SceneRelay& r : scene_relays_) {
+    if (r.scene != scene || same_game(id, r.from) ||
+        std::find(r.had.begin(), r.had.end(), id) != r.had.end()) {
+      continue;
+    }
+    actions_.push_back(SendAction{id, r.channel, r.bytes});
+    r.had.push_back(id);
+    ++stats_.scene_relay_replayed;
+  }
 }
 
 // A made enemy is announced once, when it is made, and a placed one that
@@ -4712,7 +4784,7 @@ void Session::count_rate_limited(const Connection& c, const Message& message) {
 }
 
 bool Session::within_rate(Connection& c, std::uint8_t channel, std::size_t bytes,
-                          std::uint64_t now_us) {
+                          std::uint64_t now_us, bool cosmetic) {
   double seconds = static_cast<double>(now_us - c.budget_time) / 1e6;
   c.budget_time = now_us;
   auto refill = [seconds](double& budget, std::uint32_t per_second) {
@@ -4722,8 +4794,10 @@ bool Session::within_rate(Connection& c, std::uint8_t channel, std::size_t bytes
   refill(c.unreliable_budget, config_.unreliable_per_second);
   refill(c.object_budget, config_.object_samples_per_second);
   refill(c.voice_budget, config_.voice_per_second);
+  refill(c.cosmetic_budget, config_.cosmetic_per_second);
   refill(c.byte_budget, config_.bytes_per_second);
-  double& budget = channel <= kChannelOwnership ? c.reliable_budget
+  double& budget = cosmetic                     ? c.cosmetic_budget
+                   : channel <= kChannelOwnership ? c.reliable_budget
                    : channel == kChannelVoice   ? c.voice_budget
                    : channel == kChannelObjectSamples ? c.object_budget
                                                       : c.unreliable_budget;
@@ -4731,7 +4805,8 @@ bool Session::within_rate(Connection& c, std::uint8_t channel, std::size_t bytes
   // The unreliable channels (poses, samples) may not use the last quarter
   // second of bytes: it stays for the reliable ones (flags, items, chat), so
   // a pose flood near the limit never drops a player's progress.
-  const bool reliable = channel <= kChannelOwnership;
+  // fix-scene-relay-order-0143: a Link's sounds, effects and emotes neither.
+  const bool reliable = channel <= kChannelOwnership && !cosmetic;
   const double reserve = reliable ? 0.0 : config_.bytes_per_second / 4.0;
   if (budget < 1.0 || (bytes != 0 && c.byte_budget - size < reserve)) return false;
   budget -= 1.0;
@@ -4902,6 +4977,7 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
     world_.clear();
     dead_.clear();
     drop_kept_.clear();
+    scene_relays_.clear();
     boss_hearts_.clear();  // as the flags: a new group (a new save) has its own containers
     boss_beaten_.clear();
     ledger_forget();
@@ -5233,6 +5309,7 @@ void Session::local_join(ConnectionId id, Connection& c, const LocalJoin& j, std
     local.reliable_budget = 2.0 * config_.reliable_per_second;
     local.unreliable_budget = 2.0 * config_.unreliable_per_second;
     local.object_budget = 2.0 * config_.object_samples_per_second;
+    local.cosmetic_budget = 2.0 * config_.cosmetic_per_second;
     local.byte_budget = 2.0 * config_.bytes_per_second;
     local.budget_time = now_us;
     answer.player_number = local.number;
