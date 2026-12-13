@@ -1350,6 +1350,53 @@ TEST_CASE("report 138 (4): the host's own changes are never fenced, a guest's th
   CHECK(h.session.stats().reset_fenced == 2);
 }
 
+TEST_CASE("a guest's fenced change is answered with the group's value, to that guest only") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.join(3, "Saria");
+  h.receive(1, FlagState{0, {flag(5, 16), flag(6, 1), flag(9, 1)}}, kChannelProgress);
+  h.receive(1, FlagReset{0, {flag(5, 12), flag(6, 0), flag(9, 0)}}, kChannelProgress);
+  // A host answer after the reset changed flag 9 again: the answer is the table's value, not the reset's.
+  h.receive(1, FlagState{0, {flag(9, 2)}}, kChannelProgress);
+  h.clear();
+  h.receive(2, FlagSet{0, {flag(5, 16), flag(6, 1), flag(9, 1), flag(7, 1),
+                           FlagEntry{8, 0, FlagKind::count_delta, 1}}},
+            kChannelProgress);
+  // The host gets the rest; the count delta passes.
+  auto relayed = messages_of<FlagSet>(h, 1);
+  REQUIRE(relayed.size() == 1);
+  CHECK(relayed[0].flags == std::vector<FlagEntry>{flag(7, 1), FlagEntry{8, 0, FlagKind::count_delta, 1}});
+  // The sender gets the group's value for each refused entry, as the host's FLAG_STATE.
+  auto answer = only_message_to<FlagState>(h, 2);
+  REQUIRE(answer.has_value());
+  CHECK(*answer == FlagState{1, {flag(5, 12), flag(6, 0), flag(9, 2)}});
+  CHECK(h.session.stats().reset_fenced == 3);
+  CHECK(h.session.stats().reset_fence_answered == 3);
+  // No one else hears of the refused entries.
+  CHECK(messages_of<FlagState>(h, 3).empty());
+  // A FLAG_SET whose entries are all refused is still answered, and nothing goes to the host.
+  h.clear();
+  h.receive(2, FlagSet{0, {flag(6, 1)}}, kChannelProgress);
+  CHECK(messages_of<FlagSet>(h, 1).empty());
+  answer = only_message_to<FlagState>(h, 2);
+  REQUIRE(answer.has_value());
+  CHECK(*answer == FlagState{1, {flag(6, 0)}});
+  // The host's own game is never fenced nor answered.
+  h.clear();
+  h.receive(1, FlagSet{0, {flag(6, 1)}}, kChannelProgress);
+  CHECK(messages_of<FlagState>(h, 1).empty());
+  CHECK(h.session.stats().reset_fence_answered == 4);
+  // After the fence a change its game held, sent again, goes through.
+  h.clear();
+  h.now += SessionConfig{}.reset_fence_us;
+  h.receive(2, FlagSet{0, {flag(6, 1)}}, kChannelProgress);
+  CHECK(messages_of<FlagState>(h, 2).empty());
+  relayed = messages_of<FlagSet>(h, 1);
+  REQUIRE(relayed.size() == 1);
+  CHECK(relayed[0].flags == std::vector<FlagEntry>{flag(6, 1)});
+}
+
 TEST_CASE("a joiner gets the table before any flag state sent after it joined") {
   Harness h;
   h.join(1, "Link");

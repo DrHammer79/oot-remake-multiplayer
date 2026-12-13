@@ -226,6 +226,26 @@ TEST_CASE("flag watcher: a local change is kept until the host answers") {
   CHECK(w.pending() == 0);
 }
 
+TEST_CASE("flag watcher: the server's answer to a change refused after the host's save load puts the value back") {
+  FakeStore store = game();
+  FlagWatcher w(shared(), FlagRole::player);
+  w.frame(store);
+  store.set(kDoor, 1);
+  w.frame(store);
+  w.receive(proto::FlagReset{1, {entry(kDoor, 0)}});
+  w.frame(store);
+  REQUIRE(store.get(kDoor) == 0);
+  // The room sets it again right after the reset: sent, and refused by the server's fence.
+  store.set(kDoor, 1);
+  CHECK(only<proto::FlagSet>(w.frame(store)) == std::vector{entry(kDoor, 1)});
+  REQUIRE(w.pending() == 1);
+  // The server's answer (the host's number, the group's value): written back, no longer pending, nothing resent.
+  w.receive(state({entry(kDoor, 0)}));
+  CHECK(w.frame(store).empty());
+  CHECK(store.get(kDoor) == 0);
+  CHECK(w.pending() == 0);
+}
+
 TEST_CASE("flag watcher: a snapshot is held until its last part, then written") {
   FakeStore store = game();
   store.set(kKey1, 1);

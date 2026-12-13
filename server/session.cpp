@@ -1852,15 +1852,30 @@ void Session::on_flag_set(ConnectionId id, Connection& c, Message& message, std:
   if (!from_host_game && received_us < reset_fence_until_ && !reset_fence_.empty()) {
     auto& entries = std::get<FlagSet>(message).flags;
     const std::size_t before = entries.size();
+    // Each refused entry is answered with the group's value (the table's, which a host FLAG_STATE after the reset
+    // may have changed; else the reset's), as a plain FLAG_STATE to the sender only: its watcher writes it back and
+    // drops the change from its pending list. Unanswered, the sender's game kept its value and the games stayed
+    // apart until the host next changed that flag. A change the sender's game still holds (a one-way flag it keeps,
+    // a room setting it again) comes back and goes through once the fence is over.
+    std::vector<FlagEntry> answer;
     std::erase_if(entries, [&](const FlagEntry& e) {
       if (e.kind == FlagKind::count_delta) return false;
       const auto it = reset_fence_.find(e.key);
-      return it != reset_fence_.end() && it->second != e.value;
+      if (it == reset_fence_.end() || it->second == e.value) return false;
+      const auto kept = flags_.find(e.key);
+      answer.push_back(kept != flags_.end() ? kept->second : FlagEntry{e.key, e.kind, it->second});
+      return true;
     });
-    if (entries.size() != before) {
-      stats_.reset_fenced += before - entries.size();
-      log("player " + std::to_string(c.number) + ": " + std::to_string(before - entries.size()) +
-          " flag change(s) refused just after the host's save load (sent before its game had the reset; report 138)");
+    if (!answer.empty()) {
+      stats_.reset_fenced += answer.size();
+      stats_.reset_fence_answered += answer.size();
+      send(id, kChannelProgress, FlagState{connections_.at(*host_).number, std::move(answer)});
+      // Once per player and reset: a change its game holds comes back every round trip until the fence is over.
+      if (reset_fence_logged_.insert(c.number).second) {
+        log("player " + std::to_string(c.number) + ": " + std::to_string(before - entries.size()) +
+            " flag change(s) refused just after the host's save load (sent before its game had the reset; report "
+            "138), answered with the group's value");
+      }
     }
     if (entries.empty()) return;
   }
@@ -1935,6 +1950,7 @@ void Session::on_save(ConnectionId id, Connection& c, Message& message) {
 void Session::on_host_reset(const std::vector<FlagEntry>& flags, std::uint64_t now_us) {
   ++stats_.host_resets;
   reset_fence_.clear();
+  reset_fence_logged_.clear();
   if (config_.reset_fence_us != 0) {
     for (const FlagEntry& e : flags) reset_fence_[e.key] = e.value;
     reset_fence_until_ = now_us + config_.reset_fence_us;
