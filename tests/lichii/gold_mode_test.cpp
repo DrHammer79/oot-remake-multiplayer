@@ -314,6 +314,16 @@ TEST_CASE("gold mode: a race is saved and read back as text, and its file is per
     fs::remove_all(dir, ec);
 }
 
+TEST_CASE("gold mode: a placement whose bit 1 is 1 keeps its twin key - 2, not key + 2 (fix-token-key-refused-0143)") {
+    constexpr std::uint64_t kOdd[] = {0x4002};  // twin 0x4000 (as the Kakariko tree one: ...fcb and ...fc9)
+    FakeGame game = MakeGame(1, true);
+    game.Bool(0x4000, true);
+    game.Bool(0x4004, true);  // key + 2: not this Skulltula's
+    const auto seen = CoopGoldMode::ReadRace(game, kOdd, kCount, kGet);
+    REQUIRE(seen.has_value());
+    CHECK(*seen == MakeRace(1, true, {0x4000}));
+}
+
 TEST_CASE("gold mode: Not shared, the race is read from the game and put back, never lowered") {
     FakeGame game = MakeGame(2, true);
     game.Bool(kSkull[0], true);
