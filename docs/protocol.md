@@ -464,7 +464,7 @@ Every game shows the host's time of day ([time.md](time.md)).
 
 | Type | Name | Channel | Sent by | Body |
 |---|---|---|---|---|
-| 27 | `TIME_OF_DAY` | 0 | both | `u8` player field, `u32` seconds since midnight (below 86,400), `u8` flags (bit 0 jump; bit 1 held, the host's only, protocol 25; bit 2 test gate, protocol 26: a play-test `settime` was made in the session, so each game opens its clock gate before it sets; other bits refused) |
+| 27 | `TIME_OF_DAY` | 0 | both | `u8` player field, `u32` seconds since midnight (below 86,400), `u8` flags (bit 0 jump; bit 1 held, the host's only, protocol 25; bit 2 test gate, protocol 26: a play-test `settime` was made in the session, so each game in a test run (play-test bridge on) opens its clock gate before it sets; a player's game ignores it; other bits refused) |
 
 - The host sends it about once a second; a game more than two in-game minutes away from it moves its clock there.
 - A game whose clock jumped by itself (the Sun's Song, sleeping, an event) sends it with the jump bit, and every other game, the host's too, takes it at once.

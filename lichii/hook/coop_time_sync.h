@@ -152,6 +152,10 @@ public:
     // cleared on Reset, so a game that once joined a test session does not open the gates of later sessions' joiners.
     void TestGateOpened() { test_gate_own_ = true; }
     bool GateWanted() const { return test_gate_own_ || test_gate_heard_; }
+    // PR #385 review 2: a heard bit counts only in a test run (CoopTime::SetTestRun, the play-test bridge on). In a
+    // player's game it is ignored: no GateWanted (so no clock-gate save flags written, nothing relayed) and a held
+    // host's rule for a jump stays as for any jump. Kept through Reset (it is the game's, not the session's).
+    void SetTestRun(bool on) { test_run_ = on; }
     // Issue 385, in-game run of 92496dff2: a guest's settime set only its own clock. Its own set was left to be read
     // as a jump, and a guest's jump is not sent within kAfterLoadUs of a load or while a game set covers it, so the
     // host never heard it. The rule: a settime (host's or guest's) is the group's time. AskedSet (present thread, the
@@ -165,7 +169,8 @@ private:
     std::uint64_t asked_at_ = 0;
     bool asked_send_ = false;                  // asked_ still to go out as a jump
     bool test_gate_own_ = false;    // TestGateOpened: kept through Reset
-    bool test_gate_heard_ = false;  // the bit heard this session: cleared on Reset
+    bool test_gate_heard_ = false;  // the bit heard this session (test runs only): cleared on Reset
+    bool test_run_ = false;         // SetTestRun: honour a heard test gate bit
     std::optional<std::uint32_t> last_;  // our clock at the last tick
     std::uint64_t last_at_ = 0;
     std::uint64_t sent_at_ = 0;

@@ -112,7 +112,7 @@ std::optional<std::uint32_t> Sync::Tick(std::optional<std::uint32_t> now, bool h
         std::lock_guard lock(inbox_mutex_);
         std::optional<proto::TimeOfDay> jump;
         for (const auto& t : inbox_) {
-            if ((t.flags & proto::time_of_day::test_gate) != 0) test_gate_heard_ = true;
+            if (test_run_ && (t.flags & proto::time_of_day::test_gate) != 0) test_gate_heard_ = true;
             if ((t.flags & proto::time_of_day::jump) != 0) jump = t;
         }
         inbox_.clear();
@@ -225,14 +225,16 @@ std::optional<std::uint32_t> Sync::Tick(std::optional<std::uint32_t> now, bool h
     std::optional<std::uint32_t> target;
     std::optional<std::uint32_t> host_word;  // the host's latest plain word this tick
     for (const auto& t : inbox) {
-        if ((t.flags & proto::time_of_day::test_gate) != 0) test_gate_heard_ = true;  // issue 385: a test set's gate
+        // Issue 385: a test set's gate, honoured only in a test run (a player's game ignores the bit, PR #385 review 2).
+        const bool test_gate = test_run_ && (t.flags & proto::time_of_day::test_gate) != 0;
+        if (test_gate) test_gate_heard_ = true;
         const auto off = static_cast<std::uint32_t>(std::abs(Ahead(*now, t.seconds)));
         if ((t.flags & proto::time_of_day::jump) != 0) {
             // A held host's clock cannot move. A guest whose host's last word was held skips a jump too (issue 399:
             // with 3+ players another guest's Sun's Song would cost it a time change now and a set back later).
             // Issue 385 (PR #385 on clock-gate): a play-test settime's jump (test gate) is taken even when held: the
             // gate is opened for it (coop_time.cpp, LiftGate), so the guest's settime reaches a host whose gate held.
-            if (off > kDriftSeconds && (!held_ || (t.flags & proto::time_of_day::test_gate) != 0)) {
+            if (off > kDriftSeconds && (!held_ || test_gate)) {
                 target = t.seconds;
             }
             continue;
