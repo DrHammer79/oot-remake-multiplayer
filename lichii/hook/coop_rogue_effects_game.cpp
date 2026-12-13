@@ -208,11 +208,11 @@ void Finish(Calc& c, std::uint64_t now_ms) {
             h.attribution.Gone(b.actor);
         }
         if (!why.empty()) {
-            LOG_INFO(Core, "rogue: bomb {} of fire {}: {}", b.key & 0xffffffffu, b.fire, why);
+            LOG_INFO(Core, "coop: rogue: bomb {} of fire {}: {}", b.key & 0xffffffffu, b.fire, why);
         }
         if (auto f = h.fires.find(b.fire); f != h.fires.end() && --f->second.bombs == 0) {
             // (P0a, solo: made by the copy director, so no spawn sync message was sent for it; P1b shares them)
-            LOG_INFO(Core, "rogue: effect {} fired, hit {} (level {}, {} made; no remove sent: not shared in P0a)",
+            LOG_INFO(Core, "coop: rogue: effect {} fired, hit {} (level {}, {} made; no remove sent: not shared in P0a)",
                      f->second.id, f->second.hits, f->second.level, f->second.made);
             h.fires.erase(f);
         }
@@ -231,7 +231,7 @@ void SayHits(Calc& c, CoopPuppet::Guest& guest) {
         others = std::exchange(h.others, {});
     }
     for (const std::int32_t a : dropped) {
-        LOG_INFO(Core, "rogue: self hit dropped {}", a);
+        LOG_INFO(Core, "coop: rogue: self hit dropped {}", a);
     }
     for (const std::uint64_t a : others) {
         if (c.named.size() >= kMaxOtherNames) {
@@ -242,7 +242,7 @@ void SayHits(Calc& c, CoopPuppet::Guest& guest) {
             name = "?";
         }
         if (c.named.insert(name).second) {
-            LOG_INFO(Core, "rogue: a hit near a fire came from {} ({}), not one of our bombs: not counted", name,
+            LOG_INFO(Core, "coop: rogue: a hit near a fire came from {} ({}), not one of our bombs: not counted", name,
                      Hex(a));
         }
     }
@@ -347,7 +347,7 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
         }
         g_last_fire_ms.store(now_ms, std::memory_order_release);
         if (id <= 20 || id % 20 == 0) {
-            LOG_INFO(Core, "rogue: effect {} fire {} (level {}, {} enemies within {} m): {} bomb(s) {}", fire->row->id,
+            LOG_INFO(Core, "coop: rogue: effect {} fire {} (level {}, {} enemies within {} m): {} bomb(s) {}", fire->row->id,
                      id, fire->level, foes.size(), re::kAimRangeM, places.size(), where);
         }
     }
@@ -404,7 +404,7 @@ std::optional<std::string> OnChat(std::string_view text) {
         return re::Usage();
     case re::Command::Kind::off:
         c.runner.Disarm();
-        LOG_INFO(Core, "rogue: effect off");
+        LOG_INFO(Core, "coop: rogue: effect off");
         return std::string("rogue: effect off");
     case re::Command::Kind::effect:
         break;
@@ -426,7 +426,7 @@ std::optional<std::string> OnChat(std::string_view text) {
                              " ms, " + std::to_string(CoopRogueArsenal::At(row, row.count, level)) + " " +
                              std::string(row.thing) + ", hit " + std::to_string(CoopRogueArsenal::At(row, row.pct, level)) +
                              "%)";
-    LOG_INFO(Core, "{}", line);
+    LOG_INFO(Core, "coop: {}", line);
     return line;
 }
 

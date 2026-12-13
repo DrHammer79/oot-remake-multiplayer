@@ -10,7 +10,7 @@
 //   CoopRogueEffects::Places; once made, its act is explode: the director sets its life to 0 (the game's own explosion).
 // - Attribution (N3 / N4): the Life step's sum whose record's attacker is one of those bombs: on an enemy it takes the
 //   row's percent and is counted for its fire; on our own Link it is dropped (unless PvP is on).
-// - Logs: 'rogue: effect bomb_bloom fired, hit <n>' (per fire, once its bombs are gone), 'rogue: self hit dropped <a>',
+// - Logs (coop: family): 'coop: rogue: effect bomb_bloom fired, hit <n>' (per fire, once its bombs are gone), 'rogue: self hit dropped <a>',
 //   'rogue: effect off'; hits near a fire that name another attacker are named once each (the N3 check).
 #pragma once
 
