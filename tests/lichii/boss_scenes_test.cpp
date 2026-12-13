@@ -909,3 +909,34 @@ TEST_CASE("enemies-dying-01111: a boss's death has begun here in the boss rush's
     CHECK_FALSE(b.DeathBegunHere(kGohma, At(Vec{10.0f, 0.0f, 0.0f}, 2, false, "KokiriForest")));  // another scene
     CHECK_FALSE(b.DeathBegunHere(1, near));  // another boss
 }
+
+TEST_CASE("fix-boss-entry-giveup-0143: a move that worked starts the move tries over, a bounded number of times") {
+    const auto* room = CoopBoss::RoomByIndex(0);
+    REQUIRE(room != nullptr);
+    const Vec corridor{-12.0f, 48.5f, 66.5f};  // the way to Gohma's door: inside the room's circle
+    const Vec spot = CoopBoss::ArrivalFor(*room, 2);
+    Director a, b;
+    proto::BossScene start = a.Tick(At(kInRoom, 1, true), Took("Dm_Deku_BossIn"), 1'000'000).send.at(0);
+    start.player_number = 1;
+    b.Receive(start);
+    std::uint64_t t = 1'100'000;
+    REQUIRE(b.Tick(At(corridor, 2), {}, t).move_to);
+    // Read at our spot after the move: the tries start over, so a knock-back out gets three new ones at once.
+    t += 100'000;
+    Actions in = b.Tick(At(spot, 2), {}, t);
+    CHECK_FALSE(in.move_to);
+    CHECK(std::any_of(in.log.begin(), in.log.end(), [](const std::string& l) {
+        return l.find("move tries start over (1 of 3)") != std::string::npos;
+    }));
+    t += 100'000;
+    CHECK(b.Tick(At(corridor, 2), {}, t).move_to);  // no 3 s wait: a new try 1
+    // Out and in again and again: the tries start over kMoveRounds times, then only kMoveTries more moves.
+    unsigned moves = 2;
+    for (int i = 0; i < 20; ++i) {
+        t += 3'100'000;
+        b.Tick(At(spot, 2), {}, t);
+        t += 3'100'000;
+        moves += b.Tick(At(corridor, 2), {}, t).move_to ? 1 : 0;
+    }
+    CHECK(moves == Director::kMoveRounds + Director::kMoveTries);
+}

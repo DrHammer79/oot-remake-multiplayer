@@ -292,6 +292,26 @@ std::uint64_t WalkActors(CoopPuppet::Guest& guest, std::uint64_t main_base,
 bool ActorPresent(CoopPuppet::Guest& guest, std::uint64_t actor);
 bool ActorNamed(CoopPuppet::Guest& guest, std::uint64_t actor, std::string_view name);
 
+// The actor an actor id names (the u32 at actor + 0x18, CoopFormAnchor::addr::kActorId, the id ActorLink::Set stores):
+// the actor list is walked (WalkActors) once per new id, the actor found is then kept and checked each frame (present,
+// its id still the same); while none is found it is looked for again every `every` frames (`frame`: the caller's
+// frame count). Our forms' lock-on place (coop_enemy_forms_game.cpp LockPlace) and the enemy hearts
+// (hookshot/src/coop_enemy_hp.h, design-enemy-health-display) share this one find. The calc thread (or a test).
+class IdActor {
+public:
+    struct Got {
+        std::uint64_t actor = 0;  // the actor found or kept (0: none on the list)
+        bool walked = false;      // the list was walked this call
+    };
+    Got Find(CoopPuppet::Guest& guest, std::uint64_t main_base, std::uint32_t id, std::uint64_t frame,
+             std::uint64_t every);
+    std::uint64_t Actor() const { return actor_; }
+
+private:
+    std::uint64_t actor_ = 0;
+    std::uint32_t id_ = 0;
+};
+
 // The wing beat: the fairy actor (Dm_Npc_Navi) plays no animation of its own.
 // Row 316 (navi-316-gap): each frame a fairy takes her player's own Navi pose,
 // sent by their game (CoopPose::WriteNavi: her wait, talk, attention, lock-on
