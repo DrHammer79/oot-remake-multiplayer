@@ -417,6 +417,7 @@ Options Options::Read(std::string_view coop_ini, std::string_view options_ini, b
     o.gold_own = IniGet(options_ini, "gold_skulltulas").value_or("") == "own";
     o.race = On(IniGet(options_ini, "race"));
     o.floor_switches = IniGet(options_ini, "floor_switches").value_or("") != "off";
+    o.pickups_shared = IniGet(options_ini, "pickups").value_or("") == "shared";
     o.pause_world = !Off(IniGet(options_ini, "pause_world"));   // (on unless turned off: owner 2026-11-29)
     {   // Heroes vs Villains: the same keys and values as the host's MOD_SETTINGS (coop/protocol/heroes_villains.hpp)
         std::vector<coop::protocol::ModSetting> hv;
@@ -541,6 +542,7 @@ void Options::Write(std::string& coop_ini, std::string& options_ini) const {
     o = gold_own ? IniSet(o, "gold_skulltulas", "own", true) : IniUnset(o, "gold_skulltulas");
     o = race ? IniSet(o, "race", "on", true) : IniUnset(o, "race");
     o = floor_switches ? IniUnset(o, "floor_switches") : IniSet(o, "floor_switches", "off", true);
+    o = pickups_shared ? IniSet(o, "pickups", "shared", true) : IniUnset(o, "pickups");   // (not shared: no line)
     o = pause_world ? IniUnset(o, "pause_world") : IniSet(o, "pause_world", "off", true);   // (on, the default: no line)
     {   // Heroes vs Villains: a line for each value that is not the default
         const auto defaults = coop::protocol::hv_setting_entries(coop::protocol::HvSettings{});
