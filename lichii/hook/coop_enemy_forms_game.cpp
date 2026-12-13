@@ -786,25 +786,18 @@ private:
     // the game's actor list (CoopFairy::WalkActors, [actor + 0x18] = the id ActorLink::Set stores). The walk runs once
     // per new target (or every kFindEveryFrames while not found), the actor is kept and checked each frame.
     std::optional<std::array<float, 3>> LockPlace(CoopPuppet::Guest& guest, std::uint64_t main, std::uint32_t id) {
-        std::uint32_t now = CoopFormAnchor::addr::kNoLock;
-        if (lock_actor_ != 0 && lock_id_ == id && CoopFairy::ActorPresent(guest, lock_actor_) &&
-            guest.Read(lock_actor_ + CoopFormAnchor::addr::kActorId, &now, sizeof now) && now == id) {
-            // (kept)
-        } else if (lock_id_ != id || lock_actor_ != 0 || frames_ % kFindEveryFrames == 0) {
-            lock_id_ = id;
-            lock_actor_ = CoopFairy::WalkActors(guest, main, [&guest, id](std::uint64_t a) {
-                std::uint32_t v = CoopFormAnchor::addr::kNoLock;
-                return guest.Read(a + CoopFormAnchor::addr::kActorId, &v, sizeof v) && v == id;
-            });
+        // (the find is CoopFairy::IdActor, shared with the enemy hearts, hookshot/src/coop_enemy_hp.h)
+        const CoopFairy::IdActor::Got got = lock_find_.Find(guest, main, id, frames_, kFindEveryFrames);
+        if (got.walked) {
             if (lock_noted_ < 4) {
                 ++lock_noted_;
                 Say("our lock-on as a form (live): target id " + Hex(id) +
-                    (lock_actor_ != 0 ? " is actor " + Hex(lock_actor_) + ": moves aim at it"
-                                      : std::string(" not on the actor list")));
+                    (got.actor != 0 ? " is actor " + Hex(got.actor) + ": moves aim at it"
+                                    : std::string(" not on the actor list")));
             }
         }
         std::array<float, 3> at{};
-        if (lock_actor_ == 0 || !guest.Read(lock_actor_ + kActorPosition, at.data(), sizeof at)) {
+        if (got.actor == 0 || !guest.Read(got.actor + kActorPosition, at.data(), sizeof at)) {
             return std::nullopt;
         }
         return at;
@@ -2002,8 +1995,7 @@ private:
     int hit_noted_ = 0;          // design-forms-pvp-hit P2: the reaction lines
     int hit_refused_noted_ = 0;
     std::optional<std::array<float, 3>> lock_at_;  // Link's lock-on target's place this frame (P3)
-    std::uint64_t lock_actor_ = 0;
-    std::uint32_t lock_id_ = 0;
+    CoopFairy::IdActor lock_find_;  // (LockPlace: our live lock's actor)
     int lock_noted_ = 0;
     std::set<std::string> slots_noted_;  // P3 step 1: the moves whose first ask logged the Target slots (this form)
     int aim_noted_ = 0;                  // P3: the "slot 0 <- lock-on place" lines

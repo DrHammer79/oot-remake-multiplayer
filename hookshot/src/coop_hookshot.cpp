@@ -96,6 +96,8 @@
 #include "coop_horse_hit.h"
 #include "coop_pvp_stun_game.h"
 #include "coop_enemy_forms_game.h"
+#include "coop_enemy_hp.h"
+#include "coop_form_anchor.h"
 #include "coop_life_gauge.h"
 #include "coop_enemy_forms_unlock.h"
 #include "coop_form_unlock_notice.h"
@@ -3185,6 +3187,7 @@ bool Start(const HosCoopApi* api) {
 
 void LocalProbe();   // (below)
 void NaviGlowFrame();   // (below)
+void EnemyHpFrame();    // (below)
 void LocalLayer(void* ctx);   // (below)
 void DressCharacters(void* ctx);   // (below)
 
@@ -3315,6 +3318,7 @@ void Frame(void* ctx, int site) {
         TestState();         // (LICHII_COOP_TEST_STATE=1 only)
         CoopLook::Frame();   // a look chosen in the pause menu, once it closed
         NaviGlowFrame();     // (row 316) each Navi's halo in her player's glow, for patch 0054's wrap
+        EnemyHpFrame();      // design-enemy-health-display P0: our Z-target's life, logged only
         LocalProbe();
         if (ctx != nullptr) LocalLayer(ctx);
         if (ctx != nullptr) DressCharacters(ctx);
@@ -5283,6 +5287,35 @@ void DrawWithLook(const HosCoopDraw& d) {
 // glow chosen in the menu, a fairy spawned before the frame listed her): the frame pass (CoopNaviGlow::Live) writes
 // the glow into those running halos as the game's own override does. Once a glow was seen, a Navi with none is listed
 // as kNeutral, so a halo tinted before goes back to the game's colour.
+void NaviGlowFrame();
+
+// design-enemy-health-display phase 0 (coop_enemy_hp.h): our live Z-target (CoopFormAnchor::LiveLock: our Navi's
+// LockingOn as ShareNavi last read it, in every game, AND her manager's target id; never the cursor link), its actor
+// (CoopFairy::IdActor, the forms' LockPlace find) and its Life, read here on the game's thread and LOGGED only
+// (`coop: enemy-hp: ...`, at most CoopEnemyHp::kMaxLines a session; after them nothing is read). Solo too: no session
+// read. Nothing drawn, written or sent.
+void EnemyHpFrame() {
+    static CoopEnemyHp::Probe probe;
+    static CoopFairy::IdActor find;
+    static std::uint64_t frame = 0;
+    const std::uint64_t base = CoopRuntime::MainBase();
+    if (base == 0 || probe.Done()) return;
+    ++frame;
+    bool menu = false;
+    {
+        std::lock_guard lock(g_party.mutex);
+        menu = g_party.game_menu_up;
+    }
+    BridgeGuest guest;
+    const auto read = [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); };
+    const std::uint32_t navi_id = CoopNaviState::NaviTarget(read, base, {}).navi_id;
+    const std::optional<std::uint32_t> lock = CoopFormAnchor::LiveLock(CoopFairy::OwnLockingOn(), navi_id);
+    const auto lines = probe.Frame(SteadyMs(), menu, lock, [&](std::uint32_t id) {
+        return CoopEnemyHp::LookAt(guest, base, find, id, frame);
+    });
+    for (const std::string& line : lines) LOG_INFO(Core, "coop: {}", line);
+}
+
 void NaviGlowFrame() {
     static const bool off = Env("LICHII_COOP_NAVI_GLOW") == "0";
     static std::uint64_t own_navi = 0;
