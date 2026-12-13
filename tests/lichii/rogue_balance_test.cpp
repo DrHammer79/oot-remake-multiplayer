@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <string_view>
+#include <type_traits>
 
 #include "coop_rogue_arsenal.h"
 #include "coop_rogue_effects.h"
@@ -223,6 +224,13 @@ Build BuildAt(int wave) {
 std::uint32_t MightPct(int level) { return level > 0 ? kMightPct[static_cast<std::size_t>(level - 1)] : 100; }
 double Haste(int level) { return level > 0 ? kHaste[static_cast<std::size_t>(level - 1)] : 1.0; }
 
+// A table row with P1a's amount column (Link-side rows and upgrades).
+template <class R>
+concept HasAmount = requires(const R& r) { r.amount; };
+struct WithAmount { int amount; };
+struct WithoutAmount { int pct; };
+static_assert(HasAmount<WithAmount> && !HasAmount<WithoutAmount>);
+
 // One hit of a row's actor on an enemy, in whole life as the game makes it: the row's percent rounded per hit
 // (Attribution::Judge), then Might on that sum (rounded again).
 int Hit(const SheetRow& r, int level, int might) {
@@ -301,6 +309,34 @@ TEST_CASE("rogue balance: the ONE table's rows are the sheet's") {
         }
     }
     REQUIRE(ra::Find("bomb_bloom") != nullptr);
+    // The Link-side rows and upgrades (P1a) are the sheet's too, once the table has them: the asserts are proven on
+    // these numbers, so the game must use them. (A generic lambda: Row::amount comes with P1a.)
+    const auto upgrades_are_the_sheet = [](const auto& rows) {
+        for (const auto& r : rows) {
+            if constexpr (HasAmount<std::remove_cvref_t<decltype(r)>>) {
+                INFO(r.id);
+                for (std::size_t i = 0; i < 5; ++i) {
+                    if (r.id == "might") {
+                        CHECK(r.pct[i] == kMightPct[i]);
+                    } else if (r.id == "haste") {
+                        CHECK(r.amount[i] / 1000.0 == doctest::Approx(kHaste[i]));
+                    } else if (r.id == "bloom") {
+                        CHECK(static_cast<int>(r.count[i]) == kBloomAdd[i]);
+                        CHECK(r.amount[i] / 1000.0 == doctest::Approx(kBloomTimer[i]));
+                    } else if (r.id == "fortitude") {
+                        CHECK(r.amount[i] == kFortitudePct[i]);
+                    } else if (r.id == "nayrus_ward") {
+                        CHECK(r.cooldown_ms[i] == kWardEveryMs[i]);
+                        CHECK(r.amount[i] == kWardUpMs[i]);
+                    } else if (r.id == "fairys_favor") {
+                        CHECK(r.cooldown_ms[i] == kFavorEveryMs[i]);
+                        CHECK(r.amount[i] == kFavorLife[i]);
+                    }
+                }
+            }
+        }
+    };
+    upgrades_are_the_sheet(ra::kRows);
 }
 
 TEST_CASE("rogue balance (1): the live horde falls in 4 to 20 s with the build of its wave, waves 1-30") {
