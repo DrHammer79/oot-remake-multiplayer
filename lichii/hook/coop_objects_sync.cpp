@@ -1535,6 +1535,8 @@ Sync::Object* Sync::OwnHatchling(const proto::Vec3& at, std::uint64_t now_us) {
 void Sync::Reset() {
     scene_.clear();
     objects_.clear();
+    share_made_.clear();  // Trial of Courage P0: (actors of the scene before)
+    rogue_ids_.clear();
     CoopKillGate::TheTable().Forget();  // design-form-unlock-counts 2b: none of these actors is ours to judge now
     taken_.clear();  // a new scene's actors were made knowing every key
     chest_animations_.clear();
@@ -3469,6 +3471,21 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             }
             d.address = s->address;
             o.id = d.id;
+        } else if (const auto made = share_made_.find(s->address);
+                   made != share_made_.end() && made->second == s->name) {
+            // Trial of Courage P0 (ShareMade): an enemy our dev command made, bound by the director: ours, a made id
+            // at once (not the run-time spawn rule's late wait or SpawnTwin: it is no spawn of the game's).
+            share_made_.erase(made);
+            o.id = {proto::ObjectKind::made, self, ++made_counter_};
+            o.spawned_us = now_us;
+            owners_[o.id] = {self, 0};
+            rogue_ids_.insert(o.id);
+            proto::ObjectSpawn spawn;
+            spawn.id = o.id;
+            spawn.actor = o.name;
+            spawn.state = StateOf(o, now_us);
+            send.emplace_back(std::move(spawn));
+            notes_.emplace_back("rogue: made here: shared " + s->name);
         } else if (s->hash != 0 && s->hash != kNoHash) {
             o.id = {proto::ObjectKind::placed, 0, s->hash};
             o.late = (IsAnnounced(s->name) && now_us - scene_since_ >= kLateUs) || IsLateEncounter(s->name);

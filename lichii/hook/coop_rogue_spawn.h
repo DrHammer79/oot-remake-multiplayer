@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Trial of Courage (code prefix rogue), P0 build-rogue-p0-spawn (coord reports/design-rogue-hordes.md "Phase 0" and
+// appendix C): where a made enemy rises (PickSpot over the arena table + learned points), the made list (asks, bind,
+// give-up, live count, clear) and the hidden dev command "/rogue make <N 1-32> <kind>" / "/rogue clear". Pure: no game,
+// no emulator; coop_objects.cpp feeds it the walk and hands its copies to the spawn director (CoopSpawn::Director::
+// SetEnemies, Copy{actor = the kind, place = false, real = true, remakes = 0}, act show until bound, then release).
+// Mode off (LICHII_COOP_ROGUE_DEV unset): nothing here is reached; the chat line is plain chat.
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <map>
+#include <optional>
+#include <set>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "coop_difficulty.h"
+#include "coop_rogue_waves.h"
+
+namespace CoopRogueSpawn {
+
+using Point = CoopDifficulty::Point;
+using Marker = CoopDifficulty::Marker;  // a game-proven floor point; a facing (fx, fz) marks a door's landing
+
+// Appendix C.
+inline constexpr float kNearM = 8.0f;     // never within this of a standing player
+inline constexpr float kStepM = 3.0f;     // never over this above or below every standing player (another floor)
+inline constexpr float kConeCos = 0.5f;   // the view cone: 60 degrees each side of the facing ...
+inline constexpr float kConeM = 25.0f;    // ... to 25 m
+inline constexpr float kAimM = 15.0f;     // outside the cones, the spot whose nearest player is closest to this
+// P0 step 2: learned points.
+inline constexpr float kLearnEveryM = 2.5f;
+inline constexpr std::size_t kLearnedMost = 64;
+
+struct Player {
+    Point at{};
+    float fx = 0.0f, fz = 0.0f;  // the way it faces (x, z; unit), or 0, 0: no cone
+    bool down = false;           // downed: not kept away from, its cone ignored
+};
+
+// Appendix C: among the candidates (table markers first, then learned points; never a point between two), the spot
+// for an enemy that keeps apart_m from every point of "apart" (the live enemies and the spots taken this pulse).
+// Refused: within kNearM of a standing player; within apart_m of "apart"; over kStepM above or below every standing
+// player; a door's landing with no standing player in front of it. Order: outside every standing player's cone
+// first, the one whose nearest standing player is closest to kAimM; all in a cone: the farthest from every standing
+// player. Ties by candidate order. No standing player or no spot: nullopt (the ask waits for the next pulse).
+std::optional<Point> PickSpot(std::span<const Marker> candidates, std::span<const Player> players,
+                              const std::vector<Point>& apart, float apart_m);
+
+// P0 step 2: where our Link stood on the floor in this scene (fed the game's grounded place, coop_objects.cpp), one
+// point each kLearnEveryM from the newest, the newest kLearnedMost kept; another scene forgets them.
+class Spots {
+public:
+    void Learn(std::string_view scene, const Point& grounded);
+    // The arena table's markers (none in P0) then the learned points.
+    std::vector<Marker> Candidates(std::span<const Marker> table = {}) const;
+    std::size_t Learned() const { return learned_.size(); }
+    void Reset();
+
+private:
+    std::string scene_;
+    std::deque<Point> learned_;
+};
+
+// The wall time between frames (P0's frame cost check, design N2): Note() once a frame.
+class FrameMeter {
+public:
+    static constexpr std::uint64_t kKeepMs = 20'000;
+    static constexpr std::uint64_t kNoFrameMs = 250;  // a longer step is no frame (a load, a held core)
+    void Note(std::uint64_t now_ms);
+    // The mean step (ms) of the frames that ended in [from_ms, to_ms]; nothing without one.
+    std::optional<double> Mean(std::uint64_t from_ms, std::uint64_t to_ms) const;
+
+private:
+    std::uint64_t last_ms_ = 0;
+    std::deque<std::pair<std::uint64_t, std::uint64_t>> steps_;  // (end, length)
+};
+
+// The dev command (P0 step 4).
+struct Command {
+    enum class Kind : std::uint8_t { make, clear, bad };
+    Kind kind = Kind::bad;
+    unsigned count = 0;
+    const CoopRogueWaves::KindRow* row = nullptr;
+    std::string error;  // bad: the answer
+};
+inline constexpr unsigned kMostPerCommand = 32;
+// "/rogue make <N 1-32> <kind>" or "/rogue clear"; any other text (other /rogue lines too): nothing, it goes on.
+std::optional<Command> Parse(std::string_view text);
+std::string Usage();
+
+// Any thread (the chat box): a parsed command, queued for the objects' frame. Answers the chat line; nothing: not ours.
+std::optional<std::string> OnChat(std::string_view text);
+// Present thread: the queued commands, oldest first.
+std::vector<Command> TakeCommands();
+// Whether a command waits (one atomic load).
+bool CommandsWaiting();
+
+// The made list (P0 steps 2-5), present thread.
+class Spawner {
+public:
+    static constexpr std::uint64_t kBindWaitMs = 4000;   // an ask not bound this long is given up (Horde's)
+    static constexpr std::uint64_t kPulseMs = 500;       // P0: a pulse every 500 ms ...
+    static constexpr unsigned kPerPulse = 4;             // ... of at most 4 asks (Director::kMaxCallsPerFrame)
+    static constexpr std::size_t kMostLive = 32;         // never more live in P0 (Extras::kMost)
+    static constexpr std::uint64_t kSayMadeMs = 5000;    // the made line, this long after the last bind or give-up
+    static constexpr std::uint64_t kAliveCheckMs = 60'000;
+    static constexpr std::uint64_t kFrameBeforeMs = 3000;
+
+    struct Made {
+        std::uint64_t key = 0;  // the director's key (1 on, unique for this game run)
+        std::string name;
+        Point position{};
+        std::uint64_t asked_ms = 0;
+        std::uint64_t address = 0;  // its actor, once bound
+        bool gone = false;          // left the walk, died, or given up: never made again
+        bool given_up = false;
+        std::size_t batch = 0;
+    };
+    struct Batch {
+        const CoopRogueWaves::KindRow* row = nullptr;
+        unsigned count = 0;        // asked for by the command
+        unsigned waiting = 0;      // not asked of the director yet (no spot, live cap)
+        unsigned made = 0;         // bound
+        unsigned given_up = 0;
+        std::uint64_t command_ms = 0;
+        std::uint64_t last_ms = 0;        // the last bind or give-up
+        std::uint64_t first_bind_ms = 0;
+        std::optional<double> before_ms;  // the mean frame over kFrameBeforeMs before the command
+        bool said_made = false;
+        bool said_alive = false;
+    };
+
+    // A command in this scene; another scene than the list's forgets the list first.
+    void Add(std::string_view scene, const CoopRogueWaves::KindRow& row, unsigned count, std::uint64_t now_ms,
+             std::optional<double> frame_before_ms);
+    // The scene this frame: another one forgets the list (the scene unload removed its actors). Answers how many
+    // were live then (0: same scene).
+    std::size_t Scene(std::string_view scene, std::uint64_t now_ms);
+    // Every kPulseMs: up to kPerPulse waiting asks get a spot (PickSpot from the candidates, apart from "apart" and
+    // each other) while fewer than kMostLive are live. Answers how many were asked.
+    std::size_t Pulse(std::uint64_t now_ms, std::span<const Marker> candidates, std::span<const Player> players,
+                      std::vector<Point> apart);
+    // The director's live actors (the list's own keys to actors): the newly bound ones' (address, name) answered.
+    std::vector<std::pair<std::uint64_t, std::string>> Bind(const std::map<std::uint64_t, std::uint64_t>& live,
+                                                             std::uint64_t now_ms);
+    // A whole walk's actors and the dead among them: a bound one not among them, or dead, is gone; an ask not bound
+    // kBindWaitMs after it was asked is given up.
+    void Keep(const std::vector<std::uint64_t>& actors, const std::set<std::uint64_t>& dead, std::uint64_t now_ms);
+    // Whether a made actor of this name with no actor bound yet may be one of ours (the walk keeps it out of the
+    // sync until it is bound, as Extras::Holds).
+    bool Holds(std::string_view name, std::uint64_t now_ms) const;
+    bool Ours(std::uint64_t address) const;
+    // Bound and not gone, plus asks still within kBindWaitMs.
+    std::size_t Live(std::uint64_t now_ms) const;
+    // "/rogue clear": the bound live actors to delete (the game's delete request); the list is forgotten.
+    std::vector<std::uint64_t> Clear();
+    // The log lines due now (P0 step 5), each once: "rogue: made M of N kind K, frame ms before B after A",
+    // "rogue: kind K alive a of M after 60 s".
+    std::vector<std::string> Says(std::uint64_t now_ms, const FrameMeter& meter);
+    const std::vector<Made>& All() const { return made_; }
+    const std::vector<Batch>& Batches() const { return batches_; }
+    // Anything asked, live or still to say.
+    bool Active() const;
+    void Reset();
+
+private:
+    std::string scene_;
+    std::vector<Made> made_;
+    std::vector<Batch> batches_;
+    std::uint64_t next_key_ = 1;
+    std::uint64_t pulse_ms_ = 0;
+};
+
+}  // namespace CoopRogueSpawn
