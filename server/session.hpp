@@ -500,6 +500,7 @@ struct Stats {
   std::uint64_t rate_deferred = 0;   // reliable ones over a player's rate, kept and handled later (in order)
   std::uint64_t relayed = 0;         // messages passed on (once per message)
   std::uint64_t reset_fenced = 0;    // a guest's flag change refused just after a host's save load (reset_fence_us)
+  std::uint64_t reset_fence_answered = 0;  // of those, answered to the sender with the group's value (all of them)
   // Proximity voice. Relayed ones count in relayed too.
   std::uint64_t voice_relayed = 0;      // VOICE_FRAME passed on (once per frame)
   std::uint64_t voice_out_of_range = 0; // a listener left out: too far from the speaker
@@ -1583,6 +1584,7 @@ class Session {
   // The last host save load's values, refused from guests until reset_fence_until_ (reset_fence_us).
   std::map<protocol::FlagKey, std::uint32_t> reset_fence_;
   std::uint64_t reset_fence_until_ = 0;
+  std::set<std::uint8_t> reset_fence_logged_;  // players whose refusal was logged since the last reset
   // Shared objects, by id. Forgotten when no game has them loaded.
   Objects objects_;
   std::uint32_t next_serial_ = 1;
