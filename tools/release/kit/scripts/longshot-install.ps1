@@ -1839,6 +1839,9 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     # (the places after the build: asked again, kit-paths.ps1 Get-KitV4Layout -Fresh; every game's stderr in its profile's run log)
     $v4 = Get-KitV4Install $sq
     $players = Get-SquadalaV4LocalPlayers $Kit -Ask:$AskLocal -Restart:$Restart
+    if (-not $Restart) {   # (too little free memory for the games about to start: one line)
+        try { . (Join-Path $PSScriptRoot 'start-checks.ps1'); Show-KitMemoryProblem ([math]::Max(1, $players)) } catch { }
+    }
     if ($players -ge 2) {
         . (Join-Path $PSScriptRoot 'local-coop.ps1')
         $games = @(Start-KitLocalCoopV4 $Kit $v4 $players)
