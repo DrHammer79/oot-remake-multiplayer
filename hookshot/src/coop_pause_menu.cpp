@@ -670,31 +670,12 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
 constexpr int kHvPages = 8;   // Game modes' pages while Heroes vs Villains is on (the last: Sides)
 
 namespace {
-// The Preset row: Casual (the defaults), Hunt (free play, tougher Villains), Match (rounds). A preset sets every
-// value but the mode itself and who picks the sides. No wire key: the row reads which one the values are.
-constexpr const char* kHvPresets[] = {"Casual", "Hunt", "Match"};
+// The Preset row (coop/protocol/heroes_villains.hpp hv_preset: the setup line names it the same way).
+constexpr const auto& kHvPresets = coop::protocol::kHvPresetNames;
 coop::protocol::HvSettings HvPreset(int which, const coop::protocol::HvSettings& keep) {
-    coop::protocol::HvSettings s;
-    s.on = keep.on;
-    s.host_sides = keep.host_sides;
-    if (which == 1) {
-        s.bonus_pct = 150;
-        s.eject_s = 5;
-        s.hero_respawns = 5;
-        s.malice_start = 2;
-        s.malice_s = 60;
-    } else if (which == 2) {
-        s.rounds = true;
-        s.villain_lives = 5;
-    }
-    return s;
+    return coop::protocol::hv_preset(which, keep);
 }
-int HvPresetOf(const coop::protocol::HvSettings& s) {
-    for (int i = 0; i < 3; ++i) {
-        if (s == HvPreset(i, s)) return i;
-    }
-    return -1;
-}
+int HvPresetOf(const coop::protocol::HvSettings& s) { return coop::protocol::hv_preset_of(s); }
 }  // namespace
 
 bool Menu::RaceBlocksHv() const { return options_.race || (InSession() && session_.race); }

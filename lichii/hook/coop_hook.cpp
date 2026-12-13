@@ -71,6 +71,7 @@
 #include "coop_emote_game.h"
 #include "coop_pvp_game.h"
 #include "coop_heroes_villains_game.h"
+#include "coop_hv_setup_game.h"
 #include "coop_hv_side_game.h"
 #include "coop_hv_spirit_game.h"
 #include "coop_party_wait_game.h"
@@ -1058,6 +1059,7 @@ public:
         CoopTeleport::OnEvent(event, client);  // /teleport (docs/setup.md "Chat commands")
         CoopPvp::OnEvent(event, client);  // PvP (docs/play-online.md "PvP")
         CoopHvSideGame::OnEvent(event, client);  // Heroes vs Villains sides and rounds (docs/heroes-villains.md)
+        CoopHvSetupGame::OnEvent(event, client);  // its setup page: HV_READY, HV_PREFLIGHT, HV_SETUP (design-hv-setup-menu-0144)
         CoopHvGame::OnEvent(event, client);  // Heroes vs Villains possession (step 3)
         CoopPartyWait::OnEvent(event, client);  // wait for the party (docs/party-wait.md)
         CoopLiftPlayerGame::OnEvent(event, client);  // native puppets phase 3 (on unless LICHII_COOP_LIFT_PLAYER=0)
@@ -2676,6 +2678,9 @@ public:
             chat_.Add(std::move(line), true);
         }
         for (auto& line : CoopHvSideGame::TakeLines()) {
+            chat_.Add(std::move(line), true);
+        }
+        for (auto& line : CoopHvSetupGame::TakeLines()) {
             chat_.Add(std::move(line), true);
         }
         for (auto& line : CoopHvSpiritGame::TakeLines()) {  // (the spirit's buttons line)

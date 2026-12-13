@@ -16,9 +16,11 @@ const HvSettings& HeroesVillains::rules() const {
   return phase_ == RoundPhase::running ? round_settings_ : settings_;
 }
 
-HvSide HeroesVillains::side(std::uint8_t player) const {
+HvSide HeroesVillains::side(std::uint8_t player) const { return on() ? staged_side(player) : HvSide::hero; }
+
+HvSide HeroesVillains::staged_side(std::uint8_t player) const {
   auto it = players_.find(player);
-  return it == players_.end() ? HvSide::hero : it->second.side;
+  return !wanted_ || it == players_.end() ? HvSide::hero : it->second.side;
 }
 
 bool HeroesVillains::possessing(std::uint8_t player) const { return possession(player).has_value(); }
@@ -172,15 +174,21 @@ void HeroesVillains::release(std::uint8_t player, PossessReason why, std::uint8_
   r.out.push_back({0, m});
 }
 
-HvResult HeroesVillains::set_settings(const HvSettings& s, std::uint64_t now_us) {
+HvResult HeroesVillains::set_settings(const HvSettings& wanted, std::uint64_t now_us) {
   HvResult r;
   const HvSettings was = settings_;
+  const bool was_wanted = wanted_;
   if (phase_ != RoundPhase::running) {
     for (auto& [n, p] : players_) add_malice(p, 0, now_us);  // the time so far counts at the old rate
   }
+  // design-hv-setup-menu-0144: "on" stages the mode; it is in force only once the host's Start passed (start()).
+  wanted_ = wanted.on;
+  if (!wanted_) started_ = false;
+  HvSettings s = wanted;
+  s.on = wanted_ && started_;
   settings_ = s;
-  if (!s.on) {
-    if (!was.on) return r;
+  if (!wanted_) {
+    if (!was_wanted) return r;
     for (auto& [n, p] : players_) {
       release(n, PossessReason::mode_off, 0, now_us, r);
       become(n, HvSide::hero, SideReason::mode_off, now_us);
@@ -191,7 +199,7 @@ HvResult HeroesVillains::set_settings(const HvSettings& s, std::uint64_t now_us)
     tell_round(r, now_us);
     return r;
   }
-  if (!was.on) {  // on: everyone starts a Hero, with full counts
+  if (!was_wanted) {  // staged: everyone starts a Hero, with full counts
     for (auto& [n, p] : players_) {
       become(n, HvSide::hero, SideReason::taken, now_us);
       p.cooldown_until = 0;
@@ -222,13 +230,46 @@ HvResult HeroesVillains::set_settings(const HvSettings& s, std::uint64_t now_us)
   return r;
 }
 
+HvResult HeroesVillains::start(std::uint8_t flags, std::uint64_t now_us) {
+  HvResult r;
+  if (!wanted_ || started_) return r;
+  started_ = true;
+  settings_.on = true;
+  ++setup_number_;
+  setup_flags_ = flags;
+  for (auto& [n, p] : players_) {
+    p.cooldown_until = 0;
+    p.wants.reset();
+    if (p.side == HvSide::villain) start_malice(p, now_us);  // (the time staged earned nothing)
+  }
+  phase_ = RoundPhase::none;
+  winner_ = RoundWinner::none;
+  refill();
+  tell_sides(r);
+  tell_round(r, now_us);
+  return r;
+}
+
+HvResult HeroesVillains::stop(std::uint64_t now_us) {
+  HvResult r;
+  if (!started_) return r;
+  for (auto& [n, p] : players_) release(n, PossessReason::mode_off, 0, now_us, r);
+  started_ = false;
+  settings_.on = false;
+  phase_ = RoundPhase::none;
+  winner_ = RoundWinner::none;
+  tell_sides(r);
+  tell_round(r, now_us);
+  return r;
+}
+
 HvResult HeroesVillains::join(std::uint8_t player, std::uint64_t now_us) {
   HvResult r;
   Player p;
   p.hero_left = hv_hero_respawns(rules());
   p.villain_left = rules().villain_lives;
   players_[player] = p;
-  if (!on()) return r;
+  if (!wanted_) return r;
   tell_sides(r);
   tell_round(r, now_us);
   for (const auto& [n, other] : players_) {  // takes already running: who is in which enemy
@@ -245,7 +286,7 @@ HvResult HeroesVillains::leave(std::uint8_t player, std::uint64_t now_us) {
   if (!players_.contains(player)) return r;
   release(player, PossessReason::none, 0, now_us, r);
   players_.erase(player);
-  if (!on()) return r;
+  if (!wanted_) return r;
   tell_sides(r);
   const RoundPhase before = phase_;
   check_end(now_us, r);
@@ -267,7 +308,7 @@ HvResult HeroesVillains::pick(std::uint8_t player, std::uint8_t side, std::uint6
     }
     r.out.push_back({player, s});
   };
-  if (!on()) {
+  if (!wanted_) {
     answer(SideReason::mode_off);
     return r;
   }
@@ -307,7 +348,7 @@ HvResult HeroesVillains::pick(std::uint8_t player, std::uint8_t side, std::uint6
 HvResult HeroesVillains::assign(std::uint8_t player, std::uint8_t side, std::uint64_t now_us) {
   HvResult r;
   auto it = players_.find(player);
-  if (it == players_.end() || !on() || !settings_.host_sides) return r;
+  if (it == players_.end() || !wanted_ || !settings_.host_sides) return r;
   Player& p = it->second;
   const HvSide want = side == kHvSideOther ? other(p.side) : static_cast<HvSide>(side);
   if (want == p.side) {

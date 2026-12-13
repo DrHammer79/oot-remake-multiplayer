@@ -3271,6 +3271,16 @@ def write_enemy_forms(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, 
     return out
 
 
+def hv_manifest(forms):
+    """design-hv-setup-menu-0144: the manifest's "hv" key, what this pack made for Heroes vs Villains, the one thing the
+    game reads for its setup check (HV_READY): "spirit" (CoopSpiritFairy made) and "kinds" (each enemy whose Villain and
+    Foe copies were both made, by its actor name; coop/protocol heroes_villains.hpp kHvKinds is what the mode needs)."""
+    foes = {f["from"] for f in forms if f.get("foe")}
+    villains = {f["from"] for f in forms if f.get("villain")}
+    return {"spirit": any(f.get("actor") == spirit_fairy.SPIRIT_NAME for f in forms),
+            "kinds": sorted(foes & villains)}
+
+
 def write_spirit_fairy(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, log=print):
     """Heroes and Villains, the spirit: `CoopSpiritFairy` from the game's own Obj_Fairy pack (spirit_fairy.py). Left out
     with a note when the game has no Obj_Fairy. Returns the manifest entries (none or one)."""
@@ -4166,6 +4176,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         "impacts": impacts,
         "native_copies": [c["actor"] for c in native_copies],
         **({"forms": forms} if enemy_forms_on else {}),
+        "hv": hv_manifest(forms),  # design-hv-setup-menu-0144: read by the game's setup check (PACK CHANGE)
         "tunics": tunic_files,
         "skins": [entry for _, _, entry in skin_list],
         "test_skin": worn[0].id if worn else None,

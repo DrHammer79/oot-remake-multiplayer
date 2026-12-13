@@ -48,6 +48,7 @@ HeroesVillains with(std::uint8_t n, const HvSettings& s) {
   HeroesVillains hv;
   for (std::uint8_t p = 1; p <= n; ++p) hv.join(p, 0);
   hv.set_settings(s, 0);
+  hv.start(0, 0);  // (design-hv-setup-menu-0144: staged, then the host's Start)
   return hv;
 }
 

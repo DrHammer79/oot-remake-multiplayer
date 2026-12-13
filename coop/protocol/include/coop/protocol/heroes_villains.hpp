@@ -8,6 +8,8 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -93,5 +95,59 @@ inline constexpr std::array<std::string_view, 14> kHvKinds = {
     "Enemy_TorchSlug", "Enemy_ReDead",       "Enemy_Gibdo",        "Enemy_Wolfos_White", "Enemy_Dodongo",
     "Enemy_BabyDodongo", "Enemy_Freezard",   "Enemy_Tektite_Blue", "Enemy_Tektite_Red"};
 bool hv_kind(std::string_view actor);
+
+// The rules presets (the setup page's Rules row): 0 Casual (the defaults), 1 Hunt (free play, tougher Villains), 2 Match
+// (rounds). A preset sets every value but the mode itself and who picks the sides. No wire key: the row reads which one
+// the values are (hv_preset_of: -1 for Custom).
+inline constexpr const char* kHvPresetNames[] = {"Casual", "Hunt", "Match"};
+HvSettings hv_preset(int which, const HvSettings& keep);
+int hv_preset_of(const HvSettings& s);
+
+// The setup page (design-hv-setup-menu-0144): staged (the host wants the mode), checked by the server (HV_PREFLIGHT),
+// started by the host's Start (HV_SETUP). HV_READY bits: what the game's pack made (coop_puppet.json "hv").
+inline constexpr std::uint8_t kHvReadySpirit = 1u << 0;  // the spirit piece (CoopSpiritFairy)
+inline constexpr std::uint8_t kHvReadyKinds = 1u << 1;   // every kHvKinds kind with its Villain + Foe copy
+// HV_PREFLIGHT, a player's bits (what fails for it).
+inline constexpr std::uint16_t kHvCheckNoReady = 1u << 0;       // no HV_READY yet ("Checking...")
+inline constexpr std::uint16_t kHvCheckNoSpirit = 1u << 1;      // its pack has no spirit piece
+inline constexpr std::uint16_t kHvCheckKinds = 1u << 2;         // its pack lacks enemy kinds
+inline constexpr std::uint16_t kHvCheckModsPending = 1u << 3;   // no MOD_LIST yet, or one not hashed yet
+inline constexpr std::uint16_t kHvCheckModsDiffer = 1u << 4;    // its mods are not the host's (mods_same)
+inline constexpr std::uint16_t kHvCheckSeed = 1u << 5;          // its randomizer seed is not the host's (world_held)
+inline constexpr std::uint16_t kHvCheckRelease = 1u << 6;       // its co-op release is not the host's, or not known
+inline constexpr std::uint16_t kHvCheckAll = 0x7f;
+// HV_PREFLIGHT, the session's bits.
+inline constexpr std::uint8_t kHvSessionRace = 1u << 0;    // race mode is on
+inline constexpr std::uint8_t kHvSessionSides = 1u << 1;   // no Hero or no Villain for the chosen sides
+inline constexpr std::uint8_t kHvSessionAlone = 1u << 2;   // the host is alone
+inline constexpr std::uint8_t kHvSessionPlace = 1u << 3;   // the kept place is not a row of the place table (Phase 2)
+// HV_SETUP flags.
+inline constexpr std::uint8_t kHvSetupTestAlone = 1u << 0;  // start with nobody else (the "Test alone" row)
+
+// One player as the server knows it for the preflight.
+struct HvPlayerFacts {
+  std::uint8_t number = 1;
+  bool host = false;
+  std::optional<HvReady> ready;   // its game's HV_READY (a seat: its game's)
+  const ModList* mods = nullptr;  // its last MOD_LIST (none yet: nullptr)
+  std::string release;            // its co-op release (empty: not known)
+};
+// What fails for one player against the host (kHvCheck*). The host itself is never checked against itself for mods,
+// seed or release.
+std::uint16_t hv_player_checks(const HvPlayerFacts& p, const ModList* host_mods, const std::string& host_release);
+// The whole check. heroes/villains: how many players are on each side now.
+HvPreflight hv_preflight(const std::vector<HvPlayerFacts>& players, bool race, std::size_t heroes,
+                         std::size_t villains);
+// Whether a Start may go: no bit set, but "host alone" with the test-alone flag.
+bool hv_start_ok(const HvPreflight& p, std::uint8_t flags);
+// The bits as words, for the logs and "hv preflight: <player> <check> fail": "no ready", "mods differ", ...
+std::string_view hv_check_word(std::uint16_t bit);
+std::string_view hv_session_word(std::uint8_t bit);
+// The first failing line a page shows, the host's view ("Mika: mods differ from yours (Mods tab says which)") or the
+// player's own ("Your mods differ from the host's: open the Mods tab"). bit: one kHvCheck* bit.
+std::string hv_check_line(std::uint16_t bit, std::string_view name, bool own);
+std::string hv_session_line(std::uint8_t bit);
+// The lowest set bit, 0 for none.
+std::uint16_t hv_first_bit(std::uint16_t bits);
 
 }  // namespace coop::protocol
