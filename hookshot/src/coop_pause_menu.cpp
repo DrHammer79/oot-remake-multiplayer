@@ -558,6 +558,30 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
                                     "Applies at your next Host."
                                   : "Off: a floor switch is held only by your own Link or a block. Applies at your "
                                     "next Host.")});
+    // Item pickups (design-shared-pickups-0143, coop_pickup_share.h), as Gold Skulltulas: Not shared by default; race
+    // mode and Heroes vs Villains share none whatever it says.
+    {
+        const bool hv_rules = options_.hv.on || (live && session_.hv.on);
+        const std::string pickups_now =
+            !live            ? std::string()
+            : session_.race  ? std::string("This game: Not shared (race mode).")
+            : session_.hv.on ? std::string("This game: Not shared (Heroes vs Villains).")
+                             : std::string(session_.pickups_shared ? "This game: Shared." : "This game: Not shared.");
+        std::string help = ruled_help(options_.pickups_shared != session_.pickups_shared,
+                                      "Race mode is on, so item pickups are not shared whatever is set here.",
+                                      pickups_now,
+                                      options_.pickups_shared
+                                          ? "Shared: rupees, hearts, magic and ammo one player picks up are added for "
+                                            "everyone, up to their own bags. Applies at your next Host."
+                                          : "Not shared: each player's pickups are their own. Applies at your next "
+                                            "Host.");
+        if (!guest && !race_rules && hv_rules) {
+            help = std::string("Heroes vs Villains is on, so item pickups are not shared whatever is set here.") +
+                   (live ? " " + pickups_now : std::string());
+        }
+        out.push_back({Choice("Item pickups", options_.pickups_shared ? "Shared" : "Not shared"), Act::kPickups,
+                       std::move(help)});
+    }
     // World never pauses (row 299 + design-pause-run-v2, coop_pause_world_mode.h; was "World runs in menus", renamed by owner
     // question 4 of that design), the same way: on by default (owner 2026-11-29); race mode does not change it (each world
     // goes on alone either way).
@@ -1264,7 +1288,7 @@ std::vector<Menu::Line> Menu::Lines() const {
             break;
         }
         if (page_ == Page::kSharedItems) {
-            take({Act::kGoldSkulltulas, Act::kFloorSwitches});
+            take({Act::kGoldSkulltulas, Act::kFloorSwitches, Act::kPickups});
             break;
         }
         // (Heroes vs Villains: the first host's values, set as it hosted; a migrated host sees them as a guest does)
@@ -2729,6 +2753,7 @@ void Menu::Decide(Act act) {
     case Act::kGoldSkulltulas:
     case Act::kRace:
     case Act::kFloorSwitches:
+    case Act::kPickups:
     case Act::kPauseWorld:
     case Act::kPvp:
     case Act::kPartyWait:
@@ -2959,6 +2984,10 @@ void Menu::Change(Act act, int step) {
         break;
     case Act::kGoldSkulltulas:
         options_.gold_own = !options_.gold_own;   // (two choices: either way flips it)
+        request_ = Request{Request::Kind::kSave, {}};
+        break;
+    case Act::kPickups:
+        options_.pickups_shared = !options_.pickups_shared;   // (two choices, as Gold Skulltulas)
         request_ = Request{Request::Kind::kSave, {}};
         break;
     case Act::kRace: {

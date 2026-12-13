@@ -18,6 +18,7 @@
 #include "coop_hv_mode.h"
 #include "coop_pause_world_mode.h"
 #include "coop_switch_stand_mode.h"
+#include "coop_pickup_share.h"
 #include "coop_name_privacy.h"
 #include "coop_runtime.h"
 #include "coop_host_sym.h"
@@ -270,6 +271,7 @@ CoopTitleMenu::Options ReadOptions() {
     CoopGoldMode::SetChoice(o.gold_own ? CoopGoldMode::Mode::own : CoopGoldMode::Mode::shared);
     CoopRaceMode::SetChoice(o.race);   // (race mode, the same way)
     CoopSwitchStandMode::SetChoice(o.floor_switches);   // (shared floor switches too)
+    CoopPickupShare::SetChoice(o.pickups_shared);       // (and item pickups, design-shared-pickups-0143)
     CoopPauseWorldMode::SetChoice(o.pause_world);       // (and the world runs in menus, row 299)
     CoopHvMode::SetChoice(o.hv);                        // (Heroes vs Villains)
     if (o.name.empty() && !g_fallback_name.empty()) {

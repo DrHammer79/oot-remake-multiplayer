@@ -3838,7 +3838,7 @@ TEST_CASE("pause tab: G2: Game rules in the design's order, Down but not out, Sh
     SelectRow(m, "Shared items");
     m.Press(Input::kDecide);
     CHECK(m.page() == Page::kSharedItems);
-    CHECK(Names(m) == std::vector<std::string>{"Gold Skulltulas", "Shared floor switches"});
+    CHECK(Names(m) == std::vector<std::string>{"Gold Skulltulas", "Shared floor switches", "Item pickups"});
     m.Press(Input::kBack);
     CHECK(m.page() == Page::kRules);
     CHECK(Selected(m) == "Shared items");
@@ -4933,4 +4933,64 @@ TEST_CASE("pause menu: a guest that joined by the launcher sees the host's rules
     SelectRow(m, "PvP");
     m.Press(Input::kDecide);
     CHECK_FALSE(m.TakeRequest().has_value());
+}
+
+TEST_CASE("pause tab: Shared items: Item pickups, Not shared unless set, kept in coop-options.ini (shared pickups)") {
+    CHECK_FALSE(CoopTitleMenu::Options::Read("", "").pickups_shared);   // (no line: Not shared, today's co-op)
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.Open(Page::kSharedItems);
+    SelectRow(m, "Item pickups");
+    CHECK(RowNamed(m.view(), "Item pickups")->value == "Not shared");
+    CHECK(m.view().help.find("Applies at your next Host") != std::string::npos);
+    m.Press(Input::kRight);
+    CHECK(m.options().pickups_shared);
+    CHECK(RowNamed(m.view(), "Item pickups")->value == "Shared");
+    CHECK(m.TakeRequest()->kind == Request::Kind::kSave);
+    CHECK(m.view().help.size() <= 160);
+    std::string coop, options;
+    m.options().Write(coop, options);
+    CHECK(options.find("pickups = shared") != std::string::npos);
+    CHECK(CoopTitleMenu::Options::Read(coop, options).pickups_shared);
+    m.Press(Input::kDecide);
+    CHECK_FALSE(m.options().pickups_shared);
+    coop.clear();
+    options.clear();
+    m.options().Write(coop, options);
+    CHECK(options.find("pickups") == std::string::npos);   // not shared: no line
+}
+
+TEST_CASE("pause tab: Shared items: Item pickups for a guest, in race mode and in Heroes vs Villains (shared pickups)") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.Open(Page::kSharedItems);
+    // A guest reads the host's rule in force.
+    Session g = Joined();
+    g.rules = true;
+    g.pickups_shared = true;
+    m.SetSession(g);
+    SelectRow(m, "Item pickups");
+    CHECK(m.view().help.find("This game: Shared.") != std::string::npos);
+    g.pickups_shared = false;
+    m.SetSession(g);
+    SelectRow(m, "Item pickups");
+    CHECK(m.view().help.find("This game: Not shared.") != std::string::npos);
+    // A host in a race: none shared whatever the row says.
+    Session s = Hosting(2);
+    s.rules = true;
+    s.race = true;
+    s.pickups_shared = true;
+    m.SetSession(s);
+    SelectRow(m, "Item pickups");
+    CHECK(m.view().help.rfind("Race mode is on, so item pickups are not shared", 0) == 0);
+    CHECK(m.view().help.find("This game: Not shared (race mode).") != std::string::npos);
+    CHECK(m.view().help.size() <= 160);
+    // Heroes vs Villains: the same.
+    s.race = false;
+    s.hv.on = true;
+    m.SetSession(s);
+    SelectRow(m, "Item pickups");
+    CHECK(m.view().help.rfind("Heroes vs Villains is on, so item pickups are not shared", 0) == 0);
+    CHECK(m.view().help.find("This game: Not shared (Heroes vs Villains).") != std::string::npos);
+    CHECK(m.view().help.size() <= 160);
 }

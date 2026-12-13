@@ -1085,6 +1085,22 @@ TEST_CASE("title menu: gold_skulltulas (the host's) is read from coop-options.in
     CHECK_FALSE(IniGet(options, "gold_skulltulas").has_value());   // (shared: no line)
 }
 
+TEST_CASE("title menu: pickups (the host's item pickup rule) is read from coop-options.ini, not shared without a line") {
+    CHECK_FALSE(Options::Read("", "").pickups_shared);
+    CHECK_FALSE(Options::Read("", "pickups = own\r\n").pickups_shared);
+    CHECK_FALSE(Options::Read("", "# pickups = shared\r\n").pickups_shared);
+    CHECK(Options::Read("", "pickups = shared\r\n").pickups_shared);
+    Options o;
+    std::string coop, options;
+    o.pickups_shared = true;
+    o.Write(coop, options);
+    CHECK(IniGet(options, "pickups") == "shared");
+    CHECK(Options::Read("", options).pickups_shared);
+    o.pickups_shared = false;
+    o.Write(coop, options);
+    CHECK_FALSE(IniGet(options, "pickups").has_value());   // (not shared: no line)
+}
+
 TEST_CASE("title menu: approve_joins (the host's) is read from coop-options.ini, off without a line, kept as written") {
     CHECK_FALSE(Options::Read("", "").approve_joins);
     CHECK_FALSE(Options::Read("", "# approve_joins = on\r\n").approve_joins);
