@@ -846,7 +846,7 @@ TEST_CASE("mods tab (kill-gate p1): Enemy forms' row is its switch, A opens its 
     tab.Click(static_cast<std::size_t>(RowNamed(tab.view(), "Enemy forms")), 1);
     CHECK(forms_on());
     CHECK_FALSE(tab.on_mod_page());
-    // A opens its page: its settings rows are exactly Enemy forms + Unlock forms (an About row, when the kit's About
+    // A opens its page: its settings rows are exactly Enemy forms + Forms button + Unlock forms (an About row, when the kit's About
     // runs past one page, is not counted; no On row: the kit's own mod)
     tab.Select(static_cast<std::size_t>(RowNamed(tab.view(), "Enemy forms")));
     tab.Press(Input::kDecide);
@@ -856,7 +856,7 @@ TEST_CASE("mods tab (kill-gate p1): Enemy forms' row is its switch, A opens its 
     for (const auto& r : v.rows) {
         if (r.name != "About") names.push_back(r.name);
     }
-    CHECK(names == std::vector<std::string>{"Enemy forms", "Unlock forms"});
+    CHECK(names == std::vector<std::string>{"Enemy forms", "Forms button", "Unlock forms"});
     const int u = RowNamed(v, "Unlock forms");
     REQUIRE(u >= 0);
     CHECK(v.rows[u].kind == RowKind::kChoice);
