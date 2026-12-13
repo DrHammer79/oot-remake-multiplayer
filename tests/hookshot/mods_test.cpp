@@ -25,6 +25,7 @@
 #include "coop_enemy_forms.h"
 #include "coop_forms_switch.h"
 #include "coop_mods.h"
+#include "hos_coop_binding.h"
 #include "hos_coop_mods.h"
 
 namespace fs = std::filesystem;
@@ -1271,4 +1272,70 @@ TEST_CASE("mods: a pinned mod's row is always on (the randomizer's control mod, 
     again.Start();
     CHECK_FALSE(again.Current().IsOff("ctl"));
     CHECK_FALSE(again.PinOn("ctl"));  // nothing to save, nothing to say
+}
+
+TEST_CASE("mods: Forms button help names the game's controls, an older game keeps the fixed help (form-buttons p4)") {
+    using CoopFormsSwitch::Binds;
+    using CoopFormsSwitch::ButtonHelp;
+    // an older exe (no hos_coop_binding): no controls, no live help: the manifest's fixed help stays
+    CHECK(!CoopFormsSwitch::ReadBinds(nullptr));
+    CHECK(ButtonHelp(std::nullopt, 'V').empty());
+    // in this test program the game's export is absent (CoopHostSym finds nothing): the fixed help
+    CHECK(CoopFormsSwitch::ButtonHelpNow().empty());
+
+    // Longshot's defaults, Sprint off: left stick Ctrl, right stick C, the pad's own presses (not named)
+    Binds d;
+    d.ls_pad[0] = 7, d.rs_pad[0] = 8, d.ls_key[0] = 0x11, d.rs_key[0] = 'C', d.b_key[0] = 0x10;
+    std::string h = ButtonHelp(d, 'V');
+    CHECK(h == "Hold it half a second to pick a form. Keys: left stick Ctrl, right stick C.");
+
+    // Sprint on with the pad's left stick press: says so, and the stick's own control having no pad input is not named
+    Binds s = d;
+    s.sprint_on = true, s.sprint_pad[0] = 7, s.ls_pad[0] = -1;
+    h = ButtonHelp(s, 'V');
+    CHECK(h.find("Longshot's Sprint has the pad's left stick press: pick Right stick.") != std::string::npos);
+    CHECK(h.find("Pad: left stick") == std::string::npos);
+    // Sprint's row off but its input still on L3: no Sprint line (the stick is the game's again)
+    s.sprint_on = false;
+    CHECK(ButtonHelp(s, 'V').find("Sprint") == std::string::npos);
+
+    // a player who moved the sticks' presses: the pad inputs are named
+    Binds m = d;
+    m.ls_pad[0] = 15, m.rs_pad[0] = 8, m.rs_pad[1] = 10, m.ls_key[1] = 'Q';
+    h = ButtonHelp(m, 'V');
+    CHECK(h.find("Keys: left stick Ctrl or Q, right stick C.") != std::string::npos);
+    CHECK(h.find("Pad: left stick left trigger.") != std::string::npos);
+    CHECK(h.find("Pad: right stick right stick press or right bumper.") != std::string::npos);
+
+    // Sprint's layout moved B to V, the push-to-talk key: a warning; not with another talk key, not with voice off
+    Binds v = d;
+    v.sprint_auto = 2, v.b_key[0] = 'V';
+    CHECK(ButtonHelp(v, 'V').find("Warning: Sprint moved B to V, the push-to-talk key") != std::string::npos);
+    CHECK(ButtonHelp(v, 'T').find("Warning") == std::string::npos);
+    CHECK(ButtonHelp(v, 0).find("Warning") == std::string::npos);
+    v.sprint_auto = 0;   // (B on V by the player's own choice: not Sprint's move)
+    CHECK(ButtonHelp(v, 'V').find("Warning") == std::string::npos);
+
+    // a fake game: ReadBinds asks each control through the export
+    static int calls = 0;
+    const auto fake = [](int set, int button, int slot) -> int {
+        ++calls;
+        if (set == HOS_COOP_BIND_SPRINT_ON) return 1;
+        if (set == HOS_COOP_BIND_SPRINT_AUTO) return 0;
+        if (set == HOS_COOP_BIND_PAD) return button == HOS_COOP_BIND_SPRINT && slot == 0 ? 7 : button == HOS_COOP_BIND_SW_RS && slot == 0 ? 8 : -1;
+        return button == HOS_COOP_BIND_SW_LS && slot == 0 ? 0x11 : button == HOS_COOP_BIND_SW_RS && slot == 0 ? 'C' : 0;
+    };
+    const auto read = CoopFormsSwitch::ReadBinds(+fake);
+    REQUIRE(read);
+    CHECK(calls == 14);
+    CHECK(read->sprint_on);
+    CHECK(read->ls_pad[0] == -1);
+    CHECK(ButtonHelp(read, 'V') == "Hold it half a second to pick a form. Longshot's Sprint has the pad's left stick press: pick "
+                                   "Right stick. Keys: left stick Ctrl, right stick C.");
+    // names
+    CHECK(CoopFormsSwitch::KeyText(0xA2) == "Left Ctrl");
+    CHECK(CoopFormsSwitch::KeyText(0x70) == "F1");
+    CHECK(CoopFormsSwitch::KeyText(0xFF) == "key 0xFF");
+    CHECK(CoopFormsSwitch::PadText(8) == "right stick press");
+    CHECK(CoopFormsSwitch::PadText(99).empty());
 }
