@@ -464,6 +464,12 @@ bool EchoCanceller::process(std::span<const std::int16_t> mic, std::uint64_t mic
   const auto n = static_cast<int>(last + 3 - i0);
   std::array<float, kFrame + 16> rl{}, rr{};
   shift_ += rate_ * kFrame;
+  // The drift's whole samples move the anchor itself: the clocks' skew (burst) and the search's envelopes
+  // follow the drift, so a long session never reads it as a break or a moved echo. p0 stays the same.
+  if (const double whole = std::trunc(shift_); whole != 0) {
+    offset_ += static_cast<std::int64_t>(whole);
+    shift_ -= whole;
+  }
   const RefRing::Read got = n <= static_cast<int>(rl.size()) ? read_ref(i0, n, ring, rl.data(), rr.data()) : RefRing::Read::behind;
   if (got != RefRing::Read::ok) {
     if (got == RefRing::Read::behind) {

@@ -83,6 +83,7 @@ struct Drive {
   std::size_t burst = 800;                       // samples a game frame (60 fps)
   std::pair<std::size_t, std::size_t> render_off{0, 0};  // the mixer stalled: no ring writes then
   std::pair<std::size_t, std::size_t> mic_lost{0, 0};    // the microphone's ring dropped these samples
+  double ring_ppm = 0;  // the mixer's clock: render writes (1 + ppm) samples per microphone sample (the room's drift)
   std::function<void(std::size_t, EchoCanceller&)> at_block;  // called every 5 ms (before the burst)
 };
 
@@ -109,11 +110,17 @@ Result run(const Feed& f, const Drive& d = {}) {
   std::vector<std::int16_t> pending;
   std::vector<std::size_t> pending_at;  // each pending sample's index in f.mic
   std::uint64_t delivered = 0;
-  std::size_t captured = 0, next_burst = d.burst;
+  std::size_t captured = 0, next_burst = d.burst, pushed = 0;
   std::uint64_t locks = 0, drops = 0;
   std::array<std::int16_t, kSamplesPerFrame> out{};
   for (std::size_t t = 0; t + kBlock <= n; t += kBlock) {
-    if (!(t >= d.render_off.first && t < d.render_off.second)) ring.push(&f.left[t], &f.right[t], kBlock);
+    if (d.ring_ppm != 0) {  // the speakers' samples played by the microphone's sample t + kBlock
+      const auto due = std::min(n, static_cast<std::size_t>(static_cast<double>(t + kBlock) * (1.0 + d.ring_ppm * 1e-6)));
+      if (due > pushed) ring.push(&f.left[pushed], &f.right[pushed], static_cast<int>(due - pushed));
+      pushed = std::max(pushed, due);
+    } else if (!(t >= d.render_off.first && t < d.render_off.second)) {
+      ring.push(&f.left[t], &f.right[t], kBlock);
+    }
     if (d.at_block) d.at_block(t, c);
     if (t + kBlock < next_burst) continue;
     next_burst += d.burst;
@@ -385,6 +392,33 @@ TEST_CASE("echo cancel: clock drift 100 ppm held for 120 s") {
     CHECK(worst >= 10.0);
     CHECK(std::abs(r.probe.drift_ppm - ppm) <= 10.0);
   }
+}
+
+// Bar 7 over a long session: the two clocks really apart (the mixer writes the
+// ring at the speakers' rate, the microphone delivers at its own), 250 ppm for
+// 300 s = 75 ms. The drift followed moves the anchor with it: no clock break and
+// no "moved" once it holds (before: a relock when the skew passed 60 ms).
+TEST_CASE("echo cancel: clock drift 250 ppm, both clocks apart for 300 s: held") {
+  Feed f = far_feed(300, 73);
+  echo_rig::Room room = room_at(120);
+  room.drift_ppm = 250;
+  f.echo = echo_of(f, room);
+  make_mic(f, 73);
+  Drive d;
+  d.ring_ppm = 250;
+  const Result r = run(f, d);
+  double worst = 1e9;
+  for (double s = 60; s + 10 <= 300; s += 10) worst = std::min(worst, cancelled_db(f, r, s, s + 10));
+  std::size_t late = 0;
+  for (const auto& [at, why] : r.drops) {
+    if (at >= S(60)) ++late;
+    MESSAGE("drop at " << at / static_cast<double>(kRate) << " s: " << std::string(EchoBreakName(why)));
+  }
+  MESSAGE("250 ppm 300 s: worst 10 s from 60 s " << worst << " dB, followed " << r.probe.drift_ppm << " ppm, drops "
+                                                 << r.probe.drops << " (" << late << " after 60 s)");
+  CHECK(late == 0);
+  CHECK(worst >= 10.0);
+  CHECK(std::abs(r.probe.drift_ppm - 250) <= 10.0);
 }
 
 // Bar 8: the voice's volume ramps 0.2 -> 1.0 (bar 1 holds), and it sweeps
