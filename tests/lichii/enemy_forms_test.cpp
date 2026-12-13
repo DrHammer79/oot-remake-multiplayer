@@ -596,6 +596,71 @@ TEST_CASE("enemy forms: R3 on the fallback: the right stick in before the toggle
     CHECK_FALSE(o.toggle);
 }
 
+TEST_CASE("design-form-buttons-0143: the forms button is one value: the setting's text, its bits, its names") {
+    CHECK(OpenerOf("stick_l") == Opener::stick_l);
+    CHECK(OpenerOf("stick_r") == Opener::stick_r);
+    CHECK(OpenerOf("") == Opener::stick_l);         // (no value saved yet)
+    CHECK(OpenerOf("dpad_down") == Opener::stick_l);  // (anything unknown: the default)
+    CHECK(OpenerBit(Opener::stick_l) == (1ull << 4));
+    CHECK(OpenerBit(Opener::stick_r) == (1ull << 5));
+    CHECK(OtherStickBit(Opener::stick_l) == (1ull << 5));
+    CHECK(OtherStickBit(Opener::stick_r) == (1ull << 4));
+    CHECK(OpenerName(Opener::stick_l) == "left stick (hold)");
+    CHECK(OpenerName(Opener::stick_r) == "right stick (hold)");
+    CHECK(OpenerNow() == Opener::stick_l);  // (until the module sets it)
+    SetOpener(Opener::stick_r);
+    CHECK(OpenerNow() == Opener::stick_r);
+    SetOpener(Opener::stick_l);
+    CHECK(OpenerNow() == Opener::stick_l);
+}
+
+TEST_CASE("design-form-buttons-0143 R2: an unused tap of the right stick opener is the game's press for kPulseMs") {
+    // A tap kept from the game on every read, let go before anything: the game gets it from the let go for 100 ms.
+    TapPass t;
+    CHECK_FALSE(t.Step(true, true, false, true, 0));
+    CHECK_FALSE(t.Step(true, true, false, true, 50));
+    CHECK(t.Step(false, false, false, true, 66));
+    CHECK(t.Step(false, false, false, true, 66 + TapPass::kPulseMs - 1));
+    CHECK_FALSE(t.Step(false, false, false, true, 66 + TapPass::kPulseMs));
+    CHECK_FALSE(t.Step(false, false, false, true, 1000));  // (once: never doubles)
+    // A hold the forms used (the strip opened / the toggle fired): nothing at the let go.
+    TapPass u;
+    u.Step(true, true, false, true, 0);
+    u.Step(true, true, true, true, 500);
+    CHECK_FALSE(u.Step(false, false, false, true, 600));
+    // A hold the game saw on some read (unarmed then, or the other stick's chord): no second press.
+    TapPass g;
+    g.Step(true, true, false, true, 0);
+    g.Step(true, false, false, true, 100);
+    CHECK_FALSE(g.Step(false, false, false, true, 200));
+    // Not enabled (the left stick opener, a form on, not armed): never, row 483's rule for L3.
+    TapPass l;
+    l.Step(true, true, false, false, 0);
+    CHECK_FALSE(l.Step(false, false, false, false, 50));
+    // Arming ends under the pulse: it ends at once; the button back: its own press, the pulse ends.
+    TapPass e;
+    e.Step(true, true, false, true, 0);
+    CHECK(e.Step(false, false, false, true, 50));
+    CHECK_FALSE(e.Step(false, false, false, false, 60));
+    CHECK_FALSE(e.Step(false, false, false, true, 70));
+    TapPass b;
+    b.Step(true, true, false, true, 0);
+    CHECK(b.Step(false, false, false, true, 50));
+    CHECK_FALSE(b.Step(true, true, false, true, 60));
+}
+
+TEST_CASE("design-form-buttons-0143 R6: the chat box with text unarms the forms button, an empty open box does not") {
+    ArmWorld w;
+    w.switch_on = w.form_in_pack = w.in_play = true;
+    REQUIRE(StickArmed(w));
+    w.typing = true;  // (CoopHook::Typing(): the box has text)
+    CHECK_FALSE(StickArmed(w));
+    w.form_on = true;  // (in a form too: the key types)
+    CHECK_FALSE(StickArmed(w));
+    w.typing = false;  // (the box open but empty, or closed)
+    CHECK(StickArmed(w));
+}
+
 TEST_CASE("enemy forms: the forms button is watched only while a form could start or is on") {
     ArmWorld w;
     w.form_in_pack = true;

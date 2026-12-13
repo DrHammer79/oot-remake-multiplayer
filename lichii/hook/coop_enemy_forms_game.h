@@ -97,7 +97,8 @@ inline constexpr std::uint64_t zr = 1ull << 9;     // (coop_pause_tab.h: ZR 9)
 inline constexpr std::uint64_t plus = 1ull << 10;
 inline constexpr std::uint64_t minus = 1ull << 11;
 inline constexpr std::uint64_t down = 1ull << 15;  // D-pad Down (in a form: never Link's or OOTRR's, R2)
-inline constexpr std::uint64_t stick_l = 1ull << 4;  // the left stick pressed in: the forms button (ui::pad::stick_l)
+inline constexpr std::uint64_t stick_l = 1ull << 4;  // the left stick pressed in (ui::pad::stick_l; the forms button is
+                                                     // CoopEnemyForms::OpenerBit, design-form-buttons-0143)
 inline constexpr std::uint64_t stick_r = 1ull << 5;  // the right stick pressed in (ui::pad::stick_r)
 inline constexpr std::uint64_t stick_l_dirs = 0xFull << 16;
 inline constexpr std::uint64_t stick_r_dirs = 0xFull << 20;
