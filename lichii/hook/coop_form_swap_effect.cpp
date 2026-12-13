@@ -135,7 +135,7 @@ std::optional<CoopPuppet::Call> Starter::Search(CoopPuppet::Guest& guest, std::u
 
 std::optional<CoopPuppet::Call> Starter::Next(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
                                               std::uint64_t now_ms, std::uint64_t main_base, std::uint64_t link,
-                                              const Say& say) {
+                                              const Say& say, std::string_view note) {
     std::lock_guard lock(mutex_);
     const Pending was = std::exchange(pending_, Pending::none);
     const auto line = [&](const std::string& text) {
@@ -148,7 +148,9 @@ std::optional<CoopPuppet::Call> Starter::Next(CoopPuppet::Guest& guest, bool aft
         if (block_ == 0) {
             return std::nullopt;  // (no memory: next frame)
         }
-        CoopLinkSound::SetSwapBlock(block_, kBlockSize);
+        if (own_) {
+            CoopLinkSound::SetSwapBlock(block_, kBlockSize);
+        }
         break;
     }
     case Pending::search: {
@@ -167,7 +169,8 @@ std::optional<CoopPuppet::Call> Starter::Next(CoopPuppet::Guest& guest, bool aft
         effect_ms_ = std::max<std::uint64_t>(now_ms, 1);
         alive_frames_ = 0;
         line("swap effect " + std::string(EmitName(job_.value_or(Emit::none))) + ": '" + kEffectKey +
-             "' started on our Link (handle " + Hex(Read64(guest, block_ + kEffectHandle)) + ")");
+             "' started on " + who_ + " (handle " + Hex(Read64(guest, block_ + kEffectHandle)) + ")" +
+             (note.empty() ? std::string() : " " + std::string(note)));
         break;
     case Pending::emit_sound:
         sound_ms_ = std::max<std::uint64_t>(now_ms, 1);
@@ -234,7 +237,7 @@ std::optional<CoopPuppet::Call> Starter::Next(CoopPuppet::Guest& guest, bool aft
         return c;
     }
     if (link == 0) {
-        line("swap effect " + std::string(EmitName(*job_)) + ": our Link is not known: not started");
+        line("swap effect " + std::string(EmitName(*job_)) + ": " + who_ + " is not known: not started");
         job_.reset();
         return std::nullopt;
     }
@@ -303,8 +306,69 @@ std::optional<CoopPuppet::Call> Starter::Next(CoopPuppet::Guest& guest, bool aft
     return std::nullopt;
 }
 
+bool Starter::Busy() {
+    std::lock_guard lock(mutex_);
+    return !asks_.empty() || job_ || effect_ms_ != 0 || sound_ms_ != 0 || pending_ != Pending::none;
+}
+
 Starter& TheStarter() {
     static Starter s;
+    return s;
+}
+
+Starters::Starters() {
+    starters_.emplace_back("nobody", false);
+    for (std::uint8_t n = 1; n <= kPlayers; ++n) {
+        starters_.emplace_back("P" + std::to_string(n) + "'s Link copy", false);
+    }
+}
+
+void Starters::Ask(std::uint8_t player, Emit e) {
+    if (player >= 1 && player <= kPlayers) {
+        starters_[player].Ask(e);
+    }
+}
+
+bool Starters::Busy() {
+    for (std::uint8_t n = 1; n <= kPlayers; ++n) {
+        if (starters_[n].Busy()) return true;
+    }
+    return false;
+}
+
+std::optional<CoopPuppet::Call> Starters::Next(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
+                                               std::uint64_t now_ms, std::uint64_t main_base, const BodyOf& body_of,
+                                               const Starter::Say& say) {
+    const auto run = [&](std::uint8_t n, bool after, std::uint64_t r) {
+        const Body b = body_of ? body_of(n) : Body{};
+        return starters_[n].Next(guest, after, r, now_ms, main_base, b.actor, say,
+                                 b.actor == 0 ? "" : b.shown ? "(Link copy shown)" : "(Link copy hidden, parked)");
+    };
+    std::uint8_t from = 1;
+    if (after_call) {
+        if (active_ == 0) {
+            return std::nullopt;
+        }
+        if (auto c = run(active_, true, result)) {
+            return c;
+        }
+        from = static_cast<std::uint8_t>(active_ + 1);
+    }
+    active_ = 0;
+    for (std::uint8_t n = from; n <= kPlayers; ++n) {
+        if (!starters_[n].Busy()) {
+            continue;  // (nothing of this player's: no body looked for)
+        }
+        if (auto c = run(n, false, 0)) {
+            active_ = n;
+            return c;
+        }
+    }
+    return std::nullopt;
+}
+
+Starters& TheCopyStarters() {
+    static Starters s;
     return s;
 }
 
