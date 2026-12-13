@@ -358,6 +358,17 @@ class Masking(unittest.TestCase):
         self.assertTrue(pr.has_address("lost myhost.duckdns.org"))
         self.assertTrue(pr.has_address("lost myhost:27510"))
         self.assertFalse(pr.has_address("lost <public-1>:27510 in hookshot_coop.dll"))
+        for pci in ("10de:25a2", "1002:73ff", "10de:1f95", "8086:a788", "10005:0000"):
+            line = "[hos host] vk: device 0: Some GPU, Vulkan 1.4, driver 0x9b4bc000, type 2, id " + pci
+            self.assertFalse(pr.has_address(line), line)
+        self.assertFalse(pr.has_address("vk: policy: facts 10de:2504 (arch nvidia_ampere), driver id 4; VRAM 11997 MB"))
+        for line in ("vk: policy: facts 10de:2786, driver id 4, version 0x9b460000 (621.24), type 2",
+                     'hid: controller "Pad" connected (SDL); id=1; serial=2; vid:pid=054c:09cc; transport=usb',
+                     'hid: motion: "Pad" (057e:2009) is the Steam Input pad used last'):
+            self.assertFalse(pr.has_address(line), line)
+        for bad in ("myhost:27510", "cafe:27510", "id cafe:27510", "connected to abcd:2751", "2001:db8::1",
+                    "203.0.113.9", "id 10de:25a2, then myhost:27510"):
+            self.assertTrue(pr.has_address("lost " + bad), bad)
 
     def test_fingerprint(self):
         self.assertEqual(pr.fingerprint("[a] coop: x <lan-1> 5 tries"), pr.fingerprint("[b] coop: x <lan-2> 7 tries"))
