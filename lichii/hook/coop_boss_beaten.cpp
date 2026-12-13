@@ -142,9 +142,9 @@ void Record::Remove(std::uint16_t mask) {
     std::erase_if(rooms_, [&](std::uint8_t room) { return room < 16 && ((mask >> room) & 1u) != 0; });
 }
 
-void Record::Clear() {
+void Record::Clear(bool keep_after_reset) {
     std::lock_guard lock(mutex_);
-    rooms_ = marked_ ? std::move(after_) : std::vector<std::uint8_t>{};
+    rooms_ = marked_ && keep_after_reset ? std::move(after_) : std::vector<std::uint8_t>{};
     after_.clear();
     marked_ = false;
 }

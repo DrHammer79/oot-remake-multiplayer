@@ -236,15 +236,22 @@ TEST_CASE("boss beaten: record, a death told after the host's FLAG_RESET came in
     r.MarkReset();      // the FLAG_RESET came in (network thread)
     CHECK(r.Add(3));    // the group beat it after the load
     CHECK(!r.Add(0));   // told again after the load: kept too
-    r.Clear();          // the frame takes the reset
+    r.Clear(true);      // the frame takes the reset (as a guest)
     CHECK((r.Rooms() == std::vector<std::uint8_t>{3, 0}));
     CHECK(r.SeenMask() == 0x0009);
-    r.Clear();          // a later reset with no mark (our own load as host): all gone
+    r.Clear(true);      // a later reset with no mark: all gone
+    CHECK(r.Rooms().empty());
+    r.MarkReset();      // a mark left from our guest time, then our own load as host: all gone, the mark too
+    CHECK(r.Add(5));
+    r.Clear();
+    CHECK(r.Rooms().empty());
+    CHECK(r.Add(6));
+    r.Clear(true);
     CHECK(r.Rooms().empty());
     r.MarkReset();
     r.ForgetSession();  // out of the session: the mark goes too
     CHECK(r.Add(2));
-    r.Clear();
+    r.Clear(true);
     CHECK(r.Rooms().empty());
 }
 

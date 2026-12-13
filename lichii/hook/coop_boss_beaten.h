@@ -85,9 +85,10 @@ public:
     bool Add(std::uint8_t room);
     // Row 159: the rooms whose bit is set in `mask` (BOSS_ALIVE: alive in the host's save) are no longer beaten.
     void Remove(std::uint16_t mask);
-    // The host loaded a save: no boss beaten now, but those told after its FLAG_RESET came in (MarkReset): they died
-    // after that load. What died this session is still known (SeenMask).
-    void Clear();
+    // The host loaded a save: no boss beaten now. As a guest taking the host's FLAG_RESET (keep_after_reset), those
+    // told after it came in (MarkReset) stay: they died after that load. Our own load as host clears all (a mark left
+    // from our guest time is dropped either way). What died this session is still known (SeenMask).
+    void Clear(bool keep_after_reset = false);
     // fix-rejoin-stale-save-0143 round 2: a FLAG_RESET came in (network thread). Deaths added from now on outlive the
     // frame's Clear for it: the server tells a rejoiner the load it missed, then the deaths since.
     void MarkReset();

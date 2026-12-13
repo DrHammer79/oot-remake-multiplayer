@@ -1775,7 +1775,7 @@ public:
             // locked doors' kept breaks, the kills-late dead list, ...).
             LOG_INFO(Core, "coop: flags: the host loaded a save: the group follows it");
             CoopObjects::ForgetKeptBreaks();  // locked doors' kept breaks (docs/dungeon.md)
-            CoopBoss::ForgetFights();         // bosses beaten after that save fight again (player report #52)
+            CoopBoss::ForgetFights(!report.hosting);  // bosses beaten after that save fight again (player report #52)
             boss_beaten_.HostReset(CoopQuests::On());  // row 138 (4): a boss alive in that save, its own Bools back
             lent_keys_.forget();              // the host's save has its own key counts
         }
