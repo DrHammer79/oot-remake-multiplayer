@@ -428,3 +428,96 @@ values, so "true/false" of a Set is not read, only where and when it runs):
 
 Not carried anywhere: F32 / Vec3 keys (MoveRadius, StartJumpPos, CorePos, MoveCenterPos ...: from place, or no
 carried kind), one-module triggers (WasQuickGuarded, IsWeakPointOpen, IsEscape), keys with no writer.
+
+## Boss target steer, phase 0 proof (design-boss-target-steer-0142, 2026-12-12)
+
+Read only; nothing is set. The boss owner's game logs `coop: boss aim:` lines (`CoopBoss::AimFrame`,
+`CoopBossWatch::AimWatch`, tests `tests/lichii/boss_watch_test.cpp`): once a second per boss it owns while another
+player's body is in its scene, who Target slot 0 names (`ours`, `copy Pn` = player n's real-Player copy,
+`puppet Pn` = their pack puppet or _Pvp donor, `other`, `none`) with the slot's raw words and that second's
+changes / re-sets / hits; each hit of the boss on another player's body (`hit Pn's real-Player copy (sum s; ...)
+(N2)`, from the game's Life step, patch 0007); at the fight's end one `end:` line with the totals.
+
+| Not proven | Answer | How it was read |
+|---|---|---|
+| N1 where a slot holds its actor; which call sets one | **Found.** Slot n = `[[actor+0x270]+0x418] + 0x28 + n*0x130`. Kind u8 `+0x12a` (2 = an actor target), the game's ActorLink at `+0x08` (record `+0x10`, u32 generation `+0x18`, -1 none; the record names the actor at `+0x40` while its `+0x48` equals the generation), affiliation u8 `+0xdf`, FrameTimeSinceTargetSet f32 `+0x124`. Set calls: main+0x9dfe50 (slot, const slot* src; for a src of kind 2 it tail-calls main+0x9df6c0, the ActorLink copy) is what `OneShotTargetSetTargetInfoByPtr` runs; main+0x88eb10 (slot, perceive data, options) is what `OneShotTargetSetFromPerceptionID` runs (the AI's own pick of a seen emitter) | `dump/main.plain` with capstone: `QueryTargetGetTargetInfoActor` run main+0x2aee610 and its output binding main+0x59ce20; `OneShotTargetSetTargetInfoByPtr` run main+0x2953cf0; `OneShotTargetSetFromPerceptionID` run main+0x2952ca0. Constants: `CoopBossWatch::aim_addr`. The live check is the `kind= link=` words of the owner's line |
+| N2 a boss attack's contact on a real-Player copy outside PvP | **Open: needs the owner's run.** The line `boss aim: <boss> hit Pn's real-Player copy` counts each hit record whose attacker is a boss we own on their copy's Life; none in a fight where slot 0 named `copy Pn` while the boss attacked = no contact | `AimContacts` (Life step) |
+| N3 how often the game re-writes slot 0 | **Open: needs the owner's run.** `changes=` (its actor changed) and `sets=` (FrameTimeSinceTargetSet went back: a set, same actor or not) per second and in the end line | `AimWatch` |
+| N4 attacks that read the target's Player state | Table below (node names; a C++ node may read more: the `coop: null read` line in the same fight shows it) | the bosses' AI dumps, coord `reports/build-boss-event-flag-0142-p0-tools/out` and `reports/bsc-miniboss-read-tools/out` |
+
+N4 per boss (the AI nodes of the boss's own files that read a Player-only state of the target; "clean" = none by
+name):
+
+| Boss | Nodes | N4 |
+|---|---|---|
+| Gohma | none (only her event's `OneShotSetOwnAsInstrumentPlayer`) | clean |
+| King Dodongo | `QueryPerceptionFilterConditionIsPlayerInteracted` in `PerceptionSetTargetBomb` (his bomb pick, not his target) | clean |
+| Barinade | none | clean |
+| Phantom Ganon | none by name; `PlayerOnlyBoss` today (held his phase 2 with a puppet, coop_dbno_game.cpp) | open |
+| Volvagia | none (event only) | clean |
+| Morpha | `QueryTargetIsSwim` (actionseq.root) | open |
+| Bongo Bongo | body: `QueryGetPlayerStatusIsActiveGlassTruth`; hands: `OneShotEnemyRequestPredationEatDamageToPlayer`, `QueryBongoBongoCatchPosition` (the grab), `QueryTargetIsAfterRevivalFairyInvincible` | open |
+| Twinrova (Kotake, Koume) | `QueryTargetGetTargetEquipedMirrorShieldAbsorbElement` (the manager's actionseq and utility) | open |
+| Ganondorf | none by name; `PlayerOnlyBoss` today | open |
+| Ganon | none by name | clean |
+| Dead Hand (mini-boss) | hand: `OneShotEnemyRequestPredationEatDamageToPlayer`, `OneShotEnemyRequestRestraintSuperArmorEndToPlayer`, `QueryIsPlayerChild` | open |
+
+A boss with an open N4 keeps its turn row and is not steered (design section 2).
+
+## Who asks which scene (design-boss-event-flag-0142 phase 0, 2026-12-12)
+
+Every boss below starts its scenes through the shared AI module `BossCommon.StartEvent` (one instance per scene, its
+`EventParamKey` picks a row of the pack's `DungeonBossCommonParam` `EventStartParameters`). Read from the romfs packs
+with the design's dump tool (dump.py over every `Enemy_DungeonBoss_*` and `Enemy_MiddleBoss_*` pack) and the
+blackboard binding of the module's inputs.
+
+How the module asks (the same file for every boss; `AI/BossCommon.StartEvent.module.ainb`, global):
+- Enter: `EventStartConditionType` and `EventName` from `QueryBossCommonGetEventStartParam`, `IsRequestEvent` set false.
+- Update: `EventRequestCommon.module`. While its event is not triggered, the start condition (`EventStartCondition` =
+  `EventStartConditionType`) sets `IsRequestEvent` true (met) or false (not met), each `ExecuteOnce`.
+- **The reader (N1):** `EventRequestCommon`'s input `EventRequestTrigger` is bound to the module's blackboard bool 0
+  (flags 0x80000000), and `IsRequestEvent` is that blackboard's only bool. Inside `EventRequestCommon`, a true
+  `EventRequestTrigger` enters `SimpleRequestEvent.module` (the request itself); false sets the request state and
+  reports `EventNotTriggered`. No other AI file of the 30 packs names `IsRequestEvent`.
+- So the flag up IS the boss's ask, read by its own request node every frame the module runs. A write from outside
+  can only start a request while the boss's brain runs that `StartEvent` instance (its parent picks it, below), and
+  the condition node writes the flag again only when its branch is entered anew (`ExecuteOnce`). Whether an outside
+  write then starts the request in game is phase 1's proof (design N1 fallback: gate only, no forcing).
+- After the request: `EventFinished` sets the flag false and outputs `IsRequestedEvent` to the parent; while the event
+  plays, `QueryIsPlayingMainEvent` true also outputs `IsRequestedEvent`.
+
+| Actor | EventParamKey (parent) | EventSettingParam (Work/Event/EventSetting/...) | Start condition type |
+|---|---|---|---|
+| Enemy_DungeonBoss_Gohma | Appear (brain.root [10], when brain verb attribute off; met = `IsMetConditinEventOne` from brain.wander) | InsideTheDekuTree_BossAppear | 541910881 |
+| Enemy_DungeonBoss_Gohma | Die (brain.root [17], brain verb attribute on) | InsideTheDekuTree_BossDie (dream: ..._BossDie_DreamWorld) | 2204074072 |
+| Enemy_DungeonBoss_Dodongo | Die (brain.root [6]) | Get_StoneOfFire_DefeatBoss | 2204074072 |
+| Enemy_DungeonBoss_Barinade | Die (brain.root [1]) | Get_StoneOfWater_DestroyBoss | 2204074072 |
+| Enemy_DungeonBoss_PhantomGanon | Die (brain.root [7]) | ForestTemple_SageOfForest_PhantomGanonDefeat | 2204074072 |
+| Enemy_DungeonBoss_Volvagia | Die (brain.root [1]) | SageOfFire_DefeatBoss | 2204074072 |
+| Enemy_DungeonBoss_Morpha | Die (brain.root [4]) | Demo_SageOfWater_BossDefeat | 2204074072 |
+| Enemy_DungeonBoss_BongoBongo | Die (brain.root [4]) | ShadowTemple_BossWin | 2204074072 |
+| Enemy_DungeonBoss_Kotake / _Koume | MiddleDemo (Kotake.utility.root [8]; its `IsRequestedEvent` asks the die step rate) | SageOfSpirit_BossChange (the sisters' merge) | 541910881 |
+| Enemy_DungeonBoss_Twinrova | Die (brain.root [7]) | SageOfSpirit_BossEnd | 2204074072 |
+| Enemy_DungeonBoss_Ganondorf | Die (brain.root [7]) | InsideGanonCastle_Dungeon_BossDie_1 | 2204074072 |
+| Enemy_DungeonBoss_Ganon | Die (brain.root [12]) | InsideGanonCastle_Dungeon_Boss_GetMasterSword (life 1 %); Ganon_SecondHalfBattle pack: InsideGanonCastle_Dungeon_BossDie_2 | 2204074072 |
+| Enemy_DungeonBoss_Ganon | MiddleDemo (brain.root [33]; its Leave sets `DungeonBossGanon_IsRequestedMiddleDemo`) | InsideGanonCastle_Dungeon_BossBind0 (only in the Ganon_SecondHalfBattle pack's param) | 541910881 |
+| Enemy_MiddleBoss_GerudoThief (_02, _03, _04) | Arrest (brain.root [6]) | GerudoFortress_MiddleBossLose (_02, _03) | 541910881 |
+| Enemy_MiddleBoss_GerudoThief (_02, _03, _04) | Death (brain.root [9]) | GerudoFortress_MiddleBossDefeat_01 (_02, _03; dream: _Dream) | 2204074072 |
+| Enemy_MiddleBoss_IronKnuckle_Nabooru | Die (brain.root [2]) | SageOfSpirit_MiddleBossEnd | 2204074072 |
+
+What the table settles for the later phases:
+- N2: every dungeon boss asks its **death** here (phase 1's scope). **Phase changes** through the module are only the
+  sisters' merge (Kotake/Koume MiddleDemo) and Ganon's MiddleDemo; Bongo Bongo's and Ganondorf's packs have no
+  phase-change `StartEvent` (their only row is Die), so phase 2's Bongo Bongo and Ganondorf rows need another source
+  or drop. **Appear** asked by the boss itself: Gohma only. Volvagia's pack has an Appear row
+  (Dm_FireTemple_BossIn) but no `StartEvent` instance uses it (her appear is the door's event).
+- N4: of the mini-bosses only the Gerudo thieves and Nabooru's Iron Knuckle use the module; BigOcto, Dark Link,
+  Flare Dancer, Lizalfos and the Poe sisters have no `EventStartParameters` and no `StartEvent`.
+- N3 (a refused request asked again every frame, the flag up until taken) is read from the "boss ask:" lines below.
+
+The log (always on in a session, owner and copy alike; nothing in Solo): `coop: boss ask: <actor> IsRequestEvent 0->1
+owner|copy p<owner>: wrap saw '<request>' (<EventParamKey>) asked Nx, refused Mx, taken after T ms|not taken; flag up
+until taken|still up|fell after T ms; rises R, other requests K (first '<name>')`, or "the wrap saw no request of its
+scenes in 10 s". One line per rise, at the take or 10 s after the rise. The flag is read each frame by the brain-state
+table (`CoopBrainState::kAskKeys`), the requests are the wrap's (`CoopLiveEvents::GameRequests`), the pairing is
+`CoopBossWatch::Asks` (tests/lichii/boss_watch_test.cpp).

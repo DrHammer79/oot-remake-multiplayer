@@ -74,6 +74,12 @@ constexpr bool WorldVerb(std::int32_t v) {
     return false;
 }
 static_assert(WorldVerb(CoopEnemyForms::verb::kInterruptSmallHit) && WorldVerb(CoopEnemyForms::verb::kInterruptDie));
+// The asks OnRequest leaves to the game for a form of `kind`: every WorldVerb, but InterruptDrown only when the kind's
+// action root has that move (Kind::drowns). Asked of a root without it, the Drown stayed in slot 0 with nothing to play
+// (AS command Wait, result 4/2) and every Walk asked under it was refused (the Moblin in a 1.6 m stream).
+constexpr bool LeftToGame(std::int32_t v, const CoopEnemyForms::Kind& kind) {
+    return WorldVerb(v) && (v != CoopEnemyForms::verb::kInterruptDrown || kind.drowns);
+}
 static_assert(!WorldVerb(40 /* Wait */) && !WorldVerb(112 /* BasicAttack */) && !WorldVerb(1 /* Walk */));
 
 // The pad's buttons as the hook gets them (hookshot/src/coop_pause_tab.h kPad*, coop_dbno.h pad::).
@@ -204,7 +210,8 @@ bool ChooseKind(std::string_view actor) noexcept;
 // Step 3: `villain` makes the Villain variant (CoopFormVillain_<X>, CoopEnemyForms::VillainActor); `at` (none: our
 // Link's place) is where the form is made: the taken enemy's place.
 bool StartFor(std::string_view enemy, bool villain = false, const std::array<float, 3>* at = nullptr) noexcept;
-// End the form that is on, as the forms button would (nothing while none is on).
+// End the form that is on, as the forms button would; with none on, a possession's start asked by StartFor is taken
+// back (no form comes after a refused or ended take).
 void EndForm() noexcept;
 // The live form's life ran out (its death plays; any thread).
 bool OurFormDied() noexcept;

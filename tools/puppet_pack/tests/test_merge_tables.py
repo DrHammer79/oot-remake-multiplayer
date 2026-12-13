@@ -843,15 +843,15 @@ class MenuGuardTest(unittest.TestCase):
         self.assertTrue(self.in_play(TITLE) and not self.kept(TITLE))
 
     def test_every_start_runs_the_guard_after_the_merge(self):
-        # The guard sees the tables as the merge left them: an old copy left under contents/ that wins the table gets
-        # the pack's entries (player report 259: merged like any mod), so the menus stay.
-        old = PACK + ".old-b26"
+        # The guard sees the tables as the merge left them: another mod under contents/ that wins the table gets the
+        # pack's entries (player report 259: merged like any mod), so the menus stay.
+        old = "contents/0400486024DEC000/zz-site-seed"
         self.put_table(old, {self.crc(MALS): self.mals})
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             mt.main(["--mods", self.mods, "--romfs", self.romfs])
         self.assertTrue(self.in_play(MALS) and self.in_play(TITLE))
-        self.assertIn("Size tables: the game reads contents/0400486024DEC000/coop-puppet.old-b26's", out.getvalue())
+        self.assertIn("Size tables: the game reads contents/0400486024DEC000/zz-site-seed's", out.getvalue())
         # A winning table the merge cannot read: the guard takes the menus out.
         self.put(os.path.join(self.mods, *old.split("/"), "romfs", "System", "Resource", NAME), b"not a table")
         out = io.StringIO()
@@ -859,6 +859,51 @@ class MenuGuardTest(unittest.TestCase):
             self.assertEqual(mt.main(["--mods", self.mods, "--romfs", self.romfs]), 1)
         self.assertFalse(self.in_play(MALS))
         self.assertIn("Multiplayer tab are off", out.getvalue())
+
+
+    def test_an_old_copy_of_the_pack_is_set_aside_before_the_merge(self):
+        # fix-menus-merge-own-archive-0143 (row 883): a copy of the pack (coop-puppet*) is ours, never another mod: it
+        # is set aside with '_' (the game and find_mods skip it), so the pack's own table and menus are the ones read.
+        old = PACK + ".old-b26"   # (sorts after the pack: it would win the table)
+        self.put_table(old, {self.crc(MALS): self.mals})
+        self.assertEqual([n for n, _ in mt.own_copies(self.mods)], [old])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            mt.main(["--mods", self.mods, "--romfs", self.romfs])
+        said = out.getvalue()
+        self.assertIn(f"Mods: {old} is a second copy of the co-op puppet pack (the pack is {PACK}): set aside as "
+                      "_coop-puppet.old-b26", said)
+        self.assertNotIn("coop-puppet.old-b26's", said)   # (never a winner, never merged)
+        self.assertFalse(os.path.exists(os.path.join(self.mods, *old.split("/"))))
+        self.assertTrue(os.path.isdir(os.path.join(os.path.dirname(self.pack), "_coop-puppet.old-b26")))
+        self.assertEqual([n for n, _ in mt.load_order(self.mods)], [PACK])
+        self.assertTrue(self.in_play(MALS) and self.in_play(TITLE))
+        # A second one of that name: _<name>.2; a start with none: nothing said
+        self.put_table(old, {1: 1})
+        lines = []
+        self.assertEqual(mt.park_own_copies(self.mods, lines.append), 0)
+        self.assertTrue(os.path.isdir(os.path.join(os.path.dirname(self.pack), "_coop-puppet.old-b26.2")))
+        lines = []
+        self.assertEqual(mt.park_own_copies(self.mods, lines.append), 0)
+        self.assertEqual(lines, [])
+
+    def test_a_copy_without_the_pack_and_other_mods_are_left_as_they_are(self):
+        self.put_table("Coop Puppet Fan Seed", {1: 1})   # (not coop-puppet*: another mod)
+        self.put_table("contents/0400486024DEC000/OoT Character Select", {1: 1})
+        self.assertEqual(mt.own_copies(self.mods), [])
+        shutil.move(self.pack, self.pack + "-mine")   # (no pack: the copy is the only one; nothing moved)
+        self.assertEqual(mt.own_copies(self.mods), [])
+        self.assertEqual(mt.park_own_copies(self.mods, self.lines.append), 0)
+        self.assertTrue(os.path.isdir(self.pack + "-mine"))
+
+    def test_a_copy_that_cannot_be_set_aside_is_said(self):
+        from unittest import mock
+        old = PACK + ".old-b26"
+        self.put_table(old, {1: 1})
+        with mock.patch.object(mt.os, "rename", side_effect=PermissionError(13, "Access is denied")):
+            self.assertEqual(mt.park_own_copies(self.mods, self.lines.append), 1)
+        self.assertIn("could not be set aside (Access is denied)", self.lines[0])
+        self.assertTrue(os.path.isdir(os.path.join(self.mods, *old.split("/"))))
 
 
 @unittest.skipIf(zstandard is None, "needs zstandard")
@@ -2431,9 +2476,9 @@ class MergeMembersTest(unittest.TestCase):
         self.merge()
         stamp = os.path.join(self.mod, mt.MEMBERS_KEEP, *self.ACTOR.split("/")) + ".txt"
         text = read(stamp).decode("utf-8")
-        self.assertTrue(text.startswith("coop-members 4\n"))
+        self.assertTrue(text.startswith(mt.MEMBERS_HEAD + "\n"))   # (4 then; 5 since fix-map-tab-missing-0142)
         with open(stamp, "wb") as f:
-            f.write(text.replace("coop-members 4\n", "coop-members 3\n", 1).encode("utf-8"))
+            f.write(text.replace(mt.MEMBERS_HEAD + "\n", "coop-members 3\n", 1).encode("utf-8"))
         self.merge()
         line = next(l for l in self.lines if self.ACTOR in l)
         self.assertNotIn("already", line)
@@ -2522,6 +2567,31 @@ class MergeMembersTest(unittest.TestCase):
         line = next(l for l in self.lines if common in l)
         self.assertIn("Both changed MenuOverlay_00.buil: co-op's part made on", line)
         self.assertIn("Both changed Y.buil:", line)
+
+    def test_a_mod_that_changes_the_system_layout_keeps_it_and_gets_co_ops_frame(self):
+        # collect-menu-nits A3: a folder mod that ships PaSystemMenu_00.buil wins Common over the pack. The pack's frame
+        # (help, title, column, card, rows, note, keys: pause_menu.frame_layout) is made on HIS layout, from his
+        # archive's pages and controller picture: both changes kept, never his alone or ours alone.
+        from unittest import mock
+        pm = mt.pause_menu
+        common = pm.COMMON_ARCHIVE
+        game = {pm.PAGES_LAYOUT: b"game pages", pm.CARD_LAYOUT: b"game card", pm.SYSTEM_LAYOUT: b"game system",
+                pm.OVERLAY_LAYOUT: b"game strip"}
+        self.put(os.path.join(self.romfs, *common.split("/")), self.archive(game))
+        self.put(os.path.join(self.pack, "romfs", *common.split("/")), self.archive(
+            dict(game, **{pm.SYSTEM_LAYOUT: b"pack system", pm.OVERLAY_LAYOUT: b"pack strip"})))
+        self.put(os.path.join(self.mod, "romfs", *common.split("/")), self.archive(
+            dict(game, **{pm.SYSTEM_LAYOUT: b"his system", pm.CARD_LAYOUT: b"his card"})))
+        with mock.patch.object(pm, "frame_layout", lambda d, pages, card: d + b"+frame(" + pages + b"," + card + b")"):
+            failed, _ = self.merge()
+        self.assertEqual(failed, 0)
+        raw = read(os.path.join(self.mod, "romfs", *common.split("/")))
+        got = sarc.read(zstandard.ZstdDecompressor().decompressobj().decompress(raw))
+        self.assertEqual(got[pm.SYSTEM_LAYOUT], b"his system+frame(game pages,his card)")   # his panes, then ours
+        self.assertEqual(got[pm.OVERLAY_LAYOUT], b"pack strip")   # (he left the strip as the game has it: the pack's)
+        self.assertEqual(got[pm.CARD_LAYOUT], b"his card")
+        line = next(l for l in self.lines if common in l)
+        self.assertIn("Both changed %s: co-op's part made on" % pm.SYSTEM_LAYOUT, line)
 
     def test_a_seeds_title_layout_gets_co_ops_title_rows_made_on_it(self):
         # compat-0119: an OOTRR 0.8 seed points Title_00.buil at its own logo; the seed's alone lost co-op's title rows.
@@ -2708,8 +2778,8 @@ class MergeMembersTest(unittest.TestCase):
         self.put(os.path.join(self.mods, self.HAND, "romfs", *MALS.split("/")), raw)
         return raw
 
-    def served_by(self, mod):
-        raw = read(os.path.join(self.mods, mod, "romfs", *MALS.split("/")))
+    def served_by(self, mod, rel=MALS):
+        raw = read(os.path.join(self.mods, mod, "romfs", *rel.split("/")))
         return sarc.read(zstandard.ZstdDecompressor().decompressobj().decompress(raw))
 
     def test_a_seed_that_wins_gets_the_character_mods_members_and_the_packs(self):
@@ -2728,6 +2798,30 @@ class MergeMembersTest(unittest.TestCase):
         self.assertEqual(read(os.path.join(self.mods, self.HAND, "romfs", *MALS.split("/"))), before)
         mt.undo(self.mods, say=self.lines.append)
         self.assertEqual(read(os.path.join(self.mods, self.HAND, "romfs", *MALS.split("/"))), seed)
+
+    def test_a_seed_that_wins_common_keeps_co_ops_frame_on_the_mods_system_layout(self):
+        # collect-menu-nits A3 with a seed: a Mods-tab seed wins Common, a folder mod under it ships PaSystemMenu_00.
+        # The frame is made on that mod's layout (the copy served), the seed's own members kept.
+        from unittest import mock
+        pm = mt.pause_menu
+        common = pm.COMMON_ARCHIVE
+        game = {pm.PAGES_LAYOUT: b"game pages", pm.CARD_LAYOUT: b"game card", pm.SYSTEM_LAYOUT: b"game system"}
+        self.put(os.path.join(self.romfs, *common.split("/")), self.archive(game))
+        self.put(os.path.join(self.pack, "romfs", *common.split("/")), self.archive(
+            dict(game, **{pm.SYSTEM_LAYOUT: b"pack system"})))
+        self.put(os.path.join(self.mod, "romfs", *common.split("/")), self.archive(
+            dict(game, **{pm.SYSTEM_LAYOUT: b"his system"})))
+        self.put(os.path.join(self.mods, self.HAND, "romfs", *common.split("/")), self.archive(
+            dict(game, **{"Seed.buil": b"seed only", pm.PAGES_LAYOUT: b"seed pages"})))
+        with mock.patch.object(pm, "frame_layout", lambda d, pages, card: d + b"+frame(" + pages + b"," + card + b")"):
+            self.assertEqual(self.merge()[0], 0)
+        raw = read(os.path.join(self.mods, self.HAND, "romfs", *common.split("/")))
+        got = sarc.read(zstandard.ZstdDecompressor().decompressobj().decompress(raw))
+        self.assertEqual(got[pm.SYSTEM_LAYOUT], b"his system+frame(seed pages,game card)")
+        self.assertEqual(got["Seed.buil"], b"seed only")
+        self.assertEqual(got[pm.PAGES_LAYOUT], b"seed pages")
+        line = next(l for l in self.lines if common in l and self.HAND in l)
+        self.assertIn("Both changed %s: co-op's part made on" % pm.SYSTEM_LAYOUT, line)
 
     def test_a_seed_that_wins_common_keeps_co_ops_tabs_on_the_character_mods_strip(self):
         # Row 346 (owner 11-29, 0.12.0): a Mods-tab seed wins UI/Layout2Archive/Common with the Character Select mod
@@ -2910,6 +3004,99 @@ class MergeMembersTest(unittest.TestCase):
         got = self.served_by(PACK)
         self.assertEqual((got["Char.msbt"], got["Hdr.msbt"], got["Coop.msbt"]),
                          (b"mod only", b"pack header", b"pack only"))
+
+    def pack_wins_common(self):
+        """(the pack wins UI/Layout2Archive/Common over a mod that changed the - strip too: Longshot 4's profile
+        listing coop-puppet last, the owner's 0.14.1 rc)"""
+        os.rename(self.mod, os.path.join(self.mods, "a-menu-mod"))
+        self.mod = os.path.join(self.mods, "a-menu-mod")
+        with open(os.path.join(self.mods, mt.LIST_FILE), "w", encoding="utf-8", newline="\n") as f:
+            f.write("coop-mods 1\n")   # (not named by the list, and under contents/ by name: the pack wins)
+        common = mt.pause_menu.COMMON_ARCHIVE
+        game = {"PlusMenu_00.buil": b"game pages", "MenuOverlay_00.buil": b"game strip", "Y.buil": b"game Y"}
+        self.put(os.path.join(self.romfs, *common.split("/")), self.archive(game))
+        self.put(os.path.join(self.pack, "romfs", *common.split("/")), self.archive(
+            dict(game, **{"MenuOverlay_00.buil": b"game strip+tabs+page", "Y.buil": b"pack Y"})))
+        self.put(os.path.join(self.mod, "romfs", *common.split("/")), self.archive(
+            dict(game, **{"MenuOverlay_00.buil": b"his strip", "Y.buil": b"his Y", "His.buil": b"his only"})))
+        self.put(os.path.join(self.pack, "coop_puppet.json"),
+                 b'{"pause_menu": ["%s", "%s"]}' % (MALS.encode(), common.encode()))
+        return common
+
+    def merge_strip(self):
+        from unittest import mock
+        with mock.patch.object(mt.pause_menu, "shown_page", lambda pages: ((pages, 1.0), (2.0, 3.0))), \
+                mock.patch.object(mt.pause_menu, "add_tab", lambda d: d + b"+tabs"), \
+                mock.patch.object(mt.pause_menu, "add_minus_page", lambda d, place, size: d + b"+page"):
+            return self.merge()
+
+    def test_the_pack_that_wins_common_makes_its_strip_on_the_mods_strip(self):
+        # fix-map-tab-missing-0142 (owner, 0.14.1 rc: the Map tab missing from the - strip, L/R still reached the Map
+        # page): the pack won Common, so "Both changed MenuOverlay_00.buil: coop-puppet's kept" served the pack's strip
+        # without Character Select's header (the strip's slot 3, the Map once his Characters fills slot 0, hidden).
+        common = self.pack_wins_common()
+        failed, _ = self.merge_strip()
+        self.assertEqual(failed, 0)
+        got = self.served_by(PACK, common)
+        self.assertEqual(got["MenuOverlay_00.buil"], b"his strip+tabs+page")   # his header, then co-op's tabs
+        self.assertEqual(got["Y.buil"], b"pack Y")                            # no co-op edit of it: the pack's
+        self.assertEqual(got["His.buil"], b"his only")
+        line = next(l for l in self.lines if common in l)
+        self.assertIn("Both changed MenuOverlay_00.buil: co-op's part made on a-menu-mod's (both kept).", line)
+        self.assertIn("Both changed Y.buil: %s's kept (the other mod's change of it is missing)." % PACK, line)
+        self.assertNotIn("co-op part of it is missing", line)
+        self.merge_strip()                                                     # the next start: nothing new
+        self.assertIn("already", next(l for l in self.lines if common in l))
+        self.assertEqual(self.served_by(PACK, common)["MenuOverlay_00.buil"], b"his strip+tabs+page")
+        mt.undo(self.mods, say=self.lines.append)   # --undo: the pack's own strip back
+        raw = read(os.path.join(self.pack, "romfs", *common.split("/")))
+        self.assertEqual(sarc.read(zstandard.ZstdDecompressor().decompressobj().decompress(raw))["MenuOverlay_00.buil"],
+                         b"game strip+tabs+page")
+
+    def test_a_kit_merged_before_with_the_pack_winning_merges_again_once(self):
+        # (the owner's profiles: stamp 'coop-members 4' over the pack's strip alone; the start after this fix
+        # merges again from the kept copy)
+        common = self.pack_wins_common()
+        self.merge_strip()
+        served = os.path.join(self.pack, "romfs", *common.split("/"))
+        stamp = os.path.join(self.pack, mt.MEMBERS_KEEP, *common.split("/")) + ".txt"
+        text = read(stamp).decode("utf-8")
+        self.assertTrue(text.startswith(mt.MEMBERS_HEAD + "\n"))
+        got = self.served_by(PACK, common)
+        old = sarc.write([(n, d) for n, d in sorted(dict(got, **{"MenuOverlay_00.buil": b"game strip+tabs+page"}).items())],
+                         data_align=16)
+        old_raw = zstandard.ZstdCompressor().compress(old)
+        self.put(served, old_raw)
+        lines = text.split("\n")
+        lines[0] = "coop-members 4"
+        lines[1] = f"out {os.path.relpath(served, self.mods).replace(os.sep, '/')} {len(old_raw)} {mt.fnv64_bytes(old_raw)}"
+        with open(stamp, "wb") as f:
+            f.write("\n".join(lines).encode("utf-8"))
+        self.merge_strip()
+        self.assertFalse(any(common in l and "already" in l for l in self.lines))
+        self.assertEqual(self.served_by(PACK, common)["MenuOverlay_00.buil"], b"his strip+tabs+page")
+
+    def test_the_pack_that_wins_the_title_makes_its_rows_on_the_seeds_title(self):
+        # (the same case on the Title archive: "Both changed Title_00.buil: coop-puppet's kept" dropped a seed's
+        # title change, its Randomizer logo line)
+        from unittest import mock
+        tm = mt.title_menu
+        self.pack_wins_common()
+        title = tm.TITLE_ARCHIVE
+        game = {tm.TITLE_LAYOUT: b"game title", "Z.buil": b"game Z"}
+        self.put(os.path.join(self.romfs, *title.split("/")), self.archive(game))
+        self.put(os.path.join(self.pack, "romfs", *title.split("/")), self.archive(
+            dict(game, **{tm.TITLE_LAYOUT: b"game title+rows"})))
+        self.put(os.path.join(self.pack, "coop_puppet.json"), b'{"pause_menu": ["%s", "%s", "%s"]}' % (
+            MALS.encode(), mt.pause_menu.COMMON_ARCHIVE.encode(), title.encode()))
+        self.put(os.path.join(self.mod, "romfs", *title.split("/")), self.archive(
+            dict(game, **{tm.TITLE_LAYOUT: b"seed title"})))
+        with mock.patch.object(tm, "has_keys", lambda d: False), \
+                mock.patch.object(tm, "add_menu", lambda d: d + b"+rows"):
+            self.assertEqual(self.merge_strip()[0], 0)
+        self.assertEqual(self.served_by(PACK, title)[tm.TITLE_LAYOUT], b"seed title+rows")
+        line = next(l for l in self.lines if title in l)
+        self.assertIn("Both changed %s: co-op's part made on a-menu-mod's (both kept)." % tm.TITLE_LAYOUT, line)
 
 
 class SnailCustomizeTest(MergeMembersTest):
@@ -4100,6 +4287,32 @@ class ProfileOrderTest(unittest.TestCase):
             self.assertEqual(mt.main(["--profile", self.dir, "--romfs", self.romfs]), 0)
         self.assertEqual(self.table("mine").by_crc, {1: 100, 2: 5})
 
+    def test_a_v3_copy_of_the_pack_beside_the_v4_pack_is_set_aside(self):
+        # fix-menus-merge-own-archive-0143 (row 883, v0.14.2 on Longshot 4): <profile>/mods/contents/<title>/coop-puppet
+        # beside the pack <profile>/mods/coop-puppet. The list names the pack; the copy, a folder it does not name, came
+        # after it and won the Title and Common archives (its layouts held co-op's panes already: "could not be made on
+        # contents/0400486024DEC000/coop-puppet's"). It is set aside; an off copy (the game does not read it) stays.
+        copy = "contents/0400486024DEC000/coop-puppet"
+        self.put_table("coop-puppet", {1: 100})
+        self.put_table(copy, {2: 5})
+        self.put_table("coop-puppet-old", {3: 7})
+        self.write_profile([{"id": "local/coop-puppet", "path": "mods/coop-puppet"},
+                            {"id": "local/coop-puppet-old", "path": "mods/coop-puppet-old", "on": False}])
+        self.assertEqual(self.order(), ["coop-puppet", copy])   # (the copy last: it wins)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(mt.main(["--profile", self.dir, "--romfs", self.romfs]), 0)
+        self.assertIn(f"Mods: {copy} is a second copy of the co-op puppet pack (the pack is coop-puppet): set aside as "
+                      "_coop-puppet", out.getvalue())
+        self.assertNotIn(f"{copy}'s", out.getvalue())
+        self.assertEqual(self.order(), ["coop-puppet"])
+        self.assertTrue(os.path.isdir(self.path("contents/0400486024DEC000/_coop-puppet")))
+        self.assertTrue(os.path.isdir(self.path("coop-puppet-old")))   # (off: left as it is)
+        self.assertEqual(self.table("coop-puppet").by_crc, {1: 100})
+        # (without --profile the v3 name is the pack: the same folders, the v4 one is the copy)
+        mt._profile["dir"] = None
+        self.assertEqual([n for n, _ in mt.own_copies(self.mods)], [])   # (no v3 pack here: nothing is a copy)
+
     def test_one_of_mods_or_profile(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             mt.main([])
@@ -4217,6 +4430,209 @@ class ProfileGameNupTest(unittest.TestCase):
         mt._profile["dir"] = self.profile
         self.assertIsNotNone(mt.write_mark(self.mods, self.cs, NAME))
         self.assertIn("pack ", read(os.path.join(self.cs, mt.MARK)).decode())
+
+
+
+class MenusFirstTest(unittest.TestCase):
+    """fix-rc-menu-tabs-0141: a start merge cut at its time limit has merged the menus' layouts and category table."""
+
+    def test_ui_files_first_order_kept(self):
+        files = ["Mals/CNzh.Product.110.sarc.zs", "Mals/USen.Product.110.sarc.zs",
+                 "UI/Layout2Archive/Title.Product.100.Nin_Ounce_NVN2.blarc.zs",
+                 "UI/Layout2Archive/Common.Product.100.Nin_Ounce_NVN2.blarc.zs",
+                 "Pack/Actor/Player_Child.pack.zs", mt.CATEGORY_FILE]
+        self.assertEqual(mt.menus_first(files), [
+            "UI/Layout2Archive/Title.Product.100.Nin_Ounce_NVN2.blarc.zs",
+            "UI/Layout2Archive/Common.Product.100.Nin_Ounce_NVN2.blarc.zs", mt.CATEGORY_FILE,
+            "Mals/CNzh.Product.110.sarc.zs", "Mals/USen.Product.110.sarc.zs", "Pack/Actor/Player_Child.pack.zs"])
+
+
+class StartMergeEssentialsTest(ProfileGameNupTest):
+    """fix-start-merge-essentials-0142 (rows 715/718/728/729: no one-time list with heart lines, no Liftable on our
+    Link): the co-op lists run whatever the size-table steps do; the game files survive a killed start and are taken
+    out once for a home's games; a relative profile "game"."""
+
+    def run_steps(self, won=(), raising=()):
+        from unittest import mock
+        ran = []
+
+        def fake(name, value):
+            def f(*a, **k):
+                ran.append(name)
+                if name in raising:
+                    raise mt.MergeError(f"{name} broke")
+                return value
+            return f
+
+        with mock.patch.object(mt, "store_winners", lambda root, order: list(won)), \
+                mock.patch.object(mt, "merge_rows", fake("rows", (0, {}))), \
+                mock.patch.object(mt, "merge_gamedata", fake("gamedata", {})), \
+                mock.patch.object(mt, "one_time_keys", fake("once", 0)), \
+                mock.patch.object(mt, "merge_members", fake("members", (0, {}))), \
+                mock.patch.object(mt, "merge_self_models", fake("models", 0)), \
+                mock.patch.object(mt, "merge_mods", fake("mods", 0)), \
+                mock.patch.object(mt, "guard_menus", fake("guard", 0)), \
+                mock.patch.object(mt, "park_menus", fake("park", 0)):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = mt.main(["--profile", self.profile, "--in-game"])
+        return code, ran, out.getvalue()
+
+    def test_a_store_winner_still_leaves_the_one_time_list_and_the_liftable(self):
+        code, ran, said = self.run_steps(won=["GameDataList.Product.byml.zs: Seed"])
+        self.assertEqual(code, 1)
+        self.assertEqual(ran, ["once", "members", "mods", "guard"])   # (not the steps that write the store mod's tables)
+        self.assertIn("is a downloaded mod and wins it", said)
+        # A store mod's size table: the members cannot fit it, so they wait; the list still comes.
+        code, ran, said = self.run_steps(won=["ResourceSizeTable.Product.rsizetable.zs: Seed"])
+        self.assertEqual((code, ran), (1, ["once", "guard"]))
+        self.assertIn("Actor packs: Player_Child and the menus' archives not merged", said)
+
+    def test_a_size_step_that_raised_does_not_skip_the_lists(self):
+        code, ran, said = self.run_steps(raising=("rows",))
+        self.assertEqual(code, 1)
+        self.assertEqual(ran, ["rows", "gamedata", "once", "members", "models", "mods", "park"])
+        self.assertIn("Size tables: not merged (MergeError: rows broke).", said)
+        code, ran, said = self.run_steps(raising=("once", "members"))
+        self.assertEqual(ran, ["rows", "gamedata", "once", "members", "models", "mods", "park"])
+        self.assertIn("One-time pickups: not listed (MergeError: once broke).", said)
+        self.assertEqual(self.run_steps()[:2], (0, ["rows", "gamedata", "once", "members", "models", "mods", "guard"]))
+
+    def test_a_relative_game_is_the_profile_folder_s(self):
+        self.write_profile(os.path.join("..", "..", "OoT.nup"))
+        self.assertTrue(os.path.samefile(mt.profile_game(self.profile), self.nup))
+        self.assertIn("Game files: 1 of the game's files taken out of OoT.nup", self.run_main())
+
+    def test_a_killed_take_out_goes_on_and_dead_parts_go(self):
+        quiet = lambda line: None
+        romfs = mt.game_romfs(self.nup, self.home, say=quiet)
+        out = os.path.dirname(romfs)
+        base, key = os.path.split(out)
+        # Killed after its one file was whole: the next start keeps it (no stamp yet) and puts the copy in place.
+        os.remove(os.path.join(out, mt.GAME_FILES_STAMP))
+        os.replace(out, out + ".part")
+        kept = os.path.join(out + ".part", "romfs", *MALS.split("/"))
+        with open(kept, "wb") as f:
+            f.write(b"taken before the cut")
+        said = []
+        self.assertEqual(mt.game_romfs(self.nup, self.home, say=said.append), romfs)
+        self.assertIn("1 of them by a start that was stopped", said[0])
+        self.assertEqual(read(os.path.join(romfs, *MALS.split("/"))), b"taken before the cut")
+        self.assertFalse(os.path.exists(out + ".part"))
+        # v0.14.0's <key>.part<pid>: gone once its process is; a running one's stays.
+        dead, live = f"{key}.part999999999", f"{key}.part{os.getpid()}"
+        for d in (dead, live):
+            os.makedirs(os.path.join(base, d, "romfs"))
+        self.assertEqual(mt.game_romfs(self.nup, self.home, say=quiet), romfs)
+        self.assertFalse(os.path.exists(os.path.join(base, dead)))
+        self.assertTrue(os.path.isdir(os.path.join(base, live)))
+        self.assertTrue(os.path.isfile(os.path.join(romfs, *MALS.split("/"))))
+
+    def test_one_take_out_at_a_time_for_a_home(self):
+        base = os.path.join(self.home, mt.GAME_FILES_DIR)
+        held = mt.hold_lock(open(os.path.join(self.home, mt.GAME_FILES_LOCK), "a+b"), 0)
+        self.assertTrue(held)
+        try:
+            # Round 2 (review must-fix): a start that waited for a slow holder takes out its own copy beside, never
+            # merges without the game's files (that deleted the one-time list and left Player_Child unmerged).
+            holders = os.path.join(base, "0" * 16 + ".part")
+            os.makedirs(os.path.join(holders, "romfs"))   # (the holder's resumable take-out: not this start's)
+            said = []
+            romfs = mt.game_romfs(self.nup, self.home, say=said.append, wait=0.3)
+            self.assertTrue(romfs)
+            self.assertIn("another start of the game was still taking them out", said[0])
+            self.assertIn("this start took out its own (1 files", said[0])
+            self.assertTrue(os.path.isfile(os.path.join(romfs, *MALS.split("/"))))
+            self.assertTrue(os.path.isdir(os.path.join(holders, "romfs")))   # (left to its holder)
+            self.assertFalse([d for d in os.listdir(base) if d.endswith(f".part{os.getpid()}")])
+        finally:
+            held.close()
+        self.assertEqual(mt.game_romfs(self.nup, self.home, say=lambda line: None), romfs)
+
+    def test_a_waiter_whose_own_take_out_fails_leaves_no_part(self):
+        from unittest import mock
+        base = os.path.join(self.home, mt.GAME_FILES_DIR)
+        held = mt.hold_lock(open(os.path.join(self.home, mt.GAME_FILES_LOCK), "a+b"), 0)
+        self.assertTrue(held)
+        try:
+            said = []
+            real = mt.nup.write_under
+
+            def full_after_one(root, rel, data):   # (one file written, then the disk is full)
+                real(root, rel, data)
+                raise OSError("disk full")
+
+            with mock.patch.object(mt.nup, "write_under", side_effect=full_after_one):
+                self.assertEqual(mt.game_romfs(self.nup, self.home, say=said.append, wait=0.3), "")
+            self.assertIn("Game files: not read", said[-1])
+            self.assertFalse([d for d in os.listdir(base) if d.endswith(f".part{os.getpid()}")])
+        finally:
+            held.close()
+
+    def test_a_holder_finishing_after_a_waiter_s_copy_keeps_it(self):
+        from unittest import mock
+        romfs = mt.game_romfs(self.nup, self.home, say=lambda line: None)
+        out = os.path.dirname(romfs)
+        stamp = read(os.path.join(out, mt.GAME_FILES_STAMP))
+        os.remove(os.path.join(out, mt.GAME_FILES_STAMP))   # (as if no copy yet when this start looked)
+        real = mt.nup.Nup
+
+        class WaiterDoneMeanwhile(real):
+            def __exit__(self, *e):   # (the waiter's copy is put in place while this start takes its files)
+                with open(os.path.join(out, mt.GAME_FILES_STAMP), "wb") as f:
+                    f.write(stamp)
+                with open(os.path.join(out, "waiter"), "wb") as f:
+                    f.write(b"w")
+                return super().__exit__(*e)
+
+        said = []
+        with mock.patch.object(mt.nup, "Nup", WaiterDoneMeanwhile):
+            self.assertEqual(mt.game_romfs(self.nup, self.home, say=said.append), romfs)
+        self.assertTrue(os.path.isfile(os.path.join(out, "waiter")))   # (the copy in place was not replaced)
+        self.assertFalse(os.path.exists(out + ".part"))
+
+    def test_a_leftover_file_in_use_does_not_lose_the_copy(self):
+        from unittest import mock
+        romfs = mt.game_romfs(self.nup, self.home, say=lambda line: None)
+        base = os.path.dirname(os.path.dirname(romfs))
+        os.remove(os.path.join(os.path.dirname(romfs), mt.GAME_FILES_STAMP))
+        with open(os.path.join(base, "stray.tmp"), "wb") as f:
+            f.write(b"x")
+
+        def busy(p):
+            raise PermissionError(13, "in use", p)
+
+        said = []
+        with mock.patch.object(mt.os, "remove", busy):
+            self.assertEqual(mt.game_romfs(self.nup, self.home, say=said.append), romfs)
+        self.assertFalse([line for line in said if "not read" in line])
+        self.assertTrue(os.path.isfile(os.path.join(base, "stray.tmp")))   # (left for a later start)
+
+    def test_game_files_not_read_keep_an_earlier_one_time_list(self):
+        from unittest import mock
+        mods = os.path.join(self.profile, "mods")
+        os.makedirs(mods, exist_ok=True)
+        listed = os.path.join(mods, mt.ONE_TIME_FILE)
+        with open(listed, "w", encoding="utf-8") as f:
+            f.write(mt.ONE_TIME_HEAD + "\ngame 1\nserved - -\nheart 0000000000000001 piece\n")
+        out = io.StringIO()
+        with mock.patch.object(mt, "game_romfs", lambda *a, **k: ""), contextlib.redirect_stdout(out):
+            mt.main(["--profile", self.profile, "--in-game"])
+        self.assertIn("One-time pickups: kept from an earlier start", out.getvalue())
+        self.assertIn("heart 0000000000000001 piece", read(listed).decode("utf-8"))
+        # Without a game at all, an old list still goes (it may be another game's).
+        said = []
+        self.assertEqual(mt.one_time_keys(mods, "", say=said.append), 0)
+        self.assertFalse(os.path.exists(listed))
+
+    def test_the_waits_fit_the_game_s_start_merge_limit(self):
+        import re
+        header = os.path.join(os.path.dirname(__file__), "..", "..", "..", "hookshot", "src", "hos_coop_mods.h")
+        with open(header, encoding="utf-8") as f:
+            ms = re.search(r"#define HOS_COOP_MODS_START_MERGE_MS (\d+)", f.read())
+        self.assertEqual(int(ms.group(1)) / 1000, mt.START_MERGE_CUT)
+        self.assertLess(mt.LOCK_WAIT, mt.START_MERGE_CUT)
+        self.assertLess(mt.GAME_FILES_WAIT, mt.START_MERGE_CUT / 2)   # (room for its own take-out and the merge)
 
 
 if __name__ == "__main__":

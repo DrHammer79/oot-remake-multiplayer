@@ -41,6 +41,9 @@ public:
         std::function<std::vector<std::string>()> coop;
         // The randomizer's last line (CoopRando::Rando::Status), on its page. Empty: none.
         std::function<std::string()> rando;
+        // What a valid settings string holds, in words (design-rando-settings-menu-0143 phase 1: CoopModsRuntime::
+        // RandoSettingsSummary), shown first in the Settings string row's help; "" while unknown. Empty: none.
+        std::function<std::string(const std::string& settings_string)> rando_settings;
     };
     explicit Tab(Sources sources);
     // Rows 472 + 473 (design-restart-472 phase 3): the list's last row "Reset game"; native-tabs P4: A on it asks first
@@ -92,6 +95,9 @@ private:
         bool own_help = false;   // the help is a mod author's own text: never looked up in the translation table
     };
     std::vector<Line> Lines() const;
+    // The list page's one notice for the help box (a restart is needed, else co-op's first word on the mods); "" none
+    // or not the list. Never a row (fix-rc-mods-tab-0141).
+    std::string ListNotice() const;
     const std::vector<std::string>& AboutPages(const std::string& text) const;
     static bool Selectable(const Line& l);
     // Row 355 (d): the row picked, by what it is (its act, name and caption), not only by its place: the rows above it

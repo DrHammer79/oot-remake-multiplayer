@@ -703,6 +703,10 @@ public:
     // CoopForm_* (Copy::real), solo too. Keys have bit 59 set (kFormKeyBit).
     static constexpr std::uint64_t kFormKeyBit = 1ull << 59;
     void SetForms(std::uint64_t main_base, std::vector<Copy> copies);
+    // Any thread (Trial of Courage P0a, coop_rogue_effects_game.h): the Effect Runner's own made actors (the game's
+    // own Item_Bomb, Copy::real; act explode once made), solo too. Keys have bit 57 set (kRogueKeyBit).
+    static constexpr std::uint64_t kRogueKeyBit = 1ull << 57;
+    void SetRogue(std::uint64_t main_base, std::vector<Copy> copies);
     // Present thread (row 342 P3, coop_form_copies_game.h): the copies of the other players' forms, the pack's
     // CoopFormCopy_* (Copy::real). Keys have bit 58 set (kFormCopyKeyBit).
     static constexpr std::uint64_t kFormCopyKeyBit = 1ull << 58;
@@ -743,8 +747,10 @@ public:
     // design-copy-giveup-retry-0141: where the director is with the copy of a key (any thread, as of its last frame).
     // none: not asked (or not wanted); asking: a create asked, no request seen yet; loading: the game's request is in
     // state 0-2; retrying: the create ended without an actor and is asked again; live: made; given_up:
-    // kCreateRetries re-asks failed too (asked again after the next scene change or when creates are no longer held).
-    enum class Making { none, asking, loading, retrying, live, given_up };
+    // kCreateRetries re-asks failed too (asked again after the next scene change or when creates are no longer held);
+    // queued (fix-hv-spirit-415-0141): wanted and due, no create asked yet (every slot busy, our Link not in the world:
+    // a load, or the game's actor manager unread); it is asked the frame that ends.
+    enum class Making { none, asking, loading, retrying, live, given_up, queued };
     Making CreateState(std::uint64_t key) const;
     std::map<std::uint64_t, Making> CreateStates() const;  // every key not none (one lock: consumers on other threads)
     std::size_t LateFills() const;  // phase 0: requests first seen later than the frame after their create call
@@ -855,6 +861,8 @@ private:
     std::vector<Copy> next_forms_;       // guarded
     std::uint64_t next_form_copy_base_ = 0;  // guarded
     std::vector<Copy> next_form_copies_;     // guarded
+    std::uint64_t next_rogue_base_ = 0;      // guarded
+    std::vector<Copy> next_rogue_;           // guarded
     std::map<std::uint64_t, std::uint64_t> live_;  // guarded
     std::map<std::uint64_t, std::uint8_t> pose_of_;  // guarded: anim-sync-all P2, Copy::pose_of by key (SetInput)
 

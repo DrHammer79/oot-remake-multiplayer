@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "coop_i18n.h"
 #include "coop_lobby_tab.h"
 #include "coop_menu_nav.h"
 #include "coop_pause_tab.h"
@@ -846,9 +847,40 @@ TEST_CASE("lobby tab: a join with no host to answer says so, not 'Co-op is start
     // Held by the host's approval (approve_joins): the host has to let us in, whatever the state and time.
     for (const int state : {3, 4, 5}) {
         const Waiting held = WaitingText(state, "ANSWER-1234", true, kNoAnswerMs * 2);
-        CHECK(held.line == "The host has to let you in.");
-        CHECK(held.next == "They answer with /allow in their chat. This page joins by itself once they do.");
+        CHECK(held.line == "The host has not answered yet (0:20).");
+        CHECK(held.next == "They may be in a cutscene. Message them, or keep this page open: you get in when they answer.");
     }
+    // design-host-approval-unanswered P2: the clock runs in m:ss for the whole 10 min wait.
+    CHECK(WaitingText(3, "", true, 0).line == "The host has not answered yet (0:00).");
+    CHECK(WaitingText(3, "", true, 65999).line == "The host has not answered yet (1:05).");
+    CHECK(WaitingText(3, "", true, 600000).line == "The host has not answered yet (10:00).");
+    CHECK(WaitingText(0, "", true, 5000) == Waiting{});   // (co-op off: nothing, held or not)
+}
+
+TEST_CASE("Lobby tab: the host's held knock line names the oldest asker, then how many more") {
+    CHECK(KnockBanner({}).empty());   // (Solo, a guest, nobody asking: no held line)
+    CHECK(KnockBanner({}, true).empty());
+    CHECK(KnockBanner({"Saria"}) == "Saria asks to join. Open the menu (-) to answer.");
+    CHECK(KnockBanner({"Saria", "Mido"}) == "Saria and 1 more ask to join. Open the menu (-) to answer.");
+    CHECK(KnockBanner({"Saria", "Mido", "Fado"}) == "Saria and 2 more ask to join. Open the menu (-) to answer.");
+    CHECK(KnockBanner({"Saria"}, true) == "Saria asks to join.");
+    CHECK(KnockBanner({"Saria", "Mido"}, true) == "Saria and 1 more ask to join.");
+}
+
+TEST_CASE("Lobby tab: the knock line and the held join's clock read in a Chinese game, the names as they are") {
+    CoopI18n::ForceLanguage("zh-Hans");
+    CHECK(KnockBanner({"Saria"}) == "Saria 申请加入。打开菜单（-）来回应。");
+    CHECK(KnockBanner({"Saria"}, true) == "Saria 申请加入。");
+    CHECK(KnockBanner({"Link and 5 more", "Mido", "Fado"}) == "Link and 5 more 和另外 2 人申请加入。打开菜单（-）来回应。");
+    CHECK(KnockBanner({"Saria", "Mido"}, true) == "Saria 和另外 1 人申请加入。");
+    const Waiting held = WaitingText(3, "", true, 65999);   // (the tab's note rows go through Tr when drawn)
+    CHECK(CoopI18n::Tr(held.line) == "房主还没有回应（1:05）。");
+    CHECK(CoopI18n::Tr(held.next) == "房主可能正在过场中。给房主发消息，或保持此页打开：房主回应后你就会进入。");
+    CoopI18n::ForceLanguage("zh-Hant");
+    CHECK(KnockBanner({"Saria"}) == "Saria 申請加入。打開選單（-）來回應。");
+    CHECK(CoopI18n::Tr(held.line) == "房主還沒有回應（1:05）。");
+    CoopI18n::ForceLanguage(nullptr);
+    CHECK(KnockBanner({"Saria"}) == "Saria asks to join. Open the menu (-) to answer.");
 }
 
 TEST_CASE("Lobby tab: the Discord status line is Solo with co-op idle and the count in a session") {

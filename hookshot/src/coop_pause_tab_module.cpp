@@ -13,6 +13,7 @@
 #include "coop_players_open.h"
 #include "coop_title.h"
 #include "coop_game_clock.h"
+#include "coop_nav_lock.h"
 #include "coop_show_step.h"
 #include "coop_longshot_menu.h"
 #include "coop_host_sym.h"
@@ -49,6 +50,7 @@
 #include "coop_lan_net.h"
 #include "coop_mod_screens.h"
 #include "coop_pause.h"
+#include "coop_pause_world.h"
 #include "coop_room_list.h"
 #include "coop_runtime.h"
 #include "coop_lobby_game.h"
@@ -119,7 +121,7 @@ std::atomic<int> g_menu_open{-1};
 // menu's Players row (1 the tab's Players page, 2 its Let in page; the pad's next read; F6 too).
 bool g_tree_entered = false;
 std::atomic<int> g_tree_go{-1};   // (F1's page for the tree, ShowRunPage; TreeFollow opens it)
-std::atomic<std::uint64_t> g_tree_ms{0};
+std::atomic<std::uint64_t> g_tree_ms{0};   // (TreeSeenStamp at the pad's last read: 0 the tree not shown)
 // native-tabs P3 (L6): the Lobby tab's page wanted from the Multiplayer tab (1 Players, 2 Let in), kept until one of
 // our tabs shows (CoopLobbyTab::Want), never dropped by the menu closing in between. g_lobby_want_mutex.
 std::mutex g_lobby_want_mutex;
@@ -1468,7 +1470,8 @@ void SystemButtons(void* ctx) {
 // screen's sound user's search, then kScreenSound). Row 424: each screen's user knows only its own names
 // (CoopMenuNav::SoundOn, the sound link file's table), so the act becomes that screen's name, and an act the screen
 // has none for asks nothing (the game's own page is silent there too).
-void PlaySound(void* ctx, std::uint64_t screen, CoopMenuNav::SoundScreen where, const char* act) {
+// It says what it did: kNoCall (no game call ran, so nothing played) lets the caller keep the sound for its next update.
+CoopModScreens::Sound PlaySound(void* ctx, std::uint64_t screen, CoopMenuNav::SoundScreen where, const char* act) {
     const char* name = CoopMenuNav::SoundOn(where, act);
     const char* on = where == CoopMenuNav::SoundScreen::kStrip ? "the tab strip" : "the + pages";
     // (each act's first play on a screen, and each change of what it did, said once)
@@ -1478,24 +1481,42 @@ void PlaySound(void* ctx, std::uint64_t screen, CoopMenuNav::SoundScreen where, 
     const std::string key = std::string(on) + ":" + act;
     std::lock_guard lock(said_mutex);
     auto it = std::find_if(said.begin(), said.end(), [&](const auto& s) { return s.first == key; });
-    if (it != said.end() && it->second == got) return;
+    const auto result = name == nullptr ? CoopModScreens::Sound::kUnknown : static_cast<CoopModScreens::Sound>(got);
+    if (it != said.end() && it->second == got) return result;
     if (it == said.end()) said.emplace_back(key, got);
     else it->second = got;
     if (name == nullptr) {
         LOG_INFO(Core, "coop: pause tab: the menu sound for {} on {}: none (its sound user has no such sound)", act, on);
     } else {
-        LOG_INFO(Core, "coop: pause tab: the menu sound {} ({}) on {} {}", name, act, on,
-                 CoopModScreens::SoundSaid(static_cast<CoopModScreens::Sound>(got)));
+        LOG_INFO(Core, "coop: pause tab: the menu sound {} ({}) on {} {}{}", name, act, on,
+                 CoopModScreens::SoundSaid(static_cast<CoopModScreens::Sound>(got)),
+                 result == CoopModScreens::Sound::kNoCall ? " (kept for the next update)" : "");
     }
+    return result;
 }
 
 // The + pages' screen for a sound asked from the strip's update (the - menu's own page: its moves and choices; the
 // strip's user knows only its tabs, the + pages' user knows button_on and button_decide, CoopMenuNav::SoundOn).
 // PlusMenu_00 is Resident: the screen last seen, while live (CoopNativeUi::ScreenLive) with its layout; else 0 (no
 // sound user: nothing asked, said once).
+// Row 777: before the + pages have updated once this run (a - menu opened first after a load), or after a load made a
+// new PlusMenu_00, the screen last seen is 0 or gone; the game's UI manager still holds the Resident PlusMenu_00, so the
+// sound goes to that one (CoopNativeUi::ScreenByVtable, by its UIPlusMenuScreen vtable) instead of nowhere.
+class ReadOnlyGame final : public CoopNativeUi::Game {
+public:
+    bool Read(std::uint64_t address, void* out, std::size_t size) override { return CoopRuntime::Read(address, out, size); }
+    bool Write(std::uint64_t, const void*, std::size_t) override { return false; }
+    std::optional<std::uint64_t> Call(std::uint64_t, const std::array<std::uint64_t, 5>&) override { return std::nullopt; }
+    std::uint64_t Main() const override { return CoopRuntime::MainBase(); }
+};
+
 std::uint64_t PagesSoundScreen() {
-    if (g_pages_screen == 0 || !CoopNativeUi::ScreenLive(g_pages_screen)) return 0;
-    return Read<std::uint64_t>(g_pages_screen + kScreenLayout) == g_pages_layout ? g_pages_screen : 0;
+    if (g_pages_screen != 0 && CoopNativeUi::ScreenLive(g_pages_screen) &&
+        Read<std::uint64_t>(g_pages_screen + kScreenLayout) == g_pages_layout) {
+        return g_pages_screen;
+    }
+    ReadOnlyGame game;
+    return CoopNativeUi::ScreenByVtable(game, kPagesVtable);
 }
 
 // --- The - menu's tabs of ours (0.11.9): Multiplayer, Lobby, Mods, right of Map ---
@@ -2854,6 +2875,58 @@ bool FreePlayNow() {
                          CoopFresh::Presents()) &&
            !EventNow();
 }
+
+// fix-emerald-menu-stuck-0141: the Key Items "open performance" an event opens the - menu for (coop_pause_tab.h
+// PerformanceWatch). Each change logged (one line per guess: the step it stopped at, whether the strip's reveal began,
+// whether the world ran under it, whether an event ran, Key Items' screen running it), and the backstop: a step stuck
+// below 6 for kPerformanceStuckMs while B or A is pressed is set to 6, the game's own end of it, so the game's own
+// close takes the next press and the event goes on.
+CoopPauseTab::PerformanceWatch g_perf;           // (the strip's update)
+std::atomic<std::uint64_t> g_perf_presses{0};    // B or A pressed (OnPad: a count of presses)
+std::uint64_t g_perf_presses_seen = 0;           // (the strip's update)
+std::atomic<std::uint64_t> g_perf_pad_last{0};   // (OnPad: the buttons at its last read)
+
+void NotePerformancePress(std::uint64_t buttons) {
+    const std::uint64_t down = buttons & ~g_perf_pad_last.exchange(buttons);
+    if ((down & (kPadA | kPadB)) != 0) g_perf_presses.fetch_add(1);
+}
+
+void WatchOpenPerformance(std::uint64_t screen, int state) {
+    const bool on = (state == 1 || state == 2) && Read<std::uint8_t>(screen + CoopPauseTab::kStripPerformance) == 1;
+    if (!on && !g_perf.on) return;   // (most updates: no performance, nothing read)
+    const std::uint64_t manager = Read<std::uint64_t>(CoopRuntime::MainBase() + kMenuManager);
+    const std::uint64_t pouch = manager != 0 ? Read<std::uint64_t>(manager + kPouchObject) : 0;
+    const int step = on && pouch != 0 ? Read<std::int32_t>(pouch + CoopPauseTab::kPouchStep) : -1;
+    const std::uint64_t presses = g_perf_presses.load();
+    // (a B or A counts only while an event runs: the performance is an event's menu and closes back to it, so a stale
+    // +0x35d under a player's own - menu can never get 6 written; review of 224f7cff0)
+    const bool pressed = presses != g_perf_presses_seen && EventNow();
+    g_perf_presses_seen = presses;
+    switch (CoopPauseTab::PerformanceNext(g_perf, on, step, pressed, NowMs())) {
+    case CoopPauseTab::PerformanceAct::kSay:
+        if (!on) {
+            LOG_INFO(Core, "coop: pause tab: the Key Items open performance (an event's menu, #emerald): ended");
+        } else {
+            LOG_INFO(Core, "coop: pause tab: the Key Items open performance (an event's menu, #emerald): step {} of {} "
+                           "(strip reveal {}, Key Items running it {}, world runs {}, event {})",
+                     step, CoopPauseTab::kPerformanceDone,
+                     Read<std::uint8_t>(screen + CoopPauseTab::kStripRevealBegun) != 0 ? "begun" : "not begun",
+                     pouch != 0 && Read<std::uint8_t>(pouch + CoopPauseTab::kPouchReady) == 1 ? "yes" : "no",
+                     CoopPauseWorld::WorldRuns() ? "yes" : "no", EventNow() ? "yes" : "no");
+        }
+        break;
+    case CoopPauseTab::PerformanceAct::kUnstick: {
+        const std::int32_t done = CoopPauseTab::kPerformanceDone;
+        const bool wrote = pouch != 0 && CoopRuntime::Write(pouch + CoopPauseTab::kPouchStep, &done, sizeof done);
+        LOG_INFO(Core, "coop: pause tab: the Key Items open performance (#emerald): step {} unchanged for {} s and B or "
+                       "A pressed: {}",
+                 step, CoopPauseTab::kPerformanceStuckMs / 1000,
+                 wrote ? "set to 6, the game's own end of it (B or A closes the menu now)" : "not written");
+        break;
+    }
+    case CoopPauseTab::PerformanceAct::kNone: break;
+    }
+}
 // Customize Link with Character Select in the game: its screen is the home of Link's look, so on to the Characters tab
 // (row 288: its layouts not in the game: no hop, the chat says why). Not under g_mutex.
 void HopToCharacters() {
@@ -2862,6 +2935,7 @@ void HopToCharacters() {
         return;
     }
     std::lock_guard lock(g_mutex);
+    if (g_hop_on.load()) return;   // (one runs: nothing new over it)
     g_hop = {};
     g_hop_on = true;
     LOG_INFO(Core, "coop: pause tab: Customize Link: on to the Characters tab (Character Select's Customize screen)");
@@ -3519,6 +3593,7 @@ void OnScreen(void* ctx, std::uint64_t screen) noexcept {
         }   // (most updates: the HUD's and the other screens', once a frame each)
         if (f.kind == Kind::kStrip) {   // (row 199: any thread may ask whether the menu is up, GameMenuUp)
             g_strip_state = Read<std::uint8_t>(screen + kScreenState);
+            WatchOpenPerformance(screen, g_strip_state.load());   // (fix-emerald-menu-stuck-0141)
             g_strip_seen_ms = NowMs();
             g_strip_seen_present = CoopFresh::Presents();
         }
@@ -3601,17 +3676,20 @@ void OnScreen(void* ctx, std::uint64_t screen) noexcept {
                 else MinusNativeWatch(NowMs());
                 minus_tab = g_page.MinusTab(), minus_decide = g_page.TakeMinusDecide();
                 if (const char* sound = g_page.TakeStripSound()) {   // (row 424: each sound on the screen that knows it)
-                    if (CoopMenuNav::SoundOn(CoopMenuNav::SoundScreen::kStrip, sound) != nullptr) {
-                        PlaySound(ctx, screen, CoopMenuNav::SoundScreen::kStrip, sound);
-                    } else {
-                        PlaySound(ctx, PagesSoundScreen(), CoopMenuNav::SoundScreen::kPages, sound);
-                    }
+                    const bool strip = CoopMenuNav::SoundOn(CoopMenuNav::SoundScreen::kStrip, sound) != nullptr;
+                    const auto got = strip ? PlaySound(ctx, screen, CoopMenuNav::SoundScreen::kStrip, sound)
+                                           : PlaySound(ctx, PagesSoundScreen(), CoopMenuNav::SoundScreen::kPages, sound);
+                    // (row 777: no game call ran, so nothing played: kept for the strip's next update, not lost)
+                    if (got == CoopModScreens::Sound::kNoCall) g_page.KeepStripSound(sound);
                 }
                 // (row 424 review: the module's own presses, the - menu's typing keys (tree_keys, lobby_keys) and a
                 // refused A on System's button: Page::Sound queues them for the + pages' update, which does not come
                 // while the - menu shows; played here on the + pages' screen instead)
                 if (const char* sound = g_page.TakePagesSound()) {
-                    PlaySound(ctx, PagesSoundScreen(), CoopMenuNav::SoundScreen::kPages, sound);
+                    if (PlaySound(ctx, PagesSoundScreen(), CoopMenuNav::SoundScreen::kPages, sound) ==
+                        CoopModScreens::Sound::kNoCall) {
+                        g_page.KeepPagesSound(sound);
+                    }
                 }
             }
             if (f.kind == Kind::kPages && calls) SystemButtons(ctx);
@@ -3621,7 +3699,9 @@ void OnScreen(void* ctx, std::uint64_t screen) noexcept {
             // (the menu sounds of the presses the module took: the game starts none for them)
             if (ctx != nullptr && CanCall() && f.kind == Kind::kPages) {
                 if (const char* sound = g_page.TakePagesSound()) {
-                    PlaySound(ctx, screen, CoopMenuNav::SoundScreen::kPages, sound);
+                    if (PlaySound(ctx, screen, CoopMenuNav::SoundScreen::kPages, sound) == CoopModScreens::Sound::kNoCall) {
+                        g_page.KeepPagesSound(sound);
+                    }
                 }
             }
         }
@@ -3651,6 +3731,12 @@ void OnScreen(void* ctx, std::uint64_t screen) noexcept {
     } catch (...) {
         // (a log line or a look lost is all: the game's update goes on)
     }
+}
+
+// A run's pad read for CoopNavLock (its edges logged): true while the player's input is held.
+static bool NavStep(CoopNavLock::Run r, bool on, std::uint64_t player) {
+    return CoopNavLock::Step(r, on, player, CoopGameClock::NowMs(),
+                             [](const std::string& line) { LOG_INFO(Core, "{}", line); });
 }
 
 // One pad read of the way back to the title (ToTitle): the buttons the game gets (the player's wait), or kNoStep when
@@ -3731,11 +3817,13 @@ constexpr CoopMenuNav::StickBits kDpadDirBits{kPadUp, kPadDown, kPadLeft, kPadRi
 
 std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
     try {
+        NotePerformancePress(buttons);   // (fix-emerald-menu-stuck-0141: the pad as read, before any of ours)
         std::uint64_t in = buttons;
         if (stick != nullptr) {   // (the left stick as our rows' directions; nn::hid: y up)
             in |= g_stick_dirs.Bits(stick[0], stick[1], kStickDirBits);
         }
         if (std::uint64_t snail = 0; SnailPad(in, &snail)) {   // (Character Select's Customize screen)
+            g_tree_ms = 0;   // (L6: no - menu tree on that screen)
             // (his screen moves on the d-pad's presses, which the driver follows (a repeat given as a press again):
             // the stick's are given as the d-pad's and its axes kept from the game, or his screen walked the axes at
             // its own stick speed beside the driver's marker. The right stick stays: it turns Link)
@@ -3744,6 +3832,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                    CoopMenuNav::StickAsDpad(snail, kStickDirBits, kDpadDirBits);
         }
         bool typing = false;
+        bool nav_held = false;   // (a run of ours presses the game's menu: CoopNavLock)
         std::uint64_t out = 0;
         std::string new_password, new_relay;
         int new_port = 0;
@@ -3767,15 +3856,18 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
         // (Customize Link: a shield's part picked, Link turns his back, where the shield is)
         g_model_back = g_menu_open.load() == 0 && mv.selected >= 0 &&
                        MenuHeadingOf(mv, mv.selected).find("Shield") != std::string::npos;
-        if (const int phase = g_to_title.load(); phase != 0) {
+        {
             std::uint64_t steps = kNoStep;
-            {
+            if (const int phase = g_to_title.load(); phase != 0) {
                 std::lock_guard lock(g_mutex);
                 steps = ToTitleStep(phase);
             }
+            // (CoopNavLock: held while it presses; its event-held wait (kNoStep) gives the player the pad: a talk
+            // waits for their A)
+            const bool held = NavStep(CoopNavLock::kToTitle, steps != kNoStep, buttons);
             if (steps != kNoStep) {
                 FollowMenu();   // (Settings and look shut on the way: co-op's menu's page with it)
-                return steps;
+                return held ? CoopNavLock::Locked(steps, stick) : steps | buttons;   // (past the cap: the player's too)
             }
         }
         {
@@ -3954,8 +4046,12 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                     g_live_poke = true;
                 }
             }
+            // (the hop's and F6's runs: while one runs the game and our page get its taps only, no stick (CoopNavLock);
+            // nav_held keeps the sticks off below)
+            if (NavStep(CoopNavLock::kCharacters, g_hop_on.load(), buttons)) in = 0, nav_held = true;
             {   // F6: the - menu on our Multiplayer tab, Players view (coop_players_open.h): the game's own Minus, R, L
                 std::lock_guard players_lock(g_players_mutex);
+                if (NavStep(CoopNavLock::kPlayers, g_players_run.On(), buttons)) in = 0, nav_held = true;
                 if (g_players_run.On()) {
                     CoopPlayersOpen::Seen seen;
                     seen.strip_open = g_page.MinusStripOpen();
@@ -4041,6 +4137,17 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
             const bool minus_ours = g_page.MinusTab() >= 0;   // (before the pad: an L off our first tab is the game's)
             out = g_page.OnPad(in, NowMs());
             minus_tab = g_page.MinusTab();
+            {   // design-host-approval-unanswered P2: the - menu opened while a player asks to join (only the host's game
+                // has open knocks, CoopLobby::Asking): it shows the Lobby tab's Let in page, at once when the menu opens on
+                // one of our tabs, else when L / R first reaches one (the want, as Your game's row's, kWantMs)
+                static bool strip_was = false;
+                const bool strip_now = g_page.MinusStripOpen();
+                if (strip_now && !strip_was && !CoopLobby::Asking().empty()) {
+                    WantLobby(2, NowMs());
+                    LOG_INFO(Core, "coop: pause tab: the - menu opened with a player asking to join: the Lobby's Let in page");
+                }
+                strip_was = strip_now;
+            }
             if (CharactersHeld()) {   // (row 288: no L of the game's on Key Items, where it opens the Characters page)
                 bool held = false;
                 out = CoopPauseTab::CharactersHoldPad(g_characters_hold, g_page.MinusStripOpen(),
@@ -4060,6 +4167,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                     std::lock_guard want_lock(g_lobby_want_mutex);
                     want = g_lobby_want.Take(true, NowMs());
                 }
+                if (want == 2 && CoopLobby::Asking().empty()) want = 0;   // (answered meanwhile: no empty Let in page)
                 if (want != 0) {
                     g_lobby_open = want;   // (LobbyFollow opens its page once the tab shows)
                     if (minus_tab != static_cast<int>(MinusPage::kLobby)) {
@@ -4117,6 +4225,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
         if (stick != nullptr && minus_tab >= 0 && g_page.MinusStripOpen()) {
             stick[0] = 0, stick[1] = 0, stick[2] = 0, stick[3] = 0;
         }
+        if (nav_held) (void)CoopNavLock::Locked(0, stick);   // (F6's run or the hop: no stick)
         if (new_port != 0) {   // (the port typed on the details' Port line: saved, and hosting again on it)
             const bool taken = new_port > 0 && CoopPause::SetHostPort(new_port);
             LOG_INFO(Core, "coop: pause tab: a port typed: {}", taken ? std::to_string(new_port) : std::string("not a port (1 to 65535)"));
@@ -4181,7 +4290,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
         }
         if (!minus_mods) FollowMods(false);
         const bool tree_now = minus_tab == static_cast<int>(MinusPage::kMultiplayer);
-        if (tree_now) g_tree_ms = NowMs();
+        g_tree_ms = TreeSeenStamp(tree_now, NowMs());   // (L6: 0 once the tree is gone, not 500 ms later)
         FollowMenu(tree_now);
         for (const MenuEvent& e : menu_events) CoopPause::NativeInput(e.event, e.arg, e.arg2);
         for (const std::uint32_t k : menu_keys) CoopPause::Key(k, false);
@@ -4274,7 +4383,7 @@ void SetFreePlay(bool free_play) noexcept {
 
 bool ShowLobby(bool let_in) noexcept {
     // (the tree shown at the pad's last reads: the - menu's Multiplayer tab is up; else the caller says where)
-    if (NowMs() - g_tree_ms.load() > 500) return false;
+    if (!TreeSeenUp(g_tree_ms.load(), NowMs())) return false;   // (L6: the caller's note says where the Lobby is)
     WantLobby(let_in ? 2 : 1, NowMs());   // (L6: kept until our tabs show, CoopLobbyTab::Want)
     g_live_poke = true;
     return true;

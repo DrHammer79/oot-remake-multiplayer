@@ -4,6 +4,7 @@
 #include "coop_heroes_villains_game.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -73,11 +74,17 @@ struct Shared {
     std::deque<proto::PossessState> in;                            // POSSESS_STATEs for the caller
     std::deque<std::variant<proto::PossessAsk, proto::PossessState>> out;  // for the frame to send
     hp::LastHit last_hit;
+    std::vector<std::string> lines;  // -> our chat
 };
 
 Shared& TheShared() {
     static Shared s;
     return s;
+}
+
+std::atomic<std::uint64_t>& HeldStore() {
+    static std::atomic<std::uint64_t> a{0};
+    return a;
 }
 
 void Send(std::variant<proto::PossessAsk, proto::PossessState> m) {
@@ -88,6 +95,13 @@ void Send(std::variant<proto::PossessAsk, proto::PossessState> m) {
 
 class Possession {
 public:
+    // The enemy we hold hidden under our form (0: none, or its form died and it is to be killed).
+    std::uint64_t HeldActor() const {
+        const bool holding = state_ == State::hiding || state_ == State::possessing || state_ == State::carrying ||
+                             state_ == State::placing;
+        return taken_ && holding && !taken_->died && !release_sent_ ? taken_->actor : 0;
+    }
+
     std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
                                          std::uint64_t main) {
         if (after_call) {
@@ -118,13 +132,20 @@ public:
             return Idle(guest, enemies, link, now, main);
         case State::possessing:
             return Possessing(guest, enemies, link, now, main);
+        case State::layering:  // (a chain cut short by the call cap)
+            // Always through Possessing: its ActorPresent check runs first (an enemy that unloaded in between resets
+            // the chain: no setter call on freed bodies), then Layers resumes a cut give-back (BackPending) or asks
+            // an Off chain again from the bodies read.
+            carried_.FrameCut();
+            state_ = State::possessing;
+            return Possessing(guest, enemies, link, now, main);
         default:
             return std::nullopt;
         }
     }
 
 private:
-    enum class State : std::uint8_t { idle, hiding, possessing, carrying, placing, resuming, copy };
+    enum class State : std::uint8_t { idle, hiding, possessing, carrying, layering, placing, resuming, copy };
     struct Taken {
         proto::ObjectId id;
         std::uint64_t actor = 0;
@@ -154,21 +175,29 @@ private:
         case hp::Act::take:
             go_ = true;  // (Idle hides it)
             break;
-        case hp::Act::refused:
-            Say("take of " + (asked_ ? asked_->name : std::string("?")) + " refused (reason " +
-                std::to_string(static_cast<int>(m.reason)) + ")");
+        case hp::Act::refused: {
+            const std::string name = asked_ ? asked_->name : std::string("?");
+            Say("take of " + name + " refused (reason " + std::to_string(static_cast<int>(m.reason)) + ": " +
+                hp::ReasonText(m.reason) + ")");
+            {
+                Shared& s = TheShared();
+                std::lock_guard lock(s.mutex);
+                if (s.lines.size() < 8) s.lines.push_back(hp::RefusedLine(name, m.reason, m.cooldown_tenths));
+            }
             asked_.reset();
             state_ = State::idle;
             quiet_until_ms_ = now + std::max<std::uint64_t>(kAfterMs, m.cooldown_tenths * 100ull);
             touch_.Reset();
             break;
+        }
         case hp::Act::end:
             if (release_sent_) {  // our own end, confirmed
                 release_sent_ = false;
                 taken_.reset();
                 break;
             }
-            Say("the server ended our possession (reason " + std::to_string(static_cast<int>(m.reason)) + ")");
+            Say("the server ended our possession (reason " + std::to_string(static_cast<int>(m.reason)) + ": " +
+                hp::ReasonText(m.reason) + ")");
             taken_->server_ended = true;
             CoopEnemyFormsGame::EndForm();
             break;
@@ -293,18 +322,20 @@ private:
         }
         if (asked_ && now - asked_->since_ms > kAskWaitMs) asked_.reset();
         if (asked_) return std::nullopt;
-        const Seen* touching = nullptr;
-        for (const Seen& e : enemies) {
-            const ef::Kind* kind = nullptr;
-            for (const ef::Kind& k : ef::kKinds) {
-                if (k.enemy == e.name) kind = &k;
-            }
-            if (kind != nullptr && e.id && e.life > 0 && hv::Touching(*link, e.at, kind->camera_radius_m)) {
-                touching = &e;
-                break;
-            }
-        }
-        const auto fired = touch_.Step(touching ? std::optional<std::uint64_t>(touching->actor) : std::nullopt, now);
+        // (fix-pr-433-on-top: another touched enemy goes before the one a form just gave back, hv::PickTouched)
+        bool spared_touched = false;
+        const Seen* touching = hv::PickTouched(
+            enemies, touch_.Spared(),
+            [&](const Seen& e) {
+                const ef::Kind* kind = nullptr;
+                for (const ef::Kind& k : ef::kKinds) {
+                    if (k.enemy == e.name) kind = &k;
+                }
+                return kind != nullptr && e.id && e.life > 0 && hv::Touching(*link, e.at, kind->camera_radius_m);
+            },
+            [](const Seen& e) { return e.actor; }, &spared_touched);
+        const auto fired = touch_.Step(touching ? std::optional<std::uint64_t>(touching->actor) : std::nullopt, now,
+                                       spared_touched);
         if (!fired) {
             return std::nullopt;
         }
@@ -359,13 +390,14 @@ private:
         Taken& t = *taken_;
         const bool started = CoopEnemyFormsGame::OurFormStarted();
         if (started) t.form_seen = true;
-        if (link) t.form_at = *link;  // (our Link is carried on the form's place while it is on)
+        t.form_at = hp::FormPlace(t.form_at, link, t.form_seen);
         if (started && CoopEnemyFormsGame::OurFormDied() && !t.died) {
             t.died = true;
             Say("form died: " + t.name + " is killed where the form stood");
         }
         if (!CoopFairy::ActorPresent(guest, t.actor)) {
             Say(t.name + " is gone (unloaded or deleted): the possession ends");
+            carried_.Reset();  // (its bodies went with it)
             CoopEnemyFormsGame::EndForm();
             Finish(now);
             return std::nullopt;
@@ -374,14 +406,23 @@ private:
         for (const Seen& e : enemies) {
             if (e.actor == t.actor) seen = e;
         }
-        if (started && seen && hv::NeedsCarry(seen->at, t.form_at)) {
-            if (auto c = Place(guest, t.actor, seen->at, t.form_at, main)) {
+        // fix-form-floor (hp::CarriedBodies): while the form is on, the enemy carried inside it touches neither the
+        // form nor our hidden Link; at the end its masks go back (the frame before the put-back).
+        if (started || carried_.Kept() || carried_.BackPending()) {
+            if (auto c = Layers(guest, t.actor, started, main)) {
+                return c;
+            }
+        }
+        // (held above the form, out of its attacks' reach: hv::HeldPlace)
+        if (started && seen && hv::NeedsCarry(seen->at, hv::HeldPlace(t.form_at))) {
+            if (auto c = Place(guest, t.actor, seen->at, hv::HeldPlace(t.form_at), main)) {
                 state_ = State::carrying;
                 return c;
             }
         }
         if (!t.form_seen && now - t.since_ms > kFormWaitMs) {
             Say("the Villain form did not start in 5 s: " + t.name + " is put back");
+            CoopEnemyFormsGame::EndForm();  // (its start ask taken back: no late form after the put-back)
         } else if (started || !t.form_seen) {
             return std::nullopt;
         } else {
@@ -394,6 +435,50 @@ private:
             }
         }
         return Resume(main);
+    }
+
+    // The enemy's entity layer calls this frame (hp::CarriedBodies), chained through Answer (State::layering).
+    std::optional<CoopPuppet::Call> Layers(CoopPuppet::Guest& guest, std::uint64_t actor, bool carried,
+                                           std::uint64_t main) {
+        const bool resumed = carried_.BackPending();
+        std::size_t entities = 0;
+        bool controller = false;
+        const auto bodies = CoopFormAnchor::Anchor::BodiesWithControllerOf(guest, actor, &entities, &controller);
+        if (carried && !diag_said_) {  // (once a possession: what was read, even when nothing is to be turned off)
+            diag_said_ = true;
+            std::string masks;
+            for (const auto& b : bodies) {
+                char buf[40];
+                std::snprintf(buf, sizeof buf, " %llx%s", static_cast<unsigned long long>(b.mask),
+                              b.settled ? "" : "(pending)");
+                masks += buf;
+            }
+            Say("the carried enemy's bodies read: " + std::to_string(entities) + " entity, controller " +
+                (controller ? "yes" : "no or listed") + ", masks" + (masks.empty() ? " none" : masks));
+        }
+        const std::size_t n = carried_.Begin(carried, bodies);
+        if (n == 0) return std::nullopt;
+        if (!resumed && layers_said_ != carried) {  // (once each way a possession)
+            layers_said_ = carried;
+            Say(std::string(carried ? "the carried enemy's bodies off the form's layers (" : "its layers back (") +
+                std::to_string(n) + " bodies)");
+        }
+        state_ = State::layering;
+        return NextLayer(main);
+    }
+
+    // The next call of the chain; it is popped in Answer, once made (a call the cap cut off is still there).
+    std::optional<CoopPuppet::Call> NextLayer(std::uint64_t main) {
+        const auto set = carried_.Next();
+        if (!set) {
+            state_ = State::possessing;
+            return std::nullopt;
+        }
+        CoopPuppet::Call c;
+        c.function = main + CoopFormAnchor::addr::kLayerMaskSetter;
+        c.x[0] = set->first;
+        c.x[1] = set->second;
+        return c;
     }
 
     std::optional<CoopPuppet::Call> Resume(std::uint64_t main) {
@@ -424,6 +509,9 @@ private:
         case State::carrying:
             state_ = State::possessing;
             return std::nullopt;
+        case State::layering:
+            carried_.Done();
+            return NextLayer(main);
         case State::placing:
             return Resume(main);
         case State::resuming: {
@@ -444,6 +532,7 @@ private:
 
     void Finish(std::uint64_t now) {
         Taken& t = *taken_;
+        const std::uint64_t given_back = t.actor;  // (t goes with taken_ below)
         if (!t.server_ended) {
             std::uint8_t killer = 0;
             {
@@ -462,11 +551,17 @@ private:
             taken_.reset();
         }
         state_ = State::idle;
+        carried_.Reset();
+        layers_said_.reset();
+        diag_said_ = false;
         quiet_until_ms_ = now + kAfterMs;
-        touch_.Reset();
+        touch_.Spare(given_back);  // (fix-spirit-flight: not taken again until the spirit has left it once)
     }
 
     State state_ = State::idle;
+    hp::CarriedBodies carried_;  // fix-form-floor: the possessed enemy's entity layers while carried in the form
+    std::optional<bool> layers_said_;
+    bool diag_said_ = false;
     State copy_return_ = State::idle;
     std::optional<Taken> asked_;
     std::optional<Taken> taken_;
@@ -501,7 +596,9 @@ void NoteEnemies(std::uint64_t main, std::vector<Seen> enemies, const std::array
                 main = s.main;
             }
             if (main == 0) return std::optional<CoopPuppet::Call>{};
-            return ThePossession().Next(guest, after_call, result, main);
+            auto call = ThePossession().Next(guest, after_call, result, main);
+            HeldStore().store(ThePossession().HeldActor(), std::memory_order_relaxed);
+            return call;
         });
         return true;
     }();
@@ -539,6 +636,18 @@ void Frame(coop::host::Session* session) {
             return std::visit([&client](const auto& v) { return client.send(v); }, m);
         });
     }
+}
+
+std::vector<std::string> TakeLines() {
+    std::vector<std::string> out;
+    Shared& s = TheShared();
+    std::lock_guard lock(s.mutex);
+    out.swap(s.lines);
+    return out;
+}
+
+std::uint64_t HeldActor() noexcept {
+    return HeldStore().load(std::memory_order_relaxed);
 }
 
 void NoteFormHit(std::uint8_t player) noexcept {

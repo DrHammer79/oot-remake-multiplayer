@@ -216,7 +216,8 @@ int run_relay(const coop::server::CommandLine& line, const std::string& key) {
       last_note = now;
       const RelayStats& s = relay.relay().stats();
       const bool asked = s.lookups_ok != shown.lookups_ok || s.lookups_wrong != shown.lookups_wrong ||
-                         s.lookups_limited != shown.lookups_limited || s.lookups_full != shown.lookups_full;
+                         s.lookups_limited != shown.lookups_limited || s.lookups_full != shown.lookups_full ||
+                         s.flows_full != shown.flows_full;
       if (s.to_host != shown.to_host || s.to_guest != shown.to_guest || asked) {
         // (the lookups too: a guest whose code or room was wrong shows here, not only when the relay stops)
         say("relay: " + std::to_string(relay.relay().sessions()) + " host(s), " +
@@ -224,7 +225,8 @@ int run_relay(const coop::server::CommandLine& line, const std::string& key) {
             " to hosts, " + std::to_string(s.to_guest) + " to guests; turned away " +
             std::to_string(s.not_let_in) + " without a code; codes right " + std::to_string(s.lookups_ok) +
             ", wrong " + std::to_string(s.lookups_wrong) + ", over the limit " + std::to_string(s.lookups_limited) +
-            ", host full " + std::to_string(s.lookups_full));
+            ", host full " + std::to_string(s.lookups_full) + "; guest flows not taken (host full) " +
+            std::to_string(s.flows_full));
         shown = s;
       }
     }
@@ -233,7 +235,8 @@ int run_relay(const coop::server::CommandLine& line, const std::string& key) {
   const RelayStats& s = relay.relay().stats();
   say("relay stopping; forwarded " + std::to_string(s.to_host) + " to hosts, " + std::to_string(s.to_guest) +
       " to guests; codes right " + std::to_string(s.lookups_ok) + ", wrong " + std::to_string(s.lookups_wrong) +
-      ", over the limit " + std::to_string(s.lookups_limited) + ", host full " + std::to_string(s.lookups_full));
+      ", over the limit " + std::to_string(s.lookups_limited) + ", host full " + std::to_string(s.lookups_full) +
+      "; guest flows not taken (host full) " + std::to_string(s.flows_full));
   return 0;
 }
 

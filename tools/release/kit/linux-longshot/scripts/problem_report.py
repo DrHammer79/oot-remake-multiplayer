@@ -25,6 +25,7 @@ Files (data/logs): problem-reports.json (local reports' answer, sessions read, p
 
 import calendar
 import threading
+import collections
 import hashlib
 import io
 import ipaddress
@@ -60,12 +61,36 @@ PROBLEM_LINE = re.compile(
 PROBLEM_ROUTINE = re.compile(
     r"coop: host: boss fight: .* owner changes \d+ \(|coop: pose: |coop: actors: in \d+ s|invite code is made|camera lost, markers off|"
     r"coop: flags: (by the game's events|native)|so far; |coop: objects: list head|/s.*/s|"
-    r"coop: flags: traffic:|coop: host: (stopping; relayed|flags relayed)|coop: event run: .*non-member pauses? refused|the first non-member pause refused|coop: bosses: (boss )?shots?:|coop: objects: copies: \d+ own plays refused|coop: pvp native: (?!the client refused)|coop: pvp stun: ended|coop: drops: .*unloaded here, not taken|server refused: server full|server the host ended the session|coop: actors: '.*' not made: a copy enemy's own shot|coop: save: our game's gate took the autosave ask( \(an earlier ask was still marked\))? after 0 refusals|coop: stuck load: it ended after all|coop: title: a load never ended last time|coop: puppet: P\d+ real Player's poses, last \d+ frames: .*\b0 refused\b|coop: host: refused a connection, reason (?:6|11)\b|coop: host: refused a connection, reason \d+: the host left before answering|a load window open for \d+ s(?=.*title menu up: (?!no))|CRASH:\s+(?:x\d+\b|\[x\d+)|coop: host: UPnP: could not remove the forward of UDP port \d+: the router drops it by itself|local co-op: launcher: \d+ started, \d+ ran already, 0 did not start; [^:]*\blost \[\], [^:]*$|coop: lift: P\d+'s copy is left to our Link's lift \(.*\), not asked: asked already in this lift|coop: drops: .* lost, actor deleted|coop: puppet: P\d+: create refused \d+ times; trying again every 5 s|coop: hearts: save check: .*-> refused: a (?:randomizer seed|mod's saved values list) is served|coop: multiplayer tab: host: a pasted answer code was not taken: (?!.*could not be used)|coop: puppet: P\d+ lift: our Link's lift would take it, but its game is known to refuse \(.*\): not left to the game, placed again|coop: puppet: P\d+.s real Player is taken out from under our thrown Link|coop: drops: .*, actor kept|coop: puppet: P\d+: Ocarina module 0x|worn again \(gear-refused-0130\)|coop: world: .*sign word .* not written: holds .*\(a pointer or two floats\)|coop: frame: \d+ of \d+ calls of our frame work took over| frame: [\d.]+ ms ours=[\d.]+ ms top=|coop: world: .*: the mover's break came: ours not sent|coop: teleport: .* asked to come here: refused(?: \(off\)|, reason [123]\b)|coop: host: UPnP: the router refused to forward UDP port \d+|coop: flags: count 0x[0-9a-f]+ \+\d+ here was a pickup another player had taken|coop: scrubs: .* hit by another game's hit given here: not sent back|coop: boss: Dm_\w+_BossOut: our game asked it again, not taken .*\(one per game\)|coop: boss: our boss left its pre-battle phase or lost life here|coop: native player: P\d+'s copy's own PreAbyss .*its player's game judges its fall|coop: host: player \d+: \d+ flag change\(s\) refused just after the host's save load|coop: seed gate: the host's game refused this one for the randomizer seed|coop: flags: reward .* got here while another player's copy of the same reward had come: put back, not sent|coop: drops: .* listed again but taken or lost meanwhile: deleted", re.I)
+    r"coop: flags: traffic:|coop: host: (stopping; relayed|flags relayed)|coop: event run: .*non-member pauses? refused|the first non-member pause refused|coop: bosses: (boss )?shots?:|coop: objects: copies: \d+ own plays refused|coop: pvp native: (?!the client refused)|coop: pvp stun: (?:ended|our Link plays )|coop: drops: .*unloaded here, not taken|server refused: server full|server the host ended the session|coop: actors: '.*' not made: a copy enemy's own shot|coop: save: our game's gate took the autosave ask( \(an earlier ask was still marked\))? after 0 refusals|coop: stuck load: it ended after all|coop: title: a load never ended last time|coop: puppet: P\d+ real Player's poses, last \d+ frames: .*\b0 refused\b|coop: host: refused a connection, reason (?:6|11)\b|coop: host: refused a connection, reason \d+: the host left before answering|a load window open for \d+ s(?=.*title menu up: (?!no))|CRASH:\s+(?:x\d+\b|\[x\d+)|coop: host: UPnP: could not remove the forward of UDP port \d+: the router drops it by itself|local co-op: launcher: \d+ started, \d+ ran already, 0 did not start; [^:]*\blost \[\], [^:]*$|coop: lift: P\d+'s copy is left to our Link's lift \(.*\), not asked: asked already in this lift|coop: drops: .* lost, actor deleted|coop: puppet: P\d+: create refused \d+ times; trying again every 5 s|coop: hearts: save check: .*-> refused: a (?:randomizer seed|mod's saved values list) is served|coop: multiplayer tab: host: a pasted answer code was not taken: (?!.*could not be used)|coop: puppet: P\d+ lift: our Link's lift would take it, but its game is known to refuse \(.*\): not left to the game, placed again|coop: puppet: P\d+.s real Player is taken out from under our thrown Link|coop: drops: .*, actor kept|coop: puppet: P\d+: Ocarina module 0x|worn again \(gear-refused-0130\)|coop: world: .*sign word .* not written: holds .*\(a pointer or two floats\)|coop: frame: \d+ of \d+ calls of our frame work took over| frame: [\d.]+ ms ours=[\d.]+ ms top=|coop: world: .*: the mover's break came: ours not sent|coop: teleport: .* asked to come here: refused(?: \(off\)|, reason [123]\b)|coop: host: UPnP: the router refused to forward UDP port \d+|coop: flags: count 0x[0-9a-f]+ \+\d+ here was a pickup another player had taken|coop: scrubs: .* hit by another game's hit given here: not sent back|coop: boss: Dm_\w+_BossOut: our game asked it again, not taken .*\(one per game\)|coop: boss: our boss left its pre-battle phase or lost life here|coop: native player: P\d+'s copy's own PreAbyss .*its player's game judges its fall|coop: host: player \d+: \d+ flag change\(s\) refused just after the host's save load|coop: seed gate: the host's game refused this one for the randomizer seed|coop: flags: reward .* got here while another player's copy of the same reward had come: put back, not sent|coop: drops: .* listed again but taken or lost meanwhile: deleted|coop: save: player \d+ asked for our save again within 10 s: ignored|coop: lift probe: the manager refused our Link's request|coop: bosses: .*: copy key .* \(0x[0-9a-f]+\): \d+ put back, 0 refused|coop: world: .*: another game's life 0 not written: our Link moves it|coop: save: our game's gate refused the autosave ask \((?:step 3, )?its cooldown after a save, \+0x15c = [\d.]+\): asked again every|server refused: the host restarted its server \(it has a new join password now\)|coop: server refused: the host took you out of the game|coop: save: the host's save not written: this game uses its own saves \(|coop: refused\s*$|coop: cutscene: our game started the story cutscene .*: not sent|coop: save: resync from host: refused \(not a guest in a session|coop: host: refused a connection, reason 4\s*$|coop: hearts: save check: MaxLife (?P<ml>\d+) expected (?P=ml)\b.*refused: no one-time list|coop: sound count |the owner's move was not taken by the game \(3: its slot had taken a request this frame\)|Multiplayer page says: Turned away: wrong protocol version|the join was turned away \(wrong protocol version\)|server refused: wrong protocol version|(?:server refused: |Multiplayer page says: Turned away: |the join was turned away \()the host plays another randomizer seed than this game", re.I)
+# CONTEXT lines (filter-13): a notice the player already reads in the game. Never a report by itself and not counted, but
+# kept in the text of a report sent for other lines (it explains stale-pack lines). PAIR lines: a problem only when the
+# same report also has PAIR_NEEDS (the create's abandon line); alone they are routine.
+PROBLEM_CONTEXT = re.compile(r"warning: coop: the game was not started with Start Squadala")
+PROBLEM_PAIR = re.compile(r"coop: puppet: P\d+: request 0x\w+ in handle slot 0x\w+ timed out before it gave an actor")
+PROBLEM_PAIR_NEEDS = "its create timed out"
+# CENSUS lines (flag census, design-flag-census-0142): the flags the game wrote that no list of ours has. Never a problem
+# and not counted; in a report sent for other lines they are its last section, "Flags no list has", uncut to 1000.
+PROBLEM_CENSUS = "coop: flags: census: "
+PROBLEM_CENSUS_CUT = 1000
+# A start merge that failed or timed out: the report keeps the last PROBLEM_MERGE_KEPT lines of the tool's own output
+# before it (context: in the text, not counted).
+PROBLEM_MERGE_END = re.compile(r"coop: merge: (?:ended with \d+ after|did not end in \d+ ms|could not be started)")
+PROBLEM_MERGE_FAILED = re.compile(r"coop: merge: (?:ended with [1-9]\d* after|did not end in \d+ ms \(timed out\))")
+PROBLEM_MERGE_KEPT = 5
 # The multiplayer tab's lock line: not a line of its own, one line with the largest N from 150 ms
+# The module's own start line ("coop: build v0.14.1, protocol 25"): which module made a session (player text: untrusted).
+PROBLEM_MODULE = re.compile(r"coop: build ([A-Za-z0-9._+-]{1,40}), protocol (\d{1,4})\b")
+SESSIONS_LISTED = 20
+# (crash-context: a run that ended in a CRASH record brings its last coop: lines before the CRASH line, not counted: the
+# newest CRASH_TAIL_RUNS crashed runs of one report)
+CRASH_TAIL_LINES = 30
+CRASH_TAIL_RUNS = 3
+CRASH_TAIL_HEADING = f"Before the crash (the last {CRASH_TAIL_LINES} coop: lines of each crashed run, not counted):"
 PROBLEM_LOCK = re.compile(r"multiplayer tab: the menu's lock (?:held|waited) (\d+) ms")
 PROBLEM_LOCK_MIN = 150
 NAME_AT = re.compile(r"player \d+ (?:joined|left): (?P<a>[^(]+?)(?= \(|$)|player \d+ '(?P<b>[^']+)'|"
-                     r"Mods: player \d+ \((?P<c>[^)]+)\)|name '(?P<d>[^']+)'")
+                     r"Mods: player \d+ \((?P<c>[^)]+)\)|name '(?P<d>[^']+)'|"
+                     r"join_lan: joining (?P<e>.+?)'s game on this network")
 FILE_EXT = re.compile(r"^(?i:exe|dll|txt|log|ini|json|zip|cpp|hpp|h|ps1|cmd|bat|pak|sav|bin|png|dds|cfg|toml|md|nup|pdb|so|sh|py)$")
 ZIPS_KEPT = 10
 SEND_ASK_SECONDS = 20
@@ -227,16 +252,32 @@ def protect_names(text, names):
     return text
 
 
-def fingerprint(masked):
+def fingerprint(masked, exact=False):
+    # exact (a census line): its hashes and counts are its content, so only the prefix goes; masked as a problem's,
+    # two census lines naming other flags would share one print and the report would keep only the first.
     s = re.sub(r"^\[[^\]]*\]\s*", "", masked)
-    s = re.sub(r"<([a-z]+)-\d+>", r"<\1>", s)
-    s = re.sub(r"0x[0-9a-fA-F]+|\b[0-9a-f]{8,}\b", "#", s)
-    s = re.sub(r"\d+(\.\d+)?", "#", s)
+    if not exact:
+        s = re.sub(r"<([a-z]+)-\d+>", r"<\1>", s)
+        s = re.sub(r"0x[0-9a-fA-F]+|\b[0-9a-f]{8,}\b", "#", s)
+        s = re.sub(r"\d+(\.\d+)?", "#", s)
     return hashlib.sha1(s.encode("utf-8")).hexdigest()[:16]
 
 
+def line_kind(line):
+    """"" (not a problem), "problem", "context", "pair" (see PROBLEM_CONTEXT) or "census" (PROBLEM_CENSUS)."""
+    if PROBLEM_CENSUS in line:
+        return "census"
+    if not PROBLEM_LINE.search(line) or PROBLEM_ROUTINE.search(line):
+        return ""
+    if PROBLEM_CONTEXT.search(line):
+        return "context"
+    if PROBLEM_PAIR.search(line):
+        return "pair"
+    return "problem"
+
+
 def is_problem(line):
-    return bool(PROBLEM_LINE.search(line)) and not PROBLEM_ROUTINE.search(line)
+    return line_kind(line) == "problem"
 
 
 # --- state ------------------------------------------------------------------------------------------------------------
@@ -328,7 +369,7 @@ def run_key(path):
 
 def add_names(line, names):
     """The players' names a line gives where the module writes a name, added to names."""
-    if "player " in line or "name '" in line:
+    if "player " in line or "name '" in line or "join_lan: joining " in line:
         protect_names(line, names)
 
 
@@ -343,21 +384,37 @@ def log_names(logs, names):
             pass
 
 
-def read_run(path, mask, user, pc, known, names=None):
-    """One session: (key, events), events None for a known session. Players' names are masked once the whole session
+def read_run(path, mask, user, pc, known, names=None, crash_tail=None):
+    """One session: (key, events, module), events None for a known session; module is 'v0.14.1 (protocol 25)' from the
+    module's start line, '' when the log has none (an older module). Players' names are masked once the whole session
     is read, with every name it gave (a problem line before the player's join line too) and those already in names
-    (other sessions read now); the session's names are added to names."""
+    (other sessions read now); the session's names are added to names. crash_tail (a list) gets the masked coop: lines
+    before the session's first CRASH line."""
     names = set() if names is None else names
     key = run_key(path)
     if key in known:
-        return key, None
+        return key, None, ""
+    module = ""
     lines = {}
+    kinds = {}   # line -> "context" / "pair" / "census" (a plain problem is not in it)
     seen_kinds = {}
     lock_max, lock_line = 0, ""
+    merge_tail = []
+    coop_tail = collections.deque(maxlen=CRASH_TAIL_LINES)
+    before_crash = None   # set at the first CRASH line
     with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
             line = line.rstrip("\r\n")
             add_names(line, names)
+            if before_crash is None:
+                if "CRASH:" in line:
+                    before_crash = list(coop_tail)
+                elif "coop:" in line:
+                    coop_tail.append(line)
+            if not module and "coop: build " in line:
+                mm = PROBLEM_MODULE.search(line)
+                if mm:
+                    module = f"{mm.group(1)} (protocol {mm.group(2)})"
             lm = PROBLEM_LOCK.search(line) if "menu's lock" in line else None
             if lm:
                 ms = int(lm.group(1))
@@ -373,9 +430,22 @@ def read_run(path, mask, user, pc, known, names=None):
                     seen_kinds[kind] = t
                     lines[t] = 1
                 continue
-            if not is_problem(line):
+            if "coop: merge: " in line:
+                if PROBLEM_MERGE_END.search(line):
+                    if PROBLEM_MERGE_FAILED.search(line):
+                        for m in merge_tail:
+                            if m not in lines and len(lines) < 20000:
+                                lines[m] = 1
+                                kinds[m] = "context"
+                    merge_tail = []
+                else:
+                    merge_tail = (merge_tail + [line.strip()])[-PROBLEM_MERGE_KEPT:]
+            kind = line_kind(line)
+            if not kind:
                 continue
             t = line.strip()
+            if kind != "problem":
+                kinds[t] = kind
             if t in lines:
                 lines[t] += 1
             elif len(lines) < 20000:
@@ -387,12 +457,17 @@ def read_run(path, mask, user, pc, known, names=None):
         masked = protect_names(protect(t, mask, user, pc), names)
         if has_address(masked):
             continue
-        fp = fingerprint(masked)
+        fp = fingerprint(masked, kinds.get(t) == "census")
         if fp in events:
             events[fp]["count"] += count
         else:
-            events[fp] = {"line": masked[:300], "count": count}
-    return key, events
+            cut = 2000 if "CRASH:" in masked else PROBLEM_CENSUS_CUT if kinds.get(t) == "census" else 300
+            events[fp] = {"line": masked[:cut], "count": count, "kind": kinds.get(t, "problem")}
+    if crash_tail is not None:
+        for t in before_crash or []:
+            masked = protect_names(protect(t.strip(), mask, user, pc), names)
+            crash_tail.append("(a line with an address was left out)" if has_address(masked) else masked[:300])
+    return key, events, module
 
 
 def write_zip(files, out):
@@ -412,20 +487,32 @@ def write_zip(files, out):
 
 
 def installed_time(kit_dir):
-    """When the kit was installed (VERSION.txt's mtime, epoch seconds), or None when unknown."""
+    """When the kit was installed (epoch seconds), or None when unknown: the later of VERSION.txt's mtime and the newest
+    previous/<version>/ folder's. update.sh keeps the release's pack time on VERSION.txt (cp -p) and touches the kept
+    old version's folder at the update."""
     try:
-        return (Path(kit_dir) / "VERSION.txt").stat().st_mtime
+        at = (Path(kit_dir) / "VERSION.txt").stat().st_mtime
     except OSError:
         return None
+    try:
+        for d in (Path(kit_dir) / "previous").iterdir():
+            if d.is_dir() and not d.name.endswith(".part"):
+                at = max(at, d.stat().st_mtime)
+    except OSError:
+        pass
+    return at
 
 
-def new_report(logs, state, out_dir, version="", user="", pc="", names=None, installed=None):
+def new_report(logs, state, out_dir, version="", user="", pc="", names=None, installed=None, crash_tails=None):
     """The new problems of the logs not read before: (zip path, count, text) or None. state is brought up to date;
-    names gets the players' names met (the crash records are masked with them)."""
+    names gets the players' names met (the crash records are masked with them). crash_tails (a list) gets the crashed
+    runs' lines under their heading, also when no report is made (they are then sent with the record)."""
     names = set() if names is None else names
     mask = Mask()
     new = {}
     read = []
+    mods = []   # the module of each session read, in step with read
+    crashed = []   # (session number, lines) of the crashed runs, oldest first
     older = []   # filter-10: sessions last written before the kit was installed: an earlier kit's games, not read
     for log in logs:
         if not os.path.isfile(log):
@@ -439,13 +526,17 @@ def new_report(logs, state, out_dir, version="", user="", pc="", names=None, ins
                     continue
             except OSError:
                 pass
+        tail = []
         try:
-            key, events = read_run(log, mask, user, pc, set(state["runs"]) | set(read), names)
+            key, events, module = read_run(log, mask, user, pc, set(state["runs"]) | set(read), names, tail)
         except OSError:
             continue
         if events is None:
             continue
         read.append(key)
+        mods.append(module)
+        if tail:
+            crashed.append((len(read), tail))
         for fp, e in events.items():
             if fp in state["sent"]:
                 continue
@@ -454,15 +545,37 @@ def new_report(logs, state, out_dir, version="", user="", pc="", names=None, ins
             else:
                 new[fp] = e
     state["runs"] = state["runs"] + older + read
-    if not new:
+    tails = [CRASH_TAIL_HEADING] if crashed else []
+    for session, tail in crashed[-CRASH_TAIL_RUNS:]:
+        tails += [f"Session {session}:"] + ["  " + t for t in tail]
+    if crash_tails is not None:
+        crash_tails += tails
+    # (filter-13: a pair line counts only beside its abandon line; context never counts and is never marked sent)
+    pairs_ok = any(PROBLEM_PAIR_NEEDS in e["line"] for e in new.values() if e.get("kind", "problem") == "problem")
+    shown = {fp: e for fp, e in new.items() if e.get("kind", "problem") != "pair" or pairs_ok}
+    counted = [fp for fp, e in shown.items() if e.get("kind", "problem") not in ("context", "census")]
+    if not counted:
         return None
-    lines = [f"Squadala! problem report: {len(new)} new problem(s) from {len(read)} session(s)",
-             f"Kit: {protect(version, mask, user, pc)}",
+    new = shown
+    lines = [f"Squadala! problem report: {len(counted)} new problem(s) from {len(read)} session(s)",
+             f"Kit at send: {protect(version, mask, user, pc)}",
              "Addresses, names, codes and passwords are masked (as collect-logs masks them). Send with /bugreport.", ""]
     if older:
         lines += [f"{len(older)} older session(s) of an earlier kit not sent.", ""]
-    for e in sorted(new.values(), key=lambda e: -e["count"]):
+    # (the module that made each session: the kit's own version above is only the one at send time)
+    for i, m in enumerate(mods[:SESSIONS_LISTED]):
+        lines.append(f"Session {i + 1}: module {m}" if m else f"Session {i + 1}: module version not in the log")
+    if len(mods) > SESSIONS_LISTED:
+        lines.append(f"... and {len(mods) - SESSIONS_LISTED} more session(s)")
+    if mods:
+        lines.append("")
+    for e in sorted((e for e in new.values() if e.get("kind") != "census"), key=lambda e: -e["count"]):
         lines.append(f"{e['count']}x {e['line']}")
+    census = [e["line"] for e in new.values() if e.get("kind") == "census"]
+    if census:
+        lines += ["", "Flags no list has (the flag census; not problems):"] + census
+    if tails:
+        lines += [""] + tails
     text = "\r\n".join(lines) + "\r\n"
     zip_path = Path(out_dir) / f"coop-report-{time.strftime('%Y%m%d-%H%M%S')}.zip"
     write_zip({"problem-report.txt": text}, zip_path)
@@ -472,9 +585,9 @@ def new_report(logs, state, out_dir, version="", user="", pc="", names=None, ins
         except OSError:
             pass
     today = time.strftime("%Y-%m-%d")
-    for fp in new:
+    for fp in counted:
         state["sent"][fp] = today
-    return zip_path, len(new), text
+    return zip_path, len(counted), text
 
 
 # --- sending ----------------------------------------------------------------------------------------------------------
@@ -828,7 +941,8 @@ def add_report(kit, version="", logs=None, game_dirs=None, user="", pc="", wait=
         ss = read_send_state(kit.send_state)
         names = set()
         installed = installed_time(kit.kit)
-        rep = new_report(logs, rs, kit.logs, version, user, pc, names, installed)
+        tails = []
+        rep = new_report(logs, rs, kit.logs, version, user, pc, names, installed, tails)
         old = []
         crashes = crash_records(game_dirs, ss["crashes"], version, installed, old)
         if old:   # (known from now on: counted in one zip's header at most, never read again)
@@ -847,7 +961,9 @@ def add_report(kit, version="", logs=None, game_dirs=None, user="", pc="", wait=
                 f"Squadala! problem report: 0 new problem(s) from 0 session(s), {len(crashes)} crash record(s)",
                 f"Kit: {protect(version, mask, user, pc)}",
                 "Addresses, names, codes and passwords are masked (as collect-logs masks them). Sent by the kit.", ""]
-                + ([f"{len(old)} older crash record(s) of earlier game versions were not sent."] if old else [])) + "\r\n"}
+                + ([f"{len(old)} older crash record(s) of earlier game versions were not sent."] if old else [])
+                # (a crash seen before makes no report: the run's lines still go with the record)
+                + ([""] + tails if tails else [])) + "\r\n"}
         stuck_fs = stuck_fs_lines(logs) if any(c.name.startswith("stuck-") for c in crashes) else []
         for n, c in enumerate(crashes, 1):
             name = re.sub(r"-\d+-\d+(?=\.txt$)", "", c.name)

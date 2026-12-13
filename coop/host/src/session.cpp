@@ -1,5 +1,6 @@
 #include "coop/host/session.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <utility>
 
@@ -10,6 +11,7 @@ namespace coop::host {
 
 Session::Session(net::Client& client, SessionSettings settings)
     : sampler_(settings.sampler),
+      heal_(settings.flag_heal),
       client_(client),
       on_event_(std::move(settings.on_event)),
       game_frame_age_us_(std::move(settings.game_frame_age_us)),
@@ -35,6 +37,7 @@ FrameReport Session::frame(const std::optional<PlayerReading>& reading, FlagStor
     // this session lives. Turned off again, nothing is pushed or pulled: sharing comes back with a new session.
     if (client_.race()) race_ = true;
     inbox.swap(inbox_);
+    if (std::exchange(reset_lost_, false)) reset_owed_ = true;
   }
 
   // What the network thread handed over, in the order it came. receive()
@@ -45,22 +48,33 @@ FrameReport Session::frame(const std::optional<PlayerReading>& reading, FlagStor
         case Control::reset:
           reset_sampler_ = true;
           if (watcher_) watcher_->reset();
+          heal_.reset();
           break;
         case Control::become_host:
+          heal_.reset();
           if (watcher_) {
             if (watcher_->role() != FlagRole::host) watcher_->set_role(FlagRole::host);
             // Also when we were host already: after a reconnect the server
-            // needs our table again.
-            watcher_->request_snapshot();
+            // needs our table again. Row 669: as FLAG_RESET when our save load's was refused in the drop (a
+            // FLAG_SNAPSHOT only adds what the server lacks: the guests would keep the group's older values).
+            if (std::exchange(reset_owed_, false)) {
+              watcher_->request_table_reset();
+            } else {
+              watcher_->request_snapshot();
+            }
           }
           break;
         case Control::become_player:
+          heal_.reset();
+          reset_owed_ = false;  // row 669: the new host's save is the group's now
           // Only on a real change: set_role drops a snapshot being held.
           if (watcher_ && watcher_->role() != FlagRole::player) {
             watcher_->set_role(FlagRole::player);
           }
           break;
       }
+    } else if (const auto* digest = std::get_if<protocol::FlagDigest>(&std::get<protocol::Message>(in))) {
+      if (watcher_ && !race_) heal_.receive(*digest);
     } else if (watcher_ && !race_) {
       watcher_->receive(std::get<protocol::Message>(in));
     }
@@ -99,6 +113,12 @@ FrameReport Session::frame(const std::optional<PlayerReading>& reading, FlagStor
                                   : std::nullopt);
       watcher_->set_scene(scene_readable_);
       queue_flags(watcher_->frame(*flags), out);
+      // design-flag-heal-0142: the host's digest every 15 s; a guest compares the host's (probe: logs only).
+      const bool settled = !watcher_->settling() && !watcher_->holding() && !watcher_->table_owed();
+      if (auto digest = heal_.frame(*watcher_, *flags, watcher_->role() == FlagRole::host, settled,
+                                    report.server_now_us, report.heal_lines)) {
+        out.emplace_back(protocol::Message{std::move(*digest)});
+      }
     }
   }
   if (watcher_) {
@@ -110,6 +130,7 @@ FrameReport Session::frame(const std::optional<PlayerReading>& reading, FlagStor
     report.window_held_for = watcher_->window_held_for();
     report.window_held_by = watcher_->window_held_by();
     report.host_reset = watcher_->take_reset();
+    report.table_owed = watcher_->table_owed();
     report.received = watcher_->take_received();
     if (const auto seen = watcher_->take_save_load()) {
       report.save_load = true;
@@ -205,7 +226,9 @@ void Session::service() {
 void Session::send(Outbound& out) {
   if (auto* message = std::get_if<protocol::Message>(&out)) {
     if (const auto* reset = std::get_if<protocol::FlagReset>(message)) {
-      client_.send_flag_reset(reset->flags);  // false when we no longer host
+      // False when we no longer host, or not connected. Row 669: refused in a drop, it is not lost: the
+      // reconnect's table goes out as FLAG_RESET instead (frame(), Control::become_host).
+      if (!client_.send_flag_reset(reset->flags) && client_.state() != net::State::connected) reset_lost_ = true;
     } else {
       client_.send(*message);
     }
@@ -251,6 +274,10 @@ void Session::handle(const net::Event& event) {
       if (sharing && std::holds_alternative<protocol::FlagSnapshot>(event.message)) {
         inbox_.emplace_back(event.message);
       }
+      // design-flag-heal-0142: the host's flag digest, compared on the game thread (frame()).
+      if (sharing && std::holds_alternative<protocol::FlagDigest>(event.message)) {
+        inbox_.emplace_back(event.message);
+      }
       // Who made a shared change (the chat notices): the server's FLAG_ORIGIN,
       // or, as host, the asker of a FLAG_SET our client answers next.
       if (sharing && std::holds_alternative<protocol::FlagOrigin>(event.message)) {
@@ -272,6 +299,19 @@ void Session::handle(const net::Event& event) {
     default:
       break;
   }
+}
+
+bool Session::send_in_order(const protocol::Message& message) {
+  std::lock_guard lock(net_mutex_);
+  // A reconnect frame() has not taken yet (WELCOME's reset or HOST's role still in the inbox, or the HOST not in):
+  // its table (request_snapshot / request_table_reset) is not queued yet and must go first. Refused: asked again.
+  if (!client_.is_host() ||
+      std::any_of(inbox_.begin(), inbox_.end(), [](const Inbound& in) { return std::holds_alternative<Control>(in); })) {
+    return false;
+  }
+  for (auto& out : outbox_) send(out);
+  outbox_.clear();
+  return client_.send(message);
 }
 
 void Session::wait(std::uint32_t max_ms) {

@@ -194,6 +194,20 @@ bool FlagWatcher::keeps_own(FlagStore& store, const FlagEntry& entry) {
   return true;
 }
 
+FlagWatcher::DigestClass FlagWatcher::digest_class(FlagKey key) const {
+  if (!shared_.contains(key) || one_way_.contains(key) || down_only_.contains(key)) return DigestClass::none;
+  if (pickups_.contains(key)) return DigestClass::pickup;
+  if (up_only_.contains(key)) return DigestClass::monotone;
+  // The same item rules as our save load's "behind the group" walk (decide_keep).
+  if (key.kind == FlagKeyKind::named) {
+    if (const ItemFlag* item = find_item(key.hash);
+        item != nullptr && item->on && (item->rule == ItemRule::any || item->rule == ItemRule::max)) {
+      return DigestClass::monotone;
+    }
+  }
+  return DigestClass::none;
+}
+
 bool FlagWatcher::share_containers(FlagKey key) {
   if (key.kind != FlagKeyKind::named || !shared_.contains(key)) return false;
   return containers_.insert(key).second;
@@ -487,6 +501,7 @@ bool FlagWatcher::takes(const FlagEntry& entry) {
 
 void FlagWatcher::set_role(FlagRole role) {
   role_ = role;
+  if (role != FlagRole::host) table_reset_owed_ = false;  // row 669: only a host sends its save's table
   host_played_ = false;  // row 360: mid-session starts with play as this role
   holding_ = false;
   snapshot_.clear();
@@ -496,6 +511,11 @@ void FlagWatcher::set_role(FlagRole role) {
     pending_.clear();
     resend_pending_ = false;
   }
+}
+
+bool FlagWatcher::listed(FlagKey key) const {
+  return shared_.contains(key) || pickups_.contains(key) || local_.contains(key) || one_way_.contains(key) ||
+         containers_.contains(key) || down_only_.contains(key) || up_only_.contains(key);
 }
 
 void FlagWatcher::set_loading(bool loading) {
@@ -735,6 +755,8 @@ std::vector<Outgoing> FlagWatcher::frame(FlagStore& store) {
       // The title screen, a save loading or a door: no save's table to send yet (request_snapshot). end_window
       // sends it after a save load, the next frame out of the window otherwise.
       if (!std::exchange(table_waiting_, true)) ++stats_.table_waits;
+    } else if (table_reset_owed_) {
+      send_table_reset(store, out, /*again=*/true);  // row 669: the refused save load's FLAG_RESET
     } else if (snapshot_requested_) {
       send_snapshot(store, out);
       snapshot_requested_ = false;
@@ -840,7 +862,21 @@ void FlagWatcher::handle(FlagStore& store, Incoming& message, Table& answers) {
 void FlagWatcher::apply_state(FlagStore& store, const std::vector<FlagEntry>& flags) {
   for (const auto& entry : flags) {
     const FlagKey key = key_of(entry);
-    if (!takes(entry)) continue;
+    if (!takes(entry)) {
+      // A 0 for a one-way key (a room's switch, an opened chest) our game still holds, answering a change of ours
+      // still pending (the server's answer to one refused just after the host's save load, report 138 (4)): never
+      // written, so ours stays; seen as the group's value, so the next diff sends ours again and it goes through once
+      // the server's fence is over. Kept pending, nothing sent it again: the games stayed apart.
+      if (role_ == FlagRole::player && entry.kind == protocol::FlagKind::boolean && shared_.contains(key) &&
+          pending_.contains(key)) {
+        const std::optional<FlagEntry> now = store.read(key);
+        if (now && now->value != 0) {
+          pending_.erase(key);
+          last_[key] = entry;
+        }
+      }
+      continue;
+    }
     if (is_delta(entry)) {
       // A player's count change, handed over by the host's client: the host
       // adds it, and diff() sends the total. A player takes totals only.
@@ -1159,7 +1195,7 @@ void FlagWatcher::decide_keep(FlagStore& store) {
   map_drop_log().note("our save load mid-session: the save is behind the group: the group's progress kept (row 360)");
 }
 
-void FlagWatcher::send_table_reset(FlagStore& store, std::vector<Outgoing>& out) {
+void FlagWatcher::send_table_reset(FlagStore& store, std::vector<Outgoing>& out, bool again) {
   // The host's first save load after a table was asked for (request_snapshot): the whole table, not only what the
   // load changed from the title's defaults, so a guest whose own save loaded first takes the host's save exactly.
   Table table;
@@ -1183,11 +1219,17 @@ void FlagWatcher::send_table_reset(FlagStore& store, std::vector<Outgoing>& out)
   }
   snapshot_requested_ = false;
   table_waiting_ = false;
+  table_reset_owed_ = false;  // a save load's own table reset is the newest
   ++stats_.table_resets;
-  ++stats_.host_resets;
-  reset_seen_ = true;
-  map_drop_log().note("our save load: the whole table sent as FLAG_RESET (asked for before the save was in), " +
-                      std::to_string(table.size()) + " flags");
+  if (again) {
+    map_drop_log().note("our save load's FLAG_RESET was refused in a drop: the whole table sent again as FLAG_RESET, " +
+                        std::to_string(table.size()) + " flags");
+  } else {
+    ++stats_.host_resets;
+    reset_seen_ = true;
+    map_drop_log().note("our save load: the whole table sent as FLAG_RESET (asked for before the save was in), " +
+                        std::to_string(table.size()) + " flags");
+  }
   push_list<protocol::FlagReset>(out, table, stats_.entries_unsent);
 }
 

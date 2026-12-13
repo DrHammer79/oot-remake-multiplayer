@@ -991,6 +991,11 @@ public:
     static constexpr std::uint64_t kPresentEveryUs = 2'000'000;
     static constexpr std::uint64_t kSampleEveryUs = 50'000;     // 20 a second
     static constexpr std::uint64_t kStillEveryUs = 1'000'000;
+    // design-boss-zero-life-lasting-0142: a boss (or boss part) copy takes its owner's life 0 as the owner's death only
+    // once the owner's samples said 0 for this long by their own stamps (a phase change or a refill reads 0 a moment).
+    // Two 0 samples further apart than kZeroGapUs (a pause, a lost run) restart the wait at the newer one.
+    static constexpr std::uint64_t kZeroLastUs = 500'000;
+    static constexpr std::uint64_t kZeroGapUs = kStillEveryUs + 250'000;
     static constexpr std::uint64_t kDamageSumUs = 100'000;
     // No healing back after our hit: the DAMAGE leaves 100 ms later, the
     // owner's game may take 400 ms over it, then its sample comes back.
@@ -1340,6 +1345,30 @@ public:
     // How many actors our Link's area claims now (for the log).
     std::size_t AreaClaims(std::uint64_t now_us) const;
     static constexpr std::uint64_t kSensorKeepUs = 1'000'000;
+    // Row 711 (rca-npc-no-talk-guest-0142): a townsperson (Npc_, not a guard) within kTalkClaimM of our Link is
+    // claimed as an area claim is: flagged targeting (the server hands another player's copy to us; ours it holds
+    // as a fight while we stay, so two players at it never pull it to and fro), and the owner's place, animation
+    // and remove are not put on our copy meanwhile (EventPartner), so our game's own AI runs it for our Link.
+    // Before, a copy kept its owner's animation (the Mover's alias) while its own AI sat in a node of its own
+    // (the Goron's threat reaction to the other player's real-Player copy, G:11120 'Notice'/'GuardHitWait') or
+    // ran its near-player event for that copy (G:8490 _D_N): its attention sender stayed off and our Link got no
+    // Talk prompt; the event claim (the hand-over) only came once a talk had begun, and the near rule never did
+    // (it wants us 10 m nearer than the owner). Not while its owner's event binds it (the owner talks to it).
+    // kTalkClaimM: the talk fan's 2 m (NpcStandard_*_Talk AreaFan) from our Link plus a big NPC's body.
+    static constexpr float kTalkClaimM = 3.0f;
+    static constexpr std::uint64_t kTalkKeepUs = 1'000'000;
+    bool TalkClaim(std::uint64_t address, std::uint64_t now_us) const;
+    // Each talk claim on another player's copy, once as it starts (the log's 'npc-talk' line: what the copy's own
+    // AI asked and what it showed, to tell the two causes of row 711 apart in the next player's log).
+    struct TalkNote {
+        std::uint64_t address = 0;
+        std::string name;
+        std::uint8_t owner = 0;
+        float metres = 0.0f;
+        std::string own;    // our copy's slot: its own AI's ask (the Mover's alias keeps that name)
+        std::string shown;  // the owner's animation, played on it until now
+    };
+    std::vector<TalkNote> TakeTalkNotes() { return std::exchange(talk_notes_, {}); }
     // Who owns the object at `address` (0: not known, or not on our list).
     std::uint8_t OwnerAt(std::uint64_t address) const;
     // How many actors our event flags now (for the log).
@@ -1493,6 +1522,13 @@ public:
     // kHitHoldUs: the DAMAGE is sent again for the life the owner shows, at
     // most this many times, and the copy is not healed back.
     static constexpr int kResendMax = 2;
+    // fix-lost-kill-split-0143: after the resends our copy's death goes to the server for everyone (a kill claim,
+    // Session kill_claim_us). Still shown alive by its owner this long after it: a split, counted (SplitKills).
+    static constexpr std::uint64_t kClaimWaitUs = 2'000'000;
+    // fix-lost-kill-split-0143: a DAMAGE for an enemy of ours not on our walk (it unloaded, our Link left the room
+    // at the hit) is kept this long and applied if it comes back while still ours; at most kLateDamageMax kept.
+    static constexpr std::uint64_t kLateDamageKeepUs = 2'000'000;
+    static constexpr std::size_t kLateDamageMax = 32;
     // A copy whose owner said it died (OBJECT_REMOVE, reason dead) and that
     // is still on our walk this long after is deleted with the game's delete
     // request (its own death, if the life we wrote started one, is done).
@@ -1619,7 +1655,12 @@ public:
     // NEXT2-72: where our game killed its own fresh copy of a kill from before we came (a late entrant, or a
     // returner after the scene was left), since the last call. Its drop was rolled long ago in the killer's game
     // (and told already); the drop share drops the roll our game makes there now (CoopDrops::Sync::Quiet).
-    std::vector<coop::protocol::Vec3> TakeQuietKills() { return std::exchange(quiet_kills_, {}); }
+    // The enemy's actor goes with it: the drop share takes only the roll of that actor's own end (Sync::Quiet).
+    struct QuietKill {
+        std::uint64_t address = 0;  // our game's actor of the enemy
+        coop::protocol::Vec3 at{};
+    };
+    std::vector<QuietKill> TakeQuietKills() { return std::exchange(quiet_kills_, {}); }
     std::optional<coop::protocol::ObjectId> IdOf(std::uint64_t address) const;
     // Difficulty's night horde (coop_difficulty.h Horde): how many players'
     // Links stand within kRollNearM of `at`, we among them: the others in our
@@ -1659,6 +1700,9 @@ public:
     // The player who owns the object at `address` (0: the server, none: not
     // known). For coop_enemy_shots.
     std::optional<std::uint8_t> OwnerOf(std::uint64_t address) const;
+    // design-battle-stance-per-player-0142 P0: whether the object at `address` is flagged targeting us by the chase /
+    // wake rule at `now_us` (server time, as the walk's flags: OBJECT_PRESENT bit 2). One map find. Read only.
+    bool TargetingUs(std::uint64_t address, std::uint64_t now_us) const;
     // Its ownership's epoch (0: not known): another one is another ownership, also of the same player.
     std::uint16_t EpochOf(std::uint64_t address) const;
     // Row 178: boss copies' places not taken so far because the owner's was kBossFallBelowStartM below (Poses).
@@ -1703,8 +1747,13 @@ public:
     // boss-body-life: such kills that came while the owner's part still lived here (its Life step held the copy at
     // 1): not given then; the owner's death replays the killing hit again.
     std::size_t PartKillsHeld() const { return part_kills_held_; }
-    // Copies dead here whose owner still showed life after every resend (a lost kill: the games stay split).
+    // Copies dead here whose owner still showed life after every resend and kClaimWaitUs after the kill claim
+    // (the server refused it: the games stay split).
     std::size_t SplitKills() const { return split_kills_; }
+    // design-copy-most-life-0142 P0: boss copies whose most differed from their owner's for kMostHoldUs (once per
+    // difference), and those of them that read level again; both since the start (the 30 s count line says each window).
+    std::size_t MostDiffers() const { return most_differs_; }
+    std::size_t MostLevelAgain() const { return most_level_again_; }
     std::size_t HurtsLate() const { return hurt_late_; }
 
 private:
@@ -1838,6 +1887,8 @@ private:
         // reads its life at 0 before this time (its game took it); a lost kill leaves it alive.
         std::uint64_t kill_given_until = 0;
         bool split_said = false;  // "dead here, owner alive after the resends" noted once
+        // fix-lost-kill-split-0143: when our kill claim went (an OBJECT_REMOVE dead after the resends); 0: none.
+        std::uint64_t claim_at = 0;
         // With life events (SetLifeEvents). step_new: the game's hits
         // since the last Tick; step_wait: hits whose fall is not seen yet;
         // loose: a fall no hit explained yet; step_given: what we put
@@ -1875,6 +1926,7 @@ private:
         bool refused = false;                   // Seen::refused, the last walk (design-pause-run-v2 phase 3)
         std::optional<bool> sensor_in_area;     // Seen::sensor_in_area, the last walk (row 138(8))
         std::uint64_t sensor_until = 0;         // claimed by our Link in its area until then (row 138(8))
+        std::uint64_t talk_until = 0;           // claimed by our Link within kTalkClaimM until then (row 711)
         std::uint64_t own_ai_at = 0;            // its own AI's play put back last (NoteTakeover, any kind)
         coop::protocol::Vec3 first_position{};  // where it was first seen
         std::uint64_t spawned_us = 0;           // row 348: when we shared it as our run-time spawn (0: never)
@@ -1909,7 +1961,12 @@ private:
         // review-dc-0118: the player whose game said it died (its owner then; the remove's sender if no owner was
         // named to us). The dead ObjectRemove forgets the owner, and a room event's kept last kill still needs it.
         std::uint8_t death_owner = 0;
-        bool owner_life_zero = false;  // its owner's samples said life 0 (OwnerSaysDead)
+        bool owner_life_zero = false;  // its owner's samples said life 0 (OwnerSaysDead); a boss's: for kZeroLastUs
+        // design-boss-zero-life-lasting-0142: a boss copy's wait for a lasting 0: the stamp of the first 0 sample of
+        // this run and of the newest one (0: no 0 sample since the owner's life was last above 0).
+        std::uint64_t owner_zero_since_us = 0;
+        std::uint64_t owner_zero_last_us = 0;
+        bool owner_zero_waiting = false;
         std::int32_t boss_stand_in_life = 0;   // a boss copy: the owner's life its stand-in hit was replayed for (once each)
         std::optional<std::int32_t> owner_life;  // its owner's last life, from the owner's samples (KeepBossLives)
         bool owner_life_rose = false;  // a boss copy: its owner's life went back up (a refill) and ours has not followed yet
@@ -1917,6 +1974,11 @@ private:
         // dropped when the raise is asked; the copy is behind until its game took it). Only a rise of the owner's
         // life marks a copy behind: one below it by our own hit not yet in the owner's samples is not.
         bool refill_behind = false;
+        // design-copy-most-life-0142 P0 (count only): a boss copy's owner's most life, from its samples (component
+        // 16 max), and since when it differs from the copy's own most (0: level); most_noted: said once for it.
+        std::optional<std::int32_t> owner_max;
+        std::uint64_t most_differs_since = 0;
+        bool most_noted = false;
         bool death_given = false;      // a dying copy boss's remaining life went to its own Life step (once)
         // row 342 P3 / design-form-unlock-counts 2b: the players a KILL_CREDIT was sent to for its death. CreditKill
         // (the last hitter) puts in the first and only killer; the shared-kill fan-out (Flush) every other player in
@@ -2132,6 +2194,7 @@ private:
     std::vector<LinkStrike> strikes_;
     std::optional<std::array<std::uint32_t, coop::protocol::kStrikeKindWords>> scream_kind_;  // (ScreamKindSeen)
     bool in_event_ = false;  // issue 200: SetEvent
+    std::vector<TalkNote> talk_notes_;  // row 711: TakeTalkNotes
     std::uint64_t event_end_ = 0;  // when the last event here ended (SetEvent)
     bool event_ours_ = false;  // G1: our Link is in it (SetEvent's ours)
     int our_room_ = -1;  // fix-527-boss K2: SetOurRoom (-1: not known)
@@ -2182,7 +2245,7 @@ private:
     // Gold Skulltula placements taken (GoldTaken), this scene.
     std::set<std::uint64_t> gold_taken_;
     std::vector<GoldDeath> gold_deaths_;
-    std::vector<coop::protocol::Vec3> quiet_kills_;  // TakeQuietKills
+    std::vector<QuietKill> quiet_kills_;  // TakeQuietKills
     void HoldEncounters(std::uint64_t now_us);
     std::map<std::uint64_t, std::uint64_t> bound_;  // actor to director key
     std::uint64_t next_key_ = 1;
@@ -2333,7 +2396,22 @@ private:
     std::size_t boss_hits_stepped_ = 0;  // of those, another player's hits on our boss given to its Life step
     std::size_t part_kills_stepped_ = 0;  // of those, another game's kills of a boss part copy (rows 257/258)
     std::size_t part_kills_held_ = 0;     // boss-body-life: rows 257/258 kills waiting for the owner's death
-    std::size_t split_kills_ = 0;  // copies dead here, owner alive after the resends
+    std::size_t split_kills_ = 0;  // copies dead here, owner alive after the resends and the kill claim
+    struct LateDamage {
+        coop::protocol::Damage damage;
+        std::uint64_t at = 0;
+    };
+    std::vector<LateDamage> late_damage_;  // kLateDamageKeepUs
+    // design-copy-most-life-0142 P0: the count (totals, and the window the 30 s count line said last).
+    static constexpr std::uint64_t kMostHoldUs = 2'000'000;
+    static constexpr std::uint64_t kMostCountUs = 30'000'000;
+    std::size_t most_differs_ = 0;
+    std::size_t most_level_again_ = 0;
+    std::size_t most_differs_said_ = 0;
+    std::size_t most_level_said_ = 0;
+    std::uint64_t most_count_at_ = 0;
+    void NoteMost(Object& o, std::int32_t owner_max, std::uint64_t now_us);
+    void CountMost(std::uint64_t now_us);
     BlastNear blast_near_;
     BlastNear shot_hit_near_;
     std::size_t blast_drops_ = 0;

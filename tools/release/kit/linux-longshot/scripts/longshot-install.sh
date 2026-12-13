@@ -160,6 +160,9 @@ squadala_copy_v3_saves() {
 
 # squadala_new_profile DIR FROM GAME UPSCALERS V3GAME: Squadala's profile, made once from the player's profile FROM
 # ('' : a fresh one): profile.json, then saves/, settings/ and longshot_env.txt copied once; never mods/ or trust.json.
+# Their upscalers come along, but never NVIDIA DLSS: its license is the builder's to write (licenses), and a first build
+# whose profile lists DLSS without it is refused ("The game could not be built ... --accept-licenses nvidia", issue 435);
+# squadala_upscaler_args asks for it before the build, as the Windows kit (no upscaler or license copied there).
 # The 0.13 kit game's saves come first; a saves/ already there is the player's and is left. An existing profile.json is
 # left as it is. Sets SQUADALA_SAVES_FROM (v3, longshot, kept or ''). Returns 0 when made now, 2 when it was there.
 squadala_new_profile() {
@@ -172,10 +175,15 @@ squadala_new_profile() {
         for ((i = 0; i < 16; i++)); do
             u=$(json_flat_get "$theirs" "upscalers/$i")
             [[ -n $u ]] || break
+            [[ ${u,,} == dlss ]] && continue
             ups+=${ups:+,}$u
         done
     fi
-    [[ -n $ups ]] || ups=$upscalers
+    if [[ -z $ups ]]; then
+        IFS=, read -r -a sub <<<"$upscalers"
+        for u in ${sub[@]+"${sub[@]}"}; do [[ -n $u && ${u,,} != dlss ]] && ups+=${ups:+,}$u; done
+        sub=
+    fi
     json="{\"v\": 1, \"name\": \"Squadala\""
     [[ -n $game ]] && json+=", \"game\": \"$(json_esc "$game")\""
     [[ -n $ups ]] && json+=", \"upscalers\": [\"$(json_esc "$ups" | sed 's/,/", "/g')\"]"
@@ -209,6 +217,92 @@ squadala_profile_game() {
     g=$(json_str "$1/profile.json" game) && [[ -n $g ]] || return 1
     [[ $g == /* ]] || g=$1/$g
     printf '%s\n' "$g"
+}
+
+# NVIDIA DLSS on Longshot 4 (issue 435). The builder (Longshot v4.1 build-driver runtimes.rs check_accepted) refuses a
+# build whose profile lists dlss while profile.json's licenses has no "nvidia" at its DLSS pin (an update only leaves it
+# out: build.rs upscaler_dropped). On Linux DLSS is the one upscaler with a license (runtimes.rs vendors: AMD's and
+# Intel's files are Windows only). The pin is runtimes.rs DLSS_REPO's, as upscalers-v4.ps1's dlss Pin (the test keeps
+# the two the same).
+SQUADALA_DLSS_PIN=9981c6350dc58c0ce21f024fd65e31e851c31689
+SQUADALA_DLSS_NOTICE="NVIDIA DLSS needs NVIDIA's DLSS SDK (v310.9.16), under the NVIDIA RTX SDKs license: https://github.com/NVIDIA/DLSS/blob/$SQUADALA_DLSS_PIN/LICENSE.txt. The files are the vendor's, not Longshot's; they stay on this PC, in the builder's cache and the game folder. Never share a game folder built with them."
+
+# squadala_profile_upscalers PROFILE: profile.json's upscalers, lower case, comma separated ('' for none).
+squadala_profile_upscalers() {
+    local flat u i out=
+    flat=$(json_flat "$1/profile.json") || return 0
+    for ((i = 0; i < 16; i++)); do
+        u=$(json_flat_get "$flat" "upscalers/$i")
+        [[ -n $u ]] || break
+        out+=${out:+,}${u,,}
+    done
+    printf '%s' "$out"
+}
+
+# squadala_dlss_held PROFILE: profile.json holds NVIDIA's license at this builder's DLSS pin.
+squadala_dlss_held() {
+    [[ $(json_flat_get "$(json_flat "$1/profile.json")" licenses/nvidia) == "$SQUADALA_DLSS_PIN" ]]
+}
+
+# squadala_upscaler_args PROFILE THEIRS ASKED MODE: the builder arguments for THIS build so that it never stops on NVIDIA's
+# license (the Windows kit's Get-SquadalaStartUpscalerArgs and Set-SquadalaUpscaler, for DLSS). THEIRS: the upscalers
+# the player's own Longshot builds with (comma separated); ASKED: install.json upscalers_asked; MODE: '' (a start),
+# on (--dlss) or off (--no-dlss). DLSS is asked in a terminal when the profile lists it without the license, when the
+# player's Longshot builds with it and it was never asked, or on --dlss: yes -> "--accept-licenses nvidia" (and dlss
+# added to the list); no -> taken off the list. With nobody to ask, a profile listing DLSS without the license builds
+# without it (taken off the list, said; --dlss from a terminal puts it back). --upscaler replaces the profile's whole
+# list (play.rs), so the whole list is passed. Leaves SQUADALA_UP_ARGS (array) and SQUADALA_UP_ASKED (ASKED, or dlss
+# once someone answered). Never fails.
+squadala_upscaler_args() {
+    local profile=$1 theirs=${2-} asked=${3-} mode=${4-} mine has=0 held=0 want=0 yes=0 drop=0 a= u keep=
+    local -a list=()
+    SQUADALA_UP_ARGS=() SQUADALA_UP_ASKED=$asked
+    mine=$(squadala_profile_upscalers "$profile")
+    [[ -n $mine ]] && IFS=, read -r -a list <<<"$mine"
+    [[ ,$mine, == *,dlss,* ]] && has=1
+    ((has)) && squadala_dlss_held "$profile" && held=1
+    if [[ $mode == off ]]; then
+        ((has)) || { say "NVIDIA DLSS is not in Squadala's game: nothing to change."; return 0; }
+        drop=1 SQUADALA_UP_ASKED=dlss
+        say 'NVIDIA DLSS off: the game is built again without it.'
+    elif ((has && held)); then
+        [[ $mode == on ]] && say "NVIDIA DLSS is in Squadala's game already (Graphics, Upscaler)."
+        return 0
+    else
+        if [[ $mode == on ]] || ((has)); then want=1
+        elif [[ ,${theirs,,}, == *,dlss,* && ,$asked, != *,dlss,* && ${SQUADALA_RESTART:-0} != 1 ]]; then want=1; fi
+        ((want)) || return 0
+        if kit_tty; then
+            say ''
+            if ((has)); then say "NVIDIA DLSS (NVIDIA RTX graphics cards) is chosen in Squadala's profile, but NVIDIA's license is not accepted for it yet:"
+            else say "NVIDIA DLSS (NVIDIA RTX graphics cards): Squadala's builder downloads NVIDIA's files, under NVIDIA's own license:"; fi
+            say "  $SQUADALA_DLSS_NOTICE"
+            read -r -p "  Accept NVIDIA's license and build with DLSS? (y/n; n builds without it) " a || a=
+            SQUADALA_UP_ASKED=dlss
+            if [[ ${a,,} =~ ^(y|yes|j|ja)$ ]]; then yes=1
+            else
+                ((has)) && drop=1
+                say "  NVIDIA's license not accepted: the game is built without DLSS (bash start-squadala.sh --dlss asks again)."
+            fi
+        elif ((has)); then
+            drop=1
+            say "NVIDIA DLSS is left out of this build: NVIDIA's license is not accepted for it in Squadala, and it can only be accepted in a terminal. To have DLSS: bash start-squadala.sh --dlss from a terminal."
+        else
+            [[ $mode == on ]] && say "NVIDIA DLSS needs NVIDIA's license accepted: run bash start-squadala.sh --dlss from a terminal."
+            return 0
+        fi
+    fi
+    if ((yes)); then
+        if ((!has)); then
+            list+=(dlss)
+            SQUADALA_UP_ARGS+=(--upscaler "$(IFS=,; printf '%s' "${list[*]}")")
+        fi
+        SQUADALA_UP_ARGS+=(--accept-licenses nvidia)
+    elif ((drop)); then
+        for u in ${list[@]+"${list[@]}"}; do [[ $u == dlss ]] || keep+=${keep:+,}$u; done
+        SQUADALA_UP_ARGS=(--upscaler "${keep:-none}")
+    fi
+    return 0
 }
 
 # squadala_set_profile_game DIR GAME: profile.json's "game" (the first, as json_str reads it) set to GAME, or put first in
@@ -424,12 +518,51 @@ for f in sys.argv[1:]:
 # stays off.
 # Run before the build, which reads the pack. Never stops the start (a pack that cannot be made is said).
 # Not here yet (Windows has them): the make beside the build, kept packs for other Character Select sets (data/pack-variants).
-squadala_pack_python() {   # the first python that runs (Windows has a python3 stub that only opens the Store)
+squadala_any_python() {   # the first python that runs (Windows has a python3 stub that only opens the Store)
     local x
     for x in python3 python; do
         command -v "$x" >/dev/null 2>&1 && "$x" -c '' >/dev/null 2>&1 </dev/null && { command -v "$x"; return 0; }
     done
     return 1
+}
+# squadala_pack_python KIT (fix-linux-no-coop-0141): SQUADALA_PACK_PY, the Python that can make the pack. The pack tool needs
+# the zstandard package (tools/puppet_pack/zs.py, nup.py: "this tool needs the 'zstandard' Python package"); the python3 of
+# SteamOS and of most distros has none, so on 0.14.0 every make failed and no pack was ever made (no Multiplayer row on the
+# title, the others' look and your own tunic colour missing: rows 587/642/647/652/653, Discord 12-10). As the 0.13 kit did
+# (build.sh: the pack on Longshot's builder Python, numpy added): that Python first (got once by build.sh --builder-only,
+# about 95 MB, as squadala_charsel), else the PC's python3/python when it has zstandard. None: 1, SQUADALA_PACK_PY_WHY says
+# why. numpy (Character Select's voices only) is pip-installed once into the builder's Python, as squadala_charsel does.
+# OOT_COOP_PACK_PY (tests): used as it is.
+SQUADALA_PACK_PY='' SQUADALA_PACK_PY_WHY=''
+squadala_py_zstd() { "$1" -I -c 'import zstandard' >/dev/null 2>&1 </dev/null; }
+squadala_pack_python() {
+    local kit=$1 bpy=$1/data/builder/image/usr/python/bin/python3 x pc=''
+    SQUADALA_PACK_PY='' SQUADALA_PACK_PY_WHY=''
+    if [[ -n ${OOT_COOP_PACK_PY-} ]]; then SQUADALA_PACK_PY=$OOT_COOP_PACK_PY; return 0; fi
+    if [[ ! -x $bpy ]] || ! squadala_py_zstd "$bpy"; then
+        for x in python3 python; do
+            command -v "$x" >/dev/null 2>&1 && "$x" -c '' >/dev/null 2>&1 </dev/null || continue
+            [[ -n $pc ]] || pc=$(command -v "$x")
+            if squadala_py_zstd "$x"; then SQUADALA_PACK_PY=$(command -v "$x"); return 0; fi
+        done
+        if [[ -f $kit/scripts/build.sh && -f $kit/data/longshot/LINUX.txt ]]; then
+            say "  The puppet pack needs Python's zstandard package${pc:+ ($pc has none)}: using Longshot's builder Python (it has it)."
+            (KIT=$kit bash "$kit/scripts/build.sh" --builder-only) 9>&- || true
+        fi
+        if [[ ! -x $bpy ]] || ! squadala_py_zstd "$bpy"; then
+            if [[ -n $pc ]]; then
+                SQUADALA_PACK_PY_WHY="$pc has no zstandard package and Longshot's builder Python could not be had"
+            else
+                SQUADALA_PACK_PY_WHY="no python3 on this PC and Longshot's builder Python could not be had"
+            fi
+            return 1
+        fi
+    fi
+    SQUADALA_PACK_PY=$bpy
+    if ! "$bpy" -I -c 'import numpy' >/dev/null 2>&1 </dev/null; then
+        "$bpy" -I -m pip install --quiet --disable-pip-version-check --retries 1 --timeout 15 numpy </dev/null >/dev/null 2>&1 || true
+    fi
+    return 0
 }
 squadala_pack_stamp() {   # KIT PROFILE: one line that changes when the pack must be made again
     local tool=$1/data/tools/puppet_pack cs_json cs_name models stamp
@@ -485,15 +618,13 @@ squadala_pack_make() {
         SQUADALA_PACK_WHY='this kit has no pack tool (data/tools/puppet_pack/build.py)'
         return 0
     fi
-    py=$(squadala_pack_python) || {
-        say "  No puppet pack this time (no python3 on this PC): the other players show as names only. The next start tries again."
-        SQUADALA_PACK_WHY='no python3 on this PC (the pack tool needs it)'
-        return 0
-    }
     stamp=$(squadala_pack_stamp "$kit" "$profile") || stamp=
     [[ -f $mod/coop_puppet.json ]] && had=1
     if [[ -z ${SQUADALA_PACK_FRESH-} && -n $stamp && -f $mod/coop_puppet.json && $(cat "$mod/.coop-stamp" 2>/dev/null) == "$stamp" ]]; then
-        gap=$(squadala_pack_gap "$py" "$mod")
+        # (any Python reads the manifest; none: the files are not checked, the pack in place is kept)
+        py=$(squadala_any_python) || py=
+        gap=''
+        [[ -n $py ]] && gap=$(squadala_pack_gap "$py" "$mod")
         if [[ -z $gap ]]; then
             say '  puppet pack: up to date (made again only when the pack tool or the Character Select characters change)'
             SQUADALA_PACK_MADE=1
@@ -501,6 +632,12 @@ squadala_pack_make() {
         fi
         say "  puppet pack: $gap is missing from it, so it is made again."
     fi
+    squadala_pack_python "$kit" || {
+        say "  No puppet pack this time ($SQUADALA_PACK_PY_WHY): the title has no Multiplayer row (press - on the title, View on a Steam Deck, for the Multiplayer tab) and the other players show as names only. Install it (pip install --user zstandard, or your distro's python3-zstandard), or start again to retry."
+        SQUADALA_PACK_WHY="$SQUADALA_PACK_PY_WHY (the pack tool needs zstandard)"
+        return 0
+    }
+    py=$SQUADALA_PACK_PY
     say '  Making the puppet pack (how you see the other players; 1 to 4 minutes; with the Character Select mod about 20 minutes the FIRST time: its characters'\'' voices are made from your game, then kept for later updates) ... The lines below count up: it is working, keep this window open.'
     # (numpy makes Character Select's voices from the game's own clips; without it they are silent, by design)
     "$py" -I -c 'import numpy' 2>/dev/null ||
@@ -519,7 +656,7 @@ squadala_pack_make() {
         rm -f "$rc"
         rm -rf "$new"
         if ((had)); then say '  The puppet pack could not be made (the lines above say why): the one from before stays. Every start tries again.'
-        else say '  The puppet pack could not be made (the lines above say why): the game starts, and the other players show as names only until it is made. Every start tries again.'
+        else say '  The puppet pack could not be made (the lines above say why): the game starts, but until it is made the title has no Multiplayer row (press - on the title, View on a Steam Deck, for the Multiplayer tab) and the other players show as names only. Every start tries again.'
         fi
         return 0
     fi
@@ -672,6 +809,63 @@ print(c + ": " + t if c else "")
     return 0
 }
 
+# squadala_mod_id MODS FOLDER: Longshot 4's id for MODS/FOLDER: its mod.toml's id (OOTRR 0.9.1's seeds: local/randomizer-
+# <seed in lower case>), else local/FOLDER (kit-paths.ps1 Get-KitModId).
+squadala_mod_id() {
+    local id=
+    [[ -f $1/$2/mod.toml ]] && id=$(sed -n 's/^[[:space:]]*id[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$1/$2/mod.toml" | head -n 1)
+    printf '%s\n' "${id:-local/$2}"
+}
+
+# squadala_remove_mod PROGRAM PROFILE CACHE FOLDER: <profile>/mods/FOLDER out with Longshot's own `mod remove` (its entry and
+# folder together; deleting the folder by hand would leave a stale entry), as longshot-install.ps1 Remove-SquadalaModFolder.
+# Prints '' when it is gone, else why not.
+squadala_remove_mod() {
+    local program=$1 profile=$2 cache=$3 f=$4 id out code=0
+    id=$(squadala_mod_id "$profile/mods" "$f")
+    out=$( (cd "${program%/*}" && LONGSHOT_CACHE=$cache "$program" mod --profile "$profile" --output json remove "$id") </dev/null 2>/dev/null 9>&-) || code=$?
+    if ((code != 0)); then
+        # (no entry in Longshot's list at all: the folder alone goes)
+        if [[ $out == *'"not_found"'* ]] && ! grep -qF "\"$id\"" "$profile/profile.json" 2>/dev/null; then
+            rm -rf "$profile/mods/$f"
+        else
+            printf '%s\n' "$(printf '%s' "$out" | grep -o '"code"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n 1 | sed 's/.*"\([^"]*\)"$/\1/')" | sed "s/^$/exit $code/"
+            return 0
+        fi
+    fi
+    [[ -d $profile/mods/$f ]] && printf 'its folder is still there\n'
+    return 0
+}
+
+# The randomizer on Longshot 4 (the Linux twin of longshot-install.ps1 Invoke-SquadalaRandoStep; 0.13 does it in build.sh
+# step 5): OOTRR (data/longshot/OOTRR.txt) into <Squadala home>/tools/ootrr, where the module finds it (coop_rando.cpp
+# FindOotrr with CoopStartMerge::SquadalaHome; fix-rando-npcmod-linux-win-0142: the Linux Longshot 4 start put it nowhere,
+# so Mods > Randomizer said "OOTRR ... is not in tools/ootrr in Squadala's folder"). Another release than the one there
+# before: the seeds this PC can make again go with Longshot's `mod remove` (the game makes them again); a seed without its
+# seed file here is kept and marked (row 474). Runs before the build, while the game is closed.
+# squadala_rando_step KIT HOME PROGRAM PROFILE CACHE
+squadala_rando_step() {
+    local kit=$1 sq=$2 program=$3 profile=$4 cache=$5 rel had d name control why
+    [[ -f $kit/data/longshot/OOTRR.txt ]] || return 0
+    kit_ootrr_install "$kit/data/longshot/OOTRR.txt" "$sq" "$sq/downloads" "${OOT_COOP_OFFLINE-}" "${OOT_COOP_FETCH_LOCAL-}" || return 0
+    rel=$KIT_OOTRR_REL had=${KIT_OOTRR_HAD%% *}
+    [[ -n $had && $had != "$rel" ]] || return 0
+    control=$profile/mods/oot-remake-randomizer
+    for d in "$profile"/mods/randomizer-*/; do
+        [[ -f ${d}coop-seed.txt && -f ${d}coop-rando.txt ]] || continue   # (put in by hand: the player's, kept)
+        name=$(basename "$d")
+        if [[ ! -f $control/$name.ootrr ]]; then
+            : >"${d}coop-seed-kept.txt" || true
+            say "  randomizer: seed $name kept (made with OOTRR $had, and this PC has no seed file to make it again with $rel): it may not match the other players' any more; ask the host for the seed made with the new OOTRR, or type its seed $(head -n 1 "${d}coop-seed.txt" | tr -d '\r') in Mods > Randomizer."
+            continue
+        fi
+        why=$(squadala_remove_mod "$program" "$profile" "$cache" "$name")
+        rm -f "$control/$name.ootrr" "$control/$name.spoiler.txt"
+        if [[ -n $why ]]; then say "  randomizer: seed $name could not be removed for OOTRR $rel ($why)"
+        else say "  randomizer: seed $name removed for OOTRR $rel: the game makes it again at its next start (another world: start a new save)"; fi
+    done
+}
+
 # squadala_is_nup FILE: FILE is a .nup package (it starts with NUP 01, as Longshot's builder and the pack tool read it).
 SQUADALA_NUP_WORDS='Your game file is the .nup your dumper wrote when you dumped the game: one big file (about 25 GB) whose name ends in .nup.'
 squadala_is_nup() {
@@ -679,16 +873,19 @@ squadala_is_nup() {
     [[ $(head -c 4 -- "$1" 2>/dev/null | od -An -tx1 | tr -d ' \n') == 4e555001 ]]
 }
 
-# squadala_install KIT [--game FILE] [--repair]: find, say, install, build. Leaves SQUADALA_PROGRAM, SQUADALA_PROFILE
+# squadala_install KIT [--game FILE] [--repair] [--dlss|--no-dlss]: find, say, install, build. Leaves SQUADALA_PROGRAM, SQUADALA_PROFILE
 # and SQUADALA_CACHE for the start. Fails (said) when the game is not ready.
 squadala_install() {
     local kit=$1 repair=0 choose=0 game_arg= sq list bases was_from= none= asked= found line how base= facts= theirs tag version_dir
     local base_exe= base_sha= base_tag= base_profile= base_upscalers= base_game= cache= profile game= stored= v3= built=0 code=0
-    local kit_release module_sha was_release was_module was_sha info build_dir record free was_retry= retry_key= f
+    local kit_release module_sha was_release was_module was_sha info build_dir record free was_retry= retry_key= f place to prebuilt
+    local up_mode= was_asked=
     shift
     while (($#)); do
         case $1 in
             --repair) repair=1 ;;
+            --dlss) up_mode=on ;;
+            --no-dlss) up_mode=off ;;
             --game) game_arg=${2-}; shift ;;
             --choose-game) choose=1 ;;
         esac
@@ -732,14 +929,28 @@ squadala_install() {
         say 'No Longshot found: Squadala brings what it needs.'
     fi
     squadala_stray_builders_say "$kit"
-    mkdir -p "$sq" || { say "Cannot make $sq."; return 1; }
-    free=$(df -Pk "$sq" 2>/dev/null | awk 'NR == 2 { print $4 }')
-    if [[ $free =~ ^[0-9]+$ ]] && ((free < ${OOT_COOP_TEST_FREE_KB:-$SQUADALA_FREE_KB})); then
-        say "Squadala needs about 4 GB free in $sq (it has $((free / 1048576)) GB). Free some space, then start Squadala again."
-        return 1
+    # (fix-disk-path-follows-longshot-0142: the home goes on the file system of the build cache / the Longshot / the kit,
+    # never forced into ~/.local/share; an install there is moved once, squadala_move_home)
+    if place=$(squadala_home_place "$kit" "$base" "$cache"); then
+        to=${place%%$'\t'*}
+        if [[ -f $to/install.json ]]; then
+            squadala_set_home_pointer "$to" && { say "Squadala uses its folder $to again (${place#*$'\t'}); $sq is left as it is."; sq=$to; }
+        elif [[ -d $sq && -n $(ls -A -- "$sq" 2>/dev/null) ]]; then
+            say "Moving Squadala's folder to $to, ${place#*$'\t'}, so the game is not built where $sq is..."
+            squadala_move_home "$sq" "$to" && sq=$to
+        elif squadala_set_home_pointer "$to"; then
+            say "Squadala puts its game in $to, ${place#*$'\t'}."
+            sq=$to
+        fi
     fi
-
     version_dir=$sq/longshot-$tag
+    [[ -n $cache ]] || cache=$(squadala_cache_for '' "$sq" "$(squadala_install_get cache || true)" "$(longshot_cache "$version_dir")")
+    # (room before anything is written: 4 GB beside Squadala, plus the game's unpacked files where the build puts them)
+    prebuilt=0
+    [[ -n $(ls -A -- "$version_dir/builds" 2>/dev/null) ]] && prebuilt=1
+    squadala_room "$sq" "$cache" "$prebuilt" || return 1
+    mkdir -p "$sq" || { say "Cannot make $sq (is its drive there?)."; return 1; }
+
     kit_release=$(KIT=$kit kit_version) || kit_release=
     module_sha=$(sha256_of "$kit/data/longshot/hookshot_coop.so" 2>/dev/null) || module_sha=
     was_release=$(squadala_install_get kit_version) || was_release=
@@ -860,6 +1071,11 @@ squadala_install() {
         longshot_from "${base:-$asked}" longshot_none "$([[ -n $base ]] && echo no || echo yes)" longshot_tag "$base_tag"
         longshot_sha256 "$base_sha" cache "$cache" profile_from "$base_profile" game "$game"
         kit_version "$kit_release" module_sha256 "$module_sha")
+    # (NVIDIA DLSS, issue 435: its license asked before the build, so the build never stops on it; the answer is in the
+    # profile, written by the builder; install.json upscalers_asked only keeps whether it was asked)
+    was_asked=$(squadala_install_get upscalers_asked) || was_asked=
+    squadala_upscaler_args "$profile" "$base_upscalers" "$was_asked" "$up_mode"
+    record+=(upscalers_asked "$SQUADALA_UP_ASKED")
     # (the failed shader key the kit already tried once more: kept across starts, squadala_shader_retry)
     was_retry=$(squadala_install_get shader_retry) || was_retry=
     record+=(shader_retry "$was_retry")
@@ -876,10 +1092,11 @@ squadala_install() {
     fi
     export OOT_COOP_KIT=$kit/data
     squadala_charsel "$kit" "$profile" "$game" "$SQUADALA_PROGRAM" "$cache"   # (before the code approval and the build: his ExeFS in this build)
+    squadala_rando_step "$kit" "$sq" "$SQUADALA_PROGRAM" "$profile" "$cache"   # (OOTRR into <home>/tools/ootrr, as Windows)
     squadala_pack_step "$kit" "$profile" "$cache" "$game"
     squadala_approve_kit_code "$SQUADALA_PROGRAM" "$profile" "$cache" "$kit"   # (the kit's own mods' code in this build)
     code=0
-    squadala_run "$SQUADALA_PROGRAM" "$cache" Building build --profile "$profile" --game "$game" --output user || code=$?
+    squadala_run "$SQUADALA_PROGRAM" "$cache" Building build --profile "$profile" --game "$game" ${SQUADALA_UP_ARGS[@]+"${SQUADALA_UP_ARGS[@]}"} --output user || code=$?
     squadala_charsel_done "$kit" "$profile" "$code"
     squadala_shader_retry_result "$([[ $built == 1 ]] && echo "$build_dir")" "$SQUADALA_SHADER_ACTION" "$code"
     if ((code == 123)); then say 'Squadala is already running (or building in another window).'; return 1; fi
@@ -888,6 +1105,11 @@ squadala_install() {
         [[ -f $SQUADALA_PROGRAM.previous ]] && say "Squadala's program from before this update is kept beside it until the new game is built."
         return 1
     fi
+    # Seeds older than the other mods' size tables (a puppet pack made again), built again in their own folders from
+    # the profile's game file now that every size-table mod of this start is in place, before play (Windows:
+    # longshot-install.ps1 Update-SquadalaRandoSeeds; a stale seed aborts the game while it loads).
+    f=$(KIT_SEED_MODS=$profile/mods rando_tables | while IFS= read -r t; do printf '%s\t%s\n' "$(stat -c %Y "$t" 2>/dev/null || echo 0)" "$t"; done | sort -rn | head -n 1 | cut -f2-)
+    [[ -z $f ]] || kit_rebuild_stale_seeds "$profile/mods" "$sq/tools/ootrr/ootrr" "$game" "$f" || true
     if [[ -f $SQUADALA_PROGRAM.previous ]]; then
         rm -f "$SQUADALA_PROGRAM.previous"
         say 'The new game is built: the program from before this update was removed.'
@@ -914,6 +1136,137 @@ squadala_install() {
 }
 
 # --- Co-op not in the game (fix-deck-no-mp-menu, player report "No Multiplayer menu after building", 0.14.0 Steam Deck) ---
+# --- Where Squadala's home goes (fix-disk-path-follows-longshot-0142; the Windows twin is longshot-install.ps1
+# Select-SquadalaHomePlace / Move-SquadalaHome / Test-SquadalaRoom). The builder hard-links the game's unpacked files
+# from its cache into <home>/longshot-<tag>/builds/ only on one file system; across file systems it copies them (about
+# 26 GB). So the home goes on the file system of the build cache (the player's Longshot's), else of their Longshot,
+# else of the kit (an SD card on a Steam Deck); ~/.local/share/squadala only when that is the same one or SQUADALA_HOME
+# names a place. A home put elsewhere is named in <data home>/squadala-home.txt (lib.sh squadala_home).
+SQUADALA_FIRST_BUILD_KB=$((26 * 1024 * 1024))   # (the game's unpacked files: into a cold cache, or copied across file systems)
+
+squadala_near() { local p=$1; while [[ -n $p && ! -e $p ]]; do p=${p%/*}; done; printf '%s\n' "${p:-/}"; }   # PATH or its nearest parent that is there
+squadala_fs() { stat -c %d -- "$(squadala_near "$1")" 2>/dev/null; }   # PATH: its file system (device number)
+squadala_free_kb() { df -Pk -- "$(squadala_near "$1")" 2>/dev/null | awk 'NR == 2 { print $4 }'; }
+squadala_mount() { df -P -- "$(squadala_near "$1")" 2>/dev/null | awk 'NR == 2 { print $6 }'; }
+squadala_cache_warm() { [[ -d $1 && -n $(ls -A -- "$1" 2>/dev/null) ]]; }
+squadala_home_free() { [[ ! -e $1 ]] || [[ -d $1 && ( -f $1/install.json || -z $(ls -A -- "$1" 2>/dev/null) ) ]]; }
+
+# squadala_cache_for BASE_CACHE HOME WAS_CACHE DEFAULT: the builder cache for a home: their Longshot's; else the one
+# install.json kept on the home's file system; else DEFAULT (longshot_cache's) when on the home's; else <home>/longshot-cache.
+squadala_cache_for() {
+    local base=$1 sq=$2 was=$3 def=$4 fs
+    [[ -n $base ]] && { printf '%s\n' "$base"; return 0; }
+    fs=$(squadala_fs "$sq")
+    if [[ -n $was && $(squadala_fs "$was") == "$fs" ]]; then printf '%s\n' "$was"
+    elif [[ -n $def && $(squadala_fs "$def") == "$fs" ]]; then printf '%s\n' "$def"
+    else printf '%s\n' "$sq/longshot-cache"; fi
+}
+
+# squadala_home_place KIT BASE CACHE: "<folder><TAB><why>" when the home should go elsewhere; fails when it stays
+# (SQUADALA_HOME set, moved before, the wanted file system is the default's, no room or no writable place there).
+squadala_home_place() {
+    local kit=$1 base=$2 cache=$3 def top root= anchor why want free t mnt own= spare=
+    local -a tries=()
+    [[ ${SQUADALA_HOME-} == /* ]] && return 1
+    def=$(squadala_default_home)
+    [[ $(squadala_home) == "$def" ]] || return 1
+    top=${KIT_TOP:-$kit}
+    if [[ -n $base ]]; then root=${base%/}; [[ $root == */data/versions/* ]] && root=${root%/data/versions/*}; fi
+    if [[ -n $base && -n $cache ]] && squadala_cache_warm "$cache"; then anchor=$cache why="next to your Longshot's build cache"
+    elif [[ -n $root ]]; then anchor=$root why='next to your Longshot'
+    else anchor=$top why='next to the Squadala folder'; fi
+    want=$(squadala_fs "$anchor") || return 1
+    [[ -n $want && $want != "$(squadala_fs "$def")" ]] || return 1
+    free=$(squadala_free_kb "$anchor")
+    [[ $free =~ ^[0-9]+$ ]] && ((free < SQUADALA_FREE_KB)) && return 1
+    for t in "$top" "$root"; do
+        [[ -n $t && -n ${t%/*} && $(squadala_fs "$t") == "$want" ]] && tries+=("${t%/*}/squadala-data")
+    done
+    mnt=$(squadala_mount "$anchor")
+    [[ -n $mnt ]] && tries+=("${mnt%/}/squadala-data")
+    # (a place that is a Squadala home already, from a move whose pointer is gone, is named again and never copied over;
+    # it is taken only when the default holds nothing of its own or only the spare copy a move left, MOVED.txt)
+    [[ -n $(ls -A -- "$def" 2>/dev/null | grep -vx 'MOVED.txt') ]] && own=1
+    [[ -f $def/MOVED.txt ]] && spare=1
+    for t in "${tries[@]}"; do
+        squadala_home_free "$t" || continue
+        [[ -f $t/install.json && -n $own && -z $spare ]] && continue   # (two homes: neither is copied over the other)
+        mkdir -p -- "$t" 2>/dev/null && [[ -w $t ]] && { printf '%s\t%s\n' "$t" "$why"; return 0; }
+    done
+    return 1
+}
+
+squadala_set_home_pointer() {   # DIR: named in <data home>/squadala-home.txt (written beside, then moved over)
+    local p
+    p=$(squadala_home_pointer)
+    mkdir -p -- "${p%/*}" && printf '%s\n' "${1%/}" >"$p.new" && mv -f -- "$p.new" "$p"
+}
+
+squadala_tree_list() {   # DIR: every file under DIR but longshot-*/builds and game-files, "<size> <path>" sorted
+    (cd -- "$1" && find . \( -path './longshot-*/builds' -o -path ./game-files \) -prune -o -type f -printf '%s %p\n' | LC_ALL=C sort)
+}
+
+# squadala_move_home FROM TO: copies the home but the game folders (longshot-*/builds, built again from the cache on
+# the new file system) and game-files (links, made again), checks every file's size, rewrites FROM's paths in
+# install.json and the profiles' profile.json (and links into the home), names TO in the pointer; then on FROM only what
+# the start makes again goes (longshot-*, downloads, tools, pack, game-files; never a .nup): the profiles (saves,
+# settings, mods) and install.json stay as a spare copy, MOVED.txt says so. Fails (said) with nothing removed and TO
+# emptied when the copy failed.
+squadala_move_home() {
+    local from=${1%/} to=${2%/} f t l n before after kb
+    if ! (cd -- "$from" && tar -cf - --exclude='./longshot-*/builds' --exclude=./game-files .) | (cd -- "$to" && tar -xf -) ||
+        [[ $(squadala_tree_list "$from") != "$(squadala_tree_list "$to")" ]]; then
+        find "$to" -mindepth 1 -delete 2>/dev/null
+        say "Squadala could not be moved to $to (a copy did not finish). Nothing was removed from $from."
+        return 1
+    fi
+    while IFS= read -r -d '' l; do
+        t=$(readlink -- "$l")
+        [[ $t == "$from" || $t == "$from"/* ]] && ln -sfn -- "$to${t#"$from"}" "$l"
+    done < <(find "$to" -type l -print0)
+    for f in "$to/install.json" "$to"/profile*/profile.json; do
+        [[ -f $f ]] || continue
+        before=$(cat -- "$f"); after=${before//"$from"/"$to"}
+        [[ $after == "$before" ]] || printf '%s\n' "$after" >"$f"
+    done
+    squadala_set_home_pointer "$to" || { find "$to" -mindepth 1 -delete 2>/dev/null; say "Squadala could not write $(squadala_home_pointer). Nothing was removed from $from."; return 1; }
+    kb=$(du -sk -- "$from" 2>/dev/null | awk '{ print $1 }')
+    for n in "$from"/longshot-* "$from/downloads" "$from/tools" "$from/pack" "$from/game-files"; do
+        [[ -d $n ]] || continue
+        find "$n" \( -type f -o -type l \) ! -name '*.nup' -delete 2>/dev/null
+        find "$n" -depth -type d -empty -delete 2>/dev/null
+    done
+    kb=$(( ${kb:-0} - $(du -sk -- "$from" 2>/dev/null | awk '{ print $1 }') ))
+    printf 'Squadala now lives in %s (moved there on %s, the file system of your Longshot or of the Squadala folder).\nThis folder keeps only your saves, settings and mods from before the move, as a spare copy. Squadala no longer uses it:\nonce the game runs from %s, you can delete it.\n' "$to" "$(date +%F)" "$to" >"$from/MOVED.txt" 2>/dev/null
+    say "Squadala moved its folder from $from to $to (your saves, settings and mods with it)."
+    say "$((kb / 1048576)) GB of old game files there were removed; the game is built again in $to (a few minutes). $from keeps a spare copy of your saves, settings and mods: delete it once the game runs (MOVED.txt there says so)."
+}
+
+# squadala_room HOME CACHE BUILT: room before the build writes: 4 GB on the home's file system, plus the game's unpacked
+# files on the cache's when it is cold and on the home's when the cache is on another (copied). Fails with the words said.
+squadala_room() {
+    local sq=$1 cache=$2 built=${3:-0} base_kb extra hf cf nh nc=0 free
+    base_kb=${OOT_COOP_TEST_FREE_KB:-$SQUADALA_FREE_KB}
+    extra=${OOT_COOP_TEST_FIRST_BUILD_KB:-${OOT_COOP_TEST_FREE_KB:+0}}; extra=${extra:-$SQUADALA_FIRST_BUILD_KB}
+    hf=$(squadala_fs "$sq"); cf=$(squadala_fs "$cache"); nh=$base_kb
+    if ((!built)); then
+        squadala_cache_warm "$cache" || nc=$extra
+        [[ -n $cf && $cf != "$hf" ]] && nh=$((nh + extra))
+    fi
+    if [[ $cf == "$hf" ]]; then nh=$((nh + nc)); nc=0; fi
+    free=$(squadala_free_kb "$sq")
+    if [[ $free =~ ^[0-9]+$ ]] && ((free < nh)); then
+        say "Squadala needs about $(( (nh + 1048575) / 1048576 )) GB free in $sq (it has $((free / 1048576)) GB). Nothing was written. Free some space there, or put Squadala elsewhere: set SQUADALA_HOME to a folder on another drive (docs/setup-linux.md), then start Squadala again."
+        return 1
+    fi
+    free=$(squadala_free_kb "$cache")
+    if ((nc)) && [[ $free =~ ^[0-9]+$ ]] && ((free < nc)); then
+        say "Longshot's build cache ($cache) needs about $(( (nc + 1048575) / 1048576 )) GB free for the first build (it has $((free / 1048576)) GB). Nothing was written. Free some space there, then start Squadala again."
+        return 1
+    fi
+    return 0
+}
+
 # On Longshot 4 co-op is only in OUR program playing from <Squadala home>/longshot-<tag>/builds/<name>/: the co-op module
 # is loaded from longshot-<tag>/squadala/ (patches-v4 0027 hos_coop_home.h), and a game anywhere else says nothing about
 # co-op at all. The release page lists the kit's own downloads (squadala-builder-<version>-linux-x64): started by hand,

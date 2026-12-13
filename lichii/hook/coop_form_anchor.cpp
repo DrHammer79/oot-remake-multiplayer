@@ -219,11 +219,14 @@ void Anchor::Begin(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t l
                    const std::array<float, 3>& form_at, const std::optional<std::array<float, 9>>& form_rows,
                    bool keep_hidden) {
     pending_ = Pending::none;
+    spirit_free_ = false;  // (BeginHidden sets it after; a form's own Begin never)
     calls_.clear();
     lock_.reset();
     const std::optional<std::uint32_t> live_lock = std::exchange(live_lock_, std::nullopt);  // (this Begin's only)
     const bool zl = std::exchange(zl_set_, false);           // (design-forms-known-issues-0141: this Begin's only)
     target_at_ = std::exchange(target_set_, std::nullopt);
+    const std::vector<NearPlayer> near_players = std::exchange(near_set_, {});  // (fix-form-target-player-0142)
+    near_.reset();
     const bool placed_last = std::exchange(placed_, false);
     malloc_tried_ = state_done_ = false;
     if (main != main_) {
@@ -325,6 +328,11 @@ void Anchor::Begin(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t l
                 }
             }
         }
+        // fix-form-target-player-0142: ZL held with no live lock: the nearest player up close ahead of the form.
+        if (hold_.on && !lock_) {
+            near_ = NearPlayerAhead(form_at_, form_rows_, reach_.r, near_players);
+            if (near_ && (!hold_.near || near_->flat_m < hold_.near->flat_m)) hold_.near = near_;
+        }
         place_at_ = PlaceNow(aim);
         out_ = hold_.on;
         last_form_at_ = form_at_;
@@ -381,8 +389,9 @@ void Anchor::Begin(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t l
     }
 }
 
-void Anchor::BeginHidden(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t link, bool hide) {
+void Anchor::BeginHidden(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t link, bool hide, bool free) {
     Begin(guest, main, link, 0, {}, std::nullopt, hide);  // (keep_hidden: a Link hidden last frame is hidden again)
+    spirit_free_ = hide && free && link_ != 0;
     if (hide && link_ != 0 && !hidden_) {
         Hide(guest);  // (the first frame)
     }
@@ -421,7 +430,7 @@ std::optional<CoopPuppet::Call> Anchor::Next(CoopPuppet::Guest& guest) {
         return c;
     }
     if (!state_done_) {
-        if (form_ == 0 && !state_.Ours()) {
+        if (form_ == 0 && !spirit_free_ && !state_.Ours()) {
             state_.Reset();  // (nothing of ours on his controller)
             state_done_ = true;
         } else if (block_ == 0) {
@@ -438,7 +447,7 @@ std::optional<CoopPuppet::Call> Anchor::Next(CoopPuppet::Guest& guest) {
         } else {
             state_done_ = true;
             const auto now = StateNow(guest);
-            switch (state_.Step(form_ != 0, now)) {
+            switch (state_.Step(form_ != 0 || spirit_free_, now)) {
             case MoveState::Do::free:
                 if (frees_++ < 4) {
                     say_("anchor: our Link's controller to the game's Free move state (" + std::to_string(frees_) +
@@ -521,9 +530,30 @@ std::optional<CoopPuppet::Call> Anchor::FreeCall(CoopPuppet::Guest& guest, std::
     return c;
 }
 
+std::optional<NearPick> NearPlayerAhead(const std::array<float, 3>& at, const std::optional<std::array<float, 9>>& rows,
+                                        float r, const std::vector<NearPlayer>& players) {
+    if (!rows || !std::isfinite(r) || r <= 0) return std::nullopt;
+    const float fx = (*rows)[2], fz = (*rows)[8];
+    const float l = std::sqrt(fx * fx + fz * fz);
+    if (!std::isfinite(l) || l < 1e-3f) return std::nullopt;
+    std::optional<NearPick> best;
+    for (const NearPlayer& p : players) {
+        const float dx = p.at[0] - at[0], dz = p.at[2] - at[2];
+        if (!std::isfinite(dx) || !std::isfinite(dz) || !std::isfinite(p.at[1])) continue;
+        const float ahead = (dx * fx + dz * fz) / l;
+        const float flat = std::sqrt(dx * dx + dz * dz);
+        // (ahead of the form, but short of where Link stands r out; within reach)
+        if (!(ahead > 0.0f) || !(ahead < r) || !(flat <= kNearReachFactor * r)) continue;
+        if (!best || flat < best->flat_m) best = NearPick{p.number, p.at, ahead, flat};
+    }
+    return best;
+}
+
 std::array<float, 3> Anchor::PlaceNow(std::optional<float> aim) const {
     if (hold_.on) {
-        return LockPlace(form_at_, form_rows_, reach_.r, lock_ ? target_at_ : std::nullopt);
+        // fix-form-target-player-0142: no live lock yet: the nearest player up close ahead (NearPlayerAhead), if any.
+        return LockPlace(form_at_, form_rows_, reach_.r,
+                         lock_ ? target_at_ : near_ ? std::optional<std::array<float, 3>>(near_->at) : std::nullopt);
     }
     return aim && std::isfinite(*aim) ? AimPlace(form_at_, *aim) : LeadPlace(form_at_, form_rows_);
 }
@@ -538,8 +568,17 @@ std::string Anchor::HoldLine(const std::string& head) const {
     std::snprintf(tail, sizeof tail, ", Link %.2f m out (kind %.2f m, capped %s), dy %.2f m, read off %s, slope %s: ",
                   static_cast<double>(reach_.r), static_cast<double>(reach_.kind_m), reach_.capped ? "yes" : "no",
                   static_cast<double>(hold_.dy), read, slope);
+    // fix-form-target-player-0142: whether a player up close ahead was offered (Link half-way to them) this hold.
+    std::string near = "; no player ahead within R";
+    if (hold_.near) {
+        char text[96];
+        std::snprintf(text, sizeof text, "; player P%u %.2f m ahead (%.2f m away): Link half-way to them",
+                      static_cast<unsigned>(hold_.near->number), static_cast<double>(hold_.near->ahead_m),
+                      static_cast<double>(hold_.near->flat_m));
+        near = text;
+    }
     return "anchor lock: zl f" + std::to_string(hold_.from) + ": " + head + tail +
-           HoldVerdict(reach_.capped, hold_.dy, hold_.read_off, slope_);
+           HoldVerdict(reach_.capped, hold_.dy, hold_.read_off, slope_) + near;
 }
 
 void Anchor::HoldEnd(const char* why) {
@@ -1103,6 +1142,29 @@ std::vector<EntityOff::Body> Anchor::Entities(CoopPuppet::Guest& guest, std::uin
             out.push_back(b);
         }
     }
+    return out;
+}
+
+std::vector<EntityOff::Body> Anchor::BodiesWithControllerOf(CoopPuppet::Guest& guest, std::uint64_t actor,
+                                                            std::size_t* entities, bool* controller) {
+    std::vector<EntityOff::Body> out = Entities(guest, actor);
+    if (entities) *entities = out.size();
+    if (controller) *controller = false;
+    const std::uint64_t cb = ControllerBody(guest, actor);
+    if (cb == 0 || std::any_of(out.begin(), out.end(), [cb](const EntityOff::Body& b) { return b.body == cb; })) {
+        return out;
+    }
+    EntityOff::Body b;
+    std::uint64_t a = 0, pending = 0, flags = 0;
+    if (!guest.Read(cb + addr::kBodyMask, &b.mask, sizeof b.mask) || !guest.Read(cb + addr::kBodyPendingA, &a, sizeof a) ||
+        !guest.Read(cb + addr::kBodyPendingB, &pending, sizeof pending) ||
+        (pending != 0 && !guest.Read(pending + addr::kBodyPendingFlags, &flags, sizeof flags))) {
+        return out;
+    }
+    b.body = cb;
+    b.settled = a == 0 && (flags & addr::kBodyPendingBit) == 0;
+    out.push_back(b);
+    if (controller) *controller = true;
     return out;
 }
 

@@ -11,14 +11,16 @@
 #include <string_view>
 #include <utility>
 
+#include "coop_form_anchor.h"
 #include "coop_objects_sync.h"
 #include "coop_pose.h"
 
 namespace CoopFairy {
 
 std::string FairyActorFor(const Settings& settings, std::optional<std::size_t> copy) {
-    if (settings.look_copies == 0) {
-        return settings.actor;   // no copies: the game's actor, as before row 316
+    if (settings.look_copies == 0 || (settings.copies_off && settings.copies_off())) {
+        // no copies, or the game will not make them here (fix-fairy-no-pack-0142): the game's actor, as before row 316
+        return settings.actor;
     }
     if (copy && *copy >= 1 && *copy <= settings.look_copies) {
         return CoopPuppet::LookItemName(settings.actor, *copy);   // her player's colours
@@ -379,6 +381,12 @@ CoopPuppet::Input Follower::Follow(const CoopPuppet::Input& puppets, std::uint64
         CoopPuppet::Target f;
         f.number = p.number;
         f.actor = FairyActorFor(settings_, settings_.copy_of ? settings_.copy_of(p.number) : std::nullopt);
+        // fix-fairy-no-pack-0142: her copy refused for good here: the game's own fairy, said once per player.
+        if (settings_.look_copies > 0 && f.actor == settings_.actor && settings_.copies_off &&
+            settings_.copies_off() && plain_said_.insert(p.number).second && log_) {
+            log_("P" + std::to_string(p.number) + "'s fairy is the game's own " + settings_.actor +
+                 " (the game's Navi colours): the game does not make the puppet pack's copies of her here");
+        }
         f.position = track.at;
         f.rotation = sampled ? SampledTurn(p, navi->second) : p.rotation;
         f.show = p.show;  // hidden, held or shown with her puppet
@@ -488,6 +496,24 @@ bool ActorPresent(CoopPuppet::Guest& guest, std::uint64_t actor) {
 
 bool ActorNamed(CoopPuppet::Guest& guest, std::uint64_t actor, std::string_view name) {
     return NameIs(guest, actor, name);
+}
+
+IdActor::Got IdActor::Find(CoopPuppet::Guest& guest, std::uint64_t main_base, std::uint32_t id, std::uint64_t frame,
+                           std::uint64_t every) {
+    std::uint32_t now = CoopFormAnchor::addr::kNoLock;
+    if (actor_ != 0 && id_ == id && Present(guest, actor_) &&
+        guest.Read(actor_ + CoopFormAnchor::addr::kActorId, &now, sizeof now) && now == id) {
+        return {actor_, false};  // (kept)
+    }
+    if (id_ != id || actor_ != 0 || (every != 0 && frame % every == 0)) {
+        id_ = id;
+        actor_ = WalkActors(guest, main_base, [&guest, id](std::uint64_t a) {
+            std::uint32_t v = CoopFormAnchor::addr::kNoLock;
+            return guest.Read(a + CoopFormAnchor::addr::kActorId, &v, sizeof v) && v == id;
+        });
+        return {actor_, true};
+    }
+    return {actor_, false};
 }
 
 std::uint64_t WalkActors(CoopPuppet::Guest& guest, std::uint64_t main_base,
@@ -614,6 +640,17 @@ void Wings::Frame(CoopPuppet::Guest& guest, std::uint64_t main_base,
 namespace CoopFairy {
 
 namespace {
+
+// fix-form-copy-tag-marker-0143: where player `n`'s body is shown here for a Navi on them (the Navi state's anchor on
+// every screen): their live form copy's place while it is live (their Link bodies are hidden then: before, a Navi on a
+// formed player found no body and kept her own place, or the stale Link place for kShownFreshMs), else
+// CoopPuppet::ShownBodyPlace as before.
+std::optional<std::array<float, 3>> BodyPlaceOf(std::uint8_t n) {
+    if (const auto c = CoopFormCopiesGame::ShownCopyOf(n)) {
+        return c->place;
+    }
+    return CoopPuppet::ShownBodyPlace(n);
+}
 
 std::string Env(const char* name) {
 #ifdef _MSC_VER
@@ -758,7 +795,7 @@ struct Glue {
             const bool at_ok = ReadValue(guest, slot.actor + CoopPuppet::addr::kActorPosition, at);
             std::uint32_t flags = 0;
             const bool flags_ok = ReadValue(guest, slot.actor + kActorFlags, flags);
-            const std::optional<Vec3> body = CoopPuppet::ShownBodyPlace(player);
+            const std::optional<Vec3> body = BodyPlaceOf(player);
             const char* show = slot.shown == CoopPuppet::Show::show   ? "show"
                                : slot.shown == CoopPuppet::Show::hold ? "hold"
                                                                       : "hide";
@@ -784,7 +821,11 @@ struct Glue {
             settings.actor = actor;
         }
         // Row 316: the pack's copies of her actor, each painted in its player's Navi colours (CoopLookShare).
+        // fix-fairy-no-pack-0142: no pack where the game reads it: its copies cannot be made, so never asked for (a
+        // manifest elsewhere under the mods folder still lists them).
+        const std::string pack_missing = CoopPackDir::PackMissingWhy();
         if (const CoopPuppet::LookItems look = CoopPuppetConfig::LookItems();
+            pack_missing.empty() &&
             std::find(look.actors.begin(), look.actors.end(), settings.actor) != look.actors.end()) {
             settings.look_copies = look.copies;
             settings.look_neutral = look.neutral;
@@ -798,6 +839,7 @@ struct Glue {
         LOG_INFO(Core, "coop: fairies on, actor {}{}, rooms {}", settings.actor,
                  settings.look_copies > 0 ? fmt::format(" (her player's copy of {}, neutral {})", settings.look_copies,
                                                         settings.look_neutral)
+                                          : !pack_missing.empty() ? std::string(" (no puppet pack: the game's own fairy, the game's colours)")
                                           : std::string(" (no copies in the pack: the game's colours)"),
                  settings.rooms ? "on" : "off");
         director = std::make_unique<CoopPuppet::Director>(
@@ -805,9 +847,13 @@ struct Glue {
             EnvOn("LICHII_COOP_DEBUG_PUPPET"));
         // Navi has a physics body: a plain write of her place is undone.
         director->SetMatrixCall(true);
+        director->SetRefusedWhy(pack_missing);  // fix-fairy-no-pack-0142: a refusal names it, no guess
         director->SetAfterLift(false);  // sweep-fix-a A1: never lifted; no remake of Navi after her player's lift
         CoopPuppet::SetFairyOf(&FairyActor);  // row 316: the puppets' director plays their Navi's effects on her
         planner = std::make_unique<CoopPuppet::Planner>(puppet_settings);
+        if (settings.look_copies > 0) {
+            settings.copies_off = [this] { return director && director->LookCopiesOff(); };  // fix-fairy-no-pack-0142
+        }
         CoopRooms::Table rooms = settings.rooms ? LoadRooms() : CoopRooms::Table{};
         follower = std::make_unique<Follower>(
             std::move(settings), std::move(rooms),
@@ -1107,7 +1153,7 @@ void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
     Follower::OnPlayer on_player;
     if (session != nullptr && !NaviStateOff()) {
         const std::uint8_t self = session->with_client([](coop::net::Client& c) { return c.player_number(); });
-        const CoopNaviState::ShownPlace shown = [](std::uint8_t n) { return CoopPuppet::ShownBodyPlace(n); };
+        const CoopNaviState::ShownPlace shown = [](std::uint8_t n) { return BodyPlaceOf(n); };
         for (const auto& [number, state] : TheShare().states.Fresh(SteadyMs())) {
             if (state.target == 0 || state.target == number) continue;
             on_player[number] = {state.target, CoopNaviState::Place(state, number, self, position, shown)};
@@ -1243,7 +1289,7 @@ void ShareNaviState(CoopPuppet::Guest& guest, NaviShare& s, coop::host::Session*
             std::array<float, 3> v{};
             if (guest.Read(manager + CoopNaviState::addr::kManagerTargetPlace, v.data(), sizeof v)) target_place = v;
         }
-        const auto body = lock.player != 0 ? CoopPuppet::ShownBodyPlace(lock.player) : std::nullopt;
+        const auto body = lock.player != 0 ? BodyPlaceOf(lock.player) : std::nullopt;
         if (const auto line = s.own_log.Line(now_ms, lock, seen.position, target_place, body)) {
             LOG_INFO(Core, "{}", *line);
         }
@@ -1253,7 +1299,7 @@ void ShareNaviState(CoopPuppet::Guest& guest, NaviShare& s, coop::host::Session*
     if (const std::uint8_t target = CoopNaviState::HeldPlayer(lock, values[CoopNaviState::kLockingOn],
                                                               s.own_zl.load(std::memory_order_relaxed));
         target != 0) {
-        now = CoopNaviState::WithTarget(now, target, seen.position, CoopPuppet::ShownBodyPlace(target));
+        now = CoopNaviState::WithTarget(now, target, seen.position, BodyPlaceOf(target));
         if (now.target == 0 && s.logged_no_body != target) {
             s.logged_no_body = target;
             LOG_INFO(Core, "coop: navi state: our lock-on is on P{}, whose body has no shown place here (or she is over "

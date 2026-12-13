@@ -250,6 +250,8 @@ jobs:
         run: python tools/puppet_pack/tests/test_mods_tab_layout.py -v
       - name: Co-op's chat window (CoopTalk_00) tests
         run: python tools/puppet_pack/tests/test_coop_talk.py -v
+      - name: Co-op's chat log (CoopChat_00) tests
+        run: python tools/puppet_pack/tests/test_coop_chat.py -v
       - name: Form swap screen (CoopFormSwap_00) tests
         run: python tools/puppet_pack/tests/test_form_swap_ui.py -v
       - name: Difficulty designed enemies tests
@@ -266,6 +268,10 @@ jobs:
         run: python tools/puppet_pack/tests/test_form_thresholds.py -v
       - name: Enemies deleted by our Link's area tests
         run: python tools/puppet_pack/tests/test_area_deleted.py -v
+      - name: Shared pickups amount table (design-shared-pickups-0143) tests
+        run: python tools/puppet_pack/tests/test_pickup_share_table.py -v
+      - name: Holder children table tests (design-child-ids-0142)
+        run: python tools/puppet_pack/tests/test_holders.py -v
       - name: Difficulty extra enemy spots tests
         run: python tools/puppet_pack/tests/test_extra_spots.py -v
       - name: Story cutscene requests tests
@@ -388,6 +394,8 @@ jobs:
         run: python tools/hookshot/tests/test_split_shapes_v4.py -v
       - name: Window place over Longshot's own restart (patches-v4 0032) tests
         run: python tools/hookshot/tests/test_coop_window_rect_v4.py -v
+      - name: Local co-op window memory's window state (patches-v4 0049) tests
+        run: python tools/hookshot/tests/test_coop_window_state_v4.py -v
       - name: Hook site signature check tool (fix-title-step-sig) tests
         run: python tools/hookshot/tests/test_check_site_signatures.py -v
       - name: Native copies' contact guard (Longshot patch 0053) tests
@@ -462,6 +470,8 @@ jobs:
         run: python tools/tests/test_romfs_tests.py -v
       - name: Longshot v4 patch 0046 (NVIDIA draw markers) content tests
         run: python tools/tests/test_v4_nv_draw_markers.py -v
+      - name: Longshot v4 patch 0041 + module (one typing fact, every key reader) content tests
+        run: python tools/tests/test_v4_typing_keys.py -v
       # No game files in CI (never uploaded): the tests that need them skip, and this prints how many ("ran 0, skipped N")
       # so the skip is in the log. The offline gate (tools/dev-check.sh / .ps1) runs it with the files and fails on a skip.
       - name: Game-file tests are counted (romfs_tests.py)
@@ -629,9 +639,17 @@ jobs:
         run: cmake --build build --parallel
       # Every doctest case is its own ctest test (doctest_discover_tests: ~6000 processes), so the run is process
       # starts: one per core at a time. The tests are made for that (tests/test_temp.h: a temp folder per process,
-      # servers on port 0).
+      # servers on port 0). At most 8, as tools/dev: on a self-hosted PC, ctest -j 32 left test exes unable to start
+      # (0xc0000142); --interactive-debug-mode 0 keeps Windows from opening an error box for one.
       - name: Test
-        run: ctest --test-dir build -C Release --output-on-failure -j $env:NUMBER_OF_PROCESSORS
+        run: |
+          $j = [Math]::Min([int]$env:NUMBER_OF_PROCESSORS, 8)
+          ctest --test-dir build -C Release --output-on-failure --interactive-debug-mode 0 -j $j
+      # design-rando-settings-menu-0143 F8: the pinned OOTRR (downloaded, SHA-256 checked) through the module's own
+      # RunProgram: settings-dump, the request fixture on serve --stdio's stdin as a FILE with the token in the child's
+      # environment only, and the kit strings' decode + encode round trip. Fails when the case does not run.
+      - name: Randomizer settings - the real OOTRR through RunProgram
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/rando/real_ootrr_test.ps1 -Exe build/tests
       # Our Longshot patches' Windows code (host/*.c, gpu/vk/*.cpp and their includers), compiled syntax only with
       # Longshot's own llvm-mingw clang and build.py's flags: nothing else in CI compiles it for Windows (the Linux jobs
       # build the renderer alone, for Linux), and 0.11.4's patch 0025 reached a game build with a character literal
@@ -892,6 +910,11 @@ jobs:
       # CTEST_PARALLEL_LEVEL is the runner's share of the PC, ci-runners-more)
       - name: Test
         run: ctest --test-dir build --output-on-failure -j "${CTEST_PARALLEL_LEVEL:-$(nproc)}"
+      # design-rando-settings-menu-0143 F8: the pinned Linux OOTRR through the module's posix RunProgram (as the
+      # windows job's step; one build of each tier: clang fast, gcc full)
+      - name: Randomizer settings - the real OOTRR through RunProgram
+        if: matrix.job == 'gcc' || matrix.job == 'clang'
+        run: bash tools/rando/real_ootrr_test.sh build/tests
       - name: Linux Longshot kit tests
         if: matrix.job == 'gcc'
         run: |

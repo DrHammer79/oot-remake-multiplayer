@@ -1480,6 +1480,12 @@ void Director::SetForms(std::uint64_t main_base, std::vector<Copy> copies) {
     next_forms_ = std::move(copies);
 }
 
+void Director::SetRogue(std::uint64_t main_base, std::vector<Copy> copies) {
+    std::lock_guard lock(mutex_);
+    next_rogue_base_ = main_base;
+    next_rogue_ = std::move(copies);
+}
+
 void Director::SetFormCopies(std::uint64_t main_base, std::vector<Copy> copies) {
     std::lock_guard lock(mutex_);
     next_form_copy_base_ = main_base;
@@ -2261,7 +2267,8 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
                : next_drop_base_ != 0  ? next_drop_base_
                : next_ride_base_ != 0  ? next_ride_base_
                : next_form_base_ != 0  ? next_form_base_
-                                       : next_form_copy_base_;
+               : next_form_copy_base_ != 0 ? next_form_copy_base_
+                                           : next_rogue_base_;
         copies_ = next_;
         copies_ms_ = next_ms_;
         copies_.insert(copies_.end(), next_enemies_.begin(), next_enemies_.end());
@@ -2269,6 +2276,7 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
         copies_.insert(copies_.end(), next_rides_.begin(), next_rides_.end());
         copies_.insert(copies_.end(), next_forms_.begin(), next_forms_.end());
         copies_.insert(copies_.end(), next_form_copies_.begin(), next_form_copies_.end());
+        copies_.insert(copies_.end(), next_rogue_.begin(), next_rogue_.end());
     }
     // Row 479 (design-forms-0433 F3): a list emptied with base 0 (the last form, form copy, ride, drop or puppet
     // list gone) is not a new game. While a slot is in use the base is kept, so every live copy goes through the
@@ -2695,6 +2703,13 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
     }
     for (const std::uint64_t key : given_up_) {
         making[key] = Making::given_up;
+    }
+    // fix-hv-spirit-415-0141 (issue 415: a spirit's fairy copy given up while it waited for a slot): wanted and due
+    // with no slot yet is queued, so a consumer's own make clock (CoopFormCopies::Copies::kMakeMs) waits for it.
+    for (const Copy& c : copies_) {
+        if (making.count(c.key) == 0 && Due(c, now_ms)) {
+            making[c.key] = Making::queued;
+        }
     }
     std::lock_guard lock(mutex_);
     making_ = std::move(making);

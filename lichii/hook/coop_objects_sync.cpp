@@ -1555,6 +1555,7 @@ void Sync::Reset() {
     fish_at_ = 0;
     decided_.clear();
     held_.clear();
+    late_damage_.clear();
     copy_killed_.clear();
     gold_taken_.clear();  // fed again for the new scene from the save's keys (Take)
     eggs_.clear();
@@ -1868,6 +1869,11 @@ std::uint16_t Sync::EpochOf(std::uint64_t address) const {
     const auto it = objects_.find(address);
     const auto owner = it == objects_.end() ? owners_.end() : owners_.find(it->second.id);
     return owner == owners_.end() ? std::uint16_t{0} : owner->second.epoch;
+}
+
+bool Sync::TargetingUs(std::uint64_t address, std::uint64_t now_us) const {
+    const auto it = objects_.find(address);
+    return it != objects_.end() && it->second.chase_until > now_us && !it->second.fish;  // (the walk's flag rule)
 }
 
 std::optional<std::uint8_t> Sync::OwnerOf(std::uint64_t address) const {
@@ -2336,8 +2342,14 @@ void Sync::ChaseStep(Object& o, std::uint64_t now_us) {
 bool Sync::EventPartner(std::uint64_t address, std::uint64_t now_us) const {
     const auto it = objects_.find(address);
     // Row 138(8): an actor our Link is in the area of (sensor_until) waits the same way.
+    // Row 711: so does a townsperson our Link stands at (talk_until).
     return it != objects_.end() && (it->second.event_until > now_us || it->second.sensor_until > now_us ||
-                                    OwnerEventKeeps(it->second, now_us));
+                                    it->second.talk_until > now_us || OwnerEventKeeps(it->second, now_us));
+}
+
+bool Sync::TalkClaim(std::uint64_t address, std::uint64_t now_us) const {
+    const auto it = objects_.find(address);
+    return it != objects_.end() && it->second.talk_until > now_us;
 }
 
 bool Sync::OwnerEventHolds(std::uint64_t address, std::uint64_t now_us) const {
@@ -2568,6 +2580,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         scene_since_ = now_us;
     }
     ++walk_;  // fix-527-boss K4 (MinionMakerJustLost)
+    CountMost(now_us);  // design-copy-most-life-0142 P0
 
     // What this walk shows: new enemies get ids, known ones their life and
     // place; a drop of life on a copy we do not own is our hit.
@@ -3648,7 +3661,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             if (own.life && *own.life > 0) {
                 Lower(own, 0, now_us, writes, 0);
                 if (quiet_kills_.size() < 64) {
-                    quiet_kills_.push_back(own.position);  // NEXT2-72: its drop was rolled at the copy's death
+                    quiet_kills_.push_back({s->address, own.position});  // NEXT2-72: its drop was rolled at the copy's death
                 }
             } else {
                 own.dead_now = true;
@@ -4330,6 +4343,30 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             o.sensor_until = now_us + kSensorKeepUs;
             o.chase_until = std::max(o.chase_until, o.sensor_until);
         }
+        // Row 711 (Sync::kTalkClaimM): a townsperson our Link stands at is claimed so our own AI runs it.
+        // Not one its owner carries (owner_lifts: its Lifted stays on our copy, as the carry claim's).
+        if (o.npc && !o.guard && !o.reacts && !o.fish && !IsBossOrPart(o.name) && player_ && !owner_lifts &&
+            now_seen.contains(address) && o.owner_event_until <= now_us) {
+            const float d = Distance(o.position, *player_);
+            if (d <= kTalkClaimM) {
+                const auto owner = owners_.find(o.id);
+                const std::uint8_t by = owner == owners_.end() ? 0 : owner->second.player;
+                if (o.talk_until <= now_us && by != 0 && by != self) {
+                    TalkNote note;
+                    note.address = address;
+                    note.name = o.name;
+                    note.owner = by;
+                    note.metres = d;
+                    note.own = o.animation ? o.animation->name : std::string();
+                    if (!o.received.empty() && o.received.back().animation) {
+                        note.shown = o.received.back().animation->name;
+                    }
+                    if (talk_notes_.size() < 32) talk_notes_.push_back(std::move(note));
+                }
+                o.talk_until = now_us + kTalkKeepUs;
+                o.chase_until = std::max(o.chase_until, o.talk_until);
+            }
+        }
         if (o.chase_until > now_us && !o.fish) {
             flags |= proto::object_presence::targeting;
         }
@@ -4689,6 +4726,27 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
         inbox.swap(inbox_);
         forget = std::exchange(forget_owners_, false);
     }
+    // fix-lost-kill-split-0143: a kept DAMAGE for our enemy that was not here goes in now if it came back and is
+    // still ours; else it is dropped after kLateDamageKeepUs (the hitter's resend goes to whoever owns it then).
+    std::erase_if(late_damage_, [&](const LateDamage& l) {
+        const bool here = std::any_of(objects_.begin(), objects_.end(),
+                                      [&](const auto& e) { return e.second.id == l.damage.id; });
+        const auto own = owners_.find(l.damage.id);
+        const bool ours = own != owners_.end() && own->second.player == self;
+        if (here && ours) {
+            inbox.push_back(l.damage);
+            notes_.emplace_back("a hit kept while our enemy was not here (" + std::to_string(l.damage.amount) +
+                                " from player " + std::to_string(l.damage.player_number) + "): given now");
+            return true;
+        }
+        if (now_us >= l.at + kLateDamageKeepUs || (own != owners_.end() && !ours)) {
+            notes_.emplace_back("a hit for our enemy that was not here was lost (" +
+                                std::to_string(l.damage.amount) + " from player " +
+                                std::to_string(l.damage.player_number) + ")");
+            return true;
+        }
+        return false;
+    });
     if (forget) {
         std::erase_if(owners_, [](const auto& e) { return e.first.kind == proto::ObjectKind::placed; });
     }
@@ -4970,7 +5028,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                     } else if (o->life && *o->life > 0) {
                         Lower(*o, 0, now_us, writes, remove->player_number);
                         if (had == owners_.end() && quiet_kills_.size() < 64) {
-                            quiet_kills_.push_back(o->position);  // NEXT2-72: no second drop
+                            quiet_kills_.push_back({o->address, o->position});  // NEXT2-72: no second drop
                         }
                     } else if (had == owners_.end() && !o->life) {
                         o->dead_now = true;
@@ -5049,6 +5107,11 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             o->shooter_in.reset();
             o->shots_in.reset();
             o->newest_sample = {};  // (the new owner, and a forgotten object, start anew)
+            // design-copy-most-life-0142 P0: a difference was with the old owner's most; the new owner's (or ours)
+            // starts anew, so a hand-over does not leave it in the count's "never level".
+            o->owner_max.reset();
+            o->most_differs_since = 0;
+            o->most_noted = false;
             if (owner->owner == self) {
                 // Ours now, where it stands here: nothing pulls it. A hit of
                 // ours not yet sent is already in its life, and the others
@@ -5177,7 +5240,27 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 continue;
             }
             const std::int32_t life = sample->state.life->life;
-            o->owner_life_zero = life <= 0;
+            if (!IsBossOrPart(o->name)) {
+                o->owner_life_zero = life <= 0;  // a plain enemy: one sample at 0 is its death
+            } else if (life > 0) {
+                o->owner_life_zero = false;  // (a 0 that passed: a phase change, a refill)
+                o->owner_zero_waiting = false;
+            } else if (!o->owner_life_zero) {
+                // design-boss-zero-life-lasting-0142: a boss's life 0 is its owner's death only once it lasted
+                // kZeroLastUs by the samples' own stamps; a gap over kZeroGapUs (a pause, a lost run) or a clock set
+                // back restarts the wait. dead_at (the owner's death message) still ends it at once (OwnerSaysDead).
+                if (!o->owner_zero_waiting || sent < o->owner_zero_last_us ||
+                    sent - o->owner_zero_last_us > kZeroGapUs) {
+                    o->owner_zero_since_us = sent;
+                    o->owner_zero_waiting = true;
+                }
+                o->owner_zero_last_us = sent;
+                o->owner_life_zero = sent - o->owner_zero_since_us >= kZeroLastUs;
+                if (o->owner_life_zero) {
+                    notes_.emplace_back("boss: the owner's " + o->name + " stayed at life 0 for " +
+                                        std::to_string((sent - o->owner_zero_since_us) / 1000) + " ms: its death");
+                }
+            }
             if (o->owner_life && life > *o->owner_life) {
                 // The owner's life went back up (a boss's refill for its next phase, Ganondorf's or Twinrova's; a
                 // new owner's higher count): the drops from here are new hits, each shown by its stand-in again.
@@ -5188,6 +5271,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 o->refill_behind = o->owner_life_rose;
             }
             o->owner_life = life;
+            NoteMost(*o, sample->state.life->max, now_us);  // design-copy-most-life-0142 P0 (count only)
             const std::int32_t have = o->hurt_until != 0 ? o->hurt_target : *o->life;
             if (life <= have) {
                 o->owner_life_rose = false;  // (nothing to raise: its own game refilled it too, or never fell)
@@ -5261,11 +5345,33 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                                         std::to_string(have) + " < " + std::to_string(life) +
                                         "): raised through its own Life step: " + o->name);
                 }
-                if (have <= 0 && o->killed_at != 0 && o->resent >= kResendMax && !o->split_said) {
-                    o->split_said = true;
-                    ++split_kills_;
-                    notes_.emplace_back("dead here, owner still shows life after the resends (lost kill): " +
-                                        o->name);
+                if (have <= 0 && o->killed_at != 0 && o->resent >= kResendMax && !o->split_said &&
+                    !IsBossOrPart(o->name)) {
+                    // fix-lost-kill-split-0143: the rule after the resends is death for everyone, server-decided:
+                    // our copy died by our hit, so its death goes to the server as a kill claim (OBJECT_REMOVE dead,
+                    // Session kill_claim_us), which ends the owner's enemy through its own game (the dead remove's
+                    // Lower: its death, drop and room count there). Never a revive here: a dead enemy coming back
+                    // on the killer's screen is the worse split. Bosses keep their own death rules (no resend).
+                    const auto own = owners_.find(o->id);
+                    if (o->claim_at == 0 && o->id.kind == proto::ObjectKind::placed && own != owners_.end() &&
+                        own->second.player != self && own->second.player != 0) {
+                        proto::ObjectRemove r;
+                        r.id = o->id;
+                        r.epoch = own->second.epoch;
+                        r.reason = proto::RemoveReason::dead;
+                        r.position = o->position;
+                        send.emplace_back(r);
+                        o->claim_at = std::max<std::uint64_t>(now_us, 1);
+                        o->dead_said = true;
+                        notes_.emplace_back("dead here, owner still shows life after the resends (lost kill): its "
+                                            "death sent for everyone: " + o->name);
+                    } else if (o->claim_at == 0 || now_us >= o->claim_at + kClaimWaitUs) {
+                        o->split_said = true;
+                        ++split_kills_;
+                        notes_.emplace_back(std::string("dead here, owner still shows life after the resends") +
+                                            (o->claim_at != 0 ? " and our kill claim (refused)" : "") +
+                                            " (lost kill): " + o->name);
+                    }
                 }
             } else if (life > have && !holding && o->dead_at == 0) {
                 // (an enemy copy is never healed up to its owner's life: no game
@@ -5276,6 +5382,12 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
         } else if (const auto* damage = std::get_if<proto::Damage>(&m)) {
             // The server sends DAMAGE only to the owner: that is us.
             Object* o = find(damage->id);
+            if (o == nullptr && damage->amount > 0 && late_damage_.size() < kLateDamageMax) {
+                // fix-lost-kill-split-0143: our enemy is not on our walk (it unloaded, our Link left the room at the
+                // hit) while the server still counts us its owner: kept, applied if it comes back (above).
+                late_damage_.push_back({*damage, now_us});
+                continue;
+            }
             if (o == nullptr || damage->amount < 0) {
                 continue;
             }
@@ -5529,6 +5641,64 @@ bool Sync::TestStun(std::string_view name, const std::optional<proto::Vec3>& nea
     }
     best->stun_due = true;
     return true;
+}
+
+// design-copy-most-life-0142 P0 (count only, nothing written): does a boss copy's most life ever differ from its
+// owner's? A raise through the copy's Life step (the refill raise above) cannot pass the copy's own most, so a copy
+// whose most is lower stays behind its owner for the whole fight. Counted per boss / boss-part copy (the raise's
+// scope; a plain enemy copy follows its owner only down): a difference held kMostHoldUs is said once, and its end.
+void Sync::NoteMost(Object& o, std::int32_t owner_max, std::uint64_t now_us) {
+    if (!IsBossOrPart(o.name) || owner_max <= 0 || o.max <= 0) {
+        return;  // (an older owner's or a lifeless sample: no most to compare)
+    }
+    o.owner_max = owner_max;
+    const bool dying = o.dead_at != 0 || o.owner_life_zero || (o.life && *o.life <= 0);
+    if (owner_max == o.max) {
+        if (o.most_noted) {
+            ++most_level_again_;
+            notes_.emplace_back("copy most level again (" + std::to_string(o.max) + "): " + o.name);
+        }
+        o.most_differs_since = 0;
+        o.most_noted = false;
+        return;
+    }
+    if (dying) {
+        return;  // (not while it dies: its life is ending, its most decides nothing)
+    }
+    if (o.most_differs_since == 0) {
+        o.most_differs_since = std::max<std::uint64_t>(now_us, 1);
+    } else if (!o.most_noted && now_us - o.most_differs_since >= kMostHoldUs) {
+        o.most_noted = true;
+        ++most_differs_;
+        notes_.emplace_back("copy most " + std::to_string(o.max) + ", its owner's " + std::to_string(owner_max) +
+                            ": " + o.name);
+    }
+}
+
+// design-copy-most-life-0142 P0: every kMostCountUs, when anything changed in the window, one count line: copies that
+// came to differ, came level again, and still differ (noted and not level yet).
+void Sync::CountMost(std::uint64_t now_us) {
+    if (most_count_at_ == 0 || now_us < most_count_at_) {
+        most_count_at_ = std::max<std::uint64_t>(now_us, 1);
+        return;
+    }
+    if (now_us - most_count_at_ < kMostCountUs) {
+        return;
+    }
+    most_count_at_ = now_us;
+    const std::size_t differs = most_differs_ - most_differs_said_;
+    const std::size_t level = most_level_again_ - most_level_said_;
+    if (differs == 0 && level == 0) {
+        return;
+    }
+    most_differs_said_ = most_differs_;
+    most_level_said_ = most_level_again_;
+    std::size_t still = 0;
+    for (const auto& [id, o] : objects_) {
+        still += o.most_noted ? 1 : 0;
+    }
+    notes_.emplace_back("copy most count (30 s): differs " + std::to_string(differs) + ", level again " +
+                        std::to_string(level) + ", never level " + std::to_string(still));
 }
 
 bool Sync::TakeOwnerLife(Object& o, std::int32_t owner_life, std::vector<LifeWrite>& writes, std::string_view why) {
