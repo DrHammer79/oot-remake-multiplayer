@@ -1156,7 +1156,7 @@ TEST_CASE("mods: Enemy forms' Unlock forms: heard live, the host's locks it, Kee
     heard.clear();
     loader.SetHostValues(std::vector<SharedValue>{{CoopFormsSwitch::kId, CoopFormsSwitch::kUnlockKey, "all"}});
     CHECK(heard == std::vector<std::string>{std::string(CoopFormsSwitch::kId) + ".unlock=all"});
-    CHECK(loader.Settings(CoopFormsSwitch::kId)[1].locked);
+    CHECK(loader.Settings(CoopFormsSwitch::kId)[2].locked);
     CHECK_FALSE(loader.Set(CoopFormsSwitch::kId, CoopFormsSwitch::kUnlockKey, "kills", &problem));
     heard.clear();
     loader.SetHostValues(std::nullopt);
