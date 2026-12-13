@@ -5285,6 +5285,12 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 // without one (no new seq: an older game, or a fall with no hit) the stand-in sword hit.
                 const std::size_t asked = writes.size();
                 Lower(*o, life, now_us, writes, sample->player_number, std::nullopt, record);
+                if (life <= 0 && writes.size() > asked && IsBossPart(o->name)) {
+                    // fix-jabu-jellyfish-unstick-crash-0143 (review): its owner's death replayed here (the killing hit
+                    // asked of its game) is a decided death too: its boss is held from this step, as on the dead remove
+                    // and the Life-step give (BossesWithPartsDying). A refused replay is given its life later (Tick).
+                    o->death_due_at = std::max<std::uint64_t>(now_us, 1);
+                }
                 o->fight_until = now_us + kFightUs;
                 if (writes.size() > asked && writes.back().hurt > 0 && o->reacts && !IsBossOrPart(o->name)) {
                     // Its own game reacts to the replayed hit (sparks, sound); the reaction shown is the owner's

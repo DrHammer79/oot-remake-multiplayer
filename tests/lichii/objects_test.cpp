@@ -10349,7 +10349,8 @@ TEST_CASE("objects: a boss is named from the step its part's death is decided he
         auto step = Tick(copy, 100 * kMs, walk(1));
         REQUIRE(step.writes.size() == 1);
         CHECK_FALSE(step.writes[0].direct);
-        CHECK(copy.BossesWithPartsDying().empty());  // (the replay: its game may still refuse it)
+        // The replayed killing hit (its owner's death): named from this step too (review), while it reads 1.
+        CHECK(copy.BossesWithPartsDying() == std::vector<std::uint64_t>{0x100});
         step = Tick(copy, 600 * kMs, walk(1));
         REQUIRE(step.writes.size() == 1);
         CHECK(step.writes[0].direct);
