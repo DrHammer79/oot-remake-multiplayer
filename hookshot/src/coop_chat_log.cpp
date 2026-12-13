@@ -238,7 +238,9 @@ bool Corner::Busy(CoopPartyHud::Game& game, const std::array<std::uint64_t, 2>& 
         Seen& s = seen_[i];
         if (names[i] == 0) continue;
         if (s.pane != 0 && ui::ScreenLayout(game, s.screen) != s.layout) {   // (its screen gone or remade: look again)
-            s = Seen{s.name};
+            const char* name = s.name;
+            s = Seen{};
+            s.name = name;
         }
         if (s.pane == 0 && (!s.looked || now_ms >= s.looked_ms + kLookMs)) {
             s.looked = true;

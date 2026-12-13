@@ -133,6 +133,9 @@ private:
 class Corner {
 public:
     static constexpr std::uint64_t kLookMs = 2000;
+    Corner() {
+        for (std::size_t i = 0; i < seen_.size(); ++i) seen_[i].name = kNames[i];
+    }
     // Whether either shows now. names: the guest copies of "N_Small_00", "N_Guide_00" (0: not looked for). Lines for
     // the log: each pane found, and each change of what shows.
     bool Busy(CoopPartyHud::Game& game, const std::array<std::uint64_t, 2>& names, std::uint64_t now_ms,
@@ -147,7 +150,7 @@ private:
         bool looked = false;
         int drawn = -1;              // -1 unknown, 0 not drawn, 1 drawn (logged on change)
     };
-    std::array<Seen, 2> seen_{Seen{kNames[0]}, Seen{kNames[1]}};
+    std::array<Seen, 2> seen_{};
 };
 
 // The rows (bottom first) of the newest lines still alive at now_ms: each line wrapped to kRowWidth in at most
