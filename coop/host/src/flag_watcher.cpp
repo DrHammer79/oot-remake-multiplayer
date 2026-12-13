@@ -817,7 +817,12 @@ void FlagWatcher::handle(FlagStore& store, Incoming& message, Table& answers) {
     return;
   }
   if (auto* load = std::get_if<protocol::FlagLoad>(&message)) {
-    room_ = load->room;  // phase 1: stored only (the server's join number is our snapshot's)
+    // The server's join number is our snapshot's. Another room (a server started again) counts its loads from 0, so
+    // a number of the old room's would be above everything it has given and every ack refused until the 10 s bound:
+    // start at its number. The same room (a rejoin) keeps ours (phase 2 claims with it; it is never above the
+    // server's).
+    if (load->room != room_) load_ = load->load;
+    room_ = load->room;
     return;
   }
   if (auto* state = std::get_if<protocol::FlagState>(&message)) {

@@ -262,6 +262,33 @@ TEST_CASE("design-reset-fence-seq-0144: the frame that applies the host's save l
   CHECK(w.stats().load_acks_sent == 2);
 }
 
+TEST_CASE("design-reset-fence-seq-0144: after joining another room, the acks carry that room's numbers") {
+  FakeStore store = game();
+  FlagWatcher w(shared(), FlagRole::player);
+  w.receive(proto::FlagLoad{0xabcdu, 0});
+  w.frame(store);
+  CHECK(w.receive(proto::FlagReset{1, {entry(kDoor, 0)}, 7}));
+  auto out = decode(w.frame(store));
+  REQUIRE(out.size() == 1);
+  CHECK(std::get<proto::FlagLoad>(out[0]) == proto::FlagLoad{0xabcdu, 7});
+  // A reconnect to a server started again: a new room, its loads counted from 0. Its first load is 1, not 7.
+  w.reset();
+  w.receive(proto::FlagLoad{0x1234u, 0});
+  w.frame(store);
+  CHECK(w.receive(proto::FlagReset{1, {entry(kDoor, 1)}, 1}));
+  out = decode(w.frame(store));
+  REQUIRE(out.size() == 1);
+  CHECK(std::get<proto::FlagLoad>(out[0]) == proto::FlagLoad{0x1234u, 1});
+  // A rejoin of the same room keeps the number it had (never above the server's).
+  w.reset();
+  w.receive(proto::FlagLoad{0x1234u, 1});
+  w.frame(store);
+  CHECK(w.receive(proto::FlagReset{1, {entry(kDoor, 0)}, 2}));
+  out = decode(w.frame(store));
+  REQUIRE(out.size() == 1);
+  CHECK(std::get<proto::FlagLoad>(out[0]) == proto::FlagLoad{0x1234u, 2});
+}
+
 TEST_CASE("design-reset-fence-seq-0144: a host's watcher never acks a save load") {
   FakeStore store = game();
   FlagWatcher w(shared(), FlagRole::host);
