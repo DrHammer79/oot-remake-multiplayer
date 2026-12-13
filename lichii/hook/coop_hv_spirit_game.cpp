@@ -65,6 +65,9 @@ struct DoorActor {
 
 struct Shared {
     std::atomic<bool> active{false};
+    // fix-hv-link-never-shown-0143: our Link kept hidden (CoopFormAnchor::SpiritHidesLink): flying, or a Villain's
+    // possession started or live (Frame's).
+    std::atomic<bool> hide{false};
     // Heroes vs Villains on, or a spirit still to undo (Frame's): off, the caller does nothing (Solo and plain co-op).
     std::atomic<bool> on{false};
     // The pad thread's.
@@ -177,6 +180,7 @@ private:
         main_ = main;
         active_ = main != 0 && s.active.load(std::memory_order_acquire);
         yield_ = active_ && s.yield.load(std::memory_order_acquire);
+        hide_ = main != 0 && s.hide.load(std::memory_order_acquire);
         link_ = main != 0 ? CoopObjects::OurLinkActor().value_or(0) : 0;
         door_actors_ = std::move(door_actors);
         pending_ = Pending::none;
@@ -187,7 +191,9 @@ private:
         // state as under a form; in the ground state the game kept him on the floor and the speed we set lost its up.
         // design-hv-villain-world-0143 V1: not while the spirit yields (an event, a menu, a climb or crawl of his own):
         // the anchor gives the ground state back and the game's own moves hold; Link stays hidden.
-        anchor_.BeginHidden(guest, main_, link_, active_ && link_ != 0, !yield_);
+        // fix-hv-link-never-shown-0143: a Villain's possession keeps him hidden (no Show while the form is made), with
+        // no flight (the Free move state only while the spirit flies; the form's anchor asks its own once live).
+        anchor_.BeginHidden(guest, main_, link_, hide_ && link_ != 0, active_ && !yield_);
     }
 
     void Build(CoopPuppet::Guest& guest) {
@@ -312,6 +318,7 @@ private:
     std::uint64_t gravity_link_ = 0;    // the Link given gravity 0 (0: none)
     std::uint64_t unseen_emitter_ = 0;  // the emitter our key is in (0: none)
     bool active_ = false, yield_ = false, malloc_asked_ = false, built_ = false;
+    bool hide_ = false;  // (fix-hv-link-never-shown-0143: Shared::hide this frame)
     std::array<float, 3> velocity_{};
     std::optional<std::int32_t> set_life_;
     std::vector<DoorActor> door_actors_;
@@ -424,6 +431,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
         // Mode off and no spirit to undo: nothing collected, no caller (Solo and plain co-op pay nothing).
         s.on.store(false, std::memory_order_release);
         s.active.store(false, std::memory_order_release);
+        s.hide.store(false, std::memory_order_release);
         g.spirit.Step(sp::Input{});  // (not a Villain: the spirit's own state starts again)
         g.was_formed = false;
         g.yield.Step(sp::YieldInput{});
@@ -442,6 +450,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
                                                CoopLiftPlayerGame::Carried() || CoopLiftPlayerGame::OurInputOff(),
                                                CoopLiftPlayerGame::Lifting());
     s.active.store(active, std::memory_order_release);
+    s.hide.store(CoopFormAnchor::SpiritHidesLink(active, villain, formed), std::memory_order_release);
 
     // design-hv-villain-world-0143 V1 (rows 941 942): the spirit yields to the game in an event or a menu and during
     // Link's own climb or crawl (sp::Yield): text boxes close, ladders, vines and crawlspaces work.

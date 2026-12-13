@@ -75,6 +75,16 @@ inline bool HasBsa(std::string_view actor) { return actor != kSpiritActor; }
 // forms and are drawn as copies, whatever the switch: with it off, which is the default, the Villain's Link stayed
 // drawn under the fairy).
 inline constexpr bool CopiesOn(bool forms_switch, bool hv_on) { return forms_switch || hv_on; }
+// fix-hv-link-never-shown-0143 (row 942, phase V2 other screens): the players whose Link copy is hidden here. `by_copies`:
+// Copies::HideLinkOf (a live form copy, or the bridge). With Heroes vs Villains on, every Villain (`villains`, from the
+// side book: SIDE_STATE) too, whatever their copy's state: before, a Villain's Link copy was drawn on each arrival and
+// late join until their fairy or form copy was made (Copies::Delay), and for good when it was never made. Mode off:
+// `by_copies` only (unchanged).
+inline std::set<std::uint8_t> HideLinkWithSides(std::set<std::uint8_t> by_copies, bool hv_on,
+                                                const std::set<std::uint8_t>& villains) {
+    if (hv_on) by_copies.insert(villains.begin(), villains.end());
+    return by_copies;
+}
 // R6 (2026-12-09): the players whose tag and map mark count their copy as live. A player in HideLinkOf (`formed`) has
 // their Link copy hidden, so it is not in CoopPuppet::LivePuppets (`live`), yet they are shown here as their form's copy
 // (an enemy, or a Villain's spirit fairy): without this their name tag was dropped as "no live copy" (row 352).
