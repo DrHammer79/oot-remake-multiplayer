@@ -1308,7 +1308,8 @@ bool StallJudged(std::string_view animation, std::optional<std::int32_t> life, s
     // again every frame (Dead Hand's 'Wait_UnderGround', brain 40 action 40, re-chosen at 25 s four times) and
     // leaves it on a player's act; a re-choice there only enters the same brain verb again, which asks the same
     // wait, and every copy is told to do the same. Row 149's stuck roll is an attack: judged.
-    // fix-boss-stall-waits-0143: the move's OWN Attack attribute now, not the sequence carried after a reaction (that
+    // fix-boss-stall-waits-0143: the move's OWN Attack or Interrupt attribute now (a reaction running this frame stays
+    // judged as before), not the sequence carried after a reaction (that
     // held a stunned Bongo Bongo hand, his body between his hands' attacks, Dodongo's spawner under the ground after a
     // hit, as attacking for the whole wait). A reaction's tail (Phantom Ganon's 'Run', verb 40) is not judged here any
     // more: one held as long is the server's (boss_stall_us frees a root's fight after 40 s).

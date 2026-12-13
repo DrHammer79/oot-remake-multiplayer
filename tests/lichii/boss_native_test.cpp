@@ -1793,6 +1793,15 @@ TEST_CASE("fix-boss-stall-waits-0143: a wait after a reaction reads its own Atta
     }
 }
 
+TEST_CASE("fix-boss-stall-waits-0143 review: own_attack is this frame's addr::IsAttack of the logged verb words") {
+    // Bongo Bongo's 'turns:' lines: 112/131/116 = 0x1 (Attack), 40/109 = 0x0, 13 = 0x9000800000000000 (a hand stunned
+    // or pressing), the body's reaction 134 = 0x400000000000006 (Interrupt: a reaction running now stays judged).
+    CHECK(addr::IsAttack(0x1));
+    CHECK(addr::IsAttack(0x400000000000006));
+    CHECK_FALSE(addr::IsAttack(0x0));
+    CHECK_FALSE(addr::IsAttack(0x9000800000000000));
+}
+
 TEST_CASE("fix-boss-stall-waits-0143: an order group's member waiting on another member is not stuck") {
     using CoopBossNative::OrderGroupOf;
     CHECK(OrderGroupOf(kLeft) == kBongo);
