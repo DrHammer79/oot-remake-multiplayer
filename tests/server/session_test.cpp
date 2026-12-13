@@ -33,7 +33,7 @@ Bytes bytes_of(const Message& m) {
 
 Hello hello_from(const std::string& nickname) {
   Hello h;
-  h.build_id = "test 0.0";
+  h.build_id = "coop hookshot v0.14.4";  // (a release: the Heroes vs Villains preflight checks it)
   h.game_build_id = kGameBuild;
   h.game_version = "1.1.1";
   h.nickname = nickname;
@@ -41,6 +41,16 @@ Hello hello_from(const std::string& nickname) {
   static const KeyPair game_keys = KeyPair::from_secret({7, 7, 7});
   h.key_share = game_keys.share();
   return h;
+}
+
+// design-hv-setup-menu-0144: every game's pack report and (empty, so hashed) mod list in, then the host's Start.
+template <typename H>
+void hv_start(H& h, std::initializer_list<ConnectionId> games, ConnectionId host = 1, std::uint8_t flags = 0) {
+  for (const ConnectionId id : games) {
+    h.receive(id, HvReady{kHvReadySpirit | kHvReadyKinds, 0}, kChannelSession);
+    h.receive(id, ModList{0, {}}, kChannelSession);
+  }
+  h.receive(host, HvSetup{HvStage::started, 0, flags, {}, {}}, kChannelSession);
 }
 
 struct Sent {
@@ -5054,6 +5064,7 @@ TEST_CASE("fix-lost-kill-split-0143: no kill claim on an enemy a Villain holds (
   OwnerHarness h(config);  // player 1 (the host) owns enemy 7 in the Field
   h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}}}, kChannelSession);
   h.receive(2, SidePick{1}, kChannelSession);
+  hv_start(h, {1, 2});
   h.stand(2, 2);
   h.receive(2, PossessAsk{0, placed(7), "Enemy_Stalchild", {0, 0, 0}, 12}, kChannelSession);
   REQUIRE(h.session.object_owner(placed(7)) == owned(2, 1));
@@ -12009,6 +12020,7 @@ TEST_CASE("difficulty: a Villain in the boss room is not counted in the boss fig
   h.join(2, "Zelda");
   h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}}}, kChannelSession);
   h.receive(2, SidePick{1}, kChannelSession);  // 2 a Villain
+  hv_start(h, {1, 2});
   const BossRoom in{0, "InsideTheDekuTree", 0, BossState::in_room};
   for (const ConnectionId id : {1, 2}) {
     h.receive(id, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);
@@ -12024,6 +12036,7 @@ TEST_CASE("heroes villains: only a Hero's hit on the enemy names the Villain") {
   OwnerHarness h(quiet_config());
   h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}}}, kChannelSession);
   h.receive(2, SidePick{1}, kChannelSession);
+  hv_start(h, {1, 2});
   h.stand(2, 2);
   h.receive(2, PossessAsk{0, placed(7), "Enemy_Stalchild", {0, 0, 0}, 12}, kChannelSession);
   REQUIRE(h.session.object_owner(placed(7)) == owned(2, 1));
@@ -12042,6 +12055,9 @@ TEST_CASE("heroes villains: teammates never hurt each other, though the PvP swit
   config.pvp = true;  // the games run PvP hits (H&V turns them on anyway): the side filter still decides
   OwnerHarness h(config);
   h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}}}, kChannelSession);
+  h.receive(2, SidePick{1}, kChannelSession);  // (a Start needs a Villain; back to Hero after it)
+  hv_start(h, {1, 2});
+  h.receive(2, SidePick{0}, kChannelSession);
   h.clear();
   // Two Heroes, friendly fire off (the default): dropped.
   h.receive(2, PvpHit{0, 1, 1, 4, {1, 2, 3}, {0, 2, 3}}, kChannelOwnership);
@@ -12068,6 +12084,7 @@ TEST_CASE("heroes villains: a take locks the enemy to the Villain against the ne
   OwnerHarness h(config);       // player 1 (the host) owns enemy 7 in the Field
   h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}}}, kChannelSession);
   h.receive(2, SidePick{1}, kChannelSession);
+  hv_start(h, {1, 2});
   h.stand(2, 2);
   h.clear();
   // A spirit hits nobody, though PvP is off: the side rules decide.
@@ -12113,6 +12130,7 @@ TEST_CASE("heroes villains: a take needs 4 m of reach, no event, no boss room") 
   OwnerHarness h;
   h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}}}, kChannelSession);
   h.receive(2, SidePick{1}, kChannelSession);
+  hv_start(h, {1, 2});
   const auto refusal = [&] {
     h.clear();
     h.receive(2, PossessAsk{0, placed(7), "Enemy_Stalchild", {0, 0, 0}, 12}, kChannelSession);
@@ -12136,6 +12154,7 @@ TEST_CASE("heroes villains: no take of an enemy that is fighting or has noticed 
   OwnerHarness h;  // player 1 (a Hero) owns enemy 7
   h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}, {"coop", "hv_near_m", "0"}}}, kChannelSession);
   h.receive(2, SidePick{1}, kChannelSession);
+  hv_start(h, {1, 2});
   h.stand(2, 2);
   const auto refusal = [&] {
     h.clear();
@@ -12175,6 +12194,7 @@ TEST_CASE("heroes villains: Ambush protection off, a shorter lock, chasing only,
   };
   settings({{"coop", "hv_lock_s", "3"}});
   h.receive(2, SidePick{1}, kChannelSession);
+  hv_start(h, {1, 2});
   h.stand(2, 2);
   present(object_presence::in_fight);
   CHECK(refusal() == PossessReason::engaged);  // fighting, noticed any player (the default)
@@ -12184,6 +12204,7 @@ TEST_CASE("heroes villains: Ambush protection off, a shorter lock, chasing only,
   h = OwnerHarness{};
   settings({{"coop", "hv_engaged", "chasing"}, {"coop", "hv_lock_s", "3"}});
   h.receive(2, SidePick{1}, kChannelSession);
+  hv_start(h, {1, 2});
   h.stand(2, 2);
   present(object_presence::targeting);  // its owner, a Hero: it chases them
   CHECK(refusal() == PossessReason::engaged);
@@ -12198,6 +12219,7 @@ TEST_CASE("heroes villains: Ambush protection off, a shorter lock, chasing only,
                                  {"coop", "hv_ambush", "off"}, {"coop", "hv_protect", "off"}}},
               kChannelSession);
   off.receive(2, SidePick{1}, kChannelSession);
+  hv_start(off, {1, 2});
   off.stand(1, 2);
   off.stand(2, 2);
   off.receive(1, PlayerStatus{0, status::paused}, kChannelSession);  // a weak Hero beside it
@@ -12216,8 +12238,10 @@ TEST_CASE("heroes villains: the automatic difficulty counts the Heroes only") {
   const auto two = h.session.difficulty().values;
   h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}}}, kChannelSession);
   CHECK(h.session.difficulty().values == two);  // two Heroes
-  h.clear();
   h.receive(2, SidePick{1}, kChannelSession);
+  CHECK(h.session.difficulty().values == two);  // staged: a Villain counts once started
+  h.clear();
+  hv_start(h, {1, 2});
   REQUIRE(h.difficulties.size() == 2);  // both are told
   CHECK(h.difficulties[0].second.values.hp_pct < two.hp_pct);
   h.clear();
@@ -12243,6 +12267,7 @@ TEST_CASE("horse hits: in Heroes vs Villains a ridden horse goes by the sides") 
   pvp_three(h, false);
   h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}}}, kChannelSession);
   h.receive(2, SidePick{1}, kChannelSession);  // 2 a Villain
+  hv_start(h, {1, 2});
   h.receive(2, ride_flags(kRideRiding), kChannelPlayerSamples);
   h.receive(3, ride_flags(kRideRiding), kChannelPlayerSamples);
   h.clear();
@@ -12354,6 +12379,7 @@ TEST_CASE("heroes villains: a boss fight counts the Heroes in the room, not a Vi
   h.join(3, "Saria");
   h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}}}, kChannelSession);
   h.receive(3, SidePick{1}, kChannelSession);
+  hv_start(h, {1, 2, 3});
   const BossRoom in{0, "InsideTheDekuTree", 0, BossState::in_room};
   for (const ConnectionId id : {1, 2, 3}) {
     h.receive(id, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);
@@ -12711,4 +12737,115 @@ TEST_CASE("fix-join-status-missing-0143: a joiner is told each player's status a
   CHECK(messages_of<PlayerStatus>(h, 4) ==
         std::vector<PlayerStatus>{{1, status::paused},
                                   {3, static_cast<std::uint8_t>(status::in_cutscene | status::typing)}});
+}
+
+// design-hv-setup-menu-0144: staged, checked by the server, started by the host's Start.
+TEST_CASE("heroes villains setup: staged until a Start the preflight lets through, refused per check") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}}}, kChannelSession);
+  h.receive(2, SidePick{1}, kChannelSession);
+  // Staged: told so; the sides are kept, the mode is not in force.
+  REQUIRE(messages_to<HvSetup>(h, 1).size() == 1);
+  CHECK(messages_to<HvSetup>(h, 1)[0].stage == HvStage::staged);
+  CHECK(h.session.stats().hv_start_refused == 0);
+  REQUIRE_FALSE(messages_to<HvPreflight>(h, 1).empty());
+  const auto start = [&](std::uint8_t flags = 0) {
+    h.clear();
+    h.receive(1, HvSetup{HvStage::started, 0, flags, {}, {}}, kChannelSession);
+  };
+  const auto refused_for = [&](std::uint8_t player, std::uint16_t bit) {
+    const auto checks = messages_to<HvPreflight>(h, 1);
+    REQUIRE(checks.size() == 1);
+    CHECK(messages_to<HvSetup>(h, 2).empty());
+    for (const auto& p : checks[0].players) {
+      if (p.player == player) return (p.bits & bit) != 0;
+    }
+    return false;
+  };
+  start();  // nobody's pack report or mod list in yet
+  CHECK(refused_for(2, kHvCheckNoReady));
+  CHECK(refused_for(1, kHvCheckModsPending));
+  CHECK(h.session.stats().hv_start_refused == 1);
+  for (const ConnectionId id : {1, 2}) h.receive(id, ModList{0, {}}, kChannelSession);
+  h.receive(1, HvReady{kHvReadySpirit | kHvReadyKinds, 0}, kChannelSession);
+  h.receive(2, HvReady{kHvReadySpirit, 2}, kChannelSession);  // an older pack: enemies missing
+  start();
+  CHECK(refused_for(2, kHvCheckKinds));
+  h.receive(2, HvReady{kHvReadyKinds, 0}, kChannelSession);  // no spirit piece
+  start();
+  CHECK(refused_for(2, kHvCheckNoSpirit));
+  h.receive(2, HvReady{kHvReadySpirit | kHvReadyKinds, 0}, kChannelSession);
+  h.receive(2, ModList{0, {ModEntry{"more", "1", ModHash{1}}}}, kChannelSession);  // one mod more than the host
+  start();
+  CHECK(refused_for(2, kHvCheckModsDiffer));
+  h.receive(2, ModList{0, {}}, kChannelSession);
+  h.receive(2, SidePick{0}, kChannelSession);  // nobody a Villain
+  start();
+  REQUIRE(messages_to<HvPreflight>(h, 1).size() == 1);
+  CHECK((messages_to<HvPreflight>(h, 1)[0].session & kHvSessionSides) != 0);
+  h.receive(2, SidePick{1}, kChannelSession);
+  // A guest's Start: dropped.
+  h.clear();
+  h.receive(2, HvSetup{HvStage::started, 0, 0, {}, {}}, kChannelSession);
+  CHECK(messages_to<HvSetup>(h, 1).empty());
+  // Clean: started for everyone, the sides as staged.
+  start();
+  REQUIRE(messages_to<HvSetup>(h, 2).size() == 1);
+  CHECK(messages_to<HvSetup>(h, 2)[0].stage == HvStage::started);
+  CHECK(messages_to<HvSetup>(h, 2)[0].number == 1);
+  const auto sides = messages_to<SideState>(h, 2);
+  REQUIRE_FALSE(sides.empty());
+  CHECK(sides.back().players[1].side == HvSide::villain);
+  // A check that turns red after the start: the check to all, nothing stops.
+  h.clear();
+  h.receive(2, ModList{0, {ModEntry{"more", "1", ModHash{1}}}}, kChannelSession);
+  h.run(2 * kSecond);
+  CHECK_FALSE(messages_to<HvPreflight>(h, 1).empty());
+  CHECK(messages_to<HvSetup>(h, 1).empty());
+  // The host's Stop: staged again, to all.
+  h.clear();
+  h.receive(1, HvSetup{HvStage::staged, 0, 0, {}, {}}, kChannelSession);
+  REQUIRE(messages_to<HvSetup>(h, 2).size() == 1);
+  CHECK(messages_to<HvSetup>(h, 2)[0].stage == HvStage::staged);
+  // Mode off: the stage off to all.
+  h.clear();
+  h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "off"}}}, kChannelSession);
+  REQUIRE(messages_to<HvSetup>(h, 2).size() == 1);
+  CHECK(messages_to<HvSetup>(h, 2)[0].stage == HvStage::off);
+}
+
+TEST_CASE("heroes villains setup: test alone, a joiner after the start, another release, off sends nothing") {
+  Harness h;
+  h.join(1, "Link");
+  h.clear();
+  h.receive(1, HvSetup{HvStage::started, 0, 0, {}, {}}, kChannelSession);  // not staged: dropped, nothing sent
+  CHECK(messages_to<HvSetup>(h, 1).empty());
+  CHECK(messages_to<HvPreflight>(h, 1).empty());
+  h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}}}, kChannelSession);
+  h.receive(1, HvReady{kHvReadySpirit | kHvReadyKinds, 0}, kChannelSession);
+  h.receive(1, ModList{0, {}}, kChannelSession);
+  h.clear();
+  h.receive(1, HvSetup{HvStage::started, 0, 0, {}, {}}, kChannelSession);  // alone
+  REQUIRE(messages_to<HvPreflight>(h, 1).size() == 1);
+  CHECK((messages_to<HvPreflight>(h, 1)[0].session & kHvSessionAlone) != 0);
+  h.clear();
+  h.receive(1, HvSetup{HvStage::started, 0, kHvSetupTestAlone, {}, {}}, kChannelSession);
+  REQUIRE(messages_to<HvSetup>(h, 1).size() == 1);
+  CHECK(messages_to<HvSetup>(h, 1)[0].flags == kHvSetupTestAlone);
+  // A joiner after the start: the stage, its side (a Hero) and the check.
+  h.clear();
+  Hello other = hello_from("Zelda");
+  other.build_id = "coop hookshot v0.14.3";
+  h.connect(2, std::nullopt);
+  h.receive(2, other, kChannelSession);
+  REQUIRE(messages_to<HvSetup>(h, 2).size() == 1);
+  CHECK(messages_to<HvSetup>(h, 2)[0].stage == HvStage::started);
+  CHECK_FALSE(messages_to<SideState>(h, 2).empty());
+  const auto checks = messages_to<HvPreflight>(h, 2);
+  REQUIRE(checks.size() == 1);
+  REQUIRE(checks[0].players.size() == 2);
+  CHECK((checks[0].players[1].bits & kHvCheckRelease) != 0);  // another co-op release
+  CHECK((checks[0].players[1].bits & kHvCheckNoReady) != 0);
 }

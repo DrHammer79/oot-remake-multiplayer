@@ -28,6 +28,7 @@
 #include "coop_gold_mode.h"
 #include "coop_race_mode.h"
 #include "coop_hv_mode.h"
+#include "coop_hv_setup_game.h"
 #include "coop_hv_side_game.h"
 #include "coop_pause_world_mode.h"
 #include "coop_switch_stand_mode.h"
@@ -455,9 +456,14 @@ CoopPauseMenu::Session SessionNow() {
         s.floor_switches = CoopSwitchStandMode::InForce();
         s.pickups_shared = CoopPickupShare::Setting();
         s.pause_world = CoopPauseWorldMode::InForce();
-        s.hv = CoopHvMode::InForce();
+        s.hv = CoopHvMode::Wanted();
         s.side = CoopHvSideGame::MySide();
-        if (s.hv.on && s.hv.host_sides && s.hosting) {   // (the host's player rows)
+        const CoopHvSetupGame::View setup = CoopHvSetupGame::Now();
+        s.hv_stage = setup.stage;
+        s.hv_preflight = setup.preflight;
+        s.self_number = setup.self;
+        s.hv_starting = setup.starting;
+        if (s.hv.on) {   // (the setup page's player and checklist rows)
             for (const auto& row : Players()) {
                 s.sides.push_back({row.number, row.name, CoopHvSideGame::SideOf(row.number)});
             }
@@ -3500,6 +3506,8 @@ bool TestMenu(const std::string& page) {
             {"who-can-join", CoopPauseMenu::Page::kWhoCanJoin}, {"down-but-not-out", CoopPauseMenu::Page::kDownButNotOut},
             {"shared-items", CoopPauseMenu::Page::kSharedItems}, {"difficulty", CoopPauseMenu::Page::kDifficulty},
             {"game-modes", CoopPauseMenu::Page::kGameModes},
+            {"hv-setup", CoopPauseMenu::Page::kHvSetup},
+            {"hv-rules", CoopPauseMenu::Page::kHvRules},
             {"address", CoopPauseMenu::Page::kAddress},       {"find-options", CoopPauseMenu::Page::kFindOptions},
             {"custom-difficulty", CoopPauseMenu::Page::kCustomDifficulty}};
         const std::string_view which = std::string_view(page).substr(5);

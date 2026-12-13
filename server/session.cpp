@@ -556,6 +556,7 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   c.cosmetic_budget = 2.0 * config_.cosmetic_per_second;
   c.byte_budget = 2.0 * config_.bytes_per_second;
   c.budget_time = now_us;
+  c.release = coop_release(hello.build_id);
   if (player_count() == 1) {
     session_game_build_ = hello.game_build_id;
     session_release_ = coop_release(hello.build_id);
@@ -583,6 +584,18 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   send(id, kChannelSession, dbno_);
   // Heroes vs Villains: a Hero; the sides and the round, with the mode on.
   hv_send(hv_.join(c.number, now_us));
+  // The setup (design-hv-setup-menu-0144): a started one's stage, and the check with this player in.
+  if (hv_.stage() == HvStage::started) {
+    send(id, kChannelSession, HvSetup{HvStage::started, hv_.setup_number(), hv_.setup_flags(), {}, {}});
+  }
+  if (hv_.staged()) {
+    hv_told_ = hv_check();
+    hv_told_us_ = now_us;
+    hv_pending_ = false;
+    for (const auto& [other, oc] : connections_) {
+      if (oc.state == State::joined) send(other, kChannelSession, *hv_told_);
+    }
+  }
   // The difficulty in force, always: with this player in, and the others
   // are told when one more player moved the automatic scaler.
   send(id, kChannelSession, difficulty());
@@ -952,10 +965,21 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
   // Heroes vs Villains: none of these is relayed as sent; the server answers.
   if (const auto* pick = std::get_if<SidePick>(&message)) {
     hv_send(hv_.pick(c.number, pick->side, now_us));
+    hv_recheck(now_us);
     return;
   }
   if (const auto* set = std::get_if<SideSet>(&message)) {
     if (host_ && *host_ == id) hv_send(hv_.assign(set->player, set->side, now_us));
+    hv_recheck(now_us);
+    return;
+  }
+  if (const auto* ready = std::get_if<HvReady>(&message)) {
+    c.hv_ready = *ready;
+    hv_recheck(now_us);
+    return;
+  }
+  if (const auto* setup = std::get_if<HvSetup>(&message)) {
+    on_hv_setup(id, *setup, now_us);
     return;
   }
   if (const auto* ask = std::get_if<PossessAsk>(&message)) {
@@ -1456,7 +1480,9 @@ void Session::on_mods(ConnectionId id, Connection& c, Message& message, std::uin
     HvSettings hv = hv_settings_of(settings->settings);
     if (race_) hv.on = false;  // a race keeps no objects, so nothing could be taken
     hv_send(hv_.set_settings(hv, now_us));
+    hv_tell_stage();
   }
+  hv_recheck(now_us);
   // Seed gate: the host's list (or settings) came: the joiners who wait for its seed check are let in or refused now.
   if (host_ && *host_ == id) recheck_world_waits(now_us);
 }
@@ -5104,6 +5130,7 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
   send_to_others(game, kChannelSession, PlayerLeft{c.number, reason});
   // Heroes vs Villains: its possession released (the owner lock goes before its objects are handed on).
   hv_send(hv_.leave(c.number, now_us));
+  hv_recheck(now_us);
   // After PLAYER_LEFT, so the others learn the owner left before the new
   // owner is announced; the leaver is out of connections_ by now.
   drop_all_objects(id, c.number, c.present, now_us);
@@ -5143,6 +5170,9 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
     mod_settings_.reset();
     race_ = false;
     hv_.reset();
+    hv_told_.reset();
+    hv_pending_ = false;
+    hv_stage_told_ = HvStage::off;
     lobby_mutes_.clear();
     banned_ids_.clear();
     for (const std::string& id : config_.kept_bans) {   // (the host's kept bans stay: SessionConfig::kept_bans)
@@ -5240,6 +5270,7 @@ void Session::tick(std::uint64_t now_us, std::uint64_t stood_still_us, std::size
   run_deferred(now_us);  // reliable messages that waited for their sender's rate
   run_held_mod_data(now_us);  // MOD_DATA changes that waited for their sender's budget
   hv_send(hv_.tick(now_us));   // Heroes vs Villains: a round's clock
+  if (hv_pending_ && now_us - hv_told_us_ >= kHvPreflightGapUs) hv_recheck(now_us);   // a held preflight (<= 1/s)
   ledger_close(now_us);       // bsc-scenes-ledger: fights whose death's wait is over
   // Scenes kept for a dropped player's rejoin whose window is over.
   for (auto it = drop_kept_.begin(); it != drop_kept_.end();) {
@@ -5614,6 +5645,118 @@ void Session::send_to_others(ConnectionId except, std::uint8_t channel, const Me
 
 // Heroes vs Villains (docs/heroes-villains.md): what hv_ answers goes on channel 0, to one player or to all; an
 // ended possession frees its enemy for the owner rules.
+HvPreflight Session::hv_check() const {
+  std::vector<protocol::HvPlayerFacts> facts;
+  std::size_t heroes = 0;
+  std::size_t villains = 0;
+  for (const auto& [cid, c] : connections_) {
+    if (c.state != State::joined) continue;
+    // A seat is its game's: the game's pack, mods and release.
+    const Connection* game = &c;
+    if (c.parent) {
+      if (auto it = connections_.find(*c.parent); it != connections_.end()) game = &it->second;
+    }
+    protocol::HvPlayerFacts f;
+    f.number = c.number;
+    f.host = host_ && *host_ == cid;
+    f.ready = game->hv_ready;
+    f.mods = c.mods ? &*c.mods : game->mods ? &*game->mods : nullptr;
+    f.release = game->release;
+    facts.push_back(std::move(f));
+    (hv_.staged_side(c.number) == protocol::HvSide::villain ? villains : heroes) += 1;
+  }
+  std::sort(facts.begin(), facts.end(), [](const auto& a, const auto& b) { return a.number < b.number; });
+  return protocol::hv_preflight(facts, race_, heroes, villains);
+}
+
+void Session::hv_recheck(std::uint64_t now_us) {
+  if (!hv_.staged()) {
+    hv_told_.reset();
+    hv_pending_ = false;
+    return;
+  }
+  HvPreflight now = hv_check();
+  if (hv_told_ && *hv_told_ == now) {
+    hv_pending_ = false;
+    return;
+  }
+  if (hv_told_ && now_us - hv_told_us_ < kHvPreflightGapUs) {
+    hv_pending_ = true;
+    return;
+  }
+  hv_told_ = std::move(now);
+  hv_told_us_ = now_us;
+  hv_pending_ = false;
+  for (const auto& [id, c] : connections_) {
+    if (c.state == State::joined) send(id, kChannelSession, *hv_told_);
+  }
+}
+
+void Session::hv_tell_stage() {
+  const HvStage stage = hv_.stage();
+  if (stage == hv_stage_told_) return;
+  hv_stage_told_ = stage;
+  const HvSetup m{stage, hv_.setup_number(), hv_.setup_flags(), {}, {}};
+  for (const auto& [id, c] : connections_) {
+    if (c.state == State::joined) send(id, kChannelSession, m);
+  }
+}
+
+// HV_SETUP from a game: the host's Start or Stop; anyone else's is dropped. A Start is checked here, by what the
+// server holds (design-hv-setup-menu-0144): refused, the host gets the check again and nothing starts.
+void Session::on_hv_setup(ConnectionId id, const HvSetup& m, std::uint64_t now_us) {
+  if (!host_ || *host_ != id) {
+    ++stats_.hv_dropped;
+    return;
+  }
+  if (m.stage == HvStage::started) {
+    if (hv_.stage() != HvStage::staged) {
+      ++stats_.hv_dropped;
+      return;
+    }
+    const HvPreflight check = hv_check();
+    if (!protocol::hv_start_ok(check, m.flags)) {
+      ++stats_.hv_start_refused;
+      std::string why;
+      if (const std::uint8_t s = check.session & static_cast<std::uint8_t>((m.flags & protocol::kHvSetupTestAlone) != 0
+                                                                              ? ~protocol::kHvSessionAlone
+                                                                              : 0xff);
+          s != 0) {
+        why = "session " + std::string(protocol::hv_session_word(static_cast<std::uint8_t>(protocol::hv_first_bit(s))));
+      } else {
+        for (const auto& p : check.players) {
+          if (p.bits == 0) continue;
+          why = "player " + std::to_string(p.player) + " " +
+                std::string(protocol::hv_check_word(protocol::hv_first_bit(p.bits)));
+          break;
+        }
+      }
+      log("hv start refused: " + why);
+      hv_told_ = check;
+      hv_told_us_ = now_us;
+      hv_pending_ = false;
+      send(id, kChannelSession, check);
+      return;
+    }
+    hv_send(hv_.start(m.flags, now_us));
+    log("hv setup: #" + std::to_string(hv_.setup_number()) + " started by player " +
+        std::to_string(connections_.at(id).number) + " (" + std::to_string(player_count()) + " players" +
+        ((m.flags & protocol::kHvSetupTestAlone) != 0 ? ", test alone" : "") + ")");
+  } else if (m.stage == HvStage::staged) {
+    if (hv_.stage() != HvStage::started) {
+      ++stats_.hv_dropped;
+      return;
+    }
+    hv_send(hv_.stop(now_us));
+    log("hv setup: #" + std::to_string(hv_.setup_number()) + " stopped");
+  } else {
+    ++stats_.hv_dropped;
+    return;
+  }
+  hv_tell_stage();
+  hv_recheck(now_us);
+}
+
 void Session::hv_send(const HvResult& r) {
   for (const ObjectId& oid : r.unlock) {
     if (auto it = objects_.find(oid); it != objects_.end()) it->second.possessed_by.reset();
