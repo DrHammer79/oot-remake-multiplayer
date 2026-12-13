@@ -1,6 +1,6 @@
 coop: v4 movie upscale prewarm (and FSR 4's preparation) submit under the queue's lock, on a fence of their own
 
-Base: Longshot v4.1.0 + patches-v4 0001-0048. Apply with: git apply hookshot/patches-v4/0049-coop-v4-prewarm-queue-lock.patch
+Base: Longshot v4.1.0 + patches-v4 0001-0049. Apply with: git apply hookshot/patches-v4/0052-coop-v4-prewarm-queue-lock.patch
 
 Longshot 4.1.0's movie upscale dispatch prewarm (vk_draw.cpp movie_upscale_prewarm_dispatch, upstream #2913) submitted its one
 8x8 dispatch on dev.queue and vkQueueWaitIdle'd it without dev.present_mu, the lock every other submit and present on that
