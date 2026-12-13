@@ -102,6 +102,13 @@ already" (armed, nothing refused). What Solo gets: a null read anywhere gives 0 
 puts its verdict first ("draw slots: H1: the table ran out" or "H2: the frame set moved"), and the problem report
 counts "row 502 guard" lines. The exe only: no game rebuild beyond it.
 
+**The Longshot menu's pads behind other windows (v4, v3 0039).** `0058`: in local co-op one game is always behind the
+other and its picked pad plays it. Behind, `host/nn_hid.c` gave the pads to the game with the Insert menu open (Link
+moved while the player used the menu opened from the pause tab's Longshot Settings), and the menu's `begin()` took no
+pad, so - and + together, the controller's menu button and B did nothing there. Now the pads take one path in front and
+behind (`pads_to_game`): the open menu's own, each input waiting until let go after the close; with the pads not this
+game's the menu sees none. The window's keys keep their focus test. The exe only: no game rebuild beyond it.
+
 **Player status (v4 0040, v3 0085, the root of the Nayru's Love crystal on the wrong player).** The game keeps one
 PlayerStatus, and every real Player runs the game's own Player code, so another player's Player wrote our NayruTime
 (and four more members). 11 `replace` sites `coop.status.*` sit on the movk that makes each member hash just before its
