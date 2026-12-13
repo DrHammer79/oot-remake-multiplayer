@@ -525,6 +525,12 @@ struct Counts {
     // newer one (the late one stale: dropped, not said).
     std::uint64_t late_busy_own_runs = 0;
     std::uint64_t late_busy_stale = 0;
+    // fix-enemy-late-move-busy-residual-0142: a late move answered busy because a request of OURS took its slot this
+    // frame (several calls go out a frame and the round may serve the same enemy again: Entry::ours_took): an earlier
+    // late move of the same verb runs it (late_busy_own_runs), the owner's move put in / started over / its rechosen
+    // brain verb's ask is newer (late_busy_stale); another late move, or a holder we never saw, asks it again next
+    // frame (late_busy_again), at most kBusyAsks times, then it is said and dropped as before.
+    std::uint64_t late_busy_again = 0;
     std::uint64_t action_refused = 0;
     // Row 222 part 2: the owner's action requests whose variation we keep to send (plain or a plug name); a copy's
     // put-ins named by the owner's variation (plain: no plug; a name: our pooled string), by its own AI's as before
@@ -564,6 +570,9 @@ struct Counts {
     // ended with the slot's verb changing (the owner's move asked at once).
     std::uint64_t heal_held = 0;
     std::uint64_t heal_hold_ended = 0;
+    // fix-enemy-move-same-verb-0143: holds where its slot runs the owner's very verb under a named variation (SlotRuns
+    // cannot tell the variation: the run is its own or an earlier one, not the owner's put, which was answered busy).
+    std::uint64_t heal_held_same_verb = 0;
     std::uint64_t early_asks_learnt = 0;
     // enemy-sync phase 2 (held from the first frame): our bosses and enemies whose state now (the brain verb its
     // BSA is in) went out before any change of theirs was kept; copies first held from such a state.
@@ -1119,6 +1128,18 @@ private:
         // fix-enemy-late-move-busy-0141: per slot, the newest ask of its own AI the game ran (verb, step): a copy's
         // with no owner's state, in its own time or the row-222 repeat, or every one of ours (not our caller's).
         std::map<std::int32_t, std::pair<std::int32_t, std::uint64_t>> game_asks;
+        // fix-enemy-late-move-busy-residual-0142: per slot, the newest request of ours the game took here (verb, step,
+        // and whether it was one of its own late moves): our late moves, the owner's moves put in, its move started
+        // over as ours, and the ask its brain verb set by our call makes inside that call (none reach game_asks). With
+        // the step a late move was answered busy (not asked again in that step) and how often in a row.
+        struct OursTook {
+            std::int32_t verb = 0;
+            std::uint64_t step = 0;
+            bool late = false;
+        };
+        std::map<std::int32_t, OursTook> ours_took;
+        std::uint64_t late_busy_step = ~std::uint64_t{0};
+        int late_busy_asks = 0;
         // Per slot, the move its own AI last asked as a copy and was not held (PlanMadeOurs's own_ask_same, every
         // boss, row 361; Twinrova hand-over: own_ask_other), and the own start held now (OnActionVerb's answer): its slot, verb, first step, asks again.
         std::map<std::int32_t, std::int32_t> own_last_verb;
