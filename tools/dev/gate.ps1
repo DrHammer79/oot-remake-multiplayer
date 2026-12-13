@@ -22,7 +22,9 @@
 # Prints one line at the end: GATE <tier> <sha> tree=<hash12> PASS|FAIL <steps> total=<s>s receipt=<file>|-
 # Exit: 0 pass (or a receipt already there), 1 usage/worktree, 2 a step failed, 5 another gate runs on this worktree.
 # Machine slots (tools/dev/gate-slot.ps1): at most COOP_GATE_SLOTS (default 3) gates run their steps at once on this PC;
-# a gate past that waits for a slot (one line when it waits, one when it starts; the wait is outside every step's time).
+# a gate past that waits for a slot (a line every 60 s, one when it starts; the wait is outside every step's time). After
+# 30 min it runs without a slot, small (build -j 4, ctest -j 2, pytools -j 1). No slots on CI (CI / GITHUB_ACTIONS set).
+# Without -Jobs, pytools.py picks its own -j by free commit memory (1 job per 3 GB, at most 8 under this gate).
 # Per gate: pytest-xdist workers and ctest -j = min(8, threads / slots) (8 at 28 threads, 3 slots), build -j = twice that.
 param(
     [string]$Ref = '',
@@ -53,6 +55,7 @@ if (-not $ReceiptDir) { $ReceiptDir = Join-Path $Root 'gate' }
 $slotCount = Get-GateSlotCount
 $slotDir = if ($env:COOP_GATE_SLOT_DIR) { $env:COOP_GATE_SLOT_DIR } else { Join-Path $Root 'gate-slots' }
 $workerCap = Get-GateWorkerCap $slotCount
+$jobsGiven = $Jobs -gt 0
 if ($Jobs -le 0) { $Jobs = [Math]::Min([Environment]::ProcessorCount, 2 * $workerCap) }
 if ($TestJobs -le 0) { $TestJobs = [Math]::Min($workerCap, $Jobs) }
 # every '-n auto' pytest under this gate (pytools.py and code_tree.py pysteps steps) and every pytools 'xdist' step
@@ -128,7 +131,9 @@ function Skip([string]$name, [string]$why) {
 $slot = $null
 try {
     $w = New-Object IO.StreamWriter($lock); $w.Write("pid $PID $sha $Tier $(Get-Date -Format o)"); $w.Flush()
-    $slot = Enter-GateSlot $slotDir $slotCount "$wtName $short $Tier"
+    if (-not ($env:CI -or $env:GITHUB_ACTIONS)) { $slot = Enter-GateSlot $slotDir $slotCount "$wtName $short $Tier" }
+    $gaveUp = [bool]($slot -and $slot.GaveUp)
+    if ($gaveUp) { $Jobs = [Math]::Min($Jobs, 4); $TestJobs = [Math]::Min($TestJobs, 2) }
     $cpp = if ($known) { @($changed | Where-Object { $_ -match '\.(h|hpp|hh|cpp|cc|cxx|inc|ipp|c)$' }) } else { @() }
     $wf = if ($known) { @($changed | Where-Object { $_ -match '^\.github/workflows/.+\.ya?ml$' -and (Test-Path (Join-Path $Worktree $_)) }) } else { @() }
 
@@ -146,10 +151,14 @@ try {
 
     # 2. python tests
     $pyt = Join-Path $Worktree 'tools\dev\pytools.py'
-    $pyJobs = [Math]::Min(8, [Math]::Max(4, [int]($Jobs / 2)))
+    $pyJobs = if ($gaveUp) { 1 } else { [Math]::Min(8, [Math]::Max(4, [int]($Jobs / 2))) }
     if (Test-Path $pyt) {
-        $a = @('-B', $pyt, '--jobs', $pyJobs); if ($Tier -eq 'fix' -and $known) { $a += @('--changed', $info.merge_base) }
-        Step 'python' ("pytools.py" + $(if ($a.Count -gt 4) { " --changed $($info.merge_base.Substring(0, 9))" } else { ' (all)' })) { & $py @a 2>&1 }
+        # a pytools.py that sizes itself by free memory gets no --jobs, only the ceiling; an older one gets --jobs
+        $sizes = -not ($gaveUp -or $jobsGiven) -and (Select-String -LiteralPath $pyt -Pattern '^def auto_jobs' -Quiet)
+        $a = @('-B', $pyt)
+        if ($sizes) { $env:COOP_PYTOOLS_MAX_JOBS = [string]$pyJobs } else { $a += @('--jobs', $pyJobs) }
+        if ($Tier -eq 'fix' -and $known) { $a += @('--changed', $info.merge_base) }
+        Step 'python' ("pytools.py" + $(if ($a -contains '--changed') { " --changed $($info.merge_base.Substring(0, 9))" } else { ' (all)' })) { & $py @a 2>&1 }
     } else {
         $a = @('-B', $ctPy, '--repo', $Worktree, 'pysteps', '--run', '--jobs', $pyJobs, '--json', (Join-Path $work 'python.json'))
         if ($Tier -eq 'fix' -and $known) { $a += @('--changed', "@$listFile") }
