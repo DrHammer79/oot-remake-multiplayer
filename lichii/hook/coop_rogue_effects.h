@@ -88,14 +88,14 @@ std::vector<int> Targets(const Vec3& link, const std::vector<Vec3>& foes, std::u
 
 // One actor of a fire (P0b): where it is made, which way it faces (none: the create's own unturned), how long after
 // the fire, and the index in `foes` it is aimed at (-1: none).
-struct Order {
+struct MakeOrder {
     Vec3 at{};
     std::optional<float> yaw;
     std::uint32_t delay_ms = 0;
     int target = -1;
 };
 // The actors of a fire of `row` (its Aim, lift and stagger; see coop_rogue_arsenal.h Aim).
-std::vector<Order> Orders(const Row& row, const Vec3& link, std::optional<float> facing_yaw,
+std::vector<MakeOrder> Orders(const Row& row, const Vec3& link, std::optional<float> facing_yaw,
                           const std::vector<Vec3>& foes, std::uint32_t count);
 // A turn about the up axis as the actor's 3x3 (row-major, as the create's argument and the rotation Link's facing is read from): its
 // forward column (m[2], m[5], m[8]) is (sin yaw, 0, cos yaw), so atan2(m[2], m[8]) == yaw.

@@ -378,7 +378,7 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
             f.bombs = static_cast<std::uint32_t>(orders.size());
         }
         std::string where;
-        for (const re::Order& o : orders) {
+        for (const re::MakeOrder& o : orders) {
             Bomb b;
             b.key = CoopSpawn::Director::kRogueKeyBit | ++c.seq;
             b.fire = id;
