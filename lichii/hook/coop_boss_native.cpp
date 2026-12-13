@@ -382,6 +382,32 @@ void Table::Stream(Entry& e, std::string kind) {
 void Table::Publish(const std::vector<Boss>& bosses) {
     std::lock_guard lock(mutex_);
     std::map<std::uint64_t, Entry> next;
+    // fix-boss-stall-waits-0143: per order group (OrderGroupOf), its members in this walk that are no held attack of
+    // their own (waiting, stunned, pressing a player, down, or changed move since the last walk). A member's hold is
+    // judged only while every other member of its group holds an attack too: then nobody it waits on can act.
+    const auto acting_member = [this](const Boss& m) {
+        const auto it = by_bsa_.find(m.bsa);
+        const bool moved = it == by_bsa_.end() || it->second.actor != m.actor || it->second.seen_animation != m.animation;
+        return moved || !StallJudged(m.animation, m.life, m.own_attack);
+    };
+    // (Read before the walk below moves the entries out of by_bsa_.)
+    std::vector<bool> acting(bosses.size(), false);
+    std::map<std::string_view, int> acting_in_group;
+    for (std::size_t i = 0; i < bosses.size(); ++i) {
+        const Boss& m = bosses[i];
+        if (const std::string_view g = OrderGroupOf(m.name); !g.empty() && m.actor != 0 && m.bsa != 0) {
+            acting[i] = acting_member(m);
+            acting_in_group[g] += acting[i] ? 1 : 0;
+        }
+    }
+    const auto member_waits = [&](const Boss& b) {
+        const std::string_view g = OrderGroupOf(b.name);
+        if (g.empty()) {
+            return false;
+        }
+        const auto i = static_cast<std::size_t>(&b - bosses.data());
+        return acting_in_group[g] - (acting[i] ? 1 : 0) > 0;
+    };
     for (const Boss& b : bosses) {
         if (b.actor == 0 || b.bsa == 0) {
             continue;
@@ -639,7 +665,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 e.own_until = std::max(e.own_until, steps_ + kAfterEventSteps);
             }
             if (b.role == Role::owner) {
-                Hold(e, b);
+                Hold(e, b, member_waits(b));
             }
             if (e.dying) {
                 e.restart_action.reset();
@@ -700,7 +726,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
     }
 }
 
-void Table::Hold(Entry& e, const Boss& b) {
+void Table::Hold(Entry& e, const Boss& b, bool member_waits) {
     const std::optional<std::int32_t> action =
         e.mine.action ? std::optional<std::int32_t>(e.mine.action->verb) : std::nullopt;
     const bool same = b.animation == e.hold_animation && e.mine.brain_verb == e.hold_brain &&
@@ -722,9 +748,10 @@ void Table::Hold(Entry& e, const Boss& b) {
         e.hit = e.hit || (e.top_life && *b.life < *e.top_life);
         e.top_life = std::max(e.top_life.value_or(*b.life), *b.life);
     }
-    if (!same || event_ || e.dying || (NotBegun(b.name) && !e.hit) || !StallJudged(b.animation, b.life, b.attacking)) {
+    if (!same || event_ || e.dying || (NotBegun(b.name) && !e.hit) || !StallJudged(b.animation, b.life, b.own_attack) ||
+        member_waits) {
         // A new move, or none to judge (our event's, its death's, a cutscene's, its wait before the fight, nothing
-        // read): counted from now.
+        // read, another member of its order group acting or waiting: fix-boss-stall-waits-0143): counted from now.
         e.hold_since = steps_;
         e.hold_asks = 0;
         return;
@@ -1259,7 +1286,16 @@ bool PlainDeath(std::optional<std::int32_t> life, bool owner_dead) {
     return owner_dead || (life && *life <= 0);
 }
 
-bool StallJudged(std::string_view animation, std::optional<std::int32_t> life, std::optional<bool> attacking) {
+std::string_view OrderGroupOf(std::string_view name) {
+    constexpr std::string_view kBongo = "Enemy_DungeonBoss_BongoBongo";
+    if (name == kBongo || name == "Enemy_DungeonBoss_BongoBongo_LeftHand" ||
+        name == "Enemy_DungeonBoss_BongoBongo_RightHand") {
+        return kBongo;
+    }
+    return {};
+}
+
+bool StallJudged(std::string_view animation, std::optional<std::int32_t> life, std::optional<bool> own_attack) {
     // Its death (an own death move before the Director's outro: the death event refused, late, or waiting; life 0
     // whatever plays, as a Bongo Bongo hand down until it grows back) and a cutscene's animation (an event of
     // another game's, or one ours plays before SetEvent sees it) are never a held move: re-choosing there would
@@ -1271,11 +1307,14 @@ bool StallJudged(std::string_view animation, std::optional<std::int32_t> life, s
     // Attack nor the Interrupt attribute and no reaction's tail runs (attacking false). Its AI asks such a move
     // again every frame (Dead Hand's 'Wait_UnderGround', brain 40 action 40, re-chosen at 25 s four times) and
     // leaves it on a player's act; a re-choice there only enters the same brain verb again, which asks the same
-    // wait, and every copy is told to do the same. Row 149's stuck roll is an attack; a reaction's tail (Phantom
-    // Ganon's 'Run' after a hit) reads as attacking until its next attack, so both stay judged.
+    // wait, and every copy is told to do the same. Row 149's stuck roll is an attack: judged.
+    // fix-boss-stall-waits-0143: the move's OWN Attack attribute now, not the sequence carried after a reaction (that
+    // held a stunned Bongo Bongo hand, his body between his hands' attacks, Dodongo's spawner under the ground after a
+    // hit, as attacking for the whole wait). A reaction's tail (Phantom Ganon's 'Run', verb 40) is not judged here any
+    // more: one held as long is the server's (boss_stall_us frees a root's fight after 40 s).
     namespace anim = coop::protocol::anim;
     return !animation.empty() && animation != "Sleep" && life && *life > 0 && !anim::IsDeath(animation) &&
-           !anim::IsEvent(animation) && attacking.value_or(true);
+           !anim::IsEvent(animation) && own_attack.value_or(true);
 }
 
 bool Table::OwnTime(const Entry& e) const {
