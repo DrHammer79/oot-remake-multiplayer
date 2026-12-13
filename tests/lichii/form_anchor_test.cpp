@@ -1804,3 +1804,117 @@ TEST_CASE("form lock-on 0143 P1: the anchor sensors line, 0, 1 and 3 sensors, an
     CHECK(SensorsLine({addr::kLayerPlayer, std::nullopt, 9u}) ==
           "anchor sensors: 3: " + std::to_string(addr::kLayerPlayer) + " nohit 1, ? nohit 1, 9 nohit 0");
 }
+// fix-hv-link-never-shown-0143 (row 942): a Villain's possession, the forms anchor (caller order 72) then the spirit's
+// (order 84) each frame, as the game runs them. Link's model bits (actor +0x4ac, CoopEnemyForms::BodyHide::kBits)
+// must stay off from the spirit through "started" (the form not live yet) and the form, and back to the spirit.
+namespace {
+void Drain(Mem& g, Anchor& a) {
+    for (int i = 0; i < 32; ++i) {
+        const auto c = a.Next(g);
+        if (!c) break;
+        a.Answer(c->function == kMain + CoopBossNative::addr::kMalloc ? kBlock : 0);
+    }
+}
+std::uint32_t Shown(Mem& g) { return g.Get<std::uint32_t>(kLink + 0x4ac) & CoopEnemyForms::BodyHide::kBits; }
+// One frame: the forms caller first (form 0: started or none), then the spirit's with the rule's answer.
+void Possession(Mem& g, Anchor& forms, Anchor& spirit, std::uint64_t form, bool spirit_on, bool villain,
+                bool possessing) {
+    forms.Begin(g, kMain, kLink, form, {});
+    Drain(g, forms);
+    spirit.BeginHidden(g, kMain, kLink, SpiritHidesLink(spirit_on, villain, possessing), spirit_on);
+    Drain(g, spirit);
+}
+}  // namespace
+
+TEST_CASE("form anchor: SpiritHidesLink: flying, or a Villain possessing, never a Hero") {
+    CHECK(SpiritHidesLink(true, true, false));
+    CHECK(SpiritHidesLink(false, true, true));   // started or live: no Show between the spirit and the form
+    CHECK_FALSE(SpiritHidesLink(false, true, false));  // a Villain carried or lifted (the spirit is off): as before
+    CHECK_FALSE(SpiritHidesLink(false, false, true));  // a Hero's own form: the forms anchor alone, as before
+    CHECK_FALSE(SpiritHidesLink(false, false, false));
+}
+
+TEST_CASE("form anchor: hv-link-never-shown: a Villain's Link is never drawn from spirit to possession and back") {
+    Mem g;
+    Lay(g);
+    REQUIRE(Shown(g) == CoopEnemyForms::BodyHide::kBits);
+    std::vector<std::string> said;
+    Anchor forms([&](const std::string& s) { said.push_back(s); });
+    Anchor spirit([](const std::string&) {});
+    Possession(g, forms, spirit, 0, true, true, false);  // the spirit flies
+    CHECK(Shown(g) == 0);
+    for (int f = 0; f < 5; ++f) {  // started: the form is made over several frames (form 0 to the forms anchor)
+        Possession(g, forms, spirit, 0, false, true, true);
+        CHECK(Shown(g) == 0);
+    }
+    for (int f = 0; f < 3; ++f) {  // live
+        Possession(g, forms, spirit, kForm, false, true, true);
+        CHECK(Shown(g) == 0);
+    }
+    // The game draws his model again on its own (an arrival, an event): hidden again the same frame, and said (L3).
+    g.Put<std::uint32_t>(kLink + 0x4ac, 0x00810001);
+    Possession(g, forms, spirit, kForm, false, true, true);
+    CHECK(Shown(g) == 0);
+    CHECK(std::any_of(said.begin(), said.end(), [](const std::string& s) {
+        return s.find("model bits were on again while hidden") != std::string::npos;
+    }));
+    // The possession ends: the forms anchor gives back its own, the spirit hides him the same frame.
+    Possession(g, forms, spirit, 0, true, true, false);
+    CHECK(Shown(g) == 0);
+    CHECK_FALSE(forms.Hidden());
+    CHECK(spirit.Hidden());
+    // Villain to Hero: the spirit's anchor shows him with every bit it took.
+    Possession(g, forms, spirit, 0, false, false, false);
+    CHECK(Shown(g) == CoopEnemyForms::BodyHide::kBits);
+}
+
+TEST_CASE("form anchor: hv-link-never-shown: the old start (spirit shown at started) drew Link until live") {
+    Mem g;
+    Lay(g);
+    Anchor forms([](const std::string&) {});
+    Anchor spirit([](const std::string&) {});
+    Possession(g, forms, spirit, 0, true, true, false);
+    REQUIRE(Shown(g) == 0);
+    // What the spirit's caller did before (hide = SpiritOn only): its Show gave the bits back with no form live.
+    forms.Begin(g, kMain, kLink, 0, {});
+    Drain(g, forms);
+    spirit.BeginHidden(g, kMain, kLink, false, false);
+    Drain(g, spirit);
+    CHECK(Shown(g) == CoopEnemyForms::BodyHide::kBits);
+}
+
+TEST_CASE("form anchor: hv-link-never-shown review: the possession's end never clears the spirit's direct no-hit") {
+    Mem g;
+    Lay(g);  // (no key: both entity bodies set directly)
+    Anchor forms([](const std::string&) {});
+    Anchor spirit([](const std::string&) {});
+    const auto run = [&](Anchor& a) {
+        std::vector<CoopPuppet::Call> calls;
+        for (int i = 0; i < 64; ++i) {
+            const auto c = a.Next(g);
+            if (!c) break;
+            calls.push_back(*c);
+            a.Answer(c->function == kMain + CoopBossNative::addr::kMalloc ? kBlock : 0);
+        }
+        return calls;
+    };
+    const auto frame = [&](std::uint64_t form, bool spirit_on, bool possessing) {
+        forms.Begin(g, kMain, kLink, form, {});
+        auto f = run(forms);
+        spirit.BeginHidden(g, kMain, kLink, SpiritHidesLink(spirit_on, true, possessing), spirit_on);
+        run(spirit);
+        return f;
+    };
+    frame(0, true, false);  // the spirit flies: it sets both bodies' no-hit, the game lands the flags
+    REQUIRE(spirit.EntityNoHitCount() == 2);
+    g.Put<std::uint64_t>(kEntity + addr::kBodyFlags, addr::kBodyNoHitBit);
+    g.Put<std::uint64_t>(kEntityPending + addr::kBodyFlags, addr::kBodyNoHitBit);
+    frame(0, false, true);  // started
+    const auto live = frame(kForm, false, true);
+    CHECK(NoHits(live, 1).empty());  // already no-hit (the spirit's): not the forms anchor's
+    CHECK(forms.EntityNoHitCount() == 0);
+    const auto end = frame(0, true, false);
+    CHECK(NoHits(end, 0).empty());  // the forms anchor's leave clears none of them
+    CHECK(spirit.EntityNoHitCount() == 2);
+    CHECK(spirit.Hidden());
+}
