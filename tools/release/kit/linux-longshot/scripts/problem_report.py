@@ -541,7 +541,9 @@ def new_report(logs, state, out_dir, version="", user="", pc="", names=None, ins
         if tail:
             crashed.append((len(read), tail))
         for fp, e in events.items():
-            if fp in state["sent"]:
+            # (filter-21: context is never marked sent, so a print left in sent from when its line was a problem does not
+            # hide it)
+            if fp in state["sent"] and e.get("kind") != "context":
                 continue
             if fp in new:
                 new[fp]["count"] += e["count"]

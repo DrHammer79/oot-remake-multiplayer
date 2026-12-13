@@ -335,7 +335,10 @@ $fx = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'problem_report_seen_f
 $fxProblems = @('[hos host] coop: save: could not write slot_01', '[hos host] coop: boss: could not hand Gohma over')
 function Get-SeenReport([string]$Name, [string]$RunId, [string[]]$Lines) {
     $log = New-Log $Name $RunId $Lines
-    New-ProblemReport @($log) (Read-ProblemState (Join-Path $tmp "$Name.state")) (Join-Path $tmp $Name.Replace('.', '-')) '' 'Testuser' 'TESTPC-01'
+    $st = Read-ProblemState (Join-Path $tmp "$Name.state")
+    # (a kit before filter-21 marked the seen lines sent: they are context now and still go)
+    foreach ($l in $fx) { $st.sent[(Get-ProblemFingerprint $l)] = '2026-12-01' }
+    New-ProblemReport @($log) $st (Join-Path $tmp $Name.Replace('.', '-')) '' 'Testuser' 'TESTPC-01'
 }
 function Get-SeenText($Report) {
     $z = [System.IO.Compression.ZipFile]::OpenRead($Report.Zip)
