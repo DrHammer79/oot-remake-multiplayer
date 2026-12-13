@@ -337,6 +337,60 @@ function Get-ProblemDevLostLines([string]$Record, [string[]]$Logs) {
     @{ Tail = @($lines[$from..$end]); Gpu = $gpu }
 }
 
+# The next start's word on the last crash (kit-crash-next-start-hint-0143): the newest crash record of this kit's game
+# (Get-ProblemCrashRecords: crash-*.txt, a device-lost unclean-*.txt; a stuck load is no crash) gets one line, once per
+# record (its name kept in logs\crash-hint.txt), whatever the sending choice. The id comes only from text in the record:
+# 'overlay' when a line names one of the DLLs of docs/known-issues.md ("A crash in the graphics driver with OBS game
+# capture or Overwolf running"; Longshot's record names modules only on its module_offset:/host_backtrace: lines, no
+# module list), 'device-lost' by the test Get-ProblemDevLostLines uses, else 'other'. The wording is the Linux kit's
+# (problem_report.py CRASH_HINTS) and docs/setup.md's; tools/release/tests/fixtures/crash-hints.txt holds it for both tests.
+$script:CrashHintText = [ordered]@{
+    'overlay'     = 'Last time the game closed by itself in the graphics driver or an overlay (OBS game capture, Overwolf); not caused by co-op. Close OBS game capture (use Window or Display capture instead) and other overlays, update the GPU driver, then play.'
+    'device-lost' = 'Last time the game closed by itself: the graphics driver reset ("device lost"); not caused by co-op. Update the GPU driver and close overlays such as OBS game capture or Overwolf; on a small graphics card do not run two games at once.'
+    'other'       = 'The game closed by itself last time; a report was made.'
+}
+function Get-ProblemCrashHintId([string]$Path) {
+    $reason = ''; $overlay = $false
+    try {
+        foreach ($l in @(Get-Content -LiteralPath $Path -TotalCount 400 -ErrorAction Stop)) {
+            if (-not $reason -and $l -match '^\s*reason:\s*(.*?)\s*$') { $reason = $Matches[1] }
+            if ($l -match '(?i)(?<![\w.-])(?:nvoglv64|(?:ow-)?graphics-hook64)\.dll\b') { $overlay = $true }
+        }
+    } catch { return 'other' }
+    if ($overlay) { return 'overlay' }
+    if ($reason -match '(?i)device[ _]lost|vulkan fatal' -or ((Split-Path -Leaf $Path) -like 'unclean-*' -and (Test-ProblemUncleanDevLost $Path))) { return 'device-lost' }
+    'other'
+}
+function Get-ProblemCrashHintFile([string]$Kit) { Join-Path $Kit 'logs\crash-hint.txt' }
+# @{ Id; Name; Text } for the newest record not said yet, else $null (no record: nothing read but the folders).
+function Get-ProblemCrashHint([string[]]$GameDirs, [string]$Version, $Installed, [string]$StateFile) {
+    $recs = @(Get-ProblemCrashRecords $GameDirs @() $Version $Installed | Where-Object { $_.Name -notlike 'stuck-*' })
+    if ($recs.Count -eq 0) { return $null }
+    $rec = $recs[-1]
+    $said = ''
+    try { $said = "$(Get-Content -LiteralPath $StateFile -TotalCount 1 -ErrorAction Stop)".Trim() } catch { }
+    if ($said -eq $rec.Name) { return $null }
+    $id = Get-ProblemCrashHintId $rec.FullName
+    @{ Id = $id; Name = $rec.Name; Text = $script:CrashHintText[$id] }
+}
+# Says it (start.ps1 5b, before the question: never waits, never asks) and remembers the record.
+function Show-ProblemCrashHint([string]$Kit, [string]$Version, [string[]]$GameDirs = $null) {
+    if ($null -eq $GameDirs) { $GameDirs = @(Get-ProblemGameDirs $Kit) }
+    $f = Get-ProblemCrashHintFile $Kit
+    $h = Get-ProblemCrashHint $GameDirs $Version (Get-ProblemInstalled $Kit) $f
+    if (-not $h) { return }
+    Write-Host $h.Text -ForegroundColor Yellow
+    try { [System.IO.File]::WriteAllText($f, $h.Name + "`r`n") } catch { }
+}
+
+# The game folders whose crash records are this kit's (Add-ProblemSendReport, Show-ProblemCrashHint).
+function Get-ProblemGameDirs([string]$Kit) {
+    $dirs = @(Get-KitLogGameExes $Kit | ForEach-Object { Get-KitHookshotLogDirs $_ })
+    $v4 = Get-KitV4Install
+    if ($v4) { $dirs += @(Get-KitV4Layouts $v4 | ForEach-Object { $_.GameDir } | Where-Object { $_ }) }
+    @($dirs | Select-Object -Unique)
+}
+
 # A crash record, masked as a problem line is: Protect-LogText, players' names (those in $Names, from the sessions' logs,
 # and any the record itself gives where the module writes one) as <name>, then the address gate drops a line. 64 KB at
 # most (the first 4000 lines).
@@ -585,12 +639,7 @@ function Add-ProblemSendReport([string]$Kit, [string]$Version = '', [string[]]$L
     if (-not $lock) { return $null }
     try {
         if ($null -eq $Logs) { $Logs = @(Get-ProblemLogs $Kit) }
-        if ($null -eq $GameDirs) {
-            $GameDirs = @(Get-KitLogGameExes $Kit | ForEach-Object { Get-KitHookshotLogDirs $_ })
-            $v4 = Get-KitV4Install
-            if ($v4) { $GameDirs += @(Get-KitV4Layouts $v4 | ForEach-Object { $_.GameDir } | Where-Object { $_ }) }
-            $GameDirs = @($GameDirs | Select-Object -Unique)
-        }
+        if ($null -eq $GameDirs) { $GameDirs = @(Get-ProblemGameDirs $Kit) }
         $rf = Get-ProblemStateFile $Kit
         $rs = Read-ProblemState $rf
         $sf = Get-ProblemSendStateFile $Kit
@@ -891,6 +940,7 @@ if ($SendPending) {
 }
 
 if ($AtStart) {
+    try { Show-ProblemCrashHint $kit $version } catch { }   # (the last crash in one line, kit-crash-next-start-hint-0143)
     # Asked once per question version: a kit that never answered, or answered the default-no question (up to 0.14.0's
     # first builds), is asked the default-yes one. Only when sending is on or to be asked (the question needs the
     # address); with 'off' answered to this question no request is made.
