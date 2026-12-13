@@ -1226,6 +1226,88 @@ private:
     std::optional<std::string> scene_;
 };
 
+// design-form-keep-over-load-0143 (Phase 1, loading zones): a form that a loading zone ended is taken again on arrival,
+// by the start path a button press takes (a new epoch at Link's place), not kept through the load (its actor is the
+// old scene's). Pure rules: no game reads.
+// The form-to-form switch's hide cap (design-form-unlock-counts phase 4), shared with the arrival's hide.
+inline constexpr std::uint64_t kSwitchHoldMs = 3000;
+// What follows a form's end: never; taken on arrival (a load); taken on arrival only when a load follows within
+// Keep::kGoneLoadMs (if_load: the form's actor went, a void, or an event that may be a loading zone's walk, NP1);
+// after the event (Phase 2); after Link's own act (Phase 3).
+enum class Again : std::uint8_t { never, on_arrival, if_load, after_event, after_act };
+// The rule table (design 3.1). A possession (Heroes vs Villains, Shared::skip_gate at the end) is never owed.
+// `acts_again`: Phase 3's do_action rule (false until the owner's yes, Q1).
+Again AgainFor(Leave l, bool possession, bool acts_again);
+std::string_view AgainName(Again a);
+
+// One frame while a kind is owed: what is seen beside the kept kind's StartWorld.
+struct KeepSeen {
+    bool in_game = true;        // a game runs, not the title (main_base != 0 and not CoopSave::TitleUp)
+    bool reading = false;       // the player reading is there (its scene known; none: a load)
+    bool link_known = false;    // our Link found on the actor list
+    bool player_input = false;  // the forms button's toggle, a strip pick, the strip open: the player chooses
+    bool form_on = false;       // the Session is on (a possession, any start)
+    bool form_live = false;     // the made form is on the actor list
+};
+enum class KeepWait : std::uint8_t { start, wait, drop };
+struct KeepVerdictOut {
+    KeepWait verdict = KeepWait::wait;
+    std::string_view why;      // (start: "")
+    bool load = false;         // a wait for the load itself (no reading, Link not found): never ends the arrival hide
+    NoStart no_start = NoStart::none;  // CanStart's reason, when it decided
+};
+// Design 3.1's second table, in its order: the drops, then the waits, then CanStart of the kept kind's StartWorld.
+KeepVerdictOut KeepVerdict(const StartWorld& w, const KeepSeen& seen);
+
+class Keep {
+public:
+    static constexpr int kArriveSettle = 10;              // module frames of CanStart none before the take
+    static constexpr std::uint64_t kGoneLoadMs = 2000;    // an if_load end counts as a load when no reading follows
+    static constexpr std::uint64_t kLoadMostMs = 60000;   // no reading this long while owed: dropped
+    static constexpr std::uint64_t kHideMostMs = kSwitchHoldMs;  // Link hidden at most this long after he is found
+    struct Out {
+        bool start = false;     // raise the Session's toggle for kind() this frame
+        bool owed = false;      // a kind became owed this call (the "owed again" line)
+        bool taken = false;     // the re-taken form is live (the "taken again" line)
+        bool dropped = false;   // an owed (or taken, not yet live) kind was given up (the "not taken again" line)
+        std::string_view why;   // (dropped: the reason)
+        NoStart no_start = NoStart::none;  // (dropped by CanStart: its reason; pack_held says the hold's chat line)
+        // (taken) the "taken again" line's numbers: module frames from the end to the new Link found, frames he was
+        // kept hidden after that, ms from the start to the live form.
+        int found_after = 0;
+        int hidden_frames = 0;
+        std::uint64_t live_after_ms = 0;
+    };
+    // The end of our form this frame (Session::Out::left), `kind` the kKinds row of the form that ended, `reading`
+    // whether the player reading is there in that frame.
+    Out Ended(Leave left, bool possession, std::size_t kind, bool reading, std::uint64_t now_ms);
+    // Each module frame before the Session's Step (after the strip's pick and the forms button were read).
+    Out Step(const StartWorld& w, const KeepSeen& seen, std::uint64_t now_ms);
+    void Clear() { *this = Keep(); }
+    bool Idle() const { return state_ == State::idle; }
+    // Link kept hidden: the scene case, from the end until the re-taken form is live, at most kHideMostMs after the
+    // new Link was found, and only while every wait is the load's own.
+    bool Hide() const { return state_ != State::idle && state_ != State::pending && hide_; }
+    std::size_t Kind() const { return kind_; }
+    Leave Reason() const { return reason_; }
+
+private:
+    enum class State : std::uint8_t { idle, pending, owed, started };
+    State state_ = State::idle;
+    std::size_t kind_ = 0;
+    Leave reason_ = Leave::none;
+    bool hide_ = false;
+    bool found_ = false;
+    int settle_ = 0;
+    int frames_ = 0;          // module frames since the end
+    int found_after_ = 0;
+    int hidden_frames_ = 0;
+    std::uint64_t since_ms_ = 0;         // the end (pending), the start (started)
+    std::uint64_t found_ms_ = 0;
+    std::uint64_t last_reading_ms_ = 0;
+    Out Drop(std::string_view why, NoStart no_start = NoStart::none);
+};
+
 // The game's brain verb as the BSA keeps it (s32 at BSA+0x28, set by main+0x6733b0): an index of the game's BrainVerb
 // enum, NOT the murmur3 of its name. Its names are in decompressed main at file offset 0x3eefbd0, in enum order
 // ("None", "Wait", "WaitAtCamp", ...: LandBattle is the 13th, so 12; SpringOutAppear 56, EventAIAndHidden 62), and
