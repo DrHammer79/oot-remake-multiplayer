@@ -454,6 +454,43 @@ Check (@($lgLines | Where-Object { $_ -like '*CRASH: host backtrace*' -and $_.Le
 Check (@($lgLines | Where-Object { $_ -like '*refused xxx*' -and $_.Length -eq 300 }).Count -eq 1) 'a 900-char other line is cut at 300'
 Check ($lgLines -contains '[hos host] CRASH: access violation at 0x1234') 'a short CRASH line is unchanged'
 
+# crash-context: a run that ended in a CRASH record brings its last 30 coop: lines before the CRASH line, masked, one heading
+function Read-ReportZip([string]$Zip) {
+    $z = [System.IO.Compression.ZipFile]::OpenRead($Zip)
+    try { $r = New-Object System.IO.StreamReader($z.GetEntry('problem-report.txt').Open()); try { $r.ReadToEnd() } finally { $r.Dispose() } } finally { $z.Dispose() }
+}
+$ctLines = @(1..40 | ForEach-Object { "[hos host] coop: menu: step $_ end" }) + @(
+    '[hos host] coop: host: player 2 joined: Mido', '[hos host] fs: not a coop line',
+    '[hos host] coop: pause tab: back to the title with Mido at 203.0.113.9:27510',
+    '[hos host] CRASH: exception 0xc0000005 (read 0x150) at longshot.exe+0x1a2b3c',
+    '[hos host] coop: menu: after the crash')
+$ctLog = New-Log 'crash_context.txt' 'cccc0000cccc0000cccc0000cccc0000' $ctLines
+$ctTails = New-Object 'System.Collections.Generic.List[string]'
+$ctRep = New-ProblemReport @($ctLog) @{ choice = 'on'; runs = @(); sent = [ordered]@{} } (Join-Path $tmp 'ct') '' 'Testuser' 'TESTPC-01' $null $null $ctTails
+$ct = Read-ReportZip $ctRep.Zip
+Check ($ctRep.Count -eq 1 -and @([regex]::Matches($ct, 'Before the crash')).Count -eq 1) 'a crashed run: one heading, its lines not counted'
+Check (@($ctTails | Where-Object { $_ -like '  *coop:*' }).Count -eq 30 -and $ct -match 'step 13 end' -and $ct -notmatch 'step 12 end') 'the last 30 coop: lines'
+Check ($ct -match 'back to the title with <name> at <public-1>' -and $ct -notmatch 'Mido|203\.0\.113' -and $ct -notmatch 'after the crash|not a coop line') 'masked; only coop: lines before the CRASH line'
+$noCrash = New-Log 'no_crash.txt' 'dddd0000dddd0000dddd0000dddd0000' @('[hos host] coop: menu: open', '[hos host] warning: coop: flags: could not apply')
+$ncRep = New-ProblemReport @($noCrash) @{ choice = 'on'; runs = @(); sent = [ordered]@{} } (Join-Path $tmp 'nc') '' 'Testuser' 'TESTPC-01'
+Check ((Read-ReportZip $ncRep.Zip) -notmatch 'Before the crash|menu: open') 'a run with no crash brings no lines'
+# a crash seen before makes no report, its lines are still handed to the sender
+$again = New-Log 'crash_again.txt' 'eeee0000eeee0000eeee0000eeee0000' $ctLines
+$seen = @{ choice = 'on'; runs = @(); sent = [ordered]@{} }
+[void](New-ProblemReport @($ctLog) $seen (Join-Path $tmp 'seen') '' 'Testuser' 'TESTPC-01')
+$againTails = New-Object 'System.Collections.Generic.List[string]'
+Check ($null -eq (New-ProblemReport @($again) $seen (Join-Path $tmp 'seen') '' 'Testuser' 'TESTPC-01' $null $null $againTails) -and $againTails.Count -eq 32) 'a crash seen before: no report, the lines kept for the record'
+
+$bare = New-Log 'crash_bare.txt' 'ffff0000ffff0000ffff0000ffff0000' @('[hos host] CRASH: exception 0xc0000005')
+$short = New-Log 'crash_short.txt' 'abab0000abab0000abab0000abab0000' @(
+    '[hos host] coop: multiplayer tab: join_lan: joining Saria''s game on this network (5 ms after the start)',
+    '[hos host] CRASH: exception 0x80000003')
+$shTails = New-Object 'System.Collections.Generic.List[string]'
+$shRep = New-ProblemReport @((Join-Path $tmp 'missing.txt'), $bare) @{ choice = 'on'; runs = @(); sent = [ordered]@{} } (Join-Path $tmp 'sh') '' 'Testuser' 'TESTPC-01' $null $null $shTails
+Check ((Read-ReportZip $shRep.Zip) -notmatch 'Before the crash' -and $shTails.Count -eq 0) 'no log, or no coop: line before the crash: no heading'
+[void](New-ProblemReport @($short) @{ choice = 'on'; runs = @(); sent = [ordered]@{} } (Join-Path $tmp 'sh2') '' 'Testuser' 'TESTPC-01' $null $null $shTails)
+Check ($shTails.Count -eq 3 -and $shTails[2] -like '*joining <name>''s game*') 'a short log: its one line, the LAN host''s name masked'
+
 Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 if ($failed) { Write-Host "$failed check(s) failed"; exit 1 }
 Write-Host 'problem report tests: all passed'
