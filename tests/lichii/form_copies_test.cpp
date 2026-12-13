@@ -1324,6 +1324,26 @@ TEST_CASE("form swap effect (watcher): their switch is one out and no in, with o
     CHECK(SwapFrame(c, 6000 + Copies::kBridgeOffMs, false) == SwapEmit::out);
 }
 
+TEST_CASE("form swap effect (watcher): three players: each swirl is its own player's, a Villain's stays quiet") {
+    Copies c;
+    const std::set<std::uint8_t> villain{4};
+    c.Form(On(2, 1), 0);
+    c.Form(On(3, 7), 0);
+    c.Form(On(4, 2), 0);
+    for (const auto& w : c.Plan(kField, kPack, 0)) c.Live(w.player, w.epoch, false, 0);
+    std::map<std::uint8_t, SwapEmit> got;
+    for (const auto& s : c.SwapStep(kField, 0, false, villain)) got[s.player] = s.emit;
+    CHECK(got[2] == SwapEmit::in);
+    CHECK(got[3] == SwapEmit::in);
+    CHECK(got[4] == SwapEmit::none);
+    c.Forget(3);  // one leaving changes nobody else's
+    for (const auto& w : c.Plan(kField, kPack, 100)) c.Live(w.player, w.epoch, true, 100);
+    got.clear();
+    for (const auto& s : c.SwapStep(kField, 100, false, villain)) got[s.player] = s.emit;
+    CHECK(got.count(3) == 0);
+    CHECK(c.HideLinkOf() == std::set<std::uint8_t>{2, 4});
+}
+
 TEST_CASE("form swap effect (watcher): quiet starts and quiet ends") {
     // A form heard long before its want (our scene change in, a repeat): no in; its later end still shows.
     Copies c;
@@ -1366,6 +1386,12 @@ TEST_CASE("form swap effect (watcher): quiet starts and quiet ends") {
     CHECK(SwapFrame(l, 500, false) == SwapEmit::none);  // lost: the Link kept hidden kLostHoldMs
     CHECK(SwapFrame(l, 500 + Copies::kLostHoldMs, false) == SwapEmit::none);
     CHECK(l.HideLinkOf().empty());
+    // ... made again here (their form still on): its later end shows as any other.
+    CHECK(SwapFrame(l, 500 + Copies::kLostHoldMs + 100, true) == SwapEmit::none);
+    CHECK(l.HideLinkOf() == std::set<std::uint8_t>{2});
+    l.Form(Off(2, 1), 9000);
+    SwapFrame(l, 9000, false);
+    CHECK(SwapFrame(l, 9000 + Copies::kBridgeOffMs, false) == SwapEmit::out);
     // Stale (no PLAYER_FORM for kStaleMs): the copy goes, the Link is shown, quietly.
     Copies s;
     s.Form(On(2, 1), 0);
