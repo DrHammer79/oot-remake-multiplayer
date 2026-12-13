@@ -20,19 +20,26 @@
 
 namespace coop::net {
 
+// ENet's own ENET_TIME_DIFFERENCE (enet/time.h, not in enet.h's public part): the distance between two of its times,
+// either order, its clock's wrap taken into account.
+inline enet_uint32 enet_time_distance(enet_uint32 a, enet_uint32 b) {
+  constexpr enet_uint32 kOverflow = 86400000;  // ENET_TIME_OVERFLOW
+  return a - b >= kOverflow ? b - a : a - b;
+}
+
 // A round this much later than the one before it counts as late (the network threads' row 544 line uses the same).
 inline constexpr enet_uint32 kLateRoundMs = 1000;
 
 // Whether ENet's time-out check would drop the peer at now_ms with its time-outs as they are
 // (enet_protocol_check_timeouts, v1.3.18).
 inline bool enet_would_time_out(const ENetPeer& peer, enet_uint32 now_ms) {
-  if (peer.earliestTimeout != 0 && ENET_TIME_DIFFERENCE(now_ms, peer.earliestTimeout) >= peer.timeoutMaximum) {
+  if (peer.earliestTimeout != 0 && enet_time_distance(now_ms, peer.earliestTimeout) >= peer.timeoutMaximum) {
     return true;
   }
   ENetListNode* end = const_cast<ENetListNode*>(&peer.sentReliableCommands.sentinel);
   for (ENetListNode* node = end->next; node != end; node = node->next) {
     const auto* command = reinterpret_cast<const ENetOutgoingCommand*>(node);
-    const enet_uint32 age = ENET_TIME_DIFFERENCE(now_ms, command->sentTime);
+    const enet_uint32 age = enet_time_distance(now_ms, command->sentTime);
     if (age < command->roundTripTimeout) continue;
     if (age >= peer.timeoutMaximum) return true;
     if (command->sendAttempts > 0 && command->sendAttempts <= 31 &&
@@ -49,7 +56,7 @@ class LateRound {
   enet_uint32 begin(ENetHost* host, enet_uint32 now_ms) {
     widened_.clear();
     const bool first = !started_;
-    const enet_uint32 late = first ? 0 : ENET_TIME_DIFFERENCE(now_ms, last_ms_);
+    const enet_uint32 late = first ? 0 : enet_time_distance(now_ms, last_ms_);
     started_ = true;
     last_ms_ = now_ms;
     if (host == nullptr || late < kLateRoundMs) return 0;
