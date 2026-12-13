@@ -143,9 +143,11 @@
 #include "coop_ride.h"
 #include "coop_enemy_forms.h"
 #include "coop_enemy_forms_game.h"
+#include "coop_rogue_effects_game.h"
 #include "coop_kill_gate.h"  // design-form-unlock-counts 2a: our scene for the hall rule
 #include "coop_enemy_forms_unlock.h"
 #include "coop_form_unlock_notice.h"
+#include "coop_form_copies.h"
 #include "coop_form_copies_game.h"
 #include "coop_form_anchor.h"  // fix-form-target-player-0142: SentPlace
 #include "coop_navi_pos.h"     // fix-form-target-player-0142: our form's root (OwnForm)
@@ -682,6 +684,16 @@ public:
             LOG_ERROR(Core, "coop: {}; flags are not shared", flag_error);
         }
         sharing_ = session.shared.has_value();
+        // fix-chest-item-not-shared-0143: every way this session starts with items not shared is said in the chat,
+        // not only in the log (a player saw a chest's sword stay in one game and could not tell why).
+        if (!flag_error.empty()) {
+            Notice("Items and progress are not shared in this session: the shared flags file could not be read (" +
+                   flag_error + "). Fix or remove LICHII_COOP_FLAGS in coop-options.ini, then join again.");
+        } else if (EnvString("LICHII_COOP_ITEMS") == "0") {
+            Notice(sharing_ ? "Items are not shared in this session: LICHII_COOP_ITEMS=0 is set in coop-options.ini."
+                            : "Items and progress are not shared in this session: LICHII_COOP_ITEMS=0 is set in "
+                              "coop-options.ini.");
+        }
         // One-time pickups (docs/items.md): keys the object walk notes are
         // shared as they are seen, and another game's taken key is taken here
         // too. LICHII_COOP_PICKUPS=0 turns both off.
@@ -692,6 +704,7 @@ public:
         // presents (high refresh presents up to 165 a second).
         session.clock = [] { return CoopEvery::NowUs(); };
         pickups_given_ = 0;
+        sword_mended_ = false;  // fix-chest-item-not-shared-0143: a new session may equip a shared sword once
         gold_local_ = false;  // a new session's watcher shares them until the mode says not
         race_loaded_.clear();  // row 63: our race is kept only once the race save is loaded
         race_read_at_ = 0;
@@ -757,6 +770,15 @@ public:
                 LOG_INFO(Core, "coop: flags: {}", note);
             }
         }
+#ifdef COOP_HOOKSHOT
+        // The flag census (reports/design-flag-census-0142.md): the game's writes of flags no list of ours has, logged
+        // only (LogFlagCensus). On unless LICHII_COOP_FLAG_CENSUS=0; only with flags shared (the lists to check).
+        if (sharing_ && EnvString("LICHII_COOP_FLAG_CENSUS") != "0") {
+            session_->census_on(true);
+            LOG_INFO(Core, "coop: flags: census on: the game's writes of flags no list has are logged here "
+                           "(LICHII_COOP_FLAG_CENSUS=0 turns it off)");
+        }
+#endif
         // On unless LICHII_COOP_LIVE_EVENTS=0 (dungeon-switches): another
         // player's gimmick event plays here too when our Link comes near it.
         live_events_ = EnvString("LICHII_COOP_LIVE_EVENTS") != "0";
@@ -793,6 +815,27 @@ public:
                 holder == 0 || !guest.Read(holder + oc::kHolderEquipment, &equipment, sizeof equipment) ||
                 equipment == 0) {
                 ocarina_equip_.not_now();
+                return std::nullopt;
+            }
+            CoopPuppet::Call c;
+            c.function = base_ + oc::kEquipFromGameData;
+            c.x[0] = equipment;
+            c.x[1] = *slot;
+            return c;
+        });
+        // fix-chest-item-not-shared-0143: the same for another player's Kokiri Sword (slot 0), after MendSword wrote
+        // PlayerStatus.EquipWeapon.
+        CoopSvc::AddCaller(CoopCallerOrders::kSwordEquip, [this](CoopPuppet::Guest& guest, bool after_call,
+                                      std::uint64_t, std::uint64_t) -> std::optional<CoopPuppet::Call> {
+            namespace oc = coop::host::ocarina;
+            const auto slot = sword_equip_.step(after_call);
+            if (!slot) return std::nullopt;
+            const auto actor = CoopObjects::OurLinkActor();
+            std::uint64_t holder = 0, equipment = 0;
+            if (!actor || base_ == 0 || !guest.Read(*actor + oc::kActorEquipment, &holder, sizeof holder) ||
+                holder == 0 || !guest.Read(holder + oc::kHolderEquipment, &equipment, sizeof equipment) ||
+                equipment == 0) {
+                sword_equip_.not_now();
                 return std::nullopt;
             }
             CoopPuppet::Call c;
@@ -1022,6 +1065,17 @@ public:
     // `quiet`: no logging, for the end of the program, when the log may be gone.
     void End(bool quiet) {
         CoopCamera::SetWanted(false);
+        if (session_) {  // the flag census's last line: what is left untold, then the session's totals
+            if (!quiet) {  // (quiet: the log may be gone)
+                if (const auto line = session_->take_census_line()) {
+                    LOG_INFO(Core, "coop: flags: census: {}", *line);
+                }
+                if (const auto line = session_->census_end_line()) {
+                    LOG_INFO(Core, "coop: flags: census: {}", *line);
+                }
+            }
+            session_->census_on(false);  // told once: a second End (a mod refused, then Stop) logs nothing again
+        }
         quiet_ = quiet;
         stop_ = true;
         if (session_) {
@@ -1120,6 +1174,9 @@ public:
                     // Issue 190: a shared ocarina is equipped too, or D-pad
                     // Left takes nothing out.
                     MendOcarina(*memory, reading && reading->event_running.value_or(false));
+                    // fix-chest-item-not-shared-0143: another player's Kokiri Sword, equipped (child only).
+                    MendSword(*memory, reading && reading->event_running.value_or(false),
+                              reading ? reading->age : std::nullopt);
                     // Row 294: Epona registered by co-op in this area, asked of the game's horse manager once she
                     // reads in the live list, outside events, menus and loads, while our Link is an adult.
                     FollowHorseCall(*memory, reading && reading->event_running.value_or(true),
@@ -1379,8 +1436,10 @@ public:
         CoopFrameTop::Here("flags-read-and-reading");  // fix-283: the part that just ran (coop_frame_top.h)
         // The game's own flag writes since the last frame (the applier's wrap, coop_flag_native.h): the watcher
         // reads those flags, not the whole list.
-        CoopFlagNative::Feed(*session_);
+        CoopFlagNative::Feed(*session_, reading && reading->scene ? std::string_view(*reading->scene)
+                                                                  : std::string_view{});
         LogFlagEvents();
+        LogFlagCensus();
 #endif
         LogFlagTraffic();
         if (auto color = TakeColor()) {  // the pause menu's look (hookshot/src/coop_look.h)
@@ -2133,12 +2192,34 @@ public:
                            reading->event_running.value_or(false), reading->event_whose,
                            coop::host::name_of(reading->animation));
         view.event = event;  // (the map icons, CurrentMapView)
+        // R6: a formed player's tag stands over their form's copy (CoopFormCopies::TagLiveMask); read before the
+        // presence lock (the copies' own lock is never taken under it).
+        const std::set<std::uint8_t> formed = report.connected ? CoopFormCopiesGame::HideLinkOf() : std::set<std::uint8_t>{};
         if (report.connected) {
+            // fix-form-copy-tag-marker-0143: the players whose form copy is live here, read before the presence lock
+            // (the copies' own lock is never taken under it).
+            const auto form_shown = CoopFormCopiesGame::ShownCopies();
             view.others = session_->with_presence([&](coop::presence::Presence& p) {
                 auto shown = coop::overlay::collect(p, report.server_now_us);
                 for (auto& s : shown) {
                     const auto* player = p.player(s.number);
                     s.head = HeadHeight(player ? player->age() : std::nullopt);
+                    // fix-form-copy-tag-marker-0143: a player whose form copy is live here is shown where the copy is
+                    // (place, and a head from the kind's framing radius): their tag, minimap dot and voice sit on the
+                    // enemy we see, never on their hidden Link copy. Else today's answer (CoopFormCopies::ShownAt).
+                    {
+                        const auto f = form_shown.find(s.number);
+                        const auto at = CoopFormCopies::ShownAt(
+                            f != form_shown.end() ? std::optional<CoopFormCopies::ShownCopy>(f->second) : std::nullopt,
+                            {s.position[0], s.position[1], s.position[2]}, s.head);
+                        if (at.copy) {
+                            s.position = {at.place[0], at.place[1], at.place[2]};
+                            s.head = at.head_m;
+                        }
+                        if (const auto line = form_shown_from_.Note(s.number, at.copy)) {
+                            LOG_INFO(Core, "coop: {}", *line);
+                        }
+                    }
                     // Row 449: a carrier's tag over the player it holds up (not on the carried Link).
                     if (const std::uint8_t carried = CoopPuppet::CarriedForTag(s.number)) {
                         const auto* held = carried == CoopPuppet::kTagCarriesUs ? nullptr : p.player(carried);
@@ -2153,7 +2234,7 @@ public:
                 // their copy here is not live (row 352: marker_shown), unless
                 // it will not come here at all (row 469: NoCopyPuppets).
                 const bool copies_on = CoopPuppet::PuppetsOn();
-                const std::uint32_t live = CoopPuppet::LivePuppets();
+                const std::uint32_t live = CoopFormCopies::TagLiveMask(CoopPuppet::LivePuppets(), formed);
                 const std::uint32_t no_copy = CoopPuppet::NoCopyPuppets();
                 for (const auto& s : shown) {
                     const auto* player = p.player(s.number);
@@ -2161,7 +2242,10 @@ public:
                         coop::host::view_of(s.scene);
                     const std::optional<std::string_view> ours =
                         coop::host::view_of(view.scene);
-                    const bool copy_live = s.number < 32 && (live & (1u << s.number)) != 0;
+                    // fix-form-copy-tag-marker-0143: a live form copy IS their shown copy (their Link copy is hidden
+                    // for it, so the puppets' live bit is clear): before, a formed player had no tag at all here.
+                    const bool copy_live =
+                        s.number < 32 && ((live & (1u << s.number)) != 0 || form_shown.contains(s.number));
                     const bool copy_none = s.number < 32 && (no_copy & (1u << s.number)) != 0;
                     if (!coop::host::marker_shown(
                             coop::host::visibility(ours, event, theirs, player ? player->flags() : 0),
@@ -2354,6 +2438,11 @@ public:
                                   static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
                                                                  std::chrono::steady_clock::now().time_since_epoch())
                                                                  .count()));
+        // Trial of Courage P0a (coop_rogue_effects_game.h): the dev command's Effect Runner, solo too; returns at once
+        // while nothing is armed (LICHII_COOP_ROGUE_DEV=1 and /rogue effect only).
+        CoopRogueEffectsGame::Frame(view.game ? base_ : 0, view.scene,
+                                    reading && reading->event_running.value_or(false),
+                                    reading && reading->in_menu.value_or(false), 1 + view.others.size(), 0);
         // Heroes vs Villains step 3: a Villain in no enemy is a spirit (after the forms: its fairy's SetOurs wins).
         CoopHvSpiritGame::Frame(system, view.game ? base_ : 0, view.scene, view.position, view.age,
                                 view.game && reading && !reading->event_running.value_or(false) &&
@@ -2405,7 +2494,7 @@ public:
         CoopFrameTop::Here("time-to-boss");  // fix-283: the part that just ran (coop_frame_top.h)
         CoopBoss::Frame(system, view.game ? base_ : 0, view.scene, view.position,
                         reading && reading->event_running.value_or(false), boss_shut_in,
-                        world, report.server_now_us);
+                        world, report.server_now_us, reading && reading->in_menu.value_or(false));
         CoopFrameTop::Here("boss");  // fix-283: the part that just ran (coop_frame_top.h)
         // /teleport <player> (docs/setup.md "Chat commands"), after the boss
         // rooms: it reads whether our boss fight runs.
@@ -3099,6 +3188,9 @@ private:
         // its player's network place; no fresh drawn copy: the network place, as before. Tags only (the voice and
         // the map keep the network place).
         for (auto& s : players) {
+            // fix-form-copy-tag-marker-0143: a formed player's place is already their form copy's (OnFrame): their
+            // hidden Link copy's last drawn place (fresh for kShownFreshMs after the hide) never moves the tag back.
+            if (CoopFormCopiesGame::ShownCopyOf(s.number)) continue;
             if (const auto shown = CoopPuppet::ShownPlace(s.number)) {
                 s.position = {(*shown)[0], (*shown)[1], (*shown)[2]};
             }
@@ -3931,6 +4023,16 @@ private:
                        "{} whole-list reads (loads)", s.event_reads, s.event_misses, s.full_reads);
     }
     CoopEvery::Every flag_events_log_{10 * CoopEvery::kSecondUs};
+    // The flag census (FlagCensus::take_line): at most one line every 10 s, only when a key on no list came.
+    void LogFlagCensus() {
+        if (!session_ || !flag_census_log_.Due(CoopEvery::NowUs())) {
+            return;
+        }
+        if (const auto line = session_->take_census_line()) {
+            LOG_INFO(Core, "coop: flags: census: {}", *line);
+        }
+    }
+    CoopEvery::Every flag_census_log_{10 * CoopEvery::kSecondUs};
     std::uint64_t flag_event_reads_ = 0, flag_event_misses_ = 0, flag_full_reads_ = 0;
 #endif
     // forest-temple-b (player reports #106-#108): every 10 s while it changed, the shared flags that went out, came
@@ -4537,17 +4639,7 @@ private:
         // Row 103: and once per stay of our Link while one is held, also when its flags needed no write here (a save
         // an earlier mend wrote, the join snapshot, the host's file).
         ocarina_equip_.link(true, coop::host::ocarina_held(fairy, time, *current));
-        std::uint8_t status = 0;
-        if (session_) {
-            session_->with_client([&](coop::net::Client& c) {
-                if (const auto* me = c.find_player(c.player_number())) status = me->status.value_or(0);
-                return 0;
-            });
-        }
-        const bool busy =
-            in_event || menu_world_runs_ ||   // (row 299: a menu with the world running sends no in_menu)
-            (status & (coop::protocol::status::paused | coop::protocol::status::in_menu |
-                       coop::protocol::status::loading)) != 0;
+        const bool busy = EquipBusy(in_event);
         ocarina_equip_.arm(*current, CoopObjects::OurLinkActor().has_value(), busy);
         const auto want = coop::host::ocarina_equip_mend(flags.get_int(oc::kFairy).value_or(0),
                                                          flags.get_int(oc::kTime).value_or(0), *current);
@@ -4563,6 +4655,53 @@ private:
         }
     }
     bool ocarina_mend_failed_logged_ = false;
+
+    // Rows 93/103: an equip of ours is never asked in an event, a menu, the pause or a load.
+    bool EquipBusy(bool in_event) {
+        std::uint8_t status = 0;
+        if (session_) {
+            session_->with_client([&](coop::net::Client& c) {
+                if (const auto* me = c.find_player(c.player_number())) status = me->status.value_or(0);
+                return 0;
+            });
+        }
+        return in_event || menu_world_runs_ ||   // (row 299: a menu with the world running sends no in_menu)
+               (status & (coop::protocol::status::paused | coop::protocol::status::in_menu |
+                          coop::protocol::status::loading)) != 0;
+    }
+
+    // fix-chest-item-not-shared-0143 (coop::host::sword): another player's Kokiri Sword reached our pouch, but its
+    // get scene, which equips it, is each game's own, so a child Link here had nothing on the attack button. Equipped
+    // as that scene does: the name through the game's String64 push (the saved copy too), then the game's own equip
+    // from its flags (slot 0, sword_equip_ on the calc thread). Child only, nothing equipped, never in an event,
+    // menu, pause or load (our own chest's scene equips it itself), once a session.
+    void MendSword(EmulatorMemory& memory, bool in_event, std::optional<coop::protocol::Age> age) {
+        namespace sw = coop::host::sword;
+        for (const auto& line : sword_equip_.take_notes()) {
+            LOG_INFO(Core, "coop: items: {}", line);
+        }
+        coop::host::GameFlags flags(memory);
+        const auto current = flags.get_string64(sw::kEquip);
+        if (!current) return;
+        const bool busy = EquipBusy(in_event);
+        const bool link = CoopObjects::OurLinkActor().has_value();
+        sword_equip_.arm(*current, link, busy);
+        if (sword_mended_ || busy || !link) return;
+        const std::optional<bool> child =
+            age ? std::optional<bool>(*age == coop::protocol::Age::child) : std::nullopt;
+        const auto want = coop::host::sword_equip_mend(child, flags.get_int(sw::kKokiri).value_or(0), *current);
+        if (!want) return;
+        sword_mended_ = true;
+        if (coop::host::GameFlags::set_string64(memory, sw::kEquip, *want)) {
+            sword_equip_.want(*want);
+            LOG_INFO(Core, "coop: items: weapon '' -> '{}': the held sword came from another player (its get scene, "
+                           "which equips it, played in their game)", *want);
+        } else {
+            LOG_WARNING(Core, "coop: items: could not equip the held sword '{}'", *want);
+        }
+    }
+    coop::host::OcarinaEquip sword_equip_{std::vector<std::uint32_t>{coop::host::sword::kEquipSlot}, "sword"};
+    bool sword_mended_ = false;  // once a session (a sword taken off by hand stays off)
     std::string horse_probe_scene_;  // U14: the area the horse manager was last read in
     coop::host::OcarinaEquip ocarina_equip_;  // rows 93/103: the game's own equip of a shared ocarina
 
@@ -4709,6 +4848,10 @@ private:
     std::uint64_t net_line_ms_ = 0;
     std::uint32_t name_retries_base_ = 0;    // the total when this window began
     std::thread thread_;
+
+    // fix-form-copy-tag-marker-0143: where each player was last shown from (their form copy or Link), for its one
+    // log line on a change (present thread only).
+    CoopFormCopies::ShownFrom form_shown_from_;
 
     // Guarded by view_mutex_.
     std::mutex view_mutex_;
@@ -5674,6 +5817,15 @@ std::uint8_t LastWhisperer() {
 }
 
 bool SendTypedChat(const std::string& text) {
+    // Trial of Courage P0a: /rogue with LICHII_COOP_ROGUE_DEV=1 (solo too: no session needed); otherwise chat as ever.
+    if (auto answer = g_mod_refused ? std::nullopt : CoopRogueEffectsGame::OnChat(text)) {
+        if (Coop* coop = Get()) {
+            coop->Notice(std::move(*answer));
+        } else {
+            g_solo_chat.Add(std::move(*answer), true);
+        }
+        return true;
+    }
     if (SendChat(text)) {
         return true;
     }

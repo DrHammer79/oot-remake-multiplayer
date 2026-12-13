@@ -843,15 +843,15 @@ class MenuGuardTest(unittest.TestCase):
         self.assertTrue(self.in_play(TITLE) and not self.kept(TITLE))
 
     def test_every_start_runs_the_guard_after_the_merge(self):
-        # The guard sees the tables as the merge left them: an old copy left under contents/ that wins the table gets
-        # the pack's entries (player report 259: merged like any mod), so the menus stay.
-        old = PACK + ".old-b26"
+        # The guard sees the tables as the merge left them: another mod under contents/ that wins the table gets the
+        # pack's entries (player report 259: merged like any mod), so the menus stay.
+        old = "contents/0400486024DEC000/zz-site-seed"
         self.put_table(old, {self.crc(MALS): self.mals})
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             mt.main(["--mods", self.mods, "--romfs", self.romfs])
         self.assertTrue(self.in_play(MALS) and self.in_play(TITLE))
-        self.assertIn("Size tables: the game reads contents/0400486024DEC000/coop-puppet.old-b26's", out.getvalue())
+        self.assertIn("Size tables: the game reads contents/0400486024DEC000/zz-site-seed's", out.getvalue())
         # A winning table the merge cannot read: the guard takes the menus out.
         self.put(os.path.join(self.mods, *old.split("/"), "romfs", "System", "Resource", NAME), b"not a table")
         out = io.StringIO()
@@ -859,6 +859,51 @@ class MenuGuardTest(unittest.TestCase):
             self.assertEqual(mt.main(["--mods", self.mods, "--romfs", self.romfs]), 1)
         self.assertFalse(self.in_play(MALS))
         self.assertIn("Multiplayer tab are off", out.getvalue())
+
+
+    def test_an_old_copy_of_the_pack_is_set_aside_before_the_merge(self):
+        # fix-menus-merge-own-archive-0143 (row 883): a copy of the pack (coop-puppet*) is ours, never another mod: it
+        # is set aside with '_' (the game and find_mods skip it), so the pack's own table and menus are the ones read.
+        old = PACK + ".old-b26"   # (sorts after the pack: it would win the table)
+        self.put_table(old, {self.crc(MALS): self.mals})
+        self.assertEqual([n for n, _ in mt.own_copies(self.mods)], [old])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            mt.main(["--mods", self.mods, "--romfs", self.romfs])
+        said = out.getvalue()
+        self.assertIn(f"Mods: {old} is a second copy of the co-op puppet pack (the pack is {PACK}): set aside as "
+                      "_coop-puppet.old-b26", said)
+        self.assertNotIn("coop-puppet.old-b26's", said)   # (never a winner, never merged)
+        self.assertFalse(os.path.exists(os.path.join(self.mods, *old.split("/"))))
+        self.assertTrue(os.path.isdir(os.path.join(os.path.dirname(self.pack), "_coop-puppet.old-b26")))
+        self.assertEqual([n for n, _ in mt.load_order(self.mods)], [PACK])
+        self.assertTrue(self.in_play(MALS) and self.in_play(TITLE))
+        # A second one of that name: _<name>.2; a start with none: nothing said
+        self.put_table(old, {1: 1})
+        lines = []
+        self.assertEqual(mt.park_own_copies(self.mods, lines.append), 0)
+        self.assertTrue(os.path.isdir(os.path.join(os.path.dirname(self.pack), "_coop-puppet.old-b26.2")))
+        lines = []
+        self.assertEqual(mt.park_own_copies(self.mods, lines.append), 0)
+        self.assertEqual(lines, [])
+
+    def test_a_copy_without_the_pack_and_other_mods_are_left_as_they_are(self):
+        self.put_table("Coop Puppet Fan Seed", {1: 1})   # (not coop-puppet*: another mod)
+        self.put_table("contents/0400486024DEC000/OoT Character Select", {1: 1})
+        self.assertEqual(mt.own_copies(self.mods), [])
+        shutil.move(self.pack, self.pack + "-mine")   # (no pack: the copy is the only one; nothing moved)
+        self.assertEqual(mt.own_copies(self.mods), [])
+        self.assertEqual(mt.park_own_copies(self.mods, self.lines.append), 0)
+        self.assertTrue(os.path.isdir(self.pack + "-mine"))
+
+    def test_a_copy_that_cannot_be_set_aside_is_said(self):
+        from unittest import mock
+        old = PACK + ".old-b26"
+        self.put_table(old, {1: 1})
+        with mock.patch.object(mt.os, "rename", side_effect=PermissionError(13, "Access is denied")):
+            self.assertEqual(mt.park_own_copies(self.mods, self.lines.append), 1)
+        self.assertIn("could not be set aside (Access is denied)", self.lines[0])
+        self.assertTrue(os.path.isdir(os.path.join(self.mods, *old.split("/"))))
 
 
 @unittest.skipIf(zstandard is None, "needs zstandard")
@@ -4241,6 +4286,32 @@ class ProfileOrderTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(mt.main(["--profile", self.dir, "--romfs", self.romfs]), 0)
         self.assertEqual(self.table("mine").by_crc, {1: 100, 2: 5})
+
+    def test_a_v3_copy_of_the_pack_beside_the_v4_pack_is_set_aside(self):
+        # fix-menus-merge-own-archive-0143 (row 883, v0.14.2 on Longshot 4): <profile>/mods/contents/<title>/coop-puppet
+        # beside the pack <profile>/mods/coop-puppet. The list names the pack; the copy, a folder it does not name, came
+        # after it and won the Title and Common archives (its layouts held co-op's panes already: "could not be made on
+        # contents/0400486024DEC000/coop-puppet's"). It is set aside; an off copy (the game does not read it) stays.
+        copy = "contents/0400486024DEC000/coop-puppet"
+        self.put_table("coop-puppet", {1: 100})
+        self.put_table(copy, {2: 5})
+        self.put_table("coop-puppet-old", {3: 7})
+        self.write_profile([{"id": "local/coop-puppet", "path": "mods/coop-puppet"},
+                            {"id": "local/coop-puppet-old", "path": "mods/coop-puppet-old", "on": False}])
+        self.assertEqual(self.order(), ["coop-puppet", copy])   # (the copy last: it wins)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(mt.main(["--profile", self.dir, "--romfs", self.romfs]), 0)
+        self.assertIn(f"Mods: {copy} is a second copy of the co-op puppet pack (the pack is coop-puppet): set aside as "
+                      "_coop-puppet", out.getvalue())
+        self.assertNotIn(f"{copy}'s", out.getvalue())
+        self.assertEqual(self.order(), ["coop-puppet"])
+        self.assertTrue(os.path.isdir(self.path("contents/0400486024DEC000/_coop-puppet")))
+        self.assertTrue(os.path.isdir(self.path("coop-puppet-old")))   # (off: left as it is)
+        self.assertEqual(self.table("coop-puppet").by_crc, {1: 100})
+        # (without --profile the v3 name is the pack: the same folders, the v4 one is the copy)
+        mt._profile["dir"] = None
+        self.assertEqual([n for n, _ in mt.own_copies(self.mods)], [])   # (no v3 pack here: nothing is a copy)
 
     def test_one_of_mods_or_profile(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):

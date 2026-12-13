@@ -31,6 +31,11 @@ $script:ProblemContext = 'warning: coop: the game was not started with Start Squ
     'warning: coop: no packets from the server for \d+ ms|warning: coop: connection lost; reconnecting|coop: host: player \d+ left: .*\(timed out'
 $script:ProblemPair = 'coop: puppet: P\d+: request 0x\w+ in handle slot 0x\w+ timed out before it gave an actor'
 $script:ProblemPairNeeds = 'its create timed out'
+# CENSUS lines (flag census, design-flag-census-0142): the flags the game wrote that no list of ours has. Never a problem
+# and not counted; in a report sent for other lines they are its last section, "Flags no list has", uncut to 1000.
+# (as problem_report.py)
+$script:ProblemCensus = 'coop: flags: census: '
+$script:ProblemCensusCut = 1000
 # A start merge that failed or timed out: the report keeps the last $ProblemMergeKept lines of the tool's own output
 # before it (context: in the text, not counted)
 $script:ProblemMergeEnd = 'coop: merge: (?:ended with \d+ after|did not end in \d+ ms|could not be started)'
@@ -39,10 +44,16 @@ $script:ProblemMergeKept = 5
 # The multiplayer tab's lock line (held or waited N ms): not a line of its own, one line with the largest N from 500 ms
 $script:ProblemLock = 'multiplayer tab: the menu''s lock (?:held|waited) (\d+) ms'
 $script:ProblemLockMin = 500
+$script:ProblemSessionsListed = 20
+# (crash-context: a run that ended in a CRASH record brings its last coop: lines before the CRASH line, not counted: the
+# newest $ProblemCrashTailRuns crashed runs of one report)
+$script:ProblemCrashTailLines = 30
+$script:ProblemCrashTailRuns = 3
+$script:ProblemCrashTailHeading = "Before the crash (the last $($script:ProblemCrashTailLines) coop: lines of each crashed run, not counted):"
 # Where the module writes a player's name: player 2 joined: Mido, player 2 left: Mido (...) (the server), player 2 'Mido'
 # joined (a game), Mods: player 2 (Mido), name 'Mido' (our own)
 $script:ProblemNameAt = 'player \d+ (?:joined|left): (?<n>[^(]+?)(?= \(|$)|player \d+ ''(?<n>[^'']+)''|' +
-    'Mods: player \d+ \((?<n>[^)]+)\)|name ''(?<n>[^'']+)'''
+    'Mods: player \d+ \((?<n>[^)]+)\)|name ''(?<n>[^'']+)''|join_lan: joining (?<n>.+?)''s game on this network'
 # Dotted words that are file names, not host names (the gate)
 $script:ProblemFileExt = '^(?i:exe|dll|txt|log|ini|json|zip|cpp|hpp|h|ps1|cmd|bat|pak|sav|bin|png|dds|cfg|toml|md|nup|pdb)$'
 # How many report zips are kept in logs\ (the oldest go)
@@ -80,11 +91,15 @@ function Write-ProblemState([string]$Path, [hashtable]$State) {
 $script:ProblemLineRx = New-Object regex $script:ProblemLine, 'Compiled'
 $script:ProblemRoutineRx = New-Object regex $script:ProblemRoutine, 'Compiled, IgnoreCase'
 $script:ProblemLockRx = New-Object regex $script:ProblemLock, 'Compiled'
+# The module's own start line ("coop: build v0.14.1, protocol 25"): which module made a session. The text is the player's
+# (untrusted): only version characters and digits are taken.
+$script:ProblemModuleRx = New-Object regex 'coop: build ([A-Za-z0-9._+-]{1,40}), protocol (\d{1,4})\b'
 $script:ProblemContextRx = New-Object regex $script:ProblemContext, 'Compiled'
 $script:ProblemPairRx = New-Object regex $script:ProblemPair, 'Compiled'
 
-# '' (not a problem), 'problem', 'context' or 'pair'
+# '' (not a problem), 'problem', 'context', 'pair' or 'census'
 function Get-ProblemKind([string]$Line) {
+    if ($Line.Contains($script:ProblemCensus)) { return 'census' }
     if (-not $script:ProblemLineRx.IsMatch($Line) -or $script:ProblemRoutineRx.IsMatch($Line)) { return '' }
     if ($script:ProblemContextRx.IsMatch($Line)) { return 'context' }
     if ($script:ProblemPairRx.IsMatch($Line)) { return 'pair' }
@@ -110,11 +125,14 @@ function Protect-ProblemNames([string]$Text, [System.Collections.Generic.HashSet
 
 # The problem a masked line is, the same for every occurrence: its thread tag, the masks' numbers (<lan-1>, <lan-2>),
 # addresses and numbers blanked (names are <name> already).
-function Get-ProblemFingerprint([string]$Masked) {
+# -Exact (a census line): its hashes and counts are its content, so only the prefix goes (as problem_report.py)
+function Get-ProblemFingerprint([string]$Masked, [switch]$Exact) {
     $s = $Masked -replace '^\[[^\]]*\]\s*', ''
-    $s = $s -replace '<([a-z]+)-\d+>', '<$1>'
-    $s = $s -replace '0x[0-9a-fA-F]+|\b[0-9a-f]{8,}\b', '#'
-    $s = $s -replace '\d+(\.\d+)?', '#'
+    if (-not $Exact) {
+        $s = $s -replace '<([a-z]+)-\d+>', '<$1>'
+        $s = $s -replace '0x[0-9a-fA-F]+|\b[0-9a-f]{8,}\b', '#'
+        $s = $s -replace '\d+(\.\d+)?', '#'
+    }
     $sha = [System.Security.Cryptography.SHA1]::Create()
     try { -join ($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($s))[0..7] | ForEach-Object { $_.ToString('x2') }) }
     finally { $sha.Dispose() }
@@ -162,7 +180,7 @@ function Get-ProblemRunKey([System.IO.Stream]$Stream) {
 
 # The players' names a line gives where the module writes a name (Protect-ProblemNames' patterns), added to $Names.
 function Add-ProblemNames([string]$Line, [System.Collections.Generic.HashSet[string]]$Names) {
-    if ($Line.Contains('player ') -or $Line.Contains("name '")) { [void](Protect-ProblemNames $Line $Names) }
+    if ($Line.Contains('player ') -or $Line.Contains("name '") -or $Line.Contains('join_lan: joining ')) { [void](Protect-ProblemNames $Line $Names) }
 }
 
 # The players' names in whole logs (the name lines only, nothing kept but the names): for text that is not a log line of
@@ -199,12 +217,26 @@ function Read-ProblemRun([string]$Path, [hashtable]$Mask, [string]$UserName = $e
         $isRoutine = $script:ProblemRoutineRx
         $lockRx = $script:ProblemLockRx
         $lockMax = 0; $lockLine = ''
+        $module = ''   # 'v0.14.1 (protocol 25)' from the module's start line, '' when the log has none (an older module)
         $mergeTail = New-Object 'System.Collections.Generic.List[string]'
         $seenKinds = @{}   # (report-seen-tally: 'coop: seen:' lines, the first of each kind with its count, 40 kinds; context)
+        $coopTail = New-Object 'System.Collections.Generic.Queue[string]'
+        $crashTail = $null   # set at the run's first CRASH line: the coop: lines before it
         try {
             while ($null -ne ($line = $reader.ReadLine())) {
+                if ($null -eq $crashTail) {
+                    if ($line.Contains('CRASH:')) { $crashTail = $coopTail.ToArray() }
+                    elseif ($line.Contains('coop:')) {
+                        $coopTail.Enqueue($line)
+                        if ($coopTail.Count -gt $script:ProblemCrashTailLines) { [void]$coopTail.Dequeue() }
+                    }
+                }
                 # (Test-ProblemLine, inline: a call a line is most of the time on a large log)
-                if ($line.Contains('player ') -or $line.Contains("name '")) { [void](Protect-ProblemNames $line $Names) }
+                if ($line.Contains('player ') -or $line.Contains("name '") -or $line.Contains('join_lan: joining ')) { [void](Protect-ProblemNames $line $Names) }
+                if ($module -eq '' -and $line.Contains('coop: build ')) {
+                    $mm = $script:ProblemModuleRx.Match($line)
+                    if ($mm.Success) { $module = "$($mm.Groups[1].Value) (protocol $($mm.Groups[2].Value))" }
+                }
                 if ($line.Contains("menu's lock")) {
                     $lm = $lockRx.Match($line)
                     if ($lm.Success) {
@@ -218,6 +250,12 @@ function Read-ProblemRun([string]$Path, [hashtable]$Mask, [string]$UserName = $e
                     $kind = [regex]::Replace($t, '^.*?coop: seen: ', '') -replace '\d+(?:\.\d+)?', '#'
                     if ($seenKinds.ContainsKey($kind)) { $lines[$seenKinds[$kind]]++ }
                     elseif ($seenKinds.Count -lt 40 -and -not $lines.Contains($t)) { $seenKinds[$kind] = $t; $lines[$t] = 1; $kinds[$t] = 'context' }
+                    continue
+                }
+                if ($line.Contains($script:ProblemCensus)) {
+                    $t = $line.Trim()
+                    $kinds[$t] = 'census'
+                    if ($lines.Contains($t)) { $lines[$t]++ } elseif ($lines.Count -lt 20000) { $lines[$t] = 1 }
                     continue
                 }
                 if ($line.Contains('coop: merge: ')) {
@@ -243,26 +281,35 @@ function Read-ProblemRun([string]$Path, [hashtable]$Mask, [string]$UserName = $e
         foreach ($t in $lines.Keys) {
             $masked = Protect-ProblemNames (Protect-LogText $t $Mask $UserName $PcName) $Names
             if (Test-ProblemHasAddress $masked) { continue }
-            $fp = Get-ProblemFingerprint $masked
+            $fp = Get-ProblemFingerprint $masked -Exact:($kinds[$t] -eq 'census')
             if ($events.Contains($fp)) { $events[$fp].Count += $lines[$t] }
-            else { $events[$fp] = @{ Line = $masked.Substring(0, [Math]::Min($(if ($masked.Contains('CRASH:')) { 2000 } else { 300 }), $masked.Length)); Count = $lines[$t]; Kind = $(if ($kinds.ContainsKey($t)) { $kinds[$t] } else { 'problem' }) } }
+            else { $events[$fp] = @{ Line = $masked.Substring(0, [Math]::Min($(if ($masked.Contains('CRASH:')) { 2000 } elseif ($kinds[$t] -eq 'census') { $script:ProblemCensusCut } else { 300 }), $masked.Length)); Count = $lines[$t]; Kind = $(if ($kinds.ContainsKey($t)) { $kinds[$t] } else { 'problem' }) } }
         }
-        @{ Key = $key; Events = $events }
+        $tail = @(foreach ($t in @($crashTail | Where-Object { $_ })) {
+            $masked = Protect-ProblemNames (Protect-LogText $t.Trim() $Mask $UserName $PcName) $Names
+            if (Test-ProblemHasAddress $masked) { '(a line with an address was left out)' }
+            else { $masked.Substring(0, [Math]::Min(300, $masked.Length)) }
+        })
+        @{ Key = $key; Events = $events; Module = $module; CrashTail = $tail }
     } finally { $stream.Dispose() }
 }
 
 # The new problems of the logs not read before, as a zip in $OutDir (coop-report-<date>.zip; the newest
 # $ProblemZipsKept are kept), or $null when there is none. A log that cannot be read is skipped (and tried again next
 # time); the others are still read. The state's runs and sent are brought up to date (the caller writes it).
-# $Names: the players' names met (filled; problem-send.ps1 masks the crash records with them).
+# $Names: the players' names met (filled; problem-send.ps1 masks the crash records with them). $CrashTails: filled with the
+# crashed runs' lines under their heading, also when no report is made (problem-send.ps1 then sends them with the record).
 function New-ProblemReport([string[]]$Logs, [hashtable]$State, [string]$OutDir, [string]$Version = '',
                            [string]$UserName = $env:USERNAME, [string]$PcName = $env:COMPUTERNAME,
-                           [System.Collections.Generic.HashSet[string]]$Names = $null, $Installed = $null, [switch]$HasCrash) {
+                           [System.Collections.Generic.HashSet[string]]$Names = $null, $Installed = $null,
+                           [System.Collections.Generic.List[string]]$CrashTails = $null, [switch]$HasCrash) {
     if ($null -eq $Names) { $Names = New-Object 'System.Collections.Generic.HashSet[string]' }
     $mask = New-MaskState
     $new = [ordered]@{}
     $read = @()
+    $mods = @()   # the module of each session read, in step with $read
     $older = @()
+    $crashed = @()   # the crashed runs' tails, oldest first
     foreach ($log in $Logs) {
         if (-not (Test-Path -LiteralPath $log)) { continue }
         # (filter-10: a session last written before the kit was installed is an earlier kit's game: not read for problems,
@@ -284,6 +331,8 @@ function New-ProblemReport([string[]]$Logs, [hashtable]$State, [string]$OutDir, 
         catch { continue }
         if ($null -eq $run.Events) { continue }
         $read += $run.Key
+        $mods += $run.Module
+        if (@($run.CrashTail).Count) { $crashed += @{ Session = $read.Count; Lines = @($run.CrashTail) } }
         foreach ($fp in $run.Events.Keys) {
             if ($State.sent.Contains($fp)) { continue }
             if ($new.Contains($fp)) { $new[$fp].Count += $run.Events[$fp].Count }
@@ -291,11 +340,20 @@ function New-ProblemReport([string[]]$Logs, [hashtable]$State, [string]$OutDir, 
         }
     }
     $State.runs = @($State.runs) + $older + $read
+    $tails = @()
+    if ($crashed.Count) {
+        $tails += $script:ProblemCrashTailHeading
+        foreach ($c in @($crashed | Select-Object -Last $script:ProblemCrashTailRuns)) {
+            $tails += "Session $($c.Session):"
+            $tails += @($c.Lines | ForEach-Object { "  $_" })
+        }
+        if ($null -ne $CrashTails) { $CrashTails.AddRange([string[]]$tails) }
+    }
     # (filter-13: a pair line counts only beside its abandon line; context never counts and is never marked sent)
     $pairsOk = @($new.Values | Where-Object { $_.Kind -eq 'problem' -and $_.Line.Contains($script:ProblemPairNeeds) }).Count -gt 0
     $shown = [ordered]@{}
     foreach ($fp in $new.Keys) { if ($new[$fp].Kind -ne 'pair' -or $pairsOk) { $shown[$fp] = $new[$fp] } }
-    $counted = @($shown.Keys | Where-Object { $shown[$_].Kind -ne 'context' })
+    $counted = @($shown.Keys | Where-Object { $shown[$_].Kind -ne 'context' -and $shown[$_].Kind -ne 'census' })
     # (filter-21: a new crash record is a real problem too, so the context lines go with it)
     if ($counted.Count -eq 0 -and (-not $HasCrash -or $shown.Count -eq 0)) { return $null }
     $new = $shown
@@ -307,15 +365,24 @@ function New-ProblemReport([string[]]$Logs, [hashtable]$State, [string]$OutDir, 
         $head = "Squadala! problem report: $($counted.Count) new problem(s) from $($read.Count) session(s)"
         if ($seen) { $head += ", $seen seen kind(s)" }
         $lines = @($head,
-            "Kit: $(Protect-LogText $Version $mask $UserName $PcName)",
+            "Kit at send: $(Protect-LogText $Version $mask $UserName $PcName)",
             'Addresses, names, codes and passwords are masked (as collect-logs masks them). Send with /bugreport.', '')
         if ($older.Count) { $lines += "$($older.Count) older session(s) of an earlier kit not sent."; $lines += '' }
+        # (the module that made each session: the kit's own version above is only the one at send time)
+        for ($i = 0; $i -lt [Math]::Min($mods.Count, $script:ProblemSessionsListed); $i++) {
+            $lines += $(if ($mods[$i]) { "Session $($i + 1): module $($mods[$i])" } else { "Session $($i + 1): module version not in the log" })
+        }
+        if ($mods.Count -gt $script:ProblemSessionsListed) { $lines += "... and $($mods.Count - $script:ProblemSessionsListed) more session(s)" }
+        if ($mods.Count) { $lines += '' }
         # (filter-21: most first, ties in the order met, as the Linux kit; the seen tally last and not as 'Nx' lines,
         # which the bot counts as problem lines)
         $i = 0
-        $rows = @($new.Values | ForEach-Object { @{ E = $_; I = $i++ } } | Sort-Object { -$_.E.Count }, { $_.I } | ForEach-Object { $_.E })
+        $rows = @($new.Values | Where-Object { $_.Kind -ne 'census' } | ForEach-Object { @{ E = $_; I = $i++ } } | Sort-Object { -$_.E.Count }, { $_.I } | ForEach-Object { $_.E })
         foreach ($e in $rows) { if (-not $e.Line.Contains('coop: seen: ')) { $lines += ('{0}x {1}' -f $e.Count, $e.Line) } }
         foreach ($e in $rows) { if ($e.Line.Contains('coop: seen: ')) { $lines += ('seen {0}x {1}' -f $e.Count, $e.Line) } }
+        $census = @($new.Values | Where-Object { $_.Kind -eq 'census' } | ForEach-Object { $_.Line })
+        if ($census.Count) { $lines += ''; $lines += 'Flags no list has (the flag census; not problems):'; $lines += $census }
+        if ($tails.Count) { $lines += ''; $lines += $tails }
         [System.IO.File]::WriteAllText((Join-Path $stage 'problem-report.txt'), ($lines -join "`r`n") + "`r`n",
             (New-Object System.Text.UTF8Encoding $false))
         $zip = Join-Path $OutDir ('coop-report-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.zip')
@@ -330,10 +397,17 @@ function New-ProblemReport([string[]]$Logs, [hashtable]$State, [string]$OutDir, 
     @{ Zip = $zip; Count = $counted.Count }
 }
 
-# When this kit was installed (VERSION.txt's last write, UTC), or $null when unknown: problem-send.ps1 judges its crash
+# When this kit was installed (UTC), or $null when unknown: the later of VERSION.txt's last write and the newest
+# previous\<version>\ folder's. An updater before 0.14.3 leaves VERSION.txt with the release's pack time, hours before the
+# update, but every updater stamps the kept old version's folder with the update's own time (Complete-KitPrevious), so the
+# first update to this report is judged right too. problem-send.ps1 judges its crash
 # records by it too (Test-ProblemCrashCurrent), New-ProblemReport its session logs.
 function Get-ProblemInstalled([string]$Kit) {
-    try { (Get-Item -LiteralPath (Join-Path $Kit 'VERSION.txt') -ErrorAction Stop).LastWriteTimeUtc } catch { $null }
+    try { $at = (Get-Item -LiteralPath (Join-Path $Kit 'VERSION.txt') -ErrorAction Stop).LastWriteTimeUtc } catch { return $null }
+    foreach ($d in @(Get-ChildItem -LiteralPath (Join-Path $Kit 'previous') -Directory -Force -ErrorAction SilentlyContinue)) {
+        if ($d.Name -notlike '*.part' -and $d.LastWriteTimeUtc -gt $at) { $at = $d.LastWriteTimeUtc }
+    }
+    $at
 }
 
 # The game's finished sessions' logs, where collect-logs looks (Get-KitLogGameExes, Get-KitHookshotLogDirs; on v4 each

@@ -365,7 +365,7 @@ function Get-ProblemCrashText([string]$Path, [hashtable]$Mask, [string]$UserName
 # one when only a crash is new) and the new crash records as crash-record-<n>.txt. $null when there is nothing new.
 function New-ProblemSendZip([string]$ReportZip, [System.IO.FileInfo[]]$Crashes, [string]$OutZip, [string]$Version = '',
                             [string]$UserName = $env:USERNAME, [string]$PcName = $env:COMPUTERNAME,
-                            [System.Collections.Generic.HashSet[string]]$Names = $null, [int]$OldCrashes = 0, [string[]]$StuckFs = @(), [string[]]$Logs = @()) {
+                            [System.Collections.Generic.HashSet[string]]$Names = $null, [int]$OldCrashes = 0, [string[]]$StuckFs = @(), [string[]]$Logs = @(), [string[]]$CrashTails = @()) {
     if (-not $ReportZip -and @($Crashes).Count -eq 0) { return $null }
     $stage = Join-Path ([System.IO.Path]::GetTempPath()) ("coop-send-" + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $stage -Force | Out-Null
@@ -382,6 +382,7 @@ function New-ProblemSendZip([string]$ReportZip, [System.IO.FileInfo[]]$Crashes, 
                 "Kit: $(Protect-LogText $Version $mask $UserName $PcName)",
                 'Addresses, names, codes and passwords are masked (as collect-logs masks them). Sent by the kit.', '')
             if ($OldCrashes -gt 0) { $lines += "$OldCrashes older crash record(s) of earlier game versions were not sent." }
+            if (@($CrashTails).Count) { $lines += ''; $lines += $CrashTails }   # (a crash seen before: no report, the run's lines still go)
             [System.IO.File]::WriteAllText($report, ($lines -join "`r`n") + "`r`n", (New-Object System.Text.UTF8Encoding $false))
         }
         $n = 0
@@ -596,14 +597,15 @@ function Add-ProblemSendReport([string]$Kit, [string]$Version = '', [string[]]$L
         $ss = Read-ProblemSendState $sf
         $names = New-Object 'System.Collections.Generic.HashSet[string]'
         $installed = Get-ProblemInstalled $Kit
+        $tails = New-Object 'System.Collections.Generic.List[string]'
         $old = New-Object System.Collections.ArrayList
         $crashes = @(Get-ProblemCrashRecords $GameDirs $ss.crashes $Version $installed $old)
-        $report = New-ProblemReport $Logs $rs (Join-Path $Kit 'logs') $Version $UserName $PcName $names $installed -HasCrash:($crashes.Count -gt 0)
+        $report = New-ProblemReport $Logs $rs (Join-Path $Kit 'logs') $Version $UserName $PcName $names $installed $tails -HasCrash:($crashes.Count -gt 0)
         # (a crash record is masked with every player's name in the logs, also those of sessions read before)
         if ($crashes) { Get-ProblemLogNames $Logs $names }
         $out = Join-Path (Get-ProblemSendDir $Kit) ((Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + (New-ProblemSendId) + '.zip')
         $stuckFs = if (@($crashes | Where-Object { $_.Name -like 'stuck-*' }).Count) { @(Get-ProblemStuckFsLines $Logs) } else { @() }
-        $zip = New-ProblemSendZip $(if ($report) { $report.Zip } else { '' }) $crashes $out $Version $UserName $PcName $names $old.Count $stuckFs $Logs
+        $zip = New-ProblemSendZip $(if ($report) { $report.Zip } else { '' }) $crashes $out $Version $UserName $PcName $names $old.Count $stuckFs $Logs $tails.ToArray()
         Write-ProblemState $rf $rs
         # (an older record is known from now on: counted in one zip's header at most, never read again)
         if ($old.Count) { $ss.crashes = @($ss.crashes) + @($old | ForEach-Object { $_.Name }); Write-ProblemSendState $sf $ss }

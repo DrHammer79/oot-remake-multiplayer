@@ -755,6 +755,10 @@ std::string HostShareText(std::string_view relay_room, std::string_view relay_co
     return copied ? RelayShareLine(line, password) : std::string(Trim(line));
 }
 
+const char* HostShareWords(std::string_view relay_room, std::string_view relay_code) {
+    return !Trim(relay_room).empty() ? "room name" : !Trim(relay_code).empty() ? "join code" : "invite code";
+}
+
 bool RelayLineWithoutPassword(std::string_view join_line) {
     const std::string_view t = Trim(join_line);
     return t.find('@') != std::string_view::npos && t.find_first_of(" \t") == std::string_view::npos && AddressOk(t);
