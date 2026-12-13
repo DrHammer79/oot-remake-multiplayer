@@ -3171,6 +3171,8 @@ TEST_CASE("type_name: the docs' names, a number with none is \"type N\"") {
   CHECK(proto::type_name(static_cast<std::uint16_t>(proto::MessageType::player_pose)) == "PLAYER_POSE");
   CHECK(proto::type_name(static_cast<std::uint16_t>(proto::MessageType::hello)) == "HELLO");
   CHECK(proto::type_name(static_cast<std::uint16_t>(proto::MessageType::player_name)) == "PLAYER_NAME");
+  CHECK(proto::type_name(static_cast<std::uint16_t>(proto::MessageType::flag_digest)) == "FLAG_DIGEST");
+  CHECK(proto::type_name(static_cast<std::uint16_t>(proto::MessageType::flag_digest_ask)) == "FLAG_DIGEST_ASK");
   CHECK(proto::type_name(0) == "type 0");
   CHECK(proto::type_name(65535) == "type 65535");
 }
