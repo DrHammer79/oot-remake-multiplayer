@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "coop_pause_files.h"
 #include "coop_title.h"
+#include "coop_file_write.h"
+#include "common/logging.h"
 #include "coop_off_frame.h"
 
 #include <algorithm>
@@ -96,23 +98,21 @@ std::string ReadText(const fs::path& p) {
     return s.str();
 }
 
-// Written whole: a new file beside it, then moved over the old one.
-bool WriteText(const fs::path& p, const std::string& text) {
-    std::lock_guard lock(FilesMutex());
-    const fs::path tmp = p.string() + ".new";
+// Written whole (CoopFileWrite::WriteWhole: a new file beside it, then moved over the old one, the move tried again for a
+// short while when another program holds the file). A failure is logged once, with the file, the step and the error.
+bool WriteText(const fs::path& p, const std::string& text, CoopFileWrite::Failure* why) {
+    CoopFileWrite::Failure failure;
     {
-        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        if (!f || !(f << text) || !f.flush()) {
-            return false;
+        std::lock_guard lock(FilesMutex());
+        if (CoopFileWrite::WriteWhole(p, text, &failure)) {
+            return true;
         }
     }
-    std::error_code ec;
-    fs::rename(tmp, p, ec);
-    if (ec) {
-        fs::remove(tmp, ec);
-        return false;
+    LOG_WARNING(Core, "coop: settings file not written: {}", failure.Text());
+    if (why != nullptr) {
+        *why = failure;
     }
-    return true;
+    return false;
 }
 
 // The kit this game belongs to: OOT_COOP_KIT, the first line of coop-kit.txt
