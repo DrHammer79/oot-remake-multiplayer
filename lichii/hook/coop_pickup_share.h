@@ -105,6 +105,8 @@ public:
     std::optional<std::int32_t> GainSince(Kind kind, std::uint64_t since_us) const;
     bool AtCap(Kind kind) const;
     bool Confirmed(Kind kind, std::uint64_t since_us) const;
+    // Our counts at `since_us` (the last sample at or before it; the oldest kept if none).
+    std::optional<Counts> At(std::uint64_t since_us) const;
     void Reset() { samples_.clear(); }
 
 private:
@@ -152,6 +154,7 @@ struct Own {
     bool link = true;     // our Link is there (not loading, the title or a save load): else everything waits
     bool up = true;       // CoopDbnoGame::OurState() is up (not downed, spectating or out)
     bool formed = false;  // CoopEnemyFormsGame::OurFormOn(): our life is the form's
+    bool event = false;   // our Link is in its own event (a chest's get scene; P2 part B)
 };
 
 struct Given {
@@ -244,6 +247,17 @@ public:
     // are dropped, nothing is given.
     void Off();
 
+    // P2 part B (design 4.4 "Chests"): a chest's opened flag rose in our game, not written there for another
+    // player (the hook's poll). A window opens until our Link's get scene ends (kChestUs at most; none within
+    // kChestNoEventUs: not our opening, nothing sent). At its end, each count (rupees, ammo; not life or magic) that
+    // rose in it with its cap unchanged is sent as kind + what we gained (no table for chests): our gain, less what
+    // the others' pickups gave us meanwhile. A rise with a new bag or quiver is the chest's key item and its grant
+    // (the flag share's): not sent.
+    static constexpr std::uint64_t kChestUs = 5'000'000;
+    static constexpr std::uint64_t kChestNoEventUs = 1'000'000;
+    static constexpr std::uint64_t kChestBeforeUs = 300'000;  // the base: our counts just before the poll saw it
+    void ChestOpened(std::uint64_t now_us);
+
 private:
     std::atomic<bool> reset_{true};  // (the first Frame takes an epoch too)
     Confirm confirm_;
@@ -251,6 +265,15 @@ private:
     Inbox inbox_;
     GivenLog given_log_;
     std::uint64_t last_us_ = 0;
+    struct ChestWindow {
+        std::uint64_t since_us = 0;
+        bool event_seen = false;
+        Counts base{};
+        std::array<std::int32_t, kKinds> given{};  // the others' gains given to us in it
+    };
+    std::optional<ChestWindow> chest_;
+    std::optional<std::uint64_t> chest_asked_;  // ChestOpened before the next Frame
+    void ChestFrame(const Own& own, std::uint64_t now_us, Out& out);
     std::optional<std::int32_t> rupee_expect_;
     int rupee_frames_ = 0;
     bool rupee_checked_ = false;

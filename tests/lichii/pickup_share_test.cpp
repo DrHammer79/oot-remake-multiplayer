@@ -188,7 +188,7 @@ TEST_CASE("pickup share give: no revive, a downed or dead player gets no life or
     tell(0, ps::Kind::life, 4);
     tell(1, ps::Kind::magic, 60);
     tell(2, ps::Kind::rupee, 5);
-    auto g = in.Apply(f, ps::Own{true, false, false}, 10);  // downed
+    auto g = in.Apply(f, ps::Own{true, false, false, false}, 10);  // downed
     REQUIRE(g.size() == 3);
     CHECK(g[0].dropped == "we are down");
     CHECK(g[1].dropped == "we are down");
@@ -198,7 +198,7 @@ TEST_CASE("pickup share give: no revive, a downed or dead player gets no life or
     CHECK(in.held() == 0);  // dropped at once, not held
     tell(3, ps::Kind::life, 4);
     tell(4, ps::Kind::magic, 60);
-    g = in.Apply(f, ps::Own{true, true, true}, 20);  // formed
+    g = in.Apply(f, ps::Own{true, true, true, false}, 20);  // formed
     CHECK(g[0].dropped == "we are in a form");
     CHECK(g[1].given == 60);  // magic goes to Link's own
     f.put("PlayerStatus.Life", 0);  // dead
@@ -213,7 +213,7 @@ TEST_CASE("pickup share give: held without our Link, given when it is back, drop
     ps::Inbox in;
     REQUIRE(in.Receive(From(2, 5, 0, ps::Kind::rupee, 5), 1, true, 0));
     REQUIRE(in.Receive(From(2, 5, 1, ps::Kind::life, 4), 1, true, 0));
-    CHECK(in.Apply(f, ps::Own{false, true, false}, 1'000'000).empty());
+    CHECK(in.Apply(f, ps::Own{false, true, false, false}, 1'000'000).empty());
     CHECK(in.held() == 2);
     CHECK(f.writes == 0);
     // Link back, but its Life component not found yet (LinkBackedFlags fails the write): held, the rupees given.
@@ -227,8 +227,8 @@ TEST_CASE("pickup share give: held without our Link, given when it is back, drop
     REQUIRE(g.size() == 1);
     CHECK(f.at("PlayerStatus.Life") == 44);
     REQUIRE(in.Receive(From(2, 5, 2, ps::Kind::rupee, 5), 1, true, 4'000'000));
-    CHECK(in.Apply(f, ps::Own{false, true, false}, 33'999'999).empty());
-    g = in.Apply(f, ps::Own{false, true, false}, 34'000'000);
+    CHECK(in.Apply(f, ps::Own{false, true, false, false}, 33'999'999).empty());
+    g = in.Apply(f, ps::Own{false, true, false, false}, 34'000'000);
     REQUIRE(g.size() == 1);
     CHECK(g[0].dropped == "no Link for 30 s");
     CHECK(ps::DroppedLine(g[0]) == "coop: pickup share: rupee x5 from player 2 dropped (no Link for 30 s)");
@@ -492,4 +492,50 @@ TEST_CASE("pickup share frame: a new connection takes a new epoch, Off drops wha
     b.own.link = true;
     b.Frame();
     CHECK(b.flags.at("PlayerStatus.CurrentRupee") == 190);
+}
+
+TEST_CASE("pickup share chest: our own chest's rupees are shared once its get scene ends") {
+    ShareGame a(1), b(2);
+    a.Frame();
+    a.share.ChestOpened(a.now);
+    a.own.event = true;
+    a.Frame();
+    a.flags.put("PlayerStatus.CurrentRupee", 200);  // a red rupee, 10 of it room... the game gave 10
+    a.flags.put(kQuiver, 30);                      // and a quiver came with it: the flag share's, not sent
+    a.flags.put("PouchData.Item_Arrow_Normal.StockNum", 30);
+    a.Frame();
+    CHECK(a.Frame().empty());  // still in its get scene
+    a.own.event = false;
+    CHECK(a.Frame().empty());  // (summed, sent on the next)
+    CHECK(a.Logged("our chest gave rupee x10: shared"));
+    CHECK_FALSE(a.Logged("our chest gave arrow"));
+    const auto sent = a.Frame();
+    REQUIRE(sent.size() == 1);
+    CHECK(sent[0].kind == static_cast<std::uint8_t>(ps::Kind::rupee));
+    CHECK(sent[0].amount == 10);
+    b.Deliver(sent);
+    b.Frame();
+    CHECK(b.flags.at("PlayerStatus.CurrentRupee") == 200);
+}
+
+TEST_CASE("pickup share chest: no get scene of ours, or the others' gains, send nothing") {
+    ShareGame a(1), b(2);
+    a.Frame();
+    a.share.ChestOpened(a.now);  // another player's opening the poll could not tell: no event of ours
+    a.flags.put("PlayerStatus.CurrentRupee", 195);
+    for (int i = 0; i < 80; ++i) CHECK(a.Frame().empty());
+    CHECK(a.Logged("not our opening, nothing sent"));
+
+    // Our chest, while a friend's blue rupee is given to us: only our own gain goes out.
+    b.Frame();
+    b.share.ChestOpened(b.now);
+    b.own.event = true;
+    b.Frame();
+    b.Deliver({From(1, 7, 0, ps::Kind::rupee, 5)});
+    b.Frame();
+    CHECK(b.flags.at("PlayerStatus.CurrentRupee") == 195);
+    b.own.event = false;
+    b.Frame();
+    CHECK_FALSE(b.Logged("our chest gave"));
+    for (int i = 0; i < 30; ++i) CHECK(b.Frame().empty());
 }

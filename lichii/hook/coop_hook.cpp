@@ -1993,6 +1993,7 @@ public:
                     }
                 } else if (const auto chest = CoopChests::KeyOfOpened(k.hash)) {
                     keys.push_back(*chest);  // a chest's opened flag: that chest (issue 87)
+                    chest_for_others_[k.hash] = CoopEvery::NowUs();  // (not our opening: shared pickups P2 part B)
                 }
             }
             CoopObjects::TakenForOthers(keys);
@@ -2534,9 +2535,12 @@ public:
                 }
                 CoopLinkLife::GameLinkLife link(system, base_);  // Life and MP: our Link's components first
                 CoopCheatGive::LinkBackedFlags give(*game_store, &link);
-                const CoopPickupShare::Own own{reading.has_value() && load_mend_.ready(),
-                                               CoopDbno::OurState() == CoopDbno::State::up,
-                                               CoopEnemyFormsGame::OurFormOn()};
+                CoopPickupShare::Own own;
+                own.link = reading.has_value() && load_mend_.ready();
+                own.event = OurLinkInEvent(reading);
+                own.up = CoopDbno::OurState() == CoopDbno::State::up;
+                own.formed = CoopEnemyFormsGame::OurFormOn();
+                PollOwnChests(*game_store, own.link, now);  // P2 part B: a chest our own Link opened
                 auto out = pickup_share_.Frame(*game_store, give, taken, own, now, [&] {
                     static const std::uint32_t rupee = coop::host::flag_hash("PlayerStatus.CurrentRupee");
                     return coop::host::GameFlags(*memory).get_int_live(rupee);
@@ -2551,6 +2555,7 @@ public:
                 }
             } else {
                 pickup_share_.Off();
+                chest_flags_.clear();
             }
         }
         if (!reading) CoopTime::Loading(report.server_now_us);  // issue 159: a reload, a death
@@ -4348,6 +4353,37 @@ private:
     std::uint64_t presents_ = 0;
     coop::host::LoadMend load_mend_;  // issue 138: when ItemFlagStore grants and mends
     CoopPickupShare::Share pickup_share_;  // design-shared-pickups-0143: item pickups shared (the host's rule)
+    // P2 part B: every chest's opened flag as last read (empty: read again first), and the ones the flag share
+    // wrote here for another player lately (steady us).
+    std::map<std::uint32_t, bool> chest_flags_;
+    std::map<std::uint32_t, std::uint64_t> chest_for_others_;
+    CoopEvery::Every chest_poll_{250'000};
+    // A chest's opened flag that rose in our game, not written for another player, is our own opening (design
+    // 4.4 "Chests"); read every 250 ms while the rule is in force. Several at once (a load, a join): none.
+    void PollOwnChests(coop::host::FlagStore& game, bool link, std::uint64_t now) {
+        if (!chest_poll_.Due(now)) return;
+        std::erase_if(chest_for_others_, [&](const auto& e) { return now - e.second > 5'000'000; });
+        if (!link) {
+            chest_flags_.clear();
+            return;
+        }
+        const bool first = chest_flags_.empty();
+        std::size_t rose = 0;
+        for (const auto& o : CoopChests::OpenedFlags()) {
+            const auto v = game.read(coop::protocol::FlagKey(o.flag, std::uint16_t{0}));
+            if (!v) continue;
+            const bool open = v->value != 0;
+            auto [it, fresh] = chest_flags_.try_emplace(o.flag, open);
+            if (!fresh && !it->second && open && !chest_for_others_.contains(o.flag)) ++rose;
+            it->second = open;
+        }
+        if (first) return;
+        if (rose == 1) {
+            pickup_share_.ChestOpened(now);
+        } else if (rose > 1) {
+            LOG_INFO(Core, "coop: pickup share: {} chests opened here at once (a load or a join): none is ours", rose);
+        }
+    }
 
     // The dungeon rooms' table (coop_rooms.txt of the puppet pack), read once
     // at its first use; empty without a pack (then no room is known).
