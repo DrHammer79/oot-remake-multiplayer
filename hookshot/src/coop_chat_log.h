@@ -70,6 +70,82 @@ struct Row {
 
 struct State {
     bool hidden = false;   // a load, the title, a game menu, a cutscene or talk, game over: no rows (lines kept)
+    // Phase 4: the game's small place title or a tutorial tip shows in that corner (Corner::Busy): the passive rows
+    // and the read view step aside (lines kept); the open box does not (the player is typing in it).
+    bool yield = false;
+};
+
+// ---------------------------------------------------------------- phase 4: the open box and the read view
+// The open box (T) and the read view (H) show the session's history (every line, notices and private lines too),
+// each line wrapped whole (no "..."), the newest kRows rows unless scrolled back; over the dialogue log's backing.
+// The open box adds the scroll mark (and the typing line, phase 3); the read view takes no key.
+inline constexpr std::uint64_t kReadMs = 10000;     // the read view hides itself after this
+// Where the backing and the scroll mark go (design 4.2): the backing 1258 x 558 (the pack's 2552 x 640 at
+// coop_chat.py BACKING_SCALE) at -1177,-678 behind the 8 rows and the typing line; the mark at its right edge,
+// centred on the rows; its thumb within +-kThumbRoom of its 312-long track (+ the oldest, - the newest).
+inline constexpr float kBackX = -1177.0f, kBackY = -678.0f;
+inline constexpr float kScrollX = kBackX + 1258.0f / 2.0f - 40.0f;
+inline constexpr float kScrollY = kLowestY + kRowGap * static_cast<float>(kRows - 1) / 2.0f;
+inline constexpr float kThumbRoom = 140.0f;
+
+// What the screen shows besides the rows.
+struct Box {
+    bool backing = false;   // Pa_CoopChatBg_0 (open box and read view)
+    bool scroll = false;    // Pa_CoopChatScroll_0 (open box only)
+    float thumb = 0.0f;     // the thumb's y in its part
+    std::size_t total = 0;  // rows the history makes (for View::Clamp)
+    std::size_t back = 0;   // rows scrolled back from the newest, clamped
+    bool operator==(const Box&) const = default;
+};
+
+// Every row the history makes, oldest first: each line wrapped to kRowWidth whole.
+std::vector<std::pair<std::string, std::uint32_t>> BoxRows(const std::vector<Line>& history);
+// The open box's / read view's rows (bottom first, kRows at most, alpha 1), "back" rows from the newest (clamped to
+// what is there), and its Box. scroll_mark: the open box (true) or the read view (false).
+std::pair<std::vector<Row>, Box> PlanBox(const std::vector<Line>& history, std::size_t back, bool scroll_mark);
+// The thumb's y: -kThumbRoom at the newest, +kThumbRoom at the oldest; -kThumbRoom when nothing to scroll.
+float ThumbAt(std::size_t back, std::size_t total);
+
+// The open box's scroll place and the read view's time (each player's own; the game's thread).
+class View {
+public:
+    // Up (by > 0: older) / Down (by < 0), one row a key and again on each repeat; clamped to the last total seen.
+    void Scroll(int by);
+    void Newest() { back_ = 0; }                 // a send, the box opened
+    void Clamp(std::size_t total);               // the rows there now (PlanBox's Box::total)
+    std::size_t back() const { return back_; }
+    // H: shows the read view, or hides it when it shows; it hides itself kReadMs after.
+    void ToggleRead(std::uint64_t now_ms) { read_until_ = Reading(now_ms) ? 0 : now_ms + kReadMs; }
+    void StopRead() { read_until_ = 0; }
+    bool Reading(std::uint64_t now_ms) const { return now_ms < read_until_; }
+
+private:
+    std::size_t back_ = 0, total_ = 0;
+    std::uint64_t read_until_ = 0;
+};
+
+// The game's own lines in that corner (design N5): Location_00's small place title N_Small_00 and
+// ActionGuideTips_00's tip N_Guide_00, each found once on whichever live screen's layout has it (looked for again
+// every kLookMs while not found, and when its screen's layout changes), drawn when its visible bit is set and its
+// drawn alpha (pane+0x78) is above kDrawnMin.
+class Corner {
+public:
+    static constexpr std::uint64_t kLookMs = 2000;
+    // Whether either shows now. names: the guest copies of "N_Small_00", "N_Guide_00" (0: not looked for). Lines for
+    // the log: each pane found, and each change of what shows.
+    bool Busy(CoopPartyHud::Game& game, const std::array<std::uint64_t, 2>& names, std::uint64_t now_ms,
+              std::vector<std::string>* log);
+    static constexpr std::array<const char*, 2> kNames{"N_Small_00", "N_Guide_00"};
+
+private:
+    struct Seen {
+        const char* name = "";
+        std::uint64_t screen = 0, layout = 0, pane = 0;
+        std::uint64_t looked_ms = 0;
+        bool looked = false;
+        int drawn = -1;              // -1 unknown, 0 not drawn, 1 drawn (logged on change)
+    };
+    std::array<Seen, 2> seen_{Seen{kNames[0]}, Seen{kNames[1]}};
 };
 
 // The rows (bottom first) of the newest lines still alive at now_ms: each line wrapped to kRowWidth in at most
@@ -111,7 +187,15 @@ public:
     // colour, place and alpha are set only on change. Lines for the log go to `log` (the boot line once:
     // "chat log: CoopChat_00 found, 19 parts, open states ...").
     void Step(CoopPartyHud::Game& game, const std::vector<Row>& rows, std::uint64_t now_ms,
+              std::vector<std::string>* log) {
+        Step(game, rows, Box{}, now_ms, log);
+    }
+    // Phase 4: with the backing and the scroll mark (box): the screen stays open while either shows, even with no
+    // row; the backing's split lines (P_SplitLine_00, P_SplitLineWhite_00) hidden in it, as the HUD hides kBareHide.
+    void Step(CoopPartyHud::Game& game, const std::vector<Row>& rows, const Box& box, std::uint64_t now_ms,
               std::vector<std::string>* log);
+    // The corner's game lines (design N5), with this log's guest memory for their names.
+    bool CornerBusy(CoopPartyHud::Game& game, std::uint64_t now_ms, std::vector<std::string>* log);
     // Whether CoopChat_00 is there now (the screen of the banner's class whose layout has Pa_CoopChatText_0).
     bool Find(CoopPartyHud::Game& game);
     bool open() const { return open_; }
@@ -148,6 +232,8 @@ private:
     void Tint(CoopPartyHud::Game& game, Pane& p, std::uint32_t colour);
     void Hide(CoopPartyHud::Game& game, Pane& p);
     void SayParts(CoopPartyHud::Game& game, std::vector<std::string>* log);
+    void SetPart(CoopPartyHud::Game& game, Pane& p, bool want, const std::array<float, 2>& at);
+    void OpenPart(CoopPartyHud::Game& game, Pane& p, std::vector<std::string>* log);
     void OpenParts(CoopPartyHud::Game& game, std::vector<std::string>* log);
 
     std::uint64_t block_ = 0;
@@ -155,6 +241,12 @@ private:
     std::vector<std::pair<std::string, std::uint64_t>> names_;
     std::uint64_t screen_ = 0, layout_ = 0, npos_ = 0;
     std::array<Pane, kRows> rows_{};
+    Pane bg_{}, scroll_{};
+    std::uint64_t thumb_ = 0;          // Pa_CoopChatScroll_0/P_ScrollBar_00
+    std::array<float, 2> thumb_at_{};
+    bool thumb_placed_ = false, split_hidden_ = false;
+    std::array<std::uint64_t, 2> split_{};   // the backing's P_SplitLine_00, P_SplitLineWhite_00
+    Corner corner_;
     std::size_t parts_found_ = 0;
     std::vector<std::pair<std::string, std::uint64_t>> all_parts_;   // the 19 copies' part layouts (the boot line)
     bool open_ = false, said_boot_ = false, said_parts_opened_ = false;

@@ -322,3 +322,193 @@ TEST_CASE("chat log: rows set, shown dark then lit, faded and the screen closed,
     CHECK(g.State(kTalk) == 0);   // (the chat window never opened or closed by the log)
     ui::SetChatLogMark(0);
 }
+
+// ---------------------------------------------------------------- phase 4: the open box, the read view, the yield
+namespace {
+std::vector<cl::Line> History(int n, const char* who = "Saria") {
+    std::vector<cl::Line> out;
+    for (int i = 0; i < n; ++i) out.push_back({std::string(who) + ": line " + std::to_string(i), 0x40a0ff, 0});
+    return out;
+}
+}  // namespace
+
+TEST_CASE("chat log P4: the open box shows the newest 8 rows over the backing, the newest lowest, any age") {
+    const auto [rows, box] = cl::PlanBox(History(12), 0, true);
+    REQUIRE(rows.size() == cl::kRows);
+    CHECK(rows[0].text == "Saria: line 11");
+    CHECK(rows[7].text == "Saria: line 4");
+    CHECK(rows[0].y == cl::kLowestY);
+    CHECK(rows[7].y == doctest::Approx(-430.0f));   // (design 4.2: y -864 to -430)
+    for (const auto& r : rows) CHECK(r.alpha == 1.0f);
+    CHECK(box.backing);
+    CHECK(box.scroll);
+    CHECK(box.total == 12);
+    CHECK(box.back == 0);
+    CHECK(box.thumb == doctest::Approx(-cl::kThumbRoom));   // (at the newest: the thumb at the bottom)
+    // The read view: the same rows and backing, no scroll mark.
+    const auto [read_rows, read_box] = cl::PlanBox(History(12), 0, false);
+    CHECK(read_rows == rows);
+    CHECK(read_box.backing);
+    CHECK_FALSE(read_box.scroll);
+    // Fewer lines than rows: all of them, from the bottom.
+    const auto [few, few_box] = cl::PlanBox(History(3), 5, true);
+    REQUIRE(few.size() == 3);
+    CHECK(few[0].text == "Saria: line 2");
+    CHECK(few_box.back == 0);
+    CHECK(few_box.thumb == doctest::Approx(-cl::kThumbRoom));
+    // No history: the backing alone (the box still opens).
+    const auto [none, none_box] = cl::PlanBox({}, 0, true);
+    CHECK(none.empty());
+    CHECK(none_box.backing);
+}
+
+TEST_CASE("chat log P4: a long line is whole in the open box (no ...), notices and private lines listed") {
+    std::string long_text = "Saria:";
+    for (int i = 0; i < 80; ++i) long_text += " word";
+    std::vector<cl::Line> h{{long_text, 0x40a0ff, 0}, {"Link joined", 0, 0}, {"Saria -> you: psst", 0x40a0ff, 0}};
+    const auto all = cl::BoxRows(h);
+    REQUIRE(all.size() > cl::kWrapRows + 2);   // (more than the passive 3 rows: whole)
+    for (const auto& [t, c] : all) CHECK(t.find("...") == std::string::npos);
+    CHECK(all[all.size() - 2].first == "Link joined");
+    CHECK(all[all.size() - 2].second == 0u);   // (a notice in the game's own colour)
+    CHECK(all.back().first == "Saria -> you: psst");
+}
+
+TEST_CASE("chat log P4: Up / Down scroll one row, clamp at both ends, the thumb walks its track, a send jumps back") {
+    cl::View v;
+    const auto h = History(20);
+    v.Clamp(cl::PlanBox(h, v.back(), true).second.total);
+    v.Scroll(-1);
+    CHECK(v.back() == 0);   // (already at the newest)
+    v.Scroll(1);
+    CHECK(v.back() == 1);
+    const auto [rows, box] = cl::PlanBox(h, v.back(), true);
+    CHECK(rows[0].text == "Saria: line 18");
+    CHECK(box.thumb > -cl::kThumbRoom);
+    for (int i = 0; i < 50; ++i) v.Scroll(1);   // (held: again on each repeat)
+    CHECK(v.back() == 12);                      // (20 rows, 8 shown: the oldest view)
+    const auto [old_rows, old_box] = cl::PlanBox(h, v.back(), true);
+    CHECK(old_rows[7].text == "Saria: line 0");
+    CHECK(old_box.thumb == doctest::Approx(cl::kThumbRoom));
+    v.Scroll(-3);
+    CHECK(v.back() == 9);
+    v.Newest();
+    CHECK(v.back() == 0);
+    // Fewer rows later (a new session): the place clamps.
+    for (int i = 0; i < 5; ++i) v.Scroll(1);
+    v.Clamp(10);
+    CHECK(v.back() == 2);
+    CHECK(cl::PlanBox(h, 99, true).second.back == 12);   // (a place past the oldest is clamped in the plan too)
+}
+
+TEST_CASE("chat log P4: H shows the read view for 10 s, H again hides it, it takes no key (a time only)") {
+    cl::View v;
+    CHECK_FALSE(v.Reading(1000));
+    v.ToggleRead(1000);
+    CHECK(v.Reading(1000));
+    CHECK(v.Reading(1000 + cl::kReadMs - 1));
+    CHECK_FALSE(v.Reading(1000 + cl::kReadMs));
+    v.ToggleRead(20000);
+    CHECK(v.Reading(20500));
+    v.ToggleRead(20500);   // (H again: hidden)
+    CHECK_FALSE(v.Reading(20501));
+    v.ToggleRead(30000);
+    v.StopRead();
+    CHECK_FALSE(v.Reading(30001));
+}
+
+TEST_CASE("chat log P4: the passive rows step aside while the corner's place title or tip shows, lines kept") {
+    const auto lines = Lines({{"Saria: hi", 1000}});
+    cl::State st;
+    CHECK(cl::Plan(lines, 1200, st).size() == 1);
+    st.yield = true;
+    CHECK(cl::Plan(lines, 1200, st).empty());
+    st.yield = false;
+    CHECK(cl::Plan(lines, 1300, st).size() == 1);   // (back once it is gone, still fresh)
+}
+
+TEST_CASE("chat log P4: the box shows the backing (split lines hidden) and the scroll mark with no row, then closes") {
+    FakeGame g;
+    ui::SetChatLogMark(MarkIn(g));
+    cl::Log log;
+    std::vector<std::string> said;
+    const auto [rows, box] = cl::PlanBox({}, 0, true);
+    log.Step(g, rows, box, 1000, &said);
+    REQUIRE(g.opens.size() == 1);   // (opened with no row: the box is up)
+    const std::uint64_t bg = g.Pane(kChatLayout, "Pa_CoopChatBg_0");
+    const std::uint64_t sc = g.Pane(kChatLayout, "Pa_CoopChatScroll_0");
+    CHECK(g.shown[bg] == 1);
+    CHECK(g.shown[sc] == 1);
+    CHECK(g.alpha[bg] == 0.0f);   // (dark the first step)
+    float at[2] = {};
+    g.Read(bg + hud::kPaneXY, at, sizeof at);
+    CHECK(at[0] == cl::kBackX);
+    CHECK(at[1] == cl::kBackY);
+    bool split_hidden = false;
+    for (const auto& [pane, name] : g.pane_name) {
+        if (name.find("P_SplitLine_00") != std::string::npos) split_hidden = g.shown.count(pane) && g.shown[pane] == 0;
+    }
+    CHECK(split_hidden);
+    log.Step(g, rows, box, 1033, &said);
+    CHECK(g.alpha[bg] == 1.0f);
+    CHECK(g.alpha[sc] == 1.0f);
+    // Scrolled back: the thumb moves.
+    std::uint64_t thumb = 0;
+    for (const auto& [pane, name] : g.pane_name) {
+        if (name.find("P_ScrollBar_00") != std::string::npos) thumb = pane;
+    }
+    REQUIRE(thumb != 0);
+    cl::Box up = box;
+    up.thumb = 70.0f;
+    log.Step(g, rows, up, 1066, &said);
+    g.Read(thumb + hud::kPaneXY, at, sizeof at);
+    CHECK(at[1] == 70.0f);
+    // The read view: backing, no scroll mark.
+    cl::Box read = box;
+    read.scroll = false;
+    log.Step(g, rows, read, 1100, &said);
+    CHECK(g.alpha[sc] == 0.0f);
+    CHECK(g.alpha[bg] == 1.0f);
+    // Closed (T's box shut, no live row): dark first, the screen closed the step after.
+    log.Step(g, {}, cl::Box{}, 1133, &said);
+    CHECK(g.alpha[bg] == 0.0f);
+    CHECK(g.closes.empty());
+    log.Step(g, {}, cl::Box{}, 1166, &said);
+    CHECK(g.closes.size() == 1);
+    ui::SetChatLogMark(0);
+}
+
+TEST_CASE("chat log P4: the corner's place title is found on any screen, shows by visible bit + drawn alpha") {
+    FakeGame g;
+    ui::SetChatLogMark(MarkIn(g));
+    cl::Log log;
+    std::vector<std::string> said;
+    CHECK_FALSE(log.CornerBusy(g, 1000, &said));   // (not there: no screen has it)
+    // Location_00 comes (another class): looked for again only after kLookMs.
+    constexpr std::uint64_t kLoc = 0x93200000, kLocLayout = 0x94200000;
+    g.Put(kLoc, std::uint64_t{0x84000000});
+    g.Put(kLoc + ui::addr::kScreenLayout, kLocLayout);
+    g.layout_panes[kLocLayout] = {"RootPane", "N_Small_00"};
+    g.Put(kManager + ui::addr::kUiCount, std::uint32_t{3});
+    g.Put(kScreens + 16, kLoc);
+    const std::uint64_t small = g.Pane(kLocLayout, "N_Small_00");
+    g.Put(small + hud::kPaneFlags, std::uint32_t{1});
+    g.Put(small + hud::kPaneDrawnAlpha, 1.0f);
+    CHECK_FALSE(log.CornerBusy(g, 1500, &said));   // (not looked for yet)
+    CHECK(log.CornerBusy(g, 1000 + cl::Corner::kLookMs, &said));
+    const auto has = [&](const char* s) {
+        for (const auto& l : said) {
+            if (l.find(s) != std::string::npos) return true;
+        }
+        return false;
+    };
+    CHECK(has("N_Small_00 found"));
+    CHECK(has("N_Small_00 shows"));
+    g.Put(small + hud::kPaneDrawnAlpha, 0.0f);   // (faded out)
+    CHECK_FALSE(log.CornerBusy(g, 3100, &said));
+    CHECK(has("N_Small_00 not shown"));
+    g.Put(small + hud::kPaneDrawnAlpha, 1.0f);
+    g.Put(small + hud::kPaneFlags, std::uint32_t{0});   // (hidden by its visible bit)
+    CHECK_FALSE(log.CornerBusy(g, 3200, &said));
+    ui::SetChatLogMark(0);
+}
