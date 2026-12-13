@@ -2422,6 +2422,29 @@ TEST_CASE("rando: a mod whose actor table wins without the pack's rows is found 
     MarkRows(w.mods, "randomizer-S1");
     Put(w.mods / "randomizer-S1" / kActors, "a new seed put in");
     CHECK(OutsideActorRows(w.mods, {}, &seed_last));
+    // fix-rando-rows-not-merged-0143 (rows 1029/1030): the line names the check that failed.
+    const std::string table = kActors.filename().string();
+    std::string why;
+    REQUIRE(OutsideActorRows(w.mods, {}, &seed_last, &why));
+    CHECK(why.find("names other bytes of the table") != std::string::npos);
+    MarkRows(w.mods, "randomizer-S1");
+    Put(w.mods / kPackFolder / kActors, "the pack made once more");
+    REQUIRE(OutsideActorRows(w.mods, {}, &seed_last, &why));
+    CHECK(why.find("another puppet pack's copy") != std::string::npos);
+    Put(w.mods / "randomizer-S1" / kRowsFile, "coop-rows 1\n");
+    CHECK(RowsNotMergedWhy(w.mods, "randomizer-S1", table).find("has no line for this table") != std::string::npos);
+    Put(w.mods / "randomizer-S1" / kRowsFile, "something else\n");
+    CHECK(RowsNotMergedWhy(w.mods, "randomizer-S1", table).find("not one the kit's start wrote") != std::string::npos);
+    fs::remove(w.mods / "randomizer-S1" / kRowsFile);
+    REQUIRE(OutsideActorRows(w.mods, {}, &seed_last, &why));
+    CHECK(why == std::string("no ") + kRowsFile + " from the kit's start for it");
+    // The pack not in this run's order (off in the list, or not in it): that is said, not the mark.
+    const Order no_pack{"randomizer-S1"};
+    REQUIRE(OutsideActorRows(w.mods, {}, &no_pack, &why));
+    CHECK(why.find("is not in this run's mods list") != std::string::npos);
+    MarkRows(w.mods, "randomizer-S1");
+    CHECK(RowsNotMergedWhy(w.mods, "randomizer-S1", table).empty());
+    CHECK_FALSE(OutsideActorRows(w.mods, {}, &seed_last, &why));
     // No pack table of that kind: nothing to carry.
     fs::remove(w.mods / kPackFolder / kActors);
     CHECK_FALSE(OutsideActorRows(w.mods, {}, &seed_last));

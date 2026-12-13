@@ -4635,5 +4635,78 @@ class StartMergeEssentialsTest(ProfileGameNupTest):
         self.assertLess(mt.GAME_FILES_WAIT, mt.START_MERGE_CUT / 2)   # (room for its own take-out and the merge)
 
 
+class V4PackSwapRowsTest(MergeRowsTest):
+    """fix-rando-rows-not-merged-0143 (rows 1028 -> 1029/1030, Longshot 4): a pack that waited in _coop-puppet.new
+    (made while a game ran) goes in at the next start; the merge of that same start gives the seed's actor table the
+    pack's rows and the module's mark. A pack whose folder is there but not on in the list is said, never silent."""
+
+    SEED = "randomizer-AB"
+
+    def tearDown(self):
+        mt._profile["dir"] = None
+        mt._profile["store"] = set()
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def profile(self, mods, **extra):
+        import json
+        with open(os.path.join(self.dir, mt.PROFILE_LIST), "w", encoding="utf-8", newline="\n") as f:
+            json.dump({"v": 1, "name": "test", "mods": mods, **extra}, f)
+        mt._profile["dir"] = self.dir
+
+    def seed(self):
+        self.put_rows(self.SEED, [{"__RowId": "Npc_Mido", "Heap": 9}, {"__RowId": "Player_Child", "Heap": 2}])
+        with open(self.path(self.SEED, mt.SEED_MARK), "w", encoding="utf-8", newline="\n") as f:
+            f.write("default\n")
+
+    def mark_holds(self):
+        mark = self.path(self.SEED, mt.ROWS_MARK)
+        if not os.path.isfile(mark):
+            return False
+        ai = mt.fnv64(self.path(self.SEED, "romfs", "RSDB", AI))[0]
+        pack = mt.fnv64(self.path(mt.PACK_V4, "romfs", "RSDB", AI))[0]
+        return f"table {AI} {ai} {pack}" in read(mark).decode("utf-8").split("\n")
+
+    def test_a_pack_put_in_from_new_is_merged_into_the_seed_at_that_same_start(self):
+        self.seed()
+        new = "_" + mt.PACK_V4 + ".new"
+        self.put_rows(new, [{"__RowId": "Player_Child", "Heap": 2}, {"__RowId": "CoopPuppet_Child", "Heap": 3}])
+        entries = [{"id": "local/" + mt.PACK_V4, "path": "mods/" + mt.PACK_V4},
+                   {"id": "local/" + self.SEED, "path": "mods/" + self.SEED}]
+        self.profile(entries, mods_recorded=True)
+        # Start N: the pack waits (Longshot and the merge skip a folder starting with _): nothing to merge, no mark.
+        self.assertEqual(mt.merge_rows(self.mods, self.romfs, self.say)[0], 0)
+        self.assertFalse(os.path.exists(self.path(self.SEED, mt.ROWS_MARK)))
+        # Start N+1: the kit's start puts it in by a rename (Stop-SquadalaPackLeftover) before the game's boot merge.
+        os.rename(self.path(new), self.path(mt.PACK_V4))
+        self.assertEqual(mt.merge_rows(self.mods, self.romfs, self.say)[0], 0)
+        self.assertIn("CoopPuppet_Child", {r["__RowId"] for r in self.rows(self.SEED)})
+        self.assertTrue(self.mark_holds())
+        # A new pack (an update made it again): its copy's hash moves, the next merge marks the seed again.
+        self.put_rows(mt.PACK_V4, [{"__RowId": "Player_Child", "Heap": 2}, {"__RowId": "CoopPuppet_Child", "Heap": 3},
+                                   {"__RowId": "CoopShot_Seed", "Heap": 4}])
+        self.assertFalse(self.mark_holds())
+        self.assertEqual(mt.merge_rows(self.mods, self.romfs, self.say)[0], 0)
+        self.assertIn("CoopShot_Seed", {r["__RowId"] for r in self.rows(self.SEED)})
+        self.assertTrue(self.mark_holds())
+
+    def test_a_pack_off_in_the_list_is_said(self):
+        self.seed()
+        self.put_rows(mt.PACK_V4, [{"__RowId": "Player_Child", "Heap": 2}, {"__RowId": "CoopPuppet_Child", "Heap": 3}])
+        self.profile([{"id": "local/" + mt.PACK_V4, "path": "mods/" + mt.PACK_V4, "on": False},
+                      {"id": "local/" + self.SEED, "path": "mods/" + self.SEED}], mods_recorded=True)
+        mt.merge_rows(self.mods, self.romfs, self.say)
+        self.assertFalse(os.path.exists(self.path(self.SEED, mt.ROWS_MARK)))
+        said = [l for l in self.lines if "is not on in the mods list" in l]
+        self.assertEqual(len(said), 1, self.lines)
+        self.assertIn(self.SEED, said[0])
+        # On again: merged, and nothing said of it.
+        self.lines = []
+        self.profile([{"id": "local/" + mt.PACK_V4, "path": "mods/" + mt.PACK_V4},
+                      {"id": "local/" + self.SEED, "path": "mods/" + self.SEED}], mods_recorded=True)
+        mt.merge_rows(self.mods, self.romfs, self.say)
+        self.assertTrue(self.mark_holds())
+        self.assertFalse([l for l in self.lines if "is not on in the mods list" in l])
+
+
 if __name__ == "__main__":
     unittest.main()
