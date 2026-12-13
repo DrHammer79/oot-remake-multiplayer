@@ -81,7 +81,9 @@ struct SessionSettings {
   // Empty (tests, the emulator): stamped now, as before.
   std::function<std::uint64_t()> game_frame_age_us;
   // design-flag-heal-0142: the flag digest (flag_digest.hpp); the hook sets it from LICHII_COOP_FLAG_HEAL.
-  FlagHealMode flag_heal = FlagHealMode::probe;
+  FlagHealMode flag_heal = FlagHealMode::heal;
+  // LICHII_COOP_TEST_DROP_FLAG (test_drop_keys): a guest ignores the first FLAG_STATE carrying one of these, once.
+  std::vector<FlagKey> test_drop_flags;
 };
 
 // What one frame() did.
@@ -419,6 +421,8 @@ class Session {
   std::mutex census_mutex_;              // census_: the emulator thread notes, End() may take the last line
   std::optional<FlagCensus> census_;     // census_on
   FlagHeal heal_;  // design-flag-heal-0142: game thread (frame()), as watcher_
+  std::vector<FlagKey> test_drop_;  // LICHII_COOP_TEST_DROP_FLAG: game thread
+  bool test_dropped_ = false;
   bool reset_sampler_ = false;
   bool scene_readable_ = true;  // set_scene_readable
   bool title_up_ = false;       // set_title_up
