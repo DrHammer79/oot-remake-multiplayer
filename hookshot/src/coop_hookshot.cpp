@@ -5684,7 +5684,9 @@ void DressCharacters(void* ctx) {
     own_worn = own_worn || own.eyes || own.hair || own.custom != 0;
     // design-no-pack-visible-players-0143 N3 probe (reads only): the menu's model actors for the stand-in meter's
     // 'in menu list' (CoopPuppet::NoteMenuActors).
-    if (CoopPauseTab::GameMenuUp()) {
+    // (only while the probe's test switch is on: with it off nothing is read, as before)
+    static const bool standin_probe = CoopStandIn::SwitchFromEnv() == CoopStandIn::Switch::on;
+    if (standin_probe && CoopPauseTab::GameMenuUp()) {
         const auto menu = CoopPauseTab::MenuActors();
         CoopPuppet::NoteMenuActors({menu[0].actor, menu[1].actor, menu[2].actor, menu[3].actor});
     }
