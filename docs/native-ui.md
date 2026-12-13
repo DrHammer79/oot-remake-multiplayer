@@ -37,7 +37,9 @@ scroll mark; `hookshot/src/coop_chat_log.*`, `coop_chatbox.*`).
 
 The name is placed by `CoopNativeUi::Width` (the game's font table): the drawn width the game keeps at +0x13c is
 filled a frame late and stays 0 on these panes (row 429). The rows hide (lines kept) during loads, the title, the
-game's menus, cutscenes and talk, game over, and while the game's place title or a tip shows in that corner.
+game's menus, cutscenes and talk, game over, and while the game's place title or a tip shows in that corner: shown =
+its screen open (state != 0), its visible bit and the game's own draw test (+0x78 x own alpha, a stale +0x78 not
+counted), and a pane that shows for 6 s without a break stops counting until it hides once.
 `LICHII_COOP_CHAT_LOG=0`, or a pack with no `CoopChat_00`, keeps 0.14.2's path: every chat line in the talk window,
 the typed line there, H replays the last lines there.
 
