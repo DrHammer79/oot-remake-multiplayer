@@ -590,6 +590,8 @@ struct Stats {
   // FLAG_SET and FLAG_STATE relayed (stage 1 step 4); in relayed too.
   std::uint64_t flag_relayed = 0;
   std::uint64_t host_resets = 0;   // FLAG_RESETs from the host (its save load)
+  // A rejoin (its token shown) after a host's save load it missed: given the load (Session::resync_rejoiner).
+  std::uint64_t rejoin_load_resyncs = 0;
   // The host's save (docs/protocol.md, "Save transfer"): SAVE_ASKs passed to
   // the host, SAVE_PARTs passed on (both in relayed too), and either refused
   // (an ask from the host or with no host, a part not from the host or for a
@@ -1574,6 +1576,25 @@ class Session {
   };
   std::vector<OldPassword> old_passwords_;
   static constexpr std::size_t kMaxOldPasswords = 64;
+  // A stay-rejoin after a host's save load (fix-rejoin-stale-save-0143): a game that drops and comes back by itself
+  // keeps playing (its join is a stay, coop_auto_rejoin.h AfterJoined), so it never takes the host's save at its join.
+  // A load the host made while it was away (its FLAG_RESET, BOSS_ALIVE and save went to the others, or into its dead
+  // connection) is made up to it when it shows its rejoin token: the table as the host's FLAG_RESET, the host's last
+  // BOSS_ALIVE and a SAVE_ASK in its name (resync_rejoiner). Kept by rejoin token for a lost connection (timed out),
+  // when it was last heard; at most kMaxDeparted, the oldest go first; forgotten when the session empties.
+  struct Departed {
+    protocol::RejoinTokenBytes token{};
+    std::uint64_t last_heard = 0;
+  };
+  std::vector<Departed> departed_;
+  static constexpr std::size_t kMaxDeparted = 64;
+  // The host's last save load (its last FLAG_RESET), 0: none this session; and the BOSS_ALIVE that followed it.
+  std::uint64_t last_host_load_us_ = 0;
+  std::optional<protocol::BossAlive> last_boss_alive_;
+  // A load this close before the player was last heard may still have been lost with its connection: made up too
+  // (all of it is the group's present state, so twice does no harm).
+  static constexpr std::uint64_t kLoadMissedMarginUs = 2'000'000;
+  void resync_rejoiner(ConnectionId id, const Connection& c, std::uint64_t away_since);
   void forget_old_password(const protocol::RejoinTokenBytes& token);
   static constexpr std::size_t kMaxWrongGuessAddresses = 4096;
   // Counts a wrong proof from `address`; blocks it at the limit.

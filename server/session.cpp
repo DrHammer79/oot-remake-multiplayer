@@ -441,6 +441,13 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   // its key stays refused, so nobody can push a player out by name (two
   // players behind one router share an address, not a key).
   std::uint8_t preferred = 0;
+  // A rejoin with its token: when its old connection was last heard (resync_rejoiner, after the snapshot).
+  std::optional<std::uint64_t> away_since;
+  if (c.rejoin_claim) {
+    const auto gone = std::find_if(departed_.begin(), departed_.end(),
+                                   [&](const Departed& d) { return same_proof(d.token, *c.rejoin_claim); });
+    if (gone != departed_.end()) away_since = gone->last_heard;   // (forgotten once in: resync_rejoiner)
+  }
   if (auto holder = holder_of(hello.nickname)) {
     const Connection& old = connections_.at(*holder);
     if (old.parent) {  // an extra local player's name: never taken over by a rejoin
@@ -460,6 +467,7 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
       return;
     }
     preferred = old.number;
+    if (token) away_since = old.last_heard;
     ++stats_.rejoined;
     if (!token) ++stats_.rejoined_by_key;
     log("player " + std::to_string(old.number) + " rejoins: " + old.nickname);
@@ -548,6 +556,9 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   }
 
   send(id, kChannelSession, welcome);
+  if (c.rejoin_claim) {   // (in: its old place's token is spent, the new one below)
+    std::erase_if(departed_, [&](const Departed& d) { return same_proof(d.token, *c.rejoin_claim); });
+  }
   c.rejoin_claim.reset();
   c.rejoin_token = random_nonce();
   send(id, kChannelSession, RejoinToken{c.rejoin_token});
@@ -603,6 +614,7 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   for (const auto& [room, beaten] : boss_beaten_) {
     send(id, kChannelSession, beaten);
   }
+  if (away_since) resync_rejoiner(id, c, *away_since);
   log("player " + std::to_string(c.number) + " joined: " + c.nickname + " (client: " + client_label(hello.build_id) + ")");
 }
 
@@ -954,6 +966,7 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     }
     set_sender(message, c.number);
     send_to_others(id, kChannelProgress, message);
+    last_boss_alive_ = std::get<BossAlive>(message);   // only for a rejoiner that missed this load (resync_rejoiner)
     ++stats_.boss_alive_relayed;
     ++stats_.relayed;
     return;
@@ -1934,6 +1947,8 @@ void Session::on_save(ConnectionId id, Connection& c, Message& message) {
 
 void Session::on_host_reset(const std::vector<FlagEntry>& flags, std::uint64_t now_us) {
   ++stats_.host_resets;
+  last_host_load_us_ = now_us;   // (a rejoiner away since then is given it: resync_rejoiner)
+  last_boss_alive_.reset();      // (the BOSS_ALIVE of this load comes after it)
   reset_fence_.clear();
   if (config_.reset_fence_us != 0) {
     for (const FlagEntry& e : flags) reset_fence_[e.key] = e.value;
@@ -1951,6 +1966,33 @@ void Session::on_host_reset(const std::vector<FlagEntry>& flags, std::uint64_t n
   boss_hearts_.clear();
   boss_beaten_.clear();  // G2: as the claims, those bosses are alive again in the save
   ledger_forget();       // bsc-scenes-ledger: as the deaths, those fights are new again
+}
+
+// fix-rejoin-stale-save-0143: a game back in with its rejoin token after the host loaded a save while it was away.
+// Its join was a stay (its game plays on, coop_auto_rejoin.h AfterJoined), so it asks for no save, and the load's
+// FLAG_RESET, BOSS_ALIVE and save went to the players in then. It is given what they got, from the host as theirs
+// came: the table (the host's save load as it is now) as FLAG_RESET, after the snapshot on the same channel (its
+// game drops the bosses, locked doors and key counts kept since that save, as theirs did), the load's BOSS_ALIVE,
+// and a SAVE_ASK in its name, as Resync from host asks: the save waits for its title, where the next load is the
+// host's. Not in race mode (each game its own save), not to the host, not without a load since it was last heard.
+void Session::resync_rejoiner(ConnectionId id, const Connection& c, std::uint64_t away_since) {
+  if (race_ || !host_ || *host_ == id || c.parent) return;
+  if (last_host_load_us_ == 0 || last_host_load_us_ + kLoadMissedMarginUs < away_since) return;
+  ++stats_.rejoin_load_resyncs;
+  const std::uint8_t host = connections_.at(*host_).number;
+  std::vector<FlagEntry> table;
+  table.reserve(flags_.size());
+  for (const auto& entry : flags_) table.push_back(entry.second);
+  for (std::size_t at = 0; at < table.size(); at += kMaxFlagEntries) {
+    const auto end = table.begin() + static_cast<std::ptrdiff_t>(std::min(table.size(), at + kMaxFlagEntries));
+    send(id, kChannelProgress, FlagReset{host, {table.begin() + static_cast<std::ptrdiff_t>(at), end}});
+  }
+  if (last_boss_alive_) send(id, kChannelProgress, *last_boss_alive_);
+  send(*host_, kChannelSession, SaveAsk{c.number});
+  ++stats_.save_asks;
+  log("player " + std::to_string(c.number) + " rejoins after the host loaded a save: given that load (" +
+      std::to_string(table.size()) + " flags as FLAG_RESET" + (last_boss_alive_ ? ", BOSS_ALIVE" : "") +
+      ") and the host's save asked for it");
 }
 
 // A host's table, merged in part by part. A flag the server lacks is kept and
@@ -4703,6 +4745,12 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
     return;
   }
   if (c.state != State::joined) return;
+  // A lost connection may come back with its token: when it was last heard, for a host's load it may miss meanwhile.
+  if (!c.parent && reason == LeaveReason::timed_out) {
+    std::erase_if(departed_, [&](const Departed& d) { return same_proof(d.token, c.rejoin_token); });
+    if (departed_.size() >= kMaxDeparted) departed_.erase(departed_.begin());
+    departed_.push_back(Departed{c.rejoin_token, c.last_heard});
+  }
   const bool was_host = host_ == id;
   // A local player's own game knows it left (it asked, or it left itself).
   send_to_others(game, kChannelSession, PlayerLeft{c.number, reason});
@@ -4757,6 +4805,9 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
     boss_hearts_.clear();  // as the flags: a new group (a new save) has its own containers
     boss_beaten_.clear();
     ledger_forget();
+    departed_.clear();     // (a new group: no load to make up)
+    last_host_load_us_ = 0;
+    last_boss_alive_.reset();
   } else if (host_ == id) {
     // The remaining player in the session longest takes over. Everyone is
     // told on the progress channel, so the new host learns it hosts before
