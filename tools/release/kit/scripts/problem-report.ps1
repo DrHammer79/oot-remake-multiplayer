@@ -200,7 +200,7 @@ function Read-ProblemRun([string]$Path, [hashtable]$Mask, [string]$UserName = $e
         $lockRx = $script:ProblemLockRx
         $lockMax = 0; $lockLine = ''
         $mergeTail = New-Object 'System.Collections.Generic.List[string]'
-        $seenKinds = @{}   # (report-seen-tally: 'coop: seen:' lines, the first of each kind with its count, 40 kinds at most)
+        $seenKinds = @{}   # (report-seen-tally: 'coop: seen:' lines, the first of each kind with its count, 40 kinds; context)
         try {
             while ($null -ne ($line = $reader.ReadLine())) {
                 # (Test-ProblemLine, inline: a call a line is most of the time on a large log)
@@ -217,7 +217,7 @@ function Read-ProblemRun([string]$Path, [hashtable]$Mask, [string]$UserName = $e
                     $t = $line.Trim()
                     $kind = [regex]::Replace($t, '^.*?coop: seen: ', '') -replace '\d+(?:\.\d+)?', '#'
                     if ($seenKinds.ContainsKey($kind)) { $lines[$seenKinds[$kind]]++ }
-                    elseif ($seenKinds.Count -lt 40 -and -not $lines.Contains($t)) { $seenKinds[$kind] = $t; $lines[$t] = 1 }
+                    elseif ($seenKinds.Count -lt 40 -and -not $lines.Contains($t)) { $seenKinds[$kind] = $t; $lines[$t] = 1; $kinds[$t] = 'context' }
                     continue
                 }
                 if ($line.Contains('coop: merge: ')) {
@@ -257,7 +257,7 @@ function Read-ProblemRun([string]$Path, [hashtable]$Mask, [string]$UserName = $e
 # $Names: the players' names met (filled; problem-send.ps1 masks the crash records with them).
 function New-ProblemReport([string[]]$Logs, [hashtable]$State, [string]$OutDir, [string]$Version = '',
                            [string]$UserName = $env:USERNAME, [string]$PcName = $env:COMPUTERNAME,
-                           [System.Collections.Generic.HashSet[string]]$Names = $null, $Installed = $null) {
+                           [System.Collections.Generic.HashSet[string]]$Names = $null, $Installed = $null, [switch]$HasCrash) {
     if ($null -eq $Names) { $Names = New-Object 'System.Collections.Generic.HashSet[string]' }
     $mask = New-MaskState
     $new = [ordered]@{}
@@ -296,17 +296,26 @@ function New-ProblemReport([string[]]$Logs, [hashtable]$State, [string]$OutDir, 
     $shown = [ordered]@{}
     foreach ($fp in $new.Keys) { if ($new[$fp].Kind -ne 'pair' -or $pairsOk) { $shown[$fp] = $new[$fp] } }
     $counted = @($shown.Keys | Where-Object { $shown[$_].Kind -ne 'context' })
-    if ($counted.Count -eq 0) { return $null }
+    # (filter-21: a new crash record is a real problem too, so the context lines go with it)
+    if ($counted.Count -eq 0 -and (-not $HasCrash -or $shown.Count -eq 0)) { return $null }
     $new = $shown
     if (-not (Test-Path -LiteralPath $OutDir)) { New-Item -ItemType Directory -Path $OutDir -Force | Out-Null }
     $stage = Join-Path ([System.IO.Path]::GetTempPath()) ("coop-report-" + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $stage -Force | Out-Null
     try {
-        $lines = @("Squadala! problem report: $($counted.Count) new problem(s) from $($read.Count) session(s)",
+        $seen = @($new.Values | Where-Object { $_.Line.Contains('coop: seen: ') }).Count
+        $head = "Squadala! problem report: $($counted.Count) new problem(s) from $($read.Count) session(s)"
+        if ($seen) { $head += ", $seen seen kind(s)" }
+        $lines = @($head,
             "Kit: $(Protect-LogText $Version $mask $UserName $PcName)",
             'Addresses, names, codes and passwords are masked (as collect-logs masks them). Send with /bugreport.', '')
         if ($older.Count) { $lines += "$($older.Count) older session(s) of an earlier kit not sent."; $lines += '' }
-        foreach ($e in @($new.Values | Sort-Object { -$_.Count })) { $lines += ('{0}x {1}' -f $e.Count, $e.Line) }
+        # (filter-21: most first, ties in the order met, as the Linux kit; the seen tally last and not as 'Nx' lines,
+        # which the bot counts as problem lines)
+        $i = 0
+        $rows = @($new.Values | ForEach-Object { @{ E = $_; I = $i++ } } | Sort-Object { -$_.E.Count }, { $_.I } | ForEach-Object { $_.E })
+        foreach ($e in $rows) { if (-not $e.Line.Contains('coop: seen: ')) { $lines += ('{0}x {1}' -f $e.Count, $e.Line) } }
+        foreach ($e in $rows) { if ($e.Line.Contains('coop: seen: ')) { $lines += ('seen {0}x {1}' -f $e.Count, $e.Line) } }
         [System.IO.File]::WriteAllText((Join-Path $stage 'problem-report.txt'), ($lines -join "`r`n") + "`r`n",
             (New-Object System.Text.UTF8Encoding $false))
         $zip = Join-Path $OutDir ('coop-report-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.zip')

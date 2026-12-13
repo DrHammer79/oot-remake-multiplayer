@@ -316,7 +316,34 @@ $seenLog = New-Log 'seen_log.txt' '55555555555555555555555555555555' @(
     '[hos host] coop: seen: p2 hidden (other area)', '[hos host] coop: seen: p3 hidden (other area)',
     '[hos host] coop: seen: floor Obj_Floor_A_03 fell 6.0 m in 1200 ms, from p2')
 $seenEv = @((Read-ProblemRun $seenLog (New-MaskState) 'Testuser' 'TESTPC-01').Events.Values)
+Check (@($seenEv | Where-Object { $_.Kind -ne 'context' }).Count -eq 0) "'coop: seen:' lines are context"
 Check ($seenEv.Count -eq 2 -and (@($seenEv | Where-Object { $_.Count -eq 2 }).Count -eq 1)) "'coop: seen:' lines come as a tally: one line a kind with its count"
+
+# filter-21: 'coop: seen:' lines are context: never a report alone, sent beside a real problem; one fixture and one expected
+# text for both kits (test_problem_report_py.py)
+$fx = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'problem_report_seen_fixture.txt'))
+$fxProblems = @('[hos host] coop: save: could not write slot_01', '[hos host] coop: boss: could not hand Gohma over')
+function Get-SeenReport([string]$Name, [string]$RunId, [string[]]$Lines) {
+    $log = New-Log $Name $RunId $Lines
+    New-ProblemReport @($log) (Read-ProblemState (Join-Path $tmp "$Name.state")) (Join-Path $tmp $Name.Replace('.', '-')) '' 'Testuser' 'TESTPC-01'
+}
+function Get-SeenText($Report) {
+    $z = [System.IO.Compression.ZipFile]::OpenRead($Report.Zip)
+    try {
+        $r = New-Object System.IO.StreamReader($z.GetEntry('problem-report.txt').Open())
+        try { $r.ReadToEnd() -split "`r`n" } finally { $r.Dispose() }
+    } finally { $z.Dispose() }
+}
+Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+Check ($null -eq (Get-SeenReport 'fx_seen.txt' ('a1' * 16) $fx)) 'seen lines only: no report'
+$rep = Get-SeenReport 'fx_both.txt' ('a2' * 16) ($fx + $fxProblems)
+$text = @(Get-SeenText $rep)
+$want = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'problem_report_seen_expected.txt'))
+Check ($rep.Count -eq 2 -and $text[0] -ceq 'Squadala! problem report: 2 new problem(s) from 1 session(s), 5 seen kind(s)') 'the header counts problems and seen kinds apart'
+Check ((@($text | Where-Object { $_ -match '^(seen )?\d+x ' }) -join "`n") -ceq ($want -join "`n")) 'the report body is the expected text, seen lines last'
+$many = @(0..44 | ForEach-Object { "[hos host] coop: seen: web Obj_$([char][int](65 + [Math]::Floor($_ / 26)))$([char](65 + $_ % 26)) burned" })
+$rep = Get-SeenReport 'fx_many.txt' ('a3' * 16) ($many + $fxProblems[0])
+Check ($rep.Count -eq 1 -and (Get-SeenText $rep)[0].EndsWith(', 40 seen kind(s)')) 'at most 40 seen kinds'
 
 # filter-14 (0142): five by-design info lines quiet; the near lines still count
 foreach ($c in @(

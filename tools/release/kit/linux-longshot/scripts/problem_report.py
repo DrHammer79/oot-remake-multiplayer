@@ -390,7 +390,7 @@ def read_run(path, mask, user, pc, known, names=None):
                 if ms >= PROBLEM_LOCK_MIN and ms > lock_max:
                     lock_max, lock_line = ms, line.strip()
                 continue
-            if "coop: seen: " in line:   # (report-seen-tally: the first line of each kind with its count, 40 kinds at most)
+            if "coop: seen: " in line:   # (report-seen-tally: the first line of each kind with its count, 40 kinds; context)
                 t = line.strip()
                 kind = re.sub(r"\d+(?:\.\d+)?", "#", t.split("coop: seen: ", 1)[1])
                 if kind in seen_kinds:
@@ -398,6 +398,7 @@ def read_run(path, mask, user, pc, known, names=None):
                 elif len(seen_kinds) < 40 and t not in lines:
                     seen_kinds[kind] = t
                     lines[t] = 1
+                    kinds[t] = "context"
                 continue
             if "coop: merge: " in line:
                 if PROBLEM_MERGE_END.search(line):
@@ -458,7 +459,7 @@ def installed_time(kit_dir):
         return None
 
 
-def new_report(logs, state, out_dir, version="", user="", pc="", names=None, installed=None):
+def new_report(logs, state, out_dir, version="", user="", pc="", names=None, installed=None, has_crash=False):
     """The new problems of the logs not read before: (zip path, count, text) or None. state is brought up to date;
     names gets the players' names met (the crash records are masked with them)."""
     names = set() if names is None else names
@@ -497,16 +498,20 @@ def new_report(logs, state, out_dir, version="", user="", pc="", names=None, ins
     pairs_ok = any(PROBLEM_PAIR_NEEDS in e["line"] for e in new.values() if e.get("kind", "problem") == "problem")
     shown = {fp: e for fp, e in new.items() if e.get("kind", "problem") != "pair" or pairs_ok}
     counted = [fp for fp, e in shown.items() if e.get("kind", "problem") != "context"]
-    if not counted:
+    # (filter-21: a new crash record is a real problem too, so the context lines go with it)
+    if not counted and not (has_crash and shown):
         return None
     new = shown
-    lines = [f"Squadala! problem report: {len(counted)} new problem(s) from {len(read)} session(s)",
+    seen = sum(1 for e in new.values() if "coop: seen: " in e["line"])
+    lines = [f"Squadala! problem report: {len(counted)} new problem(s) from {len(read)} session(s)" + (f", {seen} seen kind(s)" if seen else ""),
              f"Kit: {protect(version, mask, user, pc)}",
              "Addresses, names, codes and passwords are masked (as collect-logs masks them). Send with /bugreport.", ""]
     if older:
         lines += [f"{len(older)} older session(s) of an earlier kit not sent.", ""]
-    for e in sorted(new.values(), key=lambda e: -e["count"]):
-        lines.append(f"{e['count']}x {e['line']}")
+    # (filter-21: the seen tally last and not as 'Nx' lines, which the bot counts as problem lines)
+    rows = sorted(new.values(), key=lambda e: -e["count"])
+    lines += [f"{e['count']}x {e['line']}" for e in rows if "coop: seen: " not in e["line"]]
+    lines += [f"seen {e['count']}x {e['line']}" for e in rows if "coop: seen: " in e["line"]]
     text = "\r\n".join(lines) + "\r\n"
     zip_path = Path(out_dir) / f"coop-report-{time.strftime('%Y%m%d-%H%M%S')}.zip"
     write_zip({"problem-report.txt": text}, zip_path)
@@ -872,9 +877,9 @@ def add_report(kit, version="", logs=None, game_dirs=None, user="", pc="", wait=
         ss = read_send_state(kit.send_state)
         names = set()
         installed = installed_time(kit.kit)
-        rep = new_report(logs, rs, kit.logs, version, user, pc, names, installed)
         old = []
         crashes = crash_records(game_dirs, ss["crashes"], version, installed, old)
+        rep = new_report(logs, rs, kit.logs, version, user, pc, names, installed, bool(crashes))
         if old:   # (known from now on: counted in one zip's header at most, never read again)
             ss["crashes"] = ss["crashes"] + [c.name for c in old]
             write_send_state(kit.send_state, ss)
