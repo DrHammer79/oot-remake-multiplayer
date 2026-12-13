@@ -3147,6 +3147,23 @@ TEST_CASE("hookshot: patch 0089 (copy context): the header is the module's, the 
     CHECK(module.find("Env(\"LICHII_COOP_COPY_CTX\")") != std::string::npos);
 }
 
+TEST_CASE("hookshot: patch 0092 (copy feel, count only): the header is the module's, three rows, the same filter") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0092-coop-copy-feel-count.patch");
+    CHECK(NewFile(patch, "host/hos_coop_copy_feel.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_copy_feel.h"));
+    const std::string rows = NewFile(patch, "nx2/coop_copy_feel.py");
+    for (const char* row : {"(FEEL_RUMBLE, 0xa44760,", "(FEEL_SHAKE, 0x2b8d190,", "(FEEL_NOTICE, 0x4b4180,",
+                            "FEEL_RUMBLE = 53", "FEEL_SHAKE = 54", "FEEL_NOTICE = 55"})
+        CHECK(rows.find(row) != std::string::npos);
+    // host/coop_world.c sends ids 53-55 to 0089's filter (the module only while a note is open), nothing else.
+    CHECK(patch.find("+    if (id >= HOS_COOP_WRAP_FEEL_FIRST && id <= HOS_COOP_WRAP_FEEL_LAST) return "
+                     "hos_coop_copy_ctx_wrap(id, phase, c);") != std::string::npos);
+    CHECK(patch.find("+    coop_copy_feel.install(lifter, img, build_id)") != std::string::npos);
+    CHECK(patch.find("diff --git a/host/coop_native_guard.c") == std::string::npos);   // (0089's filter, unchanged)
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    CHECK(module.find("if (CoopCopyFeel::RowOf(id)) {") != std::string::npos);
+    CHECK(module.find("WrapIn(HOS_COOP_WRAP_FEEL_RUMBLE)") != std::string::npos);
+}
+
 TEST_CASE("hookshot: patch-v4 0030 (row 521 seat case): the seat bodies' header is the module's, the export and the five areas are there") {
     const std::string patch = ReadFile(kRepo / "hookshot" / "patches-v4" / "0030-coop-v4-area-own-link.patch");
     CHECK(NewFile(patch, "host/hos_coop_seat_bodies.h") ==

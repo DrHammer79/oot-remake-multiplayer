@@ -608,6 +608,11 @@ void SetCopyCtx() {
     LOG_INFO(Core, "coop: copy ctx: {} (LICHII_COOP_COPY_CTX); the actor update {}, the save setters {}", on ? "on" : "off",
              WrapIn(HOS_COOP_WRAP_COPY_UPDATE) ? "wrapped" : "not wrapped in this hookshot.exe (patch 0089)",
              WrapIn(HOS_COOP_WRAP_SAVE_SET_W3) ? "wrapped" : "not wrapped");
+    // design-copy-feel-guards-0142 phase 1 (patch 0092): no "feel" line after a play with this one = nothing counted.
+    LOG_INFO(Core, "coop: copy ctx: feel requests (rumble, camera shake, HUD notice) {}",
+             WrapIn(HOS_COOP_WRAP_FEEL_RUMBLE) && WrapIn(HOS_COOP_WRAP_FEEL_SHAKE) && WrapIn(HOS_COOP_WRAP_FEEL_NOTICE)
+                 ? "wrapped: counted inside another player's update (count only)"
+                 : "not all wrapped in this hookshot.exe (patch 0092)");
 }
 void SetBossNative() {
     const bool brain = WrapIn(HOS_COOP_WRAP_BRAIN_VERB) && Env("LICHII_COOP_BOSS_NATIVE") != "0";
@@ -6055,26 +6060,42 @@ void CopyCtxEnter(uint32_t kind, uint64_t actor, void* ctx, uint64_t sp) {
 void CopyCtxLeave(void* ctx, uint64_t sp) {
     CoopCopyCtx::TheTable().Leave(ctx, sp);
 }
-// The first write of each key: one line naming the setter, the hash, the caller and the actor (its name, its player).
-void CopyCtxSay(const CoopCopyCtx::NewKey& k) {
+// "<kind> <actor> (<name>, P<n>)" for a note's actor, and "main+<call site>" for a return address.
+std::string CopyCtxActor(std::uint32_t kind, std::uint64_t actor) {
     BridgeGuest guest;
     std::uint64_t name_at = 0, table = 0;
     char name[40] = {};
-    if (guest.Read(k.actor + 0x260, &name_at, sizeof name_at) && name_at >= 0x100000)
+    if (guest.Read(actor + 0x260, &name_at, sizeof name_at) && name_at >= 0x100000)
         guest.Read(name_at, name, sizeof name - 1);
-    guest.Read(k.actor + CoopNativeGuard::kActorTable, &table, sizeof table);
+    guest.Read(actor + CoopNativeGuard::kActorTable, &table, sizeof table);
     const std::uint8_t player = table != 0 ? CoopNativeGuard::CopyOf(table) : 0;
-    const std::uint64_t base = CoopRuntime::MainBase();
-    const std::string from = base != 0 && k.caller >= base ? fmt::format("main+{:#x}", k.caller - base - 4)
-                                                            : fmt::format("{:#x}", k.caller);
-    LOG_INFO(Core, "coop: copy ctx: {} {:#x} ({}{}) wrote {} hash {:#010x} at {}", CoopCopyCtx::BitsName(k.kind),
-             k.actor, name[0] ? name : "?", player ? fmt::format(", P{}", player) : std::string(),
-             CoopCopyCtx::SetterName(k.id), k.hash, from);
+    return fmt::format("{} {:#x} ({}{})", CoopCopyCtx::BitsName(kind), actor, name[0] ? name : "?",
+                       player ? fmt::format(", P{}", player) : std::string());
 }
+std::string CopyCtxFrom(std::uint64_t caller) {
+    const std::uint64_t base = CoopRuntime::MainBase();
+    return base != 0 && caller >= base ? fmt::format("main+{:#x}", caller - base - 4) : fmt::format("{:#x}", caller);
+}
+// The first write of each key: one line naming the setter, the hash, the caller and the actor (its name, its player).
+void CopyCtxSay(const CoopCopyCtx::NewKey& k) {
+    LOG_INFO(Core, "coop: copy ctx: {} wrote {} hash {:#010x} at {}", CopyCtxActor(k.kind, k.actor),
+             CoopCopyCtx::SetterName(k.id), k.hash, CopyCtxFrom(k.caller));
+}
+// design-copy-feel-guards-0142 phase 1 (patch 0092): the first feel request of each (request, caller, kind).
+void CopyCtxFeelSay(const CoopCopyFeel::NewCaller& k) {
+    LOG_INFO(Core, "coop: copy ctx: feel: {} asked {} at {} (counted; it ran as shipped)", CopyCtxActor(k.kind, k.actor),
+             CoopCopyFeel::kRows[k.row].name, CopyCtxFrom(k.caller));
+}
+// The setters' and the feel requests' one way in (0089's filter calls it only while a note is open).
 int CopyCtxWrite(uint32_t id, uint64_t* x, void* ctx) {
     static CoopBoundary::Site site{"hos_coop_copy_ctx.write"};
     return CoopExportGuard::Guard(site, 0, [&]() -> int {
-        if (auto k = CoopCopyCtx::TheTable().Write(id, x, ctx)) CopyCtxSay(*k);
+        CoopCopyCtx::Table& t = CoopCopyCtx::TheTable();
+        if (CoopCopyFeel::RowOf(id)) {
+            if (auto k = t.Feel(id, x, ctx)) CopyCtxFeelSay(*k);
+        } else if (auto k = t.Write(id, x, ctx)) {
+            CopyCtxSay(*k);
+        }
         return 0;
     });
 }
@@ -6098,6 +6119,7 @@ static_assert(CoopCopyCtx::kCopy == HOS_COOP_KIND_COPY && CoopCopyCtx::kSeat == 
 static_assert(CoopCopyCtx::kWrapSetW3 == HOS_COOP_WRAP_SAVE_SET_W3 && CoopCopyCtx::kWrapSetW2 == HOS_COOP_WRAP_SAVE_SET_W2 &&
               CoopCopyCtx::kWrapSetW1 == HOS_COOP_WRAP_SAVE_SET_W1);
 static_assert(CoopCopyCtx::kSites == HOS_COOP_SITE_COUNT);
+static_assert(HOS_COOP_WRAP_FEEL_FIRST > HOS_COOP_WRAP_SAVE_SET_W1 && HOS_COOP_WRAP_FEEL_LAST < 64);
 static_assert(CoopNativeGuard::kSeatFirst == CoopLocalGame::LocalNumber(1));
 // Row 521 seat case (patch-v4 0030, hos_coop_seat_bodies.h): the seats' Links' rigid bodies, for Hookshot's
 // coop.areaOwnLink (the map, room and save areas see only our Link).
