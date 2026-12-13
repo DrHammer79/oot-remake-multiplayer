@@ -60,6 +60,7 @@ struct EchoProbe {
   double cancel_db_sum = 0;        // per locked frame with the others' voices in it: dB taken off (0 to 40)
   std::uint64_t cancel_frames = 0;
   std::uint32_t us_max = 0;        // the slowest frame, microseconds
+  double drift_ppm = 0;            // the clock drift it follows (the microphone's against the speakers')
 };
 
 class EchoCanceller {
@@ -98,6 +99,7 @@ class EchoCanceller {
   RefRing::Read read_ref(std::int64_t from, int n, const RefRing& ring, float* left, float* right) const;
   void evaluate();
   void lock(int k);
+  void track(std::span<const std::int16_t> mic, const float* left, const float* right, bool heard);
 
   State state_ = State::searching;
   EchoProbe probe_;
@@ -128,6 +130,21 @@ class EchoCanceller {
   int lock_k_ = 0;
   double gain_db_sum_ = 0;         // the "no gain" rule's 5 s of heard voices
   int gain_frames_ = 0;
+  // Clock drift: the reference is read rate_ faster per microphone sample (shift_ so far since the lock).
+  // The fine tracker correlates the microphone with the (resampled) reference the filter got, +-2 ms
+  // around the echo's place, each second of heard voices; the peak's slope over time corrects rate_.
+  static constexpr int kTrackSpan = 96;
+  static constexpr int kPlayHistory = 4096;
+  double rate_ = 0;
+  double shift_ = 0;
+  std::array<float, kPlayHistory> play_hist_{};
+  std::int64_t play_count_ = 0;
+  std::array<double, 2 * kTrackSpan + 1> acc_{};
+  int track_frames_ = 0;
+  double track_at_sum_ = 0;
+  std::array<double, 8> point_t_{};
+  std::array<double, 8> point_tau_{};
+  int points_ = 0;
   std::unique_ptr<Speex> speex_;
 };
 

@@ -407,10 +407,10 @@ std::string EchoLine(std::uint64_t heard, std::uint64_t sent, std::uint64_t open
     return text;
 }
 
-std::string EchoCancelLine(double cancel_db, std::uint64_t relocks, std::uint32_t us_max) {
-    char text[96];
-    std::snprintf(text, sizeof text, ", cancel %.1f dB avg, %llu relocks, %u us/frame max", cancel_db,
-                  static_cast<unsigned long long>(relocks), static_cast<unsigned>(us_max));
+std::string EchoCancelLine(double cancel_db, std::uint64_t relocks, std::uint32_t us_max, double drift_ppm) {
+    char text[128];
+    std::snprintf(text, sizeof text, ", cancel %.1f dB avg, %llu relocks, %u us/frame max, drift %.0f ppm", cancel_db,
+                  static_cast<unsigned long long>(relocks), static_cast<unsigned>(us_max), drift_ppm);
     return text;
 }
 
@@ -543,7 +543,7 @@ void LogEchoSummary(coop::voice::Engine& e) {
     }
     ++g_echo_lines;
     LOG_INFO(Core, "coop: voice: echo: {}{}", EchoLine(heard, sent, opens),
-             ran ? EchoCancelLine(cancel_db, relocks, s.echo_us_max) : std::string());
+             ran ? EchoCancelLine(cancel_db, relocks, s.echo_us_max, s.echo_drift_ppm) : std::string());
 }
 
 // The echo cancel's locks and falls back to searching, as they happen (the
@@ -590,7 +590,7 @@ void LogTest(coop::voice::Engine& e, const std::array<std::optional<float>, kMax
                  s.echo_locks > 0 ? EchoCancelLine(s.echo_cancel_frames > 0 ? s.echo_cancel_db_sum /
                                                                               static_cast<double>(s.echo_cancel_frames)
                                                                         : 0.0,
-                                                   s.echo_drops, s.echo_us_max)
+                                                   s.echo_drops, s.echo_us_max, s.echo_drift_ppm)
                                   : std::string());
     }
     g_test_log.counts = s;

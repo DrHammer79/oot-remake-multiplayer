@@ -227,9 +227,9 @@ std::string HeardLine(std::uint8_t player, bool heard, std::optional<float> dist
 // sent, how many times it opened: "heard 250 frames, sent 12 of them (2 opens)".
 std::string EchoLine(std::uint64_t heard, std::uint64_t sent, std::uint64_t opens);
 // What the echo cancel did, appended to that line when it ran: the dB it took off on average per frame with the
-// others' voices in it, how many times it lost its lock, its slowest frame: ", cancel 24.5 dB avg, 0 relocks,
-// 412 us/frame max".
-std::string EchoCancelLine(double cancel_db, std::uint64_t relocks, std::uint32_t us_max);
+// others' voices in it, how many times it lost its lock, its slowest frame, the clock drift it follows (the
+// microphone's against the speakers'): ", cancel 24.5 dB avg, 0 relocks, 412 us/frame max, drift 31 ppm".
+std::string EchoCancelLine(double cancel_db, std::uint64_t relocks, std::uint32_t us_max, double drift_ppm);
 // The echo cancel's lines when it locks and when it falls back to searching: "locked delay=120 ms",
 // "searching (no gain)".
 std::string EchoLockLine(int delay_ms);
