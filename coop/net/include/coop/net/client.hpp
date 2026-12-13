@@ -138,6 +138,10 @@ struct ClientConfig {
   std::uint32_t ping_interval_ms = 250;
   // ENet drops a peer after this long with nothing acknowledged.
   std::uint32_t timeout_ms = 10000;
+  // fix-net-stall-drop-0143 (rows 615 646 690 701): the same while the hosting game's last PLAYER_STATUS says it is
+  // loading (a load may hold the host's whole game, its server thread with it): the server's own loading limit
+  // (SessionConfig::silence_loading_timeout_us). link_timeout_ms picks one; Client::service applies it.
+  std::uint32_t host_loading_timeout_ms = 30000;
   // ENet's datagram size (its MTU), see protocol::kDatagramBytes.
   std::uint32_t mtu = protocol::kDatagramBytes;
   // Most bytes ENet may hold for us between services (fragments of messages
@@ -349,6 +353,10 @@ struct Player {
   std::optional<protocol::Equipment> equipment;
   bool operator==(const Player&) const = default;
 };
+
+// fix-net-stall-drop-0143: the time-out ENet gives the link to the server: config.timeout_ms, or (when longer)
+// config.host_loading_timeout_ms while the hosting game (player host_number; 0: not known) last said it is loading.
+std::uint32_t link_timeout_ms(const ClientConfig& config, std::uint8_t host_number, const std::vector<Player>& players);
 
 // Longest chat text in characters (code points), as in the protocol.
 inline constexpr std::size_t kMaxChatChars = protocol::kMaxChatChars;
