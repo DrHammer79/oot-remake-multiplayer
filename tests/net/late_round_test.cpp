@@ -153,24 +153,11 @@ TEST_CASE("late round: a round on time changes no time-out") {
   round.end(enet_time_get());
 }
 
-TEST_CASE("late round: the link to a hosting game that says it is loading gets the loading limit, back after") {
+TEST_CASE("late round: the connected link waits out a host that stands still, loading or not") {
   coop::net::ClientConfig config;
-  config.timeout_ms = 10000;
-  config.host_loading_timeout_ms = 30000;
-  std::vector<coop::net::Player> players(2);
-  players[0].number = 1;  // the host
-  players[1].number = 2;
-  players[1].self = true;
-  CHECK(coop::net::link_timeout_ms(config, 1, players) == 10000);  // no status yet
-  players[0].status = coop::protocol::status::paused;
-  CHECK(coop::net::link_timeout_ms(config, 1, players) == 10000);
-  players[0].status = coop::protocol::status::loading;
-  CHECK(coop::net::link_timeout_ms(config, 1, players) == 30000);
-  CHECK(coop::net::link_timeout_ms(config, 0, players) == 10000);  // the host not known yet
-  players[1].status = coop::protocol::status::loading;             // only the host's load counts
-  players[0].status = 0;
-  CHECK(coop::net::link_timeout_ms(config, 1, players) == 10000);
-  config.host_loading_timeout_ms = 5000;                           // never shorter than timeout_ms
-  players[0].status = coop::protocol::status::loading;
-  CHECK(coop::net::link_timeout_ms(config, 1, players) == 10000);
+  CHECK(config.timeout_ms == 10000);
+  CHECK(config.host_silence_timeout_ms == 30000);  // the server's own loading limit (silence_loading_timeout_us)
+  CHECK(coop::net::link_timeout_ms(config) == 30000);
+  config.host_silence_timeout_ms = 5000;           // never shorter than timeout_ms
+  CHECK(coop::net::link_timeout_ms(config) == 10000);
 }
