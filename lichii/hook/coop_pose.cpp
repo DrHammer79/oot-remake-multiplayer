@@ -100,7 +100,7 @@ std::uint32_t PackRot32(const Quat& in) {
         if (i == largest) continue;
         const float unit = (std::clamp(q[i], -kRot32Range, kRot32Range) + kRot32Range) / (2.0f * kRot32Range);
         const float at = std::floor(unit * static_cast<float>(kRot32Steps));
-        low[k++] = std::min(static_cast<std::uint32_t>(std::max(at, 0.0f)), kRot32Steps - 1);
+        low[k++] = std::min(static_cast<std::uint32_t>(std::max(0.0f, at)), kRot32Steps - 1);  // max(0, NaN) = 0: no cast of NaN
     }
     // The 8 floor/ceil choices (bit 2: the first sent part, bit 0: the last); plain rounding is one of them.
     std::uint32_t best = 0;
@@ -417,15 +417,16 @@ int BonePicker::Change(const proto::PoseBone& then, const proto::PoseBone& now) 
         most = kFar;
     } else if (then.rotation && *then.rotation != *now.rotation) {
         // pose-rot32: two u32s cannot be diffed part by part (the left-out part may differ): compare the unpacked
-        // rotations (q and -q are one). Any change of the packed rotation counts (one step is one unit of the
-        // packing, ~5.6 of the old s16 threshold): 2 x kBoneStep a step, so half a step is the line.
+        // rotations (q and -q are one). Measured in the old s16 units (1/32767 of a part), so a rotation weighs against
+        // translation and age in the pick order as before; one packing step is ~45 of them (> kBoneStep), so any
+        // change of the packed rotation counts.
         const Quat a = UnpackRot32(*then.rotation), b = UnpackRot32(*now.rotation);
         float same = 0.0f, flipped = 0.0f;
         for (std::size_t k = 0; k < 4; ++k) {
             same = std::max(same, std::fabs(a[k] - b[k]));
             flipped = std::max(flipped, std::fabs(a[k] + b[k]));
         }
-        most = std::max(most, static_cast<int>(std::min(same, flipped) / kRot32Step * static_cast<float>(2 * kBoneStep)));
+        most = std::max(most, static_cast<int>(std::min(same, flipped) * 32767.0f));
     }
     part(then.translation, now.translation);
     part(then.scale, now.scale);
