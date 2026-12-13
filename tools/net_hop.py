@@ -14,7 +14,8 @@ applies the design's read rule (reports/design-direct-links-0142.md, Phase 0, re
 
 Game logs carry the game's own uptime, not a shared clock, so Pn's round trip is Pn's median over its kept lines.
 
-Usage: net_hop.py P1=host.log P2=guest.log P3=other.log   (a bare path: a log whose player number is not known)
+Usage: net_hop.py P1=host.log P2=guest.log P3=other.log   (a bare path: the number its `coop: welcomed as player N`
+line names, else unknown: reader-only)
 """
 from __future__ import annotations
 
@@ -30,6 +31,8 @@ LINE = re.compile(
     r"waiting (?P<waiting>\d+) B, queued (?P<queued>\d+) B, round trip (?:(?P<rt>\d+) ms|-), late(?P<late>.*)$"
 )
 LATE = re.compile(r"P(\d+) (?:(\d+) ms|-)")
+# lichii/hook/coop_hook.cpp OnSessionEvent: written on every welcome, the first join and each reconnect.
+WELCOME = re.compile(r"coop: welcomed as player (?P<n>\d+) on (?P<server>\S+)$")
 
 
 @dataclass
@@ -55,6 +58,9 @@ def connections(lines: list[str]) -> list[list[NetLine]]:
     out: list[list[NetLine]] = []
     cur: list[NetLine] = []
     for text in lines:
+        if WELCOME.search(text) and cur:  # a new connection starts even when the last one wrote no closing line
+            out.append(cur)
+            cur = []
         line = parse_line(text)
         if line is None:
             continue
@@ -76,6 +82,11 @@ def kept(conn: list[NetLine]) -> list[NetLine]:
             continue
         keep.append(line)
     return keep
+
+
+def welcomes(lines: list[str]) -> set[tuple[int, str]]:
+    """(player number, server) of every welcome in the log: more than one = more than one session or number."""
+    return {(int(m.group("n")), m.group("server")) for m in map(WELCOME.search, lines) if m}
 
 
 def kept_lines(lines: list[str]) -> list[NetLine]:
@@ -141,18 +152,35 @@ def report(pairs: list[Pair]) -> str:
     return "\n".join(out)
 
 
+def log_key(key: str, path: str, seen: set[tuple[int, str]]) -> tuple[str, str]:
+    """A bare path takes the player number its welcome lines name; a log of several sessions or numbers is flagged."""
+    numbers = {n for n, _ in seen}
+    note = ""
+    if len(seen) > 1:
+        note = f"{path}: welcomed as {sorted(seen)}: more than one session or player number, cut it to one session"
+    elif key == path and len(numbers) == 1:
+        key = f"P{next(iter(numbers))}"
+    elif numbers and key != path and int(key[1:]) not in numbers:
+        note = f"{path}: given as {key} but welcomed as player {sorted(numbers)[0]}"
+    return key, note
+
+
 def main(argv: list[str]) -> int:
     if not argv:
         print(__doc__)
         return 2
-    logs = {}
+    logs, notes = {}, []
     for arg in argv:
         key, sep, path = arg.partition("=")
         if not sep or not (key[:1] == "P" and key[1:].isdigit()):
             key, path = arg, arg
         with open(path, encoding="utf-8", errors="replace") as fh:
-            logs[key] = fh.read().splitlines()
-    print(report(read_session(logs)) or "no coop: net: lines after the first of a connection")
+            lines = fh.read().splitlines()
+        key, note = log_key(key, path, welcomes(lines))
+        if note:
+            notes.append(note)
+        logs[key] = lines
+    print("\n".join(notes + [report(read_session(logs)) or "no coop: net: lines after the first of a connection"]))
     return 0
 
 
