@@ -112,6 +112,7 @@ Nothing of the game is in the kit. The built game and the puppet pack are made f
 
 The start window says what is wrong and what to do. What it checks:
 
+- **"Not enough free memory for ... games"**: a warning only, the game still starts. Each game takes about 10 GB of memory (RAM and page file together). Close other programs; if the line says the page file is set by hand, let Windows manage it (Windows search: **View advanced system settings > Performance Settings > Advanced > Virtual memory**), and if it names a full drive, free space on it. On Linux, close other programs or make the swap file larger.
 - **"This kit is still inside its zip file."** You opened the zip and double-clicked the file inside it. Close it, right-click the zip, **Extract All...**, and start `Start Squadala.bat` in the folder it made.
 - **"Squadala is already starting in another window."** You double-clicked twice. Wait for the first window (the first build takes a while).
 - **"This folder is in OneDrive"**, **"...letters the game build cannot handle"**, **"...too long"**, **"...cannot be written to"**: the first build cannot work in this folder. It offers to copy the kit to `C:\OoT-Coop` and start it there; say yes (or move the folder yourself). Once the game is built, the kit no longer asks.
@@ -140,6 +141,10 @@ The start window says what is wrong and what to do. What it checks:
 - **A Steam Controller (or another pad Steam Input runs) does nothing in play, or the camera only swings around:** started outside Steam while Steam is open, Steam turns the pad into a mouse and keyboard (its Desktop layout), so the menus seem to work and play does not. Add `Start Squadala.bat` to Steam (**Games > Add a Non-Steam Game to My Library**), start it from Steam, and set its controller layout (the game's page in Steam > **Controller**) to a gamepad layout. If you picked a pad in the Multiplayer tab's **Settings > Controller**, set it back to **Auto**.
 - **The game crashes in the graphics driver**: OBS game capture, Overwolf and similar overlays hook into the game's drawing, and when the log names `graphics-hook64.dll`, `ow-graphics-hook64.dll` or `nvoglv64.dll` that is the cause. Close them (in OBS use Window or Display capture), update your GPU driver, and start again.
 - **The game says `device lost` soon after the start or in the middle of a session**: it may also be an overlay, but that is not proven. Try the same: close overlays, update your GPU driver, start again. If it keeps happening, send the log.
+- **After a crash**: the next start says in one line what the crash record shows and what to try, once for each crash, whether or not you send reports:
+  - "Last time the game closed by itself in the graphics driver or an overlay (OBS game capture, Overwolf); not caused by co-op. Close OBS game capture (use Window or Display capture instead) and other overlays, update the GPU driver, then play."
+  - "Last time the game closed by itself: the graphics driver reset ("device lost"); not caused by co-op. Update the GPU driver and close overlays such as OBS game capture or Overwolf; on a small graphics card do not run two games at once."
+  - "The game closed by itself last time; a report was made." (any other cause: send `/bugreport` if it happens again).
 - **Host or Join says a router blocks the way in**, or friends cannot reach you: the Host screen says what to do (the answer code, UPnP, **Same network**, **VPN**); [play-online.md](play-online.md) has more.
 
 ## Built Longshot yourself?

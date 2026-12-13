@@ -4358,6 +4358,9 @@ public:
     static constexpr u64 kGroundNodeRetryUs = 5'000'000;
     static constexpr int kGroundNodeTries = 6;
     std::map<u64, GroundNodeLook> ground_nodes_;
+    // floor-place (PR #404): our Fire Temple floors put where the owner's are (PlatformSync::Out::places), handed to
+    // the Mover by the next Place() (the game's own setter, one frame).
+    std::vector<Mover::Pose> floor_places_;
     std::mutex platforms_mutex_;
     std::vector<coop::protocol::PlatformClock> platforms_in_;  // under platforms_mutex_
     std::vector<coop::protocol::PlatformCounter> counters_in_;  // under platforms_mutex_
@@ -5072,6 +5075,14 @@ private:
                          CoopPlatforms::Where(w.key), w.was, w.value);
             }
         }
+        floor_places_.clear();
+        for (const auto& p : out.places) {
+            Mover::Pose pose;
+            pose.actor = p.address;
+            std::copy(p.position.begin(), p.position.end(), pose.transform.begin());
+            pose.velocity = std::array<float, 3>{p.velocity[0], p.velocity[1], p.velocity[2]};
+            floor_places_.push_back(pose);
+        }
         for (const auto& line : out.notes) {
             LOG_INFO(Core, "coop: platforms: {}", line);
         }
@@ -5714,7 +5725,8 @@ private:
     const CoopPlatforms::GroundNode::Hit* GroundNodeOf(Reader& r, const CoopPlatforms::PlatformSync::Driver& d) {
         const std::string_view name = d.name;
         if (!(name.starts_with("GroundControlActor_") || name.starts_with("GrouondControlActor_")) ||
-            (name.find("WaveLoop") == std::string_view::npos && name.find("Rotate") == std::string_view::npos)) {
+            (name.find("WaveLoop") == std::string_view::npos && name.find("Rotate") == std::string_view::npos &&
+             name.find("MoveTo") == std::string_view::npos)) {
             return nullptr;
         }
         const auto read = [&r](u64 a) { return r.Get<u64>(a); };
@@ -5737,7 +5749,10 @@ private:
         if (look.hit) {
             look.tries = 0;
             LOG_INFO(Core, "coop: platforms: {:016x} {}: its {} node at {:#x} ({}, {} objects / {} words looked at)",
-                     d.hash, d.name, look.hit->region == CoopPlatforms::kRegionWaveNode ? "wave" : "rotate",
+                     d.hash, d.name,
+                     look.hit->region == CoopPlatforms::kRegionWaveNode     ? "wave"
+                     : look.hit->region == CoopPlatforms::kRegionRotateNode ? "rotate"
+                                                                            : "move-to",
                      look.hit->node, look.hit->path, look.search->Looked(), look.search->Reads());
             look.search.reset();
             return &*look.hit;
@@ -8298,6 +8313,11 @@ private:
             placed.emplace(w.address, w.position);
         }
         placed_ = std::move(placed);
+        // floor-place (PR #404): a Fire Temple floor put where the owner's is, once (PlatformSync::FloorTick).
+        for (Mover::Pose& p : floor_places_) {
+            wish.push_back(p);
+        }
+        floor_places_.clear();
         // Row 344: each copy of another player's enemy drawn with its owner's stun look (the blue), ended with it.
         // Row 349: and with its owner's hurt look (the red hit flash, the damage look) the same way.
         {

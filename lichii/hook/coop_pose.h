@@ -202,6 +202,10 @@ struct BoneTable {
     std::vector<int> parents;
 };
 std::optional<BoneTable> BoneTableOf(CoopPuppet::Guest& guest, std::uint64_t actor);
+// fix-ocarina-puppet-upside-down-0143 (reads only): bone `bone`'s local rotation in `actor`'s skeleton now, and the
+// newest one heard of player `number`'s skeleton `skeleton` (Track::Fill's newest, unblended); nullopt not read.
+std::optional<Quat> LocalRotation(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint16_t bone);
+std::optional<Quat> HeardRotation(std::uint8_t number, std::uint32_t skeleton, std::uint16_t bone);
 
 // jitter-3: a pose with its sample time is shown at the place's own time:
 // presence shows the place Settings::show_delay_us (100 ms) behind the server

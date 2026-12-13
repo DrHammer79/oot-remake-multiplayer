@@ -308,6 +308,139 @@ inline std::optional<std::uint32_t> LiveLock(std::optional<std::int32_t> locking
     return navi_id;
 }
 
+// design-form-lockon-enemies-0143 phase 1 (the ZL lead-in): in a form our hidden Link stands inside the body until ZL
+// is down (Anchor hold), so on the press frame his lock-on list is empty (log.4: ZL up 'lock 0 valid 0', 2 frames into
+// the hold 'lock 1 valid 1'). The press reaches the game only once he has stood outside kZlLeadFrames frames (the
+// Anchor's OutFrames), or kZlLeadMaxMs after the press whatever the frames say (a stalled frame: never lost). ZL up
+// reaches the game at once. A tap shorter than the lead-in still gives the game one kZlLeadFrames press after it.
+// A new hold (form swap) while ZL stays down is a new press for the new form: the game gets ZL up, then the lead-in.
+// Under a menu or an event ('through') ZL goes straight to the game, as today. Pure; the pad hook's clock (now_ms),
+// frames = the Anchor's Begin calls (out_frames, hold_id from the frame thread).
+inline constexpr int kZlLeadFrames = 2;
+inline constexpr std::uint64_t kZlLeadMaxMs = 150;
+class ZlLead {
+public:
+    struct In {
+        bool zl = false;        // the physical ZL as Link gets it in a form (pad::FormZl)
+        bool through = false;   // a menu or an event: no lead-in
+        int out_frames = 0;     // Anchor::OutFrames, as last published
+        std::uint32_t hold_id = 0;  // Anchor::HoldId (0: no hold)
+        std::uint64_t now_ms = 0;
+    };
+    struct Out {
+        bool hold = false;     // the Anchor's hold is wanted (zl_held)
+        bool game_zl = false;  // the game gets ZL this read
+    };
+    Out Step(const In& in) {
+        if (in.through) {
+            // (a ZL still down when the menu goes is the game's already: kept, the next hold is adopted)
+            *this = ZlLead{};
+            if (in.zl) st_ = St::pass;
+            return {in.zl, in.zl};
+        }
+        switch (st_) {
+        case St::idle:
+            if (!in.zl) return {};
+            Lead(in, in.hold_id);
+            [[fallthrough]];
+        case St::lead: {
+            if (!in.zl) tap_ = true;
+            // (frames count only for a hold that began after the press: never an older hold's)
+            const int frames = in.hold_id != 0 && in.hold_id != stale_id_ ? in.out_frames : 0;
+            const bool by_frames = frames >= kZlLeadFrames;
+            if (!by_frames && in.now_ms - since_ms_ < kZlLeadMaxMs) return {true, false};
+            by_ms_ = !by_frames;
+            lead_frames_ = frames;
+            pass_frames_ = frames;
+            id_ = in.hold_id != stale_id_ ? in.hold_id : 0;
+            since_ms_ = in.now_ms;
+            st_ = tap_ ? St::tap : St::pass;
+            return {true, true};
+        }
+        case St::pass:
+            if (!in.zl) {
+                *this = ZlLead{};
+                return {};
+            }
+            if (in.hold_id != 0 && id_ == 0) {
+                id_ = in.hold_id;  // (passed by time or through a menu before the hold began: this hold is ours)
+            } else if (in.hold_id != 0 && in.hold_id != id_) {
+                Lead(in, id_);  // (a form swap ended our hold and began another: a new press for the new form)
+                return {true, false};
+            }
+            return {true, true};
+        case St::tap:
+            if (in.zl) {
+                st_ = St::pass;
+                return Step(in);
+            }
+            if (id_ == 0 && in.hold_id != 0) {
+                id_ = in.hold_id;
+                pass_frames_ = in.out_frames;
+            }
+            if ((id_ != 0 && in.hold_id != id_) || (id_ != 0 && in.out_frames >= pass_frames_ + kZlLeadFrames) ||
+                in.now_ms - since_ms_ >= kZlLeadMaxMs) {
+                *this = ZlLead{};
+                return {};
+            }
+            return {true, true};
+        }
+        return {};
+    }
+    void Reset() { *this = ZlLead{}; }
+    bool Passed() const { return st_ == St::pass || st_ == St::tap; }
+    bool ByMs() const { return by_ms_; }        // the last pass came by kZlLeadMaxMs, not by frames
+    int LeadFrames() const { return lead_frames_; }
+
+private:
+    enum class St : std::uint8_t { idle, lead, pass, tap };
+    void Lead(const In& in, std::uint32_t stale) {
+        st_ = St::lead;
+        tap_ = false;
+        since_ms_ = in.now_ms;
+        stale_id_ = stale;
+        by_ms_ = false;
+        lead_frames_ = 0;
+    }
+    St st_ = St::idle;
+    bool tap_ = false, by_ms_ = false;
+    std::uint64_t since_ms_ = 0;
+    std::uint32_t stale_id_ = 0, id_ = 0;
+    int pass_frames_ = 0, lead_frames_ = 0;
+};
+
+// design-form-lockon-enemies-0143 phase 1, the hold line's fields. Our Link's lock-on list as his attention receiver
+// holds it (AttnLine's reads: count recv+0x78, valid = record+0x20 bit 0 of the first 8 nodes); none: unread.
+struct LockList {
+    std::uint32_t lock = 0, valid = 0;
+};
+std::optional<LockList> LockListOf(CoopPuppet::Guest& guest, std::uint64_t link);
+// What the game did on the hold: the cursor link id (CoopFairy::CursorLockId; 'own' when it names our Link), our Navi
+// manager's target id (and the player whose body it is, 0: an actor) and her LockingOn.
+struct GameLock {
+    std::optional<std::uint32_t> cursor;
+    std::uint32_t navi = addr::kNoLock;
+    std::uint8_t navi_player = 0;
+    std::optional<std::int32_t> locking_on;
+};
+std::string GameLockText(const std::optional<GameLock>& g, std::optional<std::uint32_t> link_id);
+// The nearest actor named Enemy_* within kNearestM (flat) of the form, and how far ahead of its flat facing (rows;
+// none: 0). Candidates come from the caller's actor walk (our own form left out there).
+inline constexpr float kNearestM = 8.0f;
+struct EnemyNear {
+    std::string name;
+    std::array<float, 3> at{};
+};
+struct NearestPick {
+    std::string name;
+    float flat_m = 0, ahead_m = 0;
+};
+std::optional<NearestPick> NearestEnemy(const std::array<float, 3>& at, const std::optional<std::array<float, 9>>& rows,
+                                        const std::vector<EnemyNear>& enemies);
+// Once a spell: Link's sensor bodies, each with its layer ('?' unread) and whether our no-hit takes it (SensorNoHit):
+// `anchor sensors: <n>: <layer> nohit <0|1>, ...` (not proven 4: which of his sensors still hit while formed).
+std::string SensorsLine(const std::vector<std::optional<std::uint32_t>>& layers);
+
 // design-fix-493-2 10.4 + 11.4 (row 493 phase 2 GATE LOG, read only, nothing changes in play): our Link's attention
 // receiver recv = [[link+0x270]+0x158] as one line, to name which gate empties his lock-on list while formed:
 // `anchor attn: f <n> req464 <actor+0x464> flags1bc <recv+0x1bc> t180 <recv+0x180> all <+0x28> cat1 <+0x3c>
@@ -417,6 +550,18 @@ struct FakeNode {
     static std::array<std::uint8_t, kSize> Build(std::uint64_t at, std::uint64_t actor);
 };
 
+// fix-hv-link-never-shown-0143 (row 942): whether a Heroes vs Villains spirit's anchor keeps our Link hidden this
+// frame. `spirit_on`: the spirit flies (CoopHvSpirit::SpiritOn). `villain` + `possessing`: a Villain whose possession
+// has started (CoopEnemyFormsGame::OurFormStarted) or is live. The spirit's anchor stops flying then, but it no longer
+// shows Link: the possession's form is made over several frames and the forms anchor hides Link only once it is live
+// (Begin, form != 0), and the forms caller (order 72) runs before the spirit's (84), so a Show from the spirit's anchor
+// at the start left Link drawn from "started" until "live" (and for good when the take never went live). The forms
+// anchor's Show at the possession's end gives back only what it hid itself; the spirit's anchor hides again the same
+// frame. Never true for a Hero or with the mode off (unchanged).
+inline constexpr bool SpiritHidesLink(bool spirit_on, bool villain, bool possessing) {
+    return spirit_on || (villain && possessing);
+}
+
 // The whole anchor, driven by the forms caller one game call at a time (as CoopEnemyFormsGame's Caller::Next):
 // Begin once a frame, then Next until it gives none, Answer after each call it gave.
 class Anchor {
@@ -468,6 +613,24 @@ public:
     // The current kind's reach (LockR of its camera_radius_m); kept until set again.
     void SetLockR(const LockReach& reach) { reach_ = reach; }
     bool HoldOn() const { return hold_.on; }
+    // The slope under the form: its height change per metre over its last 0.5 m walked (none: not walked yet).
+    std::optional<float> Slope() const { return slope_; }
+    // design-form-lockon-enemies-0143 phase 1 (ZlLead's inputs, published to the pad hook): frames of this hold with
+    // Link set past kLeadM (0: no hold), and this hold's id (0: no hold; each hold a new one).
+    int OutFrames() const { return hold_.on ? hold_.out_frames : 0; }
+    std::uint32_t HoldId() const { return hold_.on ? hold_.id : 0; }
+    // Before Begin (that Begin only): the game has our ZL now (ZlLead::Passed), and whether by kZlLeadMaxMs.
+    void SetLeadPass(bool passed, bool by_ms) {
+        lead_pass_set_ = passed;
+        lead_by_ms_set_ = by_ms;
+    }
+    // Before Begin (that Begin only; the last one given is kept for the hold's line): what the game did (GameLock).
+    void SetGameLock(const GameLock& g) { game_lock_set_ = g; }
+    // After Begin: the caller walks the actors this frame (the pass's frame, then every kNearestEvery hold frames) and
+    // gives the nearest enemy: the first for the line's 'nearest', the last for its 'at end'.
+    static constexpr int kNearestEvery = 30;
+    bool NearestDue() const { return nearest_due_; }
+    void SetNearest(std::optional<NearestPick> pick);
     // fix-form-attack-direction-0141, before Begin (that Begin only): an aimed move plays: Link goes AimPlace along
     // 'yaw' instead of LeadPlace (none: LeadPlace, the form's facing, as before).
     void SetAim(std::optional<float> yaw) { aim_set_ = yaw; }
@@ -559,7 +722,21 @@ private:
         float dy = 0;                          // the last set's height - the form's
         std::optional<float> read_off;         // max over the hold: Link's read place - the last set place
         std::optional<NearPick> near;          // fix-form-target-player-0142: the nearest player offered this hold
+        // design-form-lockon-enemies-0143 phase 1
+        std::uint32_t id = 0;                  // HoldId
+        int out_frames = 0;                    // OutFrames
+        bool lead = false, lead_by_ms = false;  // the game got our ZL (SetLeadPass) this hold; by kZlLeadMaxMs
+        int lead_frames = 0;                   // OutFrames when it did
+        std::optional<LockList> at_press, at_pass, at_end;  // Link's lock-on list at those frames
+        std::optional<GameLock> game;          // the last SetGameLock of the hold
+        std::optional<std::uint32_t> link_id;  // our Link's id (GameLockText's 'own')
+        bool nearest_read = false;
+        std::optional<NearestPick> nearest_pass, nearest_end;
     } hold_;
+    std::uint32_t hold_serial_ = 0;          // the last HoldId given
+    bool lead_pass_set_ = false, lead_by_ms_set_ = false;  // SetLeadPass, this Begin's only
+    std::optional<GameLock> game_lock_set_;  // SetGameLock, this Begin's only
+    bool nearest_due_ = false;               // NearestDue
     std::vector<NearPlayer> near_set_;  // SetNearPlayers, this Begin's only
     std::optional<NearPick> near_;      // this frame's pick (NearNow)
     bool out_ = false;                     // the last set was a hold place (Link may stand R out)
@@ -577,6 +754,9 @@ private:
     bool hidden_ = false;
     bool spirit_free_ = false;  // BeginHidden's `free` this frame (fix-hv-spirit-415-0141)
     int frees_ = 0;  // Free asks made (logged: the first few; more than one a spell = the game set it back)
+    // fix-hv-link-never-shown-0143 (line L3): frames this spell whose model bits the game had set again while we held
+    // Link hidden (hidden again that frame; logged: the first few, the count on "anchor: off").
+    int reshown_ = 0;
     bool layers_said_ = false;  // this form's sensor layers were logged (SensorLayersLine)
     bool link_layers_said_ = false;  // owner8 P3: Link's sensor layers / which kept their hit, once a spell
     int self_locks_ = 0;  // frames the live lock named our own form or Link this spell (logged: the first and every 600th)

@@ -338,14 +338,8 @@ void Client::end_attempt(DropReason reason) {
   state_ = State::waiting_retry;
 }
 
-std::uint32_t link_timeout_ms(const ClientConfig& config, std::uint8_t host_number, const std::vector<Player>& players) {
-  if (host_number == 0) return config.timeout_ms;
-  for (const Player& p : players) {
-    if (p.number == host_number && p.status && (*p.status & proto::status::loading) != 0) {
-      return std::max(config.timeout_ms, config.host_loading_timeout_ms);
-    }
-  }
-  return config.timeout_ms;
+std::uint32_t link_timeout_ms(const ClientConfig& config) {
+  return std::max(config.timeout_ms, config.host_silence_timeout_ms);
 }
 
 std::uint64_t Client::late_rounds_kept() const { return late_round_ ? late_round_->kept_total() : 0; }
@@ -358,10 +352,11 @@ void Client::service(std::uint32_t wait_ms) {
     return;
   }
 
-  // fix-net-stall-drop-0143: while the hosting game says it is loading, the link gets the server's loading limit (a
-  // load may hold the host's whole game, its server thread with it); timeout_ms again once its load is over.
+  // fix-net-host-stall-guest-drop-0143: once connected, the link waits out a hosting game that stands still (its
+  // server thread stands still with it, loading or not): ClientConfig::host_silence_timeout_ms. A new attempt
+  // (begin_attempt) starts again at timeout_ms.
   if (peer_ != nullptr && state_ == State::connected) {
-    const auto want = static_cast<enet_uint32>(link_timeout_ms(config_, host_number_, players_));
+    const auto want = static_cast<enet_uint32>(link_timeout_ms(config_));
     if (peer_->timeoutMinimum != want || peer_->timeoutMaximum != want) enet_peer_timeout(peer_, 0, want, want);
   }
 
