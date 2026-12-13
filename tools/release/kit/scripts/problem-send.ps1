@@ -468,7 +468,7 @@ function New-ProblemSendZip([string]$ReportZip, [System.IO.FileInfo[]]$Crashes, 
                 $text += "The log's last $(@($Stuck.Coop).Count) 'coop:' line(s) before the stuck line:`r`n"
                 foreach ($l in @($Stuck.Coop)) {
                     $m = Protect-ProblemNames (Protect-LogText $l $mask $UserName $PcName) $Names
-                    if (Test-ProblemHasAddress $m) { $m = '(a line with an address was left out)' } elseif ($m.Length -gt 300) { $m = $m.Substring(0, 300) }
+                    if (Test-ProblemHasAddress $m) { $m = '(a line with an address was left out)' } elseif ($m.Length -gt (Get-ProblemLineCut $m)) { $m = $m.Substring(0, (Get-ProblemLineCut $m)) }
                     $text += $m + "`r`n"
                 }
             }
