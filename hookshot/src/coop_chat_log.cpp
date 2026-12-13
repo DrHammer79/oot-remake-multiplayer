@@ -85,7 +85,7 @@ float RowX(std::string_view row) {
 
 std::vector<Row> Plan(const std::deque<Line>& lines, std::uint64_t now_ms, const State& state) {
     std::vector<Row> out;
-    if (state.hidden) return out;
+    if (state.hidden || state.yield) return out;
     for (auto it = lines.rbegin(); it != lines.rend() && out.size() < kPassiveRows; ++it) {
         const float alpha = AlphaAt(it->came_ms, now_ms);
         if (it->came_ms > now_ms + kLifeMs) continue;   // (a clock that went back: not shown)
@@ -174,6 +174,123 @@ void Intake::Update(const std::vector<ui::ChatIn>& in, std::uint64_t now_ms, con
     for (auto it = seen_.begin(); it != seen_.end();) it = it->second < keep_from ? seen_.erase(it) : std::next(it);
 }
 
+// ---------------------------------------------------------------- phase 4: the open box, the read view
+std::vector<std::pair<std::string, std::uint32_t>> BoxRows(const std::vector<Line>& history) {
+    std::vector<std::pair<std::string, std::uint32_t>> out;
+    for (const Line& l : history) {
+        for (std::string& r : ui::Wrap(ui::Clean(l.text, ui::kTextBytes), kRowWidth, 1)) {
+            out.emplace_back(std::move(r), l.colour);
+        }
+    }
+    return out;
+}
+
+float ThumbAt(std::size_t back, std::size_t total) {
+    const std::size_t most = total > kRows ? total - kRows : 0;
+    if (most == 0) return -kThumbRoom;
+    const float f = static_cast<float>(std::min(back, most)) / static_cast<float>(most);
+    return -kThumbRoom + 2.0f * kThumbRoom * f;
+}
+
+std::pair<std::vector<Row>, Box> PlanBox(const std::vector<Line>& history, std::size_t back, bool scroll_mark) {
+    const auto all = BoxRows(history);
+    Box box;
+    // The open box always has its backing (the player types in it); the read view with no line shows nothing (H in a
+    // quiet session or solo: no empty panel).
+    box.backing = scroll_mark || !history.empty();
+    box.scroll = scroll_mark;
+    box.total = all.size();
+    const std::size_t most = all.size() > kRows ? all.size() - kRows : 0;
+    box.back = std::min(back, most);
+    box.thumb = ThumbAt(box.back, box.total);
+    std::vector<Row> out;
+    const std::size_t end = all.size() - box.back;   // (one past the newest row shown)
+    for (std::size_t k = 0; k < kRows && k < end; ++k) {
+        const auto& [text, colour] = all[end - 1 - k];
+        Row row;
+        row.text = text;
+        row.colour = colour;
+        row.x = RowX(text);
+        row.y = kLowestY + kRowGap * static_cast<float>(k);
+        out.push_back(std::move(row));
+    }
+    return {std::move(out), box};
+}
+
+void View::Clamp(std::size_t total) {
+    total_ = total;
+    const std::size_t most = total > kRows ? total - kRows : 0;
+    back_ = std::min(back_, most);
+}
+
+void View::Scroll(int by) {
+    const std::size_t most = total_ > kRows ? total_ - kRows : 0;
+    if (by < 0) {
+        const std::size_t down = static_cast<std::size_t>(-static_cast<long long>(by));
+        back_ = back_ > down ? back_ - down : 0;
+    } else {
+        back_ = std::min(back_ + static_cast<std::size_t>(by), most);
+    }
+}
+
+bool Corner::Busy(CoopPartyHud::Game& game, const std::array<std::uint64_t, 2>& names, std::uint64_t now_ms,
+                  std::vector<std::string>* log) {
+    bool any = false;
+    for (std::size_t i = 0; i < seen_.size(); ++i) {
+        Seen& s = seen_[i];
+        if (names[i] == 0) continue;
+        if (s.pane != 0 && ui::ScreenLayout(game, s.screen) != s.layout) {   // (its screen gone or remade: look again)
+            const char* name = s.name;
+            s = Seen{};
+            s.name = name;
+        }
+        if (s.pane == 0 && (!s.looked || now_ms >= s.looked_ms + kLookMs)) {
+            s.looked = true;
+            s.looked_ms = now_ms;
+            std::uint64_t got = 0, manager = 0, screens = 0;
+            std::uint32_t count = 0;
+            if (ReadValue(game, game.At(ui::addr::kUiManagerGot), got) && got != 0 && ReadValue(game, got, manager) &&
+                manager != 0 && ReadValue(game, manager + ui::addr::kUiCount, count) &&
+                ReadValue(game, manager + ui::addr::kUiScreens, screens) && screens != 0 && count <= 512) {
+                for (std::uint32_t k = 0; k < count && s.pane == 0; ++k) {
+                    std::uint64_t screen = 0;
+                    if (!ReadValue(game, screens + k * 8ull, screen) || screen == 0) continue;
+                    const std::uint64_t layout = ui::ScreenLayout(game, screen);
+                    if (layout == 0) continue;
+                    const auto pane = game.Call(game.At(ui::addr::kPaneByName), {layout, names[i], 0, 0, 0});
+                    if (!pane || *pane == 0) continue;
+                    s.screen = screen, s.layout = layout, s.pane = *pane;
+                    if (log) {
+                        log->push_back("chat log: the corner's " + std::string(s.name) + " found (screen " +
+                                       std::to_string(k) + " of " + std::to_string(count) + "): rows step aside while it shows");
+                    }
+                }
+            }
+        }
+        if (s.pane == 0) continue;
+        std::uint32_t flags = 0;
+        float drawn = 0.0f;
+        const bool read = ReadValue(game, s.pane + hud::kPaneFlags, flags) &&
+                          ReadValue(game, s.pane + hud::kPaneDrawnAlpha, drawn);
+        const bool shows = read && (flags & 1u) != 0 && drawn > hud::kDrawnMin;
+        if (log && s.drawn != (shows ? 1 : 0)) {   // (design N5: logged on change)
+            char a[32];
+            std::snprintf(a, sizeof a, "%.3f", static_cast<double>(drawn));
+            log->push_back("chat log: the corner's " + std::string(s.name) + (shows ? " shows" : " not shown") +
+                           " (visible " + std::to_string(flags & 1u) + ", drawn alpha " + a + ")");
+        }
+        s.drawn = shows ? 1 : 0;
+        any = any || shows;
+    }
+    return any;
+}
+
+bool Log::CornerBusy(CoopPartyHud::Game& game, std::uint64_t now_ms, std::vector<std::string>* log) {
+    if (!Block(game)) return false;
+    const std::array<std::uint64_t, 2> names{NameAt(game, Corner::kNames[0]), NameAt(game, Corner::kNames[1])};
+    return corner_.Busy(game, names, now_ms, log);
+}
+
 // ---------------------------------------------------------------- the screen
 bool Log::Block(CoopPartyHud::Game& game) {
     if (block_ != 0) return true;
@@ -241,6 +358,17 @@ void Log::Bind(CoopPartyHud::Game& game, std::uint64_t screen, std::vector<std::
         if (pane != 0) ++parts_found_;
         all_parts_.emplace_back(name, own);
     }
+    bg_ = Pane{};
+    scroll_ = Pane{};
+    thumb_ = 0, thumb_placed_ = false, split_hidden_ = false, split_ = {};
+    bg_.pane = PathPane(game, layout_, "Pa_CoopChatBg_0", nullptr);
+    if (bg_.pane != 0) ReadValue(game, bg_.pane + hud::kPartLayout, bg_.part);
+    split_[0] = PathPane(game, layout_, "Pa_CoopChatBg_0/P_SplitLine_00", nullptr);
+    split_[1] = PathPane(game, layout_, "Pa_CoopChatBg_0/P_SplitLineWhite_00", nullptr);
+    scroll_.pane = PathPane(game, layout_, "Pa_CoopChatScroll_0", nullptr);
+    if (scroll_.pane != 0) ReadValue(game, scroll_.pane + hud::kPartLayout, scroll_.part);
+    thumb_ = PathPane(game, layout_, "Pa_CoopChatScroll_0/P_ScrollBar_00", nullptr);
+    if (thumb_ != 0) game.Read(thumb_ + hud::kPaneXY, thumb_at_.data(), sizeof(float) * 2);   // (its x kept)
     for (std::size_t i = 0; i < kPanes; ++i) {
         Pane& p = rows_[i];
         p.pane = PathPane(game, layout_, RowPart(i), nullptr);
@@ -250,7 +378,10 @@ void Log::Bind(CoopPartyHud::Game& game, std::uint64_t screen, std::vector<std::
     }
     if (log) {
         log->push_back("chat log: " + std::string(kLayoutName) + " bound: " + std::to_string(parts_found_) +
-                       " parts, N_Pos_00 " + (npos_ != 0 ? "found" : "not found"));
+                       " parts, N_Pos_00 " + (npos_ != 0 ? "found" : "not found") + ", backing " +
+                       (bg_.pane != 0 ? "found" : "not found") + " (split lines " +
+                       std::to_string((split_[0] != 0) + (split_[1] != 0)) + "/2), scroll thumb " +
+                       (thumb_ != 0 ? "found" : "not found"));
     }
 }
 
@@ -268,17 +399,21 @@ void Log::SayParts(CoopPartyHud::Game& game, std::vector<std::string>* log) {
 
 // Design phase 1 fallback (N1): a part of a row that shows but is closed (+0x3a 0) is opened as the balloon step opens
 // one, f_80020d00(part, 0, 0, 1, part+0x30 != 0): a part whose root pane is only shown stays closed and is not seen.
-void Log::OpenParts(CoopPartyHud::Game& game, std::vector<std::string>* log) {
-    for (Pane& p : rows_) {
-        if (!p.shown || p.part == 0 || PartState(game, p.part) != 0) continue;
-        std::uint64_t arg = 0;
-        ReadValue(game, p.part + kLayoutOpenArg, arg);
-        game.Call(game.At(kLayoutOpen), {p.part, 0, 0, 1, arg != 0 ? 1u : 0u});
-        ++part_opens_;
-        if (log && !std::exchange(said_parts_opened_, true)) {
-            log->push_back("chat log: a row's part was closed (+0x3a 0): opened as the balloon step does (N1 fallback)");
-        }
+void Log::OpenPart(CoopPartyHud::Game& game, Pane& p, std::vector<std::string>* log) {
+    if (!p.shown || p.part == 0 || PartState(game, p.part) != 0) return;
+    std::uint64_t arg = 0;
+    ReadValue(game, p.part + kLayoutOpenArg, arg);
+    game.Call(game.At(kLayoutOpen), {p.part, 0, 0, 1, arg != 0 ? 1u : 0u});
+    ++part_opens_;
+    if (log && !std::exchange(said_parts_opened_, true)) {
+        log->push_back("chat log: a row's part was closed (+0x3a 0): opened as the balloon step does (N1 fallback)");
     }
+}
+
+void Log::OpenParts(CoopPartyHud::Game& game, std::vector<std::string>* log) {
+    for (Pane& p : rows_) OpenPart(game, p, log);
+    OpenPart(game, bg_, log);
+    OpenPart(game, scroll_, log);
 }
 
 void Log::Tint(CoopPartyHud::Game& game, Pane& p, std::uint32_t colour) {
@@ -362,7 +497,22 @@ void Log::SetRow(CoopPartyHud::Game& game, std::size_t i, const Row& row) {
     if (!p.shown && game.Call(game.At(hud::kPaneShow), {p.pane, 1, 0, 0, 0})) p.shown = true;
 }
 
-void Log::Step(CoopPartyHud::Game& game, const std::vector<Row>& rows, std::uint64_t now_ms,
+// The backing or the scroll mark: placed, shown dark the first time and lit the step after (as a row), or at alpha 0.
+void Log::SetPart(CoopPartyHud::Game& game, Pane& p, bool want, const std::array<float, 2>& at) {
+    if (p.pane == 0) return;
+    if (!want) {
+        Hide(game, p);
+        return;
+    }
+    if (!p.placed || p.at != at) {
+        if (MovePane(game, p.pane, at)) p.placed = true, p.at = at;
+    }
+    const float a = p.shown ? 1.0f : 0.0f;
+    if (p.alpha != a && game.CallFloat(game.At(hud::kPaneAlpha), p.pane, a)) p.alpha = a;
+    if (!p.shown && game.Call(game.At(hud::kPaneShow), {p.pane, 1, 0, 0, 0})) p.shown = true;
+}
+
+void Log::Step(CoopPartyHud::Game& game, const std::vector<Row>& rows, const Box& box, std::uint64_t now_ms,
                std::vector<std::string>* log, const Row* typing) {
     (void)now_ms;
     ++steps_;
@@ -381,9 +531,13 @@ void Log::Step(CoopPartyHud::Game& game, const std::vector<Row>& rows, std::uint
         Bind(game, screen, log);
         open_ = false;
     }
-    if (rows.empty() && typing == nullptr) {
+    if (rows.empty() && typing == nullptr && !box.backing && !box.scroll) {
         if (open_) {   // (every row at alpha 0 first; the screen closed the step after, so its last calc drew nothing)
             bool dark = true;
+            for (Pane* p : {&bg_, &scroll_}) {
+                dark = dark && (!p->shown || p->alpha == 0.0f);
+                Hide(game, *p);
+            }
             for (auto& p : rows_) {
                 dark = dark && (!p.shown || p.alpha == 0.0f);
                 Hide(game, p);
@@ -409,6 +563,19 @@ void Log::Step(CoopPartyHud::Game& game, const std::vector<Row>& rows, std::uint
                                std::to_string(reopens_) + " time(s)");
             }
         }
+    }
+    // The backing (its split lines hidden once: they would cut across our rows) and the scroll mark (design P4).
+    if (box.backing && !split_hidden_) {
+        for (const std::uint64_t s : split_) {
+            if (s != 0) game.Call(game.At(hud::kPaneShow), {s, 0, 0, 0, 0});
+        }
+        split_hidden_ = true;
+    }
+    SetPart(game, bg_, box.backing, {kBackX, kBackY});
+    SetPart(game, scroll_, box.scroll, {kScrollX, kScrollY});
+    if (box.scroll && thumb_ != 0 && (!thumb_placed_ || thumb_at_[1] != box.thumb)) {
+        const std::array<float, 2> at{thumb_at_[0], box.thumb};
+        if (MovePane(game, thumb_, at)) thumb_placed_ = true, thumb_at_ = at;
     }
     for (std::size_t i = 0; i < kRows; ++i) {
         if (i < rows.size()) SetRow(game, i, rows[i]);
