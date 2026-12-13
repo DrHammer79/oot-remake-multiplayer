@@ -246,6 +246,27 @@ TEST_CASE("flag watcher: the server's answer to a change refused after the host'
   CHECK(w.pending() == 0);
 }
 
+TEST_CASE("flag watcher: a one-way change refused after the host's save load is sent again, not left pending") {
+  FakeStore store = game();
+  FlagWatcher w(shared(), FlagRole::player);
+  CHECK(w.share_one_way(kChest));  // a room's own switch state
+  w.frame(store);
+  w.receive(proto::FlagReset{1, {entry(kChest, 0)}});
+  w.frame(store);
+  // The room presses it again right after the reset: sent, and refused by the server's fence.
+  store.set(kChest, 1);
+  CHECK(only<proto::FlagSet>(w.frame(store)) == std::vector{entry(kChest, 1)});
+  REQUIRE(w.pending() == 1);
+  // The server's answer is a 0: never written over a one-way 1, and ours is sent again.
+  w.receive(state({entry(kChest, 0)}));
+  CHECK(only<proto::FlagSet>(w.frame(store)) == std::vector{entry(kChest, 1)});
+  CHECK(store.get(kChest) == 1);
+  // The host's answer once the fence is over clears it.
+  w.receive(state({entry(kChest, 1)}));
+  CHECK(w.frame(store).empty());
+  CHECK(w.pending() == 0);
+}
+
 TEST_CASE("flag watcher: a snapshot is held until its last part, then written") {
   FakeStore store = game();
   store.set(kKey1, 1);
