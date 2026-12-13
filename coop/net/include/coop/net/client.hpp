@@ -270,6 +270,9 @@ enum class DropReason : std::uint8_t {
   // Too much waited to go between us and the server (enet_waiting.hpp kMaxOutgoingBytes): the server dropped us
   // (kDisconnectBacklog) or we stopped (our own send backlog). Reconnecting as for connection_lost (row 260).
   backlog,
+  // The server could not send us a reliable message (kDisconnectSendRefused): what we hold misses it. Reconnecting as
+  // for connection_lost; the rejoin brings the whole state (fix-net-silent-drops-0143).
+  send_refused,
 };
 
 // How the link to the server looked (issue 143), for the log. Read from

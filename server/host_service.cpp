@@ -81,6 +81,19 @@ std::string host_memory_line(const Session::Sizes& s, const EnetServer::Queues& 
          n(q.unreliable_skipped) + ", dropped for backlog " + n(q.backlog_drops);
 }
 
+std::string refused_sends_line(const EnetServer::RefusedSends& refused, std::size_t most) {
+  std::vector<std::pair<std::uint64_t, std::uint16_t>> all;
+  for (const auto& [type, n] : refused.by_type) all.push_back({n, type});
+  std::stable_sort(all.begin(), all.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+  std::string by;
+  for (std::size_t i = 0; i < all.size() && i < most; ++i) {
+    by += (by.empty() ? "" : ", ") + coop::protocol::type_name(all[i].second) + " " + std::to_string(all[i].first);
+  }
+  return "messages the server could not send: reliable " + std::to_string(refused.reliable) + ", unreliable " +
+         std::to_string(refused.unreliable) + (by.empty() ? "" : " (" + by + ")") + "; players dropped to rejoin " +
+         std::to_string(refused.drops);
+}
+
 std::string HostService::memory_line() const {
   if (!server_ || stopped_) return {};
   return host_memory_line(server_->session().sizes(), server_->queues());
@@ -450,6 +463,14 @@ void HostService::say_counts() {
     say("messages over a player's rate dropped so far: " + count(now.rate_limited) + (by.empty() ? "" : " (" + by + ")"));
   }
   shown_limited_ = now.rate_limited;
+  // fix-net-silent-drops-0143: messages ENet refused, the first at once, then at most every 10 s while more come.
+  const EnetServer::RefusedSends& refused = server_->refused_sends();
+  if (const std::uint64_t sends = refused.reliable + refused.unreliable;
+      sends != shown_refused_ && (shown_refused_ == 0 || now_ms() - refused_at_ >= 10'000)) {
+    shown_refused_ = sends;
+    refused_at_ = now_ms();
+    say(refused_sends_line(refused));
+  }
   // Enemy counts (issues 105, 133), at most every 5 s while they change.
   const std::uint64_t enemies =
       now.group_links + now.group_refused + now.damage_relayed + now.damage_dropped + now.damage_returned +
@@ -507,6 +528,12 @@ void HostService::stop() {
   say("flags relayed " + count(stats.flag_relayed) + ", refused " + count(stats.flag_refused) + ", clashes " +
       count(stats.flag_clashes) + "; join relayed " + count(stats.join_relayed) + ", not there " +
       count(stats.join_not_there) + ", dropped " + count(stats.join_dropped));
+  if (const EnetServer::RefusedSends& refused = server_->refused_sends(); refused.reliable + refused.unreliable != 0) {
+    say(refused_sends_line(refused));  // fix-net-silent-drops-0143: in the stop's totals too
+  }
+  if (const std::uint64_t full = link_ ? link_->flows_refused() : 0; full != 0) {
+    say("relay: " + count(full) + " guest datagram(s) not taken: the relay link was full");
+  }
   if (config_.session.approve_joins) {
     say("host approval: asked " + count(stats.joins_held) + ", let in " + count(stats.joins_allowed) +
         ", turned away " + count(stats.joins_denied) + ", no answer " + count(stats.joins_unanswered) +

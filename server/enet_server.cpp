@@ -14,6 +14,7 @@
 #include "coop/net/enet_path.hpp"
 #include "coop/net/enet_throttle.hpp"
 #include "coop/net/enet_waiting.hpp"
+#include "coop/protocol/messages.hpp"
 
 namespace coop::server {
 
@@ -286,6 +287,11 @@ std::uint32_t packet_flags(std::uint8_t channel) {
              : static_cast<std::uint32_t>(ENET_PACKET_FLAG_UNRELIABLE_FRAGMENT);
 }
 
+// The message type of a plain message's bytes (u16 little-endian first, codec.hpp); 0 when too short.
+static std::uint16_t type_on_wire(const std::vector<std::uint8_t>& plain) {
+  return plain.size() >= 2 ? static_cast<std::uint16_t>(plain[0] | (plain[1] << 8)) : 0;
+}
+
 void EnetServer::apply_actions() {
   for (Action& action : session_.take_actions()) {
     if (auto* send = std::get_if<SendAction>(&action)) {
@@ -300,9 +306,9 @@ void EnetServer::apply_actions() {
       }
       if (options_.test_delay.on()) {
         held_.push(delay_.due(out_lane(send->to), now_us()),
-                   Held{Held::Kind::send, send->to, send->channel, *bytes, {}});
+                   Held{Held::Kind::send, send->to, send->channel, *bytes, {}, type_on_wire(send->bytes)});
       } else {
-        send_now(it->second, send->channel, *bytes);
+        send_now(it->second, send->channel, type_on_wire(send->bytes), *bytes);
       }
     } else if (auto* encrypt = std::get_if<EncryptAction>(&action)) {
       if (peers_.count(encrypt->who) != 0) {
@@ -320,9 +326,11 @@ void EnetServer::apply_actions() {
       }
     }
   }
+  drop_refused();
 }
 
-void EnetServer::send_now(ENetPeer* peer, std::uint8_t channel, const std::vector<std::uint8_t>& bytes) {
+void EnetServer::send_now(ENetPeer* peer, std::uint8_t channel, std::uint16_t type,
+                          const std::vector<std::uint8_t>& bytes) {
   const std::uint32_t flags = packet_flags(channel);
   auto seen = links_.find(id_of(peer));
   // Row 260: to a peer that has a backlog, an unreliable message (the next one replaces it) is not queued at all.
@@ -331,12 +339,46 @@ void EnetServer::send_now(ENetPeer* peer, std::uint8_t channel, const std::vecto
     ++unreliable_skipped_;
     return;
   }
-  ENetPacket* packet = enet_packet_create(bytes.data(), bytes.size(), flags);
-  if (packet != nullptr && enet_peer_send(peer, channel, packet) != 0) {
-    enet_packet_destroy(packet);
+  const bool reliable = (flags & ENET_PACKET_FLAG_RELIABLE) != 0;
+  ENetPacket* packet = test_refuse_type_ != 0 && type == test_refuse_type_
+                           ? nullptr
+                           : enet_packet_create(bytes.data(), bytes.size(), flags);
+  // fix-net-silent-drops-0143: a packet ENet would not make or take was gone without a word.
+  if (packet == nullptr || enet_peer_send(peer, channel, packet) != 0) {
+    if (packet != nullptr) enet_packet_destroy(packet);
+    refused_send(peer, type, bytes.size(), reliable);
     return;
   }
-  if (packet != nullptr && seen != links_.end()) seen->second.outgoing_bytes += bytes.size();
+  if (seen != links_.end()) seen->second.outgoing_bytes += bytes.size();
+}
+
+void EnetServer::refused_send(ENetPeer* peer, std::uint16_t type, std::size_t bytes, bool reliable) {
+  ++refused_.by_type[type];
+  if (!reliable) {
+    ++refused_.unreliable;  // the next one replaces it
+    return;
+  }
+  ++refused_.reliable;
+  // A player that is going already (ENet timed it out, or a REFUSED or a drop is on its way) is only counted.
+  if (peer->state != ENET_PEER_STATE_CONNECTED || peer->data == nullptr) return;
+  const ConnectionId id = id_of(peer);
+  for (const auto& [marked, why] : refused_drop_) {
+    if (marked == id) return;
+  }
+  refused_drop_.emplace_back(id, "the server could not send it a " + protocol::type_name(type) + " (" +
+                                     std::to_string(bytes) +
+                                     " bytes; ENet refused it): dropped, so its rejoin brings the whole state");
+}
+
+void EnetServer::drop_refused() {
+  while (!refused_drop_.empty()) {
+    const auto [id, why] = refused_drop_.front();
+    refused_drop_.erase(refused_drop_.begin());
+    auto it = peers_.find(id);
+    if (it == peers_.end()) continue;
+    ++refused_.drops;
+    drop_now(it->second, net::kDisconnectSendRefused, why);  // (its apply_actions comes back here: the list is shorter)
+  }
 }
 
 EnetServer::Queues EnetServer::queues() const {
@@ -368,7 +410,8 @@ void EnetServer::release_held() {
         apply_actions();
         break;
       case Held::Kind::send:
-        if (auto it = peers_.find(h.id); it != peers_.end()) send_now(it->second, h.channel, h.bytes);
+        if (auto it = peers_.find(h.id); it != peers_.end()) send_now(it->second, h.channel, h.type, h.bytes);
+        drop_refused();
         break;
       case Held::Kind::drop:
         if (auto it = peers_.find(h.id); it != peers_.end()) enet_peer_disconnect_later(it->second, 0);
