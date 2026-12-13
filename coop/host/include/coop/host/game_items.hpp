@@ -105,6 +105,11 @@ inline constexpr std::uint32_t kGoldTokenGet = 0x6ba394fe;
 // game's key list), sorted. The hook shares them all from the start and
 // guards the token count with them (FlagWatcher::guard_count).
 std::span<const std::uint64_t> gold_skulltula_keys();
+// A Gold Skulltula is two 64-bit keys, both set by the game's own token pickup: its placement key and the
+// same key with bit 1 flipped (fix-token-key-refused-0143). The Kakariko tree one, placement ...fcb, set ...fc9
+// and ...fcb (docs/items.md); "key + 2" held only for the 50 placements whose bit 1 is 0: for the other 50 the
+// game has no key + 2 and every write of it was refused. Never a placement itself (no two of the 100 are twins).
+constexpr std::uint64_t gold_skulltula_twin(std::uint64_t placement) { return placement ^ 2u; }
 // Gold Skulltulas Not shared (row 63, review-01112-h): everything of the Gold Skulltulas is each racer's own, so
 // beside the Skulltulas' keys, the token count and its IsGet each racer keeps these named flags (Bool or Int): the
 // Skulltula House's five rewards (KakarikoVillage_GatheringTokenGold_GetReward10..50, each racer claims its own)

@@ -3402,11 +3402,11 @@ public:
             gold_baseline_scene_ = *scene;
             gold_baseline_tokens_ = flags.get_int(coop::host::kGoldTokenCount).value_or(0);
             for (const std::uint64_t key : coop::host::gold_skulltula_keys()) {
-                // A placement is its key and key + 2 (docs/items.md).
-                if (flags.get_key64(key).value_or(false) ||
-                    flags.get_key64(key + 2).value_or(false)) {
+                // A placement is its key and its twin (gold_skulltula_twin, docs/items.md).
+                const std::uint64_t twin = coop::host::gold_skulltula_twin(key);
+                if (flags.get_key64(key).value_or(false) || flags.get_key64(twin).value_or(false)) {
                     sync_.Take(key);
-                    sync_.Take(key + 2);
+                    sync_.Take(twin);
                     world_.TakenKey(key);
                     gold_taken_.insert(key);
                     ++took;
@@ -3436,7 +3436,7 @@ public:
                         continue;
                     }
                     if (flags.get_key64(key).value_or(false) ||
-                        flags.get_key64(key + 2).value_or(false)) {
+                        flags.get_key64(coop::host::gold_skulltula_twin(key)).value_or(false)) {
                         fresh.push_back(key);
                     }
                 }
@@ -3445,8 +3445,8 @@ public:
                     world_.TakenKey(key);
                     // skulltula-0118: taken here, so no copy of it stays or is made
                     // here either, and our own one leaving is its death for all.
-                    sync_.Take(key);       // (#308: its key + 2 too, as a take from another game's flag does: an
-                    sync_.Take(key + 2);   // announcement of it made a copy, 2026-11-20; both name one placement)
+                    sync_.Take(key);  // (#308: its twin too, as a take from another game's flag does: an
+                    sync_.Take(coop::host::gold_skulltula_twin(key));  // announcement made a copy; both name it)
                     char hex[24];
                     std::snprintf(hex, sizeof hex, "%016llx", static_cast<unsigned long long>(key));
                     LOG_INFO(Core, "coop: objects: Gold Skulltula {} is taken in this save: its token goes",

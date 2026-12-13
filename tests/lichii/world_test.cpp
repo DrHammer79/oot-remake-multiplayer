@@ -10,11 +10,13 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <variant>
 #include <vector>
 
+#include "coop/host/game_items.hpp"
 #include "coop/protocol/codec.hpp"
 #include "coop_dungeon.h"
 #include "coop_gold_mode.h"
@@ -2781,9 +2783,11 @@ TEST_CASE("world: a token's count is given back once, and its placement key is t
     CHECK(CoopWorld::IsGoldSkulltulaKey(kGoldHash));
     CHECK_FALSE(CoopWorld::IsGoldSkulltulaKey(0x1234567890abcdefull));
     // skulltula-0118: either of a placement's two keys names it (a token pickup
-    // sets key and key + 2); nothing else does.
+    // sets the key and its twin, bit 1 flipped); nothing else does. kGoldHash ends in
+    // ...acf (bit 1 set): its twin is key - 2, key + 2 is nothing (fix-token-key-refused-0143).
     CHECK(CoopWorld::GoldPlacementOfKey(kGoldHash) == kGoldHash);
-    CHECK(CoopWorld::GoldPlacementOfKey(kGoldHash + 2) == kGoldHash);
+    CHECK(CoopWorld::GoldPlacementOfKey(kGoldHash - 2) == kGoldHash);
+    CHECK(CoopWorld::GoldPlacementOfKey(kGoldHash + 2) == 0);
     CHECK(CoopWorld::GoldPlacementOfKey(kGoldHash + 1) == 0);
     CHECK(CoopWorld::GoldPlacementOfKey(0) == 0);
     CHECK(CoopWorld::GoldPlacementOfKey(1) == 0);
@@ -3742,12 +3746,37 @@ TEST_CASE("world: Not shared: nothing is owed, a token taken here sends no break
 }
 
 namespace {
+// The game's key list (GameFlagStore over a fixed Bool64bitKey list): a key not listed reads nothing and its
+// write is refused, with the queue never busy (fix-token-key-refused-0143).
+class GameKeyList final : public coop::host::FlagStore {
+public:
+    explicit GameKeyList(std::vector<std::uint64_t> keys) : listed(keys.begin(), keys.end()) {}
+    std::set<std::uint64_t> listed;
+    std::set<std::uint64_t> set;
+    int refused = 0;
+    std::optional<proto::FlagEntry> read(coop::host::FlagKey key) override {
+        if (!listed.contains(key.key)) {
+            return std::nullopt;
+        }
+        return proto::FlagEntry(key, proto::FlagKind::boolean, set.contains(key.key) ? 1u : 0u);
+    }
+    bool write(const proto::FlagEntry& e) override {
+        if (!listed.contains(e.key.key)) {
+            ++refused;
+            return false;
+        }
+        set.insert(e.key.key);
+        return true;
+    }
+};
 // Key64 flags; the first `refuse` writes fail (the game's queue busy, issue 175).
 class BusyKeyStore final : public coop::host::FlagStore {
 public:
     std::map<std::uint64_t, std::uint32_t> keys;
     int refuse = 0;
     int writes = 0;
+    bool last_refused = false;
+    bool busy(coop::host::FlagKey) override { return last_refused; }  // a refusal here is the queue being full
     std::optional<proto::FlagEntry> read(coop::host::FlagKey key) override {
         const auto it = keys.find(key.key);
         if (it == keys.end()) {
@@ -3757,6 +3786,7 @@ public:
     }
     bool write(const proto::FlagEntry& e) override {
         ++writes;
+        last_refused = refuse > 0;
         if (refuse > 0) {
             --refuse;
             return false;
@@ -3776,7 +3806,7 @@ TEST_CASE("world: a made token's key write the game refuses is tried again (revi
         const std::string line = CoopWorld::WriteTokenKeys(game, {kPlacement, 0});
         CHECK(line.find("2 of its 2 keys written (0 were set)") != std::string::npos);
         CHECK(game.keys[kPlacement] == 1);
-        CHECK(game.keys[kPlacement + 2] == 1);
+        CHECK(game.keys[coop::host::gold_skulltula_twin(kPlacement)] == 1);
         CHECK(CoopWorld::TakeTokenKeys().empty());
     }
     SUBCASE("refused three times: queued again until both keys are set") {
@@ -3795,7 +3825,7 @@ TEST_CASE("world: a made token's key write the game refuses is tried again (revi
             }
         }
         CHECK(game.keys[kPlacement] == 1);
-        CHECK(game.keys[kPlacement + 2] == 1);
+        CHECK(game.keys[coop::host::gold_skulltula_twin(kPlacement)] == 1);
         CHECK(frames == 3);  // frame 1: both refused; frame 2: one refused, one written; frame 3: the last
         REQUIRE(lines.size() == 2);  // the first refusal and the end, no line for the silent retry
         CHECK(lines[0].find("refused: trying again") != std::string::npos);
@@ -3825,6 +3855,57 @@ TEST_CASE("world: a made token's key write the game refuses is tried again (revi
         CHECK(line.find("1 of its 2 keys written (1 were set)") != std::string::npos);
         CHECK(game.writes == 1);
     }
+    SUBCASE("a key the game does not have is named once, never asked again (fix-token-key-refused-0143)") {
+        // The game's own key list has only the placement: the twin cannot be read and its queue has room.
+        GameKeyList game({kPlacement});
+        CoopWorld::QueueTokenKeys(kPlacement);
+        auto jobs = CoopWorld::TakeTokenKeys();
+        REQUIRE(jobs.size() == 1);
+        const std::string line = CoopWorld::WriteTokenKeys(game, jobs[0]);
+        CHECK(line.find("1 of its 2 keys written (0 were set), key ") != std::string::npos);
+        CHECK(line.find("is not in the game's key list") != std::string::npos);
+        CHECK(CoopWorld::TakeTokenKeys().empty());  // no retry
+        CHECK(game.set.count(kPlacement) == 1);
+    }
+}
+
+TEST_CASE("world: a made token sets the two keys the game's own pickup sets, for all 100 placements "
+          "(fix-token-key-refused-0143)") {
+    CoopWorld::TakeTokenKeys();
+    // The game's key list holds each placement and its twin (bit 1 flipped), as the Kakariko tree one
+    // (...fc9 and ...fcb, docs/items.md) and the player logs show: with "key + 2" every placement whose bit 1
+    // is 1 (50 of them, among them the Deku Tree's f2e27d6a27026acf and df73f3739cef466b and Zora's River's
+    // 78ae4fd90b3cfaaa) wrote 1 key and had the other refused 300 times.
+    std::vector<std::uint64_t> listed;
+    int bit1 = 0;
+    for (const std::uint64_t p : coop::host::gold_skulltula_keys()) {
+        listed.push_back(p);
+        listed.push_back(coop::host::gold_skulltula_twin(p));
+        bit1 += (p & 2u) != 0 ? 1 : 0;
+    }
+    CHECK(coop::host::gold_skulltula_keys().size() == 100);
+    CHECK(bit1 == 50);
+    GameKeyList game(listed);
+    for (const std::uint64_t p : coop::host::gold_skulltula_keys()) {
+        CAPTURE(p);
+        const std::uint64_t twin = coop::host::gold_skulltula_twin(p);
+        CHECK(twin != p);
+        CHECK_FALSE(CoopWorld::IsGoldSkulltulaKey(twin));  // no placement is another's twin
+        CHECK(CoopWorld::GoldPlacementOfKey(twin) == p);
+        CHECK(CoopWorld::GoldPlacementOfKey(p) == p);
+        const std::string line = CoopWorld::WriteTokenKeys(game, {p, 0});
+        CHECK(line.find("2 of its 2 keys written (0 were set)") != std::string::npos);
+        CHECK(game.set.count(p) == 1);
+        CHECK(game.set.count(twin) == 1);
+    }
+    CHECK(game.set.size() == 200);
+    CHECK(game.refused == 0);
+    CHECK(CoopWorld::TakeTokenKeys().empty());
+    // The three placements of the reports, named from the placement table.
+    CHECK(CoopWorld::GoldPlacementOfKey(0xf2e27d6a27026acdull) == 0xf2e27d6a27026acfull);  // InsideTheDekuTree
+    CHECK(CoopWorld::GoldPlacementOfKey(0xdf73f3739cef4669ull) == 0xdf73f3739cef466bull);  // InsideTheDekuTree
+    CHECK(CoopWorld::GoldPlacementOfKey(0x78ae4fd90b3cfaa8ull) == 0x78ae4fd90b3cfaaaull);  // ZoraRiver
+    CHECK(CoopWorld::GoldPlacementOfKey(0x6a8d9b2373d08fc9ull) == 0x6a8d9b2373d08fcbull);  // KakarikoVillage tree
 }
 
 // ------------------------------------------------- randomizer gold twins (row 484)
