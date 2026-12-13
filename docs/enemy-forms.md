@@ -131,7 +131,10 @@ them on needs no new pack. Solo and in a session alike (nothing needs Host or Jo
   He stands 0.35 m ahead of the form (along the aim while an attack plays: the enemy's attacks turn to him).
 - While a form is on, Link gets only the pause buttons (+, -), the camera stick and ZL.
 - **ZL** (lock-on): while it is held and nothing is locked, Link stands outside the form's body (the kind's radius
-  + 0.25 m, at most 2.5 m), because the lock-on looks from him (since 0.14.1).
+  + 0.25 m, at most 2.5 m), because the lock-on looks from him (since 0.14.1). The press reaches the game only once
+  he has stood out there 2 frames (at most 150 ms after it), so the game's own lock-on sees a filled target list on the
+  press; letting go of ZL reaches it at once (newer than 0.14.2). The hold's `anchor lock: zl` line says when the game
+  got ZL, Link's target list then, what the game locked (cursor, Navi, whose body) and the nearest enemy.
 
 ### Hearts
 
