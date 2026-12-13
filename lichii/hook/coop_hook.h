@@ -69,6 +69,9 @@ void SetHeld(bool held);
 // Row 341: our chat box is open with text in it (coop::protocol::status::typing): the others show a typing mark over
 // us. Any thread, lock-free; nothing with co-op off.
 void SetTyping(bool typing);
+// design-form-buttons-0143 R6: SetTyping's last value (the box open WITH text; an open empty box is not typing): the
+// forms button is not armed meanwhile. Any thread, lock-free.
+bool Typing();
 
 // What the co-op window shows: one line of text each. Empty when co-op is
 // off. Any thread.

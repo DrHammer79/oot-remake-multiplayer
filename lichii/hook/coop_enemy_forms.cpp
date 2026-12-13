@@ -13,7 +13,16 @@ namespace CoopEnemyForms {
 
 namespace {
 std::atomic<bool> g_tab_switch{false};  // forms-default-off-0140: off until the Mods tab's value says on
+std::atomic<std::uint8_t> g_opener{static_cast<std::uint8_t>(Opener::stick_l)};  // design-form-buttons-0143
 }  // namespace
+
+void SetOpener(Opener o) noexcept {
+    g_opener.store(static_cast<std::uint8_t>(o), std::memory_order_release);
+}
+
+Opener OpenerNow() noexcept {
+    return static_cast<Opener>(g_opener.load(std::memory_order_acquire));
+}
 
 void SetTabSwitch(bool on) noexcept {
     g_tab_switch.store(on, std::memory_order_release);
@@ -67,6 +76,9 @@ bool HoldToggle::Step(bool held, std::uint64_t now_ms) {
 }
 
 bool StickArmed(const ArmWorld& w) {
+    if (w.typing) {
+        return false;  // design-form-buttons-0143 R6: the chat box has text: the press (a keyboard key) is typing's
+    }
     if (w.form_on) {
         return true;
     }
@@ -82,7 +94,7 @@ bool StickArmed(const ArmWorld& w) {
     return (w.adult_ok || !w.reading_adult.value_or(false)) && w.reading_life.value_or(1) > 0;
 }
 
-StickButton::Out StickButton::Step(bool held, std::uint64_t now_ms, bool armed, bool stick_r) {
+StickButton::Out StickButton::Step(bool held, std::uint64_t now_ms, bool armed, bool other) {
     Out out;
     if (!held) {
         hold_.Reset();
@@ -99,8 +111,8 @@ StickButton::Out StickButton::Step(bool held, std::uint64_t now_ms, bool armed, 
         out.to_game = !ours_;
         return out;
     }
-    if (!game_ && !fired_ && stick_r) {
-        // R3: both sticks in is OOTRR's Spawn enemies chord; the hold is the game's (as the strip's, ui::Strip).
+    if (!game_ && !fired_ && other) {
+        // R3 / R1: both sticks in is OOTRR's Spawn enemies chord; the hold is the game's (as the strip's, ui::Strip).
         hold_.Reset();
         fired_ = true;
         ours_ = false;
@@ -116,6 +128,30 @@ StickButton::Out StickButton::Step(bool held, std::uint64_t now_ms, bool armed, 
         fired_ = out.toggle;
     }
     return out;
+}
+
+bool TapPass::Step(bool held, bool kept, bool spent, bool enabled, std::uint64_t now_ms) {
+    if (held) {
+        until_.reset();  // (the button came back: its own press now)
+        if (!down_) {
+            down_ = true;
+            given_ = spent_ = false;
+        }
+        given_ = given_ || !kept;
+        spent_ = spent_ || spent;
+        return false;
+    }
+    if (down_) {
+        down_ = false;
+        if (enabled && !given_ && !spent_) {
+            until_ = now_ms + kPulseMs;
+        }
+    }
+    if (!enabled || !until_ || now_ms >= *until_) {
+        until_.reset();
+        return false;
+    }
+    return true;
 }
 
 // design-form-move P1 (3), gate KA1: row 0's Run is gone (R1: Stalchild run = 0), so the clause pinning it went.

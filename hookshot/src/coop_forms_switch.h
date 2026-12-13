@@ -20,22 +20,29 @@ namespace CoopFormsSwitch {
 
 inline constexpr const char* kId = "oot-remake-enemy-forms";  // the folder's name and the mod's id
 inline constexpr const char* kKey = "on";
+// design-form-buttons-0143: the player's own "Forms button" (a choice, never shared: each player's, never sent,
+// coop_mods.h; not locked on a guest's page): "stick_l" (default) or "stick_r", CoopEnemyForms::OpenerOf.
+inline constexpr const char* kButtonKey = "button";
 
 // The control mod's mod.json (English only: the tab shows it as written).
 inline std::string ManifestText() {
-    return R"({
+    return R"json({
   "id": "oot-remake-enemy-forms",
   "name": "Enemy forms",
   "version": "1",
   "author": "the co-op mod",
-  "description": "Experimental. Play as the enemies you beat: hold the left stick in (keyboard: Ctrl) to pick one. Off by default. In co-op the host's switch is everyone's.",
+  "description": "Experimental. Play as the enemies you beat: hold the forms button (Forms button below: the left stick in by default, keyboard Ctrl) to pick one. Off by default. In co-op the host's switch is everyone's.",
   "coop": "everyone",
   "settings": [
     {"key": "on", "name": "Enemy forms", "type": "toggle", "shared": true,
-     "help": "Experimental. On: hold the left stick in to turn into an enemy you have beaten. In co-op the host's switch is everyone's."}
+     "help": "Experimental. On: hold the forms button to turn into an enemy you have beaten. In co-op the host's switch is everyone's."},
+    {"key": "button", "name": "Forms button", "type": "choice",
+     "choices": [{"value": "stick_l", "name": "Left stick (hold)"}, {"value": "stick_r", "name": "Right stick (hold)"}],
+     "default": "stick_l",
+     "help": "Hold it half a second to pick a form. Keyboard: the key of that stick press (Longshot's defaults: Ctrl / C). With Longshot's Sprint row on, the pad's left stick press is Sprint: pick Right stick."}
   ]
 }
-)";
+)json";
 }
 
 // Whether a setting's value turns the forms on ("1": the toggle's on).
@@ -45,7 +52,7 @@ inline bool On(const std::string& value) {
 
 // The module's start, right after Loader::Start: writes the control mod's mod.json when its text differs (then
 // Refresh), pins its row on (its own setting is the switch, as the randomizer's: row 470), and hands the value to
-// CoopEnemyForms::SetTabSwitch now and at each change (Loader::OnSetting: the player's Set, the host's value coming or
+// CoopEnemyForms::SetTabSwitch (and the Forms button to CoopEnemyForms::SetOpener, one log line) now and at each change (Loader::OnSetting: the player's Set, the host's value coming or
 // going). `log`: one line for the game's log.
 void Start(CoopMods::Loader& loader, const std::function<void(const std::string&)>& log);
 
