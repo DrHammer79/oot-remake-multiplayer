@@ -164,6 +164,10 @@ struct SessionConfig {
   // fix-net-stall-drop-0143: the same for a player whose game says it is loading (status::loading): a load may hold
   // its game's network thread, so it gets 30 s (the transport's time-out follows: transport_timeout_ms).
   std::uint64_t silence_loading_timeout_us = 30'000'000;
+  // A scene whose last player dropped (timed out, or its connection replaced by a rejoin) keeps its breaks, cut grass
+  // and kills this long: an auto-rejoin keeps the same game in the same room (5 tries over ~65 s after its own drop is
+  // seen), so its rooms are not loaded anew. A plain Leave forgets at once. 0: forgotten at once, as a leave.
+  std::uint64_t drop_keep_us = 120'000'000;
   std::uint64_t ping_interval_us = 250'000;
   // A refused connection the transport has not closed this long after the
   // REFUSED is dropped again, however much it still sends.
@@ -701,6 +705,8 @@ struct Stats {
   std::uint64_t dead_told = 0;            // a placed enemy's kill told to a game that came later
   std::uint64_t dead_respawned = 0;       // a witness's game listed a killed enemy again
   std::uint64_t dead_unkept = 0;          // a kill not kept: the scene's list was full
+  std::uint64_t drop_kept = 0;            // a scene kept after its last player dropped (drop_keep_us)
+  std::uint64_t drop_kept_forgotten = 0;  // ... forgotten at the window's end (or pushed out), nobody back in it
 
   std::uint64_t errors(protocol::Error e) const {
     return by_error[static_cast<std::size_t>(e)];
@@ -1263,6 +1269,10 @@ class Session {
                 std::uint64_t now_us);
   void forget_empty_world(const std::string& scene);
   void forget_empty_dead(const std::string& scene);
+  // A scene a player dropped from: kept until drop_kept_ says (scene_kept), even if the others walk out.
+  void keep_dropped_scene(const std::string& scene, std::uint64_t now_us);
+  void forget_dropped_scene(const std::string& scene);
+  bool scene_kept(const std::string& scene) const;
   // A placed enemy listed by game `id`: true when it is dead for that game
   // (told now, or still its dying copy); false when it is alive for it.
   bool dead_for(ConnectionId id, Connection& c, const std::string& scene,
@@ -1590,6 +1600,10 @@ class Session {
   };
   std::map<std::string, std::map<protocol::ObjectId, Dead>> dead_;
   static constexpr std::size_t kMaxDeadPerScene = 1024;
+  // Scenes whose last player dropped, and until when their breaks, grass and kills are kept for its rejoin
+  // (drop_keep_us). At most kMaxDropKept: the one ending first goes.
+  std::map<std::string, std::uint64_t> drop_kept_;
+  static constexpr std::size_t kMaxDropKept = 32;
   static constexpr std::size_t kHeldHitsMax = 16;  // per object, through the owner hold
   WorldStore world_;
   std::vector<Action> actions_;

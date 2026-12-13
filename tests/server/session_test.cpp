@@ -11687,3 +11687,139 @@ TEST_CASE("a round under a second late forgives nothing") {
   h.collect();
   CHECK(h.dropped == std::vector<ConnectionId>{1});
 }
+
+// fix-rejoin-scene-forgotten-0143: player 2, alone in a dungeon room, broke a pot, cut grass and killed an enemy,
+// then dropped. Its auto-rejoin keeps the same game in the same room (nothing loaded anew), so the room's state is
+// kept for drop_keep_us and a player who walks in later still finds it.
+namespace {
+
+struct DropHarness : Harness {
+  DropHarness() {
+    join(1, "Link", kHomePc);
+    join(2, "Zelda", kOtherPc);
+    receive(1, sample_in("Market"), kChannelPlayerSamples);
+    receive(2, sample_in("DekuTree"), kChannelPlayerSamples);
+    receive(2, broke("DekuTree", 0x11), kChannelSession);
+    receive(2, cut_at("DekuTree", 1), kChannelSession);
+    receive(2, present_in("DekuTree", {placed(7), placed(8)}), kChannelOwnership);
+    receive(2, ObjectRemove{0, placed(7), 0, RemoveReason::dead, {1, 2, 3}}, kChannelOwnership);
+    receive(2, present_in("DekuTree", {placed(8)}), kChannelOwnership);
+    clear();
+  }
+  // The clock runs on; player 1 (and the rejoiner, when given) keep talking.
+  void pass(std::uint64_t us, std::optional<ConnectionId> also = std::nullopt) {
+    for (std::uint64_t t = 0; t < us; t += 250'000) {
+      now += 250'000;
+      receive(1, Ping{now}, kChannelSession);
+      if (also) receive(*also, Ping{now}, kChannelSession);
+      session.tick(now);
+      collect();
+    }
+  }
+  // Player 1 walks into the room: what it is told about the room's past.
+  void walk_in() {
+    clear();
+    receive(1, sample_in("DekuTree"), kChannelPlayerSamples);
+    receive(1, present_in("DekuTree", {placed(7), placed(8)}), kChannelOwnership);
+  }
+  bool told_all() {
+    const auto kills = messages_to<ObjectRemove>(*this, 1);
+    return messages_to<WorldBreak>(*this, 1).size() == 1 && messages_to<GrassCut>(*this, 1).size() == 1 &&
+           kills.size() == 1 && kills[0].id == placed(7) && kills[0].reason == RemoveReason::dead;
+  }
+  bool told_none() {
+    return messages_to<WorldBreak>(*this, 1).empty() && messages_to<GrassCut>(*this, 1).empty() &&
+           messages_to<ObjectRemove>(*this, 1).empty();
+  }
+};
+
+}  // namespace
+
+TEST_CASE("a room left empty by a drop keeps its breaks, grass and kills for the rejoin and later entrants") {
+  DropHarness h;
+  const RejoinTokenBytes token = token_of(h, 2);
+  h.pass(10'250'000);  // player 2 silent: timed out
+  REQUIRE(h.session.player_count() == 1);
+  CHECK(h.session.stats().drop_kept == 1);
+  // Back by its auto-rejoin inside the window, in the same room.
+  h.pass(20'000'000);
+  rejoin_on(h, 9, "Zelda", kOtherPc, token);
+  REQUIRE(h.session.player_count() == 2);
+  h.receive(9, sample_in("DekuTree"), kChannelPlayerSamples);
+  CHECK(messages_to<WorldBreak>(h, 9).size() == 1);  // (its own game shows it already: a repeat it ignores)
+  h.receive(9, present_in("DekuTree", {placed(8)}), kChannelOwnership);
+  h.walk_in();
+  CHECK(h.told_all());
+  // The window over, nothing is forgotten while players are in the room.
+  h.pass(120'000'000, 9);
+  CHECK(h.session.stats().drop_kept_forgotten == 0);
+  h.receive(1, sample_in("Market"), kChannelPlayerSamples);
+  h.receive(9, sample_in("Market"), kChannelPlayerSamples);  // both walk out: the games load it anew
+  h.walk_in();
+  CHECK(h.told_none());
+}
+
+TEST_CASE("a rejoin that replaces its quiet connection keeps the room too, and a later entrant is told") {
+  DropHarness h;
+  h.pass(1'500'000);  // quiet long enough for a takeover, not yet timed out
+  rejoin_on(h, 9, "Zelda", kOtherPc, token_of(h, 2));
+  REQUIRE(h.session.stats().rejoined == 1);
+  CHECK(h.session.stats().drop_kept == 1);
+  h.receive(9, sample_in("Market"), kChannelPlayerSamples);  // the rejoiner came back elsewhere
+  h.walk_in();
+  CHECK(h.told_all());
+}
+
+TEST_CASE("a dropped player's room stays kept when the others in it walk out before the rejoin") {
+  DropHarness h;
+  h.receive(1, sample_in("DekuTree"), kChannelPlayerSamples);  // player 1 is in the room too when player 2 drops
+  h.pass(10'250'000);
+  REQUIRE(h.session.player_count() == 1);
+  CHECK(h.session.stats().drop_kept == 1);
+  h.receive(1, sample_in("Market"), kChannelPlayerSamples);  // walks out: player 2's game still shows the room
+  h.walk_in();
+  CHECK(h.told_all());
+  h.receive(1, sample_in("Market"), kChannelPlayerSamples);
+  h.pass(120'000'000);  // nobody back in the window: forgotten
+  CHECK(h.session.stats().drop_kept_forgotten == 1);
+  h.walk_in();
+  CHECK(h.told_none());
+}
+
+TEST_CASE("a plain leave still forgets the empty room at once") {
+  DropHarness h;
+  h.session.disconnected(2, h.now);  // its game closed the connection: a leave
+  h.collect();
+  CHECK(h.session.stats().drop_kept == 0);
+  h.walk_in();
+  CHECK(h.told_none());
+}
+
+TEST_CASE("a dropped player's room is forgotten when nobody comes back in the window") {
+  DropHarness h;
+  h.pass(10'250'000);
+  REQUIRE(h.session.player_count() == 1);
+  h.pass(119'000'000);
+  CHECK(h.session.stats().drop_kept_forgotten == 0);
+  h.pass(1'500'000);
+  CHECK(h.session.stats().drop_kept_forgotten == 1);
+  h.walk_in();
+  CHECK(h.told_none());
+}
+
+TEST_CASE("drop_keep_us 0 forgets a dropped player's room at once, as a leave") {
+  SessionConfig off;
+  off.drop_keep_us = 0;
+  Harness h(off);
+  h.join(1, "Link", kHomePc);
+  h.join(2, "Zelda", kOtherPc);
+  h.receive(2, sample_in("DekuTree"), kChannelPlayerSamples);
+  h.receive(2, broke("DekuTree", 0x11), kChannelSession);
+  h.now += 6'000'000;
+  h.session.disconnected(2, h.now);  // silent long enough: timed out
+  h.collect();
+  CHECK(h.session.stats().drop_kept == 0);
+  h.clear();
+  h.receive(1, sample_in("DekuTree"), kChannelPlayerSamples);
+  CHECK(messages_to<WorldBreak>(h, 1).empty());
+}
