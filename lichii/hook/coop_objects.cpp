@@ -7930,6 +7930,12 @@ private:
 #endif
             break;
         }
+        // fix-false-lost-lines-0143 (row 990): our copy's life already is the owner's (an actor dead or going away
+        // here, 0 and 0): nothing differs, so nothing was lost (LifeChangeLost).
+        const bool lost = LifeChangeLost(ask);
+        if (w.heal && !lost) {
+            return;  // (already raised to it)
+        }
         if (w.heal) {
             LOG_INFO(Core, "coop: objects: share raise {:#x} '{}': not taken by its game's Life step: its life stays {} "
                            "(old owner's {})",
@@ -7941,6 +7947,9 @@ private:
                            "did not take it (or there is none: patch 0007): nothing written",
                      w.address, NameOf(w.address));
             return;  // a test kill or a boss hit goes only through the game's own step, never a write of ours
+        }
+        if (ask.native && !lost) {
+            return;  // (no line: a dead copy can be asked each share; never a write of ours)
         }
         if (ask.native) {
             // (no Life step here, or it could not take it: the hit is lost; never a write of ours)

@@ -1988,6 +1988,36 @@ TEST_CASE("objects: a killing hit given after the wait that its game takes is sa
     CHECK(All<proto::ObjectRemove>(Tick(sync, 3800 * kMs, {})).empty());
 }
 
+TEST_CASE("objects: LifeChangeLost: a life already the owner's is no loss (fix-false-lost-lines-0143)") {
+    using CoopObjects::LifeAsk;
+    using CoopObjects::LifeChangeLost;
+    using CoopObjects::LifeRoute;
+    using CoopObjects::RouteLife;
+    // Row 990: an enemy (a name we cannot read: '?') already dead here, the owner's life 0 too, no Life step.
+    LifeAsk a;
+    a.native = true;
+    a.life = 0;
+    a.old = 0;
+    CHECK(RouteLife(a).route == LifeRoute::lost);  // still never written ...
+    CHECK_FALSE(LifeChangeLost(a));                // ... but nothing was lost
+    a.hurt = 2;                                    // a hurt to a life it already has
+    CHECK_FALSE(LifeChangeLost(a));
+    a.old = 3;                                     // a real difference stays a loss
+    CHECK(LifeChangeLost(a));
+    a.old = -1;                                    // unread: a loss, as before
+    a.life = -1;
+    CHECK(LifeChangeLost(a));
+    LifeAsk heal;                                  // a raise to the life it has: nothing to take
+    heal.native = true;
+    heal.heal = true;
+    heal.life = 4;
+    heal.old = 4;
+    CHECK(RouteLife(heal).route == LifeRoute::lost);
+    CHECK_FALSE(LifeChangeLost(heal));
+    heal.old = 2;
+    CHECK(LifeChangeLost(heal));
+}
+
 TEST_CASE("objects: RouteLife: an enemy goes only through its game's own steps, else it is lost") {
     using CoopObjects::LifeAsk;
     using CoopObjects::LifeRoute;
