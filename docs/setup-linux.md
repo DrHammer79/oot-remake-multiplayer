@@ -133,6 +133,7 @@ The terminal says what happened and what to do. Common ones:
 | "too old (glibc ...)" | Your Linux is older than 2022: update it. |
 | "Missing on this PC: curl" | Install it (`sudo apt install curl`, `sudo dnf install curl`, `sudo pacman -S curl`). |
 | The download or build stopped | Start again: it goes on from where it stopped. |
+| You want another game file, or Squadala off this PC | `bash Tools/choose-game-file.sh` lists the `.nup` files on this PC and builds from the one you pick. `bash Tools/uninstall-squadala.sh` removes Squadala's folder (`~/.local/share/squadala`, or where `SQUADALA_HOME` put it) and its menu entry; it asks first, Enter keeps your saves, and your own Longshot is not touched. Then delete the kit folder (and remove its non-Steam entry in Steam, if you added one). |
 | The game looks like plain Longshot: no Multiplayer tab, no Host or Join | That game was not started by the kit. Start `start-squadala.sh` (or the **Squadala** entry in your menu or in Steam), not Longshot, its launcher or its Steam entry, and not a `squadala-builder-...` file (release pages up to 0.14.0 list them; from 0.14.1 they sit on a separate "not for players" release; the kit says so when it finds one in Downloads, Desktop, Documents or your home folder; delete it). Co-op lives only in `~/.local/share/squadala`. |
 | The title shows only New Game (or Continue) and Options: no **Multiplayer** row | The puppet pack (it adds that row) was not made. Kits up to 0.14.0 made it with your python3, which on SteamOS and most Linux systems has no `zstandard` package, so it failed. Update to 0.14.1 or newer (it uses Longshot's builder Python), or install `zstandard` (`pip install --user zstandard`, or your distro's `python3-zstandard`) and run `bash start-squadala.sh --pack` from a terminal. Until then press **−** on the title (**View** on a Steam Deck) for the Multiplayer tab. |
 | "This game had no co-op" or "Co-op did not load" | The kit checks each game's log after it closes. Send `bash start-squadala.sh --logs` with a problem report. |
@@ -178,7 +179,7 @@ A newer kit has a tidy folder, like the Windows kit: four things at the top.
 |---|---|
 | `start-squadala.sh` | The one file you start. |
 | `collect-logs.sh` | Packs the logs into one zip to send with a problem report. |
-| `Tools/` | `README.txt` (the short version of this page), `revert.sh` (above), Uninstall/Reinstall Character Select. |
+| `Tools/` | `README.txt` (the short version of this page), `revert.sh` (above), `choose-game-file.sh` and `uninstall-squadala.sh` ("If something goes wrong"), Uninstall/Reinstall Character Select. |
 | `Squadala files/` | Everything else: the kit's `scripts/`, `data/`, `VERSION.txt`, `MANIFEST.txt` and `previous/` (the paths below are inside it). |
 
 An older kit (flat folder) has everything at the top: `start-squadala.sh`, `README.txt`, `revert.sh`, the Character Select scripts, `scripts/`, `data/`. Updating it to a tidy kit moves your files into `Squadala files/` for you (saves, settings, `data/coop-options.ini`, the built game, logs and any file of your own the kit did not put there stay yours; a file of your own at the top stays at the top). The menu entry follows. If an update or start stops half-way, the next start finishes the move. Unzipping a new kit over an old folder is fine too: the next start tidies it.
@@ -192,7 +193,7 @@ An older kit (flat folder) has everything at the top: `start-squadala.sh`, `READ
 | `data/longshot/` | The Longshot release co-op is built on, our patches and the co-op module (`hookshot_coop.so`). |
 | `data/logs/` | The build log and the kit's own logs. |
 
-To remove everything: delete the folder, and `~/.local/share/applications/oot-coop.desktop`.
+To remove everything: `bash Tools/uninstall-squadala.sh` (Squadala's folder in your home and the menu entry; an older kit with its game in `data/game/`: only the menu entry), then delete the kit folder.
 
 ## How it works (for the curious)
 
