@@ -1669,6 +1669,175 @@ TEST_CASE("a killed build restarted on the same PC takes its old place after 1 s
   CHECK(h.session.player_count() == 3);
 }
 
+// fix-rejoin-stale-save-0143: a game that drops and comes back by itself plays on (its join is a stay,
+// coop_auto_rejoin.h AfterJoined), so it asks for no save. A host's save load while it was away is made up to it:
+// the table as the host's FLAG_RESET (after the snapshot), the load's BOSS_ALIVE, and a SAVE_ASK in its name.
+namespace {
+// Host Link (connection 1, another PC); Zelda (2, kHomePc) goes quiet and comes back on connection 9.
+void zelda_drops(Harness& h) {
+  h.join(1, "Link", kOtherPc);
+  h.join(2, "Zelda", kHomePc);
+  h.receive(1, FlagState{0, {flag(5, 1), flag(6, 1)}}, kChannelProgress);
+  h.now += 1'500'000;   // Zelda quiet past rejoin_stale_us; the host talks
+  h.receive(1, Ping{h.now}, kChannelSession);
+}
+}  // namespace
+
+TEST_CASE("rejoin after a host's save load: the rejoiner gets that load, the host is asked for its save") {
+  Harness h;
+  zelda_drops(h);
+  h.receive(1, FlagReset{0, {flag(5, 0)}}, kChannelProgress);   // the host loads an older save: flag 5 back to 0
+  h.receive(1, BossAlive{0, 0x03e0, 0x0020}, kChannelProgress);
+  h.clear();
+  auto msgs = rejoin_on(h, 9, "Zelda", kHomePc, token_of(h, 2));
+  REQUIRE(!msgs.empty());
+  REQUIRE(std::get_if<Welcome>(&msgs[0].message) != nullptr);
+  CHECK(h.session.player_number(9) == std::optional<std::uint8_t>{2});
+  // The snapshot first, then the load as the host's FLAG_RESET (the whole table, 0s included), then BOSS_ALIVE.
+  const auto resets = messages_of<FlagReset>(h, 9);
+  REQUIRE(resets.size() == 1);
+  CHECK(resets[0].player_number == 1);
+  CHECK(resets[0].flags.size() == 2);
+  CHECK(std::find(resets[0].flags.begin(), resets[0].flags.end(), flag(5, 0)) != resets[0].flags.end());
+  CHECK(messages_of<BossAlive>(h, 9) == std::vector<BossAlive>{BossAlive{1, 0x03e0, 0x0020}});
+  std::size_t snapshot_at = 0, reset_at = 0;
+  for (std::size_t i = 0; i < msgs.size(); ++i) {
+    if (std::holds_alternative<FlagSnapshot>(msgs[i].message)) snapshot_at = i;
+    if (std::holds_alternative<FlagReset>(msgs[i].message)) {
+      reset_at = i;
+      CHECK(msgs[i].channel == kChannelProgress);
+    }
+  }
+  CHECK(snapshot_at < reset_at);
+  // The host's save, asked in the rejoiner's name (as Resync from host asks).
+  CHECK(messages_of<SaveAsk>(h, 1) == std::vector<SaveAsk>{SaveAsk{2}});
+  CHECK(h.session.stats().rejoin_load_resyncs == 1);
+  // Nobody else is sent the load again.
+  CHECK(messages_of<FlagReset>(h, 1).empty());
+}
+
+TEST_CASE("rejoin after a host load and a boss beaten since: BOSS_ALIVE has it beaten, its death after the reset") {
+  // fix-rejoin-stale-save-0143 round 2: the rejoiner's game keeps the boss the group beat after the load.
+  Harness h;
+  zelda_drops(h);
+  h.receive(1, FlagReset{0, {flag(5, 0)}}, kChannelProgress);   // the host loads a save: Gohma (0) and 1 alive
+  h.receive(1, BossAlive{0, 0x0003, 0x0003}, kChannelProgress);
+  h.receive(1, BossScene{0, "InsideTheDekuTree", 0, BossSceneKind::outro_start, {}}, kChannelSession);  // beaten again
+  h.clear();
+  auto msgs = rejoin_on(h, 9, "Zelda", kHomePc, token_of(h, 2));
+  CHECK(messages_of<BossAlive>(h, 9) == std::vector<BossAlive>{BossAlive{1, 0x0003, 0x0002}});
+  std::size_t reset_at = msgs.size(), death_at = msgs.size();
+  for (std::size_t i = 0; i < msgs.size(); ++i) {
+    if (std::holds_alternative<FlagReset>(msgs[i].message) && reset_at == msgs.size()) reset_at = i;
+    if (const auto* d = std::get_if<BossScene>(&msgs[i].message); d && d->boss == 0 && d->kind == BossSceneKind::outro_end) {
+      death_at = i;
+    }
+  }
+  REQUIRE(reset_at < msgs.size());
+  REQUIRE(death_at < msgs.size());
+  CHECK(reset_at < death_at);   // told after the load it missed: its game keeps it (Record::MarkReset)
+  // The players in during the load are sent nothing again.
+  CHECK(messages_of<BossAlive>(h, 1).empty());
+}
+
+TEST_CASE("rejoin after a kept host load (row 360, no FLAG_RESET): the host's save is asked for it, nothing reset") {
+  Harness h;
+  zelda_drops(h);
+  SavePart part;
+  part.to_player = 0;   // every guest: the host's save for its load
+  part.transfer_id = 7;
+  part.reason = SaveReason::host_load;
+  part.total_size = 3;
+  part.crc32 = 0x1234;
+  part.data = {1, 2, 3};
+  h.receive(1, part, kChannelSession);
+  h.clear();
+  rejoin_on(h, 9, "Zelda", kHomePc, token_of(h, 2));
+  CHECK(messages_of<FlagReset>(h, 9).empty());
+  CHECK(messages_of<BossAlive>(h, 9).empty());
+  CHECK(messages_of<SaveAsk>(h, 1) == std::vector<SaveAsk>{SaveAsk{2}});
+  CHECK(h.session.stats().rejoin_load_resyncs == 1);
+}
+
+TEST_CASE("rejoin after the host sent its save to one asker only: nothing made up") {
+  Harness h;
+  zelda_drops(h);
+  SavePart part;
+  part.to_player = 2;
+  part.transfer_id = 7;
+  part.reason = SaveReason::join;   // an asker's save, not a load
+  part.total_size = 3;
+  part.crc32 = 0x1234;
+  part.data = {1, 2, 3};
+  h.receive(1, part, kChannelSession);
+  h.clear();
+  rejoin_on(h, 9, "Zelda", kHomePc, token_of(h, 2));
+  CHECK(messages_of<SaveAsk>(h, 1).empty());
+  CHECK(h.session.stats().rejoin_load_resyncs == 0);
+}
+
+TEST_CASE("rejoin with no host load while away: a stay as before, nothing made up") {
+  Harness h;
+  h.join(1, "Link", kOtherPc);
+  h.join(2, "Zelda", kHomePc);
+  h.receive(1, FlagReset{0, {flag(5, 0)}}, kChannelProgress);   // a load long before the drop
+  h.now += 5'000'000;
+  h.receive(2, Ping{h.now}, kChannelSession);
+  h.now += 1'500'000;
+  h.receive(1, Ping{h.now}, kChannelSession);
+  h.clear();
+  auto msgs = rejoin_on(h, 9, "Zelda", kHomePc, token_of(h, 2));
+  REQUIRE(!msgs.empty());
+  CHECK(messages_of<FlagSnapshot>(h, 9).size() == 1);
+  CHECK(messages_of<FlagReset>(h, 9).empty());
+  CHECK(messages_of<BossAlive>(h, 9).empty());
+  CHECK(messages_of<SaveAsk>(h, 1).empty());
+  CHECK(h.session.stats().rejoin_load_resyncs == 0);
+}
+
+TEST_CASE("rejoin after a timeout and a host load: the token is kept, the load made up once") {
+  Harness h;
+  zelda_drops(h);
+  // Zelda's connection times out; the host goes on and loads a save.
+  h.session.disconnected(2, h.now + 10'000'000);
+  h.now += 10'000'000;
+  h.receive(1, FlagReset{0, {flag(6, 0)}}, kChannelProgress);
+  h.clear();
+  const RejoinTokenBytes token = token_of(h, 2);
+  rejoin_on(h, 9, "Zelda", kHomePc, token);
+  CHECK(messages_of<FlagReset>(h, 9).size() == 1);
+  CHECK(messages_of<BossAlive>(h, 9).empty());   // (this load's BOSS_ALIVE not in yet: it goes to Zelda as to all)
+  CHECK(messages_of<SaveAsk>(h, 1) == std::vector<SaveAsk>{SaveAsk{2}});
+  // A new connection showing the same old token again gets nothing more: that token was spent.
+  h.session.disconnected(9, h.now);
+  h.clear();
+  rejoin_on(h, 10, "Zelda", kHomePc, token);
+  CHECK(messages_of<FlagReset>(h, 10).empty());
+  CHECK(messages_of<SaveAsk>(h, 1).empty());
+}
+
+TEST_CASE("rejoin after a host load in race mode: each game its own save, nothing made up") {
+  Harness h;
+  zelda_drops(h);
+  h.receive(1, ModSettings{0, {{"coop", "race", "on"}}}, kChannelSession);
+  h.receive(1, FlagReset{0, {flag(5, 0)}}, kChannelProgress);
+  h.clear();
+  rejoin_on(h, 9, "Zelda", kHomePc, token_of(h, 2));
+  CHECK(messages_of<FlagReset>(h, 9).empty());
+  CHECK(messages_of<SaveAsk>(h, 1).empty());
+  CHECK(h.session.stats().rejoin_load_resyncs == 0);
+}
+
+TEST_CASE("a new join (no token) after a host load is not given the load: it takes the host's save itself") {
+  Harness h;
+  zelda_drops(h);
+  h.receive(1, FlagReset{0, {flag(5, 0)}}, kChannelProgress);
+  h.clear();
+  h.join(3, "Saria", kOtherPc);
+  CHECK(messages_of<FlagReset>(h, 3).empty());
+  CHECK(messages_of<SaveAsk>(h, 1).empty());
+}
+
 TEST_CASE("a rejoining host hands over as on any leave, alone it hosts again with the table") {
   Harness h;
   h.join(1, "Link", kHomePc);

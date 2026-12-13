@@ -956,6 +956,12 @@ SkipResult LastSkip() {
 }
 
 void OnEvent(const coop::net::Event& event) {
+    // fix-rejoin-stale-save-0143 round 2: the host's save load came in (FLAG_RESET, client.cpp EventKind::flag_reset);
+    // the deaths told after it are after that load, so the frame's clear for it (ForgetFights) keeps them (a
+    // rejoiner is told them right after the load it missed).
+    if (event.kind == coop::net::EventKind::flag_reset) {
+        CoopBossBeaten::TheRecord().MarkReset();
+    }
     if (event.kind == coop::net::EventKind::message) {
         TheGlue().sync.Receive(event.message);
         TheGlue().scenes.Receive(event.message);
@@ -988,14 +994,14 @@ void OnEvent(const coop::net::Event& event) {
     }
 }
 
-void ForgetFights() {
+void ForgetFights(bool guest) {
     Glue& g = TheGlue();
     g.sync.Reset();
     g.scenes.Reset();
     CoopBossScenes::RefusedDeaths().store(0, std::memory_order_release);
     g.readiness.Reset();
     g.max_life_cap.reset();
-    CoopBossBeaten::TheRecord().Clear();  // bosses beaten after that save are alive again (G2, as #52)
+    CoopBossBeaten::TheRecord().Clear(guest);  // bosses beaten after that save are alive again (G2, as #52)
     {
         std::lock_guard lock(watch_mutex);
         TheWatch().Forget();  // bsc-watch: those fights' tallies end without a line
