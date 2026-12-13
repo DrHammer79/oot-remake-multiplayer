@@ -66,8 +66,9 @@ inline constexpr std::uint64_t kAutoLoadMs = 180000;
 // Trial of Courage (design-rogue-core P0, 'trial'): the same presses for the run file (or, back from a run, the story
 // save) once the folder SetTrial asked for is mounted (CoopSave::TrialFolderReady); no session is needed or waited for.
 void LoadHostSaveOnTitle(bool test = false, bool trial = false);
-// The presses that load it run now (coop_auto_press.h): the game's menu mouse neither points nor clicks
-// (hos_coop_menu_mouse_held, Longshot patch 0030). Any thread.
+// One of co-op's runs presses the game's menu for the player now (coop_nav_lock.h: the title's load, the way back to
+// the title, F6's run, the Characters hop): the game's menu mouse neither points nor clicks (hos_coop_menu_mouse_held,
+// Longshot patch 0030). Any thread.
 bool MenuMouseHeld();   // (test: no session; the save as it is (LICHII_COOP_TEST_TO_TITLE))
 // The title waits for the host's save (Longshot patch 0028's hold, hos_coop_title_hold).
 bool SaveWaitWaiting();
