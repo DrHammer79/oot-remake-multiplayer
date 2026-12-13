@@ -33,7 +33,8 @@ $script:ProblemContext = 'warning: coop: the game was not started with Start Squ
     'coop: host: refused a connection, reason 6\b|too many wrong join passwords from one address: it is turned away for \d+ s\s*$|' +
     'coop: host: UPnP: could not remove the forward of UDP port \d+: remove it in the router''s page|' +
     'coop: pause world: the map change event \S+ is refused while the world runs under a menu|' +
-    'coop: scene flow: the map change event \S+ is refused: the way back to the title has pressed Title Screen'
+    'coop: scene flow: the map change event \S+ is refused: the way back to the title has pressed Title Screen|' +
+    'coop: cutscene: our game started \S+: not sent \((?:a part of a gift scene|the game has no event setting of that name|it changes the player''s own things|it turns a room of each game''s own)'
 $script:ProblemPair = 'coop: puppet: P\d+: request 0x\w+ in handle slot 0x\w+ timed out before it gave an actor'
 $script:ProblemPairNeeds = 'its create timed out'
 # CENSUS lines (flag census, design-flag-census-0142): the flags the game wrote that no list of ours has. Never a problem
