@@ -112,7 +112,9 @@ Entry::Out Entry::Step(const In& in) {
     if (!in.here) {
         return End(Outcome::left, false);
     }
-    if (in.door_found == false || (!in.door_found && in.now_us - at_ >= kFindUs)) {
+    // Only before the first ask: the last look may be from before we stood here (a room not loaded yet), so a door
+    // unread or not seen gets kFindUs; once asked, the ask's own answer or timeout decides.
+    if (state_ == State::standing && !in.door_found.value_or(false) && in.now_us - at_ >= kFindUs) {
         return End(Outcome::no_door, true);
     }
     Out out;

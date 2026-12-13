@@ -180,6 +180,10 @@ TEST_CASE("boss door: the entry's rules") {
         start(0);
         in.door_found = false;
         in.now_us = 400'000;
+        const Entry::Out early = e.Step(in);  // a stale look (room not loaded yet): not given up at once
+        CHECK_FALSE(early.ask);
+        CHECK_FALSE(early.outcome);
+        in.now_us = CoopBossDoor::kFindUs;
         const Entry::Out out = e.Step(in);
         CHECK_FALSE(out.ask);
         CHECK(out.outcome == Outcome::no_door);
@@ -311,9 +315,16 @@ TEST_CASE("boss door: solo (no fight known) and far away: nothing, switched off:
 
 TEST_CASE("boss door: the requester's own ask is never dropped as played (the flag may be another game's)") {
     CoopLiveEvents::Requester own;
-    own.WantOwn(kDoorEvent, 0x1234);
+    own.WantOwn(kDoorEvent, kJabu, 0, CoopBossDoor::kAnswerUs, 0x1234);
     own.Expire(kJabu, 1'000'000, [](const std::string&) { return true; });
     CHECK(own.Waiting() == 1);
+    // Bound to its scene and age: a given-up ask is never asked later elsewhere.
+    own.Expire(kJabu, CoopBossDoor::kAnswerUs, [](const std::string&) { return false; });
+    CHECK(own.Waiting() == 0);
+    CoopLiveEvents::Requester moved;
+    moved.WantOwn(kDoorEvent, kJabu, 0, CoopBossDoor::kAnswerUs, 0x1234);
+    moved.Expire("Field", 1'000'000, [](const std::string&) { return false; });
+    CHECK(moved.Waiting() == 0);
     CoopLiveEvents::Requester shared;
     shared.WantWith(kDoorEvent, {}, 0x1234);
     shared.Expire(kJabu, 1'000'000, [](const std::string&) { return true; });

@@ -272,8 +272,10 @@ public:
     void WantWith(std::string name, std::vector<Arg> args, std::uint64_t starter);
     // design-boss-door-entry-0142: a boss door's own event for our game alone, with `starter` linked (our Link or
     // the door): asked even when HavePlayedEvent.<name> is set (that flag may be another game's, through the shared
-    // flags; a door entry is per player and never the shared played-event path). Scene and age rules as WantWith.
-    void WantOwn(std::string name, std::uint64_t starter);
+    // flags; a door entry is per player and never the shared played-event path). Bound to its scene and dropped after
+    // `max_age_us` (Expire), so an ask its door entry gave up on is never asked later elsewhere with a stale starter.
+    void WantOwn(std::string name, std::string scene, std::uint64_t at_us, std::uint64_t max_age_us,
+                 std::uint64_t starter);
     // deku-switches-b (0.10.1 playtest, Deku Tree): a room gimmick event started by our room's own asker. The room
     // graph acts on the asker's outputs, not on the event: the compass room's lifts rise from
     // `EventRequestActor.EventBool` (IsOn <- OR(EventBool, flag AND plate)), the slingshot ladder falls from it, the web
