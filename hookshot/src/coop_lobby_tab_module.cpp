@@ -84,10 +84,15 @@ std::vector<CoopChatHistory::Msg> ChatMsgs(const CoopLobby::Seen& seen) {
             m.text = CoopI18n::Tr(l.text);
         } else {
             const CoopNativeUi::Said said = CoopNativeUi::SplitSpeaker(l.text);
-            m.self = said.speaker == "you";
-            m.speaker = m.self ? CoopI18n::Tr("You") : said.speaker;
+            // (P3: a private line keeps its mark on the name row: "Saria -> you", "You -> Saria")
+            constexpr std::string_view kOwnWhisper = "you -> ";
+            m.self = said.speaker == "you" || said.speaker.rfind(kOwnWhisper, 0) == 0;
+            m.speaker = said.speaker == "you" ? CoopI18n::Tr("You")
+                        : m.self             ? CoopI18n::Tr("You") + " -> " + said.speaker.substr(kOwnWhisper.size())
+                                             : said.speaker;
             m.text = said.text;
-            m.tint = CoopMenuTint::Player(number_of(said.speaker));
+            // (the speaker's colour by the line's sender number, review-design 9; else by the name)
+            m.tint = CoopMenuTint::Player(l.sender != 0 ? l.sender : number_of(said.speaker));
         }
         out.push_back(std::move(m));
     }
@@ -139,6 +144,7 @@ Lobby Read(int max_players) {
         l.asking = CoopLobby::Asking();   // (the Let in page: the oldest first, as the chat's /allow takes them)
     }
     l.chat = ChatMsgs(seen);
+    l.whisper_targets = CoopHook::WhisperTargets();   // (P3: the Chat page's To row)
     l.chat_seen_ms = CoopChatHistory::SeenMs();
     const auto rows = CoopHook::PlayerList();
     for (const auto& s : seen.players) {
@@ -207,8 +213,10 @@ void Carry(std::optional<Request> r) {
     case Request::Kind::kOwnMute: CoopLobby::SetOwnMute(r->player, r->what, r->on); break;
     case Request::Kind::kTeleport: CoopHook::SendChat("/teleport " + r->name); break;
     case Request::Kind::kSay: {
-        const bool sent = CoopHook::SendChat(r->name);
-        LOG_INFO(Core, "coop: lobby tab: said in the chat{}", sent ? "" : " (not sent)");
+        // (P3: the To row's player gets it as a private line; a command typed there is still a command)
+        const bool whisper = r->player != 0 && !r->name.empty() && r->name[0] != '/';
+        const bool sent = whisper ? CoopHook::SendWhisper(r->player, r->name) : CoopHook::SendChat(r->name);
+        LOG_INFO(Core, "coop: lobby tab: said in the chat{}{}", whisper ? " (a private line)" : "", sent ? "" : " (not sent)");
         break;
     }
     case Request::Kind::kAllow:

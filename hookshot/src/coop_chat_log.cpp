@@ -46,7 +46,7 @@ int PartState(CoopPartyHud::Game& game, std::uint64_t part) {
     return part != 0 && ReadValue(game, part + kLayoutState, s) ? s : -1;
 }
 
-std::string RowPart(std::size_t i) { return "Pa_CoopChatText_" + std::to_string(i); }
+std::string RowPart(std::size_t i) { return i < kRows ? "Pa_CoopChatText_" + std::to_string(i) : "Pa_CoopChatInput_0"; }
 
 // Every copy coop_chat.py adds (its names()), for the boot line.
 std::vector<std::string> AllParts() {
@@ -104,6 +104,53 @@ std::vector<Row> Plan(const std::deque<Line>& lines, std::uint64_t now_ms, const
         }
     }
     return out;
+}
+
+Route RouteOf(const ui::ChatIn& line, bool talk_mode, bool log_mode) {
+    Route r;
+    if (line.notice) {
+        r.banner = true;
+    } else if (!log_mode || (line.whisper && !line.mine)) {
+        (talk_mode ? r.talk : r.banner) = true;
+    } else {
+        r.log = true;
+    }
+    return r;
+}
+
+std::string TalkText(std::string_view text, bool whisper) {
+    const std::size_t colon = text.find(": ");
+    if (!whisper || colon == std::string_view::npos) return std::string(text);
+    const std::string_view head = text.substr(0, colon), said = text.substr(colon + 2);
+    const std::size_t arrow = head.find(" -> ");
+    if (arrow == std::string_view::npos) return std::string(text);
+    const std::string_view from = head.substr(0, arrow), to = head.substr(arrow + 4);
+    std::string out(from);
+    out += ": ";
+    if (to != "you") out.append("(to ").append(to).append(") ");
+    out += said;
+    return out;
+}
+
+Row TypingRow(std::string_view to, std::string_view typed, bool failed, std::string_view not_sent, std::uint32_t colour) {
+    const std::string head = ui::Clean(to, 64) + ": ";
+    const std::string tail = failed ? "_ " + ui::Clean(not_sent, 64) : "_";   // (the caret: the font's own underscore)
+    std::string text = ui::Clean(typed, kTypedBytes);   // (all of it: its end is what shows)
+    if (ui::Width(head + text + tail) > kRowWidth) {
+        // The end of what is typed, where the caret is: "..." and as much as fits before it.
+        std::size_t from = 0;
+        while (from < text.size() && ui::Width(head + "..." + text.substr(from) + tail) > kRowWidth) {
+            ++from;
+            while (from < text.size() && (static_cast<unsigned char>(text[from]) & 0xC0) == 0x80) ++from;
+        }
+        text = "..." + text.substr(from);
+    }
+    Row row;
+    row.text = CoopPartyHud::FitLabel(head + text + tail, kRoom);   // (a "(not sent)" longer than the room is cut)
+    row.colour = failed ? ui::kFailedColour : colour;
+    row.x = RowX(row.text);
+    row.y = kTypingY;
+    return row;
 }
 
 void Intake::Update(const std::vector<ui::ChatIn>& in, std::uint64_t now_ms, const Take& take) {
@@ -318,7 +365,7 @@ void Log::Bind(CoopPartyHud::Game& game, std::uint64_t screen, std::vector<std::
     if (scroll_.pane != 0) ReadValue(game, scroll_.pane + hud::kPartLayout, scroll_.part);
     thumb_ = PathPane(game, layout_, "Pa_CoopChatScroll_0/P_ScrollBar_00", nullptr);
     if (thumb_ != 0) game.Read(thumb_ + hud::kPaneXY, thumb_at_.data(), sizeof(float) * 2);   // (its x kept)
-    for (std::size_t i = 0; i < kRows; ++i) {
+    for (std::size_t i = 0; i < kPanes; ++i) {
         Pane& p = rows_[i];
         p.pane = PathPane(game, layout_, RowPart(i), nullptr);
         if (p.pane != 0) ReadValue(game, p.pane + hud::kPartLayout, p.part);
@@ -462,7 +509,7 @@ void Log::SetPart(CoopPartyHud::Game& game, Pane& p, bool want, const std::array
 }
 
 void Log::Step(CoopPartyHud::Game& game, const std::vector<Row>& rows, const Box& box, std::uint64_t now_ms,
-               std::vector<std::string>* log) {
+               std::vector<std::string>* log, const Row* typing) {
     (void)now_ms;
     ++steps_;
     const std::uint64_t screen = ui::ChatLogScreen(game);
@@ -480,7 +527,7 @@ void Log::Step(CoopPartyHud::Game& game, const std::vector<Row>& rows, const Box
         Bind(game, screen, log);
         open_ = false;
     }
-    if (rows.empty() && !box.backing && !box.scroll) {
+    if (rows.empty() && typing == nullptr && !box.backing && !box.scroll) {
         if (open_) {   // (every row at alpha 0 first; the screen closed the step after, so its last calc drew nothing)
             bool dark = true;
             for (Pane* p : {&bg_, &scroll_}) {
@@ -530,6 +577,8 @@ void Log::Step(CoopPartyHud::Game& game, const std::vector<Row>& rows, const Box
         if (i < rows.size()) SetRow(game, i, rows[i]);
         else Hide(game, rows_[i]);
     }
+    if (typing != nullptr) SetRow(game, kInput, *typing);
+    else Hide(game, rows_[kInput]);
     if (state == ui::addr::kStateOpen) {
         SayParts(game, log);
         OpenParts(game, log);
