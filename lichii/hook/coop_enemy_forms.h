@@ -846,6 +846,85 @@ private:
     std::uint64_t frames_ = 0;
 };
 
+// fix-form-drift-rest-0144 (rows 1131 1138 1139; was the game file's private Drift, design-forms-0433 F4): the body
+// moving with no stick and no move (log only: "form loco: DRIFT"). Stepped once a frame with whether the form is busy
+// (the stick held, a move playing, a world verb in the slot (a hit reaction, Fall, Land), the form just made or put
+// by a place move, a step over the body-speed jump), its ground speed (m/s) and its height change this frame (m).
+// The game's own motion is not a drift: a busy frame or a height change over kAirDyM (in the air, a hop's landing)
+// starts a settle window, and only frames after kSettleFrames quiet ones count (a walk's own stop, a move's or a
+// knock-back's tail, the body pushed clear of what it was made in). True ONCE when the body has gone over kSpeed for
+// kFrames counted frames in a row.
+class Drift {
+public:
+    static constexpr float kSpeed = 0.15f;              // m/s (design-forms-487 R1 (7))
+    static constexpr std::uint64_t kFrames = 10;        // in a row, after the settle window
+    static constexpr std::uint64_t kSettleFrames = 20;  // quiet frames that never count (about 1/3 s)
+    static constexpr float kAirDyM = 0.005f;            // a frame's height change over this: in the air / landing
+    std::uint64_t run = 0;
+    bool said = false;  // once per drift (again after it stops)
+    void Reset() {
+        run = 0;
+        said = false;
+        quiet_ = 0;
+    }
+    static bool Air(float dy_m) { return !(std::fabs(dy_m) <= kAirDyM); }  // (not a number: not known still)
+    bool Step(bool busy, float speed_mps, float dy_m) {
+        if (busy || Air(dy_m)) {
+            Reset();
+            return false;
+        }
+        ++quiet_;
+        if (quiet_ <= kSettleFrames || !(speed_mps > kSpeed)) {
+            run = 0;
+            said = false;
+            return false;
+        }
+        ++run;
+        if (run >= kFrames && !said) {
+            said = true;
+            return true;
+        }
+        return false;
+    }
+
+private:
+    std::uint64_t quiet_ = 0;
+};
+
+// fix-form-drift-rest-0144: the DRIFT line's cause guess from its readings (log only). slope: the body's height
+// changed by kSlopeDyM or more over the run; own speed: it goes along its facing (within kAlongDeg: a walk's or a
+// move's speed left on the body); Link's push: it goes away from our hidden Link (heading within kAwayDeg of the
+// bearing opposite his mean offset) while he is within kLinkNearM; else something outside (a floor, a hit).
+enum class DriftCause : std::uint8_t { slope, own_speed, link_push, outside };
+inline constexpr float kSlopeDyM = 0.03f;
+inline constexpr float kAlongDeg = 30.0f;
+inline constexpr float kAwayDeg = 45.0f;
+inline constexpr float kLinkNearM = 0.6f;
+// The smaller angle between two compass angles, degrees (0..180).
+inline float CompassGap(float a, float b) {
+    float d = std::fmod(std::fabs(a - b), 360.0f);
+    return d > 180.0f ? 360.0f - d : d;
+}
+inline DriftCause GuessDrift(std::optional<float> heading, std::optional<float> facing,
+                             std::optional<float> link_off_m, std::optional<float> link_bearing, float dy_m) {
+    if (std::fabs(dy_m) >= kSlopeDyM) return DriftCause::slope;
+    if (heading && link_off_m && link_bearing && *link_off_m <= kLinkNearM &&
+        CompassGap(*heading, *link_bearing + 180.0f) <= kAwayDeg) {
+        return DriftCause::link_push;
+    }
+    if (heading && facing && CompassGap(*heading, *facing) <= kAlongDeg) return DriftCause::own_speed;
+    return DriftCause::outside;
+}
+inline const char* DriftCauseName(DriftCause c) {
+    switch (c) {
+        case DriftCause::slope: return "slope";
+        case DriftCause::own_speed: return "own speed";
+        case DriftCause::link_push: return "Link's push";
+        case DriftCause::outside: return "outside push";
+    }
+    return "?";
+}
+
 // design-form-move P1 (2): the player's stick length, 0..1, from the pad's raw stick (`full`: its full deflection,
 // CoopEnemyFormsGame pad::kStickMax). Not a number or no full: 0.
 float StickLength(std::int32_t x, std::int32_t y, float full);
