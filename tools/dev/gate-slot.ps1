@@ -6,6 +6,7 @@
 # for the whole gate. Windows closes the handle when the process ends in any way (exit, throw, Stop-Process, a killed
 # console), so a slot of a dead gate is free at once: the next gate just opens it (the pid line in it is only info).
 # Others read the holder line (pid, worktree, sha, since) to print who holds the slots while they wait.
+# A waiter says so every 60 s and gives up after 30 min: it then runs without a slot, small (gate.ps1: pytools -j 1).
 # <dir> = $env:COOP_GATE_SLOT_DIR or <OOT REMAKE>\gate-slots.
 
 function Get-GateSlotCount {
@@ -29,11 +30,12 @@ function Get-GateSlotHolders([string]$Dir, [int]$Count) {
     return ,$out
 }
 
-function Enter-GateSlot([string]$Dir, [int]$Count, [string]$What, [int]$PollMs = 1000) {
-    # Blocks until a slot is free; returns @{ Stream; Slot; Count; WaitS }. Prints one line when it has to wait and one
-    # when it starts. The caller keeps .Stream open for the gate and disposes it at the end (Exit-GateSlot).
+function Enter-GateSlot([string]$Dir, [int]$Count, [string]$What, [int]$PollMs = 1000, [double]$SayEverySec = 60, [double]$GiveUpSec = 1800) {
+    # Blocks until a slot is free; returns @{ Stream; Slot; Count; WaitS; GaveUp }. Prints a line when it has to wait,
+    # again every $SayEverySec, and one when it starts. The caller keeps .Stream open for the gate and disposes it at
+    # the end (Exit-GateSlot). After $GiveUpSec it returns GaveUp with no slot (Stream $null, Slot 0).
     New-Item -ItemType Directory -Force $Dir | Out-Null
-    $sw = [Diagnostics.Stopwatch]::StartNew(); $said = $false
+    $sw = [Diagnostics.Stopwatch]::StartNew(); $nextSay = 0.0
     $rnd = New-Object Random($PID)
     while ($true) {
         foreach ($k in (1..$Count | Sort-Object { $rnd.Next() })) {
@@ -44,12 +46,17 @@ function Enter-GateSlot([string]$Dir, [int]$Count, [string]$What, [int]$PollMs =
             $s.SetLength(0); $b = [Text.Encoding]::UTF8.GetBytes($line); $s.Write($b, 0, $b.Length); $s.Flush()
             $wait = [math]::Round($sw.Elapsed.TotalSeconds, 1)
             Write-Host ("gate: machine slot {0}/{1} taken (pid {2}, {3}) after {4} s wait" -f $k, $Count, $PID, $What, $wait)
-            return @{ Stream = $s; Slot = $k; Count = $Count; WaitS = $wait }
+            return @{ Stream = $s; Slot = $k; Count = $Count; WaitS = $wait; GaveUp = $false }
         }
-        if (-not $said) {
+        $waited = $sw.Elapsed.TotalSeconds
+        if ($waited -ge $GiveUpSec) {
+            Write-Host ("gate: no machine slot after {0:0} s, pid {1} ({2}) runs without one, one python step at a time" -f $waited, $PID, $What)
+            return @{ Stream = $null; Slot = 0; Count = $Count; WaitS = [math]::Round($waited, 1); GaveUp = $true }
+        }
+        if ($waited -ge $nextSay) {
             $h = Get-GateSlotHolders $Dir $Count
             Write-Host ("gate: all {0} machine slots busy, pid {1} ({2}) waits [{3}] (COOP_GATE_SLOTS={0})" -f $Count, $PID, $What, ($h -join '; '))
-            $said = $true
+            $nextSay = $waited + $SayEverySec
         }
         Start-Sleep -Milliseconds ($PollMs + $rnd.Next(0, 500))
     }

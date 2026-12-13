@@ -32,7 +32,7 @@ try {
     $t = [Diagnostics.Stopwatch]::StartNew()
     $hev = Join-Path $root 'holder.ev'
     while (-not ((Test-Path $hev) -and (Get-Content $hev | Where-Object { $_ -like 'holder start*' }))) { if ($t.Elapsed.TotalSeconds -gt 60) { throw 'holder never took a slot' }; Start-Sleep -Milliseconds 100 }
-    $procs = @(1..6 | ForEach-Object { Launch "g$_" 2500 })
+    $procs = @(1..6 | ForEach-Object { Launch "g$_" 8000 })
     Start-Sleep -Seconds 3
     $held = Get-GateSlotHolders $dir 3
     Check (($held | Where-Object { $_ -match 'holder' }).Count -eq 1) "a waiter can read who holds the slots: $($held -join ' | ')"
@@ -52,6 +52,13 @@ try {
     Check (@($outs | Where-Object { $_ -match 'all 3 machine slots busy, pid \d+ \(g\d\) waits \[slot' }).Count -ge 3) 'each waiter printed one wait line naming the holders'
     Check (@($outs | Where-Object { ([regex]::Matches($_, 'machine slots busy')).Count -gt 1 }).Count -eq 0) 'no waiter printed its wait line twice'
     Check (@($outs | Where-Object { $_ -match 'machine slot \d/3 taken \(pid \d+, g\d\)' }).Count -eq 6) 'each fake gate printed its start line'
+    # all slots held: a waiter repeats its line, then gives up without a slot
+    $mine = Enter-GateSlot $dir 1 'keeper' 100
+    $r = @(Enter-GateSlot $dir 1 'late' 100 1 3 6>&1)
+    $late = $r[-1]; $said = @($r | Where-Object { "$_" -match 'machine slots busy' }).Count
+    Check ($late.GaveUp -and -not $late.Stream -and $late.WaitS -ge 3) "gives up without a slot after the limit (waited $($late.WaitS) s)"
+    Check ($said -ge 2) "repeats the wait line while it waits ($said lines)"
+    Exit-GateSlot $late; Exit-GateSlot $mine
     $env:COOP_GATE_SLOTS = 'junk'; Check ((Get-GateSlotCount) -eq 3) 'bad COOP_GATE_SLOTS falls back to 3'
     $env:COOP_GATE_SLOTS = '5'; Check ((Get-GateSlotCount) -eq 5) 'COOP_GATE_SLOTS=5 gives 5'
     $c = Get-GateWorkerCap 3; Check ($c -ge 2 -and $c -le 8) "worker cap $c within 2..8 ($([Environment]::ProcessorCount) threads, 3 slots)"
