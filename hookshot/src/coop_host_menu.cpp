@@ -671,7 +671,8 @@ int Menu::Join(const HosCoopJoinOptions* o) {
         return 1;
     }
     // A plain address: this game connects there itself.
-    // The name lookup needs the sockets started (WSAStartup on Windows).
+    // The name lookup needs the sockets started (WSAStartup on Windows). It blocks (~2.7 s for a name no PC has):
+    // CoopPause's Join looks a name up on its own thread first and gives this an address (rows 1046, 980, 833).
     std::optional<nat::Addr> where;
     if (enet_initialize() == 0) {
         where = nat::resolve(target, coop::protocol::kDefaultPort);
@@ -1018,6 +1019,16 @@ int Menu::SetPassword(const char* password) {
     }
     new_password_ = text;
     return 1;
+}
+
+int Menu::Refuse(const std::string& why, int problem) {
+    std::lock_guard calls(calls_);
+    if (Busy("join")) {
+        return 0;
+    }
+    StopThread();
+    Fail(why, problem);
+    return 0;
 }
 
 void Menu::Leave() {
