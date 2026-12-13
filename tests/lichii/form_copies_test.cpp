@@ -1148,10 +1148,12 @@ TEST_CASE("form copy reactions: on the wire as a move, the copy asks it once, in
     asks = copy.Frame(moves, 40, at, Facing(0));
     REQUIRE(asks.size() == 1);
     CHECK(asks[0].move.action.verb == 40);
-    // A reaction after a walk is never passed over as a late walk.
+    // A reaction is a move that plays: a late walk before it is skipped (the reaction goes at once), a walk after it
+    // waits for it, and it is never passed over.
     const auto pick = Copies::ToAsk({proto::FormMove{5, Act(1), ""}, proto::FormMove{6, hit, ""}}, 4);
     REQUIRE(pick);
-    CHECK(pick->seq == 5);
+    CHECK(pick->seq == 6);
+    CHECK(Copies::ToAsk({proto::FormMove{5, hit, ""}, proto::FormMove{6, Act(1), ""}}, 4)->seq == 5);
     CHECK(Copies::ToAsk({proto::FormMove{5, Act(1), ""}, proto::FormMove{6, hit, ""}}, 5)->seq == 6);
     // A walk that was repeated is not asked over a reaction in the slot.
     const std::optional<proto::FormMove> walk = proto::FormMove{7, Act(1), ""};
