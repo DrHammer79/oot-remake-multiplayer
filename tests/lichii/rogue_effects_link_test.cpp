@@ -75,9 +75,9 @@ TEST_CASE("rogue link: arming, levels and what the upgrades make of the numbers"
     const rl::Mods m = l.mods();
     CHECK(m.fortitude_pct == 55);
     CHECK(m.haste_permille == 850);
-    CHECK(m.bloom_extra == 2);
-    CHECK(m.bloom_permille == 900);
-    CHECK(m.MakePermille() == 765);
+    CHECK(m.bloom_extra == 3);        // the balance sheet's bloom (appendix A5 kBloomAdd / kBloomTimer)
+    CHECK(m.bloom_permille == 850);
+    CHECK(m.MakePermille() == 722);  // 850 x 850 / 1000
     CHECK(m.Cooldown(10000) == 8500);
     CHECK(m.vessel_quarters == 24);
     CHECK(m.font_pct == 3);

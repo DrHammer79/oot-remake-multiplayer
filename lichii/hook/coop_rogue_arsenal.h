@@ -39,7 +39,8 @@ inline constexpr int kMaxLevel = 5;
 using Levels = std::array<std::uint32_t, kMaxLevel>;
 
 // Appendix A1: {id, kind, max_level, block, actor or key, cooldown_ms[5], count[5], radius_dm[5], pct[5], partner_a,
-// partner_b, ages, proven}.
+// partner_b, ages, proven} plus each phase's own fields below. Tables fill a Row BY FIELD NAME only (.id = ...,
+// .pct = ...): two phases once added fields at the same place and positional rows shifted into each other's columns.
 struct Row {
     std::string_view id;
     std::string_view name;  // shown to players (English; through coop_i18n once a screen shows it)
@@ -77,20 +78,26 @@ struct Row {
 };
 
 // Appendix A2. P0a: bomb_bloom only ("a bomb flower's blast opens at the nearest enemy": MAKE Item_Bomb + set_off,
-// L1 -> L5 5.0/1/100, 4.5/1/125, 4.0/2/125, 3.5/2/150, 3.0/3/175, both ages, facts 1-3).
+// both ages, facts 1-3). L1 -> L5 5.0/1/150, 4.75/1/200, 4.25/1/250, 3.75/2/150, 3.5/2/200: the balance sheet's levels
+// (appendix A5, tests/lichii/rogue_balance_test.cpp kSheet). The bomb's 2-life hit is rounded to whole life per hit
+// (CoopRogueEffects::Scaled), so the percents are whole hits: 3, 4, 5, then 2 bombs of 3 and of 4; every level adds
+// 10-45 % to the row's damage; where the count rises each bomb takes a smaller percent.
 // P0b trial rows (appendix A2, cooldown s / count / pct by level):
 //   megaton_tremor: MAKE PlayerShockWave at Link's feet; 4.0/1/100, 3.6/1/130, 3.2/1/160, 2.8/2/160, 2.4/2/200
 //                   (2 = a second ring 0.4 s later); fact 11, N1.
-//   dins_ember:     MAKE ExpandFireField on Link; 9.0/1/100, 8.0/1/125, 7.0/1/150, 6.0/1/175, 5.0/1/200; fact 12,
+//   dins_ember:     MAKE ExpandFireField on Link; 9.0/1/67, 8.0/1/83, 7.0/1/100, 6.0/1/117, 5.5/1/133 (sheet); fact 12,
 //                   N1 (its KEY DinTrigger cast flash is P1a's key block).
 //   nut_burst:      MAKE Item_DekuNut x count in a ring 2 m out; 7.0/1, 6.5/2, 6.0/3, 5.5/4, 5.0/5 (stun only: pct
 //                   100 throughout); fact 14, N2. CHOICE (P0b builder): made 1 m up, so it falls and lands.
-//   chu_pack:       MAKE Item_Bombchu facing the nearest enemy; 8.0/1/100, 7.0/1/125, 6.0/2/125, 5.5/2/150,
-//                   5.0/3/150; fact 14, N2.
+//   chu_pack:       MAKE Item_Bombchu facing the nearest enemy; 8.0/1/300, 7.0/1/350, 6.0/2/200, 5.5/2/250,
+//                   5.0/3/200 (sheet); fact 14, N2.
+// Numbers marked (sheet) are appendix A5's balance sheet (tests/lichii/rogue_balance_test.cpp kSheet): where the
+// appendix A2 / A3 number failed an A5 assert, the sheet's number is the one; Might and Haste pass as the appendix
+// has them. Nayru's Ward and Kokiri Bloom below are the sheet's too (appendix ward failed assert 4, bloom assert 1).
 inline constexpr std::array kRows{
     Row{.id = "bomb_bloom", .name = "Bomb Bloom", .kind = Kind::weapon, .max_level = kMaxLevel, .block = Block::make,
-        .thing = "Item_Bomb", .set_off = true, .cooldown_ms = Levels{5000, 4500, 4000, 3500, 3000},
-        .count = Levels{1, 1, 2, 2, 3}, .radius_dm = Levels{0, 0, 0, 0, 0}, .pct = Levels{100, 125, 125, 150, 175},
+        .thing = "Item_Bomb", .set_off = true, .cooldown_ms = Levels{5000, 4750, 4250, 3750, 3500},
+        .count = Levels{1, 1, 1, 2, 2}, .radius_dm = Levels{0, 0, 0, 0, 0}, .pct = Levels{150, 200, 250, 150, 200},
         .ages = Ages::both, .live = true, .proof = "facts 1-3"},
     Row{.id = "megaton_tremor", .name = "Megaton Tremor", .kind = Kind::weapon, .max_level = kMaxLevel,
         .block = Block::make, .thing = "PlayerShockWave", .cooldown_ms = Levels{4000, 3600, 3200, 2800, 2400},
@@ -98,8 +105,8 @@ inline constexpr std::array kRows{
         .ages = Ages::both, .live = false, .proof = "fact 11, N1 (P0b)", .aim = Aim::at_link, .stagger_ms = 400,
         .trial = true},
     Row{.id = "dins_ember", .name = "Din's Ember", .kind = Kind::weapon, .max_level = kMaxLevel, .block = Block::make,
-        .thing = "ExpandFireField", .cooldown_ms = Levels{9000, 8000, 7000, 6000, 5000},
-        .count = Levels{1, 1, 1, 1, 1}, .radius_dm = Levels{0, 0, 0, 0, 0}, .pct = Levels{100, 125, 150, 175, 200},
+        .thing = "ExpandFireField", .cooldown_ms = Levels{9000, 8000, 7000, 6000, 5500},
+        .count = Levels{1, 1, 1, 1, 1}, .radius_dm = Levels{0, 0, 0, 0, 0}, .pct = Levels{67, 83, 100, 117, 133},
         .ages = Ages::both, .live = false, .proof = "facts 12-13, N1 (P0b)", .aim = Aim::at_link, .trial = true},
     Row{.id = "nut_burst", .name = "Nut Burst", .kind = Kind::weapon, .max_level = kMaxLevel, .block = Block::make,
         .thing = "Item_DekuNut", .cooldown_ms = Levels{7000, 6500, 6000, 5500, 5000}, .count = Levels{1, 2, 3, 4, 5},
@@ -107,13 +114,13 @@ inline constexpr std::array kRows{
         .proof = "fact 14, N2 (P0b)", .aim = Aim::ring, .lift_dm = 10, .trial = true},
     Row{.id = "chu_pack", .name = "Chu Pack", .kind = Kind::weapon, .max_level = kMaxLevel, .block = Block::make,
         .thing = "Item_Bombchu", .cooldown_ms = Levels{8000, 7000, 6000, 5500, 5000}, .count = Levels{1, 1, 2, 2, 3},
-        .radius_dm = Levels{0, 0, 0, 0, 0}, .pct = Levels{100, 125, 125, 150, 150}, .ages = Ages::both, .live = false,
+        .radius_dm = Levels{0, 0, 0, 0, 0}, .pct = Levels{300, 350, 200, 250, 200}, .ages = Ages::both, .live = false,
         .proof = "fact 14, N2 (P0b)", .aim = Aim::toward_foe, .trial = true},
     // P1a (build-rogue-arsenal-p1a): appendix A2 abilities that are Link-side (key + scale + vitals) ...
     Row{.id = "nayrus_ward", .name = "Nayru's Ward", .kind = Kind::ability, .max_level = kMaxLevel,
-        .block = Block::key, .thing = "NayruLove", .cooldown_ms = Levels{14000, 13000, 12000, 11000, 10000},
+        .block = Block::key, .thing = "NayruLove", .cooldown_ms = Levels{14000, 13500, 13000, 12500, 12000},
         .pct = Levels{0, 0, 0, 0, 0}, .ages = Ages::both, .live = true, .proof = "facts 6-8",
-        .amount = Levels{2000, 2500, 3000, 3500, 4000}},
+        .amount = Levels{2000, 2250, 2500, 2750, 3000}},
     Row{.id = "fairys_favor", .name = "Fairy's Favor", .kind = Kind::ability, .max_level = kMaxLevel,
         .block = Block::vitals, .thing = "Healing_HP", .cooldown_ms = Levels{12000, 10000, 10000, 8000, 8000},
         .ages = Ages::both, .live = true, .proof = "facts 6, 7, 10", .amount = Levels{1, 1, 2, 2, 3}},
@@ -124,8 +131,8 @@ inline constexpr std::array kRows{
     Row{.id = "might", .name = "Goron's Might", .kind = Kind::upgrade, .max_level = kMaxLevel, .block = Block::scale,
         .pct = Levels{115, 130, 150, 170, 200}, .ages = Ages::both, .live = true, .proof = "fact 8, N3"},
     Row{.id = "bloom", .name = "Kokiri Bloom", .kind = Kind::upgrade, .max_level = kMaxLevel, .block = Block::scale,
-        .count = Levels{0, 1, 1, 2, 2}, .ages = Ages::both, .live = true, .proof = "facts 1, 5",
-        .amount = Levels{1000, 1000, 950, 950, 900}},
+        .count = Levels{1, 1, 2, 2, 3}, .ages = Ages::both, .live = true, .proof = "facts 1, 5",
+        .amount = Levels{1000, 950, 950, 900, 850}},
     Row{.id = "haste", .name = "Zora's Haste", .kind = Kind::upgrade, .max_level = kMaxLevel, .block = Block::scale,
         .ages = Ages::both, .live = true, .proof = "pure rule", .amount = Levels{920, 850, 780, 720, 650}},
     Row{.id = "heart_vessel", .name = "Heart Vessel", .kind = Kind::upgrade, .max_level = kMaxLevel,
@@ -158,7 +165,9 @@ constexpr std::uint32_t At(const Row& row, const Levels& levels, int level) {
 }
 
 // The table's own rules: unique ids, levels 1..5 (combo 1), a make row names its actor, a timed row has a cooldown
-// that never grows with the level and a count that never shrinks, a combo names two partners in the table.
+// that never grows with the level, a count that never shrinks and a whole fire (count x pct) that never shrinks
+// (a level that adds actors may give each a smaller percent, balance sheet appendix A5), a combo names two partners
+// in the table.
 constexpr bool RowOk(const Row& r) {
     if (r.id.empty() || r.name.empty() || r.max_level < 1 || r.max_level > kMaxLevel) {
         return false;
@@ -179,7 +188,7 @@ constexpr bool RowOk(const Row& r) {
             return false;
         }
         if (l > 1 && (r.cooldown_ms[i] > r.cooldown_ms[i - 1] || r.count[i] < r.count[i - 1] ||
-                      r.pct[i] < r.pct[i - 1])) {
+                      r.count[i] * r.pct[i] < r.count[i - 1] * r.pct[i - 1])) {
             return false;
         }
     }
