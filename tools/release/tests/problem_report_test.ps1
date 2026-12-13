@@ -490,6 +490,19 @@ $log24 = New-Log 'filter24_real_log.txt' 'bbbb2424bbbb2424bbbb2424bbbb2424' ($ct
 $r24 = New-ProblemReport @($log24) $s24 (Join-Path $tmp 'f24real') '' 'Testuser' 'TESTPC-01'
 Check ($null -ne $r24) 'filter-24: a real problem beside them makes a report'
 
+# filter-25 (0144): the form gauge's self-heal note is routine, a knock replaced from the same address is context
+$heal25 = '[hos host] coop: enemy form: form gauge: the containers are stuck (gauge 12 of 48, shown 12 of 48, a form on): the game''s refresh asked'
+$knock25 = '[hos host] coop: host: refused a connection, reason 9: Mido''s knock was replaced by a new one from the same address'
+Check ((Get-ProblemKind $heal25) -eq '') 'filter-25: the form gauge self-heal note is routine'
+Check ((Get-ProblemKind $knock25) -eq 'context') 'filter-25: a replaced knock is context'
+foreach ($l in @(
+    '[hos host] warning: coop: enemy form: form gauge: STILL FOUGHT: 3 refreshes (another intake takes the pair)',
+    '[hos host] coop: host: refused a connection, reason 9: the host did not like it'
+)) { Check ((Get-ProblemKind $l) -eq 'problem') "filter-25 problem: $l" }
+$s25 = @{ choice = 'on'; runs = @(); sent = [ordered]@{} }
+$log25 = New-Log 'filter25_log.txt' 'cccc2525cccc2525cccc2525cccc2525' @($heal25, $knock25)
+Check ($null -eq (New-ProblemReport @($log25) $s25 (Join-Path $tmp 'f25') '' 'Testuser' 'TESTPC-01')) 'filter-25: these lines alone make no report'
+
 # filter-23 (0143): a map change event refused on purpose (under a menu, on the way to the title) is context
 $ctx23 = @(
     '[hos ModuleSystemWorker2] coop: pause world: the map change event Dm_SY_BancChangeGo is refused while the world runs under a menu (asked again once the menu shuts; said 8 times at most)',
