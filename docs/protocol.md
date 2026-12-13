@@ -606,7 +606,7 @@ One cut of the field grass the foliage module draws (no actor; [world.md](world.
 - Sent once for each cut the sender's game makes; a cut it made for another player is not sent back.
 - A game in the same scene makes the same cut; any other drops it.
 - The server takes the cut's scene as the sender's scene, keeps the cut in that scene's list (at most 512, the oldest go first) and relays it to the other players in that scene, with the sender's number in the player field. A cut the scene's list already has (position and radius the same, bit for bit) is neither kept again nor relayed.
-- A player whose scene changes to one with a list (its `PLAYER_SAMPLE` scene, `OBJECT_PRESENT` or a cut of its own), a late joiner too, gets every cut in it, oldest first. A scene's list is forgotten when no player is in it any more: the grass grows back in a game that loads the scene again, so the cuts end with the last game that still shows them.
+- A player whose scene changes to one with a list (its `PLAYER_SAMPLE` scene, `OBJECT_PRESENT` or a cut of its own), a late joiner too, gets every cut in it, oldest first. A scene's list is forgotten when no player is in it any more: the grass grows back in a game that loads the scene again, so the cuts end with the last game that still shows them. A scene whose last player dropped (timed out, or its connection replaced by its own rejoin) keeps its cuts, breaks and kills for 120 s (`drop_keep_us`, at most 32 such scenes): an auto-rejoin keeps that game in the room, nothing loaded anew, so a player who walks in later still finds them. A plain leave forgets at once.
 
 ### Shared world objects (`WORLD_BREAK`, `WORLD_MOVE`, `WORLD_PLACE`)
 
