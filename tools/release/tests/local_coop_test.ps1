@@ -7,6 +7,7 @@
 $ErrorActionPreference = 'Stop'
 $release = Split-Path -Parent $PSScriptRoot
 $scripts = Join-Path $release 'kit\scripts'
+$env:KIT_FREE_MEMORY_GB = '999'   # (a CI runner short of memory must not fill the problem line)
 . (Join-Path $scripts 'local-coop.ps1')
 
 $failed = 0

@@ -255,6 +255,11 @@ bool MuteOurLink(std::uint64_t user, std::string_view name);
 // The emit wrap's phase 0 while our form is on (any game thread): true = answer the call (x0 = 0, the game's function
 // not run). Reads the asset's name only on our sound user (the OwnOnly test). Counts each answer for the form's line.
 bool AnswerFormEmit(std::uint64_t user, std::uint64_t asset_cell, const Read& read);
+// design-form-swap-effect-0143: the form swap effect's own block (CoopFormSwapEffect::Starter, the game's malloc): an
+// emit whose asset cell is in it is our own swap swirl / sound on our Link, never answered by the form mute above and
+// never caught for LINK_EFFECT / LINK_SOUND (each other game plays its own on our Link copy). 0 size: none yet.
+void SetSwapBlock(std::uint64_t block, std::uint64_t size);
+bool InSwapBlock(std::uint64_t asset_cell);
 // The emits answered since the form began (reset by a new form body).
 std::uint64_t FormEmitsAnswered();
 // An actor's sound link user [[[actor + 0x270] + 0x68] + 0x78] (0: none).

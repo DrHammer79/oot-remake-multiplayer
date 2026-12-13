@@ -109,6 +109,7 @@ add_executable(coop_tests
   lichii/scrub_sale_test.cpp
   lichii/shop_sale_test.cpp
   lichii/chests_test.cpp
+  lichii/bean_spots_test.cpp
   lichii/colors_test.cpp
   lichii/status_test.cpp
   lichii/dungeon_test.cpp
@@ -117,6 +118,7 @@ add_executable(coop_tests
   lichii/door_seen_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_door_seen.cpp
   lichii/actor_events_test.cpp
   lichii/mem_probe_test.cpp
+  lichii/body_count_test.cpp
   lichii/quest_test.cpp
   lichii/story_test.cpp
   lichii/carpenters_test.cpp
@@ -253,6 +255,7 @@ add_executable(coop_tests
   lichii/voice_test.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_puppet_sound.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_link_sound.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_form_swap_effect.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_puppet_flame.cpp
   lichii/puppet_flame_test.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_pickups.cpp
@@ -315,6 +318,7 @@ target_sources(coop_tests PRIVATE hookshot/module_test.cpp hookshot/draw_test.cp
   hookshot/chat_log_view_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_chat_log.cpp
   hookshot/window_brand_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_window_brand.cpp
   hookshot/local_pace_test.cpp
+  hookshot/scene_flow_test.cpp
   hookshot/kit_restart_test.cpp
   hookshot/title_menu_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_title_menu.cpp
   hookshot/pause_menu_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_pause_menu.cpp

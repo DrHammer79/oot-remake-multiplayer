@@ -24,6 +24,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <map>
 #include <optional>
@@ -74,6 +75,16 @@ inline bool HasBsa(std::string_view actor) { return actor != kSpiritActor; }
 // forms and are drawn as copies, whatever the switch: with it off, which is the default, the Villain's Link stayed
 // drawn under the fairy).
 inline constexpr bool CopiesOn(bool forms_switch, bool hv_on) { return forms_switch || hv_on; }
+// fix-hv-link-never-shown-0143 (row 942, phase V2 other screens): the players whose Link copy is hidden here. `by_copies`:
+// Copies::HideLinkOf (a live form copy, or the bridge). With Heroes vs Villains on, every Villain (`villains`, from the
+// side book: SIDE_STATE) too, whatever their copy's state: before, a Villain's Link copy was drawn on each arrival and
+// late join until their fairy or form copy was made (Copies::Delay), and for good when it was never made. Mode off:
+// `by_copies` only (unchanged).
+inline std::set<std::uint8_t> HideLinkWithSides(std::set<std::uint8_t> by_copies, bool hv_on,
+                                                const std::set<std::uint8_t>& villains) {
+    if (hv_on) by_copies.insert(villains.begin(), villains.end());
+    return by_copies;
+}
 // R6 (2026-12-09): the players whose tag and map mark count their copy as live. A player in HideLinkOf (`formed`) has
 // their Link copy hidden, so it is not in CoopPuppet::LivePuppets (`live`), yet they are shown here as their form's copy
 // (an enemy, or a Villain's spirit fairy): without this their name tag was dropped as "no live copy" (row 352).
@@ -130,6 +141,42 @@ HoldStep HoldDelete(Hold& h, bool delete_wanted, const RiderView& rider);
 // (coop_enemy_forms_game.cpp WorldVerb: Land 32, Fall 33, InterruptSmallHit, InterruptDie). Every other own ask of a
 // copy is answered as taken and never runs: only the sender's moves move it.
 bool WorldVerb(std::int32_t verb);
+
+// fix-form-copy-reactions-0143: the form's own reactions reach the others' copies. The game asks them on our form
+// itself (OnRequest leaves every LeftToGame verb to it), never our pad, so they were never among the moves taken
+// (FORM_MOVES): a hit, flinch, knock-down, freeze or death on our form showed nothing on the copy until it went.
+// Now each one the form's main slot takes is one more move in the same FORM_MOVES list (no new type, protocol as
+// is) and the copy asks it once, in order. Sent: every Interrupt* verb (CoopEnemyFormsGame::kInterruptVerbs) but the
+// restraint rides (44 / 45 / 127: they need the other body, the grab's own path carries those). Never Land / Fall: the
+// copy is placed every frame with no world contact (layer mask 0), so a sent Fall would have no ground to end on.
+bool SentReaction(std::int32_t verb);
+// The game's world-verb asks of our form as OnRequest counts them: (count << 32) | the newest asked verb.
+inline constexpr std::uint64_t PackAsk(std::uint32_t count, std::int32_t verb) {
+    return (std::uint64_t{count} << 32) | static_cast<std::uint32_t>(verb);
+}
+// Once a frame the form's main slot is read (its verb: slot), after it the asks so far (asks, PackAsk: the game's
+// ask runs our OnRequest before it stores the slot, so the ask that put a verb there is already counted). left:
+// the kind leaves that verb to the game (CoopEnemyFormsGame::LeftToGame, so InterruptDrown only for a kind that
+// drowns). The reaction to send now, once: the slot entered a SentReaction verb, or the game asked the verb the slot
+// holds again (a second hit of the same reaction). Nothing after InterruptDie (the death is the form's last move).
+class Reactions {
+public:
+    std::optional<std::int32_t> Step(std::int32_t slot, bool left, std::uint64_t asks);
+    void Reset() { *this = Reactions{}; }
+
+private:
+    std::optional<std::int32_t> last_;
+    std::uint64_t asks_ = 0;
+    bool died_ = false;
+};
+// fix-form-copy-reactions-0143, PvP on: a hit on their Foe copy (their hit body here) already shows on it here: the
+// game's own reaction to our strike, or ReplayOnCopy's for another player's (the copy's own SmallHit ask, left to the
+// game: WorldVerb). The form's reaction to that same hit comes back in FORM_MOVES a round trip later; asked too, the
+// Foe would flinch twice. So a sent hit reaction is skipped on a Foe whose own reaction ran within kFoeOwnReactionMs
+// (own_ms: the newest such ask, nothing: none): one body shows it, never both. A plain copy (no hit body) and a sent
+// InterruptDie (a Foe's Life is held here, it never dies of its own) are never skipped.
+inline constexpr std::uint64_t kFoeOwnReactionMs = 1000;
+bool SkipSentReaction(bool foe, std::int32_t verb, std::optional<std::uint64_t> own_ms, std::uint64_t now_ms);
 
 // The copy pushes nobody and nothing (review-a105-3): every rigid body of its physics lists gets layer mask 0 through
 // the game's own layer-mask setter main+0x15b3a0(body, mask), as the game's ExecutePhysicsChangeRigidBodyEnableLayer-
@@ -389,6 +436,17 @@ public:
     static std::optional<Ask> RepeatNow(bool live, const std::optional<proto::FormMove>& repeat,
                                         std::optional<std::int32_t> slot, const Place& at,
                                         const std::optional<Rows>& rows, bool lead = true);
+    // fix-form-copy-reactions-0143: the repeat a fresh ask leaves (RepeatNow's repeat): none for verb 0 and for a
+    // reaction (SentReaction: asked once, never again when it ends). RepeatNow also asks nothing while the slot holds
+    // a reaction.
+    static std::optional<proto::FormMove> RepeatOf(const proto::FormMove& asked);
+    // fix-form-copy-reactions-0143: the player's copy of that epoch asked InterruptDie. It plays the kind's own death
+    // to its end; once it is gone (Live false: the game's death took it, or anything else) it is not made again for
+    // that epoch, so their Link copy shows (downed) after it, never a second death. A new epoch is made as always.
+    // R2 (combined with NEXT2-15 R4): that death is final, so neither the copy going nor the off holds their Link
+    // hidden; a Villain's (never shown as Link: its Form passes kLostHoldMs) keeps the R4 hold for the spirit's form.
+    // A lost copy or an off without a sent death keeps the R4 hold as before.
+    void Died(std::uint8_t player, std::uint32_t epoch);
 
 private:
     struct Player {
@@ -406,7 +464,15 @@ private:
         bool held = false;            // HoldBack on: no ask, no place
         std::uint32_t held_newest = 0;  // the newest move's seq when the hold ended (After restarts below it)
         std::uint32_t held_epoch = 0;
+        std::uint32_t died_epoch = 0;  // fix-form-copy-reactions-0143: the epoch whose copy asked its death (0 none)
+        bool died_gone = false;        // ... and that copy is gone since: not made again for it
+        // fix-form-copy-reactions-0143-r2: the last Form's off hold was longer than kBridgeOffMs (a Heroes vs
+        // Villains Villain, never shown as Link): a sent death keeps the R4 hold for the spirit's form.
+        bool never_link = false;
     };
+    // fix-form-copy-reactions-0143-r2: a sent death of that epoch is final (no next form comes: the Link copy shows
+    // at once, no R4 hold) unless the player is never shown as Link (off_hold_ms over kBridgeOffMs: a Villain).
+    static bool DeathFinal(const Player& p, std::uint32_t epoch, std::uint64_t off_hold_ms);
     std::map<std::uint8_t, Player> players_;
 };
 
@@ -463,6 +529,52 @@ inline bool AimsAtUs(std::int32_t verb, bool foe, const Place& copy_at, const Pl
 // Whether the slot's link must be set again: it names another actor (or none) or is not an actor slot.
 inline bool AimLinkStale(std::uint32_t slot_id, std::uint8_t slot_kind, std::uint32_t link_id) {
     return slot_id != link_id || slot_kind != aim::kActorKind;
+}
+
+// design-form-moblin-rush-wall-0143: the charge with no actor ahead (a wall, open ground). The Moblin's RushAttack runs to
+// Target slot 1's PLACE (its AINB [13] QueryTargetGetTargetInfoPosition, TargetSlot 1 -> MoveTargetPos, read once at the
+// module's start), so that slot (and slot 0, which drops a stale actor) gets the rush place the way the game's own
+// OneShotTargetSetFromPosAndRot (main+0x891a00, no rotation) puts one: the slot clear main+0x891ca0 (x0 the slot, w1 0,
+// w2 0: it releases the slot's ActorLink and resets every field), then +0x124 = 0 (u32), kind +0x12a = 1 (a place),
+// place +0xe0 (3 f32), a second vector +0x110 (3 f32, the node's; zero here) and the flags byte +0x120: (b & 0xfc) | 2.
+namespace aim {
+inline constexpr std::uint64_t kTargetSlotClear = 0x891ca0;  // main+: (slot, 0, 0), called by main+0x891a00
+inline constexpr std::uint64_t kSlotValid = 0x124;
+inline constexpr std::uint64_t kSlotVelocity = 0x110;
+inline constexpr std::uint8_t kPlaceKind = 1;
+inline constexpr std::uint8_t kPlaceFlagsMask = 0x3;  // (bit 0 has a rotation, bit 1 has a place)
+}  // namespace aim
+// The charge's place target: only verb 116, only a finite place (none: no write, the old run on the spot).
+inline std::optional<Place> RushPlace(std::int32_t verb, const std::optional<Place>& place) {
+    if (verb != aim::kRushAttack || !place) return std::nullopt;
+    const Place& p = *place;
+    if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) return std::nullopt;
+    return p;
+}
+// What one Target slot needs for the place WANT: nothing (it holds exactly this place, as a place), the game's clear
+// (once per slot per charge: never a call a frame), or the field writes after that clear.
+enum class PlaceStep : std::uint8_t { done, clear, write };
+inline PlaceStep AimPlaceStep(std::uint8_t slot_kind, std::uint8_t slot_flags, const Place& slot_place, const Place& want,
+                              bool cleared) {
+    if (slot_kind == aim::kPlaceKind && (slot_flags & aim::kPlaceFlagsMask) == aim::kHasPlace &&
+        std::memcmp(slot_place.data(), want.data(), sizeof want) == 0) {
+        return PlaceStep::done;
+    }
+    return cleared ? PlaceStep::write : PlaceStep::clear;
+}
+// The writes OneShotTargetSetFromPosAndRot makes after its clear (no rotation): Guest is CoopPuppet::Guest (or a fake).
+template <class Guest>
+bool PutRushPlace(Guest& guest, const AimSlot& s, const Place& place) {
+    const std::uint32_t valid = 0;
+    const std::uint8_t kind = aim::kPlaceKind;
+    const Place none{};
+    std::uint8_t flags = 0;
+    if (!guest.Read(s.flags, &flags, sizeof flags)) return false;
+    flags = static_cast<std::uint8_t>((flags & ~aim::kPlaceFlagsMask) | aim::kHasPlace);
+    return guest.Write(s.slot + aim::kSlotValid, &valid, sizeof valid) && guest.Write(s.kind, &kind, sizeof kind) &&
+           guest.Write(s.place, place.data(), sizeof place) &&
+           guest.Write(s.slot + aim::kSlotVelocity, none.data(), sizeof none) &&
+           guest.Write(s.flags, &flags, sizeof flags);
 }
 
 // fix-form-copy-tag-marker-0143: where player N is shown here, for everything the other players see or hear "at" them

@@ -54,12 +54,12 @@ Check (-not (Test-ProblemLine '[hos host] coop: host: player 2 joined: Mido')) '
 $lockLog = New-Log 'lock_log.txt' '33333333333333333333333333333333' @(
     "[hos sead::MainThread] warning: coop: multiplayer tab: the menu's lock held 90 ms",
     "[hos sead::MainThread] warning: coop: multiplayer tab: the menu's lock waited 200 ms",
-    "[hos sead::MainThread] warning: coop: multiplayer tab: the menu's lock held 480 ms",
+    "[hos sead::MainThread] warning: coop: multiplayer tab: the menu's lock held 680 ms",
     "[hos sead::MainThread] warning: coop: multiplayer tab: the menu's lock waited 160 ms")
 $lockEv = @((Read-ProblemRun $lockLog (New-MaskState) 'Testuser' 'TESTPC-01').Events.Values)
-Check ($lockEv.Count -eq 1 -and $lockEv[0].Line -match 'held 480 ms') 'the menu lock lines: one line, the largest, from 150 ms'
-$lockLog2 = New-Log 'lock_log2.txt' '44444444444444444444444444444444' @("[hos sead::MainThread] warning: coop: multiplayer tab: the menu's lock held 149 ms")
-Check (@((Read-ProblemRun $lockLog2 (New-MaskState) 'Testuser' 'TESTPC-01').Events.Values).Count -eq 0) 'a lock under 150 ms is no problem'
+Check ($lockEv.Count -eq 1 -and $lockEv[0].Line -match 'held 680 ms') 'the menu lock lines: one line, the largest, from 500 ms'
+$lockLog2 = New-Log 'lock_log2.txt' '44444444444444444444444444444444' @("[hos sead::MainThread] warning: coop: multiplayer tab: the menu's lock held 499 ms")
+Check (@((Read-ProblemRun $lockLog2 (New-MaskState) 'Testuser' 'TESTPC-01').Events.Values).Count -eq 0) 'a lock under 500 ms is no problem'
 # 0.14.1: routine notes that only contain problem words are not problems; real ones stay
 foreach ($l in @(
     '[hos host] coop: flags: traffic: 415 not sent, 3 failures',
@@ -121,10 +121,8 @@ foreach ($l in @(
     '[hos host] coop: stuck load: the load has run 30 s',
     '[hos host] coop: net: lost the link, no packets from the server for 10 s',
     '[hos host] coop: lift: Pot has no Liftable, refused',
-    '[hos host] coop: save: our game''s gate took the autosave ask (an earlier ask was still marked) after 3 refusals: it saves at its own next step',
     '[hos host] warning: coop: save: our game did not save within 30 s of the ask',
     '[hos host] coop: owner: the owner''s move for Pot was not taken',
-    '[hos host] coop: host: UPnP: could not remove the forward of UDP port 7777: remove it in the router''s page',
     '[hos host] coop: world: b47325837019c730 Obj_LiftRock_A_01: sign word 3 not written',
     '[hos host] coop: teleport: B asked to come here: refused, reason 4',
     '[hos host] coop: teleport: B asked to come here: refused, reason 11',
@@ -327,7 +325,37 @@ $seenLog = New-Log 'seen_log.txt' '55555555555555555555555555555555' @(
     '[hos host] coop: seen: p2 hidden (other area)', '[hos host] coop: seen: p3 hidden (other area)',
     '[hos host] coop: seen: floor Obj_Floor_A_03 fell 6.0 m in 1200 ms, from p2')
 $seenEv = @((Read-ProblemRun $seenLog (New-MaskState) 'Testuser' 'TESTPC-01').Events.Values)
+Check (@($seenEv | Where-Object { $_.Kind -ne 'context' }).Count -eq 0) "'coop: seen:' lines are context"
 Check ($seenEv.Count -eq 2 -and (@($seenEv | Where-Object { $_.Count -eq 2 }).Count -eq 1)) "'coop: seen:' lines come as a tally: one line a kind with its count"
+
+# filter-21: 'coop: seen:' lines are context: never a report alone, sent beside a real problem; one fixture and one expected
+# text for both kits (test_problem_report_py.py)
+$fx = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'problem_report_seen_fixture.txt'))
+$fxProblems = @('[hos host] coop: save: could not write slot_01', '[hos host] coop: boss: could not hand Gohma over')
+function Get-SeenReport([string]$Name, [string]$RunId, [string[]]$Lines) {
+    $log = New-Log $Name $RunId $Lines
+    $st = Read-ProblemState (Join-Path $tmp "$Name.state")
+    # (a kit before filter-21 marked the seen lines sent: they are context now and still go)
+    foreach ($l in $fx) { $st.sent[(Get-ProblemFingerprint $l)] = '2026-12-01' }
+    New-ProblemReport @($log) $st (Join-Path $tmp $Name.Replace('.', '-')) '' 'Testuser' 'TESTPC-01'
+}
+function Get-SeenText($Report) {
+    $z = [System.IO.Compression.ZipFile]::OpenRead($Report.Zip)
+    try {
+        $r = New-Object System.IO.StreamReader($z.GetEntry('problem-report.txt').Open())
+        try { $r.ReadToEnd() -split "`r`n" } finally { $r.Dispose() }
+    } finally { $z.Dispose() }
+}
+Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+Check ($null -eq (Get-SeenReport 'fx_seen.txt' ('a1' * 16) $fx)) 'seen lines only: no report'
+$rep = Get-SeenReport 'fx_both.txt' ('a2' * 16) ($fx + $fxProblems)
+$text = @(Get-SeenText $rep)
+$want = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'problem_report_seen_expected.txt'))
+Check ($rep.Count -eq 2 -and $text[0] -ceq 'Squadala! problem report: 2 new problem(s) from 1 session(s), 5 seen kind(s)') 'the header counts problems and seen kinds apart'
+Check ((@($text | Where-Object { $_ -match '^(seen )?\d+x ' }) -join "`n") -ceq ($want -join "`n")) 'the report body is the expected text, seen lines last'
+$many = @(0..44 | ForEach-Object { "[hos host] coop: seen: web Obj_$([char][int](65 + [Math]::Floor($_ / 26)))$([char](65 + $_ % 26)) burned" })
+$rep = Get-SeenReport 'fx_many.txt' ('a3' * 16) ($many + $fxProblems[0])
+Check ($rep.Count -eq 1 -and (Get-SeenText $rep)[0].EndsWith(', 40 seen kind(s)')) 'at most 40 seen kinds'
 
 # filter-14 (0142): five by-design info lines quiet; the near lines still count
 foreach ($c in @(
@@ -341,8 +369,6 @@ foreach ($c in @(
     @{ l = '[hos host] warning: coop: server refused: the host restarted its server (it has a new join password now): ask the host for the new invite, then join again'; r = $true }
     @{ l = '[hos host] warning: coop: server refused: the version differs'; r = $false }
     @{ l = '[gst guest] warning: coop: server refused: the host took you out of the game: you can join again'; r = $true }
-    @{ l = '[gst guest] warning: coop: server refused: wrong join password: ask the host for it, then start Join.bat again and type it'; r = $false }
-    @{ l = '[hos host] warning: coop: host: player 2 left: Ann (timed out: no packets for 10 s)'; r = $false }
 )) { Check ((Test-ProblemLine $c.l) -eq (-not $c.r)) "filter-14 routine=$($c.r): $($c.l)" }
 
 # filter-15 (0142): the own-saves line is quiet; the near lines still count
@@ -367,7 +393,6 @@ foreach ($c in @(
     @{ l = '[hos host] coop: multiplayer tab: the pause menu''s Multiplayer page says: Turned away: wrong protocol version'; r = $true }
     @{ l = '[hos host] coop: multiplayer tab: the join was turned away (wrong protocol version): co-op stopped, the Join rows again'; r = $true }
     @{ l = '[gst guest] warning: coop: server refused: wrong protocol version: this game and the server are different releases; run Update.bat in every kit, the host''s too'; r = $true }
-    @{ l = '[hos host] coop: multiplayer tab: the join was turned away (wrong join password): co-op stopped, the Join rows again'; r = $false }
     @{ l = '[hos host] coop: save: our game''s gate refused the autosave ask (step 3, its cooldown after a save, +0x15c = 39.5): asked again every 250 ms for 6 s'; r = $true }
     @{ l = '[hos host] warning: coop: save: our game did not save within 6 s: sending our last save on disk at once'; r = $false }
 )) { Check ((Test-ProblemLine $c.l) -eq (-not $c.r)) "filter-19 routine=$($c.r): $($c.l)" }
@@ -394,6 +419,44 @@ foreach ($c in @(
     $got = -join @($steps | ForEach-Object { $_.Line -replace '^.*step (\w).*$', '$1' })
     Check ($got -eq $c.want -and @($steps | Where-Object { $_.Kind -ne 'context' -or $_.Count -ne 1 }).Count -eq 0) "filter-19 merge '$($c.end)' keeps '$($c.want)' (got '$got')"
 }
+
+# filter-20 (0143): by-design lines are quiet, the link and memory notes are context; the near lines still count
+foreach ($c in @(
+    @{ l = '[hos host] coop: ocarina heard: our game started ''NA_SE_X'' on user 0x12ab (cmd ''play''): a replay (its cell is in a puppet block): not sent'; k = '' }
+    @{ l = '[hos host] coop: ocarina heard: our game started ''NA_SE_X'' on user 0x12ab (cmd ''play''): id 7 not sent (limiter)'; k = 'problem' }
+    @{ l = '[hos host] coop: world: b47325837019c730 Obj_Pot: the mover put it down whole: ours not sent'; k = '' }
+    @{ l = '[hos host] coop: pvp: our Link''s life 12 -> 8 (the game''s hit was not taken)'; k = '' }
+    @{ l = '[hos host] coop: save: our game''s gate took the autosave ask after 3 refusals: it saves at its own next step'; k = '' }
+    @{ l = '[hos host] coop: save: our game''s gate took the autosave ask (an earlier ask was still marked) after 3 refusals: it saves at its own next step'; k = '' }
+    @{ l = '[hos host] warning: coop: memory: low: This PC is almost out of memory (312 MB left). The game may close: close other programs, or make the page file larger.'; k = 'context' }
+    @{ l = '[hos host] warning: coop: this game''s network thread ran 812 ms late (a long load or a busy PC held it up)'; k = 'context' }
+    @{ l = '[hos host] warning: coop: no packets from the server for 5003 ms (round trip 40 ms, loss 0%, datagram 1392 bytes): a firewall or VPN may be dropping them'; k = 'context' }
+    @{ l = '[hos host] warning: coop: connection lost; reconnecting (nothing from the server for 10000 ms, round trip 40 ms)'; k = 'context' }
+    @{ l = '[hos host] warning: coop: host: player 2 left: Ann (timed out: no packets for 10 s)'; k = 'context' }
+    @{ l = '[hos host] coop: bosses: En_Goma: the owner''s move (verb 4) was asked again 3 times, not taken'; k = 'problem' }
+    @{ l = '[hos host] coop: pvp native: the client refused to send message type 542'; k = 'problem' }
+    @{ l = '[hos host] warning: coop: flags: a load window open for 12 s'; k = 'problem' }
+)) { Check ((Get-ProblemKind $c.l) -eq $c.k) "filter-20 kind='$($c.k)': $($c.l)" }
+
+# filter-22 (0143): a joiner's wrong password and the router's UPnP remove answer are context; the near lines still count
+$ctx22 = @(
+    '[gst guest] warning: coop: server refused: wrong join password: ask the host for it, then start Join.bat again and type it',
+    '[gst guest] warning: coop: server refused: this host asks for its join password on its own network too: type the password the host sent you, then join again',
+    '[hos host] coop: multiplayer tab: the join was turned away (wrong join password): co-op stopped, the Join rows again',
+    '[hos host] coop: multiplayer tab: the pause menu''s Multiplayer page says: Turned away: wrong join password: ask the host for it',
+    '[hos host] coop: host: refused a connection, reason 6: wrong join password',
+    '[hos host] coop: host: too many wrong join passwords from one address: it is turned away for 60 s',
+    '[hos host] coop: host: UPnP: could not remove the forward of UDP port 7777: remove it in the router''s page'
+)
+foreach ($l in $ctx22) { Check ((Get-ProblemKind $l) -eq 'context') "filter-22 context: $l" }
+foreach ($l in @(
+    '[hos host] coop: host: refused a connection, reason 7: wrong thing',
+    '[hos host] coop: host: too many wrong join passwords from one address: it is turned away for 60 s (it is this PC''s own address: with a relay that is every relayed player, so new ones wait too; players already in stay)',
+    '[gst guest] warning: coop: server refused: the server did not ask for the join password, so the game did not join it unencrypted'
+)) { Check ((Get-ProblemKind $l) -eq 'problem') "filter-22 problem: $l" }
+$s22 = @{ choice = 'on'; runs = @(); sent = [ordered]@{} }
+$log22 = New-Log 'filter22_log.txt' 'ffff2222ffff2222ffff2222ffff2222' $ctx22
+Check ($null -eq (New-ProblemReport @($log22) $s22 (Join-Path $tmp 'f22') '' 'Testuser' 'TESTPC-01')) 'filter-22: these lines alone make no report'
 
 # filter-10: a session last written before the kit's install time is an earlier kit's game: not read, known from now on
 $oldLog = New-Log 'older_log.txt' 'aaaa0000aaaa0000aaaa0000aaaa0000' @('[hos host] coop: net: CRASH: exception 0xc0000005 at longshot.exe+0xf9f3dae')

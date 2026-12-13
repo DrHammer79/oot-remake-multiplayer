@@ -156,6 +156,7 @@
 #include "coop_settings.h"
 #include "coop_spawn.h"
 #include "coop_scrub_sale.h"
+#include "coop_bean_spots.h"
 #include "coop_shop_sale.h"
 #include "coop_scrub_talk.h"
 #include "coop_sites.h"
@@ -177,6 +178,9 @@
 #ifdef COOP_HOOKSHOT
 namespace CoopPauseTab {
 bool CustomizeScreenOpen();   // coop_pause_tab.h: Character Select's Customize screen shows (from its layout; row 519)
+}
+namespace CoopHostMenu {   // coop_host_menu.h (its header pulls in the host's): free memory, as 'memory: low' reads it
+std::optional<std::uint64_t> CommitFreeMb();
 }
 #endif
 
@@ -615,6 +619,8 @@ class Coop {
 public:
     // main's address in a game process (split screen with co-op off: LocalFrameOff below).
     static u64 MainOf(Core::System& system, Kernel::KProcess* process) { return FindMain(system, process); }
+    // This session hosts (our own server) or joins (tooling-stuck-load-record-0143: the stuck load's record).
+    bool Hosting() const { return settings_.hosting; }
     explicit Coop(Settings settings)
         : settings_(std::move(settings)), debug_camera_(EnvFlag("LICHII_COOP_DEBUG_CAMERA")),
           flip_y_(EnvFlag("LICHII_COOP_CAMERA_FLIP_Y")) {
@@ -952,6 +958,15 @@ public:
             for (const auto& f : CoopScrubSale::kSaleFlags) {
                 session_->share_pickup_named(coop::protocol::FlagKey(f.hash, std::uint16_t{0}));
             }
+        }
+        if (sharing_ && bean_spots_on_) {  // a planted bean spot (coop_bean_spots.h): planted for everyone
+            for (const auto& s : CoopBeanSpots::kSpots) {
+                session_->share_pickup_named(coop::protocol::FlagKey(s.flag, std::uint16_t{0}));
+            }
+            LOG_INFO(Core, "coop: bean spots: {} planted flags shared (off with LICHII_COOP_BEANS=0)",
+                     CoopBeanSpots::kSpots.size());
+        } else if (sharing_) {
+            LOG_INFO(Core, "coop: bean spots: off (LICHII_COOP_BEANS=0): each game plants its own");
         }
         if (sharing_ && shop_sale_on_) {  // a one-time gift (coop_shop_sale.h kOnceGifts): given once for everyone
             for (const auto& f : CoopShopSale::kOnceGifts) {
@@ -1852,7 +1867,7 @@ public:
             // locked doors' kept breaks, the kills-late dead list, ...).
             LOG_INFO(Core, "coop: flags: the host loaded a save: the group follows it");
             CoopObjects::ForgetKeptBreaks();  // locked doors' kept breaks (docs/dungeon.md)
-            CoopBoss::ForgetFights();         // bosses beaten after that save fight again (player report #52)
+            CoopBoss::ForgetFights(!report.hosting);  // bosses beaten after that save fight again (player report #52)
             boss_beaten_.HostReset(CoopQuests::On());  // row 138 (4): a boss alive in that save, its own Bools back
             lent_keys_.forget();              // the host's save has its own key counts
         }
@@ -1984,6 +1999,10 @@ public:
                     }
                 } else if (const auto chest = CoopChests::KeyOfOpened(k.hash)) {
                     keys.push_back(*chest);  // a chest's opened flag: that chest (issue 87)
+                } else if (const auto* spot = CoopBeanSpots::SpotOf(k.hash)) {
+                    // The soil and lift read the Bool themselves: nothing to remove.
+                    LOG_INFO(Core, "coop: bean spot {} {:016x}: planted in another game, set here", spot->area,
+                             spot->placement);
                 }
             }
             CoopObjects::TakenForOthers(keys);
@@ -2579,6 +2598,9 @@ public:
             chat_.Add(std::move(line), true);
         }
         for (auto& line : CoopHvSideGame::TakeLines()) {
+            chat_.Add(std::move(line), true);
+        }
+        for (auto& line : CoopHvSpiritGame::TakeLines()) {  // (the spirit's buttons line)
             chat_.Add(std::move(line), true);
         }
         for (auto& line : CoopHvGame::TakeLines()) {
@@ -3702,7 +3724,8 @@ private:
                                   " ms (a long load or a busy PC), not the network"
                         : on_this_pc ? std::string("the server runs on this PC, so not a firewall or VPN: its "
                                                    "thread was held up (a long load or a busy PC)")
-                                     : std::string("a firewall or VPN may be dropping them (docs/setup.md, "
+                                     : std::string("the hosting game may be held up (the link waits 30 s for it), "
+                                                   "or a firewall or VPN may be dropping them (docs/setup.md, "
                                                    "Troubleshooting)");
                     LOG_WARNING(Core,
                                 "coop: no packets from the server for {} ms (round trip {} ms, "
@@ -4145,6 +4168,7 @@ private:
     // =near: only the near guard (CoopScrubTalk::Near), no event hold: a test proves it alone.
     bool scrub_near_only_ = EnvString("LICHII_COOP_SCRUB_TALK_HOLD") == "near";
     bool scrub_sale_on_ = EnvString("LICHII_COOP_SCRUB_SALE") != "0";  // =0: one-time sales each game's own
+    bool bean_spots_on_ = EnvString("LICHII_COOP_BEANS") != "0";  // =0: each game's bean spots its own
     bool shop_sale_on_ = EnvString("LICHII_COOP_SHOP_SALE") != "0";  // =0: the randomizer's one-time shelves each game's own
     bool shop_sale_ = false;  // this session shares the shop sold counters (a seed with shops)
     bool live_events_ = false;     // LICHII_COOP_LIVE_EVENTS: on unless =0 (issue 129)
@@ -5620,23 +5644,60 @@ void PickGuardFrame(Core::System& system) {
 // black-01112 (coop_stuck_load.h): every frame of the module, co-op on or off. The game's own scene load
 // (Sequence_IsLoadingBanc) still on after kStuckMs: one log line, a record in bug-reports/coop-stuck (the next title
 // asks for /bugreport: coop_title.cpp LookForAsk), one chat line in a session. Read every 6th frame (100 ms).
+// tooling-stuck-load-record-0143: the record and the log say what the load was (CoopStuckLoad::About), one short line
+// says whether the record was kept (the long problem line is cut in the kits' reports), and a marked load left with
+// the load on (the title, the game's end: StuckLoadExit) or still on at kStillMs adds a line to the record.
+namespace {
+struct StuckState {
+    std::mutex mutex;   // (the frame, and Shutdown's StuckLoadExit)
+    CoopStuckLoad::Watch watch;
+    CoopProblemAsk::StuckRecord record;   // the record this run made (taken back when the load ends after all)
+    std::string map;                      // the last map our Link was read in
+};
+StuckState& Stuck() {
+    static StuckState* state = new StuckState;   // (never destroyed: Shutdown may run from a static destructor)
+    return *state;
+}
+
+// A Step::left or Step::still: one line to the record and the log. Under the state's lock.
+void StuckRecordLine(StuckState& st, CoopStuckLoad::Step step, bool exit) {
+    std::string line;
+    if (step == CoopStuckLoad::Step::left) line = CoopStuckLoad::LeftLine(st.watch.LeftMs(), exit);
+    else if (step == CoopStuckLoad::Step::still) line = CoopStuckLoad::StillLine();
+    else return;
+    const bool added = st.record.Append(line + "\n");
+    LOG_INFO(Core, "coop: stuck load: {} (record {}: {})", line, st.record.name().empty() ? "none" : st.record.name(),
+             added ? "line added" : "not on disk");
+}
+}  // namespace
+
+// The game ends (the process went, or the module stops): a marked load still on is "left ... (exit)" in its record.
+void StuckLoadExit() {
+    StuckState& st = Stuck();
+    std::lock_guard lock(st.mutex);
+    StuckRecordLine(st, st.watch.Exit(), true);
+}
+
 void StuckLoadFrame(Core::System& system) {
     static const std::uint32_t loading_hash = coop::host::flag_hash("Sequence_IsLoadingBanc");
-    static CoopStuckLoad::Watch watch;
     static Kernel::KProcess* seen = nullptr;
     static u64 base = 0;
     static std::uint32_t tick = 0;
-    static CoopProblemAsk::StuckRecord record;   // the record this run made (taken back when the load ends after all)
     static std::uint64_t requests = 0;           // the game's event requests read so far (the opening's: kOpeningMs)
+    StuckState& st = Stuck();
+    std::lock_guard lock(st.mutex);
     auto* process = system.ApplicationProcess();
     if (process == nullptr || system.GetApplicationProcessProgramID() != kOcarinaProgramId ||
         CoopGameBuild::Find(Hex(system.GetApplicationProcessBuildID(), 8)) == nullptr) {
+        StuckRecordLine(st, st.watch.Exit(), true);   // (the game stopped with a marked load on)
         g_new_file_opening = false;
         return;
     }
     if (process != seen) {
+        StuckRecordLine(st, st.watch.Exit(), true);
         seen = process, base = Coop::MainOf(system, process), tick = 0;
-        watch = {};
+        st.watch = {};
+        st.map.clear();
         g_new_file_opening = false;
     }
     if (base == 0 || tick++ % 6 != 0) return;
@@ -5644,15 +5705,20 @@ void StuckLoadFrame(Core::System& system) {
     CoopStuckLoad::Sample sample;
     sample.title_up = CoopSave::TitleUp();
     sample.loading = coop::host::GameFlags(memory).get_bool(loading_hash).value_or(false);
-    sample.link = !sample.title_up && !sample.loading && coop::host::PlayerReader(memory).read().has_value();
+    if (!sample.title_up && !sample.loading) {
+        if (const auto reading = coop::host::PlayerReader(memory).read()) {
+            sample.link = true;
+            if (reading->scene) st.map = *reading->scene;
+        }
+    }
     // fix-stuck-load-0141: New Game's load plays the opening's movie (coop_stuck_load.h kOpeningMs); the game's own
     // request for the opening, as New Game+ reads it (coop_ngplus.cpp Frame), tells that load.
     for (const auto& r : CoopLiveEvents::TheGameRequests().Since(requests)) {
         if (r.taken && CoopNgPlus::IsNewFileOpening(r.name)) sample.opening = true;
     }
     const std::uint64_t now = SteadyMs();
-    const CoopStuckLoad::Step step = watch.Frame(sample, now);
-    g_new_file_opening = watch.Opening();
+    const CoopStuckLoad::Step step = st.watch.Frame(sample, now);
+    g_new_file_opening = st.watch.Opening();
     switch (step) {
     case CoopStuckLoad::Step::stuck: {
         const std::int64_t now_s = std::chrono::duration_cast<std::chrono::seconds>(
@@ -5662,23 +5728,43 @@ void StuckLoadFrame(Core::System& system) {
             fmt::format("a scene load (the game's Sequence_IsLoadingBanc) has run {} s and not ended: the game waits "
                         "for something that does not come (row 242: a mod's file naming a file no folder has). "
                         "Longshot's 'fs: ... not found' lines above name the missing files{}",
-                        watch.LoadMs() / 1000,
-                        watch.Opening() ? " (a new file's opening: its movie's time allowed on top)" : "");
-        const bool kept = record.Write(CoopFiles::BugReports(), CoopProblemAsk::StuckName(now_s), line + "\n");
+                        st.watch.LoadMs() / 1000,
+                        st.watch.Opening() ? " (a new file's opening: its movie's time allowed on top)" : "");
+        CoopStuckLoad::About about;
+        about.began = st.watch.BeganAt();
+        about.map = st.map;
+        about.menu_gone_ms = st.watch.MenuGoneMs();
+        if (Coop* coop = Get()) about.coop = coop->Hosting() ? CoopStuckLoad::CoopState::host
+                                                             : CoopStuckLoad::CoopState::guest;
+        about.save_coming = CoopSave::HostSaveComing();
+        about.session_live = CoopSave::SessionLive();
+        about.opening = st.watch.Opening();
+        about.free_mb = CoopHostMenu::CommitFreeMb();
+        const std::string what = CoopStuckLoad::AboutText(about);
+        const bool kept = st.record.Write(CoopFiles::BugReports(), CoopProblemAsk::StuckName(now_s),
+                                          line + "\n" + what + "\n");
         LOG_WARNING(Core, "coop: stuck load: {}; {}", line,
-                    kept ? "the next title asks for /bugreport (bug-reports\\coop-stuck\\" + record.name() + ")"
+                    kept ? "the next title asks for /bugreport (bug-reports\\coop-stuck\\" + st.record.name() + ")"
                          : std::string("its record could not be written"));
+        LOG_WARNING(Core, "coop: stuck load: the load {}", what);
+        LOG_WARNING(Core, "coop: stuck load: record {} {}", st.record.name(),
+                    kept ? std::string("kept (the next title asks for /bugreport)")
+                         : "not written (" + st.record.why() + ")");
         if (Get() != nullptr) g_stuck_said = true;   // (a session's chat; solo: the log and the next title)
         break;
     }
     case CoopStuckLoad::Step::ended:
         LOG_INFO(Core, "coop: stuck load: it ended after all (Link is in the world): its record goes");
-        record.Take();   // (from the folder it was written to: CoopProblemAsk::StuckRecord)
+        st.record.Take();   // (from the folder it was written to: CoopProblemAsk::StuckRecord)
         break;
     case CoopStuckLoad::Step::unclear:
         LOG_INFO(Core, "coop: stuck load: no Link for {} s, with no scene load and no title (a cutscene, a movie or "
                        "the staff roll; a black screen here is not a load): logged only",
                  CoopStuckLoad::kStuckMs / 1000);
+        break;
+    case CoopStuckLoad::Step::left:
+    case CoopStuckLoad::Step::still:
+        StuckRecordLine(st, step, false);
         break;
     case CoopStuckLoad::Step::none:
         break;
@@ -5785,6 +5871,9 @@ void StopWorkers() {
 }  // namespace
 
 void Shutdown() {
+#ifdef COOP_HOOKSHOT
+    StuckLoadExit();   // (a marked load still on when the game ends: "left ... (exit)" in its record)
+#endif
     Stop(false);
     StopWorkers();
 }
@@ -5861,6 +5950,10 @@ void SetHeld(bool held) {
 
 void SetTyping(bool typing) {
     g_typing.store(typing, std::memory_order_relaxed);
+}
+
+bool Typing() {
+    return g_typing.load(std::memory_order_relaxed);
 }
 
 std::vector<OverlayLine> OverlayLines() {

@@ -308,6 +308,9 @@ struct Shared {
     // A3m (NC1's second line): each live Foe copy's actor and its player (bsa_mutex).
     std::map<std::uint64_t, std::uint8_t> foes;
     std::atomic<std::size_t> foe_count{0};
+    // fix-form-copy-reactions-0143: per live copy BSA, the newest own hit reaction the game ran on it (OnRequest,
+    // SteadyMs; bsa_mutex), for fc::SkipSentReaction on a Foe.
+    std::map<std::uint64_t, std::uint64_t> own_reaction_ms;
     std::atomic<std::uint32_t> foe_hits{0};
     // fix-owner5c-u9: Foe contacts on our Link that took nothing (sum <= 0: guard, invincible frames, a no-life hit),
     // logged at the first 8 and powers of 2.
@@ -475,6 +478,8 @@ private:
         bool aim_due = false;                     // row 4 (a): our Link goes into its Target slots this frame
         std::size_t aim_next = 0;                 // ... the next of fc::aim::kAimSlots
         int aim_said = 0;                         // "charge target" lines of this copy
+        std::optional<fc::Place> aim_place;       // design-form-moblin-rush-wall-0143: the charge's received place
+        std::uint8_t aim_place_cleared = 0;       // ... the slots (bit n) whose game clear was called this ask
         std::optional<float> anim_last_frame;     // its AS frame last read
         std::uint64_t gap_sets = 0;               // sets measured since the last gap line
         float gap_sum_m = 0, gap_max_m = 0;
@@ -714,6 +719,7 @@ private:
             }
             s.bsas = std::move(bsas);
             s.bsa_count.store(s.bsas.size(), std::memory_order_release);
+            std::erase_if(s.own_reaction_ms, [&](const auto& e) { return !s.bsas.contains(e.first); });
             // design-form-damage D3 step 1: each player's live Foe is their hit body and lock-on target there.
             std::array<std::uint64_t, proto::kMaxPlayers + 1> foe_of{};
             for (const auto& [actor, player] : foes) {
@@ -769,8 +775,8 @@ private:
             // design-form-move round 5 P2 (2): a locomotion verb is asked again every frame until the next verb.
             // design-forms-487 R1 (6): every verb (Wait and abilities too) is asked again each frame until the next one;
             // only a walk / run gets the lead place.
-            st.repeat = ask->move.action.verb != 0 ? std::optional<proto::FormMove>(ask->move)
-                                                   : std::optional<proto::FormMove>{};
+            // fix-form-copy-reactions-0143: a reaction is asked once and never repeated (Copies::RepeatOf).
+            st.repeat = fc::Copies::RepeatOf(ask->move);
             st.repeat_lead = fc::RepeatsEachFrame(ask->move.action.verb, st.loco, ask->move.variant);
         } else if (st.repeat) {
             std::optional<std::int32_t> slot;
@@ -785,9 +791,29 @@ private:
             return std::nullopt;
         }
         const proto::FormMove& move = ask->move;
+        if (fresh && st.foe) {
+            std::optional<std::uint64_t> own;
+            {
+                std::lock_guard lock(s.bsa_mutex);
+                if (const auto it = s.own_reaction_ms.find(st.bsa); it != s.own_reaction_ms.end()) own = it->second;
+            }
+            if (fc::SkipSentReaction(true, move.action.verb, own, SteadyMs())) {
+                // fix-form-copy-reactions-0143: this hit already shows on the Foe here (its own reaction): once only.
+                st.done = move.seq;
+                st.repeat.reset();
+                Say("form copy: player " + std::to_string(st.player) + " reaction verb " +
+                    std::to_string(move.action.verb) + " skipped (seq " + std::to_string(move.seq) +
+                    "): the Foe already showed this hit");
+                return std::nullopt;
+            }
+        }
         st.verb_now = move.action.verb;
-        st.aim_due = st.foe && move.action.verb == fc::aim::kRushAttack;
+        // design-form-moblin-rush-wall-0143: every copy asked the charge (Foe or not): our Link (Aim, AimsAtUs) or the
+        // place its player's game charged at (places[0], the sender's rush place), as its form's own slots hold it.
+        st.aim_due = move.action.verb == fc::aim::kRushAttack;
         st.aim_next = 0;
+        st.aim_place = fc::RushPlace(move.action.verb, move.action.places[0]);
+        st.aim_place_cleared = 0;
         if (st.foe) {
             TheShared().foe_verb[st.player].store(move.action.verb, std::memory_order_relaxed);
         }
@@ -812,6 +838,15 @@ private:
             }
             return std::nullopt;
         }
+        if (fresh && fc::SentReaction(move.action.verb)) {
+            // fix-form-copy-reactions-0143: their form's own reaction (a hit, a freeze, its death), asked once.
+            Say("form copy: player " + std::to_string(st.player) + " reaction verb " +
+                std::to_string(move.action.verb) + " asked (seq " + std::to_string(move.seq) + ")");
+            if (move.action.verb == CoopEnemyForms::verb::kInterruptDie) {
+                std::lock_guard lock(s.mutex);
+                s.copies.Died(st.player, st.epoch);  // (its death plays out; then it is not made again)
+            }
+        }
         if (fresh && st.foe && move.seq != st.scream_seq && fc::IsScreamAsk(kind, move)) {
             Scream(guest, st, move, kind);
         }
@@ -831,19 +866,24 @@ private:
             st.aim_next = 0;
             return std::nullopt;
         };
+        if (st.actor == 0) {
+            return done();
+        }
         const auto link = CoopObjects::OurLinkActor();
         fc::Place link_at{};
         std::uint32_t link_id = CoopPvpNative::kNoLockId;
-        if (st.actor == 0 || !link || *link == 0 || !guest.Read(*link + kActorPosition, link_at.data(), sizeof link_at) ||
+        // design-form-moblin-rush-wall-0143: not at our Link (no Link here, Heroes vs Villains does not aim at us, a
+        // plain co-op copy, or out of reach): the place its player's form charged at (AimPlace).
+        if (!link || *link == 0 || !guest.Read(*link + kActorPosition, link_at.data(), sizeof link_at) ||
             !guest.Read(*link + CoopPvpNative::kActorId, &link_id, sizeof link_id) || link_id == CoopPvpNative::kNoLockId) {
-            return done();
+            return AimPlace(guest, st);
         }
         if (const proto::HvSettings hv = CoopHvMode::InForce();
             hv.on && !CoopHvSide::AimAt(CoopPvp::On(), hv, CoopHvSideGame::SideOf(st.player), CoopHvSideGame::MySide())) {
-            return done();
+            return AimPlace(guest, st);
         }
         if (!fc::AimsAtUs(st.verb_now, st.foe, st.at, link_at)) {
-            return done();
+            return AimPlace(guest, st);
         }
         std::uint64_t table = 0, component = 0;
         if (!guest.Read(st.actor + kActorComponents, &table, sizeof table) || table == 0 ||
@@ -886,6 +926,68 @@ private:
             c.x[2] = 0;
             pending_ = Pending::aim;
             return c;
+        }
+        return done();
+    }
+
+    // design-form-moblin-rush-wall-0143: the copy's charge with no target here: its player's rush place (FORM_MOVES'
+    // places[0]) into its Target slots 0 and 1 as the game's own OneShotTargetSetFromPosAndRot puts a place (the slot
+    // clear main+0x891ca0, then fc::PutRushPlace). A slot already holding this place is left alone (no call a frame).
+    std::optional<CoopPuppet::Call> AimPlace(CoopPuppet::Guest& guest, State& st) {
+        const auto done = [&st]() -> std::optional<CoopPuppet::Call> {
+            st.aim_due = false;
+            st.aim_next = 0;
+            return std::nullopt;
+        };
+        if (!st.aim_place) {
+            return done();
+        }
+        std::uint64_t table = 0, component = 0;
+        if (!guest.Read(st.actor + kActorComponents, &table, sizeof table) || table == 0 ||
+            !guest.Read(table + CoopBrainState::addr::kComponentTarget, &component, sizeof component)) {
+            return done();
+        }
+        while (st.aim_next < fc::aim::kAimSlots.size()) {
+            const std::uint32_t n = fc::aim::kAimSlots[st.aim_next];
+            const auto slot = fc::AimSlotAt(component, n);
+            if (!slot) {
+                if (st.aim_said++ < 4) {
+                    Say("form copy P" + std::to_string(st.player) + ": no Target component: the charge runs on the spot");
+                }
+                return done();
+            }
+            std::uint8_t kind = 0, flags = 0;
+            fc::Place at{};
+            if (!guest.Read(slot->kind, &kind, sizeof kind) || !guest.Read(slot->flags, &flags, sizeof flags) ||
+                !guest.Read(slot->place, at.data(), sizeof at)) {
+                ++st.aim_next;
+                continue;
+            }
+            const std::uint8_t bit = static_cast<std::uint8_t>(1u << n);
+            switch (fc::AimPlaceStep(kind, flags, at, *st.aim_place, (st.aim_place_cleared & bit) != 0)) {
+            case fc::PlaceStep::done:
+                ++st.aim_next;
+                continue;
+            case fc::PlaceStep::clear: {
+                st.aim_place_cleared |= bit;
+                CoopPuppet::Call c;
+                c.function = main_ + fc::aim::kTargetSlotClear;
+                c.x[0] = slot->slot;
+                c.x[1] = 0;
+                c.x[2] = 0;
+                pending_ = Pending::aim;
+                return c;  // (back here after it: the same slot's writes)
+            }
+            case fc::PlaceStep::write:
+                st.aim_place_cleared &= static_cast<std::uint8_t>(~bit);
+                ++st.aim_next;
+                if (fc::PutRushPlace(guest, *slot, *st.aim_place) && st.aim_said < 8) {
+                    ++st.aim_said;
+                    Say("form copy P" + std::to_string(st.player) + ": its charge runs to its player's place (Target slot " +
+                        std::to_string(n) + ")");
+                }
+                continue;
+            }
         }
         return done();
     }
@@ -1449,9 +1551,21 @@ std::set<std::uint8_t> HideLinkOf() {
     if (!SwitchOnNow()) {
         return {};
     }
-    Shared& s = TheShared();
-    std::lock_guard lock(s.mutex);
-    return s.copies.HideLinkOf();
+    std::set<std::uint8_t> by_copies;
+    {
+        Shared& s = TheShared();
+        std::lock_guard lock(s.mutex);
+        by_copies = s.copies.HideLinkOf();
+    }
+    // fix-hv-link-never-shown-0143: every Villain's Link copy hidden by side (the side book's own lock, never under ours).
+    const bool hv_on = CoopHvMode::InForce().on;
+    std::set<std::uint8_t> villains;
+    if (hv_on) {
+        for (std::uint8_t n = 1; n <= coop::protocol::kMaxPlayers; ++n) {
+            if (CoopHvSideGame::SideOf(n) == coop::protocol::HvSide::villain) villains.insert(n);
+        }
+    }
+    return fc::HideLinkWithSides(std::move(by_copies), hv_on, villains);
 }
 
 std::map<std::uint8_t, fc::ShownCopy> ShownCopies() {
@@ -1609,6 +1723,13 @@ bool OnRequest(std::uint64_t bsa, const CoopBossNative::Request& request, bool o
     }
     (void)brain;  // (design-forms-native-463 P1 (a): no node is learnt from a copy's asks any more)
     if (fc::WorldVerb(a->verb)) {
+        if (fc::SentReaction(a->verb)) {
+            // fix-form-copy-reactions-0143: its own hit reaction runs here (a Foe hit by a strike): noted for the
+            // form's own reaction to the same hit (fc::SkipSentReaction).
+            Shared& s = TheShared();
+            std::lock_guard lock(s.bsa_mutex);
+            s.own_reaction_ms[bsa] = SteadyMs();
+        }
         return false;
     }
     // Driven by its player's moves: its own fight AI's asks are answered as taken and never run.

@@ -185,14 +185,27 @@ loads dungeon rooms around him, takes loading zones and holds the camera; the fa
 - **The pad**: the stick flies, **X rises, B sinks**, the camera stick, Z-target, the pause buttons and the forms button
   (hop, below). Y, R items and the shield are kept from the game. A is let through only at a ladder, climb or crawl
   prompt, so a spirit never talks, opens, lifts or picks up: a Villain changes no story flag and no item.
+- **The spirit yields** (design-hv-villain-world-0143 V1, rows 941 942; `CoopHvSpirit::Yield`): while the game owns
+  our Link the spirit takes its hands off. In an event or a menu (a text box, a pickup's text, a shop, the pause menu)
+  the whole pad but the forms button goes to the game, so the text closes with A or B. A at a ladder, vine or
+  crawlspace prompt starts Link's own climb or crawl: his controller leaves the Free move state, his gravity is 1 and no
+  speed of ours is written, and the fairy rides along with hidden Link until he has stood on the ground again for 10
+  frames (or 1 s when the climb never started; a void-out ends it at once). Link stays hidden and no-hit throughout.
+  The log says "hv spirit: yield on (event_or_menu | act)" and "yield off".
+- **Buttons line**: becoming a spirit puts "Spirit: stick flies, X up, B down, A at a ladder or crawlspace, left stick
+  press hops to a Hero" in the chat (not again within 30 s). Stairs and ledges do not lift a spirit by themselves: X
+  rises.
 
 ### The spirit's movement (human decisions 2026-12-08)
 
 The pure rules are built (`lichii/hook/coop_hv_spirit.{h,cpp}`, `tests/lichii/hv_spirit_test.cpp`); the game glue that
 feeds them is MVP step 3.
 
-1. **It starts beside a Hero**: on picking Villain, after being thrown out (its enemy died) and so also when that
-   happens far from the Heroes. It is moved beside the nearest Hero in the same place, else the lowest player number,
+1. **It starts beside a Hero**: on picking Villain with no Hero in our scene, after being thrown out (its enemy died)
+   and so also when that happens far from the Heroes. A pick with a Hero in our scene moves nobody: the new spirit stays
+   where it stands (Q3 of design-hv-villain-world-0143; a move into another dungeon room loaded it and the room left
+   was made again, its enemies back). Each side change logs one "hv side: now ...; moved ...; difficulty count a -> b;
+   enemies live n / m" line 2 s after it. It is moved beside the nearest Hero in the same place, else the lowest player number,
    by the path down but not out uses to put a player up beside a teammate (`CoopTeleport::Beside`, which `/teleport`
    uses too). Within 8 m of a Hero already, nothing moves. A move the game refuses (the Hero is in a cutscene or a boss
    fight, or is the other age) is tried again after 2 s. With teleport off for the session the spirit stays where it
@@ -237,15 +250,18 @@ game's normal camera, on its hidden Link.
 
 ### First kinds
 
-The possessable kinds are the forms kinds that have a Foe copy in the pack (`enemy_forms.py` KINDS, Foe from
-`make_foe_variant`; Like Like has none, `FOE_REFUSED`). MVP: five.
+The possessable kinds (`kHvKinds`, coop/protocol heroes_villains.hpp) are the forms kinds whose Foe copy in the pack
+swings its attacks (`enemy_forms.py` KINDS, Foe from `make_foe_variant`), but for the mini-bosses and the Iron
+Knuckles: 14 since 0.14.3 (design-hv-villain-world-0143 V3; `tools/puppet_pack/tests/test_hv_kinds.py` keeps the list
+in step with KINDS). MVP: five. A Villain touching any other live enemy is told in the chat: "Not taken: <name> (not a
+kind a Villain takes)", once per enemy per 5 s.
 
 | Kind | Why | Where to meet it |
 |---|---|---|
 | **Stalchild** (MVP) | The first form, the most run; endless spawns at night, so a Villain always has a body | Hyrule Field, child, night |
 | **Moblin** (MVP) | Big, readable attacks (rush, dodge); both ages | Sacred Forest Meadow (child), Lost Woods |
 | Stalfos, Wolfos, Dinolfos (MVP), Iron Knuckles | Already kinds; good duel enemies; the dungeon cases | Stalfos, Wolfos, Dinolfos in the MVP (dungeons on); Iron Knuckles later |
-| Tektites, Dodongos, Freezard, Torch Slug, Gibdo, ReDead | Already kinds; ReDead and Gibdo grab (design-form-grab) | Phase 3 |
+| White Wolfos, Tektites, Dodongos, Freezard, Torch Slug, Gibdo, ReDead | Already kinds; ReDead and Gibdo grab (design-form-grab) | Phase 3 (0.14.3) |
 
 Hard or not possible now, and why:
 
@@ -253,7 +269,8 @@ Hard or not possible now, and why:
   `check_form` refuses them; they need a "turret" driver (aim and shoot from one place). A ceiling Skulltula also has
   its own owner rule (objects.md). Phase 3 at the earliest.
 - **Keese, Guay, Peahat, flying**: forms phase 4 (flying families) is not built.
-- **Like Like**: no Foe copy (`FOE_REFUSED`), so its attacks could not reach a Hero.
+- **Like Like**: its Foe swings no attack (`FOE_ATTACK_OFF`: where its swallow keeps the shield / tunic is not read), so
+  it could not reach a Hero.
 - **Bosses and mini-bosses**: groups with parts, the boss room move (`BOSS_ROOM`), boss native sync, intros and
   cutscenes, and the dungeon's own flags. Never in the MVP; mini-bosses (two are form kinds) only behind a host
   setting later.

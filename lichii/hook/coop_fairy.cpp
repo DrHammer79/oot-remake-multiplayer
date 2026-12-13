@@ -1183,6 +1183,17 @@ std::vector<CoopNaviState::Body> PlayerBodies(CoopPuppet::Guest& guest) {
     return bodies;
 }
 
+std::optional<std::uint32_t> CursorLockId(CoopPuppet::Guest& guest, std::uint64_t main_base) {
+    namespace pn = CoopPvpNative;
+    std::uint64_t cursor = 0;
+    std::uint32_t id = pn::kNoLockId;
+    if (main_base == 0 || !guest.Read(main_base + pn::kCursorManagerSlot, &cursor, sizeof cursor) || cursor == 0 ||
+        !guest.Read(cursor + pn::kCursorLockLink + pn::kLinkActorId, &id, sizeof id)) {
+        return std::nullopt;
+    }
+    return id;
+}
+
 namespace {
 // NaviTargetNow with the target id kept (design-row481 P2-1: the 'navi own:' line also covers an enemy lock).
 CoopNaviState::NaviLock NaviLockNow(CoopPuppet::Guest& guest, std::uint64_t main_base) {
@@ -1193,9 +1204,8 @@ CoopNaviState::NaviLock NaviLockNow(CoopPuppet::Guest& guest, std::uint64_t main
     const CoopNaviState::NaviLock t = CoopNaviState::NaviTarget(read, main_base, bodies);
     // The cursor link id only for the log line (NB2a: both ids side by side); it decides nothing here.
     std::uint32_t cursor_id = pn::kNoLockId;
-    if (std::uint64_t cursor = 0; !bodies.empty() &&
-        guest.Read(main_base + pn::kCursorManagerSlot, &cursor, sizeof cursor) && cursor != 0) {
-        guest.Read(cursor + pn::kCursorLockLink + pn::kLinkActorId, &cursor_id, sizeof cursor_id);
+    if (!bodies.empty()) {
+        cursor_id = CursorLockId(guest, main_base).value_or(pn::kNoLockId);
     }
     static std::mutex mutex;  // the sender (present thread) and the override (calc thread) both call this
     static CoopNaviState::TargetLog log;

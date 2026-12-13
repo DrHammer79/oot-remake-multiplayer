@@ -4,6 +4,7 @@
 # Exits 1 when a check fails.
 $ErrorActionPreference = 'Stop'
 $scripts = Join-Path (Split-Path -Parent $PSScriptRoot) 'kit\scripts'
+$env:KIT_FREE_MEMORY_GB = '999'   # (a CI runner short of memory must not fill the problem line)
 . (Join-Path $scripts 'local-coop.ps1')   # (dot-sources kit-paths.ps1)
 
 $failed = 0
