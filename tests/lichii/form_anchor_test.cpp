@@ -1766,6 +1766,102 @@ TEST_CASE("form lock-on 0143 P1: the hold's line names the lead, the list, the g
     }
 }
 
+TEST_CASE("form lock-on 0143 P3: NearPlayerAhead takes an enemy from the same list, the nearest of players and enemies") {
+    const std::array<float, 3> at{7.0f, 1.0f, -2.0f};
+    const auto rows = Facing(1.5707964f);  // (+x)
+    auto p = NearPlayerAhead(at, rows, 2.0f, {{0, {8.2f, 1.0f, -2.0f}, "Enemy_Stalchild"}});
+    REQUIRE(p);
+    CHECK(p->number == 0);
+    CHECK(p->name == "Enemy_Stalchild");
+    CHECK(p->ahead_m == doctest::Approx(1.2f));
+    // A player nearer than the enemy wins, and the other way round.
+    p = NearPlayerAhead(at, rows, 2.0f, {{0, {8.2f, 1.0f, -2.0f}, "Enemy_Stalchild"}, {2, {7.8f, 1.0f, -2.0f}}});
+    REQUIRE(p);
+    CHECK(p->number == 2);
+    CHECK(p->name.empty());
+    p = NearPlayerAhead(at, rows, 2.0f, {{2, {8.6f, 1.0f, -2.0f}}, {0, {7.5f, 1.0f, -2.0f}, "Enemy_Keese"}});
+    REQUIRE(p);
+    CHECK(p->name == "Enemy_Keese");
+    // Behind the form or past R (in front of Link already): none, as for a player.
+    CHECK_FALSE(NearPlayerAhead(at, rows, 2.0f, {{0, {6.0f, 1.0f, -2.0f}, "Enemy_Stalchild"}}));
+    CHECK_FALSE(NearPlayerAhead(at, rows, 2.0f, {{0, {9.5f, 1.0f, -2.0f}, "Enemy_Stalchild"}}));
+}
+
+TEST_CASE("form lock-on 0143 P3: NearEnemiesDue, only on the press and the lead-in frames") {
+    Hold w;
+    CHECK_FALSE(w.a.NearEnemiesDue(false));
+    CHECK(w.a.NearEnemiesDue(true));  // (the press: no hold yet)
+    w.Step(true);
+    CHECK(w.a.NearEnemiesDue(true));  // (the lead-in: the game has no ZL yet)
+    CHECK_FALSE(w.a.NearEnemiesDue(false));
+    w.a.SetLeadPass(true, false);
+    w.Step(true);
+    CHECK_FALSE(w.a.NearEnemiesDue(true));  // (passed: no more walks this hold)
+    w.Step(false);
+    CHECK(w.a.NearEnemiesDue(true));  // (a new press)
+}
+
+TEST_CASE("form lock-on 0143 P3: an enemy up close ahead stands Link half-way to it for the hold, named in the line") {
+    Hold w;  // form at (7, 1, -2) facing +x, R 2.0
+    w.a.SetNearEnemies({{0, {8.4f, 1.0f, -2.0f}, "Enemy_Stalchild"}});
+    w.Step(true);  // the press: half-way (0.7 m), not R out
+    REQUIRE(w.a.NearNow());
+    CHECK(w.X() == doctest::Approx(7.7f));
+    w.Step(true);  // (not given again: the hold keeps the last list)
+    CHECK(w.X() == doctest::Approx(7.7f));
+    w.Step(true, true);  // the lock goes live: R out on the line to it, the line names the enemy offered
+    CHECK(w.X() == doctest::Approx(9.0f));
+    CHECK(w.Said("; enemy Enemy_Stalchild 1.40 m ahead (1.40 m away): Link half-way to it") == 1);
+    w.Step(false);
+    w.Step(true);  // a new hold: the old list is gone, R out along the facing
+    CHECK(w.X() == doctest::Approx(9.0f));
+    CHECK_FALSE(w.a.NearNow());
+}
+
+TEST_CASE("form lock-on 0143 P3: no form, no hold: enemies given change nothing") {
+    Hold w;
+    w.a.SetNearEnemies({{0, {8.4f, 1.0f, -2.0f}, "Enemy_Stalchild"}});
+    w.Step(false);  // ZL up: kLeadM, no pick
+    CHECK(w.X() == doctest::Approx(7.0f + addr::kLeadM));
+    CHECK_FALSE(w.a.NearNow());
+    w.Step(true);  // (the list was that Begin's only: none now)
+    CHECK(w.X() == doctest::Approx(9.0f));
+}
+
+TEST_CASE("form lock-on 0143 P2: the hold line reads Link's area sensors' no-hit on the frames he stood out") {
+    {
+        Hold w;  // one frame held, never out before a read: n/a
+        w.Step(true);
+        w.Step(false);
+        CHECK(w.Said("; area sensors n/a") == 1);
+    }
+    {
+        Hold w;  // the flag not landed: named
+        w.Step(true);
+        w.Step(true);
+        w.Step(false);
+        CHECK(w.Said("; area sensors no-hit 0/1 while out (not all set)") == 1);
+    }
+    {
+        Hold w;  // the flag set (body+0x70 bit 11): all set
+        w.g.Put<std::uint64_t>(kSensor + addr::kBodyFlags, addr::kBodyNoHitBit);
+        w.Step(true);
+        w.Step(true);
+        w.Step(false);
+        CHECK(w.Said("; area sensors no-hit 1/1 while out") == 1);
+        CHECK(w.Said("(not all set)") == 0);
+    }
+    {
+        Hold w;  // a sensor on another layer (kept hitting: the attention receiver's) is not an area sensor
+        w.g.Put<std::uint64_t>(kSensor + addr::kBodyLayerInfo, 0x30000);
+        w.g.Put<std::uint32_t>(0x30000 + addr::kBodyLayerInfoLayer, addr::kLayerPlayerAttack);
+        w.Step(true);
+        w.Step(true);
+        w.Step(false);
+        CHECK(w.Said("; area sensors n/a") == 1);
+    }
+}
+
 TEST_CASE("form lock-on 0143 P1: LockListOf reads Link's lock-on list as the gate line does") {
     Mem g;
     Lay(g);

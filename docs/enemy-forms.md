@@ -145,6 +145,11 @@ them on needs no new pack. Solo and in a session alike (nothing needs Host or Jo
   he has stood out there 2 frames (at most 150 ms after it), so the game's own lock-on sees a filled target list on the
   press; letting go of ZL reaches it at once (newer than 0.14.2). The hold's `anchor lock: zl` line says when the game
   got ZL, Link's target list then, what the game locked (cursor, Navi, whose body) and the nearest enemy.
+  An enemy closer than that distance in front of the form would be behind him, so on the press (until the game gets
+  ZL) the nearest enemy ahead inside it is offered as a player is: he stands half-way to it (newer than 0.14.2; the
+  line says `enemy <name> ... Link half-way to it`). Doors, loading zones and areas see Link by his Player-layer sensor,
+  which takes no hit the whole time he is hidden, also while he stands out; the line's `area sensors no-hit <set>/<all>`
+  checks it on the frames he stood out.
 
 ### Hearts
 

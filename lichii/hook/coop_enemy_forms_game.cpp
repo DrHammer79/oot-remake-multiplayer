@@ -894,8 +894,9 @@ private:
             // design-forms-known-issues-0141 phase 1: while ZL is held our hidden Link stands outside the form's body
             // (the kind's own radius + 0.25 m, cap 2.5 m), on the line to the live lock's target when there is one.
             // ZL counts only as it reaches Link (OnPad), never under a menu, an event or a cutscene.
-            anchor_.SetZl(s.zl_held.load(std::memory_order_acquire) && !g_menu.load(std::memory_order_acquire) &&
-                          !g_event.load(std::memory_order_acquire));
+            const bool zl_now = s.zl_held.load(std::memory_order_acquire) &&
+                                !g_menu.load(std::memory_order_acquire) && !g_event.load(std::memory_order_acquire);
+            anchor_.SetZl(zl_now);
             // design-form-lockon-enemies-0143 phase 1: when the game got our ZL (the lead-in), and while the hold is
             // on what the game did with it (cursor, Navi's target and whose body it is, LockingOn) for its line.
             anchor_.SetLeadPass(s.lead_passed.load(std::memory_order_acquire),
@@ -912,6 +913,11 @@ private:
             anchor_.SetLockR(CoopFormAnchor::LockR(kind_->camera_radius_m));
             // fix-form-target-player-0142: the players our lock-on can take, for a ZL hold with no lock yet.
             anchor_.SetNearPlayers(CoopFormAnchor::TheNearPlayers().Get());
+            // design-form-lockon-enemies-0143 phase 3: on the press and the lead-in frames (no live lock), the enemies
+            // near the form, so one up close ahead stands in front of Link when the game gets ZL.
+            if (!live_lock && anchor_.NearEnemiesDue(zl_now)) {
+                anchor_.SetNearEnemies(NearEnemiesNow(guest, main, form));
+            }
             if (live_lock) {
                 live_at = LockPlace(guest, main, *live_lock);
                 anchor_.SetLockTarget(live_at);
@@ -975,6 +981,29 @@ private:
                 lock_at_ = live_at;  // (LockTarget is the live lock or none: its place was read before Begin)
             }
         }
+    }
+
+    // design-form-lockon-enemies-0143 phase 3: the Enemy_* actors within kNearestM (flat) of our form (never the form
+    // itself, never our hidden Link; a form copy of another player is named CoopFormCopy_*, so never one), from one walk
+    // of the game's actor list, for NearPlayerAhead (number 0, the name set). Asked only on the press / lead-in frames.
+    std::vector<CoopFormAnchor::NearPlayer> NearEnemiesNow(CoopPuppet::Guest& guest, std::uint64_t main,
+                                                           std::uint64_t form) {
+        std::vector<CoopFormAnchor::NearPlayer> near;
+        const float max2 = CoopFormAnchor::kNearestM * CoopFormAnchor::kNearestM;
+        CoopFairy::WalkActors(guest, main, [&](std::uint64_t a) {
+            std::array<float, 3> at{};
+            if (a == form || a == link_ || !CoopFairy::ActorPresent(guest, a) ||
+                !guest.Read(a + kActorPosition, at.data(), sizeof at)) {
+                return false;
+            }
+            const float dx = at[0] - form_at_[0], dz = at[2] - form_at_[2];
+            if (!(dx * dx + dz * dz <= max2)) return false;
+            std::string name = ActorName(guest, a);
+            if (name.rfind("Enemy_", 0) != 0) return false;
+            near.push_back({0, at, std::move(name)});
+            return near.size() >= 32;  // (a crowd: enough for the nearest)
+        });
+        return near;
     }
 
     // design-form-lockon-enemies-0143 phase 1 (log only): the nearest Enemy_* actor within 8 m of our form (never the

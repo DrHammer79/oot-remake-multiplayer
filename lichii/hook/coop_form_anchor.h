@@ -234,15 +234,19 @@ inline std::array<float, 3> LockPlace(const std::array<float, 3>& at, const std:
 // (flat) player ahead of the form (along its flat facing: above 0 and under r) within kNearReachFactor x r flat; the
 // hold then stands Link on the line to it by LockPlace's own target rule (half-way, never under kLeadM), as for a
 // live lock. None: no rows, no such player (Link r out along the facing as before).
+// design-form-lockon-enemies-0143 phase 3: the same list carries enemies (number 0, name = the actor's Enemy_* name;
+// a player's name is empty), so one pick serves both (NearPlayerAhead).
 struct NearPlayer {
     std::uint8_t number = 0;
     std::array<float, 3> at{};
+    std::string name;  // (phase 3: an enemy's actor name; empty: a player)
 };
 struct NearPick {
     std::uint8_t number = 0;
     std::array<float, 3> at{};
     float ahead_m = 0;  // along the form's flat facing
     float flat_m = 0;   // flat distance from the form's place
+    std::string name;   // (phase 3: the enemy's name; empty: a player)
 };
 inline constexpr float kNearReachFactor = 2.0f;
 std::optional<NearPick> NearPlayerAhead(const std::array<float, 3>& at, const std::optional<std::array<float, 9>>& rows,
@@ -608,7 +612,17 @@ public:
     // (TheNearPlayers). While ZL is held with no live lock, the nearest ahead of the form closer than R
     // (NearPlayerAhead) is the hold's target place, so a player up close is in front of Link's lock-on fan.
     void SetNearPlayers(std::vector<NearPlayer> players) { near_set_ = std::move(players); }
-    // This frame's pick (none: no hold, a live lock, or no player ahead within R).
+    // design-form-lockon-enemies-0143 phase 3 (not proven 2: the lock-on's AreaFan 180 taken as +-90 degrees from
+    // Link, so an enemy closer than R ahead of the form is behind him while he stands R out): before Begin, on the
+    // frames NearEnemiesDue says (the press and the lead-in, before the game got ZL), the Enemy_* actors near the form
+    // (number 0, name set; never our own form). They join the players in NearPlayerAhead for the rest of this hold (the
+    // last list given is kept until the hold ends), so Link stands half-way to the nearest one ahead, under R, and the
+    // press sees it in front of him. The hold line names the enemy offered (the guess's check: 'enemy <name> ...').
+    void SetNearEnemies(std::vector<NearPlayer> enemies) { enemies_set_ = std::move(enemies); }
+    // Whether the caller walks the actors for SetNearEnemies this frame: ZL held as it reaches Link ('zl', what SetZl
+    // gets) and the hold not on yet (the press) or on with the game not given ZL yet (the lead-in).
+    bool NearEnemiesDue(bool zl) const { return zl && (!hold_.on || !hold_.lead); }
+    // This frame's pick (none: no hold, a live lock, or no player or enemy ahead within R).
     const std::optional<NearPick>& NearNow() const { return near_; }
     // The current kind's reach (LockR of its camera_radius_m); kept until set again.
     void SetLockR(const LockReach& reach) { reach_ = reach; }
@@ -722,6 +736,11 @@ private:
         float dy = 0;                          // the last set's height - the form's
         std::optional<float> read_off;         // max over the hold: Link's read place - the last set place
         std::optional<NearPick> near;          // fix-form-target-player-0142: the nearest player offered this hold
+        std::vector<NearPlayer> enemies;       // design-form-lockon-enemies-0143 phase 3: SetNearEnemies, kept
+        // design-form-lockon-enemies-0143 phase 2 (probable answer from code, one line field): Link's Player-layer
+        // sensors (Player_ForArea, what doors / zones / areas see him by) read back with the no-hit flag on a frame
+        // he stood out, at the worst such frame: {flag set, held}. None: never out, or no such sensor read.
+        std::optional<std::pair<std::size_t, std::size_t>> area_nohit;
         // design-form-lockon-enemies-0143 phase 1
         std::uint32_t id = 0;                  // HoldId
         int out_frames = 0;                    // OutFrames
@@ -738,6 +757,10 @@ private:
     std::optional<GameLock> game_lock_set_;  // SetGameLock, this Begin's only
     bool nearest_due_ = false;               // NearestDue
     std::vector<NearPlayer> near_set_;  // SetNearPlayers, this Begin's only
+    std::optional<std::vector<NearPlayer>> enemies_set_;  // SetNearEnemies, this Begin's only (phase 3)
+    // design-form-lockon-enemies-0143 phase 2: this frame's Hide: Link's sensors under our no-hit (Player layer or
+    // unread) and how many of them read the flag set (body+0x70 bit 11).
+    std::size_t area_held_ = 0, area_set_ = 0;
     std::optional<NearPick> near_;      // this frame's pick (NearNow)
     bool out_ = false;                     // the last set was a hold place (Link may stand R out)
     std::array<float, 3> last_form_at_{};  // the form's place at the last formed frame (the leave's set)
