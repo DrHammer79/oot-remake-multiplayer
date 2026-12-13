@@ -116,36 +116,29 @@ std::vector<std::string> Compare(const proto::ModList& host, const proto::ModLis
             ++more;
         }
     };
-    const auto find = [](const proto::ModList& list, const std::string& id) -> const proto::ModEntry* {
-        for (const auto& e : list.mods) {
-            if (e.id == id) return &e;
-        }
-        return nullptr;
-    };
-    int kit_other = 0;  // > 0: the host's kit is older (its hashes made an older way), < 0: ours is
-    for (const auto& h : host.mods) {
-        const proto::ModEntry* m = find(mine, h.id);
-        if (m == nullptr) {
-            add("missing " + Short(h) + " (the host has it)");
-        } else if (m->version != h.version) {
-            add(h.id + ": you have " + (m->version.empty() ? "no version" : m->version) + ", the host " +
-                (h.version.empty() ? "no version" : h.version));
-        } else if (m->hash != h.hash && m->hash != proto::ModHash{} && h.hash != proto::ModHash{}) {
-            if (HashWay(m->hash) == HashWay(h.hash)) {
-                add(Short(h) + ": your files differ from the host's");
-            } else if (kit_other == 0) {
-                kit_other = HashWay(m->hash) > HashWay(h.hash) ? 1 : -1;
-            }
-        }
-    }
-    if (kit_other > 0) {
-        add("the host's kit is older than yours: its mod files can't be checked against yours (the host updates)");
-    } else if (kit_other < 0) {
-        add("your kit is older than the host's: your mod files can't be checked against its (update to its kit)");
-    }
-    for (const auto& m : mine.mods) {
-        if (find(host, m.id) == nullptr) {
-            add("extra " + Short(m) + " (the host does not have it)");
+    // The rule is coop/protocol/mod_world.hpp's mod_diffs (the server's Heroes vs Villains preflight uses it too).
+    using Kind = proto::ModDiffKind;
+    for (const proto::ModDiff& d : proto::mod_diffs(host, mine)) {
+        switch (d.kind) {
+        case Kind::missing:
+            add("missing " + Short(*d.host) + " (the host has it)");
+            break;
+        case Kind::version:
+            add(d.host->id + ": you have " + (d.mine->version.empty() ? "no version" : d.mine->version) + ", the host " +
+                (d.host->version.empty() ? "no version" : d.host->version));
+            break;
+        case Kind::files:
+            add(Short(*d.host) + ": your files differ from the host's");
+            break;
+        case Kind::host_kit_older:
+            add("the host's kit is older than yours: its mod files can't be checked against yours (the host updates)");
+            break;
+        case Kind::own_kit_older:
+            add("your kit is older than the host's: your mod files can't be checked against its (update to its kit)");
+            break;
+        case Kind::extra:
+            add("extra " + Short(*d.mine) + " (the host does not have it)");
+            break;
         }
     }
     if (more > 0) {
@@ -286,6 +279,10 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
             CoopSwitchStandMode::OnWelcomed(g.hosting);
             CoopPickupShare::OnWelcomed(g.hosting);
             CoopPauseWorldMode::OnWelcomed(g.hosting);
+            CoopHvMode::OnWelcomed(g.hosting);
+        } else if (event.kind == EventKind::reconnected) {
+            // A rejoin: the disconnect's OnLeft left Heroes vs Villains outside a session, and the server's admit sends
+            // its HV_SETUP (a started setup) and the host's MOD_SETTINGS again; without this both were dropped.
             CoopHvMode::OnWelcomed(g.hosting);
         }
         g.host_number = client.host_number();
@@ -520,8 +517,21 @@ std::vector<std::string> TakeLines() {
 
 View Now() {
     Glue& g = TheGlue();
-    std::lock_guard lock(g.mutex);
     View v;
+    decltype(g.provider.mine) mine_of;
+    {
+        std::lock_guard lock(g.mutex);
+        mine_of = g.provider.mine;
+    }
+    if (mine_of) {   // (called without the lock: the provider reads the game's own list)
+        if (const std::optional<proto::ModList> mine = mine_of()) {
+            v.mods = mine->mods.size();
+            for (const auto& e : mine->mods) {
+                if (proto::is_seed_id(e.id)) v.seed = proto::seed_word_of(e.id);
+            }
+        }
+    }
+    std::lock_guard lock(g.mutex);
     v.connected = g.connected;
     v.hosting = g.hosting;
     v.host_list_known = g.hosting || g.lists.count(g.host_number) != 0;

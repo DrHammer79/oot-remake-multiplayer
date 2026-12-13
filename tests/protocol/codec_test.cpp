@@ -4595,6 +4595,24 @@ TEST_CASE("heroes villains: types 580 to 584, session channel, who sends what, e
   CHECK(check_received(Message{SideSet{2, 1}}, Sender::server, kChannelSession) != Error::none);
   CHECK(encode(Message{SideSet{0, 1}}, out) == Error::bad_value);
   CHECK(encode(Message{SideSet{2, 3}}, out) == Error::bad_value);
+  // design-hv-setup-menu-0144 (protocol 27): HV_READY from a game, HV_PREFLIGHT from the server, HV_SETUP both ways.
+  CHECK(static_cast<int>(MessageType::hv_ready) == 586);
+  CHECK(static_cast<int>(MessageType::hv_preflight) == 587);
+  CHECK(static_cast<int>(MessageType::hv_setup) == 589);
+  CHECK(check_received(Message{HvReady{3, 0}}, Sender::client, kChannelSession) == Error::none);
+  CHECK(check_received(Message{HvReady{3, 0}}, Sender::server, kChannelSession) != Error::none);
+  CHECK(check_received(Message{HvPreflight{}}, Sender::server, kChannelSession) == Error::none);
+  CHECK(check_received(Message{HvPreflight{}}, Sender::client, kChannelSession) != Error::none);
+  CHECK(check_received(Message{HvSetup{}}, Sender::client, kChannelSession) == Error::none);
+  CHECK(check_received(Message{HvSetup{}}, Sender::server, kChannelSession) == Error::none);
+  CHECK(check_received(Message{HvSetup{}}, Sender::server, kChannelProgress) != Error::none);
+  CHECK(encode(Message{HvReady{4, 0}}, out) == Error::bad_value);
+  CHECK(encode(Message{HvPreflight{0x10, {}}}, out) == Error::bad_value);
+  CHECK(encode(Message{HvPreflight{0, {{1, 0x80}}}}, out) == Error::bad_value);
+  CHECK(encode(Message{HvPreflight{0, {{1, 0}, {1, 1}}}}, out) == Error::bad_value);  // a player twice
+  CHECK(encode(Message{HvSetup{static_cast<HvStage>(3), 0, 0, {}, {}}}, out) == Error::bad_value);
+  CHECK(encode(Message{HvSetup{HvStage::started, 0, 2, {}, {}}}, out) == Error::bad_value);
+  CHECK(type_name(589) == "HV_SETUP");
   const HvScore score{{{1, 2, 0}, {16, 0, 255}}};
   CHECK(check_received(Message{score}, Sender::server, kChannelSession) == Error::none);
   CHECK(check_received(Message{score}, Sender::client, kChannelSession) != Error::none);

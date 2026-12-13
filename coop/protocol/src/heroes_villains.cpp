@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "coop/protocol/heroes_villains.hpp"
 
+#include "coop/protocol/mod_world.hpp"
+
 #include <algorithm>
 #include <charconv>
 #include <string>
@@ -195,6 +197,145 @@ std::uint8_t hv_hero_respawns(const HvSettings& s) {
 
 bool hv_kind(std::string_view actor) {
   return std::find(kHvKinds.begin(), kHvKinds.end(), actor) != kHvKinds.end();
+}
+
+HvSettings hv_preset(int which, const HvSettings& keep) {
+  HvSettings s;
+  s.on = keep.on;
+  s.host_sides = keep.host_sides;
+  if (which == 1) {
+    s.bonus_pct = 150;
+    s.eject_s = 5;
+    s.hero_respawns = 5;
+    s.malice_start = 2;
+    s.malice_s = 60;
+  } else if (which == 2) {
+    s.rounds = true;
+    s.villain_lives = 5;
+  }
+  return s;
+}
+
+int hv_preset_of(const HvSettings& s) {
+  for (int i = 0; i < 3; ++i) {
+    if (s == hv_preset(i, s)) return i;
+  }
+  return -1;
+}
+
+namespace {
+bool hashed(const ModList& list) {
+  return std::none_of(list.mods.begin(), list.mods.end(), [](const ModEntry& e) { return e.hash == ModHash{}; });
+}
+}  // namespace
+
+std::uint16_t hv_player_checks(const HvPlayerFacts& p, const ModList* host_mods, const std::string& host_release) {
+  std::uint16_t bits = 0;
+  if (!p.ready) {
+    bits |= kHvCheckNoReady;
+  } else {
+    if ((p.ready->bits & kHvReadySpirit) == 0) bits |= kHvCheckNoSpirit;
+    if ((p.ready->bits & kHvReadyKinds) == 0 || p.ready->kinds_missing != 0) bits |= kHvCheckKinds;
+  }
+  if (p.mods == nullptr || !hashed(*p.mods)) bits |= kHvCheckModsPending;
+  if (p.host) return bits;
+  // (the early list of coop_mods_runtime.cpp has zero hashes: "not in yet", never "differ")
+  if (host_mods == nullptr || !hashed(*host_mods)) {
+    bits |= kHvCheckModsPending;
+  } else if (p.mods != nullptr && hashed(*p.mods)) {
+    if (!mods_same(*host_mods, *p.mods)) bits |= kHvCheckModsDiffer;
+    if (world_held(*host_mods, *p.mods)) bits |= kHvCheckSeed;
+  }
+  if (p.release.empty() || host_release.empty() || p.release != host_release) bits |= kHvCheckRelease;
+  return bits;
+}
+
+HvPreflight hv_preflight(const std::vector<HvPlayerFacts>& players, bool race, std::size_t heroes,
+                         std::size_t villains) {
+  HvPreflight out;
+  const HvPlayerFacts* host = nullptr;
+  for (const HvPlayerFacts& p : players) {
+    if (p.host) host = &p;
+  }
+  const ModList* host_mods = host != nullptr ? host->mods : nullptr;
+  const std::string none;
+  const std::string& host_release = host != nullptr ? host->release : none;
+  for (const HvPlayerFacts& p : players) {
+    if (out.players.size() >= kMaxPlayers) break;
+    out.players.push_back(HvPlayerCheck{p.number, hv_player_checks(p, host_mods, host_release)});
+  }
+  if (race) out.session |= kHvSessionRace;
+  if (players.size() <= 1) {
+    out.session |= kHvSessionAlone;
+  } else if (heroes == 0 || villains == 0) {
+    out.session |= kHvSessionSides;
+  }
+  return out;
+}
+
+bool hv_start_ok(const HvPreflight& p, std::uint8_t flags) {
+  std::uint8_t session = p.session;
+  if ((flags & kHvSetupTestAlone) != 0) session &= static_cast<std::uint8_t>(~kHvSessionAlone);
+  if (session != 0) return false;
+  return std::all_of(p.players.begin(), p.players.end(), [](const HvPlayerCheck& c) { return c.bits == 0; });
+}
+
+std::uint16_t hv_first_bit(std::uint16_t bits) { return static_cast<std::uint16_t>(bits & (~bits + 1u)); }
+
+std::string_view hv_check_word(std::uint16_t bit) {
+  switch (bit) {
+    case kHvCheckNoReady: return "no pack report";
+    case kHvCheckNoSpirit: return "spirit missing";
+    case kHvCheckKinds: return "kinds missing";
+    case kHvCheckModsPending: return "mods not in";
+    case kHvCheckModsDiffer: return "mods differ";
+    case kHvCheckSeed: return "seed differs";
+    case kHvCheckRelease: return "release differs";
+    default: return "check";
+  }
+}
+
+std::string_view hv_session_word(std::uint8_t bit) {
+  switch (bit) {
+    case kHvSessionRace: return "race on";
+    case kHvSessionSides: return "sides";
+    case kHvSessionAlone: return "alone";
+    case kHvSessionPlace: return "place";
+    default: return "check";
+  }
+}
+
+std::string hv_check_line(std::uint16_t bit, std::string_view name, bool own) {
+  const std::string who(name);
+  switch (bit) {
+    case kHvCheckNoReady:
+      return own ? "Your game is still checking its pack" : who + ": checking...";
+    case kHvCheckNoSpirit:
+      return own ? "Your puppet pack is older: run Update" : who + ": puppet pack is older (no spirit)";
+    case kHvCheckKinds:
+      return own ? "Your puppet pack is older: run Update" : who + ": puppet pack is older (enemies missing)";
+    case kHvCheckModsPending:
+      return own ? "Your game is still reading its mods" : who + ": mods not read yet";
+    case kHvCheckModsDiffer:
+      return own ? "Your mods differ from the host's: open the Mods tab"
+                 : who + ": mods differ from yours (Mods tab says which)";
+    case kHvCheckSeed:
+      return own ? "Your randomizer seed is not the host's" : who + ": plays another randomizer seed";
+    case kHvCheckRelease:
+      return own ? "Your co-op release is not the host's: run Update" : who + ": another co-op release";
+    default:
+      return who;
+  }
+}
+
+std::string hv_session_line(std::uint8_t bit) {
+  switch (bit) {
+    case kHvSessionRace: return "Race mode is on: turn it off first";
+    case kHvSessionSides: return "Needs at least one Hero and one Villain";
+    case kHvSessionAlone: return "Nobody to play against";
+    case kHvSessionPlace: return "The place is not one this kit knows";
+    default: return {};
+  }
 }
 
 }  // namespace coop::protocol

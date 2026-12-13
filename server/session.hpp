@@ -710,6 +710,7 @@ struct Stats {
   // Heroes vs Villains (docs/heroes-villains.md).
   std::uint64_t hv_hits_dropped = 0;      // PVP_STRIKE / PVP_HIT between one side, or from or to a spirit
   std::uint64_t hv_dropped = 0;           // POSSESS_STATE not the sender's possession; ROUND_STATE not the host's
+  std::uint64_t hv_start_refused = 0;     // HV_SETUP Start while the preflight fails (design-hv-setup-menu-0144)
   std::uint64_t hv_takes = 0;
   std::uint64_t hv_take_refused = 0;
   std::uint64_t kept_by_possession = 0;   // a hand-over refused: a Villain holds the enemy
@@ -939,6 +940,10 @@ class Session {
     std::string nickname;
     // Its last MOD_LIST, with its number (docs/protocol.md, "Mods").
     std::optional<protocol::ModList> mods;
+    // Its co-op release (coop_release of its HELLO; "" not known) and its game's HV_READY: the Heroes vs Villains
+    // preflight (design-hv-setup-menu-0144; a seat reads its game's).
+    std::string release;
+    std::optional<protocol::HvReady> hv_ready;
     // Its MOD_DATA values (protocol 18, issue 250), by mod id and key; forgotten with the connection. And its send
     // budget: the theoretical arrival time of its next MOD_DATA (a burst of kModDataSendsPerSecond, then one each
     // 1/kModDataSendsPerSecond of a second). A change over the budget is kept all the same and its key waits in
@@ -1303,6 +1308,13 @@ class Session {
   // Heroes vs Villains (docs/heroes-villains.md): sides, takes and rounds in hv_.
   void on_possess_ask(ConnectionId id, Connection& c, const protocol::PossessAsk& m, std::uint64_t now_us);
   void hv_send(const HvResult& r);
+  // Heroes vs Villains setup (design-hv-setup-menu-0144): the preflight from what the server holds, sent to all on a
+  // change while staged or started (at most once a second); the stage to all when it changed; the host's HV_SETUP.
+  protocol::HvPreflight hv_check() const;
+  void hv_recheck(std::uint64_t now_us);
+  void hv_tell_stage();
+  static constexpr std::uint64_t kHvPreflightGapUs = 1'000'000;  // HV_PREFLIGHT at most once a second
+  void on_hv_setup(ConnectionId id, const protocol::HvSetup& m, std::uint64_t now_us);
   // PvP between two players: the side rules with the mode on, else PvP on.
   bool pvp_between(std::uint8_t attacker, std::uint8_t victim, std::uint64_t now_us) const;
   void on_dbno_mode(ConnectionId id, Connection& c, const protocol::DbnoMode& m);
@@ -1645,6 +1657,10 @@ class Session {
   std::optional<protocol::ModSettings> mod_settings_;
   bool race_ = false;  // race mode (coop/protocol/race.hpp): on until the session empties
   HeroesVillains hv_;  // Heroes vs Villains: the host's settings from MOD_SETTINGS; reset when the session empties
+  std::optional<protocol::HvPreflight> hv_told_;  // the last HV_PREFLIGHT sent (none: not staged)
+  std::uint64_t hv_told_us_ = 0;
+  bool hv_pending_ = false;                       // a change waits for the once-a-second limit
+  protocol::HvStage hv_stage_told_ = protocol::HvStage::off;
   std::size_t hv_villains_ = 0;  // the Villains the difficulty was last counted without
   // Every shared flag value the host has sent, by key. Kept when
   // the host leaves; forgotten when the session empties.
