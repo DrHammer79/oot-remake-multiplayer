@@ -144,8 +144,8 @@ public:
     // The scene this frame: another one forgets the list (the scene unload removed its actors). Answers how many
     // were live then (0: same scene).
     std::size_t Scene(std::string_view scene, std::uint64_t now_ms);
-    // Every kPulseMs: up to kPerPulse waiting asks get a spot (PickSpot from the candidates, apart from "apart" and
-    // each other) while fewer than kMostLive are live. Answers how many were asked.
+    // Every kPulseMs: up to kPerPulse waiting asks get a spot (PickSpot from the candidates, apart from "apart", from
+    // the asks not made yet and from each other) while fewer than kMostLive are live. Answers how many were asked.
     std::size_t Pulse(std::uint64_t now_ms, std::span<const Marker> candidates, std::span<const Player> players,
                       std::vector<Point> apart);
     // The director's live actors (the list's own keys to actors): the newly bound ones' (address, name) answered.
