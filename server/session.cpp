@@ -2709,7 +2709,9 @@ bool Session::scene_kept(const std::string& scene) const {
 }
 
 void Session::keep_dropped_scene(const std::string& scene, std::uint64_t now_us) {
-  if (config_.drop_keep_us == 0 || scene.empty() || scene_has_player(scene)) return;
+  // Marked even while others are still there: they may walk out before the rejoin, and the dropped game still shows
+  // the room as it was (a walk out alone must not forget it then).
+  if (config_.drop_keep_us == 0 || scene.empty()) return;
   if (!drop_kept_.count(scene) && drop_kept_.size() >= kMaxDropKept) {
     auto first = drop_kept_.begin();
     for (auto it = drop_kept_.begin(); it != drop_kept_.end(); ++it) {
@@ -2720,7 +2722,7 @@ void Session::keep_dropped_scene(const std::string& scene, std::uint64_t now_us)
   drop_kept_[scene] = now_us + config_.drop_keep_us;
   ++stats_.drop_kept;
   log("kept scene " + scene + " for a rejoin (" + std::to_string(config_.drop_keep_us / 1'000'000) +
-      " s): its last player dropped");
+      " s): a player in it dropped");
 }
 
 // Its window over: forgotten as on a leave, unless a player is in it again (then it goes with the last one out).

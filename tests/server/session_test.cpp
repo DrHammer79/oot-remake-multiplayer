@@ -11652,6 +11652,22 @@ TEST_CASE("a rejoin that replaces its quiet connection keeps the room too, and a
   CHECK(h.told_all());
 }
 
+TEST_CASE("a dropped player's room stays kept when the others in it walk out before the rejoin") {
+  DropHarness h;
+  h.receive(1, sample_in("DekuTree"), kChannelPlayerSamples);  // player 1 is in the room too when player 2 drops
+  h.pass(10'250'000);
+  REQUIRE(h.session.player_count() == 1);
+  CHECK(h.session.stats().drop_kept == 1);
+  h.receive(1, sample_in("Market"), kChannelPlayerSamples);  // walks out: player 2's game still shows the room
+  h.walk_in();
+  CHECK(h.told_all());
+  h.receive(1, sample_in("Market"), kChannelPlayerSamples);
+  h.pass(120'000'000);  // nobody back in the window: forgotten
+  CHECK(h.session.stats().drop_kept_forgotten == 1);
+  h.walk_in();
+  CHECK(h.told_none());
+}
+
 TEST_CASE("a plain leave still forgets the empty room at once") {
   DropHarness h;
   h.session.disconnected(2, h.now);  // its game closed the connection: a leave
