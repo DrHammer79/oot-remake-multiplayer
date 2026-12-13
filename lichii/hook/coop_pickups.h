@@ -101,6 +101,15 @@ std::string MergeSaidOf(std::string_view text, std::string_view head, std::strin
 // "" when the variable is unset (Lichii, a v3 game).
 std::string StartMergeSaid(std::string_view head, std::string_view needle = {});
 
+// fix-lift-rando-seed-pack-0144 (rows 1149 1150, v0.14.2: 'our Link has no Liftable' while the start merge said the
+// winner's Player_Child had the pack's members already): whether the file the merge names as the winner of `rel` is
+// still the one it wrote. `said`: the merge's words (MergeSaidOf, before the hook shortens them); `mods_dir`: the
+// folder the merge's paths are under (CoopPackDir::ModsDir). Reads <mod>/_coop-archives/<rel>.txt (merge_tables.py
+// MEMBERS_KEEP stamp, its 'out <path> <length> <FNV-1a 64>' line) and the file it names. "" when the words name no
+// winner; else 'served <mod>'s as merged' / '<mod>'s changed since the merge (<now> bytes, merged <then>)' /
+// '<mod>'s has no merge stamp' / '<mod>'s is gone'.
+std::string MergedFileNow(const std::filesystem::path& mods_dir, std::string_view said, std::string_view rel);
+
 // Any thread: the list the walk's removal and the world sync go by (SetOneTime at a session's start).
 void SetOneTime(const OneTime& list);
 // A listed placement (pickup, holder or gold-twin pickup): a copy still loaded here goes when another game took it.
