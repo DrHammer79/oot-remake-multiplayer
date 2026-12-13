@@ -501,6 +501,20 @@ same `mov x19, x0` (f_809e1670 +0x18; Longshot names the function `saves.screenL
 f_80e64720), build e0f3ccfa only. The v4 game's logs give the same heap numbers (StaticScreenHeap 29244 KB, CoopTalk_00
 1293, CoopFormSwap_00 748, CharacterMenu_00 2991), so the same crash and the same margin.
 
+## Jellyfish unstick guard
+
+patches-v4 0050 (`coop.boss.jellyfishUnstick`; rows 257/258, 739, 761, 764, 776, 794, 865: a write at guest 0 of length -1,
+guest lr main+0x960a04 / main+0x960494 / main+0x2637380 / main+0x2db89e4 / main+0x2636fe0). A Barinade jellyfish's AI
+node ExecuteBarinadeJellyfishActionUnstick (update main+0x2636f10) tells its listeners when its animation ends
+(main+0x2db8950); the listener callback main+0x2637340 takes the actor to unstick and unbinds it from the boss's bone
+through its ModelBind `[[actor+0x270]+0x18]` (main+0xf55ee0, 0 when there is none), unchecked: main+0x960340 ->
+main+0x9607f0 clears the bound bone name with a memset of `[this+0x88]` for `[this+0x90]` - 1 bytes. A `jump` site before
+main+0x2637378 (`bl` main+0xf55ee0, x19 the actor): no ModelBind -> main+0x2637420, the callback's own return (same
+frame). Nothing is bound, so nothing is unbound; the other listeners go on. Log: `coop: bosses: a jellyfish's Unstick
+reached an actor with no ModelBind ...` (at most 8 a run). Build e0f3ccfa only; `tools/hookshot/check_site_signatures.py`
+finds its signature once, in f_82657340, its guards matching. The module side (why a copy's jellyfish was there without
+one): docs/dungeons-boss.md, "A boss part another game killed".
+
 ## Save picture guard
 
 Patch 0088 (`nx2/coop_save_picture_guard.py`, row 651: a crash in ModuleSystemWorker1, 698 s into a v0.14.0 session, a

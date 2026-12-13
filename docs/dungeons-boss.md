@@ -1155,6 +1155,19 @@ not deleted while its boss lives; with no boss here the grace delete still runs;
 still not given). **Not proven in game:** two games, P2 owns Barinade and kills the jellyfish, the host's copy reaches
 Phase4_St with no crash, and the host's log shows `boss part kills to its Life step 5` and no `1 deletes` after each.
 
+**0.14.3 (row 865 and the old-kit rows 739, 761, 764, 776, 794: the same crash, register for register).** Two changes:
+- In the game (patches-v4 0050, docs/hookshot.md "Jellyfish unstick guard"): the Unstick callback main+0x2637340 returns
+  before the unbind when the actor it reaches has no ModelBind, whatever left it so.
+- In the module: `Sync::BossesWithPartsDying` (the parts hold, `CoopBossNative::Table::SetPartsDying`) names a boss from
+  the step its part's death is decided here (`death_due_at`: its life given to its own Life step, or its owner's dead
+  remove written), not only once a later walk reads the part at 0. Run cf386d5d (kit 0.13.x, the full host log of the
+  same crash): the last phase-2 jellyfish's death was read 5 lines before Barinade's copy took the owner's Phase3_St;
+  the owner's next phase comes right behind its part's death, and the step between the decided death and the read 0
+  let it in. Bounded as before (kPartDyingUs from the decision; kPartHoldSteps). Every boss with parts shares it
+  (`IsBossPart`: Barinade's jellyfish and arms, Morpha's tentacle, Bongo Bongo's hands, Gohma's eggs and larvae, King
+  Dodongo's babies, Twinrova's sisters, the mid-bosses' parts). Test: objects_test ("a boss is named from the step its
+  part's death is decided here").
+
 ## Shooter probe: what wakes a kept bullet (row 286, log only, not a fix)
 
 A copy of Twinrova plays the attack and no bullet comes. A boss's bullets are made once with the room and kept asleep; its **Shooter** component wakes, shoots and puts them back (read from the game's code, build e0f3ccfaf50065ae):

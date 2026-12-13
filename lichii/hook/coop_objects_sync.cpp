@@ -1909,8 +1909,18 @@ std::vector<std::uint64_t> Sync::BossesWithPartsDying() const {
     for (const auto& [address, o] : objects_) {
         // (on this walk only: a part the game deleted stays in objects_ for its grace time, off the walk)
         // fix-discord-u16-b1-3: a death here only (read alive, then 0), and only kPartDyingUs from it.
-        if (!IsBossPart(o.name) || !o.life || *o.life > 0 || !ZeroIsDeath(o) || !ticked_ ||
-            o.seen_at != last_tick_us_ || o.walk_zero_at == 0 || last_tick_us_ - o.walk_zero_at >= kPartDyingUs) {
+        // fix-jabu-jellyfish-unstick-crash-0143 (rows 257/258, 865): and from the step its death is decided here (its life
+        // given to its own Life step, or its owner's dead remove written), while it still reads alive. The owner's next
+        // phase comes right behind its part's death (run cf386d5d: 5 lines after it); named only once the game's Life
+        // step had run and a walk read 0, the boss took that phase on the step between, and its Unstick reached the
+        // dying jellyfish (a null ModelBind).
+        if (!IsBossPart(o.name) || !o.life || !ticked_ || o.seen_at != last_tick_us_) {
+            continue;
+        }
+        const bool due = *o.life > 0 && o.death_due_at != 0 && last_tick_us_ - o.death_due_at < kPartDyingUs;
+        const bool read_dead = *o.life <= 0 && ZeroIsDeath(o) && o.walk_zero_at != 0 &&
+                               last_tick_us_ - o.walk_zero_at < kPartDyingUs;
+        if (!due && !read_dead) {
             continue;
         }
         const GroupPart* part = PartOf(o.name);
@@ -3797,6 +3807,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 ++hurt_missed_;
                 ++part_kills_stepped_;
                 o.death_given = true;
+                o.death_due_at = std::max<std::uint64_t>(now_us, 1);  // (its boss held from now: BossesWithPartsDying)
                 LifeWrite w{o.address, 0, *o.life, std::nullopt};
                 w.direct = true;
                 writes.push_back(w);
@@ -5000,6 +5011,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                         // its own Life step: no second killing blow (each jellyfish kill was replayed twice).
                     } else if (o->life && *o->life > 0) {
                         Lower(*o, 0, now_us, writes, remove->player_number);
+                        if (IsBossPart(o->name)) {
+                            o->death_due_at = std::max<std::uint64_t>(now_us, 1);  // (fix-jabu-jellyfish-unstick-crash-0143)
+                        }
                         if (had == owners_.end() && quiet_kills_.size() < 64) {
                             quiet_kills_.push_back({o->address, o->position});  // NEXT2-72: no second drop
                         }
