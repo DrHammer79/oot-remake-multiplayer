@@ -1,10 +1,10 @@
 Squadala! for Linux and Steam Deck - online co-op: play Ocarina of Time together, each player on their own PC with their own copy of the game.
-EXPERIMENTAL: not yet tested on a real Linux PC or Steam Deck. Please tell us what happens: /bugreport on the Squadala! Discord (https://discord.gg/GwtRKAqng5) with the zip from bash start-squadala.sh --logs.
+EXPERIMENTAL: it runs, and players host and join with it. Not yet checked on Linux: the away/paused state, the Map page and HUD refresh. Please tell us what happens: /bugreport on the Squadala! Discord (https://discord.gg/GwtRKAqng5) with the zip from bash start-squadala.sh --logs.
 This folder: start-squadala.sh (start here), collect-logs.sh (logs for a bug report), Tools (this README, revert.sh and the Character Select files: run them on purpose) and "Squadala files" (everything else: the game, your saves and settings; no need to open it).
 1. Unzip this folder to a place of your own, such as ~/Squadala (not a temporary folder).
 2. Open a terminal in that folder and type:  bash start-squadala.sh
    The first time it asks for your game file (drag your .nup into the terminal and press Enter) and builds the game
-   from it: 15 to 60 minutes, about 60 GB free, once. After that it starts in seconds, also from the "Squadala"
+   from it: about 10 minutes, about 30 GB free (about 4 GB if Longshot on this PC has built your game already), once. After that it starts in seconds, also from the "Squadala"
    entry it adds to your applications menu.
 3. In the game: Host or Join in the menu (Multiplayer). Host gives you a code to send your friends; Join takes a friend's code.
 Always start with "bash start-squadala.sh", never the longshot program in "Squadala files/data/game": you do not need your own Longshot build (the kit builds its own game, with co-op inside), and a game started by hand has no co-op or only part of it. Restart in the game's menu goes through start-squadala.sh too: the terminal shows the start's steps again and the game comes back.
