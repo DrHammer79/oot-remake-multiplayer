@@ -384,6 +384,8 @@ jobs:
         run: python tools/hookshot/tests/test_charsel_screens_free.py -v
       - name: Save picture guard (Longshot patch 0088, patches-v4 0047, row 651) tests
         run: python tools/hookshot/tests/test_save_picture_guard.py -v
+      - name: Load scene with no map (Longshot patch 0089, patches-v4 0050, rows 860 890) tests
+        run: python tools/hookshot/tests/test_load_scene_no_map.py -v
       - name: This PC's pad numbers (Longshot patch 0050, patches-v4 0029) tests
         run: python tools/hookshot/tests/test_pad_numbers.py -v
       - name: Release logs hold back repeated stats (Longshot patch 0084, patches-v4 0039) tests
