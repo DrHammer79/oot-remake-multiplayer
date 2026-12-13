@@ -47,6 +47,8 @@ inline constexpr std::uint64_t kFadeMs = 500;               // ... then fades ou
 inline constexpr float kLeft = -CoopPartyHud::kLayoutWidth / 2.0f + CoopPartyHud::kLabelLeft;
 inline constexpr float kLowestY = -864.0f;
 inline constexpr float kRowGap = 62.0f;
+inline constexpr float kTypingY = -926.0f;                  // the typing line (Pa_CoopChatInput_0), under the rows
+inline constexpr std::size_t kTypedBytes = 4 * 200 + 1;     // the chat box's whole text (kMaxChars, UTF-8)
 inline constexpr float kEm = CoopPartyHud::kLabelEm;        // 45 units an em (the line's 0.75 scale)
 inline constexpr float kRoom = CoopPartyHud::kLabelRoom;    // 1152 units: 30% of the picture
 // kRoom in CoopNativeUi::Width's units (hundredths of an em): 2560.
@@ -135,6 +137,9 @@ private:
 class Corner {
 public:
     static constexpr std::uint64_t kLookMs = 2000;
+    Corner() {
+        for (std::size_t i = 0; i < seen_.size(); ++i) seen_[i].name = kNames[i];
+    }
     // Whether either shows now. names: the guest copies of "N_Small_00", "N_Guide_00" (0: not looked for). Lines for
     // the log: each pane found, and each change of what shows.
     bool Busy(CoopPartyHud::Game& game, const std::array<std::uint64_t, 2>& names, std::uint64_t now_ms,
@@ -149,7 +154,7 @@ private:
         bool looked = false;
         int drawn = -1;              // -1 unknown, 0 not drawn, 1 drawn (logged on change)
     };
-    std::array<Seen, 2> seen_{Seen{kNames[0]}, Seen{kNames[1]}};
+    std::array<Seen, 2> seen_{};
 };
 
 // The rows (bottom first) of the newest lines still alive at now_ms: each line wrapped to kRowWidth in at most
@@ -200,14 +205,15 @@ public:
     // not by us while rows show is opened again at once with open_Direct (mode 3, design N2). Each row's text,
     // colour, place and alpha are set only on change. Lines for the log go to `log` (the boot line once:
     // "chat log: CoopChat_00 found, 19 parts, open states ...").
+    // P3: `typing` (the chat box open) on Pa_CoopChatInput_0, the screen open for it as for a row.
     void Step(CoopPartyHud::Game& game, const std::vector<Row>& rows, std::uint64_t now_ms,
-              std::vector<std::string>* log) {
-        Step(game, rows, Box{}, now_ms, log);
+              std::vector<std::string>* log, const Row* typing = nullptr) {
+        Step(game, rows, Box{}, now_ms, log, typing);
     }
     // Phase 4: with the backing and the scroll mark (box): the screen stays open while either shows, even with no
     // row; the backing's split lines (P_SplitLine_00, P_SplitLineWhite_00) hidden in it, as the HUD hides kBareHide.
     void Step(CoopPartyHud::Game& game, const std::vector<Row>& rows, const Box& box, std::uint64_t now_ms,
-              std::vector<std::string>* log);
+              std::vector<std::string>* log, const Row* typing = nullptr);
     // The corner's game lines (design N5), with this log's guest memory for their names.
     bool CornerBusy(CoopPartyHud::Game& game, std::uint64_t now_ms, std::vector<std::string>* log);
     // Whether CoopChat_00 is there now (the screen of the banner's class whose layout has Pa_CoopChatText_0).
@@ -220,8 +226,11 @@ public:
     static constexpr std::size_t kNameBytes = 48;         // a name or path
     static constexpr std::size_t kNames = 64;
     static constexpr std::size_t kScratch = 64;
-    // (text slots: kRows text panes, then kRows name panes, 2 text boxes each)
-    static constexpr std::size_t kBlockBytes = kNameBytes * kNames + 2 * kRows * 2 * kSlots * kSlotBytes + kScratch;
+    static constexpr std::size_t kPanes = kRows + 1;      // the rows, then the typing line (kInput)
+    static constexpr std::size_t kInput = kRows;
+    // (text slots: kPanes text panes, then kRows name panes, 2 text boxes each)
+    static constexpr std::size_t kBlockBytes =
+        kNameBytes * kNames + (kPanes + kRows) * 2 * kSlots * kSlotBytes + kScratch;
 
 private:
     struct Pane {
@@ -243,6 +252,12 @@ private:
     std::uint64_t PathPane(CoopPartyHud::Game& game, std::uint64_t layout, const std::string& path, std::uint64_t* part);
     void Bind(CoopPartyHud::Game& game, std::uint64_t screen, std::vector<std::string>* log);
     void SetRow(CoopPartyHud::Game& game, std::size_t i, const Row& row);
+    // Every text pane, then every name pane.
+    template <typename F>
+    void EachPane(F&& f) {
+        for (Pane& p : rows_) f(p);
+        for (Pane& p : heads_) f(p);
+    }
     // One pane of a row (`slot`: its text slots' place in the block, 0 .. 2 * kRows - 1).
     void SetPane(CoopPartyHud::Game& game, Pane& p, std::size_t slot, const std::string& text, std::uint32_t colour,
                  float x, float y, float alpha);
@@ -258,7 +273,7 @@ private:
     bool block_failed_ = false;
     std::vector<std::pair<std::string, std::uint64_t>> names_;
     std::uint64_t screen_ = 0, layout_ = 0, npos_ = 0;
-    std::array<Pane, kRows> rows_{};    // Pa_CoopChatText_N
+    std::array<Pane, kPanes> rows_{};   // Pa_CoopChatText_N, then Pa_CoopChatInput_0 (kInput)
     std::array<Pane, kRows> heads_{};   // Pa_CoopChatName_N
     Pane bg_{}, scroll_{};
     std::uint64_t thumb_ = 0;          // Pa_CoopChatScroll_0/P_ScrollBar_00
@@ -271,6 +286,23 @@ private:
     bool open_ = false, said_boot_ = false, said_parts_opened_ = false;
     std::uint64_t steps_ = 0, reopens_ = 0, part_opens_ = 0;
 };
+
+// design-chat-global-private-0143 P3: where a chat line goes. The FLAG RULE: `log_mode` (CoopChat_00 found in a
+// session, LICHII_COOP_CHAT_LOG not 0: P5) false = 0.14.2's routing exactly: a notice on the banner, every chat line in the chat window
+// (`talk_mode`: CoopTalk_00 found), else on the banner. log_mode: a private line to us (whisper, not ours) in the chat
+// window only (the banner with no chat window), everything else of the chat (ours to anyone, the room's) in the log.
+struct Route {
+    bool banner = false, talk = false, log = false;
+    bool operator==(const Route&) const = default;
+};
+Route RouteOf(const CoopNativeUi::ChatIn& line, bool talk_mode, bool log_mode);
+// A private line as the chat window shows it: the sender on the plate, "(to <seat>)" before the text when it is for a
+// seat of our game, "(to <name>)" for our own copy ("Saria -> you: hi" -> "Saria: hi"; "Saria -> Mido: hi" -> "Saria:
+// (to Mido) hi"; "you -> Saria: hi" -> "you: (to Saria) hi"). Any other line as it is.
+std::string TalkText(std::string_view text, bool whisper);
+// The typing line (design 4.2): "<to>: <the end of what is typed>_", "(not sent)" after it and kFailedColour after a
+// refusal, else `colour`; one row of kRowWidth at kTypingY, left-aligned as the rows.
+Row TypingRow(std::string_view to, std::string_view typed, bool failed, std::string_view not_sent, std::uint32_t colour);
 
 // LICHII_COOP_CHAT_LOG (read once by the caller), design 3's FLAG RULE: ON unless "0" (phase 5: default ON; "0"
 // keeps 0.14.2's chat in the talk window).

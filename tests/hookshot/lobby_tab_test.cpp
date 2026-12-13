@@ -1022,3 +1022,73 @@ TEST_CASE("public games: each room's tag (row 281, its randomizer seed) by its n
     CHECK(rooms[0].tag.empty());
 }
 
+
+// design-chat-global-private-0143 P3 -------------------------------------------------------------------------------
+
+TEST_CASE("lobby tab P3: Chat's To row: Everyone, then each player a private line can go to, round, sends to them") {
+    Tab t;
+    t.Show();
+    Lobby l = Game(false);
+    t.Set(l);
+    Open(t, "Chat");
+    CHECK_FALSE(Has(t.view(), "To"));   // (nobody to write to: no row, the page as before)
+    l.whisper_targets = {2, 3};
+    t.Set(l);
+    View v = t.view();
+    REQUIRE(Has(v, "To"));
+    CHECK(RowOf(v, "To") == RowOf(v, "Say something") + 1);   // (under Say something: the typing history stays above)
+    CHECK(v.rows[RowOf(v, "To")].value == "Everyone");
+    CHECK(v.rows[RowOf(v, "To")].kind == RowKind::kChoice);
+    t.Select(static_cast<std::size_t>(RowOf(v, "To")));
+    t.Press(Input::kRight);
+    CHECK(t.view().rows[RowOf(t.view(), "To")].value == "Saria");
+    CHECK(t.view().rows[RowOf(t.view(), "To")].own_value);
+    t.Press(Input::kDecide);   // (A steps on, as Right)
+    CHECK(t.view().rows[RowOf(t.view(), "To")].value == "Mido");
+    t.Press(Input::kRight);
+    CHECK(t.view().rows[RowOf(t.view(), "To")].value == "Everyone");   // (round)
+    t.Press(Input::kLeft);
+    CHECK(t.view().rows[RowOf(t.view(), "To")].value == "Mido");
+    // A quick message goes to Mido.
+    t.Select(static_cast<std::size_t>(RowOf(t.view(), "Quick message")));
+    t.Press(Input::kDecide);
+    auto r = t.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->kind == Request::Kind::kSay);
+    CHECK(r->player == 3);
+    // Typed: the same.
+    t.Select(static_cast<std::size_t>(RowOf(t.view(), "Say something")));
+    t.Press(Input::kDecide);
+    REQUIRE(t.typing());
+    for (const char c : std::string("yo")) t.Char(static_cast<unsigned char>(c));
+    t.Press(Input::kDecide);
+    r = t.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->name == "yo");
+    CHECK(r->player == 3);
+    // Mido leaves: to everyone again.
+    l.whisper_targets = {2};
+    t.Set(l);
+    CHECK(t.to() == 0);
+    CHECK(t.view().rows[RowOf(t.view(), "To")].value == "Everyone");
+}
+
+TEST_CASE("lobby tab P3: the To row takes one history row of the native list, so the page still fits") {
+    Tab t;
+    t.Show();
+    t.SetChatRows(3);
+    Lobby l = Game(false);
+    for (int i = 0; i < 6; ++i) l.chat.push_back(Said("Link", "line " + std::to_string(i), 1000 + 300000u * i, 1));
+    l.chat_seen_ms = 10000000;   // (all seen: no New row)
+    t.Set(l);
+    OpenChat(t);
+    REQUIRE(t.view().rows.size() == 5);   // (3 history rows + the 2 entry rows)
+    l.whisper_targets = {2};
+    t.Set(l);
+    View v = t.view();
+    CHECK(v.rows.size() == 5);   // (2 history rows + Say something, To, Quick message)
+    CHECK(v.rows[1].name == "line 5");
+    CHECK(Picked(v) == "Say something");
+    t.Press(Input::kUp);   // (one row older, in the smaller window)
+    CHECK(t.view().rows[1].name == "Link");
+}

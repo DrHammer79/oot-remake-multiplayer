@@ -373,6 +373,14 @@ std::vector<cl::Line> History(int n, const char* who = "Saria") {
 }
 }  // namespace
 
+TEST_CASE("chat log P5: the typing line stays one pane in its colour (no name pane), red after a refusal") {
+    const auto r = cl::TypingRow("All", "hello", false, "(not sent)", 0x40a0ffu);
+    CHECK(r.name.empty());
+    CHECK(r.text_colour == 0x40a0ffu);
+    const auto bad = cl::TypingRow("All", "hello", true, "(not sent)", 0x40a0ffu);
+    CHECK(bad.text_colour == ui::kFailedColour);
+}
+
 TEST_CASE("chat log P5: the open box splits each line's first row at the speaker as the passive rows do") {
     std::vector<cl::Line> h{{"Saria: hi", 0x40a0ff, 0}, {"Link joined", 0, 0}, {"Saria -> you: psst", 0x40a0ff, 0}};
     const auto [rows, box] = cl::PlanBox(h, 0, true);
@@ -567,4 +575,62 @@ TEST_CASE("chat log P4: the corner's place title is found on any screen, shows b
     g.Put(small + hud::kPaneFlags, std::uint32_t{0});   // (hidden by its visible bit)
     CHECK_FALSE(log.CornerBusy(g, 3200, &said));
     ui::SetChatLogMark(0);
+}
+
+// design-chat-global-private-0143 P3 -------------------------------------------------------------------------------
+
+TEST_CASE("chat log P3: FLAG OFF = 0.14.2's routing: notices on the banner, every chat line in the chat window") {
+    for (const bool whisper : {false, true}) {
+        for (const bool mine : {false, true}) {
+            ui::ChatIn chat{"Saria: hi", false, 0, 0, whisper, mine};
+            CHECK(cl::RouteOf(chat, true, false) == cl::Route{false, true, false});
+            CHECK(cl::RouteOf(chat, false, false) == cl::Route{true, false, false});   // (no CoopTalk_00: the banner)
+        }
+    }
+    const ui::ChatIn notice{"Saria joined", true, 0, 0};
+    CHECK(cl::RouteOf(notice, true, false) == cl::Route{true, false, false});
+    CHECK(cl::RouteOf(notice, false, false) == cl::Route{true, false, false});
+}
+
+TEST_CASE("chat log P3: log on: the room's chat and ours in the log, a private line to us in the chat window only") {
+    const ui::ChatIn all{"Saria: hi", false, 0, 0};
+    const ui::ChatIn own{"you: hi", false, 0, 0, false, false};
+    const ui::ChatIn to_us{"Saria: hi", false, 0, 0, true, false};
+    const ui::ChatIn ours{"you -> Saria: hi", false, 0, 0, true, true};
+    const ui::ChatIn notice{"Saria joined", true, 0, 0};
+    CHECK(cl::RouteOf(all, true, true) == cl::Route{false, false, true});
+    CHECK(cl::RouteOf(own, true, true) == cl::Route{false, false, true});
+    CHECK(cl::RouteOf(ours, true, true) == cl::Route{false, false, true});    // (the sender sees its own in the log)
+    CHECK(cl::RouteOf(to_us, true, true) == cl::Route{false, true, false});   // (never in the passive rows)
+    CHECK(cl::RouteOf(to_us, false, true) == cl::Route{true, false, false});  // (no chat window: the banner)
+    CHECK(cl::RouteOf(notice, true, true) == cl::Route{true, false, false});  // (notices stay on the banner)
+}
+
+TEST_CASE("chat log P3: a private line in the chat window: the sender on the plate, (to ...) for a seat or ours") {
+    CHECK(cl::TalkText("Saria -> you: hi there", true) == "Saria: hi there");
+    CHECK(cl::TalkText("Saria -> Mido: hi", true) == "Saria: (to Mido) hi");
+    CHECK(cl::TalkText("you -> Saria: hi", true) == "you: (to Saria) hi");
+    CHECK(cl::TalkText("Saria: a -> b: c", false) == "Saria: a -> b: c");   // (the room's line: as it is)
+    CHECK(cl::TalkText("Saria: hi", true) == "Saria: hi");                  // (no arrow: as it is)
+    CHECK(cl::TalkText("odd", true) == "odd");
+}
+
+TEST_CASE("chat log P3: the typing line under the rows, its end shown with the caret, red after a refusal") {
+    const cl::Row r = cl::TypingRow("All", "hello", false, "(not sent)", 0x3366FF);
+    CHECK(r.text == "All: hello_");
+    CHECK(r.colour == 0x3366FFu);
+    CHECK(r.y == doctest::Approx(cl::kTypingY));
+    CHECK(r.y < cl::kLowestY);
+    CHECK(r.x == doctest::Approx(cl::RowX(r.text)));
+    const cl::Row f = cl::TypingRow("To Saria", "hello", true, "(not sent)", 0x3366FF);
+    CHECK(f.text == "To Saria: hello_ (not sent)");
+    CHECK(f.colour == ui::kFailedColour);
+    std::string longer;
+    for (int i = 0; i < 40; ++i) longer += "word" + std::to_string(i) + " ";
+    longer += "END";
+    const cl::Row l = cl::TypingRow("All", longer, false, "(not sent)", 0);
+    CHECK(ui::Width(l.text) <= cl::kRowWidth);
+    CHECK(l.text.rfind("All: ...", 0) == 0);
+    CHECK(l.text.size() >= 4);
+    CHECK(l.text.substr(l.text.size() - 4) == "END_");   // (the end, where the caret is)
 }
