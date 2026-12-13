@@ -54,12 +54,12 @@ Check (-not (Test-ProblemLine '[hos host] coop: host: player 2 joined: Mido')) '
 $lockLog = New-Log 'lock_log.txt' '33333333333333333333333333333333' @(
     "[hos sead::MainThread] warning: coop: multiplayer tab: the menu's lock held 90 ms",
     "[hos sead::MainThread] warning: coop: multiplayer tab: the menu's lock waited 200 ms",
-    "[hos sead::MainThread] warning: coop: multiplayer tab: the menu's lock held 480 ms",
+    "[hos sead::MainThread] warning: coop: multiplayer tab: the menu's lock held 680 ms",
     "[hos sead::MainThread] warning: coop: multiplayer tab: the menu's lock waited 160 ms")
 $lockEv = @((Read-ProblemRun $lockLog (New-MaskState) 'Testuser' 'TESTPC-01').Events.Values)
-Check ($lockEv.Count -eq 1 -and $lockEv[0].Line -match 'held 480 ms') 'the menu lock lines: one line, the largest, from 150 ms'
-$lockLog2 = New-Log 'lock_log2.txt' '44444444444444444444444444444444' @("[hos sead::MainThread] warning: coop: multiplayer tab: the menu's lock held 149 ms")
-Check (@((Read-ProblemRun $lockLog2 (New-MaskState) 'Testuser' 'TESTPC-01').Events.Values).Count -eq 0) 'a lock under 150 ms is no problem'
+Check ($lockEv.Count -eq 1 -and $lockEv[0].Line -match 'held 680 ms') 'the menu lock lines: one line, the largest, from 500 ms'
+$lockLog2 = New-Log 'lock_log2.txt' '44444444444444444444444444444444' @("[hos sead::MainThread] warning: coop: multiplayer tab: the menu's lock held 499 ms")
+Check (@((Read-ProblemRun $lockLog2 (New-MaskState) 'Testuser' 'TESTPC-01').Events.Values).Count -eq 0) 'a lock under 500 ms is no problem'
 # 0.14.1: routine notes that only contain problem words are not problems; real ones stay
 foreach ($l in @(
     '[hos host] coop: flags: traffic: 415 not sent, 3 failures',
@@ -121,7 +121,6 @@ foreach ($l in @(
     '[hos host] coop: stuck load: the load has run 30 s',
     '[hos host] coop: net: lost the link, no packets from the server for 10 s',
     '[hos host] coop: lift: Pot has no Liftable, refused',
-    '[hos host] coop: save: our game''s gate took the autosave ask (an earlier ask was still marked) after 3 refusals: it saves at its own next step',
     '[hos host] warning: coop: save: our game did not save within 30 s of the ask',
     '[hos host] coop: owner: the owner''s move for Pot was not taken',
     '[hos host] coop: host: UPnP: could not remove the forward of UDP port 7777: remove it in the router''s page',
@@ -332,7 +331,6 @@ foreach ($c in @(
     @{ l = '[hos host] warning: coop: server refused: the version differs'; r = $false }
     @{ l = '[gst guest] warning: coop: server refused: the host took you out of the game: you can join again'; r = $true }
     @{ l = '[gst guest] warning: coop: server refused: wrong join password: ask the host for it, then start Join.bat again and type it'; r = $false }
-    @{ l = '[hos host] warning: coop: host: player 2 left: Ann (timed out: no packets for 10 s)'; r = $false }
 )) { Check ((Test-ProblemLine $c.l) -eq (-not $c.r)) "filter-14 routine=$($c.r): $($c.l)" }
 
 # filter-15 (0142): the own-saves line is quiet; the near lines still count
@@ -384,6 +382,24 @@ foreach ($c in @(
     $got = -join @($steps | ForEach-Object { $_.Line -replace '^.*step (\w).*$', '$1' })
     Check ($got -eq $c.want -and @($steps | Where-Object { $_.Kind -ne 'context' -or $_.Count -ne 1 }).Count -eq 0) "filter-19 merge '$($c.end)' keeps '$($c.want)' (got '$got')"
 }
+
+# filter-20 (0143): by-design lines are quiet, the link and memory notes are context; the near lines still count
+foreach ($c in @(
+    @{ l = '[hos host] coop: ocarina heard: our game started ''NA_SE_X'' on user 0x12ab (cmd ''play''): a replay (its cell is in a puppet block): not sent'; k = '' }
+    @{ l = '[hos host] coop: ocarina heard: our game started ''NA_SE_X'' on user 0x12ab (cmd ''play''): id 7 not sent (limiter)'; k = 'problem' }
+    @{ l = '[hos host] coop: world: b47325837019c730 Obj_Pot: the mover put it down whole: ours not sent'; k = '' }
+    @{ l = '[hos host] coop: pvp: our Link''s life 12 -> 8 (the game''s hit was not taken)'; k = '' }
+    @{ l = '[hos host] coop: save: our game''s gate took the autosave ask after 3 refusals: it saves at its own next step'; k = '' }
+    @{ l = '[hos host] coop: save: our game''s gate took the autosave ask (an earlier ask was still marked) after 3 refusals: it saves at its own next step'; k = '' }
+    @{ l = '[hos host] warning: coop: memory: low: This PC is almost out of memory (312 MB left). The game may close: close other programs, or make the page file larger.'; k = 'context' }
+    @{ l = '[hos host] warning: coop: this game''s network thread ran 812 ms late (a long load or a busy PC held it up)'; k = 'context' }
+    @{ l = '[hos host] warning: coop: no packets from the server for 5003 ms (round trip 40 ms, loss 0%, datagram 1392 bytes): a firewall or VPN may be dropping them'; k = 'context' }
+    @{ l = '[hos host] warning: coop: connection lost; reconnecting (nothing from the server for 10000 ms, round trip 40 ms)'; k = 'context' }
+    @{ l = '[hos host] warning: coop: host: player 2 left: Ann (timed out: no packets for 10 s)'; k = 'context' }
+    @{ l = '[hos host] coop: bosses: En_Goma: the owner''s move (verb 4) was asked again 3 times, not taken'; k = 'problem' }
+    @{ l = '[hos host] coop: pvp native: the client refused to send message type 542'; k = 'problem' }
+    @{ l = '[hos host] warning: coop: flags: a load window open for 12 s'; k = 'problem' }
+)) { Check ((Get-ProblemKind $c.l) -eq $c.k) "filter-20 kind='$($c.k)': $($c.l)" }
 
 # filter-10: a session last written before the kit's install time is an earlier kit's game: not read, known from now on
 $oldLog = New-Log 'older_log.txt' 'aaaa0000aaaa0000aaaa0000aaaa0000' @('[hos host] coop: net: CRASH: exception 0xc0000005 at longshot.exe+0xf9f3dae')

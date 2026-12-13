@@ -152,7 +152,6 @@ class Masking(unittest.TestCase):
                      "[hos host] coop: stuck load: the load has run 30 s",
                      "[hos host] coop: net: lost the link, no packets from the server for 10 s",
                      "[hos host] coop: lift: Pot has no Liftable, refused",
-                     "[hos host] coop: save: our game's gate took the autosave ask (an earlier ask was still marked) after 3 refusals: it saves at its own next step",
                      "[hos host] coop: owner: the owner's move for Pot was not taken",
                      "[hos host] coop: puppet: P66: the Ocarina sound user is lost",
                      "[hos host] coop: world: efdc0a94a9a0cc67 sign word c+0x268+0x98 not written: the component moved",
@@ -217,8 +216,7 @@ class Masking(unittest.TestCase):
                 ("[hos host] warning: coop: server refused: the host restarted its server (it has a new join password now): ask the host for the new invite, then join again", True),
                 ("[hos host] warning: coop: server refused: the version differs", False),
                 ("[gst guest] warning: coop: server refused: the host took you out of the game: you can join again", True),
-                ("[gst guest] warning: coop: server refused: wrong join password: ask the host for it, then start Join.bat again and type it", False),
-                ("[hos host] warning: coop: host: player 2 left: Ann (timed out: no packets for 10 s)", False),]:
+                ("[gst guest] warning: coop: server refused: wrong join password: ask the host for it, then start Join.bat again and type it", False),]:
             self.assertEqual(pr.is_problem(line), not routine, line)
 
     def test_filter15_lines(self):
@@ -275,12 +273,12 @@ class Masking(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             log = Path(d) / "longshot_log.txt"
             lock = "[hos sead::MainThread] warning: coop: multiplayer tab: the menu's lock %s %d ms"
-            log.write_text("\n".join([lock % ("held", 90), lock % ("waited", 200), lock % ("held", 480),
+            log.write_text("\n".join([lock % ("held", 90), lock % ("waited", 200), lock % ("held", 680),
                                       lock % ("waited", 160)]) + "\n", encoding="utf-8")
             key, events = pr.read_run(str(log), mask, USER, PC, [])
             self.assertEqual(len(events), 1)
-            self.assertIn("held 480 ms", list(events.values())[0]["line"])
-            log.write_text(lock % ("held", 149) + "\n", encoding="utf-8")
+            self.assertIn("held 680 ms", list(events.values())[0]["line"])
+            log.write_text(lock % ("held", 499) + "\n", encoding="utf-8")
             self.assertEqual(pr.read_run(str(log), pr.Mask(), USER, PC, [])[1], {})
 
     def test_crash_line_uncut_0142(self):
@@ -604,6 +602,24 @@ class Kit(unittest.TestCase):
         rep = report(5, [pair, near])                                 # beside another problem: dropped
         self.assertEqual(rep[1], 1)
         self.assertNotIn("timed out before it gave an actor", rep[2])
+
+    def test_filter20(self):
+        for line, kind in (
+                ("[hos host] coop: ocarina heard: our game started 'NA_SE_X' on user 0x12ab (cmd 'play'): a replay (its cell is in a puppet block): not sent", ""),
+                ("[hos host] coop: ocarina heard: our game started 'NA_SE_X' on user 0x12ab (cmd 'play'): id 7 not sent (limiter)", "problem"),
+                ("[hos host] coop: world: b47325837019c730 Obj_Pot: the mover put it down whole: ours not sent", ""),
+                ("[hos host] coop: pvp: our Link's life 12 -> 8 (the game's hit was not taken)", ""),
+                ("[hos host] coop: save: our game's gate took the autosave ask after 3 refusals: it saves at its own next step", ""),
+                ("[hos host] coop: save: our game's gate took the autosave ask (an earlier ask was still marked) after 3 refusals: it saves at its own next step", ""),
+                ("[hos host] warning: coop: memory: low: This PC is almost out of memory (312 MB left). The game may close: close other programs, or make the page file larger.", "context"),
+                ("[hos host] warning: coop: this game's network thread ran 812 ms late (a long load or a busy PC held it up)", "context"),
+                ("[hos host] warning: coop: no packets from the server for 5003 ms (round trip 40 ms, loss 0%, datagram 1392 bytes): a firewall or VPN may be dropping them", "context"),
+                ("[hos host] warning: coop: connection lost; reconnecting (nothing from the server for 10000 ms, round trip 40 ms)", "context"),
+                ("[hos host] warning: coop: host: player 2 left: Ann (timed out: no packets for 10 s)", "context"),
+                ("[hos host] coop: bosses: En_Goma: the owner's move (verb 4) was asked again 3 times, not taken", "problem"),
+                ("[hos host] coop: pvp native: the client refused to send message type 542", "problem"),
+                ("[hos host] warning: coop: flags: a load window open for 12 s", "problem"),):
+            self.assertEqual(pr.line_kind(line), kind, line)
 
     def test_older_sessions_not_read_filter10(self):
         old = self.log("longshot_log.8.txt", "8" * 32, ["[hos host] coop: net: CRASH: exception 0xc0000005 at longshot.exe+0xf9f3dae"])
