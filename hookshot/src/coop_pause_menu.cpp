@@ -592,16 +592,19 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
                                        "In a game you host it changes at once (as /wait on and /wait off); else it "
                                        "is used at your next Host."),
                    false, guest});
-    // (outside a game: what every game starts with, to read; there is no setting for the next Host's, so no row to
-    // change: design-native-tabs-redesign P2, M9)
+    // (outside a game: there is no setting for the next Host's (each game starts with it on), so no row to change and
+    // no On on it, which would read as a rule in force alone: the row says where it is set, the help why
+    // (fix-menu-nits-pages-0141, M9; design-native-tabs-redesign P2))
     const bool dbno_read = guest || !live;
-    const Row dbno = Toggle("Down but not out", live ? session_.dbno : true);
+    Row dbno = Toggle("Down but not out", live ? session_.dbno : true);
     const std::string dbno_help =
-        !live   ? std::string("Set while you host: these rules are the session's, and each game starts with them on.")
+        !live   ? std::string("Not in a game: nothing to switch. Every game you host starts with it on; change it there (as /dbno on and /dbno off).")
         : guest ? std::string(kHostSetsThis)
                 : std::string("On: a player who loses their last heart goes down and crawls instead of a Game Over, "
                               "and another player holds A beside them to revive them (as /dbno on and /dbno off).");
-    out.push_back({dbno_read ? Info(dbno) : dbno, Act::kDbno, dbno_help, false, dbno_read});
+    if (dbno_read) dbno = Info(dbno);
+    if (!live) dbno.value.clear();
+    out.push_back({dbno, Act::kDbno, dbno_help, false, dbno_read});
     if (!live || !session_.dbno) {
         return;   // (its three values: only while they are in force, so a dimmed list never runs on)
     }
@@ -1032,7 +1035,8 @@ std::vector<Menu::Line> Menu::Lines() const {
         out.push_back({Note("1. Two kits (or Nucleus Co-op), each started once."), Act::kNone, {}});
         out.push_back({Note("2. Each game its own controller: Settings > Controls > Controller."), Act::kNone, {}});
         out.push_back({Note("3. Host in one game, Join in the other."), Act::kNone, {}});
-        out.push_back({Note("Steps: PLAY-LAN.md. Native split screen comes later."), Act::kNone, {}});
+        // (the kit ships no copy of play-lan.md: SETUP.md (SETUP-LINUX.md) links it; fix-menu-nits-pages-0141 M7)
+        out.push_back({Note("Steps: docs/play-lan.md on the project's GitHub page."), Act::kNone, {}});
         break;
     case Page::kCommands: {
         const std::string key = ChatKeyWords(options_.chat_key);
@@ -1286,7 +1290,11 @@ std::vector<Menu::Line> Menu::Lines() const {
         }
         take({Act::kPvp});
         const auto dbno = std::find_if(all.begin(), all.end(), [](const Line& l) { return l.act == Act::kDbno; });
-        out.push_back({PageRow("Down but not out", dbno != all.end() && dbno->row.on ? "On" : "Off"),
+        // (not in a game: no On / Off, the rule is not in force alone; its page says where it is set: M9)
+        const std::string dbno_value = !session_.rules                          ? std::string()
+                                       : dbno != all.end() && dbno->row.on ? std::string("On")
+                                                                             : std::string("Off");
+        out.push_back({PageRow("Down but not out", dbno_value),
                        Act::kOpenDownButNotOut,
                        "A downed player waits for a revive instead of falling: on or off, the bleed-out time, the "
                        "revive hold and the hearts a revive gives."});
@@ -3516,7 +3524,7 @@ View Menu::view() const {
             v.help = CoopI18n::Tr("Two to four games on this PC, one per controller. Pick how many, then Start.");
             break;
         }
-        v.help = CoopI18n::Tr("Two full games on this PC (experimental), 10 GB of RAM each. Steps: PLAY-LAN.md.");
+        v.help = CoopI18n::Tr("Two full games on this PC (experimental), 10 GB of RAM each.");
         break;
     case Page::kSettings: v.help_title = CoopI18n::Tr("Settings"); break;
     case Page::kCommands: v.help_title = CoopI18n::Tr("Commands"); break;
