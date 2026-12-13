@@ -385,6 +385,13 @@ handle kill after `kEffectMaxMs` (3 s) at most. Nothing is added to the pack or 
   (a late join), a form heard long before its want (our scene change in), a Heroes vs Villains Villain, a copy lost
   here, stale, their form in another scene, a copy given up, their last move InterruptDie. Lines `form copy: player N
   swap effect <in|out>`, and the started line names whether the Link copy was shown or parked (design N4).
+- The kinds' own moves (phase 3): ten kinds rise with their own Appear (95) as the form is made (Torch Slug, Gibdo and
+  Lizalfos joined the seven before; their pack rows list Appear, so the pack check proves the command and its ask).
+  The three sinking kinds (Stalchild, Baby Dodongo, Freezard) sink into the ground first on a forms-button or strip
+  leave (the Session's leaving state: the Driver asks Kind::sink as A does, the pad is ignored, the leave follows when
+  the sink ended, at most the kind's a_frames after its attack_frames, a move that still plays first; a form-to-form
+  switch's 3 s hold counts from the old form's end); already sunk, a possession, A at a door and every other
+  end (death, event, scene, void, switch) leave at once. The others see the sink through FORM_MOVES as any move.
 - Log lines (`coop: enemy form: ...`): `swap effect in (<kind>)`, `swap effect out (<leave>)`, `swap effect: <kind>
   live N ms after its ask`, `swap effect <in|out>: 'FaroreWind_Warp' started on our Link (handle H)`, how long the key
   played by itself (`ended by itself after F frame(s)` / `stopped after 3000 ms`), and `'<key>' not in <user>` once

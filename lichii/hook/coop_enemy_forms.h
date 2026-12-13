@@ -1209,9 +1209,17 @@ public:
         bool a_pressed = false;         // A pressed since the last Step (World::a_pressed)
         bool form_died = false;         // design-form-damage D1 (World::form_died / form_die_done, FormLife)
         bool form_die_done = false;
+        // design-form-swap-effect-0143 phase 3: a button / strip leave first has the kind sink into the ground (its
+        // own Disappear / Dive, Kind::sink, as A asks it): the form is a Hides() kind that is not sunk now (not a
+        // possession); the Driver reports the sink ended (sunk and no move plays); the longest the leave waits.
+        bool sink_first = false;
+        bool sink_done = false;
+        std::uint64_t sink_max_ms = 0;
     };
     struct Out {
         bool want = false;              // the form copy is wanted (keep it / make it)
+        bool sinking = false;           // phase 3: the leave waits for the kind's sink (the Driver asks it, the pad
+                                        // is ignored); the form stays wanted until it ended
         std::uint64_t epoch = 0;        // a new one for each form made (the copy's key)
         std::array<float, 3> at{};      // where it is made
         Leave left = Leave::none;       // this Step ended the form
@@ -1221,9 +1229,11 @@ public:
     bool On() const { return state_ != State::off; }
 
 private:
-    enum class State : std::uint8_t { off, making, live };
+    enum class State : std::uint8_t { off, making, live, leaving };
     State state_ = State::off;
     std::uint64_t since_ms_ = 0;
+    std::uint64_t leave_ms_ = 0;        // phase 3: the sinking leave began
+    Leave leave_ = Leave::none;         // ... and its reason (given when the sink ended)
     std::uint64_t epoch_ = 0;
     std::array<float, 3> at_{};
     std::optional<std::string> scene_;

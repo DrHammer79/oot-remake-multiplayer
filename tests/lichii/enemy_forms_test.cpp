@@ -3737,3 +3737,132 @@ TEST_CASE("enemy forms keep: one try") {
         }
     }
 }
+
+// design-form-swap-effect-0143 phase 3: a button / strip leave of a sinking kind sinks first (Session's leaving state).
+TEST_CASE("form swap effect: a sinking kind sinks before a button leave, then leaves with the same reason") {
+    const auto live = [](Session& s, Session::In& in) {
+        in.toggle = true;
+        REQUIRE(s.Step(in, 0).want);
+        in.toggle = false;
+        in.form_live = true;
+        in.node = true;
+        REQUIRE(s.Step(in, 10).want);
+    };
+    Session::In in = PlainIn();
+    in.sink_max_ms = 1200;
+    {
+        // Not a sinking kind (or already sunk, or a possession): the leave is at once, as before.
+        Session s;
+        live(s, in);
+        in.toggle = true;
+        const auto o = s.Step(in, 100);
+        CHECK_FALSE(o.want);
+        CHECK(o.left == Leave::button);
+        in.toggle = false;
+    }
+    in.sink_first = true;
+    {
+        // The sink ends (the Driver says sunk, no move plays): the leave it waited for.
+        Session s;
+        live(s, in);
+        const std::uint64_t epoch = s.Step(in, 20).epoch;
+        in.toggle = true;
+        auto o = s.Step(in, 100);
+        CHECK(o.want);
+        CHECK(o.sinking);
+        CHECK(o.epoch == epoch);
+        CHECK(o.left == Leave::none);
+        CHECK(s.On());
+        // The pad is not the player's meanwhile: another hold, A at a door do not end it.
+        o = s.Step(in, 200);
+        CHECK(o.sinking);
+        in.toggle = false;
+        in.a_pressed = true;
+        in.do_action = action::kOpenDoor;
+        o = s.Step(in, 300);
+        CHECK(o.sinking);
+        in.a_pressed = false;
+        in.do_action = action::kNone;
+        in.sink_done = true;
+        o = s.Step(in, 800);
+        CHECK_FALSE(o.want);
+        CHECK_FALSE(o.sinking);
+        CHECK(o.left == Leave::button);
+        CHECK_FALSE(s.On());
+        in.sink_done = false;
+    }
+    {
+        // No word from the Driver (a refused sink): the leave after sink_max_ms at most.
+        Session s;
+        live(s, in);
+        in.toggle = true;
+        CHECK(s.Step(in, 100).sinking);
+        in.toggle = false;
+        CHECK(s.Step(in, 100 + 1199).sinking);
+        const auto o = s.Step(in, 100 + 1200);
+        CHECK_FALSE(o.want);
+        CHECK(o.left == Leave::button);
+    }
+    {
+        // Any other end cuts the sink at once with its own reason: an event, Link's death, the form's death.
+        Session s;
+        live(s, in);
+        in.toggle = true;
+        CHECK(s.Step(in, 100).sinking);
+        in.toggle = false;
+        in.start.event = true;
+        auto o = s.Step(in, 150);
+        CHECK_FALSE(o.want);
+        CHECK(o.left == Leave::event);
+        in.start.event = false;
+        Session d;
+        live(d, in);
+        in.toggle = true;
+        CHECK(d.Step(in, 100).sinking);
+        in.toggle = false;
+        in.start.link_life = 0;
+        o = d.Step(in, 150);
+        CHECK(o.left == Leave::link_dead);
+        in.start.link_life = 12;
+        Session f;
+        live(f, in);
+        in.toggle = true;
+        CHECK(f.Step(in, 100).sinking);
+        in.toggle = false;
+        in.form_died = true;
+        in.form_die_done = true;
+        o = f.Step(in, 150);
+        CHECK(o.left == Leave::form_dead);
+        in.form_died = false;
+        in.form_die_done = false;
+    }
+    {
+        // A at a door / ladder / talk (do_action) never waits for a sink.
+        Session s;
+        live(s, in);
+        in.a_pressed = true;
+        in.do_action = action::kOpenDoor;
+        REQUIRE(SendsBackToLink(in.do_action));
+        const auto o = s.Step(in, 100);
+        CHECK_FALSE(o.want);
+        CHECK(o.left == Leave::do_action);
+    }
+}
+
+TEST_CASE("form swap effect: Torch Slug, Gibdo and Lizalfos rise with their own Appear (phase 3, fact 11)") {
+    for (const char* actor : {"CoopForm_TorchSlug", "CoopForm_Gibdo", "CoopForm_MiddleBoss_Lizalfos"}) {
+        CAPTURE(actor);
+        const Kind& k = Row(actor);
+        CHECK(k.appear == verb::kAppear);
+        Driver d(k);
+        d.Start();
+        const auto m = d.Step(LinkPad(0.0f), 1, Slot{verb::kWait, false});
+        REQUIRE(m);
+        CHECK(m->verb == verb::kAppear);
+    }
+    std::size_t rising = 0;
+    for (const Kind& k : kKinds) {
+        rising += k.appear != 0 ? 1 : 0;
+    }
+    CHECK(rising == 10);  // the 7 before and these 3 (design 4.4)
+}
