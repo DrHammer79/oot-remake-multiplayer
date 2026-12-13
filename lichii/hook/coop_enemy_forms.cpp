@@ -1156,4 +1156,38 @@ void StrayAsks::Reset() {
     said_ = 0;
 }
 
+PlaceMoveOut PlaceMoveFor(const PlaceMoveWorld& w) {
+    PlaceMoveOut o;
+    if (!w.on && !w.switching) {
+        return o;  // (no form: Link, as always)
+    }
+    o.formed = true;
+    if (w.form_live) {
+        o.move_form = true;
+        // A switch's old form is still live: the next one may be asked at the old place before Link followed.
+        o.hold_next = w.switching;
+        return o;
+    }
+    o.hold_next = true;  // (Link now; the form being made or switched to goes there at its first live frame)
+    return o;
+}
+
+std::string PlaceMoveText(const PlaceMoveWorld& w, const PlaceMoveOut& o) {
+    if (!o.formed) {
+        return "no form: Link moved";
+    }
+    std::string t;
+    if (o.move_form) {
+        t = w.form_died ? "the dying form moved there (its death ends there, Link shown there)"
+                        : "the form moved there (Link follows on it)";
+    } else {
+        t = "no live form yet: Link moved";
+    }
+    if (o.hold_next) {
+        t += w.switching ? "; the next form (a switch runs) goes there at its first live frame"
+                         : "; the form being made goes there at its first live frame";
+    }
+    return t;
+}
+
 }  // namespace CoopEnemyForms

@@ -236,6 +236,11 @@ bool OurFormOn() noexcept;
 // them (none: no live form, or not read yet). A PvP strike on our form is the game's hit on that actor
 // (CoopObjects::HurtOurForm); PLAYER_LIFE carries this pair while formed (coop_hud.cpp).
 std::uint64_t OurFormActor() noexcept;
+// fix-form-place-move-0143 (any thread; CoopBoss::MoveLink's AskMove): a place move asked for our Link. While a form is
+// on, the rule CoopEnemyForms::PlaceMoveFor: move_form true = this caller puts the live form there (the game's setter,
+// Link follows on the Anchor) and the asker moves nothing; false = the asker moves Link as always (and with hold_next
+// the next form's first live frame is put there too). Not formed: {} (Link, unchanged). Logs one line while formed.
+CoopEnemyForms::PlaceMoveOut PlaceMove(const std::array<float, 3>& to) noexcept;
 struct FormLifePair {
     std::int32_t life = 0;
     std::int32_t max = 0;

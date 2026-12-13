@@ -99,6 +99,9 @@ constexpr float kDriftJumpM = 1.0f;
 // design-form-unlock-counts phase 4: a form-to-form switch keeps Link hidden at most this long waiting for the next form
 // (a refusal or a form that never goes live: Link is shown again after it).
 constexpr std::uint64_t kSwitchHoldMs = 3000;
+// fix-form-place-move-0143: the held place's wait and jump are these two (coop_enemy_forms.h kPlaceHoldMs, kPlaceJumpM).
+static_assert(ef::kPlaceHoldMs == kSwitchHoldMs + ef::Session::kMakeMs);
+static_assert(ef::kPlaceJumpM == kDriftJumpM);
 
 
 std::set<std::string> InstalledForms() {
@@ -238,6 +241,14 @@ struct Shared {
     std::atomic<bool> link_held_riding{false};
     std::mutex place_mutex;
     std::array<float, 3> link_at{};     // (place_mutex)
+    // fix-form-place-move-0143 (place_mutex): a place move asked for our Link while formed (PlaceMove), for the caller.
+    // move_to: the live form is put there by the caller's next call (Link if the form went by then). hold_to: the next
+    // form's first live frame (any form but hold_not_form, the one live at the ask) goes there when farther than
+    // ef::kPlaceJumpM, within ef::kPlaceHoldMs of the caller's first sight of it (hold_since_ms, 0: not seen yet).
+    std::optional<std::array<float, 3>> move_to;
+    std::optional<std::array<float, 3>> hold_to;
+    std::uint64_t hold_not_form = 0;
+    std::uint64_t hold_since_ms = 0;
     std::atomic<bool> form_live{false};
     std::atomic<std::uint64_t> form_bsa{0};  // the wrap's fast check (0 none)
     std::atomic<std::uint64_t> form_life{0};  // design-form-attack A1 4b: the live form's Life component (0 none)
@@ -328,6 +339,8 @@ public:
             case Pending::anchor:
                 first_.Answered(result);
                 break;
+            case Pending::place:
+                break;  // (fix-form-place-move-0143: the setter's call; the frame goes on)
             case Pending::move: {
                 const bool taken = result == bn::addr::kActionTaken;
                 if (hv_press_verb_ && *hv_press_verb_ == asked_verb_ && !asked_carry_) {
@@ -439,6 +452,12 @@ public:
         if (main == 0) {
             return std::nullopt;
         }
+        // fix-form-place-move-0143: a place move asked while formed (PlaceMove) first: the form put there, the
+        // Anchor puts Link on it from the next frame (this frame's set still takes the form's old place).
+        if (auto c = PlaceCall(guest, main, now_ms)) {
+            pending_ = Pending::place;
+            return c;
+        }
         // design-form-move P1 (1): the Anchor carries our Link while a form is on (hidden, no-hit, his entity bodies off
         // the Character layer, the Free move state, put on the form's whole transform) and gives him back when it
         // ends: every one of its calls first (the set BEFORE the ask), then ours.
@@ -471,7 +490,61 @@ public:
     }
 
 private:
-    enum class Pending : std::uint8_t { none, malloc, anchor, move, drive, aim, target };
+    enum class Pending : std::uint8_t { none, malloc, anchor, move, drive, aim, target, place };
+    // fix-form-place-move-0143: the place move PlaceMove left for us, as one call of the game's physics-aware setter
+    // (main+kSetMatrix(actor, 0) after the place written at +0x31c: as CoopBoss's Mover moves Link and as the others'
+    // form copies are put on far places every frame, coop_form_copies_game.cpp). move_to: the live form (our Link if
+    // the form went since the ask: nothing carries him back then). hold_to: a form other than the one live at the ask,
+    // made elsewhere (farther than ef::kPlaceJumpM) within ef::kPlaceHoldMs.
+    std::optional<CoopPuppet::Call> PlaceCall(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t now_ms) {
+        Shared& s = TheShared();
+        std::optional<std::array<float, 3>> to;
+        const char* why = "";
+        {
+            std::lock_guard lock(s.place_mutex);
+            if (s.move_to) {
+                to = std::exchange(s.move_to, std::nullopt);
+                why = "asked";
+            } else if (s.hold_to) {
+                if (s.hold_since_ms == 0) {
+                    s.hold_since_ms = now_ms == 0 ? 1 : now_ms;
+                }
+                const std::uint64_t age = now_ms >= s.hold_since_ms ? now_ms - s.hold_since_ms : 0;
+                if (age > ef::kPlaceHoldMs) {
+                    s.hold_to.reset();
+                    Say("place move: the held place expired (no next form live within " +
+                        std::to_string(ef::kPlaceHoldMs) + " ms)");
+                } else if (form_ != 0 && form_ != s.hold_not_form) {
+                    const std::array<float, 3> h = *std::exchange(s.hold_to, std::nullopt);
+                    const float off = std::sqrt((form_at_[0] - h[0]) * (form_at_[0] - h[0]) +
+                                                (form_at_[1] - h[1]) * (form_at_[1] - h[1]) +
+                                                (form_at_[2] - h[2]) * (form_at_[2] - h[2]));
+                    if (ef::HeldPlaceTaken(off, age)) {
+                        to = h;
+                        why = "held for the next form";
+                    }
+                }
+            }
+        }
+        if (!to) {
+            return std::nullopt;
+        }
+        const std::uint64_t actor = form_ != 0 ? form_ : link_;
+        const char* who = form_ != 0 ? "the form" : "Link (the form went)";
+        if (actor == 0 || !guest.Write(actor + kActorPosition, to->data(), sizeof *to)) {
+            Say(std::string("place move: ") + who + " not moved (" + why + "): no actor or the write failed");
+            return std::nullopt;
+        }
+        char at[64];
+        std::snprintf(at, sizeof at, "%.1f %.1f %.1f", (*to)[0], (*to)[1], (*to)[2]);
+        Say(std::string("place move: ") + who + " put at " + at + " (" + why + ")");
+        CoopPuppet::Call c;
+        c.function = main + CoopPuppet::addr::kSetMatrix;
+        c.x[0] = actor;
+        c.x[1] = 0;
+        return c;
+    }
+
     // fix-form-attack-direction-0141 round 2: the ask held while Link is put along the aim (Pending::aim), and the
     // "form aim: next frame" line due (the form's facing one frame after an aimed ask, against its aim).
     std::optional<CoopPuppet::Call> aim_ask_;
@@ -2837,6 +2910,12 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     }
     s.switching.store(f.switching, std::memory_order_release);
     if (!f.session.On() && !in.toggle) {
+        if (!f.switching) {
+            // fix-form-place-move-0143: no form and no switch: a held place waits for no next form (a later form of the
+            // player's own is never put there). A move_to stays: the caller puts our Link there if the form went.
+            std::lock_guard lock(s.place_mutex);
+            s.hold_to.reset();
+        }
         CoopFormCopiesGame::SetOurs(false, 0, {});
         // (nothing to do: no lock, no copy list)
         if (f.drawing) {
@@ -2888,6 +2967,12 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         }
     }
     if (!out.want) {
+        if (!f.switching) {
+            // fix-form-place-move-0143: no form and no switch: a held place waits for no next form (a later form of the
+            // player's own is never put there). A move_to stays: the caller puts our Link there if the form went.
+            std::lock_guard lock(s.place_mutex);
+            s.hold_to.reset();
+        }
         CoopSpawn::TheDirector().SetForms(main_base, {});  // row 479 F3: the body is deleted, not forgotten
         EndPossession(s);  // (the next form is a plain one unless StartFor asks again)
         f.drawing = false;
@@ -2934,6 +3019,34 @@ std::uint64_t OurFormLife() noexcept {
 
 std::uint64_t OurFormActor() noexcept {
     return TheShared().form_actor.load(std::memory_order_acquire);
+}
+
+ef::PlaceMoveOut PlaceMove(const std::array<float, 3>& to) noexcept {
+    Shared& s = TheShared();
+    ef::PlaceMoveWorld w;
+    w.on = s.on.load(std::memory_order_acquire);
+    w.switching = s.switching.load(std::memory_order_acquire);
+    w.form_live = s.form_live.load(std::memory_order_acquire);
+    w.form_died = s.form_died.load(std::memory_order_acquire);
+    const ef::PlaceMoveOut o = ef::PlaceMoveFor(w);
+    if (!o.formed) {
+        return o;
+    }
+    {
+        std::lock_guard lock(s.place_mutex);
+        if (o.move_form) {
+            s.move_to = to;
+        }
+        if (o.hold_next) {
+            s.hold_to = to;
+            s.hold_not_form = w.form_live ? s.form_actor.load(std::memory_order_acquire) : 0;
+            s.hold_since_ms = 0;
+        }
+    }
+    char at[64];
+    std::snprintf(at, sizeof at, "%.1f %.1f %.1f", to[0], to[1], to[2]);
+    Say("place move while formed: " + ef::PlaceMoveText(w, o) + " (to " + at + ")");
+    return o;
 }
 
 std::optional<FormLifePair> OurFormLifePair() noexcept {

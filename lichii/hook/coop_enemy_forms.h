@@ -1138,4 +1138,39 @@ void ClearFormShared(S& s) {
     s.form_life_now.store(-1, std::memory_order_release);
 }
 
+// fix-form-place-move-0143: a place move asked for our Link (CoopBoss::MoveLink, the one funnel of every co-op move:
+// the teleport to a player and its arrival, the downed respawn at the entrance, the boss pulls and entries, the Heroes vs
+// Villains spirit's doors) while a form is on. The caller puts our hidden Link on the form's transform every frame
+// (CoopFormAnchor::Anchor), so a move of Link alone was undone the next frame. The answer has no move kind in it: every
+// path that asks gets the same one.
+// - a live form (its death playing included): the FORM is put there with the game's own physics-aware setter (as the
+//   others' form copies are put every frame, coop_form_copies_game.cpp) and the Anchor puts Link on it the next frame:
+//   the player arrives as the form (a dying form's death ends there, Link shown there, Leave::form_dead as always);
+// - asked or switching but no live form yet (the make, or a form-to-form switch's gap): Link is moved as with no form
+//   (nothing carries him back), and the next form's first live frame is put there too when it was made elsewhere
+//   (asked at the old place before the move: kPlaceHoldMs, kPlaceJumpM);
+// - no form (none asked, none switching): Link is moved as always (solo, forms off, downed: unchanged).
+struct PlaceMoveWorld {
+    bool on = false;         // a form is asked or on (the frame's Shared::on)
+    bool switching = false;  // a form-to-form switch runs (Shared::switching)
+    bool form_live = false;  // the form's actor is live (Shared::form_live)
+    bool form_died = false;  // its life ran out, its death plays (Shared::form_died)
+};
+struct PlaceMoveOut {
+    bool formed = false;     // false: no form, Link is moved as always
+    bool move_form = false;  // the live form is put there (Link follows on the Anchor); false: Link is put there
+    bool hold_next = false;  // the next form's first live frame is put there too (when farther than kPlaceJumpM)
+};
+PlaceMoveOut PlaceMoveFor(const PlaceMoveWorld& w);
+// The `<what was done>` of the move's one log line ("coop: enemy form: place move while formed: ...").
+std::string PlaceMoveText(const PlaceMoveWorld& w, const PlaceMoveOut& o);
+// The held place waits for the next form this long from the caller's first sight of it (the switch's hold, 3000 ms as
+// coop_enemy_forms_game.cpp kSwitchHoldMs, plus the make's Session::kMakeMs), and moves it only when it is farther than
+// this (a placement, as the caller's kDriftJumpM: a form made at the moved Link's place stays where it is).
+inline constexpr std::uint64_t kPlaceHoldMs = 3000 + Session::kMakeMs;
+inline constexpr float kPlaceJumpM = 1.0f;
+constexpr bool HeldPlaceTaken(float off_m, std::uint64_t age_ms) {
+    return age_ms <= kPlaceHoldMs && off_m > kPlaceJumpM;
+}
+
 }  // namespace CoopEnemyForms
