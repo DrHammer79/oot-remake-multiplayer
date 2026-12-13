@@ -1245,7 +1245,7 @@ class Session {
                 std::uint64_t now_us);
   void forget_empty_world(const std::string& scene);
   void forget_empty_dead(const std::string& scene);
-  // A scene left empty by a drop: kept until drop_kept_ says (scene_kept).
+  // A scene a player dropped from: kept until drop_kept_ says (scene_kept), even if the others walk out.
   void keep_dropped_scene(const std::string& scene, std::uint64_t now_us);
   void forget_dropped_scene(const std::string& scene);
   bool scene_kept(const std::string& scene) const;
