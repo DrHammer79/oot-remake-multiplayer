@@ -4650,6 +4650,26 @@ class StartMergeEssentialsTest(ProfileGameNupTest):
         self.assertIn("an earlier start took out", said[0])
         self.assertTrue(os.path.isfile(os.path.join(put, *MALS.split("/"))))
 
+    def test_a_part_copy_an_earlier_start_still_merges_from_is_not_moved(self):
+        from unittest import mock
+        refusing, left = self._refuse(lambda s, d: s.endswith(".part"), 10 ** 6)
+        with mock.patch.object(mt, "_settle_sleep", lambda s: None), mock.patch.object(mt.os, "replace", refusing):
+            romfs = mt.game_romfs(self.nup, self.home, say=lambda line: None)
+        part = os.path.dirname(romfs)
+        self.assertTrue(os.path.isfile(os.path.join(part, f"{mt.GAME_FILES_USER}{os.getpid()}")))
+        # That start (another process, still running) merges from it: the next start uses it where it is too.
+        os.rename(os.path.join(part, f"{mt.GAME_FILES_USER}{os.getpid()}"), os.path.join(part, f"{mt.GAME_FILES_USER}4242"))
+        said = []
+        with mock.patch.object(mt, "_pid_alive", lambda pid: pid == 4242):
+            self.assertEqual(mt.game_romfs(self.nup, self.home, say=said.append), romfs)
+        self.assertIn("still merges from the copy", said[-1])
+        # Once it is gone, the copy is put in place, without the marks.
+        with mock.patch.object(mt, "_pid_alive", lambda pid: False):
+            put = mt.game_romfs(self.nup, self.home, say=lambda line: None)
+        self.assertEqual(put, os.path.join(part[:-len(".part")], "romfs"))
+        self.assertFalse(os.path.exists(part))
+        self.assertFalse([u for u in os.listdir(os.path.dirname(put)) if u.startswith(mt.GAME_FILES_USER)])
+
     def test_a_per_file_rename_refused_once_is_taken_on_the_retry(self):
         from unittest import mock
         refusing, left = self._refuse(lambda s, d: os.sep + "taking" + os.sep in s, 1)

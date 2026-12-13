@@ -3495,6 +3495,7 @@ def undo(root, say=print):
 # profile of one Squadala home shares one copy; key: the .nup's path, size and time) and read as the game's RomFS.
 GAME_FILES_DIR = "coop-game-files"
 GAME_FILES_STAMP = "coop-game-files.txt"
+GAME_FILES_USER = "coop-game-files.user"   # (+pid, in a <key>.part a start merges from where it is: not moved while it runs)
 GAME_FILES_HEAD = "coop-game-files 1"
 # (what the steps read from the game: dictionaries, RSDB tables, saved values, the size table, the menu archives and
 # the layout category table (merge_members), the actor packs (other_actor_fit); GAME_TREES whole: one_time_keys' scenes)
@@ -3670,9 +3671,21 @@ def game_romfs(game, home, say=print, wait=None):
                 shutil.rmtree(os.path.join(part, "taking"), ignore_errors=True)
                 with open(os.path.join(part, GAME_FILES_STAMP), "w", encoding="utf-8", newline="\n") as f:
                     f.write(f"{key_line}\n{len(rels)} files\n")
+                # (an earlier start that could not put it in place may still merge from it: never move it under that start)
+                users = [u for u in os.listdir(part) if u.startswith(GAME_FILES_USER)]
+                live = [u for u in users if u[len(GAME_FILES_USER):].isdigit()
+                        and int(u[len(GAME_FILES_USER):]) != os.getpid() and _pid_alive(int(u[len(GAME_FILES_USER):]))]
+                if live:
+                    open(os.path.join(part, f"{GAME_FILES_USER}{os.getpid()}"), "wb").close()
+                    say(f"Game files: an earlier start still merges from the copy in {part}: this start uses it where it "
+                        f"is too; a later start puts it in place.")
+                    return os.path.join(part, "romfs")
+                for u in users:
+                    os.remove(os.path.join(part, u))
                 try:
                     put_in_place(part)   # (a start that gave up waiting may have put its own in place meanwhile)
                 except OSError as e:   # (the copy is whole and stamped: never merge without it; the next start puts it in place)
+                    open(os.path.join(part, f"{GAME_FILES_USER}{os.getpid()}"), "wb").close()
                     say(f"Game files: {len(rels)} of the game's files taken out of {os.path.basename(game)}, but the copy "
                         f"could not be put in place ({type(e).__name__}: {e}): this start uses it where it is ({part}); "
                         f"a later start puts it in place.")
