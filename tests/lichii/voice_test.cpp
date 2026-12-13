@@ -55,6 +55,11 @@ TEST_CASE("voice settings: defaults, then LICHII_COOP_VOICE*") {
     CHECK(From({{"LICHII_COOP_VOICE_TEST", "log"}}, errors).test == Test::log);
     CHECK(From({{"LICHII_COOP_VOICE_TEST", "0"}}, errors).test == Test::none);
     CHECK(From({{"LICHII_COOP_VOICE_KEY", "0x14"}}, errors).key == 0x14u);  // Caps Lock
+    // the echo cancel: on unless the ini says off
+    CHECK(From({}, errors).echo_cancel);
+    CHECK_FALSE(From({{"LICHII_COOP_VOICE_AEC", "off"}}, errors).echo_cancel);
+    CHECK_FALSE(From({{"LICHII_COOP_VOICE_AEC", "0"}}, errors).echo_cancel);
+    CHECK(From({{"LICHII_COOP_VOICE_AEC", "ON"}}, errors).echo_cancel);
     CHECK(errors.empty());
 }
 
@@ -64,9 +69,10 @@ TEST_CASE("voice settings: what cannot be read stays at the default and is named
                              {"LICHII_COOP_VOICE_KEY", "F13x"},
                              {"LICHII_COOP_VOICE_VOLUME", "300"},
                              {"LICHII_COOP_VOICE_RANGE", "2"},
-                             {"LICHII_COOP_VOICE_TEST", "loud"}},
+                             {"LICHII_COOP_VOICE_TEST", "loud"},
+                             {"LICHII_COOP_VOICE_AEC", "maybe"}},
                             errors);
-    CHECK(errors.size() == 5);
+    CHECK(errors.size() == 6);
     CHECK(s == Settings{});
 }
 
@@ -186,6 +192,18 @@ TEST_CASE("voice test log: who is heard, and why not") {
 TEST_CASE("voice echo count: the summary line's words") {
     CHECK(EchoLine(250, 12, 2) == "heard 250 frames, sent 12 of them (2 opens)");
     CHECK(EchoLine(0, 0, 0) == "heard 0 frames, sent 0 of them (0 opens)");
+    CHECK(EchoCancelLine(24.54, 1, 412) == ", cancel 24.5 dB avg, 1 relocks, 412 us/frame max");
+    CHECK(EchoLockLine(120) == "locked delay=120 ms");
+    CHECK(EchoSearchLine(coop::voice::EchoBreak::no_gain) == "searching (no gain)");
+    CHECK(EchoSearchLine(coop::voice::EchoBreak::mic_overflow) == "searching (mic overflow)");
+}
+
+TEST_CASE("voice echo cancel: the ini line reaches the engine") {
+    Settings s;
+    s.mode = coop::voice::Mode::open_mic;
+    CHECK(EngineSettings(s, true).echo_cancel);
+    s.echo_cancel = false;
+    CHECK_FALSE(EngineSettings(s, true).echo_cancel);
 }
 
 TEST_CASE("voice microphone: push to talk opens it only while the key is held or the spurt ends") {

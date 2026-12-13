@@ -224,10 +224,14 @@ struct Case {
   int burst_samples = 800;     // our microphone handed over once a game frame (60 fps)
   coop::voice::Mode mode = coop::voice::Mode::open_mic;
   std::uint64_t seed = 1;
+  bool echo_cancel = false;    // phase 1's canceller (false: today's gate alone, the baseline)
+  bool key_held = false;       // push to talk's key, held all run
+  double stats_from_s = 0;     // Run::stats_from: the counts at this time (pass 2)
 };
 
 struct Run {
   coop::voice::Engine::Stats stats;
+  coop::voice::Engine::Stats stats_from;  // at Case::stats_from_s
   std::vector<std::int16_t> mic;   // what the microphone gave (echo + near + noise)
   std::vector<std::int16_t> sent;  // what our encoder sent
   std::vector<float> left, right;  // what the engine rendered (the voices into the game's mix)
@@ -258,7 +262,8 @@ inline coop::voice::CodecFactory codecs(Shared* shared) {
 // render every 5 ms, and (when mic is given) our microphone handed to
 // capture every burst. Returns the rendered channels.
 inline void drive(coop::voice::Engine& e, const Case& c, std::size_t samples, const std::vector<std::int16_t>* mic,
-                  std::vector<float>& left, std::vector<float>& right) {
+                  std::vector<float>& left, std::vector<float>& right, coop::voice::Engine::Stats* from = nullptr) {
+  const auto from_at = static_cast<std::size_t>(c.stats_from_s * kRate);
   left.assign(samples, 0.0f);
   right.assign(samples, 0.0f);
   e.set_listener(coop::voice::Listener{});
@@ -290,7 +295,8 @@ inline void drive(coop::voice::Engine& e, const Case& c, std::size_t samples, co
     std::copy(r.begin(), r.end(), right.begin() + static_cast<std::ptrdiff_t>(t));
     if (mic != nullptr && t + kBlock >= next_burst) {
       const std::size_t upto = std::min(t + kBlock, mic->size());
-      e.capture(std::span<const std::int16_t>(mic->data() + captured, upto - captured), false, out);
+      if (from != nullptr && captured <= from_at && from_at < upto) *from = e.stats();
+      e.capture(std::span<const std::int16_t>(mic->data() + captured, upto - captured), c.key_held, out);
       captured = upto;
       next_burst += static_cast<std::size_t>(c.burst_samples);
     }
@@ -307,6 +313,7 @@ inline Run run(const Case& c) {
   for (std::size_t i = 0; i < samples; ++i) shared.far[i] = to_pcm(far[i]);
   coop::voice::Settings s;
   s.gate.mode = c.mode;
+  s.echo_cancel = c.echo_cancel;
   Run run;
   // Pass 1: what our speakers play (render does not depend on capture).
   {
@@ -329,7 +336,7 @@ inline Run run(const Case& c) {
   // Pass 2: the same play, with the microphone captured as the game does.
   coop::voice::Engine e(detail::codecs(&shared), s);
   std::vector<float> l2, r2;
-  detail::drive(e, c, samples, &run.mic, l2, r2);
+  detail::drive(e, c, samples, &run.mic, l2, r2, &run.stats_from);
   run.stats = e.stats();
   run.sent = std::move(shared.sent);
   return run;
