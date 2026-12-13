@@ -262,6 +262,13 @@ std::optional<std::int32_t> Reactions::Step(std::int32_t slot, bool left, std::u
     return slot;
 }
 
+bool SkipSentReaction(bool foe, std::int32_t verb, std::optional<std::uint64_t> own_ms, std::uint64_t now_ms) {
+    if (!foe || !own_ms || !SentReaction(verb) || verb == CoopEnemyForms::verb::kInterruptDie) {
+        return false;
+    }
+    return now_ms >= *own_ms && now_ms - *own_ms <= kFoeOwnReactionMs;
+}
+
 // ---- Sender ----
 
 void Sender::Taken(std::uint32_t epoch, const proto::BossAction& action, std::string_view variant) {

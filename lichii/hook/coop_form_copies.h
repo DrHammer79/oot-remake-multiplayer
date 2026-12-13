@@ -148,6 +148,14 @@ private:
     std::uint64_t asks_ = 0;
     bool died_ = false;
 };
+// fix-form-copy-reactions-0143, PvP on: a hit on their Foe copy (their hit body here) already shows on it here: the
+// game's own reaction to our strike, or ReplayOnCopy's for another player's (the copy's own SmallHit ask, left to the
+// game: WorldVerb). The form's reaction to that same hit comes back in FORM_MOVES a round trip later; asked too, the
+// Foe would flinch twice. So a sent hit reaction is skipped on a Foe whose own reaction ran within kFoeOwnReactionMs
+// (own_ms: the newest such ask, nothing: none): one body shows it, never both. A plain copy (no hit body) and a sent
+// InterruptDie (a Foe's Life is held here, it never dies of its own) are never skipped.
+inline constexpr std::uint64_t kFoeOwnReactionMs = 1000;
+bool SkipSentReaction(bool foe, std::int32_t verb, std::optional<std::uint64_t> own_ms, std::uint64_t now_ms);
 
 // The copy pushes nobody and nothing (review-a105-3): every rigid body of its physics lists gets layer mask 0 through
 // the game's own layer-mask setter main+0x15b3a0(body, mask), as the game's ExecutePhysicsChangeRigidBodyEnableLayer-

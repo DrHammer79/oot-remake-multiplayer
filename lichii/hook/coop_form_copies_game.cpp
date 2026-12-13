@@ -288,6 +288,9 @@ struct Shared {
     // A3m (NC1's second line): each live Foe copy's actor and its player (bsa_mutex).
     std::map<std::uint64_t, std::uint8_t> foes;
     std::atomic<std::size_t> foe_count{0};
+    // fix-form-copy-reactions-0143: per live copy BSA, the newest own hit reaction the game ran on it (OnRequest,
+    // SteadyMs; bsa_mutex), for fc::SkipSentReaction on a Foe.
+    std::map<std::uint64_t, std::uint64_t> own_reaction_ms;
     std::atomic<std::uint32_t> foe_hits{0};
     // fix-owner5c-u9: Foe contacts on our Link that took nothing (sum <= 0: guard, invincible frames, a no-life hit),
     // logged at the first 8 and powers of 2.
@@ -671,6 +674,7 @@ private:
             }
             s.bsas = std::move(bsas);
             s.bsa_count.store(s.bsas.size(), std::memory_order_release);
+            std::erase_if(s.own_reaction_ms, [&](const auto& e) { return !s.bsas.contains(e.first); });
             // design-form-damage D3 step 1: each player's live Foe is their hit body and lock-on target there.
             std::array<std::uint64_t, proto::kMaxPlayers + 1> foe_of{};
             for (const auto& [actor, player] : foes) {
@@ -742,6 +746,22 @@ private:
             return std::nullopt;
         }
         const proto::FormMove& move = ask->move;
+        if (fresh && st.foe) {
+            std::optional<std::uint64_t> own;
+            {
+                std::lock_guard lock(s.bsa_mutex);
+                if (const auto it = s.own_reaction_ms.find(st.bsa); it != s.own_reaction_ms.end()) own = it->second;
+            }
+            if (fc::SkipSentReaction(true, move.action.verb, own, SteadyMs())) {
+                // fix-form-copy-reactions-0143: this hit already shows on the Foe here (its own reaction): once only.
+                st.done = move.seq;
+                st.repeat.reset();
+                Say("form copy: player " + std::to_string(st.player) + " reaction verb " +
+                    std::to_string(move.action.verb) + " skipped (seq " + std::to_string(move.seq) +
+                    "): the Foe already showed this hit");
+                return std::nullopt;
+            }
+        }
         st.verb_now = move.action.verb;
         if (st.foe) {
             TheShared().foe_verb[st.player].store(move.action.verb, std::memory_order_relaxed);
@@ -1461,6 +1481,13 @@ bool OnRequest(std::uint64_t bsa, const CoopBossNative::Request& request, bool o
     }
     (void)brain;  // (design-forms-native-463 P1 (a): no node is learnt from a copy's asks any more)
     if (fc::WorldVerb(a->verb)) {
+        if (fc::SentReaction(a->verb)) {
+            // fix-form-copy-reactions-0143: its own hit reaction runs here (a Foe hit by a strike): noted for the
+            // form's own reaction to the same hit (fc::SkipSentReaction).
+            Shared& s = TheShared();
+            std::lock_guard lock(s.bsa_mutex);
+            s.own_reaction_ms[bsa] = SteadyMs();
+        }
         return false;
     }
     // Driven by its player's moves: its own fight AI's asks are answered as taken and never run.
