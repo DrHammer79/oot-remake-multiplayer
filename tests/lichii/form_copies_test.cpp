@@ -1201,3 +1201,61 @@ TEST_CASE("form copies: fix-hv-spirit-415-0141, a copy given up is asked again o
     c.Delay(2, 5100 + Copies::kMakeMs - 1);
     CHECK(c.Plan(kField, kPack, 5100 + 2 * Copies::kMakeMs - 2).size() == 1);
 }
+
+TEST_CASE("form copies: fix-form-copy-tag-marker-0143, where a player is shown: their live copy, else Link") {
+    namespace fc = CoopFormCopies;
+    const fc::Place link{1.0f, 2.0f, 3.0f};
+    // Not live (forms off, no copy in our pack, an older peer, given up): today's answer, unchanged.
+    const fc::Shown none = fc::ShownAt(std::nullopt, link, 1.35f);
+    CHECK_FALSE(none.copy);
+    CHECK(none.place == link);
+    CHECK(none.head_m == doctest::Approx(1.35f));
+    // A live Dodongo copy: its place, and the head from the kind's framing radius (over a big kind).
+    const fc::ShownCopy dodongo{{10.0f, 100.0f, -5.0f}, "Enemy_Dodongo"};
+    const fc::Shown d = fc::ShownAt(dodongo, link, 1.9f);
+    CHECK(d.copy);
+    CHECK(d.place == dodongo.place);
+    CHECK(fc::RadiusOfKind("Enemy_Dodongo") > 1.9f);
+    CHECK(d.head_m == doctest::Approx(fc::RadiusOfKind("Enemy_Dodongo")));
+    // A kind smaller than Link's head, or one not in the table: never below Link's head.
+    CHECK(fc::HeadOfKind("Enemy_Keese_NotAKind", 1.9f) == doctest::Approx(1.9f));
+    CHECK(fc::RadiusOfKind("") == 0.0f);
+    for (const auto& k : CoopEnemyForms::kKinds) {
+        CAPTURE(k.enemy);
+        CHECK(fc::HeadOfKind(k.enemy, 1.35f) >= 1.35f);
+        CHECK(fc::RadiusOfKind(k.enemy) == doctest::Approx(k.camera_radius_m));
+    }
+    // A copy place not finite: Link's answer.
+    const fc::ShownCopy bad{{std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f}, "Enemy_Dodongo"};
+    CHECK_FALSE(fc::ShownAt(bad, link, 1.35f).copy);
+}
+
+TEST_CASE("form copies: fix-form-copy-tag-marker-0143, Teleport lands beside the copy, toward us") {
+    namespace fc = CoopFormCopies;
+    const fc::Place them{0.0f, 5.0f, 0.0f};
+    const fc::Place b = fc::Beside(them, {10.0f, 0.0f, 0.0f}, 3.0f);
+    CHECK(b[0] == doctest::Approx(3.0f));
+    CHECK(b[1] == doctest::Approx(5.0f));  // their height, not ours
+    CHECK(b[2] == doctest::Approx(0.0f));
+    const fc::Place z = fc::Beside(them, {0.0f, 0.0f, -4.0f}, 2.0f);
+    CHECK(z[2] == doctest::Approx(-2.0f));
+    const fc::Place same = fc::Beside(them, them, 2.0f);  // on their place: +x
+    CHECK(same[0] == doctest::Approx(2.0f));
+    CHECK(fc::Beside(them, {10.0f, 0.0f, 0.0f}, 0.0f) == them);  // no radius: their place
+}
+
+TEST_CASE("form copies: fix-form-copy-tag-marker-0143, one line on each change of where a player is shown from") {
+    CoopFormCopies::ShownFrom from;
+    CHECK_FALSE(from.Note(2, false));  // first seen as Link: today's answer, unsaid
+    const auto on = from.Note(2, true);
+    REQUIRE(on);
+    CHECK(*on == "form copy: player 2 shown place from copy");
+    CHECK_FALSE(from.Note(2, true));
+    const auto off = from.Note(2, false);
+    REQUIRE(off);
+    CHECK(*off == "form copy: player 2 shown place from link");
+    CHECK_FALSE(from.Note(2, false));
+    CHECK(from.Note(3, true));  // each player their own
+    from.Forget(3);
+    CHECK_FALSE(from.Note(3, false));
+}

@@ -630,4 +630,51 @@ std::optional<Copies::Ask> Copies::RepeatNow(bool live, const std::optional<prot
     return a;
 }
 
+float RadiusOfKind(std::string_view enemy) {
+    for (const auto& k : CoopEnemyForms::kKinds) {
+        if (!enemy.empty() && k.enemy == enemy) {
+            return k.camera_radius_m;
+        }
+    }
+    return 0.0f;
+}
+
+float HeadOfKind(std::string_view enemy, float link_head) {
+    return std::max(link_head, RadiusOfKind(enemy));
+}
+
+Shown ShownAt(const std::optional<ShownCopy>& copy, const Place& link, float link_head) {
+    if (!copy || !std::isfinite(copy->place[0]) || !std::isfinite(copy->place[1]) || !std::isfinite(copy->place[2])) {
+        return Shown{link, link_head, false};
+    }
+    return Shown{copy->place, HeadOfKind(copy->kind, link_head), true};
+}
+
+Place Beside(const Place& them, const Place& us, float radius) {
+    if (!(radius > 0.0f)) {
+        return them;
+    }
+    float dx = us[0] - them[0];
+    float dz = us[2] - them[2];
+    const float len = std::sqrt(dx * dx + dz * dz);
+    if (!std::isfinite(len) || len < 0.001f) {
+        dx = 1.0f;
+        dz = 0.0f;
+    } else {
+        dx /= len;
+        dz /= len;
+    }
+    return Place{them[0] + dx * radius, them[1], them[2] + dz * radius};
+}
+
+std::optional<std::string> ShownFrom::Note(std::uint8_t player, bool copy) {
+    const auto it = copy_.find(player);
+    const bool before = it != copy_.end() && it->second;
+    copy_[player] = copy;
+    if (copy == before) {
+        return std::nullopt;
+    }
+    return "form copy: player " + std::to_string(player) + " shown place from " + (copy ? "copy" : "link");
+}
+
 }  // namespace CoopFormCopies
