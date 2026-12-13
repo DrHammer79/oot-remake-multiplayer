@@ -73,6 +73,16 @@ class Masking(unittest.TestCase):
                  "row 502 guard; coop: draw slots: H1: the table ran out (taken 9 of 8 a frame set, total 40, most 9, frame set 1 of 2, slot index 0)")
         self.assertTrue(pr.is_problem(guard))
         self.assertIn("draw slots: H1: the table ran out", guard[:300])
+        # (row 1149, patches-v4 0059) the row 1149 guard and the native NVN layer's trouble lines; not its statistics
+        for line in (
+                "[hos ModuleSystemWorker5] nvn: nvnCommandBufferEndRecording on another job's command buffer 0x1006c6ad88 (lr 0x8008678c, 0 more since the last line): run on its own 0x1006c6b010, row 1149 guard; coop: draw slots: H2: the frame set moved (taken 3 of 8 a frame set, total 40, most 5, frame set 1 of 2, slot index 11)",
+                "[hos ModuleSystemWorker5] nvn: nvnCommandBufferFinalize with a finalized command buffer 0x1006c6ad88 (lr 0x80001234, 0 more since the last line): answered 0, row 1149 guard",
+                "[hos ModuleSystemWorker5] nvn: pool class 16 link 0x800000002 is not a block: a block written after its free (row 1149); that list dropped, its blocks from the heap",
+                "[hos ModuleSystemWorker5] nvn: BeginRecording while recording",
+                "[hos ModuleSystemWorker5] nvn: command buffer 0x1006c6ad88 names slot 12, which is not its own: a new one",
+        ):
+            self.assertTrue(pr.is_problem(line), line)
+        self.assertFalse(pr.is_problem("[hos host] nvn: native NVN layer: 512 procs"))
         self.assertTrue(pr.is_problem("[hos host] CRASH: access violation at 0x1234"))
         self.assertTrue(pr.is_problem("[hos host] Warning: coop: x"))
 
