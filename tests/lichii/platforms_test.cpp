@@ -1101,9 +1101,10 @@ TEST_CASE("platforms: the other game follows the owner's wave-node phase into th
 }
 
 TEST_CASE("platforms: a mover with no known clock logs its stepping words once, never sends them (floor-phase)") {
-    // The Fire Temple's MoveFloor_A_01 (NEXT2-77) and the Water Temple's float floor (NEXT2-78): no wave phase, no AS
-    // frame. Their stepping words are listed for the run's log, each once; nothing is sent or written.
-    for (const std::string name : {"Obj_FireTemple_MoveFloor_A_01", "Obj_WaterTemple_FloatFloor_A_01"}) {
+    // A moving floor with no known clock (the Fire Temple's own-run floors take the place path since: floor-place)
+    // and the Water Temple's float floor (NEXT2-78): no wave phase, no AS frame. Their stepping words are listed for
+    // the run's log, each once; nothing is sent or written.
+    for (const std::string name : {"Obj_ShadowTemple_MoveFloor_A_01", "Obj_WaterTemple_FloatFloor_A_01"}) {
         CAPTURE(name);
         CHECK(IsDriver(name));
         PlatformSync sync;
@@ -1162,55 +1163,85 @@ TEST_CASE("platforms: the move-to node is found for the log, and none of its wor
 
 namespace {
 
-// floor-phase: a floor's component with its own wave block: the cycle at +0x1a8, the phase at +0x1d8 (48 bytes on),
-// stepping 2 pi / cycle a second and never wrapped (the Fire Temple's MoveFloor_A_01: 21.6 in both games' logs).
-struct OwnWaveFloor {
+// floor-place (PR #404): a Fire Temple floor that its own AI runs back and forth on x between \`low\` and \`high\` at
+// \`speed\` (metres a second, signed) from its room's load, as Geno's capture shows (x 19.3 at load, 33.2 ten seconds
+// on). Its place is the actor's own words (+0x31c x, +0x320 y, +0x324 z); our place writes go through Out::places.
+struct RunFloor {
     std::uint8_t self = 1;
-    float phase = 0.0f;
-    float cycle = 18.0f;
+    float x = 19.3f;
+    float speed = 1.4f;
+    float low = 19.3f;
+    float high = 40.0f;
+    std::uint64_t address = 0x1000;
+    bool holds = true;    // the game keeps our put (false: its own run puts it back at once)
+    bool frozen = false;  // our game stands still (a pause menu)
+    bool loaded = true;   // false: our room is not loaded yet (no driver)
+    std::optional<proto::Vec3> link;  // our Link (default: 6 m off the floor, not on it)
     PlatformSync sync;
     std::vector<proto::Message> sent;
     std::vector<std::string> notes;
-    std::size_t writes = 0;
-    std::string scene = "FireTemple";
-    std::string name = "Obj_FireTemple_MoveFloor_A_01";
-    proto::Vec3 at{19.3f, 104.5f, 27.8f};
-    bool frozen = false;  // a hitch or load stall: the game stands still
-    bool no_cycle = false;  // floor-phase-3: the cycle word is not read, so this game's finder finds no clock
+    std::size_t puts = 0;
+    std::size_t ticks_sent = 0;
+    std::vector<std::pair<std::uint64_t, proto::PlatformClock>> inbox;  // in flight to us: (arrives at, message)
 
     void Step(float dt) {
-        if (!frozen) {
-            phase += kTwoPi / cycle * dt;
+        if (frozen || !loaded) {
+            return;
+        }
+        x += speed * dt;
+        if (x >= high) {
+            x = high - (x - high);
+            speed = -speed;
+        } else if (x <= low) {
+            x = low + (low - x);
+            speed = -speed;
         }
     }
     void Tick(std::uint64_t time_us) {
-        const std::vector<PlatformSync::Driver> drivers{{0x1000, kHash, name, at, std::nullopt}};
+        const proto::Vec3 at{x, 104.5f, 27.8f};
+        std::vector<PlatformSync::Driver> drivers{{address, kHash, "Obj_FireTemple_MoveFloor_A_01", at, std::nullopt}};
+        if (!loaded) {
+            drivers.clear();  // in the scene, another room: the floor's actor is not there
+        }
         PlatformSync::Out out;
-        sync.Tick(scene, self, time_us, time_us + 10'000'000, drivers, proto::Vec3{at[0], at[1], at[2] - 3.0f},
+        sync.Tick("FireTemple", self, time_us, time_us + 10'000'000, drivers,
+                  link.value_or(proto::Vec3{30.0f, 104.5f, 33.8f}),
                   [this](const PlatformSync::Driver&) {
-                      std::map<std::uint64_t, std::uint64_t> words{{Key(2, 0x1a8), Bits(cycle, 0.0f)},
-                                                                   {Key(2, 0x1d8), Bits(phase, 0.0f)}};
-                      if (no_cycle) {
-                          words.erase(Key(2, 0x1a8));
-                      }
-                      return words;
+                      return std::map<std::uint64_t, std::uint64_t>{{Key(0, 0x318), Bits(0.0f, x)},
+                                                                    {Key(0, 0x320), Bits(104.5f, 27.8f)}};
                   },
                   false, out);
         for (auto& m : out.send) {
             auto pc = std::get<proto::PlatformClock>(m);
             pc.player_number = self;
+            ticks_sent += pc.ticks.size();
             sent.push_back(pc);
         }
-        for (const auto& w : out.writes) {
-            CHECK(w.key == Key(2, 0x1d8));
-            phase = w.value;
-            ++writes;
+        CHECK(out.writes.empty());  // never a word write: the place goes through the game's setter
+        for (const auto& p : out.places) {
+            CHECK(p.hash == kHash);
+            CHECK(p.address == address);
+            CHECK(p.position[1] == doctest::Approx(104.5f));
+            CHECK(p.position[2] == doctest::Approx(27.8f));
+            ++puts;
+            if (holds) {
+                x = p.position[0];
+            }
         }
         notes.insert(notes.end(), out.notes.begin(), out.notes.end());
     }
+    bool Noted(const std::string& text) const {
+        for (const auto& n : notes) {
+            if (n.find(text) != std::string::npos) {
+                return true;
+            }
+        }
+        return false;
+    }
 };
 
-void PlayFloors(OwnWaveFloor& a, OwnWaveFloor& b, std::uint64_t& time_us, std::uint64_t ms) {
+// Two games, 50 ms a step; what each sends reaches the other \`delay_ms\` later.
+void PlayFloors(RunFloor& a, RunFloor& b, std::uint64_t& time_us, std::uint64_t ms, std::uint64_t delay_ms = 80) {
     for (std::uint64_t t = 0; t < ms; t += 50) {
         time_us += 50 * kMs;
         a.Step(0.05f);
@@ -1218,131 +1249,234 @@ void PlayFloors(OwnWaveFloor& a, OwnWaveFloor& b, std::uint64_t& time_us, std::u
         a.Tick(time_us);
         b.Tick(time_us);
         for (auto& m : a.sent) {
-            b.sync.Receive(std::get<proto::PlatformClock>(m));
+            b.inbox.emplace_back(time_us + delay_ms * kMs, std::get<proto::PlatformClock>(m));
         }
         for (auto& m : b.sent) {
-            a.sync.Receive(std::get<proto::PlatformClock>(m));
+            a.inbox.emplace_back(time_us + delay_ms * kMs, std::get<proto::PlatformClock>(m));
         }
         a.sent.clear();
         b.sent.clear();
+        for (RunFloor* g : {&a, &b}) {
+            std::erase_if(g->inbox, [&](const auto& m) {
+                if (m.first > time_us) {
+                    return false;
+                }
+                g->sync.Receive(m.second);
+                return true;
+            });
+        }
     }
+}
+
+// How far apart the two floors are on their track, the same way round (a floor's place and way: 0 .. 2 x length).
+float TrackGap(const RunFloor& a, const RunFloor& b) {
+    const float length = a.high - a.low;
+    const auto s = [length](const RunFloor& f) { return f.speed > 0 ? f.x - f.low : 2 * length - (f.x - f.low); };
+    const float d = std::fabs(s(a) - s(b));
+    return std::min(d, 2 * length - d);
 }
 
 }  // namespace
 
-TEST_CASE("platforms: a floor that runs its own wave is put in phase, its loops kept (floor-phase, NEXT2-77)") {
-    OwnWaveFloor a;
-    OwnWaveFloor b;
-    a.self = 1;
-    b.self = 2;
-    a.phase = 21.6f;  // past 2 pi: the game never wraps it
-    b.phase = 24.1f;  // 2.5 rad later: metres apart on the track
-    std::uint64_t time = 1'000'000;
-    PlayFloors(a, b, time, 6000);
-    CHECK(a.writes == 0);  // the owner
-    CHECK(b.writes >= 1);
-    const double gap = std::remainder(static_cast<double>(b.phase) - a.phase, static_cast<double>(kTwoPi));
-    CHECK(std::fabs(gap) / (kTwoPi / 18.0) <= PlatformSync::kDriftS + 0.05);
-    CHECK(b.phase > kTwoPi);  // written as the same phase near its own value, not wrapped
-    CHECK(PlatformSync::WaveWrite(1.0f, 2.0f) == doctest::Approx(2.0f));
-    CHECK(PlatformSync::WaveWrite(21.6f, 0.5f) == doctest::Approx(21.6 + std::remainder(0.5 - 21.6, 2 * 3.14159265)).epsilon(1e-4));
+TEST_CASE("platforms: the Fire Temple's own-run floors take the place path, nothing else does (floor-place)") {
+    CHECK(PlatformSync::FreeRunFloor("FireTemple", "Obj_FireTemple_MoveFloor_A_01"));
+    CHECK(PlatformSync::FreeRunFloor("FireTemple", "Obj_FireTemple_MoveFloor_A_02"));
+    CHECK_FALSE(PlatformSync::FreeRunFloor("InsideTheDekuTree", "Obj_Deku_MoveFloor_A_01"));  // its WaveLoop's phase
+    CHECK_FALSE(PlatformSync::FreeRunFloor("DodongoCavern", "Obj_DodongoCave_MoveFloor_A_01"));  // a switch's lift
+    CHECK_FALSE(PlatformSync::FreeRunFloor("FireTemple", "GroundControlActor_Rotate"));
+    // The owner's place, carried on by server time; never from a tick too old (the floor may have turned since), a
+    // cycle, or a key that is not the actor's place.
+    const proto::PlatformTick tick{kHash, Key(kRegionActor, PlatformSync::kActorPlace), 25.0f, 1.4f, 0.0f};
+    int axis = -1;
+    REQUIRE(PlatformSync::FloorWant(tick, 1'000'000, 1'500'000, &axis).has_value());
+    CHECK(*PlatformSync::FloorWant(tick, 1'000'000, 1'500'000) == doctest::Approx(25.7f));
+    CHECK(axis == 0);
+    CHECK_FALSE(PlatformSync::FloorWant(tick, 1'000'000, 1'000'000 + PlatformSync::kFloorFreshUs + 1).has_value());
+    proto::PlatformTick z = tick;
+    z.key = Key(kRegionActor, PlatformSync::kActorPlace + 8);
+    CHECK(PlatformSync::FloorWant(z, 1'000'000, 1'000'000, &axis).has_value());
+    CHECK(axis == 2);
+    proto::PlatformTick looped = tick;
+    looped.cycle = 18.0f;
+    CHECK_FALSE(PlatformSync::FloorWant(looped, 1'000'000, 1'000'000).has_value());
+    proto::PlatformTick other = tick;
+    other.key = Key(2, 0x1d8);
+    CHECK_FALSE(PlatformSync::FloorWant(other, 1'000'000, 1'000'000).has_value());
 }
 
-TEST_CASE("platforms: a follower put back by its own line-up write is put in phase again after a hitch (floor-phase-2)") {
-    // review-3: the owner is behind (a late join), so the first write moves the follower's word back. That step is
-    // ours, not the game's: it must not get the word dropped as "an own wave's phase that went back".
-    OwnWaveFloor a;
-    OwnWaveFloor b;
+TEST_CASE("platforms: a Fire Temple floor is put where the owner's is and stays in step over its turns (floor-place)") {
+    // Geno's capture, case 1: the same floor at x 31.4 in A and 19.3 in B (each game's room loaded at another time).
+    RunFloor a;
+    RunFloor b;
     a.self = 1;
     b.self = 2;
-    a.phase = 21.6f;
-    b.phase = 24.1f;
+    a.x = 25.0f;
+    b.x = 31.0f;  // 6 m on, running the same way
     std::uint64_t time = 1'000'000;
-    PlayFloors(a, b, time, 6000);
-    const std::size_t lined_up = b.writes;
-    REQUIRE(lined_up >= 1);
-    b.frozen = true;  // the follower hitches 3 s: about 1 rad behind
-    PlayFloors(a, b, time, 3000);
-    b.frozen = false;
     PlayFloors(a, b, time, 4000);
-    CHECK(b.writes > lined_up);
-    const double gap = std::remainder(static_cast<double>(b.phase) - a.phase, static_cast<double>(kTwoPi));
-    CHECK(std::fabs(gap) / (kTwoPi / 18.0) <= PlatformSync::kDriftS + 0.05);
-    for (const auto& n : b.notes) {
-        CHECK(n.find("is no clock") == std::string::npos);
+    CHECK(b.puts == 0);  // no end of the track seen yet: nothing is put (it could land past a turn)
+    PlayFloors(a, b, time, 36'000);
+    CHECK(a.puts == 0);  // the owner (the lower number)
+    CHECK(b.puts >= 1);
+    CHECK(b.puts <= 3);
+    CHECK(TrackGap(a, b) <= PlatformSync::kFloorApartM);
+    CHECK(b.Noted("our put held"));
+    CHECK(b.Noted("in step with player 1's floor"));
+    CHECK_FALSE(b.Noted("did not hold"));
+    const std::size_t puts = b.puts;
+    PlayFloors(a, b, time, 60'000);  // four turns on: the two own runs stay together with no more puts
+    CHECK(b.puts == puts);
+    CHECK(TrackGap(a, b) <= PlatformSync::kFloorApartM);
+    for (const RunFloor* g : {&a, &b}) {
+        CHECK(g->x >= g->low - 0.01f);  // never put past an end of its track
+        CHECK(g->x <= g->high + 0.01f);
     }
 }
 
-TEST_CASE("platforms: a floor a placed WaveLoop moves keeps the #196 rule: its unwrapped word is no clock (floor-phase)") {
-    OwnWaveFloor a;
-    OwnWaveFloor b;
-    for (OwnWaveFloor* g : {&a, &b}) {
-        g->scene = "InsideTheDekuTree";
-        g->name = "Obj_Deku_MoveFloor_A_01";
-        g->at = {-30.2f, 75.4f, 37.0f};
-    }
+TEST_CASE("platforms: floors half a loop apart (never the same way) are lined up through the owner's turn (floor-place)") {
+    RunFloor a;
+    RunFloor b;
     a.self = 1;
     b.self = 2;
-    a.phase = 21.6f;
-    b.phase = 24.1f;
-    CHECK_FALSE(PlatformSync::OwnWave("InsideTheDekuTree", {0x1000, kHash, a.name, a.at, std::nullopt}));
-    CHECK(PlatformSync::OwnWave("FireTemple", {0x1000, kHash, "Obj_FireTemple_MoveFloor_A_01", {19.3f, 104.5f, 27.8f},
-                                               std::nullopt}));
+    a.x = 25.0f;
+    b.x = 34.3f;
+    b.speed = -1.4f;  // the mirror of A's: half a loop on, so the two never run the same way
     std::uint64_t time = 1'000'000;
-    PlayFloors(a, b, time, 6000);
-    CHECK(a.writes == 0);
-    CHECK(b.writes == 0);
-    bool dropped = false;
-    for (const auto& n : a.notes) {
-        dropped = dropped || n.find("is no clock: outside [0, 2 pi)") != std::string::npos;
+    PlayFloors(a, b, time, 70'000);
+    CHECK(b.Noted("the other way round as the owner's nears its turn"));
+    CHECK(b.puts >= 2);  // mirrored as A's nears its turn, then exactly in step on the same way
+    CHECK(b.puts <= 3);
+    CHECK(TrackGap(a, b) <= PlatformSync::kFloorApartM);
+    const std::size_t puts = b.puts;
+    PlayFloors(a, b, time, 30'000);
+    CHECK(b.puts == puts);
+    CHECK(TrackGap(a, b) <= PlatformSync::kFloorApartM);
+}
+
+TEST_CASE("platforms: a floor put the game does not keep is tried kMaxNoHold times, then left alone (floor-place)") {
+    RunFloor a;
+    RunFloor b;
+    a.self = 1;
+    b.self = 2;
+    a.x = 25.0f;
+    b.x = 31.0f;
+    b.holds = false;  // the game puts it back on its own run at once
+    std::uint64_t time = 1'000'000;
+    PlayFloors(a, b, time, 30'000);
+    CHECK(b.puts == static_cast<std::size_t>(PlatformSync::kMaxNoHold));
+    CHECK(b.Noted("our put did not hold (4 in a row)"));
+    CHECK(b.Noted("its place does not hold: stopped lining it up"));
+}
+
+TEST_CASE("platforms: no floor put while our Link rides it, in step once he is off (floor-place, #194)") {
+    RunFloor a;
+    RunFloor b;
+    a.self = 1;
+    b.self = 2;
+    a.x = 25.0f;
+    b.x = 31.0f;
+    b.link = proto::Vec3{b.x, 104.6f, 27.8f};
+    std::uint64_t time = 1'000'000;
+    for (int i = 0; i < 400; ++i) {  // he rides along with it for 40 s
+        PlayFloors(a, b, time, 100);
+        b.link = proto::Vec3{b.x, 104.6f, 27.8f};
     }
-    CHECK(dropped);
+    CHECK(b.puts == 0);
+    CHECK(b.Noted("our Link rides it"));
+    b.link.reset();  // off it
+    PlayFloors(a, b, time, 40'000);
+    CHECK(b.puts >= 1);
+    CHECK(TrackGap(a, b) <= PlatformSync::kFloorApartM);
+}
+
+TEST_CASE("platforms: a game whose room loads after the other's lines up first, even with the lower number (floor-place)") {
+    // Geno's rejoin: B's floors after its room loaded again stood where its first load had them at the same time
+    // since the load. The game that comes later must follow the running floor, not pull it back to its fresh start.
+    RunFloor a;
+    RunFloor b;
+    a.self = 1;  // the host comes into the room later
+    b.self = 2;
+    a.loaded = false;
+    b.x = 30.0f;
+    std::uint64_t time = 1'000'000;
+    PlayFloors(a, b, time, 3000);  // B alone: it leads and sends
+    a.loaded = true;
+    a.x = 19.3f;  // A's room loads: its floor at the start pose
+    PlayFloors(a, b, time, 40'000);
+    CHECK(a.Noted("another game's runs already, lined up with it first"));
+    CHECK(b.puts == 0);
+    CHECK(a.puts >= 1);
+    CHECK(TrackGap(a, b) <= PlatformSync::kFloorApartM);
+    PlayFloors(a, b, time, 30'000);  // now in step, the lower number leads again: nothing moves
+    CHECK(TrackGap(a, b) <= PlatformSync::kFloorApartM);
+}
+
+TEST_CASE("platforms: a floor that stands sends nothing and is not put (floor-place, #35)") {
+    RunFloor a;
+    RunFloor b;
+    a.self = 1;
+    b.self = 2;
+    a.x = 25.0f;
+    b.x = 31.0f;
+    b.frozen = true;  // B's pause menu
+    std::uint64_t time = 1'000'000;
+    PlayFloors(a, b, time, 20'000);
+    CHECK(b.puts == 0);
+    CHECK(a.ticks_sent > 0);
+    a.frozen = true;  // A's pause menu too: neither sends, neither is put
+    PlayFloors(a, b, time, 1000);
+    const std::size_t sent = a.ticks_sent;
+    PlayFloors(a, b, time, 5000);
+    CHECK(a.ticks_sent == sent);
+    CHECK(b.ticks_sent == 0);
+    CHECK(a.puts == 0);
+    CHECK(b.puts == 0);
 }
 
 TEST_CASE("platforms: a lower number with no clock of its own follows the game that sends one (floor-phase-3, NEXT2-80)") {
-    // NEXT2-80: the host (player 1) never found the Fire Temple floor's clock, the guest (player 2) sent it ("ours to
-    // send"). Counted as owner by its number, the host neither sent nor followed: the floors stayed metres apart.
-    OwnWaveFloor a;
-    OwnWaveFloor b;
-    a.self = 1;
-    b.self = 2;
-    a.no_cycle = true;
-    a.phase = 2.0f;
-    b.phase = 4.5f;
-    std::uint64_t time = 1'000'000;
-    PlayFloors(a, b, time, 6000);
-    CHECK(b.writes == 0);  // the one with a clock sends it
-    CHECK(a.sync.OwnerOf(kHash, 1, time + 10'000'000, false) == 2);
-    CHECK(a.writes >= 1);
-    const double gap = std::remainder(static_cast<double>(b.phase) - a.phase, static_cast<double>(kTwoPi));
-    CHECK(std::fabs(gap) / (kTwoPi / 18.0) <= PlatformSync::kDriftS + 0.05);
-    bool read_back = false;
-    for (const auto& n : a.notes) {
-        read_back = read_back || n.find("ms later it reads") != std::string::npos;
-    }
-    CHECK(read_back);  // the capture line: what a write reads one look later
+    // NEXT2-80: the host (player 1) never found a driver's clock, the guest (player 2) sent it. Counted as owner by
+    // its number, the host neither sent nor followed.
+    PlatformSync sync;
+    proto::PlatformClock m;
+    m.player_number = 2;
+    m.scene = "DodongoCavern";
+    m.server_time_us = 11'000'000;
+    m.ticks.push_back({kHash, kClockKey, 3.0f, 30.0f, 0.0f});
+    Game g;
+    g.Tick(1'000'000);  // the scene is ours now
+    g.sync.Receive(m);
+    CHECK(g.sync.OwnerOf(kHash, 1, 11'100'000, true) == 1);   // a clock of our own: the lowest number leads
+    CHECK(g.sync.OwnerOf(kHash, 1, 11'100'000, false) == 2);  // none: we follow the one that sends
+    CHECK(g.sync.OwnerOf(kHash, 1, 11'100'000 + PlatformSync::kOwnerQuietUs + 1, false) == 1);  // nobody sends
 }
 
-TEST_CASE("platforms: the node search notes where a wave block's cycle float is (floor-phase-3 capture)") {
-    constexpr std::uint64_t kActor = 0x7100100000ull;
-    constexpr std::uint64_t kComponent = 0x7100200000ull;
-    std::map<std::uint64_t, std::uint64_t> mem;
-    mem[kActor + 0x40] = kComponent;
-    mem[kComponent + 0x1a8] = Bits(18.0f, 0.0f);
-    GroundNode::Search search(kActor, 0x7000000000ull);
-    std::uint32_t bits = 0;
-    const float cycle = 18.0f;
-    std::memcpy(&bits, &cycle, 4);
-    search.Mark(bits);
-    const GroundNode::ReadWord read = [&mem](std::uint64_t a) -> std::optional<std::uint64_t> {
-        if (a >= kComponent + 0x200 || (a >= kActor + 0x600 && a < kComponent)) {
-            return std::nullopt;
+TEST_CASE("platforms: the step across our own write is not judged as the game's (floor-phase-2)") {
+    // A follower's write puts a wave phase back (the owner is behind). Judged as the game's own step, the word was
+    // dropped as "went back other than by looping" and the follower stopped lining it up.
+    const std::uint64_t cycle_key = Key(3, 0x1a8);
+    const std::uint64_t phase_key = Key(3, 0x1a8 + kWavePhaseFromCycle);
+    const float step = kTwoPi / 18.0f * 0.25f;
+    const auto run = [&](bool tell) {
+        ClockFinder f;
+        float v = 1.0f;
+        std::uint64_t at = 1'000'000;
+        for (int i = 0; i < 5; ++i, v += step, at += 250'000) {
+            f.Add(at, Floats{{cycle_key, 18.0f}, {phase_key, v}});
         }
-        const auto it = mem.find(a);
-        return it == mem.end() ? std::uint64_t{0} : it->second;
+        v = 0.5f;  // our write
+        if (tell) {
+            f.Wrote(phase_key);
+        }
+        for (int i = 0; i < 5; ++i, v += step, at += 250'000) {
+            f.Add(at, Floats{{cycle_key, 18.0f}, {phase_key, v}});
+        }
+        return std::make_pair(f.Banned(phase_key), f.Found());
     };
-    CHECK_FALSE(search.Step(read, static_cast<std::size_t>(-1)));
-    REQUIRE(search.Marks().size() == 1);
-    CHECK(search.Marks()[0].first == "actor+0x40");
-    CHECK(search.Marks()[0].second == 0x1a8);
+    const auto [banned_told, found_told] = run(true);
+    CHECK_FALSE(banned_told);
+    REQUIRE(found_told.has_value());
+    CHECK(found_told->key == phase_key);
+    const auto [banned_untold, found_untold] = run(false);
+    CHECK(banned_untold);  // the old rule, had nobody said the step was ours
+    CHECK_FALSE(found_untold.has_value());
 }

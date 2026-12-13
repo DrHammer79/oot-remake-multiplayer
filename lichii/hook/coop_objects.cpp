@@ -4358,27 +4358,9 @@ public:
     static constexpr u64 kGroundNodeRetryUs = 5'000'000;
     static constexpr int kGroundNodeTries = 6;
     std::map<u64, GroundNodeLook> ground_nodes_;
-    // floor-phase-3 (capture, log only): a floor that runs its own wave (PlatformSync::OwnWave; NEXT2-80, the Fire
-    // Temple's MoveFloor_A_01, whose component word c+0x60+0x1d8 did not hold a write). One search per floor from its
-    // actor: a GroundControl node of its own, and every word that holds its wave block's cycle float (c+0x60+0x1a8).
-    struct OwnWaveLook {
-        std::optional<CoopPlatforms::GroundNode::Search> search;
-        bool told = false;
-    };
-    static constexpr std::uint64_t kOwnWaveCycleKey = CoopPlatforms::Key(CoopPlatforms::kRegionComponent + 0x60 / 8, 0x1a8);
-    std::map<u64, OwnWaveLook> own_wave_looks_;
-    // PR #404 capture (log only, asked in review): each own-wave floor's cycle float c+0x60+0x1a8, its phase word
-    // c+0x60+0x1d8 and the time since load, once when its actor is first seen and once 10 s later. Load = the
-    // floor's actor first seen (its room loaded); the scene's first look is logged too.
-    struct FloorCaptureLook {
-        u64 first_us = 0;
-        bool late_told = false;
-    };
-    static constexpr std::uint64_t kOwnWavePhaseKey = CoopPlatforms::Key(CoopPlatforms::kRegionComponent + 0x60 / 8, 0x1d8);
-    static constexpr u64 kFloorCaptureLateUs = 10'000'000;
-    std::map<u64, FloorCaptureLook> floor_captures_;
-    std::string floor_capture_scene_;
-    u64 floor_capture_scene_us_ = 0;
+    // floor-place (PR #404): our Fire Temple floors put where the owner's are (PlatformSync::Out::places), handed to
+    // the Mover by the next Place() (the game's own setter, one frame).
+    std::vector<Mover::Pose> floor_places_;
     std::mutex platforms_mutex_;
     std::vector<coop::protocol::PlatformClock> platforms_in_;  // under platforms_mutex_
     std::vector<coop::protocol::PlatformCounter> counters_in_;  // under platforms_mutex_
@@ -5013,15 +4995,9 @@ private:
             return std::none_of(platform_drivers_.begin(), platform_drivers_.end(),
                                 [&e](const auto& d) { return d.address == e.first; });
         });
-        std::erase_if(own_wave_looks_, [this](const auto& e) {
-            return std::none_of(platform_drivers_.begin(), platform_drivers_.end(),
-                                [&e](const auto& d) { return d.address == e.first; });
-        });
-        CaptureFloors(r, scene);
-        const auto read = [&r, &scene, this](const CoopPlatforms::PlatformSync::Driver& d) {
+        const auto read = [&r, this](const CoopPlatforms::PlatformSync::Driver& d) {
             auto words = CoopWorld::SignProbe::Read([&r](u64 a) { return r.Get<u64>(a); }, d.address);
             if (!words.empty()) {
-                OwnWaveProbe(r, scene, d, words);
                 if (const u64 slot = AsSlot0(r, d.address); slot != 0) {
                     if (const auto frame = r.Get<u32>(slot + kAsSlotFrame)) {
                         words[CoopPlatforms::Key(CoopPlatforms::kRegionAsFrame, 0)] = *frame;
@@ -5098,6 +5074,14 @@ private:
                 LOG_INFO(Core, "coop: platforms: {:016x} {} {:.3f} -> {:.3f}", w.hash,
                          CoopPlatforms::Where(w.key), w.was, w.value);
             }
+        }
+        floor_places_.clear();
+        for (const auto& p : out.places) {
+            Mover::Pose pose;
+            pose.actor = p.address;
+            std::copy(p.position.begin(), p.position.end(), pose.transform.begin());
+            pose.velocity = std::array<float, 3>{p.velocity[0], p.velocity[1], p.velocity[2]};
+            floor_places_.push_back(pose);
         }
         for (const auto& line : out.notes) {
             LOG_INFO(Core, "coop: platforms: {}", line);
@@ -5782,109 +5766,6 @@ private:
             look.search.reset();
         }
         return nullptr;
-    }
-
-    // PR #404 capture (see FloorCaptureLook): every own-wave floor in the drivers list, near or not.
-    void CaptureFloors(Reader& r, const std::string& scene) {
-        const u64 now = CoopEvery::NowUs();
-        if (scene != floor_capture_scene_) {
-            floor_capture_scene_ = scene;
-            floor_capture_scene_us_ = now;
-            floor_captures_.clear();
-        }
-        std::erase_if(floor_captures_, [this](const auto& e) {
-            return std::none_of(platform_drivers_.begin(), platform_drivers_.end(),
-                                [&e](const auto& d) { return d.address == e.first; });
-        });
-        for (const auto& d : platform_drivers_) {
-            if (d.name.starts_with("GroundControlActor_") || d.name.starts_with("GrouondControlActor_") ||
-                !CoopPlatforms::PlatformSync::OwnWave(scene, d)) {
-                continue;
-            }
-            const auto [it, first] = floor_captures_.try_emplace(d.address, FloorCaptureLook{now, false});
-            FloorCaptureLook& c = it->second;
-            if (!first && (c.late_told || now - c.first_us < kFloorCaptureLateUs)) {
-                continue;
-            }
-            const auto words = CoopWorld::SignProbe::Read([&r](u64 a) { return r.Get<u64>(a); }, d.address);
-            const auto f = [&words](std::uint64_t key) -> std::string {
-                const auto w = words.find(key);
-                if (w == words.end()) {
-                    return "none";
-                }
-                const u32 bits = static_cast<u32>(w->second);
-                float v = 0.0f;
-                std::memcpy(&v, &bits, 4);
-                return fmt::format("{:.4f}", v);
-            };
-            if (!first) {
-                c.late_told = true;
-            }
-            LOG_INFO(Core,
-                     "coop: platforms: {:016x} {}: floor capture {}: at ({:.1f}, {:.1f}, {:.1f}) cycle +0x1a8 {} "
-                     "phase +0x1d8 {}; {} ms since its load, {} ms since the scene's",
-                     d.hash, d.name, first ? "load" : "+10s", d.position[0], d.position[1], d.position[2],
-                     f(kOwnWaveCycleKey), f(kOwnWavePhaseKey), (now - c.first_us) / 1000,
-                     (now - floor_capture_scene_us_) / 1000);
-        }
-    }
-
-    // floor-phase-3 (capture, log only; see OwnWaveLook): spread over walks like GroundNodeOf, logged once a floor.
-    void OwnWaveProbe(Reader& r, const std::string& scene, const CoopPlatforms::PlatformSync::Driver& d,
-                      const std::map<std::uint64_t, std::uint64_t>& words) {
-        const std::string_view name = d.name;
-        if (name.starts_with("GroundControlActor_") || name.starts_with("GrouondControlActor_") ||
-            !CoopPlatforms::PlatformSync::OwnWave(scene, d)) {
-            return;
-        }
-        OwnWaveLook& look = own_wave_looks_[d.address];
-        if (look.told) {
-            return;
-        }
-        const auto cycle = words.find(kOwnWaveCycleKey);
-        if (cycle == words.end()) {
-            return;
-        }
-        if (!look.search) {
-            look.search.emplace(d.address, main_);
-            look.search->Mark(static_cast<u32>(cycle->second));
-        }
-        const auto read = [&r](u64 a) { return r.Get<u64>(a); };
-        const auto hit = look.search->Step(read, CoopPlatforms::GroundNode::kReadsPerStep);
-        if (!hit && !look.search->Done()) {
-            return;
-        }
-        look.told = true;
-        float cycle_value = 0.0f;
-        const u32 cycle_bits = static_cast<u32>(cycle->second);
-        std::memcpy(&cycle_value, &cycle_bits, 4);
-        std::string marks;
-        for (const auto& [path, offset] : look.search->Marks()) {
-            marks += fmt::format("{}{}:+{:#x}", marks.empty() ? "" : ", ", path, offset);
-        }
-        if (hit) {
-            const auto node_words = CoopPlatforms::GroundNode::Words(read, *hit);
-            const auto f = [&node_words, &hit](std::uint64_t off) {
-                const auto w = node_words.find(CoopPlatforms::Key(hit->region, off & ~std::uint64_t{7}));
-                u32 bits = w == node_words.end() ? 0u : static_cast<u32>(w->second >> (8 * (off & 7)));
-                float v = 0.0f;
-                std::memcpy(&v, &bits, 4);
-                return v;
-            };
-            LOG_INFO(Core,
-                     "coop: platforms: {:016x} {}: own-wave probe: {} node at {} (cycle +0xc8 {:.3f}, phase +0xf8 "
-                     "{:.3f} +0xfc {:.3f} +0x100 {:.3f}); cycle {:.3f} found at: {}",
-                     d.hash, d.name,
-                     hit->region == CoopPlatforms::kRegionWaveNode     ? "wave"
-                     : hit->region == CoopPlatforms::kRegionRotateNode ? "rotate"
-                                                                       : "move-to",
-                     hit->path, f(0xc8), f(0xf8), f(0xfc), f(0x100), cycle_value, marks.empty() ? "none" : marks);
-        } else {
-            LOG_INFO(Core, "coop: platforms: {:016x} {}: own-wave probe: no GroundControl node ({} objects); cycle "
-                     "{:.3f} found at: {}",
-                     d.hash, d.name, look.search->Looked(), cycle_value, marks.empty() ? "none" : marks);
-        }
-        look.search.reset();
     }
 
     // #196: where a node-region key is (the driver's GroundControl node + offset), 0 when that node is not there
@@ -8432,6 +8313,11 @@ private:
             placed.emplace(w.address, w.position);
         }
         placed_ = std::move(placed);
+        // floor-place (PR #404): a Fire Temple floor put where the owner's is, once (PlatformSync::FloorTick).
+        for (Mover::Pose& p : floor_places_) {
+            wish.push_back(p);
+        }
+        floor_places_.clear();
         // Row 344: each copy of another player's enemy drawn with its owner's stun look (the blue), ended with it.
         // Row 349: and with its owner's hurt look (the red hit flash, the damage look) the same way.
         {
