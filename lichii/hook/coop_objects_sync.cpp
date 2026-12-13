@@ -1361,7 +1361,7 @@ void Sync::Take(std::uint64_t hash) {
     // TokenId(placement). Both are taken, so the Skulltula and the token it
     // already made go (issue 89: the token stayed and counted a second
     // time). Only for the 100 placements: any other key would name a token
-    // that cannot exist. Either of the placement's two keys (key + 2 too,
+    // that cannot exist. Either of the placement's two keys (its twin too,
     // skulltula-0118) names it, and the Skulltula's own hash is taken with it.
     const std::uint64_t placement = CoopWorld::GoldPlacementOfKey(hash);
     if (placement == 0) {

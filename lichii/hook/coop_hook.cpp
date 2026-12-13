@@ -1241,7 +1241,7 @@ public:
             std::vector<coop::protocol::FlagKey> keys;
             for (const std::uint64_t key : coop::host::gold_skulltula_keys()) {
                 keys.push_back(coop::protocol::FlagKey::key64_flag(key));
-                keys.push_back(coop::protocol::FlagKey::key64_flag(key + 2));
+                keys.push_back(coop::protocol::FlagKey::key64_flag(coop::host::gold_skulltula_twin(key)));
             }
             keys.push_back(coop::protocol::FlagKey(coop::host::kGoldTokenCount, std::uint16_t{0}));
             keys.push_back(coop::protocol::FlagKey(coop::host::kGoldTokenGet, std::uint16_t{0}));
@@ -1993,7 +1993,7 @@ public:
                     // made and taken in one run, so it never went through our
                     // walk, and no break was ever sent for it (ROGX kept it and
                     // the count went 41 -> 42).
-                    // Either of its two keys (skulltula-0118: key + 2 alone named none).
+                    // Either of its two keys (skulltula-0118: the twin alone named none).
                     if (const std::uint64_t placement = CoopWorld::GoldPlacementOfKey(k.key); placement != 0) {
                         CoopWorld::QueueTakenPlacement(placement);
                     }

@@ -202,7 +202,8 @@ std::uint64_t GoldPlacementOfKey(std::uint64_t key) {
     if (IsGoldSkulltulaKey(key)) {
         return key;
     }
-    return key >= 2 && IsGoldSkulltulaKey(key - 2) ? key - 2 : 0;
+    const std::uint64_t placement = coop::host::gold_skulltula_twin(key);
+    return IsGoldSkulltulaKey(placement) ? placement : 0;
 }
 
 std::uint64_t PlacementOfTokenId(std::uint64_t id) {
@@ -328,20 +329,38 @@ std::string WriteTokenKeys(coop::host::FlagStore& game, TokenKeyJob job) {
     int written = 0;
     int already = 0;
     int failed = 0;
-    for (const std::uint64_t key : {job.placement, job.placement + 2}) {
+    std::uint64_t missing = 0;  // a key the game's key list does not have: never asked again
+    bool store_reads = false;   // the placement (always in the game's list) read: the store works this frame
+    for (const std::uint64_t key : {job.placement, coop::host::gold_skulltula_twin(job.placement)}) {
         const coop::protocol::FlagKey k = coop::protocol::FlagKey::key64_flag(key);
-        if (const auto now = game.read(k); now && now->value != 0) {
+        const auto now = game.read(k);
+        if (key == job.placement) {
+            store_reads = now.has_value();
+        }
+        if (now && now->value != 0) {
             ++already;
             continue;
         }
         if (game.write(coop::protocol::FlagEntry(k, coop::protocol::FlagKind::boolean, 1))) {
             ++written;
+        } else if (!now && store_reads && key != job.placement && !game.busy(k)) {
+            // The twin unreadable while the placement reads and the queue has room: not the game's key, no
+            // retry can help. With nothing readable (no flag manager yet, a load) it is a refusal: tried again.
+            missing = key;
         } else {
             ++failed;
         }
     }
     const int tries = job.tries + 1;
-    char line[192];
+    char line[256];
+    if (missing != 0 && failed == 0) {
+        std::snprintf(line, sizeof line,
+                      "world: %016llx token we made was taken here: %d of its 2 keys written (%d were set), "
+                      "key %016llx is not in the game's key list: not written",
+                      static_cast<unsigned long long>(job.placement), written, already,
+                      static_cast<unsigned long long>(missing));
+        return line;
+    }
     if (failed > 0 && tries < kTokenKeyTries) {
         QueueTokenKeys(job.placement, tries);
         if (job.tries > 0) {
