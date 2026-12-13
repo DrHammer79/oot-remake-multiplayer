@@ -70,6 +70,12 @@ void Engine::capture(std::span<const std::int16_t> samples, bool key_held,
     gate_.set_hearing(echo > 0);
     const Gate::Step step = gate_.update(frame, key_held, s.muted || encoder_ == nullptr);
     level_db_.store(gate_.level_db());
+    if (echo > 0 && s.gate.mode == Mode::open_mic) {
+      std::lock_guard lock(stats_mutex_);
+      ++stats_.echo_frames;
+      if (step == Gate::Step::open) ++stats_.echo_sent;
+      if (gate_.just_opened()) ++stats_.echo_opens;
+    }
     if (step == Gate::Step::closed) {
       std::copy(frame.begin(), frame.end(), held_.begin());
       have_held_ = true;
