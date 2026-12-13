@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -35,6 +36,7 @@
 #include "coop_dbno_game.h"  // design-fix-496 F1: our DBNO state (OurState)
 #include "coop_enemy_forms.h"
 #include "coop_form_drive.h"  // owner8 form control P1: the form's controller calls
+#include "coop_navi_override.h"  // fix-navi-form-choppy-0144: the Navi manager's words
 #include "coop_navi_pos.h"    // owner8 form control P2: Navi reads the form's root (patch 0075 wrap)
 #include "coop_enemy_forms_ui.h"
 #include "coop_enemy_forms_unlock.h"
@@ -1591,9 +1593,11 @@ private:
         std::uint32_t id = CoopNaviPos::kNoId;
         if (form == 0 || link_ == 0 || !guest.Read(link_ + CoopFormAnchor::addr::kActorId, &id, sizeof id) || id == CoopNaviPos::kNoId) {
             CoopNaviPos::TheOwnForm().Clear();
+            NaviChop(guest, main, 0);
             return;
         }
-        CoopNaviPos::TheOwnForm().Publish(id, form_at_);
+        NaviChop(guest, main, form);
+        CoopNaviPos::TheOwnForm().Publish(id, form_at_, form, navi_fixes_[kind_].live_root);
         if (navi_seen_frames_++ % kNaviFollowEvery != 0 || navi_seen_lines_ >= kNaviFollowLines) return;
         ++navi_seen_lines_;
         const auto seen = CoopNaviPos::TheFollowSeen().Take();
@@ -1618,6 +1622,82 @@ private:
                                    " frames with two answers), slot root " + v3(seen.slot_root) + " -> " +
                                    v3(seen.put)));
     }
+
+    // fix-navi-form-choppy-0144 (CoopNaviPos::chop): the burst probe (read only) and the S1 / S2 holds of the Navi
+    // manager's words, each only for a cause a burst of this form kind showed. `form` 0 (no form, Link shown again):
+    // let go; with nothing of ours held that is no read and no write at all (solo, PvP off and no session alike: only
+    // a live form of OUR player counts). A form swap lets go for its first frame. A scene load's own reset of a word
+    // reads as not ours (forgotten); it is taken again the next frame while the form is live.
+    void NaviChop(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t form) {
+        namespace chop = CoopNaviPos::chop;
+        namespace no = CoopNaviOverride::addr;
+        const bool swapped = form != 0 && key_ != navi_chop_key_;
+        navi_chop_key_ = form != 0 ? key_ : 0;
+        if (swapped) navi_burst_.NewForm();
+        if (form == 0 && !navi_mode_hold_.Ours() && !navi_facing_hold_.Ours()) return;
+        const auto read = [&guest](std::uint64_t a, void* o, std::size_t n) { return guest.Read(a, o, n); };
+        const std::uint64_t m = CoopNaviOverride::ManagerAt(read, main);
+        if (m != navi_manager_) {
+            navi_mode_hold_.Forget();
+            navi_facing_hold_.Forget();
+            navi_manager_ = m;
+        }
+        chop::Sample s;
+        s.form = form_at_;
+        s.link = link_at_;
+        s.manager = m != 0 && read(m + no::kPlayerMode, &s.player_mode, 4) && read(m + no::kModeOverride, &s.mode, 4) &&
+                    read(m + no::kFacingX, &s.facing_x, 4) && read(m + no::kFacingZ, &s.facing_z, 4) &&
+                    read(m + no::kPlayerFacingX, &s.player_x, 4) && read(m + no::kPlayerFacingZ, &s.player_z, 4);
+        chop::Fixes* fx = form != 0 ? &navi_fixes_[kind_] : nullptr;
+        const std::string kind = form != 0 ? ShortKind(kind_->actor) : std::string();
+        if (fx != nullptr) fx->NoteRest(body_speed_, s);
+        if (s.manager) {
+            std::optional<chop::Hold<1>::Words> want_mode;
+            if (fx != nullptr && !swapped && fx->mode && fx->rest_mode) want_mode = chop::Hold<1>::Words{*fx->rest_mode};
+            const auto mo = navi_mode_hold_.Frame(want_mode, chop::Hold<1>::Words{s.mode}, s.mode == chop::kModeNone);
+            if (mo.store && !guest.Write(m + no::kModeOverride, &(*mo.store)[0], 4)) navi_mode_hold_.Refused();
+            std::optional<chop::Hold<2>::Words> want_facing;
+            if (fx != nullptr && !swapped && fx->facing) {
+                std::array<float, 9> rows{};
+                if (guest.Read(form + CoopPuppet::addr::kActorRotation, rows.data(), sizeof rows)) {
+                    want_facing = chop::FacingWords(rows);
+                }
+            }
+            const auto fo = navi_facing_hold_.Frame(want_facing, chop::Hold<2>::Words{s.facing_x, chop::Word(s.facing_z)},
+                                                    s.facing_x == chop::kFacingNone);
+            // (z first: +0x1074 is the pair's switch, so a refused second store leaves her reading the column)
+            if (fo.store && (!guest.Write(m + no::kFacingZ, &(*fo.store)[1], 4) ||
+                             !guest.Write(m + no::kFacingX, &(*fo.store)[0], 4))) {
+                navi_facing_hold_.Refused();
+            }
+            if ((mo.taken || fo.taken) && navi_chop_said_ < kNaviChopSays) {
+                ++navi_chop_said_;
+                Say("navi chop: " + kind + ": holding" + (mo.taken ? " her mode at " + std::to_string((*mo.store)[0]) +
+                                                                         " (S1, +0x1080)" : std::string()) +
+                    (fo.taken ? " the form's facing (S2, +0x1074 / +0x107c)" : "") + ": a burst of this kind showed it");
+            }
+            if ((mo.given || fo.given || mo.lost || fo.lost) && navi_chop_said_ < kNaviChopSays) {
+                ++navi_chop_said_;
+                Say(std::string("navi chop: let go of") + (mo.given || mo.lost ? " the mode word" : "") +
+                    (fo.given || fo.lost ? " the facing pair" : "") +
+                    (mo.lost || fo.lost ? " (it read another value: the game's own now)" : " (put back what it read)"));
+            }
+        }
+        if (fx == nullptr || !navi_burst_.Wants(body_speed_)) return;
+        if (const std::uint64_t n = CoopFairy::FindActor(guest, main, "Npc_Navi"); n != 0) {
+            if (std::array<float, 3> at{}; guest.Read(n + kActorPosition, at.data(), sizeof at)) s.navi = at;
+        }
+        s.put = CoopNaviPos::TheFollowSeen().LastPut();
+        const auto out = navi_burst_.Add(s, kind);
+        for (const auto& line : out.lines) Say(line);
+        if (out.verdict && fx->Take(*out.verdict)) {
+            Say("navi chop: " + kind + ": fix on for this kind:" + (fx->mode ? std::string(" S1 (hold her mode") +
+                                                                        (fx->rest_mode ? ")" : ", once she is seen at rest)")
+                                                                  : "") +
+                (fx->facing ? " S2 (the form's facing)" : "") + (fx->live_root ? " target (the form's own root)" : ""));
+        }
+    }
+    static constexpr int kNaviChopSays = 24;
 
     // owner8 form control N6 (D1 section 2): while the right stick is held in a form, the view's yaw change per
     // frame, every kLookEvery frames (at most kLookLines a form), with the body's speed: "sluggish at rest" = the
@@ -2616,6 +2696,14 @@ private:
     // owner8 form control P2 / N4 (NaviForm) and N6 (LookLine)
     std::uint32_t navi_seen_frames_ = 0;
     int navi_seen_lines_ = 0;
+    // fix-navi-form-choppy-0144 (NaviChop)
+    CoopNaviPos::chop::Burst navi_burst_;
+    std::map<const ef::Kind*, CoopNaviPos::chop::Fixes> navi_fixes_;  // by form kind, for the session
+    CoopNaviPos::chop::Hold<1> navi_mode_hold_;
+    CoopNaviPos::chop::Hold<2> navi_facing_hold_;
+    std::uint64_t navi_manager_ = 0;
+    std::uint64_t navi_chop_key_ = 0;
+    int navi_chop_said_ = 0;
     std::uint32_t look_frames_ = 0;
     int look_lines_ = 0;
     std::optional<float> look_prev_yaw_;
