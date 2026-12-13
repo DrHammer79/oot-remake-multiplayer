@@ -326,6 +326,13 @@ std::size_t Spawner::Pulse(std::uint64_t now_ms, std::span<const Marker> candida
         return 0;
     }
     pulse_ms_ = now_ms;
+    // Our asks the director has not made yet stand nowhere in the walk: their spots are kept apart from too (a bound
+    // one's place is the walk's, among the enemies).
+    for (const Made& m : made_) {
+        if (!m.gone && m.address == 0) {
+            apart.push_back(m.position);
+        }
+    }
     std::size_t asked = 0;
     while (asked < kPerPulse && Live(now_ms) < kMostLive) {
         const auto b = std::find_if(batches_.begin(), batches_.end(), [](const Batch& x) { return x.waiting > 0; });

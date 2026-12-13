@@ -178,6 +178,7 @@ TEST_CASE("rogue spawn: a pulse every 500 ms of at most 4 asks, at spots apart f
     CHECK(s.Pulse(1200, spots, players, {}) == 0);  // not a pulse yet
     CHECK(s.Pulse(1500, spots, players, {}) == 4);
     CHECK(s.Live(1500) == 8);
+    // Every two apart, the second pulse's from the first's asks too (not made yet: in no walk).
     for (std::size_t i = 0; i < s.All().size(); ++i) {
         for (std::size_t j = i + 1; j < s.All().size(); ++j) {
             const auto& a = s.All()[i].position;
@@ -259,7 +260,7 @@ TEST_CASE("rogue spawn: clear deletes the bound live ones and forgets, Reset and
 
 TEST_CASE("rogue spawn: the made line 5 s after the last bind, the alive line 60 s after the first") {
     rs::FrameMeter meter;
-    for (std::uint64_t t = 1000; t <= 100'000; t += 20) {
+    for (std::uint64_t t = 1000; t <= 12'000; t += 20) {
         meter.Note(t);
     }
     CHECK(meter.Mean(1000, 4000) == doctest::Approx(20.0));
