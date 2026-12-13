@@ -1283,6 +1283,8 @@ public:
     std::size_t Count() const { return ours_.size(); }
     const std::vector<std::uint64_t>& Bodies() const { return ours_; }  // (design-fix-492 F1's read-back)
     void Reset() { ours_.clear(); }
+    // Our bit was cleared on this body alone (design-form-world-parity-0143 phase 3: Link's Tgt opened): not ours now.
+    void Forget(std::uint64_t body) { ours_.erase(std::remove(ours_.begin(), ours_.end(), body), ours_.end()); }
 
 private:
     std::vector<std::uint64_t> ours_;
