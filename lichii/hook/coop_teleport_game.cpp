@@ -15,6 +15,7 @@
 
 #include "coop_teleport_game.h"
 #include "coop_caller_orders.h"
+#include "coop_form_copies_game.h"  // fix-form-copy-tag-marker-0143: Teleport beside a formed player
 
 #include "coop/presence/presence.hpp"
 
@@ -760,6 +761,20 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
         if (g.beside_to != 0 && act.cancel_scene) {
             respawn_moved = false;  // the trip was given up before it moved us
             g.beside_to = 0;
+        }
+        if (act.move && local.position) {
+            // fix-form-copy-tag-marker-0143: their place is their form's (CoopFormAnchor::SentPlace) while they are an
+            // enemy form; with its copy live here we land beside that enemy (its framing radius toward where we stand),
+            // not inside it. No live copy (Link, forms off, no copy in our pack): their place, as before.
+            if (const auto copy = CoopFormCopiesGame::ShownCopyOf(g.trip.player())) {
+                const float radius = CoopFormCopies::RadiusOfKind(copy->kind);
+                const auto beside = CoopFormCopies::Beside({act.move->x, act.move->y, act.move->z},
+                                                           {local.position->x, local.position->y, local.position->z},
+                                                           radius);
+                LOG_INFO(Core, "coop: teleport: player {} is a {} here: beside it ({:.1f} m)", g.trip.player(),
+                         copy->kind.empty() ? std::string("form") : copy->kind, radius);
+                act.move = Vec{beside[0], beside[1], beside[2]};
+            }
         }
         if (act.move) {
             const bool ok = CoopBoss::MoveLink(system, main_base, CoopBoss::Vec{act.move->x, act.move->y, act.move->z});
