@@ -24,6 +24,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <map>
 #include <optional>
@@ -463,6 +464,52 @@ inline bool AimsAtUs(std::int32_t verb, bool foe, const Place& copy_at, const Pl
 // Whether the slot's link must be set again: it names another actor (or none) or is not an actor slot.
 inline bool AimLinkStale(std::uint32_t slot_id, std::uint8_t slot_kind, std::uint32_t link_id) {
     return slot_id != link_id || slot_kind != aim::kActorKind;
+}
+
+// design-form-moblin-rush-wall-0143: the charge with no actor ahead (a wall, open ground). The Moblin's RushAttack runs to
+// Target slot 1's PLACE (its AINB [13] QueryTargetGetTargetInfoPosition, TargetSlot 1 -> MoveTargetPos, read once at the
+// module's start), so that slot (and slot 0, which drops a stale actor) gets the rush place the way the game's own
+// OneShotTargetSetFromPosAndRot (main+0x891a00, no rotation) puts one: the slot clear main+0x891ca0 (x0 the slot, w1 0,
+// w2 0: it releases the slot's ActorLink and resets every field), then +0x124 = 0 (u32), kind +0x12a = 1 (a place),
+// place +0xe0 (3 f32), a second vector +0x110 (3 f32, the node's; zero here) and the flags byte +0x120: (b & 0xfc) | 2.
+namespace aim {
+inline constexpr std::uint64_t kTargetSlotClear = 0x891ca0;  // main+: (slot, 0, 0), called by main+0x891a00
+inline constexpr std::uint64_t kSlotValid = 0x124;
+inline constexpr std::uint64_t kSlotVelocity = 0x110;
+inline constexpr std::uint8_t kPlaceKind = 1;
+inline constexpr std::uint8_t kPlaceFlagsMask = 0x3;  // (bit 0 has a rotation, bit 1 has a place)
+}  // namespace aim
+// The charge's place target: only verb 116, only a finite place (none: no write, the old run on the spot).
+inline std::optional<Place> RushPlace(std::int32_t verb, const std::optional<Place>& place) {
+    if (verb != aim::kRushAttack || !place) return std::nullopt;
+    const Place& p = *place;
+    if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) return std::nullopt;
+    return p;
+}
+// What one Target slot needs for the place WANT: nothing (it holds exactly this place, as a place), the game's clear
+// (once per slot per charge: never a call a frame), or the field writes after that clear.
+enum class PlaceStep : std::uint8_t { done, clear, write };
+inline PlaceStep AimPlaceStep(std::uint8_t slot_kind, std::uint8_t slot_flags, const Place& slot_place, const Place& want,
+                              bool cleared) {
+    if (slot_kind == aim::kPlaceKind && (slot_flags & aim::kPlaceFlagsMask) == aim::kHasPlace &&
+        std::memcmp(slot_place.data(), want.data(), sizeof want) == 0) {
+        return PlaceStep::done;
+    }
+    return cleared ? PlaceStep::write : PlaceStep::clear;
+}
+// The writes OneShotTargetSetFromPosAndRot makes after its clear (no rotation): Guest is CoopPuppet::Guest (or a fake).
+template <class Guest>
+bool PutRushPlace(Guest& guest, const AimSlot& s, const Place& place) {
+    const std::uint32_t valid = 0;
+    const std::uint8_t kind = aim::kPlaceKind;
+    const Place none{};
+    std::uint8_t flags = 0;
+    if (!guest.Read(s.flags, &flags, sizeof flags)) return false;
+    flags = static_cast<std::uint8_t>((flags & ~aim::kPlaceFlagsMask) | aim::kHasPlace);
+    return guest.Write(s.slot + aim::kSlotValid, &valid, sizeof valid) && guest.Write(s.kind, &kind, sizeof kind) &&
+           guest.Write(s.place, place.data(), sizeof place) &&
+           guest.Write(s.slot + aim::kSlotVelocity, none.data(), sizeof none) &&
+           guest.Write(s.flags, &flags, sizeof flags);
 }
 
 // fix-form-copy-tag-marker-0143: where player N is shown here, for everything the other players see or hear "at" them

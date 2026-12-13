@@ -1161,6 +1161,60 @@ TEST_CASE("row 4 (a): a Foe copy's charge targets our Link through its Target sl
     CHECK_FALSE(AimLinkStale(42, 2, 42));
 }
 
+TEST_CASE("design-form-moblin-rush-wall-0143: the charge's place goes into a Target slot as the game's own setter puts it") {
+    // RushPlace: the charge (116) only, a finite place only (the received places[0]); none: no write.
+    const Place p{1.5f, 2.0f, -3.0f};
+    CHECK(RushPlace(116, p) == std::optional<Place>(p));
+    CHECK_FALSE(RushPlace(118, p).has_value());
+    CHECK_FALSE(RushPlace(116, std::nullopt).has_value());
+    CHECK_FALSE(RushPlace(116, Place{std::nanf(""), 0, 0}).has_value());
+    CHECK_FALSE(RushPlace(116, Place{0, std::numeric_limits<float>::infinity(), 0}).has_value());
+    proto::FormMove move;
+    move.action.verb = 116;
+    move.action.places[0] = proto::Vec3{4, 5, 6};
+    CHECK(RushPlace(move.action.verb, move.action.places[0]) == std::optional<Place>(Place{4, 5, 6}));  // copies: places[0]
+
+    // The step: the game's clear first (once per slot per ask), then the writes; a slot holding exactly this place as a
+    // place needs nothing (written once: no call a frame while the charge is re-asked).
+    CHECK(AimPlaceStep(0, 0, {}, p, false) == PlaceStep::clear);
+    CHECK(AimPlaceStep(0, 0, {}, p, true) == PlaceStep::write);
+    CHECK(AimPlaceStep(aim::kPlaceKind, aim::kHasPlace, p, p, false) == PlaceStep::done);
+    CHECK(AimPlaceStep(aim::kPlaceKind, 0xf0 | aim::kHasPlace, p, p, false) == PlaceStep::done);  // (other bits kept)
+    CHECK(AimPlaceStep(aim::kActorKind, aim::kHasPlace, p, p, false) == PlaceStep::clear);  // a stale actor goes
+    CHECK(AimPlaceStep(aim::kPlaceKind, 0x3, p, p, false) == PlaceStep::clear);   // with a rotation: not this one
+    CHECK(AimPlaceStep(aim::kPlaceKind, aim::kHasPlace, Place{1.5f, 2.0f, -3.5f}, p, false) == PlaceStep::clear);  // a new charge
+    CHECK(aim::kTargetSlotClear == 0x891ca0);
+
+    // The writes main+0x891a00 makes after its clear (no rotation): +0x124 0, kind 1, the place, +0x110 zero and
+    // the flags byte (b & 0xfc) | 2.
+    struct Guest {
+        std::map<std::uint64_t, std::vector<std::uint8_t>> writes;
+        std::uint8_t flags = 0x41;
+        bool Read(std::uint64_t, void* out, std::size_t size) {
+            std::memset(out, 0, size);
+            std::memcpy(out, &flags, 1);
+            return true;
+        }
+        bool Write(std::uint64_t at, const void* in, std::size_t size) {
+            const auto* b = static_cast<const std::uint8_t*>(in);
+            writes[at].assign(b, b + size);
+            return true;
+        }
+    } g;
+    const auto s = AimSlotAt(0x2000, 1);
+    REQUIRE(s);
+    CHECK(PutRushPlace(g, *s, p));
+    CHECK(g.writes.at(s->slot + 0x124) == std::vector<std::uint8_t>{0, 0, 0, 0});
+    CHECK(g.writes.at(s->slot + 0x12a) == std::vector<std::uint8_t>{1});
+    CHECK(g.writes.at(s->slot + 0x120) == std::vector<std::uint8_t>{0x42});
+    CHECK(g.writes.at(s->slot + 0x110) == std::vector<std::uint8_t>(12, 0));
+    Place got{};
+    REQUIRE(g.writes.at(s->slot + 0xe0).size() == sizeof got);
+    std::memcpy(got.data(), g.writes.at(s->slot + 0xe0).data(), sizeof got);
+    CHECK(got == p);
+    CHECK(g.writes.size() == 5);
+}
+
 TEST_CASE("fix-owner8-form-attacks: a Foe hit's state is the enemy's own AttackParam element") {
     using CoopFormCopies::HitStatus;
     using CoopFormCopies::HitStatusOf;
