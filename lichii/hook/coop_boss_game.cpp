@@ -354,7 +354,7 @@ struct Glue {
 
     void Frame(Core::System& system, std::uint64_t main, const std::optional<std::string>& scene,
                const std::optional<coop::protocol::Vec3>& position, bool event, std::optional<bool> shut_in,
-               coop::host::Session* session, std::uint64_t now_us) {
+               coop::host::Session* session, std::uint64_t now_us, bool in_menu) {
         if (!on) {
             return;
         }
@@ -389,6 +389,8 @@ struct Glue {
         }
         local.event = event;
         local.shut_in = shut_in;
+        // fix-boss-entry-giveup-0143: a given-up pull round starts again once our Link can be moved (Sync::kMovableUs).
+        local.movable = !in_menu && MovableVerb(CoopPuppet::OurLinkMainVerb());
         if (scene) {
             if (const Room* room = RoomOfScene(*scene)) {
                 local.boss_alive = CoopObjects::LastBossAlive(Bodies(*room));
@@ -545,6 +547,10 @@ struct Glue {
         if (!act.chat.empty()) {  // "<name> took the blue warp" (#50); the chat draws it in the menu's language
             session->with_client([&](coop::net::Client& c) {
                 for (auto& line : act.chat) {
+                    if (line.player == 0) {  // our own line (fix-boss-entry-giveup-0143: the pull's give-up)
+                        lines.push_back(std::move(line.text));
+                        continue;
+                    }
                     const auto* p = c.find_player(line.player);
                     lines.push_back((p != nullptr ? p->nickname : "player " + std::to_string(line.player)) + " " +
                                     line.text);
@@ -778,7 +784,7 @@ void Watch(bool event_running, const std::optional<std::string>& scene) {
 
 void Frame(Core::System& system, std::uint64_t main_base, const std::optional<std::string>& scene,
            const std::optional<coop::protocol::Vec3>& position, bool event_running, std::optional<bool> shut_in,
-           coop::host::Session* session, std::uint64_t server_now_us) {
+           coop::host::Session* session, std::uint64_t server_now_us, bool in_menu) {
     // Native boss sync: during our event a copy boss runs its own changes (the intro's, the death's; boss-fix).
     // design-pause-run-v2 phase 3 (appendix D2.3): not when the game left every boss actor of ours out of the event
     // (the event run's gate refused their pause: a sign, Navi, a text in the boss room): the fight goes on, the copies
@@ -793,7 +799,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
         boss_event = CoopEventRefused::BossEventHolds(true, actors.size(), refused);
     }
     CoopBossNative::TheTable().SetEvent(boss_event);
-    TheGlue().Frame(system, main_base, scene, position, event_running, shut_in, session, server_now_us);
+    TheGlue().Frame(system, main_base, scene, position, event_running, shut_in, session, server_now_us, in_menu);
     Watch(event_running, scene);
 }
 
