@@ -1,9 +1,30 @@
-# Heroes vs Villains (partly built, not playable yet)
+# Heroes vs Villains (in Squadala!, unfinished)
 
-Status (2026-12-08): built and covered by unit tests: the messages, the server's rules (sides, takes, rounds, who may
-hurt whom), the host's options in the menus, and `/side` and `/round`. Built, not yet proven in a game (MVP step 3):
-the spirit and taking an enemy. Not built: the life hand-over between the enemy and the form. The mode is off unless the host turns it on. Every point marked
-**[game]** can only be proven by a game run.
+Status (2026-12-13): a host option since 0.14.1. It is covered by unit tests only and has not been proven in a game.
+It is off unless the host turns it on. Points marked **[game]** below can only be proven by a game run.
+
+**Turning it on:** Host a game (or Your game in a session) > Game rules > Game modes > Heroes vs Villains. It cannot be
+on together with Race mode.
+
+**What a player can do:**
+
+- Pick a side with the Your side row on that page or `/side villain` / `/side hero`, unless the host assigns sides.
+- As a Villain, fly as a fairy spirit (X rises, B sinks), take an enemy by running into it, fight the Heroes with the
+  enemy's own moves, and leave it with one press of the forms button. Enemy forms does not need to be on.
+- Take five kinds: Stalchild, Moblin, Stalfos, Wolfos and Dinolfos.
+- Play free or in rounds (`/round` says the time left or who won), with the host's values on the Game modes pages.
+
+**Open:**
+
+- A spirit cannot climb ladders, vines or crawlspaces yet, and can be stuck behind a text box.
+- After some area loads a Villain's Link can show.
+- A Villain is meant to collect nothing; this is not yet so in every case.
+- Other enemy kinds cannot be taken yet (White Wolfos included).
+- A Villain moved beside a Hero on changing side can make a dungeon load another room.
+- The enemy's life is not handed to the form and back, so the Bonus life option does nothing.
+- Malice is counted but cannot be spent: the Malice spawns option raises no enemy.
+- The spirit's boss-door rule is not built.
+- Invasion and Dungeon-entrance spawn are designs only.
 
 ## The idea
 
