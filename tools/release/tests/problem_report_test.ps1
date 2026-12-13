@@ -223,6 +223,9 @@ foreach ($id in '10de:25a2', '1002:73ff', '10de:1f95', '8086:a788') {
     Check (-not (Test-ProblemHasAddress "[hos host] vk: device 0: Some GPU, Vulkan 1.4, driver 0x9b4bc000, type 2, id $id")) "a device line with PCI id $id passes the gate"
 }
 Check (-not (Test-ProblemHasAddress '[hos host] vk: policy: facts 10de:2504 (arch nvidia_ampere), driver id 4; VRAM 11997 MB')) 'the policy line with a PCI id passes the gate'
+Check (-not (Test-ProblemHasAddress '[hos host] vk: policy: facts 10de:2786, driver id 4, version 0x9b460000 (621.24), type 2')) 'the older policy line (no arch) passes the gate'
+Check (-not (Test-ProblemHasAddress 'hid: controller "Pad" connected (SDL); id=1; serial=2; vid:pid=054c:09cc; transport=usb')) 'a controller line passes the gate'
+Check (-not (Test-ProblemHasAddress 'hid: motion: "Pad" (057e:2009) is the Steam Input pad used last')) 'the Steam Input pad line passes the gate'
 foreach ($bad in 'myhost:27510', 'cafe:27510', 'id cafe:27510', 'connected to abcd:2751', '2001:db8::1', '203.0.113.9', 'id 10de:25a2, then myhost:27510') {
     Check (Test-ProblemHasAddress "coop: could not reach $bad") "'$bad' is still caught by the gate"
 }
