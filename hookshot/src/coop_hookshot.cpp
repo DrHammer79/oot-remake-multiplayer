@@ -5298,8 +5298,11 @@ void EnemyHpFrame() {
     }
     BridgeGuest guest;
     const auto read = [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); };
-    const std::uint32_t navi_id = CoopNaviState::NaviTarget(read, base, {}).navi_id;
-    const std::optional<std::uint32_t> lock = CoopFormAnchor::LiveLock(CoopFairy::OwnLockingOn(), navi_id);
+    // (LockingOn first: no live lock without it, so idle frames skip the Navi manager read)
+    const std::optional<std::int32_t> locking_on = CoopFairy::OwnLockingOn();
+    const std::uint32_t navi_id = locking_on && *locking_on != 0 ? CoopNaviState::NaviTarget(read, base, {}).navi_id
+                                                                 : CoopFormAnchor::addr::kNoLock;
+    const std::optional<std::uint32_t> lock = CoopFormAnchor::LiveLock(locking_on, navi_id);
     const auto lines = probe.Frame(SteadyMs(), menu, lock, [&](std::uint32_t id) {
         return CoopEnemyHp::LookAt(guest, base, find, id, frame);
     });
