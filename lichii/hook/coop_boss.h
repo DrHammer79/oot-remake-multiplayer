@@ -476,6 +476,9 @@ std::optional<std::int32_t> TakeMaxLifeWrite();
 std::optional<std::int32_t> MaxLifeCap();
 // - boss events to ask our game for by name (the live-event requester);
 std::vector<std::string> TakeWantedEvents();
+// design-boss-door-entry-0142: a boss door's own event for our game, with its starter actor (our Link or the door),
+// for the live-event requester's WantOwn (per player: never the shared played-event path). Present thread.
+std::vector<std::pair<std::string, std::uint64_t>> TakeDoorAsks();
 // - test only (the autotest's `event NAME`, coop_testinput.cpp): one more event for that requester.
 void WantEvent(std::string name);
 // - lines for the chat box ("<name> entered the boss room of ...").

@@ -407,6 +407,16 @@ void Requester::WantWith(std::string name, std::vector<Arg> args, std::uint64_t 
     wanted_.back().starter = starter;
 }
 
+void Requester::WantOwn(std::string name, std::uint64_t starter) {
+    const std::string key = name;
+    WantWith(std::move(name), {}, starter);
+    for (Wanted& w : wanted_) {
+        if (w.name == key) {
+            w.own = true;
+        }
+    }
+}
+
 bool Requester::WriteArgs(CoopPuppet::Guest& guest) {
     std::uint32_t capacity = 0, count = 0;
     std::uint64_t entries = 0;

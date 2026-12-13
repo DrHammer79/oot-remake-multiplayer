@@ -1642,6 +1642,11 @@ public:
                 live_requester_.Want(std::move(name), view.scene.value_or(std::string()), CoopEvery::NowUs(),
                                      CoopBossScenes::Director::kJoinUs);
             }
+            // design-boss-door-entry-0142: the boss door's own event, ours alone, with its starter linked.
+            for (auto& [name, starter] : CoopBoss::TakeDoorAsks()) {
+                std::lock_guard lock(live_mutex_);
+                live_requester_.WantOwn(std::move(name), starter);
+            }
         }
         // review-p11-interactions: a gimmick or story event still waiting in
         // the requester is dropped when we left its scene, when it waited too

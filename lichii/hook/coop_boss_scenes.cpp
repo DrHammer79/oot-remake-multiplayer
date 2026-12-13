@@ -234,6 +234,14 @@ void Director::Join(std::uint8_t b, Kind kind, const Local& local, std::uint64_t
     if (const CoopBoss::Room* room = RoomOf(boss);
         kind == Kind::intro && room != nullptr && local.scene == room->scene &&
         !CoopBoss::MayMoveIn(*room, local.boss_made)) {
+        if (DoorFor(*room) != nullptr) {
+            // design-boss-door-entry-0142: no chat line here: the area's move rule takes our Link in through the
+            // door's own event (DoorStep); only a door entry that fails says to walk in.
+            out.log.push_back(std::string(boss.intro) +
+                              ": not played here: our game has not made the boss; door entry instead (player " +
+                              std::to_string(f.starter) + " started it)");
+            return;
+        }
         if (!std::exchange(f.chatted, true)) {
             out.chat.push_back({f.starter, "started the fight with " + std::string(boss.name) +
                                                ": walk in through the boss door"});
@@ -491,6 +499,44 @@ void Director::Ours(const Request& r, const Local& local, std::uint64_t now_us, 
     }
 }
 
+void Director::DoorStep(std::uint8_t b, const Local& local, const std::vector<Request>& ours, std::uint64_t now_us,
+                        Actions& out) {
+    Fight& f = fights_[b];
+    if (!f.door.Started() || f.door.Over()) {
+        return;
+    }
+    const CoopBoss::Room* room = RoomOf(kBosses[b]);
+    const CoopLiveEvents::BossDoor* door = room != nullptr ? CoopBossDoor::RowFor(room->index) : nullptr;
+    if (door == nullptr) {
+        return;  // (not started for such a room)
+    }
+    const std::string_view event = CoopBossDoor::EventOf(*door);
+    CoopBossDoor::Entry::In in;
+    in.now_us = now_us;
+    in.free = !local.event;
+    in.here = local.scene == room->scene && Here(b, local);
+    in.made = local.boss_made;
+    in.door_found = local.boss_door;
+    for (const Request& r : ours) {
+        if (!r.searched && r.name == event) {
+            in.answer = in.answer.value_or(false) || r.taken;  // our ask, or his own walk through the door
+        }
+    }
+    const CoopBossDoor::Entry::Out d = f.door.Step(in);
+    if (d.ask) {
+        out.door_ask = std::string(event);
+    }
+    if (d.outcome) {
+        out.door_log.push_back(std::string(room->scene) + " asked " + std::string(event) + " starter " +
+                               door_starter_ + " -> " + CoopBossDoor::OutcomeName(*d.outcome) + " (asks " +
+                               std::to_string(f.door.Asks()) + " of " + std::to_string(CoopBossDoor::kAsks) + ")");
+    }
+    if (d.fallback && !std::exchange(f.door_said, true)) {
+        out.chat.push_back({f.starter, "started the fight with " + std::string(kBosses[b].name) +
+                                           ": walk in through the boss door"});
+    }
+}
+
 Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std::uint64_t now_us) {
     Actions out;
     now_us = std::max(now_us, last_now_);
@@ -555,6 +601,7 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
         // way to the door, so "in the room" alone does not say past it); during the fight one who
         // stands in the area outside the room.
         const CoopBoss::Room* room = RoomOf(kBosses[b]);
+        DoorStep(b, local, ours, now_us, out);
         if (room != nullptr && local.scene == room->scene && Here(b, local)) {
             const Vec to = CoopBoss::ArrivalFor(*room, local.self);
             const float dx = local.position->x - to.x, dy = local.position->y - to.y, dz = local.position->z - to.z;
@@ -577,7 +624,15 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
                 // Row 361 (meeshmouse, 3 players: no Barinade for player 3): the move put a Link past the door,
                 // whose event is the only thing that makes an event-appear boss in that game. Walked in through the
                 // door, the game makes the boss and asks its intro, skipped as a late one (Ours).
-                if (!std::exchange(f.unmade_said, true)) {
+                // design-boss-door-entry-0142: in a door-entry room our Link is stood at the door and the door's
+                // own event is asked (DoorStep), once per fight; it failing falls back to the line below.
+                const CoopLiveEvents::BossDoor* door = DoorFor(*room);
+                if (door != nullptr && !f.door.Started() && !local.event) {
+                    out.move_to = f.door.Start(*door, local.self, now_us).stand;
+                    out.door_log.push_back(std::string(room->scene) + ": our game has not made " +
+                                           std::string(kBosses[b].name) + ": our Link stood at the boss door, its " +
+                                           std::string(CoopBossDoor::EventOf(*door)) + " to be asked");
+                } else if ((door == nullptr || f.door.Over()) && !std::exchange(f.unmade_said, true)) {
                     out.log.push_back(std::string(kBosses[b].name) +
                                       ": not moving in to the room's start: our game has not made the boss (it "
                                       "comes only with our own event at the door); walk in through it");

@@ -674,6 +674,7 @@ TEST_CASE("boss scenes: row 361: nobody is moved past the door of a boss their g
 
     SUBCASE("during the intro: a joiner before the door gets a chat line, no intro, and walks in itself") {
         Director c;
+        c.SetDoorEntry(false);  // design-boss-door-entry-0142 off: today's rule (boss_door_test: the door entry)
         c.Receive(start);
         Actions out = c.Tick(at(before_door, 3), {}, 1'100'000);
         CHECK_FALSE(out.play);  // fix-boss-intro-unmade-0143: no intro without the boss
@@ -685,6 +686,7 @@ TEST_CASE("boss scenes: row 361: nobody is moved past the door of a boss their g
     }
     SUBCASE("in the fight: a late arrival before the door is not moved, through the door its intro is skipped") {
         Director c;
+        c.SetDoorEntry(false);  // design-boss-door-entry-0142 off: today's rule (boss_door_test: the door entry)
         c.Receive(start);
         c.Tick(Local{}, {}, 1'100'000);  // loading elsewhere
         proto::BossScene end = Scene(1, kBarinade, proto::BossSceneKind::intro_end, in_room, jabu);
@@ -701,6 +703,7 @@ TEST_CASE("boss scenes: row 361: nobody is moved past the door of a boss their g
     }
     SUBCASE("a game that has her (out of the room, then back before the door) is moved in as before") {
         Director c;
+        c.SetDoorEntry(false);  // design-boss-door-entry-0142 off: today's rule (boss_door_test: the door entry)
         c.Receive(start);
         c.Receive(Scene(1, kBarinade, proto::BossSceneKind::intro_end, in_room, jabu));
         c.Tick(Local{}, {}, 20'000'000);
