@@ -3735,6 +3735,9 @@ void Session::ledger_take(const Connection& c, const Message& message, std::uint
   if (room != nullptr) {
     if (!l.room) l.scene = room->scene;  // the dungeon's name, over a BOSS_SCENE's
     l.room = true;
+    mark.room = true;
+    // In the room or out of it, as of before the death (after it, the warp and the walk out change nothing).
+    if (l.close_at == 0) mark.away = room->state == BossState::left;
     if (room->state == BossState::intro_start || room->state == BossState::intro_end) mark.intro = true;
     if (room->state == BossState::defeated) mark.beaten = true;
     return;
@@ -3763,18 +3766,26 @@ void Session::ledger_close(std::uint64_t now_us) {
       ++it;
       continue;
     }
-    if (l.players.size() >= 2) {
+    // bsc-scenes-fix-close-0144: with a room, only the players in the fight at its death are judged (Mark::away).
+    const auto in_fight = [&l](const BossLedger::Mark& m) { return !l.room || m.outro || (m.room && !m.away); };
+    std::size_t players = 0;
+    for (const auto& [number, m] : l.players) players += in_fight(m) ? 1 : 0;
+    if (players >= 2) {
       std::size_t intro = 0, outro = 0, beaten = 0;
       for (const auto& [number, m] : l.players) {
+        if (!in_fight(m)) continue;
         intro += m.intro ? 1 : 0;
         outro += m.outro ? 1 : 0;
         beaten += m.beaten ? 1 : 0;
       }
+      const std::size_t away = l.players.size() - players;
       const std::string head =
           "boss end: " + (l.scene.empty() ? std::string("a boss") : l.scene) + " (boss " + std::to_string(it->first) + ")";
-      log(head + ": players " + std::to_string(l.players.size()) + " intro " + std::to_string(intro) + " outro " +
-          std::to_string(outro) + " beaten " + std::to_string(beaten) + (l.room ? "" : " (no boss room: outro only)"));
+      log(head + ": players " + std::to_string(players) + " intro " + std::to_string(intro) + " outro " +
+          std::to_string(outro) + " beaten " + std::to_string(beaten) +
+          (away != 0 ? " away " + std::to_string(away) : std::string()) + (l.room ? "" : " (no boss room: outro only)"));
       for (const auto& [number, m] : l.players) {
+        if (!in_fight(m)) continue;
         std::string missing;
         const auto add = [&missing](const char* what) { missing += (missing.empty() ? "" : ", ") + std::string(what); };
         if (l.room && !m.intro) add("intro");

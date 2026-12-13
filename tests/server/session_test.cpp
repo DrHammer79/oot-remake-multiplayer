@@ -8593,6 +8593,72 @@ TEST_CASE("bsc-scenes-ledger: no boss room (Ganon): outro alone judged, a player
   CHECK(ends[0] == "boss end: FinalBattleField (boss 9): players 2 intro 1 outro 2 beaten 0 (no boss room: outro only)");
 }
 
+TEST_CASE("bsc-scenes-fix-close-0144: a player out of the boss room at the death is away, no missing line") {
+  std::vector<std::string> lines;
+  SessionConfig config = quiet_config();  // players stay while the clock runs
+  config.log = [&lines](const std::string& line) { lines.push_back(line); };
+  Harness h(config);
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.join(3, "Saria");
+  h.join(4, "Darunia");
+  // Dodongo's room (1): 1, 2 and 3 in it for the intro; 3 walks out (or dies out of it) before the kill; 4 only
+  // passed through the room's door (in_room, then left) and was never in the fight.
+  for (std::uint8_t p = 1; p <= 3; ++p) {
+    h.receive(p, BossRoom{0, "DodongoCavern", 1, BossState::in_room}, kChannelSession);
+    h.receive(p, BossRoom{0, "DodongoCavern", 1, BossState::intro_end}, kChannelSession);
+  }
+  h.receive(4, BossRoom{0, "DodongoCavern", 1, BossState::in_room}, kChannelSession);
+  h.receive(4, BossRoom{0, "DodongoCavern", 1, BossState::left}, kChannelSession);
+  h.receive(3, BossRoom{0, "DodongoCavern", 1, BossState::left}, kChannelSession);
+  h.receive(1, BossScene{0, "DodongoCavern", 1, BossSceneKind::outro_start, {}}, kChannelSession);
+  h.receive(1, BossScene{0, "DodongoCavern", 1, BossSceneKind::outro_end, {}}, kChannelSession);
+  h.receive(2, BossScene{0, "DodongoCavern", 1, BossSceneKind::outro_end, {}}, kChannelSession);
+  for (std::uint8_t p = 1; p <= 2; ++p) {
+    h.receive(p, BossRoom{0, "DodongoCavern", 1, BossState::defeated}, kChannelSession);
+    h.receive(p, BossRoom{0, "DodongoCavern", 1, BossState::left}, kChannelSession);  // the warp, after the death
+  }
+  h.run(31 * 1'000'000);
+  std::vector<std::string> ends;
+  for (const auto& l : lines) {
+    if (l.rfind("boss end: ", 0) == 0) ends.push_back(l);
+  }
+  REQUIRE(ends.size() == 1);
+  CHECK(ends[0] == "boss end: DodongoCavern (boss 1): players 2 intro 2 outro 2 beaten 2 away 2");
+}
+
+TEST_CASE("bsc-scenes-fix-close-0144: back in the room before the death counts, a game that ran the death counts") {
+  std::vector<std::string> lines;
+  SessionConfig config = quiet_config();  // players stay while the clock runs
+  config.log = [&lines](const std::string& line) { lines.push_back(line); };
+  Harness h(config);
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.join(3, "Saria");
+  for (std::uint8_t p = 1; p <= 3; ++p) {
+    h.receive(p, BossRoom{0, "InsideTheDekuTree", 0, BossState::in_room}, kChannelSession);
+  }
+  // 2: a Game Over out of the room, then back in (in_room) before the kill; it never says its end.
+  h.receive(2, BossRoom{0, "InsideTheDekuTree", 0, BossState::left}, kChannelSession);
+  h.receive(2, BossRoom{0, "InsideTheDekuTree", 0, BossState::in_room}, kChannelSession);
+  // 3: out of the room, but its game ran the death (an outro_end): in the fight.
+  h.receive(3, BossRoom{0, "InsideTheDekuTree", 0, BossState::left}, kChannelSession);
+  h.receive(1, BossScene{0, "InsideTheDekuTree", 0, BossSceneKind::outro_start, {}}, kChannelSession);
+  h.receive(1, BossScene{0, "InsideTheDekuTree", 0, BossSceneKind::outro_end, {}}, kChannelSession);
+  h.receive(3, BossScene{0, "InsideTheDekuTree", 0, BossSceneKind::outro_end, {}}, kChannelSession);
+  h.receive(1, BossRoom{0, "InsideTheDekuTree", 0, BossState::defeated}, kChannelSession);
+  h.run(31 * 1'000'000);
+  std::vector<std::string> ends;
+  for (const auto& l : lines) {
+    if (l.rfind("boss end: ", 0) == 0) ends.push_back(l);
+  }
+  REQUIRE(ends.size() == 4);
+  CHECK(ends[0] == "boss end: InsideTheDekuTree (boss 0): players 3 intro 0 outro 2 beaten 1");
+  CHECK(ends[1] == "boss end: InsideTheDekuTree (boss 0): missing intro from player 1");
+  CHECK(ends[2] == "boss end: InsideTheDekuTree (boss 0): missing intro, outro, beaten from player 2");
+  CHECK(ends[3] == "boss end: InsideTheDekuTree (boss 0): missing intro, beaten from player 3");
+}
+
 TEST_CASE("a boss never goes to a game whose boss has not begun its fight (unready), by hit or by being near") {
   OwnerHarness h;
   h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);

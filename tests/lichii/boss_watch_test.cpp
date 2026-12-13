@@ -283,11 +283,97 @@ TEST_CASE("bsc-scenes-ledger: the end line says our intro, outro and beaten, a d
         std::vector<Scenes> s(13);
         s[0].intro = true;
         CHECK(v.Step(kStart, false, std::vector<Read>{r}, s).empty());
-        const auto left = v.Step(kStart + kStepUs, false, {}, s);
+        // bsc-scenes-fix-close-0144: a fight's boss gone alive waits kGoneWaitUs for its death to begin here.
+        CHECK(v.Step(kStart + kStepUs, false, {}, s).empty());
+        const auto left = v.Step(kStart + kStepUs + CoopBossWatch::kGoneWaitUs, false, {}, s);
         REQUIRE(left.size() == 1);
         CHECK(Count(left, "end left:") == 1);
         CHECK(Count(left, "intro=yes outro=no beaten=no") == 1);
     }
+}
+
+TEST_CASE("bsc-scenes-fix-close-0144: only a dungeon boss or its part gets the fight's fields (no mini-boss)") {
+    CHECK(CoopBossWatch::IsFightBoss("Enemy_DungeonBoss_Gohma"));
+    CHECK(CoopBossWatch::IsFightBoss("Enemy_DungeonBoss_BongoBongo_LeftHand"));
+    CHECK_FALSE(CoopBossWatch::IsFightBoss("Enemy_MiddleBoss_BigOcto"));
+    CHECK_FALSE(CoopBossWatch::IsFightBoss("Enemy_MiddleBoss_FlareDancer"));
+    CHECK_FALSE(CoopBossWatch::IsFightBoss("Enemy_DeadHand"));
+    Watch w;
+    Read r = Same();
+    r.actor = "Enemy_MiddleBoss_FlareDancer";
+    r.fight = 4;  // in Volvagia's dungeon scene
+    std::vector<CoopBossWatch::Scenes> s(13);
+    s[4].outro = s[4].beaten = true;
+    CHECK(w.Step(kStart, false, std::vector<Read>{r}, s).empty());
+    const auto left = w.Step(kStart + kStepUs, false, {}, s);  // at once: no fight of its own to wait for
+    REQUIRE(left.size() == 1);
+    CHECK(Count(left, "end left:") == 1);
+    CHECK(Count(left, "intro=") == 0);
+}
+
+TEST_CASE("bsc-scenes-fix-close-0144: a boss gone from our walk as its death begins here ends as died, not left") {
+    using CoopBossWatch::kGoneWaitUs;
+    using CoopBossWatch::Scenes;
+    Watch w;
+    Read r = Same();
+    r.fight = 1;
+    r.actor = "Enemy_DungeonBoss_Dodongo";
+    std::vector<Scenes> s(13);
+    s[1].intro = true;
+    CHECK(w.Step(kStart, false, std::vector<Read>{r}, s).empty());
+    CHECK(w.Step(kStart + kStepUs, false, {}, s).empty());  // gone alive (our copy let go): waits
+    s[1].death_begun = true;                                 // the owner's death heard
+    CHECK(w.Step(kStart + 2 * kStepUs, false, {}, s).empty());  // now a death's line: waits for our scenes
+    s[1].outro = s[1].beaten = true;
+    const auto lines = w.Step(kStart + 3 * kStepUs, false, {}, s);
+    REQUIRE(lines.size() == 1);
+    CHECK(Count(lines, "Enemy_DungeonBoss_Dodongo end died:") == 1);
+    CHECK(Count(lines, "intro=yes outro=yes beaten=yes") == 1);
+    SUBCASE("no death begun within kGoneWaitUs: left, with the fields as seen") {
+        Watch v;
+        std::vector<Scenes> n(13);
+        n[1].intro = true;
+        CHECK(v.Step(kStart, false, std::vector<Read>{r}, n).empty());
+        CHECK(v.Step(kStart + kStepUs, false, {}, n).empty());
+        CHECK(v.Step(kStart + kGoneWaitUs, false, {}, n).empty());
+        const auto left = v.Step(kStart + kStepUs + kGoneWaitUs, false, {}, n);
+        REQUIRE(left.size() == 1);
+        CHECK(Count(left, "end left:") == 1);
+        CHECK(Count(left, "intro=yes outro=no beaten=no") == 1);
+    }
+    SUBCASE("back in our walk before the wait is over: the tally goes on") {
+        Watch v;
+        std::vector<Scenes> n(13);
+        CHECK(v.Step(kStart, false, std::vector<Read>{r}, n).empty());
+        CHECK(v.Step(kStart + kStepUs, false, {}, n).empty());
+        CHECK(v.Step(kStart + 2 * kStepUs, false, std::vector<Read>{r}, n).empty());
+        CHECK(v.Step(kStart + 2 * kStepUs + kGoneWaitUs - 1, false, std::vector<Read>{r}, n).empty());
+        CHECK(v.Watched() == 1);
+    }
+    SUBCASE("a death begun before the tally (an old fight's): gone alive is left at once, as before") {
+        Watch v;
+        std::vector<Scenes> n(13);
+        n[1].death_begun = true;
+        CHECK(v.Step(kStart, false, std::vector<Read>{r}, n).empty());
+        const auto left = v.Step(kStart + kStepUs, false, {}, n);
+        REQUIRE(left.size() == 1);
+        CHECK(Count(left, "end left:") == 1);
+    }
+}
+
+TEST_CASE("bsc-scenes-fix-close-0144: a game that came into the fight after its start says intro=late") {
+    using CoopBossWatch::Scenes;
+    Watch w;
+    Read r = Same();
+    r.fight = 0;
+    std::vector<Scenes> s(13);
+    s[0].late = s[0].death_begun = s[0].outro = s[0].beaten = true;
+    CHECK(w.Step(kStart, false, std::vector<Read>{r}, s).empty());
+    Read dead = r;
+    dead.dead = true;
+    const auto lines = w.Step(kStart + kStepUs, false, std::vector<Read>{dead}, s);
+    REQUIRE(lines.size() == 1);
+    CHECK(Count(lines, "intro=late outro=yes beaten=yes") == 1);
 }
 
 // ---- design-boss-target-steer-0142 phase 0: the boss aim watch ----

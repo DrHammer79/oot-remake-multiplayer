@@ -1021,3 +1021,28 @@ TEST_CASE("fix-boss-entry-giveup-0143: a move that worked starts the move tries 
     }
     CHECK(moves == Director::kMoveRounds + Director::kMoveTries);
 }
+
+TEST_CASE("bsc-scenes-fix-close-0144: a fight first heard at its death is late, one heard from its start is not") {
+    Director heard, late;
+    heard.Receive(Scene(1, kGohma, proto::BossSceneKind::intro_start, kInRoom));
+    heard.Tick(At(kInRoom, 2), {}, 100'000'000);
+    CHECK_FALSE(heard.DeathBegun(kGohma));
+    CHECK_FALSE(late.DeathBegun(kGohma));
+    const proto::BossScene death = Scene(1, kGohma, proto::BossSceneKind::outro_start, kInRoom);
+    heard.Receive(death);
+    late.Receive(death);  // joined (or rejoined: Reset) mid-fight: its start never came here
+    heard.Tick(At(kInRoom, 2), {}, 200'000'000);
+    late.Tick(At(kInRoom, 3), {}, 200'000'000);
+    CHECK(heard.DeathBegun(kGohma));
+    CHECK(late.DeathBegun(kGohma));
+    CHECK_FALSE(heard.Late(kGohma));
+    CHECK(late.Late(kGohma));
+    SUBCASE("a new intro is a new fight: late no more") {
+        late.Receive(Scene(1, kGohma, proto::BossSceneKind::outro_end, kInRoom));
+        late.Tick(At(kInRoom, 3), {}, 250'000'000);
+        REQUIRE(late.phase(kGohma) == Phase::done);
+        late.Tick(At(kInRoom, 3, true), Took("Dm_Deku_BossIn"), 300'000'000);
+        CHECK_FALSE(late.Late(kGohma));
+        CHECK_FALSE(late.DeathBegun(kGohma));
+    }
+}
