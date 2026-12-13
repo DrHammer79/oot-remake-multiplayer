@@ -526,8 +526,14 @@ void Menu::RunHost(HostJob job, const std::atomic<bool>& stop) {
                 const auto late =
                     std::chrono::duration_cast<std::chrono::milliseconds>(now - std::exchange(round_at, now)).count();
                 if (late >= kLateRoundMs) {
-                    Say("coop: host: the server's thread ran " + std::to_string(late) +
-                        " ms late (a long load or a busy PC held it up)");
+                    // fix-net-stall-drop-0143: a warning, so the problem report names the host's own stall.
+                    const std::string line = "coop: host: the server's thread ran " + std::to_string(late) +
+                                             " ms late (a long load or a busy PC held it up)";
+                    if (hooks_.warn) {
+                        hooks_.warn(line);
+                    } else {
+                        Say(line);
+                    }
                 }
             }
             host.set_ngplus(hooks_.ngplus_level ? hooks_.ngplus_level() : 0);   // (Navi) New Game+ (Hooks)

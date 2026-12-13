@@ -110,14 +110,18 @@ void EnetServer::service(std::uint32_t timeout_ms) {
   if (host_ == nullptr) return;
   Serving serving(this);
   ENetEvent event;
+  // fix-net-stall-drop-0143: ENet judges time-outs before it reads the socket; a round that began a second or more
+  // late (this thread stood still) widens them for this round, so every player's waiting packets are read first.
+  const enet_uint32 late_ms = late_round_.begin(host_, enet_time_get());
   int result = enet_host_service(host_, &event, timeout_ms);
   while (result > 0) {
     handle(event);
     apply_actions();
     result = enet_host_check_events(host_, &event);
   }
+  const std::size_t kept = late_round_.end(enet_time_get());
   release_held();
-  session_.tick(now_us());
+  session_.tick(now_us(), std::uint64_t{late_ms} * 1000, kept);
   apply_actions();
   release_held();
   // ENet forgets to take a player's lost fragments off its count; past
@@ -125,6 +129,11 @@ void EnetServer::service(std::uint32_t timeout_ms) {
   std::vector<ENetPeer*> lost_full;
   std::vector<ENetPeer*> backlogged;
   for (auto& [id, peer] : peers_) {
+    // A player whose game is loading gets the session's longer silence limit from ENet too (Session::transport_timeout_ms).
+    if (const auto want = static_cast<enet_uint32>(session_.transport_timeout_ms(id, kPeerTimeoutMs));
+        peer->timeoutMinimum != want || peer->timeoutMaximum != want) {
+      enet_peer_timeout(peer, 0, want, want);
+    }
     if (net::full_datagrams_lost(path_marks_[id], *peer, host_->serviceTime)) lost_full.push_back(peer);
     mended_bytes_ += net::mend_waiting_data(*peer);
     const std::size_t outgoing = net::outgoing_bytes(*peer);

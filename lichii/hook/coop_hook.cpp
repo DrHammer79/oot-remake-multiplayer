@@ -3594,6 +3594,15 @@ private:
             }
             session_->set_held(g_game_held.load(std::memory_order_relaxed));  // SetHeld
             session_->service();
+            // fix-net-stall-drop-0143: a late round read the server's packets before the link was judged.
+            if (const auto [kept, late] = session_->with_client([](coop::net::Client& c) {
+                    return std::pair{c.late_rounds_kept(), c.last_late_round_ms()};
+                });
+                kept != late_kept_logged_) {
+                late_kept_logged_ = kept;
+                LOG_INFO(Core, "coop: this game's network round came {} ms late: the server's packets were read "
+                               "before the link was judged, so it was kept", late);
+            }
             session_->with_client([](coop::net::Client& c) { CoopPose::Send(c, SteadyMs()); });
             RoomView room = session_->with_client([&](coop::net::Client& c) {
                 return RoomView{c.state(), c.player_number(), c.round_trip_us(), c.players(),
@@ -4836,6 +4845,7 @@ private:
     // Row 544 (Run): a round this late is logged, and the longest in the quiet spell names the cause in its warning.
     static constexpr std::uint64_t kLateRoundMs = 1000;
     std::uint64_t held_up_ms_ = 0;
+    std::uint64_t late_kept_logged_ = 0;  // Run: Client::late_rounds_kept already logged
     std::uint32_t name_retries_logged_ = 0;  // network thread (Run), issue 108
     // Network thread (Run), design-net-stats-line: when the net line's time began; 0 while not joined.
     static constexpr std::uint64_t kNetLineMs = 30000;

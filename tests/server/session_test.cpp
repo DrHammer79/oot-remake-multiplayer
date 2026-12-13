@@ -11568,3 +11568,80 @@ TEST_CASE("chat rate: both chats together, kChatLines in kChatWindowUs per playe
   h.receive(1, Chat{0, "later"}, kChannelSession);
   CHECK(only_message_to<Chat>(h, 2) == Chat{1, "later"});
 }
+
+// fix-net-stall-drop-0143 (rows 615 646 690 701): the silence rule.
+TEST_CASE("a loading player is kept past the silence limit, up to the loading limit") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.receive(2, PlayerStatus{0, status::loading}, kChannelSession);
+  h.clear();
+  CHECK(h.session.silence_limit_us(2) == 30'000'000);
+  CHECK(h.session.silence_limit_us(1) == 10'000'000);
+  CHECK(h.session.transport_timeout_ms(2, 10'000) == 30'000);  // ENet follows
+  CHECK(h.session.transport_timeout_ms(1, 10'000) == 10'000);
+  for (int i = 0; i < 119; ++i) {   // 29.75 s
+    h.now += 250'000;
+    h.receive(1, Ping{h.now}, kChannelSession);
+    h.session.tick(h.now);
+    h.collect();
+  }
+  CHECK(h.dropped.empty());
+  h.now += 250'000;   // 30 s: a truly silent loader still leaves
+  h.receive(1, Ping{h.now}, kChannelSession);
+  h.session.tick(h.now);
+  h.collect();
+  CHECK(h.dropped == std::vector<ConnectionId>{2});
+}
+
+TEST_CASE("a player whose load ended has the plain silence limit again") {
+  Harness h;
+  h.join(1, "Link");
+  h.receive(1, PlayerStatus{0, status::loading}, kChannelSession);
+  h.receive(1, PlayerStatus{0, 0}, kChannelSession);
+  CHECK(h.session.silence_limit_us(1) == 10'000'000);
+  CHECK(h.session.transport_timeout_ms(1, 10'000) == 10'000);
+}
+
+TEST_CASE("a server round that came late: the wait is not the players' silence, a silent one still leaves") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.clear();
+  // Zelda is quiet for 9 s, then the server's thread stands still 15 s (all of Link's packets wait in the socket).
+  for (int i = 0; i < 36; ++i) {
+    h.now += 250'000;
+    h.receive(1, Ping{h.now}, kChannelSession);
+    h.session.tick(h.now);
+    h.collect();
+  }
+  CHECK(h.dropped.empty());
+  h.now += 15'000'000;
+  h.receive(1, Ping{h.now}, kChannelSession);   // read before the tick (EnetServer::service)
+  h.session.tick(h.now, 15'000'000, 0);
+  h.collect();
+  CHECK(h.dropped.empty());           // 24 s of silence, 15 of them the server's own
+  CHECK(h.session.player_count() == 2);
+  for (int i = 0; i < 3; ++i) {       // 9.75 s of her own silence
+    h.now += 250'000;
+    h.receive(1, Ping{h.now}, kChannelSession);
+    h.session.tick(h.now);
+    h.collect();
+  }
+  CHECK(h.dropped.empty());
+  h.now += 250'000;                   // 10 s of her own: she leaves at the limit
+  h.receive(1, Ping{h.now}, kChannelSession);
+  h.session.tick(h.now);
+  h.collect();
+  CHECK(h.dropped == std::vector<ConnectionId>{2});
+}
+
+TEST_CASE("a round under a second late forgives nothing") {
+  Harness h;
+  h.join(1, "Link");
+  h.clear();
+  h.now += 10'000'000;
+  h.session.tick(h.now, 999'999, 0);
+  h.collect();
+  CHECK(h.dropped == std::vector<ConnectionId>{1});
+}
