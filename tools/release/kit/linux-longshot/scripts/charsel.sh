@@ -64,6 +64,9 @@ print("    %d of %d files" % (len(take), len(take)))
 charsel_romfs_possible() { [[ -f $CS_ROMFS/Pack/ZsDic.pack.zs || ( -n ${CS_NUP-} && -f $CS_NUP ) ]]; }
 charsel_romfs() {
     local mod=${1-} recipes=${2-}
+    # (review-fix-linux-charsel-n-key-0142: a part taken out of CS_NUP is used only in the start that took it out: one
+    # left by a start that was stopped before its caller removed it may lack this tool's or this mod's files)
+    [[ -n ${CS_NUP-} && -z ${cs_romfs_made-} ]] && rm -rf "$CS_ROMFS" "$CS_ROMFS.part"
     [[ -f $CS_ROMFS/Pack/ZsDic.pack.zs ]] && return 0
     [[ -z $cs_romfs_why ]] || return 1
     if [[ -z ${CS_NUP-} ]]; then cs_romfs_why="no game RomFS in $CS_ROMFS to make its files from"; return 1; fi
@@ -76,7 +79,7 @@ charsel_romfs() {
     # (fix-linux-charsel-n-key-0142: its count is shown as it goes, not only kept for the reason: a silent step of minutes
     # looked stuck on a Steam Deck. PIPESTATUS: the tool's exit code, whatever tee does)
     out=$(charsel_py run "${CHARSEL_TOOL_IDLE:-900}" "${CHARSEL_TOOL_MAX:-7200}" -- "$PY" -I -B -u -c "$CHARSEL_NUP_PY" "$DATA/tools/puppet_pack" "$CS_NUP" "$CS_ROMFS" "$mod" "$recipes" 2>&1 | tee /dev/stderr; exit "${PIPESTATUS[0]}") || rc=$?
-    ((rc == 0)) && [[ -f $CS_ROMFS/Pack/ZsDic.pack.zs ]] && return 0
+    ((rc == 0)) && [[ -f $CS_ROMFS/Pack/ZsDic.pack.zs ]] && { cs_romfs_made=1; return 0; }
     rm -rf "$CS_ROMFS" "$CS_ROMFS.part"
     cs_romfs_why="the game's files could not be taken out of $CS_NUP ($(printf '%s\n' "$out" | grep -v '^[[:space:]]*$' | tail -n 1)); nothing of it was put in"
     return 1
