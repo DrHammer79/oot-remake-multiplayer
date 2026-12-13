@@ -73,6 +73,9 @@ PROBLEM_MERGE_END = re.compile(r"coop: merge: (?:ended with \d+ after|did not en
 PROBLEM_MERGE_FAILED = re.compile(r"coop: merge: (?:ended with [1-9]\d* after|did not end in \d+ ms \(timed out\))")
 PROBLEM_MERGE_KEPT = 5
 # The multiplayer tab's lock line: not a line of its own, one line with the largest N from 150 ms
+# The module's own start line ("coop: build v0.14.1, protocol 25"): which module made a session (player text: untrusted).
+PROBLEM_MODULE = re.compile(r"coop: build ([A-Za-z0-9._+-]{1,40}), protocol (\d{1,4})\b")
+SESSIONS_LISTED = 20
 PROBLEM_LOCK = re.compile(r"multiplayer tab: the menu's lock (?:held|waited) (\d+) ms")
 PROBLEM_LOCK_MIN = 150
 NAME_AT = re.compile(r"player \d+ (?:joined|left): (?P<a>[^(]+?)(?= \(|$)|player \d+ '(?P<b>[^']+)'|"
@@ -366,13 +369,15 @@ def log_names(logs, names):
 
 
 def read_run(path, mask, user, pc, known, names=None):
-    """One session: (key, events), events None for a known session. Players' names are masked once the whole session
+    """One session: (key, events, module), events None for a known session; module is 'v0.14.1 (protocol 25)' from the
+    module's start line, '' when the log has none (an older module). Players' names are masked once the whole session
     is read, with every name it gave (a problem line before the player's join line too) and those already in names
     (other sessions read now); the session's names are added to names."""
     names = set() if names is None else names
     key = run_key(path)
     if key in known:
-        return key, None
+        return key, None, ""
+    module = ""
     lines = {}
     kinds = {}   # line -> "context" / "pair" (a plain problem is not in it)
     seen_kinds = {}
@@ -382,6 +387,10 @@ def read_run(path, mask, user, pc, known, names=None):
         for line in f:
             line = line.rstrip("\r\n")
             add_names(line, names)
+            if not module and "coop: build " in line:
+                mm = PROBLEM_MODULE.search(line)
+                if mm:
+                    module = f"{mm.group(1)} (protocol {mm.group(2)})"
             lm = PROBLEM_LOCK.search(line) if "menu's lock" in line else None
             if lm:
                 ms = int(lm.group(1))
@@ -429,7 +438,7 @@ def read_run(path, mask, user, pc, known, names=None):
             events[fp]["count"] += count
         else:
             events[fp] = {"line": masked[:(2000 if "CRASH:" in masked else 300)], "count": count, "kind": kinds.get(t, "problem")}
-    return key, events
+    return key, events, module
 
 
 def write_zip(files, out):
@@ -449,11 +458,20 @@ def write_zip(files, out):
 
 
 def installed_time(kit_dir):
-    """When the kit was installed (VERSION.txt's mtime, epoch seconds), or None when unknown."""
+    """When the kit was installed (epoch seconds), or None when unknown: the later of VERSION.txt's mtime and the newest
+    previous/<version>/ folder's. update.sh keeps the release's pack time on VERSION.txt (cp -p) and touches the kept
+    old version's folder at the update."""
     try:
-        return (Path(kit_dir) / "VERSION.txt").stat().st_mtime
+        at = (Path(kit_dir) / "VERSION.txt").stat().st_mtime
     except OSError:
         return None
+    try:
+        for d in (Path(kit_dir) / "previous").iterdir():
+            if d.is_dir() and not d.name.endswith(".part"):
+                at = max(at, d.stat().st_mtime)
+    except OSError:
+        pass
+    return at
 
 
 def new_report(logs, state, out_dir, version="", user="", pc="", names=None, installed=None):
@@ -463,6 +481,7 @@ def new_report(logs, state, out_dir, version="", user="", pc="", names=None, ins
     mask = Mask()
     new = {}
     read = []
+    mods = []   # the module of each session read, in step with read
     older = []   # filter-10: sessions last written before the kit was installed: an earlier kit's games, not read
     for log in logs:
         if not os.path.isfile(log):
@@ -477,12 +496,13 @@ def new_report(logs, state, out_dir, version="", user="", pc="", names=None, ins
             except OSError:
                 pass
         try:
-            key, events = read_run(log, mask, user, pc, set(state["runs"]) | set(read), names)
+            key, events, module = read_run(log, mask, user, pc, set(state["runs"]) | set(read), names)
         except OSError:
             continue
         if events is None:
             continue
         read.append(key)
+        mods.append(module)
         for fp, e in events.items():
             if fp in state["sent"]:
                 continue
@@ -499,10 +519,17 @@ def new_report(logs, state, out_dir, version="", user="", pc="", names=None, ins
         return None
     new = shown
     lines = [f"Squadala! problem report: {len(counted)} new problem(s) from {len(read)} session(s)",
-             f"Kit: {protect(version, mask, user, pc)}",
+             f"Kit at send: {protect(version, mask, user, pc)}",
              "Addresses, names, codes and passwords are masked (as collect-logs masks them). Send with /bugreport.", ""]
     if older:
         lines += [f"{len(older)} older session(s) of an earlier kit not sent.", ""]
+    # (the module that made each session: the kit's own version above is only the one at send time)
+    for i, m in enumerate(mods[:SESSIONS_LISTED]):
+        lines.append(f"Session {i + 1}: module {m}" if m else f"Session {i + 1}: module version not in the log")
+    if len(mods) > SESSIONS_LISTED:
+        lines.append(f"... and {len(mods) - SESSIONS_LISTED} more session(s)")
+    if mods:
+        lines.append("")
     for e in sorted(new.values(), key=lambda e: -e["count"]):
         lines.append(f"{e['count']}x {e['line']}")
     text = "\r\n".join(lines) + "\r\n"

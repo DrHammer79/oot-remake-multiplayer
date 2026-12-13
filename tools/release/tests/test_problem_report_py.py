@@ -277,7 +277,7 @@ class Masking(unittest.TestCase):
             lock = "[hos sead::MainThread] warning: coop: multiplayer tab: the menu's lock %s %d ms"
             log.write_text("\n".join([lock % ("held", 90), lock % ("waited", 200), lock % ("held", 480),
                                       lock % ("waited", 160)]) + "\n", encoding="utf-8")
-            key, events = pr.read_run(str(log), mask, USER, PC, [])
+            key, events, _module = pr.read_run(str(log), mask, USER, PC, [])
             self.assertEqual(len(events), 1)
             self.assertIn("held 480 ms", list(events.values())[0]["line"])
             log.write_text(lock % ("held", 149) + "\n", encoding="utf-8")
@@ -605,6 +605,29 @@ class Kit(unittest.TestCase):
         self.assertEqual(rep[1], 1)
         self.assertNotIn("timed out before it gave an actor", rep[2])
 
+    def test_session_module_version_0142(self):
+        a = self.log("longshot_log.a.txt", "a" * 32, ["[hos host] coop: build v0.14.0, protocol 21", "[hos host] coop: flags: could not apply a flag of mod A"])
+        b = self.log("longshot_log.b.txt", "b" * 32, ["[hos host] coop: flags: could not apply a flag of mod B"])
+        old = self.log("longshot_log.c.txt", "c" * 32, ["[hos host] coop: build v0.13.6, protocol 20", "[hos host] coop: flags: could not apply a flag of mod OLD"])
+        now = time.time()
+        os.utime(old, (now - 3 * 86400, now - 3 * 86400))
+        state = pr.read_report_state(self.kit.report_state)
+        rep = pr.new_report([old, a, b], state, self.kit.logs, "kit: Squadala-v0.14.1", USER, PC, None, now - 86400)
+        text = rep[2]
+        self.assertRegex(text, r"(?m)^Kit at send: kit: Squadala-v0\.14\.1\r?$")
+        self.assertNotRegex(text, r"(?m)^Kit: ")
+        self.assertIn("Session 1: module v0.14.0 (protocol 21)\r\n", text)
+        self.assertIn("Session 2: module version not in the log\r\n", text)
+        self.assertNotIn("Session 3", text)
+        self.assertIn("1 older session(s) of an earlier kit not sent.", text)
+        self.assertNotIn("v0.13.6", text)
+        self.assertLess(text.index("Session 1:"), text.index("1x "))
+        hostile = self.log("longshot_log.h.txt", "d" * 32, ["[hos host] coop: build v1.0 <b>x</b>, protocol 9",
+                                                           "[hos host] coop: build v0.14.0-3-gabc123, protocol 25",
+                                                           "[hos host] coop: flags: could not apply a flag of mod H"])
+        key, events, module = pr.read_run(str(hostile), pr.Mask(), USER, PC, [])
+        self.assertEqual(module, "v0.14.0-3-gabc123 (protocol 25)")
+
     def test_older_sessions_not_read_filter10(self):
         old = self.log("longshot_log.8.txt", "8" * 32, ["[hos host] coop: net: CRASH: exception 0xc0000005 at longshot.exe+0xf9f3dae"])
         new = self.log("longshot_log.9.txt", "9" * 32, ["[hos host] coop: flags: could not apply a flag of this kit"])
@@ -622,6 +645,20 @@ class Kit(unittest.TestCase):
         s2 = pr.read_report_state(self.root / "none2.json")
         self.assertIsNone(pr.new_report([old], s2, self.kit.logs, "", USER, PC, None, now - 86400))
         self.assertIn("8" * 32, s2["runs"])
+
+    def test_install_time_0142(self):
+        kit = self.root / "instkit"
+        old, part = kit / "previous" / "v0.14.0", kit / "previous" / "v0.14.1.part"
+        old.mkdir(parents=True)
+        part.mkdir()
+        (kit / "VERSION.txt").write_text("kit: x", encoding="utf-8")
+        now = time.time()
+        os.utime(kit / "VERSION.txt", (now - 9 * 3600, now - 9 * 3600))
+        os.utime(old, (now - 2 * 3600, now - 2 * 3600))
+        self.assertAlmostEqual(pr.installed_time(kit), now - 2 * 3600, delta=2)   # (.part does not count)
+        old.rmdir()
+        self.assertAlmostEqual(pr.installed_time(kit), now - 9 * 3600, delta=2)
+        self.assertIsNone(pr.installed_time(self.root / "nokit"))
 
     def test_name_before_join(self):
         log = self.log("longshot_log.4.txt", "4" * 32, [
