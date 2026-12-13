@@ -3702,7 +3702,8 @@ private:
                                   " ms (a long load or a busy PC), not the network"
                         : on_this_pc ? std::string("the server runs on this PC, so not a firewall or VPN: its "
                                                    "thread was held up (a long load or a busy PC)")
-                                     : std::string("a firewall or VPN may be dropping them (docs/setup.md, "
+                                     : std::string("the hosting game may be held up (the link waits 30 s for it), "
+                                                   "or a firewall or VPN may be dropping them (docs/setup.md, "
                                                    "Troubleshooting)");
                     LOG_WARNING(Core,
                                 "coop: no packets from the server for {} ms (round trip {} ms, "
