@@ -1522,6 +1522,13 @@ public:
     // kHitHoldUs: the DAMAGE is sent again for the life the owner shows, at
     // most this many times, and the copy is not healed back.
     static constexpr int kResendMax = 2;
+    // fix-lost-kill-split-0143: after the resends our copy's death goes to the server for everyone (a kill claim,
+    // Session kill_claim_us). Still shown alive by its owner this long after it: a split, counted (SplitKills).
+    static constexpr std::uint64_t kClaimWaitUs = 2'000'000;
+    // fix-lost-kill-split-0143: a DAMAGE for an enemy of ours not on our walk (it unloaded, our Link left the room
+    // at the hit) is kept this long and applied if it comes back while still ours; at most kLateDamageMax kept.
+    static constexpr std::uint64_t kLateDamageKeepUs = 2'000'000;
+    static constexpr std::size_t kLateDamageMax = 32;
     // A copy whose owner said it died (OBJECT_REMOVE, reason dead) and that
     // is still on our walk this long after is deleted with the game's delete
     // request (its own death, if the life we wrote started one, is done).
@@ -1737,7 +1744,8 @@ public:
     // boss-body-life: such kills that came while the owner's part still lived here (its Life step held the copy at
     // 1): not given then; the owner's death replays the killing hit again.
     std::size_t PartKillsHeld() const { return part_kills_held_; }
-    // Copies dead here whose owner still showed life after every resend (a lost kill: the games stay split).
+    // Copies dead here whose owner still showed life after every resend and kClaimWaitUs after the kill claim
+    // (the server refused it: the games stay split).
     std::size_t SplitKills() const { return split_kills_; }
     // design-copy-most-life-0142 P0: boss copies whose most differed from their owner's for kMostHoldUs (once per
     // difference), and those of them that read level again; both since the start (the 30 s count line says each window).
@@ -1876,6 +1884,8 @@ private:
         // reads its life at 0 before this time (its game took it); a lost kill leaves it alive.
         std::uint64_t kill_given_until = 0;
         bool split_said = false;  // "dead here, owner alive after the resends" noted once
+        // fix-lost-kill-split-0143: when our kill claim went (an OBJECT_REMOVE dead after the resends); 0: none.
+        std::uint64_t claim_at = 0;
         // With life events (SetLifeEvents). step_new: the game's hits
         // since the last Tick; step_wait: hits whose fall is not seen yet;
         // loose: a fall no hit explained yet; step_given: what we put
@@ -2383,7 +2393,12 @@ private:
     std::size_t boss_hits_stepped_ = 0;  // of those, another player's hits on our boss given to its Life step
     std::size_t part_kills_stepped_ = 0;  // of those, another game's kills of a boss part copy (rows 257/258)
     std::size_t part_kills_held_ = 0;     // boss-body-life: rows 257/258 kills waiting for the owner's death
-    std::size_t split_kills_ = 0;  // copies dead here, owner alive after the resends
+    std::size_t split_kills_ = 0;  // copies dead here, owner alive after the resends and the kill claim
+    struct LateDamage {
+        coop::protocol::Damage damage;
+        std::uint64_t at = 0;
+    };
+    std::vector<LateDamage> late_damage_;  // kLateDamageKeepUs
     // design-copy-most-life-0142 P0: the count (totals, and the window the 30 s count line said last).
     static constexpr std::uint64_t kMostHoldUs = 2'000'000;
     static constexpr std::uint64_t kMostCountUs = 30'000'000;

@@ -436,6 +436,11 @@ struct SessionConfig {
   // A kill (OBJECT_REMOVE, dead) from the owner before the last change is
   // still taken this long after it: the kill was real.
   std::uint64_t late_remove_us = 2'000'000;
+  // fix-lost-kill-split-0143: a kill (OBJECT_REMOVE, dead) from a player whose
+  // DAMAGE on it was passed on this long before is taken from that game too:
+  // its hit killed it there, the owner's game refused or lost it after the
+  // resends (the copy's kill claim). Never a boss or a boss part.
+  std::uint64_t kill_claim_us = 5'000'000;
   // DAMAGE passed on to the old owner this long before a hand-over is taken
   // off the state the new owner gets, when the old owner's answer lacks it.
   std::uint64_t hit_window_us = 1'000'000;
@@ -687,6 +692,7 @@ struct Stats {
   std::uint64_t group_links = 0;          // OBJECT_GROUP entries taken
   std::uint64_t group_refused = 0;        // OBJECT_GROUP entries turned away
   std::uint64_t late_removes = 0;         // a kill from the owner before, taken
+  std::uint64_t kill_claims = 0;          // a kill from a hitter's copy after its resends, taken
   std::uint64_t dead_told = 0;            // a placed enemy's kill told to a game that came later
   std::uint64_t dead_respawned = 0;       // a witness's game listed a killed enemy again
   std::uint64_t dead_unkept = 0;          // a kill not kept: the scene's list was full
@@ -980,6 +986,8 @@ class Session {
     // Every player who gave it up, and when (report 138: with 3 or 4 players
     // an enemy went round P2, P3, P4, P2 ... when only the last one was kept).
     std::map<ConnectionId, std::uint64_t> gave_up;
+    // fix-lost-kill-split-0143: the last DAMAGE each player sent on it, passed on to its owner (kill_claim_us).
+    std::map<ConnectionId, std::uint64_t> hit_by;
     std::uint64_t changed_at = 0;  // the last change of owner; 0: never
     // The last change of owner that was no boss turn (next_turn), for boss_hitter_cooldown_us: a turn passes at
     // every attack's end (4 s), so a cooldown from changed_at would refuse nearly every stun from another player

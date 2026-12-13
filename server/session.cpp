@@ -2388,18 +2388,40 @@ void Session::on_object_message(ConnectionId id, Connection& c, std::uint8_t cha
     }
     Object& o = it->second;
     const bool owner_now = o.owner == id && o.epoch == remove.epoch;
+    const auto root_it = o.root ? objects_.find(*o.root) : objects_.end();
+    const bool boss = o.boss || (root_it != objects_.end() && root_it->second.boss);
+    const auto within = [&](const std::map<ConnectionId, std::uint64_t>& at, std::uint64_t window) {
+      const auto f = at.find(id);
+      return f != at.end() && now_us >= f->second && now_us - f->second <= window;
+    };
     // A kill that crossed a hand-over: the old owner's enemy died before it
     // heard it was no longer the owner. It dies for everyone.
-    const bool late = !owner_now && o.owner && o.previous_owner == id &&
-                      remove.reason == RemoveReason::dead &&
-                      static_cast<std::uint16_t>(remove.epoch + 1) == o.epoch &&
-                      now_us - o.changed_at <= config_.late_remove_us;
-    if (!owner_now && !late) {
+    // fix-lost-kill-split-0143: from any player who gave it up within
+    // late_remove_us, whatever the epoch gap (two changes in one round trip)
+    // and with no owner set (the owner left), or its owner now that had not
+    // heard of the last change yet, unless removed already. A boss
+    // keeps the one-change rule (boss_finishing has its own death rules).
+    const bool dead = remove.reason == RemoveReason::dead && !o.removed && !owner_now;
+    const bool late =
+        dead && (boss ? o.owner && o.previous_owner == id &&
+                            static_cast<std::uint16_t>(remove.epoch + 1) == o.epoch &&
+                            now_us - o.changed_at <= config_.late_remove_us
+                      : o.owner == id || within(o.gave_up, config_.late_remove_us));
+    // The hitter's copy died by its hit and the owner's game still showed
+    // life after the resends: the death goes to everyone (never a boss).
+    const bool claim = dead && !late && !boss && o.owner != id && within(o.hit_by, config_.kill_claim_us);
+    if (!owner_now && !late && !claim) {
       ++stats_.object_refused;
       return;
     }
-    if (late) {
-      ++stats_.late_removes;
+    if (late || claim) {
+      if (late) {
+        ++stats_.late_removes;
+      } else {
+        ++stats_.kill_claims;
+        log("kill claim: " + (o.actor.empty() ? std::string("an object") : o.actor) + " killed in player " +
+            std::to_string(c.number) + "'s game, its owner's still alive after the resends: dead for everyone");
+      }
       remove.epoch = o.epoch;  // receivers drop older epochs
     }
     const std::string scene = o.scene;
@@ -2484,6 +2506,7 @@ void Session::on_damage(ConnectionId id, Connection& c, Damage& d, std::uint64_t
   ++stats_.relayed;
   ++stats_.damage_relayed;
   mark_fight(o, now_us);
+  if (d.amount > 0) o.hit_by[id] = stamp(now_us);  // fix-lost-kill-split-0143 (kill_claim_us)
   if (o.ask) o.ask->hits += d.amount;
   if (o.hit_at == 0 || now_us - o.hit_at > config_.hit_window_us) {
     o.hit_base.reset();
