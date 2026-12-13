@@ -3262,14 +3262,14 @@ KeepSeen KeepLoad() {
 }  // namespace
 
 TEST_CASE("enemy forms keep: the again rule table") {
-    struct Row { Leave l; Again plain; };
-    const Row rows[] = {
+    struct KeepRuleRow { Leave l; Again plain; };
+    const KeepRuleRow rows[] = {
         {Leave::scene, Again::on_arrival},     {Leave::form_gone, Again::if_load}, {Leave::void_out, Again::if_load},
         {Leave::event, Again::if_load},        {Leave::do_action, Again::never},   {Leave::button, Again::never},
         {Leave::link_dead, Again::never},      {Leave::form_dead, Again::never},   {Leave::switch_off, Again::never},
         {Leave::not_made, Again::never},       {Leave::no_driver, Again::never},   {Leave::none, Again::never},
     };
-    for (const Row& r : rows) {
+    for (const KeepRuleRow& r : rows) {
         CAPTURE(LeaveName(r.l));
         CHECK(AgainFor(r.l, false, false) == r.plain);
         CHECK(AgainFor(r.l, true, false) == Again::never);  // a possession is never owed
@@ -3278,10 +3278,10 @@ TEST_CASE("enemy forms keep: the again rule table") {
 
     // The verdict while owed, by what is seen (design 3.1's second table).
     CHECK(KeepVerdict(KeepOk(), KeepHere()).verdict == KeepWait::start);
-    struct V { const char* what; StartWorld w; KeepSeen s; KeepWait want; };
-    std::vector<V> vs;
+    struct KeepCase { const char* what; StartWorld w; KeepSeen s; KeepWait want; };
+    std::vector<KeepCase> vs;
     auto add = [&](const char* what, auto change_w, auto change_s, KeepWait want) {
-        V v{what, KeepOk(), KeepHere(), want};
+        KeepCase v{what, KeepOk(), KeepHere(), want};
         change_w(v.w);
         change_s(v.s);
         vs.push_back(v);
@@ -3312,7 +3312,7 @@ TEST_CASE("enemy forms keep: the again rule table") {
     // a drop seen during the load is a drop (not waited out)
     add("downed in a load", [](StartWorld& w) { w.downed = true; }, [](KeepSeen& s) { s.reading = false; },
         KeepWait::drop);
-    for (const V& v : vs) {
+    for (const KeepCase& v : vs) {
         CAPTURE(v.what);
         CHECK(KeepVerdict(v.w, v.s).verdict == v.want);
     }
