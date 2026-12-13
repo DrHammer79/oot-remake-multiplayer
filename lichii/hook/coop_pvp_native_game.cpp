@@ -110,6 +110,7 @@ struct Glue {
     CoopPvpNative::CastWatch casts;
     // Present thread only.
     std::uint64_t say_at_us = 0;
+    CoopPvpNative::OfflineSpell offline;  // fix-false-lost-lines-0143: steps with the client not connected
     std::uint32_t wants_logged = 0;
     std::uint32_t seq = 0;  // our strikes' count; the victim's SeqGate forgets us when we leave
     CoopPvpNative::HookStunsSent hook_stuns;  // design-pvp-nut-stun F2: our hook stuns, for the look on our copy
@@ -1248,18 +1249,31 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     }
 
     const std::uint64_t now_us = SteadyUs();
-    if (say_now || now_us - g.say_at_us >= kNativeEveryUs) {
-        g.say_at_us = now_us;
-        send.emplace_back(proto::PvpNative{proto::kPlayerSelf, CoopPvpNative::SayNative(true, pack_pvp)});
-    }
-    if (send.empty()) {
+    const bool say_due = say_now || now_us - g.say_at_us >= kNativeEveryUs;
+    if (send.empty() && !say_due) {
         return;
     }
     session->with_client([&](coop::net::Client& client) {
+        // fix-false-lost-lines-0143 (row 990): not connected (connecting, reconnecting, leaving) is no refusal: this
+        // step sends nothing, said once per spell, and the say is not marked done, so it goes out on the first
+        // connected step.
+        const bool connected = client.state() == coop::net::State::connected;
+        if (g.offline.Note(connected)) {
+            LOG_INFO(Core, "coop: pvp native: the client is {}: this step's {} message(s) wait for the link (the "
+                           "native say goes out once connected)",
+                     coop::net::to_string(client.state()), send.size() + (say_due ? 1 : 0));
+        }
+        if (!connected) {
+            return;
+        }
+        if (say_due) {
+            g.say_at_us = now_us;
+            send.emplace_back(proto::PvpNative{proto::kPlayerSelf, CoopPvpNative::SayNative(true, pack_pvp)});
+        }
         for (const auto& m : send) {
             if (!client.send(m)) {
-                // Row 379: a refused send (not connected, or a message the codec's client rules refuse) is said,
-                // never dropped without a word: every strike was once refused here unseen.
+                // Row 379: a send the codec's client rules refuse (connected: checked above) is said, never dropped
+                // without a word: every strike was once refused here unseen.
                 static std::atomic<std::uint32_t> refused{0};
                 const auto n = refused.fetch_add(1, std::memory_order_relaxed) + 1;
                 if ((n & (n - 1)) == 0) {
