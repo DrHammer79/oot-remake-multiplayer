@@ -942,14 +942,14 @@ void OnEvent(const coop::net::Event& event) {
     }
 }
 
-void ForgetFights() {
+void ForgetFights(bool guest) {
     Glue& g = TheGlue();
     g.sync.Reset();
     g.scenes.Reset();
     CoopBossScenes::RefusedDeaths().store(0, std::memory_order_release);
     g.readiness.Reset();
     g.max_life_cap.reset();
-    CoopBossBeaten::TheRecord().Clear();  // bosses beaten after that save are alive again (G2, as #52)
+    CoopBossBeaten::TheRecord().Clear(guest);  // bosses beaten after that save are alive again (G2, as #52)
     {
         std::lock_guard lock(watch_mutex);
         TheWatch().Forget();  // bsc-watch: those fights' tallies end without a line
