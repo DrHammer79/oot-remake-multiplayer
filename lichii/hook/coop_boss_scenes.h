@@ -208,6 +208,10 @@ public:
     // design-unstuck-row-0143: the boss room of a fight in its intro or fight phase (ours or a partner's) whose room is
     // in that scene, or null. Present thread.
     const CoopBoss::Room* FightRoomIn(std::string_view scene) const;
+    // bsc-scenes-fix-close-0144: whether the boss's death is under way or over as our game heard it (any game's), and
+    // whether our game heard of this fight only at its death or after (Fight::late). Present thread.
+    bool DeathBegun(std::uint8_t boss) const { return boss < fights_.size() && fights_[boss].phase >= Phase::outro; }
+    bool Late(std::uint8_t boss) const { return boss < fights_.size() && fights_[boss].late; }
 
 private:
     struct Fight {
@@ -231,6 +235,9 @@ private:
         bool refused_said = false;          // a late ask of it was logged (once per fight)
         bool unmade_said = false;           // row 361: the no-move line was logged (once per fight)
         bool intro_ran = false, outro_ran = false;  // bsc-scenes-ledger: our game ran its intro / death event
+        // bsc-scenes-fix-close-0144: the fight was unknown here (phase none) when its death or heart came: our game
+        // joined or rejoined (a Reset at a reconnect) after its start, so no intro could run here (report 898).
+        bool late = false;
     };
     struct Playing {
         std::uint8_t boss = 0;

@@ -330,6 +330,7 @@ void Director::Take(const proto::Message& m, const Local& local, std::uint64_t n
             return;
         }
         Fight& f = fights_[h->boss];
+        if (f.phase == Phase::none) f.late = true;  // bsc-scenes-fix-close-0144: its start was never heard here
         if (f.heart == 0) {
             out.log.push_back(std::string(kBosses[h->boss].name) + "'s heart container: player " +
                               std::to_string(h->player_number) + " took it, everyone's maximum life " +
@@ -386,6 +387,7 @@ void Director::Take(const proto::Message& m, const Local& local, std::uint64_t n
         }
         break;
     case proto::BossSceneKind::outro_start:
+        if (f.phase == Phase::none) f.late = true;  // bsc-scenes-fix-close-0144: its start was never heard here
         if (f.phase < Phase::outro) {
             f.phase = Phase::outro;
             f.outro_by = s->player_number;
@@ -487,6 +489,7 @@ void Director::Ours(const Request& r, const Local& local, std::uint64_t now_us, 
         }
         return;
     }
+    if (f.phase == Phase::none) f.late = true;  // bsc-scenes-fix-close-0144: its start was never heard here
     if (f.phase < Phase::outro) {
         f.phase = Phase::outro;
         f.outro_by = local.self;
