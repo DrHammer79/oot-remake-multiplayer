@@ -416,46 +416,19 @@ std::vector<Tab::Line> Tab::Lines() const {
             bool rando_locked = false;   // (the randomizer's row bound to a host-locked "on": a guest's)
             // (the others' title, version and text are the mod author's own; the kit's own two have table lines)
             const bool kit = m.id == CoopRando::kId || m.id == CoopFormsSwitch::kId;
-            if (m.id == CoopFormsSwitch::kId) {
-                // owner6 (2026-12-09: "the enemy form toggle doesn't do anything ... a button that says on and then you
-                // have to scroll down to another enemy form button"): its one control is its row here, the switch
-                // itself (its setting "on"; in co-op the host's, locked on a guest's), not a Settings button to a
-                // page with the mod's pinned On row above the real toggle. No page: A, Left / Right or a click set it.
-                bool found = false;
-                for (const CoopMods::SettingRow& s : src_.loader->Settings(m.name)) {
-                    if (s.setting.key != CoopFormsSwitch::kKey) continue;
-                    found = true;
-                    l.row = Make(m.title, "", RowKind::kToggle);
-                    l.row.own_name = false;   // (the kit's: its name has table lines)
-                    l.row.on = CoopFormsSwitch::On(s.value);
-                    l.row.fixed = s.locked;
-                    l.act = Act::kSetting;
-                    l.name = s.setting.key;
-                    l.mod = m.name;
-                    if (s.locked) {
-                        l.help = kHostSetsThis;
-                    } else {
-                        // (D1: its whole About, not its first page: it has no page of its own with an About row; the
-                        // - page's help shows a long help a page at a time, HelpPager)
-                        l.help = AboutText(m, kit);
-                        l.own_help = true;   // (already in the player's language)
-                    }
-                }
-                if (found) {
-                    out.push_back(std::move(l));
-                    continue;
-                }
-            }
             if (m.id == CoopRando::kId || m.id == CoopFormsSwitch::kId) {
                 // The randomizer's row is its name and a Settings button: its own switch ("Randomizer") is on its
                 // page, so an Off / On here (the mod's) would read as the randomizer's. The same for Enemy forms
-                // (forms-default-off-0140: its own "Enemy forms" toggle is the switch, the row is always on).
+                // (forms-default-off-0140: its own "Enemy forms" toggle is the switch, the row is always on;
+                // design-form-kill-gate-on-0143, owner 12-13 Q3: the same row rule as the randomizer's, below, A opens
+                // its page with "Enemy forms" and "Unlock forms").
                 l.row = Make(m.title, "Settings", RowKind::kAction);
                 l.row.own_name = false;  // (the kit's: its name has table lines)
                 // native-tabs P4 (B9: every mod row is an On/Off box): the randomizer's row is its own switch, its
-                // setting "on" (Left / Right flip it; in co-op the host's: a press says so), A opens its page.
+                // setting "on" (Left / Right flip it; in co-op the host's: a press says so), A opens its page. Enemy
+                // forms' row the same (its setting "on", CoopFormsSwitch::kKey).
                 for (const CoopMods::SettingRow& s : src_.loader->Settings(m.name)) {
-                    if (m.id != CoopRando::kId || s.setting.key != "on" ||
+                    if (s.setting.key != "on" ||
                         s.setting.type != CoopMods::SettingType::Toggle) {
                         continue;
                     }

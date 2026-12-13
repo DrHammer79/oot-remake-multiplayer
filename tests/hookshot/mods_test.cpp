@@ -1050,21 +1050,36 @@ TEST_CASE("mods: the Enemy forms control mod: off by default, the host's in co-o
     // forms-off-default-0140 (owner 12-10): off by default and labelled experimental in the Mods tab
     CHECK(m->description.rfind("Experimental.", 0) == 0);
     CHECK(m->share == Share::Everyone);   // (its shared value is sent only for an everyone mod: Loader::SharedValues)
-    REQUIRE(m->settings.size() == 1);
+    REQUIRE(m->settings.size() == 2);
     CHECK(m->settings[0].key == CoopFormsSwitch::kKey);
     CHECK(m->settings[0].type == SettingType::Toggle);
     CHECK(m->settings[0].initial == "0");  // off by default: every old profile too (none ever saved a value)
     CHECK(m->settings[0].shared);
     CHECK(m->settings[0].help.rfind("Experimental.", 0) == 0);
     CHECK_FALSE(m->settings[0].restart);   // live: CoopEnemyForms::SetTabSwitch at each change
+    // design-form-kill-gate-on-0143 phase 1: "Unlock forms", By kills / All open, shared, live, All open by default
+    CHECK(m->settings[1].key == CoopFormsSwitch::kUnlockKey);
+    CHECK(m->settings[1].name == "Unlock forms");
+    CHECK(m->settings[1].type == SettingType::Choice);
+    REQUIRE(m->settings[1].choices.size() == 2);
+    CHECK(m->settings[1].choices[0] == std::pair<std::string, std::string>{"kills", "By kills"});
+    CHECK(m->settings[1].choices[1] == std::pair<std::string, std::string>{"all", "All open"});
+    CHECK(m->settings[1].initial == "all");
+    CHECK(m->settings[1].shared);
+    CHECK_FALSE(m->settings[1].restart);
+    CHECK(CoopFormsSwitch::AllOpen("all"));
+    CHECK_FALSE(CoopFormsSwitch::AllOpen("kills"));
+    CHECK_FALSE(CoopFormsSwitch::AllOpen(""));
 
     TempMods t("coop-mods-forms-switch-test");
     t.Json(CoopFormsSwitch::kId, CoopFormsSwitch::ManifestText());
     Loader loader(t.root, {nullptr, 1, nullptr, nullptr});
     loader.Start();
     loader.KeepOwn(CoopFormsSwitch::kId, CoopFormsSwitch::kKey);  // (as CoopFormsSwitch::Start does)
+    loader.KeepOwn(CoopFormsSwitch::kId, CoopFormsSwitch::kUnlockKey);
     CHECK_FALSE(CoopFormsSwitch::On(loader.Value(CoopFormsSwitch::kId, CoopFormsSwitch::kKey)));
-    CHECK(loader.SharedValues() == std::vector<SharedValue>{{CoopFormsSwitch::kId, CoopFormsSwitch::kKey, "0"}});
+    CHECK(loader.SharedValues() == std::vector<SharedValue>{{CoopFormsSwitch::kId, CoopFormsSwitch::kKey, "0"},
+                                                            {CoopFormsSwitch::kId, CoopFormsSwitch::kUnlockKey, "all"}});
     std::vector<std::string> heard;
     loader.OnSetting([&](const std::string& id, const std::string& k, const std::string& v) {
         heard.push_back(id + "." + k + "=" + v);
@@ -1097,6 +1112,37 @@ TEST_CASE("mods: the Enemy forms control mod: off by default, the host's in co-o
     loader.SetHostValues(std::nullopt);
     CHECK(CoopFormsSwitch::On(loader.Value(CoopFormsSwitch::kId, CoopFormsSwitch::kKey)));
     CHECK_FALSE(loader.RestartNeeded().needed);
+}
+
+TEST_CASE("mods: Enemy forms' Unlock forms: heard live, the host's locks it, KeepOwn gives the own back (kill-gate p1)") {
+    std::string problem;
+    TempMods t("coop-mods-forms-unlock-test");
+    t.Json(CoopFormsSwitch::kId, CoopFormsSwitch::ManifestText());
+    Loader loader(t.root, {nullptr, 1, nullptr, nullptr});
+    loader.Start();
+    loader.KeepOwn(CoopFormsSwitch::kId, CoopFormsSwitch::kKey);
+    loader.KeepOwn(CoopFormsSwitch::kId, CoopFormsSwitch::kUnlockKey);
+    CHECK(loader.Value(CoopFormsSwitch::kId, CoopFormsSwitch::kUnlockKey) == "all");
+    std::vector<std::string> heard;
+    loader.OnSetting([&](const std::string& id, const std::string& k, const std::string& v) {
+        heard.push_back(id + "." + k + "=" + v);
+    });
+    CHECK(loader.Set(CoopFormsSwitch::kId, CoopFormsSwitch::kUnlockKey, "kills", &problem));
+    CHECK(heard == std::vector<std::string>{std::string(CoopFormsSwitch::kId) + ".unlock=kills"});
+    CHECK_FALSE(loader.RestartNeeded().needed);
+    heard.clear();
+    loader.SetHostValues(std::vector<SharedValue>{{CoopFormsSwitch::kId, CoopFormsSwitch::kUnlockKey, "all"}});
+    CHECK(heard == std::vector<std::string>{std::string(CoopFormsSwitch::kId) + ".unlock=all"});
+    CHECK(loader.Settings(CoopFormsSwitch::kId)[1].locked);
+    CHECK_FALSE(loader.Set(CoopFormsSwitch::kId, CoopFormsSwitch::kUnlockKey, "kills", &problem));
+    heard.clear();
+    loader.SetHostValues(std::nullopt);
+    CHECK(heard == std::vector<std::string>{std::string(CoopFormsSwitch::kId) + ".unlock=kills"});
+    {
+        Loader next(t.root, {nullptr, 2, nullptr, nullptr});
+        next.Start();
+        CHECK(next.Value(CoopFormsSwitch::kId, CoopFormsSwitch::kUnlockKey) == "kills");   // (the own value, saved)
+    }
 }
 
 TEST_CASE("mods: a pinned mod's row is always on (the randomizer's control mod, row 470)") {
