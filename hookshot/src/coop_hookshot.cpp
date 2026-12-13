@@ -1952,6 +1952,9 @@ struct Native {
     CoopChatLog::Intake chat_in;
     CoopChatLog::Log chat_log;
     bool chat_found = false, said_no_chat = false;
+    // P4: the open box's scroll place and the read view (H); the box's state last frame (opened: back to the newest).
+    CoopChatLog::View chat_view;
+    int chat_box_scroll = 0;   // CoopChatBox scroll() last frame
 };
 Native g_native;                             // the game's thread only
 // chat-box-340: the history key (H; LICHII_COOP_HISTORY_KEY: a letter, a digit, F1 to F12 or off, as the chat key):
@@ -2515,12 +2518,15 @@ void NativeStep(void* ctx) {
                                     CoopNativeUi::ScreenShows(game, CoopNativeUi::kGameOverVtable));
     // P3: the chat box open with the log on: its typing line bottom left ("All: hello_", "To Saria: hello_").
     std::optional<CoopChatLog::Row> typing_row;
+    bool log_box = false;   // (P4: the box open with the log on, and its reading place: CoopChatBox scroll())
+    int box_scroll = 0;
     if (log_mode) {
         std::optional<std::tuple<std::string, bool, std::uint8_t>> box;
         {
             std::lock_guard lock(g_box_mutex);
-            if (g_box.open()) box.emplace(g_box.text(), g_box.failed(), g_box.peer());
+            if (g_box.open()) box.emplace(g_box.text(), g_box.failed(), g_box.peer()), box_scroll = g_box.scroll();
         }
+        log_box = box.has_value();
         std::uint8_t peer = box ? std::get<2>(*box) : 0;
         static std::uint64_t peer_checked_ms = 0;
         if (peer != 0 && now >= peer_checked_ms + 500) {   // (the recipient left while we type: back to All, said once)
@@ -2556,16 +2562,63 @@ void NativeStep(void* ctx) {
             if (!std::exchange(said, true)) LOG_INFO(Core, "coop: chat log: typing in the bottom left (CoopChat_00)");
         }
     }
-    if (const bool live = log_mode && g_native.chat_in.Live(now); live || typing_row || g_native.chat_log.open()) {
-        CoopChatLog::State st;
-        st.hidden = live && TalkBlocked(game);   // (a load, a menu, a cutscene or talk, game over: lines kept)
-        const auto rows = live ? CoopChatLog::Plan(g_native.chat_in.lines(), now, st) : std::vector<CoopChatLog::Row>{};
+    // P4: T's open box (the session's history, Up / Down scroll it, backing + scroll mark) and H's read view (the
+    // same without the scroll mark, no key taken: a time only); the passive rows and the read view step aside while
+    // the game's place title or a tip shows in the corner. The open box does not (its player types in it).
+    const bool asked_read = g_replay_ask.exchange(false);
+    if (asked_read && log_mode) {
+        g_native.chat_view.ToggleRead(now);
+        if (g_native.chat_view.Reading(now)) {   // (the lines read now: the "N new messages (H)" count is spent)
+            g_native.missed = 0;
+            CoopChatHistory::Saw(now);
+        }
+    }
+    // Up / Down move the box's place (CoopChatBox scroll(): rows back, never below 0, not bounded above); the view
+    // follows its changes, clamped to the rows there (held Up past the oldest: one Down still moves). 0: the newest
+    // (the box opened, a send).
+    if (log_box) g_native.chat_view.StopRead();   // (T while the read view shows: it does not come back after a send)
+    if (!log_box || box_scroll == 0) {
+        g_native.chat_view.Newest();
+    } else if (box_scroll != g_native.chat_box_scroll) {
+        g_native.chat_view.Scroll(box_scroll - g_native.chat_box_scroll);
+    }
+    g_native.chat_box_scroll = log_box ? box_scroll : 0;
+    const bool reading = log_mode && !log_box && g_native.chat_view.Reading(now);
+    if (const bool live = log_mode && g_native.chat_in.Live(now); live || typing_row || log_box || reading ||
+                                                                          g_native.chat_log.open()) {
         PartyGame party(game, ctx);
         std::vector<std::string> said;
-        g_native.chat_log.Step(party, rows, now, &said, typing_row ? &*typing_row : nullptr);
+        CoopChatLog::State st;
+        st.hidden = (live || reading) && !log_box && TalkBlocked(game);   // (a load, a menu, a cutscene or talk, game over)
+        st.yield = (live || reading) && !log_box && !st.hidden && g_native.chat_log.CornerBusy(party, now, &said);
+        std::vector<CoopChatLog::Row> rows;
+        CoopChatLog::Box box;
+        if (log_box || (reading && !st.hidden && !st.yield)) {
+            std::vector<CoopChatLog::Line> history;   // (every line of the session: notices, private lines both ways)
+            for (const auto& l : CoopHook::ChatHistory()) {
+                CoopChatLog::Line h{l.notice ? CoopI18n::Tr(l.text) : l.text, 0, 0};
+                const auto by_number = l.sender != 0 ? colours.find("P" + std::to_string(l.sender)) : colours.end();
+                if (l.notice) {
+                } else if (by_number != colours.end()) {   // (the sender's number, as the rows: P3)
+                    h.colour = by_number->second;
+                } else if (const auto at = l.text.find(": "); at != std::string::npos) {
+                    if (const auto it = colours.find(std::string_view(l.text).substr(0, at)); it != colours.end()) {
+                        h.colour = it->second;
+                    }
+                }
+                history.push_back(std::move(h));
+            }
+            auto planned = CoopChatLog::PlanBox(history, log_box ? g_native.chat_view.back() : 0, log_box);
+            rows = std::move(planned.first);
+            box = planned.second;
+            if (log_box) g_native.chat_view.Clamp(box.total);
+        } else if (live) {
+            rows = CoopChatLog::Plan(g_native.chat_in.lines(), now, st);
+        }
+        g_native.chat_log.Step(party, rows, box, now, &said, typing_row ? &*typing_row : nullptr);
         for (const auto& l : said) LOG_INFO(Core, "coop: {}", l);
     }
-    if (g_replay_ask.exchange(false) && talk_mode) {   // H: the last chat lines again (the history's, any age)
+    if (asked_read && talk_mode && !log_mode) {   // H: the last chat lines again (the history's, any age)
         std::vector<CoopNativeUi::ChatIn> last;
         const auto history = CoopHook::ChatHistory();
         for (auto it = history.rbegin(); it != history.rend() && last.size() < kReplay; ++it) {
