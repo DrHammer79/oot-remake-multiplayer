@@ -1337,6 +1337,28 @@ class MergeRowsBetweenModsTest(MergeRowsTest):
         mt.undo(self.mods, self.say)
         self.assertEqual(read(self.path(self.HAND, "romfs", "RSDB", AI)), seed)
 
+    def test_a_pack_taken_away_during_the_merge_keeps_the_other_mods_rows_and_says_so(self):
+        """fix-merge-pack-gone-0143 (row 1098): the pack's folder left mods between the plan and the merge (a swap of
+        another window, before the kit's swaps took merge_lock): the table fails for the pack's rows, says the folder went
+        away, and the Character Select mod's rows still reach the winner (they were lost with the pack's)."""
+        from unittest import mock
+        self.both_mods()
+        self.put_rows(PACK, self.pack_rows())
+        real = mt.merge_rows_one
+
+        def gone(root, codec, fname, win_name, win_path, pack_path, *rest):
+            if pack_path and os.path.isdir(self.path(PACK)):
+                shutil.rmtree(self.path(PACK))
+            return real(root, codec, fname, win_name, win_path, pack_path, *rest)
+
+        with mock.patch.object(mt, "merge_rows_one", gone):
+            failed, _ = mt.merge_rows(self.mods, self.romfs, self.say)
+        self.assertEqual(failed, 1)
+        self.assertTrue(any("could not be merged with the puppet pack's rows" in line for line in self.lines), self.lines)
+        self.assertTrue(any("went away during this merge" in line for line in self.lines), self.lines)
+        self.assertEqual(self.heaps(self.HAND), {"Npc_Mido": 1, "Player_Child": 22, "Rando_Item": 5})
+        self.assertFalse(os.path.exists(self.path(self.HAND, mt.ROWS_MARK)))   # (no pack rows: the module keeps no mark)
+
     def test_the_screens_table_has_no_row_id_its_rows_are_keyed_by_name(self):
         """The pack's Title_00 (Common added to its archives) and its CoopMenu_00 row, Character Select's CharacterMenu_00
         row: all in the winner's UIScreen table, in the game's order then added rows, the winner's own rows kept."""
