@@ -131,6 +131,7 @@ std::optional<T> Get(Core::Memory::Memory& memory, std::uint64_t address) {
 std::atomic<std::uint64_t> g_game_set{0};
 std::atomic<std::uint64_t> g_game_sets{0};
 AskedSet g_asked_set;  // RequestSet's time (tests only: the play-test bridge's settime)
+std::atomic<bool> g_test_run{false};  // SetTestRun: the play-test bridge is on
 
 struct Glue {
     bool on = false;
@@ -463,6 +464,7 @@ struct Glue {
         }
         sync.SetEvent(in_event);  // issue 192: no nudge during a cutscene
         sync.SetPaused(paused, now_us);  // row 164 follow-up: a host back from its pause makes up the time
+        sync.SetTestRun(g_test_run.load(std::memory_order_relaxed));  // a player's game ignores a heard test gate
         auto target = sync.Tick(now, host, now_us, send);
         if (sync.GateWanted()) {  // issue 385: a test set's gate (ours or another game's): open ours, set behind it
             const bool open = asked_hold.Holding() ? false : LiftGate(system, main);
@@ -530,6 +532,10 @@ void Frame(Core::System& system, std::uint64_t main_base, coop::host::Session* s
 
 bool RequestSet(std::uint32_t seconds) {
     return g_asked_set.Ask(seconds);
+}
+
+void SetTestRun(bool on) {
+    g_test_run.store(on, std::memory_order_relaxed);
 }
 
 void OnGameSet(std::uint32_t seconds, std::uint32_t mode, std::int32_t days) {

@@ -923,6 +923,8 @@ TEST_CASE("time: a guest's settime opens every game's clock gate and moves every
     a.Tick(36'000, false, 0, send);
     host.Tick(36'000, true, 0, send);
     c.Tick(36'000, false, 0, send);
+    host.SetTestRun(true);  // the play-test bridge is on in every game of this run
+    c.SetTestRun(true);
     CHECK_FALSE(host.GateWanted());
     a.TestGateOpened();  // the asked set opened A's gate
     a.GameSet(0);        // and set A's clock to midnight through the game's own function
@@ -964,6 +966,7 @@ TEST_CASE("time: a guest who joins after a settime opens its gate and takes the 
     const auto word = Sent(send);
     REQUIRE(word.size() == 1);
     Sync late;  // its clock pinned to day by the gate
+    late.SetTestRun(true);
     std::vector<proto::Message> late_send;
     late.Tick(36'000, false, 0, late_send);
     auto relayed = word[0];
@@ -975,6 +978,7 @@ TEST_CASE("time: a guest who joins after a settime opens its gate and takes the 
 
 TEST_CASE("time: a heard test gate is forgotten on Reset, our own is kept (issue 385)") {
     Sync guest;
+    guest.SetTestRun(true);
     std::vector<proto::Message> send;
     guest.Tick(36'000, false, 0, send);
     proto::TimeOfDay heard{};
@@ -1001,6 +1005,7 @@ TEST_CASE("time: a guest's settime just after its load reaches the host (issue 3
     // guest's reload jump and never sent, so host A stayed day.
     Sync b;
     Sync host;
+    host.SetTestRun(true);
     std::vector<proto::Message> send;
     host.Tick(21'600, true, 0, send);
     b.Tick(21'600, false, 0, send);
@@ -1037,6 +1042,7 @@ TEST_CASE("time: a guest's settime just after its load reaches the host (issue 3
 
 TEST_CASE("time: a host held by its clock gate takes a guest's settime jump (PR #385 on clock-gate)") {
     Sync host;
+    host.SetTestRun(true);
     host.SetGateMayHold(true);
     std::vector<proto::Message> send;
     host.Tick(6 * 3600, true, 0, send);
@@ -1050,6 +1056,7 @@ TEST_CASE("time: a host held by its clock gate takes a guest's settime jump (PR 
     CHECK(host.GateWanted());
     // A guest held to that host's word takes it too.
     Sync other;
+    other.SetTestRun(true);
     send.clear();
     other.Tick(6 * 3600, false, 0, send);
     proto::TimeOfDay held_word{};
@@ -1075,4 +1082,50 @@ TEST_CASE("time: while our clock cannot be read only the newest jump waits (PR #
     CHECK_FALSE(guest.Tick(std::nullopt, false, 250 * kMs, send));
     guest.Receive(From(2, 50'000, true));  // a jump after the load still gets in
     CHECK(guest.Tick(36'000, false, 500 * kMs, send) == std::optional<std::uint32_t>(50'000));
+    // The waiting jump alone: the newest of the load's jumps (7200, not 3600), no plain word, on the first read.
+    Sync b;
+    b.Tick(36'000, false, 0, send);
+    b.Receive(From(2, 3'600, true));
+    b.Receive(From(2, 7'200, true));
+    for (int i = 0; i < 300; ++i) b.Receive(From(1, 36'002));
+    CHECK_FALSE(b.Tick(std::nullopt, false, 250 * kMs, send));
+    CHECK_FALSE(b.Tick(std::nullopt, false, 500 * kMs, send));  // a second tick of the same load keeps it
+    CHECK(b.Tick(36'000, false, 750 * kMs, send) == std::optional<std::uint32_t>(7'200));
+    CHECK_FALSE(b.Tick(36'010, false, 1'000 * kMs, send));  // taken once
+}
+
+TEST_CASE("time: a player's game (no test run) ignores a heard test gate (PR #385 review 2)") {
+    std::vector<proto::Message> send;
+    proto::TimeOfDay settime{};
+    settime.player_number = 2;
+    settime.seconds = 0;
+    settime.flags = proto::time_of_day::jump | proto::time_of_day::test_gate;
+    // A plain guest: the jump is taken as any jump, but its gate is never opened (no save flag written).
+    Sync guest;
+    guest.Tick(36'000, false, 0, send);
+    guest.Receive(settime);
+    CHECK(guest.Tick(36'000, false, 250 * kMs, send) == std::optional<std::uint32_t>(0));
+    CHECK_FALSE(guest.GateWanted());
+    // Heard while loading: still ignored.
+    guest.Receive(settime);
+    guest.Tick(std::nullopt, false, 500 * kMs, send);
+    CHECK_FALSE(guest.GateWanted());
+    // A plain host held by its clock gate takes no jump, test gate or not, and its words carry no bit.
+    Sync host;
+    host.SetGateMayHold(true);
+    host.Tick(6 * 3600, true, 0, send);
+    host.Tick(6 * 3600, true, 1000 * kMs, send);
+    host.Tick(6 * 3600, true, 3500 * kMs, send);
+    REQUIRE(host.Held());
+    host.Receive(settime);
+    CHECK_FALSE(host.Tick(6 * 3600, true, 3750 * kMs, send));
+    CHECK_FALSE(host.GateWanted());
+    send.clear();
+    host.Tick(6 * 3600, true, 5000 * kMs, send);
+    for (const auto& w : Sent(send)) CHECK((w.flags & proto::time_of_day::test_gate) == 0);
+    // The same host in a test run takes it and opens its gate.
+    host.SetTestRun(true);
+    host.Receive(settime);
+    CHECK(host.Tick(6 * 3600, true, 5250 * kMs, send) == std::optional<std::uint32_t>(0));
+    CHECK(host.GateWanted());
 }
