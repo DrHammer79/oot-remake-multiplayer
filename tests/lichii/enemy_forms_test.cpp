@@ -661,6 +661,18 @@ TEST_CASE("design-form-buttons-0143 R6: the chat box with text unarms the forms 
     CHECK(StickArmed(w));
 }
 
+TEST_CASE("design-form-buttons-0143 R3: the revive hold counting unarms the forms button, plain Link and in a form") {
+    ArmWorld w;
+    w.switch_on = w.form_in_pack = w.in_play = true;
+    REQUIRE(StickArmed(w));
+    w.reviving = true;
+    CHECK_FALSE(StickArmed(w));
+    w.form_on = true;
+    CHECK_FALSE(StickArmed(w));
+    w.reviving = false;
+    CHECK(StickArmed(w));
+}
+
 TEST_CASE("enemy forms: the forms button is watched only while a form could start or is on") {
     ArmWorld w;
     w.form_in_pack = true;
