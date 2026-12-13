@@ -3626,3 +3626,103 @@ TEST_CASE("rando: a switch plan the rows cannot take is made once, then the work
     const std::vector<CoopMods::Row> first_on{RowNamed("randomizer-OFF", false), RowNamed("randomizer-S1", true)};
     CHECK(Decide({true, "S1", "default"}, built, first_on).what == Plan::Do::nothing);
 }
+
+TEST_CASE("rando: rc-0143 owner state - the pack's table wins, the seed stamped with its live table: never held (fix-puppets-not-shown-0143)") {
+    // rc-0143-2, local co-op, seed 6CERVT2Y: the seed's coop-tables.txt is a TablesStamp naming the puppet pack's LIVE size
+    // table (as dev stamped it before the 0.14.2 merge), the pack is indexed after the seed (its table wins) and the start
+    // merge rewrites the pack's table at each boot. Every start held the pack, made the seed again and said RESTART.
+    World w;
+    const fs::path pack = w.mods / "contents" / "0400486024DEC000" / "coop-puppet";
+    {   // Run 1: the seed is built.
+        CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
+        loader.Start();
+        Rando rando(loader, w.Hooks());
+        rando.Start();
+        w.Settings(loader);
+        REQUIRE(loader.Set(kFolder, "seed", "OWNER1"));
+        REQUIRE(loader.Set(kFolder, "on", "1"));
+        rando.Wait();
+        REQUIRE(w.runs.size() == 2);
+    }
+    // The pack is indexed after the seed at every start below (its table wins). Game B's pack table, stamped into the one seed folder both local profiles share (hard-linked).
+    Put(pack / kTable, "puppet table of game B");
+    const std::vector<CoopMods::Row> none;
+    const std::string stamp_b = TablesStamp(w.mods, OtherSizeTables(w.mods, none));
+    Put(w.mods / "randomizer-OWNER1" / kTablesFile, stamp_b);
+    const auto start = [&](unsigned long pid, const std::string& table) {
+        Put(pack / kTable, table);   // (what this boot's start merge wrote: other bytes each time)
+        PlaysInOrder(w, {"randomizer-OWNER1", kPackFolder}, static_cast<int>(pid));   // (each boot writes its own)
+        CoopMods::Loader loader(w.mods, {nullptr, pid, nullptr, nullptr});
+        loader.Start();
+        std::mutex log_mutex;
+        std::vector<std::string> log;
+        Rando::Hooks hooks = w.Hooks();
+        hooks.log = [&](const std::string& l) {
+            const std::lock_guard lock(log_mutex);
+            log.push_back(l);
+        };
+        Rando rando(loader, hooks);
+        rando.Start();
+        rando.Wait();
+        INFO("pack table: " << table);
+        CHECK_FALSE(rando.HoldPack());
+        CHECK_FALSE(rando.Building());
+        CHECK(w.runs.size() == 2);   // (nothing made again)
+        for (const std::string& l : rando.TakeLines()) CHECK(l.find("RESTART") == std::string::npos);
+        const std::lock_guard lock(log_mutex);
+        for (const std::string& l : log) {
+            CHECK(l.find("co-op puppets wait until it is checked") == std::string::npos);
+            CHECK(l.find("is made again") == std::string::npos);
+        }
+        // Decide with what TablesFor hands it for a seed whose table loses (none): nothing to refresh.
+        const std::vector<CoopMods::Row> rows = loader.Rows();
+        CHECK(Decide({true, "OWNER1", "default"}, Scan(w.mods), rows, std::nullopt,
+                     MergeInputs(w.mods, OtherSizeTables(w.mods, rows)))
+                  .what == Plan::Do::nothing);
+    };
+    // Game A (its own pack table, not the one stamped), started twice with the table rewritten between: never held.
+    start(2, "puppet table of game A, merge 1");
+    start(3, "puppet table of game A, merge 2 (28 made larger)");
+    // Game B: the same seed stamp beside its own table, and after its merge rewrote it.
+    start(4, "puppet table of game B");
+    start(5, "puppet table of game B, rewritten");
+}
+
+TEST_CASE("rando: solo - no randomizer, or a randomizer seed with no session: no hold, no restart line (fix-puppets-not-shown-0143)") {
+    World w;
+    Put(w.mods / "contents" / "0400486024DEC000" / "coop-puppet" / kTable, "puppet");
+    {   // No randomizer at all.
+        CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
+        loader.Start();
+        Rando rando(loader, w.Hooks());
+        rando.Start();
+        rando.Wait();
+        CHECK_FALSE(rando.HoldPack());
+        CHECK(w.runs.empty());
+        for (const std::string& l : rando.TakeLines()) CHECK(l.find("RESTART") == std::string::npos);
+    }
+    {   // The randomizer on, a seed built, no Host/Join anywhere.
+        CoopMods::Loader loader(w.mods, {nullptr, 2, nullptr, nullptr});
+        loader.Start();
+        Rando rando(loader, w.Hooks());
+        rando.Start();
+        w.Settings(loader);
+        REQUIRE(loader.Set(kFolder, "seed", "SOLO1"));
+        REQUIRE(loader.Set(kFolder, "on", "1"));
+        rando.Wait();
+        REQUIRE(w.runs.size() == 2);
+        CHECK_FALSE(rando.HoldPack());
+    }
+    PlaysInOrder(w, {"randomizer-SOLO1", kPackFolder}, 3);
+    Put(w.mods / "contents" / "0400486024DEC000" / "coop-puppet" / kTable, "puppet raised by this start");
+    {   // The next start of the same solo game: the seed plays, the pack's table was rewritten.
+        CoopMods::Loader loader(w.mods, {nullptr, 3, nullptr, nullptr});
+        loader.Start();
+        Rando rando(loader, w.Hooks());
+        rando.Start();
+        rando.Wait();
+        CHECK_FALSE(rando.HoldPack());
+        CHECK(w.runs.size() == 2);
+        for (const std::string& l : rando.TakeLines()) CHECK(l.find("RESTART") == std::string::npos);
+    }
+}
