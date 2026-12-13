@@ -467,6 +467,18 @@ foreach ($c in @(@('v0.14.1', $true), @('v0.14.1-rc2', $true), @('Squadala kit v
     Check ((Test-ProblemReleaseVersion $c[0]) -eq $c[1]) "version '$($c[0])' sends by itself: $($c[1])"
 }
 
+# filter-21: seen lines alone queue nothing; beside a new crash record they are sent with it (a kit of its own)
+$kit9 = Join-Path $tmp 'kit9'
+$game = Join-Path $tmp 'game9'
+New-Item -ItemType Directory -Path (Join-Path $kit9 'logs'), (Join-Path $kit9 'scripts'), (Join-Path $game 'bug-reports\pending') -Force | Out-Null
+[void](Set-ProblemSendChoice $kit9 $true)
+$seen1 = New-Log 'longshot_log.4.txt' '44444444444444444444444444444444' @('[hos host] coop: seen: p2 shown')
+Check ($null -eq (Add-ProblemSendReport $kit9 'kit: x' @($seen1) @($game) 'Testuser' 'TESTPC-01')) 'seen lines only: nothing queued'
+$seen2 = New-Log 'longshot_log.5.txt' '55555555555555555555555555555555' @('[hos host] coop: seen: p3 shown')
+[System.IO.File]::WriteAllText((Join-Path $game 'bug-reports\pending\crash-20261121T190500Z-1234-2.txt'), "Exception`r`n")
+$f9 = Read-ZipText (Add-ProblemSendReport $kit9 'kit: x' @($seen2) @($game) 'Testuser' 'TESTPC-01')
+Check ($f9['crash-record-1.txt'] -and $f9['problem-report.txt'] -match 'seen 1x \[hos host\] coop: seen: p3 shown') 'seen lines go with a new crash record'
+
 Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 if ($failed) { Write-Host "$failed check(s) failed"; exit 1 }
 Write-Host 'all problem-send checks passed'

@@ -568,11 +568,43 @@ class Kit(unittest.TestCase):
         self.assertIsNone(self.add([log]))
 
     def test_seen_lines_tally_filter10(self):
-        log = self.log("longshot_log.7.txt", "7" * 32, ["[hos host] coop: seen: p2 hidden (other area)",
+        log = self.log("longshot_log.7.txt", "7" * 32, ["[hos host] coop: flags: could not apply a flag", "[hos host] coop: seen: p2 hidden (other area)",
                        "[hos host] coop: seen: p3 hidden (other area)", "[hos host] coop: seen: web Obj_Web burned"])
         rep = pr.new_report([log], pr.read_report_state(self.kit.report_state), self.kit.logs, "", USER, PC)
-        self.assertIn("2x ", rep[2].split("coop: seen: p2 hidden")[0].splitlines()[-1] + "2x ")
+        self.assertIn("seen 2x [hos host] coop: seen: p2 hidden", rep[2])
+        self.assertEqual(rep[1], 1)
+
+    def test_seen_lines_are_context_filter21(self):
+        here = Path(__file__).resolve().parent
+        fx = (here / "problem_report_seen_fixture.txt").read_text(encoding="utf-8").splitlines()
+        want = (here / "problem_report_seen_expected.txt").read_text(encoding="utf-8").splitlines()
+        problems = ["[hos host] coop: save: could not write slot_01", "[hos host] coop: boss: could not hand Gohma over"]
+
+        def report(name, run_id, lines):
+            state = pr.read_report_state(self.root / (name + ".json"))
+            return pr.new_report([self.log(name, run_id, lines)], state, self.kit.logs, "", USER, PC)
+
+        self.assertIsNone(report("fx_seen.txt", "a1" * 16, fx))
+        rep = report("fx_both.txt", "a2" * 16, fx + problems)
+        text = rep[2].split("\r\n")
         self.assertEqual(rep[1], 2)
+        self.assertEqual(text[0], "Squadala! problem report: 2 new problem(s) from 1 session(s), 5 seen kind(s)")
+        self.assertEqual([l for l in text if re.match(r"(seen )?\d+x ", l)], want)
+        many = [f"[hos host] coop: seen: web Obj_{chr(65 + i // 26)}{chr(65 + i % 26)} burned" for i in range(45)]
+        rep = report("fx_many.txt", "a3" * 16, many + problems[:1])
+        self.assertEqual(rep[1], 1)
+        self.assertTrue(rep[2].split("\r\n")[0].endswith(", 40 seen kind(s)"))
+
+    def test_seen_lines_go_with_a_crash_record_filter21(self):
+        pr.set_choice(self.kit, True)
+        log = self.log("longshot_log.2.txt", "2" * 32, ["[hos host] coop: seen: p2 shown"])
+        self.assertIsNone(self.add([log]))
+        self.assertEqual(list(self.kit.send_dir.glob("*.zip")), [])
+        log = self.log("longshot_log.3.txt", "3" * 32, ["[hos host] coop: seen: p3 shown"])
+        (self.game / "bug-reports" / "pending" / "crash-20261121T190000Z-12-1.txt").write_text("Exception\n")
+        files = zip_text(self.add([log]))
+        self.assertEqual(sorted(files), ["crash-record-1.txt", "problem-report.txt"])
+        self.assertIn("seen 1x [hos host] coop: seen: p3 shown", files["problem-report.txt"])
 
     def test_context_pair_routine_filter13(self):
         ctx = "[hos sead::MainThread] warning: coop: the game was not started with Start Squadala (the kit's start file): the title and the chat say so"
