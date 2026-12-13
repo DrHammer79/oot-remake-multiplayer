@@ -31,6 +31,12 @@ constexpr bool ReviveButton(bool b, bool strip_open) {
     return b && !strip_open;
 }
 
+// R5b: LICHII_COOP_VOICE_PAD naming the forms button (`opener_bit`, CoopEnemyForms::OpenerBit) while the forms are
+// on: push to talk is the key only (one log line, CoopVoice's frame). The pad button the voice reads, or 0.
+constexpr std::uint64_t VoicePadBit(std::uint64_t pad, std::uint64_t opener_bit, bool forms_on) {
+    return forms_on && pad == opener_bit ? 0 : pad;
+}
+
 // The claims. A claim not refreshed within kFreshMs reads false (a frame that stopped running, co-op ended).
 inline constexpr std::uint64_t kFreshMs = 250;
 
