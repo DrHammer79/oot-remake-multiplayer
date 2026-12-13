@@ -1,6 +1,7 @@
 // Tests for moving platforms in step (lichii/hook/coop_platforms.cpp).
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <map>
@@ -8,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "coop_mover_probe.h"
 #include "coop_platforms.h"
 
 using namespace CoopPlatforms;
@@ -1097,4 +1099,124 @@ TEST_CASE("platforms: the other game follows the owner's wave-node phase into th
     CHECK(b.sync.Writes() > 0);  // each write's key is checked in Game::Tick
     CHECK(a.sync.Writes() == 0);
     CHECK(DriftSeconds(b.clock, a.clock, a.rate, kTwoPi) < PlatformSync::kDriftS + 0.05f);
+}
+
+
+namespace {
+// A spike's ExecuteRailMove node, reached from its actor as an AI node is (actor > AI component > graph's nodes): its
+// [+8] the graph instance, [[+8] + 8] + 0x1f0 the actor.
+struct AiNodeWorld {
+    Memory m;
+    std::uint64_t component = 0x0000021000010000ull;
+    std::uint64_t list = 0x0000021000020000ull;
+    std::uint64_t node = 0x0000021000030000ull;
+    std::uint64_t other = 0x0000021000040000ull;  // another spike's node, met first
+    std::uint64_t graph = 0x0000021000050000ull;
+    std::uint64_t mid = 0x0000021000060000ull;
+    std::uint64_t other_graph = 0x0000021000070000ull;
+    std::uint64_t other_mid = 0x0000021000080000ull;
+    explicit AiNodeWorld(std::uint64_t vtable) {
+        m.words[kActor + 0x48] = component;
+        m.words[component + 0x30] = list;
+        m.words[list + 0x8] = other;
+        m.words[list + 0x10] = node;
+        m.words[other] = kMain + vtable;
+        m.words[other + 8] = other_graph;
+        m.words[other_graph + 8] = other_mid;
+        m.words[other_mid + 0x1f0] = 0x0000021000009000ull;
+        m.words[node] = kMain + vtable;
+        m.words[node + 8] = graph;
+        m.words[graph + 8] = mid;
+        m.words[mid + 0x1f0] = kActor;
+    }
+    void SetFloat(std::uint64_t at, float v) {
+        std::uint32_t bits = 0;
+        std::memcpy(&bits, &v, 4);
+        std::uint64_t& w = m.words[node + (at & ~std::uint64_t{7})];
+        if ((at & 7) == 0) {
+            w = (w & 0xffffffff00000000ull) | bits;
+        } else {
+            w = (w & 0xffffffffull) | (static_cast<std::uint64_t>(bits) << 32);
+        }
+    }
+};
+}  // namespace
+
+TEST_CASE("platforms: design-looping-movers-phase-0143 P0: an AI node is found from its actor by its class") {
+    AiNodeWorld w(CoopMoverProbe::kRailMoveVtable);
+    const GroundNode::ReadWord read = [&w](std::uint64_t a) { return w.m(a); };
+    const auto hit = GroundNode::Find(read, kActor, kMain, nullptr, CoopMoverProbe::kRailMoveVtable);
+    REQUIRE(hit);
+    CHECK(hit->node == w.node);  // not the other spike's
+    CHECK(hit->region == GroundNode::kRegionAiNode);
+    CHECK(GroundNode::IsAiNodeOf(read, w.node, kActor, kMain, CoopMoverProbe::kRailMoveVtable));
+    CHECK_FALSE(GroundNode::IsAiNodeOf(read, w.other, kActor, kMain, CoopMoverProbe::kRailMoveVtable));
+    CHECK_FALSE(GroundNode::IsAiNodeOf(read, w.node, kActor, kMain, CoopMoverProbe::kRockSpawnVtable));
+    CHECK_FALSE(GroundNode::Find(read, kActor, kMain));  // the GroundControl search never takes it
+    CHECK_FALSE(GroundNode::Find(read, kActor, kMain, nullptr, CoopMoverProbe::kRockSpawnVtable));
+}
+
+TEST_CASE("platforms: design-looping-movers-phase-0143 P0: the spike probe finds the node, its stepping words and a turn") {
+    AiNodeWorld w(CoopMoverProbe::kRailMoveVtable);
+    const GroundNode::ReadWord read = [&w](std::uint64_t a) { return w.m(a); };
+    CoopMoverProbe::Probe probe;
+    const std::vector<CoopMoverProbe::Actor> actors{{kActor, "Obj_MoveSpike_A_01", 0x1234}};
+    std::vector<std::string> lines;
+    float progress = 0.0f;
+    float way = 1.0f;
+    std::uint64_t now = 1'000'000;
+    for (int look = 0; look < 80; ++look, now += CoopMoverProbe::kLookEveryUs) {
+        progress += way * 0.05f;  // a rail progress word stepping steadily
+        if (progress >= 0.6f) {
+            way = -1.0f;  // the spike turns
+        }
+        w.SetFloat(0x84, progress);
+        w.SetFloat(0x90, 3.0f);  // a word that stands still
+        for (auto& l : probe.Look(read, kMain, "IceCavern", now, actors)) {
+            lines.push_back(std::move(l));
+        }
+    }
+    const auto has = [&lines](const char* what) {
+        return std::any_of(lines.begin(), lines.end(), [what](const std::string& l) { return l.find(what) != std::string::npos; });
+    };
+    CHECK(has("Obj_MoveSpike_A_01 0000000000001234: its ExecuteRailMove node at 0x21000030000"));
+    CHECK(has("stepping (a guess, watched): +0x84"));
+    CHECK(has("turn at +0x84"));
+    CHECK_FALSE(has("+0x90"));
+    CHECK(lines.size() <= CoopMoverProbe::kLinesPerKind);
+    // Writes nothing: the node's words are only the ones this test put there.
+    CHECK(w.m.words.size() == AiNodeWorld(CoopMoverProbe::kRailMoveVtable).m.words.size() + 2);
+}
+
+TEST_CASE("platforms: design-looping-movers-phase-0143 P0: the rock spawner's timer wraps, rocks made, 8 lines at most") {
+    AiNodeWorld w(CoopMoverProbe::kRockSpawnVtable);
+    const GroundNode::ReadWord read = [&w](std::uint64_t a) { return w.m(a); };
+    CoopMoverProbe::Probe probe;
+    std::vector<CoopMoverProbe::Actor> actors{{kActor, "RollingRockSpawnActor_DeathMountainTrail", 0x77}};
+    std::vector<std::string> lines;
+    float timer = 0.0f;
+    std::uint64_t now = 1'000'000;
+    int made = 0;
+    for (int look = 0; look < 400; ++look, now += CoopMoverProbe::kLookEveryUs) {
+        timer += 15.0f;  // 15 frames a look
+        if (timer >= 450.0f) {
+            timer = 0.0f;  // 7.5 s: a rock
+            actors.push_back({0x0000021000100000ull + 0x1000ull * static_cast<std::uint64_t>(++made), "Obj_RollingRock_A_02", 0});
+        }
+        w.SetFloat(0x40, timer);
+        for (auto& l : probe.Look(read, kMain, "DeathMountainTrail", now, actors)) {
+            lines.push_back(std::move(l));
+        }
+    }
+    const auto count = [&lines](const char* what) {
+        return std::count_if(lines.begin(), lines.end(), [what](const std::string& l) { return l.find(what) != std::string::npos; });
+    };
+    CHECK(count("its ExecuteRollingRockSpawnActorControl node") == 1);
+    CHECK(count("+0x40 wraps") >= 2);
+    CHECK(count("7.50 s since its last wrap") >= 1);
+    CHECK(count("rock made: Obj_RollingRock_A_02, 7.50 s since the last") >= 1);
+    CHECK(lines.size() == CoopMoverProbe::kLinesPerKind);  // the cap, then quiet
+    CHECK(probe.Full() == false);  // (the spike kind has none here)
+    // A new scene starts the count again.
+    CHECK_FALSE(probe.Look(read, kMain, "Other", now + 1'000'000, {}).size() > 0);
 }

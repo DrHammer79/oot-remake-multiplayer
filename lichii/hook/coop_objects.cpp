@@ -170,6 +170,7 @@
 #include "coop_logic_probe.h"
 #include "coop_logic_set.h"  // row 362: kInputType
 #include "coop_move_probe.h"
+#include "coop_mover_probe.h"
 #include "coop_sensor_claim.h"
 #include "coop_platforms.h"
 #include "coop_counters.h"
@@ -4381,6 +4382,10 @@ public:
     static constexpr u8 kSwitchAway = coop::protocol::status::paused | coop::protocol::status::loading;
     std::set<u8> switch_away_;
     std::set<u64> counter_nodes_;  // the platform nodes the ring named, while their actor is here
+    std::size_t counter_probe_lines_ = 0;  // design-looping-movers-phase-0143 P0: probe lines this scene
+    std::set<u64> counter_probe_said_;     // (node, length) pairs and plain nodes already in a probe line
+    CoopMoverProbe::Probe mover_probe_;    // P0 lines 3 and 4 (coop_mover_probe.h)
+    u64 mover_probe_due_us_ = 0;
     // Each counter node's placement in the room table, found once a scene (Counters).
     std::unordered_map<u64, const CoopRoomObjects::Placement*> counter_places_;
     CoopCounters::OtherNodes counter_others_;  // nodes of other actors (not Obj_), not read every look
@@ -5495,19 +5500,27 @@ private:
         }
         if (scene != counter_scene_) {
             counter_scene_ = scene;  // a new scene: its actors are new
+            counter_probe_lines_ = 0;
+            counter_probe_said_.clear();
             counter_places_.clear();
             counter_nodes_.clear();
             counter_others_.Clear();
         }
         counter_others_.Keep([this](std::uint64_t actor) { return names_.contains(actor); });
-        const auto actor_of = [&](u64 node, u64* graph_out) -> u64 {
+        // design-looping-movers-phase-0143: every ExecuteGenericCounter* class (CoopCounters::kCounterClasses), not
+        // only the plain one: the Fire Temple floor's waits are ExecuteGenericCounterByPlug nodes, which this read
+        // used to resolve to actor 0 and throw away.
+        const auto actor_of = [&](u64 node, u64* graph_out, const CoopCounters::CounterClass** class_out = nullptr) -> u64 {
             const u64 vtable = r.Get<u64>(node).value_or(0);
-            const u64 graph = vtable == main_ + CoopCounters::kNodeVtable
-                                  ? r.Get<u64>(node + CoopCounters::kNodeGraph).value_or(0)
-                                  : 0;
+            const CoopCounters::CounterClass* cls =
+                vtable > main_ ? CoopCounters::ClassOf(vtable - main_) : nullptr;
+            const u64 graph = cls != nullptr ? r.Get<u64>(node + CoopCounters::kNodeGraph).value_or(0) : 0;
             const u64 mid = graph ? r.Get<u64>(graph + CoopCounters::kGraphOwner).value_or(0) : 0;
             if (graph_out != nullptr) {
                 *graph_out = graph;
+            }
+            if (class_out != nullptr) {
+                *class_out = cls;
             }
             return mid ? r.Get<u64>(mid + CoopCounters::kOwnerActor).value_or(0) : 0;
         };
@@ -5547,7 +5560,8 @@ private:
         for (auto it = counter_nodes_.begin(); it != counter_nodes_.end();) {
             const u64 node = *it;
             u64 graph = 0;
-            const u64 actor = actor_of(node, &graph);
+            const CoopCounters::CounterClass* cls = nullptr;
+            const u64 actor = actor_of(node, &graph, &cls);
             const auto known = actor ? names_.find(actor) : names_.end();
             if (known == names_.end()) {
                 counter_places_.erase(node);  // review M2: a reused address must not keep another lift's placement
@@ -5562,14 +5576,32 @@ private:
                 it = counter_nodes_.erase(it);
                 continue;
             }
-            ++it;
             CoopCounters::Seen s;
             s.node = node;
             s.owner_name = known->second.first;
             s.owner_hash = known->second.second;
             s.remaining = r.Get<float>(node + CoopCounters::kNodeRemaining).value_or(0.0f);
             s.duration = r.Get<float>(node + CoopCounters::kNodeDuration).value_or(0.0f);
-            s.key = CoopCounters::KeyOf(s.owner_hash, s.duration, node, graph);
+            if (cls == nullptr || !cls->lined_up) {
+                // A counter class only the probe names (CoopCounters::kCounterClasses): one line, then left alone.
+                std::array<float, 3> at{};
+                for (std::size_t i = 0; i < 3; ++i) {
+                    at[i] = r.Get<float>(actor + kActorPosition + 4 * i).value_or(0.0f);
+                }
+                if (cls != nullptr && counter_probe_lines_ < CoopCounters::kProbeLines) {
+                    ++counter_probe_lines_;
+                    LOG_INFO(Core, "coop: counters: probe: {}",
+                             CoopCounters::ProbeLine(cls->name, s.owner_name, s.owner_hash, s.duration, s.remaining,
+                                                     at, -1.0f));
+                }
+                counter_others_.Add(node, actor);
+                counter_places_.erase(node);
+                it = counter_nodes_.erase(it);
+                continue;
+            }
+            ++it;
+            // A by-plug node times both waits (90 / 60 frames on the Fire Temple floor): one key for both.
+            s.key = CoopCounters::KeyOf(s.owner_hash, CoopCounters::KeyLength(cls, s.duration), node, graph);
             // Which wait it is at, and whether its own logic moves it (report 138's review): from its placement in
             // the room table, the same in every game. The placement is found once per node (kept for the scene),
             // by its horizontal place: a lift moves up and down, and Dodongo's three are 15 m apart, so its height
@@ -5605,6 +5637,21 @@ private:
                 s.driven = CoopRoomObjects::PlayerDriven(p->why);
                 s.switched = !p->why.empty() && !s.driven;
             }
+            // Phase 0 (log only, at most kProbeLines a scene): a node of a class other than the plain one, at each
+            // length it is seen with (the Fire floor: 90 at home, 60 at the far end), and a plain one of an Obj_
+            // with no placement (the hookshot float floor).
+            if (counter_probe_lines_ < CoopCounters::kProbeLines &&
+                (cls->vtable != CoopCounters::kNodeVtable || placed->second == nullptr)) {
+                u32 length_bits = 0;
+                std::memcpy(&length_bits, &s.duration, 4);
+                if (counter_probe_said_.insert(node ^ (static_cast<u64>(length_bits) << 32)).second &&
+                    (cls->vtable != CoopCounters::kNodeVtable || counter_probe_said_.insert(node).second)) {
+                    ++counter_probe_lines_;
+                    LOG_INFO(Core, "coop: counters: probe: {}",
+                             CoopCounters::ProbeLine(cls->name, s.owner_name, s.owner_hash, s.duration, s.remaining,
+                                                     at, s.home_m));
+                }
+            }
             seen.push_back(std::move(s));
         }
         // What the ring caught, every 10 s while a platform counter is near
@@ -5625,6 +5672,21 @@ private:
                      counters_.LoopingOwners().size(), platforms);
             ring_starts_ = 0;
             ring_overruns_ = 0;
+        }
+        // design-looping-movers-phase-0143 P0 lines 3 and 4 (log only, coop_mover_probe.h): the spikes' rail nodes and
+        // the rock spawners' nodes, their stepping words, turns and wraps, and the rocks made.
+        if (!mover_probe_.Full() && server_now_us >= mover_probe_due_us_) {
+            mover_probe_due_us_ = server_now_us + CoopMoverProbe::kLookEveryUs;
+            std::vector<CoopMoverProbe::Actor> movers;
+            for (const auto& [address, named] : names_) {
+                if (CoopMoverProbe::KindOf(named.first) || CoopMoverProbe::IsRock(named.first)) {
+                    movers.push_back({address, named.first, named.second});
+                }
+            }
+            for (const std::string& line : mover_probe_.Look([&r](u64 a) { return r.Get<u64>(a); }, main_, scene,
+                                                             server_now_us, movers)) {
+                LOG_INFO(Core, "coop: platforms: probe: {}", line);
+            }
         }
         CoopCounters::CounterSync::Out out;
         counters_.Tick(scene, self, server_now_us, seen, platforms_mode_ == 2, out, counter_away_);
