@@ -429,6 +429,7 @@ check 'add: too little free memory for the one new game: it still starts, the li
 mem() { KIT_MEMINFO=$1 bash -c '. "$1/scripts/lib.sh"; kit_memory_warn "$2"' _ "$src" "$2" 2>&1; }
 check 'memory: enough for 1 game (MemAvailable + SwapFree), nothing said' test -z "$(printf 'MemAvailable: 9437184 kB\nSwapFree: 1048576 kB\n' >"$tmp/mi"; mem "$tmp/mi" 1)"
 check 'memory: short for 4 games, one line' test "$(mem "$tmp/meminfo-short" 4)" = 'Note: Not enough free memory for 4 games (about 40 GB needed, 9 GB free: RAM + swap). The game may close: close other programs, or make the swap file larger.'
+check 'memory: a restart from the game says nothing' test -z "$(SQUADALA_RESTART=1 mem "$tmp/meminfo-short" 4)"
 check 'memory: no meminfo, nothing said and no error' test -z "$(mem "$tmp/none" 4)"
 add XDG_CURRENT_DESKTOP=gamescope -- --players 3
 check 'add: Steam Deck Game Mode: nothing started, the Desktop Mode line as the problem' bash -c '

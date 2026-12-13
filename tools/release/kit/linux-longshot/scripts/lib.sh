@@ -34,7 +34,8 @@ kit_memory_problem() {   # N
     ((n > 1)) || games='1 game'
     say "Not enough free memory for $games (about $((n * KIT_GAME_GB)) GB needed, $free GB free: RAM + swap). The game may close: close other programs, or make the swap file larger."
 }
-kit_memory_warn() {   # N
+kit_memory_warn() {   # N; not at a restart from the game's menu (as play.ps1)
+    [[ -z ${SQUADALA_RESTART-} ]] || return 0
     local line
     line=$(kit_memory_problem "$1")
     [[ -z $line ]] || warn "$line"

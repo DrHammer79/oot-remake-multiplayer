@@ -5,11 +5,9 @@
 # What one game takes (docs/play-lan.md: "Each copy takes about 10 GB of RAM").
 $script:KitGameMemoryGB = 10
 
-# The memory Windows can still give out now (commit limit less what is in use: RAM + page file), in bytes;
-# $null when it cannot be read. GlobalMemoryStatusEx without Add-Type or WMI (either adds up to a second to a start).
-# KIT_FREE_MEMORY_GB: tests.
-function Get-KitFreeMemory {
-    if ($env:KIT_FREE_MEMORY_GB) { return [double]$env:KIT_FREE_MEMORY_GB * 1GB }
+# Windows' memory now, in bytes: @{ Ram; Limit (commit limit: RAM + page file); Free (of that limit) }; $null when it
+# cannot be read. GlobalMemoryStatusEx without Add-Type or WMI (either adds up to a second to a start).
+function Get-KitMemoryStatus {
     $block = [IntPtr]::Zero
     try {
         if (-not $global:KitMemoryType) {
@@ -19,15 +17,34 @@ function Get-KitFreeMemory {
             $method.SetImplementationFlags('PreserveSig')
             $global:KitMemoryType = $type.CreateType()
         }
-        $block = [System.Runtime.InteropServices.Marshal]::AllocHGlobal(64)   # (MEMORYSTATUSEX; ullAvailPageFile at 32)
+        $block = [System.Runtime.InteropServices.Marshal]::AllocHGlobal(64)   # (MEMORYSTATUSEX; TotalPhys 8, TotalPageFile 24, AvailPageFile 32)
         [System.Runtime.InteropServices.Marshal]::WriteInt32($block, 64)
         if (-not $global:KitMemoryType::GlobalMemoryStatusEx($block)) { return $null }
-        return [double][System.Runtime.InteropServices.Marshal]::ReadInt64($block, 32)
+        $read = { param($at) [double][System.Runtime.InteropServices.Marshal]::ReadInt64($block, $at) }
+        return @{ Ram = (& $read 8); Limit = (& $read 24); Free = (& $read 32) }
     } catch { return $null }
     finally { if ($block -ne [IntPtr]::Zero) { [System.Runtime.InteropServices.Marshal]::FreeHGlobal($block) } }
 }
 
-# The page file as set in Windows: @{ ByHand (fixed sizes, or none at all); Drive ('C:'); DriveFree (bytes) }.
+# What can still be given out now; $null when unread. KIT_FREE_MEMORY_GB: tests.
+function Get-KitFreeMemory {
+    if ($env:KIT_FREE_MEMORY_GB) { return [double]$env:KIT_FREE_MEMORY_GB * 1GB }
+    $m = Get-KitMemoryStatus
+    if ($m) { return $m.Free }
+    return $null
+}
+
+# The most the page file may grow to, in bytes. By hand: its maximum sizes. Sized by Windows: 3 x RAM or 4 GB,
+# whichever is more, and at most an eighth of its drive (Microsoft, "page files": system-managed size).
+function Get-KitPageFileLimit([string[]]$Entries, [bool]$ByHand, [double]$Ram, [double]$DriveSize) {
+    if (-not $ByHand) { return [math]::Min([math]::Max(3 * $Ram, 4GB), $DriveSize / 8) }
+    $sum = [double]0
+    foreach ($e in @($Entries)) { if ("$e" -match '\s(\d+)\s*$') { $sum += [double]$Matches[1] * 1MB } }
+    return $sum
+}
+
+# The page file as set in Windows: @{ ByHand (fixed sizes, or none at all); Drive ('C:'); DriveFree (bytes);
+# Room (bytes it may still grow by, the drive's free space not counted in) }.
 # $Entries: the PagingFiles setting, "<path> <initial MB> <maximum MB>" each (no sizes, or 0 0: Windows sizes it).
 function Get-KitPageFile([string[]]$Entries = $null, [string[]]$Existing = $null) {
     if ($null -eq $Entries) {
@@ -40,12 +57,20 @@ function Get-KitPageFile([string[]]$Entries = $null, [string[]]$Existing = $null
     foreach ($path in @($Existing) + $set) {
         if ("$path" -match '([A-Za-z]:)\\') { $drive = $Matches[1].ToUpperInvariant(); break }
     }
+    $byHand = ($managed.Count -eq 0)
     $free = $null
-    try { $free = (New-Object System.IO.DriveInfo $drive).AvailableFreeSpace } catch { }
-    @{ ByHand = ($managed.Count -eq 0); Drive = $drive; DriveFree = $free }
+    $room = 0
+    try {
+        $info = New-Object System.IO.DriveInfo $drive
+        $free = $info.AvailableFreeSpace
+        $m = Get-KitMemoryStatus
+        if ($m) { $room = [math]::Max(0, (Get-KitPageFileLimit $set $byHand $m.Ram $info.TotalSize) - ($m.Limit - $m.Ram)) }
+    } catch { }
+    @{ ByHand = $byHand; Drive = $drive; DriveFree = $free; Room = $room }
 }
 
-# '' or one line: less memory free now than $Players games need. Warn only, never a stop.
+# '' or one line: less memory free now than $Players games need, counting what the page file may still grow by on
+# its drive (Windows grows it by itself before a game would close). Warn only, never a stop.
 function Get-KitMemoryProblem([int]$Players, $Free = (Get-KitFreeMemory), [scriptblock]$PageFile = { Get-KitPageFile }) {
     if ($Players -lt 1 -or $null -eq $Free) { return '' }
     $need = [double]$Players * $script:KitGameMemoryGB * 1GB
@@ -53,8 +78,13 @@ function Get-KitMemoryProblem([int]$Players, $Free = (Get-KitFreeMemory), [scrip
     $todo = 'close other programs'
     try {
         $file = & $PageFile
+        $grow = [double]$file.Room
+        $full = $null -ne $file.DriveFree -and $file.DriveFree -lt $grow
+        if ($full) { $grow = [double]$file.DriveFree }
+        $Free += $grow
+        if ($Free -ge $need) { return '' }
         if ($file.ByHand) { $todo += ', or let Windows manage the page file (it is set by hand)' }
-        elseif ($null -ne $file.DriveFree -and $file.DriveFree -lt $need - $Free) { $todo += ", or free space on drive $($file.Drive) (too full for the page file to grow)" }
+        elseif ($full) { $todo += ", or free space on drive $($file.Drive) (too full for the page file to grow)" }
     } catch { }
     $games = if ($Players -eq 1) { '1 game' } else { "$Players games" }
     "Not enough free memory for $games (about $($Players * $script:KitGameMemoryGB) GB needed, $([math]::Floor($Free / 1GB)) GB free: RAM + page file). The game may close: $todo."
