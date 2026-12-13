@@ -394,9 +394,16 @@ std::filesystem::path longshot_path(std::string_view text);
 
 // Whether a folder is a co-op save folder (its name ends in kCoopSuffix).
 bool is_coop_dir(const std::filesystem::path& dir);
-// The co-op folder of a game save folder, and back.
+// The co-op folder of a game save folder, and back. own_dir_of also takes the trial folder back (kTrialSuffix).
 std::filesystem::path coop_dir_of(const std::filesystem::path& own_dir);
 std::filesystem::path own_dir_of(const std::filesystem::path& coop_dir);
+
+// Trial of Courage (design-rogue-core 3): a run plays on its own save file in a THIRD folder beside the game's own,
+// "<title>-trial", so no save of the run (autosave, save prompt, Game Over's) can reach the story folder, which is not
+// mounted during a run. trial_dir_of takes the own folder (or its co-op or trial folder) to it.
+inline constexpr std::string_view kTrialSuffix = "-trial";
+bool is_trial_dir(const std::filesystem::path& dir);
+std::filesystem::path trial_dir_of(const std::filesystem::path& dir);
 
 // The first multiplayer saves (the hook's solo/multiplayer save sets, coop_save ChooseSaveSet): `from` copied whole
 // to `to`. The copy goes to `to` + ".part" and is renamed to `to` only once it is complete, so a failed copy never
@@ -436,6 +443,12 @@ struct OwnRecord;  // (below: design-join-host-items-0143)
 WriteResult write_coop_save(const std::filesystem::path& coop_dir, const SaveSlot& slot,
                             const std::filesystem::path& own_dir, int* own_kept = nullptr,
                             const std::function<void(std::vector<std::uint8_t>&)>& fix = {});
+// The trial folder emptied of its slot_NN folders and 'slot' written whole into slot_00 (slot_00.part, then renamed),
+// so the folder holds exactly one slot: the title's Continue loads it. option.sav and account.sav are copied in from
+// 'own_dir' when the trial folder has none. Refuses (not_coop) any folder that is not a trial folder, or 'own_dir'
+// itself. Call only while the trial folder is NOT mounted (Longshot plays a work copy made at the mount).
+WriteResult write_trial_save(const std::filesystem::path& trial_dir, const SaveSlot& slot,
+                             const std::filesystem::path& own_dir);
 
 // design-join-host-items-0143: where a player's own values for the game the session plays are kept. `records_dir`:
 // the gold-race folder's own-values (one per player: installers, local co-op instances and lanes keep gold-race per
@@ -500,7 +513,9 @@ bool role_changed(bool decided, bool connected, bool decided_as_host, bool is_ho
 // live session, or a new host whose group stayed: keeps_group_save). So: the session ended (the Leave, the server
 // gone: solo), or it hosts alone (a lone rejoiner, a host that took over during play with nobody staying). Never
 // under a game being played or loaded.
-bool home_due(bool on_coop_dir, bool title_menu, bool in_game, bool held);
+// Trial of Courage: the trial folder is home-due the same way while no run holds it ('on_trial_dir', 'trial_held').
+bool home_due(bool on_coop_dir, bool title_menu, bool in_game, bool held, bool on_trial_dir = false,
+              bool trial_held = false);
 // Row 273 (A #97's decision): a game that becomes the host with other players staying (a host migration, or others
 // back on a restarted server before its choice) while on the co-op folder keeps playing that save, the group's game,
 // for the whole session: the group's progress stays offered and no older own save goes to the guests. A host alone
@@ -774,6 +789,10 @@ inline constexpr std::string_view kOwnValuesAdopted = "coop-own-values.adopted.t
 // newest slot, else kOwnValuesFile) become this game's record when it has none (no caps); kOwnValuesFile is then
 // renamed to kOwnValuesAdopted (never deleted; none: an empty kOwnValuesAdopted). Returns the adopted record, if any.
 std::optional<OwnRecord> adopt_own_values(const std::filesystem::path& coop_dir, const OwnSource& source);
+// Trial of Courage (the run kit): 'values' written into a progress.sav in place, any item flag of item_flags() (an
+// inline Int/Enum/UInt, a Bool as its record), each where that save has it, with NO own-limit clamp (the kit sets the
+// capacities and hearts it wants); never a life of 0, never a hash that is not an item flag. Returns how many.
+int put_values(std::vector<std::uint8_t>& progress, std::span<const OwnValue> values);
 
 inline constexpr std::string_view kOwnValuesFile = "coop-own-values.txt";
 // `trusted`: head "coop-own-values 2" (row 519 3.5: the extras in it, and in the co-op slot after it, are this

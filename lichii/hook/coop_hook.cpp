@@ -5858,6 +5858,15 @@ void SayNotSent() {
 }
 } // namespace
 
+void LocalNotice(std::string line) {
+    Coop* coop = g_mod_refused ? nullptr : Get();
+    if (coop) {
+        coop->Notice(std::move(line));
+    } else {
+        g_solo_chat.Add(std::move(line), true);
+    }
+}
+
 std::vector<ChatLine> ChatHistory() {
     if (g_mod_refused) {
         return {};
