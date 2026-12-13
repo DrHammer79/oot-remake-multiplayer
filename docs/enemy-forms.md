@@ -60,7 +60,7 @@ Ctrl for the left, C for the right).
 | Phase | What | Owner sees | Shipped |
 |---|---|---|---|
 | 1 | The Stalchild playable alone, behind a switch | as child in Hyrule Field at night: become a Stalchild, walk, swing, sink and rise, kill a Stalchild, lose hearts when hit, a loading zone makes you Link again | 0.13.2 |
-| 2 | The strip (game's item-choice look, pictures from the enemies' models), unlocks = kinds you killed (per save, the game's own kill record), 2-3 more ground enemies | the strip with Link and the enemies you killed, each with its picture and name | 0.13.2; every form open by default since 0.14.0 |
+| 2 | The strip (game's item-choice look, pictures from the enemies' models), unlocks = kinds you killed (per save, the game's own kill record), 2-3 more ground enemies | the strip with Link and the enemies you killed, each with its picture and name | 0.13.2 (names only); every form open by default since 0.14.0; each enemy's picture in the swap screen's slots 0.14.4 |
 | 3 | Co-op: the others see the real enemy (the owner's moves asked again on their copy, as boss copies), its shots and effects, kill credit to the killer; older games see Link | two games: one player is a Moblin, the other sees the Moblin swing with the same animation | 0.13.2 |
 | 4 | More families: flying, water, turrets, wall walkers; then mini-bosses | each new one in the strip | in part: 0.13.2 has 20 kinds, two of them mini-bosses (Lizalfos, Big Octo); 0.14.4 adds the flyers (Keese x3, Guay); no water, turret or wall kind yet |
 
@@ -86,6 +86,9 @@ Ctrl for the left, C for the right).
   never opens the menu. On the keyboard: the key bound to that stick press (Longshot's defaults Ctrl / C; with
   Longshot's Sprint row on, the pad's left stick press is Sprint: only the key opens it, or pick Right stick). While
   the chat box has text in it the forms button is not watched (its key types); an open empty box changes nothing. Without the swap strip (P1, no native banner) the same hold turns into the form and back.
+  The strip is the swap screen (the game's item choice look: the slot row with each enemy's picture, Link's slot a frame
+  for now, and the name under the cursor at the bottom). Its old one-line stand-in on the game's banner at the top of
+  the screen shows only with a pack that has no swap screen, or while the screen failed to open (0.14.4).
   The strip shows while the stick stays held in, as the game's own R item choice (row 467, owner 12-04: "like how it
   works with equipment swap"): the right stick (the free thumb), the left stick or D-pad Left/Right move the cursor
   (held: repeats after 400 ms, then every 150 ms); letting go takes the slot under the cursor. As plain Link the menu

@@ -1989,6 +1989,14 @@ public:
         if (g_api == nullptr || g_api->call(ctx_, &k, &x0) == 0) return std::nullopt;
         return x0;
     }
+    std::optional<std::uint64_t> CallWide(std::uint64_t f, const std::array<std::uint64_t, 8>& x) override {
+        HosCoopCall k{};
+        k.function = f;
+        for (std::size_t i = 0; i < x.size(); ++i) k.x[i] = x[i];
+        std::uint64_t x0 = 0;
+        if (g_api == nullptr || g_api->call(ctx_, &k, &x0) == 0) return std::nullopt;
+        return x0;
+    }
     std::uint64_t Main() const override { return CoopRuntime::MainBase(); }
 
 private:
@@ -2456,8 +2464,11 @@ void NativeStep(void* ctx) {
     PartyStep(game, ctx, now);   // (its own memory: on even when the chat's texts got none)
     {   // row 342 P-MENU: the form swap screen (coop_form_swap_screen.h) shows the open strip; its own memory
         auto& swap = CoopFormSwapScreen::TheScreen();
-        swap.Step(game, CoopEnemyFormsGame::StripView(+[](std::string_view w) { return CoopI18n::Tr(w); },
-                                                      CoopI18n::GameLanguage()));
+        swap.Publish(game, now);   // (fix-form-swap-screen-0144: the banner holds the strip's line only without it)
+        swap.Step(game,
+                  CoopEnemyFormsGame::StripView(+[](std::string_view w) { return CoopI18n::Tr(w); },
+                                                CoopI18n::GameLanguage()),
+                  now);
         for (const auto& l : swap.TakeLines()) LOG_INFO(Core, "coop: {}", l);
     }
     if (CoopRoguePickUi::DevOn()) {   // Trial of Courage P0: the pick screen (LICHII_COOP_ROGUE_DEV=1 only)
@@ -2889,7 +2900,10 @@ static CoopDraw::Scene BuildScene() {
             +[](std::string_view w) { return CoopI18n::Tr(w); }, CoopI18n::GameLanguage(),
             +[](std::string_view l) { return CoopNativeUi::Width(l) <= CoopNativeUi::kBannerWidth; });
         const bool dbno_wants = s.dbno && hold.Want(*s.dbno, now_ms);
-        switch (CoopNativeUi::PickHeld(dbno_wants, knock, strip.has_value())) {
+        // (fix-form-swap-screen-0144: the swap screen names the slot at the bottom; its old line stays off the top)
+        switch (CoopNativeUi::PickHeld(
+            dbno_wants, knock,
+            CoopNativeUi::StripOnBanner(strip.has_value(), CoopFormSwapScreen::Screen::CanShow()))) {
         case CoopNativeUi::HeldSource::kDbno:
             CoopNativeUi::HoldBanner(
                 pace.Text(*s.dbno, CoopDbnoDraw::BannerLine(*s.dbno, CoopNativeUi::kBannerWidth), now_ms));
