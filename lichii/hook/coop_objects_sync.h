@@ -1967,6 +1967,9 @@ private:
         std::uint64_t most_differs_since = 0;
         bool most_noted = false;
         bool death_given = false;      // a dying copy boss's remaining life went to its own Life step (once)
+        // fix-jabu-jellyfish-unstick-crash-0143: a boss part's death decided here (its life given to its own Life step, or
+        // its owner's dead remove written) while it still reads alive: its boss is held from then (BossesWithPartsDying).
+        std::uint64_t death_due_at = 0;
         // row 342 P3 / design-form-unlock-counts 2b: the players a KILL_CREDIT was sent to for its death. CreditKill
         // (the last hitter) puts in the first and only killer; the shared-kill fan-out (Flush) every other player in
         // the scene, each once (review x1: the killer's credit never blocks the fan-out).
