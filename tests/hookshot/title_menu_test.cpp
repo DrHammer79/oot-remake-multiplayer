@@ -1538,6 +1538,18 @@ TEST_CASE("title menu: a host's relay line goes out with its join password, so a
     CHECK(std::string(HostShareWords("", "")) == "invite code");
 }
 
+TEST_CASE("title menu: a join address needs a name lookup only for a name (rows 1046, 980, 833)") {
+    CHECK(NeedsNameLookup("mypc"));
+    CHECK(NeedsNameLookup("forest-gang"));
+    CHECK(NeedsNameLookup("mypc:27511"));
+    CHECK(NeedsNameLookup(" friend.example.net "));
+    CHECK_FALSE(NeedsNameLookup("192.168.1.20"));
+    CHECK_FALSE(NeedsNameLookup("127.0.0.1:27600"));
+    CHECK_FALSE(NeedsNameLookup("forest-gang@relay.example.net:27530"));   // (the relay's thread looks it up)
+    CHECK_FALSE(NeedsNameLookup(""));
+    CHECK_FALSE(NeedsNameLookup(":27511"));
+}
+
 TEST_CASE("title menu: a bare Join name is a PC or a room, and its line through the relay") {
     CHECK(BareJoinName("mypc") == "mypc");
     CHECK(BareJoinName("forest-gang kokiri") == "forest-gang");

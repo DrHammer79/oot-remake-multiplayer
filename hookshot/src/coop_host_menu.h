@@ -99,6 +99,9 @@ public:
     // session of this PC's games. A later Host from the menu in the same run is a usual host again.
     void LoopbackNextHost() { loopback_next_ = true; }
     int Join(const HosCoopJoinOptions* options);
+    // A join refused before it starts (CoopPause's Join: an address by a name this PC did not find, looked up off the
+    // game's threads): co-op stops and the status says `why` with `problem`, as Join's own refusals do. Always 0.
+    int Refuse(const std::string& why, int problem);
     int Answer(const char* code);
     // The host's new join password while hosting (the pause menu's Session view): players who join from now on
     // need it, players already in stay in; the invite code is made again. 1: taken (the host thread sets it at its
