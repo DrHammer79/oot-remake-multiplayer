@@ -14,9 +14,11 @@
 # Examples
 #   tools\dev\dev-build.ps1 -Ref origin/release-0140                 # move wt-dev, incremental build of everything
 #   tools\dev\dev-build.ps1 -Targets hookshot_coop,coop_server       # module + server only
-#   tools\dev\dev-build.ps1 -Test                                    # build + ctest -j 8
+#   tools\dev\dev-build.ps1 -Test                                    # build + tools\dev\run_tests.py -j 8 (bs-1)
 #   tools\dev\dev-build.ps1 -Worktree ..\wt-fix-x -Test               # a fixer's worktree, own build dir, shared cache
-# -Jobs: build jobs when given (else ninja's default). -TestJobs: ctest -j, default min(8, -Jobs or logical CPUs):
+# -Test runs tools/dev/run_tests.py (doctest cases in shards balanced by time, the other ctest tests beside; -TestArgs
+# '-tc <doctest wildcard>' replaces ctest's -R). COOP_CTEST_DISCOVER=1 = the old way: one ctest test per case, ctest.
+# -Jobs: build jobs when given (else ninja's default). -TestJobs: test processes, default min(8, -Jobs or logical CPUs):
 # 32 test processes per gate, several gates at once, exhausts the desktop heap (0xc0000142 popups).
 # Prints one line at the end: DEV-BUILD <worktree> <sha> build=<s>s test=<s>s total=<s>s sccache=<hits>/<requests>
 # Exit: 0 ok, 1 usage/worktree, 2 configure, 3 build, 4 test, 5 lock busy.
@@ -129,6 +131,12 @@ try {
             $depKeys += "$name=$tag"
         }
     }
+    # One ctest test per doctest PROGRAM (bs-1): no 21 s listing script after a test relink; tools/dev/run_tests.py
+    # runs the cases in balanced shards. Undo: COOP_CTEST_DISCOVER=1 (one ctest test per case, plain ctest, as before).
+    # In the stamp, so a build dir made with the other setting configures again once.
+    $discover = if ($env:COOP_CTEST_DISCOVER -eq '1') { 'ON' } else { 'OFF' }
+    $depArgs += "-DCOOP_CTEST_DISCOVER=$discover"
+    $depKeys += "ctest_discover=$discover"
     $depStamp = Join-Path $BuildDir 'dev-deps.txt'
     $depText = ($depKeys | Sort-Object) -join "`n"
     $depsChanged = -not (Test-Path $depStamp) -or ((Get-Content -Raw $depStamp).Trim() -ne $depText.Trim())
@@ -172,8 +180,17 @@ try {
         $prevMode = $k32::SetErrorMode(0x8003)
         [void]$k32::SetErrorMode($prevMode -bor 0x8003)
         # ctest does NOT hand this on to tests (they start with mode 0): --interactive-debug-mode 0 above gives them 0x0003.
-        Say "ctest -j $TestJobs"
-        & ctest @ta *> $testLog
+        $py = Join-Path $Root 'tools-venv\Scripts\python.exe'
+        $runner = Join-Path $Worktree 'tools\dev\run_tests.py'
+        if ($discover -eq 'OFF' -and (Test-Path $py) -and (Test-Path $runner)) {
+            # (no python: ctest still runs each doctest program whole, in one process)
+            $ra = @('-B', $runner, '--build-dir', $BuildDir, '--jobs', $TestJobs) + @($TestArgs -split ' ' | Where-Object { $_ })
+            Say "run_tests.py --jobs $TestJobs"
+            & $py @ra *> $testLog
+        } else {
+            Say "ctest -j $TestJobs"
+            & ctest @ta *> $testLog
+        }
         $testRc = $LASTEXITCODE
         $testS = $sw.Elapsed.TotalSeconds - $t0
         $sum = (Select-String -Path $testLog -Pattern 'tests passed' | Select-Object -Last 1).Line
