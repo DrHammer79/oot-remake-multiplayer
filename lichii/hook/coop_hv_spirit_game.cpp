@@ -17,6 +17,7 @@
 #include "coop_caller_orders.h"
 #include "coop_dbno_body.h"
 #include "coop_dbno_game.h"
+#include "coop_enemy_forms.h"  // design-form-buttons-0143: the forms button (OpenerBit)
 #include "coop_form_anchor.h"
 #include "coop_form_camera.h"
 #include "coop_form_copies.h"
@@ -356,7 +357,7 @@ std::uint64_t OnPad(std::uint64_t buttons, const std::int32_t stick[4]) noexcept
     s.stick_y.store(stick[1], std::memory_order_relaxed);
     const bool a = s.do_known.load(std::memory_order_acquire) &&
                    sp::AReachesGame(s.do_action.load(std::memory_order_relaxed));
-    return SpiritPad(buttons, a);
+    return SpiritPad(buttons, a, CoopEnemyForms::OpenerBit(CoopEnemyForms::OpenerNow()));  // (design-form-buttons-0143)
 }
 
 void NoteActors(const std::unordered_map<std::uint64_t, std::pair<std::string, std::uint64_t>>& names) {
@@ -416,7 +417,8 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
         }
     }
 
-    const Asks asks = AsksOf(s.buttons.load(std::memory_order_relaxed));
+    const Asks asks =
+        AsksOf(s.buttons.load(std::memory_order_relaxed), CoopEnemyForms::OpenerBit(CoopEnemyForms::OpenerNow()));
     sp::Input in;
     in.now_ms = now;
     in.villain = villain;

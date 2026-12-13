@@ -237,6 +237,13 @@ TEST_CASE("hv spirit glue: the pad keeps the sticks, ZL and pause, A only when t
     CHECK_FALSE(asks.down);
     CHECK(asks.hop);
     CHECK(g::AsksOf(pad::b).down);
+    // design-form-buttons-0143: with the right stick as the forms button its press is the hop, never the camera's;
+    // the left stick press is then the game's nothing (not passed, not a hop).
+    CHECK(g::SpiritPad(all, false, pad::stick_r) == (passed & ~pad::stick_r));
+    CHECK(g::AsksOf(pad::stick_r, pad::stick_r).hop);
+    CHECK_FALSE(g::AsksOf(pad::stick_l, pad::stick_r).hop);
+    CHECK_FALSE(g::AsksOf(pad::stick_r).hop);  // (the default, the left stick: R3 is no hop)
+    CHECK(g::SpiritPad(all, false, pad::stick_l) == passed);
 }
 
 TEST_CASE("hv spirit glue: doors from the walk's names and the actor's facing") {

@@ -176,7 +176,7 @@ feeds them is MVP step 3.
    uses too). Within 8 m of a Hero already, nothing moves. A move the game refuses (the Hero is in a cutscene or a boss
    fight, or is the other age) is tried again after 2 s. With teleport off for the session the spirit stays where it
    is. Leaving an enemy on purpose does not move it.
-2. **Hop**: the forms button (left stick pressed in) moves the spirit to the next Hero by player number, the order the
+2. **Hop**: the forms button (the left stick pressed in, or the right one: Mods > Enemy forms > Forms button) moves the spirit to the next Hero by player number, the order the
    down-but-not-out spectator uses. Downed Heroes and Heroes of the other age are passed over. The host sets the wait
    between hops (3 s; 0 is none).
 3. **Flight**: free in all directions, 7 m/s along the camera's ground and 4 m/s up or down. Walls, floors and
@@ -290,7 +290,7 @@ Hard or not possible now, and why:
   on a Hero ("Malice for a hit", 25 %, at most once a second). The Villain's meter and the ask to raise will be types 586 and 587.
 - Only a calm enemy is taken: Villains set up ahead of the Heroes, not in the middle of a fight. For the game glue:
   an enemy must not notice a Villain's spirit, or it counts as in a fight.
-- **Leave**: one press of the forms button (left stick pressed in): the enemy is let go at once and the Villain is a
+- **Leave**: one press of the forms button (the left stick pressed in, or the right one: Forms button): the enemy is let go at once and the Villain is a
   spirit. Keep it held (half a second) to go to the nearest Hero as one action. The forms' leave rules end it too
   (loading zone, event, door, ladder, crawlspace, talk prompt, deep water, void out). The enemy goes back to its own
   AI where the form stood. The game sends such a leave as reason 14 (forced), which the server always takes; reason 0
