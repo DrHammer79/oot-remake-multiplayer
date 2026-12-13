@@ -232,6 +232,25 @@ kit_dialog() {
     fi
 }
 
+# A terminal window for a Tools file started without one (a file manager's double-click; Steam Deck Desktop Mode:
+# Konsole): runs bash FILE ARGS in the first terminal program found; the window stays open until Enter. Fails when
+# there is no desktop or no terminal program (the caller then says how).
+kit_open_terminal() {
+    local t run
+    [[ -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]] || return 1
+    run=(bash -c 'bash "$@"; echo; read -r -p "Press Enter to close this window. " _' _ "$@")
+    for t in konsole gnome-terminal kgx xfce4-terminal x-terminal-emulator xterm; do
+        command -v "$t" >/dev/null 2>&1 || continue
+        case $t in
+            gnome-terminal | kgx) "$t" -- "${run[@]}" ;;
+            xfce4-terminal) "$t" -x "${run[@]}" ;;
+            *) "$t" -e "${run[@]}" ;;
+        esac >/dev/null 2>&1 &
+        return 0
+    done
+    return 1
+}
+
 fail() {
     printf '\nOoT Co-op: %s\n' "$*" >&2
     kit_dialog "$*"

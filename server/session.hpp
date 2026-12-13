@@ -205,6 +205,17 @@ struct SessionConfig {
   // VOICE_FRAME (channel 5) has a budget of its own, so talking never takes
   // the poses' and samples' messages: 50 frames a second, bursts of twice.
   std::uint32_t voice_per_second = 60;
+  // fix-scene-relay-order-0143: LINK_SOUND, LINK_EFFECT and EMOTE (channel 1, 20 a second each at most from a game,
+  // coop_link_sound.h kSendPerSecond) have a budget of their own, with bursts of twice. They never wait in the
+  // reliable queue (a late sound is not played: kHeardStaleMs) and never take the flags', kills' and hand-over answers'
+  // budget: over theirs they are dropped and counted (rate_limited). Their bytes leave the reliable ones a quarter
+  // second of the byte rate, as the unreliable channels do.
+  std::uint32_t cosmetic_per_second = 60;
+  // fix-scene-relay-order-0143: DUNGEON_EVENT and SWITCH_STATE are relayed to the players in their scene and never
+  // kept. A player whose game was still loading that scene (its first PLAYER_SAMPLE there not in yet) is told the ones
+  // relayed this long before it came, once. 0: off. At most scene_relay_kept_max are kept, all scenes together.
+  std::uint64_t scene_relay_late_us = 1'000'000;
+  std::size_t scene_relay_kept_max = 64;
   // Most message bytes a player may send a second, both kinds together, with
   // bursts of up to twice that. The message counts alone let a player relay
   // 300 messages of up to 64 KB a second (19 MB/s) to every other player; the
@@ -608,6 +619,8 @@ struct Stats {
   // FLAG_SET and FLAG_STATE relayed (stage 1 step 4); in relayed too.
   std::uint64_t flag_relayed = 0;
   std::uint64_t host_resets = 0;   // FLAG_RESETs from the host (its save load)
+  // A rejoin (its token shown) after a host's save load it missed: given the load (Session::resync_rejoiner).
+  std::uint64_t rejoin_load_resyncs = 0;
   // The host's save (docs/protocol.md, "Save transfer"): SAVE_ASKs passed to
   // the host, SAVE_PARTs passed on (both in relayed too), and either refused
   // (an ask from the host or with no host, a part not from the host or for a
@@ -699,6 +712,11 @@ struct Stats {
   std::uint64_t spawn_held = 0;           // a placed OBJECT_SPAWN kept through the owner hold, relayed after it
   std::uint64_t dead_reset = 0;           // a respawn found the killed object still kept (a slower game's dying copy)
   std::uint64_t stale_scenes = 0;
+  // fix-scene-relay-order-0143: a DUNGEON_EVENT, SWITCH_STATE, PLATFORM_CLOCK or PLATFORM_COUNTER naming a scene its
+  // sender had left when it came (late), so dropped; and one sent again to a player who came into its scene within
+  // scene_relay_late_us of it.
+  std::uint64_t scene_relay_late = 0;
+  std::uint64_t scene_relay_replayed = 0;
   // Interest (SessionConfig::near_distance): streamed messages not sent to a
   // player (far, another scene), poses held back by the upload cap, and the
   // stream bytes that were sent.
@@ -862,12 +880,14 @@ class Session {
       std::size_t bytes = 0;         // as the rate counts it
       std::size_t raw_bytes = 0;     // as it came (reliable_queue_bytes_max)
       std::uint64_t received_us = 0;  // when it came (on_flag_set's reset fence)
+      bool scene_ok = true;           // its scene judged as it came (arrival_scene_ok)
     };
     std::deque<Deferred> deferred;
     std::size_t deferred_bytes = 0;  // the raw_bytes of deferred, all told
     double unreliable_budget = 0;
     double object_budget = 0;  // row 405: channel 4's own (object_samples_per_second)
     double voice_budget = 0;
+    double cosmetic_budget = 0;  // LINK_SOUND, LINK_EFFECT, EMOTE (cosmetic_per_second)
     // Proximity voice: the speakers this player hears now, by number, and
     // when each one's last frame was passed on (voice_max_speakers).
     std::map<std::uint8_t, std::uint64_t> voices_heard;
@@ -920,6 +940,11 @@ class Session {
     // The scene each of its two streams said last (see stale_scene).
     std::string sample_scene;
     std::string present_scene;
+    // fix-scene-relay-order-0143: the newest scene it has named in any message (a sample, OBJECT_PRESENT, a scene
+    // relay), as they came, and the one before it. A scene relay naming the newest is its own even before the first
+    // sample there; one naming the one before is late (see arrival_scene_ok).
+    std::string named_scene;
+    std::string named_before;
     // The objects it has loaded in that scene: placed ones, and made enemies
     // it listed. Projectiles are not listed here: they are found by owner.
     std::set<protocol::ObjectId> present;
@@ -1168,8 +1193,19 @@ class Session {
   bool same_game(ConnectionId a, ConnectionId b) const;
   // After the rate check (on_player_message, or a deferred one from tick).
   // received_us: when it reached us (now_us, or a deferred one's arrival).
+  // scene_ok: a scene relay's scene was the sender's as it came (arrival_scene_ok).
   void dispatch_player_message(ConnectionId id, Connection& c, std::uint8_t channel, protocol::Message& message,
-                               std::uint64_t now_us, std::uint64_t received_us);
+                               std::uint64_t now_us, std::uint64_t received_us, bool scene_ok = true);
+  // fix-scene-relay-order-0143: as a message comes (before it may wait), whether a scene relay (DUNGEON_EVENT,
+  // SWITCH_STATE, PLATFORM_CLOCK, PLATFORM_COUNTER) names the newest scene its sender has named; true for any other.
+  bool arrival_scene_ok(Connection& c, const protocol::Message& message);
+  // Notes a scene the player named (named_scene); false when it is the one it left before the newest (late).
+  static bool name_scene(Connection& c, const std::string& scene);
+  // Relays a scene relay to the others in scene, and keeps it scene_relay_late_us for players still coming in.
+  void relay_to_scene(const std::string& scene, ConnectionId from, std::uint8_t channel, const protocol::Message& m,
+                      std::uint64_t now_us);
+  // A player who has just come into scene gets the kept relays it missed.
+  void replay_scene_relays(ConnectionId id, const std::string& scene, std::uint64_t now_us);
   // Handles a player's deferred reliable messages while its budget allows (tick).
   void run_deferred(std::uint64_t now_us);
   void on_player_message(ConnectionId id, Connection& c, std::uint8_t channel,
@@ -1183,7 +1219,7 @@ class Session {
   // undoes is dropped here: add each owner's clear (locked doors' kept
   // breaks, the kills-late dead list, ...). Called once per FLAG_RESET.
   void on_host_reset(const std::vector<protocol::FlagEntry>& flags, std::uint64_t now_us);
-  void on_save(ConnectionId id, Connection& c, protocol::Message& message);
+  void on_save(ConnectionId id, Connection& c, protocol::Message& message, std::uint64_t now_us);
   // Keeps an entry in the table; false when it is new and the table is full.
   bool keep_flag(const protocol::FlagEntry& e);
   void send_snapshot(ConnectionId to);
@@ -1465,7 +1501,8 @@ class Session {
   void send_to_scene(const std::string& scene, std::optional<ConnectionId> except,
                      std::uint8_t channel, const protocol::Message& m);
   std::optional<ConnectionId> connection_of(std::uint8_t number) const;
-  bool within_rate(Connection& c, std::uint8_t channel, std::size_t bytes, std::uint64_t now_us);
+  // cosmetic: LINK_SOUND, LINK_EFFECT, EMOTE (cosmetic_per_second's budget).
+  bool within_rate(Connection& c, std::uint8_t channel, std::size_t bytes, std::uint64_t now_us, bool cosmetic = false);
   void count_rate_limited(const Connection& c, const protocol::Message& message);  // row 405: stats_.rate_limited(_by)
   // why: more for the server's log (which version is older), or empty.
   void refuse(ConnectionId id, Connection& c, protocol::RefuseReason reason,
@@ -1597,6 +1634,17 @@ class Session {
   // kMaxGrassCuts a scene; sent to a player who enters the scene. Forgotten
   // when no player is in the scene.
   std::map<std::string, std::deque<protocol::GrassCut>> grass_;
+  // fix-scene-relay-order-0143: DUNGEON_EVENT and SWITCH_STATE relayed in the last scene_relay_late_us, oldest first,
+  // with the players that had them (relay_to_scene, replay_scene_relays).
+  struct SceneRelay {
+    std::string scene;
+    ConnectionId from = 0;
+    std::uint8_t channel = 0;
+    std::vector<std::uint8_t> bytes;
+    std::uint64_t at = 0;
+    std::vector<ConnectionId> had;
+  };
+  std::deque<SceneRelay> scene_relays_;
   // Placed enemies killed in a scene (issue 133, docs/objects.md "Kills for
   // late entrants"): who saw it die (the games that had it loaded, and
   // whether each still lists its dying copy) and where. A game that did not
@@ -1637,6 +1685,27 @@ class Session {
   };
   std::vector<OldPassword> old_passwords_;
   static constexpr std::size_t kMaxOldPasswords = 64;
+  // A stay-rejoin after a host's save load (fix-rejoin-stale-save-0143): a game that drops and comes back by itself
+  // keeps playing (its join is a stay, coop_auto_rejoin.h AfterJoined), so it never takes the host's save at its join.
+  // A load the host made while it was away (its FLAG_RESET, BOSS_ALIVE and save went to the others, or into its dead
+  // connection) is made up to it when it shows its rejoin token: the table as the host's FLAG_RESET, the host's last
+  // BOSS_ALIVE and a SAVE_ASK in its name (resync_rejoiner). Kept by rejoin token for a lost connection (timed out),
+  // when it was last heard; at most kMaxDeparted, the oldest go first; forgotten when the session empties.
+  struct Departed {
+    protocol::RejoinTokenBytes token{};
+    std::uint64_t last_heard = 0;
+  };
+  std::vector<Departed> departed_;
+  static constexpr std::size_t kMaxDeparted = 64;
+  // The host's last save load (its last FLAG_RESET), 0: none this session; and the BOSS_ALIVE that followed it.
+  std::uint64_t last_host_load_us_ = 0;
+  std::optional<protocol::BossAlive> last_boss_alive_;
+  // The host's last save sent to every guest for its load (SAVE_PART host_load), a kept load's too (row 360).
+  std::uint64_t last_host_save_us_ = 0;
+  // A load this close before the player was last heard may still have been lost with its connection: made up too
+  // (all of it is the group's present state, so twice does no harm).
+  static constexpr std::uint64_t kLoadMissedMarginUs = 2'000'000;
+  void resync_rejoiner(ConnectionId id, const Connection& c, std::uint64_t away_since);
   void forget_old_password(const protocol::RejoinTokenBytes& token);
   static constexpr std::size_t kMaxWrongGuessAddresses = 4096;
   // Counts a wrong proof from `address`; blocks it at the limit.

@@ -138,10 +138,12 @@ struct ClientConfig {
   std::uint32_t ping_interval_ms = 250;
   // ENet drops a peer after this long with nothing acknowledged.
   std::uint32_t timeout_ms = 10000;
-  // fix-net-stall-drop-0143 (rows 615 646 690 701): the same while the hosting game's last PLAYER_STATUS says it is
-  // loading (a load may hold the host's whole game, its server thread with it): the server's own loading limit
-  // (SessionConfig::silence_loading_timeout_us). link_timeout_ms picks one; Client::service applies it.
-  std::uint32_t host_loading_timeout_ms = 30000;
+  // fix-net-host-stall-guest-drop-0143 (rows 615 646 690 701): the limit once connected. A hosting game that stands
+  // still (a load, a long frame, a busy or paging PC) holds its server thread with it, and from here its silence looks
+  // the same as a host that is gone, whether or not its "loading" status got out first. So the link waits as long as
+  // the server's own loading limit (SessionConfig::silence_loading_timeout_us); a host that leaves on purpose still
+  // ends the link at once (LEAVE, ENet disconnect). timeout_ms stays the limit while connecting.
+  std::uint32_t host_silence_timeout_ms = 30000;
   // ENet's datagram size (its MTU), see protocol::kDatagramBytes.
   std::uint32_t mtu = protocol::kDatagramBytes;
   // Most bytes ENet may hold for us between services (fragments of messages
@@ -357,9 +359,9 @@ struct Player {
   bool operator==(const Player&) const = default;
 };
 
-// fix-net-stall-drop-0143: the time-out ENet gives the link to the server: config.timeout_ms, or (when longer)
-// config.host_loading_timeout_ms while the hosting game (player host_number; 0: not known) last said it is loading.
-std::uint32_t link_timeout_ms(const ClientConfig& config, std::uint8_t host_number, const std::vector<Player>& players);
+// fix-net-host-stall-guest-drop-0143: the time-out ENet gives the connected link to the server: config.timeout_ms, or
+// config.host_silence_timeout_ms when longer.
+std::uint32_t link_timeout_ms(const ClientConfig& config);
 
 // Longest chat text in characters (code points), as in the protocol.
 inline constexpr std::size_t kMaxChatChars = protocol::kMaxChatChars;

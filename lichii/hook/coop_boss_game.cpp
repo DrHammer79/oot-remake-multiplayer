@@ -26,6 +26,7 @@
 #include "coop_boss_scenes.h"
 #include "coop_boss_watch.h"
 #include "coop_brain_state.h"  // design-boss-event-flag-0142 P0: TakeAskRises
+#include "coop_enemy_forms_game.h"  // fix-form-place-move-0143: a move while formed (PlaceMove)
 #include "coop_live_events.h"
 #include "coop_session_gate.h"
 #include "coop_objects.h"
@@ -333,6 +334,13 @@ struct Glue {
         if (!actor) {
             LOG_INFO(Core, "coop: boss: Link's actor not found; not moved");
             return false;
+        }
+        // fix-form-place-move-0143: every co-op move of our Link comes here (MoveLink, the pulls). While a form is on,
+        // the Anchor puts hidden Link back on the form every frame: the forms caller puts the live form there instead
+        // (Link follows on it); with no live form yet, Link is moved here as always (CoopEnemyForms::PlaceMoveFor).
+        if (CoopEnemyFormsGame::PlaceMove({to.x, to.y, to.z}).move_form) {
+            NoteMove(MoveKind::matrix);
+            return true;
         }
         mover.WantMove(main, *actor, to);
         return true;
@@ -948,6 +956,12 @@ SkipResult LastSkip() {
 }
 
 void OnEvent(const coop::net::Event& event) {
+    // fix-rejoin-stale-save-0143 round 2: the host's save load came in (FLAG_RESET, client.cpp EventKind::flag_reset);
+    // the deaths told after it are after that load, so the frame's clear for it (ForgetFights) keeps them (a
+    // rejoiner is told them right after the load it missed).
+    if (event.kind == coop::net::EventKind::flag_reset) {
+        CoopBossBeaten::TheRecord().MarkReset();
+    }
     if (event.kind == coop::net::EventKind::message) {
         TheGlue().sync.Receive(event.message);
         TheGlue().scenes.Receive(event.message);
@@ -980,14 +994,14 @@ void OnEvent(const coop::net::Event& event) {
     }
 }
 
-void ForgetFights() {
+void ForgetFights(bool guest) {
     Glue& g = TheGlue();
     g.sync.Reset();
     g.scenes.Reset();
     CoopBossScenes::RefusedDeaths().store(0, std::memory_order_release);
     g.readiness.Reset();
     g.max_life_cap.reset();
-    CoopBossBeaten::TheRecord().Clear();  // bosses beaten after that save are alive again (G2, as #52)
+    CoopBossBeaten::TheRecord().Clear(guest);  // bosses beaten after that save are alive again (G2, as #52)
     {
         std::lock_guard lock(watch_mutex);
         TheWatch().Forget();  // bsc-watch: those fights' tallies end without a line
