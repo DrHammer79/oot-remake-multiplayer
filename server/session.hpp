@@ -1140,7 +1140,7 @@ class Session {
   // undoes is dropped here: add each owner's clear (locked doors' kept
   // breaks, the kills-late dead list, ...). Called once per FLAG_RESET.
   void on_host_reset(const std::vector<protocol::FlagEntry>& flags, std::uint64_t now_us);
-  void on_save(ConnectionId id, Connection& c, protocol::Message& message);
+  void on_save(ConnectionId id, Connection& c, protocol::Message& message, std::uint64_t now_us);
   // Keeps an entry in the table; false when it is new and the table is full.
   bool keep_flag(const protocol::FlagEntry& e);
   void send_snapshot(ConnectionId to);
@@ -1591,6 +1591,8 @@ class Session {
   // The host's last save load (its last FLAG_RESET), 0: none this session; and the BOSS_ALIVE that followed it.
   std::uint64_t last_host_load_us_ = 0;
   std::optional<protocol::BossAlive> last_boss_alive_;
+  // The host's last save sent to every guest for its load (SAVE_PART host_load), a kept load's too (row 360).
+  std::uint64_t last_host_save_us_ = 0;
   // A load this close before the player was last heard may still have been lost with its connection: made up too
   // (all of it is the group's present state, so twice does no harm).
   static constexpr std::uint64_t kLoadMissedMarginUs = 2'000'000;
