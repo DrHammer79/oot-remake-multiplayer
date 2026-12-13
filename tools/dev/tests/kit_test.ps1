@@ -40,7 +40,7 @@ try {
     [IO.File]::WriteAllText((Join-Path $build 'CMakeCache.txt'), '')
     $nOk = Join-Path $t 'ninja-ok.cmd'; Write-Cmd $nOk @('echo ninja: Entering directory', 'echo [0/1] co-op version (git describe)')
     $nOld = Join-Path $t 'ninja-old.cmd'; Write-Cmd $nOld @('echo [1/2] Building CXX object a.obj', 'echo [2/2] Linking CXX shared module hookshot_coop.dll')
-    $ghNone = Join-Path $t 'gh-none.cmd'; Write-Cmd $ghNone @('echo {"total_count":0,"artifacts":[]}')
+    $ghNone = Join-Path $t 'gh-none.ps1'; [IO.File]::WriteAllText($ghNone, 'Write-Output ''{"total_count":0,"artifacts":[]}''; exit 0')
 
     $r = Run-Kit @('-Candidate', $b, '-Ninja', $nOk, '-Gh', $ghNone)
     Check 'tree mismatch refused (exit 2, names dev-build.ps1)' ($r.code -eq 2 -and $r.out -match 'another code tree' -and $r.out -match 'dev-build\.ps1 -Ref') $r.out
@@ -58,7 +58,22 @@ try {
     Check 'the version step alone does not make outputs stale' ($r.code -eq 0 -and $r.out -match 'outputs current: yes') $r.out
 
     $r = Run-Kit @('-Candidate', $a, '-Ninja', $nOk, '-Gh', $ghNone)
-    Check 'missing Linux artifact (exit 3, nothing made)' ($r.code -eq 3 -and $r.out -match 'no Linux module' -and -not (Test-Path $out)) $r.out
+    Check 'missing Linux artifact (exit 3, nothing made)' ($r.code -eq 3 -and $r.out -match 'no artifact hookshot-linux' -and -not (Test-Path $out)) $r.out
+
+    $ghFork = Join-Path $t 'gh-fork.ps1'; [IO.File]::WriteAllText($ghFork, 'Write-Output ''{"artifacts":[{"expired":false,"created_at":"2026-01-02","workflow_run":{"id":7,"repository_id":1,"head_repository_id":2,"head_branch":"dev"}}]}''; exit 0')   # (.ps1: a .cmd cuts the URL at its &)
+    $r = Run-Kit @('-Candidate', $a, '-Ninja', $nOk, '-Gh', $ghFork, '-WhatIf')
+    Check 'a fork run''s artifact is never taken (exit 3)' ($r.code -eq 3 -and $r.out -match 'linux:   NONE: no artifact') $r.out
+    $ghOwn = Join-Path $t 'gh-own.ps1'; [IO.File]::WriteAllText($ghOwn, 'Write-Output ''{"artifacts":[{"expired":false,"created_at":"2026-01-02","workflow_run":{"id":7,"repository_id":1,"head_repository_id":1,"head_branch":"dev"}}]}''; exit 0')
+    $r = Run-Kit @('-Candidate', $a, '-Ninja', $nOk, '-Gh', $ghOwn, '-WhatIf')
+    Check 'this repo''s own run''s artifact is taken (exit 0)' ($r.code -eq 0 -and $r.out -match 'artifact of run 7 ') $r.out
+
+    foreach ($case in @(@('CMAKE_HOME_DIRECTORY:INTERNAL=C:/elsewhere', 'configured from', 'a build folder of another source folder'),
+                        @('COOP_DEBUG_PANELS:BOOL=ON', 'COOP_DEBUG_PANELS', 'a build with the debug panels'))) {
+        [IO.File]::WriteAllText((Join-Path $build 'CMakeCache.txt'), $case[0] + $CRLF)
+        $r = Run-Kit @('-Candidate', $a, '-Ninja', $nOk, '-Gh', $ghNone, '-NoLinux', '-WhatIf')
+        Check "$($case[2]) refused (exit 2)" ($r.code -eq 2 -and $r.out -match $case[1]) $r.out
+    }
+    [IO.File]::WriteAllText((Join-Path $build 'CMakeCache.txt'), 'CMAKE_HOME_DIRECTORY:INTERNAL=' + ($repo -replace '\\', '/') + $CRLF)
 
     $r = Run-Kit @('-Candidate', $a, '-Ninja', $nOk, '-Gh', $ghNone, '-WhatIf')
     Check '-WhatIf prints the plan, exit as the run would (3)' ($r.code -eq 3 -and $r.out -match 'PLAN kit dev-' -and $r.out -match 'KIT PLAN' -and $r.out -match 'compiles: none' -and -not (Test-Path $out)) $r.out
