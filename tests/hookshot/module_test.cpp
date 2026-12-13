@@ -1872,6 +1872,11 @@ TEST_CASE("hookshot: the game's kill count add (patch 0070, form-unlock-counts 2
     CHECK(branch.find("bits & ~kCountBit") != std::string::npos);
     CHECK(branch.find("CoopRuntime::Write(x[0] + kCountBits") < branch.find("return 1;"));
     CHECK(branch.find("CoopKillGate::Line(") != std::string::npos);
+    // design-form-kill-gate-on-0143 phase 2: never hit only from a Life read through to +0x1b94 (review MUST: a failed
+    // read keeps kNoId and must not refuse), and the line says life=unread then.
+    CHECK(branch.find("life_read = read(life + CoopHitReplay::kLifeLastRecordId") != std::string::npos);
+    CHECK(branch.find(".never_hit = CoopKillGate::NeverHit(life_read, taken)") != std::string::npos);
+    CHECK(branch.find("who, taken, life_read)") != std::string::npos);
     CHECK(module.find("id == HOS_COOP_WRAP_KILL_COUNT", to) == std::string::npos);  // (no second branch)
     CHECK(module.find("WrapIn(HOS_COOP_WRAP_KILL_COUNT)") != std::string::npos);  // the hello's log line
 }
