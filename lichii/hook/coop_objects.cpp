@@ -3521,7 +3521,7 @@ public:
                                            s.name, *owner, s.life_component, owner_dead, plain,
                                            CoopBossNative::PlainDeath(life, owner_dead),  // (every body)
                                            s.animation ? s.animation->name : std::string{}, life,
-                                           s.position, s.attacking};
+                                           s.position, s.attacking, s.own_attack};
                     list.push_back(std::move(b));
                 }
             }
@@ -6468,6 +6468,7 @@ private:
                             }
                             if (read) {
                                 s.attacking = InAttackSequenceOf(a, bits, IsBossOrPart(s.name));
+                                s.own_attack = ba::IsAttack(bits);  // fix-boss-stall-waits-0143 (+ review: Interrupt now)
                                 NoteAttackEdge(a, s.name, *s.attacking, verbs, bits);
                             }
                             if (move_probe_on_ && read && IsBossOrPart(s.name)) {  // row 287
