@@ -437,9 +437,25 @@ fs::path longshot_path(std::string_view text) {
 fs::path own_dir_of(const fs::path& coop_dir) {
   fs::path p = coop_dir;
   if (!p.has_filename()) p = p.parent_path();
-  if (!is_coop_dir(p)) return p;
   const std::string name = p.filename().string();
+  if (is_trial_dir(p)) return p.parent_path() / name.substr(0, name.size() - kTrialSuffix.size());
+  if (!is_coop_dir(p)) return p;
   return p.parent_path() / name.substr(0, name.size() - kCoopSuffix.size());
+}
+
+bool is_trial_dir(const fs::path& dir) {
+  fs::path p = dir;
+  if (!p.has_filename()) p = p.parent_path();
+  const std::string name = p.filename().string();
+  return name.size() > kTrialSuffix.size() &&
+         name.compare(name.size() - kTrialSuffix.size(), kTrialSuffix.size(), kTrialSuffix) == 0;
+}
+
+fs::path trial_dir_of(const fs::path& dir) {
+  fs::path p = own_dir_of(dir);
+  if (is_trial_dir(p)) return p;
+  p += std::string(kTrialSuffix);
+  return p;
 }
 
 namespace {
@@ -574,6 +590,60 @@ std::vector<OwnValue> read_extra_values(std::span<const std::uint8_t> progress, 
 
 }  // namespace
 
+namespace {
+
+// One slot folder written whole: into <dir>.part, then in place. slot_NN is the old slot or the new one, never half of
+// one. The old one is moved to slot_NN.old first and put back if the new one cannot go in (a file the game holds open
+// on Windows). False when it could not be written (the old slot is then still there).
+bool write_slot_whole(const fs::path& dir, const SaveSlot& slot) {
+  fs::path part = dir;
+  part += ".part";
+  std::error_code dec;
+  fs::remove_all(part, dec);
+  dec.clear();
+  fs::create_directories(part, dec);
+  bool ok = !dec;
+  for (const auto& f : slot.files) {
+    if (!ok) break;
+    ok = slot_file(f.name) && write_file(part / f.name, f.bytes);
+  }
+  fs::path old = dir;
+  old += ".old";
+  const bool had_old = ok && fs::exists(dir, dec);
+  if (ok && had_old) {
+    fs::remove_all(old, dec);
+    dec.clear();
+    fs::rename(dir, old, dec);
+    ok = !dec;
+  }
+  if (ok) {
+    fs::rename(part, dir, dec);
+    ok = !dec;
+    if (!ok && had_old) {
+      std::error_code bec;
+      fs::rename(old, dir, bec);
+    }
+  }
+  std::error_code rec;
+  fs::remove_all(part, rec);
+  if (ok && had_old) fs::remove_all(old, rec);
+  return ok;
+}
+
+// The player's own settings (option.sav, account.sav) copied into 'to' when it has none, so the game does not start
+// as on a new console.
+void copy_settings(const fs::path& to_dir, const fs::path& own_dir) {
+  std::error_code ec;
+  for (const char* name : {"option.sav", "account.sav"}) {
+    const fs::path to = to_dir / name;
+    if (fs::exists(to, ec)) continue;
+    const fs::path from = own_dir / name;
+    if (fs::is_regular_file(from, ec)) fs::copy_file(from, to, ec);
+  }
+}
+
+}  // namespace
+
 WriteResult write_coop_save(const fs::path& coop_dir, const SaveSlot& host_slot, const fs::path& own_dir,
                             int* own_kept, const std::function<void(std::vector<std::uint8_t>&)>& fix) {
   if (own_kept != nullptr) *own_kept = -1;
@@ -618,12 +688,7 @@ WriteResult write_coop_save(const fs::path& coop_dir, const SaveSlot& host_slot,
     if (!extras.empty()) trusted_text = own_values_text(read_own_values(f.bytes), true);
   }
   // The player's own settings, so the game does not start as on a new console.
-  for (const char* name : {"option.sav", "account.sav"}) {
-    const fs::path to = coop_dir / name;
-    if (fs::exists(to, ec)) continue;
-    const fs::path from = own_dir / name;
-    if (fs::is_regular_file(from, ec)) fs::copy_file(from, to, ec);
-  }
+  copy_settings(coop_dir, own_dir);
   std::set<std::string> names{"slot_00"};
   for (const fs::path& from : {coop_dir, own_dir}) {
     std::error_code iec;
@@ -634,41 +699,7 @@ WriteResult write_coop_save(const fs::path& coop_dir, const SaveSlot& host_slot,
     }
   }
   for (const auto& name : names) {
-    const fs::path dir = coop_dir / name;
-    fs::path part = dir;
-    part += ".part";
-    std::error_code dec;
-    fs::remove_all(part, dec);
-    dec.clear();
-    fs::create_directories(part, dec);
-    bool ok = !dec;
-    for (const auto& f : slot.files) {
-      if (!ok) break;
-      ok = slot_file(f.name) && write_file(part / f.name, f.bytes);
-    }
-    // Whole, then in place: slot_NN is the old slot or the new one, never half of one. The old one is moved to
-    // slot_NN.old first and put back if the new one cannot go in (a file the game holds open on Windows).
-    fs::path old = dir;
-    old += ".old";
-    const bool had_old = ok && fs::exists(dir, dec);
-    if (ok && had_old) {
-      fs::remove_all(old, dec);
-      dec.clear();
-      fs::rename(dir, old, dec);
-      ok = !dec;
-    }
-    if (ok) {
-      fs::rename(part, dir, dec);
-      ok = !dec;
-      if (!ok && had_old) {
-        std::error_code bec;
-        fs::rename(old, dir, bec);
-      }
-    }
-    std::error_code rec;
-    fs::remove_all(part, rec);
-    if (!ok) return WriteResult::failed;
-    if (had_old) fs::remove_all(old, rec);
+    if (!write_slot_whole(coop_dir / name, slot)) return WriteResult::failed;
   }
   // From now on every co-op slot descends from a write that put our own extras: the kept file vouches for them (head 2).
   // Only now: a slot write that failed above puts the old slot back (the host's pick, from an older build), which a
@@ -678,6 +709,35 @@ WriteResult write_coop_save(const fs::path& coop_dir, const SaveSlot& host_slot,
                std::span(reinterpret_cast<const std::uint8_t*>(trusted_text->data()), trusted_text->size()));
   }
   return WriteResult::written;
+}
+
+WriteResult write_trial_save(const fs::path& trial_dir, const SaveSlot& slot, const fs::path& own_dir) {
+  if (!is_trial_dir(trial_dir) || is_trial_dir(own_dir) || is_coop_dir(own_dir) || slot.files.empty() ||
+      slot.files.front().name != kSlotFiles[0]) {
+    return WriteResult::not_coop;
+  }
+  std::error_code ec;
+  if (fs::equivalent(trial_dir, own_dir, ec)) return WriteResult::not_coop;
+  ec.clear();
+  fs::create_directories(trial_dir, ec);
+  if (ec) return WriteResult::failed;
+  // Exactly one slot: every slot_NN folder (and a .part / .old left by a failed write) goes first.
+  std::vector<fs::path> gone;
+  for (fs::directory_iterator it(trial_dir, ec), end; !ec && it != end; it.increment(ec)) {
+    std::string name = it->path().filename().string();
+    for (const std::string_view tail : {".part", ".old"}) {
+      if (name.size() > tail.size() && name.ends_with(tail)) name.resize(name.size() - tail.size());
+    }
+    std::error_code dec;
+    if (slot_name(name) && it->is_directory(dec)) gone.push_back(it->path());
+  }
+  for (const auto& d : gone) {
+    std::error_code rec;
+    fs::remove_all(d, rec);
+    if (rec) return WriteResult::failed;
+  }
+  copy_settings(trial_dir, own_dir);
+  return write_slot_whole(trial_dir / "slot_00", slot) ? WriteResult::written : WriteResult::failed;
 }
 
 int clear_coop_slots(const fs::path& coop_dir) {
@@ -725,8 +785,9 @@ bool role_changed(bool decided, bool connected, bool decided_as_host, bool is_ho
   return decided && connected && decided_as_host != is_host;
 }
 
-bool home_due(bool on_coop_dir, bool title_menu, bool in_game, bool held) {
-  return on_coop_dir && title_menu && !in_game && !held;
+bool home_due(bool on_coop_dir, bool title_menu, bool in_game, bool held, bool on_trial_dir, bool trial_held) {
+  const bool away = (on_coop_dir && !held) || (on_trial_dir && !trial_held);
+  return away && title_menu && !in_game;
 }
 
 bool keeps_group_save(bool on_coop_dir, bool others_in) {
@@ -834,11 +895,15 @@ const std::vector<OwnLimit>& own_limits() {
 
 }  // namespace
 
-int put_own_values(std::vector<std::uint8_t>& progress, std::span<const OwnValue> own) {
+namespace {
+
+// put_own_values ('own': per-player values only, the extras, the own limits) and put_values (any item flag, no clamp):
+// one body.
+int put_values_impl(std::vector<std::uint8_t>& progress, std::span<const OwnValue> values, bool own) {
   static const std::uint32_t life_hash = flag_hash("PlayerStatus.Life");
-  const auto extras = extra_own_values();
+  const auto extras = own ? extra_own_values() : std::vector<std::uint32_t>{};
   int n = 0;
-  for (const auto& v : own) {
+  for (const auto& v : values) {
     if (is_extra(extras, v.hash)) {  // (row 519 3.5: written where the host's save has it, as the type it has there)
       const auto at = extra_value_at(progress, v.hash);
       if (!at) continue;
@@ -847,13 +912,14 @@ int put_own_values(std::vector<std::uint8_t>& progress, std::span<const OwnValue
       continue;
     }
     const ItemFlag* f = find_item(v.hash);
-    if (f == nullptr || !per_player_value(*f)) continue;  // (only per-player values, whatever the file says)
-    const auto at = save_value_at(progress, v.hash);
+    if (f == nullptr || (own && !per_player_value(*f))) continue;  // (only per-player values, whatever the file says)
+    const auto at = !own && f->kind == proto::FlagKind::boolean ? save_value_at(progress, v.hash, kSaveTypeBool)
+                                                                 : save_value_at(progress, v.hash);
     if (!at) continue;
     std::uint32_t value = v.value;
     const auto limit = std::find_if(own_limits().begin(), own_limits().end(),
                                     [&](const OwnLimit& l) { return l.value == v.hash; });
-    if (limit != own_limits().end()) {
+    if (own && limit != own_limits().end()) {
       if (limit->needs != 0) {
         const auto valid = save_value_at(progress, limit->needs, kSaveTypeBool);
         if (!valid || get_u32(progress, valid->offset) == 0) continue;  // (no such bottle in this save)
@@ -870,6 +936,16 @@ int put_own_values(std::vector<std::uint8_t>& progress, std::span<const OwnValue
     ++n;
   }
   return n;
+}
+
+}  // namespace
+
+int put_own_values(std::vector<std::uint8_t>& progress, std::span<const OwnValue> own) {
+  return put_values_impl(progress, own, true);
+}
+
+int put_values(std::vector<std::uint8_t>& progress, std::span<const OwnValue> values) {
+  return put_values_impl(progress, values, false);
 }
 
 std::vector<OwnValue> new_player_values(std::span<const std::uint8_t> progress) {

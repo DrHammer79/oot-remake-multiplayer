@@ -94,6 +94,7 @@
 #include "coop_heroes_villains_game.h"
 #include "coop_hv_side_game.h"
 #include "coop_hv_spirit_game.h"
+#include "coop_rogue_module.h"
 #include "coop_horse_hit.h"
 #include "coop_pvp_stun_game.h"
 #include "coop_enemy_forms_game.h"
@@ -2897,7 +2898,8 @@ bool TypeKey(std::uint32_t vk, bool repeat) {
     }
     const bool taken = g_box.Key(vk, repeat);
     if (auto text = g_box.TakeSend()) {
-        g_box.Sent(CoopHook::SendTypedChat(*text));   // (not sent: the chat's notice says why, and the log)
+        // (Trial of Courage P0: /trial with LICHII_COOP_TRIAL_DEV=1 only, done here; anything else as before)
+        g_box.Sent(CoopRogueModule::OnChat(*text) || CoopHook::SendTypedChat(*text));   // (not sent: the notice says why)
     }
     return taken;
 }
@@ -3313,6 +3315,7 @@ void Frame(void* ctx, int site) {
         CoopModsRuntime::Frame();
         CoopVoiceGameMic::Poll();   // (row 229) Longshot's Insert-menu microphone, for the voice's Default
         CoopPause::Tick();   // the Multiplayer tab's follow-ups, also while the menu is closed
+        CoopRogueModule::Frame();   // (Trial of Courage P0: LICHII_COOP_TRIAL_DEV=1 only; else returns at once)
         TestState();         // (LICHII_COOP_TEST_STATE=1 only)
         CoopLook::Frame();   // a look chosen in the pause menu, once it closed
         NaviGlowFrame();     // (row 316) each Navi's halo in her player's glow, for patch 0054's wrap

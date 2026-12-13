@@ -203,6 +203,7 @@ bool ClickThrough() {
 }
 std::atomic<std::uint64_t> g_auto_load_until{0};   // LoadHostSaveOnTitle: Continue chosen once the host's save is in
 std::atomic<bool> g_auto_load_test{false};          // (a test's: no session to wait for)
+std::atomic<bool> g_auto_load_trial{false};   // LoadHostSaveOnTitle(.., trial): the run file (CoopSave::TrialFolderReady)
 std::atomic<std::uint64_t> g_auto_press_ms{0};      // the presses that load it began (0: none)
 // (the game's Continue, then its save list's newest save (the host's, the co-op folder's only one), then Load: an A
 // each, at CoopAutoPress::kAtMs after the focus went to Continue; the player's pad, keys and mouse wait meanwhile)
@@ -1992,6 +1993,13 @@ void WatchHostSave(bool title) {
     }
 }
 
+// The save the auto-load presses Continue for is there: the host's save (a join), or the folder a run asked for (Trial
+// of Courage, CoopSave::TrialFolderReady); a test presses at once.
+static bool AutoLoadReady(bool test) {
+    if (test) return true;
+    return g_auto_load_trial.load() ? CoopSave::TrialFolderReady() : CoopSave::HostSaveReady();
+}
+
 std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) {
     {   // (first: a Join from co-op's page on the title's buttons waits for the host's save while that page stays open)
         std::lock_guard lock(g_mutex);
@@ -2026,7 +2034,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) {
     // (the host's save in after a join made on co-op's page: the page is shut here, before NativePad takes the pad,
     // and the presses that load it follow on the title's rows; with the page open the step below never ran, a test
     // run 2026-11-20)
-    if (g_auto_load_until.load() != 0 && g_native_page.load() >= 0 && TitleUp() && CoopSave::HostSaveReady()) {
+    if (g_auto_load_until.load() != 0 && g_native_page.load() >= 0 && TitleUp() && AutoLoadReady(false)) {
         {
             std::lock_guard lock(g_mutex);
             g_native_page = -1;
@@ -2062,14 +2070,14 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) {
         else if (g_title_since == 0) g_title_since = NowMs();
         if (const std::uint64_t until = g_auto_load_until.load(); until != 0) {
             const bool test = g_auto_load_test.load();
-            if (!test && CoopSave::KeepsOwnSaves()) {
+            if (!test && !g_auto_load_trial.load() && CoopSave::KeepsOwnSaves()) {
                 g_auto_load_until = 0;
                 LOG_INFO(Core, "coop: title: race mode: no host's save comes: the player loads their own");
-            } else if (NowMs() > until || (!test && (!CoopSave::SessionLive() || CoopSave::HostHasNoSave()))) {
+            } else if (NowMs() > until || (!test && !g_auto_load_trial.load() &&
+                                           (!CoopSave::SessionLive() || CoopSave::HostHasNoSave()))) {
                 g_auto_load_until = 0;
                 LOG_INFO(Core, "coop: title: the host's save did not come to load by itself: the player loads one");
-            } else if (title && (g_sub.load() || g_native_page >= 0) && !InGame() &&
-                       (test || CoopSave::HostSaveReady())) {
+            } else if (title && (g_sub.load() || g_native_page >= 0) && !InGame() && AutoLoadReady(test)) {
                 // (a join made on the title: its page or Multiplayer's rows still up. The title's own rows again,
                 // the cursor on Continue; the presses come once they are there)
                 g_native_page = -1;
@@ -2079,7 +2087,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) {
                 g_title_view_ms = NowMs();
                 g_close_native_asked = true;
                 LOG_INFO(Core, "coop: title: the host's save is in: co-op's page closed for its Continue");
-            } else if (title && !g_sub.load() && g_native_page < 0 && !InGame() && (test || CoopSave::HostSaveReady()) &&
+            } else if (title && !g_sub.load() && g_native_page < 0 && !InGame() && AutoLoadReady(test) &&
                        g_any_save && !g_list_open.load() && NowMs() - g_title_since >= 1500 &&
                        NowMs() - g_title_view_ms.load() >= 1000) {
                 g_auto_load_until = 0;
@@ -2237,9 +2245,11 @@ bool MenuMouseHeld() {
     return CoopAutoPress::Running(t0, CoopGameClock::NowMs()) && !InGame();
 }
 
-void LoadHostSaveOnTitle(bool test) {
+void LoadHostSaveOnTitle(bool test, bool trial) {
     g_auto_load_test = test;
+    g_auto_load_trial = trial;
     g_auto_load_until = NowMs() + kAutoLoadMs;
+    if (trial) LOG_INFO(Core, "coop: title: the trial folder's save loads by itself once it is mounted");
     LOG_INFO(Core, "coop: title: the host's save loads by itself once it is in (back from a join with a file loaded)");
 }
 
