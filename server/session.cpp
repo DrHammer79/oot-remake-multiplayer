@@ -1956,6 +1956,7 @@ void Session::on_host_reset(const std::vector<FlagEntry>& flags, std::uint64_t n
   // Owners of session-wide kept state add their clear here (docs/flags.md, "Saves").
   world_.forget_kept();  // locked doors' kept breaks (docs/dungeon.md, "Locked doors")
   dead_.clear();         // kills-late: the save's enemies are alive again
+  scene_relays_.clear();  // a switch hit before the load is not sent to a player coming in after it
   // Bosses beaten after the save the host loaded are alive again, their heart containers back in the
   // game: an old claim would answer the refight's pickup from the fight before (player report #52).
   if (!boss_hearts_.empty()) {
@@ -4823,6 +4824,7 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
     grass_.clear();
     world_.clear();
     dead_.clear();
+    scene_relays_.clear();
     boss_hearts_.clear();  // as the flags: a new group (a new save) has its own containers
     boss_beaten_.clear();
     ledger_forget();
