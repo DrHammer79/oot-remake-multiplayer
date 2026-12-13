@@ -200,7 +200,20 @@ struct Local {
     // Row 361: whether our game has made the room's boss (CoopObjects::LastBossAlive of AppearBodies: true while
     // one is there with life left; nothing when unread). A pull goes only where MayMoveIn says so.
     std::optional<bool> boss_made;
+    // fix-boss-entry-giveup-0143: whether our Link may be moved now as the hook read it: no menu in front and his main
+    // action verb one of the ground's (MovableVerb: not swimming, in the air, climbing, on Epona, downed). Nothing:
+    // unread (no reading against it). A pull round given up starts again only after kMovableUs of this with a scene,
+    // a place and no event.
+    std::optional<bool> movable;
 };
+
+// fix-boss-entry-giveup-0143: whether our Link's main action verb (CoopPuppet::OurLinkMainVerb; nothing: unread) lets
+// a pull move him: false in the water (Swim, WaterDive), in the air (Fall, JumpAttack, AnimalGlide), on a slope
+// (SlippingDown, Slide, SlideLand), climbing or hanging (Climb, ClimbLadder, Clamber, CliffHold), on Epona (Ride),
+// downed (Crawl, getting up, PreDie), at a void-out (PreAbyss) or an event's start (PreEvent). Unread: true.
+bool MovableVerb(std::optional<std::int32_t> main_verb);
+// The boss's name for the chat ("Morpha"), by room index.
+std::string_view BossName(const Room& room);
 
 class Sync {
 public:
@@ -208,6 +221,10 @@ public:
     static constexpr std::uint64_t kFightQuietUs = 6'000'000;   // no in_room for this long: over
     static constexpr std::uint64_t kPullEveryUs = 3'000'000;
     static constexpr unsigned kPullTries = 5;
+    // fix-boss-entry-giveup-0143: a round of kPullTries given up (our Link swimming, in the air, in a menu or an event
+    // all along) starts again once he has been movable for kMovableUs; at most kPullRounds rounds a fight, no loop.
+    static constexpr unsigned kPullRounds = 3;
+    static constexpr std::uint64_t kMovableUs = 2'000'000;
     static constexpr std::uint64_t kSkipEveryUs = 500'000;
     static constexpr std::uint64_t kSkipForUs = 6'000'000;
     // In the room this long without an event: the intro was not played
@@ -326,7 +343,12 @@ private:
     unsigned pulls_ = 0;
     std::uint64_t pulled_at_ = 0;
     bool gave_up_ = false;
+    unsigned round_ = 1;                          // the pull round of this fight (1 to kPullRounds)
+    std::uint64_t gave_up_at_ = 0;                // when the last round was given up
+    std::optional<std::uint64_t> movable_since_;  // our Link movable since (Local::movable), nothing: not now
+    bool giveup_said_ = false;                    // the give-up chat line, once per fight
     bool unmade_said_ = false;  // row 361: the no-pull line, once per fight
+    void ForgetPulls();         // a new fight's pulls: round 1, nothing given up or said
 
     std::map<std::uint8_t, Remote> remotes_;  // by player number
 
@@ -341,11 +363,20 @@ const char* PhaseName(Sync::Phase phase);
 // known and Link is in no boss room, the names of CoopDungeon::NotShared() flags that are
 // still set are given back to be cleared (0) in this game. Inside a boss room they are left
 // alone (a real fight). Pure: the hook reads and writes the flags.
+// fix-boss-intro-unmade-0143: an arena floor flag (DodongoCavern_BossGroundChange, FireTemple_BossGroundChange) is
+// left alone while its boss's own appear flag is set in this save (our own fight is on: the room makes the boss from
+// that flag; the boss's death sets it back to 0). And in a session (`session`), the save a co-op build left with a
+// boss's intro played and the boss never made (the intro flow asked alone, Director::Join before this fix) gets that
+// played flag back to 0, so the room's appear asker is there again and the door makes the boss: only where the
+// room's logic deletes its asker by that flag (IntroMends: Fire Temple room 26, Volvagia), the boss's own appear
+// flag 0 and its death not played (neither its death setting nor its death flow alone).
 class StaleBossFlags {
 public:
     std::vector<std::string_view> Check(const std::optional<std::string>& scene,
                                         const std::optional<Vec>& position,
-                                        const std::function<bool(std::string_view)>& is_set);
+                                        const std::function<bool(std::string_view)>& is_set, bool session = false);
+    // Whether `name` (one Check gave) is an intro's played flag put back, not an old build's shared flag.
+    static bool IsIntroMend(std::string_view name);
 
 private:
     std::optional<std::string> scene_;
@@ -390,10 +421,11 @@ private:
 //
 // Present thread, once per presented frame. `main_base` 0 when the game is
 // not up; `session` null when not connected.
-// `shut_in`: Local::shut_in, read by the hook from the game's flags.
+// `shut_in`: Local::shut_in, read by the hook from the game's flags. `in_menu`: a menu in front (PLAYER_STATUS's).
 void Frame(Core::System& system, std::uint64_t main_base, const std::optional<std::string>& scene,
            const std::optional<coop::protocol::Vec3>& position, bool event_running,
-           std::optional<bool> shut_in, coop::host::Session* session, std::uint64_t server_now_us);
+           std::optional<bool> shut_in, coop::host::Session* session, std::uint64_t server_now_us,
+           bool in_menu = false);
 
 // Network thread, from the session's on_event.
 void OnEvent(const coop::net::Event& event);

@@ -63,6 +63,11 @@
 //   and states the total; set_flag_answer() is not asked, flags() never
 //   holds one, and our own echoed delta is not handed over. As host,
 //   set_flags() drops deltas (our count goes out as its total).
+//   Our deltas still unanswered when we become host never reached the
+//   server's table (the old host's total for them would have settled them:
+//   FLAG_STATE and HOST share the progress channel). Our snapshot carries
+//   them; when the server answers it with its own value on a clash, they are
+//   added to that value, which we state back, so the count is not lost.
 // - Who hosts: the server's HOST message. host_number() and is_host() follow
 //   it, and every change gives a `host_changed` event, the first HOST
 //   included. A client that becomes host sends its table with
@@ -113,6 +118,8 @@ struct _ENetPeer;
 
 namespace coop::net {
 
+class LateRound;  // enet_late_round.hpp
+
 struct ClientConfig {
   std::string host = "127.0.0.1";  // an IP, or a name (see above)
   std::uint16_t port = protocol::kDefaultPort;
@@ -131,6 +138,10 @@ struct ClientConfig {
   std::uint32_t ping_interval_ms = 250;
   // ENet drops a peer after this long with nothing acknowledged.
   std::uint32_t timeout_ms = 10000;
+  // fix-net-stall-drop-0143 (rows 615 646 690 701): the same while the hosting game's last PLAYER_STATUS says it is
+  // loading (a load may hold the host's whole game, its server thread with it): the server's own loading limit
+  // (SessionConfig::silence_loading_timeout_us). link_timeout_ms picks one; Client::service applies it.
+  std::uint32_t host_loading_timeout_ms = 30000;
   // ENet's datagram size (its MTU), see protocol::kDatagramBytes.
   std::uint32_t mtu = protocol::kDatagramBytes;
   // Most bytes ENet may hold for us between services (fragments of messages
@@ -265,6 +276,9 @@ enum class DropReason : std::uint8_t {
   // Too much waited to go between us and the server (enet_waiting.hpp kMaxOutgoingBytes): the server dropped us
   // (kDisconnectBacklog) or we stopped (our own send backlog). Reconnecting as for connection_lost (row 260).
   backlog,
+  // The server could not send us a reliable message (kDisconnectSendRefused): what we hold misses it. Reconnecting as
+  // for connection_lost; the rejoin brings the whole state (fix-net-silent-drops-0143).
+  send_refused,
 };
 
 // How the link to the server looked (issue 143), for the log. Read from
@@ -342,6 +356,10 @@ struct Player {
   std::optional<protocol::Equipment> equipment;
   bool operator==(const Player&) const = default;
 };
+
+// fix-net-stall-drop-0143: the time-out ENet gives the link to the server: config.timeout_ms, or (when longer)
+// config.host_loading_timeout_ms while the hosting game (player host_number; 0: not known) last said it is loading.
+std::uint32_t link_timeout_ms(const ClientConfig& config, std::uint8_t host_number, const std::vector<Player>& players);
 
 // Longest chat text in characters (code points), as in the protocol.
 inline constexpr std::size_t kMaxChatChars = protocol::kMaxChatChars;
@@ -432,6 +450,9 @@ class Client {
   std::uint8_t host_number() const { return host_number_; }
   // Flags sent in a FLAG_SET that no FLAG_STATE or snapshot has carried yet.
   const std::map<FlagKey, protocol::FlagEntry>& pending_flags() const { return pending_; }
+  // Our count deltas unanswered when we became host, waiting for the server's
+  // answer to our snapshot (see "Count deltas" above).
+  const std::map<FlagKey, protocol::FlagEntry>& kept_deltas() const { return kept_deltas_; }
 
   // Asks to warp to `player`'s scene. The request id, or nothing when not
   // connected, `player` is not in the room or is us, or it could not be sent.
@@ -496,6 +517,10 @@ class Client {
   // or connected; the server PINGs every 250 ms, so a few seconds of quiet
   // means its packets do not reach us.
   LinkInfo link() const;
+  // fix-net-stall-drop-0143 (enet_late_round.hpp): a service() that began a second or more after the last one reads
+  // the server's packets before ENet judges the link. How many times that kept the link, and the last late round's ms.
+  std::uint64_t late_rounds_kept() const;
+  std::uint32_t last_late_round_ms() const;
   // True once the path to the server lost full datagrams (DropReason
   // small_path): every connection from then on uses ENet's smallest, 576.
   bool small_datagrams() const { return small_datagrams_; }
@@ -582,6 +607,7 @@ class Client {
   std::uint64_t name_taken_since_us_ = 0;  // the first "name taken" in a row, 0: none
   std::uint64_t last_receive_us_ = 0;  // last packet from the server, 0: none this attempt
   LinkInfo link_;  // ENet's values, read after each service() with a peer
+  std::unique_ptr<LateRound> late_round_;  // service(): a late round reads before ENet judges (enet_late_round.hpp)
   std::uint32_t name_taken_retries_ = 0;
   bool small_datagrams_ = false;
   PathMark path_mark_;  // enet_path.hpp
@@ -601,6 +627,11 @@ class Client {
 
   std::map<FlagKey, protocol::FlagEntry> flags_;
   std::map<FlagKey, protocol::FlagEntry> pending_;  // our unanswered FLAG_SETs
+  // Our count deltas still unanswered when we became host: in our game and
+  // so in our snapshot, but not in the server's table. The server's value on
+  // a clash with that snapshot gets them added (on_host, FLAG_STATE).
+  std::map<FlagKey, protocol::FlagEntry> kept_deltas_;
+  bool kept_snapshot_sent_ = false;  // the snapshot they ride on has gone out
   std::uint8_t host_number_ = 0;
   struct EarlyMessage {
     protocol::Message message;

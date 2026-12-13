@@ -103,6 +103,14 @@ inline std::vector<Message> object_messages() {
   all.push_back(OcarinaBend{0, 0, 0});
   all.push_back(Whisper{0, 2, "meet at the well"});
   all.push_back(Whisper{3, 16, "x"});
+  {
+    FlagDigest d{3, 0x9e3779b9u, 1200, 0x8000000000000001ull, {}};
+    for (std::size_t i = 0; i < d.buckets.size(); ++i) d.buckets[i] = static_cast<std::uint32_t>(i * 0x01010101u);
+    all.push_back(d);
+  }
+  all.push_back(FlagDigest{});
+  all.push_back(FlagDigestAsk{2, 0x12345678u, {0, 63, 7}});
+  all.push_back(FlagDigestAsk{0, 0, {5}});
   all.push_back(VoiceFrame{2, 65535, 0, {0xf8, 0xff, 0xfe}});
   all.push_back(VoiceFrame{0, 7, voice::end, {}});
   all.push_back(LinkSound{2, "Pl_Voice_Attack_00"});
@@ -164,6 +172,8 @@ inline std::vector<Message> every_message() {
   all.push_back(RejoinClaim{claim});
   all.push_back(DungeonEvent{1, "InsideTheDekuTree", "InsideTheDekuTree_Gimmick_RoomD_PlatformUp"});
   all.push_back(DoorPlay{1, 0x508e2bd85d7a21eaull, 0x9c2d1f00u});
+  all.push_back(PickupShare{2, 0x9e3779b9u, 7, 0, 5});
+  all.push_back(PickupShare{0, 1, 0, 8, kMaxPickupShareAmount});
   all.push_back(StoryEnd{1, 0x12345678u, story_end::skipped});
   all.push_back(StoryEnd{0, 7, 0});
   all.push_back(BossScene{2, "InsideTheDekuTree", 0, BossSceneKind::intro_start, {6.7f, 47.0f, 67.6f}});

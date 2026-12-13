@@ -1506,6 +1506,20 @@ TEST_CASE("title menu: a host's relay line goes out with its join password, so a
     CHECK(HostShareText("", "", "ABCDE-FGHJK", password, true) == "ABCDE-FGHJK");   // (the invite holds it already)
     CHECK(HostShareText("", "", "", password, true).empty());
     CHECK(HostShareText(room, "", "", password, false).find(password.substr(password.size() - 8)) == std::string::npos);
+    // fix-copy-code-wrong-0143: a Copy row puts the code its row shows on the clipboard, never the invite code while a
+    // relay line is shown (the copied text starts with the shown one), and its note names that code.
+    const auto same = [&password](const std::string& r, const std::string& c, const std::string& i) {
+        const std::string shown = HostShareText(r, c, i, password, false);
+        const std::string copied = HostShareText(r, c, i, password, true);
+        CHECK(copied.rfind(shown, 0) == 0);
+        CHECK((copied == "INVITE") == (r.empty() && c.empty()));
+    };
+    same(room, "ABCD-EFGH@1.2.3.4", "INVITE");
+    same("", "ABCD-EFGH@1.2.3.4", "INVITE");
+    same("", "", "INVITE");
+    CHECK(std::string(HostShareWords(room, "ABCD-EFGH@1.2.3.4")) == "room name");
+    CHECK(std::string(HostShareWords(" ", "ABCD-EFGH@1.2.3.4")) == "join code");
+    CHECK(std::string(HostShareWords("", "")) == "invite code");
 }
 
 TEST_CASE("title menu: a bare Join name is a PC or a room, and its line through the relay") {

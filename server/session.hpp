@@ -161,6 +161,13 @@ struct SessionConfig {
   bool seed_gate = true;
   std::uint64_t world_wait_us = 30'000'000;
   std::uint64_t silence_timeout_us = 10'000'000;  // nothing heard from a player
+  // fix-net-stall-drop-0143: the same for a player whose game says it is loading (status::loading): a load may hold
+  // its game's network thread, so it gets 30 s (the transport's time-out follows: transport_timeout_ms).
+  std::uint64_t silence_loading_timeout_us = 30'000'000;
+  // A scene whose last player dropped (timed out, or its connection replaced by a rejoin) keeps its breaks, cut grass
+  // and kills this long: an auto-rejoin keeps the same game in the same room (5 tries over ~65 s after its own drop is
+  // seen), so its rooms are not loaded anew. A plain Leave forgets at once. 0: forgotten at once, as a leave.
+  std::uint64_t drop_keep_us = 120'000'000;
   std::uint64_t ping_interval_us = 250'000;
   // A refused connection the transport has not closed this long after the
   // REFUSED is dropped again, however much it still sends.
@@ -436,6 +443,11 @@ struct SessionConfig {
   // A kill (OBJECT_REMOVE, dead) from the owner before the last change is
   // still taken this long after it: the kill was real.
   std::uint64_t late_remove_us = 2'000'000;
+  // fix-lost-kill-split-0143: a kill (OBJECT_REMOVE, dead) from a player whose
+  // DAMAGE on it was passed on this long before is taken from that game too:
+  // its hit killed it there, the owner's game refused or lost it after the
+  // resends (the copy's kill claim). Never a boss or a boss part.
+  std::uint64_t kill_claim_us = 5'000'000;
   // DAMAGE passed on to the old owner this long before a hand-over is taken
   // off the state the new owner gets, when the old owner's answer lacks it.
   std::uint64_t hit_window_us = 1'000'000;
@@ -488,6 +500,7 @@ struct Stats {
   std::uint64_t rate_deferred = 0;   // reliable ones over a player's rate, kept and handled later (in order)
   std::uint64_t relayed = 0;         // messages passed on (once per message)
   std::uint64_t reset_fenced = 0;    // a guest's flag change refused just after a host's save load (reset_fence_us)
+  std::uint64_t reset_fence_answered = 0;  // of those, answered to the sender with the group's value (all of them)
   // Proximity voice. Relayed ones count in relayed too.
   std::uint64_t voice_relayed = 0;      // VOICE_FRAME passed on (once per frame)
   std::uint64_t voice_out_of_range = 0; // a listener left out: too far from the speaker
@@ -545,6 +558,11 @@ struct Stats {
   std::uint64_t boss_hearts_refused = 0;   // a "given" from a client
   std::uint64_t boss_alive_relayed = 0;    // BOSS_ALIVE from the host, to everyone else (row 159)
   std::uint64_t boss_alive_refused = 0;    // BOSS_ALIVE from a player who is not the host
+  // design-flag-heal-0142: FLAG_DIGEST from the host / FLAG_DIGEST_ASK from a guest, relayed; refused: the other
+  // side's (a guest's digest, the host's ask, any with no host); limited: within 10 s of the sender's last one.
+  std::uint64_t flag_digests_relayed = 0;
+  std::uint64_t flag_digests_refused = 0;
+  std::uint64_t flag_digests_limited = 0;
   // Connections refused at connect: their address already had
   // max_half_open_per_address waiting for HELLO. Not packets, so not in
   // dropped().
@@ -677,6 +695,9 @@ struct Stats {
   std::uint64_t spawns_replayed = 0;      // OBJECT_SPAWN sent again to a player entering
   std::uint64_t owners_refreshed = 0;     // OBJECT_OWNER repeated (owner_refresh_us)
   std::uint64_t owners_held = 0;          // objects given their first owner after owner_hold_us
+  std::uint64_t ownerless_taken = 0;      // an object left with no owner, given one again (adopt_ownerless)
+  std::uint64_t spawn_held = 0;           // a placed OBJECT_SPAWN kept through the owner hold, relayed after it
+  std::uint64_t dead_reset = 0;           // a respawn found the killed object still kept (a slower game's dying copy)
   std::uint64_t stale_scenes = 0;
   // Interest (SessionConfig::near_distance): streamed messages not sent to a
   // player (far, another scene), poses held back by the upload cap, and the
@@ -687,9 +708,12 @@ struct Stats {
   std::uint64_t group_links = 0;          // OBJECT_GROUP entries taken
   std::uint64_t group_refused = 0;        // OBJECT_GROUP entries turned away
   std::uint64_t late_removes = 0;         // a kill from the owner before, taken
+  std::uint64_t kill_claims = 0;          // a kill from a hitter's copy after its resends, taken
   std::uint64_t dead_told = 0;            // a placed enemy's kill told to a game that came later
   std::uint64_t dead_respawned = 0;       // a witness's game listed a killed enemy again
   std::uint64_t dead_unkept = 0;          // a kill not kept: the scene's list was full
+  std::uint64_t drop_kept = 0;            // a scene kept after its last player dropped (drop_keep_us)
+  std::uint64_t drop_kept_forgotten = 0;  // ... forgotten at the window's end (or pushed out), nobody back in it
 
   std::uint64_t errors(protocol::Error e) const {
     return by_error[static_cast<std::size_t>(e)];
@@ -726,7 +750,17 @@ class Session {
   void disconnected(ConnectionId id, std::uint64_t now_us, const std::string& link = {});
 
   // Timeouts and the server's own PINGs. Call often (every few ms).
-  void tick(std::uint64_t now_us);
+  // stood_still_us (fix-net-stall-drop-0143): how late this round began (the server's thread stood still: a long load,
+  // a busy PC). From kStoodStillUs on, that time does not count as the players' silence, and it is logged with
+  // transport_kept, the players the transport kept for it (coop/net/enet_late_round.hpp).
+  static constexpr std::uint64_t kStoodStillUs = 1'000'000;
+  void tick(std::uint64_t now_us, std::uint64_t stood_still_us = 0, std::size_t transport_kept = 0);
+
+  // The silence a joined player may keep before it is timed out: silence_timeout_us, or silence_loading_timeout_us
+  // while its game says it is loading. transport_timeout_ms: the transport's time-out for it, base_ms or the loading
+  // limit when that is longer.
+  std::uint64_t silence_limit_us(ConnectionId id) const;
+  std::uint64_t transport_timeout_ms(ConnectionId id, std::uint64_t base_ms) const;
 
   // What the transport must do, in order. Clears the list.
   std::vector<Action> take_actions();
@@ -910,6 +944,9 @@ class Session {
     // HORSE_HIT reaches it only while its horse is out.
     std::uint64_t ride_us = 0;
     std::uint8_t ride_flags = 0;
+    // design-flag-heal-0142: when its last FLAG_DIGEST / FLAG_DIGEST_ASK was relayed (0: none yet).
+    std::uint64_t flag_digest_us = 0;
+    std::uint64_t flag_digest_ask_us = 0;
     // As a hitter: when its last HORSE_HITs came (the last second).
     std::deque<std::uint64_t> horse_hit_times;
     // CHAT and WHISPER: when its last lines came (the last kChatWindowUs).
@@ -980,6 +1017,8 @@ class Session {
     // Every player who gave it up, and when (report 138: with 3 or 4 players
     // an enemy went round P2, P3, P4, P2 ... when only the last one was kept).
     std::map<ConnectionId, std::uint64_t> gave_up;
+    // fix-lost-kill-split-0143: the last DAMAGE each player sent on it, passed on to its owner (kill_claim_us).
+    std::map<ConnectionId, std::uint64_t> hit_by;
     std::uint64_t changed_at = 0;  // the last change of owner; 0: never
     // The last change of owner that was no boss turn (next_turn), for boss_hitter_cooldown_us: a turn passes at
     // every attack's end (4 s), so a cooldown from changed_at would refuse nearly every stun from another player
@@ -1015,6 +1054,9 @@ class Session {
     // one of them (ask_handover refuses the others; run_ownership asks it back; its owner leaving gives it to
     // another of them, or removes it when none is left).
     std::set<ConnectionId> own_logic;
+    // Row 212 too: some game's own logic made it once (own_logic was ever filled). Left with no owner, it goes only
+    // to such a game when one lists it again (adopt_ownerless), never to a copy.
+    bool logic_made = false;
     // Heroes vs Villains: the Villain's game that took it. Owned only by that game until it is released
     // (ask_handover refuses every other; run_ownership leaves it alone).
     std::optional<ConnectionId> possessed_by;
@@ -1038,6 +1080,9 @@ class Session {
     // DAMAGE that came while the owner hold had not chosen its owner yet
     // (Object::held), with who sent it: passed on when the hold ends.
     std::vector<std::pair<ConnectionId, protocol::Damage>> held_hits;
+    // Its owner-to-be's OBJECT_SPAWN sent in the owner hold (a late encounter, a Gold Skulltula): kept, and its
+    // sender owns it when the hold ends (end_owner_hold), so the announce is relayed then, not lost.
+    std::optional<std::pair<ConnectionId, protocol::ObjectSpawn>> held_spawn;
     // DAMAGE passed on lately: the life before the first, and their sum.
     std::optional<std::int32_t> hit_base;
     std::int64_t hit_sum = 0;
@@ -1219,6 +1264,9 @@ class Session {
   void fish_owner(const protocol::ObjectId& oid, Object& o, ConnectionId owner, bool unfit,
                   std::uint64_t now_us);
   void on_status(Connection& c, std::uint8_t flags, std::uint64_t now_us);
+  std::uint64_t silence_limit(const Connection& c) const;  // silence_limit_us
+  // tick: a round that began stood_still_us late (fix-net-stall-drop-0143).
+  void forgive_stood_still(std::uint64_t now_us, std::uint64_t stood_still_us, std::size_t transport_kept);
   void on_grass_cut(ConnectionId id, Connection& c, protocol::GrassCut& cut,
                     std::uint64_t now_us);
   // Forgets the cuts of a scene no joined player is in: the grass grows back
@@ -1230,6 +1278,10 @@ class Session {
                 std::uint64_t now_us);
   void forget_empty_world(const std::string& scene);
   void forget_empty_dead(const std::string& scene);
+  // A scene a player dropped from: kept until drop_kept_ says (scene_kept), even if the others walk out.
+  void keep_dropped_scene(const std::string& scene, std::uint64_t now_us);
+  void forget_dropped_scene(const std::string& scene);
+  bool scene_kept(const std::string& scene) const;
   // A placed enemy listed by game `id`: true when it is dead for that game
   // (told now, or still its dying copy); false when it is alive for it.
   bool dead_for(ConnectionId id, Connection& c, const std::string& scene,
@@ -1287,6 +1339,8 @@ class Session {
   bool keeps_finish(Object& o, ConnectionId to);
   // fix-528 phase 1: the `boss fight:` line of a boss root (end: its finish or forget; else only every 30 s).
   static constexpr std::uint64_t kBossFightLineUs = 30'000'000;
+  // design-flag-heal-0142: at most one FLAG_DIGEST (the host sends one every 15 s) or FLAG_DIGEST_ASK a player per 10 s.
+  static constexpr std::uint64_t kFlagDigestEveryUs = 10'000'000;
   void log_boss_fight(Object& o, std::uint64_t now_us, bool end);
   // The owner answered (or never did: answer null) and the object moves.
   void finish_handover(const protocol::ObjectId& oid, Object& o,
@@ -1324,6 +1378,10 @@ class Session {
   // dead.
   std::optional<ConnectionId> best_other(const Object& o, std::optional<ConnectionId> except,
                                          bool fit_only, std::uint64_t now_us) const;
+  // An object left with no owner (not removed, not held, not made) that a game lists: to a game whose logic made it
+  // (logic_owner) when one has it loaded, else, unless such a game's logic made it once (row 212: never to a copy),
+  // to the best player who has it (best_other). True when it got one; the scene is told (change_owner).
+  bool adopt_ownerless(const protocol::ObjectId& oid, Object& o, std::uint64_t now_us);
   // Who takes `o` when its owner `except` lets go: best_other, a fit player
   // first (report 138).
   std::optional<ConnectionId> next_owner(const Object& o, ConnectionId except,
@@ -1526,6 +1584,7 @@ class Session {
   // The last host save load's values, refused from guests until reset_fence_until_ (reset_fence_us).
   std::map<protocol::FlagKey, std::uint32_t> reset_fence_;
   std::uint64_t reset_fence_until_ = 0;
+  std::set<std::uint8_t> reset_fence_logged_;  // players whose refusal was logged since the last reset
   // Shared objects, by id. Forgotten when no game has them loaded.
   Objects objects_;
   std::uint32_t next_serial_ = 1;
@@ -1551,6 +1610,10 @@ class Session {
   };
   std::map<std::string, std::map<protocol::ObjectId, Dead>> dead_;
   static constexpr std::size_t kMaxDeadPerScene = 1024;
+  // Scenes whose last player dropped, and until when their breaks, grass and kills are kept for its rejoin
+  // (drop_keep_us). At most kMaxDropKept: the one ending first goes.
+  std::map<std::string, std::uint64_t> drop_kept_;
+  static constexpr std::size_t kMaxDropKept = 32;
   static constexpr std::size_t kHeldHitsMax = 16;  // per object, through the owner hold
   WorldStore world_;
   std::vector<Action> actions_;
