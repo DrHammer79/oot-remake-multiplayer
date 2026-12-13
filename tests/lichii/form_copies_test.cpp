@@ -1259,3 +1259,17 @@ TEST_CASE("form copies: fix-form-copy-tag-marker-0143, one line on each change o
     from.Forget(3);
     CHECK_FALSE(from.Note(3, false));
 }
+
+TEST_CASE("form copies: hv-link-never-shown: a Villain's Link copy is hidden by side, copy or not") {
+    const std::set<std::uint8_t> none;
+    CHECK(HideLinkWithSides({}, true, {3}) == std::set<std::uint8_t>{3});  // no form heard, copy not made: hidden
+    CHECK(HideLinkWithSides({2}, true, {3}) == std::set<std::uint8_t>{2, 3});
+    CHECK(HideLinkWithSides({2}, false, {3}) == std::set<std::uint8_t>{2});  // mode off: the copies' rule only
+    CHECK(HideLinkWithSides({}, true, none).empty());                       // no Villain: unchanged
+    // A Villain whose fairy copy is still being made (Delay): their Link copy is not drawn meanwhile.
+    Copies c;
+    c.Form(On(3, 1), 0);
+    REQUIRE(c.Plan(kField, kPack, 0).size() == 1);
+    REQUIRE(c.HideLinkOf().empty());
+    CHECK(HideLinkWithSides(c.HideLinkOf(), true, {3}) == std::set<std::uint8_t>{3});
+}

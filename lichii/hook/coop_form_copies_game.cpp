@@ -1449,9 +1449,21 @@ std::set<std::uint8_t> HideLinkOf() {
     if (!SwitchOnNow()) {
         return {};
     }
-    Shared& s = TheShared();
-    std::lock_guard lock(s.mutex);
-    return s.copies.HideLinkOf();
+    std::set<std::uint8_t> by_copies;
+    {
+        Shared& s = TheShared();
+        std::lock_guard lock(s.mutex);
+        by_copies = s.copies.HideLinkOf();
+    }
+    // fix-hv-link-never-shown-0143: every Villain's Link copy hidden by side (the side book's own lock, never under ours).
+    const bool hv_on = CoopHvMode::InForce().on;
+    std::set<std::uint8_t> villains;
+    if (hv_on) {
+        for (std::uint8_t n = 1; n <= coop::protocol::kMaxPlayers; ++n) {
+            if (CoopHvSideGame::SideOf(n) == coop::protocol::HvSide::villain) villains.insert(n);
+        }
+    }
+    return fc::HideLinkWithSides(std::move(by_copies), hv_on, villains);
 }
 
 std::map<std::uint8_t, fc::ShownCopy> ShownCopies() {
