@@ -1772,15 +1772,15 @@ TEST_CASE("fix-boss-stall-waits-0143: a wait after a reaction reads its own Atta
     // Rows 1008/1009 (Bongo Bongo), 999 (Dodongo's spawner), 892-973 (Flare Dancer): each held move's verb has no
     // Attack attribute (13: 0x9000800000000000, 40: 0x0, the 'turns:' lines of earlier fights), but the sequence
     // carried after a hit read attacking = true: judged before (StallJudged on that value), not now.
-    struct Line {
+    struct StallLine {
         const char* name;
         const char* animation;
         std::int32_t life;
     };
-    for (const Line& l : {Line{kRight, "DamageLp", 100}, Line{kLeft, "CrushLp", 100}, Line{kRight, "Drumming_Wait", 100},
-                          Line{kBongo, "Attack", 22},
-                          Line{"Enemy_DungeonBoss_Dodongo_SpawnBabyDodongo", "WaitUnderGround", 1},
-                          Line{"Enemy_MiddleBoss_FlareDancer", "Wait", 30}}) {
+    for (const StallLine& l :
+         {StallLine{kRight, "DamageLp", 100}, StallLine{kLeft, "CrushLp", 100}, StallLine{kRight, "Drumming_Wait", 100},
+          StallLine{kBongo, "Attack", 22}, StallLine{"Enemy_DungeonBoss_Dodongo_SpawnBabyDodongo", "WaitUnderGround", 1},
+          StallLine{"Enemy_MiddleBoss_FlareDancer", "Wait", 30}}) {
         CAPTURE(l.name);
         CAPTURE(l.animation);
         CHECK(StallJudged(l.animation, l.life, true));  // before: the carried sequence's value
