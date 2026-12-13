@@ -2547,7 +2547,11 @@ void NativeStep(void* ctx) {
             if (it->notice) continue;
             // (P3: a private line as the chat window shows one: the sender on the plate)
             CoopNativeUi::ChatIn c{CoopChatLog::TalkText(it->text, it->channel == CoopChat::Channel::whisper), false, 0, 0};
-            if (const auto at = it->text.find(": "); at != std::string::npos) {
+            // (the speaker's colour by the line's sender number, as live lines; a line without one by its "Name: ")
+            if (const auto by_number = it->sender != 0 ? colours.find("P" + std::to_string(it->sender)) : colours.end();
+                by_number != colours.end()) {
+                c.colour = by_number->second;
+            } else if (const auto at = it->text.find(": "); at != std::string::npos) {
                 if (const auto col = colours.find(std::string_view(it->text).substr(0, at)); col != colours.end()) {
                     c.colour = col->second;
                 }
