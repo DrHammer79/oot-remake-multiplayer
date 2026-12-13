@@ -317,7 +317,9 @@ Check ($clash.Count -eq 0) "no dot-sourced script rebinds its caller's parameter
 # fix-stuck-load-0141: a load that never ended (the module's stuck record in coop-stuck) goes with the missing files of that load
 $stuckLog = New-Log 'longshot_log.5.txt' '55555555555555555555555555555555' @(
     '[hos Resource Memory] fs: OpenFile(content:/Tex/Before_Alb.bntx): not found: neither the game nor any mod has it (1 such opens so far)',
+    '[hos sead::MainThread] coop: native ui: the title''s menu is gone: screens handed out once the game''s HUD screen has run',
     '[hos sead::MainThread] coop: native ui: scene load began (Sequence_IsLoadingBanc): no screen''s layout is called into until it ends',
+    '[hos host] coop: save: the slot read from C:\Users\Testuser\saves',
     '[hos ARes Loading 1] fs: OpenFile(content:/Tex/Mt_Missing_Alb.bntx): not found: neither the game nor any mod has it (2 such opens so far)',
     '[hos Presentation Thread] warning: coop: stuck load: a scene load (the game''s Sequence_IsLoadingBanc) has run 120 s and not ended')
 New-Item -ItemType Directory -Path (Join-Path $game 'bug-reports\coop-stuck') -Force | Out-Null
@@ -327,8 +329,28 @@ $sf = if ($stuckZip) { Read-ZipText $stuckZip } else { @{} }
 $st = "$($sf['crash-record-1.txt'])"
 Check ($st.StartsWith('stuck-20261121T200000Z.txt') -and $st -match 'C:\\Users\\<user>\\x') 'a stuck-load record is sent as a record, masked'
 Check ($st -match 'not found'' lines of that load: 1' -and $st -match 'Mt_Missing_Alb' -and $st -notmatch 'Before_Alb') 'with the missing files of that load only'
+Check ($st -match "last 3 'coop:' line\(s\) before the stuck line" -and $st -match 'saves' -and $st -notmatch 'Testuser') 'and the coop: lines before it, masked'
 Check ((Test-ProblemSendZip $stuckZip 'Testuser' 'TESTPC-01') -eq '') 'the stuck record''s zip passes the gate'
 Check ($null -eq (Add-ProblemSendReport $kit 'kit: x' @($stuckLog) @($game) 'Testuser' 'TESTPC-01')) 'and is never sent twice'
+
+# tooling-stuck-load-record-0143 (row 952): a first load from the boot title: the boot's load ran on with no new 'began'
+# line, so its probes are not that load's; the load starts where the title's menu went away
+$bootLog = New-Log 'longshot_log.6.txt' '66666666666666666666666666666666' @(
+    '[hos sead::MainThread] coop: native ui: scene load began (Sequence_IsLoadingBanc): no screen''s layout is called into until it ends',
+    '[hos ARes Loading 1] fs: OpenFile(content:/Tex/Boot_Probe_Alb.bntx): not found: neither the game nor any mod has it (38 such opens so far)',
+    '[hos sead::MainThread] coop: native ui: the title''s menu is gone: screens handed out once the game''s HUD screen has run',
+    '[hos ARes Loading 1] fs: OpenFile(content:/Tex/After_Title_Alb.bntx): not found: neither the game nor any mod has it (39 such opens so far)',
+    '[hos Presentation Thread] warning: coop: stuck load: a scene load (the game''s Sequence_IsLoadingBanc) has run 120 s and not ended')
+$bl = Get-ProblemStuckLines @($bootLog)
+Check (@($bl.Fs).Count -eq 1 -and $bl.Fs[0] -match 'After_Title_Alb' -and $bl.Note -eq '') 'boot title: the boot''s probes are not sent; the load starts at the menu''s going'
+Check (@($bl.Coop).Count -eq 2 -and $bl.Coop[1] -match 'menu is gone') 'boot title: the coop: lines before the stuck line'
+$noTitleLog = New-Log 'longshot_log.7.txt' '77777777777777777777777777777777' @(
+    '[hos sead::MainThread] coop: native ui: scene load began (Sequence_IsLoadingBanc): no screen''s layout is called into until it ends',
+    '[hos ARes Loading 1] fs: OpenFile(content:/Tex/Boot_Probe_Alb.bntx): not found: neither the game nor any mod has it (38 such opens so far)',
+    '[hos Presentation Thread] warning: coop: stuck load: a scene load (the game''s Sequence_IsLoadingBanc) has run 120 s and not ended')
+$nt = Get-ProblemStuckLines @($noTitleLog)
+Check (@($nt.Fs).Count -eq 0 -and $nt.Note -eq 'no load start found after the title') 'no menu-gone line: no boot lines, said so'
+Remove-Item -LiteralPath $bootLog, $noTitleLog -Force -ErrorAction SilentlyContinue
 
 # tooling-devlost-context-0141: a 'device lost' crash record goes with the last 40 log lines of its run before it and the GPU line, masked
 $dlLines = @('[hos Presentation Thread] vulkan: GPU: NVIDIA Test 9000, driver 999.1, VRAM 2.6 of 30.7 GB') +

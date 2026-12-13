@@ -117,6 +117,7 @@ add_executable(coop_tests
   lichii/door_seen_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_door_seen.cpp
   lichii/actor_events_test.cpp
   lichii/mem_probe_test.cpp
+  lichii/body_count_test.cpp
   lichii/quest_test.cpp
   lichii/story_test.cpp
   lichii/carpenters_test.cpp
@@ -253,6 +254,7 @@ add_executable(coop_tests
   lichii/voice_test.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_puppet_sound.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_link_sound.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_form_swap_effect.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_puppet_flame.cpp
   lichii/puppet_flame_test.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_pickups.cpp

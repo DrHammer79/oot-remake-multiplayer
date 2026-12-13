@@ -1050,13 +1050,24 @@ TEST_CASE("mods: the Enemy forms control mod: off by default, the host's in co-o
     // forms-off-default-0140 (owner 12-10): off by default and labelled experimental in the Mods tab
     CHECK(m->description.rfind("Experimental.", 0) == 0);
     CHECK(m->share == Share::Everyone);   // (its shared value is sent only for an everyone mod: Loader::SharedValues)
-    REQUIRE(m->settings.size() == 1);
+    REQUIRE(m->settings.size() == 2);
     CHECK(m->settings[0].key == CoopFormsSwitch::kKey);
     CHECK(m->settings[0].type == SettingType::Toggle);
     CHECK(m->settings[0].initial == "0");  // off by default: every old profile too (none ever saved a value)
     CHECK(m->settings[0].shared);
     CHECK(m->settings[0].help.rfind("Experimental.", 0) == 0);
     CHECK_FALSE(m->settings[0].restart);   // live: CoopEnemyForms::SetTabSwitch at each change
+    // design-form-buttons-0143: the player's own Forms button: a choice, never shared, the left stick by default
+    CHECK(m->settings[1].key == CoopFormsSwitch::kButtonKey);
+    CHECK(m->settings[1].name == "Forms button");
+    CHECK(m->settings[1].type == SettingType::Choice);
+    CHECK_FALSE(m->settings[1].shared);
+    CHECK_FALSE(m->settings[1].restart);
+    CHECK(m->settings[1].initial == "stick_l");
+    REQUIRE(m->settings[1].choices.size() == 2);
+    CHECK(m->settings[1].choices[0].first == "stick_l");
+    CHECK(m->settings[1].choices[1].first == "stick_r");
+    CHECK(m->settings[1].choices[1].second == "Right stick (hold)");
 
     TempMods t("coop-mods-forms-switch-test");
     t.Json(CoopFormsSwitch::kId, CoopFormsSwitch::ManifestText());
@@ -1075,6 +1086,16 @@ TEST_CASE("mods: the Enemy forms control mod: off by default, the host's in co-o
     CHECK(CoopFormsSwitch::On(loader.Value(CoopFormsSwitch::kId, CoopFormsSwitch::kKey)));
     CHECK(loader.Settings(CoopFormsSwitch::kId)[0].locked);
     CHECK_FALSE(loader.Set(CoopFormsSwitch::kId, CoopFormsSwitch::kKey, "0", &problem));
+    // design-form-buttons-0143: the Forms button is the guest's own: never locked, never sent, set and heard at once
+    // (its own value is never sent: SharedValues above holds only "on", with both settings in the manifest)
+    CHECK(loader.Value(CoopFormsSwitch::kId, CoopFormsSwitch::kButtonKey) == "stick_l");
+    CHECK_FALSE(loader.Settings(CoopFormsSwitch::kId)[1].locked);
+    heard.clear();
+    CHECK(loader.Set(CoopFormsSwitch::kId, CoopFormsSwitch::kButtonKey, "stick_r", &problem));
+    CHECK(heard == std::vector<std::string>{std::string(CoopFormsSwitch::kId) + ".button=stick_r"});
+    CHECK(loader.Value(CoopFormsSwitch::kId, CoopFormsSwitch::kButtonKey) == "stick_r");
+    CHECK(loader.Set(CoopFormsSwitch::kId, CoopFormsSwitch::kButtonKey, "stick_l", &problem));
+    heard.clear();
     CHECK_FALSE(loader.RestartNeeded().needed);
     // Alone again: the player's own value (off) counts at once and is heard; the host's on was never saved as theirs
     // (KeepOwn, called by CoopFormsSwitch::Start), so the next start is off too (forms-default-off-0140 r2).

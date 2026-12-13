@@ -26,6 +26,7 @@
 if (-not (Get-Command Get-KitV4Layout -ErrorAction SilentlyContinue)) { . (Join-Path $PSScriptRoot 'kit-paths.ps1') }
 # The controller claim (design-local-coop-layouts phase 3): local-pads.ps1.
 . (Join-Path $PSScriptRoot 'local-pads.ps1')
+if (-not (Get-Command Get-KitMemoryProblem -ErrorAction SilentlyContinue)) { . (Join-Path $PSScriptRoot 'start-checks.ps1') }
 # The game's own files that every game shares as they are (by name: the per-player text files the game writes beside
 # its exe, coop-*.ini/.txt and the rest, stay each game's own).
 $script:KitLocalLinkedPattern = '^(?i)(.+\.(exe|dll|bin|idx|png)|exefs_patches\.txt|longshot_title\.txt|coop-built-from\.txt)$'
@@ -1562,7 +1563,6 @@ $script:KitLocalVramFloorMB = 4096   # (Longshot's own floor: 4 GB of video memo
 # REFUSE vs WARN under the floor (an open owner point of the RCA): $true = no game is started; $false = a yellow line and
 # the games start with their share. Test-KitLocalVramRefused is the one place that reads it.
 $script:KitLocalVramRefuse = $true
-$script:KitLocalFreeCommitMB = -1   # (tests: the PC's free commit in MB; -1 = ask Windows)
 # The hookshot/PIN-v4 commit whose gpu/vk/vk_memory.cpp test_vram_bytes was checked to read RX_VK_TEST_VRAM_MB (local_coop_test
 # goes red on a bump until it is checked again: the switch is a diag one, switches.def:729).
 $script:KitLocalVramPin = '73526462ec8e38f7a9a5abdb7300331e9cf8d5dc'
@@ -1625,21 +1625,6 @@ function Test-KitLocalVramOwn([string[]]$Files) {
 function Write-KitLocalVramLine($Verdict) {
     if (-not $Verdict.Line) { return }
     if ($Verdict.Share -lt $script:KitLocalVramFloorMB) { Write-Host $Verdict.Line -ForegroundColor Yellow } else { Write-Host $Verdict.Line }
-}
-
-# The PC's free commit (RAM + page file) in MB, -1 when unreadable.
-function Get-KitLocalFreeCommitMB {
-    if ($script:KitLocalFreeCommitMB -ge 0) { return $script:KitLocalFreeCommitMB }
-    try { return [int64]([double](Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).FreeVirtualMemory / 1024) } catch { return -1 }
-}
-
-# The memory line for $Games games about to start: each game takes about 16 GB of commit (rows 994-996: 15.2 + 12.5 GB
-# private); '' when there is enough or it cannot be read. Never a refusal (a page file Windows manages grows).
-function Get-KitLocalRamLine([int]$Games) {
-    $free = Get-KitLocalFreeCommitMB
-    if ($Games -lt 1 -or $free -lt 0 -or $free -ge 16384 * $Games) { return '' }
-    $gb = [math]::Round($free / 1024, 1)
-    return "Local co-op: each game takes about 16 GB of memory (RAM + page file); this PC has $gb GB free for $Games games. Close other programs or let Windows manage the page file; the games may close by themselves."
 }
 
 # Writes $Lines to the kit's logs\local-coop.log (the console lines of a local start that the zip must have).
@@ -1863,8 +1848,10 @@ function Start-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Pau
         $folders += $inst
     }
     Write-KitLocalInstances $game $folders
-    $ramLine = Get-KitLocalRamLine $Players   # (free commit, not total RAM: fix-local-games-memory-share-0143)
-    if ($ramLine) { Write-Host $ramLine -ForegroundColor Yellow }
+    $ram = [math]::Round(((Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue).TotalPhysicalMemory) / 1GB)
+    if ($ram -and $ram -lt $script:KitGameMemoryGB * $Players) {
+        Write-Host "Local co-op: each game needs about $script:KitGameMemoryGB GB of RAM; this PC has $ram GB for $Players games. It may run slowly." -ForegroundColor Yellow
+    }
     Write-Host "Local co-op: $Players games on this PC. Game 1 (keyboard and controller 1) hosts; games 2-$Players (controllers 2-$Players) join it."
     if ($fps -gt 0) { Write-Host "  Every game runs at $fps FPS (coop-options.ini local_fps), so the windows not in front stay smooth." }
     $exes = @($Exe) + @($folders | ForEach-Object { Join-Path $_ (Split-Path -Leaf $Exe) })
@@ -2150,8 +2137,6 @@ function Start-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Place
     Write-Host "Local co-op: $Players games on this PC. Game 1 (keyboard and controller 1) hosts; games 2-$Players (controllers 2-$Players) join it."
     Write-Host '  In each game, load your save or press Continue as usual. Closing game 1 ends the session.'
     Write-Host "Local co-op: $(Get-KitLocalGpuText) for $Players games."   # (row 508 B2: in start-log.txt)
-    $ramLine = Get-KitLocalRamLine $Players
-    if ($ramLine) { Write-Host $ramLine -ForegroundColor Yellow }
     $saved = @{}
     foreach ($k in $script:KitLocalRunKeys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
     $place = Get-KitLocalLayout $Players -Kit $Kit -Profiles @($layouts | ForEach-Object { $_.Profile })
@@ -2653,10 +2638,11 @@ function Add-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Port, [
             return @()
         }
     }
-    $ramLine = Get-KitLocalRamLine $toStart.Count
-    if ($ramLine) { Write-Host $ramLine -ForegroundColor Yellow }
     $fps = Get-KitLocalFps $Kit
     $l1 = Get-KitV4Layout $Install (Get-KitV4ProfileDir $Install 1)
+    # (free memory for the games about to start, not the ones that run; hidden window: the log, and the page's problem line)
+    $memory = Get-KitMemoryProblem @(2..$Players | Where-Object { $running -notcontains $_ }).Count
+    if ($memory) { Write-Host $memory -ForegroundColor Yellow }
     $started = @(); $failed = @(); $games = @()
     $restarted = @(); $rGames = @(); $lostSeats = @()
     $began = Get-Date
@@ -2788,7 +2774,7 @@ function Add-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Port, [
             Show-KitLocalProblem $Kit (($problem -replace '[\r\n]+', ' ').Trim())
         }
     }
-    if (-not $problem -and $ramLine) { $problem = $ramLine }   # (the memory line, as Add-KitLocalCoop's, when nothing else went wrong)
+    if (-not $problem) { $problem = $memory }
     $problem = ($problem -replace '[\r\n]+', ' ').Trim()
     Unlock-KitLocalPads $Kit   # (after the windows are placed)
     $line = "started=$($started -join ',')`r`nrunning=$(@($running | Where-Object { $_ -le $Players }) -join ',')`r`nfailed=$($failed -join ',')`r`nproblem=$problem`r`n" +
@@ -2854,8 +2840,12 @@ function Add-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Port,
     # (players past $Players that run stay listed, so collect-logs still takes their logs)
     foreach ($r in $running) { if ($r -gt $Players) { $folders += (Join-Path (Join-Path $game 'local-players') "player$r") } }
     Write-KitLocalInstances $game $folders
-    $slow = Get-KitLocalRamLine $want.Count   # (free commit, not total RAM: fix-local-games-memory-share-0143)
-    if ($slow) { Write-Host $slow -ForegroundColor Yellow }
+    $ram = 0
+    try { $ram = [math]::Round(((Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory) / 1GB) } catch { }
+    $slow = if ($ram -and $ram -lt $script:KitGameMemoryGB * $Players) { "This PC has $ram GB of RAM for $Players games: it may run slowly." } else { '' }
+    # (free memory for the games about to start, not the ones that run: said instead, it is the one that closes a game)
+    $memory = Get-KitMemoryProblem @(2..$Players | Where-Object { $running -notcontains $_ }).Count
+    if ($memory) { Write-Host $memory -ForegroundColor Yellow; $slow = $memory }
     $started = @(); $failed = @($cannot); $games = @()
     $saved = @{}
     foreach ($k in $script:KitLocalRunKeys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }

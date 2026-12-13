@@ -7,10 +7,10 @@
 $ErrorActionPreference = 'Stop'
 $release = Split-Path -Parent $PSScriptRoot
 $scripts = Join-Path $release 'kit\scripts'
+$env:KIT_FREE_MEMORY_GB = '999'   # (a CI runner short of memory must not fill the problem line)
 . (Join-Path $scripts 'local-coop.ps1')
-# (no card read and memory enough, so the starts below are not refused or warned by this PC's own card: the share tests set them)
+# (no card read, so the starts below are not refused by this PC's own card: the share tests set one)
 $script:KitGpuMemoryOf = { @() }
-$script:KitLocalFreeCommitMB = 1048576
 
 $failed = 0
 function Check([bool]$Ok, [string]$What) {
@@ -1042,12 +1042,6 @@ try {
     $script:KitGpuMemoryOf = & $card 8
     $v = Get-KitLocalVramVerdict 2
     Check (-not $v.Refuse -and $v.Line -eq 'Local co-op: each of the 2 games gets 4096 MB of video memory (Test GPU, 8 GB).') "vram verdict: 8 GB card, 2 games: the share said ($($v.Line))"
-    # (the RAM line: free commit, 16 GB a game, never a refusal)
-    $script:KitLocalFreeCommitMB = 20480
-    Check ((Get-KitLocalRamLine 2) -eq 'Local co-op: each game takes about 16 GB of memory (RAM + page file); this PC has 20 GB free for 2 games. Close other programs or let Windows manage the page file; the games may close by themselves.') "ram line: 20 GB free for 2 games ($(Get-KitLocalRamLine 2))"
-    Check ((Get-KitLocalRamLine 1) -eq '') 'ram line: 20 GB free for 1 game: nothing'
-    Check ((Get-KitLocalRamLine 0) -eq '') 'ram line: no game to start: nothing'
-    $script:KitLocalFreeCommitMB = 1048576
     # (Set-KitLocalEnvironment: the share set; the player's own value, environment or file, kept; one game: nothing)
     $vramWas = $script:KitLocalVramAtLoad
     $script:KitLocalVramAtLoad = $null

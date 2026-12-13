@@ -38,6 +38,7 @@
 #include "coop_navi_pos.h"    // owner8 form control P2: Navi reads the form's root (patch 0075 wrap)
 #include "coop_enemy_forms_ui.h"
 #include "coop_enemy_forms_unlock.h"
+#include "coop_hook.h"  // design-form-buttons-0143 R6: CoopHook::Typing
 #include "coop_fairy.h"
 #include "coop_form_anchor.h"
 #include "coop_form_camera.h"
@@ -45,6 +46,7 @@
 #include "coop_form_copies_game.h"
 #include "coop_form_copies.h"        // IsScreamAsk
 #include "coop_form_scream_game.h"  // fix-redead-ability-effects-0141: our scream on real enemies
+#include "coop_form_swap_effect.h"  // design-form-swap-effect-0143: the swap swirl + sound on our Link
 #include "coop_form_grab.h"
 #include "coop_pvp_native.h"  // row 4: ActorLink::Set, the actor id
 #include "coop_pvp_game.h"    // PR 389 review: CoopPvp::On, a form aims at another player only with PvP or H&V
@@ -177,6 +179,12 @@ struct Shared {
     std::mutex pad_mutex;
     ef::StickButton stick;              // (pad_mutex) P1's hold toggle: only while the banner cannot show the strip
     ef::PossessLeave possess_leave;     // (pad_mutex) Heroes vs Villains: one press leaves a possession
+    // design-form-buttons-0143: the forms button as the last read saw it (ef::OpenerNow), a change under a held new
+    // button (that hold is the game's until let go, never a toggle), R2's tap pulse and its one log line.
+    ef::Opener opener = ef::Opener::stick_l;  // (pad_mutex)
+    bool opener_wait = false;                 // (pad_mutex)
+    ef::TapPass tap;                          // (pad_mutex)
+    bool tap_said = false;                    // (pad_mutex)
     // The swap strip (coop_enemy_forms_ui.h), while the game's banner can show it (`can_show`, from DrawScene).
     std::atomic<bool> can_show{false};
     // The strip's own arming (review-a105-4 d): the frame's StickArmed without its "a form is on" pass through menus
@@ -216,6 +224,13 @@ struct Shared {
     // design-forms-known-issues-0141 phase 1: ZL as the last pad read gave it to Link in a form (pad::FormZl; false
     // when OnPad gives the form no input: forms off, no form live); the frame adds menu / event (Anchor::SetZl).
     std::atomic<bool> zl_held{false};
+    // design-form-lockon-enemies-0143 phase 1, the ZL lead-in: zl_held is ZlLead's hold (from the PHYSICAL ZL, else
+    // the hold never starts and the lead-in never passes); the frame publishes the Anchor's OutFrames / HoldId for it
+    // and reads whether the game has our ZL (lead_passed, by kZlLeadMaxMs: lead_by_ms) for the hold's line.
+    CoopFormAnchor::ZlLead zl_lead;     // (pad_mutex)
+    std::atomic<int> out_frames{0};
+    std::atomic<std::uint32_t> hold_id{0};
+    std::atomic<bool> lead_passed{false}, lead_by_ms{false};
 
     // The kind (coop_enemy_forms_kinds.h kKinds row): `chosen` by ChooseKind (any thread), `form_kind` the one the
     // frame asked the current form copy as (with `key`), read by the caller when the key changes.
@@ -250,6 +265,11 @@ struct Shared {
     std::uint64_t hold_not_form = 0;
     std::uint64_t hold_since_ms = 0;
     std::atomic<bool> form_live{false};
+    std::atomic<bool> ask_on{false};  // fix-hv-kinds-0143: OurFormAsk (the frame's stick way, while ours)
+    std::atomic<float> ask_x{0.0f};
+    std::atomic<float> ask_z{0.0f};
+    std::atomic<bool> slope_on{false};  // ... OurFormSlope
+    std::atomic<float> slope{0.0f};
     std::atomic<std::uint64_t> form_bsa{0};  // the wrap's fast check (0 none)
     std::atomic<std::uint64_t> form_life{0};  // design-form-attack A1 4b: the live form's Life component (0 none)
     std::atomic<bool> hit{false};  // design-forms-pvp-hit P2: AskReaction, taken by the caller's Move
@@ -423,7 +443,8 @@ public:
                     Say("verb " + std::to_string(asked_verb_) + " asked and taken");
                 }
                 target_next_ = 0;
-                aim_due_ = taken && asked_verb_ == ef::verb::kRushAttack && aim_actor_ != 0;
+                aim_place_cleared_ = 0;
+                aim_due_ = taken && asked_verb_ == ef::verb::kRushAttack && (aim_actor_ != 0 || aim_place_);
                 if (auto c = AimNext(guest, main)) return c;
                 // (one move a frame; owner8 form control P1: then this frame's controller call, if any)
                 return DriveNext(guest, main);
@@ -833,6 +854,19 @@ private:
             // ZL counts only as it reaches Link (OnPad), never under a menu, an event or a cutscene.
             anchor_.SetZl(s.zl_held.load(std::memory_order_acquire) && !g_menu.load(std::memory_order_acquire) &&
                           !g_event.load(std::memory_order_acquire));
+            // design-form-lockon-enemies-0143 phase 1: when the game got our ZL (the lead-in), and while the hold is
+            // on what the game did with it (cursor, Navi's target and whose body it is, LockingOn) for its line.
+            anchor_.SetLeadPass(s.lead_passed.load(std::memory_order_acquire),
+                                s.lead_by_ms.load(std::memory_order_acquire));
+            if (anchor_.HoldOn()) {
+                CoopFormAnchor::GameLock gl;
+                gl.cursor = CoopFairy::CursorLockId(guest, main);
+                const CoopNaviState::NaviLock t = CoopNaviState::NaviTarget(read, main, CoopFairy::PlayerBodies(guest));
+                gl.navi = t.navi_id;
+                gl.navi_player = t.player;
+                gl.locking_on = CoopFairy::OwnLockingOn();
+                anchor_.SetGameLock(gl);
+            }
             anchor_.SetLockR(CoopFormAnchor::LockR(kind_->camera_radius_m));
             // fix-form-target-player-0142: the players our lock-on can take, for a ZL hold with no lock yet.
             anchor_.SetNearPlayers(CoopFormAnchor::TheNearPlayers().Get());
@@ -846,6 +880,19 @@ private:
         // a lock-on target's bearing is followed while it moves.
         anchor_.SetAim(form != 0 ? AimNow() : std::nullopt);
         anchor_.Begin(guest, main, link_, form, form_at_, rows, keep_hidden);
+        {  // fix-hv-kinds-0143 (L1): the slope under the form, for OurFormSlope
+            const auto slope = anchor_.Slope();
+            Shared& sh = TheShared();
+            if (slope) sh.slope.store(*slope, std::memory_order_relaxed);
+            sh.slope_on.store(form != 0 && slope.has_value(), std::memory_order_release);
+        }
+        // design-form-lockon-enemies-0143 phase 1: the ZL lead-in's inputs for the pad hook, and the nearest enemy
+        // for the hold's line (the pass's frame, then every 30th hold frame).
+        s.out_frames.store(anchor_.OutFrames(), std::memory_order_release);
+        s.hold_id.store(anchor_.HoldId(), std::memory_order_release);
+        if (form != 0 && anchor_.NearestDue()) {
+            anchor_.SetNearest(NearestEnemyNow(guest, main, form));
+        }
         if (form != 0) {
             // fix-navi-form-choppy-0141: the place Link is set to this frame and the form root it is taken from, for
             // the patch-0075 wrap: a Navi slot root matching it is answered with THIS form root (FormRootFor).
@@ -880,6 +927,26 @@ private:
                 lock_at_ = live_at;  // (LockTarget is the live lock or none: its place was read before Begin)
             }
         }
+    }
+
+    // design-form-lockon-enemies-0143 phase 1 (log only): the nearest Enemy_* actor within 8 m of our form (never the
+    // form itself), from one walk of the game's actor list; asked on the hold's pass frame and every 30th hold frame.
+    std::optional<CoopFormAnchor::NearestPick> NearestEnemyNow(CoopPuppet::Guest& guest, std::uint64_t main,
+                                                               std::uint64_t form) {
+        std::vector<CoopFormAnchor::EnemyNear> near;
+        const float max2 = CoopFormAnchor::kNearestM * CoopFormAnchor::kNearestM;
+        CoopFairy::WalkActors(guest, main, [&](std::uint64_t a) {
+            std::array<float, 3> at{};
+            if (a == form || !CoopFairy::ActorPresent(guest, a) ||
+                !guest.Read(a + kActorPosition, at.data(), sizeof at)) {
+                return false;
+            }
+            const float dx = at[0] - form_at_[0], dz = at[2] - form_at_[2];
+            if (!(dx * dx + dz * dz <= max2)) return false;
+            near.push_back({ActorName(guest, a), at});
+            return near.size() >= 64;  // (a crowd: enough for the nearest)
+        });
+        return CoopFormAnchor::NearestEnemy(form_at_, form_rows_, near);
     }
 
     // Our lock-on target's place (design-forms-control-452 P3): the live lock's id (design-fix-493-2 phase 1: Navi
@@ -1346,6 +1413,7 @@ private:
         std::uint64_t place_at = 0;   // the slot's place address
         std::uint32_t flags = 0;
         std::array<float, 3> place{};
+        std::uint8_t kind = 0;        // +0x12a (design-form-moblin-rush-wall-0143: 1 a place, 2 an actor)
         bool HoldsPlace() const { return read && (flags & CoopBrainState::addr::kTargetHasPos) != 0; }
     };
     // EnemyCommon.common.CalcAngledPosBehindTarget (Wolfos / Lizalfos / Dinolfos / Stalfos Jump, Jump:ToBehind,
@@ -1369,6 +1437,7 @@ private:
             return t;
         }
         t.read = true;
+        guest.Read(slot + CoopFormCopies::aim::kSlotKind, &t.kind, sizeof t.kind);
         t.place_at = slot + ba::kTargetSlotPos;
         if (!guest.Read(t.place_at, t.place.data(), sizeof t.place)) {
             t.place = {};
@@ -1381,7 +1450,7 @@ private:
         }
         char flags[16];
         std::snprintf(flags, sizeof flags, "%#x", t.flags);
-        return std::string("flags ") + flags +
+        return std::string("flags ") + flags + " kind " + std::to_string(t.kind) +
                (t.HoldsPlace() ? " place (" + Fixed(t.place[0]) + ", " + Fixed(t.place[1]) + ", " + Fixed(t.place[2]) + ")"
                                : std::string(" no place"));
     }
@@ -1482,6 +1551,9 @@ private:
     // Set (it keeps the actor's ref count). One call per slot that names another actor.
     std::optional<CoopPuppet::Call> AimNext(CoopPuppet::Guest& guest, std::uint64_t main) {
         namespace fc = CoopFormCopies;
+        if (aim_due_ && form_ != 0 && aim_actor_ == 0 && aim_place_) {
+            return AimPlaceNext(guest, main);
+        }
         if (!aim_due_ || form_ == 0 || aim_actor_ == 0 || !CoopFairy::ActorPresent(guest, aim_actor_)) {
             aim_due_ = false;
             return std::nullopt;
@@ -1545,6 +1617,65 @@ private:
         return std::nullopt;
     }
 
+    // design-form-moblin-rush-wall-0143: the charge with no actor (ChargeBy::none): the rush place (the Driver's, 8 m
+    // along the aim) into Target slots 0 and 1 as the game's own OneShotTargetSetFromPosAndRot puts a place (its slot
+    // clear main+0x891ca0, then the fields: fc::PutRushPlace). Run where AimNext runs (after the ask is taken, before the
+    // AI's next update). A slot that already holds this place is left alone: at most one clear per slot per charge.
+    std::optional<CoopPuppet::Call> AimPlaceNext(CoopPuppet::Guest& guest, std::uint64_t main) {
+        namespace fc = CoopFormCopies;
+        std::uint64_t table = 0, component = 0;
+        if (!guest.Read(form_ + kActorComponents, &table, sizeof table) || table == 0 || table == ~std::uint64_t{0} ||
+            !guest.Read(table + CoopBrainState::addr::kComponentTarget, &component, sizeof component)) {
+            aim_due_ = false;
+            return std::nullopt;
+        }
+        while (target_next_ < fc::aim::kAimSlots.size()) {
+            const std::uint32_t n = fc::aim::kAimSlots[target_next_];
+            const auto slot = fc::AimSlotAt(component, n);
+            if (!slot) {
+                if (aim_said_ < 8) {
+                    ++aim_said_;
+                    Say("form aim: no Target component: the charge runs on the spot");
+                }
+                break;
+            }
+            std::uint8_t kind = 0, flags = 0;
+            fc::Place at{};
+            if (!guest.Read(slot->kind, &kind, sizeof kind) || !guest.Read(slot->flags, &flags, sizeof flags) ||
+                !guest.Read(slot->place, at.data(), sizeof at)) {
+                ++target_next_;
+                continue;
+            }
+            const std::uint8_t bit = static_cast<std::uint8_t>(1u << n);
+            switch (fc::AimPlaceStep(kind, flags, at, *aim_place_, (aim_place_cleared_ & bit) != 0)) {
+            case fc::PlaceStep::done:
+                ++target_next_;
+                continue;
+            case fc::PlaceStep::clear: {
+                aim_place_cleared_ |= bit;
+                CoopPuppet::Call c;
+                c.function = main + fc::aim::kTargetSlotClear;
+                c.x[0] = slot->slot;
+                c.x[1] = 0;
+                c.x[2] = 0;
+                pending_ = Pending::target;
+                return c;  // (back here after it: the same slot's writes)
+            }
+            case fc::PlaceStep::write:
+                aim_place_cleared_ &= static_cast<std::uint8_t>(~bit);
+                ++target_next_;
+                if (fc::PutRushPlace(guest, *slot, *aim_place_) && aim_said_ < 8) {
+                    ++aim_said_;
+                    Say("form aim: the charge runs to a place (Target slot " + std::to_string(n) + ", it held kind " +
+                        std::to_string(kind) + ")");
+                }
+                continue;
+            }
+        }
+        aim_due_ = false;
+        return std::nullopt;
+    }
+
     bool PutAimPlace(CoopPuppet::Guest& guest, const TargetSlot& t, const std::array<float, 3>& place) {
         return t.HoldsPlace() && guest.Write(t.place_at, place.data(), sizeof place);
     }
@@ -1562,6 +1693,7 @@ private:
         // owner8 form control P1 (review rule B1): the BODY's own facing (its rows), radians, the head turns from it.
         p.body_facing_yaw = form_facing_ ? std::optional<float>(*form_facing_ * kRadPerDeg) : std::nullopt;
         drive_out_ = {};  // (a dying form, or no Step this frame: no controller call)
+        s.ask_on.store(false, std::memory_order_release);  // (fix-hv-kinds-0143: set again below while the stick asks)
         float sx = 0, sy = 0, look = 0;
         bool strip_open = false;
         {
@@ -1590,6 +1722,7 @@ private:
             if (form_ == 0 || !lock_at_ || aim_actor_ != lock_find_.Actor()) {
                 aim_actor_ = 0;
             }
+            aim_place_.reset();  // (design-form-moblin-rush-wall-0143: a lock-on or no form ends a place charge)
         } else if (p.attack || p.attack2 || p.special || frames_ % kFoeEveryFrames == 0) {
             const auto was = foe_at_;
             const Bodies bodies = OtherBodies(guest, main);
@@ -1628,6 +1761,13 @@ private:
         p.stick_yaw = ef::MoveYaw(CoopFormCamera::LatestViewYaw(),
                                   camera ? std::optional<std::array<float, 16>>(camera->clip_from_world) : std::nullopt,
                                   sx, sy);
+        // fix-hv-kinds-0143 (L1): the stick's way on the ground, for Heroes vs Villains' "hv form: held" line.
+        const bool asks = !p.no_input && p.stick > ef::Driver::kStickDeadZone && p.stick_yaw.has_value();
+        if (asks) {
+            s.ask_x.store(std::sin(*p.stick_yaw), std::memory_order_relaxed);
+            s.ask_z.store(std::cos(*p.stick_yaw), std::memory_order_relaxed);
+        }
+        s.ask_on.store(asks, std::memory_order_release);
         // design-form-move P1 (5): the form's own animation (its AS controller's slot-0 command and frame).
         // design-forms-0433 F1 (2), round 2: read every frame. A command is learned as one of the form's rest clips
         // only after kRestLearnFrames frames in a row as slot 0's command while the action slot holds Wait or the
@@ -1835,7 +1975,7 @@ private:
                     (lock_at_ ? ", lock-on held" : ""));
             }
             // Row 4 (NEXT2-32): the charge with no lock-on runs at the nearest player's body: its Target slots get
-            // that body (AimNext, after the ask is taken). With a place only it plays Find -> Run on the spot.
+            // that body (AimNext, after the ask is taken). design-form-moblin-rush-wall-0143: no actor: the rush place (AimPlaceNext).
             // fix-form-moblin-rush-0143: also at the ZL lock-on target, else the nearest enemy along the aim
             // (ef::ChargeTargetFor; issue 400: a place only ran on the spot); the slots get that actor's affiliation.
             {
@@ -1846,6 +1986,8 @@ private:
                 const ef::ChargeTarget t = ef::ChargeTargetFor(a.verb, lock_at_ ? lock_find_.Actor() : 0, at_player,
                                                                foe_actor_, enemy);
                 aim_actor_ = t.actor;
+                // design-form-moblin-rush-wall-0143: no actor: the rush place goes into the Target slots instead.
+                aim_place_ = ef::ChargePlaceFor(a.verb, t, move->place);
                 aim_affiliation_ = t.by == ef::ChargeBy::enemy || (t.by == ef::ChargeBy::lock && IsEnemyActor(guest, t.actor))
                                        ? kAffiliationEnemy
                                        : CoopFormCopies::aim::kPlayer;
@@ -1853,9 +1995,9 @@ private:
                     ++charge_noted_;
                     Say("form charge: target " + std::string(ef::ChargeByName(t.by)) +
                         (t.actor != 0 ? " (actor " + Hex(t.actor) + ")"
-                                      : std::string(": no actor for its Target slots, a place only (" +
-                                                    (move->place ? Fixed(ef::FlatMoved(form_at_, *move->place)) : std::string("no")) +
-                                                    " m ahead)")));
+                                      : aim_place_ ? ": a place in Target slots 0, 1 (" +
+                                                         Fixed(ef::FlatMoved(form_at_, *aim_place_)) + " m ahead)"
+                                                   : std::string(": no place either, it runs on the spot")));
                 }
             }
             aim_id_ = CoopPvpNative::kNoLockId;  // (read at its first AimNext; later ones need the same actor)
@@ -2123,6 +2265,10 @@ private:
     std::optional<std::array<float, 3>> foe_at_;  // row 4: the nearest other player in reach (no lock-on)
     std::uint64_t foe_actor_ = 0;                 // (its body, the actor)
     std::uint64_t aim_actor_ = 0;                 // row 4: the charge's target body (AimNext)
+    // design-form-moblin-rush-wall-0143: the charge's place target when it has no actor (AimPlaceNext), set at the
+    // press, and the slots (bit n) whose game clear was called this ask.
+    std::optional<std::array<float, 3>> aim_place_;
+    std::uint8_t aim_place_cleared_ = 0;
     // fix-form-moblin-rush-0143: the Target slots' affiliation byte for aim_actor_ (3 Player, 1 Enemy:
     // CoopNaviPos::addr::kSlotAffiliation) and the "form charge" lines said.
     std::uint8_t aim_affiliation_ = CoopFormCopies::aim::kPlayer;
@@ -2378,6 +2524,14 @@ void UseCaller() {
             return CoopFormScream::Next(guest, after_call, result, now_ms,
                                         TheShared().main_base.load(std::memory_order_acquire));
         });
+        // design-form-swap-effect-0143: the swap swirl + sound on our Link (solo too); asks nothing without a swap.
+        CoopSvc::AddCaller(CoopCallerOrders::kFormSwapEffect, [](CoopPuppet::Guest& guest, bool after_call,
+                                                                 std::uint64_t result, std::uint64_t now_ms) {
+            const Shared& s = TheShared();
+            return CoopFormSwapEffect::TheStarter().Next(guest, after_call, result, now_ms,
+                                                         s.main_base.load(std::memory_order_acquire),
+                                                         s.link.load(std::memory_order_acquire), Say);
+        });
         return true;
     }();
     (void)registered;
@@ -2397,6 +2551,7 @@ struct FrameSide {
     // pick (the old one gone: a live form after that is the new one), and our last PLAYER_FORM, kept for the others.
     bool switching = false;
     std::uint64_t switch_since_ms = 0;
+    CoopFormSwapEffect::Rule swap;  // design-form-swap-effect-0143: our body's swirl + sound (in, cover, out)
     bool switch_gap_seen = false;
     std::uint64_t ours_epoch = 0;
     std::string ours_kind;
@@ -2555,7 +2710,8 @@ bool StripOpen() noexcept {
 void SayStrip(const ui::Strip::Out& o) {
     if (o.opened) {
         Say("swap menu: opened on slot " + std::to_string(o.cursor) +
-            " (while the left stick is held in; right stick or D-pad Left/Right move it, let go takes, B closes)");
+            " (while the " + std::string(ef::OpenerStick(ef::OpenerNow())) +
+            " is held in; right stick or D-pad Left/Right move it, let go takes, B closes)");
     }
     if (o.closed) {
         // (design-fix-496 F2: a close by a form change names the slot the cursor was on, review-0140-n note 1)
@@ -2570,20 +2726,63 @@ void SayStrip(const ui::Strip::Out& o) {
     }
 }
 
+// design-form-lockon-enemies-0143 phase 1 (pad_mutex held): no form: no lead-in, nothing of ours on ZL.
+void LeadOff(Shared& s) {
+    s.zl_lead.Reset();
+    s.zl_held.store(false, std::memory_order_release);  // (design-forms-known-issues-0141)
+    s.lead_passed.store(false, std::memory_order_release);
+    s.lead_by_ms.store(false, std::memory_order_release);
+}
+
+// design-form-lockon-enemies-0143 phase 1 (pad_mutex held): a form is live; `link_buttons` is what Link gets of the pad
+// (LinkInForm / StunnedInForm). His ZL reaches the game once he has stood outside the body kZlLeadFrames frames
+// (ZlLead); the Anchor's hold follows the physical ZL. Under a menu or an event ZL goes straight through.
+std::uint64_t LeadIn(Shared& s, std::uint64_t link_buttons, std::uint64_t now_ms) {
+    CoopFormAnchor::ZlLead::In in;
+    in.zl = pad::FormZl(link_buttons);
+    in.through = g_menu.load(std::memory_order_acquire) || g_event.load(std::memory_order_acquire);
+    in.out_frames = s.out_frames.load(std::memory_order_acquire);
+    in.hold_id = s.hold_id.load(std::memory_order_acquire);
+    in.now_ms = now_ms;
+    const auto o = s.zl_lead.Step(in);
+    s.zl_held.store(o.hold, std::memory_order_release);
+    s.lead_passed.store(s.zl_lead.Passed(), std::memory_order_release);
+    s.lead_by_ms.store(s.zl_lead.ByMs(), std::memory_order_release);
+    return pad::LeadZl(link_buttons, o.game_zl);
+}
+
 std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t now_ms) noexcept {
     if (!SwitchOnNow() || stick == nullptr) {
-        TheShared().zl_held.store(false, std::memory_order_release);  // (design-forms-known-issues-0141)
+        Shared& off = TheShared();
+        std::lock_guard lock(off.pad_mutex);
+        LeadOff(off);
         return buttons;
     }
     Shared& s = TheShared();
     std::lock_guard lock(s.pad_mutex);
-    // design-ootrr-buttons: the forms button is the left stick press; no D-pad bit is ours unless the strip is open.
-    const bool held = (buttons & pad::stick_l) != 0;
-    const bool armed = s.armed.load(std::memory_order_acquire);
+    // design-ootrr-buttons: no D-pad bit is ours unless the strip is open. design-form-buttons-0143: the forms button is
+    // the player's choice (ef::OpenerNow: the left stick press by default, or the right one), its bit read here only.
+    const ef::Opener opener = ef::OpenerNow();
+    const std::uint64_t opener_bit = ef::OpenerBit(opener);
+    const bool held = (buttons & opener_bit) != 0;
+    const bool changed = opener != s.opener;
+    if (changed) {
+        // (changed under a held button: that hold is the game's as it comes until let go, never a toggle; the old
+        // button's hold ends as if arming ended: an open strip closes with no pick)
+        s.opener = opener;
+        s.opener_wait = held;
+    } else if (!held) {
+        s.opener_wait = false;
+    }
+    const bool unarm = changed || s.opener_wait;
+    const bool armed = s.armed.load(std::memory_order_acquire) && !unarm;
+    const bool strip_armed = s.strip_armed.load(std::memory_order_acquire) && !unarm;
     bool to_game = held;
+    bool spent = false;  // (R2: the forms used this hold this read)
     ui::StripPad p;
     p.opener = held;
-    p.stick_r = (buttons & pad::stick_r) != 0;
+    p.other = (buttons & ef::OtherStickBit(opener)) != 0;
+    p.opener_bit = opener_bit;
     p.down = (buttons & ui::pad::down) != 0;
     p.left = (buttons & ui::pad::left) != 0;
     p.right = (buttons & ui::pad::right) != 0;
@@ -2596,11 +2795,12 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
     const auto leave = s.possess_leave.Step(held, s.in_form && s.villain.load(std::memory_order_acquire));
     if (leave.leave) {
         s.toggle.store(true, std::memory_order_release);
-        LOG_INFO(Core, "coop: hv: left stick press: leave the possession");
+        LOG_INFO(Core, "coop: hv: forms button press ({}): leave the possession", ef::OpenerStick(opener));
     }
     if (leave.eat) {
         // (the press is the possession's: no strip, no hold toggle, not the game's; both idle as when unarmed)
         to_game = false;
+        spent = true;
         p.opener = false;
         const auto o = s.strip.Step(p, now_ms, false, s.entries.size(), s.in_form, s.current);
         SayStrip(o);
@@ -2608,15 +2808,16 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
         s.strip_open = false;
         s.stick.Step(held, now_ms, false);
     } else if (s.can_show.load(std::memory_order_acquire)) {
-        const auto o = s.strip.Step(p, now_ms, s.strip_armed.load(std::memory_order_acquire), s.entries.size(),
-                                    s.in_form, s.current, s.open_on, s.locked);
+        const auto o = s.strip.Step(p, now_ms, strip_armed, s.entries.size(), s.in_form, s.current, s.open_on,
+                                    s.locked);
+        spent = o.open || o.opened || o.closed || o.pick.has_value();
         if (o.pick && *o.pick < s.entries.size()) {
             s.pick = s.entries[*o.pick];
         }
         SayStrip(o);
         s.strip_open = o.open;
         s.strip_cursor = o.cursor;
-        to_game = ui::StickToGame(held, o.eat_mask);  // (row 483: never a press the pad did not have)
+        to_game = ui::StickToGame(held, o.eat_mask, opener_bit);  // (row 483: never a press the pad did not have)
         // (forms-strip-fix: the D-pad from the hold's first read while it may become the strip's, and what the strip
         // kept until it is let go, so Navi's talk (D-pad) / the ocarina (D-pad Left) never fire under it)
         buttons &= ~o.eat_mask;
@@ -2628,7 +2829,8 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
         // never counted as a new one (review-a105-4 b).
         s.stick.Step(held, now_ms, false);
     } else {
-        const auto d = s.stick.Step(held, now_ms, armed, p.stick_r);
+        const auto d = s.stick.Step(held, now_ms, armed, p.other);
+        spent = d.toggle;
         if (d.toggle) {
             s.toggle.store(true, std::memory_order_release);
         }
@@ -2641,9 +2843,21 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
         ui::StickToGame(o, false, stick);  // (keep_right: a hold begun armed, as above: fix-owner8-swap-camera)
         s.strip_open = false;
     }
-    // Row 483: the hook only ever takes the stick press away, never adds one the pad did not have.
+    // Row 483: the hook only ever takes the stick press away, never adds one the pad did not have ...
     if (!to_game) {
-        buttons &= ~pad::stick_l;
+        buttons &= ~opener_bit;
+    }
+    // ... but for design-form-buttons-0143 R2: with the right stick as the forms button, a tap the forms never used is
+    // the game's Reset Camera, given for ef::TapPass::kPulseMs after the let go (armed, plain Link; never the left stick).
+    const bool tap_ok = opener == ef::Opener::stick_r && !unarm && !s.in_form && !s.on.load(std::memory_order_acquire) &&
+                        (s.can_show.load(std::memory_order_acquire) ? strip_armed : armed);
+    if (s.tap.Step(held, !to_game, spent, tap_ok, now_ms)) {
+        buttons |= opener_bit;
+        if (!s.tap_said) {
+            s.tap_said = true;
+            LOG_INFO(Core, "coop: enemy forms: forms button: tap passed (the game's right stick press, {} ms; once a start)",
+                     ef::TapPass::kPulseMs);
+        }
     }
     // design-form-move P1 (2): the player's stick, before Link is given stick 0 below (0 when the strip ate it).
     s.move_stick = ef::StickLength(stick[0], stick[1], pad::kStickMax);
@@ -2659,7 +2873,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
         s.sink_held = (buttons & pad::a) != 0;
         s.evade_held = (buttons & pad::r) != 0;
         s.pose_held = (buttons & pad::l) != 0;
-        s.zl_held.store(false, std::memory_order_release);  // (no form: the game's own lock-on, nothing of ours)
+        LeadOff(s);  // (no form: the game's own lock-on, nothing of ours)
         return buttons;
     }
     // A form is on (design-form-move P1 (2)): the left stick steers the form (the Driver), Link keeps the camera stick,
@@ -2683,9 +2897,8 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
         s.pose_held = pose;
         stick[0] = stick[1] = 0;
         s.move_stick = s.move_x = s.move_y = 0;  // (design-form-move P1: the Driver walks the form by this stick)
-        buttons = pad::StunnedInForm(buttons);
-        s.zl_held.store(pad::FormZl(buttons), std::memory_order_release);  // (a held form still locks on, 4.4)
-        return buttons;
+        // (a held form still locks on, design-forms-known-issues-0141 4.4: the same lead-in)
+        return LeadIn(s, pad::StunnedInForm(buttons), now_ms);
     }
     s.attack = s.attack || (attack && !s.attack_held);
     s.attack2 = s.attack2 || (attack2 && !s.attack2_held);
@@ -2707,9 +2920,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
     s.pose_held = pose;
     // Link is carried on the body: he gets stick 0 (as row 467's strip line), the enemy walks itself.
     stick[0] = stick[1] = 0;
-    buttons = pad::LinkInForm(buttons);
-    s.zl_held.store(pad::FormZl(buttons), std::memory_order_release);  // (design-forms-known-issues-0141 phase 1)
-    return buttons;
+    return LeadIn(s, pad::LinkInForm(buttons), now_ms);  // (design-form-lockon-enemies-0143 phase 1)
 }
 
 void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, bool event, bool menu,
@@ -2950,6 +3161,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         a.adult_ok = in.start.adult_ok;
         a.link_life = in.start.link_life;
         a.downed = in.start.downed;  // design-fix-496 F1
+        a.typing = CoopHook::Typing();  // design-form-buttons-0143 R6
         a.reading_adult = adult;
         a.reading_life = CoopObjects::OurLinkLife();
         if (s.can_show.load(std::memory_order_acquire)) {
@@ -2983,6 +3195,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
             std::lock_guard lock(s.place_mutex);
             s.hold_to.reset();
         }
+        f.swap.Step({}, now_ms);  // (no body: nothing kept; never an emit, no leave reason)
         CoopFormCopiesGame::SetOurs(false, 0, {});
         // (nothing to do: no lock, no copy list)
         if (f.drawing) {
@@ -2996,6 +3209,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         CoopLiftPrompt::SetFormHides(false);  // carry-form: no form, the game's prompt (the caller logs it)
         return;
     }
+    const bool swap_quiet_in = f.switching;  // (form to form: the next body starts without an in)
     const auto out = f.session.Step(in, now_ms);
     if (out.refused == ef::NoStart::pack_held) {
         Say("not now: " + std::string(ef::NoStartName(out.refused)) + " (" + std::string(kind.actor) + ": " +
@@ -3009,6 +3223,29 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     }
     if (out.left != ef::Leave::none) {
         s.last_leave.store(static_cast<std::uint8_t>(out.left), std::memory_order_release);
+    }
+    {
+        // design-form-swap-effect-0143: the game's Farore's Wind swirl + sound on our Link at the ask and at the
+        // player's own end (coop_form_swap_effect.h); a Heroes vs Villains possession's start and end stay quiet.
+        namespace sw = CoopFormSwapEffect;
+        const bool possession = s.skip_gate.load(std::memory_order_acquire);
+        sw::Rule::In r;
+        r.epoch = out.want ? out.epoch : 0;
+        r.live = in.form_live;
+        r.quiet_start = swap_quiet_in || possession ||
+                        (r.epoch != 0 && r.epoch != f.swap.Epoch() && sw::TakeQuietNextStart());
+        r.effect_leave = !possession && sw::EffectLeave(out.left);
+        const auto o = f.swap.Step(r, now_ms);
+        if (o.emit == sw::Emit::in) {
+            Say("swap effect in (" + std::string(kind.enemy) + ")");
+        } else if (o.emit == sw::Emit::out) {
+            Say("swap effect out (" + std::string(ef::LeaveName(out.left)) + ")");
+        }
+        if (o.went_live) {
+            Say("swap effect: " + std::string(kind.enemy) + " live " + std::to_string(o.live_after_ms) +
+                " ms after its ask" + (o.emit == sw::Emit::cover ? " (the swirl again)" : ""));
+        }
+        sw::TheStarter().Ask(o.emit);
     }
     if (ef::OwesLethalLoss(out.left, s.skip_gate.load(std::memory_order_acquire))) {
         s.dead_loss.store(true);  // design-form-damage D1: the caller's lethal loss (seq_cst: Shared::loss_owed)
@@ -3131,6 +3368,18 @@ bool TakeHeldRefusal() noexcept {
 
 bool OurFormStarted() noexcept {
     return TheShared().on.load(std::memory_order_acquire);
+}
+
+std::optional<std::array<float, 2>> OurFormAsk() noexcept {
+    const Shared& s = TheShared();
+    if (!s.form_live.load(std::memory_order_acquire) || !s.ask_on.load(std::memory_order_acquire)) return std::nullopt;
+    return std::array<float, 2>{s.ask_x.load(std::memory_order_relaxed), s.ask_z.load(std::memory_order_relaxed)};
+}
+
+std::optional<float> OurFormSlope() noexcept {
+    const Shared& s = TheShared();
+    if (!s.form_live.load(std::memory_order_acquire) || !s.slope_on.load(std::memory_order_acquire)) return std::nullopt;
+    return s.slope.load(std::memory_order_relaxed);
 }
 
 void AskReaction() noexcept {
