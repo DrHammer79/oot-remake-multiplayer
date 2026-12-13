@@ -101,16 +101,17 @@ Nothing of the game is in the kit. The built game and the puppet pack are made f
 
 ## If something goes wrong
 
-The start window says what is wrong and what to do. What it checks:
-
 <a id="defender-download"></a>
 
-- **The download stops with "Virus detected"** (Edge), or Windows Security removes the zip or `Update.bat`, naming for example `Trojan:Script/Wacatac`: Microsoft Defender has blocked the file. The kit's scripts are not signed, and Defender sometimes takes them for malware by mistake. Only go on if the file is from our [releases page](https://github.com/daurosk/oot-remake-multiplayer/releases).
-  1. Open **Windows Security > Virus & threat protection > Protection updates > Check for updates**, then download again: a newer update may no longer flag it.
-  2. Still blocked: **Virus & threat protection > Protection history**, open the entry for the file, **Actions > Allow on device** (or **Restore**), then download again.
-  3. Before you open it, check it is the file we published: in PowerShell, `Get-FileHash "$env:USERPROFILE\Downloads\<file name>"` must show the same SHA-256 as the releases page shows beside that file (capitals do not matter). If it differs, delete the file.
+**The download stops with "Virus detected"** (Edge), or Windows Security removes the zip or `Update.bat`, naming for example `Trojan:Script/Wacatac`: Microsoft Defender has blocked the file. The kit's scripts are not signed, and Defender sometimes takes them for malware by mistake. Only go on if the file is from our [releases page](https://github.com/daurosk/oot-remake-multiplayer/releases).
+1. Open **Windows Security > Virus & threat protection > Protection updates > Check for updates**, then download again: a newer update may no longer flag it.
+2. Still blocked: **Virus & threat protection > Protection history**, open the entry for the file, **Actions > Allow on device** (or **Restore**), then download again.
+3. Before you open it, check it is the file we published: in PowerShell, `Get-FileHash "$env:USERPROFILE\Downloads\<file name>"` must show the same SHA-256 as the releases page shows beside that file (open **Assets** under the release; it is the text after `sha256:`, and capitals do not matter). If it differs, delete the file.
 
-  **Allow on device** lets that detection name through on the whole PC, not just this file: to undo it, remove it under **Virus & threat protection > Allowed threats**. Do not turn real-time protection off for this.
+**Allow on device** lets that detection name through on the whole PC, not just this file: to undo it, remove it under **Virus & threat protection > Allowed threats**. Do not turn real-time protection off for this.
+
+The start window says what is wrong and what to do. What it checks:
+
 - **"This kit is still inside its zip file."** You opened the zip and double-clicked the file inside it. Close it, right-click the zip, **Extract All...**, and start `Start Squadala.bat` in the folder it made.
 - **"Squadala is already starting in another window."** You double-clicked twice. Wait for the first window (the first build takes a while).
 - **"This folder is in OneDrive"**, **"...letters the game build cannot handle"**, **"...too long"**, **"...cannot be written to"**: the first build cannot work in this folder. It offers to copy the kit to `C:\OoT-Coop` and start it there; say yes (or move the folder yourself). Once the game is built, the kit no longer asks.
