@@ -820,12 +820,14 @@ TEST_CASE("mods tab: Reset game, the list's last row, asks first on a question p
     CHECK(tab.view().gold == "Reset the game to use the changes.");
 }
 
-TEST_CASE("mods tab (owner6): Enemy forms is one switch, its row on the list, no page, no dead On row") {
+TEST_CASE("mods tab (kill-gate p1): Enemy forms' row is its switch, A opens its page: Enemy forms + Unlock forms") {
     Mods m;
     Put(m.root / CoopFormsSwitch::kId / "mod.json", CoopFormsSwitch::ManifestText());
     m.loader->Refresh();
-    m.loader->KeepOwn(CoopFormsSwitch::kId, CoopFormsSwitch::kKey);   // (CoopFormsSwitch::Start does this in the game)
+    m.loader->KeepOwn(CoopFormsSwitch::kId, CoopFormsSwitch::kKey);         // (CoopFormsSwitch::Start does these in the game)
+    m.loader->KeepOwn(CoopFormsSwitch::kId, CoopFormsSwitch::kUnlockKey);
     const auto forms_on = [&] { return CoopFormsSwitch::On(m.loader->Value(CoopFormsSwitch::kId, CoopFormsSwitch::kKey)); };
+    const auto unlock = [&] { return m.loader->Value(CoopFormsSwitch::kId, CoopFormsSwitch::kUnlockKey); };
     Tab tab({m.loader.get(), nullptr, nullptr});
     tab.Show();
     auto v = tab.view();
@@ -835,38 +837,61 @@ TEST_CASE("mods tab (owner6): Enemy forms is one switch, its row on the list, no
     CHECK_FALSE(v.rows[row].on);                   // off by default
     CHECK_FALSE(v.rows[row].fixed);
     CHECK_FALSE(forms_on());
-    // native-tabs P4 (D1): its help is its whole About (it has no page with an About row), not only the first page
+    // Left / Right flip it on the list (the randomizer's row rule); a click on its box too
     tab.Select(static_cast<std::size_t>(row));
-    for (const auto& r : m.loader->Rows()) {
-        if (r.id == CoopFormsSwitch::kId && !r.description.empty()) {
-            CHECK(tab.view().help.find(r.description) != std::string::npos);
-        }
-    }
-    // A on it: on, and the tab stays on the list (no page with a second control)
-    tab.Select(static_cast<std::size_t>(row));
-    tab.Press(Input::kDecide);
-    CHECK_FALSE(tab.on_mod_page());
-    v = tab.view();
-    CHECK(v.rows[RowNamed(v, "Enemy forms")].on);
-    CHECK(forms_on());
-    CHECK(v.rows[v.selected].name == "Enemy forms");   // (still picked)
-    // Left: off; Right: on; a click on its name flips it
     tab.Press(Input::kLeft);
-    CHECK_FALSE(forms_on());
-    tab.Press(Input::kRight);
     CHECK(forms_on());
-    tab.Click(static_cast<std::size_t>(RowNamed(tab.view(), "Enemy forms")), 0);
+    tab.Press(Input::kRight);
     CHECK_FALSE(forms_on());
-    // in a co-op game the host's value: locked, A says so and changes nothing
-    m.loader->SetHostValues(std::vector<CoopMods::SharedValue>{{CoopFormsSwitch::kId, CoopFormsSwitch::kKey, "1"}});
+    tab.Click(static_cast<std::size_t>(RowNamed(tab.view(), "Enemy forms")), 1);
+    CHECK(forms_on());
+    CHECK_FALSE(tab.on_mod_page());
+    // A opens its page: its settings rows are exactly Enemy forms + Unlock forms (an About row, when the kit's About
+    // runs past one page, is not counted; no On row: the kit's own mod)
+    tab.Select(static_cast<std::size_t>(RowNamed(tab.view(), "Enemy forms")));
+    tab.Press(Input::kDecide);
+    REQUIRE(tab.on_mod_page());
+    v = tab.view();
+    std::vector<std::string> names;
+    for (const auto& r : v.rows) {
+        if (r.name != "About") names.push_back(r.name);
+    }
+    CHECK(names == std::vector<std::string>{"Enemy forms", "Unlock forms"});
+    const int u = RowNamed(v, "Unlock forms");
+    REQUIRE(u >= 0);
+    CHECK(v.rows[u].kind == RowKind::kChoice);
+    CHECK(v.rows[u].value == "All open");   // phase 1: today's behaviour
+    CHECK(unlock() == "all");
+    CHECK(v.rows[RowNamed(v, "Enemy forms")].on);
+    tab.Select(static_cast<std::size_t>(u));
+    tab.Press(Input::kLeft);
+    CHECK(unlock() == "kills");
+    CHECK(tab.view().rows[RowNamed(tab.view(), "Unlock forms")].value == "By kills");
+    tab.Press(Input::kRight);
+    CHECK(unlock() == "all");
+    tab.Press(Input::kLeft);
+    // in a co-op game the host's values: both rows locked, a press says so and changes nothing
+    m.loader->SetHostValues(std::vector<CoopMods::SharedValue>{{CoopFormsSwitch::kId, CoopFormsSwitch::kKey, "1"},
+                                                               {CoopFormsSwitch::kId, CoopFormsSwitch::kUnlockKey, "all"}});
+    v = tab.view();
+    CHECK(v.rows[RowNamed(v, "Unlock forms")].fixed);
+    CHECK(v.rows[RowNamed(v, "Enemy forms")].fixed);
+    CHECK(unlock() == "all");
+    tab.Select(static_cast<std::size_t>(RowNamed(v, "Unlock forms")));
+    tab.Press(Input::kLeft);
+    CHECK(tab.view().gold == "The host sets this");
+    CHECK(unlock() == "all");
+    m.loader->SetHostValues(std::nullopt);
+    CHECK(unlock() == "kills");   // (the player's own again: KeepOwn)
+    CHECK(forms_on());
+    // back on the list, the row shows the host's lock the same way
+    tab.Press(Input::kBack);
+    CHECK_FALSE(tab.on_mod_page());
+    m.loader->SetHostValues(std::vector<CoopMods::SharedValue>{{CoopFormsSwitch::kId, CoopFormsSwitch::kKey, "0"}});
     v = tab.view();
     CHECK(v.rows[RowNamed(v, "Enemy forms")].fixed);
-    CHECK(v.rows[RowNamed(v, "Enemy forms")].on);
-    tab.Select(static_cast<std::size_t>(RowNamed(v, "Enemy forms")));
-    tab.Press(Input::kDecide);
-    CHECK(tab.view().gold == "The host sets this");
+    CHECK_FALSE(v.rows[RowNamed(v, "Enemy forms")].on);
     m.loader->SetHostValues(std::nullopt);
-    CHECK_FALSE(forms_on());   // (the player's own again)
 }
 
 TEST_CASE("mods tab (owner6): the kit's own mods have no On row on their page, other mods keep theirs") {

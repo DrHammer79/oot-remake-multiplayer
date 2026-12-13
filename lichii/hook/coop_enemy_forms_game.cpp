@@ -2659,21 +2659,23 @@ bool SwitchOn() noexcept {
 }
 
 bool AllUnlocked() noexcept {
-    static const bool on = [] {
+    // LICHII_COOP_FORMS_ALL: the lanes' / emulator's override, read once; else Mods > Enemy forms > Unlock forms, live.
+    static const std::optional<bool> forced = []() -> std::optional<bool> {
 #ifdef _WIN32
         char* value = nullptr;
         std::size_t size = 0;
         if (_dupenv_s(&value, &size, CoopEnemyFormsUnlock::kAllSwitch) != 0 || value == nullptr) {
-            return CoopEnemyFormsUnlock::AllSwitchOn(nullptr);
+            return std::nullopt;
         }
-        const bool v = CoopEnemyFormsUnlock::AllSwitchOn(value);
+        const auto v = CoopEnemyFormsUnlock::AllOverride(value);
         std::free(value);
         return v;
 #else
-        return CoopEnemyFormsUnlock::AllSwitchOn(std::getenv(CoopEnemyFormsUnlock::kAllSwitch));
+        return CoopEnemyFormsUnlock::AllOverride(std::getenv(CoopEnemyFormsUnlock::kAllSwitch));
 #endif
     }();
-    return ef::kBuilt && on;  // (forms-off-0131: out of this build, LICHII_COOP_FORMS_ALL is ignored)
+    // (forms-off-0131: out of this build, nothing is open)
+    return ef::kBuilt && (forced ? *forced : CoopEnemyForms::AllOpenTab());
 }
 
 void StripCanShow(bool can) noexcept {

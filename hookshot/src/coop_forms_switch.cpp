@@ -40,6 +40,7 @@ void Start(CoopMods::Loader& loader, const std::function<void(const std::string&
     }
     // The host's value counts only while in his game: never saved as this player's own (off unless the player opts in).
     loader.KeepOwn(kId, kKey);
+    loader.KeepOwn(kId, kUnlockKey);
     if (loader.PinOn(kId)) {
         say("its row in the Mods tab was off: switched on (its own Enemy forms setting is the switch)");
     }
@@ -50,17 +51,25 @@ void Start(CoopMods::Loader& loader, const std::function<void(const std::string&
     const CoopEnemyForms::Opener opener = CoopEnemyForms::OpenerOf(loader.Value(kId, kButtonKey));
     CoopEnemyForms::SetOpener(opener);
     say("forms button: " + std::string(CoopEnemyForms::OpenerName(opener)));
+    const bool all = AllOpen(loader.Value(kId, kUnlockKey));
+    CoopEnemyForms::SetAllOpen(all);
+    say(std::string("Mods > Enemy forms > Unlock forms is ") + (all ? "all" : "kills") + " at the start");
     loader.OnSetting([log](const std::string& id, const std::string& key, const std::string& value) {
         if (id != kId) return;
         if (key == kButtonKey) {
             const CoopEnemyForms::Opener o = CoopEnemyForms::OpenerOf(value);
             CoopEnemyForms::SetOpener(o);
             if (log) log("enemy forms: forms button: " + std::string(CoopEnemyForms::OpenerName(o)));
-            return;
+        } else if (key == kKey) {
+            CoopEnemyForms::SetTabSwitch(On(value));
+            if (log) log(std::string("enemy forms: Mods > Enemy forms is ") + (On(value) ? "on" : "off") + " now");
+        } else if (key == kUnlockKey) {
+            CoopEnemyForms::SetAllOpen(AllOpen(value));
+            if (log) {
+                log(std::string("enemy forms: Mods > Enemy forms > Unlock forms is ") + (AllOpen(value) ? "all" : "kills") +
+                    " now");
+            }
         }
-        if (key != kKey) return;
-        CoopEnemyForms::SetTabSwitch(On(value));
-        if (log) log(std::string("enemy forms: Mods > Enemy forms is ") + (On(value) ? "on" : "off") + " now");
     });
 }
 
