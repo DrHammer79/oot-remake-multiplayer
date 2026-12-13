@@ -61,6 +61,7 @@ import re
 import shutil
 import struct
 import sys
+import time
 
 if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -571,11 +572,41 @@ def merge(base, others):
     return added, raised
 
 
+SETTLE_WAITS = (0.05, 0.1, 0.2, 0.4, 0.8, 1.6)   # seconds between tries of a refused rename (~3 s in all, far inside START_MERGE_CUT)
+_settle_sleep = None   # (tests: no real wait)
+
+
+def replace_settled(src, dst):
+    """os.replace(src, dst), tried again for a few seconds while Windows refuses it (PermissionError: WinError 5 access
+    denied / 32 in use). A file or folder written moments before is often still open in a virus scanner or the search
+    indexer, and Windows refuses to rename a folder while any file under it is open (row 1045: the game files' folder
+    rename refused once, the start merged without them). Raises the last error when it is still refused."""
+    for pause in SETTLE_WAITS + (None,):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if pause is None:
+                raise
+            (_settle_sleep or time.sleep)(pause)
+
+
+def remove_settled(path):
+    """shutil.rmtree(path), tried again like replace_settled while a file under it is held; whether it is gone."""
+    for pause in SETTLE_WAITS + (None,):
+        shutil.rmtree(path, ignore_errors=True)
+        if not os.path.lexists(path):
+            return True
+        if pause is not None:
+            (_settle_sleep or time.sleep)(pause)
+    return False
+
+
 def write_atomic(path, data):
     tmp = path + ".tmp"
     with open(tmp, "wb") as f:
         f.write(data)
-    os.replace(tmp, path)
+    replace_settled(tmp, path)
 
 
 def rsdb_tables_of(path):
@@ -626,7 +657,7 @@ def put_back_stale(root, keep_name, target_of, touched, say, label, mark=None):
                 target = target_of(path, rel)
                 if os.path.isfile(target) and stamp_names(stamp, file_line(root, target)):
                     shutil.copyfile(kept, target + ".tmp")
-                    os.replace(target + ".tmp", target)
+                    replace_settled(target + ".tmp", target)
                     back.append(rel.replace(os.sep, "/"))
                 os.remove(kept)
                 if os.path.isfile(kept + ".txt"):
@@ -822,7 +853,7 @@ def merge_rows_one(root, codec, fname, win_name, win_path, pack_path, say, other
     if not ours:  # (the mod's own table: a new seed put there, or the first start with it)
         os.makedirs(keep, exist_ok=True)
         shutil.copyfile(table_path, orig_path + ".tmp")
-        os.replace(orig_path + ".tmp", orig_path)
+        replace_settled(orig_path + ".tmp", orig_path)
     with open(orig_path, "rb") as f:
         orig_raw = f.read()
     pack_raw = pack_data = b""
@@ -1555,7 +1586,7 @@ def merge_textures_one(root, codec, rel, win_name, win_path, game, say, others=(
     if not ours:  # (the mod's own archive: the first start with it, or a new copy of the mod)
         os.makedirs(os.path.dirname(orig_path), exist_ok=True)
         shutil.copyfile(path, orig_path + ".tmp")
-        os.replace(orig_path + ".tmp", orig_path)
+        replace_settled(orig_path + ".tmp", orig_path)
     with open(orig_path, "rb") as f:
         orig_raw = f.read()
 
@@ -1801,7 +1832,7 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
     if not ours:  # (the mod's own archive: the first start with it, or a new copy of the mod)
         os.makedirs(os.path.dirname(orig_path), exist_ok=True)
         shutil.copyfile(path, orig_path + ".tmp")
-        os.replace(orig_path + ".tmp", orig_path)
+        replace_settled(orig_path + ".tmp", orig_path)
     with open(orig_path, "rb") as f:
         orig_raw = f.read()
     with open(game, "rb") as f:
@@ -2056,7 +2087,7 @@ def fit_in_place(root, codec, win_name, win_path, fname, fit, say, what=None):
     if not ours:   # (the mod's own table: a new seed or pack put there, or the first start with it)
         os.makedirs(keep, exist_ok=True)
         shutil.copyfile(path, os.path.join(keep, fname) + ".tmp")
-        os.replace(os.path.join(keep, fname) + ".tmp", os.path.join(keep, fname))
+        replace_settled(os.path.join(keep, fname) + ".tmp", os.path.join(keep, fname))
     rel = os.path.relpath(path, root).replace(os.sep, "/")
     # (the stamp before the table, with the replaced raise as `prev`, as merge_one)
     write_atomic(os.path.join(keep, STAMP),
@@ -2360,7 +2391,7 @@ def guard_menus(root, romfs, say=print, put_back=True):
                 if os.path.isfile(src):
                     dst = os.path.join(keep, *rel.split("/"))
                     os.makedirs(os.path.dirname(dst), exist_ok=True)
-                    os.replace(src, dst)
+                    replace_settled(src, dst)
                     moved += 1
             if moved or os.path.isdir(keep):
                 say(f"Menus: the game reads {win_name}'s size table, which lacks the sizes of {short} of the puppet "
@@ -2383,7 +2414,7 @@ def guard_menus(root, romfs, say=print, put_back=True):
                 os.remove(src)
                 continue
             os.makedirs(os.path.dirname(dst), exist_ok=True)
-            os.replace(src, dst)
+            replace_settled(src, dst)
             back += 1
         if os.path.isdir(keep):
             shutil.rmtree(keep, ignore_errors=True)
@@ -2419,7 +2450,7 @@ def park_menus(root, say=print):
             if os.path.isfile(src):
                 dst = os.path.join(keep, *rel.split("/"))
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
-                os.replace(src, dst)
+                replace_settled(src, dst)
                 moved += 1
     except OSError:
         pass
@@ -2522,7 +2553,7 @@ def merge_one(root, codec, fname, win_name, win_path, others, say, fit=None):
     if not ours:  # (the mod's own table: a new seed put there, or the first start with it)
         os.makedirs(keep, exist_ok=True)
         shutil.copyfile(table_path, orig_path + ".tmp")
-        os.replace(orig_path + ".tmp", orig_path)
+        replace_settled(orig_path + ".tmp", orig_path)
     with open(orig_path, "rb") as f:
         orig_raw = f.read()
     table = codec.load(orig_raw)
@@ -2850,7 +2881,7 @@ def write_charsel_values(root, romfs, codec, order, say=print):
             return
         with open(path + ".tmp", "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
-        os.replace(path + ".tmp", path)
+        replace_settled(path + ".tmp", path)
         say(f"Saved values: {name}'s {len(values)} added values are each player's own in a co-op save ({CHARSEL_VALUES}).")
     except (OSError, ValueError, KeyError, IndexError, TypeError, MergeError) as e:
         say(f"Saved values: {CHARSEL_VALUES} could not be written ({e}): the module keeps its fixed list.")
@@ -3019,7 +3050,7 @@ def merge_gamedata_one(root, codec, fname, win_name, win_path, others, game, say
     if not ours:  # (the mod's own list: the first start with it, or a new copy of the mod)
         os.makedirs(keep, exist_ok=True)
         shutil.copyfile(path, orig_path + ".tmp")
-        os.replace(orig_path + ".tmp", orig_path)
+        replace_settled(orig_path + ".tmp", orig_path)
     with open(orig_path, "rb") as f:
         orig_raw = f.read()
     with open(game, "rb") as f:
@@ -3583,9 +3614,10 @@ def game_romfs(game, home, say=print, wait=None):
         def put_in_place(part):
             """part (whole, stamped) becomes out, unless another start put the same in place meanwhile."""
             if stamp(out) != key_line:
-                shutil.rmtree(out, ignore_errors=True)
+                if not remove_settled(out):
+                    say(f"Game files: the old copy {out} could not be removed (a file in it is held open).")
                 try:
-                    os.replace(part, out)
+                    replace_settled(part, out)
                     return True
                 except OSError:
                     if stamp(out) != key_line:   # (not another start's copy that came in between)
@@ -3606,10 +3638,15 @@ def game_romfs(game, home, say=print, wait=None):
                         nup.write_under(os.path.join(part, "romfs"), rel, n.read(rel))
                 with open(os.path.join(part, GAME_FILES_STAMP), "w", encoding="utf-8", newline="\n") as f:
                     f.write(f"{key_line}\n{len(rels)} files\n")
-                own = put_in_place(part)
             except BaseException:   # (its own copy could not be made: nothing of it stays; said below as not read)
                 shutil.rmtree(part, ignore_errors=True)
                 raise
+            try:
+                own = put_in_place(part)
+            except OSError as e:   # (whole and stamped: used where it is; a later holder clears it once this start is gone)
+                say(f"Game files: {len(rels)} of the game's files taken out of {os.path.basename(game)}, but the copy "
+                    f"could not be put in place ({type(e).__name__}: {e}): this start uses it where it is ({part}).")
+                return os.path.join(part, "romfs")
             say(f"Game files: another start of the game was still taking them out of {os.path.basename(game)} after "
                 f"{GAME_FILES_WAIT if wait is None else wait:.0f} s: "
                 + (f"this start took out its own ({len(rels)} files, kept in {out})." if own
@@ -3619,6 +3656,7 @@ def game_romfs(game, home, say=print, wait=None):
             if stamp(out) != key_line:   # (else another game of this home put it in place while this one waited)
                 part = f"{out}.part"
                 taken = 0
+                whole = stamp(part) == key_line   # (an earlier start took it all out but could not put it in place)
                 with nup.Nup(game) as n:
                     rels = nup_game_files(n)
                     for rel in rels:
@@ -3627,15 +3665,25 @@ def game_romfs(game, home, say=print, wait=None):
                         nup.write_under(os.path.join(part, "taking"), rel, n.read(rel))
                         dst = os.path.join(part, "romfs", *rel.split("/"))
                         os.makedirs(os.path.dirname(dst), exist_ok=True)
-                        os.replace(os.path.join(part, "taking", *rel.split("/")), dst)
+                        replace_settled(os.path.join(part, "taking", *rel.split("/")), dst)
                         taken += 1
                 shutil.rmtree(os.path.join(part, "taking"), ignore_errors=True)
                 with open(os.path.join(part, GAME_FILES_STAMP), "w", encoding="utf-8", newline="\n") as f:
                     f.write(f"{key_line}\n{len(rels)} files\n")
-                put_in_place(part)   # (a start that gave up waiting may have put its own in place meanwhile)
+                try:
+                    put_in_place(part)   # (a start that gave up waiting may have put its own in place meanwhile)
+                except OSError as e:   # (the copy is whole and stamped: never merge without it; the next start puts it in place)
+                    say(f"Game files: {len(rels)} of the game's files taken out of {os.path.basename(game)}, but the copy "
+                        f"could not be put in place ({type(e).__name__}: {e}): this start uses it where it is ({part}); "
+                        f"a later start puts it in place.")
+                    return os.path.join(part, "romfs")
                 kept = len(rels) - taken
-                say(f"Game files: {len(rels)} of the game's files taken out of {os.path.basename(game)} for the merge "
-                    f"(once, kept in {out})" + (f"; {kept} of them by a start that was stopped." if kept else "."))
+                if whole and not taken:
+                    say(f"Game files: the {len(rels)} game's files an earlier start took out of {os.path.basename(game)} "
+                        f"are put in place (kept in {out}).")
+                else:
+                    say(f"Game files: {len(rels)} of the game's files taken out of {os.path.basename(game)} for the merge "
+                        f"(once, kept in {out})" + (f"; {kept} of them by a start that was stopped." if kept else "."))
             if lock:   # (only the holder clears: no other start of this home is taking files out now)
                 for old in _game_files_left(base, key):
                     p = os.path.join(base, old)
