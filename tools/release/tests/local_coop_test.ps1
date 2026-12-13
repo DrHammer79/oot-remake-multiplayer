@@ -8,6 +8,9 @@ $ErrorActionPreference = 'Stop'
 $release = Split-Path -Parent $PSScriptRoot
 $scripts = Join-Path $release 'kit\scripts'
 . (Join-Path $scripts 'local-coop.ps1')
+# (no card read and memory enough, so the starts below are not refused or warned by this PC's own card: the share tests set them)
+$script:KitGpuMemoryOf = { @() }
+$script:KitLocalFreeCommitMB = 1048576
 
 $failed = 0
 function Check([bool]$Ok, [string]$What) {
@@ -1014,6 +1017,132 @@ try {
     Check ((Get-KitLocalGpuText) -eq 'GPU memory unknown') 'fix-508-nucleus B2: no GPU read: says unknown'
     $script:KitGpuMemoryOf = $null
     Check (@(Get-KitGpuMemory | Where-Object { -not $_.Name -or $_.GB -le 0 }).Count -eq 0) 'fix-508-nucleus B2: Get-KitGpuMemory on this PC: only named adapters with memory, no throw'
+    $script:KitGpuMemoryOf = { @() }   # (the starts below: no card read, so no share; fix-local-games-memory-share-0143)
+    # ---- fix-local-games-memory-share-0143: each game of a local session gets its share of the card ----
+    $card = { param([double]$Gb) $g = $Gb; { @([pscustomobject]@{ Name = 'Intel UHD'; GB = 0.1 }, [pscustomobject]@{ Name = 'Test GPU'; GB = $g }) }.GetNewClosure() }
+    $script:KitGpuMemoryOf = & $card 4
+    Check ((Get-KitLocalVramShare 2) -eq 2048) "vram share: 4 GB card, 2 games = 2048 MB ($(Get-KitLocalVramShare 2))"
+    Check ((Get-KitLocalVramShare 1) -eq 0) 'vram share: one game = 0 (nothing set)'
+    $script:KitGpuMemoryOf = & $card 8
+    Check ((Get-KitLocalVramShare 2) -eq 4096) "vram share: 8 GB card, 2 games = 4096 MB (the largest adapter, not the 0.1 GB one)"
+    $script:KitGpuMemoryOf = & $card 24
+    Check ((Get-KitLocalVramShare 4) -eq 6144) 'vram share: 24 GB card, 4 games = 6144 MB'
+    $script:KitGpuMemoryOf = & $card 6
+    Check ((Get-KitLocalVramShare 3) -eq 2048) 'vram share: 6 GB card, 3 games = 2048 MB (floor)'
+    $script:KitGpuMemoryOf = { @() }
+    Check ((Get-KitLocalVramShare 2) -eq 0 -and (Get-KitLocalVramVerdict 2).Line -eq '' -and -not (Get-KitLocalVramVerdict 2).Refuse) 'vram share: no card read = 0, no line, no refusal'
+    $script:KitGpuMemoryOf = { @([pscustomobject]@{ Name = 'Intel UHD'; GB = 0.1 }) }
+    Check ((Get-KitLocalVramShare 2) -eq 0) 'vram share: 0.1 GB integrated only = 0 (Longshot''s own shared rule)'
+    $script:KitGpuMemoryOf = & $card 4
+    $v = Get-KitLocalVramVerdict 2
+    Check ($v.Refuse -and $v.Line -eq "Local co-op: 2 games need about 4 GB of video memory each; this PC's Test GPU has 4 GB. Play with fewer players on this PC, or online with a second PC.") "vram verdict: 4 GB card, 2 games: refused with the plain line ($($v.Line))"
+    $script:KitLocalVramRefuse = $false
+    Check (-not (Get-KitLocalVramVerdict 2).Refuse -and (Get-KitLocalVramVerdict 2).Share -eq 2048) 'vram verdict: the one switch (KitLocalVramRefuse off) makes it a warning with the share'
+    $script:KitLocalVramRefuse = $true
+    $script:KitGpuMemoryOf = & $card 8
+    $v = Get-KitLocalVramVerdict 2
+    Check (-not $v.Refuse -and $v.Line -eq 'Local co-op: each of the 2 games gets 4096 MB of video memory (Test GPU, 8 GB).') "vram verdict: 8 GB card, 2 games: the share said ($($v.Line))"
+    # (the RAM line: free commit, 16 GB a game, never a refusal)
+    $script:KitLocalFreeCommitMB = 20480
+    Check ((Get-KitLocalRamLine 2) -eq 'Local co-op: each game takes about 16 GB of memory (RAM + page file); this PC has 20 GB free for 2 games. Close other programs or let Windows manage the page file; the games may close by themselves.') "ram line: 20 GB free for 2 games ($(Get-KitLocalRamLine 2))"
+    Check ((Get-KitLocalRamLine 1) -eq '') 'ram line: 20 GB free for 1 game: nothing'
+    Check ((Get-KitLocalRamLine 0) -eq '') 'ram line: no game to start: nothing'
+    $script:KitLocalFreeCommitMB = 1048576
+    # (Set-KitLocalEnvironment: the share set; the player's own value, environment or file, kept; one game: nothing)
+    $vramWas = $script:KitLocalVramAtLoad
+    $script:KitLocalVramAtLoad = $null
+    $vg = Join-Path $root 'vramgame'; $vp = Join-Path $root 'vramprof'
+    New-Item -ItemType Directory -Force -Path $vg, $vp | Out-Null
+    Set-KitLocalEnvironment 2 27561 'pw' 0 -VramMB 2048 -GameDir $vg -ProfileDir $vp
+    Check ($env:RX_VK_TEST_VRAM_MB -eq '2048') 'vram env: a game of a local session starts with its share'
+    Set-KitLocalEnvironment 1 27561 'pw' 0 -GameDir $vg
+    Check ($null -eq $env:RX_VK_TEST_VRAM_MB) 'vram env: no share (one game): the name is not set'
+    Write-File (Join-Path $vg 'config\longshot_env.txt') "# RX_VK_TEST_VRAM_MB=1`r`nRX_VK_NOOPT=1`r`n"
+    Set-KitLocalEnvironment 2 27561 'pw' 0 -VramMB 2048 -GameDir $vg
+    Check ($env:RX_VK_TEST_VRAM_MB -eq '2048') 'vram env: a note line naming it is not the player''s value'
+    Write-File (Join-Path $vg 'config\longshot_env.txt') "RX_VK_TEST_VRAM_MB = 3000  # mine`r`n"
+    Set-KitLocalEnvironment 2 27561 'pw' 0 -VramMB 2048 -GameDir $vg
+    Check ($null -eq $env:RX_VK_TEST_VRAM_MB) 'vram env: the player''s config\longshot_env.txt value is kept (the environment would beat it)'
+    Write-File (Join-Path $vp 'longshot_env.txt') "RX_VK_NOOPT=1`r`n"
+    Set-KitLocalEnvironment 2 27561 'pw' 0 -VramMB 2048 -GameDir $vg -ProfileDir $vp
+    Check ($env:RX_VK_TEST_VRAM_MB -eq '2048') 'vram env: the profile''s file is the one the game reads (game_env file_of): no value there, the share'
+    Write-File (Join-Path $vp 'longshot_env.txt') "RX_VK_TEST_VRAM_MB=5000`r`n"
+    Set-KitLocalEnvironment 2 27561 'pw' 0 -VramMB 2048 -ProfileDir $vp
+    Check ($null -eq $env:RX_VK_TEST_VRAM_MB) 'vram env: the player''s profile longshot_env.txt value is kept'
+    $script:KitLocalVramAtLoad = '1500'
+    Set-KitLocalEnvironment 2 27561 'pw' 0 -VramMB 4096
+    Check ($env:RX_VK_TEST_VRAM_MB -eq '1500') 'vram env: the player''s own environment value is kept, never raised'
+    Set-KitLocalEnvironment 1 27561 'pw' 0
+    Check ($env:RX_VK_TEST_VRAM_MB -eq '1500') 'vram env: one game: the player''s own environment value stays'
+    $script:KitLocalVramAtLoad = $null
+    Remove-Item env:RX_VK_TEST_VRAM_MB -ErrorAction SilentlyContinue
+    Check ($script:KitLocalRunKeys -contains 'RX_VK_TEST_VRAM_MB') 'vram env: a run key, put back after the starts'
+    # (v3 start, 8 GB card, 2 games: each game starts with 4096; the name is gone after)
+    $global:vramSeen = @{}
+    $launchVram = { param($exe, $p) $global:vramSeen[$p] = "$env:RX_VK_TEST_VRAM_MB"; & $launch508 $exe $p }
+    $global:l508 = @(); $global:l508Dead = @()
+    [void](Start-KitLocalCoop $kit $exe508 2 -Pause 0 -Launch $launchVram -PlaceSeconds 1 -Settle 0 6>$null)
+    Check ($global:vramSeen[1] -eq '4096' -and $global:vramSeen[2] -eq '4096') "vram v3 start: games 1 and 2 start with 4096 ($($global:vramSeen[1]), $($global:vramSeen[2]))"
+    Check ($null -eq $env:RX_VK_TEST_VRAM_MB) 'vram v3 start: the name is gone from the launcher after the starts'
+    # (4 GB card: refused, no game started, the line on the screen and in logs\local-coop.log)
+    $script:KitGpuMemoryOf = & $card 4
+    $global:l508 = @(); $global:vramSeen = @{}
+    Remove-Item -LiteralPath (Join-Path $kit 'logs\local-coop.log') -Force -ErrorAction SilentlyContinue
+    $all = @(Start-KitLocalCoop $kit $exe508 2 -Pause 0 -Launch $launchVram -PlaceSeconds 1 -Settle 0 6>&1)
+    $txt = (@($all | Where-Object { $_ -is [System.Management.Automation.InformationRecord] } | ForEach-Object { "$_" }) -join "`n")
+    Check ($global:l508.Count -eq 0 -and @($all | Where-Object { $_ -isnot [System.Management.Automation.InformationRecord] }).Count -eq 0) 'vram v3 start: 4 GB card, 2 games: no game started'
+    Check ($txt -match "2 games need about 4 GB of video memory each; this PC's Test GPU has 4 GB" -and (Read-File (Join-Path $kit 'logs\local-coop.log')) -match 'need about 4 GB of video memory') 'vram v3 start: the refusal said and logged'
+    # (Add-KitLocalCoop: refused with the result file's problem line; 24 GB card, 3 games: 8192 each)
+    $resV = Join-Path $root 'vram-result.txt'
+    $global:l508 = @()
+    $null = @(Add-KitLocalCoop $kit $exe508 2 27561 'pw508' 0 $resV -Pause 0 -Launch $launchVram -Settle 0 -PlaceSeconds 1 6>$null)
+    Check ($global:l508.Count -eq 0 -and (Read-File $resV) -match '(?m)^failed=2\r?$' -and (Read-File $resV) -match '(?m)^problem=Local co-op: 2 games need about 4 GB') "vram v3 add: 4 GB card: no game started, failed=2 and the line as the page's problem"
+    $script:KitGpuMemoryOf = & $card 24
+    $global:l508 = @(); $global:vramSeen = @{}
+    $null = @(Add-KitLocalCoop $kit $exe508 3 27561 'pw508' 0 $resV -Pause 0 -Launch $launchVram -Settle 0 -PlaceSeconds 1 6>$null)
+    Check ($global:vramSeen[2] -eq '8192' -and $global:vramSeen[3] -eq '8192') "vram v3 add: 24 GB card, 3 games: games 2 and 3 start with 8192 ($($global:vramSeen[2]), $($global:vramSeen[3]))"
+    Check ($null -eq $env:RX_VK_TEST_VRAM_MB) 'vram v3 add: the name is gone after'
+    # (v4 start: each profile's builder starts with the share; 4 GB card: none is started)
+    & {
+        function Get-KitV4ProfileDir($Install, [int]$Player) { Join-Path $root "v4prof$Player" }
+        function Get-KitV4Layout($Install, [string]$Profile = '', [switch]$Fresh) {
+            [pscustomobject]@{ GameDir = (Join-Path $root 'v4game'); Profile = $Profile; ProfileCoopDir = (Join-Path $Profile 'squadala'); CoopIni = (Join-Path $Profile 'squadala\coop.ini'); RunLog = ''; GameExe = '' }
+        }
+        function Get-KitV4RunningGames($Dir) { @() }
+        function Initialize-KitV4LocalProfile($Install, [int]$Player) { $d = Get-KitV4ProfileDir $Install $Player; New-Item -ItemType Directory -Force -Path $d | Out-Null; $d }
+        function Get-KitLocalLayout { @{ Full = @($false, $false, $false, $false) } }
+        function Get-KitLocalPlayerShape { @{} }
+        function Start-KitV4Play($Layout, $Set) { $global:vramSeen[(Split-Path -Leaf $Layout.Profile)] = "$env:RX_VK_TEST_VRAM_MB"; $null }
+        function Set-KitLocalWindows { @{ Placed = 0; Closed = @() } }
+        function Get-KitV4GameProcess($b, $s) { [pscustomobject]@{ HasExited = $false; Id = 0 } }
+        function Wait-KitV4LocalHost { $true }
+        $script:KitGpuMemoryOf = & $card 8
+        $global:vramSeen = @{}
+        [void](Start-KitLocalCoopV4 $kitV 'install' 2 6>$null)
+        Check ($global:vramSeen['v4prof1'] -eq '4096' -and $global:vramSeen['v4prof2'] -eq '4096') "vram v4 start: both profiles' builders start with 4096 ($($global:vramSeen['v4prof1']), $($global:vramSeen['v4prof2']))"
+        $script:KitGpuMemoryOf = & $card 4
+        $global:vramSeen = @{}
+        [void](Start-KitLocalCoopV4 $kitV 'install' 2 6>$null)
+        Check ($global:vramSeen.Count -eq 0) 'vram v4 start: 4 GB card, 2 games: no builder started'
+    }
+    Check ($null -eq $env:RX_VK_TEST_VRAM_MB) 'vram v4 start: the name is gone after'
+    # (every start and restart of a local session passes the share: v3/v4 restarts of game 1, seats, adds)
+    $lcV = [System.IO.File]::ReadAllText((Join-Path $scripts 'local-coop.ps1'))
+    Check (([regex]::Matches($lcV, 'Set-KitLocalEnvironment [^\r\n]*-VramMB ')).Count -eq 6 -and ([regex]::Matches($lcV, '(?m)^\s+[^#\r\n]*Set-KitLocalEnvironment ')).Count -eq 6) 'vram: all 6 game starts of Set-KitLocalEnvironment pass -VramMB'
+    Check (([regex]::Matches($lcV, 'Restart-KitLocal(Host|HostV4|SeatV4) [^\r\n]*-VramMB \$vram\.Share')).Count -eq 3) 'vram: the restarts of game 1 (v3, v4) and of a seat (v4) pass the session''s share'
+    # (Solo / online / one game: the name is set nowhere else in the kit)
+    $other = @(Get-ChildItem -LiteralPath $scripts -Filter '*.ps1' | Where-Object { $_.Name -ne 'local-coop.ps1' -and ([System.IO.File]::ReadAllText($_.FullName)).Contains('RX_VK_TEST_VRAM_MB') } | ForEach-Object { $_.Name })
+    Check ($other.Count -eq 0) "vram: no other kit script sets RX_VK_TEST_VRAM_MB (Solo and online untouched) ($($other -join ', '))"
+    # (pin: Longshot's switch must still be there; a PIN-v4 bump re-checks vk_memory.cpp test_vram_bytes and updates this)
+    $pinC = ((Get-Content -LiteralPath (Join-Path (Split-Path -Parent (Split-Path -Parent $release)) 'hookshot\PIN-v4')) | Where-Object { $_ -like 'commit=*' } | Select-Object -First 1).Substring(7).Trim()
+    Check ($script:KitLocalVramPin -eq $pinC) "vram pin: RX_VK_TEST_VRAM_MB checked for hookshot/PIN-v4's commit ($pinC); a bump re-checks vk_memory.cpp test_vram_bytes"
+    $lsSrc = $env:SQUADALA_LONGSHOT_SRC
+    if ($lsSrc -and (Test-Path -LiteralPath (Join-Path $lsSrc 'gpu\vk\vk_memory.cpp'))) {
+        $vm = [System.IO.File]::ReadAllText((Join-Path $lsSrc 'gpu\vk\vk_memory.cpp'))
+        Check ($vm -match 'uint64_t test_vram_bytes\(uint64_t heap\)\s*\{[^}]*getenv\("RX_VK_TEST_VRAM_MB"\)') 'vram pin: vk_memory.cpp test_vram_bytes reads RX_VK_TEST_VRAM_MB'
+    } else { Write-Host 'skip vk_memory.cpp check (no SQUADALA_LONGSHOT_SRC)' }
+    $script:KitGpuMemoryOf = { @() }
+    $script:KitLocalVramAtLoad = $vramWas
     $script:KitLocalBlockEvents = { param($s) @() }
     $global:l508 = @(); $global:l508Dead = @()
     $script:KitLocalProtectedOf = { param($k) 'C:\Users\someone\Desktop' }
@@ -1086,7 +1215,7 @@ try {
     Check ($said -match '(?m)^started=2,3\r?$' -and $said -notmatch 'working=') 'rows 557/562: Add-KitLocalCoop: the answer replaces the working line'
     $lcWork = Read-File (Join-Path $scripts 'local-coop.ps1')
     $v4Body = [regex]::Match($lcWork, 'function Add-KitLocalCoopV4[\s\S]*?\n}').Value
-    Check (([regex]::Matches($v4Body, 'Write-KitLocalWorking \$Result')).Count -eq 5 -and $v4Body.IndexOf('Write-KitLocalWorking') -lt $v4Body.IndexOf('WriteAllText($Result')) 'rows 557/562: Add-KitLocalCoopV4: a working line before game 1''s restart, each seat''s restart, profile, start and the placing, all before the answer'
+    Check (([regex]::Matches($v4Body, 'Write-KitLocalWorking \$Result')).Count -eq 5 -and $v4Body.IndexOf('Write-KitLocalWorking') -lt $v4Body.LastIndexOf('WriteAllText($Result')) 'rows 557/562: Add-KitLocalCoopV4: a working line before game 1''s restart, each seat''s restart, profile, start and the placing, all before the answer'
     # (a restarted game 1 that closes during its wait: nothing more is started, the player is told)
     $global:told508 = @()
     $script:KitLocalNotify = { param($t) $global:told508 += $t }
