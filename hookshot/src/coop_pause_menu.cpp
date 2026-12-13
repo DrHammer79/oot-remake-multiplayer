@@ -284,12 +284,18 @@ const char* const kByLauncher =
 
 }  // namespace
 
+// design-unstuck-row-0143: the Unstuck row's help when it can be pressed (English only: no new zh lines)
+constexpr const char* kUnstuckHelp =
+    "To the nearest entrance here (in a boss fight: your boss room spot). Close the menu to go.";
+
 const std::vector<Command>& Commands() {
     static const std::vector<Command> list = {
         {"/teleport", "Lists the other players, with their numbers."},
         {"/teleport <player>",
          "Elsewhere: talk or read a sign within a minute to go. Not in cutscenes or boss fights."},
         {"/tp <player>", "The same as /teleport."},
+        // design-unstuck-row-0143 (lichii/hook/coop_teleport.cpp Parse): the Your game page's Unstuck row
+        {"/unstuck", "Puts your Link at the nearest entrance of this place. No loading."},
         // Emotes and pings (lichii/hook/coop_emote.cpp Parse): everyone sees your Link play a gesture.
         {"/emote", "Lists the emotes."},
         {"/wave, /yes, /no, /look, /here, /wow",
@@ -2508,6 +2514,7 @@ void Menu::Decide(Act act) {
         Go(Page::kCustomDifficulty);
         break;
     case Act::kResync: request_ = Request{Request::Kind::kResync, {}}; break;
+    case Act::kUnstuck: request_ = Request{Request::Kind::kUnstuck, {}}; break;
     case Act::kPasteJoin:   // (the clipboard; Paste joins at once when it held a code or an address)
         paste_join_ = true;
         request_ = Request{Request::Kind::kPaste, {}};
@@ -3885,6 +3892,12 @@ void Menu::WhoCanJoinLines(std::vector<Line>& out) const {
 }
 
 void Menu::YourGameLines(std::vector<Line>& out, bool host) const {
+    // design-unstuck-row-0143: the Unstuck row, only while the session is live (a guest joined, an own host hosting, a
+    // migrated host) and not on the title (no Link there)
+    const auto unstuck = [&] {
+        out.push_back({Action("Unstuck", "Go", !session_.unstuck_held.empty()), Act::kUnstuck,
+                           session_.unstuck_held.empty() ? std::string(kUnstuckHelp) : session_.unstuck_held});
+    };
     if (host) {
             // (fix-host-migration-page-0141: a migrated host's server is not its own: no code, password, port, player cap
             // or Stop hosting, which would not end the game; the rows the server's hosts_rules gives it stay)
@@ -3899,7 +3912,10 @@ void Menu::YourGameLines(std::vector<Line>& out, bool host) const {
         if (!own) out.push_back({Note("You host this game now: its server runs elsewhere."), Act::kNone, {}});
         if (own && session_.state != State::kHosting) out.push_back({Note("Starting..."), Act::kNone, {}});
         // (owner8: no invite code in a session that makes none, local co-op's: no row that only says "Starting...")
-        if (own && (session_.public_game || !session_.no_code)) {
+        // (design-unstuck-row-0143: while the ask row shows, Copy invite code yields its place (7 rows); its other home,
+        // the first page's Invite a friend, is always there for a host)
+        const bool ask_row = (!own || session_.state == State::kHosting) && !session_.asking.empty();
+        if (own && (session_.public_game || !session_.no_code) && !(ask_row && !title_)) {
             out.push_back({Action("Copy invite code", session_.public_game ? options_.relay_room : CodeValue(),
                                   !session_.public_game && session_.code.empty()),
                            Act::kCopyInvite,
@@ -3914,6 +3930,7 @@ void Menu::YourGameLines(std::vector<Line>& out, bool host) const {
                            "Who can join, approving joins, and the join password."});
         }
         out.push_back({PageRow("Game rules", ""), Act::kOpenRules, "The rules of this game, yours to change."});
+        if (!title_ && (!own || session_.state == State::kHosting)) unstuck();
         if (own) {
             out.push_back({PageRow("Connection", ""), Act::kOpenConnection,
                            "Port, addresses for your network or a VPN, an answer code, the relay."});
@@ -3944,6 +3961,7 @@ void Menu::YourGameLines(std::vector<Line>& out, bool host) const {
                        session_.resync_held.empty()
                            ? std::string("Asks the host's game for its state again, when yours looks out of step.")
                            : session_.resync_held});
+        if (!title_) unstuck();
         out.push_back({Toggle("Auto-rejoin", options_.auto_rejoin), Act::kAutoRejoin,
                        "On: when the connection drops, this game joins the same game again by itself."});
         // (the host's rules to read: Difficulty with its In force rows, PvP, Down but not out; the Rules page shows a

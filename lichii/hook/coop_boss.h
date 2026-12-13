@@ -436,6 +436,9 @@ void ForgetFights();
 // For /teleport (coop_teleport.h), present thread:
 // - our boss fight runs (its intro, fight or outro phase);
 bool Fighting();
+// - design-unstuck-row-0143: the boss room of a fight (intro or fight phase, ours or a partner's) in that scene, or
+//   null (CoopBossScenes::Director::FightRoomIn);
+const Room* FightRoomIn(std::string_view scene);
 // design-boss-target-steer-0142 phase 0 (proof N1-N3): the calc thread, once a frame (coop_objects.cpp, beside the
 // _Pvp Life publish): reads Target slot 0 of every boss this game owns while another player's body is here, publishes
 // those bodies' Life components for the Life step's N2 note, and logs the aim watch's lines ("boss aim: ...").

@@ -169,6 +169,19 @@ bool Director::DeathBegunHere(std::uint8_t boss, const Local& local) const {
     return boss < fights_.size() && fights_[boss].phase >= Phase::outro && Here(boss, local);
 }
 
+const CoopBoss::Room* Director::FightRoomIn(std::string_view scene) const {
+    for (std::size_t i = 0; i < fights_.size(); ++i) {
+        if (fights_[i].phase != Phase::intro && fights_[i].phase != Phase::fight) {
+            continue;
+        }
+        const CoopBoss::Room* room = RoomOf(kBosses[i]);
+        if (room != nullptr && room->scene == scene) {
+            return room;
+        }
+    }
+    return nullptr;
+}
+
 bool Director::Here(std::uint8_t b, const Local& local) const {
     const Fight& f = fights_[b];
     return local.scene && local.position && InArea(kBosses[b], f.scene, f.starter_at, *local.scene, *local.position);
