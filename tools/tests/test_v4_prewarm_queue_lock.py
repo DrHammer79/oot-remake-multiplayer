@@ -1,10 +1,10 @@
-"""hookshot/patches-v4/0049: the movie upscale prewarm (and FSR 4's preparation) submit under dev.present_mu, on a fence of their own."""
+"""hookshot/patches-v4/0052: the movie upscale prewarm (and FSR 4's preparation) submit under dev.present_mu, on a fence of their own."""
 import os
 import re
 import unittest
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
-PATCH = os.path.join(ROOT, "hookshot", "patches-v4", "0049-coop-v4-prewarm-queue-lock.patch")
+PATCH = os.path.join(ROOT, "hookshot", "patches-v4", "0052-coop-v4-prewarm-queue-lock.patch")
 
 
 def file_hunks(text, path):
