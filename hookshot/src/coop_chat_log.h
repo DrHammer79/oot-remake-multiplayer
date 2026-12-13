@@ -7,11 +7,12 @@
 // the game's draws over it), its whole dialog N_Pos_00 stored hidden, and 19 hidden part copies under RootPane: the
 // dialogue log's backing Pa_CoopChatBg_0 and scroll mark Pa_CoopChatScroll_0, 8 lines Pa_CoopChatName_0..7 and 8
 // Pa_CoopChatText_0..7 (PaEnemyLocation_00: T_Text_00 / T_Text_01, the party HUD's line) and the typing line
-// Pa_CoopChatInput_0. Phase 1 writes whole rows ("Name: text", the speaker's colour) on Pa_CoopChatText_N; the rest
-// stay hidden (phases 3 to 5).
+// Pa_CoopChatInput_0. A row's speaker ("Saria:") goes on Pa_CoopChatName_N in the speaker's colour, what was said
+// right after it on Pa_CoopChatText_N in the game's own (phase 5, as the party HUD's names); a wrapped line's later
+// rows and a line with no speaker are on Pa_CoopChatText_N alone.
 //
-// FLAG RULE (design 3): the chat goes here only while LICHII_COOP_CHAT_LOG=1 and CoopChat_00 is found; else 0.14.2's
-// path runs untouched (coop_hookshot.cpp NativeStep).
+// FLAG RULE (design 3): the chat goes here while CoopChat_00 is found (ON by default from phase 5;
+// LICHII_COOP_CHAT_LOG=0 turns it off); else 0.14.2's path runs untouched (coop_hookshot.cpp NativeStep).
 //
 // Split for tests (tests/hookshot/chat_log_view_test.cpp): Plan and Intake are pure; Log goes through the party HUD's
 // Game (the module's guest memory, its game calls, a call with a float).
@@ -59,11 +60,14 @@ struct Line {
     std::uint64_t came_ms = 0;   // steady ms
 };
 
-// One row on the screen.
+// One row on the screen: the speaker on the name pane (only a line's first row), then the text.
 struct Row {
-    std::string text;
-    std::uint32_t colour = 0;
-    float x = 0.0f, y = 0.0f;    // the text pane's middle (the part centres its text: RowX)
+    std::string name;            // "Saria:" ("" none: the name pane stays dark)
+    std::string text;            // what follows it
+    std::uint32_t colour = 0;    // the name's: the speaker's colour, 0xRRGGBB; 0: the game's own
+    std::uint32_t text_colour = 0;   // the text's: 0 (the game's own) after a name; the speaker's for a row with none
+    float name_x = 0.0f;         // the name pane's middle (RowX of the name)
+    float x = 0.0f, y = 0.0f;    // the text pane's middle (the part centres its text: RowX, after the name)
     float alpha = 1.0f;
     bool operator==(const Row&) const = default;
 };
@@ -74,12 +78,16 @@ struct State {
 
 // The rows (bottom first) of the newest lines still alive at now_ms: each line wrapped to kRowWidth in at most
 // kWrapRows rows (the last cut with "..." when more would follow), whole lines only, at most kPassiveRows rows; a
-// line's alpha 1 for kLifeMs, then down to 0 over kFadeMs, then gone.
+// line's alpha 1 for kLifeMs, then down to 0 over kFadeMs, then gone. A line is wrapped whole ("Saria: hello"), then
+// its first row split at the speaker (ui::SplitSpeaker): the name, and the text placed one space after it by
+// CoopNativeUi::Width (the game's font table; the drawn width +0x13c is read a frame late and stays 0 on these
+// panes, row 429, so it is not waited for).
 std::vector<Row> Plan(const std::deque<Line>& lines, std::uint64_t now_ms, const State& state);
 // A line's rows (kRowWidth each, at most kWrapRows; "..." at the end of the last when cut).
 std::vector<std::string> RowsOf(std::string_view text);
-// The text pane's middle x for a left-aligned row: kLeft + half the row's width.
-float RowX(std::string_view row);
+// The text pane's middle x for a left-aligned row: kLeft + half the row's width; `after`: starting that many
+// hundredths of an em (Width) right of kLeft.
+float RowX(std::string_view row, std::size_t after = 0);
 float AlphaAt(std::uint64_t came_ms, std::uint64_t now_ms);   // 1, fading, 0
 
 // The chat lines in, each new one once, as ChatFeed tells them apart (text and the time it came, in kSameMs steps);
@@ -122,7 +130,8 @@ public:
     static constexpr std::size_t kNameBytes = 48;         // a name or path
     static constexpr std::size_t kNames = 64;
     static constexpr std::size_t kScratch = 64;
-    static constexpr std::size_t kBlockBytes = kNameBytes * kNames + kRows * 2 * kSlots * kSlotBytes + kScratch;
+    // (text slots: kRows text panes, then kRows name panes, 2 text boxes each)
+    static constexpr std::size_t kBlockBytes = kNameBytes * kNames + 2 * kRows * 2 * kSlots * kSlotBytes + kScratch;
 
 private:
     struct Pane {
@@ -144,7 +153,10 @@ private:
     std::uint64_t PathPane(CoopPartyHud::Game& game, std::uint64_t layout, const std::string& path, std::uint64_t* part);
     void Bind(CoopPartyHud::Game& game, std::uint64_t screen, std::vector<std::string>* log);
     void SetRow(CoopPartyHud::Game& game, std::size_t i, const Row& row);
-    void SetText(CoopPartyHud::Game& game, std::size_t i, const std::string& text);
+    // One pane of a row (`slot`: its text slots' place in the block, 0 .. 2 * kRows - 1).
+    void SetPane(CoopPartyHud::Game& game, Pane& p, std::size_t slot, const std::string& text, std::uint32_t colour,
+                 float x, float y, float alpha);
+    void SetText(CoopPartyHud::Game& game, Pane& p, std::size_t slot, const std::string& text);
     void Tint(CoopPartyHud::Game& game, Pane& p, std::uint32_t colour);
     void Hide(CoopPartyHud::Game& game, Pane& p);
     void SayParts(CoopPartyHud::Game& game, std::vector<std::string>* log);
@@ -154,14 +166,16 @@ private:
     bool block_failed_ = false;
     std::vector<std::pair<std::string, std::uint64_t>> names_;
     std::uint64_t screen_ = 0, layout_ = 0, npos_ = 0;
-    std::array<Pane, kRows> rows_{};
+    std::array<Pane, kRows> rows_{};    // Pa_CoopChatText_N
+    std::array<Pane, kRows> heads_{};   // Pa_CoopChatName_N
     std::size_t parts_found_ = 0;
     std::vector<std::pair<std::string, std::uint64_t>> all_parts_;   // the 19 copies' part layouts (the boot line)
     bool open_ = false, said_boot_ = false, said_parts_opened_ = false;
     std::uint64_t steps_ = 0, reopens_ = 0, part_opens_ = 0;
 };
 
-// LICHII_COOP_CHAT_LOG=1 (read once by the caller): the flag of design 3's FLAG RULE.
-inline bool FlagOn(std::string_view env) { return env == "1"; }
+// LICHII_COOP_CHAT_LOG (read once by the caller), design 3's FLAG RULE: ON unless "0" (phase 5: default ON; "0"
+// keeps 0.14.2's chat in the talk window).
+inline bool FlagOn(std::string_view env) { return env != "0"; }
 
 }  // namespace CoopChatLog

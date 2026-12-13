@@ -284,6 +284,26 @@ Longshot: the **Lobby** tab of the − menu, right after **Multiplayer**. Multip
 - **Split screen**: kicking or banning a player on someone's split screen takes out only that seat; the rest of that game stays.
 - **Not there**: "make host" (the server runs in the host's game, so the session ends when that game closes either way) and "bring them to me" (`/teleport` moves only your own Link; the other player's game must agree to move theirs, which no message does yet).
 
+### Chat: everyone and private (0.14.3)
+
+- **Everyone (the default).** What anyone in your game says shows as short lines in the bottom left corner, the
+  name in the player's colour and the words in the game's own; each line stays 10 seconds, then fades. Up to five
+  lines show; a long one wraps to three. Menus, loads, cutscenes and talk hide them for a moment (nothing is lost).
+- **Typing.** **T** opens the chat there: the last lines over a soft panel and a line to type on (`All: hello`).
+  **Tab** picks who it goes to: everyone, then each other player in turn (`To Saria: hello`). **Up** and **Down**
+  scroll back through the session's chat. Enter sends, Esc closes. **H** shows the panel without a typing line for
+  a few seconds while you keep playing (it takes no key from the game).
+- **Private lines.** `/w <player> <text>` (a number or the start of a name) sends to one player only; `/r <text>`
+  answers the last one who wrote to you. A private line to you comes in the game's talk window with the sender's
+  name on its plate; nobody else sees it. Your own copy is in your chat as `you -> Saria: ...`. On the pad: − menu,
+  **Lobby**, **Chat**, its **To** row (A steps through the players), then Say something or a quick message.
+- **Stop seeing someone.** **Mute their chat** on their page in the Lobby tab hides their lines in your game, both
+  everyone's and private ones, until you unmute them; nobody is told. The host's **Mute their chat for everyone**
+  stops both too. Each player can send at most 5 lines in any 5 seconds.
+- Playing alone, nothing changes: T opens the chat box and says to Host or Join first.
+- `LICHII_COOP_CHAT_LOG=0` in `coop-options.ini` puts the chat back in the talk window as in 0.14.2. A game whose
+  pack has no `CoopChat_00` (an older pack, or a mod that changes the talk window) does that by itself.
+
 ## PvP: players hurting each other
 
 Off unless the host turns it on. With PvP on, your sword, arrows, seeds and bombs hurt the other players' Links as they hurt enemies, and theirs hurt you; with it off, nothing changes.
