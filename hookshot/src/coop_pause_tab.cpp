@@ -1748,6 +1748,10 @@ PageCursor CursorAt(int row, std::uint32_t rows_shown, bool list, int line) {
     return c;
 }
 
+bool MinusWordsAgain(bool lobby, bool fresh) {
+    return lobby && !fresh;
+}
+
 float MinusRowAlpha(const PageCursor& c, int r) {
     if (c.list) return 0.45f;
     return r == c.frame_row ? 1.0f : 0.8f;
