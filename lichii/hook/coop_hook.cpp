@@ -2586,6 +2586,9 @@ public:
         for (auto& line : CoopHvSideGame::TakeLines()) {
             chat_.Add(std::move(line), true);
         }
+        for (auto& line : CoopHvSpiritGame::TakeLines()) {  // (the spirit's buttons line)
+            chat_.Add(std::move(line), true);
+        }
         for (auto& line : CoopHvGame::TakeLines()) {
             chat_.Add(std::move(line), true);
         }
