@@ -686,6 +686,41 @@ TEST_CASE("boss: a shut boss door left in a save by an older build is opened onc
     CHECK(stale.Check(std::string("Graveyard_Child"), Vec{}, is_set).empty());
 }
 
+TEST_CASE("boss: fix-boss-intro-unmade-0143: our own fight's floor is kept, an intro played with no boss is put back") {
+    CoopBoss::StaleBossFlags stale;
+    std::set<std::string> set{"FireTemple_BossGroundChange", "DodongoCavern_BossGroundChange"};
+    const auto is_set = [&](std::string_view n) { return set.contains(std::string(n)); };
+    const auto load = [&](bool session = true) {
+        stale.Check(std::nullopt, std::nullopt, is_set);
+        return stale.Check(std::string("FireTemple"), Vec{0.0f, 0.0f, 0.0f}, is_set, session);
+    };
+    // No appear flag of ours: both floors are stale (issue 148), cleared as before.
+    CHECK(load().size() == 2);
+    // Our own Volvagia fight is on in this save (her appear flag set): her floor stays, Dodongo's stale one goes.
+    set.insert("Enemy_DungeonBoss_Volvagia_BossAppear");
+    auto out = load();
+    REQUIRE(out.size() == 1);
+    CHECK(out[0] == "DodongoCavern_BossGroundChange");
+    CHECK_FALSE(CoopBoss::StaleBossFlags::IsIntroMend(out[0]));
+    // Her intro played here with no Volvagia ever made (the flow asked alone): the played flag goes back, in a
+    // session only, so room 26's asker is there again and the door makes her.
+    set = {"HavePlayedEvent.Dm_FireTemple_BossIn"};
+    out = load();
+    REQUIRE(out.size() == 1);
+    CHECK(out[0] == "HavePlayedEvent.Dm_FireTemple_BossIn");
+    CHECK(CoopBoss::StaleBossFlags::IsIntroMend(out[0]));
+    CHECK(load(false).empty());  // solo or co-op idle: nothing changes
+    // Made (her appear flag set: a fight on, or a Game Over in it) or beaten: left alone.
+    set.insert("Enemy_DungeonBoss_Volvagia_BossAppear");
+    CHECK(load().empty());
+    set = {"HavePlayedEvent.Dm_FireTemple_BossIn", "HavePlayedEvent.SageOfFire_DefeatBoss"};
+    CHECK(load().empty());
+    // In the boss room: nothing (as before).
+    set = {"HavePlayedEvent.Dm_FireTemple_BossIn"};
+    stale.Check(std::nullopt, std::nullopt, is_set);
+    CHECK(stale.Check(std::string("ForestTemple"), Forest().arrive, is_set, true).empty());
+}
+
 TEST_CASE("boss: the boss's bodies are the boss actor, and Koume and Kotake for Twinrova") {
     for (const auto& room : CoopBoss::Rooms()) {
         const auto bodies = CoopBoss::Bodies(room);

@@ -191,9 +191,45 @@ bool Sync::InIntro(bool event, std::uint64_t now_us) const {
     return phase_ == Phase::fight && fight_at_ != 0 && now_us - fight_at_ < kMinFightUs;
 }
 
+namespace {
+
+// fix-boss-intro-unmade-0143. A fight's arena floor flag (CoopDungeon::NotShared) and the boss's own appear flag:
+// set by the boss's appear setting (Get_StoneOfFire_AppearBoss, SageOfFire_BossAppear), back to 0 by its death
+// (coop_boss_beaten.inc), read by the room to make the boss (Fire Temple room 26 Create_Boss,
+// Gimmick_DodongoCavern_BossBattle). Neither appear flag is shared. Romfs, 2026-12-13.
+struct OwnFight {
+    std::string_view flag;
+    std::string_view appear;
+};
+constexpr std::array<OwnFight, 2> kOwnFights{{
+    {"DodongoCavern_BossGroundChange", "Enemy_DungeonBoss_Dodongo_BossAppear"},
+    {"FireTemple_BossGroundChange", "Enemy_DungeonBoss_Volvagia_BossAppear"},
+}};
+
+// A boss room whose logic deletes its appear asker once the intro flow is played: FireTemple_Level_Room_26's
+// HoldGameDataHavePlayedEvent(Dm_FireTemple_BossIn).HavePlayed -> Delete_EventRequestActor, and Create_Boss from
+// Enemy_DungeonBoss_Volvagia_BossAppear. No other boss room reads its Dm_*_BossIn (every Logic/*.ainb, 2026-12-13;
+// Gohma's is placed, not event-appear). Beaten: the death setting's played flag (the room's own warp reads it).
+struct IntroMend {
+    std::string_view played;
+    std::string_view appear;
+    std::string_view beaten;
+};
+constexpr std::array<IntroMend, 1> kIntroMends{{
+    {"HavePlayedEvent.Dm_FireTemple_BossIn", "Enemy_DungeonBoss_Volvagia_BossAppear",
+     "HavePlayedEvent.SageOfFire_DefeatBoss"},
+}};
+
+} // namespace
+
+bool StaleBossFlags::IsIntroMend(std::string_view name) {
+    return std::any_of(kIntroMends.begin(), kIntroMends.end(), [&](const IntroMend& m) { return m.played == name; });
+}
+
 std::vector<std::string_view> StaleBossFlags::Check(const std::optional<std::string>& scene,
                                                     const std::optional<Vec>& position,
-                                                    const std::function<bool(std::string_view)>& is_set) {
+                                                    const std::function<bool(std::string_view)>& is_set,
+                                                    bool session) {
     if (!scene) {
         scene_.reset();  // loading: the scene after it (the same one too) arms it again
         return {};
@@ -211,8 +247,20 @@ std::vector<std::string_view> StaleBossFlags::Check(const std::optional<std::str
     }
     std::vector<std::string_view> out;
     for (const std::string_view name : CoopDungeon::NotShared()) {
+        const auto own = std::find_if(kOwnFights.begin(), kOwnFights.end(),
+                                      [&](const OwnFight& o) { return o.flag == name; });
+        if (own != kOwnFights.end() && is_set(own->appear)) {
+            continue;  // our own fight is on in this save: its floor stays
+        }
         if (is_set(name)) {
             out.push_back(name);
+        }
+    }
+    if (session) {
+        for (const IntroMend& m : kIntroMends) {
+            if (is_set(m.played) && !is_set(m.appear) && !is_set(m.beaten)) {
+                out.push_back(m.played);
+            }
         }
     }
     return out;
