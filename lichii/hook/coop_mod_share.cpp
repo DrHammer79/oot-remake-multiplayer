@@ -280,6 +280,10 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
             CoopPickupShare::OnWelcomed(g.hosting);
             CoopPauseWorldMode::OnWelcomed(g.hosting);
             CoopHvMode::OnWelcomed(g.hosting);
+        } else if (event.kind == EventKind::reconnected) {
+            // A rejoin: the disconnect's OnLeft left Heroes vs Villains outside a session, and the server's admit sends
+            // its HV_SETUP (a started setup) and the host's MOD_SETTINGS again; without this both were dropped.
+            CoopHvMode::OnWelcomed(g.hosting);
         }
         g.host_number = client.host_number();
         for (const auto& p : client.players()) {
