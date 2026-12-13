@@ -1993,6 +1993,24 @@ TEST_CASE("a held object nobody lists any more at the end of the hold is forgott
   CHECK(h.session.object_owner(placed(7)) == owned(1, 0));
 }
 
+TEST_CASE("fix-enemy-no-owner: an announce sent in the owner hold is kept, its sender owns it after the hold") {
+  HoldHarness h;
+  h.receive(1, present_in("Graveyard", {placed(9)}), kChannelOwnership);
+  h.receive(2, present_in("Graveyard", {placed(9)}), kChannelOwnership);
+  h.receive(2, ObjectSpawn{0, placed(9), "Enemy_Skulltula_Gold", 0, state_at(3, 1)}, kChannelOwnership);
+  CHECK(h.session.stats().spawn_held == 1);
+  CHECK(h.session.stats().object_refused == 0);
+  CHECK(messages_to<ObjectSpawn>(h, 1).empty());
+  h.tick(2'000'000);
+  CHECK(h.session.object_owner(placed(9)) == owned(2, 0));  // the announcer, not the lowest number
+  const auto spawns = messages_to<ObjectSpawn>(h, 1);
+  REQUIRE(spawns.size() == 1);
+  CHECK(spawns[0].id == placed(9));
+  CHECK(spawns[0].player_number == 2);
+  CHECK(spawns[0].actor == "Enemy_Skulltula_Gold");
+  CHECK(messages_to<ObjectSpawn>(h, 2).empty());
+}
+
 TEST_CASE("owner_hold_us 0: the first game to list owns at once, as before the hold") {
   SessionConfig config;
   config.owner_hold_us = 0;
@@ -4948,6 +4966,31 @@ TEST_CASE("a kill is told to a game that loads the enemy later, until a witness 
   CHECK(h.session.stats().dead_respawned == 1);
   h.receive(2, present_in("DekuTree", {placed(7), placed(8)}), kChannelOwnership);
   CHECK(messages_to<ObjectRemove>(h, 2).empty());
+}
+
+TEST_CASE("fix-enemy-no-owner: a respawn while a slower game still lists the dying copy is owned anew") {
+  ObjectHarness h;
+  h.receive(1, present_in("DekuTree", {placed(7)}), kChannelOwnership);
+  h.receive(2, present_in("DekuTree", {placed(7)}), kChannelOwnership);
+  h.receive(1, ObjectRemove{0, placed(7), 0, RemoveReason::dead, {}}, kChannelOwnership);
+  h.receive(1, present_in("DekuTree", {}), kChannelOwnership);  // A's game dropped it from its walk
+  h.receive(2, present_in("DekuTree", {placed(7)}), kChannelOwnership);  // B's dying copy, still listed
+  CHECK(h.session.object_owner(placed(7)) == owned(0, 0));  // kept, removed, owned by nobody
+  h.clear();
+  // A's room loads again: respawned. The kept removed one is reset, A owns the new one.
+  h.receive(1, present_in("DekuTree", {placed(7)}), kChannelOwnership);
+  CHECK(h.session.object_owner(placed(7)) == owned(1, 0));
+  CHECK(h.session.stats().dead_respawned == 1);
+  CHECK(h.session.stats().dead_reset == 1);
+  // B's copy leaves its list, then B's game loads the new one: told the owner; its hits reach A.
+  h.receive(2, present_in("DekuTree", {}), kChannelOwnership);
+  CHECK(h.session.object_owner(placed(7)) == owned(1, 0));
+  h.clear();
+  h.receive(2, present_in("DekuTree", {placed(7)}), kChannelOwnership);
+  CHECK(messages_to<ObjectOwner>(h, 2).size() == 1);
+  CHECK(messages_to<ObjectRemove>(h, 2).empty());
+  h.receive(2, Damage{0, placed(7), 0, 2, 0, {}, {}}, kChannelOwnership);
+  CHECK(messages_to<Damage>(h, 1).size() == 1);
 }
 
 TEST_CASE("a copy still dying in a witness's game is no respawn, and an empty scene forgets kills") {
@@ -10156,6 +10199,43 @@ TEST_CASE("row 212: owned by a copy holder, the guard is asked back, its maker u
   // Player 2's game unloads it (its Link left the cell): not handed to player 1's copy.
   h.receive(2, present_in("Field", {}), kChannelOwnership);
   CHECK(h.session.object_owner(placed(7)) == owned(0, 2));
+}
+
+TEST_CASE("fix-enemy-no-owner: a cell guard left with no owner goes to its logic's game when it lists it again") {
+  OwnerHarness h;  // player 1 listed it first; player 2's logic made it: asked back, player 2 owns it
+  h.receive(2, logic_present("Field", {placed(7)}), kChannelOwnership);
+  h.run(250'000);
+  h.receive(1, HandoverState{0, placed(7), 0, state_at(0, 12)}, kChannelOwnership);
+  REQUIRE(h.session.object_owner(placed(7)) == owned(2, 1));
+  // Player 2 walks out of the cell (or dies): nobody, player 1 holds a copy only (row 212).
+  h.receive(2, present_in("Field", {}), kChannelOwnership);
+  REQUIRE(h.session.object_owner(placed(7)) == owned(0, 2));
+  h.run(2 * kSecond);
+  h.receive(1, present_in("Field", {placed(7)}), kChannelOwnership);
+  CHECK(h.session.object_owner(placed(7)) == owned(0, 2));  // never to the copy
+  CHECK(h.session.stats().ownerless_taken == 0);
+  SUBCASE("player 2 comes back: its logic makes it again, it owns it, player 1's hits count") {
+    h.clear();
+    h.receive(2, logic_present("Field", {placed(7)}), kChannelOwnership);
+    CHECK(h.session.object_owner(placed(7)) == owned(2, 3));
+    CHECK(h.session.stats().ownerless_taken == 1);
+    const auto told = messages_to<ObjectOwner>(h, 1);
+    REQUIRE(told.size() == 1);
+    CHECK(told[0].owner == 2);
+    CHECK(told[0].epoch == 3);
+    CHECK(messages_to<HandoverState>(h, 2).size() == 1);  // its last state
+    h.clear();
+    h.receive(1, Damage{0, placed(7), 3, 2, 0, {}, {}}, kChannelOwnership);
+    CHECK(messages_to<Damage>(h, 2).size() == 1);
+    CHECK(h.session.stats().damage_dropped == 0);
+  }
+  SUBCASE("player 1 walks into the cell: its own logic makes it, it owns it") {
+    h.receive(1, logic_present("Field", {placed(7)}), kChannelOwnership);
+    CHECK(h.session.object_owner(placed(7)) == owned(1, 3));
+    h.clear();
+    h.receive(2, Damage{0, placed(7), 3, 2, 0, {}, {}}, kChannelOwnership);  // player 2 back with a copy
+    CHECK(messages_to<Damage>(h, 1).size() == 1);
+  }
 }
 
 // Row 222 (twinrova-222-2, option C): Twinrova's battle manager (object_presence::battle_manager) chose its sisters'

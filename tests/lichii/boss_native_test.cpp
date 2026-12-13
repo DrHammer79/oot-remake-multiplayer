@@ -6033,7 +6033,7 @@ TEST_CASE("native boss: fix-enemy-move-heal-giveup: given up, the line says what
         if (n.find("asked again 3 times, not taken") != std::string::npos) {
             said = true;
             CHECK(n.find("(its slot runs verb 40, its AI's own run of it: none, its AI's last ask there: "
-                         "verb 12 old)") != std::string::npos);
+                         "verb 12 old, the owner's variation: not known)") != std::string::npos);
         }
     }
     CHECK(said);
@@ -6145,6 +6145,111 @@ TEST_CASE("native boss: fix-enemy-move-heal-residual: a last-try hold that ends 
     CHECK(t.Totals().heal_given_up == 0);
 }
 
+
+// fix-enemy-move-same-verb-0143 (rows 837-888, v0.14.1/v0.14.2): Blue Tektite's owner asks verb 40 by plug (a named
+// variation; Keese 40, Guay and Poe 1 too). The copy's slot runs verb 40 already, but SlotRuns cannot tell the
+// variation, and every ask of the owner's is answered busy: the run holds the slot. Held like another verb, asked when
+// it ends; its AI asking the owner's variation on is the owner's move (taken, nothing said).
+namespace {
+constexpr std::uint64_t kJump = 0x5100000;  // its own AI's plug string, the owner's variation's name
+void PutInNamed(Table& t, FakeGuest& g, std::int32_t verb, std::uint64_t result) {
+    t.Publish({Gohma(Role::copy)});
+    CHECK_FALSE(t.OnActionVerb(kBsa, PlainAsk(12, kNode), true, false));  // its node (no owner's state: runs)
+    const std::int32_t brain = 2;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    BossAction a = *ActionFromRequest(GameRequest(verb, 0, false));  // the owner's, by plug: no place
+    a.changed = true;
+    t.Receive(kActor, BossBsa{2, 2, a, {BossChange{2, a}}}, BossVariants{{{2, "Jump"}}});
+    REQUIRE(t.Step(g, false, 0, kMain));  // the block
+    auto c = t.Step(g, true, kBlock, kMain);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kRequestActionVerb);
+    CHECK(g.Get<std::int32_t>(kBlock + addr::kReqVerb) == verb);
+    CHECK(g.Get<std::uint8_t>(kBlock + addr::kReqHasPlug) == 1);
+    CHECK_FALSE(t.Step(g, true, result, kMain));
+}
+std::size_t NotTakenNotes(Table& t) {  // (the give-up line; a busy answer's own note is said as before)
+    std::size_t n = 0;
+    for (const std::string& s : t.TakeNotes()) {
+        n += s.find("asked again 3 times, not taken") != std::string::npos ? 1 : 0;
+    }
+    return n;
+}
+}  // namespace
+
+TEST_CASE("native boss: fix-enemy-move-same-verb: its slot runs the owner's verb in another variation: held, asked at its end") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    SlotVerb(g, 40);
+    PutInNamed(t, g, 40, addr::kActionSlotBusy);
+    BusyPastRetries(t, g);
+    CHECK(t.Totals().action_busy_slot_runs == 0);  // (a named variation: the slot's verb does not say taken)
+    t.TakeNotes();
+    REQUIRE(FramesToAsk(t, g, Table::kHealSteps + 5) > 0);  // the heal's first try
+    CHECK(g.Get<std::uint8_t>(kBlock + addr::kReqHasPlug) == 1);
+    Busy(t, g);
+    CHECK(FramesToAsk(t, g, 10 * Table::kHealSteps) == 0);  // held: no try spent inside it, nothing said
+    CHECK(t.Totals().heal_held == 1);
+    CHECK(t.Totals().heal_held_same_verb == 1);
+    CHECK(t.Totals().heal_slot_runs == 0);
+    CHECK(t.Totals().heal_given_up == 0);
+    SlotVerb(g, 12);  // its run of 40 ended
+    REQUIRE(FramesToAsk(t, g, 2) > 0);  // asked at once, in the owner's variation
+    CHECK(g.Get<std::int32_t>(kBlock + addr::kReqVerb) == 40);
+    CHECK(g.Get<std::uint8_t>(kBlock + addr::kReqHasPlug) == 1);
+    CHECK_FALSE(t.Step(g, true, addr::kActionTaken, kMain));
+    SlotVerb(g, 40);  // the owner's jump runs
+    CHECK(t.Totals().heal_hold_ended == 1);
+    CHECK(FramesToAsk(t, g, Table::kHealHoldSteps + 10 * Table::kHealSteps) == 0);  // taken: never asked again
+    CHECK(t.Totals().heal_asks == 2);
+    CHECK(t.Totals().heal_given_up == 0);
+    CHECK(NotTakenNotes(t) == 0);
+}
+
+TEST_CASE("native boss: fix-enemy-move-same-verb: its AI asks the owner's variation on: taken, nothing said") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    g.Write(kJump, "Jump", 5);
+    SlotVerb(g, 40);
+    PutInNamed(t, g, 40, addr::kActionSlotBusy);
+    BusyPastRetries(t, g);
+    t.TakeNotes();
+    CHECK_FALSE(t.OnActionVerb(kBsa, PlugRequest(40, kNode, kJump), false, false, "Jump"));  // the game runs it
+    CHECK(FramesToAsk(t, g, Table::kHealHoldSteps + 10 * Table::kHealSteps) == 0);
+    CHECK(t.Totals().heal_own_runs == 1);
+    CHECK(t.Totals().heal_asks == 0);
+    CHECK(t.Totals().heal_held == 0);
+    CHECK(t.Totals().heal_given_up == 0);
+    CHECK(NotTakenNotes(t) == 0);
+}
+
+TEST_CASE("native boss: fix-enemy-move-same-verb: a same-verb hold past kHealHoldSteps is said with the variation") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    SlotVerb(g, 40);
+    PutInNamed(t, g, 40, addr::kActionSlotBusy);
+    BusyPastRetries(t, g);
+    t.TakeNotes();
+    for (std::uint64_t i = 0; i < Table::kHealHoldSteps + 10 * Table::kHealSteps; ++i) {
+        if (t.Step(g, false, 0, kMain)) {
+            CHECK_FALSE(t.Step(g, true, addr::kActionSlotBusy, kMain));
+        }
+    }
+    CHECK(t.Totals().heal_given_up == 1);
+    CHECK(t.Totals().heal_held_same_verb == 1);
+    bool said = false;
+    for (const std::string& n : t.TakeNotes()) {
+        if (n.find("asked again 3 times, not taken") != std::string::npos) {
+            said = true;
+            CHECK(n.find("(its slot runs verb 40, ") != std::string::npos);
+            CHECK(n.find(", the owner's variation: Jump)") != std::string::npos);
+        }
+    }
+    CHECK(said);
+}
 
 // design-150-darklink-mirror-0141 phase 1: each game's Dark Link mirrors its own Link (one life, one death).
 TEST_CASE("native boss: design-150: the mirror boss is Dark Link (and his parts), the switch is on unless 0") {
