@@ -12705,3 +12705,39 @@ TEST_CASE("heroes villains setup: test alone, a joiner after the start, another 
   CHECK((checks[0].players[1].bits & kHvCheckRelease) != 0);  // another co-op release
   CHECK((checks[0].players[1].bits & kHvCheckNoReady) != 0);
 }
+
+TEST_CASE("heroes villains setup: Phase 2's place goes out in HV_SETUP at the Start and to a joiner, an unknown one waits") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  for (const ConnectionId id : {1, 2}) {
+    h.receive(id, ModList{0, {}}, kChannelSession);
+    h.receive(id, HvReady{kHvReadySpirit | kHvReadyKinds, 0}, kChannelSession);
+  }
+  h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}, {"coop", "hv_place", "Market_Child"}}},
+            kChannelSession);
+  h.receive(2, SidePick{1}, kChannelSession);
+  h.clear();
+  h.receive(1, HvSetup{HvStage::started, 0, 0, {}, {}}, kChannelSession);  // a place this server does not know
+  REQUIRE(messages_to<HvPreflight>(h, 1).size() == 1);
+  CHECK((messages_to<HvPreflight>(h, 1)[0].session & kHvSessionPlace) != 0);
+  CHECK(messages_to<HvSetup>(h, 2).empty());
+  h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}, {"coop", "hv_place", "ForestTemple"}}},
+            kChannelSession);
+  h.run(2 * kSecond);
+  h.clear();
+  h.receive(1, HvSetup{HvStage::started, 0, 0, {}, {}}, kChannelSession);
+  REQUIRE(messages_to<HvSetup>(h, 2).size() == 1);
+  CHECK(messages_to<HvSetup>(h, 2)[0].scene == "ForestTemple");
+  CHECK(messages_to<HvSetup>(h, 2)[0].start == "ForestTemple");
+  // A joiner after the start gets the place with the stage.
+  h.clear();
+  h.join(3, "Saria");
+  REQUIRE(messages_to<HvSetup>(h, 3).size() == 1);
+  CHECK(messages_to<HvSetup>(h, 3)[0].scene == "ForestTemple");
+  // Stopped: no place.
+  h.clear();
+  h.receive(1, HvSetup{HvStage::staged, 0, 0, {}, {}}, kChannelSession);
+  REQUIRE(messages_to<HvSetup>(h, 2).size() == 1);
+  CHECK(messages_to<HvSetup>(h, 2)[0].scene.empty());
+}

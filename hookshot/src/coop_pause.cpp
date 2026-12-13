@@ -28,6 +28,7 @@
 #include "coop_gold_mode.h"
 #include "coop_race_mode.h"
 #include "coop_hv_mode.h"
+#include "coop_hv_place_game.h"
 #include "coop_hv_setup_game.h"
 #include "coop_hv_side_game.h"
 #include "coop_pause_world_mode.h"
@@ -463,6 +464,8 @@ CoopPauseMenu::Session SessionNow() {
         s.hv_preflight = setup.preflight;
         s.self_number = setup.self;
         s.hv_starting = setup.starting;
+        s.hv_entered = CoopHvPlaceGame::Entered();   // (Phase 2: the Place row and Start)
+        s.hv_place_names = CoopHvPlaceGame::Names();
         if (s.hv.on) {   // (the setup page's player and checklist rows)
             for (const auto& row : Players()) {
                 s.sides.push_back({row.number, row.name, CoopHvSideGame::SideOf(row.number)});

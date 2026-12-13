@@ -71,6 +71,7 @@
 #include "coop_emote_game.h"
 #include "coop_pvp_game.h"
 #include "coop_heroes_villains_game.h"
+#include "coop_hv_place_game.h"
 #include "coop_hv_setup_game.h"
 #include "coop_hv_side_game.h"
 #include "coop_hv_spirit_game.h"
@@ -2642,6 +2643,18 @@ public:
                         reading && reading->event_running.value_or(false), boss_shut_in,
                         world, report.server_now_us, reading && reading->in_menu.value_or(false));
         CoopFrameTop::Here("boss");  // fix-283: the part that just ran (coop_frame_top.h)
+        // Heroes vs Villains setup Phase 2 (coop_hv_place.h): a started setup's place, asked of the map change here
+        // (CoopTeleport::Frame below carries it out), and this save's entered dungeons for the host's Place row.
+        {
+            const CoopHvPlaceGame::ReadUInt read_uint = [&memory](std::uint32_t h) -> std::optional<std::uint32_t> {
+                if (!memory) return std::nullopt;
+                return coop::host::GameFlags(*memory).get_uint(h);
+            };
+            CoopHvPlaceGame::Frame(reading, memory ? &read_uint : nullptr, SteadyMs());
+            for (auto& line : CoopHvPlaceGame::TakeLines()) {
+                chat_.Add(std::move(line), true);
+            }
+        }
         // /teleport <player> (docs/setup.md "Chat commands"), after the boss
         // rooms: it reads whether our boss fight runs.
         CoopTeleport::Frame(system, view.game ? base_ : 0, reading, report.connected ? session_.get() : nullptr,

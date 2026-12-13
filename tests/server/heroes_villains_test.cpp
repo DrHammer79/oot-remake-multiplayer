@@ -740,3 +740,31 @@ TEST_CASE("heroes villains: a round's score follows its end, and the reward swit
   hv.round_from(true, 0, 8 * kS, quiet);
   CHECK(all_of<HvScore>(quiet).empty());
 }
+
+TEST_CASE("heroes villains setup: a place is fixed at the Start, its rounds are played there only") {
+  HvSettings s = on(1);
+  s.rounds = true;
+  s.place = "FireTemple";
+  HeroesVillains hv;
+  for (std::uint8_t p = 1; p <= 2; ++p) hv.join(p, 0);
+  hv.set_settings(s, 0);
+  CHECK(hv.kept_place() == "FireTemple");
+  CHECK(hv.place().empty());  // staged: no place yet
+  hv.start(0, 0);
+  CHECK(hv.place() == "FireTemple");
+  hv.pick(2, 1, 0);
+  s.place = "WaterTemple";  // a new place while running counts at the next Start
+  hv.set_settings(s, 0);
+  CHECK(hv.place() == "FireTemple");
+  HvResult r;
+  CHECK_FALSE(hv.round_from(true, 1, 0, r, "DeathMountainCrater_Adult"));  // the host is not there
+  REQUIRE(hv.round_from(true, 1, 0, r, "FireTemple"));
+  CHECK(hv.area() == "FireTemple");
+  hv.stop(0);
+  CHECK(hv.place().empty());
+  hv.start(0, 0);
+  CHECK(hv.place() == "WaterTemple");
+  s.on = false;
+  hv.set_settings(s, 0);
+  CHECK(hv.place().empty());
+}
