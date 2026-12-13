@@ -1,8 +1,9 @@
 // design-enemy-health-display (reports/design-enemy-health-display.md), phase 0: the probe. Our live Z-target's life,
 // read on the game's thread and LOGGED only (nothing drawn, nothing sent, no protocol change), so the owner's rc log
 // says which actor Navi's id names on each enemy, boss and part, whether it has a Life value and how many life points
-// a hit takes (the design's Not-proven 1 and 2). Always on, at most kMaxLines lines a session; after them nothing is
-// read any more.
+// a hit takes (the design's Not-proven 1 and 2). At most kMaxLines lines a session.
+// Phase 1: on only with env COOP_ENEMY_HEARTS=1 (off: no read, no call at all); the probe's state then feeds the party
+// HUD's foe block (Shown, HeartQuarters) every frame, after the line cap too (the cap stops lines, not reads).
 //
 // Lines (`enemy-hp: ` first):
 //   show <actor name> life=N max=N src=own    a new target, or the life / max of the one shown changed
@@ -15,7 +16,7 @@
 //   hide no-life   the target shown had a life and it can no longer be read
 //   hide player    the target is a player's body (phase 2 names them; phase 0 never does)
 //   hide menu      a game menu came up (at once)
-//   hide no-part   phase 1: no free pack slot (never in phase 0)
+//   hide no-part   phase 1: no free pack slot (NoPart; once a target)
 // src=owner (a boss copy's owner_life) is phase 2's; phase 0 says own or none only.
 //
 // Life -> hearts (section 2, the ONE rule): Eff and HeartsFor; phase 1 draws them, phase 0 only tests them.
@@ -67,6 +68,8 @@ struct Hearts {
 // ceil(eff_max / (4 x per)) capped to 1..kMaxHearts, quarters = ceil(eff_life / per) capped to 0..hearts x 4.
 // eff_max <= 0: nothing.
 std::optional<Hearts> HeartsFor(std::int32_t eff_life, std::int32_t eff_max);
+// Each whole heart's quarters filled (0..4), as the party HUD's blocks take them.
+std::vector<int> HeartQuarters(const Hearts& h);
 
 enum class Hide { unlock, dead, unload, no_actor, no_life, player, menu, no_part };
 std::string_view HideName(Hide h);
@@ -85,7 +88,16 @@ class Probe {
 public:
     std::vector<std::string> Frame(std::uint64_t now_ms, bool menu, std::optional<std::uint32_t> lock,
                                    const std::function<Look(std::uint32_t id)>& look);
-    bool Done() const { return lines_ >= kMaxLines; }
+    bool Done() const { return lines_ >= kMaxLines; }   // (no more lines; Frame still follows the target)
+    // Phase 1: the target shown now with a readable life (kept while it lingers: unlock, or dead at life 0); none
+    // while nothing is shown or the shown target has no life (src=none).
+    struct Showing {
+        std::uint32_t id = 0;
+        Life life;
+    };
+    std::optional<Showing> Shown() const;
+    // Phase 1: the HUD had no free pack slot for the shown target: `hide no-part` once a target.
+    void NoPart(std::vector<std::string>& out, bool no_part);
     int Lines() const { return lines_; }
 
 private:
@@ -99,6 +111,7 @@ private:
     bool had_actor_ = false;           // id_'s actor was found
     bool had_life_ = false;            // a life was read for id_
     bool no_actor_said_ = false;       // hide no-actor said for id_
+    bool no_part_said_ = false;        // hide no-part said for id_
     std::optional<Life> last_;         // the life last said
     std::optional<std::uint64_t> linger_until_;
     Hide linger_why_ = Hide::unlock;
