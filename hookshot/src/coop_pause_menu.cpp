@@ -290,6 +290,9 @@ const std::vector<Command>& Commands() {
         {"/teleport <player>",
          "Elsewhere: talk or read a sign within a minute to go. Not in cutscenes or boss fights."},
         {"/tp <player>", "The same as /teleport."},
+        // Private lines (design-chat-global-private-0143; lichii/hook/coop_chat.h ParseWhisper: whole words only).
+        {"/w <player> <text>", "Only that player reads it. A number, or the start of a name."},
+        {"/r <text>", "Answers the last player who wrote to you alone."},
         // Emotes and pings (lichii/hook/coop_emote.cpp Parse): everyone sees your Link play a gesture.
         {"/emote", "Lists the emotes."},
         {"/wave, /yes, /no, /look, /here, /wow",
