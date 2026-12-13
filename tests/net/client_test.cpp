@@ -895,6 +895,25 @@ TEST_CASE("client: a server that vanishes is noticed by the timeout") {
   REQUIRE(wait_event(client, server, events, EventKind::reconnected));
 }
 
+TEST_CASE("client: once connected, a silent server is waited for host_silence_timeout_ms, not timeout_ms") {
+  // fix-net-host-stall-guest-drop-0143: a hosting game that stands still (no load) holds its server thread with it;
+  // the guest's connected link must outlast timeout_ms and still end at the host silence limit.
+  FakeServer server;
+  ClientConfig config = config_for(server);
+  config.timeout_ms = 500;
+  config.host_silence_timeout_ms = 2500;
+  Client client(config);
+  Events events;
+  REQUIRE(client.start());
+  welcome_client(client, server);
+  REQUIRE(wait_event(client, server, events, EventKind::welcomed));
+
+  server.vanish();
+  CHECK_FALSE(wait_event(client, server, events, EventKind::disconnected, 1500));  // three times timeout_ms
+  CHECK(client.state() == State::connected);
+  REQUIRE(wait_event(client, server, events, EventKind::disconnected, 5000));
+}
+
 TEST_CASE("client: no answer to HELLO counts as a failed attempt and retries") {
   FakeServer server;
   ClientConfig config = config_for(server);
