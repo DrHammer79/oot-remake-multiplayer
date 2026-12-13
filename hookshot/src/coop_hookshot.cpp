@@ -6658,9 +6658,13 @@ COOP_HOOKSHOT_EXPORT void hos_coop_game_screen(void* ctx, uint64_t screen) noexc
                 const bool ocarina = menu_state && menu_state->screens_known &&
                                      CoopPauseWorld::OcarinaOpen(menu_state->screens.data(), menu_state->screen_count);
                 const bool menu = (menu_state && menu_state->menu_open) || CoopPauseTab::GameMenuUp();
+                // design-pause-run phase 2: the forms swap strip (row 342 P-MENU) last: it lets nothing go, and in a
+                // session our Link's input is held off under it while the world is free (CoopPauseWorld::FormsInputOff).
+                const bool forms = CoopEnemyFormsGame::StripOpen();
                 return quick     ? CoopPauseWorld::MenuKind::kQuick
                        : ocarina ? CoopPauseWorld::MenuKind::kOcarina
                        : menu    ? CoopPauseWorld::MenuKind::kMenu
+                       : forms   ? CoopPauseWorld::MenuKind::kForms
                                  : CoopPauseWorld::MenuKind::kNone;
             });
             try {
