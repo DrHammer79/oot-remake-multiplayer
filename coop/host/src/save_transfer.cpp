@@ -309,7 +309,8 @@ bool ask_again(const GuestSession& s, std::uint64_t now_us) {
   if (!s.asked || s.ready || s.no_save || s.unwritten) return false;
   if (now_us - s.asked_us < kGuestReaskUs) return false;
   const auto& a = s.assembler;
-  if (a.received() == 0 && s.last_part_us <= s.asked_us) return true;  // (nothing at all came)
+  if (a.received() == 0 && (s.last_part_us <= s.asked_us || s.dropped)) return true;  // (nothing at all came, or
+                                                                                      //  it was dropped)
   // Parts came: only a transfer that stopped part way (a part lost), quiet for kGuestReaskUs.
   return a.received() != 0 && a.received() < a.count() && now_us - s.last_part_us >= kGuestReaskUs;
 }
@@ -324,7 +325,10 @@ void note_part(GuestSession& s, std::uint32_t transfer_id, std::uint64_t now_us)
   s.transfer = transfer_id;
   s.last_part_us = now_us;
   s.said_stuck = false;
+  s.dropped = false;   // (judged after this: note_dropped)
 }
+
+void note_dropped(GuestSession& s) { s.dropped = s.assembler.received() == 0; }
 
 void note_write_failed(GuestSession& s) {
   s.unwritten.reset();

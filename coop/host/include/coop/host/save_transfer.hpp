@@ -541,11 +541,19 @@ struct GuestSession {
   int asks = 0;                 // asks sent this session
   bool gave_up = false;         // the last ask got nothing whole: the guest stopped asking (give_up_due)
   std::uint32_t transfer = 0;   // the transfer id of the last part that came (note_part)
+  bool dropped = false;         // the last part ended in nothing kept: a bad CRC, or refused (note_dropped)
 };
 
 // A part of the host's save came (transfer `transfer_id`) at `now_us`. A new transfer (the host loaded another
 // save, or answered again) starts fresh: gave_up ends, so it can give up (and say so) again if it stalls too.
 void note_part(GuestSession& s, std::uint32_t transfer_id, std::uint64_t now_us);
+
+// The part just noted (note_part) left nothing kept: the whole transfer came with a bad CRC (the assembler dropped
+// it), or a part was refused (another player than the host, e.g. the old host just after a host change; a header
+// that does not match) while nothing of a transfer is in. Nothing is on its way now, so the guest asks again as when
+// nothing at all came (reask_due, then give_up_due); without this the part (note_part moved last_part_us past
+// asked_us) read as "parts came" and the guest waited at the title for ever. A later part clears it (note_part).
+void note_dropped(GuestSession& s);
 
 // The host's save came but could not be written or switched to: the ask is over (nothing is on its way), so the
 // request state is cleared. Without this "asked && !ready" read as "coming" for the rest of the session (Resync
@@ -557,7 +565,7 @@ void note_write_failed(GuestSession& s);
 bool save_coming(const GuestSession& s, std::uint64_t now_us, std::uint64_t stuck_us);
 
 // A guest asks again kGuestReaskUs after its last ask when nothing at all came (the ask or the whole answer was
-// lost, or the host refused it as too soon), or when a transfer stopped part way and no part came for
+// lost, or the host refused it as too soon), when what came was dropped (note_dropped: a bad CRC, a refused part), or when a transfer stopped part way and no part came for
 // kGuestReaskUs (a part lost: the host sends the whole save again, under a new transfer id); at most
 // kGuestMaxAsks times a session. Not while parts come in, once the save (or "no save") is in, or once the slot
 // waits to be written.
