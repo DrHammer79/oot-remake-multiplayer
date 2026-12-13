@@ -3866,3 +3866,66 @@ TEST_CASE("form swap effect: Torch Slug, Gibdo and Lizalfos rise with their own 
     }
     CHECK(rising == 10);  // the 7 before and these 3 (design 4.4)
 }
+
+TEST_CASE("fix-form-drift-rest-0144: the game's own motion never makes a DRIFT line, a glide past the settle window does") {
+    {
+        // A body just made (busy one frame) pushed clear at 4.39 m/s for 11 frames, then the stick (row 1139's
+        // LikeLike / Big Octo shape): inside the settle window, no line.
+        Drift d;
+        CHECK_FALSE(d.Step(true, 0.0f, 0.0f));
+        for (int i = 0; i < 11; ++i) CHECK_FALSE(d.Step(false, 4.39f, 0.0f));
+        CHECK_FALSE(d.Step(true, 4.39f, 0.0f));
+        CHECK(d.run == 0);
+    }
+    {
+        // A walk's own stop: 13 frames at 0.46 m/s after the stick is let go (row 1139 'ended by: slow' x4): no line.
+        Drift d;
+        CHECK_FALSE(d.Step(true, 0.5f, 0.0f));
+        for (int i = 0; i < 13; ++i) CHECK_FALSE(d.Step(false, 0.46f, 0.0f));
+        for (int i = 0; i < 100; ++i) CHECK_FALSE(d.Step(false, 0.0f, 0.0f));
+    }
+    {
+        // A Tektite's hop: the height changes each frame (in the air / landing): never counted, and its landing
+        // slide starts the settle window again (row 1138, dy 0.16 m).
+        Drift d;
+        for (int i = 0; i < 40; ++i) CHECK_FALSE(d.Step(false, 0.5f, 0.016f));
+        for (int i = 0; i < 15; ++i) CHECK_FALSE(d.Step(false, 0.18f, 0.0f));
+        CHECK_FALSE(d.Step(false, 0.18f, std::nanf("")));  // (no height known: not still)
+        CHECK(d.run == 0);
+    }
+    {
+        // A real glide (row 488's shape): 0.4 m/s with nothing playing. Counted from the 21st quiet frame: the line
+        // on the 30th, once; again after it stopped and goes on again.
+        Drift d;
+        CHECK_FALSE(d.Step(true, 0.0f, 0.0f));
+        int said_at = 0;
+        for (int f = 1; f <= 80; ++f) {
+            if (d.Step(false, 0.4f, 0.001f)) {
+                CHECK(said_at == 0);
+                said_at = f;
+            }
+        }
+        CHECK(said_at == static_cast<int>(Drift::kSettleFrames + Drift::kFrames));
+        CHECK_FALSE(d.Step(false, 0.0f, 0.0f));  // stopped: no wait again (still quiet)
+        CHECK_FALSE(d.said);
+        for (std::uint64_t i = 1; i < Drift::kFrames; ++i) CHECK_FALSE(d.Step(false, 0.4f, 0.0f));
+        CHECK(d.Step(false, 0.4f, 0.0f));
+    }
+}
+
+TEST_CASE("fix-form-drift-rest-0144: the DRIFT line's cause guess from the logged readings") {
+    CHECK(CompassGap(350.0f, 10.0f) == doctest::Approx(20.0f));
+    CHECK(CompassGap(10.0f, 190.0f) == doctest::Approx(180.0f));
+    // Tektite landing: the height changed.
+    CHECK(GuessDrift(280.0f, 67.0f, 0.351f, 67.0f, 0.16f) == DriftCause::slope);
+    // Along its own facing: a walk's or a move's speed left on the body.
+    CHECK(GuessDrift(40.0f, 33.0f, 0.347f, 32.0f, 0.0f) == DriftCause::own_speed);
+    // Away from our hidden Link (he stands kLeadM ahead along the facing) while he is near.
+    CHECK(GuessDrift(215.0f, 33.0f, 0.347f, 32.0f, 0.0f) == DriftCause::link_push);
+    // The same heading with Link out at the Z-target place (1.343 m, row 1138): not his push.
+    CHECK(GuessDrift(215.0f, 33.0f, 1.343f, 32.0f, 0.0f) == DriftCause::outside);
+    // Dinolfos (row 1131): 70 degrees off its facing, Link ahead: something outside.
+    CHECK(GuessDrift(147.0f, 77.0f, 0.335f, 69.0f, 0.0f) == DriftCause::outside);
+    CHECK(GuessDrift(std::nullopt, std::nullopt, std::nullopt, std::nullopt, 0.0f) == DriftCause::outside);
+    CHECK(std::string(DriftCauseName(DriftCause::link_push)) == "Link's push");
+}
