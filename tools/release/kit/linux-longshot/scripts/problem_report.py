@@ -883,8 +883,14 @@ def stuck_lines(logs):
     return [], [], ""
 
 
-DEVLOST_TAIL = 40
-DEVLOST_GPU_MAX = 6
+DEVLOST_TAIL = 60
+DEVLOST_GPU_MAX = 16
+# (as problem-send.ps1's DevLostGpuFirst / DevLostGpuLast: the first line of each start line that names the GPU's path, and
+# the run's last line of each memory kind before the loss; fix-devlost-writeback-gap-0144, rows 957 and 1152, added the
+# sparse mirrors', imports', write-backs left out and drawn parts lines and the device-lost report's memory line)
+DEVLOST_GPU_FIRST = ("vk: native matrix multiplies", "vk: GPU hang watch", "vk: RX_VK_CHECKPOINTS", "vk: integrated GPU or AMD RDNA 3:")
+DEVLOST_GPU_LAST = ("vk: over the driver's video-memory allowance", "mem: commit_free=", "vk: sparse mirrors:", "vk: imports:",
+                    "vk: write-backs left out", "vk: drawn parts", "vk: device lost: memory:")
 _DEVLOST_RE = re.compile(r"device[ _]lost|vulkan fatal", re.I)
 
 
@@ -912,9 +918,11 @@ def devlost_record(path):
 
 
 def devlost_lines(path, logs):
-    """For a 'device lost' crash record: (the 40 lines of that run's log before its last 'device lost' line, that line
-    included; the log's GPU / driver / VRAM lines, at most 6), raw (the caller masks them). The run is the one with the
-    record's run_id, else the log the record names. ([], []) for another reason or no such log."""
+    """For a 'device lost' crash record: (the 60 lines of that run's log before its last 'device lost' line, that line
+    included; at most 16 GPU lines: the first of each DEVLOST_GPU_FIRST line and the last before the loss of each
+    DEVLOST_GPU_LAST line, then the log's other GPU / driver / VRAM lines, in the log's order), raw (the caller masks
+    them). The run is the one with the record's run_id, else the log the record names. ([], []) for another reason or no
+    such log."""
     rec = devlost_record(path)
     if rec is None:
         return [], []
@@ -938,7 +946,22 @@ def devlost_lines(path, logs):
     except OSError:
         return [], []
     end = next((i for i in range(len(lines) - 1, -1, -1) if _DEVLOST_RE.search(lines[i])), len(lines) - 1)
-    gpu = [l for l in lines if re.search(r"\bGPU\b|\bVRAM\b|\bdriver\b", l, re.I)][:DEVLOST_GPU_MAX]
+    at = []
+    for p in DEVLOST_GPU_FIRST:
+        i = next((i for i in range(end + 1) if p in lines[i]), None)
+        if i is not None and i not in at:
+            at.append(i)
+    for p in DEVLOST_GPU_LAST:
+        i = next((i for i in range(end, -1, -1) if p in lines[i]), None)
+        if i is not None and i not in at:
+            at.append(i)
+    for i, l in enumerate(lines):
+        if len(at) >= DEVLOST_GPU_MAX:
+            break
+        if (re.search(r"\bGPU\b|\bVRAM\b|\bdriver\b", l, re.I) and i not in at
+                and not any(p in l for p in DEVLOST_GPU_LAST)):   # (only the last of those)
+            at.append(i)
+    gpu = [lines[i] for i in sorted(at)[:DEVLOST_GPU_MAX]]
     return lines[max(0, end - DEVLOST_TAIL):end + 1], gpu
 
 
