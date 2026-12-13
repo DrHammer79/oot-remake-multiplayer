@@ -36,6 +36,7 @@
   {"name": "Enemy kill counters table (row 342 kill gate) tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_defeat_counters.py", "-v"], "cost": 1.9},
   {"name": "Form kill thresholds table (design-form-unlock-counts) tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_form_thresholds.py", "-v"], "cost": 1.2},
   {"name": "Enemies deleted by our Link's area tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_area_deleted.py", "-v"], "cost": 2.7},
+  {"name": "Shared pickups amount table (design-shared-pickups-0143) tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_pickup_share_table.py", "-v"], "cost": 0.5},
   {"name": "Holder children table tests (design-child-ids-0142)", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_holders.py", "-v"], "cost": 1.0},
   {"name": "Difficulty extra enemy spots tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_extra_spots.py", "-v"], "cost": 1.2},
   {"name": "Story cutscene requests tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_story_requests.py", "-v"], "cost": 1.3},
