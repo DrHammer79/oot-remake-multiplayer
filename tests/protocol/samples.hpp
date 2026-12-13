@@ -163,6 +163,7 @@ inline std::vector<Message> every_message() {
   claim[0] ^= 0x5A;
   all.push_back(RejoinClaim{claim});
   all.push_back(DungeonEvent{1, "InsideTheDekuTree", "InsideTheDekuTree_Gimmick_RoomD_PlatformUp"});
+  all.push_back(DoorPlay{1, 0x508e2bd85d7a21eaull, 0x9c2d1f00u});
   all.push_back(StoryEnd{1, 0x12345678u, story_end::skipped});
   all.push_back(StoryEnd{0, 7, 0});
   all.push_back(BossScene{2, "InsideTheDekuTree", 0, BossSceneKind::intro_start, {6.7f, 47.0f, 67.6f}});

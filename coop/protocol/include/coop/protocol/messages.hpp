@@ -208,6 +208,7 @@ enum class MessageType : std::uint16_t {
   rejoin_claim = 346,
   switch_state = 356,  // room-objects: a room switch's own state (docs/protocol.md, "Switch states")
   dungeon_event = 355,  // 355 to 359: a room gimmick's event started (docs/protocol.md, "Gimmick events")
+  door_play = 590,  // 590 to 594: a door another player opens, seen moving (docs/protocol.md, "Doors seen opening")
   story_end = 365,  // 365 to 369: shared story cutscenes (docs/protocol.md, "Story cutscene end")
   player_ride = 385,  // 385 to 389: riding Epona (docs/protocol.md, "Riding")
   platform_clock = 400,  // 400 to 404: moving platforms' clocks (docs/protocol.md, "Moving platforms")
@@ -2270,6 +2271,17 @@ struct DungeonEvent {
   bool operator==(const DungeonEvent&) const = default;
 };
 
+// DOOR_PLAY (design-door-open-seen-0142): a door the sender's Link opens or shuts now, by its placement hash and the
+// AS command its door plays (the command name's hash, lichii/hook/coop_door_seen.h CommandHash). The other games in
+// the sender's scene play that command on their own door of that placement, only over its rest. Relayed to the
+// sender's scene by the server, never kept. No scene field: the server relays to the scene it has for the sender.
+struct DoorPlay {
+  std::uint8_t player_number = kPlayerSelf;
+  std::uint64_t placement = 0;  // not 0 and not ~0 (a placed door)
+  std::uint32_t command = 0;    // not 0
+  bool operator==(const DoorPlay&) const = default;
+};
+
 // STORY_END (365, design-story-skip-together-0142, no protocol bump): a shared
 // story cutscene the sender's game started (and sent as DUNGEON_EVENT) is over
 // in the sender's game, played out or skipped. A game that joined that
@@ -3065,7 +3077,7 @@ using Message = std::variant<Hello, Welcome, Refused, PlayerJoined, PlayerLeft,
                              WorldPlace, WorldHit, DropSpawn, DropTake,
                              DropAsk, BossRoom, SignCut, FlagReset, FlagOrigin,
                              JoinChallenge, JoinProof, SaveAsk, SavePart, PlayerLife,
-                             PvpMode, PvpHit, PvpHurt, FishLure, RejoinToken, RejoinClaim, DungeonEvent, PlayerRide,
+                             PvpMode, PvpHit, PvpHurt, FishLure, RejoinToken, RejoinClaim, DungeonEvent, DoorPlay, PlayerRide,
                              OcarinaNote, PlatformClock, PlatformCounter,
                              DbnoMode, DbnoStatus, DbnoRevive, DbnoThreat, Difficulty, BossDifficulty, VoiceFrame,
                              ModList, ModSettings, ModData, LobbyAction, LobbyMutes, LobbyResult,
