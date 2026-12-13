@@ -1219,3 +1219,21 @@ TEST_CASE("form copy reactions: the death plays on the copy, then their Link cop
     CHECK(c.Plan(kField, kPack, 3100).empty());
     CHECK(c.HideLinkOf().empty());
 }
+
+TEST_CASE("form copy reactions: a Foe shows a hit once (its own reaction, the sent one skipped), a plain copy always") {
+    using CoopEnemyForms::verb::kInterruptDie;
+    using CoopEnemyForms::verb::kInterruptSmallHit;
+    constexpr std::int32_t kMediumHit = 135;
+    // A Foe whose own reaction ran 300 ms ago: the form's reaction to the same hit is skipped.
+    CHECK(SkipSentReaction(true, kInterruptSmallHit, 10000, 10300));
+    CHECK(SkipSentReaction(true, kMediumHit, 10000, 10000 + kFoeOwnReactionMs));
+    // Past the window it is another hit (a real enemy's on their screen): asked.
+    CHECK_FALSE(SkipSentReaction(true, kMediumHit, 10000, 10001 + kFoeOwnReactionMs));
+    // No own reaction, a plain copy, a death, a move that is no reaction: never skipped.
+    CHECK_FALSE(SkipSentReaction(true, kInterruptSmallHit, std::nullopt, 10300));
+    CHECK_FALSE(SkipSentReaction(false, kInterruptSmallHit, 10000, 10300));
+    CHECK_FALSE(SkipSentReaction(true, kInterruptDie, 10000, 10300));
+    CHECK_FALSE(SkipSentReaction(true, 40, 10000, 10300));
+    // A clock read before the note (another thread): not skipped.
+    CHECK_FALSE(SkipSentReaction(true, kInterruptSmallHit, 10300, 10000));
+}
