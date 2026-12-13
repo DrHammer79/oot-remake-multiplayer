@@ -11,6 +11,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
@@ -2330,6 +2331,76 @@ class MergeMembersTest(unittest.TestCase):
         self.put(os.path.join(self.mod, "romfs", *rel.split("/")), self.archive(got))
         self.assertEqual(self.merge()[0], 0)
         self.assertTrue(any(mt.LIFT_NOTE in l for l in self.lines), self.lines)
+
+    # fix-lift-pack-wins-charsel-0143 (rows 1043 905 821 1032): the pack itself wins Player_Child (a Longshot 4
+    # profile lists coop-puppet last) over Character Select, who changed the ActorParam too.
+    def pack_wins_over_charsel(self):
+        rel, ap = self.liftable_packs(his_ap_changed=True)
+        pack_name = os.path.relpath(self.pack, self.mods).replace(os.sep, "/")
+        mod_name = os.path.relpath(self.mod, self.mods).replace(os.sep, "/")
+        with open(os.path.join(self.mods, mt.LIST_FILE), "w", encoding="utf-8", newline="\n") as f:
+            f.write(f"coop-mods 1\non {pack_name}\non {mod_name}\n")   # the first row wins: the pack
+        self.put(os.path.join(self.mod, "romfs", "UI", "Layout2Archive", "Snail.blarc.zs"),
+                 self.archive({mt.SNAIL_LAYOUT: b"his customize layout"}))   # (he is Character Select)
+        return rel, ap
+
+    def pack_served(self, rel):
+        raw = read(os.path.join(self.pack, "romfs", *rel.split("/")))
+        return sarc.read(zstandard.ZstdDecompressor().decompressobj().decompress(raw))
+
+    def test_the_pack_winning_over_character_select_keeps_links_liftable_when_his_actor_param_cannot_merge(self):
+        # Before: his whole ActorParam was taken (merge_params could not run) and the served pack of our own was
+        # never checked (lift_check needed pack_file): Link had no Liftable all session, nothing said.
+        rel, ap = self.pack_wins_over_charsel()
+        with mock.patch.object(mt, "merge_params", side_effect=byml.BymlError("not one document")):
+            self.assertEqual(self.merge()[0], 0)
+        got = self.pack_served(rel)
+        doc = byml.loads(got[ap])
+        self.assertEqual(doc["Components"]["LiftableRef"], "?" + self.LIFT_PARAM)
+        self.assertEqual(doc["Components"]["SeedRef"], "?Component/Seed.bgyml")   # his keys kept
+        self.assertEqual(doc["SeedKey"], 7)
+        self.assertEqual(got[self.LIFT_PARAM], b"ruto's param")
+        self.assertEqual(got["AI/walk.ainb"], b"seed walk")                      # his other change kept
+        self.assertTrue(any("gives Link his Liftable (checked, put back on it)" in l for l in self.lines), self.lines)
+        self.assertFalse(any(mt.LIFT_NOTE in l for l in self.lines))
+        self.merge()   # the next start: the stamp holds, and the served pack of our own is checked
+        line = next(l for l in self.lines if rel in l)
+        self.assertIn("already", line)
+        self.assertIn("Liftable (checked)", line)
+
+    def test_a_held_stamp_over_our_own_served_pack_without_the_ref_is_merged_again(self):
+        # A kit merged by v0.14.1 / v0.14.2 with the pack winning: the stamp holds, the served pack has no ref. Its
+        # first 0.14.3 start checks the served file against the pack's kept copy and merges again.
+        rel, ap = self.pack_wins_over_charsel()
+        self.merge()
+        path = os.path.join(self.pack, "romfs", *rel.split("/"))
+        got = self.pack_served(rel)
+        del got[self.LIFT_PARAM]
+        got[ap] = byml.dumps({"Components": {"SeedRef": "?Component/Seed.bgyml"}, "Category": "Player", "SeedKey": 7})
+        self.put(path, self.archive(got))
+        stamp = os.path.join(self.pack, mt.MEMBERS_KEEP, *rel.split("/")) + ".txt"
+        old = read(stamp).decode("utf-8").split("\n")
+        old = [f"out {mt.file_line(self.mods, path)}" if l.startswith("out ") else l for l in old]
+        self.put(stamp, "\n".join(old).encode("utf-8"))
+        self.merge()
+        self.assertTrue(any("no LiftableRef though merged at an earlier start: merged again" in l for l in self.lines),
+                        self.lines)
+        got = self.pack_served(rel)
+        self.assertEqual(byml.loads(got[ap])["Components"]["LiftableRef"], "?" + self.LIFT_PARAM)
+        self.assertEqual(got[self.LIFT_PARAM], b"ruto's param")
+
+    def test_give_liftable_puts_the_ref_and_its_member_on_any_merged_pack(self):
+        rel, ap = mt.PACK_ARCHIVES[0], mt.player_actor_param(mt.PACK_ARCHIVES[0])
+        own = {ap: [byml.dumps({"Components": {"LiftableRef": "?" + self.LIFT_PARAM}})], self.LIFT_PARAM: [b"ruto"]}
+        his = byml.dumps({"Components": {"SeedRef": "?S.bgyml"}})
+        out, changed = mt.give_liftable(rel, [(ap, his), ("X", b"x")], own)
+        self.assertTrue(changed)
+        got = dict(out)
+        self.assertEqual(byml.loads(got[ap])["Components"],
+                         {"SeedRef": "?S.bgyml", "LiftableRef": "?" + self.LIFT_PARAM})
+        self.assertEqual(got[self.LIFT_PARAM], b"ruto")
+        self.assertEqual(mt.give_liftable(rel, out, own), (out, False))          # nothing more to do
+        self.assertEqual(mt.give_liftable(rel, [(ap, his)], {ap: [his]}), ([(ap, his)], False))   # a pack without it
 
     ACTOR = "Pack/Actor/Player_Child.pack.zs"
 

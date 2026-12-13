@@ -1365,6 +1365,37 @@ def player_liftable(codec, path, rel):
         return None
     ref = liftable_ref_of(ap[0])
     return ref is not None and liftable_member(ref) in members
+def own_pack_file(pack_file, orig_path, pack_wins):
+    """fix-lift-pack-wins-charsel-0143: the pack's own copy of a PACK_ARCHIVES pack: its file when another mod wins
+    it, the kept copy (the pack's file as shipped) when the pack wins it, or None (not kept yet)."""
+    if pack_file is not None:
+        return pack_file
+    return orig_path if pack_wins and os.path.isfile(orig_path) else None
+
+
+def give_liftable(rel, out, own):
+    """fix-lift-pack-wins-charsel-0143: the merged PACK_ARCHIVES pack's entries `out` [(name, bytes)] with the pack's own
+    LiftableRef (own: the pack's members {name: [bytes]}) on its ActorParam, every other key kept (pack_edit), and
+    the LiftableParam member it names (from the pack) when missing. Returns (entries, whether one changed); as they
+    are when the pack has no ref (before row 419) or the merged pack has no ActorParam. Raises as pack_edit."""
+    ap = player_actor_param(rel)
+    ref = liftable_ref_of((own.get(ap) or [None])[0])
+    if ref is None or not any(n == ap for n, _ in out):
+        return out, False
+    changed = False
+    fixed = []
+    for n, d in out:
+        if n == ap and liftable_ref_of(d) != ref:
+            d = pack_edit(rel, ap, {ap: [d]}, own[ap])[0]
+            changed = True
+        fixed.append((n, d))
+    member = liftable_member(ref)
+    if member not in {n for n, _ in fixed} and own.get(member):
+        fixed.extend((member, d) for d in own[member])
+        changed = True
+    return fixed, changed
+
+
 # Two mods that change the same actor's pack (an archive of the actor's files: AI, parameters, physics). Longshot
 # serves the winner's whole pack, so the other mod's changed files in it were lost. With Character Select over an
 # OOTRR 0.9 seed: Player_Child and Player_Adult (the seed's Bunny Hood speed and boots change in Link's walk and boots
@@ -1830,7 +1861,11 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
     stamp_path = orig_path + ".txt"
     old = read_text(stamp_path)
     head = f"{MEMBERS_HEAD}\nout {file_line(root, path)}\n{ins}"
-    lift_check = rel in PACK_ARCHIVES and pack_file is not None and player_liftable(codec, pack_file, rel) is True
+    # fix-lift-pack-wins-charsel-0143 (rows 1043 905 821 1032): the pack's own Player_Child is its file, or, when the
+    # pack wins it (pack_path None), the kept copy of it (its own as shipped): before, the check needed pack_file, so
+    # a served pack of our own was never checked and the stamp alone was trusted.
+    own_file = own_pack_file(pack_file, orig_path, pack_wins)
+    lift_check = rel in PACK_ARCHIVES and own_file is not None and player_liftable(codec, own_file, rel) is True
     if stamp_holds(old, head):
         if lift_check and player_liftable(codec, path, rel) is False:
             # Row 511 G3 (i): never the stamp alone: a pack merged before the ActorParam edit (pack_edit) left the
@@ -1999,7 +2034,20 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
     out, placeholders = add_snail_placeholders(out)
     out, keys = add_snail_keys(out)
     placeholders = placeholders or keys
-    if take or placeholders:
+    lifted = False
+    if rel in PACK_ARCHIVES:
+        # fix-lift-pack-wins-charsel-0143: whoever wins and whatever path above took a member (his whole ActorParam
+        # when the fields could not be merged, a seed's over both), the served pack gets the pack's own LiftableRef
+        # and the LiftableParam member it names.
+        own = theirs if pack_wins else None
+        if own is None and pack_file is not None:
+            with open(pack_file, "rb") as f:
+                own = _members(codec.unpack(f.read()))[0]
+        try:
+            out, lifted = give_liftable(rel, out, own or {})
+        except (byml.BymlError, ValueError, KeyError, IndexError, TypeError, struct.error) as e:
+            say(f"Actor packs: Link's LiftableRef could not be put on {win_name}'s {rel} ({e}).")
+    if take or placeholders or lifted:
         new_data = sarc.write(out, data_align=16)
         data = codec.pack(new_data, orig_raw)
     else:
@@ -2014,9 +2062,14 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
     stamp += prev_line(root, path, ours)
     write_atomic(stamp_path, stamp.encode("utf-8"))   # (the stamp first, as merge_rows_one)
     write_atomic(path, data)
+    own_file = own_pack_file(pack_file, orig_path, pack_wins)   # (the kept copy exists now)
+    lift_check = rel in PACK_ARCHIVES and own_file is not None and player_liftable(codec, own_file, rel) is True
     if lift_check and player_liftable(codec, path, rel) is False:
         # Row 511 G3 (iii): still none after the merge (the edit raised, or the winner's ActorParam unreadable).
         say(f"Actor packs: {win_name}'s Player_Child has no LiftableRef: {LIFT_NOTE} (every carry of it is refused).")
+    elif lift_check:   # (said before the merge line: the hook's lift line quotes the first Player_Child line)
+        say(f"Actor packs: {win_name}'s Player_Child gives Link his Liftable (checked"
+            + (", put back on it" if lifted else "") + ").")
     lost = "other mod's change" if is_actor_pack(rel) or pack_wins else "co-op part"
     say(f"{area_of(rel)}: the game reads {win_name}'s {rel}; merged in {whose} members ({len(take)}: "
         f"{', '.join(sorted(take)) or 'none'}). Its own copy is kept in {win_name}/{MEMBERS_KEEP}."

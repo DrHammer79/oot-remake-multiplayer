@@ -9314,10 +9314,20 @@ void LiftGateStep(CoopPuppet::Guest& guest) {
             none_said_link = *link;
             // fix-local-coop-profile-files-0141 (row 543): + what the start merge said of Player_Child (it gives a
             // mod's pack the LiftableRef, merge_tables.py merge_members_one), the line the report keeps.
-            const std::string said = CoopPickups::StartMergeSaid("Actor packs:", "Player_Child");
-            LOG_INFO(Core, "coop: lift: our Link (at {:#x}) has no Liftable (its Player pack has no LiftableRef: a "
-                           "mod's Player_Child pack): other players cannot carry it, every lift is refused{}",
-                     *link, said.empty() ? std::string() : " (the start merge said: " + said + ")");
+            // fix-lift-pack-wins-charsel-0143: the problem report keeps 300 chars of a line (problem-report.ps1), and
+            // the fixed words ate 220 of them, so the merge's verdict ('(checked)', 'merged again') was always cut:
+            // short fixed words, and the merge's words without the repeated 'Actor packs: ' and pack path.
+            std::string said = CoopPickups::StartMergeSaid("Actor packs:", "Player_Child");
+            const auto cut_all = [&said](std::string_view from, std::string_view to) {
+                for (std::size_t at = said.find(from); at != std::string::npos; at = said.find(from, at + to.size())) {
+                    said.replace(at, from.size(), to);
+                }
+            };
+            cut_all("Actor packs: ", "");
+            cut_all("Pack/Actor/Player_Child.pack.zs", "Player_Child");
+            LOG_INFO(Core, "coop: lift: our Link has no Liftable (no LiftableRef in its Player_Child pack): no one can "
+                           "carry it{}",
+                     said.empty() ? std::string() : " (start merge: " + said + ")");
         }
         return;
     }
