@@ -1106,6 +1106,31 @@ $m = Start-SquadalaPackMake $Kit $Sq $Prof $Game -Force
         Check (-not $script:i6ok -and ($out -match 'could not be put in place yet.*pack from before') -and (Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -eq '{"old": 2}' -and (Test-Path -LiteralPath (Join-Path $pp.New 'coop_puppet.json')) -and (Read-Text $pp.Note) -match '^ready') "i6 round 2: made, held file -> kept ready for the next start [$($out -join ' / ')]"
         $line = Stop-SquadalaPackLeftover $pp $pkit
         Check ($line -match 'in place now' -and (Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -match '^\{"made"' -and -not (Test-Path -LiteralPath $pp.New)) "i6 round 2: the next start puts it in [$line]"
+        # fix-merge-pack-gone-0143 (row 1098): a game's start merge holds merge_tables.py merge_lock from its first read of
+        # the pack to its last; the kit's swaps take the same lock. (a) The same lock file as the Python's (FNV-1a 64 of the
+        # lower-case path; merge_tables.fnv64_bytes(os.path.normcase(r'C:\X\Mods')) = 1279afeda87c5535).
+        Check ((Split-Path -Leaf (Get-KitMergeLockPath 'C:\X\Mods')) -eq 'coop-merge-1279afeda87c5535.lock') "0143 merge lock: merge_tables.py's lock file [$(Get-KitMergeLockPath 'C:\X\Mods')]"
+        Check ((Get-KitModsRootOf (Join-Path $prof 'mods\coop-puppet')) -eq (Join-Path $prof 'mods') -and (Get-KitModsRootOf 'C:\g\mods\contents\0400486024DEC000\coop-puppet') -eq 'C:\g\mods') '0143 merge lock: the mods folder of a v4 and a v3 pack'
+        # (b) A whole pack waits ready while a game merges this profile's mods: nothing moves, it says it waits; the next
+        # start after the merge puts it in.
+        Write-File (Join-Path $pp.New 'coop_puppet.json') '{"made": 9}'
+        [System.IO.File]::WriteAllText($pp.Note, ('ready{1}{0}{1}' -f $pp.New, [char]10))
+        $before = Read-Text (Join-Path $pp.Mod 'coop_puppet.json')
+        $held = Enter-KitModsMergeLock (Join-Path $prof 'mods')
+        try { $line = Stop-SquadalaPackLeftover $pp $pkit } finally { Exit-KitModsMergeLock $held }
+        Check ($held -is [System.IO.FileStream] -and $line -match 'waits; it goes in at the next start' -and (Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -eq $before -and (Read-Text (Join-Path $pp.New 'coop_puppet.json')) -eq '{"made": 9}' -and (Read-Text $pp.Note) -match '^ready') "0143: a game merging -> the pack in place and the ready one untouched [$line]"
+        $line = Stop-SquadalaPackLeftover $pp $pkit
+        Check ($line -match 'in place now' -and (Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -eq '{"made": 9}' -and -not (Test-Path -LiteralPath $pp.New)) "0143: the merge over -> the next start puts it in [$line]"
+        # (c) A pack refused once in place ($Accept, Restore-KitPuppetPack's check) goes back where it came from and the
+        # pack before back in: never a start with no pack when one was in place (was: the pack in mods deleted).
+        $sw = Join-Path $prof 'sw-0143'
+        Write-File (Join-Path $sw 'coop-puppet\coop_puppet.json') '{"kept": 1}'
+        $ok = Switch-KitPuppetPack $pkit $pp.Mod (Join-Path $sw 'coop-puppet') $pp.Variants { $false }
+        Check (-not $ok -and $script:KitPackSwitchRejected -and (Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -eq '{"made": 9}' -and (Read-Text (Join-Path $sw 'coop-puppet\coop_puppet.json')) -eq '{"kept": 1}' -and -not (Test-Path -LiteralPath (Join-Path $prof 'mods\_coop-puppet.old'))) '0143: a swap refused once in place -> both packs back where they were'
+        $held = Enter-KitModsMergeLock (Join-Path $prof 'mods')
+        try { $ok = Switch-KitPuppetPack $pkit $pp.Mod (Join-Path $sw 'coop-puppet') $pp.Variants; $merging = $script:KitPackSwitchMerging } finally { Exit-KitModsMergeLock $held }
+        Check (-not $ok -and $merging -and (Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -eq '{"made": 9}') '0143: a swap while a game merges -> refused whole, nothing moved'
+        Remove-Item -LiteralPath $sw -Recurse -Force
         # 5. fix-pack-waits-game-running-0142 (rows 818/820): only a game of THIS Squadala home holds the pack. (a) A plain
         # Longshot game of another install runs, no pack in place: the pack is made and in place at this start, no wait.
         $ours = Join-Path $sqh 'longshot-4.1.0\builds\abc\longshot-game.exe'

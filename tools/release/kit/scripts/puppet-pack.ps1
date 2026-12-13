@@ -176,6 +176,8 @@ function Stop-SquadalaPackLeftover($Paths, [string]$Kit = '') {
             Remove-Item -LiteralPath $Paths.Note -Force -ErrorAction SilentlyContinue
             return '  Puppet pack: the one made while a game ran is in place now.'
         }
+        # (fix-merge-pack-gone-0143: a game of this profile is merging its mods now and reads the pack in place)
+        if ($script:KitPackSwitchMerging) { return '  Puppet pack: a new one is made and waits; it goes in at the next start with no Squadala game running (one runs now and uses the pack in place).' }
         return '  The puppet pack made while a game ran could not be put in place yet (a file in the pack in place is held open): the pack from before stays, and the new one waits for the next start.'
     }
     $line = ''
@@ -363,8 +365,14 @@ function Complete-SquadalaPackMake($M) {
             [System.IO.File]::WriteAllText($p.Note, ('ready{1}{0}{1}' -f $p.New, [char]10))
             $ready = $true
             $how = if (Test-Path -LiteralPath (Join-Path $p.Mod 'coop_puppet.json')) { 'this start plays with the pack from before' } else { 'this start plays without one' }
-            Write-Host "  The puppet pack was made but could not be put in place yet (a file in $($p.Mod) is held open): $how, and the new one goes in at the next start." -ForegroundColor Yellow
-            $script:SquadalaPackWhy = 'made, but a file in mods\coop-puppet was held open: it goes in at the next start'
+            if ($script:KitPackSwitchMerging) {
+                # (fix-merge-pack-gone-0143: a game of this profile merging its mods now reads the pack in place)
+                Write-Host '  Puppet pack: made. A game is running (it uses the pack from before), so the new one is put in place at the next start.' -ForegroundColor Green
+                $script:SquadalaPackWhy = 'made while a Squadala game was running: it goes in at the next start'
+            } else {
+                Write-Host "  The puppet pack was made but could not be put in place yet (a file in $($p.Mod) is held open): $how, and the new one goes in at the next start." -ForegroundColor Yellow
+                $script:SquadalaPackWhy = 'made, but a file in mods\coop-puppet was held open: it goes in at the next start'
+            }
         }
     } else {
         [void](Remove-KitFolderRetry $p.New 10)

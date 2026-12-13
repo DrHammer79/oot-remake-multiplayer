@@ -741,6 +741,21 @@ def merge_rows(root, romfs, say=print):
                         "the other players can't be shown with it on.")
                     failed += 1
                     marks.setdefault(win_path, [])
+                    # fix-merge-pack-gone-0143 (row 1098): the pack's folder was taken away under the merge (the kit's
+                    # pack swaps now take this merge's lock, merge_lock). Said, and the other mods' rows under the
+                    # winner still merged (they were lost with the pack's before).
+                    if not os.path.isdir(pack):
+                        tell(f"Actor tables: the puppet pack's folder ({pack_dir()}) went away during this merge (another "
+                            "window swapped it?); start Squadala again.")
+                    if others:
+                        try:
+                            _, need = merge_rows_one(root, codec, fname, win_name, win_path, None, say, others, game)
+                        except (OSError, ValueError, KeyError, IndexError, MergeError) as e2:
+                            tell(f"Actor tables: {win_name}'s RSDB/{fname} could not be merged with the rows of "
+                                f"{', '.join(n for n, _ in others)} either ({e2}): their rows are missing.")
+                        else:
+                            if need:
+                                fit[size_key(fname)] = max(fit.get(size_key(fname), 0), need)
                 else:
                     tell(f"Actor tables: {win_name}'s RSDB/{fname} could not be merged with the rows of "
                         f"{', '.join(n for n, _ in others)} ({e}): their rows are missing.")
