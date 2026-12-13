@@ -230,7 +230,7 @@ TEST_CASE("enemy hp: probe hide reasons unload, no-actor, no-life, player, menu"
     CHECK(hp::HideName(hp::Hide::no_part) == "no-part");
 }
 
-TEST_CASE("enemy hp: probe says at most 40 lines a session, then reads nothing") {
+TEST_CASE("enemy hp: probe says at most 40 lines a session, it still follows the target after them (phase 1)") {
     Run r;
     int looks = 0;
     for (int i = 0; i < 200; ++i) {
@@ -241,8 +241,61 @@ TEST_CASE("enemy hp: probe says at most 40 lines a session, then reads nothing")
     }
     CHECK(r.probe.Lines() == hp::kMaxLines);
     CHECK(r.probe.Done());
-    CHECK(looks == hp::kMaxLines);
+    CHECK(looks == 200);   // (the HUD's hearts need every frame's life; only the lines stop)
+    REQUIRE(r.probe.Shown());
+    CHECK(r.probe.Shown()->life.life == 100 - 199 % 50);
     CHECK(r.probe.Frame(99999, true, std::nullopt, [](std::uint32_t) { return hp::Look{}; }).empty());
+    CHECK_FALSE(r.probe.Shown());
+}
+
+TEST_CASE("enemy hp: Shown is the target with a readable life, kept while it lingers, NoPart once a target") {
+    Run r;
+    CHECK_FALSE(r.probe.Shown());
+    r.At(0, 77u, Enemy(24));
+    REQUIRE(r.probe.Shown());
+    CHECK(r.probe.Shown()->id == 77u);
+    CHECK(r.probe.Shown()->life.life == 24);
+    CHECK(r.probe.Shown()->life.max == 32);
+    r.At(10, std::nullopt, Enemy(24));                   // unlocked: kept 2 s
+    CHECK(r.probe.Shown());
+    r.At(10 + hp::kLingerMs, std::nullopt, Enemy(24));
+    CHECK_FALSE(r.probe.Shown());
+    r.At(5000, 77u, Enemy(4));
+    r.At(5010, 77u, Enemy(0));                           // dead: empty hearts for 2 s, then none
+    REQUIRE(r.probe.Shown());
+    CHECK(r.probe.Shown()->life.life == 0);
+    r.At(5010 + hp::kLingerMs, 77u, Enemy(0));
+    CHECK_FALSE(r.probe.Shown());
+    hp::Look scrub = Enemy(0, 0);                        // no life: nothing to show
+    scrub.life.reset();
+    r.At(9000, 79u, scrub);
+    CHECK_FALSE(r.probe.Shown());
+    // no free pack slot: said once a target, never for nothing shown
+    V out;
+    r.probe.NoPart(out, true);
+    CHECK(out.empty());
+    r.At(9100, 80u, Enemy(32));
+    r.probe.NoPart(out, false);
+    r.probe.NoPart(out, true);
+    r.probe.NoPart(out, true);
+    CHECK(out == V{"enemy-hp: hide no-part"});
+    r.At(9200, 81u, Enemy(32));
+    r.probe.NoPart(out, true);
+    CHECK(out.size() == 2);
+}
+
+TEST_CASE("enemy hp: HeartQuarters gives each whole heart's fill") {
+    const auto h = hp::HeartsFor(22, 48);
+    REQUIRE(h);
+    CHECK(hp::HeartQuarters(*h) == std::vector<int>{4, 4, 4, 4, 4, 2, 0, 0, 0, 0, 0, 0});
+    const auto big = hp::HeartsFor(81, 160);   // x2: 20 hearts, 41 quarters
+    REQUIRE(big);
+    CHECK(big->per == 2);
+    const auto q = hp::HeartQuarters(*big);
+    CHECK(q.size() == 20);
+    CHECK(q[9] == 4);
+    CHECK(q[10] == 1);   // (the 41st quarter: on the 11th heart)
+    CHECK(q[19] == 0);
 }
 
 TEST_CASE("enemy hp: ReadLife: no component, no value entry, max entry, read") {
