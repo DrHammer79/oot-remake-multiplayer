@@ -1716,9 +1716,9 @@ TEST_CASE("rejoin after the host sent its save to one asker only: nothing made u
   Harness h;
   zelda_drops(h);
   SavePart part;
-  part.to_player = 0;
+  part.to_player = 2;
   part.transfer_id = 7;
-  part.reason = SaveReason::join;   // a join's save, not a load
+  part.reason = SaveReason::join;   // an asker's save, not a load
   part.total_size = 3;
   part.crc32 = 0x1234;
   part.data = {1, 2, 3};
