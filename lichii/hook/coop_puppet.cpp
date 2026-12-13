@@ -335,6 +335,7 @@ std::vector<Director::DressView> Director::DressTargets() const {
     std::vector<DressView> out;
     for (const auto& s : slots_) {
         if (s.phase != Phase::live || s.actor == 0 || s.block == 0) continue;
+        if (CoopStandIn::IsStandIn(s.actor_name)) continue;  // (design-no-pack-visible-players-0143: never dressed)
         // (a donor, the stand-in or hidden, wears its player's look: its own number has none)
         const std::uint8_t player = PlayerOf(s.number);
         const Target* t = Wanted(player);
@@ -573,7 +574,9 @@ void Director::PoseFrame(Guest& guest, std::uint64_t now_ms) {
         // A Character Select character's puppet takes no pose: copied onto one, the sender's pose left it
         // stiff (seen 2026-11-18: Sheik stiff with the copy, moving with the animation commands), so it plays
         // the player's animation commands on its own model, as a puppet without a pose does.
-        if (slot.phase == Phase::live && slot.actor != 0 && !slot.native && !IsCharacterActor(slot.actor_name)) {
+        // (design-no-pack-visible-players-0143: a stand-in takes no pose: another skeleton, the game's own)
+        if (slot.phase == Phase::live && slot.actor != 0 && !slot.native && !IsCharacterActor(slot.actor_name) &&
+            !CoopStandIn::IsStandIn(slot.actor_name)) {
             // Row 376: a drawn look donor takes its player's poses (PoseNumberOf), a parked one none.
             if (const std::uint8_t number = PoseNumberOf(slot.number, slot.shown != Show::hide); number != 0) {
                 puppets.emplace_back(number, slot.actor);
@@ -866,13 +869,14 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     for (const auto& t : input_.targets) {
         if (t.ocarina_sounds.empty() || t.number < 1 || t.number > coop::protocol::kMaxPlayers) continue;
         for (auto& slot : slots_) {
-            if (slot.number != t.number) continue;
+            if (slot.number != t.number || CoopStandIn::IsStandIn(slot.actor_name)) continue;
             for (const auto& e : t.ocarina_sounds) CoopPuppetSound::PushLong(slot.long_sound, e);
         }
     }
     for (auto& t : input_.targets) {
         for (auto& slot : slots_) {
-            if (slot.number == t.number && !t.sounds.empty()) {
+            // (design-no-pack-visible-players-0143: a stand-in plays none of its player's sounds or effects)
+            if (slot.number == t.number && !t.sounds.empty() && !CoopStandIn::IsStandIn(slot.actor_name)) {
                 for (auto& s : t.sounds) {
                     if (s.effect && s.piece == CoopLinkSound::kNaviPiece) {
                         // Row 316: their Navi's key (lock-on, talk): on their fairy's own ELink user. Only the
@@ -932,7 +936,9 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
         const auto held = CoopLinkSound::Casting(t.number, now_ms);
         if (held.empty()) continue;
         for (auto& slot : slots_) {
-            if (slot.number == shown) CoopLinkSound::Carry(slot.link_effect, held, now_ms);
+            if (slot.number == shown && !CoopStandIn::IsStandIn(slot.actor_name)) {
+                CoopLinkSound::Carry(slot.link_effect, held, now_ms);
+            }
         }
     }
     if (input_.scene != scene_) {
@@ -942,6 +948,19 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
         // Row 509: the load made our Link anew (its table may be a deleted seat Link's): no seat stays listed from the
         // old place; each seat is listed again once its new Link is present (below).
         CoopNativeGuard::ClearSeats();
+        // design-no-pack-visible-players-0143 N3: each stand-in's meter line at an area load, read on the first frame
+        // of the new scene before our own delete: whether the game's load left it alive.
+        for (auto& slot : slots_) {
+            if (input_.scene.empty() || slot.phase != Phase::live || slot.actor == 0 ||
+                !CoopStandIn::IsStandIn(slot.actor_name) || slot.number >= standin_meter_.size()) {
+                continue;
+            }
+            std::uint32_t state = 0;
+            const bool read = ReadValue(guest, slot.actor + addr::kActorState, state);
+            Say(standin_meter_[slot.number].Line(slot.number, slot.actor_name,
+                                                 read ? std::optional<std::uint32_t>(state) : std::nullopt,
+                                                 read && !Gone(state), now_ms));
+        }
         // A load deletes every actor itself: what was a stray is gone or freed
         // memory now, never to be called on.
         for (auto& slot : slots_) {
@@ -1085,6 +1104,18 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                 }
                 slot.model_checked = !IsTunicActor(slot.actor_name);
                 if (IsLookCopy(slot.actor_name)) look_made_ = true;  // fix-fairy-no-pack-0142
+                {
+                    // design-no-pack-visible-players-0143: a stand-in made zeroes its age's counts; a pack body of an
+                    // age made closes rung 3 for that age (rule (b), phase 1).
+                    std::lock_guard lock(tunic_mutex_);
+                    if (CoopStandIn::IsStandIn(slot.actor_name)) {
+                        auto& a = standin_age_[CoopStandIn::IsAdult(slot.actor_name)];
+                        a.refused = a.timeouts = 0;
+                    }
+                    for (const bool adult : {false, true}) {
+                        if (CoopStandIn::IsPackBodyOf(slot.actor_name, adult)) standin_age_[adult].plain_taken = true;
+                    }
+                }
             } else if (const bool made = slot.taken != 0 && slot.actor == slot.taken && have_state && !Gone(state);
                        made && (now_ms - slot.since_ms <= kMadeWaitMs ||
                                 (stall_guard_ && frames_ - slot.since_frame < kMadeWaitFrames))) {
@@ -1130,6 +1161,9 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                     ++tunic_timeouts_[slot.actor_name] == 2) {
                     TunicFails(slot.actor_name, "not made twice: the puppet pack has no tunic "
                                                 "colours (an older pack? run make-puppet-pack again)");
+                }
+                if (counts && CoopStandIn::IsStandIn(slot.actor_name)) {
+                    StandInFailed(slot, true);  // design-no-pack-visible-players-0143 rung 4 (kStandInTimeouts)
                 }
                 if (counts && IsCarryActor(slot.actor_name) && ++carry_timeouts_[slot.actor_name] == kCarryTimeouts) {
                     CarryFails(slot.actor_name, "P" + std::to_string(slot.number),
@@ -1510,6 +1544,14 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                     slot.seen = seen;
                 }
                 slot.shown = t->show;
+                // design-no-pack-visible-players-0143: the game's PouchPlayer_<Age> standing in for a player with no pack
+                // body here: its place, turn and hide park only (StandInFrame); no cloth, tint, PvP or sight lists,
+                // Ocarina hand or seen lines.
+                if (CoopStandIn::IsStandIn(slot.actor_name)) {
+                    StandInFrame(slot, guest, *t, now_ms);
+                    if (TargetDrawn(*t) && PlayerOf(slot.number) < 32) live |= 1u << PlayerOf(slot.number);
+                    break;
+                }
                 // Row 11 animations: a drawn stand-in (a donor) is its player's shown copy.
                 const std::uint8_t owner = PlayerOf(slot.number);
                 if (slot.native_hidden) {
@@ -1722,7 +1764,8 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     std::size_t dressed = 0;
     for (const auto& slot : slots_) {
         if (dressed < dressed_actor_.size() && slot.actor != 0 &&
-            (slot.phase == Phase::creating || slot.phase == Phase::live) && (!slot.native || RemoteNative(slot))) {
+            (slot.phase == Phase::creating || slot.phase == Phase::live) && (!slot.native || RemoteNative(slot)) &&
+            !CoopStandIn::IsStandIn(slot.actor_name)) {  // (design-no-pack-visible-players-0143: never dressed by us)
             dressed_actor_[dressed++].store(slot.actor, std::memory_order_relaxed);
         }
     }
@@ -1767,11 +1810,13 @@ bool CreateHeld(std::string_view actor) {
 void Director::NoCopyFrame(std::uint32_t live, std::uint64_t now_ms) {
     std::uint32_t wanted = 0;
     std::uint32_t held = 0;  // (step 8: their wanted body is one the module holds now)
+    std::uint32_t ended = 0;  // (design-no-pack-visible-players-0143 rung 4: their stand-in failed: never asked again)
     if (input_.main_base != 0 && !input_.scene.empty()) {
         for (const auto& t : input_.targets) {
             if (t.number >= 32 || !TargetDrawn(t)) continue;
             wanted |= 1u << t.number;
             if (CreateHeld(t.actor)) held |= 1u << t.number;
+            if (CoopStandIn::IsStandIn(t.actor) && StandInEnded(CoopStandIn::IsAdult(t.actor))) ended |= 1u << t.number;
         }
     }
     // (the line is the players' Director's only: the fairies' Director keeps its own mask, never read, unsaid)
@@ -1792,20 +1837,171 @@ void Director::NoCopyFrame(std::uint32_t live, std::uint64_t now_ms) {
         }
         if (not_live_since_ms_[n] == 0) not_live_since_ms_[n] = now_ms == 0 ? 1 : now_ms;
         // (step 8: while the module holds their body, at once: no 3 refusals, no 15 s)
-        const bool holding = (held & bit) != 0;
+        const bool holding = ((held | ended) & bit) != 0;
         const bool refused = refused_streak_[n] >= kRefusedFast;
         const bool waited = now_ms >= not_live_since_ms_[n] && now_ms - not_live_since_ms_[n] >= kNoCopyMs;
         if (!holding && !refused && !waited) continue;
         mask |= bit;
         if ((before & bit) == 0 && says) {
             log_("coop: P" + std::to_string(n) + ": no copy here (" +
-                 (holding   ? std::string("bodies held: ") + CreatesHeldWhy()
+                 ((ended & bit) != 0 ? std::string("the game's stand-in failed here")
+                  : holding ? std::string("bodies held: ") + CreatesHeldWhy()
                   : refused ? "refused " + std::to_string(refused_streak_[n]) + "x"
                             : std::string("not live 15 s")) +
                  "): shown by name tag and fairy");
         }
     }
     no_copy_mask_.store(mask, std::memory_order_relaxed);
+}
+
+// design-no-pack-visible-players-0143 (coop_puppet_standin.h). Phase 0: only the test switch reaches Decide (In::rules
+// off); phase 1 hands it the pack facts and the player's streak.
+CoopStandIn::Out Director::StandInDecide(bool adult) const {
+    CoopStandIn::In in;
+    {
+        std::lock_guard lock(tunic_mutex_);
+        in.sw = standin_switch_;
+        const CoopStandIn::Age& a = standin_age_[adult ? 1 : 0];
+        in.plain_taken = a.plain_taken;
+        in.standin_refused = a.refused;
+        in.standin_timeouts = a.timeouts;
+    }
+    in.adult = adult;
+    return CoopStandIn::Decide(in);
+}
+
+std::uint8_t Director::StandInAges() const {
+    std::uint8_t ages = 0;
+    for (const bool adult : {false, true}) {
+        const CoopStandIn::Body b = StandInDecide(adult).body;
+        if (b == CoopStandIn::Body::standin || b == CoopStandIn::Body::name_only) ages |= adult ? 2u : 1u;
+    }
+    return ages;
+}
+
+bool Director::StandInEnded(bool adult) const {
+    std::lock_guard lock(tunic_mutex_);
+    return standin_age_[adult ? 1 : 0].Ended();
+}
+
+void Director::NoteBody(std::uint8_t number, CoopStandIn::Body body, const std::string& actor, const std::string& why) {
+    if (number == 0 || number >= kDonorBase || number >= body_said_.size()) return;  // (the players' own slots only)
+    const auto b = static_cast<std::uint8_t>(body);
+    const std::uint8_t old = body_said_[number];
+    if (old == b) return;
+    body_said_[number] = b;
+    // Today's bodies (the real Player and the pack puppet, and their swaps) say nothing new: only a change to or from
+    // the stand-in or the name tag is this design's line.
+    const auto ours = [](std::uint8_t v) {
+        return v == static_cast<std::uint8_t>(CoopStandIn::Body::standin) ||
+               v == static_cast<std::uint8_t>(CoopStandIn::Body::name_only);
+    };
+    if (!ours(b) && !ours(old)) return;
+    Say("P" + std::to_string(number) + ": body " +
+        (old == 0xff ? std::string("none") : std::string(CoopStandIn::Name(static_cast<CoopStandIn::Body>(old)))) +
+        " -> " + CoopStandIn::Name(body) + " (" + actor + "): " + (why.empty() ? std::string("today's rules") : why));
+}
+
+void Director::StandInFailed(Slot& slot, bool timed_out) {
+    const bool adult = CoopStandIn::IsAdult(slot.actor_name);
+    bool ended_now = false;
+    {
+        std::lock_guard lock(tunic_mutex_);
+        CoopStandIn::Age& a = standin_age_[adult ? 1 : 0];
+        const bool was = a.Ended();
+        if (timed_out) {
+            ++a.timeouts;
+        } else {
+            ++a.refused;
+        }
+        ended_now = !was && a.Ended();
+    }
+    if (ended_now) NoteBody(slot.number, CoopStandIn::Body::name_only, slot.actor_name, StandInDecide(adult).why);
+}
+
+std::optional<Call> Director::StandInNext(Slot& slot, const Target* t, std::uint64_t now_ms) {
+    if (t != nullptr && t->actor == slot.actor_name && input_.scene == slot.scene && !slot.remake) {
+        return std::nullopt;  // nothing to call: its place, turn and park are plain writes (StandInFrame)
+    }
+    slot.missing_ms = 0;
+    Call c;
+    c.function = input_.main_base + addr::kRequestDelete;
+    c.x[0] = slot.actor;
+    c.x[1] = 0;
+    slot.phase = Phase::deleting;
+    slot.since_ms = now_ms;
+    pending_ = Pending::remove;
+    return c;
+}
+
+namespace {
+// NoteMenuActors (N3 probe): the pause menu's model actors, and when they were noted (SteadyMs; 0: never).
+std::array<std::atomic<std::uint64_t>, 4> g_menu_actors{};
+std::atomic<std::uint64_t> g_menu_noted_ms{0};
+constexpr std::uint64_t kMenuNotedMs = 250;  // noted this lately = the menu is up now
+}  // namespace
+
+void NoteMenuActors(const std::array<std::uint64_t, 4>& actors) {
+    for (std::size_t s = 0; s < actors.size(); ++s) g_menu_actors[s].store(actors[s], std::memory_order_relaxed);
+    g_menu_noted_ms.store(std::max<std::uint64_t>(SteadyMs(), 1), std::memory_order_relaxed);
+}
+
+// The stand-in's frame: what the plain puppet gets of DrawAt and its hide park, nothing else (no lift, carry, body,
+// pieces, pose, gear or sound), and the meter. 'By the game' is read before our writes.
+void Director::StandInFrame(Slot& slot, Guest& guest, const Target& t, std::uint64_t now_ms) {
+    if (slot.number >= standin_meter_.size()) return;
+    CoopStandIn::Meter& meter = standin_meter_[slot.number];
+    std::optional<Vec3> at;
+    std::optional<Mat3> turn;
+    std::optional<std::uint32_t> bits;
+    if (Vec3 v{}; ReadValue(guest, slot.actor + addr::kActorPosition, v)) at = v;
+    if (Mat3 m{}; ReadValue(guest, slot.actor + addr::kActorRotation, m)) turn = m;
+    if (std::uint32_t b = 0; ReadValue(guest, slot.actor + CoopCharColours::kActorFlags, b)) bits = b;
+    meter.Read(at, turn, bits);
+    if (const std::uint64_t noted = g_menu_noted_ms.load(std::memory_order_relaxed); noted != 0) {
+        meter.MenuKnown();
+        const std::uint64_t steady = SteadyMs();
+        if (steady >= noted && steady - noted <= kMenuNotedMs) {
+            for (std::size_t s = 0; s < g_menu_actors.size(); ++s) {
+                if (g_menu_actors[s].load(std::memory_order_relaxed) == slot.actor) meter.InMenu(static_cast<int>(s));
+            }
+        }
+    }
+    if (t.show == Show::hide) {
+        slot.smooth.Set(t.position);  // out of sight: comes back where they are
+        slot.follow.Reset();
+        slot.turner.Reset();
+        Vec3 parked = t.position;
+        parked[1] -= kHideDrop;
+        Pose(slot, guest, parked, nullptr, now_ms);
+        meter.Wrote(parked, std::nullopt, false);
+    } else {
+        const bool held = t.show == Show::hold;
+        if (at) slot.smooth.Spawned(*at, t.position);  // a new actor: eased from where the game made it
+        const double even_ms = cadence_.At(now_ms);
+        Vec3 place = t.position;
+        if (t.velocity && !held) {
+            place = slot.follow.Step(t.position, *t.velocity, input_.made_ms, even_ms);
+        } else {
+            slot.follow.Reset();
+        }
+        Mat3 rotation = t.rotation;
+        if (t.turn && !held) {
+            rotation = QuatToMatrix(slot.turner.Step(*t.turn, input_.made_ms, even_ms));
+        } else {
+            slot.turner.Reset();
+        }
+        const Vec3 drawn = slot.smooth.Step(place, now_ms, !held);
+        Pose(slot, guest, drawn, &rotation, now_ms);
+        NoteShown(this, slot.number, drawn, now_ms);  // the name tag's place, as a puppet's
+        meter.Wrote(drawn, rotation, true);
+    }
+    if (meter.Due(now_ms)) {
+        std::uint32_t state = 0;
+        const bool read = ReadValue(guest, slot.actor + addr::kActorState, state);
+        Say(meter.Line(slot.number, slot.actor_name, read ? std::optional<std::uint32_t>(state) : std::nullopt,
+                       std::nullopt, now_ms));
+    }
 }
 
 // A seen line for the slot's tunic and boots when they (or its age) changed since the last one.
@@ -1859,6 +2055,10 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
         if ((result & 0xffffffff) != 0) {
             slot.refused = 0;
             if (slot.number < refused_streak_.size()) refused_streak_[slot.number] = 0;  // row 469
+            if (CoopStandIn::IsStandIn(slot.actor_name)) {
+                std::lock_guard lock(tunic_mutex_);
+                standin_age_[CoopStandIn::IsAdult(slot.actor_name)].refused = 0;  // (in a row only)
+            }
             break;
         }
         // Refused (seen right after a load deleted the puppet, while the old
@@ -1879,6 +2079,14 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
         // Row 469: the same count per player number, which the tunic / native fallbacks below do not zero (NoCopyMask).
         if (slot.number < refused_streak_.size()) ++refused_streak_[slot.number];
         slot.phase = Phase::idle;
+        // design-no-pack-visible-players-0143 rung 4: kStandInRefused in a row and that age's stand-in is asked no more.
+        if (CoopStandIn::IsStandIn(slot.actor_name)) {
+            StandInFailed(slot, false);
+            if (StandInEnded(CoopStandIn::IsAdult(slot.actor_name))) {
+                slot.retry_ms = now_ms;
+                break;
+            }
+        }
         // A tunic actor the game keeps refusing is not in its ActorInfo: an
         // older puppet pack without the colours (Hookshot proof 3: the pairs
         // had the pack from before the tunics, CoopPuppet_Child_Blue refused
@@ -2251,6 +2459,14 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
         // different one (the player's age was read wrong while loading) at once.
         if (t != nullptr && slot.block != 0 && !input_.scene.empty() &&
             (now_ms >= slot.retry_ms || t->actor != slot.actor_name)) {
+            // design-no-pack-visible-players-0143 rung 4: an age whose stand-in failed is asked for no more this run
+            // (no retry loop): the player shows by name tag (NoCopyFrame).
+            if (CoopStandIn::IsStandIn(t->actor) && StandInEnded(CoopStandIn::IsAdult(t->actor))) {
+                NoteBody(slot.number, CoopStandIn::Body::name_only, t->actor,
+                         StandInDecide(CoopStandIn::IsAdult(t->actor)).why);
+                slot.retry_ms = now_ms;
+                return std::nullopt;
+            }
             if (now_ms - slot.wanted_since_ms < input_.settle_ms) {
                 return std::nullopt;  // the age may still change (Input::settle_ms)
             }
@@ -2273,6 +2489,13 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             }
             auto c = Create(slot, *t, guest);
             if (c) {
+                if (CoopStandIn::IsStandIn(slot.actor_name) && slot.number < standin_meter_.size()) {
+                    standin_meter_[slot.number].Created(now_ms);
+                }
+                NoteBody(slot.number, CoopStandIn::BodyOf(slot.actor_name), slot.actor_name,
+                         CoopStandIn::IsStandIn(slot.actor_name)
+                             ? StandInDecide(CoopStandIn::IsAdult(slot.actor_name)).why
+                             : std::string());
                 slot.since_ms = now_ms;
                 slot.since_frame = frames_;
                 slot.made_wait_said = false;
@@ -2310,6 +2533,8 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
                 return std::nullopt;  // maybe a hiccup: keep it a moment
             }
         }
+        // design-no-pack-visible-players-0143: a stand-in has no call of ours but its delete (StandInNext).
+        if (CoopStandIn::IsStandIn(slot.actor_name)) return StandInNext(slot, t, now_ms);
         AfterLiftFrame(slot, t, now_ms);  // row 408: a lift over: lift_fresh (a hidden spare swapped in, FreshCopies)
         // carry-fable S2: our real Link rides the seat on the copy of the player carrying it; a copy that goes
         // (deleted, re-made, its player gone) lets it off first.
@@ -7650,7 +7875,7 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
             }
             return actor;
         };
-        t.actor = twins(std::move(t.actor));
+        if (!CoopStandIn::IsStandIn(t.actor)) t.actor = twins(std::move(t.actor));  // (no _Pvp / lift / carry stand-in)
         if (!t.donor.empty()) t.donor = twins(std::move(t.donor));
         if (r.character != 0 && (IsCharacterActor(t.actor) || CoopNativePlayer::IsNativeCharacter(t.actor))) {
             t.custom = (static_cast<std::uint64_t>(r.character) << 32) | (r.custom & 0xFFFFFFu);
@@ -8292,6 +8517,11 @@ std::string Planner::ActorFor(bool adult, std::optional<std::uint32_t> color, st
                               const std::optional<std::string>& tunic_copy, bool native, bool pvp) const {
     if (!settings_.actor.empty()) {
         return settings_.actor;
+    }
+    // design-no-pack-visible-players-0143: an age this game shows by the game's own PouchPlayer_<Age>
+    // (Director::StandInAges: CoopStandIn::Decide). Never a twin, a quiet copy or a colour: it is not a pack actor.
+    if ((standin_ages_ & (adult ? 2u : 1u)) != 0) {
+        return CoopStandIn::ActorFor(adult);
     }
     // Issue 150: in a scene with stealth guards, the quiet copy (PlannerSettings::quiet_scenes).
     // Everywhere when the runtime cannot make a perceived puppet safe (PlannerSettings::quiet_everywhere).
@@ -9328,6 +9558,7 @@ void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
     g_planner->SetFailedTunics(g_director->FailedTunics());
     g_planner->SetFailedLifts(g_director->FailedLifts());
     g_planner->SetCarryOff(g_director->CarryOff());
+    g_planner->SetStandInAges(g_director->StandInAges());  // design-no-pack-visible-players-0143
     auto input = g_planner->Plan(main_base, scene, position, local_event, remotes, now_ms, own_gear, own_drawn, own_color);
     if (main_base != 0) CoopLocalGame::AddTargets(input);   // local co-op's players (coop_local_game.h)
     {
