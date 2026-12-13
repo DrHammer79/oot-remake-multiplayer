@@ -647,9 +647,9 @@ function Add-ProblemSendReport([string]$Kit, [string]$Version = '', [string[]]$L
         $names = New-Object 'System.Collections.Generic.HashSet[string]'
         $installed = Get-ProblemInstalled $Kit
         $tails = New-Object 'System.Collections.Generic.List[string]'
-        $report = New-ProblemReport $Logs $rs (Join-Path $Kit 'logs') $Version $UserName $PcName $names $installed $tails
         $old = New-Object System.Collections.ArrayList
         $crashes = @(Get-ProblemCrashRecords $GameDirs $ss.crashes $Version $installed $old)
+        $report = New-ProblemReport $Logs $rs (Join-Path $Kit 'logs') $Version $UserName $PcName $names $installed $tails -HasCrash:($crashes.Count -gt 0)
         # (a crash record is masked with every player's name in the logs, also those of sessions read before)
         if ($crashes) { Get-ProblemLogNames $Logs $names }
         $out = Join-Path (Get-ProblemSendDir $Kit) ((Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + (New-ProblemSendId) + '.zip')

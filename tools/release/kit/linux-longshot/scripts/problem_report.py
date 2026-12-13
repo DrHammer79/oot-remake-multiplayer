@@ -61,11 +61,13 @@ PROBLEM_LINE = re.compile(
 PROBLEM_ROUTINE = re.compile(
     r"coop: host: boss fight: .* owner changes \d+ \(|coop: pose: |coop: actors: in \d+ s|invite code is made|camera lost, markers off|"
     r"coop: flags: (by the game's events|native)|so far; |coop: objects: list head|/s.*/s|"
-    r"coop: flags: traffic:|coop: host: (stopping; relayed|flags relayed)|coop: event run: .*non-member pauses? refused|the first non-member pause refused|coop: bosses: (boss )?shots?:|coop: objects: copies: \d+ own plays refused|coop: pvp native: (?!the client refused)|coop: pvp stun: (?:ended|our Link plays )|coop: drops: .*unloaded here, not taken|server refused: server full|server the host ended the session|coop: actors: '.*' not made: a copy enemy's own shot|coop: save: our game's gate took the autosave ask( \(an earlier ask was still marked\))? after 0 refusals|coop: stuck load: it ended after all|coop: title: a load never ended last time|coop: puppet: P\d+ real Player's poses, last \d+ frames: .*\b0 refused\b|coop: host: refused a connection, reason (?:6|11)\b|coop: host: refused a connection, reason \d+: the host left before answering|a load window open for \d+ s(?=.*title menu up: (?!no))|CRASH:\s+(?:x\d+\b|\[x\d+)|coop: host: UPnP: could not remove the forward of UDP port \d+: the router drops it by itself|local co-op: launcher: \d+ started, \d+ ran already, 0 did not start; [^:]*\blost \[\], [^:]*$|coop: lift: P\d+'s copy is left to our Link's lift \(.*\), not asked: asked already in this lift|coop: drops: .* lost, actor deleted|coop: puppet: P\d+: create refused \d+ times; trying again every 5 s|coop: hearts: save check: .*-> refused: a (?:randomizer seed|mod's saved values list) is served|coop: multiplayer tab: host: a pasted answer code was not taken: (?!.*could not be used)|coop: puppet: P\d+ lift: our Link's lift would take it, but its game is known to refuse \(.*\): not left to the game, placed again|coop: puppet: P\d+.s real Player is taken out from under our thrown Link|coop: drops: .*, actor kept|coop: puppet: P\d+: Ocarina module 0x|worn again \(gear-refused-0130\)|coop: world: .*sign word .* not written: holds .*\(a pointer or two floats\)|coop: frame: \d+ of \d+ calls of our frame work took over| frame: [\d.]+ ms ours=[\d.]+ ms top=|coop: world: .*: the mover's break came: ours not sent|coop: teleport: .* asked to come here: refused(?: \(off\)|, reason [123]\b)|coop: host: UPnP: the router refused to forward UDP port \d+|coop: flags: count 0x[0-9a-f]+ \+\d+ here was a pickup another player had taken|coop: scrubs: .* hit by another game's hit given here: not sent back|coop: boss: Dm_\w+_BossOut: our game asked it again, not taken .*\(one per game\)|coop: boss: our boss left its pre-battle phase or lost life here|coop: native player: P\d+'s copy's own PreAbyss .*its player's game judges its fall|coop: host: player \d+: \d+ flag change\(s\) refused just after the host's save load|coop: seed gate: the host's game refused this one for the randomizer seed|coop: flags: reward .* got here while another player's copy of the same reward had come: put back, not sent|coop: drops: .* listed again but taken or lost meanwhile: deleted|coop: save: player \d+ asked for our save again within 10 s: ignored|coop: lift probe: the manager refused our Link's request|coop: bosses: .*: copy key .* \(0x[0-9a-f]+\): \d+ put back, 0 refused|coop: world: .*: another game's life 0 not written: our Link moves it|coop: save: our game's gate refused the autosave ask \((?:step 3, )?its cooldown after a save, \+0x15c = [\d.]+\): asked again every|server refused: the host restarted its server \(it has a new join password now\)|coop: server refused: the host took you out of the game|coop: save: the host's save not written: this game uses its own saves \(|coop: refused\s*$|coop: cutscene: our game started the story cutscene .*: not sent|coop: save: resync from host: refused \(not a guest in a session|coop: host: refused a connection, reason 4\s*$|coop: hearts: save check: MaxLife (?P<ml>\d+) expected (?P=ml)\b.*refused: no one-time list|coop: sound count |the owner's move was not taken by the game \(3: its slot had taken a request this frame\)|Multiplayer page says: Turned away: wrong protocol version|the join was turned away \(wrong protocol version\)|server refused: wrong protocol version|(?:server refused: |Multiplayer page says: Turned away: |the join was turned away \()the host plays another randomizer seed than this game", re.I)
+    r"coop: flags: traffic:|coop: host: (stopping; relayed|flags relayed)|coop: event run: .*non-member pauses? refused|the first non-member pause refused|coop: bosses: (boss )?shots?:|coop: objects: copies: \d+ own plays refused|coop: pvp native: (?!the client refused)|coop: pvp stun: (?:ended|our Link plays )|coop: drops: .*unloaded here, not taken|server refused: server full|server the host ended the session|coop: actors: '.*' not made: a copy enemy's own shot|coop: save: our game's gate took the autosave ask( \(an earlier ask was still marked\))? after \d+ refusals|coop: ocarina heard: .*: a replay \(its cell is in a puppet block\): not sent|coop: world: .*: the mover put it down whole: ours not sent|coop: pvp: our Link's life -?\d+ -> -?\d+ \(the game's hit was not taken\)|coop: stuck load: it ended after all|coop: title: a load never ended last time|coop: puppet: P\d+ real Player's poses, last \d+ frames: .*\b0 refused\b|coop: host: refused a connection, reason (?:6|11)\b|coop: host: refused a connection, reason \d+: the host left before answering|a load window open for \d+ s(?=.*title menu up: (?!no))|CRASH:\s+(?:x\d+\b|\[x\d+)|coop: host: UPnP: could not remove the forward of UDP port \d+: the router drops it by itself|local co-op: launcher: \d+ started, \d+ ran already, 0 did not start; [^:]*\blost \[\], [^:]*$|coop: lift: P\d+'s copy is left to our Link's lift \(.*\), not asked: asked already in this lift|coop: drops: .* lost, actor deleted|coop: puppet: P\d+: create refused \d+ times; trying again every 5 s|coop: hearts: save check: .*-> refused: a (?:randomizer seed|mod's saved values list) is served|coop: multiplayer tab: host: a pasted answer code was not taken: (?!.*could not be used)|coop: puppet: P\d+ lift: our Link's lift would take it, but its game is known to refuse \(.*\): not left to the game, placed again|coop: puppet: P\d+.s real Player is taken out from under our thrown Link|coop: drops: .*, actor kept|coop: puppet: P\d+: Ocarina module 0x|worn again \(gear-refused-0130\)|coop: world: .*sign word .* not written: holds .*\(a pointer or two floats\)|coop: frame: \d+ of \d+ calls of our frame work took over| frame: [\d.]+ ms ours=[\d.]+ ms top=|coop: world: .*: the mover's break came: ours not sent|coop: teleport: .* asked to come here: refused(?: \(off\)|, reason [123]\b)|coop: host: UPnP: the router refused to forward UDP port \d+|coop: flags: count 0x[0-9a-f]+ \+\d+ here was a pickup another player had taken|coop: scrubs: .* hit by another game's hit given here: not sent back|coop: boss: Dm_\w+_BossOut: our game asked it again, not taken .*\(one per game\)|coop: boss: our boss left its pre-battle phase or lost life here|coop: native player: P\d+'s copy's own PreAbyss .*its player's game judges its fall|coop: host: player \d+: \d+ flag change\(s\) refused just after the host's save load|coop: seed gate: the host's game refused this one for the randomizer seed|coop: flags: reward .* got here while another player's copy of the same reward had come: put back, not sent|coop: drops: .* listed again but taken or lost meanwhile: deleted|coop: save: player \d+ asked for our save again within 10 s: ignored|coop: lift probe: the manager refused our Link's request|coop: bosses: .*: copy key .* \(0x[0-9a-f]+\): \d+ put back, 0 refused|coop: world: .*: another game's life 0 not written: our Link moves it|coop: save: our game's gate refused the autosave ask \((?:step 3, )?its cooldown after a save, \+0x15c = [\d.]+\): asked again every|server refused: the host restarted its server \(it has a new join password now\)|coop: server refused: the host took you out of the game|coop: save: the host's save not written: this game uses its own saves \(|coop: refused\s*$|coop: cutscene: our game started the story cutscene .*: not sent|coop: save: resync from host: refused \(not a guest in a session|coop: host: refused a connection, reason 4\s*$|coop: hearts: save check: MaxLife (?P<ml>\d+) expected (?P=ml)\b.*refused: no one-time list|coop: sound count |the owner's move was not taken by the game \(3: its slot had taken a request this frame\)|Multiplayer page says: Turned away: wrong protocol version|the join was turned away \(wrong protocol version\)|server refused: wrong protocol version|(?:server refused: |Multiplayer page says: Turned away: |the join was turned away \()the host plays another randomizer seed than this game", re.I)
 # CONTEXT lines (filter-13): a notice the player already reads in the game. Never a report by itself and not counted, but
 # kept in the text of a report sent for other lines (it explains stale-pack lines). PAIR lines: a problem only when the
 # same report also has PAIR_NEEDS (the create's abandon line); alone they are routine.
-PROBLEM_CONTEXT = re.compile(r"warning: coop: the game was not started with Start Squadala")
+PROBLEM_CONTEXT = re.compile(
+    r"warning: coop: the game was not started with Start Squadala|warning: coop: memory: low: |warning: coop: this game's network thread ran \d+ ms late|"
+    r"warning: coop: no packets from the server for \d+ ms|warning: coop: connection lost; reconnecting|coop: host: player \d+ left: .*\(timed out")
 PROBLEM_PAIR = re.compile(r"coop: puppet: P\d+: request 0x\w+ in handle slot 0x\w+ timed out before it gave an actor")
 PROBLEM_PAIR_NEEDS = "its create timed out"
 # CENSUS lines (flag census, design-flag-census-0142): the flags the game wrote that no list of ours has. Never a problem
@@ -77,7 +79,7 @@ PROBLEM_CENSUS_CUT = 1000
 PROBLEM_MERGE_END = re.compile(r"coop: merge: (?:ended with \d+ after|did not end in \d+ ms|could not be started)")
 PROBLEM_MERGE_FAILED = re.compile(r"coop: merge: (?:ended with [1-9]\d* after|did not end in \d+ ms \(timed out\))")
 PROBLEM_MERGE_KEPT = 5
-# The multiplayer tab's lock line: not a line of its own, one line with the largest N from 150 ms
+# The multiplayer tab's lock line: not a line of its own, one line with the largest N from 500 ms
 # The module's own start line ("coop: build v0.14.1, protocol 25"): which module made a session (player text: untrusted).
 PROBLEM_MODULE = re.compile(r"coop: build ([A-Za-z0-9._+-]{1,40}), protocol (\d{1,4})\b")
 SESSIONS_LISTED = 20
@@ -87,7 +89,7 @@ CRASH_TAIL_LINES = 30
 CRASH_TAIL_RUNS = 3
 CRASH_TAIL_HEADING = f"Before the crash (the last {CRASH_TAIL_LINES} coop: lines of each crashed run, not counted):"
 PROBLEM_LOCK = re.compile(r"multiplayer tab: the menu's lock (?:held|waited) (\d+) ms")
-PROBLEM_LOCK_MIN = 150
+PROBLEM_LOCK_MIN = 500
 NAME_AT = re.compile(r"player \d+ (?:joined|left): (?P<a>[^(]+?)(?= \(|$)|player \d+ '(?P<b>[^']+)'|"
                      r"Mods: player \d+ \((?P<c>[^)]+)\)|name '(?P<d>[^']+)'|"
                      r"join_lan: joining (?P<e>.+?)'s game on this network")
@@ -421,7 +423,7 @@ def read_run(path, mask, user, pc, known, names=None, crash_tail=None):
                 if ms >= PROBLEM_LOCK_MIN and ms > lock_max:
                     lock_max, lock_line = ms, line.strip()
                 continue
-            if "coop: seen: " in line:   # (report-seen-tally: the first line of each kind with its count, 40 kinds at most)
+            if "coop: seen: " in line:   # (report-seen-tally: the first line of each kind with its count, 40 kinds; context)
                 t = line.strip()
                 kind = re.sub(r"\d+(?:\.\d+)?", "#", t.split("coop: seen: ", 1)[1])
                 if kind in seen_kinds:
@@ -429,6 +431,7 @@ def read_run(path, mask, user, pc, known, names=None, crash_tail=None):
                 elif len(seen_kinds) < 40 and t not in lines:
                     seen_kinds[kind] = t
                     lines[t] = 1
+                    kinds[t] = "context"
                 continue
             if "coop: merge: " in line:
                 if PROBLEM_MERGE_END.search(line):
@@ -503,7 +506,7 @@ def installed_time(kit_dir):
     return at
 
 
-def new_report(logs, state, out_dir, version="", user="", pc="", names=None, installed=None, crash_tails=None):
+def new_report(logs, state, out_dir, version="", user="", pc="", names=None, installed=None, crash_tails=None, has_crash=False):
     """The new problems of the logs not read before: (zip path, count, text) or None. state is brought up to date;
     names gets the players' names met (the crash records are masked with them). crash_tails (a list) gets the crashed
     runs' lines under their heading, also when no report is made (they are then sent with the record)."""
@@ -538,7 +541,9 @@ def new_report(logs, state, out_dir, version="", user="", pc="", names=None, ins
         if tail:
             crashed.append((len(read), tail))
         for fp, e in events.items():
-            if fp in state["sent"]:
+            # (filter-21: context is never marked sent, so a print left in sent from when its line was a problem does not
+            # hide it)
+            if fp in state["sent"] and e.get("kind") != "context":
                 continue
             if fp in new:
                 new[fp]["count"] += e["count"]
@@ -554,10 +559,12 @@ def new_report(logs, state, out_dir, version="", user="", pc="", names=None, ins
     pairs_ok = any(PROBLEM_PAIR_NEEDS in e["line"] for e in new.values() if e.get("kind", "problem") == "problem")
     shown = {fp: e for fp, e in new.items() if e.get("kind", "problem") != "pair" or pairs_ok}
     counted = [fp for fp, e in shown.items() if e.get("kind", "problem") not in ("context", "census")]
-    if not counted:
+    # (filter-21: a new crash record is a real problem too, so the context lines go with it)
+    if not counted and not (has_crash and shown):
         return None
     new = shown
-    lines = [f"Squadala! problem report: {len(counted)} new problem(s) from {len(read)} session(s)",
+    seen = sum(1 for e in new.values() if "coop: seen: " in e["line"])
+    lines = [f"Squadala! problem report: {len(counted)} new problem(s) from {len(read)} session(s)" + (f", {seen} seen kind(s)" if seen else ""),
              f"Kit at send: {protect(version, mask, user, pc)}",
              "Addresses, names, codes and passwords are masked (as collect-logs masks them). Send with /bugreport.", ""]
     if older:
@@ -569,8 +576,10 @@ def new_report(logs, state, out_dir, version="", user="", pc="", names=None, ins
         lines.append(f"... and {len(mods) - SESSIONS_LISTED} more session(s)")
     if mods:
         lines.append("")
-    for e in sorted((e for e in new.values() if e.get("kind") != "census"), key=lambda e: -e["count"]):
-        lines.append(f"{e['count']}x {e['line']}")
+    # (filter-21: the seen tally after the problems and not as 'Nx' lines, which the bot counts as problem lines)
+    rows = sorted((e for e in new.values() if e.get("kind") != "census"), key=lambda e: -e["count"])
+    lines += [f"{e['count']}x {e['line']}" for e in rows if "coop: seen: " not in e["line"]]
+    lines += [f"seen {e['count']}x {e['line']}" for e in rows if "coop: seen: " in e["line"]]
     census = [e["line"] for e in new.values() if e.get("kind") == "census"]
     if census:
         lines += ["", "Flags no list has (the flag census; not problems):"] + census
@@ -1000,9 +1009,9 @@ def add_report(kit, version="", logs=None, game_dirs=None, user="", pc="", wait=
         names = set()
         installed = installed_time(kit.kit)
         tails = []
-        rep = new_report(logs, rs, kit.logs, version, user, pc, names, installed, tails)
         old = []
         crashes = crash_records(game_dirs, ss["crashes"], version, installed, old)
+        rep = new_report(logs, rs, kit.logs, version, user, pc, names, installed, tails, bool(crashes))
         if old:   # (known from now on: counted in one zip's header at most, never read again)
             ss["crashes"] = ss["crashes"] + [c.name for c in old]
             write_send_state(kit.send_state, ss)
