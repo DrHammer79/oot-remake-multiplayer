@@ -49,7 +49,7 @@ Choices made here:
 - **Bottles**: `PouchData.Bottle<A–E>.StockNum` and `BottleInfo.Bottle<X>.IsValid` are shared (OR); `BottleItem` stays per player. A bottle given to a player who did not have it arrives empty. `IsGet.Item_Bottle` ("a bottle was got", which OOTRR sets with a starting bottle) is shared with them since branch `rando-items`: it never comes alone, since the bottle slot it goes with is shared too.
 - **Ammo**: the bag, quiver and wallet tiers are shared (max); the count in them is per player.
 - **Magic**: `MPMax` and the spells are shared (max); `MP` is per player.
-- **Magic Beans and Bombchus** stay per player (owner, 2026-11-14): `Item_MagicBean` and `Item_Bombchu` counts are ammo-like, so a shared bean pack or bombchu pack gives the others none; their `IsGet` flags are shared. A planted bean is world state, shared as the world is. Bombchus need a bomb bag in the remake: the bag's `ExpansionMaxNumActor` also fills bombchus, but only for a player who has had them (`ActorFullOnlyIfIsGetWhenGetBag`).
+- **Magic Beans and Bombchus** stay per player (owner, 2026-11-14): `Item_MagicBean` and `Item_Bombchu` counts are ammo-like, so a shared bean pack or bombchu pack gives the others none; their `IsGet` flags are shared. A planted bean is world state, shared as the world is: the soil's planted Bool goes to everyone (docs/world.md, "Bean spots"), the count stays each player's own. Bombchus need a bomb bag in the remake: the bag's `ExpansionMaxNumActor` also fills bombchus, but only for a player who has had them (`ActorFullOnlyIfIsGetWhenGetBag`).
 - `FairyBless_*` items are the Great Fairies' magic meter, double magic and double defence (OOTRR gives the magic meter as `Item_FairyBless_MP` and `_MPDouble`), so they are shared (max) since branch `rando-items`; a shared meter comes full (grants below). Before, they were per player (inferred as temporary blessings).
 
 ## Ammo capacity and what comes with an item (issue 128)
@@ -377,7 +377,7 @@ The other one-time gifts (romfs walk of every setting with a pouch get and the s
 | Ruto's Letter | `Dm_Zora_0010` | shared (any) | spent by the shared scene Bool (above) |
 | Bottle contents (potions drunk, fairies, fish, bugs, poes sold, milk) | many | per player | per player: nothing crosses |
 | Small keys used | doors | count (delta) | the −1 crosses |
-| Magic Beans planted, ammo, rupees | `Field_PlantMagicBean`, shops | per player | per player |
+| Magic Beans spent, ammo, rupees | `Field_PlantMagicBean`, shops | per player | per player (the planted spot itself is shared: [world.md, "Bean spots"](world.md#bean-spots)) |
 | Masks sold (Keaton, Skull, Spooky, Bunny) | `SubEvent_MaskSalesman`, `NpcCommon` | max | not shared: the rental quest `SubEvent_MaskSalesman` is each player's own (flags.md), so a sale taken from a player whose own quest has not sold it would stall their quest. Kept per player (coordinator decision, 2026-11-16, for 0.11.4: no player has reported a bug here) |
 | Master Sword (Door of Time, final battle) | `DoorOfTime`, `Dm_FinalBattle_0010` | max | a max drop is kept in that game only (`max_drops_kept`): time travel and the fight are each game's own |
 | Ocarina, songs, shields, Biggoron's Sword shown in a get scene | `Dm_SY_GetInEvent`, `Dm_SY_Ocarina`, `Dm_Kokiri_0155`, `Dm_MelodyGet_Time` | max / any | shown or given, not taken |
