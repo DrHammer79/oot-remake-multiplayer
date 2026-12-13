@@ -352,10 +352,18 @@ $nt = Get-ProblemStuckLines @($noTitleLog)
 Check (@($nt.Fs).Count -eq 0 -and $nt.Note -eq 'no load start found after the title') 'no menu-gone line: no boot lines, said so'
 Remove-Item -LiteralPath $bootLog, $noTitleLog -Force -ErrorAction SilentlyContinue
 
-# tooling-devlost-context-0141: a 'device lost' crash record goes with the last 40 log lines of its run before it and the GPU line, masked
-$dlLines = @('[hos Presentation Thread] vulkan: GPU: NVIDIA Test 9000, driver 999.1, VRAM 2.6 of 30.7 GB') +
-    @(1..45 | ForEach-Object { "[hos host] frame line $_ of C:\Users\Testuser\game" }) +
-    @('[hos host] net: peer 192.168.7.8 gone', '[hos Presentation Thread] error: VK_ERROR_DEVICE_LOST (VkResult -4)')
+# tooling-devlost-context-0141: a 'device lost' crash record goes with the last 60 log lines of its run before it and the GPU lines, masked
+# (fix-igpu-wmma-network-stub-0143: 60 lines; the GPU path's start lines, the last allowance and memory lines among the GPU lines)
+$dlLines = @('[hos Presentation Thread] vulkan: GPU: NVIDIA Test 9000, driver 999.1, VRAM 2.6 of 30.7 GB',
+        '[hos Presentation Thread] vk: native matrix multiplies on (WMMA 16x16x16 through workgroup tiles, a, b)',
+        '[hos Presentation Thread] vk: GPU hang watch: work that finishes nothing for 30 s ends the game (gpu_hang_seconds)',
+        '[hos Presentation Thread] vk: RX_VK_CHECKPOINTS: VK_AMD_buffer_marker, a marker before each draw and dispatch (memory type 3)',
+        '[hos Presentation Thread] vk: integrated GPU or AMD RDNA 3: the Render resolution networks take the plain upscale (RX_VK_NETWORK_KEEP=all keeps them)',
+        "[hos Presentation Thread] vk: over the driver's video-memory allowance (2.5 of 2.0 GB)",
+        '[hos coop] coop: mem: commit_free=5000 ours=1 actors=2 notes=3') +
+    @(1..65 | ForEach-Object { "[hos host] frame line $_ of C:\Users\Testuser\game" }) +
+    @("[hos Presentation Thread] vk: over the driver's video-memory allowance (3.1 of 2.0 GB)", '[hos coop] coop: mem: commit_free=900 ours=1 actors=2 notes=3',
+      '[hos host] net: peer 192.168.7.8 gone', '[hos Presentation Thread] error: VK_ERROR_DEVICE_LOST (VkResult -4)')
 $dlLog = New-Log 'longshot_log.6.txt' '66666666666666666666666666666666' $dlLines
 $pend = Get-KitCrashPendingDir $game
 New-Item -ItemType Directory -Path $pend -Force | Out-Null
@@ -364,8 +372,10 @@ New-Item -ItemType Directory -Path $pend -Force | Out-Null
 $dlZip = Add-ProblemSendReport $kit 'kit: x' @($dlLog) @($game) 'Testuser' 'TESTPC-01'
 $df = if ($dlZip) { Read-ZipText $dlZip } else { @{} }
 $d1 = "$($df['crash-record-1.txt'])"; $d2 = "$($df['crash-record-2.txt'])"
-Check ($d1 -match 'device lost' -and $d1 -match 'frame line 45 ' -and $d1 -match 'frame line 7 ' -and $d1 -notmatch 'frame line 6 ' -and $d1 -match 'DEVICE_LOST') 'a device-lost record comes with the last 40 lines before it'
-Check ($d1 -match 'GPU / driver lines: 1' -and $d1 -match 'NVIDIA Test 9000, driver 999\.1') 'and the GPU and driver line'
+Check ($d1 -match 'device lost' -and $d1 -match 'frame line 65 ' -and $d1 -match 'frame line 9 ' -and $d1 -notmatch 'frame line 8 ' -and $d1 -match 'DEVICE_LOST') 'a device-lost record comes with the last 60 lines before it'
+Check ($d1 -match 'GPU / driver lines: 7' -and $d1 -match 'NVIDIA Test 9000, driver 999\.1') 'and the GPU and driver lines'
+Check ($d1 -match 'native matrix multiplies on \(WMMA' -and $d1 -match 'GPU hang watch: work' -and $d1 -match 'RX_VK_CHECKPOINTS: VK_AMD_buffer_marker' -and $d1 -match 'integrated GPU or AMD RDNA 3: the Render resolution') 'the GPU path start lines among them'
+Check ($d1 -match 'allowance \(3\.1 of' -and $d1 -notmatch 'allowance \(2\.5 of' -and $d1 -match 'commit_free=900 ' -and $d1 -notmatch 'commit_free=5000 ') 'the last allowance and memory lines, not the first'
 Check ($d1 -match 'C:\\Users\\<user>\\game' -and $d1 -notmatch 'Testuser' -and $d1 -notmatch '192\.168\.7\.8') 'masked (names, addresses)'
 Check ($d2 -notmatch 'frame line' -and $d2 -notmatch 'GPU / driver') 'another reason gets none'
 Check ((Test-ProblemSendZip $dlZip 'Testuser' 'TESTPC-01') -eq '') 'the device-lost zip passes the gate'
@@ -377,7 +387,7 @@ $ucZip = Add-ProblemSendReport $kit 'kit: x' @($dlLog) @($game) 'Testuser' 'TEST
 $uf = if ($ucZip) { Read-ZipText $ucZip } else { @{} }
 $u1 = "$($uf['crash-record-1.txt'])"
 Check (@($uf.Keys | Where-Object { $_ -like 'crash-record-*' }).Count -eq 1 -and $u1.StartsWith('unclean-20261122T120000Z.txt')) 'an unclean record with log_tail_device_lost: yes is sent; the one with no is not'
-Check ($u1 -match 'frame line 45 ' -and $u1 -match 'GPU / driver lines: 1' -and $u1 -notmatch 'Testuser' -and $u1 -notmatch '192\.168\.7\.8') 'with the log lines and the GPU line, masked'
+Check ($u1 -match 'frame line 65 ' -and $u1 -match 'GPU / driver lines: 7' -and $u1 -notmatch 'Testuser' -and $u1 -notmatch '192\.168\.7\.8') 'with the log lines and the GPU line, masked'
 Check ((Test-ProblemSendZip $ucZip 'Testuser' 'TESTPC-01') -eq '') 'its zip passes the gate'
 Check ($null -eq (Add-ProblemSendReport $kit 'kit: x' @($dlLog) @($game) 'Testuser' 'TESTPC-01')) 'and is never sent twice'
 
