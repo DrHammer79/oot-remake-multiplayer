@@ -3234,9 +3234,10 @@ TEST_CASE("form hearts: Back after a heal on the last frame keeps the heal, a mi
     REQUIRE(h.Take(FormHearts::Pair{12, 12}));
     h.Held(true);
     REQUIRE(h.Mirror(12, 4, 12, false, false).link);  // Link's word 4
-    // a potion lands on the last frame, unmirrored: Link 4 -> 8, the form still 4
-    REQUIRE(h.Back(4, false, 8, 12));
-    CHECK(*h.Back(4, false, 8, 12) == 8);
+    // a potion lands on the last frame, unmirrored: Link 4 -> 8, the form still 4: Link keeps his 8 (no write)
+    CHECK_FALSE(h.Back(4, false, 8, 12));
+    REQUIRE(h.Back(3, false, 8, 12));  // (and a hit on that frame too: 8 + 3 - 4)
+    CHECK(*h.Back(3, false, 8, 12) == 7);
 
     FormHearts f;  // the form's write not held: taken stays, the heal is still in Back's sum
     REQUIRE(f.Take(FormHearts::Pair{12, 12}));
@@ -3246,7 +3247,8 @@ TEST_CASE("form hearts: Back after a heal on the last frame keeps the heal, a mi
     f.MirrorNotHeld(false, 8);
     CHECK(f.MirrorStopped());
     CHECK_FALSE(f.Mirror(10, 4, 12, false, false).form);  // stopped
-    CHECK(*f.Back(4, false, 8, 12) == 8);
+    CHECK_FALSE(f.Back(4, false, 8, 12));                // Link keeps the heal on his own word (8)
+    CHECK(*f.Back(2, false, 8, 12) == 6);                // the form's later loss of 2 still counts
 
     FormHearts l;  // the form took it, Link's write not held: Back = the form's life
     REQUIRE(l.Take(FormHearts::Pair{12, 12}));
