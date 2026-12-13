@@ -389,6 +389,14 @@ std::string HeardLine(std::uint8_t player, bool heard, std::optional<float> dist
     return text;
 }
 
+std::string EchoLine(std::uint64_t heard, std::uint64_t sent, std::uint64_t opens) {
+    char text[112];
+    std::snprintf(text, sizeof text, "heard %llu frames, sent %llu of them (%llu opens)",
+                  static_cast<unsigned long long>(heard), static_cast<unsigned long long>(sent),
+                  static_cast<unsigned long long>(opens));
+    return text;
+}
+
 } // namespace CoopVoice
 
 #ifdef LICHII_COOP
@@ -438,6 +446,11 @@ bool g_start_failed = false;     // mic_start said no (since the last start that
 bool g_chosen_missing = false;   // the chosen microphone not listed when last looked
 std::atomic<int> g_game_mic{-1}; // SetGameMic
 std::uint32_t g_status_said = 0; // the statuses already noted in the chat (a bit each)
+// The echo count's summary when the microphone closes (design-voice-echo-cancel-0143 phase 0):
+// the counts as last said, and the lines this run (at most kEchoLines). The game thread only.
+coop::voice::Engine::Stats g_echo_said;
+int g_echo_lines = 0;
+constexpr int kEchoLines = 20;
 
 std::uint64_t SteadyUs() {
     return static_cast<std::uint64_t>(
@@ -485,6 +498,21 @@ std::uint64_t Now() {
     return g_engine.load() != nullptr && g_backend.now_us ? g_backend.now_us() : 0;
 }
 
+// With the microphone's close: what the gate sent while the others' voices
+// played here, since the last summary (none when nothing was heard).
+void LogEchoSummary(coop::voice::Engine& e) {
+    const auto s = e.stats();
+    const std::uint64_t heard = s.echo_frames - g_echo_said.echo_frames;
+    const std::uint64_t sent = s.echo_sent - g_echo_said.echo_sent;
+    const std::uint64_t opens = s.echo_opens - g_echo_said.echo_opens;
+    g_echo_said = s;
+    if (heard == 0 || g_echo_lines >= kEchoLines) {
+        return;
+    }
+    ++g_echo_lines;
+    LOG_INFO(Core, "coop: voice: echo: {}", EchoLine(heard, sent, opens));
+}
+
 void LogTest(coop::voice::Engine& e, const std::array<std::optional<float>, kMaxSpeakers + 1>& distance,
              float range_m, const char* mode) {
     const std::uint64_t now = Now();
@@ -505,6 +533,9 @@ void LogTest(coop::voice::Engine& e, const std::array<std::optional<float>, kMax
         s.unplaced != g_test_log.counts.unplaced) {
         LOG_INFO(Core, "coop: voice: test: {}: sent {} received {} decoded {} concealed {} unplaced {}", mode,
                  s.sent, s.received, s.decoded, s.concealed, s.unplaced);
+    }
+    if (s.echo_frames != g_test_log.counts.echo_frames) {
+        LOG_INFO(Core, "coop: voice: test: echo: {}", EchoLine(s.echo_frames, s.echo_sent, s.echo_opens));
     }
     g_test_log.counts = s;
 }
@@ -811,6 +842,7 @@ void Frame(const std::optional<std::array<float, 3>>& our_feet,
             g_mic_on = false;
             g_mic_open.store(false);
             g_watch.close();
+            LogEchoSummary(*e);
         }
         if (g_mic_on) {
             std::array<std::int16_t, 4800> buffer{};

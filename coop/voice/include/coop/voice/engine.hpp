@@ -119,6 +119,14 @@ class Engine {
     std::uint64_t encode_failed = 0;
     std::uint64_t decode_failed = 0;
     std::uint64_t unplaced = 0;  // frames from a player whose place is not known
+    // Open mic's echo count (design-voice-echo-cancel-0143 phase 0): our
+    // microphone frames while the others' voices played here (the echo
+    // guard's window), how many of them the gate let out, and how many
+    // times it opened on one of them. On speakers that is the others' speech
+    // sent back to them; on headphones it is our own speech over theirs.
+    std::uint64_t echo_frames = 0;
+    std::uint64_t echo_sent = 0;
+    std::uint64_t echo_opens = 0;
   };
   Stats stats() const;
 

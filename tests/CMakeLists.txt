@@ -33,6 +33,7 @@ add_executable(coop_tests
   voice/gate_test.cpp
   voice/spatial_test.cpp
   voice/engine_test.cpp
+  voice/echo_baseline_test.cpp
   host/reader_test.cpp
   host/sampler_test.cpp
   host/mirror_shield_test.cpp
