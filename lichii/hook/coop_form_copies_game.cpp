@@ -46,6 +46,7 @@
 #include "coop_objects_sync.h"
 #include "coop_puppet.h"
 #include "coop_ride.h"
+#include "coop_pvp_game.h"
 #include "coop_pvp_native_game.h"
 #include "coop_pvp_stun_game.h"
 #include "coop_spawn.h"
@@ -838,7 +839,7 @@ private:
             return done();
         }
         if (const proto::HvSettings hv = CoopHvMode::InForce();
-            hv.on && !CoopHvSide::AimAt(hv, CoopHvSideGame::SideOf(st.player), CoopHvSideGame::MySide())) {
+            hv.on && !CoopHvSide::AimAt(CoopPvp::On(), hv, CoopHvSideGame::SideOf(st.player), CoopHvSideGame::MySide())) {
             return done();
         }
         if (!fc::AimsAtUs(st.verb_now, st.foe, st.at, link_at)) {

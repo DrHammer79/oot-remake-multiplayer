@@ -3144,6 +3144,24 @@ TEST_CASE("form attack aim: fix-form-attack-direction-0141, AimFor picks lock, e
     CHECK(by == Driver::AimBy::lock);
 }
 
+TEST_CASE("form attack aim: PR 389 row 4, the nearest player is below the stick and the lock, above the facing") {
+    Pad p = LinkPad(0.0f, 0.5f);  // (stick at rest)
+    p.body_facing_yaw = 1.0f;
+    p.foe_at = std::array<float, 3>{0, 0, 3};  // due +z of the body at the origin
+    auto [yaw, by] = Driver::AimFor(p);
+    REQUIRE(yaw);
+    CHECK(*yaw == doctest::Approx(0.0f));
+    CHECK(by == Driver::AimBy::foe);
+    p.stick = 1.0f;  // the stick held: it wins over the nearest player
+    p.stick_yaw = -2.0f;
+    std::tie(yaw, by) = Driver::AimFor(p);
+    CHECK(*yaw == doctest::Approx(-2.0f));
+    CHECK(by == Driver::AimBy::stick);
+    p.lock_at = std::array<float, 3>{3, 0, 0};  // a lock-on wins over both
+    std::tie(yaw, by) = Driver::AimFor(p);
+    CHECK(by == Driver::AimBy::lock);
+}
+
 TEST_CASE("form attack aim: fix-form-attack-direction-0141, an attack is aimed along the stick and held while it plays") {
     const Kind& k = Row("CoopForm_Wolfos");
     Driver d(k);
