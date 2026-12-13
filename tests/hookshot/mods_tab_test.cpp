@@ -860,16 +860,15 @@ TEST_CASE("mods tab (kill-gate p1): Enemy forms' row is its switch, A opens its 
     const int u = RowNamed(v, "Unlock forms");
     REQUIRE(u >= 0);
     CHECK(v.rows[u].kind == RowKind::kChoice);
-    CHECK(v.rows[u].value == "All open");   // phase 1: today's behaviour
-    CHECK(unlock() == "all");
+    CHECK(v.rows[u].value == "By kills");   // phase 3: the default
+    CHECK(unlock() == "kills");
     CHECK(v.rows[RowNamed(v, "Enemy forms")].on);
     tab.Select(static_cast<std::size_t>(u));
-    tab.Press(Input::kLeft);
-    CHECK(unlock() == "kills");
-    CHECK(tab.view().rows[RowNamed(tab.view(), "Unlock forms")].value == "By kills");
     tab.Press(Input::kRight);
     CHECK(unlock() == "all");
+    CHECK(tab.view().rows[RowNamed(tab.view(), "Unlock forms")].value == "All open");
     tab.Press(Input::kLeft);
+    CHECK(unlock() == "kills");
     // in a co-op game the host's values: both rows locked, a press says so and changes nothing
     m.loader->SetHostValues(std::vector<CoopMods::SharedValue>{{CoopFormsSwitch::kId, CoopFormsSwitch::kKey, "1"},
                                                                {CoopFormsSwitch::kId, CoopFormsSwitch::kUnlockKey, "all"}});

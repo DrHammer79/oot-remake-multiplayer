@@ -51,6 +51,15 @@ void Start(CoopMods::Loader& loader, const std::function<void(const std::string&
     const CoopEnemyForms::Opener opener = CoopEnemyForms::OpenerOf(loader.Value(kId, kButtonKey));
     CoopEnemyForms::SetOpener(opener);
     say("forms button: " + std::string(CoopEnemyForms::OpenerName(opener)));
+    if (KeepAllOpen(loader.Saved(kId, kUnlockKey), loader.Saved(kId, kKey))) {
+        // (phase 3: By kills is the default now; a player who had the forms on keeps what they had: written once)
+        std::string problem;
+        if (loader.Set(kId, kUnlockKey, "all", &problem)) {
+            say("Unlock forms: you had Enemy forms on, so it stays All open (saved once; By kills is the new default)");
+        } else {
+            say("Unlock forms: could not keep All open for a player who had Enemy forms on: " + problem);
+        }
+    }
     const bool all = AllOpen(loader.Value(kId, kUnlockKey));
     CoopEnemyForms::SetAllOpen(all);
     say(std::string("Mods > Enemy forms > Unlock forms is ") + (all ? "all" : "kills") + " at the start");
