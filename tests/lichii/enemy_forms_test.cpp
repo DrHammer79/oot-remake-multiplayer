@@ -65,12 +65,12 @@ TEST_CASE("enemy forms: when built, OFF by default, the Mods tab's Enemy forms t
     CHECK(TabSwitch());
     SetTabSwitch(false);
     CHECK_FALSE(TabSwitch());
-    // design-form-kill-gate-on-0143: Unlock forms, All open until the module sets it (phase 1)
-    CHECK(AllOpenTab());
-    SetAllOpen(false);
+    // design-form-kill-gate-on-0143: Unlock forms, By kills until the module sets it (phase 3 default)
     CHECK_FALSE(AllOpenTab());
     SetAllOpen(true);
     CHECK(AllOpenTab());
+    SetAllOpen(false);
+    CHECK_FALSE(AllOpenTab());
 }
 
 TEST_CASE("enemy forms: switched off with a form on, the form ends back to Link (Leave::switch_off)") {
