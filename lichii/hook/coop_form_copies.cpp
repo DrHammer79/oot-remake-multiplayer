@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "coop_enemy_forms.h"
+#include "coop_form_swap_effect.h"  // design-form-swap-effect-0143 phase 2: SwapStep's Emit, kCoverMs
 
 namespace CoopFormCopies {
 
@@ -308,6 +309,10 @@ void Copies::Form(const proto::PlayerForm& m, std::uint64_t now_ms, std::uint64_
         return;
     }
     Player& p = players_[m.player_number];
+    if (m.on && m.epoch != p.heard_epoch) {
+        p.heard_epoch = m.epoch;  // (swap effect: a body first heard now is fresh; its repeats are not)
+        p.heard_epoch_ms = now_ms;
+    }
     // (Channel 0 is reliable and in order: the newest message is the player's state now.)
     if (!p.form || p.form->epoch != m.epoch || p.form->scene != m.scene || p.form->on != m.on) {
         // hv-night R4: a shown form followed at once by another in the same scene (a Villain's form dies into its
@@ -440,6 +445,7 @@ void Copies::Live(std::uint8_t player, std::uint32_t epoch, bool live, std::uint
         // stays hidden for kLostHoldMs, for the off (after the owner's whole death) and the spirit's form to come.
         it->second.bridge = true;
         it->second.bridge_until = now_ms + kLostHoldMs;
+        it->second.swap_lost = true;  // (swap effect: the Link shown again after this hold is quiet)
     }
     it->second.live = live;
     if (live) {
@@ -459,6 +465,62 @@ std::set<std::uint8_t> Copies::HideLinkOf() const {
     for (const auto& [number, p] : players_) {
         if ((p.wanted && p.live) || p.bridge) {
             out.insert(number);
+        }
+    }
+    return out;
+}
+
+std::vector<Copies::Swap> Copies::SwapStep(const std::optional<std::string>& scene, std::uint64_t now_ms,
+                                           bool quiet_starts, const std::set<std::uint8_t>& quiet_players) {
+    namespace sw = CoopFormSwapEffect;
+    std::vector<Swap> out;
+    for (auto& [number, p] : players_) {
+        const bool hidden = (p.wanted && p.live) || p.bridge;  // (= HideLinkOf)
+        const std::uint32_t epoch = p.wanted && p.form ? p.form->epoch : 0;
+        const bool quiet_player = quiet_players.contains(number);
+        const bool died = p.moves && p.swap_epoch != 0 && p.moves->epoch == p.swap_epoch && !p.moves->recent.empty() &&
+                          p.moves->recent.back().action.verb == CoopEnemyForms::verb::kInterruptDie;
+        const bool quiet_end = quiet_player || p.swap_lost || died || !p.form || now_ms - p.heard_ms >= kStaleMs ||
+                               (p.form->on && (!scene || p.form->scene != *scene)) ||
+                               (p.swap_epoch != 0 && p.given_up == p.swap_epoch);
+        Swap s;
+        s.player = number;
+        if (epoch != 0 && epoch != p.swap_epoch) {
+            const bool fresh = !quiet_starts && !quiet_player && p.heard_epoch == epoch &&
+                               now_ms - std::min(now_ms, p.heard_epoch_ms) <= kSwapFreshMs;
+            if (p.swap_hidden) {
+                // Their Link copy is still hidden by the last body or its bridge: their switch, one out and no in.
+                s.emit = quiet_end ? sw::Emit::none : sw::Emit::out;
+                s.quiet_end = quiet_end;
+            } else if (fresh) {
+                s.emit = sw::Emit::in;
+            }
+            p.swap_epoch = epoch;
+            p.swap_in = !p.swap_hidden && fresh;
+            p.swap_live_seen = false;
+            p.swap_asked_ms = now_ms;
+            p.swap_lost = false;
+        }
+        if (p.swap_epoch != 0 && epoch == p.swap_epoch && p.live && !p.swap_live_seen) {
+            p.swap_live_seen = true;
+            s.went_live = true;
+            s.live_after_ms = now_ms - std::min(now_ms, p.swap_asked_ms);
+            if (p.swap_in && s.emit == sw::Emit::none && s.live_after_ms > sw::kCoverMs) {
+                s.emit = sw::Emit::cover;
+            }
+        }
+        if (p.swap_hidden && !hidden && s.emit == sw::Emit::none) {
+            s.emit = quiet_end ? sw::Emit::none : sw::Emit::out;  // their Link copy shown again
+            s.quiet_end = quiet_end;
+        }
+        if (epoch == 0 && !hidden) {
+            p.swap_epoch = 0;  // (no body and the Link shown: nothing followed; a copy never live ends quietly)
+            p.swap_lost = false;
+        }
+        const bool shown_again = p.swap_hidden && !hidden;
+        p.swap_hidden = hidden;
+        if (s.emit != sw::Emit::none || s.went_live || shown_again) {
+            out.push_back(s);
         }
     }
     return out;

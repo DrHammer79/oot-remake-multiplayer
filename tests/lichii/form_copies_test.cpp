@@ -16,6 +16,7 @@
 #include "coop/protocol/codec.hpp"
 #include "coop_enemy_forms_game.h"
 #include "coop_form_copies.h"
+#include "coop_form_swap_effect.h"
 
 using namespace CoopFormCopies;
 namespace proto = coop::protocol;
@@ -1258,4 +1259,125 @@ TEST_CASE("form copies: fix-form-copy-tag-marker-0143, one line on each change o
     CHECK(from.Note(3, true));  // each player their own
     from.Forget(3);
     CHECK_FALSE(from.Note(3, false));
+}
+
+
+// design-form-swap-effect-0143 phase 2: the watcher's rule (Copies::SwapStep).
+namespace {
+using SwapEmit = CoopFormSwapEffect::Emit;
+// One frame of the game side: Plan, Live for each want (`live`: the copy is on our actor list), then SwapStep;
+// player 2's emit.
+SwapEmit SwapFrame(Copies& c, std::uint64_t t, bool live, bool quiet_starts = false,
+                   const std::set<std::uint8_t>& quiet = {}, const std::optional<std::string>& scene = kField) {
+    for (const auto& w : c.Plan(scene, kPack, t)) {
+        c.Live(w.player, w.epoch, live, t);
+    }
+    for (const auto& s : c.SwapStep(scene, t, quiet_starts, quiet)) {
+        if (s.player == 2) return s.emit;
+    }
+    return SwapEmit::none;
+}
+}  // namespace
+
+TEST_CASE("form swap effect (watcher): in at a fresh want, the swirl again at a late live, out when the Link is shown") {
+    Copies c;
+    c.Form(On(2, 1), 1000);
+    CHECK(SwapFrame(c, 1000, false) == SwapEmit::in);   // their Link copy still shown: the swirl, the copy comes
+    CHECK(SwapFrame(c, 1016, false) == SwapEmit::none);
+    CHECK(SwapFrame(c, 1100, true) == SwapEmit::none);  // live quickly: no second swirl
+    CHECK(c.HideLinkOf() == std::set<std::uint8_t>{2});
+    c.Form(Off(2, 1), 5000);
+    CHECK(SwapFrame(c, 5000, false) == SwapEmit::none);  // the off's bridge keeps the Link hidden for a next form
+    CHECK(SwapFrame(c, 5000 + Copies::kBridgeOffMs - 1, false) == SwapEmit::none);
+    CHECK(SwapFrame(c, 5000 + Copies::kBridgeOffMs, false) == SwapEmit::out);  // shown again: the swirl
+    CHECK(SwapFrame(c, 6000, false) == SwapEmit::none);
+    // A slow make: the swirl once more when the copy arrives.
+    c.Form(On(2, 2), 10000);
+    CHECK(SwapFrame(c, 10000, false) == SwapEmit::in);
+    CHECK(SwapFrame(c, 10000 + CoopFormSwapEffect::kCoverMs + 1, true) == SwapEmit::cover);
+    // A copy given up (never live): their Link copy was never hidden, nothing more.
+    Copies g;
+    g.Form(On(2, 1), 0);
+    CHECK(SwapFrame(g, 0, false) == SwapEmit::in);
+    CHECK(SwapFrame(g, Copies::kMakeMs, false) == SwapEmit::none);
+    CHECK(g.HideLinkOf().empty());
+}
+
+TEST_CASE("form swap effect (watcher): their switch is one out and no in, with or without an off between") {
+    Copies c;
+    c.Form(On(2, 1), 0);
+    CHECK(SwapFrame(c, 0, false) == SwapEmit::in);
+    CHECK(SwapFrame(c, 100, true) == SwapEmit::none);
+    // Form to form as their game says it (the last form stays on until the next is live): a new epoch at once.
+    c.Form(On(2, 2), 2000);
+    CHECK(SwapFrame(c, 2000, false) == SwapEmit::out);  // the Link copy stays hidden (the bridge): one swirl
+    CHECK(SwapFrame(c, 2900, true) == SwapEmit::none);  // the next copy: no in, no cover
+    // An off, then a next form inside the bridge.
+    c.Form(Off(2, 2), 4000);
+    CHECK(SwapFrame(c, 4000, false) == SwapEmit::none);
+    c.Form(On(2, 3), 4300);
+    CHECK(SwapFrame(c, 4300, false) == SwapEmit::out);
+    CHECK(SwapFrame(c, 5000, true) == SwapEmit::none);
+    CHECK(c.HideLinkOf() == std::set<std::uint8_t>{2});
+    c.Form(Off(2, 3), 6000);
+    SwapFrame(c, 6000, false);
+    CHECK(SwapFrame(c, 6000 + Copies::kBridgeOffMs, false) == SwapEmit::out);
+}
+
+TEST_CASE("form swap effect (watcher): quiet starts and quiet ends") {
+    // A form heard long before its want (our scene change in, a repeat): no in; its later end still shows.
+    Copies c;
+    c.Form(On(2, 1), 0);
+    CHECK(SwapFrame(c, 0, false, false, {}, std::optional<std::string>{"LonLonRanch"}) == SwapEmit::none);
+    c.Form(On(2, 1), 4000);  // (the repeat)
+    CHECK(SwapFrame(c, 4000, false) == SwapEmit::none);
+    CHECK(SwapFrame(c, 4100, true) == SwapEmit::none);
+    c.Form(Off(2, 1), 5000);
+    SwapFrame(c, 5000, false);
+    CHECK(SwapFrame(c, 5000 + Copies::kBridgeOffMs, false) == SwapEmit::out);
+    // Our session just began (a late join): no in.
+    Copies j;
+    j.Form(On(2, 1), 0);
+    CHECK(SwapFrame(j, 0, false, true) == SwapEmit::none);
+    CHECK(SwapFrame(j, 1000, true, true) == SwapEmit::none);  // (and no cover)
+    // A Heroes vs Villains Villain: no in, no out.
+    Copies v;
+    const std::set<std::uint8_t> villain{2};
+    v.Form(On(2, 1), 0);
+    CHECK(SwapFrame(v, 0, false, false, villain) == SwapEmit::none);
+    CHECK(SwapFrame(v, 100, true, false, villain) == SwapEmit::none);
+    v.Form(Off(2, 1), 1000);
+    SwapFrame(v, 1000, false, false, villain);
+    CHECK(SwapFrame(v, 1000 + Copies::kBridgeOffMs, false, false, villain) == SwapEmit::none);
+    // Their death: the newest move of that epoch is InterruptDie, then the off: quiet.
+    Copies d;
+    d.Form(On(2, 1), 0);
+    CHECK(SwapFrame(d, 0, false) == SwapEmit::in);
+    SwapFrame(d, 100, true);
+    d.Moves(proto::FormMoves{2, 1, 1, {proto::FormMove{1, Act(CoopEnemyForms::verb::kInterruptDie), ""}}});
+    d.Form(Off(2, 1), 2000);
+    SwapFrame(d, 2000, false);
+    CHECK(SwapFrame(d, 2000 + Copies::kBridgeOffMs, false) == SwapEmit::none);
+    // A live copy lost here (killed on our screen) while their form is on: its hold ends quietly.
+    Copies l;
+    l.Form(On(2, 1), 0);
+    SwapFrame(l, 0, false);
+    SwapFrame(l, 100, true);
+    CHECK(SwapFrame(l, 500, false) == SwapEmit::none);  // lost: the Link kept hidden kLostHoldMs
+    CHECK(SwapFrame(l, 500 + Copies::kLostHoldMs, false) == SwapEmit::none);
+    CHECK(l.HideLinkOf().empty());
+    // Stale (no PLAYER_FORM for kStaleMs): the copy goes, the Link is shown, quietly.
+    Copies s;
+    s.Form(On(2, 1), 0);
+    SwapFrame(s, 0, false);
+    SwapFrame(s, 100, true);
+    CHECK(SwapFrame(s, Copies::kStaleMs, false) == SwapEmit::none);
+    CHECK(s.HideLinkOf().empty());
+    // PLAYER_LEFT: forgotten, nothing.
+    Copies f;
+    f.Form(On(2, 1), 0);
+    SwapFrame(f, 0, false);
+    SwapFrame(f, 100, true);
+    f.Forget(2);
+    CHECK(SwapFrame(f, 200, false) == SwapEmit::none);
 }
