@@ -109,6 +109,14 @@ pad, so - and + together, the controller's menu button and B did nothing there. 
 behind (`pads_to_game`): the open menu's own, each input waiting until let go after the close; with the pads not this
 game's the menu sees none. The window's keys keep their focus test. The exe only: no game rebuild beyond it.
 
+**The device-lost report after the last write-back (v4, rows 957 and 1152).** `0060`: on NVIDIA a game closed in play
+with both checkpoint stages on a recording's last 'write-back of pool' marker, the GPU hung in work with no marker of its
+own (reports/rca-devlost-nvidia-writeback-0144.md). New marker kinds name it: `B` write-backs done, `F` sparse fill of
+pool, `f` late pages' fix, `E` recording end, `k` mirror make fill of pool; and the report's
+`vk: device lost: memory:` line gives the sparse binds given and done, the recording against the GPU's progress, the
+blocks waiting to be freed, the last growth and the last write-back (pool, size, whole or diff, 0036's drawn parts).
+No behaviour change. The exe only: no game rebuild beyond it.
+
 **Player status (v4 0040, v3 0085, the root of the Nayru's Love crystal on the wrong player).** The game keeps one
 PlayerStatus, and every real Player runs the game's own Player code, so another player's Player wrote our NayruTime
 (and four more members). 11 `replace` sites `coop.status.*` sit on the movk that makes each member hash just before its

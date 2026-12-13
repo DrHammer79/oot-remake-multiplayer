@@ -10,6 +10,7 @@ $scripts = Join-Path (Split-Path -Parent $PSScriptRoot) 'kit\scripts'
 . (Join-Path $scripts 'kit-paths.ps1')   # (Get-KitCrashPendingDir; problem-send.ps1 loads it itself when run)
 . (Join-Path $scripts 'problem-report.ps1')
 . (Join-Path $scripts 'problem-send.ps1')
+$script:ProblemEventReader = { param([hashtable]$Filter) @() }   # (this PC's own System log is never read here: the gap test's stand-ins)
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 
 $failed = 0
@@ -157,7 +158,7 @@ New-Item -ItemType Directory -Path $ctmp | Out-Null
 $cOld = Join-Path $ctmp 'crash-20261119T180000Z.txt'; [System.IO.File]::WriteAllText($cOld, "version: 3.0.0`r`nwhen: 2026-11-19T18:00:00Z`r`nException`r`n")
 $cNew = Join-Path $ctmp 'crash-20261210T180000Z.txt'; [System.IO.File]::WriteAllText($cNew, "version: 3.2.0`r`nException`r`n")
 $cPlain = Join-Path $ctmp 'crash-20261120T180000Z.txt'; [System.IO.File]::WriteAllText($cPlain, "Exception`r`n")
-$inst = [datetime]::SpecifyKind([datetime]'2026-12-10 00:00:00', 'Utc')
+$inst = [datetime]::SpecifyKind([datetime]'2026-12-10 00:00:00', [DateTimeKind]::Utc)
 $kv = 'kit: Squadala 0.14.1 (Longshot 3.2.0)'
 Check (-not (Test-ProblemCrashCurrent (Get-Item $cOld) $kv $inst)) 'a crash record of an older version, made before the install: not sent'
 Check (Test-ProblemCrashCurrent (Get-Item $cNew) $kv $inst) 'a record of the installed version: sent'
@@ -379,6 +380,45 @@ Check ($d1 -match 'allowance \(3\.1 of' -and $d1 -notmatch 'allowance \(2\.5 of'
 Check ($d1 -match 'C:\\Users\\<user>\\game' -and $d1 -notmatch 'Testuser' -and $d1 -notmatch '192\.168\.7\.8') 'masked (names, addresses)'
 Check ($d2 -notmatch 'frame line' -and $d2 -notmatch 'GPU / driver') 'another reason gets none'
 Check ((Test-ProblemSendZip $dlZip 'Testuser' 'TESTPC-01') -eq '') 'the device-lost zip passes the gate'
+
+# fix-devlost-writeback-gap-0144 (rows 957, 1152): the memory side's last lines among the GPU lines, and the System log's display
+# events of the 10 minutes before the record's 'when:' (4101 and nvlddmkm: time, id and source only), through a stand-in reader
+$gapLines = @('[hos Presentation Thread] vulkan: GPU: NVIDIA Test 3070, driver 999.2, VRAM 2.0 of 8.0 GB',
+        '[hos Presentation Thread] vk: sparse mirrors: unbound 600+ submissions 1 (10 MB)', '[hos Presentation Thread] vk: imports: 3 (old)',
+        '[hos Presentation Thread] vk: drawn parts: 1 (old)') +
+    @(1..70 | ForEach-Object { "[hos host] gap line $_" }) +
+    @('[hos Presentation Thread] vk: sparse mirrors: unbound 600+ submissions 45 (1040 MB)', '[hos Presentation Thread] vk: imports: 52, 19 retired given back (524 MB)',
+      '[hos Presentation Thread] vk: write-backs left out (600 submits): 12', '[hos Presentation Thread] vk: drawn parts: 4 (8 MB)',
+      '[hos Presentation Thread] error: VK_ERROR_DEVICE_LOST (VkResult -4)', '[hos Presentation Thread] vk: device lost: reading the checkpoints',
+      '[hos Presentation Thread] vk: device lost: memory: sparse binds signalled 548, done 547; recording 70123, GPU done 70121; dead blocks 45, frees waiting 3; blocks grown at the last submission 12 (recording 70123); last write-back: pool 0x2c0000000, 8101 KB, diff, drawn parts yes',
+      '[hos Presentation Thread] vk: device lost: 2 checkpoints (9000 markers set)')
+$gapLog = New-Log 'longshot_log.8.txt' '88888888888888888888888888888888' $gapLines
+$script:evAsked = @()
+$script:ProblemEventReader = { param([hashtable]$Filter)
+    $script:evAsked += ,$Filter
+    $mk = { param($t, $id, $src) [pscustomobject]@{ TimeCreated = ([datetime]::SpecifyKind([datetime]$t, [DateTimeKind]::Utc)).ToLocalTime(); Id = $id; ProviderName = $src } }
+    if ($Filter.Id -eq 4101) { @((& $mk '2026-12-12T09:58:30' 4101 'Display'), (& $mk '2026-12-12T09:58:30' 4101 'Display')) }
+    elseif ($Filter.ProviderName -eq 'nvlddmkm') { @((& $mk '2026-12-12T09:58:29' 153 'nvlddmkm')) }
+}
+[System.IO.File]::WriteAllText((Join-Path $pend 'crash-20261212T100100Z.txt'), "when: 2026-12-12T10:00:00Z`r`nreason: device lost`r`nrun_id: 88888888888888888888888888888888`r`n")
+$gl = Get-ProblemDevLostLines (Join-Path $pend 'crash-20261212T100100Z.txt') @($gapLog)
+$gj = @($gl.Gpu) -join "`n"
+Check ($gj -match 'unbound 600\+ submissions 45 ' -and $gj -notmatch 'submissions 1 \(' -and $gj -match 'imports: 52' -and $gj -notmatch 'imports: 3 ' -and
+       $gj -match 'write-backs left out \(600' -and $gj -match 'drawn parts: 4 ' -and $gj -notmatch 'drawn parts: 1 ' -and $gj -match 'device lost: memory: sparse binds signalled 548') 'gap: the last sparse mirrors, imports, write-backs left out, drawn parts and memory lines among the GPU lines'
+Check (@($gl.Tail).Count -eq 61 -and $gl.Tail[-1] -match 'checkpoints \(9000') 'gap: 60 lines before the last device-lost line'
+Check (@($gl.Events).Count -eq 2 -and $gl.Events[0] -eq '20261212T095829Z event 153 nvlddmkm' -and $gl.Events[1] -eq '20261212T095830Z event 4101 Display') 'gap: the display events, once each, in time order, time id and source only'
+Check (@($script:evAsked).Count -eq 2 -and @($script:evAsked | Where-Object { $_.LogName -eq 'System' -and
+        ([datetime]$_.EndTime).ToUniversalTime() -eq [datetime]::new(2026, 12, 12, 10, 0, 0, [DateTimeKind]::Utc) -and
+        ([datetime]$_.StartTime).ToUniversalTime() -eq [datetime]::new(2026, 12, 12, 9, 50, 0, [DateTimeKind]::Utc) }).Count -eq 2) 'gap: the System log, the 10 minutes before the record''s when'
+$script:ProblemEventReader = { param([hashtable]$Filter) throw 'no such source' }
+Check (@((Get-ProblemDevLostLines (Join-Path $pend 'crash-20261212T100100Z.txt') @($gapLog)).Events).Count -eq 0) 'gap: no events readable: none, no error'
+$script:ProblemEventReader = { param([hashtable]$Filter) if ($Filter.Id -eq 4101) { [pscustomobject]@{ TimeCreated = [datetime]::new(2026, 12, 12, 9, 59, 0, [DateTimeKind]::Utc).ToLocalTime(); Id = 4101; ProviderName = 'Display' } } }
+$gZip = Add-ProblemSendReport $kit 'kit: x' @($gapLog) @($game) 'Testuser' 'TESTPC-01'
+$gf = if ($gZip) { Read-ZipText $gZip } else { @{} }
+$g1 = "$(@($gf.Keys | Where-Object { $_ -like 'crash-record-*' } | ForEach-Object { $gf[$_] }) -join "`n")"
+Check ($g1 -match 'Windows display events \(4101, nvlddmkm\) in the 10 minutes before it: 1' -and $g1 -match '20261212T095900Z event 4101 Display') 'gap: the events go in the crash record'
+Check ($gZip -and (Test-ProblemSendZip $gZip 'Testuser' 'TESTPC-01') -eq '') 'gap: its zip passes the gate'
+$script:ProblemEventReader = { param([hashtable]$Filter) @() }
 
 # tooling-devlost-send-0141: an unclean-*.txt record with 'log_tail_device_lost: yes' is sent like a crash record (once); any other is not
 [System.IO.File]::WriteAllText((Join-Path $pend 'unclean-20261122T120000Z.txt'), "reason: ended without a clean exit`r`nrun_id: 66666666666666666666666666666666`r`nlog_tail_device_lost: yes`r`n")
