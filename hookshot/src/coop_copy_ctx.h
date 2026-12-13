@@ -24,6 +24,7 @@
 #include <string_view>
 #include <vector>
 
+#include "coop_copy_feel.h"
 #include "hos_coop_copy_ctx.h"
 
 namespace CoopCopyCtx {
@@ -81,10 +82,13 @@ public:
     std::optional<Note> Now(const void* ctx);
     // A save setter (wrap id, registers) on `ctx`: counted when in a note; a key not seen before comes back once.
     std::optional<NewKey> Write(std::uint32_t id, const std::uint64_t* x, const void* ctx);
+    // A feel request (wrap id of hos_coop_copy_feel.h, registers) on `ctx` (design-copy-feel-guards-0142 phase 1):
+    // counted when in a note; a caller not seen before (for this request and kind) comes back once.
+    std::optional<CoopCopyFeel::NewCaller> Feel(std::uint32_t id, const std::uint64_t* x, const void* ctx);
     // A per-site guard said "another player's" (kind bits) for `actor` on `ctx` (N8).
     void Site(std::uint32_t site, std::uint32_t kind, std::uint64_t actor, const void* ctx);
     // Once a frame (the calc thread): marks notes untouched for kStaleFrames frames stale; the per-60 s lines when
-    // `now_ms` reached the next one and anything happened (none otherwise).
+    // `now_ms` reached the next one and anything happened (none otherwise; the feel line when its totals changed).
     std::vector<std::string> OnFrame(std::uint64_t now_ms);
 
     std::uint32_t Open() { return Word(words_.open).load(std::memory_order_relaxed); }
@@ -101,6 +105,7 @@ public:
     };
     // Totals since the start (the per-60 s lines say the last 60 s' share; the site table says totals).
     Counts Totals();
+    CoopCopyFeel::Totals FeelTotals() const { return feel_.Now(); }
 
 private:
     struct Entry {
@@ -116,6 +121,9 @@ private:
         std::array<Entry, kDepth> e{};
     };
     Slot* Find(const void* ctx);
+    // The innermost open note of `ctx` for a call made in it (touches the slot; frees a slot whose stale notes the
+    // touch dropped, as Leave does, or "open" never falls).
+    std::optional<Entry> Inner(const void* ctx);
     Slot* Claim(const void* ctx);
     void Touch(Slot& s);       // drops a stale slot's notes (counted)
     void Release(Slot& s);     // depth 0: the slot is free again
@@ -130,6 +138,8 @@ private:
     std::atomic<std::uint64_t> keys_n_{0}, keys_full_{0}, leaks_{0}, stale_n_{0}, full_{0}, deep_{0}, updates_n_{0};
     std::array<std::array<std::array<std::atomic<std::uint64_t>, 2>, kKinds>, kSites> sites_{};
     Counts last_{};             // totals at the last line (OnFrame's thread only)
+    CoopCopyFeel::Counters feel_;
+    CoopCopyFeel::Totals feel_last_{};   // feel totals at the last feel line (OnFrame's thread only)
     std::uint64_t next_line_ms_ = 0;
 };
 
