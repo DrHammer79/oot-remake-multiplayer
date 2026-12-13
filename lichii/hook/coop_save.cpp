@@ -1200,10 +1200,12 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
     case save::Assembler::Result::refused:
         LOG_WARNING(Core, "coop: save: a save part refused (from player {}, transfer {}, part {} of {})",
                     part->player_number, part->transfer_id, part->index + 1, part->count);
+        save::note_dropped(g_guest);   // (nothing kept: asked again as if nothing came, save::reask_due)
         return;
     case save::Assembler::Result::bad_crc:
-        LOG_WARNING(Core, "coop: save: the host's save (transfer {}) came damaged (CRC); waiting for "
-                          "the next one", part->transfer_id);
+        LOG_WARNING(Core, "coop: save: the host's save (transfer {}) came damaged (CRC); asking again in {} s",
+                    part->transfer_id, save::kGuestReaskUs / 1'000'000);
+        save::note_dropped(g_guest);   // (asked again, save::reask_due; the host's round sends after its next save)
         g_lines.on_failed();
         Say("The host's save came damaged; it is sent again after the host's next save.");
         return;
@@ -1379,16 +1381,23 @@ void OnFrame(coop::net::Client& client, bool host_reset, bool host_kept) {
         if (want && (!g_guest.asked || save::reask_due(g_guest, now))) {
             const bool again = g_guest.asked;
             const bool stalled = g_guest.assembler.received() != 0;
+            const bool dropped = again && g_guest.dropped;
             if (client.send(proto::Message{proto::SaveAsk{}})) {
                 g_guest.asked = true;
                 g_guest.asked_us = now;
+                g_guest.dropped = false;   // (said below; a later drop is noted again)
                 g_lines.on_asked(now);   // (the first ask starts kWaiting's clock)
                 ++g_guest.asks;
-                LOG_INFO(Core, "coop: save: asked the host (player {}) for its save{}", client.host_number(),
-                         again ? fmt::format(" again ({} in {} s; ask {} of {})",
-                                             stalled ? "the transfer stopped: no part" : "nothing came",
-                                             save::kGuestReaskUs / 1'000'000, g_guest.asks, save::kGuestMaxAsks)
-                               : std::string());
+                if (dropped) {
+                    LOG_INFO(Core, "coop: save: asked again after a damaged transfer (transfer {}; ask {} of {})",
+                             g_guest.transfer, g_guest.asks, save::kGuestMaxAsks);
+                } else {
+                    LOG_INFO(Core, "coop: save: asked the host (player {}) for its save{}", client.host_number(),
+                             again ? fmt::format(" again ({} in {} s; ask {} of {})",
+                                                 stalled ? "the transfer stopped: no part" : "nothing came",
+                                                 save::kGuestReaskUs / 1'000'000, g_guest.asks, save::kGuestMaxAsks)
+                                   : std::string());
+                }
             }
         } else if (want && save::give_up_due(g_guest, now)) {
             // The last ask got nothing whole either: stop waiting, so a later own load is not "too early".
