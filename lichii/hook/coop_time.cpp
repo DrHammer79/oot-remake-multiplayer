@@ -331,9 +331,10 @@ struct Glue {
     bool LiftGate(Core::System& system, std::uint64_t main) {
         CoopHook::EmulatorMemory memory(system.ApplicationMemory(), main);
         coop::host::GameFlags flags(memory);
-        const auto arrive = flags.get_bool(kGateArriveFlag);
-        const auto adult = flags.get_bool(kGateAdultFlag);
-        if (ClockGateOpen(arrive, adult)) {
+        const auto arrive = flags.get_bool(kArrivedFlag);
+        const auto adult = flags.get_bool(kFirstNightFlag);
+        // The Deku Tree quest at Ready opens the gate whatever the flags say (ClockGateHolds): no save flag written.
+        if (ClockGateOpen(arrive, adult) || flags.get_enum(kDekuQuest) == std::optional<std::uint32_t>(kQuestReady)) {
             gate_lift_logged = false;
             return true;
         }
@@ -343,10 +344,10 @@ struct Glue {
                      arrive ? static_cast<int>(*arrive) : -1, adult ? static_cast<int>(*adult) : -1);
         }
         if (arrive == std::optional<bool>(false)) {
-            coop::host::GameFlags::set_bool(memory, kGateArriveFlag, true);
+            coop::host::GameFlags::set_bool(memory, kArrivedFlag, true);
         }
         if (adult == std::optional<bool>(true)) {
-            coop::host::GameFlags::set_bool(memory, kGateAdultFlag, false);
+            coop::host::GameFlags::set_bool(memory, kFirstNightFlag, false);
         }
         return false;
     }

@@ -107,7 +107,17 @@ std::optional<std::uint32_t> Sync::Tick(std::optional<std::uint32_t> now, bool h
         last_.reset();  // a load: the next read is no jump
         running_since_.reset();
         stood_since_.reset();
-        return std::nullopt;  // issue 385: the inbox waits for the next read (a jump is sent once)
+        // Issue 385: a jump waits for the next read (it is sent once). Only the newest jump is kept: plain words come
+        // again every second, and a full inbox (256) would keep the oldest and drop the newest words.
+        std::lock_guard lock(inbox_mutex_);
+        std::optional<proto::TimeOfDay> jump;
+        for (const auto& t : inbox_) {
+            if ((t.flags & proto::time_of_day::test_gate) != 0) test_gate_heard_ = true;
+            if ((t.flags & proto::time_of_day::jump) != 0) jump = t;
+        }
+        inbox_.clear();
+        if (jump) inbox_.push_back(*jump);
+        return std::nullopt;
     }
     std::vector<proto::TimeOfDay> inbox;
     {
@@ -220,7 +230,9 @@ std::optional<std::uint32_t> Sync::Tick(std::optional<std::uint32_t> now, bool h
         if ((t.flags & proto::time_of_day::jump) != 0) {
             // A held host's clock cannot move. A guest whose host's last word was held skips a jump too (issue 399:
             // with 3+ players another guest's Sun's Song would cost it a time change now and a set back later).
-            if (off > kDriftSeconds && !held_) {
+            // Issue 385 (PR #385 on clock-gate): a play-test settime's jump (test gate) is taken even when held: the
+            // gate is opened for it (coop_time.cpp, LiftGate), so the guest's settime reaches a host whose gate held.
+            if (off > kDriftSeconds && (!held_ || (t.flags & proto::time_of_day::test_gate) != 0)) {
                 target = t.seconds;
             }
             continue;
