@@ -3767,6 +3767,8 @@ std::uint64_t ToTitleStep(int phase) {
     }
     if (hold) {
         if (now > look) g_to_title_held_ms += now - look;
+        // (Title Screen pressed and held: the question's 3 s is not used up by the hold either)
+        if (phase == 2 && now > look) g_to_title_phase_ms += now - look;
         g_tap = 0, g_tap_until = 0, g_tap_next = 0;
         return kNoStep;   // (g_to_title kept: the player's pad this read)
     }

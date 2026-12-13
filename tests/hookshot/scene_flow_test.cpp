@@ -16,6 +16,14 @@ TEST_CASE("scene flow: a map change is underway while the scene loads or an even
     CHECK(MapChangeUnderway(Flow{true, true}));
 }
 
+TEST_CASE("scene flow: an event's map change counts for kEventWaitMaxMs at most (a stale ChangeBancOnEvent holds nothing)") {
+    CHECK_FALSE(EventWaitCounts(false, 0));
+    CHECK(EventWaitCounts(true, 0));
+    CHECK(EventWaitCounts(true, kEventWaitMaxMs - 1));
+    CHECK_FALSE(EventWaitCounts(true, kEventWaitMaxMs));
+    CHECK_FALSE(EventWaitCounts(true, 600000));
+}
+
 TEST_CASE("scene flow: (A) our to-title drive waits only while a map change is underway") {
     CHECK(ToTitleWaits(true));
     CHECK_FALSE(ToTitleWaits(false));

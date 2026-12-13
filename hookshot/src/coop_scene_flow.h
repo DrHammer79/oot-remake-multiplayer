@@ -9,7 +9,7 @@
 // the pause menu, then the question's Title Screen), and (B) in a session the world runs under the menu
 // (CoopPauseWorld::WorldRuns), so a map change of the game's own can be waiting under it while the player picks System's
 // Title Screen or Load. So while a map change is underway (the game's Sequence_IsLoadingBanc, or an event's map change
-// waiting for its load: Sequence_ControlInEvent == ChangeBancOnEvent, as coop_teleport_game.cpp reads it), (A) holds its
+// waiting for its load: Sequence_ControlInEvent == ChangeBancOnEvent, docs/scenes.md, for kEventWaitMaxMs), (A) holds its
 // taps and its answer, and (B) keeps the player's A on System's buttons and its question from the game until the load
 // has run (solo: WorldRuns is false, nothing changes). The twin of RefuseMapChangeUnderMenu: once our drive pressed Title
 // Screen, no map change event of ours (Dm_SY_BancChangeGo: a respawn, /teleport, an arrival retry) is started.
@@ -27,6 +27,12 @@ struct Flow {
     bool event_load_waits = false;   // Sequence_ControlInEvent == ChangeBancOnEvent: an event asked its map change's load
 };
 constexpr bool MapChangeUnderway(Flow f) { return f.loading || f.event_load_waits; }
+// An event's map change counts as underway this long at most. Sequence_ControlInEvent is the game's enum, never seen
+// going back to Idle in a run (docs/scenes.md "Run (integrate-p10-2)": a loading zone left it Idle throughout), so a
+// ChangeBancOnEvent left standing must not hold the way to the title or System's A for good; past this the game patch
+// is what covers the step. Sequence_IsLoadingBanc (the game's own load, read as CoopStuckLoad does) has no such cap.
+inline constexpr std::int64_t kEventWaitMaxMs = 10000;
+constexpr bool EventWaitCounts(bool waits, std::int64_t waited_ms) { return waits && waited_ms < kEventWaitMaxMs; }
 
 // (A) our to-title drive: no tap and no answer to the title question while a map change is underway.
 constexpr bool ToTitleWaits(bool underway) { return underway; }
