@@ -788,6 +788,9 @@ private:
     bool VariantSwitch(std::int32_t verb, std::string_view variant) const;
     std::optional<Play> playing_;
     std::optional<Ended> ended_;
+    // fix-form-drift-rest-0144 r2: the verb of the move our runner ended last, while the slot still holds it (the Wait
+    // asked at the end takes it a frame later): Step's stop goes out on those frames too (rest_verb).
+    std::optional<std::int32_t> end_verb_;
     bool carry_asked_ = false;  // R1 (1): AskedCarryOn
     std::int32_t slot_verb_ = 0;        // design-owner5c-u8 (3): the slot's last TAKEN ask (0: none this form) ...
     std::string_view slot_variant_{};   // ... and its variation
@@ -847,37 +850,63 @@ private:
 };
 
 // fix-form-drift-rest-0144 (rows 1131 1138 1139; was the game file's private Drift, design-forms-0433 F4): the body
-// moving with no stick and no move (log only: "form loco: DRIFT"). Stepped once a frame with whether the form is busy
-// (the stick held, a move playing, a world verb in the slot (a hit reaction, Fall, Land), the form just made or put
-// by a place move, a step over the body-speed jump), its ground speed (m/s) and its height change this frame (m).
-// The game's own motion is not a drift: a busy frame or a height change over kAirDyM (in the air, a hop's landing)
-// starts a settle window, and only frames after kSettleFrames quiet ones count (a walk's own stop, a move's or a
-// knock-back's tail, the body pushed clear of what it was made in). True ONCE when the body has gone over kSpeed for
-// kFrames counted frames in a row.
+// moving with no stick and no move (log only: "form loco: DRIFT"). Stepped once a frame with what kept the form busy
+// this frame (DriftBusy::none: nothing) and its ground speed (m/s). True ONCE when the body has gone over kSpeed for
+// kFrames frames in a row with nothing busy (again after it stops).
+// Round 2 (review-fix-form-drift-rest-0144): no settle window hides a run any more. Only the game's own motion is
+// busy: the stick, a move, a world verb in the slot (a hit reaction, Fall, Land), the frame the body was made or put
+// (its speed sample spans the jump) and the air (Air: going down or up steeper than any walkable slope). A move's
+// tail, a push after a swap-in and a slope slide all count; the line says what was busy last and how many quiet
+// frames passed before the run (since(), after()), so a log tells a tail from a slide.
+enum class DriftBusy : std::uint8_t { none, stick, move, world, made, place, air };
+inline const char* DriftBusyName(DriftBusy b) {
+    switch (b) {
+        case DriftBusy::none: return "none";
+        case DriftBusy::stick: return "stick";
+        case DriftBusy::move: return "move";
+        case DriftBusy::world: return "world verb";
+        case DriftBusy::made: return "made";
+        case DriftBusy::place: return "place";
+        case DriftBusy::air: return "air";
+    }
+    return "?";
+}
 class Drift {
 public:
-    static constexpr float kSpeed = 0.15f;              // m/s (design-forms-487 R1 (7))
-    static constexpr std::uint64_t kFrames = 10;        // in a row, after the settle window
-    static constexpr std::uint64_t kSettleFrames = 20;  // quiet frames that never count (about 1/3 s)
-    static constexpr float kAirDyM = 0.005f;            // a frame's height change over this: in the air / landing
+    static constexpr float kSpeed = 0.15f;        // m/s (design-forms-487 R1 (7))
+    static constexpr std::uint64_t kFrames = 10;  // in a row
+    // Air: the height change over this frame's step is steeper than kSlopeTan (tan 50 degrees: steeper than any slope
+    // a walker stands on) AND its vertical speed is over kAirMps (so a still body's few-mm noise is never air). A
+    // slide down a walkable slope is never air, whatever its speed (round 1's |dy| > 5 mm hid every fast slope slide).
+    static constexpr float kSlopeTan = 1.19f;
+    static constexpr float kAirMps = 0.3f;
     std::uint64_t run = 0;
     bool said = false;  // once per drift (again after it stops)
-    void Reset() {
-        run = 0;
-        said = false;
-        quiet_ = 0;
+    void Reset() { *this = Drift{}; }
+    // dy_m: the height change this frame; step_m: the flat distance this frame; dt_s: the frame's time (s, > 0).
+    // A value that is not a number: not known still = air.
+    static bool Air(float dy_m, float step_m, float dt_s) {
+        if (!std::isfinite(dy_m) || !std::isfinite(step_m) || !(dt_s > 0.0f)) return true;
+        const float up = std::fabs(dy_m);
+        return up / dt_s > kAirMps && up > step_m * kSlopeTan;
     }
-    static bool Air(float dy_m) { return !(std::fabs(dy_m) <= kAirDyM); }  // (not a number: not known still)
-    bool Step(bool busy, float speed_mps, float dy_m) {
-        if (busy || Air(dy_m)) {
-            Reset();
-            return false;
-        }
-        ++quiet_;
-        if (quiet_ <= kSettleFrames || !(speed_mps > kSpeed)) {
+    bool Step(DriftBusy busy, float speed_mps) {
+        if (busy != DriftBusy::none) {
+            last_busy_ = busy;
+            quiet_ = 0;
             run = 0;
             said = false;
             return false;
+        }
+        ++quiet_;
+        if (!(speed_mps > kSpeed)) {
+            run = 0;
+            said = false;
+            return false;
+        }
+        if (run == 0) {
+            since_ = quiet_ - 1;  // (quiet frames before this run's first)
+            after_ = last_busy_;
         }
         ++run;
         if (run >= kFrames && !said) {
@@ -886,9 +915,15 @@ public:
         }
         return false;
     }
+    // This run: the busy kind before it and the quiet frames between that and its first frame.
+    DriftBusy after() const { return after_; }
+    std::uint64_t since() const { return since_; }
 
 private:
     std::uint64_t quiet_ = 0;
+    DriftBusy last_busy_ = DriftBusy::made;  // (a new form's first frames)
+    DriftBusy after_ = DriftBusy::made;
+    std::uint64_t since_ = 0;
 };
 
 // fix-form-drift-rest-0144: the DRIFT line's cause guess from its readings (log only). slope: the body's height

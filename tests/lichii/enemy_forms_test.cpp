@@ -3867,50 +3867,108 @@ TEST_CASE("form swap effect: Torch Slug, Gibdo and Lizalfos rise with their own 
     CHECK(rising == 10);  // the 7 before and these 3 (design 4.4)
 }
 
-TEST_CASE("fix-form-drift-rest-0144: the game's own motion never makes a DRIFT line, a glide past the settle window does") {
+TEST_CASE("fix-form-drift-rest-0144 r2: only the game's own motion is busy, a tail, a swap-in push and a slope slide count") {
+    using B = DriftBusy;
     {
-        // A body just made (busy one frame) pushed clear at 4.39 m/s for 11 frames, then the stick (row 1139's
-        // LikeLike / Big Octo shape): inside the settle window, no line.
+        // A body just made, then pushed at 4.39 m/s with nothing busy (row 1139's LikeLike / Big Octo shape): a line
+        // on its 10th frame, saying it came 0 frames after "made" (no window hides it any more).
         Drift d;
-        CHECK_FALSE(d.Step(true, 0.0f, 0.0f));
-        for (int i = 0; i < 11; ++i) CHECK_FALSE(d.Step(false, 4.39f, 0.0f));
-        CHECK_FALSE(d.Step(true, 4.39f, 0.0f));
-        CHECK(d.run == 0);
-    }
-    {
-        // A walk's own stop: 13 frames at 0.46 m/s after the stick is let go (row 1139 'ended by: slow' x4): no line.
-        Drift d;
-        CHECK_FALSE(d.Step(true, 0.5f, 0.0f));
-        for (int i = 0; i < 13; ++i) CHECK_FALSE(d.Step(false, 0.46f, 0.0f));
-        for (int i = 0; i < 100; ++i) CHECK_FALSE(d.Step(false, 0.0f, 0.0f));
-    }
-    {
-        // A Tektite's hop: the height changes each frame (in the air / landing): never counted, and its landing
-        // slide starts the settle window again (row 1138, dy 0.16 m).
-        Drift d;
-        for (int i = 0; i < 40; ++i) CHECK_FALSE(d.Step(false, 0.5f, 0.016f));
-        for (int i = 0; i < 15; ++i) CHECK_FALSE(d.Step(false, 0.18f, 0.0f));
-        CHECK_FALSE(d.Step(false, 0.18f, std::nanf("")));  // (no height known: not still)
-        CHECK(d.run == 0);
-    }
-    {
-        // A real glide (row 488's shape): 0.4 m/s with nothing playing. Counted from the 21st quiet frame: the line
-        // on the 30th, once; again after it stopped and goes on again.
-        Drift d;
-        CHECK_FALSE(d.Step(true, 0.0f, 0.0f));
+        CHECK_FALSE(d.Step(B::made, 0.0f));
         int said_at = 0;
-        for (int f = 1; f <= 80; ++f) {
-            if (d.Step(false, 0.4f, 0.001f)) {
-                CHECK(said_at == 0);
-                said_at = f;
-            }
+        for (int f = 1; f <= 11; ++f) {
+            if (d.Step(B::none, 4.39f)) said_at = f;
         }
-        CHECK(said_at == static_cast<int>(Drift::kSettleFrames + Drift::kFrames));
-        CHECK_FALSE(d.Step(false, 0.0f, 0.0f));  // stopped: no wait again (still quiet)
+        CHECK(said_at == static_cast<int>(Drift::kFrames));
+        CHECK(d.after() == B::made);
+        CHECK(d.since() == 0);
+        CHECK_FALSE(d.Step(B::stick, 4.39f));  // (ended by the stick)
+        CHECK(d.run == 0);
         CHECK_FALSE(d.said);
-        for (std::uint64_t i = 1; i < Drift::kFrames; ++i) CHECK_FALSE(d.Step(false, 0.4f, 0.0f));
-        CHECK(d.Step(false, 0.4f, 0.0f));
     }
+    {
+        // A move's tail (row 1131's Dinolfos): 3 quiet slow frames after the move, then 10 over kSpeed: said, "after
+        // move 3f".
+        Drift d;
+        CHECK_FALSE(d.Step(B::move, 3.0f));
+        for (int i = 0; i < 3; ++i) CHECK_FALSE(d.Step(B::none, 0.1f));
+        for (std::uint64_t i = 1; i < Drift::kFrames; ++i) CHECK_FALSE(d.Step(B::none, 0.5f));
+        CHECK(d.Step(B::none, 0.17f));
+        CHECK(d.after() == B::move);
+        CHECK(d.since() == 3);
+        CHECK_FALSE(d.Step(B::none, 0.17f));  // once a run
+        CHECK_FALSE(d.Step(B::none, 0.0f));   // stopped: said again after the next 10
+        for (std::uint64_t i = 1; i < Drift::kFrames; ++i) CHECK_FALSE(d.Step(B::none, 0.4f));
+        CHECK(d.Step(B::none, 0.4f));
+        CHECK(d.since() == 15);  // (quiet since the move: 3 slow + 11 of the first run + 1 still)
+    }
+    {
+        // The air and a world verb (a hit's reaction, Fall, Land) never count, however long; Reset is a new form.
+        Drift d;
+        for (int i = 0; i < 40; ++i) CHECK_FALSE(d.Step(B::air, 2.0f));
+        for (int i = 0; i < 40; ++i) CHECK_FALSE(d.Step(B::world, 4.0f));
+        CHECK(d.run == 0);
+        d.Reset();
+        CHECK(d.after() == B::made);
+        CHECK(std::string(DriftBusyName(B::world)) == "world verb");
+    }
+}
+
+TEST_CASE("fix-form-drift-rest-0144 r2: Drift::Air is the air by the frame's own step, never a walkable slope") {
+    constexpr float kDt = 1.0f / 60.0f;
+    // Round 1's proxy (|dy| > 5 mm a sample) hid a fast slope slide; a 4.4 m/s slide down 10 degrees is not air.
+    const float step = 4.4f * kDt;
+    CHECK_FALSE(Drift::Air(-step * std::tan(10.0f * 3.14159265f / 180.0f), step, kDt));
+    // Down 45 degrees (a steep ramp still walked) at any speed: not air. A 250 ms sample of a slow slide: not air.
+    CHECK_FALSE(Drift::Air(-0.05f, 0.05f, kDt));
+    CHECK_FALSE(Drift::Air(-0.02f, 0.10f, 0.25f));
+    // A still body's noise: not air.
+    CHECK_FALSE(Drift::Air(0.004f, 0.0f, kDt));
+    // A hop's fall / landing (row 1138, 0.16 m in 11 frames at 0.18 m/s): air. Straight up or down: air.
+    CHECK(Drift::Air(-0.16f / 11.0f, 0.18f * kDt, kDt));
+    CHECK(Drift::Air(0.05f, 0.0f, kDt));
+    // Not known: air (not still).
+    CHECK(Drift::Air(std::nanf(""), 0.0f, kDt));
+    CHECK(Drift::Air(0.0f, 0.0f, 0.0f));
+}
+
+TEST_CASE("fix-form-drift-rest-0144 r2: the stop goes out on the frame a move ends while the slot still holds it") {
+    namespace fd = CoopFormDrive;
+    const Kind& k = Row("CoopForm_Stalfos");
+    Driver d(k);
+    Pad a = LinkPad(0.0f);
+    a.body_facing_yaw = 0.0f;
+    a.attack = true;
+    auto m = d.Step(a, 1, Slot{verb::kWait, false});
+    REQUIRE(m);
+    REQUIRE(m->verb == k.attack.verb);
+    d.Answer(true, 1);
+    a.attack = false;
+    // While it plays: busy, no call. The frame it ends (by its count here) the slot still holds the move's verb:
+    // Wait is asked and the stop goes out with it (round 1: no call on that frame, the lunge left on the mover).
+    std::uint64_t f = 2;
+    for (; f < 2000 && d.Playing(); ++f) {
+        const auto w = d.Step(a, f, Slot{k.attack.verb, false});
+        if (d.Playing()) {
+            CHECK(d.Drive().want == fd::Want::none);
+        } else {
+            REQUIRE(w);
+            CHECK(w->verb == verb::kWait);
+            CHECK(d.Drive().want == fd::Want::stop);
+        }
+        if (w) d.Answer(true, f);
+    }
+    CHECK_FALSE(d.Playing());
+    // The Wait ask still not in the slot the next frame: the stop again.
+    d.Step(a, f++, Slot{k.attack.verb, false});
+    CHECK(d.Drive().want == fd::Want::stop);
+    // In the slot: the stop as before. A world verb: nothing.
+    d.Step(a, f++, Slot{verb::kWait, false});
+    CHECK(d.Drive().want == fd::Want::stop);
+    d.Step(a, f++, Slot{verb::kWait, true});
+    CHECK(d.Drive().want == fd::Want::none);
+    // Once the slot left the move's verb, that verb back in the slot is not ours to stop.
+    d.Step(a, f++, Slot{k.attack.verb, false});
+    CHECK(d.Drive().want == fd::Want::none);
 }
 
 TEST_CASE("fix-form-drift-rest-0144: the DRIFT line's cause guess from the logged readings") {
