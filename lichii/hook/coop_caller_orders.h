@@ -60,13 +60,14 @@ inline constexpr int kHvGame = 83;        // Heroes vs Villains step 3: the poss
 inline constexpr int kSwordEquip = 85;    // fix-chest-item-not-shared-0143: another player's Kokiri Sword equipped (coop_hook.cpp)
 inline constexpr int kHvSpirit = 84;      // Heroes vs Villains step 3: a spirit's hide, flight and unseen (coop_hv_spirit_game.h)
 inline constexpr int kRogueEffects = 86;  // Trial of Courage P0a: the Effect Runner's fires, after the spawn copies (coop_rogue_effects_game.h)
+inline constexpr int kFormSwapEffect = 87;  // design-form-swap-effect-0143: the swap swirl + sound on our Link (coop_form_swap_effect.h)
 
 inline constexpr std::array kAll{kSpawn,     kShotReflect, kFairy,       kMover,     kDrops,   kGrass,        kTime,
                                  kSwitchStand, kBrainState, kBossTable, kBossOrders, kLiftRide,    kDbnoBody,  kSwitchShare, kBossRooms, kBossShots, kBossShooter, kEventResult, kEyeSwitch,
                                  kLiveEvents, kTeleportEvent, kScrubs, kCounters, kStory,      kHorseCall, kOcarinaEquip, kPvpShield,
                                  kTestDress, kKeptShield, kLifeGauge, kEmote, kEnemyForms, kFormCopies, kPvpBlade,
                                  kHeldGravity, kLiftHeldStill, kPvpStun, kHookState, kFormScream, kHvProbe, kHvGame, kHvSpirit, kSwordEquip,
-                                 kRogueEffects};
+                                 kRogueEffects, kFormSwapEffect};
 
 constexpr bool Unique() {
     for (std::size_t i = 0; i < kAll.size(); ++i) {

@@ -45,6 +45,7 @@
 #include "coop_form_copies_game.h"
 #include "coop_form_copies.h"        // IsScreamAsk
 #include "coop_form_scream_game.h"  // fix-redead-ability-effects-0141: our scream on real enemies
+#include "coop_form_swap_effect.h"  // design-form-swap-effect-0143: the swap swirl + sound on our Link
 #include "coop_form_grab.h"
 #include "coop_pvp_native.h"  // row 4: ActorLink::Set, the actor id
 #include "coop_pvp_game.h"    // PR 389 review: CoopPvp::On, a form aims at another player only with PvP or H&V
@@ -2238,6 +2239,14 @@ void UseCaller() {
             return CoopFormScream::Next(guest, after_call, result, now_ms,
                                         TheShared().main_base.load(std::memory_order_acquire));
         });
+        // design-form-swap-effect-0143: the swap swirl + sound on our Link (solo too); asks nothing without a swap.
+        CoopSvc::AddCaller(CoopCallerOrders::kFormSwapEffect, [](CoopPuppet::Guest& guest, bool after_call,
+                                                                 std::uint64_t result, std::uint64_t now_ms) {
+            const Shared& s = TheShared();
+            return CoopFormSwapEffect::TheStarter().Next(guest, after_call, result, now_ms,
+                                                         s.main_base.load(std::memory_order_acquire),
+                                                         s.link.load(std::memory_order_acquire), Say);
+        });
         return true;
     }();
     (void)registered;
@@ -2257,6 +2266,7 @@ struct FrameSide {
     // pick (the old one gone: a live form after that is the new one), and our last PLAYER_FORM, kept for the others.
     bool switching = false;
     std::uint64_t switch_since_ms = 0;
+    CoopFormSwapEffect::Rule swap;  // design-form-swap-effect-0143: our body's swirl + sound (in, cover, out)
     bool switch_gap_seen = false;
     std::uint64_t ours_epoch = 0;
     std::string ours_kind;
@@ -2837,6 +2847,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     }
     s.switching.store(f.switching, std::memory_order_release);
     if (!f.session.On() && !in.toggle) {
+        f.swap.Step({}, now_ms);  // (no body: nothing kept; never an emit, no leave reason)
         CoopFormCopiesGame::SetOurs(false, 0, {});
         // (nothing to do: no lock, no copy list)
         if (f.drawing) {
@@ -2850,6 +2861,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         CoopLiftPrompt::SetFormHides(false);  // carry-form: no form, the game's prompt (the caller logs it)
         return;
     }
+    const bool swap_quiet_in = f.switching;  // (form to form: the next body starts without an in)
     const auto out = f.session.Step(in, now_ms);
     if (out.refused == ef::NoStart::pack_held) {
         Say("not now: " + std::string(ef::NoStartName(out.refused)) + " (" + std::string(kind.actor) + ": " +
@@ -2863,6 +2875,29 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     }
     if (out.left != ef::Leave::none) {
         s.last_leave.store(static_cast<std::uint8_t>(out.left), std::memory_order_release);
+    }
+    {
+        // design-form-swap-effect-0143: the game's Farore's Wind swirl + sound on our Link at the ask and at the
+        // player's own end (coop_form_swap_effect.h); a Heroes vs Villains possession's start and end stay quiet.
+        namespace sw = CoopFormSwapEffect;
+        const bool possession = s.skip_gate.load(std::memory_order_acquire);
+        sw::Rule::In r;
+        r.epoch = out.want ? out.epoch : 0;
+        r.live = in.form_live;
+        r.quiet_start = swap_quiet_in || possession ||
+                        (r.epoch != 0 && r.epoch != f.swap.Epoch() && sw::TakeQuietNextStart());
+        r.effect_leave = !possession && sw::EffectLeave(out.left);
+        const auto o = f.swap.Step(r, now_ms);
+        if (o.emit == sw::Emit::in) {
+            Say("swap effect in (" + std::string(kind.enemy) + ")");
+        } else if (o.emit == sw::Emit::out) {
+            Say("swap effect out (" + std::string(ef::LeaveName(out.left)) + ")");
+        }
+        if (o.went_live) {
+            Say("swap effect: " + std::string(kind.enemy) + " live " + std::to_string(o.live_after_ms) +
+                " ms after its ask" + (o.emit == sw::Emit::cover ? " (the swirl again)" : ""));
+        }
+        sw::TheStarter().Ask(o.emit);
     }
     if (ef::OwesLethalLoss(out.left, s.skip_gate.load(std::memory_order_acquire))) {
         s.dead_loss.store(true);  // design-form-damage D1: the caller's lethal loss (seq_cst: Shared::loss_owed)
