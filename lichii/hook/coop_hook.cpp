@@ -163,6 +163,7 @@
 #include "coop_life_gauge.h"
 #include "coop_time.h"
 #include "coop_time_sync.h"  // pause-run-v2 phase 3: CoopTime::ClockMayStand
+#include "coop_pickup_share.h"  // design-shared-pickups-0143: the item pickup rule's log line
 #include "coop_pause_world_mode.h"  // pause-run-v2 phase 3: the host's "World runs" in force (InForce)
 #include "coop_testinput.h"
 #include "coop_background_scan.h"
@@ -1026,6 +1027,8 @@ public:
                      event.kind == coop::net::EventKind::welcomed ? "welcomed" : "the host's settings",
                      client.is_host() ? "the host" : "a guest",
                      CoopGoldMode::NotShared() ? "Not shared" : (CoopGoldMode::Told() ? "Shared" : "Shared until told"));
+            // design-shared-pickups-0143: the item pickup rule in force (CoopModShare puts it as the Gold Skulltulas').
+            LOG_INFO(Core, "{}", CoopPickupShare::ModeLine());
         }
         CoopSave::OnEvent(event, client);  // the host's save for the guests (issue 167)
         CoopHud::OnEvent(event);  // the others' hearts for the HUD (PLAYER_LIFE)

@@ -3155,6 +3155,32 @@ TEST_CASE("door play: type 590, the session channel, both ways, checked fields (
   CHECK(std::get<DoorPlay>(back) == m);
 }
 
+TEST_CASE("pickup share: type 595, the session channel, 12 bytes, a round trip and checked fields (shared pickups)") {
+  CHECK(static_cast<int>(MessageType::pickup_share) == 595);
+  CHECK(type_name(595) == "PICKUP_SHARE");
+  CHECK(channel_of(MessageType::pickup_share) == kChannelSession);
+  CHECK(allowed_on_channel(MessageType::pickup_share, kChannelSession));
+  CHECK_FALSE(allowed_on_channel(MessageType::pickup_share, kChannelPlayerSamples));
+  CHECK(may_send(Sender::client, MessageType::pickup_share));
+  CHECK(may_send(Sender::server, MessageType::pickup_share));
+  Bytes out;
+  CHECK(encode(PickupShare{0, 0, 1, 0, 1}, out) == Error::bad_value);       // no epoch
+  CHECK(encode(PickupShare{0, 1, 1, 9, 1}, out) == Error::bad_value);       // no such kind
+  CHECK(encode(PickupShare{0, 1, 1, 0, 0}, out) == Error::bad_value);       // nothing
+  CHECK(encode(PickupShare{0, 1, 1, 0, 1001}, out) == Error::bad_value);    // more than a wallet
+  CHECK(encode(PickupShare{17, 1, 1, 0, 1}, out) == Error::bad_value);      // player 17
+  const PickupShare m{3, 0xdeadbeefu, 41, 8, 1000};
+  REQUIRE(encode(m, out) == Error::none);
+  CHECK(out.size() == kHeaderSize + 12);
+  Message back;
+  REQUIRE(decode(out, back) == Error::none);
+  REQUIRE(std::holds_alternative<PickupShare>(back));
+  CHECK(std::get<PickupShare>(back) == m);
+  Message relayed = PickupShare{0, 5, 0, 1, 4};
+  CHECK(set_sender(relayed, 2));  // the server writes the taker
+  CHECK(std::get<PickupShare>(relayed).player_number == 2);
+}
+
 TEST_CASE("story end: type 365, the session channel, a round trip and checked fields (story-skip-together)") {
   CHECK(static_cast<int>(MessageType::story_end) == 365);
   CHECK(channel_of(MessageType::story_end) == kChannelSession);
