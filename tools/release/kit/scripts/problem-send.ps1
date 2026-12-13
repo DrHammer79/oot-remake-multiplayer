@@ -317,12 +317,17 @@ function Get-ProblemStuckLines([string[]]$Logs) {
     @{ Fs = @(); Coop = @(); Note = '' }
 }
 
-# A 'device lost' / 'Vulkan fatal' crash record (tooling-devlost-context-0141): the 40 lines of that run's log before its last
-# 'device lost' line (that line included) and the log's GPU / driver / VRAM lines (at most 6), raw (the caller masks them).
+# A 'device lost' / 'Vulkan fatal' crash record (tooling-devlost-context-0141): the 60 lines of that run's log before its last
+# 'device lost' line (that line included) and the log's GPU / driver / VRAM lines (at most 12), raw (the caller masks them).
+# The GPU lines first hold (fix-igpu-wmma-network-stub-0143) the first line of each start line that names the GPU's path
+# (DevLostGpuFirst) and the run's last video-memory allowance line and last memory line before the loss (DevLostGpuLast);
+# the log's other GPU / driver / VRAM lines fill the rest, in the log's order.
 # The run is the one with the record's run_id, else the log the record names. Only the record's reason:/run_id:/log: lines are
 # read (player text is data). Empty for another reason or no such log.
-$script:DevLostTail = 40
-$script:DevLostGpuMax = 6
+$script:DevLostTail = 60
+$script:DevLostGpuMax = 12
+$script:DevLostGpuFirst = @('vk: native matrix multiplies', 'vk: GPU hang watch', 'vk: RX_VK_CHECKPOINTS', 'vk: integrated GPU or AMD RDNA 3:')
+$script:DevLostGpuLast = @("vk: over the driver's video-memory allowance", 'mem: commit_free=')
 function Get-ProblemDevLostLines([string]$Record, [string[]]$Logs) {
     $reason = ''; $runId = ''; $logName = ''
     try {
@@ -346,7 +351,19 @@ function Get-ProblemDevLostLines([string]$Record, [string[]]$Logs) {
     $end = $lines.Count - 1
     for ($i = $lines.Count - 1; $i -ge 0; $i--) { if ($lines[$i] -match '(?i)device[ _]lost|vulkan fatal') { $end = $i; break } }
     $from = [Math]::Max(0, $end - $script:DevLostTail)
-    $gpu = @($lines | Where-Object { $_ -match '(?i)\bGPU\b|\bVRAM\b|\bdriver\b' } | Select-Object -First $script:DevLostGpuMax)
+    $at = New-Object System.Collections.Generic.List[int]
+    foreach ($p in $script:DevLostGpuFirst) {
+        for ($i = 0; $i -le $end; $i++) { if ($lines[$i].Contains($p)) { if (-not $at.Contains($i)) { $at.Add($i) }; break } }
+    }
+    foreach ($p in $script:DevLostGpuLast) {
+        for ($i = $end; $i -ge 0; $i--) { if ($lines[$i].Contains($p)) { if (-not $at.Contains($i)) { $at.Add($i) }; break } }
+    }
+    for ($i = 0; $i -lt $lines.Count -and $at.Count -lt $script:DevLostGpuMax; $i++) {
+        $l = $lines[$i]
+        if ($l -match '(?i)\bGPU\b|\bVRAM\b|\bdriver\b' -and -not $at.Contains($i) -and
+            -not @($script:DevLostGpuLast | Where-Object { $l.Contains($_) }).Count) { $at.Add($i) }   # (only the last of those)
+    }
+    $gpu = @($at | Sort-Object | Select-Object -First $script:DevLostGpuMax | ForEach-Object { $lines[$_] })
     @{ Tail = @($lines[$from..$end]); Gpu = $gpu }
 }
 
