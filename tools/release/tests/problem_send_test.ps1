@@ -467,7 +467,6 @@ foreach ($c in @(@('v0.14.1', $true), @('v0.14.1-rc2', $true), @('Squadala kit v
     Check ((Test-ProblemReleaseVersion $c[0]) -eq $c[1]) "version '$($c[0])' sends by itself: $($c[1])"
 }
 
-Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 # kit-crash-next-start-hint-0143: the next start says the last crash in one line, once per record, from the record's text only
 $hk = Join-Path $tmp 'kit-hint'
 $hg = Join-Path $tmp 'game-hint'
@@ -511,6 +510,8 @@ Check ((Get-ProblemCrashHintId (Join-Path $tmp 'no-such-record.txt')) -eq 'other
 $atStart = [System.IO.File]::ReadAllText((Join-Path $scripts 'problem-send.ps1'))
 $ai = $atStart.IndexOf('if ($AtStart) {')
 Check ($ai -gt 0 -and $atStart.IndexOf('Show-ProblemCrashHint $kit $version', $ai) -gt $ai -and $atStart.IndexOf('Show-ProblemCrashHint $kit $version', $ai) -lt $atStart.IndexOf('Read-ProblemSendAnswer', $ai)) 'hint: -AtStart says it first, before the question and whatever the sending choice'
+
+Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 
 if ($failed) { Write-Host "$failed check(s) failed"; exit 1 }
 Write-Host 'all problem-send checks passed'
