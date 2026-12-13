@@ -155,6 +155,7 @@
 #include "coop_puppet_sound.h"
 #include "coop_spawn.h"
 #include "coop_pickups.h"
+#include "coop_pack_dir.h"  // fix-lift-rando-seed-pack-0144: the lift line's served-file check
 #include "coop_projectiles.h"
 #include "coop_guard.h"
 #include <atomic>
@@ -9546,6 +9547,11 @@ void LiftGateStep(CoopPuppet::Guest& guest) {
             // the fixed words ate 220 of them, so the merge's verdict ('(checked)', 'merged again') was always cut:
             // short fixed words, and the merge's words without the repeated 'Actor packs: ' and pack path.
             std::string said = CoopPickups::StartMergeSaid("Actor packs:", "Player_Child");
+            // fix-lift-rando-seed-pack-0144 (rows 1149 1150): the merge said the winner's Player_Child had the pack's
+            // members (a seed's), yet the game's Link had no Liftable: whether that file is still the merge's output
+            // (else something rewrote it after the merge), first, so the 300-char cut keeps it.
+            const std::string now =
+                CoopPickups::MergedFileNow(CoopPackDir::ModsDir(), said, "Pack/Actor/Player_Child.pack.zs");
             const auto cut_all = [&said](std::string_view from, std::string_view to) {
                 for (std::size_t at = said.find(from); at != std::string::npos; at = said.find(from, at + to.size())) {
                     said.replace(at, from.size(), to);
@@ -9554,7 +9560,8 @@ void LiftGateStep(CoopPuppet::Guest& guest) {
             cut_all("Actor packs: ", "");
             cut_all("Pack/Actor/Player_Child.pack.zs", "Player_Child");
             LOG_INFO(Core, "coop: lift: our Link has no Liftable (no LiftableRef in its Player_Child pack): no one can "
-                           "carry it{}",
+                           "carry it{}{}",
+                     now.empty() ? std::string() : " [" + now + "]",
                      said.empty() ? std::string() : " (start merge: " + said + ")");
         }
         return;
