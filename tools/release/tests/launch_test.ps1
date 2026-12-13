@@ -2168,6 +2168,31 @@ $sk = Join-Path "$env:SystemDrive\" ('ost-' + [Guid]::NewGuid().ToString('N').Su
 try { New-Item -ItemType Directory -Force -Path $sk -ErrorAction Stop | Out-Null }
 catch { $sk = Join-Path ([System.IO.Path]::GetTempPath()) ('ost-' + [Guid]::NewGuid().ToString('N').Substring(0, 6)) }
 try {
+    # Free memory (RAM + page file) for the games about to start: one line when short, nothing when enough or unread.
+    $auto = { @{ ByHand = $false; Drive = 'C:'; DriveFree = 500GB } }
+    Check ((Get-KitMemoryProblem 1 12GB $auto) -eq '') 'memory: enough for 1 game (a 16 GB PC with 12 GB free): nothing said'
+    Check ((Get-KitMemoryProblem 4 40GB $auto) -eq '') 'memory: exactly the need: nothing said'
+    Check ((Get-KitMemoryProblem 1 7.6GB $auto) -eq 'Not enough free memory for 1 game (about 10 GB needed, 7 GB free: RAM + page file). The game may close: close other programs.') 'memory: short for 1'
+    Check ((Get-KitMemoryProblem 4 25GB $auto) -eq 'Not enough free memory for 4 games (about 40 GB needed, 25 GB free: RAM + page file). The game may close: close other programs.') 'memory: short for 4'
+    Check ((Get-KitMemoryProblem 2 8GB { @{ ByHand = $true; Drive = 'C:'; DriveFree = 500GB } }) -match 'or let Windows manage the page file \(it is set by hand\)\.$') 'memory: page file set by hand'
+    Check ((Get-KitMemoryProblem 2 8GB { @{ ByHand = $false; Drive = 'D:'; DriveFree = 3GB; Room = 30GB } }) -match 'or free space on drive D: \(too full for the page file to grow\)\.$') 'memory: the page file''s drive is full'
+    Check ((Get-KitMemoryProblem 4 20GB { @{ ByHand = $false; Drive = 'C:'; DriveFree = 500GB; Room = 40GB } }) -eq '') 'memory: 4 fit once Windows grows its page file: nothing said'
+    Check ((Get-KitMemoryProblem 4 10GB { @{ ByHand = $false; Drive = 'C:'; DriveFree = 500GB; Room = 12GB } }) -match '22 GB free: RAM \+ page file\)\. The game may close: close other programs\.$') 'memory: short even after the page file grows'
+    Check ((Get-KitPageFileLimit @() $false 16GB 1000GB) -eq 48GB) 'page file limit: managed, 3 x RAM'
+    Check ((Get-KitPageFileLimit @() $false 16GB 64GB) -eq 8GB) 'page file limit: managed, an eighth of a small drive'
+    Check ((Get-KitPageFileLimit @('d:\pagefile.sys 1024 4096') $true 16GB 1000GB) -eq 4GB) 'page file limit: by hand, its maximum'
+    Check ((Get-KitPageFileLimit @('') $true 16GB 1000GB) -eq 0) 'page file limit: off'
+    Check ((Get-KitMemoryProblem 2 8GB { throw 'no registry' }) -match 'close other programs\.$') 'memory: page file unread: the line without it'
+    Check ((Get-KitMemoryProblem 2 $null $auto) -eq '') 'memory: a failed read says nothing'
+    Check ((Get-KitMemoryProblem 0 1GB $auto) -eq '') 'memory: no game to start: nothing said'
+    Check ((Get-KitPageFile @('?:\pagefile.sys') @('\??\C:\pagefile.sys')).ByHand -eq $false) 'page file: managed by Windows'
+    Check ((Get-KitPageFile @('c:\pagefile.sys 0 0') @()).ByHand -eq $false) 'page file: system-managed size on one drive'
+    $byHand = Get-KitPageFile @('d:\pagefile.sys 1024 4096') @()
+    Check ($byHand.ByHand -and $byHand.Drive -eq 'D:') 'page file: fixed size, its drive'
+    Check ((Get-KitPageFile @('') @()).ByHand) 'page file: turned off counts as set by hand'
+    $real = Get-KitFreeMemory
+    Check ($real -gt 0) "memory: this PC's own read ($([math]::Floor($real / 1GB)) GB free)"
+    Check ($null -ne (Get-KitPageFile).Drive) 'page file: this PC''s own setting is read'
     # Still in the zip: Windows' temp copy of an open zip, a folder named like the zip, anywhere under TEMP.
     Check (Test-KitInZip 'C:\Users\x\AppData\Local\Temp\Temp1_oot-coop-v1.zip\oot-coop-v1' '') 'in zip: Temp1_<zip> folder'
     Check (Test-KitInZip 'C:\Downloads\oot-coop-v1.zip\oot-coop-v1' '') 'in zip: a folder named .zip'
