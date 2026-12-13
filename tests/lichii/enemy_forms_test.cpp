@@ -2865,6 +2865,54 @@ TEST_CASE("enemy forms: row 510 F2: a Link gone clears every 'in a form' value a
     CHECK(s.form_life_now.load() == -1);
 }
 
+TEST_CASE("fix-form-moblin-rush-0143: the charge's Target slots get the lock-on target, a player or an enemy ahead") {
+    namespace ef = CoopEnemyForms;
+    constexpr std::int32_t kRush = ef::verb::kRushAttack;
+    // The order: the live lock-on target, then the player the aim went at, then the nearest enemy along the aim.
+    auto t = ef::ChargeTargetFor(kRush, 0x10, true, 0x20, 0x30);
+    CHECK(t.actor == 0x10);
+    CHECK(t.by == ef::ChargeBy::lock);
+    t = ef::ChargeTargetFor(kRush, 0, true, 0x20, 0x30);
+    CHECK(t.actor == 0x20);
+    CHECK(t.by == ef::ChargeBy::player);
+    // The aim went by the stick or the facing (not at the player): the enemy ahead, never the player beside.
+    t = ef::ChargeTargetFor(kRush, 0, false, 0x20, 0x30);
+    CHECK(t.actor == 0x30);
+    CHECK(t.by == ef::ChargeBy::enemy);
+    // Plain co-op, nothing ahead (the wall): no actor, a place only.
+    t = ef::ChargeTargetFor(kRush, 0, false, 0, 0);
+    CHECK(t.actor == 0);
+    CHECK(t.by == ef::ChargeBy::none);
+    // Any other verb: never an actor (the Target slots are written for the charge only).
+    CHECK(ef::ChargeTargetFor(ef::verb::kBasicAttack, 0x10, true, 0x20, 0x30).actor == 0);
+    CHECK(ef::ChargeByName(ef::ChargeBy::enemy) == "the nearest enemy along the aim");
+}
+
+TEST_CASE("fix-form-moblin-rush-0143: NearestAlong picks the nearest body within the aim's cone") {
+    namespace ef = CoopEnemyForms;
+    const std::array<float, 3> form{0.f, 0.f, 0.f};
+    constexpr float kHalf = 0.7853982f;  // 45 degrees
+    // Aim +z (yaw 0): a Stalchild 3 m ahead, one 2 m behind, one 1 m to the side (90 degrees off), one 20 m ahead.
+    const std::vector<std::array<float, 3>> bodies{{0.f, 0.f, 3.f}, {0.f, 0.f, -2.f}, {1.f, 0.f, 0.f}, {0.f, 0.f, 20.f}};
+    CHECK(ef::NearestAlong(form, 0.f, bodies, 8.f, kHalf) == std::optional<std::size_t>(0));
+    // Aim -z (yaw pi): the one behind; aim +x (yaw pi/2): the side one.
+    CHECK(ef::NearestAlong(form, 3.1415927f, bodies, 8.f, kHalf) == std::optional<std::size_t>(1));
+    CHECK(ef::NearestAlong(form, 1.5707964f, bodies, 8.f, kHalf) == std::optional<std::size_t>(2));
+    // Across the +-pi seam: yaw -3.1 still sees the body at bearing pi.
+    CHECK(ef::NearestAlong(form, -3.1f, bodies, 8.f, kHalf) == std::optional<std::size_t>(1));
+    // 40 degrees off is in, 50 out.
+    const float r = 4.f;
+    CHECK(ef::NearestAlong(form, 0.f, {{{r * std::sin(0.698f), 0.f, r * std::cos(0.698f)}}}, 8.f, kHalf).has_value());
+    CHECK_FALSE(ef::NearestAlong(form, 0.f, {{{r * std::sin(0.873f), 0.f, r * std::cos(0.873f)}}}, 8.f, kHalf).has_value());
+    // A body parked 500 m up, one on the form's own spot, no aim: none.
+    CHECK_FALSE(ef::NearestAlong(form, 0.f, {{{0.f, 500.f, 3.f}}}, 8.f, kHalf).has_value());
+    CHECK_FALSE(ef::NearestAlong(form, 0.f, {{{0.f, 0.f, 0.f}}}, 8.f, kHalf).has_value());
+    CHECK_FALSE(ef::NearestAlong(form, std::nanf(""), bodies, 8.f, kHalf).has_value());
+    // FlatMoved: the ground distance (the "form anim" end line's "moved"); height ignored.
+    CHECK(ef::FlatMoved({0.f, 0.f, 0.f}, {3.f, 9.f, 4.f}) == doctest::Approx(5.f));
+    CHECK(ef::FlatMoved({0.f, 0.f, 0.f}, {std::nanf(""), 0.f, 0.f}) == doctest::Approx(-1.f));
+}
+
 TEST_CASE("Row 4: with no lock-on the rush aims at the nearest other player in reach") {
     namespace ef = CoopEnemyForms;
     const std::array<float, 3> form{0.f, 0.f, 0.f};
