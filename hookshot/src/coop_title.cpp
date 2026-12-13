@@ -1528,11 +1528,16 @@ void SaveLook(const CoopLook::Look& look) {
     const bool kit = KitOptionsFile() || PlayerOptionsFile();
     std::string coop = ReadText(CoopIni());
     std::string options = kit ? ReadKitOptions() : std::string();
-    const bool ok = !CoopLook::WriteSettings(look, coop, kit ? &options : nullptr) ||
-                    (kit ? WriteKitOptions(options) : WriteText(CoopIni(), coop));
+    std::string failed;
+    CoopFileWrite::Failure why;
+    bool ok = !CoopLook::WriteSettings(look, coop, kit ? &options : nullptr);
+    if (!ok) {
+        ok = kit ? WriteKitOptions(options, &failed) : WriteText(CoopIni(), coop, &why);
+        if (!kit && !ok) failed = why.file;
+    }
     const std::string colour = CoopLook::ColourText(look[CoopLook::Part::tunic]);
     LOG_INFO(Core, "coop: look: colour {} saved to {}{}", colour.empty() ? std::string("by player number") : colour,
-             Utf8Path(LookFile().filename()), ok ? "" : " (the file could not be written)");
+             Utf8Path(LookFile().filename()), ok ? "" : " (the file could not be written: " + failed + ")");
 }
 
 std::optional<fs::path> PlayerOptionsFile() {
@@ -1553,19 +1558,31 @@ std::string ReadKitOptions() {
     return player ? CoopTitleMenu::WithPlayerOptions(text, ReadText(*player)) : text;
 }
 
-bool WriteKitOptions(const std::string& text) {
+// `text` written to `p`; when it could not be, the file's name added to *failed (WriteKitOptions).
+static bool WriteNamed(const fs::path& p, const std::string& text, std::string* failed) {
+    CoopFileWrite::Failure why;
+    if (WriteText(p, text, &why)) {
+        return true;
+    }
+    if (failed != nullptr) {
+        *failed += (failed->empty() ? "" : ", ") + why.file;
+    }
+    return false;
+}
+
+bool WriteKitOptions(const std::string& text, std::string* failed) {
     const auto kit = KitOptionsFile();
     const auto player = PlayerOptionsFile();
     if (!player) {
-        return kit ? WriteText(*kit, text) : false;
+        return kit ? WriteNamed(*kit, text, failed) : false;
     }
     std::string kit_text = kit ? ReadText(*kit) : std::string();
     const std::string before = kit_text;
     std::string own;
     CoopTitleMenu::SplitPlayerOptions(text, kit_text, own);
-    bool ok = WriteText(*player, own);
+    bool ok = WriteNamed(*player, own, failed);
     if (kit && kit_text != before) {
-        ok = WriteText(*kit, kit_text) && ok;   // (the other games of this PC read it too: written only when it changed)
+        ok = WriteNamed(*kit, kit_text, failed) && ok;   // (the other games of this PC read it too: written only when it changed)
     }
     return ok;
 }

@@ -37,8 +37,9 @@ std::optional<std::filesystem::path> PlayerOptionsFile();
 // The coop-options.ini text this game goes by: KitOptionsFile's, with coop-player.ini's lines over it.
 std::string ReadKitOptions();
 // `text` (ReadKitOptions' after an edit) written back: the player's keys to coop-player.ini when there is one, the rest
-// to KitOptionsFile. False when a file could not be written (or there is neither file).
-bool WriteKitOptions(const std::string& text);
+// to KitOptionsFile. False when a file could not be written (or there is neither file); the name of each file that could
+// not be is added to *failed (", " between) when given.
+bool WriteKitOptions(const std::string& text, std::string* failed = nullptr);
 // The file Link's look is saved to (SaveLook) and read from at the start (coop_look_live): KitOptionsFile, else
 // coop.ini. One place, so the two never differ (row 198).
 std::filesystem::path LookFile();
