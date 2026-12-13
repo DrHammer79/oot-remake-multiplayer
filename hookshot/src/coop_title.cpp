@@ -22,6 +22,7 @@
 #include "common/logging.h"
 #include "coop_auto_press.h"
 #include "coop_game_clock.h"
+#include "coop_nav_lock.h"
 #include "coop_hook.h"
 #include "coop_i18n.h"
 #include "coop_lobby.h"
@@ -1992,7 +1993,9 @@ void WatchHostSave(bool title) {
     }
 }
 
-std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) {
+// OnPad's work; *nav: the host's save loads by itself (its presses run, or come for certain): the player's input held
+// (CoopNavLock, OnPad).
+static std::uint64_t OnPadRun(std::uint64_t buttons, std::int32_t stick[4], bool* nav) {
     {   // (first: a Join from co-op's page on the title's buttons waits for the host's save while that page stays open)
         std::lock_guard lock(g_mutex);
         WatchHostSave(TitleUp());
@@ -2007,6 +2010,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) {
             LOG_INFO(Core, "coop: title: the host's save: the presses that load it are done ({})",
                      InGame() ? "Link is in the game" : "the player has the pad again");
         } else {
+            *nav = true;
             return CoopAutoPress::Pad(e, kA);   // (only the presses' A: the player's buttons wait)
         }
     }
@@ -2080,8 +2084,12 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) {
                 g_close_native_asked = true;
                 LOG_INFO(Core, "coop: title: the host's save is in: co-op's page closed for its Continue");
             } else if (title && !g_sub.load() && g_native_page < 0 && !InGame() && (test || CoopSave::HostSaveReady()) &&
-                       g_any_save && !g_list_open.load() && NowMs() - g_title_since >= 1500 &&
-                       NowMs() - g_title_view_ms.load() >= 1000) {
+                       g_any_save && !g_list_open.load()) {
+                // (the save in, the title's own rows up: the presses come for certain, in at most 1.5 s. The player's
+                // input is held from now (CoopNavLock), or a press or hover moved the focus off Continue before them)
+                *nav = true;
+            }
+            if (*nav && NowMs() - g_title_since >= 1500 && NowMs() - g_title_view_ms.load() >= 1000) {
                 g_auto_load_until = 0;
                 g_focus_to = 0;   // (the game's first button, Continue; then the A presses: OnPad's start)
                 g_auto_press_ms = CoopGameClock::NowMs();
@@ -2089,6 +2097,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) {
                                "the player");
             }
         }
+        if (*nav) return 0;   // (the presses' wait: the game gets nothing of the player's; OnPad)
         const std::uint64_t down = buttons & ~g_pad_last;
         g_pad_last = buttons;
         g_swallow &= buttons;   // (let go: the game gets it again)
@@ -2202,6 +2211,15 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) {
     return buttons & ~keep;
 }
 
+std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) {
+    bool nav = false;
+    const std::uint64_t out = OnPadRun(buttons, stick, &nav);
+    const bool held = CoopNavLock::Step(CoopNavLock::kTitleLoad, nav, buttons, CoopGameClock::NowMs(),
+                                        [](const std::string& line) { LOG_INFO(Core, "{}", line); });
+    if (held) return CoopNavLock::Locked(out, stick);   // (only the presses' A, no stick)
+    return nav ? out | buttons : out;                   // (past the lock's cap: the player's pad too)
+}
+
 std::string TestState() {
     const bool up = TitleUp();
     return fmt::format("title={} sub={} native_page={} title_focus={} auto_load={} auto_press={}", up ? 1 : 0,
@@ -2233,8 +2251,7 @@ void StopSaveWait() {
 }
 
 bool MenuMouseHeld() {
-    const std::uint64_t t0 = g_auto_press_ms.load();
-    return CoopAutoPress::Running(t0, CoopGameClock::NowMs()) && !InGame();
+    return CoopNavLock::AnyHeld(CoopGameClock::NowMs());   // (any run's presses: CoopNavLock, not the title's only)
 }
 
 void LoadHostSaveOnTitle(bool test) {

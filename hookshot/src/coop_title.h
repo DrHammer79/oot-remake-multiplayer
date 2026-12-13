@@ -64,8 +64,9 @@ void StopSaveWait();
 // menu is up, its Continue is chosen for the player (the host's save loads), within kAutoLoadMs. Any thread.
 inline constexpr std::uint64_t kAutoLoadMs = 180000;
 void LoadHostSaveOnTitle(bool test = false);
-// The presses that load it run now (coop_auto_press.h): the game's menu mouse neither points nor clicks
-// (hos_coop_menu_mouse_held, Longshot patch 0030). Any thread.
+// One of co-op's runs presses the game's menu for the player now (coop_nav_lock.h: the title's load, the way back to
+// the title, F6's run, the Characters hop): the game's menu mouse neither points nor clicks (hos_coop_menu_mouse_held,
+// Longshot patch 0030). Any thread.
 bool MenuMouseHeld();   // (test: no session; the save as it is (LICHII_COOP_TEST_TO_TITLE))
 // The title waits for the host's save (Longshot patch 0028's hold, hos_coop_title_hold).
 bool SaveWaitWaiting();
