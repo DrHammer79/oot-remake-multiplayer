@@ -2691,15 +2691,47 @@ bool Session::scene_has_player(const std::string& scene) const {
 }
 
 void Session::forget_empty_world(const std::string& scene) {
-  if (!scene_has_player(scene)) world_.forget(scene);
+  if (!scene_kept(scene)) world_.forget(scene);
 }
 
 void Session::forget_empty_grass(const std::string& scene) {
-  if (!scene_has_player(scene)) grass_.erase(scene);
+  if (!scene_kept(scene)) grass_.erase(scene);
 }
 
 void Session::forget_empty_dead(const std::string& scene) {
-  if (!scene_has_player(scene)) dead_.erase(scene);  // the games load it anew
+  if (!scene_kept(scene)) dead_.erase(scene);  // the games load it anew
+}
+
+// A player in it, or its last player dropped a moment ago: an auto-rejoin keeps that game in the room
+// (AfterJoin::stay), nothing loaded anew, so its breaks and kills still stand there and must for a later entrant.
+bool Session::scene_kept(const std::string& scene) const {
+  return scene_has_player(scene) || drop_kept_.count(scene) != 0;
+}
+
+void Session::keep_dropped_scene(const std::string& scene, std::uint64_t now_us) {
+  if (config_.drop_keep_us == 0 || scene.empty() || scene_has_player(scene)) return;
+  if (!drop_kept_.count(scene) && drop_kept_.size() >= kMaxDropKept) {
+    auto first = drop_kept_.begin();
+    for (auto it = drop_kept_.begin(); it != drop_kept_.end(); ++it) {
+      if (it->second < first->second) first = it;
+    }
+    forget_dropped_scene(std::string(first->first));
+  }
+  drop_kept_[scene] = now_us + config_.drop_keep_us;
+  ++stats_.drop_kept;
+  log("kept scene " + scene + " for a rejoin (" + std::to_string(config_.drop_keep_us / 1'000'000) +
+      " s): its last player dropped");
+}
+
+// Its window over: forgotten as on a leave, unless a player is in it again (then it goes with the last one out).
+void Session::forget_dropped_scene(const std::string& scene) {
+  if (drop_kept_.erase(scene) == 0) return;
+  if (scene_has_player(scene)) return;
+  forget_empty_grass(scene);
+  forget_empty_world(scene);
+  forget_empty_dead(scene);
+  ++stats_.drop_kept_forgotten;
+  log("forgot scene " + scene + ": nobody came back in time");
 }
 
 // Issue 133: a kill that a game entering later must get. A game that did not
@@ -4759,6 +4791,12 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
                                  [&](const Connection::PvpPending& p) { return p.attacker == c.number; }),
                   pending.end());
   }
+  // As on a walk out: a rejoined game is a new connection, never this one's witness.
+  if (auto ds = dead_.find(c.scene); ds != dead_.end()) {
+    for (auto& [oid, d] : ds->second) d.witnesses.erase(id);
+  }
+  // A drop (timed out, or replaced by its own rejoin): its game stays in the room, so the room's state is kept for it.
+  if (reason == LeaveReason::timed_out) keep_dropped_scene(c.scene, now_us);
   forget_empty_grass(c.scene);
   forget_empty_world(c.scene);
   forget_empty_dead(c.scene);
@@ -4794,6 +4832,7 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
     grass_.clear();
     world_.clear();
     dead_.clear();
+    drop_kept_.clear();
     boss_hearts_.clear();  // as the flags: a new group (a new save) has its own containers
     boss_beaten_.clear();
     ledger_forget();
@@ -4835,6 +4874,16 @@ void Session::tick(std::uint64_t now_us) {
   run_held_mod_data(now_us);  // MOD_DATA changes that waited for their sender's budget
   hv_send(hv_.tick(now_us));   // Heroes vs Villains: a round's clock
   ledger_close(now_us);       // bsc-scenes-ledger: fights whose death's wait is over
+  // Scenes kept for a dropped player's rejoin whose window is over.
+  for (auto it = drop_kept_.begin(); it != drop_kept_.end();) {
+    if (now_us < it->second) {
+      ++it;
+      continue;
+    }
+    const std::string scene = it->first;
+    ++it;
+    forget_dropped_scene(scene);
+  }
   // Wrong-password counts whose window and block are both over.
   for (auto it = wrong_guesses_.begin(); it != wrong_guesses_.end();) {
     const WrongGuesses& g = it->second;
