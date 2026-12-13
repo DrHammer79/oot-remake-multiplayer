@@ -258,7 +258,8 @@ private:
         for (Pane& p : rows_) f(p);
         for (Pane& p : heads_) f(p);
     }
-    // One pane of a row (`slot`: its text slots' place in the block, 0 .. 2 * kRows - 1).
+    // One pane of a row (`slot`: its text slots' place in the block, 0 .. kPanes + kRows - 1: the text panes, the
+    // typing line, then the name panes at kPanes + i).
     void SetPane(CoopPartyHud::Game& game, Pane& p, std::size_t slot, const std::string& text, std::uint32_t colour,
                  float x, float y, float alpha);
     void SetText(CoopPartyHud::Game& game, Pane& p, std::size_t slot, const std::string& text);
