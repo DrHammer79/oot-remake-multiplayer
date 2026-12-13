@@ -212,6 +212,37 @@ TEST_CASE("session: a new host sends its table, and a later joiner gets it") {
   CHECK(server.session().stats().dropped() == 0);
 }
 
+TEST_CASE("design-reset-fence-seq-0144: a guest's change right after the host's save load stays (its ack came first)") {
+  EnetLife enet;
+  coop::server::EnetServer server(any_port());
+  REQUIRE(server.start());
+  std::vector<Peer*> peers;
+  Peer a(server.port(), "Link");
+  join(server, peers, a);
+  REQUIRE(pump(server, peers, [&] { return a.last.hosting; }));
+  REQUIRE(pump(server, peers, [&] { return server.session().flag_count() == 3; }));
+  Peer b(server.port(), "Zelda");
+  join(server, peers, b);
+  a.store.set(kChest, 1);
+  REQUIRE(pump(server, peers, [&] { return b.store.get(kChest) == 1; }));
+
+  // The host loads a save with the chest closed: its FLAG_RESET, as its build sends it after the load.
+  a.store.set(kChest, 0);
+  const std::vector<proto::FlagEntry> save{entry(kChest, 0)};
+  REQUIRE(a.session.with_client([&](net::Client& c) { return c.send_flag_reset(save); }));
+  REQUIRE(pump(server, peers, [&] {
+    return b.store.get(kChest) == 0 && server.session().stats().load_acks == 1;
+  }));
+  CHECK(b.session.flags()->stats().load_acks_sent == 1);
+  // The guest opens it again the moment it can: kept on both games, nothing refused, no time waited.
+  b.store.set(kChest, 1);
+  REQUIRE(pump(server, peers, [&] { return a.store.get(kChest) == 1 && b.session.flags()->pending() == 0; }));
+  CHECK(b.store.get(kChest) == 1);
+  CHECK(server.session().stats().reset_fenced == 0);
+  CHECK(server.session().stats().reset_fence_timed_out == 0);
+  CHECK(server.session().stats().load_ack_refused == 0);
+}
+
 TEST_CASE("session: samples reach the other player's presence") {
   EnetLife enet;
   coop::server::EnetServer server(any_port());

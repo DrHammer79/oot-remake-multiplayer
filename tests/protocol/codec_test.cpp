@@ -2571,6 +2571,33 @@ TEST_CASE("flag reset: type 135, progress channel, both ways, the same entries a
   CHECK(encode(FlagReset{0, {}}, out) == Error::bad_value);  // at least one entry
   const FlagEntry delta{FlagKey(0x1234u, std::uint16_t{0}), FlagKind::count_delta, 1};
   CHECK(encode(FlagReset{0, {delta}}, out) == Error::bad_value);  // totals only
+  // design-reset-fence-seq-0144 (protocol 27): the server's load number goes with it, after the player field.
+  m = FlagReset{1, {zero}, 0x01020304u};
+  out.clear();
+  REQUIRE(encode(m, out) == Error::none);
+  REQUIRE(decode(out, back) == Error::none);
+  CHECK(std::get<FlagReset>(back).load == 0x01020304u);
+  CHECK(back == m);
+}
+
+TEST_CASE("flag load: type 136, progress channel, both ways, room and load number") {
+  CHECK(static_cast<int>(MessageType::flag_load) == 136);
+  CHECK(kProtocolVersion == 27);
+  CHECK(channel_of(MessageType::flag_load) == kChannelProgress);
+  CHECK(allowed_on_channel(MessageType::flag_load, kChannelProgress));
+  CHECK_FALSE(allowed_on_channel(MessageType::flag_load, kChannelSession));
+  CHECK(may_send(Sender::client, MessageType::flag_load));
+  CHECK(may_send(Sender::server, MessageType::flag_load));
+  CHECK(type_name(static_cast<std::uint16_t>(MessageType::flag_load)) == "FLAG_LOAD");
+  const Message m = FlagLoad{0xdeadbeefu, 42};
+  std::vector<std::uint8_t> out;
+  REQUIRE(encode(m, out) == Error::none);
+  Message back;
+  REQUIRE(decode(out, back) == Error::none);
+  CHECK(back == m);
+  CHECK(type_of(back) == MessageType::flag_load);
+  out.pop_back();  // 8 bytes of body, no fewer
+  CHECK(decode(out, back) != Error::none);
 }
 
 TEST_CASE("save ask and save part: types 206 and 207, session channel, both ways, parts checked") {

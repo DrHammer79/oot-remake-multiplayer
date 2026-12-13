@@ -111,6 +111,8 @@ inline std::vector<Message> object_messages() {
   all.push_back(FlagDigest{});
   all.push_back(FlagDigestAsk{2, 0x12345678u, {0, 63, 7}});
   all.push_back(FlagDigestAsk{0, 0, {5}});
+  all.push_back(FlagLoad{0x9e3779b9u, 0xfffffffeu});
+  all.push_back(FlagLoad{});
   all.push_back(VoiceFrame{2, 65535, 0, {0xf8, 0xff, 0xfe}});
   all.push_back(VoiceFrame{0, 7, voice::end, {}});
   all.push_back(LinkSound{2, "Pl_Voice_Attack_00"});
