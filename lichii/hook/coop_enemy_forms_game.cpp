@@ -423,7 +423,8 @@ public:
                     Say("verb " + std::to_string(asked_verb_) + " asked and taken");
                 }
                 target_next_ = 0;
-                aim_due_ = taken && asked_verb_ == ef::verb::kRushAttack && aim_actor_ != 0;
+                aim_place_cleared_ = 0;
+                aim_due_ = taken && asked_verb_ == ef::verb::kRushAttack && (aim_actor_ != 0 || aim_place_);
                 if (auto c = AimNext(guest, main)) return c;
                 // (one move a frame; owner8 form control P1: then this frame's controller call, if any)
                 return DriveNext(guest, main);
@@ -1346,6 +1347,7 @@ private:
         std::uint64_t place_at = 0;   // the slot's place address
         std::uint32_t flags = 0;
         std::array<float, 3> place{};
+        std::uint8_t kind = 0;        // +0x12a (design-form-moblin-rush-wall-0143: 1 a place, 2 an actor)
         bool HoldsPlace() const { return read && (flags & CoopBrainState::addr::kTargetHasPos) != 0; }
     };
     // EnemyCommon.common.CalcAngledPosBehindTarget (Wolfos / Lizalfos / Dinolfos / Stalfos Jump, Jump:ToBehind,
@@ -1369,6 +1371,7 @@ private:
             return t;
         }
         t.read = true;
+        guest.Read(slot + CoopFormCopies::aim::kSlotKind, &t.kind, sizeof t.kind);
         t.place_at = slot + ba::kTargetSlotPos;
         if (!guest.Read(t.place_at, t.place.data(), sizeof t.place)) {
             t.place = {};
@@ -1381,7 +1384,7 @@ private:
         }
         char flags[16];
         std::snprintf(flags, sizeof flags, "%#x", t.flags);
-        return std::string("flags ") + flags +
+        return std::string("flags ") + flags + " kind " + std::to_string(t.kind) +
                (t.HoldsPlace() ? " place (" + Fixed(t.place[0]) + ", " + Fixed(t.place[1]) + ", " + Fixed(t.place[2]) + ")"
                                : std::string(" no place"));
     }
@@ -1482,6 +1485,9 @@ private:
     // Set (it keeps the actor's ref count). One call per slot that names another actor.
     std::optional<CoopPuppet::Call> AimNext(CoopPuppet::Guest& guest, std::uint64_t main) {
         namespace fc = CoopFormCopies;
+        if (aim_due_ && form_ != 0 && aim_actor_ == 0 && aim_place_) {
+            return AimPlaceNext(guest, main);
+        }
         if (!aim_due_ || form_ == 0 || aim_actor_ == 0 || !CoopFairy::ActorPresent(guest, aim_actor_)) {
             aim_due_ = false;
             return std::nullopt;
@@ -1545,6 +1551,65 @@ private:
         return std::nullopt;
     }
 
+    // design-form-moblin-rush-wall-0143: the charge with no actor (ChargeBy::none): the rush place (the Driver's, 8 m
+    // along the aim) into Target slots 0 and 1 as the game's own OneShotTargetSetFromPosAndRot puts a place (its slot
+    // clear main+0x891ca0, then the fields: fc::PutRushPlace). Run where AimNext runs (after the ask is taken, before the
+    // AI's next update). A slot that already holds this place is left alone: at most one clear per slot per charge.
+    std::optional<CoopPuppet::Call> AimPlaceNext(CoopPuppet::Guest& guest, std::uint64_t main) {
+        namespace fc = CoopFormCopies;
+        std::uint64_t table = 0, component = 0;
+        if (!guest.Read(form_ + kActorComponents, &table, sizeof table) || table == 0 || table == ~std::uint64_t{0} ||
+            !guest.Read(table + CoopBrainState::addr::kComponentTarget, &component, sizeof component)) {
+            aim_due_ = false;
+            return std::nullopt;
+        }
+        while (target_next_ < fc::aim::kAimSlots.size()) {
+            const std::uint32_t n = fc::aim::kAimSlots[target_next_];
+            const auto slot = fc::AimSlotAt(component, n);
+            if (!slot) {
+                if (aim_said_ < 8) {
+                    ++aim_said_;
+                    Say("form aim: no Target component: the charge runs on the spot");
+                }
+                break;
+            }
+            std::uint8_t kind = 0, flags = 0;
+            fc::Place at{};
+            if (!guest.Read(slot->kind, &kind, sizeof kind) || !guest.Read(slot->flags, &flags, sizeof flags) ||
+                !guest.Read(slot->place, at.data(), sizeof at)) {
+                ++target_next_;
+                continue;
+            }
+            const std::uint8_t bit = static_cast<std::uint8_t>(1u << n);
+            switch (fc::AimPlaceStep(kind, flags, at, *aim_place_, (aim_place_cleared_ & bit) != 0)) {
+            case fc::PlaceStep::done:
+                ++target_next_;
+                continue;
+            case fc::PlaceStep::clear: {
+                aim_place_cleared_ |= bit;
+                CoopPuppet::Call c;
+                c.function = main + fc::aim::kTargetSlotClear;
+                c.x[0] = slot->slot;
+                c.x[1] = 0;
+                c.x[2] = 0;
+                pending_ = Pending::target;
+                return c;  // (back here after it: the same slot's writes)
+            }
+            case fc::PlaceStep::write:
+                aim_place_cleared_ &= static_cast<std::uint8_t>(~bit);
+                ++target_next_;
+                if (fc::PutRushPlace(guest, *slot, *aim_place_) && aim_said_ < 8) {
+                    ++aim_said_;
+                    Say("form aim: the charge runs to a place (Target slot " + std::to_string(n) + ", it held kind " +
+                        std::to_string(kind) + ")");
+                }
+                continue;
+            }
+        }
+        aim_due_ = false;
+        return std::nullopt;
+    }
+
     bool PutAimPlace(CoopPuppet::Guest& guest, const TargetSlot& t, const std::array<float, 3>& place) {
         return t.HoldsPlace() && guest.Write(t.place_at, place.data(), sizeof place);
     }
@@ -1590,6 +1655,7 @@ private:
             if (form_ == 0 || !lock_at_ || aim_actor_ != lock_find_.Actor()) {
                 aim_actor_ = 0;
             }
+            aim_place_.reset();  // (design-form-moblin-rush-wall-0143: a lock-on or no form ends a place charge)
         } else if (p.attack || p.attack2 || p.special || frames_ % kFoeEveryFrames == 0) {
             const auto was = foe_at_;
             const Bodies bodies = OtherBodies(guest, main);
@@ -1835,7 +1901,7 @@ private:
                     (lock_at_ ? ", lock-on held" : ""));
             }
             // Row 4 (NEXT2-32): the charge with no lock-on runs at the nearest player's body: its Target slots get
-            // that body (AimNext, after the ask is taken). With a place only it plays Find -> Run on the spot.
+            // that body (AimNext, after the ask is taken). design-form-moblin-rush-wall-0143: no actor: the rush place (AimPlaceNext).
             // fix-form-moblin-rush-0143: also at the ZL lock-on target, else the nearest enemy along the aim
             // (ef::ChargeTargetFor; issue 400: a place only ran on the spot); the slots get that actor's affiliation.
             {
@@ -1846,6 +1912,8 @@ private:
                 const ef::ChargeTarget t = ef::ChargeTargetFor(a.verb, lock_at_ ? lock_find_.Actor() : 0, at_player,
                                                                foe_actor_, enemy);
                 aim_actor_ = t.actor;
+                // design-form-moblin-rush-wall-0143: no actor: the rush place goes into the Target slots instead.
+                aim_place_ = ef::ChargePlaceFor(a.verb, t, move->place);
                 aim_affiliation_ = t.by == ef::ChargeBy::enemy || (t.by == ef::ChargeBy::lock && IsEnemyActor(guest, t.actor))
                                        ? kAffiliationEnemy
                                        : CoopFormCopies::aim::kPlayer;
@@ -1853,9 +1921,9 @@ private:
                     ++charge_noted_;
                     Say("form charge: target " + std::string(ef::ChargeByName(t.by)) +
                         (t.actor != 0 ? " (actor " + Hex(t.actor) + ")"
-                                      : std::string(": no actor for its Target slots, a place only (" +
-                                                    (move->place ? Fixed(ef::FlatMoved(form_at_, *move->place)) : std::string("no")) +
-                                                    " m ahead)")));
+                                      : aim_place_ ? ": a place in Target slots 0, 1 (" +
+                                                         Fixed(ef::FlatMoved(form_at_, *aim_place_)) + " m ahead)"
+                                                   : std::string(": no place either, it runs on the spot")));
                 }
             }
             aim_id_ = CoopPvpNative::kNoLockId;  // (read at its first AimNext; later ones need the same actor)
@@ -2123,6 +2191,10 @@ private:
     std::optional<std::array<float, 3>> foe_at_;  // row 4: the nearest other player in reach (no lock-on)
     std::uint64_t foe_actor_ = 0;                 // (its body, the actor)
     std::uint64_t aim_actor_ = 0;                 // row 4: the charge's target body (AimNext)
+    // design-form-moblin-rush-wall-0143: the charge's place target when it has no actor (AimPlaceNext), set at the
+    // press, and the slots (bit n) whose game clear was called this ask.
+    std::optional<std::array<float, 3>> aim_place_;
+    std::uint8_t aim_place_cleared_ = 0;
     // fix-form-moblin-rush-0143: the Target slots' affiliation byte for aim_actor_ (3 Player, 1 Enemy:
     // CoopNaviPos::addr::kSlotAffiliation) and the "form charge" lines said.
     std::uint8_t aim_affiliation_ = CoopFormCopies::aim::kPlayer;
