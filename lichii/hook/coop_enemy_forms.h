@@ -77,6 +77,11 @@ constexpr bool FormRuns(bool switch_on, bool possession, bool built = kBuilt) {
 // False until the module sets it (the emulator's own runs, a test: off unless the variable says "1").
 void SetTabSwitch(bool on) noexcept;
 bool TabSwitch() noexcept;
+// design-form-kill-gate-on-0143: Mods > Enemy forms > "Unlock forms" as the module last read it (true: All open, every
+// form; false: By kills, the kill count gate), any thread. True (All open) until the module sets it.
+// CoopEnemyFormsUnlock::AllOpen puts LICHII_COOP_FORMS_ALL over it.
+void SetAllOpen(bool all) noexcept;
+bool AllOpenTab() noexcept;
 
 // The game's action verbs a form asks (see the top).
 namespace verb {

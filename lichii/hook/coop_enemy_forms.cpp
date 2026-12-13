@@ -13,6 +13,7 @@ namespace CoopEnemyForms {
 
 namespace {
 std::atomic<bool> g_tab_switch{false};  // forms-default-off-0140: off until the Mods tab's value says on
+std::atomic<bool> g_all_open{true};     // design-form-kill-gate-on-0143: Unlock forms, All open until the tab says
 }  // namespace
 
 void SetTabSwitch(bool on) noexcept {
@@ -21,6 +22,14 @@ void SetTabSwitch(bool on) noexcept {
 
 bool TabSwitch() noexcept {
     return g_tab_switch.load(std::memory_order_acquire);
+}
+
+void SetAllOpen(bool all) noexcept {
+    g_all_open.store(all, std::memory_order_release);
+}
+
+bool AllOpenTab() noexcept {
+    return g_all_open.load(std::memory_order_acquire);
 }
 
 std::optional<std::string_view> FormActorFor(std::string_view enemy, const std::set<std::string>& pack_forms) {
