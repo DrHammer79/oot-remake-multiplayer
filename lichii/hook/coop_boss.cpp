@@ -7,6 +7,7 @@
 #include "coop_dungeon.h"
 
 #include <algorithm>
+#include <iterator>
 #include <cmath>
 #include <variant>
 
@@ -215,15 +216,15 @@ struct IntroMend {
     std::string_view appear;
     std::string_view beaten;
 };
-constexpr std::array<IntroMend, 1> kIntroMends{{
+constexpr IntroMend kIntroMends[] = {
     {"HavePlayedEvent.Dm_FireTemple_BossIn", "Enemy_DungeonBoss_Volvagia_BossAppear",
      "HavePlayedEvent.SageOfFire_DefeatBoss"},
-}};
+};
 
 } // namespace
 
 bool StaleBossFlags::IsIntroMend(std::string_view name) {
-    return std::any_of(kIntroMends.begin(), kIntroMends.end(), [&](const IntroMend& m) { return m.played == name; });
+    return std::any_of(std::begin(kIntroMends), std::end(kIntroMends), [&](const IntroMend& m) { return m.played == name; });
 }
 
 std::vector<std::string_view> StaleBossFlags::Check(const std::optional<std::string>& scene,
