@@ -12,6 +12,7 @@
 #pragma once
 
 #include <functional>
+#include <optional>
 #include <string>
 
 namespace CoopMods {
@@ -36,7 +37,7 @@ inline std::string ManifestText() {
   "settings": [
     {"key": "on", "name": "Enemy forms", "type": "toggle", "shared": true,
      "help": "Experimental. On: hold the left stick in to turn into an enemy you have beaten. In co-op the host's switch is everyone's."},
-    {"key": "unlock", "name": "Unlock forms", "type": "choice", "shared": true, "default": "all",
+    {"key": "unlock", "name": "Unlock forms", "type": "choice", "shared": true, "default": "kills",
      "choices": [{"value": "kills", "name": "By kills"}, {"value": "all", "name": "All open"}],
      "help": "By kills: a form opens when you have beaten that enemy enough times. The form list shows your count. All open: every form from the start. Your counts are the save's own and do not change with this. In co-op the host's choice is everyone's."}
   ]
@@ -52,6 +53,14 @@ inline bool On(const std::string& value) {
 // Whether an "unlock" value opens every form ("all"); "kills" (or anything else) is the kill count gate.
 inline bool AllOpen(const std::string& value) {
     return value == "all";
+}
+
+// design-form-kill-gate-on-0143 phase 3 (owner 12-13 Q1 yes): "By kills" is the default, but a player who already had
+// Enemy forms on (0.14.0 to 0.14.2: every form open) keeps "All open": true when the player's own saved values have no
+// "unlock" yet and "on" is "1". Start then saves "all" once (from then on "unlock" is saved and this is false). The
+// host's values never count here (Loader::Saved is the player's own).
+inline bool KeepAllOpen(const std::optional<std::string>& saved_unlock, const std::optional<std::string>& saved_on) {
+    return !saved_unlock && saved_on && On(*saved_on);
 }
 
 // The module's start, right after Loader::Start: writes the control mod's mod.json when its text differs (then
