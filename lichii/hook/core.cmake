@@ -75,6 +75,8 @@ target_sources(core PRIVATE
     "${_coop_hook}/coop_link_life.cpp"
     "${_coop_hook}/coop_difficulty.cpp"
     "${_coop_hook}/coop_difficulty_game.cpp"
+    "${_coop_hook}/coop_rogue_effects.cpp"
+    "${_coop_hook}/coop_rogue_effects_game.cpp"
     "${_coop_hook}/coop_ngplus.cpp"
     "${_coop_hook}/coop_ngplus_rules.cpp"
     "${_coop_hook}/coop_drops.cpp"
