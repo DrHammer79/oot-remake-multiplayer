@@ -238,6 +238,7 @@ void Anchor::Begin(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t l
     if (main == 0 || link != link_) {
         // No game, or another Link (or none): nothing of ours is on him, never a call on his old bodies.
         hidden_ = false;
+        reshown_ = 0;
         body_.Reset();
         gear_.clear();
         Drop();
@@ -606,6 +607,11 @@ void Anchor::Hide(CoopPuppet::Guest& guest) {
         return;
     }
     body_.Hidden(before);
+    if (hidden_ && (before & ef::BodyHide::kBits) != 0 && ++reshown_ <= 4) {
+        // (fix-hv-link-never-shown-0143 L3: the game drew Link's model again on its own: an arrival, a warp, an event)
+        say_("anchor: Link's model bits were on again while hidden (" + Hex(before & ef::BodyHide::kBits) + ", " +
+             std::to_string(reshown_) + " this spell): hidden again this frame");
+    }
     EntityNoHitReadBack(guest);  // (design-fix-492 F1: last frame's flags, before this frame's calls)
     const auto entities = Entities(guest, link_);
     if (entities.empty()) {
@@ -846,7 +852,8 @@ void Anchor::Show(CoopPuppet::Guest& guest) {
     say_("anchor: off (" + std::to_string(back.size()) + " of " + std::to_string(kept) + " masks given back, move state " +
          (state_.Ours() ? "back to the ground next" : "not ours, left") + ", our no-hit bit off " +
          std::to_string(cleared) + " of " + std::to_string(ours) + " sensors, " + std::to_string(shown) +
-         " gear pieces shown)");
+         " gear pieces shown, model bits set again by the game on " + std::to_string(std::exchange(reshown_, 0)) +
+         " frames)");
 }
 
 // design-fix-492 F1: Link's entity bodies no-hit while hidden. A body that is a key of his no-hit map goes through the

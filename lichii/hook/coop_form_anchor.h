@@ -417,6 +417,18 @@ struct FakeNode {
     static std::array<std::uint8_t, kSize> Build(std::uint64_t at, std::uint64_t actor);
 };
 
+// fix-hv-link-never-shown-0143 (row 942): whether a Heroes vs Villains spirit's anchor keeps our Link hidden this
+// frame. `spirit_on`: the spirit flies (CoopHvSpirit::SpiritOn). `villain` + `possessing`: a Villain whose possession
+// has started (CoopEnemyFormsGame::OurFormStarted) or is live. The spirit's anchor stops flying then, but it no longer
+// shows Link: the possession's form is made over several frames and the forms anchor hides Link only once it is live
+// (Begin, form != 0), and the forms caller (order 72) runs before the spirit's (84), so a Show from the spirit's anchor
+// at the start left Link drawn from "started" until "live" (and for good when the take never went live). The forms
+// anchor's Show at the possession's end gives back only what it hid itself; the spirit's anchor hides again the same
+// frame. Never true for a Hero or with the mode off (unchanged).
+inline constexpr bool SpiritHidesLink(bool spirit_on, bool villain, bool possessing) {
+    return spirit_on || (villain && possessing);
+}
+
 // The whole anchor, driven by the forms caller one game call at a time (as CoopEnemyFormsGame's Caller::Next):
 // Begin once a frame, then Next until it gives none, Answer after each call it gave.
 class Anchor {
@@ -577,6 +589,9 @@ private:
     bool hidden_ = false;
     bool spirit_free_ = false;  // BeginHidden's `free` this frame (fix-hv-spirit-415-0141)
     int frees_ = 0;  // Free asks made (logged: the first few; more than one a spell = the game set it back)
+    // fix-hv-link-never-shown-0143 (line L3): frames this spell whose model bits the game had set again while we held
+    // Link hidden (hidden again that frame; logged: the first few, the count on "anchor: off").
+    int reshown_ = 0;
     bool layers_said_ = false;  // this form's sensor layers were logged (SensorLayersLine)
     bool link_layers_said_ = false;  // owner8 P3: Link's sensor layers / which kept their hit, once a spell
     int self_locks_ = 0;  // frames the live lock named our own form or Link this spell (logged: the first and every 600th)
