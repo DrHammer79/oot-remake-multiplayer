@@ -36,7 +36,7 @@ $script:KitLocalKeys = @('LICHII_COOP_PAD', 'LICHII_COOP_KEYBOARD', 'LICHII_COOP
 # Every variable a game of the session starts with (Set-KitLocalEnvironment), put back after the starts.
 $script:KitLocalRunKeys = $script:KitLocalKeys + @('OOT_COOP_LOCAL_HOST', 'HOS_WINDOW_NOACTIVATE', 'HOS_FULLSCREEN', 'HOS_FPS_MAX',
     'HOS_ASPECT', 'HOS_OUTPUT_RES', 'HOS_WINDOW_SIZE', 'HOS_FOV_DEFAULT', 'LONGSHOT_SET', 'HOS_COOP_WINDOW_RECT',
-    'HOS_COOP_WINDOW_STATE', 'LICHII_COOP_VOICE')
+    'HOS_COOP_WINDOW_STATE', 'LICHII_COOP_VOICE', 'RX_VK_TEST_VRAM_MB')
 # LICHII_COOP_VOICE as this script found it (design-voice-linux P2): game 1 (and a split-screen game) keeps it, games
 # 2..N start with off (voice only in game 1: this PC's one microphone, a remote voice heard once).
 $script:KitLocalVoiceAtLoad = $env:LICHII_COOP_VOICE
@@ -1550,6 +1550,83 @@ function Get-KitLocalGpuText {
     return 'GPU memory unknown'
 }
 
+# fix-local-games-memory-share-0143 (rca-devlost-local-two-games-0143): Windows gives each game of a local session nearly
+# the whole card, and each Longshot game sizes itself by its own allowance and the whole card (Longshot 4.1.0
+# vk_main.cpp:890-904, texture_budget.h, vram_pressure.h), so two games hold about twice the card: the driver pages, the
+# queue stalls and the adapter is reset (both games 'device lost'). Every game of a local session therefore starts with
+# RX_VK_TEST_VRAM_MB = its share of the card (Longshot's own switch: vk_memory.cpp test_vram_bytes bounds the card's size
+# everywhere the renderer sizes by it, the driver's allowance included; Longshot 3.2's vk_memory.cpp reads it too).
+# The player's own RX_VK_TEST_VRAM_MB (the environment this script was started with, or the longshot_env.txt the game
+# reads) is kept as it is. One game (Solo, online, split screen): nothing set.
+$script:KitLocalVramAtLoad = $env:RX_VK_TEST_VRAM_MB
+$script:KitLocalVramFloorMB = 4096   # (Longshot's own floor: 4 GB of video memory, its docs/user/requirements.md:26)
+# REFUSE vs WARN under the floor (an open owner point of the RCA): $true = no game is started; $false = a yellow line and
+# the games start with their share. Test-KitLocalVramRefused is the one place that reads it.
+$script:KitLocalVramRefuse = $true
+# The hookshot/PIN-v4 commit whose gpu/vk/vk_memory.cpp test_vram_bytes was checked to read RX_VK_TEST_VRAM_MB (local_coop_test
+# goes red on a bump until it is checked again: the switch is a diag one, switches.def:729).
+$script:KitLocalVramPin = '73526462ec8e38f7a9a5abdb7300331e9cf8d5dc'
+
+# The card the games share: the largest adapter of Get-KitGpuMemory with 1 GB or more, $null when none (integrated only,
+# unreadable).
+function Get-KitLocalCard {
+    return (@(Get-KitGpuMemory | Where-Object { [double]$_.GB -ge 1 } | Sort-Object { [double]$_.GB } -Descending) | Select-Object -First 1)
+}
+
+# Each game's share of the card in MB: floor(card MB / games); 0 for one game or no card of 1 GB or more.
+function Get-KitLocalVramShare([int]$Games) {
+    if ($Games -lt 2) { return 0 }
+    $c = Get-KitLocalCard
+    if (-not $c) { return 0 }
+    return [int][math]::Floor([double]$c.GB * 1024 / $Games)
+}
+
+function Test-KitLocalVramRefused([int]$Share) {
+    return ($Share -gt 0 -and $Share -lt $script:KitLocalVramFloorMB -and $script:KitLocalVramRefuse)
+}
+
+# What the launcher says about video memory before game 2 opens: @{ Share; Refuse; Line } ('' when no card was found).
+function Get-KitLocalVramVerdict([int]$Games) {
+    $share = Get-KitLocalVramShare $Games
+    $c = Get-KitLocalCard
+    $line = ''
+    if ($share -gt 0 -and $share -lt $script:KitLocalVramFloorMB) {
+        $line = "Local co-op: $Games games need about 4 GB of video memory each; this PC's $($c.Name) has $($c.GB) GB. Play with fewer players on this PC, or online with a second PC."
+    } elseif ($share -gt 0) {
+        $line = "Local co-op: each of the $Games games gets $share MB of video memory ($($c.Name), $($c.GB) GB)."
+    }
+    return @{ Share = $share; Refuse = (Test-KitLocalVramRefused $share); Line = $line }
+}
+
+# The files of switches a game of the session reads, in the order the game takes the first one there is: HOS_ENV_FILE's,
+# else the profile's longshot_env.txt (Longshot 4), else the game folder's config\longshot_env.txt or its own
+# (Longshot 4 build-core game_env.rs file_of; Longshot 3.2 hos_main.c load_longshot_env: beside the game).
+function Get-KitLocalEnvFiles([string]$ProfileDir, [string]$GameDir) {
+    if ($env:HOS_ENV_FILE) { return @($env:HOS_ENV_FILE) }
+    $f = @()
+    if ($ProfileDir) { $f += (Join-Path $ProfileDir 'longshot_env.txt') }
+    if ($GameDir) { $f += @((Join-Path $GameDir 'config\longshot_env.txt'), (Join-Path $GameDir 'longshot_env.txt')) }
+    return $f
+}
+
+# True when the player set RX_VK_TEST_VRAM_MB: in the environment this script started with, or in the first file of
+# $Files that is there (a line RX_VK_TEST_VRAM_MB=<value>, not a note).
+function Test-KitLocalVramOwn([string[]]$Files) {
+    if ($script:KitLocalVramAtLoad) { return $true }
+    foreach ($f in @($Files | Where-Object { $_ })) {
+        if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { continue }
+        $t = ''
+        try { $t = [System.IO.File]::ReadAllText($f) } catch { }
+        return ($t -match '(?m)^[\uFEFF\s]*RX_VK_TEST_VRAM_MB[ \t]*=[ \t]*[^\s#]')
+    }
+    return $false
+}
+
+function Write-KitLocalVramLine($Verdict) {
+    if (-not $Verdict.Line) { return }
+    if ($Verdict.Share -lt $script:KitLocalVramFloorMB) { Write-Host $Verdict.Line -ForegroundColor Yellow } else { Write-Host $Verdict.Line }
+}
+
 # Writes $Lines to the kit's logs\local-coop.log (the console lines of a local start that the zip must have).
 # Rows 557/562: the launcher's word while it works, for game 1's page (it shows the line, and its wait counts silence
 # from the last word, besides watching this launcher's process): "working=<line>" alone in $Result, which the answer
@@ -1571,10 +1648,15 @@ function Write-KitLocalLog([string]$Kit, [string[]]$Lines) {
 # The variables a game of this session starts with, set in this process for the next Start-Process ($Player 1: the
 # host's; N: a joiner's, whose controller and colour come from its coop-player.ini, not the kit's for player 1).
 # $Shape: Get-KitLocalShapeEnv's switches for the game's window (its picture of the window's own shape), @{} for none.
-function Set-KitLocalEnvironment([int]$Player, [int]$Port, [string]$Password, [int]$Fps, [hashtable]$Shape = @{}, [string]$ProfileDir = '') {
+function Set-KitLocalEnvironment([int]$Player, [int]$Port, [string]$Password, [int]$Fps, [hashtable]$Shape = @{}, [string]$ProfileDir = '',
+        [int]$VramMB = 0, [string]$GameDir = '') {
     foreach ($k in $script:KitLocalRunKeys) {
         Remove-Item -Path "env:$k" -ErrorAction SilentlyContinue
     }
+    # (fix-local-games-memory-share-0143: $VramMB, the game's share of the card (Get-KitLocalVramShare); the player's own
+    # value, in the environment or the game's longshot_env.txt, is kept as it is)
+    if ($script:KitLocalVramAtLoad) { $env:RX_VK_TEST_VRAM_MB = $script:KitLocalVramAtLoad }
+    elseif ($VramMB -gt 0 -and -not (Test-KitLocalVramOwn (Get-KitLocalEnvFiles $ProfileDir $GameDir))) { $env:RX_VK_TEST_VRAM_MB = "$VramMB" }
     # (v4 local co-op only, patch-v4 0049: the game writes its window's own state there; window memory, Update-KitLocalPlaces)
     if ($ProfileDir) {
         $now = Get-KitLocalPlaceFile $ProfileDir $script:KitLocalPlaceNowFile
@@ -1647,6 +1729,7 @@ function Start-KitLocalSplit([string]$Kit, [string]$Exe, [int]$Players, [int]$Wa
     try {
         foreach ($k in $keys) { Remove-Item -Path "env:$k" -ErrorAction SilentlyContinue }
         $env:LICHII_COOP_LOCAL_SPLIT = "$Players"
+        if ($script:KitLocalVramAtLoad) { $env:RX_VK_TEST_VRAM_MB = $script:KitLocalVramAtLoad }   # (one game: no share, the player's own kept)
         if ($script:KitLocalVoiceAtLoad) { $env:LICHII_COOP_VOICE = $script:KitLocalVoiceAtLoad }   # (one game: its voice as set)
         Set-KitSessionLists   # (v4: the title waits, design-longshot4-ui 0028; the player's own Field of view)
         if ($script:KitLocalPlayer1Color) { $env:LICHII_COOP_COLOR = $script:KitLocalPlayer1Color }
@@ -1743,6 +1826,11 @@ function Start-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Pau
     Set-KitLocalPlayer1Name (Join-Path $game 'coop.ini')
     $split = Start-KitLocalSplit $Kit $Exe $Players
     if ($split) { return @($split) }
+    # (fix-local-games-memory-share-0143: each game's share of the card, said before any game opens; under Longshot's floor
+    # no game is started, Test-KitLocalVramRefused)
+    $vram = Get-KitLocalVramVerdict $Players
+    Write-KitLocalVramLine $vram
+    if ($vram.Refuse) { Write-KitLocalLog $Kit @($vram.Line); return @() }
     # (the claimed controllers, held in this PC's pad table until the windows are placed: local-pads.ps1)
     $script:KitLocalPadNumbers = @(Lock-KitLocalPads $Kit $Players)
     $folders = @()
@@ -1782,7 +1870,7 @@ function Start-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Pau
     try {
         for ($p = 1; $p -le $Players; $p++) {
             $exeN = $exes[$p - 1]
-            Set-KitLocalEnvironment $p $port $password $fps (Get-KitLocalPlayerShape $layout $p (Split-Path -Parent $exeN))
+            Set-KitLocalEnvironment $p $port $password $fps (Get-KitLocalPlayerShape $layout $p (Split-Path -Parent $exeN)) -VramMB $vram.Share -GameDir (Split-Path -Parent $exeN)
             $since = Get-Date
             $g = $null
             try { $g = Start-KitLocalGame $exeN $p $Launch } catch { Write-Host "Local co-op: game $p did not start: $($_.Exception.Message)" -ForegroundColor Red }
@@ -2025,6 +2113,11 @@ function Start-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Place
         Write-Host 'Local co-op: games of an earlier session still run. Close them first, then start again, or press Place the windows in game 1.' -ForegroundColor Yellow
         return @()
     }
+    # (fix-local-games-memory-share-0143: each game's share of the card, said before any game opens; under Longshot's floor
+    # no game is started, Test-KitLocalVramRefused)
+    $vram = Get-KitLocalVramVerdict $Players
+    Write-KitLocalVramLine $vram
+    if ($vram.Refuse) { Write-KitLocalLog $Kit @($vram.Line); return @() }
     $port = Get-KitLocalPort
     $password = New-KitLocalPassword
     $fps = Get-KitLocalFps $Kit
@@ -2053,7 +2146,7 @@ function Start-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Place
     try {
         for ($p = 1; $p -le $Players; $p++) {
             $shape = Get-KitLocalPlayerShape $place $p $layouts[$p - 1].GameDir
-            Set-KitLocalEnvironment $p $port $password $fps $shape -ProfileDir $layouts[$p - 1].Profile
+            Set-KitLocalEnvironment $p $port $password $fps $shape -ProfileDir $layouts[$p - 1].Profile -VramMB $vram.Share -GameDir $layouts[$p - 1].GameDir
             $b = $null
             try { $b = Start-KitV4Play $layouts[$p - 1] (Get-KitV4LocalSet $p $fps -Full:($place.Full[$p - 1])) } catch { Write-Host "Local co-op: game $p did not start: $($_.Exception.Message)" -ForegroundColor Red }
             # (R2: what this seat's builder was started with, for Place the windows' refit: Add-KitLocalCoopV4)
@@ -2159,7 +2252,7 @@ function Get-KitV4LocalRunningIds($Install, [int[]]$Running) {
 # Returns @{ State = 'restarted' | 'kept' | 'lost'; Game = the new process or $null; Why = '' or one line }.
 # $Launch: tests (a scriptblock starting the game: the process); $Close: tests (closing the old one: $true when asked).
 function Restart-KitLocalHost([string]$Exe, [int]$HostPid, [int]$Port, [string]$Password, [int]$Fps, [hashtable]$Layout,
-        [int]$CloseSeconds = 20, [scriptblock]$Launch = $null, [scriptblock]$Close = $null) {
+        [int]$CloseSeconds = 20, [scriptblock]$Launch = $null, [scriptblock]$Close = $null, [int]$VramMB = 0) {
     $old = $null
     try { $old = Get-Process -Id $HostPid -ErrorAction Stop } catch { return @{ State = 'kept'; Game = $null; Why = "Game 1 (process $HostPid) was not found, so it was not restarted." } }
     $path = "$($old.Path)"
@@ -2182,7 +2275,7 @@ function Restart-KitLocalHost([string]$Exe, [int]$HostPid, [int]$Port, [string]$
     $g = $null; $why = ''
     try {
         Remove-Item -Path 'env:HOS_RESTART_OF' -ErrorAction SilentlyContinue   # (game 1 may itself have been a restart of Longshot's)
-        Set-KitLocalEnvironment 1 $Port $Password $Fps (Get-KitLocalPlayerShape $Layout 1 $dir)
+        Set-KitLocalEnvironment 1 $Port $Password $Fps (Get-KitLocalPlayerShape $Layout 1 $dir) -VramMB $VramMB -GameDir $dir
         $since = Get-Date   # (its log from here on is the new run's: Wait-KitLocalPastPrompts)
         for ($try = 1; $try -le 2 -and -not $g; $try++) {   # (one more try: the old one's files may still be let go)
             try {
@@ -2427,7 +2520,8 @@ function Move-KitLocalRunningSeats($Install, [int]$HostPid, [int[]]$Running, [ha
 # @{ State = 'restarted' | 'kept' | 'lost'; Game; Why; Since }. $Close, $Launch (tests): closing the old game ($true when
 # asked); starting the new one (given the player: the game process).
 function Restart-KitLocalSeatV4($Layout, [int]$Player, [int]$GamePid, [int]$Port, [string]$Password, [int]$Fps, [hashtable]$Place,
-        [int]$CloseSeconds = 20, [scriptblock]$Close = $null, [scriptblock]$Launch = $null, [int]$LetGoSeconds = 10, [string]$Kit = '') {
+        [int]$CloseSeconds = 20, [scriptblock]$Close = $null, [scriptblock]$Launch = $null, [int]$LetGoSeconds = 10, [string]$Kit = '',
+        [int]$VramMB = 0) {
     $who = "Game $Player"
     $old = $null
     try { if ($GamePid -le 0) { throw 'none' }; $old = Get-Process -Id $GamePid -ErrorAction Stop } catch { return @{ State = 'kept'; Game = $null; Why = "$who (process $GamePid) was not found, so it was not restarted." } }
@@ -2477,7 +2571,7 @@ function Restart-KitLocalSeatV4($Layout, [int]$Player, [int]$GamePid, [int]$Port
         # (window memory: the old game's close wrote window-now.txt; folded under its old slot and removed, so the new
         # game opens in $Place's part, not over it: patch-v4 0049 reads a file that is there at the window's creation)
         Update-KitLocalPlaces $Layout.Profile
-        Set-KitLocalEnvironment $Player $Port $Password $Fps $shape -ProfileDir $Layout.Profile
+        Set-KitLocalEnvironment $Player $Port $Password $Fps $shape -ProfileDir $Layout.Profile -VramMB $VramMB -GameDir $Layout.GameDir
         $since = Get-Date
         for ($try = 1; $try -le 2 -and -not $g; $try++) {   # (one more try: the profile's lock may still be let go)
             try {
@@ -2497,8 +2591,8 @@ function Restart-KitLocalSeatV4($Layout, [int]$Player, [int]$GamePid, [int]$Port
 
 # Row 446: game 1 ($HostPid) restarted into its part (Restart-KitLocalSeatV4, player 1).
 function Restart-KitLocalHostV4($Layout, [int]$HostPid, [int]$Port, [string]$Password, [int]$Fps, [hashtable]$Place,
-        [int]$CloseSeconds = 20, [scriptblock]$Close = $null, [scriptblock]$Launch = $null, [int]$LetGoSeconds = 10) {
-    return (Restart-KitLocalSeatV4 $Layout 1 $HostPid $Port $Password $Fps $Place -CloseSeconds $CloseSeconds -Close $Close -Launch $Launch -LetGoSeconds $LetGoSeconds)
+        [int]$CloseSeconds = 20, [scriptblock]$Close = $null, [scriptblock]$Launch = $null, [int]$LetGoSeconds = 10, [int]$VramMB = 0) {
+    return (Restart-KitLocalSeatV4 $Layout 1 $HostPid $Port $Password $Fps $Place -CloseSeconds $CloseSeconds -Close $Close -Launch $Launch -LetGoSeconds $LetGoSeconds -VramMB $VramMB)
 }
 
 # Row 508: a restarted game 1 is waited for (Wait-KitV4LocalHost) before any other game starts; one that closed fails
@@ -2529,6 +2623,20 @@ function Add-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Port, [
     if ($PlaceOnly) {
         Move-KitLocalRunningSeats $Install $HostPid $running $ids $place
         return @()
+    }
+    # (fix-local-games-memory-share-0143: the games the session runs once these start, game 1 included; each one's share
+    # of the card is said before a game opens, and under Longshot's floor none is started, Test-KitLocalVramRefused)
+    $toStart = @(2..$Players | Where-Object { $running -notcontains $_ })
+    $vram = Get-KitLocalVramVerdict (@(@(1) + $running + @(2..$Players) | Sort-Object -Unique).Count)
+    if ($toStart.Count) {
+        Write-KitLocalVramLine $vram
+        if ($vram.Refuse) {
+            Write-KitLocalLog $Kit @($vram.Line)
+            $line = "started=`r`nrunning=$(@($running | Where-Object { $_ -le $Players }) -join ',')`r`nfailed=$($toStart -join ',')`r`nproblem=$($vram.Line)`r`n" +
+                "restart=`r`nrestarted=`r`nlost=`r`nnotrefit=`r`n"
+            if ($Result) { try { [System.IO.File]::WriteAllText($Result, $line) } catch { } }
+            return @()
+        }
     }
     $fps = Get-KitLocalFps $Kit
     $l1 = Get-KitV4Layout $Install (Get-KitV4ProfileDir $Install 1)
@@ -2578,7 +2686,7 @@ function Add-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Port, [
     $old446 = $Restart -and -not $KeepHost -and -not $asked.Count -and $HostPid -gt 0 -and (Get-KitLocalPlayerShape $place 1 $l1.GameDir)['HOS_ASPECT']
     if ($HostPid -gt 0 -and ($old446 -or $do -contains 1)) {
         Write-KitLocalWorking $Result 'Restarting game 1...'
-        $r = Restart-KitLocalHostV4 $l1 $HostPid $Port $Password $fps $place -Close $Close -Launch $Launch
+        $r = Restart-KitLocalHostV4 $l1 $HostPid $Port $Password $fps $place -Close $Close -Launch $Launch -VramMB $vram.Share
         Write-Host "Local co-op: game 1: $($r.State)$(if ($r.Why) { ": $($r.Why)" })"
         if ($r.State -eq 'restarted') {
             $host1 = $r.Game
@@ -2612,7 +2720,7 @@ function Add-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Port, [
                 Write-KitLocalWorking $Result "Restarting game $p..."
                 try {
                     $lp = Get-KitV4Layout $Install (Get-KitV4ProfileDir $Install $p) -Fresh
-                    $r = Restart-KitLocalSeatV4 $lp $p ([int]$ids[$p]) $Port $Password $fps $place -Close $Close -Launch $Launch -Kit $Kit
+                    $r = Restart-KitLocalSeatV4 $lp $p ([int]$ids[$p]) $Port $Password $fps $place -Close $Close -Launch $Launch -Kit $Kit -VramMB $vram.Share
                 } catch { $r = @{ State = 'kept'; Game = $null; Why = "Game $p was not restarted: $($_.Exception.Message)" } }
                 Write-Host "Local co-op: game $($p): $($r.State)$(if ($r.Why) { ": $($r.Why)" })"
                 if ($r.State -eq 'restarted') { $restarted += $p; $rGames += $r.Game }
@@ -2629,7 +2737,7 @@ function Add-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Port, [
                 Write-KitLocalPlayer $lp.ProfileCoopDir $Kit $p $Port $Password $fps -V4 -Pad $script:KitLocalPadNumbers[$p - 1]
                 $shape = Get-KitLocalPlayerShape $place $p $l1.GameDir
                 $full = Get-KitLocalSlotFull $place $p
-                Set-KitLocalEnvironment $p $Port $Password $fps $shape -ProfileDir $lp.Profile
+                Set-KitLocalEnvironment $p $Port $Password $fps $shape -ProfileDir $lp.Profile -VramMB $vram.Share -GameDir $lp.GameDir
                 Write-KitLocalWorking $Result "Starting game $p..."
                 $b = Start-KitV4Play $lp (Get-KitV4LocalSet $p $fps -Full:$full)
                 if ($b) { [void](Save-KitLocalSeatShape $lp.Profile $b $shape $full $script:KitV4LastKeepBase (Get-KitLocalPlanSlot $place $p)); $g = Get-KitV4GameProcess $b 120 }
@@ -2700,6 +2808,18 @@ function Add-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Port,
     $ids = Get-KitLocalRunningIds $game
     $running = @($ids.Keys | Sort-Object)
     $fps = Get-KitLocalFps $Kit
+    # (fix-local-games-memory-share-0143: the games the session runs once these start, game 1 included; each one's share
+    # of the card is said before a game opens, and under Longshot's floor none is started, Test-KitLocalVramRefused)
+    $toStart = @(2..$Players | Where-Object { $running -notcontains $_ })
+    $vram = Get-KitLocalVramVerdict (@(@(1) + $running + @(2..$Players) | Sort-Object -Unique).Count)
+    if ($toStart.Count) {
+        Write-KitLocalVramLine $vram
+        if ($vram.Refuse) {
+            Write-KitLocalLog $Kit @($vram.Line)
+            if ($Result) { try { [System.IO.File]::WriteAllText($Result, "started=`r`nrunning=$(@($running | Where-Object { $_ -le $Players }) -join ',')`r`nfailed=$($toStart -join ',')`r`nproblem=$($vram.Line)`r`n") } catch { } }
+            return @()
+        }
+    }
     $folders = @()
     $want = @()
     $cannot = @()   # (a player whose folder does not show the game's: not started, failed)
@@ -2736,7 +2856,7 @@ function Add-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Port,
     # (no restart when player 1's part has no shape of its own: it would change nothing)
     if ($Restart -and $HostPid -gt 0 -and (Get-KitLocalPlayerShape $layout 1 $game)['HOS_ASPECT']) {
         Write-KitLocalWorking $Result 'Restarting game 1...'
-        $r = Restart-KitLocalHost $Exe $HostPid $Port $Password $fps $layout
+        $r = Restart-KitLocalHost $Exe $HostPid $Port $Password $fps $layout -VramMB $vram.Share
         Write-Host "Local co-op: game 1: $($r.State)$(if ($r.Why) { ": $($r.Why)" })"
         if ($r.State -eq 'restarted') {
             $host1 = $r.Game
@@ -2774,7 +2894,7 @@ function Add-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Port,
                 $closedSaid += $last.Player
                 if (-not $problem) { $problem = $cl -join ' ' }
             }
-            Set-KitLocalEnvironment $p $Port $Password $fps (Get-KitLocalPlayerShape $layout $p (Split-Path -Parent $exeN))
+            Set-KitLocalEnvironment $p $Port $Password $fps (Get-KitLocalPlayerShape $layout $p (Split-Path -Parent $exeN)) -VramMB $vram.Share -GameDir (Split-Path -Parent $exeN)
             $g = $null
             $since = Get-Date
             try { $g = Start-KitLocalGame $exeN $p $Launch } catch { if (-not $problem) { $problem = "Player $p's game did not start: $($_.Exception.Message)" } }
