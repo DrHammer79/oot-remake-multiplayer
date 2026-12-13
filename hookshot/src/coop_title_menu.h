@@ -229,6 +229,10 @@ std::string RelayShareLine(std::string_view relay_line, std::string_view passwor
 // (RelayShareLine); shown (the Host page's Code row) it is bare: the password is shown only when the player asks.
 std::string HostShareText(std::string_view relay_room, std::string_view relay_code, std::string_view invite,
                           std::string_view password, bool copied);
+// What HostShareText's line is, for the note after a copy: "room name", "join code" or "invite code". Every Copy row
+// of the host's code takes its text from HostShareText and its words from here, so the clipboard always holds the
+// code the row shows (fix-copy-code-wrong-0143: one row showed the relay's code and copied the invite code).
+const char* HostShareWords(std::string_view relay_room, std::string_view relay_code);
 // A Join line that names a relay room or join code ("<room or code>@<relay>") but no join password after it: the line
 // an older host copied. Join cannot use it alone; the guest types the host's password.
 bool RelayLineWithoutPassword(std::string_view join_line);
