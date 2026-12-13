@@ -2010,6 +2010,10 @@ private:
     std::uint64_t stray_frame_ = ~std::uint64_t{0};  // the frame of the last stray delete
     int calls_ = 0;  // this frame
     bool own_asked_ = false;      // OwnState asked this frame
+    // fix-ocarina-puppet-upside-down-0143: our own Ocarina's hand line (NewFrame), read every kOwnHandMs.
+    static constexpr std::uint64_t kOwnHandMs = 250;
+    CoopOcarina::OwnHand own_hand_;
+    std::uint64_t own_hand_ms_ = 0;
     bool our_nayru_asked_ = false;  // fix-owner6-nayru-4: OurNayruNext asked this frame
     CoopLinkSound::OurNayru our_nayru_;  // fix-owner6-nayru-4: our Link's Nayru timer across remakes
     std::size_t own_next_ = 0;    // the CoopPuppetOwn::kSlots index asked next
