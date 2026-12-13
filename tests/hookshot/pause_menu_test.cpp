@@ -3726,6 +3726,75 @@ TEST_CASE("pause tab: G2: no page over 7 rows except lists, the first pages at m
     }
 }
 
+// fix-local-coop-not-offered-ingame-0143 (0.14.1, a player's shot): the - menu's tree previews Local co-op from the
+// first page (Child), where the module never counts the games; offered unknown there, a game that had not started
+// local co-op at the title showed the by-hand steps, notes only, and its list could not be entered.
+TEST_CASE("pause tab: Local co-op previewed from the first page: offered kept, its rows can be picked") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.Open(Page::kMain);
+    std::size_t row = 0;
+    const auto rows = m.view().rows;
+    while (row < rows.size() && rows[row].name != "Local co-op") ++row;
+    REQUIRE(row < rows.size());
+    const auto pickable = [](const View& v) {
+        int n = 0;
+        for (const auto& r : v.rows) n += r.kind != RowKind::kNote && r.kind != RowKind::kHeading ? 1 : 0;
+        return n;
+    };
+    CHECK(pickable(m.Child(row)) == 0);   // (not known: the by-hand steps)
+    m.SetLocalKnown(0, true);
+    CHECK(m.local().offered);
+    CHECK(m.page() == Page::kMain);
+    const View child = m.Child(row);
+    REQUIRE(!child.rows.empty());
+    CHECK(child.rows[0].name == "Start the games");
+    CHECK(pickable(child) > 0);
+    // (an extra game, not counted yet: its own notes in the preview, and its main row is not "Leave game first")
+    Menu e;
+    e.Show(CoopTitleMenu::Options{});
+    e.SetSession(StateOf(State::kJoined, false));
+    e.SetLocalKnown(2, true);
+    CHECK_FALSE(e.local().offered);
+    CHECK(e.local().player == 2);
+    e.Open(Page::kMain);
+    std::size_t er = 0;
+    const auto erows = e.view().rows;
+    while (er < erows.size() && erows[er].name != "Local co-op") ++er;
+    REQUIRE(er < erows.size());
+    CHECK(erows[er].value == "2 players");
+    const View echild = e.Child(er);
+    REQUIRE(!echild.rows.empty());
+    CHECK(echild.rows[0].name.find("player 2") != std::string::npos);
+}
+
+TEST_CASE("pause tab: the first page's Local co-op row says Leave game first in a session not its own") {
+    const auto local_row = [](const Menu& m) {
+        for (const auto& r : m.view().rows) {
+            if (r.name == "Local co-op") return r;
+        }
+        return CoopPauseMenu::Row{};
+    };
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.Open(Page::kMain);
+    CHECK(local_row(m).value == "2 players");
+    m.SetSession(StateOf(State::kJoined, false));
+    m.Open(Page::kMain);
+    CHECK(local_row(m).value == "Leave game first");
+    for (std::size_t i = 0; i < m.view().rows.size(); ++i) {
+        if (m.view().rows[i].name != "Local co-op") continue;
+        m.Select(i);
+        CHECK(m.view().help == CoopPauseMenu::kLocalLeaveHelp);
+    }
+    LocalGames l;   // (its own local session: the row as before)
+    l.offered = true, l.asked = 2;
+    m.SetLocal(l);
+    m.SetSession(StateOf(State::kHosting, true));
+    m.Open(Page::kMain);
+    CHECK(local_row(m).value == "2 players");
+}
+
 TEST_CASE("pause tab: G2: Child(row) shows the page the row opens, nothing asked") {
     for (const bool in_game : {false, true}) {
         for (const Page p : {Page::kMain, Page::kSettings, Page::kSetControls, Page::kYourGame, Page::kHost}) {
