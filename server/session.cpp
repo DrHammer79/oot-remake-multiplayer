@@ -1015,6 +1015,14 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     on_grass_cut(id, c, *cut, now_us);
     return;
   }
+  if (auto* door = std::get_if<DoorPlay>(&message)) {
+    // design-door-open-seen-0142: relayed to the others in the scene the server has for the sender, never kept.
+    if (c.scene.empty()) return;
+    door->player_number = c.number;
+    send_to_scene(c.scene, id, channel, message);
+    ++stats_.relayed;
+    return;
+  }
   if (std::holds_alternative<DungeonEvent>(message) || std::holds_alternative<SwitchState>(message)) {
     // deku-dungeon-2, room-objects: relayed to the others in the sender's scene, never kept.
     set_sender(message, c.number);
