@@ -3133,3 +3133,60 @@ TEST_CASE("form attack aim: fix-form-attack-direction-0141, R's evade is not aim
     d.Step(p, 10, Slot{verb::kRun, false});
     CHECK_FALSE(d.AimYaw());
 }
+
+
+// fix-form-place-move-0143: a place move asked for our Link while a form is on (CoopBoss::MoveLink's AskMove). The rule
+// takes no move kind: the teleport, its arrival, the downed respawn, the boss pull and entry, the spirit's door and the
+// test move all get the one answer of each row.
+TEST_CASE("place move while formed: fix-form-place-move-0143, the table") {
+    struct Row {
+        const char* name;
+        PlaceMoveWorld w;
+        bool formed, move_form, hold_next;
+    };
+    const Row rows[] = {
+        {"no form (solo, forms off, downed Link)", {false, false, false, false}, false, false, false},
+        {"no form, a stale live flag", {false, false, true, false}, false, false, false},
+        {"form on, live", {true, false, true, false}, true, true, false},
+        {"form on, dying", {true, false, true, true}, true, true, false},
+        {"form asked, not made yet", {true, false, false, false}, true, false, true},
+        {"switch, old form still live", {true, true, true, false}, true, true, true},
+        {"switch gap, no form live", {false, true, false, false}, true, false, true},
+        {"switch, next form asked, not live", {true, true, false, false}, true, false, true},
+    };
+    const char* kinds[] = {"teleport to a player", "trip arrival", "entrance respawn", "boss pull", "boss entry",
+                           "spirit door", "test move"};
+    for (const Row& r : rows) {
+        for (const char* kind : kinds) {
+            CAPTURE(r.name);
+            CAPTURE(kind);
+            const PlaceMoveOut o = PlaceMoveFor(r.w);
+            CHECK(o.formed == r.formed);
+            CHECK(o.move_form == r.move_form);
+            CHECK(o.hold_next == r.hold_next);
+            // never both: the form moved (Link follows) or Link moved, one body each move
+            CHECK_FALSE((o.move_form && !o.formed));
+        }
+    }
+}
+
+TEST_CASE("place move while formed: fix-form-place-move-0143, the log text and the held place") {
+    PlaceMoveWorld live{true, false, true, false};
+    CHECK(PlaceMoveText(live, PlaceMoveFor(live)) == "the form moved there (Link follows on it)");
+    PlaceMoveWorld dying{true, false, true, true};
+    CHECK(PlaceMoveText(dying, PlaceMoveFor(dying)).find("dying form moved there") != std::string::npos);
+    PlaceMoveWorld making{true, false, false, false};
+    CHECK(PlaceMoveText(making, PlaceMoveFor(making)) ==
+          "no live form yet: Link moved; the form being made goes there at its first live frame");
+    PlaceMoveWorld gap{false, true, false, false};
+    CHECK(PlaceMoveText(gap, PlaceMoveFor(gap)).find("a switch runs") != std::string::npos);
+    PlaceMoveWorld none{};
+    CHECK(PlaceMoveText(none, PlaceMoveFor(none)) == "no form: Link moved");
+    // The held place: only a next form made elsewhere, only within the hold.
+    CHECK(HeldPlaceTaken(40.0f, 0));
+    CHECK(HeldPlaceTaken(40.0f, kPlaceHoldMs));
+    CHECK_FALSE(HeldPlaceTaken(40.0f, kPlaceHoldMs + 1));
+    CHECK_FALSE(HeldPlaceTaken(kPlaceJumpM, 10));  // (made at the moved Link's place: stays)
+    CHECK_FALSE(HeldPlaceTaken(0.2f, 10));
+    CHECK(kPlaceHoldMs == 3000 + Session::kMakeMs);
+}
