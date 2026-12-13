@@ -9,7 +9,7 @@
 Each step is one process, exactly the command build.yml's python-tools job ran ('python' = this interpreter, a
 '*' argument is expanded from the repository root like the shell did). Steps run side by side (-j; default scales with
 memory: 1 job per 3 GB of free commit (Linux: MemAvailable), at least 1, at most half the CPU threads and
-COOP_PYTOOLS_MAX_JOBS); a step that runs pytest with '-n auto' uses pytest-xdist inside. Exit 1 when any step failed.
+COOP_PYTOOLS_MAX_JOBS; then each xdist step also gets at most max(2, jobs) workers); a step that runs pytest with '-n auto' uses pytest-xdist inside. Exit 1 when any step failed.
 --changed picks the whole list when a changed path matches a 'full' glob or matches no area at all.
 Writes the seconds of each step to --times (default: build/pytools-times.json) so 'cost' can be refreshed.
 Standard library only."""
@@ -137,6 +137,16 @@ def auto_jobs(memory, cpus, cap=None):
     gb, what = memory
     return (max(1, min(top, int(gb // GB_PER_JOB))),
             "auto: %.1f GB %s, 1 job per %d GB, max %d" % (gb, what, GB_PER_JOB, top))
+
+
+def limit_workers(jobs, env, cpus):
+    """An auto-sized run: each xdist step gets at most max(2, jobs) workers, so low memory shrinks the whole tree."""
+    for name, unset in (("COOP_XDIST_MAX", None), ("PYTEST_XDIST_AUTO_NUM_WORKERS", max(2, (cpus or 4) // 2))):
+        try:
+            now = int(env.get(name) or unset or 0)
+        except ValueError:
+            now = 0
+        env[name] = str(min(now, max(2, jobs)) if now > 0 else max(2, jobs))
 
 
 def xdist_workers(step):
@@ -298,6 +308,7 @@ def main(argv=None):
 
     if a.jobs is None:
         a.jobs, why = auto_jobs(free_memory_gb(), os.cpu_count(), os.environ.get("COOP_PYTOOLS_MAX_JOBS"))
+        limit_workers(a.jobs, os.environ, os.cpu_count())
     else:
         why = "--jobs"
     print("pytools: -j %d (%s)" % (a.jobs, why), flush=True)

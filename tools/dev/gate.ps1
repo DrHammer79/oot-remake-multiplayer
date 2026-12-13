@@ -23,7 +23,7 @@
 # Exit: 0 pass (or a receipt already there), 1 usage/worktree, 2 a step failed, 5 another gate runs on this worktree.
 # Machine slots (tools/dev/gate-slot.ps1): at most COOP_GATE_SLOTS (default 3) gates run their steps at once on this PC;
 # a gate past that waits for a slot (a line every 60 s, one when it starts; the wait is outside every step's time). After
-# 30 min it runs without a slot, small (build -j 4, ctest -j 2, pytools -j 1). No slots on CI (CI / GITHUB_ACTIONS set).
+# 30 min it runs without a slot, small (build -j 4, ctest -j 2, pytools -j 1, 2 xdist workers). No slots on CI (CI / GITHUB_ACTIONS set).
 # Without -Jobs, pytools.py picks its own -j by free commit memory (1 job per 3 GB, at most 8 under this gate).
 # Per gate: pytest-xdist workers and ctest -j = min(8, threads / slots) (8 at 28 threads, 3 slots), build -j = twice that.
 param(
@@ -133,7 +133,7 @@ try {
     $w = New-Object IO.StreamWriter($lock); $w.Write("pid $PID $sha $Tier $(Get-Date -Format o)"); $w.Flush()
     if (-not ($env:CI -or $env:GITHUB_ACTIONS)) { $slot = Enter-GateSlot $slotDir $slotCount "$wtName $short $Tier" }
     $gaveUp = [bool]($slot -and $slot.GaveUp)
-    if ($gaveUp) { $Jobs = [Math]::Min($Jobs, 4); $TestJobs = [Math]::Min($TestJobs, 2) }
+    if ($gaveUp) { $Jobs = [Math]::Min($Jobs, 4); $TestJobs = [Math]::Min($TestJobs, 2); $env:COOP_XDIST_MAX = '2'; $env:PYTEST_XDIST_AUTO_NUM_WORKERS = '2' }
     $cpp = if ($known) { @($changed | Where-Object { $_ -match '\.(h|hpp|hh|cpp|cc|cxx|inc|ipp|c)$' }) } else { @() }
     $wf = if ($known) { @($changed | Where-Object { $_ -match '^\.github/workflows/.+\.ya?ml$' -and (Test-Path (Join-Path $Worktree $_)) }) } else { @() }
 

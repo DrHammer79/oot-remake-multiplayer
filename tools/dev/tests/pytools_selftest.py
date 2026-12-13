@@ -204,6 +204,16 @@ class AutoJobs(unittest.TestCase):
     def test_unknown_memory(self):
         self.assertEqual(self.jobs(None), 16)
 
+    def test_workers_shrink_with_the_jobs(self):
+        def limited(jobs, **env):
+            pytools.limit_workers(jobs, env, 32)
+            return int(env["COOP_XDIST_MAX"]), int(env["PYTEST_XDIST_AUTO_NUM_WORKERS"])
+        self.assertEqual(limited(1), (2, 2))
+        self.assertEqual(limited(5), (5, 5))
+        self.assertEqual(limited(16), (16, 16))
+        self.assertEqual(limited(16, COOP_XDIST_MAX="8", PYTEST_XDIST_AUTO_NUM_WORKERS="8"), (8, 8))
+        self.assertEqual(limited(3, COOP_XDIST_MAX="8", PYTEST_XDIST_AUTO_NUM_WORKERS="junk"), (3, 3))
+
     def test_why_names_the_numbers(self):
         self.assertEqual(pytools.auto_jobs((12.34, "free commit"), 32)[1],
                          "auto: 12.3 GB free commit, 1 job per 3 GB, max 16")
