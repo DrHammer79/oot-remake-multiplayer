@@ -269,7 +269,7 @@ bool has(const std::vector<std::string>& lines, const std::string& text) {
 }
 
 // Host and guest, both with a FlagHeal in heal mode, settled from t = 1 s; digests every 15 s from t = 4 s.
-struct Pair {
+struct HealPair {
   FlagWatcher host = watcher(FlagRole::host);
   FlagWatcher guest = watcher();
   Store h = game();
@@ -310,7 +310,7 @@ struct Pair {
 }  // namespace
 
 TEST_CASE("flag heal: a guest lacking a pickup asks after two digests and is healed by the host's plain FLAG_STATE") {
-  Pair p;
+  HealPair p;
   p.g.set(kSkull, 0);  // the host's FLAG_STATE for it was lost
   p.start();
   CHECK_FALSE(p.round());  // first digest: marked only
@@ -329,7 +329,7 @@ TEST_CASE("flag heal: a guest lacking a pickup asks after two digests and is hea
 }
 
 TEST_CASE("flag heal: an item healed is named by its game name") {
-  Pair p;
+  HealPair p;
   p.g.set(kNayru, 0);
   p.start();
   p.round();
@@ -341,7 +341,7 @@ TEST_CASE("flag heal: an item healed is named by its game name") {
 }
 
 TEST_CASE("flag heal: a guest ahead of the host is logged once, never sent, and its bucket stops differing") {
-  Pair p;
+  HealPair p;
   p.h.set(kNayru, 0);  // the guest has an item the host lacks (its own FLAG_SET was lost)
   p.start();
   p.round();
@@ -396,7 +396,7 @@ TEST_CASE("flag heal: a key under a ResetHold (MaxLife after a FLAG_RESET) holds
 }
 
 TEST_CASE("flag heal: three asks a bucket, then one line naming its keys, then nothing") {
-  Pair p;
+  HealPair p;
   p.g.set(kGate, 0);
   p.start();
   p.round();
