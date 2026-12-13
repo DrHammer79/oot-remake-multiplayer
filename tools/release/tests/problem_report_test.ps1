@@ -219,6 +219,13 @@ Check (Test-ProblemHasAddress 'coop: could not reach myhost.duckdns.org') 'a hos
 Check (Test-ProblemHasAddress 'coop: could not reach DESKTOP-AB12:27510') 'a bare host with a port is caught by the gate'
 Check (-not (Test-ProblemHasAddress 'coop: could not reach <lan-1> (version 1.1.1, 10.0.26200.0)')) 'masks and versions pass the gate'
 Check (-not (Test-ProblemHasAddress 'coop: could not reach <lan-1>:27510; hookshot_coop.dll not loaded from game.exe')) 'a masked address with a port and file names pass the gate'
+foreach ($id in '10de:25a2', '1002:73ff', '10de:1f95', '8086:a788') {
+    Check (-not (Test-ProblemHasAddress "[hos host] vk: device 0: Some GPU, Vulkan 1.4, driver 0x9b4bc000, type 2, id $id")) "a device line with PCI id $id passes the gate"
+}
+Check (-not (Test-ProblemHasAddress '[hos host] vk: policy: facts 10de:2504 (arch nvidia_ampere), driver id 4; VRAM 11997 MB')) 'the policy line with a PCI id passes the gate'
+foreach ($bad in 'myhost:27510', 'cafe:27510', 'id cafe:27510', 'connected to abcd:2751', '2001:db8::1', '203.0.113.9', 'id 10de:25a2, then myhost:27510') {
+    Check (Test-ProblemHasAddress "coop: could not reach $bad") "'$bad' is still caught by the gate"
+}
 
 # Reading: the key from the start only, a known session not read, a log another process is writing still read
 Check ((Read-ProblemRun $log1 (New-MaskState) 'Testuser' 'TESTPC-01' @($run.Key)).Events -eq $null) 'a known session is not read past its start'

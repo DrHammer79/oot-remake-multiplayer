@@ -147,7 +147,10 @@ function Test-ProblemHasAddress([string]$Masked) {
     foreach ($m in [regex]::Matches($Masked, '(?<![\w:.])(?:[0-9A-Fa-f]{0,4}:){2,7}(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9A-Fa-f]{0,4})(?:%[\w.-]+)?')) {
         if (Get-MaskKind6 $m.Value) { return $true }
     }
-    if ($Masked -match '(?<![\w.<>-])[A-Za-z0-9][\w-]*(?:\.[\w-]+)*:\d{2,5}(?!\d)') { return $true }
+    # A PCI vendor:device id (10de:25a2) reads like a host with a port. It passes only where a log writes it as one:
+    # 'id vvvv:dddd' (the device lines) and 'vk: policy: facts vvvv:dddd (arch'. Anywhere else 'abcd:2751' stays a host.
+    $ports = $Masked -replace '(\bid |\bvk: policy: facts (?=\S+ \(arch ))[0-9a-f]{4}:[0-9a-f]{4}(?![\w:]|\.\w)', '$1<pci>'
+    if ($ports -match '(?<![\w.<>-])[A-Za-z0-9][\w-]*(?:\.[\w-]+)*:\d{2,5}(?!\d)') { return $true }
     foreach ($m in [regex]::Matches($Masked, '(?<![\w.\\/-])(?:[A-Za-z0-9-]+\.)+(?<tld>[A-Za-z]{2,63})(?![\w-]|\.\w)')) {
         if ($m.Groups['tld'].Value -notmatch $script:ProblemFileExt) { return $true }
     }
