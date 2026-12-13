@@ -31,6 +31,7 @@
 #include "coop_hv_side_game.h"
 #include "coop_pause_world_mode.h"
 #include "coop_switch_stand_mode.h"
+#include "coop_pickup_share.h"
 #include "coop_hook.h"
 #include "coop_hookshot.h"
 #include "coop_host_menu.h"
@@ -452,6 +453,7 @@ CoopPauseMenu::Session SessionNow() {
         s.gold_own = CoopGoldMode::NotShared();
         s.race = CoopRaceMode::InForce();
         s.floor_switches = CoopSwitchStandMode::InForce();
+        s.pickups_shared = CoopPickupShare::Setting();
         s.pause_world = CoopPauseWorldMode::InForce();
         s.hv = CoopHvMode::InForce();
         s.side = CoopHvSideGame::MySide();
@@ -916,6 +918,7 @@ bool Host(const CoopTitleMenu::Options& o, bool test) {
     CoopGoldMode::SetChoice(o.gold_own ? CoopGoldMode::Mode::own : CoopGoldMode::Mode::shared);   // (row 63)
     CoopRaceMode::SetChoice(o.race);
     CoopSwitchStandMode::SetChoice(o.floor_switches);
+    CoopPickupShare::SetChoice(o.pickups_shared);
     CoopPauseWorldMode::SetChoice(o.pause_world);
     CoopHvMode::SetChoice(o.hv);
     HosCoopHostOptions h{};
