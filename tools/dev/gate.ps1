@@ -158,6 +158,8 @@ try {
         $a = @('-B', $pyt)
         if ($sizes) { $env:COOP_PYTOOLS_MAX_JOBS = [string]$pyJobs } else { $a += @('--jobs', $pyJobs) }
         if ($Tier -eq 'fix' -and $known) { $a += @('--changed', $info.merge_base) }
+        # the release tier runs every python test for real (bs-2 result cache off), as the design asks before a tag
+        if ($Tier -eq 'release' -and (Select-String -LiteralPath $pyt -Pattern '--no-cache' -SimpleMatch -Quiet)) { $a += '--no-cache' }
         Step 'python' ("pytools.py" + $(if ($a -contains '--changed') { " --changed $($info.merge_base.Substring(0, 9))" } else { ' (all)' })) { & $py @a 2>&1 }
     } else {
         $a = @('-B', $ctPy, '--repo', $Worktree, 'pysteps', '--run', '--jobs', $pyJobs, '--json', (Join-Path $work 'python.json'))
