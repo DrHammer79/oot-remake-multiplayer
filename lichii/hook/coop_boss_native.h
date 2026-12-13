@@ -564,6 +564,9 @@ struct Counts {
     // ended with the slot's verb changing (the owner's move asked at once).
     std::uint64_t heal_held = 0;
     std::uint64_t heal_hold_ended = 0;
+    // fix-enemy-move-same-verb-0143: holds where its slot runs the owner's very verb under a named variation (SlotRuns
+    // cannot tell the variation: the run is its own or an earlier one, not the owner's put, which was answered busy).
+    std::uint64_t heal_held_same_verb = 0;
     std::uint64_t early_asks_learnt = 0;
     // enemy-sync phase 2 (held from the first frame): our bosses and enemies whose state now (the brain verb its
     // BSA is in) went out before any change of theirs was kept; copies first held from such a state.
