@@ -45,7 +45,7 @@ The same co-op code runs on Hookshot as in the emulator, drawn over the game's p
 | What | On Hookshot |
 |---|---|
 | The other players | As Link, with Navi, a name tag and edge arrows, in their tunic colours (emulator and Hookshot players alike) |
-| Chat | **T** opens the chat box, Enter sends, Esc closes; chat lines show for 8 seconds. Chat commands such as `/teleport` work as on the emulator. `LICHII_COOP_CHAT_KEY` in `coop-options.ini` picks another key (a letter, a digit, F1 to F12, or `off`) if T is one of your game buttons |
+| Chat | Lines show in the bottom left corner for 10 seconds, names in the players' colours. **T** opens the chat there, **Tab** picks everyone or one player, **Up**/**Down** scroll back, Enter sends, Esc closes; **H** shows the last lines for a moment. `/w <player> <text>` and `/r <text>` send a private line, which shows in the other player's talk window. Chat commands such as `/teleport` work as on the emulator. `LICHII_COOP_CHAT_KEY` in `coop-options.ini` picks another key (a letter, a digit, F1 to F12, or `off`) if T is one of your game buttons ([play-online.md](play-online.md#chat-everyone-and-private-0143)) |
 | Player list | Hold **F6** |
 | Co-op panel (ping, distances) | **F7** |
 | HUD | The other players' names, hearts and place under your hearts, in the game's font |
