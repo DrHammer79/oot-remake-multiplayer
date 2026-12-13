@@ -30,7 +30,7 @@ TEST_CASE("rogue effects: the Runner fires at once, then every cooldown, holds k
     REQUIRE(f);
     CHECK(f->row->id == "bomb_bloom");
     CHECK(f->count == 1);
-    CHECK(f->pct == 100);
+    CHECK(f->pct == 150);
     CHECK_FALSE(r.Step(5999, {}, 0, 12));  // L1: 5000 ms
     re::Hold menu;
     menu.menu = true;
@@ -46,12 +46,12 @@ TEST_CASE("rogue effects: the Runner fires at once, then every cooldown, holds k
 
 TEST_CASE("rogue effects: over the cap a fire is skipped and its timer kept ready, count cut to the room") {
     re::Runner r;
-    REQUIRE(r.Arm("bomb_bloom", 5) == re::Runner::Armed::ok);  // L5: 3 bombs, 175 %
+    REQUIRE(r.Arm("bomb_bloom", 5) == re::Runner::Armed::ok);  // L5: 3 bombs, 120 %
     CHECK_FALSE(r.Step(0, {}, 1, 1));                          // full
     auto f = r.Step(10, {}, 10, 12);                           // ready: room for 2
     REQUIRE(f);
     CHECK(f->count == 2);
-    CHECK(f->pct == 175);
+    CHECK(f->pct == 120);
     CHECK(f->level == 5);
     CHECK_FALSE(r.Step(3009, {}, 0, 12));
     CHECK(r.Step(3010, {}, 0, 12));
