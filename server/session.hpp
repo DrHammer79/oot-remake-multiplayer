@@ -161,6 +161,9 @@ struct SessionConfig {
   bool seed_gate = true;
   std::uint64_t world_wait_us = 30'000'000;
   std::uint64_t silence_timeout_us = 10'000'000;  // nothing heard from a player
+  // fix-net-stall-drop-0143: the same for a player whose game says it is loading (status::loading): a load may hold
+  // its game's network thread, so it gets 30 s (the transport's time-out follows: transport_timeout_ms).
+  std::uint64_t silence_loading_timeout_us = 30'000'000;
   std::uint64_t ping_interval_us = 250'000;
   // A refused connection the transport has not closed this long after the
   // REFUSED is dropped again, however much it still sends.
@@ -734,7 +737,17 @@ class Session {
   void disconnected(ConnectionId id, std::uint64_t now_us, const std::string& link = {});
 
   // Timeouts and the server's own PINGs. Call often (every few ms).
-  void tick(std::uint64_t now_us);
+  // stood_still_us (fix-net-stall-drop-0143): how late this round began (the server's thread stood still: a long load,
+  // a busy PC). From kStoodStillUs on, that time does not count as the players' silence, and it is logged with
+  // transport_kept, the players the transport kept for it (coop/net/enet_late_round.hpp).
+  static constexpr std::uint64_t kStoodStillUs = 1'000'000;
+  void tick(std::uint64_t now_us, std::uint64_t stood_still_us = 0, std::size_t transport_kept = 0);
+
+  // The silence a joined player may keep before it is timed out: silence_timeout_us, or silence_loading_timeout_us
+  // while its game says it is loading. transport_timeout_ms: the transport's time-out for it, base_ms or the loading
+  // limit when that is longer.
+  std::uint64_t silence_limit_us(ConnectionId id) const;
+  std::uint64_t transport_timeout_ms(ConnectionId id, std::uint64_t base_ms) const;
 
   // What the transport must do, in order. Clears the list.
   std::vector<Action> take_actions();
@@ -1236,6 +1249,9 @@ class Session {
   void fish_owner(const protocol::ObjectId& oid, Object& o, ConnectionId owner, bool unfit,
                   std::uint64_t now_us);
   void on_status(Connection& c, std::uint8_t flags, std::uint64_t now_us);
+  std::uint64_t silence_limit(const Connection& c) const;  // silence_limit_us
+  // tick: a round that began stood_still_us late (fix-net-stall-drop-0143).
+  void forgive_stood_still(std::uint64_t now_us, std::uint64_t stood_still_us, std::size_t transport_kept);
   void on_grass_cut(ConnectionId id, Connection& c, protocol::GrassCut& cut,
                     std::uint64_t now_us);
   // Forgets the cuts of a scene no joined player is in: the grass grows back

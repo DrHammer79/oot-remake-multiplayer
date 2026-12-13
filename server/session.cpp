@@ -4856,7 +4856,45 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
   }
 }
 
-void Session::tick(std::uint64_t now_us) {
+std::uint64_t Session::silence_limit(const Connection& c) const {
+  return (c.status & status::loading) != 0 ? std::max(config_.silence_timeout_us, config_.silence_loading_timeout_us)
+                                           : config_.silence_timeout_us;
+}
+
+std::uint64_t Session::silence_limit_us(ConnectionId id) const {
+  const auto it = connections_.find(id);
+  return it == connections_.end() ? config_.silence_timeout_us : silence_limit(it->second);
+}
+
+std::uint64_t Session::transport_timeout_ms(ConnectionId id, std::uint64_t base_ms) const {
+  const auto it = connections_.find(id);
+  if (it == connections_.end() || it->second.state != State::joined || (it->second.status & status::loading) == 0) {
+    return base_ms;
+  }
+  return std::max(base_ms, config_.silence_loading_timeout_us / 1000);
+}
+
+// fix-net-stall-drop-0143: the server's own thread stood still (a long load in the hosting game, a busy PC); the
+// players' packets of that time waited in the socket and were read this round. The time the server stood still is
+// not the players' silence: their silence clocks move on by it (never past now), so a player that was talking before
+// is kept, and one that was already silent still leaves at its limit counted without the wait.
+void Session::forgive_stood_still(std::uint64_t now_us, std::uint64_t stood_still_us, std::size_t transport_kept) {
+  std::size_t kept = 0;
+  for (auto& [id, c] : connections_) {
+    if (c.state != State::joined || c.parent) continue;
+    const std::uint64_t limit = silence_limit(c);
+    const bool was_silent = now_us - c.last_heard >= limit;
+    c.last_heard = std::min(now_us, c.last_heard + stood_still_us);
+    if (was_silent && now_us - c.last_heard < limit) ++kept;
+  }
+  log("the server's round came " + std::to_string(stood_still_us / 1000) +
+      " ms late (its thread stood still: a long load or a busy PC); every player's waiting packets were read before "
+      "any time-out: " + std::to_string(transport_kept) + " kept by the transport, " + std::to_string(kept) +
+      " by the silence rule");
+}
+
+void Session::tick(std::uint64_t now_us, std::uint64_t stood_still_us, std::size_t transport_kept) {
+  if (stood_still_us >= kStoodStillUs) forgive_stood_still(now_us, stood_still_us, transport_kept);
   run_deferred(now_us);  // reliable messages that waited for their sender's rate
   run_held_mod_data(now_us);  // MOD_DATA changes that waited for their sender's budget
   hv_send(hv_.tick(now_us));   // Heroes vs Villains: a round's clock
@@ -4888,7 +4926,7 @@ void Session::tick(std::uint64_t now_us) {
       late_hello.push_back(id);  // refused, but the transport never closed it
     } else if (c.state == State::joined) {
       if (c.parent) continue;  // (a split-screen seat leaves with its game, never on its own)
-      if (now_us - c.last_heard >= config_.silence_timeout_us) {
+      if (now_us - c.last_heard >= silence_limit(c)) {   // (a loading player: silence_loading_timeout_us)
         silent.push_back(id);
       } else if (now_us - c.last_ping >= config_.ping_interval_us) {
         c.last_ping = now_us;
