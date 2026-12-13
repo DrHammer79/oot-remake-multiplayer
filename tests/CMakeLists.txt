@@ -192,7 +192,9 @@ add_executable(coop_tests
   lichii/dbno_body_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_dbno_body.cpp
   lichii/difficulty_test.cpp
   lichii/rogue_arsenal_test.cpp
+  lichii/rogue_balance_test.cpp
   lichii/rogue_effects_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_effects.cpp
+  lichii/rogue_effects_link_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_effects_link.cpp
   lichii/ngplus_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_ngplus_rules.cpp
   lichii/live_events_test.cpp
   lichii/event_keep_test.cpp
