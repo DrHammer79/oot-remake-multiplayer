@@ -85,7 +85,8 @@ CRASH_TAIL_HEADING = f"Before the crash (the last {CRASH_TAIL_LINES} coop: lines
 PROBLEM_LOCK = re.compile(r"multiplayer tab: the menu's lock (?:held|waited) (\d+) ms")
 PROBLEM_LOCK_MIN = 150
 NAME_AT = re.compile(r"player \d+ (?:joined|left): (?P<a>[^(]+?)(?= \(|$)|player \d+ '(?P<b>[^']+)'|"
-                     r"Mods: player \d+ \((?P<c>[^)]+)\)|name '(?P<d>[^']+)'")
+                     r"Mods: player \d+ \((?P<c>[^)]+)\)|name '(?P<d>[^']+)'|"
+                     r"join_lan: joining (?P<e>.+?)'s game on this network")
 FILE_EXT = re.compile(r"^(?i:exe|dll|txt|log|ini|json|zip|cpp|hpp|h|ps1|cmd|bat|pak|sav|bin|png|dds|cfg|toml|md|nup|pdb|so|sh|py)$")
 ZIPS_KEPT = 10
 SEND_ASK_SECONDS = 20
@@ -359,7 +360,7 @@ def run_key(path):
 
 def add_names(line, names):
     """The players' names a line gives where the module writes a name, added to names."""
-    if "player " in line or "name '" in line:
+    if "player " in line or "name '" in line or "join_lan: joining " in line:
         protect_names(line, names)
 
 
