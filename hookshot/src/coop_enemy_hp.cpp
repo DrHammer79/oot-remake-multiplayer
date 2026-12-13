@@ -29,6 +29,12 @@ std::optional<Hearts> HeartsFor(std::int32_t eff_life, std::int32_t eff_max) {
     return h;
 }
 
+std::vector<int> HeartQuarters(const Hearts& h) {
+    std::vector<int> out;
+    for (int i = 0; i < h.hearts; ++i) out.push_back(std::clamp(h.quarters - 4 * i, 0, 4));
+    return out;
+}
+
 std::string_view HideName(Hide h) {
     switch (h) {
     case Hide::unlock: return "unlock";
@@ -55,7 +61,7 @@ void Probe::Hidden(std::vector<std::string>& out, Hide why) {
 
 void Probe::Clear() {
     id_.reset();
-    shown_ = had_actor_ = had_life_ = no_actor_said_ = false;
+    shown_ = had_actor_ = had_life_ = no_actor_said_ = no_part_said_ = false;
     last_.reset();
     linger_until_.reset();
 }
@@ -63,7 +69,6 @@ void Probe::Clear() {
 std::vector<std::string> Probe::Frame(std::uint64_t now_ms, bool menu, std::optional<std::uint32_t> lock,
                                       const std::function<Look(std::uint32_t id)>& look) {
     std::vector<std::string> out;
-    if (Done()) return out;
     if (gone_ && lock != gone_) gone_.reset();  // (the lock left the target whose hide was said)
     if (menu) {
         if (shown_) Hidden(out, Hide::menu);
@@ -136,6 +141,17 @@ std::vector<std::string> Probe::Frame(std::uint64_t now_ms, bool menu, std::opti
     }
     Expire(out, now_ms, lock);
     return out;
+}
+
+std::optional<Probe::Showing> Probe::Shown() const {
+    if (!id_ || !shown_ || !had_life_ || !last_) return std::nullopt;
+    return Showing{*id_, *last_};
+}
+
+void Probe::NoPart(std::vector<std::string>& out, bool no_part) {
+    if (!no_part || no_part_said_ || !Shown()) return;
+    no_part_said_ = true;
+    Hidden(out, Hide::no_part);
 }
 
 void Probe::Expire(std::vector<std::string>& out, std::uint64_t now_ms, std::optional<std::uint32_t> lock) {
