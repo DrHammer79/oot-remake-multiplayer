@@ -2,6 +2,8 @@
 // worker thread at a time.
 #include "coop_rando.h"
 
+#include "coop_pickups.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -1820,9 +1822,12 @@ void Rando::Start() {
                                                   loader_.ExeReadsList() ? &indexed : nullptr, &rows_why)) {
             rows_out_ = true;
             if (hooks_.log) {
-                // (fix-rando-rows-not-merged-0143: which check failed, so the next report tells the case)
+                // (fix-rando-rows-not-merged-0143: which check failed, so the next report tells the case; and what this
+                // game's start merge said of the table, or its end word: "no kit", "no python", "confined" leave no
+                // problem line of their own, and the problem report keeps only problem lines)
+                const std::string said = CoopPickups::StartMergeSaid("Actor tables:", missing->second);
                 hooks_.log("randomizer: the game reads RSDB/" + missing->second + " of the mod " + missing->first +
-                           ", without the co-op puppet pack's rows (" + rows_why +
+                           ", without the co-op puppet pack's rows (" + rows_why + (said.empty() ? "" : "; " + said) +
                            "): the game would refuse every puppet; the others show as their fairy this run");
             }
             const std::lock_guard lock(mutex_);
