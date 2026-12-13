@@ -177,6 +177,26 @@ std::optional<std::int32_t> Confirm::GainSince(Kind kind, std::uint64_t since_us
     return now->value - then->value;
 }
 
+std::optional<std::uint64_t> Confirm::SampleUs(std::uint64_t since_us) const {
+    if (samples_.empty()) return std::nullopt;
+    std::uint64_t at = samples_.front().at_us;
+    for (const Sample_& s : samples_) {
+        if (s.at_us > since_us) break;
+        at = s.at_us;
+    }
+    return at;
+}
+
+std::optional<Counts> Confirm::At(std::uint64_t since_us) const {
+    if (samples_.empty()) return std::nullopt;
+    const Sample_* base = &samples_.front();
+    for (const Sample_& s : samples_) {
+        if (s.at_us > since_us) break;
+        base = &s;
+    }
+    return base->counts;
+}
+
 bool Confirm::AtCap(Kind kind) const {
     if (samples_.empty()) return false;
     const auto& now = samples_.back().counts[Index(kind)];
@@ -356,6 +376,149 @@ std::vector<std::string> GivenLog::Due(std::uint64_t now_us) {
         s.amount = s.given = s.capped = 0;
         s.last_us = now_us;
         s.logged = true;
+    }
+    return out;
+}
+
+void Share::Reset() {
+    inbox_.Reset();
+    reset_.store(true);
+}
+
+bool Share::Receive(const proto::PickupShare& m, std::uint8_t our_number, bool in_force, std::uint64_t now_us) {
+    return inbox_.Receive(m, our_number, in_force, now_us);
+}
+
+void Share::Off() {
+    if (inbox_.held() != 0) inbox_.Reset();
+    chest_.reset();
+    chest_asked_.reset();
+    not_chest_.clear();
+}
+
+void Share::ChestOpened(std::uint64_t now_us) { chest_asked_ = now_us; }
+
+void Share::ChestFrame(const Own& own, std::uint64_t now_us, Out& out) {
+    if (chest_asked_) {
+        const std::uint64_t asked = std::min(*chest_asked_, now_us);
+        chest_asked_.reset();
+        if (!chest_) {
+            const std::uint64_t before = asked > kChestBeforeUs ? asked - kChestBeforeUs : 0;
+            const auto base = confirm_.At(before);
+            const auto base_us = confirm_.SampleUs(before);
+            if (base && base_us) {
+                chest_ = ChestWindow{asked, false, *base, *base_us};
+            }
+        }
+    }
+    if (!chest_) return;
+    if (!own.link) {
+        chest_.reset();  // a load: its counts are no chest's
+        return;
+    }
+    ChestWindow& w = *chest_;
+    w.event_seen = w.event_seen || own.event;
+    const std::uint64_t age = now_us - w.since_us;
+    if (!w.event_seen) {
+        if (age < kChestNoEventUs) return;
+        out.log.push_back("coop: pickup share: a chest opened here with no get scene of ours: not our opening, "
+                          "nothing sent");
+        chest_.reset();
+        return;
+    }
+    if (own.event && age < kChestUs) return;
+    // Its get scene ended (or 5 s): what it gave us.
+    const auto now = confirm_.At(now_us);
+    const auto now_sample_us = confirm_.SampleUs(now_us);
+    std::array<std::int32_t, kKinds> not_chest{};  // in the base sample's to the end sample's counts
+    for (const NotChest_& g : not_chest_) {
+        if (now_sample_us && g.at_us >= w.base_us && g.at_us < *now_sample_us) not_chest[g.kind] += g.amount;
+    }
+    for (std::size_t i = 0; now && i < kKinds; ++i) {
+        const auto kind = static_cast<Kind>(i);
+        if (kind == Kind::life || kind == Kind::magic) continue;  // (counts only, design N4)
+        const auto& was = w.base[i];
+        const auto& is = (*now)[i];
+        if (!was || !is || was->cap <= 0 || was->cap != is->cap) continue;  // no bag, or a new one: the flag share's
+        const std::int32_t gain = is->value - was->value - not_chest[i];
+        if (gain <= 0) continue;
+        const auto amount = static_cast<std::uint16_t>(std::min<std::int32_t>(gain, proto::kMaxPickupShareAmount));
+        outbox_.Add(kind, amount, gain);
+        out.log.push_back("coop: pickup share: our chest gave " + std::string(Name(kind)) + " x" +
+                          std::to_string(gain) + ": shared");
+    }
+    chest_.reset();
+}
+
+Share::Out Share::Frame(coop::host::FlagStore& game, coop::host::FlagStore& give, const std::vector<Taken>& taken,
+                        const Own& own, std::uint64_t now_us,
+                        const std::function<std::optional<std::int32_t>()>& rupees_live) {
+    Out out;
+    if (reset_.exchange(false)) {
+        outbox_.Reset(NewEpoch());
+        confirm_.Reset();
+        given_log_ = GivenLog{};
+        last_us_ = 0;
+        rupee_expect_.reset();
+        rupee_checked_ = false;
+        chest_.reset();
+        chest_asked_.reset();
+        not_chest_.clear();
+    }
+    now_us = std::max(now_us, last_us_);  // (the server time can step back; the waits subtract times)
+    last_us_ = now_us;
+
+    // The taker: our own pickups, each confirmed by our own count (design 4.4 "Confirm rule").
+    confirm_.Sample(now_us, Read(game));
+    while (!not_chest_.empty() && (not_chest_.size() > 1024 ||
+                                   not_chest_.front().at_us + kChestUs + kChestBeforeUs + Confirm::kKeepUs < now_us)) {
+        not_chest_.pop_front();
+    }
+    for (const Taken& t : taken) {
+        const auto pickup = Lookup(t.name);
+        if (!pickup) continue;  // not a shared kind (a fairy, the silver rupee, ...)
+        if (!confirm_.Confirmed(pickup->kind, t.seen_us)) {
+            out.log.push_back("coop: pickup share: " + t.name + " picked up here not confirmed (our " +
+                              std::string(Name(pickup->kind)) + " count did not rise): not shared");
+            continue;
+        }
+        const std::int32_t gained = confirm_.GainSince(pickup->kind, t.seen_us).value_or(0);
+        outbox_.Add(pickup->kind, pickup->amount, gained);
+        if (gained > 0) not_chest_.push_back({t.seen_us, Index(pickup->kind), gained});
+    }
+    for (const Outbox::Sent& sent : outbox_.Due(now_us)) {
+        out.send.push_back(sent.message);
+        out.log.push_back(SentLine(sent));
+    }
+
+    // The others' pickups: given up to our own bags.
+    const auto rupees_before = ReadInt(game, FlagsOf(Kind::rupee).value);
+    std::int32_t rupees_given = 0;
+    for (const Given& g : inbox_.Apply(give, own, now_us)) {
+        if (!g.dropped.empty()) {
+            out.log.push_back(DroppedLine(g));
+            continue;
+        }
+        given_log_.Add(g);
+        if (g.kind == Kind::rupee) rupees_given += g.given;
+        if (g.given > 0) not_chest_.push_back({now_us, Index(g.kind), g.given});
+    }
+    ChestFrame(own, now_us, out);
+    for (auto& line : given_log_.Due(now_us)) out.log.push_back(std::move(line));
+
+    // N2: a live write of our wallet holds (it is not put back by the game as MP's flag was).
+    if (rupee_expect_ && --rupee_frames_ <= 0) {
+        const auto live = rupees_live ? rupees_live() : std::nullopt;
+        out.log.push_back(live && *live >= *rupee_expect_
+                              ? "coop: pickup share: rupees held (" + std::to_string(*live) + ")"
+                              : "coop: pickup share: rupees did NOT hold (wrote " + std::to_string(*rupee_expect_) +
+                                    ", the game has " + (live ? std::to_string(*live) : std::string("none")) + ")");
+        rupee_expect_.reset();
+        rupee_checked_ = true;
+    }
+    if (rupees_given > 0 && rupees_before && !rupee_checked_ && !rupee_expect_) {
+        rupee_expect_ = *rupees_before + rupees_given;
+        rupee_frames_ = kRupeeCheckFrames;
     }
     return out;
 }

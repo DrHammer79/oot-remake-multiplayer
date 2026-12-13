@@ -6,6 +6,7 @@
 #include <map>
 #include <set>
 
+#include "coop_cheat_give.h"
 #include "coop_hv_mode.h"
 #include "coop_pickup_share.h"
 #include "coop_race_mode.h"
@@ -187,7 +188,7 @@ TEST_CASE("pickup share give: no revive, a downed or dead player gets no life or
     tell(0, ps::Kind::life, 4);
     tell(1, ps::Kind::magic, 60);
     tell(2, ps::Kind::rupee, 5);
-    auto g = in.Apply(f, ps::Own{true, false, false}, 10);  // downed
+    auto g = in.Apply(f, ps::Own{true, false, false, false}, 10);  // downed
     REQUIRE(g.size() == 3);
     CHECK(g[0].dropped == "we are down");
     CHECK(g[1].dropped == "we are down");
@@ -197,7 +198,7 @@ TEST_CASE("pickup share give: no revive, a downed or dead player gets no life or
     CHECK(in.held() == 0);  // dropped at once, not held
     tell(3, ps::Kind::life, 4);
     tell(4, ps::Kind::magic, 60);
-    g = in.Apply(f, ps::Own{true, true, true}, 20);  // formed
+    g = in.Apply(f, ps::Own{true, true, true, false}, 20);  // formed
     CHECK(g[0].dropped == "we are in a form");
     CHECK(g[1].given == 60);  // magic goes to Link's own
     f.put("PlayerStatus.Life", 0);  // dead
@@ -212,7 +213,7 @@ TEST_CASE("pickup share give: held without our Link, given when it is back, drop
     ps::Inbox in;
     REQUIRE(in.Receive(From(2, 5, 0, ps::Kind::rupee, 5), 1, true, 0));
     REQUIRE(in.Receive(From(2, 5, 1, ps::Kind::life, 4), 1, true, 0));
-    CHECK(in.Apply(f, ps::Own{false, true, false}, 1'000'000).empty());
+    CHECK(in.Apply(f, ps::Own{false, true, false, false}, 1'000'000).empty());
     CHECK(in.held() == 2);
     CHECK(f.writes == 0);
     // Link back, but its Life component not found yet (LinkBackedFlags fails the write): held, the rupees given.
@@ -226,8 +227,8 @@ TEST_CASE("pickup share give: held without our Link, given when it is back, drop
     REQUIRE(g.size() == 1);
     CHECK(f.at("PlayerStatus.Life") == 44);
     REQUIRE(in.Receive(From(2, 5, 2, ps::Kind::rupee, 5), 1, true, 4'000'000));
-    CHECK(in.Apply(f, ps::Own{false, true, false}, 33'999'999).empty());
-    g = in.Apply(f, ps::Own{false, true, false}, 34'000'000);
+    CHECK(in.Apply(f, ps::Own{false, true, false, false}, 33'999'999).empty());
+    g = in.Apply(f, ps::Own{false, true, false, false}, 34'000'000);
     REQUIRE(g.size() == 1);
     CHECK(g[0].dropped == "no Link for 30 s");
     CHECK(ps::DroppedLine(g[0]) == "coop: pickup share: rupee x5 from player 2 dropped (no Link for 30 s)");
@@ -332,4 +333,227 @@ TEST_CASE("pickup share log: one line per kind and sender at most once a second,
     REQUIRE(lines.size() == 1);
     CHECK(lines[0] == "coop: pickup share: rupee x10 from player 2: given 7, capped 3");
     CHECK(log.Due(5'000'000).empty());  // nothing new
+}
+
+// --- P2: the frame step (Share) ---
+
+namespace {
+
+struct FakeLink final : CoopCheatGive::LinkLife {
+    bool here = true;
+    std::int32_t life = -1, mp = -1;
+    bool set_life(std::int32_t q) override {
+        if (!here) return false;
+        life = q;
+        return true;
+    }
+    bool set_max(std::int32_t) override { return here; }
+    bool set_mp(std::int32_t v) override {
+        if (!here) return false;
+        mp = v;
+        return true;
+    }
+};
+
+// Two games, each a Share over its own fake store; a frame of 16 ms.
+struct ShareGame {
+    ps::Share share;
+    PickupFlags flags = Player();
+    FakeLink link;
+    std::uint8_t number;
+    std::uint64_t now = 10'000'000;
+    ps::Own own;
+    std::vector<std::string> log;
+    explicit ShareGame(std::uint8_t n) : number(n) {}
+    std::vector<proto::PickupShare> Frame(std::vector<ps::Taken> taken = {}, std::uint64_t ms = 16) {
+        now += ms * 1000;
+        CoopCheatGive::LinkBackedFlags give(flags, &link);
+        auto out = share.Frame(flags, give, taken, own, now, [&] {
+            return std::optional<std::int32_t>(flags.at("PlayerStatus.CurrentRupee"));
+        });
+        log.insert(log.end(), out.log.begin(), out.log.end());
+        for (auto& m : out.send) m.player_number = number;  // (the server sets the sender)
+        return out.send;
+    }
+    void Deliver(const std::vector<proto::PickupShare>& sent) {
+        for (const auto& m : sent) share.Receive(m, number, true, now);
+    }
+    bool Logged(std::string_view part) const {
+        for (const auto& l : log)
+            if (l.find(part) != std::string::npos) return true;
+        return false;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("pickup share frame: our pickup, confirmed by our own count, reaches the other game") {
+    ShareGame a(1), b(2);
+    a.Frame();
+    const std::uint64_t seen = a.now;
+    a.flags.put("PlayerStatus.CurrentRupee", 195);  // the game gave us the blue rupee
+    a.Frame();
+    auto sent = a.Frame({{"Obj_Rupee_Blue", seen}});
+    REQUIRE(sent.size() == 1);
+    CHECK(sent[0].kind == static_cast<std::uint8_t>(ps::Kind::rupee));
+    CHECK(sent[0].amount == 5);
+    CHECK(sent[0].epoch != 0);
+    CHECK(a.Logged("sent rupee x5 seq 0 (table 5, game gave 5)"));
+    b.Frame();
+    b.Deliver(sent);
+    b.Deliver(sent);  // a resend: one pickup, one gain
+    b.Frame();
+    CHECK(b.flags.at("PlayerStatus.CurrentRupee") == 195);
+    CHECK(b.Logged("rupee x5 from player 1: given 5, capped 0"));
+    // N2: the wallet's live value read back a few frames later.
+    for (int i = 0; i < ps::Share::kRupeeCheckFrames; ++i) b.Frame();
+    CHECK(b.Logged("rupees held (195)"));
+}
+
+TEST_CASE("pickup share frame: a shop buy or payout with no pickup sends nothing, a blink-out is not confirmed") {
+    ShareGame a(1);
+    a.Frame();
+    a.flags.put("PlayerStatus.CurrentRupee", 140);  // a buy
+    a.Frame();
+    a.flags.put("PlayerStatus.CurrentRupee", 190);  // +50: a payout, no picked drop
+    for (int i = 0; i < 30; ++i) CHECK(a.Frame().empty());
+    // A drop the drop sync calls picked up while our count did not rise (and is not at its cap): not shared.
+    const std::uint64_t seen = a.now;
+    a.Frame();
+    CHECK(a.Frame({{"Obj_Rupee_Red", seen}}).empty());
+    CHECK(a.Logged("Obj_Rupee_Red picked up here not confirmed"));
+    // A drop that is not a shared kind: nothing, not even a line.
+    a.log.clear();
+    CHECK(a.Frame({{"Obj_Fairy", seen}}).empty());
+    CHECK(a.log.empty());
+}
+
+TEST_CASE("pickup share frame: at our cap the pickup still shares its full amount") {
+    ShareGame a(1), b(2);
+    a.flags.put("PlayerStatus.CurrentRupee", 200);  // full wallet: the game took it for nothing
+    a.Frame();
+    const std::uint64_t seen = a.now;
+    auto sent = a.Frame({{"Obj_Rupee_Red", seen}});
+    REQUIRE(sent.size() == 1);
+    CHECK(sent[0].amount == 20);
+    b.Deliver(sent);
+    b.Frame();
+    CHECK(b.flags.at("PlayerStatus.CurrentRupee") == 200);  // 190 + 10, the rest capped
+    CHECK(b.Logged("rupee x20 from player 1: given 10, capped 10"));
+}
+
+TEST_CASE("pickup share frame: hearts and magic go through our Link, never to a downed player") {
+    ShareGame a(1), b(2);
+    a.Frame();
+    const std::uint64_t seen = a.now;
+    a.flags.put("PlayerStatus.Life", 44);
+    a.flags.put("PlayerStatus.MP", 60);
+    auto sent = a.Frame({{"Obj_Heart", seen}, {"Obj_MagicJar_Small", seen}});
+    REQUIRE(sent.size() == 2);
+    b.Deliver(sent);
+    b.Frame();
+    CHECK(b.link.life == 44);
+    CHECK(b.flags.at("PlayerStatus.Life") == 44);
+    CHECK(b.link.mp == 60);
+    // Downed: life and magic dropped at once, rupees still given.
+    a.flags.put("PlayerStatus.Life", 48);
+    a.flags.put("PlayerStatus.CurrentRupee", 191);
+    a.Frame();
+    sent = a.Frame({{"Obj_Heart", a.now - 32'000}, {"Obj_Rupee_Green", a.now - 32'000}}, 300);
+    REQUIRE(sent.size() == 2);
+    b.own.up = false;
+    b.Deliver(sent);
+    b.Frame();
+    CHECK(b.flags.at("PlayerStatus.Life") == 44);
+    CHECK(b.flags.at("PlayerStatus.CurrentRupee") == 191);
+    CHECK(b.Logged("life x4 from player 1 dropped (we are down)"));
+}
+
+TEST_CASE("pickup share frame: a new connection takes a new epoch, Off drops what is held") {
+    ShareGame a(1), b(2);
+    a.Frame();
+    std::uint64_t seen = a.now;
+    a.flags.put("PlayerStatus.CurrentRupee", 191);
+    auto first = a.Frame({{"Obj_Rupee_Green", seen}});
+    REQUIRE(first.size() == 1);
+    a.share.Reset();  // a rejoin
+    a.Frame();
+    seen = a.now;
+    a.flags.put("PlayerStatus.CurrentRupee", 192);
+    auto second = a.Frame({{"Obj_Rupee_Green", seen}}, 300);
+    REQUIRE(second.size() == 1);
+    CHECK(second[0].epoch != first[0].epoch);
+    CHECK(second[0].seq == 0);
+    // No Link: held; the rule ends (race mode came on) before Link is back: dropped, never given.
+    b.own.link = false;
+    b.Deliver(second);
+    b.Frame();
+    b.share.Off();
+    b.own.link = true;
+    b.Frame();
+    CHECK(b.flags.at("PlayerStatus.CurrentRupee") == 190);
+}
+
+TEST_CASE("pickup share chest: our own chest's rupees are shared once its get scene ends") {
+    ShareGame a(1), b(2);
+    a.Frame();
+    a.share.ChestOpened(a.now);
+    a.own.event = true;
+    a.Frame();
+    a.flags.put("PlayerStatus.CurrentRupee", 200);  // a red rupee, 10 of it room... the game gave 10
+    a.flags.put(kQuiver, 30);                      // and a quiver came with it: the flag share's, not sent
+    a.flags.put("PouchData.Item_Arrow_Normal.StockNum", 30);
+    a.Frame();
+    CHECK(a.Frame().empty());  // still in its get scene
+    a.own.event = false;
+    CHECK(a.Frame().empty());  // (summed, sent on the next)
+    CHECK(a.Logged("our chest gave rupee x10: shared"));
+    CHECK_FALSE(a.Logged("our chest gave arrow"));
+    const auto sent = a.Frame();
+    REQUIRE(sent.size() == 1);
+    CHECK(sent[0].kind == static_cast<std::uint8_t>(ps::Kind::rupee));
+    CHECK(sent[0].amount == 10);
+    b.Deliver(sent);
+    b.Frame();
+    CHECK(b.flags.at("PlayerStatus.CurrentRupee") == 200);
+}
+
+TEST_CASE("pickup share chest: no get scene of ours, or the others' gains, send nothing") {
+    ShareGame a(1), b(2);
+    a.Frame();
+    a.share.ChestOpened(a.now);  // another player's opening the poll could not tell: no event of ours
+    a.flags.put("PlayerStatus.CurrentRupee", 195);
+    for (int i = 0; i < 80; ++i) CHECK(a.Frame().empty());
+    CHECK(a.Logged("not our opening, nothing sent"));
+
+    // Our chest, while a friend's blue rupee is given to us: only our own gain goes out.
+    b.Frame();
+    b.share.ChestOpened(b.now);
+    b.own.event = true;
+    b.Frame();
+    b.Deliver({From(1, 7, 0, ps::Kind::rupee, 5)});
+    b.Frame();
+    CHECK(b.flags.at("PlayerStatus.CurrentRupee") == 195);
+    b.own.event = false;
+    b.Frame();
+    CHECK_FALSE(b.Logged("our chest gave"));
+    for (int i = 0; i < 30; ++i) CHECK(b.Frame().empty());
+}
+
+TEST_CASE("pickup share chest: a friend's gain given just before our chest opened is not sent back") {
+    ShareGame b(2);
+    b.Frame();
+    b.Deliver({From(1, 7, 0, ps::Kind::rupee, 5)});
+    b.Frame();  // given: 195
+    CHECK(b.flags.at("PlayerStatus.CurrentRupee") == 195);
+    b.Frame();
+    b.share.ChestOpened(b.now);  // within kChestBeforeUs of the give
+    b.own.event = true;
+    b.Frame();
+    b.flags.put("PlayerStatus.CurrentRupee", 200);  // our chest: 5
+    b.Frame();
+    b.own.event = false;
+    b.Frame();
+    CHECK(b.Logged("our chest gave rupee x5: shared"));
+    CHECK_FALSE(b.Logged("our chest gave rupee x10"));
 }
