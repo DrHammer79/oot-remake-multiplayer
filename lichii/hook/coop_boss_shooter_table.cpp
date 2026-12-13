@@ -511,6 +511,17 @@ void Table::OnDone(const Seen& seen, std::uint64_t x0, std::uint64_t now_ms) {
             ++counts_.before_list_kept;
             return;
         }
+        if (e.started) {
+            // The list came meanwhile and made this record an orphan (Receive): shot or slept now, it is not awake
+            // any more (kept, the owner's prepare would take a freed record, or its put-back sleep another's).
+            const auto o = std::find_if(e.orphans.begin(), e.orphans.end(), [&seen, index](const Orphan& x) {
+                return x.own && x.key == seen.key && (index < 0 || x.local == index);
+            });
+            if (o != e.orphans.end()) {
+                e.orphans.erase(o);
+            }
+            return;
+        }
         end_open(e.own_open, seen.kind, seen.key, index);
         return;
     }

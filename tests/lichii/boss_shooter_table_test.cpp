@@ -1038,6 +1038,24 @@ TEST_CASE("row 1005: what a copy's own AI shot or slept before the owner's list 
     CHECK(t.GetCounts().orphan_put_back == 0);
 }
 
+TEST_CASE("row 1005: a copy's own shoot begun before the owner's list and done after it: its record is not kept") {
+    Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    g.Boss(kBoss, kShooter);
+    t.Publish(Part(Role::copy));
+    OwnPrepare(t, g, kLightBall, 5, 100);
+    g.Put<std::uint32_t>(kParams + addr::kShootKey, kLightBall);
+    g.Put<std::int32_t>(kParams + addr::kShootIndex, 5);
+    Seen seen;
+    CHECK_FALSE(t.OnCall(ReaderOf(g), Kind::shoot, kShooter, kParams, 0, false, &seen).skip);
+    t.Receive(kBoss, List(0, {}));  // the list comes between the game's shoot and its end
+    CHECK(t.GetCounts().before_list_kept == 1);
+    t.OnDone(seen, 1, 120);  // shot: record 5 is free again
+    CHECK_FALSE(t.Step(g, false, 0, kMain, 200 + Table::kOrphanMs));  // no put-back sleep of a freed record
+    CHECK(t.GetCounts().orphan_put_back == 0);
+}
+
 TEST_CASE("row 1005: a copy made ours before the owner's list came keeps its own records as ours (not put back)") {
     Table t;
     t.SetOn(true);
