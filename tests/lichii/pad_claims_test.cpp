@@ -26,6 +26,19 @@ TEST_CASE("pad claims R5a: B counts for the revive only while the strip is close
     CHECK_FALSE(ReviveButton(false, true));
 }
 
+TEST_CASE("pad claims R5a: the B that closed the strip stays the strip's until let go (no ring on the next read)") {
+    ReviveGate g;
+    CHECK(g.Step(true, false));         // (strip closed: B is the revive's)
+    CHECK_FALSE(g.Step(false, false));
+    CHECK_FALSE(g.Step(true, true));    // B pressed with the strip open: its cancel
+    CHECK_FALSE(g.Step(true, false));   // the strip closed, B still held: not a revive
+    CHECK_FALSE(g.Step(true, false));
+    CHECK_FALSE(g.Step(false, false));  // let go
+    CHECK(g.Step(true, false));         // a new press beside the downed teammate revives
+    CHECK_FALSE(g.Step(true, true));    // a revive B held when the strip shows: the strip's from then on
+    CHECK_FALSE(g.Step(true, false));
+}
+
 TEST_CASE("pad claims: a claim holds while refreshed, reads false kFreshMs after its last set") {
     Claim c;
     CHECK_FALSE(c.On(0));
