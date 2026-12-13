@@ -2488,9 +2488,17 @@ public:
                                                                  .count()));
         // Trial of Courage P0a (coop_rogue_effects_game.h): the dev command's Effect Runner, solo too; returns at once
         // while nothing is armed (LICHII_COOP_ROGUE_DEV=1 and /rogue effect only).
+        std::optional<std::int32_t> rogue_magic_most;  // P1a's magic rows: PlayerStatus.MPMax, read only while armed
+        if (memory && CoopRogueEffectsGame::Active()) {
+            const auto most = coop::host::GameFlagStore(*memory).read(coop::protocol::FlagKey{CoopLifeGauge::kMPMax, 0});
+            if (most && most->kind == coop::protocol::FlagKind::int32) {
+                rogue_magic_most = static_cast<std::int32_t>(most->value);
+            }
+        }
         CoopRogueEffectsGame::Frame(view.game ? base_ : 0, view.scene,
                                     reading && reading->event_running.value_or(false),
-                                    reading && reading->in_menu.value_or(false), 1 + view.others.size(), 0);
+                                    reading && reading->in_menu.value_or(false), 1 + view.others.size(), 0,
+                                    rogue_magic_most);
         // Heroes vs Villains step 3: a Villain in no enemy is a spirit (after the forms: its fairy's SetOurs wins).
         CoopHvSpiritGame::Frame(system, view.game ? base_ : 0, view.scene, view.position, view.age,
                                 view.game && reading && !reading->event_running.value_or(false) &&
