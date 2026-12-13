@@ -1790,6 +1790,10 @@ TEST_CASE("time of day has its number, channel and layout") {
   Message back;
   REQUIRE(decode(b, back) == Error::none);
   CHECK(std::get<TimeOfDay>(back).seconds == 0x01020304 % kSecondsPerDay);
+  // Issue 385: the test gate bit (protocol 24) goes through with the jump bit.
+  const std::uint8_t both = time_of_day::jump | time_of_day::test_gate;
+  REQUIRE(decode(must_encode(TimeOfDay{0, 0, both}), back) == Error::none);
+  CHECK(std::get<TimeOfDay>(back).flags == both);
 }
 
 TEST_CASE("an ocarina note has its number, channel and layout") {
@@ -2180,8 +2184,9 @@ TEST_CASE("a player's look has its number, channel and layout, each part once") 
 TEST_CASE("bad times of day are refused") {
   Bytes out;
   CHECK(encode(TimeOfDay{0, kSecondsPerDay, 0}, out) == Error::bad_value);
-  CHECK(encode(TimeOfDay{0, 10, 4}, out) == Error::bad_value);
+  CHECK(encode(TimeOfDay{0, 10, 8}, out) == Error::bad_value);  // bit 2 is test_gate since PR #385
   CHECK(encode(TimeOfDay{0, 10, time_of_day::held}, out) == Error::none);  // clock-gate (protocol 25)
+  CHECK(encode(TimeOfDay{0, 10, time_of_day::test_gate}, out) == Error::none);  // PR #385 (protocol 26)
   CHECK(encode(TimeOfDay{17, 10, 0}, out) == Error::bad_value);
   Bytes b = must_encode(TimeOfDay{0, 10, 0});
   b[kHeaderSize + 5] = 0x80;  // an unknown flag
