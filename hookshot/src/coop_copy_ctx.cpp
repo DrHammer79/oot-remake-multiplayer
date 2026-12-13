@@ -6,6 +6,8 @@
 
 namespace CoopCopyCtx {
 
+static_assert(CoopCopyFeel::kKinds == kKinds);
+
 Kind KindOf(std::uint32_t bits) {
     if (bits & kCopy) return Kind::copy;
     if (bits & kSeat) return Kind::seat;
@@ -157,8 +159,7 @@ std::optional<Note> Table::Now(const void* ctx) {
     return Note{s->e[d - 1].kind, s->e[d - 1].actor};
 }
 
-std::optional<NewKey> Table::Write(std::uint32_t id, const std::uint64_t* x, const void* ctx) {
-    if (x == nullptr) return std::nullopt;
+std::optional<Table::Entry> Table::Inner(const void* ctx) {
     Slot* s = Find(ctx);
     if (s == nullptr) return std::nullopt;
     Touch(*s);
@@ -167,7 +168,14 @@ std::optional<NewKey> Table::Write(std::uint32_t id, const std::uint64_t* x, con
         Release(*s);
         return std::nullopt;
     }
-    const Entry& e = s->e[d - 1];
+    return s->e[d - 1];
+}
+
+std::optional<NewKey> Table::Write(std::uint32_t id, const std::uint64_t* x, const void* ctx) {
+    if (x == nullptr) return std::nullopt;
+    const auto in = Inner(ctx);
+    if (!in) return std::nullopt;
+    const Entry& e = *in;
     const Kind k = KindOf(e.kind);
     writes_[k].fetch_add(1, std::memory_order_relaxed);
     const NewKey nk{id, HashOf(id, x), x[30], e.kind, e.actor};
@@ -191,6 +199,14 @@ std::optional<NewKey> Table::Write(std::uint32_t id, const std::uint64_t* x, con
     }
     keys_full_.fetch_add(1, std::memory_order_relaxed);
     return std::nullopt;
+}
+
+std::optional<CoopCopyFeel::NewCaller> Table::Feel(std::uint32_t id, const std::uint64_t* x, const void* ctx) {
+    const auto row = CoopCopyFeel::RowOf(id);
+    if (x == nullptr || !row) return std::nullopt;
+    const auto in = Inner(ctx);
+    if (!in) return std::nullopt;
+    return feel_.Count(*row, KindOf(in->kind), in->kind, in->actor, x[30]);
 }
 
 void Table::Site(std::uint32_t site, std::uint32_t kind, std::uint64_t actor, const void* ctx) {
@@ -272,6 +288,12 @@ std::vector<std::string> Table::OnFrame(std::uint64_t now_ms) {
             if (!part.empty()) s += " [" + SiteName(static_cast<std::uint32_t>(site)) + ":" + part + "]";
         }
         lines.push_back(std::move(s));
+    }
+    // design-copy-feel-guards-0142 phase 1: the feel requests counted in a note (totals), when they changed.
+    const CoopCopyFeel::Totals f = feel_.Now();
+    if (f != feel_last_) {
+        lines.push_back(CoopCopyFeel::Line(f, feel_.Callers(), feel_.CallersFull()));
+        feel_last_ = f;
     }
     last_ = t;
     return lines;
