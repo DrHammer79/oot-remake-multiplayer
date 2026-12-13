@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -63,6 +64,11 @@ std::vector<std::string> NewFails(const coop::protocol::HvPreflight* before, con
     }
     return out;
 }
+
+// The /hv chat command (the setup page's Start, Test alone and Stop rows send it): "/hv start", "/hv start alone",
+// "/hv stop"; anything else after /hv is bad. Not /hv: nothing.
+enum class Command : std::uint8_t { start, start_alone, stop, bad };
+std::optional<Command> ParseCommand(std::string_view text);
 
 // This player's own failing checks of an HV_PREFLIGHT, as the page and chat word them, first failing first, each once.
 std::vector<std::string> OwnLines(const coop::protocol::HvPreflight& p, std::uint8_t self);

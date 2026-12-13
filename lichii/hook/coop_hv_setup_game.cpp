@@ -4,6 +4,7 @@
 
 #include "coop_hv_setup_game.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -179,6 +180,37 @@ bool Ask(coop::host::Session& session, proto::HvStage stage, std::uint8_t flags)
 }  // namespace
 
 bool Start(coop::host::Session& session, std::uint8_t flags) { return Ask(session, proto::HvStage::started, flags); }
+
+bool OnChat(std::string_view text, coop::host::Session& session) {
+    const std::optional<CoopHvSetup::Command> command = CoopHvSetup::ParseCommand(text);
+    if (!command) return false;
+    using Kind = CoopHvSetup::Command;
+    std::string line;
+    const View v = Now();
+    if (*command == Kind::start || *command == Kind::start_alone) {
+        if (v.stage == proto::HvStage::off) {
+            line = "Heroes vs Villains is off: turn it on first (Host a game or Game modes > Heroes vs Villains).";
+        } else if (v.stage == proto::HvStage::started) {
+            line = "Heroes vs Villains is already running.";
+        } else if (Start(session, *command == Kind::start_alone ? proto::kHvSetupTestAlone : 0)) {
+            line = "Heroes vs Villains: starting...";
+        } else {
+            line = "Not connected.";
+        }
+    } else if (*command == Kind::stop) {
+        if (v.stage != proto::HvStage::started) {
+            line = "Heroes vs Villains is not running.";
+        } else {
+            line = Stop(session) ? "Heroes vs Villains: stopping..." : "Not connected.";
+        }
+    } else {
+        line = "Use /hv start, /hv start alone or /hv stop (the host).";
+    }
+    Glue& g = TheGlue();
+    std::lock_guard lock(g.mutex);
+    g.Line(std::move(line));
+    return true;
+}
 bool Stop(coop::host::Session& session) { return Ask(session, proto::HvStage::staged, 0); }
 
 }  // namespace CoopHvSetupGame

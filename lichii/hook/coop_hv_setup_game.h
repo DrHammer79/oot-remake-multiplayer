@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "coop/protocol/messages.hpp"
@@ -36,6 +37,9 @@ struct View {
 };
 View Now();
 
+// A chat line: true when it was /hv (handled here): "/hv start", "/hv start alone" (kHvSetupTestAlone), "/hv stop", the
+// setup page's Start, Test alone and Stop rows. Its answer shows as a chat line. Any thread.
+bool OnChat(std::string_view text, coop::host::Session& session);
 // The host's Start (flags: kHvSetupTestAlone) and Stop; false when not connected. Any thread.
 bool Start(coop::host::Session& session, std::uint8_t flags);
 bool Stop(coop::host::Session& session);
