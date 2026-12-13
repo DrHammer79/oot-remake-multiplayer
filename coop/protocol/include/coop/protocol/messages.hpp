@@ -68,7 +68,8 @@ namespace coop::protocol {
 // play-test settime). Mixed versions are refused at HELLO.
 // 27 (0.14.4, on top of 26): design-reset-fence-seq-0144 phase 1, FLAG_RESET's load number and FLAG_LOAD (136), the
 // guest's ack of a host save load on channel 1 (docs/protocol.md, "Saves"). A 26 game or server refuses type 136 and
-// would read the load number as flags, so mixed versions are refused at HELLO.
+// would read the load number as flags, so mixed versions are refused at HELLO. Rides 27 too: Heroes vs Villains setup
+// (design-hv-setup-menu-0144 P1), HV_READY 586, HV_PREFLIGHT 587, HV_SETUP 589.
 inline constexpr std::uint16_t kProtocolVersion = 27;
 // A public game (anyone joins without typing a password) lists itself on the relay's room list with this bit
 // on top of kProtocolVersion; the relay repeats the version as given. A listing without it is a private game
@@ -263,13 +264,16 @@ enum class MessageType : std::uint16_t {
   form_moves = 571,
   kill_credit = 572,
   horse_hit = 575,  // 575 to 579: hits on another player's Epona (docs/protocol.md, "Horse hits")
-  side_pick = 580,  // 580 to 589: Heroes vs Villains (docs/heroes-villains.md, protocol 24; 586, 587, 589 kept)
+  side_pick = 580,  // 580 to 589: Heroes vs Villains (docs/heroes-villains.md, protocol 24; 586, 587, 589 protocol 27)
   side_state = 581,
   possess_ask = 582,
   possess_state = 583,
   round_state = 584,
   side_set = 585,
+  hv_ready = 586,  // 586, 587, 589: the setup page (design-hv-setup-menu-0144, protocol 27)
+  hv_preflight = 587,
   hv_score = 588,
+  hv_setup = 589,
   emote = 615,  // 615 to 619: emotes and pings (docs/protocol.md, "Emotes")
   player_name = 630,  // 630 to 634: names (docs/protocol.md, "Changing the name")
   flag_digest = 640,  // 640 to 644: flag heal (docs/protocol.md, "Flag heal"; design-flag-heal-0142)
@@ -3011,6 +3015,44 @@ struct SideSet {
   bool operator==(const SideSet&) const = default;
 };
 
+// Heroes vs Villains setup (design-hv-setup-menu-0144, protocol 27): the host stages the mode (heroes_villains on),
+// the server checks every player (HV_PREFLIGHT) and the host's Start (HV_SETUP) puts it in force.
+enum class HvStage : std::uint8_t { off = 0, staged = 1, started = 2 };
+
+// HV_READY (586): what this game's puppet pack holds for the mode (coop_puppet.json "hv"). Client only, channel 0, never
+// relayed; after WELCOME and on change. bits: kHvReadySpirit, kHvReadyKinds (coop/protocol/heroes_villains.hpp).
+struct HvReady {
+  std::uint8_t bits = 0;
+  std::uint8_t kinds_missing = 0;  // kHvKinds the pack has not made
+  bool operator==(const HvReady&) const = default;
+};
+
+struct HvPlayerCheck {
+  std::uint8_t player = 1;  // 1 to kMaxPlayers
+  std::uint16_t bits = 0;   // kHvCheck* (heroes_villains.hpp): what fails for this player; 0 ready
+  bool operator==(const HvPlayerCheck&) const = default;
+};
+
+// HV_PREFLIGHT (587): the server's check of a staged or started setup. Server only, channel 0, to all on a change and
+// to a joiner. session: kHvSession* bits; at most kMaxPlayers players, each once.
+struct HvPreflight {
+  std::uint8_t session = 0;
+  std::vector<HvPlayerCheck> players;
+  bool operator==(const HvPreflight&) const = default;
+};
+
+// HV_SETUP (589), channel 0. From the host: stage started = Start, staged = Stop (the rest not read; from anyone else
+// dropped). From the server to all on an accepted start or stop and to a joiner: the stage, the setup number, the flags
+// of the start and its place (empty: the whole world; design Phase 2).
+struct HvSetup {
+  HvStage stage = HvStage::off;
+  std::uint32_t number = 0;
+  std::uint8_t flags = 0;  // kHvSetupTestAlone
+  std::string scene;       // 0 to kMaxActorNameChars
+  std::string start;       // 0 to kMaxActorNameChars
+  bool operator==(const HvSetup&) const = default;
+};
+
 struct SideEntry {
   std::uint8_t player = 1;  // 1 to kMaxPlayers
   HvSide side = HvSide::hero;
@@ -3164,7 +3206,8 @@ using Message = std::variant<Hello, Welcome, Refused, PlayerJoined, PlayerLeft,
                              LiftShare, PvpStrike, PvpResult, PvpNative, BossAlive, Emote, PartyWaitMode, NaviSample, NaviState,
                              PlayerInput, PlayerForm, FormMoves, KillCredit, HorseHit, PlayerName,
                              OcarinaSound, SidePick, SideState, PossessAsk, PossessState, RoundState, SideSet, HvScore,
-                             OcarinaBend, StoryEnd, Whisper, FlagDigest, FlagDigestAsk, PickupShare, FlagLoad>;
+                             OcarinaBend, StoryEnd, Whisper, FlagDigest, FlagDigestAsk, PickupShare, FlagLoad,
+                             HvReady, HvPreflight, HvSetup>;
 
 MessageType type_of(const Message& message);
 // A message type's name as docs/protocol.md writes it (PLAYER_POSE); "type N" for a number this build does not name.

@@ -232,6 +232,12 @@ inline std::vector<Message> every_message() {
     all.push_back(SidePick{kHvSideOther});
     all.push_back(SideSet{3, 1});
     all.push_back(HvScore{{{1, 2, 0}, {3, 0, 4}}});
+    all.push_back(HvReady{3, 0});
+    all.push_back(HvReady{0, 3});
+    all.push_back(HvPreflight{0x05, {{1, 0}, {2, 0x11}}});
+    all.push_back(HvPreflight{});
+    all.push_back(HvSetup{HvStage::started, 7, 1, {}, {}});
+    all.push_back(HvSetup{HvStage::staged, 2, 0, "Spot04", "Entrance"});
     all.push_back(SideState{{SideEntry{1, HvSide::hero, SideReason::taken},
                              SideEntry{2, HvSide::villain, SideReason::taken}}});
     all.push_back(SideState{});

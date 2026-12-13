@@ -4251,6 +4251,90 @@ Error decode_body(Reader& r, HvScore& m) {
   return check_hv_score(m);
 }
 
+// HV_READY: u8 bits (kHvReadySpirit | kHvReadyKinds), u8 kinds missing (0 to kHvKindsCount).
+Error encode_body(const HvReady& m, Writer& w) {
+  if ((m.bits & ~0x03u) != 0) return Error::bad_value;
+  w.u8(m.bits);
+  w.u8(m.kinds_missing);
+  return Error::none;
+}
+
+Error decode_body(Reader& r, HvReady& m) {
+  m = HvReady{};
+  COOP_READ(r.u8(m.bits));
+  COOP_READ(r.u8(m.kinds_missing));
+  return (m.bits & ~0x03u) != 0 ? Error::bad_value : Error::none;
+}
+
+// HV_PREFLIGHT: u8 session bits (0 to 0x0f), u8 count (0 to kMaxPlayers), per player u8 player (each once), u16 bits
+// (0 to 0x7f).
+Error check_hv_preflight(const HvPreflight& m) {
+  if ((m.session & ~0x0fu) != 0 || m.players.size() > kMaxPlayers) return Error::bad_value;
+  std::uint32_t seen = 0;
+  for (const HvPlayerCheck& e : m.players) {
+    if (!valid_player(e.player) || (seen & (1u << e.player)) != 0 || (e.bits & ~0x7fu) != 0) return Error::bad_value;
+    seen |= 1u << e.player;
+  }
+  return Error::none;
+}
+
+Error encode_body(const HvPreflight& m, Writer& w) {
+  COOP_TRY(check_hv_preflight(m));
+  w.u8(m.session);
+  w.u8(static_cast<std::uint8_t>(m.players.size()));
+  for (const HvPlayerCheck& e : m.players) {
+    w.u8(e.player);
+    w.u16(e.bits);
+  }
+  return Error::none;
+}
+
+Error decode_body(Reader& r, HvPreflight& m) {
+  m = HvPreflight{};
+  std::uint8_t count = 0;
+  COOP_READ(r.u8(m.session));
+  COOP_READ(r.u8(count));
+  if (count > kMaxPlayers) return Error::bad_value;
+  m.players.resize(count);
+  for (HvPlayerCheck& e : m.players) {
+    COOP_READ(r.u8(e.player));
+    COOP_READ(r.u16(e.bits));
+  }
+  return check_hv_preflight(m);
+}
+
+// HV_SETUP: u8 stage (0 to 2), u32 setup number, u8 flags (bit 0), scene and start (0 to kMaxActorNameChars each).
+Error check_hv_setup(const HvSetup& m) {
+  if (static_cast<std::uint8_t>(m.stage) > static_cast<std::uint8_t>(HvStage::started) || (m.flags & ~0x01u) != 0) {
+    return Error::bad_value;
+  }
+  return Error::none;
+}
+
+Error encode_body(const HvSetup& m, Writer& w) {
+  COOP_TRY(check_hv_setup(m));
+  COOP_TRY(check_string(m.scene, kMaxActorNameChars));
+  COOP_TRY(check_string(m.start, kMaxActorNameChars));
+  w.u8(static_cast<std::uint8_t>(m.stage));
+  w.u32(m.number);
+  w.u8(m.flags);
+  w.str(m.scene);
+  w.str(m.start);
+  return Error::none;
+}
+
+Error decode_body(Reader& r, HvSetup& m) {
+  m = HvSetup{};
+  std::uint8_t stage = 0;
+  COOP_READ(r.u8(stage));
+  m.stage = static_cast<HvStage>(stage);
+  COOP_READ(r.u32(m.number));
+  COOP_READ(r.u8(m.flags));
+  COOP_TRY(r.str(m.scene, kMaxActorNameChars));
+  COOP_TRY(r.str(m.start, kMaxActorNameChars));
+  return check_hv_setup(m);
+}
+
 // SIDE_SET: u8 player (1 to kMaxPlayers), u8 side (0, 1, kHvSideOther).
 Error encode_body(const SideSet& m, Writer& w) {
   if (m.player < 1 || m.player > kMaxPlayers || m.side > kHvSideOther) return Error::bad_value;
@@ -4918,6 +5002,7 @@ MessageType type_of(const Message& message) {
       MessageType::story_end, MessageType::whisper,
       MessageType::flag_digest, MessageType::flag_digest_ask,
       MessageType::pickup_share, MessageType::flag_load,
+      MessageType::hv_ready, MessageType::hv_preflight, MessageType::hv_setup,
   };
   static_assert(std::size(kTypes) == std::variant_size_v<Message>);
   return kTypes[message.index()];
@@ -5039,6 +5124,9 @@ std::string type_name(std::uint16_t type) {
     case MessageType::round_state: return "ROUND_STATE";
     case MessageType::side_set: return "SIDE_SET";
     case MessageType::hv_score: return "HV_SCORE";
+    case MessageType::hv_ready: return "HV_READY";
+    case MessageType::hv_preflight: return "HV_PREFLIGHT";
+    case MessageType::hv_setup: return "HV_SETUP";
     case MessageType::emote: return "EMOTE";
     case MessageType::flag_digest: return "FLAG_DIGEST";
     case MessageType::flag_digest_ask: return "FLAG_DIGEST_ASK";
@@ -5183,6 +5271,9 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::round_state:
     case MessageType::side_set:
     case MessageType::hv_score:
+    case MessageType::hv_ready:
+    case MessageType::hv_preflight:
+    case MessageType::hv_setup:
       return channel == kChannelSession;
     case MessageType::flag_set:
     case MessageType::flag_state:
@@ -5263,6 +5354,7 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::side_pick:
     case MessageType::side_set:
     case MessageType::possess_ask:
+    case MessageType::hv_ready:
       return from == Sender::client;
     case MessageType::welcome:
     case MessageType::refused:
@@ -5281,6 +5373,7 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::bomb_answer:
     case MessageType::side_state:
     case MessageType::hv_score:
+    case MessageType::hv_preflight:
       return from == Sender::server;
     case MessageType::ping:
     case MessageType::pong:
@@ -5288,6 +5381,7 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::player_life:
     case MessageType::chat:
     case MessageType::whisper:
+    case MessageType::hv_setup:
     case MessageType::pickup_share:
     case MessageType::player_sample:
     case MessageType::player_pose:
@@ -5620,6 +5714,9 @@ Error decode(std::span<const std::uint8_t> bytes, Message& out) {
     case MessageType::round_state: return decode_as<RoundState>(body, out);
     case MessageType::side_set: return decode_as<SideSet>(body, out);
     case MessageType::hv_score: return decode_as<HvScore>(body, out);
+    case MessageType::hv_ready: return decode_as<HvReady>(body, out);
+    case MessageType::hv_preflight: return decode_as<HvPreflight>(body, out);
+    case MessageType::hv_setup: return decode_as<HvSetup>(body, out);
     case MessageType::drop_spawn: return decode_as<DropSpawn>(body, out);
     case MessageType::drop_take: return decode_as<DropTake>(body, out);
     case MessageType::drop_ask: return decode_as<DropAsk>(body, out);
