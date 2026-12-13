@@ -1991,6 +1991,16 @@ TEST_CASE("pause tab: an A on Title Screen just after the cursor left Longshot S
     CHECK_FALSE(CoopPauseTab::CursorOnState(5));
 }
 
+TEST_CASE("pause tab: the - page's words read again while a Lobby press waits for the frame site (lobby nav delay 0.14.3)") {
+    // The Lobby's presses are queued and run a frame site later: words read from a snapshot without them are read
+    // again at the next update (not 250 ms later); once the snapshot holds every press, the clock again.
+    CHECK(CoopPauseTab::MinusWordsAgain(true, false));
+    CHECK_FALSE(CoopPauseTab::MinusWordsAgain(true, true));
+    // Every other tab's presses run at once (the tree: CoopPause::NativeInput; Mods: g_mods_sent): never.
+    CHECK_FALSE(CoopPauseTab::MinusWordsAgain(false, false));
+    CHECK_FALSE(CoopPauseTab::MinusWordsAgain(false, true));
+}
+
 TEST_CASE("pause tab: one cursor a page, the frame on the one row or line lit or on none (player report 276)") {
     const std::uint32_t all = (1u << kRows) - 1;
     // The rows have the pad: the frame on the row the cursor is on, the rows not dimmed, no line framed.
