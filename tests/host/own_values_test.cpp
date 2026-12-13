@@ -53,9 +53,9 @@ struct SaveValues {
   std::int32_t rupee = 0, bomb = 0, life = 12, max_life = 12, wallet = 1, mp = 0, mp_max = 240, rupee_cap = 999,
                bomb_cap = 40;
   std::uint32_t bottle = 0, bottle_valid = 1;
-  std::optional<std::int32_t> arrow_cap, seed_cap, stick_cap, nut_cap;  // each with its count (0) when set
+  std::optional<std::int32_t> arrow_cap{}, seed_cap{}, stick_cap{}, nut_cap{};  // each with its count (0) when set
   std::int32_t arrow = 0, seed = 0, stick = 0, nut = 0;
-  std::optional<std::uint32_t> bottle_b;  // bottle B's BottleItem, with its IsValid (bottle_b_valid)
+  std::optional<std::uint32_t> bottle_b{};  // bottle B's BottleItem, with its IsValid (bottle_b_valid)
   std::uint32_t bottle_b_valid = 0;
   bool chu_bean = false;  // Bombchu and Magic Bean counts (5 each)
   std::int32_t pick = 0;   // Character Select's CharacterMenu_SelectedCharacter (Int; row 519 3.5's extras)
