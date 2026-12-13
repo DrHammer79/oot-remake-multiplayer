@@ -127,6 +127,7 @@ inline constexpr std::int32_t kBasicAttack = 112;
 inline constexpr std::int32_t kRushAttack = 116;
 inline constexpr std::int32_t kInterruptSmallHit = 134;
 inline constexpr std::int32_t kInterruptDie = 141;
+inline constexpr std::int32_t kInterruptRepelled = 146;  // (fix-torch-slug-glide-stuck-0144: AskRepelled)
 inline constexpr std::int32_t kInterruptDrown = 157;  // (asked of a body in deep water: Kind::drowns)
 }  // namespace verb
 
@@ -520,6 +521,14 @@ struct Pad {
     // AskReaction): the body's small-hit reaction (verb::kInterruptSmallHit) is asked, as the game asks it of a hit
     // enemy, ahead of any press or locomotion.
     bool hit = false;
+    // fix-torch-slug-glide-stuck-0144 F3: the victim's game said it guarded our form's swing (CoopEnemyFormsGame::
+    // AskRepelled): the body's Repelled reaction (verb::kInterruptRepelled) is asked as `hit` asks the small hit (hit
+    // first when both). The game's own Repelled after a contact our Life step zeroed is not run (OnRequest).
+    bool repel = false;
+    // fix-torch-slug-glide-stuck-0144 F2: the slot holds a reaction (a world verb, never InterruptDie) whose slot record
+    // result word read 2 or 3 (finished) on Driver::kClipSettleFrames frames in a row, the slot on that verb all along:
+    // the Driver leaves it as after any ended move (the kept press, the stick's walk, Rest's Wait).
+    bool world_done = false;
     // design-form-actions-all P3 (appendix A3 step 3): the form's Target slot 0 (the slot the NEEDS TARGET modules read)
     // already holds a place this frame, so the caller can write the lock-on target's place into it at the ask. A
     // needs_target Ask is asked only with this AND lock_at (Driver::Aimed); the caller writes before it asks.
@@ -544,6 +553,9 @@ struct Slot {
     std::int32_t verb = verb::kWait;
     // A move the game asks itself on the form: a hit reaction, Fall, Land (CoopEnemyFormsGame::WorldVerb).
     bool world = false;
+    // fix-torch-slug-glide-stuck-0144 F1: an Interrupt verb (CoopEnemyFormsGame::ReactionVerb: a world verb but Land /
+    // Fall, which a jump move meets by design): a reaction in the slot ends the ability that plays.
+    bool reaction = false;
 };
 
 // The body's moves (design-form-move P1 (3)-(5)). Pure, counted in game frames (never wall-clock). Called once a
@@ -664,11 +676,17 @@ public:
     // InterruptSmallHit; any answer but taken or busy): a later Pad::hit asks nothing, the hearts still drop. Never
     // asked again for this form (each form has its own Driver).
     bool HitRefused() const { return hit_refused_; }
+    // fix-torch-slug-glide-stuck-0144 F3: the same for the kind's Repelled (Pad::repel asks nothing more).
+    bool RepelRefused() const { return repel_refused_; }
+    // fix-torch-slug-glide-stuck-0144 F2: the last Step left a finished reaction still in the slot (Pad::world_done):
+    // its verb (for the caller's "form move: reaction ... finished" line); none: it did not.
+    std::optional<std::int32_t> LeftReaction() const { return left_reaction_; }
     // An ability that ended (for the caller's "form anim" line), taken once.
     // What ended it (design-forms-0433 F1): back to a rest clip, the result word (2 / 3), the kind's count (upper
     // bound, an unread animation, a hit reaction's kHitFrames), or a hit cut it; design-forms-487 P1: the game's own
     // "current command finished" flag (clip).
-    enum class EndBy : std::uint8_t { rest, result, count, hit, clip };
+    // fix-torch-slug-glide-stuck-0144 F1: world: the game put a reaction (Slot::reaction) in the slot over it.
+    enum class EndBy : std::uint8_t { rest, result, count, hit, clip, world };
     struct Ended {
         std::int32_t verb = 0;
         std::string_view variant{};
@@ -774,6 +792,9 @@ private:
         std::optional<Move> carry;
         std::uint64_t asks = 0;
         bool carry_refused = false;
+        // fix-torch-slug-glide-stuck-0144 F1: the slot's verb when it was asked (a reaction already there then ends it
+        // only once the move's own verb was seen in the slot).
+        std::int32_t over = 0;
     };
     // The end of the ability that plays, this frame (none: it plays on). Pure in `now` and the pad's animation read.
     static std::optional<EndBy> AnimEnd(Play& now, const Pad& pad, std::uint64_t frames);
@@ -806,6 +827,9 @@ private:
     CoopFormDrive::Out drive_;  // owner8 form control P1: this frame's controller want (Step)
     bool appear_due_ = false;   // Start: Appear asked next
     bool hit_refused_ = false;  // design-forms-pvp-hit P2: HitRefused
+    bool repel_refused_ = false;  // fix-torch-slug-glide-stuck-0144 F3: RepelRefused
+    std::int32_t slot_now_ = 0;   // F1: the slot's verb at the last Step (Play::over at the answer)
+    std::optional<std::int32_t> left_reaction_;  // F2: LeftReaction
     bool wait_refused_ = false;  // the game refused our Wait for good: not asked every frame (until a taken locomotion)
     std::uint64_t step_frame_ = 0;  // the last Step's frame (a refusal comes in that frame)
 };

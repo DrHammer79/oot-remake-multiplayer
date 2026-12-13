@@ -1329,6 +1329,20 @@ TEST_CASE("form copies: hv-link-never-shown: a Villain's Link copy is hidden by 
     CHECK(HideLinkWithSides(c.HideLinkOf(), true, {3}) == std::set<std::uint8_t>{3});
 }
 
+// fix-torch-slug-glide-stuck-0144: one reaction entering the slot is one send, however long it stays there (the 42
+// FORM_MOVES of a ping-pong came from 42 game asks; the Driver no longer re-asks the move under it).
+TEST_CASE("form copy reactions: one Repelled in the slot is one send while it stays") {
+    Reactions r;
+    std::uint64_t asks = 0;
+    CHECK_FALSE(r.Step(112, false, asks));
+    asks = PackAsk(1, 146);
+    CHECK(r.Step(146, true, asks) == std::optional<std::int32_t>(146));
+    for (int f = 0; f < 120; ++f) {
+        CHECK_FALSE(r.Step(146, true, asks));
+    }
+    CHECK_FALSE(r.Step(40, false, asks));
+}
+
 // fix-form-copy-reactions-0143: the form's own reactions (the game asks them, never our pad) reach the copies.
 TEST_CASE("form copy reactions: a reaction in the sender's slot becomes one move, Land / Fall / rides never") {
     using CoopEnemyForms::verb::kInterruptDie;
