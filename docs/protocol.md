@@ -519,6 +519,9 @@ while the sender's latest `PLAYER_FORM` is on, of the newest epoch, in the recei
 copy; it asks each move after its own newest once, in order, and starts from the newest move when it missed more
 than 8 or the epoch changed.
 
+A form kept over a loading zone (design-form-keep-over-load-0143) is no new message: `PLAYER_FORM` off at the zone,
+then `PLAYER_FORM` on with a new epoch and the new scene once the form taken again on arrival is live.
+
 ### Horse hits (`HORSE_HIT`, anim-sync-all P3)
 
 Hitting another player's Epona ([puppet.md](puppet.md), [Riding](puppet.md#riding-issue-199)). Each game has its own
