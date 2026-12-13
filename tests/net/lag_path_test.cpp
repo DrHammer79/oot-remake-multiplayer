@@ -204,7 +204,7 @@ proto::PlayerPose pose(std::uint64_t n) {
   for (std::uint16_t b = 0; b < 60; ++b) {
     proto::PoseBone bone;
     bone.bone = b;
-    bone.rotation = std::array<std::int16_t, 4>{1, 2, 3, static_cast<std::int16_t>(n & 0x7fff)};
+    bone.rotation = static_cast<std::uint32_t>(n % 1023);
     p.bones.push_back(bone);
   }
   return p;

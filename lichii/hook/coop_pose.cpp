@@ -84,16 +84,6 @@ Rows QuatToRows(const Quat& in) {
             2 * (x * z - y * w),     2 * (y * z + x * w),     1 - 2 * (x * x + y * y)};
 }
 
-std::array<std::int16_t, 4> Pack(const Quat& in) {
-    const Quat q = Normalised(in);
-    return {ToS16(q[0], 32767.0f), ToS16(q[1], 32767.0f), ToS16(q[2], 32767.0f),
-            ToS16(q[3], 32767.0f)};
-}
-
-Quat Unpack(const std::array<std::int16_t, 4>& in) {
-    return Normalised({in[0] / 32767.0f, in[1] / 32767.0f, in[2] / 32767.0f, in[3] / 32767.0f});
-}
-
 std::uint32_t PackRot32(const Quat& in) {
     Quat q = Normalised(in);
     std::uint32_t largest = 0;
@@ -103,16 +93,38 @@ std::uint32_t PackRot32(const Quat& in) {
     if (q[largest] < 0.0f) {
         for (float& v : q) v = -v;
     }
-    std::uint32_t out = largest << (3 * kRot32Bits);
-    int shift = 2 * kRot32Bits;
+    // The floor of each sent part (at most kRot32Steps - 1, so floor + 1 is still a value).
+    std::array<std::uint32_t, 3> low{};
+    std::size_t k = 0;
     for (std::uint32_t i = 0; i < 4; ++i) {
         if (i == largest) continue;
         const float unit = (std::clamp(q[i], -kRot32Range, kRot32Range) + kRot32Range) / (2.0f * kRot32Range);
-        const auto v = static_cast<std::uint32_t>(std::lround(unit * static_cast<float>(kRot32Steps)));
-        out |= std::min(v, kRot32Steps) << shift;
-        shift -= kRot32Bits;
+        const float at = std::floor(unit * static_cast<float>(kRot32Steps));
+        low[k++] = std::min(static_cast<std::uint32_t>(std::max(at, 0.0f)), kRot32Steps - 1);
     }
-    return out;
+    // The 8 floor/ceil choices (bit 2: the first sent part, bit 0: the last); plain rounding is one of them.
+    std::uint32_t best = 0;
+    float best_off = 8.0f;  // above any distance of two unit quaternions (at most 4)
+    for (std::uint32_t choice = 0; choice < 8; ++choice) {
+        std::uint32_t packed = largest << (3 * kRot32Bits);
+        for (std::size_t p = 0; p < 3; ++p) {
+            const std::uint32_t v = low[p] + ((choice >> (2 - p)) & 1u);
+            packed |= v << ((2 - p) * kRot32Bits);
+        }
+        // The nearest by the squared distance to q or -q (= 2 - 2|dot|, but exact in float where 1 - |dot| is ~1e-7).
+        const Quat d = UnpackRot32(packed);
+        float same = 0.0f, flipped = 0.0f;
+        for (std::size_t i = 0; i < 4; ++i) {
+            same += (q[i] - d[i]) * (q[i] - d[i]);
+            flipped += (q[i] + d[i]) * (q[i] + d[i]);
+        }
+        const float off = std::min(same, flipped);
+        if (off < best_off) {
+            best_off = off;
+            best = packed;
+        }
+    }
+    return best;
 }
 
 Quat UnpackRot32(std::uint32_t packed) {
@@ -401,7 +413,20 @@ int BonePicker::Change(const proto::PoseBone& then, const proto::PoseBone& now) 
             most = std::max(most, std::abs(int{(*a)[k]} - int{(*b)[k]}));
         }
     };
-    part(then.rotation, now.rotation);
+    if (then.rotation.has_value() != now.rotation.has_value()) {
+        most = kFar;
+    } else if (then.rotation && *then.rotation != *now.rotation) {
+        // pose-rot32: two u32s cannot be diffed part by part (the left-out part may differ): compare the unpacked
+        // rotations (q and -q are one). Any change of the packed rotation counts (one step is one unit of the
+        // packing, ~5.6 of the old s16 threshold): 2 x kBoneStep a step, so half a step is the line.
+        const Quat a = UnpackRot32(*then.rotation), b = UnpackRot32(*now.rotation);
+        float same = 0.0f, flipped = 0.0f;
+        for (std::size_t k = 0; k < 4; ++k) {
+            same = std::max(same, std::fabs(a[k] - b[k]));
+            flipped = std::max(flipped, std::fabs(a[k] + b[k]));
+        }
+        most = std::max(most, static_cast<int>(std::min(same, flipped) / kRot32Step * static_cast<float>(2 * kBoneStep)));
+    }
     part(then.translation, now.translation);
     part(then.scale, now.scale);
     if (then.flags != now.flags) most = std::max(most, kBoneStep + 1);
@@ -409,7 +434,7 @@ int BonePicker::Change(const proto::PoseBone& then, const proto::PoseBone& now) 
 }
 
 std::size_t WireBytes(const proto::PoseBone& bone) {
-    return 4 + (bone.rotation ? 8 : 0) + (bone.translation ? 6 : 0) + (bone.scale ? 6 : 0);
+    return 4 + (bone.rotation ? 4 : 0) + (bone.translation ? 6 : 0) + (bone.scale ? 6 : 0);
 }
 
 std::size_t WireBytes(const proto::PlayerPose& pose) {
@@ -431,7 +456,7 @@ std::size_t BudgetFor(std::size_t watchers) {
 StreamPlan PlanFor(std::size_t watchers) {
     const std::size_t share = ShareFor(watchers);  // bytes a second, our stream
     StreamPlan plan;
-    if (share >= static_cast<std::size_t>(kFastHz) * kFullBodyBones * kBoneBytes) {
+    if (share >= static_cast<std::size_t>(kFastHz) * kFullBodyBones * kPlanBoneBytes) {
         plan.hz = kFastHz;
     }
     plan.bytes = std::max(share * static_cast<std::size_t>(plan.IntervalMs()) / 1000, kFloorSendBytes);
@@ -1861,7 +1886,7 @@ std::vector<proto::PoseBone> Encode(const Pose& pose) {
         proto::PoseBone out;
         out.bone = b.bone;
         out.flags = b.flags;
-        if (b.rotation) out.rotation = Pack(*b.rotation);
+        if (b.rotation) out.rotation = PackRot32(*b.rotation);
         if (b.translation) out.translation = PackUnit(*b.translation);
         if (b.scale) out.scale = PackUnit(*b.scale);
         bones.push_back(out);
@@ -2070,7 +2095,7 @@ void Receive(const proto::PlayerPose& m, std::uint64_t now_ms) {
         BonePose out;
         out.bone = b.bone;
         out.flags = b.flags;
-        if (b.rotation) out.rotation = Unpack(*b.rotation);
+        if (b.rotation) out.rotation = UnpackRot32(*b.rotation);
         if (b.translation) out.translation = UnpackUnit(*b.translation);
         if (b.scale) out.scale = UnpackUnit(*b.scale);
         pose.bones.push_back(out);
