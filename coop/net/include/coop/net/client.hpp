@@ -326,6 +326,7 @@ struct Event {
   protocol::LeaveReason leave_reason{};  // player_left; raw value kept
   std::uint8_t status_flags = 0;      // player_status; unknown bits kept
   std::vector<protocol::FlagEntry> flags;    // flag_state, flag_snapshot
+  std::uint32_t load = 0;                    // flag_reset: the server's load number (FLAG_LOAD, design-reset-fence-seq-0144)
   std::uint16_t request_id = 0;              // join_*
   protocol::JoinTarget join_target;          // join_accepted
   protocol::JoinRefuseReason join_reason{};  // join_refused; raw value kept
