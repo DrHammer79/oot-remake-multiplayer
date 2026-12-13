@@ -35,6 +35,10 @@
 
 #include "coop/protocol/messages.hpp"
 
+namespace CoopFormSwapEffect {
+enum class Emit : std::uint8_t;  // coop_form_swap_effect.h (none = 0)
+}
+
 namespace CoopFormCopies {
 
 namespace proto = coop::protocol;
@@ -404,6 +408,27 @@ public:
     // now by their latest PLAYER_FORM; nothing when they are their Link (off, or never heard).
     std::optional<std::string> FormKindOf(std::uint8_t player) const;
 
+    // design-form-swap-effect-0143 phase 2: the swap swirl on each other player's Link copy, decided here from what
+    // this game already knows (nothing is sent). Once a frame after Live: per player, at most one of
+    // - in: the first Want of an epoch while their Link copy is shown, when that epoch's PLAYER_FORM on was first heard
+    //   at most kSwapFreshMs ago (a repeat heard on a late join or our scene change in: quiet), not `quiet_starts` (our
+    //   session just began) and not a `quiet_players` one (a Heroes vs Villains Villain);
+    // - cover: the copy's first live frame more than CoopFormSwapEffect::kCoverMs after that in;
+    // - out: the frame their Link copy is shown again (HideLinkOf drops them: the off's bridge ran out, given up), or
+    //   a new epoch wanted while it is still hidden (their switch: this out, and no in for the next body).
+    // Quiet ends (no out): a Villain, a live copy lost here (its kLostHoldMs hold), stale, their form in another
+    // scene, the copy given up, or their newest move of that epoch InterruptDie (their death). PLAYER_LEFT forgets.
+    static constexpr std::uint64_t kSwapFreshMs = 1000;
+    struct Swap {
+        std::uint8_t player = 0;
+        CoopFormSwapEffect::Emit emit{};  // (none)
+        bool went_live = false;           // their copy's first live frame this step
+        std::uint64_t live_after_ms = 0;  // ... this long after its want
+        bool quiet_end = false;           // the Link copy shown again (or a switch) with a quiet reason: no out
+    };
+    std::vector<Swap> SwapStep(const std::optional<std::string>& scene, std::uint64_t now_ms, bool quiet_starts,
+                               const std::set<std::uint8_t>& quiet_players);
+
     struct Next {
         std::vector<proto::FormMove> moves;  // to ask in this order
         bool restart = false;                // started from the newest move (fresh copy, or missed some)
@@ -469,6 +494,15 @@ private:
         // fix-form-copy-reactions-0143-r2: the last Form's off hold was longer than kBridgeOffMs (a Heroes vs
         // Villains Villain, never shown as Link): a sent death keeps the R4 hold for the spirit's form.
         bool never_link = false;
+        // design-form-swap-effect-0143 phase 2 (SwapStep):
+        std::uint32_t heard_epoch = 0;     // the newest epoch whose PLAYER_FORM on was heard, and when first
+        std::uint64_t heard_epoch_ms = 0;
+        std::uint32_t swap_epoch = 0;      // the body the swirl follows (0 none)
+        bool swap_in = false;              // ... its start showed the in (a late live re-covers)
+        bool swap_live_seen = false;
+        std::uint64_t swap_asked_ms = 0;
+        bool swap_hidden = false;          // their Link copy hidden at the last step
+        bool swap_lost = false;            // a live copy lost here (Live's kLostHoldMs hold): its end is quiet
     };
     // fix-form-copy-reactions-0143-r2: a sent death of that epoch is final (no next form comes: the Link copy shows
     // at once, no R4 hold) unless the player is never shown as Link (off_hold_ms over kBridgeOffMs: a Villain).

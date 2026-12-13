@@ -32,6 +32,7 @@
 #include "coop_enemy_forms_unlock.h"
 #include "coop_fairy.h"
 #include "coop_form_copies.h"
+#include "coop_form_swap_effect.h"  // design-form-swap-effect-0143 phase 2: the swirl on the others' Link copies
 #include "coop_move_probe.h"
 #include "coop_brain_state.h"
 #include "coop_navi_pos.h"
@@ -85,6 +86,9 @@ constexpr std::uint64_t kActorPosition = CoopPuppet::addr::kActorPosition;  // 0
 constexpr std::uint64_t kBlockSize = CoopEnemyFormsGame::kRequestBlockSize;
 // The copy's bodies and the game's layer-mask setter (fc::Body has the citations).
 constexpr std::uint64_t kLayerMaskSetter = 0x15b3a0;  // (body, u64 mask)
+// design-form-swap-effect-0143 phase 2 (a CHOICE): our session's first 5 s show no swap swirl on the others' Link
+// copies (a late join hears every form that is on as a repeat: no swap happened).
+constexpr std::uint64_t kQuietJoinMs = 5000;
 constexpr std::uint64_t kComponentPhysics = 0x50;     // [actor+0x270]+0x50
 constexpr std::uint64_t kPhysicsBodies = 0x20;        // -> the body lists
 constexpr std::uint64_t kBodyMask = 0x120, kBodyPendingA = 0x68, kBodyPendingB = 0x60, kPendingFlags = 0x100;
@@ -1177,6 +1181,55 @@ Caller& TheCaller() {
     return c;
 }
 
+// design-form-swap-effect-0143 phase 2: a body `player`'s Link copy is now (their slot or their shown look donor's,
+// never a fresh spare), the shown one first; 0 when none is live here.
+CoopFormSwapEffect::Starters::Body LinkCopyOf(const std::vector<CoopPuppet::Director::SlotView>& slots,
+                                              std::uint8_t player) {
+    CoopFormSwapEffect::Starters::Body any;
+    for (const auto& slot : slots) {
+        if (slot.phase != CoopPuppet::Phase::live || slot.actor == 0 || slot.number >= CoopPuppet::kFreshBase ||
+            CoopPuppet::PlayerOf(slot.number) != player) {
+            continue;
+        }
+        if (!slot.parked && slot.seen != CoopPuppet::Show::hide) {
+            return {slot.actor, true};
+        }
+        if (any.actor == 0) {
+            any = {slot.actor, false};
+        }
+    }
+    return any;
+}
+
+// Phase 2: the swirl's caller (registered by the first swap seen here); asks nothing while no Starter is busy.
+void UseSwapCaller() {
+    static const bool registered = [] {
+        CoopSvc::AddCaller(CoopCallerOrders::kFormSwapCopies, [](CoopPuppet::Guest& guest, bool after_call,
+                                                                 std::uint64_t result, std::uint64_t now_ms) {
+            auto& starters = CoopFormSwapEffect::TheCopyStarters();
+            if (!after_call && !starters.Busy()) {
+                return std::optional<CoopPuppet::Call>{};
+            }
+            static std::vector<CoopPuppet::Director::SlotView> slots;
+            if (!after_call) {
+                slots = CoopPuppet::TheDirector().Slots();  // (once a frame, only while a swirl is asked or runs)
+            }
+            std::uint64_t main = 0;
+            {
+                Shared& s = TheShared();
+                std::lock_guard lock(s.mutex);
+                main = s.main_base;
+            }
+            return starters.Next(
+                guest, after_call, result, now_ms, main,
+                [](std::uint8_t player) { return LinkCopyOf(slots, player); },
+                [](const std::string& text) { Say("form copy: " + text); });
+        });
+        return true;
+    }();
+    (void)registered;
+}
+
 void UseCaller() {
     static const bool registered = [] {
         CoopSpawn::UseDirector();  // (the copies are made by the copy director)
@@ -1200,6 +1253,7 @@ struct FrameSide {
     std::map<std::uint64_t, Shared::Target> shown_targets;
     std::map<std::uint64_t, fc::Hold> holds;
     std::map<std::uint8_t, bool> foe_said;
+    std::uint64_t session_since_ms = 0;  // swap effect: when this session began here (0: no session)
     bool HasFoe() const {
         return std::any_of(shown_targets.begin(), shown_targets.end(), [](const auto& e) { return e.second.foe; });
     }
@@ -1303,6 +1357,9 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, coo
            std::uint64_t server_now_us) {
     Shared& s = TheShared();
     FrameSide& f = TheFrameSide();
+    if (session == nullptr) {
+        f.session_since_ms = 0;  // (swap effect: the next session's first kQuietJoinMs are quiet)
+    }
     // A3m 1c: with no session a Foe copy our Link rides is still held (below); nothing else is shown.
     if (!SwitchOnNow() || main_base == 0 || (session == nullptr && f.holds.empty() && !f.HasFoe())) {
         Stop(s, f);
@@ -1325,6 +1382,9 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, coo
         }
     }
     const std::uint64_t now_ms = SteadyMs();
+    if (session != nullptr && f.session_since_ms == 0) {
+        f.session_since_ms = now_ms;
+    }
 
     // Ours.
     std::vector<fc::Copies::Want> wants, gave_up;
@@ -1521,6 +1581,13 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, coo
         CoopSpawn::TheDirector().SetFormCopies(main_base, std::move(copies));
         f.drawing = !targets.empty();
     }
+    // design-form-swap-effect-0143 phase 2: a Heroes vs Villains Villain's forms and spirit come and go quietly.
+    std::set<std::uint8_t> quiet_players;
+    if (CoopHvMode::InForce().on) {
+        for (std::uint8_t n = 1; n <= proto::kMaxPlayers; ++n) {
+            if (CoopHvSideGame::SideOf(n) == proto::HvSide::villain) quiet_players.insert(n);
+        }
+    }
     std::lock_guard lock(s.mutex);
     s.main_base = main_base;
     for (const auto& w : wants) {
@@ -1545,6 +1612,23 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, coo
         if (!hidden_before.contains(n)) Say("Link of player " + std::to_string(n) + " hidden: " + s.copies.Explain(n, now_ms));
     }
     hidden_before = hidden;
+    // design-form-swap-effect-0143 phase 2: the swap swirl + sound on their Link copy, from what we already know
+    // (Copies::SwapStep); our session's first kQuietJoinMs (a late join: every form heard is a repeat) are quiet.
+    const bool quiet_starts = f.session_since_ms == 0 || now_ms - f.session_since_ms < kQuietJoinMs;
+    for (const auto& sw : s.copies.SwapStep(scene, now_ms, quiet_starts, quiet_players)) {
+        namespace fx = CoopFormSwapEffect;
+        if (sw.emit != fx::Emit::none) {
+            UseSwapCaller();
+            fx::TheCopyStarters().Ask(sw.player, sw.emit);
+            Say("form copy: player " + std::to_string(sw.player) + " swap effect " + std::string(fx::EmitName(sw.emit)) +
+                (sw.went_live ? " (copy live " + std::to_string(sw.live_after_ms) + " ms after its want)" : ""));
+        } else if (sw.went_live) {
+            Say("form copy: player " + std::to_string(sw.player) + " copy live " + std::to_string(sw.live_after_ms) +
+                " ms after its want");
+        } else if (sw.quiet_end) {
+            Say("form copy: player " + std::to_string(sw.player) + " swap effect: none (a quiet end)");
+        }
+    }
 }
 
 std::set<std::uint8_t> HideLinkOf() {

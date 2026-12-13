@@ -377,6 +377,14 @@ handle kill after `kEffectMaxMs` (3 s) at most. Nothing is added to the pack or 
 - A Heroes vs Villains possession's start and end are quiet; a restore after a load calls `QuietNextStart` first.
 - The emit wrap lets our own swap emits through the form mute and never catches them for LINK_EFFECT / LINK_SOUND
   (`CoopLinkSound::InSwapBlock`); the game's own Farore's Wind on our Link is caught and sent as before.
+- Every other screen (phase 2, `Copies::SwapStep`, `coop_form_copies_game.cpp`): the same swirl + sound on that
+  player's Link copy, decided from what the game already knows (PLAYER_FORM and its copy; nothing new is sent): in at
+  the first want of an epoch heard at most `kSwapFreshMs` (1 s) before, while their Link copy is shown; the swirl
+  again at a copy live more than 0.5 s later; out the frame their Link copy is shown again; their switch (a new epoch
+  while the Link copy is hidden by the last body or its bridge) is one out and no in. Quiet: our session's first 5 s
+  (a late join), a form heard long before its want (our scene change in), a Heroes vs Villains Villain, a copy lost
+  here, stale, their form in another scene, a copy given up, their last move InterruptDie. Lines `form copy: player N
+  swap effect <in|out>`, and the started line names whether the Link copy was shown or parked (design N4).
 - Log lines (`coop: enemy form: ...`): `swap effect in (<kind>)`, `swap effect out (<leave>)`, `swap effect: <kind>
   live N ms after its ask`, `swap effect <in|out>: 'FaroreWind_Warp' started on our Link (handle H)`, how long the key
   played by itself (`ended by itself after F frame(s)` / `stopped after 3000 ms`), and `'<key>' not in <user>` once
