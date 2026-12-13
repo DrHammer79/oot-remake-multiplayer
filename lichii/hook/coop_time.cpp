@@ -29,7 +29,6 @@
 #include "common/logging.h"
 #include "core/core.h"
 #include "core/memory.h"
-#include "coop/host/game_flags.hpp"
 #include "coop/host/session.hpp"
 #include "coop/net/client.hpp"
 #include "coop/host/game_flags.hpp"
@@ -167,7 +166,7 @@ struct Glue {
     Sync sync;
     Setter setter;
     AskedHold asked_hold;
-    bool asked_local = false;  // asked_hold holds our own settime (not a time taken from the group)  // an asked set waits for the clock gate (tests only)
+    bool asked_local = false;  // asked_hold holds our own settime (not a time taken from the group; tests only)
     bool gate_lift_logged = false;
     Stamper stamper;
     // U15: what Read saw last (the record's days word and the flags), and how long our clock has stood.
