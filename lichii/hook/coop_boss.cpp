@@ -7,7 +7,9 @@
 #include "coop_dungeon.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <utility>
 #include <variant>
 
 namespace CoopBoss {
@@ -239,6 +241,45 @@ void Sync::Receive(const proto::Message& message) {
     }
 }
 
+bool MovableVerb(std::optional<std::int32_t> main_verb) {
+    // The game's ActionVerb values (coop_dbno_body.h / coop_lift_player.h verb::, the Player AI's schedulers).
+    constexpr std::array<std::int32_t, 18> kHeld{
+        18,   // WaterDive
+        24,   // Ride (Epona)
+        25,   // CliffHold
+        33,   // Fall
+        34,   // SlippingDown
+        35,   // Slide
+        36,   // SlideLand
+        68,   // Clamber
+        70,   // Climb
+        71,   // ClimbLadder
+        82,   // AnimalGlide
+        84,   // Swim
+        85,   // LDamageStandUp (getting up from lying)
+        114,  // JumpAttack
+        141,  // PreDie
+        156,  // PreAbyss
+        159,  // PreEvent
+        234,  // Crawl (downed)
+    };
+    return !main_verb || std::find(kHeld.begin(), kHeld.end(), *main_verb) == kHeld.end();
+}
+
+std::string_view BossName(const Room& room) {
+    constexpr std::array<std::string_view, 8> kNames{"Queen Gohma", "King Dodongo", "Barinade", "Phantom Ganon",
+                                                     "Volvagia",    "Morpha",       "Bongo Bongo", "Twinrova"};
+    return room.index < kNames.size() ? kNames[room.index] : room.boss;
+}
+
+void Sync::ForgetPulls() {
+    pulls_ = 0;
+    gave_up_ = false;
+    round_ = 1;
+    gave_up_at_ = 0;
+    giveup_said_ = false;
+}
+
 void Sync::Reset() {
     here_ = nullptr;
     phase_ = Phase::none;
@@ -253,9 +294,9 @@ void Sync::Reset() {
     defeated_.clear();
     leaving_.clear();
     told_.clear();
-    pulls_ = 0;
+    ForgetPulls();
     pulled_at_ = 0;
-    gave_up_ = false;
+    movable_since_.reset();
     unmade_said_ = false;
     remotes_.clear();
     std::lock_guard lock(inbox_mutex_);
@@ -428,6 +469,12 @@ Actions Sync::Step(const Local& local, std::uint64_t now_us) {
             Take(m, now_us, local.self);
         }
     }
+    // fix-boss-entry-giveup-0143: how long our Link has been movable (a scene, a place, no event, Local::movable).
+    if (local.scene && local.position && !local.event && local.movable.value_or(true)) {
+        if (!movable_since_) movable_since_ = now_us;
+    } else {
+        movable_since_.reset();
+    }
     // Nothing is decided while the game cannot be read (a load, a menu).
     if (!local.scene || !local.position) {
         return out;
@@ -436,8 +483,7 @@ Actions Sync::Step(const Local& local, std::uint64_t now_us) {
         scene_ = local.scene;
         defeated_.clear();
         told_.clear();
-        pulls_ = 0;
-        gave_up_ = false;
+        ForgetPulls();
     }
     const auto beaten = [this](const Room& room) {
         return std::find(defeated_.begin(), defeated_.end(), room.index) != defeated_.end();
@@ -469,8 +515,7 @@ Actions Sync::Step(const Local& local, std::uint64_t now_us) {
         intro_told_ = false;
         phase_ = Phase::none;
         if (here_ != nullptr) {
-            pulls_ = 0;
-            gave_up_ = false;
+            ForgetPulls();
             if (beaten(*here_)) {
                 phase_ = Phase::done;
                 out.log.push_back("in the boss room of " + std::string(here_->scene) + " (boss beaten)");
@@ -713,8 +758,7 @@ Actions Sync::Step(const Local& local, std::uint64_t now_us) {
     // Not in a boss room: follow a fight in this dungeon.
     const Room* dungeon = RoomOfScene(*local.scene);
     if (dungeon == nullptr || beaten(*dungeon) || !FightActive(*dungeon, now_us)) {
-        pulls_ = 0;
-        gave_up_ = false;
+        ForgetPulls();
         unmade_said_ = false;
         return out;
     }
@@ -727,20 +771,43 @@ Actions Sync::Step(const Local& local, std::uint64_t now_us) {
         }
         return out;
     }
-    if (gave_up_ || (pulls_ > 0 && now_us - pulled_at_ < kPullEveryUs)) {
+    if (gave_up_) {
+        // fix-boss-entry-giveup-0143: a round given up (our Link was swimming, in the air, in a menu or an event all
+        // along) starts again once he has been movable for kMovableUs: at most kPullRounds rounds a fight.
+        if (round_ >= kPullRounds || !movable_since_ || now_us - *movable_since_ < kMovableUs ||
+            now_us - gave_up_at_ < kMovableUs) {
+            return out;
+        }
+        gave_up_ = false;
+        pulls_ = 0;
+        ++round_;
+        out.log.push_back("our Link can be moved again: pull round " + std::to_string(round_) + " of " +
+                          std::to_string(kPullRounds) + " into the boss room of " + std::string(dungeon->scene));
+    }
+    if (pulls_ > 0 && now_us - pulled_at_ < kPullEveryUs) {
         return out;
     }
     if (pulls_ >= kPullTries) {
         gave_up_ = true;
-        out.log.push_back("could not move into the boss room of " + std::string(dungeon->scene) +
-                          " after " + std::to_string(kPullTries) + " tries; giving up for this fight");
+        gave_up_at_ = now_us;
+        const bool last = round_ >= kPullRounds;
+        out.log.push_back("could not move into the boss room of " + std::string(dungeon->scene) + " after " +
+                          std::to_string(kPullTries) + " tries (round " + std::to_string(round_) + " of " +
+                          std::to_string(kPullRounds) + "); " +
+                          (last ? "giving up for this fight" : "again once our Link can be moved"));
+        if (!std::exchange(giveup_said_, true)) {
+            // Player 0: our own line, no name before it (the glue's chat).
+            out.chat.push_back({0, "Could not bring you into the " + std::string(BossName(*dungeon)) +
+                                       " fight: walk in through the boss door"});
+            out.log.push_back("the give-up is told in the chat");
+        }
         return out;
     }
     ++pulls_;
     pulled_at_ = now_us;
     out.pull = Pull{dungeon, ArrivalFor(*dungeon, local.self), local.event};
-    out.log.push_back("another player is in the boss room of " + std::string(dungeon->scene) +
-                      ": moving in (try " + std::to_string(pulls_) + ")");
+    out.log.push_back("another player is in the boss room of " + std::string(dungeon->scene) + ": moving in (round " +
+                      std::to_string(round_) + ", try " + std::to_string(pulls_) + ")");
     return out;
 }
 

@@ -453,14 +453,16 @@ void HostService::say_counts() {
   // Enemy counts (issues 105, 133), at most every 5 s while they change.
   const std::uint64_t enemies =
       now.group_links + now.group_refused + now.damage_relayed + now.damage_dropped + now.damage_returned +
-      now.damage_held + now.dead_told + now.boss_turns + now.boss_part_moves + now.enemy_turns + now.keyed_dropped + now.boss_finish_kept;
+      now.damage_held + now.dead_told + now.ownerless_taken + now.spawn_held + now.dead_reset + now.boss_turns + now.boss_part_moves + now.enemy_turns + now.keyed_dropped + now.boss_finish_kept;
   if (config_.counts && enemies != shown_enemies_ && now_ms() - enemies_at_ >= 5000) {
     shown_enemies_ = enemies;
     enemies_at_ = now_ms();
     say("enemies: group entries taken " + count(now.group_links) + ", refused " + count(now.group_refused) +
         "; damage relayed " + count(now.damage_relayed) + ", dropped " + count(now.damage_dropped) +
         ", given back across a hand-over " + count(now.damage_returned) + ", kept through the owner hold " +
-        count(now.damage_held) + "; kills told late " + count(now.dead_told) +
+        count(now.damage_held) + "; kills told late " + count(now.dead_told) + "; no-owner enemies given one " +
+        count(now.ownerless_taken) + ", kills reset at a respawn " + count(now.dead_reset) +
+        ", announces kept through the owner hold " + count(now.spawn_held) +
         "; boss turns " + count(now.boss_turns) + ", boss part moves " + count(now.boss_part_moves) + ", enemy turns " + count(now.enemy_turns) +
         "; keyed values not kept (list full) " + count(now.keyed_dropped) +
         "; boss finishes kept " + count(now.boss_finish_kept));  // row 215 (Session::keeps_finish)
@@ -499,6 +501,8 @@ void HostService::stop() {
   const Stats& stats = server_->session().stats();
   say("stopping; relayed " + count(stats.relayed) + ", dropped " + count(stats.dropped()) + ", half-open refused " +
       count(stats.half_open_limited) + ", not allowed " + count(stats.not_allowed));
+  say("enemies with no owner given one " + count(stats.ownerless_taken) + ", kills reset at a respawn " +
+      count(stats.dead_reset) + ", announces kept through the owner hold " + count(stats.spawn_held));
   say("host save loads " + count(stats.host_resets) + ", over the rate " + count(stats.rate_limited) + " dropped, " + count(stats.rate_deferred) + " waited");
   say("flags relayed " + count(stats.flag_relayed) + ", refused " + count(stats.flag_refused) + ", clashes " +
       count(stats.flag_clashes) + "; join relayed " + count(stats.join_relayed) + ", not there " +

@@ -342,6 +342,52 @@ def load_order(root):
     return [(n, mods[n]) for _, _, n in sorted(on)]
 
 
+# fix-menus-merge-own-archive-0143 (row 883, a v0.14.2 seed player on Longshot 4): a second copy of the puppet pack in
+# the mods folder (<profile>/mods/contents/0400486024DEC000/coop-puppet beside the v4 pack <profile>/mods/coop-puppet: a
+# v3 mods folder copied in, an old kit's leftover) is not the pack (pack_dir names one folder), so it was merged as
+# another mod. The profile lists the pack, the copy comes after it (a folder the list does not name), so the copy won
+# the Title and Common archives: its layouts already held co-op's panes, the pack's edit could not be made on them
+# ("the layout has Pa_Button_05 already", "Pa_Button_03 is not the layout's last pane") and the game served the copy's
+# old menus (the Characters page held, the title without our button). Its tables and actor packs won the same way
+# (player report 259, 0.11.5's coop-puppet.old-b26). A folder named coop-puppet* is ours (hookshot/src/hos_coop_mods.h
+# hos_coop_mods_own, kit-paths.ps1 Test-KitOwnModName); the only one that may load is the pack, so every other one that
+# is on is set aside with '_' (Longshot and find_mods skip those) before anything is merged, as the kit sets aside
+# Character Select copies (Resolve-KitCharacterSelectCopies). Only while the pack itself is there: without it a copy is
+# left as it is.
+OWN_LEAF = "coop-puppet"
+
+
+def own_copies(root):
+    """The copies of the puppet pack that are on beside the pack itself, in load order [(name, path)]; [] without the
+    pack. (A downloaded mod from the mod store is never one: read-only, not a folder of root.)"""
+    folders = find_mods(root)
+    if not any(is_pack(n) for n in folders):
+        return []
+    return [(n, p) for n, p in load_order(root)
+            if n in folders and not is_pack(n) and fold(n).rsplit("/", 1)[-1].startswith(OWN_LEAF)]
+
+
+def park_own_copies(root, say=print):
+    """Sets every own_copies folder aside as _<folder> (_<folder>.2, ... when taken). Returns how many could not be."""
+    failed = 0
+    for name, path in own_copies(root):
+        parent, leaf = os.path.split(path)
+        dest, n = os.path.join(parent, "_" + leaf), 2
+        while os.path.lexists(dest):
+            dest, n = os.path.join(parent, f"_{leaf}.{n}"), n + 1
+        try:
+            os.rename(path, dest)
+        except OSError as e:
+            failed += 1
+            say(f"Mods: {name} is a second copy of the co-op puppet pack (the pack is {pack_dir()}) and could not be set "
+                f"aside ({e.strerror or e}): its old menus and tables can win the pack's this start; close what holds a "
+                f"file in it, or delete the folder.")
+            continue
+        say(f"Mods: {name} is a second copy of the co-op puppet pack (the pack is {pack_dir()}): set aside as "
+            f"{os.path.basename(dest)}, so the game reads the pack's menus and tables, not its old ones.")
+    return failed
+
+
 def tables_of(path):
     d = os.path.join(path, *RESOURCE)
     try:
@@ -3644,6 +3690,12 @@ def _main(a):
     if a.undo:
         undo(a.mods)
         return 0
+    # (fix-menus-merge-own-archive-0143: before every step, so no copy of the pack is taken as another mod's file)
+    # (a copy it could not set aside is said; the merge runs as before and guard_menus still checks the menus' sizes)
+    try:
+        park_own_copies(a.mods)
+    except OSError as e:   # (a folder it could not list)
+        print(f"Mods: copies of the co-op puppet pack not looked for ({type(e).__name__}: {e}).")
     # (fix-native-tabs-cs: a .nup, given or the profile's game, read as the game's RomFS; a folder given stays as it is)
     game = a.romfs or (profile_game(_profile["dir"]) if _profile["dir"] is not None else "")
     if game and (not a.romfs or os.path.isfile(game)):

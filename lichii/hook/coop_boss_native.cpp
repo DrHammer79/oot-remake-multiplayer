@@ -1152,7 +1152,13 @@ bool Table::HealHeld(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e) {
         ++counts_.heal_hold_ended;
         e.heal_tries = std::min(e.heal_tries, kHealTries - 1);
     }
-    if (!read || runs <= 0 || runs == e.put_action->verb) {
+    // fix-enemy-move-same-verb-0143 (rows 837-888): the owner's verb asked by plug (Blue Tektite and Keese verb 40,
+    // Guay and Poe verb 1: "by plug" in the owner's action stream) has a named variation, and SlotRuns cannot tell one
+    // variation of a verb from another: the slot running that verb while every ask of it is answered busy is a run
+    // the owner's put did not start (its AI's own variation, or an earlier one) holding the slot: held like another
+    // verb, asked when it ends. Plain or unknown variations: SlotRuns said taken already (not here).
+    const bool named = e.put_variant && !e.put_variant->empty();
+    if (!read || runs <= 0 || (runs == e.put_action->verb && !named)) {
         e.heal_held_verb = -1;
         return false;
     }
@@ -1169,6 +1175,9 @@ bool Table::HealHeld(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e) {
     }
     if (!waited) {
         ++counts_.heal_held;
+        if (runs == e.put_action->verb) {
+            ++counts_.heal_held_same_verb;
+        }
     }
     e.heal_waiting = true;
     return true;
@@ -2415,7 +2424,8 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
             ++e.heal_tries;  // (said once)
             ++counts_.heal_given_up;
             // fix-enemy-move-heal-giveup-0141: what was there instead (few values, so the problem report's counts
-            // still group the line): the verb its slot runs, its AI's asks in that slot.
+            // still group the line): the verb its slot runs, its AI's asks in that slot, and (fix-enemy-move-same-
+            // verb-0143) the owner's variation, so a named one's give-up tells a hold from a misread variation.
             std::int32_t runs = -1;
             if (e.put_action->slot >= 0 && static_cast<std::size_t>(e.put_action->slot) < addr::kBsaActionSlots) {
                 guest.Read(addr::ActionVerbAt(bsa, static_cast<std::size_t>(e.put_action->slot)), &runs, sizeof runs);
@@ -2434,7 +2444,9 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
             Note(e.name + ": the owner's move (verb " + std::to_string(e.wanted->action->verb) + ") was asked again " +
                  std::to_string(kHealTries) + " times, not taken: left until its next change (its slot runs verb " +
                  std::to_string(runs) + ", its AI's own run of it: " + own_run + ", its AI's last ask there: " +
-                 last_ask + ")");
+                 last_ask + ", the owner's variation: " +
+                 (!e.put_variant ? std::string("not known") : e.put_variant->empty() ? std::string("plain") : *e.put_variant) +
+                 ")");
         } else if (e.heal_tries < kHealTries && steps_ >= e.heal_step) {
             ++e.heal_tries;
             e.heal_step = steps_ + kHealSteps;

@@ -65,6 +65,16 @@ squadala_saves_dirs() {
     return 0
 }
 
+# A folder that holds more than Squadala (SQUADALA_HOME set to it by hand): /, the player's home folder or one above it,
+# or the top of a disk or SD card. Nothing in one is removed: the home goes entry by entry. $1: the home.
+squadala_home_shared() {
+    local full me
+    full=$(readlink -f "$1" 2>/dev/null) || full=$1
+    me=$(readlink -f "$HOME" 2>/dev/null) || me=$HOME
+    [[ $full == / || $me == "$full" || $me == "$full"/* ]] && return 0
+    command -v mountpoint >/dev/null 2>&1 && mountpoint -q "$full"
+}
+
 # Removes Squadala from the home $1. $2: keep | delete (the saves). Says what it removed and kept; fails (said, nothing
 # removed) when a program still runs from it or the folder is not Squadala's.
 squadala_uninstall_home() {
@@ -76,6 +86,10 @@ squadala_uninstall_home() {
     fi
     if ! squadala_home_looks_ours "$sq"; then
         say "$sq does not look like Squadala's folder (no install.json, profile or longshot-<version> folder in it). Nothing was removed."
+        return 1
+    fi
+    if squadala_home_shared "$sq"; then
+        say "$sq holds more than Squadala (it is your home folder, or the top of a disk or card), so nothing was removed. Delete Squadala's folders in it yourself: install.json, profile and longshot-<version> among them."
         return 1
     fi
     top=$(readlink -f "$UN_TOP" 2>/dev/null) || top=$UN_TOP

@@ -63,6 +63,11 @@
 //   and states the total; set_flag_answer() is not asked, flags() never
 //   holds one, and our own echoed delta is not handed over. As host,
 //   set_flags() drops deltas (our count goes out as its total).
+//   Our deltas still unanswered when we become host never reached the
+//   server's table (the old host's total for them would have settled them:
+//   FLAG_STATE and HOST share the progress channel). Our snapshot carries
+//   them; when the server answers it with its own value on a clash, they are
+//   added to that value, which we state back, so the count is not lost.
 // - Who hosts: the server's HOST message. host_number() and is_host() follow
 //   it, and every change gives a `host_changed` event, the first HOST
 //   included. A client that becomes host sends its table with
@@ -432,6 +437,9 @@ class Client {
   std::uint8_t host_number() const { return host_number_; }
   // Flags sent in a FLAG_SET that no FLAG_STATE or snapshot has carried yet.
   const std::map<FlagKey, protocol::FlagEntry>& pending_flags() const { return pending_; }
+  // Our count deltas unanswered when we became host, waiting for the server's
+  // answer to our snapshot (see "Count deltas" above).
+  const std::map<FlagKey, protocol::FlagEntry>& kept_deltas() const { return kept_deltas_; }
 
   // Asks to warp to `player`'s scene. The request id, or nothing when not
   // connected, `player` is not in the room or is us, or it could not be sent.
@@ -601,6 +609,11 @@ class Client {
 
   std::map<FlagKey, protocol::FlagEntry> flags_;
   std::map<FlagKey, protocol::FlagEntry> pending_;  // our unanswered FLAG_SETs
+  // Our count deltas still unanswered when we became host: in our game and
+  // so in our snapshot, but not in the server's table. The server's value on
+  // a clash with that snapshot gets them added (on_host, FLAG_STATE).
+  std::map<FlagKey, protocol::FlagEntry> kept_deltas_;
+  bool kept_snapshot_sent_ = false;  // the snapshot they ride on has gone out
   std::uint8_t host_number_ = 0;
   struct EarlyMessage {
     protocol::Message message;

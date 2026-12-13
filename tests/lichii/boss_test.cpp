@@ -38,6 +38,12 @@ Local At(const char* scene, Vec p, bool event = false, std::uint8_t self = 1) {
 // A place in the Forest Temple outside the boss room (its entrance).
 constexpr Vec kForestEntrance{0.0f, 101.5f, 78.4f};
 
+// Player 2 at the Forest Temple's entrance, not movable (swimming, in a menu: Local::movable false).
+Local Held() {
+    Local l = At("ForestTemple", kForestEntrance, false, 2);
+    l.movable = false;
+    return l;
+}
 std::vector<proto::BossState> States(const Actions& a) {
     std::vector<proto::BossState> out;
     for (const auto& m : a.send) {
@@ -237,10 +243,11 @@ TEST_CASE("boss: the heartbeat says how far we are, so a late joiner moves in on
 }
 
 TEST_CASE("boss: another player in the boss room pulls us in, five tries at most") {
+    // (Our Link never movable here, as one swimming all along: one round only; the next rounds have their own case.)
     Sync s;
-    s.Tick(At("ForestTemple", kForestEntrance, false, 2), 1 * kS);
+    s.Tick(Held(), 1 * kS);
     s.Receive(From(1, Forest(), proto::BossState::intro_end));
-    auto a = s.Tick(At("ForestTemple", kForestEntrance, false, 2), 2 * kS);
+    auto a = s.Tick(Held(), 2 * kS);
     REQUIRE(a.pull);
     CHECK(a.pull->room == &Forest());
     CHECK_FALSE(a.pull->by_event);
@@ -248,11 +255,11 @@ TEST_CASE("boss: another player in the boss room pulls us in, five tries at most
     CHECK(a.pull->to.x == doctest::Approx(spot.x));
     CHECK(a.pull->to.z == doctest::Approx(spot.z));
     // Not again within 3 s.
-    CHECK_FALSE(s.Tick(At("ForestTemple", kForestEntrance, false, 2), 3 * kS).pull);
+    CHECK_FALSE(s.Tick(Held(), 3 * kS).pull);
     unsigned pulls = 1;
     for (std::uint64_t t = 5; t <= 30; ++t) {
         s.Receive(From(1, Forest(), proto::BossState::intro_end));  // the fight goes on
-        if (s.Tick(At("ForestTemple", kForestEntrance, false, 2), t * kS).pull) {
+        if (s.Tick(Held(), t * kS).pull) {
             ++pulls;
         }
     }
@@ -1338,4 +1345,105 @@ TEST_CASE("boss: the boss lost in an event that began with it alive, or never re
         CHECK(Has(a, proto::BossState::defeated) == !leave);
         CHECK_FALSE(a.beaten_here);
     }
+}
+
+TEST_CASE("fix-boss-entry-giveup-0143: five failed pulls tell the chat once, a movable Link gets a new round") {
+    Sync s;
+    std::vector<Actions> all;
+    unsigned chat = 0, pulls = 0;
+    std::uint64_t t = 1;
+    // Round 1: our Link is held (swimming) the whole time: five pulls, then the give-up and its chat line.
+    for (; t <= 20; ++t) {
+        s.Receive(From(1, Forest(), proto::BossState::intro_end));
+        Actions a = s.Tick(Held(), t * kS);
+        pulls += a.pull ? 1 : 0;
+        for (const auto& n : a.chat) {
+            ++chat;
+            CHECK(n.player == 0);  // our own line, no name before it
+            CHECK(n.text == "Could not bring you into the Phantom Ganon fight: walk in through the boss door");
+        }
+    }
+    CHECK(pulls == Sync::kPullTries);
+    CHECK(chat == 1);
+    // Still held: no new round.
+    for (; t <= 30; ++t) {
+        s.Receive(From(1, Forest(), proto::BossState::intro_end));
+        CHECK_FALSE(s.Tick(Held(), t * kS).pull);
+    }
+    // Movable (out of the water): nothing for the first 2 s, then round 2 begins, named in the log.
+    const Local free = At("ForestTemple", kForestEntrance, false, 2);
+    s.Receive(From(1, Forest(), proto::BossState::intro_end));
+    CHECK_FALSE(s.Tick(free, 31 * kS).pull);
+    s.Receive(From(1, Forest(), proto::BossState::intro_end));
+    CHECK_FALSE(s.Tick(free, 32 * kS).pull);
+    s.Receive(From(1, Forest(), proto::BossState::intro_end));
+    Actions a = s.Tick(free, 33 * kS);
+    REQUIRE(a.pull);
+    CHECK(Logged(a, "pull round 2 of 3"));
+    CHECK(Logged(a, "moving in (round 2, try 1)"));
+    // Rounds 2 and 3 run out; never a fourth round, never a second chat line.
+    pulls = 1;
+    chat = 0;
+    bool last = false;
+    for (t = 34; t <= 200; ++t) {
+        s.Receive(From(1, Forest(), proto::BossState::intro_end));
+        Actions b = s.Tick(free, t * kS);
+        pulls += b.pull ? 1 : 0;
+        chat += static_cast<unsigned>(b.chat.size());
+        last = last || Logged(b, "(round 3 of 3); giving up for this fight");
+    }
+    CHECK(pulls == 2 * Sync::kPullTries);
+    CHECK(chat == 0);
+    CHECK(last);
+}
+
+TEST_CASE("fix-boss-entry-giveup-0143: an event or a load stops the movable wait, the end of the fight forgets all") {
+    Sync s;
+    std::uint64_t t = 1;
+    for (; t <= 20; ++t) {
+        s.Receive(From(1, Forest(), proto::BossState::intro_end));
+        s.Tick(Held(), t * kS);
+    }
+    // Movable 1.5 s, an event, a load: the 2 s start again each time.
+    const Local free = At("ForestTemple", kForestEntrance, false, 2);
+    s.Receive(From(1, Forest(), proto::BossState::intro_end));
+    CHECK_FALSE(s.Tick(free, 21 * kS).pull);
+    s.Receive(From(1, Forest(), proto::BossState::intro_end));
+    CHECK_FALSE(s.Tick(free, 22 * kS + 500'000).pull);
+    s.Receive(From(1, Forest(), proto::BossState::intro_end));
+    CHECK_FALSE(s.Tick(At("ForestTemple", kForestEntrance, true, 2), 22 * kS + 600'000).pull);
+    s.Receive(From(1, Forest(), proto::BossState::intro_end));
+    CHECK_FALSE(s.Tick(free, 23 * kS).pull);
+    s.Receive(From(1, Forest(), proto::BossState::intro_end));
+    CHECK_FALSE(s.Tick(Local{}, 24 * kS).pull);
+    s.Receive(From(1, Forest(), proto::BossState::intro_end));
+    CHECK_FALSE(s.Tick(free, 25 * kS).pull);
+    s.Receive(From(1, Forest(), proto::BossState::intro_end));
+    CHECK(s.Tick(free, 27 * kS).pull);
+    // The fight ends (nothing heard for kFightQuietUs): all forgotten. The next fight starts at round 1 and may
+    // tell its own give-up.
+    s.Tick(free, 40 * kS);
+    unsigned chat = 0, pulls = 0;
+    for (t = 41; t <= 60; ++t) {
+        s.Receive(From(1, Forest(), proto::BossState::intro_end));
+        Actions a = s.Tick(Held(), t * kS);
+        pulls += a.pull ? 1 : 0;
+        chat += static_cast<unsigned>(a.chat.size());
+        if (t == 41) CHECK(Logged(a, "moving in (round 1, try 1)"));
+    }
+    CHECK(pulls == Sync::kPullTries);
+    CHECK(chat == 1);
+}
+
+TEST_CASE("fix-boss-entry-giveup-0143: a Link in the water, the air, on Epona or downed is not movable") {
+    CHECK(CoopBoss::MovableVerb(std::nullopt));  // unread: no reading against it
+    CHECK(CoopBoss::MovableVerb(1));             // Walk
+    CHECK(CoopBoss::MovableVerb(40));            // Wait
+    CHECK_FALSE(CoopBoss::MovableVerb(84));      // Swim
+    CHECK_FALSE(CoopBoss::MovableVerb(18));      // WaterDive
+    CHECK_FALSE(CoopBoss::MovableVerb(33));      // Fall
+    CHECK_FALSE(CoopBoss::MovableVerb(24));      // Ride
+    CHECK_FALSE(CoopBoss::MovableVerb(234));     // Crawl (downed)
+    CHECK_FALSE(CoopBoss::MovableVerb(70));      // Climb
+    CHECK(CoopBoss::BossName(*CoopBoss::RoomOfScene("WaterTemple")) == "Morpha");
 }

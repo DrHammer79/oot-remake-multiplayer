@@ -677,6 +677,9 @@ struct Stats {
   std::uint64_t spawns_replayed = 0;      // OBJECT_SPAWN sent again to a player entering
   std::uint64_t owners_refreshed = 0;     // OBJECT_OWNER repeated (owner_refresh_us)
   std::uint64_t owners_held = 0;          // objects given their first owner after owner_hold_us
+  std::uint64_t ownerless_taken = 0;      // an object left with no owner, given one again (adopt_ownerless)
+  std::uint64_t spawn_held = 0;           // a placed OBJECT_SPAWN kept through the owner hold, relayed after it
+  std::uint64_t dead_reset = 0;           // a respawn found the killed object still kept (a slower game's dying copy)
   std::uint64_t stale_scenes = 0;
   // Interest (SessionConfig::near_distance): streamed messages not sent to a
   // player (far, another scene), poses held back by the upload cap, and the
@@ -1015,6 +1018,9 @@ class Session {
     // one of them (ask_handover refuses the others; run_ownership asks it back; its owner leaving gives it to
     // another of them, or removes it when none is left).
     std::set<ConnectionId> own_logic;
+    // Row 212 too: some game's own logic made it once (own_logic was ever filled). Left with no owner, it goes only
+    // to such a game when one lists it again (adopt_ownerless), never to a copy.
+    bool logic_made = false;
     // Heroes vs Villains: the Villain's game that took it. Owned only by that game until it is released
     // (ask_handover refuses every other; run_ownership leaves it alone).
     std::optional<ConnectionId> possessed_by;
@@ -1038,6 +1044,9 @@ class Session {
     // DAMAGE that came while the owner hold had not chosen its owner yet
     // (Object::held), with who sent it: passed on when the hold ends.
     std::vector<std::pair<ConnectionId, protocol::Damage>> held_hits;
+    // Its owner-to-be's OBJECT_SPAWN sent in the owner hold (a late encounter, a Gold Skulltula): kept, and its
+    // sender owns it when the hold ends (end_owner_hold), so the announce is relayed then, not lost.
+    std::optional<std::pair<ConnectionId, protocol::ObjectSpawn>> held_spawn;
     // DAMAGE passed on lately: the life before the first, and their sum.
     std::optional<std::int32_t> hit_base;
     std::int64_t hit_sum = 0;
@@ -1324,6 +1333,10 @@ class Session {
   // dead.
   std::optional<ConnectionId> best_other(const Object& o, std::optional<ConnectionId> except,
                                          bool fit_only, std::uint64_t now_us) const;
+  // An object left with no owner (not removed, not held, not made) that a game lists: to a game whose logic made it
+  // (logic_owner) when one has it loaded, else, unless such a game's logic made it once (row 212: never to a copy),
+  // to the best player who has it (best_other). True when it got one; the scene is told (change_owner).
+  bool adopt_ownerless(const protocol::ObjectId& oid, Object& o, std::uint64_t now_us);
   // Who takes `o` when its owner `except` lets go: best_other, a fit player
   // first (report 138).
   std::optional<ConnectionId> next_owner(const Object& o, ConnectionId except,

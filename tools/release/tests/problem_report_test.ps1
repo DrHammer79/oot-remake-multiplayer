@@ -176,6 +176,16 @@ Check ($null -eq (Get-Report13 '2' @($pair13, $save13))) 'a pair line alone and 
 $r3 = Get-Report13 '3' @($ctx13, $ctx13, $near13)
 Check ($null -ne $r3 -and $r3.Count -eq 1 -and $r3.Text -match '2x .*Start Squadala') 'the context line beside a problem is in the text, not counted'
 $r4 = Get-Report13 '4' @($pair13, $abandon13)
+# design-flag-census-0142: census lines are never a problem, never counted; beside a problem the report's last section
+$census14 = '[hos host] coop: flags: census: 12 writes of 2 flags on no list (Bool 2, Int 0, Float 0, Enum 0, String64 0, UInt 0, key64 0; 0 in loads not counted) (new: 0x1a2b3c4d Bool 1 in Field, 0x0badf00d Bool 0 in Market)' + (' ' * 300) + 'END'
+$start14 = '[hos host] coop: flags: census on: the game''s writes of flags no list has are logged here (LICHII_COOP_FLAG_CENSUS=0 turns it off)'
+Check ((Get-ProblemKind $census14) -eq 'census' -and -not (Test-ProblemLine $census14) -and (Get-ProblemKind $start14) -eq '') 'a census line is census, not a problem'
+Check ($null -eq (Get-Report13 'c1' @($start14, $census14, $census14))) 'the census alone makes no report'
+$rc2 = Get-Report13 'c2' @($census14, $near13)
+Check ($null -ne $rc2 -and $rc2.Count -eq 1 -and $rc2.Text -match '(?s)Flags no list has \(the flag census; not problems\):\r?\n.*0x1a2b3c4d Bool 1 in Field.*END') 'the census beside a problem is the last section, uncut'
+$census14b = $census14.Replace('0x1a2b3c4d', '0x5e6f7a8b').Replace('0x0badf00d', '0x0c0ffee0')
+$rc3 = Get-Report13 'c3' @($census14, $census14b, $near13)
+Check ($null -ne $rc3 -and $rc3.Text -match '0x1a2b3c4d' -and $rc3.Text -match '0x5e6f7a8b') 'two census lines naming other flags are both in the report'
 Check ($null -ne $r4 -and $r4.Count -eq 2 -and $r4.Text -match 'timed out before it gave an actor') 'a pair line beside its abandon line is a problem'
 $r5 = Get-Report13 '5' @($pair13, $near13)
 Check ($null -ne $r5 -and $r5.Count -eq 1 -and $r5.Text -notmatch 'timed out before it gave an actor') 'a pair line beside another problem is dropped'
@@ -443,6 +453,43 @@ $lgLines = @((Read-ProblemRun $lgLong (New-MaskState) 'Testuser' 'TESTPC-01').Ev
 Check (@($lgLines | Where-Object { $_ -like '*CRASH: host backtrace*' -and $_.Length -eq 934 }).Count -eq 1) 'a 900-char CRASH line comes out whole'
 Check (@($lgLines | Where-Object { $_ -like '*refused xxx*' -and $_.Length -eq 300 }).Count -eq 1) 'a 900-char other line is cut at 300'
 Check ($lgLines -contains '[hos host] CRASH: access violation at 0x1234') 'a short CRASH line is unchanged'
+
+# crash-context: a run that ended in a CRASH record brings its last 30 coop: lines before the CRASH line, masked, one heading
+function Read-ReportZip([string]$Zip) {
+    $z = [System.IO.Compression.ZipFile]::OpenRead($Zip)
+    try { $r = New-Object System.IO.StreamReader($z.GetEntry('problem-report.txt').Open()); try { $r.ReadToEnd() } finally { $r.Dispose() } } finally { $z.Dispose() }
+}
+$ctLines = @(1..40 | ForEach-Object { "[hos host] coop: menu: step $_ end" }) + @(
+    '[hos host] coop: host: player 2 joined: Mido', '[hos host] fs: not a coop line',
+    '[hos host] coop: pause tab: back to the title with Mido at 203.0.113.9:27510',
+    '[hos host] CRASH: exception 0xc0000005 (read 0x150) at longshot.exe+0x1a2b3c',
+    '[hos host] coop: menu: after the crash')
+$ctLog = New-Log 'crash_context.txt' 'cccc0000cccc0000cccc0000cccc0000' $ctLines
+$ctTails = New-Object 'System.Collections.Generic.List[string]'
+$ctRep = New-ProblemReport @($ctLog) @{ choice = 'on'; runs = @(); sent = [ordered]@{} } (Join-Path $tmp 'ct') '' 'Testuser' 'TESTPC-01' $null $null $ctTails
+$ct = Read-ReportZip $ctRep.Zip
+Check ($ctRep.Count -eq 1 -and @([regex]::Matches($ct, 'Before the crash')).Count -eq 1) 'a crashed run: one heading, its lines not counted'
+Check (@($ctTails | Where-Object { $_ -like '  *coop:*' }).Count -eq 30 -and $ct -match 'step 13 end' -and $ct -notmatch 'step 12 end') 'the last 30 coop: lines'
+Check ($ct -match 'back to the title with <name> at <public-1>' -and $ct -notmatch 'Mido|203\.0\.113' -and $ct -notmatch 'after the crash|not a coop line') 'masked; only coop: lines before the CRASH line'
+$noCrash = New-Log 'no_crash.txt' 'dddd0000dddd0000dddd0000dddd0000' @('[hos host] coop: menu: open', '[hos host] warning: coop: flags: could not apply')
+$ncRep = New-ProblemReport @($noCrash) @{ choice = 'on'; runs = @(); sent = [ordered]@{} } (Join-Path $tmp 'nc') '' 'Testuser' 'TESTPC-01'
+Check ((Read-ReportZip $ncRep.Zip) -notmatch 'Before the crash|menu: open') 'a run with no crash brings no lines'
+# a crash seen before makes no report, its lines are still handed to the sender
+$again = New-Log 'crash_again.txt' 'eeee0000eeee0000eeee0000eeee0000' $ctLines
+$seen = @{ choice = 'on'; runs = @(); sent = [ordered]@{} }
+[void](New-ProblemReport @($ctLog) $seen (Join-Path $tmp 'seen') '' 'Testuser' 'TESTPC-01')
+$againTails = New-Object 'System.Collections.Generic.List[string]'
+Check ($null -eq (New-ProblemReport @($again) $seen (Join-Path $tmp 'seen') '' 'Testuser' 'TESTPC-01' $null $null $againTails) -and $againTails.Count -eq 32) 'a crash seen before: no report, the lines kept for the record'
+
+$bare = New-Log 'crash_bare.txt' 'ffff0000ffff0000ffff0000ffff0000' @('[hos host] CRASH: exception 0xc0000005')
+$short = New-Log 'crash_short.txt' 'abab0000abab0000abab0000abab0000' @(
+    '[hos host] coop: multiplayer tab: join_lan: joining Saria''s game on this network (5 ms after the start)',
+    '[hos host] CRASH: exception 0x80000003')
+$shTails = New-Object 'System.Collections.Generic.List[string]'
+$shRep = New-ProblemReport @((Join-Path $tmp 'missing.txt'), $bare) @{ choice = 'on'; runs = @(); sent = [ordered]@{} } (Join-Path $tmp 'sh') '' 'Testuser' 'TESTPC-01' $null $null $shTails
+Check ((Read-ReportZip $shRep.Zip) -notmatch 'Before the crash' -and $shTails.Count -eq 0) 'no log, or no coop: line before the crash: no heading'
+[void](New-ProblemReport @($short) @{ choice = 'on'; runs = @(); sent = [ordered]@{} } (Join-Path $tmp 'sh2') '' 'Testuser' 'TESTPC-01' $null $null $shTails)
+Check ($shTails.Count -eq 3 -and $shTails[2] -like '*joining <name>''s game*') 'a short log: its one line, the LAN host''s name masked'
 
 Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 if ($failed) { Write-Host "$failed check(s) failed"; exit 1 }

@@ -3,16 +3,18 @@
 The Linux kit is the same Squadala! co-op as the Windows kit, on [Longshot](https://git.magicbean.dev/MagicBeanDev/Longshot)'s
 Linux build: the game is compiled on your PC from your own copy of it, with co-op built in. There is no emulator.
 
-**Experimental, untested:** this kit has not yet been run on a real Linux PC or a Steam Deck. CI builds it and
-checks that the module loads, but no one has built the game with it or played on it yet, and Linux and Windows players
-playing together (same server, same version) is not yet proven. Please report what happens: `/bugreport` on the [Squadala! Discord](https://discord.gg/GwtRKAqng5), with the zip from `bash start-squadala.sh --logs`.
+**Experimental:** it runs on Linux, and players host and join with it. Not yet checked on Linux
+([#150](https://github.com/daurosk/oot-remake-multiplayer/issues/150)): the away/paused state, the Map page and HUD
+refresh. Please report what happens: `/bugreport` on the [Squadala! Discord](https://discord.gg/GwtRKAqng5), with the
+zip from `bash start-squadala.sh --logs`.
 
 ## What you need
 
 - A 64-bit x86 PC with a Vulkan 1.3 graphics driver (Mesa or NVIDIA), or a Steam Deck.
 - A Linux from 2022 or newer (glibc 2.35: Ubuntu 22.04, Debian 12, Fedora 36, Arch, SteamOS 3).
 - Your own dump of the game as a `.nup` (program `0400486024DEC000`, update v131072). Each player needs their own.
-- About 60 GB free for the first build (15 to 60 minutes, once), and the internet for Longshot's tools (about 270 MB).
+- About 30 GB free for the first start (about 4 GB when Longshot on this PC has built your game already). The first
+  build takes about 10 minutes, once, and needs the internet (the start says what it downloads and how big).
 - `bash`, and `curl` or `wget`. To unzip: `unzip`, a file manager, or Ark on the Steam Deck.
 
 ## Steps
@@ -39,7 +41,7 @@ your applications menu. Each start checks for a new co-op version and offers it;
 2. Unzip the kit (Dolphin, right-click > Extract) to `~/Squadala` (not on the SD card's root if it is formatted
    exFAT: the build needs a Linux file system; the Deck's own storage or an ext4 SD card).
 3. Right-click the folder's empty space > **Open Terminal Here** (Konsole), type `bash start-squadala.sh`, give it your
-   `.nup`, and let it build (plug the Deck in; it takes about an hour).
+   `.nup`, and let it build (plug the Deck in).
 4. When the game has started once, close it. In Steam (still in Desktop Mode): **Games > Add a Non-Steam Game to My
    Library**, tick **Squadala**, **Add Selected Programs**.
 5. Back in **Game Mode**, start Squadala from your library. The controls are the Deck's own (Steam Input gives the
@@ -127,7 +129,7 @@ The terminal says what happened and what to do. Common ones:
 | "needs your game file ... from a terminal" | The game is not built yet: start it from a terminal once (Steam Deck: Desktop Mode, step 3). |
 | "Longshot cannot build from these files" | The `.nup` is another version of the game: dump version 1.1.1 (update v131072). |
 | "no Vulkan driver found" | Install your graphics driver's Vulkan part (Ubuntu: `sudo apt install libvulkan1 mesa-vulkan-drivers`). |
-| "only N GB free" | Free space where the kit is (the build's work folder is `data/work`, about 50 GB). |
+| "Squadala needs about N GB free", or "Longshot's build cache ... needs about N GB free" | Free space in the folder it names. For Squadala's own folder you can also set `SQUADALA_HOME` to a folder on another drive. |
 | "too old (glibc ...)" | Your Linux is older than 2022: update it. |
 | "Missing on this PC: curl" | Install it (`sudo apt install curl`, `sudo dnf install curl`, `sudo pacman -S curl`). |
 | The download or build stopped | Start again: it goes on from where it stopped. |
