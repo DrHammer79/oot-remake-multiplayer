@@ -4608,6 +4608,106 @@ class StartMergeEssentialsTest(ProfileGameNupTest):
         self.assertFalse([line for line in said if "not read" in line])
         self.assertTrue(os.path.isfile(os.path.join(base, "stray.tmp")))   # (left for a later start)
 
+    def _refuse(self, when, times):
+        """os.replace refused (WinError 5, as a virus scanner holding a file does) `times` times for calls when(src, dst)."""
+        real, left = os.replace, [times]
+
+        def refusing(src, dst, *a, **k):
+            if when(str(src), str(dst)) and left[0]:
+                left[0] -= 1
+                raise PermissionError(13, "Access is denied", str(src), 5)
+            return real(src, dst, *a, **k)
+        return refusing, left
+
+    def test_a_folder_rename_refused_for_a_moment_is_tried_again(self):
+        from unittest import mock
+        refusing, left = self._refuse(lambda s, d: s.endswith(".part"), 3)
+        said = []
+        with mock.patch.object(mt, "_settle_sleep", lambda s: None), mock.patch.object(mt.os, "replace", refusing):
+            romfs = mt.game_romfs(self.nup, self.home, say=said.append)
+        self.assertEqual(left[0], 0)
+        self.assertTrue(romfs.endswith(os.path.join(mt.GAME_FILES_DIR, os.path.basename(os.path.dirname(romfs)), "romfs")))
+        self.assertFalse(os.path.dirname(romfs).endswith(".part"))
+        self.assertTrue(os.path.isfile(os.path.join(romfs, *MALS.split("/"))))
+        self.assertFalse([line for line in said if "not read" in line])
+
+    def test_a_folder_rename_refused_for_good_uses_the_whole_part_copy(self):
+        from unittest import mock
+        refusing, left = self._refuse(lambda s, d: s.endswith(".part"), 10 ** 6)
+        said = []
+        with mock.patch.object(mt, "_settle_sleep", lambda s: None), mock.patch.object(mt.os, "replace", refusing):
+            romfs = mt.game_romfs(self.nup, self.home, say=said.append)
+        part = os.path.dirname(romfs)
+        self.assertTrue(part.endswith(".part"))
+        self.assertTrue(os.path.isfile(os.path.join(romfs, *MALS.split("/"))))
+        self.assertFalse([line for line in said if "not read" in line])
+        self.assertIn("this start uses it where it is", said[-1])
+        # The next start puts that whole copy in place, taking nothing out again.
+        said = []
+        put = mt.game_romfs(self.nup, self.home, say=said.append)
+        self.assertEqual(put, os.path.join(part[:-len(".part")], "romfs"))
+        self.assertFalse(os.path.exists(part))
+        self.assertIn("an earlier start took out", said[0])
+        self.assertTrue(os.path.isfile(os.path.join(put, *MALS.split("/"))))
+
+    def test_a_part_copy_an_earlier_start_still_merges_from_is_not_moved(self):
+        from unittest import mock
+        refusing, left = self._refuse(lambda s, d: s.endswith(".part"), 10 ** 6)
+        with mock.patch.object(mt, "_settle_sleep", lambda s: None), mock.patch.object(mt.os, "replace", refusing):
+            romfs = mt.game_romfs(self.nup, self.home, say=lambda line: None)
+        part = os.path.dirname(romfs)
+        self.assertTrue(os.path.isfile(os.path.join(part, f"{mt.GAME_FILES_USER}{os.getpid()}")))
+        # That start (another process, still running) merges from it: the next start uses it where it is too.
+        os.rename(os.path.join(part, f"{mt.GAME_FILES_USER}{os.getpid()}"), os.path.join(part, f"{mt.GAME_FILES_USER}4242"))
+        said = []
+        with mock.patch.object(mt, "_pid_alive", lambda pid: pid == 4242):
+            self.assertEqual(mt.game_romfs(self.nup, self.home, say=said.append), romfs)
+        self.assertIn("still merges from the copy", said[-1])
+        # Once it is gone, the copy is put in place, without the marks.
+        with mock.patch.object(mt, "_pid_alive", lambda pid: False):
+            put = mt.game_romfs(self.nup, self.home, say=lambda line: None)
+        self.assertEqual(put, os.path.join(part[:-len(".part")], "romfs"))
+        self.assertFalse(os.path.exists(part))
+        self.assertFalse([u for u in os.listdir(os.path.dirname(put)) if u.startswith(mt.GAME_FILES_USER)])
+
+    def test_a_per_file_rename_refused_once_is_taken_on_the_retry(self):
+        from unittest import mock
+        refusing, left = self._refuse(lambda s, d: os.sep + "taking" + os.sep in s, 1)
+        said = []
+        with mock.patch.object(mt, "_settle_sleep", lambda s: None), mock.patch.object(mt.os, "replace", refusing):
+            romfs = mt.game_romfs(self.nup, self.home, say=said.append)
+        self.assertEqual(left[0], 0)
+        self.assertTrue(os.path.isfile(os.path.join(romfs, *MALS.split("/"))))
+        self.assertIn("1 of the game's files taken out", said[0])
+
+    def test_a_waiter_whose_rename_is_refused_uses_its_own_copy(self):
+        from unittest import mock
+        held = mt.hold_lock(open(os.path.join(self.home, mt.GAME_FILES_LOCK), "a+b"), 0)
+        self.assertTrue(held)
+        try:
+            refusing, left = self._refuse(lambda s, d: s.endswith(f".part{os.getpid()}"), 10 ** 6)
+            said = []
+            with mock.patch.object(mt, "_settle_sleep", lambda s: None), mock.patch.object(mt.os, "replace", refusing):
+                romfs = mt.game_romfs(self.nup, self.home, say=said.append, wait=0.3)
+            self.assertTrue(os.path.dirname(romfs).endswith(f".part{os.getpid()}"))
+            self.assertTrue(os.path.isfile(os.path.join(romfs, *MALS.split("/"))))
+            self.assertIn("this start uses it where it is", said[-1])
+        finally:
+            held.close()
+
+    def test_replace_settled_gives_up_after_the_waits(self):
+        from unittest import mock
+        waits = []
+
+        def refused(src, dst):
+            raise PermissionError(13, "Access is denied", src, 5)
+
+        with mock.patch.object(mt, "_settle_sleep", waits.append), mock.patch.object(mt.os, "replace", refused):
+            with self.assertRaises(PermissionError):
+                mt.replace_settled("a", "b")
+        self.assertEqual(tuple(waits), mt.SETTLE_WAITS)
+        self.assertLess(sum(waits), 5)
+
     def test_game_files_not_read_keep_an_earlier_one_time_list(self):
         from unittest import mock
         mods = os.path.join(self.profile, "mods")
