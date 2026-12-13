@@ -9,6 +9,8 @@
 # Never touched: the player's Longshot (its launcher, versions, profiles), the builder cache, Steam's files (a
 # non-Steam entry is only named) and this kit folder (the player deletes it). A 0.13-layout kit (its game in
 # data/game, inside the kit): only the menu entries go; the player deletes the kit folder.
+# A .nup is never deleted. A home named by hand (SQUADALA_HOME) that also holds other things loses only what is surely
+# Squadala's.
 # Refuses while a program runs from the Squadala home (nothing removed then). Run twice: nothing to do, exit 0.
 #   --saves keep|delete   no question about the saves (tests, scripts)
 #   --yes                 no "Remove Squadala?" question
@@ -36,26 +38,54 @@ squadala_running_in() {
     printf '%s\n' "${names[@]}" | LC_ALL=C sort -u | paste -sd, - | sed 's/,/, /g'
 }
 
-# Only the kept saves left (profile*/saves and nothing else)? $1: the home.
+# Nothing left but what an uninstall keeps (the saves, a .nup)? $1: the home.
 squadala_only_saves() {
-    local e p
-    for e in "$1"/* "$1"/.[!.]*; do
-        [[ -e $e ]] || continue
-        [[ -d $e && $(basename "$e") == profile* ]] || return 1
-        for p in "$e"/* "$e"/.[!.]*; do
-            [[ -e $p ]] || continue
-            [[ -d $p && $(basename "$p") == saves ]] || return 1
-        done
-    done
-    return 0
+    [[ -z $(cd -- "$1" 2>/dev/null && find . ! -type d ! \( -type f -iname '*.nup' \) ! -path './profile*/saves' ! -path './profile*/saves/*') ]]
 }
 
-# Does $1 look like Squadala's folder? (install.json, a profile or a longshot-<version> folder)
+# Squadala's own place: the default home, or a squadala-data folder the start chose (it takes only an empty one or a
+# home). Every other home was named by hand (SQUADALA_HOME) and may hold the player's own things. $1: the home.
+squadala_own_place() { [[ $1 == "$(squadala_default_home)" || ${1##*/} == squadala-data ]]; }
+
+# Does $1 look like Squadala's folder? (its own place, install.json, or a version folder with the module home in it;
+# never a bare longshot-<version> folder: that can be the player's Longshot)
 squadala_home_looks_ours() {
     local e
+    squadala_own_place "$1" && return 0
     [[ -f $1/install.json ]] && return 0
-    for e in "$1"/profile* "$1"/longshot-*; do [[ -d $e ]] && return 0; done
+    for e in "$1"/longshot-*/squadala; do [[ -d $e ]] && return 0; done
     return 1
+}
+
+# Is $1 an entry Squadala makes in its home?
+squadala_home_entry() {
+    case ${1##*/} in
+        install.json | install.json.new | profile | profile[B-D] | longshot-cache | downloads | tools | pack | \
+            game-files | game-file-answers.txt | MOVED.txt) return 0 ;;
+        longshot-[0-9]*) [[ -d $1/squadala ]] && return 0 ;;
+        *.[nN][uU][pP]) return 0 ;;
+    esac
+    return 1
+}
+
+# A home named by hand that holds more than Squadala's entries. $1: the home.
+squadala_home_mixed() {
+    local e
+    squadala_own_place "$1" && return 1
+    for e in "$1"/* "$1"/.[!.]*; do
+        [[ -e $e || -L $e ]] || continue
+        squadala_home_entry "$e" || return 0
+    done
+    return 1
+}
+
+# Removes $1, never a .nup (the player's game file): the files and links go (a link is never followed), then the
+# folders left empty.
+squadala_rm() {
+    [[ -e $1 || -L $1 ]] || return 0
+    find "$1" ! -type d ! \( -type f -iname '*.nup' \) -delete
+    [[ -d $1 && ! -L $1 ]] && find "$1" -depth -type d -empty -delete
+    return 0
 }
 
 # The saves the question is about: every profile*/saves of the home, one a line.
@@ -78,7 +108,7 @@ squadala_home_shared() {
 # Removes Squadala from the home $1. $2: keep | delete (the saves). Says what it removed and kept; fails (said, nothing
 # removed) when a program still runs from it or the folder is not Squadala's.
 squadala_uninstall_home() {
-    local sq=$1 saves=$2 running e p top kept=() left=()
+    local sq=$1 saves=$2 running e p top mixed=0 kept=() left=()
     running=$(squadala_running_in "$sq")
     if [[ -n $running ]]; then
         say "Squadala is running ($running): close the game, then run bash $UN_CMD again. Nothing was removed."
@@ -93,31 +123,55 @@ squadala_uninstall_home() {
         return 1
     fi
     top=$(readlink -f "$UN_TOP" 2>/dev/null) || top=$UN_TOP
+    squadala_home_mixed "$sq" && mixed=1
     for e in "$sq"/* "$sq"/.[!.]*; do
         [[ -e $e || -L $e ]] || continue
         # (never this kit folder, should the home hold it)
         p=$(readlink -f "$e" 2>/dev/null) || p=$e
         if [[ $top == "$p" || $top == "$p"/* ]]; then left+=("$e"); continue; fi
-        if [[ $saves != delete && -d $e && ! -L $e && $(basename "$e") == profile* ]]; then
+        if ((mixed)); then
+            # (other things are in this folder: only what is surely Squadala's goes)
+            case ${e##*/} in
+                tools | downloads)
+                    for p in "$e"/ootrr "$e"/ootrr.new "$e"/ootrr.old "$e"/ootrr-setup.txt "$e"/charsel "$e"/charsel-romfs "$e"/charsel-romfs.part; do
+                        squadala_rm "$p"
+                    done
+                    rmdir -- "$e" 2>/dev/null || left+=("$e")
+                    continue
+                    ;;
+                pack) left+=("$e"); continue ;;
+            esac
+            squadala_home_entry "$e" || { left+=("$e"); continue; }
+        fi
+        if [[ $saves != delete && -d $e && ${e##*/} == profile* ]]; then
+            # (a profile that is a link to elsewhere stays whole when it has saves: the link is how they are found)
+            if [[ -L $e ]]; then
+                if [[ -d $e/saves ]]; then kept+=("$e/saves"); else rm -f -- "$e"; fi
+                continue
+            fi
             for p in "$e"/* "$e"/.[!.]*; do
                 [[ -e $p || -L $p ]] || continue
-                if [[ -d $p && ! -L $p && $(basename "$p") == saves ]]; then kept+=("$p"); continue; fi
-                rm -rf -- "$p"
+                if [[ -d $p && ${p##*/} == saves ]]; then kept+=("$p"); continue; fi
+                squadala_rm "$p"
+                [[ -e $p ]] && left+=("$p")
             done
             rmdir -- "$e" 2>/dev/null || true
             continue
         fi
-        rm -rf -- "$e"
+        squadala_rm "$e"
+        [[ -e $e ]] && left+=("$e")
     done
     rmdir -- "$sq" 2>/dev/null || true
     if ((${#kept[@]})); then
         local k
         k=$(printf '%s, ' "${kept[@]}")
         say "Squadala was removed. Your saves are kept in ${k%, } (a later Squadala uses them again; delete that folder to remove them)."
+    elif [[ -e $sq ]]; then
+        say "Squadala was removed from $sq."
     else
         say "Squadala was removed ($sq is gone)."
     fi
-    ((${#left[@]})) && say "Left as it is (this kit folder is inside it): ${left[*]}"
+    ((${#left[@]})) && say "Left as it is (not Squadala's to delete: your own files, a .nup, or this kit folder): ${left[*]}"
     return 0
 }
 
@@ -161,7 +215,7 @@ uninstall_main() {
         shift
     done
     sq=$(squadala_home)
-    if [[ -d $sq ]] && ! { [[ $saves != delete ]] && squadala_only_saves "$sq"; }; then have_home=1; fi
+    if [[ -d $sq ]] && ! { squadala_only_saves "$sq" && { [[ $saves != delete ]] || [[ -z $(squadala_saves_dirs "$sq") ]]; }; }; then have_home=1; fi
     # (a 0.13-layout kit: its game, saves and settings in data/game, inside this kit folder)
     [[ -e $GAME/longshot ]] && old_game=1
     if ((!have_home && !old_game)); then
@@ -169,7 +223,7 @@ uninstall_main() {
         if [[ -d $sq ]] && squadala_only_saves "$sq" && [[ -n $(squadala_saves_dirs "$sq") ]]; then
             say "Squadala is not installed on this PC; only your saves are kept, in $sq (delete that folder to remove them)."
         else
-            say "Squadala is not installed on this PC (no $sq)."
+            if [[ -d $sq ]]; then say "Squadala is not installed on this PC (nothing of it in $sq)."; else say "Squadala is not installed on this PC (no $sq)."; fi
         fi
         return 0
     fi
