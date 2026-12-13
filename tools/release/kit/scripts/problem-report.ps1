@@ -334,7 +334,9 @@ function New-ProblemReport([string[]]$Logs, [hashtable]$State, [string]$OutDir, 
         $mods += $run.Module
         if (@($run.CrashTail).Count) { $crashed += @{ Session = $read.Count; Lines = @($run.CrashTail) } }
         foreach ($fp in $run.Events.Keys) {
-            if ($State.sent.Contains($fp)) { continue }
+            # (filter-21: context is never marked sent, so a print left in sent from when its line was a problem does not
+            # hide it)
+            if ($State.sent.Contains($fp) -and $run.Events[$fp].Kind -ne 'context') { continue }
             if ($new.Contains($fp)) { $new[$fp].Count += $run.Events[$fp].Count }
             else { $new[$fp] = $run.Events[$fp] }
         }

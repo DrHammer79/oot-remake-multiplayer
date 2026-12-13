@@ -638,6 +638,8 @@ class Kit(unittest.TestCase):
 
         def report(name, run_id, lines):
             state = pr.read_report_state(self.root / (name + ".json"))
+            # (a kit before filter-21 marked the seen lines sent: they are context now and still go)
+            state["sent"].update({pr.fingerprint(l): "2026-12-01" for l in fx})
             return pr.new_report([self.log(name, run_id, lines)], state, self.kit.logs, "", USER, PC)
 
         self.assertIsNone(report("fx_seen.txt", "a1" * 16, fx))
