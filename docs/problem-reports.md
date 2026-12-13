@@ -125,6 +125,9 @@ others came.
 A line or more with `queued` and `skipped` growing means our upload does not keep up; a big `late` with a small round
 trip points at the other player's path to the server.
 
+`tools/net_hop.py P1=a.log P2=b.log ...` reads these lines from the logs of one session's players: per pair, the
+server path one way as (both round trips) / 2, the median over the lines after the first, upload backlog lines left out.
+
 ## Sending
 
 **Only release kits send by themselves.** The after-game and at-start sending (and the queue's retry) happen only when
