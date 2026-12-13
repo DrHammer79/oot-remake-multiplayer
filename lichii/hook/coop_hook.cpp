@@ -2863,6 +2863,9 @@ public:
         if (CoopHvSideGame::OnChat(text, *session_)) {
             return true;  // /side and /round: the same (docs/heroes-villains.md)
         }
+        if (CoopHvSetupGame::OnChat(text, *session_)) {
+            return true;  // /hv start, /hv stop: the setup page's Start (design-hv-setup-menu-0144)
+        }
         if (CoopPartyWait::OnChat(text, *session_)) {
             return true;  // /wait: the same (docs/party-wait.md)
         }

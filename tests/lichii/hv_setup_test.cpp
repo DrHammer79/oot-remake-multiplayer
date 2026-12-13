@@ -27,6 +27,19 @@ TEST_CASE("heroes villains setup: the pack report from the manifests' hv key") {
     CHECK(CoopHvSetup::PackReport({}).bits == 0);
 }
 
+TEST_CASE("heroes villains setup: /hv start, /hv start alone, /hv stop") {
+    using CoopHvSetup::Command;
+    using CoopHvSetup::ParseCommand;
+    CHECK_FALSE(ParseCommand("hello"));
+    CHECK_FALSE(ParseCommand("/hvx"));
+    CHECK(ParseCommand("/hv start") == Command::start);
+    CHECK(ParseCommand(" /hv  START alone ") == Command::start_alone);
+    CHECK(ParseCommand("/hv stop") == Command::stop);
+    CHECK(ParseCommand("/hv") == Command::bad);
+    CHECK(ParseCommand("/hv stop now") == Command::bad);
+    CHECK(ParseCommand("/hv start alone now") == Command::bad);
+}
+
 TEST_CASE("heroes villains setup: the hv setup line and the preflight lines") {
     CoopHvSetup::SetupFacts f;
     f.number = 3;

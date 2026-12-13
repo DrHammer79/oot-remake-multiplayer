@@ -78,6 +78,29 @@ std::string SetupLine(const SetupFacts& f) {
     return line;
 }
 
+std::optional<Command> ParseCommand(std::string_view text) {
+    while (!text.empty() && text.front() == ' ') text.remove_prefix(1);
+    while (!text.empty() && text.back() == ' ') text.remove_suffix(1);
+    if (text != "/hv" && text.substr(0, 4) != "/hv ") return std::nullopt;
+    std::string_view rest = text.substr(3);
+    const auto next = [&rest] {   // the next space-separated part, lower case
+        while (!rest.empty() && rest.front() == ' ') rest.remove_prefix(1);
+        const std::size_t end = rest.find(' ');
+        std::string part(rest.substr(0, end));
+        rest = end == std::string_view::npos ? std::string_view{} : rest.substr(end);
+        for (char& c : part) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+        return part;
+    };
+    const std::string word = next();
+    const std::string more = next();
+    const bool done = next().empty();
+    if (!done) return Command::bad;
+    if (word == "start" && more.empty()) return Command::start;
+    if (word == "start" && more == "alone") return Command::start_alone;
+    if (word == "stop" && more.empty()) return Command::stop;
+    return Command::bad;
+}
+
 std::vector<std::string> OwnLines(const proto::HvPreflight& p, std::uint8_t self) {
     std::vector<std::string> out;
     for (const auto& c : p.players) {
