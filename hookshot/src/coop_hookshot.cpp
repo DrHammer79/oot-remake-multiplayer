@@ -2014,6 +2014,19 @@ struct PartyShared {
 };
 PartyShared g_party;
 std::atomic<bool> g_party_native{false};     // the game's HUD showed the blocks last frame (Hud::Step true)
+// design-enemy-health-display phase 1: our Z-target's hearts, from EnemyHpFrame (the game's frame site) to PartyStep,
+// and back whether the HUD had no free pack slot for them. Only with env COOP_ENEMY_HEARTS=1 (EnemyHeartsOn); off,
+// neither side touches it (no read, no call: the game as before).
+bool EnemyHeartsOn() {
+    static const bool on = EnvOn("COOP_ENEMY_HEARTS");
+    return on;
+}
+struct EnemyHearts {
+    std::mutex mutex;
+    std::optional<CoopPartyHud::Foe> foe;
+    bool no_part = false;
+};
+EnemyHearts g_enemy_hearts;
 
 bool PartyTest() {
     static const bool on = EnvOn("COOP_TEST_PARTY_HUD");   // scenario hs-party-hud: four made-up players
@@ -2137,7 +2150,16 @@ void PartyStep(NativeGame& game, void* ctx, std::uint64_t now) {
     static const bool no_pack = EnvOn("COOP_TEST_PARTY_HUD_NO_PACK");   // scenario hs-party-hud-probe: as without a pack
     hud.IgnorePack(no_pack);
     std::vector<std::string> log;
-    const bool on = hud.Step(party, blocks, bottom, &log, now, own);
+    std::optional<CoopPartyHud::Foe> foe;
+    if (EnemyHeartsOn()) {
+        std::lock_guard lock(g_enemy_hearts.mutex);
+        foe = g_enemy_hearts.foe;
+    }
+    const bool on = hud.Step(party, blocks, bottom, &log, now, own, foe ? &*foe : nullptr);
+    if (EnemyHeartsOn()) {
+        std::lock_guard lock(g_enemy_hearts.mutex);
+        g_enemy_hearts.no_part = on && foe && !hud.foe_shown();   // (EnemyHpFrame says `hide no-part` once a target)
+    }
     if (on) hud.Watch(party, CoopPauseTab::StripState(), &log);   // (row 434: log only, at most a few lines a session)
     g_party_box.reset();   // (tag-hud-0130: the name tags keep out of what the HUD shows now)
     if (const auto c = hud.covered(); on && c) g_party_box = CoopNativeTags::Box{c->left, c->right, c->bottom, c->top};
@@ -5342,22 +5364,29 @@ void DrawWithLook(const HosCoopDraw& d) {
     CoopDraw::Draw(d, DrawScene(), g_look_state.load() == kLookOn ? g_look : CoopDraw::Look{});
 }
 
-// design-enemy-health-display phase 0 (coop_enemy_hp.h): our live Z-target (CoopFormAnchor::LiveLock: our Navi's
-// LockingOn as ShareNavi last read it, in every game, AND her manager's target id; never the cursor link), its actor
-// (CoopFairy::IdActor, the forms' LockPlace find) and its Life, read here on the game's thread and LOGGED only
-// (`coop: enemy-hp: ...`, at most CoopEnemyHp::kMaxLines a session; after them nothing is read). Solo too: no session
-// read. Nothing drawn, written or sent.
+// design-enemy-health-display (coop_enemy_hp.h): our live Z-target (CoopFormAnchor::LiveLock: our Navi's LockingOn as
+// ShareNavi last read it, in every game, AND her manager's target id; never the cursor link), its actor
+// (CoopFairy::IdActor, the forms' LockPlace find) and its Life, read here on the game's thread. Phase 1: only with env
+// COOP_ENEMY_HEARTS=1 (off: returns before any read, nothing kept); its hearts go to PartyStep's foe block (life x 100%:
+// phase 2 brings the difficulty's percent), its lines to the log (`coop: enemy-hp: ...`, at most
+// CoopEnemyHp::kMaxLines a session; the reads go on after them). Solo too: no session read. Nothing written or sent.
 void EnemyHpFrame() {
+    if (!EnemyHeartsOn()) return;
     static CoopEnemyHp::Probe probe;
     static CoopFairy::IdActor find;
     static std::uint64_t frame = 0;
     const std::uint64_t base = CoopRuntime::MainBase();
-    if (base == 0 || probe.Done()) return;
+    if (base == 0) return;
     ++frame;
     bool menu = false;
     {
         std::lock_guard lock(g_party.mutex);
         menu = g_party.game_menu_up;
+    }
+    bool no_part = false;
+    {
+        std::lock_guard lock(g_enemy_hearts.mutex);
+        no_part = g_enemy_hearts.no_part;
     }
     BridgeGuest guest;
     const auto read = [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); };
@@ -5366,9 +5395,22 @@ void EnemyHpFrame() {
     const std::uint32_t navi_id = locking_on && *locking_on != 0 ? CoopNaviState::NaviTarget(read, base, {}).navi_id
                                                                  : CoopFormAnchor::addr::kNoLock;
     const std::optional<std::uint32_t> lock = CoopFormAnchor::LiveLock(locking_on, navi_id);
-    const auto lines = probe.Frame(SteadyMs(), menu, lock, [&](std::uint32_t id) {
+    auto lines = probe.Frame(SteadyMs(), menu, lock, [&](std::uint32_t id) {
         return CoopEnemyHp::LookAt(guest, base, find, id, frame);
     });
+    probe.NoPart(lines, no_part);
+    std::optional<CoopPartyHud::Foe> foe;
+    if (const auto shown = probe.Shown()) {
+        constexpr int kPct = 100;   // (phase 1; phase 2: the Life step's percent for the component, PctFor)
+        if (const auto h = CoopEnemyHp::HeartsFor(CoopEnemyHp::Eff(shown->life.life, kPct),
+                                                  CoopEnemyHp::Eff(shown->life.max, kPct))) {
+            foe = CoopPartyHud::Foe{CoopEnemyHp::HeartQuarters(*h), h->per, shown->id};
+        }
+    }
+    {
+        std::lock_guard lock(g_enemy_hearts.mutex);
+        g_enemy_hearts.foe = std::move(foe);
+    }
     for (const std::string& line : lines) LOG_INFO(Core, "coop: {}", line);
 }
 
