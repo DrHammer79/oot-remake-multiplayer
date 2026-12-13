@@ -58,6 +58,7 @@ std::string Watch::ScenesText(const Tally& t) {
 
 std::vector<std::string> Watch::Step(std::uint64_t now_us, bool our_event, std::span<const Read> reads,
                                      std::span<const Scenes> scenes) {
+    now_us = last_us_ = std::max(now_us, last_us_);
     std::vector<std::string> lines;
     std::set<std::uint64_t> seen;
     const auto known = [&scenes](const std::optional<std::uint8_t>& fight) {
