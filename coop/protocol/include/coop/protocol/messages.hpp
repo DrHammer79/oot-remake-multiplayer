@@ -1695,7 +1695,8 @@ struct Damage {
 // PLAYER_POSE: the sender's Link skeleton after its animation, for the
 // puppet to copy bone by bone (docs/puppet.md, "Pose"). Only the bones that
 // move are listed, in increasing bone order, each with the parts it carries:
-// the local rotation (quaternion x, y, z, w scaled by 32767), translation
+// the local rotation (one u32, "smallest three": bits 31-30 the left-out largest
+// part, then three 10-bit parts over +-1/sqrt2, each at most 1022; protocol 26), translation
 // and scale (both scaled by kPoseUnit, so +-4). flags is the game's own bone
 // flag byte, passed on unread. skeleton names the skeleton (bone count and a
 // check of its layout); a puppet with another skeleton ignores the message.
@@ -1703,6 +1704,12 @@ struct Damage {
 // skeleton, every bone, and is written onto the piece of that skeleton.
 inline constexpr std::size_t kMaxPoseBones = 512;
 inline constexpr float kPoseUnit = 8192.0f;
+// A PoseBone rotation's three 10-bit parts are each at most this; 1023 is refused.
+inline constexpr std::uint32_t kPoseRotationTop = 1022;
+constexpr bool valid_pose_rotation(std::uint32_t r) {
+  return ((r >> 20) & 0x3ffu) <= kPoseRotationTop && ((r >> 10) & 0x3ffu) <= kPoseRotationTop &&
+         (r & 0x3ffu) <= kPoseRotationTop;
+}
 
 namespace pose_part {
 inline constexpr std::uint8_t rotation = 1u << 0;
@@ -1713,7 +1720,7 @@ inline constexpr std::uint8_t scale = 1u << 2;
 struct PoseBone {
   std::uint16_t bone = 0;
   std::uint8_t flags = 0;
-  std::optional<std::array<std::int16_t, 4>> rotation;
+  std::optional<std::uint32_t> rotation;
   std::optional<std::array<std::int16_t, 3>> translation;
   std::optional<std::array<std::int16_t, 3>> scale;
   bool operator==(const PoseBone&) const = default;

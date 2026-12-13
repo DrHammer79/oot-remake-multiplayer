@@ -740,7 +740,7 @@ PlayerPose link_pose(std::uint32_t sequence) {
   for (std::uint16_t b = 0; b < 200; ++b) {
     PoseBone bone;
     bone.bone = b;
-    bone.rotation = std::array<std::int16_t, 4>{1, 2, 3, static_cast<std::int16_t>(b)};
+    bone.rotation = static_cast<std::uint32_t>(b % 1023);
     bone.translation = std::array<std::int16_t, 3>{4, 5, 6};
     pose.bones.push_back(bone);
   }

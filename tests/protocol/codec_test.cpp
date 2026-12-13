@@ -1738,15 +1738,20 @@ TEST_CASE("player pose has its number, channel and layout") {
   CHECK(check_received(p, Sender::client, kChannelPlayerSamples) == Error::none);
   CHECK(set_sender(p, 2));
   CHECK(sender_of(p) == 2);
-  PoseBone bone{4, 0x10, std::array<std::int16_t, 4>{1, 2, 3, -1}, std::nullopt,
-                std::array<std::int16_t, 3>{5, 6, 7}};
+  // The rotation as one u32 (protocol 26): w left out (3), the other three parts at 511 (0): identity.
+  PoseBone bone{4, 0x10, std::uint32_t{0xDFF7FDFFu}, std::nullopt, std::array<std::int16_t, 3>{5, 6, 7}};
   const Bytes b = must_encode(PlayerPose{0, {5, 6}, 9, {bone}});
-  // header, player, time 12, skeleton 4, count 2; bone 2, parts 1, flags 1, rotation 8, scale 6
-  REQUIRE(b.size() == kHeaderSize + 1 + 12 + 4 + 2 + 4 + 8 + 6);
+  // header, player, time 12, skeleton 4, count 2; bone 2, parts 1, flags 1, rotation 4, scale 6
+  REQUIRE(b.size() == kHeaderSize + 1 + 12 + 4 + 2 + 4 + 4 + 6);
   CHECK(b[kHeaderSize + 19] == 4);     // the bone, little-endian
   CHECK(b[kHeaderSize + 21] == 0x05);  // rotation and scale
   CHECK(b[kHeaderSize + 22] == 0x10);  // flags
-  CHECK(b[kHeaderSize + 29] == 0xff);  // w = -1
+  CHECK(b[kHeaderSize + 23] == 0xff);  // the rotation, little-endian
+  CHECK(b[kHeaderSize + 26] == 0xdf);
+  CHECK(b[kHeaderSize + 27] == 5);     // then the scale
+  Message back;
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(std::get<PlayerPose>(back).bones[0] == bone);
 }
 
 TEST_CASE("bad player poses are refused") {
@@ -1765,8 +1770,19 @@ TEST_CASE("bad player poses are refused") {
   p.bones = {bone(kMaxPoseBones)};
   CHECK(encode(p, out) == Error::bad_value);
   p.bones = {bone(1)};
-  p.bones[0].rotation = std::array<std::int16_t, 4>{std::numeric_limits<std::int16_t>::min(), 0, 0, 0};
-  CHECK(encode(p, out) == Error::bad_value);
+  // A rotation part of 1023 (never made: the top value is 1022) is refused, in each of the three places.
+  for (const std::uint32_t bad : {0x3ffu, 0x3ffu << 10, 0x3ffu << 20, (3u << 30) | 0x3ffu}) {
+    p.bones[0].rotation = bad;
+    CHECK(encode(p, out) == Error::bad_value);
+  }
+  p.bones[0].rotation = (3u << 30) | (1022u << 20) | (1022u << 10) | 1022u;
+  CHECK(encode(p, out) == Error::none);
+  // ... and on decode.
+  p.bones[0].rotation = 0x3feu;
+  Bytes r32 = must_encode(p);
+  r32[kHeaderSize + 23] = 0xff;
+  Message m32;
+  CHECK(decode(r32, m32) == Error::bad_value);
   // An unknown part bit is refused on decode.
   p.bones = {bone(1)};
   Bytes b = must_encode(p);
