@@ -117,6 +117,15 @@ struct Hit {
 using ReadWord = std::function<std::optional<std::uint64_t>(std::uint64_t)>;
 // The node's region when `node` is a live GroundControl node of `actor`, else 0.
 std::uint64_t RegionOf(const ReadWord& read, std::uint64_t node, std::uint64_t actor, std::uint64_t main);
+// design-looping-movers-phase-0143 P0 (log only): the same search for an AI node of the actor's own graph, by its
+// class's vtable (main + `ai_vtable`: ExecuteRailMove for a spike, ExecuteRollingRockSpawnActorControl for a rock
+// spawner). Such a node's [+8] is its graph instance and [[[+8] + 8] + 0x1f0] its actor (the counter nodes' chain,
+// coop_counters.h kNodeGraph / kGraphOwner / kOwnerActor); a [+8] that is the actor is taken too. Never a wire region.
+inline constexpr std::uint64_t kRegionAiNode = 0xfff0;
+inline constexpr std::uint64_t kAiGraphOwner = 0x8;
+inline constexpr std::uint64_t kAiOwnerActor = 0x1f0;
+bool IsAiNodeOf(const ReadWord& read, std::uint64_t node, std::uint64_t actor, std::uint64_t main,
+                std::uint64_t ai_vtable);
 // The search spread over frames (B #29 N1): a whole search reads up to kMaxObjects x kObjectWords words (about
 // 262k), too many for one frame of the present thread. Step() goes on where the last call stopped and reads at most
 // `budget` words (+1: a node check reads two), so the walk calls it with kReadsPerStep each time until it is Done().
@@ -126,7 +135,8 @@ std::uint64_t RegionOf(const ReadWord& read, std::uint64_t node, std::uint64_t a
 inline constexpr std::size_t kReadsPerStep = 8192;
 class Search {
 public:
-    Search(std::uint64_t actor, std::uint64_t main);
+    // `ai_vtable` 0: the GroundControl node (RegionOf); else an AI node of that class (IsAiNodeOf, kRegionAiNode).
+    Search(std::uint64_t actor, std::uint64_t main, std::uint64_t ai_vtable = 0);
     // The node once found (then on every later call too), else nothing yet.
     std::optional<Hit> Step(const ReadWord& read, std::size_t budget);
     bool Done() const { return done_; }       // found, or nothing left to look at
@@ -143,6 +153,7 @@ private:
     std::string PathOf(std::size_t i) const;
     std::uint64_t actor_ = 0;
     std::uint64_t main_ = 0;
+    std::uint64_t ai_vtable_ = 0;
     std::vector<Object> objects_;
     std::set<std::uint64_t> seen_;
     std::size_t i_ = 0;        // the object being read
@@ -154,7 +165,8 @@ private:
     std::optional<Hit> hit_;
 };
 // Finds `actor`'s node in one go (tests, tools); `looked` gets the number of objects read. Reads only.
-std::optional<Hit> Find(const ReadWord& read, std::uint64_t actor, std::uint64_t main, std::size_t* looked = nullptr);
+std::optional<Hit> Find(const ReadWord& read, std::uint64_t actor, std::uint64_t main, std::size_t* looked = nullptr,
+                        std::uint64_t ai_vtable = 0);
 // The node's words for SignProbe-style keys: Key(region, offset) for offset kFrom .. kTo, 8 bytes each.
 std::map<std::uint64_t, std::uint64_t> Words(const ReadWord& read, const Hit& hit);
 }  // namespace GroundNode
