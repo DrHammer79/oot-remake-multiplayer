@@ -88,6 +88,7 @@ in the same log (also in a line before the one that names them: names are masked
 in the other logs read at the same time. After that, a last gate drops any line in which anything is still an address by the masking's
 own rules (`Get-MaskKind4`, `Get-MaskKind6`), a host name (`myhost.duckdns.org`; file names such as `hookshot_coop.dll`
 pass) or a host with a port (`myhost:27510`): nothing that may be one goes into the zip.
+A graphics card's PCI id is not one where a log writes it as such (`id 10de:25a2`, `vk: policy: facts 10de:25a2 (arch`).
 
 ## A problem in one report only
 
