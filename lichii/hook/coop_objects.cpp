@@ -5675,7 +5675,9 @@ private:
         }
         // design-looping-movers-phase-0143 P0 lines 3 and 4 (log only, coop_mover_probe.h): the spikes' rail nodes and
         // the rock spawners' nodes, their stepping words, turns and wraps, and the rocks made.
-        if (!mover_probe_.Full() && server_now_us >= mover_probe_due_us_) {
+        // Not gated on Full(): Look starts over on a new scene (its own check), so a scene that filled the lines must
+        // not keep every later scene's lines out.
+        if (server_now_us >= mover_probe_due_us_) {
             mover_probe_due_us_ = server_now_us + CoopMoverProbe::kLookEveryUs;
             std::vector<CoopMoverProbe::Actor> movers;
             for (const auto& [address, named] : names_) {
