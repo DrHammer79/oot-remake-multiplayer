@@ -270,6 +270,10 @@ public:
     // event Dm_SY_BancChangeGo with NextBanc, NextStartPos, BootEventName and IsCheckAir, started by Link
     // (coop_teleport_game.cpp). The arguments are written into the request after the game built it.
     void WantWith(std::string name, std::vector<Arg> args, std::uint64_t starter);
+    // design-boss-door-entry-0142: a boss door's own event for our game alone, with `starter` linked (our Link or
+    // the door): asked even when HavePlayedEvent.<name> is set (that flag may be another game's, through the shared
+    // flags; a door entry is per player and never the shared played-event path). Scene and age rules as WantWith.
+    void WantOwn(std::string name, std::uint64_t starter);
     // deku-switches-b (0.10.1 playtest, Deku Tree): a room gimmick event started by our room's own asker. The room
     // graph acts on the asker's outputs, not on the event: the compass room's lifts rise from
     // `EventRequestActor.EventBool` (IsOn <- OR(EventBool, flag AND plate)), the slingshot ladder falls from it, the web
@@ -314,7 +318,7 @@ public:
                 why = "we left its scene";
             } else if (it->max_age_us != 0 && now_us >= it->at_us + it->max_age_us) {
                 why = "it waited too long behind another event";
-            } else if (played(it->name)) {
+            } else if (!it->own && played(it->name)) {
                 why = "our game has it played already";
             }
             if (why == nullptr) {
@@ -384,6 +388,7 @@ private:
         bool room_asker = false;  // WantFromRoom: the starter is found when it is asked
         std::optional<int> room;  // cutscene-bleed: our Link's room when it was decided, if known
         bool held = false;        // cutscene-bleed: our Link is in another room now (Expire): not asked yet
+        bool own = false;         // WantOwn: never dropped as played
     };
     bool paused_ = false;  // cutscene-bleed (#197): our teleport is under way (Pause)
     bool current_room_asker_ = false;  // current_starter_ is a room asker: checked again just before the link

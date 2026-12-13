@@ -136,6 +136,21 @@ public:
         main_ = main;
         skip_ = true;
     }
+    // design-boss-door-entry-0142: look for the boss door actor `name` at its placement `at` (the names have no
+    // "Boss": found by its place) on the next calc-thread step; DoorSeen gives the last look's answer.
+    void WantDoorLook(std::uint64_t main, std::string_view name, const Vec& at) {
+        std::lock_guard lock(mutex_);
+        main_ = main;
+        look_ = Look{std::string(name), at};
+    }
+    // The last look's actor (0: not there) for `name`; nothing when `name` was not looked for yet.
+    std::optional<std::uint64_t> DoorSeen(std::string_view name) {
+        std::lock_guard lock(mutex_);
+        if (!door_read_ || door_name_ != name) {
+            return std::nullopt;
+        }
+        return door_actor_;
+    }
 
     std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result) {
         std::lock_guard lock(mutex_);
@@ -147,6 +162,14 @@ public:
         }
         if (after_call || main_ == 0) {
             return std::nullopt;
+        }
+        if (look_) {
+            const Look l = std::move(*look_);
+            look_.reset();
+            const std::string_view names[] = {l.name};
+            door_actor_ = CoopLiveEvents::NearestActor(guest, main_, names, {l.at.x, l.at.y, l.at.z}, kDoorNearM);
+            door_name_ = l.name;
+            door_read_ = true;
         }
         if (move_) {
             const Move m = *move_;
@@ -226,6 +249,15 @@ private:
         std::uint64_t actor = 0;
         Vec to;
     };
+    struct Look {
+        std::string name;
+        Vec at;
+    };
+    static constexpr float kDoorNearM = 1.5f;  // a placed door stands where it is placed (the table rounds to 0.1)
+    std::optional<Look> look_;
+    std::string door_name_;
+    std::uint64_t door_actor_ = 0;
+    bool door_read_ = false;
     struct Face {
         std::uint64_t actor = 0;
         float x = 0.0f;
@@ -273,6 +305,10 @@ struct Glue {
     std::optional<std::int32_t> max_life_write;    // for the hook (TakeMaxLifeWrite)
     std::optional<std::int32_t> max_life_cap;      // for the hook (MaxLifeCap)
     std::vector<std::string> wanted;               // events for the live-event requester (TakeWantedEvents)
+    // design-boss-door-entry-0142: door events for the requester, each with its starter actor (TakeDoorAsks).
+    std::vector<std::pair<std::string, std::uint64_t>> door_asks;
+    bool door_by_door = false;                     // LICHII_COOP_BOSS_DOOR_STARTER=door: the door actor starts it
+    std::uint64_t door_look_at = 0;                // steady clock, us: the last door look asked
     std::mutex searched_mutex;
     std::vector<std::string> searched;             // our boss intro/death read with no name (Sync's intro_here/beaten_here)
     std::vector<std::string> lines;                // chat lines (TakeLines)
@@ -296,6 +332,11 @@ struct Glue {
         by_scene = Env("LICHII_COOP_BOSS_MOVE") != "matrix";
         const auto d = Env("LICHII_COOP_DEBUG_BOSS");
         debug = !d.empty() && d != "0";
+        // design-boss-door-entry-0142: on by default (phase 1: Jabu-Jabu); LICHII_COOP_BOSS_DOOR=0 gives today's
+        // walk-in line. N2 (which actor the door's event wants as its starter) is the owner's play: our Link unless
+        // LICHII_COOP_BOSS_DOOR_STARTER=door.
+        door_by_door = Env("LICHII_COOP_BOSS_DOOR_STARTER") == "door";
+        scenes.SetDoorEntry(Env("LICHII_COOP_BOSS_DOOR") != "0", door_by_door ? "door" : "link");
         if (on) {
             CoopSvc::AddCaller(kCallerOrder, [this](CoopPuppet::Guest& guest, bool after_call,
                                                     std::uint64_t result, std::uint64_t) {
@@ -643,6 +684,23 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
             }
         }
     }
+    if (local.scene && scenes.DoorEntry()) {
+        for (const auto& room : CoopBoss::Rooms()) {
+            const CoopLiveEvents::BossDoor* door = room.scene == *local.scene ? CoopBossDoor::RowFor(room.index) : nullptr;
+            if (door == nullptr) {
+                continue;
+            }
+            const std::string_view name = CoopBossDoor::ActorName(room.index);
+            if (const auto seen = mover.DoorSeen(name)) {
+                here.boss_door = *seen != 0;
+            }
+            if (now_us - door_look_at >= 1'000'000) {  // looked for again each second (doors come with their room)
+                door_look_at = now_us;
+                mover.WantDoorLook(main, name, Vec{door->x, door->y, door->z});
+            }
+            break;
+        }
+    }
     CoopBossScenes::Actions a = scenes.Tick(here, ours, now_us);
     // (one death cutscene per game: the event request refuses a played death while we are in its area)
     CoopBossScenes::RefusedDeaths().store(a.refuse_deaths, std::memory_order_release);
@@ -667,6 +725,31 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
     }
     if (a.play) {
         wanted.push_back(std::move(*a.play));
+    }
+    for (const auto& line : a.door_log) {
+        LOG_INFO(Core, "coop: boss door: {}", line);
+    }
+    if (a.door_ask) {
+        std::uint64_t starter = 0;
+        if (door_by_door) {
+            for (const auto& room : CoopBoss::Rooms()) {
+                if (local.scene && room.scene == *local.scene) {
+                    starter = mover.DoorSeen(CoopBossDoor::ActorName(room.index)).value_or(0);
+                    break;
+                }
+            }
+        } else {
+            CoopHook::EmulatorMemory memory(system.ApplicationMemory(), main);
+            starter = coop::host::PlayerReader(memory).find_player_actor().value_or(0);
+        }
+        if (starter == 0) {
+            LOG_INFO(Core, "coop: boss door: {} not asked: no starter actor ({})", *a.door_ask,
+                     door_by_door ? "door" : "link");
+        } else {
+            LOG_INFO(Core, "coop: boss door: asking {} starter {} {:#x}", *a.door_ask, door_by_door ? "door" : "link",
+                     starter);
+            door_asks.emplace_back(std::move(*a.door_ask), starter);
+        }
     }
     if (a.move_to) {
         AskMove(system, main, *a.move_to);
@@ -1046,6 +1129,10 @@ std::vector<std::string> TakeWantedEvents() {
     }
     g_test_events.clear();
     return out;
+}
+
+std::vector<std::pair<std::string, std::uint64_t>> TakeDoorAsks() {
+    return std::exchange(TheGlue().door_asks, {});
 }
 
 void WantEvent(std::string name) {
