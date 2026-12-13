@@ -4579,6 +4579,120 @@ TEST_CASE("a kill by the old owner that crossed the hand-over still counts, for 
   }
 }
 
+TEST_CASE("fix-lost-kill-split-0143: a kill from an owner before two changes of owner dies for all, in the window") {
+  SessionConfig config = quiet_config();
+  // The test's changes go by the near rule, ~11 s apart (its hold after a change): the window is widened to hold
+  // both. In a game they come faster (a stun, a boss hit, the next owner leaving: the case below).
+  config.late_remove_us = 15'000'000;
+  OwnerHarness h(config);
+  h.join(3, "Saria");
+  h.receive(3, present_in("Field", {placed(7)}), kChannelOwnership);
+  h.stand(1, 50);
+  h.stand(2, 5);
+  h.stand(3, 90);
+  h.run(3'250'000);
+  h.receive(1, HandoverState{0, placed(7), 0, state_at(0, 12)}, kChannelOwnership);
+  REQUIRE(h.session.object_owner(placed(7)) == owned(2, 1));
+  // 2 walks off, 3 comes near: the second change.
+  h.clear();
+  h.stand(2, 90);
+  h.stand(3, 5);
+  std::uint64_t waited = 0;
+  while (messages_to<HandoverAsk>(h, 2).empty() && waited < 12'000'000) {
+    h.run(250'000);
+    waited += 250'000;
+  }
+  REQUIRE(messages_to<HandoverAsk>(h, 2).size() == 1);
+  h.receive(2, HandoverState{0, placed(7), 1, state_at(0, 12)}, kChannelOwnership);
+  REQUIRE(h.session.object_owner(placed(7)) == owned(3, 2));
+  h.clear();
+  SUBCASE("in the window: dead for everyone") {
+    h.receive(1, ObjectRemove{0, placed(7), 0, RemoveReason::dead, {1, 2, 3}}, kChannelOwnership);
+    CHECK(messages_to<ObjectRemove>(h, 3) ==
+          std::vector<ObjectRemove>{{1, placed(7), 2, RemoveReason::dead, {1, 2, 3}}});
+    CHECK(messages_to<ObjectRemove>(h, 2).size() == 1);
+    CHECK(h.session.object_owner(placed(7)) == owned(0, 2));
+    CHECK(h.session.stats().late_removes == 1);
+    // Removed already: a second one is refused.
+    h.receive(2, ObjectRemove{0, placed(7), 1, RemoveReason::dead, {}}, kChannelOwnership);
+    CHECK(h.session.stats().late_removes == 1);
+    CHECK(h.session.stats().object_refused == 1);
+  }
+  SUBCASE("outside it, or not a kill: refused and counted") {
+    h.receive(1, ObjectRemove{0, placed(7), 0, RemoveReason::gone, {}}, kChannelOwnership);
+    h.run(15'250'000);
+    h.receive(1, ObjectRemove{0, placed(7), 0, RemoveReason::dead, {}}, kChannelOwnership);
+    CHECK(messages_to<ObjectRemove>(h, 3).empty());
+    CHECK(h.session.object_owner(placed(7)) == owned(3, 2));
+    CHECK(h.session.stats().object_refused == 2);
+    CHECK(h.session.stats().late_removes == 0);
+  }
+}
+
+TEST_CASE("fix-lost-kill-split-0143: a kill from the old owner after its next owner left (no owner set) dies for all") {
+  OwnerHarness h;
+  h.stand(1, 50);
+  h.stand(2, 5);
+  h.run(3'250'000);
+  h.receive(1, HandoverState{0, placed(7), 0, state_at(0, 12)}, kChannelOwnership);
+  REQUIRE(h.session.object_owner(placed(7)) == owned(2, 1));
+  h.session.disconnected(2, h.now);
+  h.clear();
+  h.receive(1, ObjectRemove{0, placed(7), 0, RemoveReason::dead, {}}, kChannelOwnership);
+  CHECK(h.session.stats().late_removes == 1);
+  CHECK(h.session.stats().object_refused == 0);
+}
+
+TEST_CASE("fix-lost-kill-split-0143: a hitter's kill claim after its resends dies for all, only after its own hit") {
+  OwnerHarness h;
+  h.stand(1, 5);
+  h.stand(2, 6);
+  h.clear();
+  SUBCASE("no hit of its own: refused") {
+    h.receive(2, ObjectRemove{0, placed(7), 0, RemoveReason::dead, {}}, kChannelOwnership);
+    CHECK(messages_to<ObjectRemove>(h, 1).empty());
+    CHECK(h.session.stats().object_refused == 1);
+    CHECK(h.session.stats().kill_claims == 0);
+  }
+  SUBCASE("its hit, then the claim: the owner's enemy dies too") {
+    h.receive(2, Damage{0, placed(7), 0, 4, 1, {}, {}}, kChannelOwnership);
+    h.run(3'000'000);
+    h.clear();
+    h.receive(2, ObjectRemove{0, placed(7), 0, RemoveReason::dead, {4, 5, 6}}, kChannelOwnership);
+    CHECK(messages_to<ObjectRemove>(h, 1) ==
+          std::vector<ObjectRemove>{{2, placed(7), 0, RemoveReason::dead, {4, 5, 6}}});
+    CHECK(h.session.object_owner(placed(7)) == owned(0, 0));
+    CHECK(h.session.stats().kill_claims == 1);
+  }
+  SUBCASE("its hit too long before: refused, and a stale non-death remove too") {
+    h.receive(2, Damage{0, placed(7), 0, 4, 1, {}, {}}, kChannelOwnership);
+    h.run(5'250'000);
+    h.clear();
+    h.receive(2, ObjectRemove{0, placed(7), 0, RemoveReason::dead, {}}, kChannelOwnership);
+    h.receive(2, ObjectRemove{0, placed(7), 0, RemoveReason::gone, {}}, kChannelOwnership);
+    CHECK(messages_to<ObjectRemove>(h, 1).empty());
+    CHECK(h.session.stats().object_refused == 2);
+    CHECK(h.session.stats().kill_claims == 0);
+  }
+}
+
+TEST_CASE("fix-lost-kill-split-0143: no kill claim on an enemy a Villain holds (Heroes vs Villains)") {
+  SessionConfig config = quiet_config();
+  OwnerHarness h(config);  // player 1 (the host) owns enemy 7 in the Field
+  h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}}}, kChannelSession);
+  h.receive(2, SidePick{1}, kChannelSession);
+  h.stand(2, 2);
+  h.receive(2, PossessAsk{0, placed(7), "Enemy_Stalchild", {0, 0, 0}, 12}, kChannelSession);
+  REQUIRE(h.session.object_owner(placed(7)) == owned(2, 1));
+  h.run(3 * kSecond);  // past late_remove_us: the host's give-up no longer counts
+  h.receive(1, Damage{0, placed(7), 1, 4, 1, {}, {}}, kChannelOwnership);
+  h.clear();
+  h.receive(1, ObjectRemove{0, placed(7), 1, RemoveReason::dead, {}}, kChannelOwnership);
+  CHECK(messages_to<ObjectRemove>(h, 2).empty());
+  CHECK(h.session.stats().kill_claims == 0);
+  CHECK(h.session.object_owner(placed(7)) == owned(2, 1));
+}
+
 TEST_CASE("an owner that is loading, paused 2 s or dead gives up an enemy in its fight (fight_owner_*)") {
   OwnerHarness h;
   h.receive(1, ObjectSample{0, placed(7), 0, state_at(0, 11)}, kChannelObjectSamples);  // a fight

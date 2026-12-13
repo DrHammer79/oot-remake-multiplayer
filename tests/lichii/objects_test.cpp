@@ -7732,7 +7732,7 @@ TEST_CASE("objects: a web whose burn never takes is broken as before") {
     CHECK(plays.empty());
 }
 
-TEST_CASE("objects: a copy dead here whose owner still lives after the resends is counted once") {
+TEST_CASE("objects: a copy dead here whose owner still lives after the resends and a refused claim is counted once") {
     Sync sync;
     Tick(sync, 0, {Enemy(0x100, 0x11, 2)});
     const proto::ObjectId id = *sync.IdOf(0x100);
@@ -7740,9 +7740,12 @@ TEST_CASE("objects: a copy dead here whose owner still lives after the resends i
     Tick(sync, 10 * kMs, {Enemy(0x100, 0x11, 2)});
     Tick(sync, 20 * kMs, {Enemy(0x100, 0x11, 0)});
     Tick(sync, 130 * kMs, {Enemy(0x100, 0x11, 0)});
-    for (const std::uint64_t t : {1200, 2300, 3400, 4500}) {
+    // fix-lost-kill-split-0143: after the resends the death is claimed (3400); counted only when the owner still
+    // shows life kClaimWaitUs after it (the server refused), and once.
+    for (const std::uint64_t t : {1200, 2300, 3400, 4500, 5600, 6700}) {
         sync.Receive(OwnerSample(id, 2, t * kMs, 0.0f, 2, "Wait"));
         CHECK(Tick(sync, t * kMs, {Enemy(0x100, 0x11, 0)}).writes.empty());
+        if (t == 4500) CHECK(sync.SplitKills() == 0);
     }
     CHECK(sync.SplitKills() == 1);
 }
@@ -11965,5 +11968,94 @@ TEST_CASE("objects: a boss copy takes its owner's life 0 as a death only once it
         auto c = make("Enemy_Stalchild");
         c->Send(0, 1000 * kMs);
         CHECK(c->Dead());
+    }
+}
+
+TEST_CASE("objects: fix-lost-kill-split-0143, after the resends our copy's death goes to the server for everyone") {
+    Sync copy;
+    copy.SetHurt(true);
+    Tick(copy, 0, {Enemy(0x100, 0x11, 2)});
+    const proto::ObjectId id = *copy.IdOf(0x100);
+    Own(copy, id, 2, 1);
+    copy.Receive(LifeSample(id, 2, 2));
+    Tick(copy, 100 * kMs, {Enemy(0x100, 0x11, 2)});
+    // Our own hit kills our copy.
+    Seen hit = Enemy(0x100, 0x11, 0);
+    hit.own_hit = true;
+    Tick(copy, 200 * kMs, {hit});
+    // The owner's samples keep showing life 2: the hit goes again, then the kill claim.
+    std::vector<proto::ObjectRemove> claims;
+    std::size_t damages = 0;
+    std::uint64_t claim_at = 0;
+    for (std::uint64_t t = 300; t <= 4000; t += 100) {
+        copy.Receive(LifeSample(id, 2, 2));
+        const auto step = Tick(copy, t * kMs, {Enemy(0x100, 0x11, 0)});
+        damages += All<proto::Damage>(step).size();
+        for (const auto& r : All<proto::ObjectRemove>(step)) {
+            claims.push_back(r);
+            if (claim_at == 0) claim_at = t;
+        }
+        CHECK(step.writes.empty());  // never a revive on the killer's screen
+    }
+    CHECK(damages >= 2);  // the first DAMAGE and the resends
+    REQUIRE(claims.size() == 1);
+    CHECK(claims[0].id == id);
+    CHECK(claims[0].reason == proto::RemoveReason::dead);
+    CHECK(claims[0].epoch == 1);
+    CHECK(copy.SplitKills() == 0);
+    const auto notes = copy.TakeNotes();
+    CHECK(std::any_of(notes.begin(), notes.end(), [](const std::string& n) {
+        return n.find("(lost kill): its death sent for everyone") != std::string::npos;
+    }));
+    // The server refused it: the owner still shows life 2 s after the claim. Counted once, a problem line.
+    for (std::uint64_t t = 4100; t <= claim_at + 2600; t += 100) {
+        copy.Receive(LifeSample(id, 2, 2));
+        CHECK(All<proto::ObjectRemove>(Tick(copy, t * kMs, {Enemy(0x100, 0x11, 0)})).empty());
+    }
+    CHECK(copy.SplitKills() == 1);
+}
+
+TEST_CASE("objects: fix-lost-kill-split-0143, a DAMAGE for our enemy not on our walk is kept 2 s and given if it comes back") {
+    Sync owner;
+    owner.SetHurt(true);
+    Tick(owner, 0, {Enemy(0x100, 0x11, 4)});
+    const proto::ObjectId id = *owner.IdOf(0x100);
+    Own(owner, id, 1, 3);
+    Tick(owner, 100 * kMs, {Enemy(0x100, 0x11, 4)});
+    // It unloads (our Link left the room); the server still counts us its owner and passes a hit on.
+    Tick(owner, 200 * kMs, {});
+    Tick(owner, 300 * kMs, {});
+    proto::Damage d;
+    d.player_number = 2;
+    d.id = id;
+    d.epoch = 3;
+    d.amount = 2;
+    owner.Receive(d);
+    CHECK(Tick(owner, 400 * kMs, {}).writes.empty());
+    (void)owner.TakeNotes();
+    SUBCASE("back within 2 s and still ours: the hit is given") {
+        Tick(owner, 900 * kMs, {Enemy(0x100, 0x11, 4)});
+        Own(owner, id, 1, 3);
+        bool lowered = false;
+        for (std::uint64_t t = 1000; t <= 1600; t += 100) {
+            for (const auto& w : Tick(owner, t * kMs, {Enemy(0x100, 0x11, 4)}).writes) {
+                lowered = lowered || (w.address == 0x100 && w.hurt == 2);
+            }
+        }
+        CHECK(lowered);
+        const auto notes = owner.TakeNotes();
+        CHECK(std::any_of(notes.begin(), notes.end(), [](const std::string& n) {
+            return n.starts_with("a hit kept while our enemy was not here");
+        }));
+    }
+    SUBCASE("not back: dropped after 2 s with a problem line") {
+        Tick(owner, 2500 * kMs, {});
+        const auto notes = owner.TakeNotes();
+        CHECK(std::any_of(notes.begin(), notes.end(), [](const std::string& n) {
+            return n.starts_with("a hit for our enemy that was not here was lost");
+        }));
+        Tick(owner, 2600 * kMs, {Enemy(0x100, 0x11, 4)});
+        Own(owner, id, 1, 3);
+        CHECK(Tick(owner, 2700 * kMs, {Enemy(0x100, 0x11, 4)}).writes.empty());
     }
 }
