@@ -132,11 +132,16 @@ private:
 
 // The game's own lines in that corner (design N5): Location_00's small place title N_Small_00 and
 // ActionGuideTips_00's tip N_Guide_00, each found once on whichever live screen's layout has it (looked for again
-// every kLookMs while not found, and when its screen's layout changes), drawn when its visible bit is set and its
-// drawn alpha (pane+0x78) is above kDrawnMin.
+// every kLookMs while not found, and when its screen's layout changes). It shows when its screen is open (state != 0),
+// its visible bit is set and the game's own draw test passes (CoopPartyHud Hud::Drawn): +0x78 x (bit 3 ? 1 : own alpha)
+// above kDrawnMin, and with bit 3 an own alpha at or below kDrawnMin is a stale +0x78 (not shown). +0x78 alone stayed
+// 1.000 after the place title was gone (rc-0143-2 owner logs). Its parents' visible bits are not walked: the hook layer
+// has no proven parent link. Bound: a pane that shows for kYieldMaxMs without a break is ignored until it reads
+// not-shown once, so a wrong signal costs one title's length, never the chat.
 class Corner {
 public:
     static constexpr std::uint64_t kLookMs = 2000;
+    static constexpr std::uint64_t kYieldMaxMs = 6000;   // (the place title is ~3 s)
     Corner() {
         for (std::size_t i = 0; i < seen_.size(); ++i) seen_[i].name = kNames[i];
     }
@@ -153,6 +158,8 @@ private:
         std::uint64_t looked_ms = 0;
         bool looked = false;
         int drawn = -1;              // -1 unknown, 0 not drawn, 1 drawn (logged on change)
+        std::uint64_t since_ms = 0;  // when it began to show (drawn 1)
+        bool ignored = false;        // shown past kYieldMaxMs: no longer counts until it reads not-shown once
     };
     std::array<Seen, 2> seen_{};
 };
