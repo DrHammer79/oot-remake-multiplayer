@@ -3078,8 +3078,10 @@ public:
                 solo_stamps_.clear();
                 }
             }
-            if (rogue_dev_) {
-                RogueSolo(system, scene);  // Trial of Courage P0: the dev command, solo (no session needed)
+            if (rogue_dev_ && session == nullptr) {
+                // Trial of Courage P0: the dev command, solo (no session needed). Not in a session waiting for its
+                // clock: there the share walk owns the director's enemy list (a rogue-only list would drop its copies).
+                RogueSolo(system, scene);
             }
             return;
         }
