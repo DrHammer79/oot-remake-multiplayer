@@ -247,6 +247,29 @@ Version 4 gives a mod a data channel (issue 250): small values of its own, by ke
 
 The rules: a mod sets only its own player's values and only under its own id, and gets only values of its own id; a player has at most 8 keys per mod and 16 mods with values. Values are state (who wears what, a mode, a score), not a stream: a game sends a changed value at most every quarter second and only the newest value of each key, and the server passes on at most 4 changes a second of a player: past that a key waits its turn and then goes with its newest value (a change undone before its turn is never passed on). `MOD_DATA` is relayed while a player is held (kept out of the host's world because its randomizer seed is not the host's): nothing tells the other players' mods that the sender is held, so never change the world (flags, items, actors) from another player's value. Nothing is sent to anyone outside the session, and nothing is kept after a player leaves. Co-op keeps the mod id `coop` for its own values (the puppet skin, key `skin`). The wire is `MOD_DATA` (492) in [protocol.md](protocol.md), "Mods".
 
+### Text over the world (version 5)
+
+Version 5 lets a code mod put a short text over a point of the world, on one of the game's own "Hey!" balloons: it looks exactly as another player's name tag, alone or in a session. A mod that uses it says `"api": 5` in `mod.json` (an older co-op refuses it cleanly).
+
+- `label_set(api, slot, text, rgb, x, y, z)`: label `slot` (0 to 7, `COOP_MOD_LABEL_SLOTS`) shows `text` (UTF-8, at most 48 bytes, `COOP_MOD_LABEL_MAX_BYTES`; control bytes are dropped) in the colour `rgb` (`0xRRGGBB`), with the bottom centre of the text at the world point `x, y, z` (the game's world units, as an actor's place at `actor + 0x31c`). Setting a slot again replaces it: move a label by setting it again. 1 when kept, also when it cannot show now; 0 when refused (a slot of 8 or more, no text, an empty or too long text, a point that is not finite: one line in the log says why, once).
+- `label_clear(api, slot)` takes it away: 1 when there was one.
+- Any thread. A label is local to this game: nothing is sent. A mod that wants its labels on every player's game sets data channel values (version 4) and each game's copy of the mod sets its own labels.
+
+The rules: the players' name tags always come first; the labels get the balloon parts left (the game has 16, keeps one for its own speech bubbles, and the name tags take up to 15), at most 8 labels in all (every mod together), the nearest first; ties go by load order, then slot. A label is hidden, not dropped, off the picture, behind the camera, over a co-op HUD panel it cannot be moved off, in a menu or the pause menu, in our own event and while the game draws no world (a load); it comes back by itself. A scene change, a warp, a reload and the title drop every label: set them again once your things exist in the new scene. A mod that crashes loses its labels. Each change is one line in the log, at most one a second per label: `coop: mod <id>: label <slot> shown` or `... hidden (<why>)` (off the picture, behind the camera, menu, event, no camera, title or load, over the cap, in the HUD, scene change, cleared, mod off), and `coop: labels: N shown, M over the cap` when either number changes.
+
+```c
+/* F9: "here" in light blue over the place where Link stands; F10: gone. (find_link: hookshot/samples/label-mod) */
+static int key(void *user, uint32_t vk, int down, int repeat) {
+    float at[3];
+    uint64_t link = vk == 0x78 && down && !repeat ? find_link() : 0;
+    if (link != 0 && api->read(link + 0x31c, at, sizeof at)) return api->label_set(api, 0, "here", 0x40C0FF, at[0], at[1], at[2]);
+    if (vk == 0x79 && down && !repeat) return api->label_clear(api, 0);
+    return 0;
+}
+```
+
+A whole sample is in `hookshot/samples/label-mod` (`mod.json` + `label_mod.c`, `"api": 5`; the tests build it as `label_mod.dll`): copy both into `mods\label-mod`, start the game, and F9 puts "label-mod" over the place where Link stands (it finds Link through the game's actor list with `api->read`), F10 takes it away.
+
 The mod never sees an address: the module finds the game's functions itself (the button's decide, the save list's read, the screens' classes). The same entries are meant to carry over to the add-on interface of co-op 1.0, where only the runtime under them changes. On Hookshot the screens come through patch 0030's menu screen hook; no other game patch is needed.
 
 A whole sample is in `hookshot/samples/hello-mod` (`mod.json` + `hello_mod.c`; the tests build it as `hello_mod.dll`): copy both files into `mods\hello-mod`, start the game, and F7 shows its message in the corner.
