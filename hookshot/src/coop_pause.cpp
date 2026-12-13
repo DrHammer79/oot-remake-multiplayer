@@ -1301,19 +1301,27 @@ void TakeAnswer(const std::optional<std::string>& clip) {
     RefreshSession(true);
 }
 
-void Copy(const std::string& text, const char* what) {
+// `shown`: the note's text when it is not the clipboard's (the host's relay line: copied with the join password after
+// it, said bare, as its row shows it); "" the copied text.
+void Copy(const std::string& text, const char* what, const std::string& shown = {}) {
     if (text.empty()) {
         g_menu.SetNote({std::string("No ") + what + " yet."});
         return;
     }
-    CopyThen(text, [text](bool ok) {
+    CopyThen(text, [said = shown.empty() ? text : shown](bool ok) {
 #ifdef _WIN32
-        g_menu.SetNote({ok ? std::string("Copied: ") + text
+        g_menu.SetNote({ok ? std::string("Copied: ") + said
                            : std::string("The clipboard could not be used: write the code down instead.")});
 #else
-        g_menu.SetNote({ok ? std::string("Copied: ") + text : std::string(kCopyFailedWhy)});
+        g_menu.SetNote({ok ? std::string("Copied: ") + said : std::string(kCopyFailedWhy)});
 #endif
     });
+}
+
+// The words for ShareCode's line ("room name", "join code", "invite code").
+const char* ShareWords(const HosCoopStatus& st) {
+    return CoopTitleMenu::HostShareWords(std::string_view(st.relay_room, strnlen(st.relay_room, sizeof st.relay_room)),
+                                         std::string_view(st.relay_code, strnlen(st.relay_code, sizeof st.relay_code)));
 }
 
 // The scan the Character by age rows were last filled from (g_mutex).
@@ -1505,10 +1513,15 @@ void Act(const Request& r) {
             }
         });
         break;
-    case Request::Kind::kCopyInvite:
+    case Request::Kind::kCopyInvite: {
+        // fix-copy-code-wrong-0143: the code the row shows (SessionNow's s.code = ShareCode: the relay's room or join
+        // code first), as the automatic copy and the pause page's row. It took the invite code alone: with a relay
+        // code on the row, another code than the one shown went to the clipboard, every time.
         g_lan_lines.clear();
-        Copy(Status().invite, "invite code");
+        const HosCoopStatus st = Status();
+        Copy(ShareCode(st, true), ShareWords(st), ShareCode(st, false));
         break;
+    }
     case Request::Kind::kCopyAnswer: Copy(Status().answer, "answer code"); break;
     case Request::Kind::kPasteAnswer: PasteAnswer(); break;
     case Request::Kind::kCopyLan: CopyLan(false); break;
@@ -3146,7 +3159,7 @@ void PageCopyNow(PageCopy what) {
     case PageCopy::kCode:
         // (a relay room's name first: friends type it; then the relay's join code, then the invite code)
         text = ShareCode(st, true);   // (a relay line with the join password after it: a friend's paste joins at once)
-        words = st.relay_room[0] != 0 ? "room name" : st.relay_code[0] != 0 ? "join code" : "invite code";
+        words = ShareWords(st);
         break;
     case PageCopy::kAnswer:
         text = st.answer;
