@@ -5,14 +5,14 @@
 // Runner (coop_rogue_effects.h) with exactly one of four blocks out of the game's own things:
 //   make   - the game's own actor made by name at a place (requestCreateActorAsync, main+0x372a70); set_off: its life
 //            set to 0 on its first live frame, so the game runs its own explosion (docs/spawns.md "Item_Bomb")
-//   key    - a named effect / sound key started on our Link's own users (P1a)
-//   scale  - a percent on the Life step's sum of a hit whose attacker is ours (P1a)
+//   key    - a named effect / sound key started on our Link's own users (P1a: coop_rogue_effects_link.h)
+//   scale  - a percent on the Life step's sum of a hit (P1a), or on the Runner's timers / counts (haste, bloom)
 //   vitals - Link's Life / magic records (P1a)
 // Levels change count, cooldown and the hit percent; damage is only ever the game's own hit.
 //
 // Every number here is a CHOICE of the design's appendix (a balance number), never a game value.
-// P0a (build-rogue-p0-effect): ONE live row, bomb_bloom; P0b proves or drops the next make rows; the pick screen,
-// levels from play, upgrades and combos come with their own phases. No emulator code: tests/lichii/rogue_arsenal_test.cpp.
+// P0a (build-rogue-p0-effect): ONE live row, bomb_bloom; P0b proves or drops the next make rows; P1a: the Link-side
+// abilities and the six proven upgrades; the pick screen, levels from play and combos come with their own phases. No emulator code: tests/lichii/rogue_arsenal_test.cpp.
 #pragma once
 
 #include <array>
@@ -48,6 +48,16 @@ struct Row {
     Ages ages = Ages::both;
     bool live = false;        // the Runner may arm it (its proof column has no open N-line)
     std::string_view proof;   // the design's fact numbers
+    // P1a (key / scale / vitals rows; appendix A2 / A3), what each row's level gives besides the columns above:
+    //   nayrus_ward: cooldown_ms the period, amount the ms the ward is up, pct what Link takes while it is up
+    //   fairys_favor: cooldown_ms the period, amount quarter hearts mended
+    //   great_fairys_gift: amount magic given back at a wave (percent of the most), ward_ms a ward that long
+    //   might: pct of our hits on an enemy; fortitude: amount = percent of an enemy's hit Link takes
+    //   haste: amount = every effect timer's cooldown in thousandths; bloom: count = more made actors, amount =
+    //   the make rows' cooldown in thousandths; heart_vessel: amount = hearts; magic_font: amount = percent of the
+    //   most magic back every cooldown_ms
+    Levels amount{};
+    Levels ward_ms{};
 };
 
 // Appendix A2. P0a: bomb_bloom only ("a bomb flower's blast opens at the nearest enemy": MAKE Item_Bomb + set_off,
@@ -56,6 +66,29 @@ inline constexpr std::array kRows{
     Row{"bomb_bloom", "Bomb Bloom", Kind::weapon, kMaxLevel, Block::make, "Item_Bomb", true,
         Levels{5000, 4500, 4000, 3500, 3000}, Levels{1, 1, 2, 2, 3}, Levels{0, 0, 0, 0, 0},
         Levels{100, 125, 125, 150, 175}, {}, {}, Ages::both, true, "facts 1-3"},
+    // P1a (build-rogue-arsenal-p1a): appendix A2 abilities that are Link-side (key + scale + vitals) ...
+    Row{"nayrus_ward", "Nayru's Ward", Kind::ability, kMaxLevel, Block::key, "NayruLove", false,
+        Levels{14000, 13000, 12000, 11000, 10000}, {}, {}, Levels{0, 0, 0, 0, 0}, {}, {}, Ages::both, true,
+        "facts 6-8", Levels{2000, 2500, 3000, 3500, 4000}},
+    Row{"fairys_favor", "Fairy's Favor", Kind::ability, kMaxLevel, Block::vitals, "Healing_HP", false,
+        Levels{12000, 10000, 10000, 8000, 8000}, {}, {}, {}, {}, {}, Ages::both, true, "facts 6, 7, 10",
+        Levels{1, 1, 2, 2, 3}},
+    Row{"great_fairys_gift", "Great Fairy's Gift", Kind::ability, kMaxLevel, Block::vitals, "Healing_MP_Full", false,
+        {}, {}, {}, {}, {}, {}, Ages::both, true, "facts 6, 7, 10", Levels{20, 40, 60, 80, 100},
+        Levels{0, 0, 1000, 1500, 2000}},
+    // ... and appendix A3's six proven upgrades (magnet and swiftness wait on N5: P2).
+    Row{"might", "Goron's Might", Kind::upgrade, kMaxLevel, Block::scale, {}, false, {}, {}, {},
+        Levels{115, 130, 150, 170, 200}, {}, {}, Ages::both, true, "fact 8, N3"},
+    Row{"bloom", "Kokiri Bloom", Kind::upgrade, kMaxLevel, Block::scale, {}, false, {}, Levels{0, 1, 1, 2, 2}, {}, {},
+        {}, {}, Ages::both, true, "facts 1, 5", Levels{1000, 1000, 950, 950, 900}},
+    Row{"haste", "Zora's Haste", Kind::upgrade, kMaxLevel, Block::scale, {}, false, {}, {}, {}, {}, {}, {}, Ages::both,
+        true, "pure rule", Levels{920, 850, 780, 720, 650}},
+    Row{"heart_vessel", "Heart Vessel", Kind::upgrade, kMaxLevel, Block::vitals, {}, false, {}, {}, {}, {}, {}, {},
+        Ages::both, true, "fact 10", Levels{1, 2, 3, 4, 6}},
+    Row{"magic_font", "Magic Font", Kind::upgrade, kMaxLevel, Block::vitals, {}, false,
+        Levels{2000, 2000, 2000, 2000, 2000}, {}, {}, {}, {}, {}, Ages::both, true, "fact 10", Levels{1, 2, 3, 4, 6}},
+    Row{"fortitude", "Hylian Fortitude", Kind::upgrade, kMaxLevel, Block::scale, {}, false, {}, {}, {}, {}, {}, {},
+        Ages::both, true, "fact 8", Levels{90, 80, 70, 62, 55}},
 };
 
 constexpr const Row* Find(std::string_view id) {
@@ -87,8 +120,11 @@ constexpr bool RowOk(const Row& r) {
                                   Find(r.partner_a) == nullptr || Find(r.partner_b) == nullptr)) {
         return false;
     }
-    if (r.block == Block::make && r.thing.empty()) {
+    if ((r.block == Block::make || r.block == Block::key) && r.thing.empty()) {
         return false;
+    }
+    if (r.block != Block::make && r.set_off) {
+        return false;  // (only a made actor is set off)
     }
     for (int l = 1; l <= r.max_level; ++l) {
         const auto i = static_cast<std::size_t>(l - 1);

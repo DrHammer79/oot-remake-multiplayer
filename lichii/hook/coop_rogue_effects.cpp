@@ -44,7 +44,8 @@ std::optional<Fire> Runner::Step(std::uint64_t now_ms, const Hold& hold, std::si
     if (row_ == nullptr || hold.Any()) {
         return std::nullopt;
     }
-    const std::uint32_t cooldown = CoopRogueArsenal::At(*row_, row_->cooldown_ms, level_);
+    const auto cooldown = static_cast<std::uint32_t>(
+        static_cast<std::uint64_t>(CoopRogueArsenal::At(*row_, row_->cooldown_ms, level_)) * cooldown_permille_ / 1000);
     if (last_ && now_ms - *last_ < cooldown) {
         return std::nullopt;
     }
@@ -54,7 +55,7 @@ std::optional<Fire> Runner::Step(std::uint64_t now_ms, const Hold& hold, std::si
     Fire f;
     f.row = row_;
     f.level = level_;
-    f.count = std::min<std::uint32_t>(CoopRogueArsenal::At(*row_, row_->count, level_),
+    f.count = std::min<std::uint32_t>(CoopRogueArsenal::At(*row_, row_->count, level_) + extra_,
                                       static_cast<std::uint32_t>(cap - live));
     f.pct = CoopRogueArsenal::At(*row_, row_->pct, level_);
     last_ = now_ms;
@@ -219,6 +220,10 @@ std::optional<Command> ParseCommand(std::string_view text) {
         c.kind = Command::Kind::show;
         return c;
     }
+    if (w[1] == "wave" && w.size() == 2) {
+        c.kind = Command::Kind::wave;
+        return c;
+    }
     if (w[1] == "off" && w.size() == 2) {
         c.kind = Command::Kind::off;
         return c;
@@ -245,7 +250,7 @@ std::optional<Command> ParseCommand(std::string_view text) {
 }
 
 std::string Usage() {
-    return "rogue (dev): /rogue effect <id> [level 1-5], /rogue effect off; ids: " + [] {
+    return "rogue (dev): /rogue effect <id> [level 1-5], /rogue effect off, /rogue wave; ids: " + [] {
         std::string ids;
         for (const Row& r : CoopRogueArsenal::kRows) {
             if (r.live) ids += (ids.empty() ? "" : ", ") + std::string(r.id);

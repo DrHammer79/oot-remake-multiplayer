@@ -26,6 +26,7 @@
 #include "coop_puppet.h"
 #include "coop_pvp_game.h"
 #include "coop_rogue_effects.h"
+#include "coop_rogue_effects_link_game.h"
 #include "coop_spawn.h"
 #include "coop_svc.h"
 
@@ -263,16 +264,22 @@ std::vector<CoopSpawn::Copy> Wanted(const Calc& c) {
     return out;
 }
 
-std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, std::uint64_t /*result*/,
+std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
                                      std::uint64_t /*now_ms*/) {
-    if (after_call || !g_active.load(std::memory_order_acquire)) {
-        return std::nullopt;  // (no game call of its own: the director makes and sets off the bombs)
+    if (after_call) {
+        // (no game call of the make rows' own: the director makes and sets off the bombs; P1a's looks are the Link
+        // side's calls)
+        return CoopRogueEffectsLinkGame::After(guest, result);
+    }
+    if (!g_active.load(std::memory_order_acquire)) {
+        return std::nullopt;
     }
     Calc& c = TheCalc();
     std::lock_guard lock(c.mutex);
     const std::uint64_t now_ms = SteadyMs();
     const std::uint64_t main = g_main.load(std::memory_order_acquire);
-    if (std::exchange(c.rearm, false)) {
+    const bool rearm = std::exchange(c.rearm, false);
+    if (rearm) {
         // A scene swap (design 4.4): our bombs forgotten (the director deletes what it made), the timer at a full
         // cooldown.
         Hits& h = TheHits();
@@ -320,6 +327,10 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
     }
     Finish(c, now_ms);
     SayHits(c, guest);
+    {  // P1a: Zora's Haste and Kokiri Bloom on the make rows (1000 / 0 while not owned)
+        const CoopRogueEffectsLink::Mods m = CoopRogueEffectsLinkGame::Mods();
+        c.runner.Tune(m.MakePermille(), m.bloom_extra);
+    }
     const std::size_t cap = re::LiveCap(g_players.load(std::memory_order_acquire));
     if (const auto fire = c.runner.Step(now_ms, hold, c.bombs.size(), cap); fire && fire->count != 0) {
         const auto foes = LivingFoes(guest, main);
@@ -355,11 +366,21 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
         CoopSpawn::TheDirector().SetRogue(c.bombs.empty() ? 0 : main, Wanted(c));
         c.listed = !c.bombs.empty();
     }
-    if (!c.runner.On() && c.bombs.empty()) {
-        g_active.store(false, std::memory_order_release);  // (disarmed and the last bomb gone)
+    CoopRogueEffectsLinkGame::Here here;
+    here.main = main;
+    here.link = hold.loading ? 0 : c.link;
+    here.hold = hold;
+    here.rearm = rearm;
+    here.now_ms = now_ms;
+    auto call = CoopRogueEffectsLinkGame::Step(guest, here);
+    if (!c.runner.On() && c.bombs.empty() && !CoopRogueEffectsLinkGame::Busy() && !call) {
+        g_active.store(false, std::memory_order_release);  // (disarmed, the last bomb gone, the Link side done)
     }
-    return std::nullopt;
+    return call;
 }
+
+// The Life step's judgement of P0a's made actors (below LifeStep).
+re::Judged Judge(std::uint64_t life, std::uint64_t by, std::int32_t sum, std::uint64_t link_life);
 
 void UseCaller() {
     static const bool registered = [] {
@@ -394,20 +415,47 @@ std::optional<std::string> OnChat(std::string_view text) {
     Calc& c = TheCalc();
     std::lock_guard lock(c.mutex);
     switch (command->kind) {
-    case re::Command::Kind::show:
+    case re::Command::Kind::show: {
+        std::string armed = CoopRogueEffectsLinkGame::Show();
         if (const auto* row = c.runner.row()) {
-            return "rogue: " + std::string(row->id) + " level " + std::to_string(c.runner.level()) + " armed; " +
-                   re::Usage();
+            armed = std::string(row->id) + " " + std::to_string(c.runner.level()) + (armed.empty() ? "" : ", ") + armed;
         }
-        return "rogue: nothing armed; " + re::Usage();
+        return "rogue: " + (armed.empty() ? std::string("nothing armed") : armed + " armed") + "; " + re::Usage();
+    }
+    case re::Command::Kind::wave:
+        UseCaller();
+        CoopRogueEffectsLinkGame::Wave();
+        g_active.store(true, std::memory_order_release);
+        LOG_INFO(Core, "coop: rogue: wave (dev)");
+        return std::string("rogue: wave");
     case re::Command::Kind::bad:
         return re::Usage();
     case re::Command::Kind::off:
         c.runner.Disarm();
+        CoopRogueEffectsLinkGame::Disarm();  // (a ward up ends, a Heart Vessel's hearts go back, at the next step)
         LOG_INFO(Core, "coop: rogue: effect off");
         return std::string("rogue: effect off");
     case re::Command::Kind::effect:
         break;
+    }
+    if (const re::Row* row = CoopRogueArsenal::Find(command->id);
+        row != nullptr && row->block != CoopRogueArsenal::Block::make) {
+        // P1a: a Link-side row joins what our Link owns (the make row stays armed beside it).
+        switch (CoopRogueEffectsLinkGame::Arm(command->id, command->level)) {
+        case CoopRogueEffectsLinkGame::Armed::ok:
+            break;
+        case CoopRogueEffectsLinkGame::Armed::not_live:
+            return "rogue: " + command->id + " is not proven yet";
+        default:
+            return re::Usage();
+        }
+        UseCaller();
+        g_active.store(true, std::memory_order_release);
+        const std::string line = "rogue: " + command->id + " owned, level " +
+                                 std::to_string(CoopRogueArsenal::ClampLevel(*row, command->level)) + " (owned: " +
+                                 CoopRogueEffectsLinkGame::Show() + ")";
+        LOG_INFO(Core, "coop: {}", line);
+        return line;
     }
     switch (c.runner.Arm(command->id, command->level)) {
     case re::Runner::Armed::unknown:
@@ -430,11 +478,16 @@ std::optional<std::string> OnChat(std::string_view text) {
     return line;
 }
 
+bool Active() {
+    return g_active.load(std::memory_order_acquire);
+}
+
 void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, bool event, bool menu, std::size_t players,
-           std::uint64_t /*now_ms*/) {
+           std::uint64_t /*now_ms*/, std::optional<std::int32_t> magic_most) {
     if (!g_active.load(std::memory_order_acquire)) {
         return;
     }
+    CoopRogueEffectsLinkGame::SetMagicMost(magic_most);
     g_main.store(main_base, std::memory_order_release);
     g_event.store(event, std::memory_order_release);
     g_menu.store(menu, std::memory_order_release);
@@ -455,10 +508,24 @@ std::int32_t LifeStep(std::uint64_t life, std::int32_t sum, const std::function<
     }
     const std::uint64_t by = attacker();
     const std::uint64_t link_life = g_link_life.load(std::memory_order_acquire);
+    const re::Judged j = Judge(life, by, sum, link_life);
+    const bool ours = j.why != re::Judged::Why::not_ours;
+    // P1a: Nayru's Ward and Hylian Fortitude on our Link, Goron's Might on our hits (after the row's own percent).
+    if (life != 0 && life == link_life) {
+        return CoopRogueEffectsLinkGame::OnOurLink(j.sum, by, ours);
+    }
+    return CoopRogueEffectsLinkGame::OnOther(life, j.sum, by, ours);
+}
+
+namespace {
+
+re::Judged Judge(std::uint64_t life, std::uint64_t by, std::int32_t sum, std::uint64_t link_life) {
     Hits& h = TheHits();
     std::lock_guard lock(h.mutex);
     if (h.attribution.Size() == 0 && h.fires.empty()) {
-        return sum;
+        re::Judged none;
+        none.sum = sum;
+        return none;
     }
     const re::Judged j = h.attribution.Judge(life, by, sum, link_life, CoopPvp::On());
     switch (j.why) {
@@ -482,7 +549,9 @@ std::int32_t LifeStep(std::uint64_t life, std::int32_t sum, const std::function<
     case re::Judged::Why::pvp:
         break;
     }
-    return j.sum;
+    return j;
 }
+
+}  // namespace
 
 }  // namespace CoopRogueEffectsGame
