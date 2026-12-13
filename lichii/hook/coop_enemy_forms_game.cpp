@@ -574,7 +574,7 @@ private:
         char at[64];
         std::snprintf(at, sizeof at, "%.1f %.1f %.1f", (*to)[0], (*to)[1], (*to)[2]);
         Say(std::string("place move: ") + who + " put at " + at + " (" + why + ")");
-        drift_settle_ = true;  // fix-form-drift-rest-0144: the body put, not drifting (the DRIFT settle window)
+        drift_busy_ = ef::DriftBusy::place;  // fix-form-drift-rest-0144: the body put (its speed sample spans the jump)
         CoopPuppet::Call c;
         c.function = main + CoopPuppet::addr::kSetMatrix;
         c.x[0] = actor;
@@ -810,7 +810,7 @@ private:
                         " frames between the two forms");
                     kept_hidden_frames_ = 0;
                 }
-                drift_settle_ = true;  // fix-form-drift-rest-0144: a body just made settles (the DRIFT settle window)
+                drift_busy_ = ef::DriftBusy::made;  // fix-form-drift-rest-0144: a body just made (the DRIFT line's "after")
                 if (!started_) {
                     // P4: its first ask is the kind's Appear, this same frame the Anchor hides Link (Begin below).
                     started_ = true;
@@ -1268,7 +1268,7 @@ private:
     static constexpr std::uint64_t kStepMaxMs = 250;
     void BodySpeed(std::uint64_t now_ms) {
         body_speed_ = 0;
-        body_dy_ = 0;
+        body_air_ = false;
         const std::uint64_t dt = prev_body_ms_ && now_ms > *prev_body_ms_ ? now_ms - *prev_body_ms_ : 0;
         speed_real_ = dt >= 1 && dt <= kStepMaxMs;
         if (prev_body_at_) {
@@ -1276,9 +1276,12 @@ private:
             const float step = std::sqrt(dx * dx + dz * dz);
             if (std::isfinite(step) && step <= kStepJumpM) {
                 body_speed_ = speed_real_ ? step * 1000.0f / static_cast<float>(dt) : step * 60.0f;
-                body_dy_ = form_at_[1] - (*prev_body_at_)[1];
+                // fix-form-drift-rest-0144 r2: in the air by the height change against this frame's own step and
+                // time (ef::Drift::Air: steeper than a walkable slope), so a slope slide still counts.
+                body_air_ = ef::Drift::Air(form_at_[1] - (*prev_body_at_)[1], step,
+                                           speed_real_ ? static_cast<float>(dt) / 1000.0f : 1.0f / 60.0f);
             } else {
-                drift_settle_ = true;  // fix-form-drift-rest-0144: a placement, not a drift
+                drift_busy_ = ef::DriftBusy::place;  // fix-form-drift-rest-0144: a placement, not a drift
             }
         }
         prev_body_at_ = form_at_;
@@ -2177,6 +2180,9 @@ private:
         c.x[1] = block_ + kDriveVecAt;
         pending_ = Pending::drive;
         drive_called_last_ = want;
+        if (want.want == fd::Want::stop) {
+            stop_called_ = true;  // (fix-form-drift-rest-0144 r2: the DRIFT line's "stops S/F")
+        }
         return c;
     }
 
@@ -2261,14 +2267,29 @@ private:
         // for kDriftFrames: "form loco: DRIFT", at most 8 a form.
         // design-forms-487 P0 (row 488, read only): the line names what pushes (heading vs facing, Link's offset, the
         // form's masks read back, Link's controller state); a "DRIFT ended" line when it stops (at most 8 each a form).
-        // fix-form-drift-rest-0144: the game's own motion never counts (ef::Drift's settle window: a hit reaction or
-        // Fall / Land in the slot, a move, the stick, a body just made or put, a hop in the air), and the line is cut to
-        // the kit's 300 characters with the deciding fields first (kind, speed, frames, the cause guess).
-        const bool moving = driver_.Playing() || (slot_ && slot_->world);
-        const bool placed = std::exchange(drift_settle_, false);
+        // fix-form-drift-rest-0144: the game's own motion never counts (busy: the stick, a hit reaction or Fall / Land
+        // in the slot, a move, the frame a body is made or put, the air by ef::Drift::Air), and the line is cut to the
+        // kit's 300 characters with the deciding fields first (kind, speed, frames, after what, stops, the cause guess).
+        // Round 2 (review-fix-form-drift-rest-0144): no settle window hides a run; "after B Nf" (the busy kind before
+        // the run and the quiet frames between) and "stops S/F" (our stop call on S of the run's F frames, each read
+        // one frame late: the call goes out after this) say whether it is a move's tail, a swap-in push or a slide.
+        const bool world = slot_ && slot_->world;
+        const ef::DriftBusy made_or_put = std::exchange(drift_busy_, ef::DriftBusy::none);
+        const ef::DriftBusy busy = held                               ? ef::DriftBusy::stick
+                                   : world                            ? ef::DriftBusy::world
+                                   : driver_.Playing()                ? ef::DriftBusy::move
+                                   : made_or_put != ef::DriftBusy::none ? made_or_put
+                                   : body_air_                        ? ef::DriftBusy::air
+                                                                      : ef::DriftBusy::none;
+        const bool stopped = std::exchange(stop_called_, false);
         const bool was_drifting = drift_.said;
         const std::uint64_t run_before = drift_.run;
-        if (drift_.Step(held || moving || placed, body_speed_, body_dy_) && drift_noted_ < 8) {
+        const bool say = drift_.Step(busy, body_speed_);
+        if (drift_.run == 1) {
+            drift_stops_ = 0;
+        }
+        drift_stops_ += drift_.run != 0 && stopped ? 1 : 0;
+        if (say && drift_noted_ < 8) {
             ++drift_noted_;
             const auto off = LinkOff();
             const auto heading = DriftHeadingDeg();
@@ -2276,8 +2297,10 @@ private:
                 ef::GuessDrift(heading, form_facing_, off ? std::optional<float>((*off)[0]) : std::nullopt,
                                off ? std::optional<float>((*off)[1]) : std::nullopt, form_at_[1] - drift_from_[1]);
             std::string line = "form loco: DRIFT " + ShortKind(k.actor) + " " + Fixed(body_speed_) + " m/s" +
-                               (speed_real_ ? "" : " (60/s)") + " " + std::to_string(Drift::kFrames) + "f, guess " +
-                               ef::DriftCauseName(cause) + "; heading " + Deg(heading) + ", facing " +
+                               (speed_real_ ? "" : " (60/s)") + " " + std::to_string(Drift::kFrames) + "f, after " +
+                               ef::DriftBusyName(drift_.after()) + " " + std::to_string(drift_.since()) +
+                               "f, stops " + std::to_string(drift_stops_) + "/" + std::to_string(drift_.run) +
+                               ", guess " + ef::DriftCauseName(cause) + "; heading " + Deg(heading) + ", facing " +
                                Deg(form_facing_) + "; Link " +
                                (off ? Fixed3((*off)[0]) + " m at " + Deg((*off)[1]) : std::string("unread")) +
                                "; stick " + Fixed(p.stick) + (p.no_input ? " (none)" : "") + "; verb " +
@@ -2290,8 +2313,7 @@ private:
             drift_from_ = form_at_;  // (where this run started: the ended line's distance and heading)
         }
         if (was_drifting && !drift_.said) {
-            DriftEnded(held ? "stick" : moving ? "move" : placed ? "place" : ef::Drift::Air(body_dy_) ? "air" : "slow",
-                       run_before);
+            DriftEnded(busy == ef::DriftBusy::none ? "slow" : ef::DriftBusyName(busy), run_before);
         }
         if (drift_.run == 0) {
             rest_asks_ = {};  // design-owner5c-u8 (6): counted per DRIFT run (from its first frame)
@@ -2458,9 +2480,13 @@ private:
     using Drift = ef::Drift;
     Drift drift_;
     int drift_noted_ = 0;
-    // fix-form-drift-rest-0144: a place move or a body step over kStepJumpM this frame (the DRIFT settle window).
-    bool drift_settle_ = false;
-    float body_dy_ = 0;  // the body's height change this frame (m; 0 when not read)
+    // fix-form-drift-rest-0144: a body made, a place move or a body step over kStepJumpM this frame (busy for DRIFT).
+    ef::DriftBusy drift_busy_ = ef::DriftBusy::none;
+    bool body_air_ = false;  // fix-form-drift-rest-0144 r2: the body in the air this frame (ef::Drift::Air)
+    // fix-form-drift-rest-0144 r2: our stop call (slot 0x78, wanted 0) went out since the last NoteLoco; the run's
+    // frames that had one ("stops S/F": S under F = the mover was not held at 0; S = F = the push is outside it).
+    bool stop_called_ = false;
+    std::uint64_t drift_stops_ = 0;
     // design-forms-487 P0 (row 488): the DRIFT lines' readings (log only).
     static constexpr std::size_t kDriftKeep = Drift::kFrames;
     std::deque<std::array<float, 3>> drift_at_;                  // the form's place, the last kDriftKeep + 1 frames

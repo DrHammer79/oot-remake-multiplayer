@@ -687,6 +687,7 @@ std::optional<Move> Driver::Step(const Pad& pad, std::uint64_t frame, std::optio
         ended_ = Ended{now.verb,    now.variant,       frames,           now.seen,           *by,
                        now.command, now.last_frame,    !now.read,        now.done_last,      now.first_not_done,
                        now.clips,   now.asks,          now.carry_refused, HeldBound(now),    now.stepped};
+        end_verb_ = now.verb;  // (fix-form-drift-rest-0144 r2: the stop goes out while the slot still holds it)
         playing_.reset();
         loco_ = 0;  // (the want is asked again now, whatever was asked before the ability)
     }
@@ -743,8 +744,16 @@ std::optional<Move> Driver::Step(const Pad& pad, std::uint64_t frame, std::optio
     in.facing_yaw = pad.body_facing_yaw;
     in.turn_deg = k.turn_deg;
     in.hop_now = k.hop || k.head_off;
+    // fix-form-drift-rest-0144 r2 (review finding 2, the Dinolfos move-cut slide): the frame our runner ends a move
+    // (Playing() false from here) the slot still holds the move's verb, and the Wait asked now takes it only after this
+    // frame's read: no stop went out on that frame, so the move's lunge / root speed stayed on the mover. With the
+    // stick at rest the stop now goes out while the slot holds the ended move's verb too (never a world verb).
+    if (end_verb_ && (want_ != verb::kWait || !slot || slot->world || slot->verb != *end_verb_)) {
+        end_verb_.reset();
+    }
     in.rest_verb = slot && !slot->world &&
-                   (slot->verb == verb::kWait || slot->verb == k.walk || (k.run != 0 && slot->verb == k.run));
+                   (slot->verb == verb::kWait || slot->verb == k.walk || (k.run != 0 && slot->verb == k.run) ||
+                    end_verb_.has_value());
     drive_ = fd::Step(in);
     if (want_ != verb::kWait) {
         auto place = Lead(pad);
