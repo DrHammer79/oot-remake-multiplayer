@@ -53,6 +53,7 @@ Prints what it did, one line each. Exit 0 also when there is nothing to do; 1 wh
 (said why; the game starts anyway and the module says the puppets are off).
 """
 import argparse
+import fnmatch
 import glob
 import hashlib
 import json
@@ -2540,6 +2541,206 @@ def park_menus(root, say=print):
     return moved
 
 
+# fix-screen-rows-no-layout-0143 (row 1098: the game closed ~70 s after a start, SceneLowPriority reading guest 0x58).
+# The game's SeqOneShotLoadScreenByLifetimeGroup makes every UIScreen row of a LifetimeGroup; main+0x43a0e0 asks the
+# row's layout archive for '<BodyLayoutFile>.buil' and uses the answer unchecked, so a row whose layout is in no archive
+# of its ArchiveCategory (the file the game reads: the last mod on that ships it, else the game's own) is a null read at
+# the first load of its group. Co-op's screens (CoopTalk_00, CoopChat_00, CoopFormSwap_00, CoopMenu_00: Resident,
+# Common) have their .buil only in the pack's Common archive, so every door that leaves the winning screens table with
+# our rows and the winning Common without our layouts closes the game: the pack gone or half there while a seed's
+# merged table keeps them, its Common set aside (guard_menus, park_menus, the kit's Move-KitMenuFilesAside) under a
+# seed's merged table, a Common merge that failed in a winner (merge_members) beside rows merged in (merge_rows). So,
+# last, on the files as the game will read them: such a row goes from the winning table (and its name from the layout
+# category table, in step), and comes back at the next start that can make it.
+SCREENS_TABLE_GLOB = "UIScreen.Product.*.rstbl.byml.zs"   # (ui_pack.SCREEN_GLOB, under RSDB)
+SCREENS_KEEP = "_coop-screens"   # the pack's own copy of a file this check took rows out of (put back at each start)
+SCREENS_HEAD = "coop-screens 1"
+SCREENS_OFF = "off"              # (a merge stamp's line after 'out': the file lost rows, merged again at the next start)
+LAYOUT_ARCHIVE = "UI/Layout2Archive/{}.Product.100.Nin_Ounce_NVN2.blarc.zs"   # (pause_menu.COMMON_ARCHIVE for Common)
+COOP_LAYOUT = "Coop"             # co-op's own layouts' names start so (coop_talk, coop_chat, form_swap_ui, coop_menu)
+
+
+def put_back_screens(root, say=print):
+    """The pack's own files the last start's check_screen_rows took rows out of, back (only over the file that check
+    wrote: a pack made since keeps its own). Run before every merge, so each start checks the pack as it shipped."""
+    pack = next((p for n, p in find_mods(root).items() if is_pack(n)), None)
+    keep = os.path.join(pack, SCREENS_KEEP) if pack else None
+    if not keep or not os.path.isdir(keep):
+        return 0
+    back = 0
+    for dirpath, _, fnames in os.walk(keep):
+        for f in fnames:
+            if f.endswith((".txt", ".tmp")):
+                continue
+            kept = os.path.join(dirpath, f)
+            rel = os.path.relpath(kept, keep)
+            target = os.path.join(pack, "romfs", rel)
+            stamp = read_text(kept + ".txt")
+            if os.path.isfile(target) and stamp_names(stamp, file_line(root, target)):
+                replace_settled(kept, target)
+                back += 1
+    shutil.rmtree(keep, ignore_errors=True)
+    return back
+
+
+def _served(order, romfs, rel):
+    """(the mod name or None for the game's own, its path) of the file `rel` the game reads; (None, None) when no copy."""
+    having = [(n, p) for n, p in order if os.path.isfile(os.path.join(p, "romfs", *rel.split("/")))]
+    if having:
+        n, p = having[-1]
+        return n, os.path.join(p, "romfs", *rel.split("/"))
+    game = os.path.join(romfs, *rel.split("/")) if romfs else ""
+    return (None, game) if os.path.isfile(game) else (None, None)
+
+
+def _drop_in_winner(root, codec, win_name, win_path, rel, old_raw, new_plain, keep_name, what, say):
+    """Writes `new_plain` (the winner's file without the rows that cannot load) over the winner's `rel`. The pack's own
+    copy goes to <pack>/SCREENS_KEEP (put_back_screens); a copy a merge wrote (its kept copy under keep_name and a stamp
+    naming the file there now) gets SCREENS_OFF in its stamp, so the next start merges it again from the mod's own.
+    Returns True when written; False (said) for a mod's own file, never edited here."""
+    path = os.path.join(win_path, "romfs", *rel.split("/"))
+    data = codec.pack(new_plain, old_raw)
+    out_line = f"{os.path.relpath(path, root).replace(os.sep, '/')} {len(data)} {fnv64_bytes(data)}"
+    if is_pack(win_name):
+        kept = os.path.join(win_path, SCREENS_KEEP, *rel.split("/"))
+        os.makedirs(os.path.dirname(kept), exist_ok=True)
+        if not os.path.isfile(kept):
+            shutil.copyfile(path, kept + ".tmp")
+            replace_settled(kept + ".tmp", kept)
+        write_atomic(kept + ".txt", f"{SCREENS_HEAD}\nout {out_line}\n".encode("utf-8"))
+        write_atomic(path, data)
+        return True
+    stamp_path = os.path.join(win_path, keep_name, *rel.split("/")[1 if keep_name == ROWS_KEEP else 0:]) + ".txt"
+    old = read_text(stamp_path)
+    if not (os.path.isfile(stamp_path[:-4]) and stamp_names(old, file_line(root, path))):
+        say(f"Screens: {win_name}'s {rel} has {what}, which the game cannot make (their layout is in no archive it "
+            f"reads): the game can close when it loads them. Not changed (that mod's own file); turn it off or move it "
+            f"under the co-op puppet pack.")
+        return False
+    lines = old.split("\n")
+    rest = [l for l in lines[2:] if not l.startswith(SCREENS_OFF + " ")]
+    write_atomic(stamp_path, "\n".join(lines[:1] + ["out " + out_line, f"{SCREENS_OFF} {what}"] + rest).encode("utf-8"))
+    write_atomic(path, data)
+    return True
+
+
+def check_screen_rows(root, romfs, say=print, union=None):
+    """See the note above. Returns 1 when a row the game cannot make stays in the table it reads (or the check could
+    not run), else 0. Never raises. union: the game reads an archive as every enabled copy's members together
+    (Longshot 4, --profile: the lowest mod's member where two ship one), not the last mod's whole file; None: as
+    this run's mods folder is."""
+    if union is None:
+        union = _profile["dir"] is not None
+    try:
+        return _check_screen_rows(root, romfs, say, union)
+    except Exception as e:   # (a file it could not read: said; the merge's other steps stand)
+        say(f"Screens: the co-op screens could not be checked against their layouts ({type(e).__name__}: {e}).")
+        return 1
+
+
+def _check_screen_rows(root, romfs, say, union):
+    order = load_order(root)
+    codec = Codec(romfs)
+    names = {}   # (archive rel: its members' names, or None when the game reads no copy of it)
+
+    def members(cat):
+        rel = LAYOUT_ARCHIVE.format(cat)
+        if rel not in names:
+            if union:
+                game = os.path.join(romfs, *rel.split("/")) if romfs else ""
+                paths = [os.path.join(p, "romfs", *rel.split("/")) for _, p in order] + [game]
+                paths = [p for p in paths if p and os.path.isfile(p)]
+            else:
+                paths = [p for p in [_served(order, romfs, rel)[1]] if p]
+            names[rel] = None if not paths else set()
+            for path in paths:
+                with open(path, "rb") as f:
+                    names[rel] |= set(sarc.read(codec.unpack(f.read())))
+        return names[rel]
+
+    def loads(layout, cats):
+        """True / False, or None when it cannot tell (a category whose archive is nowhere to read: the game's own)."""
+        found = [members(c) for c in cats if isinstance(c, str) and c]
+        if any(m is not None and layout + ".buil" in m for m in found):
+            return True
+        return False if all(m is not None for m in found) or layout.startswith(COOP_LAYOUT) else None
+
+    failed = 0
+    off_layouts = set()
+    for fname in sorted({f for _, p in order for f in rsdb_tables_of(p) if fnmatch.fnmatch(f, SCREENS_TABLE_GLOB)}):
+        rel = "/".join(("RSDB", fname))
+        win_name, path = _served(order, romfs, rel)
+        if win_name is None:
+            continue
+        with open(path, "rb") as f:
+            raw = f.read()
+        rows = rows_of(codec.unpack(raw))
+        game = os.path.join(romfs, "RSDB", fname) if romfs else ""
+        games = None
+        if os.path.isfile(game):
+            with open(game, "rb") as f:
+                games = {row_id(r) for r in rows_of(codec.unpack(f.read()))}
+        off = []
+        for r in rows:
+            layout = r.get("BodyLayoutFile") if isinstance(r, dict) else None
+            cats = r.get("ArchiveCategory") if isinstance(r, dict) else None
+            if not isinstance(layout, str) or not layout or not isinstance(cats, list) or not cats:
+                continue
+            if not (layout.startswith(COOP_LAYOUT) or (games is not None and row_id(r) not in games)):
+                continue   # (the game's own rows: their layouts are the game's)
+            if loads(layout, cats) is False:
+                off.append(r)
+        if not off:
+            continue
+        win_path = dict(order)[win_name]
+        what = "screens " + ", ".join(sorted(str(row_id(r)) for r in off))
+        kept = [r for r in rows if not any(r is o for o in off)]
+        if _drop_in_winner(root, codec, win_name, win_path, rel, raw, byml.dumps(kept), ROWS_KEEP, what, say):
+            off_layouts |= {r["BodyLayoutFile"] for r in off}
+            shown = "the co-op puppet pack" if is_pack(win_name) else win_name
+            say(f"Screens: {', '.join(sorted(str(row_id(r)) for r in off))} off this start: their layouts are in no "
+                f"archive the game reads ({shown}'s RSDB/{fname} named them; the co-op puppet pack's Common archive is "
+                f"set aside, gone or not merged). Chat shows on the banner meanwhile; the next start that can load them "
+                f"brings them back.")
+            if not is_pack(win_name):
+                _mark_table(root, win_path, fname)
+        else:
+            failed = 1
+    # The layout category table in step: a co-op layout it lists under a category whose archive lacks it goes too.
+    cat_name, cat_path = _served(order, romfs, CATEGORY_FILE)
+    if cat_name is not None:
+        with open(cat_path, "rb") as f:
+            raw = f.read()
+        cat = byml.loads(codec.unpack(raw))
+        gone = []
+        if isinstance(cat, dict):
+            for c, listed in cat.items():
+                if not isinstance(listed, list):
+                    continue
+                bad = [n for n in listed if isinstance(n, str) and (n in off_layouts or n.startswith(COOP_LAYOUT))
+                       and loads(n, [c]) is False]
+                if bad:
+                    cat[c] = [n for n in listed if n not in bad]
+                    gone += [f"{n} ({c})" for n in bad]
+        if gone and _drop_in_winner(root, codec, cat_name, dict(order)[cat_name], CATEGORY_FILE, raw, byml.dumps(cat),
+                                    MEMBERS_KEEP, "layouts " + ", ".join(gone), say):
+            say(f"Screens: {', '.join(gone)} out of the layout category table this start (in no archive the game "
+                f"reads).")
+    return failed
+
+
+def _mark_table(root, win_path, fname):
+    """coop-rows.txt's line for `fname` names the table's bytes now (coop_rando RowsNotMergedWhy reads it)."""
+    mark = os.path.join(win_path, ROWS_MARK)
+    text = read_text(mark)
+    if text is None:
+        return
+    h = fnv64(os.path.join(win_path, *RSDB, fname))[0]
+    lines = [(" ".join(w[:2] + [h] + w[3:]) if w[:2] == ["table", fname] and len(w) >= 4 else l)
+             for l in text.split("\n") for w in [l.split(" ")]]
+    write_atomic(mark, "\n".join(lines).encode("utf-8"))
+
+
 START_MERGE_CUT = 600.0   # the game's limit for the whole start merge (hookshot/src/hos_coop_mods.h
                           # HOS_COOP_MODS_START_MERGE_MS; 180 before fix-rc-menu-tabs-0141): then it is ended, the game starts
 LOCK_WAIT = START_MERGE_CUT - 120   # seconds a start waits for another start's merge of the same mods folder: a start
@@ -3492,6 +3693,7 @@ def undo(root, say=print):
     """Puts each kept original back, but only over the table the merge wrote: a new seed put into the folder since
     keeps its own table (the kept one is the old seed's). The kept folder and the mark go either way."""
     n = 0
+    put_back_screens(root, say)   # (check_screen_rows: the pack's own screens table and layout list)
     if os.path.isfile(os.path.join(root, ONE_TIME_FILE)):   # (one_time_keys: written again at the next start)
         os.remove(os.path.join(root, ONE_TIME_FILE))
     if os.path.isfile(os.path.join(root, OTHER_ACTORS_FILE)):   # (other_actor_fit: read again at the next start)
@@ -3837,6 +4039,11 @@ def _main(a):
         park_own_copies(a.mods)
     except OSError as e:   # (a folder it could not list)
         print(f"Mods: copies of the co-op puppet pack not looked for ({type(e).__name__}: {e}).")
+    # (fix-screen-rows-no-layout-0143: the pack's own screens table as it shipped, before any step reads it)
+    try:
+        put_back_screens(a.mods)
+    except OSError as e:
+        print(f"Screens: the co-op puppet pack's own screens table could not be put back ({type(e).__name__}: {e}).")
     # (fix-native-tabs-cs: a .nup, given or the profile's game, read as the game's RomFS; a folder given stays as it is)
     game = a.romfs or (profile_game(_profile["dir"]) if _profile["dir"] is not None else "")
     if game and (not a.romfs or os.path.isfile(game)):
@@ -3888,18 +4095,24 @@ def _main(a):
             failed += members_failed + step("Size tables: not merged", lambda: merge_mods(a.mods, a.romfs, fit=fit), 1)
         if broke:   # (a step that could not finish cannot say whether the table holds the menu files' sizes)
             park_menus(a.mods)
+            check_screen_rows(a.mods, a.romfs)
             return 1
         # Last, on the tables as the game will read them: the pack's menu files only where they can load.
         menus_failed = guard_menus(a.mods, a.romfs, put_back=not a.in_game)
+        # (then every screen row against the layouts the game will read: fix-screen-rows-no-layout-0143; said, not
+        # counted: no table the puppets need depends on it)
+        check_screen_rows(a.mods, a.romfs)
         return 1 if (won or failed or rows_failed or menus_failed or once_failed) else 0
     except SystemExit:  # (zs._zstd: no zstandard package)
         print("Size tables: not merged (this Python has no zstandard package): with a mod that has its own size "
               "table, the other players can't be shown.")
         park_menus(a.mods)
+        check_screen_rows(a.mods, a.romfs)
         return 1
     except Exception as e:  # (a file the merge could not read: the menus must not be left unchecked)
         print(f"Size tables: not merged ({type(e).__name__}: {e}).")
         park_menus(a.mods)
+        check_screen_rows(a.mods, a.romfs)
         return 1
 
 
