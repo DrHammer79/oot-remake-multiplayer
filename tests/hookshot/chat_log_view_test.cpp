@@ -360,6 +360,10 @@ TEST_CASE("chat log P4: the open box shows the newest 8 rows over the backing, t
     const auto [none, none_box] = cl::PlanBox({}, 0, true);
     CHECK(none.empty());
     CHECK(none_box.backing);
+    // The read view with no history: nothing at all (H in solo or a quiet session shows no empty panel).
+    const auto [none_read, none_read_box] = cl::PlanBox({}, 0, false);
+    CHECK(none_read.empty());
+    CHECK(none_read_box == cl::Box{});
 }
 
 TEST_CASE("chat log P4: a long line is whole in the open box (no ...), notices and private lines listed") {
