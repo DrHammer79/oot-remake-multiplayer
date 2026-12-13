@@ -683,6 +683,16 @@ public:
             LOG_ERROR(Core, "coop: {}; flags are not shared", flag_error);
         }
         sharing_ = session.shared.has_value();
+        // fix-chest-item-not-shared-0143: every way this session starts with items not shared is said in the chat,
+        // not only in the log (a player saw a chest's sword stay in one game and could not tell why).
+        if (!flag_error.empty()) {
+            Notice("Items and progress are not shared in this session: the shared flags file could not be read (" +
+                   flag_error + "). Fix or remove LICHII_COOP_FLAGS in coop-options.ini, then join again.");
+        } else if (EnvString("LICHII_COOP_ITEMS") == "0") {
+            Notice(sharing_ ? "Items are not shared in this session: LICHII_COOP_ITEMS=0 is set in coop-options.ini."
+                            : "Items and progress are not shared in this session: LICHII_COOP_ITEMS=0 is set in "
+                              "coop-options.ini.");
+        }
         // One-time pickups (docs/items.md): keys the object walk notes are
         // shared as they are seen, and another game's taken key is taken here
         // too. LICHII_COOP_PICKUPS=0 turns both off.
@@ -693,6 +703,7 @@ public:
         // presents (high refresh presents up to 165 a second).
         session.clock = [] { return CoopEvery::NowUs(); };
         pickups_given_ = 0;
+        sword_mended_ = false;  // fix-chest-item-not-shared-0143: a new session may equip a shared sword once
         gold_local_ = false;  // a new session's watcher shares them until the mode says not
         race_loaded_.clear();  // row 63: our race is kept only once the race save is loaded
         race_read_at_ = 0;
@@ -803,6 +814,27 @@ public:
                 holder == 0 || !guest.Read(holder + oc::kHolderEquipment, &equipment, sizeof equipment) ||
                 equipment == 0) {
                 ocarina_equip_.not_now();
+                return std::nullopt;
+            }
+            CoopPuppet::Call c;
+            c.function = base_ + oc::kEquipFromGameData;
+            c.x[0] = equipment;
+            c.x[1] = *slot;
+            return c;
+        });
+        // fix-chest-item-not-shared-0143: the same for another player's Kokiri Sword (slot 0), after MendSword wrote
+        // PlayerStatus.EquipWeapon.
+        CoopSvc::AddCaller(CoopCallerOrders::kSwordEquip, [this](CoopPuppet::Guest& guest, bool after_call,
+                                      std::uint64_t, std::uint64_t) -> std::optional<CoopPuppet::Call> {
+            namespace oc = coop::host::ocarina;
+            const auto slot = sword_equip_.step(after_call);
+            if (!slot) return std::nullopt;
+            const auto actor = CoopObjects::OurLinkActor();
+            std::uint64_t holder = 0, equipment = 0;
+            if (!actor || base_ == 0 || !guest.Read(*actor + oc::kActorEquipment, &holder, sizeof holder) ||
+                holder == 0 || !guest.Read(holder + oc::kHolderEquipment, &equipment, sizeof equipment) ||
+                equipment == 0) {
+                sword_equip_.not_now();
                 return std::nullopt;
             }
             CoopPuppet::Call c;
@@ -1141,6 +1173,9 @@ public:
                     // Issue 190: a shared ocarina is equipped too, or D-pad
                     // Left takes nothing out.
                     MendOcarina(*memory, reading && reading->event_running.value_or(false));
+                    // fix-chest-item-not-shared-0143: another player's Kokiri Sword, equipped (child only).
+                    MendSword(*memory, reading && reading->event_running.value_or(false),
+                              reading ? reading->age : std::nullopt);
                     // Row 294: Epona registered by co-op in this area, asked of the game's horse manager once she
                     // reads in the live list, outside events, menus and loads, while our Link is an adult.
                     FollowHorseCall(*memory, reading && reading->event_running.value_or(true),
@@ -4598,17 +4633,7 @@ private:
         // Row 103: and once per stay of our Link while one is held, also when its flags needed no write here (a save
         // an earlier mend wrote, the join snapshot, the host's file).
         ocarina_equip_.link(true, coop::host::ocarina_held(fairy, time, *current));
-        std::uint8_t status = 0;
-        if (session_) {
-            session_->with_client([&](coop::net::Client& c) {
-                if (const auto* me = c.find_player(c.player_number())) status = me->status.value_or(0);
-                return 0;
-            });
-        }
-        const bool busy =
-            in_event || menu_world_runs_ ||   // (row 299: a menu with the world running sends no in_menu)
-            (status & (coop::protocol::status::paused | coop::protocol::status::in_menu |
-                       coop::protocol::status::loading)) != 0;
+        const bool busy = EquipBusy(in_event);
         ocarina_equip_.arm(*current, CoopObjects::OurLinkActor().has_value(), busy);
         const auto want = coop::host::ocarina_equip_mend(flags.get_int(oc::kFairy).value_or(0),
                                                          flags.get_int(oc::kTime).value_or(0), *current);
@@ -4624,6 +4649,53 @@ private:
         }
     }
     bool ocarina_mend_failed_logged_ = false;
+
+    // Rows 93/103: an equip of ours is never asked in an event, a menu, the pause or a load.
+    bool EquipBusy(bool in_event) {
+        std::uint8_t status = 0;
+        if (session_) {
+            session_->with_client([&](coop::net::Client& c) {
+                if (const auto* me = c.find_player(c.player_number())) status = me->status.value_or(0);
+                return 0;
+            });
+        }
+        return in_event || menu_world_runs_ ||   // (row 299: a menu with the world running sends no in_menu)
+               (status & (coop::protocol::status::paused | coop::protocol::status::in_menu |
+                          coop::protocol::status::loading)) != 0;
+    }
+
+    // fix-chest-item-not-shared-0143 (coop::host::sword): another player's Kokiri Sword reached our pouch, but its
+    // get scene, which equips it, is each game's own, so a child Link here had nothing on the attack button. Equipped
+    // as that scene does: the name through the game's String64 push (the saved copy too), then the game's own equip
+    // from its flags (slot 0, sword_equip_ on the calc thread). Child only, nothing equipped, never in an event,
+    // menu, pause or load (our own chest's scene equips it itself), once a session.
+    void MendSword(EmulatorMemory& memory, bool in_event, std::optional<coop::protocol::Age> age) {
+        namespace sw = coop::host::sword;
+        for (const auto& line : sword_equip_.take_notes()) {
+            LOG_INFO(Core, "coop: items: {}", line);
+        }
+        coop::host::GameFlags flags(memory);
+        const auto current = flags.get_string64(sw::kEquip);
+        if (!current) return;
+        const bool busy = EquipBusy(in_event);
+        const bool link = CoopObjects::OurLinkActor().has_value();
+        sword_equip_.arm(*current, link, busy);
+        if (sword_mended_ || busy || !link) return;
+        const std::optional<bool> child =
+            age ? std::optional<bool>(*age == coop::protocol::Age::child) : std::nullopt;
+        const auto want = coop::host::sword_equip_mend(child, flags.get_int(sw::kKokiri).value_or(0), *current);
+        if (!want) return;
+        sword_mended_ = true;
+        if (coop::host::GameFlags::set_string64(memory, sw::kEquip, *want)) {
+            sword_equip_.want(*want);
+            LOG_INFO(Core, "coop: items: weapon '' -> '{}': the held sword came from another player (its get scene, "
+                           "which equips it, played in their game)", *want);
+        } else {
+            LOG_WARNING(Core, "coop: items: could not equip the held sword '{}'", *want);
+        }
+    }
+    coop::host::OcarinaEquip sword_equip_{std::vector<std::uint32_t>{coop::host::sword::kEquipSlot}, "sword"};
+    bool sword_mended_ = false;  // once a session (a sword taken off by hand stays off)
     std::string horse_probe_scene_;  // U14: the area the horse manager was last read in
     coop::host::OcarinaEquip ocarina_equip_;  // rows 93/103: the game's own equip of a shared ocarina
 
