@@ -437,6 +437,35 @@ TEST_CASE("hookshot: perceived puppets only where null reads can give 0 (issue 1
     CHECK_FALSE(Armable("", Mb::Other));
 }
 
+// Row 1113 (patches-v4 0057): the exe arms the first MB at the game's start, with 0035's draw job guard, so the
+// module's first Arm (a puppet or a form) meets it committed: "mapped already", armed, nothing refused.
+TEST_CASE("hookshot: a first MB the exe armed at the start counts as armed, no puppet or form refused (row 1113)") {
+    using CoopNullPage::Armable;
+    using CoopNullPage::Mb;
+    CHECK(Armable("", Mb::Committed));  // the default (no HOS_COOP_NULL_READS) with 0057's page
+    CHECK_FALSE(Armable("0", Mb::Committed));  // the switch still asks for the faults
+    CHECK_FALSE(CoopHookshot::RefuseUnarmed("CoopPuppet_Child_Green", Armable("", Mb::Committed), ""));
+    CHECK_FALSE(CoopHookshot::RefuseUnarmed("CoopForm_Dinolfos", Armable("", Mb::Committed), ""));
+    // Arm's committed branch maps nothing more and adds no second handler: the exe's handler counts the reads
+    const std::string src = ReadFile(kRepo / "hookshot" / "src" / "coop_null_page.cpp");
+    const auto committed = src.find("} else if (mb == Mb::Committed) {");
+    const auto next = src.find("} else if (mb == Mb::Other) {");
+    REQUIRE(committed != std::string::npos);
+    REQUIRE(next != std::string::npos);
+    const std::string branch = src.substr(committed, next - committed);
+    CHECK(branch.find("VirtualAlloc") == std::string::npos);
+    CHECK(branch.find("AddVectoredExceptionHandler") == std::string::npos);
+    CHECK(src.find("done = Armable(null_reads_env, mb);") != std::string::npos);
+    // 0057 arms it from the command buffer procs' hand-out (0035's guard), Windows only, the switch kept
+    const std::string p = ReadFile(kRepo / "hookshot" / "patches-v4" / "0057-coop-v4-drawjob-null-page.patch");
+    CHECK(p.find("+    if (f && !strncmp(f->name, \"nvnCommandBuffer\", 16)) {") != std::string::npos);
+    CHECK(p.find("+        hos_coop_null_page(\"for the draw job guard (row 502)\");") != std::string::npos);
+    CHECK(p.find("+#ifdef _WIN32") != std::string::npos);
+    CHECK(p.find("HOS_COOP_NULL_READS=0") != std::string::npos);
+    CHECK(p.find("+    hos_coop_null_page(\"for a puppet\");") != std::string::npos);
+    CHECK(p.find("coop: draw slots: %s (taken") != std::string::npos);  // the H1/H2 verdict first
+}
+
 TEST_CASE("hookshot: the null page is armed before the first puppet create reaches the game (issue 150)") {
     const std::string src = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
     const auto arm = src.find("if (ArmNullPage(actor)) return false;");  // (row 469: a refusal then holds the bodies)
