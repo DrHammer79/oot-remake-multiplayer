@@ -162,6 +162,8 @@ for ($d = Split-Path -Parent ([System.IO.Path]::GetFullPath($HookshotDll)); $d; 
 $fmtRoots += $BuildDir
 $fmtLicense = Find-KitDepLicense $fmtRoots 'fmt'
 if (-not $fmtLicense) { throw "fmt's LICENSE not found in the fmt source of the build that made $HookshotDll ($(Get-KitDepSource $fmtRoots[0] 'fmt'))." }
+$speexLicense = Find-KitDepLicense $fmtRoots 'speexdsp' 'COPYING*'   # (the echo cancel, built into the module as fmt is)
+if (-not $speexLicense) { throw "SpeexDSP's COPYING not found in the SpeexDSP source of the build that made $HookshotDll ($(Get-KitDepSource $fmtRoots[0] 'speexdsp'))." }
 $enetLicense = Find-KitDepLicense @($BuildDir) 'enet'
 if (-not $enetLicense) { throw "ENet's LICENSE not found in the ENet source of $BuildDir ($(Get-KitDepSource $BuildDir 'enet'))." }
 
@@ -262,6 +264,7 @@ Copy-Item (Join-Path $repo 'LICENSE') (Join-Path $lic 'oot-remake-multiplayer-GP
 Copy-Text (Join-Path $repo 'THIRD_PARTY_NOTICES.md') (Join-Path $lic 'THIRD_PARTY_NOTICES.md')
 Copy-Item $enetLicense (Join-Path $lic 'ENet-MIT.txt')
 Copy-Item -LiteralPath $fmtLicense (Join-Path $lic 'fmt-MIT.txt')
+Copy-Item -LiteralPath $speexLicense (Join-Path $lic 'speexdsp-BSD.txt')
 
 $commit = Invoke-Git $repo rev-parse HEAD
 [System.IO.File]::WriteAllLines((Join-Path $lic 'SOURCE.txt'), [string[]]@(

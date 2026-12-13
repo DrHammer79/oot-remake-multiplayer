@@ -1455,9 +1455,10 @@ rm -f "$D/game/longshot_log.txt" "$D"/game/longshot_log.[1-4].txt "$D/logs/game-
 # --- The real make_kit_linux.sh: its MANIFEST.txt lists only files that are in the kit (Linux only: ELF stand-ins) ---
 if [[ $(uname -s) == Linux ]]; then
     mk=$tmp/mk
-    mkdir -p "$mk/build/_deps/enet-src" "$mk/build/_deps/fmt-src"
+    mkdir -p "$mk/build/_deps/enet-src" "$mk/build/_deps/fmt-src" "$mk/build/_deps/speexdsp-src"
     echo MIT >"$mk/build/_deps/enet-src/LICENSE"
     echo MIT >"$mk/build/_deps/fmt-src/LICENSE"
+    echo BSD >"$mk/build/_deps/speexdsp-src/COPYING"
     so=$(ls /lib/x86_64-linux-gnu/libc.so.6 /usr/lib/x86_64-linux-gnu/libm.so.6 2>/dev/null | head -n1)
     cp "$so" "$mk/hookshot_coop.so"
     cp "$(command -v ls)" "$mk/coop_server"
