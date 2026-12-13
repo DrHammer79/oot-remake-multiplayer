@@ -360,6 +360,81 @@ std::vector<std::string> GivenLog::Due(std::uint64_t now_us) {
     return out;
 }
 
+void Share::Reset() {
+    inbox_.Reset();
+    reset_.store(true);
+}
+
+bool Share::Receive(const proto::PickupShare& m, std::uint8_t our_number, bool in_force, std::uint64_t now_us) {
+    return inbox_.Receive(m, our_number, in_force, now_us);
+}
+
+void Share::Off() {
+    if (inbox_.held() != 0) inbox_.Reset();
+}
+
+Share::Out Share::Frame(coop::host::FlagStore& game, coop::host::FlagStore& give, const std::vector<Taken>& taken,
+                        const Own& own, std::uint64_t now_us,
+                        const std::function<std::optional<std::int32_t>()>& rupees_live) {
+    Out out;
+    if (reset_.exchange(false)) {
+        outbox_.Reset(NewEpoch());
+        confirm_.Reset();
+        given_log_ = GivenLog{};
+        last_us_ = 0;
+        rupee_expect_.reset();
+        rupee_checked_ = false;
+    }
+    now_us = std::max(now_us, last_us_);  // (the server time can step back; the waits subtract times)
+    last_us_ = now_us;
+
+    // The taker: our own pickups, each confirmed by our own count (design 4.4 "Confirm rule").
+    confirm_.Sample(now_us, Read(game));
+    for (const Taken& t : taken) {
+        const auto pickup = Lookup(t.name);
+        if (!pickup) continue;  // not a shared kind (a fairy, the silver rupee, ...)
+        if (!confirm_.Confirmed(pickup->kind, t.seen_us)) {
+            out.log.push_back("coop: pickup share: " + t.name + " picked up here not confirmed (our " +
+                              std::string(Name(pickup->kind)) + " count did not rise): not shared");
+            continue;
+        }
+        outbox_.Add(pickup->kind, pickup->amount, confirm_.GainSince(pickup->kind, t.seen_us).value_or(0));
+    }
+    for (const Outbox::Sent& sent : outbox_.Due(now_us)) {
+        out.send.push_back(sent.message);
+        out.log.push_back(SentLine(sent));
+    }
+
+    // The others' pickups: given up to our own bags.
+    const auto rupees_before = ReadInt(game, FlagsOf(Kind::rupee).value);
+    std::int32_t rupees_given = 0;
+    for (const Given& g : inbox_.Apply(give, own, now_us)) {
+        if (!g.dropped.empty()) {
+            out.log.push_back(DroppedLine(g));
+            continue;
+        }
+        given_log_.Add(g);
+        if (g.kind == Kind::rupee) rupees_given += g.given;
+    }
+    for (auto& line : given_log_.Due(now_us)) out.log.push_back(std::move(line));
+
+    // N2: a live write of our wallet holds (it is not put back by the game as MP's flag was).
+    if (rupee_expect_ && --rupee_frames_ <= 0) {
+        const auto live = rupees_live ? rupees_live() : std::nullopt;
+        out.log.push_back(live && *live >= *rupee_expect_
+                              ? "coop: pickup share: rupees held (" + std::to_string(*live) + ")"
+                              : "coop: pickup share: rupees did NOT hold (wrote " + std::to_string(*rupee_expect_) +
+                                    ", the game has " + (live ? std::to_string(*live) : std::string("none")) + ")");
+        rupee_expect_.reset();
+        rupee_checked_ = true;
+    }
+    if (rupees_given > 0 && rupees_before && !rupee_checked_ && !rupee_expect_) {
+        rupee_expect_ = *rupees_before + rupees_given;
+        rupee_frames_ = kRupeeCheckFrames;
+    }
+    return out;
+}
+
 std::string DroppedLine(const Given& g) {
     return "coop: pickup share: " + std::string(Name(g.kind)) + " x" + std::to_string(g.amount) + " from player " +
            std::to_string(g.from) + " dropped (" + std::string(g.dropped) + ")";

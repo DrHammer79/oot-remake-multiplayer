@@ -15,13 +15,15 @@
 // "pickups", value "shared" or "own"; the server keeps it for late joiners, and a host after a migration sends the
 // setting in force. No entry (an older host): own. Race mode and Heroes vs Villains force it off (InForce).
 //
-// This file is the rule and the pure logic (P1): no emulator code. The frame step and the sources (the drop sync's
-// own pickups) are coop_hook.cpp's (P2).
+// This file is the rule and the pure logic: no emulator code. P2: Share, the frame step (the sources are the drop
+// sync's own pickups, CoopDrops::TakePicked; coop_hook.cpp gives it the game's store and sends what it returns).
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -207,5 +209,51 @@ private:
 };
 // "coop: pickup share: rupee x5 from player 2 dropped (no Link for 30 s)".
 std::string DroppedLine(const Given& g);
+
+// --- The frame step (P2) ---
+
+// A drop our own Link picked up (CoopDrops::Sync::Picked): the drop actor's name and the last time it was seen lying.
+struct Taken {
+    std::string name;
+    std::uint64_t seen_us = 0;
+};
+
+// One per game: the taker's confirm + outbox and the receiver's inbox, with the logs. Only ever run in a session with
+// the rule in force (InForce); not shared = Frame never called = nothing read, sent or written.
+class Share {
+public:
+    // N2 (design 2): after the first rupee gain given per connection, our wallet's live value (not a queued write) is
+    // read this many frames later: "rupees held" or "did NOT hold".
+    static constexpr int kRupeeCheckFrames = 10;
+
+    // Network thread: another player's PICKUP_SHARE.
+    bool Receive(const coop::protocol::PickupShare& m, std::uint8_t our_number, bool in_force, std::uint64_t now_us);
+    // Any thread: a new connection (welcomed) or the session's end. Nothing held; the next Frame takes a new epoch.
+    void Reset();
+
+    struct Out {
+        std::vector<coop::protocol::PickupShare> send;  // the session channel, as DROP_TAKE
+        std::vector<std::string> log;
+    };
+    // Game thread, once per frame while the rule is in force. `game`: the game's store (our counts); `give`: where gains
+    // are written (the hook: a LinkBackedFlags over `game`, so Life and MP reach Link). `taken`: our Link's pickups
+    // since the last frame. `rupees_live`: our wallet's applied value (N2's read-back; called only while it waits).
+    Out Frame(coop::host::FlagStore& game, coop::host::FlagStore& give, const std::vector<Taken>& taken, const Own& own,
+              std::uint64_t now_us, const std::function<std::optional<std::int32_t>()>& rupees_live = {});
+    // Game thread, a frame with the rule not in force (race mode or Heroes vs Villains came on): gains still held
+    // are dropped, nothing is given.
+    void Off();
+
+private:
+    std::atomic<bool> reset_{true};  // (the first Frame takes an epoch too)
+    Confirm confirm_;
+    Outbox outbox_;
+    Inbox inbox_;
+    GivenLog given_log_;
+    std::uint64_t last_us_ = 0;
+    std::optional<std::int32_t> rupee_expect_;
+    int rupee_frames_ = 0;
+    bool rupee_checked_ = false;
+};
 
 }  // namespace CoopPickupShare
