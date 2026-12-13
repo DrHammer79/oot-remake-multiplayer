@@ -164,7 +164,7 @@
 #include "coop_life_gauge.h"
 #include "coop_time.h"
 #include "coop_time_sync.h"  // pause-run-v2 phase 3: CoopTime::ClockMayStand
-#include "coop_pickup_share.h"  // design-shared-pickups-0143: the item pickup rule's log line
+#include "coop_pickup_share.h"  // design-shared-pickups-0143: the item pickup rule and its frame step
 #include "coop_pause_world_mode.h"  // pause-run-v2 phase 3: the host's "World runs" in force (InForce)
 #include "coop_testinput.h"
 #include "coop_background_scan.h"
@@ -1005,6 +1005,14 @@ public:
         CoopObjects::OnEvent(event);
         CoopSpawn::OnEvent(event);
         CoopDrops::OnEvent(event);
+        // design-shared-pickups-0143 P2: another player's pickup (given on our frame, CoopPickupShare::Share::Frame).
+        if (event.kind == coop::net::EventKind::welcomed) {
+            pickup_share_.Reset();  // a new connection: a new epoch, nobody's seq known, nothing held
+        } else if (event.kind == coop::net::EventKind::message) {
+            if (const auto* p = std::get_if<coop::protocol::PickupShare>(&event.message)) {
+                pickup_share_.Receive(*p, client.player_number(), CoopPickupShare::InForce(), CoopEvery::NowUs());
+            }
+        }
         CoopTime::OnEvent(event);
         CoopBoss::OnEvent(event);  // docs/dungeons-boss.md
         CoopTeleport::OnEvent(event, client);  // /teleport (docs/setup.md "Chat commands")
@@ -1087,6 +1095,7 @@ public:
     // `quiet`: no logging, for the end of the program, when the log may be gone.
     void End(bool quiet) {
         CoopCamera::SetWanted(false);
+        pickup_share_.Reset();  // design-shared-pickups-0143: nothing held past the session
         if (session_) {  // the flag census's last line: what is left untold, then the session's totals
             if (!quiet) {  // (quiet: the log may be gone)
                 if (const auto line = session_->take_census_line()) {
@@ -2509,6 +2518,41 @@ public:
         CoopSpawn::Frame(system, world, view.scene, report.server_now_us);
         CoopFrameTop::Here("spawn");  // fix-283: the part that just ran (coop_frame_top.h)
         CoopDrops::Frame(system, world, view.scene, report.server_now_us);
+        {
+            // design-shared-pickups-0143 P2: "Item pickups: Shared" (the host's rule). Our Link's own pickups (the drop
+            // sync's, taken every frame so none waits for a later rule) are told; the others' are given to our own
+            // counts, up to our own bags. Not in force (the default, race mode, Heroes vs Villains, no session):
+            // nothing is read, sent or written.
+            auto picked = CoopDrops::TakePicked();
+            if (world != nullptr && game_store && memory && CoopPickupShare::InForce()) {
+                // The drop sync's times are the server's; the share's waits run on our steady clock.
+                const std::uint64_t now = CoopEvery::NowUs();
+                std::vector<CoopPickupShare::Taken> taken;
+                for (auto& p : picked) {
+                    const std::uint64_t age = report.server_now_us > p.seen_us ? report.server_now_us - p.seen_us : 0;
+                    taken.push_back({std::move(p.name), now > age ? now - age : 0});
+                }
+                CoopLinkLife::GameLinkLife link(system, base_);  // Life and MP: our Link's components first
+                CoopCheatGive::LinkBackedFlags give(*game_store, &link);
+                const CoopPickupShare::Own own{reading.has_value() && load_mend_.ready(),
+                                               CoopDbno::OurState() == CoopDbno::State::up,
+                                               CoopEnemyFormsGame::OurFormOn()};
+                auto out = pickup_share_.Frame(*game_store, give, taken, own, now, [&] {
+                    static const std::uint32_t rupee = coop::host::flag_hash("PlayerStatus.CurrentRupee");
+                    return coop::host::GameFlags(*memory).get_int_live(rupee);
+                });
+                for (const auto& line : out.log) LOG_INFO(Core, "{}", line);
+                if (!out.send.empty()) {
+                    world->with_client([&](coop::net::Client& c) {
+                        for (const auto& m : out.send) {
+                            if (!c.send(m)) LOG_INFO(Core, "coop: pickup share: seq {} not sent", m.seq);
+                        }
+                    });
+                }
+            } else {
+                pickup_share_.Off();
+            }
+        }
         if (!reading) CoopTime::Loading(report.server_now_us);  // issue 159: a reload, a death
         CoopFrameTop::Here("drops");  // fix-283: the part that just ran (coop_frame_top.h)
         CoopTime::Frame(system, view.game ? base_ : 0, world,
@@ -4303,6 +4347,7 @@ private:
     std::uint32_t samples_seq_ = 0;
     std::uint64_t presents_ = 0;
     coop::host::LoadMend load_mend_;  // issue 138: when ItemFlagStore grants and mends
+    CoopPickupShare::Share pickup_share_;  // design-shared-pickups-0143: item pickups shared (the host's rule)
 
     // The dungeon rooms' table (coop_rooms.txt of the puppet pack), read once
     // at its first use; empty without a pack (then no room is known).
