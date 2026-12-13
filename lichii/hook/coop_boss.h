@@ -347,7 +347,7 @@ const char* PhaseName(Sync::Phase phase);
 // boss's intro played and the boss never made (the intro flow asked alone, Director::Join before this fix) gets that
 // played flag back to 0, so the room's appear asker is there again and the door makes the boss: only where the
 // room's logic deletes its asker by that flag (IntroMends: Fire Temple room 26, Volvagia), the boss's own appear
-// flag 0 and its death setting not played.
+// flag 0 and its death not played (neither its death setting nor its death flow alone).
 class StaleBossFlags {
 public:
     std::vector<std::string_view> Check(const std::optional<std::string>& scene,

@@ -210,15 +210,18 @@ constexpr std::array<OwnFight, 2> kOwnFights{{
 // A boss room whose logic deletes its appear asker once the intro flow is played: FireTemple_Level_Room_26's
 // HoldGameDataHavePlayedEvent(Dm_FireTemple_BossIn).HavePlayed -> Delete_EventRequestActor, and Create_Boss from
 // Enemy_DungeonBoss_Volvagia_BossAppear. No other boss room reads its Dm_*_BossIn (every Logic/*.ainb, 2026-12-13;
-// Gohma's is placed, not event-appear). Beaten: the death setting's played flag (the room's own warp reads it).
+// Gohma's is placed, not event-appear). Beaten: the death setting's played flag (the room's own warp reads it), or
+// the death flow's alone (a copy's death asked as the flow alone, Director::Join/WaitForCopy: no setting, its quest
+// step and beaten set wait for G2 outside the scene; coop_boss_beaten.inc kBools4 lists both).
 struct IntroMend {
     std::string_view played;
     std::string_view appear;
     std::string_view beaten;
+    std::string_view death_flow;
 };
 constexpr IntroMend kIntroMends[] = {
     {"HavePlayedEvent.Dm_FireTemple_BossIn", "Enemy_DungeonBoss_Volvagia_BossAppear",
-     "HavePlayedEvent.SageOfFire_DefeatBoss"},
+     "HavePlayedEvent.SageOfFire_DefeatBoss", "HavePlayedEvent.Dm_FireTemple_BossOut"},
 };
 
 } // namespace
@@ -259,7 +262,7 @@ std::vector<std::string_view> StaleBossFlags::Check(const std::optional<std::str
     }
     if (session) {
         for (const IntroMend& m : kIntroMends) {
-            if (is_set(m.played) && !is_set(m.appear) && !is_set(m.beaten)) {
+            if (is_set(m.played) && !is_set(m.appear) && !is_set(m.beaten) && !is_set(m.death_flow)) {
                 out.push_back(m.played);
             }
         }
