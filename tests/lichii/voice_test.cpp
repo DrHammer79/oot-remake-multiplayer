@@ -192,7 +192,8 @@ TEST_CASE("voice test log: who is heard, and why not") {
 TEST_CASE("voice echo count: the summary line's words") {
     CHECK(EchoLine(250, 12, 2) == "heard 250 frames, sent 12 of them (2 opens)");
     CHECK(EchoLine(0, 0, 0) == "heard 0 frames, sent 0 of them (0 opens)");
-    CHECK(EchoCancelLine(24.54, 1, 412) == ", cancel 24.5 dB avg, 1 relocks, 412 us/frame max");
+    CHECK(EchoCancelLine(24.54, 1, 412, 31.2) == ", cancel 24.5 dB avg, 1 relocks, 412 us/frame max, drift 31 ppm");
+    CHECK(EchoCancelLine(0, 0, 0, -0.2) == ", cancel 0.0 dB avg, 0 relocks, 0 us/frame max, drift -0 ppm");
     CHECK(EchoLockLine(120) == "locked delay=120 ms");
     CHECK(EchoSearchLine(coop::voice::EchoBreak::no_gain) == "searching (no gain)");
     CHECK(EchoSearchLine(coop::voice::EchoBreak::mic_overflow) == "searching (mic overflow)");

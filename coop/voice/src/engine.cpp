@@ -149,6 +149,7 @@ void Engine::capture(std::span<const std::int16_t> samples, bool key_held,
     stats_.echo_cancel_db_sum = p.cancel_db_sum;
     stats_.echo_cancel_frames = p.cancel_frames;
     stats_.echo_us_max = p.us_max;
+    stats_.echo_drift_ppm = p.drift_ppm;
   } else {
     std::lock_guard lock(stats_mutex_);
     stats_.echo_locked = false;

@@ -39,6 +39,11 @@ constexpr double kNoGainDb = 3.0;              // ... under 3 dB taken off on av
 constexpr int kMissMax = 5;                    // LOCKED: 100 ms in a row without the reference: underrun
 constexpr std::size_t kGuard = 8192;           // the ring's oldest samples the writer may be overwriting
 constexpr double kHeardRms = 32768.0 * 0.00316;  // -50 dBFS: a reference frame "with the others' voices"
+constexpr int kTrackFrames = 50;               // the drift tracker's window: 1 s of heard voices
+constexpr int kTrackPoints = 3;                // peaks before the drift is corrected ...
+constexpr double kTrackSpanSamples = 72000;    // ... spread over 1.5 s at least
+constexpr double kTrackPeakOverMean = 3.0;     // a peak counts when this far over the mean
+constexpr double kMaxDrift = 500e-6;           // the drift followed: +-500 ppm
 
 // Clips v[0..n) at 3 times its RMS (around its mean).
 void clip3(float* v, int n) {
@@ -49,6 +54,11 @@ void clip3(float* v, int n) {
   const auto lim = static_cast<float>(3.0 * std::sqrt(s / n));
   const auto mid = static_cast<float>(m);
   for (int i = 0; i < n; ++i) v[i] = std::clamp(v[i], mid - lim, mid + lim);
+}
+
+// Catmull-Rom between y1 (f = 0) and y2 (f = 1): exact at f = 0.
+float Cubic(float y0, float y1, float y2, float y3, float f) {
+  return y1 + 0.5f * f * (y2 - y0 + f * (2.0f * y0 - 5.0f * y1 + 4.0f * y2 - y3 + f * (3.0f * (y1 - y2) + y3 - y0)));
 }
 
 std::int16_t ToPcm(float v) {
@@ -145,7 +155,13 @@ void EchoCanceller::drop(EchoBreak why, bool unanchor) {
   }
 }
 
-void EchoCanceller::reset(EchoBreak why) { drop(why, true); }
+void EchoCanceller::reset(EchoBreak why) {
+  drop(why, true);
+  if (why == EchoBreak::mic_restart || why == EchoBreak::none) {  // (another device, or none: its drift is not known)
+    rate_ = 0;
+    probe_.drift_ppm = 0;
+  }
+}
 
 void EchoCanceller::burst(std::uint64_t mic_newest, const RefRing& ring) {
   const std::uint64_t w = ring.written();
@@ -326,6 +342,86 @@ void EchoCanceller::lock(int k) {
   gain_frames_ = 0;
   moved_ = 0;
   misses_ = 0;
+  shift_ = 0;
+  play_count_ = 0;
+  acc_.fill(0);
+  track_frames_ = 0;
+  track_at_sum_ = 0;
+  points_ = 0;
+}
+
+void EchoCanceller::track(std::span<const std::int16_t> mic, const float* left, const float* right, bool heard) {
+  const auto head = static_cast<int>(lag_ - play_back_);
+  const int lo = std::max(0, head - kTrackSpan);
+  const int hi = head + kTrackSpan;
+  for (int i = 0; i < kFrame; ++i) {
+    play_hist_[static_cast<std::size_t>((play_count_ + i) & (kPlayHistory - 1))] =
+        0.5f * (left[static_cast<std::size_t>(i)] + right[static_cast<std::size_t>(i)]);
+  }
+  const std::int64_t at = play_count_;
+  play_count_ += kFrame;
+  if (!heard || at < hi) return;
+  // The microphone against the reference the filter got, tau samples back.
+  for (int tau = lo; tau <= hi; ++tau) {
+    double sum = 0;
+    for (int i = 0; i < kFrame; ++i) {
+      sum += static_cast<double>(mic[static_cast<std::size_t>(i)]) *
+             play_hist_[static_cast<std::size_t>((at + i - tau) & (kPlayHistory - 1))];
+    }
+    acc_[static_cast<std::size_t>(tau - lo)] += sum;
+  }
+  track_at_sum_ += static_cast<double>(at);
+  if (++track_frames_ < kTrackFrames) return;
+  // A second of heard voices: where the echo sits, to a fraction of a sample.
+  const int count = hi - lo + 1;
+  int best = 0;
+  double mean = 0;
+  for (int q = 0; q < count; ++q) {
+    const double a = std::fabs(acc_[static_cast<std::size_t>(q)]);
+    mean += a;
+    if (a > std::fabs(acc_[static_cast<std::size_t>(best)])) best = q;
+  }
+  mean /= count;
+  const double t = track_at_sum_ / track_frames_;
+  const double b = std::fabs(acc_[static_cast<std::size_t>(best)]);
+  if (best > 0 && best < count - 1 && b >= kTrackPeakOverMean * mean) {
+    const double a = std::fabs(acc_[static_cast<std::size_t>(best - 1)]);
+    const double c = std::fabs(acc_[static_cast<std::size_t>(best + 1)]);
+    const double den = a - 2.0 * b + c;
+    const double tau = lo + best + (den < 0 ? 0.5 * (a - c) / den : 0.0);
+    if (points_ == static_cast<int>(point_t_.size())) {
+      std::copy(point_t_.begin() + 1, point_t_.end(), point_t_.begin());
+      std::copy(point_tau_.begin() + 1, point_tau_.end(), point_tau_.begin());
+      --points_;
+    }
+    point_t_[static_cast<std::size_t>(points_)] = t;
+    point_tau_[static_cast<std::size_t>(points_)] = tau;
+    ++points_;
+    if (points_ >= kTrackPoints && point_t_[static_cast<std::size_t>(points_ - 1)] - point_t_[0] >= kTrackSpanSamples) {
+      // The echo's place moves by the drift not yet followed: tau grows by (rate - drift) a sample.
+      double mt = 0, mtau = 0;
+      for (int q = 0; q < points_; ++q) {
+        mt += point_t_[static_cast<std::size_t>(q)];
+        mtau += point_tau_[static_cast<std::size_t>(q)];
+      }
+      mt /= points_;
+      mtau /= points_;
+      double stt = 0, stau = 0;
+      for (int q = 0; q < points_; ++q) {
+        const double dt = point_t_[static_cast<std::size_t>(q)] - mt;
+        stt += dt * dt;
+        stau += dt * (point_tau_[static_cast<std::size_t>(q)] - mtau);
+      }
+      if (stt > 0) {
+        rate_ = std::clamp(rate_ - stau / stt, -kMaxDrift, kMaxDrift);
+        probe_.drift_ppm = rate_ * 1e6;
+      }
+      points_ = 0;
+    }
+  }
+  acc_.fill(0);
+  track_frames_ = 0;
+  track_at_sum_ = 0;
 }
 
 bool EchoCanceller::process(std::span<const std::int16_t> mic, std::uint64_t mic_count, const RefRing& ring,
@@ -359,10 +455,16 @@ bool EchoCanceller::process(std::span<const std::int16_t> mic, std::uint64_t mic
   fill_ref_env(ring);
   evaluate();
   if (state_ != State::locked) return timed(false);
-  // The reference that reaches this frame: lag_ back, minus the headroom.
-  std::array<float, kFrame> l{}, r{};
-  const std::int64_t at = static_cast<std::int64_t>(mic_count) + offset_ - play_back_;
-  const RefRing::Read got = read_ref(at, kFrame, ring, l.data(), r.data());
+  // The reference that reaches this frame: lag_ back, minus the headroom, moved by the drift followed so
+  // far and read at its rate (cubic between samples; exactly the ring's samples while there is no drift).
+  const double step = 1.0 + rate_;
+  const double p0 = static_cast<double>(static_cast<std::int64_t>(mic_count) + offset_ - play_back_) + shift_;
+  const auto i0 = static_cast<std::int64_t>(std::floor(p0)) - 1;
+  const auto last = static_cast<std::int64_t>(std::floor(p0 + step * (kFrame - 1)));
+  const auto n = static_cast<int>(last + 3 - i0);
+  std::array<float, kFrame + 16> rl{}, rr{};
+  shift_ += rate_ * kFrame;
+  const RefRing::Read got = n <= static_cast<int>(rl.size()) ? read_ref(i0, n, ring, rl.data(), rr.data()) : RefRing::Read::behind;
   if (got != RefRing::Read::ok) {
     if (got == RefRing::Read::behind) {
       drop(EchoBreak::mic_overflow, true);
@@ -370,6 +472,15 @@ bool EchoCanceller::process(std::span<const std::int16_t> mic, std::uint64_t mic
       drop(EchoBreak::underrun, true);
     }
     return timed(false);
+  }
+  std::array<float, kFrame> l{}, r{};
+  for (int i = 0; i < kFrame; ++i) {
+    const double p = p0 + step * i;
+    const double fl = std::floor(p);
+    const auto k = static_cast<std::size_t>(static_cast<std::int64_t>(fl) - i0);
+    const auto f = static_cast<float>(p - fl);
+    l[static_cast<std::size_t>(i)] = Cubic(rl[k - 1], rl[k], rl[k + 1], rl[k + 2], f);
+    r[static_cast<std::size_t>(i)] = Cubic(rr[k - 1], rr[k], rr[k + 1], rr[k + 2], f);
   }
   misses_ = 0;
   std::array<std::int16_t, 2 * kFrame> play{};
@@ -383,8 +494,10 @@ bool EchoCanceller::process(std::span<const std::int16_t> mic, std::uint64_t mic
   for (int o = 0; o < kFrame; o += kSpeexFrame) {
     speex_echo_cancellation(speex_->state, mic.data() + o, play.data() + 2 * o, out.data() + o);
   }
+  const bool heard = std::sqrt(ref_e / (2.0 * kFrame)) >= kHeardRms;
+  track(mic, l.data(), r.data(), heard);
   // How much it took off while the others' voices played (the "no gain" rule, the log's dB).
-  if (std::sqrt(ref_e / (2.0 * kFrame)) >= kHeardRms) {
+  if (heard) {
     double ein = 1, eout = 1;
     for (int i = 0; i < kFrame; ++i) {
       const auto u = static_cast<std::size_t>(i);

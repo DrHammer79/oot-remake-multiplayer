@@ -146,6 +146,7 @@ class Engine {
     double echo_cancel_db_sum = 0;
     std::uint64_t echo_cancel_frames = 0;
     std::uint32_t echo_us_max = 0;
+    double echo_drift_ppm = 0;  // the clock drift it follows
   };
   Stats stats() const;
 
