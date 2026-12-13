@@ -112,6 +112,12 @@ $srv = Join-Path $BuildDir 'server\coop_server.exe'
 if (-not $refuse -and -not ((Test-Path -LiteralPath $dll) -and (Test-Path -LiteralPath $srv))) {
     $refuse = "$BuildDir has no hookshot\hookshot_coop.dll + server\coop_server.exe: tools\dev\dev-build.ps1 -Ref $sha8 -Targets hookshot_coop,coop_server"
 }
+if (-not $refuse) {   # another build folder's binaries, or a panels build, must not go into a kit
+    $cc = @(Get-Content -LiteralPath (Join-Path $BuildDir 'CMakeCache.txt') -ErrorAction SilentlyContinue)
+    $of = ($cc -match '^CMAKE_HOME_DIRECTORY:' | Select-Object -First 1) -replace '^[^=]*=', ''
+    if ($of -and [IO.Path]::GetFullPath($of).TrimEnd('\') -ne $Worktree.TrimEnd('\')) { $refuse = "$BuildDir was configured from $of, not $Worktree (give the matching -Worktree / -BuildDir)" }
+    elseif ($cc -match '^COOP_DEBUG_PANELS:BOOL=(ON|1|TRUE|YES)$') { $refuse = "$BuildDir has COOP_DEBUG_PANELS on (the cheat panels are never in a kit): reconfigure it with -DCOOP_DEBUG_PANELS=OFF and rebuild" }
+}
 
 # ---------- up to date: ninja has nothing to compile or link for them (a dry run; the version step alone may run) ----------
 $lockPath = Join-Path $Root ("build-dev-" + ($wtName -replace '[^A-Za-z0-9_.-]', '_') + '.lock')   # dev-build.ps1's lock
@@ -168,7 +174,9 @@ if (-not $NoLinux) {
         $raw = (& $Gh api "repos/$GhRepo/actions/artifacts?name=$artName&per_page=20" 2>&1) -join $NL
         if ($LASTEXITCODE) { $artWhy = "gh api failed: $((($raw -split $NL) | Select-Object -First 2) -join ' ')" }
         else {
-            $a = @(($raw | ConvertFrom-Json).artifacts | Where-Object { -not $_.expired } | Sort-Object created_at -Descending)
+            # only this repo's own runs: a fork's pull request can upload any binaries under this name (the tree hash is public)
+            $a = @(($raw | ConvertFrom-Json).artifacts | Where-Object { -not $_.expired -and $_.workflow_run.repository_id -and
+                $_.workflow_run.head_repository_id -eq $_.workflow_run.repository_id } | Sort-Object created_at -Descending)
             if ($a.Count) { $art = [pscustomobject]@{ run = [string]$a[0].workflow_run.id; created = $a[0].created_at; branch = $a[0].workflow_run.head_branch } }
             else { $artWhy = "no artifact $($artName.Substring(0, 30))... on $GhRepo (none built for this code tree, or expired after 14 days)" }
         }
