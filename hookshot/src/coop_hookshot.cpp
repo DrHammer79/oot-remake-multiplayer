@@ -99,6 +99,7 @@
 #include "coop_hv_side_game.h"
 #include "coop_hv_spirit_game.h"
 #include "coop_rogue_module.h"
+#include "coop_rogue_pick_ui.h"
 #include "coop_horse_hit.h"
 #include "coop_pvp_stun_game.h"
 #include "coop_enemy_forms_game.h"
@@ -1666,6 +1667,8 @@ CoopHostMenu::Menu& HostMenu() {
     return menu;
 }
 
+static void UiHeapLog(bool at_load);   // (defined below: the screens' heap lines; Trial of Courage asks one)
+
 namespace {
 
 // F6 and F7 (CoopDraw::Keys), only while one of this process's windows has
@@ -2457,6 +2460,14 @@ void NativeStep(void* ctx) {
                                                       CoopI18n::GameLanguage()));
         for (const auto& l : swap.TakeLines()) LOG_INFO(Core, "coop: {}", l);
     }
+    if (CoopRoguePickUi::DevOn()) {   // Trial of Courage P0: the pick screen (LICHII_COOP_ROGUE_DEV=1 only)
+        if (CoopRoguePickUi::Step(game, now, CoopRuntime::MainBuildHex(), !CoopSave::SessionLive())) {
+            static CoopOffFrame::Slot rogue_heap_read;   // (made or unloaded: its screen heap line now, off the frame)
+            rogue_heap_read.Start([] { UiHeapLog(false); });
+        }
+        for (const auto& l : CoopRoguePickUi::TheDev().TakeLines()) LOG_INFO(Core, "coop: {}", l);
+        for (auto& n : CoopRoguePickUi::TheDev().TakeNotices()) CoopHook::LocalNotice(std::move(n));
+    }
     if (g_native.block == Native::Block::kFailed) return;
     if (g_native.block == Native::Block::kNone) {
         // (+ kMarkBytes after the ring: CoopNativeUi::kChatLogMark, the name that tells the chat log CoopChat_00 from
@@ -3156,7 +3167,8 @@ bool TypeKey(std::uint32_t vk, bool repeat) {
         if (peer != 0 && (*text)[0] != '/') {
             g_box.Sent(CoopHook::SendWhisper(peer, *text));   // (not sent: the notice says why)
         } else {
-            g_box.Sent(CoopRogueModule::OnChat(*text) || CoopHook::SendTypedChat(*text));   // (not sent: the notice says why)
+            g_box.Sent(CoopRogueModule::OnChat(*text) || CoopRoguePickUi::OnChat(*text) ||
+                       CoopHook::SendTypedChat(*text));   // (not sent: the notice says why)
         }
     }
     return taken;
@@ -6951,6 +6963,14 @@ COOP_HOOKSHOT_EXPORT uint64_t hos_coop_pad(uint64_t buttons, int32_t stick[4]) n
                 // Row 342: holding the left stick in opens the forms menu (design-ootrr-buttons); while a form is
                 // on the pad is the form's (coop_enemy_forms_game.h).
                 pad.buttons = CoopHvSpiritGame::OnPad(pad.buttons, s);  // Heroes vs Villains: a spirit's pad
+                // Trial of Courage P0 (coop_rogue_pick_ui.h): my pick screen holds the pad (dev switch only).
+                static_assert(CoopRoguePick::kPadA == CoopPauseTab::kPadA && CoopRoguePick::kPadLeft == CoopPauseTab::kPadLeft &&
+                              CoopRoguePick::kPadRight == CoopPauseTab::kPadRight &&
+                              CoopRoguePick::kPadStickLeft == CoopPauseTab::kPadStickLeft &&
+                              CoopRoguePick::kPadStickRight == CoopPauseTab::kPadStickRight &&
+                              CoopRoguePickUi::kPadL == CoopPauseTab::kPadL && CoopRoguePickUi::kPadR == CoopPauseTab::kPadR &&
+                              CoopRoguePickUi::kPadUp == CoopPauseTab::kPadUp);
+                pad.buttons = CoopRoguePickUi::OnPad(pad.buttons, s, SteadyMs());
                 return CoopEnemyFormsGame::OnPad(pad.buttons, s, SteadyMs());
             });
         // (a test's view, LICHII_COOP_TEST_STATE: the last pad that came with buttons, and what the game got of it)

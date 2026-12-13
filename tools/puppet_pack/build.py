@@ -40,7 +40,7 @@ if __package__ in (None, ""):
     __package__ = "puppet_pack"  # noqa: A001
 
 from . import merge_tables  # noqa: E402
-from . import ainb, asb_carry, bfres, byml, longpath, native_copy, charsel_ui, coop_chat, coop_menu, coop_talk, dumpcheck, dungeon_rooms, enemy_forms, spirit_fairy, form_icons, form_swap_ui, hud, look_cap, look_items, look_live, look_metal, map_captures, map_icons, msbt, nup, pause_menu, rstb, sarc, skin, talk_marks, title_menu, tunic, tunic_extra, ui_pack, voice_cache, zs  # noqa: E402
+from . import ainb, asb_carry, bfres, byml, longpath, native_copy, charsel_ui, coop_chat, coop_menu, coop_talk, dumpcheck, dungeon_rooms, enemy_forms, spirit_fairy, form_icons, form_swap_ui, hud, look_cap, look_items, look_live, look_metal, map_captures, map_icons, msbt, nup, pause_menu, rogue_ui, rstb, sarc, skin, talk_marks, title_menu, tunic, tunic_extra, ui_pack, voice_cache, zs  # noqa: E402
 
 TITLE_ID = "0400486024DEC000"
 DEFAULT_MOD_NAME = "coop-puppet"
@@ -4089,6 +4089,17 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         except (form_swap_ui.FormSwapError, ui_pack.UiPackError, sarc.SarcError, OSError, ValueError, KeyError,
                 IndexError, struct.error) as e:
             log(f"co-op's form swap screen: left out ({e}); D-pad Down keeps the hold toggle")
+    # Trial of Courage P0 (rogue_ui.py, design-rogue-levelup): the pick screen CoopRoguePick_00, a row with no
+    # LifetimeGroup (the game never makes it; the module makes it per pick, so with the mode off it costs no screen
+    # heap). Left out on any trouble: the module finds no screen and the dev trigger says so.
+    if pause_tab:
+        try:
+            pause_files += rogue_ui.build(romfs, out_romfs, dicts, table,
+                                          lambda root, r, data: write(os.path.join(root, r), data), recompress,
+                                          log, run=ui_run)
+        except (rogue_ui.RogueUiError, ui_pack.UiPackError, sarc.SarcError, OSError, ValueError, KeyError,
+                IndexError, struct.error) as e:
+            log(f"Trial of Courage's pick screen: left out ({e})")
     # Row 342 P-ICONS (form_icons.py): each made form's picture, UI/Tex/Icon/<form actor>.bntx.zs, drawn from its
     # compendium actor in the player's own romfs (only with the swap screen: its slots are where they show). A kind
     # that cannot be drawn has none and its slot shows its name only.
