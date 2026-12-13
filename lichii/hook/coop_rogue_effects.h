@@ -11,7 +11,8 @@
 // - Attribution (design N3 / N4, REVIEW FIX 12-13): by the Life step's own hit record. A sum whose attacker is an
 //   actor the Runner made is that fire's hit: on an enemy it takes the row's percent and counts; on our own Link it
 //   is dropped (no self-damage) unless PvP is on. Any other sum (an enemy's hit in the same frames) is untouched.
-// - ParseCommand: the dev command `/rogue effect <id> [level]` / `/rogue effect off` (LICHII_COOP_ROGUE_DEV=1).
+// - ParseCommand: the dev command `/rogue effect <id> [level]` / `/rogue effect off` (LICHII_COOP_ROGUE_DEV=1);
+//   P1a: `/rogue wave` stands in for a new wave (the hordes' director calls it in a run).
 #pragma once
 
 #include <array>
@@ -70,6 +71,11 @@ public:
     int level() const { return level_; }
     // A scene swap: the timer starts again at a full cooldown from `now_ms`.
     void Rearm(std::uint64_t now_ms);
+    // P1a upgrades: the cooldown in thousandths (Zora's Haste x Kokiri Bloom) and more actors a fire (Kokiri Bloom).
+    void Tune(std::uint32_t cooldown_permille, std::uint32_t extra) {
+        cooldown_permille_ = cooldown_permille == 0 ? 1000 : cooldown_permille;
+        extra_ = extra;
+    }
     // The fire due at `now_ms`, if any. `live`: our made actors still live; `cap`: LiveCap.
     std::optional<Fire> Step(std::uint64_t now_ms, const Hold& hold, std::size_t live, std::size_t cap);
 
@@ -77,6 +83,8 @@ private:
     const Row* row_ = nullptr;
     int level_ = 1;
     std::optional<std::uint64_t> last_;  // the last fire (or re-arm); none: ready
+    std::uint32_t cooldown_permille_ = 1000;
+    std::uint32_t extra_ = 0;
 };
 
 // Where `count` actors of a fire go (see above). `foes`: living enemies' places (any order); `facing_yaw`: Link's
@@ -132,7 +140,7 @@ private:
 
 // /rogue in the chat (dev switch only). Nothing when the text is not /rogue ("/roguex" is chat).
 struct Command {
-    enum class Kind : std::uint8_t { show, effect, off, bad };
+    enum class Kind : std::uint8_t { show, effect, off, bad, wave };
     Kind kind = Kind::show;
     std::string id;  // effect
     int level = 1;   // effect: 1-5 (default 1)
