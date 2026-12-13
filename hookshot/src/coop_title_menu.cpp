@@ -724,6 +724,15 @@ bool AddressOk(std::string_view typed) {
     return port == Trim(port) && ParsePort(port).has_value();
 }
 
+bool NeedsNameLookup(std::string_view server) {
+    server = Trim(server);
+    if (server.find('@') != std::string_view::npos) {
+        return false;
+    }
+    const std::string_view host = server.substr(0, server.rfind(':'));
+    return std::any_of(host.begin(), host.end(), [](char c) { return c != '.' && (c < '0' || c > '9'); });
+}
+
 std::optional<std::string> BareJoinName(std::string_view join_line) {
     const std::string_view t = Trim(join_line);
     const std::string_view address = t.substr(0, t.find_first_of(" \t"));

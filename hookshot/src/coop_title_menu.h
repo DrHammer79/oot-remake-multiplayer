@@ -217,6 +217,10 @@ bool AddressOk(std::string_view typed);
 // (RoomNameOk, 3 to 24). Such a name is a PC on the home network ("mypc") or a room on the relay ("forest-gang"):
 // Join tries it as a PC first, then as a room (CoopPause's Join). Nothing for any other line.
 std::optional<std::string> BareJoinName(std::string_view join_line);
+// Whether a join's address ("host[:port]", ReadJoin's JoinAddress server) has a name in it that the OS must look up
+// (blocks, ~2.7 s for a name no PC has: CoopPause's Join does it off the game's threads). Not for an IPv4 address,
+// a relay line ('@': the relay's own thread looks it up) or an empty host.
+bool NeedsNameLookup(std::string_view server);
 // That line through the relay: "<name>@<relay>[ <password>]".
 std::string RoomJoinLine(std::string_view join_line, std::string_view relay);
 // The line a host gives its friends for its relay room or join code ("<room or code>@<relay>", hos_coop_host.h's
