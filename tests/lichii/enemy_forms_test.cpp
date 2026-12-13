@@ -19,6 +19,7 @@
 
 #include "coop_enemy_forms.h"
 #include "coop_enemy_forms_game.h"
+#include "coop_form_swap_effect.h"
 #include "coop_puppet.h"
 
 using namespace CoopEnemyForms;
@@ -3425,4 +3426,66 @@ TEST_CASE("place move while formed: fix-form-place-move-0143, the log text and t
     CHECK_FALSE(HeldPlaceTaken(kPlaceJumpM, 10));  // (made at the moved Link's place: stays)
     CHECK_FALSE(HeldPlaceTaken(0.2f, 10));
     CHECK(kPlaceHoldMs == 3000 + Session::kMakeMs);
+}
+
+// design-form-swap-effect-0143 phase 1: the swap effect's timing rule (coop_form_swap_effect.h).
+TEST_CASE("form swap effect: in at the ask, the swirl again at a late first live frame, out at an effect leave") {
+    namespace sw = CoopFormSwapEffect;
+    using In = sw::Rule::In;
+    sw::Rule r;
+    CHECK(r.Step({}, 0).emit == sw::Emit::none);  // no body: nothing
+    // A quick make: in at the ask (Link still shown), nothing more at live.
+    CHECK(r.Step(In{.epoch = 1}, 1000).emit == sw::Emit::in);
+    CHECK(r.Step(In{.epoch = 1}, 1016).emit == sw::Emit::none);
+    auto o = r.Step(In{.epoch = 1, .live = true}, 1000 + sw::kCoverMs);
+    CHECK(o.emit == sw::Emit::none);
+    CHECK(o.went_live);
+    CHECK(o.live_after_ms == sw::kCoverMs);
+    CHECK_FALSE(r.Step(In{.epoch = 1, .live = true}, 3000).went_live);  // (once)
+    // The player's own end: out the frame the body goes; a body that went quietly: nothing.
+    CHECK(r.Step(In{.effect_leave = true}, 4000).emit == sw::Emit::out);
+    CHECK(r.Step(In{.effect_leave = true}, 4016).emit == sw::Emit::none);  // (no body any more)
+    CHECK(r.Step(In{.epoch = 2}, 5000).emit == sw::Emit::in);
+    CHECK(r.Step(In{.effect_leave = false}, 5100).emit == sw::Emit::none);  // a death, event, scene...: quiet
+    // A slow make: the swirl once more at the first live frame.
+    CHECK(r.Step(In{.epoch = 3}, 6000).emit == sw::Emit::in);
+    o = r.Step(In{.epoch = 3, .live = true}, 6000 + sw::kCoverMs + 1);
+    CHECK(o.emit == sw::Emit::cover);
+    CHECK(o.live_after_ms == sw::kCoverMs + 1);
+    // Asked and live in one frame: the in only.
+    sw::Rule q;
+    CHECK(q.Step(In{.epoch = 9, .live = true}, 100).emit == sw::Emit::in);
+}
+
+TEST_CASE("form swap effect: quiet starts, form to form, and the leave reasons that show the out") {
+    namespace sw = CoopFormSwapEffect;
+    using In = sw::Rule::In;
+    // A quiet start (a possession, a restore after a load): no in and no cover; its own end still shows when asked.
+    sw::Rule r;
+    CHECK(r.Step(In{.epoch = 1, .quiet_start = true}, 0).emit == sw::Emit::none);
+    CHECK(r.Step(In{.epoch = 1, .live = true}, 2000).emit == sw::Emit::none);
+    CHECK(r.Step(In{.effect_leave = true}, 3000).emit == sw::Emit::out);
+    // Form to form on our screen: the old body's out, the next body starts quietly (the switch), its own end shows.
+    CHECK(r.Step(In{.epoch = 2}, 4000).emit == sw::Emit::in);
+    CHECK(r.Step(In{.epoch = 2, .live = true}, 4016).emit == sw::Emit::none);
+    CHECK(r.Step(In{.effect_leave = true}, 5000).emit == sw::Emit::out);
+    CHECK(r.Step(In{.epoch = 3, .quiet_start = true}, 5016).emit == sw::Emit::none);
+    CHECK(r.Step(In{.epoch = 3, .live = true}, 6500).emit == sw::Emit::none);  // (no cover after a quiet start)
+    // Another body the same frame (a watcher's new epoch): one out, no in, no cover.
+    CHECK(r.Step(In{.epoch = 4, .effect_leave = true}, 7000).emit == sw::Emit::out);
+    CHECK(r.Epoch() == 4);
+    CHECK(r.Step(In{.epoch = 4, .live = true}, 9000).emit == sw::Emit::none);
+    CHECK(r.Step(In{.effect_leave = true}, 9100).emit == sw::Emit::out);
+    // The leave reasons (design 4.4): the player's own ends show it, every other end is quiet.
+    CHECK(sw::EffectLeave(Leave::button));
+    CHECK(sw::EffectLeave(Leave::do_action));
+    for (const Leave l : {Leave::none, Leave::not_made, Leave::no_driver, Leave::link_dead, Leave::form_gone,
+                          Leave::event, Leave::scene, Leave::void_out, Leave::switch_off, Leave::form_dead}) {
+        CHECK_FALSE(sw::EffectLeave(l));
+    }
+    // The restore's quiet start is taken once.
+    CHECK_FALSE(sw::TakeQuietNextStart());
+    sw::QuietNextStart();
+    CHECK(sw::TakeQuietNextStart());
+    CHECK_FALSE(sw::TakeQuietNextStart());
 }
