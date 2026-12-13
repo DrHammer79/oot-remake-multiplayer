@@ -24,7 +24,7 @@ on together with Race mode.
 - Mini-bosses, bosses, Iron Knuckles, Like Like and the other enemy kinds cannot be taken.
 - The enemy's life is not handed to the form and back, so the Bonus life option does nothing.
 - Malice is counted but cannot be spent: the Malice spawns option raises no enemy.
-- The spirit's boss-door rule is not built.
+- A spirit cannot fly through a boss door, even with a Hero already in the boss room.
 - Invasion and Dungeon-entrance spawn are designs only.
 
 ## The idea
@@ -526,7 +526,8 @@ again on `POSSESS_STATE` released sent by the server for the leaver).
 
 **Version**: protocol 24 (22 is part_orders', 23 PR #363's difficulty). An older game would skip 580-585 and 588 and so keep showing, and fighting, the hidden
 enemy while the Villain's form attacks it; and an older server would not filter PvP by side. Both must refuse each
-other at `HELLO`. (No release has this; the bump goes in with the MVP.)
+other at `HELLO`. (Released since
+0.14.1, in protocol 25.)
 
 ## UI (the game's own only)
 
@@ -659,7 +660,7 @@ In plain co-op (the mode off), a Villain place opens now and then.
   invader and the Heroes can hurt each other. Shared progress is untouched.
 - It ends when the time runs out, the life is used or the invader leaves; they are a Hero again where they were.
 - Needs no probe of its own: it is the mode switched on for one player. It does need two `SideReason` values (open,
-  closed), which fits protocol 24 only while no release has it.
+  closed): releases already have this protocol, so they need a new protocol number.
 
 ### Dungeon-entrance spawn
 
