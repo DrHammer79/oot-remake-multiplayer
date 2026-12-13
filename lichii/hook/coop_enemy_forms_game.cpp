@@ -771,9 +771,19 @@ private:
             sink_pressed_ = false;
             s.form_sunk.store(false, std::memory_order_release);
             s.sink_done.store(false, std::memory_order_release);
+            SayLeft(guest, now_ms);         // design-form-world-parity-0143 N3 (before the hand-back moves his word)
             HandHeartsBack(guest, now_ms);  // fix-form-hp-swap-0141: the form before (if any) gives Link his life
             hearts_.Reset();
             taken_lost_said_ = 0;
+            mirror_noted_ = 0;
+            last_loss_ms_.reset();
+            hit_lines_ = 0;
+            pickups_.Reset();
+            made_at_.reset();
+            made_ms_ = 0;
+            take_link_life_.reset();
+            tgt_frames_ = 0;
+            tgt_said_ = false;
             life_.Reset();
             dying_noted_ = false;
             attackers_noted_.clear();
@@ -798,6 +808,10 @@ private:
                 form = 0;
                 bsa = 0;
             }
+        }
+        if (form != 0 && !made_at_) {
+            made_at_ = form_at_;  // design-form-world-parity-0143 N3
+            made_ms_ = now_ms;
         }
         if (form != form_) {
             if (form != 0) {
@@ -959,6 +973,13 @@ private:
         if (key_ != 0) {
             ReadLife(guest, form, now_ms);
         }
+        // design-form-world-parity-0143 phase 1 probes (log only): N1 pickups near the form, N5 Link's Tgt sensor mask,
+        // N2 Link's own no-hit window outside a form.
+        if (key_ != 0 && form != 0) {
+            WatchPickups(guest, main);
+            NoteLinkTgt(guest);
+        }
+        WatchLinkWindow(guest);
         PublishGauge(now_ms);
         if (s.dead_loss.load()) {
             lethal_.Dead();
@@ -1072,6 +1093,7 @@ private:
                     std::to_string(*read_max));
             }
         }
+        if (read && read_max && hearts_.Taken()) MirrorHearts(guest, value + 8, read, *read_max, now_ms);
         const std::optional<std::int32_t> verb = slot_ ? std::optional<std::int32_t>(slot_->verb) : std::nullopt;
         const auto out = life_.Step(read, read_max, form != 0 ? verb : std::nullopt, form != 0, now_ms);
         if (out.first) {
@@ -1089,6 +1111,16 @@ private:
                 Say("form took a hit from " + name + ": " + std::to_string(out.lost_by) + ", life " +
                     std::to_string(out.before) + " -> " + std::to_string(*out.life));
             }
+            // design-form-world-parity-0143 N2: the spacing of the form's losses.
+            if (hit_lines_ < kHitLines) {
+                ++hit_lines_;
+                Say("form hit: lost " + std::to_string(out.lost_by) + ", " +
+                    (last_loss_ms_ ? std::to_string(now_ms >= *last_loss_ms_ ? now_ms - *last_loss_ms_ : 0) +
+                                         " ms after the last loss"
+                                   : std::string("the first loss")) +
+                    ", verb " + (verb ? std::to_string(*verb) : std::string("?")));
+            }
+            last_loss_ms_ = now_ms;
         }
         if (out.died_now) {
             Say("form died: life 0 (Die asked by the game: verb " + (verb ? std::to_string(*verb) : std::string("?")) +
@@ -1138,6 +1170,7 @@ private:
                 std::to_string(*read_max) + " kept");
             return;
         }
+        take_link_life_ = life;  // (design-form-world-parity-0143 N3)
         Say("form hearts: the form takes our Link's " + std::to_string(want->life) + " of " +
             std::to_string(want->max) + " (the enemy's own " + std::to_string(*read) + " of " +
             std::to_string(*read_max) + " set aside): the hearts row keeps his");
@@ -1167,6 +1200,154 @@ private:
         Say("form hearts: the form ended at " + std::to_string(life_.Life().value_or(-1)) + " (took " +
             std::to_string(hearts_.TakenLife().value_or(-1)) + "): our Link's life " + std::to_string(life) + " -> " +
             std::to_string(*want) + " of " + std::to_string(max));
+    }
+
+    // design-form-world-parity-0143 phase 1 (ef::FormHearts::Mirror): Link's hidden life word mirrors the form's life
+    // each frame; a change the game made to his word (a heal: a potion from the pause menu, a fairy; or a loss by his
+    // own rule) moves into the form. Each write read back as TakeLinkHearts does; one not held stops the mirror for
+    // this form (one line), Back then works on the last held value. `read` becomes what the form now holds.
+    void MirrorHearts(CoopPuppet::Guest& guest, std::uint64_t form_life_at, std::optional<std::int32_t>& read,
+                      std::int32_t max, std::uint64_t now_ms) {
+        std::int32_t link_now = 0;
+        if (hearts_.MirrorStopped() || link_life_at_ == 0 || !guest.Read(link_life_at_, &link_now, sizeof link_now)) {
+            return;
+        }
+        const bool downed = CoopDbno::OurState() != CoopDbno::State::up;
+        const std::int32_t form_before = *read;
+        const auto w = hearts_.Mirror(link_now, *read, max, life_.Died(), downed);
+        if (w.form) {
+            std::int32_t back = -1;
+            const bool held = guest.Write(form_life_at, &*w.form, sizeof *w.form) &&
+                              guest.Read(form_life_at, &back, sizeof back) && back == *w.form;
+            if (!held) {
+                hearts_.MirrorNotHeld(false, link_now);
+                Say("form hearts: mirror not held (the form's life " + std::to_string(*w.form) + " read back " +
+                    std::to_string(back) + "): the mirror stops for this form");
+                return;
+            }
+            read = *w.form;
+        }
+        if (w.link) {
+            std::int32_t back = -1;
+            const bool held = guest.Write(link_life_at_, &*w.link, sizeof *w.link) &&
+                              guest.Read(link_life_at_, &back, sizeof back) && back == *w.link;
+            if (!held) {
+                hearts_.MirrorNotHeld(true, back >= 0 ? back : link_now);
+                Say("form hearts: mirror not held (Link's life " + std::to_string(*w.link) + " read back " +
+                    std::to_string(back) + "): the mirror stops for this form");
+                return;
+            }
+            CoopLifeGauge::TheRefresher().Want(now_ms);
+        }
+        if (w.moved != 0 && mirror_noted_ < kMirrorLines) {
+            ++mirror_noted_;
+            Say(std::string("form hearts: ") +
+                (w.moved > 0 ? "a heal of Link's +" + std::to_string(w.moved) + " moved into the form"
+                             : "hidden Link lost " + std::to_string(-w.moved) + " by his own rule (N3)") +
+                ": the form " + std::to_string(form_before) + " -> " + std::to_string(read.value_or(form_before)));
+        }
+    }
+
+    // design-form-world-parity-0143 N3: where and when the form that ends was made, and our Link's life at its take and
+    // now (before the hand-back). The leave reason is the logic's "back to Link:" line.
+    void SayLeft(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
+        if (key_ == 0 || !made_at_) return;
+        const float dx = form_at_[0] - (*made_at_)[0], dy = form_at_[1] - (*made_at_)[1],
+                    dz = form_at_[2] - (*made_at_)[2];
+        std::int32_t now = -1;
+        if (link_life_at_ == 0 || !guest.Read(link_life_at_, &now, sizeof now)) now = -1;
+        Say("left at " + Fixed(std::sqrt(dx * dx + dy * dy + dz * dz)) + " m from where it was made, " +
+            Fixed(static_cast<float>(now_ms >= made_ms_ ? now_ms - made_ms_ : 0) / 1000.0f) + " s old, Link life " +
+            (take_link_life_ ? std::to_string(*take_link_life_) : std::string("?")) + " -> " + std::to_string(now));
+    }
+
+    // design-form-world-parity-0143 N1: hearts, rupees, magic jars, the Gold Skulltula token near the form
+    // (ef::PickupWatch), from the game's actor list every kPickupEveryFrames frames.
+    void WatchPickups(CoopPuppet::Guest& guest, std::uint64_t main) {
+        if (frames_ % kPickupEveryFrames != 0) return;
+        std::vector<ef::PickupWatch::Seen> seen;
+        CoopFairy::WalkActors(guest, main, [&](std::uint64_t actor) {
+            std::string name = ActorName(guest, actor);
+            std::array<float, 3> at{};
+            if (!ef::IsFormPickup(name) || !CoopFairy::ActorPresent(guest, actor) ||
+                !guest.Read(actor + kActorPosition, at.data(), sizeof at)) {
+                return false;
+            }
+            const float dx = at[0] - form_at_[0], dy = at[1] - form_at_[1], dz = at[2] - form_at_[2];
+            seen.push_back({actor, std::move(name), std::sqrt(dx * dx + dy * dy + dz * dz)});
+            return seen.size() >= 64;
+        });
+        for (const std::string& line : pickups_.Step(seen, frames_)) Say(line);
+    }
+
+    // design-form-world-parity-0143 N5: once a form, kTgtWaitFrames frames after Link was hidden, his sensor bodies on
+    // sensor layer Player (his Player_Tgt_Body among them) with their layer mask (CoopFormAnchor::addr::kBodyMask, read
+    // as the layer-mask node's enter reads it: no change pending).
+    void NoteLinkTgt(CoopPuppet::Guest& guest) {
+        namespace fa = CoopFormAnchor;
+        if (tgt_said_ || link_ == 0 || !anchor_.Hidden() || ++tgt_frames_ < kTgtWaitFrames) return;
+        tgt_said_ = true;
+        const std::vector<std::uint64_t> bodies = fa::SensorBodiesOf(guest, link_);
+        const auto layers = fa::SensorLayers(guest, bodies);
+        if (bodies.empty() || !layers) {
+            Say("anchor: Link's Tgt sensor not read (N5)");
+            return;
+        }
+        int said = 0;
+        for (std::size_t i = 0; i < bodies.size() && said < 4; ++i) {
+            if ((*layers)[i] != fa::addr::kLayerPlayer) continue;
+            ++said;
+            const std::uint64_t body = bodies[i];
+            std::uint64_t a = 1, pending = 0, flags = 0, mask = 0;
+            const bool ok = guest.Read(body + fa::addr::kBodyPendingA, &a, sizeof a) && a == 0 &&
+                            guest.Read(body + fa::addr::kBodyPendingB, &pending, sizeof pending) &&
+                            (pending == 0 || (guest.Read(pending + fa::addr::kBodyPendingFlags, &flags, sizeof flags) &&
+                                              (flags & fa::addr::kBodyPendingBit) == 0)) &&
+                            guest.Read(body + fa::addr::kBodyMask, &mask, sizeof mask);
+            Say("anchor: Link's Tgt sensor layer " + std::to_string((*layers)[i]) +
+                (ok ? " mask " + Hex(mask) : std::string(" mask not read (a change pending)")) + " (sensor body " +
+                std::to_string(i + 1) + " of " + std::to_string(bodies.size()) + ")");
+        }
+        if (said == 0) Say("anchor: Link's Tgt sensor: no sensor body on layer Player (N5)");
+    }
+
+    // design-form-world-parity-0143 N2: Link's own no-hit window after a hit outside a form (ef::NoHitWindow): the Life
+    // component's requester bit 1 (ef::NoHit) on any body of his sensor list in his no-hit map.
+    void WatchLinkWindow(CoopPuppet::Guest& guest) {
+        // (His word read now, not the frame's published link_life: a hand-back written at a form's end earlier this
+        // frame is then the baseline, never a "drop" the next frame.)
+        std::int32_t life = -1;
+        if (link_life_at_ == 0 || !guest.Read(link_life_at_, &life, sizeof life)) life = -1;
+        const bool plain = link_ != 0 && key_ == 0 && !anchor_.Hidden();
+        const auto out = link_window_.Step(life >= 0 ? std::optional<std::int32_t>(life) : std::nullopt, plain,
+                                           [&] { return LinkNoHitBit1(guest); });
+        if (!out.done) return;
+        Say(out.seen ? "link no-hit after a hit: bit 1 held " + std::to_string(out.frames) + " frames"
+                     : "link no-hit after a hit: bit 1 not seen in " + std::to_string(ef::NoHitWindow::kWaitFrames) +
+                           " frames");
+    }
+    std::optional<bool> LinkNoHitBit1(CoopPuppet::Guest& guest) const {
+        std::uint64_t table = 0, map = 0, keys = 0, values = 0;
+        std::int32_t slots = 0;
+        if (link_ == 0 || !guest.Read(link_ + kActorComponents, &table, sizeof table) || table == 0 ||
+            !guest.Read(table + bn::addr::kComponentNoHit, &map, sizeof map) || map == 0 ||
+            !guest.Read(map + bn::addr::kNoHitKeys, &keys, sizeof keys) || keys == 0 ||
+            !guest.Read(map + bn::addr::kNoHitValues, &values, sizeof values) || values == 0 ||
+            !guest.Read(map + bn::addr::kNoHitSlots, &slots, sizeof slots) || slots <= 0 ||
+            slots > bn::addr::kNoHitMaxSlots) {
+            return std::nullopt;
+        }
+        const std::vector<std::uint64_t> bodies = CoopFormAnchor::SensorBodiesOf(guest, link_);
+        for (std::int32_t i = 0; i < slots; ++i) {
+            std::uint64_t key = 0;
+            std::uint32_t value = 0;
+            if (guest.Read(keys + 8 * static_cast<std::uint64_t>(i), &key, sizeof key) && key != 0 &&
+                std::find(bodies.begin(), bodies.end(), key) != bodies.end() &&
+                guest.Read(values + 4 * static_cast<std::uint64_t>(i), &value, sizeof value) && (value & 2u) != 0) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static std::string ActorName(CoopPuppet::Guest& guest, std::uint64_t actor) {
@@ -2376,6 +2557,21 @@ private:
     std::uint64_t link_max_at_ = 0;   // his max word (this frame's read), 0 none (fix-form-hp-swap-0141)
     ef::FormHearts hearts_;           // fix-form-hp-swap-0141: the form carries his hearts
     int taken_lost_said_ = 0;
+    // design-form-world-parity-0143 phase 1: the mirror's lines (at most kMirrorLines a form) and the probe lines.
+    static constexpr int kMirrorLines = 32;
+    int mirror_noted_ = 0;
+    std::optional<std::uint64_t> last_loss_ms_;     // N2: the form's last loss
+    int hit_lines_ = 0;                             // N2: "form hit:" lines this form (at most kHitLines)
+    static constexpr int kHitLines = 64;
+    ef::NoHitWindow link_window_;                   // N2: Link's own no-hit window outside a form (a session's lines)
+    ef::PickupWatch pickups_;                       // N1
+    static constexpr std::uint64_t kPickupEveryFrames = 6;
+    std::optional<std::array<float, 3>> made_at_;   // N3: where this form was first seen, and when
+    std::uint64_t made_ms_ = 0;
+    std::optional<std::int32_t> take_link_life_;    // N3: our Link's life at the take
+    int tgt_frames_ = 0;                            // N5: frames hidden this form before the line
+    bool tgt_said_ = false;
+    static constexpr int kTgtWaitFrames = 30;
     const ef::Kind* kind_ = &ef::kKinds[0];  // the current form's row (Shared::form_kind at its key)
     ef::Driver driver_;
     std::int32_t asked_verb_ = 0;
