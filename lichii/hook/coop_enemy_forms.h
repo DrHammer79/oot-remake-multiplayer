@@ -1078,14 +1078,135 @@ public:
         if (want == link_now) return std::nullopt;
         return want;
     }
+    // design-form-world-parity-0143 phase 1 (FormHearts::Mirror): Link's hidden life word mirrors the form's life
+    // while a take is held, so whatever the game does to that word moves into the form: a rise (a potion, a fairy, a
+    // heart) heals the form (at most `max`), a drop (hidden Link's own lava / void rule, N3) costs the form, never below
+    // 1 (the form's death stays the game's own hit). Then Link's word = the form's life clamped [1, max] and the taken
+    // value moves with it, so Back gives the form's last life plus any change not mirrored yet. Nothing while no take is
+    // held, the mirror was stopped, the form died, our Link is downed, or a life is 0. `form` / `link`: the words
+    // to write (none: no change); `moved`: the change found on Link's word (0 none).
+    struct Mirrored {
+        std::optional<std::int32_t> form;
+        std::optional<std::int32_t> link;
+        std::int32_t moved = 0;
+    };
+    Mirrored Mirror(std::int32_t link_now, std::int32_t form_now, std::int32_t max, bool died, bool downed) {
+        if (!taken_ || stopped_ || died || downed || form_now <= 0 || link_now <= 0 || max <= 0) return {};
+        before_ = taken_;
+        Mirrored w;
+        w.moved = link_now - *taken_;
+        std::int32_t life = form_now;
+        if (w.moved > 0) {
+            life = std::max(form_now, std::min(form_now + w.moved, max));
+        } else if (w.moved < 0) {
+            life = std::max(form_now + w.moved, std::int32_t{1});
+        }
+        const std::int32_t link = std::clamp(life, std::int32_t{1}, max);
+        if (life != form_now) w.form = life;
+        if (link != link_now) w.link = link;
+        taken_ = link;
+        return w;
+    }
+    // A mirror write not read back: the mirror stops for this form (Back works on the last held value as before).
+    // `form_held`: the form's word took this frame's write (or none was needed); `link_word`: Link's word now.
+    void MirrorNotHeld(bool form_held, std::int32_t link_word) {
+        stopped_ = true;
+        if (!taken_) return;
+        taken_ = form_held ? std::optional<std::int32_t>(link_word) : before_;
+    }
+    bool MirrorStopped() const { return stopped_; }
     void Reset() { *this = FormHearts{}; }
 
 private:
     bool asked_ = false;
     int tries_ = 0;
     int keeps_ = 0;
+    bool stopped_ = false;
     std::int32_t max_ = 0;
     std::optional<std::int32_t> taken_;
+    std::optional<std::int32_t> before_;  // taken_ before the last Mirror (MirrorNotHeld)
+};
+
+// design-form-world-parity-0143 phase 1, probe N1 (log only): who gets a pickup the form walks over. Each actor walk
+// (`seen`: the pickups on the list, IsFormPickup, with their distance to the form) keeps those within kNearM; one
+// still there kStillFrames frames later gets "form pickup: <actor> at <d> m for 30 frames, still there", one that left
+// the list while near "form pickup: <actor> went at <d> m"; at most kLines a form.
+bool IsFormPickup(std::string_view actor);
+class PickupWatch {
+public:
+    static constexpr float kNearM = 1.0f;
+    static constexpr std::uint64_t kStillFrames = 30;
+    static constexpr int kLines = 16;
+    struct Seen {
+        std::uint64_t actor = 0;
+        std::string name;
+        float d = 0;
+    };
+    std::vector<std::string> Step(const std::vector<Seen>& seen, std::uint64_t frame);
+    void Reset() { *this = PickupWatch{}; }
+
+private:
+    struct Near {
+        std::uint64_t actor = 0;
+        std::string name;
+        std::uint64_t since = 0;
+        float d = 0;
+        bool said = false;
+    };
+    std::vector<Near> near_;
+    int lines_ = 0;
+};
+
+// design-form-world-parity-0143 phase 1, probe N2 (log only): Link's own no-hit window after a hit, outside a form.
+// Each frame: his life (none: not read), whether he is plain Link (no form, not hidden), and a reader of the Life's
+// requester bit 1 on his sensor bodies (called only while watching). A drop starts a watch; the bit counted while held;
+// Out::done when it clears (seen) or was never seen within kWaitFrames, or after kMostFrames. At most kLines a session.
+class NoHitWindow {
+public:
+    static constexpr int kLines = 8;
+    static constexpr int kWaitFrames = 10;
+    static constexpr int kMostFrames = 600;
+    struct Out {
+        bool done = false;
+        bool seen = false;
+        int frames = 0;
+    };
+    template <class BitRead>
+    Out Step(std::optional<std::int32_t> life, bool plain_link, BitRead&& bit1) {
+        if (lines_ >= kLines) return {};
+        if (!plain_link || !life) {
+            watching_ = false;
+            prev_.reset();
+            return {};
+        }
+        if (prev_ && *life < *prev_ && !watching_) {
+            watching_ = true;
+            seen_ = false;
+            frames_ = 0;
+            wait_ = 0;
+        }
+        prev_ = life;
+        if (!watching_) return {};
+        const std::optional<bool> held = bit1();
+        if (held && *held) {
+            seen_ = true;
+            if (++frames_ < kMostFrames) return {};
+        } else if (!seen_ && ++wait_ < kWaitFrames) {
+            return {};
+        }
+        watching_ = false;
+        ++lines_;
+        return Out{true, seen_, frames_};
+    }
+    bool Watching() const { return watching_; }
+
+private:
+    std::optional<std::int32_t> prev_;
+    bool watching_ = false;
+    bool seen_ = false;
+    int frames_ = 0;
+    int wait_ = 0;
+    int lines_ = 0;
 };
 
 // design-form-damage D1 step 3 (design-oncall-0140-2 G1): from the form's death on the caller asks it nothing (no walk,
