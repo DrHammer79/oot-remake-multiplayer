@@ -868,6 +868,20 @@ class Kit(unittest.TestCase):
         state = pr.read_report_state(self.kit.report_state)
         self.assertIsNone(pr.new_report([path], state, self.kit.logs, "kit: Squadala-v0.14.1", USER, PC, None, None))
 
+    def test_filter25_form_gauge_heal_and_replaced_knock(self):
+        heal = "[hos host] coop: enemy form: form gauge: the containers are stuck (gauge 12 of 48, shown 12 of 48, a form on): the game's refresh asked"
+        knock = "[hos host] coop: host: refused a connection, reason 9: Mido's knock was replaced by a new one from the same address"
+        self.assertEqual(pr.line_kind(heal), "")
+        self.assertEqual(pr.line_kind(knock), "context")
+        for line in [
+            "[hos host] warning: coop: enemy form: form gauge: STILL FOUGHT: 3 refreshes (another intake takes the pair)",
+            "[hos host] coop: host: refused a connection, reason 9: the host did not like it",
+        ]:
+            self.assertEqual(pr.line_kind(line), "problem", line)
+        path = self.log("longshot_log.p.txt", "f" * 32, [heal, knock])
+        state = pr.read_report_state(self.kit.report_state)
+        self.assertIsNone(pr.new_report([path], state, self.kit.logs, "kit: Squadala-v0.14.1", USER, PC, None, None))
+
     def test_session_module_version_0142(self):
         a = self.log("longshot_log.a.txt", "a" * 32, ["[hos host] coop: build v0.14.0, protocol 21", "[hos host] coop: flags: could not apply a flag of mod A"])
         b = self.log("longshot_log.b.txt", "b" * 32, ["[hos host] coop: flags: could not apply a flag of mod B"])
