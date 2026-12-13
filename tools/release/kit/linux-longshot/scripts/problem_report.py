@@ -101,7 +101,7 @@ PROBLEM_LOCK_MIN = 500
 NAME_AT = re.compile(r"player \d+ (?:joined|left): (?P<a>[^(]+?)(?= \(|$)|player \d+ '(?P<b>[^']+)'|"
                      r"Mods: player \d+ \((?P<c>[^)]+)\)|name '(?P<d>[^']+)'|"
                      r"join_lan: joining (?P<e>.+?)'s game on this network")
-FILE_EXT = re.compile(r"^(?i:exe|dll|txt|log|ini|json|zip|cpp|hpp|h|ps1|cmd|bat|pak|sav|bin|png|dds|cfg|toml|md|nup|pdb|so|sh|py)$")
+FILE_EXT = re.compile(r"^(?i:exe|dll|txt|log|ini|json|zip|cpp|hpp|h|ps1|cmd|bat|pak|sav|bin|png|dds|cfg|toml|md|nup|pdb|so|sh|py|buil|bfres|bflyt|blarc|bfarc|bfsha|bntx|bflim|bars|ainb|asb|pack|sarc|byml|bgyml|zs)$")
 ZIPS_KEPT = 10
 SEND_ASK_SECONDS = 20
 # The question's version kept with the answer ("ask" in problem-send.json): 2 = the default-yes question (owner
@@ -234,6 +234,11 @@ def protect(text, mask, user, pc):
         if name and len(name) >= least and name.lower() not in COMMON_USERS:
             t = re.sub(r"(?i)(?<![\w])" + re.escape(name) + r"(?![\w])", rep, t)
     return t
+
+
+def line_cut(line):
+    """How much of a line a report keeps: the merge's and the look's lines end in a file's path (row 1098 lost it at 300)."""
+    return 700 if re.search(r"coop: (merge|look):", line, re.I) else 300
 
 
 def has_address(masked):
@@ -477,12 +482,12 @@ def read_run(path, mask, user, pc, known, names=None, crash_tail=None):
         if fp in events:
             events[fp]["count"] += count
         else:
-            cut = 2000 if "CRASH:" in masked else PROBLEM_CENSUS_CUT if kinds.get(t) == "census" else 300
+            cut = 2000 if "CRASH:" in masked else PROBLEM_CENSUS_CUT if kinds.get(t) == "census" else line_cut(masked)
             events[fp] = {"line": masked[:cut], "count": count, "kind": kinds.get(t, "problem")}
     if crash_tail is not None:
         for t in before_crash or []:
             masked = protect_names(protect(t.strip(), mask, user, pc), names)
-            crash_tail.append("(a line with an address was left out)" if has_address(masked) else masked[:300])
+            crash_tail.append("(a line with an address was left out)" if has_address(masked) else masked[:line_cut(masked)])
     return key, events, module
 
 
@@ -1069,7 +1074,7 @@ def add_report(kit, version="", logs=None, game_dirs=None, user="", pc="", wait=
                 text += f"The log's last {len(stuck_coop)} 'coop:' line(s) before the stuck line:\r\n"
                 for l in stuck_coop:
                     m = protect_names(protect(l, mask, user, pc), names)
-                    text += ("(a line with an address was left out)" if has_address(m) else m[:300]) + "\r\n"
+                    text += ("(a line with an address was left out)" if has_address(m) else m[:line_cut(m)]) + "\r\n"
             tail, gpu = devlost_lines(c, logs)
             if tail:   # (tooling-devlost-context-0141: what the game was doing, and which GPU and driver)
                 for title, group in ((f"The log's last {len(tail)} line(s) up to the 'device lost' line:", tail), (f"The log's GPU / driver lines: {len(gpu)}", gpu)):

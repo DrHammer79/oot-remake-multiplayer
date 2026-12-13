@@ -63,9 +63,12 @@ $script:ProblemCrashTailHeading = "Before the crash (the last $($script:ProblemC
 $script:ProblemNameAt = 'player \d+ (?:joined|left): (?<n>[^(]+?)(?= \(|$)|player \d+ ''(?<n>[^'']+)''|' +
     'Mods: player \d+ \((?<n>[^)]+)\)|name ''(?<n>[^'']+)''|join_lan: joining (?<n>.+?)''s game on this network'
 # Dotted words that are file names, not host names (the gate)
-$script:ProblemFileExt = '^(?i:exe|dll|txt|log|ini|json|zip|cpp|hpp|h|ps1|cmd|bat|pak|sav|bin|png|dds|cfg|toml|md|nup|pdb)$'
+$script:ProblemFileExt = '^(?i:exe|dll|txt|log|ini|json|zip|cpp|hpp|h|ps1|cmd|bat|pak|sav|bin|png|dds|cfg|toml|md|nup|pdb|buil|bfres|bflyt|blarc|bfarc|bfsha|bntx|bflim|bars|ainb|asb|pack|sarc|byml|bgyml|zs)$'
 # How many report zips are kept in logs\ (the oldest go)
 $script:ProblemZipsKept = 10
+
+# How much of a line a report keeps: the merge's and the look's lines end in a file's path (row 1098 lost it at 300)
+function Get-ProblemLineCut([string]$Line) { if ($Line -match 'coop: (merge|look):') { 700 } else { 300 } }
 
 function Get-ProblemStateFile([string]$Kit) { Join-Path $Kit 'logs\problem-reports.json' }
 
@@ -296,12 +299,12 @@ function Read-ProblemRun([string]$Path, [hashtable]$Mask, [string]$UserName = $e
             if (Test-ProblemHasAddress $masked) { continue }
             $fp = Get-ProblemFingerprint $masked -Exact:($kinds[$t] -eq 'census')
             if ($events.Contains($fp)) { $events[$fp].Count += $lines[$t] }
-            else { $events[$fp] = @{ Line = $masked.Substring(0, [Math]::Min($(if ($masked.Contains('CRASH:')) { 2000 } elseif ($kinds[$t] -eq 'census') { $script:ProblemCensusCut } else { 300 }), $masked.Length)); Count = $lines[$t]; Kind = $(if ($kinds.ContainsKey($t)) { $kinds[$t] } else { 'problem' }) } }
+            else { $events[$fp] = @{ Line = $masked.Substring(0, [Math]::Min($(if ($masked.Contains('CRASH:')) { 2000 } elseif ($kinds[$t] -eq 'census') { $script:ProblemCensusCut } else { Get-ProblemLineCut $masked }), $masked.Length)); Count = $lines[$t]; Kind = $(if ($kinds.ContainsKey($t)) { $kinds[$t] } else { 'problem' }) } }
         }
         $tail = @(foreach ($t in @($crashTail | Where-Object { $_ })) {
             $masked = Protect-ProblemNames (Protect-LogText $t.Trim() $Mask $UserName $PcName) $Names
             if (Test-ProblemHasAddress $masked) { '(a line with an address was left out)' }
-            else { $masked.Substring(0, [Math]::Min(300, $masked.Length)) }
+            else { $masked.Substring(0, [Math]::Min((Get-ProblemLineCut $masked), $masked.Length)) }
         })
         @{ Key = $key; Events = $events; Module = $module; CrashTail = $tail }
     } finally { $stream.Dispose() }

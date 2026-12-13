@@ -559,6 +559,13 @@ $lgLines = @((Read-ProblemRun $lgLong (New-MaskState) 'Testuser' 'TESTPC-01').Ev
 Check (@($lgLines | Where-Object { $_ -like '*CRASH: host backtrace*' -and $_.Length -eq 934 }).Count -eq 1) 'a 900-char CRASH line comes out whole'
 Check (@($lgLines | Where-Object { $_ -like '*refused xxx*' -and $_.Length -eq 300 }).Count -eq 1) 'a 900-char other line is cut at 300'
 Check ($lgLines -contains '[hos host] CRASH: access violation at 0x1234') 'a short CRASH line is unchanged'
+# (tooling-report-lines-uncut-0143, row 1098: the merge's and the look's lines keep their path: 700 chars)
+$mlLog = New-Log 'longshot_log.merge.txt' '99999999999999999999999999999999' @(
+    ('[hos host] warning: coop: merge: could not open the pack''s table, failed: ' + ('x' * 900)),
+    ('[hos host] warning: coop: look: the look worker''s pass failed: ' + ('y' * 900)))
+$mlLines = @((Read-ProblemRun $mlLog (New-MaskState) 'Testuser' 'TESTPC-01').Events.Values | ForEach-Object { $_.Line })
+Check ($mlLines.Count -eq 2 -and @($mlLines | Where-Object { $_.Length -eq 700 }).Count -eq 2) 'coop: merge: and coop: look: lines keep 700 chars'
+Check (-not (Test-ProblemHasAddress 'guest_memory: x3 0x100002d000 "Talk.buil" 0000')) 'a game file''s name in a crash record is no host name'
 
 # crash-context: a run that ended in a CRASH record brings its last 30 coop: lines before the CRASH line, masked, one heading
 function Read-ReportZip([string]$Zip) {

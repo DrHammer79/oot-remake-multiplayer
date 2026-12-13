@@ -336,6 +336,16 @@ class Masking(unittest.TestCase):
         self.assertIn(short, out)
         self.assertEqual(pr.fingerprint(short), pr.fingerprint(short[:300]))
 
+    def test_merge_and_look_lines_uncut_0143(self):
+        lines = ["[hos host] warning: coop: merge: could not open the pack's table, failed: " + "x" * 900,
+                 "[hos host] warning: coop: look: the look worker's pass failed: " + "y" * 900]
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d) / "longshot_log.txt"
+            log.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            events = pr.read_run(str(log), pr.Mask(), USER, PC, [])[1]
+        self.assertEqual([len(e["line"]) for e in events.values()], [700, 700])
+        self.assertFalse(pr.has_address('guest_memory: x3 0x100002d000 "Talk.buil" 0000'))
+
     def test_crash_record_age_0141(self):
         with tempfile.TemporaryDirectory() as d:
             old = Path(d) / "crash-20261119T180000Z.txt"
