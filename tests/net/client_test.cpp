@@ -881,6 +881,7 @@ TEST_CASE("client: a server that vanishes is noticed by the timeout") {
   FakeServer server;
   ClientConfig config = config_for(server);
   config.timeout_ms = 1000;
+  config.host_silence_timeout_ms = 1000;  // (connected: the host's silence limit is the one that counts)
   Client client(config);
   Events events;
   REQUIRE(client.start());
