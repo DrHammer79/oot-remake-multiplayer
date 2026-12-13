@@ -1122,18 +1122,32 @@ Session::Out Session::Step(const In& in, std::uint64_t now_ms) {
         }
     }
     World w;
-    w.toggle = in.toggle && !started;  // (a second hold while it is being made: back to Link too)
+    const bool leaving = state_ == State::leaving;
+    // (a second hold while it is being made: back to Link too; while it sinks to leave, the pad is not the player's)
+    w.toggle = in.toggle && !started && !leaving;
     w.link_life = in.start.link_life;
     w.form_live = state_ == State::making || in.form_live;
     w.do_action = state_ == State::live ? in.do_action : action::kNone;
-    w.a_pressed = in.a_pressed;
+    w.a_pressed = in.a_pressed && !leaving;
     w.event = in.start.event;
     w.scene_changed = in.scene != scene_;
     w.switch_on = in.start.switch_on;
-    w.form_died = state_ == State::live && in.form_died;
+    w.form_died = (state_ == State::live || leaving) && in.form_died;  // (a death during a sink ends it at once)
     w.form_die_done = in.form_die_done;
     w.link_downed = in.start.downed;
     Leave left = LeaveFor(w);
+    if (leaving) {
+        // design-form-swap-effect-0143 phase 3: the sink ended (or ran its longest): the leave it waited for. Any
+        // other end (a death, an event, the scene, the void, the switch, the form gone) cut it at once (LeaveFor).
+        if (left == Leave::none && (in.sink_done || now_ms - std::min(now_ms, leave_ms_) >= in.sink_max_ms)) {
+            left = leave_;
+        }
+    } else if (left == Leave::button && state_ == State::live && in.sink_first) {
+        state_ = State::leaving;  // (the kind sinks first: the Driver asks Kind::sink, as A does)
+        leave_ms_ = now_ms;
+        leave_ = left;
+        left = Leave::none;
+    }
     if (left == Leave::none && state_ == State::making) {
         if (in.form_live && in.node) {
             state_ = State::live;
@@ -1149,6 +1163,7 @@ Session::Out Session::Step(const In& in, std::uint64_t now_ms) {
         return out;
     }
     out.want = true;
+    out.sinking = state_ == State::leaving;
     out.epoch = epoch_;
     out.at = at_;
     return out;

@@ -277,6 +277,11 @@ struct Shared {
     std::atomic<float> ask_z{0.0f};
     std::atomic<bool> slope_on{false};  // ... OurFormSlope
     std::atomic<float> slope{0.0f};
+    // design-form-swap-effect-0143 phase 3: the Session's sinking leave (the caller asks the kind's sink once, the pad
+    // ignored), and the caller's word back: the form is sunk now, and the asked sink ended.
+    std::atomic<bool> sink_leave{false};
+    std::atomic<bool> form_sunk{false};
+    std::atomic<bool> sink_done{false};
     std::atomic<std::uint64_t> form_bsa{0};  // the wrap's fast check (0 none)
     std::atomic<std::uint64_t> form_life{0};  // design-form-attack A1 4b: the live form's Life component (0 none)
     std::atomic<bool> hit{false};  // design-forms-pvp-hit P2: AskReaction, taken by the caller's Move
@@ -762,6 +767,10 @@ private:
             key_ = key;
             kind_ = &ef::kKinds[std::min(s.form_kind.load(std::memory_order_acquire), ef::kKinds.size() - 1)];
             driver_ = ef::Driver(*kind_);
+            sink_leave_given_ = false;  // (phase 3: a new form is above ground; nothing of the last one's leave)
+            sink_pressed_ = false;
+            s.form_sunk.store(false, std::memory_order_release);
+            s.sink_done.store(false, std::memory_order_release);
             HandHeartsBack(guest, now_ms);  // fix-form-hp-swap-0141: the form before (if any) gives Link his life
             hearts_.Reset();
             taken_lost_said_ = 0;
@@ -1880,6 +1889,25 @@ private:
                 VerbText(kind_->special.verb, kind_->special.variant) + " slot " + std::to_string(kAimSlot) + " " +
                 (lock_at_ ? SlotText(aim) : std::string("no lock-on target")) + "): the press does nothing");
         }
+        // design-form-swap-effect-0143 phase 3: the Session's sinking leave (a button / strip leave of a sinking kind):
+        // the pad is not the player's; the kind's sink is pressed (the A press, as the player's A asks it) until a frame
+        // the Driver is free to ask it: while a move plays (an attack, the Appear, a hit the game plays) a press is kept
+        // only kPressKeepFrames, so a single press at the leave was lost after any longer move. Then nothing; the
+        // Session leaves when it ended (sunk, no move plays) or ran its longest.
+        s.form_sunk.store(driver_.Sunk(), std::memory_order_release);
+        s.sink_done.store(sink_leave_given_ && driver_.Sunk() && !driver_.Playing(), std::memory_order_release);
+        if (s.sink_leave.load(std::memory_order_acquire)) {
+            sink_leave_given_ = true;
+            p.attack = p.attack2 = p.special = p.evade = p.pose = false;
+            p.dir = ef::Dir::none;
+            p.stick = 0;
+            const bool busy = driver_.Playing() || (slot_ && slot_->world);
+            p.sink = !sink_pressed_ && !driver_.Sunk();
+            sink_pressed_ = sink_pressed_ || (p.sink && !busy);
+        } else {
+            sink_leave_given_ = false;
+            sink_pressed_ = false;
+        }
         const bool pressed = p.attack || p.attack2 || p.special;
         const auto move = driver_.Step(p, frame_no_, slot_);
         // Heroes vs Villains row 4 (hv-night): a possession's B/Y/X/ZR press left the form in Wait; what the press met.
@@ -2537,6 +2565,8 @@ private:
     std::optional<std::int32_t> hv_press_verb_;  // R4 row 4: the noted press's verb, until the game answers it
     bool hv_press_end_due_ = false;              // R4 row 4: that move was taken: its end is logged
     int hit_refused_noted_ = 0;
+    bool sink_leave_given_ = false;  // design-form-swap-effect-0143 phase 3: the sinking leave is under way
+    bool sink_pressed_ = false;      // ... and its sink press met a free Driver (asked; not pressed again)
     std::optional<std::array<float, 3>> lock_at_;  // Link's lock-on target's place this frame (P3)
     CoopFairy::IdActor lock_find_;  // (LockPlace: our live lock's actor)
     int lock_noted_ = 0;
@@ -3305,6 +3335,10 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         // Phase 4: the switch ends at the next form's first live frame (seen after the old one went), or when no next
         // form comes (a refusal, nothing on and nothing asked) or after kSwitchHoldMs at most.
         f.switch_gap_seen = f.switch_gap_seen || !in.form_live;
+        if (s.sink_leave.load(std::memory_order_acquire)) {
+            f.switch_since_ms = now_ms;  // (design-form-swap-effect-0143 phase 3: the hold counts from the old form's
+                                         // end, not from the pick: its sink comes first)
+        }
         const bool live = f.session.On() && !f.restart && in.form_live && f.switch_gap_seen;
         const bool none = (!f.session.On() && !f.restart && !in.toggle) || now_ms - f.switch_since_ms > kSwitchHoldMs;
         if (live || none) {
@@ -3323,6 +3357,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
             s.hold_to.reset();
         }
         f.swap.Step({}, now_ms);  // (no body: nothing kept; never an emit, no leave reason)
+        s.sink_leave.store(false, std::memory_order_release);
         CoopFormCopiesGame::SetOurs(false, 0, {});
         // (nothing to do: no lock, no copy list)
         if (f.drawing) {
@@ -3337,9 +3372,22 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         return;
     }
     const bool swap_quiet_in = f.switching;  // (form to form: the next body starts without an in)
+    // Phase 3: a button / strip leave of a sinking kind that is above ground sinks first (not a possession).
+    in.sink_first = kind.Hides() && !s.form_sunk.load(std::memory_order_acquire) &&
+                    !s.skip_gate.load(std::memory_order_acquire);
+    in.sink_done = s.sink_done.load(std::memory_order_acquire);
+    // (at the game's 60 a second: the sink's own a_frames after the longest press move that may still play when the
+    // leave was asked, its attack_frames; the sink's end, reported by the caller, normally comes first)
+    in.sink_max_ms = (kind.a_frames + kind.attack_frames) * 1000 / 60;
     const auto out = f.session.Step(in, now_ms);
     // (review n2: a possession is read before EndPossession below clears skip_gate in the end frame)
     const bool possession = s.skip_gate.load(std::memory_order_acquire);
+    if (out.sinking != s.sink_leave.load(std::memory_order_acquire)) {
+        Say(out.sinking ? "back to Link: " + std::string(kind.enemy) + " sinks first (verb " +
+                              std::to_string(kind.sink) + ", at most " + std::to_string(in.sink_max_ms) + " ms)"
+                        : std::string("the sink before the leave ended"));
+    }
+    s.sink_leave.store(out.sinking, std::memory_order_release);
     if (out.refused == ef::NoStart::pack_held) {
         Say("not now: " + std::string(ef::NoStartName(out.refused)) + " (" + std::string(kind.actor) + ": " +
             CoopPuppet::CreatesHeldWhy() + ")");
