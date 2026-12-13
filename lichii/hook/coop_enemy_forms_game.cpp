@@ -1199,7 +1199,10 @@ private:
     // design-form-world-parity-0143 N2: Link's own no-hit window after a hit outside a form (ef::NoHitWindow): the Life
     // component's requester bit 1 (ef::NoHit) on any body of his sensor list in his no-hit map.
     void WatchLinkWindow(CoopPuppet::Guest& guest) {
-        const std::int32_t life = TheShared().link_life.load(std::memory_order_acquire);
+        // (His word read now, not the frame's published link_life: a hand-back written at a form's end earlier this
+        // frame is then the baseline, never a "drop" the next frame.)
+        std::int32_t life = -1;
+        if (link_life_at_ == 0 || !guest.Read(link_life_at_, &life, sizeof life)) life = -1;
         const bool plain = link_ != 0 && key_ == 0 && !anchor_.Hidden();
         const auto out = link_window_.Step(life >= 0 ? std::optional<std::int32_t>(life) : std::nullopt, plain,
                                            [&] { return LinkNoHitBit1(guest); });
