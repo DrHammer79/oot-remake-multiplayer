@@ -150,7 +150,7 @@ TEST_CASE("pause tab: owner8: a local co-op host makes no invite code: no Copy i
     Session local = Hosting(2, "");    // (local co-op: 127.0.0.1 only, no invite round: coop_pause.cpp no_code)
     local.no_code = true;
     m.SetSession(local);
-    CHECK(Names(m) == std::vector<std::string>{"Players", "Who can join", "Game rules", "Connection", "Stop hosting"});
+    CHECK(Names(m) == std::vector<std::string>{"Players", "Who can join", "Game rules", "Unstuck", "Connection", "Stop hosting"});
     for (const auto& row : m.view().rows) CHECK(row.value != "Starting...");
 }
 
@@ -172,8 +172,8 @@ TEST_CASE("pause tab: Host a game opens its page, Start hosting hosts, then Your
     m.SetSession(starting);
     CHECK(m.view().rows[0].kind == RowKind::kNote);   // "Starting..." first, the rows under it
     m.SetSession(Hosting(1));
-    CHECK(Names(m) == std::vector<std::string>{"Copy invite code", "Players", "Who can join", "Game rules", "Connection",
-                                               "Stop hosting"});
+    CHECK(Names(m) == std::vector<std::string>{"Copy invite code", "Players", "Who can join", "Game rules", "Unstuck",
+                                               "Connection", "Stop hosting"});
     CHECK(Selected(m) == "Copy invite code");
     CHECK(m.view().rows[0].value == "ABCDE-FGHJK");
     CHECK(m.view().rows[1].value == "1 of 4");
@@ -606,7 +606,7 @@ TEST_CASE("pause tab: a guest sees the friend's game and Leave, a blocked way in
     m.Press(Input::kDecide);
     CHECK(m.TakeRequest()->kind == Request::Kind::kCopyAnswer);
     m.SetSession(Joined());
-    CHECK(Names(m) == std::vector<std::string>{"In your friend's game", "Resync from host", "Auto-rejoin", "Game rules", "Leave the game"});
+    CHECK(Names(m) == std::vector<std::string>{"In your friend's game", "Resync from host", "Unstuck", "Auto-rejoin", "Game rules", "Leave the game"});
     CHECK(Selected(m) == "Resync from host");
     m.Press(Input::kDecide);
     CHECK(m.TakeRequest()->kind == Request::Kind::kResync);
@@ -2135,8 +2135,8 @@ TEST_CASE("pause tab: Your game: who asks to join is one row, first, to the Lobb
     CHECK(Selected(m) == "Copy invite code");
     s.asking = {"Saria"};
     m.SetSession(s);
-    CHECK(Names(m) == std::vector<std::string>{"Saria asks to join", "Copy invite code", "Players", "Who can join",
-                                               "Game rules", "Connection", "Stop hosting"});
+    CHECK(Names(m) == std::vector<std::string>{"Saria asks to join", "Players", "Who can join", "Game rules",
+                                               "Unstuck", "Connection", "Stop hosting"});   // (design-unstuck-row-0143: Copy invite code yields)
     CHECK(Fits(m.view().rows[0]));
     SelectRow(m, "Saria asks to join");
     m.Press(Input::kDecide);
@@ -3614,7 +3614,7 @@ TEST_CASE("pause tab: fix-host-migration-page-0141: a migrated host sees a host'
     m.Press(Input::kDecide);
     REQUIRE(m.page() == Page::kYourGame);
     CHECK(Names(m) ==
-          std::vector<std::string>{"You host this game now: its server runs elsewhere.", "Players", "Game rules", "Auto-rejoin", "Leave the game"});
+          std::vector<std::string>{"You host this game now: its server runs elsewhere.", "Players", "Game rules", "Unstuck", "Auto-rejoin", "Leave the game"});
     CHECK(m.view().rows[1].value == "3");   // (the server's count; no "of N": the player cap is the first host's)
     CHECK(Selected(m) == "Players");
     SelectRow(m, "Leave the game");
@@ -3653,7 +3653,7 @@ TEST_CASE("pause tab: fix-host-migration-page-0141: the other players keep the g
     m.SetSession(Joined());
     m.Open(Page::kYourGame);
     CHECK(Names(m) ==
-          std::vector<std::string>{"In your friend's game", "Resync from host", "Auto-rejoin", "Game rules", "Leave the game"});
+          std::vector<std::string>{"In your friend's game", "Resync from host", "Unstuck", "Auto-rejoin", "Game rules", "Leave the game"});
     Session again;
     again.state = State::kJoining;   // (the host number is 0 or stale while it reconnects)
     again.host_now = true;
@@ -4377,7 +4377,7 @@ TEST_CASE("pause menu: Resync from host is held off with its reason when the sav
     Session held = Joined();
     held.resync_held = "Resync from host: only a guest in a session can ask for the host's save.";
     m.SetSession(held);
-    CHECK(Names(m) == std::vector<std::string>{"In your friend's game", "Resync from host", "Auto-rejoin", "Game rules", "Leave the game"});
+    CHECK(Names(m) == std::vector<std::string>{"In your friend's game", "Resync from host", "Unstuck", "Auto-rejoin", "Game rules", "Leave the game"});
     SelectRow(m, "Resync from host");
     CHECK(m.view().rows[1].fixed);   // the game's own dim row
     m.Press(Input::kDecide);
@@ -4519,23 +4519,24 @@ const MapLine kMapMultiplayer[] = {
     {"Your game > Copy invite code", MapSet::kNone, nullptr, "A", nullptr},
     {"Your game > Players", MapSet::kNone, nullptr, "A D", nullptr},
     {"Your game > Who can join", MapSet::kNone, nullptr, "A D2", nullptr},
-    {"Your game > Game rules", MapSet::kNone, nullptr, "A D3", "A D2"},
-    {"Your game > Connection", MapSet::kNone, nullptr, "A D4", nullptr},
-    {"Your game > Stop hosting > Yes", MapSet::kNone, nullptr, "A D5 A D", nullptr},
+    {"Your game > Game rules", MapSet::kNone, nullptr, "A D3", "A D3"},
+    {"Your game > Unstuck", MapSet::kNone, nullptr, "A D4", "A D"},   // design-unstuck-row-0143
+    {"Your game > Connection", MapSet::kNone, nullptr, "A D5", nullptr},
+    {"Your game > Stop hosting > Yes", MapSet::kNone, nullptr, "A D6 A D", nullptr},
     {"Your game > Copy your answer code", MapSet::kWaitHost, nullptr, nullptr, "A"},
     {"Your game > Resync from host", MapSet::kNone, nullptr, nullptr, "A"},
-    {"Your game > Auto-rejoin", MapSet::kNone, nullptr, nullptr, "A D"},
-    {"Your game > Leave the game > Yes", MapSet::kNone, nullptr, nullptr, "A D3 A D"},
+    {"Your game > Auto-rejoin", MapSet::kNone, nullptr, nullptr, "A D2"},
+    {"Your game > Leave the game > Yes", MapSet::kNone, nullptr, nullptr, "A D4 A D"},
     // Who can join, Invite a friend, Connection
     {"Your game > Who can join > Who can join", MapSet::kNone, nullptr, "A D2 A", nullptr},
     {"Your game > Who can join > Approve joins", MapSet::kNone, nullptr, "A D2 A D", nullptr},
     {"Invite a friend > Copy invite code", MapSet::kNone, nullptr, "D A", nullptr},
     {"Invite a friend > Copy network address", MapSet::kNone, nullptr, "D A D", nullptr},
-    {"Your game > Connection > Port", MapSet::kNone, nullptr, "A D4 A", nullptr},
-    {"Your game > Connection > Copy address: network", MapSet::kNone, nullptr, "A D4 A D", nullptr},
-    {"Your game > Connection > Copy address: VPN", MapSet::kNone, nullptr, "A D4 A D2", nullptr},
-    {"Your game > Connection > Paste answer code", MapSet::kNone, nullptr, "A D4 A D3", nullptr},
-    {"Your game > Connection > Relay", MapSet::kNone, nullptr, "A D4 A D4", nullptr},
+    {"Your game > Connection > Port", MapSet::kNone, nullptr, "A D5 A", nullptr},
+    {"Your game > Connection > Copy address: network", MapSet::kNone, nullptr, "A D5 A D", nullptr},
+    {"Your game > Connection > Copy address: VPN", MapSet::kNone, nullptr, "A D5 A D2", nullptr},
+    {"Your game > Connection > Paste answer code", MapSet::kNone, nullptr, "A D5 A D3", nullptr},
+    {"Your game > Connection > Relay", MapSet::kNone, nullptr, "A D5 A D4", nullptr},
     // Game rules and its pages (usable outside a game)
     {"Game rules > PvP", MapSet::kNone, "A D4 A", "A D3 A", nullptr},
     {"Game rules > Down but not out > Down but not out", MapSet::kNone, "A D4 A D A", "A D3 A D A", nullptr},
@@ -4933,4 +4934,101 @@ TEST_CASE("pause menu: a guest that joined by the launcher sees the host's rules
     SelectRow(m, "PvP");
     m.Press(Input::kDecide);
     CHECK_FALSE(m.TakeRequest().has_value());
+}
+
+
+// design-unstuck-row-0143 phase 1: Your game's Unstuck row, only in a live session and never on the title; the pages stay
+// within 7 rows (a host's Copy invite code yields while an ask row shows); held off it is the game's dim row with the
+// hook's line as its help; a press asks the module for "/unstuck".
+TEST_CASE("pause tab: unstuck-row: the Unstuck row on Your game, live sessions only, 7 rows at most") {
+    const auto your_game = [](const Session& s, bool title = false) {
+        Menu m;
+        m.Show(CoopTitleMenu::Options{});
+        if (title) m.SetTitle(true);
+        m.SetSession(s);
+        m.Open(Page::kYourGame);
+        return m;
+    };
+    // No session: no page shows it
+    for (const Page p : Reachable(false)) {
+        Menu m;
+        m.Show(CoopTitleMenu::Options{});
+        m.Open(p);
+        INFO(static_cast<int>(p));
+        CHECK_FALSE(Has(m, "Unstuck"));
+    }
+    // Guest: 6 rows
+    {
+        const Menu m = your_game(StateOf(State::kJoined, false));
+        CHECK(Names(m) == std::vector<std::string>{"In your friend's game", "Resync from host", "Unstuck", "Auto-rejoin",
+                                                   "Game rules", "Leave the game"});
+    }
+    // Own host hosting: 7 rows
+    {
+        const Menu m = your_game(StateOf(State::kHosting, true));
+        CHECK(Names(m) == std::vector<std::string>{"Copy invite code", "Players", "Who can join", "Game rules", "Unstuck",
+                                                   "Connection", "Stop hosting"});
+    }
+    // Own host with an ask row: still 7, Copy invite code yields
+    {
+        Session s = StateOf(State::kHosting, true);
+        s.asking = {"Saria"};
+        const Menu m = your_game(s);
+        CHECK(Names(m) == std::vector<std::string>{"Saria asks to join", "Players", "Who can join", "Game rules",
+                                                   "Unstuck", "Connection", "Stop hosting"});
+    }
+    // Migrated host with an ask row: 7
+    {
+        Session s = Joined();
+        s.host_now = true;
+        s.asking = {"Saria"};
+        const Menu m = your_game(s);
+        CHECK(Has(m, "Unstuck"));
+        CHECK(m.view().rows.size() <= 7u);
+    }
+    // Not live: an own host starting, a guest connecting or waiting; and the title: no row
+    CHECK_FALSE(Has(your_game(StateOf(State::kStarting, true)), "Unstuck"));
+    CHECK_FALSE(Has(your_game(StateOf(State::kJoining, false)), "Unstuck"));
+    CHECK_FALSE(Has(your_game(StateOf(State::kWaitHost, false)), "Unstuck"));
+    CHECK_FALSE(Has(your_game(StateOf(State::kHosting, true), true), "Unstuck"));
+    CHECK_FALSE(Has(your_game(StateOf(State::kJoined, false), true), "Unstuck"));
+    {
+        // (on the title an own host's ask row keeps Copy invite code: no Unstuck there to make room for)
+        Session s = StateOf(State::kHosting, true);
+        s.asking = {"Saria"};
+        CHECK(Has(your_game(s, true), "Copy invite code"));
+    }
+}
+
+TEST_CASE("pause tab: unstuck-row: held off it is dim with the hook's line, a press asks for /unstuck") {
+    Session s = StateOf(State::kJoined, false);
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.SetSession(s);
+    m.Open(Page::kYourGame);
+    SelectRow(m, "Unstuck");
+    CHECK(SelectedValue(m) == "Go");
+    CHECK_FALSE(m.view().rows[static_cast<std::size_t>(m.view().selected)].fixed);
+    CHECK(m.view().help.rfind("To the nearest entrance here", 0) == 0);
+    m.Press(Input::kDecide);
+    const auto r = m.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->kind == Request::Kind::kUnstuck);
+    // held off: dim, the line as its help, no request
+    s.unstuck_held = "unstuck: wait 12 s";
+    Menu h;
+    h.Show(CoopTitleMenu::Options{});
+    h.SetSession(s);
+    h.Open(Page::kYourGame);
+    SelectRow(h, "Unstuck");
+    CHECK(h.view().rows[static_cast<std::size_t>(h.view().selected)].fixed);
+    CHECK(h.view().help == "unstuck: wait 12 s");
+    h.Press(Input::kDecide);
+    CHECK_FALSE(h.TakeRequest().has_value());
+}
+
+TEST_CASE("pause tab: unstuck-row: /unstuck is on the Commands page") {
+    bool found = false;
+    for (const auto& c : Commands()) found = found || std::string(c.typed) == "/unstuck";
+    CHECK(found);
 }

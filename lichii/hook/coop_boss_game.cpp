@@ -922,6 +922,10 @@ bool Fighting() {
     return phase == Sync::Phase::intro || phase == Sync::Phase::fight || phase == Sync::Phase::outro;
 }
 
+const Room* FightRoomIn(std::string_view scene) {
+    return TheGlue().scenes.FightRoomIn(scene);
+}
+
 bool AskSceneChange(Core::System& system, std::uint64_t main_base, std::string_view scene,
                     std::string_view start) {
     return main_base != 0 && Glue::SetScene(system, main_base, scene, start);
