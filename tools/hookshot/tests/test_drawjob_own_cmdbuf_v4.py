@@ -10,7 +10,8 @@ four calls each, the own place each job keeps), and, where a C compiler is found
 patch's new text (pool_get with its link check, cmd_release, the guard) in a small harness with stub locks and a guest
 window that is host memory:
   - two releases of one object (Finalize + Finalize, Finalize + Initialize) put its segment once and free its slot once;
-    a stale slot number (another object's record) puts nothing;
+    a stale slot number (another object's record) puts nothing; the race (a second release between the first's owner
+    check and its clear, modelled by running it inside the first one's put) puts once (on the old order: twice);
   - pool_get: a good link is followed, a link of 0x800000002 (or below 64 KiB, or not 8-aligned) logs one line, drops the
     list and takes the block from the heap;
   - the guard: at a known end call a call on another buffer (0 too) runs on the job's own (x24+0x188, sp+0x1f8, ...)
@@ -131,7 +132,7 @@ static void *hos_xmalloc(size_t n, const char *w) { (void)w; return malloc(n < 1
 static void *hos_xrealloc(void *p, size_t n, const char *w) { (void)w; return realloc(p, n); }
 static void *hos_guest_range(uint64_t a, uint64_t n) { (void)n; return a >= 0x10000 ? (void *)(uintptr_t)a : NULL; }   /* (the first 64 KiB: unmapped) */
 #define NVN_MAGIC(a, b, c, d) ((uint32_t)(a) | (uint32_t)(b) << 8 | (uint32_t)(c) << 16 | (uint32_t)(d) << 24)
-typedef struct { uint32_t magic, recording, slot, slot_pad; } nvn_cmd;
+typedef struct nvn_cmd_s { uint32_t magic, recording, slot, slot_pad; } nvn_cmd;
 typedef struct { uint64_t x[32]; } Ctx;
 #define CB(p) ((nvn_cmd *)(p))
 #define P(i) ((void *)(uintptr_t)c->x[i])
@@ -147,7 +148,13 @@ static uint64_t pool_bytes[POOL_MAX + 1];
 static int pool_off(void) { return 0; }
 static unsigned pool_class(size_t n) { unsigned c = POOL_MIN; while (c <= POOL_MAX && ((size_t)1 << c) < n) c++; return c; }
 static void *puts_[16]; static int nputs;
-static void pool_put(void *b, unsigned cls) { (void)cls; if (b) puts_[nputs++ % 16] = b; }
+static void cmd_release(struct nvn_cmd_s *o);
+static void *reenter;   /* (another thread's release of the same object, run inside this one's put: the old race) */
+static void pool_put(void *b, unsigned cls) {
+    (void)cls;
+    if (b) puts_[nputs++ % 16] = b;
+    if (reenter) { void *o = reenter; reenter = NULL; cmd_release(o); }
+}
 /* the command buffer table */
 typedef struct { uint64_t owner; uint8_t *seg, *cur, *end; } cmd_rec;
 static cmd_rec recs[8];
@@ -179,6 +186,12 @@ int main(void) {
     a.slot = 1; cmd_release(&a);
     CHECK(nputs == 1 && a.slot == 0 && recs[1].owner == h2g(&b) && recs[1].seg == seg2);
     cmd_release(&b); CHECK(nputs == 2 && puts_[1] == seg2);
+    /* the race: a second release of the same object while the first is between its owner check and its clear
+       (modelled by running it inside the first one's put; on the old order both put the segment) */
+    nvn_cmd r2 = {0}; uint8_t seg3[64];
+    recs[2].owner = h2g(&r2), recs[2].seg = seg3, recs[2].end = seg3 + 64, r2.slot = 2;
+    reenter = &r2; cmd_release(&r2);
+    CHECK(nputs == 3 && puts_[2] == seg3 && ncmd_free == 3);
     /* 2. pool_get: a good link followed, a bad one dropped */
     unsigned cls; void **x = malloc(64), **y = malloc(64);
     x[0] = y, y[0] = NULL; pool_head[6] = x, pool_bytes[6] = 128;
