@@ -152,11 +152,11 @@ std::array<float, 9> YawMatrix(float yaw) {
     return {c, 0.0f, s, 0.0f, 1.0f, 0.0f, -s, 0.0f, c};
 }
 
-std::vector<Order> Orders(const Row& row, const Vec3& link, std::optional<float> facing_yaw,
+std::vector<MakeOrder> Orders(const Row& row, const Vec3& link, std::optional<float> facing_yaw,
                           const std::vector<Vec3>& foes, std::uint32_t count) {
     using CoopRogueArsenal::Aim;
     const float yaw = facing_yaw && std::isfinite(*facing_yaw) ? *facing_yaw : 0.0f;
-    std::vector<Order> out(count);
+    std::vector<MakeOrder> out(count);
     switch (row.aim) {
     case Aim::at_foe: {
         const auto places = Places(link, facing_yaw, foes, count);
@@ -168,7 +168,7 @@ std::vector<Order> Orders(const Row& row, const Vec3& link, std::optional<float>
         break;
     }
     case Aim::at_link:
-        for (Order& o : out) {
+        for (MakeOrder& o : out) {
             o.at = link;
         }
         break;
