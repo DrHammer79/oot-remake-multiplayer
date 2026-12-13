@@ -205,6 +205,9 @@ public:
     // intro starts a new fight). Present thread.
     bool IntroRan(std::uint8_t boss) const { return boss < fights_.size() && fights_[boss].intro_ran; }
     bool OutroRan(std::uint8_t boss) const { return boss < fights_.size() && fights_[boss].outro_ran; }
+    // design-unstuck-row-0143: the boss room of a fight in its intro or fight phase (ours or a partner's) whose room is
+    // in that scene, or null. Present thread.
+    const CoopBoss::Room* FightRoomIn(std::string_view scene) const;
 
 private:
     struct Fight {

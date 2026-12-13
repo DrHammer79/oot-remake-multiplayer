@@ -143,7 +143,8 @@ struct Request {
                       kSeedYes, kSeedNo, kSeedOk,
                       kOpenLobby,   // (G2b) Your game's Players row: the module shows the Lobby tab; text "let-in":
                                     // the "NAME asks to join" row, the Lobby's Let in page (Let in / Refuse)
-                      kResync };    // (G2b) a guest's Resync from host
+                      kResync,      // (G2b) a guest's Resync from host
+                      kUnstuck };   // design-unstuck-row-0143: Your game's Unstuck (the module sends "/unstuck")
     Kind kind = Kind::kHost;
     std::string text;
 };
@@ -166,6 +167,9 @@ struct Session {
     // kJoined: why Resync from host is held off now ("" it can be pressed: CoopSave::ResyncHeld). The page's state is
     // the join's; this is the save's own answer (row 620: a host migration, a reconnect, a fixed save folder, race mode).
     std::string resync_held;
+    // design-unstuck-row-0143: in a live session, why Unstuck is held off now ("" it can be pressed:
+    // CoopTeleport::UnstuckHeld, the hook's last plan).
+    std::string unstuck_held;
     // kJoined: the server's HOST message names this game (CoopLobby's seen.host == seen.self, never 0): a host migration
     // made it the session's host (fix-host-migration-page-0141). The server is another game's or a coop_server: no code,
     // password, port or player cap of its own (RoleOf: Role::kHostNow).
@@ -481,7 +485,7 @@ private:
         kSeedYes, kSeedNo, kSeedOk,
         kOpenYourGame, kOpenInvite, kOpenConnection, kOpenRules,
         kOpenSetYou, kOpenSetVoice, kOpenSetControls, kOpenSetMap, kOpenSetHosting, kOpenSetGame,
-        kYes, kNo, kPasteJoin, kOpenLobby, kResync,
+        kYes, kNo, kPasteJoin, kOpenLobby, kResync, kUnstuck,
         kOpenLetIn, kOpenWhoCanJoin, kOpenDownButNotOut, kOpenSharedItems, kOpenDifficulty,
         kOpenGameModes, kHvPage, kHvSide, kHvRoundGo, kHv, kHvPreset, kHvLook, kHvArea, kHvSwap, kHvHearts, kHvScore, kHvFanfare, kHvVillains, kHvLives, kHvRespawns, kHvBonus, kHvFriendlyFire, kHvRounds, kHvGoal,
         kHvRoundMin, kHvInfection, kHvEject, kHvLeave, kHvHop, kHvNear, kHvSeeHeroes, kHvShowNames,
