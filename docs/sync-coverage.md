@@ -72,7 +72,7 @@ Code paths are under `lichii/hook/` unless they say otherwise.
 | Map, compass, boss key | `Item_Dungeon_*` | items OR | live | unit | - | P3 |
 | Items from chests and events (Slingshot, Bow, bags...) | `Item_*` | items (any/max, capacity and ammo grants, load mend) | live | game (sling-give, sling-stick, 2026-11-10) | Fixed (issue 138) | P3 |
 | Silver rupees | `Obj_Rupee_Silver`, `Obj_RupeeToken_Silver`, `Obj_silverRupeeCounter_*` (6 names, 17 placements) | rupee: *keys* + *take* + drops; counter: key, kept; `…_SilverToken_Appear/_Unlock`, `…_SilverRupee*` flags; code `coop_dungeon.cpp:1102`, `coop_event_result.cpp:967` (trigger guards, [dungeon.md](dungeon.md) "Trigger guards") | ? | unit | A split collection is meant to count in both games: the other player's rupees land as keys, and the largest one still missing waits so their rupees alone never complete our counter. Whether the counter really counts a rupee taken elsewhere was never seen | **P1** UNKNOWN: two players split one room's silver rupees; does the door open in both games |
-| Magic beans, bean spots | `Obj_Plant_MagicBean*` | none | - | - | Bean planted by A not there in B (BACKLOG design-bean-plants-shared) | P2 |
+| Magic beans, bean spots | `Obj_SmallFarm_A_01/_02` soils, `Obj_SmallFarm_A_03` lifts | shared: the 11 `IsPlantedMagicBean_SmallFarm.<soil>` Bools, pickup rule (`lichii/hook/coop_bean_spots.h`) | FLAG_SET / join snapshot / FLAG_RESET | each game's own soil and lift read the Bool | Sprout may show only at the next area load if not live (design-bean-plants-shared-0143, Not proven 1-2); bean count per player | - |
 | Fairies | `Obj_Fairy*`, `Npc_Fairy` | none | - | - | - | P3 |
 
 ## Dungeon mechanics
