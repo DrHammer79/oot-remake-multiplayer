@@ -195,7 +195,9 @@ float ThumbAt(std::size_t back, std::size_t total) {
 std::pair<std::vector<Row>, Box> PlanBox(const std::vector<Line>& history, std::size_t back, bool scroll_mark) {
     const auto all = BoxRows(history);
     Box box;
-    box.backing = true;
+    // The open box always has its backing (the player types in it); the read view with no line shows nothing (H in a
+    // quiet session or solo: no empty panel).
+    box.backing = scroll_mark || !history.empty();
     box.scroll = scroll_mark;
     box.total = all.size();
     const std::size_t most = all.size() > kRows ? all.size() - kRows : 0;

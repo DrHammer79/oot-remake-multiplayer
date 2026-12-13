@@ -2551,6 +2551,7 @@ void NativeStep(void* ctx) {
     // Up / Down move the box's place (CoopChatBox scroll(): rows back, never below 0, not bounded above); the view
     // follows its changes, clamped to the rows there (held Up past the oldest: one Down still moves). 0: the newest
     // (the box opened, a send).
+    if (log_box) g_native.chat_view.StopRead();   // (T while the read view shows: it does not come back after a send)
     if (!log_box || box_scroll == 0) {
         g_native.chat_view.Newest();
     } else if (box_scroll != g_native.chat_box_scroll) {
