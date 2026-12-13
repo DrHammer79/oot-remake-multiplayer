@@ -26,6 +26,7 @@
 #include "coop_boss_scenes.h"
 #include "coop_boss_watch.h"
 #include "coop_brain_state.h"  // design-boss-event-flag-0142 P0: TakeAskRises
+#include "coop_enemy_forms_game.h"  // fix-form-place-move-0143: a move while formed (PlaceMove)
 #include "coop_live_events.h"
 #include "coop_session_gate.h"
 #include "coop_objects.h"
@@ -333,6 +334,13 @@ struct Glue {
         if (!actor) {
             LOG_INFO(Core, "coop: boss: Link's actor not found; not moved");
             return false;
+        }
+        // fix-form-place-move-0143: every co-op move of our Link comes here (MoveLink, the pulls). While a form is on,
+        // the Anchor puts hidden Link back on the form every frame: the forms caller puts the live form there instead
+        // (Link follows on it); with no live form yet, Link is moved here as always (CoopEnemyForms::PlaceMoveFor).
+        if (CoopEnemyFormsGame::PlaceMove({to.x, to.y, to.z}).move_form) {
+            NoteMove(MoveKind::matrix);
+            return true;
         }
         mover.WantMove(main, *actor, to);
         return true;
