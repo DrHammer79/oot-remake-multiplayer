@@ -5934,6 +5934,10 @@ void SetTyping(bool typing) {
     g_typing.store(typing, std::memory_order_relaxed);
 }
 
+bool Typing() {
+    return g_typing.load(std::memory_order_relaxed);
+}
+
 std::vector<OverlayLine> OverlayLines() {
     if (g_mod_refused) {
         return {{"Co-op is off: a code mod is installed"}};

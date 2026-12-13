@@ -38,6 +38,7 @@
 #include "coop_navi_pos.h"    // owner8 form control P2: Navi reads the form's root (patch 0075 wrap)
 #include "coop_enemy_forms_ui.h"
 #include "coop_enemy_forms_unlock.h"
+#include "coop_hook.h"  // design-form-buttons-0143 R6: CoopHook::Typing
 #include "coop_fairy.h"
 #include "coop_form_anchor.h"
 #include "coop_form_camera.h"
@@ -177,6 +178,12 @@ struct Shared {
     std::mutex pad_mutex;
     ef::StickButton stick;              // (pad_mutex) P1's hold toggle: only while the banner cannot show the strip
     ef::PossessLeave possess_leave;     // (pad_mutex) Heroes vs Villains: one press leaves a possession
+    // design-form-buttons-0143: the forms button as the last read saw it (ef::OpenerNow), a change under a held new
+    // button (that hold is the game's until let go, never a toggle), R2's tap pulse and its one log line.
+    ef::Opener opener = ef::Opener::stick_l;  // (pad_mutex)
+    bool opener_wait = false;                 // (pad_mutex)
+    ef::TapPass tap;                          // (pad_mutex)
+    bool tap_said = false;                    // (pad_mutex)
     // The swap strip (coop_enemy_forms_ui.h), while the game's banner can show it (`can_show`, from DrawScene).
     std::atomic<bool> can_show{false};
     // The strip's own arming (review-a105-4 d): the frame's StickArmed without its "a form is on" pass through menus
@@ -2646,7 +2653,8 @@ bool StripOpen() noexcept {
 void SayStrip(const ui::Strip::Out& o) {
     if (o.opened) {
         Say("swap menu: opened on slot " + std::to_string(o.cursor) +
-            " (while the left stick is held in; right stick or D-pad Left/Right move it, let go takes, B closes)");
+            " (while the " + std::string(ef::OpenerStick(ef::OpenerNow())) +
+            " is held in; right stick or D-pad Left/Right move it, let go takes, B closes)");
     }
     if (o.closed) {
         // (design-fix-496 F2: a close by a form change names the slot the cursor was on, review-0140-n note 1)
@@ -2668,13 +2676,29 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
     }
     Shared& s = TheShared();
     std::lock_guard lock(s.pad_mutex);
-    // design-ootrr-buttons: the forms button is the left stick press; no D-pad bit is ours unless the strip is open.
-    const bool held = (buttons & pad::stick_l) != 0;
-    const bool armed = s.armed.load(std::memory_order_acquire);
+    // design-ootrr-buttons: no D-pad bit is ours unless the strip is open. design-form-buttons-0143: the forms button is
+    // the player's choice (ef::OpenerNow: the left stick press by default, or the right one), its bit read here only.
+    const ef::Opener opener = ef::OpenerNow();
+    const std::uint64_t opener_bit = ef::OpenerBit(opener);
+    const bool held = (buttons & opener_bit) != 0;
+    const bool changed = opener != s.opener;
+    if (changed) {
+        // (changed under a held button: that hold is the game's as it comes until let go, never a toggle; the old
+        // button's hold ends as if arming ended: an open strip closes with no pick)
+        s.opener = opener;
+        s.opener_wait = held;
+    } else if (!held) {
+        s.opener_wait = false;
+    }
+    const bool unarm = changed || s.opener_wait;
+    const bool armed = s.armed.load(std::memory_order_acquire) && !unarm;
+    const bool strip_armed = s.strip_armed.load(std::memory_order_acquire) && !unarm;
     bool to_game = held;
+    bool spent = false;  // (R2: the forms used this hold this read)
     ui::StripPad p;
     p.opener = held;
-    p.stick_r = (buttons & pad::stick_r) != 0;
+    p.other = (buttons & ef::OtherStickBit(opener)) != 0;
+    p.opener_bit = opener_bit;
     p.down = (buttons & ui::pad::down) != 0;
     p.left = (buttons & ui::pad::left) != 0;
     p.right = (buttons & ui::pad::right) != 0;
@@ -2687,11 +2711,12 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
     const auto leave = s.possess_leave.Step(held, s.in_form && s.villain.load(std::memory_order_acquire));
     if (leave.leave) {
         s.toggle.store(true, std::memory_order_release);
-        LOG_INFO(Core, "coop: hv: left stick press: leave the possession");
+        LOG_INFO(Core, "coop: hv: forms button press ({}): leave the possession", ef::OpenerStick(opener));
     }
     if (leave.eat) {
         // (the press is the possession's: no strip, no hold toggle, not the game's; both idle as when unarmed)
         to_game = false;
+        spent = true;
         p.opener = false;
         const auto o = s.strip.Step(p, now_ms, false, s.entries.size(), s.in_form, s.current);
         SayStrip(o);
@@ -2699,15 +2724,16 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
         s.strip_open = false;
         s.stick.Step(held, now_ms, false);
     } else if (s.can_show.load(std::memory_order_acquire)) {
-        const auto o = s.strip.Step(p, now_ms, s.strip_armed.load(std::memory_order_acquire), s.entries.size(),
-                                    s.in_form, s.current, s.open_on, s.locked);
+        const auto o = s.strip.Step(p, now_ms, strip_armed, s.entries.size(), s.in_form, s.current, s.open_on,
+                                    s.locked);
+        spent = o.open || o.opened || o.closed || o.pick.has_value();
         if (o.pick && *o.pick < s.entries.size()) {
             s.pick = s.entries[*o.pick];
         }
         SayStrip(o);
         s.strip_open = o.open;
         s.strip_cursor = o.cursor;
-        to_game = ui::StickToGame(held, o.eat_mask);  // (row 483: never a press the pad did not have)
+        to_game = ui::StickToGame(held, o.eat_mask, opener_bit);  // (row 483: never a press the pad did not have)
         // (forms-strip-fix: the D-pad from the hold's first read while it may become the strip's, and what the strip
         // kept until it is let go, so Navi's talk (D-pad) / the ocarina (D-pad Left) never fire under it)
         buttons &= ~o.eat_mask;
@@ -2719,7 +2745,8 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
         // never counted as a new one (review-a105-4 b).
         s.stick.Step(held, now_ms, false);
     } else {
-        const auto d = s.stick.Step(held, now_ms, armed, p.stick_r);
+        const auto d = s.stick.Step(held, now_ms, armed, p.other);
+        spent = d.toggle;
         if (d.toggle) {
             s.toggle.store(true, std::memory_order_release);
         }
@@ -2732,9 +2759,21 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
         ui::StickToGame(o, false, stick);  // (keep_right: a hold begun armed, as above: fix-owner8-swap-camera)
         s.strip_open = false;
     }
-    // Row 483: the hook only ever takes the stick press away, never adds one the pad did not have.
+    // Row 483: the hook only ever takes the stick press away, never adds one the pad did not have ...
     if (!to_game) {
-        buttons &= ~pad::stick_l;
+        buttons &= ~opener_bit;
+    }
+    // ... but for design-form-buttons-0143 R2: with the right stick as the forms button, a tap the forms never used is
+    // the game's Reset Camera, given for ef::TapPass::kPulseMs after the let go (armed, plain Link; never the left stick).
+    const bool tap_ok = opener == ef::Opener::stick_r && !unarm && !s.in_form && !s.on.load(std::memory_order_acquire) &&
+                        (s.can_show.load(std::memory_order_acquire) ? strip_armed : armed);
+    if (s.tap.Step(held, !to_game, spent, tap_ok, now_ms)) {
+        buttons |= opener_bit;
+        if (!s.tap_said) {
+            s.tap_said = true;
+            LOG_INFO(Core, "coop: enemy forms: forms button: tap passed (the game's right stick press, {} ms; once a start)",
+                     ef::TapPass::kPulseMs);
+        }
     }
     // design-form-move P1 (2): the player's stick, before Link is given stick 0 below (0 when the strip ate it).
     s.move_stick = ef::StickLength(stick[0], stick[1], pad::kStickMax);
@@ -3041,6 +3080,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         a.adult_ok = in.start.adult_ok;
         a.link_life = in.start.link_life;
         a.downed = in.start.downed;  // design-fix-496 F1
+        a.typing = CoopHook::Typing();  // design-form-buttons-0143 R6
         a.reading_adult = adult;
         a.reading_life = CoopObjects::OurLinkLife();
         if (s.can_show.load(std::memory_order_acquire)) {
