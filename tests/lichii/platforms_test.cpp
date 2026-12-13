@@ -1455,8 +1455,9 @@ TEST_CASE("platforms: a lower number with no clock of its own follows the game t
 TEST_CASE("platforms: the step across our own write is not judged as the game's (floor-phase-2)") {
     // A follower's write puts a wave phase back (the owner is behind). Judged as the game's own step, the word was
     // dropped as "went back other than by looping" and the follower stopped lining it up.
-    const std::uint64_t cycle_key = Key(3, 0x1a8);
-    const std::uint64_t phase_key = Key(3, 0x1a8 + kWavePhaseFromCycle);
+    // [[maybe_unused]]: gcc 13 calls a constant read only inside the lambda "set but not used" (it is not captured).
+    [[maybe_unused]] constexpr std::uint64_t cycle_key = Key(3, 0x1a8);
+    constexpr std::uint64_t phase_key = Key(3, 0x1a8 + kWavePhaseFromCycle);
     const float step = kTwoPi / 18.0f * 0.25f;
     const auto run = [&](bool tell) {
         ClockFinder f;
