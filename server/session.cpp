@@ -2422,8 +2422,10 @@ void Session::on_object_message(ConnectionId id, Connection& c, std::uint8_t cha
                             now_us - o.changed_at <= config_.late_remove_us
                       : o.owner == id || within(o.gave_up, config_.late_remove_us));
     // The hitter's copy died by its hit and the owner's game still showed
-    // life after the resends: the death goes to everyone (never a boss).
-    const bool claim = dead && !late && !boss && o.owner != id && within(o.hit_by, config_.kill_claim_us);
+    // life after the resends: the death goes to everyone (never a boss, nor
+    // an enemy a Villain holds: its game judges its body's hits).
+    const bool claim = dead && !late && !boss && !o.possessed_by && o.owner != id &&
+                       within(o.hit_by, config_.kill_claim_us);
     if (!owner_now && !late && !claim) {
       ++stats_.object_refused;
       return;
