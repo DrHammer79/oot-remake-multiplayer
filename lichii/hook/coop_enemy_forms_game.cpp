@@ -47,6 +47,7 @@
 #include "coop_form_scream_game.h"  // fix-redead-ability-effects-0141: our scream on real enemies
 #include "coop_form_grab.h"
 #include "coop_pvp_native.h"  // row 4: ActorLink::Set, the actor id
+#include "coop_pvp_game.h"    // PR 389 review: CoopPvp::On, a form aims at another player only with PvP or H&V
 #include "coop_hit_replay.h"  // design-form-damage D1: who hit the form (ResolveLifeAttacker)
 #include "coop_life_gauge.h"
 #include "coop_hv_mode.h"
@@ -1333,8 +1334,8 @@ private:
     // Step 2 (runtime gate, row 361's own rule): write `place` into slot kAimSlot ONLY when it already holds a place;
     // a slot is never turned on by us (no flag written, no actor). True: the place is in.
     // Row 4: the other players' bodies on our game, their places. Heroes vs Villains on: only the other side's
-    // (CoopHvSide::AimAt), each player's drawn body (Director::LivePvpAimActor, else LiveSeenActor). Off: every
-    // other player's puppet (CoopPuppet_*, CoopNative_*).
+    // (CoopHvSide::AimAt), each player's drawn body (Director::LivePvpAimActor, else LiveSeenActor). Off: with PvP on,
+    // every other player's puppet (CoopPuppet_*, CoopNative_*); with PvP off, none (a teammate is never aimed at).
     static constexpr float kFoeReachM = 8.0f;  // (ef::Driver's kRushAheadM: the charge's own length)
     static constexpr std::uint64_t kFoeEveryFrames = 10;
     struct Bodies {
@@ -1348,11 +1349,15 @@ private:
     static Bodies OtherBodies(CoopPuppet::Guest& guest, std::uint64_t main) {
         Bodies out;
         const coop::protocol::HvSettings hv = CoopHvMode::InForce();
+        const bool pvp_on = CoopPvp::On();
+        if (!hv.on && !pvp_on) {
+            return out;  // (co-op without PvP: a form's moves never aim at a teammate; they go where the player aims)
+        }
         if (hv.on) {
             const coop::protocol::HvSide mine = CoopHvSideGame::MySide();
             const auto& director = CoopPuppet::TheDirector();
             for (std::uint8_t n = 1; n <= coop::protocol::kMaxPlayers; ++n) {
-                if (!CoopHvSide::AimAt(hv, mine, CoopHvSideGame::SideOf(n))) continue;
+                if (!CoopHvSide::AimAt(pvp_on, hv, mine, CoopHvSideGame::SideOf(n))) continue;
                 std::uint64_t a = director.LivePvpAimActor(n);
                 if (a == 0) a = director.LiveSeenActor(n);
                 std::array<float, 3> at{};
@@ -1736,7 +1741,8 @@ private:
             }
             // Row 4 (NEXT2-32): the charge with no lock-on runs at the nearest player's body: its Target slots get
             // that body (AimNext, after the ask is taken). With a place only it plays Find -> Run on the spot.
-            aim_actor_ = a.verb == ef::verb::kRushAttack && driver_.AimSource() == ef::Driver::AimBy::foe ? foe_actor_ : 0;
+            aim_actor_ =
+                a.verb == ef::verb::kRushAttack && driver_.AimSource() == ef::Driver::AimBy::foe ? foe_actor_ : 0;
             aim_id_ = CoopPvpNative::kNoLockId;  // (read at its first AimNext; later ones need the same actor)
             const TargetSlot now = ReadTargetSlot(guest, form_, kAimSlot);
             const bool put = move->place && PutAimPlace(guest, now, *move->place);
