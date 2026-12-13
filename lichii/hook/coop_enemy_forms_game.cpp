@@ -2688,12 +2688,12 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     }
     s.switching.store(f.switching, std::memory_order_release);
     if (!f.session.On() && !in.toggle) {
-    if (!f.switching) {
-        // fix-form-place-move-0143: no form and no switch: a held place waits for no next form (a later form of the
-        // player's own is never put there). A move_to stays: the caller puts our Link there if the form went.
-        std::lock_guard lock(s.place_mutex);
-        s.hold_to.reset();
-    }
+        if (!f.switching) {
+            // fix-form-place-move-0143: no form and no switch: a held place waits for no next form (a later form of the
+            // player's own is never put there). A move_to stays: the caller puts our Link there if the form went.
+            std::lock_guard lock(s.place_mutex);
+            s.hold_to.reset();
+        }
         CoopFormCopiesGame::SetOurs(false, 0, {});
         // (nothing to do: no lock, no copy list)
         if (f.drawing) {
@@ -2745,12 +2745,12 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         }
     }
     if (!out.want) {
-    if (!f.switching) {
-        // fix-form-place-move-0143: no form and no switch: a held place waits for no next form (a later form of the
-        // player's own is never put there). A move_to stays: the caller puts our Link there if the form went.
-        std::lock_guard lock(s.place_mutex);
-        s.hold_to.reset();
-    }
+        if (!f.switching) {
+            // fix-form-place-move-0143: no form and no switch: a held place waits for no next form (a later form of the
+            // player's own is never put there). A move_to stays: the caller puts our Link there if the form went.
+            std::lock_guard lock(s.place_mutex);
+            s.hold_to.reset();
+        }
         CoopSpawn::TheDirector().SetForms(main_base, {});  // row 479 F3: the body is deleted, not forgotten
         EndPossession(s);  // (the next form is a plain one unless StartFor asks again)
         f.drawing = false;
