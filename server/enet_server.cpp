@@ -238,8 +238,10 @@ void EnetServer::handle(const ENetEvent& event) {
       std::span<const std::uint8_t> bytes(event.packet->data, event.packet->dataLength);
       if (options_.test_delay.on()) {
         // Opened when it is let through: the key may come with a packet held before it.
-        held_.push(delay_.due(in_lane(id), now_us()),
-                   Held{Held::Kind::receive, id, event.channelID, {bytes.begin(), bytes.end()}, {}});
+        if (delay_.pass(in_lane(id), event.channelID <= protocol::kChannelOwnership, now_us(), bytes.size())) {
+          held_.push(delay_.due(in_lane(id), now_us(), bytes.size()),
+                     Held{Held::Kind::receive, id, event.channelID, {bytes.begin(), bytes.end()}, {}});
+        }
       } else {
         receive_now(id, event.channelID, bytes);
       }
@@ -314,8 +316,10 @@ void EnetServer::apply_actions() {
         bytes = &*sealed;
       }
       if (options_.test_delay.on()) {
-        held_.push(delay_.due(out_lane(send->to), now_us()),
-                   Held{Held::Kind::send, send->to, send->channel, *bytes, {}, type_on_wire(send->bytes)});
+        if (delay_.pass(out_lane(send->to), send->channel <= protocol::kChannelOwnership, now_us(), bytes->size())) {
+          held_.push(delay_.due(out_lane(send->to), now_us(), bytes->size()),
+                     Held{Held::Kind::send, send->to, send->channel, *bytes, {}, type_on_wire(send->bytes)});
+        }
       } else {
         send_now(it->second, send->channel, type_on_wire(send->bytes), *bytes);
       }
