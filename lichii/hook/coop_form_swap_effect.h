@@ -28,6 +28,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "coop_enemy_forms.h"
 
@@ -99,12 +100,18 @@ public:
     static constexpr std::uint64_t kBlockSize = 0x80;
     static constexpr std::size_t kAsksMax = 4;
 
+    // `who`: the Link the lines name ("our Link", "P2's Link copy"); `own`: our own Link's (its block is the one
+    // the emit wrap lets through, CoopLinkSound::SetSwapBlock).
+    explicit Starter(std::string who = "our Link", bool own = true) : who_(std::move(who)), own_(own) {}
     void Ask(Emit e);
-    // The caller's step: `link` our Link's actor (0: none: asks are dropped). Returns the next game call, or none.
+    // The caller's step: `link` the Link's actor (0: none: asks are dropped); `note` follows the started line (phase 2:
+    // whether the Link copy was shown). Returns the next game call, or none.
     std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
                                          std::uint64_t now_ms, std::uint64_t main_base, std::uint64_t link,
-                                         const Say& say);
+                                         const Say& say, std::string_view note = {});
     std::uint64_t Block() const { return block_; }
+    // Anything asked, started or still to stop (the caller looks for bodies only then). Any thread.
+    bool Busy();
 
 private:
     enum class Pending : std::uint8_t { none, malloc, search, emit_effect, emit_sound, kill_effect, kill_sound };
@@ -118,6 +125,8 @@ private:
     Found& FoundOf(Asset a);
     std::uint64_t CellOf(Asset a) const;
 
+    std::string who_;
+    bool own_ = true;
     std::mutex mutex_;
     std::deque<Emit> asks_;
     std::optional<Emit> job_;
@@ -133,6 +142,30 @@ private:
     std::uint64_t alive_frames_ = 0;  // frames the effect user was seen playing the key (design N1's line)
 };
 Starter& TheStarter();
+
+// Phase 2: one Starter for each other player's Link copy (players 1..kPlayers), run by one caller: a chain of calls
+// goes on with the Starter that asked the last one, then the next players' in turn.
+class Starters {
+public:
+    static constexpr std::uint8_t kPlayers = 16;  // = coop::protocol::kMaxPlayers
+    Starters();
+    void Ask(std::uint8_t player, Emit e);
+    bool Busy();
+    // `body`: the player's Link copy (0: none) and whether it is shown (not parked for a hide).
+    struct Body {
+        std::uint64_t actor = 0;
+        bool shown = false;
+    };
+    using BodyOf = std::function<Body(std::uint8_t player)>;
+    std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
+                                         std::uint64_t now_ms, std::uint64_t main_base, const BodyOf& body_of,
+                                         const Starter::Say& say);
+
+private:
+    std::deque<Starter> starters_;  // [0] unused; (a deque: Starter holds a mutex, never moved)
+    std::uint8_t active_ = 0;       // the Starter whose call runs now (0 none)
+};
+Starters& TheCopyStarters();
 
 // A start the next new body takes quietly (no in): the keep-over-load restore calls this before it asks the form
 // again (design 4.4 "Overlap"). Any thread; taken by the next new epoch.
