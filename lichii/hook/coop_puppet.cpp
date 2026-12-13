@@ -1,6 +1,7 @@
 // Puppets (coop_puppet.h). No emulator code.
 #include "coop_puppet.h"
 
+#include "coop_body_count.h"  // row 953: our live puppets, strays and untracked actors
 #include "coop_camera.h"
 #include "coop_cloth.h"
 #include "coop_char_colours.h"
@@ -760,6 +761,22 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
         pending_ = Pending::none;  // not made: asked again this frame (our_nayru_.stop_part kept)
     }
     first_slot_ = slots_.empty() ? 0 : (first_slot_ + 1) % slots_.size();
+    {
+        // Row 953: what of ours is in the game now (coop_body_count.h), for the physics load line.
+        std::uint64_t live = 0, natives = 0, strays = 0, late = 0;
+        for (const Slot& s : slots_) {
+            if (s.taken != 0) {
+                ++live;
+                if (s.native) ++natives;
+            }
+            strays += s.strays.size();
+            late += s.late.size();
+        }
+        CoopBodyCount::Set(CoopBodyCount::Field::puppets, live);
+        CoopBodyCount::Set(CoopBodyCount::Field::natives, natives);
+        CoopBodyCount::Set(CoopBodyCount::Field::strays, strays);
+        CoopBodyCount::Set(CoopBodyCount::Field::late, late);
+    }
     if (const std::uint32_t reset = native_reset_.exchange(0, std::memory_order_relaxed); reset != 0) {
         for (std::size_t n = 0; n < native_timeouts_.size() && n < 32; ++n) {
             if ((reset & (1u << n)) != 0) {
@@ -1146,6 +1163,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                             Hex(slot.late.front().handle) + " no longer watched (" +
                             std::to_string(block::kHandleCount) + " handle slots)");
                         slot.late.erase(slot.late.begin());
+                        CoopBodyCount::Add(CoopBodyCount::Field::leaked_late);  // row 953: if it lands, untracked
                     }
                     slot.late.push_back({slot.handle, slot.request, slot.actor_name, slot.scene, now_ms});
                     Say("P" + std::to_string(slot.number) + ": request " + Hex(slot.request) + " in handle slot " +
@@ -7244,7 +7262,11 @@ void Director::CreateEndedByLoad(Slot& slot, Guest& guest, std::uint64_t now_ms)
         Abandon(slot, guest, now_ms, "its scene changed while it was made");  // (only while still alive)
     } else if (slot.handle != 0) {
         if (slot.late.size() + 1 >= block::kHandleCount) {
+            // Row 953: said as the timeout's own drop says it (it was silent): if it lands, it stays untracked.
+            Say("P" + std::to_string(slot.number) + ": late request in handle slot " + Hex(slot.late.front().handle) +
+                " no longer watched (" + std::to_string(block::kHandleCount) + " handle slots)");
             slot.late.erase(slot.late.begin());
+            CoopBodyCount::Add(CoopBodyCount::Field::leaked_late);
         }
         slot.late.push_back({slot.handle, slot.request, slot.actor_name, slot.scene, now_ms});
     }
@@ -7323,6 +7345,9 @@ void Director::KeepStrays(Slot& slot, Guest& guest) {
         }
         Say("P" + std::to_string(slot.number) + ": stray actor " + Hex(s.actor) + " let go (" + why +
             ", " + std::to_string(s.deletes) + " delete calls)");
+        if (why.rfind("given up", 0) == 0) {
+            CoopBodyCount::Add(CoopBodyCount::Field::leaked_strays);  // row 953: still alive, left in the game
+        }
         return true;
     });
 }

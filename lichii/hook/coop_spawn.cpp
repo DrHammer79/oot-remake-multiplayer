@@ -7,6 +7,7 @@
 
 #include "coop_spawn.h"
 #include "coop_seen.h"
+#include "coop_body_count.h"  // row 953: the game's actor count and our live copies
 #include "coop_caller_orders.h"
 
 #include "coop_every.h"
@@ -2229,6 +2230,10 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
     emits_.clear();
     emit_found_ = false;
     emit_sound_ = false;
+    CoopBodyCount::Set(CoopBodyCount::Field::copies,  // row 953: our live copies in the game now
+                       static_cast<std::uint64_t>(std::count_if(slots_.begin(), slots_.end(), [](const Slot& s) {
+                           return s.key != 0 && s.taken != 0;
+                       })));
     {
         // Phase 2 (bomb share): our taken bombs whose handed fuse ran out
         // go off as a copy does (a bomb's life is 1; at 0 the game runs its
@@ -3527,6 +3532,7 @@ private:
             return false;
         }
         names_ = std::move(names);
+        CoopBodyCount::Set(CoopBodyCount::Field::game_actors, *count);  // row 953: every actor on the game's list
         return true;
     }
 

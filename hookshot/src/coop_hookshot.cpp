@@ -191,6 +191,7 @@
 #include "core/core.h"
 #include "coop_host_menu.h"
 #include "coop_mem_probe.h"
+#include "coop_body_count.h"  // row 953: the physics load line and its warning
 #include "coop_null_page.h"
 #include "hos_coop_api.h"
 #include "hos_coop_actors.h"
@@ -3314,6 +3315,11 @@ void Frame(void* ctx, int site) {
                 const std::optional<std::uint64_t> commit_free = CoopHostMenu::CommitFreeMb();
                 LOG_INFO(Core, "coop: {}", CoopMemProbe::Line(commit_free, CoopMemProbe::Read()));
                 static CoopMemProbe::LowCommit low;   // (this Slot runs one job at a time)
+                if (commit_free) CoopBodyCount::SetCommitFree(*commit_free);   // row 953: for the warning
+                // Row 953: what co-op keeps in the game (nothing in solo: no line).
+                if (const CoopBodyCount::Counts bodies = CoopBodyCount::Read(); bodies.Any()) {
+                    LOG_INFO(Core, "coop: {}", CoopBodyCount::Line(bodies));
+                }
                 if (commit_free) {
                     if (auto warning = low.Check(*commit_free)) {
                         LOG_WARNING(Core, "coop: memory: low: {}", *warning);
@@ -3329,6 +3335,14 @@ void Frame(void* ctx, int site) {
     }
     if (site == HOS_COOP_SITE_FRAME) {
         CoopFrameClock::Note();  // jitter-b: the game frame the next present reads (coop_frame_clock.h)
+        {
+            // Row 953: a warning (a problem line) once our bodies or the game's actor list run high, or an actor of
+            // ours was left untracked, before a physics step can run out of its scratch memory (coop_body_count.h).
+            static CoopBodyCount::Rise body_rise;
+            if (auto warning = body_rise.Check(SteadyMs(), CoopBodyCount::Read())) {
+                LOG_WARNING(Core, "coop: {}", *warning);
+            }
+        }
         CoopModsRuntime::Frame();
         CoopVoiceGameMic::Poll();   // (row 229) Longshot's Insert-menu microphone, for the voice's Default
         CoopPause::Tick();   // the Multiplayer tab's follow-ups, also while the menu is closed
