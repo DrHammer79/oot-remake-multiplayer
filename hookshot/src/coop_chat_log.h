@@ -46,6 +46,8 @@ inline constexpr std::uint64_t kFadeMs = 500;               // ... then fades ou
 inline constexpr float kLeft = -CoopPartyHud::kLayoutWidth / 2.0f + CoopPartyHud::kLabelLeft;
 inline constexpr float kLowestY = -864.0f;
 inline constexpr float kRowGap = 62.0f;
+inline constexpr float kTypingY = -926.0f;                  // the typing line (Pa_CoopChatInput_0), under the rows
+inline constexpr std::size_t kTypedBytes = 4 * 200 + 1;     // the chat box's whole text (kMaxChars, UTF-8)
 inline constexpr float kEm = CoopPartyHud::kLabelEm;        // 45 units an em (the line's 0.75 scale)
 inline constexpr float kRoom = CoopPartyHud::kLabelRoom;    // 1152 units: 30% of the picture
 // kRoom in CoopNativeUi::Width's units (hundredths of an em): 2560.
@@ -110,8 +112,9 @@ public:
     // not by us while rows show is opened again at once with open_Direct (mode 3, design N2). Each row's text,
     // colour, place and alpha are set only on change. Lines for the log go to `log` (the boot line once:
     // "chat log: CoopChat_00 found, 19 parts, open states ...").
+    // P3: `typing` (the chat box open) on Pa_CoopChatInput_0, the screen open for it as for a row.
     void Step(CoopPartyHud::Game& game, const std::vector<Row>& rows, std::uint64_t now_ms,
-              std::vector<std::string>* log);
+              std::vector<std::string>* log, const Row* typing = nullptr);
     // Whether CoopChat_00 is there now (the screen of the banner's class whose layout has Pa_CoopChatText_0).
     bool Find(CoopPartyHud::Game& game);
     bool open() const { return open_; }
@@ -122,7 +125,9 @@ public:
     static constexpr std::size_t kNameBytes = 48;         // a name or path
     static constexpr std::size_t kNames = 64;
     static constexpr std::size_t kScratch = 64;
-    static constexpr std::size_t kBlockBytes = kNameBytes * kNames + kRows * 2 * kSlots * kSlotBytes + kScratch;
+    static constexpr std::size_t kPanes = kRows + 1;      // the rows, then the typing line (kInput)
+    static constexpr std::size_t kInput = kRows;
+    static constexpr std::size_t kBlockBytes = kNameBytes * kNames + kPanes * 2 * kSlots * kSlotBytes + kScratch;
 
 private:
     struct Pane {
@@ -154,12 +159,29 @@ private:
     bool block_failed_ = false;
     std::vector<std::pair<std::string, std::uint64_t>> names_;
     std::uint64_t screen_ = 0, layout_ = 0, npos_ = 0;
-    std::array<Pane, kRows> rows_{};
+    std::array<Pane, kPanes> rows_{};
     std::size_t parts_found_ = 0;
     std::vector<std::pair<std::string, std::uint64_t>> all_parts_;   // the 19 copies' part layouts (the boot line)
     bool open_ = false, said_boot_ = false, said_parts_opened_ = false;
     std::uint64_t steps_ = 0, reopens_ = 0, part_opens_ = 0;
 };
+
+// design-chat-global-private-0143 P3: where a chat line goes. The FLAG RULE: `log_mode` (LICHII_COOP_CHAT_LOG=1 and
+// CoopChat_00 found) false = 0.14.2's routing exactly: a notice on the banner, every chat line in the chat window
+// (`talk_mode`: CoopTalk_00 found), else on the banner. log_mode: a private line to us (whisper, not ours) in the chat
+// window only (the banner with no chat window), everything else of the chat (ours to anyone, the room's) in the log.
+struct Route {
+    bool banner = false, talk = false, log = false;
+    bool operator==(const Route&) const = default;
+};
+Route RouteOf(const CoopNativeUi::ChatIn& line, bool talk_mode, bool log_mode);
+// A private line as the chat window shows it: the sender on the plate, "(to <seat>)" before the text when it is for a
+// seat of our game, "(to <name>)" for our own copy ("Saria -> you: hi" -> "Saria: hi"; "Saria -> Mido: hi" -> "Saria:
+// (to Mido) hi"; "you -> Saria: hi" -> "you: (to Saria) hi"). Any other line as it is.
+std::string TalkText(std::string_view text, bool whisper);
+// The typing line (design 4.2): "<to>: <the end of what is typed>_", "(not sent)" after it and kFailedColour after a
+// refusal, else `colour`; one row of kRowWidth at kTypingY, left-aligned as the rows.
+Row TypingRow(std::string_view to, std::string_view typed, bool failed, std::string_view not_sent, std::uint32_t colour);
 
 // LICHII_COOP_CHAT_LOG=1 (read once by the caller): the flag of design 3's FLAG RULE.
 inline bool FlagOn(std::string_view env) { return env == "1"; }

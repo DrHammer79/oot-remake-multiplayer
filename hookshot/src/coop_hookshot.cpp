@@ -32,6 +32,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <tuple>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -1628,9 +1629,15 @@ std::mutex g_box_mutex;
 CoopChatBox::Box g_box;
 // Row 341: after each key or character the box took, whether it is open with text in it goes to the session
 // (CoopHook::SetTyping -> PLAYER_STATUS typing): the others show a typing mark over us. Under g_box_mutex.
+// design-chat-global-private-0143 P3: only while typing to everyone (never for a private line).
 struct TypingSaid {
-    ~TypingSaid() { CoopHook::SetTyping(g_box.open() && !g_box.text().empty()); }
+    ~TypingSaid() { CoopHook::SetTyping(g_box.TypingToAll()); }
 };
+// design-chat-global-private-0143 P3, the FLAG RULE's state for the key thread (NativeStep sets both each frame): the
+// chat log carries the chat (LICHII_COOP_CHAT_LOG=1 and CoopChat_00 found: Tab / Up / Down work in the box), and the
+// game's own talk window or game over is up (the box cannot show its typing line over it: hidden, T is the game's).
+std::atomic<bool> g_chat_log_mode{false};
+std::atomic<bool> g_chat_log_cover{false};
 unsigned g_box_lead = 0;  // a double-byte code page's lead byte, waiting for its second
 bool g_box_key_set = false;  // the open key was taken from LICHII_COOP_CHAT_KEY
 // The tab's new open key (SetChatKey), taken by the next key press under g_box_mutex. Not a lock: the tab calls in
@@ -2154,9 +2161,8 @@ void PartyStep(NativeGame& game, void* ctx, std::uint64_t now) {
 using Colours = std::map<std::string, std::uint32_t, std::less<>>;
 
 // The speakers' colours by the names chat lines call them (the HUD's and tags' colours: CoopPuppet::NameColor).
-Colours SpeakerColours() {
+Colours SpeakerColours(const std::vector<CoopHook::PlayerRow>& rows) {
     Colours out;
-    const auto rows = CoopHook::PlayerList();
     std::uint8_t self = 0;
     for (const auto& row : rows) {
         if (row.self) self = row.number;
@@ -2309,7 +2315,7 @@ bool GameMenuCovers() {
 // the title is up): the chat key is the game's meanwhile and an open box closes (CoopChatBox::Box::SetHidden). The
 // ImGui box (no native chat) draws over everything: never hidden. Any thread; the box itself under g_box_mutex.
 bool ChatBoxHidden() {
-    return g_native_chat.load() && (CoopTitle::Up() || GameMenuCovers());
+    return g_native_chat.load() && (CoopTitle::Up() || GameMenuCovers() || g_chat_log_cover.load());
 }
 void HideChatBox(bool hidden) {   // under g_box_mutex
     if (g_box.SetHidden(hidden)) {
@@ -2399,33 +2405,11 @@ void NativeStep(void* ctx) {
         LOG_INFO(Core, "coop: native ui: chat on the game's banner (SimpleInfo_00; texts at {:#x})", *block);
     }
     const auto lines = CoopHook::ChatLines();
-    const Colours colours = SpeakerColours();
-    std::vector<CoopNativeUi::ChatIn> in;
-    {  // row 280 (coop_part_fallback.h): a mod part with files left out (the game's own used) says so on the banner,
-       // once each time play starts from the title, solo too. Its arrival time is fixed, so the feed takes it once;
-       // the feed's first Update (primed) has been, so it is not swallowed as a line from before.
-        static CoopPartFallback::OncePerLoad once;
-        static std::uint64_t came = 0;
-        static bool fed = false;
-        static std::optional<std::vector<std::string>> part;
-        if (!part && CoopModsRuntime::Loader() != nullptr) part = CoopModsRuntime::PartFallbackLines();
-        if (fed && part && !part->empty()) {
-            if (once.Step(CoopSave::TitleUp(), CoopObjects::OurLinkActor().has_value())) came = now;
-            if (came != 0 && now - came < CoopNativeUi::ChatFeed::kStaleMs) {
-                for (const std::string& t : *part) in.push_back({t, true, now - came, 0});
-            }
-        }
-        fed = true;
-    }
-    for (const auto& l : lines) {
-        // (a notice is the module's own words: in the player's language; chat is as typed)
-        CoopNativeUi::ChatIn c{l.notice ? CoopI18n::Tr(l.text) : l.text, l.notice, l.age_ms, 0};
-        if (const auto at = l.text.find(": "); !l.notice && at != std::string::npos) {
-            if (const auto it = colours.find(std::string_view(l.text).substr(0, at)); it != colours.end()) {
-                c.colour = it->second;
-            }
-        }
-        in.push_back(std::move(c));
+    const auto players = CoopHook::PlayerList();
+    const Colours colours = SpeakerColours(players);
+    std::uint8_t self_number = 0;
+    for (const auto& row : players) {
+        if (row.self) self_number = row.number;
     }
     // chat-box-340: chat goes to the chat window once its screen is found (it is Resident: there from the first play
     // frame on); a pack without it keeps everything on the banner (said once).
@@ -2450,22 +2434,113 @@ void NativeStep(void* ctx) {
     }
     const bool log_mode = chat_log_flag && g_native.chat_found;
     const bool talk_mode = g_native.talk_found;
+    g_chat_log_mode = log_mode;   // (the key thread: Tab / Up / Down in the box, P3)
+    std::vector<CoopNativeUi::ChatIn> in;
+    {  // row 280 (coop_part_fallback.h): a mod part with files left out (the game's own used) says so on the banner,
+       // once each time play starts from the title, solo too. Its arrival time is fixed, so the feed takes it once;
+       // the feed's first Update (primed) has been, so it is not swallowed as a line from before.
+        static CoopPartFallback::OncePerLoad once;
+        static std::uint64_t came = 0;
+        static bool fed = false;
+        static std::optional<std::vector<std::string>> part;
+        if (!part && CoopModsRuntime::Loader() != nullptr) part = CoopModsRuntime::PartFallbackLines();
+        if (fed && part && !part->empty()) {
+            if (once.Step(CoopSave::TitleUp(), CoopObjects::OurLinkActor().has_value())) came = now;
+            if (came != 0 && now - came < CoopNativeUi::ChatFeed::kStaleMs) {
+                for (const std::string& t : *part) in.push_back({t, true, now - came, 0});
+            }
+        }
+        fed = true;
+    }
+    for (const auto& l : lines) {
+        // (a notice is the module's own words: in the player's language; chat is as typed)
+        const bool whisper = !l.notice && l.channel == CoopChat::Channel::whisper;
+        const bool mine = whisper && l.sender != 0 && l.sender == self_number;
+        // (a private line in the chat window: the sender on the plate, "(to ...)" before the text; ours stays
+        // "you -> Saria: ..." in the log, P3)
+        std::string text = l.notice ? CoopI18n::Tr(l.text)
+                           : whisper && !(log_mode && mine) ? CoopChatLog::TalkText(l.text, true)
+                                                            : l.text;
+        CoopNativeUi::ChatIn c{std::move(text), l.notice, l.age_ms, 0, whisper, mine};
+        // (the speaker's colour by the line's sender number, review-design 9; a line without one by its "Name: ")
+        if (!l.notice) {
+            const auto by_number = l.sender != 0 ? colours.find("P" + std::to_string(l.sender)) : colours.end();
+            if (by_number != colours.end()) {
+                c.colour = by_number->second;
+            } else if (const auto at = l.text.find(": "); at != std::string::npos) {
+                if (const auto it = colours.find(std::string_view(l.text).substr(0, at)); it != colours.end()) {
+                    c.colour = it->second;
+                }
+            }
+        }
+        in.push_back(std::move(c));
+    }
+    // (P3: CoopChatLog::RouteOf; log_mode false = 0.14.2's routing exactly)
     g_native.feed.Update(in, now, [talk_mode, log_mode](const CoopNativeUi::ChatIn& c) {
-        return c.notice || (!talk_mode && !log_mode);
+        return CoopChatLog::RouteOf(c, talk_mode, log_mode).banner;
     });
     g_native.talk_feed.Update(in, now, [talk_mode, log_mode](const CoopNativeUi::ChatIn& c) {
-        return !c.notice && talk_mode && !log_mode;
+        return CoopChatLog::RouteOf(c, talk_mode, log_mode).talk;
     });
-    g_native.chat_in.Update(in, now, [log_mode](const CoopNativeUi::ChatIn& c) { return !c.notice && log_mode; });
+    g_native.chat_in.Update(in, now, [talk_mode, log_mode](const CoopNativeUi::ChatIn& c) {
+        return CoopChatLog::RouteOf(c, talk_mode, log_mode).log;
+    });
     // (each frame while a row lives or the log is open: rows fade, and the screen closes once none is left; solo and
     // a quiet session look at nothing more)
-    if (const bool live = log_mode && g_native.chat_in.Live(now); live || g_native.chat_log.open()) {
+    // P3: the game's own talk window or game over covers the typing line's corner: the box is hidden meanwhile
+    // (ChatBoxHidden: T is the game's, an open box closes). Looked at only with the log on.
+    g_chat_log_cover = log_mode && (CoopNativeUi::ScreenShows(game, CoopNativeUi::kGameTalkVtable) ||
+                                    CoopNativeUi::ScreenShows(game, CoopNativeUi::kGameOverVtable));
+    // P3: the chat box open with the log on: its typing line bottom left ("All: hello_", "To Saria: hello_").
+    std::optional<CoopChatLog::Row> typing_row;
+    if (log_mode) {
+        std::optional<std::tuple<std::string, bool, std::uint8_t>> box;
+        {
+            std::lock_guard lock(g_box_mutex);
+            if (g_box.open()) box.emplace(g_box.text(), g_box.failed(), g_box.peer());
+        }
+        std::uint8_t peer = box ? std::get<2>(*box) : 0;
+        static std::uint64_t peer_checked_ms = 0;
+        if (peer != 0 && now >= peer_checked_ms + 500) {   // (the recipient left while we type: back to All, said once)
+            peer_checked_ms = now;
+            const auto targets = CoopHook::WhisperTargets();
+            if (std::find(targets.begin(), targets.end(), peer) == targets.end()) {
+                bool dropped = false;
+                {
+                    std::lock_guard lock(g_box_mutex);
+                    dropped = g_box.peer() == peer && g_box.DropPeer();
+                }
+                if (dropped) {
+                    LOG_INFO(Core, "coop: chat log: the private line's player {} left while typed: to everyone now", peer);
+                    CoopHook::LocalNotice("the player you wrote to left: your line goes to everyone");
+                    peer = 0;
+                }
+            }
+        }
+        if (box && !CoopNativeUi::PlayUiDown()) {
+            std::string to = CoopI18n::Tr("All");
+            std::uint32_t colour = 0;
+            if (const auto c = colours.find("you"); c != colours.end()) colour = c->second;
+            if (peer != 0) {
+                std::string name = "P" + std::to_string(peer);
+                for (const auto& row : players) {
+                    if (row.number == peer && !row.name.empty()) name = row.name;
+                }
+                to = CoopI18n::TrAround("To ", name);
+            }
+            typing_row = CoopChatLog::TypingRow(to, std::get<0>(*box), std::get<1>(*box), CoopI18n::Tr("(not sent)"),
+                                                colour);
+            static bool said = false;
+            if (!std::exchange(said, true)) LOG_INFO(Core, "coop: chat log: typing in the bottom left (CoopChat_00)");
+        }
+    }
+    if (const bool live = log_mode && g_native.chat_in.Live(now); live || typing_row || g_native.chat_log.open()) {
         CoopChatLog::State st;
         st.hidden = live && TalkBlocked(game);   // (a load, a menu, a cutscene or talk, game over: lines kept)
         const auto rows = live ? CoopChatLog::Plan(g_native.chat_in.lines(), now, st) : std::vector<CoopChatLog::Row>{};
         PartyGame party(game, ctx);
         std::vector<std::string> said;
-        g_native.chat_log.Step(party, rows, now, &said);
+        g_native.chat_log.Step(party, rows, now, &said, typing_row ? &*typing_row : nullptr);
         for (const auto& l : said) LOG_INFO(Core, "coop: {}", l);
     }
     if (g_replay_ask.exchange(false) && talk_mode) {   // H: the last chat lines again (the history's, any age)
@@ -2473,8 +2548,13 @@ void NativeStep(void* ctx) {
         const auto history = CoopHook::ChatHistory();
         for (auto it = history.rbegin(); it != history.rend() && last.size() < kReplay; ++it) {
             if (it->notice) continue;
-            CoopNativeUi::ChatIn c{it->text, false, 0, 0};
-            if (const auto at = it->text.find(": "); at != std::string::npos) {
+            // (P3: a private line as the chat window shows one: the sender on the plate)
+            CoopNativeUi::ChatIn c{CoopChatLog::TalkText(it->text, it->channel == CoopChat::Channel::whisper), false, 0, 0};
+            // (the speaker's colour by the line's sender number, as live lines; a line without one by its "Name: ")
+            if (const auto by_number = it->sender != 0 ? colours.find("P" + std::to_string(it->sender)) : colours.end();
+                by_number != colours.end()) {
+                c.colour = by_number->second;
+            } else if (const auto at = it->text.find(": "); at != std::string::npos) {
                 if (const auto col = colours.find(std::string_view(it->text).substr(0, at)); col != colours.end()) {
                     c.colour = col->second;
                 }
@@ -2505,10 +2585,12 @@ void NativeStep(void* ctx) {
         box_open = g_box.open();
     }
     // (looked at only with something to show: solo and a quiet session read nothing more each frame)
-    const bool want = talk_mode && (box_open || g_native.talk.showing() || g_native.talk_feed.waiting() > 0);
+    // (P3, log_mode: the typed line is the log's typing line, never in the chat window or on the banner)
+    const bool box_here = box_open && !log_mode;
+    const bool want = talk_mode && (box_here || g_native.talk.showing() || g_native.talk_feed.waiting() > 0);
     const bool blocked = want && TalkBlocked(game);
     const bool window = talk_mode && !blocked;   // (the typed line and chat in the window; else the banner)
-    if (talk_mode) NativeTalk(game, now, blocked, box_open && window);
+    if (talk_mode) NativeTalk(game, now, blocked, box_here && window);
     // Lines that waited and went to the history only: one banner notice once the window is free again, so nothing
     // is missed silently ("2 new messages (H)").
     g_native.missed += g_native.talk_feed.TakeDropped();
@@ -2521,7 +2603,10 @@ void NativeStep(void* ctx) {
         g_native.feed.Update({{text + " (" + HistoryKeyName() + ")", true, 0, 0}}, now);
         g_native.missed = 0;
     }
-    if (window) {
+    if (log_mode) {
+        EndTyping(game);   // (the typing line is the log's, P3)
+        if (held) return;
+    } else if (window) {
         NativeTyping(game, now, colours, true);   // (the banner keeps its notices meanwhile)
     } else if (held || NativeTyping(game, now, colours, false)) {
         return;   // (the held line, or the typed line, has the banner: pages wait, as before)
@@ -2896,9 +2981,15 @@ bool TypeKey(std::uint32_t vk, bool repeat) {
         return false;
     }
     const bool hidden = ChatBoxHidden();   // (ui-known-0130: T under the - menu is the game's, no box behind it)
+    // (P3: Tab's players, asked before the lock: the hook takes the network's lock)
+    const bool channels = g_chat_log_mode.load();
+    std::optional<std::vector<std::uint8_t>> targets;
+    if (channels && vk == CoopChatBox::kKeyTab) targets = CoopHook::WhisperTargets();
     std::lock_guard lock(g_box_mutex);
     const TypingSaid said_typing;  // (after the lock: says the box's state before the lock goes)
     HideChatBox(hidden);
+    g_box.SetChannels(channels);
+    if (targets) g_box.SetTargets(std::move(*targets));
     // The cheats panel (F8, LICHII_COOP_CHEATS=1) when it is open or the chat box is not.
     // Release kits have no panel (coop_debug_panels.h): F8 opens nothing and takes no keys.
     if (CoopDebugPanels::kOn && (g_cheats.open() || (!g_box.open() && CoopCheats::On()))) {
@@ -2918,7 +3009,13 @@ bool TypeKey(std::uint32_t vk, bool repeat) {
     const bool taken = g_box.Key(vk, repeat);
     if (auto text = g_box.TakeSend()) {
         // (Trial of Courage P0: /trial with LICHII_COOP_TRIAL_DEV=1 only, done here; anything else as before)
-        g_box.Sent(CoopRogueModule::OnChat(*text) || CoopHook::SendTypedChat(*text));   // (not sent: the notice says why)
+        // (P3: "To Saria" sends a private line; a command typed there is still a command)
+        const std::uint8_t peer = g_box.peer();
+        if (peer != 0 && (*text)[0] != '/') {
+            g_box.Sent(CoopHook::SendWhisper(peer, *text));   // (not sent: the notice says why)
+        } else {
+            g_box.Sent(CoopRogueModule::OnChat(*text) || CoopHook::SendTypedChat(*text));   // (not sent: the notice says why)
+        }
     }
     return taken;
 }
