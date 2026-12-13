@@ -112,6 +112,7 @@ Nothing of the game is in the kit. The built game and the puppet pack are made f
 
 The start window says what is wrong and what to do. What it checks:
 
+- **"Not enough free memory for ... games"**: a warning only, the game still starts. Each game takes about 10 GB of memory (RAM and page file together). Close other programs; if the line says the page file is set by hand, let Windows manage it (Windows search: **View advanced system settings > Performance Settings > Advanced > Virtual memory**), and if it names a full drive, free space on it. On Linux, close other programs or make the swap file larger.
 - **"This kit is still inside its zip file."** You opened the zip and double-clicked the file inside it. Close it, right-click the zip, **Extract All...**, and start `Start Squadala.bat` in the folder it made.
 - **"Squadala is already starting in another window."** You double-clicked twice. Wait for the first window (the first build takes a while).
 - **"This folder is in OneDrive"**, **"...letters the game build cannot handle"**, **"...too long"**, **"...cannot be written to"**: the first build cannot work in this folder. It offers to copy the kit to `C:\OoT-Coop` and start it there; say yes (or move the folder yourself). Once the game is built, the kit no longer asks.

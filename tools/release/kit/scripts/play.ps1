@@ -698,6 +698,12 @@ if ($Hookshot) {
         . (Join-Path $PSScriptRoot 'local-coop.ps1')
         $localPlayers = Read-KitLocalPlayers $kit
     }
+    if ($RestartOf -le 0) {   # (too little free memory for the games about to start: one line; split screen is one game)
+        try {
+            . (Join-Path $PSScriptRoot 'start-checks.ps1')
+            Show-KitMemoryProblem $(if ($localPlayers -gt 1 -and (Get-KitLocalSplitWanted $kit)) { 1 } else { $localPlayers })
+        } catch { }
+    }
     if ($localPlayers -gt 1) {
         $games = @(Start-KitLocalCoop $kit $exe $localPlayers)
         if (-not $games) { exit 1 }
