@@ -115,6 +115,7 @@
   {"name": "The kit's Character Select part check (row 280) tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_part_check.py", "-v"], "cost": 1.6},
   {"name": "The Linux kit's Character Select game files taken out of the .nup (only what it reads) tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_charsel_romfs.py", "-v"], "cost": 6},
   {"name": "Shared bean plants: the game's soil spots by area (bean_spots.py) tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_bean_spots.py", "-v"], "cost": 2},
+  {"name": "Roguelike pick screen layout from the game's own panes (rogue_ui.py) tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_rogue_ui.py", "-v"], "cost": 2},
   {"name": "The kit's Character Select arm fold for the hand IK (row 314) tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_charsel_arms.py", "-v"], "cost": 2.4},
   {"name": "Character Select's readable names tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_charsel_names.py", "-v"], "cost": 2.2},
   {"name": "Test lanes tests", "area": "autotest", "run": ["python", "tools/autotest/tests/test_lanes.py", "-v"], "cost": 6.7},
