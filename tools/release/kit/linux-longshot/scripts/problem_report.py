@@ -55,7 +55,7 @@ except ImportError:  # (not Linux: the unit tests on Windows; nothing runs at th
 # The module's problems, as problem-report.ps1's (case-sensitive; the (?i:...) parts are not)
 PROBLEM_LINE = re.compile(
     r"(?i:warning|error): coop|coop: .*\b(?:fail\w*|could not|couldn't|refus\w*|not taken|gave up|"
-    r"giving up|stuck|lost|timed out|not written|not sent|damaged|mismatch\w*|wrong)\b|coop: guard: a fault|"
+    r"giving up|stuck|lost|timed out|not written|not sent|damaged|mismatch\w*|wrong)\b|coop: guard: a fault|\brow 502 guard\b|"
     r"\bCRASH\b|\bcrash record\b|\b(?i:fatal error|unhandled exception)\b"
     r"|\bboss end: .*: missing |\bboss watch: .* end .*: drifts (?!anim=0 verb=0 life=0 parts=0)")
 PROBLEM_ROUTINE = re.compile(
