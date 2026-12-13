@@ -5093,14 +5093,15 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             x[0] = form_answer;  // (row 342 P3: and the others' forms' copies, driven by their players' moves)
             return 1;
         }
-        // Row 548 (fix-copy-falldown-loop-0141): another player's real Player (a listed native copy) never judges its
-        // own fall: its own PreAbyss (the void-out reaction, whose node asked DmF_SY_FallDown every frame after the
-        // event wrap's refusal) is answered as taken (coop_native_guard.h CopySkipsVerb). Its player's game judges it.
+        // Rows 548 / 828: another player's real Player (a listed native copy) never judges its own end: its own
+        // PreAbyss (the void-out reaction, whose node asked DmF_SY_FallDown every frame after the event wrap's refusal)
+        // and PreDie (the death reaction, Delayed_GameOver the same way) are answered as taken (coop_native_guard.h
+        // CopySkipsVerb / kCopyJudgedVerbs). Its player's game judges them.
         if (!t_own_call) {
             if (const std::uint8_t copy = CoopNativeGuard::CopyOfBsa(x[0])) {
                 if (const auto copy_ask = CoopBossNative::ActionFromRequest(r);
                     copy_ask && CoopNativeGuard::CopySkipsVerb(copy_ask->verb)) {
-                    CoopNativeGuard::NoteCopyVerbSkipped(copy);
+                    CoopNativeGuard::NoteCopyVerbSkipped(copy, copy_ask->verb);
                     x[0] = CoopBossNative::addr::kActionTaken;
                     return 1;
                 }
