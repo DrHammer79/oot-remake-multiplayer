@@ -356,9 +356,9 @@ inline std::optional<std::size_t> NearestAlong(const std::array<float, 3>& from,
 }
 
 // fix-form-moblin-rush-0143 (issue 400 item 1): the actor the charge's (verb::kRushAttack) Target slots 0 and 1 get
-// (CoopEnemyFormsGame AimNext, PR 389's mechanism). Its RushAttack reads the slot's ACTOR (QueryTargetGetTargetInfoActor,
-// TargetSlot 1, 0, 0), as its own AI's perception fills it: with a place only it plays Discover -> Run_St -> Run on the
-// spot (issue 400: 360 frames, 0.2 m). PR 389 gave it an actor only when the aim went at the nearest player (PvP or
+// (CoopEnemyFormsGame AimNext, PR 389's mechanism). design-form-moblin-rush-wall-0143: its RushAttack runs to slot 1's
+// PLACE (QueryTargetGetTargetInfoPosition, TargetSlot 1); slot 0's actor only aims the spear. With slot 1 holding no
+// place it played Discover -> Run_St -> Run on the spot (issue 400: 360 frames, 0.2 m): ChargePlaceFor below. PR 389 gave it an actor only when the aim went at the nearest player (PvP or
 // Heroes vs Villains on); a plain co-op form, a ZL lock-on or an enemy ahead got none. The order: the live lock-on
 // target (ZL, `lock_actor` 0: none), the player the aim went at (AimBy::foe), the nearest enemy along the aim
 // (NearestAlong). None of them: no actor (a place only).
@@ -374,6 +374,16 @@ inline ChargeTarget ChargeTargetFor(std::int32_t asked_verb, std::uint64_t lock_
     if (aimed_at_player && player_actor != 0) return {player_actor, ChargeBy::player};
     if (enemy_actor != 0) return {enemy_actor, ChargeBy::enemy};
     return {};
+}
+// design-form-moblin-rush-wall-0143: the charge's PLACE target: with no actor (ChargeBy::none) the Moblin's RushAttack
+// runs to Target slot 1's place (its AINB [13] -> MoveTargetPos), so the Driver's rush place goes there. Only verb 116,
+// only a finite place; a lock-on / player / enemy target keeps the actor path (none here).
+inline std::optional<std::array<float, 3>> ChargePlaceFor(std::int32_t asked_verb, const ChargeTarget& t,
+                                                         const std::optional<std::array<float, 3>>& place) {
+    if (asked_verb != verb::kRushAttack || t.actor != 0 || t.by != ChargeBy::none || !place) return std::nullopt;
+    const auto& p = *place;
+    if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) return std::nullopt;
+    return place;
 }
 inline std::string_view ChargeByName(ChargeBy by) {
     switch (by) {

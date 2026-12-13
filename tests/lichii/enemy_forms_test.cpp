@@ -2888,6 +2888,24 @@ TEST_CASE("fix-form-moblin-rush-0143: the charge's Target slots get the lock-on 
     CHECK(ef::ChargeByName(ef::ChargeBy::enemy) == "the nearest enemy along the aim");
 }
 
+TEST_CASE("design-form-moblin-rush-wall-0143: the charge with no actor gets the rush place for its Target slots") {
+    namespace ef = CoopEnemyForms;
+    constexpr std::int32_t kRush = ef::verb::kRushAttack;
+    const std::optional<std::array<float, 3>> ahead = std::array<float, 3>{0.f, 0.f, 8.f};
+    // Nothing ahead (a wall, open ground): the place.
+    CHECK(ef::ChargePlaceFor(kRush, ef::ChargeTargetFor(kRush, 0, false, 0, 0), ahead) == ahead);
+    // Lock-on, a player or an enemy wins: the actor path, no place target.
+    CHECK_FALSE(ef::ChargePlaceFor(kRush, ef::ChargeTargetFor(kRush, 0x10, false, 0, 0), ahead).has_value());
+    CHECK_FALSE(ef::ChargePlaceFor(kRush, ef::ChargeTargetFor(kRush, 0, true, 0x20, 0), ahead).has_value());
+    CHECK_FALSE(ef::ChargePlaceFor(kRush, ef::ChargeTargetFor(kRush, 0, false, 0, 0x30), ahead).has_value());
+    // Other verbs (every other move, every other kind): never.
+    CHECK_FALSE(ef::ChargePlaceFor(ef::verb::kBasicAttack, ef::ChargeTargetFor(ef::verb::kBasicAttack, 0, false, 0, 0),
+                                   ahead).has_value());
+    // No place, or not finite: no write (the old run on the spot).
+    CHECK_FALSE(ef::ChargePlaceFor(kRush, {}, std::nullopt).has_value());
+    CHECK_FALSE(ef::ChargePlaceFor(kRush, {}, std::array<float, 3>{0.f, std::nanf(""), 0.f}).has_value());
+}
+
 TEST_CASE("fix-form-moblin-rush-0143: NearestAlong picks the nearest body within the aim's cone") {
     namespace ef = CoopEnemyForms;
     const std::array<float, 3> form{0.f, 0.f, 0.f};
