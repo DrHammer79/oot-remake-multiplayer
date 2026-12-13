@@ -38,28 +38,30 @@ namespace pad = CoopEnemyFormsGame::pad;
 
 // What a spirit's pad gives the game: the stick directions, the camera stick (and its press), ZL and the pause
 // buttons; A only when `a_reaches` (CoopHvSpirit::AReachesGame). X, B (rise, sink), the forms button (hop), Y, R,
-// the items and the shield are never the game's.
+// the items and the shield are never the game's. design-form-buttons-0143: the forms button is `opener_bit`
+// (CoopEnemyForms::OpenerBit): with the right stick chosen, its press is the hop's, not the camera's.
 inline constexpr std::uint64_t kSpiritPassed =
     pad::plus | pad::minus | pad::zl | pad::stick_r | pad::stick_l_dirs | pad::stick_r_dirs;
-inline std::uint64_t SpiritPad(std::uint64_t buttons, bool a_reaches) {
-    return buttons & (kSpiritPassed | (a_reaches ? pad::a : 0));
+inline std::uint64_t SpiritPad(std::uint64_t buttons, bool a_reaches, std::uint64_t opener_bit = pad::stick_l) {
+    return buttons & ((kSpiritPassed & ~opener_bit) | (a_reaches ? pad::a : 0));
 }
 
 // design-hv-villain-world-0143 V1: what the pad gives the game, the spirit yielding or not. Yielding (an event, a
-// menu, Link's own climb or crawl): the whole pad but the forms button (left stick press: the forms' and the hop's,
-// never the game's), so text boxes close and the climb is steered. Not yielding: SpiritPad.
-inline std::uint64_t YieldPad(std::uint64_t buttons, bool yielding, bool a_reaches) {
-    return yielding ? (buttons & ~pad::stick_l) : SpiritPad(buttons, a_reaches);
+// menu, Link's own climb or crawl): the whole pad but the forms button (`opener_bit`, design-form-buttons-0143: the
+// forms' and the hop's, never the game's), so text boxes close and the climb is steered. Not yielding: SpiritPad.
+inline std::uint64_t YieldPad(std::uint64_t buttons, bool yielding, bool a_reaches,
+                              std::uint64_t opener_bit = pad::stick_l) {
+    return yielding ? (buttons & ~opener_bit) : SpiritPad(buttons, a_reaches, opener_bit);
 }
 
-// The pad's flight asks: X up, B down, the forms button a hop.
+// The pad's flight asks: X up, B down, the forms button (`opener_bit`, design-form-buttons-0143) a hop.
 struct Asks {
     bool up = false;
     bool down = false;
     bool hop = false;
 };
-inline Asks AsksOf(std::uint64_t buttons) {
-    return {(buttons & pad::x) != 0, (buttons & pad::b) != 0, (buttons & pad::stick_l) != 0};
+inline Asks AsksOf(std::uint64_t buttons, std::uint64_t opener_bit = pad::stick_l) {
+    return {(buttons & pad::x) != 0, (buttons & pad::b) != 0, (buttons & opener_bit) != 0};
 }
 
 // An actor of the objects walk a spirit may pass through (docs/heroes-villains.md U12: the candidates).

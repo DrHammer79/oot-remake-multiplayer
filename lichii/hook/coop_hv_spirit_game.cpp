@@ -18,6 +18,7 @@
 #include "coop_caller_orders.h"
 #include "coop_dbno_body.h"
 #include "coop_dbno_game.h"
+#include "coop_enemy_forms.h"  // design-form-buttons-0143: the forms button (OpenerBit)
 #include "coop_form_anchor.h"
 #include "coop_form_camera.h"
 #include "coop_form_copies.h"
@@ -393,7 +394,8 @@ std::uint64_t OnPad(std::uint64_t buttons, const std::int32_t stick[4]) noexcept
     } else {
         s.a_was.store(a_now, std::memory_order_relaxed);
     }
-    return YieldPad(buttons, s.yield.load(std::memory_order_acquire), a);
+    return YieldPad(buttons, s.yield.load(std::memory_order_acquire), a,
+                    CoopEnemyForms::OpenerBit(CoopEnemyForms::OpenerNow()));  // (design-form-buttons-0143)
 }
 
 std::vector<std::string> TakeLines() {
@@ -494,7 +496,8 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
         }
     }
 
-    const Asks asks = AsksOf(s.buttons.load(std::memory_order_relaxed));
+    const Asks asks =
+        AsksOf(s.buttons.load(std::memory_order_relaxed), CoopEnemyForms::OpenerBit(CoopEnemyForms::OpenerNow()));
     sp::Input in;
     in.now_ms = now;
     in.villain = villain;

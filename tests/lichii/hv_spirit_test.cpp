@@ -111,6 +111,9 @@ TEST_CASE("hv spirit: yields in an event or a menu, the pad whole but the forms 
     CHECK(g::YieldPad(all, true, false) == (all & ~pad::stick_l));
     CHECK(g::YieldPad(all, false, false) == g::SpiritPad(all, false));
     CHECK(g::YieldPad(all, false, true) == g::SpiritPad(all, true));
+    // design-form-buttons-0143: the forms button chosen (right stick) is the one a yielding spirit keeps from the game
+    CHECK(g::YieldPad(all, true, false, pad::stick_r) == (all & ~pad::stick_r));
+    CHECK(g::YieldPad(all, false, false, pad::stick_r) == g::SpiritPad(all, false, pad::stick_r));
 }
 
 TEST_CASE("hv spirit: A at a ladder or crawlspace yields for Link's own act, until he is on the ground again") {
@@ -363,6 +366,13 @@ TEST_CASE("hv spirit glue: the pad keeps the sticks, ZL and pause, A only when t
     CHECK_FALSE(asks.down);
     CHECK(asks.hop);
     CHECK(g::AsksOf(pad::b).down);
+    // design-form-buttons-0143: with the right stick as the forms button its press is the hop, never the camera's;
+    // the left stick press is then the game's nothing (not passed, not a hop).
+    CHECK(g::SpiritPad(all, false, pad::stick_r) == (passed & ~pad::stick_r));
+    CHECK(g::AsksOf(pad::stick_r, pad::stick_r).hop);
+    CHECK_FALSE(g::AsksOf(pad::stick_l, pad::stick_r).hop);
+    CHECK_FALSE(g::AsksOf(pad::stick_r).hop);  // (the default, the left stick: R3 is no hop)
+    CHECK(g::SpiritPad(all, false, pad::stick_l) == passed);
 }
 
 TEST_CASE("hv spirit glue: doors from the walk's names and the actor's facing") {
