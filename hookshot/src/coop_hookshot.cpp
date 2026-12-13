@@ -4512,7 +4512,7 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
     if (id == HOS_COOP_WRAP_KILL_COUNT) {
         // design-form-unlock-counts phase 2a (patch 0070, hos_coop_kill_count.h): the game's one add to an enemy kind's
         // saved kill counter (x0 a component, [x0+0x18] its actor; it adds only while bit 0x800 of [x0+0x2c] is set,
-        // and clears it). The count gate (coop_kill_gate.h) decides at phase 0: "no" clears the bit as the game's
+        // and clears it). The count gate (coop_kill_gate.h) decides at phase 0 (an enemy whose Life never took a hit: no): "no" clears the bit as the game's
         // function would and the function is not run. Bit clear: nothing (the function returns at once). Phase 1:
         // nothing. One log line per decision (kills are rare).
         if (phase == 0) {
@@ -4540,11 +4540,16 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             std::uint32_t taken = CoopHitReplay::kNoId;
             std::uint64_t table = 0;
             std::uint64_t life = 0;
+            // design-form-kill-gate-on-0143 phase 2: `taken` starts at kNoId and stays so when a read fails or the
+            // actor has no Life, so only a Life read through to +0x1b94 (life_read) can say "never hit".
+            bool life_read = false;
             if (actor != 0 && read(actor + CoopHitReplay::kActorComponents, &table, sizeof table) && table != 0 &&
                 read(table + CoopHitReplay::kComponentLife, &life, sizeof life) && life != 0) {
                 attacker = CoopHitReplay::ResolveLifeAttacker(life, read);
-                read(life + CoopHitReplay::kLifeLastRecordId, &taken, sizeof taken);
+                life_read = read(life + CoopHitReplay::kLifeLastRecordId, &taken, sizeof taken);
+                if (!life_read) taken = CoopHitReplay::kNoId;
             }
+            static_assert(CoopHitReplay::kNoId == CoopKillGate::kNeverHitId);
             const std::string attacker_name = name_of(attacker);
             const std::string scene = CoopKillGate::TheTable().Scene();
             const CoopKillGate::Table::Entry entry = CoopKillGate::TheTable().Look(actor);
@@ -4568,13 +4573,14 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
                 .hall = CoopKillGate::IsHall(scene),
                 .copy = entry.copy,
                 .credited = entry.credited,
+                .never_hit = CoopKillGate::NeverHit(life_read, taken),
                 .attacker = who,
             });
             if (verdict.why == CoopKillGate::Why::off) {
                 return 0;  // (forms off: the game's own add, nothing of ours, no line)
             }
             LOG_INFO(Core, "coop: enemy forms: {}",
-                     CoopKillGate::Line(name_of(actor), actor, scene, verdict, attacker_name, who, taken));
+                     CoopKillGate::Line(name_of(actor), actor, scene, verdict, attacker_name, who, taken, life_read));
             if (!verdict.counted) {
                 const std::uint16_t cleared = static_cast<std::uint16_t>(bits & ~kCountBit);
                 CoopRuntime::Write(x[0] + kCountBits, &cleared, sizeof cleared);
