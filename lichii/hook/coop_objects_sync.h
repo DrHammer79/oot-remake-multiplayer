@@ -1675,6 +1675,8 @@ public:
     void ShareMade(std::uint64_t address, std::string name) { share_made_[address] = std::move(name); }
     // Whether `id` is one of those (P1: the kill intake, the kill gate's rule).
     bool IsRogue(const coop::protocol::ObjectId& id) const { return rogue_ids_.contains(id); }
+    // Field arena F0 (coop_rogue_spawn.h FieldWatch): OBJECT_SAMPLEs our Tick has sent this game run (present thread).
+    std::uint64_t SamplesSent() const { return samples_sent_; }
     // Difficulty's night horde (coop_difficulty.h Horde): how many players'
     // Links stand within kRollNearM of `at`, we among them: the others in our
     // scene whose last place (under kSceneStaleUs old) is that near.
@@ -2268,6 +2270,7 @@ private:
     std::uint64_t made_counter_ = 0;
     std::map<std::uint64_t, std::string> share_made_;      // ShareMade: actor to its name, until its first walk
     std::set<coop::protocol::ObjectId> rogue_ids_;         // IsRogue
+    std::uint64_t samples_sent_ = 0;                       // SamplesSent
     std::uint8_t decider_ = 0;
     std::set<std::uint64_t> refused_;  // our own rolls, to delete
     std::size_t refused_count_ = 0;
