@@ -578,6 +578,14 @@ std::vector<Tab::Line> Tab::Lines() const {
         if (s.setting.restart) {
             l.help += (l.help.empty() ? "" : " ") + CoopI18n::Tr("Counts after a restart.");
         }
+        if (m.id == CoopFormsSwitch::kId && s.setting.key == CoopFormsSwitch::kButtonKey && !s.locked) {
+            // design-form-buttons-0143 phase 4: the controls as the game has them now (patch 0093 / v4 0054); an older
+            // game has none and keeps the fixed help above (in the player's language)
+            if (std::string live = CoopFormsSwitch::ButtonHelpNow(); !live.empty()) {
+                l.help = std::move(live);
+                l.own_help = true;
+            }
+        }
         if (m.id == CoopRando::kId && s.setting.key == "settings" && src_.rando_settings && pending == nullptr) {
             // design-rando-settings-menu-0143 phase 1: a pasted string's help says what it changes, in OOTRR's own
             // English words (Q2: shown as OOTRR words them in every language), then the row's own help as far as fits.
