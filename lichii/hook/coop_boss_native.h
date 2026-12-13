@@ -326,8 +326,8 @@ bool PlainDeath(std::optional<std::int32_t> life, bool owner_dead);
 // Interrupt attributes of its current action verbs (addr::InAttackSequence: a reaction's tail stays on): false is a
 // move that is neither an attack nor a reaction's tail, a wait the game leaves on a player's act (Dead Hand's
 // 'Wait_UnderGround' until a hand has caught someone), however long the players keep away. Not read: judged.
-// fix-boss-stall-waits-0143: `own_attack` is Boss::own_attack, the Attack attribute of its current action verbs in
-// this frame, not the carried sequence (Boss::attacking stays on after a reaction until its next attack: a Bongo Bongo
+// fix-boss-stall-waits-0143: `own_attack` is Boss::own_attack, the Attack or Interrupt attribute of its current action
+// verbs in this frame (addr::IsAttack: a reaction running now stays judged as before), not the carried sequence (Boss::attacking stays on after a reaction until its next attack: a Bongo Bongo
 // hand stunned in 'DamageLp', verb 13, or his body in 'Attack', verb 40, read as attacking for the whole wait).
 bool StallJudged(std::string_view animation, std::optional<std::int32_t> life,
                  std::optional<bool> own_attack = std::nullopt);
@@ -394,7 +394,7 @@ struct Boss {
     std::optional<coop::protocol::Vec3> position = std::nullopt;
     // Boss turns: its current action verb's Attack attribute in our game (addr::IsAttack; nothing: not read).
     std::optional<bool> attacking = std::nullopt;
-    // fix-boss-stall-waits-0143: its current action verbs' own Attack attribute this frame (addr::kAttributeAttack;
+    // fix-boss-stall-waits-0143: its current action verbs' own Attack or Interrupt attribute this frame (addr::IsAttack;
     // no memory of a reaction; nothing: not read). The stall check's reading (StallJudged).
     std::optional<bool> own_attack = std::nullopt;
 };

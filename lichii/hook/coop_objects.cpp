@@ -6453,7 +6453,7 @@ private:
                             }
                             if (read) {
                                 s.attacking = InAttackSequenceOf(a, bits, IsBossOrPart(s.name));
-                                s.own_attack = (bits & ba::kAttributeAttack) != 0;  // fix-boss-stall-waits-0143
+                                s.own_attack = ba::IsAttack(bits);  // fix-boss-stall-waits-0143 (+ review: Interrupt now)
                                 NoteAttackEdge(a, s.name, *s.attacking, verbs, bits);
                             }
                             if (move_probe_on_ && read && IsBossOrPart(s.name)) {  // row 287
