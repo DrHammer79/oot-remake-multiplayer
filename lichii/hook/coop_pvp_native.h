@@ -125,6 +125,21 @@ inline bool PackHasPvp(std::string_view manifest) {
 // Our game makes PVP_NATIVE 1 only with the glue on and a pvp pack.
 inline bool SayNative(bool glue_on, bool pack_pvp) { return glue_on && pack_pvp; }
 
+// fix-false-lost-lines-0143 (row 990): a step whose client is not connected (connecting, reconnecting, leaving) sends
+// nothing and is no refusal: Client::send says false for it as for a message the codec's client rules refuse, and
+// only that one is a problem line. One plain line per not-connected spell: Note is true on its first step, a
+// connected step ends the spell.
+struct OfflineSpell {
+    bool in = false;
+    bool Note(bool connected) {
+        if (connected) {
+            in = false;
+            return false;
+        }
+        return !std::exchange(in, true);
+    }
+};
+
 // --- Which hit records are ours to send (5.4) ---
 
 struct RecordFrom {
