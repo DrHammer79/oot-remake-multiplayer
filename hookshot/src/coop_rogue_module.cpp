@@ -270,7 +270,8 @@ bool OnChat(const std::string& text) {
     const std::string_view cmd = line.substr(0, sp);
     const std::string arg(sp == std::string_view::npos ? std::string_view{} : Trim(line.substr(sp)));
     std::lock_guard lock(g_mutex);
-    if (g_state.step != Step::idle) {
+    // (/trial back also while the run file waits on the title to be loaded: else nothing leaves that wait)
+    if (g_state.step != Step::idle && !(cmd == "back" && g_state.step == Step::kit_loading)) {
         Say("busy with the last command");
     } else if (cmd == "kit") {
         Kit(g_state);
