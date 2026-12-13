@@ -2206,7 +2206,10 @@ void Session::on_object_present(ConnectionId id, Connection& c, const ObjectPres
       o.first_at = stamp(now_us);
       o.present.insert(id);
       c.present.insert(oid);
-      if (e.flags & object_presence::own_logic) o.own_logic.insert(id);  // row 212, as below
+      if (e.flags & object_presence::own_logic) {
+        o.own_logic.insert(id);  // row 212, as below
+        o.logic_made = true;
+      }
       if (e.flags & object_presence::battle_manager) o.battle_manager = true;  // row 222, as below
       if (e.flags & object_presence::grabbed_here) o.grabbed.insert(id);       // row 232, as below
       if (holding) {
@@ -2254,6 +2257,7 @@ void Session::on_object_present(ConnectionId id, Connection& c, const ObjectPres
     }
     if (e.flags & object_presence::own_logic) {
       o.own_logic.insert(id);
+      o.logic_made = true;
     } else {
       o.own_logic.erase(id);
     }
@@ -2263,6 +2267,8 @@ void Session::on_object_present(ConnectionId id, Connection& c, const ObjectPres
     } else {
       o.grabbed.erase(id);
     }
+    // Owned by nobody (its owner let go and row 212 kept it from a copy): a game whose logic made it takes it now.
+    if (adopt_ownerless(oid, o, now_us)) continue;  // (change_owner told the scene, this game too)
     // Tell a newcomer who owns it and the epoch to send with; its own made
     // enemy it knows.
     if (refresh || (fresh && !(o.made && o.owner == id))) {
@@ -2294,6 +2300,14 @@ void Session::on_object_message(ConnectionId id, Connection& c, std::uint8_t cha
     // Relayed to the scene, and kept for players who enter later.
     oid = spawn->id;
     auto it = objects_.find(oid);
+    if (it != objects_.end() && it->second.held && it->second.scene == c.scene &&
+        it->second.present.count(id) != 0) {
+      // Sent in the owner hold (no owner yet): its game will not send it again. Kept; the sender owns it when the
+      // hold ends, and it is taken then (end_owner_hold).
+      it->second.held_spawn.emplace(id, *spawn);
+      ++stats_.spawn_held;
+      return;
+    }
     if (it == objects_.end() || it->second.owner != id || it->second.scene != c.scene) {
       ++stats_.object_refused;
       return;
@@ -2710,6 +2724,12 @@ bool Session::dead_for(ConnectionId id, Connection& c, const std::string& scene,
   if (w->second) return true;
   ds->second.erase(d);
   ++stats_.dead_respawned;
+  // The killed object is still kept (removed, owned by nobody) while a slower game lists its dying copy: this
+  // listing would join it and never own it. Forgotten, so this listing makes a fresh one and owns it.
+  if (auto it = objects_.find(oid); it != objects_.end() && it->second.removed) {
+    ++stats_.dead_reset;
+    forget(it);
+  }
   return false;
 }
 
@@ -2849,6 +2869,22 @@ std::optional<ConnectionId> Session::next_owner(const Object& o, ConnectionId ex
   if (auto keeper = logic_owner(o, except, now_us)) return keeper;
   if (auto fit = best_other(o, except, true, now_us)) return fit;
   return best_other(o, except, false, now_us);
+}
+
+bool Session::adopt_ownerless(const ObjectId& oid, Object& o, std::uint64_t now_us) {
+  if (o.owner || o.removed || o.held || o.made || o.projectile || o.present.empty()) return false;
+  std::optional<ConnectionId> next = logic_owner(o, std::nullopt, now_us);
+  if (!next && !o.logic_made) {
+    next = best_other(o, std::nullopt, true, now_us);
+    if (!next) next = best_other(o, std::nullopt, false, now_us);
+  }
+  if (!next) return false;
+  ++stats_.ownerless_taken;
+  log("no owner: " + (o.actor.empty() ? std::string("an object") : o.actor) + " taken by player " +
+      std::to_string(connections_.at(*next).number) +
+      (o.own_logic.contains(*next) ? " (its logic made it)" : " (it lists it)"));
+  change_owner(oid, o, next, o.last_owner, now_us, "it had no owner and this game lists it");
+  return true;
 }
 
 std::optional<ConnectionId> Session::logic_owner(const Object& o, std::optional<ConnectionId> except,
@@ -3849,7 +3885,11 @@ void Session::run_ownership(std::uint64_t now_us) {
         log_boss_fight(o, now_us, finishing);
       }
     }
-    if (o.removed || !o.owner) continue;
+    if (!o.owner) {
+      adopt_ownerless(oid, o, now_us);  // (a game that lists it now may own it)
+      continue;
+    }
+    if (o.removed) continue;
     const ConnectionId owner = *o.owner;
     auto owner_it = connections_.find(owner);
     if (owner_it == connections_.end()) continue;
@@ -4868,13 +4908,25 @@ void Session::end_owner_hold(std::uint64_t now_us) {
   if (owner_hold_done_ || owner_hold_until_ == 0 || now_us < owner_hold_until_) return;
   owner_hold_done_ = true;
   std::vector<ObjectId> gone;
+  std::vector<std::pair<ConnectionId, ObjectSpawn>> spawns;
   for (auto& [oid, o] : objects_) {
     if (!o.held) continue;
     o.held = false;
-    // The lowest player number among the joined games that list it.
+    // The game that announced it in the hold (held_spawn) when it still lists it, else the lowest player number
+    // among the joined games that list it.
     std::optional<ConnectionId> best;
     std::uint8_t best_number = 0;
+    if (o.held_spawn) {
+      const ConnectionId from = o.held_spawn->first;
+      if (auto s = connections_.find(from);
+          s != connections_.end() && s->second.state == State::joined && o.present.count(from) != 0) {
+        best = from;
+      } else {
+        o.held_spawn.reset();
+      }
+    }
     for (const ConnectionId id : o.present) {
+      if (o.held_spawn) break;
       auto it = connections_.find(id);
       if (it == connections_.end() || it->second.state != State::joined) continue;
       if (!best || it->second.number < best_number) {
@@ -4896,9 +4948,17 @@ void Session::end_owner_hold(std::uint64_t now_us) {
       ++stats_.relayed;
       ++stats_.damage_relayed;
     }
+    if (o.held_spawn) spawns.push_back(*std::exchange(o.held_spawn, std::nullopt));
   }
   for (const ObjectId& oid : gone) {
     if (auto it = objects_.find(oid); it != objects_.end()) forget(it);
+  }
+  // The announces sent in the hold, now from their owner: kept and relayed as any owner's.
+  for (auto& [from, spawn] : spawns) {
+    auto s = connections_.find(from);
+    if (s == connections_.end()) continue;
+    Message m = std::move(spawn);
+    on_object_message(from, s->second, kChannelOwnership, m, now_us);
   }
 }
 
