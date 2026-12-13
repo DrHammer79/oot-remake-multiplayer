@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "coop/net/enet_late_round.hpp"
 #include "coop/net/enet_path.hpp"
 #include "coop/net/enet_throttle.hpp"
 #include "coop/net/enet_waiting.hpp"
@@ -337,11 +338,41 @@ void Client::end_attempt(DropReason reason) {
   state_ = State::waiting_retry;
 }
 
+std::uint32_t link_timeout_ms(const ClientConfig& config, std::uint8_t host_number, const std::vector<Player>& players) {
+  if (host_number == 0) return config.timeout_ms;
+  for (const Player& p : players) {
+    if (p.number == host_number && p.status && (*p.status & proto::status::loading) != 0) {
+      return std::max(config.timeout_ms, config.host_loading_timeout_ms);
+    }
+  }
+  return config.timeout_ms;
+}
+
+std::uint64_t Client::late_rounds_kept() const { return late_round_ ? late_round_->kept_total() : 0; }
+
+std::uint32_t Client::last_late_round_ms() const { return late_round_ ? late_round_->last_late_ms() : 0; }
+
 void Client::service(std::uint32_t wait_ms) {
   if (host_ == nullptr || state_ == State::idle || state_ == State::stopped ||
       state_ == State::refused) {
     return;
   }
+
+  // fix-net-stall-drop-0143: while the hosting game says it is loading, the link gets the server's loading limit (a
+  // load may hold the host's whole game, its server thread with it); timeout_ms again once its load is over.
+  if (peer_ != nullptr && state_ == State::connected) {
+    const auto want = static_cast<enet_uint32>(link_timeout_ms(config_, host_number_, players_));
+    if (peer_->timeoutMinimum != want || peer_->timeoutMaximum != want) enet_peer_timeout(peer_, 0, want, want);
+  }
+
+  // fix-net-stall-drop-0143: a round that began late reads the socket before ENet judges the link (ENet checks its
+  // time-outs first in enet_host_service); the time-outs go back when the round ends, however it ends.
+  if (!late_round_) late_round_ = std::make_unique<LateRound>();
+  late_round_->begin(host_, enet_time_get());
+  struct RoundEnd {
+    LateRound& round;
+    ~RoundEnd() { round.end(enet_time_get()); }
+  } round_end{*late_round_};
 
   ENetEvent event;
   std::uint32_t wait = wait_ms;
@@ -425,6 +456,7 @@ void Client::service(std::uint32_t wait_ms) {
               state_ == State::connected) {
             end_attempt(to_small                          ? DropReason::small_path
                         : event.data == kDisconnectBacklog ? DropReason::backlog
+                        : event.data == kDisconnectSendRefused ? DropReason::send_refused
                                                            : DropReason::connection_lost);
           }
         }
@@ -1039,6 +1071,8 @@ void Client::clear_shared() {
   our_join_.reset();
   their_joins_.clear();
   pending_.clear();
+  kept_deltas_.clear();
+  kept_snapshot_sent_ = false;
   host_number_ = 0;
   race_ = false;  // a new session: off until its host's settings say on
 }
@@ -1052,13 +1086,21 @@ void Client::settle_pending(std::span<const proto::FlagEntry> flags) {
 bool Client::on_host(std::uint8_t number) {
   if (number == host_number_) return false;
   host_number_ = number;
+  kept_deltas_.clear();
+  kept_snapshot_sent_ = false;
   if (pending_.empty()) return true;
   std::vector<proto::FlagEntry> list;
   list.reserve(pending_.size());
   for (const auto& entry : pending_) list.push_back(entry.second);
   if (number == player_number_) {
     // We are the truth now: what our game asked for is what it keeps. Our
-    // count deltas are in our game already; our snapshot carries them.
+    // count deltas are in our game already; our snapshot carries them. No
+    // host answered them (its total would have settled them before this
+    // HOST, on the same channel), so the server's table lacks them: kept, to
+    // be added to its value if it answers our snapshot with that.
+    for (const proto::FlagEntry& flag : list) {
+      if (is_delta(flag)) kept_deltas_[key_of(flag)] = flag;
+    }
     std::erase_if(list, is_delta);
     if (list.empty()) {
       pending_.clear();
@@ -1161,6 +1203,10 @@ bool Client::send_flag_reset(std::span<const proto::FlagEntry> flags) {
 
 bool Client::send_flag_snapshot(std::span<const proto::FlagEntry> flags) {
   if (!is_host()) return false;
+  // Kept deltas ride on the first snapshot after we became host only: a
+  // later one (a new save's table) never has them added.
+  if (kept_snapshot_sent_) kept_deltas_.clear();
+  kept_snapshot_sent_ = true;
   const auto parts = proto::split_snapshot(flags);
   if (!parts) return false;
   for (const proto::FlagSnapshot& part : *parts) {
@@ -1260,11 +1306,26 @@ bool Client::apply_shared(const proto::Message& message, std::uint8_t channel,
     // PLAYER_LEFT (channel 0) is already in, or us (the server's value on a
     // clash with our snapshot).
     if (host_number_ == 0 || state->player_number != host_number_) return false;
-    store_flags(state->flags);
-    settle_pending(state->flags);
+    std::vector<proto::FlagEntry> flags = state->flags;
+    if (state->player_number == player_number_ && kept_snapshot_sent_ && !kept_deltas_.empty()) {
+      // The server's value on a clash with our snapshot: it lacks our count
+      // deltas no host answered (on_host). Added once, and stated back, so
+      // everyone has our game's total.
+      std::vector<proto::FlagEntry> restated;
+      for (proto::FlagEntry& flag : flags) {
+        const auto kept = kept_deltas_.find(key_of(flag));
+        if (kept == kept_deltas_.end() || flag.kind != proto::FlagKind::int32) continue;
+        flag.value = add_delta(flag.value, kept->second.value);
+        kept_deltas_.erase(kept);
+        restated.push_back(flag);
+      }
+      if (!restated.empty()) send_flags(restated, true);
+    }
+    store_flags(flags);
+    settle_pending(flags);
     event.kind = EventKind::flag_state;
     event.player = state->player_number;
-    event.flags = state->flags;
+    event.flags = std::move(flags);
   } else if (const auto* set = std::get_if<proto::FlagSet>(&message)) {
     // The server relays FLAG_SET to the host only, the host's own included.
     // The asker may have left by now (PLAYER_LEFT is on channel 0); the

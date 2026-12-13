@@ -60,6 +60,10 @@ struct SlotOpens {
 };
 unsigned g_slot_opens_seen = 0;
 bool g_title_seen = false;   // the title's menu was up in this run (PlayedSlot::new_game)
+// Trial of Courage (SetTrial): a run holds the trial folder; HomeFrame leaves it then. g_trial_slot_in: the folder
+// SetTrial mounted had a slot (read once at the mount, not at every pad poll).
+bool g_trial = false;
+bool g_trial_slot_in = false;
 bool g_resync = false;        // RequestResync: taken by the next OnFrame
 bool g_guest_live = false;    // a connected guest of this session (CanResync), set each OnFrame
 // The title's own ask (save::title_resync_due): a guest of this session played a file (NoteInGame), and the title has
@@ -235,7 +239,7 @@ void DecideInGame(coop::net::Client& client) {
 void HomeFrame() {
     if (g_dir.empty() || g_dir == g_home_failed) return;
     if (!save::home_due(save::is_coop_dir(g_dir), g_title_up && !g_suspended, g_in_game,
-                        g_decided && (g_use || g_group_save))) {
+                        g_decided && (g_use || g_group_save), save::is_trial_dir(g_dir), g_trial)) {
         return;
     }
     const fs::path own = save::own_dir_of(g_dir);
@@ -342,7 +346,7 @@ void SwitchFrame(coop::net::Client& client) {
         g_group_save = g_decided_host && save::keeps_group_save(save::is_coop_dir(g_dir), OthersIn(client));
         // Both sides start on the game's own folder: a guest moves to the co-op one only once the host's save is
         // whole in it (PendingFrame), never onto an empty one. A new host with others staying keeps the group's save.
-        const fs::path own = save::is_coop_dir(g_dir) ? save::own_dir_of(g_dir) : g_dir;
+        const fs::path own = save::own_dir_of(g_dir);   // (the co-op or the trial folder's own; else g_dir)
         if (own != g_dir && !g_group_save) {
             if (!RemountLocked(own)) {
                 LOG_WARNING(Core, "coop: save: could not switch the save folder back to {}: this game keeps {}",
@@ -435,7 +439,7 @@ void PendingFrame() {
 // come, and the slot waits for the title's menu (PendingFrame), where it is written into the co-op folder and
 // switched to. Its own saves are never touched.
 void AskAtTitle() {
-    const fs::path own = save::is_coop_dir(g_dir) ? save::own_dir_of(g_dir) : g_dir;
+    const fs::path own = save::own_dir_of(g_dir);   // (the co-op or the trial folder's own; else g_dir)
     g_guest = save::GuestSession{};
     g_lines = save::GuestNotices{g_in_game};   // (the file played now was loaded before this ask: never "too early")
     g_lines.quiet_wait();   // (each caller says the save is coming: kJoinedPlaying, kTitleAsked, Resync's line)
@@ -723,6 +727,56 @@ void SoloFrame() {
     g_guest_live = false;
     OverLocked();   // (no session: the one that chose is over, whatever ended it)
     HomeFrame();    // (on the title's menu: back on this game's own saves)
+}
+
+bool SetTrial(bool want) {
+    std::lock_guard lock(g_mutex);
+    if (!g_root || !g_remount) return false;
+    if (g_dir.empty()) {
+        if (const auto root = g_root(); !root.empty()) NoteSaveDirLocked(fs::path(root));
+    }
+    if (g_dir.empty() || !g_title_up || g_in_game) {
+        LOG_INFO(Core, "coop: save: trial folder {}: not now (the title's menu with no file loaded only)",
+                 want ? "on" : "off");
+        return false;
+    }
+    const fs::path own = save::own_dir_of(g_dir);
+    const fs::path to = want ? save::trial_dir_of(own) : (g_use ? save::coop_dir_of(own) : own);
+    if (to != g_dir && !RemountLocked(to)) {
+        LOG_WARNING(Core, "coop: save: could not switch the save folder to {}: it stays {}", to.string(), g_dir.string());
+        return false;
+    }
+    g_trial = want;
+    g_trial_slot_in = want && save::newest_slot(to).has_value();
+    LOG_INFO(Core, "coop: save: trial folder {}: the game plays from {}{}", want ? "on" : "off", to.string(),
+             want && !g_trial_slot_in ? " (no slot in it)" : "");
+    return true;
+}
+
+bool TrialOn() {
+    std::lock_guard lock(g_mutex);
+    return g_trial;
+}
+
+bool TrialFolderReady() {
+    std::lock_guard lock(g_mutex);
+    if (!g_title_up || g_in_game || g_dir.empty()) return false;
+    return g_trial ? save::is_trial_dir(g_dir) && g_trial_slot_in : !save::is_trial_dir(g_dir);
+}
+
+std::string FolderNow() {
+    std::lock_guard lock(g_mutex);
+    if (g_dir.empty() && g_root) {
+        if (const auto root = g_root(); !root.empty()) NoteSaveDirLocked(fs::path(root));
+    }
+    return g_dir.string();
+}
+
+std::string PlayedSlotDir() {
+    std::lock_guard lock(g_mutex);
+    if (g_dir.empty()) return {};
+    const auto slot = save::slot_to_send(g_dir, g_played.slot());
+    return slot ? slot->string() : std::string();
 }
 
 bool PlaysRaceSave() {
@@ -1200,10 +1254,12 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
     case save::Assembler::Result::refused:
         LOG_WARNING(Core, "coop: save: a save part refused (from player {}, transfer {}, part {} of {})",
                     part->player_number, part->transfer_id, part->index + 1, part->count);
+        save::note_dropped(g_guest);   // (nothing kept: asked again as if nothing came, save::reask_due)
         return;
     case save::Assembler::Result::bad_crc:
-        LOG_WARNING(Core, "coop: save: the host's save (transfer {}) came damaged (CRC); waiting for "
-                          "the next one", part->transfer_id);
+        LOG_WARNING(Core, "coop: save: the host's save (transfer {}) came damaged (CRC); asking again in {} s",
+                    part->transfer_id, save::kGuestReaskUs / 1'000'000);
+        save::note_dropped(g_guest);   // (asked again, save::reask_due; the host's round sends after its next save)
         g_lines.on_failed();
         Say("The host's save came damaged; it is sent again after the host's next save.");
         return;
@@ -1379,16 +1435,23 @@ void OnFrame(coop::net::Client& client, bool host_reset, bool host_kept) {
         if (want && (!g_guest.asked || save::reask_due(g_guest, now))) {
             const bool again = g_guest.asked;
             const bool stalled = g_guest.assembler.received() != 0;
+            const bool dropped = again && g_guest.dropped;
             if (client.send(proto::Message{proto::SaveAsk{}})) {
                 g_guest.asked = true;
                 g_guest.asked_us = now;
+                g_guest.dropped = false;   // (said below; a later drop is noted again)
                 g_lines.on_asked(now);   // (the first ask starts kWaiting's clock)
                 ++g_guest.asks;
-                LOG_INFO(Core, "coop: save: asked the host (player {}) for its save{}", client.host_number(),
-                         again ? fmt::format(" again ({} in {} s; ask {} of {})",
-                                             stalled ? "the transfer stopped: no part" : "nothing came",
-                                             save::kGuestReaskUs / 1'000'000, g_guest.asks, save::kGuestMaxAsks)
-                               : std::string());
+                if (dropped) {
+                    LOG_INFO(Core, "coop: save: asked again after a damaged transfer (transfer {}; ask {} of {})",
+                             g_guest.transfer, g_guest.asks, save::kGuestMaxAsks);
+                } else {
+                    LOG_INFO(Core, "coop: save: asked the host (player {}) for its save{}", client.host_number(),
+                             again ? fmt::format(" again ({} in {} s; ask {} of {})",
+                                                 stalled ? "the transfer stopped: no part" : "nothing came",
+                                                 save::kGuestReaskUs / 1'000'000, g_guest.asks, save::kGuestMaxAsks)
+                                   : std::string());
+                }
             }
         } else if (want && save::give_up_due(g_guest, now)) {
             // The last ask got nothing whole either: stop waiting, so a later own load is not "too early".

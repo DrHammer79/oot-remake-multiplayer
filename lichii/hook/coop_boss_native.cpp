@@ -931,6 +931,12 @@ bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed
         }
         return false;
     }
+    if (own && pending_bsa_ == bsa && (pending_ == Pending::brain || pending_ == Pending::rechoose)) {
+        // fix-enemy-late-move-busy-residual-0142: the ask its node makes inside our brain-verb call (the owner's brain
+        // verb put in, or set again: Pending::rechoose) holds the slot this frame (Pending::late reads it).
+        e->ours_took[Get<std::int32_t>(request, addr::kReqSlot)] = {Get<std::int32_t>(request, addr::kReqVerb), steps_,
+                                                                    false};
+    }
     if (e->role == Role::owner) {
         if (!own) {
             NoteGameAsk(*e, request);  // (every ask of its AI here reaches the game)
@@ -1152,7 +1158,13 @@ bool Table::HealHeld(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e) {
         ++counts_.heal_hold_ended;
         e.heal_tries = std::min(e.heal_tries, kHealTries - 1);
     }
-    if (!read || runs <= 0 || runs == e.put_action->verb) {
+    // fix-enemy-move-same-verb-0143 (rows 837-888): the owner's verb asked by plug (Blue Tektite and Keese verb 40,
+    // Guay and Poe verb 1: "by plug" in the owner's action stream) has a named variation, and SlotRuns cannot tell one
+    // variation of a verb from another: the slot running that verb while every ask of it is answered busy is a run
+    // the owner's put did not start (its AI's own variation, or an earlier one) holding the slot: held like another
+    // verb, asked when it ends. Plain or unknown variations: SlotRuns said taken already (not here).
+    const bool named = e.put_variant && !e.put_variant->empty();
+    if (!read || runs <= 0 || (runs == e.put_action->verb && !named)) {
         e.heal_held_verb = -1;
         return false;
     }
@@ -1169,6 +1181,9 @@ bool Table::HealHeld(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e) {
     }
     if (!waited) {
         ++counts_.heal_held;
+        if (runs == e.put_action->verb) {
+            ++counts_.heal_held_same_verb;
+        }
     }
     e.heal_waiting = true;
     return true;
@@ -1526,6 +1541,7 @@ void Table::Keep(Entry& e, std::variant<BossBrain, BossAction> what) {
 }
 
 void Table::MakeLate(Entry& e) {
+    e.late_busy_asks = 0;
     for (auto& s : e.skipped) {
         if (steps_ - s.step <= kLookBackSteps) {
             e.own_late.push_back(std::move(s.what));
@@ -1536,6 +1552,7 @@ void Table::MakeLate(Entry& e) {
 
 void Table::MakeLateSince(Entry& e, std::uint64_t since) {
     // (the hit is seen up to a few frames late, as an event: kLookBackSteps before it count too)
+    e.late_busy_asks = 0;
     for (auto& s : e.skipped) {
         if (s.step + kLookBackSteps >= since) {
             e.own_late.push_back(std::move(s.what));
@@ -2112,6 +2129,9 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
                 Record(e, BossBrain{own, true});
                 ++counts_.owner_brain;
             }
+            if (!e.own_late.empty() && !e.dying && e.late_busy_step == steps_) {
+                return false;  // (its late move was answered busy this step: next frame, still before the rest)
+            }
             if (!e.own_late.empty() && !e.dying) {
                 // design-enemy-sync phase 6 (Publish's from_hit): made ours soon after our own hit or stun on it,
                 // the asks its AI made since are made now, as ours (the wraps keep them: every copy gets them).
@@ -2197,7 +2217,7 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
         // made a moment before we knew are made now, late.
         e.held = true;
         e.drift = 0;
-        if (!e.own_late.empty()) {
+        if (!e.own_late.empty() && e.late_busy_step != steps_) {  // (answered busy this step: next frame)
             bool made = false;
             auto c = Ask(guest, e, bsa, e.own_late.front(), main_base, &made);
             if (made && !c) {
@@ -2415,7 +2435,8 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
             ++e.heal_tries;  // (said once)
             ++counts_.heal_given_up;
             // fix-enemy-move-heal-giveup-0141: what was there instead (few values, so the problem report's counts
-            // still group the line): the verb its slot runs, its AI's asks in that slot.
+            // still group the line): the verb its slot runs, its AI's asks in that slot, and (fix-enemy-move-same-
+            // verb-0143) the owner's variation, so a named one's give-up tells a hold from a misread variation.
             std::int32_t runs = -1;
             if (e.put_action->slot >= 0 && static_cast<std::size_t>(e.put_action->slot) < addr::kBsaActionSlots) {
                 guest.Read(addr::ActionVerbAt(bsa, static_cast<std::size_t>(e.put_action->slot)), &runs, sizeof runs);
@@ -2434,7 +2455,9 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
             Note(e.name + ": the owner's move (verb " + std::to_string(e.wanted->action->verb) + ") was asked again " +
                  std::to_string(kHealTries) + " times, not taken: left until its next change (its slot runs verb " +
                  std::to_string(runs) + ", its AI's own run of it: " + own_run + ", its AI's last ask there: " +
-                 last_ask + ")");
+                 last_ask + ", the owner's variation: " +
+                 (!e.put_variant ? std::string("not known") : e.put_variant->empty() ? std::string("plain") : *e.put_variant) +
+                 ")");
         } else if (e.heal_tries < kHealTries && steps_ >= e.heal_step) {
             ++e.heal_tries;
             e.heal_step = steps_ + kHealSteps;
@@ -2571,14 +2594,35 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
             }
             ++counts_.action_applied;
             Made(true);
+            if (e != nullptr && result == addr::kActionTaken && e->put_action) {
+                e->ours_took[e->put_action->slot] = {e->put_action->verb, steps_, false};  // (the owner's: newer)
+            }
             break;
         }
         case Pending::late: {
             ++counts_.copy_own_late;
-            const Entry* e = Find(pending_bsa_);
+            Entry* e = Find(pending_bsa_);
             const BossAction* late =
                 e != nullptr && !e->own_late.empty() ? std::get_if<BossAction>(&e->own_late.front()) : nullptr;
+            if (late != nullptr && result == addr::kActionTaken) {
+                e->ours_took[late->slot] = {late->verb, steps_, true};
+            }
             if (late != nullptr && result == addr::kActionSlotBusy) {
+                // fix-enemy-late-move-busy-residual-0142 (row 777): several calls go out a frame and the round serves
+                // this enemy again, so a request of OURS can have taken the slot this frame (ours_took): its earlier
+                // late move of the same verb (its AI's repeats are kept as skipped asks: the game runs it, taken, not
+                // said), the owner's move put in, its move started over or its rechosen brain verb's ask (newer than a
+                // late move: stale, dropped quietly). An earlier late move of another verb: this one is its AI's later
+                // ask (a death after a hit reaction), so it goes in next frame.
+                const auto ours = e->ours_took.find(late->slot);
+                if (ours != e->ours_took.end() && ours->second.step == steps_) {
+                    const bool same = ours->second.late && ours->second.verb == late->verb;
+                    if (same || !ours->second.late) {
+                        ++(same ? counts_.late_busy_own_runs : counts_.late_busy_stale);
+                        Made(true, same);
+                        break;
+                    }
+                }
                 // fix-enemy-late-move-busy-0141: its own AI's ask of this frame took the slot first (OnActionVerb lets
                 // every ask of a copy in its own time, or of one made ours, through to the game: NoteGameAsk). The
                 // same move: the game runs it, taken, not said. Another move: its AI chose that one after the late
@@ -2589,6 +2633,16 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                     const bool same = ask->second.first == late->verb;
                     ++(same ? counts_.late_busy_own_runs : counts_.late_busy_stale);
                     Made(true, same);
+                    break;
+                }
+                // Another late move of ours, or a holder we never saw (another module's call, an ask the wrap does not
+                // pass us): the late move must still run (a hit reaction, a death), so it is asked again next frame,
+                // at most kBusyAsks times (as the owner's move, row 211); then said and dropped.
+                if (e->late_busy_asks < kBusyAsks) {
+                    ++e->late_busy_asks;
+                    e->late_busy_step = steps_;
+                    ++counts_.late_busy_again;
+                    Made(false);
                     break;
                 }
             }
@@ -2605,6 +2659,9 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
         case Pending::restart:
             NoteAnswer("its move started over as ours", result, true);
             if (Entry* e = Find(std::exchange(pending_bsa_, 0)); e != nullptr && e->role == Role::owner) {
+                if (result == addr::kActionTaken && e->restart_action) {
+                    e->ours_took[e->restart_action->slot] = {e->restart_action->verb, steps_, false};
+                }
                 e->restart_action.reset();
                 ++counts_.owner_restarted;
             }
@@ -2696,6 +2753,7 @@ void Table::Made(bool made, bool late_ran) {
             e->own_action_ran = true;  // (a move of its own, made late, the game ran)
         }
         e->own_late.pop_front();
+        e->late_busy_asks = 0;  // (the next late move has its own kBusyAsks)
     }
 }
 

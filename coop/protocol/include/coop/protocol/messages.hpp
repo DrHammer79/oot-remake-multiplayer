@@ -210,6 +210,7 @@ enum class MessageType : std::uint16_t {
   switch_state = 356,  // room-objects: a room switch's own state (docs/protocol.md, "Switch states")
   dungeon_event = 355,  // 355 to 359: a room gimmick's event started (docs/protocol.md, "Gimmick events")
   door_play = 590,  // 590 to 594: a door another player opens, seen moving (docs/protocol.md, "Doors seen opening")
+  pickup_share = 595,  // 595 to 599: shared item pickups (docs/protocol.md, "Shared item pickups"; 596 to 599 kept)
   story_end = 365,  // 365 to 369: shared story cutscenes (docs/protocol.md, "Story cutscene end")
   player_ride = 385,  // 385 to 389: riding Epona (docs/protocol.md, "Riding")
   platform_clock = 400,  // 400 to 404: moving platforms' clocks (docs/protocol.md, "Moving platforms")
@@ -267,6 +268,8 @@ enum class MessageType : std::uint16_t {
   hv_score = 588,
   emote = 615,  // 615 to 619: emotes and pings (docs/protocol.md, "Emotes")
   player_name = 630,  // 630 to 634: names (docs/protocol.md, "Changing the name")
+  flag_digest = 640,  // 640 to 644: flag heal (docs/protocol.md, "Flag heal"; design-flag-heal-0142)
+  flag_digest_ask = 641,
   whisper = 650,  // 650 to 654: private chat (docs/protocol.md, "Private chat", protocol 26; 651 to 654 kept)
 };
 
@@ -1792,6 +1795,34 @@ struct OcarinaBend {
   bool operator==(const OcarinaBend&) const = default;
 };
 
+// FLAG_DIGEST (640, design-flag-heal-0142): the host's shared flags that only go up for the group (one-time
+// pickups, up-only gates, items of the any and max rules), folded into kFlagDigestBuckets buckets: each the XOR of
+// one 32-bit hash per such flag whose value is not 0 (coop/host/flag_digest.hpp). A guest folds its own game the
+// same way and compares; it never sends anything from it but FLAG_DIGEST_ASK. `list_id` and `count`: the hash
+// and number of the keys the digest covers, one-time pickups left out (the object walk shares them as seen);
+// unequal ids are not compared. `held`: bit b = bucket b holds a key the host keeps lower on purpose now (a
+// reset or cap hold, a load window's put-back): that bucket is not compared. Host only, every 15 s while settled;
+// the server relays it to every other player with the host's number. An older game skips the type.
+inline constexpr std::size_t kFlagDigestBuckets = 64;
+struct FlagDigest {
+  std::uint8_t player_number = kPlayerSelf;  // 0 from a client, 1 to 16 relayed
+  std::uint32_t list_id = 0;
+  std::uint16_t count = 0;
+  std::uint64_t held = 0;
+  std::array<std::uint32_t, kFlagDigestBuckets> buckets{};
+  bool operator==(const FlagDigest&) const = default;
+};
+
+// FLAG_DIGEST_ASK (641, design-flag-heal-0142 phase 2): a guest asks the host for the flags of buckets that
+// differed twice in a row (1 to 64 bucket numbers, each 0 to 63, none twice), for the digest of `list_id`. The
+// server relays it to the host only, with the guest's number.
+struct FlagDigestAsk {
+  std::uint8_t player_number = kPlayerSelf;  // 0 from a client, 1 to 16 relayed
+  std::uint32_t list_id = 0;
+  std::vector<std::uint8_t> buckets;
+  bool operator==(const FlagDigestAsk&) const = default;
+};
+
 // LINK_SOUND (500, issues 131 and 152): a sound the game itself started on the
 // sender's own Link (its SLink user), by the asset's name ("Pl_Voice_Attack",
 // "Ocarina_D"), relayed to everyone else, who start the same asset on that
@@ -2286,6 +2317,21 @@ struct DoorPlay {
   std::uint64_t placement = 0;  // not 0 and not ~0 (a placed door)
   std::uint32_t command = 0;    // not 0
   bool operator==(const DoorPlay&) const = default;
+};
+
+// PICKUP_SHARE (595, design-shared-pickups-0143): the sender's Link really picked up a drop (a rupee, heart, magic jar
+// or ammo) with the host rule "Item pickups: Shared" in force; every other game adds the drop's nominal amount to its
+// own count of that kind, up to its own cap. Relayed to every other player by the server, never kept (a late joiner
+// is owed nothing). Repeats are told apart by (sender, epoch, seq): the epoch is random per connection of the sender.
+inline constexpr std::uint8_t kPickupShareKinds = 9;        // rupee, life, magic, arrow, seed, stick, nut, bomb, bombchu
+inline constexpr std::uint16_t kMaxPickupShareAmount = 1000;  // the most one message gives (a wallet's worth)
+struct PickupShare {
+  std::uint8_t player_number = kPlayerSelf;  // 0 from a client, 1 to 16 relayed (the taker)
+  std::uint32_t epoch = 0;                    // the sender's connection; not 0
+  std::uint32_t seq = 0;                      // + 1 per message of that connection
+  std::uint8_t kind = 0;                      // below kPickupShareKinds (CoopPickupShare::Kind)
+  std::uint16_t amount = 1;                   // 1 to kMaxPickupShareAmount
+  bool operator==(const PickupShare&) const = default;
 };
 
 // STORY_END (365, design-story-skip-together-0142, no protocol bump): a shared
@@ -3093,7 +3139,7 @@ using Message = std::variant<Hello, Welcome, Refused, PlayerJoined, PlayerLeft,
                              LiftShare, PvpStrike, PvpResult, PvpNative, BossAlive, Emote, PartyWaitMode, NaviSample, NaviState,
                              PlayerInput, PlayerForm, FormMoves, KillCredit, HorseHit, PlayerName,
                              OcarinaSound, SidePick, SideState, PossessAsk, PossessState, RoundState, SideSet, HvScore,
-                             OcarinaBend, StoryEnd, Whisper>;
+                             OcarinaBend, StoryEnd, Whisper, FlagDigest, FlagDigestAsk, PickupShare>;
 
 MessageType type_of(const Message& message);
 // A message type's name as docs/protocol.md writes it (PLAYER_POSE); "type N" for a number this build does not name.

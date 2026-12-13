@@ -417,6 +417,100 @@ TEST_CASE("save transfer: a guest gives up once after its last ask, and Loading 
   CHECK(N::kGaveUp == "The host's save did not come: play on, or join again to get it.");
 }
 
+namespace {
+// What coop_save.cpp OnEvent does with each part: note_part, then add, then note_dropped when nothing was kept.
+save::Assembler::Result Feed(save::GuestSession& g, const std::vector<proto::SavePart>& parts, std::uint8_t from,
+                             std::uint64_t now_us) {
+  save::Assembler::Result last{};
+  for (const auto& p : parts) {
+    save::note_part(g, p.transfer_id, now_us);
+    last = g.assembler.add(Relayed(p, from), 1);
+    if (last == save::Assembler::Result::bad_crc || last == save::Assembler::Result::refused) save::note_dropped(g);
+  }
+  return last;
+}
+
+std::vector<proto::SavePart> Damaged(std::uint32_t transfer_id, std::uint32_t seed) {
+  auto parts = save::split(save::pack(Slot(seed)), transfer_id, proto::SaveReason::join, 2);
+  parts[1].data[10] ^= 0xFF;
+  return parts;
+}
+}  // namespace
+
+TEST_CASE("save transfer: a guest whose save came damaged asks again by itself and gets in (fix-save-damaged-stuck)") {
+  // Before: note_part moved last_part_us past asked_us and the bad CRC left nothing in the assembler, so neither
+  // "nothing came" nor "stopped part way" held: no re-ask, no give-up, save_coming true for ever (Resync: "already
+  // on its way"), the guest at the title for ever.
+  const std::uint64_t s = 1'000'000;
+  save::GuestSession g;
+  g.asked = true;
+  g.asked_us = 10 * s;
+  g.asks = 1;
+  REQUIRE(Feed(g, Damaged(3, 5), 1, 11 * s) == save::Assembler::Result::bad_crc);
+  CHECK(g.assembler.received() == 0);
+  CHECK(g.dropped);
+  CHECK(save::save_coming(g, 11 * s, 10 * s));   // asked again soon: still coming
+  CHECK_FALSE(save::reask_due(g, 10 * s + save::kGuestReaskUs - 1));
+  REQUIRE(save::reask_due(g, 10 * s + save::kGuestReaskUs));
+  // the ask goes out (coop_save.cpp OnFrame), the host sends the save again, whole
+  g.asked_us = 10 * s + save::kGuestReaskUs;
+  g.asks = 2;
+  g.dropped = false;
+  const Bytes packed = save::pack(Slot(5));
+  const auto good = save::split(packed, 4, proto::SaveReason::join, 2);
+  REQUIRE(Feed(g, good, 1, g.asked_us + s) == save::Assembler::Result::complete);
+  CHECK(g.assembler.take() == packed);
+}
+
+TEST_CASE("save transfer: a save damaged on every ask ends in the give-up, and Resync can ask again") {
+  const std::uint64_t s = 1'000'000;
+  save::GuestSession g;
+  std::uint64_t now = 10 * s;
+  g.asked = true;
+  g.asked_us = now;
+  g.asks = 1;
+  for (std::uint32_t t = 1;; ++t) {
+    REQUIRE(Feed(g, Damaged(t, 5), 1, now + s) == save::Assembler::Result::bad_crc);
+    CHECK_FALSE(save::give_up_due(g, now + save::kGuestReaskUs - 1));
+    CHECK_FALSE(save::reask_due(g, now + save::kGuestReaskUs - 1));
+    now += save::kGuestReaskUs;
+    if (g.asks == save::kGuestMaxAsks) break;
+    REQUIRE(save::reask_due(g, now));
+    CHECK_FALSE(save::give_up_due(g, now));
+    g.asked_us = now;
+    ++g.asks;
+    g.dropped = false;
+  }
+  CHECK_FALSE(save::reask_due(g, now));   // no asks left
+  REQUIRE(save::give_up_due(g, now));     // GuestNotices::on_gave_up: kGaveUp in the chat
+  g.gave_up = true;
+  CHECK_FALSE(save::give_up_due(g, now + 100 * s));   // said once
+  CHECK_FALSE(save::save_coming(g, now, 10 * s));      // nothing on its way: the Resync row asks again
+  CHECK(save::resync_check(true, true, save::save_coming(g, now, 10 * s)) == save::ResyncCheck::go);
+}
+
+TEST_CASE("save transfer: a refused first part (the old host just after a host change) is asked again") {
+  const std::uint64_t s = 1'000'000;
+  save::GuestSession g;
+  g.asked = true;
+  g.asked_us = 10 * s;
+  g.asks = 1;
+  const auto parts = save::split(save::pack(Slot(5)), 3, proto::SaveReason::join, 2);
+  REQUIRE(Feed(g, {parts[0]}, 2, 11 * s) == save::Assembler::Result::refused);   // from player 2, not the host 1
+  CHECK(g.dropped);
+  REQUIRE(save::reask_due(g, 10 * s + save::kGuestReaskUs));
+  // a refused part while the host's own transfer comes in is no drop: the transfer goes on
+  save::GuestSession mid;
+  mid.asked = true;
+  mid.asked_us = 10 * s;
+  mid.asks = 1;
+  REQUIRE(Feed(mid, {parts[0]}, 1, 11 * s) == save::Assembler::Result::partial);
+  REQUIRE(Feed(mid, {parts[1]}, 2, 12 * s) == save::Assembler::Result::refused);
+  CHECK_FALSE(mid.dropped);
+  CHECK_FALSE(save::reask_due(mid, 12 * s + save::kGuestReaskUs - 1));
+  CHECK(save::reask_due(mid, 12 * s + save::kGuestReaskUs));   // (it stalled: the old rule)
+}
+
 TEST_CASE("save transfer: a guest keeping its own saves is never told its load came too early once the save is in") {
   // smoke-load-0130: race mode / LICHII_COOP_TEST_OWN_SAVE: the host's save comes whole but is not written
   // (coop_save.cpp WriteSlot); the guest then loads its own file: no kTooEarly.

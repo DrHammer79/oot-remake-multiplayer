@@ -1941,6 +1941,48 @@ TEST_CASE("an ocarina bend has its number, channel and layout") {
   CHECK(decode(bad, m) == Error::bad_value);
 }
 
+TEST_CASE("flag digest and its ask: numbers, channel, layout, checks (design-flag-heal-0142)") {
+  CHECK(static_cast<int>(MessageType::flag_digest) == 640);
+  CHECK(static_cast<int>(MessageType::flag_digest_ask) == 641);
+  for (const MessageType t : {MessageType::flag_digest, MessageType::flag_digest_ask}) {
+    CHECK(channel_of(t) == kChannelProgress);
+    CHECK_FALSE(allowed_on_channel(t, kChannelSession));
+    CHECK(may_send(Sender::client, t));
+    CHECK(may_send(Sender::server, t));
+  }
+  FlagDigest d{0, 0xabcdef01u, 321, 0x10ull, {}};
+  d.buckets[0] = 1;
+  d.buckets[63] = 0xffffffffu;
+  Message n = d;
+  CHECK(check_received(n, Sender::client, kChannelProgress) == Error::none);
+  CHECK(check_received(n, Sender::client, kChannelSession) == Error::wrong_channel);
+  CHECK(set_sender(n, 4));
+  CHECK(sender_of(n) == 4);
+  const Bytes b = must_encode(n);
+  CHECK(b.size() == kHeaderSize + 1 + 4 + 2 + 8 + 64 * 4);  // about 280 bytes (the design's size)
+  Message back;
+  REQUIRE(decode(b, back) == Error::none);
+  d.player_number = 4;
+  CHECK(std::get<FlagDigest>(back) == d);
+  Bytes cut(b.begin(), b.end() - 1);
+  cut[2] = static_cast<std::uint8_t>(cut.size() - kHeaderSize);
+  cut[3] = 0;
+  CHECK(decode(cut, back) != Error::none);
+
+  Bytes out;
+  CHECK(encode(FlagDigest{17, 0, 0, 0, {}}, out) == Error::bad_value);
+  const Bytes a = must_encode(FlagDigestAsk{0, 7, {1, 2, 63}});
+  CHECK(a.size() == kHeaderSize + 1 + 4 + 1 + 3);
+  REQUIRE(decode(a, back) == Error::none);
+  CHECK(std::get<FlagDigestAsk>(back) == FlagDigestAsk{0, 7, {1, 2, 63}});
+  CHECK(encode(FlagDigestAsk{0, 7, {}}, out) == Error::bad_value);       // none asked
+  CHECK(encode(FlagDigestAsk{0, 7, {64}}, out) == Error::bad_value);     // no such bucket
+  CHECK(encode(FlagDigestAsk{0, 7, {3, 3}}, out) == Error::bad_value);   // twice
+  Bytes bad = must_encode(FlagDigestAsk{0, 7, {1, 2}});
+  bad[kHeaderSize + 7] = 1;  // the second bucket the same as the first
+  CHECK(decode(bad, back) == Error::bad_value);
+}
+
 TEST_CASE("an ocarina bend is skipped by a build without it (no version bump)") {
   // A reader of the protocol as it was before OCARINA_BEND: 142 was no type, so its dispatch reads the header and gives
   // unknown_type ("skip it", codec.hpp), and the next message reads normally.
@@ -3116,6 +3158,32 @@ TEST_CASE("door play: type 590, the session channel, both ways, checked fields (
   REQUIRE(decode(out, back) == Error::none);
   REQUIRE(std::holds_alternative<DoorPlay>(back));
   CHECK(std::get<DoorPlay>(back) == m);
+}
+
+TEST_CASE("pickup share: type 595, the session channel, 12 bytes, a round trip and checked fields (shared pickups)") {
+  CHECK(static_cast<int>(MessageType::pickup_share) == 595);
+  CHECK(type_name(595) == "PICKUP_SHARE");
+  CHECK(channel_of(MessageType::pickup_share) == kChannelSession);
+  CHECK(allowed_on_channel(MessageType::pickup_share, kChannelSession));
+  CHECK_FALSE(allowed_on_channel(MessageType::pickup_share, kChannelPlayerSamples));
+  CHECK(may_send(Sender::client, MessageType::pickup_share));
+  CHECK(may_send(Sender::server, MessageType::pickup_share));
+  Bytes out;
+  CHECK(encode(PickupShare{0, 0, 1, 0, 1}, out) == Error::bad_value);       // no epoch
+  CHECK(encode(PickupShare{0, 1, 1, 9, 1}, out) == Error::bad_value);       // no such kind
+  CHECK(encode(PickupShare{0, 1, 1, 0, 0}, out) == Error::bad_value);       // nothing
+  CHECK(encode(PickupShare{0, 1, 1, 0, 1001}, out) == Error::bad_value);    // more than a wallet
+  CHECK(encode(PickupShare{17, 1, 1, 0, 1}, out) == Error::bad_value);      // player 17
+  const PickupShare m{3, 0xdeadbeefu, 41, 8, 1000};
+  REQUIRE(encode(m, out) == Error::none);
+  CHECK(out.size() == kHeaderSize + 12);
+  Message back;
+  REQUIRE(decode(out, back) == Error::none);
+  REQUIRE(std::holds_alternative<PickupShare>(back));
+  CHECK(std::get<PickupShare>(back) == m);
+  Message relayed = PickupShare{0, 5, 0, 1, 4};
+  CHECK(set_sender(relayed, 2));  // the server writes the taker
+  CHECK(std::get<PickupShare>(relayed).player_number == 2);
 }
 
 TEST_CASE("story end: type 365, the session channel, a round trip and checked fields (story-skip-together)") {

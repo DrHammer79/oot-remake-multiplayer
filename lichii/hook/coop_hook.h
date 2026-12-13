@@ -138,6 +138,9 @@ bool SendChat(const std::string& text);
 // says why (CoopChat::NotSentLine: not connected, still joining, reconnecting, co-op off, the line refused) and the
 // log names it. With no session the notice still shows (ChatLines). False when not sent.
 bool SendTypedChat(const std::string& text);
+// A notice line in this game's chat only (nothing sent): the session's chat, or with no session the solo lines the chat
+// box shows (as SendTypedChat's "not sent" notice). Any thread.
+void LocalNotice(std::string line);
 // A private line (WHISPER, protocol 26) to player `number`, typed by the player: shown here as "you -> Saria: ..."
 // (CoopChat::Channel::whisper), and in that player's game only. Not sent: a notice says why, as SendTypedChat's
 // (not connected, the rate, nobody with that number, ourselves or a seat of our own game). The chat line "/w <player>
