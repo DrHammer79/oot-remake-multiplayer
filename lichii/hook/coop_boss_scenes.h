@@ -56,6 +56,7 @@
 
 #include "coop/protocol/messages.hpp"
 #include "coop_boss.h"
+#include "coop_boss_door.h"
 
 namespace CoopBossScenes {
 
@@ -116,6 +117,9 @@ struct Local {
     // true while one is there with life left; nothing when unread). Nobody is moved in where
     // CoopBoss::MayMoveIn says no: that move skips the door's appear event, the only maker of the boss.
     std::optional<bool> boss_made;
+    // design-boss-door-entry-0142: whether the room's boss door actor is on our actor list (found by its place;
+    // nothing: not read yet). A door entry is asked only at a door that is there.
+    std::optional<bool> boss_door;
 };
 
 // One of our game's own event requests since the last tick.
@@ -148,6 +152,10 @@ struct Actions {
     std::optional<std::int32_t> max_life_cap;
     std::vector<ChatLine> chat;
     std::vector<std::string> log;
+    // design-boss-door-entry-0142: ask our game for the boss door's own event (CoopBossDoor::EventOf), with the door
+    // entry's starter actor, per player (never the shared played-event path); and its log lines ("coop: boss door: ").
+    std::optional<std::string> door_ask;
+    std::vector<std::string> door_log;
     // Review-boss-0114 risk 3: one death cutscene per game. Bit b: boss b's death (its flow or a setting) played in
     // our game, our Link is still in its area and no event runs, so any later ask of it by our game is refused at
     // the request (RefuseAsk: the manager's own "not taken"), whoever asks (its own death logic, late). While an
@@ -186,6 +194,14 @@ public:
     Actions Tick(const Local& local, const std::vector<Request>& ours, std::uint64_t now_us);
     // Disconnected: every fight forgotten (a new session starts again).
     void Reset();
+    // design-boss-door-entry-0142: where our game has not made the boss, its rooms in CoopBossDoor::RowFor take our
+    // Link in through the door's own event (on: the default; LICHII_COOP_BOSS_DOOR=0 off: today's walk-in line).
+    // `starter`: the starter actor's kind for the log ("link" or "door").
+    void SetDoorEntry(bool on, std::string starter = "link") {
+        door_entry_ = on;
+        door_starter_ = std::move(starter);
+    }
+    bool DoorEntry() const { return door_entry_; }
 
     enum class Phase : std::uint8_t { none, intro, fight, outro, done };
     Phase phase(std::uint8_t boss) const { return boss < fights_.size() ? fights_[boss].phase : Phase::none; }
@@ -238,6 +254,8 @@ private:
         // bsc-scenes-fix-close-0144: the fight was unknown here (phase none) when its death or heart came: our game
         // joined or rejoined (a Reset at a reconnect) after its start, so no intro could run here (report 898).
         bool late = false;
+        CoopBossDoor::Entry door;  // design-boss-door-entry-0142: our door entry in this fight (one at most)
+        bool door_said = false;    // its fallback chat line was said (once per fight)
     };
     struct Playing {
         std::uint8_t boss = 0;
@@ -258,12 +276,21 @@ private:
     std::int32_t Base(const Local& local) const;
     void Say(Actions& out, std::uint8_t b, coop::protocol::BossSceneKind kind, const Local& local) const;
     void Skip(const char* why, std::uint64_t now_us, Actions& out);
+    // design-boss-door-entry-0142: the door entry of fight `b` this tick (when started and not over).
+    void DoorStep(std::uint8_t b, const Local& local, const std::vector<Request>& ours, std::uint64_t now_us,
+                  Actions& out);
+    // The room's door for a door entry here (CoopBossDoor::RowFor, while on), or null.
+    const CoopLiveEvents::BossDoor* DoorFor(const CoopBoss::Room& room) const {
+        return door_entry_ ? CoopBossDoor::RowFor(room.index) : nullptr;
+    }
 
     std::array<Fight, kBossCount> fights_{};  // one per Bosses() entry
     std::optional<Playing> playing_;  // the boss event our game runs now
     bool event_ = false;
     std::optional<std::int32_t> max_life_;  // last tick's
     std::uint64_t last_now_ = 0;
+    bool door_entry_ = true;
+    std::string door_starter_ = "link";
 
     mutable std::mutex inbox_mutex_;
     std::vector<coop::protocol::Message> inbox_;
