@@ -187,5 +187,32 @@ class Selection(unittest.TestCase):
         self.assertEqual(got, sorted(" ".join(s["run"]) for s in st))
 
 
+class AutoJobs(unittest.TestCase):
+    def jobs(self, gb, cpus=32, cap=None):
+        return pytools.auto_jobs(None if gb is None else (gb, "free commit"), cpus, cap)[0]
+
+    def test_one_job_per_3_gb(self):
+        self.assertEqual([self.jobs(g) for g in (0.4, 2.9, 3.0, 8.9, 9.0, 30.0)], [1, 1, 1, 2, 3, 10])
+
+    def test_max_is_half_the_threads_and_the_cap(self):
+        self.assertEqual(self.jobs(500.0), 16)
+        self.assertEqual(self.jobs(500.0, cpus=1), 1)
+        self.assertEqual(self.jobs(500.0, cap="8"), 8)
+        self.assertEqual(self.jobs(6.0, cap="8"), 2)
+        self.assertEqual(self.jobs(500.0, cap="junk"), 16)
+
+    def test_unknown_memory(self):
+        self.assertEqual(self.jobs(None), 16)
+
+    def test_why_names_the_numbers(self):
+        self.assertEqual(pytools.auto_jobs((12.34, "free commit"), 32)[1],
+                         "auto: 12.3 GB free commit, 1 job per 3 GB, max 16")
+
+    def test_reads_this_machine(self):
+        memory = pytools.free_memory_gb()
+        if sys.platform in ("win32", "linux"):
+            self.assertGreater(memory[0], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
