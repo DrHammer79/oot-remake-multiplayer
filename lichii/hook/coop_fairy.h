@@ -390,6 +390,10 @@ std::optional<std::uint8_t> OwnNaviAttention();
 std::optional<std::int32_t> OwnLockingOn();
 // fix-owner5b-u6-4: our own ZL held as ShareNavi last read it (false while no game is up or no pad is read).
 bool OwnZlHeld();
+// The lock-on (cursor) manager's target link id (CoopPvpNative::kCursorManagerSlot -> +kCursorLockLink +kLinkActorId):
+// it names our own Link by default and another actor after a real lock (design-fix-493-2.md:14-26). For log lines
+// only (the 'navi own:' line, design-form-lockon-enemies-0143's hold line); none: unread.
+std::optional<std::uint32_t> CursorLockId(CoopPuppet::Guest& guest, std::uint64_t main_base);
 
 // design-form-attack B1: every live body of the other players as our game has them (the shown and aim `_Pvp` bodies,
 // parked twins / donors, lift spares; ids at actor + 0x18). Empty solo and with PvP off.

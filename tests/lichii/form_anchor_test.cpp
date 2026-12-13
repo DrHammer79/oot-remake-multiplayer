@@ -1560,3 +1560,247 @@ TEST_CASE("form target player: the lockable players' list goes stale") {
     n.Publish({});
     CHECK(n.Get().empty());
 }
+
+
+// design-form-lockon-enemies-0143 phase 1: the ZL lead-in.
+namespace {
+struct Lead {
+    ZlLead z;
+    int out = 0;
+    std::uint32_t id = 0;
+    std::uint64_t ms = 1000;
+    ZlLead::Out Step(bool zl, bool through = false) {
+        ms += 16;
+        ZlLead::In in;
+        in.zl = zl;
+        in.through = through;
+        in.out_frames = out;
+        in.hold_id = id;
+        in.now_ms = ms;
+        return z.Step(in);
+    }
+};
+}  // namespace
+
+TEST_CASE("form lock-on 0143 P1: ZlLead, a press reaches the game once Link stood out kZlLeadFrames frames") {
+    Lead l;
+    auto o = l.Step(true);  // the press: the hold on, the game gets no ZL yet
+    CHECK(o.hold);
+    CHECK_FALSE(o.game_zl);
+    l.id = 1;
+    l.out = 0;
+    CHECK_FALSE(l.Step(true).game_zl);
+    l.out = 1;
+    CHECK_FALSE(l.Step(true).game_zl);
+    l.out = 2;
+    o = l.Step(true);
+    CHECK(o.hold);
+    CHECK(o.game_zl);
+    CHECK(l.z.Passed());
+    CHECK_FALSE(l.z.ByMs());
+    CHECK(l.z.LeadFrames() == 2);
+    l.out = 30;
+    CHECK(l.Step(true).game_zl);  // held: the game keeps ZL
+    o = l.Step(false);            // ZL up: off on the same read
+    CHECK_FALSE(o.hold);
+    CHECK_FALSE(o.game_zl);
+    CHECK_FALSE(l.z.Passed());
+}
+
+TEST_CASE("form lock-on 0143 P1: ZlLead, frames stuck for 150 ms pass it anyway (the press is never lost)") {
+    Lead l;
+    l.Step(true);
+    l.id = 1;
+    for (int i = 0; i < 9; ++i) CHECK_FALSE(l.Step(true).game_zl);  // up to 144 ms after the press
+    CHECK(l.Step(true).game_zl);                                     // 160 ms
+    CHECK(l.z.ByMs());
+}
+
+TEST_CASE("form lock-on 0143 P1: ZlLead, an older hold's frames never pass a new press") {
+    Lead l;
+    l.id = 7;  // the last hold still published (the frame has not seen ZL up yet)
+    l.out = 40;
+    CHECK_FALSE(l.Step(true).game_zl);
+    CHECK_FALSE(l.Step(true).game_zl);
+    l.id = 8;  // the new hold
+    l.out = 2;
+    CHECK(l.Step(true).game_zl);
+}
+
+TEST_CASE("form lock-on 0143 P1: ZlLead, a tap gives one late kZlLeadFrames press, the hold covers it") {
+    Lead l;
+    CHECK(l.Step(true).hold);
+    auto o = l.Step(false);  // let go before the pass: the hold stays, no ZL yet
+    CHECK(o.hold);
+    CHECK_FALSE(o.game_zl);
+    l.id = 1;
+    l.out = 2;
+    o = l.Step(false);  // the pass: the game gets ZL the pad no longer has
+    CHECK(o.hold);
+    CHECK(o.game_zl);
+    l.out = 3;
+    CHECK(l.Step(false).game_zl);
+    l.out = 4;
+    o = l.Step(false);  // two frames of press: up
+    CHECK_FALSE(o.hold);
+    CHECK_FALSE(o.game_zl);
+    CHECK_FALSE(l.Step(false).hold);  // idle
+}
+
+TEST_CASE("form lock-on 0143 P1: ZlLead, a form swap with ZL held is a new press for the new form") {
+    Lead l;
+    l.Step(true);
+    l.id = 1;
+    l.out = 2;
+    REQUIRE(l.Step(true).game_zl);
+    l.id = 2;  // the swap ended hold 1, hold 2 began
+    l.out = 1;
+    auto o = l.Step(true);
+    CHECK(o.hold);
+    CHECK_FALSE(o.game_zl);  // ZL up for the game
+    l.out = 2;
+    CHECK(l.Step(true).game_zl);  // the lead-in again
+}
+
+TEST_CASE("form lock-on 0143 P1: ZlLead, under a menu or an event ZL goes straight through, no hold") {
+    Lead l;
+    auto o = l.Step(true, true);
+    CHECK(o.game_zl);
+    CHECK(o.hold);  // (the frame keeps the Anchor's hold off under a menu / event: SetZl)
+    CHECK_FALSE(l.Step(false, true).game_zl);
+    // ZL kept down as the menu goes: still the game's, no new press; the next hold is adopted
+    l.Step(true, true);
+    CHECK(l.Step(true).game_zl);
+    l.id = 3;
+    l.out = 1;
+    CHECK(l.Step(true).game_zl);
+    l.id = 4;  // and a later swap is a new press again
+    CHECK_FALSE(l.Step(true).game_zl);
+}
+
+TEST_CASE("form lock-on 0143 P1: pad::LeadZl clears ZL until the pass, sets it while it passes, nothing else") {
+    namespace pad = CoopEnemyFormsGame::pad;
+    const std::uint64_t link = pad::LinkInForm(pad::zl | pad::stick_r_dirs | pad::plus);
+    CHECK(pad::LeadZl(link, false) == (pad::stick_r_dirs | pad::plus));
+    CHECK(pad::LeadZl(link, true) == link);
+    CHECK(pad::LeadZl(pad::plus, true) == (pad::plus | pad::zl));  // (a tap's late press)
+    CHECK(pad::LeadZl(pad::StunnedInForm(pad::zl | pad::b), false) == 0);
+}
+
+TEST_CASE("form lock-on 0143 P1: OutFrames counts frames Link is set out in this hold, HoldId new per hold") {
+    Hold w;
+    w.Step(false);
+    CHECK(w.a.OutFrames() == 0);
+    CHECK(w.a.HoldId() == 0);
+    w.Step(true);
+    CHECK(w.a.OutFrames() == 1);
+    const std::uint32_t first = w.a.HoldId();
+    CHECK(first != 0);
+    w.Step(true);
+    CHECK(w.a.OutFrames() == 2);
+    w.Step(true, false, std::nullopt, 0xe000);  // form swap: a new hold
+    CHECK(w.a.OutFrames() == 1);
+    CHECK(w.a.HoldId() != first);
+    CHECK(w.a.HoldId() != 0);
+    w.Step(false, false, std::nullopt, 0xe000);
+    CHECK(w.a.OutFrames() == 0);
+    CHECK(w.a.HoldId() == 0);
+    w.Step(true);
+    w.a.Begin(w.g, kMain, 0, 0, {});  // Drop
+    CHECK(w.a.OutFrames() == 0);
+    CHECK(w.a.HoldId() == 0);
+}
+
+TEST_CASE("form lock-on 0143 P1: the hold's line names the lead, the list, the game's lock and the nearest enemy") {
+    {
+        Hold w;  // no pass, nothing read: each field says so
+        w.Step(true);
+        w.Step(false);
+        CHECK(w.Said("; lead not passed, list at press -, at pass -, at end -; game lock: unread; nearest n/a") == 1);
+    }
+    {
+        Hold w;
+        LayRecv(w.g);  // lock 2 valid 1
+        w.Step(true);
+        w.Step(true);  // (OutFrames 2: the pad hook passes, the next Begin hears it)
+        w.a.SetLeadPass(true, false);
+        GameLock gl;
+        gl.cursor = 0xbe;  // our Link's own id: no real lock
+        gl.navi = 0x99;
+        gl.navi_player = 2;
+        gl.locking_on = 0;
+        w.a.SetGameLock(gl);
+        w.Step(true);
+        REQUIRE(w.a.NearestDue());
+        w.a.SetNearest(NearestPick{"Enemy_Stalchild", 3.2f, 2.9f});
+        w.Step(true);
+        CHECK_FALSE(w.a.NearestDue());
+        w.Step(false);
+        CHECK(w.Said("; lead 2 frames (frames), list at press 2/1, at pass 2/1, at end 2/1; game lock: cursor own navi "
+                     "0x99 (P2 body) LockingOn 0; nearest Enemy_Stalchild 3.20 m, 2.90 m ahead, at end "
+                     "Enemy_Stalchild 3.20 m, 2.90 m ahead") == 1);
+    }
+    {
+        Hold w;  // passed by time; the cursor on another actor, Navi on an actor, LockingOn unread; no enemy near
+        w.Step(true);
+        w.a.SetLeadPass(true, true);
+        GameLock gl;
+        gl.cursor = 0x77;
+        gl.navi = 0x77;
+        w.a.SetGameLock(gl);
+        w.Step(true);
+        w.a.SetNearest(std::nullopt);
+        w.Step(true, true);  // the target line
+        CHECK(w.Said("target 0x77 after 3 frames") == 1);
+        CHECK(w.Said("; lead 1 frames (150 ms)") == 1);
+        CHECK(w.Said("game lock: cursor 0x77 navi 0x77 (actor) LockingOn unread; nearest none within 8 m, at end none") == 1);
+    }
+    {
+        Hold w;  // cursor unread, navi none
+        w.Step(true);
+        GameLock gl;
+        w.a.SetGameLock(gl);
+        w.Step(true);
+        w.Step(false);
+        CHECK(w.Said("game lock: cursor unread navi none LockingOn unread") == 1);
+    }
+}
+
+TEST_CASE("form lock-on 0143 P1: LockListOf reads Link's lock-on list as the gate line does") {
+    Mem g;
+    Lay(g);
+    CHECK_FALSE(LockListOf(g, kLink));
+    LayRecv(g);
+    const auto l = LockListOf(g, kLink);
+    REQUIRE(l);
+    CHECK(l->lock == 2);
+    CHECK(l->valid == 1);
+    CHECK_FALSE(LockListOf(g, 0));
+}
+
+TEST_CASE("form lock-on 0143 P1: NearestEnemy, the closest Enemy_* within 8 m, how far ahead") {
+    const std::array<float, 3> at{7.0f, 1.0f, -2.0f};
+    const auto rows = std::optional<std::array<float, 9>>(Facing(1.5707964f));  // +x
+    CHECK_FALSE(NearestEnemy(at, rows, {}));
+    const std::vector<EnemyNear> e{{"Enemy_Keese", {11.0f, 3.0f, -2.0f}},
+                                   {"Npc_Shop", {8.0f, 1.0f, -2.0f}},
+                                   {"Enemy_Stalchild", {7.0f, 1.0f, 1.0f}},
+                                   {"Enemy_Far", {16.0f, 1.0f, -2.0f}}};
+    const auto p = NearestEnemy(at, rows, e);
+    REQUIRE(p);
+    CHECK(p->name == "Enemy_Stalchild");
+    CHECK(p->flat_m == doctest::Approx(3.0f));
+    CHECK(p->ahead_m == doctest::Approx(0.0f).epsilon(0.001));
+    const auto q = NearestEnemy(at, rows, {e[0], e[3]});
+    REQUIRE(q);
+    CHECK(q->name == "Enemy_Keese");
+    CHECK(q->ahead_m == doctest::Approx(4.0f));
+    CHECK_FALSE(NearestEnemy(at, rows, {e[1], e[3]}));
+}
+
+TEST_CASE("form lock-on 0143 P1: the anchor sensors line, 0, 1 and 3 sensors, an unread layer is ?") {
+    CHECK(SensorsLine({}) == "anchor sensors: 0");
+    CHECK(SensorsLine({addr::kLayerPlayer}) == "anchor sensors: 1: " + std::to_string(addr::kLayerPlayer) + " nohit 1");
+    CHECK(SensorsLine({addr::kLayerPlayer, std::nullopt, 9u}) ==
+          "anchor sensors: 3: " + std::to_string(addr::kLayerPlayer) + " nohit 1, ? nohit 1, 9 nohit 0");
+}

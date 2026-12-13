@@ -213,6 +213,13 @@ struct Shared {
     // design-forms-known-issues-0141 phase 1: ZL as the last pad read gave it to Link in a form (pad::FormZl; false
     // when OnPad gives the form no input: forms off, no form live); the frame adds menu / event (Anchor::SetZl).
     std::atomic<bool> zl_held{false};
+    // design-form-lockon-enemies-0143 phase 1, the ZL lead-in: zl_held is ZlLead's hold (from the PHYSICAL ZL, else
+    // the hold never starts and the lead-in never passes); the frame publishes the Anchor's OutFrames / HoldId for it
+    // and reads whether the game has our ZL (lead_passed, by kZlLeadMaxMs: lead_by_ms) for the hold's line.
+    CoopFormAnchor::ZlLead zl_lead;     // (pad_mutex)
+    std::atomic<int> out_frames{0};
+    std::atomic<std::uint32_t> hold_id{0};
+    std::atomic<bool> lead_passed{false}, lead_by_ms{false};
 
     // The kind (coop_enemy_forms_kinds.h kKinds row): `chosen` by ChooseKind (any thread), `form_kind` the one the
     // frame asked the current form copy as (with `key`), read by the caller when the key changes.
@@ -760,6 +767,19 @@ private:
             // ZL counts only as it reaches Link (OnPad), never under a menu, an event or a cutscene.
             anchor_.SetZl(s.zl_held.load(std::memory_order_acquire) && !g_menu.load(std::memory_order_acquire) &&
                           !g_event.load(std::memory_order_acquire));
+            // design-form-lockon-enemies-0143 phase 1: when the game got our ZL (the lead-in), and while the hold is
+            // on what the game did with it (cursor, Navi's target and whose body it is, LockingOn) for its line.
+            anchor_.SetLeadPass(s.lead_passed.load(std::memory_order_acquire),
+                                s.lead_by_ms.load(std::memory_order_acquire));
+            if (anchor_.HoldOn()) {
+                CoopFormAnchor::GameLock gl;
+                gl.cursor = CoopFairy::CursorLockId(guest, main);
+                const CoopNaviState::NaviLock t = CoopNaviState::NaviTarget(read, main, CoopFairy::PlayerBodies(guest));
+                gl.navi = t.navi_id;
+                gl.navi_player = t.player;
+                gl.locking_on = CoopFairy::OwnLockingOn();
+                anchor_.SetGameLock(gl);
+            }
             anchor_.SetLockR(CoopFormAnchor::LockR(kind_->camera_radius_m));
             // fix-form-target-player-0142: the players our lock-on can take, for a ZL hold with no lock yet.
             anchor_.SetNearPlayers(CoopFormAnchor::TheNearPlayers().Get());
@@ -773,6 +793,13 @@ private:
         // a lock-on target's bearing is followed while it moves.
         anchor_.SetAim(form != 0 ? AimNow() : std::nullopt);
         anchor_.Begin(guest, main, link_, form, form_at_, rows, keep_hidden);
+        // design-form-lockon-enemies-0143 phase 1: the ZL lead-in's inputs for the pad hook, and the nearest enemy
+        // for the hold's line (the pass's frame, then every 30th hold frame).
+        s.out_frames.store(anchor_.OutFrames(), std::memory_order_release);
+        s.hold_id.store(anchor_.HoldId(), std::memory_order_release);
+        if (form != 0 && anchor_.NearestDue()) {
+            anchor_.SetNearest(NearestEnemyNow(guest, main, form));
+        }
         if (form != 0) {
             // fix-navi-form-choppy-0141: the place Link is set to this frame and the form root it is taken from, for
             // the patch-0075 wrap: a Navi slot root matching it is answered with THIS form root (FormRootFor).
@@ -807,6 +834,26 @@ private:
                 lock_at_ = live_at;  // (LockTarget is the live lock or none: its place was read before Begin)
             }
         }
+    }
+
+    // design-form-lockon-enemies-0143 phase 1 (log only): the nearest Enemy_* actor within 8 m of our form (never the
+    // form itself), from one walk of the game's actor list; asked on the hold's pass frame and every 30th hold frame.
+    std::optional<CoopFormAnchor::NearestPick> NearestEnemyNow(CoopPuppet::Guest& guest, std::uint64_t main,
+                                                               std::uint64_t form) {
+        std::vector<CoopFormAnchor::EnemyNear> near;
+        const float max2 = CoopFormAnchor::kNearestM * CoopFormAnchor::kNearestM;
+        CoopFairy::WalkActors(guest, main, [&](std::uint64_t a) {
+            std::array<float, 3> at{};
+            if (a == form || !CoopFairy::ActorPresent(guest, a) ||
+                !guest.Read(a + kActorPosition, at.data(), sizeof at)) {
+                return false;
+            }
+            const float dx = at[0] - form_at_[0], dz = at[2] - form_at_[2];
+            if (!(dx * dx + dz * dz <= max2)) return false;
+            near.push_back({ActorName(guest, a), at});
+            return near.size() >= 64;  // (a crowd: enough for the nearest)
+        });
+        return CoopFormAnchor::NearestEnemy(form_at_, form_rows_, near);
     }
 
     // Our lock-on target's place (design-forms-control-452 P3): the live lock's id (design-fix-493-2 phase 1: Navi
@@ -2430,9 +2477,36 @@ void SayStrip(const ui::Strip::Out& o) {
     }
 }
 
+// design-form-lockon-enemies-0143 phase 1 (pad_mutex held): no form: no lead-in, nothing of ours on ZL.
+void LeadOff(Shared& s) {
+    s.zl_lead.Reset();
+    s.zl_held.store(false, std::memory_order_release);  // (design-forms-known-issues-0141)
+    s.lead_passed.store(false, std::memory_order_release);
+    s.lead_by_ms.store(false, std::memory_order_release);
+}
+
+// design-form-lockon-enemies-0143 phase 1 (pad_mutex held): a form is live; `link_buttons` is what Link gets of the pad
+// (LinkInForm / StunnedInForm). His ZL reaches the game once he has stood outside the body kZlLeadFrames frames
+// (ZlLead); the Anchor's hold follows the physical ZL. Under a menu or an event ZL goes straight through.
+std::uint64_t LeadIn(Shared& s, std::uint64_t link_buttons, std::uint64_t now_ms) {
+    CoopFormAnchor::ZlLead::In in;
+    in.zl = pad::FormZl(link_buttons);
+    in.through = g_menu.load(std::memory_order_acquire) || g_event.load(std::memory_order_acquire);
+    in.out_frames = s.out_frames.load(std::memory_order_acquire);
+    in.hold_id = s.hold_id.load(std::memory_order_acquire);
+    in.now_ms = now_ms;
+    const auto o = s.zl_lead.Step(in);
+    s.zl_held.store(o.hold, std::memory_order_release);
+    s.lead_passed.store(s.zl_lead.Passed(), std::memory_order_release);
+    s.lead_by_ms.store(s.zl_lead.ByMs(), std::memory_order_release);
+    return pad::LeadZl(link_buttons, o.game_zl);
+}
+
 std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t now_ms) noexcept {
     if (!SwitchOnNow() || stick == nullptr) {
-        TheShared().zl_held.store(false, std::memory_order_release);  // (design-forms-known-issues-0141)
+        Shared& off = TheShared();
+        std::lock_guard lock(off.pad_mutex);
+        LeadOff(off);
         return buttons;
     }
     Shared& s = TheShared();
@@ -2519,7 +2593,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
         s.sink_held = (buttons & pad::a) != 0;
         s.evade_held = (buttons & pad::r) != 0;
         s.pose_held = (buttons & pad::l) != 0;
-        s.zl_held.store(false, std::memory_order_release);  // (no form: the game's own lock-on, nothing of ours)
+        LeadOff(s);  // (no form: the game's own lock-on, nothing of ours)
         return buttons;
     }
     // A form is on (design-form-move P1 (2)): the left stick steers the form (the Driver), Link keeps the camera stick,
@@ -2543,9 +2617,8 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
         s.pose_held = pose;
         stick[0] = stick[1] = 0;
         s.move_stick = s.move_x = s.move_y = 0;  // (design-form-move P1: the Driver walks the form by this stick)
-        buttons = pad::StunnedInForm(buttons);
-        s.zl_held.store(pad::FormZl(buttons), std::memory_order_release);  // (a held form still locks on, 4.4)
-        return buttons;
+        // (a held form still locks on, design-forms-known-issues-0141 4.4: the same lead-in)
+        return LeadIn(s, pad::StunnedInForm(buttons), now_ms);
     }
     s.attack = s.attack || (attack && !s.attack_held);
     s.attack2 = s.attack2 || (attack2 && !s.attack2_held);
@@ -2567,9 +2640,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
     s.pose_held = pose;
     // Link is carried on the body: he gets stick 0 (as row 467's strip line), the enemy walks itself.
     stick[0] = stick[1] = 0;
-    buttons = pad::LinkInForm(buttons);
-    s.zl_held.store(pad::FormZl(buttons), std::memory_order_release);  // (design-forms-known-issues-0141 phase 1)
-    return buttons;
+    return LeadIn(s, pad::LinkInForm(buttons), now_ms);  // (design-form-lockon-enemies-0143 phase 1)
 }
 
 void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, bool event, bool menu,
