@@ -450,6 +450,7 @@ void Copies::Live(std::uint8_t player, std::uint32_t epoch, bool live, std::uint
     it->second.live = live;
     if (live) {
         it->second.bridge = false;  // (the new copy is there: the plain rule again)
+        it->second.swap_lost = false;  // (swap effect: a copy made again here ends as any other)
     }
 }
 
