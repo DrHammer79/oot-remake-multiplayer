@@ -63,7 +63,9 @@ void StopSaveWait();
 // A join with a file loaded went back to the title (CoopPauseTab::ToTitle): once the host's save is in and the title's
 // menu is up, its Continue is chosen for the player (the host's save loads), within kAutoLoadMs. Any thread.
 inline constexpr std::uint64_t kAutoLoadMs = 180000;
-void LoadHostSaveOnTitle(bool test = false);
+// Trial of Courage (design-rogue-core P0, 'trial'): the same presses for the run file (or, back from a run, the story
+// save) once the folder SetTrial asked for is mounted (CoopSave::TrialFolderReady); no session is needed or waited for.
+void LoadHostSaveOnTitle(bool test = false, bool trial = false);
 // The presses that load it run now (coop_auto_press.h): the game's menu mouse neither points nor clicks
 // (hos_coop_menu_mouse_held, Longshot patch 0030). Any thread.
 bool MenuMouseHeld();   // (test: no session; the save as it is (LICHII_COOP_TEST_TO_TITLE))
