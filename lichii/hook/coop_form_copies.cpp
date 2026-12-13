@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "coop_enemy_forms.h"
+#include "coop_enemy_forms_game.h"
 
 namespace CoopFormCopies {
 
@@ -237,6 +238,30 @@ bool WorldVerb(std::int32_t verb) {
            verb == CoopEnemyForms::verb::kInterruptDie;
 }
 
+bool SentReaction(std::int32_t verb) {
+    if (verb == 44 || verb == 45 || verb == 127) {
+        return false;  // (InterruptRestraintRideOnPlayer / OnEnemy / OnSword: the other body's)
+    }
+    for (const auto v : CoopEnemyFormsGame::kInterruptVerbs) {
+        if (v == verb) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::optional<std::int32_t> Reactions::Step(std::int32_t slot, bool left, std::uint64_t asks) {
+    const bool entered = !last_ || *last_ != slot;
+    const bool again = !entered && asks != asks_ && static_cast<std::int32_t>(asks & 0xffffffffu) == slot;
+    last_ = slot;
+    asks_ = asks;
+    if (died_ || !left || !SentReaction(slot) || !(entered || again)) {
+        return std::nullopt;
+    }
+    died_ = slot == CoopEnemyForms::verb::kInterruptDie;
+    return slot;
+}
+
 // ---- Sender ----
 
 void Sender::Taken(std::uint32_t epoch, const proto::BossAction& action, std::string_view variant) {
@@ -365,6 +390,9 @@ std::vector<Copies::Want> Copies::Plan(const std::optional<std::string>& scene, 
             // (none: an old pack, or a kind this pack has no copy of: their Link copy stays)
             actor = CopyActorFor(p.form->kind, pvp.contains(number), pack);
         }
+        if (actor && p.died_gone && p.died_epoch == p.form->epoch) {
+            actor.reset();  // fix-form-copy-reactions-0143: its copy died and went: their Link copy shows from now on
+        }
         if (!actor) {
             p.wanted = false;
             p.live = false;
@@ -396,6 +424,9 @@ void Copies::Live(std::uint8_t player, std::uint32_t epoch, bool live) {
     const auto it = players_.find(player);
     if (it == players_.end() || !it->second.form || it->second.form->epoch != epoch || !it->second.wanted) {
         return;
+    }
+    if (!live && it->second.live && it->second.died_epoch == epoch) {
+        it->second.died_gone = true;  // fix-form-copy-reactions-0143: its death played out (or it went): not made again
     }
     it->second.live = live;
 }
@@ -488,6 +519,22 @@ std::optional<Copies::Ask> Copies::AskNow(bool live, const std::vector<proto::Fo
     return Ask{*pick, kCopyNode, pick->action.changed};
 }
 
+std::optional<proto::FormMove> Copies::RepeatOf(const proto::FormMove& asked) {
+    if (asked.action.verb == 0 || SentReaction(asked.action.verb)) {
+        return std::nullopt;
+    }
+    return asked;
+}
+
+void Copies::Died(std::uint8_t player, std::uint32_t epoch) {
+    const auto it = players_.find(player);
+    if (it == players_.end() || epoch == 0) {
+        return;
+    }
+    it->second.died_epoch = epoch;
+    it->second.died_gone = false;
+}
+
 float GapBoundM(float native_mps) {
     return 1.5f * native_mps * kGapFrameS;
 }
@@ -548,7 +595,7 @@ Place LeadPlace(const Place& at, const std::optional<Rows>& rows, float m) {
 std::optional<Copies::Ask> Copies::RepeatNow(bool live, const std::optional<proto::FormMove>& repeat,
                                              std::optional<std::int32_t> slot, const Place& at,
                                              const std::optional<Rows>& rows, bool lead) {
-    if (!live || !repeat || (slot && WorldVerb(*slot))) {
+    if (!live || !repeat || (slot && (WorldVerb(*slot) || SentReaction(*slot)))) {
         return std::nullopt;
     }
     Ask a{*repeat, kCopyNode, false};

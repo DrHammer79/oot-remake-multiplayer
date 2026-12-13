@@ -235,6 +235,9 @@ struct Shared {
     std::atomic<std::uint64_t> form_bsa{0};  // the wrap's fast check (0 none)
     std::atomic<std::uint64_t> form_life{0};  // design-form-attack A1 4b: the live form's Life component (0 none)
     std::atomic<bool> hit{false};  // design-forms-pvp-hit P2: AskReaction, taken by the caller's Move
+    // fix-form-copy-reactions-0143: the game's own asks of our form's reactions (OnRequest, LeftToGame), as
+    // CoopFormCopies::PackAsk (count, newest verb): read by the frame after the slot (CoopFormCopies::Reactions).
+    std::atomic<std::uint64_t> world_asks{0};
     // design-form-move P1 (6): the caller to the view hook (ViewActors): the live form's actor and our Link's (0 none).
     std::atomic<std::uint64_t> view_form{0};
     std::atomic<std::uint64_t> view_link{0};
@@ -596,6 +599,8 @@ private:
         if (key != key_) {
             // A new form (or none): start its driving afresh.
             sent_.Reset();
+            reactions_.Reset();  // fix-form-copy-reactions-0143
+            reactions_said_ = 0;
             stall_ = {};
             prev_body_at_.reset();
             body_speed_ = 0;
@@ -681,6 +686,24 @@ private:
             std::int32_t v = 0;
             if (guest.Read(bn::addr::ActionVerbAt(bsa, 0), &v, sizeof v)) {
                 slot_ = ef::Slot{v, WorldVerb(v)};
+                // fix-form-copy-reactions-0143: a reaction the game put in the slot (a hit, a freeze, its death) is
+                // one more move for the others' copies, as the pad's; the move after it is sent even when it is the
+                // one sent before (sent_ forgets), so the copy leaves the reaction as this form does.
+                const std::uint64_t asks = s.world_asks.load(std::memory_order_acquire);
+                if (const auto r = reactions_.Step(v, kind_ != nullptr && LeftToGame(v, *kind_), asks)) {
+                    sent_.Reset();
+                    coop::protocol::BossAction w;
+                    w.slot = kFormSlot;
+                    w.flags = 0;
+                    w.verb = *r;
+                    w.changed = true;
+                    CoopFormCopiesGame::OurMoveTaken(w);
+                    if (reactions_said_ < 24) {
+                        ++reactions_said_;
+                        Say("form copy: our reaction verb " + std::to_string(*r) + " for the copies (asks " +
+                            std::to_string(asks >> 32) + ")");
+                    }
+                }
             }
             NoteResult(guest, bsa);
         }
@@ -1832,6 +1855,8 @@ private:
     std::optional<std::uint64_t> result_done_at_;       // ... the frame it was first 2 or 3 during the move
     coop::protocol::BossAction asked_;  // the move asked (for the others' copies once taken)
     ef::SentVerb sent_;                 // design-form-move P1 (4): what the copies were last told
+    CoopFormCopies::Reactions reactions_;  // fix-form-copy-reactions-0143: the form's reactions the copies are told
+    std::uint32_t reactions_said_ = 0;     // ... their log lines this form
     int refusals_ = 0;
     int taken_noted_ = 0;
     bool brain_noted_ = false;
@@ -2742,9 +2767,15 @@ bool OnRequest(std::uint64_t bsa, const CoopBossNative::Request& request, bool o
         return false;  // (every other actor's, and our caller's own asks: the game's)
     }
     const auto a = bn::ActionFromRequest(request);
-    const Shared& s = TheShared();
-    if (!a || LeftToGame(a->verb, ef::kKinds[std::min(s.form_kind.load(std::memory_order_acquire),
-                                                      ef::kKinds.size() - 1)])) {
+    Shared& s = TheShared();
+    if (!a) {
+        return false;
+    }
+    if (LeftToGame(a->verb, ef::kKinds[std::min(s.form_kind.load(std::memory_order_acquire), ef::kKinds.size() - 1)])) {
+        // fix-form-copy-reactions-0143: counted before the game stores it in the slot, for the others' copies.
+        const std::uint64_t before = s.world_asks.load(std::memory_order_acquire);
+        s.world_asks.store(CoopFormCopies::PackAsk(static_cast<std::uint32_t>(before >> 32) + 1, a->verb),
+                           std::memory_order_release);
         return false;  // (the body's own hit reactions run, as on any actor)
     }
     // Row 342 P-AI: only our pad asks moves. The form's pack has no AI (enemy_forms.py), so an ask here is a stray

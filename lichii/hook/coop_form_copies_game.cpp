@@ -726,8 +726,8 @@ private:
             // design-form-move round 5 P2 (2): a locomotion verb is asked again every frame until the next verb.
             // design-forms-487 R1 (6): every verb (Wait and abilities too) is asked again each frame until the next one;
             // only a walk / run gets the lead place.
-            st.repeat = ask->move.action.verb != 0 ? std::optional<proto::FormMove>(ask->move)
-                                                   : std::optional<proto::FormMove>{};
+            // fix-form-copy-reactions-0143: a reaction is asked once and never repeated (Copies::RepeatOf).
+            st.repeat = fc::Copies::RepeatOf(ask->move);
             st.repeat_lead = fc::RepeatsEachFrame(ask->move.action.verb, st.loco, ask->move.variant);
         } else if (st.repeat) {
             std::optional<std::int32_t> slot;
@@ -766,6 +766,15 @@ private:
                     "' (verb " + std::to_string(move.action.verb) + "): passed over");
             }
             return std::nullopt;
+        }
+        if (fresh && fc::SentReaction(move.action.verb)) {
+            // fix-form-copy-reactions-0143: their form's own reaction (a hit, a freeze, its death), asked once.
+            Say("form copy: player " + std::to_string(st.player) + " reaction verb " +
+                std::to_string(move.action.verb) + " asked (seq " + std::to_string(move.seq) + ")");
+            if (move.action.verb == CoopEnemyForms::verb::kInterruptDie) {
+                std::lock_guard lock(s.mutex);
+                s.copies.Died(st.player, st.epoch);  // (its death plays out; then it is not made again)
+            }
         }
         if (fresh && st.foe && move.seq != st.scream_seq && fc::IsScreamAsk(kind, move)) {
             Scream(guest, st, move, kind);
