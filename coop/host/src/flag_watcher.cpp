@@ -848,7 +848,21 @@ void FlagWatcher::handle(FlagStore& store, Incoming& message, Table& answers) {
 void FlagWatcher::apply_state(FlagStore& store, const std::vector<FlagEntry>& flags) {
   for (const auto& entry : flags) {
     const FlagKey key = key_of(entry);
-    if (!takes(entry)) continue;
+    if (!takes(entry)) {
+      // A 0 for a one-way key (a room's switch, an opened chest) our game still holds, answering a change of ours
+      // still pending (the server's answer to one refused just after the host's save load, report 138 (4)): never
+      // written, so ours stays; seen as the group's value, so the next diff sends ours again and it goes through once
+      // the server's fence is over. Kept pending, nothing sent it again: the games stayed apart.
+      if (role_ == FlagRole::player && entry.kind == protocol::FlagKind::boolean && shared_.contains(key) &&
+          pending_.contains(key)) {
+        const std::optional<FlagEntry> now = store.read(key);
+        if (now && now->value != 0) {
+          pending_.erase(key);
+          last_[key] = entry;
+        }
+      }
+      continue;
+    }
     if (is_delta(entry)) {
       // A player's count change, handed over by the host's client: the host
       // adds it, and diff() sends the total. A player takes totals only.
