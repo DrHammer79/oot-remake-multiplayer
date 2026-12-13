@@ -166,6 +166,9 @@ struct ChatIn {            // CoopHook::ChatLine, without the hook (a notice alr
     bool notice = false;
     std::uint64_t age_ms = 0;
     std::uint32_t colour = 0;  // the speaker's colour, 0xRRGGBB; 0: the game's own
+    // design-chat-global-private-0143 P3: a private line (CoopChat::Channel::whisper), and one we wrote ("you -> ...")
+    bool whisper = false;
+    bool mine = false;
 };
 
 struct Shown {
