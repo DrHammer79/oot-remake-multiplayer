@@ -598,6 +598,14 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   if (const std::uint8_t flags = lobby_mutes_of(c); flags != 0) {
     send_to_others(id, kChannelSession, LobbyMutes{c.number, flags});
   }
+  // What each player in is doing now (paused, loading, in a cutscene, typing, dead): a game sends PLAYER_STATUS only
+  // when its bits change, so a joiner (or a game back after a drop, or after a server restart) saw everyone as
+  // "here" until each changed. Split-screen players too (their status comes through their game's envelope). The
+  // bits as last relayed; 0 is every game's start for a player and is not sent.
+  for (const auto& [other, oc] : connections_) {
+    if (other == id || oc.state != State::joined || oc.status == 0) continue;
+    send(id, kChannelSession, PlayerStatus{oc.number, oc.status});
+  }
   send_snapshot(id);
   // G2: the dungeon bosses the group beat this session (after the snapshot: the joiner's flags first).
   for (const auto& [room, beaten] : boss_beaten_) {
