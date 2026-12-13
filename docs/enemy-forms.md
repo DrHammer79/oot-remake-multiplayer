@@ -323,7 +323,7 @@ run with the forms on, whether the gate is on or not.
   victim's Link, with its guard and flinch. A formed ReDead or Gibdo can **grab** through the game's own grab (the
   bites, the mash prompt and the release are the game's; `lichii/hook/coop_form_grab.h`), and the scream is judged by
   the victim's game. The Like Like's Foe swings no attack. A PvP hit on a formed player goes to the form's Life.
-- **Heroes vs Villains** ([heroes-villains.md](heroes-villains.md), partly built) uses forms: a possessed enemy is a
+- **Heroes vs Villains** ([heroes-villains.md](heroes-villains.md)) uses forms: a possessed enemy is a
   form of the enemy's kind (the `CoopFormVillain_<X>` variant), whatever the forms switch says, with no kill gate.
 - **Kills.** An enemy one game owns, killed by another player's hit (their `DAMAGE` takes it from above 0 to 0), dies
   in the owner's game, so only that game's kill record goes up: it sends `KILL_CREDIT` (the enemy's name) and the
