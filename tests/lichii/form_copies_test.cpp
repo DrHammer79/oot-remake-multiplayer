@@ -557,7 +557,7 @@ struct Copy {
         auto ask = Copies::AskNow(true, moves, done);
         if (ask) {
             // (design-forms-487 R1 (6): every verb repeats; only a walk / run leads)
-            repeat = ask->move.action.verb != 0 ? std::optional<proto::FormMove>(ask->move) : std::nullopt;
+            repeat = Copies::RepeatOf(ask->move);  // (fix-form-copy-reactions-0143: a reaction never repeats)
             lead = RepeatsEachFrame(ask->move.action.verb, loco, ask->move.variant);
             done = ask->move.seq;
         } else {
@@ -1050,4 +1050,172 @@ TEST_CASE("form copies: fix-hv-spirit-415-0141, a copy given up is asked again o
     // The game side holds it while the director still queues it (Delay), as while it makes it.
     c.Delay(2, 5100 + Copies::kMakeMs - 1);
     CHECK(c.Plan(kField, kPack, 5100 + 2 * Copies::kMakeMs - 2).size() == 1);
+}
+
+// fix-form-copy-reactions-0143: the form's own reactions (the game asks them, never our pad) reach the copies.
+TEST_CASE("form copy reactions: a reaction in the sender's slot becomes one move, Land / Fall / rides never") {
+    using CoopEnemyForms::verb::kInterruptDie;
+    using CoopEnemyForms::verb::kInterruptSmallHit;
+    Reactions r;
+    std::uint64_t asks = 0;
+    CHECK_FALSE(r.Step(40, false, asks));  // Wait
+    CHECK_FALSE(r.Step(1, false, asks));   // Walk
+    asks = PackAsk(1, kInterruptSmallHit);  // (OnRequest counts it before the game stores it in the slot)
+    const auto hit = r.Step(kInterruptSmallHit, true, asks);
+    REQUIRE(hit);
+    CHECK(*hit == kInterruptSmallHit);
+    for (int f = 0; f < 30; ++f) {
+        CHECK_FALSE(r.Step(kInterruptSmallHit, true, asks));  // (held in the slot: once)
+    }
+    // A second hit of the same reaction while it plays: asked again by the game, sent again.
+    asks = PackAsk(2, kInterruptSmallHit);
+    CHECK(r.Step(kInterruptSmallHit, true, asks) == std::optional<std::int32_t>(kInterruptSmallHit));
+    // An ask of another reaction the slot did not take (the slot still holds the first): nothing.
+    asks = PackAsk(3, 135);
+    CHECK_FALSE(r.Step(kInterruptSmallHit, true, asks));
+    CHECK_FALSE(r.Step(40, false, asks));
+    // A different reaction entered: sent (MediumHit 135, Frozen 148, Paralyze 149).
+    for (const std::int32_t v : {135, 148, 149}) {
+        CHECK(r.Step(v, true, asks) == std::optional<std::int32_t>(v));
+        CHECK_FALSE(r.Step(40, false, asks));
+    }
+    // Land / Fall (the copy has no ground to end a Fall on) and the restraint rides: never.
+    CHECK_FALSE(r.Step(33, true, asks));
+    CHECK_FALSE(r.Step(32, true, asks));
+    for (const std::int32_t v : {44, 45, 127}) {
+        CHECK_FALSE(SentReaction(v));
+        CHECK_FALSE(r.Step(v, true, asks));
+    }
+    CHECK_FALSE(SentReaction(32));
+    CHECK_FALSE(SentReaction(33));
+    CHECK_FALSE(SentReaction(40));
+    CHECK_FALSE(SentReaction(112));
+    // Not left to the game for this kind (InterruptDrown 157 of a kind that does not drown): never.
+    CHECK_FALSE(r.Step(157, false, asks));
+    CHECK(r.Step(40, false, asks) == std::nullopt);
+    // The death: once, and nothing after it.
+    asks = PackAsk(4, kInterruptDie);
+    CHECK(r.Step(kInterruptDie, true, asks) == std::optional<std::int32_t>(kInterruptDie));
+    CHECK_FALSE(r.Step(kInterruptDie, true, PackAsk(5, kInterruptDie)));
+    CHECK_FALSE(r.Step(kInterruptSmallHit, true, PackAsk(6, kInterruptSmallHit)));
+    r.Reset();  // (a new form)
+    CHECK(r.Step(kInterruptSmallHit, true, PackAsk(1, kInterruptSmallHit)));
+    // The game side's choice of what is left to it agrees: every sent reaction is a CoopEnemyFormsGame::WorldVerb.
+    for (std::int32_t v = 0; v < 282; ++v) {
+        if (SentReaction(v)) {
+            CHECK(CoopEnemyFormsGame::WorldVerb(v));
+        }
+    }
+}
+
+TEST_CASE("form copy reactions: on the wire as a move, the copy asks it once, in order, never repeated") {
+    using CoopEnemyForms::verb::kInterruptSmallHit;
+    Sender s;
+    Sender::Ours ours{true, 4, "Enemy_Stalchild", "HyruleField"};
+    s.Taken(4, Act(1));  // walk
+    proto::BossAction hit;
+    hit.verb = kInterruptSmallHit;
+    s.Taken(4, hit);
+    s.Taken(4, Act(40));  // the Wait after it (sent again: the sender's SentVerb forgets at a reaction)
+    auto out = s.Tick(ours, false, 0);
+    REQUIRE(out.moves);
+    REQUIRE(out.moves->recent.size() == 3);
+    const auto bytes = proto::encode(proto::Message{*out.moves});
+    REQUIRE(bytes.has_value());
+    proto::Message back;
+    REQUIRE(proto::decode(*bytes, back) == proto::Error::none);
+    CHECK(std::get<proto::FormMoves>(back) == *out.moves);
+
+    Copies c;
+    c.Form(On(2, 4), 0);
+    c.Moves(Relayed(*out.moves, 2));
+    const Place at{0, 0, 0};
+    Copy copy;
+    copy.done = 1;  // (it asked the walk)
+    // The walk before the reaction is not asked again; the reaction is asked once, changed, as sent.
+    std::vector<proto::FormMove> moves{out.moves->recent[1]};
+    auto asks = copy.Frame(moves, 1, at, Facing(0));
+    REQUIRE(asks.size() == 1);
+    CHECK(asks[0].move.action.verb == kInterruptSmallHit);
+    CHECK(asks[0].changed);
+    // While its slot holds the reaction, and after it ends: never asked again.
+    for (int f = 0; f < 60; ++f) {
+        CHECK(copy.Frame(moves, kInterruptSmallHit, at, Facing(0)).empty());
+    }
+    CHECK(copy.Frame(moves, 40, at, Facing(0)).empty());
+    // The Wait after it comes as the next seq: asked.
+    moves.push_back(out.moves->recent[2]);
+    asks = copy.Frame(moves, 40, at, Facing(0));
+    REQUIRE(asks.size() == 1);
+    CHECK(asks[0].move.action.verb == 40);
+    // A reaction after a walk is never passed over as a late walk.
+    const auto pick = Copies::ToAsk({proto::FormMove{5, Act(1), ""}, proto::FormMove{6, hit, ""}}, 4);
+    REQUIRE(pick);
+    CHECK(pick->seq == 5);
+    CHECK(Copies::ToAsk({proto::FormMove{5, Act(1), ""}, proto::FormMove{6, hit, ""}}, 5)->seq == 6);
+    // A walk that was repeated is not asked over a reaction in the slot.
+    const std::optional<proto::FormMove> walk = proto::FormMove{7, Act(1), ""};
+    CHECK_FALSE(Copies::RepeatNow(true, walk, 135, at, Facing(0)));
+    CHECK_FALSE(Copies::RepeatNow(true, walk, 148, at, Facing(0)));
+    CHECK_FALSE(Copies::RepeatOf(proto::FormMove{8, hit, ""}));
+    CHECK(Copies::RepeatOf(proto::FormMove{8, Act(1), ""}));
+}
+
+TEST_CASE("form copy reactions: a copy that missed more than 8 starts from the newest, no old reaction replayed") {
+    using CoopEnemyForms::verb::kInterruptSmallHit;
+    Sender s;
+    Sender::Ours ours{true, 5, "Enemy_Stalchild", "HyruleField"};
+    s.Taken(5, Act(1));
+    proto::BossAction hit;
+    hit.verb = kInterruptSmallHit;
+    s.Taken(5, hit);  // seq 2
+    for (int i = 0; i < 9; ++i) {
+        s.Taken(5, Act(i % 2 == 0 ? 40 : 1));  // seq 3 .. 11
+    }
+    const auto out = s.Tick(ours, false, 0);
+    REQUIRE(out.moves);
+    CHECK(out.moves->recent.front().seq == 4);
+    Copies c;
+    c.Form(On(2, 5), 0);
+    c.Moves(Relayed(*out.moves, 2));
+    const auto next = c.After(2, 5, 1);
+    CHECK(next.restart);
+    REQUIRE(next.moves.size() == 1);
+    CHECK(next.moves[0].seq == 11);
+    CHECK(next.moves[0].action.verb != kInterruptSmallHit);
+}
+
+TEST_CASE("form copy reactions: the death plays on the copy, then their Link copy shows, never a second death") {
+    Copies c;
+    c.Form(On(2, 6), 0);
+    REQUIRE(c.Plan(kField, kPack, 0).size() == 1);
+    c.Live(2, 6, true);
+    CHECK(c.HideLinkOf() == std::set<std::uint8_t>{2});
+    c.Died(2, 6);  // (the copy asked InterruptDie)
+    // Its death plays: still wanted and live, their Link copy hidden (nobody is ever shown as nothing).
+    for (int f = 1; f < 100; ++f) {
+        REQUIRE(c.Plan(kField, kPack, 16 * f).size() == 1);
+        c.Live(2, 6, true);
+        CHECK(c.HideLinkOf() == std::set<std::uint8_t>{2});
+    }
+    // The game's death took the copy: not made again for this form, their Link copy shows.
+    REQUIRE(c.Plan(kField, kPack, 1700).size() == 1);
+    c.Live(2, 6, false);
+    CHECK(c.HideLinkOf().empty());
+    for (int f = 0; f < 10; ++f) {
+        CHECK(c.Plan(kField, kPack, 1800 + 16 * f).empty());
+        CHECK(c.HideLinkOf().empty());
+    }
+    // Back to Link (PLAYER_FORM off at the end of the sender's death): nothing either.
+    c.Form(Off(2, 6), 2000);
+    CHECK(c.Plan(kField, kPack, 2000).empty());
+    // Their next form (a new epoch) is made as always.
+    c.Form(On(2, 7), 3000);
+    CHECK(c.Plan(kField, kPack, 3000).size() == 1);
+    // A copy whose PLAYER_FORM off comes while its death still plays: deleted then (Link copy shows), as always.
+    c.Live(2, 7, true);
+    c.Died(2, 7);
+    c.Form(Off(2, 7), 3100);
+    CHECK(c.Plan(kField, kPack, 3100).empty());
+    CHECK(c.HideLinkOf().empty());
 }

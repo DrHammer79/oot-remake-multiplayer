@@ -121,6 +121,34 @@ HoldStep HoldDelete(Hold& h, bool delete_wanted, const RiderView& rider);
 // copy is answered as taken and never runs: only the sender's moves move it.
 bool WorldVerb(std::int32_t verb);
 
+// fix-form-copy-reactions-0143: the form's own reactions reach the others' copies. The game asks them on our form
+// itself (OnRequest leaves every LeftToGame verb to it), never our pad, so they were never among the moves taken
+// (FORM_MOVES): a hit, flinch, knock-down, freeze or death on our form showed nothing on the copy until it went.
+// Now each one the form's main slot takes is one more move in the same FORM_MOVES list (no new type, protocol as
+// is) and the copy asks it once, in order. Sent: every Interrupt* verb (CoopEnemyFormsGame::kInterruptVerbs) but the
+// restraint rides (44 / 45 / 127: they need the other body, the grab's own path carries those). Never Land / Fall: the
+// copy is placed every frame with no world contact (layer mask 0), so a sent Fall would have no ground to end on.
+bool SentReaction(std::int32_t verb);
+// The game's world-verb asks of our form as OnRequest counts them: (count << 32) | the newest asked verb.
+inline constexpr std::uint64_t PackAsk(std::uint32_t count, std::int32_t verb) {
+    return (std::uint64_t{count} << 32) | static_cast<std::uint32_t>(verb);
+}
+// Once a frame the form's main slot is read (its verb: slot), after it the asks so far (asks, PackAsk: the game's
+// ask runs our OnRequest before it stores the slot, so the ask that put a verb there is already counted). left:
+// the kind leaves that verb to the game (CoopEnemyFormsGame::LeftToGame, so InterruptDrown only for a kind that
+// drowns). The reaction to send now, once: the slot entered a SentReaction verb, or the game asked the verb the slot
+// holds again (a second hit of the same reaction). Nothing after InterruptDie (the death is the form's last move).
+class Reactions {
+public:
+    std::optional<std::int32_t> Step(std::int32_t slot, bool left, std::uint64_t asks);
+    void Reset() { *this = Reactions{}; }
+
+private:
+    std::optional<std::int32_t> last_;
+    std::uint64_t asks_ = 0;
+    bool died_ = false;
+};
+
 // The copy pushes nobody and nothing (review-a105-3): every rigid body of its physics lists gets layer mask 0 through
 // the game's own layer-mask setter main+0x15b3a0(body, mask), as the game's ExecutePhysicsChangeRigidBodyEnableLayer-
 // MaskByLayerHitMaskEntity node does it (its enter, main+0xdccd70, reads the mask at body+0x120 only when body+0x68 is
@@ -370,6 +398,14 @@ public:
     static std::optional<Ask> RepeatNow(bool live, const std::optional<proto::FormMove>& repeat,
                                         std::optional<std::int32_t> slot, const Place& at,
                                         const std::optional<Rows>& rows, bool lead = true);
+    // fix-form-copy-reactions-0143: the repeat a fresh ask leaves (RepeatNow's repeat): none for verb 0 and for a
+    // reaction (SentReaction: asked once, never again when it ends). RepeatNow also asks nothing while the slot holds
+    // a reaction.
+    static std::optional<proto::FormMove> RepeatOf(const proto::FormMove& asked);
+    // fix-form-copy-reactions-0143: the player's copy of that epoch asked InterruptDie. It plays the kind's own death
+    // to its end; once it is gone (Live false: the game's death took it, or anything else) it is not made again for
+    // that epoch, so their Link copy shows (downed) after it, never a second death. A new epoch is made as always.
+    void Died(std::uint8_t player, std::uint32_t epoch);
 
 private:
     struct Player {
@@ -385,6 +421,8 @@ private:
         bool held = false;            // HoldBack on: no ask, no place
         std::uint32_t held_newest = 0;  // the newest move's seq when the hold ended (After restarts below it)
         std::uint32_t held_epoch = 0;
+        std::uint32_t died_epoch = 0;  // fix-form-copy-reactions-0143: the epoch whose copy asked its death (0 none)
+        bool died_gone = false;        // ... and that copy is gone since: not made again for it
     };
     std::map<std::uint8_t, Player> players_;
 };
