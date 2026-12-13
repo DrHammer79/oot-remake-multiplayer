@@ -121,6 +121,11 @@ constexpr std::uint64_t StunnedInForm(std::uint64_t buttons) {
 constexpr bool FormZl(std::uint64_t link_buttons) {
     return (link_buttons & zl) != 0;
 }
+// design-form-lockon-enemies-0143 phase 1: what Link gets of ZL in a form after the lead-in (CoopFormAnchor::ZlLead's
+// game_zl): none until it passes; set while it passes (a tap's late press too, the one ZL the pad no longer has).
+constexpr std::uint64_t LeadZl(std::uint64_t link_buttons, bool game_zl) {
+    return game_zl ? (link_buttons | zl) : (link_buttons & ~zl);
+}
 }  // namespace pad
 
 // design-form-actions-all P1 step 3: the caller's request block is the 0x60 request bytes, then one name slot per
