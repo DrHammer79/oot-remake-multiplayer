@@ -7732,7 +7732,7 @@ TEST_CASE("objects: a web whose burn never takes is broken as before") {
     CHECK(plays.empty());
 }
 
-TEST_CASE("objects: a copy dead here whose owner still lives after the resends is counted once") {
+TEST_CASE("objects: a copy dead here whose owner still lives after the resends and a refused claim is counted once") {
     Sync sync;
     Tick(sync, 0, {Enemy(0x100, 0x11, 2)});
     const proto::ObjectId id = *sync.IdOf(0x100);
@@ -7740,9 +7740,12 @@ TEST_CASE("objects: a copy dead here whose owner still lives after the resends i
     Tick(sync, 10 * kMs, {Enemy(0x100, 0x11, 2)});
     Tick(sync, 20 * kMs, {Enemy(0x100, 0x11, 0)});
     Tick(sync, 130 * kMs, {Enemy(0x100, 0x11, 0)});
-    for (const std::uint64_t t : {1200, 2300, 3400, 4500}) {
+    // fix-lost-kill-split-0143: after the resends the death is claimed (3400); counted only when the owner still
+    // shows life kClaimWaitUs after it (the server refused), and once.
+    for (const std::uint64_t t : {1200, 2300, 3400, 4500, 5600, 6700}) {
         sync.Receive(OwnerSample(id, 2, t * kMs, 0.0f, 2, "Wait"));
         CHECK(Tick(sync, t * kMs, {Enemy(0x100, 0x11, 0)}).writes.empty());
+        if (t == 4500) CHECK(sync.SplitKills() == 0);
     }
     CHECK(sync.SplitKills() == 1);
 }
