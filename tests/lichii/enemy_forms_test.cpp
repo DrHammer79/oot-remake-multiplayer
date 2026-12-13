@@ -1055,7 +1055,7 @@ TEST_CASE("enemy forms kinds P6: each new kind maps only moves its own AI asks (
 }
 
 TEST_CASE("enemy forms kinds P7: Big Octo maps only moves its own AI asks (coop_enemy_forms_kinds.h top)") {
-    CHECK(kKinds.size() == 20);
+    CHECK(kKinds.size() == 24);  // (design-form-kinds-families-0143 phase 1 adds 4 rows after them)
     const Kind& octo = Row("CoopForm_MiddleBoss_BigOcto");
     CHECK(octo.walk == verb::kWalk);
     CHECK(octo.run == 0);  // no Run asked: the stick walks
@@ -1071,9 +1071,57 @@ TEST_CASE("enemy forms kinds P7: Big Octo maps only moves its own AI asks (coop_
     // the top of coop_enemy_forms_kinds.h.
     for (const char* out : {"CoopForm_MiddleBoss_IronKnuckle_Nabooru", "CoopForm_MiddleBoss_GerudoThief",
                             "CoopForm_Leever_Big", "CoopForm_MiddleBoss_DarkLink", "CoopForm_MiddleBoss_FlareDancer",
-                            "CoopForm_MiddleBoss_Poe_Meg", "CoopForm_Poe", "CoopForm_Keese", "CoopForm_Stinger"}) {
+                            "CoopForm_MiddleBoss_Poe_Meg", "CoopForm_Poe", "CoopForm_Stinger"}) {
+        // (Keese: a row since design-form-kinds-families-0143 phase 1)
         CAPTURE(out);
         CHECK(KindOf(out) == nullptr);
+    }
+}
+
+TEST_CASE("enemy forms kinds families P1: the flyers ask their own Walk, swoop and Wait, nothing else") {
+    // design-form-kinds-families-0143 phase 1 (appendix A): rows 20-23, after the 20 shipped ones (unchanged).
+    REQUIRE(kKinds.size() == 24);
+    CHECK(kKinds[19].actor == "CoopForm_MiddleBoss_BigOcto");
+    const char* const flyers[] = {"CoopForm_Keese", "CoopForm_Keese_Fire", "CoopForm_Keese_Ice", "CoopForm_Guay"};
+    for (std::size_t i = 0; i < 4; ++i) {
+        const Kind& k = kKinds[20 + i];
+        CAPTURE(k.actor);
+        CHECK(k.actor == flyers[i]);
+        CHECK(k.enemy == "Enemy_" + std::string(k.actor.substr(std::string_view("CoopForm_").size())));
+        CHECK(k.air);
+        CHECK(k.walk == verb::kWalk);
+        CHECK(k.run == 0);
+        CHECK(k.attack == Ask{.verb = verb::kBasicAttack});
+        CHECK(k.attack2.Empty());
+        CHECK(k.special.Empty());  // (Guay's PreparatoryOperation01 only if the owner asks)
+        CHECK(k.jump.Empty());
+        CHECK(k.jump_free.Empty());
+        CHECK_FALSE(k.Hides());
+        CHECK(k.evade.Empty());
+        CHECK(k.PoseCount() == 0);
+        CHECK(k.places);
+        CHECK(k.appear == 0);  // (no Appear in a Keese's or Guay's root)
+        CHECK_FALSE(k.drowns);  // (no InterruptDrown in their roots)
+        CHECK_FALSE(k.hop);
+        CHECK_FALSE(k.head_off);
+        CHECK(k.age == Age::any);
+        CHECK(AgeFits(k, false));
+        CHECK(KindOf(k.actor) == &k);
+        // Never Guay's Disappear 96 (deletes the actor) nor Land / Fly / Metamorphose.
+        for (const Ask& a : {k.attack, k.attack2, k.special, k.jump, k.jump_free}) {
+            CHECK(a.verb != verb::kDisappear);
+            CHECK(a.verb != 32);
+            CHECK(a.verb != 7);
+            CHECK(a.verb != 201);
+        }
+    }
+    CHECK(Row("CoopForm_Keese").camera_radius_m == 1.3f);
+    CHECK(Row("CoopForm_Keese_Fire").camera_radius_m == 1.3f);
+    CHECK(Row("CoopForm_Keese_Ice").camera_radius_m == 1.3f);
+    CHECK(Row("CoopForm_Guay").camera_radius_m == 1.5f);
+    for (std::size_t i = 0; i < 20; ++i) {
+        CAPTURE(kKinds[i].actor);
+        CHECK_FALSE(kKinds[i].air);  // (the shipped rows: no air line)
     }
 }
 

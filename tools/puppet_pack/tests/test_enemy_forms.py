@@ -286,6 +286,44 @@ def fake_brain_root(selectors=((12, 44, 62),), other=True, extra=()):
     return bytes(out + strings)
 
 
+def fake_tree_ainb(commands, nodes, links=None):
+    """An AI file with node links as the game's (ainb.py layout; design-form-kinds-families-0143 R2): `commands` as
+    (name, root node index), `nodes` as type names, `links` {node: [child nodes]} as standard links (kind 2) in each
+    node's body (0x90 bytes, then 10 (count, first) pairs, then one u32 offset per link, each link u32 child, u32 name,
+    u32, u32), the bodies after the nodes, the string pool last."""
+    import struct
+    links = links or {}
+    offsets, strings = {}, b""
+    for n in [c for c, _ in commands] + list(nodes):
+        if n not in offsets:
+            offsets[n] = len(strings)
+            strings += n.encode() + b"\0"
+    base = 0x74 + 0x18 * len(commands)
+    out = bytearray(base + 0x3C * len(nodes))
+    out[0:4] = b"AIB "
+    struct.pack_into("<IIII", out, 4, 0x408, 0, len(commands), len(nodes))
+    for i, (name, root) in enumerate(commands):
+        struct.pack_into("<I", out, 0x74 + 0x18 * i, offsets[name])
+        struct.pack_into("<h", out, 0x74 + 0x18 * i + 0x14, root)
+    for i, n in enumerate(nodes):
+        struct.pack_into("<HH", out, base + 0x3C * i, 0, i)
+        struct.pack_into("<I", out, base + 0x3C * i + 8, offsets[n])
+        children = links.get(i, ())
+        if not children:
+            continue
+        struct.pack_into("<I", out, base + 0x3C * i + 0x14, len(out))
+        counts = bytearray(20)
+        counts[2 * 2] = len(children)
+        out += bytes(0x90) + counts
+        table = len(out)
+        out += bytes(4 * len(children))
+        for k, child in enumerate(children):
+            struct.pack_into("<I", out, table + 4 * k, len(out))
+            out += struct.pack("<IIII", child, 0, 0, 0)
+    struct.pack_into("<I", out, 0x24, len(out))
+    return bytes(out + strings)
+
+
 BRAIN = "AI/Enemy_Stalchild.brain.root.ainb"
 CONT = "Game/BSA/ActionSeqContainer/Enemy_Stalchild_LandBattle.game__bsa__ActionSeqContainer.bgyml"
 FIGHT_AI = "AI/Enemy_Stalchild_LandBattle.actionseq.root.ainb"
@@ -426,6 +464,88 @@ class CheckFormTest(unittest.TestCase):
         bsa = byml.loads(m[BSA])
         sched = byml.loads(m[SCHED])
         self.assertEqual(enemy_forms.refused_nodes(m, gai, bsa, sched, build.ref_to_member), [])
+
+    def test_a_move_that_ends_the_actor_is_refused(self):
+        # design-form-kinds-families-0143 R2 (F6): a mapped command whose tree (its root node, every link, every
+        # module it runs, pack or AI.Global) holds a FORM_FATAL_NODES node would delete the form: Guay's Disappear.
+        from unittest import mock
+        self.assertEqual(enemy_forms.FORM_FATAL_NODES, ("DeleteThisActor", "ActorSleepThis", "DeathRequestDeath"))
+        moves = (("Walk", 1, False), ("Disappear", 96, False))
+        cmds = [("Walk", 0), ("Disappear", 1), ("Wait", 0), ("Fly", 4)]
+        module = "AI/Guay.action.disappear.module.ainb"
+        for fatal in ("OneShotGenericDeleteThisActor", "OneShotActorSleepThis", "OneShotDeathRequestDeath"):
+            for in_pack in (True, False):
+                with self.subTest(node=fatal, module_in_pack=in_pack), \
+                        mock.patch.dict(enemy_forms.MOVES, {"CoopForm_Stalchild": moves}), \
+                        mock.patch.dict(enemy_forms.FATAL_KEPT, {"CoopForm_Stalchild": ()}):  # (as a new row)
+                    m, gai = checked_members()
+                    # Disappear (node 1) -> a selector (2) -> the module (3); the fatal node only in the module
+                    m[AI] = fake_tree_ainb(cmds, ("ExecuteGenericDummyAction", "Root", "SelectorBool",
+                                                  "Guay.action.disappear.module", "ExecuteFly"), {1: [2], 2: [3]})
+                    (m if in_pack else gai)[module] = fake_tree_ainb(
+                        [("Root", 0)], ("Sequential", "ExecuteGenericDummyAction", fatal), {0: [1, 2]})
+                    with self.assertRaisesRegex(enemy_forms.FormError, "move ends the actor: Disappear " + fatal):
+                        check(m, gai)
+                    self.assertEqual(enemy_forms.fatal_moves(m, gai, m[AI], ["Walk", "Wait"]), [])
+        with mock.patch.dict(enemy_forms.MOVES, {"CoopForm_Stalchild": moves}):
+            # the fatal node in a command no row maps (Fly, node 4 -> 5) is not the form's concern
+            m, gai = checked_members()
+            m[AI] = fake_tree_ainb(cmds, ("ExecuteGenericDummyAction", "Root", "SelectorBool", "ExecuteGenericDummy",
+                                          "ExecuteFly", "OneShotGenericDeleteThisActor"), {1: [2], 2: [3], 4: [5]})
+            self.assertEqual(check(m, gai), 1)
+            self.assertEqual(enemy_forms.fatal_moves(m, gai, m[AI], ["Fly"]),
+                             [("Fly", "OneShotGenericDeleteThisActor")])
+
+    def test_the_shipped_sinks_are_kept(self):
+        # FATAL_KEPT: the Stalchild's Disappear and the Baby Dodongo's Dive reach a FORM_FATAL_NODES node in the dump
+        # romfs and ship since 0.13 (the hide pair's sink); no other row is kept, and every kept move is a row's move.
+        self.assertEqual(enemy_forms.FATAL_KEPT,
+                         {"CoopForm_Stalchild": ("Disappear",), "CoopForm_BabyDodongo": ("Dive",)})
+        for actor, kept in enemy_forms.FATAL_KEPT.items():
+            self.assertTrue(set(kept) <= {c for c, _, _ in enemy_forms.MOVES[actor]})
+        m, gai = checked_members()
+        m[AI] = fake_tree_ainb([(c, 1 if c == "Disappear" else 0) for c in STALCHILD_MOVES],
+                               ("ExecuteGenericDummyAction", "OneShotGenericDeleteThisActor"))
+        self.assertEqual(check(m, gai), 1)  # (the Stalchild's own Disappear: kept)
+        from unittest import mock
+        with mock.patch.dict(enemy_forms.FATAL_KEPT, {"CoopForm_Stalchild": ()}):
+            with self.assertRaisesRegex(enemy_forms.FormError, "move ends the actor: Disappear"):
+                check(m, gai)
+
+    def test_the_flyers_ask_walk_and_the_swoop_only(self):
+        # design-form-kinds-families-0143 phase 1 (appendix A): the four flyers, after the 20 shipped rows.
+        self.assertEqual([a for _, a in enemy_forms.FORMS[20:]],
+                         ["CoopForm_Keese", "CoopForm_Keese_Fire", "CoopForm_Keese_Ice", "CoopForm_Guay"])
+        for _, actor in enemy_forms.FORMS[20:]:
+            self.assertEqual(enemy_forms.MOVES[actor], (("Walk", 1, False), ("BasicAttack", 112, False)))
+        self.assertEqual(enemy_forms.COMMON_MOVES, (("Wait", 40, False),))  # (every row's rest, unchanged)
+        self.assertEqual(len(enemy_forms.KINDS), 24)
+
+    @unittest.skipUnless(os.environ.get("COOP_TEST_ROMFS"), "needs the game's romfs (COOP_TEST_ROMFS)")
+    def test_every_row_passes_check_form_on_the_romfs(self):
+        # design-form-kinds-families-0143 phase 1: check_form passes every row (the flyers too) on the game's own
+        # packs, and a Guay row mapping Disappear is refused by R2.
+        from unittest import mock
+        from puppet_pack import sarc, zs
+        romfs = os.environ["COOP_TEST_ROMFS"]
+        dicts = zs.Dicts.from_romfs(romfs)
+
+        def read(path):
+            with open(path, "rb") as f:
+                return sarc.read(dicts.decompress(f.read()))
+
+        gai = enemy_forms.read_ai_global(os.path.join(romfs, "Pack"), read)
+        packs = {}
+        for enemy, actor, _ in enemy_forms.KINDS:
+            with self.subTest(actor=actor):
+                packs[enemy] = read(os.path.join(romfs, "Pack", "Actor", enemy + ".pack.zs"))
+                self.assertGreater(enemy_forms.check_form(packs[enemy], enemy, actor, gai, build.flatten_actor_param,
+                                                          build.ref_to_member), 0)
+        guay = enemy_forms.MOVES["CoopForm_Guay"] + (("Disappear", 96, False),)
+        with mock.patch.dict(enemy_forms.MOVES, {"CoopForm_Guay": guay}):
+            with self.assertRaisesRegex(enemy_forms.FormError, "move ends the actor: Disappear"):
+                enemy_forms.check_form(packs["Enemy_Guay"], "Enemy_Guay", "CoopForm_Guay", gai,
+                                       build.flatten_actor_param, build.ref_to_member)
 
     def test_the_refused_nodes_are_looked_for_in_every_kept_ai_file(self):
         # review-a105-6 (dbe8b3668): every root the form keeps (each action slot: ActionSlotSubAin, ActionSlotSPAin ...
