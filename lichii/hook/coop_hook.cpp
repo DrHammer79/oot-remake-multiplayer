@@ -2488,7 +2488,7 @@ public:
         CoopFrameTop::Here("time-to-boss");  // fix-283: the part that just ran (coop_frame_top.h)
         CoopBoss::Frame(system, view.game ? base_ : 0, view.scene, view.position,
                         reading && reading->event_running.value_or(false), boss_shut_in,
-                        world, report.server_now_us);
+                        world, report.server_now_us, reading && reading->in_menu.value_or(false));
         CoopFrameTop::Here("boss");  // fix-283: the part that just ran (coop_frame_top.h)
         // /teleport <player> (docs/setup.md "Chat commands"), after the boss
         // rooms: it reads whether our boss fight runs.
