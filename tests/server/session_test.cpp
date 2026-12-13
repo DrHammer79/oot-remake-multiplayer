@@ -12377,3 +12377,37 @@ TEST_CASE("drop_keep_us 0 forgets a dropped player's room at once, as a leave") 
   h.receive(1, sample_in("DekuTree"), kChannelPlayerSamples);
   CHECK(messages_to<WorldBreak>(h, 1).empty());
 }
+
+TEST_CASE("fix-join-status-missing-0143: a joiner is told each player's status at once, not on its next change") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.receive(1, LocalJoin{1, "Saria"}, kChannelSession);  // player 3: split screen in player 1's game
+  h.receive(1, PlayerStatus{0, status::paused}, kChannelSession);
+  h.receive(1, *local_envelope(1, PlayerStatus{0, static_cast<std::uint8_t>(status::in_cutscene | status::typing)}),
+            kChannelSession);
+  h.receive(2, PlayerStatus{0, status::loading}, kChannelSession);
+  h.receive(2, PlayerStatus{0, 0}, kChannelSession);  // back to 0: nothing to tell
+  h.clear();
+  h.join(4, "Darunia");
+  const auto msgs = h.to(4);
+  REQUIRE(!msgs.empty());
+  CHECK(std::holds_alternative<Welcome>(msgs.front().message));  // after WELCOME: the numbers are known
+  CHECK(messages_of<PlayerStatus>(h, 4) ==
+        std::vector<PlayerStatus>{{1, status::paused},
+                                  {3, static_cast<std::uint8_t>(status::in_cutscene | status::typing)}});
+  for (const auto& m : msgs) {
+    if (std::holds_alternative<PlayerStatus>(m.message)) CHECK(m.channel == kChannelSession);
+  }
+  // Nobody else is sent a status by the join.
+  CHECK(messages_of<PlayerStatus>(h, 1).empty());
+  CHECK(messages_of<PlayerStatus>(h, 2).empty());
+  // A player that leaves and comes back (a reconnect) is told again; its own old bits are gone with it.
+  h.receive(4, PlayerStatus{0, status::paused}, kChannelSession);
+  h.session.disconnected(4, h.now);
+  h.clear();
+  h.join(4, "Darunia");
+  CHECK(messages_of<PlayerStatus>(h, 4) ==
+        std::vector<PlayerStatus>{{1, status::paused},
+                                  {3, static_cast<std::uint8_t>(status::in_cutscene | status::typing)}});
+}
