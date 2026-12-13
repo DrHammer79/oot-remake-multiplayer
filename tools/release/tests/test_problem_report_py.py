@@ -361,7 +361,7 @@ class Masking(unittest.TestCase):
         self.assertTrue(pr.has_address("lost myhost.duckdns.org"))
         self.assertTrue(pr.has_address("lost myhost:27510"))
         self.assertFalse(pr.has_address("lost <public-1>:27510 in hookshot_coop.dll"))
-        for pci in ("10de:25a2", "1002:73ff", "10de:1f95", "8086:a788"):
+        for pci in ("10de:25a2", "1002:73ff", "10de:1f95", "8086:a788", "10005:0000"):
             line = "[hos host] vk: device 0: Some GPU, Vulkan 1.4, driver 0x9b4bc000, type 2, id " + pci
             self.assertFalse(pr.has_address(line), line)
         self.assertFalse(pr.has_address("vk: policy: facts 10de:2504 (arch nvidia_ampere), driver id 4; VRAM 11997 MB"))

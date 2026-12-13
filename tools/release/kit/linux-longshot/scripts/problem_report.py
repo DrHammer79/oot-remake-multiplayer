@@ -237,10 +237,10 @@ def has_address(masked):
         if mask_kind6(m.group(0)):
             return True
     # A PCI or USB vendor:device id (10de:25a2) reads like a host with a port. It passes only where a log writes it as
-    # one: 'id vvvv:dddd' (the device lines), 'vk: policy: facts vvvv:dddd' before ' (arch' or ', driver id' (older
+    # one: 'id vvvv:dddd' (the device lines; Mesa's software device has the vendor 10005), 'vk: policy: facts vvvv:dddd' before ' (arch' or ', driver id' (older
     # builds), 'vid:pid=vvvv:dddd' and '(vvvv:dddd) is the Steam Input pad' (controller lines). Anywhere else
     # 'abcd:2751' stays a host.
-    ports = re.sub(r"(?i)(\bid |\bvid:pid=|\bvk: policy: facts (?=\S+ \(arch |\S+, driver id )|\((?=\S+\) is the Steam Input pad))[0-9a-f]{4}:[0-9a-f]{4}(?![\w:]|\.\w)", r"\1<pci>", masked)
+    ports = re.sub(r"(?i)(\bid |\bvid:pid=|\bvk: policy: facts (?=\S+ \(arch |\S+, driver id )|\((?=\S+\) is the Steam Input pad))(?:10005|[0-9a-f]{4}):[0-9a-f]{4}(?![\w:]|\.\w)", r"\1<pci>", masked)
     if re.search(r"(?<![\w.<>-])[A-Za-z0-9][\w-]*(?:\.[\w-]+)*:\d{2,5}(?!\d)", ports):
         return True
     for m in re.finditer(r"(?<![\w.\\/-])(?:[A-Za-z0-9-]+\.)+(?P<tld>[A-Za-z]{2,63})(?![\w-]|\.\w)", masked):
