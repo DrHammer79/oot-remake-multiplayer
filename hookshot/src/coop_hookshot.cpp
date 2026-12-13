@@ -123,6 +123,7 @@
 #include "coop_lobby_game.h"
 #include "coop_lobby_tab.h"
 #include "coop_voice.h"
+#include "coop_forms_switch.h"
 #include "coop_fresh.h"
 #include "coop_hud.h"
 #include "coop_hud_dim.h"
@@ -3296,6 +3297,11 @@ bool Start(const HosCoopApi* api) {
     }
     g_api = api;
     CoopHostSym::Bind(api);   // (design-longshot4-p4 R1: the host's functions by name, before any finder below)
+    // (design-form-buttons-0143 phase 4: the Forms button help warns when Sprint moved B onto the push-to-talk key)
+    CoopFormsSwitch::SetTalkKey([]() -> std::uint32_t {
+        const CoopVoice::Settings voice = CoopVoice::Get();
+        return voice.mode == coop::voice::Mode::off ? 0u : voice.key;
+    });
     for (const std::string& line : CoopStartMerge::TakeBootLog()) {   // (hos_coop_before_mods's, before the log was up)
         CoopRuntime::Log(line);
     }

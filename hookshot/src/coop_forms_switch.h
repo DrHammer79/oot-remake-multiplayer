@@ -11,6 +11,7 @@
 // goes back to Link (Leave::switch_off). Written only by a module built with the forms (CoopEnemyForms::kBuilt).
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <string>
@@ -77,5 +78,33 @@ inline bool KeepAllOpen(const std::optional<std::string>& saved_unlock, const st
 // CoopEnemyForms::SetAllOpen. "on" and "unlock" are KeepOwn (a host's value is never saved as this player's own).
 // `log`: one line for the game's log.
 void Start(CoopMods::Loader& loader, const std::function<void(const std::string&)>& log);
+
+// design-form-buttons-0143 phase 4: the Forms button row's help names the real controls (patch 0093 / v4 0054's
+// hos_coop_binding, hos_coop_binding.h). What the help needs of them:
+struct Binds {
+    bool sprint_on = false;
+    int sprint_auto = 0;             // HOS_COOP_BIND_SPRINT_AUTO
+    int sprint_pad[2] = {-1, -1};    // Sprint's gamepad inputs (HOS_PAD_* positions, -1 none)
+    int ls_pad[2] = {-1, -1};        // the left stick press's (the Switch's LS)
+    int rs_pad[2] = {-1, -1};
+    int ls_key[2] = {0, 0};          // its keys (Windows virtual-key codes, 0 none)
+    int rs_key[2] = {0, 0};
+    int b_key[2] = {0, 0};
+};
+using BindingFn = int (*)(int set, int button, int slot);
+// The controls through `binding`; nullopt without it (an older game: the fixed help).
+std::optional<Binds> ReadBinds(BindingFn binding);
+// A key / a gamepad input as the player reads it ("Ctrl", "C", "Right mouse button"; "right stick press").
+std::string KeyText(int vk);
+std::string PadText(int position);
+// The row's help: empty without the controls (the manifest's fixed help stays, in the player's language); else what
+// opens the strip on each choice, Sprint's hold on the left stick press when it has it, and a warning when Sprint's
+// layout moved B's key onto `talk_key` (push to talk, a virtual-key code; 0 none). English (the controls' names are).
+std::string ButtonHelp(const std::optional<Binds>& binds, std::uint32_t talk_key);
+// Voice's push-to-talk key now (0: voice off), set once by the module (coop_hookshot.cpp); none: no warning.
+using TalkKeyFn = std::uint32_t (*)();
+void SetTalkKey(TalkKeyFn fn);
+// ButtonHelp with the game's hos_coop_binding (CoopHostSym::Find) and SetTalkKey's key, now.
+std::string ButtonHelpNow();
 
 }  // namespace CoopFormsSwitch
