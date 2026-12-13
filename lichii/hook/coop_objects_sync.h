@@ -147,6 +147,9 @@ struct Seen {
     // Boss turns (0.11.8): an enemy's attack as its own game says (CoopBossNative::AttackFlagsAt: its BSA's current
     // action verb attribute Attack). nullopt: not read (no BSA, not an enemy).
     std::optional<bool> attacking;
+    // fix-boss-stall-waits-0143: its current action verbs' own Attack attribute this frame, no reaction memory
+    // (CoopBossNative::Boss::own_attack, the stall check). nullopt: not read.
+    std::optional<bool> own_attack;
     // design-boss-part-targets 6a: one of ours whose game has a joined order out to its parts (CoopBrainState
     // Table::PartsJoin: Bongo Bongo's clap); object_state::parts_join in its samples.
     bool parts_join = false;

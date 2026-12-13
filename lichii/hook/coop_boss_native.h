@@ -326,8 +326,19 @@ bool PlainDeath(std::optional<std::int32_t> life, bool owner_dead);
 // Interrupt attributes of its current action verbs (addr::InAttackSequence: a reaction's tail stays on): false is a
 // move that is neither an attack nor a reaction's tail, a wait the game leaves on a player's act (Dead Hand's
 // 'Wait_UnderGround' until a hand has caught someone), however long the players keep away. Not read: judged.
+// fix-boss-stall-waits-0143: `own_attack` is Boss::own_attack, the Attack attribute of its current action verbs in
+// this frame, not the carried sequence (Boss::attacking stays on after a reaction until its next attack: a Bongo Bongo
+// hand stunned in 'DamageLp', verb 13, or his body in 'Attack', verb 40, read as attacking for the whole wait).
 bool StallJudged(std::string_view animation, std::optional<std::int32_t> life,
-                 std::optional<bool> attacking = std::nullopt);
+                 std::optional<bool> own_attack = std::nullopt);
+
+// fix-boss-stall-waits-0143: the group a boss member belongs to whose members order each other by the game's own
+// actor messages (docs/dungeons-boss.md "Bongo Bongo's messages", read-bpt-5: the body orders a hand 0x34260000 and
+// waits for its action end 0x34260001; a clapping hand waits for both hands' ready flags in the body). Such a member
+// holds its move (an attack verb, 112, with a wait in it) until another member acts: the stall check judges the
+// group, not the member (Table::Publish). Empty: no such group (King Dodongo and his spawner, Gohma and her eggs:
+// each AI chooses alone).
+std::string_view OrderGroupOf(std::string_view name);
 
 // Row 138 (2)(7), #238: whether our game's own hit on a copy took life (its life read before the hit, in the walk
 // before, and after it). Such a hit is the owner's to judge: its DAMAGE goes to the owner, the server keeps the boss
@@ -383,6 +394,9 @@ struct Boss {
     std::optional<coop::protocol::Vec3> position = std::nullopt;
     // Boss turns: its current action verb's Attack attribute in our game (addr::IsAttack; nothing: not read).
     std::optional<bool> attacking = std::nullopt;
+    // fix-boss-stall-waits-0143: its current action verbs' own Attack attribute this frame (addr::kAttributeAttack;
+    // no memory of a reaction; nothing: not read). The stall check's reading (StallJudged).
+    std::optional<bool> own_attack = std::nullopt;
 };
 
 // Boss turns (Session::next_turn): LICHII_COOP_BOSS_TURNS's text; on unless "0".
@@ -1178,7 +1192,7 @@ private:
         bool no_node_noted = false;
     };
     void EndStartHold(Entry& e, const char* why);  // (says the hold's asks again; clears it)
-    void Hold(Entry& e, const Boss& b);   // the owner's stall check (Publish)
+    void Hold(Entry& e, const Boss& b, bool member_waits);   // the owner's stall check (Publish)
     void Fall(Entry& e, const Boss& b);   // row 178's fall guard (Publish; a boss, owner or copy: its start)
     bool OwnTime(const Entry& e) const;   // the copy's own changes run now
     // fix-enemy-move-not-taken-0141: the front change is an owner's move for the slot answered busy (row 211): it goes
