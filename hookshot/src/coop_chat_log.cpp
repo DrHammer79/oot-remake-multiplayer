@@ -305,19 +305,39 @@ bool Corner::Busy(CoopPartyHud::Game& game, const std::array<std::uint64_t, 2>& 
             }
         }
         if (s.pane == 0) continue;
+        // The screen open (state != 0; unreadable = not shown), the visible bit, and the game's draw test (Hud::Drawn).
+        std::uint8_t state = 0;
+        std::int8_t request = 0;
         std::uint32_t flags = 0;
-        float drawn = 0.0f;
+        float drawn = 0.0f, own = -1.0f;
+        const bool open = ReadValue(game, s.screen + ui::addr::kScreenState, state) && state != 0;
+        ReadValue(game, s.screen + ui::addr::kScreenRequest, request);
         const bool read = ReadValue(game, s.pane + hud::kPaneFlags, flags) &&
-                          ReadValue(game, s.pane + hud::kPaneDrawnAlpha, drawn);
-        const bool shows = read && (flags & 1u) != 0 && drawn > hud::kDrawnMin;
+                          ReadValue(game, s.pane + hud::kPaneDrawnAlpha, drawn) &&
+                          ReadValue(game, s.pane + hud::kPaneOwnAlpha, own);
+        const bool own_used = (flags & hud::kOwnAlphaUsed) != 0;
+        const float shown = drawn * (own_used ? 1.0f : own);
+        const bool stale = own_used && !(own > hud::kDrawnMin);
+        const bool shows = open && read && (flags & 1u) != 0 && shown > hud::kDrawnMin && !stale;
+        char v[160];
+        std::snprintf(v, sizeof v, "screen state %u, request %d, visible %u, flags 0x%x, own %.3f, drawn alpha %.3f",
+                      static_cast<unsigned>(state), static_cast<int>(request), flags & 1u, flags,
+                      static_cast<double>(own), static_cast<double>(drawn));
         if (log && s.drawn != (shows ? 1 : 0)) {   // (design N5: logged on change)
-            char a[32];
-            std::snprintf(a, sizeof a, "%.3f", static_cast<double>(drawn));
-            log->push_back("chat log: the corner's " + std::string(s.name) + (shows ? " shows" : " not shown") +
-                           " (visible " + std::to_string(flags & 1u) + ", drawn alpha " + a + ")");
+            log->push_back("chat log: the corner's " + std::string(s.name) + (shows ? " shows" : " not shown") + " (" + v +
+                           ")");
         }
+        if (shows && s.drawn != 1) s.since_ms = now_ms;
+        if (!shows) s.ignored = false;   // (one not-shown read: it counts again)
         s.drawn = shows ? 1 : 0;
-        any = any || shows;
+        if (shows && !s.ignored && now_ms >= s.since_ms + kYieldMaxMs) {
+            s.ignored = true;
+            if (log) {
+                log->push_back("chat log: the corner's " + std::string(s.name) + " held too long: ignored (shows for " +
+                               std::to_string(now_ms - s.since_ms) + " ms; " + v + ")");
+            }
+        }
+        any = any || (shows && !s.ignored);
     }
     return any;
 }
