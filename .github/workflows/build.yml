@@ -468,6 +468,8 @@ jobs:
         run: python tools/tests/test_squadala_ui_mod.py -v
       - name: Proof-line log checker (seen_check.py) tests
         run: python tools/tests/test_seen_check.py -v
+      - name: Direct links phase 0 read rule (net_hop.py) tests
+        run: python tools/tests/test_net_hop.py -v
       - name: Game-file tests runner (romfs_tests.py) tests
         run: python tools/tests/test_romfs_tests.py -v
       - name: Longshot v4 patch 0046 (NVIDIA draw markers) content tests
