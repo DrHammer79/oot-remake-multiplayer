@@ -184,6 +184,7 @@
 #include "coop_pause.h"
 #include "coop_pause_tab.h"
 #include "coop_pause_world.h"
+#include "coop_scene_flow.h"
 #include "coop_ui_heap.h"
 #include "coop_event_run.h"
 #include "coop_longshot_settings.h"
@@ -3387,6 +3388,14 @@ void Frame(void* ctx, int site) {
             }
             CoopNativeUi::SetSceneLoading(loading);
             CoopEventRun::Frame();   // design-pause-run-v2: the kept latch sees every load's start and end
+            {   // rows 860 890 (coop_scene_flow.h): the scene flow for the to-title gates, and the game patch 0090's count
+                static const std::uint32_t control_hash = coop::host::flag_hash("Sequence_ControlInEvent");
+                static const std::uint32_t on_event_hash = coop::host::flag_hash("ChangeBancOnEvent");
+                const bool waits = coop::host::GameFlags(memory).get_enum(control_hash) ==
+                                   std::optional<std::uint32_t>(on_event_hash);
+                CoopSceneFlow::SetFlow(CoopSceneFlow::Flow{loading, waits});
+                CoopSceneFlow::PollGuard();
+            }
             // party-hud-crash-c126-6: the title's menu up is no play scene either (a title reached from play by the pause
             // menu's Title Screen has no scene load: the HUD and panel screens co-op knew are freed under it).
             static bool title_said = false;
@@ -4468,6 +4477,17 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
                 if (said.fetch_add(1) < 8) {
                     LOG_INFO(Core, "coop: pause world: the map change event {} is refused while the world runs under a "
                                    "menu (asked again once the menu shuts; said 8 times at most)", name);
+                }
+                x[0] = 0;
+                return 1;
+            }
+            // rows 860 890 (coop_scene_flow.h): once our drive back to the title pressed Title Screen, no map change event
+            // starts under the way to the title (the game's scene flow would delete the map in the middle of its load).
+            if (named && CoopSceneFlow::RefuseMapChangeToTitle(name, CoopPauseTab::ToTitlePhase())) {
+                static std::atomic<int> said{0};
+                if (said.fetch_add(1) < 8) {
+                    LOG_INFO(Core, "coop: scene flow: the map change event {} is refused: the way back to the title has "
+                                   "pressed Title Screen (said 8 times at most)", name);
                 }
                 x[0] = 0;
                 return 1;
