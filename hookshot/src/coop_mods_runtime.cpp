@@ -603,6 +603,18 @@ bool Key(std::uint32_t vk, bool repeat) {
     return g_running && g_host->Key(vk, true, repeat);
 }
 
+CoopModPlugins::LabelSnapshot Labels() {
+    return g_running ? g_host->Labels() : CoopModPlugins::LabelSnapshot{};
+}
+
+void DropLabels(const std::string& why) {
+    if (g_running) g_host->DropLabels(why);
+}
+
+void DropLabel(std::size_t mod, std::uint32_t slot, const std::string& why) {
+    if (g_running) g_host->DropLabel(mod, slot, why);
+}
+
 bool OverlayWanted() {
     return g_running && g_host->WantsOverlay();
 }

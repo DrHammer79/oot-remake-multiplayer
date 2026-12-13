@@ -332,6 +332,7 @@ target_sources(coop_tests PRIVATE hookshot/module_test.cpp hookshot/draw_test.cp
   ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_mod_library.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_mods.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_forms_switch.cpp
   hookshot/mod_plugins_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_mod_plugins.cpp
+  hookshot/mod_labels_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_mod_labels.cpp
   hookshot/mod_screens_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_mod_screens.cpp
   hookshot/screen_watch_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_screen_watch.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_mod_guard.cpp
@@ -442,3 +443,8 @@ add_library(coop_sample_mod MODULE ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/sampl
 target_include_directories(coop_sample_mod PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src)
 set_target_properties(coop_sample_mod PROPERTIES PREFIX "" OUTPUT_NAME hello_mod C_VISIBILITY_PRESET hidden)
 add_dependencies(coop_tests coop_sample_mod)   # (its path: line 2 of coop_test_paths.txt, above)
+# The mod API v5 sample (hookshot/samples/label-mod: text over the world), built so it keeps compiling against the header.
+add_library(coop_label_mod MODULE ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/samples/label-mod/label_mod.c)
+target_include_directories(coop_label_mod PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src)
+set_target_properties(coop_label_mod PROPERTIES PREFIX "" OUTPUT_NAME label_mod C_VISIBILITY_PRESET hidden)
+add_dependencies(coop_tests coop_label_mod)
