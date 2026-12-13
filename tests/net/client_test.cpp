@@ -2947,6 +2947,22 @@ TEST_CASE("client: dropped by the server for a backlog, the reason is backlog, a
   REQUIRE(wait_event(client, server, events, EventKind::reconnected));
 }
 
+// fix-net-silent-drops-0143: the server could not send it a reliable message: the reason says so, and it comes back.
+TEST_CASE("client: dropped by the server for a refused send, the reason is send_refused, and it comes back") {
+  FakeServer server;
+  Client client(config_for(server));
+  Events events;
+  REQUIRE(client.start());
+  welcome_client(client, server);
+  REQUIRE(wait_event(client, server, events, EventKind::welcomed));
+
+  server.drop(coop::net::kDisconnectSendRefused);
+  REQUIRE(wait_event(client, server, events, EventKind::disconnected));
+  CHECK(events.all[*events.find(EventKind::disconnected)].drop_reason == DropReason::send_refused);
+  welcome_client(client, server);
+  REQUIRE(wait_event(client, server, events, EventKind::reconnected));
+}
+
 // Seed gate (docs/seed-gate.md): HELLO names the game's seeds, and waits for them; REFUSED wrong_world carries the
 // host's world to the game.
 TEST_CASE("client seed gate: no connection until the seeds are known, then HELLO names them") {
