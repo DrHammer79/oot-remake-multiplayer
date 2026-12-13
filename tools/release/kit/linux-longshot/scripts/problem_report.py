@@ -820,12 +820,17 @@ def crash_records(game_dirs, known, version="", installed=None, old=None):
 
 
 STUCK_FS_MAX = 40
+STUCK_COOP_MAX = 30
 
 
-def stuck_fs_lines(logs):
-    """A stuck load's missing files (fix-stuck-load-0141): Longshot's 'fs: OpenFile(...): not found' lines between the
-    last 'scene load began' and the module's 'coop: stuck load: a scene load' line, in the newest log that has one.
-    Raw (the caller masks them); at most STUCK_FS_MAX."""
+def stuck_lines(logs):
+    """A stuck load's missing files (fix-stuck-load-0141): Longshot's 'fs: OpenFile(...): not found' lines of that load,
+    up to the module's 'coop: stuck load: a scene load' line, in the newest log that has one. Raw (the caller masks
+    them); at most STUCK_FS_MAX. tooling-stuck-load-record-0143 (row 952): the load starts at the LATER of the last
+    'scene load began' and the last "title's menu is gone" before the stuck line (the boot's load runs on through the
+    boot title into the first save load with no new 'began' line, so 'began' alone took the boot's own probes). No
+    "menu is gone" before it: no load start after the title is known, and note says so (no boot lines).
+    Returns (fs lines, the last STUCK_COOP_MAX 'coop:' lines before the stuck line, note)."""
     def mtime(p):
         try:
             return Path(p).stat().st_mtime
@@ -840,9 +845,15 @@ def stuck_fs_lines(logs):
         stuck = next((i for i in range(len(lines) - 1, -1, -1) if "coop: stuck load: a scene load" in lines[i]), -1)
         if stuck < 0:
             continue
-        start = next((i for i in range(stuck, -1, -1) if "scene load began" in lines[i]), 0)
-        return [l for l in lines[start:stuck + 1] if re.search(r"fs: OpenFile\(.*\): not found", l)][:STUCK_FS_MAX]
-    return []
+        began = next((i for i in range(stuck, -1, -1) if "scene load began" in lines[i]), -1)
+        gone = next((i for i in range(stuck, -1, -1) if "title's menu is gone" in lines[i]), -1)
+        coop = [l for l in lines[:stuck] if "coop:" in l][-STUCK_COOP_MAX:]
+        if gone < 0:
+            return [], coop, "no load start found after the title"
+        start = max(began, gone)
+        fs = [l for l in lines[start:stuck + 1] if re.search(r"fs: OpenFile\(.*\): not found", l)][:STUCK_FS_MAX]
+        return fs, coop, ""
+    return [], [], ""
 
 
 DEVLOST_TAIL = 40
@@ -964,15 +975,21 @@ def add_report(kit, version="", logs=None, game_dirs=None, user="", pc="", wait=
                 + ([f"{len(old)} older crash record(s) of earlier game versions were not sent."] if old else [])
                 # (a crash seen before makes no report: the run's lines still go with the record)
                 + ([""] + tails if tails else [])) + "\r\n"}
-        stuck_fs = stuck_fs_lines(logs) if any(c.name.startswith("stuck-") for c in crashes) else []
+        stuck_fs, stuck_coop, stuck_note = (stuck_lines(logs) if any(c.name.startswith("stuck-") for c in crashes)
+                                            else ([], [], ""))
         for n, c in enumerate(crashes, 1):
             name = re.sub(r"-\d+-\d+(?=\.txt$)", "", c.name)
             text = name + "\r\n" + crash_text(c, mask, user, pc, names)
             if c.name.startswith("stuck-"):   # (fix-stuck-load-0141: which files that load waited for, masked as the rest)
-                text += f"Longshot's 'fs: ... not found' lines of that load: {len(stuck_fs)}\r\n"
+                text += f"Longshot's 'fs: ... not found' lines of that load: {stuck_note or len(stuck_fs)}\r\n"
                 for l in stuck_fs:
                     m = protect_names(protect(l, mask, user, pc), names)
                     text += ("(a line with an address was left out)" if has_address(m) else m) + "\r\n"
+                # (tooling-stuck-load-record-0143: what the module did before it, as a crash's lines go)
+                text += f"The log's last {len(stuck_coop)} 'coop:' line(s) before the stuck line:\r\n"
+                for l in stuck_coop:
+                    m = protect_names(protect(l, mask, user, pc), names)
+                    text += ("(a line with an address was left out)" if has_address(m) else m[:300]) + "\r\n"
             tail, gpu = devlost_lines(c, logs)
             if tail:   # (tooling-devlost-context-0141: what the game was doing, and which GPU and driver)
                 for title, group in ((f"The log's last {len(tail)} line(s) up to the 'device lost' line:", tail), (f"The log's GPU / driver lines: {len(gpu)}", gpu)):
