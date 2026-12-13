@@ -3470,3 +3470,259 @@ TEST_CASE("rando: row 470 - a joined guest keeps the seed its run plays, the con
     CHECK(rando.Status().find("the host's game plays the seed") == std::string::npos);
     CHECK_FALSE(for_host.load());
 }
+
+namespace {
+// fix-rando-players-0142: this run's game indexed `names` in that order (the last one's file wins).
+void PlaysInOrder(const World& w, const std::vector<std::string>& names, int pid) {
+    char line[400];
+    hos_coop_mods_applied_head(line, sizeof line, pid);
+    std::string text = line;
+    for (const std::string& name : names) {
+        hos_coop_mods_applied_row(line, sizeof line, name.c_str(), 1);
+        text += line;
+    }
+    Put(w.mods / HOS_COOP_MODS_APPLIED_FILE, text);
+}
+
+// The kit's start merge raised entries in the pack's own table (merge_tables.py fit_in_place): its shipped table kept
+// in _coop-size-table with a stamp naming the live one.
+void RaisePackTable(const fs::path& mods, const std::string& shipped, const std::string& raised) {
+    const fs::path pack = mods / "contents" / "0400486024DEC000" / "coop-puppet";
+    Put(pack / kSizeTableKeep / "T.rsizetable.zs", shipped);
+    Put(pack / kTable, raised);
+    const std::string now = TablesStamp(mods, {pack / kTable});   // "coop-tables 1\n<path> <length> <hash>\n"
+    Put(pack / kSizeTableKeep / kSizeTableStamp, "coop-merged 1\nout " + now.substr(now.find('\n') + 1));
+}
+}  // namespace
+
+TEST_CASE("rando: a seed whose size table the game does not read is not held and not made again (fix-rando-players-0142)") {
+    // Owner's rc-0141-3 home: the pack after the seed in the list (the pack's table wins), the start merge rewriting
+    // the pack's table at each boot: held, made again, RESTART, the same at every start.
+    World w;
+    {   // Run 1: the seed is built while there is no pack yet.
+        CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
+        loader.Start();
+        Rando rando(loader, w.Hooks());
+        rando.Start();
+        w.Settings(loader);
+        REQUIRE(loader.Set(kFolder, "seed", "LOSE1"));
+        REQUIRE(loader.Set(kFolder, "on", "1"));
+        rando.Wait();
+        REQUIRE(w.runs.size() == 2);
+    }
+    Put(w.mods / "contents" / "0400486024DEC000" / "coop-puppet" / kTable, "puppet");
+    PlaysInOrder(w, {"randomizer-LOSE1", kPackFolder}, 2);   // (the pack indexed last: its table wins)
+    const std::vector<std::string> order{"randomizer-LOSE1", kPackFolder};
+    std::string winner;
+    CHECK_FALSE(SeedTableWins(w.mods, {}, &order, "randomizer-LOSE1", &winner));
+    CHECK(winner == kPackFolder);
+    const std::vector<std::string> seed_last{kPackFolder, "randomizer-LOSE1"};
+    CHECK(SeedTableWins(w.mods, {}, &seed_last, "randomizer-LOSE1"));
+    {   // Run 2: no hold, nothing made again, no restart line.
+        CoopMods::Loader loader(w.mods, {nullptr, 2, nullptr, nullptr});
+        loader.Start();
+        Rando rando(loader, w.Hooks());
+        rando.Start();
+        rando.Wait();
+        CHECK(w.runs.size() == 2);
+        CHECK_FALSE(rando.HoldPack());
+        CHECK(Count(rando.TakeLines(), RefreshLine("LOSE1")) == 0);
+        CHECK_FALSE(rando.Building());
+    }
+    // (the seed's table winning, stamped beside other tables, is held and made again as before: "a puppet pack made
+    // after the seed" above)
+}
+
+TEST_CASE("rando: a seed stamped as the tables shipped is current after the start merge raised them (fix-rando-players-0142)") {
+    World w;
+    const fs::path pack = w.mods / "contents" / "0400486024DEC000" / "coop-puppet";
+    Put(pack / kTable, "puppet");
+    const std::vector<CoopMods::Row> rows;
+    const std::string shipped = TablesStamp(w.mods, OtherSizeTables(w.mods, rows));
+    RaisePackTable(w.mods, "puppet", "puppet raised");
+    const std::string live = TablesStamp(w.mods, OtherSizeTables(w.mods, rows));
+    const std::string inputs = MergeInputs(w.mods, OtherSizeTables(w.mods, rows));
+    CHECK(live != shipped);
+    CHECK(inputs == shipped);   // (the kept copy: the start merge does not change it)
+    const Built built{"randomizer-S1", "S1", "default", shipped, true, ""};
+    CHECK(BuiltCurrent(built, live, inputs));
+    CHECK_FALSE(BuiltCurrent(built, live, std::nullopt));
+    CHECK_FALSE(BuiltCurrent(built, live, std::string("coop-tables 1\nx 1 0\n")));
+    // A seed the kit built again (no coop-tables.txt; its coop-seed-tables.txt is not trusted here, review M1): current
+    // only by the start merge's stamp (merged_in), else made again when its table is the one the game reads.
+    Built kit{"randomizer-S1", "S1", "default", "", true, ""};
+    CHECK_FALSE(BuiltCurrent(kit, live, inputs));
+    kit.merged_in = inputs;
+    CHECK(BuiltCurrent(kit, live, inputs));
+    kit.merged_in.clear();
+    const std::vector<CoopMods::Row> on{RowNamed("randomizer-S1", true)};
+    CHECK(Decide({true, "S1", "default"}, {built}, on, live, inputs).what == Plan::Do::nothing);
+    CHECK(Decide({true, "S1", "default"}, {kit}, on, live, inputs).what == Plan::Do::refresh);
+}
+
+TEST_CASE("rando: a seed is stamped with the tables as their mods shipped them (fix-rando-players-0142)") {
+    World w;
+    RaisePackTable(w.mods, "puppet", "puppet raised");
+    CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
+    loader.Start();
+    Rando rando(loader, w.Hooks());
+    rando.Start();
+    w.Settings(loader);
+    REQUIRE(loader.Set(kFolder, "seed", "STAMP1"));
+    REQUIRE(loader.Set(kFolder, "on", "1"));
+    rando.Wait();
+    const std::vector<CoopMods::Row> rows = loader.Rows();
+    const std::string stamp = Get(w.mods / "randomizer-STAMP1" / kTablesFile);
+    CHECK(stamp == MergeInputs(w.mods, OtherSizeTables(w.mods, rows)));
+    CHECK(stamp != TablesStamp(w.mods, OtherSizeTables(w.mods, rows)));
+}
+
+TEST_CASE("rando: a switch plan the rows cannot take is made once, then the worker settles (fix-rando-players-0142)") {
+    // Owner's Join 2026-12-12: after the build, Work switched, planned the same switch, switched again, for ever:
+    // Building() stayed true and the seed gate's Join page said "Building the randomizer seed" until the game closed.
+    // Here the game reads no list (an exe without patch 0011): the seed's switch is refused, so the plan stays.
+    // The list is "default off" (Original game / Character Select, report 266): the seed folder made in this run starts
+    // off, so the plan switches it on.
+    World w;
+    fs::remove(w.mods / "coop-mods.applied");
+    Put(w.mods / "coop-mods.list", "coop-mods 1\ndefault off\non " + std::string(kFolder) + "\n");
+    CoopMods::Loader loader(w.mods, {nullptr, 5, nullptr, nullptr});
+    loader.Start();
+    REQUIRE_FALSE(loader.ExeReadsList());
+    std::mutex log_mutex;
+    std::vector<std::string> log;
+    Rando::Hooks hooks = w.Hooks();
+    hooks.log = [&](const std::string& l) {
+        const std::lock_guard lock(log_mutex);
+        log.push_back(l);
+    };
+    Rando rando(loader, hooks);
+    rando.Start();
+    w.Settings(loader);
+    REQUIRE(loader.Set(kFolder, "seed", "STAY1"));
+    REQUIRE(loader.Set(kFolder, "on", "1"));
+    rando.Wait();   // (returned: the worker ended)
+    CHECK(w.runs.size() == 2);
+    CHECK_FALSE(rando.Building());
+    CHECK_FALSE(rando.Generating());
+    CHECK_FALSE(On(loader, "randomizer-STAY1"));
+    // The refused switch is said once (Switch's switch_said_), not again at every plan of the worker.
+    CHECK(rando.Status().find("not switched") != std::string::npos);
+    {
+        const std::lock_guard lock(log_mutex);
+        CHECK(std::count_if(log.begin(), log.end(), [](const std::string& l) {
+                  return l.find("not switched") != std::string::npos;
+              }) == 1);
+    }
+    // The same plan with the order only: not planned where a move cannot take effect in this run (Longshot 4).
+    const std::vector<Built> built{{"randomizer-S1", "S1", "default", "", true, ""}};
+    const std::vector<CoopMods::Row> rows{RowNamed("randomizer-OFF", false), RowNamed("hd-hud", true),
+                                          RowNamed("randomizer-S1", true)};
+    Want fixed{true, "S1", "default"};
+    fixed.can_move = false;
+    CHECK(Decide(fixed, built, rows).what == Plan::Do::nothing);
+    CHECK(Decide({true, "S1", "default"}, built, rows).on == std::vector<std::string>{"randomizer-S1"});
+    // The first of the rows that are on: a row switched off before it does not count.
+    const std::vector<CoopMods::Row> first_on{RowNamed("randomizer-OFF", false), RowNamed("randomizer-S1", true)};
+    CHECK(Decide({true, "S1", "default"}, built, first_on).what == Plan::Do::nothing);
+}
+
+TEST_CASE("rando: rc-0143 owner state - the pack's table wins, the seed stamped with its live table: never held (fix-puppets-not-shown-0143)") {
+    // rc-0143-2, local co-op, seed 6CERVT2Y: the seed's coop-tables.txt is a TablesStamp naming the puppet pack's LIVE size
+    // table (as dev stamped it before the 0.14.2 merge), the pack is indexed after the seed (its table wins) and the start
+    // merge rewrites the pack's table at each boot. Every start held the pack, made the seed again and said RESTART.
+    World w;
+    const fs::path pack = w.mods / "contents" / "0400486024DEC000" / "coop-puppet";
+    {   // Run 1: the seed is built.
+        CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
+        loader.Start();
+        Rando rando(loader, w.Hooks());
+        rando.Start();
+        w.Settings(loader);
+        REQUIRE(loader.Set(kFolder, "seed", "OWNER1"));
+        REQUIRE(loader.Set(kFolder, "on", "1"));
+        rando.Wait();
+        REQUIRE(w.runs.size() == 2);
+    }
+    // The pack is indexed after the seed at every start below (its table wins). Game B's pack table, stamped into the one seed folder both local profiles share (hard-linked).
+    Put(pack / kTable, "puppet table of game B");
+    const std::vector<CoopMods::Row> none;
+    const std::string stamp_b = TablesStamp(w.mods, OtherSizeTables(w.mods, none));
+    Put(w.mods / "randomizer-OWNER1" / kTablesFile, stamp_b);
+    const auto start = [&](unsigned long pid, const std::string& table) {
+        Put(pack / kTable, table);   // (what this boot's start merge wrote: other bytes each time)
+        PlaysInOrder(w, {"randomizer-OWNER1", kPackFolder}, static_cast<int>(pid));   // (each boot writes its own)
+        CoopMods::Loader loader(w.mods, {nullptr, pid, nullptr, nullptr});
+        loader.Start();
+        std::mutex log_mutex;
+        std::vector<std::string> log;
+        Rando::Hooks hooks = w.Hooks();
+        hooks.log = [&](const std::string& l) {
+            const std::lock_guard lock(log_mutex);
+            log.push_back(l);
+        };
+        Rando rando(loader, hooks);
+        rando.Start();
+        rando.Wait();
+        INFO("pack table: " << table);
+        CHECK_FALSE(rando.HoldPack());
+        CHECK_FALSE(rando.Building());
+        CHECK(w.runs.size() == 2);   // (nothing made again)
+        for (const std::string& l : rando.TakeLines()) CHECK(l.find("RESTART") == std::string::npos);
+        const std::lock_guard lock(log_mutex);
+        for (const std::string& l : log) {
+            CHECK(l.find("co-op puppets wait until it is checked") == std::string::npos);
+            CHECK(l.find("is made again") == std::string::npos);
+        }
+        // Decide with what TablesFor hands it for a seed whose table loses (none): nothing to refresh.
+        const std::vector<CoopMods::Row> rows = loader.Rows();
+        CHECK(Decide({true, "OWNER1", "default"}, Scan(w.mods), rows, std::nullopt,
+                     MergeInputs(w.mods, OtherSizeTables(w.mods, rows)))
+                  .what == Plan::Do::nothing);
+    };
+    // Game A (its own pack table, not the one stamped), started twice with the table rewritten between: never held.
+    start(2, "puppet table of game A, merge 1");
+    start(3, "puppet table of game A, merge 2 (28 made larger)");
+    // Game B: the same seed stamp beside its own table, and after its merge rewrote it.
+    start(4, "puppet table of game B");
+    start(5, "puppet table of game B, rewritten");
+}
+
+TEST_CASE("rando: solo - no randomizer, or a randomizer seed with no session: no hold, no restart line (fix-puppets-not-shown-0143)") {
+    World w;
+    Put(w.mods / "contents" / "0400486024DEC000" / "coop-puppet" / kTable, "puppet");
+    {   // No randomizer at all.
+        CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
+        loader.Start();
+        Rando rando(loader, w.Hooks());
+        rando.Start();
+        rando.Wait();
+        CHECK_FALSE(rando.HoldPack());
+        CHECK(w.runs.empty());
+        for (const std::string& l : rando.TakeLines()) CHECK(l.find("RESTART") == std::string::npos);
+    }
+    {   // The randomizer on, a seed built, no Host/Join anywhere.
+        CoopMods::Loader loader(w.mods, {nullptr, 2, nullptr, nullptr});
+        loader.Start();
+        Rando rando(loader, w.Hooks());
+        rando.Start();
+        w.Settings(loader);
+        REQUIRE(loader.Set(kFolder, "seed", "SOLO1"));
+        REQUIRE(loader.Set(kFolder, "on", "1"));
+        rando.Wait();
+        REQUIRE(w.runs.size() == 2);
+        CHECK_FALSE(rando.HoldPack());
+    }
+    PlaysInOrder(w, {"randomizer-SOLO1", kPackFolder}, 3);
+    Put(w.mods / "contents" / "0400486024DEC000" / "coop-puppet" / kTable, "puppet raised by this start");
+    {   // The next start of the same solo game: the seed plays, the pack's table was rewritten.
+        CoopMods::Loader loader(w.mods, {nullptr, 3, nullptr, nullptr});
+        loader.Start();
+        Rando rando(loader, w.Hooks());
+        rando.Start();
+        rando.Wait();
+        CHECK_FALSE(rando.HoldPack());
+        CHECK(w.runs.size() == 2);
+        for (const std::string& l : rando.TakeLines()) CHECK(l.find("RESTART") == std::string::npos);
+    }
+}
