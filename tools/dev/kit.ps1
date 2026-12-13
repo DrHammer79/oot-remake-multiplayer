@@ -68,7 +68,7 @@ function Get-Trees([string[]]$revs) {   # code tree hashes (code_tree.py Tree), 
     $pyc = 'import sys; from concurrent.futures import ThreadPoolExecutor as P; sys.path.insert(0, sys.argv[1]); import code_tree as c; ' +
            'print(chr(10).join(P(4).map(lambda r: c.Tree(sys.argv[2], r).code_tree(), sys.argv[3:])))'
     $t = @(& $Python -B -c $pyc $PSScriptRoot $Worktree @revs 2>$null)
-    if ($LASTEXITCODE -or $t.Count -ne $revs.Count -or @($t | Where-Object { $_ -notmatch '^[0-9a-f]{40,64}$' }).Count) { return $null }
+    if ($LASTEXITCODE -or $t.Count -ne $revs.Count -or @($t | Where-Object { $_ -notmatch '^[0-9a-f]{40,64}$' }).Count) { return }
     return $t
 }
 function Read-Slot([string]$p) { $t = (& $Python -B $slotPy read $p 2>$null) -join ''; if ($LASTEXITCODE) { return '' }; return $t.Trim() }
@@ -85,7 +85,7 @@ $head = "$(& git -C $Worktree rev-parse HEAD)".Trim()
 # the same git tree is the same code tree: one hash; else both (a docs-only commit on top has the same code tree)
 $sameTree = "$(& git -C $Worktree rev-parse "$full^{tree}")" -eq "$(& git -C $Worktree rev-parse "$head^{tree}")"
 $tt = @(if ($sameTree) { Get-Trees @($full) } else { Get-Trees @($full, $head) })
-if (-not $tt.Count) { Stop-Kit 1 'tools/dev/code_tree.py: no code tree hash' }
+if (-not $tt.Count -or -not $tt[0] -or -not $tt[-1]) { Stop-Kit 1 'tools/dev/code_tree.py: no code tree hash' }
 $tree = $tt[0]; $headTree = if ($sameTree) { $tree } else { $tt[1] }
 $tree12 = $tree.Substring(0, 12)
 $dirty = & git -C $Worktree status --porcelain --untracked-files=no
