@@ -526,15 +526,25 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
         // way to the door, so "in the room" alone does not say past it); during the fight one who
         // stands in the area outside the room.
         const CoopBoss::Room* room = RoomOf(kBosses[b]);
-        if (room != nullptr && local.scene == room->scene && Here(b, local) && f.moves < kMoveTries &&
-            (f.moves == 0 || now_us - f.moved_at >= kMoveEveryUs) && !out.move_to) {
+        if (room != nullptr && local.scene == room->scene && Here(b, local)) {
             const Vec to = CoopBoss::ArrivalFor(*room, local.self);
             const float dx = local.position->x - to.x, dy = local.position->y - to.y, dz = local.position->z - to.z;
             const bool move = f.phase == Phase::intro
                                   ? f.starter != local.self && dx * dx + dy * dy + dz * dz > kNearStart * kNearStart
                                   : f.phase == Phase::fight &&
                                         !InRoom(kBosses[b], f.scene, f.starter_at, *local.scene, *local.position);
-            if (move && !CoopBoss::MayMoveIn(*room, local.boss_made)) {
+            const bool may_try = f.moves < kMoveTries && (f.moves == 0 || now_us - f.moved_at >= kMoveEveryUs) &&
+                                 !out.move_to;
+            if (!move && f.moves > 0 && f.move_rounds < kMoveRounds &&
+                (f.phase == Phase::intro || f.phase == Phase::fight)) {
+                // fix-boss-entry-giveup-0143: read where the move puts us after it (at our spot in the intro, in the
+                // room in the fight): it worked, so a later step out (a knock-back past the door) gets its own tries.
+                f.moves = 0;
+                ++f.move_rounds;
+                out.log.push_back(std::string(kBosses[b].name) +
+                                  ": in the room after our move: move tries start over (" +
+                                  std::to_string(f.move_rounds) + " of " + std::to_string(kMoveRounds) + ")");
+            } else if (may_try && move && !CoopBoss::MayMoveIn(*room, local.boss_made)) {
                 // Row 361 (meeshmouse, 3 players: no Barinade for player 3): the move put a Link past the door,
                 // whose event is the only thing that makes an event-appear boss in that game. Walked in through the
                 // door, the game makes the boss and asks its intro, skipped as a late one (Ours).
@@ -543,7 +553,7 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
                                       ": not moving in to the room's start: our game has not made the boss (it "
                                       "comes only with our own event at the door); walk in through it");
                 }
-            } else if (move) {
+            } else if (may_try && move) {
                 ++f.moves;
                 f.moved_at = now_us;
                 out.move_to = to;

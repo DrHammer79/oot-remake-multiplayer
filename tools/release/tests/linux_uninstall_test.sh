@@ -132,6 +132,12 @@ mkdir -p "$root/not ours/docs" && echo x >"$root/not ours/docs/a.txt"
 SQUADALA_HOME="$root/not ours" un --yes --saves delete
 check 'not Squadala'"'"'s folder: exit 1, nothing removed' bash -c '[ "$1" = 1 ] && [ -f "$2/docs/a.txt" ] && said "does not look like Squadala"' _ "$CODE" "$root/not ours"
 
+fake_install "$HOME"
+s1=$(tree "$HOME")
+SQUADALA_HOME=$HOME un --yes --saves delete
+check 'SQUADALA_HOME = the home folder: exit 1, nothing removed (menu entry too)' bash -c '[ "$1" = 1 ] && [ "$2" = "$3" ] && said "holds more than Squadala"' _ "$CODE" "$s1" "$(tree "$HOME")"
+rm -rf "$HOME/install.json" "$HOME/profile" "$HOME/longshot-4.0.0-sq1" "$HOME/tools"
+
 # --- 8. a 0.13-layout kit (its game in data/game, flat top): only the menu entry goes -----------------------------------
 old="$root/old kit"
 mkdir -p "$old/scripts" "$old/data/game"
