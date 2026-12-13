@@ -140,7 +140,14 @@ AI_GLOBAL_GLOB = "AI.Global.Product.*.pack.zs"
 # 447 BSA actors of the dump romfs, 5 run without PerceptionReceiverRef and 7 without AttentionSenderRef (both: the
 # player's own Player_Child / Player_Adult / Player_Base, and Animal_Butterfly), so a BSA actor needs neither. The
 # form's PerceptionEmitterRef stays (enemies see it, the player's affiliation makes it their foe).
-FORM_DROP_COMPONENTS = ("ActorGameDataSetting", "DropRef", "PerceptionReceiverRef", "AttentionSenderRef")
+# design-form-world-parity-0143 Phase 2 (a): and its life condition (GameLifeConditionRef). Of the 20 kinds only Enemy_Stalfos
+# has one (ActorSystem/GameLifeCondition/Enemy: a distance / camera rule that deletes the actor; the lane romfs, read
+# 12-13); the 19 others and the spirit (spirit_fairy.py) have none, so a form is never deleted by it while the player
+# is on it. Not the player's NoDelete: a form ends by kRequestDelete (coop_puppet.h) and no read says NoDelete leaves
+# that call alone. check_form_life refuses a form (and so its Villain) that still has one.
+FORM_DROP_COMPONENTS = ("ActorGameDataSetting", "DropRef", "PerceptionReceiverRef", "AttentionSenderRef",
+                        "GameLifeConditionRef")
+FORM_LIFE_CONDITION = "GameLifeConditionRef"
 # The form's brain root: the player's own (Player_Child's and Player_Adult's BSAParam BrainAinPath; their packs hold
 # the same 581-byte AI/Player.brain.root.ainb: one command `Root`, one node ExecuteGenericSetResultSuccess). It sets
 # no brain verb, so the form's BSA stays in the verb it is made in (0: lichii/hook/coop_enemy_forms.h
@@ -360,6 +367,102 @@ def check_defeat(files, name, actor_param_path, ref_to_member):
         raise FormError(f"{name}'s EnemyCommonParam is not in its pack ({common})")
     if byml.loads(files[common]).get(DEFEAT_KEY) is not False:
         raise FormError(f"{name}'s death would count a kill ({DEFEAT_KEY} is not false)")
+
+
+# design-form-world-parity-0143 Phase 2 (b) (OWNER Q1 yes, 12-13 03:33 UTC: "the hearts are Link's"): the world hurts a form
+# by Link's own numbers. A DamageParameters file (Life/DamageParameters/*.game__life__DamageParameters) holds
+# ExternalDamageParameters (hits: defence, reactions, IsMergeSameFrameHitInfo), InternalDamageParameters (the world: fall,
+# electric shock, lava, burn, frozen, poison bog, scorching, under water) and the two calculator types (every kind and
+# Player_Child / Player_Adult, the lane romfs, read 12-13). The enemies' internal numbers are sized for a 2-9 life enemy
+# (fall 20 = 5 hearts from 15 m on the Stalchild, Moblin, Stalfos and both Wolfos; Torch Slug lava 999); Link's are
+# fall 2 from 10 m + 0.2 / m, shock 0, lava 1 (Player.game__life__DamageParameters, both ages share it).
+# The form has its own LifeParam (named after it): the enemy's own file, its `$parent` and LifeParameters kept, whose
+# DamageParameters is the form's own file = the enemy's merged with InternalDamageParameters := the player's whole block.
+# ExternalDamageParameters and the calculator types stay the enemy's (owner 12-04: "Damage should also be the same as
+# native enemies"). The Villain is built from the form's files and gets both; the Foe keeps the enemy's own LifeParam
+# (its own, MaxLife 1000: make_foe_variant). Two kinds' LifeParam name no DamageParameters of their own (Enemy_Dinolfos ->
+# Enemy_Lizalfos's, Enemy_Tektite_Blue -> Enemy_Tektite_Red's, by `$parent`): the merged chain is read.
+FORM_WORLD_DAMAGE_KEY = "InternalDamageParameters"
+LIFE_DAMAGE_DIR, LIFE_DAMAGE_SUFFIX = "Life/DamageParameters/", ".game__life__DamageParameters.bgyml"
+
+
+def life_plan(members, source, name, flatten, ref_to_member, shared=None):
+    """{"life": (the enemy's LifeParam member, the form's own), "damage": (the enemy's DamageParameters member, the
+    form's own)}. FormError when the enemy's LifeParam is not in its pack or names (through its chain) no
+    DamageParameters in its pack or `shared`."""
+    shared = shared or {}
+    life_src = ref_to_member(dict(flatten(members, source)).get("LifeRef"))
+    if not life_src or life_src not in members:
+        raise FormError(f"{source} has no LifeParam in its pack")
+    dmg_src = ref_to_member(_merged(life_src, ref_to_member, members, shared).get("DamageParameters"))
+    if not dmg_src or (dmg_src not in members and dmg_src not in shared):
+        raise FormError(f"{source}'s LifeParam names no DamageParameters in its pack ({dmg_src})")
+    return {"life": (life_src, f"{LIFE_PARAM_DIR}{name}{LIFE_PARAM_SUFFIX}"),
+            "damage": (dmg_src, f"{LIFE_DAMAGE_DIR}{name}{LIFE_DAMAGE_SUFFIX}")}
+
+
+def player_world_damage(player_members, player_components, ref_to_member, shared=None):
+    """(the player's DamageParameters member, its merged InternalDamageParameters block) from the player's pack and
+    merged ActorParam. FormError naming what is missing (the kind is left out, as every other build check)."""
+    shared = shared or {}
+    life = ref_to_member(player_components.get("LifeRef"))
+    if not life or life not in player_members:
+        raise FormError(f"the player's pack has no LifeParam ({life})")
+    dmg = ref_to_member(_merged(life, ref_to_member, player_members, shared).get("DamageParameters"))
+    if not dmg or dmg not in player_members:
+        raise FormError(f"the player's pack has no DamageParameters ({dmg})")
+    block = _merged(dmg, ref_to_member, player_members, shared).get(FORM_WORLD_DAMAGE_KEY)
+    if not isinstance(block, dict) or not block:
+        raise FormError(f"the player's DamageParameters has no {FORM_WORLD_DAMAGE_KEY}")
+    return dmg, block
+
+
+def form_life_files(members, plan, world, ref_to_member, shared=None):
+    """({member: bytes} of the form's own LifeParam and DamageParameters (life_plan's names), its LifeRef). `world`:
+    the player's InternalDamageParameters block (player_world_damage)."""
+    life_src, life_own = plan["life"]
+    dmg_src, dmg_own = plan["damage"]
+    dmg = _merged(dmg_src, ref_to_member, members, shared or {})
+    dmg[FORM_WORLD_DAMAGE_KEY] = world
+    life = dict(byml.loads(members[life_src]))  # the enemy's own file: its $parent and LifeParameters kept
+    life["DamageParameters"] = _work(dmg_own)
+    return {life_own: byml.dumps(life), dmg_own: byml.dumps(dmg)}, "?" + life_own
+
+
+def life_sources(members, source, name, flatten, ref_to_member, player_members, player_components, shared=None):
+    """{the form's own life file: [the game's files it is made from]} for build.py's size table (as attack_sources):
+    its LifeParam is the enemy's own file (its $parent kept, not merged); its DamageParameters holds the enemy's
+    merged chain and the player's block, so it gets the room of both."""
+    packs = (members, shared or {})
+    plan = life_plan(members, source, name, flatten, ref_to_member, shared)
+    player_dmg, _ = player_world_damage(player_members, player_components, ref_to_member, shared)
+    chain = [p for p, _ in _chain(plan["damage"][0], ref_to_member, *packs)[0]]
+    chain += [p for p, _ in _chain(player_dmg, ref_to_member, player_members, shared or {})[0]]
+    return {plan["life"][1]: [plan["life"][0]], plan["damage"][1]: chain}
+
+
+def check_form_life(files, name, actor_param_path, ref_to_member, enemy_damage=None, world=None):
+    """FormError when actor `name` (a form or its Villain) keeps a life condition (Phase 2 (a)), or, given
+    `enemy_damage` (the enemy's merged DamageParameters) and `world` (the player's block): unless its LifeParam is
+    its form's own and names a DamageParameters in `files` whose InternalDamageParameters is `world` and whose
+    every other key is the enemy's (Phase 2 (b))."""
+    comps = (byml.loads(files[actor_param_path(name)]) or {}).get("Components") or {}
+    if FORM_LIFE_CONDITION in comps:
+        raise FormError(f"{name} keeps a {FORM_LIFE_CONDITION} ({comps[FORM_LIFE_CONDITION]}): the game may delete it")
+    if enemy_damage is None:
+        return
+    life = ref_to_member(comps.get("LifeRef"))
+    if not life or not life.startswith(LIFE_PARAM_DIR + "CoopForm_") or life not in files:
+        raise FormError(f"{name}'s LifeParam is not its form's own ({life})")
+    dmg = ref_to_member(byml.loads(files[life]).get("DamageParameters"))
+    if not dmg or not dmg.startswith(LIFE_DAMAGE_DIR + "CoopForm_") or dmg not in files:
+        raise FormError(f"{name}'s DamageParameters is not its form's own ({dmg})")
+    doc = byml.loads(files[dmg])
+    if doc.get(FORM_WORLD_DAMAGE_KEY) != world:
+        raise FormError(f"{name}'s {FORM_WORLD_DAMAGE_KEY} is not the player's")
+    rest = {k: v for k, v in doc.items() if k != FORM_WORLD_DAMAGE_KEY}
+    if rest != {k: v for k, v in enemy_damage.items() if k != FORM_WORLD_DAMAGE_KEY}:
+        raise FormError(f"{name}'s DamageParameters is not the enemy's but for {FORM_WORLD_DAMAGE_KEY}")
 
 
 # design-form-attack phase A1 (owner 12-04: "attacks dont do anything"): the form's attack sensors authored as the
@@ -689,9 +792,15 @@ def build_form(members, source, name, player_members, player_components, flatten
     defeat, comps["GameParameterTableRef"] = defeat_files(
         members, defeat_plan(members, source, name, flatten, ref_to_member))
     files.update(defeat)
+    life_plan_ = life_plan(members, source, name, flatten, ref_to_member, shared)
+    _, world = player_world_damage(player_members, player_components, ref_to_member, shared)
+    life, comps["LifeRef"] = form_life_files(members, life_plan_, world, ref_to_member, shared)
+    files.update(life)
     files[actor_param_path(name)] = byml.dumps({"Components": comps})
     check_form_attack(files, name, actor_param_path, ref_to_member, shared)
     check_defeat(files, name, actor_param_path, ref_to_member)
+    check_form_life(files, name, actor_param_path, ref_to_member,
+                    _merged(life_plan_["damage"][0], ref_to_member, members, shared or {}), world)
     return files
 
 
@@ -1112,6 +1221,7 @@ def check_villain(files, name, members, source, flatten, actor_param_path, ref_t
         raise FormError(f"{name}'s SensorHitRef is not its form's own ({hit})")
     if byml.loads(files[hit]).get("IsThroughSameAffiliation") is not False:
         raise FormError(f"{name}'s SensorHitParam passes through its own affiliation")
+    check_form_life(files, name, actor_param_path, ref_to_member)  # (Phase 2 (a): never deleted either)
 
 
 def foe_attack_off(source):
@@ -1161,6 +1271,7 @@ def make_foe_variant(files, form_name, members, source, flatten, ref_to_member, 
     name = plan["name"]
     form_own = set(attack_sources(members, source, form_name, flatten, ref_to_member, shared))
     form_own |= {k for k in (FORM_ATTACK_COLLECTION, FORM_TARGET_COLLECTION) if k not in members}  # (n2: the form's only)
+    form_own |= {own for _, own in life_plan(members, source, form_name, flatten, ref_to_member, shared).values()}
     out = {k: v for k, v in files.items() if k != form_ap and k not in form_own}
     enemy = dict(flatten(members, source))
     comps = dict((byml.loads(files[form_ap]) or {}).get("Components") or {})

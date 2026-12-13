@@ -3193,6 +3193,12 @@ def write_enemy_forms(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, 
                                                           ref_to_member, shared).items():
             held = {p: (members.get(p) or shared.get(p)) for p in src_chain}
             table.add_new(path, chain_entry(table, src_chain, files[path], held))
+        # design-form-world-parity-0143 Phase 2 (b): its own LifeParam and DamageParameters (the enemy's and Link's
+        # world numbers): the room of every game file in them.
+        for path, src_chain in enemy_forms.life_sources(members, source, name, flatten_actor_param, ref_to_member,
+                                                        player_members, player_components, shared).items():
+            held = {p: (members.get(p) or player_members.get(p) or shared.get(p)) for p in src_chain}
+            table.add_new(path, chain_entry(table, src_chain, files[path], held))
         out.append({"actor": name, "from": source, "pack": dst_rel, "pack_bytes": len(pack),
                     "members": sorted(files)})
         log(f"{name}: from {source}, {len(files)} files, {len(pack)} bytes -> {dst_rel} ({kept_ai} AI files of its action layer kept;"
