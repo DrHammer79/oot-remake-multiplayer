@@ -1687,6 +1687,7 @@ TEST_CASE("fix-deadhand-wait-stall-0141: a wait its AI chose, asked again every 
         for (std::uint64_t i = 0; i < steps && !c; ++i) {
             CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(40, kNode), false, false));
             Boss b = Dodongo(Role::owner, "Wait_UnderGround", 45);
+            b.own_attack = attacking;  // (fix-boss-stall-waits-0143: the move's own Attack attribute)
             b.attacking = attacking;
             t.Publish({b});
             c = t.Step(g, false, 0, kMain);
@@ -1703,7 +1704,7 @@ TEST_CASE("fix-deadhand-wait-stall-0141: a wait its AI chose, asked again every 
         CHECK(t.Totals().owner_stalls == 0);
     }
     {
-        // The same move read as an attack (or a reaction's tail): stuck, re-chosen as before (row 149).
+        // The same move read as an attack: stuck, re-chosen as before (row 149).
         Table t;
         t.SetOn(true, true);
         CHECK_FALSE(t.OnBrainVerb(kBsa, brain, false, false));
@@ -1733,6 +1734,130 @@ TEST_CASE("fix-deadhand-wait-stall-0141: a wait its AI chose, asked again every 
     CHECK(StallJudged("Wait_UnderGround", 45, true));
     CHECK(StallJudged("Wait_UnderGround", 45, std::nullopt));
     CHECK_FALSE(StallJudged("Die", 45, true));  // (the other rules stand)
+}
+
+namespace {
+
+// fix-boss-stall-waits-0143: one member of a boss in our walk (number n: its own actor and BSA; n 0 = kActor/kBsa).
+Boss Member(std::uint64_t n, std::string name, std::string animation, std::int32_t life, std::optional<bool> own_attack,
+            std::optional<bool> attacking = true) {
+    Boss b{kActor + n * 0x1000, kBsa + n * 0x1000, Role::owner, std::move(name), 2};
+    b.animation = std::move(animation);
+    b.life = life;
+    b.own_attack = own_attack;
+    b.attacking = attacking;  // (the carried sequence: on after a reaction, as in the logs)
+    return b;
+}
+
+// Steps of our walk, the member at kBsa asking its move's action each frame, until the table asks a call.
+std::optional<CoopPuppet::Call> HoldWalk(Table& t, FakeGuest& g, std::uint64_t steps, const std::vector<Boss>& walk) {
+    for (std::uint64_t i = 0; i < steps; ++i) {
+        CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(5, kNode), false, false));
+        t.Publish(walk);
+        if (auto c = t.Step(g, false, 0, kMain)) {
+            return c;
+        }
+    }
+    return std::nullopt;
+}
+
+constexpr const char* kBongo = "Enemy_DungeonBoss_BongoBongo";
+constexpr const char* kLeft = "Enemy_DungeonBoss_BongoBongo_LeftHand";
+constexpr const char* kRight = "Enemy_DungeonBoss_BongoBongo_RightHand";
+
+}  // namespace
+
+TEST_CASE("fix-boss-stall-waits-0143: a wait after a reaction reads its own Attack attribute, not the carried one") {
+    using CoopBossNative::StallJudged;
+    // Rows 1008/1009 (Bongo Bongo), 999 (Dodongo's spawner), 892-973 (Flare Dancer): each held move's verb has no
+    // Attack attribute (13: 0x9000800000000000, 40: 0x0, the 'turns:' lines of earlier fights), but the sequence
+    // carried after a hit read attacking = true: judged before (StallJudged on that value), not now.
+    struct StallLine {
+        const char* name;
+        const char* animation;
+        std::int32_t life;
+    };
+    for (const StallLine& l :
+         {StallLine{kRight, "DamageLp", 100}, StallLine{kLeft, "CrushLp", 100}, StallLine{kRight, "Drumming_Wait", 100},
+          StallLine{kBongo, "Attack", 22}, StallLine{"Enemy_DungeonBoss_Dodongo_SpawnBabyDodongo", "WaitUnderGround", 1},
+          StallLine{"Enemy_MiddleBoss_FlareDancer", "Wait", 30}}) {
+        CAPTURE(l.name);
+        CAPTURE(l.animation);
+        CHECK(StallJudged(l.animation, l.life, true));  // before: the carried sequence's value
+        CHECK_FALSE(StallJudged(l.animation, l.life, false));
+        Table t;
+        t.SetOn(true, true);
+        FakeGuest g;
+        CHECK_FALSE(HoldWalk(t, g, Table::kStallSteps * 3, {Member(0, l.name, l.animation, l.life, false)}));
+        CHECK(t.Totals().owner_stalls == 0);
+    }
+}
+
+TEST_CASE("fix-boss-stall-waits-0143 review: own_attack is this frame's addr::IsAttack of the logged verb words") {
+    // Bongo Bongo's 'turns:' lines: 112/131/116 = 0x1 (Attack), 40/109 = 0x0, 13 = 0x9000800000000000 (a hand stunned
+    // or pressing), the body's reaction 134 = 0x400000000000006 (Interrupt: a reaction running now stays judged).
+    CHECK(addr::IsAttack(0x1));
+    CHECK(addr::IsAttack(0x400000000000006));
+    CHECK_FALSE(addr::IsAttack(0x0));
+    CHECK_FALSE(addr::IsAttack(0x9000800000000000));
+}
+
+TEST_CASE("fix-boss-stall-waits-0143: an order group's member waiting on another member is not stuck") {
+    using CoopBossNative::OrderGroupOf;
+    CHECK(OrderGroupOf(kLeft) == kBongo);
+    CHECK(OrderGroupOf(kRight) == kBongo);
+    CHECK(OrderGroupOf(kBongo) == kBongo);
+    CHECK(OrderGroupOf("Enemy_DungeonBoss_Dodongo").empty());
+    CHECK(OrderGroupOf("Enemy_DungeonBoss_Dodongo_SpawnBabyDodongo").empty());
+    FakeGuest g;
+    SUBCASE("row 1008: the left hand's drum wait in its attack verb (112) while the right hand is stunned") {
+        Table t;
+        t.SetOn(true, true);
+        CHECK_FALSE(HoldWalk(t, g, Table::kStallSteps * 3,
+                             {Member(0, kLeft, "Drumming_Wait", 100, true), Member(1, kRight, "DamageLp", 100, false),
+                              Member(2, kBongo, "Wait", 56, false)}));
+        CHECK(t.Totals().owner_stalls == 0);
+    }
+    SUBCASE("row 1008: the body holds its crush order (112) while the left hand presses a player") {
+        Table t;
+        t.SetOn(true, true);
+        CHECK_FALSE(HoldWalk(t, g, Table::kStallSteps * 3,
+                             {Member(0, kBongo, "HandAttack_Crush_L_Start", 56, true),
+                              Member(1, kLeft, "CrushLp", 100, false), Member(2, kRight, "Drumming_Wait", 100, false)}));
+        CHECK(t.Totals().owner_stalls == 0);
+    }
+    SUBCASE("another member changing its move keeps the count at 0") {
+        Table t;
+        t.SetOn(true, true);
+        for (int i = 0; i < 6; ++i) {
+            CHECK_FALSE(HoldWalk(t, g, Table::kStallSteps / 2,
+                                 {Member(0, kLeft, "Drumming_Wait", 100, true),
+                                  Member(1, kRight, i % 2 ? "Punch" : "Swipe", 100, true),
+                                  Member(2, kBongo, "Attack", 56, true)}));
+        }
+        CHECK(t.Totals().owner_stalls == 0);
+    }
+    SUBCASE("the whole group held in attacks of its own: stuck, re-chosen (row 149's rule)") {
+        Table t;
+        t.SetOn(true, true);
+        CHECK(HoldWalk(t, g, Table::kStallSteps + 4,
+                       {Member(0, kLeft, "Drumming_Wait", 100, true), Member(1, kRight, "Punch", 100, true),
+                        Member(2, kBongo, "HandAttack_Crush_L_Start", 56, true)}));
+        CHECK(t.Totals().owner_stalls == 1);
+    }
+    SUBCASE("alone in the walk (its other members gone or dead out of it): judged by its own move") {
+        Table t;
+        t.SetOn(true, true);
+        CHECK(HoldWalk(t, g, Table::kStallSteps + 4, {Member(0, kLeft, "Drumming_Wait", 100, true)}));
+    }
+    SUBCASE("row 149 kept: King Dodongo's stuck roll is judged while his spawner waits under the ground") {
+        Table t;
+        t.SetOn(true, true);
+        CHECK(HoldWalk(t, g, Table::kStallSteps + 4,
+                       {Member(0, "Enemy_DungeonBoss_Dodongo", "Rolling_Loop", 24, true),
+                        Member(1, "Enemy_DungeonBoss_Dodongo_SpawnBabyDodongo", "WaitUnderGround", 1, false)}));
+        CHECK(t.Totals().owner_stalls == 1);
+    }
 }
 
 TEST_CASE("boss-die-0116: the stall check judges only fight moves: never a death, life 0 or a cutscene") {
