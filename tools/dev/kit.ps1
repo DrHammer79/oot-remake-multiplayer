@@ -41,6 +41,7 @@ param(
     [string]$Distro = ''
 )
 $ErrorActionPreference = 'Continue'   # native tools write to stderr; every step checks its exit code
+. (Join-Path $PSScriptRoot '..\release\kit_pack.ps1')   # Write-KitShellText
 $sw = [Diagnostics.Stopwatch]::StartNew()
 $repoTop = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $Root = Split-Path -Parent $repoTop
@@ -271,7 +272,7 @@ try {
             if (-not $d -or -not (Test-Path -LiteralPath $d)) { $d = Join-Path $BuildDir ('_deps\' + $n.ToLowerInvariant() + '-src') }
             'FETCHCONTENT_SOURCE_DIR_' + $n + ':PATH=' + (ConvertTo-Wsl $d)
         }
-        [IO.File]::WriteAllLines((Join-Path $lic 'CMakeCache.txt'), [string[]]$licLines)
+        Write-KitShellText (Join-Path $lic 'CMakeCache.txt') $licLines
         $sh = Join-Path $OutRoot 'linux-kit.sh'
         [IO.File]::WriteAllText($sh, ((@(
             'set -euo pipefail',
