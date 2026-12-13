@@ -64,7 +64,8 @@ namespace coop::protocol {
 // clock gate holds its clock; a protocol 24 game or server refuses the bit as bad_value and drops the word, so a guest
 // would run its clock away from a held host's). Mixed versions are refused at HELLO.
 // 26 (0.14.3, on top of 25; the release's one bump): DBNO_MODE boss grow + DBNO_STATE hold tenths (dbno-boss-revive-grow);
-// WHISPER (650), private chat (docs/protocol.md, "Private chat"). Mixed versions are refused at HELLO.
+// WHISPER (650), private chat (docs/protocol.md, "Private chat"); TIME_OF_DAY flag bit 2, test_gate (PR #385, the
+// play-test settime). Mixed versions are refused at HELLO.
 inline constexpr std::uint16_t kProtocolVersion = 26;
 // A public game (anyone joins without typing a password) lists itself on the relay's room list with this bit
 // on top of kProtocolVersion; the relay repeats the version as given. A listing without it is a private game
@@ -1736,6 +1737,11 @@ inline constexpr std::uint8_t jump = 1u << 0;
 // clock-gate (protocol 25): the host's word only. The game's clock gate holds the host's clock (docs/time.md "Clock
 // gate"): it stands for good, not for a time change or a room. Every guest holds its own clock to it.
 inline constexpr std::uint8_t held = 1u << 1;
+// Tests only (issue 385, the play-test bridge's settime; protocol 26): the sender opened its game's clock gate
+// (docs/time.md "Clock gate") for a test set; a game that hears it opens its own, so its clock moves to the set time
+// and runs.
+inline constexpr std::uint8_t test_gate = 1u << 2;
+inline constexpr std::uint8_t known = jump | held | test_gate;
 }  // namespace time_of_day
 
 // OCARINA_NOTE (issue 152): a note the sender's Link starts or stops on the
