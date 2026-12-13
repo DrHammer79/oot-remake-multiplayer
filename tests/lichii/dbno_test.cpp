@@ -925,6 +925,9 @@ TEST_CASE("dbno pad: a downed player keeps pause, the camera and a slow stick, a
 
     const Pad rev = CoopDbno::ReviverPad(in);
     CHECK(rev.buttons == (everything & ~pad::revive));
+    // design-form-buttons-0143 R5a: with the forms' swap strip open B is the strip's cancel: the read goes on whole.
+    CHECK(CoopDbno::ReviverPadFor(in, false) == rev);
+    CHECK(CoopDbno::ReviverPadFor(in, true) == in);
     // Row 317: the revive button is B (one source, pad::revive; the screen's word kReviveButtonName); A goes to the
     // game beside a downed teammate (its Lift), and B does not.
     CHECK(pad::revive == pad::b);

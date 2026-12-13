@@ -41,6 +41,7 @@
 #include "coop_save.h"
 #include "coop_teleport.h"
 #include "coop_teleport_game.h"
+#include "coop_pad_claims.h"  // design-form-buttons-0143 R3-R5a
 
 namespace CoopDbno {
 namespace {
@@ -568,6 +569,8 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                       CoopPuppet::GameHolds() == 0 && !in.villain;
     const Reviver::Out rev =
         g.reviver.Frame(now_us, able, g.revive_button.load(), in.position, scene, fallen);
+    // design-form-buttons-0143 R3 / R4: the revive hold counts: the forms button is not armed and a form stands still.
+    CoopPadClaims::SetReviveHeld(rev.holding);
     g.pad_mode.store(out.state == State::downed       ? PadMode::downed
                      : out.state == State::spectating ? PadMode::spectating
                      : g.reviver.TakesButton()        ? PadMode::reviver
@@ -784,7 +787,11 @@ std::optional<std::int32_t> TakeLifeWrite() {
 Pad OnPad(const Pad& in) {
     Glue& g = TheGlue();
     g.button.store((in.buttons & pad::a) != 0, std::memory_order_relaxed);
-    g.revive_button.store((in.buttons & pad::revive) != 0, std::memory_order_relaxed);
+    // design-form-buttons-0143 R5a: with the forms' swap strip open, B is its cancel: no revive, ReviverPad not applied.
+    const bool strip_open = CoopPadClaims::StripOpen();
+    // (a B begun with the strip open is the strip's until let go: the cancel's press never starts the ring)
+    static CoopPadClaims::ReviveGate gate;  // (pad thread only)
+    g.revive_button.store(gate.Step((in.buttons & pad::revive) != 0, strip_open), std::memory_order_relaxed);
     const PadMode mode = g.pad_mode.load(std::memory_order_relaxed);
     if ((mode == PadMode::downed || mode == PadMode::spectating) && g.ocarina_down.load(std::memory_order_acquire)) {
         // U13: the game's B puts the free Ocarina away (its event ends); then the down's own pad.
@@ -802,7 +809,7 @@ Pad OnPad(const Pad& in) {
         return DownedPad(in, Body::TheCrawl().GameCrawl());
     }
     case PadMode::reviver:
-        return ReviverPad(in);
+        return ReviverPadFor(in, strip_open);
     case PadMode::spectating:
         return SpectatorPad(in);
     case PadMode::game:

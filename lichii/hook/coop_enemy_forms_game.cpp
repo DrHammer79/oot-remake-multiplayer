@@ -39,6 +39,7 @@
 #include "coop_enemy_forms_ui.h"
 #include "coop_enemy_forms_unlock.h"
 #include "coop_hook.h"  // design-form-buttons-0143 R6: CoopHook::Typing
+#include "coop_pad_claims.h"  // design-form-buttons-0143 R3-R5a
 #include "coop_fairy.h"
 #include "coop_form_anchor.h"
 #include "coop_form_camera.h"
@@ -184,6 +185,7 @@ struct Shared {
     bool opener_wait = false;                 // (pad_mutex)
     ef::TapPass tap;                          // (pad_mutex)
     bool tap_said = false;                    // (pad_mutex)
+    bool revive_said = false;                 // (pad_mutex) R4's line said for this revive hold
     // The swap strip (coop_enemy_forms_ui.h), while the game's banner can show it (`can_show`, from DrawScene).
     std::atomic<bool> can_show{false};
     // The strip's own arming (review-a105-4 d): the frame's StickArmed without its "a form is on" pass through menus
@@ -2888,6 +2890,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
         ui::StickToGame(o, false, stick);  // (keep_right: a hold begun armed, as above: fix-owner8-swap-camera)
         s.strip_open = false;
     }
+    CoopPadClaims::SetStripOpen(s.strip_open);  // design-form-buttons-0143 R5a: B is the open strip's, not a revive
     // Row 483: the hook only ever takes the stick press away, never adds one the pad did not have ...
     if (!to_game) {
         buttons &= ~opener_bit;
@@ -2931,7 +2934,14 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
     const bool sink = (buttons & pad::a) != 0;
     const bool evade = (buttons & pad::r) != 0;
     const bool pose = (buttons & pad::l) != 0;
-    if (CoopPvpStunGame::FormHeld()) {
+    // design-form-buttons-0143 R4 (coop_pad_claims.h FormFrozen): the revive hold (B on a downed teammate; ReviverPad
+    // already took B) holds the form as a stun does: the ring fills and the form stands still, the same branch.
+    const bool revive_held = CoopPadClaims::ReviveHeld();
+    if (revive_held && !s.revive_said) {
+        Say("held still: reviving");
+    }
+    s.revive_said = revive_held;
+    if (CoopPadClaims::FormFrozen(CoopPvpStunGame::FormHeld(), revive_held)) {
         // design-pvp-nut-stun phase 2: a nut's stun holds our form: no move, no attack, no A (the held flags follow
         // the buttons, so a press kept through the stun does not fire when it ends); camera, ZL and pause stay.
         s.attack_held = attack;
@@ -3278,6 +3288,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         a.link_life = in.start.link_life;
         a.downed = in.start.downed;  // design-fix-496 F1
         a.typing = CoopHook::Typing();  // design-form-buttons-0143 R6
+        a.reviving = CoopPadClaims::ReviveHeld();  // design-form-buttons-0143 R3
         a.reading_adult = adult;
         a.reading_life = CoopObjects::OurLinkLife();
         if (s.can_show.load(std::memory_order_acquire)) {

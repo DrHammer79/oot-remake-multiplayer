@@ -4,6 +4,8 @@
 
 #include "coop_enemy_forms.h"
 
+#include "coop_pad_claims.h"
+
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -87,6 +89,9 @@ bool HoldToggle::Step(bool held, std::uint64_t now_ms) {
 bool StickArmed(const ArmWorld& w) {
     if (w.typing) {
         return false;  // design-form-buttons-0143 R6: the chat box has text: the press (a keyboard key) is typing's
+    }
+    if (!CoopPadClaims::OpenerArmed(true, w.reviving)) {
+        return false;  // design-form-buttons-0143 R3: the revive hold counts: the press is the game's as it comes
     }
     if (w.form_on) {
         return true;

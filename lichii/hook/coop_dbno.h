@@ -611,6 +611,11 @@ Pad SpectatorPad(const Pad& in);
 // What it gets from a player beside a downed one: everything but the revive button (pad::revive); A goes to the
 // game (its Lift of a downed young teammate, row 317).
 Pad ReviverPad(const Pad& in);
+// design-form-buttons-0143 R5a (coop_pad_claims.h): with the forms' swap strip open, B is the strip's cancel: the read
+// goes on whole (ReviverPad not applied), and OnPad does not count B as the revive button.
+inline Pad ReviverPadFor(const Pad& in, bool strip_open) {
+    return strip_open ? in : ReviverPad(in);
+}
 
 // --- What the screen shows ---
 

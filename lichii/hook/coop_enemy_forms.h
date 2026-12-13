@@ -292,6 +292,9 @@ struct ArmWorld {
     // button is not armed, so a keyboard key of the stick press (Ctrl / C) types instead of opening the strip. An open
     // EMPTY box is not typing.
     bool typing = false;
+    // design-form-buttons-0143 R3 (coop_pad_claims.h): our revive hold counts (B on a downed teammate in reach): not
+    // armed, the press as it comes.
+    bool reviving = false;
     bool in_play = false;
     bool event = false;
     bool menu = false;
