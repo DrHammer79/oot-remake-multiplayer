@@ -109,6 +109,9 @@ try {
     $stagedDll = Join-Path $out 'bin\windows\hookshot_coop.dll'
     Check 'a staged module takes -BuildDir''s CMakeCache' ((Find-KitBuildCache $stagedDll $build) -eq (Join-Path $build 'CMakeCache.txt'))
     Check 'a module in its build takes that build''s CMakeCache' ((Find-KitBuildCache (Join-Path $build 'hookshot\hookshot_coop.dll') $t) -eq (Join-Path $build 'CMakeCache.txt'))
+    $shText = Join-Path $t 'licences.txt'
+    Write-KitShellText $shText @('A:PATH=/mnt/c/a b', 'B:PATH=/mnt/c/b')
+    Check 'the Linux kit''s licence CMakeCache has LF ends only' ([IO.File]::ReadAllText($shText) -ceq ("A:PATH=/mnt/c/a b" + [char]10 + "B:PATH=/mnt/c/b" + [char]10))
 
     Set-Content -LiteralPath (Join-Path $repo 'a.txt') 'dirty'
     $r = Run-Kit @('-Candidate', $a, '-Ninja', $nOk, '-Gh', $ghNone, '-NoLinux')

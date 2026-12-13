@@ -17,6 +17,12 @@ function Find-KitBuildCache([string]$Dll, [string]$BuildDir) {
     return $null
 }
 
+# A text file a shell script reads: LF only. (Set-Content / WriteAllLines end lines with CRLF, and make_kit_linux.sh then
+# read ENet's source folder with a trailing CR and found no licence: the Linux kit of tools/dev/kit.ps1 always failed.)
+function Write-KitShellText([string]$Path, [string[]]$Lines) {
+    [IO.File]::WriteAllText($Path, (($Lines -join ([string][char]10)) + [string][char]10))
+}
+
 function Copy-KitPack([string]$Repo, [string]$Kit, [int]$Port) {
     $packTool = Join-Path $Repo 'tools\puppet_pack'
     # (the former emulator kit builder's list: its tests and the scene-placing test helper stay out), plus every module build.py imports.
