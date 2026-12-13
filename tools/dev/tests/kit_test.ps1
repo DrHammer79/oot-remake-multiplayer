@@ -48,6 +48,15 @@ try {
     $r = Run-Kit @('-Candidate', $a, '-Ninja', $nOld, '-Gh', $ghNone)
     Check 'stale outputs refused (exit 2: ninja has work)' ($r.code -eq 2 -and $r.out -match 'older than' -and $r.out -match '2 steps') $r.out
 
+    # CMake's version step as build.ninja has it: in the check copy it writes no version.cpp, else a dry run (no restat)
+    # would read every finished build as stale
+    $nGen = Join-Path $t 'ninja-gen.cmd'
+    Write-Cmd $nGen @('findstr /R /C:"version\.cpp.*CUSTOM_COMMAND" "%~2\.kit-check.ninja" >nul && (echo [1/1] Building CXX object version.cpp.obj) || echo ninja: no work to do.')
+    $gen = 'build coop\CMakeFiles\coop_version_text coop\coop_version\version.cpp | ${cmake_ninja_workdir}coop\CMakeFiles\coop_version_text ${cmake_ninja_workdir}coop\coop_version\version.cpp: CUSTOM_COMMAND'
+    [IO.File]::WriteAllText((Join-Path $build 'build.ninja'), $gen + $CRLF)
+    $r = Run-Kit @('-Candidate', $a, '-Ninja', $nGen, '-Gh', $ghNone, '-NoLinux', '-WhatIf')
+    Check 'the version step alone does not make outputs stale' ($r.code -eq 0 -and $r.out -match 'outputs current: yes') $r.out
+
     $r = Run-Kit @('-Candidate', $a, '-Ninja', $nOk, '-Gh', $ghNone)
     Check 'missing Linux artifact (exit 3, nothing made)' ($r.code -eq 3 -and $r.out -match 'no Linux module' -and -not (Test-Path $out)) $r.out
 

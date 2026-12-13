@@ -133,7 +133,11 @@ if (-not $refuse) {
     # already holds the sources equal.)
     $chk = Join-Path $BuildDir '.kit-check.ninja'
     $bn = [IO.File]::ReadAllText((Join-Path $BuildDir 'build.ninja'))
-    [IO.File]::WriteAllText($chk, ($bn -replace '(?m)(: RERUN_CMAKE) [^|]*?cmake\.verify_globs \|', '$1 |'))
+    $bn = $bn -replace '(?m)(: RERUN_CMAKE) [^|]*?cmake\.verify_globs \|', '$1 |'
+    # The version step always runs, and a dry run cannot see that it left version.cpp as it was (restat): every build
+    # would read as stale (compile + links). So in the copy it writes no version.cpp: the file on disk is a source.
+    [IO.File]::WriteAllText($chk, [regex]::Replace($bn, '(?m)^build [^\r\n]*: CUSTOM_COMMAND', {
+        param($m) $m.Value -replace ' (\$\{cmake_ninja_workdir\})?coop[\\/]coop_version[\\/]version\.cpp(?=[ :])', '' }))
     $dry = @(& $Ninja -C $BuildDir -f '.kit-check.ninja' -n build.ninja hookshot_coop coop_server 2>&1 | ForEach-Object { "$_" })
     $dryRc = $LASTEXITCODE
     Remove-Item -LiteralPath $chk -Force -ErrorAction SilentlyContinue
