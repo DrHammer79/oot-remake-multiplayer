@@ -28,6 +28,12 @@ void Mover::NewSession() {
     done_.reset();
 }
 
+void Mover::Drop() {
+    target_.reset();
+    asked_ = taken_ = false;
+    settled_since_.reset();
+}
+
 void Mover::Finish() {
     if (target_) done_ = target_->number;
     target_.reset();

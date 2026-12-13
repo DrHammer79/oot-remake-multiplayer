@@ -68,7 +68,7 @@ void OnWelcome() {
 void OnDisconnect() {
     Glue& g = TheGlue();
     std::lock_guard lock(g.mutex);
-    g.mover.NewSession();
+    g.mover.Drop();   // (a rejoin to this session keeps what was moved; a new session's WELCOME clears it)
     g.entered.reset();
 }
 

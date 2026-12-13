@@ -98,6 +98,10 @@ TEST_CASE("hv place: one ask per setup number, settled first, never in an event 
     const Mover::Step there = m.Frame(at("ForestTemple", 20000));
     CHECK_FALSE(there.ask);
     CHECK(there.log == std::vector<std::string>{"hv place: #3 already in ForestTemple"});
+    // A lost connection, then a rejoin told the same setup: still no second move.
+    m.Drop();
+    m.Setup(started(3, "ForestTemple", "ForestTemple"));
+    CHECK_FALSE(m.Waiting());
     // A new session counts its setups from 1 again.
     m.NewSession();
     m.Setup(started(2, "FireTemple", "FireTemple"));

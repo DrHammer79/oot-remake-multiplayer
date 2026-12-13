@@ -52,6 +52,9 @@ public:
     void Setup(const coop::protocol::HvSetup& s);
     // A new session (WELCOME): setup numbers start again, so none counts as done.
     void NewSession();
+    // The connection lost: the waiting move dropped, the moved number kept (a rejoin's HV_SETUP, the same number,
+    // moves nobody again).
+    void Drop();
 
     struct Facts {
         bool in_play = false;          // Link in a scene (a reading with a scene)
