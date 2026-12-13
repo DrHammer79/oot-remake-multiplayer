@@ -3495,3 +3495,233 @@ TEST_CASE("form swap effect: quiet starts, form to form, and the leave reasons t
     CHECK(sw::TakeQuietNextStart());
     CHECK_FALSE(sw::TakeQuietNextStart());
 }
+
+// design-form-keep-over-load-0143 Phase 1: a form ended by a loading zone is taken again on arrival.
+namespace {
+StartWorld KeepOk() {
+    StartWorld w;
+    w.form_in_pack = true;
+    w.link_life = 12;
+    return w;
+}
+KeepSeen KeepHere() {
+    KeepSeen s;
+    s.reading = true;
+    s.link_known = true;
+    return s;
+}
+KeepSeen KeepLoad() {
+    KeepSeen s;
+    s.reading = false;
+    s.link_known = false;
+    return s;
+}
+}  // namespace
+
+TEST_CASE("enemy forms keep: the again rule table") {
+    struct KeepRuleRow { Leave l; Again plain; };
+    const KeepRuleRow rows[] = {
+        {Leave::scene, Again::on_arrival},     {Leave::form_gone, Again::if_load}, {Leave::void_out, Again::if_load},
+        {Leave::event, Again::if_load},        {Leave::do_action, Again::never},   {Leave::button, Again::never},
+        {Leave::link_dead, Again::never},      {Leave::form_dead, Again::never},   {Leave::switch_off, Again::never},
+        {Leave::not_made, Again::never},       {Leave::no_driver, Again::never},   {Leave::none, Again::never},
+    };
+    for (const KeepRuleRow& r : rows) {
+        CAPTURE(LeaveName(r.l));
+        CHECK(AgainFor(r.l, false, false) == r.plain);
+        CHECK(AgainFor(r.l, true, false) == Again::never);  // a possession is never owed
+    }
+    CHECK(AgainFor(Leave::do_action, false, true) == Again::after_act);  // (Phase 3, off until the owner's yes)
+
+    // The verdict while owed, by what is seen (design 3.1's second table).
+    CHECK(KeepVerdict(KeepOk(), KeepHere()).verdict == KeepWait::start);
+    struct KeepCase { const char* what; StartWorld w; KeepSeen s; KeepWait want; };
+    std::vector<KeepCase> vs;
+    auto add = [&](const char* what, auto change_w, auto change_s, KeepWait want) {
+        KeepCase v{what, KeepOk(), KeepHere(), want};
+        change_w(v.w);
+        change_s(v.s);
+        vs.push_back(v);
+    };
+    const auto none_w = [](StartWorld&) {};
+    const auto none_s = [](KeepSeen&) {};
+    add("title", none_w, [](KeepSeen& s) { s.in_game = false; }, KeepWait::drop);
+    add("switch off", [](StartWorld& w) { w.switch_on = false; }, none_s, KeepWait::drop);
+    add("button / strip / pick", none_w, [](KeepSeen& s) { s.player_input = true; }, KeepWait::drop);
+    add("a form on", none_w, [](KeepSeen& s) { s.form_on = true; }, KeepWait::drop);
+    add("downed", [](StartWorld& w) { w.downed = true; }, none_s, KeepWait::drop);
+    add("loss owed", [](StartWorld& w) { w.dying = true; }, none_s, KeepWait::drop);
+    add("life 0", [](StartWorld& w) { w.link_life = 0; }, none_s, KeepWait::drop);
+    add("adult", [](StartWorld& w) { w.child = false; }, none_s, KeepWait::drop);
+    add("not killed", [](StartWorld& w) { w.killed = false; }, none_s, KeepWait::drop);
+    add("not in pack", [](StartWorld& w) { w.form_in_pack = false; }, none_s, KeepWait::drop);
+    add("pack held", [](StartWorld& w) { w.pack_held = true; }, none_s, KeepWait::drop);
+    add("no reading", none_w, [](KeepSeen& s) { s.reading = false; }, KeepWait::wait);
+    add("Link not found", none_w, [](KeepSeen& s) { s.link_known = false; }, KeepWait::wait);
+    add("life unread", [](StartWorld& w) { w.link_life.reset(); }, none_s, KeepWait::wait);
+    add("event", [](StartWorld& w) { w.event = true; }, none_s, KeepWait::wait);
+    add("menu", [](StartWorld& w) { w.menu = true; }, none_s, KeepWait::wait);
+    add("in air", [](StartWorld& w) { w.on_ground = false; }, none_s, KeepWait::wait);
+    add("carrying", [](StartWorld& w) { w.lifting = true; }, none_s, KeepWait::wait);
+    add("carried", [](StartWorld& w) { w.carried = true; }, none_s, KeepWait::wait);
+    add("held", [](StartWorld& w) { w.held_riding = true; }, none_s, KeepWait::wait);
+    add("stunned", [](StartWorld& w) { w.stunned = true; }, none_s, KeepWait::wait);
+    // a drop seen during the load is a drop (not waited out)
+    add("downed in a load", [](StartWorld& w) { w.downed = true; }, [](KeepSeen& s) { s.reading = false; },
+        KeepWait::drop);
+    for (const KeepCase& v : vs) {
+        CAPTURE(v.what);
+        CHECK(KeepVerdict(v.w, v.s).verdict == v.want);
+    }
+    CHECK(KeepVerdict(KeepOk(), KeepLoad()).load);
+    StartWorld held = KeepOk();
+    held.pack_held = true;
+    CHECK(KeepVerdict(held, KeepHere()).no_start == NoStart::pack_held);  // (its chat line)
+}
+
+TEST_CASE("enemy forms keep: taken on arrival, Link hidden 3 s at most") {
+    Keep k;
+    CHECK(k.Idle());
+    CHECK_FALSE(k.Step(KeepOk(), KeepHere(), 0).start);  // no form ever on: nothing owed, nothing done
+    // The zone: Leave::scene with no reading.
+    auto o = k.Ended(Leave::scene, false, 3, false, 1000);
+    CHECK(o.owed);
+    CHECK(k.Kind() == 3);
+    CHECK(k.Hide());  // the old Link stays hidden
+    std::uint64_t t = 1000;
+    for (int i = 0; i < 50; ++i) {  // the load
+        t += 33;
+        CHECK_FALSE(k.Step(KeepOk(), KeepLoad(), t).start);
+        CHECK(k.Hide());
+    }
+    // The new Link is found: hidden, settle kArriveSettle frames, then one start.
+    int frames = 0;
+    bool started = false;
+    while (!started && frames < 100) {
+        t += 33;
+        ++frames;
+        started = k.Step(KeepOk(), KeepHere(), t).start;
+        CHECK(k.Hide());
+    }
+    CHECK(started);
+    CHECK(frames == Keep::kArriveSettle);
+    // Being made: still hidden, then the live form ends the keep.
+    KeepSeen making = KeepHere();
+    making.form_on = true;
+    t += 33;
+    CHECK_FALSE(k.Step(KeepOk(), making, t).start);
+    CHECK(k.Hide());
+    making.form_live = true;
+    t += 33;
+    o = k.Step(KeepOk(), making, t);
+    CHECK(o.taken);
+    CHECK(o.found_after == 51);
+    CHECK(o.live_after_ms == 66);
+    CHECK(k.Idle());
+    CHECK_FALSE(k.Hide());
+
+    SUBCASE("the hide ends 3 s after Link is found, the kind stays owed") {
+        Keep h;
+        h.Ended(Leave::scene, false, 1, false, 0);
+        h.Step(KeepOk(), KeepLoad(), 10);
+        CHECK(h.Hide());
+        h.Step(KeepOk(), KeepHere(), 20);  // found (settle 1)
+        CHECK(h.Hide());
+        h.Step(KeepOk(), KeepLoad(), 20 + Keep::kHideMostMs + 1);  // (no reading again: no change but the cap)
+        CHECK_FALSE(h.Hide());
+        CHECK_FALSE(h.Idle());
+    }
+    SUBCASE("an event on arrival shows Link at once, the kind is taken after it") {
+        Keep h;
+        h.Ended(Leave::scene, false, 1, false, 0);
+        StartWorld ev = KeepOk();
+        ev.event = true;
+        h.Step(ev, KeepHere(), 10);
+        CHECK_FALSE(h.Hide());
+        bool s2 = false;
+        for (int i = 0; i < Keep::kArriveSettle; ++i) {
+            s2 = h.Step(KeepOk(), KeepHere(), 20 + i).start;
+        }
+        CHECK(s2);
+    }
+    SUBCASE("the player's own input drops it") {
+        Keep h;
+        h.Ended(Leave::scene, false, 1, false, 0);
+        KeepSeen in = KeepHere();
+        in.player_input = true;
+        o = h.Step(KeepOk(), in, 10);
+        CHECK(o.dropped);
+        CHECK(h.Idle());
+        CHECK_FALSE(h.Hide());
+    }
+    SUBCASE("no reading for 60 s drops it") {
+        Keep h;
+        h.Ended(Leave::scene, false, 1, false, 0);
+        CHECK_FALSE(h.Step(KeepOk(), KeepLoad(), Keep::kLoadMostMs - 1).dropped);
+        CHECK(h.Step(KeepOk(), KeepLoad(), Keep::kLoadMostMs).dropped);
+    }
+    SUBCASE("a child kind arriving as adult is dropped") {
+        Keep h;
+        h.Ended(Leave::scene, false, 1, false, 0);
+        StartWorld adult = KeepOk();
+        adult.child = false;
+        o = h.Step(adult, KeepHere(), 10);
+        CHECK(o.dropped);
+        CHECK(o.no_start == NoStart::adult);
+    }
+}
+
+TEST_CASE("enemy forms keep: one try") {
+    Keep k;
+    k.Ended(Leave::scene, false, 2, false, 0);
+    std::uint64_t t = 0;
+    bool started = false;
+    for (int i = 0; i < Keep::kArriveSettle; ++i) {
+        started = k.Step(KeepOk(), KeepHere(), t += 33).start;
+    }
+    REQUIRE(started);
+    // The re-taken form is not made: dropped, never asked again.
+    auto o = k.Ended(Leave::not_made, false, 2, true, t += 4000);
+    CHECK(o.dropped);
+    CHECK(k.Idle());
+    for (int i = 0; i < 40; ++i) {
+        CHECK_FALSE(k.Step(KeepOk(), KeepHere(), t += 33).start);
+    }
+    SUBCASE("a refused start drops it") {
+        Keep h;
+        h.Ended(Leave::scene, false, 2, false, 0);
+        for (int i = 0; i < Keep::kArriveSettle; ++i) h.Step(KeepOk(), KeepHere(), 10 + i);
+        o = h.Step(KeepOk(), KeepHere(), 100);  // the Session did not go on
+        CHECK(o.dropped);
+        CHECK(h.Idle());
+    }
+    SUBCASE("a possession's end is never owed") {
+        Keep h;
+        CHECK_FALSE(h.Ended(Leave::scene, true, 2, false, 0).owed);
+        CHECK(h.Idle());
+    }
+    SUBCASE("form gone / void / event: owed only when a load follows within kGoneLoadMs") {
+        for (Leave l : {Leave::form_gone, Leave::void_out, Leave::event}) {
+            CAPTURE(LeaveName(l));
+            Keep h;
+            CHECK_FALSE(h.Ended(l, false, 2, true, 0).owed);
+            CHECK_FALSE(h.Hide());  // (a reading is there: Link shown)
+            CHECK(h.Step(KeepOk(), KeepLoad(), 500).owed);  // the load
+            CHECK(h.Hide());
+            Keep n;
+            n.Ended(l, false, 2, true, 0);
+            CHECK_FALSE(n.Step(KeepOk(), KeepHere(), Keep::kGoneLoadMs - 1).dropped);
+            CHECK(n.Step(KeepOk(), KeepHere(), Keep::kGoneLoadMs).dropped);
+            CHECK(n.Idle());
+            Keep z;
+            CHECK(z.Ended(l, false, 2, false, 0).owed);  // no reading at the end itself: it was a load
+        }
+    }
+    SUBCASE("the button, a pick, a death: never owed") {
+        for (Leave l : {Leave::button, Leave::link_dead, Leave::form_dead, Leave::switch_off, Leave::do_action}) {
+            Keep h;
+            CHECK_FALSE(h.Ended(l, false, 2, false, 0).owed);
+            CHECK(h.Idle());
+        }
+    }
+}

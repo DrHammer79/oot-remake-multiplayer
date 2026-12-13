@@ -1149,6 +1149,207 @@ Session::Out Session::Step(const In& in, std::uint64_t now_ms) {
     return out;
 }
 
+Again AgainFor(Leave l, bool possession, bool acts_again) {
+    if (possession) {
+        return Again::never;  // (the server owns a possession's start: docs/heroes-villains.md)
+    }
+    switch (l) {
+    case Leave::scene: return Again::on_arrival;
+    case Leave::form_gone:
+    case Leave::void_out:
+    case Leave::event: return Again::if_load;  // (NP1: which end a loading zone fires first; Phase 2: event after_event)
+    case Leave::do_action: return acts_again ? Again::after_act : Again::never;
+    default: return Again::never;  // button, link_dead, form_dead, switch_off, not_made, no_driver
+    }
+}
+
+std::string_view AgainName(Again a) {
+    switch (a) {
+    case Again::never: return "never";
+    case Again::on_arrival: return "on arrival";
+    case Again::if_load: return "on arrival if a load follows";
+    case Again::after_event: return "after the event";
+    case Again::after_act: return "after Link's own act";
+    }
+    return "?";
+}
+
+KeepVerdictOut KeepVerdict(const StartWorld& w, const KeepSeen& seen) {
+    const auto drop = [](std::string_view why, NoStart n = NoStart::none) {
+        return KeepVerdictOut{KeepWait::drop, why, false, n};
+    };
+    const auto wait = [](std::string_view why, bool load, NoStart n = NoStart::none) {
+        return KeepVerdictOut{KeepWait::wait, why, load, n};
+    };
+    // The drops seen with or without a reading (design 3.1, the first row).
+    if (!seen.in_game) {
+        return drop("the title (no game)");
+    }
+    if (!w.switch_on) {
+        return drop("forms are off", NoStart::switch_off);
+    }
+    if (seen.player_input) {
+        return drop("the player's own forms input (the button, the strip, a pick)");
+    }
+    if (seen.form_on) {
+        return drop("a form is on (a possession or another start)");
+    }
+    if (w.downed) {
+        return drop("Link is downed", NoStart::downed);
+    }
+    if (w.dying) {
+        return drop("Link's lethal loss is owed", NoStart::dead);
+    }
+    if (w.link_life && *w.link_life <= 0) {
+        return drop("Link's life is 0", NoStart::dead);
+    }
+    // The load itself: waited (its life is read once he is found, a frame or two later).
+    if (!seen.reading) {
+        return wait("no reading (a load)", true);
+    }
+    if (!seen.link_known) {
+        return wait("Link not found yet", true);
+    }
+    if (!w.link_life) {
+        return wait("Link's life not read yet", true);
+    }
+    const NoStart n = CanStart(w);
+    switch (n) {
+    case NoStart::none: return KeepVerdictOut{KeepWait::start, {}, false, n};
+    case NoStart::switch_off:
+    case NoStart::not_in_pack:
+    case NoStart::not_killed:
+    case NoStart::adult:
+    case NoStart::dead:
+    case NoStart::downed:
+    case NoStart::pack_held: return drop(NoStartName(n), n);
+    case NoStart::event:
+    case NoStart::menu:
+    case NoStart::in_air:
+    case NoStart::carrying:
+    case NoStart::carried:
+    case NoStart::held:
+    case NoStart::stunned: return wait(NoStartName(n), false, n);
+    }
+    return drop(NoStartName(n), n);
+}
+
+Keep::Out Keep::Drop(std::string_view why, NoStart no_start) {
+    Clear();
+    Out out;
+    out.dropped = true;
+    out.why = why;
+    out.no_start = no_start;
+    return out;
+}
+
+Keep::Out Keep::Ended(Leave left, bool possession, std::size_t kind, bool reading, std::uint64_t now_ms) {
+    const bool tried = state_ == State::started;
+    const Again again = AgainFor(left, possession, false);
+    if (again != Again::on_arrival && again != Again::if_load) {
+        // (Phase 1: only a load owes the kind again. A re-taken form that ends before it is live is one try.)
+        if (tried) {
+            return Drop("one try: the re-taken form ended before it was live");
+        }
+        Clear();
+        return {};
+    }
+    Clear();
+    kind_ = kind;
+    reason_ = left;
+    since_ms_ = now_ms;
+    last_reading_ms_ = now_ms;
+    if (again == Again::if_load && reading) {
+        state_ = State::pending;  // (owed only if no reading follows within kGoneLoadMs)
+        return {};
+    }
+    state_ = State::owed;
+    hide_ = true;
+    Out out;
+    out.owed = true;
+    return out;
+}
+
+Keep::Out Keep::Step(const StartWorld& w, const KeepSeen& seen, std::uint64_t now_ms) {
+    Out out;
+    if (state_ == State::idle) {
+        return out;
+    }
+    ++frames_;
+    const KeepVerdictOut v = KeepVerdict(w, seen);
+    if (state_ == State::pending) {
+        if (seen.in_game && !seen.reading) {
+            state_ = State::owed;  // (a load followed the end: as a scene change)
+            hide_ = true;
+            last_reading_ms_ = now_ms;
+            out.owed = true;
+        } else if (v.verdict == KeepWait::drop) {
+            return Drop(v.why, v.no_start);
+        } else if (now_ms - since_ms_ >= kGoneLoadMs) {
+            return Drop("no load followed the end");
+        } else {
+            return out;
+        }
+    }
+    if (state_ == State::started) {
+        if (!seen.in_game || seen.player_input) {
+            return Drop(!seen.in_game ? "the title (no game)" : "the player's own forms input (the button, the strip, a pick)");
+        }
+        if (!seen.form_on) {
+            return Drop("the re-take was refused");
+        }
+        if (seen.form_live) {
+            Out taken;
+            taken.taken = true;
+            taken.found_after = found_after_;
+            taken.hidden_frames = hidden_frames_;
+            taken.live_after_ms = now_ms - since_ms_;
+            Clear();
+            return taken;
+        }
+        if (hide_ && found_ && now_ms - found_ms_ > kHideMostMs) {
+            hide_ = false;
+        }
+        if (Hide()) {
+            ++hidden_frames_;
+        }
+        return out;
+    }
+    // owed
+    if (seen.reading) {
+        last_reading_ms_ = now_ms;
+    } else if (now_ms - last_reading_ms_ >= kLoadMostMs) {
+        return Drop("no reading for 60 s");
+    }
+    if (v.verdict == KeepWait::drop) {
+        Out d = Drop(v.why, v.no_start);
+        d.owed = out.owed;
+        return d;
+    }
+    if (!found_ && seen.reading && seen.link_known) {
+        found_ = true;
+        found_ms_ = now_ms;
+        found_after_ = frames_;
+    }
+    if (hide_ && found_ && now_ms - found_ms_ > kHideMostMs) {
+        hide_ = false;  // (3 s at most after he was found: Link shown, the kind stays owed)
+    }
+    if (v.verdict == KeepWait::wait) {
+        settle_ = 0;
+        if (!v.load) {
+            hide_ = false;  // (an event, a menu, ...: Link shown at once, the kind stays owed)
+        }
+    } else if (++settle_ >= kArriveSettle) {
+        out.start = true;
+        state_ = State::started;
+        since_ms_ = now_ms;
+    }
+    if (found_ && Hide()) {
+        ++hidden_frames_;
+    }
+    return out;
+}
+
 bool NoHit::Marked(std::uint64_t body, std::uint32_t before) {
     if (!Ours(body)) {
         ours_.push_back(body);
