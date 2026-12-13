@@ -108,5 +108,28 @@ class ReadRuleTest(unittest.TestCase):
         self.assertIsNone(p.hop_costs)
 
 
+class WelcomeTest(unittest.TestCase):
+    W = "[  2.0] Core <Info> coop: welcomed as player {} on {}"
+
+    def test_welcome_starts_a_connection_without_a_closing_line(self):
+        # the game lost the link without a closing line (crash, killed): the welcome still starts a new connection
+        lines = [net(999, {}), net(40, {}), self.W.format(2, "a:1"), net(888, {}), net(42, {})]
+        self.assertEqual([k.round_trip for k in net_hop.kept_lines(lines)], [40, 42])
+
+    def test_bare_path_takes_the_welcome_number(self):
+        seen = net_hop.welcomes([self.W.format(3, "a:1"), self.W.format(3, "a:1")])
+        self.assertEqual(net_hop.log_key("x.log", "x.log", seen), ("P3", ""))
+
+    def test_two_sessions_flagged(self):
+        seen = net_hop.welcomes([self.W.format(2, "a:1"), self.W.format(4, "b:2")])
+        key, note = net_hop.log_key("x.log", "x.log", seen)
+        self.assertEqual(key, "x.log")
+        self.assertIn("more than one session", note)
+
+    def test_given_number_disagrees(self):
+        _, note = net_hop.log_key("P2", "g.log", net_hop.welcomes([self.W.format(3, "a:1")]))
+        self.assertIn("welcomed as player 3", note)
+
+
 if __name__ == "__main__":
     unittest.main()
