@@ -4,10 +4,14 @@
 The coverage test reads build.yml's python-tools job line by line (no YAML module in CI's install) and proves every
 python / powershell command it runs is a step of the list, with the same OS and file conditions: the list and the
 workflow name the same tests, so green locally is green in CI. Standard library only."""
+import contextlib
+import io
 import os
 import re
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -213,6 +217,19 @@ class AutoJobs(unittest.TestCase):
         self.assertEqual(limited(16), (16, 16))
         self.assertEqual(limited(16, COOP_XDIST_MAX="8", PYTEST_XDIST_AUTO_NUM_WORKERS="8"), (8, 8))
         self.assertEqual(limited(3, COOP_XDIST_MAX="8", PYTEST_XDIST_AUTO_NUM_WORKERS="junk"), (3, 3))
+
+    def test_explicit_jobs_limits_the_workers_too(self):
+        seen = []
+
+        def fake(step, timeout):
+            seen.append((os.environ.get("COOP_XDIST_MAX"), os.environ.get("PYTEST_XDIST_AUTO_NUM_WORKERS")))
+            return step, "PASS", 0.0, ""
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ), mock.patch.object(
+                pytools, "run_step", fake), contextlib.redirect_stdout(io.StringIO()):
+            os.environ.pop("COOP_XDIST_MAX", None)
+            os.environ.pop("PYTEST_XDIST_AUTO_NUM_WORKERS", None)
+            pytools.main(["--jobs", "2", "--only", "pytools_selftest", "--times", os.path.join(tmp, "t.json")])
+        self.assertEqual(set(seen), {("2", "2")})
 
     def test_why_names_the_numbers(self):
         self.assertEqual(pytools.auto_jobs((12.34, "free commit"), 32)[1],
