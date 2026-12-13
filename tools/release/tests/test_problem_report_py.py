@@ -283,6 +283,49 @@ class Masking(unittest.TestCase):
             log.write_text(lock % ("held", 149) + "\n", encoding="utf-8")
             self.assertEqual(pr.read_run(str(log), pr.Mask(), USER, PC, [])[1], {})
 
+    def test_crash_context(self):
+        lines = ["[hos host] coop: menu: step %d end" % i for i in range(1, 41)] + [
+            "[hos host] coop: host: player 2 joined: Mido", "[hos host] fs: not a coop line",
+            "[hos host] coop: pause tab: back to the title with Mido at 203.0.113.9:27510",
+            "[hos host] CRASH: exception 0xc0000005 (read 0x150) at longshot.exe+0x1a2b3c",
+            "[hos host] coop: menu: after the crash"]
+        with tempfile.TemporaryDirectory() as d:
+            logs = []
+            for n in (1, 2):
+                log = Path(d) / ("longshot_log.%d.txt" % n)
+                log.write_text("\n".join(["[hos host] run_id: %032d" % n] + lines) + "\n", encoding="utf-8")
+                logs.append(str(log))
+            state = pr.read_report_state(Path(d) / "state.json")
+            tails = []
+            text = pr.new_report(logs[:1], state, Path(d), "", USER, PC, None, None, tails)[2]
+            self.assertEqual(text.count("Before the crash"), 1)
+            self.assertEqual(len([t for t in tails if t.startswith("  ")]), 30)
+            self.assertIn("step 13 end", text)
+            self.assertNotIn("step 12 end", text)
+            self.assertIn("back to the title with <name> at <public-1>", text)
+            for absent in ("Mido", "203.0.113", "after the crash", "not a coop line"):
+                self.assertNotIn(absent, text, absent)
+            again = []   # a crash seen before: no report, the lines kept for the record
+            self.assertIsNone(pr.new_report(logs[1:], state, Path(d), "", USER, PC, None, None, again))
+            self.assertEqual(len(again), 32)
+
+    def test_crash_context_short_and_no_log(self):
+        with tempfile.TemporaryDirectory() as d:
+            state = pr.read_report_state(Path(d) / "state.json")
+            tails = []
+            self.assertIsNone(pr.new_report([str(Path(d) / "missing.txt")], state, Path(d), "", USER, PC, None, None, tails))
+            self.assertEqual(tails, [])
+            bare = Path(d) / "bare.txt"   # (a crash with no coop: line before it: no heading)
+            bare.write_text("[hos host] CRASH: exception 0xc0000005\n", encoding="utf-8")
+            self.assertNotIn("Before the crash",
+                             pr.new_report([str(bare)], state, Path(d), "", USER, PC, None, None, tails)[2])
+            short = Path(d) / "short.txt"   # (the LAN host's name is on this line only)
+            short.write_text("[hos host] coop: multiplayer tab: join_lan: joining Saria's game on this network (5 ms after "
+                             "the start)\n[hos host] CRASH: exception 0x80000003\n", encoding="utf-8")
+            pr.new_report([str(short)], state, Path(d), "", USER, PC, None, None, tails)
+            self.assertEqual(len(tails), 3)
+            self.assertIn("joining <name>'s game", tails[2])
+
     def test_crash_line_uncut_0142(self):
         frames = " ".join("longshot-game+0x%x" % (0x1000 + i * 16) for i in range(60))[:900]
         crash = "[hos host] CRASH: host backtrace: " + frames
@@ -452,6 +495,19 @@ class Kit(unittest.TestCase):
         self.assertRegex(s["install"], r"^[0-9a-f]{32}$")
         self.assertEqual(pr.read_send_state(self.kit.send_state)["install"], s["install"])
         self.assertEqual(pr.read_report_state(self.kit.report_state)["choice"], "on")
+
+    def test_crash_context_goes_with_the_record(self):
+        pr.set_choice(self.kit, True)
+        lines = ["[hos host] coop: native ui: scene load began",
+                 "[hos host] CRASH: exception 0xc0000005 (read 0x150) at longshot.exe+0x1a2b3c"]
+        self.add([self.log("longshot_log.1.txt", "1" * 32, lines)])
+        (self.game / "bug-reports" / "pending" / "crash-20261121T191000Z.txt").write_text("Exception\n")
+        z = self.add([self.log("longshot_log.2.txt", "2" * 32, lines)])
+        text = zip_text(z)["problem-report.txt"]
+        self.assertIn("1 crash record", text)
+        self.assertIn("Before the crash", text)
+        self.assertIn("scene load began", text)
+        self.assertEqual(pr.check_zip(z, USER, PC), "")
 
     def test_report_masked_once(self):
         pr.set_choice(self.kit, True)
