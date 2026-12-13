@@ -45,6 +45,15 @@ TEST_CASE("heroes villains mode: off outside a session, staged until started, gu
     CHECK_FALSE(m::InForce().on);
     started(4);
     CHECK(m::InForce() == host);
+    // A rejoin (CoopModShare: disconnected -> OnLeft, reconnected -> OnWelcomed): the admit's HV_SETUP and the host's
+    // MOD_SETTINGS come again and are taken, so the mode runs for the rejoiner as for the rest.
+    m::OnLeft();
+    CHECK_FALSE(m::InForce().on);
+    m::OnWelcomed(false);
+    started(4);
+    m::OnHostSettings(proto::hv_setting_entries(host));
+    CHECK(m::Stage() == proto::HvStage::started);
+    CHECK(m::InForce() == host);
     m::OnHosting();  // the host left: we keep what the session had until we change it
     CHECK(m::InForce() == host);
     CHECK(m::Choice() == host);

@@ -5228,8 +5228,8 @@ void Session::tick(std::uint64_t now_us, std::uint64_t stood_still_us, std::size
   if (stood_still_us >= kStoodStillUs) forgive_stood_still(now_us, stood_still_us, transport_kept);
   run_deferred(now_us);  // reliable messages that waited for their sender's rate
   run_held_mod_data(now_us);  // MOD_DATA changes that waited for their sender's budget
-  hv_send(hv_.tick(now_us));
-  if (hv_pending_ && now_us - hv_told_us_ >= kHvPreflightGapUs) hv_recheck(now_us);   // Heroes vs Villains: a round's clock
+  hv_send(hv_.tick(now_us));   // Heroes vs Villains: a round's clock
+  if (hv_pending_ && now_us - hv_told_us_ >= kHvPreflightGapUs) hv_recheck(now_us);   // a held preflight (<= 1/s)
   ledger_close(now_us);       // bsc-scenes-ledger: fights whose death's wait is over
   // Scenes kept for a dropped player's rejoin whose window is over.
   for (auto it = drop_kept_.begin(); it != drop_kept_.end();) {
