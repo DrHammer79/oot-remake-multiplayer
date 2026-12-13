@@ -4069,36 +4069,135 @@ function Move-KitFolder([string]$From, [string]$To) {
     return $true
 }
 
+# fix-merge-pack-gone-0143 (row 1098, v0.14.2 with a seed on: "could not be merged with the puppet pack's rows ([Errno 2]
+# ...mods\coop-puppet\romfs\RSDB\...)", then "no puppet pack at <profile>/mods/coop-puppet"): the game's own start merge
+# (coop_start_merge_module.cpp -> merge_tables.py, every table read from the pack in place) and the kit's pack swaps
+# (Install-SquadalaPackNew, Restore-KitPuppetPack, make-puppet-pack) were kept apart only by Test-SquadalaGameRunning,
+# which sees a longshot-game process and nothing else: a merge has no file of the pack open between its reads, so a
+# rename from another window went through mid-merge. Now the swap takes the SAME lock the merge holds from its first
+# read to its last (merge_tables.py merge_lock: byte 0 of <temp>\coop-merge-<FNV-1a 64 of the mods folder's real path,
+# lower case>.lock, held by the operating system for the process): no swap during a merge, no merge during a swap.
+# The mods folder a pack folder sits in (<profile>\mods for Longshot 4; mods\contents\<title>\coop-puppet for v3).
+function Get-KitModsRootOf([string]$Mod) {
+    $d = $Mod.TrimEnd('\')
+    while ($d) {
+        if ((Split-Path -Leaf $d) -ieq 'mods') { return $d }
+        $up = Split-Path -Parent $d
+        if (-not $up -or $up -eq $d) { break }
+        $d = $up
+    }
+    return (Split-Path -Parent $Mod)
+}
+
+# A path with its junctions and links followed, as Python's os.path.realpath gives it (merge_lock's key).
+function Resolve-KitRealPath([string]$Path) {
+    $full = [System.IO.Path]::GetFullPath($Path).TrimEnd('\')
+    $parts = $full -split '\\'
+    $cur = $parts[0]
+    for ($i = 1; $i -lt $parts.Count; $i++) {
+        if (-not $parts[$i]) { continue }
+        $cur = "$cur\$($parts[$i])"
+        try {
+            $it = Get-Item -LiteralPath $cur -Force -ErrorAction Stop
+            if ($it.LinkType -and $it.Target) {
+                $t = "$(@($it.Target)[0])" -replace '^\\\\\?\\', ''
+                if (-not [System.IO.Path]::IsPathRooted($t)) { $t = Join-Path (Split-Path -Parent $cur) $t }
+                $cur = [System.IO.Path]::GetFullPath($t).TrimEnd('\')
+            }
+        } catch { }
+    }
+    return $cur
+}
+
+# merge_tables.py merge_lock's file for the mods folder $ModsRoot (tempfile.gettempdir: TMPDIR, TEMP, TMP).
+function Get-KitMergeLockPath([string]$ModsRoot) {
+    $key = (Resolve-KitRealPath $ModsRoot).Replace('/', '\').ToLowerInvariant()
+    $h = [System.Numerics.BigInteger]::Parse('14695981039346656037')
+    $prime = [System.Numerics.BigInteger]::Parse('1099511628211')
+    $wrap = [System.Numerics.BigInteger]::Pow(2, 64)
+    foreach ($b in [System.Text.Encoding]::UTF8.GetBytes($key)) {
+        $low = [int]($h % 256)
+        $h = (($h - $low + ($low -bxor $b)) * $prime) % $wrap
+    }
+    $tmp = ''
+    foreach ($v in @($env:TMPDIR, $env:TEMP, $env:TMP)) { if ($v) { $tmp = $v; break } }
+    if (-not $tmp) { $tmp = [System.IO.Path]::GetTempPath() }
+    return (Join-Path $tmp ('coop-merge-{0:x16}.lock' -f [uint64]::Parse($h.ToString())))
+}
+
+# Takes merge_lock's lock for $ModsRoot, waiting up to $WaitMs for a merge that holds it. The held lock (give it to
+# Exit-KitModsMergeLock), 'none' when no lock file can be made here (the caller goes on, as merge_lock's False), or $null
+# when a merge still held it.
+function Enter-KitModsMergeLock([string]$ModsRoot, [int]$WaitMs = 0) {
+    try { $fs = [System.IO.File]::Open((Get-KitMergeLockPath $ModsRoot), 'OpenOrCreate', 'ReadWrite', 'ReadWrite') } catch { return 'none' }
+    $until = [DateTime]::UtcNow.AddMilliseconds($WaitMs)
+    while ($true) {
+        try { $fs.Lock(0, 1); return $fs } catch { }
+        if ([DateTime]::UtcNow -ge $until) { $fs.Dispose(); return $null }
+        Start-Sleep -Milliseconds 200
+    }
+}
+function Exit-KitModsMergeLock($Lock) {
+    if ($Lock -isnot [System.IO.FileStream]) { return }
+    try { $Lock.Unlock(0, 1) } catch { }
+    $Lock.Dispose()
+}
+
 # $From (a whole pack) takes the place of the pack in $Mod by renames only: the one there is renamed aside first
 # (_<leaf>.old beside it; a file in it held open, a game reading it -> that rename fails whole and nothing changed), $From
 # goes in, and only then the one aside is kept (Save-KitPuppetPack, for its Character Select set) or removed. $From not
 # going in -> the one aside is renamed back. (Was: Save-KitPuppetPack + Remove-KitFolderRetry on the pack in place, which a
 # held file left half-deleted: review longshot4-install-i6 re-review 0da3a2dfe.) $true when $From is in place.
-function Switch-KitPuppetPack([string]$Kit, [string]$Mod, [string]$From, [string]$KeepRoot = '') {
-    $aside = Join-Path (Split-Path -Parent $Mod) ('_{0}.old' -f (Split-Path -Leaf $Mod))
-    if (Test-Path -LiteralPath $aside) {
-        Remove-Item -LiteralPath $aside -Recurse -Force -ErrorAction SilentlyContinue
-        if (Test-Path -LiteralPath $aside) { return $false }
-    }
-    $had = Test-Path -LiteralPath $Mod
-    if ($had) { try { [System.IO.Directory]::Move($Mod, $aside) } catch { return $false } }
-    if (-not (Move-KitFolder $From $Mod)) {
-        if ($had) { try { [System.IO.Directory]::Move($aside, $Mod) } catch { } }
-        return $false
-    }
-    if ($had) {
-        [void](Save-KitPuppetPack $Kit $aside 2 $KeepRoot)
-        if (Test-Path -LiteralPath $aside) { Remove-Item -LiteralPath $aside -Recurse -Force -ErrorAction SilentlyContinue }
-    }
-    return $true
+# fix-merge-pack-gone-0143: only while holding the start merge's lock (a game merging now: $false,
+# $script:KitPackSwitchMerging); the put-back is tried again for 30 s, so a swap that cannot finish never leaves neither
+# pack. $Accept: asked once $From is in place (it reads it where the game would); $false -> $From goes back where it came
+# from and the pack before back in (no pack lost; $script:KitPackSwitchRejected).
+$script:KitPackSwitchMerging = $false
+$script:KitPackSwitchRejected = $false
+function Switch-KitPuppetPack([string]$Kit, [string]$Mod, [string]$From, [string]$KeepRoot = '', [scriptblock]$Accept = $null) {
+    $script:KitPackSwitchMerging = $false
+    $script:KitPackSwitchRejected = $false
+    $lock = Enter-KitModsMergeLock (Get-KitModsRootOf $Mod)
+    if (-not $lock) { $script:KitPackSwitchMerging = $true; return $false }
+    try {
+        $aside = Join-Path (Split-Path -Parent $Mod) ('_{0}.old' -f (Split-Path -Leaf $Mod))
+        if (Test-Path -LiteralPath $aside) {
+            Remove-Item -LiteralPath $aside -Recurse -Force -ErrorAction SilentlyContinue
+            if (Test-Path -LiteralPath $aside) { return $false }
+        }
+        $had = Test-Path -LiteralPath $Mod
+        if ($had) { try { [System.IO.Directory]::Move($Mod, $aside) } catch { return $false } }
+        $in = Move-KitFolder $From $Mod
+        if ($in -and $Accept -and -not (& $Accept)) {
+            $script:KitPackSwitchRejected = $true
+            if (Move-KitFolderRetry $Mod $From 30) { Remove-Item -LiteralPath $Mod -Recurse -Force -ErrorAction SilentlyContinue }
+            $in = $false
+        }
+        if (-not $in) {
+            if ($had) { [void](Move-KitFolderRetry $aside $Mod 30) }
+            return $false
+        }
+        if ($had) {
+            [void](Save-KitPuppetPack $Kit $aside 2 $KeepRoot -NoLock)
+            if (Test-Path -LiteralPath $aside) { Remove-Item -LiteralPath $aside -Recurse -Force -ErrorAction SilentlyContinue }
+        }
+        return $true
+    } finally { Exit-KitModsMergeLock $lock }
 }
 
 # Keeps the pack in $Mod (its coop_puppet.json says what it was made for) before it is made again: moved out, so $Mod is
 # gone afterwards. Only a whole pack (Get-KitPuppetPackGaps finds nothing missing). Returns its keep folder, or ''.
 # $KeepRoot: where the kept packs go ('' = the kit's, Get-KitPackKeepRoot; Longshot 4: <Squadala home>\pack\variants).
-function Save-KitPuppetPack([string]$Kit, [string]$Mod, [int]$Keep = 2, [string]$KeepRoot = '') {
+# fix-merge-pack-gone-0143: the pack in place moves out only under the start merge's lock (Switch-KitPuppetPack; -NoLock:
+# its own folder set aside, already under it): a game merging now keeps it, '' (not kept).
+function Save-KitPuppetPack([string]$Kit, [string]$Mod, [int]$Keep = 2, [string]$KeepRoot = '', [switch]$NoLock) {
     $manifest = Join-Path $Mod 'coop_puppet.json'
     if (-not (Test-Path -LiteralPath $manifest)) { return '' }
+    if (-not $NoLock) {
+        $lock = Enter-KitModsMergeLock (Get-KitModsRootOf $Mod)
+        if (-not $lock) { return '' }
+        try { return (Save-KitPuppetPack $Kit $Mod $Keep $KeepRoot -NoLock) } finally { Exit-KitModsMergeLock $lock }
+    }
     try { $json = [System.IO.File]::ReadAllText($manifest) | ConvertFrom-Json -ErrorAction Stop } catch { return '' }
     if (-not $json.tool_sha256 -or $json.sound -ne $true -or @(Get-KitPuppetPackGaps $manifest $json).Count) { return '' }
     $text = Get-KitPackKeepText $json.tool_sha256 (Get-KitPackCharactersKey $json) (Get-KitPackNativeTab $json)
@@ -4146,15 +4245,16 @@ function Restore-KitPuppetPack([string]$Kit, [string]$Mod, [string]$ToolDir, [st
     $key = Join-Path $dir 'key.txt'
     $keyText = [System.IO.File]::ReadAllText($key)
     Remove-Item -LiteralPath $key -Force -ErrorAction SilentlyContinue
-    if (-not (Switch-KitPuppetPack $Kit $Mod (Join-Path $dir 'coop-puppet') $KeepRoot)) {
-        if (Test-Path -LiteralPath (Join-Path $dir 'coop-puppet\coop_puppet.json')) { [System.IO.File]::WriteAllText($key, $keyText) }
+    # (fix-merge-pack-gone-0143: the kept pack is checked where the game reads it, inside the swap; one that falls short
+    # goes back out and the pack before stays in place. Was: switched in, then the pack in mods deleted, so the start, and
+    # a game merging beside it, had no pack at all until a make ended.)
+    $accept = { -not (Get-PuppetPackHint $manifest $ToolDir) }.GetNewClosure()
+    if (-not (Switch-KitPuppetPack $Kit $Mod (Join-Path $dir 'coop-puppet') $KeepRoot $accept)) {
+        if ($script:KitPackSwitchRejected) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+        elseif (Test-Path -LiteralPath (Join-Path $dir 'coop-puppet\coop_puppet.json')) { [System.IO.File]::WriteAllText($key, $keyText) }
         return ''
     }
     Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
-    if (Get-PuppetPackHint $manifest $ToolDir) {
-        Remove-Item -LiteralPath $Mod -Recurse -Force -ErrorAction SilentlyContinue
-        return ''
-    }
     $now = [DateTime]::UtcNow
     Get-ChildItem -LiteralPath (Join-Path $Mod 'romfs\System\Resource') -File -Filter '*.rsizetable.zs' -ErrorAction SilentlyContinue |
         ForEach-Object { try { $_.LastWriteTimeUtc = $now } catch { } }

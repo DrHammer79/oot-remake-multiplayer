@@ -1337,6 +1337,28 @@ class MergeRowsBetweenModsTest(MergeRowsTest):
         mt.undo(self.mods, self.say)
         self.assertEqual(read(self.path(self.HAND, "romfs", "RSDB", AI)), seed)
 
+    def test_a_pack_taken_away_during_the_merge_keeps_the_other_mods_rows_and_says_so(self):
+        """fix-merge-pack-gone-0143 (row 1098): the pack's folder left mods between the plan and the merge (a swap of
+        another window, before the kit's swaps took merge_lock): the table fails for the pack's rows, says the folder went
+        away, and the Character Select mod's rows still reach the winner (they were lost with the pack's)."""
+        from unittest import mock
+        self.both_mods()
+        self.put_rows(PACK, self.pack_rows())
+        real = mt.merge_rows_one
+
+        def gone(root, codec, fname, win_name, win_path, pack_path, *rest):
+            if pack_path and os.path.isdir(self.path(PACK)):
+                shutil.rmtree(self.path(PACK))
+            return real(root, codec, fname, win_name, win_path, pack_path, *rest)
+
+        with mock.patch.object(mt, "merge_rows_one", gone):
+            failed, _ = mt.merge_rows(self.mods, self.romfs, self.say)
+        self.assertEqual(failed, 1)
+        self.assertTrue(any("could not be merged with the puppet pack's rows" in line for line in self.lines), self.lines)
+        self.assertTrue(any("went away during this merge" in line for line in self.lines), self.lines)
+        self.assertEqual(self.heaps(self.HAND), {"Npc_Mido": 1, "Player_Child": 22, "Rando_Item": 5})
+        self.assertFalse(os.path.exists(self.path(self.HAND, mt.ROWS_MARK)))   # (no pack rows: the module keeps no mark)
+
     def test_the_screens_table_has_no_row_id_its_rows_are_keyed_by_name(self):
         """The pack's Title_00 (Common added to its archives) and its CoopMenu_00 row, Character Select's CharacterMenu_00
         row: all in the winner's UIScreen table, in the game's order then added rows, the winner's own rows kept."""
@@ -3762,6 +3784,52 @@ class OtherActorsTest(unittest.TestCase):
         pack_in = [l for l in seed_stamp.split(b"\n") if l.startswith(b"in contents/")]
         self.assertEqual(len(pack_in), 1)
         self.assertIn(pack_in[0], read(self.path("randomizer-1", mt.KEEP_DIR, mt.STAMP)).split(b"\n"))
+
+    def test_our_seeds_table_does_not_change_the_fit_or_its_key(self):
+        # fix-rando-players-0142: a seed made again beside the raised pack table holds the raise; read as one of the
+        # tables, it made the fit empty and the pack's table flip back at the next start (the seed stale again).
+        self.put_game()
+        self.put_table(PACK, {1: 100}, {self.PUPPET: 77})
+        self.put_seed("zz_OOTRR-CUSTOM")
+        self.put_table("randomizer-1", {1: 100})
+        self.mark_ours("randomizer-1")
+        order = [("zz_OOTRR-CUSTOM", self.path("zz_OOTRR-CUSTOM")), ("randomizer-1", self.path("randomizer-1")),
+                 (PACK, self.path(PACK))]
+        codec = mt.Codec(self.romfs)
+        cache = os.path.join(self.mods, mt.OTHER_ACTORS_FILE)
+        fit = mt.other_actor_fit(self.mods, self.romfs, order, codec, self.say)
+        self.assertEqual(fit, {NAME: {self.RANDO_AP: self.need()}})
+        key = read(cache).split(b"\n")[1]
+        # The seed made again with the raised entry: the same fit, the same key (from the cache, nothing scanned).
+        self.put_table("randomizer-1", {1: 100, rstb.Rstb.crc(self.RANDO_AP): self.need()})
+        os.remove(cache)
+        self.assertEqual(mt.other_actor_fit(self.mods, self.romfs, order, codec, self.say), fit)
+        self.assertEqual(read(cache).split(b"\n")[1], key)
+
+    def test_the_pack_that_wins_writes_the_same_table_after_a_seed_refresh(self):
+        # fix-rando-players-0142 (owner's rc-0141-3 home: Character Select, the seed, then the pack last): two merges
+        # with the seed made again between them write the same pack table (it was 28 then 25 entries made larger).
+        self.put_game()
+        self.put_table(PACK, {1: 100}, {self.PUPPET: 77})
+        self.put_seed("zz_OOTRR-CUSTOM")
+        self.put_table("randomizer-1", {1: 100})
+        self.mark_ours("randomizer-1")
+        order = [("zz_OOTRR-CUSTOM", self.path("zz_OOTRR-CUSTOM")), ("randomizer-1", self.path("randomizer-1")),
+                 (PACK, self.path(PACK))]
+        real = mt.load_order
+        mt.load_order = lambda root: list(order)
+        try:
+            self.assertEqual(self.run_merge(), 0)
+            first = read(self.path(PACK, "romfs", "System", "Resource", NAME))
+            self.assertEqual(self.table(PACK).get(self.RANDO_AP), self.need())
+            # The seed made again beside the pack's table as the game reads it now (the raised entry in it).
+            self.put_table("randomizer-1", {1: 100, rstb.Rstb.crc(self.RANDO_AP): self.need()})
+            self.assertEqual(self.run_merge(), 0)
+            self.assertEqual(read(self.path(PACK, "romfs", "System", "Resource", NAME)), first)
+            self.assertEqual(self.run_merge(), 0)
+            self.assertEqual(read(self.path(PACK, "romfs", "System", "Resource", NAME)), first)
+        finally:
+            mt.load_order = real
 
     def test_a_broken_pack_is_left_out_and_the_start_goes_on(self):
         # (review-504 s9: a SARC cut short inside a valid zstd frame raised struct.error out of the start)

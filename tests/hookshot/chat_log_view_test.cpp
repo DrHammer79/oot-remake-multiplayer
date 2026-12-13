@@ -563,6 +563,8 @@ TEST_CASE("chat log P4: the corner's place title is found on any screen, shows b
     const std::uint64_t small = g.Pane(kLocLayout, "N_Small_00");
     g.Put(small + hud::kPaneFlags, std::uint32_t{1});
     g.Put(small + hud::kPaneDrawnAlpha, 1.0f);
+    g.Put(small + hud::kPaneOwnAlpha, 1.0f);
+    g.Put(kLoc + ui::addr::kScreenState, std::uint8_t{2});
     CHECK_FALSE(log.CornerBusy(g, 1500, &said));   // (not looked for yet)
     CHECK(log.CornerBusy(g, 1000 + cl::Corner::kLookMs, &said));
     const auto has = [&](const char* s) {
@@ -579,6 +581,81 @@ TEST_CASE("chat log P4: the corner's place title is found on any screen, shows b
     g.Put(small + hud::kPaneDrawnAlpha, 1.0f);
     g.Put(small + hud::kPaneFlags, std::uint32_t{0});   // (hidden by its visible bit)
     CHECK_FALSE(log.CornerBusy(g, 3200, &said));
+    ui::SetChatLogMark(0);
+}
+
+namespace {
+// Location_00 with its N_Small_00 found and showing (state 2, visible, own 1, drawn 1) at 1000; the pane back.
+std::uint64_t CornerShowing(FakeGame& g, cl::Log& log, std::vector<std::string>& said) {
+    constexpr std::uint64_t kLoc = 0x93200000, kLocLayout = 0x94200000;
+    g.Put(kLoc, std::uint64_t{0x84000000});
+    g.Put(kLoc + ui::addr::kScreenLayout, kLocLayout);
+    g.Put(kLoc + ui::addr::kScreenState, std::uint8_t{2});
+    g.layout_panes[kLocLayout] = {"RootPane", "N_Small_00"};
+    g.Put(kManager + ui::addr::kUiCount, std::uint32_t{3});
+    g.Put(kScreens + 16, kLoc);
+    const std::uint64_t small = g.Pane(kLocLayout, "N_Small_00");
+    g.Put(small + hud::kPaneFlags, std::uint32_t{1});
+    g.Put(small + hud::kPaneDrawnAlpha, 1.0f);
+    g.Put(small + hud::kPaneOwnAlpha, 1.0f);
+    CHECK(log.CornerBusy(g, 1000, &said));
+    return small;
+}
+bool Said(const std::vector<std::string>& said, const char* s) {
+    for (const auto& l : said) {
+        if (l.find(s) != std::string::npos) return true;
+    }
+    return false;
+}
+}  // namespace
+
+TEST_CASE("chat log P4: a stale drawn alpha (bit 3, own 0, +0x78 still 1) is not shown") {
+    FakeGame g;
+    ui::SetChatLogMark(MarkIn(g));
+    cl::Log log;
+    std::vector<std::string> said;
+    const std::uint64_t small = CornerShowing(g, log, said);
+    g.Put(small + hud::kPaneFlags, std::uint32_t{1u | hud::kOwnAlphaUsed});
+    CHECK(log.CornerBusy(g, 1100, &said));        // (bit 3, own 1: drawn as +0x78)
+    g.Put(small + hud::kPaneOwnAlpha, 0.0f);      // (the title hid: own 0, +0x78 left at 1 by the last calc)
+    CHECK_FALSE(log.CornerBusy(g, 1200, &said));
+    CHECK(Said(said, "N_Small_00 not shown (screen state 2"));
+    g.Put(small + hud::kPaneFlags, std::uint32_t{1});   // (no bit 3: drawn x own = 0)
+    CHECK_FALSE(log.CornerBusy(g, 1300, &said));
+    ui::SetChatLogMark(0);
+}
+
+TEST_CASE("chat log P4: the corner's screen closed (state 0) is not shown, whatever its pane says") {
+    FakeGame g;
+    ui::SetChatLogMark(MarkIn(g));
+    cl::Log log;
+    std::vector<std::string> said;
+    CornerShowing(g, log, said);
+    g.Put(std::uint64_t{0x93200000} + ui::addr::kScreenState, std::uint8_t{0});
+    CHECK_FALSE(log.CornerBusy(g, 1100, &said));
+    CHECK(Said(said, "N_Small_00 not shown (screen state 0"));
+    g.Put(std::uint64_t{0x93200000} + ui::addr::kScreenState, std::uint8_t{3});   // (closing: still drawn)
+    CHECK(log.CornerBusy(g, 1200, &said));
+    ui::SetChatLogMark(0);
+}
+
+TEST_CASE("chat log P4: a pane shown past kYieldMaxMs is ignored until it reads not-shown once") {
+    FakeGame g;
+    ui::SetChatLogMark(MarkIn(g));
+    cl::Log log;
+    std::vector<std::string> said;
+    const std::uint64_t small = CornerShowing(g, log, said);   // (shows from 1000)
+    CHECK(log.CornerBusy(g, 1000 + cl::Corner::kYieldMaxMs - 1, &said));
+    CHECK_FALSE(Said(said, "ignored"));
+    CHECK_FALSE(log.CornerBusy(g, 1000 + cl::Corner::kYieldMaxMs, &said));
+    CHECK(Said(said, "N_Small_00 held too long: ignored"));
+    CHECK_FALSE(log.CornerBusy(g, 20000, &said));   // (still held: still ignored)
+    g.Put(small + hud::kPaneDrawnAlpha, 0.0f);      // (one not-shown read)
+    CHECK_FALSE(log.CornerBusy(g, 20100, &said));
+    g.Put(small + hud::kPaneDrawnAlpha, 1.0f);      // (a new title: counts again, its own 6 s)
+    CHECK(log.CornerBusy(g, 20200, &said));
+    CHECK(log.CornerBusy(g, 20200 + cl::Corner::kYieldMaxMs - 1, &said));
+    CHECK_FALSE(log.CornerBusy(g, 20200 + cl::Corner::kYieldMaxMs, &said));
     ui::SetChatLogMark(0);
 }
 

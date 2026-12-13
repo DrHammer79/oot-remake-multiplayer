@@ -68,6 +68,11 @@ class Masking(unittest.TestCase):
         self.assertFalse(pr.is_problem("[hos host] coop: scene: Lost Woods, entrance 3"))
         self.assertFalse(pr.is_problem("[hos host] coop: guard: crash handler is on"))
         self.assertFalse(pr.is_problem("[hos host] coop: actors: unfailing wrongness"))
+        # (row 1113, patches-v4 0057) the exe's row 502 guard line, its H1/H2 verdict inside the 300-character cut
+        guard = ("[hos GraphicsWorker] nvn: nvnCommandBufferEndRecording with no command buffer (lr 0x8007bc58, 0 more since the last line): answered 0x1c0000a1b2c3d4, "
+                 "row 502 guard; coop: draw slots: H1: the table ran out (taken 9 of 8 a frame set, total 40, most 9, frame set 1 of 2, slot index 0)")
+        self.assertTrue(pr.is_problem(guard))
+        self.assertIn("draw slots: H1: the table ran out", guard[:300])
         self.assertTrue(pr.is_problem("[hos host] CRASH: access violation at 0x1234"))
         self.assertTrue(pr.is_problem("[hos host] Warning: coop: x"))
 
@@ -335,6 +340,16 @@ class Masking(unittest.TestCase):
         self.assertTrue(all(len(l) == 300 for l in out if "refused xxx" in l))
         self.assertIn(short, out)
         self.assertEqual(pr.fingerprint(short), pr.fingerprint(short[:300]))
+
+    def test_merge_and_look_lines_uncut_0143(self):
+        lines = ["[hos host] warning: coop: merge: could not open the pack's table, failed: " + "x" * 900,
+                 "[hos host] warning: coop: look: the look worker's pass failed: " + "y" * 900]
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d) / "longshot_log.txt"
+            log.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            events = pr.read_run(str(log), pr.Mask(), USER, PC, [])[1]
+        self.assertEqual([len(e["line"]) for e in events.values()], [700, 700])
+        self.assertFalse(pr.has_address('guest_memory: x3 0x100002d000 "Talk.buil" 0000'))
 
     def test_crash_record_age_0141(self):
         with tempfile.TemporaryDirectory() as d:
