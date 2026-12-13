@@ -6795,6 +6795,29 @@ TEST_CASE("fix-scene-relay-order-0143: a player who came into the scene within a
   CHECK(messages_to<DungeonEvent>(h, 4).empty());
 }
 
+TEST_CASE("fix-scene-relay-order-0143: a host's save load forgets the kept switches") {
+  ObjectHarness h;
+  h.receive(1, sample_in("DodongoCavern"), kChannelPlayerSamples);
+  h.receive(2, sample_in("DodongoCavern"), kChannelPlayerSamples);
+  h.receive(3, sample_in("DeathMountainTrail"), kChannelPlayerSamples);
+  h.clear();
+  SwitchState s;
+  s.scene = "DodongoCavern";
+  s.name = "Obj_StepSwitch_A_01";
+  s.place = {17.2f, 112.3f, -23.0f};
+  s.plug = 0x1234abcdu;
+  s.on = true;
+  h.receive(2, s, kChannelSession);
+  CHECK(messages_to<SwitchState>(h, 1).size() == 1);
+  h.receive(1, FlagReset{0, {flag(5, 0)}}, kChannelProgress);  // the host loaded a save
+  REQUIRE(h.session.stats().host_resets == 1);
+  h.clear();
+  h.now += 300'000;
+  h.receive(3, sample_in("DodongoCavern"), kChannelPlayerSamples);
+  CHECK(messages_to<SwitchState>(h, 3).empty());
+  CHECK(h.session.stats().scene_relay_replayed == 0);
+}
+
 TEST_CASE("fix-scene-relay-order-0143: a player who came in gets the switch, its sender never its own") {
   ObjectHarness h;
   h.receive(1, sample_in("DodongoCavern"), kChannelPlayerSamples);
