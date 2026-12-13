@@ -5,6 +5,8 @@
 $ErrorActionPreference = 'Stop'
 $scripts = Join-Path (Split-Path -Parent $PSScriptRoot) 'kit\scripts'
 . (Join-Path $scripts 'local-coop.ps1')   # (dot-sources kit-paths.ps1)
+$script:KitGpuMemoryOf = { @() }   # (no card read: this PC's own card never refuses the starts below, fix-local-games-memory-share-0143)
+$script:KitLocalFreeCommitMB = 1048576
 
 $failed = 0
 function Check([bool]$Ok, [string]$What) {
