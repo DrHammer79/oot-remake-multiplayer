@@ -59,6 +59,7 @@ add_executable(coop_tests
   lichii/camera_test.cpp
   lichii/settings_test.cpp
   lichii/puppet_test.cpp
+  lichii/puppet_standin_test.cpp
   lichii/puppet_config_test.cpp
   lichii/manifest_cache_test.cpp
   lichii/background_scan_test.cpp
