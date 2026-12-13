@@ -6,21 +6,22 @@ It is off unless the host turns it on. Points marked **[game]** below can only b
 **Turning it on:** Host a game (or Your game in a session) > Game rules > Game modes > Heroes vs Villains. It cannot be
 on together with Race mode.
 
-**What a player can do:**
+**What a player can do** (the spirit's climbing and text boxes, the hidden Link and the longer kind list are in from
+0.14.3):
 
 - Pick a side with the Your side row on that page or `/side villain` / `/side hero`, unless the host assigns sides.
 - As a Villain, fly as a fairy spirit (X rises, B sinks), take an enemy by running into it, fight the Heroes with the
   enemy's own moves, and leave it with one press of the forms button. Enemy forms does not need to be on.
-- Take five kinds: Stalchild, Moblin, Stalfos, Wolfos and Dinolfos.
+- Take 14 kinds (more than five from 0.14.3): Stalchild, Moblin, Stalfos, Wolfos, White Wolfos, Dinolfos, Torch Slug,
+  ReDead, Gibdo, Dodongo, baby Dodongo, Freezard, and the blue and red Tektite.
+- As a spirit, climb ladders, vines and crawlspaces and close text boxes; picking a side with a Hero in the scene moves
+  nobody.
 - Play free or in rounds (`/round` says the time left or who won), with the host's values on the Game modes pages.
 
 **Open:**
 
-- A spirit cannot climb ladders, vines or crawlspaces yet, and can be stuck behind a text box.
-- After some area loads a Villain's Link can show.
 - A Villain is meant to collect nothing; this is not yet so in every case.
-- Other enemy kinds cannot be taken yet (White Wolfos included).
-- A Villain moved beside a Hero on changing side can make a dungeon load another room.
+- Mini-bosses, bosses, Iron Knuckles, Like Like and the other enemy kinds cannot be taken.
 - The enemy's life is not handed to the form and back, so the Bonus life option does nothing.
 - Malice is counted but cannot be spent: the Malice spawns option raises no enemy.
 - The spirit's boss-door rule is not built.
