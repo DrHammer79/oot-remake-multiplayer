@@ -906,6 +906,17 @@ TEST_CASE("doors: at most kMaxLends keys are lent for one lock") {
     }
     CHECK(lent == static_cast<std::size_t>(WorldSync::kMaxLends));
     CHECK(taken == lent);
+
+    // fix-small-key-edges-0143: away from the lock kLendResetUs, the 9th approach gets a key again (no door
+    // left shut for the rest of the dungeon).
+    for (std::uint64_t end = t + WorldSync::kLendResetUs / kMs + 500; t < end; t += 500) {
+        TempleWalk(w, t, LockAt(), kFar);
+    }
+    std::size_t again = 0;
+    for (int i = 0; i < 20; ++i, t += 100) {
+        again += TempleWalk(w, t, LockAt()).key_lends.size();
+    }
+    CHECK(again == 1);
 }
 
 TEST_CASE("doors: a held lock that goes with no key of ours spent, or with the area, gives nothing back") {
@@ -2345,6 +2356,8 @@ TEST_CASE("world: a small key taken here goes out as a break, one taken elsewher
     REQUIRE(sent.size() == 1);
     CHECK(sent[0].hash == 0x77);
     CHECK(sent[0].scene == kWell);
+    // Kept (fix-small-key-edges-0143): the server keeps it after the scene empties.
+    CHECK(sent[0].flags == proto::world_break::kept);
 
     // Taken elsewhere while ours lies there: deleted on the next walk, no wait.
     WorldSync b;
@@ -2414,6 +2427,66 @@ TEST_CASE("world: both players take the same small key at once: one key goes bac
     WellWalk(d, 1100 * kMs, {});
     d.Receive(KeyBreak(0x77));
     CHECK(WellWalk(d, 1200 * kMs, {}).give_back.empty());
+}
+
+TEST_CASE("world: a lying key taken, the scene emptied, a new entrant: gone there, the count rose once") {
+    // fix-small-key-edges-0143. The taker's break is kept; the server replays a kept break to whoever enters
+    // later, also after the scene was empty (session_test "kept breaks ..."). Shadow Temple: its key has no Bool.
+    const std::string shadow = "ShadowTemple";
+    WorldSync taker;
+    Walk(taker, 1000 * kMs, {Thing(0x100, 0x99, std::nullopt, kKey)}, kLink, 1, shadow);
+    std::vector<proto::WorldBreak> sent;
+    std::size_t back = 0;
+    for (std::uint64_t t = 1100; t <= 2500; t += 100) {
+        const auto out = Walk(taker, t * kMs, {}, kLink, 1, shadow);
+        for (const auto& b : Sent<proto::WorldBreak>(out)) {
+            sent.push_back(b);
+        }
+        back += out.give_back.size();
+    }
+    REQUIRE(sent.size() == 1);
+    CHECK(sent[0].flags == proto::world_break::kept);
+    CHECK(back == 0);  // the taker keeps its +1
+
+    // Later, a game that enters the emptied scene gets the kept break replayed: its key goes, nothing back.
+    WorldSync entrant;
+    proto::WorldBreak replayed = sent[0];
+    replayed.player_number = 1;
+    entrant.Receive(replayed);
+    for (std::uint64_t t = 9000; t <= 12000; t += 100) {
+        const auto out = Walk(entrant, t * kMs, {Thing(0x200, 0x99, std::nullopt, kKey)}, kLink, 2, shadow);
+        CHECK(out.give_back.empty());
+        CHECK(Sent<proto::WorldBreak>(out).empty());
+    }
+    CHECK(Removed(entrant, 0x200));
+}
+
+TEST_CASE("world: two takers of one kept lying key both hear the other: only the higher number gives back") {
+    // The server relays a repeated kept break too, so each taker gets the other's. Player 2 gives one back,
+    // player 1 keeps its key: the count rose once.
+    auto take = [](WorldSync& w, std::uint8_t self) {
+        WellWalk(w, 1000 * kMs, {Thing(0x100, 0x77, std::nullopt, kKey)});
+        bool sent = false;
+        for (std::uint64_t t = 1100; t <= 2500; t += 100) {
+            sent = sent || !Sent<proto::WorldBreak>(Walk(w, t * kMs, {}, kLink, self, kWell)).empty();
+        }
+        REQUIRE(sent);
+    };
+    WorldSync one, two;
+    take(one, 1);
+    take(two, 2);
+    proto::WorldBreak from_one = BreakOf(0x77, proto::world_break::kept, kWell);
+    from_one.player_number = 1;
+    proto::WorldBreak from_two = from_one;
+    from_two.player_number = 2;
+    two.Receive(from_one);
+    one.Receive(from_two);
+    const auto out_two = Walk(two, 2600 * kMs, {}, kLink, 2, kWell);
+    const auto out_one = Walk(one, 2600 * kMs, {}, kLink, 1, kWell);
+    CHECK(out_two.give_back.size() == 1);
+    CHECK(out_one.give_back.empty());
+    two.Receive(from_one);  // a repeat changes nothing
+    CHECK(Walk(two, 2700 * kMs, {}, kLink, 2, kWell).give_back.empty());
 }
 
 TEST_CASE("world: a key given back lowers the dungeon's count by one, never below 0") {
