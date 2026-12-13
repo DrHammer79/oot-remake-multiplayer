@@ -2,6 +2,69 @@
 # tools/release/tests/launch_test.ps1 can try each case without a game. Each says what is wrong in
 # plain words; start.ps1 decides what to do about it.
 
+# What one game takes (docs/play-lan.md: "Each copy takes about 10 GB of RAM").
+$script:KitGameMemoryGB = 10
+
+# The memory Windows can still give out now (commit limit less what is in use: RAM + page file), in bytes;
+# $null when it cannot be read. GlobalMemoryStatusEx without Add-Type or WMI (either adds up to a second to a start).
+# KIT_FREE_MEMORY_GB: tests.
+function Get-KitFreeMemory {
+    if ($env:KIT_FREE_MEMORY_GB) { return [double]$env:KIT_FREE_MEMORY_GB * 1GB }
+    $block = [IntPtr]::Zero
+    try {
+        if (-not $global:KitMemoryType) {
+            $assembly = [AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object System.Reflection.AssemblyName 'KitMemory'), [System.Reflection.Emit.AssemblyBuilderAccess]::Run)
+            $type = $assembly.DefineDynamicModule('KitMemory').DefineType('KitMemory', 'Public')
+            $method = $type.DefinePInvokeMethod('GlobalMemoryStatusEx', 'kernel32.dll', 'Public, Static', 'Standard', [bool], [type[]]@([IntPtr]), 'Winapi', 'Auto')
+            $method.SetImplementationFlags('PreserveSig')
+            $global:KitMemoryType = $type.CreateType()
+        }
+        $block = [System.Runtime.InteropServices.Marshal]::AllocHGlobal(64)   # (MEMORYSTATUSEX; ullAvailPageFile at 32)
+        [System.Runtime.InteropServices.Marshal]::WriteInt32($block, 64)
+        if (-not $global:KitMemoryType::GlobalMemoryStatusEx($block)) { return $null }
+        return [double][System.Runtime.InteropServices.Marshal]::ReadInt64($block, 32)
+    } catch { return $null }
+    finally { if ($block -ne [IntPtr]::Zero) { [System.Runtime.InteropServices.Marshal]::FreeHGlobal($block) } }
+}
+
+# The page file as set in Windows: @{ ByHand (fixed sizes, or none at all); Drive ('C:'); DriveFree (bytes) }.
+# $Entries: the PagingFiles setting, "<path> <initial MB> <maximum MB>" each (no sizes, or 0 0: Windows sizes it).
+function Get-KitPageFile([string[]]$Entries = $null, [string[]]$Existing = $null) {
+    if ($null -eq $Entries) {
+        $key = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management' -ErrorAction Stop
+        $Entries = @($key.PagingFiles); $Existing = @($key.ExistingPageFiles)
+    }
+    $set = @($Entries | Where-Object { $_ })
+    $managed = @($set | Where-Object { $_ -notmatch '\s[1-9]\d*\s+\d+\s*$' -and $_ -notmatch '\s\d+\s+[1-9]\d*\s*$' })
+    $drive = $env:SystemDrive
+    foreach ($path in @($Existing) + $set) {
+        if ("$path" -match '([A-Za-z]:)\\') { $drive = $Matches[1].ToUpperInvariant(); break }
+    }
+    $free = $null
+    try { $free = (New-Object System.IO.DriveInfo $drive).AvailableFreeSpace } catch { }
+    @{ ByHand = ($managed.Count -eq 0); Drive = $drive; DriveFree = $free }
+}
+
+# '' or one line: less memory free now than $Players games need. Warn only, never a stop.
+function Get-KitMemoryProblem([int]$Players, $Free = (Get-KitFreeMemory), [scriptblock]$PageFile = { Get-KitPageFile }) {
+    if ($Players -lt 1 -or $null -eq $Free) { return '' }
+    $need = [double]$Players * $script:KitGameMemoryGB * 1GB
+    if ($Free -ge $need) { return '' }
+    $todo = 'close other programs'
+    try {
+        $file = & $PageFile
+        if ($file.ByHand) { $todo += ', or let Windows manage the page file (it is set by hand)' }
+        elseif ($null -ne $file.DriveFree -and $file.DriveFree -lt $need - $Free) { $todo += ", or free space on drive $($file.Drive) (too full for the page file to grow)" }
+    } catch { }
+    $games = if ($Players -eq 1) { '1 game' } else { "$Players games" }
+    "Not enough free memory for $games (about $($Players * $script:KitGameMemoryGB) GB needed, $([math]::Floor($Free / 1GB)) GB free: RAM + page file). The game may close: $todo."
+}
+
+function Show-KitMemoryProblem([int]$Players) {
+    $line = Get-KitMemoryProblem $Players
+    if ($line) { Write-Host $line -ForegroundColor Yellow }
+}
+
 # True when the kit runs from inside a zip: Windows unpacks a file started from an open zip into a
 # temp folder (Temp1_<name>.zip, or a folder named like the zip) and runs it from there.
 function Test-KitInZip([string]$Kit, [string]$Temp = $env:TEMP) {

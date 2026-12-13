@@ -26,6 +26,7 @@
 if (-not (Get-Command Get-KitV4Layout -ErrorAction SilentlyContinue)) { . (Join-Path $PSScriptRoot 'kit-paths.ps1') }
 # The controller claim (design-local-coop-layouts phase 3): local-pads.ps1.
 . (Join-Path $PSScriptRoot 'local-pads.ps1')
+if (-not (Get-Command Get-KitMemoryProblem -ErrorAction SilentlyContinue)) { . (Join-Path $PSScriptRoot 'start-checks.ps1') }
 # The game's own files that every game shares as they are (by name: the per-player text files the game writes beside
 # its exe, coop-*.ini/.txt and the rest, stay each game's own).
 $script:KitLocalLinkedPattern = '^(?i)(.+\.(exe|dll|bin|idx|png)|exefs_patches\.txt|longshot_title\.txt|coop-built-from\.txt)$'
@@ -1760,8 +1761,8 @@ function Start-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Pau
     }
     Write-KitLocalInstances $game $folders
     $ram = [math]::Round(((Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue).TotalPhysicalMemory) / 1GB)
-    if ($ram -and $ram -lt 10 * $Players) {
-        Write-Host "Local co-op: each game needs about 10 GB of RAM; this PC has $ram GB for $Players games. It may run slowly." -ForegroundColor Yellow
+    if ($ram -and $ram -lt $script:KitGameMemoryGB * $Players) {
+        Write-Host "Local co-op: each game needs about $script:KitGameMemoryGB GB of RAM; this PC has $ram GB for $Players games. It may run slowly." -ForegroundColor Yellow
     }
     Write-Host "Local co-op: $Players games on this PC. Game 1 (keyboard and controller 1) hosts; games 2-$Players (controllers 2-$Players) join it."
     if ($fps -gt 0) { Write-Host "  Every game runs at $fps FPS (coop-options.ini local_fps), so the windows not in front stay smooth." }
@@ -2531,6 +2532,9 @@ function Add-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Port, [
     }
     $fps = Get-KitLocalFps $Kit
     $l1 = Get-KitV4Layout $Install (Get-KitV4ProfileDir $Install 1)
+    # (free memory for the games about to start, not the ones that run; hidden window: the log, and the page's problem line)
+    $memory = Get-KitMemoryProblem @(2..$Players | Where-Object { $running -notcontains $_ }).Count
+    if ($memory) { Write-Host $memory -ForegroundColor Yellow }
     $started = @(); $failed = @(); $games = @()
     $restarted = @(); $rGames = @(); $lostSeats = @()
     $began = Get-Date
@@ -2662,6 +2666,7 @@ function Add-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Port, [
             Show-KitLocalProblem $Kit (($problem -replace '[\r\n]+', ' ').Trim())
         }
     }
+    if (-not $problem) { $problem = $memory }
     $problem = ($problem -replace '[\r\n]+', ' ').Trim()
     Unlock-KitLocalPads $Kit   # (after the windows are placed)
     $line = "started=$($started -join ',')`r`nrunning=$(@($running | Where-Object { $_ -le $Players }) -join ',')`r`nfailed=$($failed -join ',')`r`nproblem=$problem`r`n" +
@@ -2717,7 +2722,10 @@ function Add-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Port,
     Write-KitLocalInstances $game $folders
     $ram = 0
     try { $ram = [math]::Round(((Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory) / 1GB) } catch { }
-    $slow = if ($ram -and $ram -lt 10 * $Players) { "This PC has $ram GB of RAM for $Players games: it may run slowly." } else { '' }
+    $slow = if ($ram -and $ram -lt $script:KitGameMemoryGB * $Players) { "This PC has $ram GB of RAM for $Players games: it may run slowly." } else { '' }
+    # (free memory for the games about to start, not the ones that run: said instead, it is the one that closes a game)
+    $memory = Get-KitMemoryProblem @(2..$Players | Where-Object { $running -notcontains $_ }).Count
+    if ($memory) { Write-Host $memory -ForegroundColor Yellow; $slow = $memory }
     $started = @(); $failed = @($cannot); $games = @()
     $saved = @{}
     foreach ($k in $script:KitLocalRunKeys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
