@@ -414,7 +414,7 @@ TEST_CASE("ocarina look: the bones a player's poses carried in the last second")
     m.player_number = 2;
     m.skeleton = 0x1234;
     for (const std::uint16_t b : {7, 3, 40}) {
-        m.bones.push_back(coop::protocol::PoseBone{b, 0, std::array<std::int16_t, 4>{0, 0, 0, 32767}, std::nullopt,
+        m.bones.push_back(coop::protocol::PoseBone{b, 0, std::uint32_t{0xDFF7FDFFu}, std::nullopt,
                                                    std::nullopt});
     }
     CoopPose::Receive(m, 1000);
