@@ -66,3 +66,42 @@ TEST_CASE("rogue arsenal: RowOk refuses broken rows") {
     r.partner_b = "bomb_bloom";
     CHECK(ra::RowOk(r));
 }
+
+TEST_CASE("rogue arsenal: P0b's make rows are trial rows (armable for their proof, never live), appendix A2 values") {
+    struct Want {
+        const char* id;
+        const char* thing;
+        ra::Aim aim;
+        std::uint32_t cd1, cd5, n1, n5, p1, p5, lift, stagger;
+    };
+    for (const Want w : {Want{"megaton_tremor", "PlayerShockWave", ra::Aim::at_link, 4000, 2400, 1, 2, 100, 200, 0, 400},
+                         Want{"dins_ember", "ExpandFireField", ra::Aim::at_link, 9000, 5000, 1, 1, 100, 200, 0, 0},
+                         Want{"nut_burst", "Item_DekuNut", ra::Aim::ring, 7000, 5000, 1, 5, 100, 100, 10, 0},
+                         Want{"chu_pack", "Item_Bombchu", ra::Aim::toward_foe, 8000, 5000, 1, 3, 100, 150, 0, 0}}) {
+        CAPTURE(w.id);
+        const ra::Row* r = ra::Find(w.id);
+        REQUIRE(r != nullptr);
+        CHECK(r->trial);
+        CHECK_FALSE(r->live);
+        CHECK_FALSE(r->set_off);  // each runs and ends by itself (design N1 / N2)
+        CHECK(r->block == ra::Block::make);
+        CHECK(r->thing == w.thing);
+        CHECK(r->aim == w.aim);
+        CHECK(ra::At(*r, r->cooldown_ms, 1) == w.cd1);
+        CHECK(ra::At(*r, r->cooldown_ms, 5) == w.cd5);
+        CHECK(ra::At(*r, r->count, 1) == w.n1);
+        CHECK(ra::At(*r, r->count, 5) == w.n5);
+        CHECK(ra::At(*r, r->pct, 1) == w.p1);
+        CHECK(ra::At(*r, r->pct, 5) == w.p5);
+        CHECK(r->lift_dm == w.lift);
+        CHECK(r->stagger_ms == w.stagger);
+    }
+    const ra::Row& bloom = *ra::Find("bomb_bloom");
+    CHECK(bloom.aim == ra::Aim::at_foe);  // P0a's row unchanged
+    CHECK_FALSE(bloom.trial);
+    CHECK(bloom.lift_dm == 0);
+    CHECK(bloom.stagger_ms == 0);
+    ra::Row both = bloom;
+    both.trial = true;
+    CHECK_FALSE(ra::RowOk(both));  // never live and trial at once
+}

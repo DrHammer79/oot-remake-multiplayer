@@ -43,6 +43,9 @@ constexpr std::uint64_t kFindEveryFrames = 15; // our Link looked up again (as t
 constexpr std::uint64_t kMakeWaitMs = 5000;    // CHOICE: a bomb the director has not made by then is given up
 constexpr std::uint64_t kBlastMs = 3000;       // the director's own let-go after an explode (coop_spawn.cpp)
 constexpr std::uint64_t kNearFireMs = 2000;    // CHOICE: other attackers' enemy hits this soon after a fire are named
+// CHOICE (P0b builder): a made actor of a row that is not set off (tremor, dome, nut, chu) still there this long after
+// it was made is let go (the director deletes it) and named: it did not end by itself (design N1 / N2 "sleeps").
+constexpr std::uint64_t kStayMaxMs = 12000;
 constexpr std::size_t kMaxOtherNames = 16;     // ... at most this many names, once each
 
 // Our Link's Life component, read on the calc thread; the Life step compares against it (any thread).
@@ -67,15 +70,22 @@ std::string Place(const Vec3& v) {
     return b;
 }
 
-// One made actor of a fire.
+// One made actor of a fire (P0a: a bomb; P0b: any make row's actor).
 struct Bomb {
     std::uint64_t key = 0;
     std::uint64_t fire = 0;
     std::uint32_t pct = 100;
+    std::string_view row;         // the row's id (the table's own text)
+    std::string_view thing;       // the actor's name (the table's own text)
+    bool set_off = false;
     Vec3 at{};
-    std::uint64_t asked_ms = 0;
+    std::optional<std::array<float, 9>> rotation;
+    std::uint64_t asked_ms = 0;   // when it is asked of the director (a staggered one: later than its fire)
     std::uint64_t actor = 0;      // 0: not made yet
+    std::uint64_t made_frame = 0;
+    std::uint64_t made_ms = 0;
     std::uint64_t blown_ms = 0;   // 0: not set off yet
+    bool gone_said = false;
 };
 
 struct FireLog {
@@ -181,11 +191,19 @@ void Finish(Calc& c, std::uint64_t now_ms) {
     Hits& h = TheHits();
     for (auto it = c.bombs.begin(); it != c.bombs.end();) {
         Bomb& b = *it;
+        if (now_ms < b.asked_ms) {
+            ++it;  // a staggered one, not asked yet
+            continue;
+        }
         bool done = false;
         std::string why;
+        bool fresh = false;
         if (b.actor == 0) {
             if (const auto f = live.find(b.key); f != live.end() && f->second != 0) {
                 b.actor = f->second;
+                b.made_frame = c.frames;
+                b.made_ms = now_ms;
+                fresh = true;
                 std::lock_guard lock(h.mutex);
                 h.attribution.Made(b.actor, b.fire, b.pct);
                 ++h.fires[b.fire].made;
@@ -194,9 +212,28 @@ void Finish(Calc& c, std::uint64_t now_ms) {
                 why = "not made in " + std::to_string(kMakeWaitMs) + " ms";
             }
         }
-        if (b.actor != 0 && b.blown_ms == 0) {
+        if (b.actor != 0 && !fresh) {
+            const auto f = live.find(b.key);
+            const std::uint64_t frames = c.frames - b.made_frame, ms = now_ms - b.made_ms;
+            if ((f == live.end() || f->second != b.actor) && !b.gone_said) {
+                // Design N1 / N2: it ended (a blast, a fuse, its own end) and the director saw it go. A set-off one
+                // (the bomb) stays in the attribution until the director's own let-go (kBlastMs), as in P0a.
+                b.gone_said = true;
+                done = !b.set_off;
+                why = "actor gone after " + std::to_string(frames) + " frames (" + std::to_string(ms) + " ms)";
+                if (b.set_off && (b.fire <= 20 || b.fire % 20 == 0)) {
+                    LOG_INFO(Core, "coop: rogue: effect {} {} {} of fire {}: {}", b.row, b.thing, b.key & 0xffffffffu,
+                             b.fire, why);
+                }
+            } else if (!b.set_off && ms > kStayMaxMs) {
+                done = true;
+                why = "actor still there after " + std::to_string(frames) + " frames (" + std::to_string(ms) +
+                      " ms): let go, it did not end by itself";
+            }
+        }
+        if (!done && b.set_off && b.actor != 0 && b.blown_ms == 0) {
             b.blown_ms = now_ms;  // its act is explode from this list on: the director sets its life to 0
-        } else if (b.blown_ms != 0 && now_ms - b.blown_ms > kBlastMs) {
+        } else if (!done && b.blown_ms != 0 && now_ms - b.blown_ms > kBlastMs) {
             done = true;
         }
         if (!done) {
@@ -207,12 +244,13 @@ void Finish(Calc& c, std::uint64_t now_ms) {
         if (b.actor != 0) {
             h.attribution.Gone(b.actor);
         }
-        if (!why.empty()) {
-            LOG_INFO(Core, "coop: rogue: bomb {} of fire {}: {}", b.key & 0xffffffffu, b.fire, why);
+        if (!why.empty() && (b.fire <= 20 || b.fire % 20 == 0)) {
+            LOG_INFO(Core, "coop: rogue: effect {} {} {} of fire {}: {}", b.row, b.thing, b.key & 0xffffffffu, b.fire,
+                     why);
         }
         if (auto f = h.fires.find(b.fire); f != h.fires.end() && --f->second.bombs == 0) {
-            // (P0a, solo: made by the copy director, so no spawn sync message was sent for it; P1b shares them)
-            LOG_INFO(Core, "coop: rogue: effect {} fired, hit {} (level {}, {} made; no remove sent: not shared in P0a)",
+            // (P0a / P0b, solo: made by the copy director, so no spawn sync message was sent for it; P1b shares them)
+            LOG_INFO(Core, "coop: rogue: effect {} fired, hit {} (level {}, {} made; no remove sent: not shared in P0)",
                      f->second.id, f->second.hits, f->second.level, f->second.made);
             h.fires.erase(f);
         }
@@ -242,22 +280,28 @@ void SayHits(Calc& c, CoopPuppet::Guest& guest) {
             name = "?";
         }
         if (c.named.insert(name).second) {
-            LOG_INFO(Core, "coop: rogue: a hit near a fire came from {} ({}), not one of our bombs: not counted", name,
-                     Hex(a));
+            LOG_INFO(Core, "coop: rogue: a hit near a fire came from {} ({}), not one of our made actors: not counted",
+                     name, Hex(a));
         }
     }
 }
 
-std::vector<CoopSpawn::Copy> Wanted(const Calc& c) {
+std::vector<CoopSpawn::Copy> Wanted(const Calc& c, std::uint64_t now_ms) {
     std::vector<CoopSpawn::Copy> out;
     for (const Bomb& b : c.bombs) {
+        if (now_ms < b.asked_ms) {
+            continue;  // a staggered one (the tremor's second ring): asked at its time
+        }
         CoopSpawn::Copy copy;
         copy.key = b.key;
-        copy.actor = "Item_Bomb";
+        copy.actor = std::string(b.thing);
         copy.position = {b.at[0], b.at[1], b.at[2]};
+        copy.rotation = b.rotation;  // (place off: only the create's argument takes it)
         copy.place = false;  // made where it is, left there
-        copy.real = true;    // the game's own bomb, never the harmless stand-in
-        copy.act = b.actor != 0 ? CoopSpawn::Act::explode : CoopSpawn::Act::show;
+        copy.real = true;    // the game's own actor, never the harmless stand-in
+        // A set-off row's (the bomb's) act is explode once made; any other runs by itself, never made again
+        // (remakes 0), and goes when it ends (or is let go: Finish).
+        copy.act = b.set_off && b.actor != 0 ? CoopSpawn::Act::explode : CoopSpawn::Act::show;
         out.push_back(std::move(copy));
     }
     return out;
@@ -323,8 +367,7 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
     const std::size_t cap = re::LiveCap(g_players.load(std::memory_order_acquire));
     if (const auto fire = c.runner.Step(now_ms, hold, c.bombs.size(), cap); fire && fire->count != 0) {
         const auto foes = LivingFoes(guest, main);
-        const auto places = re::Places(link_at, facing, foes, fire->count);
-        const auto targets = re::Targets(link_at, foes, fire->count);
+        const auto orders = re::Orders(*fire->row, link_at, facing, foes, fire->count);
         const std::uint64_t id = ++c.fires;
         {
             Hits& h = TheHits();
@@ -332,27 +375,35 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
             FireLog& f = h.fires[id];
             f.id = std::string(fire->row->id);
             f.level = fire->level;
-            f.bombs = static_cast<std::uint32_t>(places.size());
+            f.bombs = static_cast<std::uint32_t>(orders.size());
         }
         std::string where;
-        for (std::size_t i = 0; i < places.size(); ++i) {
+        for (const re::MakeOrder& o : orders) {
             Bomb b;
             b.key = CoopSpawn::Director::kRogueKeyBit | ++c.seq;
             b.fire = id;
             b.pct = fire->pct;
-            b.at = places[i];
-            b.asked_ms = now_ms;
+            b.row = fire->row->id;
+            b.thing = fire->row->thing;
+            b.set_off = fire->row->set_off;
+            b.at = o.at;
+            if (o.yaw) {
+                b.rotation = re::YawMatrix(*o.yaw);
+            }
+            b.asked_ms = now_ms + o.delay_ms;
             c.bombs.push_back(b);
-            where += (where.empty() ? "" : ", ") + Place(places[i]) + (targets[i] < 0 ? " ahead of Link" : " at an enemy");
+            where += (where.empty() ? "" : ", ") + Place(o.at) +
+                     (o.target >= 0 ? " at an enemy" : fire->row->aim == CoopRogueArsenal::Aim::at_foe ? " ahead of Link" : "") +
+                     (o.delay_ms != 0 ? " +" + std::to_string(o.delay_ms) + " ms" : "");
         }
         g_last_fire_ms.store(now_ms, std::memory_order_release);
         if (id <= 20 || id % 20 == 0) {
-            LOG_INFO(Core, "coop: rogue: effect {} fire {} (level {}, {} enemies within {} m): {} bomb(s) {}", fire->row->id,
-                     id, fire->level, foes.size(), re::kAimRangeM, places.size(), where);
+            LOG_INFO(Core, "coop: rogue: effect {} fire {} (level {}, {} enemies within {} m): {} {} {}", fire->row->id,
+                     id, fire->level, foes.size(), re::kAimRangeM, orders.size(), fire->row->thing, where);
         }
     }
     if (!c.bombs.empty() || c.listed) {
-        CoopSpawn::TheDirector().SetRogue(c.bombs.empty() ? 0 : main, Wanted(c));
+        CoopSpawn::TheDirector().SetRogue(c.bombs.empty() ? 0 : main, Wanted(c, now_ms));
         c.listed = !c.bombs.empty();
     }
     if (!c.runner.On() && c.bombs.empty()) {
@@ -413,7 +464,7 @@ std::optional<std::string> OnChat(std::string_view text) {
     case re::Runner::Armed::unknown:
         return "rogue: no effect '" + command->id + "'; " + re::Usage();
     case re::Runner::Armed::not_live:
-        return "rogue: " + command->id + " is not proven yet (P0b)";
+        return "rogue: " + command->id + " is not in v1 (its proof failed) or not a make row yet";
     case re::Runner::Armed::ok:
         break;
     }
