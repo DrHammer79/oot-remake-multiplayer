@@ -492,6 +492,9 @@ void HostService::say_counts() {
 
 void HostService::service(std::uint32_t wait_ms) {
   if (!server_ || stopped_) return;
+  // fix-net-stall-drop-0143: relayed datagrams that waited while this thread stood still are handed to the server's
+  // socket first, so a late round reads them before ENet judges its peers (coop/net/enet_late_round.hpp).
+  if (link_) link_->service();
   // Relayed datagrams wait for this round: keep it short with a relay.
   server_->service(link_ && wait_ms > 1 ? 1 : wait_ms);
   if (link_) link_->service();

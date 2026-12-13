@@ -50,6 +50,8 @@ struct Hooks {
     std::function<void()> disconnect;
     // One line into the game's log ("coop: host: ..." lines).
     std::function<void(const std::string&)> log;
+    // A line a problem report should carry (a warning in the game's log). Empty: log.
+    std::function<void(const std::string&)> warn;
     // The nickname when the menu gives none (coop.ini's).
     std::function<std::string()> default_name;
     // Tests: STUN servers instead of the public ones, 127.0.0.1 allowed as an

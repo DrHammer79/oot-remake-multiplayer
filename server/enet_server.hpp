@@ -16,6 +16,7 @@
 
 #include <enet/enet.h>
 
+#include "coop/net/enet_late_round.hpp"
 #include "coop/net/path_mark.hpp"
 #include "session.hpp"
 #include "test_delay.hpp"
@@ -150,6 +151,7 @@ class EnetServer {
   void release_held();
 
   ServerOptions options_;
+  coop::net::LateRound late_round_;  // service(): a late round reads before ENet judges (fix-net-stall-drop-0143)
   Session session_;
   ENetHost* host_ = nullptr;
   std::map<ConnectionId, ENetPeer*> peers_;

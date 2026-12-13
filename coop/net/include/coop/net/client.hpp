@@ -118,6 +118,8 @@ struct _ENetPeer;
 
 namespace coop::net {
 
+class LateRound;  // enet_late_round.hpp
+
 struct ClientConfig {
   std::string host = "127.0.0.1";  // an IP, or a name (see above)
   std::uint16_t port = protocol::kDefaultPort;
@@ -136,6 +138,10 @@ struct ClientConfig {
   std::uint32_t ping_interval_ms = 250;
   // ENet drops a peer after this long with nothing acknowledged.
   std::uint32_t timeout_ms = 10000;
+  // fix-net-stall-drop-0143 (rows 615 646 690 701): the same while the hosting game's last PLAYER_STATUS says it is
+  // loading (a load may hold the host's whole game, its server thread with it): the server's own loading limit
+  // (SessionConfig::silence_loading_timeout_us). link_timeout_ms picks one; Client::service applies it.
+  std::uint32_t host_loading_timeout_ms = 30000;
   // ENet's datagram size (its MTU), see protocol::kDatagramBytes.
   std::uint32_t mtu = protocol::kDatagramBytes;
   // Most bytes ENet may hold for us between services (fragments of messages
@@ -351,6 +357,10 @@ struct Player {
   bool operator==(const Player&) const = default;
 };
 
+// fix-net-stall-drop-0143: the time-out ENet gives the link to the server: config.timeout_ms, or (when longer)
+// config.host_loading_timeout_ms while the hosting game (player host_number; 0: not known) last said it is loading.
+std::uint32_t link_timeout_ms(const ClientConfig& config, std::uint8_t host_number, const std::vector<Player>& players);
+
 // Longest chat text in characters (code points), as in the protocol.
 inline constexpr std::size_t kMaxChatChars = protocol::kMaxChatChars;
 
@@ -507,6 +517,10 @@ class Client {
   // or connected; the server PINGs every 250 ms, so a few seconds of quiet
   // means its packets do not reach us.
   LinkInfo link() const;
+  // fix-net-stall-drop-0143 (enet_late_round.hpp): a service() that began a second or more after the last one reads
+  // the server's packets before ENet judges the link. How many times that kept the link, and the last late round's ms.
+  std::uint64_t late_rounds_kept() const;
+  std::uint32_t last_late_round_ms() const;
   // True once the path to the server lost full datagrams (DropReason
   // small_path): every connection from then on uses ENet's smallest, 576.
   bool small_datagrams() const { return small_datagrams_; }
@@ -593,6 +607,7 @@ class Client {
   std::uint64_t name_taken_since_us_ = 0;  // the first "name taken" in a row, 0: none
   std::uint64_t last_receive_us_ = 0;  // last packet from the server, 0: none this attempt
   LinkInfo link_;  // ENet's values, read after each service() with a peer
+  std::unique_ptr<LateRound> late_round_;  // service(): a late round reads before ENet judges (enet_late_round.hpp)
   std::uint32_t name_taken_retries_ = 0;
   bool small_datagrams_ = false;
   PathMark path_mark_;  // enet_path.hpp
