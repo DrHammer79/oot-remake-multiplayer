@@ -427,6 +427,59 @@ class Kit(unittest.TestCase):
         self.assertIn("(Y/n)", self.at_start())
         self.assertEqual(pr.read_send_state(self.kit.send_state)["send"], "on")
 
+    def test_crash_hint_next_start_0143(self):
+        # kit-crash-next-start-hint-0143: the next start says the last crash in one line, once per record
+        fx = Path(__file__).resolve().parent / "fixtures" / "crash-hints.txt"
+        table = dict(l.split("\t", 1) for l in fx.read_text(encoding="utf-8").splitlines() if l and not l.startswith("#"))
+        self.assertEqual(table, pr.CRASH_HINTS)   # the Windows kit's test checks the same file
+        doc = (Path(__file__).resolve().parents[3] / "docs" / "setup.md").read_text(encoding="utf-8")
+        for t in table.values():
+            self.assertIn(t, doc)
+        (self.root / "kit" / "VERSION.txt").write_text("Squadala 0.14.3\n")
+        pend = self.kit.game / "bug-reports" / "pending"
+        pend.mkdir(parents=True)
+
+        def rec(name, body):
+            (pend / name).write_text("Longshot crash record 1\nversion: 0.14.3\nrun_id: " + "7" * 32 + "\n" + body)
+
+        def said():
+            old = sys.stdout
+            sys.stdout = io.StringIO()
+            try:
+                pr.show_crash_hint(self.kit, "Squadala 0.14.3", [self.kit.game])
+                return sys.stdout.getvalue().strip()
+            finally:
+                sys.stdout = old
+
+        self.assertEqual(said(), "")   # no record, no output
+        rec("crash-20261212T100000Z.txt", "reason: exception\nmodule_offset: graphics-hook64.dll+0x1a2b\n")
+        self.assertEqual(said(), table["overlay"])
+        self.assertEqual(said(), "")   # said once per record
+        self.assertEqual((self.kit.logs / "crash-hint.txt").read_text().strip(), "crash-20261212T100000Z.txt")
+        rec("crash-20261212T110000Z.txt", "reason: device lost\nmodule_offset: nvoglv64.dll+0x99\n")
+        self.assertEqual(said(), table["overlay"])
+        rec("crash-20261212T120000Z.txt", "reason: device lost\nmodule_offset: longshot+0x10\n")
+        self.assertEqual(said(), table["device-lost"])
+        rec("unclean-20261212T130000Z.txt", "reason: ended without a clean exit\nlog_tail_device_lost: yes\n")
+        self.assertEqual(said(), table["device-lost"])
+        rec("unclean-20261212T133000Z.txt", "reason: ended without a clean exit\nlog_tail_device_lost: no\n")
+        self.assertEqual(said(), "")   # a closed window is no crash
+        rec("crash-20261212T140000Z.txt", "reason: fatal signal\nhost_backtrace: my-graphics-hook64.dll.bak+0x1\n")
+        self.assertEqual(said(), table["other"])
+        stuck = pend.parent / "coop-stuck"
+        stuck.mkdir()
+        (stuck / "stuck-20261212T145000Z.txt").write_text("version: 0.14.3\nreason: stuck load\n")
+        self.assertEqual(said(), "")   # a stuck load is no crash
+        (pend / "crash-20261212T150000Z.txt").write_text("version: 0.13.7\nwhen: 2026-12-12T15:00:00Z\nreason: device lost\n")
+        self.assertEqual(said(), "")   # an older game version's record is ignored (written before this kit's install)
+        self.assertEqual(pr.crash_hint_id(self.root / "none.txt"), "other")
+        # at-start says it before the question, sending off and never asked alike; the line, then not again
+        (pend / "crash-20261212T160000Z.txt").write_text("version: 0.14.3\nreason: device lost\n")
+        pr.set_choice(self.kit, False)
+        out = self.at_start()
+        self.assertIn(table["device-lost"], out)
+        self.assertNotIn(table["device-lost"], self.at_start())
+
     def test_address_lookup(self):
         f = self.root / "kit" / "scripts" / "problem-send-url.txt"
         f.write_text("https://kit.example.org/v1/problem-report\n")

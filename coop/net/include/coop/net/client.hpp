@@ -118,6 +118,8 @@ struct _ENetPeer;
 
 namespace coop::net {
 
+class LateRound;  // enet_late_round.hpp
+
 struct ClientConfig {
   std::string host = "127.0.0.1";  // an IP, or a name (see above)
   std::uint16_t port = protocol::kDefaultPort;
@@ -136,6 +138,12 @@ struct ClientConfig {
   std::uint32_t ping_interval_ms = 250;
   // ENet drops a peer after this long with nothing acknowledged.
   std::uint32_t timeout_ms = 10000;
+  // fix-net-host-stall-guest-drop-0143 (rows 615 646 690 701): the limit once connected. A hosting game that stands
+  // still (a load, a long frame, a busy or paging PC) holds its server thread with it, and from here its silence looks
+  // the same as a host that is gone, whether or not its "loading" status got out first. So the link waits as long as
+  // the server's own loading limit (SessionConfig::silence_loading_timeout_us); a host that leaves on purpose still
+  // ends the link at once (LEAVE, ENet disconnect). timeout_ms stays the limit while connecting.
+  std::uint32_t host_silence_timeout_ms = 30000;
   // ENet's datagram size (its MTU), see protocol::kDatagramBytes.
   std::uint32_t mtu = protocol::kDatagramBytes;
   // Most bytes ENet may hold for us between services (fragments of messages
@@ -270,6 +278,9 @@ enum class DropReason : std::uint8_t {
   // Too much waited to go between us and the server (enet_waiting.hpp kMaxOutgoingBytes): the server dropped us
   // (kDisconnectBacklog) or we stopped (our own send backlog). Reconnecting as for connection_lost (row 260).
   backlog,
+  // The server could not send us a reliable message (kDisconnectSendRefused): what we hold misses it. Reconnecting as
+  // for connection_lost; the rejoin brings the whole state (fix-net-silent-drops-0143).
+  send_refused,
 };
 
 // How the link to the server looked (issue 143), for the log. Read from
@@ -347,6 +358,10 @@ struct Player {
   std::optional<protocol::Equipment> equipment;
   bool operator==(const Player&) const = default;
 };
+
+// fix-net-host-stall-guest-drop-0143: the time-out ENet gives the connected link to the server: config.timeout_ms, or
+// config.host_silence_timeout_ms when longer.
+std::uint32_t link_timeout_ms(const ClientConfig& config);
 
 // Longest chat text in characters (code points), as in the protocol.
 inline constexpr std::size_t kMaxChatChars = protocol::kMaxChatChars;
@@ -504,6 +519,10 @@ class Client {
   // or connected; the server PINGs every 250 ms, so a few seconds of quiet
   // means its packets do not reach us.
   LinkInfo link() const;
+  // fix-net-stall-drop-0143 (enet_late_round.hpp): a service() that began a second or more after the last one reads
+  // the server's packets before ENet judges the link. How many times that kept the link, and the last late round's ms.
+  std::uint64_t late_rounds_kept() const;
+  std::uint32_t last_late_round_ms() const;
   // True once the path to the server lost full datagrams (DropReason
   // small_path): every connection from then on uses ENet's smallest, 576.
   bool small_datagrams() const { return small_datagrams_; }
@@ -590,6 +609,7 @@ class Client {
   std::uint64_t name_taken_since_us_ = 0;  // the first "name taken" in a row, 0: none
   std::uint64_t last_receive_us_ = 0;  // last packet from the server, 0: none this attempt
   LinkInfo link_;  // ENet's values, read after each service() with a peer
+  std::unique_ptr<LateRound> late_round_;  // service(): a late round reads before ENet judges (enet_late_round.hpp)
   std::uint32_t name_taken_retries_ = 0;
   bool small_datagrams_ = false;
   PathMark path_mark_;  // enet_path.hpp

@@ -268,6 +268,8 @@ jobs:
         run: python tools/puppet_pack/tests/test_form_thresholds.py -v
       - name: Enemies deleted by our Link's area tests
         run: python tools/puppet_pack/tests/test_area_deleted.py -v
+      - name: Shared pickups amount table (design-shared-pickups-0143) tests
+        run: python tools/puppet_pack/tests/test_pickup_share_table.py -v
       - name: Holder children table tests (design-child-ids-0142)
         run: python tools/puppet_pack/tests/test_holders.py -v
       - name: Difficulty extra enemy spots tests
@@ -384,6 +386,8 @@ jobs:
         run: python tools/hookshot/tests/test_charsel_screens_free.py -v
       - name: Save picture guard (Longshot patch 0088, patches-v4 0047, row 651) tests
         run: python tools/hookshot/tests/test_save_picture_guard.py -v
+      - name: Load scene with no map (Longshot patch 0090, patches-v4 0051, rows 860 890) tests
+        run: python tools/hookshot/tests/test_load_scene_no_map.py -v
       - name: This PC's pad numbers (Longshot patch 0050, patches-v4 0029) tests
         run: python tools/hookshot/tests/test_pad_numbers.py -v
       - name: Release logs hold back repeated stats (Longshot patch 0084, patches-v4 0039) tests
@@ -468,6 +472,8 @@ jobs:
         run: python tools/tests/test_romfs_tests.py -v
       - name: Longshot v4 patch 0046 (NVIDIA draw markers) content tests
         run: python tools/tests/test_v4_nv_draw_markers.py -v
+      - name: Longshot v4 patch 0052 (prewarm submit under the queue's lock) content tests
+        run: python tools/tests/test_v4_prewarm_queue_lock.py -v
       - name: Longshot v4 patch 0041 + module (one typing fact, every key reader) content tests
         run: python tools/tests/test_v4_typing_keys.py -v
       # No game files in CI (never uploaded): the tests that need them skip, and this prints how many ("ran 0, skipped N")
@@ -917,6 +923,7 @@ jobs:
           bash tools/release/tests/linux_longshot_kit_test.sh
           bash tools/release/tests/linux_update_layout_test.sh
           bash tools/release/tests/linux_local_coop_test.sh
+          bash tools/release/tests/linux_uninstall_test.sh
       - name: Linux Longshot finder and installer tests (I3)
         if: matrix.job == 'gcc'
         run: |
@@ -1121,6 +1128,7 @@ jobs:
           bash tools/release/tests/linux_longshot_kit_test.sh
           bash tools/release/tests/linux_update_layout_test.sh
           bash tools/release/tests/linux_local_coop_test.sh
+          bash tools/release/tests/linux_uninstall_test.sh
           bash tools/release/tests/linux_longshot_find_test.sh
           bash tools/release/tests/linux_longshot_install_test.sh
       - name: ccache stats

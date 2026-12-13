@@ -1481,8 +1481,8 @@ if [[ $(uname -s) == Linux ]]; then
         if [[ $lay == clean ]]; then
             check 'make_kit_linux.sh clean: the top is start-squadala.sh, start-squadala-local-coop.sh, collect-logs.sh, Tools, "Squadala files"' \
                 [ "$(cd "$mtop" && ls -A | LC_ALL=C sort | tr '\n' '|')" = 'Squadala files|Tools|collect-logs.sh|start-squadala-local-coop.sh|start-squadala.sh|' ]
-            check 'make_kit_linux.sh clean: Tools holds README.txt, revert.sh and the Character Select files, executable' bash -c \
-                '[ "$(cd "$1/Tools" && ls | tr "\n" "|")" = "README.txt|reinstall-character-select.sh|revert.sh|uninstall-character-select.sh|" ] && [ -x "$1/Tools/revert.sh" ] && [ -x "$1/collect-logs.sh" ]' _ "$mtop"
+            check 'make_kit_linux.sh clean: Tools holds README.txt, revert.sh, the Character Select files, choose-game-file.sh and uninstall-squadala.sh, executable' bash -c \
+                '[ "$(cd "$1/Tools" && LC_ALL=C ls | tr "\n" "|")" = "README.txt|choose-game-file.sh|reinstall-character-select.sh|revert.sh|uninstall-character-select.sh|uninstall-squadala.sh|" ] && [ -x "$1/Tools/uninstall-squadala.sh" ] && [ -x "$1/Tools/choose-game-file.sh" ] && [ -f "$1/Squadala files/scripts/uninstall.sh" ] && [ -x "$1/Tools/revert.sh" ] && [ -x "$1/collect-logs.sh" ]' _ "$mtop"
         else
             check 'make_kit_linux.sh old: the flat top of 0.14.0 (revert.sh, README.txt, VERSION.txt at the top; no Tools)' bash -c \
                 '[ -x "$1/revert.sh" ] && [ -f "$1/README.txt" ] && [ -f "$1/VERSION.txt" ] && [ ! -e "$1/Tools" ] && [ ! -e "$1/Squadala files" ] && ! grep -q "Tools/\|Squadala files/" "$1/README.txt"' _ "$mtop"

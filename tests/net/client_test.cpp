@@ -881,6 +881,7 @@ TEST_CASE("client: a server that vanishes is noticed by the timeout") {
   FakeServer server;
   ClientConfig config = config_for(server);
   config.timeout_ms = 1000;
+  config.host_silence_timeout_ms = 1000;  // (connected: the host's silence limit is the one that counts)
   Client client(config);
   Events events;
   REQUIRE(client.start());
@@ -892,6 +893,25 @@ TEST_CASE("client: a server that vanishes is noticed by the timeout") {
   // The server is still there, so the client gets back in.
   welcome_client(client, server);
   REQUIRE(wait_event(client, server, events, EventKind::reconnected));
+}
+
+TEST_CASE("client: once connected, a silent server is waited for host_silence_timeout_ms, not timeout_ms") {
+  // fix-net-host-stall-guest-drop-0143: a hosting game that stands still (no load) holds its server thread with it;
+  // the guest's connected link must outlast timeout_ms and still end at the host silence limit.
+  FakeServer server;
+  ClientConfig config = config_for(server);
+  config.timeout_ms = 500;
+  config.host_silence_timeout_ms = 2500;
+  Client client(config);
+  Events events;
+  REQUIRE(client.start());
+  welcome_client(client, server);
+  REQUIRE(wait_event(client, server, events, EventKind::welcomed));
+
+  server.vanish();
+  CHECK_FALSE(wait_event(client, server, events, EventKind::disconnected, 1500));  // three times timeout_ms
+  CHECK(client.state() == State::connected);
+  REQUIRE(wait_event(client, server, events, EventKind::disconnected, 5000));
 }
 
 TEST_CASE("client: no answer to HELLO counts as a failed attempt and retries") {
@@ -2947,6 +2967,22 @@ TEST_CASE("client: dropped by the server for a backlog, the reason is backlog, a
   REQUIRE(wait_event(client, server, events, EventKind::reconnected));
 }
 
+// fix-net-silent-drops-0143: the server could not send it a reliable message: the reason says so, and it comes back.
+TEST_CASE("client: dropped by the server for a refused send, the reason is send_refused, and it comes back") {
+  FakeServer server;
+  Client client(config_for(server));
+  Events events;
+  REQUIRE(client.start());
+  welcome_client(client, server);
+  REQUIRE(wait_event(client, server, events, EventKind::welcomed));
+
+  server.drop(coop::net::kDisconnectSendRefused);
+  REQUIRE(wait_event(client, server, events, EventKind::disconnected));
+  CHECK(events.all[*events.find(EventKind::disconnected)].drop_reason == DropReason::send_refused);
+  welcome_client(client, server);
+  REQUIRE(wait_event(client, server, events, EventKind::reconnected));
+}
+
 // Seed gate (docs/seed-gate.md): HELLO names the game's seeds, and waits for them; REFUSED wrong_world carries the
 // host's world to the game.
 TEST_CASE("client seed gate: no connection until the seeds are known, then HELLO names them") {
@@ -3171,6 +3207,8 @@ TEST_CASE("type_name: the docs' names, a number with none is \"type N\"") {
   CHECK(proto::type_name(static_cast<std::uint16_t>(proto::MessageType::player_pose)) == "PLAYER_POSE");
   CHECK(proto::type_name(static_cast<std::uint16_t>(proto::MessageType::hello)) == "HELLO");
   CHECK(proto::type_name(static_cast<std::uint16_t>(proto::MessageType::player_name)) == "PLAYER_NAME");
+  CHECK(proto::type_name(static_cast<std::uint16_t>(proto::MessageType::flag_digest)) == "FLAG_DIGEST");
+  CHECK(proto::type_name(static_cast<std::uint16_t>(proto::MessageType::flag_digest_ask)) == "FLAG_DIGEST_ASK");
   CHECK(proto::type_name(0) == "type 0");
   CHECK(proto::type_name(65535) == "type 65535");
 }

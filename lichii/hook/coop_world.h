@@ -567,7 +567,8 @@ public:
     // This far from the lock with the key unused: taken back. 3 m (was 6 m, dungeon-sync-b): our Link has left
     // that door, so the lent key can never pay for another lock (a key is only lent within kLockHoldM).
     static constexpr float kLendAwayM = 3.0f;
-    static constexpr int kMaxLends = 8;        // per lock and visit of the scene
+    static constexpr int kMaxLends = 8;        // per lock, until our Link was away from it kLendResetUs
+    static constexpr std::uint64_t kLendResetUs = 10'000'000;  // away from a lock this long: lends count again
     static constexpr std::uint64_t kOwnDropUs = 8'000'000;  // a key spent this recently can go back
     static constexpr float kBreakNearM = 8.0f;   // as CoopObjects::Sync
     static constexpr float kBreakReachM = 3.0f;
@@ -801,6 +802,7 @@ private:
         bool paid = false;          // opened here: one of our key drops paid for it
         bool lent = false;          // a key lent for it is out (not used, not taken back)
         int lends = 0;              // keys lent for it so far (kMaxLends)
+        std::uint64_t at_us = 0;    // last time our Link stood at it (kLendResetUs)
         bool seen_go = false;       // our own copy went (or never came) after it
         std::uint64_t gone_us = 0;  // when our copy went
         bool key = false;           // a lying key or token we took

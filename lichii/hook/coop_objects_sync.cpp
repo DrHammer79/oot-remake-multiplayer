@@ -1555,6 +1555,7 @@ void Sync::Reset() {
     fish_at_ = 0;
     decided_.clear();
     held_.clear();
+    late_damage_.clear();
     copy_killed_.clear();
     gold_taken_.clear();  // fed again for the new scene from the save's keys (Take)
     eggs_.clear();
@@ -1914,8 +1915,18 @@ std::vector<std::uint64_t> Sync::BossesWithPartsDying() const {
     for (const auto& [address, o] : objects_) {
         // (on this walk only: a part the game deleted stays in objects_ for its grace time, off the walk)
         // fix-discord-u16-b1-3: a death here only (read alive, then 0), and only kPartDyingUs from it.
-        if (!IsBossPart(o.name) || !o.life || *o.life > 0 || !ZeroIsDeath(o) || !ticked_ ||
-            o.seen_at != last_tick_us_ || o.walk_zero_at == 0 || last_tick_us_ - o.walk_zero_at >= kPartDyingUs) {
+        // fix-jabu-jellyfish-unstick-crash-0143 (rows 257/258, 865): and from the step its death is decided here (its life
+        // given to its own Life step, or its owner's dead remove written), while it still reads alive. The owner's next
+        // phase comes right behind its part's death (run cf386d5d: 5 lines after it); named only once the game's Life
+        // step had run and a walk read 0, the boss took that phase on the step between, and its Unstick reached the
+        // dying jellyfish (a null ModelBind).
+        if (!IsBossPart(o.name) || !o.life || !ticked_ || o.seen_at != last_tick_us_) {
+            continue;
+        }
+        const bool due = *o.life > 0 && o.death_due_at != 0 && last_tick_us_ - o.death_due_at < kPartDyingUs;
+        const bool read_dead = *o.life <= 0 && ZeroIsDeath(o) && o.walk_zero_at != 0 &&
+                               last_tick_us_ - o.walk_zero_at < kPartDyingUs;
+        if (!due && !read_dead) {
             continue;
         }
         const GroupPart* part = PartOf(o.name);
@@ -3802,6 +3813,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 ++hurt_missed_;
                 ++part_kills_stepped_;
                 o.death_given = true;
+                o.death_due_at = std::max<std::uint64_t>(now_us, 1);  // (its boss held from now: BossesWithPartsDying)
                 LifeWrite w{o.address, 0, *o.life, std::nullopt};
                 w.direct = true;
                 writes.push_back(w);
@@ -4725,6 +4737,27 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
         inbox.swap(inbox_);
         forget = std::exchange(forget_owners_, false);
     }
+    // fix-lost-kill-split-0143: a kept DAMAGE for our enemy that was not here goes in now if it came back and is
+    // still ours; else it is dropped after kLateDamageKeepUs (the hitter's resend goes to whoever owns it then).
+    std::erase_if(late_damage_, [&](const LateDamage& l) {
+        const bool here = std::any_of(objects_.begin(), objects_.end(),
+                                      [&](const auto& e) { return e.second.id == l.damage.id; });
+        const auto own = owners_.find(l.damage.id);
+        const bool ours = own != owners_.end() && own->second.player == self;
+        if (here && ours) {
+            inbox.push_back(l.damage);
+            notes_.emplace_back("a hit kept while our enemy was not here (" + std::to_string(l.damage.amount) +
+                                " from player " + std::to_string(l.damage.player_number) + "): given now");
+            return true;
+        }
+        if (now_us >= l.at + kLateDamageKeepUs || (own != owners_.end() && !ours)) {
+            notes_.emplace_back("a hit for our enemy that was not here was lost (" +
+                                std::to_string(l.damage.amount) + " from player " +
+                                std::to_string(l.damage.player_number) + ")");
+            return true;
+        }
+        return false;
+    });
     if (forget) {
         std::erase_if(owners_, [](const auto& e) { return e.first.kind == proto::ObjectKind::placed; });
     }
@@ -5005,6 +5038,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                         // its own Life step: no second killing blow (each jellyfish kill was replayed twice).
                     } else if (o->life && *o->life > 0) {
                         Lower(*o, 0, now_us, writes, remove->player_number);
+                        if (IsBossPart(o->name)) {
+                            o->death_due_at = std::max<std::uint64_t>(now_us, 1);  // (fix-jabu-jellyfish-unstick-crash-0143)
+                        }
                         if (had == owners_.end() && quiet_kills_.size() < 64) {
                             quiet_kills_.push_back({o->address, o->position});  // NEXT2-72: no second drop
                         }
@@ -5276,6 +5312,12 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 // without one (no new seq: an older game, or a fall with no hit) the stand-in sword hit.
                 const std::size_t asked = writes.size();
                 Lower(*o, life, now_us, writes, sample->player_number, std::nullopt, record);
+                if (life <= 0 && writes.size() > asked && IsBossPart(o->name)) {
+                    // fix-jabu-jellyfish-unstick-crash-0143 (review): its owner's death replayed here (the killing hit
+                    // asked of its game) is a decided death too: its boss is held from this step, as on the dead remove
+                    // and the Life-step give (BossesWithPartsDying). A refused replay is given its life later (Tick).
+                    o->death_due_at = std::max<std::uint64_t>(now_us, 1);
+                }
                 o->fight_until = now_us + kFightUs;
                 if (writes.size() > asked && writes.back().hurt > 0 && o->reacts && !IsBossOrPart(o->name)) {
                     // Its own game reacts to the replayed hit (sparks, sound); the reaction shown is the owner's
@@ -5323,11 +5365,33 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                                         std::to_string(have) + " < " + std::to_string(life) +
                                         "): raised through its own Life step: " + o->name);
                 }
-                if (have <= 0 && o->killed_at != 0 && o->resent >= kResendMax && !o->split_said) {
-                    o->split_said = true;
-                    ++split_kills_;
-                    notes_.emplace_back("dead here, owner still shows life after the resends (lost kill): " +
-                                        o->name);
+                if (have <= 0 && o->killed_at != 0 && o->resent >= kResendMax && !o->split_said &&
+                    !IsBossOrPart(o->name)) {
+                    // fix-lost-kill-split-0143: the rule after the resends is death for everyone, server-decided:
+                    // our copy died by our hit, so its death goes to the server as a kill claim (OBJECT_REMOVE dead,
+                    // Session kill_claim_us), which ends the owner's enemy through its own game (the dead remove's
+                    // Lower: its death, drop and room count there). Never a revive here: a dead enemy coming back
+                    // on the killer's screen is the worse split. Bosses keep their own death rules (no resend).
+                    const auto own = owners_.find(o->id);
+                    if (o->claim_at == 0 && o->id.kind == proto::ObjectKind::placed && own != owners_.end() &&
+                        own->second.player != self && own->second.player != 0) {
+                        proto::ObjectRemove r;
+                        r.id = o->id;
+                        r.epoch = own->second.epoch;
+                        r.reason = proto::RemoveReason::dead;
+                        r.position = o->position;
+                        send.emplace_back(r);
+                        o->claim_at = std::max<std::uint64_t>(now_us, 1);
+                        o->dead_said = true;
+                        notes_.emplace_back("dead here, owner still shows life after the resends (lost kill): its "
+                                            "death sent for everyone: " + o->name);
+                    } else if (o->claim_at == 0 || now_us >= o->claim_at + kClaimWaitUs) {
+                        o->split_said = true;
+                        ++split_kills_;
+                        notes_.emplace_back(std::string("dead here, owner still shows life after the resends") +
+                                            (o->claim_at != 0 ? " and our kill claim (refused)" : "") +
+                                            " (lost kill): " + o->name);
+                    }
                 }
             } else if (life > have && !holding && o->dead_at == 0) {
                 // (an enemy copy is never healed up to its owner's life: no game
@@ -5338,6 +5402,12 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
         } else if (const auto* damage = std::get_if<proto::Damage>(&m)) {
             // The server sends DAMAGE only to the owner: that is us.
             Object* o = find(damage->id);
+            if (o == nullptr && damage->amount > 0 && late_damage_.size() < kLateDamageMax) {
+                // fix-lost-kill-split-0143: our enemy is not on our walk (it unloaded, our Link left the room at the
+                // hit) while the server still counts us its owner: kept, applied if it comes back (above).
+                late_damage_.push_back({*damage, now_us});
+                continue;
+            }
             if (o == nullptr || damage->amount < 0) {
                 continue;
             }

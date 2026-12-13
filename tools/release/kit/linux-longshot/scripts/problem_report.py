@@ -916,6 +916,64 @@ def devlost_lines(path, logs):
     return lines[max(0, end - DEVLOST_TAIL):end + 1], gpu
 
 
+# The next start's word on the last crash (kit-crash-next-start-hint-0143), as problem-send.ps1 Show-ProblemCrashHint:
+# the newest crash record of this kit's game (crash_records; a stuck load is no crash) gets one line, once per record
+# (its name kept in logs/crash-hint.txt), whatever the sending choice. The id comes only from text in the record:
+# "overlay" when a line names one of the DLLs of docs/known-issues.md, "device-lost" by devlost_record's test, else
+# "other". tools/release/tests/fixtures/crash-hints.txt holds the wording for both kits' tests.
+CRASH_HINTS = {
+    "overlay": "Last time the game closed by itself in the graphics driver or an overlay (OBS game capture, Overwolf); not caused by co-op. Close OBS game capture (use Window or Display capture instead) and other overlays, update the GPU driver, then play.",
+    "device-lost": "Last time the game closed by itself: the graphics driver reset (\"device lost\"); not caused by co-op. Update the GPU driver and close overlays such as OBS game capture or Overwolf; on a small graphics card do not run two games at once.",
+    "other": "The game closed by itself last time; a report was made.",
+}
+_OVERLAY_DLL_RE = re.compile(r"(?<![\w.-])(?:nvoglv64|(?:ow-)?graphics-hook64)\.dll\b", re.I)
+
+
+def crash_hint_id(path):
+    """The hint id of one crash record: "overlay", "device-lost" or "other" (the record is data: only matched)."""
+    overlay = False
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for _, line in zip(range(400), f):
+                if _OVERLAY_DLL_RE.search(line):
+                    overlay = True
+                    break
+    except OSError:
+        return "other"
+    if overlay:
+        return "overlay"
+    return "device-lost" if devlost_record(path) is not None else "other"
+
+
+def crash_hint(game_dirs, version, installed, state_file):
+    """(id, record name, text) for the newest crash record not said yet, else None."""
+    recs = [f for f in crash_records(game_dirs, [], version, installed) if not f.name.startswith("stuck-")]
+    if not recs:
+        return None
+    rec = recs[-1]
+    try:
+        said = Path(state_file).read_text(encoding="utf-8").strip()
+    except OSError:
+        said = ""
+    if said == rec.name:
+        return None
+    hid = crash_hint_id(rec)
+    return hid, rec.name, CRASH_HINTS[hid]
+
+
+def show_crash_hint(kit, version, game_dirs=None):
+    """Says the last crash (at-start, before the question: never waits, never asks) and remembers the record."""
+    state = kit.logs / "crash-hint.txt"
+    h = crash_hint(kit.game_dirs() if game_dirs is None else game_dirs, version, installed_time(kit.kit), state)
+    if h is None:
+        return
+    print(h[2])
+    try:
+        state.write_text(h[1] + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
 def crash_text(path, mask, user, pc, names=None):
     """A crash record masked as a problem line is: addresses and the rest, players' names (names, and any the record
     itself gives) as <name>, a line the address gate stops left out; 64 KB at most (the first 4000 lines)."""
@@ -1392,6 +1450,10 @@ def main(argv=None):
         send_queue(kit, user=user, pc=pc)
         return 0
     if cmd == "at-start":
+        try:
+            show_crash_hint(kit, version)   # (the last crash in one line, kit-crash-next-start-hint-0143)
+        except Exception:  # noqa: BLE001 (never stops the start)
+            pass
         # asked once per question version: never answered, or answered the default-no question, is asked again
         to_ask = ss["ask"] < SEND_ASK_VERSION
         kit.update_address(send="" if to_ask else ss["send"])
