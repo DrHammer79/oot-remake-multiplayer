@@ -821,6 +821,22 @@ class Kit(unittest.TestCase):
         state = pr.read_report_state(self.kit.report_state)
         self.assertIsNone(pr.new_report([path], state, self.kit.logs, "kit: Squadala-v0.14.1", USER, PC, None, None))
 
+    def test_filter24_upnp_port_taken_and_missed_renew(self):
+        lines = [
+            "[hos host] coop: host: UPnP: could not forward UDP port 27510: the router already forwards it to another device (or to an old address of this PC). Remove that forward in the router's page, or use another port",
+            "[hos host] coop: host: UPnP: could not forward UDP port 7777: the router already forwards it to another device (or to an old address of this PC). Remove that forward in the router's page, or use another port",
+            "[hos host] coop: host: UPnP: could not renew the forward; trying again in 60 seconds",
+        ]
+        state = pr.read_report_state(self.kit.report_state)
+        for i, line in enumerate(lines):
+            self.assertEqual(pr.line_kind(line), "context", line)
+            path = self.log(f"longshot_log.a{i}.txt", str(i + 1) * 32, [line])
+            self.assertIsNone(pr.new_report([path], state, self.kit.logs, "kit: Squadala-v0.14.1", USER, PC, None, None))
+        real = "[hos host] coop: host: refused a connection, reason 7: wrong thing"
+        path = self.log("longshot_log.r.txt", "b" * 32, lines + [real])
+        report = pr.new_report([path], state, self.kit.logs, "kit: Squadala-v0.14.1", USER, PC, None, None)
+        self.assertIsNotNone(report)
+
     def test_filter23_map_change_refused_on_purpose(self):
         lines = [
             "[hos ModuleSystemWorker2] coop: pause world: the map change event Dm_SY_BancChangeGo is refused while the world runs under a menu (asked again once the menu shuts; said 8 times at most)",
