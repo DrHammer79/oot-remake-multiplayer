@@ -365,7 +365,7 @@ These are fixed or built in, but no two-game test has reached them yet, or reach
 - The game is [Longshot](https://git.magicbean.dev/MagicBeanDev/Longshot), a native PC version that the kit builds on your PC from your own game ([setup.md](setup.md)).
 - It needs Vulkan 1.3 with mesh shaders: NVIDIA RTX 20 or newer, AMD RX 6000 or newer; Intel is mostly untested.
 - Longshot is young: it can crash in some places or on some cards. Its own open problems are on [Longshot's issues page](https://git.magicbean.dev/MagicBeanDev/Longshot/issues). If it also crashes with co-op off ([setup.md, If something goes wrong](setup.md#if-something-goes-wrong)), it is Longshot's problem, not co-op's.
-- On speakers, open-mic voice chat can send some of the others' voices back as an echo (there is no echo cancellation): use headphones or push to talk. Not yet tested with people talking: tell us how it sounds.
+- On speakers, open-mic voice chat cancels the echo of the others' voices, but not all of it: some can come back for the first couple of seconds they talk, after a device change, or with loud speakers or 5.1. Another PC's speakers in the same room are not cancelled. If it bothers you, use headphones or push to talk ([voice.md](voice.md)). Not yet tested with people talking: tell us how it sounds.
 
 ## Low frame rate
 

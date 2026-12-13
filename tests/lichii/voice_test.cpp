@@ -233,8 +233,8 @@ TEST_CASE("voice: the tip when voice chat is turned on names the mode and where 
     s.mode = coop::voice::Mode::off;
     CHECK(TurnedOnTip(s).empty());   // off: no tip
     s.mode = coop::voice::Mode::open_mic;
-    // (design-voice-linux P2: open mic's echo is the speakers' sound coming back, so the tip says headphones)
-    CHECK(TurnedOnTip(s) == "Voice chat on: open mic (on speakers use headphones, or push to talk in Settings)");
+    // (open mic has its echo cancel: no headphones advice, design-voice-echo-cancel-0143 phase 2)
+    CHECK(TurnedOnTip(s) == "Voice chat on: open mic (change to push to talk in Settings)");
     s.mode = coop::voice::Mode::push_to_talk;
     CHECK(TurnedOnTip(s) == "Voice chat on: hold V to talk (change to open mic in Settings)");
     s.key = 0x14;   // Caps Lock: no letter to name
