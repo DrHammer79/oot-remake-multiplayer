@@ -12,6 +12,7 @@
 #include "common/logging.h"
 #include "coop_colors.h"
 #include "coop_chat_history.h"
+#include "coop_chat_log.h"
 #include "coop_hook.h"
 #include "coop_hookshot.h"
 #include "coop_talk_marks.h"
@@ -144,7 +145,9 @@ Lobby Read(int max_players) {
         l.asking = CoopLobby::Asking();   // (the Let in page: the oldest first, as the chat's /allow takes them)
     }
     l.chat = ChatMsgs(seen);
-    l.whisper_targets = CoopHook::WhisperTargets();   // (P3: the Chat page's To row)
+    // (P3: the Chat page's To row; the FLAG RULE: LICHII_COOP_CHAT_LOG off = 0.14.2's page, no To row)
+    static const bool chat_log_flag = CoopChatLog::FlagOn(CoopFiles::Env("LICHII_COOP_CHAT_LOG"));
+    if (chat_log_flag) l.whisper_targets = CoopHook::WhisperTargets();
     l.chat_seen_ms = CoopChatHistory::SeenMs();
     const auto rows = CoopHook::PlayerList();
     for (const auto& s : seen.players) {
