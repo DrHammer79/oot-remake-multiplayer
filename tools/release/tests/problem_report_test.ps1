@@ -51,6 +51,10 @@ Remove-Item -LiteralPath $early, $sa, $sb -Force
 Check (Test-ProblemLine $problems[2]) 'a failure is a problem'
 Check (-not (Test-ProblemLine $problems[1])) 'a routine counter (refused/s) is not a problem'
 Check (-not (Test-ProblemLine '[hos host] coop: host: player 2 joined: Mido')) 'a join is not a problem'
+# (row 1113, patches-v4 0057) the exe's row 502 guard line is a problem, and its H1/H2 verdict survives the 300-char cut
+$guard = '[hos GraphicsWorker] nvn: nvnCommandBufferEndRecording with no command buffer (lr 0x8007bc58, 0 more since the last line): answered 0x1c0000a1b2c3d4, row 502 guard; coop: draw slots: H1: the table ran out (taken 9 of 8 a frame set, total 40, most 9, frame set 1 of 2, slot index 0)'
+Check (Test-ProblemLine $guard) 'the row 502 guard line is a problem'
+Check ($guard.Substring(0, [Math]::Min(300, $guard.Length)) -match 'draw slots: H1: the table ran out') 'the row 502 verdict is inside the cut'
 $lockLog = New-Log 'lock_log.txt' '33333333333333333333333333333333' @(
     "[hos sead::MainThread] warning: coop: multiplayer tab: the menu's lock held 90 ms",
     "[hos sead::MainThread] warning: coop: multiplayer tab: the menu's lock waited 200 ms",
@@ -559,6 +563,13 @@ $lgLines = @((Read-ProblemRun $lgLong (New-MaskState) 'Testuser' 'TESTPC-01').Ev
 Check (@($lgLines | Where-Object { $_ -like '*CRASH: host backtrace*' -and $_.Length -eq 934 }).Count -eq 1) 'a 900-char CRASH line comes out whole'
 Check (@($lgLines | Where-Object { $_ -like '*refused xxx*' -and $_.Length -eq 300 }).Count -eq 1) 'a 900-char other line is cut at 300'
 Check ($lgLines -contains '[hos host] CRASH: access violation at 0x1234') 'a short CRASH line is unchanged'
+# (tooling-report-lines-uncut-0143, row 1098: the merge's and the look's lines keep their path: 700 chars)
+$mlLog = New-Log 'longshot_log.merge.txt' '99999999999999999999999999999999' @(
+    ('[hos host] warning: coop: merge: could not open the pack''s table, failed: ' + ('x' * 900)),
+    ('[hos host] warning: coop: look: the look worker''s pass failed: ' + ('y' * 900)))
+$mlLines = @((Read-ProblemRun $mlLog (New-MaskState) 'Testuser' 'TESTPC-01').Events.Values | ForEach-Object { $_.Line })
+Check ($mlLines.Count -eq 2 -and @($mlLines | Where-Object { $_.Length -eq 700 }).Count -eq 2) 'coop: merge: and coop: look: lines keep 700 chars'
+Check (-not (Test-ProblemHasAddress 'guest_memory: x3 0x100002d000 "Talk.buil" 0000')) 'a game file''s name in a crash record is no host name'
 
 # crash-context: a run that ended in a CRASH record brings its last 30 coop: lines before the CRASH line, masked, one heading
 function Read-ReportZip([string]$Zip) {

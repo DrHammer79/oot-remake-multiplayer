@@ -9141,6 +9141,84 @@ TEST_CASE("row 361: boss_roll_hold_max_us 0 hands a rolling boss over from a dow
   CHECK(h.asks() == 1);
 }
 
+// fix-kd-down-stall-0144 (rows 1114 1116 1138 1139): King Dodongo lay 'Down' 25 s at one life. His 'Down' is his
+// owner's own interrupt (the bomb) and its chance time ends there on its own counter; a game given him in it never
+// ran it (no chance time: no hit took life; nothing ended it). A stunned boss now stays with an owner whose game still
+// runs the stun, as a rolling one does (row 361), until it ends, at most boss_stun_hold_max_us.
+TEST_CASE("fix-kd-down-stall-0144: a stunned boss stays with a downed or dead owner until its stun ends") {
+  SessionConfig config = quiet_config();
+  std::vector<std::string> lines;
+  config.log = [&lines](const std::string& line) { lines.push_back(line); };
+  OwnerHarness h(config);
+  h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
+  h.receive(1, boss_presence(object_presence::awake), kChannelOwnership);
+  h.receive(2, boss_presence(object_presence::awake), kChannelOwnership);
+  h.stand(1, 3);
+  h.stand(2, 5);
+  h.receive(1, ObjectSample{0, placed(7), 0, boss_state("Down_Start")}, kChannelObjectSamples);
+  h.receive(1, ObjectSample{0, placed(7), 0, boss_state("Down")}, kChannelObjectSamples);
+  h.clear();
+  auto said = [&lines] {
+    return std::count_if(lines.begin(), lines.end(), [](const std::string& line) {
+      return line.starts_with("boss stun: ") && line.find("of player 1 lies in its stun") != std::string::npos &&
+             line.find("(fix-kd-down-stall-0144)") != std::string::npos;
+    });
+  };
+  SUBCASE("downed in its stun: kept to the stun's end, then asked over") {
+    h.receive(1, DbnoStatus{0, DbnoState::downed, 400, 0, 0, 50}, kChannelSession);
+    h.run(3 * kSecond);
+    CHECK(h.asks() == 0);
+    CHECK(h.session.stats().boss_kept_mid_stun > 0);
+    CHECK(h.session.object_owner(placed(7)) == owned(1, 0));
+    CHECK(said() == 1);
+    h.receive(1, ObjectSample{0, placed(7), 0, boss_state("Walk")}, kChannelObjectSamples);  // up again
+    h.run(kSecond);
+    CHECK(h.asks() == 1);
+    CHECK(said() == 1);  // (once a stun)
+  }
+  SUBCASE("dead in its stun: kept the same") {
+    h.receive(1, PlayerStatus{0, status::dead}, kChannelSession);
+    h.run(3 * kSecond);
+    CHECK(h.asks() == 0);
+    CHECK(said() == 1);
+  }
+  SUBCASE("loading in its stun: its game has no boss now: asked over at once") {
+    h.receive(1, PlayerStatus{0, status::loading}, kChannelSession);
+    h.run(kSecond);
+    CHECK(h.asks() == 1);
+    CHECK(h.session.stats().boss_kept_mid_stun == 0);
+  }
+  SUBCASE("paused in its stun: asked over as before") {
+    h.receive(1, PlayerStatus{0, status::paused}, kChannelSession);
+    h.run(10 * kSecond);
+    CHECK(h.asks() == 1);
+    CHECK(h.session.stats().boss_kept_mid_stun == 0);
+  }
+  SUBCASE("a stun that never ends is held at most boss_stun_hold_max_us") {
+    h.receive(1, DbnoStatus{0, DbnoState::downed, 400, 0, 0, 50}, kChannelSession);
+    h.run(10 * kSecond);
+    CHECK(h.asks() == 0);
+    h.run(4 * kSecond);
+    CHECK(h.asks() == 1);
+  }
+}
+
+TEST_CASE("fix-kd-down-stall-0144: boss_stun_hold_max_us 0 hands a stunned boss over from a downed owner at once") {
+  SessionConfig config = quiet_config();
+  config.boss_stun_hold_max_us = 0;
+  OwnerHarness h(config);
+  h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
+  h.receive(1, boss_presence(object_presence::awake), kChannelOwnership);
+  h.receive(2, boss_presence(object_presence::awake), kChannelOwnership);
+  h.stand(1, 3);
+  h.stand(2, 5);
+  h.receive(1, ObjectSample{0, placed(7), 0, boss_state("Down")}, kChannelObjectSamples);
+  h.receive(1, DbnoStatus{0, DbnoState::downed, 400, 0, 0, 50}, kChannelSession);
+  h.clear();
+  h.run(kSecond);
+  CHECK(h.asks() == 1);
+}
+
 TEST_CASE("boss-copy-b: when a boss's owner leaves, a game that has played its intro takes it before a nearer one that has not") {
   ObjectHarness h;
   h.receive(3, present_in("Field", {placed(7)}), kChannelOwnership);

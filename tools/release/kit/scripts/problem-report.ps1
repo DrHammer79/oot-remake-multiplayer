@@ -13,10 +13,10 @@ param([Parameter(Position = 0)][ValidateSet('on', 'off', 'send', 'nosend', 'note
       [Parameter(Position = 1)][ValidateSet('on', 'off')][string]$Value, [switch]$AtStart, [switch]$Now)
 
 # The module's problems: its own warnings and errors, lines that say something failed, was refused, gave up, timed out or
-# was lost, faults the guard caught, and crashes. The words are whole words, as the module writes them (lower case), so a
+# was lost, faults the guard caught, crashes, and the exe's row 502 guard (patches-v4 0035: its draw slots H1/H2 verdict). The words are whole words, as the module writes them (lower case), so a
 # scene's name (Lost Woods) or a note that only mentions a crash is not a problem. Matched case-sensitively (-cmatch).
 $script:ProblemLine = '(?i:warning|error): coop|coop: .*\b(?:fail\w*|could not|couldn''t|refus\w*|not taken|gave up|' +
-    'giving up|stuck|lost|timed out|not written|not sent|damaged|mismatch\w*|wrong)\b|coop: guard: a fault|' +
+    'giving up|stuck|lost|timed out|not written|not sent|damaged|mismatch\w*|wrong)\b|coop: guard: a fault|\brow 502 guard\b|' +
     '\bCRASH\b|\bcrash record\b|\b(?i:fatal error|unhandled exception)\b|\bboss end: .*: missing |\bboss watch: .* end .*: drifts (?!anim=0 verb=0 life=0 parts=0)'
 # Routine status lines that only contain such words (counters a second or every 10 s, notes of normal states; 0.14.1: the
 # traffic, relay, boss-shot, copy and end-of-session notes, a load window with the title menu up, a crash's register and
@@ -63,9 +63,12 @@ $script:ProblemCrashTailHeading = "Before the crash (the last $($script:ProblemC
 $script:ProblemNameAt = 'player \d+ (?:joined|left): (?<n>[^(]+?)(?= \(|$)|player \d+ ''(?<n>[^'']+)''|' +
     'Mods: player \d+ \((?<n>[^)]+)\)|name ''(?<n>[^'']+)''|join_lan: joining (?<n>.+?)''s game on this network'
 # Dotted words that are file names, not host names (the gate)
-$script:ProblemFileExt = '^(?i:exe|dll|txt|log|ini|json|zip|cpp|hpp|h|ps1|cmd|bat|pak|sav|bin|png|dds|cfg|toml|md|nup|pdb)$'
+$script:ProblemFileExt = '^(?i:exe|dll|txt|log|ini|json|zip|cpp|hpp|h|ps1|cmd|bat|pak|sav|bin|png|dds|cfg|toml|md|nup|pdb|buil|bfres|bflyt|blarc|bfarc|bfsha|bntx|bflim|bars|ainb|asb|pack|sarc|byml|bgyml|zs)$'
 # How many report zips are kept in logs\ (the oldest go)
 $script:ProblemZipsKept = 10
+
+# How much of a line a report keeps: the merge's and the look's lines end in a file's path (row 1098 lost it at 300)
+function Get-ProblemLineCut([string]$Line) { if ($Line -match 'coop: (merge|look):') { 700 } else { 300 } }
 
 function Get-ProblemStateFile([string]$Kit) { Join-Path $Kit 'logs\problem-reports.json' }
 
@@ -296,12 +299,12 @@ function Read-ProblemRun([string]$Path, [hashtable]$Mask, [string]$UserName = $e
             if (Test-ProblemHasAddress $masked) { continue }
             $fp = Get-ProblemFingerprint $masked -Exact:($kinds[$t] -eq 'census')
             if ($events.Contains($fp)) { $events[$fp].Count += $lines[$t] }
-            else { $events[$fp] = @{ Line = $masked.Substring(0, [Math]::Min($(if ($masked.Contains('CRASH:')) { 2000 } elseif ($kinds[$t] -eq 'census') { $script:ProblemCensusCut } else { 300 }), $masked.Length)); Count = $lines[$t]; Kind = $(if ($kinds.ContainsKey($t)) { $kinds[$t] } else { 'problem' }) } }
+            else { $events[$fp] = @{ Line = $masked.Substring(0, [Math]::Min($(if ($masked.Contains('CRASH:')) { 2000 } elseif ($kinds[$t] -eq 'census') { $script:ProblemCensusCut } else { Get-ProblemLineCut $masked }), $masked.Length)); Count = $lines[$t]; Kind = $(if ($kinds.ContainsKey($t)) { $kinds[$t] } else { 'problem' }) } }
         }
         $tail = @(foreach ($t in @($crashTail | Where-Object { $_ })) {
             $masked = Protect-ProblemNames (Protect-LogText $t.Trim() $Mask $UserName $PcName) $Names
             if (Test-ProblemHasAddress $masked) { '(a line with an address was left out)' }
-            else { $masked.Substring(0, [Math]::Min(300, $masked.Length)) }
+            else { $masked.Substring(0, [Math]::Min((Get-ProblemLineCut $masked), $masked.Length)) }
         })
         @{ Key = $key; Events = $events; Module = $module; CrashTail = $tail }
     } finally { $stream.Dispose() }

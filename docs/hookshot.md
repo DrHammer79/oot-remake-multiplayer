@@ -89,6 +89,26 @@ no longer crashes the host; the guard logs "row 502 guard" with the slot counts.
 image takes back only the parts a GPU buffer wrote, on both write histories (the B-tree one is v4's default), instead
 of a whole upload over what was drawn; "vk: drawn parts (row 379)" counts it. See [longshot4.md](longshot4.md) 2.8.
 
+**The null page with the draw job guard (v4, row 1113).** `0057`: the draw job reads its slot's command buffer object
+(`[slot+0x38]`, +0x168 and +0xd8) before the EndRecording(0) call 0035 answers, and those reads give 0 only on the null
+page (0004, `host/coop_null_page.c`), which only the first co-op puppet or form started. So with no puppet near (Solo, or
+the other player in another area) the game closed on that read and 0035 never ran. Now `host/nvn_native.c` starts the
+null page the first time it hands out an `nvnCommandBuffer*` proc (all of them through 0035's guard), at the game's
+start: the guard and the page cannot be apart. The log says "coop: the guest's first MB reads as zeros from now on,
+started for the draw job guard (row 502)" near the start, and the module's first puppet or form finds the MB "mapped
+already" (armed, nothing refused). What Solo gets: a null read anywhere gives 0 and a "coop: null read" line (the first
+32, then a count a minute) instead of a close, as on the emulator; a null write still faults and is reported as a crash.
+`HOS_COOP_NULL_READS=0` keeps the faults. Windows only (Linux maps the guest window readable whole). 0035's line now
+puts its verdict first ("draw slots: H1: the table ran out" or "H2: the frame set moved"), and the problem report
+counts "row 502 guard" lines. The exe only: no game rebuild beyond it.
+
+**The Longshot menu's pads behind other windows (v4, v3 0039).** `0058`: in local co-op one game is always behind the
+other and its picked pad plays it. Behind, `host/nn_hid.c` gave the pads to the game with the Insert menu open (Link
+moved while the player used the menu opened from the pause tab's Longshot Settings), and the menu's `begin()` took no
+pad, so - and + together, the controller's menu button and B did nothing there. Now the pads take one path in front and
+behind (`pads_to_game`): the open menu's own, each input waiting until let go after the close; with the pads not this
+game's the menu sees none. The window's keys keep their focus test. The exe only: no game rebuild beyond it.
+
 **Player status (v4 0040, v3 0085, the root of the Nayru's Love crystal on the wrong player).** The game keeps one
 PlayerStatus, and every real Player runs the game's own Player code, so another player's Player wrote our NayruTime
 (and four more members). 11 `replace` sites `coop.status.*` sit on the movk that makes each member hash just before its

@@ -743,6 +743,29 @@ try {
     Remove-Item -Path env:LICHII_COOP_PAD -ErrorAction SilentlyContinue
     Initialize-KitLocalWin32
     Check (-not [KitLocalWin32]::FillsScreen([IntPtr]::Zero)) 'from the game: no window is not a full-screen one (game 1''s window is placed only when not full screen)'
+    # fix-local-fullscreen-0143: the game's full screen is shown = no caption OR the property "Longshot.FramedFullscreen"
+    # (Longshot v4.1 framed full screen keeps the caption bits). Real windows made here (never shown), test-only SetProp.
+    Add-Type -AssemblyName System.Windows.Forms
+    if (-not ('KitLocalTestProp' -as [type])) {
+        Add-Type -Name KitLocalTestProp -Namespace '' -MemberDefinition @'
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SetProp(IntPtr h, string name, IntPtr data);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr RemoveProp(IntPtr h, string name);
+'@
+    }
+    $fsCap = New-Object System.Windows.Forms.Form
+    $fsBare = New-Object System.Windows.Forms.Form; $fsBare.FormBorderStyle = 'None'
+    try {
+        $hc = $fsCap.Handle; $hb = $fsBare.Handle
+        Check (-not [KitLocalWin32]::FullScreenShown($hc)) 'full screen shown: a window with a caption and no framed property is not full screen'
+        [void][KitLocalTestProp]::SetProp($hc, 'Longshot.FramedFullscreen', [IntPtr]1)
+        Check ([KitLocalWin32]::FullScreenShown($hc)) 'full screen shown: caption + "Longshot.FramedFullscreen" (framed full screen) is full screen'
+        [void][KitLocalTestProp]::RemoveProp($hc, 'Longshot.FramedFullscreen')
+        Check (-not [KitLocalWin32]::FullScreenShown($hc)) 'full screen shown: the property removed (the game left full screen) is not full screen'
+        Check ([KitLocalWin32]::FullScreenShown($hb)) 'full screen shown: no caption (plain full screen) is full screen'
+        Check (-not [KitLocalWin32]::FullScreenShown([IntPtr]::Zero)) 'full screen shown: no window is not full screen'
+    } finally { $fsCap.Dispose(); $fsBare.Dispose() }
+    $lcFs = Read-File (Join-Path $scripts 'local-coop.ps1')
+    Check ($lcFs.Contains('"Longshot.FramedFullscreen"') -and -not $lcFs.Contains('Captionless')) 'local-coop.ps1 reads full screen with the framed property and has no caption-only check (Captionless)'
     Check ((Read-File (Join-Path $scripts 'collect-logs.ps1')).Contains("local-players")) 'collect-logs takes the local players'' logs'
     Check ((Read-File (Join-Path $release 'kit\coop-options.ini')) -match '(?m)^#\s*local_fps') 'coop-options.ini explains local_fps'
     # Row 446: Start from a game 1 started alone restarts it with its part's shape (Restart-KitLocalHost), into the same

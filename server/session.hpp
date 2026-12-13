@@ -395,6 +395,14 @@ struct SessionConfig {
   // players more often. An owner that cannot keep it (loading, paused, cutscene, gone) hands it over at once: the
   // new owner's roll goes on to the carried target place (hook: CoopBrainState, MadeOurs::roll_on). 0: off.
   std::uint64_t boss_roll_hold_max_us = 15'000'000;
+  // fix-kd-down-stall-0144 (rows 1114 1116 1138 1139: King Dodongo 'Down' 25 s at one life, nobody's hit taking
+  // any): the same for a boss whose owner's samples show its stun (anim::IsStun: his 'Down' after a bomb, Big Octo's
+  // 'Stun_*'). Its stun and chance time are its owner's own AI's interrupt and end there on its own counter (King
+  // Dodongo: 180 frames, 130 after the first hit, +120; DungeonBossCommonParam ChanceTimeParameters); handed over, the
+  // new owner's AI never ran it: no chance time (no hit takes life), nothing ends it (the hook's re-choice does).
+  // Kept with an owner whose game still runs it (downed or dead; not loading, not paused, not held in a cutscene of
+  // its own, not gone) until the stun ends, for at most this long from its start. 0: off.
+  std::uint64_t boss_stun_hold_max_us = 12'000'000;
   // Row 149 (King Dodongo rolling forever): a boss (a group's root) whose
   // owner's samples keep one animation, one action verb and one life this
   // long is stuck in that move. Its owner's game re-chooses after about 25 s
@@ -658,6 +666,7 @@ struct Stats {
   std::uint64_t enemy_turns = 0;         // a plain enemy asked over to the next player's turn (enemy_turns)
   std::uint64_t boss_from_cutscene = 0;  // a boss asked away from an owner in a cutscene of its own
   std::uint64_t boss_kept_mid_roll = 0;  // row 361: ticks a rolling boss stayed with an unfit owner whose game runs it
+  std::uint64_t boss_kept_mid_stun = 0;  // fix-kd-down-stall-0144: ticks a stunned boss stayed with such an owner
   std::uint64_t boss_kept_from_unready = 0;  // row 189: ticks a ready, unfit owner's boss was not asked to an unready game
   std::uint64_t boss_finish_kept = 0;  // row 215: hand-overs of a boss in its finish not made (asked or answered)
   std::uint64_t kept_by_logic = 0;      // row 212: a hand-over to a game whose logic did not make it, refused
@@ -1135,6 +1144,9 @@ class Session {
     // whether this roll's hold was logged.
     std::uint64_t roll_since = 0;
     bool roll_hold_said = false;
+    // fix-kd-down-stall-0144 (boss_stun_hold_max_us): the same for its stun (anim::IsStun).
+    std::uint64_t stun_since = 0;
+    bool stun_hold_said = false;
     // Boss turns (boss_turn_us): when its current fight began; 0: not in one.
     std::uint64_t fight_began = 0;
     // fix-528 phase 1: a boss root's fight, for its `boss fight:` line (every boss_fight_line_us while it changes, and
@@ -1456,6 +1468,8 @@ class Session {
   // the roll (not loading, not paused, not in a cutscene of its own: owner_cut), up to boss_roll_hold_max_us from the
   // roll's start; logs the hold once a roll.
   bool keeps_roll(Object& o, const Connection& owner, bool owner_cut, std::uint64_t now_us);
+  // fix-kd-down-stall-0144: the same for a boss in its stun (anim::IsStun), up to boss_stun_hold_max_us.
+  bool keeps_stun(Object& o, const Connection& owner, bool owner_cut, std::uint64_t now_us);
   // The same for the owner of a boss or of an enemy in its fight, sooner (fight_owner_dead_us, fight_owner_paused_us).
   // Row 222 (option C): a boss group's root that a game says is a battle manager (object_presence::battle_manager:
   // Twinrova's KotakeKoumeBattleManager), with no root of its own. It changes owner only when its owner is
