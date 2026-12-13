@@ -5682,6 +5682,12 @@ void DressCharacters(void* ctx) {
     static bool own_worn = false;
     // (look-link-cs: and his equipment Hidden, ForModel's custom on Link)
     own_worn = own_worn || own.eyes || own.hair || own.custom != 0;
+    // design-no-pack-visible-players-0143 N3 probe (reads only): the menu's model actors for the stand-in meter's
+    // 'in menu list' (CoopPuppet::NoteMenuActors).
+    if (CoopPauseTab::GameMenuUp()) {
+        const auto menu = CoopPauseTab::MenuActors();
+        CoopPuppet::NoteMenuActors({menu[0].actor, menu[1].actor, menu[2].actor, menu[3].actor});
+    }
     if (own_worn || character != 0) {
         // (the model key: the actor name and the character shown, ModelKey, so another pick or age is looked up anew;
         // `picture`: dressed only on the Customize screen, its rows are the page's)
