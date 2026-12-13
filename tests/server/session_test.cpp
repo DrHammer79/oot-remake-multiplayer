@@ -148,6 +148,13 @@ struct Harness {
           difficulties.push_back({s->to, *difficulty});
           continue;
         }
+        // Kept apart too (design-reset-fence-seq-0144): every joiner is told the room and load number. `at`: how many
+        // messages had been sent before it, so a test can check it came before the snapshot.
+        if (const auto* load = std::get_if<FlagLoad>(&m)) {
+          CHECK(s->channel == kChannelProgress);
+          loads.push_back({s->to, *load, sent.size()});
+          continue;
+        }
         if (const auto* challenge = std::get_if<JoinChallenge>(&m)) {
           if (challenge->key_share) server_shares[challenge->nonce] = *challenge->key_share;
           challenge_packets[s->to] = s->bytes;
@@ -180,6 +187,17 @@ struct Harness {
     }
   }
   std::vector<std::pair<ConnectionId, JoinNonce>> to_answer;
+  struct LoadSent {
+    ConnectionId to;
+    FlagLoad load;
+    std::size_t at;
+  };
+  std::vector<LoadSent> loads;  // every FLAG_LOAD sent, not cleared by clear()
+  // The server's room, as its first FLAG_LOAD to a joiner said it.
+  std::uint32_t room() const {
+    REQUIRE(!loads.empty());
+    return loads.front().load.room;
+  }
 
   void connect(ConnectionId id, std::optional<std::uint32_t> address = std::nullopt) {
     REQUIRE(session.connected(id, now, address));
@@ -1283,7 +1301,7 @@ TEST_CASE("a host's FLAG_RESET replaces the kept values, 0s included, and goes t
   CHECK(h.to(1).empty());
   auto r = only_message_to<FlagReset>(h, 2);
   REQUIRE(r.has_value());
-  CHECK(*r == FlagReset{1, {flag(5, 0)}});
+  CHECK(*r == FlagReset{1, {flag(5, 0)}, 1});  // the server's first load number
   CHECK(h.session.stats().host_resets == 1);  // on_host_reset ran once
   h.clear();
   h.join(3, "Saria");
@@ -1311,13 +1329,16 @@ TEST_CASE("report 138 (4): a guest's old value in flight just after the host's s
   relayed = messages_of<FlagSet>(h, 1);
   REQUIRE(relayed.size() == 1);
   CHECK(relayed[0].flags.size() == 2);
-  // After reset_fence_us the player's change is its own again (a heart container taken in the refight).
+  // design-reset-fence-seq-0144: once its game sends the load number back, its change is its own at once (a heart
+  // container taken in the refight), no time later.
   h.clear();
-  h.now += SessionConfig{}.reset_fence_us;
+  h.receive(2, FlagLoad{h.room(), 1}, kChannelProgress);
+  CHECK(h.session.stats().load_acks == 1);
   h.receive(2, FlagSet{0, {flag(5, 16)}}, kChannelProgress);
   relayed = messages_of<FlagSet>(h, 1);
   REQUIRE(relayed.size() == 1);
   CHECK(relayed[0].flags == std::vector<FlagEntry>{flag(5, 16)});
+  CHECK(h.session.stats().reset_fenced == 2);
 }
 
 TEST_CASE("report 138 (4): the host's own changes are never fenced, a guest's that waited over its rate are") {
@@ -1387,14 +1408,150 @@ TEST_CASE("a guest's fenced change is answered with the group's value, to that g
   h.receive(1, FlagSet{0, {flag(6, 1)}}, kChannelProgress);
   CHECK(messages_of<FlagState>(h, 1).empty());
   CHECK(h.session.stats().reset_fence_answered == 4);
-  // After the fence a change its game held, sent again, goes through.
+  // After its ack a change its game makes again goes through.
   h.clear();
-  h.now += SessionConfig{}.reset_fence_us;
+  h.receive(2, FlagLoad{h.room(), 1}, kChannelProgress);
   h.receive(2, FlagSet{0, {flag(6, 1)}}, kChannelProgress);
   CHECK(messages_of<FlagState>(h, 2).empty());
   relayed = messages_of<FlagSet>(h, 1);
   REQUIRE(relayed.size() == 1);
   CHECK(relayed[0].flags == std::vector<FlagEntry>{flag(6, 1)});
+}
+
+TEST_CASE("design-reset-fence-seq-0144: a guest's change right after its ack goes through, the same key's old one not") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  // Each joiner is told the room and the load number it starts at, before its snapshot.
+  REQUIRE(h.loads.size() == 2);
+  CHECK(h.loads[0].load.load == 0);
+  CHECK(h.loads[1].to == 2);
+  CHECK(h.loads[1].load.room == h.room());
+  CHECK(h.room() != 0);
+  h.receive(1, FlagState{0, {flag(5, 1)}}, kChannelProgress);  // the chest open
+  h.receive(1, FlagReset{0, {flag(5, 0)}}, kChannelProgress);  // the host loads a save: closed again
+  h.clear();
+  // Made before player 2's game had the load: refused, answered.
+  h.receive(2, FlagSet{0, {flag(5, 1)}}, kChannelProgress);
+  CHECK(messages_of<FlagSet>(h, 1).empty());
+  CHECK(only_message_to<FlagState>(h, 2) == FlagState{1, {flag(5, 0)}});
+  // Its game applied the load (the ack), then opened the chest again in the same frame: 0 ms later, kept.
+  h.clear();
+  h.receive(2, FlagLoad{h.room(), 1}, kChannelProgress);
+  h.receive(2, FlagSet{0, {flag(5, 1)}}, kChannelProgress);
+  auto relayed = messages_of<FlagSet>(h, 1);
+  REQUIRE(relayed.size() == 1);
+  CHECK(relayed[0].flags == std::vector<FlagEntry>{flag(5, 1)});
+  CHECK(messages_of<FlagState>(h, 2).empty());
+  CHECK(h.session.stats().reset_fenced == 1);
+  CHECK(h.session.stats().reset_fence_timed_out == 0);
+}
+
+TEST_CASE("design-reset-fence-seq-0144: with no ack a guest is fenced for reset_fence_us, then let through and counted") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.receive(1, FlagReset{0, {flag(5, 0)}}, kChannelProgress);
+  h.clear();
+  h.now += SessionConfig{}.reset_fence_us - 1;
+  h.receive(2, FlagSet{0, {flag(5, 1)}}, kChannelProgress);
+  CHECK(messages_of<FlagSet>(h, 1).empty());
+  CHECK(h.session.stats().reset_fenced == 1);
+  h.clear();
+  h.now += 1;
+  h.receive(2, FlagSet{0, {flag(5, 1)}}, kChannelProgress);
+  auto relayed = messages_of<FlagSet>(h, 1);
+  REQUIRE(relayed.size() == 1);
+  CHECK(relayed[0].flags == std::vector<FlagEntry>{flag(5, 1)});
+  CHECK(h.session.stats().reset_fenced == 1);
+  CHECK(h.session.stats().reset_fence_timed_out == 1);
+}
+
+TEST_CASE("design-reset-fence-seq-0144: an ack waiting behind a rate-deferred old FLAG_SET leaves that one refused") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.receive(1, FlagState{0, {flag(5, 1)}}, kChannelProgress);
+  h.receive(1, FlagReset{0, {flag(5, 0)}}, kChannelProgress);
+  h.clear();
+  // Player 2 is over its rate: its old FLAG_SET waits, its ack and its new FLAG_SET wait behind it, in order.
+  for (int i = 0; i < 120; ++i) h.receive(2, Chat{0, "x"}, kChannelSession);
+  h.receive(2, FlagSet{0, {flag(5, 1)}}, kChannelProgress);   // made before the load
+  h.receive(2, FlagLoad{h.room(), 1}, kChannelProgress);
+  h.receive(2, FlagSet{0, {flag(5, 1), flag(7, 1)}}, kChannelProgress);  // made after it
+  CHECK(h.session.stats().rate_deferred == 3);
+  h.clear();
+  h.run(2'000'000);
+  const auto relayed = messages_of<FlagSet>(h, 1);
+  REQUIRE(relayed.size() == 1);
+  CHECK(relayed[0].flags == std::vector<FlagEntry>{flag(5, 1), flag(7, 1)});
+  CHECK(h.session.stats().reset_fenced == 1);
+  CHECK(h.session.stats().load_acks == 1);
+}
+
+TEST_CASE("design-reset-fence-seq-0144: each FLAG_RESET part its own number, an ack of the first frees only its keys") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.receive(1, FlagReset{0, {flag(5, 0), flag(6, 0)}}, kChannelProgress);
+  h.receive(1, FlagReset{0, {flag(6, 0), flag(8, 0)}}, kChannelProgress);
+  auto resets = messages_of<FlagReset>(h, 2);
+  REQUIRE(resets.size() == 2);
+  CHECK(resets[0].load == 1);
+  CHECK(resets[1].load == 2);
+  h.clear();
+  h.receive(2, FlagLoad{h.room(), 1}, kChannelProgress);
+  h.receive(2, FlagSet{0, {flag(5, 1), flag(6, 1), flag(8, 1)}}, kChannelProgress);
+  // 5 only the first set: through. 6 the second set last, 8 only the second: refused.
+  auto relayed = messages_of<FlagSet>(h, 1);
+  REQUIRE(relayed.size() == 1);
+  CHECK(relayed[0].flags == std::vector<FlagEntry>{flag(5, 1)});
+  CHECK(only_message_to<FlagState>(h, 2) == FlagState{1, {flag(6, 0), flag(8, 0)}});
+  h.clear();
+  h.receive(2, FlagLoad{h.room(), 2}, kChannelProgress);
+  h.receive(2, FlagLoad{h.room(), 1}, kChannelProgress);  // an older number never lowers the ack
+  h.receive(2, FlagSet{0, {flag(6, 1), flag(8, 1)}}, kChannelProgress);
+  relayed = messages_of<FlagSet>(h, 1);
+  REQUIRE(relayed.size() == 1);
+  CHECK(relayed[0].flags.size() == 2);
+}
+
+TEST_CASE("design-reset-fence-seq-0144: a joiner after the load starts acked, bad acks and a host's own number refused") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.receive(1, FlagReset{0, {flag(5, 0)}}, kChannelProgress);
+  h.clear();
+  h.join(3, "Saria");
+  // Its FLAG_LOAD (room, 1) came before its snapshot.
+  REQUIRE(h.loads.size() == 3);
+  CHECK(h.loads[2].to == 3);
+  CHECK(h.loads[2].load == FlagLoad{h.room(), 1});
+  const auto snap_at = [&] {
+    for (std::size_t i = 0; i < h.sent.size(); ++i) {
+      if (h.sent[i].to == 3 && std::holds_alternative<FlagSnapshot>(h.sent[i].message)) return i;
+    }
+    return h.sent.size();
+  }();
+  CHECK(h.loads[2].at <= snap_at);
+  CHECK(snap_at < h.sent.size());
+  h.clear();
+  h.receive(3, FlagSet{0, {flag(5, 1)}}, kChannelProgress);
+  CHECK(messages_of<FlagSet>(h, 1).size() == 1);
+  // Player 2: an ack from another room, or of a number never given, is refused and changes nothing.
+  h.clear();
+  h.receive(2, FlagLoad{h.room() + 1, 1}, kChannelProgress);
+  h.receive(2, FlagLoad{h.room(), 2}, kChannelProgress);
+  CHECK(h.session.stats().load_ack_refused == 2);
+  CHECK(h.session.stats().load_acks == 0);
+  h.receive(2, FlagSet{0, {flag(5, 1)}}, kChannelProgress);
+  CHECK(messages_of<FlagSet>(h, 1).empty());
+  // A host's FLAG_RESET with a load number of its own is refused: the server gives the numbers.
+  h.clear();
+  const auto resets_before = h.session.stats().host_resets;
+  h.receive(1, FlagReset{0, {flag(5, 1)}, 9}, kChannelProgress);
+  CHECK(h.session.stats().host_resets == resets_before);
+  CHECK(messages_of<FlagReset>(h, 2).empty());
 }
 
 TEST_CASE("a joiner gets the table before any flag state sent after it joined") {
