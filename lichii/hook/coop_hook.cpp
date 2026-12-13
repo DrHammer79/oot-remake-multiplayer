@@ -156,6 +156,7 @@
 #include "coop_settings.h"
 #include "coop_spawn.h"
 #include "coop_scrub_sale.h"
+#include "coop_bean_spots.h"
 #include "coop_shop_sale.h"
 #include "coop_scrub_talk.h"
 #include "coop_sites.h"
@@ -952,6 +953,15 @@ public:
             for (const auto& f : CoopScrubSale::kSaleFlags) {
                 session_->share_pickup_named(coop::protocol::FlagKey(f.hash, std::uint16_t{0}));
             }
+        }
+        if (sharing_ && bean_spots_on_) {  // a planted bean spot (coop_bean_spots.h): planted for everyone
+            for (const auto& s : CoopBeanSpots::kSpots) {
+                session_->share_pickup_named(coop::protocol::FlagKey(s.flag, std::uint16_t{0}));
+            }
+            LOG_INFO(Core, "coop: bean spots: {} planted flags shared (off with LICHII_COOP_BEANS=0)",
+                     CoopBeanSpots::kSpots.size());
+        } else if (sharing_) {
+            LOG_INFO(Core, "coop: bean spots: off (LICHII_COOP_BEANS=0): each game plants its own");
         }
         if (sharing_ && shop_sale_on_) {  // a one-time gift (coop_shop_sale.h kOnceGifts): given once for everyone
             for (const auto& f : CoopShopSale::kOnceGifts) {
@@ -1984,6 +1994,10 @@ public:
                     }
                 } else if (const auto chest = CoopChests::KeyOfOpened(k.hash)) {
                     keys.push_back(*chest);  // a chest's opened flag: that chest (issue 87)
+                } else if (const auto* spot = CoopBeanSpots::SpotOf(k.hash)) {
+                    // The soil and lift read the Bool themselves: nothing to remove.
+                    LOG_INFO(Core, "coop: bean spot {} {:016x}: planted in another game, set here", spot->area,
+                             spot->placement);
                 }
             }
             CoopObjects::TakenForOthers(keys);
@@ -4146,6 +4160,7 @@ private:
     // =near: only the near guard (CoopScrubTalk::Near), no event hold: a test proves it alone.
     bool scrub_near_only_ = EnvString("LICHII_COOP_SCRUB_TALK_HOLD") == "near";
     bool scrub_sale_on_ = EnvString("LICHII_COOP_SCRUB_SALE") != "0";  // =0: one-time sales each game's own
+    bool bean_spots_on_ = EnvString("LICHII_COOP_BEANS") != "0";  // =0: each game's bean spots its own
     bool shop_sale_on_ = EnvString("LICHII_COOP_SHOP_SALE") != "0";  // =0: the randomizer's one-time shelves each game's own
     bool shop_sale_ = false;  // this session shares the shop sold counters (a seed with shops)
     bool live_events_ = false;     // LICHII_COOP_LIVE_EVENTS: on unless =0 (issue 129)
