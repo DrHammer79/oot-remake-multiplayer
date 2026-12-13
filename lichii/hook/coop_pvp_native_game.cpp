@@ -1259,8 +1259,8 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         // connected step.
         const bool connected = client.state() == coop::net::State::connected;
         if (g.offline.Note(connected)) {
-            LOG_INFO(Core, "coop: pvp native: the client is {}: this step's {} message(s) wait for the link (the "
-                           "native say goes out once connected)",
+            LOG_INFO(Core, "coop: pvp native: the client is {}: this step's {} message(s) are not sent (a new "
+                           "connection starts the strikes again; the native say goes out once connected)",
                      coop::net::to_string(client.state()), send.size() + (say_due ? 1 : 0));
         }
         if (!connected) {
