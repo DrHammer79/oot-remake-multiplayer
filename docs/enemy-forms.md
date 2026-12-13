@@ -106,12 +106,14 @@ them on needs no new pack. Solo and in a session alike (nothing needs Host or Jo
   `CoopForm_<Enemy>`, at Link's place; the director deletes it when the player is back to Link. From one form straight
   to another, Link stays hidden between the two.
 - **When a form does not start**: an event or a menu, Link dead or downed, carried by another player or carrying
-  something, held by an enemy's grab, stunned by PvP, a Stalchild as adult Link, or a pack without that form.
+  something, held by an enemy's grab, stunned by PvP, a Stalchild as adult Link, a pack without that form, a form the
+  Randomizer holds back for this run (the chat says why), or, with the kill gate on, too few kills of the kind.
 - **Its moves**: the form has no AI, so the pad's moves are asked with no AI node on the main action slot. The form's
   own other asks are answered as taken and never run; falls, landings, hit reactions and death still run. The left
   stick walks the enemy (Walk; Run from a stick length of 0.75 on the kinds that have both, left again under 0.60;
   nothing under 0.25), asked every frame toward a place 4 m ahead on the camera's ground, so the enemy turns, moves and
-  animates itself. The buttons are in the table below.
+  animates itself. A kind with only a run runs at any stick length, and a Tektite makes one hop per ask. The buttons
+  are in the table below.
 - **A move plays to its end**: an attack or other move is over when the form's animation says so (back on a rest clip,
   or the game's own "finished"), never before 12 game frames. If the animation does not say, the kind's own frame count
   ends it (48 to 108), four times that while its clip is still playing. A press made in the last 20 frames plays right
@@ -247,7 +249,8 @@ same for every kind.
 
 **Every form is open by default** (since 0.14.0): with the forms on, every kind is offered from the start, no kill
 needed, and nothing is written to the save for it (the log says `unlocked kinds (all forms open, no kill needed; ...)`).
-`LICHII_COOP_FORMS_ALL=0` (or `off`) turns the kill gate below on.
+`LICHII_COOP_FORMS_ALL=0` (or `off`) turns the kill gate below on. The kill counting and the co-op kill credit below
+run with the forms on, whether the gate is on or not.
 
 - With the gate on, a form is offered only for a kind killed enough times on this save: its own number (design-form-unlock-counts,
   `lichii/hook/coop_form_thresholds.inc`, written from the romfs by `tools/puppet_pack/form_thresholds.py`): how
@@ -278,7 +281,8 @@ needed, and nothing is written to the save for it (the log says `unlocked kinds 
   ours: that game sends KILL_CREDIT (forms-sync-342) and `CoopEnemyFormsUnlock::Credit` writes it here through the
   Int's queued set. With the count gate (Hookshot patch 0070, `coop_kill_gate.h`) each credit adds 1, and neither a
   copy's death here nor the owner game's own count of a kill credited away counts, so a credit is the only count of
-  that death; a boss or mini-boss the game keeps dead is credited to every player in the scene. Without the gate (the
+  that death; a boss or mini-boss the game keeps dead is credited to every player in the scene, and no kill counts in the
+  Boss Rush hall. Without the gate (the
   Lichii emulator, an older Hookshot) a credit writes 1 only while the counter is 0. That is the only save change of
   ours. Credits still waiting when the save leaves (title, load) are dropped.
 - With the forms off (Mods > Enemy forms, or `LICHII_COOP_ENEMY_FORMS=0`) nothing is read or written.
