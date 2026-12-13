@@ -1918,3 +1918,190 @@ TEST_CASE("form anchor: hv-link-never-shown review: the possession's end never c
     CHECK(spirit.EntityNoHitCount() == 2);
     CHECK(spirit.Hidden());
 }
+
+// design-form-world-parity-0143 phase 3: pickups under a form (hidden Link's Tgt sensor open, attack layers masked).
+namespace {
+constexpr std::uint64_t kTgtMask = 0x1 | 0x4 | (1ull << 7) | (1ull << 8) | (1ull << 10) | (1ull << 16) | (1ull << 19);
+constexpr std::uint64_t kTgtWant = 0x1 | 0x4 | (1ull << 19);
+constexpr std::uint64_t kForAreaMask = (1ull << 12) | (1ull << 13) | (1ull << 21);  // (no attack layer)
+void LayTgt(Mem& g, std::uint64_t mask = kTgtMask) {
+    Lay(g);
+    g.Put<std::uint64_t>(kSensor + addr::kBodyLayerInfo, 0x30000);
+    g.Put<std::uint32_t>(0x30000 + addr::kBodyLayerInfoLayer, addr::kLayerPlayer);
+    g.Put<std::uint64_t>(kSensor + addr::kBodyMask, mask);
+}
+std::vector<CoopPuppet::Call> TgtFrame(Mem& g, Anchor& a, std::uint64_t form, bool open = true) {
+    a.SetTgtOpen(open);
+    return Frame(g, a, form, {1.0f, 2.0f, 3.0f});
+}
+std::vector<CoopPuppet::Call> CallsOn(const std::vector<CoopPuppet::Call>& calls, std::uint64_t function, std::uint64_t body) {
+    std::vector<CoopPuppet::Call> out;
+    for (const auto& c : calls) {
+        if (c.function == kMain + function && c.x[0] == body) out.push_back(c);
+    }
+    return out;
+}
+}  // namespace
+
+TEST_CASE("form world parity P3: IsTgtSensor, a Player-layer sensor whose mask has an attack layer") {
+    CHECK(IsTgtSensor(addr::kLayerPlayer, kTgtMask));
+    CHECK_FALSE(IsTgtSensor(addr::kLayerPlayer, kForAreaMask));  // Player_ForArea: areas only, stays no-hit
+    CHECK_FALSE(IsTgtSensor(std::nullopt, kTgtMask));            // unread layer: never
+    CHECK_FALSE(IsTgtSensor(addr::kLayerPlayerAttack, kTgtMask));
+    CHECK((kTgtWant & kSensorAttackBits) == 0);
+    CHECK((kTgtMask & ~kSensorAttackBits) == kTgtWant);
+}
+
+TEST_CASE("form world parity P3: TgtOpen asks, opens only after the read-back, gives the kept mask back") {
+    using St = TgtOpen::St;
+    TgtOpen t;
+    // Unsettled or attack-free bodies are never asked.
+    CHECK_FALSE(t.Step(EntityOff::Body{0xc0, kTgtMask, false}).set);
+    CHECK_FALSE(t.Step(EntityOff::Body{0xc0, kForAreaMask, true}).set);
+    CHECK(t.Step(std::nullopt).no_hit);
+    auto d = t.Step(EntityOff::Body{0xc0, kTgtMask, true});
+    REQUIRE(d.set);
+    CHECK(*d.set == EntityOff::Set{0xc0, kTgtWant});
+    CHECK(d.no_hit);  // (no-hit stays until the mask reads back)
+    CHECK(t.State() == St::asked);
+    d = t.Step(EntityOff::Body{0xc0, kTgtMask, false});  // pending: not yet
+    CHECK(d.no_hit);
+    CHECK_FALSE(d.set);
+    d = t.Step(EntityOff::Body{0xc0, kTgtWant, true});
+    CHECK_FALSE(d.no_hit);
+    CHECK(t.State() == St::open);
+    CHECK_FALSE(t.Step(EntityOff::Body{0xc0, kTgtWant, true}).no_hit);
+    // Leaving: the kept mask back to a body still at ours; then a new spell.
+    const auto back = t.Back(EntityOff::Body{0xc0, kTgtWant, true});
+    REQUIRE(back);
+    CHECK(*back == EntityOff::Set{0xc0, kTgtMask});
+    CHECK(t.State() == St::none);
+    CHECK(t.Body() == 0);
+    // A mask the game set itself in between is the game's.
+    t.Step(EntityOff::Body{0xc0, kTgtMask, true});
+    CHECK_FALSE(t.Back(EntityOff::Body{0xc0, 0x5, true}));
+}
+
+TEST_CASE("form world parity P3: TgtOpen fallbacks: no read-back, body gone, attack layer put back, outside loss") {
+    using St = TgtOpen::St;
+    {
+        TgtOpen t;
+        t.Step(EntityOff::Body{0xc0, kTgtMask, true});
+        for (int i = 0; i + 1 < addr::kReadBackFrames; ++i) CHECK(t.Step(EntityOff::Body{0xc0, kTgtMask, true}).no_hit);
+        CHECK(t.State() == St::asked);
+        CHECK(t.Step(EntityOff::Body{0xc0, kTgtMask, true}).no_hit);
+        CHECK(t.State() == St::failed);
+        // Sticks for the session: later spells never ask again.
+        CHECK_FALSE(t.Back(EntityOff::Body{0xc0, kTgtMask, true}));
+        CHECK(t.State() == St::failed);
+        CHECK_FALSE(t.Step(EntityOff::Body{0xc0, kTgtMask, true}).set);
+        t.Forget();  // (another Link or game)
+        CHECK(t.State() == St::none);
+    }
+    {
+        TgtOpen t;
+        t.Step(EntityOff::Body{0xc0, kTgtMask, true});
+        t.Step(EntityOff::Body{0xc0, kTgtWant, true});
+        REQUIRE(t.State() == St::open);
+        CHECK(t.Step(std::nullopt).no_hit);  // the body went
+        CHECK(t.State() == St::failed);
+    }
+    {
+        TgtOpen t;
+        t.Step(EntityOff::Body{0xc0, kTgtMask, true});
+        t.Step(EntityOff::Body{0xc0, kTgtWant, true});
+        for (int k = 1; k <= TgtOpen::kMaxReasks; ++k) {
+            const auto d = t.Step(EntityOff::Body{0xc0, kTgtMask, true});  // the game put the attack layers back
+            REQUIRE(d.set);
+            CHECK(d.no_hit);
+            CHECK(t.State() == St::asked);
+            CHECK_FALSE(t.Step(EntityOff::Body{0xc0, kTgtWant, true}).no_hit);
+        }
+        CHECK(t.Step(EntityOff::Body{0xc0, kTgtMask, true}).no_hit);
+        CHECK(t.State() == St::failed);
+    }
+    {
+        TgtOpen t;
+        CHECK_FALSE(t.Fail());  // (nothing open)
+        t.Step(EntityOff::Body{0xc0, kTgtMask, true});
+        CHECK_FALSE(t.Fail());  // (asked: still no-hit, nothing to close)
+        t.Step(EntityOff::Body{0xc0, kTgtWant, true});
+        CHECK(t.Fail());
+        CHECK(t.Step(EntityOff::Body{0xc0, kTgtWant, true}).no_hit);
+    }
+}
+
+TEST_CASE("form world parity P3: the Anchor masks Link's Tgt, takes its no-hit off after the read-back, gives back on leave") {
+    Mem g;
+    LayTgt(g);
+    std::vector<std::string> said;
+    Anchor a([&](const std::string& s) { said.push_back(s); });
+    auto calls = TgtFrame(g, a, kForm);
+    // Frame 1: no-hit on as before, and the mask without the attack layers.
+    REQUIRE(CallsOn(calls, addr::kNoHitSetter, kSensor).size() == 1);
+    CHECK(CallsOn(calls, addr::kNoHitSetter, kSensor)[0].x[1] == 1);
+    const auto masks = CallsOn(calls, addr::kLayerMaskSetter, kSensor);
+    REQUIRE(masks.size() == 1);
+    CHECK(masks[0].x[1] == kTgtWant);
+    CHECK(a.TgtState() == TgtOpen::St::asked);
+    CHECK(std::any_of(said.begin(), said.end(), [](const std::string& s) {
+        return s.find("Link's Tgt sensor (sensor body 1 of 1, layer Player") != std::string::npos &&
+               s.find("Object on") != std::string::npos;
+    }));
+    // The physics step applied it: frame 2 takes our no-hit off (our bit was all that held it).
+    g.Put<std::uint64_t>(kSensor + addr::kBodyMask, kTgtWant);
+    calls = TgtFrame(g, a, kForm);
+    REQUIRE(CallsOn(calls, addr::kNoHitSetter, kSensor).size() == 1);
+    CHECK(CallsOn(calls, addr::kNoHitSetter, kSensor)[0].x[1] == 0);
+    CHECK((g.Get<std::uint32_t>(kValue) & CoopEnemyForms::NoHit::kOurBit) == 0u);
+    CHECK(a.TgtState() == TgtOpen::St::open);
+    // Frame 3: nothing more on it.
+    calls = TgtFrame(g, a, kForm);
+    CHECK(CallsOn(calls, addr::kNoHitSetter, kSensor).empty());
+    CHECK(CallsOn(calls, addr::kLayerMaskSetter, kSensor).empty());
+    // Leaving: the kept mask back; no no-hit clear (none of ours on it).
+    calls = TgtFrame(g, a, 0, false);
+    CHECK(CallsOn(calls, addr::kNoHitSetter, kSensor).empty());
+    REQUIRE(CallsOn(calls, addr::kLayerMaskSetter, kSensor).size() == 1);
+    CHECK(CallsOn(calls, addr::kLayerMaskSetter, kSensor)[0].x[1] == kTgtMask);
+    CHECK(a.TgtState() == TgtOpen::St::none);
+}
+
+TEST_CASE("form world parity P3: not allowed (no SetTgtOpen, a possession) or a ForArea-only sensor: today's no-hit, no mask") {
+    for (const bool allowed : {false, true}) {
+        Mem g;
+        LayTgt(g, allowed ? kForAreaMask : kTgtMask);
+        Anchor a([](const std::string&) {});
+        for (int f = 0; f < 3; ++f) {
+            const auto calls = TgtFrame(g, a, kForm, allowed);
+            CHECK(CallsOn(calls, addr::kLayerMaskSetter, kSensor).empty());
+            CHECK(CallsOn(calls, addr::kNoHitSetter, kSensor).size() == (f == 0 ? 1u : 0u));
+        }
+        CHECK(a.TgtState() == TgtOpen::St::none);
+        CHECK((g.Get<std::uint32_t>(kValue) & CoopEnemyForms::NoHit::kOurBit) != 0u);
+    }
+}
+
+TEST_CASE("form world parity P3: a loss of hidden Link's own while open closes the Tgt for the session") {
+    Mem g;
+    LayTgt(g);
+    std::vector<std::string> said;
+    Anchor a([&](const std::string& s) { said.push_back(s); });
+    TgtFrame(g, a, kForm);
+    g.Put<std::uint64_t>(kSensor + addr::kBodyMask, kTgtWant);
+    TgtFrame(g, a, kForm);
+    REQUIRE(a.TgtState() == TgtOpen::St::open);
+    CHECK(a.TgtLoss(4));
+    CHECK_FALSE(a.TgtLoss(4));  // (once)
+    auto calls = TgtFrame(g, a, kForm);
+    REQUIRE(CallsOn(calls, addr::kNoHitSetter, kSensor).size() == 1);  // no-hit again at once
+    CHECK(CallsOn(calls, addr::kNoHitSetter, kSensor)[0].x[1] == 1);
+    CHECK(std::any_of(said.begin(), said.end(),
+                      [](const std::string& s) { return s.find("hidden Link lost 4 while his Tgt") != std::string::npos; }));
+    // Leave (mask given back), and the next form never opens it again.
+    calls = TgtFrame(g, a, 0, false);
+    CHECK(CallsOn(calls, addr::kLayerMaskSetter, kSensor).size() == 1);
+    g.Put<std::uint64_t>(kSensor + addr::kBodyMask, kTgtMask);
+    for (int f = 0; f < 3; ++f) CHECK(CallsOn(TgtFrame(g, a, kForm), addr::kLayerMaskSetter, kSensor).empty());
+    CHECK(a.TgtState() == TgtOpen::St::failed);
+}

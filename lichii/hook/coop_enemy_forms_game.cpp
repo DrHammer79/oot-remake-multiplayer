@@ -935,6 +935,9 @@ private:
         // own attack turns and runs to, is held along the player's aim from the press, not the form's turning facing;
         // a lock-on target's bearing is followed while it moves.
         anchor_.SetAim(form != 0 ? AimNow() : std::nullopt);
+        // design-form-world-parity-0143 phase 3: hidden Link's Tgt sensor may open for pickups under a live form; never
+        // under a Heroes vs Villains possession (skip_gate: the spirit's anchor holds the same no-hit bit on him).
+        anchor_.SetTgtOpen(form != 0 && !s.skip_gate.load(std::memory_order_acquire));
         if (form == 0 && keeping) {
             // (the arriving Link, shown by the game, is hidden from his first frame: one Begin a frame, review n3)
             anchor_.BeginHidden(guest, main, link_, true);
@@ -1239,6 +1242,9 @@ private:
             }
             CoopLifeGauge::TheRefresher().Want(now_ms);
         }
+        // design-form-world-parity-0143 phase 3: a loss of hidden Link's own while his Tgt sensor is open may be an
+        // attack that reached him: the Tgt closes for the session (the Anchor's line).
+        if (w.moved < 0) anchor_.TgtLoss(-w.moved);
         if (w.moved != 0 && mirror_noted_ < kMirrorLines) {
             ++mirror_noted_;
             Say(std::string("form hearts: ") +

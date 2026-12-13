@@ -522,6 +522,64 @@ inline bool SensorNoHit(std::optional<std::uint32_t> layer) {
     return !layer || *layer == addr::kLayerPlayer;
 }
 
+// design-form-world-parity-0143 phase 3 (pickups under a form). A heart, rupee, magic jar or token is collected by a
+// touch from sensor layer Player (its Rupee_Tgt_0 collection mask SensorHitGetObject = Object, Player, PlayerAttack, ...;
+// design F2), and our hidden Link's sensors are no-hit, which the physics filter drops from every query (F3): so a
+// pickup under the form was never his. His Player_Tgt_Body leaves the no-hit set while a form is live and gets instead,
+// by the game's own layer-mask setter (addr::kLayerMaskSetter, as EntityOff), its kept mask without the attack layers
+// (PhiveConfig LayerSensorCollection: 7 PlayerAttack, 8 EnemyAttack, 9 NPCAttack, 10 AttackAll, 16 Tree): a pickup
+// (Object) and the areas still touch Link, no attack can (the form's own hurt sensors take the hits, F4). The no-hit
+// comes off only once the mask READ BACK (addr::kReadBackFrames), so no frame has him open to an attack; a mask that
+// never reads back, a Tgt body gone, or a game that keeps putting an attack layer back: no-hit again for the session
+// (today's behaviour; pickups under a form stay a known issue). Kept mask given back on leave (only to a body still at
+// our mask, EntityOff's rule).
+inline constexpr std::uint64_t kSensorAttackBits =
+    (1ull << 7) | (1ull << 8) | (1ull << 9) | (1ull << 10) | (1ull << 16);
+inline constexpr std::uint64_t kSensorObjectBit = 1ull << 0;  // LayerSensorCollection [0] Object (log only)
+// BUILD GUESS (design N5, logged by "anchor: Link's Tgt sensor ..."): his Player_Tgt_Body is the sensor on layer Player
+// whose mask holds an attack layer; Player_ForArea (also layer Player) has only HitToArea = Area, Dust, LocationArea
+// (F2), so it never matches and stays no-hit.
+inline bool IsTgtSensor(std::optional<std::uint32_t> layer, std::uint64_t mask) {
+    return layer && *layer == addr::kLayerPlayer && (mask & kSensorAttackBits) != 0;
+}
+class TgtOpen {
+public:
+    static constexpr int kMaxReasks = 4;  // the game put an attack layer back this often in a spell: failed
+    enum class St : std::uint8_t { none, asked, open, failed };
+    struct Do {
+        std::optional<EntityOff::Set> set;  // a layer-mask setter call to make now
+        bool no_hit = true;                 // our no-hit stays on the Tgt body this frame
+    };
+    // One frame in a form. `tgt`: the remembered Tgt body read now (Body() != 0), else the candidate found this frame
+    // (IsTgtSensor; none: no candidate). none -> asked (the masked set; still no-hit) -> open after the read-back
+    // (no-hit off) ; asked past kReadBackFrames -> failed; open and the body gone -> failed; open and an attack bit on
+    // again (settled) -> asked again (no-hit again), past kMaxReasks -> failed. failed sticks for the session.
+    Do Step(const std::optional<EntityOff::Body>& tgt);
+    // Leaving the spell: the kept mask back when the body still reads our mask. Then a new spell (failed sticks).
+    std::optional<EntityOff::Set> Back(const std::optional<EntityOff::Body>& tgt);
+    // From outside (hidden Link lost life while open): failed, no-hit again. True when it was open.
+    bool Fail();
+    St State() const { return st_; }
+    std::uint64_t Body() const { return body_; }
+    std::uint64_t Kept() const { return kept_; }
+    std::uint64_t Want() const { return want_; }
+    int Waited() const { return wait_; }
+    int Reasks() const { return reasks_; }
+    void Forget() { *this = TgtOpen{}; }  // another Link or game: nothing of ours on his bodies
+
+private:
+    void Ask(const EntityOff::Body& b) {
+        body_ = b.body;
+        kept_ = b.mask;
+        want_ = b.mask & ~kSensorAttackBits;
+        wait_ = 0;
+        st_ = St::asked;
+    }
+    St st_ = St::none;
+    std::uint64_t body_ = 0, kept_ = 0, want_ = 0;
+    int wait_ = 0, reasks_ = 0;
+};
+
 // The controller's Free move state: the call to make this frame.
 class MoveState {
 public:
@@ -599,6 +657,14 @@ public:
     // design-fix-493-2 phase 1: the live lock (LiveLock) for the NEXT Begin, from its caller; consumed by that Begin
     // (not set: no lock). Begin drops it when it names our own form or our own hidden Link.
     void SetLiveLock(std::optional<std::uint32_t> id) { live_lock_ = id; }
+    // design-form-world-parity-0143 phase 3, before Begin (that Begin only; not set: off, today's no-hit on the Tgt):
+    // the forms caller allows his Tgt sensor to open for pickups (a live form that is not a Heroes vs Villains
+    // possession: the spirit's anchor holds the same no-hit bit then).
+    void SetTgtOpen(bool on) { tgt_open_set_ = on; }
+    // Hidden Link's own life went down while formed (the mirror's N3 loss, coop_enemy_forms_game.cpp MirrorHearts):
+    // with his Tgt open that may be an attack that reached him, so it closes for the session (logged). True: closed.
+    bool TgtLoss(std::int32_t lost);
+    TgtOpen::St TgtState() const { return tgt_.State(); }
     // design-forms-known-issues-0141 phase 1, before Begin (that Begin only; not set: ZL up, no target place): ZL is
     // held this frame (as it reaches Link: no menu, event or cutscene), and the live lock's target place (unread: the
     // form's facing). The hold is on while ZL is held and a form is live; form swap / end and Drop end it.
@@ -764,6 +830,19 @@ private:
     std::optional<std::uint32_t> lock_;  // LockTarget
     std::optional<std::uint32_t> live_lock_;  // SetLiveLock, for the next Begin
     AttnLog attn_;  // design-fix-493-2 11.4 gate log (AttnLine)
+    // design-form-world-parity-0143 phase 3
+    TgtOpen tgt_;
+    bool tgt_open_set_ = false;  // SetTgtOpen, this Begin's only
+    bool tgt_open_ = false;      // this frame's
+    int tgt_lines_ = 0;          // phase 3 lines this session (at most kTgtLines)
+    static constexpr int kTgtLines = 24;
+    void TgtSay(const std::string& line) {
+        if (tgt_lines_++ < kTgtLines) say_(line);
+    }
+    // A body's mask and settled flag as the layer-mask node reads them (Entities' rule); none: unread.
+    static std::optional<EntityOff::Body> BodyRead(CoopPuppet::Guest& guest, std::uint64_t body);
+    // This frame's Tgt read (remembered body, else the first candidate on his sensor list) and its step's calls.
+    TgtOpen::Do TgtStep(CoopPuppet::Guest& guest);
     CoopEnemyForms::BodyHide body_;
     CoopEnemyForms::NoHit no_hit_;
     EntityOff entities_{addr::LinkOffBits(addr::kFormPressesSwitches)};
