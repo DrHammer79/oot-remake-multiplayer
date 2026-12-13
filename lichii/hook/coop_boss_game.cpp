@@ -25,6 +25,7 @@
 #include "coop_event_refused.h"  // design-pause-run-v2 phase 3: BossEventHolds
 #include "coop_boss_scenes.h"
 #include "coop_boss_watch.h"
+#include "coop_brain_state.h"  // design-boss-event-flag-0142 P0: TakeAskRises
 #include "coop_live_events.h"
 #include "coop_session_gate.h"
 #include "coop_objects.h"
@@ -354,7 +355,7 @@ struct Glue {
 
     void Frame(Core::System& system, std::uint64_t main, const std::optional<std::string>& scene,
                const std::optional<coop::protocol::Vec3>& position, bool event, std::optional<bool> shut_in,
-               coop::host::Session* session, std::uint64_t now_us) {
+               coop::host::Session* session, std::uint64_t now_us, bool in_menu) {
         if (!on) {
             return;
         }
@@ -389,6 +390,8 @@ struct Glue {
         }
         local.event = event;
         local.shut_in = shut_in;
+        // fix-boss-entry-giveup-0143: a given-up pull round starts again once our Link can be moved (Sync::kMovableUs).
+        local.movable = !in_menu && MovableVerb(CoopPuppet::OurLinkMainVerb());
         if (scene) {
             if (const Room* room = RoomOfScene(*scene)) {
                 local.boss_alive = CoopObjects::LastBossAlive(Bodies(*room));
@@ -545,6 +548,10 @@ struct Glue {
         if (!act.chat.empty()) {  // "<name> took the blue warp" (#50); the chat draws it in the menu's language
             session->with_client([&](coop::net::Client& c) {
                 for (auto& line : act.chat) {
+                    if (line.player == 0) {  // our own line (fix-boss-entry-giveup-0143: the pull's give-up)
+                        lines.push_back(std::move(line.text));
+                        continue;
+                    }
                     const auto* p = c.find_player(line.player);
                     lines.push_back((p != nullptr ? p->nickname : "player " + std::to_string(line.player)) + " " +
                                     line.text);
@@ -774,11 +781,47 @@ void Watch(bool event_running, const std::optional<std::string>& scene) {
     }
 }
 
+// design-boss-event-flag-0142 phase 0: each boss's ask flag changes (CoopBrainState::Table) with the event requests
+// our game made after them (the wrap's names), one "boss ask:" line per rise (coop_boss_watch.h Asks). No session (Solo,
+// co-op idle): nothing read, every rise dropped.
+CoopBossWatch::Asks& TheAsks() {
+    static CoopBossWatch::Asks asks;
+    return asks;
+}
+std::uint64_t asks_cursor = 0;
+
+void Asks(bool session, std::uint64_t now_us) {
+    if (!session) {
+        std::lock_guard lock(watch_mutex);
+        TheAsks().Forget();
+        return;
+    }
+    const auto changes = CoopBrainState::TheTable().TakeAskRises();
+    auto requests = CoopLiveEvents::TheGameRequests().Since(asks_cursor);
+    std::lock_guard lock(watch_mutex);
+    CoopBossWatch::Asks& asks = TheAsks();
+    for (const auto& c : changes) {
+        if (c.up) {
+            asks.Rise(now_us, c.actor, c.name, c.copy, c.owner);
+        } else {
+            asks.Fall(now_us, c.actor);
+        }
+    }
+    if (asks.Pending() != 0) {
+        for (const auto& r : requests) {
+            asks.Request(now_us, r.name, r.taken);
+        }
+    }
+    for (const auto& line : asks.Step(now_us)) {
+        LOG_INFO(Core, "coop: {}", line);
+    }
+}
+
 } // namespace
 
 void Frame(Core::System& system, std::uint64_t main_base, const std::optional<std::string>& scene,
            const std::optional<coop::protocol::Vec3>& position, bool event_running, std::optional<bool> shut_in,
-           coop::host::Session* session, std::uint64_t server_now_us) {
+           coop::host::Session* session, std::uint64_t server_now_us, bool in_menu) {
     // Native boss sync: during our event a copy boss runs its own changes (the intro's, the death's; boss-fix).
     // design-pause-run-v2 phase 3 (appendix D2.3): not when the game left every boss actor of ours out of the event
     // (the event run's gate refused their pause: a sign, Navi, a text in the boss room): the fight goes on, the copies
@@ -793,8 +836,9 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
         boss_event = CoopEventRefused::BossEventHolds(true, actors.size(), refused);
     }
     CoopBossNative::TheTable().SetEvent(boss_event);
-    TheGlue().Frame(system, main_base, scene, position, event_running, shut_in, session, server_now_us);
+    TheGlue().Frame(system, main_base, scene, position, event_running, shut_in, session, server_now_us, in_menu);
     Watch(event_running, scene);
+    Asks(session != nullptr, server_now_us);
 }
 
 // design-boss-target-steer-0142 phase 0 (proof N1-N3; coop_boss_watch.h AimWatch): read only, once a calc frame.
@@ -947,6 +991,7 @@ void ForgetFights() {
     {
         std::lock_guard lock(watch_mutex);
         TheWatch().Forget();  // bsc-watch: those fights' tallies end without a line
+        TheAsks().Forget();   // design-boss-event-flag-0142 P0
     }
     {
         std::lock_guard lock(aim_mutex);

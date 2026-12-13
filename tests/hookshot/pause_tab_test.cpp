@@ -2898,3 +2898,34 @@ TEST_CASE("pause tab: a sound whose game call could not be made is kept for the 
     CHECK(std::string(p.TakeStripSound()) == "mc_TabToRight");
     CHECK(p.TakeStripSound() == nullptr);
 }
+
+// The Characters hop under CoopNavLock (coop_pause_tab_module.cpp OnPad): its L taps only while it runs; the player's
+// L, B, Minus and A reach the page again the read after it arrives or gives up.
+#include "coop_nav_lock.h"
+
+TEST_CASE("Characters hop: the player's presses wait while it runs, and are theirs right after") {
+    using namespace CoopPauseTab;
+    const std::uint64_t player = kPadL | kPadB | kPadMinus | kPadA;
+    CoopNavLock::Track lock;
+    CharactersHop h;
+    bool on = true;
+    const auto read = [&](bool ours, int lit, std::uint64_t now) {
+        std::uint64_t in = player;
+        bool held = false;
+        lock.Note(on, player, now, &held);
+        if (held) in = 0;
+        if (on) {
+            const HopStep s = CharactersHopNext(h, ours, true, lit, now);
+            if (s == HopStep::kTapL) in |= kPadL;
+            else if (s != HopStep::kWait) on = false;
+        }
+        return in;
+    };
+    CHECK(read(true, 2, 1000) == kPadL);            // (its L)
+    CHECK(read(true, 2, 1100) == 0);                // (its gap: none of the player's)
+    CHECK(read(false, 2, 1500) == kPadL);
+    CHECK(read(false, 0, 2000) == 0);               // (Characters: done this read)
+    CHECK_FALSE(on);
+    CHECK(read(false, 0, 2016) == player);          // (the next read: the player's)
+    CHECK_FALSE(lock.Held(2016));
+}

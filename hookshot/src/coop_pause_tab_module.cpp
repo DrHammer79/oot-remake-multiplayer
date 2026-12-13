@@ -13,6 +13,7 @@
 #include "coop_players_open.h"
 #include "coop_title.h"
 #include "coop_game_clock.h"
+#include "coop_nav_lock.h"
 #include "coop_show_step.h"
 #include "coop_longshot_menu.h"
 #include "coop_host_sym.h"
@@ -2934,6 +2935,7 @@ void HopToCharacters() {
         return;
     }
     std::lock_guard lock(g_mutex);
+    if (g_hop_on.load()) return;   // (one runs: nothing new over it)
     g_hop = {};
     g_hop_on = true;
     LOG_INFO(Core, "coop: pause tab: Customize Link: on to the Characters tab (Character Select's Customize screen)");
@@ -3731,6 +3733,12 @@ void OnScreen(void* ctx, std::uint64_t screen) noexcept {
     }
 }
 
+// A run's pad read for CoopNavLock (its edges logged): true while the player's input is held.
+static bool NavStep(CoopNavLock::Run r, bool on, std::uint64_t player) {
+    return CoopNavLock::Step(r, on, player, CoopGameClock::NowMs(),
+                             [](const std::string& line) { LOG_INFO(Core, "{}", line); });
+}
+
 // One pad read of the way back to the title (ToTitle): the buttons the game gets (the player's wait), or kNoStep when
 // it is over. g_mutex.
 constexpr std::uint64_t kNoStep = ~0ull;
@@ -3824,6 +3832,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                    CoopMenuNav::StickAsDpad(snail, kStickDirBits, kDpadDirBits);
         }
         bool typing = false;
+        bool nav_held = false;   // (a run of ours presses the game's menu: CoopNavLock)
         std::uint64_t out = 0;
         std::string new_password, new_relay;
         int new_port = 0;
@@ -3847,15 +3856,18 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
         // (Customize Link: a shield's part picked, Link turns his back, where the shield is)
         g_model_back = g_menu_open.load() == 0 && mv.selected >= 0 &&
                        MenuHeadingOf(mv, mv.selected).find("Shield") != std::string::npos;
-        if (const int phase = g_to_title.load(); phase != 0) {
+        {
             std::uint64_t steps = kNoStep;
-            {
+            if (const int phase = g_to_title.load(); phase != 0) {
                 std::lock_guard lock(g_mutex);
                 steps = ToTitleStep(phase);
             }
+            // (CoopNavLock: held while it presses; its event-held wait (kNoStep) gives the player the pad: a talk
+            // waits for their A)
+            const bool held = NavStep(CoopNavLock::kToTitle, steps != kNoStep, buttons);
             if (steps != kNoStep) {
                 FollowMenu();   // (Settings and look shut on the way: co-op's menu's page with it)
-                return steps;
+                return held ? CoopNavLock::Locked(steps, stick) : steps | buttons;   // (past the cap: the player's too)
             }
         }
         {
@@ -4034,8 +4046,12 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                     g_live_poke = true;
                 }
             }
+            // (the hop's and F6's runs: while one runs the game and our page get its taps only, no stick (CoopNavLock);
+            // nav_held keeps the sticks off below)
+            if (NavStep(CoopNavLock::kCharacters, g_hop_on.load(), buttons)) in = 0, nav_held = true;
             {   // F6: the - menu on our Multiplayer tab, Players view (coop_players_open.h): the game's own Minus, R, L
                 std::lock_guard players_lock(g_players_mutex);
+                if (NavStep(CoopNavLock::kPlayers, g_players_run.On(), buttons)) in = 0, nav_held = true;
                 if (g_players_run.On()) {
                     CoopPlayersOpen::Seen seen;
                     seen.strip_open = g_page.MinusStripOpen();
@@ -4209,6 +4225,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
         if (stick != nullptr && minus_tab >= 0 && g_page.MinusStripOpen()) {
             stick[0] = 0, stick[1] = 0, stick[2] = 0, stick[3] = 0;
         }
+        if (nav_held) (void)CoopNavLock::Locked(0, stick);   // (F6's run or the hop: no stick)
         if (new_port != 0) {   // (the port typed on the details' Port line: saved, and hosting again on it)
             const bool taken = new_port > 0 && CoopPause::SetHostPort(new_port);
             LOG_INFO(Core, "coop: pause tab: a port typed: {}", taken ? std::to_string(new_port) : std::string("not a port (1 to 65535)"));
