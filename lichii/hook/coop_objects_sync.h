@@ -898,6 +898,9 @@ struct LifeRouted {
                               // given tied to the replay (LifeTable::Give's tied_to), dropped if the replay lands
 };
 LifeRouted RouteLife(const LifeAsk& a);
+// fix-false-lost-lines-0143 (row 990): a change no game step took is lost only when our life (read) differs from
+// the one to reach: equal (an actor already dead here, 0 and 0) there was nothing to take. Unread (-1): lost.
+inline bool LifeChangeLost(const LifeAsk& a) { return a.old < 0 || a.old != a.life; }
 
 // enemy-late-kill (lane NEXT5b): what becomes of a life change given to the game's Life step (patch 0007) that no
 // step took in its wait (CoopObjects' kGivenWaitUs). A Deku Baba runs neither its damage step nor its Life step
