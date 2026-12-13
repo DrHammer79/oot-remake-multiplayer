@@ -2865,6 +2865,54 @@ TEST_CASE("enemy forms: row 510 F2: a Link gone clears every 'in a form' value a
     CHECK(s.form_life_now.load() == -1);
 }
 
+TEST_CASE("fix-form-moblin-rush-0143: the charge's Target slots get the lock-on target, a player or an enemy ahead") {
+    namespace ef = CoopEnemyForms;
+    constexpr std::int32_t kRush = ef::verb::kRushAttack;
+    // The order: the live lock-on target, then the player the aim went at, then the nearest enemy along the aim.
+    auto t = ef::ChargeTargetFor(kRush, 0x10, true, 0x20, 0x30);
+    CHECK(t.actor == 0x10);
+    CHECK(t.by == ef::ChargeBy::lock);
+    t = ef::ChargeTargetFor(kRush, 0, true, 0x20, 0x30);
+    CHECK(t.actor == 0x20);
+    CHECK(t.by == ef::ChargeBy::player);
+    // The aim went by the stick or the facing (not at the player): the enemy ahead, never the player beside.
+    t = ef::ChargeTargetFor(kRush, 0, false, 0x20, 0x30);
+    CHECK(t.actor == 0x30);
+    CHECK(t.by == ef::ChargeBy::enemy);
+    // Plain co-op, nothing ahead (the wall): no actor, a place only.
+    t = ef::ChargeTargetFor(kRush, 0, false, 0, 0);
+    CHECK(t.actor == 0);
+    CHECK(t.by == ef::ChargeBy::none);
+    // Any other verb: never an actor (the Target slots are written for the charge only).
+    CHECK(ef::ChargeTargetFor(ef::verb::kBasicAttack, 0x10, true, 0x20, 0x30).actor == 0);
+    CHECK(ef::ChargeByName(ef::ChargeBy::enemy) == "the nearest enemy along the aim");
+}
+
+TEST_CASE("fix-form-moblin-rush-0143: NearestAlong picks the nearest body within the aim's cone") {
+    namespace ef = CoopEnemyForms;
+    const std::array<float, 3> form{0.f, 0.f, 0.f};
+    constexpr float kHalf = 0.7853982f;  // 45 degrees
+    // Aim +z (yaw 0): a Stalchild 3 m ahead, one 2 m behind, one 1 m to the side (90 degrees off), one 20 m ahead.
+    const std::vector<std::array<float, 3>> bodies{{0.f, 0.f, 3.f}, {0.f, 0.f, -2.f}, {1.f, 0.f, 0.f}, {0.f, 0.f, 20.f}};
+    CHECK(ef::NearestAlong(form, 0.f, bodies, 8.f, kHalf) == std::optional<std::size_t>(0));
+    // Aim -z (yaw pi): the one behind; aim +x (yaw pi/2): the side one.
+    CHECK(ef::NearestAlong(form, 3.1415927f, bodies, 8.f, kHalf) == std::optional<std::size_t>(1));
+    CHECK(ef::NearestAlong(form, 1.5707964f, bodies, 8.f, kHalf) == std::optional<std::size_t>(2));
+    // Across the +-pi seam: yaw -3.1 still sees the body at bearing pi.
+    CHECK(ef::NearestAlong(form, -3.1f, bodies, 8.f, kHalf) == std::optional<std::size_t>(1));
+    // 40 degrees off is in, 50 out.
+    const float r = 4.f;
+    CHECK(ef::NearestAlong(form, 0.f, {{{r * std::sin(0.698f), 0.f, r * std::cos(0.698f)}}}, 8.f, kHalf).has_value());
+    CHECK_FALSE(ef::NearestAlong(form, 0.f, {{{r * std::sin(0.873f), 0.f, r * std::cos(0.873f)}}}, 8.f, kHalf).has_value());
+    // A body parked 500 m up, one on the form's own spot, no aim: none.
+    CHECK_FALSE(ef::NearestAlong(form, 0.f, {{{0.f, 500.f, 3.f}}}, 8.f, kHalf).has_value());
+    CHECK_FALSE(ef::NearestAlong(form, 0.f, {{{0.f, 0.f, 0.f}}}, 8.f, kHalf).has_value());
+    CHECK_FALSE(ef::NearestAlong(form, std::nanf(""), bodies, 8.f, kHalf).has_value());
+    // FlatMoved: the ground distance (the "form anim" end line's "moved"); height ignored.
+    CHECK(ef::FlatMoved({0.f, 0.f, 0.f}, {3.f, 9.f, 4.f}) == doctest::Approx(5.f));
+    CHECK(ef::FlatMoved({0.f, 0.f, 0.f}, {std::nanf(""), 0.f, 0.f}) == doctest::Approx(-1.f));
+}
+
 TEST_CASE("Row 4: with no lock-on the rush aims at the nearest other player in reach") {
     namespace ef = CoopEnemyForms;
     const std::array<float, 3> form{0.f, 0.f, 0.f};
@@ -3237,4 +3285,61 @@ TEST_CASE("form attack aim: fix-form-attack-direction-0141, R's evade is not aim
     p.dir = Dir::back;
     d.Step(p, 10, Slot{verb::kRun, false});
     CHECK_FALSE(d.AimYaw());
+}
+
+
+// fix-form-place-move-0143: a place move asked for our Link while a form is on (CoopBoss::MoveLink's AskMove). The rule
+// takes no move kind: the teleport, its arrival, the downed respawn, the boss pull and entry, the spirit's door and the
+// test move all get the one answer of each row.
+TEST_CASE("place move while formed: fix-form-place-move-0143, the table") {
+    struct Row {
+        const char* name;
+        PlaceMoveWorld w;
+        bool formed, move_form, hold_next;
+    };
+    const Row rows[] = {
+        {"no form (solo, forms off, downed Link)", {false, false, false, false}, false, false, false},
+        {"no form, a stale live flag", {false, false, true, false}, false, false, false},
+        {"form on, live", {true, false, true, false}, true, true, false},
+        {"form on, dying", {true, false, true, true}, true, true, false},
+        {"form asked, not made yet", {true, false, false, false}, true, false, true},
+        {"switch, old form still live", {true, true, true, false}, true, true, true},
+        {"switch gap, no form live", {false, true, false, false}, true, false, true},
+        {"switch, next form asked, not live", {true, true, false, false}, true, false, true},
+    };
+    const char* kinds[] = {"teleport to a player", "trip arrival", "entrance respawn", "boss pull", "boss entry",
+                           "spirit door", "test move"};
+    for (const Row& r : rows) {
+        for (const char* kind : kinds) {
+            CAPTURE(r.name);
+            CAPTURE(kind);
+            const PlaceMoveOut o = PlaceMoveFor(r.w);
+            CHECK(o.formed == r.formed);
+            CHECK(o.move_form == r.move_form);
+            CHECK(o.hold_next == r.hold_next);
+            // never both: the form moved (Link follows) or Link moved, one body each move
+            CHECK_FALSE((o.move_form && !o.formed));
+        }
+    }
+}
+
+TEST_CASE("place move while formed: fix-form-place-move-0143, the log text and the held place") {
+    PlaceMoveWorld live{true, false, true, false};
+    CHECK(PlaceMoveText(live, PlaceMoveFor(live)) == "the form moved there (Link follows on it)");
+    PlaceMoveWorld dying{true, false, true, true};
+    CHECK(PlaceMoveText(dying, PlaceMoveFor(dying)).find("dying form moved there") != std::string::npos);
+    PlaceMoveWorld making{true, false, false, false};
+    CHECK(PlaceMoveText(making, PlaceMoveFor(making)) ==
+          "no live form yet: Link moved; the form being made goes there at its first live frame");
+    PlaceMoveWorld gap{false, true, false, false};
+    CHECK(PlaceMoveText(gap, PlaceMoveFor(gap)).find("a switch runs") != std::string::npos);
+    PlaceMoveWorld none{};
+    CHECK(PlaceMoveText(none, PlaceMoveFor(none)) == "no form: Link moved");
+    // The held place: only a next form made elsewhere, only within the hold.
+    CHECK(HeldPlaceTaken(40.0f, 0));
+    CHECK(HeldPlaceTaken(40.0f, kPlaceHoldMs));
+    CHECK_FALSE(HeldPlaceTaken(40.0f, kPlaceHoldMs + 1));
+    CHECK_FALSE(HeldPlaceTaken(kPlaceJumpM, 10));  // (made at the moved Link's place: stays)
+    CHECK_FALSE(HeldPlaceTaken(0.2f, 10));
+    CHECK(kPlaceHoldMs == 3000 + Session::kMakeMs);
 }
