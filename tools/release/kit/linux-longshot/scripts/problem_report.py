@@ -70,7 +70,9 @@ PROBLEM_CONTEXT = re.compile(
     r"warning: coop: no packets from the server for \d+ ms|warning: coop: connection lost; reconnecting|coop: host: player \d+ left: .*\(timed out|"
     r"(?:server refused: |Multiplayer page says: Turned away: |the join was turned away \()(?:wrong join password|this host asks for its join password on its own network too)|"
     r"coop: host: refused a connection, reason 6\b|too many wrong join passwords from one address: it is turned away for \d+ s\s*$|"
-    r"coop: host: UPnP: could not remove the forward of UDP port \d+: remove it in the router's page")
+    r"coop: host: UPnP: could not remove the forward of UDP port \d+: remove it in the router's page|"
+    r"coop: pause world: the map change event \S+ is refused while the world runs under a menu|"
+    r"coop: scene flow: the map change event \S+ is refused: the way back to the title has pressed Title Screen")
 PROBLEM_PAIR = re.compile(r"coop: puppet: P\d+: request 0x\w+ in handle slot 0x\w+ timed out before it gave an actor")
 PROBLEM_PAIR_NEEDS = "its create timed out"
 # CENSUS lines (flag census, design-flag-census-0142): the flags the game wrote that no list of ours has. Never a problem

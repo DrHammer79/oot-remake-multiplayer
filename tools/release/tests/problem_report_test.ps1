@@ -458,6 +458,16 @@ $s22 = @{ choice = 'on'; runs = @(); sent = [ordered]@{} }
 $log22 = New-Log 'filter22_log.txt' 'ffff2222ffff2222ffff2222ffff2222' $ctx22
 Check ($null -eq (New-ProblemReport @($log22) $s22 (Join-Path $tmp 'f22') '' 'Testuser' 'TESTPC-01')) 'filter-22: these lines alone make no report'
 
+# filter-23 (0143): a map change event refused on purpose (under a menu, on the way to the title) is context
+$ctx23 = @(
+    '[hos ModuleSystemWorker2] coop: pause world: the map change event Dm_SY_BancChangeGo is refused while the world runs under a menu (asked again once the menu shuts; said 8 times at most)',
+    '[hos ModuleSystemWorker2] coop: scene flow: the map change event Dm_SY_BancChangeGo is refused: the way back to the title has pressed Title Screen (said 8 times at most)'
+)
+foreach ($l in $ctx23) { Check ((Get-ProblemKind $l) -eq 'context') "filter-23 context: $l" }
+$s23 = @{ choice = 'on'; runs = @(); sent = [ordered]@{} }
+$log23 = New-Log 'filter23_log.txt' 'ffff2323ffff2323ffff2323ffff2323' $ctx23
+Check ($null -eq (New-ProblemReport @($log23) $s23 (Join-Path $tmp 'f23') '' 'Testuser' 'TESTPC-01')) 'filter-23: these lines alone make no report'
+
 # filter-10: a session last written before the kit's install time is an earlier kit's game: not read, known from now on
 $oldLog = New-Log 'older_log.txt' 'aaaa0000aaaa0000aaaa0000aaaa0000' @('[hos host] coop: net: CRASH: exception 0xc0000005 at longshot.exe+0xf9f3dae')
 $newLog = New-Log 'newer_log.txt' 'bbbb0000bbbb0000bbbb0000bbbb0000' @('[hos host] coop: flags: could not apply a flag of this kit')
