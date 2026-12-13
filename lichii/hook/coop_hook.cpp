@@ -2160,11 +2160,30 @@ public:
         // presence lock (the copies' own lock is never taken under it).
         const std::set<std::uint8_t> formed = report.connected ? CoopFormCopiesGame::HideLinkOf() : std::set<std::uint8_t>{};
         if (report.connected) {
+            // fix-form-copy-tag-marker-0143: the players whose form copy is live here, read before the presence lock
+            // (the copies' own lock is never taken under it).
+            const auto form_shown = CoopFormCopiesGame::ShownCopies();
             view.others = session_->with_presence([&](coop::presence::Presence& p) {
                 auto shown = coop::overlay::collect(p, report.server_now_us);
                 for (auto& s : shown) {
                     const auto* player = p.player(s.number);
                     s.head = HeadHeight(player ? player->age() : std::nullopt);
+                    // fix-form-copy-tag-marker-0143: a player whose form copy is live here is shown where the copy is
+                    // (place, and a head from the kind's framing radius): their tag, minimap dot and voice sit on the
+                    // enemy we see, never on their hidden Link copy. Else today's answer (CoopFormCopies::ShownAt).
+                    {
+                        const auto f = form_shown.find(s.number);
+                        const auto at = CoopFormCopies::ShownAt(
+                            f != form_shown.end() ? std::optional<CoopFormCopies::ShownCopy>(f->second) : std::nullopt,
+                            {s.position[0], s.position[1], s.position[2]}, s.head);
+                        if (at.copy) {
+                            s.position = {at.place[0], at.place[1], at.place[2]};
+                            s.head = at.head_m;
+                        }
+                        if (const auto line = form_shown_from_.Note(s.number, at.copy)) {
+                            LOG_INFO(Core, "coop: {}", *line);
+                        }
+                    }
                     // Row 449: a carrier's tag over the player it holds up (not on the carried Link).
                     if (const std::uint8_t carried = CoopPuppet::CarriedForTag(s.number)) {
                         const auto* held = carried == CoopPuppet::kTagCarriesUs ? nullptr : p.player(carried);
@@ -2187,7 +2206,10 @@ public:
                         coop::host::view_of(s.scene);
                     const std::optional<std::string_view> ours =
                         coop::host::view_of(view.scene);
-                    const bool copy_live = s.number < 32 && (live & (1u << s.number)) != 0;
+                    // fix-form-copy-tag-marker-0143: a live form copy IS their shown copy (their Link copy is hidden
+                    // for it, so the puppets' live bit is clear): before, a formed player had no tag at all here.
+                    const bool copy_live =
+                        s.number < 32 && ((live & (1u << s.number)) != 0 || form_shown.contains(s.number));
                     const bool copy_none = s.number < 32 && (no_copy & (1u << s.number)) != 0;
                     if (!coop::host::marker_shown(
                             coop::host::visibility(ours, event, theirs, player ? player->flags() : 0),
@@ -3125,6 +3147,9 @@ private:
         // its player's network place; no fresh drawn copy: the network place, as before. Tags only (the voice and
         // the map keep the network place).
         for (auto& s : players) {
+            // fix-form-copy-tag-marker-0143: a formed player's place is already their form copy's (OnFrame): their
+            // hidden Link copy's last drawn place (fresh for kShownFreshMs after the hide) never moves the tag back.
+            if (CoopFormCopiesGame::ShownCopyOf(s.number)) continue;
             if (const auto shown = CoopPuppet::ShownPlace(s.number)) {
                 s.position = {(*shown)[0], (*shown)[1], (*shown)[2]};
             }
@@ -4745,6 +4770,10 @@ private:
     std::uint64_t net_line_ms_ = 0;
     std::uint32_t name_retries_base_ = 0;    // the total when this window began
     std::thread thread_;
+
+    // fix-form-copy-tag-marker-0143: where each player was last shown from (their form copy or Link), for its one
+    // log line on a change (present thread only).
+    CoopFormCopies::ShownFrom form_shown_from_;
 
     // Guarded by view_mutex_.
     std::mutex view_mutex_;

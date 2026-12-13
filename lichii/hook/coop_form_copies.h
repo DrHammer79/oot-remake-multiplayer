@@ -465,4 +465,39 @@ inline bool AimLinkStale(std::uint32_t slot_id, std::uint8_t slot_kind, std::uin
     return slot_id != link_id || slot_kind != aim::kActorKind;
 }
 
+// fix-form-copy-tag-marker-0143: where player N is shown here, for everything the other players see or hear "at" them
+// (the name tag, the minimap dot, the voice, a Navi locked on them, Teleport to them). While their form's copy is live
+// (Copies::HideLinkOf: their Link copy is hidden, parked out of sight) it is the copy: its place (the player's sampled
+// place, the copy's snap target) and a head height from the kind's framing radius (Kind::camera_radius_m, never below
+// Link's own), so the tag sits over a big kind; else today's answer (the player's network place, Link's head).
+struct ShownCopy {
+    Place place{};     // the live copy's place (its snap target this frame)
+    std::string kind;  // its player's enemy kind (PLAYER_FORM's kind, "Enemy_Dodongo"); "" not known
+};
+struct Shown {
+    Place place{};
+    float head_m = 0.0f;  // the top over `place`, metres (the name tag floats just over it)
+    bool copy = false;    // from the form copy (else the Link answer as given)
+};
+// The kind's framing radius (Kind::camera_radius_m) of enemy `enemy`; 0 for a name that is no kind.
+float RadiusOfKind(std::string_view enemy);
+// The head height over a live copy of `enemy`: its framing radius, never below `link_head` (an unknown kind: Link's).
+float HeadOfKind(std::string_view enemy, float link_head);
+// `copy` live: its place and HeadOfKind; none (not live, forms off, no copy in our pack, an older peer): `link` and
+// `link_head` as they are.
+Shown ShownAt(const std::optional<ShownCopy>& copy, const Place& link, float link_head);
+// Teleport to a formed player: beside their copy, not inside it: `radius` metres from `them` on the ground plane
+// toward `us` (straight +x when we stand on their place), at their height. radius <= 0: `them` as it is.
+Place Beside(const Place& them, const Place& us, float radius);
+// The one log line on a change of where player N is shown from: "form copy: player N shown place from <copy|link>".
+// A player first seen from Link says nothing (today's answer); Forget a player who left.
+class ShownFrom {
+public:
+    std::optional<std::string> Note(std::uint8_t player, bool copy);
+    void Forget(std::uint8_t player) { copy_.erase(player); }
+
+private:
+    std::map<std::uint8_t, bool> copy_;
+};
+
 }  // namespace CoopFormCopies
