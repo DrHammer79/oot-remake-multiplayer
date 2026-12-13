@@ -138,6 +138,35 @@ SQUADALA_HOME=$HOME un --yes --saves delete
 check 'SQUADALA_HOME = the home folder: exit 1, nothing removed (menu entry too)' bash -c '[ "$1" = 1 ] && [ "$2" = "$3" ] && said "holds more than Squadala"' _ "$CODE" "$s1" "$(tree "$HOME")"
 rm -rf "$HOME/install.json" "$HOME/profile" "$HOME/longshot-4.0.0-sq1" "$HOME/tools"
 
+# --- 7b. a hand-set folder that holds other things too: only Squadala's entries go -----------------------------------
+mix="$root/my games"
+fake_install "$mix"
+mkdir -p "$mix/docs" "$mix/longshot-4.0.0/data" "$mix/tools/mine"
+echo x >"$mix/docs/a.txt"; echo p >"$mix/longshot-4.0.0/Longshot"; echo t >"$mix/tools/mine/t"; echo n >"$mix/my.nup"
+SQUADALA_HOME=$mix un --yes --saves delete
+check 'mixed folder: Squadala gone, own files, own Longshot, own tools and the .nup stay' bash -c '[ "$1" = 0 ] && [ ! -e "$2/install.json" ] && [ ! -e "$2/profile" ] && [ ! -e "$2/longshot-4.0.0-sq1" ] && [ -f "$2/docs/a.txt" ] && [ -f "$2/longshot-4.0.0/Longshot" ] && [ -f "$2/tools/mine/t" ] && [ -f "$2/my.nup" ] && said "Left as it is"' _ "$CODE" "$mix"
+rm -rf "$mix"; mkdir -p "$mix/longshot-4.0.0" && echo p >"$mix/longshot-4.0.0/Longshot"
+SQUADALA_HOME=$mix un --yes --saves delete
+check 'only the player'"'"'s own longshot-<version> folder: refused' bash -c '[ "$1" = 1 ] && [ -f "$2/longshot-4.0.0/Longshot" ]' _ "$CODE" "$mix"
+rm -rf "$mix"
+
+# --- 7c. a .nup in the home, linked saves, a second run after delete ----------------------------------------------------
+fake_install "$SQ"
+echo n >"$SQ/profile/mods/Game.NUP"
+un --yes --saves delete
+check '.nup: kept and named' bash -c '[ "$1" = 0 ] && [ -f "$2/profile/mods/Game.NUP" ] && [ ! -e "$2/install.json" ] && said "Left as it is"' _ "$CODE" "$SQ"
+un --yes --saves delete
+check '.nup left, second run: not installed, exit 0' bash -c '[ "$1" = 0 ] && said "not installed"' _ "$CODE"
+rm -rf "$SQ"; fake_install "$SQ"
+mv "$SQ/profile/saves" "$root/saves elsewhere"; ln -s "$root/saves elsewhere" "$SQ/profile/saves"
+un --yes --saves keep
+check 'linked saves, keep: the link and the save stay' bash -c '[ "$1" = 0 ] && [ -L "$2/profile/saves" ] && [ -f "$2/profile/saves/save/slot_1" ]' _ "$CODE" "$SQ"
+rm -rf "$SQ" "$root/saves elsewhere"; fake_install "$SQ"
+mv "$SQ/profile" "$root/profile elsewhere"; ln -s "$root/profile elsewhere" "$SQ/profile"
+un --yes --saves keep
+check 'linked profile, keep: the link and the save stay' bash -c '[ "$1" = 0 ] && [ -L "$2/profile" ] && [ -f "$2/profile/saves/save/slot_1" ]' _ "$CODE" "$SQ"
+rm -rf "$SQ" "$root/profile elsewhere"
+
 # --- 8. a 0.13-layout kit (its game in data/game, flat top): only the menu entry goes -----------------------------------
 old="$root/old kit"
 mkdir -p "$old/scripts" "$old/data/game"
