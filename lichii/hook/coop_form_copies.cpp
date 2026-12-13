@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "coop_enemy_forms.h"
+#include "coop_enemy_forms_game.h"
 
 namespace CoopFormCopies {
 
@@ -245,6 +246,37 @@ bool WorldVerb(std::int32_t verb) {
            verb == CoopEnemyForms::verb::kInterruptDie;
 }
 
+bool SentReaction(std::int32_t verb) {
+    if (verb == 44 || verb == 45 || verb == 127) {
+        return false;  // (InterruptRestraintRideOnPlayer / OnEnemy / OnSword: the other body's)
+    }
+    for (const auto v : CoopEnemyFormsGame::kInterruptVerbs) {
+        if (v == verb) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::optional<std::int32_t> Reactions::Step(std::int32_t slot, bool left, std::uint64_t asks) {
+    const bool entered = !last_ || *last_ != slot;
+    const bool again = !entered && asks != asks_ && static_cast<std::int32_t>(asks & 0xffffffffu) == slot;
+    last_ = slot;
+    asks_ = asks;
+    if (died_ || !left || !SentReaction(slot) || !(entered || again)) {
+        return std::nullopt;
+    }
+    died_ = slot == CoopEnemyForms::verb::kInterruptDie;
+    return slot;
+}
+
+bool SkipSentReaction(bool foe, std::int32_t verb, std::optional<std::uint64_t> own_ms, std::uint64_t now_ms) {
+    if (!foe || !own_ms || !SentReaction(verb) || verb == CoopEnemyForms::verb::kInterruptDie) {
+        return false;
+    }
+    return now_ms >= *own_ms && now_ms - *own_ms <= kFoeOwnReactionMs;
+}
+
 // ---- Sender ----
 
 void Sender::Taken(std::uint32_t epoch, const proto::BossAction& action, std::string_view variant) {
@@ -320,7 +352,12 @@ void Copies::Form(const proto::PlayerForm& m, std::uint64_t now_ms, std::uint64_
         // NEXT2-15 R4: a live copy lost here (killed on our screen) holds the same window (Live) until the off
         // and the spirit's form come.
         const bool waiting = p.bridge && now_ms < p.bridge_until;
-        if (((shown && same) || waiting) && m.on) {
+        // fix-form-copy-reactions-0143-r2: the off of a form whose death was sent (DeathFinal: not a Villain) is
+        // final, no next form comes: their Link copy shows at once, no off hold.
+        const bool final_off = !m.on && DeathFinal(p, m.epoch, off_hold_ms);
+        if (final_off) {
+            p.bridge = false;
+        } else if (((shown && same) || waiting) && m.on) {
             p.bridge = true;
             p.bridge_until = UINT64_MAX;  // (until the new copy is live or given up)
         } else if ((shown || waiting) && !m.on) {
@@ -339,6 +376,11 @@ void Copies::Form(const proto::PlayerForm& m, std::uint64_t now_ms, std::uint64_
     }
     p.form = m;
     p.heard_ms = now_ms;
+    p.never_link = off_hold_ms > kBridgeOffMs;
+}
+
+bool Copies::DeathFinal(const Player& p, std::uint32_t epoch, std::uint64_t off_hold_ms) {
+    return epoch != 0 && p.died_epoch == epoch && off_hold_ms <= kBridgeOffMs;
 }
 
 void Copies::Moves(const proto::FormMoves& m) {
@@ -397,6 +439,9 @@ std::vector<Copies::Want> Copies::Plan(const std::optional<std::string>& scene, 
             // (none: an old pack, or a kind this pack has no copy of: their Link copy stays)
             actor = CopyActorFor(p.form->kind, pvp.contains(number), pack);
         }
+        if (actor && p.died_gone && p.died_epoch == p.form->epoch) {
+            actor.reset();  // fix-form-copy-reactions-0143: its copy died and went: their Link copy shows from now on
+        }
         if (!actor) {
             p.wanted = false;
             p.live = false;
@@ -435,11 +480,21 @@ void Copies::Live(std::uint8_t player, std::uint32_t epoch, bool live, std::uint
     if (it == players_.end() || !it->second.form || it->second.form->epoch != epoch || !it->second.wanted) {
         return;
     }
-    if (it->second.live && !live && it->second.form->on) {
-        // NEXT2-15 R4: the live copy is gone here before its player says so (killed on our screen): the Link
-        // stays hidden for kLostHoldMs, for the off (after the owner's whole death) and the spirit's form to come.
-        it->second.bridge = true;
-        it->second.bridge_until = now_ms + kLostHoldMs;
+    Player& p = it->second;
+    if (p.live && !live) {
+        // fix-form-copy-reactions-0143-r2: a copy whose sent death played out (or that went after it) is not made
+        // again for that epoch. For a player shown as Link after a form, that death is final: no spirit's form
+        // comes, so their Link copy shows at once. A Villain (never shown as Link) keeps the R4 hold for the spirit.
+        const bool died = p.died_epoch == epoch;
+        if (died) {
+            p.died_gone = true;
+        }
+        if (p.form->on && (!died || p.never_link)) {
+            // NEXT2-15 R4: the live copy is gone here before its player says so (killed on our screen): the Link
+            // stays hidden for kLostHoldMs, for the off (after the owner's whole death) and the spirit's form to come.
+            p.bridge = true;
+            p.bridge_until = now_ms + kLostHoldMs;
+        }
     }
     it->second.live = live;
     if (live) {
@@ -557,6 +612,22 @@ std::optional<Copies::Ask> Copies::AskNow(bool live, const std::vector<proto::Fo
     return Ask{*pick, kCopyNode, pick->action.changed};
 }
 
+std::optional<proto::FormMove> Copies::RepeatOf(const proto::FormMove& asked) {
+    if (asked.action.verb == 0 || SentReaction(asked.action.verb)) {
+        return std::nullopt;
+    }
+    return asked;
+}
+
+void Copies::Died(std::uint8_t player, std::uint32_t epoch) {
+    const auto it = players_.find(player);
+    if (it == players_.end() || epoch == 0) {
+        return;
+    }
+    it->second.died_epoch = epoch;
+    it->second.died_gone = false;
+}
+
 float GapBoundM(float native_mps) {
     return 1.5f * native_mps * kGapFrameS;
 }
@@ -617,7 +688,7 @@ Place LeadPlace(const Place& at, const std::optional<Rows>& rows, float m) {
 std::optional<Copies::Ask> Copies::RepeatNow(bool live, const std::optional<proto::FormMove>& repeat,
                                              std::optional<std::int32_t> slot, const Place& at,
                                              const std::optional<Rows>& rows, bool lead) {
-    if (!live || !repeat || (slot && WorldVerb(*slot))) {
+    if (!live || !repeat || (slot && (WorldVerb(*slot) || SentReaction(*slot)))) {
         return std::nullopt;
     }
     Ask a{*repeat, kCopyNode, false};
