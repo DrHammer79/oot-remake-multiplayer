@@ -309,6 +309,23 @@ class Masking(unittest.TestCase):
             self.assertIsNone(pr.new_report(logs[1:], state, Path(d), "", USER, PC, None, None, again))
             self.assertEqual(len(again), 32)
 
+    def test_crash_context_short_and_no_log(self):
+        with tempfile.TemporaryDirectory() as d:
+            state = pr.read_report_state(Path(d) / "state.json")
+            tails = []
+            self.assertIsNone(pr.new_report([str(Path(d) / "missing.txt")], state, Path(d), "", USER, PC, None, None, tails))
+            self.assertEqual(tails, [])
+            bare = Path(d) / "bare.txt"   # (a crash with no coop: line before it: no heading)
+            bare.write_text("[hos host] CRASH: exception 0xc0000005\n", encoding="utf-8")
+            self.assertNotIn("Before the crash",
+                             pr.new_report([str(bare)], state, Path(d), "", USER, PC, None, None, tails)[2])
+            short = Path(d) / "short.txt"   # (the LAN host's name is on this line only)
+            short.write_text("[hos host] coop: multiplayer tab: join_lan: joining Saria's game on this network (5 ms after "
+                             "the start)\n[hos host] CRASH: exception 0x80000003\n", encoding="utf-8")
+            pr.new_report([str(short)], state, Path(d), "", USER, PC, None, None, tails)
+            self.assertEqual(len(tails), 3)
+            self.assertIn("joining <name>'s game", tails[2])
+
     def test_crash_line_uncut_0142(self):
         frames = " ".join("longshot-game+0x%x" % (0x1000 + i * 16) for i in range(60))[:900]
         crash = "[hos host] CRASH: host backtrace: " + frames

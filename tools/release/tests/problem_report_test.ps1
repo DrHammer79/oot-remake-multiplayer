@@ -471,6 +471,16 @@ $seen = @{ choice = 'on'; runs = @(); sent = [ordered]@{} }
 $againTails = New-Object 'System.Collections.Generic.List[string]'
 Check ($null -eq (New-ProblemReport @($again) $seen (Join-Path $tmp 'seen') '' 'Testuser' 'TESTPC-01' $null $null $againTails) -and $againTails.Count -eq 32) 'a crash seen before: no report, the lines kept for the record'
 
+$bare = New-Log 'crash_bare.txt' 'ffff0000ffff0000ffff0000ffff0000' @('[hos host] CRASH: exception 0xc0000005')
+$short = New-Log 'crash_short.txt' 'abab0000abab0000abab0000abab0000' @(
+    '[hos host] coop: multiplayer tab: join_lan: joining Saria''s game on this network (5 ms after the start)',
+    '[hos host] CRASH: exception 0x80000003')
+$shTails = New-Object 'System.Collections.Generic.List[string]'
+$shRep = New-ProblemReport @((Join-Path $tmp 'missing.txt'), $bare) @{ choice = 'on'; runs = @(); sent = [ordered]@{} } (Join-Path $tmp 'sh') '' 'Testuser' 'TESTPC-01' $null $null $shTails
+Check ((Read-ReportZip $shRep.Zip) -notmatch 'Before the crash' -and $shTails.Count -eq 0) 'no log, or no coop: line before the crash: no heading'
+[void](New-ProblemReport @($short) @{ choice = 'on'; runs = @(); sent = [ordered]@{} } (Join-Path $tmp 'sh2') '' 'Testuser' 'TESTPC-01' $null $null $shTails)
+Check ($shTails.Count -eq 3 -and $shTails[2] -like '*joining <name>''s game*') 'a short log: its one line, the LAN host''s name masked'
+
 Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 if ($failed) { Write-Host "$failed check(s) failed"; exit 1 }
 Write-Host 'problem report tests: all passed'

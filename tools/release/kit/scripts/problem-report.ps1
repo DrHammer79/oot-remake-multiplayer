@@ -47,7 +47,7 @@ $script:ProblemCrashTailHeading = "Before the crash (the last $($script:ProblemC
 # Where the module writes a player's name: player 2 joined: Mido, player 2 left: Mido (...) (the server), player 2 'Mido'
 # joined (a game), Mods: player 2 (Mido), name 'Mido' (our own)
 $script:ProblemNameAt = 'player \d+ (?:joined|left): (?<n>[^(]+?)(?= \(|$)|player \d+ ''(?<n>[^'']+)''|' +
-    'Mods: player \d+ \((?<n>[^)]+)\)|name ''(?<n>[^'']+)'''
+    'Mods: player \d+ \((?<n>[^)]+)\)|name ''(?<n>[^'']+)''|join_lan: joining (?<n>.+?)''s game on this network'
 # Dotted words that are file names, not host names (the gate)
 $script:ProblemFileExt = '^(?i:exe|dll|txt|log|ini|json|zip|cpp|hpp|h|ps1|cmd|bat|pak|sav|bin|png|dds|cfg|toml|md|nup|pdb)$'
 # How many report zips are kept in logs\ (the oldest go)
@@ -170,7 +170,7 @@ function Get-ProblemRunKey([System.IO.Stream]$Stream) {
 
 # The players' names a line gives where the module writes a name (Protect-ProblemNames' patterns), added to $Names.
 function Add-ProblemNames([string]$Line, [System.Collections.Generic.HashSet[string]]$Names) {
-    if ($Line.Contains('player ') -or $Line.Contains("name '")) { [void](Protect-ProblemNames $Line $Names) }
+    if ($Line.Contains('player ') -or $Line.Contains("name '") -or $Line.Contains('join_lan: joining ')) { [void](Protect-ProblemNames $Line $Names) }
 }
 
 # The players' names in whole logs (the name lines only, nothing kept but the names): for text that is not a log line of
@@ -222,7 +222,7 @@ function Read-ProblemRun([string]$Path, [hashtable]$Mask, [string]$UserName = $e
                     }
                 }
                 # (Test-ProblemLine, inline: a call a line is most of the time on a large log)
-                if ($line.Contains('player ') -or $line.Contains("name '")) { [void](Protect-ProblemNames $line $Names) }
+                if ($line.Contains('player ') -or $line.Contains("name '") -or $line.Contains('join_lan: joining ')) { [void](Protect-ProblemNames $line $Names) }
                 if ($module -eq '' -and $line.Contains('coop: build ')) {
                     $mm = $script:ProblemModuleRx.Match($line)
                     if ($mm.Success) { $module = "$($mm.Groups[1].Value) (protocol $($mm.Groups[2].Value))" }
