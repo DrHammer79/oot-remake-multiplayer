@@ -1322,6 +1322,31 @@ std::set<std::uint8_t> HideLinkOf() {
     return s.copies.HideLinkOf();
 }
 
+std::map<std::uint8_t, fc::ShownCopy> ShownCopies() {
+    std::map<std::uint8_t, fc::ShownCopy> out;
+    if (!SwitchOnNow()) {
+        return out;
+    }
+    Shared& s = TheShared();
+    std::lock_guard lock(s.mutex);
+    const std::set<std::uint8_t> hidden = s.copies.HideLinkOf();
+    for (const auto& t : s.targets) {
+        if (!hidden.contains(t.player) || !s.live.contains(t.key)) continue;
+        fc::ShownCopy c;
+        c.place = t.at;
+        c.kind = s.copies.FormKindOf(t.player).value_or(std::string());
+        out[t.player] = std::move(c);  // (one wanted copy a player: a Foe or the plain one)
+    }
+    return out;
+}
+
+std::optional<fc::ShownCopy> ShownCopyOf(std::uint8_t player) {
+    auto all = ShownCopies();
+    const auto it = all.find(player);
+    if (it == all.end()) return std::nullopt;
+    return std::move(it->second);
+}
+
 void LearnScreamKind(const std::array<std::uint32_t, 11>& kind) {
     Shared& s = TheShared();
     std::lock_guard lock(s.scream_mutex);
