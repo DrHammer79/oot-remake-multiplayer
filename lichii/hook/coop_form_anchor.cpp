@@ -886,6 +886,13 @@ void Anchor::EntityNoHit(CoopPuppet::Guest& guest, const std::vector<std::uint64
             std::find(entity_direct_.begin(), entity_direct_.end(), body) != entity_direct_.end()) {
             continue;
         }
+        // review-fix-hv-link-never-shown-0143: a body whose no-hit flag is already on (the game's, or the other anchor's:
+        // a Villain's spirit keeps Link hidden through a whole possession) is never ours, as a gear piece the game hid
+        // (HideGear): else this anchor's leave (EntityHitAgain) cleared it under the spirit, which never asks again.
+        if (std::uint64_t flags = 0;
+            guest.Read(body + addr::kBodyFlags, &flags, sizeof flags) && (flags & addr::kBodyNoHitBit) != 0) {
+            continue;
+        }
         entity_direct_.push_back(body);
         CoopPuppet::Call c;
         c.function = main_ + addr::kNoHitSetter;
