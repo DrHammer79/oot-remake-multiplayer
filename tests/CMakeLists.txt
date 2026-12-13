@@ -185,6 +185,7 @@ add_executable(coop_tests
   lichii/pvp_stun_test.cpp
   lichii/pvp_rewind_test.cpp
   lichii/dbno_test.cpp
+  lichii/pad_claims_test.cpp
   lichii/dbno_body_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_dbno_body.cpp
   lichii/difficulty_test.cpp
   lichii/rogue_arsenal_test.cpp
