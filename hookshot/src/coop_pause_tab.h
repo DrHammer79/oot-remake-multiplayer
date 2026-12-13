@@ -1472,6 +1472,10 @@ PageCursor CursorAt(int row, std::uint32_t rows_shown, bool list, int line);
 // A row's alpha on the - menu's page: the framed one bright, the others a little dim, all dimmed while the list has the
 // pad.
 float MinusRowAlpha(const PageCursor& c, int r);
+// Whether the - page's words are read again at the next update (MinusWords): the Lobby tab's presses run on the game's
+// main thread a frame site later (CoopLobbyTab::NativeTick), so words read from a snapshot that does not hold every
+// queued press yet (fresh false) are stale; read again until it does. Every other tab's presses run at once.
+bool MinusWordsAgain(bool lobby, bool fresh);
 // A list pane's alpha on the - menu's page: `pickable` the panes that can be picked (bit i), `picked` the pane lit (co-op's
 // menu's own selection even while the rows have the pad): the heading (0) a little dim when it cannot be picked, a line of
 // text dim, and while the list has the pad the picked one bright and the others dimmed.

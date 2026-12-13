@@ -2600,6 +2600,7 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
     int mods_selected = -1;
     bool mods_read = false;
     const std::uint64_t mods_sent = g_mods_sent.load();   // (before the view is built: a move after it makes it stale)
+    bool lobby_fresh = true;   // (the Lobby's snapshot read below holds every press queued so far: NativeNow().fresh)
     if (mods) {
         CoopPauseMenu::View mv;
         if (CoopModsTab::View(&mv, &raw_back)) {
@@ -2634,6 +2635,7 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
         // cursor (Tab::Preview) or, while it has the pad, the page open; out of a game the top page's one note, which
         // goes to the game's message box (NoteLine); the help that row's or that page's row's)
         const CoopLobbyTab::Native ln = CoopLobbyTab::NativeNow();
+        lobby_fresh = ln.fresh;
         const TreeButtons b = TreeRows(ln.top);
         rows = b.rows;
         const int mrow = b.menu_row[static_cast<std::size_t>(std::clamp(row_now, 0, kRows - 1))];
@@ -2810,9 +2812,16 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
         g_minus_live[kMinusHelpSlot].room = kHelpPlaceholder;
         if (!help.empty() && !put(kMinusHelpSlot, kMinusHelpPath, help)) help.clear();   // (no caption: none shown)
     }
+    // (a Lobby press not run yet when its snapshot was read: these words are older than it; read again at the next
+    // update, not at the 250 ms clock, until the snapshot holds every press: MinusWordsAgain)
+    const bool again = CoopPauseTab::MinusWordsAgain(lobby, lobby_fresh);
     std::lock_guard lock(g_mutex);
-    if (g_minus_page_tab != tab || g_page.MinusTab() != tab) return;   // (another tab meanwhile: its own turn)
+    if (g_minus_page_tab != tab || g_page.MinusTab() != tab) {   // (another tab meanwhile: its own turn)
+        if (again) g_live_poke = true;
+        return;
+    }
     g_minus_texts = texts, g_minus_rows_ms = NowMs();
+    if (again) g_live_poke = true;
     g_minus_help_text = help;
     g_minus_note_text = note;
     g_minus_title_text = title;
