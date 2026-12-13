@@ -53,7 +53,7 @@ struct Input {
     bool villain = false;    // our side, with the mode on
     bool formed = false;     // in an enemy
     bool free = false;       // can be moved now: our Link in the game, no event, menu, load or trip under way
-    bool button = false;     // the forms button (left stick pressed in), as held
+    bool button = false;     // the forms button (CoopEnemyForms::OpenerNow: a stick pressed in), as held
     bool thrown_out = false; // one frame: the enemy we were in died
     bool void_out = false;   // one frame: our Link fell out of the world
     bool boss_room_alone = false;  // our Link is in a boss room that no Hero is in

@@ -14,8 +14,10 @@ picture of each enemy. In co-op the others see the real enemy, moving and attack
 
 Owner's decisions (2026-11-29): normal enemies first, then mini-bosses, bosses last; while in a form you have Link's
 hearts; doors, ladders and crawlspaces turn you back into Link. The forms button is the left stick held in (owner
-12-04; it was D-pad Down, which the Randomizer now uses to switch boots: design-ootrr-buttons); on the keyboard it is
-the left stick press key (Longshot's default: Ctrl).
+12-04; it was D-pad Down, which the Randomizer now uses to switch boots: design-ootrr-buttons), or the right stick held
+in: **Mods > Enemy forms > Forms button**, each player's own (design-form-buttons-0143; pick Right stick when Longshot's
+Sprint row has the pad's left stick press). On the keyboard it is the key of that stick press (Longshot's defaults:
+Ctrl for the left, C for the right).
 
 ## What the game gives us (read from the romfs and our merged code)
 
@@ -73,14 +75,17 @@ the left stick press key (Longshot's default: Ctrl).
 - **What A would do** (the player work's do action, `kWorkDoAction`) is the attention ActionType enum, whose names
   follow in the same main: Talk 1, OpenDoor 4, OpenShutter 5, Crawl 14 (issue 337's proven value), OpenForEvent 20,
   TalkOnRide 29, Climb 30, Open 33. While Link is carried under the form, A pressed at any of these sends the player back to Link (the prompt alone does not: design-forms-control-452 P2).
-- **Hold the left stick in** (0.5 s) to open the forms menu (design-ootrr-buttons, owner 12-04: "holding the left
-  stick down"). The D-pad stays the game's and the Randomizer's (D-pad Up held: next mask or Lens; D-pad Down held:
+- **Hold the forms button in** (0.5 s) to open the forms menu (design-ootrr-buttons, owner 12-04: "holding the left
+  stick down"). The forms button is the left stick press, or the right stick press when **Forms button** says so
+  (design-form-buttons-0143); below, "the stick" is the chosen one and "the other stick" the one not chosen. The D-pad stays the game's and the Randomizer's (D-pad Up held: next mask or Lens; D-pad Down held:
   other boots): no D-pad button is ours unless the forms menu is open. The game itself reads the left stick press only
   in events (hold it to hide the text box); there it is the game's as it comes. Armed (free play, a form to take or one
-  on), the press is kept from the game from its first read until let go. A tap does nothing. Holding the right stick in
-  too (the Randomizer's Spawn enemies chord) never opens the menu. On the keyboard: the key bound to the left stick
-  press (Longshot's default Ctrl; with Longshot's Sprint row on, the pad's stick press is Sprint and only that key
-  opens it). Without the swap strip (P1, no native banner) the same hold turns into the form and back.
+  on), the press is kept from the game from its first read until let go. A tap does nothing, except with the right stick
+  chosen: a tap is still the game's Reset Camera (given for 100 ms after the let go; the log says
+  `forms button: tap passed` once a start). Holding the other stick in too (the Randomizer's Spawn enemies chord)
+  never opens the menu. On the keyboard: the key bound to that stick press (Longshot's defaults Ctrl / C; with
+  Longshot's Sprint row on, the pad's left stick press is Sprint: only the key opens it, or pick Right stick). While
+  the chat box has text in it the forms button is not watched (its key types); an open empty box changes nothing. Without the swap strip (P1, no native banner) the same hold turns into the form and back.
   The strip shows while the stick stays held in, as the game's own R item choice (row 467, owner 12-04: "like how it
   works with equipment swap"): the right stick (the free thumb), the left stick or D-pad Left/Right move the cursor
   (held: repeats after 400 ms, then every 150 ms); letting go takes the slot under the cursor. As plain Link the menu
@@ -100,8 +105,13 @@ Off by default: Mods > Enemy forms turns it on (see the status above). The kit's
 `--enemy-forms` (kit-paths.ps1 `Get-KitPackArgs`, the Linux kit's build.sh, the emulator's puppet-pack.ps1), so turning
 them on needs no new pack. Solo and in a session alike (nothing needs Host or Join).
 
-- **The left stick held in**: the forms menu (above). An armed press is kept from the game until let go. In a menu or
-  an event the press is only the game's. The D-pad is never ours while the menu is closed.
+- **The forms button held in**: the forms menu (above). An armed press is kept from the game until let go. In a menu
+  or an event the press is only the game's. The D-pad is never ours while the menu is closed, and in a form all four
+  D-pad buttons do nothing (Navi, the ocarina, masks and boots would change or end what the hidden Link does).
+- **Beside a downed teammate** (down but not out): the revive button is **B**. Held in a form, the ring fills and the
+  form stands still (no move, no attack; the camera, ZL and the pause buttons stay), as a nut's stun holds it; the log
+  says `held still: reviving` once a hold. While the revive hold counts the forms button is not watched. With the
+  forms menu open there, B closes the menu and does not start the ring.
 - **The form** is made by the copy director (`SetForms`, key bit 59) as the game's own actor of the pack's
   `CoopForm_<Enemy>`, at Link's place; the director deletes it when the player is back to Link. From one form straight
   to another, Link stays hidden between the two.
@@ -283,11 +293,11 @@ run with the forms on, whether the gate is on or not.
   0x800 when the death's param bool +0x99 is 1; 0x94ba80 then reads the param's +0x157 (IsIncrementDefeatedNumOnDeath)
   and +0xf0 (the hash) and adds 1 through main+0x1100a00. No step checks who killed the enemy, so a kill made while
   in a form counts as the player's with no help of ours.
-- Until a kind's counter reaches its number it cannot be taken: the menu (hold the left stick in) still lists it after
+- Until a kind's counter reaches its number it cannot be taken: the menu (hold the forms button) still lists it after
   the unlocked kinds with its count ("Stalchild  0/50"; kinds not killed yet last), so a save with nothing killed
   opens the menu on Link and shows what to beat; a pick of such a slot does nothing, and a start is refused
   (`not now: not enough kills of this kind on this save yet`). With no form in the menu at all (no count read, or
-  the pack has none) the left stick press stays the game's.
+  the pack has none) the forms button's press stays the game's.
   Counters are read every 500 ms; the log says `unlocked kinds (kills/needed on this save): Enemy_Wolfos 8/8, ...`
   on each change. With every form open (the default) the load's `form unlock notice: baseline` line also lists where
   each kind not yet earned stands (`would unlock at: Enemy_Wolfos 2/8, ...`).
