@@ -1592,7 +1592,7 @@ public:
     // scene change (docs/items.md, "Chests").
     void Take(std::uint64_t hash);
     // Present thread (Tick): a Gold Skulltula placement whose token is taken
-    // (from Take, also for its key + 2). Its copies go and none is made again;
+    // (from Take, also for its twin key). Its copies go and none is made again;
     // our own one leaving is its death for everyone (skulltula-0118).
     void GoldTaken(std::uint64_t placement);
     bool IsGoldTaken(std::uint64_t placement) const { return gold_taken_.contains(placement); }
