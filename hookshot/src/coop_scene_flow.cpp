@@ -14,7 +14,7 @@ namespace CoopSceneFlow {
 namespace {
 
 std::atomic<bool> g_loading{false}, g_event_load_waits{false};
-std::atomic<std::int64_t> g_began_ms{-1}, g_ended_ms{-1};
+std::atomic<std::int64_t> g_began_ms{-1}, g_ended_ms{-1}, g_waits_since_ms{-1};
 std::atomic<bool> g_said{false};
 
 std::int64_t NowMs() {
@@ -34,11 +34,15 @@ HitsFn Hits() {
 void SetFlow(Flow f) noexcept {
     const bool was = g_loading.exchange(f.loading);
     if (f.loading != was) (f.loading ? g_began_ms : g_ended_ms).store(NowMs());
-    g_event_load_waits.store(f.event_load_waits);
+    if (g_event_load_waits.exchange(f.event_load_waits) != f.event_load_waits) {
+        g_waits_since_ms.store(f.event_load_waits ? NowMs() : -1);
+    }
 }
 
 bool Underway() noexcept {
-    return MapChangeUnderway(Flow{g_loading.load(), g_event_load_waits.load()});
+    const std::int64_t since = g_waits_since_ms.load();
+    const bool waits = since >= 0 && EventWaitCounts(g_event_load_waits.load(), NowMs() - since);
+    return MapChangeUnderway(Flow{g_loading.load(), waits});
 }
 
 int GuardHits() noexcept {

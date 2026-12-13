@@ -545,7 +545,8 @@ The module (`hookshot/src/coop_scene_flow.h`) reads the count each frame (`CoopH
 Sequence_IsLoadingBanc <b>, an event's map change waits <b>, last scene load began/ended <ms> ago`, so a report names the
 flow that ran the step. It also keeps co-op's own drivers out of a map change (rows 860 890's two suspects; solo
 unchanged): while `Sequence_IsLoadingBanc` is on or an event's map change waits for its load (`Sequence_ControlInEvent`
-== ChangeBancOnEvent), (A) the way back to the title after a join with a file loaded (`CoopPauseTab::ToTitle`) holds its
+== ChangeBancOnEvent, counted 10 s at most: the game's enum was never seen going back to Idle, so one left standing holds
+nothing for good), (A) the way back to the title after a join with a file loaded (`CoopPauseTab::ToTitle`) holds its
 taps and its answer to the question, and (B) under a running world in a session (`CoopPauseWorld::WorldRuns`) the
 player's A on System's buttons or its question is kept from the game until the load has run; and once that way back has
 pressed Title Screen, `Dm_SY_BancChangeGo` is refused (the twin of "World runs in menus"' map change refusal).
