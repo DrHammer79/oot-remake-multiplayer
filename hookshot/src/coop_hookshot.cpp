@@ -3382,16 +3382,15 @@ void Frame(void* ctx, int site) {
                 }
             }
             CoopNativeUi::SetSceneLoading(loading);
+            CoopEventRun::Frame();   // design-pause-run-v2: the kept latch sees every load's start and end
             {   // rows 860 890 (coop_scene_flow.h): the scene flow for the to-title gates, and the game patch 0089's count
                 static const std::uint32_t control_hash = coop::host::flag_hash("Sequence_ControlInEvent");
                 static const std::uint32_t on_event_hash = coop::host::flag_hash("ChangeBancOnEvent");
                 const bool waits = coop::host::GameFlags(memory).get_enum(control_hash) ==
                                    std::optional<std::uint32_t>(on_event_hash);
                 CoopSceneFlow::SetFlow(CoopSceneFlow::Flow{loading, waits});
-                CoopSceneFlow::PollGuard(CoopPauseTab::ToTitlePhase(),
-                                         CoopPauseWorld::MenuName(CoopPauseWorld::RunsKind()), CoopPauseWorld::WorldRuns());
+                CoopSceneFlow::PollGuard();
             }
-            CoopEventRun::Frame();   // design-pause-run-v2: the kept latch sees every load's start and end
             // party-hud-crash-c126-6: the title's menu up is no play scene either (a title reached from play by the pause
             // menu's Title Screen has no scene load: the HUD and panel screens co-op knew are freed under it).
             static bool title_said = false;
