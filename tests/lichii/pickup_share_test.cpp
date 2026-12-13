@@ -539,3 +539,21 @@ TEST_CASE("pickup share chest: no get scene of ours, or the others' gains, send 
     CHECK_FALSE(b.Logged("our chest gave"));
     for (int i = 0; i < 30; ++i) CHECK(b.Frame().empty());
 }
+
+TEST_CASE("pickup share chest: a friend's gain given just before our chest opened is not sent back") {
+    ShareGame b(2);
+    b.Frame();
+    b.Deliver({From(1, 7, 0, ps::Kind::rupee, 5)});
+    b.Frame();  // given: 195
+    CHECK(b.flags.at("PlayerStatus.CurrentRupee") == 195);
+    b.Frame();
+    b.share.ChestOpened(b.now);  // within kChestBeforeUs of the give
+    b.own.event = true;
+    b.Frame();
+    b.flags.put("PlayerStatus.CurrentRupee", 200);  // our chest: 5
+    b.Frame();
+    b.own.event = false;
+    b.Frame();
+    CHECK(b.Logged("our chest gave rupee x5: shared"));
+    CHECK_FALSE(b.Logged("our chest gave rupee x10"));
+}

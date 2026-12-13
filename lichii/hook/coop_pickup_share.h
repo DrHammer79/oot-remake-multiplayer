@@ -107,6 +107,8 @@ public:
     bool Confirmed(Kind kind, std::uint64_t since_us) const;
     // Our counts at `since_us` (the last sample at or before it; the oldest kept if none).
     std::optional<Counts> At(std::uint64_t since_us) const;
+    // The time of the sample At(since_us) uses.
+    std::optional<std::uint64_t> SampleUs(std::uint64_t since_us) const;
     void Reset() { samples_.clear(); }
 
 private:
@@ -269,8 +271,18 @@ private:
         std::uint64_t since_us = 0;
         bool event_seen = false;
         Counts base{};
-        std::array<std::int32_t, kKinds> given{};  // the others' gains given to us in it
+        std::uint64_t base_us = 0;  // the time of the base sample
     };
+    // Rises of our counts that are no chest's, by when they reached our game: the others' gains given to us (at
+    // the give) and our own shared drop pickups (at the drop's last sighting). A chest's gain is less the ones
+    // between its base sample and its end sample (else a friend's gift given just before the window opened would
+    // be sent back as our chest's).
+    struct NotChest_ {
+        std::uint64_t at_us;
+        std::size_t kind;
+        std::int32_t amount;
+    };
+    std::deque<NotChest_> not_chest_;
     std::optional<ChestWindow> chest_;
     std::optional<std::uint64_t> chest_asked_;  // ChestOpened before the next Frame
     void ChestFrame(const Own& own, std::uint64_t now_us, Out& out);
