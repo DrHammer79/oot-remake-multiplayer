@@ -57,6 +57,25 @@ LIFE = "Component/LifeParam/Enemy_Stalchild.game__component__LifeParam.bgyml"
 LIFE_DEFAULT = "Work/Component/LifeParam/Default.game__component__LifeParam.gyml"  # (other pack)
 LIFE_DMG = "Work/Life/DamageParameters/Enemy_Stalchild.game__life__DamageParameters.gyml"
 LIFE_LP = "Life/LifeParameters/Enemy_Stalchild.game__life__LifeParameters.bgyml"
+# design-form-world-parity-0143 Phase 2: the enemy's and the player's DamageParameters as the lane romfs authors them
+# (Enemy_Stalchild, Player_Child, read 12-13; only the keys a test reads).
+LIFE_DMG_M = LIFE_DMG[len("Work/"):-5] + ".bgyml"
+ENEMY_INTERNAL = {"ElectricShockDamageParameters": {"Damage": 20},
+                  "FallDamageParameters": {"FallDamageMin": 20, "FallDamageStartHeight": 15.0},
+                  "LavaDamageParameters": {"ContinuousDamage": 0, "Damage": 0}}
+ENEMY_EXTERNAL = {"IsMergeSameFrameHitInfo": True, "GuardableAngleMaxDeg": 90.0}
+PLAYER_LIFE = "Component/LifeParam/Player.game__component__LifeParam.bgyml"
+PLAYER_DMG = "Life/DamageParameters/Player.game__life__DamageParameters.bgyml"
+PLAYER_INTERNAL = {"ElectricShockDamageParameters": {"Damage": 0},
+                   "FallDamageParameters": {"FallDamageMin": 2, "FallDamageStartHeight": 10.0},
+                   "LavaDamageParameters": {"ContinuousDamage": 0, "Damage": 1}}
+FORM_LIFE = "Component/LifeParam/CoopForm_Stalchild.game__component__LifeParam.bgyml"
+FORM_DMG = "Life/DamageParameters/CoopForm_Stalchild.game__life__DamageParameters.bgyml"
+
+
+def damage_doc(internal, external):
+    return byml.dumps({"DamageCalculatorExtensionType": "Enemy", "ExternalDamageParameters": external,
+                       "GuardCalculatorExtensionType": "Enemy", "InternalDamageParameters": internal})
 
 
 def w(path):
@@ -150,6 +169,7 @@ def enemy_members():
                          "?DefeatedEnemyNum.Enemy_Stalchild", "IsIncrementDefeatedNumOnDeath": True, "LookAngle": 60.0}),
         LIFE: byml.dumps({"$parent": LIFE_DEFAULT, "DamageParameters": LIFE_DMG, "LifeParameters": w(LIFE_LP)}),
         LIFE_LP: byml.dumps({"LifeGameDataSyncParam": "", "MaxLife": 2, "MaxLifeAlternateSettings": {}}),
+        LIFE_DMG_M: damage_doc(ENEMY_INTERNAL, ENEMY_EXTERNAL),
         **attack_members(),
     }
 
@@ -167,8 +187,10 @@ def player():
         PLAYER_BRAIN: player_brain(),
         enemy_forms.FORM_TARGET_COLLECTION: byml.dumps({"LayerHitMask": "PlayerReceipt",
                                                         "SortTypePoint": "DistanceFromOtherLastPosition"}),
+        PLAYER_LIFE: byml.dumps({"$parent": LIFE_DEFAULT, "DamageParameters": w(PLAYER_DMG)}),
+        PLAYER_DMG: damage_doc(PLAYER_INTERNAL, {"IsMergeSameFrameHitInfo": False}),
     }
-    return members, {"AffiliationRef": "?" + PLAYER_AFF}
+    return members, {"AffiliationRef": "?" + PLAYER_AFF, "LifeRef": "?" + PLAYER_LIFE}
 
 
 def form(members=None, player_parts=None, gai=None, shared=None):
@@ -782,7 +804,7 @@ class FormSizeTableTest(unittest.TestCase):
         pm, _ = player()
         pm = dict(pm)
         pm["Actor/Player_Child.engine__actor__ActorParam.bgyml"] = byml.dumps(
-            {"Components": {"AffiliationRef": "?" + PLAYER_AFF}})
+            {"Components": {"AffiliationRef": "?" + PLAYER_AFF, "LifeRef": "?" + PLAYER_LIFE}})
         table = rstb.Rstb()
         for path, size in {**self.GAME, **self.GAME_ATTACK}.items():
             table.add_new(path, size)
@@ -834,7 +856,7 @@ class FormSizeTableTest(unittest.TestCase):
         pm, _ = player()
         pm = dict(pm)
         pm["Actor/Player_Child.engine__actor__ActorParam.bgyml"] = byml.dumps(
-            {"Components": {"AffiliationRef": "?" + PLAYER_AFF}})
+            {"Components": {"AffiliationRef": "?" + PLAYER_AFF, "LifeRef": "?" + PLAYER_LIFE}})
         game = {"Player_Child": pm, "Enemy_Stalchild": m, "Shared": shared_members()}
         table = game_like(game)
         game_table = game_like(game)
@@ -1096,9 +1118,12 @@ class FoeTest(unittest.TestCase):
         # its target collections are the enemy's (EnemyHitAll, EnemyReceipt), not the Player's PlayerReceipt
         self.assertEqual({e["Name"]: e["FilePath"] for e in cs["CColSensorNamePathAry"]}["TgtArm"], w(ENEMY_RECEIPT))
         enemy_forms.check_defeat(foe, name, build.actor_param_path, build.ref_to_member)
-        self.assertNotIn(self.FOE_LIFE, files)  # (the form's life is the enemy's own: D1)
+        self.assertNotIn(self.FOE_LIFE, files)  # (the form's life is its own: world-parity Phase 2, below)
         self.assertEqual(byml.loads(files["Actor/CoopForm_Stalchild.engine__actor__ActorParam.bgyml"])["Components"]
-                         ["LifeRef"], "?" + LIFE)
+                         ["LifeRef"], "?" + FORM_LIFE)
+        # world-parity Phase 2: the Foe keeps the enemy's own numbers; the form's own life files are not in its pack
+        self.assertNotIn(FORM_LIFE, foe)
+        self.assertNotIn(FORM_DMG, foe)
 
     def test_d2_no_kill_on_the_death_of_a_form_its_copy_or_its_foe(self):
         m, files, name, foe = self.foe()
@@ -1228,6 +1253,145 @@ class FoeTest(unittest.TestCase):
         rows[2]["SLinkUserName"] = "Player"
         with self.assertRaisesRegex(enemy_forms.FormError, "CoopFormFoe_Stalchild's SLinkUserName"):
             enemy_forms.check_rows_effects(src, rows)
+
+
+class FormWorldParityTest(unittest.TestCase):
+    """design-form-world-parity-0143 Phase 2: (a) no form keeps a life condition (the Stalfos' Enemy one deletes it far
+    away); (b) the world hurts a form by Link's numbers (InternalDamageParameters), hits by the enemy's own."""
+
+    def test_a_no_form_keeps_a_life_condition(self):
+        m = enemy_members()
+        ap = byml.loads(m[AP])
+        ap["Components"]["GameLifeConditionRef"] = "?ActorSystem/GameLifeCondition/Enemy.game__actor__LifeCondition.bgyml"
+        m[AP] = byml.dumps(ap)  # (as Enemy_Stalfos: the only kind with one)
+        files = form(m)
+        comps = byml.loads(files[build.actor_param_path("CoopForm_Stalchild")])["Components"]
+        self.assertNotIn("GameLifeConditionRef", comps)
+        name, villain = enemy_forms.make_villain_variant(files, "CoopForm_Stalchild", m, "Enemy_Stalchild",
+                                                         build.flatten_actor_param, build.ref_to_member,
+                                                         build.actor_param_path)
+        self.assertNotIn("GameLifeConditionRef", byml.loads(villain[build.actor_param_path(name)])["Components"])
+        # the check refuses one that still has it (a form or its Villain)
+        bad = dict(files)
+        bad[build.actor_param_path("CoopForm_Stalchild")] = byml.dumps({"Components": dict(
+            comps, GameLifeConditionRef="?ActorSystem/GameLifeCondition/Enemy.game__actor__LifeCondition.bgyml")})
+        with self.assertRaisesRegex(enemy_forms.FormError, "keeps a GameLifeConditionRef"):
+            enemy_forms.check_form_life(bad, "CoopForm_Stalchild", build.actor_param_path, build.ref_to_member)
+        bad_v = dict(villain)
+        bad_v[build.actor_param_path(name)] = byml.dumps({"Components": dict(
+            byml.loads(villain[build.actor_param_path(name)])["Components"], GameLifeConditionRef="?x")})
+        with self.assertRaisesRegex(enemy_forms.FormError, "keeps a GameLifeConditionRef"):
+            enemy_forms.check_villain(bad_v, name, m, "Enemy_Stalchild", build.flatten_actor_param,
+                                      build.actor_param_path, build.ref_to_member)
+
+    def test_b_the_world_numbers_are_links_the_rest_the_enemys(self):
+        m = enemy_members()
+        files = form(m)
+        comps = byml.loads(files[build.actor_param_path("CoopForm_Stalchild")])["Components"]
+        self.assertEqual(comps["LifeRef"], "?" + FORM_LIFE)
+        # its LifeParam: the enemy's own file ($parent and LifeParameters kept), only DamageParameters its own
+        self.assertEqual(byml.loads(files[FORM_LIFE]), {**byml.loads(m[LIFE]), "DamageParameters": w(FORM_DMG)})
+        dmg = byml.loads(files[FORM_DMG])
+        self.assertEqual(dmg["InternalDamageParameters"], PLAYER_INTERNAL)
+        enemy = byml.loads(m[LIFE_DMG_M])
+        self.assertEqual({k: v for k, v in dmg.items() if k != "InternalDamageParameters"},
+                         {k: v for k, v in enemy.items() if k != "InternalDamageParameters"})
+        self.assertEqual(dmg["ExternalDamageParameters"], ENEMY_EXTERNAL)  # (hits: the enemy's defence, merge flag)
+        self.assertEqual(files[LIFE], m[LIFE])  # (the enemy's own files are never edited in place)
+        self.assertEqual(files[LIFE_DMG_M], m[LIFE_DMG_M])
+        # the Villain is the form's files: the same life; the plain copy is made from them too
+        name, villain = enemy_forms.make_villain_variant(files, "CoopForm_Stalchild", m, "Enemy_Stalchild",
+                                                         build.flatten_actor_param, build.ref_to_member,
+                                                         build.actor_param_path)
+        self.assertEqual(byml.loads(villain[build.actor_param_path(name)])["Components"]["LifeRef"], "?" + FORM_LIFE)
+        self.assertEqual(villain[FORM_DMG], files[FORM_DMG])
+
+    def test_b_a_damage_file_named_by_the_parent_is_read(self):
+        # (Enemy_Dinolfos -> Enemy_Lizalfos's LifeParam, Enemy_Tektite_Blue -> Enemy_Tektite_Red's: no DamageParameters
+        # of their own file)
+        m = enemy_members()
+        parent = "Component/LifeParam/Enemy_Lizalfos.game__component__LifeParam.bgyml"
+        m[parent] = byml.dumps({"$parent": LIFE_DEFAULT, "DamageParameters": LIFE_DMG})
+        m[LIFE] = byml.dumps({"$parent": w(parent), "LifeParameters": w(LIFE_LP)})
+        files = form(m)
+        self.assertEqual(byml.loads(files[FORM_LIFE]), {"$parent": w(parent), "LifeParameters": w(LIFE_LP),
+                                                        "DamageParameters": w(FORM_DMG)})
+        self.assertEqual(byml.loads(files[FORM_DMG])["ExternalDamageParameters"], ENEMY_EXTERNAL)
+
+    def test_b_a_missing_file_leaves_the_kind_out_by_name(self):
+        m = enemy_members()
+        del m[LIFE_DMG_M]
+        with self.assertRaisesRegex(enemy_forms.FormError, "names no DamageParameters"):
+            form(m)
+        pm, pc = player()
+        del pm[PLAYER_DMG]
+        with self.assertRaisesRegex(enemy_forms.FormError, "the player's pack has no DamageParameters"):
+            form(player_parts=(pm, pc))
+        pm, pc = player()
+        with self.assertRaisesRegex(enemy_forms.FormError, "the player's pack has no LifeParam"):
+            form(player_parts=(pm, {k: v for k, v in pc.items() if k != "LifeRef"}))
+
+    def test_b_the_check_refuses_numbers_that_are_not_links_or_a_changed_defence(self):
+        m = enemy_members()
+        files = form(m)
+        enemy = byml.loads(m[LIFE_DMG_M])
+        check = lambda f: enemy_forms.check_form_life(f, "CoopForm_Stalchild", build.actor_param_path,  # noqa: E731
+                                                      build.ref_to_member, enemy, PLAYER_INTERNAL)
+        check(files)
+        bad = dict(files, **{FORM_DMG: damage_doc(ENEMY_INTERNAL, ENEMY_EXTERNAL)})
+        with self.assertRaisesRegex(enemy_forms.FormError, "is not the player's"):
+            check(bad)
+        bad = dict(files, **{FORM_DMG: damage_doc(PLAYER_INTERNAL, {"IsMergeSameFrameHitInfo": False})})
+        with self.assertRaisesRegex(enemy_forms.FormError, "is not the enemy's"):
+            check(bad)
+        ap = build.actor_param_path("CoopForm_Stalchild")
+        comps = byml.loads(files[ap])["Components"]
+        bad = dict(files, **{ap: byml.dumps({"Components": dict(comps, LifeRef="?" + LIFE)})})
+        with self.assertRaisesRegex(enemy_forms.FormError, "LifeParam is not its form's own"):
+            check(bad)
+
+    def test_b_the_size_table_gives_the_damage_file_the_room_of_both(self):
+        m = enemy_members()
+        pm, pc = player()
+        src = enemy_forms.life_sources(m, "Enemy_Stalchild", "CoopForm_Stalchild", build.flatten_actor_param,
+                                       build.ref_to_member, pm, pc, shared_members())
+        self.assertEqual(src, {FORM_LIFE: [LIFE], FORM_DMG: [LIFE_DMG_M, PLAYER_DMG]})
+
+
+GAME_ROMFS = os.environ.get("COOP_TEST_ROMFS", "")
+
+
+@unittest.skipUnless(GAME_ROMFS and os.path.isdir(GAME_ROMFS), "COOP_TEST_ROMFS: the game's romfs (read only)")
+class FormWorldParityGameFilesTest(unittest.TestCase):
+    """Phase 2 on the game's own files: every kind's life files are made, the block is the player's (both ages share
+    it), the rest is the enemy's, and no kind keeps a life condition."""
+
+    def test_every_kind(self):
+        from puppet_pack import sarc, zs
+        dicts = zs.Dicts.from_romfs(GAME_ROMFS)
+
+        def read(rel):
+            with open(os.path.join(GAME_ROMFS, *rel.split("/")), "rb") as f:
+                return sarc.read(dicts.decompress(f.read()))
+        shared = read(enemy_forms.FORM_SENSOR_HIT_PACK)
+        blocks = []
+        for age in ("Player_Child", "Player_Adult"):
+            pm = read(f"Pack/Actor/{age}.pack.zs")
+            blocks.append(enemy_forms.player_world_damage(pm, build.flatten_actor_param(pm, age),
+                                                          build.ref_to_member, shared)[1])
+        self.assertEqual(blocks[0], blocks[1])
+        self.assertEqual(blocks[0]["FallDamageParameters"]["FallDamageMin"], 2)
+        for source, name in enemy_forms.FORMS:
+            with self.subTest(source=source):
+                m = read(f"Pack/Actor/{source}.pack.zs")
+                plan = enemy_forms.life_plan(m, source, name, build.flatten_actor_param, build.ref_to_member, shared)
+                life, ref = enemy_forms.form_life_files(m, plan, blocks[0], build.ref_to_member, shared)
+                files = {**m, **life, build.actor_param_path(name): byml.dumps({"Components": dict(
+                    {k: v for k, v in build.flatten_actor_param(m, source).items()
+                     if k not in enemy_forms.FORM_DROP_COMPONENTS}, LifeRef=ref)})}
+                enemy_forms.check_form_life(files, name, build.actor_param_path, build.ref_to_member,
+                                            enemy_forms._merged(plan["damage"][0], build.ref_to_member, m, shared),
+                                            blocks[0])
 
 
 class FormCopyTest(unittest.TestCase):
