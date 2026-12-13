@@ -1,9 +1,31 @@
-# Heroes vs Villains (partly built, not playable yet)
+# Heroes vs Villains (in Squadala!, unfinished)
 
-Status (2026-12-08): built and covered by unit tests: the messages, the server's rules (sides, takes, rounds, who may
-hurt whom), the host's options in the menus, and `/side` and `/round`. Built, not yet proven in a game (MVP step 3):
-the spirit and taking an enemy. Not built: the life hand-over between the enemy and the form. The mode is off unless the host turns it on. Every point marked
-**[game]** can only be proven by a game run.
+Status (2026-12-13): a host option since 0.14.1. It is covered by unit tests only and has not been proven in a game.
+It is off unless the host turns it on. Points marked **[game]** below can only be proven by a game run.
+
+**Turning it on:** Host a game (or Your game in a session) > Game rules > Game modes > Heroes vs Villains. It cannot be
+on together with Race mode.
+
+**What a player can do** (the spirit's climbing and text boxes, the hidden Link and the longer kind list are in from
+0.14.3):
+
+- Pick a side with the Your side row on that page or `/side villain` / `/side hero`, unless the host assigns sides.
+- As a Villain, fly as a fairy spirit (X rises, B sinks), take an enemy by running into it, fight the Heroes with the
+  enemy's own moves, and leave it with one press of the forms button. Enemy forms does not need to be on.
+- Take 14 kinds (more than five from 0.14.3): Stalchild, Moblin, Stalfos, Wolfos, White Wolfos, Dinolfos, Torch Slug,
+  ReDead, Gibdo, Dodongo, baby Dodongo, Freezard, and the blue and red Tektite.
+- As a spirit, climb ladders, vines and crawlspaces and close text boxes; picking a side with a Hero in the scene moves
+  nobody.
+- Play free or in rounds (`/round` says the time left or who won), with the host's values on the Game modes pages.
+
+**Open:**
+
+- A Villain is meant to collect nothing; this is not yet so in every case.
+- Mini-bosses, bosses, Iron Knuckles, Like Like and the other enemy kinds cannot be taken.
+- The enemy's life is not handed to the form and back, so the Bonus life option does nothing.
+- Malice is counted but cannot be spent: the Malice spawns option raises no enemy.
+- A spirit cannot fly through a boss door, even with a Hero already in the boss room.
+- Invasion and Dungeon-entrance spawn are designs only.
 
 ## The idea
 
@@ -504,7 +526,8 @@ again on `POSSESS_STATE` released sent by the server for the leaver).
 
 **Version**: protocol 24 (22 is part_orders', 23 PR #363's difficulty). An older game would skip 580-585 and 588 and so keep showing, and fighting, the hidden
 enemy while the Villain's form attacks it; and an older server would not filter PvP by side. Both must refuse each
-other at `HELLO`. (No release has this; the bump goes in with the MVP.)
+other at `HELLO`. (Released since
+0.14.1, in protocol 25.)
 
 ## UI (the game's own only)
 
@@ -637,7 +660,7 @@ In plain co-op (the mode off), a Villain place opens now and then.
   invader and the Heroes can hurt each other. Shared progress is untouched.
 - It ends when the time runs out, the life is used or the invader leaves; they are a Hero again where they were.
 - Needs no probe of its own: it is the mode switched on for one player. It does need two `SideReason` values (open,
-  closed), which fits protocol 24 only while no release has it.
+  closed): releases already have this protocol, so they need a new protocol number.
 
 ### Dungeon-entrance spawn
 
