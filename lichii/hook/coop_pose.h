@@ -120,9 +120,9 @@ std::size_t BudgetFor(std::size_t watchers);
 StreamPlan PlanFor(std::size_t watchers);
 inline constexpr std::size_t kRefreshBones = 8;
 // A bone is changed once a packed part moved more than this (in the packed
-// units: 1/kPoseUnit of a translation or scale). A rotation counts 2 x kBoneStep for each
-// step of its packing (kRot32Step of a quaternion part, compared unpacked: BonePicker::Change),
-// so any change of its packed value (one unit of the packing) makes it changed.
+// units: 1/kPoseUnit of a translation or scale). A rotation is compared unpacked (BonePicker::Change)
+// in 1/32767 of a quaternion part, as the old s16 packing; one step of its packing (kRot32Step)
+// is ~45 of these, so any change of its packed value (one unit of the packing) makes it changed.
 inline constexpr int kBoneStep = 8;
 // A part counts as moving once it differs from the first read by more than this.
 inline constexpr float kMoved = 1e-4f;
