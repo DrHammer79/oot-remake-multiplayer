@@ -254,8 +254,10 @@ target; without one A asks the kind's own jump that needs none:
 | Tektite blue, red | Jump (its first big jump) | Jump | B / Y (the hop that hits) |
 | Big Octo | Jump | Jump | - |
 | Torch Slug | BasicAttack (its leap, also B / Y) | BasicAttack | - |
+| Red Bubble | JumpAttack (also B / Y) | JumpAttack | - |
+| Biri | Jump | Jump | - |
 
-Stalchild, Baby Dodongo and Freezard keep A as their sink / rise; the other kinds have no jump.
+Stalchild, Baby Dodongo and Freezard keep A as their sink / rise; the Poe's A is its Transform (its fade); the other kinds have no jump.
 
 A formed player's attacks put the enemy's own status on the player they hit (PvP on, the victim's Foe copy), as the
 enemy's AttackParam element says: the White Wolfos' claws and the Freezard's breath FREEZE (the Player's own
