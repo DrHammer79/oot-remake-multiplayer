@@ -14,7 +14,7 @@ namespace CoopEnemyForms {
 namespace {
 std::atomic<bool> g_tab_switch{false};  // forms-default-off-0140: off until the Mods tab's value says on
 std::atomic<std::uint8_t> g_opener{static_cast<std::uint8_t>(Opener::stick_l)};  // design-form-buttons-0143
-std::atomic<bool> g_all_open{true};     // design-form-kill-gate-on-0143: Unlock forms, All open until the tab says
+std::atomic<bool> g_all_open{false};    // design-form-kill-gate-on-0143: Unlock forms, By kills until the tab says
 }  // namespace
 
 void SetOpener(Opener o) noexcept {
