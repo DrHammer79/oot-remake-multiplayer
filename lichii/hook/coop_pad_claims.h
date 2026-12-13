@@ -31,6 +31,24 @@ constexpr bool ReviveButton(bool b, bool strip_open) {
     return b && !strip_open;
 }
 
+// R5a, the whole press: a B press seen with the strip open stays the strip's until let go, so the cancel that closed
+// the strip does not start the ring on the next read while still held (review-build-form-buttons-0143-p2). One per
+// pad hook (CoopDbno::OnPad, pad thread only).
+class ReviveGate {
+public:
+    bool Step(bool b, bool strip_open) {
+        if (!b) {
+            strip_b_ = false;
+        } else if (strip_open) {
+            strip_b_ = true;
+        }
+        return ReviveButton(b, strip_b_);
+    }
+
+private:
+    bool strip_b_ = false;
+};
+
 // The claims. A claim not refreshed within kFreshMs reads false (a frame that stopped running, co-op ended).
 inline constexpr std::uint64_t kFreshMs = 250;
 
