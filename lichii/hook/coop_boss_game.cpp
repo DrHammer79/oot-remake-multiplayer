@@ -798,7 +798,7 @@ CoopBossWatch::Asks& TheAsks() {
 }
 std::uint64_t asks_cursor = 0;
 
-void Asks(bool session, std::uint64_t now_us) {
+void Asks(bool session) {
     if (!session) {
         std::lock_guard lock(watch_mutex);
         TheAsks().Forget();
@@ -806,6 +806,7 @@ void Asks(bool session, std::uint64_t now_us) {
     }
     const auto changes = CoopBrainState::TheTable().TakeAskRises();
     auto requests = CoopLiveEvents::TheGameRequests().Since(asks_cursor);
+    const std::uint64_t now_us = CoopEvery::NowUs();  // steady, as the watch's: the line's times are lengths
     std::lock_guard lock(watch_mutex);
     CoopBossWatch::Asks& asks = TheAsks();
     for (const auto& c : changes) {
@@ -846,7 +847,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
     CoopBossNative::TheTable().SetEvent(boss_event);
     TheGlue().Frame(system, main_base, scene, position, event_running, shut_in, session, server_now_us, in_menu);
     Watch(event_running, scene);
-    Asks(session != nullptr, server_now_us);
+    Asks(session != nullptr);
 }
 
 // design-boss-target-steer-0142 phase 0 (proof N1-N3; coop_boss_watch.h AimWatch): read only, once a calc frame.

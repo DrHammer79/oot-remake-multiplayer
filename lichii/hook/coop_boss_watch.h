@@ -65,7 +65,7 @@ struct Scenes {
 
 class Watch {
 public:
-    // One walk at `now_us` (server time): `reads` holds every boss of the walk (a boss missing from it has left
+    // One walk at `now_us` (steady; an earlier time than the last step's counts as that one): `reads` holds every boss of the walk (a boss missing from it has left
     // our walk), `our_event`: our Link is in an event. Returns the lines to log ("boss watch: ...").
     // bsc-scenes-ledger: `scenes` by boss index (empty: none known). A tally whose Read names a fight in it ends with
     // " intro=yes|no outro=yes|no beaten=yes|no" (each once seen stays yes), and its death's end line waits until
@@ -99,6 +99,7 @@ private:
     static std::string EndLine(const Tally& t, const char* why);
     static std::string ScenesText(const Tally& t);
     std::map<std::uint64_t, Tally> tallies_;
+    std::uint64_t last_us_ = 0;  // the latest step's time: no length is measured backwards
 };
 
 // ---- design-boss-target-steer-0142 phase 0 (proof N1-N3): the boss aim watch -----------------------------------

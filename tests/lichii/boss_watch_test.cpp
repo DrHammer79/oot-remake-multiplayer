@@ -222,6 +222,18 @@ TEST_CASE("boss watch: a dead copy first seen gets no tally, and a scene change 
     CHECK(w.Watched() == 0);
 }
 
+TEST_CASE("boss watch: a step earlier than the last counts no drift and no wrapped length") {
+    Watch w;
+    Run(w, kStart, kWatching, Same());
+    Read off = Same();
+    off.anim_ours = std::string("Wait");
+    CHECK(w.Step(kWatching, false, std::vector<Read>{off}).empty());  // the difference begins
+    CHECK(w.Step(kWatching - kStepUs, false, std::vector<Read>{off}).empty());
+    const auto lines = w.Step(kWatching - kStepUs, false, {});
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0] == "boss watch: Enemy_DungeonBoss_Gohma end left: drifts anim=0 verb=0 life=0 parts=0 worst=none 0 ms");
+}
+
 TEST_CASE("boss watch: Forget drops every tally without a line") {
     Watch w;
     Run(w, kStart, kStart + kStepUs, Same());
