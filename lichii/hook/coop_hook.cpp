@@ -377,6 +377,22 @@ struct FrameView {
     bool event = false;              // our own event hides the others (and the game its HUD)
 };
 
+// The overlay's Camera from the game's: its matrix is row-major world to clip, the overlay's column-major view and
+// projection, so the view is identity; clip y turned to point up the picture (camera.y_down != flip_y). Project and
+// PlaceNow (the mods' labels) both fill it here.
+void FillCamera(const CoopCamera::Frame& camera, bool flip_y, coop::overlay::Camera& c) {
+    c.view = coop::overlay::identity();
+    const bool flip = camera.y_down != flip_y;
+    for (int row = 0; row < 4; ++row) {
+        for (int col = 0; col < 4; ++col) {
+            const float v = camera.clip_from_world[row * 4 + col];
+            c.projection[col * 4 + row] = (row == 1 && flip) ? -v : v;
+        }
+    }
+    c.viewport_width = camera.width;
+    c.viewport_height = camera.height;
+}
+
 // For readers on the game's own thread (markers, map view, the player list's own scene): a frame is stale only when it
 // is kFrameStale old AND presents went on without a new one (coop_fresh.h): a game stepped or running a frame a second
 // keeps its last frame. (The panel's "running" line, read by a window of its own, stays by the wall clock alone.)
@@ -3217,16 +3233,7 @@ private:
     // nothing between builds).
     coop::overlay::Result Project(const FrameView& view, const CoopCamera::Frame& camera,
                                   coop::overlay::Camera& c) const {
-        c.view = coop::overlay::identity();
-        const bool flip = camera.y_down != flip_y_;
-        for (int row = 0; row < 4; ++row) {
-            for (int col = 0; col < 4; ++col) {
-                const float v = camera.clip_from_world[row * 4 + col];
-                c.projection[col * 4 + row] = (row == 1 && flip) ? -v : v;
-            }
-        }
-        c.viewport_width = camera.width;
-        c.viewport_height = camera.height;
+        FillCamera(camera, flip_y_, c);
 
         auto players = view.others;
         std::erase_if(players, [&](const coop::overlay::Shown& s) {
@@ -5891,6 +5898,31 @@ std::optional<Markers> MarkersNow() {
         return coop->MarkersNow();
     }
     return std::nullopt;
+}
+
+std::optional<PlacedPoints> PlaceNow(const std::vector<std::array<float, 3>>& points) {
+    // Needs no Coop (co-op idle, a code mod's refusal): the camera alone, with Place's own freshness rule.
+    static const bool flip_y = EnvFlag("LICHII_COOP_CAMERA_FLIP_Y");
+    static std::mutex fresh_mutex;
+    static CoopFresh::Serial fresh;
+    const auto camera = CoopCamera::Now();
+    {
+        std::lock_guard lock(fresh_mutex);
+        if (!CoopCamera::Fresh(fresh, camera, Clock::now(), CoopFresh::Presents())) {
+            return std::nullopt;
+        }
+    }
+    coop::overlay::Camera c;
+    FillCamera(*camera, flip_y, c);
+    PlacedPoints out;
+    out.width = camera->width;
+    out.height = camera->height;
+    out.points.reserve(points.size());
+    for (const auto& p : points) {
+        const auto at = coop::overlay::place(c, coop::overlay::Vec3{p[0], p[1], p[2]});
+        out.points.push_back(at ? std::optional<std::array<float, 3>>({at->x, at->y, at->depth}) : std::nullopt);
+    }
+    return out;
 }
 
 bool CurrentMapView(MapView& out) {

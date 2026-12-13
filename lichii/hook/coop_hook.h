@@ -104,6 +104,15 @@ std::optional<Markers> CurrentMarkers();
 // what is drawn into that frame (the name tags on the game's balloons, the overlay's tags and edge arrows). The last
 // frame's markers as they are when the game gave no view. Any thread.
 std::optional<Markers> MarkersNow();
+// (mod API v5: the mods' labels, hookshot coop_mod_labels.h) World points placed now by the camera of the frame the
+// game builds (CoopCamera::Now), with MarkersNow's math (coop::overlay::place): each {x, y, depth} in the pixels of
+// width x height (y down), or nothing when behind the camera or not finite. Nothing at all when there is no fresh
+// camera (CoopCamera::Fresh with its own reader: a menu, a load). Needs no session. The game's calc thread.
+struct PlacedPoints {
+    float width = 0.0f, height = 0.0f;
+    std::vector<std::optional<std::array<float, 3>>> points;
+};
+std::optional<PlacedPoints> PlaceNow(const std::vector<std::array<float, 3>>& points);
 
 // The players on the game's maps (coop/overlay/map_icons.hpp, docs/overlay.md
 // "Players on the map"): our Link and the others as the last frame had them.

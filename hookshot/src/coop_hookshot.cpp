@@ -117,6 +117,7 @@
 #include "coop_rando.h"
 #include "coop_hook.h"
 #include "coop_native_tags.h"
+#include "coop_mod_labels.h"
 #include "coop_lobby_game.h"
 #include "coop_lobby_tab.h"
 #include "coop_voice.h"
@@ -1180,11 +1181,61 @@ void NativeTags(void* ctx) {
             spots.push_back(std::move(s));
         }
     }
+    // (mod API v5, design-mod-balloon-text-api) The code mods' labels: after the tags, on the parts left. Nothing of
+    // it runs while no mod has a label and the log has nothing left to say (solo with no label mod: as before).
+    static CoopModLabels::Log label_log;
+    static std::string label_scene;   // the scene the labels were set in ("" none yet)
+    static bool label_want = false;   // our camera want (CoopCamera::SetLabelWanted)
+    CoopModPlugins::LabelSnapshot labels = CoopModsRuntime::Labels();
+    CoopModLabels::Plan label_plan;
+    float label_width = 0.0f, label_height = 0.0f;
+    const bool labels_run = !labels.empty() || !label_log.Idle();
+    if (!labels.labels.empty()) {
+        // Dropped on a scene change (CurrentMapView's scene name), a warp, a reload and at the title; the mod sets
+        // them again. A room change keeps the scene's name: nothing dropped.
+        CoopHook::MapView view;
+        const bool title = CoopSave::TitleUp();
+        const bool have_view = !title && CoopHook::CurrentMapView(view);
+        const bool moved = title || (have_view && !label_scene.empty() && view.scene != label_scene);
+        if (have_view) label_scene = view.scene;
+        if (moved) {
+            CoopModsRuntime::DropLabels(CoopModLabels::kSceneChange);
+            auto after = CoopModsRuntime::Labels();
+            labels.labels = std::move(after.labels);
+            labels.gone.insert(labels.gone.end(), after.gone.begin(), after.gone.end());
+        }
+        // Hidden (not dropped) this step: the title or a load, a menu (the + / - menu, any page), our own event, no
+        // fresh camera.
+        const char* hide = nullptr;
+        if (title || !have_view) hide = CoopModLabels::kTitleOrLoad;
+        else if (CoopPauseTab::GameMenuUp()) hide = CoopModLabels::kMenu;
+        else if (view.event) hide = CoopModLabels::kEvent;
+        std::optional<CoopHook::PlacedPoints> placed;
+        if (hide == nullptr && !labels.labels.empty()) {
+            std::vector<std::array<float, 3>> points;
+            for (const auto& l : labels.labels) points.push_back(l.at);
+            placed = CoopHook::PlaceNow(points);
+            if (!placed) hide = CoopModLabels::kNoCamera;
+        }
+        label_plan = CoopModLabels::PlanLabels(
+            labels.labels, placed ? placed->points : std::vector<std::optional<std::array<float, 3>>>{}, hide);
+        if (placed) label_width = placed->width, label_height = placed->height;
+    }
+    if (labels.labels.empty()) label_scene.clear();
+    if (const bool want = !labels.labels.empty(); want != label_want) {
+        label_want = want;
+        CoopCamera::SetLabelWanted(want);   // (solo too: no session turns the camera on for them)
+    }
+    const auto say_labels = [&] {
+        for (const auto& line : label_log.Update(labels.gone, labels.labels, label_plan.state, SteadyMs())) {
+            LOG_INFO(Core, "coop: {}", line);
+        }
+    };
     // tag-hud-0130: the co-op HUD panels the tags keep out of: the party HUD, and the game's minimap (its window,
     // area or dungeon: whichever the game shows; our players' icons are drawn on it)
     std::vector<CoopNativeTags::Box> keep_out;
     if (g_party_box && SteadyMs() - g_party_box_ms <= kTagKeepOutMs) keep_out.push_back(*g_party_box);
-    if (!spots.empty()) {
+    if (!spots.empty() || !label_plan.spots.empty()) {
         for (const auto& b : ChatBoxes(ctx)) keep_out.push_back(b);
         for (const bool dungeon : {false, true}) {
             const auto mini = CoopMapPage::Minimap(dungeon, false);
@@ -1213,14 +1264,21 @@ void NativeTags(void* ctx) {
     }
     static std::uint64_t last_tags_ms = 0;
     // (row 379: stepped while a pane of ours fades out, so it is hidden at the next step)
-    if (spots.empty() && g_balloons.shown() == 0 && g_balloons.Settled()) {   // solo, or nobody near: not touched
+    if (spots.empty() && label_plan.spots.empty() && g_balloons.shown() == 0 &&
+        g_balloons.Settled()) {   // solo, or nobody near: not touched
+        if (labels_run) say_labels();
         NoteSlow(g_tags_slow, last_tags_ms, SteadyMs(), 0);
         std::lock_guard lock(g_slow_mutex);
         g_tags_now = {};
         return;
     }
-    const bool up =
-        g_balloons.Step(game, spots, markers ? markers->width : 0.0f, markers ? markers->height : 0.0f, keep_out);
+    // (width and height: the markers', else the labels' camera: the same camera)
+    const bool up = g_balloons.Step(game, spots, markers ? markers->width : label_width,
+                                    markers ? markers->height : label_height, keep_out, label_plan.spots);
+    if (labels_run) {
+        CoopModLabels::TakeFates(label_plan, g_balloons.label_fates());
+        say_labels();
+    }
     {
         const auto seen = g_balloons.seen();
         std::lock_guard lock(g_slow_mutex);
