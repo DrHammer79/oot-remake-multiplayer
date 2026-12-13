@@ -283,6 +283,49 @@ class Masking(unittest.TestCase):
             log.write_text(lock % ("held", 149) + "\n", encoding="utf-8")
             self.assertEqual(pr.read_run(str(log), pr.Mask(), USER, PC, [])[1], {})
 
+    def test_crash_context(self):
+        lines = ["[hos host] coop: menu: step %d end" % i for i in range(1, 41)] + [
+            "[hos host] coop: host: player 2 joined: Mido", "[hos host] fs: not a coop line",
+            "[hos host] coop: pause tab: back to the title with Mido at 203.0.113.9:27510",
+            "[hos host] CRASH: exception 0xc0000005 (read 0x150) at longshot.exe+0x1a2b3c",
+            "[hos host] coop: menu: after the crash"]
+        with tempfile.TemporaryDirectory() as d:
+            logs = []
+            for n in (1, 2):
+                log = Path(d) / ("longshot_log.%d.txt" % n)
+                log.write_text("\n".join(["[hos host] run_id: %032d" % n] + lines) + "\n", encoding="utf-8")
+                logs.append(str(log))
+            state = pr.read_report_state(Path(d) / "state.json")
+            tails = []
+            text = pr.new_report(logs[:1], state, Path(d), "", USER, PC, None, None, tails)[2]
+            self.assertEqual(text.count("Before the crash"), 1)
+            self.assertEqual(len([t for t in tails if t.startswith("  ")]), 30)
+            self.assertIn("step 13 end", text)
+            self.assertNotIn("step 12 end", text)
+            self.assertIn("back to the title with <name> at <public-1>", text)
+            for absent in ("Mido", "203.0.113", "after the crash", "not a coop line"):
+                self.assertNotIn(absent, text, absent)
+            again = []   # a crash seen before: no report, the lines kept for the record
+            self.assertIsNone(pr.new_report(logs[1:], state, Path(d), "", USER, PC, None, None, again))
+            self.assertEqual(len(again), 32)
+
+    def test_crash_context_short_and_no_log(self):
+        with tempfile.TemporaryDirectory() as d:
+            state = pr.read_report_state(Path(d) / "state.json")
+            tails = []
+            self.assertIsNone(pr.new_report([str(Path(d) / "missing.txt")], state, Path(d), "", USER, PC, None, None, tails))
+            self.assertEqual(tails, [])
+            bare = Path(d) / "bare.txt"   # (a crash with no coop: line before it: no heading)
+            bare.write_text("[hos host] CRASH: exception 0xc0000005\n", encoding="utf-8")
+            self.assertNotIn("Before the crash",
+                             pr.new_report([str(bare)], state, Path(d), "", USER, PC, None, None, tails)[2])
+            short = Path(d) / "short.txt"   # (the LAN host's name is on this line only)
+            short.write_text("[hos host] coop: multiplayer tab: join_lan: joining Saria's game on this network (5 ms after "
+                             "the start)\n[hos host] CRASH: exception 0x80000003\n", encoding="utf-8")
+            pr.new_report([str(short)], state, Path(d), "", USER, PC, None, None, tails)
+            self.assertEqual(len(tails), 3)
+            self.assertIn("joining <name>'s game", tails[2])
+
     def test_crash_line_uncut_0142(self):
         frames = " ".join("longshot-game+0x%x" % (0x1000 + i * 16) for i in range(60))[:900]
         crash = "[hos host] CRASH: host backtrace: " + frames
@@ -452,6 +495,19 @@ class Kit(unittest.TestCase):
         self.assertRegex(s["install"], r"^[0-9a-f]{32}$")
         self.assertEqual(pr.read_send_state(self.kit.send_state)["install"], s["install"])
         self.assertEqual(pr.read_report_state(self.kit.report_state)["choice"], "on")
+
+    def test_crash_context_goes_with_the_record(self):
+        pr.set_choice(self.kit, True)
+        lines = ["[hos host] coop: native ui: scene load began",
+                 "[hos host] CRASH: exception 0xc0000005 (read 0x150) at longshot.exe+0x1a2b3c"]
+        self.add([self.log("longshot_log.1.txt", "1" * 32, lines)])
+        (self.game / "bug-reports" / "pending" / "crash-20261121T191000Z.txt").write_text("Exception\n")
+        z = self.add([self.log("longshot_log.2.txt", "2" * 32, lines)])
+        text = zip_text(z)["problem-report.txt"]
+        self.assertIn("1 crash record", text)
+        self.assertIn("Before the crash", text)
+        self.assertIn("scene load began", text)
+        self.assertEqual(pr.check_zip(z, USER, PC), "")
 
     def test_report_masked_once(self):
         pr.set_choice(self.kit, True)
@@ -627,6 +683,35 @@ class Kit(unittest.TestCase):
                                                            "[hos host] coop: flags: could not apply a flag of mod H"])
         key, events, module = pr.read_run(str(hostile), pr.Mask(), USER, PC, [])
         self.assertEqual(module, "v0.14.0-3-gabc123 (protocol 25)")
+
+    def test_census_section_0142(self):
+        # design-flag-census-0142: the census lines are never a problem, never counted; beside a problem they are the
+        # report's last section, uncut past 300.
+        census = ("[hos host] coop: flags: census: 12 writes of 2 flags on no list (Bool 2, Int 0, Float 0, Enum 0, "
+                  "String64 0, UInt 0, key64 0; 0 in loads not counted) (new: 0x1a2b3c4d Bool 1 in Field, "
+                  "0x0badf00d Bool 0 in Market)" + " " * 300 + "END")
+        start = "[hos host] coop: flags: census on: the game's writes of flags no list has are logged here (LICHII_COOP_FLAG_CENSUS=0 turns it off)"
+        near = "[hos host] warning: coop: save: player 2 asked for our save again: could not answer"
+        self.assertEqual(pr.line_kind(census), "census")
+        self.assertFalse(pr.is_problem(census))
+        self.assertEqual(pr.line_kind(start), "")
+        def report(n, lines):
+            log = self.log("longshot_log.c%s.txt" % n, chr(ord("a") + n) * 32, lines)
+            return pr.new_report([log], pr.read_report_state(self.root / ("census%s.json" % n)), self.kit.logs, "", USER, PC)
+        self.assertIsNone(report(1, [start, census, census]))         # the census alone: no report
+        rep = report(2, [census, near])
+        self.assertEqual(rep[1], 1)
+        self.assertIn("Flags no list has (the flag census; not problems):", rep[2])
+        tail = rep[2].split("Flags no list has", 1)[1]
+        self.assertIn("0x1a2b3c4d Bool 1 in Field", tail)
+        self.assertIn("END", tail)                                    # uncut
+        self.assertNotIn("could not answer", tail)
+        # two census lines naming other flags (same shape, other hashes) are two lines, not one print
+        other = census.replace("0x1a2b3c4d", "0x5e6f7a8b").replace("0x0badf00d", "0x0c0ffee0")
+        rep = report(3, [census, other, near])
+        tail = rep[2].split("Flags no list has", 1)[1]
+        self.assertIn("0x1a2b3c4d", tail)
+        self.assertIn("0x5e6f7a8b", tail)
 
     def test_older_sessions_not_read_filter10(self):
         old = self.log("longshot_log.8.txt", "8" * 32, ["[hos host] coop: net: CRASH: exception 0xc0000005 at longshot.exe+0xf9f3dae"])
