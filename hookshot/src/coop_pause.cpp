@@ -1137,9 +1137,15 @@ void Save() {
         g_name_tries = 0;
         CoopHook::SetName(g_menu.options().name);
     }
-    bool ok = WriteText(CoopIni(), coop);
+    // (the name of each file that could not be written: in the log line and the note, fix-settings-write-fail-0143)
+    std::string failed;
+    CoopFileWrite::Failure why;
+    bool ok = WriteText(CoopIni(), coop, &why);
+    if (!ok) {
+        failed = why.file;
+    }
     if (kit) {
-        ok = CoopTitle::WriteKitOptions(options) && ok;
+        ok = CoopTitle::WriteKitOptions(options, &failed) && ok;
     }
     const bool live = g_coop_on || g_doing == "hosting" || g_doing == "joined";
     if (!live) {
@@ -1178,11 +1184,15 @@ void Save() {
             ok = false;
         }
     }
-    LOG_INFO(Core, "coop: multiplayer tab: settings saved{}{}", ok ? "" : " (a file could not be written)",
+    LOG_INFO(Core, "coop: multiplayer tab: settings saved{}{}",
+             ok ? "" : " (a file could not be written" + (failed.empty() ? std::string() : ": " + failed) + ")",
              kit ? "" : " (no kit found: coop.ini only)");
     std::vector<std::string> note;
     if (!ok) {
         note.push_back("A settings file could not be written.");
+        if (!failed.empty()) {
+            note.push_back(failed);   // (the file's name only: nothing to translate)
+        }
     }
     if (!kit) {
         note.push_back("No co-op kit found with this game: only your name was saved (coop.ini).");
@@ -1223,8 +1233,13 @@ void CycleInput(bool controller) {
     const std::string before = CoopTitle::ReadKitOptions();
     const std::string after =
         usual ? CoopTitleMenu::IniUnset(before, key) : CoopTitleMenu::IniSet(before, key, value, false);
-    if (!CoopTitle::WriteKitOptions(after)) {
-        g_menu.SetNote({"A settings file could not be written: the choice counts until the game closes."});
+    std::string failed;
+    if (!CoopTitle::WriteKitOptions(after, &failed)) {
+        std::vector<std::string> note{"A settings file could not be written: the choice counts until the game closes."};
+        if (!failed.empty()) {
+            note.push_back(failed);
+        }
+        g_menu.SetNote(note);
     }
 }
 
