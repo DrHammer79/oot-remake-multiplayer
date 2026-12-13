@@ -30,6 +30,7 @@
 #include "coop_boundary.h"
 #include "coop_every.h"
 #include "coop_gold_mode.h"
+#include "coop_own_record.h"
 
 namespace CoopSave {
 
@@ -563,8 +564,13 @@ save::WriteResult WriteSlotTo(const fs::path& dir, const save::SaveSlot& slot_in
     // Rows 239-241: the save put right (FixSavePick) AFTER our own values are in (row 519 3.5(3): a kept pick with
     // no model here is still Link), inside write_coop_save.
     const save::SaveSlot slot = OwnGoldLocked(slot_in, race_kept);
-    int own_kept = -1;
-    const auto result = save::write_coop_save(dir, slot, save::own_dir_of(dir), &own_kept, [](std::vector<std::uint8_t>& bytes) {
+    // design-join-host-items-0143: our own values for the game this save is (its id: the host's, sent before the
+    // save), kept on our PC by the live game (CoopOwnRecord); none: a first join, the host's values.
+    const std::string game_id = CoopGoldMode::RaceId();
+    const fs::path race_dir = CoopGoldMode::RaceDir();
+    const save::OwnSource source{race_dir.empty() ? fs::path() : race_dir / "own-values", game_id};
+    save::OwnApplied applied;
+    const auto result = save::write_coop_save(dir, slot, save::own_dir_of(dir), source, &applied, [](std::vector<std::uint8_t>& bytes) {
         static bool said_inline = false;   // (row 519 3.5: once a run, how many of the list a real save holds inline)
         if (const auto extras = save::extra_own_values(); !extras.empty() && !std::exchange(said_inline, true)) {
             std::size_t inline_n = 0;
@@ -586,13 +592,18 @@ save::WriteResult WriteSlotTo(const fs::path& dir, const save::SaveSlot& slot_in
         }
         g_guest.ready = true;
         LOG_INFO(Core, "coop: save: the host's save written to {}", dir.string());
-        // (row 249: rupees, ammo, bottles, life and magic are each player's own)
-        if (own_kept < 0) {
-            LOG_INFO(Core, "coop: save: no values of our own kept yet (a first join here): ours start as a new "
-                           "player's (no rupees, no ammo, empty bottles, full life and magic), never the host's");
+        CoopOwnRecord::OnWritten(dir.string(), game_id, source.records_dir);
+        // (design-join-host-items-0143: never the id in a log line)
+        if (applied.adopted) {
+            LOG_INFO(Core, "coop: save: values kept by an older version taken as ours for this game");
+        }
+        if (applied.kept < 0) {
+            LOG_INFO(Core, "coop: save: first join of this game: the host's values kept, {} values", applied.values);
+        } else if (applied.filled > 0) {
+            LOG_INFO(Core, "coop: save: our own {} values of this game put back, {} filled for a bigger bag",
+                     applied.kept, applied.filled);
         } else {
-            LOG_INFO(Core, "coop: save: our own {} rupees/ammo/bottles/life/magic{} values kept in it", own_kept,
-                     save::extra_own_values().empty() ? "" : "/Character Select");
+            LOG_INFO(Core, "coop: save: our own {} values of this game put back", applied.kept);
         }
         if (played_from) Say(g_lines.on_ready(g_in_game));
         break;
@@ -913,6 +924,7 @@ void NoteTitle(bool title_up) {
         g_played.on_title();   // (a new pick follows: a file, or New Game)
         coop::host::map_drop_log().game_reset("the title");   // row 269: its flags are cleared there, not dropped in play
         if (g_playthroughs) g_playthroughs->OnTitle();
+        CoopOwnRecord::OnTitle();   // (design-join-host-items-0143: the record binding ends at the title)
         g_playthrough_slot.reset();   // (the next load or save is a new pick, even of the same slot)
         g_title_seen = true;
         if (std::exchange(g_guest_played, false)) g_title_ask = true;   // (decided by the next OnFrame: TitleResync)
@@ -1080,6 +1092,7 @@ void NoteGameSaveLoad(bool start) {
     coop::host::map_drop_log().game_reset(start ? "the game starts loading a save" : "the game loaded a save");
     const long long now = NowMs();
     if (start) {
+        CoopOwnRecord::OnLoadStart();   // (design-join-host-items-0143: no record write inside a load)
         g_load_starts.fetch_add(1, std::memory_order_relaxed);
         g_load_starts_ever.fetch_add(1, std::memory_order_relaxed);
         g_load_start_ms.store(now, std::memory_order_relaxed);
@@ -1089,6 +1102,7 @@ void NoteGameSaveLoad(bool start) {
     g_load_retry.store(over != 0 && now - over <= kGameOverFreshMs, std::memory_order_relaxed);
     g_loads.fetch_add(1, std::memory_order_relaxed);
     g_keeper_load.store(true, std::memory_order_relaxed);
+    CoopOwnRecord::OnLoadEnd(FolderNow());   // (the co-op slot written with the game id is played from here on)
 }
 
 void NoteGameOverSave() {
@@ -1580,8 +1594,9 @@ void OnFrame(coop::net::Client& client, bool host_reset, bool host_kept) {
             }
         }
     }
-    // Not shared: the save waits until the guests have the race id of the playthrough it is (CoopGoldMode).
-    if (!g_outbox.empty() && !CoopGoldMode::RaceSendDue()) {
+    // The save waits until the guests have the game id of the playthrough it is (CoopGoldMode::GameIdSendDue, every
+    // mode: design-join-host-items-0143; Not shared, the same id is the race's).
+    if (!g_outbox.empty() && !CoopGoldMode::GameIdSendDue()) {
         if (client.send(proto::Message{g_outbox.front()})) {
             g_outbox.pop_front();
         }

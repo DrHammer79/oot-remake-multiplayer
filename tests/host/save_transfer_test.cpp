@@ -236,7 +236,7 @@ TEST_CASE("save transfer: a half-received save is never written, a slot is writt
   // A stale .part folder (a write cut off earlier) is not loadable, and is replaced.
   WriteFile(coop / "slot_00.part" / "progress.sav", {1});
   CHECK_FALSE(save::newest_slot(coop).has_value());
-  CHECK(save::write_coop_save(coop, *slot, own) == save::WriteResult::written);
+  CHECK(save::write_coop_save(coop, *slot, own, save::OwnSource{}) == save::WriteResult::written);
   CHECK(ReadFile(coop / "slot_00" / "progress.sav") == slot->files[0].bytes);
   CHECK(ReadFile(coop / "slot_02" / "progress.sav") == slot->files[0].bytes);  // the own folder's slot name too
   CHECK_FALSE(fs::exists(coop / "slot_00.part"));
@@ -285,8 +285,8 @@ TEST_CASE("save transfer: a host's save sent again replaces the co-op slot whole
   const fs::path own = dir.path / "0400486024DEC000";
   const fs::path coop = save::coop_dir_of(own);
   const auto first = Slot(20), second = Slot(30);
-  CHECK(save::write_coop_save(coop, first, own) == save::WriteResult::written);
-  CHECK(save::write_coop_save(coop, second, own) == save::WriteResult::written);
+  CHECK(save::write_coop_save(coop, first, own, save::OwnSource{}) == save::WriteResult::written);
+  CHECK(save::write_coop_save(coop, second, own, save::OwnSource{}) == save::WriteResult::written);
   CHECK(ReadFile(coop / "slot_00" / "progress.sav") == second.files[0].bytes);
   CHECK(ReadFile(coop / "slot_00" / "caption.sav") == second.files[1].bytes);
   CHECK_FALSE(fs::exists(coop / "slot_00.old"));
@@ -294,7 +294,7 @@ TEST_CASE("save transfer: a host's save sent again replaces the co-op slot whole
   // A stale .old from a cut-off write is never loadable and is replaced.
   WriteFile(coop / "slot_00.old" / "progress.sav", {1});
   CHECK(save::newest_slot(coop) == coop / "slot_00");
-  CHECK(save::write_coop_save(coop, first, own) == save::WriteResult::written);
+  CHECK(save::write_coop_save(coop, first, own, save::OwnSource{}) == save::WriteResult::written);
   CHECK(ReadFile(coop / "slot_00" / "progress.sav") == first.files[0].bytes);
   CHECK_FALSE(fs::exists(coop / "slot_00.old"));
 }
@@ -606,15 +606,15 @@ TEST_CASE("save transfer: the host's slot goes only into the co-op folder, never
   const save::SaveSlot host{{{"progress.sav", {9, 9}}, {"caption.sav", {8}}}};
 
   // Refused: the player's own folder, or the two swapped.
-  CHECK(save::write_coop_save(own, host, own) == save::WriteResult::not_coop);
-  CHECK(save::write_coop_save(own, host, coop) == save::WriteResult::not_coop);
+  CHECK(save::write_coop_save(own, host, own, save::OwnSource{}) == save::WriteResult::not_coop);
+  CHECK(save::write_coop_save(own, host, coop, save::OwnSource{}) == save::WriteResult::not_coop);
   CHECK(ReadFile(own / "slot_00" / "progress.sav") == own_progress);
   CHECK_FALSE(fs::exists(own / "slot_00" / "caption.sav"));
 
   // Written: slot_00 of the co-op folder, the player's settings copied in.
   WriteFile(coop / "slot_04" / "progress.sav", {1});  // the guest's own co-op autosave
   WriteFile(coop / "option.sav", {5});                // the co-op folder's settings stay
-  CHECK(save::write_coop_save(coop, host, own) == save::WriteResult::written);
+  CHECK(save::write_coop_save(coop, host, own, save::OwnSource{}) == save::WriteResult::written);
   CHECK(ReadFile(coop / "slot_00" / "progress.sav") == Bytes{9, 9});
   CHECK(ReadFile(coop / "slot_00" / "caption.sav") == Bytes{8});
   CHECK(ReadFile(coop / "slot_04" / "progress.sav") == Bytes{9, 9});  // every co-op slot is the host's
