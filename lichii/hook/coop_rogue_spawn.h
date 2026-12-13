@@ -122,6 +122,7 @@ public:
         std::uint64_t address = 0;  // its actor, once bound
         bool gone = false;          // left the walk, died, or given up: never made again
         bool given_up = false;
+        bool died = false;          // gone with its life at 0 in the walk (P1: a kill)
         std::size_t batch = 0;
     };
     struct Batch {
@@ -136,11 +137,28 @@ public:
         std::optional<double> before_ms;  // the mean frame over kFrameBeforeMs before the command
         bool said_made = false;
         bool said_alive = false;
+        // P1 (coop_rogue_director.h): one entry of a run's wave, no lines of its own; its bind, give-up and death go
+        // back to the director by its tag (TakeRunEvents).
+        bool run = false;
+        std::uint64_t tag = 0;
+    };
+    struct RunEvent {
+        enum class Kind : std::uint8_t { bound, given_up, died, lost };
+        Kind kind = Kind::bound;
+        std::uint64_t tag = 0;
+        std::uint64_t address = 0;
+        bool operator==(const RunEvent&) const = default;
     };
 
     // A command in this scene; another scene than the list's forgets the list first.
     void Add(std::string_view scene, const CoopRogueWaves::KindRow& row, unsigned count, std::uint64_t now_ms,
              std::optional<double> frame_before_ms);
+    // P1: one entry of a run's wave (the director's tag), asked at the next pulses like a command's.
+    void AddRun(std::string_view scene, const CoopRogueWaves::KindRow& row, std::uint64_t tag, std::uint64_t now_ms);
+    // P1: what happened to the run's entries since the last call (bound, given up, died in the walk, left it).
+    std::vector<RunEvent> TakeRunEvents() { return std::exchange(run_events_, {}); }
+    // P1: the run's bound live ones (address, tag), for their percents in the Life step.
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> RunBound() const;
     // The scene this frame: another one forgets the list (the scene unload removed its actors). Answers how many
     // were live then (0: same scene).
     std::size_t Scene(std::string_view scene, std::uint64_t now_ms);
@@ -177,6 +195,7 @@ private:
     std::vector<Batch> batches_;
     std::uint64_t next_key_ = 1;
     std::uint64_t pulse_ms_ = 0;
+    std::vector<RunEvent> run_events_;
 };
 
 }  // namespace CoopRogueSpawn
