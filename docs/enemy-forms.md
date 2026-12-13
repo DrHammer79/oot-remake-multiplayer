@@ -337,6 +337,27 @@ run with the forms on, whether the gate is on or not.
 - While our Link is inside, his own sounds and effects are answered by the emit wrap (not played, not sent); the low-health beep, heart and Lens sounds stay. Back to Link: his sounds return at once.
 - A move that is cut short or frozen loses the sounds after that point: that is a move / attack fix, never a started sound.
 
+## The swap effect (design-form-swap-effect-0143, `lichii/hook/coop_form_swap_effect.h`)
+
+Turning into a form and back plays the game's own Farore's Wind warp: the key `FaroreWind_Warp` of Link's own effect
+user and the sounds `Magic_Farore_WarpStart` (in) / `Magic_Farore_WarpEnd` (out) of his sound user, started with the
+game's own search (main+0x43db00) and emit (main+0x440630) from one block of the game's malloc, stopped with the game's
+handle kill after `kEffectMaxMs` (3 s) at most. Nothing is added to the pack or the romfs and nothing is sent.
+
+- In: the frame the body is asked (Link still shown); the swirl once more at the body's first live frame when that came
+  more than `kCoverMs` (0.5 s) later (no second sound).
+- Out: the frame Link is shown again, only for the player's own ends (the forms button, a strip pick of Link, A at a
+  door / ladder / talk: `EffectLeave`). A death, event, scene change, void-out, the switch off, a form not made or gone
+  end quietly.
+- Form to form (a strip pick of another kind): one out at the old body's end; the next body starts without an in.
+- A Heroes vs Villains possession's start and end are quiet; a restore after a load calls `QuietNextStart` first.
+- The emit wrap lets our own swap emits through the form mute and never catches them for LINK_EFFECT / LINK_SOUND
+  (`CoopLinkSound::InSwapBlock`); the game's own Farore's Wind on our Link is caught and sent as before.
+- Log lines (`coop: enemy form: ...`): `swap effect in (<kind>)`, `swap effect out (<leave>)`, `swap effect: <kind>
+  live N ms after its ask`, `swap effect <in|out>: 'FaroreWind_Warp' started on our Link (handle H)`, how long the key
+  played by itself (`ended by itself after F frame(s)` / `stopped after 3000 ms`), and `'<key>' not in <user>` once
+  per user when a key is missing.
+
 ## Open questions
 
 - Whether a form far from its home is deleted (`SweepOutRef`, `GameLifeCondition`; the form keeps the enemy's).
