@@ -306,13 +306,16 @@ int main(int argc, char** argv) {
   // A bad connection made on purpose: tests only, never a player's server.
   if (line->test_delay.on()) {
     if (environment("OOT_COOP_TEST") != "1") {
-      std::fprintf(stderr, "coop_server: --test-delay-ms / --test-jitter-ms are for tests only (set "
+      std::fprintf(stderr, "coop_server: --test-delay-ms / --test-jitter-ms / --test-loss-pct / --test-rate-kbps are for tests only (set "
                            "OOT_COOP_TEST=1). The server was not started.\n");
       return 2;
     }
-    std::printf("coop_server: TEST DELAY on: %u ms round trip (half each way), jitter +-%u ms each way\n",
+    std::printf("coop_server: TEST DELAY on: %u ms round trip (half each way), jitter +-%u ms each way, "
+                "loss %u%% of unreliable each way, rate %u kbit/s each way (0: none)\n",
                 static_cast<unsigned>(line->test_delay.round_trip_ms),
-                static_cast<unsigned>(line->test_delay.jitter_ms));
+                static_cast<unsigned>(line->test_delay.jitter_ms),
+                static_cast<unsigned>(line->test_delay.loss_pct),
+                static_cast<unsigned>(line->test_delay.rate_kbps));
     std::fflush(stdout);
   }
 #ifdef _WIN32

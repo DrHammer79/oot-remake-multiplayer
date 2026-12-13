@@ -1196,6 +1196,57 @@ TEST_CASE("loopback: with test jitter every reliable line still arrives in order
   for (int i = 0; i < kLines; ++i) CHECK(got[static_cast<std::size_t>(i)] == static_cast<std::uint32_t>(i));
 }
 
+// TEST ONLY loss (server/test_delay.hpp): dropping a sealed message on an
+// unreliable channel before ENet acts as a lost packet; the samples after it
+// still open and arrive, and a reliable line after them is never lost.
+TEST_CASE("loopback: test loss drops only unreliable samples, and what passes still opens") {
+  EnetLife enet;
+  SimClock clock;
+  clock.enet();
+  ServerOptions options = server_options();
+  options.now_us = clock.us();
+  options.test_delay = TestDelay{0, 0, 3, 50, 0};
+  EnetServer server(options);
+  REQUIRE(server.start());
+
+  Client a;
+  Client b;
+  a.connect(server.port());
+  b.connect(server.port());
+  REQUIRE(pump_until(server, {&a, &b}, [&] { return a.connected && b.connected; }, &clock));
+  a.send(hello_from("Link"), kChannelSession);
+  REQUIRE(pump_until(server, {&a, &b}, [&] { return a.find<Welcome>() != nullptr; }, &clock));
+  b.send(hello_from("Zelda"), kChannelSession);
+  REQUIRE(pump_until(server, {&a, &b}, [&] { return b.find<Welcome>() != nullptr; }, &clock));
+
+  constexpr int kSamples = 40;
+  for (int i = 0; i < kSamples; ++i) {
+    PlayerSample sample;
+    sample.time = {static_cast<std::uint32_t>(1000 + i * 20), 1};
+    sample.position = Vec3{1.0f + static_cast<float>(i), 2.0f, 3.0f};
+    a.send(sample, kChannelPlayerSamples);
+    for (int s = 0; s < 20; ++s) {
+      clock.step();
+      clock.enet();
+      server.service(0);
+      clock.after();
+      clock.enet();
+      a.pump();
+      clock.after();
+      b.pump();
+    }
+  }
+  a.send(Chat{0, "after the samples"}, kChannelSession);
+  REQUIRE(pump_until(server, {&a, &b}, [&] { return b.find<Chat>() != nullptr; }, &clock));
+  std::size_t samples = 0;
+  for (const Received& r : b.inbox) {
+    if (std::holds_alternative<PlayerSample>(r.message)) ++samples;
+  }
+  // Half lost on the way in, half of the rest on the way out: about a quarter arrive.
+  CHECK(samples > 0);
+  CHECK(samples < static_cast<std::size_t>(kSamples));
+}
+
 TEST_CASE("loopback: with host approval a joiner waits, sealed, until the host lets it in or says no") {
   EnetLife enet;
   ServerOptions options = server_options();
