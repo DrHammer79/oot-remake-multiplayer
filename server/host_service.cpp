@@ -500,6 +500,10 @@ void HostService::stop() {
   say("stopping; relayed " + count(stats.relayed) + ", dropped " + count(stats.dropped()) + ", half-open refused " +
       count(stats.half_open_limited) + ", not allowed " + count(stats.not_allowed));
   say("host save loads " + count(stats.host_resets) + ", over the rate " + count(stats.rate_limited) + " dropped, " + count(stats.rate_deferred) + " waited");
+  // fix-scene-relay-order-0143: switches, gimmicks and platforms from a scene their sender had left, and the ones sent
+  // again to a player who came into their scene just after.
+  say("scene relays late dropped " + count(stats.scene_relay_late) + ", sent again to players coming in " +
+      count(stats.scene_relay_replayed));
   say("flags relayed " + count(stats.flag_relayed) + ", refused " + count(stats.flag_refused) + ", clashes " +
       count(stats.flag_clashes) + "; join relayed " + count(stats.join_relayed) + ", not there " +
       count(stats.join_not_there) + ", dropped " + count(stats.join_dropped));
