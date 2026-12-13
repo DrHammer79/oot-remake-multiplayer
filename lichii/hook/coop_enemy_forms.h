@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <set>
@@ -327,6 +328,66 @@ inline std::optional<std::array<float, 3>> NearestFoe(const std::array<float, 3>
                                                       const std::vector<std::array<float, 3>>& bodies, float max_m) {
     const auto i = NearestFoeIndex(from, bodies, max_m);
     return i ? std::optional<std::array<float, 3>>(bodies[*i]) : std::nullopt;
+}
+
+// fix-form-moblin-rush-0143: the nearest of `bodies` within `max_m` of `from` on the ground (x, z), not more than
+// NearestFoeIndex's 5 m above or below, whose bearing (atan2(dx, dz), radians) is within `half_rad` of `yaw`; none: no
+// such body (or `yaw` not finite). The charge's enemy target (ChargeTargetFor): the one the player aims the charge at.
+inline std::optional<std::size_t> NearestAlong(const std::array<float, 3>& from, float yaw,
+                                               const std::vector<std::array<float, 3>>& bodies, float max_m,
+                                               float half_rad) {
+    constexpr float kMaxDyM = 5.0f, kPi = 3.14159265f;
+    if (!std::isfinite(yaw)) return std::nullopt;
+    std::optional<std::size_t> best;
+    float best_d2 = max_m * max_m;
+    for (std::size_t i = 0; i < bodies.size(); ++i) {
+        const auto& b = bodies[i];
+        const float dx = b[0] - from[0], dy = b[1] - from[1], dz = b[2] - from[2];
+        if (!std::isfinite(dx + dy + dz) || dy * dy > kMaxDyM * kMaxDyM) continue;
+        const float d2 = dx * dx + dz * dz;
+        if (d2 < 1e-6f || d2 > best_d2) continue;
+        float off = std::atan2(dx, dz) - yaw;
+        off = std::remainder(off, 2.0f * kPi);
+        if (std::fabs(off) > half_rad) continue;
+        best_d2 = d2;
+        best = i;
+    }
+    return best;
+}
+
+// fix-form-moblin-rush-0143 (issue 400 item 1): the actor the charge's (verb::kRushAttack) Target slots 0 and 1 get
+// (CoopEnemyFormsGame AimNext, PR 389's mechanism). Its RushAttack reads the slot's ACTOR (QueryTargetGetTargetInfoActor,
+// TargetSlot 1, 0, 0), as its own AI's perception fills it: with a place only it plays Discover -> Run_St -> Run on the
+// spot (issue 400: 360 frames, 0.2 m). PR 389 gave it an actor only when the aim went at the nearest player (PvP or
+// Heroes vs Villains on); a plain co-op form, a ZL lock-on or an enemy ahead got none. The order: the live lock-on
+// target (ZL, `lock_actor` 0: none), the player the aim went at (AimBy::foe), the nearest enemy along the aim
+// (NearestAlong). None of them: no actor (a place only).
+enum class ChargeBy : std::uint8_t { none, lock, player, enemy };
+struct ChargeTarget {
+    std::uint64_t actor = 0;
+    ChargeBy by = ChargeBy::none;
+};
+inline ChargeTarget ChargeTargetFor(std::int32_t asked_verb, std::uint64_t lock_actor, bool aimed_at_player,
+                                    std::uint64_t player_actor, std::uint64_t enemy_actor) {
+    if (asked_verb != verb::kRushAttack) return {};
+    if (lock_actor != 0) return {lock_actor, ChargeBy::lock};
+    if (aimed_at_player && player_actor != 0) return {player_actor, ChargeBy::player};
+    if (enemy_actor != 0) return {enemy_actor, ChargeBy::enemy};
+    return {};
+}
+inline std::string_view ChargeByName(ChargeBy by) {
+    switch (by) {
+    case ChargeBy::lock: return "the lock-on target";
+    case ChargeBy::player: return "the nearest player's body";
+    case ChargeBy::enemy: return "the nearest enemy along the aim";
+    case ChargeBy::none: break;
+    }
+    return "none";
+}
+// The ground (x, z) distance between two places (the "form anim" end line's "moved" figure); not finite: -1.
+inline float FlatMoved(const std::array<float, 3>& from, const std::array<float, 3>& to) {
+    const float d = std::hypot(to[0] - from[0], to[2] - from[2]);
+    return std::isfinite(d) ? d : -1.0f;
 }
 
 struct Pad {
