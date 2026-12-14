@@ -86,6 +86,11 @@ class Pure(unittest.TestCase):
         self.assertEqual(run_tests.parse_durations("0.250000 s: x y\r\nnoise\n1.000000 s: z\n"),
                          [("x y", 0.25), ("z", 1.0)])
 
+    def test_ctest_summary_both_forms(self):
+        self.assertEqual(run_tests.CTEST_SUMMARY_RE.findall("100% tests passed out of 13"), [("100", "", "13")])
+        self.assertEqual(run_tests.CTEST_SUMMARY_RE.findall("92% tests passed, 1 tests failed out of 13"),
+                         [("92", "1", "13")])
+
     def test_failure_text_keeps_only_blocks_with_news(self):
         bar = "=" * 79
         out = "\n".join([bar, "a.cpp(1):", "TEST CASE:  ok", "", "0.010000 s: ok",
@@ -142,8 +147,9 @@ class EndToEnd(unittest.TestCase):
             if cmd[0] == "ctest-fake":
                 if "--show-only=json-v1" in cmd:
                     return 0, self.json(programs), 0.0
-                failed = 1 if other_rc else 0
-                return other_rc, "%d%% tests passed, %d tests failed out of 1\n" % (100 - 100 * failed, failed), 0.0
+                if other_rc:
+                    return other_rc, "0% tests passed, 1 tests failed out of 1\n", 0.0
+                return 0, "100% tests passed out of 1\n", 0.0   # (newer ctest: no "0 tests failed")
             return run_tests.run(cmd, cwd, env, timeout)
         return fake
 
