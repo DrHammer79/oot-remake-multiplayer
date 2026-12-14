@@ -19,6 +19,7 @@
 #include "coop_mod_data.h"
 #include "coop_pause_tab.h"
 #include "coop_rogue_effects_game.h"
+#include "coop_rogue_grants.h"
 #include "coop_rogue_level.h"
 #include "coop_rogue_module.h"
 #include "coop_rogue_pick.h"
@@ -70,9 +71,17 @@ void Log(const std::string& line) { LOG_INFO(Core, "coop: {}", line); }
 std::string NameOf(const lv::Row& r) { return CoopI18n::Tr(r.name); }
 
 // The offer's name on the strip: "<name>  Lv <n>" (the level it would become; a filler has no level).
-std::string OfferName(const Levels& L, const lv::Row& r) {
+std::string OfferName(const lv::Me& me, const lv::Row& r) {
     if (r.filler) return NameOf(r);
-    return NameOf(r) + "  Lv " + std::to_string(std::min(L.picks.Level(r.id) + 1, r.max_level));
+    return NameOf(r) + "  Lv " + std::to_string(std::min(me.Owned(r.id) + 1, r.max_level));
+}
+
+// P3: the level my inventory already has of a grant row (the present frame's held view; 0: none or not read yet).
+int HeldOf(const CoopRogueGrants::Held& held, std::uint8_t id) {
+    for (const auto& [i, l] : held.levels) {
+        if (i == id) return l;
+    }
+    return 0;
 }
 
 void Begin(Levels& L, const CoopRogueModule::RunView& run) {
@@ -96,15 +105,17 @@ void Chosen(Levels& L, const pk::Chosen& c) {
         Log("rogue: level " + std::to_string(c.level) + " pick none");
         return;
     }
-    const int level = lv::Take(L.picks, c.id);
+    const int level = lv::Take(L.picks, c.id,
+                               row->kind == lv::Kind::grant ? HeldOf(CoopRogueGrants::Snapshot(), c.id) : 0);
     const std::string_view arsenal = lv::ArsenalId(c.id);
     Log("rogue: level " + std::to_string(c.level) + " pick " +
         (arsenal.empty() ? std::string(row->name) : std::string(arsenal)) + " lv " + std::to_string(level) +
         (c.automatic ? " (auto)" : " (player)"));
-    if (row->filler || arsenal.empty()) {
-        Log("rogue: grant " + std::string(row->name) + " (phase 3)");
+    if (row->kind == lv::Kind::grant) {   // (P3: given on the next present frame, coop_rogue_grants)
+        CoopRogueGrants::Queue(c.id, level);
         return;
     }
+    if (arsenal.empty()) return;
     // (ArmPicked logs an armed row itself; a refusal is logged here)
     const std::string line = CoopRogueEffectsGame::ArmPicked(arsenal, level);
     if (line.find(" armed, level ") == std::string::npos && line.find(" owned, level ") == std::string::npos) Log(line);
@@ -132,14 +143,14 @@ void Owe(Levels& L, const CoopRogue::RunInfo& info) {
     L.owed.pop_front();
     CoopHook::MapView v;
     const std::uint8_t age = CoopHook::CurrentMapView(v) && v.adult ? lv::kAgeAdult : lv::kAgeChild;
-    // (hearts_low: phase 3's grant rows are the only ones it weighs; P1 has none, so it stays false here)
-    const auto offers =
-        lv::Roll(info.seed, CoopModData::MyNumber(), level, 0, lv::MeOf(L.picks, age, false), lv::Table());
+    const auto held = CoopRogueGrants::Snapshot();   // (P3: my inventory's grant levels, my hearts)
+    const lv::Me me = lv::MeOf(L.picks, age, held.hearts_low, held.levels);
+    const auto offers = lv::Roll(info.seed, CoopModData::MyNumber(), level, 0, me, lv::Table());
     pk::Pick p{level, offers, {}};
     std::string ids;
     for (const auto& o : offers) {
         const lv::Row* r = lv::Find(o.id);
-        p.names.push_back(r != nullptr ? OfferName(L, *r) : std::string("?"));
+        p.names.push_back(r != nullptr ? OfferName(me, *r) : std::string("?"));
         ids += (ids.empty() ? "" : ",") + std::to_string(o.id);
     }
     Log("rogue: offers " + std::to_string(level) + " " + ids);
@@ -221,6 +232,7 @@ bool Step(nui::Game& game, std::uint64_t now_ms, std::string_view build, bool so
     const RS state = run ? run->info.state : RS::idle;
     const bool playing = run && run->in_arena && (state == RS::countdown || state == RS::waves);
     if (state != RS::countdown && state != RS::waves) Stop(L, state);
+    CoopRogueGrants::SetOn(playing);   // (P3: the present frame gives queued grants and reads my inventory)
     if (playing && state == RS::waves) Owe(L, run->info);
 
     const bool down = nui::PlayUiDown();
