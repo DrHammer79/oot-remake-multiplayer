@@ -4,6 +4,7 @@
 #include "coop_body_count.h"  // row 953: our live puppets, strays and untracked actors
 #include "coop_camera.h"
 #include "coop_cloth.h"
+#include "coop_elink_heap.h"  // fix-crash-as-custom-param-0144: room in the game's ELinkUserCreate heap
 #include "coop_char_colours.h"
 #include "coop_colors.h"
 #include "coop_emote.h"
@@ -1125,6 +1126,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                     (list == sound_lists_.end() ? std::string{} : ", sound list " + list->second));
                 slot.phase = Phase::live;
                 slot.since_ms = now_ms;
+                ELinkTook(slot, guest);   // fix-crash-as-custom-param-0144: what its effect user took
                 slot.shown = Show::show;  // a new actor stands where it was made
                 slot.seen = Show::show;
                 if (slot.native && RemoteNative(slot)) {
@@ -2560,6 +2562,11 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
                 slot.retry_ms = now_ms;
                 return std::nullopt;
             }
+            // fix-crash-as-custom-param-0144: a Player-effect body is made only when the game's ELinkUserCreate heap
+            // has room for its effect user (else the game's own setup writes through NULL); else it waits, retried.
+            if (ELinkRoomWait(slot, *t, guest, now_ms)) {
+                return std::nullopt;
+            }
             auto c = Create(slot, *t, guest);
             if (c) {
                 if (CoopStandIn::IsStandIn(slot.actor_name) && slot.number < standin_meter_.size()) {
@@ -2890,6 +2897,82 @@ bool Director::Drawn(const Slot& slot, std::uint64_t now_ms) const {
     }
     const std::uint64_t change = std::max(scene_since_ms_, slot.lost_ms);
     return since > change || now_ms - change >= kSteadyMs;
+}
+
+namespace {
+constexpr std::uint64_t kELinkWaitMs = 1000;      // a waiting body's next heap read
+constexpr std::uint64_t kELinkWaitSayMs = 30000;  // its wait line again at most this often
+constexpr std::uint64_t kELinkLineMs = 1000;      // the heap line before creates at most this often
+}  // namespace
+
+int Director::LivePlayerEffectBodies() const {
+    int n = 0;
+    for (const auto& s : slots_) {
+        if (s.actor != 0 && (s.phase == Phase::creating || s.phase == Phase::live) &&
+            CoopELinkHeap::IsPlayerEffectActor(s.actor_name)) {
+            ++n;
+        }
+    }
+    return n;
+}
+
+bool Director::ELinkRoomWait(Slot& slot, const Target& target, Guest& guest, std::uint64_t now_ms) {
+    namespace eh = CoopELinkHeap;
+    if (!eh::IsPlayerEffectActor(target.actor)) return false;
+    if (now_ms < slot.elink_wait_until) return true;
+    if (elink_need_ == 0) elink_need_ = eh::kNeedDefault;
+    const eh::Reading heap =
+        eh::Read([&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); }, input_.main_base);
+    // The body that SHOWS this player (its own slot, wanted shown) vs a hidden one (a donor, a fresh spare, one made
+    // parked): the hidden one leaves the last user's room to the shown one.
+    const bool shown = target.show != Show::hide && slot.number < kDonorBase;
+    const std::string who = "P" + std::to_string(slot.number) + ": ";
+    const std::string body = target.actor + (shown ? " (shown)" : " (hidden)");
+    const std::string line = eh::Line(heap, elink_need_, LivePlayerEffectBodies());
+    switch (eh::Decide(heap, shown, elink_need_)) {
+    case eh::Verdict::wait:
+        slot.elink_wait_until = now_ms + kELinkWaitMs;
+        slot.retry_ms = now_ms;  // asked again as soon as the wait ends
+        if (slot.elink_wait_said_ms == 0 || now_ms - slot.elink_wait_said_ms >= kELinkWaitSayMs) {
+            slot.elink_wait_said_ms = now_ms;
+            Say(who + line + ": " + body + " waits for room (no create into a full heap)");
+        }
+        return true;
+    case eh::Verdict::unknown:
+        if (!elink_unknown_said_) {
+            elink_unknown_said_ = true;
+            Say(who + line + ": creates are not held on it this run");
+        }
+        slot.elink_free_before = 0;
+        return false;
+    case eh::Verdict::make:
+        break;
+    }
+    if (slot.elink_wait_said_ms != 0) {
+        Say(who + line + ": " + body + " has room now");
+        slot.elink_wait_said_ms = 0;
+        elink_said_ms_ = now_ms;
+    } else if (elink_said_ms_ == 0 || now_ms - elink_said_ms_ >= kELinkLineMs) {
+        elink_said_ms_ = now_ms;
+        Say(who + line + ", create " + body);
+    }
+    slot.elink_free_before = heap.free;
+    return false;
+}
+
+void Director::ELinkTook(Slot& slot, Guest& guest) {
+    namespace eh = CoopELinkHeap;
+    if (slot.elink_free_before == 0 || !eh::IsPlayerEffectActor(slot.actor_name)) return;
+    const std::uint64_t before = slot.elink_free_before;
+    slot.elink_free_before = 0;
+    const eh::Reading heap =
+        eh::Read([&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); }, input_.main_base);
+    if (!heap.ok) return;
+    if (elink_need_ == 0) elink_need_ = eh::kNeedDefault;
+    const std::uint64_t need = eh::Learn(elink_need_, before, heap.free);
+    Say("P" + std::to_string(slot.number) + ": " + slot.actor_name + " live: ELinkUserCreate free " + eh::Kb(before) +
+        " -> " + eh::Kb(heap.free) + (need != elink_need_ ? ", need now " + eh::Kb(need) : std::string()));
+    elink_need_ = need;
 }
 
 std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& guest) {
