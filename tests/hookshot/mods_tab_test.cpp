@@ -1492,7 +1492,7 @@ TEST_CASE("rando settings editor: a page's warning, stubs and greyed settings ar
     CHECK(logic);
 }
 
-TEST_CASE("rando settings editor: Left / Right change a value, A never does; live options and needs only") {
+TEST_CASE("rando settings editor: Left / Right change a value, A never does, live options and needs only") {
     Editor e;
     e.Open();
     // A number: one step, shown as the website shows it; A changes nothing
@@ -1611,7 +1611,7 @@ TEST_CASE("rando settings editor: Start from preset skips the presets this OOTRR
     CHECK(seen.size() == 3);   // Default, Keysanity and the kit's Open areas
 }
 
-TEST_CASE("rando settings editor: a pasted string opens as its values; Apply unchanged writes nothing") {
+TEST_CASE("rando settings editor: a pasted string opens as its values, Apply unchanged writes nothing") {
     Editor e;
     const std::string pasted = "OOTRR1-AMAQAJQBAETQCAJTAEAU4AICNEAQA3QC7IAYOAIBABQKQ";
     e.f.strings[pasted] = {{"open_forest", Text("open")}, {"enemy_health", Json::Of(125.0)}};
@@ -1663,7 +1663,7 @@ TEST_CASE("rando settings editor: on Custom the Settings row can go back to the 
     CHECK(e.sets[1] == std::make_pair(std::string("settings"), std::string()));
 }
 
-TEST_CASE("rando settings editor: B with a change asks first; OOTRR's refusal and a too long string are said") {
+TEST_CASE("rando settings editor: B with a change asks first, OOTRR's refusal and a too long string are said") {
     Editor e;
     e.Open();
     e.ToSetting("enemy_health");
