@@ -42,22 +42,22 @@ using Levels = std::array<std::uint32_t, kMaxLevel>;
 // partner_b, ages, proven} plus each phase's own fields below. Tables fill a Row BY FIELD NAME only (.id = ...,
 // .pct = ...): two phases once added fields at the same place and positional rows shifted into each other's columns.
 struct Row {
-    std::string_view id;
-    std::string_view name;  // shown to players (English; through coop_i18n once a screen shows it)
+    std::string_view id{};
+    std::string_view name{};  // shown to players (English; through coop_i18n once a screen shows it)
     Kind kind = Kind::weapon;
     int max_level = kMaxLevel;  // combo: 1
     Block block = Block::make;
-    std::string_view thing;  // make: the actor's name; key: the key
+    std::string_view thing{};  // make: the actor's name; key: the key
     bool set_off = false;    // make: life 0 on its first live frame (the game's own explosion)
     Levels cooldown_ms{};
     Levels count{};
     Levels radius_dm{};  // 0: the made actor's own reach (attribution by the hit record's attacker only)
     Levels pct{};        // the hit percent of the made actor's own hit (100: the game's hit as it is)
-    std::string_view partner_a;  // combo only
-    std::string_view partner_b;
+    std::string_view partner_a{};  // combo only ({}: rows leave it out by name; -Wmissing-field-initializers)
+    std::string_view partner_b{};
     Ages ages = Ages::both;
     bool live = false;        // the Runner may arm it (its proof column has no open N-line)
-    std::string_view proof;   // the design's fact numbers
+    std::string_view proof{};   // the design's fact numbers
     Aim aim = Aim::at_foe;
     std::uint32_t lift_dm = 0;     // make: made this far above its place (decimetres)
     std::uint32_t stagger_ms = 0;  // make: the k-th actor of a fire k * this later (0: all at once)

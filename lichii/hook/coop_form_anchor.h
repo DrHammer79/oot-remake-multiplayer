@@ -242,7 +242,7 @@ inline std::array<float, 3> LockPlace(const std::array<float, 3>& at, const std:
 struct NearPlayer {
     std::uint8_t number = 0;
     std::array<float, 3> at{};
-    std::string name;  // (phase 3: an enemy's actor name; empty: a player)
+    std::string name{};  // (phase 3: an enemy's actor name; empty: a player)
 };
 struct NearPick {
     std::uint8_t number = 0;
