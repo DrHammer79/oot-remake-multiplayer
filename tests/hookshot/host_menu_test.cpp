@@ -371,7 +371,24 @@ TEST_CASE("host menu: Join with a room name through a relay: the relay lets this
     REQUIRE(wait_for([&] { return room_held.load(); }, 3000));
 
     Game game;
-    CoopHostMenu::Menu menu(game.hooks());
+    std::mutex log_mutex;
+    std::vector<std::string> log;
+    CoopHostMenu::Hooks hooks = game.hooks();
+    hooks.log = [&](const std::string& line) {
+        std::lock_guard lock(log_mutex);
+        log.push_back(line);
+    };
+    const auto logged = [&](const std::string& has, const std::string& asker) {
+        std::lock_guard lock(log_mutex);
+        for (const auto& line : log) {
+            if (line.rfind("coop: join: ", 0) == 0 && line.find(has) != std::string::npos &&
+                line.find("(asked by " + asker + ")") != std::string::npos) {
+                return true;
+            }
+        }
+        return false;
+    };
+    CoopHostMenu::Menu menu(hooks);
     const std::string target = "Forest-Gang@127.0.0.1:" + std::to_string(relay_port);
     HosCoopJoinOptions o{};
     o.size = sizeof o;
@@ -398,6 +415,12 @@ TEST_CASE("host menu: Join with a room name through a relay: the relay lets this
     REQUIRE(wait_for([&] { return status_of(menu).state == HOS_COOP_FAILED; }, 5000));
     CHECK(status_of(menu).problem == HOS_COOP_PROBLEM_RELAY_JOIN);
     CHECK(std::string(status_of(menu).message).find("no join code or room \"lake-gang\"") != std::string::npos);
+    CHECK(logged("lake-gang", "the menu's Join"));
+    menu.Leave();
+    // Row 1218: an automatic ask says so.
+    REQUIRE(menu.Join(&o, "auto-rejoin, at the game's start") == 1);
+    REQUIRE(wait_for([&] { return status_of(menu).state == HOS_COOP_FAILED; }, 5000));
+    CHECK(logged("lake-gang", "auto-rejoin, at the game's start"));
     menu.Leave();
 
     done = true;
