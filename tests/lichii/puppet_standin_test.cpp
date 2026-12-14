@@ -162,3 +162,32 @@ TEST_CASE("stand-in meter: what the game did between our frames, creates per min
     CHECK(m.Line(2, "PouchPlayer_Child", 4u, false, 61000).find("alive after load: no in menu list: slot 1") !=
           std::string::npos);
 }
+
+TEST_CASE("stand-in: the chain's last name per age (rule (b)) and its twins, never a colour or a character") {
+    using CoopStandIn::LastNameAge;
+    CHECK(LastNameAge("CoopPuppet_Child") == std::optional<bool>(false));
+    CHECK(LastNameAge("CoopPuppet_AdultQuiet") == std::optional<bool>(true));
+    CHECK(LastNameAge("CoopPuppet_Child_NoLift_Pvp") == std::optional<bool>(false));
+    CHECK(LastNameAge("CoopPuppet_Adult_Carry") == std::optional<bool>(true));
+    CHECK(LastNameAge("CoopNative_Adult") == std::optional<bool>(true));
+    CHECK_FALSE(LastNameAge("CoopNative_Adult", true));  // (its timeouts fall back to the puppet: not last)
+    CHECK(LastNameAge("CoopPuppet_Adult", true) == std::optional<bool>(true));
+    CHECK_FALSE(LastNameAge("CoopPuppet_Child_Red"));
+    CHECK_FALSE(LastNameAge("CoopPuppet_Child_Green"));
+    CHECK_FALSE(LastNameAge("CoopNative_Child_C012"));
+    CHECK_FALSE(LastNameAge("PouchPlayer_Child"));
+    CoopStandIn::Age a;
+    a.LastRefused(5);
+    CHECK_FALSE(a.Opened());
+    a.LastRefused(2);  // (a new streak after a leave: the latest, not the most)
+    CHECK(a.last_streak == 2);
+    a.LastRefused(6);
+    CHECK(a.Opened());
+    a.LastRefused(1);  // kept once open
+    CHECK(a.last_streak == 6);
+    CoopStandIn::Age b;
+    b.LastTimedOut();
+    CHECK_FALSE(b.Opened());
+    b.LastTimedOut();
+    CHECK(b.Opened());
+}
