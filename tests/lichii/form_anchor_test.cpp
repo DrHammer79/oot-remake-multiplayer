@@ -1918,3 +1918,138 @@ TEST_CASE("form anchor: hv-link-never-shown review: the possession's end never c
     CHECK(spirit.EntityNoHitCount() == 2);
     CHECK(spirit.Hidden());
 }
+
+// fix-form-player-lockon-0144: the hold player, the lead-in waiting for the override, Link's rows in a hold.
+TEST_CASE("form player lock-on 0144: HoldPlayer, the first valid entry that is another player's drawn body") {
+    using CoopNaviPos::PickEntry;
+    const std::vector<CoopNaviState::Body> bodies{{2, 0x200}, {3, 0x300}};
+    const std::optional<std::uint32_t> link{0x100}, form{0x150};
+    CHECK(HoldPlayer({}, bodies, link, form) == 0);                              // empty list
+    CHECK(HoldPlayer({{true, 0x200}}, bodies, link, form) == 2);                 // valid entry: P2's body
+    CHECK(HoldPlayer({{false, 0x200}}, bodies, link, form) == 0);                // invalid entry
+    CHECK(HoldPlayer({{true, CoopNaviPos::kNoId}}, bodies, link, form) == 0);    // no actor id
+    CHECK(HoldPlayer({{true, 0x999}}, bodies, link, form) == 0);                 // an enemy
+    CHECK(HoldPlayer({{true, 0x300}, {true, 0x200}}, bodies, link, form) == 3);  // two players: entry order
+    CHECK(HoldPlayer({{false, 0x300}, {true, 0x200}}, bodies, link, form) == 2);
+    // never our own Link's id or our own form's id, even if a body list named them
+    const std::vector<CoopNaviState::Body> odd{{1, 0x100}, {1, 0x150}, {2, 0x200}};
+    CHECK(HoldPlayer({{true, 0x100}}, odd, link, form) == 0);
+    CHECK(HoldPlayer({{true, 0x150}}, odd, link, form) == 0);
+    CHECK(HoldPlayer({{true, 0x150}, {true, 0x200}}, odd, link, form) == 2);
+    CHECK(HoldPlayer({{true, 0x200}}, {}, link, form) == 0);  // solo / no session: no bodies
+}
+
+TEST_CASE("form player lock-on 0144: HoldShare publishes the hold player and the override's frames") {
+    HoldShare h;
+    CHECK(h.Get() == 0);
+    h.Publish(2);
+    CHECK(h.Get() == 2);
+    CHECK(h.OverrideFrames(2) == 0);
+    h.NoteOverride(2);
+    CHECK(h.OverrideFrames(2) == 1);
+    h.NoteOverride(2);
+    CHECK(h.OverrideFrames(2) == 2);
+    CHECK(h.OverrideFrames(3) == 0);
+    CHECK(h.OverrideFrames(0) == 0);
+    h.NoteOverride(3);  // another player: counted afresh
+    CHECK(h.OverrideFrames(2) == 0);
+    CHECK(h.OverrideFrames(3) == 1);
+    h.NoteOverride(0);
+    CHECK(h.OverrideFrames(3) == 0);
+    h.Publish(0);
+    CHECK(h.Get() == 0);
+}
+
+namespace {
+struct HoldLead {
+    ZlLead z;
+    int out = 0, override_frames = 0;
+    bool hold_player = false;
+    std::uint32_t id = 0;
+    std::uint64_t ms = 1000;
+    ZlLead::Out Step(bool zl) {
+        ms += 16;
+        ZlLead::In in;
+        in.zl = zl;
+        in.out_frames = out;
+        in.hold_id = id;
+        in.now_ms = ms;
+        in.hold_player = hold_player;
+        in.override_frames = override_frames;
+        return z.Step(in);
+    }
+};
+}  // namespace
+
+TEST_CASE("form player lock-on 0144: ZlLead with a hold player waits for the override, then passes") {
+    HoldLead l;
+    CHECK_FALSE(l.Step(true).game_zl);
+    l.id = 1;
+    l.out = 2;
+    l.hold_player = true;  // P2's body in Link's list: the override not stored yet
+    CHECK_FALSE(l.Step(true).game_zl);
+    CHECK_FALSE(l.Step(true).game_zl);
+    l.override_frames = 1;  // stored one frame
+    const auto o = l.Step(true);
+    CHECK(o.hold);
+    CHECK(o.game_zl);
+    CHECK_FALSE(l.z.ByMs());
+    CHECK(l.z.OverrideAtPass() == 1);
+    // no hold player: today's rule (2 out frames)
+    HoldLead n;
+    n.Step(true);
+    n.id = 1;
+    n.out = 2;
+    CHECK(n.Step(true).game_zl);
+    CHECK(n.z.OverrideAtPass() == 0);
+}
+
+TEST_CASE("form player lock-on 0144: ZlLead with a hold player never loses the press (150 ms cap), a tap too") {
+    HoldLead l;
+    l.Step(true);
+    l.id = 1;
+    l.out = 5;
+    l.hold_player = true;  // the override never comes
+    for (int i = 0; i < 9; ++i) CHECK_FALSE(l.Step(true).game_zl);  // up to 144 ms after the press
+    CHECK(l.Step(true).game_zl);                                     // 160 ms
+    CHECK(l.z.ByMs());
+    CHECK(l.z.OverrideAtPass() == 0);
+    // a tap shorter than the lead-in: the hold covers it, the pass comes once the override is stored
+    HoldLead t;
+    CHECK(t.Step(true).hold);
+    auto o = t.Step(false);
+    CHECK(o.hold);
+    CHECK_FALSE(o.game_zl);
+    t.id = 1;
+    t.out = 2;
+    t.hold_player = true;
+    CHECK_FALSE(t.Step(false).game_zl);
+    t.override_frames = 1;
+    o = t.Step(false);
+    CHECK(o.hold);
+    CHECK(o.game_zl);
+}
+
+TEST_CASE("form player lock-on 0144: RowsForYaw is ef::FacingDeg's inverse, HoldRows faces the target, else freezes") {
+    for (const float deg : {0.0f, 30.0f, 90.0f, 179.0f, 250.0f, 359.0f}) {
+        const auto back = CoopEnemyForms::FacingDeg(RowsForYaw(deg * 3.14159265f / 180.0f));
+        REQUIRE(back);
+        CHECK(*back == doctest::Approx(deg).epsilon(0.001));
+    }
+    const std::array<float, 3> at{10, 0, 10};
+    const std::array<float, 9> turning = RowsForYaw(1.0f), first = RowsForYaw(-2.0f);
+    // hold off: the form's rows as before
+    CHECK(HoldRows(false, at, turning, first, std::array<float, 3>{20, 0, 10}) == std::optional(turning));
+    // hold on with a target due +x: facing it (90 deg)
+    const auto to = HoldRows(true, at, turning, first, std::array<float, 3>{20, 5, 10});
+    REQUIRE(to);
+    CHECK(*CoopEnemyForms::FacingDeg(*to) == doctest::Approx(90.0f).epsilon(0.001));
+    // hold on, no target: the first frame's rows kept, whatever the form turns to
+    CHECK(HoldRows(true, at, turning, first, std::nullopt) == std::optional(first));
+    CHECK(HoldRows(true, at, RowsForYaw(2.5f), first, std::nullopt) == std::optional(first));
+    // a target on the form's own place is no direction; no first rows: the form's
+    CHECK(HoldRows(true, at, turning, first, at) == std::optional(first));
+    CHECK(HoldRows(true, at, turning, std::nullopt, std::nullopt) == std::optional(turning));
+    CHECK(ViewTurnDeg(0.1f, 0.5f) == doctest::Approx(22.918f).epsilon(0.001));
+    CHECK(ViewTurnDeg(3.1f, -3.1f) == doctest::Approx(4.738f).epsilon(0.01));  // across the wrap
+}
