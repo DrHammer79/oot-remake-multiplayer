@@ -321,13 +321,64 @@ function Get-ProblemStuckLines([string[]]$Logs) {
 # 'device lost' line (that line included) and the log's GPU / driver / VRAM lines (at most 12), raw (the caller masks them).
 # The GPU lines first hold (fix-igpu-wmma-network-stub-0143) the first line of each start line that names the GPU's path
 # (DevLostGpuFirst) and the run's last video-memory allowance line and last memory line before the loss (DevLostGpuLast);
-# the log's other GPU / driver / VRAM lines fill the rest, in the log's order.
+# the log's other GPU / driver / VRAM lines fill the rest, in the log's order. fix-devlost-writeback-gap-0144 (rows 957,
+# 1152): DevLostGpuLast also holds the last sparse mirrors', imports', write-backs left out and drawn parts lines and the
+# device-lost report's memory line (patches-v4 0060), so at most 16 GPU lines. Events (Windows): the System log's display
+# events of the 10 minutes before the record's 'when:' (else the UTC stamp in its name): id 4101 (the display driver
+# stopped responding and was reset) and any of the source nvlddmkm, each as its UTC time (20261212T095830Z), id and source only (no message
+# text, which may hold the PC's or user's name), at most 20 (Get-ProblemDisplayEvents).
 # The run is the one with the record's run_id, else the log the record names. Only the record's reason:/run_id:/log: lines are
 # read (player text is data). Empty for another reason or no such log.
 $script:DevLostTail = 60
-$script:DevLostGpuMax = 12
+$script:DevLostGpuMax = 16
 $script:DevLostGpuFirst = @('vk: native matrix multiplies', 'vk: GPU hang watch', 'vk: RX_VK_CHECKPOINTS', 'vk: integrated GPU or AMD RDNA 3:')
-$script:DevLostGpuLast = @("vk: over the driver's video-memory allowance", 'mem: commit_free=')
+$script:DevLostGpuLast = @("vk: over the driver's video-memory allowance", 'mem: commit_free=', 'vk: sparse mirrors:', 'vk: imports:',
+    'vk: write-backs left out', 'vk: drawn parts', 'vk: device lost: memory:')
+$script:DevLostEventMinutes = 10
+$script:DevLostEventMax = 20
+# (how the System log is read; a test puts a stand-in here: param($Filter) gives events with TimeCreated, Id, ProviderName)
+$script:ProblemEventReader = { param([hashtable]$Filter) Get-WinEvent -FilterHashtable $Filter -MaxEvents 50 -ErrorAction Stop }
+function Get-ProblemDisplayEvents($When) {
+    if ($null -eq $When) { return @() }
+    $to = ([datetime]$When).ToUniversalTime()
+    $from = $to.AddMinutes(-$script:DevLostEventMinutes)
+    $seen = @{}
+    $got = New-Object System.Collections.Generic.List[object]
+    foreach ($f in @(@{ LogName = 'System'; Id = 4101 }, @{ LogName = 'System'; ProviderName = 'nvlddmkm' })) {
+        # (Get-WinEvent compares local times; no such event or no such source: nothing)
+        $f.StartTime = $from.ToLocalTime(); $f.EndTime = $to.ToLocalTime()
+        try {
+            foreach ($e in @(& $script:ProblemEventReader $f)) {
+                if ($null -eq $e) { continue }
+                $t = ([datetime]$e.TimeCreated).ToUniversalTime()
+                $k = "$($t.Ticks) $($e.Id) $($e.ProviderName)"
+                if (-not $seen.ContainsKey($k)) { $seen[$k] = 1; $got.Add([pscustomobject]@{ T = $t; Id = [int]$e.Id; Src = "$($e.ProviderName)" }) }
+            }
+        } catch { }
+    }
+    @($got | Sort-Object T | Select-Object -First $script:DevLostEventMax | ForEach-Object {
+        "$($_.T.ToString('yyyyMMddTHHmmssZ')) event $($_.Id) $($_.Src)"   # (no colons: an hh:mm:ss reads as an address to the gate)
+    })
+}
+# The record's time: its 'when:' line, else the UTC stamp in its name; $null when neither
+function Get-ProblemRecordWhen([string]$Record) {
+    try {
+        foreach ($l in @(Get-Content -LiteralPath $Record -TotalCount 60 -ErrorAction Stop)) {
+            if ($l -match '^\s*when:\s*(.+?)\s*$') {
+                $t = [datetime]::MinValue
+                if ([datetime]::TryParse($Matches[1], [System.Globalization.CultureInfo]::InvariantCulture,
+                        [System.Globalization.DateTimeStyles]'AdjustToUniversal, AssumeUniversal', [ref]$t)) { return $t }
+                break
+            }
+        }
+    } catch { }
+    if ((Split-Path -Leaf $Record) -match '^(?:crash|stuck|unclean)-(\d{8})T(\d{6})Z') {
+        $t = [datetime]::MinValue
+        if ([datetime]::TryParseExact($Matches[1] + $Matches[2], 'yyyyMMddHHmmss', [System.Globalization.CultureInfo]::InvariantCulture,
+                [System.Globalization.DateTimeStyles]'AdjustToUniversal, AssumeUniversal', [ref]$t)) { return $t }
+    }
+    $null
+}
 function Get-ProblemDevLostLines([string]$Record, [string[]]$Logs) {
     $reason = ''; $runId = ''; $logName = ''
     try {
@@ -364,7 +415,7 @@ function Get-ProblemDevLostLines([string]$Record, [string[]]$Logs) {
             -not @($script:DevLostGpuLast | Where-Object { $l.Contains($_) }).Count) { $at.Add($i) }   # (only the last of those)
     }
     $gpu = @($at | Sort-Object | Select-Object -First $script:DevLostGpuMax | ForEach-Object { $lines[$_] })
-    @{ Tail = @($lines[$from..$end]); Gpu = $gpu }
+    @{ Tail = @($lines[$from..$end]); Gpu = $gpu; Events = @(Get-ProblemDisplayEvents (Get-ProblemRecordWhen $Record)) }
 }
 
 # The next start's word on the last crash (kit-crash-next-start-hint-0143): the newest crash record of this kit's game
@@ -491,7 +542,8 @@ function New-ProblemSendZip([string]$ReportZip, [System.IO.FileInfo[]]$Crashes, 
             }
             $dl = Get-ProblemDevLostLines $c.FullName $Logs   # (tooling-devlost-context-0141)
             if (@($dl.Tail).Count) {
-                foreach ($grp in @(@("The log's last $(@($dl.Tail).Count) line(s) up to the 'device lost' line:", $dl.Tail), @("The log's GPU / driver lines: $(@($dl.Gpu).Count)", $dl.Gpu))) {
+                foreach ($grp in @(@("The log's last $(@($dl.Tail).Count) line(s) up to the 'device lost' line:", $dl.Tail), @("The log's GPU / driver lines: $(@($dl.Gpu).Count)", $dl.Gpu),
+                                   @("Windows display events (4101, nvlddmkm) in the $($script:DevLostEventMinutes) minutes before it: $(@($dl.Events).Count)", $dl.Events))) {
                     $text += $grp[0] + "`r`n"
                     foreach ($l in @($grp[1])) {
                         $m = Protect-ProblemNames (Protect-LogText $l $mask $UserName $PcName) $Names
