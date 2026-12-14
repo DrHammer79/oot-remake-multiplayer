@@ -14,6 +14,7 @@ fails=0
 case_() {
     local name=$1 want=$2 text=$3 commit=$4 disk=$5 busy=$6 vmfree=$7 legacy=${8:-0} age=${9:-0}
     echo "$(( $(date +%s) - age )) $commit $disk $busy" > "$tmp/status"
+    [ "$commit" = gone ] && rm -f "$tmp/status"   # status-feed.ps1 never ran
     if [ "$vmfree" = none ]; then rm -f "$tmp/meminfo"
     else printf 'MemTotal:       49328172 kB\nMemFree:        %s kB\n' "$(( vmfree * 1048576 ))" > "$tmp/meminfo"; fi
     if [ "$legacy" = 1 ]; then : > "$tmp/legacy"; else rm -f "$tmp/legacy"; fi
@@ -30,6 +31,8 @@ case_ "no meminfo counts the whole VM (48 GB) -> waits" 1 "reserve" 57 228 0 non
 case_ "no meminfo, enough commit -> runs" 0 "allowed" 58 228 0 none
 case_ "lane game running -> waits" 1 "test-lane game" 150 228 1 1
 case_ "disk guard unchanged" 1 "disk guard" 150 59 0 1
+case_ "no status file -> waits" 1 "no status file" gone 228 0 42
+case_ "unreadable commit value -> waits" 1 "bad status line" "?" 228 0 42
 case_ "stale status -> waits" 1 "old" 150 228 0 1 0 500
 case_ "undo switch: old rule waits at 60 GB" 1 "old rule" 60 228 0 1 1
 case_ "undo switch: old rule runs at 75 GB" 0 "allowed" 75 228 0 1 1
