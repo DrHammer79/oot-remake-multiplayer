@@ -14,6 +14,9 @@
 #include <vector>
 
 #include "coop/protocol/codec.hpp"
+#include "coop/protocol/difficulty.hpp"
+#include "coop/protocol/join_password.hpp"
+#include "coop/protocol/traffic_crypto.hpp"
 #include "session.hpp"
 #include "world.hpp"
 

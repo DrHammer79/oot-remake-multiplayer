@@ -7,11 +7,13 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <span>
 #include <utility>
 
 #include "coop/protocol/join_password.hpp"
 #include "coop/protocol/messages.hpp"
 #include "coop/protocol/mod_world.hpp"
+#include "coop/protocol/difficulty.hpp"
 #include "join_helper.hpp"
 #include "options.hpp"
 #include "nat_net.hpp"

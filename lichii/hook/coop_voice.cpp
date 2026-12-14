@@ -396,13 +396,14 @@ std::string HeardLine(std::uint8_t player, bool heard, std::optional<float> dist
 #include <atomic>
 #include <chrono>
 #include <mutex>
+#include <span>
 #include <utility>
 
 #include "common/logging.h"
 #include "coop/host/session.hpp"
 #include "coop/net/client.hpp"
 #include "coop/overlay/overlay.hpp"
-#include "coop/protocol/messages.hpp"
+#include "coop/protocol/messages/player.hpp"
 #include "coop/voice/spatial.hpp"
 #include "coop_camera.h"
 #include "coop_enemy_forms.h"  // design-form-buttons-0143 R5b: the forms button and switch

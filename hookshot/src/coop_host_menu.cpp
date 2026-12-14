@@ -21,7 +21,7 @@
 #include "coop/net/client.hpp"
 #include "coop/protocol/difficulty.hpp"
 #include "coop/protocol/join_password.hpp"
-#include "coop/protocol/messages.hpp"
+#include "coop/protocol/messages/player.hpp"
 #include "host_service.hpp"
 #include "join_helper.hpp"
 #include "nat_net.hpp"

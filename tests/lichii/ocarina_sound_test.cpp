@@ -14,7 +14,7 @@
 #include <string>
 #include <vector>
 
-#include "coop/protocol/messages.hpp"
+#include "coop/protocol/messages/player.hpp"
 #include "coop_ocarina_sound.h"
 #include "coop_puppet.h"
 #include "coop_puppet_sound.h"

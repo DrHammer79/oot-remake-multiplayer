@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "coop/protocol/join_password.hpp"
+#include "coop/protocol/difficulty.hpp"
 #include "coop_colors.h"
 #include "coop_difficulty.h"
 #include "coop_lobby_tab.h"

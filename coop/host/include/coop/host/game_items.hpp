@@ -29,7 +29,7 @@
 
 #include "coop/host/flags.hpp"
 #include "coop/host/ticks.hpp"
-#include "coop/protocol/messages.hpp"
+#include "coop/protocol/messages/flags.hpp"
 
 namespace coop::host {
 

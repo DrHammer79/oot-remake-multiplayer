@@ -15,6 +15,7 @@
 #include "coop/net/enet_throttle.hpp"
 #include "coop/net/enet_waiting.hpp"
 #include "coop/protocol/messages.hpp"
+#include "coop/protocol/traffic_crypto.hpp"
 
 namespace coop::server {
 

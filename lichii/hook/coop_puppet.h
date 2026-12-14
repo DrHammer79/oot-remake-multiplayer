@@ -28,7 +28,7 @@
 #include <vector>
 
 #include "coop/host/as_vars.hpp"
-#include "coop/protocol/messages.hpp"
+#include "coop/protocol/messages/player.hpp"
 #include "coop_as_vars.h"
 #include "coop_char_colours.h"  // row 353: GearPiece (a parked real Player's hidden gear)
 #include "coop_native_keep.h"  // row 405: the real Player kept on its player's place
