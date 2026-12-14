@@ -12,7 +12,7 @@ namespace pk = CoopRoguePick;
 using CoopRogueLevel::Offer;
 
 pk::Pick Three(int level) {
-    return {level, {Offer{1, 10}, Offer{2, 30}, Offer{3, 20}}, {"One", "Two", "Three"}};
+    return {level, {Offer{1, 10}, Offer{2, 30}, Offer{3, 20}}, {"One", "Two", "Three"}, {}};   // (no pictures)
 }
 
 std::uint64_t Pad(pk::Picker& p, std::uint64_t b, std::uint64_t now, std::optional<pk::Chosen>& c) {
