@@ -22,7 +22,8 @@
 # windows instead, phase 2). OOT_COOP_RESTART_LOOP is never set for a local game: the menu's Restart restarts that game
 # as before (Windows: known-issues 291). LONGSHOT_KEEP / _BASE: each game's own (local_coop_launch).
 LOCAL_COOP_RUN_KEYS=(LICHII_COOP_PAD LICHII_COOP_KEYBOARD LICHII_COOP_COLOR OOT_COOP_LOCAL_HOST HOS_FULLSCREEN HOS_FPS_MAX
-    HOS_ASPECT HOS_OUTPUT_RES HOS_WINDOW_SIZE HOS_FOV_DEFAULT LONGSHOT_SET OOT_COOP_RESTART_LOOP LONGSHOT_KEEP LONGSHOT_KEEP_BASE)
+    HOS_ASPECT HOS_OUTPUT_RES HOS_WINDOW_SIZE HOS_FOV_DEFAULT LONGSHOT_SET OOT_COOP_RESTART_LOOP LONGSHOT_KEEP LONGSHOT_KEEP_BASE
+    LICHII_COOP_MUSIC)
 # The placer beside this file (design-linux-local-coop phase 2: layouts, a monitor per player, full screen per seat).
 LOCAL_COOP_PLACE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/local_place.py
 # The run value every session start sets (local-coop.ps1 KitSkipTitleOff, design-longshot4-ui 0028): the title waits.
@@ -321,7 +322,8 @@ local_coop_wait_host() {
 # bring the seat back with its window size, camera and cap (a change the player saves in the game wins). PLACED=1: the
 # window is placed by local_place.py, which X does (SDL_VIDEODRIVER=x11: an X11 session or XWayland; on Wayland a
 # client has no place of its own). Games 2..N have no voice chat (LICHII_COOP_VOICE=off: one PC, one microphone,
-# design-voice-linux phase 2: voice is game 1's).
+# design-voice-linux phase 2: voice is game 1's) and no music (LICHII_COOP_MUSIC=off: one track, played once, by game 1;
+# their sound effects play: design-local-coop-music-0144).
 local_coop_launch() {
     local p=$1 prof=$2 log=$3 port=$4 pw=$5 fps=$6 shape=$7 placed=${8-} list l k title
     local -a args=(play --profile "$prof")
@@ -350,7 +352,7 @@ local_coop_launch() {
         done <<<"$shape"
         export HOS_WINDOW_TITLE=$title LONGSHOT_CACHE=$SQUADALA_CACHE LONGSHOT_KEEP=$list LONGSHOT_KEEP_BASE=$base
         [[ $placed == 1 ]] && export SDL_VIDEODRIVER=x11
-        ((p > 1)) && export LICHII_COOP_VOICE=off
+        ((p > 1)) && export LICHII_COOP_VOICE=off LICHII_COOP_MUSIC=off   # (music: game 1's alone, patch-v4 0064)
         if ((p == 1)); then
             export OOT_COOP_LOCAL_HOST="$port:$pw" LICHII_COOP_PAD=1 LICHII_COOP_KEYBOARD=focus HOS_FULLSCREEN=0
             ((fps > 0)) && export HOS_FPS_MAX=$fps
