@@ -104,6 +104,27 @@ class CodeKeyTest(unittest.TestCase):
         _insert_in(self.path("build.py"), "write_tunics", "_edited = 1")
         self.assertNotEqual(self.keys()["maps"], before["maps"])
 
+    def test_hud_folder_name_is_in_the_hud_key(self):
+        before = self.keys()
+        with open(self.path("hud.py"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn('HUD_DIR = "', text)
+        with open(self.path("hud.py"), "w", encoding="utf-8") as f:
+            f.write(text.replace('HUD_DIR = "', 'HUD_DIR = "x', 1))
+        self.assertNotEqual(self.keys()["hud"], before["hud"])
+
+    def test_import_inside_a_function_is_followed(self):
+        with open(self.path("helper_x.py"), "w", encoding="utf-8") as f:
+            f.write("def helped():\n    return 1\n")
+        _insert_in(self.path("build.py"), "write_maps", "from . import helper_x as _hx; _hx.helped()")
+        _insert_in(self.path("hud.py"), "compose_hearts", "from .helper_x import helped; helped()")
+        before = self.keys()
+        with open(self.path("helper_x.py"), "w", encoding="utf-8") as f:
+            f.write("def helped():\n    return 2\n")
+        after = self.keys()
+        self.assertNotEqual(after["maps"], before["maps"])
+        self.assertNotEqual(after["hud"], before["hud"])
+
     def test_part_key_takes_game_flags_and_reads(self):
         k = parts.part_key("hud", "g1", {"lang": "USen"})
         self.assertEqual(k, parts.part_key("hud", "g1", {"lang": "USen"}))

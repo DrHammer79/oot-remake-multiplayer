@@ -4464,8 +4464,7 @@ def _main_build_run(a, romfs, hud_reader, mod_dir, heaps, skins):
         print(f"error: {_os_error_text(e)}", file=sys.stderr)
         return 1
     if hud_reader is not None and not a.no_hud:
-        parts.run("hud", lambda out, say: {} if _build_hud(hud_reader, os.path.join(out, hud.HUD_DIR), a.hud_lang, say)
-                  else None, mod_dir, store=store, game=a.game_key, flags={"lang": a.hud_lang})
+        parts.run("hud", lambda out, say: {} if _build_hud(hud_reader, out, a.hud_lang, say) else None, mod_dir, store=store, game=a.game_key, flags={"lang": a.hud_lang})
     deep = longpath.long_files(mod_dir)
     if deep:
         # (Longshot reads no mod file past longpath.GAME_MAX: a pack with one would miss it in game. Not done: the kit
@@ -4486,11 +4485,11 @@ def _os_error_text(e):
     return f"the puppet pack could not be written: {text}" + (f"; {hint}" if hint else "")
 
 
-def _build_hud(reader, out_dir, lang, log=print):
+def _build_hud(reader, pack_dir, lang, log=print):
     """The co-op HUD's font, hearts and place names (hud.py). A failure here does not fail
     the puppets: the co-op window then keeps its plain look. True when made (the "hud" part is then kept)."""
     try:
-        hud.build(reader, out_dir, lang, log)
+        hud.build(reader, os.path.join(pack_dir, hud.HUD_DIR), lang, log)   # (HUD_DIR here: in the part's key)
     except (hud.HudError, nup.NupError, OSError, ValueError, KeyError) as e:
         log(f"note: the co-op HUD's game look was not made ({e}); co-op still works, "
             "with plain text.")
