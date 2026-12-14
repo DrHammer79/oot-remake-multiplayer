@@ -71,6 +71,8 @@ target_sources(core PRIVATE
     "${_coop_hook}/coop_hv_side_game.cpp"
     "${_coop_hook}/coop_hv_setup.cpp"
     "${_coop_hook}/coop_hv_setup_game.cpp"
+    "${_coop_hook}/coop_hv_place.cpp"
+    "${_coop_hook}/coop_hv_place_game.cpp"
     "${_coop_hook}/coop_name_privacy.cpp"
     "${_coop_hook}/coop_scene_probe.cpp"
     "${_coop_hook}/coop_callers.cpp"

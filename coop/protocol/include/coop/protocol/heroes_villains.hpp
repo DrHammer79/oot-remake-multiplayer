@@ -73,6 +73,9 @@ struct HvSettings {
   bool banish_hearts = true;                 // "norefill" turns off: Heroes near a banish get hearts back (games')
   bool score = true;                         // "noscore" turns off: HV_SCORE at a round's end
   bool fanfare = true;                       // "nofanfare" turns off: the game's banner and sound (games')
+  // design-hv-setup-menu-0144 Phase 2: where a Start sends everyone, hv_place: a kHvPlaces scene, "" (no line) the whole
+  // world. Kept as sent (a value that is no row is the preflight's kHvSessionPlace, never guessed into one).
+  std::string place;
   bool operator==(const HvSettings&) const = default;
 };
 
@@ -121,6 +124,36 @@ inline constexpr std::uint8_t kHvSessionRace = 1u << 0;    // race mode is on
 inline constexpr std::uint8_t kHvSessionSides = 1u << 1;   // no Hero or no Villain for the chosen sides
 inline constexpr std::uint8_t kHvSessionAlone = 1u << 2;   // the host is alone
 inline constexpr std::uint8_t kHvSessionPlace = 1u << 3;   // the kept place is not a row of the place table (Phase 2)
+
+// Phase 2, the setup's Place row: the whole world ("") or one of these 12 dungeons, each at its entrance start point
+// (lichii/hook/coop_start_points.inc rows whose entrance actor is true: the game's arrival event starts there, never a
+// black picture; tests/lichii/hv_place_test.cpp checks every row against that list). None has an _Child/_Adult
+// variant, so either age can be sent (coop_teleport.cpp's only age refusal is by that suffix). name: the English
+// fallback where the game's own place name (the pack's places.json) is not known. The dungeon's floors flag is
+// DungeonInfo.<scene>.EnteredFloorBit (docs/dungeon.md), the host's "this save has been there".
+struct HvPlace {
+  std::string_view scene;
+  std::string_view start;
+  std::string_view name;
+};
+inline constexpr std::array<HvPlace, 12> kHvPlaces = {{
+    {"InsideTheDekuTree", "Entrance", "Deku Tree"},
+    {"DodongoCavern", "DodongoCavern_MountainTrailSide", "Dodongo's Cavern"},
+    {"InsideJabuJabuBelly", "InsideJabuJabuBelly_FromZoraFountain", "Jabu-Jabu's Belly"},
+    {"ForestTemple", "ForestTemple", "Forest Temple"},
+    {"FireTemple", "FireTemple", "Fire Temple"},
+    {"WaterTemple", "WaterTemple_FromLakeHylia", "Water Temple"},
+    {"ShadowTemple", "Entrance", "Shadow Temple"},
+    {"SpiritTemple", "SpiritTemple_Entrance", "Spirit Temple"},
+    {"BottomOfTheWell", "Well_KakarikoSide", "Bottom of the Well"},
+    {"IceCavern", "IceCavern_FromZoraFountain", "Ice Cavern"},
+    {"GerudoTrainingGround", "GerudoTrainingGround_FromGerudoFortress", "Gerudo Training Ground"},
+    {"InsideGanonCastle", "Entrance", "Ganon's Castle"},
+}};
+// The kHvPlaces row of `scene`, or nothing ("" the whole world is no row, nor is an unknown scene).
+std::optional<std::size_t> hv_place_row(std::string_view scene);
+// Whether `scene` is a place a setup may keep: "" (the whole world) or a kHvPlaces scene.
+bool hv_place_ok(std::string_view scene);
 // HV_SETUP flags.
 inline constexpr std::uint8_t kHvSetupTestAlone = 1u << 0;  // start with nobody else (the "Test alone" row)
 
@@ -136,8 +169,9 @@ struct HvPlayerFacts {
 // seed or release.
 std::uint16_t hv_player_checks(const HvPlayerFacts& p, const ModList* host_mods, const std::string& host_release);
 // The whole check. heroes/villains: how many players are on each side now.
+// place: the kept hv_place (kHvSessionPlace when it is no row of kHvPlaces).
 HvPreflight hv_preflight(const std::vector<HvPlayerFacts>& players, bool race, std::size_t heroes,
-                         std::size_t villains);
+                         std::size_t villains, std::string_view place = {});
 // Whether a Start may go: no bit set, but "host alone" with the test-alone flag.
 bool hv_start_ok(const HvPreflight& p, std::uint8_t flags);
 // The bits as words, for the logs and "hv preflight: <player> <check> fail": "no ready", "mods differ", ...

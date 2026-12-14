@@ -715,6 +715,25 @@ std::string Menu::HvNameOf(std::uint8_t number) const {
     return "Player " + std::to_string(number);
 }
 
+std::string Menu::HvPlaceName(const std::string& scene) const {
+    const auto row = coop::protocol::hv_place_row(scene);
+    if (!row) return scene;
+    const std::string& game = session_.hv_place_names[*row];
+    return game.empty() ? std::string(coop::protocol::kHvPlaces[*row].name) : game;
+}
+
+// Phase 2: the host's Start waits while its kept place is a dungeon this save has not entered, or no save is in play to
+// tell (the server checks only that the place is one it knows: kHvSessionPlace).
+std::string Menu::HvPlaceHeld(const std::string& scene) const {
+    const auto row = coop::protocol::hv_place_row(scene);
+    if (!row) return {};
+    if (!session_.hv_entered) return "Load your save first: the Place is checked against it.";
+    if ((*session_.hv_entered & (1u << *row)) == 0) {
+        return HvPlaceName(scene) + " is not yet entered on this save: pick another Place.";
+    }
+    return {};
+}
+
 // The first failing line of the server's check, as Start's help says it (empty: none). The player's own lines first.
 std::string Menu::HvFirstFail(bool test_alone) const {
     namespace proto = coop::protocol;
@@ -765,12 +784,16 @@ void Menu::HvSetupLines(std::vector<Line>& out, bool guest) const {
                    "Left and Right (or A) turn the page: the setup, the players, the checklist."});
     if (page == 0) {
         out.push_back(mode);
-        Row sides = Choice("Sides", s.host_sides ? "Host assigns" : "Players pick");
-        sides.fixed = guest;
-        sides.left = sides.right = !guest;
-        out.push_back({sides, Act::kHvSides,
-                       help("Players pick: each player picks Hero or Villain. Host assigns: the host sets every side "
-                            "on the next page, past the Villains number too.")});
+        // Phase 2: where Start sends everyone (Sides is the Players page's first row, so this page stays 7 rows).
+        Row place = Choice("Place", s.place.empty() ? std::string("Whole world") : HvPlaceName(s.place));
+        place.fixed = guest || running;
+        place.left = place.right = !place.fixed;
+        out.push_back({place, Act::kHvPlace,
+                       guest     ? std::string(kHostOnly)
+                       : running ? std::string("Running: a new place counts at the next Start.")
+                                 : std::string("Whole world: everyone plays where they are. A dungeon: on Start "
+                                               "everyone goes to its entrance, any age. Only dungeons this save has "
+                                               "entered.")});
         if (!InSession()) {   // (the lobby's difficulty, picked as it is made: as the Host page's row)
             std::vector<Line> difficulty;
             DifficultyLines(difficulty);
@@ -801,20 +824,28 @@ void Menu::HvSetupLines(std::vector<Line>& out, bool guest) const {
                            "Stops Heroes vs Villains for everyone: back to Ready to start, the sides kept."});
             return;
         }
-        const std::string why = HvFirstFail(false);
+        std::string why = HvFirstFail(false);
+        if (why.empty()) why = HvPlaceHeld(s.place);
         const bool starting = session_.hv_starting;
         out.push_back({Action(starting ? "Starting..." : "Start", "", starting || !why.empty()), Act::kHvStart,
                        !why.empty() ? why : std::string("Starts Heroes vs Villains for everyone.")});
         const bool alone = session_.hv_preflight &&
-                           (session_.hv_preflight->session & proto::kHvSessionAlone) != 0 && HvFirstFail(true).empty();
+                           (session_.hv_preflight->session & proto::kHvSessionAlone) != 0 && HvFirstFail(true).empty() &&
+                           HvPlaceHeld(s.place).empty();
         if (alone && !starting) {
             out.push_back({Action("Test alone", ""), Act::kHvTestAlone,
                            "Starts it with nobody else, to try it (the chat says \"hv setup: test alone\")."});
         }
         return;
     }
-    if (page < pages - 1) {   // the players: each one's side
+    if (page < pages - 1) {   // the players: who picks the sides, then each one's side
         const std::size_t from = static_cast<std::size_t>(page - 1) * kHvPlayerRows;
+        Row sides = Choice("Sides", s.host_sides ? "Host assigns" : "Players pick");
+        sides.fixed = guest;
+        sides.left = sides.right = !guest;
+        out.push_back({sides, Act::kHvSides,
+                       help("Players pick: each player picks Hero or Villain. Host assigns: the host sets every side "
+                            "on the rows below, past the Villains number too.")});
         if (session_.sides.empty()) {   // (the title, before hosting: only you)
             out.push_back({Info(Choice("You", "Hero")), Act::kNone, "Players join once you host; each starts a Hero."});
             return;
@@ -2983,6 +3014,7 @@ void Menu::Decide(Act act) {
     case Act::kHvNear:
     case Act::kHvShowNames:
     case Act::kHvSides:
+    case Act::kHvPlace:
     case Act::kHvLock:
     case Act::kHvEngaged:
     case Act::kHvGrace:
@@ -3208,7 +3240,7 @@ void Menu::Change(Act act, int step) {
     case Act::kHvFriendlyFire: case Act::kHvRounds: case Act::kHvGoal: case Act::kHvRoundMin: case Act::kHvEject:
     case Act::kHvLeave:
     case Act::kHvHop: case Act::kHvNear: case Act::kHvSeeHeroes: case Act::kHvShowNames:
-    case Act::kHvSides: case Act::kHvInfection: case Act::kHvAmbush: case Act::kHvLock: case Act::kHvEngaged:
+    case Act::kHvSides: case Act::kHvPlace: case Act::kHvInfection: case Act::kHvAmbush: case Act::kHvLock: case Act::kHvEngaged:
     case Act::kHvProtect: case Act::kHvGrace: case Act::kHvWarn: case Act::kHvWindup:
     case Act::kHvMalice: case Act::kHvMaliceStart: case Act::kHvMaliceTime: case Act::kHvMaliceLoss:
     case Act::kHvMaliceHit: {
@@ -3266,6 +3298,20 @@ void Menu::Change(Act act, int step) {
         case Act::kHvLeave: s.leave_s = std::uint8_t(next({0, 1, 2, 3, 5, 10, 15, 20, 30}, s.leave_s)); break;
         case Act::kHvHop: s.hop_s = std::uint8_t(next({0, 1, 2, 3, 5, 10, 15, 20, 30}, s.hop_s)); break;
         case Act::kHvSides: s.host_sides = !s.host_sides; break;
+        case Act::kHvPlace: {   // (the whole world, then each place this save entered; all of them while not known)
+            if (InSession() && session_.hv_stage == coop::protocol::HvStage::started) break;   // (Stop first)
+            std::vector<std::string> list{std::string()};
+            for (std::size_t i = 0; i < coop::protocol::kHvPlaces.size(); ++i) {
+                if (session_.hv_entered && (*session_.hv_entered & (1u << i)) == 0) continue;
+                list.emplace_back(coop::protocol::kHvPlaces[i].scene);
+            }
+            auto at = std::find(list.begin(), list.end(), s.place);
+            const std::size_t n = list.size();
+            std::size_t k = at == list.end() ? 0 : static_cast<std::size_t>(at - list.begin());
+            k = at == list.end() ? (step < 0 ? n - 1 : 0) : step < 0 ? (k + n - 1) % n : (k + 1) % n;
+            s.place = list[k];
+            break;
+        }
         case Act::kHvShowNames:
             s.show_names = coop::protocol::HvNames(next({0, 1, 2}, int(s.show_names)));
             break;
