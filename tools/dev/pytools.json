@@ -101,6 +101,7 @@
   {"name": "Split screen shapes on v4 (patches-v4 0029, from 0047) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_split_shapes_v4.py", "-v"], "cost": 5.7},
   {"name": "Window place over Longshot's own restart (patches-v4 0032) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_coop_window_rect_v4.py", "-v"], "cost": 1.8},
   {"name": "Insert menu pads behind other windows on v4 (patches-v4 0058, from v3 0039) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_menu_pads_behind_v4.py", "-v"], "cost": 1.0},
+  {"name": "Renderer version line from its own sources on v4 (patches-v4 0061, bs-16) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_renderer_version_v4.py", "-v"], "cost": 1.0},
   {"name": "Local co-op window memory's window state (patches-v4 0049) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_coop_window_state_v4.py", "-v"], "cost": 1.8},
   {"name": "Hook site signature check tool (fix-title-step-sig) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_check_site_signatures.py", "-v"], "cost": 4.7},
   {"name": "Native copies' contact guard (Longshot patch 0053) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_native_guard.py", "-v"], "cost": 1.4},
