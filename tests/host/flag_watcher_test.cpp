@@ -334,6 +334,29 @@ TEST_CASE("design-reset-fence-seq-0144 p2: a reconnect claims the old number, re
   CHECK(w.stats().load_claims_sent == 1);
 }
 
+TEST_CASE("design-reset-fence-seq-0144 p2: a drop while another room's join snapshot is held claims 0 there") {
+  FakeStore store = game();
+  FlagWatcher w(shared(), FlagRole::player);
+  w.receive(proto::FlagLoad{0xabcdu, 3});
+  w.receive(proto::FlagSnapshot{0, 1, {}});
+  w.frame(store);
+  store.set(kChest, 1);
+  w.frame(store);  // sent, never answered
+  REQUIRE(w.pending() == 1);
+  // Another server (room 0x1234, number 5): its snapshot is held when the connection drops again.
+  w.reset();
+  w.receive(proto::FlagLoad{0x1234u, 5});
+  w.receive(proto::FlagSnapshot{0, 2, {entry(kDoor, 1)}});
+  auto out = decode(w.frame(store));
+  REQUIRE(out.size() == 1);
+  CHECK(std::get<proto::FlagLoad>(out[0]) == proto::FlagLoad{0xabcdu, 3});
+  // The rejoin of that room claims 0 there: our game never had its loads, so the resend is judged by none.
+  w.reset();
+  out = decode(w.frame(store));
+  REQUIRE_FALSE(out.empty());
+  CHECK(std::get<proto::FlagLoad>(out[0]) == proto::FlagLoad{0x1234u, 0});
+}
+
 TEST_CASE("design-reset-fence-seq-0144 p2: a resend in the frame that acks a host load goes before the ack") {
   FakeStore store = game();
   FlagWatcher w(shared(), FlagRole::player);
