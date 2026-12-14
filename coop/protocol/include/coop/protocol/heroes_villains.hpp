@@ -93,10 +93,14 @@ std::uint8_t hv_hero_respawns(const HvSettings& s);
 // for the mini-bosses (Enemy_MiddleBoss_*) and the Iron Knuckles (docs/heroes-villains.md "First kinds": later). Left out
 // so: Enemy_LikeLike (FOE_ATTACK_OFF: its Foe swings none), the three Iron Knuckles, Enemy_MiddleBoss_Lizalfos and
 // Enemy_MiddleBoss_BigOcto. tools/puppet_pack/tests/test_hv_kinds.py checks this list against KINDS by that rule.
-inline constexpr std::array<std::string_view, 14> kHvKinds = {
+inline constexpr std::array<std::string_view, 26> kHvKinds = {
     "Enemy_Stalchild", "Enemy_Moblin",       "Enemy_Stalfos",      "Enemy_Wolfos",   "Enemy_Dinolfos",
     "Enemy_TorchSlug", "Enemy_ReDead",       "Enemy_Gibdo",        "Enemy_Wolfos_White", "Enemy_Dodongo",
-    "Enemy_BabyDodongo", "Enemy_Freezard",   "Enemy_Tektite_Blue", "Enemy_Tektite_Red"};
+    "Enemy_BabyDodongo", "Enemy_Freezard",   "Enemy_Tektite_Blue", "Enemy_Tektite_Red",
+    // design-form-kinds-families-0143 phases 1 to 3 (V3: appended in KINDS' order, the indices above kept).
+    "Enemy_Keese",     "Enemy_Keese_Fire",   "Enemy_Keese_Ice",    "Enemy_Guay",     "Enemy_Bubble_Blue",
+    "Enemy_Bubble_White", "Enemy_Bubble_Red", "Enemy_Poe",         "Enemy_Biri",     "Enemy_Floormaster",
+    "Enemy_Gohma_Larva", "Enemy_Amos"};
 bool hv_kind(std::string_view actor);
 
 // The rules presets (the setup page's Rules row): 0 Casual (the defaults), 1 Hunt (free play, tougher Villains), 2 Match

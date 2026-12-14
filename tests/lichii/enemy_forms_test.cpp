@@ -1139,7 +1139,7 @@ TEST_CASE("enemy forms kinds P6: each new kind maps only moves its own AI asks (
 }
 
 TEST_CASE("enemy forms kinds P7: Big Octo maps only moves its own AI asks (coop_enemy_forms_kinds.h top)") {
-    CHECK(kKinds.size() == 29);  // (design-form-kinds-families-0143 phases 1 and 2 add 4 + 5 rows after them)
+    CHECK(kKinds.size() == 32);  // (design-form-kinds-families-0143 phases 1, 2 and 3 add 4 + 5 + 3 rows after them)
     const Kind& octo = Row("CoopForm_MiddleBoss_BigOcto");
     CHECK(octo.walk == verb::kWalk);
     CHECK(octo.run == 0);  // no Run asked: the stick walks
@@ -1164,7 +1164,7 @@ TEST_CASE("enemy forms kinds P7: Big Octo maps only moves its own AI asks (coop_
 
 TEST_CASE("enemy forms kinds families P1: the flyers ask their own Walk, swoop and Wait, nothing else") {
     // design-form-kinds-families-0143 phase 1 (appendix A): rows 20-23, after the 20 shipped ones (unchanged).
-    REQUIRE(kKinds.size() == 29);
+    REQUIRE(kKinds.size() == 32);
     CHECK(kKinds[19].actor == "CoopForm_MiddleBoss_BigOcto");
     const char* const flyers[] = {"CoopForm_Keese", "CoopForm_Keese_Fire", "CoopForm_Keese_Ice", "CoopForm_Guay"};
     for (std::size_t i = 0; i < 4; ++i) {
@@ -1211,7 +1211,7 @@ TEST_CASE("enemy forms kinds families P1: the flyers ask their own Walk, swoop a
 
 TEST_CASE("enemy forms kinds families P2: the floaters ask their own Walk, attack and A / ZR move, nothing else") {
     // design-form-kinds-families-0143 phase 2 (appendix B): rows 24-28, after the flyers (unchanged).
-    REQUIRE(kKinds.size() == 29);
+    REQUIRE(kKinds.size() == 32);
     CHECK(kKinds[23].actor == "CoopForm_Guay");
     const char* const floaters[] = {"CoopForm_Bubble_Blue", "CoopForm_Bubble_White", "CoopForm_Bubble_Red",
                                     "CoopForm_Poe", "CoopForm_Biri"};
@@ -1271,6 +1271,64 @@ TEST_CASE("enemy forms kinds families P2: the floaters ask their own Walk, attac
     CHECK(Row("CoopForm_Bubble_Red").camera_radius_m == 1.5f);
     CHECK(poe.camera_radius_m == 1.8f);
     CHECK(biri.camera_radius_m == 1.4f);
+}
+
+TEST_CASE("enemy forms kinds families P3: the ground kinds ask their own walk and a root-only attack, no A") {
+    // design-form-kinds-families-0143 phase 3 (appendix C): rows 29-31, after the floaters (unchanged).
+    REQUIRE(kKinds.size() == 32);
+    CHECK(kKinds[28].actor == "CoopForm_Biri");
+    const char* const ground[] = {"CoopForm_Floormaster", "CoopForm_Gohma_Larva", "CoopForm_Amos"};
+    for (std::size_t i = 0; i < 3; ++i) {
+        const Kind& k = kKinds[29 + i];
+        CAPTURE(k.actor);
+        CHECK(k.actor == ground[i]);
+        CHECK(k.enemy == "Enemy_" + std::string(k.actor.substr(std::string_view("CoopForm_").size())));
+        CHECK_FALSE(k.air);
+        CHECK(k.attack.root_only);  // (design F3: in the root, asked by none of its AI)
+        CHECK_FALSE(k.attack.needs_target);
+        CHECK(k.attack2.Empty());
+        CHECK(k.special.Empty());
+        CHECK(k.jump.Empty());  // (Floormaster's Hide ends the actor: no hide pair, no A)
+        CHECK(k.jump_free.Empty());
+        CHECK_FALSE(k.Hides());
+        CHECK(k.evade.Empty());
+        CHECK(k.places);
+        CHECK(k.appear == 0);  // (the Appear ask of new rows is design-form-swap-effect's)
+        CHECK_FALSE(k.drowns);  // (no InterruptDrown in their roots)
+        CHECK_FALSE(k.hop);
+        CHECK_FALSE(k.head_off);
+        CHECK(k.age == Age::any);
+        CHECK(AgeFits(k, false));
+        CHECK(KindOf(k.actor) == &k);
+    }
+    const Kind& floor = Row("CoopForm_Floormaster");
+    CHECK(floor.walk == verb::kWalk);
+    CHECK(floor.run == verb::kRun);
+    CHECK(floor.attack == Ask{.verb = 116, .root_only = true});  // RushAttack
+    CHECK(floor.PoseCount() == 0);
+    CHECK(floor.camera_radius_m == 1.9f);
+    const Kind& larva = Row("CoopForm_Gohma_Larva");
+    CHECK(larva.walk == verb::kWalk);
+    CHECK(larva.run == 0);  // (its Run is in the root, asked by none of its AI)
+    CHECK(larva.attack == Ask{.verb = verb::kBasicAttack, .root_only = true});  // its leap
+    CHECK(larva.PoseCount() == 0);
+    CHECK(larva.camera_radius_m == 1.7f);
+    const Kind& armos = Row("CoopForm_Amos");
+    CHECK(armos.walk == 203);  // BattleRun: its hop
+    CHECK(armos.run == 0);
+    CHECK(armos.attack == Ask{.verb = verb::kBasicAttack, .root_only = true});
+    REQUIRE(armos.PoseCount() == 1);
+    CHECK(armos.poses[0] == Pose{.ask = {.verb = 262}, .leave = {.verb = 90}});  // Rest (the statue), GetUp
+    CHECK(armos.camera_radius_m == 2.0f);
+    // The stick asks the Armos' BattleRun as any walk: every frame, at every stick length.
+    Driver d(armos);
+    CHECK(d.WantFor(0.5f) == 203);
+    CHECK(d.WantFor(1.0f) == 203);
+    // Left out: check_form refuses the Leevers (no EnemyAttack body sensor; their Disappear ends the actor).
+    for (const char* out : {"CoopForm_Leever", "CoopForm_Leever_Big", "CoopForm_Floormaster_Little"}) {
+        CAPTURE(out);
+        CHECK(KindOf(out) == nullptr);
+    }
 }
 
 TEST_CASE("enemy forms P2: a do-action prompt ends the form only with A") {

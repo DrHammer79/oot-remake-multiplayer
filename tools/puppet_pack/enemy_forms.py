@@ -137,6 +137,18 @@ KINDS = (
      (("Walk", 1, False), ("JumpAttack", 114, False), ("Dash:Patrol", 169, False))),
     ("Enemy_Poe", "CoopForm_Poe", (("Walk", 1, False), ("BasicAttack", 112, False), ("Transform", 100, False))),
     ("Enemy_Biri", "CoopForm_Biri", (("Walk", 1, False), ("BasicAttack", 112, False), ("Jump", 13, False))),
+    # design-form-kinds-families-0143 phase 3 (appendix C): the ground kinds the old rules left out, reachable by
+    # root_only moves (F3). Floormaster: Walk / Run (asked), RushAttack root_only; its Hide reaches
+    # OneShotDeathRequestDeath (the divide into small hands: FORM_FATAL_NODES), so it has no hide pair. Gohma Larva:
+    # Walk (asked), BasicAttack root_only (its leap). Armos: BattleRun root_only (its hop), BasicAttack root_only, L its
+    # Rest (the statue, asked) left by its GetUp (asked). Leever and Big Leever are left out: check_form refuses them
+    # (no EnemyAttack body sensor, attack_plan: their ControllerSet has only the Tgt and Chemical sensors), and their
+    # Disappear ends the actor (FORM_FATAL_NODES).
+    ("Enemy_Floormaster", "CoopForm_Floormaster",
+     (("Walk", 1, False), ("Run", 4, False), ("RushAttack", 116, _R))),
+    ("Enemy_Gohma_Larva", "CoopForm_Gohma_Larva", (("Walk", 1, False), ("BasicAttack", 112, _R))),
+    ("Enemy_Amos", "CoopForm_Amos",
+     (("BattleRun", 203, _R), ("BasicAttack", 112, _R), ("Rest", 262, False), ("GetUp", 90, False))),
 )
 # (the enemy's actor, the form's actor). The hook (coop_enemy_forms.h kForms) makes these same ones.
 FORMS = tuple((enemy, actor) for enemy, actor, _ in KINDS)
@@ -144,8 +156,9 @@ MOVES = {actor: moves for _, actor, moves in KINDS}
 # Asked of every kind: Wait when the stick is let go (coop_enemy_forms.h verb::kWait, Move's default).
 COMMON_MOVES = (("Wait", 40, False),)
 # design-form-kinds-families-0143 R1 (F3): kinds whose rest move Wait is in their action root but asked by none of their
-# AI (the dump romfs, 2026-12-13: Biri; Leever and Big Leever with phase 3). check_form takes their Wait as root_only;
-# the hook still asks Wait 40 at rest for every kind (coop_enemy_forms.h verb::kWait).
+# AI (the dump romfs, 2026-12-13: Biri; Leever and Big Leever too, but check_form refuses them on their attack sensor,
+# phase 3). check_form takes their Wait as root_only; the hook still asks Wait 40 at rest for every kind
+# (coop_enemy_forms.h verb::kWait).
 REST_ROOT_ONLY = ("CoopForm_Biri",)
 
 
