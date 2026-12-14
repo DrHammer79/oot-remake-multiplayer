@@ -41,7 +41,7 @@ if __package__ in (None, ""):
 
 from . import merge_tables  # noqa: E402
 from . import parts  # noqa: E402  (the make's parts and their store, design-pack-parts-0144)
-from . import ainb, asb_carry, bfres, byml, longpath, native_copy, charsel_ui, coop_chat, coop_menu, coop_talk, dumpcheck, dungeon_rooms, enemy_forms, spirit_fairy, form_icons, form_swap_ui, hud, look_cap, look_items, look_live, look_metal, map_captures, map_icons, msbt, nup, pause_menu, rstb, sarc, skin, talk_marks, title_menu, tunic, tunic_extra, ui_pack, voice_cache, zs  # noqa: E402
+from . import ainb, asb_carry, bfres, byml, longpath, native_copy, charsel_ui, coop_chat, coop_menu, coop_talk, dumpcheck, dungeon_rooms, enemy_forms, spirit_fairy, form_icons, form_swap_ui, hud, look_cap, look_items, look_live, look_metal, map_captures, map_icons, msbt, nup, pause_menu, rogue_ui, rstb, sarc, skin, talk_marks, title_menu, tunic, tunic_extra, ui_pack, voice_cache, zs  # noqa: E402
 
 TITLE_ID = "0400486024DEC000"
 DEFAULT_MOD_NAME = "coop-puppet"
@@ -3194,6 +3194,12 @@ def write_enemy_forms(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, 
                                                           ref_to_member, shared).items():
             held = {p: (members.get(p) or shared.get(p)) for p in src_chain}
             table.add_new(path, chain_entry(table, src_chain, files[path], held))
+        # design-form-world-parity-0143 Phase 2 (b): its own LifeParam and DamageParameters (the enemy's and Link's
+        # world numbers): the room of every game file in them.
+        for path, src_chain in enemy_forms.life_sources(members, source, name, flatten_actor_param, ref_to_member,
+                                                        player_members, player_components, shared).items():
+            held = {p: (members.get(p) or player_members.get(p) or shared.get(p)) for p in src_chain}
+            table.add_new(path, chain_entry(table, src_chain, files[path], held))
         out.append({"actor": name, "from": source, "pack": dst_rel, "pack_bytes": len(pack),
                     "members": sorted(files)})
         log(f"{name}: from {source}, {len(files)} files, {len(pack)} bytes -> {dst_rel} ({kept_ai} AI files of its action layer kept;"
@@ -3270,6 +3276,16 @@ def write_enemy_forms(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, 
                                                          (name, enemy_forms.copy_name(name), enemy_forms.foe_name(name),
                                                           enemy_forms.villain_name(name))])
     return out
+
+
+def hv_manifest(forms):
+    """design-hv-setup-menu-0144: the manifest's "hv" key, what this pack made for Heroes vs Villains, the one thing the
+    game reads for its setup check (HV_READY): "spirit" (CoopSpiritFairy made) and "kinds" (each enemy whose Villain and
+    Foe copies were both made, by its actor name; coop/protocol heroes_villains.hpp kHvKinds is what the mode needs)."""
+    foes = {f["from"] for f in forms if f.get("foe")}
+    villains = {f["from"] for f in forms if f.get("villain")}
+    return {"spirit": any(f.get("actor") == spirit_fairy.SPIRIT_NAME for f in forms),
+            "kinds": sorted(foes & villains)}
 
 
 def write_spirit_fairy(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, log=print):
@@ -4084,6 +4100,17 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         except (form_swap_ui.FormSwapError, ui_pack.UiPackError, sarc.SarcError, OSError, ValueError, KeyError,
                 IndexError, struct.error) as e:
             log(f"co-op's form swap screen: left out ({e}); D-pad Down keeps the hold toggle")
+    # Trial of Courage P0 (rogue_ui.py, design-rogue-levelup): the pick screen CoopRoguePick_00, a row with no
+    # LifetimeGroup (the game never makes it; the module makes it per pick, so with the mode off it costs no screen
+    # heap). Left out on any trouble: the module finds no screen and the dev trigger says so.
+    if pause_tab:
+        try:
+            pause_files += rogue_ui.build(romfs, out_romfs, dicts, table,
+                                          lambda root, r, data: write(os.path.join(root, r), data), recompress,
+                                          log, run=ui_run)
+        except (rogue_ui.RogueUiError, ui_pack.UiPackError, sarc.SarcError, OSError, ValueError, KeyError,
+                IndexError, struct.error) as e:
+            log(f"Trial of Courage's pick screen: left out ({e})")
     # Row 342 P-ICONS (form_icons.py): each made form's picture, UI/Tex/Icon/<form actor>.bntx.zs, drawn from its
     # compendium actor in the player's own romfs (only with the swap screen: its slots are where they show). A kind
     # that cannot be drawn has none and its slot shows its name only.
@@ -4167,6 +4194,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         "impacts": impacts,
         "native_copies": [c["actor"] for c in native_copies],
         **({"forms": forms} if enemy_forms_on else {}),
+        "hv": hv_manifest(forms),  # design-hv-setup-menu-0144: read by the game's setup check (PACK CHANGE)
         "tunics": tunic_files,
         "skins": [entry for _, _, entry in skin_list],
         "test_skin": worn[0].id if worn else None,

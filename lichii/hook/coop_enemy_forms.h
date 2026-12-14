@@ -788,6 +788,9 @@ private:
     bool VariantSwitch(std::int32_t verb, std::string_view variant) const;
     std::optional<Play> playing_;
     std::optional<Ended> ended_;
+    // fix-form-drift-rest-0144 r2: the verb of the move our runner ended last, while the slot still holds it (the Wait
+    // asked at the end takes it a frame later): Step's stop goes out on those frames too (rest_verb).
+    std::optional<std::int32_t> end_verb_;
     bool carry_asked_ = false;  // R1 (1): AskedCarryOn
     std::int32_t slot_verb_ = 0;        // design-owner5c-u8 (3): the slot's last TAKEN ask (0: none this form) ...
     std::string_view slot_variant_{};   // ... and its variation
@@ -845,6 +848,117 @@ public:
 private:
     std::uint64_t frames_ = 0;
 };
+
+// fix-form-drift-rest-0144 (rows 1131 1138 1139; was the game file's private Drift, design-forms-0433 F4): the body
+// moving with no stick and no move (log only: "form loco: DRIFT"). Stepped once a frame with what kept the form busy
+// this frame (DriftBusy::none: nothing) and its ground speed (m/s). True ONCE when the body has gone over kSpeed for
+// kFrames frames in a row with nothing busy (again after it stops).
+// Round 2 (review-fix-form-drift-rest-0144): no settle window hides a run any more. Only the game's own motion is
+// busy: the stick, a move, a world verb in the slot (a hit reaction, Fall, Land), the frame the body was made or put
+// (its speed sample spans the jump) and the air (Air: going down or up steeper than any walkable slope). A move's
+// tail, a push after a swap-in and a slope slide all count; the line says what was busy last and how many quiet
+// frames passed before the run (since(), after()), so a log tells a tail from a slide.
+enum class DriftBusy : std::uint8_t { none, stick, move, world, made, place, air };
+inline const char* DriftBusyName(DriftBusy b) {
+    switch (b) {
+        case DriftBusy::none: return "none";
+        case DriftBusy::stick: return "stick";
+        case DriftBusy::move: return "move";
+        case DriftBusy::world: return "world verb";
+        case DriftBusy::made: return "made";
+        case DriftBusy::place: return "place";
+        case DriftBusy::air: return "air";
+    }
+    return "?";
+}
+class Drift {
+public:
+    static constexpr float kSpeed = 0.15f;        // m/s (design-forms-487 R1 (7))
+    static constexpr std::uint64_t kFrames = 10;  // in a row
+    // Air: the height change over this frame's step is steeper than kSlopeTan (tan 50 degrees: steeper than any slope
+    // a walker stands on) AND its vertical speed is over kAirMps (so a still body's few-mm noise is never air). A
+    // slide down a walkable slope is never air, whatever its speed (round 1's |dy| > 5 mm hid every fast slope slide).
+    static constexpr float kSlopeTan = 1.19f;
+    static constexpr float kAirMps = 0.3f;
+    std::uint64_t run = 0;
+    bool said = false;  // once per drift (again after it stops)
+    void Reset() { *this = Drift{}; }
+    // dy_m: the height change this frame; step_m: the flat distance this frame; dt_s: the frame's time (s, > 0).
+    // A value that is not a number: not known still = air.
+    static bool Air(float dy_m, float step_m, float dt_s) {
+        if (!std::isfinite(dy_m) || !std::isfinite(step_m) || !(dt_s > 0.0f)) return true;
+        const float up = std::fabs(dy_m);
+        return up / dt_s > kAirMps && up > step_m * kSlopeTan;
+    }
+    bool Step(DriftBusy busy, float speed_mps) {
+        if (busy != DriftBusy::none) {
+            last_busy_ = busy;
+            quiet_ = 0;
+            run = 0;
+            said = false;
+            return false;
+        }
+        ++quiet_;
+        if (!(speed_mps > kSpeed)) {
+            run = 0;
+            said = false;
+            return false;
+        }
+        if (run == 0) {
+            since_ = quiet_ - 1;  // (quiet frames before this run's first)
+            after_ = last_busy_;
+        }
+        ++run;
+        if (run >= kFrames && !said) {
+            said = true;
+            return true;
+        }
+        return false;
+    }
+    // This run: the busy kind before it and the quiet frames between that and its first frame.
+    DriftBusy after() const { return after_; }
+    std::uint64_t since() const { return since_; }
+
+private:
+    std::uint64_t quiet_ = 0;
+    DriftBusy last_busy_ = DriftBusy::made;  // (a new form's first frames)
+    DriftBusy after_ = DriftBusy::made;
+    std::uint64_t since_ = 0;
+};
+
+// fix-form-drift-rest-0144: the DRIFT line's cause guess from its readings (log only). slope: the body's height
+// changed by kSlopeDyM or more over the run; own speed: it goes along its facing (within kAlongDeg: a walk's or a
+// move's speed left on the body); Link's push: it goes away from our hidden Link (heading within kAwayDeg of the
+// bearing opposite his mean offset) while he is within kLinkNearM; else something outside (a floor, a hit).
+enum class DriftCause : std::uint8_t { slope, own_speed, link_push, outside };
+inline constexpr float kSlopeDyM = 0.03f;
+inline constexpr float kAlongDeg = 30.0f;
+inline constexpr float kAwayDeg = 45.0f;
+inline constexpr float kLinkNearM = 0.6f;
+// The smaller angle between two compass angles, degrees (0..180).
+inline float CompassGap(float a, float b) {
+    float d = std::fmod(std::fabs(a - b), 360.0f);
+    return d > 180.0f ? 360.0f - d : d;
+}
+inline DriftCause GuessDrift(std::optional<float> heading, std::optional<float> facing,
+                             std::optional<float> link_off_m, std::optional<float> link_bearing, float dy_m) {
+    if (std::fabs(dy_m) >= kSlopeDyM) return DriftCause::slope;
+    if (heading && link_off_m && link_bearing && *link_off_m <= kLinkNearM &&
+        CompassGap(*heading, *link_bearing + 180.0f) <= kAwayDeg) {
+        return DriftCause::link_push;
+    }
+    if (heading && facing && CompassGap(*heading, *facing) <= kAlongDeg) return DriftCause::own_speed;
+    return DriftCause::outside;
+}
+inline const char* DriftCauseName(DriftCause c) {
+    switch (c) {
+        case DriftCause::slope: return "slope";
+        case DriftCause::own_speed: return "own speed";
+        case DriftCause::link_push: return "Link's push";
+        case DriftCause::outside: return "outside push";
+    }
+    return "?";
+}
 
 // design-form-move P1 (2): the player's stick length, 0..1, from the pad's raw stick (`full`: its full deflection,
 // CoopEnemyFormsGame pad::kStickMax). Not a number or no full: 0.
@@ -1078,14 +1192,135 @@ public:
         if (want == link_now) return std::nullopt;
         return want;
     }
+    // design-form-world-parity-0143 phase 1 (FormHearts::Mirror): Link's hidden life word mirrors the form's life
+    // while a take is held, so whatever the game does to that word moves into the form: a rise (a potion, a fairy, a
+    // heart) heals the form (at most `max`), a drop (hidden Link's own lava / void rule, N3) costs the form, never below
+    // 1 (the form's death stays the game's own hit). Then Link's word = the form's life clamped [1, max] and the taken
+    // value moves with it, so Back gives the form's last life plus any change not mirrored yet. Nothing while no take is
+    // held, the mirror was stopped, the form died, our Link is downed, or a life is 0. `form` / `link`: the words
+    // to write (none: no change); `moved`: the change found on Link's word (0 none).
+    struct Mirrored {
+        std::optional<std::int32_t> form;
+        std::optional<std::int32_t> link;
+        std::int32_t moved = 0;
+    };
+    Mirrored Mirror(std::int32_t link_now, std::int32_t form_now, std::int32_t max, bool died, bool downed) {
+        if (!taken_ || stopped_ || died || downed || form_now <= 0 || link_now <= 0 || max <= 0) return {};
+        before_ = taken_;
+        Mirrored w;
+        w.moved = link_now - *taken_;
+        std::int32_t life = form_now;
+        if (w.moved > 0) {
+            life = std::max(form_now, std::min(form_now + w.moved, max));
+        } else if (w.moved < 0) {
+            life = std::max(form_now + w.moved, std::int32_t{1});
+        }
+        const std::int32_t link = std::clamp(life, std::int32_t{1}, max);
+        if (life != form_now) w.form = life;
+        if (link != link_now) w.link = link;
+        taken_ = link;
+        return w;
+    }
+    // A mirror write not read back: the mirror stops for this form (Back works on the last held value as before).
+    // `form_held`: the form's word took this frame's write (or none was needed); `link_word`: Link's word now.
+    void MirrorNotHeld(bool form_held, std::int32_t link_word) {
+        stopped_ = true;
+        if (!taken_) return;
+        taken_ = form_held ? std::optional<std::int32_t>(link_word) : before_;
+    }
+    bool MirrorStopped() const { return stopped_; }
     void Reset() { *this = FormHearts{}; }
 
 private:
     bool asked_ = false;
     int tries_ = 0;
     int keeps_ = 0;
+    bool stopped_ = false;
     std::int32_t max_ = 0;
     std::optional<std::int32_t> taken_;
+    std::optional<std::int32_t> before_;  // taken_ before the last Mirror (MirrorNotHeld)
+};
+
+// design-form-world-parity-0143 phase 1, probe N1 (log only): who gets a pickup the form walks over. Each actor walk
+// (`seen`: the pickups on the list, IsFormPickup, with their distance to the form) keeps those within kNearM; one
+// still there kStillFrames frames later gets "form pickup: <actor> at <d> m for 30 frames, still there", one that left
+// the list while near "form pickup: <actor> went at <d> m"; at most kLines a form.
+bool IsFormPickup(std::string_view actor);
+class PickupWatch {
+public:
+    static constexpr float kNearM = 1.0f;
+    static constexpr std::uint64_t kStillFrames = 30;
+    static constexpr int kLines = 16;
+    struct Seen {
+        std::uint64_t actor = 0;
+        std::string name;
+        float d = 0;
+    };
+    std::vector<std::string> Step(const std::vector<Seen>& seen, std::uint64_t frame);
+    void Reset() { *this = PickupWatch{}; }
+
+private:
+    struct Near {
+        std::uint64_t actor = 0;
+        std::string name;
+        std::uint64_t since = 0;
+        float d = 0;
+        bool said = false;
+    };
+    std::vector<Near> near_;
+    int lines_ = 0;
+};
+
+// design-form-world-parity-0143 phase 1, probe N2 (log only): Link's own no-hit window after a hit, outside a form.
+// Each frame: his life (none: not read), whether he is plain Link (no form, not hidden), and a reader of the Life's
+// requester bit 1 on his sensor bodies (called only while watching). A drop starts a watch; the bit counted while held;
+// Out::done when it clears (seen) or was never seen within kWaitFrames, or after kMostFrames. At most kLines a session.
+class NoHitWindow {
+public:
+    static constexpr int kLines = 8;
+    static constexpr int kWaitFrames = 10;
+    static constexpr int kMostFrames = 600;
+    struct Out {
+        bool done = false;
+        bool seen = false;
+        int frames = 0;
+    };
+    template <class BitRead>
+    Out Step(std::optional<std::int32_t> life, bool plain_link, BitRead&& bit1) {
+        if (lines_ >= kLines) return {};
+        if (!plain_link || !life) {
+            watching_ = false;
+            prev_.reset();
+            return {};
+        }
+        if (prev_ && *life < *prev_ && !watching_) {
+            watching_ = true;
+            seen_ = false;
+            frames_ = 0;
+            wait_ = 0;
+        }
+        prev_ = life;
+        if (!watching_) return {};
+        const std::optional<bool> held = bit1();
+        if (held && *held) {
+            seen_ = true;
+            if (++frames_ < kMostFrames) return {};
+        } else if (!seen_ && ++wait_ < kWaitFrames) {
+            return {};
+        }
+        watching_ = false;
+        ++lines_;
+        return Out{true, seen_, frames_};
+    }
+    bool Watching() const { return watching_; }
+
+private:
+    std::optional<std::int32_t> prev_;
+    bool watching_ = false;
+    bool seen_ = false;
+    int frames_ = 0;
+    int wait_ = 0;
+    int lines_ = 0;
 };
 
 // design-form-damage D1 step 3 (design-oncall-0140-2 G1): from the form's death on the caller asks it nothing (no walk,

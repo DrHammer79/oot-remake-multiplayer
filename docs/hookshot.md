@@ -102,12 +102,34 @@ already" (armed, nothing refused). What Solo gets: a null read anywhere gives 0 
 puts its verdict first ("draw slots: H1: the table ran out" or "H2: the frame set moved"), and the problem report
 counts "row 502 guard" lines. The exe only: no game rebuild beyond it.
 
+**Draw jobs end their own command buffer (v4, row 1149).** `0059`: a v0.14.2 co-op game closed reading 0x800000002, a
+recording's first header followed as a free-list link of `host/nvn_native.c`'s block pool: one command buffer segment
+went back to the pool twice. `cmd_release` put it with no lock before emptying the record, and two pass draw jobs on one
+slot (0035's H1/H2) both end the later job's buffer, from two threads. Now `cmd_release` takes the record under
+`cmd_lock` and puts the segment after (two releases free once), and 0035's guard knows the own buffer of six draw jobs
+at their four end calls (EndRecording, the two memory Used, Finalize: 24 return addresses read from the game's code;
+the job's context on its stack or in a kept register, buffer at +0x188): a call on another buffer, or none, runs on the
+job's own one and logs "nvn: ... on another job's command buffer ..., row 1149 guard" with 0035's draw slots verdict.
+Every `nvnCommandBuffer*` proc but Initialize answers a Finalized object (magic not 'CMDB') as 0035 answers none
+("with a finalized command buffer"), and the pool drops a list whose link is not a block ("nvn: pool class N link X is
+not a block", the tell-tale of another route). The problem report counts "row 1149 guard" and those nvn lines. Solo: two
+compares per command buffer call; a job on its own buffer runs as before. The exe only: no game rebuild beyond it.
+`tools/hookshot/tests/test_drawjob_own_cmdbuf_v4.py`.
+
 **The Longshot menu's pads behind other windows (v4, v3 0039).** `0058`: in local co-op one game is always behind the
 other and its picked pad plays it. Behind, `host/nn_hid.c` gave the pads to the game with the Insert menu open (Link
 moved while the player used the menu opened from the pause tab's Longshot Settings), and the menu's `begin()` took no
 pad, so - and + together, the controller's menu button and B did nothing there. Now the pads take one path in front and
 behind (`pads_to_game`): the open menu's own, each input waiting until let go after the close; with the pads not this
 game's the menu sees none. The window's keys keep their focus test. The exe only: no game rebuild beyond it.
+
+**The device-lost report after the last write-back (v4, rows 957 and 1152).** `0060`: on NVIDIA a game closed in play
+with both checkpoint stages on a recording's last 'write-back of pool' marker, the GPU hung in work with no marker of its
+own (reports/rca-devlost-nvidia-writeback-0144.md). New marker kinds name it: `B` write-backs done, `F` sparse fill of
+pool, `f` late pages' fix, `E` recording end, `k` mirror make fill of pool; and the report's
+`vk: device lost: memory:` line gives the sparse binds given and done, the recording against the GPU's progress, the
+blocks waiting to be freed, the last growth and the last write-back (pool, size, whole or diff, 0036's drawn parts).
+No behaviour change. The exe only: no game rebuild beyond it.
 
 **Player status (v4 0040, v3 0085, the root of the Nayru's Love crystal on the wrong player).** The game keeps one
 PlayerStatus, and every real Player runs the game's own Player code, so another player's Player wrote our NayruTime
