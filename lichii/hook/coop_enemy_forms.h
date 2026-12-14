@@ -127,6 +127,7 @@ inline constexpr std::int32_t kBasicAttack = 112;
 inline constexpr std::int32_t kRushAttack = 116;
 inline constexpr std::int32_t kInterruptSmallHit = 134;
 inline constexpr std::int32_t kInterruptDie = 141;
+inline constexpr std::int32_t kInterruptRepelled = 146;  // (fix-torch-slug-glide-stuck-0144: AskRepelled)
 inline constexpr std::int32_t kInterruptDrown = 157;  // (asked of a body in deep water: Kind::drowns)
 }  // namespace verb
 
@@ -450,6 +451,24 @@ inline std::optional<std::array<float, 3>> ChargePlaceFor(std::int32_t asked_ver
     if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) return std::nullopt;
     return place;
 }
+// fix-form-player-lockon-0144 (rca cause 2): the forms caller's lock place for this frame's moves. A live lock: its
+// place (and actor). Else with ZL held (the Anchor's hold): the hold player's shown place, else the nearest player in
+// reach (foe_at, searched before this with no live lock), each with its actor; by_hold says the place is the hold's
+// (the Target slot, the follow and the charge take it as a lock; the charge's actor is the body's). No ZL: the live lock
+// or none (today).
+struct LockAim {
+    std::optional<std::array<float, 3>> at;
+    std::uint64_t actor = 0;  // (by_hold only; a live lock's actor is the caller's own find)
+    bool by_hold = false;
+};
+inline LockAim LockOrHold(const std::optional<std::array<float, 3>>& live_at, bool zl,
+                          const std::optional<std::array<float, 3>>& hold_at, std::uint64_t hold_actor,
+                          const std::optional<std::array<float, 3>>& foe_at, std::uint64_t foe_actor) {
+    if (live_at || !zl) return {live_at, 0, false};
+    if (hold_at) return {hold_at, hold_actor, true};
+    if (foe_at) return {foe_at, foe_actor, true};
+    return {};
+}
 inline std::string_view ChargeByName(ChargeBy by) {
     switch (by) {
     case ChargeBy::lock: return "the lock-on target";
@@ -516,10 +535,21 @@ struct Pad {
     std::optional<std::array<float, 3>> lock_at;
     // Row 4: with no lock_at, the nearest other player's body in reach (NearestFoe): moves aim at it as at a lock.
     std::optional<std::array<float, 3>> foe_at;
+    // fix-form-player-lockon-0144: ZL holds the form's hold (CoopFormAnchor::Anchor::HoldOn): the player in reach
+    // (foe_at) is the aim before the stick (AimFor). False: today's order.
+    bool zl = false;
     // design-forms-pvp-hit P2: a PvP strike on our form was applied since the last frame (CoopEnemyFormsGame::
     // AskReaction): the body's small-hit reaction (verb::kInterruptSmallHit) is asked, as the game asks it of a hit
     // enemy, ahead of any press or locomotion.
     bool hit = false;
+    // fix-torch-slug-glide-stuck-0144 F3: the victim's game said it guarded our form's swing (CoopEnemyFormsGame::
+    // AskRepelled): the body's Repelled reaction (verb::kInterruptRepelled) is asked as `hit` asks the small hit (hit
+    // first when both). The game's own Repelled after a contact our Life step zeroed is not run (OnRequest).
+    bool repel = false;
+    // fix-torch-slug-glide-stuck-0144 F2: the slot holds a reaction (Slot::reaction, never InterruptDie) whose slot record
+    // result word read 2 or 3 (finished) on Driver::kClipSettleFrames frames in a row, the slot on that verb all along:
+    // the Driver leaves it as after any ended move (the kept press, the stick's walk, Rest's Wait).
+    bool world_done = false;
     // design-form-actions-all P3 (appendix A3 step 3): the form's Target slot 0 (the slot the NEEDS TARGET modules read)
     // already holds a place this frame, so the caller can write the lock-on target's place into it at the ask. A
     // needs_target Ask is asked only with this AND lock_at (Driver::Aimed); the caller writes before it asks.
@@ -544,6 +574,9 @@ struct Slot {
     std::int32_t verb = verb::kWait;
     // A move the game asks itself on the form: a hit reaction, Fall, Land (CoopEnemyFormsGame::WorldVerb).
     bool world = false;
+    // fix-torch-slug-glide-stuck-0144 F1: an Interrupt verb (CoopEnemyFormsGame::ReactionVerb: a world verb but Land /
+    // Fall, which a jump move meets by design): a reaction in the slot ends the ability that plays.
+    bool reaction = false;
 };
 
 // The body's moves (design-form-move P1 (3)-(5)). Pure, counted in game frames (never wall-clock). Called once a
@@ -664,11 +697,17 @@ public:
     // InterruptSmallHit; any answer but taken or busy): a later Pad::hit asks nothing, the hearts still drop. Never
     // asked again for this form (each form has its own Driver).
     bool HitRefused() const { return hit_refused_; }
+    // fix-torch-slug-glide-stuck-0144 F3: the same for the kind's Repelled (Pad::repel asks nothing more).
+    bool RepelRefused() const { return repel_refused_; }
+    // fix-torch-slug-glide-stuck-0144 F2: the last Step left a finished reaction still in the slot (Pad::world_done):
+    // its verb (for the caller's "form move: reaction ... finished" line); none: it did not.
+    std::optional<std::int32_t> LeftReaction() const { return left_reaction_; }
     // An ability that ended (for the caller's "form anim" line), taken once.
     // What ended it (design-forms-0433 F1): back to a rest clip, the result word (2 / 3), the kind's count (upper
     // bound, an unread animation, a hit reaction's kHitFrames), or a hit cut it; design-forms-487 P1: the game's own
     // "current command finished" flag (clip).
-    enum class EndBy : std::uint8_t { rest, result, count, hit, clip };
+    // fix-torch-slug-glide-stuck-0144 F1: world: the game put a reaction (Slot::reaction) in the slot over it.
+    enum class EndBy : std::uint8_t { rest, result, count, hit, clip, world };
     struct Ended {
         std::int32_t verb = 0;
         std::string_view variant{};
@@ -710,10 +749,10 @@ public:
     enum class AimBy : std::uint8_t { none, lock, stick, facing, foe };
     AimBy AimSource() const { return aim_by_; }
     static std::string_view AimName(AimBy by);
-    // The aim of an attack pressed now: at the lock-on target (its bearing from the body); else the stick's world yaw
-    // when it is held past kStickDeadZone (and ours to read); else the nearest other player in reach (Pad::foe_at,
-    // row 4); else the body's own facing (Link's when the body's is
-    // unread). Yaw atan2(x, z), radians.
+    // The aim of an attack pressed now: at the lock-on target (its bearing from the body); else (fix-form-player-lockon-
+    // 0144) with ZL held (Pad::zl) the nearest other player in reach; else the stick's world yaw when it is held past
+    // kStickDeadZone (and ours to read); else the nearest other player in reach (Pad::foe_at, row 4); else the body's
+    // own facing (Link's when the body's is unread). Yaw atan2(x, z), radians.
     static std::pair<std::optional<float>, AimBy> AimFor(const Pad& pad);
     // P3: the last asked ability is a needs_target Ask (the caller writes the lock-on place into Target slot 0 first,
     // and drops the ask if that write did not land: Refused(false)).
@@ -774,6 +813,9 @@ private:
         std::optional<Move> carry;
         std::uint64_t asks = 0;
         bool carry_refused = false;
+        // fix-torch-slug-glide-stuck-0144 F1: the slot's verb when it was asked (a reaction already there then ends it
+        // only once the move's own verb was seen in the slot).
+        std::int32_t over = 0;
     };
     // The end of the ability that plays, this frame (none: it plays on). Pure in `now` and the pad's animation read.
     static std::optional<EndBy> AnimEnd(Play& now, const Pad& pad, std::uint64_t frames);
@@ -788,6 +830,9 @@ private:
     bool VariantSwitch(std::int32_t verb, std::string_view variant) const;
     std::optional<Play> playing_;
     std::optional<Ended> ended_;
+    // fix-form-drift-rest-0144 r2: the verb of the move our runner ended last, while the slot still holds it (the Wait
+    // asked at the end takes it a frame later): Step's stop goes out on those frames too (rest_verb).
+    std::optional<std::int32_t> end_verb_;
     bool carry_asked_ = false;  // R1 (1): AskedCarryOn
     std::int32_t slot_verb_ = 0;        // design-owner5c-u8 (3): the slot's last TAKEN ask (0: none this form) ...
     std::string_view slot_variant_{};   // ... and its variation
@@ -803,6 +848,9 @@ private:
     CoopFormDrive::Out drive_;  // owner8 form control P1: this frame's controller want (Step)
     bool appear_due_ = false;   // Start: Appear asked next
     bool hit_refused_ = false;  // design-forms-pvp-hit P2: HitRefused
+    bool repel_refused_ = false;  // fix-torch-slug-glide-stuck-0144 F3: RepelRefused
+    std::int32_t slot_now_ = 0;   // F1: the slot's verb at the last Step (Play::over at the answer)
+    std::optional<std::int32_t> left_reaction_;  // F2: LeftReaction
     bool wait_refused_ = false;  // the game refused our Wait for good: not asked every frame (until a taken locomotion)
     std::uint64_t step_frame_ = 0;  // the last Step's frame (a refusal comes in that frame)
 };
@@ -845,6 +893,117 @@ public:
 private:
     std::uint64_t frames_ = 0;
 };
+
+// fix-form-drift-rest-0144 (rows 1131 1138 1139; was the game file's private Drift, design-forms-0433 F4): the body
+// moving with no stick and no move (log only: "form loco: DRIFT"). Stepped once a frame with what kept the form busy
+// this frame (DriftBusy::none: nothing) and its ground speed (m/s). True ONCE when the body has gone over kSpeed for
+// kFrames frames in a row with nothing busy (again after it stops).
+// Round 2 (review-fix-form-drift-rest-0144): no settle window hides a run any more. Only the game's own motion is
+// busy: the stick, a move, a world verb in the slot (a hit reaction, Fall, Land), the frame the body was made or put
+// (its speed sample spans the jump) and the air (Air: going down or up steeper than any walkable slope). A move's
+// tail, a push after a swap-in and a slope slide all count; the line says what was busy last and how many quiet
+// frames passed before the run (since(), after()), so a log tells a tail from a slide.
+enum class DriftBusy : std::uint8_t { none, stick, move, world, made, place, air };
+inline const char* DriftBusyName(DriftBusy b) {
+    switch (b) {
+        case DriftBusy::none: return "none";
+        case DriftBusy::stick: return "stick";
+        case DriftBusy::move: return "move";
+        case DriftBusy::world: return "world verb";
+        case DriftBusy::made: return "made";
+        case DriftBusy::place: return "place";
+        case DriftBusy::air: return "air";
+    }
+    return "?";
+}
+class Drift {
+public:
+    static constexpr float kSpeed = 0.15f;        // m/s (design-forms-487 R1 (7))
+    static constexpr std::uint64_t kFrames = 10;  // in a row
+    // Air: the height change over this frame's step is steeper than kSlopeTan (tan 50 degrees: steeper than any slope
+    // a walker stands on) AND its vertical speed is over kAirMps (so a still body's few-mm noise is never air). A
+    // slide down a walkable slope is never air, whatever its speed (round 1's |dy| > 5 mm hid every fast slope slide).
+    static constexpr float kSlopeTan = 1.19f;
+    static constexpr float kAirMps = 0.3f;
+    std::uint64_t run = 0;
+    bool said = false;  // once per drift (again after it stops)
+    void Reset() { *this = Drift{}; }
+    // dy_m: the height change this frame; step_m: the flat distance this frame; dt_s: the frame's time (s, > 0).
+    // A value that is not a number: not known still = air.
+    static bool Air(float dy_m, float step_m, float dt_s) {
+        if (!std::isfinite(dy_m) || !std::isfinite(step_m) || !(dt_s > 0.0f)) return true;
+        const float up = std::fabs(dy_m);
+        return up / dt_s > kAirMps && up > step_m * kSlopeTan;
+    }
+    bool Step(DriftBusy busy, float speed_mps) {
+        if (busy != DriftBusy::none) {
+            last_busy_ = busy;
+            quiet_ = 0;
+            run = 0;
+            said = false;
+            return false;
+        }
+        ++quiet_;
+        if (!(speed_mps > kSpeed)) {
+            run = 0;
+            said = false;
+            return false;
+        }
+        if (run == 0) {
+            since_ = quiet_ - 1;  // (quiet frames before this run's first)
+            after_ = last_busy_;
+        }
+        ++run;
+        if (run >= kFrames && !said) {
+            said = true;
+            return true;
+        }
+        return false;
+    }
+    // This run: the busy kind before it and the quiet frames between that and its first frame.
+    DriftBusy after() const { return after_; }
+    std::uint64_t since() const { return since_; }
+
+private:
+    std::uint64_t quiet_ = 0;
+    DriftBusy last_busy_ = DriftBusy::made;  // (a new form's first frames)
+    DriftBusy after_ = DriftBusy::made;
+    std::uint64_t since_ = 0;
+};
+
+// fix-form-drift-rest-0144: the DRIFT line's cause guess from its readings (log only). slope: the body's height
+// changed by kSlopeDyM or more over the run; own speed: it goes along its facing (within kAlongDeg: a walk's or a
+// move's speed left on the body); Link's push: it goes away from our hidden Link (heading within kAwayDeg of the
+// bearing opposite his mean offset) while he is within kLinkNearM; else something outside (a floor, a hit).
+enum class DriftCause : std::uint8_t { slope, own_speed, link_push, outside };
+inline constexpr float kSlopeDyM = 0.03f;
+inline constexpr float kAlongDeg = 30.0f;
+inline constexpr float kAwayDeg = 45.0f;
+inline constexpr float kLinkNearM = 0.6f;
+// The smaller angle between two compass angles, degrees (0..180).
+inline float CompassGap(float a, float b) {
+    float d = std::fmod(std::fabs(a - b), 360.0f);
+    return d > 180.0f ? 360.0f - d : d;
+}
+inline DriftCause GuessDrift(std::optional<float> heading, std::optional<float> facing,
+                             std::optional<float> link_off_m, std::optional<float> link_bearing, float dy_m) {
+    if (std::fabs(dy_m) >= kSlopeDyM) return DriftCause::slope;
+    if (heading && link_off_m && link_bearing && *link_off_m <= kLinkNearM &&
+        CompassGap(*heading, *link_bearing + 180.0f) <= kAwayDeg) {
+        return DriftCause::link_push;
+    }
+    if (heading && facing && CompassGap(*heading, *facing) <= kAlongDeg) return DriftCause::own_speed;
+    return DriftCause::outside;
+}
+inline const char* DriftCauseName(DriftCause c) {
+    switch (c) {
+        case DriftCause::slope: return "slope";
+        case DriftCause::own_speed: return "own speed";
+        case DriftCause::link_push: return "Link's push";
+        case DriftCause::outside: return "outside push";
+    }
+    return "?";
+}
 
 // design-form-move P1 (2): the player's stick length, 0..1, from the pad's raw stick (`full`: its full deflection,
 // CoopEnemyFormsGame pad::kStickMax). Not a number or no full: 0.
@@ -1078,14 +1237,176 @@ public:
         if (want == link_now) return std::nullopt;
         return want;
     }
+    // design-form-world-parity-0143 phase 1 (FormHearts::Mirror): Link's hidden life word mirrors the form's life
+    // while a take is held, so whatever the game does to that word moves into the form: a rise (a potion, a fairy, a
+    // heart) heals the form (at most `max`), a drop (hidden Link's own lava / void rule, N3) costs the form, never below
+    // 1 (the form's death stays the game's own hit). Then Link's word = the form's life clamped [1, max] and the taken
+    // value moves with it, so Back gives the form's last life plus any change not mirrored yet. Nothing while no take is
+    // held, the mirror was stopped, the form died, our Link is downed, or a life is 0. `form` / `link`: the words
+    // to write (none: no change); `moved`: the change found on Link's word (0 none).
+    struct Mirrored {
+        std::optional<std::int32_t> form;
+        std::optional<std::int32_t> link;
+        std::int32_t moved = 0;
+    };
+    Mirrored Mirror(std::int32_t link_now, std::int32_t form_now, std::int32_t max, bool died, bool downed) {
+        if (!taken_ || stopped_ || died || downed || form_now <= 0 || link_now <= 0 || max <= 0) return {};
+        before_ = taken_;
+        Mirrored w;
+        w.moved = link_now - *taken_;
+        std::int32_t life = form_now;
+        if (w.moved > 0) {
+            life = std::max(form_now, std::min(form_now + w.moved, max));
+        } else if (w.moved < 0) {
+            life = std::max(form_now + w.moved, std::int32_t{1});
+        }
+        const std::int32_t link = std::clamp(life, std::int32_t{1}, max);
+        if (life != form_now) w.form = life;
+        if (link != link_now) w.link = link;
+        taken_ = link;
+        return w;
+    }
+    // A mirror write not read back: the mirror stops for this form (Back works on the last held value as before).
+    // `form_held`: the form's word took this frame's write (or none was needed); `link_word`: Link's word now.
+    void MirrorNotHeld(bool form_held, std::int32_t link_word) {
+        stopped_ = true;
+        if (!taken_) return;
+        taken_ = form_held ? std::optional<std::int32_t>(link_word) : before_;
+    }
+    bool MirrorStopped() const { return stopped_; }
     void Reset() { *this = FormHearts{}; }
 
 private:
     bool asked_ = false;
     int tries_ = 0;
     int keeps_ = 0;
+    bool stopped_ = false;
     std::int32_t max_ = 0;
     std::optional<std::int32_t> taken_;
+    std::optional<std::int32_t> before_;  // taken_ before the last Mirror (MirrorNotHeld)
+};
+
+// design-form-world-parity-0143 phase 1, probe N1 (log only): who gets a pickup the form walks over. Each actor walk
+// (`seen`: the pickups on the list, IsFormPickup, with their distance to the form) keeps those within kNearM; one
+// still there kStillFrames frames later gets "form pickup: <actor> at <d> m for 30 frames, still there", one that left
+// the list while near "form pickup: <actor> went at <d> m"; at most kLines a form.
+bool IsFormPickup(std::string_view actor);
+class PickupWatch {
+public:
+    static constexpr float kNearM = 1.0f;
+    static constexpr std::uint64_t kStillFrames = 30;
+    static constexpr int kLines = 16;
+    struct Seen {
+        std::uint64_t actor = 0;
+        std::string name;
+        float d = 0;
+    };
+    std::vector<std::string> Step(const std::vector<Seen>& seen, std::uint64_t frame);
+    void Reset() { *this = PickupWatch{}; }
+
+private:
+    struct Near {
+        std::uint64_t actor = 0;
+        std::string name;
+        std::uint64_t since = 0;
+        float d = 0;
+        bool said = false;
+    };
+    std::vector<Near> near_;
+    int lines_ = 0;
+};
+
+// design-form-world-parity-0143 phase 1, probe N2 (log only): Link's own no-hit window after a hit, outside a form.
+// Each frame: his life (none: not read), whether he is plain Link (no form, not hidden), and a reader of the Life's
+// requester bit 1 on his sensor bodies (called only while watching). A drop starts a watch; the bit counted while held;
+// Out::done when it clears (seen) or was never seen within kWaitFrames, or after kMostFrames. At most kLines a session.
+class NoHitWindow {
+public:
+    static constexpr int kLines = 8;
+    static constexpr int kWaitFrames = 10;
+    static constexpr int kMostFrames = 600;
+    struct Out {
+        bool done = false;
+        bool seen = false;
+        int frames = 0;
+    };
+    template <class BitRead>
+    Out Step(std::optional<std::int32_t> life, bool plain_link, BitRead&& bit1) {
+        if (lines_ >= kLines) return {};
+        if (!plain_link || !life) {
+            watching_ = false;
+            prev_.reset();
+            return {};
+        }
+        if (prev_ && *life < *prev_ && !watching_) {
+            watching_ = true;
+            seen_ = false;
+            frames_ = 0;
+            wait_ = 0;
+        }
+        prev_ = life;
+        if (!watching_) return {};
+        const std::optional<bool> held = bit1();
+        if (held && *held) {
+            seen_ = true;
+            if (++frames_ < kMostFrames) return {};
+        } else if (!seen_ && ++wait_ < kWaitFrames) {
+            return {};
+        }
+        watching_ = false;
+        ++lines_;
+        return Out{true, seen_, frames_};
+    }
+    bool Watching() const { return watching_; }
+
+private:
+    std::optional<std::int32_t> prev_;
+    bool watching_ = false;
+    bool seen_ = false;
+    int frames_ = 0;
+    int wait_ = 0;
+    int lines_ = 0;
+};
+
+// design-form-world-parity-0143 phase 4 (hit spacing on a form): after each loss of the form's life, our no-hit bit
+// (NoHit::kOurBit) on the FORM's hurt sensor bodies (its sensors on layer Player, F4) for Frames() caller frames, as
+// Link's own Life gives him a short no-hit after a hit (requester bit 1, F9): a multi-hit attack costs a form what it
+// costs Link. Off at Frames(), at the form's death (never on at a death), when no form is live. Frames(): Link's window as
+// Phase 1's N2 line measured it this session ("link no-hit after a hit: bit 1 held <f> frames"), else kGuessFrames.
+// BUILD GUESS (gated row, owner 12-08 "take the probable answer"): no file names the window's length (F9), so until the
+// session measured it a form uses kGuessFrames; the "form hit:" lines say which one is used, and "form hit spacing:"
+// says whether the form's own Life already holds a no-hit after a loss (then ours only sits on top of the game's).
+class HitSpacing {
+public:
+    static constexpr int kGuessFrames = 20;
+    static constexpr int kMaxFrames = 120;  // (a measured window longer than this is taken as this)
+    // N2's measured frames (seen). True: the window changed.
+    bool Measured(int frames) {
+        if (frames <= 0) return false;
+        const int f = std::min(frames, kMaxFrames);
+        if (measured_ && *measured_ == f) return false;
+        measured_ = f;
+        return true;
+    }
+    int Frames() const { return measured_.value_or(kGuessFrames); }
+    bool FromLink() const { return measured_.has_value(); }
+    // One caller frame of a form: 'lost' its life went down this frame, 'died' FormLife::Died, 'live' a form is on.
+    // True: our bit on its hurt sensors now (the loss frame and the Frames() - 1 after it; a loss inside restarts it).
+    bool Step(bool lost, bool died, bool live) {
+        if (!live || died) {
+            left_ = 0;
+            return false;
+        }
+        if (lost) left_ = Frames();
+        if (left_ <= 0) return false;
+        --left_;
+        return true;
+    }
+    void Reset() { left_ = 0; }  // a new form (the measured window stays for the session)
+
+private:
+    std::optional<int> measured_;
+    int left_ = 0;
 };
 
 // design-form-damage D1 step 3 (design-oncall-0140-2 G1): from the form's death on the caller asks it nothing (no walk,
@@ -1162,6 +1483,8 @@ public:
     std::size_t Count() const { return ours_.size(); }
     const std::vector<std::uint64_t>& Bodies() const { return ours_; }  // (design-fix-492 F1's read-back)
     void Reset() { ours_.clear(); }
+    // Our bit was cleared on this body alone (design-form-world-parity-0143 phase 3: Link's Tgt opened): not ours now.
+    void Forget(std::uint64_t body) { ours_.erase(std::remove(ours_.begin(), ours_.end(), body), ours_.end()); }
 
 private:
     std::vector<std::uint64_t> ours_;

@@ -71,6 +71,8 @@
 #include "coop_emote_game.h"
 #include "coop_pvp_game.h"
 #include "coop_heroes_villains_game.h"
+#include "coop_hv_place_game.h"
+#include "coop_hv_setup_game.h"
 #include "coop_hv_side_game.h"
 #include "coop_hv_spirit_game.h"
 #include "coop_party_wait_game.h"
@@ -1059,6 +1061,7 @@ public:
         CoopTeleport::OnEvent(event, client);  // /teleport (docs/setup.md "Chat commands")
         CoopPvp::OnEvent(event, client);  // PvP (docs/play-online.md "PvP")
         CoopHvSideGame::OnEvent(event, client);  // Heroes vs Villains sides and rounds (docs/heroes-villains.md)
+        CoopHvSetupGame::OnEvent(event, client);  // its setup page: HV_READY, HV_PREFLIGHT, HV_SETUP (design-hv-setup-menu-0144)
         CoopHvGame::OnEvent(event, client);  // Heroes vs Villains possession (step 3)
         CoopPartyWait::OnEvent(event, client);  // wait for the party (docs/party-wait.md)
         CoopLiftPlayerGame::OnEvent(event, client);  // native puppets phase 3 (on unless LICHII_COOP_LIFT_PLAYER=0)
@@ -1292,12 +1295,28 @@ public:
         }
         if (memory && reading) OwnRecordFrame(*memory);
         if (pickups_) {
-            const auto keys = CoopPickups::Since(pickups_given_);
-            for (const std::uint64_t key : keys) {
+            // Row 1180: only a key our game's own 64-bit key list holds (CoopPickups::SplitByList).
+            const auto split = CoopPickups::SplitByList(
+                CoopPickups::Since(pickups_given_), [&](std::uint64_t key) -> std::optional<bool> {
+                    if (!memory) return true;  // no game memory to ask: shared as before
+                    switch (coop::host::GameFlags::key64_known(*memory, key)) {
+                        case coop::host::FlagStore::Known::yes: return true;
+                        case coop::host::FlagStore::Known::no: return false;
+                        case coop::host::FlagStore::Known::not_yet: break;
+                    }
+                    return std::nullopt;
+                });
+            for (const std::uint64_t key : split.share) {
                 session_->share_pickup(coop::protocol::FlagKey::key64_flag(key));
                 LOG_INFO(Core, "coop: flags: one-time pickup {:#x} is shared from now on", key);
             }
-            pickups_given_ += keys.size();
+            for (const std::uint64_t key : split.not_listed) {
+                LOG_INFO(Core,
+                         "coop: flags: one-time pickup {:#x} is not in our game's 64-bit key list ({} records): not "
+                         "shared as a flag; its take goes by the drops channel (row 1180)",
+                         key, coop::host::GameFlags::key64_records(*memory).value_or(0));
+            }
+            pickups_given_ += split.taken;
         }
         // Issue 129 (docs/dungeon.md "Held until the room loads"): a room
         // gimmick's played event, or the Forest Temple corridor, waits while
@@ -1695,6 +1714,12 @@ public:
                 live_requester_.Want(std::move(name), view.scene.value_or(std::string()), CoopEvery::NowUs(),
                                      CoopBossScenes::Director::kJoinUs);
             }
+            // design-boss-door-entry-0142: the boss door's own event, ours alone, with its starter linked.
+            for (auto& [name, starter] : CoopBoss::TakeDoorAsks()) {
+                std::lock_guard lock(live_mutex_);
+                live_requester_.WantOwn(std::move(name), view.scene.value_or(std::string()), CoopEvery::NowUs(),
+                                        CoopBossDoor::kAnswerUs, starter);
+            }
         }
         // review-p11-interactions: a gimmick or story event still waiting in
         // the requester is dropped when we left its scene, when it waited too
@@ -1972,6 +1997,13 @@ public:
                      "own value until the next load, not put back or sent (row 140)",
                      item != nullptr ? item->name : std::string_view("?"), k.hash,
                      coop::host::FlagWatcher::kMaxQuickUndos);
+        }
+        for (const auto& k : session_->take_unknown_keys()) {  // row 1180: refused as unknown, once a session
+            LOG_WARNING(Core,
+                        "coop: flags: write of {} refused: our game's own table has no such flag (a 64-bit key its "
+                        "list never had: another game version or a mod's list); kept, not tried each frame, tried "
+                        "again after the next load (row 1180)",
+                        FlagKeyText(k, nullptr));
         }
         for (const auto& f : session_->take_keeps_failing()) {  // row 140: the key of a write that keeps failing
             const auto* item = f.key.kind == coop::protocol::FlagKeyKind::named ? coop::host::find_item(f.key.hash)
@@ -2546,9 +2578,17 @@ public:
                                                                  .count()));
         // Trial of Courage P0a (coop_rogue_effects_game.h): the dev command's Effect Runner, solo too; returns at once
         // while nothing is armed (LICHII_COOP_ROGUE_DEV=1 and /rogue effect only).
+        std::optional<std::int32_t> rogue_magic_most;  // P1a's magic rows: PlayerStatus.MPMax, read only while armed
+        if (memory && CoopRogueEffectsGame::Active()) {
+            const auto most = coop::host::GameFlagStore(*memory).read(coop::protocol::FlagKey{CoopLifeGauge::kMPMax, 0});
+            if (most && most->kind == coop::protocol::FlagKind::int32) {
+                rogue_magic_most = static_cast<std::int32_t>(most->value);
+            }
+        }
         CoopRogueEffectsGame::Frame(view.game ? base_ : 0, view.scene,
                                     reading && reading->event_running.value_or(false),
-                                    reading && reading->in_menu.value_or(false), 1 + view.others.size(), 0);
+                                    reading && reading->in_menu.value_or(false), 1 + view.others.size(), 0,
+                                    rogue_magic_most);
         // Heroes vs Villains step 3: a Villain in no enemy is a spirit (after the forms: its fairy's SetOurs wins).
         CoopHvSpiritGame::Frame(system, view.game ? base_ : 0, view.scene, view.position, view.age,
                                 view.game && reading && !reading->event_running.value_or(false) &&
@@ -2641,6 +2681,18 @@ public:
                         reading && reading->event_running.value_or(false), boss_shut_in,
                         world, report.server_now_us, reading && reading->in_menu.value_or(false));
         CoopFrameTop::Here("boss");  // fix-283: the part that just ran (coop_frame_top.h)
+        // Heroes vs Villains setup Phase 2 (coop_hv_place.h): a started setup's place, asked of the map change here
+        // (CoopTeleport::Frame below carries it out), and this save's entered dungeons for the host's Place row.
+        {
+            const CoopHvPlaceGame::ReadUInt read_uint = [&memory](std::uint32_t h) -> std::optional<std::uint32_t> {
+                if (!memory) return std::nullopt;
+                return coop::host::GameFlags(*memory).get_uint(h);
+            };
+            CoopHvPlaceGame::Frame(reading, memory ? &read_uint : nullptr, SteadyMs());
+            for (auto& line : CoopHvPlaceGame::TakeLines()) {
+                chat_.Add(std::move(line), true);
+            }
+        }
         // /teleport <player> (docs/setup.md "Chat commands"), after the boss
         // rooms: it reads whether our boss fight runs.
         CoopTeleport::Frame(system, view.game ? base_ : 0, reading, report.connected ? session_.get() : nullptr,
@@ -2677,6 +2729,9 @@ public:
             chat_.Add(std::move(line), true);
         }
         for (auto& line : CoopHvSideGame::TakeLines()) {
+            chat_.Add(std::move(line), true);
+        }
+        for (auto& line : CoopHvSetupGame::TakeLines()) {
             chat_.Add(std::move(line), true);
         }
         for (auto& line : CoopHvSpiritGame::TakeLines()) {  // (the spirit's buttons line)
@@ -2744,8 +2799,11 @@ public:
         for (auto& line : CoopModShare::TakeLines()) {
             chat_.Add(std::move(line), true);
         }
-        // No puppet pack (Longshot module only): said once, when another player is first shown.
-        for (auto& line : CoopPackNotice::TakeLines(!view.others.empty())) {
+        // No puppet pack (Longshot module only): said once, when another player is first shown: the stand-in line
+        // when the game's own pause Link shows them, names only when even that failed (design-no-pack-visible-players).
+        const auto standin = CoopPuppet::StandInNotice();
+        for (auto& line : CoopPackNotice::TakeLines(
+                 !view.others.empty(), CoopPackNotice::Bodies{standin.made, standin.names_only, standin.off})) {
             chat_.Add(std::move(line), true);
         }
         // The co-op name was this PC's user or PC name and is now a random one (coop_name_privacy.h): said once.
@@ -2858,6 +2916,9 @@ public:
         }
         if (CoopHvSideGame::OnChat(text, *session_)) {
             return true;  // /side and /round: the same (docs/heroes-villains.md)
+        }
+        if (CoopHvSetupGame::OnChat(text, *session_)) {
+            return true;  // /hv start, /hv stop: the setup page's Start (design-hv-setup-menu-0144)
         }
         if (CoopPartyWait::OnChat(text, *session_)) {
             return true;  // /wait: the same (docs/party-wait.md)

@@ -203,6 +203,15 @@ inline constexpr std::string_view kNaviActor = "Npc_Navi";
 // stops while she is out; about 1/4 of one send in ~4 at kSendHz).
 inline constexpr std::uint64_t kNaviMinGapMs = 250;
 inline constexpr std::size_t kNaviSlotDiv = 4;
+// fix-form-puppet-mirror-0144: our live form's body (SourceKind::form) picks first in each send, outside the held
+// pieces' turn, in kFormBodyQuarters / 4 of what the whole bones leave. Link is hidden in a form (the other games park
+// his copy and draw the form copy), so the pieces' half left the form's body capped (an Iron Knuckle, 237 bones, at
+// ~1968 B of a 3960 B send with 1165 B unused; at 3 players every kind over ~90 bones) while bones nobody draws went
+// every send: held, then jumping limbs. Link's moving bones keep the rest (a game that shows Link instead - no copy in
+// its pack, an older game - and his track stays fresh for the swap back). Epona and hook copies keep the pieces' half.
+inline constexpr std::size_t kFormBodyQuarters = 3;
+// The form body's sender line and each copy's evenness line: at most one per this (per copy).
+inline constexpr std::uint64_t kFormProofMs = 10000;
 std::uint32_t NaviSkeletonId(std::uint32_t bone_count);
 // Our own Navi (kNaviActor) while she is out, as OnCalcFrame last found her; 0 none (put away, no Link, a load).
 // Any thread. Her ELink user's effects go to the others as LINK_EFFECT piece kLinkEffectNavi (coop_objects.cpp).
@@ -380,15 +389,28 @@ public:
                                                const std::vector<std::uint16_t>& going = {});
     // How far `now` is from `then`, in packed units; a part come or gone is far.
     static int Change(const coop::protocol::PoseBone& then, const coop::protocol::PoseBone& now);
+    // fix-form-puppet-mirror-0144 (proof line): of the last Pick, the bones that wanted to go for a change (moved past
+    // kBoneStep, or never sent) and how many of those did not fit its bytes.
+    std::size_t LastChanged() const { return last_changed_; }
+    std::size_t LastLeftOut() const { return last_left_out_; }
+    // fix-form-puppet-mirror-0144: lean picks (our form's body, read whole each frame by ReadPiece, 20 B a bone): a
+    // picked bone leaves out its translation and scale when each equals the value last sent for it (the receiver's
+    // Track::Fill keeps the last of each part), so the share carries the body's rotations (8 B a bone); a bone goes
+    // whole again once its last whole send is refresh_ms old, kRefreshBones a pick, oldest first (a lost pose leaves
+    // a part stale for about a body's bones / kRefreshBones sends at most).
+    void SetLean(bool lean) { lean_ = lean; }
 
 private:
     struct Sent {
         coop::protocol::PoseBone bone;
         std::uint64_t ms = 0;
+        std::uint64_t whole_ms = 0;  // lean: its last send with every part
     };
     std::uint64_t refresh_ms_;
+    bool lean_ = false;
     std::uint32_t skeleton_ = 0;
     std::map<std::uint16_t, Sent> sent_;
+    std::size_t last_changed_ = 0, last_left_out_ = 0;
 };
 
 // The local player's actor, as coop::host::PlayerReader finds it; 0 none.

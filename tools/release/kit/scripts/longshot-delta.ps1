@@ -10,6 +10,11 @@
 #       Downloaded (bytes). Throws when not even the full file could be had; nothing old is replaced before the new
 #       program is whole and checked.
 #
+# Row bs-14 (design-build-seconds-0144 3.12): the program Squadala itself put in OutDir before (an earlier release's,
+# and <program>.previous: the one a game was last built with) is tried first: the list carries deltas from the last 2
+# released Squadala programs (base squadala-<version>), found by that program's released SHA-256. A missing or failed
+# one goes on to the player's Longshot's delta, then the whole file: today's path, so nothing is lost.
+#
 # The player's Longshot is only read: its program's bytes, as released (a fetched Windows program was made windowed:
 # PE subsystem 2; Longshot's release crate install.rs as_released turns it back to 3 before comparing), go to a temporary
 # file of ours. The delta is decoded with the kit's own zstd.exe and `-d --long=31` (a --long=31 delta is refused
@@ -66,6 +71,51 @@ function Find-SquadalaDelta($Manifest, [string]$Platform, [string]$BaseSha256) {
     return $null
 }
 
+# (bs-14) The program Squadala installed before at $Path as a delta base: { Delta; Bytes (as released) } when the
+# list has a delta from its released bytes (as they are, or a windowed Windows program turned back), else $null.
+function Find-SquadalaOwnBase($Manifest, [string]$Platform, [string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+    try { $b = [System.IO.File]::ReadAllBytes($Path) } catch { return $null }
+    $d = Find-SquadalaDelta $Manifest $Platform (Get-SquadalaBytesSha256 $b)
+    if (-not $d -and $Platform -eq 'windows-x64') {
+        try { $was = Set-SquadalaPeSubsystem $b 3 } catch { return $null }
+        if ($was -eq 2) { $d = Find-SquadalaDelta $Manifest $Platform (Get-SquadalaBytesSha256 $b) }
+    }
+    if (-not $d) { return $null }
+    return [pscustomobject]@{ Delta = $d; Bytes = $b }
+}
+
+# What a delta's base is called to the player: 'your Squadala 0.14.3' or 'your Longshot v4.1.0'.
+function Get-SquadalaBaseWords([string]$Base) {
+    if ($Base -like 'squadala-*') { return "your Squadala $($Base.Substring(9))" }
+    return "your Longshot $Base"
+}
+
+# One delta tried: its file downloaded, decoded with the kit's zstd on $Released (the base's bytes as released) into
+# $Made and checked against the full file's SHA-256. Returns { Why ('' when $Made is the released file); Downloaded }.
+function Invoke-SquadalaDelta($Manifest, $Delta, [byte[]]$Released, [string]$Stage, [string]$Made, [string]$Zstd, [string]$Sha256, [scriptblock]$Download) {
+    $r = [pscustomobject]@{ Why = ''; Downloaded = [long]0 }
+    $baseFile = Join-Path $Stage 'base'
+    $dfile = Join-Path $Stage $Delta.name
+    try {
+        [System.IO.File]::WriteAllBytes($baseFile, $Released)
+        $r.Why = & $Download ($Manifest.url + $Delta.name) $dfile $Delta.sha256
+        if (-not $r.Why) {
+            $r.Downloaded = [long]$Delta.size
+            $out = & $Zstd @($Manifest.decode) '-q' '-f' "--patch-from=$baseFile" $dfile '-o' $Made 2>&1
+            if ($LASTEXITCODE -ne 0) {
+                $r.Why = "zstd could not apply it ($(($out | Out-String).Trim()))"
+            } elseif ((Get-FileHash -LiteralPath $Made -Algorithm SHA256).Hash.ToLowerInvariant() -ne $Sha256) {
+                $r.Why = 'the result is not the released file (SHA-256 differs)'
+            }
+        }
+    } finally {
+        Remove-Item -LiteralPath $baseFile, $dfile -Force -ErrorAction SilentlyContinue
+    }
+    if ($r.Why) { Remove-Item -LiteralPath $Made -Force -ErrorAction SilentlyContinue }
+    return $r
+}
+
 function Format-SquadalaSize([long]$Bytes) {
     if ($Bytes -ge 1MB) { return ('{0:N0} MB' -f [Math]::Ceiling($Bytes / 1MB)) }
     return ('{0:N0} KB' -f [Math]::Ceiling($Bytes / 1KB))
@@ -105,31 +155,33 @@ function Install-SquadalaBuilder {
     try {
         $made = Join-Path $stage $full.name
         $said = $false
+        # (bs-14) the program Squadala installed before, then the one a game was last built with: the smallest delta
+        foreach ($own in @($program, "$program.previous")) {
+            if ($result.Via -eq 'delta') { break }
+            $ob = Find-SquadalaOwnBase $Manifest $Platform $own
+            if (-not $ob) { continue }
+            & $Say "Downloading the Squadala builder: $(Format-SquadalaSize $ob.Delta.size) (made from $(Get-SquadalaBaseWords $ob.Delta.base); the whole file would be $(Format-SquadalaSize $full.size))."
+            $t = Invoke-SquadalaDelta $Manifest $ob.Delta $ob.Bytes $stage $made $Zstd $full.sha256 $Download
+            $result.Downloaded += $t.Downloaded
+            if ($t.Why) { & $Say "The small download did not work ($($t.Why))." }
+            else { $result.Via = 'delta'; $result.BaseTag = [string]$ob.Delta.base }
+            $ob = $null
+        }
         $delta = Find-SquadalaDelta $Manifest $Platform $BaseSha256
-        if ($delta -and $Base -and (Test-Path -LiteralPath $Base)) {
+        if ($result.Via -eq 'delta') {
+            # (made from the program Squadala had: the player's Longshot is not read)
+        } elseif ($delta -and $Base -and (Test-Path -LiteralPath $Base)) {
             $why = ''
             $released = Get-SquadalaReleasedBytes $Base $BaseSha256
             if (-not $released) {
                 $why = "your Longshot's program is not the $($delta.base) release file (changed since it was installed)"
             } else {
                 & $Say "Downloading the Squadala builder: $(Format-SquadalaSize $delta.size) (made from your Longshot $($delta.base); the whole file would be $(Format-SquadalaSize $full.size))."
-                $baseFile = Join-Path $stage 'base'
-                [System.IO.File]::WriteAllBytes($baseFile, $released)
+                $t = Invoke-SquadalaDelta $Manifest $delta $released $stage $made $Zstd $full.sha256 $Download
                 $released = $null
-                $dfile = Join-Path $stage $delta.name
-                $why = & $Download ($Manifest.url + $delta.name) $dfile $delta.sha256
-                if (-not $why) {
-                    $result.Downloaded += $delta.size
-                    $out = & $Zstd @($Manifest.decode) '-q' '-f' "--patch-from=$baseFile" $dfile '-o' $made 2>&1
-                    if ($LASTEXITCODE -ne 0) {
-                        $why = "zstd could not apply it ($(($out | Out-String).Trim()))"
-                    } elseif ((Get-FileHash -LiteralPath $made -Algorithm SHA256).Hash.ToLowerInvariant() -ne $full.sha256) {
-                        $why = 'the result is not the released file (SHA-256 differs)'
-                    } else {
-                        $result.Via = 'delta'; $result.BaseTag = $delta.base
-                    }
-                }
-                Remove-Item -LiteralPath $baseFile, $dfile -Force -ErrorAction SilentlyContinue
+                $result.Downloaded += $t.Downloaded
+                $why = $t.Why
+                if (-not $why) { $result.Via = 'delta'; $result.BaseTag = $delta.base }
             }
             if ($result.Via -ne 'delta') {
                 $said = $true
