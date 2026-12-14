@@ -41,6 +41,7 @@
 #include <array>
 #include <atomic>
 #include <cstddef>
+#include <functional>
 #include <cstdint>
 #include <deque>
 #include <map>
@@ -514,6 +515,9 @@ struct Counts {
     std::uint64_t drift_fixes = 0;    // a copy's brain verb put back after it differed for long
     std::uint64_t minions_stopped = 0; // a copy boss's own minion not made (the owner's comes)
     std::uint64_t copy_own_run = 0;   // a copy's own change run (our event, its death, a rally sent back)
+    // fix-enemy-group-glitch-0144: entries an event in our game left running (its gate refused their pause): no own
+    // time for a copy, an owner's changes still sent. Once per entry and event.
+    std::uint64_t event_left_running = 0;
     // design-150-darklink-mirror-0141: a mirror copy's (Dark Link's) own brain and action changes run (it mirrors
     // our Link), the owner's states it dropped, our hits on it that took life (sent whole to the owner), and its
     // owner changes (the reasons are on the server's line).
@@ -733,9 +737,17 @@ public:
 
     // Our game runs an event now (the boss glue, every frame; the player
     // reader's event flag). Copies then run their own changes; the owner keeps
-    // none of its event's.
+    // none of its event's. Every entry is held by it (tests, the emulator's build).
     void SetEvent(bool running);
-    // design-pause-run-v2 phase 3: the boss and boss-part actors the table knows now (for BossEventHolds).
+    // fix-enemy-group-glitch-0144: the same, per actor. `keeps_running(actor)`: the event run's gate refused that
+    // actor's pause (CoopEventRefused: the host's World runs option), so the game runs it on through the event: a copy
+    // stays on its owner's changes (no own time, no ease back after), an owner goes on sending its own. Only the
+    // others are held. Before, one held actor held them all (BossEventHolds: every enemy of a big fight ran its own AI
+    // in any event, another player's door too, for the event and kAfterEventSteps after it, then was eased back; and
+    // every owner stopped sending, so the other screens' copies stood). A copy's own time starts kEventSettleSteps
+    // into the event (a refusal the walk makes a frame late keeps it on its owner's; its skipped asks are made late).
+    void SetEvent(bool running, const std::function<bool(std::uint64_t actor)>& keeps_running);
+    // design-pause-run-v2 phase 3: the boss and boss-part actors the table knows now.
     std::vector<std::uint64_t> Actors() const;
     // bsc-watch (design-boss-sync-complete phase 1): each copy's brain verb as its last step read it and its owner's
     // latest (only copies with both). Read only.
@@ -947,6 +959,9 @@ public:
     // A copy's own changes skipped up to this many steps before an event or
     // its own hit was seen are made then (about 0.2 s).
     static constexpr std::uint64_t kLookBackSteps = 12;
+    // fix-enemy-group-glitch-0144: steps into an event before a copy the game did not leave running takes its own
+    // time (SetEvent with keeps_running; below kLookBackSteps, so its asks skipped meanwhile are made late).
+    static constexpr std::uint64_t kEventSettleSteps = 2;
     // Steps a copy runs its own answer to a rally ball sent back to it (NoteOwnRally, about 2 s: the volley or the
     // knockdown's start; the knockdown's DAMAGE of 0 hands the boss to us meanwhile).
     static constexpr std::uint64_t kReactSteps = 120;
@@ -1095,6 +1110,10 @@ private:
         // Dodongo-roll-0131: until when its own time is our event's (kAfterEventSteps after it ended); a hit's
         // reaction or a start is not (CopyInOwnEvent).
         std::uint64_t event_until = 0;
+        // fix-enemy-group-glitch-0144: our event holds this actor now (SetEvent): the event's own changes are its,
+        // not the fight's. False for an actor the event leaves running (keeps_running) and with no event.
+        bool event_held = false;
+        bool left_running_counted = false;  // (Counts::event_left_running, once per event)
         std::uint64_t seen_since = 0;   // the step it was first seen in our walk
         bool held = false;
         bool held_noted = false;  // enemy-sync phase 2: 'held from the owner's first state' said (once per copy)
@@ -1281,7 +1300,9 @@ private:
     // it, so a copy that lived through our entry's absence never holds a higher seq of us. Never cleared (not by
     // EndSession, a new game or Reset): a seq that only rises is harmless.
     std::uint32_t seq_high_ = 0;
-    bool event_ = false;           // our game runs an event (SetEvent)
+    bool event_ = false;           // our game runs an event (SetEvent); each entry's own: Entry::event_held
+    std::uint64_t event_since_ = 0;  // the step the event began (kEventSettleSteps)
+    bool event_all_ = true;          // the last SetEvent held every entry (no keeps_running)
     std::vector<std::string> dying_;  // the bodies whose death has begun (SetDying)
     bool Dying(std::string_view name) const;
     std::vector<std::string> not_begun_;  // the bodies whose fight has not begun here (SetNotBegun)
