@@ -4099,9 +4099,10 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         except (form_swap_ui.FormSwapError, ui_pack.UiPackError, sarc.SarcError, OSError, ValueError, KeyError,
                 IndexError, struct.error) as e:
             log(f"co-op's form swap screen: left out ({e}); D-pad Down keeps the hold toggle")
-    # Trial of Courage P0 (rogue_ui.py, design-rogue-levelup): the pick screen CoopRoguePick_00, a row with no
-    # LifetimeGroup (the game never makes it; the module makes it per pick, so with the mode off it costs no screen
-    # heap). Left out on any trouble: the module finds no screen and the dev trigger says so.
+    # Trial of Courage P0 + P2 (rogue_ui.py, design-rogue-levelup): the pick screen CoopRoguePick_00, the run HUD
+    # CoopRogueHud_00 and the result card CoopRogueResult_00, rows with no LifetimeGroup (the game never makes them; the
+    # module makes them for a run, so with the mode off they cost no screen heap). Left out on any trouble (the HUD and
+    # the result each on their own): the module finds no screen and says so.
     if pause_tab:
         try:
             pause_files += rogue_ui.build(romfs, out_romfs, dicts, table,
@@ -4109,7 +4110,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
                                           log, run=ui_run)
         except (rogue_ui.RogueUiError, ui_pack.UiPackError, sarc.SarcError, OSError, ValueError, KeyError,
                 IndexError, struct.error) as e:
-            log(f"Trial of Courage's pick screen: left out ({e})")
+            log(f"Trial of Courage's screens: left out ({e})")
     # Row 342 P-ICONS (form_icons.py): each made form's picture, UI/Tex/Icon/<form actor>.bntx.zs, drawn from its
     # compendium actor in the player's own romfs (only with the swap screen: its slots are where they show). A kind
     # that cannot be drawn has none and its slot shows its name only.
