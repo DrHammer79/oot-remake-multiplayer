@@ -1943,7 +1943,7 @@ if (-not $NoRun) {
         $logTop = Get-KitRunTop
         $logAt = if (Test-Path -LiteralPath (Join-Path $logTop "$KitHomeName\hookshot\logs") -PathType Container) { Join-Path $logTop $KitHomeName }
                  elseif (Test-Path -LiteralPath (Join-Path $logTop 'hookshot') -PathType Container) { $logTop } else { Get-KitHomeDir $logTop }
-        $fallback = if ((Test-KitFolder $logTop) -or (Test-KitUnfinished $logTop)) { '' } elseif ($Kit) { $Kit } else { '' }
+        $fallback = if ((Test-KitFolder $logTop) -or (Test-KitUnfinished $logTop)) { '' } elseif ($Kit) { [System.IO.Path]::GetFullPath($Kit).TrimEnd('\') } else { '' }
         [void](Start-KitUpdateLog $logAt $fallback)
     }
     try {
