@@ -3424,10 +3424,28 @@ function Get-KitCharacterSelectFileHash([string]$Manifest, [string]$Mod, [string
     foreach ($root in $roots) {
         $file = Join-Path (Join-Path (Join-Path $root $Mod) 'romfs') $Rel
         if (Test-Path -LiteralPath $file -PathType Leaf) {
-            return (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+            return (Get-FileHash -LiteralPath (Get-KitModOwnFile $root $Mod $Rel $file) -Algorithm SHA256).Hash.ToLowerInvariant()
         }
     }
     return ''
+}
+
+# fix-puppet-voices-0144: the mod's file as it shipped it. merge_tables.py merges the puppet pack's sound lists into
+# Character Select's BarslistPack (merge_barslist) and keeps his own in <mod>\_coop-archives\<rel>, with a stamp
+# (<rel>.txt) whose out/prev line ends with the written file's length and hash (merge_tables mod_original). Hashing the
+# merged file would make the pack again at every start; the kept copy counts while the stamp's length is the file's.
+function Get-KitModOwnFile([string]$Root, [string]$Mod, [string]$Rel, [string]$File) {
+    try {
+        $kept = Join-Path (Join-Path (Join-Path $Root $Mod) '_coop-archives') $Rel
+        $stamp = "$kept.txt"
+        if ((Test-Path -LiteralPath $kept -PathType Leaf) -and (Test-Path -LiteralPath $stamp -PathType Leaf)) {
+            $len = (Get-Item -LiteralPath $File).Length
+            foreach ($line in [System.IO.File]::ReadAllLines($stamp)) {
+                if (($line.StartsWith('out ') -or $line.StartsWith('prev ')) -and $line -match " $len [0-9a-f]+$") { return $kept }
+            }
+        }
+    } catch { }
+    return $File
 }
 
 # What a pack's coop_puppet.json records of its characters, in Get-KitCharacterSelectSeen's form ('' for none).
