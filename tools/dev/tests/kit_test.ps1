@@ -93,7 +93,11 @@ try {
     [IO.File]::WriteAllBytes((Join-Path $mc 'coop_server'), (Slot 'v1.0.0-1-gabd'))
     $sums = foreach ($n in 'hookshot_coop.so', 'coop_server') { (Get-FileHash -Algorithm SHA256 (Join-Path $mc $n)).Hash.ToLowerInvariant() + '  ' + $n }
     [IO.File]::WriteAllText((Join-Path $mc 'SHA256SUMS'), ($sums -join [char]10) + [char]10)
-    [IO.File]::WriteAllText((Join-Path $mc 'SOURCE.txt'), 'built in WSL test' + [char]10)
+    [IO.File]::WriteAllText((Join-Path $mc 'SOURCE.txt'), 'built in WSL test' + [char]10 + 'recipe 0000' + [char]10)
+    $r = Run-Kit @('-Candidate', $a, '-Ninja', $nOk, '-Gh', $ghOwn, '-WhatIf')
+    Check 'a module built in WSL by another make_kit_linux_module.sh is not taken' ($r.code -eq 0 -and $r.out -match 'artifact of run 7 ' -and $r.out -notmatch 'kept for code tree') $r.out
+    $modShSha = (Get-FileHash -Algorithm SHA256 (Join-Path (Split-Path -Parent $kit) '..\release\make_kit_linux_module.sh')).Hash.ToLowerInvariant()
+    [IO.File]::WriteAllText((Join-Path $mc 'SOURCE.txt'), 'built in WSL test' + [char]10 + 'recipe ' + $modShSha + [char]10)
     $r = Run-Kit @('-Candidate', $a, '-Ninja', $nOk, '-Gh', $ghOwn, '-WhatIf')
     Check 'a module kept for the code tree is taken before the artifact' ($r.code -eq 0 -and $r.out -match 'linux:   kept for code tree') $r.out
     $r = Run-Kit @('-Candidate', $a, '-Ninja', $nOk, '-Gh', $ghOwn, '-WhatIf', '-NoCache')
