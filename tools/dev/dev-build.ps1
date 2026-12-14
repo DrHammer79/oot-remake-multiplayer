@@ -142,8 +142,8 @@ try {
     # ---------- linker stamp: a build dir that changes linker configures again (link keeps the old stamp text) ----------
     $cacheLinker = (@(Get-Content -LiteralPath (Join-Path $BuildDir 'CMakeCache.txt') -ErrorAction SilentlyContinue) -match '^CMAKE_LINKER:' | Select-Object -First 1)
     $linkerArg = @()
-    if ($Linker -eq 'lld') { $linkerArg = @("-DCMAKE_LINKER=$($lld -replace '\\', '/')") }
-    elseif ($cacheLinker -match 'lld-link') { $linkerArg = @("-DCMAKE_LINKER=$((Join-Path $env:VCToolsInstallDir 'bin\Hostx64\x64\link.exe') -replace '\\', '/')") }
+    if ($Linker -eq 'lld') { $linkerArg = @("-DCMAKE_LINKER:FILEPATH=$($lld -replace '\\', '/')") }
+    elseif ($cacheLinker -match 'lld-link') { $linkerArg = @("-DCMAKE_LINKER:FILEPATH=$((Join-Path $env:VCToolsInstallDir 'bin\Hostx64\x64\link.exe') -replace '\\', '/')") }
     $needCfg = $Reconfigure -or $depsChanged -or -not (Test-Path (Join-Path $BuildDir 'build.ninja')) -or
         (($Linker -eq 'lld') -ne [bool]($cacheLinker -match 'lld-link'))
 
