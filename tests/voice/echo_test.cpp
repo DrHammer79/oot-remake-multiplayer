@@ -552,15 +552,30 @@ TEST_CASE("echo cancel: cost per frame") {
   make_mic(f, 91);
   Drive d;
   d.burst = 12 * kSamplesPerFrame;  // a game hitch: 12 frames in one call
+  // The bars are the canceller's own cost, not the scheduler's: the canceller is deterministic, so the
+  // same input is run kRuns times and each burst counts at its fastest run. A slow frame of the code
+  // (an allocation, a plan built, a costly window) is slow in every run at the same burst and still
+  // fails; a burst that only lost the CPU to another process (a loaded machine, ctest -j) does not.
+  constexpr int kRuns = 5;
   const Result r = run(f, d);
-  std::vector<double> bursts;
-  for (double us : r.burst_us) bursts.push_back(us);
+  std::vector<double> bursts = r.burst_us;
+  double raw_max = 0;
+  for (double us : bursts) raw_max = std::max(raw_max, us);
+  for (int k = 1; k < kRuns; ++k) {
+    const Result again = run(f, d);
+    REQUIRE(again.burst_us.size() == bursts.size());
+    for (std::size_t i = 0; i < bursts.size(); ++i) {
+      raw_max = std::max(raw_max, again.burst_us[i]);
+      bursts[i] = std::min(bursts[i], again.burst_us[i]);
+    }
+  }
   const double locked_median = median(r.frame_us);
   double locked_max = 0;
   for (double us : r.frame_us) locked_max = std::max(locked_max, us);
   const double burst_max = bursts.empty() ? 0 : *std::max_element(bursts.begin(), bursts.end());
   MESSAGE("cost: LOCKED median " << locked_median << " us, max " << locked_max << " us; SEARCHING median "
-                                 << median(r.search_us) << " us; 12-frame burst max " << burst_max << " us");
+                                 << median(r.search_us) << " us; 12-frame burst max " << burst_max << " us (fastest of " << kRuns
+                                 << " runs; slowest seen " << raw_max << " us)");
   CHECK(r.frame_us.size() > 100);
 #if defined(NDEBUG) && !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__) && !defined(COOP_SANITIZED)
 #if defined(__has_feature)
