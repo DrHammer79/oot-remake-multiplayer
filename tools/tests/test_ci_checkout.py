@@ -143,6 +143,19 @@ class CheckoutTest(unittest.TestCase):
         r = self.run_checkout(c2)
         self.assertNotIn(r.returncode, (0, 3), r.stdout + r.stderr)
 
+    def test_github_down_branch_name_fails(self):
+        git(self.mirror, "config", "remote.origin.url", p(self.tmp / "gone"))
+        r = self.run_checkout("dev")   # the mirror's dev may be old: never guessed
+        self.assertNotIn(r.returncode, (0, 3), r.stdout + r.stderr)
+
+    def test_shallow_workspace_is_rebuilt(self):
+        self.assertEqual(self.run_checkout(self.c1).returncode, 0)
+        (self.ws / ".git" / "shallow").write_text(self.c1 + "\n")
+        r = self.run_checkout(self.c1)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assert_at(self.c1)
+        self.assertFalse((self.ws / ".git" / "shallow").exists())
+
     def test_sha_on_no_branch_is_fetched_by_id(self):
         c2 = self.commit_up("two\n")
         git(self.up, "reset", "-q", "--hard", self.c1)   # c2 on no branch upstream, still fetchable by id

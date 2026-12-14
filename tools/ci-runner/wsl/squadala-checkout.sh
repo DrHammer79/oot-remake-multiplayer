@@ -40,7 +40,11 @@ is_sha() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
         flock -w 900 9 || { echo "squadala-checkout: mirror lock wait over 900 s"; exit 1; }
     fi
     # GitHub out of reach: a commit the mirror already holds still checks out (branch refs may be a little old)
-    update || echo "squadala-checkout: mirror fetch from GitHub failed 3 times; using the mirror as it is"
+    # a branch or tag name must not: the mirror's ref could be an older commit, so that falls back to GitHub
+    if ! update; then
+        is_sha "$want" || { echo "squadala-checkout: mirror fetch failed; '$want' could be stale in the mirror"; exit 1; }
+        echo "squadala-checkout: mirror fetch from GitHub failed 3 times; using the mirror as it is"
+    fi
     if ! git -C "$M" rev-parse -q --verify "$want^{commit}" >/dev/null; then
         is_sha "$want" && fetch_sha "$want" || true
     fi
@@ -52,7 +56,8 @@ t1=$SECONDS
 # 2. The workspace: a repository whose objects are the mirror's. Anything else in it (an earlier actions/checkout
 #    clone, a stray file) is removed first, as actions/checkout's clean does.
 cd "$WS"
-if ! grep -qxF "$M/objects" .git/objects/info/alternates 2>/dev/null; then
+# (a fallback actions/checkout with depth 1 in this workspace leaves it shallow: history would stay cut off)
+if [ -f .git/shallow ] || ! grep -qxF "$M/objects" .git/objects/info/alternates 2>/dev/null; then
     find . -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
     git init -q .
     echo "$M/objects" > .git/objects/info/alternates
@@ -64,4 +69,6 @@ git remote add origin "$url"
 git fetch -q --prune --no-tags "$M" '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*'
 git checkout -q --force --detach "$sha"
 git clean -ffdxq
+[ "$(git rev-parse HEAD)" = "$sha" ] && { ! is_sha "$want" || [ "$sha" = "$want" ]; } \
+    || { echo "squadala-checkout: HEAD is not $want"; exit 1; }
 echo "squadala-checkout: $sha from the mirror (update $((t1 - t0)) s, checkout $((SECONDS - t1)) s)"
