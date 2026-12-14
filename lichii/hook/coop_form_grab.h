@@ -98,26 +98,32 @@ public:
     // The messages to send this frame (an off before an on when one holder follows another in one frame). `why` is
     // the end said with an off.
     std::vector<coop::protocol::GrabState> Tick(std::optional<Hold> now, coop::protocol::GrabEnd why, std::uint64_t now_ms) {
-        std::vector<coop::protocol::GrabState> out;
+        // Each path builds its whole list at once (one allocation of the exact size): an off/on pair grown by two
+        // push_backs trips gcc 13's -Wstringop-overflow false positive ("writing 1 byte into a region of size 0" in
+        // _M_realloc_insert after the first push_back, gcc PR 107852 family; CI Build full linux gcc -Werror).
+        using coop::protocol::GrabEnd;
+        using coop::protocol::GrabState;
         if (now && now->epoch == 0) {
             now.reset();  // (a Foe copy with no epoch: nothing to name)
         }
         if (now != cur_) {
+            std::optional<GrabState> off;
             if (cur_) {
-                out.push_back(Make(*cur_, ++seq_, false, why == coop::protocol::GrabEnd::none ? coop::protocol::GrabEnd::released : why));
+                off = Make(*cur_, ++seq_, false, why == GrabEnd::none ? GrabEnd::released : why);
             }
             cur_ = now;
-            if (cur_) {
-                out.push_back(Make(*cur_, ++seq_, true, coop::protocol::GrabEnd::none));
-                sent_ms_ = now_ms;
+            if (!cur_) {
+                return off ? std::vector<GrabState>{*off} : std::vector<GrabState>{};
             }
-            return out;
+            const GrabState on = Make(*cur_, ++seq_, true, GrabEnd::none);
+            sent_ms_ = now_ms;
+            return off ? std::vector<GrabState>{*off, on} : std::vector<GrabState>{on};
         }
         if (cur_ && now_ms - sent_ms_ >= coop::protocol::kGrabRepeatMs) {
-            out.push_back(Make(*cur_, seq_, true, coop::protocol::GrabEnd::none));  // (a repeat: the same seq)
             sent_ms_ = now_ms;
+            return {Make(*cur_, seq_, true, GrabEnd::none)};  // (a repeat: the same seq)
         }
-        return out;
+        return {};
     }
     std::optional<Hold> Current() const { return cur_; }
     // Our side stopped (forms off, no game): the hold is dropped unsaid (the others' 1.5 s silence ends it); the seq
