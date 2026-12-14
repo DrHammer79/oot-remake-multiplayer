@@ -581,6 +581,14 @@ if(coop_tests_shared_names)
   add_dependencies(coop_tests_code hookshot_coop)
 endif()
 coop_tests_copy_props(coop_tests_code)
+# A static library's LINK_LIBRARIES set by hand do not reach the programs that link it: give them as its interface
+# (link only), so GNU ld sees coop_host, coop_server_lib, coop_voice ... AFTER the archive that needs them.
+get_target_property(coop_tests_link_libs coop_tests LINK_LIBRARIES)
+if(coop_tests_link_libs)
+  foreach(lib IN LISTS coop_tests_link_libs)
+    set_property(TARGET coop_tests_code APPEND PROPERTY INTERFACE_LINK_LIBRARIES "$<LINK_ONLY:${lib}>")
+  endforeach()
+endif()
 
 set(coop_tests_main "${CMAKE_CURRENT_SOURCE_DIR}/main.cpp")
 foreach(area IN ITEMS protocol host hook)
