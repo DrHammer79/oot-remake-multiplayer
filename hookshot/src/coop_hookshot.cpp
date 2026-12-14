@@ -99,6 +99,7 @@
 #include "coop_heroes_villains_game.h"
 #include "coop_hv_side_game.h"
 #include "coop_hv_spirit_game.h"
+#include "coop_rogue_levels.h"
 #include "coop_rogue_module.h"
 #include "coop_rogue_pick_ui.h"
 #include "coop_horse_hit.h"
@@ -2487,7 +2488,12 @@ void NativeStep(void* ctx) {
                   now);
         for (const auto& l : swap.TakeLines()) LOG_INFO(Core, "coop: {}", l);
     }
-    if (CoopRoguePickUi::DevOn()) {   // Trial of Courage P0: the pick screen (LICHII_COOP_ROGUE_DEV=1 only)
+    // Trial of Courage P1 (coop_rogue_levels.h): a run's level-ups and their pick screen; no run: returns at once.
+    if (CoopRogueLevels::Step(game, now, CoopRuntime::MainBuildHex(), !CoopSave::SessionLive())) {
+        static CoopOffFrame::Slot rogue_levels_heap_read;   // (made or unloaded: its screen heap line now, off the frame)
+        rogue_levels_heap_read.Start([] { UiHeapLog(false); });
+    }
+    if (CoopRoguePickUi::DevOn() && !CoopRogueLevels::Busy()) {   // P0: the dev pick (LICHII_COOP_ROGUE_DEV=1), no run on
         if (CoopRoguePickUi::Step(game, now, CoopRuntime::MainBuildHex(), !CoopSave::SessionLive())) {
             static CoopOffFrame::Slot rogue_heap_read;   // (made or unloaded: its screen heap line now, off the frame)
             rogue_heap_read.Start([] { UiHeapLog(false); });
@@ -4234,12 +4240,16 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
         // game's hit gives (the life table) was scaled where that hit was dealt.
         // Trial of Courage P0a (coop_rogue_effects_game.h): after it, a hit of the Effect Runner's own bomb (the
         // record's attacker) takes the row's percent on an enemy and is dropped on our Link; one load while unarmed.
-        const std::int32_t own = CoopRogueEffectsGame::LifeStep(
+        // P1 (coop_rogue_levels.h): while my pick of a run is open, an enemy's hit on our Link is 0; one load otherwise.
+        const std::int32_t own = CoopRogueLevels::Shield(
             a,
-            CoopDifficulty::TheKinds().Step(
-                a, *sum, CoopDifficulty::Now(), CoopDifficulty::SteadyMs(),
-                [a] { return CoopHitReplay::ResolveLifeAttacker(a, CoopRuntimeRead); },
-                CoopDifficulty::DamageTakenNow()),
+            CoopRogueEffectsGame::LifeStep(
+                a,
+                CoopDifficulty::TheKinds().Step(
+                    a, *sum, CoopDifficulty::Now(), CoopDifficulty::SteadyMs(),
+                    [a] { return CoopHitReplay::ResolveLifeAttacker(a, CoopRuntimeRead); },
+                    CoopDifficulty::DamageTakenNow()),
+                [a] { return CoopHitReplay::ResolveLifeAttacker(a, CoopRuntimeRead); }),
             [a] { return CoopHitReplay::ResolveLifeAttacker(a, CoopRuntimeRead); });
         t_life_pass = 0;
         t_life_dead = 0;
@@ -7061,6 +7071,7 @@ COOP_HOOKSHOT_EXPORT uint64_t hos_coop_pad(uint64_t buttons, int32_t stick[4]) n
                               CoopRoguePick::kPadStickRight == CoopPauseTab::kPadStickRight &&
                               CoopRoguePickUi::kPadL == CoopPauseTab::kPadL && CoopRoguePickUi::kPadR == CoopPauseTab::kPadR &&
                               CoopRoguePickUi::kPadUp == CoopPauseTab::kPadUp);
+                pad.buttons = CoopRogueLevels::OnPad(pad.buttons, s, SteadyMs());   // P1: a run's pick (no run: as it came)
                 pad.buttons = CoopRoguePickUi::OnPad(pad.buttons, s, SteadyMs());
                 return CoopEnemyFormsGame::OnPad(pad.buttons, s, SteadyMs());
             });
