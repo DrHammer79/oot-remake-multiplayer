@@ -968,21 +968,34 @@ std::string DiscordState(bool connected, std::size_t players) {
     return players == 1 ? "Co-op: 1 player" : "Co-op: " + std::to_string(players) + " players";
 }
 
-Waiting WaitingText(int state, const std::string& answer, bool held, std::uint64_t waited_ms) {
+namespace {
+std::string Clock(std::uint64_t ms) {   // m:ss
+    const std::uint64_t s = ms / 1000;
+    const std::string sec = std::to_string(s % 60);
+    return std::to_string(s / 60) + ":" + (sec.size() < 2 ? "0" : "") + sec;
+}
+}  // namespace
+
+Waiting WaitingText(int state, const std::string& answer, bool held, std::uint64_t waited_ms, const SeedWork& seed) {
     // (the numbers of hos_coop_host.h's HosCoopState: this file has no C header of the host menu)
     constexpr int kIdle = 0, kJoining = 3, kWaitHost = 4, kConnected = 5, kFailed = 6;   // (1 starting, 2 hosting)
     Waiting w;
     if (state == kIdle || state == kFailed) return w;
     if (held) {   // (design-host-approval-unanswered P2: a clock; the host may be in a cutscene, the wait is 10 min)
-        const std::uint64_t s = waited_ms / 1000;
-        const std::string sec = std::to_string(s % 60);
-        w.line = "The host has not answered yet (" + std::to_string(s / 60) + ":" + (sec.size() < 2 ? "0" : "") + sec + ").";
+        w.line = "The host has not answered yet (" + Clock(waited_ms) + ").";
         w.next = "They may be in a cutscene. Message them, or keep this page open: you get in when they answer.";
         return w;
     }
     const bool joining = state == kJoining || state == kWaitHost || state == kConnected;
     if (!joining) {   // (our own hosting, starting or listening: as before)
         w.line = "Co-op is starting...";
+        return w;
+    }
+    if (seed.hashing) {   // (fix-local-coop-join-wait-0144: the join waits for this game, not for the host)
+        w.line = "Getting this game's randomizer seed ready for the join (" + Clock(waited_ms) + ").";
+        w.next = seed.making.empty()
+            ? "Its mods are checked first. Keep this page open: it joins by itself."
+            : "Randomizer: " + seed.making + ". Keep this page open: it joins by itself.";
         return w;
     }
     if (state == kWaitHost || waited_ms >= kNoAnswerMs) {
