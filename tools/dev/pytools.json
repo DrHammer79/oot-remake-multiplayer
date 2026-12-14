@@ -19,6 +19,7 @@
   {"name": "Sound archive reader and writer tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_bwav.py", "-v"], "cost": 4.5},
   {"name": "Character Select voice rules tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_voice_map.py", "-v"], "cost": 1.3},
   {"name": "Character Select voice builder tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_voices.py", "-v"], "xdist": 8, "cost": 132.6},
+  {"name": "Pack make stage time lines", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_stage_times.py", "-v"], "cost": 2.0},
   {"name": "Character Select voice cache tests (row 490)", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_voice_cache.py", "-v"], "cost": 9.0},
   {"name": "Puppet pack parts and store tests (design-pack-parts-0144)", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_parts.py", "-v"], "cost": 60.0},
   {"name": "Title menu rows tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_title_menu.py", "-v"], "cost": 1.7},
