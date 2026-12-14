@@ -331,12 +331,12 @@ std::string hv_check_line(std::uint16_t bit, std::string_view name, bool own) {
     case kHvCheckModsPending:
       return own ? "Your game is still reading its mods" : who + ": mods not read yet";
     case kHvCheckModsDiffer:
-      return own ? "Your mods differ from the host's: open the Mods tab"
+      return own ? "Your mods differ: open the Mods tab"
                  : who + ": mods differ from yours (Mods tab says which)";
     case kHvCheckSeed:
       return own ? "Your randomizer seed is not the host's" : who + ": plays another randomizer seed";
     case kHvCheckRelease:
-      return own ? "Your co-op release is not the host's: run Update" : who + ": another co-op release";
+      return own ? "Your co-op release differs: run Update" : who + ": another co-op release";
     default:
       return who;
   }

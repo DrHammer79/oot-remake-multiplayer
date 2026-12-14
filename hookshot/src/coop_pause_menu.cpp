@@ -699,6 +699,11 @@ const char* HvCheckShort(std::uint16_t bit) {
     default: return "Not ready";
     }
 }
+
+// A player's name on a setup row, cut so name and value fit a title row (the game's button, kTitleRowBytes).
+std::string HvRowName(const std::string& name, const std::string& value) {
+    return TitleGameName(name, "", 2 + value.size());
+}
 }  // namespace
 
 int Menu::HvPages() const { return kHvPages; }
@@ -855,33 +860,39 @@ void Menu::HvSetupLines(std::vector<Line>& out, bool guest) const {
             const char* side = p.side == proto::HvSide::villain ? "Villain" : "Hero";
             if (!guest && s.host_sides && !running) {
                 const auto act = static_cast<Act>(static_cast<int>(Act::kHvAssign1) + static_cast<int>(i));
-                out.push_back({Choice(p.name, side), act, "This player's side: Left, Right or A switches it."});
+                out.push_back({Choice(HvRowName(p.name, side), side), act, "This player's side: Left, Right or A switches it."});
             } else if (p.number == session_.self_number && !s.host_sides) {
-                Row r = Choice(p.name, side);
+                Row r = Choice(HvRowName(p.name, side), side);
                 r.left = r.right = true;
                 out.push_back({r, Act::kHvSide,
                                "Your side. Hero: you play Link. Villain: a spirit no enemy sees, who takes over an "
                                "enemy by running into it (as /side villain). The host sets how many may be Villains."});
             } else {
-                out.push_back({Info(Choice(p.name, side)), Act::kNone,
+                out.push_back({Info(Choice(HvRowName(p.name, side), side)), Act::kNone,
                                s.host_sides ? "Sides: Host assigns. The host picks the sides."
                                             : "Each player picks their own side."});
             }
         }
         return;
     }
-    // The checklist: the server's check, the failing lines first (yours first), else every player ready.
+    // The checklist: the server's check, the failing lines first (yours first, each the fix itself as the row: a title
+    // row's 40 bytes, hv_check_line), else every player ready; last, Copy setup (Phase 3).
     if (!InSession()) {
         out.push_back({Info(Choice("Checklist", "Not hosting")), Act::kNone,
                        "Once you host, every player's pack, mods and co-op release are checked here."});
         return;
     }
+    const Line copy{Action("Copy setup", ""), Act::kHvCopy,
+                    running ? std::string("Copies the \"hv setup:\" line every log got on Start: paste it with a report.")
+                            : std::string("Copies the setup as one \"hv setup:\" line (ready to start): paste it with a "
+                                          "report.")};
     if (!session_.hv_preflight) {
         out.push_back({Info(Choice("Checklist", "Checking...")), Act::kNone, "The server checks every player."});
+        out.push_back(copy);
         return;
     }
     const proto::HvPreflight& p = *session_.hv_preflight;
-    constexpr std::size_t kRows = 6;
+    constexpr std::size_t kRows = 5;   // (under Page, over Copy setup: 7 rows)
     std::vector<Line> rows;
     for (std::uint8_t bit = 1; bit != 0 && bit <= proto::kHvSessionPlace; bit = static_cast<std::uint8_t>(bit << 1)) {
         if ((p.session & bit) == 0) continue;
@@ -893,8 +904,14 @@ void Menu::HvSetupLines(std::vector<Line>& out, bool guest) const {
             if ((c.player == session_.self_number) != own || c.bits == 0) continue;
             for (std::uint16_t bit = 1; bit <= proto::kHvCheckAll; bit = static_cast<std::uint16_t>(bit << 1)) {
                 if ((c.bits & bit) == 0) continue;
-                rows.push_back({Info(Choice(own ? std::string("You") : HvNameOf(c.player), HvCheckShort(bit))),
-                                Act::kNone, proto::hv_check_line(bit, HvNameOf(c.player), own)});
+                const std::string line = proto::hv_check_line(bit, HvNameOf(c.player), own);
+                if (own) {   // (what to change, as the row: "Your mods differ: open the Mods tab"; once each)
+                    const bool told = std::any_of(rows.begin(), rows.end(), [&](const Line& l) { return l.row.name == line; });
+                    if (!told) rows.push_back({Info(Choice(line, "")), Act::kNone, line + "."});
+                    continue;
+                }
+                const char* value = HvCheckShort(bit);
+                rows.push_back({Info(Choice(HvRowName(HvNameOf(c.player), value), value)), Act::kNone, line});
             }
         }
     };
@@ -903,9 +920,10 @@ void Menu::HvSetupLines(std::vector<Line>& out, bool guest) const {
     if (rows.empty()) {
         out.push_back({Info(Choice("All players ready", "")), Act::kNone, "Every check passed: Start is open."});
         for (const auto& c : p.players) {
-            if (out.size() > kRows) break;
-            out.push_back({Info(Choice(HvNameOf(c.player), "Ready")), Act::kNone, "Ready."});
+            if (out.size() >= 2 + kRows) break;
+            out.push_back({Info(Choice(HvRowName(HvNameOf(c.player), "Ready"), "Ready")), Act::kNone, "Ready."});
         }
+        out.push_back(copy);
         return;
     }
     const std::size_t more = rows.size() > kRows ? rows.size() - (kRows - 1) : 0;
@@ -914,6 +932,7 @@ void Menu::HvSetupLines(std::vector<Line>& out, bool guest) const {
     if (more != 0) {
         out.push_back({Info(Choice("And more", std::to_string(more))), Act::kNone, "Fix the lines above first."});
     }
+    out.push_back(copy);
 }
 
 void Menu::HvLines(std::vector<Line>& out, bool guest) const {
@@ -2748,6 +2767,9 @@ void Menu::Decide(Act act) {
         break;
     case Act::kHvStop:
         request_ = Request{Request::Kind::kChat, "/hv stop"};
+        break;
+    case Act::kHvCopy:
+        request_ = Request{Request::Kind::kCopyHvSetup, {}};
         break;
     case Act::kDifficultyNow: break;   // (read only: the values in force)
     case Act::kOpenCustomDifficulty:   // (from Game rules > Difficulty, or the Host page)

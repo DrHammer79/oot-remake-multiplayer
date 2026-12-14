@@ -26,6 +26,7 @@ coop::protocol::HvReady PackReport(const std::vector<std::string>& manifests);
 struct SetupFacts {
     std::uint32_t number = 0;
     std::uint8_t flags = 0;          // coop::protocol::kHvSetupTestAlone
+    bool staged = false;             // not started yet (Copy setup before Start): "ready to start" after the number
     std::string release;             // this game's co-op release ("" unknown)
     std::string place;               // "" the whole world
     struct Side {
@@ -39,7 +40,8 @@ struct SetupFacts {
     std::size_t mods = 0;
 };
 // "hv setup: #3 kit 0.14.4 protocol 27 place world sides Link=H,Zelda=V villains auto rules Casual rounds off
-// difficulty Normal seed none mods 2" (one line; "test alone" after the number with that flag).
+// difficulty Normal seed none mods 2" (one line; "test alone" after the number with that flag, "ready to start" for a
+// staged setup).
 std::string SetupLine(const SetupFacts& f);
 
 // The checks that turned red since the last HV_PREFLIGHT (none before: every one is new), each

@@ -4082,7 +4082,7 @@ TEST_CASE("pause menu: Game modes > Heroes vs Villains: the setup page, More rul
     CHECK(RowNamed(m.view(), "Heroes vs Villains")->fixed);
     CHECK(RowNamed(m.view(), "Start")->fixed);
     SelectRow(m, "Start");
-    CHECK(m.view().help.find("Your mods differ from the host's: open the Mods tab") != std::string::npos);
+    CHECK(m.view().help.find("Your mods differ: open the Mods tab") != std::string::npos);
     SelectRow(m, "Page");
     m.Press(Input::kRight);
     CHECK_FALSE(RowNamed(m.view(), "Host")->right);   // (another player's side: shown only)
@@ -4096,8 +4096,9 @@ TEST_CASE("pause menu: Game modes > Heroes vs Villains: the setup page, More rul
     (void)m.TakeRequest();
     SelectRow(m, "Page");
     m.Press(Input::kRight);
-    REQUIRE(RowNamed(m.view(), "You") != nullptr);
-    CHECK(RowNamed(m.view(), "You")->value == "Mods differ");
+    REQUIRE(RowNamed(m.view(), "Your mods differ: open the Mods tab") != nullptr);   // (Phase 3: the fix is the row)
+    CHECK(RowNamed(m.view(), "Your mods differ: open the Mods tab")->value.empty());
+    CHECK(Names(m).back() == "Copy setup");
     // The host's Start round row, on More rules' third page with rounds on
     Session h = StateOf(State::kHosting, true);
     h.hv = m.options().hv;
@@ -5367,4 +5368,55 @@ TEST_CASE("pause menu: Heroes vs Villains setup Phase 2: the Place row, only ent
     REQUIRE(RowNamed(g.view(), "Place") != nullptr);
     CHECK(RowNamed(g.view(), "Place")->value == "Shadow Temple");
     CHECK(RowNamed(g.view(), "Place")->fixed);
+}
+
+TEST_CASE("pause menu: Heroes vs Villains setup Phase 3: the checklist on the title's rows, Copy setup") {
+    namespace proto = coop::protocol;
+    using CoopPauseMenu::kTitleRowBytes;
+    Menu m;
+    CoopTitleMenu::Options o;
+    o.hv.on = true;
+    m.Show(o);
+    m.SetTitle(true);
+    Session h = Hosting(3);
+    h.rules = true;
+    h.hv = o.hv;
+    h.hv_stage = proto::HvStage::staged;
+    h.self_number = 1;
+    h.sides = {{1, "Link", proto::HvSide::hero},
+               {2, "Somebody-with-a-very-long-nickname-here", proto::HvSide::villain},
+               {3, "Zelda", proto::HvSide::hero}};
+    h.hv_preflight = proto::HvPreflight{0, {{1, proto::kHvCheckRelease}, {2, proto::kHvCheckModsDiffer | proto::kHvCheckSeed}, {3, 0}}};
+    m.SetSession(h);
+    m.Open(Page::kHvSetup);
+    const auto fits = [&m] {
+        for (const auto& r : m.view().rows) {
+            CHECK(r.name.size() + (r.value.empty() ? 0 : 2 + r.value.size()) <= kTitleRowBytes);
+        }
+    };
+    fits();
+    SelectRow(m, "Page");
+    m.Press(Input::kRight);   // (the players)
+    fits();
+    REQUIRE(m.view().rows.size() >= 3);
+    SelectRow(m, "Page");
+    m.Press(Input::kRight);   // (the checklist)
+    fits();
+    const std::vector<std::string> names = Names(m);
+    CHECK(names.size() <= 7);
+    REQUIRE(names.size() >= 3);
+    CHECK(names[1] == "Your co-op release differs: run Update");   // (your own fix first, as the row)
+    CHECK(names.back() == "Copy setup");
+    SelectRow(m, "Copy setup");
+    m.Press(Input::kDecide);
+    auto r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kCopyHvSetup);
+    // Every check passed: every player Ready, Copy setup still last, at most 7 rows.
+    h.hv_preflight = proto::HvPreflight{0, {{1, 0}, {2, 0}, {3, 0}}};
+    m.SetSession(h);
+    fits();
+    CHECK(Names(m).size() <= 7);
+    CHECK(Names(m).back() == "Copy setup");
+    CHECK(RowNamed(m.view(), "All players ready") != nullptr);
 }

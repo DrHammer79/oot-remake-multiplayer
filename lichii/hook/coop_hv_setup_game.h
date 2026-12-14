@@ -43,5 +43,8 @@ bool OnChat(std::string_view text, coop::host::Session& session);
 // The host's Start (flags: kHvSetupTestAlone) and Stop; false when not connected. Any thread.
 bool Start(coop::host::Session& session, std::uint8_t flags);
 bool Stop(coop::host::Session& session);
+// The setup page's Copy setup (Phase 3): a started setup's "hv setup:" line exactly as logged on its Start; a staged one's
+// line now ("hv setup: #n ready to start ..."); "" with the mode off or no session. Any thread.
+std::string CopyLine();
 
 }  // namespace CoopHvSetupGame

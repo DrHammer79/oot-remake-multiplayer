@@ -58,6 +58,12 @@ TEST_CASE("heroes villains setup: the hv setup line and the preflight lines") {
     CHECK(line.find("#3 test alone kit") != std::string::npos);
     CHECK(line.find("rules Match rounds on survive 10min") != std::string::npos);
     CHECK(line.find("seed N2BTEYKM") != std::string::npos);
+    // Phase 3's Copy setup before a Start: the staged setup, said so after the number.
+    CoopHvSetup::SetupFacts staged = f;
+    staged.flags = 0;
+    staged.staged = true;
+    CHECK(CoopHvSetup::SetupLine(staged).find("#3 ready to start kit") != std::string::npos);
+    CHECK(CoopHvSetup::SetupLine(f).find("ready to start") == std::string::npos);
 
     const auto name = [](std::uint8_t n) { return n == 2 ? std::string("Zelda") : std::string("Link"); };
     const proto::HvPreflight first{0, {{1, 0}, {2, proto::kHvCheckModsDiffer | proto::kHvCheckNoReady}}};
@@ -65,7 +71,7 @@ TEST_CASE("heroes villains setup: the hv setup line and the preflight lines") {
           std::vector<std::string>{"hv preflight: Zelda no pack report fail", "hv preflight: Zelda mods differ fail"});
     const proto::HvPreflight next{0, {{1, 0}, {2, proto::kHvCheckModsDiffer}}};
     CHECK(CoopHvSetup::NewFails(&first, next, name).empty());  // only what turned red
-    CHECK(CoopHvSetup::OwnLines(next, 2) == std::vector<std::string>{"Your mods differ from the host's: open the Mods tab"});
+    CHECK(CoopHvSetup::OwnLines(next, 2) == std::vector<std::string>{"Your mods differ: open the Mods tab"});
     CHECK(CoopHvSetup::OwnLines(next, 1).empty());
     // Spirit and kinds missing are one line for the player: run Update.
     CHECK(CoopHvSetup::OwnLines(proto::HvPreflight{0, {{2, proto::kHvCheckNoSpirit | proto::kHvCheckKinds}}}, 2).size() == 1);

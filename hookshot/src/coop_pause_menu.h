@@ -131,6 +131,7 @@ struct Request {
                       kNgPlus,     // (Navi) kNgPlus: `text` is the New Game+ level chosen (coop_ngplus.h)
                       kSaveSet,    // (Navi) kSaveSet: `text` "multiplayer" or "solo" (CoopSave::ChooseSaveSet)
                       kSetPassword, kAllow, kDeny, kRefreshFound,
+                      kCopyHvSetup,    // the Heroes vs Villains setup's "hv setup:" line onto the clipboard (CopyLine)
                       // kChat: `text` is a chat command line ("/pvp on", "/dbno time 60"), sent as the chat box sends
                       // it (CoopHook::SendChat), so a host row and the command are one path and the chat line says
                       // what changed; the server takes it from the host only.
@@ -511,7 +512,8 @@ private:
         kOpenNear, kOpenPublic, kOpenAddress, kOpenFindOptions,
         // design-hv-setup-menu-0144: the setup page, its pages, Start / Test alone / Stop (the module's /hv), More rules
         kOpenHvSetup, kHvSetupPage, kHvStart, kHvTestAlone, kHvStop, kOpenHvRules,
-        kHvPlace   // (Phase 2: the setup's Place row)
+        kHvPlace,  // (Phase 2: the setup's Place row)
+        kHvCopy    // (Phase 3: the checklist's Copy setup)
     };
     struct Line;   // a row, what it does and its help
     std::vector<Line> Lines() const;
