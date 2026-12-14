@@ -123,6 +123,14 @@ pad, so - and + together, the controller's menu button and B did nothing there. 
 behind (`pads_to_game`): the open menu's own, each input waiting until let go after the close; with the pads not this
 game's the menu sees none. The window's keys keep their focus test. The exe only: no game rebuild beyond it.
 
+**The chat box's mouse wheel (v4, fix-chat-scroll-0144).** `0061`: the open chat box (T) shows the game's scroll bar, but
+nothing on v4 called the module's `hos_coop_mouse` (0002 declared it, 0041 gave the box its keys only), so the wheel over
+the chat never reached it. `host/coop_bridge.c` looks up the optional export; `host/display.c` WM_MOUSEWHEEL and
+`host/posix/display_sdl.c` offer one wheel event per whole notch to the module while it has the keyboard
+(`hos_coop_keys_taken`) and Longshot's own UI does not own the point; taken, nothing more. Else the wheel as before (the
+item wheel, the menus, the Insert menu); moves and clicks are not forwarded. The module takes it only for the open box with
+the chat log on (3 rows a notch). The exe only: no game rebuild beyond it. `tools/hookshot/tests/test_chat_wheel_v4.py`.
+
 **Player status (v4 0040, v3 0085, the root of the Nayru's Love crystal on the wrong player).** The game keeps one
 PlayerStatus, and every real Player runs the game's own Player code, so another player's Player wrote our NayruTime
 (and four more members). 11 `replace` sites `coop.status.*` sit on the movk that makes each member hash just before its
