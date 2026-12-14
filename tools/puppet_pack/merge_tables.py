@@ -132,7 +132,10 @@ def fold(name):
 
 
 def find_mods(root):
-    """Every mod folder (a folder holding romfs or exefs) under root: {name with '/': path}."""
+    """Every mod folder (a folder holding romfs or exefs) under root: {name with '/': path}. The walk stops where the
+    game's does (Longshot v4 code_mods::walk, the module's coop_mod_library.cpp Find): at a mod folder, and at a folder
+    with a mod.toml (a manifest mod: a folder under it is no mod of its own, the game never serves it; row 1224's merge
+    put the puppet rows into such a folder's table); a name starting with '.', '-' or '_' is left out."""
     out = {}
 
     def walk(path, rel, depth):
@@ -141,11 +144,13 @@ def find_mods(root):
         except OSError:
             return
         for e in entries:
-            if not e.is_dir() or e.name[:1] in "-_":
+            if not e.is_dir() or e.name[:1] in ".-_":
                 continue
             name = f"{rel}/{e.name}" if rel else e.name
             if os.path.isdir(os.path.join(e.path, "romfs")) or os.path.isdir(os.path.join(e.path, "exefs")):
                 out[name] = e.path
+            elif os.path.isfile(os.path.join(e.path, "mod.toml")):
+                continue
             elif depth < MAX_DEPTH:
                 walk(e.path, name, depth + 1)
 
@@ -312,7 +317,7 @@ def profile_order(root, profile_dir):
         if d and (os.path.isdir(os.path.join(d, "romfs")) or os.path.isdir(os.path.join(d, "exefs"))):
             order.append((e["id"], d))
             _profile["store"].add(e["id"])
-    for name in sorted(folders, key=lambda n: n.lower()):
+    for name in sorted(folders, key=fold):   # (v4 sorts the rows by id, ASCII case folded: local/<folder>)
         if name in named or not profile_switch([], recorded, root, name):
             continue
         order.append((name, folders[name]))
