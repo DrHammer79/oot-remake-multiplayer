@@ -52,6 +52,7 @@
 #include "coop_mods_tab.h"
 #include "coop_mod_share.h"
 #include "coop_mods_runtime.h"
+#include "coop_rando_tool.h"
 #include "coop_seed_gate.h"
 #include "coop_original.h"
 #include "coop_mods_edits.h"
@@ -1506,6 +1507,10 @@ CoopPauseMenu::SeedOffer SeedOfferOf(const CoopSeedGate::Offer& o, CoopPauseMenu
     // (Longshot's menu: the Yes and Okay rows' values and the page's help; the title keeps its plain rows)
     if (state == S::kAsk) v.value = CoopSeedGate::YesValue(o.action), v.menu_help = CoopSeedGate::AskHelp(o.action);
     if (state == S::kDone) v.value = CoopSeedGate::kOkayValue, v.menu_help = CoopSeedGate::DoneHelp(o);
+    if (state == S::kAsk && !o.changed.empty()) {   // (design-rando-settings-menu-0143 phase 3: View settings, off the title)
+        v.settings = o.summary;
+        for (const std::string& line : o.changed) v.settings_lines.push_back(CoopSeedGate::FitLine(line, 46));
+    }
     return v;
 }
 
@@ -1548,8 +1553,39 @@ bool SeedGateStep() {
     return true;
 }
 
+// design-rando-settings-menu-0143 phase 3, each frame from SeedGateWork (without g_mutex): the host's settings string in
+// words, decoded by this game's OOTRR on the tool's worker (SummaryOf asks once; nothing here waits, F6); the offer's
+// page follows once they come. Until then, and when OOTRR could not read it, the line of today.
+void SeedGateSummary() {
+    std::string want;
+    {
+        MenuLock lock(__func__);
+        if (!g_seed || !g_seed->summary.empty()) return;
+        want = CoopRando::SettingsString(g_seed->settings);
+    }
+    if (want.empty()) return;
+    CoopRandoTool::Tool* tool = CoopModsRuntime::RandoTool();
+    if (tool == nullptr) return;
+    tool->SummaryOf(want);
+    const std::shared_ptr<const CoopRandoSchema::Schema> schema = tool->Schema();
+    const std::optional<CoopRandoSchema::Values> values = tool->ValuesOf(want);
+    if (!schema || !values) return;
+    MenuLock lock(__func__);
+    if (!g_seed || !g_seed->summary.empty() || CoopRando::SettingsString(g_seed->settings) != want) return;
+    CoopSeedGate::FillSummary(*g_seed, *schema, *values);
+    LOG_INFO(Core, "coop: seed gate: the host's settings: {} ({} changed)", g_seed->summary, g_seed->changed.size());
+    const auto& shown = g_menu.seed_offer();
+    if (!shown) return;
+    const CoopPauseMenu::SeedOffer::State state = shown->state;
+    if (state == CoopPauseMenu::SeedOffer::State::kAsk || state == CoopPauseMenu::SeedOffer::State::kWorking) {
+        g_menu.SetSeedOffer(SeedOfferOf(*g_seed, state));
+        g_seed_repaint = true;
+    }
+}
+
 // Each frame from Tick, without g_mutex: a queued Yes carried out, its build followed, the close timed.
 void SeedGateWork() {
+    SeedGateSummary();
     std::optional<CoopSeedGate::Offer> run, working;
     bool poll = false;
     std::uint64_t since = 0;

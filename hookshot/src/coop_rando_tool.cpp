@@ -285,6 +285,12 @@ std::optional<Tool::Result> Tool::Take(std::uint64_t generation) {
     return out;
 }
 
+std::optional<Values> Tool::ValuesOf(const std::string& settings_string) const {
+    const std::lock_guard lock(mutex_);
+    const auto at = decoded_.find(settings_string);
+    return at == decoded_.end() ? std::nullopt : std::optional<Values>(at->second);
+}
+
 std::string Tool::SummaryOf(const std::string& settings_string) {
     {
         const std::lock_guard lock(mutex_);
@@ -358,10 +364,12 @@ void Tool::Work() {
                 const auto schema = Schema();
                 const auto ootrr = hooks_.ootrr ? hooks_.ootrr() : std::nullopt;
                 std::string words;  // (no OOTRR or no schema: nothing said, the row keeps its own help)
+                std::optional<Values> decoded;
                 if (ootrr && schema) {
                     const Settings s = DoDecode(*ootrr, job.text);
                     if (stop_) break;
                     if (s.ok) {
+                        decoded = s.settings;
                         words = CoopRandoSchema::Summary(*schema, s.settings, 2);
                         // (OOTRR's warnings as sentences after it, on the same line: the row's help shows its first page alone and
                         // a line end would end that page, leaving the warnings unseen; the log line stays one line)
@@ -372,8 +380,12 @@ void Tool::Work() {
                     Log("randomizer: settings string " + job.text.substr(0, 16) + "...: " + words);
                 }
                 const std::lock_guard lock(mutex_);
-                if (summaries_.size() >= 32) summaries_.clear();
+                if (summaries_.size() >= 32) {
+                    summaries_.clear();
+                    decoded_.clear();
+                }
                 summaries_[job.text] = words;
+                if (decoded) decoded_[job.text] = std::move(*decoded);
                 if (summary_asked_ == job.text) summary_asked_.clear();
                 break;
             }
