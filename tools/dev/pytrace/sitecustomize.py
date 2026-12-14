@@ -32,7 +32,8 @@ def _chain():
 
 def _python_name(path):
     """True for a python interpreter's file name (python, python3, python3.13, pythonw, python.exe ...)."""
-    base = os.path.basename(str(path)).lower()
+    # (either separator: a Windows path read on Linux too, as the CI python-tools job runs the tests)
+    base = str(path).replace("\\", "/").rsplit("/", 1)[-1].lower()
     if base.endswith(".exe"):
         base = base[:-4]
     if not base.startswith("python"):
