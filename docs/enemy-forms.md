@@ -354,7 +354,10 @@ run with the forms on, whether the gate is on or not.
   played its sound, effect and Foe hit 2-4 frames before the swing seen. A move waits that delay (at most 250 ms) from
   the frame it was first seen, one a frame and in order (two that came together go on two frames running); the last
   move's each-frame repeat runs on until then; reactions wait the same; the grab path and HoldDelete do not wait.
-  The ask line says `... asked (slot was <n>, after <ms> ms)`. A copy that starts or
+  The ask line says `... asked (slot was <n>, after <ms> ms)`.
+  Every 600 sets the gap line says `form copy: player <n> gap at each set: own step max .., mean ..; sample travel
+  max .., mean ..; over <k> sets (own step bound 0.50 m)`: the own step is the copy's place now vs the place the last
+  set wrote (its own module's move), the sample travel the new sample vs that set; the bound applies to the own step. A copy that starts or
   missed more than 8 starts from the newest move. Its own other asks are answered as taken; the world's (fall, land,
   its hit reactions, death) stay the game's. It pushes nobody: every rigid body of it gets layer mask 0 through the
   game's own layer-mask setter (main+0x15b3a0, as the game's ExecutePhysicsChangeRigidBodyEnableLayerMask... node),
