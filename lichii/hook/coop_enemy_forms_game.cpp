@@ -3588,9 +3588,8 @@ bool OnRequest(std::uint64_t bsa, const CoopBossNative::Request& request, bool o
     }
     if (LeftToGame(a->verb, ef::kKinds[std::min(s.form_kind.load(std::memory_order_acquire), ef::kKinds.size() - 1)])) {
         // fix-form-copy-reactions-0143: counted before the game stores it in the slot, for the others' copies.
-        const std::uint64_t before = s.world_asks.load(std::memory_order_acquire);
-        s.world_asks.store(CoopFormCopies::PackAsk(static_cast<std::uint32_t>(before >> 32) + 1, a->verb),
-                           std::memory_order_release);
+        // (design-thread-audit-part2 F1: one compare-exchange, so two asks from two threads never lose a count)
+        CoopFormCopies::CountAsk(s.world_asks, a->verb);
         return false;  // (the body's own hit reactions run, as on any actor)
     }
     // Row 342 P-AI: only our pad asks moves. The form's pack has no AI (enemy_forms.py), so an ask here is a stray
