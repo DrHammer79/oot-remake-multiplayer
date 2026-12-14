@@ -160,7 +160,6 @@ struct StartAsk {
     bool race = false;
     bool hv = false;
     bool rando = false;
-    bool split_seat = false;
     std::vector<std::string> needs_update;   // players with no trial_me (an older game)
     bool file = true;             // a file played or one to continue
     bool event_fight = false;     // an event or a boss fight of ours (the title question cannot open)
@@ -186,7 +185,8 @@ enum class Mode : std::uint8_t {
     party_wait,     // off (the run's own gather waits)
     teleport,       // /teleport: refused
     resync,         // Resync from host: refused
-    form_swap,      // enemy forms: refused (P1)
+    // (no row for enemy forms: design-rogue-core P2, forms as characters: a swap works in a run as anywhere)
+    // (no row for split-screen seats: P2, they play player 1's run file with its picks, one game, one flag store)
 };
 enum class InRun : std::uint8_t { unchanged, refused, ignored, forced_on, off };
 InRun Interplay(Mode m, bool run_on, bool session);

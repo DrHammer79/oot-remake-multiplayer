@@ -344,7 +344,8 @@ struct Input {
 };
 
 // The rules in a run (design-rogue-core 4.4): on; bleed-out and revive hold the session's (the host's DBNO values);
-// solo (not connected): no bleed-out (one life in P1: the kit has no bottle).
+// solo (not connected): no bleed-out (one life; design-rogue-core P2: a bottled fairy revives by the game's own rule,
+// Input::bottled_fairy keeps the guard off as outside a run).
 Rules RunRules(const Rules& session, bool connected);
 
 // Our downs in a boss fight are forgotten once no fight has run for this long (a scene left, the fight over).

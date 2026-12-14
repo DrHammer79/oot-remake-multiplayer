@@ -414,7 +414,6 @@ CoopRogue::StartAsk Ask(const State& s) {
     // (one game mode at a time, design 4.6: also the next Host's choice, so the row says it before a session starts)
     a.race = CoopRaceMode::InForce() || CoopRaceMode::Choice();
     a.hv = CoopHvMode::InForce().on || CoopHvMode::Choice().on;
-    a.split_seat = CoopLocalGame::HasSeats();
     a.file = !CoopSave::PlayedSlotDir().empty();
     CoopHook::MapView v;
     a.event_fight = InGame(v) && (v.event || CoopBoss::Fighting());
@@ -434,7 +433,7 @@ void StartRun(State& s) {
     const CoopRogue::StartAsk a = Ask(s);
     // (P1b guess: a randomizer seed is not read here yet; the session's seed is P1d's. Logged so a run on a seed shows.)
     Log(std::string("start asked: race ") + (a.race ? "on" : "off") + ", hv " + (a.hv ? "on" : "off") +
-        ", seat " + (a.split_seat ? "in" : "none") + ", randomizer seed not read (guess: none)");
+        ", seats " + (CoopLocalGame::HasSeats() ? "in (they play this run file with us, design P2)" : "none") + ", randomizer seed not read (guess: none)");
     if (const std::string why = CoopRogue::StartProblem(a); !why.empty()) return Say(why);
     Kit(s, true);   // the trip to the arena: autosave, title, run file (its own refusals said there)
     if (s.step != Step::kit_saving) return;

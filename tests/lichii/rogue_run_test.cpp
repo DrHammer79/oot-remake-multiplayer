@@ -195,7 +195,6 @@ TEST_CASE("rogue run: StartProblem table (design 4.4, in its order)") {
         {[](StartAsk& a) { a.race = true; }, "Not with Race on: one game mode at a time."},
         {[](StartAsk& a) { a.hv = true; }, "Not with Heroes vs Villains on: one game mode at a time."},
         {[](StartAsk& a) { a.rando = true; }, "Not with a randomizer seed: its shuffled items would change the kit."},
-        {[](StartAsk& a) { a.split_seat = true; }, "Not with a split-screen player in."},
         {[](StartAsk& a) { a.needs_update = {"Player 2"}; }, "Player 2 needs the update."},
         {[](StartAsk& a) { a.needs_update = {"Player 2", "Player 3"}; }, "Player 2, Player 3 need the update."},
         {[](StartAsk& a) { a.file = false; }, "Load or save a story file first."},
@@ -345,7 +344,7 @@ TEST_CASE("rogue run: interplay table (design 4.6)") {
     using CoopRogue::InRun;
     using CoopRogue::Mode;
     for (const Mode m : {Mode::difficulty, Mode::pvp, Mode::hv, Mode::race, Mode::pause_world, Mode::party_wait,
-                         Mode::teleport, Mode::resync, Mode::form_swap}) {
+                         Mode::teleport, Mode::resync}) {
         CHECK(CoopRogue::Interplay(m, false, false) == InRun::unchanged);   // no run: every mode as before
         CHECK(CoopRogue::Interplay(m, false, true) == InRun::unchanged);
     }
@@ -355,7 +354,6 @@ TEST_CASE("rogue run: interplay table (design 4.6)") {
     CHECK(CoopRogue::Interplay(Mode::race, true, true) == InRun::refused);
     CHECK(CoopRogue::Interplay(Mode::teleport, true, true) == InRun::refused);
     CHECK(CoopRogue::Interplay(Mode::resync, true, true) == InRun::refused);
-    CHECK(CoopRogue::Interplay(Mode::form_swap, true, false) == InRun::refused);
     CHECK(CoopRogue::Interplay(Mode::party_wait, true, true) == InRun::off);
     CHECK(CoopRogue::Interplay(Mode::pause_world, true, true) == InRun::forced_on);
     CHECK(CoopRogue::Interplay(Mode::pause_world, true, false) == InRun::unchanged);   // solo: the game's own pause
