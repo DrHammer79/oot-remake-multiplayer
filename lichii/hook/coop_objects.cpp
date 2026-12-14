@@ -7795,8 +7795,8 @@ private:
                     }
                 }
             }
-            const auto far = CoopRogueSpawn::CountFar(rogue_.All(), states, kStateAsleep);
-            LOG_INFO(Core, "coop: {}", CoopRogueSpawn::FarLine(far));
+            const auto counts = CoopRogueSpawn::CountFar(rogue_.All(), states, kStateAsleep);
+            LOG_INFO(Core, "coop: {}", CoopRogueSpawn::FarLine(counts));
         }
     }
     // In a session: the share walk's enemies; each one bound becomes a made id of ours (Sync::ShareMade).
