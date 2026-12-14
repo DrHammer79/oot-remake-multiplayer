@@ -599,9 +599,10 @@ TEST_CASE("echo cancel: Engine on headphones sends the raw frames") {
 // loses the CPU to other jobs, so wall clock cannot be the check. The check is the cost against the bare
 // Speex filter timed on the same frame right after it (BareFilter): the same CPU at the same moment, so the
 // ratio is the canceller's own work. 5 runs of the same deterministic input; each frame and each burst counts
-// at its fastest run (a slow code path is slow in every run; a stall is not). Measured (dev PC, idle and with
-// 6 copies at once): the filter ~180 us a frame, LOCKED x1.25, burst x1.31-1.34; the old modulo-indexed track()
-// was x1.55-1.65. The bars sit between (LOCKED x1.45 = ~260 us there, inside the design's 500 us).
+// at its quietest run (a slow code path is slow in every run; a stall is not). Measured (review r2: MSVC with 10
+// copies + a build at once, gcc 13 idle): LOCKED x1.21-1.24, burst p75 x1.25-1.31; the old modulo-indexed track()
+// was LOCKED x1.44-1.52 (gcc x1.93), burst p75 x1.47-1.56 (gcc x1.93-2.03). The bars sit between: LOCKED x1.35
+// (~250 us on the dev PC, inside the design's 500 us), burst p75 x1.38.
 // Wall clock is printed for the owner. The bars only in an optimized build without sanitizers.
 TEST_CASE("echo cancel: cost per frame") {
   Feed f = far_feed(16, 91);
@@ -628,21 +629,36 @@ TEST_CASE("echo cancel: cost per frame") {
     }
     return m;
   };
+  // The ratio of one run (the canceller and the filter at the same moment), from the run where that frame or
+  // burst was quietest (least canceller + filter time). Each side's fastest run taken apart paired a quiet canceller
+  // run with another run's quiet filter: under load a 4 ms burst is rarely quiet in all 5 runs, and that alone
+  // read x2.4 (review r2, 10 copies at once). The least ratio would lean low (a stalled filter reads cheap).
+  auto quietest_x = [&](std::vector<double> Result::*v, std::vector<double> Result::*ref) {
+    std::vector<double> m;
+    for (std::size_t i = 0; i < (runs.front().*v).size(); ++i) {
+      const Result* q = nullptr;
+      for (const Result& r : runs) {
+        if ((r.*ref)[i] > 0 && (!q || (r.*v)[i] + (r.*ref)[i] < (q->*v)[i] + (q->*ref)[i])) q = &r;
+      }
+      if (q) m.push_back((q->*v)[i] / std::max((q->*ref)[i], 1e-3));
+    }
+    return m;
+  };
   const auto frame = fastest(&Result::frame_us), ref = fastest(&Result::ref_us);
-  const auto search = fastest(&Result::search_us), ref_search = fastest(&Result::ref_search_us);
-  const auto burst = fastest(&Result::burst_us), ref_burst = fastest(&Result::ref_burst_us);
-  std::vector<double> locked_x, search_x;
-  for (std::size_t i = 0; i < frame.size(); ++i) locked_x.push_back(frame[i] / std::max(ref[i], 1e-3));
-  for (std::size_t i = 0; i < search.size(); ++i) search_x.push_back(search[i] / std::max(ref_search[i], 1e-3));
-  double burst_x = 0, burst_max = 0;
-  for (std::size_t i = 0; i < burst.size(); ++i) {
-    burst_max = std::max(burst_max, burst[i]);
-    if (ref_burst[i] > 0) burst_x = std::max(burst_x, burst[i] / ref_burst[i]);
-  }
+  const auto search = fastest(&Result::search_us), burst = fastest(&Result::burst_us);
+  const auto locked_x = quietest_x(&Result::frame_us, &Result::ref_us);
+  const auto search_x = quietest_x(&Result::search_us, &Result::ref_search_us);
+  const auto bursts_x = quietest_x(&Result::burst_us, &Result::ref_burst_us);
+  const double burst_max = burst.empty() ? 0 : *std::max_element(burst.begin(), burst.end());
+  // The burst bar is on the upper quartile of the bursts: a slow burst path runs in every burst, while the
+  // single worst burst is the one a loaded runner hit in all 5 runs (max x1.9 under load, p75 <= x1.31).
+  std::vector<double> bx = bursts_x;
+  std::sort(bx.begin(), bx.end());
+  const double burst_x = bx.empty() ? 0 : bx.back(), burst_p75 = bx.empty() ? 0 : bx[bx.size() * 3 / 4];
   const double locked_median = median(frame);
   MESSAGE("cost: LOCKED median " << locked_median << " us (bare filter " << median(ref) << " us, x" << median(locked_x)
                                  << "); SEARCHING median " << median(search) << " us (x" << median(search_x)
-                                 << "); 12-frame burst max " << burst_max << " us (x" << burst_x
+                                 << "); 12-frame burst max " << burst_max << " us (x" << burst_x << ", p75 x" << burst_p75
                                  << " the filter on its frames); design bars 500 / 20 / 6000 us");
 #if defined(NDEBUG) && !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__) && !defined(COOP_SANITIZED)
 #if defined(__has_feature)
@@ -654,8 +670,8 @@ TEST_CASE("echo cancel: cost per frame") {
 #endif
 #endif
 #ifdef COOP_ECHO_COST_BARS
-  CHECK(median(locked_x) <= 1.45);
-  CHECK(burst_x <= 1.6);
+  CHECK(median(locked_x) <= 1.35);
+  CHECK(burst_p75 <= 1.38);
   CHECK(median(search_x) <= 0.1);
 #endif
 }
