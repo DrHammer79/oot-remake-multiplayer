@@ -13,6 +13,7 @@
 # PIN-v4's zstd-pack source (needs curl, make and a C compiler). None: the kit builds the game as before.
 # --licenses: the CMake build folder that fetched ENet and fmt (_deps/enet-src, _deps/fmt-src): their
 # licence texts go in data/licenses/.
+# --cache DIR: keep the static zstd built for --builders in DIR, keyed by its source's SHA-256 and the compiler (row bs-9).
 # --layout clean|old: default linux-longshot/LAYOUT.txt (old = the Linux bridge, flat as up to 0.14.0).
 # --commit: the co-op commit for VERSION.txt and SOURCE.txt (default: this checkout's HEAD; tools/dev/kit.ps1 runs this
 # script from an export of the candidate, which has no .git).
@@ -33,7 +34,7 @@
 #                 tools/puppet_pack/, docs/ (SETUP-LINUX.md, KNOWN-ISSUES.md), licenses/
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
-module='' server='' licenses='' release='' builders='' out=$repo/dist zip=1 layout='' commit=''
+module='' server='' licenses='' release='' builders='' out=$repo/dist zip=1 layout='' commit='' cache=''
 while (($#)); do
     case $1 in
         --module) module=$2; shift ;;
@@ -45,6 +46,7 @@ while (($#)); do
         --no-zip) zip=0 ;;
         --layout) layout=$2; shift ;;
         --commit) commit=$2; shift ;;
+        --cache) cache=$2; shift ;;
         *) echo "make_kit_linux: unknown option $1" >&2; exit 2 ;;
     esac
     shift
@@ -106,16 +108,36 @@ if [[ -n $builders ]]; then
     # The zstd that applies the delta (as the Windows kit's scripts\zstd.exe): built static from PIN-v4's pinned source.
     read -r zurl _ zsha < <(sed -n 's/^zstd-pack=//p' "$repo/hookshot/PIN-v4" | tr -d '\r') || true
     [[ -n ${zsha:-} ]] || die 'hookshot/PIN-v4 has no zstd-pack=<url> sha256 <hex>'
+    # --cache DIR (tools/dev/kit.ps1, row bs-9): the built zstd is kept under the source's SHA-256 and the compiler's
+    # version line, and taken from there while both are the same (no download, no make).
+    # (the recipe below is part of the key: a changed make line never takes a zstd built by the old one)
+    zmake=(zstd-release HAVE_ZLIB=0 HAVE_LZMA=0 HAVE_LZ4=0 LDFLAGS=-static)
+    zkey=''
+    if [[ -n $cache ]]; then
+        zkey=$cache/zstd-${zsha:0:16}-$(printf '%s\n' "$(cc --version 2>/dev/null | head -n1)" "${zmake[*]}" strip | sha256sum | cut -c1-12)
+        if [[ -x $zkey/zstd && -f $zkey/LICENSE ]]; then
+            install -m 755 "$zkey/zstd" "$kit/scripts/zstd"
+            cp -- "$zkey/LICENSE" "$kit/data/licenses/zstd-BSD.txt"
+            echo "make_kit_linux: zstd from the cache (${zkey##*/})"
+        fi
+    fi
+    if [[ ! -x $kit/scripts/zstd ]]; then
     ztmp=$(mktemp -d) || die 'mktemp failed'
     curl -fsSL --retry 3 -o "$ztmp/zstd.tar.gz" "$zurl" || die "download of $zurl failed"
     echo "$zsha  $ztmp/zstd.tar.gz" | sha256sum -c --quiet - || die "$zurl: SHA-256 differs from PIN-v4"
     mkdir "$ztmp/src" && tar -xzf "$ztmp/zstd.tar.gz" -C "$ztmp/src" --strip-components=1
-    make -s -C "$ztmp/src/programs" -j4 zstd-release HAVE_ZLIB=0 HAVE_LZMA=0 HAVE_LZ4=0 LDFLAGS=-static >"$ztmp/make.log" 2>&1 ||
+    make -s -C "$ztmp/src/programs" -j4 "${zmake[@]}" >"$ztmp/make.log" 2>&1 ||
         { tail -n 20 "$ztmp/make.log" >&2; die 'zstd did not build'; }
     install -m 755 "$ztmp/src/programs/zstd" "$kit/scripts/zstd"
     strip "$kit/scripts/zstd"
     cp -- "$ztmp/src/LICENSE" "$kit/data/licenses/zstd-BSD.txt"
+    if [[ -n $zkey ]]; then   # (into the cache whole or not at all: a half-written folder is never taken)
+        mkdir -p "$cache" && zt=$(mktemp -d "$cache/.zstd.XXXXXX") &&
+            install -m 755 "$kit/scripts/zstd" "$zt/zstd" && cp -- "$ztmp/src/LICENSE" "$zt/LICENSE" &&
+            { mv -T "$zt" "$zkey" 2>/dev/null || rm -rf "$zt"; } || echo "make_kit_linux: could not keep zstd in $cache" >&2
+    fi
     rm -rf "$ztmp"
+    fi
 fi
 text "$repo/tools/release/kit/scripts/apply_patch.py" "$kit/scripts/apply_patch.py"
 text "$repo/tools/release/kit/scripts/discord_status.py" "$kit/scripts/discord_status.py"
