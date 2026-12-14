@@ -50,6 +50,7 @@
 #include "coop_pvp_game.h"
 #include "coop_pvp_native_game.h"
 #include "coop_pvp_stun_game.h"
+#include "coop_show_delay.h"
 #include "coop_spawn.h"
 #include "coop_svc.h"
 
@@ -454,6 +455,7 @@ private:
         std::optional<fc::Rows> rows_want;  // its player's sampled rotation as rows (none: place only)
         bool target_known = false;
         std::uint32_t done = 0;  // the seq of the newest move asked (fc::Copies::After)
+        fc::Copies::AskClock ask_clock;  // fix-form-puppet-mirror-0144: each move asked once the body shown has it
         std::vector<std::uint64_t> clear;  // bodies still to set to layer mask 0 this frame
         bool foe = false;        // A3m: the Foe copy (its sensors are not cleared)
         bool held = false;       // A3m 1c: its delete is held under our riding Link
@@ -611,6 +613,7 @@ private:
                     SayGap(st);
                 }
                 st.done = 0;
+                st.ask_clock = {};  // (fix-form-puppet-mirror-0144: its newest move waits for its body once)
                 st.repeat.reset();
                 st.verb_now = 0;
                 st.anim_frames_said = st.anim_said = 0;
@@ -773,7 +776,12 @@ private:
             st.said_drive = true;
             Say("player " + std::to_string(st.player) + "'s copy: their moves drive it now (asked with no AI node)");
         }
+        const std::uint64_t now_ms = SteadyMs();
+        st.ask_clock.See(st.epoch, st.done, next.moves, now_ms);
         std::optional<fc::Copies::Ask> ask = fc::Copies::AskNow(st.actor != 0, next.moves, st.done);
+        if (ask && !st.ask_clock.Due(ask->move.seq, now_ms, fc::Copies::AskWaitMs(CoopShowDelay::Us(st.player)))) {
+            ask.reset();  // fix-form-puppet-mirror-0144: held for the body shown; the previous move repeats meanwhile
+        }
         const bool fresh = ask.has_value();
         if (fresh) {
             // design-form-move round 5 P2 (2): a locomotion verb is asked again every frame until the next verb.
@@ -826,7 +834,8 @@ private:
             guest.Read(bn::addr::ActionVerbAt(st.bsa, 0), &slot, sizeof slot);
             Say("form copy: player " + std::to_string(st.player) + " verb " + std::to_string(move.action.verb) +
                 (move.variant.empty() ? std::string() : ":" + move.variant) + " seq " + std::to_string(move.seq) +
-                " asked (slot was " + std::to_string(slot) + ")");
+                " asked (slot was " + std::to_string(slot) + ", after " +
+                std::to_string(st.ask_clock.WaitedMs(move.seq, now_ms)) + " ms)");
         }
         if (fresh) {
             ++st.asks_noted;  // (a per-frame repeat is not logged as an ask)
