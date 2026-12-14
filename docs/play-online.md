@@ -314,6 +314,10 @@ Off unless the host turns it on. With PvP on, your sword, arrows, seeds and bomb
 - **How much:** a sword hit takes half a heart, a seed or the boomerang a quarter, an arrow (fire and ice too) a heart, a light arrow or a bomb two hearts; a Deku nut stuns nobody and hurts nobody. The chat says who hit whom ("Saria hit you (-1/2 heart)", "you defeated Mido").
 - **Heroes vs Villains:** with the mode on, hits between a Hero and a possessing Villain need no `/pvp`: the mode turns them on between the two sides whatever the PvP setting is ([heroes-villains.md](heroes-villains.md), "Hurting whom"). Hero to Hero follows the host's friendly fire setting; Villain to Villain never.
 - **Not yet:** the sword is read where the area has the game's grass (outdoor areas); a sword swing indoors is not seen yet. A shot hits only when it ended (hit something or went off) beside the other player. Shown in the debug log as lines with `coop: pvp:`.
+
+## Heroes vs Villains (0.14.4)
+
+The host sets it up on one page: the title's **Host a game > Heroes vs Villains** (before or after Start hosting), or **Game rules > Game modes > Heroes vs Villains** in a session. Pick the sides, the place and the rules, then **Start**: it stays grey, and says why, until every player's puppet pack, mods, randomizer seed and co-op release match the host's. A joiner sees the same page, fixed, with their own fix first ("Your mods differ: open the Mods tab"). With a dungeon as the place, a round starts only with the host inside it (the chat says so otherwise). **Copy setup** on the checklist copies the `hv setup:` line for a report. The rules: [heroes-villains.md](heroes-villains.md).
 ## Lifting a young player (0.13.0, row 317)
 
 Any Link can pick up another player's **young** Link the way Link lifts Ruto: walk up to him and press **A** when

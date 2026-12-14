@@ -27,6 +27,8 @@ struct Glue {
     CoopHvPlace::Mover mover;
     std::vector<std::string> lines;
     std::optional<std::uint16_t> entered;
+    std::string place;   // the started setup's place ("" none, or not started)
+    std::string scene;   // our Link's scene ("" not in play)
     std::uint64_t read_ms = 0;
     bool read_once = false;
 };
@@ -51,11 +53,12 @@ void Log(const std::vector<std::string>& lines) {
 
 }  // namespace
 
-void OnSetup(const proto::HvSetup& s) {
+void OnSetup(const proto::HvSetup& s, bool host) {
     Glue& g = TheGlue();
     std::lock_guard lock(g.mutex);
+    g.place = s.stage == proto::HvStage::started ? s.scene : std::string();
     const bool was = g.mover.Waiting();
-    g.mover.Setup(s);
+    g.mover.Setup(s, host);
     if (!was && g.mover.Waiting()) LOG_INFO(Core, "coop: hv place: #{} to {} at {} once in play", s.number, s.scene, s.start);
 }
 
@@ -70,11 +73,16 @@ void OnDisconnect() {
     std::lock_guard lock(g.mutex);
     g.mover.Drop();   // (a rejoin to this session keeps what was moved; a new session's WELCOME clears it)
     g.entered.reset();
+    g.place.clear();
 }
 
 void Frame(const std::optional<coop::host::PlayerReading>& reading, const ReadUInt* read_uint, std::uint64_t now_ms) {
     Glue& g = TheGlue();
     const bool in_play = reading.has_value() && reading->scene.has_value();
+    {
+        std::lock_guard lock(g.mutex);
+        g.scene = in_play ? *reading->scene : std::string();
+    }
     // This save's entered dungeons: only with Link in play (the title and file select hold no save of ours yet).
     if (!in_play || read_uint == nullptr) {
         std::lock_guard lock(g.mutex);
@@ -112,6 +120,19 @@ void Frame(const std::optional<coop::host::PlayerReading>& reading, const ReadUI
         std::lock_guard lock(g.mutex);
         if (g.lines.size() < 8) g.lines.push_back(std::move(step.chat));
     }
+}
+
+std::string RoundHeld() {
+    std::string place, scene;
+    {
+        Glue& g = TheGlue();
+        std::lock_guard lock(g.mutex);
+        place = g.place;
+        scene = g.scene;
+    }
+    const auto row = proto::hv_place_row(place);
+    if (!row) return {};
+    return CoopHvPlace::RoundOutsideLine(place, scene, Names()[*row]);
 }
 
 std::vector<std::string> TakeLines() {

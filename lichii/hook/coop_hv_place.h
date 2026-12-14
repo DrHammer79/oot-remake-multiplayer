@@ -9,7 +9,7 @@
 // When the Mover asks: Link in play (a scene read), no event running and no game menu in front, for kSettleMs in a row
 // (the first frames after a load are not asked: design Not proven 3). After an ask it waits kWaitMs for the scene (the
 // map change asks itself for 5 s, then the load); not there by then, it asks again once settled, kTries times at most,
-// then one chat line ("could not move you to <place>: /teleport to the host"). No second mover.
+// then one chat line (GiveUpLine: "could not move you to <place>: ..."). No second mover.
 #pragma once
 
 #include <cstddef>
@@ -23,6 +23,14 @@
 #include "coop/protocol/messages.hpp"
 
 namespace CoopHvPlace {
+
+// The chat line when the move gave up (kTries, or the map change refused): "Heroes vs Villains: could not move you to
+// <name>: ..." with what this player does instead (the host has no host to /teleport to).
+std::string GiveUpLine(std::string_view name, bool host);
+// The host's /round start (and the Start round row) while a started setup's place is not where the host stands: the
+// server drops that round (its rounds are played there only), so the chat says why. "" when the round may start: no
+// place, or the host there, or no scene read (the server decides then).
+std::string RoundOutsideLine(std::string_view place, std::string_view scene, std::string_view name);
 
 inline constexpr int kTries = 3;
 inline constexpr std::uint64_t kSettleMs = 1000;
@@ -49,7 +57,8 @@ std::optional<std::uint16_t> Entered(ReadFloors read) {
 class Mover {
 public:
     // The server's HV_SETUP: a started setup with a place is the target (once per number); anything else drops it.
-    void Setup(const coop::protocol::HvSetup& s);
+    // host: this game is the session's host (its give-up line cannot send it to the host).
+    void Setup(const coop::protocol::HvSetup& s, bool host = false);
     // A new session (WELCOME): setup numbers start again, so none counts as done.
     void NewSession();
     // The connection lost: the waiting move dropped, the moved number kept (a rejoin's HV_SETUP, the same number,
@@ -77,6 +86,7 @@ private:
     struct Target {
         std::uint32_t number = 0;
         std::string scene, start;
+        bool host = false;
     };
     std::optional<Target> target_;
     std::optional<std::uint32_t> done_;   // the last setup number moved (or given up)
