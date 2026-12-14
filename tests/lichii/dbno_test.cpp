@@ -2266,6 +2266,32 @@ TEST_CASE("dbno run: solo, one life: down, then nobody standing is the run's end
     CHECK_FALSE(out.all_down);
 }
 
+TEST_CASE("dbno run: a bottled fairy revives by the game's own rule, solo and in a session (design-rogue-core P2)") {
+    for (const bool session : {false, true}) {
+        Game g;
+        if (!session) {
+            g.connected = false;
+            g.team.clear();
+        }
+        g.rules = CoopDbno::RunRules(session ? On() : Rules{}, session);
+        g.run.on = true;
+        CHECK(g.Step().guard == Guard::last_stand);
+        g.bottled_fairy = true;
+        CHECK(g.Step().guard == Guard::off);   // the lethal hit is the game's: its death, its fairy
+        g.life = 0;
+        Output out = g.Run(3 * kS);
+        CHECK(g.machine.Now() == State::up);   // never downed, nobody told
+        CHECK_FALSE(out.all_down);
+        g.bottled_fairy = false;               // the fairy left the bottle
+        g.life = 32;
+        out = g.Step();
+        CHECK(out.state == State::up);
+        CHECK(out.guard == Guard::last_stand);   // one life again: the next lethal hit downs
+        CHECK_FALSE(out.all_down);
+        CHECK(g.events.empty());
+    }
+}
+
 TEST_CASE("dbno run: no run, no session: the game's own death as before") {
     Game g;
     g.connected = false;

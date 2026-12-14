@@ -334,7 +334,7 @@ InRun Interplay(Mode m, bool run_on, bool session) {
     switch (m) {
     case Mode::difficulty: return InRun::ignored;
     case Mode::pvp: return InRun::off;
-    case Mode::hv: case Mode::race: case Mode::teleport: case Mode::resync: case Mode::form_swap: return InRun::refused;
+    case Mode::hv: case Mode::race: case Mode::teleport: case Mode::resync: return InRun::refused;
     case Mode::pause_world: return session ? InRun::forced_on : InRun::unchanged;
     case Mode::party_wait: return InRun::off;
     }
@@ -348,7 +348,6 @@ std::string StartProblem(const StartAsk& a) {
     if (a.race) return "Not with Race on: one game mode at a time.";
     if (a.hv) return "Not with Heroes vs Villains on: one game mode at a time.";
     if (a.rando) return "Not with a randomizer seed: its shuffled items would change the kit.";
-    if (a.split_seat) return "Not with a split-screen player in.";
     if (!a.needs_update.empty()) {
         std::string line;
         for (const auto& n : a.needs_update) line += (line.empty() ? "" : ", ") + n;

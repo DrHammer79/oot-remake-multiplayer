@@ -679,8 +679,9 @@ Output Machine::Frame(const Input& in) {
         // A bottled fairy: the guard stays off, so the game's own death runs and
         // its fairy revives us (row 162); the dying watch above sees him back up.
         out.guard = in.now_us < mercy_until_us_                   ? Guard::shielded
-                    // (a run: one life also alone; P1 has no fairy rule, the kit has no bottle)
-                    : active && (someone_up || run) && (!in.bottled_fairy || run) ? Guard::last_stand
+                    // (a run: one life also alone; design-rogue-core P2: a bottled fairy saves us there too, by the
+                    // game's own rule before LifeGuard, as outside a run; its failure is out, the run's Game Over rule)
+                    : active && (someone_up || run) && !in.bottled_fairy ? Guard::last_stand
                                                                                    : Guard::off;
         break;
     case State::downed:
@@ -738,7 +739,7 @@ Output Machine::Frame(const Input& in) {
 Rules RunRules(const Rules& session, bool connected) {
     Rules r = connected ? session : Rules{};
     r.on = true;
-    if (!connected) r.bleed_s = 0;   // (solo: one life, design-rogue-core 4.4)
+    if (!connected) r.bleed_s = 0;   // (solo: one life, design-rogue-core 4.4; a bottled fairy is the game's own, P2)
     return r;
 }
 
