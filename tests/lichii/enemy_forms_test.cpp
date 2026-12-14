@@ -4521,3 +4521,49 @@ TEST_CASE("form world parity P4: HitSpacing takes Link's measured window, clampe
     CHECK(h.Step(false, false, true));
     CHECK_FALSE(h.Step(false, false, true));
 }
+
+TEST_CASE("form player lock-on 0144: AimFor with ZL held puts the player in reach before the stick") {
+    Pad p = LinkPad(0.0f, 0.5f);
+    p.body_facing_yaw = 1.0f;
+    p.stick = 1.0f;
+    p.stick_yaw = -2.0f;
+    p.foe_at = std::array<float, 3>{0, 0, 3};  // due +z of the body at the origin
+    auto [yaw, by] = Driver::AimFor(p);
+    CHECK(by == Driver::AimBy::stick);  // no ZL: today's order (the stick before the player)
+    p.zl = true;
+    std::tie(yaw, by) = Driver::AimFor(p);
+    REQUIRE(yaw);
+    CHECK(*yaw == doctest::Approx(0.0f));
+    CHECK(by == Driver::AimBy::foe);
+    p.lock_at = std::array<float, 3>{3, 0, 0};  // a live lock still comes first
+    std::tie(yaw, by) = Driver::AimFor(p);
+    CHECK(by == Driver::AimBy::lock);
+    p.lock_at.reset();
+    p.foe_at.reset();  // ZL with no player in reach: the stick
+    std::tie(yaw, by) = Driver::AimFor(p);
+    CHECK(by == Driver::AimBy::stick);
+    p.stick = 0.0f;  // no stick either: the facing
+    std::tie(yaw, by) = Driver::AimFor(p);
+    CHECK(by == Driver::AimBy::facing);
+}
+
+TEST_CASE("form player lock-on 0144: LockOrHold, the hold's place with ZL and no live lock") {
+    const std::array<float, 3> live{1, 0, 0}, held{2, 0, 0}, foe{3, 0, 0};
+    auto a = LockOrHold(live, true, held, 0x20, foe, 0x30);  // a live lock wins
+    CHECK(a.at == std::optional(live));
+    CHECK_FALSE(a.by_hold);
+    a = LockOrHold(std::nullopt, true, held, 0x20, foe, 0x30);  // the hold player's place
+    CHECK(a.at == std::optional(held));
+    CHECK(a.actor == 0x20);
+    CHECK(a.by_hold);
+    a = LockOrHold(std::nullopt, true, std::nullopt, 0, foe, 0x30);  // else the ZL foe (searched with no live lock)
+    CHECK(a.at == std::optional(foe));
+    CHECK(a.actor == 0x30);
+    CHECK(a.by_hold);
+    a = LockOrHold(std::nullopt, true, std::nullopt, 0, std::nullopt, 0);  // nothing: none
+    CHECK_FALSE(a.at);
+    CHECK_FALSE(a.by_hold);
+    a = LockOrHold(std::nullopt, false, held, 0x20, foe, 0x30);  // no ZL: today (no lock place)
+    CHECK_FALSE(a.at);
+    CHECK_FALSE(a.by_hold);
+}

@@ -94,6 +94,7 @@
 #include "coop_pvp_stun_game.h"
 #include "coop_navi_override.h"
 #include "coop_navi_pos.h"
+#include "coop_form_anchor.h"
 #include "coop_navi_state.h"
 #include "coop_mem_probe.h"
 #include "coop_camera.h"
@@ -2438,6 +2439,8 @@ private:
             }
         }
         const auto out = navi_override_.Frame(CoopNaviOverride::OverridePlayer(player, foe_target), field);
+        // fix-form-player-lockon-0144: whose override is stored now, for the form's ZL lead-in (ZlLead waits for it).
+        CoopFormAnchor::TheHoldShare().NoteOverride(navi_override_.Ours() ? navi_override_.Player() : 0);
         for (const std::string& line : out.log) LOG_INFO(Core, "{}", line);
         if (out.store && !guest.Write(field_at, &*out.store, sizeof *out.store) && !navi_override_write_said_) {
             navi_override_write_said_ = true;

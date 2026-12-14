@@ -429,18 +429,24 @@ std::pair<std::optional<float>, Driver::AimBy> Driver::AimFor(const Pad& pad) {
             return {std::atan2(dx, dz), AimBy::lock};
         }
     }
-    if (!pad.no_input && pad.stick > kStickDeadZone && pad.stick_yaw && std::isfinite(*pad.stick_yaw)) {
-        return {*pad.stick_yaw, AimBy::stick};
-    }
-    // Row 4 (PR 389): no lock-on and no stick: the nearest other player in reach (Pad::foe_at), as a lock.
-    if (pad.foe_at) {
+    // Row 4 (PR 389): the nearest other player in reach (Pad::foe_at), as a lock.
+    const auto at_foe = [&pad]() -> std::optional<float> {
+        if (!pad.foe_at) return std::nullopt;
         const auto& from = pad.body_at ? *pad.body_at : pad.link_at;
         const float dx = (*pad.foe_at)[0] - from[0];
         const float dz = (*pad.foe_at)[2] - from[2];
-        if (std::isfinite(dx) && std::isfinite(dz) && std::hypot(dx, dz) > 1e-3f) {
-            return {std::atan2(dx, dz), AimBy::foe};
-        }
+        if (std::isfinite(dx) && std::isfinite(dz) && std::hypot(dx, dz) > 1e-3f) return std::atan2(dx, dz);
+        return std::nullopt;
+    };
+    // fix-form-player-lockon-0144: with ZL held (no live lock) the player in reach goes before the stick.
+    if (pad.zl) {
+        if (const auto yaw = at_foe()) return {*yaw, AimBy::foe};
     }
+    if (!pad.no_input && pad.stick > kStickDeadZone && pad.stick_yaw && std::isfinite(*pad.stick_yaw)) {
+        return {*pad.stick_yaw, AimBy::stick};
+    }
+    // No lock-on and no stick: the nearest player in reach.
+    if (const auto yaw = at_foe()) return {*yaw, AimBy::foe};
     if (pad.body_facing_yaw && std::isfinite(*pad.body_facing_yaw)) {
         return {*pad.body_facing_yaw, AimBy::facing};
     }

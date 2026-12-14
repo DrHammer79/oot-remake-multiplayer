@@ -517,3 +517,27 @@ TEST_CASE("navi state: design-row481 P2-1, the 'navi own:' line once a second on
     t.manager = false;
     CHECK_FALSE(log.Line(5000, t, navi, hover, body).has_value());
 }
+
+TEST_CASE("navi state: fix-form-player-lockon-0144, the form's hold player is held when her own pick names no player") {
+    const NaviLock none{true, kNoLock, 0}, on_p2{true, 0x318, 2}, on_p3{true, 0x418, 3}, on_enemy{true, 0x999, 0};
+    const std::optional<std::int32_t> zero{0}, one{1};
+    // no hold player (as Link, solo, the hold off): exactly HeldPlayer
+    CHECK(HeldPlayerOrHold(none, zero, false, 0) == 0);
+    CHECK(HeldPlayerOrHold(on_p2, zero, false, 0) == 0);  // fix-owner5b-u6: her own pick with no ZL stays held back
+    CHECK(HeldPlayerOrHold(on_p2, zero, true, 0) == 2);
+    // a hold player (published only while the form's ZL hold is on): held though her pick is none or an enemy
+    CHECK(HeldPlayerOrHold(none, zero, false, 2) == 2);
+    CHECK(HeldPlayerOrHold(none, std::nullopt, false, 2) == 2);
+    CHECK(HeldPlayerOrHold(on_enemy, zero, true, 2) == 2);
+    CHECK(HeldPlayerOrHold(on_p2, zero, false, 2) == 2);  // her pick is the same player
+    // her own pick of a player wins when it is held
+    CHECK(HeldPlayerOrHold(on_p3, zero, true, 2) == 3);
+    CHECK(HeldPlayerOrHold(on_p3, one, false, 2) == 3);
+    // her pick of another player not held: no player (never the hold over her own pick)
+    CHECK(HeldPlayerOrHold(on_p3, zero, false, 2) == 0);
+    // a live lock on an enemy (LockingOn 1, her pick no player's body): the game's lock wins, never the hold
+    CHECK(HeldPlayerOrHold(on_enemy, one, true, 2) == 0);
+    CHECK(HeldPlayerOrHold(on_enemy, one, false, 2) == 0);
+    // LockingOn 1 with her pick on the hold player: that player (HeldPlayer)
+    CHECK(HeldPlayerOrHold(on_p2, one, true, 2) == 2);
+}
