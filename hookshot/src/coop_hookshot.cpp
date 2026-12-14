@@ -4088,8 +4088,14 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                     CoopRuntime::Read(value + 8, &life, sizeof life)) {
                     life_before = life;
                 }
-                *sum = CoopPvpNativeGame::OnOurLinkStep(attacker, from, *sum, life_before,
-                                                        rec[CoopHitReplay::kRecStrength]);
+                // design-form-grab phase 2 step 4 (NG5): our own form's bite ("...ToPlayer") naming our own hidden
+                // Link is refused (sum 0), as OnOurLinkStep refuses a closed gate's; said once per hold.
+                if (CoopFormCopiesGame::RefuseOwnFormBite(attacker)) {
+                    *sum = 0;
+                } else {
+                    *sum = CoopPvpNativeGame::OnOurLinkStep(attacker, from, *sum, life_before,
+                                                            rec[CoopHitReplay::kRecStrength]);
+                }
                 CoopObjects::NoteOurLinkStepHit(id, rec, *sum);
             }
         }
