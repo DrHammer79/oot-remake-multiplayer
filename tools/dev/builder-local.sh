@@ -8,7 +8,7 @@
 #
 #   tools/dev/builder-local.sh [--platform windows-x64|linux-x64|both] [--version V] [--release-url URL]
 #                              [--root DIR] [--out DIR] [--dirty] [--force] [--jobs N]
-#                              [--inputs TAR --commit SHA] [--print-inputs]
+#                              [--inputs TAR --commit SHA] [--print-inputs] [--key]
 #
 # --root    the warm folders (default ~/sqb-local, WSL's own disk: /mnt/c is many times slower for cargo)
 #           <root>/longshot.git        Longshot's source, fetched once (blob:none), shared by both platforms
@@ -21,6 +21,7 @@
 #           nothing is built (--force builds again).
 # --dirty   build the working tree's inputs as git would commit them (git stash create: tracked + staged files);
 #           default: the committed HEAD. Either way the key is made from the bytes built, so it names what was built.
+# --key     print "<key16> <key> <set folder>" and stop (what a reader of the store looks up; nothing is built)
 # --inputs  a tar of the files --print-inputs names (builder-local.ps1 makes it with Windows git: WSL's git reads a
 #           repo on /mnt/c in minutes); --commit names the commit it came from.
 # key       SHA-256 over "<path> <SHA-256 of its bytes>" of every file of the train: hookshot/PIN-v4, hookshot/patches-v4/**,
@@ -33,7 +34,7 @@ set -euo pipefail
 say() { printf '%s builder-local: %s\n' "$(date -u +%H:%M:%S)" "$*" >&2; }
 die() { say "FAIL: $*"; exit 1; }
 
-INPUTS="" COMMIT="" PRINT_INPUTS=0 PLATFORM=both VERSION="" RELEASE_URL="" ROOT="${SQB_LOCAL_ROOT:-$HOME/sqb-local}" OUT="" DIRTY=0 FORCE=0 JOBS=""
+INPUTS="" COMMIT="" PRINT_INPUTS=0 KEY_ONLY=0 PLATFORM=both VERSION="" RELEASE_URL="" ROOT="${SQB_LOCAL_ROOT:-$HOME/sqb-local}" OUT="" DIRTY=0 FORCE=0 JOBS=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --platform) PLATFORM="$2"; shift 2;;
@@ -47,6 +48,7 @@ while [ $# -gt 0 ]; do
     --force) FORCE=1; shift;;
     --jobs) JOBS="$2"; shift 2;;
     --print-inputs) PRINT_INPUTS=1; shift;;
+    --key) KEY_ONLY=1; shift;;
     -h|--help) sed -n '2,32p' "$0"; exit 0;;
     *) die "unknown argument $1";;
   esac
@@ -101,6 +103,7 @@ VERSION="${VERSION:-dev-${COMMIT::8}}"
 case "$VERSION" in *[!A-Za-z0-9._-]*|"") die "version '$VERSION' is not [A-Za-z0-9._-]";; esac
 RELEASE_URL="${RELEASE_URL:-https://github.com/${SQB_GH_REPO:-daurosk/oot-remake-multiplayer}/releases/download/builders-$VERSION}"
 SET="$OUT/squadala-builder/$KEY16"
+if [ "$KEY_ONLY" = 1 ]; then rm -rf "${SRC:?}"; echo "$KEY16 $KEY $SET"; exit 0; fi
 if [ "$FORCE" = 0 ] && [ -f "$SET/BUILD-INFO.json" ]; then
   have=1; for p in $PLATS; do [ -f "$SET/$p/squadala-builders.json" ] || have=0; done
   if [ "$have" = 1 ]; then rm -rf "${SRC:?}"; say "hit: $SET (key $KEY16; nothing built)"; echo "$SET"; exit 0; fi
@@ -182,12 +185,29 @@ build_one() {
     git -c user.name=squadala-local -c user.email=local@invalid commit -q -m "patches-v4 + game/mods/squadala"
     if [ -d "$W/stock-tree" ]; then python3 -I "$SRC/tools/release/squadala_builder.py" shaders --from "$W/stock-tree" --to "$STAGE"; fi
     mkdir -p "$W/longshot"
-    rsync -rlpc --delete --itemize-changes "$STAGE/" "$W/longshot/" > "$W/rsync.txt"
+    rsync -rlpc --delete --filter="P __pycache__/" --itemize-changes "$STAGE/" "$W/longshot/" > "$W/rsync.txt"
     echo "into the kept tree: $(grep -c "^>f" "$W/rsync.txt") files written, $(grep -c "^\*deleting" "$W/rsync.txt") deleted"
     grep -E "^(>f|\*deleting)" "$W/rsync.txt" | grep -v " \.git/" | head -20' \
     _ "$W" "$MIRROR" "$LS_COMMIT" "$SRC" "$STAGE"
 
   step "$PLATFORM" zs-shared-test python3 -I -B tools/hookshot/zs_shared_test.py "$W/longshot" --cc gcc
+
+  # The compilers first (cheap, kept), then the game's Rust in the background: it has its own target folder
+  # (rust-game-work), so it builds beside the packager -> program chain, which shares one (rust-work) and stays serial.
+  # Same commands as the workflow's steps; only the order differs (outputs are the same files).
+  local LONGSHOT_MINGW="" LONGSHOT_LLVM="" LONGSHOT_SYSROOT="" PROGRAM
+  if [ "$PLATFORM" = windows-x64 ]; then
+    step "$PLATFORM" llvm-mingw bash -c 'cd "$1/longshot" && python3 -I scripts/longshot_builder.py llvm-mingw "$1/mingw" | tail -1 > "$1/mingw.path"' _ "$W"
+    LONGSHOT_MINGW=$(cat "$W/mingw.path")
+    PROGRAM="$W/bin/longshot-builder.exe"; export LONGSHOT_MINGW PROGRAM
+    step "$PLATFORM" game-rust bash -c 'cd "$1/longshot" && python3 -I scripts/longshot_builder.py game-rust --target windows --llvm-mingw "$2" --cache "$1/rust" --out "$1/rs" --symbols "$3" ${4:+--jobs "$4"}' _ "$W" "$LONGSHOT_MINGW" "$O/liblongshot_rs.a.debug" "$JOBS" &
+  else
+    step "$PLATFORM" link-tools bash -c 'cd "$1/longshot" && python3 -I scripts/longshot_builder.py link-tools "$1/linktools" > "$1/linktools.txt"' _ "$W"
+    LONGSHOT_LLVM=$(sed -n 's/^llvm=//p' "$W/linktools.txt"); LONGSHOT_SYSROOT=$(sed -n 's/^sysroot=//p' "$W/linktools.txt")
+    PROGRAM="$W/bin/longshot-builder"; export LONGSHOT_LLVM LONGSHOT_SYSROOT PROGRAM
+    step "$PLATFORM" game-rust bash -c 'cd "$1/longshot" && python3 -I scripts/longshot_builder.py game-rust --target linux --cache "$1/rust" --out "$1/rs" --symbols "$2" ${3:+--jobs "$3"}' _ "$W" "$O/liblongshot_rs.a.debug" "$JOBS" &
+  fi
+  local game_rust=$!
 
   # longshot-packager: kept per train key (the workflow's sqb-packager cache)
   if [ ! -x "$W/bin/longshot-packager" ] || [ "$(cat "$W/bin/longshot-packager.key" 2>/dev/null)" != "$KEY" ]; then
@@ -195,18 +215,11 @@ build_one() {
     echo "$KEY" > "$W/bin/longshot-packager.key"
   fi
 
-  local LONGSHOT_MINGW="" LONGSHOT_LLVM="" LONGSHOT_SYSROOT="" PROGRAM
   if [ "$PLATFORM" = windows-x64 ]; then
-    step "$PLATFORM" llvm-mingw bash -c 'cd "$1/longshot" && python3 -I scripts/longshot_builder.py llvm-mingw "$1/mingw" | tail -1 > "$1/mingw.path"' _ "$W"
-    LONGSHOT_MINGW=$(cat "$W/mingw.path")
-    PROGRAM="$W/bin/longshot-builder.exe"; export LONGSHOT_MINGW PROGRAM
     step "$PLATFORM" program bash -c 'set -eu; cd "$1/longshot"
       python3 -I scripts/longshot_builder.py build --target windows --llvm-mingw "$2" --cache "$1/rust" --out "$3" --symbols "$4" ${5:+--jobs "$5"}
       python3 -I scripts/longshot_builder.py check "$3" --target windows' _ "$W" "$LONGSHOT_MINGW" "$PROGRAM" "$O/longshot-builder.exe.debug" "$JOBS"
   else
-    step "$PLATFORM" link-tools bash -c 'cd "$1/longshot" && python3 -I scripts/longshot_builder.py link-tools "$1/linktools" > "$1/linktools.txt"' _ "$W"
-    LONGSHOT_LLVM=$(sed -n 's/^llvm=//p' "$W/linktools.txt"); LONGSHOT_SYSROOT=$(sed -n 's/^sysroot=//p' "$W/linktools.txt")
-    PROGRAM="$W/bin/longshot-builder"; export LONGSHOT_LLVM LONGSHOT_SYSROOT PROGRAM
     step "$PLATFORM" program bash -c 'set -eu; cd "$1/longshot"
       python3 -I scripts/longshot_builder.py build --target linux --linker "$2/bin/clang" --sysroot "$3" --cache "$1/rust" --out "$4" --symbols "$5" ${6:+--jobs "$6"}
       python3 -I scripts/longshot_builder.py check "$4" --target linux' _ "$W" "$LONGSHOT_LLVM" "$LONGSHOT_SYSROOT" "$PROGRAM" "$O/longshot-builder.debug" "$JOBS"
@@ -231,11 +244,7 @@ build_one() {
     LONGSHOT_THIRD_PARTY_OBJECTS="$W/stock-tree/third_party_objects" RX_TARGET="$([ "$PLATFORM" = windows-x64 ] && echo windows || true)" \
     "$W/bin/longshot-packager" compile --work "$W/tpo-work" --third-party-objects "$W/tpo" --root "$W/longshot"
 
-  if [ "$PLATFORM" = windows-x64 ]; then
-    step "$PLATFORM" game-rust bash -c 'cd "$1/longshot" && python3 -I scripts/longshot_builder.py game-rust --target windows --llvm-mingw "$2" --cache "$1/rust" --out "$1/rs" --symbols "$3" ${4:+--jobs "$4"}' _ "$W" "$LONGSHOT_MINGW" "$O/liblongshot_rs.a.debug" "$JOBS"
-  else
-    step "$PLATFORM" game-rust bash -c 'cd "$1/longshot" && python3 -I scripts/longshot_builder.py game-rust --target linux --cache "$1/rust" --out "$1/rs" --symbols "$2" ${3:+--jobs "$3"}' _ "$W" "$O/liblongshot_rs.a.debug" "$JOBS"
-  fi
+  wait "$game_rust" || die "[$PLATFORM] game-rust failed"
 
   local full; full=$(python3 -I -c "import sys; sys.path.insert(0, 'tools/release'); import squadala_builder as s; print(s.full_name('$VERSION', '$PLATFORM'))")
   step "$PLATFORM" pack bash -c 'set -eu

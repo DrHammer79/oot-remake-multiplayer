@@ -2,11 +2,12 @@
 # workflow's kit-decode check on this PC: the kit's own zstd.exe and longshot-delta.ps1 turn the real stock Windows program
 # into ours (tools/release/tests/longshot_delta_test.ps1), as the GitHub job kit-decode does.
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\dev\builder-local.ps1 [-Platform both|windows-x64|linux-x64]
-#       [-Version V] [-Out <store>] [-Dirty] [-Force] [-NoDecode] [-Distro Ubuntu-24.04] [-Jobs N]
+#       [-Version V] [-Out <store>] [-Dirty] [-Force] [-NoDecode] [-Key] [-Distro Ubuntu-24.04] [-Jobs N]
+# -Key: print "<key16> <key> <set folder>" for these inputs and stop (nothing is built).
 # Prints the set's folder (OOT REMAKE\store\squadala-builder\<key16>) last. Exit 1 when the build or the check fails.
 # Undo: do not run it; the GitHub workflow (squadala-builder.yml) is unchanged and stays the second source.
 param([string]$Platform = 'both', [string]$Version = '', [string]$Out = '', [switch]$Dirty, [switch]$Force,
-      [switch]$NoDecode, [string]$Distro = 'Ubuntu-24.04', [int]$Jobs = 0)
+      [switch]$NoDecode, [switch]$Key, [string]$Distro = 'Ubuntu-24.04', [int]$Jobs = 0)
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 if (-not $Out) { $Out = Join-Path (Split-Path $repo -Parent) 'store' }
@@ -36,9 +37,11 @@ if ($Version) { $a += @('--version', $Version) }
 if ($Dirty) { $a += '--dirty' }
 if ($Force) { $a += '--force' }
 if ($Jobs -gt 0) { $a += @('--jobs', "$Jobs") }
+if ($Key) { $a += '--key' }
 $sw = [Diagnostics.Stopwatch]::StartNew()
 try { $lines = & wsl.exe -d $Distro -- bash @a; $code = $LASTEXITCODE } finally { Remove-Item -Force $tar -ErrorAction SilentlyContinue }
 if ($code) { Write-Host "builder-local: the WSL build failed (exit $code)"; exit 1 }
+if ($Key) { ($lines | Select-Object -Last 1).Trim(); exit 0 }
 $wset = ($lines | Select-Object -Last 1).Trim()
 $set = ((& wsl.exe -d $Distro -- wslpath -w $wset) -join '').Trim()
 Write-Host ("builder-local: WSL part {0:N0} s -> {1}" -f $sw.Elapsed.TotalSeconds, $set)
