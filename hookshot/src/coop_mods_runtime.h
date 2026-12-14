@@ -76,10 +76,10 @@ void Screen(void* ctx, std::uint64_t screen);
 void NotePad(std::uint64_t buttons);
 std::uint64_t HeldButtons();
 // (mod API v5, coop_mod_labels.h) The code mods' labels (CoopModPlugins::Host::Labels; empty while no host runs),
-// and dropping them (a scene change, the title; phase 2: an actor gone). Any thread.
+// and dropping them (a scene change, the title; API v6: an actor gone, only that very label: `serial`). Any thread.
 CoopModPlugins::LabelSnapshot Labels();
 void DropLabels(const std::string& why);
-void DropLabel(std::size_t mod, std::uint32_t slot, const std::string& why);
+void DropLabel(std::size_t mod, std::uint32_t slot, const std::string& why, std::uint64_t serial = 0);
 
 // (mod API v2) Whether a save screen's file select runs now: a code mod whose mod.json says "file_select": true and
 // that asked for the game's menu screens (the title's own menu then has one Start row, CoopTitleMenu::MenuFor). Any
