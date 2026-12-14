@@ -352,7 +352,7 @@ TEST_CASE("rogue run: a kill adds to the party's kills and experience, in waves 
     CHECK(run.AddKill(5));
     const auto r = run.Now(2 + CoopRogue::kCountdownMs);
     CHECK(r.kills == 2);
-    CHECK(r.xp == 8);
+    CHECK(r.xp == 0);   // (experience: levelup's pool entry)
     CoopRogue::Run mirror;
     mirror.Mirror(r, 0);
     CHECK_FALSE(mirror.AddKill(1));   // a mirror counts nothing

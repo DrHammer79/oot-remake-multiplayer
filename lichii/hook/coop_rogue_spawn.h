@@ -54,6 +54,15 @@ struct Player {
 std::optional<Point> PickSpot(std::span<const Marker> candidates, std::span<const Player> players,
                               const std::vector<Point>& apart, float apart_m);
 
+// P1: the arena table (coop_rogue_spots.inc, tools/puppet_pack/rogue_spots.py): the floor markers of a run's arena
+// scene; none for another scene (or an arena the tool found no markers in: learned points only, design 6 P1).
+struct RogueArenaSpots {
+    std::string_view scene;
+    std::size_t begin = 0;
+    std::size_t end = 0;
+};
+std::span<const Marker> ArenaSpots(std::string_view scene);
+
 // P0 step 2: where our Link stood on the floor in this scene (fed the game's grounded place, coop_objects.cpp), one
 // point each kLearnEveryM from the newest, the newest kLearnedMost kept; another scene forgets them.
 class Spots {

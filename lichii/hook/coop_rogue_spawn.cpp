@@ -167,6 +167,19 @@ void Spots::Learn(std::string_view scene, const Point& grounded) {
     }
 }
 
+namespace {
+#include "coop_rogue_spots.inc"
+}  // namespace
+
+std::span<const Marker> ArenaSpots(std::string_view scene) {
+    for (const RogueArenaSpots& a : kRogueArenaSpots) {
+        if (a.scene == scene && a.end > a.begin && a.end <= std::size(kRogueSpots)) {
+            return std::span<const Marker>(kRogueSpots).subspan(a.begin, a.end - a.begin);
+        }
+    }
+    return {};
+}
+
 std::vector<Marker> Spots::Candidates(std::span<const Marker> table) const {
     std::vector<Marker> out(table.begin(), table.end());
     for (const Point& p : learned_) {
