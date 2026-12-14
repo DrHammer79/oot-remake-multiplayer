@@ -1295,12 +1295,28 @@ public:
         }
         if (memory && reading) OwnRecordFrame(*memory);
         if (pickups_) {
-            const auto keys = CoopPickups::Since(pickups_given_);
-            for (const std::uint64_t key : keys) {
+            // Row 1180: only a key our game's own 64-bit key list holds (CoopPickups::SplitByList).
+            const auto split = CoopPickups::SplitByList(
+                CoopPickups::Since(pickups_given_), [&](std::uint64_t key) -> std::optional<bool> {
+                    if (!memory) return true;  // no game memory to ask: shared as before
+                    switch (coop::host::GameFlags::key64_known(*memory, key)) {
+                        case coop::host::FlagStore::Known::yes: return true;
+                        case coop::host::FlagStore::Known::no: return false;
+                        case coop::host::FlagStore::Known::not_yet: break;
+                    }
+                    return std::nullopt;
+                });
+            for (const std::uint64_t key : split.share) {
                 session_->share_pickup(coop::protocol::FlagKey::key64_flag(key));
                 LOG_INFO(Core, "coop: flags: one-time pickup {:#x} is shared from now on", key);
             }
-            pickups_given_ += keys.size();
+            for (const std::uint64_t key : split.not_listed) {
+                LOG_INFO(Core,
+                         "coop: flags: one-time pickup {:#x} is not in our game's 64-bit key list ({} records): not "
+                         "shared as a flag; its take goes by the drops channel (row 1180)",
+                         key, coop::host::GameFlags::key64_records(*memory).value_or(0));
+            }
+            pickups_given_ += split.taken;
         }
         // Issue 129 (docs/dungeon.md "Held until the room loads"): a room
         // gimmick's played event, or the Forest Temple corridor, waits while
@@ -1981,6 +1997,13 @@ public:
                      "own value until the next load, not put back or sent (row 140)",
                      item != nullptr ? item->name : std::string_view("?"), k.hash,
                      coop::host::FlagWatcher::kMaxQuickUndos);
+        }
+        for (const auto& k : session_->take_unknown_keys()) {  // row 1180: refused as unknown, once a session
+            LOG_WARNING(Core,
+                        "coop: flags: write of {} refused: our game's own table has no such flag (a 64-bit key its "
+                        "list never had: another game version or a mod's list); kept, not tried each frame, tried "
+                        "again after the next load (row 1180)",
+                        FlagKeyText(k, nullptr));
         }
         for (const auto& f : session_->take_keeps_failing()) {  // row 140: the key of a write that keeps failing
             const auto* item = f.key.kind == coop::protocol::FlagKeyKind::named ? coop::host::find_item(f.key.hash)

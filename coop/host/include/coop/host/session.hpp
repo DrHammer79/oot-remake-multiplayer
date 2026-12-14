@@ -301,6 +301,10 @@ class Session {
   std::vector<FlagWatcher::KeepsFailing> take_keeps_failing() {
     return watcher_ ? watcher_->take_keeps_failing() : std::vector<FlagWatcher::KeepsFailing>{};
   }
+  // Row 1180: FlagWatcher::take_unknown_keys (for the log; empty when flags are not shared).
+  std::vector<FlagKey> take_unknown_keys() {
+    return watcher_ ? watcher_->take_unknown_keys() : std::vector<FlagKey>{};
+  }
   // How many times a one-way Bool was put back this session (for the log).
   std::uint64_t one_way_restores() const {
     return watcher_ ? watcher_->stats().one_way_restores : 0;

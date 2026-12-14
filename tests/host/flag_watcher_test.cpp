@@ -38,7 +38,10 @@ class FakeStore : public FlagStore {
   std::set<FlagKey> unreadable;
   std::set<FlagKey> unwritable;
   std::set<FlagKey> no_room;  // refused for room in the game's queue (busy)
+  std::set<FlagKey> not_in_table;  // row 1180: the game's table has no such flag (known: no)
+  bool table_out = false;          // row 1180: the 64-bit key list is not in (known: not_yet)
   int writes = 0;
+  int tries = 0;  // every write asked, refused or not
 
   void set(FlagKey key, std::uint32_t value) { values[key] = entry(key, value); }
   std::uint32_t get(FlagKey key) const { return values.at(key).value; }
@@ -51,12 +54,17 @@ class FakeStore : public FlagStore {
   }
   bool write(const proto::FlagEntry& e) override {
     const FlagKey key = key_of(e);
+    ++tries;
     if (unwritable.contains(key) || no_room.contains(key) || !values.contains(key)) return false;
     ++writes;
     values[key] = e;
     return true;
   }
   bool busy(FlagKey key) override { return no_room.contains(key); }
+  Known known(FlagKey key) override {
+    if (key.kind == FlagKeyKind::key64 && table_out) return Known::not_yet;
+    return not_in_table.contains(key) ? Known::no : Known::yes;
+  }
 };
 
 SharedFlags shared() { return SharedFlags({kChest, kDoor, kKey0, kKey1}); }
@@ -610,6 +618,73 @@ TEST_CASE("flag watcher: after a reconnect, unanswered changes are sent again") 
 }
 
 // ------------------------------------------------------- one-time pickups
+
+TEST_CASE("flag watcher: a value our game's table has no flag for is parked, not tried each frame (row 1180)") {
+  // Report 1180: a placed heart's key shared as a pickup, which this game's 64-bit key list did not hold: the write
+  // was refused and tried again every frame ('keeps failing: 60 tries', 161 of 161 write failures).
+  const FlagKey heart = FlagKey::key64_flag(0xa3cec9ac7c7e6ca0ull);
+  FakeStore store = game();
+  store.not_in_table.insert(heart);  // not in values either: the game refuses the write
+  FlagWatcher w(shared(), FlagRole::player);
+  w.frame(store);
+  CHECK(w.share_pickup(heart));
+  w.frame(store);
+  w.receive(state({entry(heart, 1)}));  // another player took it
+  for (int i = 0; i < 300; ++i) w.frame(store);
+  CHECK(store.tries == 1);  // asked once, not 300 times
+  CHECK(w.stats().write_failures == 0);
+  CHECK(w.stats().top_write_failure_count == 0);
+  CHECK(w.take_keeps_failing().empty());
+  CHECK(w.stats().unknown_refused == 1);
+  CHECK(w.unknown_parked() == 1);
+  CHECK(w.take_unknown_keys() == std::vector{heart});  // said once
+  CHECK(w.take_unknown_keys().empty());
+  CHECK(w.frame(store).empty());  // nothing sent for it
+
+  // A load window's end tries it once more; still unknown: parked again, not said again.
+  const auto load = [&] {
+    w.set_loading(true);
+    w.frame(store);
+    w.set_loading(false);
+    for (int i = 0; i <= FlagWatcher::kSettleFrames + 5; ++i) w.frame(store);
+  };
+  load();
+  CHECK(store.tries == 2);
+  CHECK(w.stats().unknown_refused == 2);
+  CHECK(w.unknown_parked() == 1);
+  CHECK(w.take_unknown_keys().empty());
+  CHECK(w.stats().write_failures == 0);
+
+  // A table that has it after a load (another list served): the group's value lands.
+  store.not_in_table.erase(heart);
+  store.set(heart, 0);
+  load();
+  CHECK(store.get(heart) == 1);
+  CHECK(w.unknown_parked() == 0);
+  CHECK(w.stats().write_failures == 0);
+}
+
+TEST_CASE("flag watcher: a 64-bit key refused while the game's key list is not in waits, not a failure (row 1180)") {
+  const FlagKey heart = FlagKey::key64_flag(0xa3cec9ac7c7e6ca0ull);
+  FakeStore store = game();
+  store.set(heart, 0);
+  store.unwritable.insert(heart);  // refused while the list is out
+  store.table_out = true;
+  FlagWatcher w(shared(), FlagRole::player);
+  w.frame(store);
+  CHECK(w.share_pickup(heart));
+  w.frame(store);
+  w.receive(state({entry(heart, 1)}));
+  for (int i = 0; i < 5; ++i) w.frame(store);
+  CHECK(store.tries >= 5);  // tried each frame: the list comes back by itself
+  CHECK(w.stats().write_failures == 0);
+  CHECK(w.stats().held_retries >= 5);
+  CHECK(w.stats().unknown_refused == 0);
+  store.table_out = false;
+  store.unwritable.clear();
+  w.frame(store);
+  CHECK(store.get(heart) == 1);
+}
 
 TEST_CASE("flag watcher: a pickup key shared at run time goes out once taken, never back to 0") {
   const FlagKey skull = FlagKey::key64_flag(0x8796851d6bbe37cull);
