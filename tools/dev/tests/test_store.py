@@ -38,27 +38,38 @@ def git(repo, *a):
 
 
 class Store(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):   # one repo for every test (git is slow to start on Windows); a test only adds files it removes
+        cls.t0 = tempfile.mkdtemp(prefix="store-test-")
+        cls.repo = os.path.join(cls.t0, "repo")
+        os.makedirs(cls.repo)
+        git(cls.repo, "init", "-q", "-b", "main")
+        git(cls.repo, "config", "user.email", "t@example.invalid")
+        git(cls.repo, "config", "user.name", "t")
+        git(cls.repo, "config", "commit.gpgsign", "false")
+        cls.write(cls, "hookshot/PIN-v4", "v4.1.0\n")
+        cls.write(cls, "hookshot/patches-v4/0001.patch", "a\n")
+        cls.write(cls, "src/a.cpp", "int a;\n")
+        cls.c1 = cls.commit(cls, "one")
+        cls.write(cls, "src/a.cpp", "int b;\n")          # not a builder input: same key
+        cls.c2 = cls.commit(cls, "two")
+        cls.write(cls, "hookshot/patches-v4/0002.patch", "b\n")   # a builder input: new key
+        cls.c3 = cls.commit(cls, "three")
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.t0, ignore_errors=True)
+
     def setUp(self):
-        self.t = tempfile.mkdtemp(prefix="store-test-")
-        self.repo = os.path.join(self.t, "repo")
-        os.makedirs(self.repo)
-        git(self.repo, "init", "-q", "-b", "main")
-        git(self.repo, "config", "user.email", "t@example.invalid")
-        git(self.repo, "config", "user.name", "t")
-        git(self.repo, "config", "commit.gpgsign", "false")
-        self.write("hookshot/PIN-v4", "v4.1.0\n")
-        self.write("hookshot/patches-v4/0001.patch", "a\n")
-        self.write("src/a.cpp", "int a;\n")
-        self.c1 = self.commit("one")
-        self.write("src/a.cpp", "int b;\n")          # not a builder input: same key
-        self.c2 = self.commit("two")
-        self.write("hookshot/patches-v4/0002.patch", "b\n")   # a builder input: new key
-        self.c3 = self.commit("three")
+        self.t = tempfile.mkdtemp(prefix="case-", dir=self.t0)
         self.root = os.path.join(self.t, "store")
         os.environ["OOT_STORE"] = self.root
 
     def tearDown(self):
         os.environ.pop("OOT_STORE", None)
+        stub = os.path.join(self.repo, "tools", "release", "squadala_builder.py")
+        if os.path.exists(stub):
+            os.remove(stub)
         shutil.rmtree(self.t, ignore_errors=True)
 
     def write(self, rel, text):
