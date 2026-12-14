@@ -1,4 +1,4 @@
-"""Tests for hookshot/patches-v4 0059 (row bs-16, design-build-seconds-0144 3.14): the renderer's version line is its
+"""Tests for hookshot/patches-v4 0061 (row bs-16, design-build-seconds-0144 3.14): the renderer's version line is its
 own sources' alone, so an update that changes only the host keeps longshot_vk's bytes and the shaders prepared from it.
 
 The shader preparation is keyed by longshot_vk.dll's SHA-1 (build-driver shaders.rs key_files); gpu/vk/vk_version.cpp
@@ -16,7 +16,7 @@ import tempfile
 import unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-PATCH = os.path.join(REPO, "hookshot", "patches-v4", "0059-coop-v4-renderer-version-own-sources.patch")
+PATCH = os.path.join(REPO, "hookshot", "patches-v4", "0061-coop-v4-renderer-version-own-sources.patch")
 EXTS = {"c", "cc", "cpp", "h", "hpp", "inc", "inl", "def", "py", "glsl", "comp", "vert", "frag", "spv", "rs", "toml"}
 
 
