@@ -112,7 +112,7 @@ MIRROR="$ROOT/longshot.git"
 unset GIT_DIR GIT_WORK_TREE  # (from here on git is Longshot's: the repo's inputs are exported)
 if [ ! -d "$MIRROR" ]; then git init -q --bare "$MIRROR"; git -C "$MIRROR" remote add origin "$LS_REPO.git"; fi
 if ! git -C "$MIRROR" cat-file -e "$LS_COMMIT^{tree}" 2>/dev/null || ! git -C "$MIRROR" ls-tree -r "$LS_COMMIT" >/dev/null 2>&1; then
-  # (whole blobs, one commit deep: the stage trees are --shared clones of this and check out without a network)
+  # (whole blobs, one commit deep: each run's stage tree is unpacked from it without a network)
   say "fetching Longshot $LS_COMMIT"
   git -C "$MIRROR" fetch -q --depth 1 origin "$LS_COMMIT"
 fi
@@ -166,8 +166,9 @@ build_one() {
   local STAGE="$W/stage"
   step "$PLATFORM" source bash -c 'set -eu
     W="$1" MIRROR="$2" C="$3" SRC="$4" STAGE="$5"
-    rm -rf "${STAGE:?}"; git clone -q --shared --no-checkout "$MIRROR" "$STAGE"
-    cd "$STAGE"; git checkout -q "$C"
+    rm -rf "${STAGE:?}"; mkdir -p "$STAGE"
+    git -C "$MIRROR" archive "$C" | tar -xf - -C "$STAGE"
+    cd "$STAGE"; git init -q; git add -A; git -c user.name=squadala-local -c user.email=local@invalid commit -q -m "Longshot $C"
     for p in "$SRC"/hookshot/patches-v4/*.patch; do git apply --index --whitespace=nowarn "$p"; done
     python3 -I "$SRC/tools/squadala_ui_mod.py" "$STAGE"
     python3 -I "$SRC/tools/squadala_ui_mod.py" "$STAGE" --check
