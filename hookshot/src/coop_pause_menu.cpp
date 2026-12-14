@@ -434,6 +434,7 @@ const char* PageWord(Page page) {
     case Page::kGameModes: return "game-modes";
     case Page::kAddress: return "address";
     case Page::kFindOptions: return "find-options";
+    case Page::kTrial: return "trial";
     case Page::kCustomDifficulty: return "custom-difficulty";
     }
     return "unknown";
@@ -540,9 +541,11 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
     // (Race mode and Heroes vs Villains are never both on: the one that is on is turned off first)
     const bool hv_blocks_race = options_.hv.on && !options_.race;
     Row race_row = Toggle("Race mode", options_.race);
-    race_row.fixed = hv_blocks_race;
+    const bool trial_blocks_race = TrialOn() && !options_.race;   // (design-rogue-core 4.6: one game mode at a time)
+    race_row.fixed = hv_blocks_race || trial_blocks_race;
     out.push_back({race_row, Act::kRace,
-                   hv_blocks_race ? std::string("Heroes vs Villains is on: turn it off first. The two cannot both be "
+                   trial_blocks_race ? std::string("Not during a Trial of Courage run.")
+                   : hv_blocks_race ? std::string("Heroes vs Villains is on: turn it off first. The two cannot both be "
                                                 "on.")
                    : guest ? std::string(kYourNextHost) + " " + race_now
                    : live && options_.race != session_.race
@@ -703,6 +706,73 @@ namespace {
 constexpr int kHvPlayerRows = 5;   // player rows on a Sides page, under Page and Sides
 }
 
+namespace {
+// The arena's words on the Trial of Courage page (design-rogue-core 3: P1 one value, read only).
+std::string TrialArenaWords(const std::string& scene) {
+    if (scene.empty() || scene == "BarinadeStage" || scene == "GanondorfStage" || scene == "StalfosWeakStage") {
+        return "Sealed room";
+    }
+    if (scene == "HyruleField") return "Hyrule Field";
+    return scene;
+}
+
+std::string TrialClock(std::uint32_t ms) {
+    const std::uint32_t s = ms / 1000;
+    const std::uint32_t sec = s % 60;
+    return std::to_string(s / 60) + (sec < 10 ? ":0" : ":") + std::to_string(sec);
+}
+}  // namespace
+
+Menu::Line Menu::TrialRow() const {
+    const Session::Trial& t = session_.trial;
+    if (!t.offered) {   // (an emulator kit: no save-folder switch at run time, design-rogue-core 3)
+        Line l{PageRow("Trial of Courage", "Not on this version."), Act::kNone,
+               "Trial of Courage needs the game's save folder switch, which this version does not have."};
+        l.read = true;
+        return l;
+    }
+    Row r = PageRow("Trial of Courage", t.state == 3   ? "Wave " + std::to_string(t.wave)
+                                        : t.state != 0 ? std::string("On")
+                                                       : std::string("Off"));
+    r.own_value = t.state == 3;   // ("Wave 3": a number, never looked up)
+    return {r, Act::kOpenTrial,
+            "Waves of enemies in a sealed arena, with a starter kit. Your story save is not changed."};
+}
+
+void Menu::TrialLines(std::vector<Line>& out) const {
+    const Session::Trial& t = session_.trial;
+    if (!t.offered) {
+        out.push_back({Note("Not on this version."), Act::kNone, {}});
+        return;
+    }
+    {
+        Line arena{Choice("Arena", TrialArenaWords(t.arena)), Act::kTrialArena,
+                   "Where the run is fought: a sealed room the game itself uses for fights."};
+        arena.read = true;
+        out.push_back(arena);
+    }
+    if (TrialOn()) {
+        static constexpr const char* kStates[] = {"Off", "Travelling", "Get ready", "Wave", "Over", "Result", "Going back"};
+        const int s = std::clamp(session_.trial.state, 0, 6);
+        Row info = s == 3 ? Note("Wave " + std::to_string(t.wave) + "   " + TrialClock(t.elapsed_ms)) : Note(kStates[s]);
+        info.own_name = s == 3;
+        out.push_back({info, Act::kTrialInfo, {}});
+    }
+    if (Guest()) {
+        out.push_back({Note("The host starts the run."), Act::kNone, {}});
+        return;
+    }
+    if (!TrialOn()) {
+        out.push_back({Action("Start run", "", !t.problem.empty()), Act::kTrialStart,
+                       t.problem.empty() ? std::string("Saves, goes to the title and loads a run file with a "
+                                                       "starter kit, then the arena. Your story save stays as it was.")
+                                         : t.problem});
+        return;
+    }
+    out.push_back({Action("End run", "", session_.trial.state == 6), Act::kTrialEnd,
+                   "Ends the run: back to your story file as it was saved."});
+}
+
 int Menu::HvPages() const {
     const bool rows = InSession() && session_.hosting && options_.hv.host_sides;
     const int players = rows ? static_cast<int>(session_.sides.size()) : 0;
@@ -719,7 +789,8 @@ void Menu::HvLines(std::vector<Line>& out, bool guest, const Line* race) const {
     const auto count = [](int v) { return v == proto::kHvUnlimited ? std::string("Unlimited") : std::to_string(v); };
     Row on = Toggle("Heroes vs Villains", s.on);
     const bool race_blocks = !s.on && RaceBlocksHv();
-    on.fixed = guest || race_blocks;
+    const bool trial_blocks = !s.on && TrialOn();   // (design-rogue-core 4.6: one game mode at a time)
+    on.fixed = guest || race_blocks || trial_blocks;
     const auto choice = [&](const char* name, std::string value, Act act, const char* what) {
         Row r = Choice(name, std::move(value));
         r.fixed = guest;
@@ -733,7 +804,8 @@ void Menu::HvLines(std::vector<Line>& out, bool guest, const Line* race) const {
     };
     if (race != nullptr) out.push_back(*race);
     out.push_back({on, Act::kHv,
-                   help(race_blocks
+                   help(trial_blocks ? "Not during a Trial of Courage run."
+                        : race_blocks
                             ? "Race mode is on: turn it off first (in a race you host, stop hosting too). The two "
                               "cannot both be on."
                             : "On: a player may pick the Villains (/side villain): a spirit no enemy sees, who takes "
@@ -949,6 +1021,9 @@ std::vector<Menu::Line> Menu::Lines() const {
             out.push_back({PageRow("Customize Link", "Colours"), Act::kOpenCustomize, kCustomizeHelp});
         }
         out.push_back({PageRow("Settings", ""), Act::kOpenSettings, kSettingsHelp});   // (M17: a button, no value)
+        // design-rogue-core P1b: on the title (no file played, no Game rules page there) Trial of Courage starts from
+        // here too, with no Host or Join; the pause tab reaches it by Game rules > Game modes.
+        if (title_ && !InSession()) out.push_back(TrialRow());
         break;
     case Page::kHost: {
         const bool typing_port = typing_ && typing_act_ == Act::kHostPort;
@@ -1283,6 +1358,9 @@ std::vector<Menu::Line> Menu::Lines() const {
     case Page::kCustomDifficulty:
         CustomDifficultyLines(out);
         break;
+    case Page::kTrial:
+        TrialLines(out);
+        break;
     case Page::kRules: case Page::kDownButNotOut: case Page::kSharedItems: case Page::kDifficulty:
     case Page::kGameModes: {
         // design-menu-ux 3.1 (DESIGN QUESTION 12-07): today's rule rows and Acts, regrouped: Game rules is 7 rows in
@@ -1310,6 +1388,13 @@ std::vector<Menu::Line> Menu::Lines() const {
         if (page_ == Page::kGameModes) {
             const auto race = std::find_if(all.begin(), all.end(), [](const Line& l) { return l.act == Act::kRace; });
             HvLines(out, hv_guest, race != all.end() ? &*race : nullptr);
+            // design-rogue-core P1b: the Trial of Courage row after the Heroes vs Villains rows. While Heroes vs
+            // Villains is on its pages are 7 rows in a session: the row then shows on the first of its pages with room.
+            constexpr std::size_t kPageRows = 7;
+            const int hv_page = std::clamp(hv_page_, 0, HvPages() - 1);
+            if (!hv_on || (out.size() < kPageRows && (hv_page == 0 || (InSession() && hv_page == HvPages() - 1)))) {
+                out.push_back(TrialRow());
+            }
             break;
         }
         std::vector<Line> difficulty;
@@ -1333,8 +1418,11 @@ std::vector<Menu::Line> Menu::Lines() const {
         {
             const auto race = std::find_if(all.begin(), all.end(), [](const Line& l) { return l.act == Act::kRace; });
             const bool race_on = race != all.end() && race->row.on;
-            out.push_back({PageRow("Game modes", race_on ? "Race" : hv_on ? "Heroes vs Villains" : "Off"),
-                           Act::kOpenGameModes, "Race mode, and Heroes vs Villains."});
+            out.push_back({PageRow("Game modes", race_on    ? "Race"
+                                                 : hv_on    ? "Heroes vs Villains"
+                                                 : TrialOn() ? "Trial of Courage"
+                                                             : "Off"),
+                           Act::kOpenGameModes, "Race mode, Heroes vs Villains and Trial of Courage."});
         }
         take({Act::kPartyWait, Act::kPauseWorld});
         out.push_back({PageRow("Shared items", ""), Act::kOpenSharedItems,
@@ -1637,7 +1725,7 @@ bool Menu::BackLeaves() const {
     case Page::kMain: return true;
     case Page::kJoin: return !seed_offer_ && (!title_ || InSession());   // (the title's Join page: back to the list; a seed offer: No)
     case Page::kFind: return title_;
-    case Page::kAddress: case Page::kFindOptions: return true;
+    case Page::kAddress: case Page::kFindOptions: case Page::kTrial: return true;
     case Page::kCustomize: return false;
     case Page::kHost:
     case Page::kLocal:
@@ -1769,6 +1857,7 @@ void Menu::Open(Page page) {
     case Page::kSharedItems: Open(Page::kRules); Decide(Act::kOpenSharedItems); return;
     case Page::kDifficulty: Open(Page::kRules); Decide(Act::kOpenDifficulty); return;
     case Page::kGameModes: Open(Page::kRules); Decide(Act::kOpenGameModes); return;
+    case Page::kTrial: Open(Page::kGameModes); Decide(Act::kOpenTrial); return;
     case Page::kCustomDifficulty: Open(Page::kDifficulty); Decide(Act::kOpenCustomDifficulty); return;
     case Page::kQuestion: break;   // (only a row asks a question: Ask)
     }
@@ -2377,6 +2466,7 @@ bool Menu::Press(Input input) {
         case Page::kSharedItems: Go(Page::kRules, Act::kOpenSharedItems); break;
         case Page::kDifficulty: Go(Page::kRules, Act::kOpenDifficulty); break;
         case Page::kGameModes: Go(Page::kRules, Act::kOpenGameModes); break;
+        case Page::kTrial: Go(trial_from_, Act::kOpenTrial); break;
         case Page::kCustomDifficulty: Go(custom_from_, Act::kOpenCustomDifficulty); break;
         case Page::kCustomize:   // (Press gave it to the page)
             break;
@@ -2550,6 +2640,19 @@ void Menu::Decide(Act act) {
         break;
     case Act::kResync: request_ = Request{Request::Kind::kResync, {}}; break;
     case Act::kUnstuck: request_ = Request{Request::Kind::kUnstuck, {}}; break;
+    case Act::kOpenTrial:
+        trial_from_ = page_ == Page::kMain ? Page::kMain : Page::kGameModes;
+        Go(Page::kTrial);
+        break;
+    case Act::kTrialStart:   // (design-rogue-core P1b: solo or host; the row is fixed with its reason otherwise)
+        if (!TrialOn() && !Guest() && session_.trial.offered && session_.trial.problem.empty()) {
+            request_ = Request{Request::Kind::kTrialStart, {}};
+        }
+        break;
+    case Act::kTrialEnd:
+        if (TrialOn() && !Guest()) request_ = Request{Request::Kind::kTrialEnd, {}};
+        break;
+    case Act::kTrialArena: case Act::kTrialInfo: break;   // (read only)
     case Act::kPasteJoin:   // (the clipboard; Paste joins at once when it held a code or an address)
         paste_join_ = true;
         request_ = Request{Request::Kind::kPaste, {}};
@@ -3011,6 +3114,7 @@ void Menu::Change(Act act, int step) {
     case Act::kRace: {
         const bool want = step > 0 ? true : step < 0 ? false : !options_.race;
         if (want && !options_.race && options_.hv.on) break;   // (its row says why)
+        if (want && !options_.race && TrialOn()) break;        // (design-rogue-core 4.6: its row says why)
         options_.race = want;
         request_ = Request{Request::Kind::kSave, {}};
         break;
@@ -3033,6 +3137,7 @@ void Menu::Change(Act act, int step) {
     case Act::kHvMaliceHit: {
         if (Guest() || RoleOf(session_) == Role::kHostNow) break;   // (a guest, and a migrated host, see the session's)
         if (act == Act::kHv && !options_.hv.on && step >= 0 && RaceBlocksHv()) break;   // (its row says why)
+        if (act == Act::kHv && !options_.hv.on && step >= 0 && TrialOn()) break;   // (design-rogue-core 4.6)
         coop::protocol::HvSettings& s = options_.hv;
         const auto flip = [&](bool& b) { b = step > 0 ? true : step < 0 ? false : !b; };
         // The next value in `list` from `at` (wrapping; a value not in the list starts from the first).
@@ -3588,6 +3693,7 @@ View Menu::view() const {
         break;
     case Page::kAddress: v.help_title = CoopI18n::Tr("Type an address"); break;
     case Page::kFindOptions: v.help_title = CoopI18n::Tr("List options"); break;
+    case Page::kTrial: v.help_title = CoopI18n::Tr("Trial of Courage"); break;
     }
     if (page_ == Page::kJoin && seed_offer_) {   // (seed gate: its lines are the rows; the help line only says why)
         v.help = !title_ && !seed_offer_->menu_help.empty() ? seed_offer_->menu_help
@@ -4062,6 +4168,7 @@ std::optional<Page> Menu::Opens(Act act) {
     case Act::kOpenNear: case Act::kOpenPublic: return Page::kFind;
     case Act::kOpenAddress: return Page::kAddress;
     case Act::kOpenFindOptions: return Page::kFindOptions;
+    case Act::kOpenTrial: return Page::kTrial;
     case Act::kOpenYourGame: return Page::kYourGame;
     case Act::kOpenInvite: return Page::kInvite;
     case Act::kOpenConnection: return Page::kConnection;

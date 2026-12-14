@@ -158,4 +158,28 @@ struct StartAsk {
 };
 std::string StartProblem(const StartAsk& a);
 
+// ---- interplay (design 4.6, P1b): one switch every other mode reads ----
+// The module says each frame whether a run is on (Run != idle) and whether it is a session's (host or guest). Any
+// thread; lock free. Off (the default, and always without a run): every mode behaves as before.
+void SetRunOn(bool on, bool session);
+bool RunOn();
+bool RunInSession();
+// The line a refused command or row says in a run.
+inline constexpr const char* kNotInRunLine = "Not during a Trial of Courage run.";
+
+// What a mode does while a run is on (design 4.6, by table; tested in rogue_run_test).
+enum class Mode : std::uint8_t {
+    difficulty,     // enemy life/damage, extra enemies: ignored (the run's scaling is design-rogue-hordes')
+    pvp,            // off whatever the host row says
+    hv,             // Heroes vs Villains rows, /side, /round: refused (and HV never in force)
+    race,           // the Race choice: refused (and race never in force)
+    pause_world,    // forced on in a session run; solo: the game's own pause (unchanged)
+    party_wait,     // off (the run's own gather waits)
+    teleport,       // /teleport: refused
+    resync,         // Resync from host: refused
+    form_swap,      // enemy forms: refused (P1)
+};
+enum class InRun : std::uint8_t { unchanged, refused, ignored, forced_on, off };
+InRun Interplay(Mode m, bool run_on, bool session);
+
 }  // namespace CoopRogue
