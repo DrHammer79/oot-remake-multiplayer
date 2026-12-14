@@ -273,11 +273,15 @@ TEST_CASE("chat box fix-chat-scroll-0144: PageUp / PageDown a page, the wheel 3 
     CHECK(b.scroll() == 6);
     CHECK(b.Wheel(-5));
     CHECK(b.scroll() == 0);
-    // The write-back: only when the place is still the one the glue read.
+    // The write-back: the clamp's move, a key since the glue read keeps its step on top.
     b.Wheel(4);   // 12
     b.HoldScroll(12, 4);
     CHECK(b.scroll() == 4);
-    b.HoldScroll(12, 0);   // (a key since: its step kept)
+    b.Wheel(4);   // 16, read by the glue
+    b.Key(CoopChatBox::kKeyDown, false);   // 15: a key after the read
+    b.HoldScroll(16, 4);   // (clamped to 4: the Down kept, one row newer)
+    CHECK(b.scroll() == 3);
+    b.HoldScroll(3, 4);   // (back to 4 for the rest of the case)
     CHECK(b.scroll() == 4);
     b.Key(kKeyEscape, false);
     CHECK_FALSE(b.open());
