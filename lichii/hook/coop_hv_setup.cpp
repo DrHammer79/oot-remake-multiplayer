@@ -52,6 +52,7 @@ proto::HvReady PackReport(const std::vector<std::string>& manifests) {
 std::string SetupLine(const SetupFacts& f) {
     const proto::HvSettings& s = f.rules;
     std::string line = "hv setup: #" + std::to_string(f.number);
+    if (f.staged) line += " ready to start";
     if ((f.flags & proto::kHvSetupTestAlone) != 0) line += " test alone";
     line += " kit " + (f.release.empty() ? std::string("unknown") : f.release);
     line += " protocol " + std::to_string(proto::kProtocolVersion);

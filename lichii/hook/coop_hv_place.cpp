@@ -10,14 +10,24 @@ std::string FloorsFlag(std::size_t row) {
     return "DungeonInfo." + std::string(proto::kHvPlaces[row].scene) + ".EnteredFloorBit";
 }
 
-void Mover::Setup(const proto::HvSetup& s) {
+std::string GiveUpLine(std::string_view name, bool host) {
+    return "Heroes vs Villains: could not move you to " + std::string(name) +
+           (host ? ": go there yourself; the others are sent there" : ": /teleport to the host");
+}
+
+std::string RoundOutsideLine(std::string_view place, std::string_view scene, std::string_view name) {
+    if (place.empty() || scene.empty() || scene == place) return {};
+    return "round: this setup's rounds are played in " + std::string(name) + ": go there first";
+}
+
+void Mover::Setup(const proto::HvSetup& s, bool host) {
     if (s.stage != proto::HvStage::started || s.scene.empty() || !proto::hv_place_row(s.scene)) {
         target_.reset();
         return;
     }
     if (done_ && *done_ == s.number) return;                         // moved (or given up) for this setup already
     if (target_ && target_->number == s.number) return;               // (the same setup told again)
-    target_ = Target{s.number, s.scene, s.start};
+    target_ = Target{s.number, s.scene, s.start, host};
     tries_ = 0;
     asked_ = taken_ = false;
     settled_since_.reset();
@@ -72,7 +82,7 @@ Mover::Step Mover::Frame(const Facts& f) {
             const std::string name = row ? std::string(proto::kHvPlaces[*row].name) : target_->scene;
             out.log.push_back("hv place: " + n + " not moved to " + target_->scene + " after " +
                               std::to_string(tries_) + " tries (in " + (f.scene.empty() ? "?" : f.scene) + ")");
-            out.chat = "Heroes vs Villains: could not move you to " + name + ": /teleport to the host";
+            out.chat = GiveUpLine(name, target_->host);
             Finish();
         }
         return out;
@@ -95,7 +105,7 @@ Mover::Step Mover::Refused() {
     const auto row = proto::hv_place_row(target_->scene);
     const std::string name = row ? std::string(proto::kHvPlaces[*row].name) : target_->scene;
     out.log.push_back("hv place: #" + std::to_string(target_->number) + " not asked: the map change is off here");
-    out.chat = "Heroes vs Villains: could not move you to " + name + ": /teleport to the host";
+    out.chat = GiveUpLine(name, target_->host);
     Finish();
     return out;
 }
