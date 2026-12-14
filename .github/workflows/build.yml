@@ -432,6 +432,8 @@ jobs:
         run: python tools/hookshot/tests/test_menu_pads_behind_v4.py -v
       - name: Renderer version line from its own sources on v4 (patches-v4 0061, bs-16) tests
         run: python tools/hookshot/tests/test_renderer_version_v4.py -v
+      - name: Local co-op music only in game 1 on v4 (patches-v4 0064, design-local-coop-music-0144) tests
+        run: python tools/hookshot/tests/test_coop_music_v4.py -v
       - name: Hook site signature check tool (fix-title-step-sig) tests
         run: python tools/hookshot/tests/test_check_site_signatures.py -v
       - name: Native copies' contact guard (Longshot patch 0053) tests
