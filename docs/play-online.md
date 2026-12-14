@@ -386,6 +386,30 @@ Every player's Link wears that player's colours on every screen, so you can tell
 
 The tunic colour is also the `color =` line in `coop-options.ini` in the kit's `Squadala files` folder: one of red, orange, yellow, green, cyan, blue, purple, pink, white, black, brown, gray, or any colour as `#RRGGBB` (for example `color = #FF8020`). Your own Link wears that exact colour; the other players see your tunic in the nearest of ten tunic colours. Two players may pick the same colour; nothing stops it, so agree on yours. The Goron and Zora tunics are other models. The kit makes the puppet pack (the textures the colours are drawn with) from your own game by itself, and again after an update that changes it.
 
+## Buttons
+
+Co-op adds no button to play itself except the enemy forms button, and binds no D-pad button: the game's buttons and
+the randomizer's (OOTRR) stay as they are. Keys are Longshot's keyboard; the co-op keys are set in Settings.
+
+| Button or key | What it does | Whose |
+|---|---|---|
+| Left stick | Move | the game |
+| Right stick; pressed in | Rotate Camera; Reset Camera | the game |
+| A; B, X; Y; ZL; ZR | Actions (held: Dash; also lifts and throws another player: [Lifting](#lifting-a-young-player-0130-row-317)); Jump, Put Away and the like; Attack; Target; Use Item | the game |
+| L, R held | Quick Select Items | the game |
+| D-pad Up | tap: put a mask or the Lens on or off; **hold: the next mask or the Lens** | the game; the hold is OOTRR's |
+| D-pad Down | tap: Toggle Boots; **hold (adult): Iron and Hover Boots** | the game; the hold is OOTRR's |
+| D-pad Left / Right | Play Ocarina / Talk to Navi (in a randomizer seed Navi can also take you back) | the game; OOTRR |
+| Both sticks in + D-pad Up or Down | Spawn enemies (OOTRR's Difficulty page, off by default) | OOTRR |
+| +, − | Open Menu, Open Map; − then **R** to the co-op tabs (Multiplayer, Lobby, Mods) | the game; co-op tabs |
+| Left stick held in 0.5 s (or the right stick: Mods > Enemy forms > Forms button) | the forms menu, only with a form unlocked or while in a form; a tap does nothing ([enemy-forms.md](enemy-forms.md)) | co-op |
+| B held beside a downed teammate | Revive ([Down but not out](#down-but-not-out)) | co-op |
+| **F1** | the Multiplayer tab | co-op |
+| **T** / **H** | open the chat / show the chat for a moment ([Chat](#chat-everyone-and-private-0143)) | co-op |
+| **F6** | the player list | co-op |
+| **V** held | talk, in Push to talk mode ([voice.md](voice.md)) | co-op |
+| **Insert** | Longshot's own menu | Longshot |
+
 ## On Longshot
 
 The Longshot kit runs the game as a native PC program ([Longshot](https://git.magicbean.dev/MagicBeanDev/Longshot), Team MagicBean and contributors, GPL-3.0; its changes are being merged into [Hookshot](https://git.notrexed.dev/Hookshot/Hookshot)), built on your PC from your own game files ([setup.md](setup.md)). Longshot and emulator players cannot play together: every player needs the same release. The co-op features are drawn over the game's picture: chat with **T** (another key in Settings), the player list with **F6**, the panel with **F7**; name tags and edge arrows show over the other players.
