@@ -289,6 +289,12 @@ void Anchor::Begin(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t l
     // design-form-lockon-enemies-0143 phase 1 (this Begin's only)
     const bool lead_pass = std::exchange(lead_pass_set_, false), lead_by_ms = std::exchange(lead_by_ms_set_, false);
     const std::optional<GameLock> game_lock = std::exchange(game_lock_set_, std::nullopt);
+    // fix-form-player-lockon-0144 (this Begin's only)
+    const int lead_override = std::exchange(lead_override_set_, 0);
+    const std::uint8_t hold_player = std::exchange(hold_player_set_, 0);
+    const std::optional<std::array<float, 3>> face_at = std::exchange(face_set_, std::nullopt);
+    const std::optional<float> view_yaw = std::exchange(view_set_, std::nullopt);
+    face_at_.reset();
     nearest_due_ = false;
     near_.reset();
     const bool placed_last = std::exchange(placed_, false);
@@ -366,6 +372,7 @@ void Anchor::Begin(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t l
             hold_.from = formed_;
             if (++hold_serial_ == 0) ++hold_serial_;  // (design-form-lockon-enemies-0143: 0 is 'no hold')
             hold_.id = hold_serial_;
+            hold_.rows0 = form_rows_;  // (fix-form-player-lockon-0144: Link's rows with no target, HoldRows)
         } else if (!zl && hold_.on) {
             HoldEnd("zl up");
         }
@@ -387,6 +394,7 @@ void Anchor::Begin(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t l
             if (lead_pass && !hold_.lead) {
                 hold_.lead = true;
                 hold_.lead_by_ms = lead_by_ms;
+                hold_.override_at_pass = lead_override;
                 hold_.lead_frames = hold_.out_frames;
                 hold_.at_pass = list;
                 nearest_due_ = true;
@@ -395,6 +403,16 @@ void Anchor::Begin(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t l
             }
             hold_.at_end = list;
             if (game_lock) hold_.game = game_lock;
+            // fix-form-player-lockon-0144: the hold player, the target Link faces, the view's turn per hold frame.
+            if (hold_player != 0) hold_.player = hold_player;
+            face_at_ = face_at;
+            if (view_yaw && std::isfinite(*view_yaw)) {
+                if (hold_.view_last) {
+                    const float turn = ViewTurnDeg(*hold_.view_last, *view_yaw);
+                    hold_.view_max = std::max(hold_.view_max.value_or(0.0f), turn);
+                }
+                hold_.view_last = view_yaw;
+            }
             if (std::uint32_t id = 0; guest.Read(link_ + addr::kActorId, &id, sizeof id)) hold_.link_id = id;
         }
         // The slope under the form: its height change per metre over its last 0.5 m walked (log only).
@@ -581,10 +599,12 @@ std::optional<CoopPuppet::Call> Anchor::Next(CoopPuppet::Guest& guest) {
         // setter (as ExecuteActorForceSetMtx): he keeps the camera, the loading zones and the attention there.
         // fix-form-control-0140: kLeadM ahead along the form's facing (LeadPlace), so the kinds' attacks aim forward.
         if (guest.Write(link_ + kActorPosition, place_at_.data(), sizeof place_at_)) {
-            if (form_rows_) {
-                // The form's rotation rows as read (no maths of ours): Link faces as the form does, so the camera's
-                // re-centre (a ZL tap with no target) goes behind the form.
-                guest.Write(link_ + CoopPuppet::addr::kActorRotation, form_rows_->data(), sizeof *form_rows_);
+            // The form's rotation rows as read (no maths of ours): Link faces as the form does, so the camera's
+            // re-centre (a ZL tap with no target) goes behind the form. fix-form-player-lockon-0144: while the hold is
+            // on, the game's lock camera stays behind Link's facing, so he faces the hold's target (the live lock's,
+            // else the hold player's / ZL foe's), else keeps the form's rows of the hold's first frame (HoldRows).
+            if (const auto rows = HoldRows(hold_.on, form_at_, form_rows_, hold_.rows0, lock_ ? target_at_ : face_at_)) {
+                guest.Write(link_ + CoopPuppet::addr::kActorRotation, rows->data(), sizeof *rows);
             }
             CoopPuppet::Call c;
             c.function = main_ + CoopPuppet::addr::kSetMatrix;
@@ -717,6 +737,20 @@ std::string Anchor::HoldLine(const std::string& head) const {
     };
     lead += hold_.nearest_read ? "; nearest " + nearest(hold_.nearest_pass) + ", at end " + nearest(hold_.nearest_end)
                                : std::string("; nearest n/a");
+    // fix-form-player-lockon-0144: the hold player, whether the Navi override was on before the game got ZL, the last
+    // press's aim, and the view's largest turn in one hold frame.
+    lead += "; hold player " + (hold_.player != 0 ? "P" + std::to_string(hold_.player) : std::string("none")) +
+            ", override " +
+            (hold_.override_at_pass > 0 ? std::to_string(hold_.override_at_pass) + " frames before pass"
+                                        : std::string("not on")) +
+            ", aim " + hold_.aim + ", view max ";
+    if (hold_.view_max) {
+        char view[24];
+        std::snprintf(view, sizeof view, "%.2f deg/frame", static_cast<double>(*hold_.view_max));
+        lead += view;
+    } else {
+        lead += "n/a";
+    }
     return "anchor lock: zl f" + std::to_string(hold_.from) + ": " + head + tail +
            HoldVerdict(reach_.capped, hold_.dy, hold_.read_off, slope_) + near + lead;
 }
@@ -749,6 +783,16 @@ std::optional<LockList> LockListOf(CoopPuppet::Guest& guest, std::uint64_t link)
         }
     }
     return l;
+}
+
+std::vector<CoopNaviPos::PickEntry> LockEntriesOf(CoopPuppet::Guest& guest, std::uint64_t link) {
+    std::uint64_t parts = 0, recv = 0;
+    if (link == 0 || !guest.Read(link + kActorComponents, &parts, sizeof parts) || parts == 0 ||
+        !guest.Read(parts + attn::kReceiver, &recv, sizeof recv) || recv == 0) {
+        return {};
+    }
+    return CoopNaviPos::ReadLockOnList(
+        [&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); }, recv);
 }
 
 std::string GameLockText(const std::optional<GameLock>& g, std::optional<std::uint32_t> link_id) {

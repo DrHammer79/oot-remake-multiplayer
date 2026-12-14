@@ -240,6 +240,7 @@ struct Shared {
     std::atomic<int> out_frames{0};
     std::atomic<std::uint32_t> hold_id{0};
     std::atomic<bool> lead_passed{false}, lead_by_ms{false};
+    std::atomic<int> lead_override{0};  // fix-form-player-lockon-0144: ZlLead::OverrideAtPass, for the hold's line
 
     // The kind (coop_enemy_forms_kinds.h kKinds row): `chosen` by ChooseKind (any thread), `form_kind` the one the
     // frame asked the current form copy as (with `key`), read by the caller when the key changes.
@@ -945,16 +946,36 @@ private:
             // design-form-lockon-enemies-0143 phase 1: when the game got our ZL (the lead-in), and while the hold is
             // on what the game did with it (cursor, Navi's target and whose body it is, LockingOn) for its line.
             anchor_.SetLeadPass(s.lead_passed.load(std::memory_order_acquire),
-                                s.lead_by_ms.load(std::memory_order_acquire));
+                                s.lead_by_ms.load(std::memory_order_acquire),
+                                s.lead_override.load(std::memory_order_acquire));
+            std::uint8_t hold_player = 0;
             if (anchor_.HoldOn()) {
                 CoopFormAnchor::GameLock gl;
                 gl.cursor = CoopFairy::CursorLockId(guest, main);
-                const CoopNaviState::NaviLock t = CoopNaviState::NaviTarget(read, main, CoopFairy::PlayerBodies(guest));
+                const auto bodies = CoopFairy::PlayerBodies(guest);
+                const CoopNaviState::NaviLock t = CoopNaviState::NaviTarget(read, main, bodies);
                 gl.navi = t.navi_id;
                 gl.navi_player = t.player;
                 gl.locking_on = CoopFairy::OwnLockingOn();
                 anchor_.SetGameLock(gl);
+                // fix-form-player-lockon-0144: the hold player (another player's body valid in our Link's lock-on list,
+                // never our Link or our form), for the Navi override (NaviTargetNow) and the ZL lead-in. Only while ZL
+                // still holds the hold this frame, and never while the game holds a live lock on a non-player (an
+                // enemy: that lock is the target, the player beside it is not).
+                if (zl_now && !bodies.empty() && (!live_lock || t.player != 0)) {
+                    std::optional<std::uint32_t> link_id, form_id;
+                    if (std::uint32_t id = 0; guest.Read(link_ + CoopPvpNative::kActorId, &id, sizeof id)) link_id = id;
+                    if (std::uint32_t id = 0; guest.Read(form + CoopPvpNative::kActorId, &id, sizeof id)) form_id = id;
+                    hold_player = CoopFormAnchor::HoldPlayer(CoopFormAnchor::LockEntriesOf(guest, link_), bodies,
+                                                             link_id, form_id);
+                }
             }
+            hold_player_ = hold_player;
+            CoopFormAnchor::TheHoldShare().Publish(hold_player);
+            anchor_.SetHoldPlayer(hold_player);
+            // (the hold's target with no live lock, as the last Move set it; the view's yaw for the hold line)
+            anchor_.SetFaceAt(lock_by_hold_ ? lock_at_ : std::nullopt);
+            anchor_.SetViewYaw(CoopFormCamera::LatestViewYaw());
             anchor_.SetLockR(CoopFormAnchor::LockR(kind_->camera_radius_m));
             // fix-form-target-player-0142: the players our lock-on can take, for a ZL hold with no lock yet.
             anchor_.SetNearPlayers(CoopFormAnchor::TheNearPlayers().Get());
@@ -967,6 +988,9 @@ private:
                 live_at = LockPlace(guest, main, *live_lock);
                 anchor_.SetLockTarget(live_at);
             }
+        } else {
+            hold_player_ = 0;  // (fix-form-player-lockon-0144: no form, no hold player)
+            CoopFormAnchor::TheHoldShare().Publish(0);
         }
         // fix-form-attack-direction-0141: an aimed move (an attack, the jump) plays: our hidden Link, the target its
         // own attack turns and runs to, is held along the player's aim from the press, not the form's turning facing;
@@ -1012,6 +1036,8 @@ private:
             kept_hidden_frames_ = 0;
         }
         lock_at_.reset();
+        lock_by_hold_ = false;  // (fix-form-player-lockon-0144: Move sets the hold's place again)
+        hold_actor_ = 0;
         // design-form-damage D1: the form's own life (read only), its death, the heart gauge's pair, Link's lethal loss.
         if (key_ != 0) {
             ReadLife(guest, form, now_ms);
@@ -2123,6 +2149,12 @@ private:
         // carried on the body with its rows) aim them.
         p.link_at = link_at_;
         p.facing_yaw = link_facing_;
+        if (lock_by_hold_) {
+            // (fix-form-player-lockon-0144: no Frame reset the last hold place: it is no live lock)
+            lock_at_.reset();
+            lock_by_hold_ = false;
+            hold_actor_ = 0;
+        }
         p.lock_at = lock_at_;
         p.body_at = form_at_;
         // owner8 form control P1 (review rule B1): the BODY's own facing (its rows), radians, the head turns from it.
@@ -2176,6 +2208,19 @@ private:
                                   Fixed((*foe_at_)[1]) + ", " + Fixed((*foe_at_)[2]) + ")"
                             : std::string("form aim: no player in reach, moves go ahead"));
             }
+        }
+        // fix-form-player-lockon-0144 (rca cause 2): ZL held in a form (the Anchor's hold) with no live lock: the hold
+        // player's shown place, else the nearest player in reach (searched just above, as no live lock is set), is
+        // this frame's lock place: the aim (before the stick), the Target slot, the follow and the charge use it.
+        p.zl = form_ != 0 && anchor_.HoldOn();
+        if (p.zl && !lock_at_) {
+            const auto held = HoldPlayerBody(guest);
+            const ef::LockAim a = ef::LockOrHold(lock_at_, true, held ? std::optional(held->first) : std::nullopt,
+                                                 held ? held->second : 0, foe_at_, foe_actor_);
+            lock_at_ = a.at;
+            hold_actor_ = a.actor;
+            lock_by_hold_ = a.by_hold;
+            p.lock_at = lock_at_;
         }
         p.foe_at = foe_at_;
         LookLine(look, p.stick);  // owner8 form control N6
@@ -2480,8 +2525,9 @@ private:
                 Say("form aim: verb " + VerbText(a.verb, move->variant) + " by " +
                     std::string(ef::Driver::AimName(driver_.AimSource())) + ", yaw " +
                     Deg(std::optional<float>(*driver_.AimYaw() / kRadPerDeg)) + ", facing " + Deg(form_facing_) +
-                    (lock_at_ ? ", lock-on held" : ""));
+                    (lock_by_hold_ ? ", ZL hold target" : lock_at_ ? ", lock-on held" : ""));
             }
+            if (driver_.AimYaw()) anchor_.NoteAim(ef::Driver::AimName(driver_.AimSource()));
             // Row 4 (NEXT2-32): the charge with no lock-on runs at the nearest player's body: its Target slots get
             // that body (AimNext, after the ask is taken). design-form-moblin-rush-wall-0143: no actor: the rush place (AimPlaceNext).
             // fix-form-moblin-rush-0143: also at the ZL lock-on target, else the nearest enemy along the aim
@@ -2491,7 +2537,9 @@ private:
                 const std::uint64_t enemy = a.verb == ef::verb::kRushAttack && !lock_at_ && !(at_player && foe_actor_)
                                                 ? EnemyAlong(guest, main)
                                                 : 0;
-                const ef::ChargeTarget t = ef::ChargeTargetFor(a.verb, lock_at_ ? lock_find_.Actor() : 0, at_player,
+                const ef::ChargeTarget t = ef::ChargeTargetFor(a.verb,
+                                                               lock_at_ ? (lock_by_hold_ ? hold_actor_ : lock_find_.Actor()) : 0,
+                                                               at_player,
                                                                foe_actor_, enemy);
                 aim_actor_ = t.actor;
                 // design-form-moblin-rush-wall-0143: no actor: the rush place goes into the Target slots instead.
@@ -3130,6 +3178,26 @@ private:
     bool sink_leave_given_ = false;  // design-form-swap-effect-0143 phase 3: the sinking leave is under way
     bool sink_pressed_ = false;      // ... and its sink press met a free Driver (asked; not pressed again)
     std::optional<std::array<float, 3>> lock_at_;  // Link's lock-on target's place this frame (P3)
+    // fix-form-player-lockon-0144: lock_at_ is the ZL hold's place (no live lock: the hold player's, else the ZL foe's),
+    // its body's actor, and the hold player this frame (CoopFormAnchor::HoldPlayer; 0 none).
+    bool lock_by_hold_ = false;
+    std::uint64_t hold_actor_ = 0;
+    std::uint8_t hold_player_ = 0;
+    // The hold player's drawn body (its _Pvp aim copy, else its copy): its shown place and actor; none: no hold player,
+    // or not present / unread.
+    std::optional<std::pair<std::array<float, 3>, std::uint64_t>> HoldPlayerBody(CoopPuppet::Guest& guest) const {
+        if (hold_player_ == 0) return std::nullopt;
+        const auto& director = CoopPuppet::TheDirector();
+        std::uint64_t a = director.LivePvpAimActor(hold_player_);
+        if (a == 0) a = director.LivePvpActor(hold_player_);
+        std::array<float, 3> at{};
+        if (a == 0 || !CoopFairy::ActorPresent(guest, a) ||
+            !guest.Read(a + CoopPuppet::addr::kActorPosition, at.data(), sizeof at) || !std::isfinite(at[0]) ||
+            !std::isfinite(at[1]) || !std::isfinite(at[2])) {
+            return std::nullopt;
+        }
+        return std::make_pair(at, a);
+    }
     CoopFairy::IdActor lock_find_;  // (LockPlace: our live lock's actor)
     int lock_noted_ = 0;
     std::set<std::string> slots_noted_;  // P3 step 1: the moves whose first ask logged the Target slots (this form)
@@ -3371,6 +3439,7 @@ void LeadOff(Shared& s) {
     s.zl_held.store(false, std::memory_order_release);  // (design-forms-known-issues-0141)
     s.lead_passed.store(false, std::memory_order_release);
     s.lead_by_ms.store(false, std::memory_order_release);
+    s.lead_override.store(0, std::memory_order_release);
 }
 
 // design-form-lockon-enemies-0143 phase 1 (pad_mutex held): a form is live; `link_buttons` is what Link gets of the pad
@@ -3383,10 +3452,15 @@ std::uint64_t LeadIn(Shared& s, std::uint64_t link_buttons, std::uint64_t now_ms
     in.out_frames = s.out_frames.load(std::memory_order_acquire);
     in.hold_id = s.hold_id.load(std::memory_order_acquire);
     in.now_ms = now_ms;
+    // fix-form-player-lockon-0144: with a hold player the press waits for the Navi override (ZlLead).
+    const std::uint8_t hold = CoopFormAnchor::TheHoldShare().Get();
+    in.hold_player = hold != 0;
+    in.override_frames = CoopFormAnchor::TheHoldShare().OverrideFrames(hold);
     const auto o = s.zl_lead.Step(in);
     s.zl_held.store(o.hold, std::memory_order_release);
     s.lead_passed.store(s.zl_lead.Passed(), std::memory_order_release);
     s.lead_by_ms.store(s.zl_lead.ByMs(), std::memory_order_release);
+    s.lead_override.store(s.zl_lead.OverrideAtPass(), std::memory_order_release);
     return pad::LeadZl(link_buttons, o.game_zl);
 }
 
