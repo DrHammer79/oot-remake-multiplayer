@@ -19,7 +19,8 @@
 #   tools\dev\kit.ps1 -Candidate <sha> -Tag v0.14.1                # both kits, stamped v0.14.1
 #   tools\dev\kit.ps1 -Candidate <sha> -NoLinux -CompareWith ..\coop-kit\rc-0141-1   # Windows only; file list vs an older kit
 # Other worktree/build: -Worktree ..\wt-x -BuildDir ..\build-x. -Builders <squadala-builders.json> (default with -Tag:
-# coord offline\builders-<Tag>\squadala-builders.json when it exists). -LinuxRun <run id>: that run's artifact.
+# coord offline\builders-<Tag>\squadala-builders.json when it exists, else the local store's set of the candidate's patch
+# train, tools\dev\store.py, row bs-8; OOT_STORE=off skips the store). -LinuxRun <run id>: that run's artifact.
 # Prints one line at the end: KIT <sha8> tree=<hash12> release=<name> windows=<zip> linux=<zip|-> total=<s>s out=<dir>
 # Exit: 0 ok (or the plan), 1 usage, 2 build-dev does not hold the candidate's outputs, 3 no Linux artifact, 4 a kit
 # script failed, 5 a build runs in build-dev.
@@ -99,6 +100,13 @@ $OutRoot = [IO.Path]::GetFullPath($OutRoot)
 if ($Tag -and -not $Builders) {
     $b = Join-Path $coord "offline\builders-$Tag\squadala-builders.json"
     if (Test-Path -LiteralPath $b) { $Builders = $b }
+    else {   # row bs-8: the store's set of this train (same version, or a bs-6 list relisted to it); exit 3 = none
+        $sd = @(& $Python -B (Join-Path $PSScriptRoot 'store.py') get builders --repo $Worktree --rev $full --version $Tag.TrimStart('v') 2>$null)
+        if ($LASTEXITCODE -eq 0 -and $sd.Count -and (Test-Path -LiteralPath (Join-Path "$($sd[-1])".Trim() 'squadala-builders.json'))) {
+            $Builders = Join-Path "$($sd[-1])".Trim() 'squadala-builders.json'
+            Say "kit: builders from the local store: $Builders"
+        }
+    }
 }
 Say ("kit: candidate {0} code tree {1}; {2} at {3} (tree {4}){5}; build {6}" -f $sha8, $tree12, $wtName, $head.Substring(0, 9),
     $headTree.Substring(0, 12), $(if ($dirty) { ' WITH UNCOMMITTED CHANGES' } else { '' }), $BuildDir)

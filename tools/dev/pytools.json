@@ -136,6 +136,7 @@
   {"name": "Code tree hash and local gate helper tests (tools/dev/code_tree.py, dev-speed-4)", "area": "tests", "run": ["python", "tools/dev/tests/test_code_tree.py", "-v"], "cost": 16.0},
   {"name": "Co-op version slot and version.cpp tests (tools/dev/version_slot.py, dev-speed-11)", "area": "tests", "run": ["python", "tools/dev/tests/test_version_slot.py", "-v"], "cost": 18.5},
   {"name": "Sharded C++ test runner tests (tools/dev/run_tests.py, build-seconds bs-1)", "area": "tests", "run": ["python", "tools/dev/tests/test_run_tests.py", "-v"], "cost": 1.5},
+  {"name": "Local store of builder sets (tools/dev/store.py, row bs-8)", "area": "tests", "run": ["python", "tools/dev/tests/test_store.py", "-v"], "cost": 45.0},
   {"name": "One run per code tree (ci_dedup.py) tests", "area": "tests", "run": ["python", "tools/tests/test_ci_dedup.py", "-v"], "cost": 36.5},
   {"name": "Build tiers (FAST dev push, Build full) tests", "area": "tests", "run": ["python", "tools/tests/test_ci_tiers.py", "-v"], "cost": 0.5},
   {"name": "Crash privacy log families (every log family decided) tests", "area": "tests", "run": ["python", "tools/tests/test_log_families.py", "-v"]},
