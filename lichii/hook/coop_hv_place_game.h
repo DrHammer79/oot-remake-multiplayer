@@ -19,7 +19,7 @@
 namespace CoopHvPlaceGame {
 
 // The network thread: the server's HV_SETUP; a new session (WELCOME) or a lost connection.
-void OnSetup(const coop::protocol::HvSetup& s);
+void OnSetup(const coop::protocol::HvSetup& s, bool host);
 void OnWelcome();
 void OnDisconnect();
 
@@ -27,6 +27,9 @@ void OnDisconnect();
 // game); null when the game is not up.
 using ReadUInt = std::function<std::optional<std::uint32_t>(std::uint32_t hash)>;
 void Frame(const std::optional<coop::host::PlayerReading>& reading, const ReadUInt* read_uint, std::uint64_t now_ms);
+// The host's round start held back: a started setup's place is not where this game's Link stands
+// (CoopHvPlace::RoundOutsideLine); "" to send it. Any thread.
+std::string RoundHeld();
 // The chat lines since the last call. Any thread.
 std::vector<std::string> TakeLines();
 

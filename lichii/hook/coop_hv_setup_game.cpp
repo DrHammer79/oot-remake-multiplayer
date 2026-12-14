@@ -35,6 +35,8 @@ struct Glue {
     View view;
     std::vector<std::string> lines;
     std::vector<std::string> own_told;  // this game's failing lines already in chat (each once until it passes)
+    std::string started_line;           // the last Start's "hv setup:" line, as logged (Copy setup)
+    std::vector<std::pair<std::uint8_t, std::string>> names;  // the session's players by the last HV_PREFLIGHT
 
     void Line(std::string text) {
         if (lines.size() < 32) lines.push_back(std::move(text));
@@ -76,6 +78,18 @@ std::string Difficulty() {
     return "life " + std::to_string(v.hp_pct) + "% damage " + std::to_string(v.damage_pct) + "%";
 }
 
+// The facts of the "hv setup:" line but the number, flags, place and sides (the same for the logged and the copied line).
+CoopHvSetup::SetupFacts Facts(const proto::HvSettings& rules) {
+    CoopHvSetup::SetupFacts f;
+    f.release = CoopHook::OwnRelease();
+    f.rules = rules;
+    f.difficulty = Difficulty();
+    const CoopModShare::View mods = CoopModShare::Now();
+    f.seed = mods.seed;
+    f.mods = mods.mods;
+    return f;
+}
+
 }  // namespace
 
 void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
@@ -87,6 +101,8 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
             std::lock_guard lock(g.mutex);
             g.view = View{};
             g.own_told.clear();
+            g.started_line.clear();
+            g.names.clear();
             g.view.self = event.kind == EventKind::disconnected ? 0 : client.player_number();
         }
         // Phase 2's place move: a new session numbers its setups again; a reconnect keeps what was moved.
@@ -101,7 +117,7 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
     if (event.kind != EventKind::message) return;
     if (const auto* s = std::get_if<proto::HvSetup>(&event.message)) {
         CoopHvMode::OnSetup(*s);
-        CoopHvPlaceGame::OnSetup(*s);   // (Phase 2: a started setup's place, once per number)
+        CoopHvPlaceGame::OnSetup(*s, client.is_host());   // (Phase 2: a started setup's place, once per number)
         std::string line;
         {
             std::lock_guard lock(g.mutex);
@@ -110,19 +126,13 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
             g.view.starting = false;
         }
         if (s->stage == proto::HvStage::started) {
-            CoopHvSetup::SetupFacts f;
+            CoopHvSetup::SetupFacts f = Facts(CoopHvMode::InForce());
             f.number = s->number;
             f.flags = s->flags;
-            f.release = CoopHook::OwnRelease();
             f.place = s->scene;
             for (const auto& p : client.players()) {
                 f.sides.push_back({NameOf(client, p.number), CoopHvSideGame::SideOf(p.number) == proto::HvSide::villain});
             }
-            f.rules = CoopHvMode::InForce();
-            f.difficulty = Difficulty();
-            const CoopModShare::View mods = CoopModShare::Now();
-            f.seed = mods.seed;
-            f.mods = mods.mods;
             line = CoopHvSetup::SetupLine(f);
         } else {
             line = "hv setup: #" + std::to_string(s->number) +
@@ -130,6 +140,7 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         }
         LOG_INFO(Core, "coop: {}", line);
         std::lock_guard lock(g.mutex);
+        if (s->stage == proto::HvStage::started) g.started_line = line;
         g.Line(std::move(line));
     } else if (const auto* p = std::get_if<proto::HvPreflight>(&event.message)) {
         std::lock_guard lock(g.mutex);
@@ -146,6 +157,8 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
             g.Line("Heroes vs Villains: your game is not ready: " + line);
         }
         g.own_told = own;
+        g.names.clear();
+        for (const auto& c : p->players) g.names.emplace_back(c.player, NameOf(client, c.player));
         g.view.preflight = *p;
         g.view.self = self;
         g.view.starting = false;
@@ -217,5 +230,29 @@ bool OnChat(std::string_view text, coop::host::Session& session) {
     return true;
 }
 bool Stop(coop::host::Session& session) { return Ask(session, proto::HvStage::staged, 0); }
+
+std::string CopyLine() {
+    const proto::HvStage stage = CoopHvMode::Stage();
+    std::vector<std::pair<std::uint8_t, std::string>> names;
+    std::uint32_t number = 0;
+    {
+        Glue& g = TheGlue();
+        std::lock_guard lock(g.mutex);
+        if (stage == proto::HvStage::started) return g.started_line;
+        if (stage != proto::HvStage::staged) return {};
+        names = g.names;
+        number = g.view.number;
+    }
+    // Staged: the values Start would use now (the host's kept place, the sides so far).
+    const proto::HvSettings wanted = CoopHvMode::Wanted();
+    CoopHvSetup::SetupFacts f = Facts(wanted);
+    f.number = number;
+    f.staged = true;
+    f.place = wanted.place;
+    for (const auto& [n, name] : names) {
+        f.sides.push_back({name, CoopHvSideGame::SideOf(n) == proto::HvSide::villain});
+    }
+    return CoopHvSetup::SetupLine(f);
+}
 
 }  // namespace CoopHvSetupGame

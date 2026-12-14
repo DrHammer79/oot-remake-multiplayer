@@ -1654,6 +1654,7 @@ void Act(const Request& r) {
     case Request::Kind::kPasteAnswer: PasteAnswer(); break;
     case Request::Kind::kCopyLan: CopyLan(false); break;
     case Request::Kind::kCopyVpn: CopyLan(true); break;
+    case Request::Kind::kCopyHvSetup: Copy(CoopHvSetupGame::CopyLine(), "Heroes vs Villains setup"); break;
     case Request::Kind::kController: CycleInput(true); break;
     case Request::Kind::kKeyboard: CycleInput(false); break;
     case Request::Kind::kSaveSet:   // (Navi) solo or multiplayer saves (coop_save.h)

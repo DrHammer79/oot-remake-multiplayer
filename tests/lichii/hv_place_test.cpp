@@ -133,4 +133,19 @@ TEST_CASE("hv place: three tries, then the chat line, a refused ask gives up at 
     const Mover::Step refused = r.Refused();
     CHECK(refused.chat == "Heroes vs Villains: could not move you to Ice Cavern: /teleport to the host");
     CHECK_FALSE(r.Waiting());
+    // The host has no host to teleport to: it goes there itself.
+    Mover h;
+    h.Setup(started(1, "IceCavern", "IceCavern_FromZoraFountain"), true);
+    (void)h.Frame(at("ZoraFountain", 0));
+    REQUIRE(h.Frame(at("ZoraFountain", CoopHvPlace::kSettleMs)).ask);
+    CHECK(h.Refused().chat == "Heroes vs Villains: could not move you to Ice Cavern: go there yourself; the others are sent there");
+}
+
+TEST_CASE("hv place: a round outside the setup's place is not started silently (the host is told)") {
+    using CoopHvPlace::RoundOutsideLine;
+    CHECK(RoundOutsideLine("", "Kakariko", "x").empty());                     // the whole world
+    CHECK(RoundOutsideLine("FireTemple", "FireTemple", "Fire Temple").empty());   // there
+    CHECK(RoundOutsideLine("FireTemple", "", "Fire Temple").empty());           // no scene read: the server decides
+    CHECK(RoundOutsideLine("FireTemple", "DeathMountainCrater", "Fire Temple") ==
+          "round: this setup's rounds are played in Fire Temple: go there first");
 }

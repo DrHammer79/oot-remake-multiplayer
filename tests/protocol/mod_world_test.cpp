@@ -174,7 +174,14 @@ TEST_CASE("mod world: mods_same and the Heroes vs Villains preflight") {
   CHECK(proto::hv_player_checks(g, &host, "0.14.4") == proto::kHvCheckKinds);
   CHECK(proto::hv_first_bit(0x30) == 0x10);
   CHECK(proto::hv_check_line(proto::kHvCheckModsDiffer, "Mika", false) == "Mika: mods differ from yours (Mods tab says which)");
-  CHECK(proto::hv_check_line(proto::kHvCheckModsDiffer, "Mika", true) == "Your mods differ from the host's: open the Mods tab");
+  CHECK(proto::hv_check_line(proto::kHvCheckModsDiffer, "Mika", true) == "Your mods differ: open the Mods tab");
+  // Phase 3: a player's own lines and the session's lines are the setup checklist's rows: each fits a title row.
+  for (std::uint16_t bit = 1; bit <= proto::kHvCheckAll; bit = static_cast<std::uint16_t>(bit << 1)) {
+    CHECK(proto::hv_check_line(bit, "", true).size() <= 40);
+  }
+  for (std::uint8_t bit = 1; bit != 0 && bit <= proto::kHvSessionPlace; bit = static_cast<std::uint8_t>(bit << 1)) {
+    CHECK(proto::hv_session_line(bit).size() <= 40);
+  }
 }
 
 TEST_CASE("mod world: the setup's place (hv_place): read, written, kept by a preset, checked by the preflight") {

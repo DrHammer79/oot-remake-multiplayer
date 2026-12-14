@@ -182,7 +182,8 @@ bool hv_start_ok(const HvPreflight& p, std::uint8_t flags);
 std::string_view hv_check_word(std::uint16_t bit);
 std::string_view hv_session_word(std::uint8_t bit);
 // The first failing line a page shows, the host's view ("Mika: mods differ from yours (Mods tab says which)") or the
-// player's own ("Your mods differ from the host's: open the Mods tab"). bit: one kHvCheck* bit.
+// player's own ("Your mods differ: open the Mods tab"; each own line and each hv_session_line fits a title row, 40
+// bytes: the setup page's checklist shows it as the row). bit: one kHvCheck* bit.
 std::string hv_check_line(std::uint16_t bit, std::string_view name, bool own);
 std::string hv_session_line(std::uint8_t bit);
 // The lowest set bit, 0 for none.
