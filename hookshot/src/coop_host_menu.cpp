@@ -614,7 +614,7 @@ void Menu::RunHost(HostJob job, const std::atomic<bool>& stop) {
     }
 }
 
-int Menu::Join(const HosCoopJoinOptions* o) {
+int Menu::Join(const HosCoopJoinOptions* o, const std::string& asker) {
     if (o == nullptr || o->size < sizeof(std::uint32_t)) {
         return 0;
     }
@@ -664,7 +664,7 @@ int Menu::Join(const HosCoopJoinOptions* o) {
             return 0;
         }
         RelayJoinJob job{name, password, std::move(relay_join->code), std::move(relay_join->room),
-                         std::move(relay_join->relay_host), relay_join->relay_port};
+                         std::move(relay_join->relay_host), relay_join->relay_port, asker};
         Launch([this, job = std::move(job)](const std::atomic<bool>& stop) mutable {
             RunRelayJoin(std::move(job), stop);
         });
@@ -835,7 +835,7 @@ void Menu::RunRelayJoin(RelayJoinJob job_in, const std::atomic<bool>& stop) {
         }
         at.port = job.join.relay_port;
         if (TryRelayDirect(RelayJoinJob{job.name, job.password, job.join.code, job.join.room, job.join.relay_host,
-                                        job.join.relay_port},
+                                        job.join.relay_port, job_in.asker},
                            at.host, at.port, stop) ||
             stop) {
             return;
@@ -848,7 +848,7 @@ void Menu::RunRelayJoin(RelayJoinJob job_in, const std::atomic<bool>& stop) {
         if (stop) {
             return;
         }
-        Say("coop: join: " + relay::lookup_text(result, job.join));
+        Say("coop: join: " + relay::lookup_text(result, job.join) + " (asked by " + job_in.asker + ")");
         if (result != relay::LookupResult::kOk) {
             if (result == relay::LookupResult::kUnknown || result == relay::LookupResult::kSlowDown) ++relay_no_game_;
             Fail(relay::lookup_text(result, job.join), HOS_COOP_PROBLEM_RELAY_JOIN);
@@ -929,7 +929,7 @@ bool Menu::TryRelayDirect(const RelayJoinJob& job, std::uint32_t relay_host, std
                 if (r.found == relay::LookupResult::kUnknown || r.found == relay::LookupResult::kSlowDown) {
                     // (the relay way would only be refused the same, and count one more wrong name)
                     ++relay_no_game_;   // (before Fail: the status' failure and this count are seen together)
-                    Say("coop: join: " + relay::lookup_text(r.found, join));
+                    Say("coop: join: direct way: " + relay::lookup_text(r.found, join) + " (asked by " + job.asker + ")");
                     Fail(relay::lookup_text(r.found, join), HOS_COOP_PROBLEM_RELAY_JOIN);
                     return true;
                 }
