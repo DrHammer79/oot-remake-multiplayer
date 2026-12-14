@@ -3,6 +3,7 @@
 
 #include "../../lichii/hook/coop_form_copies.h"
 #include "../../lichii/hook/coop_form_grab.h"
+#include "coop/protocol/codec.hpp"
 
 using namespace CoopFormGrab;
 namespace proto = coop::protocol;
@@ -145,7 +146,7 @@ TEST_CASE("form grab P2: the victim's sender: on at the change, a repeat every 5
     for (const auto& m : out) {
         proto::GrabState relayed = m;
         relayed.player_number = 1;
-        proto::Bytes b;
+        std::vector<std::uint8_t> b;
         CHECK(proto::encode(proto::Message{relayed}, b) == proto::Error::none);
     }
     // an off with no reason given says the game's own release; a Foe copy with no epoch names nothing
