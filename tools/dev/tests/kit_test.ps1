@@ -76,7 +76,7 @@ try {
     [IO.File]::WriteAllText((Join-Path $build 'CMakeCache.txt'), 'CMAKE_HOME_DIRECTORY:INTERNAL=' + ($repo -replace '\\', '/') + $CRLF)
 
     $r = Run-Kit @('-Candidate', $a, '-Ninja', $nOk, '-Gh', $ghNone, '-WhatIf')
-    Check '-WhatIf prints the plan, exit as the run would (3)' ($r.code -eq 3 -and $r.out -match 'PLAN kit dev-' -and $r.out -match 'KIT PLAN' -and $r.out -match 'compiles: none' -and -not (Test-Path $out)) $r.out
+    Check '-WhatIf prints the plan, exit as the run would (3)' ($r.code -eq 3 -and $r.out -match 'program: ' -and $r.out -match 'PLAN kit dev-' -and $r.out -match 'KIT PLAN' -and $r.out -match 'compiles: none' -and -not (Test-Path $out)) $r.out
 
     $r = Run-Kit @('-Candidate', $b, '-Ninja', $nOk, '-Gh', $ghNone, '-WhatIf')
     Check '-WhatIf on a refused candidate still prints the plan (exit 2)' ($r.code -eq 2 -and $r.out -match 'REFUSED' -and $r.out -match 'KIT PLAN') $r.out
@@ -112,6 +112,34 @@ try {
     $shText = Join-Path $t 'licences.txt'
     Write-KitShellText $shText @('A:PATH=/mnt/c/a b', 'B:PATH=/mnt/c/b')
     Check 'the Linux kit''s licence CMakeCache has LF ends only' ([IO.File]::ReadAllText($shText) -ceq ("A:PATH=/mnt/c/a b" + [char]10 + "B:PATH=/mnt/c/b" + [char]10))
+
+    # row bs-17: the line about the game program (tools/release/program_change.ps1)
+    . (Join-Path (Split-Path -Parent (Split-Path -Parent $kit)) 'release\program_change.ps1')
+    function List-Of([string]$name, [string]$win, [string]$lin) {
+        $f = Join-Path $t $name
+        [IO.File]::WriteAllText($f, "{`"platforms`":{`"windows-x64`":{`"full`":{`"sha256`":`"$win`"}},`"linux-x64`":{`"full`":{`"sha256`":`"$lin`"}}}}")
+        return $f
+    }
+    $l1 = List-Of 'l1.json' 'aa' 'bb'
+    $line = Get-ProgramChangeLine $repo 'v1.0.0' $b $l1 (List-Of 'l2.json' 'aa' 'bb')
+    Check 'the same programs: co-op files only' ($line -like 'co-op files only*') $line
+    $line = Get-ProgramChangeLine $repo 'v1.0.0' $b $l1 (List-Of 'l3.json' 'aa' 'cc')
+    Check 'another program: every player rebuilds' ($line -like 'this release changes the game program: every player rebuilds*linux-x64*') $line
+    Invoke-RepoGit tag v1.0.0 $a; Invoke-RepoGit tag v1.1.0-rc1 $b
+    Check 'previous release: highest vX.Y.Z below the tag, no suffix tags' ((Get-PrevReleaseTag $repo 'v1.2.0') -eq 'v1.0.0' -and (Get-PrevReleaseTag $repo 'v1.0.0') -eq '')
+    $line = Get-ProgramChangeLine $repo 'v1.0.0' $b '' ''
+    Check 'no lists, no program input changed: co-op files only' ($line -like 'co-op files only*') $line
+    Invoke-RepoGit checkout -q --detach $b
+    New-Item -ItemType Directory -Force (Join-Path $repo 'hookshot\patches-v4'), (Join-Path $repo '.github\workflows') | Out-Null
+    Set-Content -LiteralPath (Join-Path $repo 'hookshot\patches-v4\0001.patch') 'p'
+    Invoke-RepoGit add hookshot; Invoke-RepoGit -c user.name=t -c user.email=t@example.invalid commit -q -m patch
+    $line = Get-ProgramChangeLine $repo 'v1.0.0' 'HEAD' '' ''
+    Check 'no lists, a patch changed: every player rebuilds' ($line -like 'this release changes*0001.patch*') $line
+    Set-Content -LiteralPath (Join-Path $repo '.github\workflows\squadala-builder.yml') 'echo "LONGSHOT_VERSION=$lstag-squadala-$v"'
+    Invoke-RepoGit add .github; Invoke-RepoGit -c user.name=t -c user.email=t@example.invalid commit -q -m wf
+    Invoke-RepoGit tag v1.3.0
+    $line = Get-ProgramChangeLine $repo 'v1.3.0' 'HEAD' '' ''
+    Check 'no lists, version compiled into the program: every player rebuilds' ($line -like 'this release changes*compiles the Squadala version*') $line
 
     Set-Content -LiteralPath (Join-Path $repo 'a.txt') 'dirty'
     $r = Run-Kit @('-Candidate', $a, '-Ninja', $nOk, '-Gh', $ghNone, '-NoLinux')
