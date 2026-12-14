@@ -451,6 +451,30 @@ public:
         bool changed = false;
     };
     static std::optional<Ask> AskNow(bool live, const std::vector<proto::FormMove>& moves, std::uint32_t done);
+    // fix-form-puppet-mirror-0144: AskNow's move waits for the body shown. The copy's body (its pose track) and place
+    // (its sample) are shown CoopShowDelay::Us(player) late, but a FORM_MOVES move was asked the frame it came, so the
+    // swing's sound, effect and Foe hit led the swing seen by 2-4 frames. AskClock stamps each move the frame it is
+    // first seen (Copies::After's moves; a new epoch or a copy started again forgets the stamps, so a copy starting
+    // from the newest move waits once too); a move is due once AskWaitMs (that delay, at most kAskWaitCapMs) has
+    // passed since its stamp. Order kept and one a frame as before (the second of two moves that came in one frame
+    // was stamped with the first: it goes the frame after it, not a delay later); until then the previous move's
+    // each-frame repeat runs on (RepeatNow). Not held: the grab path (coop_form_grab.h, Copies::HoldBack), HoldDelete;
+    // SkipSentReaction is judged at the ask. Reactions wait the same (their body shows as late).
+    static constexpr std::uint64_t kAskWaitCapMs = 250;
+    static std::uint64_t AskWaitMs(std::uint64_t show_delay_us);
+    class AskClock {
+    public:
+        // Each frame, before AskNow: the moves Copies::After gave, the copy's epoch and its newest move asked (done).
+        void See(std::uint32_t epoch, std::uint32_t done, const std::vector<proto::FormMove>& moves, std::uint64_t now_ms);
+        // Whether move seq may be asked now (wait_ms: AskWaitMs). A seq not seen yet is stamped now.
+        bool Due(std::uint32_t seq, std::uint64_t now_ms, std::uint64_t wait_ms);
+        // How long seq has waited since its stamp (0: not stamped).
+        std::uint64_t WaitedMs(std::uint32_t seq, std::uint64_t now_ms) const;
+
+    private:
+        std::uint32_t epoch_ = 0, done_ = 0;
+        std::map<std::uint32_t, std::uint64_t> seen_ms_;
+    };
     // design-form-move round 5 P2 (2): the copy repeats the verb as the game's own AI asks (fact 1-2). A received
     // locomotion verb (the kind's walk or run; not a hop kind's, whose move is one whole hop, fact 19) is asked once by
     // AskNow, then again EVERY frame until the next FORM_MOVES verb, with changed 0, no start-over flag and the place
