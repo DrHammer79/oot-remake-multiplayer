@@ -9,6 +9,7 @@
 //    the buttons still down are held until let go (the A that picked never reaches Link).
 //  - The view: the 3 offers ROTATED so the one under the cursor sits in the middle slot (the game's list keeps its
 //    cursor fixed and slides the list); no pane is moved at run time.
+// P1: the timer stops while the game holds the player elsewhere (Step's `held`).
 // The pad bits are the module's (CoopPauseTab::kPad*: the glue static_asserts them).
 #pragma once
 
@@ -61,8 +62,15 @@ public:
     std::size_t Waiting() const { return queue_.size() - (open_ ? 1 : 0); }
     int Cursor() const { return cursor_; }
 
-    // Each frame: opens the oldest pick when due, ends it by auto-pick at its deadline.
-    std::optional<Chosen> Step(std::uint64_t now_ms, bool solo) {
+    // Each frame: opens the oldest pick when due, ends it by auto-pick at its deadline. `held` (P1, design 4.4: a game
+    // menu, the talk window, the swap strip, an event or a load is up): nothing opens and an open pick's timer stops.
+    std::optional<Chosen> Step(std::uint64_t now_ms, bool solo, bool held = false) {
+        const std::uint64_t was = last_step_ms_;
+        last_step_ms_ = now_ms;
+        if (held) {
+            if (open_ && was != 0 && now_ms > was) deadline_ms_ += now_ms - was;
+            return std::nullopt;
+        }
         if (!open_) {
             if (!queue_.empty() && now_ms >= next_open_ms_) {
                 open_ = true;
@@ -147,7 +155,7 @@ private:
     std::deque<Pick> queue_;
     bool open_ = false;
     int cursor_ = 0;
-    std::uint64_t deadline_ms_ = 0, next_open_ms_ = 0;
+    std::uint64_t deadline_ms_ = 0, next_open_ms_ = 0, last_step_ms_ = 0;
     std::uint64_t last_ = 0, held_after_ = 0;
 };
 
