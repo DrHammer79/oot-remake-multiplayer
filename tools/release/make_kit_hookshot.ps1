@@ -60,10 +60,20 @@ param(
     [ValidatePattern('^[A-Za-z0-9._-]*$')][string]$Release = '',
     [switch]$NoZip,
     [string]$Longshot4Program = '',
-    [string]$Builders = ''
+    [string]$Builders = '',
+    [string]$CacheDir = ''
 )
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
+# Step times (row bs-9): Mark-KitStep '<name>' closes the step that ran since the last mark; the last line before the zip
+# message is "Kit step times: <name>=<s>s ...", which tools/dev/kit.ps1 copies into its log and kit.json.
+$kitSw = [System.Diagnostics.Stopwatch]::StartNew(); $kitLast = 0.0
+$kitTimes = New-Object System.Collections.Generic.List[string]
+function Mark-KitStep([string]$Name) {
+    $now = $kitSw.Elapsed.TotalSeconds
+    $kitTimes.Add($Name + '=' + ($now - $script:kitLast).ToString('F1', [Globalization.CultureInfo]::InvariantCulture) + 's')
+    $script:kitLast = $now
+}
 . (Join-Path $here 'check_paths.ps1')
 . (Join-Path $here 'kit_text.ps1')
 . (Join-Path $here 'kit_pack.ps1')   # (the puppet pack tool's part: Copy-KitPack, Test-KitPackData)
@@ -164,6 +174,7 @@ $fmtLicense = Find-KitDepLicense $fmtRoots 'fmt'
 if (-not $fmtLicense) { throw "fmt's LICENSE not found in the fmt source of the build that made $HookshotDll ($(Get-KitDepSource $fmtRoots[0] 'fmt'))." }
 $enetLicense = Find-KitDepLicense @($BuildDir) 'enet'
 if (-not $enetLicense) { throw "ENet's LICENSE not found in the ENet source of $BuildDir ($(Get-KitDepSource $BuildDir 'enet'))." }
+Mark-KitStep 'checks'
 
 # Lay out the kit.
 $name = if ($Release) { "Squadala-$Release" } else { 'Squadala-{0:yyyyMMdd-HHmm}' -f (Get-Date) }
@@ -177,6 +188,7 @@ foreach ($f in $KitTop) { Copy-Text (Join-Path $src $f) (Join-Path $top $f) }
 foreach ($f in $KitTools) { Copy-Text (Join-Path $src "Tools\$f") (Join-Path $top "Tools\$f") }
 foreach ($f in $KitHomeTop) { Copy-Text (Join-Path $src $f) (Join-Path $kit $f) }
 foreach ($f in $KitScripts) { Copy-Text (Join-Path $src "scripts\$f") (Join-Path $kit "scripts\$f") }
+Mark-KitStep 'scripts'
 Copy-Text (Join-Path $src 'coop.ini.template') (Join-Path $kit 'scripts\coop.ini.template')
 # the game window's icon (hookshot-build.ps1 puts the png beside the exe; the module sets it with the title "Squadala!")
 foreach ($f in 'squadala-icon.png', 'squadala.ico') { Copy-Item -LiteralPath (Join-Path $src "assets\$f") -Destination (Join-Path $kit "scripts\$f") -Force }
@@ -200,7 +212,8 @@ if ($Builders) {
     Copy-Text (Join-Path $src 'scripts\longshot-delta.ps1') (Join-Path $kit 'scripts\longshot-delta.ps1')
     $zl = @(((Get-Content -LiteralPath (Join-Path $repo 'hookshot\PIN-v4') | Where-Object { $_ -like 'zstd-windows-x64=*' }) -replace '^zstd-windows-x64=', '') -split '\s+')
     if ($zl.Count -ne 4 -or $zl[1] -ne 'sha256') { throw 'hookshot\PIN-v4 has no zstd-windows-x64=<url> sha256 <hex> <path in zip>' }
-    $zzip = Join-Path $OutRoot ".cache\$($zl[2]).zip"
+    # (the download is kept under its SHA-256: -CacheDir, tools/dev/kit.ps1's kit-cache\downloads; else <OutRoot>\.cache)
+    $zzip = Join-Path $(if ($CacheDir) { $CacheDir } else { Join-Path $OutRoot '.cache' }) "$($zl[2]).zip"
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $zzip) | Out-Null
     if (-not (Test-Path -LiteralPath $zzip) -or (Get-Sha $zzip) -ne $zl[2]) { Invoke-WebRequest -Uri $zl[0] -OutFile $zzip -UseBasicParsing }
     if ((Get-Sha $zzip) -ne $zl[2]) { throw "$($zl[0]): SHA-256 differs from hookshot\PIN-v4" }
@@ -210,7 +223,9 @@ if ($Builders) {
     New-Item -ItemType Directory -Force -Path (Join-Path $kit 'licenses') | Out-Null
     Copy-Text (Join-Path $src 'zstd-LICENSE.txt') (Join-Path $kit 'licenses\zstd-BSD.txt')
 }
+Mark-KitStep 'builders'
 & (Join-Path $here 'make_update_bat.ps1') -Out (Join-Path $top 'Tools\Update.bat')
+Mark-KitStep 'update_bat'
 if ($Longshot4Program) {
     # (one source for the Longshot Squadala is made from: hookshot/PIN-v4's tag and its builder's SHA-256)
     $pin = @{}
@@ -249,7 +264,9 @@ if ($formsCache -and (Select-String -LiteralPath $formsCache -Pattern '^COOP_ENE
 
 # The puppet pack tool (hookshot-build.ps1 runs it with Hookshot's own Python): its modules, strings and data folders
 # (kit_pack.ps1, which tests\kit_pack_test.ps1 checks on its own in CI).
+Mark-KitStep 'binaries'
 $null = Copy-KitPack $repo $kit $Port
+Mark-KitStep 'pack_tool'
 
 # The Nucleus Co-op handler (split screen on one PC; docs/play-lan.md) and its few steps.
 Copy-Text (Join-Path $repo 'tools\nucleus\OoTCoop.js') (Join-Path $kit 'nucleus\OoTCoop.js')
@@ -288,6 +305,7 @@ $commit = Invoke-Git $repo rev-parse HEAD
     "coop_server.exe: $((Get-Sha $server).Substring(0, 16)) (sha256, first 16)",
     "visual c++ runtime: $($crt.Name)",
     "default port: $Port"))
+Mark-KitStep 'docs_version'
 
 # Nothing of the game, of an emulator or of anyone's data, and no compiled Python.
 $banned = Get-ChildItem $top -Recurse -File | Where-Object {
@@ -298,6 +316,7 @@ $emu = @(Get-ChildItem $top -Recurse -Force | ForEach-Object { $_.FullName.Subst
 if ($emu) { throw "Emulator files in the Hookshot kit: $($emu -join ', ')" }
 Get-ChildItem $top -Recurse -Directory -Force -Filter '__pycache__' | Remove-Item -Recurse -Force
 $hits = @(Find-UserPath $top (Get-UserPathNeedles ([Environment]::GetFolderPath('UserProfile'))))
+Mark-KitStep 'scan_names'
 if ($hits) { throw "The build PC's user folder appears in: $(($hits | Select-Object -First 8 | ForEach-Object { $_.File.Substring($kitRoot.Length) }) -join ', ')" }
 
 # MANIFEST.txt (in home): the kit's own files, TOP-relative ("Start Squadala.bat", "Tools\Revert.bat", "Squadala files\scripts\
@@ -322,6 +341,7 @@ if (80 + 1 + $deep.Length -ge 260) { throw "N1: $deep is too deep for a top of 8
 $dataMiss = @(Test-KitPackData $repo $kit)
 if ($dataMiss.Count -gt 0) { throw "make_kit_hookshot: the kit misses pack data (or it differs): $($dataMiss -join ', ')" }
 Write-Host "Pack data self-check: OK (every tools\puppet_pack\*\data file in the kit, byte for byte)"
+Mark-KitStep 'manifest_selfcheck'
 $size = (Get-ChildItem $top -Recurse -File | Measure-Object Length -Sum).Sum
 Write-Host ('Folder: {0:N1} MB, {1} files' -f ($size / 1MB), ($own.Count + 1))
 if (-not $NoZip) {
@@ -341,4 +361,6 @@ if (-not $NoZip) {
     Copy-Item -LiteralPath (Join-Path $top 'Tools\Update.bat') -Destination (Join-Path $OutRoot 'Update.bat') -Force
     Write-Host ('Zip: {0} ({1:N1} MB), SHA-256 {2}' -f $zip, ((Get-Item $zip).Length / 1MB), $hash)
     Write-Host "Release assets: $name-windows.zip, $name-windows.sha256 and Update.bat, all in $OutRoot"
+    Mark-KitStep 'zip'
 }
+Write-Host "Kit step times: $($kitTimes -join ' ') total=$($kitSw.Elapsed.TotalSeconds.ToString('F1', [Globalization.CultureInfo]::InvariantCulture))s"
