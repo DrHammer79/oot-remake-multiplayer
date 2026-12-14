@@ -35,6 +35,7 @@
   {"name": "Heroes vs Villains kinds follow the enemy forms (design-hv-villain-world-0143 V3) tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_hv_kinds.py", "-v"], "cost": 0.5},
   {"name": "Enemy forms' swap-menu icons (row 342 P-ICONS) tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_form_icons.py", "-v"], "cost": 6.5},
   {"name": "Pack size-table guard (every new pack actor's entries vs the game's) tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_size_guard.py", "-v"], "cost": 1.6},
+  {"name": "OOTRR's quick gear files never in a co-op pack (design-ootrr-buttons R1) tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_ootrr_files.py", "-v"], "cost": 1.0},
   {"name": "Enemy kill counters table (row 342 kill gate) tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_defeat_counters.py", "-v"], "cost": 1.9},
   {"name": "Form kill thresholds table (design-form-unlock-counts) tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_form_thresholds.py", "-v"], "cost": 1.2},
   {"name": "Enemies deleted by our Link's area tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_area_deleted.py", "-v"], "cost": 2.7},
