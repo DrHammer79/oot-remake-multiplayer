@@ -5,7 +5,7 @@
 # commit has the same hash and the same receipt: it needs no new gate (-Force runs it anyway).
 #
 # Tiers
-#   fix      incremental build of every target + ctest -j 8 (-TestJobs; tools/dev/dev-build.ps1 -Test, shared sccache);
+#   fix      incremental build of every target + C++ tests -j 8 (-TestJobs; tools/dev/dev-build.ps1 -Test: run_tests.py, bs-1);
 #            python tests for the changed paths (tools/dev/pytools.py --changed <base> when it exists, else build.yml's
 #            python-tools steps whose tools area changed; ALL of them when anything outside tools/ changed or the diff
 #            is unknown); check_content on the changed files; brace-scan --grown when a C/C++ file changed; YAML load of
