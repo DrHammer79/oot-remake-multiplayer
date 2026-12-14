@@ -128,15 +128,24 @@ enum class MenuKind : std::uint8_t {
     kNone,    // no game menu in front
     kMenu,    // the + or the - menu (any page): backdrop MenuBG_00
     kQuick,   // the R item choice (UIShortCutScreen): backdrop ShortCutBG_00
-    kForms,   // the forms swap menu (design-dpad-menu, not built): opens no capture and makes no layer call in a session
+    kForms,   // the forms swap strip (row 342 P-MENU, CoopFormSwap_00; design-pause-run phase 2): takes no hold, opens no
+              // capture and makes no layer call, so it lets nothing go (MenuLetsGo) and only holds our Link's input off
+              // while the world is free in a session (FormsInputOff)
     kOcarina, // the ocarina's notes, Ocarina_00 (UIOcarinaScreen; design-pause-run-v2 phase 1a): backdrop ShortCutBG_00
               // (Sequence OcarinaPauseOn takes the item choice's capture, design-pause-run section 2)
 };
 const char* MenuName(MenuKind k);
-// The gate at one screen update: any menu kind in front (the ocarina's notes included) lets the menu holds go; with
-// none, only PostGamePause in its tail.
+// design-pause-run phase 2: the menu kinds whose own sequences take the menu holds (+/-, the R item choice, the ocarina's
+// notes). The forms swap strip is a screen of ours that reads no pad and takes no hold (coop_form_swap_screen.h; D3's
+// HoldMenu is never asked in a session with the option in force, design-dpad-menu.md:95-97), so a menu hold held while
+// it is up is someone else's (the load check's, an event's): it is never let go, and the strip keeps no tail.
+constexpr bool MenuLetsGo(MenuKind k) {
+    return k != MenuKind::kNone && k != MenuKind::kForms;
+}
+// The gate at one screen update: any menu kind that lets go in front (the ocarina's notes included) lets the menu holds
+// go; with none (or only the forms strip), only PostGamePause in its tail.
 constexpr MenuGate GateFor(MenuKind k, bool tail) {
-    return MenuGate{k != MenuKind::kNone, k == MenuKind::kNone && tail};
+    return MenuGate{MenuLetsGo(k), !MenuLetsGo(k) && tail};
 }
 // fix-emerald-menu-stuck-0141 (Discord, 0.14.0 co-op: after the Kokiri Emerald get a pause menu came up that neither
 // player could shut): a menu an EVENT opened keeps the game's own pause, as in the original game. The Emerald's event
@@ -181,6 +190,13 @@ inline bool RefuseMapChangeUnderMenu(std::string_view event_name, bool world_run
 // never walks under a dialog we made sharp; one source (OurInputOff).
 constexpr bool InputOff(bool world_runs, MenuKind k, bool picture_live = false) {
     return (world_runs || picture_live) && k != MenuKind::kOcarina;
+}
+// design-pause-run phase 2: the forms swap strip in a session with the option in force. Nothing is let go for it
+// (MenuLetsGo), so WorldRuns stays false under it (no map change refused, the scene flow as before); our Link's input is
+// held off while the world is free (`world_free`: in force, not failed, no hold held), as under the game's menus. Solo /
+// co-op idle: never (OnScreen's kIdle leaves `world_free` false).
+constexpr bool FormsInputOff(MenuKind k, bool world_free) {
+    return k == MenuKind::kForms && world_free;
 }
 // The ocarina's notes screen is open (design-pause-run-v2 phase 1a), read as QuickSwitchOpen reads the R item choice
 // (coop_map_page.h): one of the screens patch 0018 says ran in the last 100 ms has the class UIOcarinaScreen's vtable

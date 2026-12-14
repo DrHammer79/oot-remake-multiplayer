@@ -639,7 +639,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         std::vector<CoopFormAnchor::NearPlayer> near;
         for (std::uint8_t n = 1; pvp_on && scene && n <= proto::kMaxPlayers; ++n) {
             if (n != self && (wants & Bit(n)) != 0 && shown[n].known && shown[n].scene == scene) {
-                near.push_back({n, shown[n].position});
+                near.push_back({n, shown[n].position, {}});
             }
         }
         CoopFormAnchor::TheNearPlayers().Publish(std::move(near));
@@ -1195,6 +1195,9 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         g.form_was_on = formed;
         for (const proto::PvpHurt& h : hurts) {
             if (CoopPvpNative::GuardedOurForm(h, self)) {
+                // fix-torch-slug-glide-stuck-0144 F3: the victim's word decides the Repelled (the game's own, after the
+                // contact our Life step zeroed, is not run): our form's body plays it once, the kind's root willing.
+                CoopEnemyFormsGame::AskRepelled();
                 if (const auto n = ++g.form_guarded; n <= 16 || (n & (n - 1)) == 0) {
                     LOG_INFO(Core, "coop: pvp native: P{} guarded our form's swing (no flinch on our copy; {} so far)",
                              h.player_number, n);

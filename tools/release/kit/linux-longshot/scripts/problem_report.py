@@ -56,12 +56,15 @@ except ImportError:  # (not Linux: the unit tests on Windows; nothing runs at th
 PROBLEM_LINE = re.compile(
     r"(?i:warning|error): coop|coop: .*\b(?:fail\w*|could not|couldn't|refus\w*|not taken|gave up|"
     r"giving up|stuck|lost|timed out|not written|not sent|damaged|mismatch\w*|wrong)\b|coop: guard: a fault|\brow 502 guard\b|"
+    r"\brow 1149 guard\b|\bnvn: (?:BeginRecording while recording|command buffer 0x[0-9a-f]+ names slot \d+|pool class \d+ link \S+ is not a block)|"
     r"\bCRASH\b|\bcrash record\b|\b(?i:fatal error|unhandled exception)\b"
     r"|\bboss end: .*: missing |\bboss watch: .* end .*: drifts (?!anim=0 verb=0 life=0 parts=0)")
 PROBLEM_ROUTINE = re.compile(
+    r"coop: enemy form: form gauge: the containers are stuck \([^)]*\): the game's refresh asked|"
     r"coop: host: boss fight: .* owner changes \d+ \(|coop: pose: |coop: actors: in \d+ s|invite code is made|camera lost, markers off|"
     r"coop: flags: (by the game's events|native)|so far; |coop: objects: list head|/s.*/s|"
-    r"coop: flags: traffic:|coop: host: (stopping; relayed|flags relayed)|coop: event run: .*non-member pauses? refused|the first non-member pause refused|coop: bosses: (boss )?shots?:|coop: objects: copies: \d+ own plays refused|coop: pvp native: (?!the client refused)|coop: pvp stun: (?:ended|our Link plays )|coop: drops: .*unloaded here, not taken|server refused: server full|server the host ended the session|coop: actors: '.*' not made: a copy enemy's own shot|coop: save: our game's gate took the autosave ask( \(an earlier ask was still marked\))? after \d+ refusals|coop: ocarina heard: .*: a replay \(its cell is in a puppet block\): not sent|coop: world: .*: the mover put it down whole: ours not sent|coop: pvp: our Link's life -?\d+ -> -?\d+ \(the game's hit was not taken\)|coop: stuck load: it ended after all|coop: title: a load never ended last time|coop: puppet: P\d+ real Player's poses, last \d+ frames: .*\b0 refused\b|coop: host: refused a connection, reason 11\b|coop: host: refused a connection, reason \d+: the host left before answering|a load window open for \d+ s(?=.*title menu up: (?!no))|CRASH:\s+(?:x\d+\b|\[x\d+)|coop: host: UPnP: could not remove the forward of UDP port \d+: the router drops it by itself|local co-op: launcher: \d+ started, \d+ ran already, 0 did not start; [^:]*\blost \[\], [^:]*$|coop: lift: P\d+'s copy is left to our Link's lift \(.*\), not asked: asked already in this lift|coop: drops: .* lost, actor deleted|coop: puppet: P\d+: create refused \d+ times; trying again every 5 s|coop: hearts: save check: .*-> refused: a (?:randomizer seed|mod's saved values list) is served|coop: multiplayer tab: host: a pasted answer code was not taken: (?!.*could not be used)|coop: puppet: P\d+ lift: our Link's lift would take it, but its game is known to refuse \(.*\): not left to the game, placed again|coop: puppet: P\d+.s real Player is taken out from under our thrown Link|coop: drops: .*, actor kept|coop: puppet: P\d+: Ocarina module 0x|worn again \(gear-refused-0130\)|coop: world: .*sign word .* not written: holds .*\(a pointer or two floats\)|coop: frame: \d+ of \d+ calls of our frame work took over| frame: [\d.]+ ms ours=[\d.]+ ms top=|coop: world: .*: the mover's break came: ours not sent|coop: teleport: .* asked to come here: refused(?: \(off\)|, reason [123]\b)|coop: host: UPnP: the router refused to forward UDP port \d+|coop: flags: count 0x[0-9a-f]+ \+\d+ here was a pickup another player had taken|coop: scrubs: .* hit by another game's hit given here: not sent back|coop: boss: Dm_\w+_BossOut: our game asked it again, not taken .*\(one per game\)|coop: boss: our boss left its pre-battle phase or lost life here|coop: native player: P\d+'s copy's own PreAbyss .*its player's game judges its fall|coop: host: player \d+: \d+ flag change\(s\) refused just after the host's save load|coop: seed gate: the host's game refused this one for the randomizer seed|coop: flags: reward .* got here while another player's copy of the same reward had come: put back, not sent|coop: drops: .* listed again but taken or lost meanwhile: deleted|coop: save: player \d+ asked for our save again within 10 s: ignored|coop: lift probe: the manager refused our Link's request|coop: bosses: .*: copy key .* \(0x[0-9a-f]+\): \d+ put back, 0 refused|coop: world: .*: another game's life 0 not written: our Link moves it|coop: save: our game's gate refused the autosave ask \((?:step 3, )?its cooldown after a save, \+0x15c = [\d.]+\): asked again every|server refused: the host restarted its server \(it has a new join password now\)|coop: server refused: the host took you out of the game|coop: save: the host's save not written: this game uses its own saves \(|coop: refused\s*$|coop: cutscene: our game started the story cutscene .*: not sent|coop: save: resync from host: refused \(not a guest in a session|coop: host: refused a connection, reason 4\s*$|coop: hearts: save check: MaxLife (?P<ml>\d+) expected (?P=ml)\b.*refused: no one-time list|coop: sound count |the owner's move was not taken by the game \(3: its slot had taken a request this frame\)|Multiplayer page says: Turned away: wrong protocol version|the join was turned away \(wrong protocol version\)|server refused: wrong protocol version|(?:server refused: |Multiplayer page says: Turned away: |the join was turned away \()the host plays another randomizer seed than this game", re.I)
+    r"coop: flags: traffic:|coop: host: (stopping; relayed|flags relayed)|coop: event run: .*non-member pauses? refused|the first non-member pause refused|coop: bosses: (boss )?shots?:|coop: objects: copies: \d+ own plays refused|coop: pvp native: (?!the client refused)|coop: pvp stun: (?:ended|our Link plays )|coop: drops: .*unloaded here, not taken|server refused: server full|server the host ended the session|coop: actors: '.*' not made: a copy enemy's own shot|coop: save: our game's gate took the autosave ask( \(an earlier ask was still marked\))? after \d+ refusals|coop: ocarina heard: .*: a replay \(its cell is in a puppet block\): not sent|coop: world: .*: the mover put it down whole: ours not sent|coop: pvp: our Link's life -?\d+ -> -?\d+ \(the game's hit was not taken\)|coop: stuck load: it ended after all|coop: title: a load never ended last time|coop: puppet: P\d+ real Player's poses, last \d+ frames: .*\b0 refused\b|coop: host: refused a connection, reason 11\b|coop: host: refused a connection, reason \d+: the host left before answering|a load window open for \d+ s(?=.*title menu up: (?!no))|CRASH:\s+(?:x\d+\b|\[x\d+)|coop: host: UPnP: could not remove the forward of UDP port \d+: the router drops it by itself|local co-op: launcher: \d+ started, \d+ ran already, 0 did not start; [^:]*\blost \[\], [^:]*$|coop: lift: P\d+'s copy is left to our Link's lift \(.*\), not asked: asked already in this lift|coop: drops: .* lost, actor deleted|coop: puppet: P\d+: create refused \d+ times; trying again every 5 s|coop: hearts: save check: .*-> refused: a (?:randomizer seed|mod's saved values list) is served|coop: multiplayer tab: host: a pasted answer code was not taken: (?!.*could not be used)|coop: puppet: P\d+ lift: our Link's lift would take it, but its game is known to refuse \(.*\): not left to the game, placed again|coop: puppet: P\d+.s real Player is taken out from under our thrown Link|coop: drops: .*, actor kept|coop: puppet: P\d+: Ocarina module 0x|worn again \(gear-refused-0130\)|coop: world: .*sign word .* not written: holds .*\(a pointer or two floats\)|coop: frame: \d+ of \d+ calls of our frame work took over| frame: [\d.]+ ms ours=[\d.]+ ms top=|coop: world: .*: the mover's break came: ours not sent|coop: teleport: .* asked to come here: refused(?: \(off\)|, reason [123]\b)|coop: host: UPnP: the router refused to forward UDP port \d+|coop: flags: count 0x[0-9a-f]+ \+\d+ here was a pickup another player had taken|coop: scrubs: .* hit by another game's hit given here: not sent back|coop: boss: Dm_\w+_BossOut: our game asked it again, not taken .*\(one per game\)|coop: boss: our boss left its pre-battle phase or lost life here|coop: native player: P\d+'s copy's own PreAbyss .*its player's game judges its fall|coop: host: player \d+: \d+ flag change\(s\) refused just after the host's save load|coop: seed gate: the host's game refused this one for the randomizer seed|coop: flags: reward .* got here while another player's copy of the same reward had come: put back, not sent|coop: drops: .* listed again but taken or lost meanwhile: deleted|coop: save: player \d+ asked for our save again within 10 s: ignored|coop: lift probe: the manager refused our Link's request|coop: bosses: .*: copy key .* \(0x[0-9a-f]+\): \d+ put back, 0 refused|coop: world: .*: another game's life 0 not written: our Link moves it|coop: save: our game's gate refused the autosave ask \((?:step 3, )?its cooldown after a save, \+0x15c = [\d.]+\): asked again every|server refused: the host restarted its server \(it has a new join password now\)|coop: server refused: the host took you out of the game|coop: save: the host's save not written: this game uses its own saves \(|coop: refused\s*$|coop: cutscene: our game started the story cutscene .*: not sent|coop: save: resync from host: refused \(not a guest in a session|coop: host: refused a connection, reason 4\s*$|coop: hearts: save check: MaxLife (?P<ml>\d+) expected (?P=ml)\b.*refused: no one-time list|coop: sound count |the owner's move was not taken by the game \(3: its slot had taken a request this frame\)|Multiplayer page says: Turned away: wrong protocol version|the join was turned away \(wrong protocol version\)|server refused: wrong protocol version|(?:server refused: |Multiplayer page says: Turned away: |the join was turned away \()the host plays another randomizer seed than this game|"
+    r"coop: host: messages the server could not send: reliable 0, unreliable \d+(?: \([^)]*\))?; players dropped to rejoin 0\s*$", re.I)
 # CONTEXT lines (filter-13): a notice the player already reads in the game. Never a report by itself and not counted, but
 # kept in the text of a report sent for other lines (it explains stale-pack lines). PAIR lines: a problem only when the
 # same report also has PAIR_NEEDS (the create's abandon line); alone they are routine.
@@ -70,6 +73,7 @@ PROBLEM_CONTEXT = re.compile(
     r"warning: coop: no packets from the server for \d+ ms|warning: coop: connection lost; reconnecting|coop: host: player \d+ left: .*\(timed out|"
     r"(?:server refused: |Multiplayer page says: Turned away: |the join was turned away \()(?:wrong join password|this host asks for its join password on its own network too)|"
     r"coop: host: refused a connection, reason 6\b|too many wrong join passwords from one address: it is turned away for \d+ s\s*$|"
+    r"coop: host: refused a connection, reason 9: .*'s knock was replaced by a new one from the same address\s*$|"
     r"coop: host: UPnP: could not remove the forward of UDP port \d+: remove it in the router's page|"
     r"coop: host: UPnP: could not forward UDP port \d+: the router already forwards it to another device|"
     r"coop: host: UPnP: could not renew the forward; trying again in 60 seconds|"
@@ -883,8 +887,14 @@ def stuck_lines(logs):
     return [], [], ""
 
 
-DEVLOST_TAIL = 40
-DEVLOST_GPU_MAX = 6
+DEVLOST_TAIL = 60
+DEVLOST_GPU_MAX = 16
+# (as problem-send.ps1's DevLostGpuFirst / DevLostGpuLast: the first line of each start line that names the GPU's path, and
+# the run's last line of each memory kind before the loss; fix-devlost-writeback-gap-0144, rows 957 and 1152, added the
+# sparse mirrors', imports', write-backs left out and drawn parts lines and the device-lost report's memory line)
+DEVLOST_GPU_FIRST = ("vk: native matrix multiplies", "vk: GPU hang watch", "vk: RX_VK_CHECKPOINTS", "vk: integrated GPU or AMD RDNA 3:")
+DEVLOST_GPU_LAST = ("vk: over the driver's video-memory allowance", "mem: commit_free=", "vk: sparse mirrors:", "vk: imports:",
+                    "vk: write-backs left out", "vk: drawn parts", "vk: device lost: memory:")
 _DEVLOST_RE = re.compile(r"device[ _]lost|vulkan fatal", re.I)
 
 
@@ -912,9 +922,11 @@ def devlost_record(path):
 
 
 def devlost_lines(path, logs):
-    """For a 'device lost' crash record: (the 40 lines of that run's log before its last 'device lost' line, that line
-    included; the log's GPU / driver / VRAM lines, at most 6), raw (the caller masks them). The run is the one with the
-    record's run_id, else the log the record names. ([], []) for another reason or no such log."""
+    """For a 'device lost' crash record: (the 60 lines of that run's log before its last 'device lost' line, that line
+    included; at most 16 GPU lines: the first of each DEVLOST_GPU_FIRST line and the last before the loss of each
+    DEVLOST_GPU_LAST line, then the log's other GPU / driver / VRAM lines, in the log's order), raw (the caller masks
+    them). The run is the one with the record's run_id, else the log the record names. ([], []) for another reason or no
+    such log."""
     rec = devlost_record(path)
     if rec is None:
         return [], []
@@ -938,7 +950,22 @@ def devlost_lines(path, logs):
     except OSError:
         return [], []
     end = next((i for i in range(len(lines) - 1, -1, -1) if _DEVLOST_RE.search(lines[i])), len(lines) - 1)
-    gpu = [l for l in lines if re.search(r"\bGPU\b|\bVRAM\b|\bdriver\b", l, re.I)][:DEVLOST_GPU_MAX]
+    at = []
+    for p in DEVLOST_GPU_FIRST:
+        i = next((i for i in range(end + 1) if p in lines[i]), None)
+        if i is not None and i not in at:
+            at.append(i)
+    for p in DEVLOST_GPU_LAST:
+        i = next((i for i in range(end, -1, -1) if p in lines[i]), None)
+        if i is not None and i not in at:
+            at.append(i)
+    for i, l in enumerate(lines):
+        if len(at) >= DEVLOST_GPU_MAX:
+            break
+        if (re.search(r"\bGPU\b|\bVRAM\b|\bdriver\b", l, re.I) and i not in at
+                and not any(p in l for p in DEVLOST_GPU_LAST)):   # (only the last of those)
+            at.append(i)
+    gpu = [lines[i] for i in sorted(at)[:DEVLOST_GPU_MAX]]
     return lines[max(0, end - DEVLOST_TAIL):end + 1], gpu
 
 

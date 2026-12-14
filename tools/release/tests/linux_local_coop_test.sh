@@ -166,8 +166,9 @@ check 'start 3: shape switches, the cache, the program folder; the game logs in 
     grep -qx HOS_ASPECT=960:460 "$1/profileC.env" && grep -qx HOS_WINDOW_SIZE=960x460 "$1/profileC.env" &&
     grep -qx "LONGSHOT_CACHE=$3" "$1/profileB.env" && [ "$(cat "$1/profileB.cwd")" = "$2" ] &&
     grep -q "the game of profileB" "$4/game-output-player2.log"' _ "$FAKE_DIR" "${prog%/*}" "$SQUADALA_CACHE" "$KIT/data/logs"
-check 'start 3: voice off in games 2-3 only; LONGSHOT_KEEP = each game'"'"'s --set list, LONGSHOT_KEEP_BASE from its settings.toml' bash -c '
+check 'start 3: voice and music off in games 2-3 only; LONGSHOT_KEEP = each game'"'"'s --set list, LONGSHOT_KEEP_BASE from its settings.toml' bash -c '
     ! grep -q LICHII_COOP_VOICE "$1/profile.env" && grep -qx LICHII_COOP_VOICE=off "$1/profileB.env" && grep -qx LICHII_COOP_VOICE=off "$1/profileC.env" &&
+    ! grep -q LICHII_COOP_MUSIC "$1/profile.env" && grep -qx LICHII_COOP_MUSIC=off "$1/profileB.env" && grep -qx LICHII_COOP_MUSIC=off "$1/profileC.env" &&
     for p in profile profileB profileC; do
         k=$(sed -n "s/^LONGSHOT_KEEP=//p" "$1/$p.env"); s=$(sed -n "/^--set$/{n;p}" "$1/$p.args" | paste -sd, -)
         [[ -n $k && $k == "$s" ]] || exit 1

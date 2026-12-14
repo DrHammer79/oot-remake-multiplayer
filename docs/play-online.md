@@ -291,8 +291,8 @@ Longshot: the **Lobby** tab of the − menu, right after **Multiplayer**. Multip
   name in the player's colour and the words in the game's own; each line stays 10 seconds, then fades. Up to five
   lines show; a long one wraps to three. Menus, loads, cutscenes and talk hide them for a moment (nothing is lost).
 - **Typing.** **T** opens the chat there: the last lines over a soft panel and a line to type on (`All: hello`).
-  **Tab** picks who it goes to: everyone, then each other player in turn (`To Saria: hello`). **Up** and **Down**
-  scroll back through the session's chat. Enter sends, Esc closes. **H** shows the panel without a typing line for
+  **Tab** picks who it goes to: everyone, then each other player in turn (`To Saria: hello`). **Up** / **Down** (a row),
+  **PageUp** / **PageDown** (a page) and the mouse wheel scroll back through the session's chat. Enter sends, Esc closes. **H** shows the panel without a typing line for
   a few seconds while you keep playing (it takes no key from the game).
 - **Private lines.** `/w <player> <text>` (a number or the start of a name) sends to one player only; `/r <text>`
   answers the last one who wrote to you. A private line to you comes in the game's talk window with the sender's
@@ -314,6 +314,10 @@ Off unless the host turns it on. With PvP on, your sword, arrows, seeds and bomb
 - **How much:** a sword hit takes half a heart, a seed or the boomerang a quarter, an arrow (fire and ice too) a heart, a light arrow or a bomb two hearts; a Deku nut stuns nobody and hurts nobody. The chat says who hit whom ("Saria hit you (-1/2 heart)", "you defeated Mido").
 - **Heroes vs Villains:** with the mode on, hits between a Hero and a possessing Villain need no `/pvp`: the mode turns them on between the two sides whatever the PvP setting is ([heroes-villains.md](heroes-villains.md), "Hurting whom"). Hero to Hero follows the host's friendly fire setting; Villain to Villain never.
 - **Not yet:** the sword is read where the area has the game's grass (outdoor areas); a sword swing indoors is not seen yet. A shot hits only when it ended (hit something or went off) beside the other player. Shown in the debug log as lines with `coop: pvp:`.
+
+## Heroes vs Villains (0.14.4)
+
+The host sets it up on one page: the title's **Host a game > Heroes vs Villains** (before or after Start hosting), or **Game rules > Game modes > Heroes vs Villains** in a session. Pick the sides, the place and the rules, then **Start**: it stays grey, and says why, until every player's puppet pack, mods, randomizer seed and co-op release match the host's. A joiner sees the same page, fixed, with their own fix first ("Your mods differ: open the Mods tab"). With a dungeon as the place, a round starts only with the host inside it (the chat says so otherwise). **Copy setup** on the checklist copies the `hv setup:` line for a report. The rules: [heroes-villains.md](heroes-villains.md).
 ## Lifting a young player (0.13.0, row 317)
 
 Any Link can pick up another player's **young** Link the way Link lifts Ruto: walk up to him and press **A** when
@@ -385,6 +389,30 @@ The invite code holds your internet address and the join password (no name). Sha
 Every player's Link wears that player's colours on every screen, so you can tell each other apart. In the Longshot kit pick them in the game: Multiplayer tab, **Customize Link** (with Character Select in the game, which every kit has since 0.11.9, the colours are on his screen instead: **−** menu, **Characters** tab (the first), pick Link, **Customize**; the Multiplayer tab's Customize Link page then holds only your name): the tunic and each part of the gear (shields, swords, boots, gauntlets), on your own Link and on the others' screens, saved for the next start ([puppet.md, The Link customizer](puppet.md#the-link-customizer)). With no colour picked, each player wears the colour of their player number.
 
 The tunic colour is also the `color =` line in `coop-options.ini` in the kit's `Squadala files` folder: one of red, orange, yellow, green, cyan, blue, purple, pink, white, black, brown, gray, or any colour as `#RRGGBB` (for example `color = #FF8020`). Your own Link wears that exact colour; the other players see your tunic in the nearest of ten tunic colours. Two players may pick the same colour; nothing stops it, so agree on yours. The Goron and Zora tunics are other models. The kit makes the puppet pack (the textures the colours are drawn with) from your own game by itself, and again after an update that changes it.
+
+## Buttons
+
+Co-op adds no button to play itself except the enemy forms button, and binds no D-pad button: the game's buttons and
+the randomizer's (OOTRR) stay as they are. Keys are Longshot's keyboard; the co-op keys are set in Settings.
+
+| Button or key | What it does | Whose |
+|---|---|---|
+| Left stick | Move | the game |
+| Right stick; pressed in | Rotate Camera; Reset Camera | the game |
+| A; B, X; Y; ZL; ZR | Actions (held: Dash; also lifts and throws another player: [Lifting](#lifting-a-young-player-0130-row-317)); Jump, Put Away and the like; Attack; Target; Use Item | the game |
+| L, R held | Quick Select Items | the game |
+| D-pad Up | tap: put a mask or the Lens on or off; **hold: the next mask or the Lens** | the game; the hold is OOTRR's |
+| D-pad Down | tap: Toggle Boots; **hold (adult): Iron and Hover Boots** | the game; the hold is OOTRR's |
+| D-pad Left / Right | Play Ocarina / Talk to Navi (in a randomizer seed Navi can also take you back) | the game; OOTRR |
+| Both sticks in + D-pad Up or Down | Spawn enemies (OOTRR's Difficulty page, off by default) | OOTRR |
+| +, − | Open Menu, Open Map; − then **R** to the co-op tabs (Multiplayer, Lobby, Mods) | the game; co-op tabs |
+| Left stick held in 0.5 s (or the right stick: Mods > Enemy forms > Forms button) | the forms menu, only with a form unlocked or while in a form; a tap does nothing ([enemy-forms.md](enemy-forms.md)) | co-op |
+| B held beside a downed teammate | Revive ([Down but not out](#down-but-not-out)) | co-op |
+| **F1** | the Multiplayer tab | co-op |
+| **T** / **H** | open the chat / show the chat for a moment ([Chat](#chat-everyone-and-private-0143)) | co-op |
+| **F6** | the player list | co-op |
+| **V** held | talk, in Push to talk mode ([voice.md](voice.md)) | co-op |
+| **Insert** | Longshot's own menu | Longshot |
 
 ## On Longshot
 
