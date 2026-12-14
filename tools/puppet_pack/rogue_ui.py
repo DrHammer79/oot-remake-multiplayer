@@ -41,6 +41,12 @@ others are still made; the module then finds none of it and says so):
       T_Text_00 in the room the two buttons leave between the title and T_Text_00 (one per player); both buttons, the
       screenshot capture behind (C_CaptureBG_00 / P_CaptureBG_00) and the blur layers stored hidden. Row: SortKey from
       the game's UIGameOverScreen row. LayoutMsg/CoopRogueResult_00.msbt = GameOver_00.msbt as it is.
+  P5 (the party level bar): CoopRogueHud_00 also gets HUD_BAR, a part of the game's magic gauge PaMpGauge_00, under
+      the lines, centred on the frame, of the HUD's own magic gauge's size; its pane record is PlayerStatus_00's
+      Pa_MpGauge_00 (a part with no override or property lists) under our name, STORED HIDDEN: the module shows it only
+      once it found the gauge's fill animation FunctionalAnimGaugeRatio in it (coop_rogue_hud.h Bar), so without that
+      the HUD looks as P2 made it (the design's fallback: the numbers only). No PlayerStatus_00 / PaMpGauge_00 or a
+      template not as expected: the HUD is made without the bar (logged), never left out for it.
   Both rows have the pick row's keys: Common, UISimpleInfoScreen, Name = BodyLayoutFile, NO LifetimeGroup (made by the
   module for a run, coop_rogue_screens.h).
 """
@@ -77,6 +83,12 @@ HUD_LINES = 3                          # CoopRogueHud::kLines
 HUD_LINE_SIZE = (1600.0, 60.0)         # each line's box at the source's own font size (44)
 HUD_LINE_GAP = 4.0
 HUD_HIDE = ("N_IsNewRecords_00", "P_Flash_00", "P_Eff_00")
+HUD_BAR = "Pa_RogueBar_00"             # P5: the level bar (coop_rogue_hud.h kBarPane)
+HUD_BAR_LAYOUT = "PaMpGauge_00"        # the game's magic gauge part
+HUD_BAR_HOST = "PlayerStatus_00"       # the HUD layout whose Pa_MpGauge_00 is the bar's pane record
+HUD_BAR_TEMPLATE = "Pa_MpGauge_00"
+HUD_BAR_GAP = 8.0                      # between the last line and the bar
+PART_TYPE = 6                          # a part pane's kind (snail_uiedit.TYPE_DICT: its records in dict 0xC0)
 RESULT = "CoopRogueResult_00"          # hookshot/src/coop_rogue_result.h kScreen
 RESULT_SOURCE = "GameOver_00"
 RESULT_ROW_CLASS = "UIGameOverScreen"
@@ -218,18 +230,72 @@ def hud_places(timer):
     return [(fx, top - h / 2 - i * (h + HUD_LINE_GAP)) for i in range(HUD_LINES)]
 
 
-def make_hud_layout(timer):
-    """CoopRogueHud_00.buil from the mini-game timer's layout (see the notes)."""
+def bar_place(timer, bar_size):
+    """(x, y) of the level bar: centred on the frame, under the last HUD line."""
+    x, y = hud_places(timer)[-1]
+    _, h = HUD_LINE_SIZE
+    return x, y - h / 2 - HUD_BAR_GAP - bar_size[1] / 2
+
+
+def bar_pane(status, timer):
+    """P5: the level bar's pane (a snail_uiedit.NewPane): PlayerStatus_00's Pa_MpGauge_00 part under our name, showing
+    PaMpGauge_00, at bar_place, its own size, scale 1, stored hidden (the module shows it; see the notes)."""
+    _need(status, (HUD_BAR_TEMPLATE,), HUD_BAR_HOST)
+    try:
+        parts = {p.name: p for p in ui_pack.read_layout(status)[1]}
+    except ui_pack.UiPackError as e:
+        raise _err(e) from e
+    host = _editor(status, HUD_BAR_HOST)
+    try:
+        v = host.pane(HUD_BAR_TEMPLATE)
+        if HUD_BAR_TEMPLATE not in parts or v.type != PART_TYPE:
+            raise RogueUiError("%s's %s is not a part" % (HUD_BAR_HOST, HUD_BAR_TEMPLATE))
+        size = tuple(v.size)
+        if not (size[0] > 0 and size[1] > 0):
+            raise RogueUiError("%s's %s has no size" % (HUD_BAR_HOST, HUD_BAR_TEMPLATE))
+        if v.material != 0xFFFF or v.ext != 0xFFFF:
+            raise RogueUiError("%s's %s has a material or an extension (not a plain part)" %
+                               (HUD_BAR_HOST, HUD_BAR_TEMPLATE))
+        new = host.new_part(HUD_BAR_TEMPLATE, HUD_BAR, HUD_BAR_LAYOUT, size=size)
+        nv = new.view
+        nv.pos, nv.scale, nv.visible = bar_place(timer, size), (1.0, 1.0), False
+        return new
+    except _EDITOR_ERRORS as e:
+        raise RogueUiError("%s: %s: %s" % (HUD_BAR_HOST, type(e).__name__, e)) from e
+
+
+def make_hud_layout(timer, status=None):
+    """CoopRogueHud_00.buil from the mini-game timer's layout (see the notes); with status (PlayerStatus_00's bytes)
+    the P5 level bar too."""
     _need(timer, (HUD_TIME, HUD_FRAME, HUD_LINE_SOURCE) + HUD_HIDE, HUD_SOURCE)
     places = hud_places(timer)
+    bar = bar_pane(status, timer) if status is not None else None
     ed = _editor(timer, HUD_SOURCE)
     try:
         _text_copies(ed, HUD_LINE_SOURCE, [HUD_LINE % i for i in range(HUD_LINES)], places, HUD_LINE_SIZE, HUD_SOURCE)
         for n in HUD_HIDE:
             ed.pane(n).visible = False
+        if bar is not None:
+            ed.insert("RootPane", [bar])
     except _EDITOR_ERRORS as e:
         raise RogueUiError("%s: %s: %s" % (HUD_SOURCE, type(e).__name__, e)) from e
     return _built(ed, HUD, HUD_SOURCE)
+
+
+def make_hud_with_bar(timer, have):
+    """(CoopRogueHud_00.buil, why the bar was left out or None): the bar when the archive has its part layout and
+    host, else (or when the bar cannot be made) the HUD without it, as P2 made it."""
+    why = None
+    if HUD_BAR_LAYOUT + ".buil" not in have:
+        why = "%s has no %s" % (fs.COMMON_ARCHIVE, HUD_BAR_LAYOUT + ".buil")
+    elif HUD_BAR_HOST + ".buil" not in have:
+        why = "%s has no %s" % (fs.COMMON_ARCHIVE, HUD_BAR_HOST + ".buil")
+    else:
+        try:
+            return make_hud_layout(timer, have[HUD_BAR_HOST + ".buil"]), None
+        except (RogueUiError, ui_pack.UiPackError) as e:
+            why = str(e)
+    return make_hud_layout(timer), why
 
 
 def result_places(card):
@@ -380,7 +446,10 @@ def make(reader, dicts, recompress):
         try:
             if source + ".buil" not in have:
                 raise RogueUiError("%s has no %s" % (fs.COMMON_ARCHIVE, source + ".buil"))
-            ours[screen] = maker(have[source + ".buil"])
+            if screen == HUD:
+                ours[screen], left[HUD_BAR] = make_hud_with_bar(have[source + ".buil"], have)
+            else:
+                ours[screen] = maker(have[source + ".buil"])
             left[screen] = None
         except (RogueUiError, ui_pack.UiPackError) as e:
             left[screen] = str(e)
@@ -450,7 +519,9 @@ def build(romfs, out_romfs, dicts, table, write, recompress, log=print, run=None
     for screen, why in sorted(left.items()):
         if why:
             log("Trial of Courage: %s left out: %s" % (screen, why))
-    shown = [SCREEN] + [n for n, why in sorted(left.items()) if not why]
+    shown = [SCREEN] + [n for n, why in sorted(left.items()) if not why and n in _screens()]
+    if left.get(HUD) is None and HUD in left:
+        shown[shown.index(HUD)] = HUD + (" with the level bar" if not left.get(HUD_BAR) else "")
     log("Trial of Courage's screens: %s (pick: the item choice's layout with %d slots and 2 lines; %d files; Common "
         "archive %d -> %d bytes plain, no LifetimeGroup: made only for a run)" % (", ".join(shown), SLOTS, len(files),
                                                                                  before, after))

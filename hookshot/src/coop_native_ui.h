@@ -96,6 +96,10 @@ public:
     virtual bool Write(std::uint64_t address, const void* in, std::size_t size) = 0;
     // x0..x4; nothing when there is no function there.
     virtual std::optional<std::uint64_t> Call(std::uint64_t function, const std::array<std::uint64_t, 5>& x) = 0;
+    // x0 and s0 (e.g. an animation stopped at a frame); nothing when this game makes no float calls (the default).
+    virtual std::optional<std::uint64_t> CallFloat(std::uint64_t /*function*/, std::uint64_t /*x0*/, float /*s0*/) {
+        return std::nullopt;
+    }
     virtual std::uint64_t Main() const = 0;
     std::uint64_t At(std::uint64_t main_offset) const { return Main() + main_offset; }
 };
