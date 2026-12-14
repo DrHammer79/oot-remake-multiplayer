@@ -95,7 +95,7 @@ TEST_CASE("rogue director: a wave asks its plan in order, 4 a pulse, a pulse eve
     CHECK(std::adjacent_find(tags.begin(), tags.end()) == tags.end());
 }
 
-TEST_CASE("rogue director: the same seed asks the same; another seed or another party size differs") {
+TEST_CASE("rogue director: the same seed asks the same, another seed or another party size differs") {
     Director a, b, c;
     a.Start(1, kSeed, 1);
     b.Start(2, kSeed, 1);
@@ -115,7 +115,7 @@ TEST_CASE("rogue director: the same seed asks the same; another seed or another 
     CHECK(cost == W::Budget(3, 2));   // (a cost-1 kind is in every wave: the plan spends it all)
 }
 
-TEST_CASE("rogue director: never over a cap; asks waiting to bind count as live") {
+TEST_CASE("rogue director: never over a cap, asks waiting to bind count as live") {
     Director d;
     d.Start(1, kSeed, 1);
     Counts live;
@@ -163,7 +163,7 @@ TEST_CASE("rogue director: a new wave says the last one, carries its unasked ent
     CHECK(d.Wave() == 4);
 }
 
-TEST_CASE("rogue director: made_index counts the wave's binds; a give-up goes in front once, then is dropped") {
+TEST_CASE("rogue director: made_index counts the wave's binds, a give-up goes in front once, then is dropped") {
     Director d;
     d.Start(1, kSeed, 1);
     const auto asks = d.Tick(0, 1, 1, {}, CapsFor(false));
