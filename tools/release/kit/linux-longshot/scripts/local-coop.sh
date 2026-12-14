@@ -134,7 +134,8 @@ local_coop_copy_mod() {
 # Player N's mods/ made player 1's (Sync-KitV4LocalMods): Longshot 4 never follows a link (api disk.rs: a symlink is
 # EntryKind::Other), so every mod of player 1's (each folder and .lsmod in mods/ but _* ones, which Longshot skips) is
 # mirrored at the same name; a mirror whose listing is player 1's stays; a mod player 1 no longer has goes; files at
-# the top of mods/ (the module's own coop-mods.settings.json) are player N's own and stay.
+# the top of mods/ (the module's own coop-mods.settings.json) are player N's own and stay, but for the settings the
+# host decides (local_coop_shared_settings: player 1's at every start).
 local_coop_sync_mods() {
     local src=$1/mods dst=$2/mods p=$3 i name to tmp label
     local -A want=()
@@ -173,6 +174,58 @@ local_coop_sync_mods() {
     return 0
 }
 
+# fix-local-coop-join-wait-0144 (Sync-KitV4LocalSharedSettings): player N's mods/coop-mods.settings.json is its own, but
+# its SHARED settings (each mod's mod.json "shared": true: the randomizer's on/seed/preset/settings) are the host's in
+# co-op and player 1 hosts every local session: at every start they become player 1's (one player 1 has not set: player
+# N's goes too); the others stay. Player 1's file not readable: left as it is. A stale seed there made game 2 build a
+# seed nobody played for a minute before its join went out (Wolf, 0.14.2).
+local_coop_shared_settings() {   # MAIN DIR PLAYER PYTHON
+    local n
+    n=$("$4" -I -B -c 'import json, os, sys
+m1, mn = os.path.join(sys.argv[1], "mods"), os.path.join(sys.argv[2], "mods")
+if not os.path.isdir(mn): print(0); sys.exit(0)
+shared = {}
+for d in sorted(os.listdir(m1)) if os.path.isdir(m1) else []:
+    if d.startswith("_"): continue
+    try:
+        with open(os.path.join(m1, d, "mod.json"), encoding="utf-8") as f: man = json.load(f)
+    except Exception: continue
+    if not isinstance(man, dict) or not isinstance(man.get("id"), str) or not man["id"]: continue
+    keys = [s["key"] for s in man.get("settings") or [] if isinstance(s, dict) and s.get("shared") is True and isinstance(s.get("key"), str)]
+    if keys: shared[man["id"]] = keys
+if not shared: print(0); sys.exit(0)
+def table(path):
+    with open(path, encoding="utf-8") as f: doc = json.load(f)
+    s = doc.get("settings") if isinstance(doc, dict) else None
+    if not isinstance(s, dict): raise ValueError("no settings")
+    return {i: {k: v for k, v in (vals.items() if isinstance(vals, dict) else []) if isinstance(v, str)} for i, vals in s.items()}
+f1, fn = os.path.join(m1, "coop-mods.settings.json"), os.path.join(mn, "coop-mods.settings.json")
+one = {}
+if os.path.isfile(f1):
+    try: one = table(f1)
+    except Exception: print(0); sys.exit(0)
+try: allv = table(fn) if os.path.isfile(fn) else {}
+except Exception: allv = {}
+changed = 0
+for i in sorted(shared):
+    src, to = one.get(i, {}), allv.setdefault(i, {})
+    for k in shared[i]:
+        if k in src:
+            if to.get(k) != src[k]: to[k] = src[k]; changed += 1
+        elif k in to: del to[k]; changed += 1
+    if not to: del allv[i]
+if changed:
+    with open(fn + ".new", "w", encoding="utf-8") as f: f.write(json.dumps({"settings": allv}, indent=2) + "\n")
+    os.replace(fn + ".new", fn)
+print(changed)' "$1" "$2") || n=x
+    if [[ $n == x ]]; then
+        warn "Local co-op: player $3: the host's mod settings were not taken from player 1's; game $3 keeps its own until it joins."
+    elif [[ $n != 0 ]]; then
+        say "Local co-op: player $3: $n of the host's mod settings (the randomizer's seed among them) taken from player 1's."
+    fi
+    return 0
+}
+
 # Player N's profile (Initialize-KitV4LocalProfile): profile.json written at every start from player 1's (the same game
 # and mods list, its own name), settings/ copied once, trust.json as player 1's, mods/ mirrored; its own saves.
 local_coop_profile() {   # MAIN DIR PLAYER PYTHON
@@ -193,6 +246,7 @@ with open(sys.argv[2] + ".new", "w", encoding="utf-8") as f: f.write(json.dumps(
     [[ -L $dir/mods ]] && rm -f -- "$dir/mods"
     local_coop_sync_mods "$main" "$dir" "$p" ||
         warn "Local co-op: player $p: player 1's mods were not copied; game $p starts without them."
+    local_coop_shared_settings "$main" "$dir" "$p" "$py"
     return 0
 }
 

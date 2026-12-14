@@ -236,8 +236,18 @@ struct Waiting {
     bool operator==(const Waiting&) const = default;
 };
 inline constexpr std::uint64_t kNoAnswerMs = 10000;   // joining this long with no session: the host has not answered
+// fix-local-coop-join-wait-0144 (Wolf: local co-op's player 2 "just sits there on joining host's game"): this game's own
+// part of the join. Seed gate (docs/seed-gate.md): HELLO names this game's randomizer seed, so the join is not sent
+// until its mods are hashed (`hashing`: CoopModShare::HelloSeeds() still nullopt), and the randomizer may make a seed
+// meanwhile (`making`: Rando::Status() while it Generating(), e.g. "seed X ... is made again ... (about a minute)").
+// While `hashing`, the wait is ours, not the host's: the page says so with a clock (never "the host's game has not
+// answered" after kNoAnswerMs), and names the seed being made.
+struct SeedWork {
+    bool hashing = false;
+    std::string making;
+};
 // `held`: our join waits for the host's answer (approve_joins); `waited_ms` is then how long it has waited (the clock).
-Waiting WaitingText(int state, const std::string& answer, bool held, std::uint64_t waited_ms);
+Waiting WaitingText(int state, const std::string& answer, bool held, std::uint64_t waited_ms, const SeedWork& seed = {});
 
 // design-host-approval-unanswered P2: the host's held banner line while players ask to join (`asking` oldest first,
 // CoopLobby::Asking): "NAME asks to join. Open the menu (-) to answer.", "NAME and 2 more ask to join. ..."; `short_form`

@@ -21,6 +21,8 @@
 #include "coop_lobby_game.h"
 #include "coop/protocol/messages.hpp"
 #include "coop_menu_tint.h"
+#include "coop_mod_share.h"
+#include "coop_mods_runtime.h"
 #include "coop_native_ui.h"
 #include "coop_pause_files.h"
 #include "coop_race_mode.h"
@@ -132,7 +134,14 @@ Lobby Read(int max_players) {
             l.waiting = CoopTitleMenu::RefusedLine(seen.refused);   // the full reason: the chat and the log
         } else if (starting) {
             st.answer[sizeof st.answer - 1] = '\0';
-            const Waiting w = WaitingText(st.state, st.answer, seen.held, now - (seen.held ? held_since : since));
+            // (fix-local-coop-join-wait-0144: this game's own seed work holds the join: HELLO waits for its hashes)
+            SeedWork work;
+            work.hashing = !CoopModShare::HelloSeeds().has_value();
+            if (work.hashing) {
+                if (const CoopRando::Rando* r = CoopModsRuntime::Rando(); r != nullptr && r->Generating()) work.making = r->Status();
+            }
+            const Waiting w =
+                WaitingText(st.state, st.answer, seen.held, now - (seen.held ? held_since : since), work);
             l.waiting = w.line;
             l.waiting_next = w.next;
         }
