@@ -56,7 +56,7 @@ def root():
 
 
 def git(repo, *args):
-    p = subprocess.run(["git", "-C", repo] + list(args), capture_output=True, text=True)
+    p = subprocess.run(["git", "-C", repo] + list(args), capture_output=True, text=True, encoding="utf-8")
     if p.returncode:
         raise Fail("git %s: %s" % (" ".join(args), (p.stderr or p.stdout).strip()[:300]))
     return p.stdout
@@ -176,10 +176,14 @@ def put_builders(st, d, repo, rev, note=None):
     return final, k, commit_dir(part, final)
 
 
-def load_builder_tool(repo):
-    p = os.path.join(repo, "tools", "release", "squadala_builder.py")
-    if not os.path.isfile(p):
+def load_builder_tool(repo, rev, tmp):
+    """rev's own squadala_builder.py (part of the key; the worktree's file may differ), or None without relist."""
+    rel = "tools/release/squadala_builder.py"
+    if not git(repo, "ls-tree", "--full-tree", rev, "--", rel).strip():
         return None
+    p = os.path.join(tmp, "squadala_builder.py")
+    with open(p, "w", encoding="utf-8", newline="\n") as f:
+        f.write(git(repo, "show", "%s:%s" % (rev, rel)))
     spec = importlib.util.spec_from_file_location("squadala_builder_for_store", p)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -193,14 +197,14 @@ def relisted(st, repo, rev, k, src, version):
     train = listed.get("train", "")
     if not HEX64.fullmatch(train or ""):
         return None
-    sb = load_builder_tool(repo)
-    if sb is None:
-        return None
     mm = re.match(r"^(https://.+/releases/download/)[^/]+/$", listed.get("url", ""))
     if not mm:
         raise Fail("the stored list's url %r is no release download url" % listed.get("url"))
     tmp = tempfile.mkdtemp(prefix=".relist-", dir=os.path.join(st, "builders", k))
     try:
+        sb = load_builder_tool(repo, rev, tmp)
+        if sb is None:
+            return None
         pin = git(repo, "show", "%s:hookshot/PIN-v4" % rev)
         pin_path = os.path.join(tmp, "PIN-v4")
         with open(pin_path, "w", encoding="utf-8", newline="\n") as f:
