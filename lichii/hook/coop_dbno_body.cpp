@@ -493,6 +493,14 @@ void Crawl::Want(const Wanted& w) {
         steer_heading_actor_ = steer_heading_us_ = 0;
         turn_last_us_ = 0;
     }
+    if (w.actor != want_.actor) {
+        // fix-dbno-world-check-no-work-0144: another Link (remade, or none): our Crawl was taken on the old one, never
+        // on this one; its world checks, steer and stand-up are asked again only once ours is taken on him.
+        crawling_ = false;
+        airborne_ = false;
+        world_next_ = kWorldChecks.size();
+        world_verb_ = 0;
+    }
     want_ = w;
     bsa_.store(w.bsa, std::memory_order_release);
 }
@@ -1432,6 +1440,35 @@ std::optional<CoopPuppet::Call> Crawl::StepPuppets(CoopPuppet::Guest& guest, std
     return std::nullopt;
 }
 
+void Crawl::EndGoneLink(CoopPuppet::Guest& guest, std::uint64_t main_base) {
+    // (the lock is held; want_.actor has no components or work this frame) Nothing of ours stays on that body: no
+    // Crawl, world check, pose, steer, camera bit or stand-up is asked on it, and its components' keys went with it.
+    if (std::exchange(gone_actor_, want_.actor) != want_.actor) {
+        char hex[24];
+        std::snprintf(hex, sizeof hex, "0x%llx", static_cast<unsigned long long>(want_.actor));
+        Note(std::string("our Link ") + hex + " has no component table or player work now (torn down or remade: a " +
+             "scene load, the title, Character Select, a save load): no game call on him" +
+             (want_.lying ? "; the down's crawl, pose and steer on him end" : ""));
+    }
+    crawling_ = false;
+    airborne_ = false;
+    standing_ = false;
+    stand_due_ = false;
+    releases_left_ = 0;
+    up_watch_ = 0;
+    up_clear_ = false;
+    world_next_ = kWorldChecks.size();
+    world_verb_ = 0;
+    posed_actor_ = 0;
+    SetHeld(nullptr, 0);
+    pick_receiver_.store(0, std::memory_order_release);
+    turn_actor_.store(0, std::memory_order_release);
+    ReleaseMover();
+    CrawlCamera(guest, main_base, 0);
+    shield_.on_at = 0;  // (the keys were in his Life / emitter components)
+    unseen_.on_at = 0;
+}
+
 std::optional<CoopPuppet::Call> Crawl::Next(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
                                             std::uint64_t now_ms, std::uint64_t main_base) {
     std::lock_guard lock(mutex_);
@@ -1446,6 +1483,14 @@ std::optional<CoopPuppet::Call> Crawl::Next(CoopPuppet::Guest& guest, bool after
         unseen_.tried = false;
         for (auto& [n, h] : puppets_) {
             h.tried = false;
+        }
+        // fix-dbno-world-check-no-work-0144: our Link as the game keeps him now. With no component table or no work,
+        // every game function we call on him (the world checks: main+0x7f76b0 writes [work+0x1c34]) or his BSA would
+        // run on a gone body: nothing this frame, the down's holds on him end.
+        link_gone_ = want_.actor != 0 && ReadWork(guest, want_.actor) == 0;
+        if (link_gone_) {
+            EndGoneLink(guest, main_base);
+            return std::nullopt;
         }
         StepOffer(guest);
     } else {
