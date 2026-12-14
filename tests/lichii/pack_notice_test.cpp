@@ -58,3 +58,27 @@ TEST_CASE("pack notice: the title's hint line (solo, no chat box) follows the sa
     CHECK(std::string(CoopPackNotice::kDirectHint).size() <= 159);   // the hint line's placeholder holds 159 bytes
     CoopPackNotice::EnableDirect(false);
 }
+
+TEST_CASE("pack notice: the stand-in line once when one is made, the names-only line only after rung 4") {
+    using CoopPackNotice::Bodies;
+    CoopPackNotice::detail::ResetForTests();
+    CoopPackNotice::EnableDirect(false);
+    CoopPackNotice::Enable(true);  // (a manifest, rule (b): the stand-in line still speaks)
+    CHECK(CoopPackNotice::TakeLines(true, Bodies{false, false, false}).empty());  // nothing made yet
+    CHECK(CoopPackNotice::TakeLines(false, Bodies{true, false, false}).empty());  // solo: nothing
+    auto lines = CoopPackNotice::TakeLines(true, Bodies{true, false, false});
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0] == CoopPackNotice::kTextStandIn);
+    CHECK(lines[0].find("plain Link") != std::string::npos);
+#ifdef _WIN32
+    CHECK(lines[0].find("Start Squadala.bat") != std::string::npos);
+#else
+    CHECK(lines[0].find("start-squadala.sh") != std::string::npos);
+#endif
+    CHECK(CoopPackNotice::TakeLines(true, Bodies{true, false, false}).empty());  // once
+    CoopPackNotice::Enable(false);
+    lines = CoopPackNotice::TakeLines(true, Bodies{true, true, false});
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0] == CoopPackNotice::kText);
+    CHECK(CoopPackNotice::TakeLines(true, Bodies{true, true, false}).empty());  // at most these two in a run
+}

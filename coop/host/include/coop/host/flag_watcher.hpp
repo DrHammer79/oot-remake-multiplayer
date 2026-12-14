@@ -73,6 +73,10 @@ struct FlagStats {
   // every frame until the hold lets it, which counted ~60 failures a second (events-next-a-11 probe: named
   // 0xb3a4fe84 = HavePlayedEvent.InsideTheDekuTree_Gimmick_FallingLadder, 5561 of 9235 in 90 s).
   std::uint64_t held_retries = 0;
+  // Row 1180 (fix-pickup-key-write-loop-0144): writes our game refused because its table has no such flag at all
+  // (FlagStore::known no: a 64-bit key its list never had). Parked, not tried each frame, not a write failure; tried
+  // again when a load window ends. The first refusal of each key is said once (take_unknown_keys).
+  std::uint64_t unknown_refused = 0;
   // The key with the most write failures so far, how many, and where (events-next-a-11: a log said ~60
   // failures a second after an event without saying which flag). Count 0 = none yet.
   FlagKey top_write_failure{};
@@ -93,6 +97,8 @@ struct FlagStats {
   std::uint64_t down_only_kept = 0;    // a group's 1 not written over our 0 (share_down_only)
   std::uint64_t up_only_kept = 0;      // a group's 0 not written over our 1 (share_up_only)
   std::uint64_t host_resets = 0;       // host: FLAG_RESETs sent after its save load
+  std::uint64_t load_acks_sent = 0;    // player: FLAG_LOADs sent (design-reset-fence-seq-0144)
+  std::uint64_t load_claims_sent = 0;  // player: FLAG_LOADs claiming our number after a reconnect (phase 2)
   std::uint64_t reset_applied = 0;     // player: values written from a FLAG_RESET
   std::uint64_t counts_guarded = 0;    // a guarded count's gain taken back (guard_count)
   std::uint64_t rewards_guarded = 0;   // row 272: a once-per-save reward got twice, put back (guard_reward)
@@ -275,6 +281,11 @@ class FlagWatcher {
   };
   static constexpr std::uint64_t kFailureSayAt = 60;
   std::vector<KeepsFailing> take_keeps_failing() { return std::exchange(keeps_failing_, {}); }
+  // Row 1180: the keys our game refused as unknown since the last call (FlagStore::known no), each once a session,
+  // for the log. unknown_parked(): how many such values wait now (tried again when a load window ends).
+  std::vector<FlagKey> take_unknown_keys() { return std::exchange(unknown_new_, {}); }
+  std::size_t unknown_parked() const { return unknown_.size(); }
+  static constexpr std::size_t kMaxUnknown = 256;
   // Row 140: a max-rule rise past its cap whose put-back the game refused this often in a row is left (not sent,
   // not fought every frame) until the value changes again. Row 181: put-backs the game undid count too (cap_max).
   static constexpr int kMaxCapTries = 60;
@@ -662,7 +673,7 @@ class FlagWatcher {
 
  private:
   using Incoming = std::variant<protocol::FlagSet, protocol::FlagState, protocol::FlagSnapshot,
-                                protocol::FlagReset, protocol::FlagOrigin>;
+                                protocol::FlagReset, protocol::FlagOrigin, protocol::FlagLoad>;
   using Table = std::map<FlagKey, protocol::FlagEntry>;
 
   void handle(FlagStore& store, Incoming& message, Table& answers);
@@ -704,6 +715,21 @@ class FlagWatcher {
 
   SharedFlags shared_;
   FlagRole role_;
+  // design-reset-fence-seq-0144: the server's room (its FLAG_LOAD at our join), the highest load number of the host's
+  // FLAG_RESETs our game applied, and whether this frame owes the server that number back (FLAG_LOAD, sent before
+  // the frame's FLAG_SET). Not cleared by reset(): phase 2 sends them again after a reconnect.
+  std::uint32_t room_ = 0;
+  std::uint32_t load_ = 0;
+  bool ack_owed_ = false;
+  // Phase 2: reset() (a welcome, a reconnect) owes the server the room and number our game had, sent FIRST in the next
+  // frame, before the pending changes it resends (made from the game as it was then). claim_room_ 0: never told, none.
+  bool claim_owed_ = false;
+  std::uint32_t claim_room_ = 0;
+  std::uint32_t claim_load_ = 0;
+  // The server's FLAG_LOAD at our join: its number is acked once the snapshot after it is applied or dropped.
+  bool join_ack_waiting_ = false;
+  std::uint32_t join_load_ = 0;
+  void join_snapshot_done();
   std::set<FlagKey> pickups_;  // one-way 64-bit keys
   std::set<FlagKey> local_;    // keep_local: never shared again
   std::set<FlagKey> containers_;  // row 218: max-rule ints whose rises add up (share_containers)
@@ -881,6 +907,13 @@ class FlagWatcher {
   // Row 159: the unwritten_ keys from an exact write (the host's save load, the join snapshot), tried again exact;
   // through write() the max rule kept our higher value, and the lower one was taken as written.
   std::set<FlagKey> unwritten_exact_;
+  // Row 1180: values our game refused as unknown (FlagStore::known no), with whether the write was exact: out of
+  // unwritten_ (no try each frame) until a load window ends (unpark_unknown); unknown_said_ keys are said once.
+  std::map<FlagKey, std::pair<protocol::FlagEntry, bool>> unknown_;
+  std::set<FlagKey> unknown_said_;
+  std::vector<FlagKey> unknown_new_;
+  bool park_unknown(FlagStore& store, const protocol::FlagEntry& entry, bool exact);
+  void unpark_unknown();
   Table unadded_;     // host: count deltas whose write failed; tried again
   Table group_;         // each shared flag as the group last had it (set_loading)
   Table group_before_;  // an Int's value in our game just before group_ took it

@@ -13,6 +13,7 @@
 
 #include <array>
 #include <cstdint>
+#include <mutex>
 #include <optional>
 #include <string>
 
@@ -54,21 +55,38 @@ struct Used {
 // eye on the target); `used` is filled whenever the input is finite.
 bool Apply(double eye[3], double target[3], Factors f, Used* used = nullptr);
 
-// The glide between "none" (rest) and the current form's factors. One per game; game thread only (hos_coop_view).
+// The glide between "none" (rest) and the current form's factors. One per game, stepped from hos_coop_view. That
+// export's "one game thread, one call at a time" is the patch's word, not proven (reports/design-thread-audit.md U2):
+// every method takes a leaf lock (nothing under it calls the game or logs, so a waiting lock adds no wait edge).
 class Glide {
 public:
+    // One frame's whole answer under ONE lock (the view hook's call): Step's factors, TakeSettled, and the target and
+    // radius the settled log line names, all from the same state.
+    struct Frame {
+        Factors factors;
+        bool settled = false;
+        Factors target;
+        std::optional<float> radius;
+    };
+    Frame StepAll(std::optional<float> radius, bool event, std::uint64_t now_ms);
+
     // `radius`: the form's camera radius (none: no form). A new target (form on / off, kind changed) glides over
     // kGlideMs from the factors it has NOW (form -> form: no return to Link's in between). `event`: an event or
     // cutscene runs: rest at once, no glide (amendment A1: a cutscene camera is never stretched, also not by a glide
     // out). Returns the factors for this frame.
     Factors Step(std::optional<float> radius, bool event, std::uint64_t now_ms);
     Factors Now(std::uint64_t now_ms) const;
-    Factors Target() const { return to_; }
-    std::optional<float> Radius() const { return want_; }
+    Factors Target() const;
+    std::optional<float> Radius() const;
     // Once per form: true the first time a glide to a non-rest target has ended (for the log line).
     bool TakeSettled(std::uint64_t now_ms);
 
 private:
+    Factors StepLocked(std::optional<float> radius, bool event, std::uint64_t now_ms);
+    Factors NowLocked(std::uint64_t now_ms) const;
+    bool TakeSettledLocked(std::uint64_t now_ms);
+
+    mutable std::mutex mu_;  // leaf lock over the members below
     std::optional<float> want_;
     Factors from_;
     Factors to_;

@@ -118,10 +118,10 @@ std::string Quote(const std::string& arg) {
 // its line is left out here and the table's line for it is simply unused.
 std::string PresetNames(const std::string& value) {
     // (nullptr: no zh name; we add no new zh strings, the loader then shows the English one)
-    static constexpr const char* kValues[] = {"default", "races", "easy", "open_world", "keysanity", "full_shuffle", "open", "open_fast", "full_open"};
-    static constexpr const char* kNames[] = {"Default", "Races (pre-release ruleset)", "Easy", "Open world", "Keysanity", "Full shuffle", "Open areas", "Open areas, fast fortress", "Full shuffle (all open)"};
-    static constexpr const char* kNamesHans[] = {"默认", nullptr, "简单", "开放世界", "钥匙乱序", "完全乱序", "区域全开", "区域全开（速通要塞）", nullptr};
-    static constexpr const char* kNamesHant[] = {"預設", nullptr, "簡單", "開放世界", "鑰匙亂序", "完全亂序", "區域全開", "區域全開（速通要塞）", nullptr};
+    static constexpr const char* kValues[] = {"default", "races", "easy", "open_world", "keysanity", "full_shuffle", "open", "open_fast", "full_open", "dungeons_hard"};
+    static constexpr const char* kNames[] = {"Default", "Races (pre-release ruleset)", "Easy", "Open world", "Keysanity", "Full shuffle", "Open areas", "Open areas, fast fortress", "Full shuffle (all open)", "Shuffled dungeons (hard)"};
+    static constexpr const char* kNamesHans[] = {"默认", nullptr, "简单", "开放世界", "钥匙乱序", "完全乱序", "区域全开", "区域全开（速通要塞）", nullptr, nullptr};
+    static constexpr const char* kNamesHant[] = {"預設", nullptr, "簡單", "開放世界", "鑰匙亂序", "完全亂序", "區域全開", "區域全開（速通要塞）", nullptr, nullptr};
     static_assert(std::size(kValues) == std::size(kPresets) && std::size(kNames) == std::size(kValues) &&
                   std::size(kNamesHans) == std::size(kValues) && std::size(kNamesHant) == std::size(kValues));
     for (std::size_t i = 0; i < std::size(kValues); ++i) {

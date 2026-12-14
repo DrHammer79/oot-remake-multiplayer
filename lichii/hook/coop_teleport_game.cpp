@@ -215,6 +215,8 @@ struct Glue {
     UnstuckWant unstuck;
     std::uint64_t unstuck_moved_us = 0;
     FallLoop falls;
+    FallRescue rescue;  // phase 2: the fall loop's act (Beside first, then the target)
+    bool beside_same_scene = false;  // the next Beside trip: same scene only (the fall loop's)
     // Any thread -> the hook's chat box.
     std::vector<std::string> lines;
     // Present thread only.
@@ -287,6 +289,97 @@ std::vector<Player> Players(const coop::net::Client& client) {
         out.push_back({p.number, p.nickname});
     }
     return out;
+}
+
+// design-unstuck-row-0143 phase 2: the fall loop acts. Due (3 void-outs in 30 s in this scene) and not held (the
+// game's own respawn has ended: no load, no event, a ground verb; not down, carried or in a round): the nearest
+// partner standing in our scene is asked (Beside, same scene only); no partner, refused, another scene or no answer in
+// FallRescue::kAnswerUs: PlanUnstuck's target, the cooldown ignored. Either placing starts the cooldown and empties the
+// count. Present thread, in a session (UnstuckFrame).
+void FallFrame(Core::System& system, std::uint64_t main_base, const Local& local, coop::host::Session& session,
+               std::uint64_t server_now_us, std::uint64_t now, UnstuckIn in, std::vector<std::string>& lines) {
+    Glue& g = TheGlue();
+    const bool due = g.falls.Due();
+    if (g.rescue.Asking() && !due) {
+        g.rescue.Drop();  // the scene changed meanwhile (the count emptied): nothing more of this fall loop
+        LOG_INFO(Core, "coop: unstuck: you kept falling: dropped (the scene changed)");
+        return;
+    }
+    if (!due && !g.rescue.Asking()) {
+        return;
+    }
+    const bool held = FallHeld(in);
+    in.self = session.with_client([](coop::net::Client& c) { return c.player_number(); });
+    std::optional<FallOther> partner;
+    if (!g.rescue.Asking() && !held) {
+        std::vector<FallOther> others;
+        session.with_client([&](coop::net::Client& c) {
+            for (const auto& p : c.players()) {
+                if (p.number != in.self) {
+                    others.push_back({p.number, p.nickname.empty() ? "P" + std::to_string(p.number) : p.nickname,
+                                      std::nullopt, std::nullopt});
+                }
+            }
+        });
+        session.with_presence([&](coop::presence::Presence& p) {
+            for (auto& o : others) {
+                const coop::presence::Player* who = p.player(o.number);
+                if (who == nullptr || !who->scene() || who->has_flag(coop::protocol::status::loading)) {
+                    continue;
+                }
+                const auto pose = p.shown(o.number, server_now_us);
+                if (!pose) {
+                    continue;
+                }
+                o.scene = std::string(*who->scene());
+                o.place = Vec{pose->position[0], pose->position[1], pose->position[2]};
+            }
+        });
+        partner = NearestPartner(local, others, in.self);
+    }
+    const std::optional<bool> moved = g.rescue.Asking() ? TakeRespawnMove(Asker::unstuck) : std::nullopt;
+    const FallRescue::Step step = g.rescue.Tick(due, held, partner, moved, now);
+    switch (step.kind) {
+    case FallRescue::Kind::none:
+        break;
+    case FallRescue::Kind::ask:
+        LOG_INFO(Core, "coop: unstuck: you kept falling ({} in {} s): asking player {} (same scene) to stand beside",
+                 FallLoop::kFalls, FallLoop::kWindowUs / 1'000'000, step.partner->number);
+        if (!Beside(step.partner->number, step.partner->name, Asker::unstuck)) {
+            g.rescue.Drop();  // teleport off: the target on the next frame
+        }
+        break;
+    case FallRescue::Kind::beside:
+        LOG_INFO(Core, "coop: unstuck: you kept falling: beside player {}", step.partner->number);
+        g.unstuck_moved_us = now;
+        g.falls.Clear();
+        lines.push_back("unstuck: you kept falling: beside " + step.partner->name);
+        break;
+    case FallRescue::Kind::to_target:
+    {
+        in.last_move_us = 0;  // the fall loop ignores the cooldown
+        const auto plan = PlanUnstuck(in);
+        g.falls.Clear();  // placed or refused: this fall loop is over
+        if (const auto* no = std::get_if<UnstuckNo>(&plan)) {
+            lines.push_back(UnstuckLine(*no, in));
+            LOG_INFO(Core, "coop: unstuck: you kept falling: refused: {}", lines.back());
+            break;
+        }
+        const UnstuckPlan& p = std::get<UnstuckPlan>(plan);
+        const bool ok = CoopBoss::MoveLink(system, main_base, CoopBoss::Vec{p.place.x, p.place.y, p.place.z});
+        LOG_INFO(Core, "coop: unstuck: you kept falling: {} {} of {}: place move to {:.1f} {:.1f} {:.1f}: {}",
+                 p.kind == UnstuckPlan::Kind::fight_arrival ? "fight arrival" : "entrance",
+                 p.start.empty() ? "-" : p.start, p.scene, p.place.x, p.place.y, p.place.z,
+                 ok ? "asked" : "NOT asked");
+        if (ok) {
+            g.unstuck_moved_us = now;
+            lines.push_back(FallDoneLine(p));
+        } else {
+            lines.push_back("unstuck: could not move Link");
+        }
+    }
+        break;
+    }
 }
 
 // design-unstuck-row-0143 phase 1: the row's want, planned again and carried out on the first free frame; the
@@ -368,6 +461,8 @@ void UnstuckFrame(Core::System& system, std::uint64_t main_base, const Local& lo
                  ok ? "asked" : "NOT asked");
         if (ok) {
             g.unstuck_moved_us = now;  // the cooldown starts only with a move carried out
+            g.falls.Clear();           // a placing done empties the fall count
+            g.rescue.Drop();
             lines.push_back(UnstuckDoneLine(p));
         } else {
             lines.push_back("unstuck: could not move Link");
@@ -375,6 +470,7 @@ void UnstuckFrame(Core::System& system, std::uint64_t main_base, const Local& lo
     }
         break;
     }
+    FallFrame(system, main_base, local, session, server_now_us, now, in, lines);
     if (!lines.empty()) {
         std::lock_guard lock(g.mutex);
         for (auto& line : lines) {
@@ -443,6 +539,7 @@ bool Beside(std::uint8_t number, std::string name, Asker asker) {
     }
     g.want = std::make_pair(number, std::move(name));
     g.want_beside = true;
+    g.beside_same_scene = asker == Asker::unstuck;  // the fall loop's Beside never loads another scene
     g.respawn_moved.Ask(asker);
     return true;
 }
@@ -659,6 +756,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
     std::optional<std::pair<std::uint8_t, std::string>> want;
     std::vector<Answered> answers;
     bool want_beside = false;
+    bool beside_same = false;
     bool want_entrance = false;
     std::optional<std::pair<std::string, std::string>> want_map;
     bool map_retry = false;
@@ -670,6 +768,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
         want = std::exchange(g.want, std::nullopt);
         answers = std::exchange(g.answers, {});
         want_beside = std::exchange(g.want_beside, false);
+        beside_same = std::exchange(g.beside_same_scene, false);
         want_entrance = std::exchange(g.want_entrance, false);
     }
 
@@ -677,7 +776,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
     std::optional<bool> respawn_moved;
     std::vector<Trip::Actions> all;
     if (want) {
-        all.push_back(g.trip.Start(want->first, want->second, local, now));
+        all.push_back(g.trip.Start(want->first, want->second, local, now, want_beside && beside_same));
         g.beside_to = want_beside ? want->first : 0;
         if (g.beside_to != 0 && !all.back().ask) {
             respawn_moved = false;  // refused at once (an event of ours, a boss fight, not connected)
@@ -807,6 +906,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
         g.unstuck_held.clear();
         g.unstuck.Drop();
         g.falls.Clear();
+        g.rescue.Drop();
     }
 
     {
@@ -947,6 +1047,12 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
                 (void)g.trip.Left(0);  // asking: nothing to clear in the game
             }
         }
+    }
+    if (g.beside_to != 0 && g.trip.phase() == Trip::Phase::idle) {
+        // design-unstuck-row-0143 phase 2: the trip ended with no move and no scene (an answer it would not follow:
+        // another scene for a same-scene-only Beside, another age, busy): the asker is told, never left waiting
+        respawn_moved = false;
+        g.beside_to = 0;
     }
     std::lock_guard lock(g.mutex);
     for (auto& act : all) {

@@ -1143,6 +1143,9 @@ TEST_CASE("platforms: a mover with no known clock logs its stepping words once, 
     }
     // The float floors are watched only, whatever word steps (an AS frame too) until a run shows their clock.
     CHECK(PlatformSync::WatchOnly("Obj_WaterTemple_FloatFloor_A_01"));
+    // Phase 2 (design-looping-movers-phase-0143): the hookshot float floor is lined up by its waits, never on the clock.
+    CHECK(IsDriver("Obj_WaterTemple_FloatFloor_HookShot_A_02"));
+    CHECK(PlatformSync::WatchOnly("Obj_WaterTemple_FloatFloor_HookShot_A_02"));
     CHECK_FALSE(PlatformSync::WatchOnly("Obj_FireTemple_MoveFloor_A_01"));
 }
 

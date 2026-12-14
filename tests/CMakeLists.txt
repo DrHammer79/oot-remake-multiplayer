@@ -11,6 +11,20 @@ foreach(source IN LISTS coop_test_sources)
   endif()
 endforeach()
 
+# One ctest test per doctest case (doctest_discover_tests) runs a CMake script after every relink of a test program
+# that lists every case (21 s of the 26 s step) and starts the program once per case. OFF (tools/dev/dev-build.ps1,
+# build-seconds bs-1): one ctest test per program, labelled doctest_program; tools/dev/run_tests.py runs those in
+# shards balanced by case time. CI keeps ON. Undo: -DCOOP_CTEST_DISCOVER=ON (dev-build: COOP_CTEST_DISCOVER=1).
+option(COOP_CTEST_DISCOVER "One ctest test per doctest case (OFF: one per program, label doctest_program)" ON)
+function(coop_add_doctests target)
+  if(COOP_CTEST_DISCOVER)
+    doctest_discover_tests(${target})
+  else()
+    add_test(NAME ${target} COMMAND ${target} WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+    set_tests_properties(${target} PROPERTIES LABELS doctest_program)
+  endif()
+endfunction()
+
 add_executable(coop_tests
   main.cpp
   smoke_test.cpp
@@ -33,6 +47,8 @@ add_executable(coop_tests
   voice/gate_test.cpp
   voice/spatial_test.cpp
   voice/engine_test.cpp
+  voice/echo_baseline_test.cpp
+  voice/echo_test.cpp
   host/reader_test.cpp
   host/sampler_test.cpp
   host/mirror_shield_test.cpp
@@ -59,6 +75,7 @@ add_executable(coop_tests
   lichii/camera_test.cpp
   lichii/settings_test.cpp
   lichii/puppet_test.cpp
+  lichii/puppet_standin_test.cpp
   lichii/puppet_config_test.cpp
   lichii/manifest_cache_test.cpp
   lichii/background_scan_test.cpp
@@ -170,6 +187,7 @@ add_executable(coop_tests
   lichii/shooter_probe_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_shooter_probe.cpp
   lichii/stance_probe_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_stance_probe.cpp
   lichii/boss_scenes_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_scenes.cpp
+  lichii/boss_door_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_door.cpp
   lichii/boss_watch_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_watch.cpp
   lichii/teleport_test.cpp
   lichii/heroes_villains_test.cpp
@@ -189,7 +207,9 @@ add_executable(coop_tests
   lichii/dbno_body_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_dbno_body.cpp
   lichii/difficulty_test.cpp
   lichii/rogue_arsenal_test.cpp
+  lichii/rogue_balance_test.cpp
   lichii/rogue_effects_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_effects.cpp
+  lichii/rogue_effects_link_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_effects_link.cpp
   lichii/ngplus_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_ngplus_rules.cpp
   lichii/live_events_test.cpp
   lichii/event_keep_test.cpp
@@ -204,6 +224,11 @@ add_executable(coop_tests
   lichii/rogue_kit_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_kit.cpp
   lichii/rogue_run_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_run.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_records.cpp
+  lichii/rogue_level_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_level.cpp
+  lichii/rogue_pick_test.cpp
+  lichii/rogue_waves_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_waves.cpp
+  lichii/rogue_spawn_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_spawn.cpp
+  lichii/rogue_director_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_director.cpp
   lichii/heart_restore_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_heart_restore.cpp
   # These hook files have no emulator code, so they are tested on their own.
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss.cpp
@@ -278,6 +303,8 @@ add_executable(coop_tests
   lichii/pickup_share_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_pickup_share.cpp
   lichii/hv_mode_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_hv_mode.cpp
   lichii/hv_side_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_hv_side.cpp
+  lichii/hv_setup_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_hv_setup.cpp
+  lichii/hv_place_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_hv_place.cpp
   lichii/hv_spirit_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_hv_spirit.cpp
   lichii/pack_notice_test.cpp
   lichii/chat_log_test.cpp
@@ -317,6 +344,9 @@ target_sources(coop_tests PRIVATE hookshot/module_test.cpp hookshot/draw_test.cp
   hookshot/png_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_png.cpp
   hookshot/native_ui_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_native_ui.cpp
   hookshot/form_swap_screen_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_form_swap_screen.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_native_icon.cpp
+  hookshot/rogue_pick_ui_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_rogue_pick_ui.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_rogue_screens.cpp
   hookshot/host_sym_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_host_sym.cpp
   hookshot/party_hud_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_party_hud.cpp
   hookshot/enemy_hp_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_enemy_hp.cpp
@@ -345,6 +375,7 @@ target_sources(coop_tests PRIVATE hookshot/module_test.cpp hookshot/draw_test.cp
   hookshot/rando_tool_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_rando_tool.cpp
   hookshot/seed_gate_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_seed_gate.cpp
   hookshot/mods_tab_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_mods_tab.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_mods_rando_editor.cpp
   hookshot/part_fallback_test.cpp
   hookshot/look_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_look.cpp
   hookshot/look_paint_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_look_paint.cpp
@@ -409,7 +440,7 @@ endif()
 target_link_libraries(coop_tests PRIVATE coop coop_presence coop_host coop_overlay coop_voice monocypher doctest::doctest coop_warnings)
 # The session tests run the real server in process.
 target_link_libraries(coop_tests PRIVATE coop_server_lib)
-doctest_discover_tests(coop_tests)
+coop_add_doctests(coop_tests)
 
 add_subdirectory(server)
 

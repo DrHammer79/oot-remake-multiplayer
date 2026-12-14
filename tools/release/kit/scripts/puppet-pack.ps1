@@ -155,7 +155,18 @@ function Test-SquadalaGameRunning($Paths = $null, [string]$SqHome = '') {
 # Switch-KitPuppetPack: a held file fails the swap whole, the pack in place never half-deleted; the one before kept in
 # variants\ for its Character Select set). Only with no Squadala game running: the callers ask Test-SquadalaGameRunning
 # first. $true when it is in place.
-function Install-SquadalaPackNew([string]$Kit, $Paths) { return (Switch-KitPuppetPack $Kit $Paths.Mod $Paths.New $Paths.Variants) }
+# design-pack-parts-0144 phase 0: one "(time <what> <s> s, ended <hh:mm:ss> UTC)" line in the start log (its UTC end to
+# line up with file times, e.g. the game's start merge); times only, nothing else changes.
+function Write-SquadalaTimeLine([string]$What, [DateTime]$Since) {
+    $now = [DateTime]::UtcNow
+    Write-Host ([string]::Format([Globalization.CultureInfo]::InvariantCulture, '  (time {0} {1:0.0} s, ended {2:HH:mm:ss} UTC)', $What, ($now - $Since).TotalSeconds, $now))
+}
+function Install-SquadalaPackNew([string]$Kit, $Paths) {
+    $t0 = [DateTime]::UtcNow
+    $ok = Switch-KitPuppetPack $Kit $Paths.Mod $Paths.New $Paths.Variants
+    Write-SquadalaTimeLine 'pack switch-in' $t0
+    return $ok
+}
 
 # A whole pack made earlier waits in _coop-puppet.new for a start with no game running (make.txt "ready").
 function Test-SquadalaPackReady($Paths) {

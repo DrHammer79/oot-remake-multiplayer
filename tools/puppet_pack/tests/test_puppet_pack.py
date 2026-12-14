@@ -3162,6 +3162,21 @@ class FullBuildTest(unittest.TestCase):
             out, "System/Resource/ResourceSizeTable.Product.999.Test.rsizetable.zs"))))
         self.assertGreater(t.get("Component/SLink/CoopPuppet_Child.engine__component__SLinkParam.bgyml"), 0)
 
+    def test_main_ships_neither_ootrr_file(self):
+        # design-ootrr-buttons R1: the game's packs hold OOTRR's boots change member; a whole build ships neither the
+        # hold counter graph nor a changed copy of that member (test_ootrr_files).
+        from test_ootrr_files import BOOTS_MEMBER, ootrr_clashes
+        zsdic = sarc.read(zstandard.ZstdDecompressor().decompress(self.dicts_raw))
+        pack_dict = zstandard.ZstdCompressionDict(bytes(zsdic["pack.zsdic"]))
+        for v in ("Child", "Adult"):
+            members = fake_player_pack(v)
+            members[BOOTS_MEMBER] = b"the game's boots change"
+            self.write(f"Pack/Actor/Player_{v}.pack.zs",
+                       zstandard.ZstdCompressor(dict_data=pack_dict).compress(sarc.write(members)))
+        mod = os.path.join(self.dir, "mod_ootrr")
+        self.assertEqual(build.main(["--romfs", self.romfs, "--mod-dir", mod, "--any-version"]), 0)
+        self.assertEqual(ootrr_clashes(os.path.join(mod, "romfs"), self.romfs), [])
+
     def test_main_no_sound(self):
         from puppet_pack import zs
         mod = os.path.join(self.dir, "mod4")

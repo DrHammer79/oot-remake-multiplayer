@@ -54,6 +54,41 @@ bool Apply(double eye[3], double target[3], Factors f, Used* used) {
 }
 
 Factors Glide::Now(std::uint64_t now_ms) const {
+    const std::lock_guard<std::mutex> lock(mu_);
+    return NowLocked(now_ms);
+}
+
+Factors Glide::Target() const {
+    const std::lock_guard<std::mutex> lock(mu_);
+    return to_;
+}
+
+std::optional<float> Glide::Radius() const {
+    const std::lock_guard<std::mutex> lock(mu_);
+    return want_;
+}
+
+Factors Glide::Step(std::optional<float> radius, bool event, std::uint64_t now_ms) {
+    const std::lock_guard<std::mutex> lock(mu_);
+    return StepLocked(radius, event, now_ms);
+}
+
+bool Glide::TakeSettled(std::uint64_t now_ms) {
+    const std::lock_guard<std::mutex> lock(mu_);
+    return TakeSettledLocked(now_ms);
+}
+
+Glide::Frame Glide::StepAll(std::optional<float> radius, bool event, std::uint64_t now_ms) {
+    const std::lock_guard<std::mutex> lock(mu_);
+    Frame out;
+    out.factors = StepLocked(radius, event, now_ms);
+    out.settled = TakeSettledLocked(now_ms);
+    out.target = to_;
+    out.radius = want_;
+    return out;
+}
+
+Factors Glide::NowLocked(std::uint64_t now_ms) const {
     const double t = now_ms <= start_ms_ ? 0.0
                                          : std::min(1.0, static_cast<double>(now_ms - start_ms_) / kGlideMs);
     const double s = t * t * (3.0 - 2.0 * t);  // smoothstep
@@ -66,7 +101,7 @@ Factors Glide::Now(std::uint64_t now_ms) const {
     return f;
 }
 
-Factors Glide::Step(std::optional<float> radius, bool event, std::uint64_t now_ms) {
+Factors Glide::StepLocked(std::optional<float> radius, bool event, std::uint64_t now_ms) {
     if (event) {
         want_.reset();
         from_ = to_ = Factors{};
@@ -75,16 +110,16 @@ Factors Glide::Step(std::optional<float> radius, bool event, std::uint64_t now_m
         return to_;
     }
     if (radius != want_) {
-        from_ = Now(now_ms);
+        from_ = NowLocked(now_ms);
         to_ = radius ? FromRadius(*radius) : Factors{};
         want_ = radius;
         start_ms_ = now_ms;
         note_ = !to_.AtRest();
     }
-    return Now(now_ms);
+    return NowLocked(now_ms);
 }
 
-bool Glide::TakeSettled(std::uint64_t now_ms) {
+bool Glide::TakeSettledLocked(std::uint64_t now_ms) {
     if (!note_ || now_ms < start_ms_ + kGlideMs) {
         return false;
     }
