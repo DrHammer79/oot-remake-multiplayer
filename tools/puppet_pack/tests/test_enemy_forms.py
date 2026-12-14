@@ -228,6 +228,25 @@ def hook_kinds():
     return rows
 
 
+def hook_plain_moves():
+    """{actor: {(verb, "")}} of the plain-number moves (walk, run, sink, rise) of each kKinds row that no Ask of the row
+    also holds: they carry no root_only mark in the hook."""
+    import re
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+    with open(os.path.join(root, "lichii", "hook", "coop_enemy_forms_kinds.h"), encoding="utf-8") as f:
+        text = f.read()
+    table = text[text.index("kKinds{{"):text.index("}};", text.index("kKinds{{"))]
+    starts = list(re.finditer(r'\{\.enemy = "(\w+)", \.actor = "(\w+)",', table))
+    out = {}
+    for i, m in enumerate(starts):
+        body = table[m.end():starts[i + 1].start() if i + 1 < len(starts) else len(table)]
+        plain = {(int(f.group(1)), "") for key in ("walk", "run", "sink", "rise")
+                 for f in [re.search(r"\." + key + r" = (\d+)\b", body)] if f and int(f.group(1))}
+        asks = {(int(a.group(1)), "") for a in re.finditer(r"\{\.verb = (\d+)\}", body)}
+        out[m.group(2)] = plain - asks
+    return out
+
+
 def hook_appears():
     """{actor: Kind::appear} of lichii/hook/coop_enemy_forms_kinds.h kKinds (0: nothing asked first)."""
     import re
@@ -557,11 +576,11 @@ class CheckFormTest(unittest.TestCase):
         for _, actor in enemy_forms.FORMS[20:24]:
             self.assertEqual(enemy_forms.MOVES[actor], (("Walk", 1, False), ("BasicAttack", 112, False)))
         self.assertEqual(enemy_forms.COMMON_MOVES, (("Wait", 40, False),))  # (every row's rest, unchanged)
-        self.assertEqual(len(enemy_forms.KINDS), 29)  # (+ phase 2's five floaters)
+        self.assertEqual(len(enemy_forms.KINDS), 32)  # (+ phase 2's five floaters, phase 3's three ground kinds)
 
     def test_the_floaters_ask_their_own_moves(self):
         # design-form-kinds-families-0143 phase 2 (appendix B): the five floaters, after the flyers.
-        self.assertEqual([a for _, a in enemy_forms.FORMS[24:]],
+        self.assertEqual([a for _, a in enemy_forms.FORMS[24:29]],
                          ["CoopForm_Bubble_Blue", "CoopForm_Bubble_White", "CoopForm_Bubble_Red", "CoopForm_Poe",
                           "CoopForm_Biri"])
         dash = ("Dash:Patrol", 169, False)
@@ -581,6 +600,26 @@ class CheckFormTest(unittest.TestCase):
                          {"CoopForm_Stalchild": ("Disappear",), "CoopForm_BabyDodongo": ("Dive",)})
         # the Poe's lantern is a component (ActorHolderRef) the form keeps
         self.assertNotIn("ActorHolderRef", enemy_forms.FORM_DROP_COMPONENTS)
+
+    def test_the_ground_kinds_ask_their_walk_and_a_root_only_attack(self):
+        # design-form-kinds-families-0143 phase 3 (appendix C): Floormaster, Gohma Larva, Armos after the floaters;
+        # each attack root_only (F3). Floormaster maps no Hide (its tree reaches OneShotDeathRequestDeath, R2); the
+        # Leevers are left out (check_form: no EnemyAttack body sensor) and no row maps Disappear but the shipped sinks.
+        self.assertEqual([a for _, a in enemy_forms.FORMS[29:]],
+                         ["CoopForm_Floormaster", "CoopForm_Gohma_Larva", "CoopForm_Amos"])
+        self.assertEqual(enemy_forms.MOVES["CoopForm_Floormaster"],
+                         (("Walk", 1, False), ("Run", 4, False), ("RushAttack", 116, True)))
+        self.assertEqual(enemy_forms.MOVES["CoopForm_Gohma_Larva"], (("Walk", 1, False), ("BasicAttack", 112, True)))
+        self.assertEqual(enemy_forms.MOVES["CoopForm_Amos"],
+                         (("BattleRun", 203, True), ("BasicAttack", 112, True), ("Rest", 262, False),
+                          ("GetUp", 90, False)))
+        for actor in ("CoopForm_Leever", "CoopForm_Leever_Big"):
+            self.assertNotIn(actor, enemy_forms.MOVES)
+        self.assertNotIn("Hide", [c for c, _, _ in enemy_forms.MOVES["CoopForm_Floormaster"]])
+        for actor, moves in enemy_forms.MOVES.items():
+            if any(c == "Disappear" for c, _, _ in moves):
+                self.assertIn(actor, ("CoopForm_Stalchild", "CoopForm_Freezard"), actor)
+        self.assertEqual(enemy_forms.REST_ROOT_ONLY, ("CoopForm_Biri",))  # (the Leevers' rows are out)
 
     def test_the_rest_is_root_only_only_for_rest_root_only_kinds(self):
         # design-form-kinds-families-0143 R1: Wait 40 stays every kind's rest; check_form takes it as root_only only
@@ -635,6 +674,25 @@ class CheckFormTest(unittest.TestCase):
                                        build.flatten_actor_param, build.ref_to_member)
         holder = build.ref_to_member(dict(build.flatten_actor_param(packs["Enemy_Poe"], "Enemy_Poe"))["ActorHolderRef"])
         self.assertIn(b"Weapon_PoeCantera", packs["Enemy_Poe"][holder])
+        # design-form-kinds-families-0143 phase 3: the Floormaster's Hide (its divide) and the Leevers' Disappear are
+        # refused by R2; the Leevers fail the attack rule (no EnemyAttack body sensor), so they are not rows.
+        floor = enemy_forms.MOVES["CoopForm_Floormaster"] + (("Hide", 92, False), ("Appear", 95, False))
+        with mock.patch.dict(enemy_forms.MOVES, {"CoopForm_Floormaster": floor}):
+            with self.assertRaisesRegex(enemy_forms.FormError, "move ends the actor: Hide OneShotDeathRequestDeath"):
+                enemy_forms.check_form(packs["Enemy_Floormaster"], "Enemy_Floormaster", "CoopForm_Floormaster", gai,
+                                       build.flatten_actor_param, build.ref_to_member)
+        for enemy, run in (("Enemy_Leever", (("Run", 4, False),)),
+                           ("Enemy_Leever_Big", (("Run", 4, False), ("RushAttack", 116, False)))):
+            actor = "CoopForm_" + enemy[len("Enemy_"):]
+            pack = read(os.path.join(romfs, "Pack", "Actor", enemy + ".pack.zs"))
+            with mock.patch.dict(enemy_forms.MOVES, {actor: run}), \
+                    mock.patch.object(enemy_forms, "REST_ROOT_ONLY", (actor,)):
+                with self.assertRaisesRegex(enemy_forms.FormError, "no EnemyAttack sensor"):
+                    enemy_forms.check_form(pack, enemy, actor, gai, build.flatten_actor_param, build.ref_to_member)
+            with mock.patch.dict(enemy_forms.MOVES, {actor: run + (("Disappear", 96, False),)}), \
+                    mock.patch.object(enemy_forms, "REST_ROOT_ONLY", (actor,)):
+                with self.assertRaisesRegex(enemy_forms.FormError, "move ends the actor: Disappear"):
+                    enemy_forms.check_form(pack, enemy, actor, gai, build.flatten_actor_param, build.ref_to_member)
         guay = enemy_forms.MOVES["CoopForm_Guay"] + (("Disappear", 96, False),)
         with mock.patch.dict(enemy_forms.MOVES, {"CoopForm_Guay": guay}):
             with self.assertRaisesRegex(enemy_forms.FormError, "move ends the actor: Disappear"):
@@ -880,6 +938,8 @@ class EnemyFormTest(unittest.TestCase):
             return c.split(":")[1] if ":" in c else ""
 
         appears = hook_appears()
+        plain = hook_plain_moves()
+        self.assertEqual(plain["CoopForm_Amos"], {(203, "")})  # (its BattleRun stick, root only in the pack)
         for enemy, actor, moves, root_only in rows:
             with self.subTest(actor=actor):
                 self.assertEqual(actor, "CoopForm_" + enemy[len("Enemy_"):])
@@ -888,7 +948,9 @@ class EnemyFormTest(unittest.TestCase):
                 listed = {(v, split(c)) for c, v, _ in enemy_forms.MOVES[actor]}
                 appear = {(appears[actor], "")} & listed if appears[actor] else set()
                 self.assertEqual(moves | appear, listed)
-                self.assertEqual(root_only, {(v, split(c)) for c, v, r in enemy_forms.MOVES[actor] if r})
+                # (walk, run and the hide pair are plain numbers in the hook, with no mark: a root-only one of them,
+                # the Armos' BattleRun stick, is marked in the pack only)
+                self.assertEqual(root_only, {(v, split(c)) for c, v, r in enemy_forms.MOVES[actor] if r} - plain[actor])
         self.assertGreater(sum(len(r[2]) for r in rows), 100)  # (the parser read the asks)
 
     def test_the_hook_asks_appear_only_where_the_pack_checks_it(self):
