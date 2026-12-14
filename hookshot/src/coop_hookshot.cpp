@@ -1694,6 +1694,8 @@ CoopDraw::Keys g_keys;
 // thread asks whether it has the keyboard, the render thread draws it.
 std::mutex g_box_mutex;
 CoopChatBox::Box g_box;
+static_assert(CoopChatBox::kScrollPage == static_cast<int>(CoopChatLog::kRows) - 1,
+              "a chat box page is the box's rows but one");
 // Row 341: after each key or character the box took, whether it is open with text in it goes to the session
 // (CoopHook::SetTyping -> PLAYER_STATUS typing): the others show a typing mark over us. Under g_box_mutex.
 // design-chat-global-private-0143 P3: only while typing to everyone (never for a private line).
@@ -2029,7 +2031,10 @@ struct Native {
     bool chat_found = false, said_no_chat = false;
     // P4: the open box's scroll place and the read view (H); the box's state last frame (opened: back to the newest).
     CoopChatLog::View chat_view;
-    int chat_box_scroll = 0;   // CoopChatBox scroll() last frame
+    int chat_box_scroll = 0;   // CoopChatBox scroll() last frame (after the write-back: the view's clamped place)
+    struct BoxSaid {   // fix-chat-scroll-0144: the 'chat log:' scroll lines, at most one of each per open of the box
+        bool open = false, scrolled = false, nothing = false;
+    } chat_box_said;
 };
 Native g_native;                             // the game's thread only
 // chat-box-340: the history key (H; LICHII_COOP_HISTORY_KEY: a letter, a digit, F1 to F12 or off, as the chat key):
@@ -2662,9 +2667,9 @@ void NativeStep(void* ctx) {
             CoopChatHistory::Saw(now);
         }
     }
-    // Up / Down move the box's place (CoopChatBox scroll(): rows back, never below 0, not bounded above); the view
-    // follows its changes, clamped to the rows there (held Up past the oldest: one Down still moves). 0: the newest
-    // (the box opened, a send).
+    // Up / Down, PageUp / PageDown and the wheel move the box's place (CoopChatBox scroll(): rows back, never below 0);
+    // the view follows its changes, clamped to the rows there, and the clamped place is written back below (HoldScroll:
+    // held Up past the oldest, one Down still moves). 0: the newest (the box opened, a send).
     if (log_box) g_native.chat_view.StopRead();   // (T while the read view shows: it does not come back after a send)
     if (!log_box || box_scroll == 0) {
         g_native.chat_view.Newest();
@@ -2672,6 +2677,7 @@ void NativeStep(void* ctx) {
         g_native.chat_view.Scroll(box_scroll - g_native.chat_box_scroll);
     }
     g_native.chat_box_scroll = log_box ? box_scroll : 0;
+    if (!log_box) g_native.chat_box_said = {};
     const bool reading = log_mode && !log_box && g_native.chat_view.Reading(now);
     if (const bool live = log_mode && g_native.chat_in.Live(now); live || typing_row || log_box || reading ||
                                                                           g_native.chat_log.open()) {
@@ -2700,7 +2706,29 @@ void NativeStep(void* ctx) {
             auto planned = CoopChatLog::PlanBox(history, log_box ? g_native.chat_view.back() : 0, log_box);
             rows = std::move(planned.first);
             box = planned.second;
-            if (log_box) g_native.chat_view.Clamp(box.total);
+            if (log_box) {
+                // fix-chat-scroll-0144: the box's place written back to the view's clamped one, so a page or a wheel
+                // past either end leaves no hidden count (one Down after a held Up past the oldest moves one row).
+                g_native.chat_view.Clamp(box.total);
+                const int held = static_cast<int>(g_native.chat_view.back());
+                {
+                    std::lock_guard lock(g_box_mutex);
+                    g_box.HoldScroll(box_scroll, held);
+                }
+                g_native.chat_box_scroll = held;
+                const std::size_t most = box.total > CoopChatLog::kRows ? box.total - CoopChatLog::kRows : 0;
+                auto& told = g_native.chat_box_said;
+                if (!std::exchange(told.open, true)) {
+                    LOG_INFO(Core, "coop: chat log: box open: {} rows, {} shown", box.total,
+                             std::min(box.total, CoopChatLog::kRows));
+                }
+                if (held != 0 && !std::exchange(told.scrolled, true)) {
+                    LOG_INFO(Core, "coop: chat log: scrolled: {} of {} rows back", held, most);
+                }
+                if (box_scroll != 0 && most == 0 && !std::exchange(told.nothing, true)) {
+                    LOG_INFO(Core, "coop: chat log: scroll asked: {} rows fit, nothing to scroll", box.total);
+                }
+            }
         } else if (live) {
             rows = CoopChatLog::Plan(g_native.chat_in.lines(), now, st);
         }
@@ -3219,6 +3247,12 @@ bool Mouse(float fx, float fy, int event) {
         return false;
     }
     std::lock_guard lock(g_box_mutex);
+    // fix-chat-scroll-0144: the wheel over the open chat box with the chat log on scrolls the session's chat (Solo, a
+    // closed box or the log off: not taken, the host's wheel as before).
+    if ((event == HOS_COOP_MOUSE_WHEEL_UP || event == HOS_COOP_MOUSE_WHEEL_DOWN) && g_box.open() &&
+        g_chat_log_mode.load()) {
+        return g_box.Wheel(event == HOS_COOP_MOUSE_WHEEL_UP ? 1 : -1);
+    }
     if (!g_cheats.open()) {
         return false;
     }
