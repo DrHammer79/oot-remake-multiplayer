@@ -425,3 +425,92 @@ TEST_CASE("rogue records: best 10 per arena and players by wave then time, unkno
     for (const char c : last.text) lines += c == '\n';
     CHECK(lines == 10);
 }
+
+// ---- P1d: session runs (design 4.3) ----
+
+TEST_CASE("rogue run: a joiner's first frame per state is the host's value") {
+    using CoopRogue::RunState;
+    for (const RunState st : {RunState::gather, RunState::countdown, RunState::waves, RunState::over,
+                              RunState::result, RunState::leaving}) {
+        CoopRogue::RunInfo host;
+        host.state = st;
+        host.arena = 1;
+        host.run_id = 77;
+        host.seed = 0x1234;
+        host.wave = st == RunState::waves ? 4 : 0;
+        host.elapsed_ms = st == RunState::waves ? 60000 : 0;
+        host.party_level = 3;
+        host.state_left_ms = st == RunState::countdown ? 2000 : 0;
+        CoopRogue::Run joiner;
+        joiner.Mirror(host, 1000);
+        const auto r = joiner.Now(1000);
+        CHECK(r.state == st);
+        CHECK(r.run_id == 77);
+        CHECK(r.seed == 0x1234);
+        CHECK(r.wave == host.wave);
+        CHECK(r.elapsed_ms == host.elapsed_ms);
+        CHECK(r.party_level == 3);
+        CHECK_FALSE(joiner.Owner());
+        CHECK_FALSE(joiner.SendDue(1000));   // (a mirror sends no trial_run)
+    }
+}
+
+TEST_CASE("rogue run: host migration keeps run id, seed, wave and the clock; the new owner sends at once") {
+    CoopRogue::RunInfo host;
+    host.state = CoopRogue::RunState::waves;
+    host.run_id = 9;
+    host.seed = 42;
+    host.wave = 6;
+    host.elapsed_ms = 100000;
+    CoopRogue::Run g;
+    g.Mirror(host, 5000);
+    CHECK(g.TakeOver(5500));
+    CHECK(g.Owner());
+    CHECK_FALSE(g.TakeOver(5600));   // (once)
+    const auto r = g.Now(5500);
+    CHECK(r.run_id == 9);
+    CHECK(r.seed == 42);
+    CHECK(r.wave == 6);
+    CHECK(r.elapsed_ms == 100500);
+    CHECK(g.Now(6500).elapsed_ms == 101500);   // (the clock runs on)
+    CHECK(g.SendDue(5500));
+    CHECK(g.AllDown(7000));                    // (the owner's calls work now)
+    // A countdown taken over keeps its time left: 3 s left -> waves 3 s later, not 5.
+    CoopRogue::RunInfo cd;
+    cd.state = CoopRogue::RunState::countdown;
+    cd.run_id = 3;
+    cd.state_left_ms = 3000;
+    CoopRogue::Run h;
+    h.Mirror(cd, 10000);
+    CHECK(h.TakeOver(10000));
+    CHECK_FALSE(h.Tick(12900, CoopRogue::Party{2, 2}));
+    CHECK(h.Tick(13000, CoopRogue::Party{2, 2}));
+    CHECK(h.State() == CoopRogue::RunState::waves);
+    // Nothing to take over when idle.
+    CoopRogue::Run idle;
+    CHECK_FALSE(idle.TakeOver(1));
+}
+
+TEST_CASE("rogue run: a guest with no host value for 10 s has lost it; Drop is its own trip home") {
+    CoopRogue::RunInfo host;
+    host.state = CoopRogue::RunState::waves;
+    host.run_id = 5;
+    host.wave = 2;
+    CoopRogue::Run g;
+    g.Mirror(host, 1000);
+    CHECK_FALSE(g.HostLost(1000 + CoopRogue::kNoHostMs - 1));
+    g.Mirror(host, 5000);   // (heard again)
+    CHECK_FALSE(g.HostLost(1000 + CoopRogue::kNoHostMs));
+    CHECK(g.HostLost(5000 + CoopRogue::kNoHostMs));
+    g.Drop(16000);
+    CHECK(g.State() == CoopRogue::RunState::leaving);
+    CHECK(g.Owner());
+    CHECK_FALSE(g.HostLost(40000));
+    CHECK_FALSE(g.SendDue(16000));   // (nothing on the wire for a guest's own end)
+    CHECK(g.Home());
+    CHECK(g.Idle());
+    // An owner never loses its host.
+    CoopRogue::Run o;
+    o.Start(0, 1, 1, 0, 0);
+    CHECK_FALSE(o.HostLost(60000));
+}
