@@ -93,7 +93,7 @@ TEST_CASE("rogue pick: the cursor turns with Left / Right (edges only, wrapping)
 
 TEST_CASE("rogue pick: fewer than 3 offers do not wrap and hide the empty slot") {
     pk::Picker p;
-    p.Queue({4, {Offer{7, 0}, Offer{8, 0}}, {"Heart Refill", "Magic Refill"}});
+    p.Queue({4, {Offer{7, 0}, Offer{8, 0}}, {"Heart Refill", "Magic Refill"}, {}});
     p.Step(0, true);
     auto v = *p.ViewNow(0);
     CHECK(v.slots == std::array<int, 3>{pk::kNone, 0, 1});
