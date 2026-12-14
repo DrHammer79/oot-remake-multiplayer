@@ -931,8 +931,9 @@ private:
                 anchor_.SetGameLock(gl);
                 // fix-form-player-lockon-0144: the hold player (another player's body valid in our Link's lock-on list,
                 // never our Link or our form), for the Navi override (NaviTargetNow) and the ZL lead-in. Only while ZL
-                // still holds the hold this frame.
-                if (zl_now && !bodies.empty()) {
+                // still holds the hold this frame, and never while the game holds a live lock on a non-player (an
+                // enemy: that lock is the target, the player beside it is not).
+                if (zl_now && !bodies.empty() && (!live_lock || t.player != 0)) {
                     std::optional<std::uint32_t> link_id, form_id;
                     if (std::uint32_t id = 0; guest.Read(link_ + CoopPvpNative::kActorId, &id, sizeof id)) link_id = id;
                     if (std::uint32_t id = 0; guest.Read(form + CoopPvpNative::kActorId, &id, sizeof id)) form_id = id;
