@@ -3057,7 +3057,7 @@ TEST_CASE("pause menu: every page has the word the play-test bridge's coop_menu 
     CHECK(std::string(PageWord(Page::kFind)) == "find");
     CHECK(std::string(PageWord(Page::kSetYou)) == "set-you");   // (G2b: words with '-', as kMenuPages has them)
     // Every page has a word: the enum walked up to the first value PageWord does not name (no hand list to forget).
-    CHECK(AllPages().size() == static_cast<std::size_t>(Page::kFindOptions) + 1);
+    CHECK(AllPages().size() == static_cast<std::size_t>(Page::kTrial) + 1);
     for (const Page p : AllPages()) CHECK(std::string(PageWord(p)) != "unknown");
 }
 
@@ -3877,13 +3877,13 @@ TEST_CASE("pause menu: Game rules > Game modes > Heroes vs Villains: the host's 
     REQUIRE(RowNamed(m.view(), "Game modes") != nullptr);
     CHECK(RowNamed(m.view(), "Game modes")->value == "Off");
     m.Open(Page::kGameModes);
-    CHECK(Names(m) == std::vector<std::string>{"Race mode", "Heroes vs Villains"});   // (off: its values hidden)
+    CHECK(Names(m) == std::vector<std::string>{"Race mode", "Heroes vs Villains", "Trial of Courage"});   // (off: its values hidden)
     SelectRow(m, "Heroes vs Villains");
     m.Press(Input::kDecide);
     REQUIRE(m.TakeRequest().has_value());
     CHECK(m.options().hv.on);
     CHECK(Names(m) == std::vector<std::string>{"Page", "Race mode", "Heroes vs Villains", "Preset", "Villains",
-                                               "Villain lives"});
+                                               "Villain lives", "Trial of Courage"});
     CHECK(RowNamed(m.view(), "Preset")->value == "Casual");
     CHECK(RowNamed(m.view(), "Villains")->value == "Automatic");
     SelectRow(m, "Preset");
@@ -3995,7 +3995,7 @@ TEST_CASE("pause menu: Game rules > Game modes > Heroes vs Villains: the host's 
         CHECK(RowNamed(a.view(), "Your side")->fixed);
         SelectRow(a, "Page");
         a.Press(Input::kLeft);   // (round to the last page)
-        CHECK(Names(a) == std::vector<std::string>{"Page", "Sides", "P6", "P7"});
+        CHECK(Names(a) == std::vector<std::string>{"Page", "Sides", "P6", "P7", "Trial of Courage"});
         CHECK(RowNamed(a.view(), "Page")->value == "9/9");
         (void)a.TakeRequest();
         SelectRow(a, "P7");
@@ -5222,4 +5222,110 @@ TEST_CASE("pause tab: Shared items: Item pickups for a guest, in race mode and i
     CHECK(m.view().help.rfind("Heroes vs Villains is on, so item pickups are not shared", 0) == 0);
     CHECK(m.view().help.find("This game: Not shared (Heroes vs Villains).") != std::string::npos);
     CHECK(m.view().help.size() <= 160);
+}
+
+// design-rogue-core P1b: Game rules > Game modes > Trial of Courage, solo (no session) and host; refusals; interplay.
+TEST_CASE("pause menu: Game modes > Trial of Courage: solo Start run, its refusals, End run, a guest's page") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    Session solo;   // (no Host/Join: the page works alone)
+    solo.trial.arena = "BarinadeStage";
+    m.SetSession(solo);
+    m.Open(Page::kGameModes);
+    REQUIRE(RowNamed(m.view(), "Trial of Courage") != nullptr);
+    CHECK(RowNamed(m.view(), "Trial of Courage")->value == "Off");
+    m.Open(Page::kTrial);
+    CHECK(std::string(PageWord(m.page())) == "trial");
+    CHECK(Names(m) == std::vector<std::string>{"Arena", "Start run"});
+    CHECK(RowNamed(m.view(), "Arena")->value == "Sealed room");
+    CHECK_FALSE(RowNamed(m.view(), "Start run")->fixed);
+    SelectRow(m, "Start run");
+    m.Press(Input::kDecide);
+    auto r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kTrialStart);
+    // A refusal: the row is fixed, its help says why, A asks nothing.
+    solo.trial.problem = "Not with Race on: one game mode at a time.";
+    m.SetSession(solo);
+    CHECK(RowNamed(m.view(), "Start run")->fixed);
+    SelectRow(m, "Start run");
+    CHECK(m.view().help.find("Race") != std::string::npos);
+    m.Press(Input::kDecide);
+    CHECK_FALSE(m.TakeRequest().has_value());
+    // A run on: the wave on the row and the page, End run; Race and Heroes vs Villains cannot be turned on.
+    solo.trial.problem.clear();
+    solo.trial.state = 3;
+    solo.trial.wave = 4;
+    solo.trial.elapsed_ms = 75000;
+    m.SetSession(solo);
+    CHECK(Names(m) == std::vector<std::string>{"Arena", "Wave 4   1:15", "End run"});
+    SelectRow(m, "End run");
+    m.Press(Input::kDecide);
+    r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kTrialEnd);
+    m.Open(Page::kGameModes);
+    CHECK(RowNamed(m.view(), "Trial of Courage")->value == "Wave 4");
+    CHECK(RowNamed(m.view(), "Race mode")->fixed);
+    CHECK(RowNamed(m.view(), "Heroes vs Villains")->fixed);
+    SelectRow(m, "Race mode");
+    m.Press(Input::kDecide);
+    CHECK_FALSE(m.options().race);
+    SelectRow(m, "Heroes vs Villains");
+    m.Press(Input::kDecide);
+    CHECK_FALSE(m.options().hv.on);
+    m.Open(Page::kRules);
+    CHECK(RowNamed(m.view(), "Game modes")->value == "Trial of Courage");
+    // Back from the page goes to Game modes.
+    m.Open(Page::kTrial);
+    m.Press(Input::kBack);
+    CHECK(m.page() == Page::kGameModes);
+}
+
+TEST_CASE("pause menu: Trial of Courage: a guest reads the host's run, an emulator kit reads Not on this version") {
+    {
+        Menu g;
+        g.Show(CoopTitleMenu::Options{});
+        Session s = Joined();
+        g.SetSession(s);
+        g.Open(Page::kTrial);
+        CHECK(Names(g) == std::vector<std::string>{"Arena", "The host starts the run."});
+    }
+    {
+        Menu e;
+        e.Show(CoopTitleMenu::Options{});
+        Session s;
+        s.trial.offered = false;
+        e.SetSession(s);
+        e.Open(Page::kGameModes);
+        REQUIRE(RowNamed(e.view(), "Trial of Courage") != nullptr);
+        CHECK(RowNamed(e.view(), "Trial of Courage")->value == "Not on this version.");
+    }
+    {   // the host: its own Start row (the session's refusals come in trial.problem)
+        Menu h;
+        h.Show(CoopTitleMenu::Options{});
+        Session s = Hosting(2);
+        h.SetSession(s);
+        h.Open(Page::kTrial);
+        CHECK(Names(h) == std::vector<std::string>{"Arena", "Start run"});
+    }
+}
+
+TEST_CASE("pause menu: Trial of Courage on the title's first page, with no Host or Join") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.SetTitle(true);
+    m.SetSession(Session{});
+    m.Open(Page::kMain);
+    REQUIRE(RowNamed(m.view(), "Trial of Courage") != nullptr);
+    SelectRow(m, "Trial of Courage");
+    m.Press(Input::kDecide);
+    CHECK(m.page() == Page::kTrial);
+    CHECK(Names(m) == std::vector<std::string>{"Arena", "Start run"});
+    m.Press(Input::kBack);
+    CHECK(m.page() == Page::kMain);
+    // (in a session the title's first page keeps its rows; the host reaches the page by Game rules)
+    m.SetSession(Hosting(2));
+    m.Open(Page::kMain);
+    CHECK(RowNamed(m.view(), "Trial of Courage") == nullptr);
 }

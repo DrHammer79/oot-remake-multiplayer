@@ -339,3 +339,37 @@ TEST_CASE("rogue run: arenas by id") {
     CHECK(ArenaName(0) == "BarinadeStage");
     CHECK(ArenaName(200) == "BarinadeStage");
 }
+
+TEST_CASE("rogue run: interplay table (design 4.6)") {
+    using CoopRogue::InRun;
+    using CoopRogue::Mode;
+    for (const Mode m : {Mode::difficulty, Mode::pvp, Mode::hv, Mode::race, Mode::pause_world, Mode::party_wait,
+                         Mode::teleport, Mode::resync, Mode::form_swap}) {
+        CHECK(CoopRogue::Interplay(m, false, false) == InRun::unchanged);   // no run: every mode as before
+        CHECK(CoopRogue::Interplay(m, false, true) == InRun::unchanged);
+    }
+    CHECK(CoopRogue::Interplay(Mode::difficulty, true, true) == InRun::ignored);
+    CHECK(CoopRogue::Interplay(Mode::pvp, true, true) == InRun::off);
+    CHECK(CoopRogue::Interplay(Mode::hv, true, false) == InRun::refused);
+    CHECK(CoopRogue::Interplay(Mode::race, true, true) == InRun::refused);
+    CHECK(CoopRogue::Interplay(Mode::teleport, true, true) == InRun::refused);
+    CHECK(CoopRogue::Interplay(Mode::resync, true, true) == InRun::refused);
+    CHECK(CoopRogue::Interplay(Mode::form_swap, true, false) == InRun::refused);
+    CHECK(CoopRogue::Interplay(Mode::party_wait, true, true) == InRun::off);
+    CHECK(CoopRogue::Interplay(Mode::pause_world, true, true) == InRun::forced_on);
+    CHECK(CoopRogue::Interplay(Mode::pause_world, true, false) == InRun::unchanged);   // solo: the game's own pause
+}
+
+TEST_CASE("rogue run: the run-on switch") {
+    CoopRogue::SetRunOn(false, false);
+    CHECK_FALSE(CoopRogue::RunOn());
+    CHECK_FALSE(CoopRogue::RunInSession());
+    CoopRogue::SetRunOn(true, false);
+    CHECK(CoopRogue::RunOn());
+    CHECK_FALSE(CoopRogue::RunInSession());
+    CoopRogue::SetRunOn(true, true);
+    CHECK(CoopRogue::RunInSession());
+    CoopRogue::SetRunOn(false, true);   // (no run: never a session's run)
+    CHECK_FALSE(CoopRogue::RunOn());
+    CHECK_FALSE(CoopRogue::RunInSession());
+}

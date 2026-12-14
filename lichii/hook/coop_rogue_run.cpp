@@ -4,6 +4,7 @@
 #include "coop_rogue_run.h"
 
 #include <algorithm>
+#include <atomic>
 
 namespace CoopRogue {
 namespace {
@@ -261,6 +262,28 @@ void Run::Sent(std::uint64_t now) {
     ever_sent_ = info_.state != RunState::idle;   // (after the cleared value: nothing more until the next run)
     sent_at_ = now;
     dirty_ = false;
+}
+
+namespace {
+std::atomic<std::uint8_t> g_run_on{0};   // bit0 a run is on, bit1 it is a session's
+}  // namespace
+
+void SetRunOn(bool on, bool session) {
+    g_run_on.store(static_cast<std::uint8_t>((on ? 1 : 0) | (on && session ? 2 : 0)), std::memory_order_relaxed);
+}
+bool RunOn() { return (g_run_on.load(std::memory_order_relaxed) & 1) != 0; }
+bool RunInSession() { return (g_run_on.load(std::memory_order_relaxed) & 2) != 0; }
+
+InRun Interplay(Mode m, bool run_on, bool session) {
+    if (!run_on) return InRun::unchanged;
+    switch (m) {
+    case Mode::difficulty: return InRun::ignored;
+    case Mode::pvp: return InRun::off;
+    case Mode::hv: case Mode::race: case Mode::teleport: case Mode::resync: case Mode::form_swap: return InRun::refused;
+    case Mode::pause_world: return session ? InRun::forced_on : InRun::unchanged;
+    case Mode::party_wait: return InRun::off;
+    }
+    return InRun::unchanged;
 }
 
 std::string StartProblem(const StartAsk& a) {
