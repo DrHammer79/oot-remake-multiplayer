@@ -965,7 +965,8 @@ void FlagWatcher::note_write_failure(FlagStore& store, const FlagKey& key, const
   // game's queue has no room for it now (busy, issue 175); the same pair answer_set() keeps for later. A hold
   // applies only where it refuses the write: write_exact() lets a held key's 0 through (hold_applies false), so a
   // refused 0 there is the game's own refusal and stays a write failure.
-  if (store.busy(key) || (hold_applies && store.holds(key))) {
+  // Row 1180: the game's table is not in now (a boot, a load): the write waits for it, as for busy().
+  if (store.busy(key) || (hold_applies && store.holds(key)) || store.known(key) == FlagStore::Known::not_yet) {
     ++stats_.held_retries;
     return;
   }
@@ -984,6 +985,32 @@ void FlagWatcher::note_write_failure(FlagStore& store, const FlagKey& key, const
   }
 }
 
+bool FlagWatcher::park_unknown(FlagStore& store, const FlagEntry& entry, bool exact) {
+  // Row 1180 (fix-pickup-key-write-loop-0144): a value our game's table has no flag for (a 64-bit key its list never
+  // had: report 1180's placed heart, refused 161 times in a row at 60 tries a second) can never land; tried each
+  // frame it only filled the failure counts and the log. Parked instead; a load window's end tries it once more
+  // (unpark_unknown). The group's value stays the group's (group_ is not touched), and nothing is sent.
+  const FlagKey key = key_of(entry);
+  if (store.known(key) != FlagStore::Known::no) return false;
+  ++stats_.unknown_refused;
+  unwritten_.erase(key);
+  unwritten_exact_.erase(key);
+  if (unknown_.size() < kMaxUnknown || unknown_.contains(key)) unknown_[key] = {entry, exact};
+  if (unknown_said_.size() < kMaxUnknown && unknown_said_.insert(key).second) unknown_new_.push_back(key);
+  return true;
+}
+
+void FlagWatcher::unpark_unknown() {
+  // A load may bring another table (another save, a mod's list served since): each parked value is tried once
+  // more on the next frame (frame()'s retry), and parked again if the game still has no such flag.
+  for (const auto& [key, value] : unknown_) {
+    if (unwritten_.contains(key)) continue;  // a newer value came meanwhile
+    unwritten_[key] = value.first;
+    if (value.second) unwritten_exact_.insert(key);
+  }
+  unknown_.clear();
+}
+
 bool FlagWatcher::write_exact(FlagStore& store, const FlagEntry& entry) {
   const FlagKey key = key_of(entry);
   if (keeps_own(store, entry)) {
@@ -996,6 +1023,10 @@ bool FlagWatcher::write_exact(FlagStore& store, const FlagEntry& entry) {
   const std::optional<FlagEntry> before =
       seen != last_.end() ? std::optional<FlagEntry>(seen->second) : std::nullopt;
   if (!store.write_exact(entry)) {
+    if (park_unknown(store, entry, true)) {
+      if (!written_for_others_.empty() && written_for_others_.back() == key) written_for_others_.pop_back();
+      return false;
+    }
     note_write_failure(store, key, "write_exact", entry.value != 0);
     unwritten_[key] = entry;
     unwritten_exact_.insert(key);
@@ -1052,6 +1083,7 @@ void FlagWatcher::see_save_load() {
 }
 
 void FlagWatcher::end_window(FlagStore& store, std::vector<Outgoing>& out) {
+  unpark_unknown();  // row 1180: a load ended: the values our game refused as unknown are tried once more
   if (!moved_) return;  // a door: the next diff sends what changed, as always
   // Row 360: a kept load (window_keep_) changes nothing of the group: a table asked for meanwhile goes as
   // FLAG_SNAPSHOT from frame(), after the group's values are back in our game.
@@ -1455,6 +1487,10 @@ bool FlagWatcher::write(FlagStore& store, const FlagEntry& entry) {
   to_write.value = as_bits(as_int(to_write.value) + held);
   note_for_others(store, to_write);
   if (!store.write(to_write)) {
+    if (park_unknown(store, entry, false)) {
+      if (!written_for_others_.empty() && written_for_others_.back() == key) written_for_others_.pop_back();
+      return false;
+    }
     note_write_failure(store, key, "write");
     unwritten_[key] = entry;
     unwritten_exact_.erase(key);

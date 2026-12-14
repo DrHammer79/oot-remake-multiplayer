@@ -73,6 +73,10 @@ struct FlagStats {
   // every frame until the hold lets it, which counted ~60 failures a second (events-next-a-11 probe: named
   // 0xb3a4fe84 = HavePlayedEvent.InsideTheDekuTree_Gimmick_FallingLadder, 5561 of 9235 in 90 s).
   std::uint64_t held_retries = 0;
+  // Row 1180 (fix-pickup-key-write-loop-0144): writes our game refused because its table has no such flag at all
+  // (FlagStore::known no: a 64-bit key its list never had). Parked, not tried each frame, not a write failure; tried
+  // again when a load window ends. The first refusal of each key is said once (take_unknown_keys).
+  std::uint64_t unknown_refused = 0;
   // The key with the most write failures so far, how many, and where (events-next-a-11: a log said ~60
   // failures a second after an event without saying which flag). Count 0 = none yet.
   FlagKey top_write_failure{};
@@ -274,6 +278,11 @@ class FlagWatcher {
   };
   static constexpr std::uint64_t kFailureSayAt = 60;
   std::vector<KeepsFailing> take_keeps_failing() { return std::exchange(keeps_failing_, {}); }
+  // Row 1180: the keys our game refused as unknown since the last call (FlagStore::known no), each once a session,
+  // for the log. unknown_parked(): how many such values wait now (tried again when a load window ends).
+  std::vector<FlagKey> take_unknown_keys() { return std::exchange(unknown_new_, {}); }
+  std::size_t unknown_parked() const { return unknown_.size(); }
+  static constexpr std::size_t kMaxUnknown = 256;
   // Row 140: a max-rule rise past its cap whose put-back the game refused this often in a row is left (not sent,
   // not fought every frame) until the value changes again. Row 181: put-backs the game undid count too (cap_max).
   static constexpr int kMaxCapTries = 60;
@@ -878,6 +887,13 @@ class FlagWatcher {
   // Row 159: the unwritten_ keys from an exact write (the host's save load, the join snapshot), tried again exact;
   // through write() the max rule kept our higher value, and the lower one was taken as written.
   std::set<FlagKey> unwritten_exact_;
+  // Row 1180: values our game refused as unknown (FlagStore::known no), with whether the write was exact: out of
+  // unwritten_ (no try each frame) until a load window ends (unpark_unknown); unknown_said_ keys are said once.
+  std::map<FlagKey, std::pair<protocol::FlagEntry, bool>> unknown_;
+  std::set<FlagKey> unknown_said_;
+  std::vector<FlagKey> unknown_new_;
+  bool park_unknown(FlagStore& store, const protocol::FlagEntry& entry, bool exact);
+  void unpark_unknown();
   Table unadded_;     // host: count deltas whose write failed; tried again
   Table group_;         // each shared flag as the group last had it (set_loading)
   Table group_before_;  // an Int's value in our game just before group_ took it
