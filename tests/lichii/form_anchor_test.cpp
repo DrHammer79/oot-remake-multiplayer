@@ -2105,3 +2105,104 @@ TEST_CASE("form world parity P3: a loss of hidden Link's own while open closes t
     for (int f = 0; f < 3; ++f) CHECK(CallsOn(TgtFrame(g, a, kForm), addr::kLayerMaskSetter, kSensor).empty());
     CHECK(a.TgtState() == TgtOpen::St::failed);
 }
+
+// design-form-world-parity-0143 phase 4: the form's hurt sensors (layer Player) no-hit while the caller asks.
+namespace {
+constexpr std::uint64_t kHurtKeyed = 0x25000, kHurtDirect = 0x25100, kSwing = 0x25200, kFormValue = 0x24200;
+void LayFormSensors(Mem& g) {
+    g.Put<std::uint64_t>(kForm + CoopBossNative::addr::kActorComponents, 0x20000);
+    g.Put<std::uint64_t>(0x20000 + addr::kComponentPhysics, 0x21000);
+    g.Put<std::uint64_t>(0x21000 + addr::kPhysicsBodies, 0x22000);
+    g.Put<std::int32_t>(0x22000 + addr::kSensorCount, 1);
+    g.Put<std::uint64_t>(0x22000 + addr::kSensorList, 0x23000);
+    g.Put<std::uint64_t>(0x23000, 0x23100);
+    g.Put<std::uint64_t>(0x23108, 0x23200);
+    g.Put<std::int32_t>(0x23210, 3);
+    g.Put<std::uint64_t>(0x23218, 0x23300);
+    const std::uint64_t bodies[3] = {kHurtKeyed, kHurtDirect, kSwing};
+    const std::uint32_t layers[3] = {addr::kLayerPlayer, addr::kLayerPlayer, addr::kLayerPlayerAttack};
+    for (int i = 0; i < 3; ++i) {
+        g.Put<std::uint64_t>(0x23300 + 0x18 * static_cast<std::uint64_t>(i) + 8, bodies[i]);
+        g.Put<std::uint64_t>(bodies[i] + addr::kBodyLayerInfo, 0x26000 + 0x10 * static_cast<std::uint64_t>(i));
+        g.Put<std::uint32_t>(0x26000 + 0x10 * static_cast<std::uint64_t>(i) + addr::kBodyLayerInfoLayer, layers[i]);
+    }
+    g.Put<std::uint64_t>(0x20000 + CoopBossNative::addr::kComponentNoHit, 0x24000);
+    g.Put<std::uint64_t>(0x24000 + CoopBossNative::addr::kNoHitKeys, 0x24100);
+    g.Put<std::uint64_t>(0x24000 + CoopBossNative::addr::kNoHitValues, kFormValue);
+    g.Put<std::int32_t>(0x24000 + CoopBossNative::addr::kNoHitSlots, 1);
+    g.Put<std::uint64_t>(0x24100, kHurtKeyed);
+}
+std::vector<CoopPuppet::Call> SpacingFrame(Mem& g, Anchor& a, std::uint64_t form, bool on) {
+    a.SetFormNoHit(on);
+    return Frame(g, a, form, {1.0f, 2.0f, 3.0f});
+}
+std::vector<std::uint64_t> NoHitFlags(const std::vector<CoopPuppet::Call>& calls, std::uint64_t body) {
+    std::vector<std::uint64_t> out;
+    for (const auto& c : calls) {
+        if (c.function == kMain + addr::kNoHitSetter && c.x[0] == body) out.push_back(c.x[1]);
+    }
+    return out;
+}
+}  // namespace
+
+TEST_CASE("form world parity P4: the form's hurt sensors no-hit while asked, off after, the swing sensor never") {
+    Mem g;
+    Lay(g);
+    LayFormSensors(g);
+    Anchor a([](const std::string&) {});
+    auto calls = SpacingFrame(g, a, kForm, false);
+    CHECK(NoHitFlags(calls, kHurtKeyed).empty());
+    CHECK(NoHitFlags(calls, kHurtDirect).empty());
+    CHECK(a.FormNoHitCount() == 0);
+    calls = SpacingFrame(g, a, kForm, true);
+    CHECK(NoHitFlags(calls, kHurtKeyed) == std::vector<std::uint64_t>{1});
+    CHECK(NoHitFlags(calls, kHurtDirect) == std::vector<std::uint64_t>{1});
+    CHECK(NoHitFlags(calls, kSwing).empty());
+    CHECK((g.Get<std::uint32_t>(kFormValue) & CoopEnemyForms::NoHit::kOurBit) != 0u);
+    CHECK(a.FormNoHitCount() == 2);
+    CHECK(a.FormGameBit() == std::optional<bool>(false));
+    calls = SpacingFrame(g, a, kForm, true);  // held: nothing asked again
+    CHECK(NoHitFlags(calls, kHurtKeyed).empty());
+    CHECK(NoHitFlags(calls, kHurtDirect).empty());
+    calls = SpacingFrame(g, a, kForm, false);
+    CHECK(NoHitFlags(calls, kHurtKeyed) == std::vector<std::uint64_t>{0});
+    CHECK(NoHitFlags(calls, kHurtDirect) == std::vector<std::uint64_t>{0});
+    CHECK(g.Get<std::uint32_t>(kFormValue) == 0u);
+    CHECK(a.FormNoHitCount() == 0);
+    calls = SpacingFrame(g, a, kForm, false);
+    CHECK(NoHitFlags(calls, kHurtKeyed).empty());
+    CHECK(NoHitFlags(calls, kHurtDirect).empty());
+}
+
+TEST_CASE("form world parity P4: the game's own no-hit on a hurt sensor is never cleared by ours, and is reported") {
+    Mem g;
+    Lay(g);
+    LayFormSensors(g);
+    g.Put<std::uint32_t>(kFormValue, 2u);  // (the Life's own bit 1 after a hit)
+    Anchor a([](const std::string&) {});
+    auto calls = SpacingFrame(g, a, kForm, true);
+    CHECK(NoHitFlags(calls, kHurtKeyed).empty());  // already no-hit: the value did not leave 0
+    CHECK(a.FormGameBit() == std::optional<bool>(true));
+    calls = SpacingFrame(g, a, kForm, false);
+    CHECK(NoHitFlags(calls, kHurtKeyed).empty());  // our bit off, the game's bit 1 still holds it
+    CHECK(g.Get<std::uint32_t>(kFormValue) == 2u);
+}
+
+TEST_CASE("form world parity P4: a new form (or none) forgets the old form's bodies, never a call on them") {
+    Mem g;
+    Lay(g);
+    LayFormSensors(g);
+    Anchor a([](const std::string&) {});
+    SpacingFrame(g, a, kForm, false);
+    SpacingFrame(g, a, kForm, true);
+    REQUIRE(a.FormNoHitCount() == 2);
+    auto calls = SpacingFrame(g, a, 0, false);  // the form ended (its actor goes with its bodies)
+    CHECK(NoHitFlags(calls, kHurtKeyed).empty());
+    CHECK(NoHitFlags(calls, kHurtDirect).empty());
+    CHECK(a.FormNoHitCount() == 0);
+    CHECK_FALSE(a.FormGameBit().has_value());
+    // Solo guard: no SetFormNoHit at all (no form caller asking) -> nothing on the form.
+    Anchor b([](const std::string&) {});
+    calls = Frame(g, b, kForm, {1.0f, 2.0f, 3.0f});
+    CHECK(NoHitFlags(calls, kHurtDirect).empty());
+}

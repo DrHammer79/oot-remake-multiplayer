@@ -665,6 +665,14 @@ public:
     // with his Tgt open that may be an attack that reached him, so it closes for the session (logged). True: closed.
     bool TgtLoss(std::int32_t lost);
     TgtOpen::St TgtState() const { return tgt_.State(); }
+    // design-form-world-parity-0143 phase 4, before Begin (that Begin only; not set: off): our no-hit bit on the live
+    // form's hurt sensors (its sensor bodies on layer Player) this frame (ef::HitSpacing says when). Off: ours taken
+    // off again (the setter only when our bit was all that held a body). A new form starts with nothing of ours.
+    void SetFormNoHit(bool on) { form_no_hit_set_ = on; }
+    std::size_t FormNoHitCount() const { return form_no_hit_.Count() + form_direct_.size(); }
+    // Whether the form's no-hit map held a bit other than ours on a hurt sensor at the last FormNoHit pass (the
+    // game's own spacing, e.g. its Life's bit 1); none: no keyed hurt sensor read since the form began.
+    std::optional<bool> FormGameBit() const { return form_game_bit_; }
     // design-forms-known-issues-0141 phase 1, before Begin (that Begin only; not set: ZL up, no target place): ZL is
     // held this frame (as it reaches Link: no menu, event or cutscene), and the live lock's target place (unread: the
     // form's facing). The hold is on while ZL is held and a form is live; form swap / end and Drop end it.
@@ -843,6 +851,12 @@ private:
     static std::optional<EntityOff::Body> BodyRead(CoopPuppet::Guest& guest, std::uint64_t body);
     // This frame's Tgt read (remembered body, else the first candidate on his sensor list) and its step's calls.
     TgtOpen::Do TgtStep(CoopPuppet::Guest& guest);
+    // design-form-world-parity-0143 phase 4
+    bool form_no_hit_set_ = false;               // SetFormNoHit, this Begin's only
+    CoopEnemyForms::NoHit form_no_hit_;          // the form's hurt sensors that are keys of its no-hit map, our bit
+    std::vector<std::uint64_t> form_direct_;     // ... that are no key: set directly, cleared directly
+    std::optional<bool> form_game_bit_;          // FormGameBit
+    void FormNoHit(CoopPuppet::Guest& guest, bool on);
     CoopEnemyForms::BodyHide body_;
     CoopEnemyForms::NoHit no_hit_;
     EntityOff entities_{addr::LinkOffBits(addr::kFormPressesSwitches)};

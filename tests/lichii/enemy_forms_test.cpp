@@ -4000,3 +4000,47 @@ TEST_CASE("form swap effect: Torch Slug, Gibdo and Lizalfos rise with their own 
     }
     CHECK(rising == 10);  // the 7 before and these 3 (design 4.4)
 }
+
+TEST_CASE("form world parity P4: HitSpacing, on at a loss for Link's window, off after it, at a death, with no form") {
+    HitSpacing h;
+    CHECK(h.Frames() == HitSpacing::kGuessFrames);  // (the build's guess until the session measured Link's)
+    CHECK_FALSE(h.FromLink());
+    CHECK_FALSE(h.Step(false, false, true));  // no loss: off
+    CHECK(h.Step(true, false, true));         // the loss frame
+    for (int i = 1; i < h.Frames(); ++i) CHECK(h.Step(false, false, true));
+    CHECK_FALSE(h.Step(false, false, true));  // after Frames() frames: off
+    // A loss inside the window starts it again.
+    h.Step(true, false, true);
+    for (int i = 0; i < 5; ++i) h.Step(false, false, true);
+    CHECK(h.Step(true, false, true));
+    for (int i = 1; i < h.Frames(); ++i) CHECK(h.Step(false, false, true));
+    CHECK_FALSE(h.Step(false, false, true));
+    // Never on at a death; a death or the form's end clears it.
+    CHECK_FALSE(h.Step(true, true, true));
+    CHECK(h.Step(true, false, true));
+    CHECK_FALSE(h.Step(false, true, true));
+    CHECK_FALSE(h.Step(false, false, true));
+    CHECK(h.Step(true, false, true));
+    CHECK_FALSE(h.Step(false, false, false));
+    CHECK_FALSE(h.Step(false, false, true));
+}
+
+TEST_CASE("form world parity P4: HitSpacing takes Link's measured window, clamped, kept over a new form") {
+    HitSpacing h;
+    CHECK_FALSE(h.Measured(0));
+    CHECK(h.Measured(12));
+    CHECK_FALSE(h.Measured(12));  // (no change)
+    CHECK(h.FromLink());
+    CHECK(h.Frames() == 12);
+    CHECK(h.Measured(1000));
+    CHECK(h.Frames() == HitSpacing::kMaxFrames);
+    h.Measured(3);
+    CHECK(h.Step(true, false, true));
+    h.Reset();  // a new form: the window ends, the measured length stays
+    CHECK_FALSE(h.Step(false, false, true));
+    CHECK(h.Frames() == 3);
+    CHECK(h.Step(true, false, true));
+    CHECK(h.Step(false, false, true));
+    CHECK(h.Step(false, false, true));
+    CHECK_FALSE(h.Step(false, false, true));
+}
