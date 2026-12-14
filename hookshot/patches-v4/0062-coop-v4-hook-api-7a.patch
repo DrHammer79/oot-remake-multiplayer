@@ -1,6 +1,6 @@
 coop: v4 PR 7a: named readers and flag writes for built-in Rust mods, and the game's flag queues never filled
 
-Base: Longshot v4.1.0 (73526462e) + patches-v4 0001-0058. Apply with: git apply hookshot/patches-v4/0059-coop-v4-hook-api-7a.patch
+Base: Longshot v4.1.0 (73526462e) + patches-v4 0001-0061. Apply with: git apply hookshot/patches-v4/0062-coop-v4-hook-api-7a.patch
 
 design-longshot-hook-api r15, section 8 row 7a (built by build-longshot-hook-api-p7a). The upstream PR 7a as one patch on
 our v4 tree; it stands alone (no co-op site, no module change). Rust only: game-core, api, modtool's testing game.

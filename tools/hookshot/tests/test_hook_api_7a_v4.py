@@ -1,4 +1,4 @@
-"""Tests for hookshot/patches-v4 0059 (build-longshot-hook-api-p7a, design-longshot-hook-api r15 PR 7a): named readers and
+"""Tests for hookshot/patches-v4 0062 (build-longshot-hook-api-p7a, design-longshot-hook-api r15 PR 7a): named readers and
 flag writes for built-in Rust mods, and the game's flag queues never filled.
 
 Checked on the patch's text (the Rust itself is tested by Longshot's own cargo tests, which the patch extends and which
@@ -14,7 +14,7 @@ import re
 import unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-PATCH = os.path.join(REPO, "hookshot", "patches-v4", "0059-coop-v4-hook-api-7a.patch")
+PATCH = os.path.join(REPO, "hookshot", "patches-v4", "0062-coop-v4-hook-api-7a.patch")
 
 
 def file_part(text, path):
@@ -43,7 +43,7 @@ class HookApi7a(unittest.TestCase):
         return added(file_part(self.text, path))
 
     def test_base_is_named(self):
-        self.assertIn("Base: Longshot v4.1.0 (73526462e) + patches-v4 0001-0058", self.text)
+        self.assertIn("Base: Longshot v4.1.0 (73526462e) + patches-v4 0001-0061", self.text)
 
     def test_each_setter_wrapper_asks_for_room_first(self):
         flags = after(file_part(self.text, "game/crates/game-core/src/flags.rs"))
