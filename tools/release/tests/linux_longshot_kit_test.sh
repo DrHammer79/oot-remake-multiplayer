@@ -659,6 +659,19 @@ cs_no; printf 'something else\npick 2\n' >"$note"
 OOT_COOP_OFFLINE=1 bash "$kit/scripts/build.sh" </dev/null >"$tmp/build-w5.txt" 2>&1
 check 'owner5b 1: a note with another head is not one' \
     bash -c '! grep -q "last game picked character" "$1" && grep -qx "character_select = no" "$2/coop-options.ini"' _ "$tmp/build-w5.txt" "$D"
+# fix-linux-build-ngx-sdk-0144: --dlss shows NVIDIA's license at the pinned Longshot's commit: scripts/fetch.py's
+# DLSS_COMMIT (v3.2.0 and later, no ngx_sdk.py), else the older scripts/ngx_sdk.py's COMMIT, else main. n accepts nothing.
+rm -f "$D/dlss.txt" "$D/builder/source/scripts/fetch.py" "$D/builder/source/scripts/ngx_sdk.py"; mkdir -p "$D/builder/source/scripts"
+printf 'DLSS_COMMIT = "%s"\nFSR_COMMIT = "%s"\n' "$(printf 'cd%.0s' {1..20})" "$(printf 'ef%.0s' {1..20})" >"$D/builder/source/scripts/fetch.py"
+printf 'n\n' | OOT_COOP_OFFLINE=1 bash "$kit/scripts/build.sh" --dlss >"$tmp/dlss-l1.txt" 2>&1
+check "dlss: the license link is the pinned fetch.py's DLSS_COMMIT (Longshot v3.2.0 has no ngx_sdk.py); n keeps nothing" \
+    bash -c 'grep -q "NVIDIA/DLSS/blob/$(printf "cd%.0s" {1..20})/LICENSE.txt" "$1" && grep -q "license not accepted" "$1" && [ ! -f "$2/dlss.txt" ]' _ "$tmp/dlss-l1.txt" "$D"
+rm -f "$D/builder/source/scripts/fetch.py"; printf 'COMMIT = "%s"   # (v1)\n' "$(printf 'ab%.0s' {1..20})" >"$D/builder/source/scripts/ngx_sdk.py"
+printf 'n\n' | OOT_COOP_OFFLINE=1 bash "$kit/scripts/build.sh" --dlss >"$tmp/dlss-l2.txt" 2>&1
+check "dlss: an older pin's scripts/ngx_sdk.py COMMIT still names the link" bash -c 'grep -q "NVIDIA/DLSS/blob/$(printf "ab%.0s" {1..20})/LICENSE.txt" "$1"' _ "$tmp/dlss-l2.txt"
+rm -f "$D/builder/source/scripts/ngx_sdk.py"
+printf 'n\n' | OOT_COOP_OFFLINE=1 bash "$kit/scripts/build.sh" --dlss >"$tmp/dlss-l3.txt" 2>&1
+check 'dlss: neither file: the license in NVIDIA'"'"'s repository (main)' grep -q 'NVIDIA/DLSS/blob/main/LICENSE.txt' "$tmp/dlss-l3.txt"
 rm -f "$note"; cp "$tmp/lib-lc.sh" "$kit/scripts/lib.sh"
 sed -i 's/^character_select = .*/character_select = yes/' "$D/coop-options.ini"; cp "$tmp/cs-rel/CS-v1.zip" "$D/builder/charsel/CS-v1.zip"
 OOT_COOP_OFFLINE=1 bash "$kit/scripts/build.sh" </dev/null >/dev/null 2>&1

@@ -444,8 +444,11 @@ elif ((dlss)) && [[ ! -f $dlss_note ]]; then
     kit_tty || fail 'NVIDIA DLSS needs NVIDIA'"'"'s license accepted: run bash scripts/build.sh --dlss from a terminal.'
     say ''
     warn "NVIDIA DLSS (NVIDIA RTX graphics cards): the build downloads NVIDIA's DLSS SDK, under NVIDIA's own license:"
-    # (the link as the pinned Longshot's scripts/ngx_sdk.py names it, so a pin that moves NVIDIA's commit moves it too)
-    ngx_commit=$(sed -n 's/^COMMIT *= *"\([0-9a-f]\{40\}\)".*/\1/p' "$SRC/scripts/ngx_sdk.py" 2>/dev/null | head -n 1 || true)
+    # (the link at the commit the pinned Longshot fetches NVIDIA's SDK from, so a pin that moves it moves the link too:
+    # scripts/fetch.py's DLSS_COMMIT since Longshot v3.2.0, which removed scripts/ngx_sdk.py; its COMMIT before that.
+    # As kit-paths.ps1's Get-KitVendorCommit.)
+    ngx_commit=$(sed -n 's/^DLSS_COMMIT *= *"\([0-9a-f]\{40\}\)".*/\1/p' "$SRC/scripts/fetch.py" 2>/dev/null | head -n 1 || true)
+    [[ -n $ngx_commit ]] || ngx_commit=$(sed -n 's/^COMMIT *= *"\([0-9a-f]\{40\}\)".*/\1/p' "$SRC/scripts/ngx_sdk.py" 2>/dev/null | head -n 1 || true)
     say "  https://github.com/NVIDIA/DLSS/blob/${ngx_commit:-main}/LICENSE.txt (the build prints NVIDIA's notice too)."
     say "  The game folder then holds NVIDIA's files: never share it, and never post builds made with them."
     read -r -p "  Accept NVIDIA's license and build with DLSS? (y/n) " answer || answer=''
