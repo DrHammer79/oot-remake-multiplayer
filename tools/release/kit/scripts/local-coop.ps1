@@ -36,7 +36,7 @@ $script:KitLocalKeys = @('LICHII_COOP_PAD', 'LICHII_COOP_KEYBOARD', 'LICHII_COOP
 # Every variable a game of the session starts with (Set-KitLocalEnvironment), put back after the starts.
 $script:KitLocalRunKeys = $script:KitLocalKeys + @('OOT_COOP_LOCAL_HOST', 'HOS_WINDOW_NOACTIVATE', 'HOS_FULLSCREEN', 'HOS_FPS_MAX',
     'HOS_ASPECT', 'HOS_OUTPUT_RES', 'HOS_WINDOW_SIZE', 'HOS_FOV_DEFAULT', 'LONGSHOT_SET', 'HOS_COOP_WINDOW_RECT',
-    'HOS_COOP_WINDOW_STATE', 'LICHII_COOP_VOICE', 'RX_VK_TEST_VRAM_MB')
+    'HOS_COOP_WINDOW_STATE', 'LICHII_COOP_VOICE', 'LICHII_COOP_MUSIC', 'RX_VK_TEST_VRAM_MB')
 # LICHII_COOP_VOICE as this script found it (design-voice-linux P2): game 1 (and a split-screen game) keeps it, games
 # 2..N start with off (voice only in game 1: this PC's one microphone, a remote voice heard once).
 $script:KitLocalVoiceAtLoad = $env:LICHII_COOP_VOICE
@@ -1688,6 +1688,8 @@ function Set-KitLocalEnvironment([int]$Player, [int]$Port, [string]$Password, [i
     } else {
         $env:HOS_WINDOW_NOACTIVATE = '1'          # (opens behind: the focus stays where it is)
         $env:LICHII_COOP_VOICE = 'off'            # (this run only: game 1 has the voice; the kit's file stays as it is)
+        $env:LICHII_COOP_MUSIC = 'off'            # (this run only: game 1 plays the music, every game its sound effects;
+                                                  #  patch-v4 0064, design-local-coop-music-0144)
     }
 }
 
