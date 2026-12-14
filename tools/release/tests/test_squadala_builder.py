@@ -211,6 +211,140 @@ class Manifest(unittest.TestCase):
                                   os.path.join(d, "m.json")]), 1)
 
 
+class PriorDeltas(unittest.TestCase):
+    """Row bs-14: deltas from the last 2 released Squadala programs (prior + manifest --extra-bases)."""
+    REPO_NAME = "daurosk/oot-remake-multiplayer"
+
+    def tmp(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        return d
+
+    def test_published_takes_the_last_releases_only(self):
+        rel = [{"tag_name": "v0.14.1"}, {"tag_name": "v0.14.3"}, {"tag_name": "v0.14.2"},
+               {"tag_name": "v0.14.4-rc1"}, {"tag_name": "builders-0.14.3"}, {"tag_name": "v0.15.0", "draft": True},
+               {"tag_name": "v0.14.9", "prerelease": True}, {"tag_name": "v0.14.10"}]
+        self.assertEqual(sb.published(rel, "", 2), ["0.14.10", "0.14.3"], "by version, not by list order or text")
+        self.assertEqual(sb.published(rel, "0.14.10", 2), ["0.14.3", "0.14.2"], "never the version being built")
+        self.assertEqual(sb.published(rel, "", 0), [], "--last 0: none (the undo switch)")
+
+    def lists(self, d, versions, bad=()):
+        """A fake GitHub: the release list, each release's squadala-builders.json and full program."""
+        files = sb.GITHUB_FILES % self.REPO_NAME
+        served, data = {}, {}
+        for v in versions:
+            name = sb.full_name(v, "windows-x64")
+            body = ("program " + v).encode()
+            data[name] = body
+            served[files + "builders-%s/squadala-builders.json" % v] = {
+                "v": 1, "version": v, "url": files + "builders-%s/" % v,
+                "platforms": {"windows-x64": {"full": {"name": name, "size": len(body),
+                                                       "sha256": hashlib.sha256(body).hexdigest()}}}}
+        for v in bad:
+            served[files + "builders-%s/squadala-builders.json" % v] = {"v": 1, "version": "other"}
+        served[sb.GITHUB_RELEASES_API % self.REPO_NAME] = [{"tag_name": "v" + v} for v in list(versions) + list(bad)]
+
+        def fetch_json(url, token=""):
+            if url not in served:
+                raise OSError("404 " + url)
+            return served[url]
+
+        def download(urls, out, sha256):
+            name = urls[0].rsplit("/", 1)[1]
+            with open(out, "wb") as f:
+                f.write(data[name])
+            if sb.sha256_file(out) != sha256:
+                raise sb.Fail("sha")
+            return urls[0]
+        old = (sb.fetch_json, sb.download)
+        sb.fetch_json, sb.download = fetch_json, download
+        self.addCleanup(setattr, sb, "fetch_json", old[0])
+        self.addCleanup(setattr, sb, "download", old[1])
+        return data
+
+    def test_prior_fetches_the_last_two_programs(self):
+        d = self.tmp()
+        data = self.lists(d, ["0.14.1", "0.14.2", "0.14.3"], bad=["0.14.9"])
+        out = os.path.join(d, "prior")
+        self.assertEqual(sb.main(["prior", "--repo", self.REPO_NAME, "--platform", "windows-x64", "--last", "2",
+                                  "--not-version", "0.14.4", "--out", out]), 0)
+        with open(os.path.join(out, "prior.txt"), encoding="utf-8") as f:
+            lines = f.read().splitlines()
+        # (0.14.9's list is for another version: skipped with a warning, never a failed build)
+        self.assertEqual([l.split()[1] for l in lines], ["squadala-0.14.3"])
+        lines_all = sb.extra_bases(os.path.join(out, "prior.txt"), "windows-x64")
+        self.assertEqual(lines_all[0][2], hashlib.sha256(data[sb.full_name("0.14.3", "windows-x64")]).hexdigest())
+        self.assertTrue(os.path.isfile(os.path.join(out, sb.full_name("0.14.3", "windows-x64"))))
+
+    def test_prior_without_network_lists_nothing(self):
+        d = self.tmp()
+        self.lists(d, [])
+        old = sb.fetch_json
+        sb.fetch_json = lambda url, token="": (_ for _ in ()).throw(OSError("offline"))
+        self.addCleanup(setattr, sb, "fetch_json", old)
+        out = os.path.join(d, "prior")
+        self.assertEqual(sb.main(["prior", "--repo", self.REPO_NAME, "--platform", "linux-x64", "--out", out]), 0)
+        with open(os.path.join(out, "prior.txt"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "")
+
+    def test_prior_refuses_a_list_pointing_elsewhere(self):
+        d = self.tmp()
+        self.lists(d, ["0.14.3"])
+        url = sb.GITHUB_FILES % self.REPO_NAME + "builders-0.14.3/squadala-builders.json"
+        listed = sb.fetch_json(url)
+        listed["url"] = "https://example.invalid/"
+        with self.assertRaises(sb.Fail):
+            sb.prior_full(self.REPO_NAME, "0.14.3", "windows-x64")
+
+    def test_manifest_lists_the_prior_deltas(self):
+        d = self.tmp()
+        pin = os.path.join(d, "PIN-v4")
+        with open(pin, "w", encoding="utf-8") as f:
+            f.write("tag=v4.1.0\nbases=windows-x64/v4.1.0/%s\n" % SHA_A)
+        full = os.path.join(d, sb.full_name("0.14.4", "windows-x64"))
+        with open(full, "wb") as f:
+            f.write(b"full program")
+        full_sha = hashlib.sha256(b"full program").hexdigest()
+        for tag in ("v4.1.0", "squadala-0.14.3"):
+            with open(os.path.join(d, sb.delta_name("0.14.4", "windows-x64", tag)), "wb") as f:
+                f.write(b"delta " + tag.encode())
+        prior = os.path.join(d, "prior.txt")
+        with open(prior, "w", encoding="utf-8") as f:
+            f.write("windows-x64 squadala-0.14.3 %s a.exe\n" % SHA_B)
+            f.write("windows-x64 squadala-0.14.2 %s b.exe\n" % ("c" * 64))   # (no delta file: left out)
+            f.write("windows-x64 squadala-0.14.1 %s c.exe\n" % full_sha)     # (the same program: no delta)
+            f.write("linux-x64 squadala-0.14.3 %s d\n" % ("d" * 64))          # (another platform)
+        out = os.path.join(d, "m.json")
+        args = ["manifest", "--pin", pin, "--version", "0.14.4", "--platform", "windows-x64", "--full", full,
+                "--deltas", d, "--release-url", "https://x", "--out", out]
+        self.assertEqual(sb.main(args + ["--extra-bases", prior]), 0)
+        with open(out, encoding="utf-8") as f:
+            deltas = json.load(f)["platforms"]["windows-x64"]["deltas"]
+        self.assertEqual(sorted(deltas), sorted([SHA_A, SHA_B]))
+        self.assertEqual(deltas[SHA_B]["base"], "squadala-0.14.3")
+        self.assertEqual(deltas[SHA_B]["name"], "squadala-builder-0.14.4-windows-x64-from-squadala-0.14.3.zst")
+        # without --extra-bases (SQ_PRIOR_RELEASES=0, the undo): today's list
+        self.assertEqual(sb.main(args), 0)
+        with open(out, encoding="utf-8") as f:
+            self.assertEqual(list(json.load(f)["platforms"]["windows-x64"]["deltas"]), [SHA_A])
+
+    def test_bad_extra_base_line_refused(self):
+        d = self.tmp()
+        p = os.path.join(d, "prior.txt")
+        for line in ("windows-x64 v4.1.0 %s a.exe" % SHA_A, "windows-x64 squadala-1 %s ../a.exe" % SHA_A,
+                     "windows-x64 squadala-1 nothex a.exe", "mac squadala-1 %s a" % SHA_A):
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(line + "\n")
+            with self.assertRaises(sb.Fail, msg=line):
+                sb.extra_bases(p, "windows-x64")
+
+    def test_workflow_has_the_undo_switch(self):
+        with open(os.path.join(REPO, ".github", "workflows", "squadala-builder.yml"), encoding="utf-8") as fh:
+            wf = fh.read()
+        self.assertIn('SQ_PRIOR_RELEASES: "2"', wf)
+        self.assertIn('--extra-bases "$W/prior/prior.txt"', wf)
+
+
 @unittest.skipUnless(shutil.which("zstd"), "no zstd program on the PATH")
 class Delta(unittest.TestCase):
     def test_round_trip_and_wrong_sha(self):

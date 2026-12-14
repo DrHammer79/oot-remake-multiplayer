@@ -9,6 +9,9 @@
 #   - on Windows: the kit's own zstd.exe (PIN-v4's zstd-windows-x64) and scripts/longshot-delta.ps1 turn the real stock
 #     program, made windowed as Longshot's fetch installs it, into ours (tools/release/tests/longshot_delta_test.ps1);
 #   - on Linux: the Linux kit's own fetch (scripts/longshot-install.sh) turns the real stock program into ours;
+#   - (row bs-14) the delta from each of the last SQ_PRIOR_RELEASES published Squadala programs (base squadala-<version>,
+#     tools/release/squadala_builder.py prior), so a player updating Squadala downloads only what changed; best effort:
+#     a release it cannot read gives no delta, never a red build. UNDO: SQ_PRIOR_RELEASES "0" (today's list);
 #   - on a v* tag: the files uploaded to the release builders-<version> (a prerelease, never latest, made here when the
 #     coordinator's publish has not made it; the v* release itself holds only the kits), only when that release has none: the kits carry the list of the files published with it, and a second build's
 #     bytes need not be the same, so a release's file is never replaced (a set that does not match its list fails).
@@ -48,6 +51,10 @@ on:
 
 permissions:
   contents: read
+
+env:
+  # (row bs-14) deltas from the last N published Squadala programs; "0" = none (the undo switch)
+  SQ_PRIOR_RELEASES: "2"
 
 concurrency:
   group: squadala-builder-${{ github.ref }}
@@ -402,15 +409,32 @@ jobs:
           echo "FULL=$W/out/$full" >> "$GITHUB_ENV"
 
       - name: Deltas, manifest, sizes (N1)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
           python3 -I tools/release/squadala_builder.py bases --pin hookshot/PIN-v4 --platform "$PLATFORM" | while read -r p tag sha file; do
             python3 -I tools/release/squadala_builder.py delta --base "$W/bases/$file" --full "$FULL" \
               --out "$W/out/squadala-builder-$SQ_VERSION-$PLATFORM-from-$tag.zst"
           done
+          # (bs-14) the last SQ_PRIOR_RELEASES Squadala programs: a delta from each (best effort, never red)
+          mkdir -p "$W/prior" && : > "$W/prior/prior.txt"
+          if [ "$SQ_PRIOR_RELEASES" -gt 0 ]; then
+            python3 -I tools/release/squadala_builder.py prior --repo "$GITHUB_REPOSITORY" --platform "$PLATFORM" \
+              --last "$SQ_PRIOR_RELEASES" --not-version "$SQ_VERSION" --out "$W/prior" ||
+              { echo "::warning::prior failed: no deltas from earlier Squadala programs"; : > "$W/prior/prior.txt"; }
+          fi
+          full_sha=$(sha256sum "$FULL" | cut -d' ' -f1)
+          while read -r p tag sha file; do
+            [ "$sha" != "$full_sha" ] || { echo "$tag: the same program, no delta"; continue; }
+            python3 -I tools/release/squadala_builder.py delta --base "$W/prior/$file" --full "$FULL" \
+              --out "$W/out/squadala-builder-$SQ_VERSION-$PLATFORM-from-$tag.zst" < /dev/null ||
+              { echo "::warning::no delta from $tag"; rm -f "$W/out/squadala-builder-$SQ_VERSION-$PLATFORM-from-$tag.zst"; }
+          done < "$W/prior/prior.txt"
           python3 -I tools/release/squadala_builder.py manifest --pin hookshot/PIN-v4 --version "$SQ_VERSION" \
             --platform "$PLATFORM" --full "$FULL" --deltas "$W/out" --release-url "$SQ_RELEASE_URL" \
-            --out "$W/out/squadala-builders.json" --squadala-ui "$(python3 -I tools/squadala_ui_mod.py --stamp)" --train "$TRAIN"
+            --out "$W/out/squadala-builders.json" --squadala-ui "$(python3 -I tools/squadala_ui_mod.py --stamp)" --train "$TRAIN" \
+            --extra-bases "$W/prior/prior.txt"
           cat "$W/out/squadala-builders.json"
           ls -l "$STOCK" "$W/out"
           { echo "### Squadala builder $SQ_VERSION ($PLATFORM)"; echo '```'; ls -l "$STOCK" "$W/out"; tail -3 "$W/sources.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
@@ -426,6 +450,14 @@ jobs:
           OOT_COOP_FETCH_LOCAL=1 squadala_fetch_builder "$W/local-builders.json" "$W/kit-made" "$STOCK" "$base_sha"
           echo "made $SQUADALA_PROGRAM by $SQUADALA_VIA"
           [ "$SQUADALA_VIA" = delta ]
+          # (bs-14) each earlier Squadala program the list has a delta from, as the kit finds it in its version folder
+          while read -r p tag sha file; do
+            grep -q "\"$sha\"" "$W/local-builders.json" || { echo "$tag: no delta listed"; continue; }
+            rm -rf "$W/kit-prior" && mkdir -p "$W/kit-prior" && cp "$W/prior/$file" "$W/kit-prior/Longshot"
+            OOT_COOP_FETCH_LOCAL=1 squadala_fetch_builder "$W/local-builders.json" "$W/kit-prior" < /dev/null
+            echo "$tag: made $SQUADALA_PROGRAM by $SQUADALA_VIA"
+            [ "$SQUADALA_VIA" = delta ]
+          done < "$W/prior/prior.txt"
 
       # (dev, main and integrate-* only, after a good build, each cache once per key; the target folders without cargo's
       # incremental files. integrate-* is today's integration branch: a cache saved there is read by later runs on it)
@@ -482,6 +514,8 @@ jobs:
           path: files
       - name: The kit's zstd.exe and the stock release
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
           $z = (python -I tools/release/squadala_builder.py zstd-pin --pin hookshot/PIN-v4 --platform windows-x64).Split(' ')
@@ -491,12 +525,20 @@ jobs:
           "ZSTD=$((Resolve-Path (Join-Path zstd $z[2])).Path)" >> $env:GITHUB_ENV
           python -I tools/release/squadala_builder.py fetch-base --pin hookshot/PIN-v4 --platform windows-x64 --out bases
           if ($LASTEXITCODE) { throw 'fetch-base failed' }
+          # (bs-14) the earlier Squadala programs, as the build took them (best effort: none = those checks are skipped)
+          New-Item -ItemType Directory -Force -Path prior | Out-Null
+          Set-Content -LiteralPath prior/prior.txt -Value '' -NoNewline
+          if ([int]$env:SQ_PRIOR_RELEASES -gt 0) {
+            $v = (Get-Content -LiteralPath files/squadala-builders.json -Raw | ConvertFrom-Json).version
+            python -I tools/release/squadala_builder.py prior --repo $env:GITHUB_REPOSITORY --platform windows-x64 --last $env:SQ_PRIOR_RELEASES --not-version $v --out prior
+            if ($LASTEXITCODE) { Write-Host '::warning::prior failed: the earlier-program checks are skipped'; $global:LASTEXITCODE = 0 }
+          }
       - name: Stock program (made windowed) -> ours by the delta, with the kit's zstd and longshot-delta.ps1
         shell: powershell
         run: |
           $stock = (Get-ChildItem bases -Filter 'longshot-builder-*-windows-x64.exe' | Select-Object -First 1).FullName
           powershell -NoProfile -ExecutionPolicy Bypass -File tools\release\tests\longshot_delta_test.ps1 -Zstd $env:ZSTD `
-            -Stock $stock -Manifest files\squadala-builders.json -Files files
+            -Stock $stock -Manifest files\squadala-builders.json -Files files -Prior prior
           if ($LASTEXITCODE) { exit 1 }
 
   manifest:
