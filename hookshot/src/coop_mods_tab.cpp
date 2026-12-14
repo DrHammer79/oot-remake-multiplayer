@@ -1120,6 +1120,29 @@ void Tab::AskPaste(const Line& l) {
     paste_for_ = mod_ + "\n" + l.name;
 }
 
+void Tab::Copied(bool ok) {
+    Say(ok ? "Copied the settings string: paste it on OOTRR's website or send it to a friend."
+           : "The settings string could not be copied: the clipboard is busy. Try again.");
+}
+
+void Tab::OpenMod(const std::string& id) {
+    if (src_.loader == nullptr || id.empty()) return;
+    editor_.Close();
+    editor_was_open_ = false;
+    DropPending();
+    asking_ = false;
+    typing_ = false;
+    typed_.clear();
+    if (mod_ != id) {
+        if (mod_.empty()) list_selected_ = selected_;
+        mod_ = id;
+        about_page_ = 0;
+        selected_ = 0;
+        picked_known_ = false;
+    }
+    Clamp();
+}
+
 bool Tab::TakePasteRequest() {
     return std::exchange(paste_wanted_, false);
 }

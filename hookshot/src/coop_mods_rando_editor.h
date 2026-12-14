@@ -51,7 +51,7 @@ public:
         std::function<bool(const std::string& key, const std::string& value, std::string* problem)> set;
     };
     enum class Act { kNote, kHeading, kPage, kApply, kReset, kFrom, kSetting, kMulti, kPick, kList, kSearch, kAdd,
-                     kRemove, kAbout, kYes, kNo, kStay };
+                     kRemove, kAbout, kYes, kNo, kStay, kCopy };
     struct Line {
         CoopPauseMenu::Row row;
         Act act = Act::kNote;
@@ -81,6 +81,9 @@ public:
     // After a press that changed the screen: the line to put the cursor on ("" the first), taken once.
     std::optional<std::string> TakeFocus() { return std::exchange(focus_, std::nullopt); }
     bool busy() const { return wait_ != Wait::kNone; }
+    // Copy settings string (phase 5): the string to put on the clipboard, once it is known (the one in use, or
+    // OOTRR's for the draft a moment later); taken once by the module (CoopModsTab::TakeCopyRequest).
+    std::optional<std::string> TakeCopy() { return std::exchange(copy_, std::nullopt); }
 
     // The Customize settings row's value for a set of decoded values: "Default", a preset's name or "N changed".
     static std::string ShortSummary(const CoopRandoSchema::Schema& schema, const CoopRandoSchema::Values& values);
@@ -91,7 +94,10 @@ public:
 
 private:
     enum class Screen { kTop, kPage, kMulti, kList, kAbout, kAsk };
-    enum class Wait { kNone, kSchema, kRead, kApply };
+    enum class Wait { kNone, kSchema, kRead, kApply, kCopy };
+    bool Encoding() const { return wait_ == Wait::kApply || wait_ == Wait::kCopy; }
+    void Copy();
+    std::optional<std::string> copy_;
     struct From {
         std::string id, label;
         bool live = false;  // offered and its values known

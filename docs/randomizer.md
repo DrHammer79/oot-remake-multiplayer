@@ -30,7 +30,10 @@ The randomizer is **off** until the host turns it on. Each game builds the seed 
      - **B** goes back a page; on the first page with changes it asks first (Stay, Apply, Drop the changes). Leaving the tab or closing the menu drops what was not applied.
      - **Starting items**, **Starting songs** and **Character hints** are a page of switches; **Excluded locations** has a search (A: type part of a name; up to 60 matches, A adds one; A on an excluded one takes it off; at most 500).
      - The **Settings** row reads **Custom** while a string is set; Left / Right shows the saved preset again and A on it goes back to it.
-     - As a guest the pages show the host's settings, read only. Custom settings are OOTRR's: some are untested in co-op.
+     - **Copy settings string** (last on the first page) puts the settings on show on the clipboard as OOTRR's string, to paste on OOTRR's website or send to a friend: the string in use as it is, or OOTRR's for changes not yet applied. It writes nothing.
+     - As a guest the pages show the host's settings, read only (Copy settings string too). Custom settings are OOTRR's: some are untested in co-op.
+     - The Multiplayer tab's **Host a game** page has a **Randomizer settings** row: it opens the Mods tab on the randomizer's page (L / R to it).
+     - A guest joining from the title whose seed is not the host's sees the host's settings in words on the question ("Custom (3 changed)" or the preset's name); off the title a **View settings** row lists each setting the host changed.
 4. The chat says "Randomizer on: keep the game open until this chat says the seed is ready ...". **Keep the game open** for about a minute.
 5. The chat says "Randomizer seed X is ready: RESET the game now (Mods tab: Reset game, or Gameplay: Restart) and start a NEW save". Press **Reset game** twice (the last row of the Mods tab) or the Gameplay tab's Restart: the game closes, Start Squadala runs by itself (it builds what changed) and the game comes back at the title. Closing the game and starting Start Squadala yourself does the same.
 6. Host the session (Multiplayer tab), then start a **New Game**. An old save plays on, but its chests are not this seed's.

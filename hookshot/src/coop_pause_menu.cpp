@@ -979,6 +979,10 @@ std::vector<Menu::Line> Menu::Lines() const {
             out.push_back({Toggle("Approve joins", options_.approve_joins), Act::kApproveJoins,
                            "On: you let in each player who asks to join (Let in or Refuse on Your game)."});
             out.push_back({PageRow("Game rules", ""), Act::kOpenRules, kNextHostRules});
+            if (rando_shortcut_ && !title_) {   // (design-rando-settings-menu-0143 phase 5, Q4: the seed's home is the Mods tab)
+                out.push_back({PageRow("Randomizer settings", "Mods tab"), Act::kOpenRando,
+                               "The randomizer's seed and settings for your game: the Mods tab, OoT Remake Randomizer."});
+            }
         }
         break;
     }
@@ -2560,6 +2564,7 @@ void Menu::Decide(Act act) {
     case Act::kOpenSetHosting: Go(Page::kSetHosting); break;
     case Act::kOpenSetGame: Go(Page::kSetGame); break;
     case Act::kOpenLobby: request_ = Request{Request::Kind::kOpenLobby, {}}; break;
+    case Act::kOpenRando: request_ = Request{Request::Kind::kOpenRando, {}}; break;
     case Act::kOpenLetIn: request_ = Request{Request::Kind::kOpenLobby, "let-in"}; break;   // (the Lobby's Let in page)
     case Act::kOpenWhoCanJoin: Go(Page::kWhoCanJoin); break;
     case Act::kOpenDownButNotOut: Go(Page::kDownButNotOut); break;

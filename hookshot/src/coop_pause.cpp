@@ -1767,6 +1767,12 @@ void Act(const Request& r) {
         // (row 620: the note only when the ask was taken; otherwise the chat says why, with no claim it was asked)
         if (CoopSave::RequestResync()) g_menu.SetNote({"Asked the host for their save again."});
         break;
+    case Request::Kind::kOpenRando:   // design-rando-settings-menu-0143 phase 5 (Q4): the Mods tab, the randomizer's page
+        // (no jump between tabs from here: the design's fallback. The Mods tab is put on the randomizer's page, so R
+        // lands there, and the note says where)
+        CoopModsTab::OpenRandomizer();
+        g_menu.SetNote({"Randomizer settings: the Mods tab (R), OoT Remake Randomizer."});
+        break;
     case Request::Kind::kUnstuck:   // design-unstuck-row-0143: the hook's /unstuck; it moves Link once the menu is closed
         if (CoopHook::SendChat("/unstuck")) g_menu.SetNote({"Unstuck: close the menu."});
         break;
@@ -1809,6 +1815,7 @@ void ShowTab() {
     // g_mutex, row 236; live only when none was)
     const Opening o = g_opening != nullptr ? *g_opening : GatherOpening();
     OpenRows(o);
+    g_menu.SetRandoShortcut(CoopModsTab::Available() && CoopModsRuntime::Rando() != nullptr);   // (phase 5, Q4)
     const auto last = CoopTitleMenu::IniGet(o.coop, "last_invite");
     g_menu.SetRejoin(CoopTitleMenu::IniGet(o.coop, "last_host").value_or(""), last.value_or(""));
     RefreshSession(true);
@@ -2585,6 +2592,13 @@ static void ModsPaste(bool into_typing) {
     PasteThen([into_typing](std::optional<std::string> clip) { CoopModsTab::Paste(clip, into_typing); });
 }
 
+// design-rando-settings-menu-0143 phase 5: Customize settings' Copy settings string onto the clipboard (CopyThen: its
+// thread), the tab told how it went. As ModsPaste: under g_mutex, the tab's own lock taken inside.
+static void ModsCopy(const std::string& text) {
+    MenuLock lock(__func__);
+    CopyThen(text, [](bool ok) { CoopModsTab::Copied(ok); });
+}
+
 // Hookshot's menu, on the game's main thread (Tick): the presses its present's thread queued, carried out, and each
 // tab's page published while it shows (and once after a press). Not under g_mutex: the Lobby tab's presses take it
 // (JoinRoomNow) and its reads take the network lock; the Multiplayer tab's part takes it, the Mods paste too.
@@ -2657,6 +2671,9 @@ static void MenuStep() {
                 ModsPaste(false);
             }
         }
+        // (design-rando-settings-menu-0143 phase 5: Customize settings' Copy settings string, at once or once OOTRR
+        // made the draft's string)
+        if (std::optional<std::string> text = CoopModsTab::TakeCopyRequest()) ModsCopy(*text);
         if (g_tab_shown[kModsTab] || !events.empty()) {
             CoopPauseMenu::View view;
             bool on_mod_page = false;
