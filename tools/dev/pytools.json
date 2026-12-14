@@ -182,6 +182,7 @@
   {"name": "Puppet pack command lines [tools/puppet_pack/msbt.py --help]", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/msbt.py", "--help"], "env": {"PYTHONPATH": "tools"}, "cost": 0.6},
   {"name": "Puppet pack command lines [tools/game_scan/vtables.py --help]", "area": "game_scan", "run": ["python", "tools/game_scan/vtables.py", "--help"], "env": {"PYTHONPATH": "tools"}, "cost": 0.8},
   {"name": "Puppet pack command lines [tools/game_scan/callers.py --help]", "area": "game_scan", "run": ["python", "tools/game_scan/callers.py", "--help"], "env": {"PYTHONPATH": "tools"}, "cost": 0.7},
-  {"name": "pytools list covers every python-tools step of build.yml (dev-speed-3)", "area": "dev", "run": ["python", "tools/dev/tests/pytools_selftest.py", "-v"], "cost": 1.8}
+  {"name": "pytools list covers every python-tools step of build.yml (dev-speed-3)", "area": "dev", "run": ["python", "tools/dev/tests/pytools_selftest.py", "-v"], "cost": 1.8},
+  {"name": "pytools result cache by read files (bs-2)", "area": "dev", "run": ["python", "tools/dev/tests/pytools_cache_test.py", "-v"], "cache": false, "cost": 10.0}
  ]
 }
