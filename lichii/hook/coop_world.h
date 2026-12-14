@@ -597,6 +597,7 @@ public:
     static constexpr float kAtBlockM = 2.0f;                  // push diagnostics: our Link this near a block
     static constexpr std::uint64_t kAtBlockNoteUs = 10'000'000;
     static constexpr std::uint64_t kBehindUs = 100'000;      // copies show the mover this late
+    static constexpr float kSeedNearM = 2.0f;  // a new run of moves starts from our copy this near its first move
     static constexpr std::size_t kKeepSamples = 24;  // row 392: > the longest show delay (static_assert in .cpp)
     static constexpr float kSignReachM = 1.5f;  // a swing this near a sign (level) is sent
     static constexpr float kSignHighM = 2.5f;   // and no more than this above or below its foot
@@ -827,6 +828,7 @@ private:
         std::uint64_t newest_move_us = 0;
         std::uint8_t newest_mover = 0;
         std::optional<std::uint64_t> place_after_us;
+        bool seed = false;  // fix-box-sync-0144: a new run of moves: our copy's place goes first (WorldSync::Move)
     };
     struct Object {
         std::uint64_t address = 0;
