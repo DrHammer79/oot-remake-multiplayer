@@ -22,6 +22,26 @@ inline constexpr const char* kText =
     "No puppet pack: other players show as names only. Close the game and run start-squadala.sh again.";
 #endif
 
+// design-no-pack-visible-players-0143: other players show as the game's own pause-menu Link (the stand-in), said once
+// when the first stand-in is made. kText (names only) is then said only when even the stand-in cannot be made.
+#ifdef _WIN32
+inline constexpr const char* kTextStandIn =
+    "No puppet pack: other players show as a plain Link, without their look, items or moves. Close the game and run "
+    "Start Squadala.bat again.";
+#else
+inline constexpr const char* kTextStandIn =
+    "No puppet pack: other players show as a plain Link, without their look, items or moves. Close the game and run "
+    "start-squadala.sh again.";
+#endif
+
+// The players' Director's stand-in state (CoopPuppet::Director::StandInNotice). The default is the switch 0 case
+// (LICHII_COOP_STANDIN=0: names only, today's one line).
+struct Bodies {
+    bool made = false;        // a stand-in was made in this run
+    bool names_only = false;  // an age's stand-in failed too (rung 4)
+    bool off = true;          // no stand-ins (the test switch 0)
+};
+
 // The once-per-run decision, apart for the tests.
 class Once {
 public:
@@ -47,6 +67,15 @@ inline std::atomic<int>& State() {  // 0 off, 1 on with a pack, 2 on without one
 inline Once& TheOnce() {
     static Once o;
     return o;
+}
+inline std::atomic<bool>& StandInSaid() {
+    static std::atomic<bool> s{false};
+    return s;
+}
+// Tests only: a new run (the once-per-run lines unsaid).
+inline void ResetForTests() {
+    TheOnce() = Once{};
+    StandInSaid().store(false);
 }
 }  // namespace detail
 
@@ -86,16 +115,25 @@ inline bool DirectOn() { return detail::DirectOn().load(std::memory_order_relaxe
 inline constexpr const char* kDirectHint =
     "Not started with Start Squadala: close the game and start the kit with Start Squadala.";
 
-// Present thread, once per frame: the line to add to the chat, or nothing.
-inline std::vector<std::string> TakeLines(bool others) {
+// Present thread, once per frame: the lines to add to the chat, or nothing. At most two pack lines in a run: the
+// stand-in line when the first stand-in is made (with a pack too: one the game will not use, rule (b)), and the
+// names-only line only after a stand-in failed (or, with the stand-in switched off, today's rule).
+inline std::vector<std::string> TakeLines(bool others, const Bodies& bodies = {}) {
     if (detail::DirectOn().load(std::memory_order_relaxed) && !detail::DirectSaid().exchange(true)) {
         return {kDirectText};
     }
     const int s = detail::State().load(std::memory_order_relaxed);
-    if (s == 0 || !detail::TheOnce().Due(s == 1, others)) {
+    if (s == 0 || !others) {
         return {};
     }
-    return {kText};
+    if (bodies.off) {
+        if (!detail::TheOnce().Due(s == 1, others)) return {};
+        return {kText};
+    }
+    std::vector<std::string> lines;
+    if (bodies.made && !detail::StandInSaid().exchange(true)) lines.emplace_back(kTextStandIn);
+    if (bodies.names_only && detail::TheOnce().Due(false, others)) lines.emplace_back(kText);
+    return lines;
 }
 
 }  // namespace CoopPackNotice

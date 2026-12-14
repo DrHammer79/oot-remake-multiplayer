@@ -788,6 +788,13 @@ private:
     std::uint16_t flags_ = 0;
     bool learnt_ = false;
     bool crawling_ = false;      // our Crawl was taken (until up, an event or a pass verb)
+    // fix-dbno-world-check-no-work-0144: want_.actor read at this frame's start with no component table or no player
+    // work ([actor+0x270], its +0x358: a Link torn down or remade by a scene load, the title, Character Select's
+    // Customize screen, a save load). No guest call of ours is made that frame; the down's holds on it end
+    // (EndGoneLink). gone_actor_: the last such actor noted (one line per actor).
+    bool link_gone_ = false;
+    std::uint64_t gone_actor_ = 0;
+    void EndGoneLink(CoopPuppet::Guest& guest, std::uint64_t main_base);  // (the lock is held)
     // The caller's (calc thread).
     bool was_lying_ = false;
     std::int32_t asked_verb_ = 0;  // the verb of the action ask in flight (the log)

@@ -75,6 +75,7 @@
 #include "coop_counters.h"
 #include "coop_world.h"
 #include "coop_difficulty.h"
+#include "coop_rogue_director.h"   // design-rogue-hordes P1: RunOn (the kill gate's rule rogue)
 #include "coop_rogue_effects_game.h"
 #include "coop_actor_events.h"
 #include "coop_boss_native.h"
@@ -99,6 +100,7 @@
 #include "coop_hv_side_game.h"
 #include "coop_hv_spirit_game.h"
 #include "coop_rogue_module.h"
+#include "coop_rogue_pick_ui.h"
 #include "coop_horse_hit.h"
 #include "coop_pvp_stun_game.h"
 #include "coop_enemy_forms_game.h"
@@ -1214,6 +1216,16 @@ void NativeTags(void* ctx) {
             labels.labels = std::move(after.labels);
             labels.gone.insert(labels.gone.end(), after.gone.begin(), after.gone.end());
         }
+        // (API v6, label_set_actor) Labels over actors: put at their actor's place this step (one walk of the live
+        // actor list), or dropped when the actor is gone. Not during the title or a load (the labels are hidden then).
+        if (have_view) {
+            static CoopModLabels::Follow follow;
+            BridgeGuest guest;
+            for (const auto& l : follow.Step(guest, CoopRuntime::MainBase(), labels.labels)) {
+                CoopModsRuntime::DropLabel(l.mod, l.slot, CoopModLabels::kActorGone, l.serial);
+                labels.gone.push_back({l.mod, l.mod_id, l.slot, CoopModLabels::kActorGone});
+            }
+        }
         // Hidden (not dropped) this step: the title or a load, a menu (the + / - menu, any page), our own event, no
         // fresh camera.
         const char* hide = nullptr;
@@ -1666,6 +1678,8 @@ CoopHostMenu::Menu& HostMenu() {
     return menu;
 }
 
+static void UiHeapLog(bool at_load);   // (defined below: the screens' heap lines; Trial of Courage asks one)
+
 namespace {
 
 // F6 and F7 (CoopDraw::Keys), only while one of this process's windows has
@@ -1691,6 +1705,8 @@ CoopDraw::Keys g_keys;
 // thread asks whether it has the keyboard, the render thread draws it.
 std::mutex g_box_mutex;
 CoopChatBox::Box g_box;
+static_assert(CoopChatBox::kScrollPage == static_cast<int>(CoopChatLog::kRows) - 1,
+              "a chat box page is the box's rows but one");
 // Row 341: after each key or character the box took, whether it is open with text in it goes to the session
 // (CoopHook::SetTyping -> PLAYER_STATUS typing): the others show a typing mark over us. Under g_box_mutex.
 // design-chat-global-private-0143 P3: only while typing to everyone (never for a private line).
@@ -1986,6 +2002,14 @@ public:
         if (g_api == nullptr || g_api->call(ctx_, &k, &x0) == 0) return std::nullopt;
         return x0;
     }
+    std::optional<std::uint64_t> CallWide(std::uint64_t f, const std::array<std::uint64_t, 8>& x) override {
+        HosCoopCall k{};
+        k.function = f;
+        for (std::size_t i = 0; i < x.size(); ++i) k.x[i] = x[i];
+        std::uint64_t x0 = 0;
+        if (g_api == nullptr || g_api->call(ctx_, &k, &x0) == 0) return std::nullopt;
+        return x0;
+    }
     std::uint64_t Main() const override { return CoopRuntime::MainBase(); }
 
 private:
@@ -2018,7 +2042,10 @@ struct Native {
     bool chat_found = false, said_no_chat = false;
     // P4: the open box's scroll place and the read view (H); the box's state last frame (opened: back to the newest).
     CoopChatLog::View chat_view;
-    int chat_box_scroll = 0;   // CoopChatBox scroll() last frame
+    int chat_box_scroll = 0;   // CoopChatBox scroll() last frame (after the write-back: the view's clamped place)
+    struct BoxSaid {   // fix-chat-scroll-0144: the 'chat log:' scroll lines, at most one of each per open of the box
+        bool open = false, scrolled = false, nothing = false;
+    } chat_box_said;
 };
 Native g_native;                             // the game's thread only
 // chat-box-340: the history key (H; LICHII_COOP_HISTORY_KEY: a letter, a digit, F1 to F12 or off, as the chat key):
@@ -2453,9 +2480,20 @@ void NativeStep(void* ctx) {
     PartyStep(game, ctx, now);   // (its own memory: on even when the chat's texts got none)
     {   // row 342 P-MENU: the form swap screen (coop_form_swap_screen.h) shows the open strip; its own memory
         auto& swap = CoopFormSwapScreen::TheScreen();
-        swap.Step(game, CoopEnemyFormsGame::StripView(+[](std::string_view w) { return CoopI18n::Tr(w); },
-                                                      CoopI18n::GameLanguage()));
+        swap.Publish(game, now);   // (fix-form-swap-screen-0144: the banner holds the strip's line only without it)
+        swap.Step(game,
+                  CoopEnemyFormsGame::StripView(+[](std::string_view w) { return CoopI18n::Tr(w); },
+                                                CoopI18n::GameLanguage()),
+                  now);
         for (const auto& l : swap.TakeLines()) LOG_INFO(Core, "coop: {}", l);
+    }
+    if (CoopRoguePickUi::DevOn()) {   // Trial of Courage P0: the pick screen (LICHII_COOP_ROGUE_DEV=1 only)
+        if (CoopRoguePickUi::Step(game, now, CoopRuntime::MainBuildHex(), !CoopSave::SessionLive())) {
+            static CoopOffFrame::Slot rogue_heap_read;   // (made or unloaded: its screen heap line now, off the frame)
+            rogue_heap_read.Start([] { UiHeapLog(false); });
+        }
+        for (const auto& l : CoopRoguePickUi::TheDev().TakeLines()) LOG_INFO(Core, "coop: {}", l);
+        for (auto& n : CoopRoguePickUi::TheDev().TakeNotices()) CoopHook::LocalNotice(std::move(n));
     }
     if (g_native.block == Native::Block::kFailed) return;
     if (g_native.block == Native::Block::kNone) {
@@ -2640,9 +2678,9 @@ void NativeStep(void* ctx) {
             CoopChatHistory::Saw(now);
         }
     }
-    // Up / Down move the box's place (CoopChatBox scroll(): rows back, never below 0, not bounded above); the view
-    // follows its changes, clamped to the rows there (held Up past the oldest: one Down still moves). 0: the newest
-    // (the box opened, a send).
+    // Up / Down, PageUp / PageDown and the wheel move the box's place (CoopChatBox scroll(): rows back, never below 0);
+    // the view follows its changes, clamped to the rows there, and the clamped place is written back below (HoldScroll:
+    // held Up past the oldest, one Down still moves). 0: the newest (the box opened, a send).
     if (log_box) g_native.chat_view.StopRead();   // (T while the read view shows: it does not come back after a send)
     if (!log_box || box_scroll == 0) {
         g_native.chat_view.Newest();
@@ -2650,6 +2688,7 @@ void NativeStep(void* ctx) {
         g_native.chat_view.Scroll(box_scroll - g_native.chat_box_scroll);
     }
     g_native.chat_box_scroll = log_box ? box_scroll : 0;
+    if (!log_box) g_native.chat_box_said = {};
     const bool reading = log_mode && !log_box && g_native.chat_view.Reading(now);
     if (const bool live = log_mode && g_native.chat_in.Live(now); live || typing_row || log_box || reading ||
                                                                           g_native.chat_log.open()) {
@@ -2678,7 +2717,29 @@ void NativeStep(void* ctx) {
             auto planned = CoopChatLog::PlanBox(history, log_box ? g_native.chat_view.back() : 0, log_box);
             rows = std::move(planned.first);
             box = planned.second;
-            if (log_box) g_native.chat_view.Clamp(box.total);
+            if (log_box) {
+                // fix-chat-scroll-0144: the box's place written back to the view's clamped one, so a page or a wheel
+                // past either end leaves no hidden count (one Down after a held Up past the oldest moves one row).
+                g_native.chat_view.Clamp(box.total);
+                const int held = static_cast<int>(g_native.chat_view.back());
+                {
+                    std::lock_guard lock(g_box_mutex);
+                    g_box.HoldScroll(box_scroll, held);
+                }
+                g_native.chat_box_scroll = held;
+                const std::size_t most = box.total > CoopChatLog::kRows ? box.total - CoopChatLog::kRows : 0;
+                auto& told = g_native.chat_box_said;
+                if (!std::exchange(told.open, true)) {
+                    LOG_INFO(Core, "coop: chat log: box open: {} rows, {} shown", box.total,
+                             std::min(box.total, CoopChatLog::kRows));
+                }
+                if (held != 0 && !std::exchange(told.scrolled, true)) {
+                    LOG_INFO(Core, "coop: chat log: scrolled: {} of {} rows back", held, most);
+                }
+                if (box_scroll != 0 && most == 0 && !std::exchange(told.nothing, true)) {
+                    LOG_INFO(Core, "coop: chat log: scroll asked: {} rows fit, nothing to scroll", box.total);
+                }
+            }
         } else if (live) {
             rows = CoopChatLog::Plan(g_native.chat_in.lines(), now, st);
         }
@@ -2878,7 +2939,10 @@ static CoopDraw::Scene BuildScene() {
             +[](std::string_view w) { return CoopI18n::Tr(w); }, CoopI18n::GameLanguage(),
             +[](std::string_view l) { return CoopNativeUi::Width(l) <= CoopNativeUi::kBannerWidth; });
         const bool dbno_wants = s.dbno && hold.Want(*s.dbno, now_ms);
-        switch (CoopNativeUi::PickHeld(dbno_wants, knock, strip.has_value())) {
+        // (fix-form-swap-screen-0144: the swap screen names the slot at the bottom; its old line stays off the top)
+        switch (CoopNativeUi::PickHeld(
+            dbno_wants, knock,
+            CoopNativeUi::StripOnBanner(strip.has_value(), CoopFormSwapScreen::Screen::CanShow()))) {
         case CoopNativeUi::HeldSource::kDbno:
             CoopNativeUi::HoldBanner(
                 pace.Text(*s.dbno, CoopDbnoDraw::BannerLine(*s.dbno, CoopNativeUi::kBannerWidth), now_ms));
@@ -3156,7 +3220,8 @@ bool TypeKey(std::uint32_t vk, bool repeat) {
         if (peer != 0 && (*text)[0] != '/') {
             g_box.Sent(CoopHook::SendWhisper(peer, *text));   // (not sent: the notice says why)
         } else {
-            g_box.Sent(CoopRogueModule::OnChat(*text) || CoopHook::SendTypedChat(*text));   // (not sent: the notice says why)
+            g_box.Sent(CoopRogueModule::OnChat(*text) || CoopRoguePickUi::OnChat(*text) ||
+                       CoopHook::SendTypedChat(*text));   // (not sent: the notice says why)
         }
     }
     return taken;
@@ -3193,6 +3258,12 @@ bool Mouse(float fx, float fy, int event) {
         return false;
     }
     std::lock_guard lock(g_box_mutex);
+    // fix-chat-scroll-0144: the wheel over the open chat box with the chat log on scrolls the session's chat (Solo, a
+    // closed box or the log off: not taken, the host's wheel as before).
+    if ((event == HOS_COOP_MOUSE_WHEEL_UP || event == HOS_COOP_MOUSE_WHEEL_DOWN) && g_box.open() &&
+        g_chat_log_mode.load()) {
+        return g_box.Wheel(event == HOS_COOP_MOUSE_WHEEL_UP ? 1 : -1);
+    }
     if (!g_cheats.open()) {
         return false;
     }
@@ -4256,6 +4327,11 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                          *form_former == 0 ? std::string("our form") : "P" + std::to_string(*form_former) + "'s Foe",
                          *sum, n);
             }
+            if (*form_former == 0) {
+                // fix-torch-slug-glide-stuck-0144 F3: the game answers this 0 with a Repelled on our form; that one is
+                // not run (CoopEnemyFormsGame::OnRequest), the victim's PVP_HURT asks it when it really guarded.
+                CoopEnemyFormsGame::NoteZeroedContact();
+            }
             *sum = 0;
         } else if (withhold_victim != 0) {
             // build-pvp-shield-block-p1: P guards toward us on our screen: no flinch here (the victim judges). The
@@ -4850,6 +4926,7 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             const CoopKillGate::Verdict verdict = CoopKillGate::Decide(CoopKillGate::Facts{
                 .switch_on = CoopEnemyFormsGame::SwitchOn(),
                 .hall = CoopKillGate::IsHall(scene),
+                .rogue = CoopRogueDirector::RunOn(),   // (design-rogue-hordes P1: a run's kills never count)
                 .copy = entry.copy,
                 .credited = entry.credited,
                 .never_hit = CoopKillGate::NeverHit(life_read, taken),
@@ -5822,7 +5899,28 @@ void LocalSetUp(std::uint64_t desc, void* ctx) {
         return (v != nullptr && v[0] >= '2' && v[0] <= '4' && v[1] == 0) ? static_cast<std::uint32_t>(v[0] - '0') : 0u;
     }();
     if (players == 0 || g_api == nullptr || g_api->call == nullptr) return;
-    static void* call_ctx = nullptr;
+    // design-thread-audit U1 (row 462b's pattern): the ctx is this thread's (the lambda below reads it on the thread
+    // that set it), and one set-up at a time: a nested one (from our own game call below) or one on another thread at
+    // the same moment is skipped, never waited for (AtSetUp makes game calls: no waiting lock around them).
+    thread_local void* call_ctx = nullptr;
+    thread_local bool t_in = false;
+    if (t_in) return;
+    static std::mutex turn_mutex;
+    std::unique_lock<std::mutex> turn(turn_mutex, std::try_to_lock);
+    if (!turn.owns_lock()) {
+        static std::atomic<bool> said{false};
+        if (!said.exchange(true)) {
+            LOG_INFO(Core, "coop: local: a scene set-up came on another thread at the same time: skipped");
+        }
+        return;
+    }
+    struct InTurn {
+        InTurn() { t_in = true; }
+        ~InTurn() {
+            t_in = false;
+            call_ctx = nullptr;
+        }
+    } in_turn;
     call_ctx = ctx;
     static CoopLocalLayer::SetUp setup{[] {
         CoopLocalLayer::Game g;
@@ -5987,6 +6085,14 @@ void DressCharacters(void* ctx) {
     static bool own_worn = false;
     // (look-link-cs: and his equipment Hidden, ForModel's custom on Link)
     own_worn = own_worn || own.eyes || own.hair || own.custom != 0;
+    // design-no-pack-visible-players-0143 N3 probe (reads only): the menu's model actors for the stand-in meter's
+    // 'in menu list' (CoopPuppet::NoteMenuActors).
+    // (only while the probe's test switch is on: with it off nothing is read, as before)
+    static const bool standin_probe = CoopStandIn::SwitchFromEnv() == CoopStandIn::Switch::on;
+    if (standin_probe && CoopPauseTab::GameMenuUp()) {
+        const auto menu = CoopPauseTab::MenuActors();
+        CoopPuppet::NoteMenuActors({menu[0].actor, menu[1].actor, menu[2].actor, menu[3].actor});
+    }
     if (own_worn || character != 0) {
         // (the model key: the actor name and the character shown, ModelKey, so another pick or age is looked up anew;
         // `picture`: dressed only on the Customize screen, its rows are the page's)
@@ -6658,9 +6764,13 @@ COOP_HOOKSHOT_EXPORT void hos_coop_game_screen(void* ctx, uint64_t screen) noexc
                 const bool ocarina = menu_state && menu_state->screens_known &&
                                      CoopPauseWorld::OcarinaOpen(menu_state->screens.data(), menu_state->screen_count);
                 const bool menu = (menu_state && menu_state->menu_open) || CoopPauseTab::GameMenuUp();
+                // design-pause-run phase 2: the forms swap strip (row 342 P-MENU) last: it lets nothing go, and in a
+                // session our Link's input is held off under it while the world is free (CoopPauseWorld::FormsInputOff).
+                const bool forms = CoopEnemyFormsGame::StripOpen();
                 return quick     ? CoopPauseWorld::MenuKind::kQuick
                        : ocarina ? CoopPauseWorld::MenuKind::kOcarina
                        : menu    ? CoopPauseWorld::MenuKind::kMenu
+                       : forms   ? CoopPauseWorld::MenuKind::kForms
                                  : CoopPauseWorld::MenuKind::kNone;
             });
             try {
@@ -6867,17 +6977,18 @@ COOP_HOOKSHOT_EXPORT int hos_coop_view(double eye[3], double target[3]) {
             // Row 458 (coop_form_camera.h): a big form's camera, the game's own view stretched back and up, gliding on
             // swap in / out; at rest (no form, a Link-sized one) the game's view untouched. An event: the game's at once.
             const std::uint64_t now = SteadyMs();
-            auto& glide = CoopFormCamera::TheGlide();
-            const auto f = glide.Step(CoopEnemyFormsGame::CameraRadius(), CoopEnemyFormsGame::CameraEvent(), now);
+            // (design-thread-audit U2: one call under the Glide's leaf lock; the log line stays outside it)
+            const auto glide = CoopFormCamera::TheGlide().StepAll(CoopEnemyFormsGame::CameraRadius(),
+                                                                  CoopEnemyFormsGame::CameraEvent(), now);
             CoopFormCamera::Used used;
-            if (CoopFormCamera::Apply(eye, target, f, &used)) {
+            if (CoopFormCamera::Apply(eye, target, glide.factors, &used)) {
                 framed = 1;
             }
-            if (glide.TakeSettled(now)) {
-                const auto to = glide.Target();
+            if (glide.settled) {
+                const auto& to = glide.target;
                 LOG_INFO(Core, "coop: enemy form: form camera: {} radius {:.2f}, factor {:.2f}, height {:.2f}; game "
                                "distance {:.2f} m, used factor {:.2f} height {:.2f}",
-                         CoopEnemyFormsGame::CameraKind(), glide.Radius().value_or(0.0f), to.k, to.h,
+                         CoopEnemyFormsGame::CameraKind(), glide.radius.value_or(0.0f), to.k, to.h,
                          used.game_distance_m, used.k, used.h);
             }
         }
@@ -6943,6 +7054,14 @@ COOP_HOOKSHOT_EXPORT uint64_t hos_coop_pad(uint64_t buttons, int32_t stick[4]) n
                 // Row 342: holding the left stick in opens the forms menu (design-ootrr-buttons); while a form is
                 // on the pad is the form's (coop_enemy_forms_game.h).
                 pad.buttons = CoopHvSpiritGame::OnPad(pad.buttons, s);  // Heroes vs Villains: a spirit's pad
+                // Trial of Courage P0 (coop_rogue_pick_ui.h): my pick screen holds the pad (dev switch only).
+                static_assert(CoopRoguePick::kPadA == CoopPauseTab::kPadA && CoopRoguePick::kPadLeft == CoopPauseTab::kPadLeft &&
+                              CoopRoguePick::kPadRight == CoopPauseTab::kPadRight &&
+                              CoopRoguePick::kPadStickLeft == CoopPauseTab::kPadStickLeft &&
+                              CoopRoguePick::kPadStickRight == CoopPauseTab::kPadStickRight &&
+                              CoopRoguePickUi::kPadL == CoopPauseTab::kPadL && CoopRoguePickUi::kPadR == CoopPauseTab::kPadR &&
+                              CoopRoguePickUi::kPadUp == CoopPauseTab::kPadUp);
+                pad.buttons = CoopRoguePickUi::OnPad(pad.buttons, s, SteadyMs());
                 return CoopEnemyFormsGame::OnPad(pad.buttons, s, SteadyMs());
             });
         // (a test's view, LICHII_COOP_TEST_STATE: the last pad that came with buttons, and what the game got of it)

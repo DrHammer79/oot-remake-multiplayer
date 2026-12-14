@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "coop/protocol/messages.hpp"
+#include "coop_rando_schema.h"
 
 namespace CoopSeedGate {
 
@@ -35,7 +36,14 @@ struct Offer {
     // folder they make (CoopRando::FolderFor), the host's own.
     std::string seed, preset, settings;
     std::string folder;
+    // design-rando-settings-menu-0143 phase 3: what the host's settings string holds (FillSummary, from this game's
+    // OOTRR's decode, done on the tool's worker: never waited for here). summary: the Settings line's words
+    // ("Custom (12 changed)" or a preset's name); changed: View settings' lines ("Kokiri Forest: Open"). Empty until
+    // known, and when the decode failed: the line of today.
+    std::string summary;
+    std::vector<std::string> changed;
 };
+void FillSummary(Offer& offer, const CoopRandoSchema::Schema& schema, const CoopRandoSchema::Values& values);
 
 // The offer for a refused join. `world`: the refusal's; `mine`: this game's seeds as its HELLO named them
 // (CoopModShare::HelloSeeds); `own_release`: this game's co-op release (coop_release of its build id), "" not known.

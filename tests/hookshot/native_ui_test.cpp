@@ -1538,6 +1538,14 @@ TEST_CASE("native ui: host-approval-unanswered P2: the held banner's order is do
     CHECK(PickHeld(false, true, false) == HeldSource::kKnock);
 }
 
+TEST_CASE("native ui: fix-form-swap-screen-0144: the strip's line is on the banner only without the swap screen") {
+    using CoopNativeUi::StripOnBanner;
+    CHECK_FALSE(StripOnBanner(false, false));   // (closed)
+    CHECK_FALSE(StripOnBanner(false, true));
+    CHECK(StripOnBanner(true, false));          // (an older pack, or the screen's open failed: the banner line)
+    CHECK_FALSE(StripOnBanner(true, true));     // (the screen names the slot at the bottom: nothing at the top)
+}
+
 TEST_CASE("native ui: host-approval-unanswered P2: a knock is held, let go a few seconds each half minute, held again") {
     using namespace CoopNativeUi;
     const std::uint64_t t0 = 1000000;

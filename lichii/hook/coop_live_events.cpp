@@ -407,6 +407,19 @@ void Requester::WantWith(std::string name, std::vector<Arg> args, std::uint64_t 
     wanted_.back().starter = starter;
 }
 
+void Requester::WantOwn(std::string name, std::string scene, std::uint64_t at_us, std::uint64_t max_age_us,
+                        std::uint64_t starter) {
+    const std::string key = name;
+    Want(std::move(name), std::move(scene), at_us, max_age_us);
+    for (Wanted& w : wanted_) {
+        if (w.name == key) {
+            w.args.clear();
+            w.starter = starter;
+            w.own = true;
+        }
+    }
+}
+
 bool Requester::WriteArgs(CoopPuppet::Guest& guest) {
     std::uint32_t capacity = 0, count = 0;
     std::uint64_t entries = 0;

@@ -488,9 +488,34 @@ std::vector<proto::PoseBone> BonePicker::Pick(std::uint32_t skeleton,
     };
     std::vector<Wanted> wanted, aged;
     wanted.reserve(full.size());
+    // Lean (fix-form-puppet-mirror-0144, SetLean): each bone as it would go, its unchanged translation / scale left out.
+    std::vector<proto::PoseBone> slim;
+    if (lean_) {
+        // Whole again: at most kRefreshBones a pick, those whose last whole send is oldest past refresh_ms_ (all of a
+        // body's bones go whole together at first: a clump of 20 B bones every refresh_ms_ would cap that send).
+        std::vector<std::pair<std::uint64_t, std::uint16_t>> due;
+        for (const proto::PoseBone& b : full) {
+            const auto it = sent_.find(b.bone);
+            if (it != sent_.end() && now_ms - std::min(now_ms, it->second.whole_ms) >= refresh_ms_) {
+                due.emplace_back(it->second.whole_ms, b.bone);
+            }
+        }
+        std::sort(due.begin(), due.end());
+        if (due.size() > kRefreshBones) due.resize(kRefreshBones);
+        slim = full;
+        for (proto::PoseBone& b : slim) {
+            const auto it = sent_.find(b.bone);
+            if (it == sent_.end() || std::any_of(due.begin(), due.end(), [&](const auto& d) { return d.second == b.bone; })) {
+                continue;
+            }
+            if (b.translation == it->second.bone.translation) b.translation.reset();
+            if (b.scale == it->second.bone.scale) b.scale.reset();
+        }
+    }
+    const std::vector<proto::PoseBone>& going_out = lean_ ? slim : full;
     for (std::size_t i = 0; i < full.size(); ++i) {
         if (std::binary_search(going.begin(), going.end(), full[i].bone)) {
-            sent_[full[i].bone] = {full[i], now_ms};  // whole in this pose already
+            sent_[full[i].bone] = {full[i], now_ms, now_ms};  // whole in this pose already
             continue;
         }
         const auto it = sent_.find(full[i].bone);
@@ -522,7 +547,7 @@ std::vector<proto::PoseBone> BonePicker::Pick(std::uint32_t skeleton,
         for (const Wanted& w : tier) {
             if (n == most) break;
             if (taken[w.index]) continue;
-            const std::size_t cost = WireBytes(full[w.index]);
+            const std::size_t cost = WireBytes(going_out[w.index]);
             if (cost > bytes) continue;
             bytes -= cost;
             taken[w.index] = true;
@@ -532,14 +557,22 @@ std::vector<proto::PoseBone> BonePicker::Pick(std::uint32_t skeleton,
     };
     take(aged, kRefreshBones);
     take(wanted, SIZE_MAX);
+    last_changed_ = last_left_out_ = 0;
+    for (const Wanted& w : wanted) {
+        if (!w.changed) continue;
+        ++last_changed_;
+        if (!taken[w.index]) ++last_left_out_;
+    }
     wanted = std::move(picked);
     std::sort(wanted.begin(), wanted.end(),
               [](const Wanted& a, const Wanted& b) { return a.index < b.index; });
     std::vector<proto::PoseBone> out;
     out.reserve(wanted.size());
     for (const Wanted& w : wanted) {
-        out.push_back(full[w.index]);
-        sent_[full[w.index].bone] = {full[w.index], now_ms};
+        out.push_back(going_out[w.index]);
+        Sent& sent = sent_[full[w.index].bone];
+        const bool whole = going_out[w.index] == full[w.index];
+        sent = {full[w.index], now_ms, whole ? now_ms : sent.whole_ms};
     }
     // Bones that stopped moving on our side are no longer in `full`: forget them.
     std::erase_if(sent_, [&](const auto& kv) {
@@ -953,6 +986,20 @@ struct StateData {
     // B2), and one picker per skeleton id (B1: a shared picker starts over at each turn, BonePicker::Pick).
     std::array<std::vector<std::uint64_t>, kSourceKinds> sources;
     std::vector<Pose> copies_outbox;
+    // fix-form-puppet-mirror-0144: which of copies_outbox is our form's body (SourceKind::form), its model, and its
+    // sender proof line's window (kFormProofMs: the send that left most changed bones out).
+    std::optional<std::size_t> form_copy;
+    std::string form_model;
+    struct FormProof {
+        std::string model;
+        std::uint64_t since_ms = 0;
+        std::uint64_t last_ms = 0;  // its last send (a form back after a gap starts a new window)
+        std::size_t bones = 0, changed = 0, left_out = 0, cap = 0;
+        bool any = false;
+    } form_proof;
+    // Receiver: each copy's shown pose, how even (Evenness), and when its line was last said (kFormProofMs).
+    std::map<std::uint64_t, Evenness> copy_even;
+    std::map<std::uint64_t, std::uint64_t> copy_even_said_ms;
     struct CopySent {
         BonePicker picker{kBoneRefreshMs};
         std::uint64_t out_ms = 0;
@@ -1525,6 +1572,7 @@ void OnCalcFrame(CoopPuppet::Guest& guest, std::uint64_t main_base,
             }
             // anim-sync-all P1: our copies' bodies (our Epona), every bone; one source per skeleton id (B2).
             s.copies_outbox.clear();
+            s.form_copy.reset();
             if (CopyPoseOn()) {
                 for (std::size_t k = 0; k < s.sources.size(); ++k) {
                     for (const std::uint64_t actor : s.sources[k]) {
@@ -1536,6 +1584,10 @@ void OnCalcFrame(CoopPuppet::Guest& guest, std::uint64_t main_base,
                         if (!pose || std::any_of(s.copies_outbox.begin(), s.copies_outbox.end(),
                                                  [&](const Pose& p) { return p.skeleton == pose->skeleton; })) {
                             continue;
+                        }
+                        if (k == static_cast<std::size_t>(SourceKind::form) && !s.form_copy) {
+                            s.form_copy = s.copies_outbox.size();
+                            s.form_model = skel->model;
                         }
                         s.copies_outbox.push_back(std::move(*pose));
                     }
@@ -1695,6 +1747,7 @@ void WriteCopies(CoopPuppet::Guest& guest, const std::vector<CopyTarget>& target
     struct Chosen {
         const CopyTarget* target = nullptr;
         std::uint32_t skeleton = 0;
+        std::string model;
     };
     std::map<std::uint64_t, Chosen> chosen;
     if (CopyPoseOn()) {
@@ -1704,7 +1757,7 @@ void WriteCopies(CoopPuppet::Guest& guest, const std::vector<CopyTarget>& target
             if (!skel) continue;
             const std::uint32_t id = SkeletonId(skel->count, skel->model);
             Chosen& c = chosen[CopyKey(t.number, id)];
-            if (c.target == nullptr || t.order > c.target->order) c = Chosen{&t, id};
+            if (c.target == nullptr || t.order > c.target->order) c = Chosen{&t, id, skel->model};
         }
     }
     std::map<std::uint64_t, StateData::CopyDrive> drive;
@@ -1730,8 +1783,25 @@ void WriteCopies(CoopPuppet::Guest& guest, const std::vector<CopyTarget>& target
             ++s.copies_written;
             s.copies_kept += s.kept - kept;
             s.copies_overwritten += s.overwritten - overwritten;
+            // fix-form-puppet-mirror-0144 (proof, receiver): the puppets' Evenness on the copy's shown pose (its
+            // form, its Epona): held-then-jumping limbs show as jumps; one line per copy per kFormProofMs.
+            int moving = 0;
+            if (const auto u = s.copy_even[t.actor].Step(*pose, now_ms, &moving)) {
+                std::uint64_t& said = s.copy_even_said_ms[t.actor];
+                if (said == 0 || now_ms - std::min(now_ms, said) >= kFormProofMs) {
+                    said = now_ms;
+                    const EvenReport& r = s.copy_even[t.actor].Last();
+                    char buf[288];
+                    std::snprintf(buf, sizeof(buf),
+                                  "copy of P%u %.120s limbs: uneven %.2f, jumps %.1f/s (raw %.2f, %d moving frames)",
+                                  static_cast<unsigned>(t.number), c.model.c_str(), *u, r.jumps_per_s, r.raw, moving);
+                    Say(s, buf);
+                }
+            }
         }
     }
+    std::erase_if(s.copy_even, [&](const auto& kv) { return drive.count(kv.first) == 0; });
+    std::erase_if(s.copy_even_said_ms, [&](const auto& kv) { return drive.count(kv.first) == 0; });
     std::erase_if(s.copy_since_ms, [&](const auto& kv) { return chosen.count(kv.first) == 0; });
     std::erase_if(s.copies_logged, [&](const auto& kv) { return drive.count(kv.first) == 0; });
     s.copy_targets = std::move(drive);
@@ -1895,6 +1965,34 @@ std::vector<proto::PoseBone> Encode(const Pose& pose) {
     return bones;
 }
 
+// fix-form-puppet-mirror-0144 (proof, sender): our form's body in this send. Kept over kFormProofMs: the send that left
+// most of its changed bones out; then one line (deciding fields first).
+void NoteFormSend(State& s, const Pose& form, const BonePicker& picker, std::size_t cap, std::uint64_t now_ms) {
+    auto& f = s.form_proof;
+    if (f.model != s.form_model || f.since_ms == 0 || f.since_ms > now_ms || now_ms - f.last_ms > kFreshMs) {
+        f = {};
+        f.model = s.form_model;
+        f.since_ms = now_ms;
+    }
+    const std::size_t out = picker.LastLeftOut(), changed = picker.LastChanged();
+    if (!f.any || out > f.left_out || (out == f.left_out && changed > f.changed)) {
+        f.any = true;
+        f.left_out = out;
+        f.changed = changed;
+        f.cap = cap;
+    }
+    f.bones = form.bones.size();
+    f.last_ms = now_ms;
+    if (now_ms - f.since_ms < kFormProofMs) return;
+    char buf[288];
+    std::snprintf(buf, sizeof(buf), "form body %.120s: %zu bones, changed %zu, left out %zu a send (max), cap %zu B",
+                  f.model.c_str(), f.bones, f.changed, f.left_out, f.cap);
+    Say(s, buf);
+    f.since_ms = now_ms;
+    f.any = false;
+    f.left_out = f.changed = f.cap = 0;
+}
+
 }  // namespace
 
 std::uint64_t OurNavi() {
@@ -1957,9 +2055,10 @@ std::vector<proto::PlayerPose> TakeOutgoing(std::uint64_t server_now_us, std::ui
     // fresh (Drives) and its blend interval right.
     // puppet-budget: everything this send carries fits plan.bytes on the wire (headers included):
     // first up to kStillBones whole bones (issue 152: a bone held still at its own value), then
-    // the held pieces (issue 158) in at most half of what is left, then Link's moving bones in the
-    // rest, then our Navi (row 316) in what those leave. A bone that goes whole is not sent again as
-    // a moving one.
+    // our live form's body (fix-form-puppet-mirror-0144) in at most kFormBodyQuarters / 4 of what is left, then
+    // the held pieces (issue 158) and our other copies' bodies in at most half of what is left, then Link's moving
+    // bones in the rest, then our Navi (row 316) in what those leave. A bone that goes whole is not sent again as
+    // a moving one. No form source: the picks are as before it (half for the pieces).
     std::size_t left = s.plan.bytes - kPoseHeaderBytes;
     std::vector<proto::PoseBone> whole;
     if (s.still_outbox && s.still_outbox->skeleton == body.skeleton) {
@@ -1976,8 +2075,30 @@ std::vector<proto::PlayerPose> TakeOutgoing(std::uint64_t server_now_us, std::ui
     // pick turns each send, so one piece moving all the time never starves another.
     // anim-sync-all P1 (B4): our copies' bodies (our Epona) share the pieces' half and their turn, each by its own
     // picker (B1: changed bones first, the refresh tier for the rest); never bytes Link's moving bones keep.
-    std::size_t room = left / 2;
+    // fix-form-puppet-mirror-0144: our form's body is not one of them: it picks first, in its own larger share
+    // (kFormBodyQuarters), stamped as Link's pose (read on his frame); the others share half of what it leaves.
     std::vector<proto::PlayerPose> pieces;
+    const Pose* form = s.form_copy && *s.form_copy < s.copies_outbox.size() ? &s.copies_outbox[*s.form_copy] : nullptr;
+    if (form != nullptr) {
+        auto& p = s.copies_sent[form->skeleton];
+        p.out_ms = now_ms;
+        p.picker.SetLean(true);
+        const std::size_t cap = left * kFormBodyQuarters / 4;
+        if (cap > kPoseHeaderBytes) {
+            proto::PlayerPose m;
+            m.time = {body.time.server_time_us, 0};
+            m.skeleton = form->skeleton;
+            m.bones = p.picker.Pick(form->skeleton, Encode(*form), now_ms, cap - kPoseHeaderBytes);
+            NoteFormSend(s, *form, p.picker, cap, now_ms);
+            if (!m.bones.empty()) {
+                ++s.copies_sent_n;
+                s.copies_bones = m.bones.size();
+                left -= WireBytes(m);
+                pieces.push_back(std::move(m));
+            }
+        }
+    }
+    std::size_t room = left / 2;
     struct Extra {
         const Pose* pose = nullptr;
         BonePicker* picker = nullptr;
@@ -1990,6 +2111,7 @@ std::vector<proto::PlayerPose> TakeOutgoing(std::uint64_t server_now_us, std::ui
         extras.push_back(Extra{&piece, &p.picker, false});
     }
     for (const Pose& body_copy : s.copies_outbox) {
+        if (&body_copy == form) continue;  // (picked above)
         auto& p = s.copies_sent[body_copy.skeleton];
         p.out_ms = now_ms;
         extras.push_back(Extra{&body_copy, &p.picker, true});
