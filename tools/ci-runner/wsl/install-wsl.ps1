@@ -48,7 +48,7 @@ $busy = @(& $Gh api "repos/$Repo/actions/runners" --jq '.runners[] | select(.bus
 if ($LASTEXITCODE -ne 0) { throw 'could not list the runners.' }
 if ($busy.Count) { throw "runner(s) busy: $($busy -join ', '). Run this again when their jobs are done." }
 $free = [math]::Floor((Get-CimInstance Win32_OperatingSystem).FreeVirtualMemory / 1MB)
-if ($free -lt 40) { throw "free commit is $free GB (< 40 GB): a game test is running; run this later (jobs keep their own 75 GB guard)." }
+if ($free -lt 40) { throw "free commit is $free GB (< 40 GB): a game test is running; run this later (jobs keep their own memory guard)." }
 if (-not ((& $wsl -l -q) -replace "`0", '' | Where-Object { $_.Trim() -eq $Distro })) {
     # A distro of its own: wsl.conf below turns off interop and drives, which the local-CI distro needs.
     $loc = Join-Path $env:LOCALAPPDATA 'squadala-ci\wsl'
