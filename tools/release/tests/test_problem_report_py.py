@@ -239,6 +239,12 @@ class Masking(unittest.TestCase):
                 ("[hos host] warning: coop: save: our game did not save within 6 s: sending our last save on disk at once", False),]:
             self.assertEqual(pr.is_problem(line), not routine, line)
 
+    def test_life_step_refused_0144(self):
+        # fix-life-step-give-refused-0144: the Life step table's refusal (counted, with why) and its scene total
+        for line in ["[hos Presentation Thread] warning: coop: objects: the game's Life step table refused a change for 0x1053035c70 'Enemy_DungeonBoss_Gohma_Egg' (its table is full; 256 of 256 slots live, refusal 1 in this scene): an enemy's is lost, anything else's life written",
+                     "[hos Presentation Thread] warning: coop: objects: the game's Life step table refused 40 changes in all (the scene ended)"]:
+            self.assertTrue(pr.is_problem(line), line)
+
     def test_filter19_other_seed_refusal(self):
         for line, routine in [
                 ("[gst guest] warning: coop: server refused: the host plays another randomizer seed than this game (or none, or this game plays one the host does not): only games on the host's seed join", True),
