@@ -148,6 +148,13 @@ them on needs no new pack. Solo and in a session alike (nothing needs Host or Jo
   he has stood out there 2 frames (at most 150 ms after it), so the game's own lock-on sees a filled target list on the
   press; letting go of ZL reaches it at once (newer than 0.14.2). The hold's `anchor lock: zl` line says when the game
   got ZL, Link's target list then, what the game locked (cursor, Navi, whose body) and the nearest enemy.
+- **Navi** follows the form (her wait place is taken from the form's root, not the hidden Link's). Her wait place's
+  mode and facing still come from the hidden Link, so newer than 0.14.3 a form that runs over 2 m/s records 90 frames
+  in a row (at most 2 a form, 6 a session; `navi chop:` lines, ten frames a line) and ends with one verdict line
+  naming what moved unevenly: her mode, her facing, her target, or her own step. A fix is turned on for that form kind
+  only for a cause its burst showed: her mode held at the one she has by the form standing still, the form's own
+  facing, or the form's own root at her call; each override is the game's own Navi manager word and is put back when
+  the form ends, swaps or Link is shown again. Without a form nothing is read or written.
 
 ### Hearts
 

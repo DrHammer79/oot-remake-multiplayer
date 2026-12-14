@@ -31,6 +31,13 @@ inline constexpr std::uint64_t kOverride = 0x1084;           // manager -> u32 t
 // design-form-attack B1 (B7): manager -> the u32 actor id of Navi's own target (her target ActorLink at +0xa68, the id
 // at link + 0x10, as CoopPvpNative::kLinkActorId); her update f_7100497ea0 reads it throughout.
 inline constexpr std::uint64_t kTargetId = 0xa78;
+// fix-navi-form-choppy-0144 (rca-navi-form-choppy-0144): her wait place's mode and facing (main+0x468560).
+inline constexpr std::uint64_t kPlayerMode = 0xa48;    // u32: the player's mode (main+0x4a79a8-4a80c0, from his state)
+inline constexpr std::uint64_t kModeOverride = 0x1080; // u32: the mode override; 15 = none (then kPlayerMode)
+inline constexpr std::uint64_t kFacingX = 0x1074;      // f32: the facing override x; NaN 0x7fc00000 = none
+inline constexpr std::uint64_t kFacingZ = 0x107c;      // f32: ... z (the game writes x, y, z at main+0x45cc54-45cc5c)
+inline constexpr std::uint64_t kPlayerFacingX = 0x89c; // f32: the player's forward column x (rotation at +0x894)
+inline constexpr std::uint64_t kPlayerFacingZ = 0x8b4; // f32: ... z
 }  // namespace addr
 
 inline constexpr std::uint32_t kEnemy = 3;  // the game's attention type Enemy
