@@ -182,4 +182,15 @@ enum class Mode : std::uint8_t {
 enum class InRun : std::uint8_t { unchanged, refused, ignored, forced_on, off };
 InRun Interplay(Mode m, bool run_on, bool session);
 
+// ---- down but not out in a run (design 4.4, P1c): the module and coop_dbno_game.cpp, lock free ----
+// A wave began (the module, at each new wave): a spectating player comes back up beside one standing. Taken once.
+void SignalWaveStart();
+bool TakeWaveStart();
+// The run's result (the module, while state = result or leaving): every Link up again.
+void SetReviveAll(bool on);
+bool ReviveAll();
+// Nobody is standing in the run (coop_dbno_game.cpp, from the DBNO machine): the owner's Run::AllDown. Taken once.
+void NoteAllDown();
+bool TakeAllDown();
+
 }  // namespace CoopRogue
