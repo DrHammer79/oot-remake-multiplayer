@@ -1176,8 +1176,8 @@ class FoeTest(unittest.TestCase):
 
         drop = (("Enemy_Stalchild", (3962767906, 3040948153)),)
         with mock.patch.object(enemy_forms, "FOE_ATTACK_OWN", drop):
-            m = members({"Attacks": [{"Power": 4, "Attributes": [3962767906, 7], "3040948153": True},
-                                     {"Power": 2, "Attributes": [3962767906]}]})
+            m = members({"Attacks": [{"Power": 4, "Attributes": [byml.UInt(3962767906), 7], "3040948153": True},
+                                     {"Power": 2, "Attributes": [byml.UInt(3962767906)]}]})
             enemy_file = m[atk]
             self.assertIsNone(enemy_forms.foe_attack_off("Enemy_Stalchild", m, build.flatten_actor_param,
                                                          build.ref_to_member))
@@ -1189,7 +1189,7 @@ class FoeTest(unittest.TestCase):
             self.assertEqual(enemy_forms._num(doc["Attacks"][0]["Power"]), 4)
             self.assertEqual(nums(doc["Attacks"][1]["Attributes"]), [3962767906])  # only entry 0
             self.assertEqual(m[atk], enemy_file)  # the enemy's own file, byte-identical
-            self.assertNotEqual(byml.loads(foe[self.FOE_ATK_0]).get("LayerSensor"), "NoHit")  # it swings again
+            self.assertNotIn(self.FOE_ATK_0, foe)  # no NoHit sensor copy: it swings again
             self.assertIn(own, enemy_forms.foe_sources(m, "Enemy_Stalchild", "CoopForm_Stalchild",
                                                        build.flatten_actor_param, build.ref_to_member,
                                                        shared_members()))
