@@ -455,7 +455,7 @@ TEST_CASE("rogue run: a joiner's first frame per state is the host's value") {
     }
 }
 
-TEST_CASE("rogue run: host migration keeps run id, seed, wave and the clock; the new owner sends at once") {
+TEST_CASE("rogue run: host migration keeps run id, seed, wave and the clock, the new owner sends at once") {
     CoopRogue::RunInfo host;
     host.state = CoopRogue::RunState::waves;
     host.run_id = 9;
@@ -491,7 +491,7 @@ TEST_CASE("rogue run: host migration keeps run id, seed, wave and the clock; the
     CHECK_FALSE(idle.TakeOver(1));
 }
 
-TEST_CASE("rogue run: a guest with no host value for 10 s has lost it; Drop is its own trip home") {
+TEST_CASE("rogue run: a guest with no host value for 10 s has lost it, Drop is its own trip home") {
     CoopRogue::RunInfo host;
     host.state = CoopRogue::RunState::waves;
     host.run_id = 5;

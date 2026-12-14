@@ -2220,7 +2220,7 @@ TEST_CASE("dbno boss grow: the ring's pace before any state of this down (no ent
 
 // ---- design-rogue-core P1c: down but not out in a Trial of Courage run ----
 
-TEST_CASE("dbno run: the run's rules (solo: on, no bleed-out; a session: the host's values, on)") {
+TEST_CASE("dbno run: the run's rules (solo: on, no bleed-out, a session: the host's values, on)") {
     Rules host;
     host.on = false;
     host.bleed_s = 30;
