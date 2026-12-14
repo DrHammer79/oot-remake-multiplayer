@@ -8,6 +8,7 @@
 // Plus. Not thread-safe: the module guards it with a mutex.
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -102,10 +103,10 @@ public:
     // fix-chat-scroll-0144: the mouse wheel over the open box with the chat log on: scroll() kWheelRows rows a notch
     // (+ older, - newer; never below 0). False (not taken) when the box is closed or the log is off.
     bool Wheel(int notches);
-    // The glue's write-back: the place the view clamped to (the history's top or the newest), only when scroll() is
-    // still the one it read (a key or a notch since then keeps its own step for the next frame).
+    // The glue's write-back: the view clamped the place it read (from) to the history's top or the newest (to); the
+    // box moves by that much, so a key or a notch since the read keeps its own step on top of the clamped place.
     void HoldScroll(int from, int to) {
-        if (open_ && scroll_ == from) scroll_ = to;
+        if (open_) scroll_ = std::max(0, scroll_ + (to - from));
     }
     // The recipient left: back to All. True when there was one.
     bool DropPeer() { return std::exchange(peer_, std::uint8_t{0}) != 0; }
