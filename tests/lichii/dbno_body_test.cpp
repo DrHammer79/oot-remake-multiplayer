@@ -132,6 +132,9 @@ void MakeAs(Guest& g, const std::string& name, float rate, std::uint64_t actor =
     g.Write(slots, &slot, sizeof slot);
     g.Write(slot + pa::kSlotName, &text, sizeof text);
     g.Write(slot + pa::kSlotFrame, &frame, sizeof frame);
+    // fix-dbno-world-check-no-work-0144: a live Player has its work ([[actor+0x270]+0x358]).
+    const std::uint64_t table = actor + 0x100, work = actor + 0x8000;
+    g.Write(table + addr::kComponentWork, &work, sizeof work);
     SetAs(g, name, rate, actor);
 }
 
@@ -695,18 +698,29 @@ TEST_CASE("dbno body: an age change or a new Link while down: the pose goes with
     CHECK(Verbs(f) == std::vector<std::int32_t>{verb::kCrawl});
     CHECK(Plays(f).empty());
     CHECK(Plays(RunFrame(c, g, 1700)).empty());
-    // Back to an adult (a new Link again): laid down on that one.
+    // Back to an adult (a new Link again): laid down on that one, once our Crawl is his (fix-dbno-world-check-no-
+    // work-0144: the old Link's Crawl is not this one's: asked on him first).
     MakeAs(g, "Crouch", 1.0f, kActor);
     c.Want(Want(true, false, true, kActor));
-    f = RunFrame(c, g, 1800);
-    REQUIRE(Plays(f).size() == 1);
-    CHECK(Plays(f)[0].rate == 0.0f);
+    bool crawl_asked = false;
+    std::vector<Made> posed;
+    std::uint64_t ms = 1800;
+    for (; ms < 4000 && posed.empty(); ms += 100) {
+        c.Skip(kBsa, Req(verb::kWait, 2), false);
+        f = RunFrame(c, g, ms);
+        crawl_asked = crawl_asked || Verbs(f) == std::vector<std::int32_t>{verb::kCrawl};
+        posed = Plays(f);
+        CHECK((posed.empty() || crawl_asked));  // (never posed before our Crawl was taken on him)
+    }
+    CHECK(crawl_asked);
+    REQUIRE(posed.size() == 1);
+    CHECK(posed[0].rate == 0.0f);
     // A reload (Game Over, a scene's re-entry) gives a new Link that is up:
     // no stand-up, nothing played on it.
     MakeAs(g, "Wait", 1.0f, kActor2);
     c.Want(Want(false, false, true, kActor2));
     CHECK_FALSE(c.Skip(kBsa, Req(verb::kWait, 2), false));
-    f = RunFrame(c, g, 1900);
+    f = RunFrame(c, g, ms + 100);
     CHECK(Plays(f).empty());
     for (const auto v : Verbs(f)) {
         CHECK(v != verb::kLDamageStandUp);
@@ -947,6 +961,54 @@ TEST_CASE("dbno body (downed-ledge-0122): no check while not in our crawl (up, a
     g_world_calls.clear();
     CHECK(Verbs(RunFrame(e, g, 1100)).empty());
     CHECK(g_world_calls.empty());
+    g_world_yes.clear();
+}
+
+TEST_CASE("dbno body (fix-dbno-world-check-no-work-0144): a Link torn down or remade while crawling is never called") {
+    for (const bool adult : {false, true}) {
+        CAPTURE(adult);
+        Guest g;
+        MakeAs(g, "Wait", 1.0f);
+        Crawl c;
+        CrawlingAs(c, g, adult);
+        c.TakeNotes();
+        g_world_yes = {addr::kWantsFall};
+        // Character Select's Customize screen (a scene load, the title) takes his components away while the glue
+        // still names him: no world check (main+0x7f76b0 wrote [0+0x1c34]), no ask, pose, steer or key call.
+        const std::uint64_t none = 0;
+        g.Write(kActor + addr::kActorComponents, &none, sizeof none);
+        int lines = 0;
+        for (std::uint64_t ms = 1100; ms < 1600; ms += 100) {
+            g_world_calls.clear();
+            c.Want(Want(true, false, adult, kActor));
+            CHECK(RunFrame(c, g, ms).empty());
+            CHECK(g_world_calls.empty());
+            for (const std::string& line : c.TakeNotes()) {
+                lines += line.find("has no component table or player work now") != std::string::npos ? 1 : 0;
+            }
+        }
+        CHECK(lines == 1);  // (once per actor)
+        // Still down, a new Link (remade at another address): our Crawl is asked on him first, then his checks run.
+        MakeAs(g, "Wait", 1.0f, kActor2);
+        c.Want(Want(true, false, adult, kActor2));
+        c.Skip(kBsa, Req(verb::kWait, 2), false);
+        g_world_calls.clear();
+        g_world_yes.clear();
+        bool asked = false;
+        for (std::uint64_t ms = 1600; ms < 3000 && !asked; ms += 100) {
+            const auto f = RunFrame(c, g, ms);
+            asked = Verbs(f) == std::vector<std::int32_t>{verb::kCrawl};
+            if (!asked) {
+                CHECK(g_world_calls.empty());  // (not his crawl yet: no check)
+                c.Skip(kBsa, Req(verb::kWait, 2), false);
+            }
+        }
+        CHECK(asked);
+        g_world_calls.clear();
+        RunFrame(c, g, 3000);
+        REQUIRE_FALSE(g_world_calls.empty());
+        CHECK(g_world_calls.front().second == kActor2);
+    }
     g_world_yes.clear();
 }
 
