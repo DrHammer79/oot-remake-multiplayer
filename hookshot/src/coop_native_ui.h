@@ -96,6 +96,12 @@ public:
     virtual bool Write(std::uint64_t address, const void* in, std::size_t size) = 0;
     // x0..x4; nothing when there is no function there.
     virtual std::optional<std::uint64_t> Call(std::uint64_t function, const std::array<std::uint64_t, 5>& x) = 0;
+    // x0..x7, for the game's calls with more than five arguments (CoopNativeIcon::Make); nothing when not given.
+    virtual std::optional<std::uint64_t> CallWide(std::uint64_t function, const std::array<std::uint64_t, 8>& x) {
+        (void)function;
+        (void)x;
+        return std::nullopt;
+    }
     virtual std::uint64_t Main() const = 0;
     std::uint64_t At(std::uint64_t main_offset) const { return Main() + main_offset; }
 };
@@ -393,6 +399,10 @@ enum class HeldSource { kNone, kDbno, kKnock, kStrip };
 constexpr HeldSource PickHeld(bool dbno_wants, bool knock, bool strip) {
     return dbno_wants ? HeldSource::kDbno : knock ? HeldSource::kKnock : strip ? HeldSource::kStrip : HeldSource::kNone;
 }
+// fix-form-swap-screen-0144: the open forms strip's line is held on the banner (top of the screen) only when the native
+// swap screen (coop_form_swap_screen.h, which names the slot under the cursor at the bottom) cannot show: a pack
+// without CoopFormSwap_00, or its open failed. PickHeld's 'strip'.
+constexpr bool StripOnBanner(bool strip_open, bool screen_can_show) { return strip_open && !screen_can_show; }
 // A knock waits up to 10 min (the server's approve_wait_us): its line is held kKnockHoldMs, then the banner is let go
 // kKnockFreeMs so chat and notices that waited (dropped after 20 s, kStaleMs) still show; then held again. `since_ms`:
 // when the knock line was first wanted.
