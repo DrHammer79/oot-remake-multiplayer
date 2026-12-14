@@ -433,7 +433,9 @@ private:
         }
         if (live == 0) {
             for (Slot& s : slots_) {
-                s.key.store(0, std::memory_order_release);  // (only freed marks left, no empty slot to start from)
+                if (s.key.load(std::memory_order_relaxed) == kFreed) {
+                    s.key.store(0, std::memory_order_release);  // (only freed marks left, no empty slot to start from)
+                }
             }
         }
     }
