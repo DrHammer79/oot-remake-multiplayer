@@ -62,7 +62,7 @@ Ctrl for the left, C for the right).
 | 1 | The Stalchild playable alone, behind a switch | as child in Hyrule Field at night: become a Stalchild, walk, swing, sink and rise, kill a Stalchild, lose hearts when hit, a loading zone makes you Link again | 0.13.2 |
 | 2 | The strip (game's item-choice look, pictures from the enemies' models), unlocks = kinds you killed (per save, the game's own kill record), 2-3 more ground enemies | the strip with Link and the enemies you killed, each with its picture and name | 0.13.2; every form open by default since 0.14.0 |
 | 3 | Co-op: the others see the real enemy (the owner's moves asked again on their copy, as boss copies), its shots and effects, kill credit to the killer; older games see Link | two games: one player is a Moblin, the other sees the Moblin swing with the same animation | 0.13.2 |
-| 4 | More families: flying, water, turrets, wall walkers; then mini-bosses | each new one in the strip | in part: 0.13.2 has 20 kinds, two of them mini-bosses (Lizalfos, Big Octo); 0.14.4 adds the flyers (Keese x3, Guay); no water, turret or wall kind yet |
+| 4 | More families: flying, water, turrets, wall walkers; then mini-bosses | each new one in the strip | in part: 0.13.2 has 20 kinds, two of them mini-bosses (Lizalfos, Big Octo); 0.14.4 adds the flyers (Keese x3, Guay) and the floaters (Bubble x3, Poe, Biri); no water, turret or wall kind yet |
 
 ## The game's numbers the form uses (read from the game's main and romfs, P1 step 2)
 
@@ -181,7 +181,7 @@ Link is shown again where the form was. Each end is one `coop: enemy form: back 
 
 ## The kinds (P2, `lichii/hook/coop_enemy_forms_kinds.h`, `tools/puppet_pack/enemy_forms.py` KINDS)
 
-24 kinds, one row each, the same in both files (a test checks them against each other). Each button asks one command of
+29 kinds, one row each, the same in both files (a test checks them against each other). Each button asks one command of
 the enemy's own action root (most are ones its own AI asks; a few are only in the action root). Moves are asked with a
 place ahead of the form, or at the lock-on target, where the enemy's AI puts its foe (each ask node's `TargetPos`); the
 Stalchild's take none.
@@ -216,6 +216,11 @@ player in PvP besides taking hearts.
 | Fire Keese (`Keese_Fire`) | both | Walk (flies) | BasicAttack (the swoop) | - | - | - | - | - | burns |
 | Ice Keese (`Keese_Ice`) | both | Walk (flies) | BasicAttack (the swoop) | - | - | - | - | - | freezes |
 | Guay (`Guay`) | both | Walk (flies) | BasicAttack (the swoop) | - | - | - | - | - | - |
+| Blue Bubble (`Bubble_Blue`) | both | Walk (floats) | BasicAttack | - | - | - | Dash:Patrol | - | as its AttackParam |
+| White Bubble (`Bubble_White`) | both | Walk (floats) | BasicAttack | - | - | - | Dash:Patrol | - | as its AttackParam |
+| Red Bubble (`Bubble_Red`) | both | Walk (floats) | JumpAttack | - | JumpAttack | - | Dash:Patrol | - | as its AttackParam |
+| Poe (`Poe`) | both | Walk (floats) | BasicAttack | - | Transform (fades out and back) | - | - | - | - |
+| Biri (`Biri`) | both | Walk (floats) | BasicAttack | - | Jump | - | - | - | as its AttackParam |
 
 The flyers (design-form-kinds-families-0143 phase 1): the enemy's own Walk module flies it and its Wait hovers; the
 stick asks Walk toward a place ahead at the body's own height, so nothing of ours sets a height and there is no up /
@@ -226,6 +231,13 @@ the Fire Keese's Metamorphose (left to the game), and Guay's Disappear: its modu
 any row whose mapped command reaches a node that ends the actor (`enemy_forms.py` FORM_FATAL_NODES: DeleteThisActor,
 ActorSleepThis, DeathRequestDeath, followed through every link and module); the Stalchild's Disappear and the Baby
 Dodongo's Dive reach one too and are kept as they shipped (FATAL_KEPT).
+
+The floaters (design-form-kinds-families-0143 phase 2): the enemy's own Walk module keeps the body at its own floating
+height (the Bubbles' and the Poe's floating movement, the Biri's own move); nothing of ours sets a height. The Red
+Bubble's attack is its JumpAttack (the only attack its AI asks), also on A (every jump attack is on the jump button). The Poe's A is its Transform (its fade, invincible
+while faded); its Vanish is never asked (it reaches DeathRequestDeath). Its lantern is the Poe's own held actor, kept
+by the form. None of the Biri's AI asks Wait, the move asked when the stick is let go; its action root has it, so the
+pack takes it as root-only for the kinds in `enemy_forms.py` REST_ROOT_ONLY (the Biri; the hook still asks Wait).
 
 ### The jump button and the status effects (owner 12-09, fix-owner8-form-attacks)
 
@@ -242,8 +254,10 @@ target; without one A asks the kind's own jump that needs none:
 | Tektite blue, red | Jump (its first big jump) | Jump | B / Y (the hop that hits) |
 | Big Octo | Jump | Jump | - |
 | Torch Slug | BasicAttack (its leap, also B / Y) | BasicAttack | - |
+| Red Bubble | JumpAttack (also B / Y) | JumpAttack | - |
+| Biri | Jump | Jump | - |
 
-Stalchild, Baby Dodongo and Freezard keep A as their sink / rise; the other kinds have no jump.
+Stalchild, Baby Dodongo and Freezard keep A as their sink / rise; the Poe's A is its Transform (its fade); the other kinds have no jump.
 
 A formed player's attacks put the enemy's own status on the player they hit (PvP on, the victim's Foe copy), as the
 enemy's AttackParam element says: the White Wolfos' claws and the Freezard's breath FREEZE (the Player's own

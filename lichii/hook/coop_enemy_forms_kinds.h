@@ -81,6 +81,16 @@
 // (the old "Link held in the air" reason no longer holds). Not mapped: Land 32 (a world verb), Fly 7, the Fire
 // Keese's Metamorphose 201 (none of the kept AI asks it: left to the game), Guay's Disappear 96 (its module deletes
 // the actor: enemy_forms.py FORM_FATAL_NODES). Camera radius: each Enemy_<X>_Dictionary (Keese x3 1.3, Guay 1.5).
+// design-form-kinds-families-0143 phase 2 (appendix B; the dump romfs read 2026-12-13): the floaters Blue, White and
+// Red Bubble, Poe, Biri. Walk 1 is asked by each one's AI and its module keeps the body at its own height
+// (ExecuteFloatingMovement, ExecuteFloatingUpAndDown, ExecuteEnemyBiriMove). Asked (asked_verbs): Bubble Blue / White
+// 1, 40, 112, 169 (Dash:Patrol); Red 1, 40, 114, 169 (no BasicAttack asked); Poe 1, 40, 100, 112; Biri 1, 13, 112,
+// Wait only in its root (REST_ROOT_ONLY). Their reactions (InterruptAbyssFall 156,
+// InterruptSpecialAction01 47, ...) are all in kInterruptVerbs already (check_form names none unknown). Not mapped:
+// Vanish 101 (Bubbles and Poe: the Poe's reaches OneShotDeathRequestDeath), Fly 7, Appear 95 (asked by the Bubbles'
+// and Biri's AI: the Appear ask of new rows is design-form-swap-effect's). Camera radius: each Enemy_<X>_Dictionary
+// (Bubble Blue / White 1.4, Red 1.5 and Biri 1.4 through $parent, Poe 1.8). Bari is left out (it splits into Biris on
+// death, an ActorHolder of its own).
 // Every kind is held in the fight brain verb LandBattle (860217336, kDrivenBrainVerb), whose AI names the node our
 // moves are asked with. Every ask node passes a TargetPos (the node's input of that name, same files): the moves get
 // a place ahead of the form (`places`), where the enemy's AI puts its foe.
@@ -208,7 +218,7 @@ struct Kind {
 // The rows (tools/puppet_pack/enemy_forms.py KINDS, the same asks: tests/test_enemy_forms.py). Row 0 is the default
 // kind (P1's Stalchild, unchanged); the others are made only once a kind is chosen (CoopEnemyFormsGame::ChooseKind).
 // The asks: coord reports/design-form-actions-all-appendix.md T1, one row each, in its column order.
-inline constexpr std::array<Kind, 24> kKinds{{
+inline constexpr std::array<Kind, 29> kKinds{{
     // design-form-move P1 (3) R1: run 0 (its AS has no Run clip, design-form-kinds-a R1).
     {.enemy = "Enemy_Stalchild", .actor = "CoopForm_Stalchild", .age = Age::child, .walk = 1, .run = 0,
      .attack = {.verb = 112}, .sink = 96, .rise = 95,
@@ -355,6 +365,35 @@ inline constexpr std::array<Kind, 24> kKinds{{
      .attack = {.verb = 112},
      .places = true, .reach_m = 2.0f, .camera_radius_m = 1.5f, .appear = 0,
      .attack_frames = 90, .a_frames = 0, .r_frames = 0, .air = true},
+    // design-form-kinds-families-0143 phase 2: the floaters (appendix B). The stick asks Walk (its module keeps the
+    // body at its own floating height); no A on a Bubble, ZR its Dash:Patrol (the dash that hurts). Not air rows (no
+    // "form air:" line: N1 is the flyers' check). Move times: 90 frames when unread (a CHOICE, as the rows above).
+    {.enemy = "Enemy_Bubble_Blue", .actor = "CoopForm_Bubble_Blue", .age = Age::any, .walk = 1, .run = 0,
+     .attack = {.verb = 112}, .special = {.verb = 169, .variant = "Patrol"},
+     .places = true, .reach_m = 2.0f, .camera_radius_m = 1.4f, .appear = 0,
+     .attack_frames = 90, .a_frames = 0, .r_frames = 0},
+    {.enemy = "Enemy_Bubble_White", .actor = "CoopForm_Bubble_White", .age = Age::any, .walk = 1, .run = 0,
+     .attack = {.verb = 112}, .special = {.verb = 169, .variant = "Patrol"},
+     .places = true, .reach_m = 2.0f, .camera_radius_m = 1.4f, .appear = 0,
+     .attack_frames = 90, .a_frames = 0, .r_frames = 0},
+    // Red Bubble: JumpAttack 114 is the only attack its AI asks (no BasicAttack asked); also on A (owner 12-09: every
+    // jump attack is on the jump button, fix-owner8-form-attacks).
+    {.enemy = "Enemy_Bubble_Red", .actor = "CoopForm_Bubble_Red", .age = Age::any, .walk = 1, .run = 0,
+     .attack = {.verb = 114}, .special = {.verb = 169, .variant = "Patrol"}, .jump = {.verb = 114},
+     .places = true, .reach_m = 2.0f, .camera_radius_m = 1.5f, .appear = 0,
+     .attack_frames = 90, .a_frames = 90, .r_frames = 0},
+    // Poe: A = Transform 100 (its fade, invincible while faded: ExecutePoeBaseEnableInvincible). Never Vanish 101: its
+    // tree reaches OneShotDeathRequestDeath (enemy_forms.py FORM_FATAL_NODES). Its lantern (ActorHolder,
+    // Weapon_PoeCantera) is a component the form keeps.
+    {.enemy = "Enemy_Poe", .actor = "CoopForm_Poe", .age = Age::any, .walk = 1, .run = 0,
+     .attack = {.verb = 112}, .jump = {.verb = 100},
+     .places = true, .reach_m = 2.0f, .camera_radius_m = 1.8f, .appear = 0,
+     .attack_frames = 90, .a_frames = 90, .r_frames = 0},
+    // Biri: none of its AI asks Wait, the rest move: its root has it (enemy_forms.py REST_ROOT_ONLY, R1). A = Jump 13.
+    {.enemy = "Enemy_Biri", .actor = "CoopForm_Biri", .age = Age::any, .walk = 1, .run = 0,
+     .attack = {.verb = 112}, .jump = {.verb = 13},
+     .places = true, .reach_m = 2.0f, .camera_radius_m = 1.4f, .appear = 0,
+     .attack_frames = 90, .a_frames = 90, .r_frames = 0},
 }};
 
 // The row of form actor `actor` (none: not a kind).
