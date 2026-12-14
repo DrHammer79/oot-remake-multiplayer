@@ -714,6 +714,9 @@ def character_voices(characters, romfs, dicts, log=print, game=None, voice_cache
         mine = os.path.join(characters["dir"], "romfs", r)
         if not os.path.isfile(mine):
             continue
+        # fix-puppet-voices-0144: the start merge writes the pack's lists into the mod's copy (merge_tables
+        # merge_barslist) and keeps the mod's own in _coop-archives: the lists are made from the mod's own.
+        mine = merge_tables.mod_original(characters["dir"], r)
         try:
             raw = read(mine)
             doc = byml.loads(dicts.decompress(raw))
