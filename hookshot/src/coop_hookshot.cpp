@@ -5822,7 +5822,28 @@ void LocalSetUp(std::uint64_t desc, void* ctx) {
         return (v != nullptr && v[0] >= '2' && v[0] <= '4' && v[1] == 0) ? static_cast<std::uint32_t>(v[0] - '0') : 0u;
     }();
     if (players == 0 || g_api == nullptr || g_api->call == nullptr) return;
-    static void* call_ctx = nullptr;
+    // design-thread-audit U1 (row 462b's pattern): the ctx is this thread's (the lambda below reads it on the thread
+    // that set it), and one set-up at a time: a nested one (from our own game call below) or one on another thread at
+    // the same moment is skipped, never waited for (AtSetUp makes game calls: no waiting lock around them).
+    thread_local void* call_ctx = nullptr;
+    thread_local bool t_in = false;
+    if (t_in) return;
+    static std::mutex turn_mutex;
+    std::unique_lock<std::mutex> turn(turn_mutex, std::try_to_lock);
+    if (!turn.owns_lock()) {
+        static std::atomic<bool> said{false};
+        if (!said.exchange(true)) {
+            LOG_INFO(Core, "coop: local: a scene set-up came on another thread at the same time: skipped");
+        }
+        return;
+    }
+    struct InTurn {
+        InTurn() { t_in = true; }
+        ~InTurn() {
+            t_in = false;
+            call_ctx = nullptr;
+        }
+    } in_turn;
     call_ctx = ctx;
     static CoopLocalLayer::SetUp setup{[] {
         CoopLocalLayer::Game g;
@@ -6867,17 +6888,18 @@ COOP_HOOKSHOT_EXPORT int hos_coop_view(double eye[3], double target[3]) {
             // Row 458 (coop_form_camera.h): a big form's camera, the game's own view stretched back and up, gliding on
             // swap in / out; at rest (no form, a Link-sized one) the game's view untouched. An event: the game's at once.
             const std::uint64_t now = SteadyMs();
-            auto& glide = CoopFormCamera::TheGlide();
-            const auto f = glide.Step(CoopEnemyFormsGame::CameraRadius(), CoopEnemyFormsGame::CameraEvent(), now);
+            // (design-thread-audit U2: one call under the Glide's leaf lock; the log line stays outside it)
+            const auto glide = CoopFormCamera::TheGlide().StepAll(CoopEnemyFormsGame::CameraRadius(),
+                                                                  CoopEnemyFormsGame::CameraEvent(), now);
             CoopFormCamera::Used used;
-            if (CoopFormCamera::Apply(eye, target, f, &used)) {
+            if (CoopFormCamera::Apply(eye, target, glide.factors, &used)) {
                 framed = 1;
             }
-            if (glide.TakeSettled(now)) {
-                const auto to = glide.Target();
+            if (glide.settled) {
+                const auto& to = glide.target;
                 LOG_INFO(Core, "coop: enemy form: form camera: {} radius {:.2f}, factor {:.2f}, height {:.2f}; game "
                                "distance {:.2f} m, used factor {:.2f} height {:.2f}",
-                         CoopEnemyFormsGame::CameraKind(), glide.Radius().value_or(0.0f), to.k, to.h,
+                         CoopEnemyFormsGame::CameraKind(), glide.radius.value_or(0.0f), to.k, to.h,
                          used.game_distance_m, used.k, used.h);
             }
         }
