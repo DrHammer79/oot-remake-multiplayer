@@ -999,7 +999,7 @@ private:
             const float dx = at[0] - form_at_[0], dz = at[2] - form_at_[2];
             if (!(dx * dx + dz * dz <= max2)) return false;
             std::string name = ActorName(guest, a);
-            if (name.rfind("Enemy_", 0) != 0) return false;
+            if (!IsEnemyName(name)) return false;  // (an enemy, never its _Dictionary record: EnemyAlong's rule)
             near.push_back({0, at, std::move(name)});
             return near.size() >= 32;  // (a crowd: enough for the nearest)
         });
