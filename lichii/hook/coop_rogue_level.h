@@ -93,6 +93,11 @@ int AutoPick(std::span<const Offer> offers);
 // needs the same version). P1 decision inside the design's mechanism: an arsenal upgrade counts as neither a weapon
 // nor an ability slot (the design counts slots for kind weapon/ability only).
 inline constexpr std::uint8_t kFillerHeart = 0xF1, kFillerMagic = 0xF2, kFillerAmmo = 0xF3;
+// Phase 3's grant rows (design 4.5; their gifts: coop_rogue_grants.h), after the arsenal's rows and the fillers:
+// cap = max level (a grant is counted by times taken).
+inline constexpr std::uint8_t kGrantHeart = 0xE1, kGrantMagic = 0xE2, kGrantDefence = 0xE3, kGrantBow = 0xE4,
+                              kGrantSlingshot = 0xE5, kGrantBombs = 0xE6, kGrantDekuShield = 0xE7,
+                              kGrantHylianShield = 0xE8, kGrantMirrorShield = 0xE9;
 std::span<const Row> Table();
 const Row* Find(std::uint8_t id);              // in Table(); nullptr: unknown (an id of another version)
 std::string_view ArsenalId(std::uint8_t id);   // the arsenal row's id ("bomb_bloom"); "" for a filler or unknown
@@ -113,12 +118,15 @@ std::vector<std::uint8_t> PackPicks(const Picks& p);   // rows past kMaxPickRows
 // Nothing: empty (the cleared value), short, odd, version 0. A newer version is read by its known fields.
 std::optional<Picks> UnpackPicks(std::span<const std::uint8_t> b);
 // A pick taken: its row one level up (new: level 1, at most its max level and 255); a filler is not kept (it gives
-// once, design 4.5). The row's level now (a filler or unknown id: 1).
-int Take(Picks& p, std::uint8_t id);
+// once, design 4.5). The row's level now (a filler or unknown id: 1). `held` (P3): the level my inventory already
+// has of a grant row (coop_rogue_grants HeldLevel): the pick goes one above the higher of the two.
+int Take(Picks& p, std::uint8_t id, int held = 0);
 // The rows of `now` that are new or higher than in `was`, with their level now (the watchers' notices).
 std::vector<std::pair<std::uint8_t, std::uint8_t>> Gained(const Picks& was, const Picks& now);
-// My game's view for the roll: what I own, my age, my hearts.
-Me MeOf(const Picks& p, std::uint8_t age, bool hearts_low);
+// My game's view for the roll: what I own, my age, my hearts. `held` (P3): grant rows my inventory already has
+// (row id, level); a row counts at the higher of its pick and its held level.
+Me MeOf(const Picks& p, std::uint8_t age, bool hearts_low,
+        std::span<const std::pair<std::uint8_t, int>> held = {});
 
 // What one player owes (design 4.0 pick queue, 4.4 join mid-way). The first party level my game sees in a run says
 // what came before me: a joiner at level L owes the picks of levels 2..L, at most kJoinMostPicks of them (the newest;
