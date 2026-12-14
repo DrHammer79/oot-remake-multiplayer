@@ -206,6 +206,7 @@ class EndToEnd(unittest.TestCase):
         self.assertIn("RETRIED coop_tests cases", out)
         self.assertIn("CHECK( took < 2s )", out)
         self.assertIn("100% tests passed, 0 tests failed out of 41", out)
+        self.assertIn("1 range RETRIED)", out.splitlines()[-1])   # in the summary line dev-build prints
         reruns = [c for c in self.calls if any(a.startswith("--first=") for a in c)]
         self.assertEqual(len(reruns), len({tuple(c) for c in reruns}) + 1)   # one range ran twice, the same way
 

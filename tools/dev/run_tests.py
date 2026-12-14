@@ -346,9 +346,12 @@ def main(argv=None, runner=run):
     total = cases + other_total
     pct = 100 if total == 0 else int((total - failed) * 100 // total)
     print("run_tests: %d%% tests passed, %d tests failed out of %d (%d doctest cases of %d programs in %d ranges on "
-          "%d processes, %d ctest tests%s) %.1f s (doctest cases done at %.1f s)" % (
+          "%d processes, %d ctest tests%s%s) %.1f s (doctest cases done at %.1f s)" % (
               pct, failed, total, cases, len(listed), len(tasks), jobs, other_total,
-              ", -tc " + a.test_case if a.test_case else "", time.monotonic() - t0, doctest_s))
+              ", -tc " + a.test_case if a.test_case else "",
+              # (in the one line dev-build and the gate print: a pass that needed a second run is never silent)
+              ", %d range%s RETRIED" % (len(retried), "" if len(retried) == 1 else "s") if retried else "",
+              time.monotonic() - t0, doctest_s))
     return 1 if failed or failed_lines else 0
 
 
