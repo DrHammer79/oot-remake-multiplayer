@@ -16,6 +16,10 @@
 #include "hos_coop_api.h"
 #include "hos_coop_draw.h"
 
+namespace CoopRandoTool {
+class Tool;
+}
+
 namespace CoopModsRuntime {
 
 // Once, when the module stays loaded (hos_coop_start answers 1): reads the mods folder (HOS_MODS, else "mods" beside
@@ -30,6 +34,9 @@ CoopRando::Rando* Rando();  // the built-in randomizer: its status line for the 
 // The randomizer's settings in words (design-rando-settings-menu-0143 phase 1): what a settings string holds, as the
 // installed OOTRR reads it (CoopRandoTool::Tool::SummaryOf); "" until known or without OOTRR. Cheap: every frame.
 std::string RandoSettingsSummary(const std::string& settings_string);
+// The installed OOTRR's settings tool (design-rando-settings-menu-0143 phase 2: the Customize settings pages); null
+// before Start.
+CoopRandoTool::Tool* RandoTool();
 // Row 280 (coop_part_fallback.h): the line of each mod the running game uses whose part the kit made with files left
 // out (the game's own used), for the banner and the Mods tab. Read once, at the first call after Start (the kit
 // writes it before the game starts); empty before Start.

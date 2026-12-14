@@ -40,6 +40,31 @@ Tab* TheTab() {  // under g_mutex
         s.rando_settings = [](const std::string& settings_string) {
             return CoopModsRuntime::RandoSettingsSummary(settings_string);
         };
+        // design-rando-settings-menu-0143 phase 2: the Customize settings pages ask the installed OOTRR (its schema,
+        // decode, encode, plando options) through the one tool, off the game's thread; every call looks it up anew.
+        s.rando_tool.schema = []() -> std::shared_ptr<const CoopRandoSchema::Schema> {
+            CoopRandoTool::Tool* t = CoopModsRuntime::RandoTool();
+            return t != nullptr ? t->Schema() : nullptr;
+        };
+        s.rando_tool.problem = [] {
+            CoopRandoTool::Tool* t = CoopModsRuntime::RandoTool();
+            return t != nullptr ? t->Problem() : std::string("no OOTRR program");
+        };
+        s.rando_tool.decode = [](std::string text, std::uint64_t generation) {
+            if (CoopRandoTool::Tool* t = CoopModsRuntime::RandoTool()) t->Decode(std::move(text), generation);
+        };
+        s.rando_tool.encode = [](CoopRandoSchema::Values values, std::uint64_t generation) {
+            if (CoopRandoTool::Tool* t = CoopModsRuntime::RandoTool()) t->Encode(std::move(values), generation);
+        };
+        s.rando_tool.take = [](std::uint64_t generation) -> std::optional<CoopRandoTool::Tool::Result> {
+            CoopRandoTool::Tool* t = CoopModsRuntime::RandoTool();
+            return t != nullptr ? t->Take(generation) : std::nullopt;
+        };
+        s.rando_tool.locations = [](const CoopRandoSchema::Values& settings) {
+            CoopRandoTool::Tool* t = CoopModsRuntime::RandoTool();
+            return t != nullptr ? t->Locations(settings) : std::vector<std::string>{};
+        };
+        s.coop_on = [] { return CoopModShare::Now().connected; };
         g_tab = std::make_unique<Tab>(std::move(s));
         // (rows 472 + 473: Longshot's own Restart, asked through the menu: patch 0072, HOS_COOP_MENU_WANT_RESTART)
         g_tab->OnReset([] { CoopPause::WantRestart(); });
