@@ -1392,14 +1392,23 @@ struct Editor {
         const auto v = View();
         return v.selected < 0 ? std::string() : v.rows[static_cast<std::size_t>(v.selected)].name;
     }
+    // The row named so the cursor can stop on (a section's heading may have a setting's or page's name: "Debug").
+    static int Named(const CoopPauseMenu::View& v, const std::string& name) {
+        for (std::size_t i = 0; i < v.rows.size(); ++i) {
+            if (v.rows[i].name == name && v.rows[i].kind != RowKind::kHeading && v.rows[i].kind != RowKind::kNote) {
+                return static_cast<int>(i);
+            }
+        }
+        return -1;
+    }
     std::string Value(const std::string& row) {
         const auto v = View();
-        const int at = RowNamed(v, row);
+        const int at = Named(v, row);
         REQUIRE_MESSAGE(at >= 0, row);
         return v.rows[static_cast<std::size_t>(at)].value;
     }
     void Pick(const std::string& row) {
-        const int at = RowNamed(View(), row);
+        const int at = Named(View(), row);
         REQUIRE_MESSAGE(at >= 0, row);
         tab->Select(static_cast<std::size_t>(at));
         REQUIRE(Picked() == row);
@@ -1507,18 +1516,20 @@ TEST_CASE("rando settings editor: Left / Right change a value, A never does; liv
     e.Press(Input::kDecide);   // (A: no change)
     CHECK(e.Value(LabelOf("zora_fountain")) == "Open");
     e.ToTop();
-    // "needs": Kokiri Forest Closed needs Skip Zelda Meeting off
+    // "needs": Kokiri Forest Closed needs Skip Zelda Meeting off; Skip Zelda Meeting is greyed until the forest is Open
+    const std::string forest = LabelOf("open_forest");
+    e.ToSetting("open_forest");
+    CHECK(e.Value(forest) == "Closed");
+    e.Press(Input::kLeft);
+    CHECK(e.Value(forest) == "Open");
+    e.ToTop();
     e.ToSetting("skip_child_zelda");
-    const std::string zelda = e.View().rows[static_cast<std::size_t>(e.View().selected)].value;
     e.Press(Input::kRight);   // (on)
+    CHECK(e.View().rows[static_cast<std::size_t>(e.View().selected)].on);
     e.ToTop();
     e.ToSetting("open_forest");
-    const std::string forest = LabelOf("open_forest");
-    if (e.Value(forest) == "Closed") e.Press(Input::kLeft);
-    CHECK(e.Value(forest) == "Open");
     e.Press(Input::kRight);
-    CHECK(e.Value(forest) == "Open");   // (Closed needs Skip Zelda Meeting off)
-    (void)zelda;
+    CHECK(e.Value(forest) == "Open");   // (Closed needs Skip Zelda Meeting off: skipped)
     CHECK(e.sets.empty());   // (nothing written while editing)
 }
 
