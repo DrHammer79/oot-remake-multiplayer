@@ -130,8 +130,8 @@ Shown ShownFor(const pk::View& v) {
     }
     s.arrows = v.arrows;
     s.name = v.caption;
-    s.lines[0] = CoopI18n::Tr("Choose one");
-    s.lines[1] = CoopI18n::Tr("Level") + " " + std::to_string(v.level) + "   " + std::to_string(v.seconds_left) + " s";
+    s.lines[0] = CoopI18n::Tr("Choose one");   // ("Level" is not Tr'd: its table line is the difficulty's)
+    s.lines[1] = "Level " + std::to_string(v.level) + "   " + std::to_string(v.seconds_left) + " s";
     if (v.rerolls_left > 0) s.reroll = CoopI18n::Tr("Reroll") + " (" + std::to_string(v.rerolls_left) + ")";
     s.skip = CoopI18n::Tr("Skip");
     return s;
