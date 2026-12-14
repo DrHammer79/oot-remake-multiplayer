@@ -5717,7 +5717,7 @@ private:
             }
             // Phase 0 (log only, at most kProbeLines a scene): a node of a class other than the plain one, at each
             // length it is seen with (the Fire floor: 90 at home, 60 at the far end), and a plain one of an Obj_
-            // with no placement (the hookshot float floor).
+            // with no placement (none known now: the hookshot float floor has its placement since phase 2).
             if (counter_probe_lines_ < CoopCounters::kProbeLines &&
                 (cls->vtable != CoopCounters::kNodeVtable || placed->second == nullptr)) {
                 u32 length_bits = 0;
