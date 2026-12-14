@@ -17,6 +17,9 @@ the stock release's bytes. A player who has the stock program gets only a zstd d
     python -I tools/release/squadala_builder.py manifest --pin hookshot/PIN-v4 --version V --platform P --full F
                                                      --deltas DIR --release-url URL --out JSON
     python -I tools/release/squadala_builder.py release-action --assets JSON [--list JSON]
+    python -I tools/release/squadala_builder.py train-of --list JSON
+    python -I tools/release/squadala_builder.py relist --list JSON --files DIR --pin hookshot/PIN-v4 --train HEX
+                                                   --version V --release-url URL --out DIR
     python -I tools/release/squadala_builder.py zstd-pin --pin hookshot/PIN-v4 [--platform windows-x64]
     python -I tools/release/squadala_builder.py shaders --from STOCK_TREE --to CHECKOUT
 
@@ -40,6 +43,13 @@ the stock release's bytes. A player who has the stock program gets only a zstd d
   name, size and SHA-256 and, per base SHA-256 (PIN-v4's bases=), the delta's. A platform already in --out is kept.
 - `release-action`: what the tag's run may do with its release (never replace a file of it): prints `upload` (no builder
   file there) or `keep` (the whole set its own squadala-builders.json names, sizes and SHA-256 equal); else exit 1.
+- `train-of`: the patch train a list was built from ("train": SHA-256 of the program's inputs + the build recipe, the
+  workflow's scope job), or an empty line for a list made before row bs-6.
+- `relist`: the reuse of a set built before from the same train (row bs-6, design-build-seconds-0144 3.6): every file the
+  merged --list names is checked in --files (size + SHA-256), copied to --out/<platform>/ under this --version's names
+  with a one-platform list each (as the build job leaves them). The bytes stay the ones built and tested before, so a
+  player whose program has that SHA-256 updates co-op files only. A list of another train or PIN-v4, or a file that is
+  not the listed one, fails (the workflow then builds).
 - `zstd-pin`: PIN-v4's zstd line for a platform as `<url> <sha256> <path in zip>`.
 - `shaders`: the base release's compiled shaders (gen/shaders/ and every `out` its STAMP names, from the stock pack
   unpacked) into the checkout, which tracks none of them (build-driver sources.rs generated_shaders): patches-v4 change
@@ -421,6 +431,11 @@ def cmd_manifest(a):
     m.update({"v": 1, "version": a.version, "url": a.release_url.rstrip("/") + "/",
               "longshot": {"tag": pin.get("tag", ""), "commit": pin.get("commit", "")},
               "decode": DELTA_DECODE[:2]})
+    if a.train:
+        # (row bs-6: the workflow's train key; a later run of the same train reuses this set, relist)
+        if not re.fullmatch(r"[0-9a-f]{64}", a.train):
+            raise Fail("--train is no SHA-256 (the workflow's scope job, outputs.train): %r" % a.train)
+        m["train"] = a.train
     if a.squadala_ui:
         # (tools/squadala_ui_mod.py --stamp of the mod copied into this build's tree: the kit checks it, owner5b 5a)
         if not re.fullmatch(r"[0-9a-f]{64}", a.squadala_ui):
@@ -466,6 +481,87 @@ def cmd_release_action(a):
         with open(a.list, encoding="utf-8") as f:
             listed = json.load(f)
     print(release_action(assets, listed))
+
+
+def train_of(listed):
+    t = listed.get("train", "") if isinstance(listed, dict) else ""
+    return t if isinstance(t, str) and re.fullmatch(r"[0-9a-f]{64}", t) else ""
+
+
+def cmd_train_of(a):
+    with open(a.list, encoding="utf-8") as f:
+        print(train_of(json.load(f)))
+
+
+FILE_NAME = re.compile(r"squadala-builder-[A-Za-z0-9._-]+")
+
+
+def relist(listed, files, out, version, release_url, train, pin):
+    """The set of an earlier run of the same train under this version's names (cmd_relist). Returns the platforms."""
+    if not re.fullmatch(r"[0-9a-f]{64}", train or ""):
+        raise Fail("--train is no SHA-256: %r" % train)
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", version or ""):
+        raise Fail("version %r is not [A-Za-z0-9._-]" % version)
+    if listed.get("v") != 1 or train_of(listed) != train:
+        raise Fail("the list is of train %r, not %s" % (listed.get("train"), train))
+    want_ls = {"tag": pin.get("tag", ""), "commit": pin.get("commit", "")}
+    if listed.get("longshot") != want_ls:
+        raise Fail("the list is made from Longshot %r, PIN-v4 names %r" % (listed.get("longshot"), want_ls))
+    if listed.get("decode") != DELTA_DECODE[:2]:
+        raise Fail("the list's decode %r is not %r" % (listed.get("decode"), DELTA_DECODE[:2]))
+    plats = listed.get("platforms") or {}
+    if sorted(plats) != sorted(PLATFORMS):
+        raise Fail("the list has platforms %s, not %s" % (sorted(plats), sorted(PLATFORMS)))
+    plan = []
+    for platform in PLATFORMS:
+        p = plats[platform]
+        entries = [(p["full"], full_name(version, platform))]
+        for sha, d in sorted((p.get("deltas") or {}).items()):
+            if not re.fullmatch(r"[0-9a-f]{64}", sha) or not re.fullmatch(r"[A-Za-z0-9._+-]+", d.get("base", "")):
+                raise Fail("odd delta entry %r in the list" % d)
+            entries.append((d, delta_name(version, platform, d["base"])))
+        for f, new in entries:
+            name = f.get("name", "")
+            if not FILE_NAME.fullmatch(name):
+                raise Fail("odd file name %r in the list" % name)
+            path = os.path.join(files, name)
+            if not os.path.isfile(path):
+                raise Fail("%s is listed but not in %s" % (name, files))
+            if os.path.getsize(path) != f.get("size") or sha256_file(path) != f.get("sha256"):
+                raise Fail("%s is not the listed file (size or SHA-256)" % name)
+        plan.append((platform, p, entries))
+    if os.path.exists(out) and os.listdir(out):
+        raise Fail("%s is not empty" % out)
+    for platform, p, entries in plan:
+        d = os.path.join(out, platform)
+        os.makedirs(d, exist_ok=True)
+        renamed = {}
+        for f, new in entries:
+            src, dst = os.path.join(files, f["name"]), os.path.join(d, new)
+            try:
+                os.link(src, dst)
+            except OSError:
+                shutil.copyfile(src, dst)
+            renamed[id(f)] = dict(f, name=new)
+        m = {"v": 1, "version": version, "url": release_url.rstrip("/") + "/", "longshot": listed["longshot"],
+             "decode": listed["decode"], "train": train,
+             "built_as": listed.get("built_as") or listed.get("version", ""),
+             "platforms": {platform: dict(p, full=renamed[id(p["full"])],
+                                          deltas={s: renamed[id(x)] for s, x in (p.get("deltas") or {}).items()})}}
+        if listed.get("squadala_ui"):
+            m["squadala_ui"] = listed["squadala_ui"]
+        with open(os.path.join(d, "squadala-builders.json"), "w", encoding="utf-8", newline="\n") as fh:
+            json.dump(m, fh, indent=1, sort_keys=True)
+            fh.write("\n")
+    return [x[0] for x in plan]
+
+
+def cmd_relist(a):
+    with open(a.list, encoding="utf-8") as f:
+        listed = json.load(f)
+    plats = relist(listed, a.files, a.out, a.version, a.release_url, a.train, read_pin(a.pin))
+    print("relist: the set built as %s (train %s) is now %s's: %s" % (
+        listed.get("built_as") or listed.get("version"), a.train[:12], a.version, ", ".join(plats)))
 
 
 def cmd_zstd_pin(a):
@@ -545,7 +641,20 @@ def main(argv=None):
     c.add_argument("--release-url", required=True)
     c.add_argument("--out", required=True)
     c.add_argument("--squadala-ui", default="", help="tools/squadala_ui_mod.py --stamp of the tree's game/mods/squadala")
+    c.add_argument("--train", default="", help="the workflow's train key (row bs-6): what a later run reuses the set by")
     c.set_defaults(fn=cmd_manifest)
+    c = s.add_parser("train-of")
+    c.add_argument("--list", required=True)
+    c.set_defaults(fn=cmd_train_of)
+    c = s.add_parser("relist")
+    c.add_argument("--list", required=True)
+    c.add_argument("--files", required=True)
+    c.add_argument("--pin", required=True)
+    c.add_argument("--train", required=True)
+    c.add_argument("--version", required=True)
+    c.add_argument("--release-url", required=True)
+    c.add_argument("--out", required=True)
+    c.set_defaults(fn=cmd_relist)
     c = s.add_parser("release-action")
     c.add_argument("--assets", required=True)
     c.add_argument("--list")
