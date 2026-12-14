@@ -66,6 +66,7 @@ void OnWelcome() {
     Glue& g = TheGlue();
     std::lock_guard lock(g.mutex);
     g.mover.NewSession();
+    g.place.clear();   // (a new session has no started setup until its HV_SETUP: /round start is not held for the old place)
 }
 
 void OnDisconnect() {
