@@ -437,6 +437,8 @@ if(WIN32)   # the Squadala window's pipe DACL (coop_ui_ipc_os.cpp)
   target_link_libraries(coop_tests PRIVATE advapi32)
 endif()
 target_link_libraries(coop_tests PRIVATE coop coop_presence coop_host coop_overlay coop_voice monocypher doctest::doctest coop_warnings)
+# echo_test.cpp times the bare Speex filter as the cost test's yardstick.
+target_link_libraries(coop_tests PRIVATE speexdsp_aec)
 # The session tests run the real server in process.
 target_link_libraries(coop_tests PRIVATE coop_server_lib)
 coop_add_doctests(coop_tests)
