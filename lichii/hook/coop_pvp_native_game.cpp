@@ -639,7 +639,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         std::vector<CoopFormAnchor::NearPlayer> near;
         for (std::uint8_t n = 1; pvp_on && scene && n <= proto::kMaxPlayers; ++n) {
             if (n != self && (wants & Bit(n)) != 0 && shown[n].known && shown[n].scene == scene) {
-                near.push_back({n, shown[n].position});
+                near.push_back({n, shown[n].position, {}});
             }
         }
         CoopFormAnchor::TheNearPlayers().Publish(std::move(near));
