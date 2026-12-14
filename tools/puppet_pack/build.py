@@ -3218,8 +3218,13 @@ def write_enemy_forms(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, 
             log(f"{copy}: the others' copy of {name}, {len(copy_pack)} bytes -> {copy_rel}")
         # design-form-attack A3p: the copy a victim's game shows while PvP is on (enemy_forms.make_foe_variant);
         # design-form-damage D2: every kind has one (a FOE_ATTACK_OFF kind's swings no attack), hit on its own hurt sensors.
-        if enemy_forms.foe_attack_off(source):
-            log(f"{name}: its Foe swings no attack ({enemy_forms.foe_attack_off(source)})")
+        foe_off = enemy_forms.foe_attack_off(source, members, flatten_actor_param, ref_to_member)
+        if foe_off:
+            log(f"{name}: its Foe swings no attack ({foe_off})")
+        elif (own_attack := enemy_forms.foe_attack_param(members, source, flatten_actor_param, ref_to_member)):
+            # design-form-grab phase 3 (NG4): the swallow, with no theft attribute (the guess this line names)
+            log(f"{name}: its Foe swallows with its own AttackParam ({own_attack[2]} theft attribute(s) taken out of "
+                f"entry 0 of {own_attack[0].split('/')[-1].split('.')[0]})")
         try:
             foe, foe_files = enemy_forms.make_foe_variant(files, name, members, source, flatten_actor_param,
                                                           ref_to_member, actor_param_path, shared)
