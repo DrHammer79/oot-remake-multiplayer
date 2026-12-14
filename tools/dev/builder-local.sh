@@ -167,6 +167,8 @@ build_one() {
   # (rsync -c without -t): a file whose bytes did not change keeps its old mtime, so cargo rebuilds only what the
   # changed patches touch. (The workflow's tree is new every run, so it rebuilds all of Longshot's own crates.)
   local STAGE="$W/stage"
+  # (fixed commit dates: the stage commits, and so .git, are the same for the same inputs)
+  export GIT_AUTHOR_DATE="2000-01-01T00:00:00Z" GIT_COMMITTER_DATE="2000-01-01T00:00:00Z"
   step "$PLATFORM" source bash -c 'set -eu
     W="$1" MIRROR="$2" C="$3" SRC="$4" STAGE="$5"
     rm -rf "${STAGE:?}"; mkdir -p "$STAGE"
@@ -180,7 +182,9 @@ build_one() {
     git -c user.name=squadala-local -c user.email=local@invalid commit -q -m "patches-v4 + game/mods/squadala"
     if [ -d "$W/stock-tree" ]; then python3 -I "$SRC/tools/release/squadala_builder.py" shaders --from "$W/stock-tree" --to "$STAGE"; fi
     mkdir -p "$W/longshot"
-    rsync -rlpc --delete --stats "$STAGE/" "$W/longshot/" | grep -E "^Number of (regular )?files transferred|^Number of deleted"' \
+    rsync -rlpc --delete --itemize-changes "$STAGE/" "$W/longshot/" > "$W/rsync.txt"
+    echo "into the kept tree: $(grep -c "^>f" "$W/rsync.txt") files written, $(grep -c "^\*deleting" "$W/rsync.txt") deleted"
+    grep -E "^(>f|\*deleting)" "$W/rsync.txt" | grep -v " \.git/" | head -20' \
     _ "$W" "$MIRROR" "$LS_COMMIT" "$SRC" "$STAGE"
 
   step "$PLATFORM" zs-shared-test python3 -I -B tools/hookshot/zs_shared_test.py "$W/longshot" --cc gcc
