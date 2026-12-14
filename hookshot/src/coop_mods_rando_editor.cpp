@@ -183,7 +183,7 @@ void RandoEditor::Poll() {
         }
         return;
     }
-    if (wait_ != Wait::kRead && wait_ != Wait::kApply) return;
+    if (wait_ != Wait::kRead && !Encoding()) return;
     std::optional<CoopRandoTool::Tool::Result> r = tool_.take(generation_);
     if (!r) return;
     if (wait_ == Wait::kRead) {
@@ -206,7 +206,17 @@ void RandoEditor::Poll() {
         NextRead();
         return;
     }
-    wait_ = Wait::kNone;  // (kApply: OOTRR's string for the draft)
+    const bool copying = wait_ == Wait::kCopy;
+    wait_ = Wait::kNone;  // (kApply / kCopy: OOTRR's string for the draft)
+    if (copying) {   // (phase 5: Copy settings string: the string goes to the clipboard, nothing is written)
+        if (r->settings.ok && !r->settings.string.empty()) {
+            copy_ = r->settings.string;
+        } else {
+            note_ = r->settings.error.empty() ? Tr("OOTRR did not make a settings string for these settings.")
+                                              : r->settings.error;
+        }
+        return;
+    }
     if (!r->settings.ok) {
         error_ = r->settings.error.empty() ? "OOTRR did not make a settings string for these settings." : r->settings.error;
         note_ = error_;
@@ -446,9 +456,9 @@ std::vector<RandoEditor::Line> RandoEditor::Lines() const {
         note(broken_);
         return out;
     }
-    if (!have_base_ || wait_ == Wait::kSchema || wait_ == Wait::kApply) {
-        if (waited_ >= kLatePolls || wait_ == Wait::kApply) note(Tr("Reading OOTRR's settings..."), true);
-        if (!have_base_ || wait_ == Wait::kApply) return out;
+    if (!have_base_ || wait_ == Wait::kSchema || Encoding()) {
+        if (waited_ >= kLatePolls || Encoding()) note(Tr("Reading OOTRR's settings..."), true);
+        if (!have_base_ || Encoding()) return out;
     }
     const Values now = Now();
     switch (screen_) {
@@ -604,7 +614,15 @@ std::vector<RandoEditor::Line> RandoEditor::Lines() const {
         l.help = help;
         out.push_back(std::move(l));
     }
-    if (ctx_.locked) return out;
+    // (phase 5: the draft's string to the clipboard, for OOTRR's website or a friend; a guest too: it writes nothing)
+    const auto copy = [&] {
+        action(Act::kCopy, "copy", "Copy settings string", "",
+               "Copies these settings' string (OOTRR1-...) to the clipboard: paste it on OOTRR's website or share it.");
+    };
+    if (ctx_.locked) {
+        copy();
+        return out;
+    }
     Line h;
     h.row = Make("Settings", "", RowKind::kHeading, false);
     out.push_back(h);
@@ -637,6 +655,7 @@ std::vector<RandoEditor::Line> RandoEditor::Lines() const {
         if (!pages.empty()) l.help = pages.front();
         out.push_back(std::move(l));
     }
+    copy();
     return out;
 }
 
@@ -663,7 +682,7 @@ void RandoEditor::Go(Screen to, std::string focus) {
 }
 
 void RandoEditor::Change(const std::string& key, int step) {
-    if (!have_base_ || wait_ == Wait::kApply || !schema_) return;
+    if (!have_base_ || Encoding() || !schema_) return;
     if (key == "from") {
         const std::vector<From> from = FromList();
         for (std::ptrdiff_t i = static_cast<std::ptrdiff_t>(std::min(from_, from.size())) + step;
@@ -774,8 +793,23 @@ bool RandoEditor::WritePreset(const std::string& id) {
     return true;
 }
 
+void RandoEditor::Copy() {
+    if (!schema_ || !have_base_ || Encoding()) return;
+    const Values now = Now();
+    if (!ctx_.settings.empty() && SameValues(now, base_)) {   // (the string in use: never re-encoded, design 4.4)
+        copy_ = ctx_.settings;
+        return;
+    }
+    Values changed;
+    for (const Setting* s : CoopRandoSchema::Changed(*schema_, draft_)) changed[s->id] = now.at(s->id);
+    wait_ = Wait::kCopy;
+    generation_ = next_generation_++;
+    waited_ = 0;
+    tool_.encode(std::move(changed), generation_);
+}
+
 void RandoEditor::Apply() {
-    if (Locked() || !schema_ || !have_base_ || wait_ == Wait::kApply) return;
+    if (Locked() || !schema_ || !have_base_ || Encoding()) return;
     error_.clear();
     const Values now = Now();
     if (SameValues(now, base_)) {  // (design 4.4 rule 2: equal values, nothing written)
@@ -807,7 +841,7 @@ void RandoEditor::Apply() {
 }
 
 void RandoEditor::Decide(const std::string& key) {
-    if (!open_ || wait_ == Wait::kApply) return;
+    if (!open_ || Encoding()) return;
     if (!have_base_) return;
     if (key.rfind("p:", 0) == 0) {
         page_ = static_cast<std::size_t>(std::atoi(key.c_str() + 2));
@@ -815,6 +849,8 @@ void RandoEditor::Decide(const std::string& key) {
     } else if (key == "apply" || key == "yes") {
         Go(Screen::kTop, "apply");  // (an Apply OOTRR refuses says why on the first page)
         Apply();
+    } else if (key == "copy") {
+        Copy();
     } else if (key == "no") {
         Close();
         note_ = Tr("Your changes were dropped.");
@@ -909,7 +945,7 @@ bool RandoEditor::Back() {
     case Screen::kTop: break;
     }
     // (design 4.3: on the first page with a changed draft, the question first)
-    if (!ctx_.locked && broken_.empty() && have_base_ && wait_ != Wait::kApply && !SameValues(Now(), base_)) {
+    if (!ctx_.locked && broken_.empty() && have_base_ && !Encoding() && !SameValues(Now(), base_)) {
         Go(Screen::kAsk, "stay");
         return true;
     }

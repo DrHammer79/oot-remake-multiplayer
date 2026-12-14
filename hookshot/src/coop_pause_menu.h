@@ -144,7 +144,10 @@ struct Request {
                       kOpenLobby,   // (G2b) Your game's Players row: the module shows the Lobby tab; text "let-in":
                                     // the "NAME asks to join" row, the Lobby's Let in page (Let in / Refuse)
                       kResync,      // (G2b) a guest's Resync from host
-                      kUnstuck };   // design-unstuck-row-0143: Your game's Unstuck (the module sends "/unstuck")
+                      kUnstuck,     // design-unstuck-row-0143: Your game's Unstuck (the module sends "/unstuck")
+                      // design-rando-settings-menu-0143 phase 5 (Q4): the Host page's Randomizer settings: the module
+                      // puts the Mods tab on the randomizer's page and says where it is
+                      kOpenRando };
     Kind kind = Kind::kHost;
     std::string text;
 };
@@ -375,6 +378,9 @@ public:
     // design-longshot4-ui 0028: Longshot's Skip title screen is on (CoopLongshotSettings::kSkipTitleKey): the title's
     // Host and Join are passed by at the start, so the Settings page says where they are (kSkipTitleNotes).
     void SetSkipTitle(bool on);
+    // design-rando-settings-menu-0143 phase 5 (Q4): the Host page (off the title, before hosting) has a Randomizer
+    // settings row (the module: the Mods tab has the randomizer). Off: no such row (the tests that do not ask for it).
+    void SetRandoShortcut(bool on) { rando_shortcut_ = on; }
     // Player 2 to 9 of this PC's local co-op (CoopLocalStart::LocalSeat): game 1 has voice, this game's is off for the
     // run (coop_voice.cpp ForLocalSeat), so the Voice page shows it off as a value to read with kGame1HasVoice.
     void SetLocalSeat(bool on) { local_seat_ = on; }
@@ -488,7 +494,7 @@ private:
         kDifficultyBossLife, kDifficultyBossDamage, kDifficultyNow, kOpenCustomDifficulty,
         kCharAges, kCharChild, kCharAdult,
         kLocalGames, kLocalStart, kLocalLayout, kLocalFit,
-        kSeedYes, kSeedNo, kSeedOk, kSeedView,
+        kSeedYes, kSeedNo, kSeedOk, kSeedView, kOpenRando,
         kOpenYourGame, kOpenInvite, kOpenConnection, kOpenRules,
         kOpenSetYou, kOpenSetVoice, kOpenSetControls, kOpenSetMap, kOpenSetHosting, kOpenSetGame,
         kYes, kNo, kPasteJoin, kOpenLobby, kResync, kUnstuck,
@@ -587,6 +593,7 @@ private:
     std::string controller_row_, keyboard_row_;
     std::optional<std::vector<std::string>> microphones_;
     bool skip_title_ = false;   // SetSkipTitle
+    bool rando_shortcut_ = false;   // SetRandoShortcut
     bool local_seat_ = false;   // SetLocalSeat
     std::string voice_words_, voice_note_;   // SetVoiceStatus
     int ngplus_level_ = 0, ngplus_unlocked_ = 0, ngplus_hearts_ = 0;   // (Navi) New Game+ (SetNgPlus)

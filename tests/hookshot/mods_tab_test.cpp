@@ -1790,3 +1790,47 @@ TEST_CASE("rando settings editor: no OOTRR - the pages say why, the rest of the 
     tab.Press(Input::kBack);
     CHECK(tab.view().title == "OoT Remake Randomizer");
 }
+
+// design-rando-settings-menu-0143 phase 5: Copy settings string: the string in use as it is (never re-encoded), a
+// changed draft's from OOTRR; nothing written either way; a guest can copy the host's.
+TEST_CASE("rando settings editor: Copy settings string copies the string in use or the draft's, writes nothing (phase 5)") {
+    Editor e;
+    const std::string pasted = "OOTRR1-AMAQAJQBAETQCAJTAEAU4AICNEAQA3QC7IAYOAIBABQKQ";
+    e.f.strings[pasted] = {{"enemy_health", Json::Of(125.0)}};
+    REQUIRE(e.m.loader->Set(CoopRando::kFolder, "settings", pasted));
+    e.sets.clear();
+    e.Open();
+    e.Pick("Copy settings string");
+    e.Press(Input::kDecide);
+    std::optional<std::string> copied = e.tab->TakeCopyRequest();
+    REQUIRE(copied.has_value());
+    CHECK(*copied == pasted);
+    CHECK(e.f.encoded.empty());
+    CHECK_FALSE(e.tab->TakeCopyRequest().has_value());   // (taken once)
+    e.ToSetting("enemy_health");
+    e.Press(Input::kRight);
+    e.ToTop();
+    e.Pick("Copy settings string");
+    e.Press(Input::kDecide);
+    copied = e.tab->TakeCopyRequest();
+    REQUIRE(copied.has_value());
+    CHECK(*copied == e.f.answer);
+    CHECK(e.f.encoded.size() == 1);
+    CHECK(e.sets.empty());
+    e.tab->Copied(true);
+    CHECK(e.View().gold.rfind("Copied the settings string", 0) == 0);
+    CHECK(e.View().title == "Customize settings");   // (the draft stays: Apply is still to come)
+}
+
+// design-rando-settings-menu-0143 phase 5 (Q4): the Host page's Randomizer settings row puts the tab on the
+// randomizer's page; Back goes to the list.
+TEST_CASE("mods tab: OpenMod puts the tab on a mod's page, Back to the list (the Host page's shortcut)") {
+    Editor e;
+    e.Open();
+    e.tab->OpenMod(CoopRando::kId);   // (a draft open: dropped)
+    CHECK(e.View().title == "OoT Remake Randomizer");
+    e.Press(Input::kBack);
+    CHECK(e.View().title != "OoT Remake Randomizer");
+    e.tab->OpenMod(CoopRando::kId);
+    CHECK(e.View().title == "OoT Remake Randomizer");
+}

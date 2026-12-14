@@ -7,6 +7,7 @@
 
 #include "coop_mod_share.h"
 #include "coop_mods_runtime.h"
+#include "coop_rando.h"
 #include "coop_pause.h"
 
 namespace CoopModsTab {
@@ -154,6 +155,21 @@ bool TakePasteRequest() {
 bool KeysTaken() {
     std::lock_guard lock(g_mutex);
     return g_tab != nullptr && g_tab->typing();
+}
+
+std::optional<std::string> TakeCopyRequest() {
+    std::lock_guard lock(g_mutex);
+    return g_tab != nullptr ? g_tab->TakeCopyRequest() : std::nullopt;
+}
+
+void Copied(bool ok) {
+    std::lock_guard lock(g_mutex);
+    if (g_tab != nullptr) g_tab->Copied(ok);
+}
+
+void OpenRandomizer() {
+    std::lock_guard lock(g_mutex);
+    if (g_tab != nullptr) g_tab->OpenMod(CoopRando::kId);
 }
 
 }  // namespace CoopModsTab

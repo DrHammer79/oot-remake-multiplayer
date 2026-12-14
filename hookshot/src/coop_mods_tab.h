@@ -77,6 +77,13 @@ public:
     // Text that comes after the player left the field is dropped. The setting's max_length holds in both.
     bool TakePasteRequest();
     void Paste(const std::optional<std::string>& clip, bool into_typing);
+    // design-rando-settings-menu-0143 phase 5: Customize settings' Copy settings string: the string for the clipboard
+    // (once known; taken once), and how the copy went (the page's note).
+    std::optional<std::string> TakeCopyRequest() { return editor_.TakeCopy(); }
+    void Copied(bool ok);
+    // The Host page's Randomizer settings row (Q4): the tab opens on the mod `id`'s page (the list's place kept for
+    // Back), any Customize settings draft dropped. Nothing when no loader.
+    void OpenMod(const std::string& id);
     bool typing() const { return typing_ || editor_.typing(); }
     // A page under the list shows (a mod's, or the Reset game question): Back goes back, it does not close the menu.
     bool on_mod_page() const { return !mod_.empty() || asking_; }
@@ -184,5 +191,10 @@ bool KeysTaken();
 // Shift+Insert) or onto the selected text row (the pad's Paste). TakePasteRequest: a text row asked (once).
 void Paste(const std::optional<std::string>& clip, bool into_typing);
 bool TakePasteRequest();
+// design-rando-settings-menu-0143 phase 5: Copy settings string's text, once (coop_pause.cpp copies it: CopyThen),
+// and how that went; OpenRandomizer: the tab on the randomizer's page (the Host page's Randomizer settings row).
+std::optional<std::string> TakeCopyRequest();
+void Copied(bool ok);
+void OpenRandomizer();
 
 }  // namespace CoopModsTab
