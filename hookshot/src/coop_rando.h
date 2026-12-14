@@ -234,7 +234,7 @@ bool SeedSilverRupees(std::string_view seed_file_text);
 bool SeedTradeShuffle(std::string_view seed_file_text);
 inline constexpr const char* kSilverRupeesLine =
     "Silver Rupee shuffle (shuffle_silver_rupees) is on in the Settings string, and this OOTRR cannot build it yet: "
-    "turn Silver Rupee shuffle off on OOTRR's page and paste the new string (or pick a preset)";
+    "turn Silver Rupee shuffle off in Customize settings (or on OOTRR's page and paste the new string), or pick a preset";
 // Row 331: whether a seed file (.ootrr, JSON) places a "Gold Skulltula Token" at a location that is not a Gold
 // Skulltula's (its "placements" name has no "GS " and does not end in " GS"): tokens shuffled into chests, pots and rewards (OOTRR
 // shuffle_skulltulas). Co-op's token guard then lets another one-time pickup pay for a token gain

@@ -74,5 +74,28 @@ class CheckPresets(unittest.TestCase):
             cp.read_answer(cp.HELLO + b"other\r\nHTTP/1.1 200 OK\r\n\r\n{}", tok)
 
 
+    # design-rando-settings-menu-0143 phase 5: the dump's shape the game's parser reads
+    def test_committed_dump_has_the_shape(self):
+        import json
+        pin = cp.read_pin(cp.PIN.read_text(encoding="utf-8"))
+        data = cp.committed_dump(pin["release"])
+        self.assertTrue(data.is_file(), data)
+        self.assertEqual(cp.dump_shape(json.loads(data.read_text(encoding="utf-8"))), [])
+
+    def test_dump_shape_failures(self):
+        import json
+        pin = cp.read_pin(cp.PIN.read_text(encoding="utf-8"))
+        good = json.loads(cp.committed_dump(pin["release"]).read_text(encoding="utf-8"))
+        bad = dict(good, schema_version=2)
+        self.assertEqual(len(cp.dump_shape(bad)), 1)
+        no_default = json.loads(json.dumps(good))
+        del no_default["settings"][0]["default"]
+        self.assertTrue(any("default" in b for b in cp.dump_shape(no_default)))
+        ghost = json.loads(json.dumps(good))
+        ghost["menu"][0]["sections"][0]["ids"] = ["no_such_setting"]
+        self.assertTrue(any("no_such_setting" in b for b in cp.dump_shape(ghost)))
+        self.assertEqual(cp.dump_shape([]), ["the dump is no JSON object"])
+
+
 if __name__ == "__main__":
     unittest.main()
