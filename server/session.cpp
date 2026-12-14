@@ -615,9 +615,13 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   if (const std::uint8_t flags = lobby_mutes_of(c); flags != 0) {
     send_to_others(id, kChannelSession, LobbyMutes{c.number, flags});
   }
-  // design-reset-fence-seq-0144: the snapshot below has every host save load up to now, so this game starts acked
-  // at the last load number, and is told it (and the room) on the same channel first.
-  c.load_acked = load_seq_;
+  // design-reset-fence-seq-0144 phase 2: this game starts acked at 0, told the room and the last load number on the
+  // same channel before the snapshot below (which has every host save load up to now). Its watcher first claims the
+  // number its game had in this room (a rejoin: sent before it resends the changes the host never answered), then
+  // acks the join number once the snapshot is applied. So a resent change on a key a load set while it was away is
+  // refused and answered, and a fresh joiner's first changes wait for its snapshot (count changes never wait).
+  c.load_acked = 0;
+  c.joined_us = now_us;
   if (!c.parent) send(id, kChannelProgress, FlagLoad{room_id_, load_seq_});
   send_snapshot(id);
   // A host's load this rejoiner missed first (fix-rejoin-stale-save-0143 round 2): its FLAG_RESET comes before the
@@ -1921,7 +1925,10 @@ void Session::on_flag_set(ConnectionId id, Connection& c, Message& message, std:
   // load, so they are the save's game going on.
   const bool from_host_game = host_ && same_game(id, *host_);
   const auto parent = c.parent ? connections_.find(*c.parent) : connections_.end();
-  const std::uint32_t acked = parent != connections_.end() ? parent->second.load_acked : c.load_acked;
+  const Connection& game = parent != connections_.end() ? parent->second : c;
+  const std::uint32_t acked = game.load_acked;
+  // Phase 2: a load made before this game joined is only acked after its snapshot: the bound starts at the join.
+  const std::uint64_t fence_from_us = game.joined_us;
   if (!from_host_game && acked < load_seq_ && !reset_fence_.empty()) {
     auto& entries = std::get<FlagSet>(message).flags;
     const std::size_t before = entries.size();
@@ -1936,7 +1943,7 @@ void Session::on_flag_set(ConnectionId id, Connection& c, Message& message, std:
       if (e.kind == FlagKind::count_delta) return false;
       const auto it = reset_fence_.find(e.key);
       if (it == reset_fence_.end() || it->second.value == e.value || it->second.load <= acked) return false;
-      if (received_us >= it->second.at_us + config_.reset_fence_us) {
+      if (received_us >= std::max(it->second.at_us, fence_from_us) + config_.reset_fence_us) {
         ++timed_out;  // no ack within the bound: a lost one (an order break somewhere); the change goes on
         return false;
       }
@@ -2118,7 +2125,7 @@ void Session::resync_rejoiner(ConnectionId id, const Connection& c, std::uint64_
   for (const auto& entry : flags_) table.push_back(entry.second);
   for (std::size_t at = 0; at < table.size(); at += kMaxFlagEntries) {
     const auto end = table.begin() + static_cast<std::ptrdiff_t>(std::min(table.size(), at + kMaxFlagEntries));
-    // Its snapshot already made it acked at load_seq_: the same number, no new one (no other game is fenced by it).
+    // The same number, no new one (no other game is fenced by it); its game acks it as it acks the join's.
     send(id, kChannelProgress, FlagReset{host, {table.begin() + static_cast<std::ptrdiff_t>(at), end}, load_seq_});
   }
   if (last_boss_alive_) {

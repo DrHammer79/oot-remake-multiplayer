@@ -577,6 +577,14 @@ void FlagWatcher::reset() {
   raced_.clear();
   host_played_ = false;  // row 360: another session; its first save load is the host's to decide
   resend_pending_ = role_ == FlagRole::player && !pending_.empty();
+  // design-reset-fence-seq-0144 phase 2: the number our game had goes back first (frame()), so the server judges the
+  // resent pending changes by it: one on a key a host load set while we were away is refused and answered. An ack
+  // still owed is in it (load_). The join's own number is acked after the snapshot (join_snapshot_done).
+  ack_owed_ = false;
+  join_ack_waiting_ = false;
+  claim_owed_ = role_ == FlagRole::player && room_ != 0;
+  claim_room_ = room_;
+  claim_load_ = load_;
   check_offline_ = true;  // the title seen meanwhile (set_title) is looked at by the next frame()
 }
 
@@ -730,9 +738,10 @@ std::vector<Outgoing> FlagWatcher::frame(FlagStore& store) {
   title_seen_ = title_up_;  // taken: what comes before the next frame() counts again
 
   Table changes;
+  Table resend;  // made from the game before this connection's load numbers: goes out before any ack
   if (!holding_) {
     if (resend_pending_) {
-      changes = pending_;
+      resend = pending_;
       resend_pending_ = false;
     }
     judge_rewards();  // row 272: what other players' writes of this frame gave, before our own changes
@@ -751,11 +760,22 @@ std::vector<Outgoing> FlagWatcher::frame(FlagStore& store) {
     // design-reset-fence-seq-0144: the FLAG_RESETs handled this frame (above, before the diff) were applied, so every
     // change from here on is made from the game with them: their number goes back to the server FIRST, on the same
     // channel as the FLAG_SET below. One ack for all parts of the frame, with the highest number.
-    if (std::exchange(ack_owed_, false)) {
+    // Phase 2 order (a reconnect): the claim of the number we had, the resent pending changes (made before the
+    // load), the ack (a reset's, or the join's once its snapshot is in), then the diff's changes (made after it).
+    // No ack while a join snapshot is held: the resend waits for the hold too, and must not follow an ack.
+    if (std::exchange(claim_owed_, false)) {
+      push(out, protocol::FlagLoad{claim_room_, claim_load_});
+      ++stats_.load_claims_sent;
+    }
+    if (!holding_ && std::exchange(ack_owed_, false)) {
+      push_list<protocol::FlagSet>(out, resend, stats_.entries_unsent);
       push(out, protocol::FlagLoad{room_, load_});
       ++stats_.load_acks_sent;
+      push_list<protocol::FlagSet>(out, changes, stats_.entries_unsent);
+    } else {
+      for (auto& [key, entry] : changes) resend.insert_or_assign(key, entry);  // as before: one list, the diff's last
+      push_list<protocol::FlagSet>(out, resend, stats_.entries_unsent);
     }
-    push_list<protocol::FlagSet>(out, changes, stats_.entries_unsent);
   } else {
     // Answers already updated last_, so the two never hold the same flag.
     answers.merge(changes);
@@ -823,6 +843,11 @@ void FlagWatcher::handle(FlagStore& store, Incoming& message, Table& answers) {
     // server's).
     if (load->room != room_) load_ = load->load;
     room_ = load->room;
+    // Phase 2: the server's join number; our game has those loads once the snapshot after it is in.
+    if (role_ == FlagRole::player) {
+      join_ack_waiting_ = true;
+      join_load_ = load->load;
+    }
     return;
   }
   if (auto* state = std::get_if<protocol::FlagState>(&message)) {
@@ -1295,6 +1320,15 @@ void FlagWatcher::apply_snapshot(FlagStore& store) {
   auto held = std::move(held_states_);
   held_states_.clear();
   for (const auto& state : held) apply_state(store, state.flags);
+  join_snapshot_done();
+}
+
+// design-reset-fence-seq-0144 phase 2: the join snapshot is in (or dropped): our game is acked at the join number from
+// here; the frame sends it after the resend and before the diff's changes.
+void FlagWatcher::join_snapshot_done() {
+  if (!std::exchange(join_ack_waiting_, false)) return;
+  load_ = (std::max)(load_, join_load_);
+  ack_owed_ = true;
 }
 
 void FlagWatcher::drop_snapshot(FlagStore& store) {
@@ -1306,6 +1340,7 @@ void FlagWatcher::drop_snapshot(FlagStore& store) {
   auto held = std::move(held_states_);
   held_states_.clear();
   for (const auto& state : held) apply_state(store, state.flags);
+  join_snapshot_done();
 }
 
 void FlagWatcher::note_raced(FlagStore& store, const protocol::FlagSet& set) {

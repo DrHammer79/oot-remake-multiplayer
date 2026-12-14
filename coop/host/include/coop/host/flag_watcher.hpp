@@ -94,6 +94,7 @@ struct FlagStats {
   std::uint64_t up_only_kept = 0;      // a group's 0 not written over our 1 (share_up_only)
   std::uint64_t host_resets = 0;       // host: FLAG_RESETs sent after its save load
   std::uint64_t load_acks_sent = 0;    // player: FLAG_LOADs sent (design-reset-fence-seq-0144)
+  std::uint64_t load_claims_sent = 0;  // player: FLAG_LOADs claiming our number after a reconnect (phase 2)
   std::uint64_t reset_applied = 0;     // player: values written from a FLAG_RESET
   std::uint64_t counts_guarded = 0;    // a guarded count's gain taken back (guard_count)
   std::uint64_t rewards_guarded = 0;   // row 272: a once-per-save reward got twice, put back (guard_reward)
@@ -701,6 +702,15 @@ class FlagWatcher {
   std::uint32_t room_ = 0;
   std::uint32_t load_ = 0;
   bool ack_owed_ = false;
+  // Phase 2: reset() (a welcome, a reconnect) owes the server the room and number our game had, sent FIRST in the next
+  // frame, before the pending changes it resends (made from the game as it was then). claim_room_ 0: never told, none.
+  bool claim_owed_ = false;
+  std::uint32_t claim_room_ = 0;
+  std::uint32_t claim_load_ = 0;
+  // The server's FLAG_LOAD at our join: its number is acked once the snapshot after it is applied or dropped.
+  bool join_ack_waiting_ = false;
+  std::uint32_t join_load_ = 0;
+  void join_snapshot_done();
   std::set<FlagKey> pickups_;  // one-way 64-bit keys
   std::set<FlagKey> local_;    // keep_local: never shared again
   std::set<FlagKey> containers_;  // row 218: max-rule ints whose rises add up (share_containers)
