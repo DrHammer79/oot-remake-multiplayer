@@ -161,6 +161,26 @@ using Read = std::function<bool(std::uint64_t address, void* out, std::size_t si
 // x1 the asset cell. Keeps the name when the user is ours and the name is one
 // the protocol takes. Returns whether it kept one.
 bool OnEmit(std::uint64_t user, std::uint64_t asset_cell, const Read& read);
+// fix-random-sfx-0144 (owner 12-14: a random "boom" like the throw sound while players only run): our Link's sound
+// user is asked for keys whose sound is chosen by the player's XLink properties (docs/puppet.md "Sound": the puppet
+// has no such table, so there they take the user's default). 'SleepParalysis_Mashing' was ~1 in 10 of all sent
+// names (owner log 1214 'link sound ... sent' samples) at jumps, equips, a dismount, with nobody paralysed: our game
+// starts nothing for it, each other game started the default on our puppet. So a sound name kept by phase 0 is sent
+// only when that very emit added an event of its asset to our sound user's running list (phase 1, same thread, right
+// after the game's searchAndEmit). EmitBegin: the wrap's phase 0, first thing (also when phase 0 answers the call);
+// OnEmitDone: the wrap's phase 1. The check is on from the first phase 1 seen (a host with no phase 1 sends as
+// before); after kEmitCheckProof checked sounds with none made, it steps aside (said once) and every name goes out.
+inline constexpr std::size_t kEmitCheckProof = 40;
+inline constexpr int kEmitCheckWalk = 64;          // events of our user walked per look (the list's real length)
+inline constexpr std::size_t kUnheardSaidMax = 32;  // names said once as "not sent"
+void EmitBegin();
+void OnEmitDone(const Read& read);
+struct EmitCheck {
+    std::uint64_t checked = 0, made = 0, unmade = 0;
+    bool on = false, aside = false;
+};
+EmitCheck EmitCheckNow();
+void ResetEmitCheck();  // tests, and nothing else
 // The names kept since the last call, oldest first.
 std::vector<std::string> TakeCaught();
 
