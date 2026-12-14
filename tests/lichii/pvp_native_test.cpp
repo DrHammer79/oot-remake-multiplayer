@@ -2537,6 +2537,19 @@ TEST_CASE("pvp native build-pvp-guard-reaction-p3: the copy's word follows its g
     // A remade body (scene change, a new player on the number): the old hold is dropped, nothing put back on the new.
     CHECK(words.Step(3, 0x7000, found, false, 4).step == WordStep::none);
     CHECK_FALSE(words.AnyHeld());
+    // The flag byte's other bits stay the game's: a bit it sets while we hold is neither pinned off nor undone.
+    CHECK(words.Step(2, 0x5000, found, true, 4).step == WordStep::write);
+    const GuardWord game_bit{4, static_cast<std::uint8_t>(0x41 | kDefenderWordBit)};
+    CHECK(words.Step(2, 0x5000, game_bit, true, 4).step == WordStep::none);
+    act = words.Step(2, 0x5000, game_bit, false, 4);
+    CHECK(act.step == WordStep::restore);
+    CHECK(act.words == GuardWord{kGuardTypeNotSet, 0x41});
+    OurGuardWord w;
+    w.Arm(11);
+    CHECK(w.Step(0x1000, found, 3).step == WordStep::write);
+    act = w.Step(0x1000, GuardWord{3, static_cast<std::uint8_t>(0x81 | kDefenderWordBit)}, 3);
+    CHECK(act.step == WordStep::restore);
+    CHECK(act.words == GuardWord{kGuardTypeNotSet, 0x81});
 }
 
 TEST_CASE("pvp native build-pvp-guard-reaction-p3: the copies whose word is written") {
