@@ -26,7 +26,7 @@
 #     entries other servers wrote after it started, so moves, new build dirs and cache-hit runs start a fresh one.
 #   -HitJobs N (env COOP_DEV_HIT_JOBS, 0 = off): a CLEAN worktree whose tree was fully built before on this PC
 #     (<sccache-dev>\built-trees.txt: tree, compiler, dependency pins) builds with N jobs when N > -Jobs: every compile is a
-#     cache hit, which only preprocesses.
+#     cache hit, which only preprocesses. Only with 20 GB + 2 GB per job of free commit (an evicted entry compiles for real).
 # Prints one line at the end: DEV-BUILD <worktree> <sha> build=<s>s test=<s>s total=<s>s sccache=<hits>/<requests>
 # Exit: 0 ok, 1 usage/worktree, 2 configure, 3 build, 4 test, 5 lock busy.
 param(
@@ -154,8 +154,12 @@ try {
     $hitRun = $false
     if ($HitJobs -gt 0 -and $buildJobs -gt 0 -and $HitJobs -gt $buildJobs -and $clean -and (Test-Path $treesFile) -and
         (Select-String -LiteralPath $treesFile -SimpleMatch -Pattern $hitKey -Quiet)) {
-        Say "jobs $buildJobs -> $HitJobs (this tree was built before on this PC: every compile is a cache hit)"
-        $buildJobs = $HitJobs; $hitRun = $true
+        # an entry evicted from the 40 GB cache compiles for real: keep 20 GB free commit + 2 GB per job (memory rule)
+        $freeGb = [int]((Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue).FreeVirtualMemory / 1MB)
+        if ($freeGb -ge 20 + 2 * $HitJobs) {
+            Say "jobs $buildJobs -> $HitJobs (this tree was built before on this PC: every compile is a cache hit)"
+            $buildJobs = $HitJobs; $hitRun = $true
+        } else { Say "jobs stay $buildJobs (free commit $freeGb GB, $HitJobs cache-hit jobs want $(20 + 2 * $HitJobs) GB)" }
     }
 
     # ---------- sccache: one local cache, paths relative to this worktree + build dir ----------
