@@ -109,7 +109,9 @@ TEST_CASE("form anchor: the fake node gives the Free node's functions our actor"
 namespace {
 struct Mem final : CoopPuppet::Guest {
     std::map<std::uint64_t, std::uint8_t> bytes;  // unwritten bytes read as 0
+    std::uint64_t fail_at = 0;                     // a read starting here fails (0: none)
     bool Read(std::uint64_t a, void* out, std::size_t n) override {
+        if (fail_at != 0 && a == fail_at) return false;
         auto* o = static_cast<std::uint8_t*>(out);
         for (std::size_t i = 0; i < n; ++i) {
             const auto it = bytes.find(a + i);
@@ -2186,6 +2188,24 @@ TEST_CASE("form world parity P4: the game's own no-hit on a hurt sensor is never
     calls = SpacingFrame(g, a, kForm, false);
     CHECK(NoHitFlags(calls, kHurtKeyed).empty());  // our bit off, the game's bit 1 still holds it
     CHECK(g.Get<std::uint32_t>(kFormValue) == 2u);
+}
+
+TEST_CASE("form world parity P4: a failed clear keeps the body ours and clears it the next frame") {
+    Mem g;
+    Lay(g);
+    LayFormSensors(g);
+    Anchor a([](const std::string&) {});
+    SpacingFrame(g, a, kForm, true);
+    REQUIRE(a.FormNoHitCount() == 2);
+    g.fail_at = kFormValue;
+    auto calls = SpacingFrame(g, a, kForm, false);
+    CHECK(NoHitFlags(calls, kHurtKeyed).empty());
+    CHECK(a.FormNoHitCount() == 1);  // (the keyed body still ours; the direct one cleared)
+    g.fail_at = 0;
+    calls = SpacingFrame(g, a, kForm, false);
+    CHECK(NoHitFlags(calls, kHurtKeyed) == std::vector<std::uint64_t>{0});
+    CHECK(g.Get<std::uint32_t>(kFormValue) == 0u);
+    CHECK(a.FormNoHitCount() == 0);
 }
 
 TEST_CASE("form world parity P4: a new form (or none) forgets the old form's bodies, never a call on them") {

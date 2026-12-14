@@ -1579,7 +1579,8 @@ void Anchor::FormNoHit(CoopPuppet::Guest& guest, bool on) {
             if (!guest.Fetch32(value_at, ef::NoHit::kOurBit, 0, &was)) continue;
             if (form_no_hit_.Marked(body, was)) call(body, 1);
         } else if (form_no_hit_.Ours(body)) {
-            if (!guest.Fetch32(value_at, 0, ef::NoHit::kOurBit, &was)) continue;
+            if (!guest.Fetch32(value_at, 0, ef::NoHit::kOurBit, &was)) continue;  // (still ours: tried next frame)
+            form_no_hit_.Forget(body);
             if (ef::NoHit::Unmarked(was)) call(body, 0);
         } else if (!guest.Read(value_at, &was, sizeof was)) {
             continue;
@@ -1587,7 +1588,16 @@ void Anchor::FormNoHit(CoopPuppet::Guest& guest, bool on) {
         game = game.value_or(false) || (was & ~ef::NoHit::kOurBit) != 0;
     }
     if (game) form_game_bit_ = game;
-    if (!on) form_no_hit_.Reset();
+    if (!on) {
+        // A body of ours that is no key now has no value of ours left to clear; a key whose clear failed stays ours,
+        // so a missed read never leaves our bit on the form for good (review-build-form-world-p3-0143).
+        const std::vector<std::uint64_t> ours = form_no_hit_.Bodies();
+        for (const std::uint64_t body : ours) {
+            if (std::none_of(keyed.begin(), keyed.end(), [&](const auto& k) { return k.first == body; })) {
+                form_no_hit_.Forget(body);
+            }
+        }
+    }
     for (const std::uint64_t body : hurt) {
         const bool is_key = std::any_of(keyed.begin(), keyed.end(), [&](const auto& k) { return k.first == body; });
         const bool direct = std::find(form_direct_.begin(), form_direct_.end(), body) != form_direct_.end();
