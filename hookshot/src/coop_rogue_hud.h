@@ -10,6 +10,16 @@
 // end (coop_rogue_levels.cpp, coop_rogue_screens.h Lifetime), opened 'direct' (slot 5 mode 3: up at once) and written
 // each frame on the game's thread: "12:34", "Wave 7", "Level 5   34 / 60", "Bomb Bloom 2, Heart Container 1 +3".
 // Found by the class's vtable AND our own pane T_RogueHud_00 (no game screen has it); never a screen not ours.
+//
+// P5 (design-rogue-levelup, the party level BAR): the pack puts a part of the game's magic gauge PaMpGauge_00 under the
+// lines (Pa_RogueBar_00, stored hidden). Its fill is the way the game's own status screen drives the magic gauge
+// (reports/read-rogue-icon-set.md part 2: f_802ee1f0 stops the CODE-made animation FunctionalAnimGaugeRatio at
+// last x (1 - value/last), FULL at frame 0, EMPTY at its last frame; the plain GaugeRatio is only played, never driven).
+// Bar finds FunctionalAnimGaugeRatio (and FunctionalAnimTraceRatio, the drain trail, stopped at the same place) by path
+// with the layouts' animation lookup, stops GaugeMax at its last frame (the gauge's full length), and shows the part
+// only after the fill was stopped once. No fill animation found (the read's NOT proven: the game makes it in code, so
+// the lookup may not list it), no float calls, or a pack before P5: the bar stays hidden and the numbers line is the
+// level (the design's fallback), said once in the log.
 #pragma once
 
 #include <array>
@@ -48,6 +58,47 @@ struct Words {   // (the glue gives them through CoopI18n::Tr)
 std::vector<std::string> TextsFor(const CoopRogue::RunInfo& run, const std::vector<std::string>& picks,
                                   const Words& words);
 
+// ---- P5: the level bar ----
+inline constexpr const char* kBarPane = "Pa_RogueBar_00";   // rogue_ui.HUD_BAR
+namespace addr {   // (1.1.1's main; the same calls as coop_party_hud.h's hearts)
+inline constexpr std::uint64_t kAnimFind = 0x43d870;        // (layout, "part/animation") -> animation, 0 none
+inline constexpr std::uint64_t kAnimPlayer = 0x20;          // animation+: its player
+inline constexpr std::uint64_t kAnimLastFrame = 0x2d1340;   // (player) -> s32 its last frame
+inline constexpr std::uint64_t kAnimStopAt = 0x2d2d90;      // (animation, s0 frame): stopped at that frame
+inline constexpr std::uint64_t kPaneShow = 0x8022aea0 - 0x80020000;   // (pane, 0/1)
+}  // namespace addr
+inline constexpr const char* kBarFill = "FunctionalAnimGaugeRatio";
+inline constexpr const char* kBarTrace = "FunctionalAnimTraceRatio";
+inline constexpr const char* kBarMax = "GaugeMax";
+// The fill's frame for xp of need on an animation with this last frame: last x (1 - xp/need), full at 0 (need 0: full).
+float BarFrame(std::uint32_t xp, std::uint32_t need, std::int32_t last);
+
+// The bar on the HUD's layout (the game's thread only). Step each frame the HUD is open with its layout (0: closed or
+// gone: everything found is forgotten, found again on the next layout).
+class Bar {
+public:
+    static constexpr std::size_t kNameBytes = 96;
+    void Step(CoopNativeUi::Game& game, std::uint64_t layout, std::uint32_t xp, std::uint32_t need);
+    bool Shown() const { return shown_; }
+    std::vector<std::string> TakeLines() { return std::exchange(lines_, {}); }
+
+private:
+    struct Anim {
+        std::uint64_t anim = 0;
+        std::int32_t last = 0;
+    };
+    void Forget();
+    void Find(CoopNativeUi::Game& game);
+    Anim FindAnim(CoopNativeUi::Game& game, const char* name);
+    void Say(const std::string& line);
+
+    std::uint64_t block_ = 0, layout_ = 0, pane_ = 0;
+    Anim fill_, trace_;
+    std::optional<float> had_;
+    bool shown_ = false, dead_ = false;   // dead: this layout has no bar we can drive (the numbers only)
+    std::vector<std::string> lines_, said_;
+};
+
 // A screen of ours whose panes are found by name and given texts (the game's thread only). Each pane has its own
 // text slots (CoopTextSlots: a text box keeps our pointer, so a slot is never written while it is shown or just was).
 class TextScreen {
@@ -66,6 +117,7 @@ public:
     void Step(CoopNativeUi::Game& game, std::uint64_t screen, const std::optional<std::vector<std::string>>& texts,
               std::uint64_t now_ms);
     bool IsOpen() const { return open_; }
+    std::uint64_t Layout() const { return open_ ? layout_ : 0; }   // (P5: the bar's layout; 0 while closed)
     std::vector<std::string> TakeLines() { return std::exchange(lines_, {}); }
     std::size_t BlockBytes() const { return kNameBytes + panes_.size() * kSlotsPerPane * kSlotBytes; }
 

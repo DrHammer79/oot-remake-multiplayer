@@ -117,6 +117,16 @@ class P2LayoutTest(unittest.TestCase):
         with self.assertRaises(ru.RogueUiError):   # (T_Text_00 right under the title: no room for 5 lines)
             ru.result_places(card({"T_Text_00": (0, -600, 1500, 84)}))
 
+    def test_bar_place(self):
+        # (P5) under the last line (677, 60 high), HUD_BAR_GAP below it, centred on the frame.
+        self.assertEqual(ru.bar_place(timer(), (1256.0, 155.0)), (0.0, 677.0 - 30.0 - ru.HUD_BAR_GAP - 77.5))
+
+    def test_bar_refused(self):
+        with self.assertRaises(ru.RogueUiError):   # (a host with no Pa_MpGauge_00)
+            ru.bar_pane(build(LINE, {}, ru.HUD_BAR_HOST), timer())
+        with self.assertRaises(ru.RogueUiError):   # (not PlayerStatus_00)
+            ru.bar_pane(build(LINE, {}, "SimpleInfo_00"), timer())
+
     def test_refused_before_editing(self):
         with self.assertRaises(ru.RogueUiError):   # (another layout)
             ru.make_hud_layout(cm.rename(timer(), "SimpleInfo_00"))
@@ -292,7 +302,7 @@ class GameFilesTest(unittest.TestCase):
         romfs = os.environ["COOP_GAME_ROMFS"]
         dicts = zs.Dicts.from_romfs(romfs)
         files_, _, (before, after), left = ru.make(ui_pack.PackRun(romfs, None), dicts, lambda d, raw, data: data)
-        self.assertEqual(left, {ru.HUD: None, ru.RESULT: None})
+        self.assertEqual(left, {ru.HUD: None, ru.RESULT: None, ru.HUD_BAR: None})
         entries = sarc.read_entries(files_[fs.COMMON_ARCHIVE])
         d = next(x for n, x in entries if n == ru.SCREEN + ".buil")
         print("\nCoopRoguePick_00: Common archive %d -> %d bytes plain (+%d); slots %s; lines %s" % (
@@ -308,6 +318,14 @@ class GameFilesTest(unittest.TestCase):
         self.assertEqual([fs.pane(hud, ru.HUD_LINE % i)[2:] for i in range(ru.HUD_LINES)], [ru.HUD_LINE_SIZE] * 3)
         for n in ru.HUD_HIDE:
             self.assertTrue(hidden(hud, n), n)
+        # P5: the level bar, a PaMpGauge_00 part under the lines, stored hidden (the module shows it).
+        self.assertEqual([p.name for p in ui_pack.read_layout(hud)[1]], [ru.HUD_BAR])
+        self.assertTrue(hidden(hud, ru.HUD_BAR))
+        bar_size = fs.pane(hud, ru.HUD_BAR)[2:]
+        for got, want in zip(fs.origin(hud, ru.HUD_BAR), ru.bar_place(hud, bar_size)):
+            self.assertAlmostEqual(got, want, places=3)   # (float32 in the file)
+        ui_pack.check_own_parts(entries, entries, fs.COMMON_ARCHIVE)
+        print("CoopRogueHud_00 level bar %s at %s" % (bar_size, fs.origin(hud, ru.HUD_BAR)))
         for n in ru.RESULT_HIDE:
             self.assertTrue(hidden(card_, n), n)
         for n in ("T_GameOver_00", "C_Capture_00", "P_Capture_00", "T_Text_00", ru.RESULT_LINE % 0):
