@@ -630,8 +630,9 @@ std::vector<RandoEditor::Line> RandoEditor::Lines() const {
             if (from[i].live && i < at) l.row.left = true;
             if (from[i].live && i > at) l.row.right = true;
         }
-        l.help = Tr("A: start from this preset, then change what you like, then Apply.") +
-                 (skipped.empty() ? std::string() : " " + Tr("This OOTRR cannot build:") + " " + skipped + ".");
+        // (r2 F7d: the presets the installed OOTRR cannot build are skipped by Left / Right and named here, first)
+        l.help = (skipped.empty() ? std::string() : Tr("This OOTRR cannot build:") + " " + skipped + ". ") +
+                 Tr("A: start from this preset, then Apply.");
         const std::vector<std::string> pages = HelpPages(l.help);
         if (!pages.empty()) l.help = pages.front();
         out.push_back(std::move(l));
