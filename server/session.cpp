@@ -586,7 +586,7 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   hv_send(hv_.join(c.number, now_us));
   // The setup (design-hv-setup-menu-0144): a started one's stage, and the check with this player in.
   if (hv_.stage() == HvStage::started) {
-    send(id, kChannelSession, HvSetup{HvStage::started, hv_.setup_number(), hv_.setup_flags(), {}, {}});
+    send(id, kChannelSession, hv_setup_message());
   }
   if (hv_.staged()) {
     hv_told_ = hv_check();
@@ -5666,7 +5666,7 @@ HvPreflight Session::hv_check() const {
     (hv_.staged_side(c.number) == protocol::HvSide::villain ? villains : heroes) += 1;
   }
   std::sort(facts.begin(), facts.end(), [](const auto& a, const auto& b) { return a.number < b.number; });
-  return protocol::hv_preflight(facts, race_, heroes, villains);
+  return protocol::hv_preflight(facts, race_, heroes, villains, hv_.kept_place());
 }
 
 void Session::hv_recheck(std::uint64_t now_us) {
@@ -5692,11 +5692,24 @@ void Session::hv_recheck(std::uint64_t now_us) {
   }
 }
 
+// HV_SETUP as the server tells it: the stage, and with a started setup its place's scene and entrance start point
+// (Phase 2: each game goes there once per setup number; empty: the whole world).
+HvSetup Session::hv_setup_message() const {
+  HvSetup m{hv_.stage(), hv_.setup_number(), hv_.setup_flags(), {}, {}};
+  if (m.stage == HvStage::started) {
+    if (const auto row = protocol::hv_place_row(hv_.place())) {
+      m.scene = std::string(protocol::kHvPlaces[*row].scene);
+      m.start = std::string(protocol::kHvPlaces[*row].start);
+    }
+  }
+  return m;
+}
+
 void Session::hv_tell_stage() {
   const HvStage stage = hv_.stage();
   if (stage == hv_stage_told_) return;
   hv_stage_told_ = stage;
-  const HvSetup m{stage, hv_.setup_number(), hv_.setup_flags(), {}, {}};
+  const HvSetup m = hv_setup_message();
   for (const auto& [id, c] : connections_) {
     if (c.state == State::joined) send(id, kChannelSession, m);
   }
@@ -5740,7 +5753,8 @@ void Session::on_hv_setup(ConnectionId id, const HvSetup& m, std::uint64_t now_u
     }
     hv_send(hv_.start(m.flags, now_us));
     log("hv setup: #" + std::to_string(hv_.setup_number()) + " started by player " +
-        std::to_string(connections_.at(id).number) + " (" + std::to_string(player_count()) + " players" +
+        std::to_string(connections_.at(id).number) + " (" + std::to_string(player_count()) + " players, place " +
+        (hv_.place().empty() ? std::string("world") : hv_.place()) +
         ((m.flags & protocol::kHvSetupTestAlone) != 0 ? ", test alone" : "") + ")");
   } else if (m.stage == HvStage::staged) {
     if (hv_.stage() != HvStage::started) {

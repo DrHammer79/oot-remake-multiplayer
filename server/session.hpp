@@ -1313,6 +1313,7 @@ class Session {
   protocol::HvPreflight hv_check() const;
   void hv_recheck(std::uint64_t now_us);
   void hv_tell_stage();
+  protocol::HvSetup hv_setup_message() const;
   static constexpr std::uint64_t kHvPreflightGapUs = 1'000'000;  // HV_PREFLIGHT at most once a second
   void on_hv_setup(ConnectionId id, const protocol::HvSetup& m, std::uint64_t now_us);
   // PvP between two players: the side rules with the mode on, else PvP on.

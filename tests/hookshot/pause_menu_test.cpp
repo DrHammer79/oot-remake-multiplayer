@@ -3893,14 +3893,14 @@ TEST_CASE("pause menu: Game modes > Heroes vs Villains: the setup page, More rul
     REQUIRE(m.TakeRequest().has_value());
     CHECK(m.options().hv.on);
     // Not hosting: the lobby's difficulty row, and Start grey ("Start hosting first").
-    CHECK(Names(m) == std::vector<std::string>{"Page", "Heroes vs Villains", "Sides", "Level", "Rules", "More rules",
+    CHECK(Names(m) == std::vector<std::string>{"Page", "Heroes vs Villains", "Place", "Level", "Rules", "More rules",
                                                "Start"});
     CHECK(RowNamed(m.view(), "Heroes vs Villains")->value == "Ready to start");
     CHECK(RowNamed(m.view(), "Start")->fixed);
     SelectRow(m, "Start");
     CHECK(m.view().help.find("Start hosting first") != std::string::npos);
     CHECK(RowNamed(m.view(), "Rules")->value == "Casual");
-    CHECK(RowNamed(m.view(), "Sides")->value == "Players pick");
+    CHECK(RowNamed(m.view(), "Place")->value == "Whole world");
     SelectRow(m, "Rules");
     m.Press(Input::kRight);
     CHECK(m.options().hv.bonus_pct == 150);
@@ -3995,15 +3995,16 @@ TEST_CASE("pause menu: Game modes > Heroes vs Villains: the setup page, More rul
         }
         a.SetSession(h);
         a.Open(Page::kHvSetup);
-        CHECK(Names(a) == std::vector<std::string>{"Page", "Heroes vs Villains", "Sides", "Rules", "More rules",
+        CHECK(Names(a) == std::vector<std::string>{"Page", "Heroes vs Villains", "Place", "Rules", "More rules",
                                                    "Start"});
         CHECK(RowNamed(a.view(), "Page")->value == "1/4");
         CHECK(RowNamed(a.view(), "Start")->fixed);   // (no check from the server yet)
         SelectRow(a, "Page");
         a.Press(Input::kRight);
-        CHECK(Names(a) == std::vector<std::string>{"Page", "P1", "P2", "P3", "P4", "P5"});
+        CHECK(Names(a) == std::vector<std::string>{"Page", "Sides", "P1", "P2", "P3", "P4", "P5"});
+        CHECK(RowNamed(a.view(), "Sides")->value == "Host assigns");
         a.Press(Input::kRight);
-        CHECK(Names(a) == std::vector<std::string>{"Page", "P6", "P7"});
+        CHECK(Names(a) == std::vector<std::string>{"Page", "Sides", "P6", "P7"});
         (void)a.TakeRequest();
         SelectRow(a, "P7");
         a.Press(Input::kRight);
@@ -5286,4 +5287,84 @@ TEST_CASE("pause tab: Shared items: Item pickups for a guest, in race mode and i
     CHECK(m.view().help.rfind("Heroes vs Villains is on, so item pickups are not shared", 0) == 0);
     CHECK(m.view().help.find("This game: Not shared (Heroes vs Villains).") != std::string::npos);
     CHECK(m.view().help.size() <= 160);
+}
+
+TEST_CASE("pause menu: Heroes vs Villains setup Phase 2: the Place row, only entered dungeons, Start waits for the save") {
+    namespace proto = coop::protocol;
+    Menu m;
+    CoopTitleMenu::Options o;
+    o.hv.on = true;
+    m.Show(o);
+    m.Open(Page::kHvSetup);
+    // Not hosting, no save to tell: the whole world, then every place in order (and round).
+    REQUIRE(RowNamed(m.view(), "Place") != nullptr);
+    CHECK(RowNamed(m.view(), "Place")->value == "Whole world");
+    SelectRow(m, "Place");
+    m.Press(Input::kRight);
+    CHECK(m.options().hv.place == "InsideTheDekuTree");
+    CHECK(RowNamed(m.view(), "Place")->value == "Deku Tree");
+    REQUIRE(m.TakeRequest().has_value());   // (saved, and the host's MOD_SETTINGS carry it)
+    m.Press(Input::kLeft);
+    m.Press(Input::kLeft);
+    CHECK(m.options().hv.place == "InsideGanonCastle");
+    // Hosting with a save that entered the Deku Tree and the Fire Temple only: those two and the whole world.
+    Session h = Hosting(2);
+    h.rules = true;
+    h.hv = m.options().hv;
+    h.hv_stage = proto::HvStage::staged;
+    h.self_number = 1;
+    h.sides = {{1, "Link", proto::HvSide::hero}, {2, "Zelda", proto::HvSide::villain}};
+    h.hv_preflight = proto::HvPreflight{0, {{1, 0}, {2, 0}}};
+    h.hv_entered = static_cast<std::uint16_t>((1u << 0) | (1u << 4));
+    h.hv_place_names[4] = "Fire Temple (the game's)";
+    m.SetSession(h);
+    CHECK(Names(m) == std::vector<std::string>{"Page", "Heroes vs Villains", "Place", "Rules", "More rules", "Start"});
+    // Ganon's Castle (kept from before) is not entered: Start waits and says why.
+    CHECK(RowNamed(m.view(), "Start")->fixed);
+    SelectRow(m, "Start");
+    CHECK(m.view().help == "Ganon's Castle is not yet entered on this save: pick another Place.");
+    SelectRow(m, "Place");
+    m.Press(Input::kRight);   // (not in the list: from its start)
+    CHECK(m.options().hv.place.empty());
+    m.Press(Input::kRight);
+    CHECK(m.options().hv.place == "InsideTheDekuTree");
+    m.Press(Input::kRight);
+    CHECK(m.options().hv.place == "FireTemple");
+    CHECK(RowNamed(m.view(), "Place")->value == "Fire Temple (the game's)");
+    m.Press(Input::kRight);
+    CHECK(m.options().hv.place.empty());
+    m.Press(Input::kLeft);
+    CHECK(m.options().hv.place == "FireTemple");
+    (void)m.TakeRequest();
+    h.hv = m.options().hv;
+    m.SetSession(h);
+    CHECK_FALSE(RowNamed(m.view(), "Start")->fixed);
+    // The host's save not in play (the title): Start waits for it.
+    h.hv_entered.reset();
+    m.SetSession(h);
+    CHECK(RowNamed(m.view(), "Start")->fixed);
+    SelectRow(m, "Start");
+    CHECK(m.view().help == "Load your save first: the Place is checked against it.");
+    // Running: the place is fixed until a Stop.
+    h.hv_entered = static_cast<std::uint16_t>(1u << 4);
+    h.hv_stage = proto::HvStage::started;
+    m.SetSession(h);
+    CHECK(RowNamed(m.view(), "Place")->fixed);
+    SelectRow(m, "Place");
+    m.Press(Input::kRight);
+    CHECK(m.options().hv.place == "FireTemple");
+    // A guest sees the host's place, fixed.
+    Menu g;
+    g.Show(CoopTitleMenu::Options{});
+    Session s = Joined();
+    s.rules = true;
+    s.hv.on = true;
+    s.hv.place = "ShadowTemple";
+    s.hv_stage = proto::HvStage::staged;
+    s.self_number = 2;
+    g.SetSession(s);
+    g.Open(Page::kHvSetup);
+    REQUIRE(RowNamed(g.view(), "Place") != nullptr);
+    CHECK(RowNamed(g.view(), "Place")->value == "Shadow Temple");
+    CHECK(RowNamed(g.view(), "Place")->fixed);
 }

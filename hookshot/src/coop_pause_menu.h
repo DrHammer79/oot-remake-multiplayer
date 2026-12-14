@@ -202,6 +202,10 @@ struct Session {
     std::optional<coop::protocol::HvPreflight> hv_preflight;
     std::uint8_t self_number = 0;
     bool hv_starting = false;
+    // Phase 2, the Place row: bit i = coop::protocol::kHvPlaces[i] entered on this save (CoopHvPlaceGame::Entered;
+    // nothing: no save in play), and each place's name as the game says it (empty: the table's).
+    std::optional<std::uint16_t> hv_entered;
+    std::array<std::string, coop::protocol::kHvPlaces.size()> hv_place_names;
     coop::protocol::HvSide side = coop::protocol::HvSide::hero;   // this player's side (the server's SIDE_STATE)
     struct SidePlayer {
         std::uint8_t number = 0;
@@ -506,7 +510,8 @@ private:
         // design-native-tabs-redesign P2: Join's rows to its lists and its address page; a list's List options
         kOpenNear, kOpenPublic, kOpenAddress, kOpenFindOptions,
         // design-hv-setup-menu-0144: the setup page, its pages, Start / Test alone / Stop (the module's /hv), More rules
-        kOpenHvSetup, kHvSetupPage, kHvStart, kHvTestAlone, kHvStop, kOpenHvRules
+        kOpenHvSetup, kHvSetupPage, kHvStart, kHvTestAlone, kHvStop, kOpenHvRules,
+        kHvPlace   // (Phase 2: the setup's Place row)
     };
     struct Line;   // a row, what it does and its help
     std::vector<Line> Lines() const;
@@ -528,6 +533,9 @@ private:
     std::string HvNameOf(std::uint8_t number) const;
     std::string HvFirstFail(bool test_alone) const;   // Start's grey reason, "" none
     void HvSetupLines(std::vector<Line>& out, bool guest) const;
+    // Phase 2: a place's name ("" the whole world), and why the host's Start waits for the place ("" it does not).
+    std::string HvPlaceName(const std::string& scene) const;
+    std::string HvPlaceHeld(const std::string& scene) const;
     bool RaceBlocksHv() const;   // Race mode on (chosen, or this session's)
     void HvLines(std::vector<Line>& out, bool guest) const;   // More rules
     void FoundLines(std::vector<Line>& out) const;   // the games found, a page of them (Games near you, Public games)
