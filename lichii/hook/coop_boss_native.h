@@ -1257,8 +1257,8 @@ private:
     // Row 177's log: one line when the stream's kind changes (the last kind's run length with it), capped.
     void Stream(Entry& e, std::string kind);
     std::uint64_t stream_notes_ = 0;
-    std::uint64_t hold_notes_ = 0;
-    std::vector<std::string> update_held_kinds_;  // fix-enemy-heal-hold-verb40-0144: kinds said once  // the start holds' lines (at most kMaxStreamNotes)
+    std::uint64_t hold_notes_ = 0;  // the start holds' lines (at most kMaxStreamNotes)
+    std::vector<std::string> update_held_kinds_;  // fix-enemy-heal-hold-verb40-0144: kinds said once
 
     mutable std::mutex mutex_;
     std::map<std::uint64_t, Entry> by_bsa_;
