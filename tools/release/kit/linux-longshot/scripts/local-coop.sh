@@ -52,15 +52,6 @@ local_coop_keep() {   # keep in data/logs/local-coop.log only
 
 # --- ini files (the kit's coop-options.ini, a game's coop.ini and coop-player.ini) -----------------------------------
 # local_ini_get FILE KEY: the value of the last active "key = value" line; fails when there is none.
-# local_coop_music: which games of the session play the game's music, from the kit's coop-options.ini local_music:
-# all (every game, as before 0.14.4), else one (the default, and any other value: game 1 alone). Windows:
-# local-coop.ps1 Get-KitLocalMusic; design-local-coop-music-0144 phase 2.
-local_coop_music() {
-    local v
-    v=$(local_ini_get "$DATA/coop-options.ini" local_music 2>/dev/null) || v=
-    if [[ ${v,,} == all ]]; then printf 'all\n'; else printf 'one\n'; fi
-}
-
 local_ini_get() {
     [[ -f $1 ]] || return 1
     awk -v k="$2" '
@@ -69,6 +60,15 @@ local_ini_get() {
         { i = index($0, "="); if (!i) next; n = substr($0, 1, i - 1); gsub(/^[ \t]+|[ \t]+$/, "", n)
           if (n == k) { v = substr($0, i + 1); gsub(/^[ \t]+|[ \t]+$/, "", v); got = 1 } }
         END { if (got) print v; exit !got }' "$1"
+}
+
+# local_coop_music: which games of the session play the game's music, from the kit's coop-options.ini local_music:
+# all (every game, as before 0.14.4), else one (the default, and any other value: game 1 alone). Windows:
+# local-coop.ps1 Get-KitLocalMusic; design-local-coop-music-0144 phase 2.
+local_coop_music() {
+    local v
+    v=$(local_ini_get "$DATA/coop-options.ini" local_music 2>/dev/null) || v=
+    if [[ ${v,,} == all ]]; then printf 'all\n'; else printf 'one\n'; fi
 }
 # local_ini_set FILE KEY VALUE [spaced]: the key's first active line becomes key=value (later ones go), else it is
 # added; spaced: "key = value" (as Windows' Set-KitLocalIniValue -Spaced writes coop-options.ini and coop.ini).
