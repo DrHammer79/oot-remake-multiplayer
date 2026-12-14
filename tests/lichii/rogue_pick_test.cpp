@@ -134,3 +134,36 @@ TEST_CASE("rogue pick: Clear ends everything with nothing chosen") {
     CHECK_FALSE(p.Step(100000, true).has_value());
     CHECK_FALSE(p.ViewNow(0).has_value());
 }
+
+TEST_CASE("rogue pick P1: held (a menu, the talk, a load) stops the timer and opens nothing") {
+    pk::Picker p;
+    p.Queue(Three(2));
+    CHECK_FALSE(p.Step(0, true, true).has_value());
+    CHECK_FALSE(p.Open());                       // (held: nothing opens)
+    p.Step(1000, true);
+    REQUIRE(p.Open());
+    CHECK(p.ViewNow(1000)->seconds_left == 30);
+    p.Step(6000, true);
+    CHECK_FALSE(p.Step(16000, true, true).has_value());   // 10 s held
+    CHECK_FALSE(p.Step(26000, true, true).has_value());   // ... 20 s
+    p.Step(26000, true);
+    CHECK(p.ViewNow(26000)->seconds_left == 25);  // (5 s ran before the hold, 20 s did not count)
+    CHECK_FALSE(p.Step(1000 + pk::kSoloMs + 20000 - 1, true).has_value());
+    CHECK(p.Step(1000 + pk::kSoloMs + 20000, true).has_value());
+}
+
+TEST_CASE("rogue pick P1: a run's end clears an open pick, the A still down stays held until let go") {
+    pk::Picker p;
+    p.Queue(Three(2));
+    p.Queue(Three(3));
+    p.Step(0, false);
+    REQUIRE(p.Open());
+    std::optional<pk::Chosen> c;
+    CHECK(Pad(p, pk::kPadLeft, 10, c) == 0);
+    p.Clear();
+    CHECK_FALSE(p.Open());
+    CHECK(p.Waiting() == 0);
+    CHECK_FALSE(p.Step(5000, false).has_value());
+    CHECK(Pad(p, pk::kPadA, 5010, c) == pk::kPadA);   // (closed by Clear, not by a press: the pad is Link's again)
+    CHECK_FALSE(c.has_value());
+}
