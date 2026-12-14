@@ -49,6 +49,11 @@ FAKE = textwrap.dedent('''
             print("x_test.cpp(%d):" % i)
             print("TEST CASE:  " + x)
             print()
+            once = os.environ.get("FAKE_FAIL_ONCE")
+            if x == once and not os.path.exists(os.path.join(os.environ["FAKE_RAN"], "once")):
+                open(os.path.join(os.environ["FAKE_RAN"], "once"), "w").close()
+                print("x_test.cpp(%d): ERROR: CHECK( took < 2s ) is NOT correct!" % i)
+                bad += 1
             if x == os.environ.get("FAKE_FAIL"):
                 print("x_test.cpp(%d): ERROR: CHECK( 1 == 2 ) is NOT correct!" % i)
                 bad += 1
@@ -130,7 +135,7 @@ class EndToEnd(unittest.TestCase):
         os.environ.update(self.env)
 
     def tearDown(self):
-        for k in ("FAKE_N", "FAKE_RAN", "FAKE_FAIL", "FAKE_CRASH"):
+        for k in ("FAKE_N", "FAKE_RAN", "FAKE_FAIL", "FAKE_CRASH", "FAKE_FAIL_ONCE"):
             os.environ.pop(k, None)
         shutil.rmtree(self.build, ignore_errors=True)   # (Windows: a scanner may still hold a file)
 
@@ -162,6 +167,8 @@ class EndToEnd(unittest.TestCase):
     def ran_cases(self):
         out = []
         for name in os.listdir(self.ran):
+            if not name.startswith("ran-"):
+                continue
             with open(os.path.join(self.ran, name)) as f:
                 out += f.read().split("\n")[:-1]
         return out
@@ -191,6 +198,22 @@ class EndToEnd(unittest.TestCase):
         self.assertIn("ERROR: CHECK( 1 == 2 )", out)
         self.assertIn("tests failed out of 41", out)
         self.assertIn("1 tests failed", out)
+
+    def test_a_timing_failure_passes_on_the_same_range_and_is_shown(self):
+        os.environ["FAKE_FAIL_ONCE"] = "case 7"
+        rc, out = self.main("--jobs", "2")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("RETRIED coop_tests cases", out)
+        self.assertIn("CHECK( took < 2s )", out)
+        self.assertIn("100% tests passed, 0 tests failed out of 41", out)
+        reruns = [c for c in self.calls if any(a.startswith("--first=") for a in c)]
+        self.assertEqual(len(reruns), len({tuple(c) for c in reruns}) + 1)   # one range ran twice, the same way
+
+    def test_no_retry_fails_at_once(self):
+        os.environ["FAKE_FAIL_ONCE"] = "case 7"
+        rc, out = self.main("--jobs", "2", "--no-retry")
+        self.assertEqual(rc, 1)
+        self.assertNotIn("RETRIED", out)
 
     def test_a_crash_loses_no_case_silently(self):
         os.environ["FAKE_CRASH"] = "case 20"

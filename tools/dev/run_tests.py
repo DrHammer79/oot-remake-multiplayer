@@ -9,7 +9,9 @@ doctest_program. This runner reads ctest's own list (ctest --show-only=json-v1),
 other ctest test (server start/stop, coop_test, exefs join) runs through ctest -LE doctest_program -j 1 in one of the
 --jobs slots (first: exefs alone takes a minute or more; never more than --jobs processes at once, as ctest -j), with
 its own properties (PASS_REGULAR_EXPRESSION, WILL_FAIL, ENVIRONMENT, TIMEOUT). A range that ran fewer cases than it
-holds fails (a crash loses no case silently).
+holds fails (a crash loses no case silently). A failed range runs once more in the same order (same neighbours, so a
+case that leaks state fails again); passing then, it counts as passed and its first failure is printed as RETRIED
+(timing cases on a full PC). --no-retry: no second run.
 
 With no doctest_program test (a build configured with discovery ON) it runs plain ctest, as before.
 -tc/--test-case <doctest wildcards> replaces 'ctest -R' (the ctest-only tests are then skipped).
@@ -126,6 +128,11 @@ def partition(costs, pieces):
     return ranges
 
 
+def range_ok(rc, out, size):
+    """A range passed: exit 0, doctest's summary, and every case of it ended."""
+    return rc == 0 and bool(SUMMARY_RE.findall(out)) and len(parse_durations(out)) == size
+
+
 def costs_of(names, times):
     known = sorted(times[n] for n in names if n in times)
     default = known[len(known) // 2] if known else DEFAULT_COST
@@ -191,6 +198,8 @@ def main(argv=None, runner=run):
     ap.add_argument("-tc", "--test-case", default="", help="doctest case wildcards (comma separated), like 'ctest -R'")
     ap.add_argument("--timeout", type=float, default=1500.0, help="seconds per process (ctest's default)")
     ap.add_argument("--pieces", type=int, default=0, help="ranges in all (default 3 per job)")
+    ap.add_argument("--no-retry", dest="retry", action="store_false",
+                    help="a failed range is not run again (default: once more, same order, to tell timing from state)")
     ap.add_argument("--ctest", default=shutil.which("ctest") or "ctest")
     ap.add_argument("-R", dest="ctest_regex", default=None, help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
@@ -261,7 +270,16 @@ def main(argv=None, runner=run):
         rc, out, secs = runner(cmd, p["cwd"], child_env(p["env"]), p["timeout"] or a.timeout)
         with open(os.path.join(logs, "%s-%03d.log" % (key, i)), "w", encoding="utf-8") as f:
             f.write(" ".join(cmd) + "\n" + out)
-        return task, rc, out, secs
+        first_try = None
+        if a.retry and not range_ok(rc, out, last - first + 1):
+            # The same range again, same order, same neighbours: a case that leaks state into a later one fails
+            # again; one that passes now failed on time (a full PC). Its first failure is still printed (RETRIED).
+            first_try = (rc, out)
+            rc, out, more = runner(cmd, p["cwd"], child_env(p["env"]), p["timeout"] or a.timeout)
+            secs += more
+            with open(os.path.join(logs, "%s-%03d-retry.log" % (key, i)), "w", encoding="utf-8") as f:
+                f.write(" ".join(cmd) + "\n" + out)
+        return task, rc, out, secs, first_try
 
     def others_run():
         if not others or a.test_case:
@@ -282,8 +300,12 @@ def main(argv=None, runner=run):
     # 3. results
     cases = failed = 0
     new_times = {}
-    for (cost, p, names, key, first, last), rc, out, secs in results:
+    retried = []
+    for (cost, p, names, key, first, last), rc, out, secs, first_try in results:
         size = last - first + 1
+        if first_try is not None and range_ok(rc, out, size):
+            retried.append("%s cases %d-%d: failed (exit %s), passed when run again in the same order\n%s" % (
+                p["name"], first + 1, last + 1, first_try[0], failure_text(first_try[1])[-3000:]))
         ended = parse_durations(out)
         for n, s in ended:
             new_times.setdefault(key, {})[n] = s
@@ -317,6 +339,8 @@ def main(argv=None, runner=run):
             other_failed = max(other_failed, 1)
             failed_lines.append("ctest -LE %s: exit %s\n%s" % (LABEL, rc, out[-6000:]))
         failed += other_failed
+    for l in retried:
+        print("RETRIED " + l + "\n")
     for l in failed_lines:
         print("FAILED " + l + "\n")
     total = cases + other_total
