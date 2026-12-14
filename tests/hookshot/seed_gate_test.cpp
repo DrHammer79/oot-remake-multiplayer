@@ -3,12 +3,18 @@
 // seed offers, from the refusal's world.
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cctype>
+#include <optional>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
 #include "coop_rando.h"
 #include "coop_seed_gate.h"
+#include "coop_rando_schema.h"
+#include "coop_test_paths.hpp"
 
 using namespace coop::protocol;
 using CoopSeedGate::Action;
@@ -209,4 +215,37 @@ TEST_CASE("seed gate: Longshot's menu: the rows' values and the help, the seed c
     off.action = Action::kTurnOff;
     CHECK(CoopSeedGate::DoneHelp(off) ==
           "Your randomizer has been turned off. Squadala must now be relaunched for this change to take effect.");
+}
+
+// design-rando-settings-menu-0143 phase 3: the host's settings string in words once this game's OOTRR decoded it (the
+// real dump of the pinned v0.9.1): the working page's Settings line and View settings' lines; until then the cut string.
+TEST_CASE("seed gate: the host's settings in words: Custom (N changed), a preset's name, the lines fit") {
+    std::ifstream in(std::string(COOP_TEST_SOURCE_DIR) + "/data/ootrr-schema-0.9.1.json", std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const std::optional<CoopRandoSchema::Schema> schema = CoopRandoSchema::Parse(text);
+    REQUIRE(schema.has_value());
+    const std::string settings = "OOTRR1-" + std::string(390, 'A');
+    CoopSeedGate::Offer o = Plan(HostWorld({Seed(CoopRando::FolderFor("S1", settings))},
+                                           {R("on", "1"), R("seed", "S1"), R("settings", settings)}),
+                                 {}, "");
+    REQUIRE(o.action == Action::kBuild);
+    CHECK(o.summary.empty());
+    CHECK(CoopSeedGate::WorkingLines(o)[1].rfind("Settings: OOTRR1-AAA", 0) == 0);   // (not known yet: as before)
+    CoopRandoSchema::Values v;
+    v["open_forest"] = CoopRandoSchema::Json::Of(std::string("open"));
+    v["enemy_health"] = CoopRandoSchema::Json::Of(125.0);
+    CoopSeedGate::FillSummary(o, *schema, v);
+    CHECK(o.summary == "Custom (2 changed)");
+    REQUIRE(o.changed.size() == 2);
+    CHECK(std::find(o.changed.begin(), o.changed.end(), "Enemy health: 1.25x") != o.changed.end());
+    CHECK(CoopSeedGate::WorkingLines(o)[1] == "Settings: Custom (2 changed)");
+    for (const auto& l : CoopSeedGate::WorkingLines(o)) CHECK(l.size() <= CoopSeedGate::kLineBytes);
+    // A long summary still fits a title button
+    o.summary = std::string(80, 'X');
+    for (const auto& l : CoopSeedGate::WorkingLines(o)) CHECK(l.size() <= CoopSeedGate::kLineBytes);
+    // The values of a preset: its name
+    const CoopRandoSchema::Preset* keys = schema->FindPreset("keysanity");
+    REQUIRE(keys != nullptr);
+    CoopSeedGate::FillSummary(o, *schema, CoopRandoSchema::FromPreset(*schema, *keys));
+    CHECK(o.summary == keys->name);
 }

@@ -255,6 +255,11 @@ struct SeedOffer {
     // help in place of `help` when set. On the title the plain row and `help`, as every page's title rows.
     std::string value;
     std::string menu_help;
+    // design-rando-settings-menu-0143 phase 3, off the title only (no layout insert on its native page): a View settings
+    // row on the question, its value the host's settings in words (CoopSeedGate::Offer::summary), A listing every
+    // setting the host changed (`settings_lines`, each a note); B back to the question. Empty: no such row.
+    std::string settings;
+    std::vector<std::string> settings_lines;
     bool operator==(const SeedOffer&) const = default;
 };
 
@@ -483,7 +488,7 @@ private:
         kDifficultyBossLife, kDifficultyBossDamage, kDifficultyNow, kOpenCustomDifficulty,
         kCharAges, kCharChild, kCharAdult,
         kLocalGames, kLocalStart, kLocalLayout, kLocalFit,
-        kSeedYes, kSeedNo, kSeedOk,
+        kSeedYes, kSeedNo, kSeedOk, kSeedView,
         kOpenYourGame, kOpenInvite, kOpenConnection, kOpenRules,
         kOpenSetYou, kOpenSetVoice, kOpenSetControls, kOpenSetMap, kOpenSetHosting, kOpenSetGame,
         kYes, kNo, kPasteJoin, kOpenLobby, kResync, kUnstuck,
@@ -577,6 +582,7 @@ private:
     std::string password_before_;  // join_password_ as it was when its typing began
     std::string rejoin_host_, rejoin_code_;
     std::optional<SeedOffer> seed_offer_;   // SetSeedOffer
+    bool seed_view_ = false;                 // its View settings list shows (off the title)
     void SeedOfferLines(std::vector<Line>& out) const;
     std::string controller_row_, keyboard_row_;
     std::optional<std::vector<std::string>> microphones_;
