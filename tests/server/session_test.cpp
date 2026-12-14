@@ -10790,39 +10790,45 @@ TEST_CASE("pvp native: an attacker who leaves takes its strikes in flight with i
   CHECK(h.session.stats().pvp_results_dropped == 1);
 }
 
-TEST_CASE("player lift: only a young Link is asked: an adult or an unknown age is refused not_young") {
+TEST_CASE("player lift: every age is asked (owner 2026-12-14), only an age not read yet is refused not_young") {
   Harness h;
   h.join(1, "Link");
   h.join(2, "Zelda");
   h.receive(1, LiftShare{true}, kChannelOwnership);
   h.receive(2, LiftShare{true}, kChannelOwnership);
-  // Placed together, but the lifted player's samples carry no age: refused, nothing reaches it.
+  // Placed together, but the lifted player's samples carry no age yet: refused, nothing reaches it.
   h.receive(1, young_at("Graveyard", Vec3{1, 0, 0}, Age::adult), kChannelPlayerSamples);
   h.receive(2, sample_at("Graveyard", Vec3{1, 0, 0}), kChannelPlayerSamples);
   h.clear();
   h.receive(1, LiftAsk{0, 2, 0}, kChannelOwnership);
   CHECK(h.to(2).empty());
   CHECK(only_message_to<LiftAnswer>(h, 1) == LiftAnswer{2, 1, LiftRefusal::not_young, 0});
-  // Adult: refused the same way.
+  CHECK(h.session.stats().lifts_not_young == 1);
+  // Adult lifted by an adult: passed on.
   h.receive(2, young_at("Graveyard", Vec3{1, 0, 0}, Age::adult), kChannelPlayerSamples);
   h.clear();
   h.receive(1, LiftAsk{0, 2, 0}, kChannelOwnership);
-  CHECK(h.to(2).empty());
-  CHECK(only_message_to<LiftAnswer>(h, 1) == LiftAnswer{2, 1, LiftRefusal::not_young, 0});
-  CHECK(h.session.stats().lifts_not_young == 2);
-  // Young (the lifter is adult: its age is never a reason): passed on.
+  CHECK(only_message_to<LiftAsk>(h, 2) == LiftAsk{1, 2, 0});
+  // Young lifted by an adult: passed on.
   h.receive(2, young_at("Graveyard", Vec3{1, 0, 0}), kChannelPlayerSamples);
   h.clear();
   h.receive(1, LiftAsk{0, 2, 0}, kChannelOwnership);
   CHECK(only_message_to<LiftAsk>(h, 2) == LiftAsk{1, 2, 0});
-  // A later sample without an age keeps the last one (child).
+  // Adult lifted by a young Link: passed on.
+  h.receive(1, young_at("Graveyard", Vec3{1, 0, 0}), kChannelPlayerSamples);
+  h.receive(2, young_at("Graveyard", Vec3{1, 0, 0}, Age::adult), kChannelPlayerSamples);
+  h.clear();
+  h.receive(1, LiftAsk{0, 2, 0}, kChannelOwnership);
+  CHECK(only_message_to<LiftAsk>(h, 2) == LiftAsk{1, 2, 0});
+  // A later sample without an age keeps the last one (adult).
   h.receive(2, sample_at("Graveyard", Vec3{1, 0, 0}), kChannelPlayerSamples);
   h.clear();
   h.receive(1, LiftAsk{0, 2, 0}, kChannelOwnership);
   CHECK(only_message_to<LiftAsk>(h, 2) == LiftAsk{1, 2, 0});
+  CHECK(h.session.stats().lifts_not_young == 1);
 }
 
-TEST_CASE("player lift: grown up while carried, the lifter's places stop at the server, its answers still go") {
+TEST_CASE("player lift: grown up while carried, the lifter's places still reach it and its answers still go") {
   Harness h;
   h.join(1, "Link");
   h.join(2, "Zelda");
@@ -10839,16 +10845,16 @@ TEST_CASE("player lift: grown up while carried, the lifter's places stop at the 
   h.clear();
   h.receive(1, LiftPlace{0, 2, LiftPhase::flying, {1, 2, 3}, 0, Vec3{5, 0, -1}, {}}, kChannelPlayerSamples);
   CHECK(only_message_to<LiftPlace>(h, 2) == LiftPlace{1, 2, LiftPhase::flying, {1, 2, 3}, 0, Vec3{5, 0, -1}, {}});
-  // The lifted player is adult now (the Master Sword): no place (flying or landed) reaches it.
+  // The lifted player is adult now (the Master Sword): an adult is carried too, so its places still reach it (its
+  // own game ends the carry by the event).
   h.receive(2, young_at("Graveyard", Vec3{1, 0, 0}, Age::adult), kChannelPlayerSamples);
   h.clear();
-  h.receive(1, LiftPlace{0, 2, LiftPhase::flying, {1, 2, 3}, 0, {}, {}}, kChannelPlayerSamples);
   h.receive(1, LiftPlace{0, 2, LiftPhase::landed, {1, 2, 3}, 0, {}, {}}, kChannelPlayerSamples);
-  CHECK(messages_to<LiftPlace>(h, 2).empty());
+  CHECK(only_message_to<LiftPlace>(h, 2) == LiftPlace{1, 2, LiftPhase::landed, {1, 2, 3}, 0, {}, {}});
   CHECK(messages_to<LiftAnswer>(h, 1).empty());  // a place gets no answer from the server
   // Its own freed answer still reaches the lifter.
-  h.receive(2, LiftAnswer{0, 1, LiftRefusal::not_young, 0}, kChannelOwnership);
-  CHECK(only_message_to<LiftAnswer>(h, 1) == LiftAnswer{2, 1, LiftRefusal::not_young, 0});
+  h.receive(2, LiftAnswer{0, 1, LiftRefusal::freed, 0}, kChannelOwnership);
+  CHECK(only_message_to<LiftAnswer>(h, 1) == LiftAnswer{2, 1, LiftRefusal::freed, 0});
 }
 
 TEST_CASE("lobby: the server console (coop_server --dedicated) lists, kicks, bans, unbans and mutes by number, never shows addresses") {
