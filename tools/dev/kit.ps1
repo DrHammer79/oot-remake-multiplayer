@@ -29,6 +29,7 @@
 # Other worktree/build: -Worktree ..\wt-x -BuildDir ..\build-x. -Builders <squadala-builders.json> (default with -Tag:
 # coord offline\builders-<Tag>\squadala-builders.json when it exists, else the local store's set of the candidate's patch
 # train, tools\dev\store.py, row bs-8; OOT_STORE=off skips the store). -LinuxRun <run id>: that run's artifact.
+# The plan says for players "co-op files only" or "this release changes the game program: ..." (row bs-17).
 # Prints one line at the end: KIT <sha8> tree=<hash12> release=<name> windows=<zip> linux=<zip|-> total=<s>s out=<dir>
 # Exit: 0 ok (or the plan), 1 usage, 2 build-dev does not hold the candidate's outputs, 3 no Linux artifact, 4 a kit
 # script failed, 5 a build runs in build-dev.
@@ -54,6 +55,7 @@ param(
 )
 $ErrorActionPreference = 'Continue'   # native tools write to stderr; every step checks its exit code
 . (Join-Path $PSScriptRoot '..\release\kit_pack.ps1')   # Write-KitShellText
+. (Join-Path $PSScriptRoot '..\release\program_change.ps1')   # Get-ProgramChangeLine
 $sw = [Diagnostics.Stopwatch]::StartNew()
 $repoTop = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $Root = Split-Path -Parent $repoTop
@@ -279,6 +281,9 @@ else { Say "  linux:   NONE: $artWhy" }
 Say ("  cache:   {0}" -f $(if ($NoCache) { 'off (-NoCache)' } else { $cacheRoot }))
 Say ("  builders: {0}" -f $(if ($Builders) { $Builders } else { 'none (a kit without the Squadala builder list)' }))
 Say '  compiles: none (no ninja build, no cl.exe; the kit scripts only copy, stamp and zip)'
+$prevTag = Get-PrevReleaseTag $Worktree $Tag   # row bs-17: the cost for players, before the go
+$prevList = if ($prevTag) { Join-Path $coord "offline\builders-$prevTag\squadala-builders.json" } else { '' }
+Say ('  program: ' + (Get-ProgramChangeLine $Worktree $prevTag $full $prevList $Builders))
 $exitPlan = if ($refuse) { 2 } elseif (-not $NoLinux -and -not $linSrc) { 3 } else { 0 }
 if ($WhatIf) {
     Drop-Lock
