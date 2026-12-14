@@ -30,7 +30,8 @@ LOG_DIR = "run-tests"
 DURATION_RE = re.compile(r"^(\d+\.\d+) s: (.*)$")
 SEPARATOR_RE = re.compile(r"^={20,}\s*$")
 SUMMARY_RE = re.compile(r"test cases:\s*(\d+)\s*\|\s*(\d+) passed\s*\|\s*(\d+) failed")
-CTEST_SUMMARY_RE = re.compile(r"(\d+)% tests passed, (\d+) tests? failed out of (\d+)")
+# (ctest 3.x/4.x print "100% tests passed, 0 tests failed out of 13"; newer ones "100% tests passed out of 13")
+CTEST_SUMMARY_RE = re.compile(r"(\d+)% tests passed(?:, (\d+) tests? failed)? out of (\d+)")
 DEFAULT_COST = 0.01
 
 
@@ -265,6 +266,7 @@ def main(argv=None, runner=run):
         other_f = side.submit(others_run)   # beside the ranges: exefs_join_current_protocol alone can take minutes
         futs = [shards.submit(shard, i, t) for i, t in enumerate(tasks)]
         results = [f.result() for f in futs]
+        doctest_s = time.monotonic() - t0
         other = other_f.result()
 
     # 3. results
@@ -298,7 +300,7 @@ def main(argv=None, runner=run):
         rc, out, _ = other
         m = CTEST_SUMMARY_RE.findall(out)
         if m:
-            other_total, other_failed = int(m[-1][2]), int(m[-1][1])
+            other_total, other_failed = int(m[-1][2]), int(m[-1][1] or 0)
         else:
             other_total, other_failed = len(others), len(others)
         if rc != 0:
@@ -310,9 +312,9 @@ def main(argv=None, runner=run):
     total = cases + other_total
     pct = 100 if total == 0 else int((total - failed) * 100 // total)
     print("run_tests: %d%% tests passed, %d tests failed out of %d (%d doctest cases of %d programs in %d ranges on "
-          "%d processes, %d ctest tests%s) %.1f s" % (pct, failed, total, cases, len(listed), len(tasks), jobs,
-                                                    other_total, ", -tc " + a.test_case if a.test_case else "",
-                                                    time.monotonic() - t0))
+          "%d processes, %d ctest tests%s) %.1f s (doctest cases done at %.1f s)" % (
+              pct, failed, total, cases, len(listed), len(tasks), jobs, other_total,
+              ", -tc " + a.test_case if a.test_case else "", time.monotonic() - t0, doctest_s))
     return 1 if failed or failed_lines else 0
 
 
