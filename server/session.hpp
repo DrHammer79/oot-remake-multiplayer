@@ -1021,7 +1021,10 @@ class Session {
     std::uint8_t seat = 0;
     // design-reset-fence-seq-0144: the highest FLAG_RESET load number this game has applied (its FLAG_LOAD), or the
     // server's load_seq_ when it joined (its snapshot has every load before). Kept on the game's own connection.
+    // Phase 2: 0 at join, raised by its claim (the number its game had in this room) and its ack after the snapshot;
+    // joined_us: when it joined, the start of reset_fence_us for loads made before (a guest's game only acks then).
     std::uint32_t load_acked = 0;
+    std::uint64_t joined_us = 0;
     // The boss room its game says it is in (BOSS_ROOM; coop_boss.h's index),
     // and the BOSS_DIFFICULTY it was last told. boss_room_of: that room's scene (BOSS_ROOM's), so a scene change
     // into it keeps the room (issue 402: a load into the boss room sends BOSS_ROOM before the first sample).
