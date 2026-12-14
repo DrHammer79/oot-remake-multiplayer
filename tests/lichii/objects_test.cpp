@@ -4801,6 +4801,33 @@ TEST_CASE("objects: a copy whose own AI acts near our Link is flagged targeting 
     CHECK_FALSE(flags.has_value());
 }
 
+TEST_CASE("objects: fix-forest-painting-enemies-0144, a painting's Poe is never woken to us by our own picture manager") {
+    // Owner log 12-14: each game's manager shows her in the painting away from ITS Link, so her copy near ours plays
+    // another animation than the owner's; issue 132's wake handed her to that player, and she jumped painting.
+    auto run = [](const std::string& name) {
+        Sync sync;
+        sync.SetWake(true);
+        sync.SetPlayer(proto::Vec3{0.0f, 0.0f, 0.0f});
+        Tick(sync, 0, {Acting(0x100, 0x11, std::nullopt, 5.0f, "Pct_Wait", name)});
+        const proto::ObjectId id = *sync.IdOf(0x100);
+        Own(sync, id, 2);
+        std::optional<std::uint8_t> flags;
+        for (std::uint64_t t = 10; t < 1500; t += 66) {
+            proto::ObjectSample s = OwnerSample(id, 2, t * kMs, 5.0f, 2, "Pct_Wait");
+            s.state.life.reset();
+            sync.Receive(s);
+            for (const auto& p :
+                 All<proto::ObjectPresent>(Tick(sync, t * kMs, {Acting(0x100, 0x11, std::nullopt, 5.0f, "Pct_Appear", name)}))) {
+                flags = p.objects[0].flags;
+            }
+        }
+        return flags && (*flags & kTargeting) != 0;
+    };
+    CHECK_FALSE(run("Enemy_GhostPicturePerformer_Poe_Beth"));
+    CHECK_FALSE(run("Enemy_GhostPicturePerformer_Poe_Joelle"));
+    CHECK(run("Enemy_Dekubaba"));  // any other enemy as before (issue 132)
+}
+
 TEST_CASE("objects: a ceiling Skulltula copy with our Link under it is flagged targeting (issue 35)") {
     CHECK(CoopObjects::IsCeilingWait("CeilingWait"));
     CHECK(CoopObjects::IsCeilingWait("CeilingWait_ModelOnlyLOD"));
