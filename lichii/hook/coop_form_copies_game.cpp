@@ -328,6 +328,7 @@ struct Shared {
     std::set<std::uint64_t> live;
     // A3m 1c, the caller to the present thread: our Link's Rider as this frame read it (C17).
     std::uint64_t ridden_key = 0;  // the copy our Rider rides (0: none of ours)
+    std::set<std::uint64_t> copy_ridden_keys;  // design-form-grab step 2b: Foe copies a Link copy's cell is bound to
     // design-form-grab phase 2: the Foe copy holding our Link now and its form epoch (caller thread, from the Rider
     // read), our Link's life (same read, NG5's line); the holds GRAB_STATE told us of (network thread in, present out);
     // NG5's watch over one hold of ours (any thread: the Life-step hook's refusals).
@@ -606,6 +607,7 @@ private:
             }
         }
         std::uint64_t ridden_key = 0;
+        std::set<std::uint64_t> copy_ridden_keys;
         std::map<std::uint64_t, std::uint8_t> foes;
         const auto live = CoopSpawn::TheDirector().Live();
         std::map<std::uint64_t, State> next;
@@ -718,6 +720,9 @@ private:
                 live_keys.insert(t.key);
                 if (st.foe) {
                     foes.emplace(actor, t.player);
+                    if (CoopPuppet::GrabCopyRidesHost(actor)) {
+                        copy_ridden_keys.insert(t.key);  // (step 2b: its delete waits for the copy's unbind)
+                    }
                 }
                 if (ridden != 0 && ridden == actor) {
                     ridden_key = t.key;
@@ -787,6 +792,7 @@ private:
         }
         CoopLinkSound::SetFormCopies(sound);
         s.ridden_key = ridden_key;
+        s.copy_ridden_keys = std::move(copy_ridden_keys);
         s.rider_any = rider_any;
         s.rider_idle = rider_idle;
         // design-form-grab phase 2 step 1: who holds our Link (the Foe copy's player and form epoch) for GRAB_STATE.
@@ -1718,9 +1724,11 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, coo
     // it (fc::HoldDelete); meanwhile it stays, and its player's new copy waits for it.
     fc::RiderView rider_now;
     std::uint64_t ridden_key = 0;
+    std::set<std::uint64_t> copy_ridden_keys;
     {
         std::lock_guard lock(s.mutex);
         ridden_key = s.ridden_key;
+        copy_ridden_keys = s.copy_ridden_keys;
         rider_now.rides_any = s.rider_any;
         rider_now.idle = s.rider_idle;
     }
@@ -1737,6 +1745,10 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, coo
         fc::Hold& h = f.holds[key];
         fc::RiderView rider = rider_now;
         rider.rides_this = ridden_key == key;
+        const bool copy_rides = copy_ridden_keys.contains(key);  // step 2b: a Link copy's cell is bound to it
+        if (copy_rides) {
+            rider = fc::RiderView{true, true, false};  // (held until that copy is off and unbound: GrabRideCall)
+        }
         const std::string who = "foe copy P" + std::to_string(old.player);
         switch (fc::HoldDelete(h, true, rider)) {
         case fc::HoldStep::none:
@@ -1757,7 +1769,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, coo
                              ? "PvP off"
                              : "kind change, scene or remake";
             }
-            Say(who + ": our Link rides it, delete held (" + reason + ")");
+            Say(who + (copy_rides ? ": a Link copy rides it" : ": our Link rides it") + ", delete held (" + reason + ")");
             break;
         }
         case fc::HoldStep::hold_long:

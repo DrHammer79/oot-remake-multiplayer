@@ -2600,6 +2600,9 @@ void SetGrabCopyRide(bool on);
 // Link copy rides now, 0 none (no hold, the switch off, no session). Any thread.
 void SetGrabRideHost(std::uint8_t victim, std::uint64_t host);
 std::uint64_t GrabRideHost(std::uint8_t victim);
+// Step 2b: a Link copy's cell is bound to ACTOR's seat now (bind .. unbind): that actor's delete waits (A3m 1c's
+// held delete, coop_form_copies_game.cpp), never a host deleted under a riding copy. Any thread.
+bool GrabCopyRidesHost(std::uint64_t actor);
 // Row 419: the carrier copy's Lifter held our real Link when last read (the game's own state; false once it let go).
 // Any thread.
 bool OurLinkLifterHeld();
