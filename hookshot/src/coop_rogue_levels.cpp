@@ -35,6 +35,8 @@ namespace pk = CoopRoguePick;
 namespace nui = CoopNativeUi;
 using RS = CoopRogue::RunState;
 
+static_assert(pk::kPadB == CoopPauseTab::kPadB && pk::kPadX == CoopPauseTab::kPadX, "coop_rogue_pick: the pad bits");
+
 constexpr std::uint64_t kWatchEveryMs = 250;   // the others' values read this often (the channel's own send gap)
 
 std::atomic<bool> g_live{false};     // a run's levels are on: OnPad / Busy do anything
@@ -100,6 +102,10 @@ void Begin(Levels& L, const CoopRogueModule::RunView& run) {
 // A pick taken (by A or by the timer): the row one level up and armed.
 void Chosen(Levels& L, const pk::Chosen& c) {
     L.picks.answered = std::max(L.picks.answered, c.level);
+    if (c.skipped) {   // (P4: B takes nothing)
+        Log("rogue: level " + std::to_string(c.level) + " skip");
+        return;
+    }
     const lv::Row* row = lv::Find(c.id);
     if (row == nullptr) {
         Log("rogue: level " + std::to_string(c.level) + " pick none");
@@ -122,6 +128,24 @@ void Chosen(Levels& L, const pk::Chosen& c) {
     L.armed = true;
 }
 
+// My offers for `level` (`reroll`: the run's rerolls so far, P4), with their names and pictures.
+pk::Pick RollPick(const Levels& L, const CoopRogue::RunInfo& info, int level, std::uint32_t reroll, std::string& ids) {
+    CoopHook::MapView v;
+    const std::uint8_t age = CoopHook::CurrentMapView(v) && v.adult ? lv::kAgeAdult : lv::kAgeChild;
+    const auto held = CoopRogueGrants::Snapshot();   // (P3: my inventory's grant levels, my hearts)
+    const lv::Me me = lv::MeOf(L.picks, age, held.hearts_low, held.levels);
+    const auto offers = lv::Roll(info.seed, CoopModData::MyNumber(), level, reroll, me, lv::Table());
+    pk::Pick p{level, offers, {}, {}};
+    for (const auto& o : offers) {
+        const lv::Row* r = lv::Find(o.id);
+        p.names.push_back(r != nullptr ? OfferName(me, *r) : std::string("?"));
+        const int becomes = r != nullptr ? std::min(me.Owned(o.id) + 1, r->max_level) : 1;
+        p.pictures.emplace_back(CoopRoguePickUi::PictureOf(o.id, becomes));
+        ids += (ids.empty() ? "" : ",") + std::to_string(o.id);
+    }
+    return p;
+}
+
 // The levels the party reached that I owe, and the next owed pick rolled once the picker is free.
 void Owe(Levels& L, const CoopRogue::RunInfo& info) {
     const int party_level = std::max<int>(info.party_level, 1);
@@ -141,18 +165,8 @@ void Owe(Levels& L, const CoopRogue::RunInfo& info) {
     if (L.owed.empty() || L.picker.Open() || L.picker.Waiting() > 0) return;
     const int level = L.owed.front();
     L.owed.pop_front();
-    CoopHook::MapView v;
-    const std::uint8_t age = CoopHook::CurrentMapView(v) && v.adult ? lv::kAgeAdult : lv::kAgeChild;
-    const auto held = CoopRogueGrants::Snapshot();   // (P3: my inventory's grant levels, my hearts)
-    const lv::Me me = lv::MeOf(L.picks, age, held.hearts_low, held.levels);
-    const auto offers = lv::Roll(info.seed, CoopModData::MyNumber(), level, 0, me, lv::Table());
-    pk::Pick p{level, offers, {}};
     std::string ids;
-    for (const auto& o : offers) {
-        const lv::Row* r = lv::Find(o.id);
-        p.names.push_back(r != nullptr ? OfferName(me, *r) : std::string("?"));
-        ids += (ids.empty() ? "" : ",") + std::to_string(o.id);
-    }
+    pk::Pick p = RollPick(L, info, level, 0, ids);
     Log("rogue: offers " + std::to_string(level) + " " + ids);
     L.picker.Queue(std::move(p));
 }
@@ -244,6 +258,14 @@ bool Step(nui::Game& game, std::uint64_t now_ms, std::string_view build, bool so
     if (made) {
         if (const auto c = L.picker.Step(now_ms, solo, held)) Chosen(L, *c);
     }
+    if (const auto r = L.picker.TakeReroll(); r && run) {   // (P4: X; the run's reroll count goes into the seed)
+        std::string ids;
+        const int level = L.picker.OpenLevel();
+        L.picker.Reroll(RollPick(L, run->info, level, *r, ids));
+        Log("rogue: reroll " + std::to_string(*r) + " level " + std::to_string(level) + " offers " + ids + " (" +
+            std::to_string(L.picker.RerollsLeft()) + " left)");
+    }
+    if (down) L.screen.DropPictures();   // (a load: the pictures' objects are made again after it)
     if (!down) {
         const auto view = made ? L.picker.ViewNow(now_ms) : std::nullopt;
         L.screen.Step(game, L.life.Screen(),
