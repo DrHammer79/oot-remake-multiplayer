@@ -1327,6 +1327,41 @@ struct FrameSide {
     }
 };
 
+// design-form-grab step 2b (present thread): each held player's ride host for the puppet director (CoopPuppet::
+// SetGrabRideHost): our own live form when we hold them, else the holder's Foe copy here (FoeCopyOf's table), 0 none.
+// Said once per change ("grab: copy ride host ...").
+void PublishRideHosts(Shared& s, const std::array<std::pair<cg::RideHost, std::uint8_t>, 32>& rides) {
+    static std::array<std::uint64_t, 32> said{};
+    for (std::uint8_t v = 1; v < 32; ++v) {
+        std::uint64_t actor = 0;
+        if (rides[v].first == cg::RideHost::our_form) {
+            actor = CoopEnemyFormsGame::OurFormActor();
+        } else if (rides[v].first == cg::RideHost::holder_copy && s.foe_count.load(std::memory_order_acquire) != 0) {
+            std::lock_guard lock(s.bsa_mutex);
+            for (const auto& [foe, player] : s.foes) {
+                if (player == rides[v].second) {
+                    actor = foe;
+                    break;
+                }
+            }
+        }
+        CoopPuppet::SetGrabRideHost(v, actor);
+        if (actor != said[v]) {
+            said[v] = actor;
+            Say(actor != 0 ? "grab: copy ride host for P" + std::to_string(v) + ": P" +
+                                 std::to_string(rides[v].second) + "'s " +
+                                 (rides[v].first == cg::RideHost::our_form ? "form (ours)" : "foe copy") + " " + Hex(actor)
+                           : "grab: copy ride host for P" + std::to_string(v) + ": none");
+        }
+    }
+}
+
+void ClearRideHosts() {
+    for (std::uint8_t v = 1; v < 32; ++v) {
+        CoopPuppet::SetGrabRideHost(v, 0);
+    }
+}
+
 // design-form-grab phase 2, present thread (Frame, in a session): step 1, the holds on our Link said as GRAB_STATE
 // (the victim's game owns each hold); the others' holds kept (OnEvent) and expired; steps 3 + 4, our form's lock and
 // no-strike victims while a pair names it, NG5's watch begun and ended with the pair.
@@ -1335,6 +1370,7 @@ void GrabFrame(Shared& s, FrameSide& f, coop::host::Session* session, std::uint6
     std::vector<std::string> lines;
     cg::HolderStep h;
     std::optional<cg::Sender::Hold> was;
+    std::array<std::pair<cg::RideHost, std::uint8_t>, 32> rides{};
     {
         std::lock_guard lock(s.mutex);
         was = f.grab_sender.Current();
@@ -1367,7 +1403,15 @@ void GrabFrame(Shared& s, FrameSide& f, coop::host::Session* session, std::uint6
         }
         g.victims.store(mask, std::memory_order_release);
         g.lock.store(h.lock, std::memory_order_release);
+        // Step 2b (off by default: CoopPuppet::GrabCopyRide): whose form each held player's Link copy rides here.
+        const bool ride_on = CoopPuppet::GrabCopyRide();
+        for (std::uint8_t v = 1; v < 32; ++v) {
+            const auto pair = s.grab_pairs.Of(v);
+            const cg::RideHost kind = cg::CopyRideHost(ride_on, pair, v, s.self, s.ours_on, s.ours_epoch);
+            rides[v] = {kind, pair ? pair->holder : std::uint8_t{0}};
+        }
     }
+    PublishRideHosts(s, rides);
     for (const proto::GrabState& m : out) {
         const bool sent = session->with_client([&](coop::net::Client& c) { return c.send(m); });
         if (!(was && m.On() && was->holder == m.holder && was->epoch == m.epoch)) {  // (the 500 ms repeats unsaid)
@@ -1418,6 +1462,7 @@ void Stop(Shared& s, FrameSide& f) {
     f.holds.clear();
     f.foe_said.clear();
     f.grab_sender.Reset();  // (the seq goes on: the others keep our last seq while the session lasts)
+    ClearRideHosts();       // step 2b: no pair, no ride (each ridden copy gets off by the game's get-off)
     TheGrabHolder().lock.store(false, std::memory_order_release);
     TheGrabHolder().victims.store(0, std::memory_order_release);
     std::lock_guard lock(s.mutex);
@@ -1546,6 +1591,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, coo
         f.session_since_ms = 0;  // (swap effect: the next session's first kQuietJoinMs are quiet)
         TheGrabHolder().lock.store(false, std::memory_order_release);  // (design-form-grab P2: no session, no pair)
         TheGrabHolder().victims.store(0, std::memory_order_release);
+        ClearRideHosts();  // (step 2b)
     }
     // A3m 1c: with no session a Foe copy our Link rides is still held (below); nothing else is shown.
     if (!SwitchOnNow() || main_base == 0 || (session == nullptr && f.holds.empty() && !f.HasFoe())) {

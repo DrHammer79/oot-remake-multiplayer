@@ -36,6 +36,7 @@
 #include "coop_ocarina.h"
 #include "coop_follow.h"
 #include "coop_lift_player.h"
+#include "coop_form_grab.h"  // design-form-grab step 2b: CopyRideGate
 #include "coop_magic_record.h"  // owner5c U1: every real Player's magic record mirrors into PlayerStatus.MP
 #include "coop_puppet_body.h"
 #include "coop_snap.h"
@@ -1652,6 +1653,12 @@ private:
         // player carries us (SeatRideCall).
         CoopLiftPlayer::SeatRide seat_ride;
         bool seat_said = false;
+        // design-form-grab step 2b (a copy only, off by default: GrabCopyRide): this player's Link copy rides the
+        // seat of the form holding them (GrabRideCall), the same steps on the same cell (kThirdLink).
+        CoopLiftPlayer::SeatRide grab_ride;
+        CoopFormGrab::CopyRideGate grab_gate;
+        std::uint64_t grab_host = 0;  // the actor the cell was bound to (0: none)
+        bool grab_said = false;
         bool third_going = false;      // (a donor) to be deleted or parked while held: the carrier lets go first
         bool third_event_said = false;  // row 448: 'no let-go until our event ends' logged for this hold
         bool third_hold_event_said = false;  // row 448: 'no carrier call until it ends' logged (ThirdHoldCall)
@@ -1924,6 +1931,8 @@ private:
     std::optional<Call> ThrowFlyCall(Slot& slot, Guest& guest);  // throw-c: our thrown Link's mover, once a frame
     // carry-fable S2: our real Link rides the seat on the copy of the player carrying it (CoopLiftPlayer::SeatRide).
     std::optional<Call> SeatRideCall(Slot& slot, Guest& guest, bool ending);
+    // design-form-grab step 2b: this player's Link copy rides the seat of the form holding them (SetGrabRideHost).
+    std::optional<Call> GrabRideCall(Slot& slot, Guest& guest, bool ending);
     std::optional<Call> ObjectHoldCall(Slot& slot, Guest& guest, const Target* target, bool ending);  // row 414
     // lift-anim-0131 order 2 (CoopCarriedPose::Carriers): that carrier's real Player plays its player's sampled carry
     // (Lift*) on slot 0 while its Lifter holds the donor; its AI's own slot-0 plays are skipped meanwhile.
@@ -2582,6 +2591,15 @@ std::uint8_t OurLinkThrownState();
 // LICHII_COOP_CARRY_SEAT; SetCarrySeat is for the tests. Any thread.
 std::optional<std::int32_t> CarrySeat();
 void SetCarrySeat(std::optional<std::int32_t> seat);
+// design-form-grab step 2b switch (CoopFormGrab::CopyRideOfEnv): the held player's Link copy rides the holder's form
+// on the holder's and third games. Off (the default; NG3 unproven, P0b): no ride call. First read from
+// LICHII_COOP_GRAB_COPY_RIDE; SetGrabCopyRide is for the tests. Any thread.
+bool GrabCopyRide();
+void SetGrabCopyRide(bool on);
+// design-form-grab step 2b (coop_form_copies_game.cpp GrabFrame, each frame): the actor whose seat that player's
+// Link copy rides now, 0 none (no hold, the switch off, no session). Any thread.
+void SetGrabRideHost(std::uint8_t victim, std::uint64_t host);
+std::uint64_t GrabRideHost(std::uint8_t victim);
 // Row 419: the carrier copy's Lifter held our real Link when last read (the game's own state; false once it let go).
 // Any thread.
 bool OurLinkLifterHeld();
