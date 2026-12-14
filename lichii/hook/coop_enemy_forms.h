@@ -1347,6 +1347,47 @@ private:
     int lines_ = 0;
 };
 
+// design-form-world-parity-0143 phase 4 (hit spacing on a form): after each loss of the form's life, our no-hit bit
+// (NoHit::kOurBit) on the FORM's hurt sensor bodies (its sensors on layer Player, F4) for Frames() caller frames, as
+// Link's own Life gives him a short no-hit after a hit (requester bit 1, F9): a multi-hit attack costs a form what it
+// costs Link. Off at Frames(), at the form's death (never on at a death), when no form is live. Frames(): Link's window as
+// Phase 1's N2 line measured it this session ("link no-hit after a hit: bit 1 held <f> frames"), else kGuessFrames.
+// BUILD GUESS (gated row, owner 12-08 "take the probable answer"): no file names the window's length (F9), so until the
+// session measured it a form uses kGuessFrames; the "form hit:" lines say which one is used, and "form hit spacing:"
+// says whether the form's own Life already holds a no-hit after a loss (then ours only sits on top of the game's).
+class HitSpacing {
+public:
+    static constexpr int kGuessFrames = 20;
+    static constexpr int kMaxFrames = 120;  // (a measured window longer than this is taken as this)
+    // N2's measured frames (seen). True: the window changed.
+    bool Measured(int frames) {
+        if (frames <= 0) return false;
+        const int f = std::min(frames, kMaxFrames);
+        if (measured_ && *measured_ == f) return false;
+        measured_ = f;
+        return true;
+    }
+    int Frames() const { return measured_.value_or(kGuessFrames); }
+    bool FromLink() const { return measured_.has_value(); }
+    // One caller frame of a form: 'lost' its life went down this frame, 'died' FormLife::Died, 'live' a form is on.
+    // True: our bit on its hurt sensors now (the loss frame and the Frames() - 1 after it; a loss inside restarts it).
+    bool Step(bool lost, bool died, bool live) {
+        if (!live || died) {
+            left_ = 0;
+            return false;
+        }
+        if (lost) left_ = Frames();
+        if (left_ <= 0) return false;
+        --left_;
+        return true;
+    }
+    void Reset() { left_ = 0; }  // a new form (the measured window stays for the session)
+
+private:
+    std::optional<int> measured_;
+    int left_ = 0;
+};
+
 // design-form-damage D1 step 3 (design-oncall-0140-2 G1): from the form's death on the caller asks it nothing (no walk,
 // run, attack, ability) and drops the presses, so no asked move replaces the game's Die and a life-0 form never walks.
 inline bool FormMayMove(const FormLife& life) { return !life.Died(); }
@@ -1421,6 +1462,8 @@ public:
     std::size_t Count() const { return ours_.size(); }
     const std::vector<std::uint64_t>& Bodies() const { return ours_; }  // (design-fix-492 F1's read-back)
     void Reset() { ours_.clear(); }
+    // Our bit was cleared on this body alone (design-form-world-parity-0143 phase 3: Link's Tgt opened): not ours now.
+    void Forget(std::uint64_t body) { ours_.erase(std::remove(ours_.begin(), ours_.end(), body), ours_.end()); }
 
 private:
     std::vector<std::uint64_t> ours_;
