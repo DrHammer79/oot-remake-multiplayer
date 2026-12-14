@@ -141,6 +141,7 @@ bool g_hosted_public = false;  // the game hosting now was started as a public g
 CoopAutoRejoin::Planner g_rejoin;
 bool g_player_acted = false, g_player_left = false, g_auto_join = false;
 bool g_join_planned = false, g_join_keeps = false;
+std::string g_join_asker;   // (the same join made again, at its other address or under another name, keeps it)
 std::uint64_t g_last_game_ms = 0;   // when coop.ini's last_invite and the setting were last read
 bool g_last_game = false;           // a last game is kept (coop.ini last_invite)
 // Row 281: a restart to play the host's seed is due (RejoinAfterRestart, any thread; coop.ini rejoin_once follows it at
@@ -614,7 +615,8 @@ void Delivered() {
 }
 
 bool Busy();
-bool Join(const std::string& text, bool keeps_game = false);
+// `asker`: who asks, for the relay's answer in the log (row 1218); a join of the planner's passes its reason.
+bool Join(const std::string& text, bool keeps_game = false, const std::string& asker = "the menu's Join");
 void JoinLooked();   // (a join waiting for its name lookup goes on: FollowStep, each Tick)
 void DropJoinWait();   // (a join waiting for its name lookup: dropped; Host, Join, Leave)
 // A join the host turned away because the name is in use there (two PCs' Nucleus players both "Player1", a friend of
@@ -717,7 +719,7 @@ void Follow(const HosCoopStatus& st) {
             g_menu.SetNote({"No game answered at a PC called " + bare.value_or("that") + ": trying the room " +
                             bare.value_or("") + " on your relay."});
             g_auto_join = g_join_planned;   // (the same join, its other address: the planner's stays the planner's)
-            Join(line, g_join_keeps);
+            Join(line, g_join_keeps, g_join_asker);
             g_auto_join = false;
             return;
         }
@@ -839,7 +841,7 @@ void Follow(const HosCoopStatus& st) {
             g_doing.clear();
             g_name_retry = true;
             g_auto_join = true;   // (not the player's own join: auto-rejoin's plans stay)
-            const bool joined = Join(again, keeps);
+            const bool joined = Join(again, keeps, g_join_asker);
             g_auto_join = false;
             if (joined) {
                 g_menu.SetNote({"Your name is in use in that game: joined with" + g_name_suffix + " after it."});
@@ -879,7 +881,7 @@ void Follow(const HosCoopStatus& st) {
             g_auto_join = true;
             // (refused or failed: the next try, if any, comes on its own. A drop's try keeps the game being played;
             // the start's join is a first one: the host's save)
-            Join(*code, g_rejoin.Retrying());
+            Join(*code, g_rejoin.Retrying(), "auto-rejoin, " + g_rejoin.Why());
             g_auto_join = false;
         }
     } else if (!g_rejoin.Why().empty()) {
@@ -1000,6 +1002,7 @@ struct JoinWait {
     std::string name;   // (what is looked up)
     std::string text;   // (the line the Join goes on with)
     bool keeps = false, auto_join = false, name_retry = false, says = false;
+    std::string asker;
 };
 std::optional<JoinWait> g_join_wait;   // the Join waiting for its lookup (one at most)
 // The answers the Join being carried on has (a bare name's, then its address's when they differ): name, "ip:port"
@@ -1025,12 +1028,13 @@ const std::optional<std::string>* LookedUp(const std::string& name) {
 }
 
 // Looks `name` up off the game's threads and returns at once (true: the Join is under way); JoinLooked goes on.
-bool LookUpThenJoin(const std::string& name, const std::string& text, bool keeps_game) {
+bool LookUpThenJoin(const std::string& name, const std::string& text, bool keeps_game, const std::string& asker) {
     if (g_join_wait) LookupJobs().Forget(g_join_wait->ticket);
     JoinWait w;
     w.name = name;
     w.text = text;
     w.keeps = keeps_game;
+    w.asker = asker;
     w.auto_join = g_auto_join;
     w.name_retry = g_name_retry;
     w.says = g_join_says;
@@ -1053,7 +1057,7 @@ bool LookUpThenJoin(const std::string& name, const std::string& text, bool keeps
     return true;
 }
 
-bool Join(const std::string& text_in, bool keeps_game) {
+bool Join(const std::string& text_in, bool keeps_game, const std::string& asker) {
     Fresh();
     if (!g_resuming) DropJoinWait();   // (a new Join: an earlier one's lookup never joins)
     if (!g_auto_join) g_player_acted = true;
@@ -1084,7 +1088,7 @@ bool Join(const std::string& text_in, bool keeps_game) {
     const std::string relay(CoopTitleMenu::Trim(g_menu.options().relay));
     const std::optional<std::string>* pc = nullptr;   // (a bare name: whether a PC here has it)
     if (bare && !nat::looks_like_code(text) && (pc = LookedUp(*bare)) == nullptr) {
-        return LookUpThenJoin(*bare, text, keeps_game);
+        return LookUpThenJoin(*bare, text, keeps_game, asker);
     }
     if (pc != nullptr && pc->has_value()) {
         if (!relay.empty()) fallback = CoopTitleMenu::RoomJoinLine(text, relay);
@@ -1120,7 +1124,7 @@ bool Join(const std::string& text_in, bool keeps_game) {
     if (!invite && CoopTitleMenu::NeedsNameLookup(where)) {
         const std::optional<std::string>* found = LookedUp(where);
         if (found == nullptr) {
-            return LookUpThenJoin(where, text, keeps_game);
+            return LookUpThenJoin(where, text, keeps_game, asker);
         }
         if (found->has_value()) {
             where = **found;
@@ -1149,6 +1153,7 @@ bool Join(const std::string& text_in, bool keeps_game) {
     g_doing = "joined";
     g_join_text = text;
     g_join_planned = g_auto_join;
+    g_join_asker = asker;
     g_join_keeps = keeps_game;
     g_room_fallback = fallback;
     g_room_fallback_ms = NowMs();
@@ -1159,7 +1164,7 @@ bool Join(const std::string& text_in, bool keeps_game) {
     const int started = not_found ? CoopHookshot::HostMenu().Refuse(
                                         "'" + typed_where + "' is neither an invite code nor an address this PC can find",
                                         HOS_COOP_PROBLEM_NO_TARGET)
-                                  : CoopHookshot::HostMenu().Join(&j);
+                                  : CoopHookshot::HostMenu().Join(&j, asker);
     if (!started) {
         RefreshSession(true);
         return false;
@@ -3046,7 +3051,7 @@ void JoinLooked() {
     g_name_retry = w.name_retry;
     g_join_says = w.says;
     g_resuming = true;
-    const bool started = Join(w.text, w.keeps);
+    const bool started = Join(w.text, w.keeps, w.asker);
     g_resuming = false;
     g_join_says = false;
     g_auto_join = false;
