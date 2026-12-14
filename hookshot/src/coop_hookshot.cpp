@@ -6184,6 +6184,13 @@ void UseLocalPads() {
     LOG_INFO(Core, "coop: local co-op: {}", info && take ? "this Hookshot gives the module its pads (patch 0016)"
                                                           : "this Hookshot has no pads for local co-op (patch 0016)");
     CoopLocalGame::Install(std::move(deps));
+    // (design-local-coop-music-0144: the kit starts games 2..N of a local session with LICHII_COOP_MUSIC=off unless
+    // coop-options.ini says local_music = all; patch-v4 0064 then plays the game's music groups at volume 0 here)
+    if (const char* music = std::getenv("LICHII_COOP_MUSIC"); music && *music) {
+        LOG_INFO(Core, "coop: local co-op: LICHII_COOP_MUSIC={}: {}", music,
+                 std::string_view(music) == "off" ? "music off in this game (game 1 plays it; sound effects on)"
+                                                  : "music as the game plays it");
+    }
     CoopNativePlayerGame::SetLocalPads(&CoopLocalGame::PadOf);   // (rows 368/369: the pad sites give player k controller k)
     if (const char* slot = std::getenv("LICHII_COOP_LOCAL"); slot && *slot) {
         CoopLocalGame::AutoStart(std::atoi(slot));
