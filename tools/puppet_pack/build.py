@@ -40,6 +40,7 @@ if __package__ in (None, ""):
     __package__ = "puppet_pack"  # noqa: A001
 
 from . import merge_tables  # noqa: E402
+from . import parts  # noqa: E402  (the make's parts and their store, design-pack-parts-0144)
 from . import ainb, asb_carry, bfres, byml, longpath, native_copy, charsel_ui, coop_chat, coop_menu, coop_talk, dumpcheck, dungeon_rooms, enemy_forms, spirit_fairy, form_icons, form_swap_ui, hud, look_cap, look_items, look_live, look_metal, map_captures, map_icons, msbt, nup, pause_menu, rstb, sarc, skin, talk_marks, title_menu, tunic, tunic_extra, ui_pack, voice_cache, zs  # noqa: E402
 
 TITLE_ID = "0400486024DEC000"
@@ -3303,7 +3304,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
           look_copies=look_items.COPIES, perception=True, blade_copies=look_items.BLADE_COPIES,
           skins=(), test_skin=None, game_has=None, game_read=None, game_reader=None, skin_effects=False, body=False, liftable=False,
           pvp=False, characters=None, charsel_native=False, cloth=True, effects=True, carry=False,
-          enemy_forms_on=False, voice_cache_dir=None):
+          enemy_forms_on=False, voice_cache_dir=None, parts_store=None, game_key=None):
     """`game_reader`: the game as a hud reader (hud.NupReader for a .nup build, whose extracted `romfs` holds no sound
     file): the Character Select voices' game files are read through it (character_voices).
     `voice_cache_dir`: the kit's voice cache folder (`--voice-cache`, voice_cache.py, row 490; None: no cache, the
@@ -4231,20 +4232,9 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
             manifest["player_liftable"] = player_lift   # row 419: the real Player_Child is liftable (gated by the module)
     if clients and not pvp_failed:
         manifest["pvp"] = True  # --puppet-pvp (off, or an auto pack missing a copy: the manifest as before)
-    scenes, rooms, points = dungeon_rooms.write_table(romfs, os.path.join(mod_dir, "coop_rooms.txt"), dicts)
-    log(f"coop_rooms.txt: {points} placements in {rooms} rooms of {scenes} dungeons")
-    manifest["rooms"] = {"scenes": scenes, "rooms": rooms, "placements": points}
-    maps = map_captures.write_table(romfs, os.path.join(mod_dir, "coop_maps.txt"))
-    log(f"coop_maps.txt: {maps} maps (players on the minimap and the pause map)")
-    manifest["maps"] = maps
-    # Row 341: the typing / talking / muted marks the game's own font can draw (talk_marks.py); the module shows a
-    # mark only when it is listed here (none: the words of before).
-    try:
-        manifest["talk_marks"] = talk_marks.marks(romfs, dicts)
-    except (ValueError, KeyError, IndexError, OSError, struct.error) as e:   # a font not read: no marks
-        log(f"talk marks: the game's fonts not read ({e})")
-        manifest["talk_marks"] = []
-    log(f"talk marks: {', '.join(manifest['talk_marks']) or 'none (the font has none of them)'}")
+    # The "maps" part (parts.py; parts_store: its kept copy is used again while its key holds).
+    manifest.update(parts.run("maps", lambda out, say: write_maps(romfs, out, dicts, say), mod_dir,
+                              store=parts_store, game=game_key, log=log))
     manifest["tool_sha256"] = tool_hash()  # the kit compares it with its own tool (Get-PuppetPackHint)
     write(os.path.join(mod_dir, "coop_puppet.json"), json.dumps(manifest, indent=1).encode())
     return manifest
@@ -4372,6 +4362,9 @@ def main(argv=None):
                          "(look_items.is_wearer_item; 0: none, puppets wear the game's items)")
     ap.add_argument("--no-characters", action="store_true",
                     help="no puppets for the characters of an installed Character Select mod (find_characters)")
+    ap.add_argument("--parts-store", metavar="DIR",
+                    help="keep each part of the pack here and use it again while its key holds (parts.py; "
+                         "without it every part is made)")
     a = ap.parse_args(argv)
     from_nup = os.path.isfile(a.romfs) and nup.is_nup(a.romfs)
     if from_nup:
@@ -4383,6 +4376,7 @@ def main(argv=None):
         for p in problems:
             print(f"error: {p}", file=sys.stderr)
         return 1
+    a.game_key = parts.game_key(a.romfs) if a.parts_store else None
     if from_nup:
         # Only the files the build reads, into a temporary RomFS folder: the pack's sources, and
         # the scene files dungeon_rooms reads for coop_rooms.txt (Banc/<scene>/*.bcett.byml.zs;
@@ -4443,6 +4437,7 @@ def _main_build(a, romfs, hud_reader=None):
 
 
 def _main_build_run(a, romfs, hud_reader, mod_dir, heaps, skins):
+    store = parts.Store(a.parts_store) if a.parts_store else None
     try:
         tunics = [] if a.tunics.strip().lower() == "none" else [c.strip() for c in a.tunics.split(",") if c.strip()]
         build(romfs, mod_dir, heaps=heaps, sound=not a.no_sound, effects=not a.no_effects,
@@ -4458,7 +4453,7 @@ def _main_build_run(a, romfs, hud_reader, mod_dir, heaps, skins):
               body=a.puppet_body, cloth=not a.no_cloth, liftable=a.puppet_liftable, pvp=a.puppet_pvp, carry=a.puppet_carry,
               enemy_forms_on=a.enemy_forms, voice_cache_dir=a.voice_cache,
               characters=None if a.no_characters else find_characters(mod_dir),
-              charsel_native=charsel_native_wanted(mod_dir))
+              charsel_native=charsel_native_wanted(mod_dir), parts_store=store, game_key=a.game_key)
     except BuildError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
@@ -4469,7 +4464,7 @@ def _main_build_run(a, romfs, hud_reader, mod_dir, heaps, skins):
         print(f"error: {_os_error_text(e)}", file=sys.stderr)
         return 1
     if hud_reader is not None and not a.no_hud:
-        _build_hud(hud_reader, os.path.join(mod_dir, hud.HUD_DIR), a.hud_lang)
+        parts.run("hud", lambda out, say: {} if _build_hud(hud_reader, out, a.hud_lang, say) else None, mod_dir, store=store, game=a.game_key, flags={"lang": a.hud_lang})
     deep = longpath.long_files(mod_dir)
     if deep:
         # (Longshot reads no mod file past longpath.GAME_MAX: a pack with one would miss it in game. Not done: the kit
@@ -4490,14 +4485,36 @@ def _os_error_text(e):
     return f"the puppet pack could not be written: {text}" + (f"; {hint}" if hint else "")
 
 
-def _build_hud(reader, out_dir, lang):
+def _build_hud(reader, pack_dir, lang, log=print):
     """The co-op HUD's font, hearts and place names (hud.py). A failure here does not fail
-    the puppets: the co-op window then keeps its plain look."""
+    the puppets: the co-op window then keeps its plain look. True when made (the "hud" part is then kept)."""
     try:
-        hud.build(reader, out_dir, lang)
+        hud.build(reader, os.path.join(pack_dir, hud.HUD_DIR), lang, log)   # (HUD_DIR here: in the part's key)
     except (hud.HudError, nup.NupError, OSError, ValueError, KeyError) as e:
-        print(f"note: the co-op HUD's game look was not made ({e}); co-op still works, "
-              "with plain text.")
+        log(f"note: the co-op HUD's game look was not made ({e}); co-op still works, "
+            "with plain text.")
+        return False
+    return True
+
+
+def write_maps(romfs, out_dir, dicts, log=print):
+    """The "maps" part (parts.py): coop_rooms.txt, coop_maps.txt and the talk marks; their coop_puppet.json lines."""
+    piece = {}
+    scenes, rooms, points = dungeon_rooms.write_table(romfs, os.path.join(out_dir, "coop_rooms.txt"), dicts)
+    log(f"coop_rooms.txt: {points} placements in {rooms} rooms of {scenes} dungeons")
+    piece["rooms"] = {"scenes": scenes, "rooms": rooms, "placements": points}
+    maps = map_captures.write_table(romfs, os.path.join(out_dir, "coop_maps.txt"))
+    log(f"coop_maps.txt: {maps} maps (players on the minimap and the pause map)")
+    piece["maps"] = maps
+    # Row 341: the typing / talking / muted marks the game's own font can draw (talk_marks.py); the module shows a
+    # mark only when it is listed here (none: the words of before).
+    try:
+        piece["talk_marks"] = talk_marks.marks(romfs, dicts)
+    except (ValueError, KeyError, IndexError, OSError, struct.error) as e:   # a font not read: no marks
+        log(f"talk marks: the game's fonts not read ({e})")
+        piece["talk_marks"] = []
+    log(f"talk marks: {', '.join(piece['talk_marks']) or 'none (the font has none of them)'}")
+    return piece
 
 
 if __name__ == "__main__":
