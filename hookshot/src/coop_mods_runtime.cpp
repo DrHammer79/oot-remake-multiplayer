@@ -612,8 +612,8 @@ void DropLabels(const std::string& why) {
     if (g_running) g_host->DropLabels(why);
 }
 
-void DropLabel(std::size_t mod, std::uint32_t slot, const std::string& why) {
-    if (g_running) g_host->DropLabel(mod, slot, why);
+void DropLabel(std::size_t mod, std::uint32_t slot, const std::string& why, std::uint64_t serial) {
+    if (g_running) g_host->DropLabel(mod, slot, why, serial);
 }
 
 bool OverlayWanted() {

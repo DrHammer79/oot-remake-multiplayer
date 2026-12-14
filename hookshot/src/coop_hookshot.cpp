@@ -1214,6 +1214,16 @@ void NativeTags(void* ctx) {
             labels.labels = std::move(after.labels);
             labels.gone.insert(labels.gone.end(), after.gone.begin(), after.gone.end());
         }
+        // (API v6, label_set_actor) Labels over actors: put at their actor's place this step (one walk of the live
+        // actor list), or dropped when the actor is gone. Not during the title or a load (the labels are hidden then).
+        if (have_view) {
+            static CoopModLabels::Follow follow;
+            BridgeGuest guest;
+            for (const auto& l : follow.Step(guest, CoopRuntime::MainBase(), labels.labels)) {
+                CoopModsRuntime::DropLabel(l.mod, l.slot, CoopModLabels::kActorGone, l.serial);
+                labels.gone.push_back({l.mod, l.mod_id, l.slot, CoopModLabels::kActorGone});
+            }
+        }
         // Hidden (not dropped) this step: the title or a load, a menu (the + / - menu, any page), our own event, no
         // fresh camera.
         const char* hide = nullptr;
