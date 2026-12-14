@@ -4282,6 +4282,11 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                          *form_former == 0 ? std::string("our form") : "P" + std::to_string(*form_former) + "'s Foe",
                          *sum, n);
             }
+            if (*form_former == 0) {
+                // fix-torch-slug-glide-stuck-0144 F3: the game answers this 0 with a Repelled on our form; that one is
+                // not run (CoopEnemyFormsGame::OnRequest), the victim's PVP_HURT asks it when it really guarded.
+                CoopEnemyFormsGame::NoteZeroedContact();
+            }
             *sum = 0;
         } else if (withhold_victim != 0) {
             // build-pvp-shield-block-p1: P guards toward us on our screen: no flinch here (the victim judges). The

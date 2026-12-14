@@ -287,6 +287,12 @@ struct Shared {
     std::atomic<std::uint64_t> form_bsa{0};  // the wrap's fast check (0 none)
     std::atomic<std::uint64_t> form_life{0};  // design-form-attack A1 4b: the live form's Life component (0 none)
     std::atomic<bool> hit{false};  // design-forms-pvp-hit P2: AskReaction, taken by the caller's Move
+    // fix-torch-slug-glide-stuck-0144 F3: AskRepelled (taken as `hit`); the frame's count (the caller's frame_no_, any
+    // thread); NoteZeroedContact's stamp (that count + 1; 0: none); the game's Repelled asks not run for it (counted).
+    std::atomic<bool> repel{false};
+    std::atomic<std::uint64_t> frame_now{0};
+    std::atomic<std::uint64_t> zeroed_at{0};
+    std::atomic<std::uint64_t> repel_dropped{0};
     // fix-form-copy-reactions-0143: the game's own asks of our form's reactions (OnRequest, LeftToGame), as
     // CoopFormCopies::PackAsk (count, newest verb): read by the frame after the slot (CoopFormCopies::Reactions).
     std::atomic<std::uint64_t> world_asks{0};
@@ -393,6 +399,13 @@ public:
                         hv_press_end_due_ = taken;
                         hv_press_verb_.reset();
                     }
+                }
+                if (left_note_) {
+                    // fix-torch-slug-glide-stuck-0144 F2: the left reaction's line, with this answer.
+                    Say(*left_note_ + (taken ? std::string("taken")
+                                             : result == bn::addr::kActionSlotBusy ? std::string("busy")
+                                                                                   : "refused " + std::to_string(result)));
+                    left_note_.reset();
                 }
                 if (taken || result == bn::addr::kActionSlotBusy) {
                     driver_.Answer(taken, frame_no_);  // (busy: asked again next frame)
@@ -608,6 +621,7 @@ private:
     void NewFrame(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t now_ms) {
         Shared& s = TheShared();
         ++frame_no_;  // (the Driver's clock: game frames, never wall ms; design-forms-control-452 P2)
+        s.frame_now.store(frame_no_, std::memory_order_release);  // (fix-torch-slug-glide-stuck-0144 F3)
         if (main == 0) {
             anchor_.Begin(guest, 0, 0, 0, {});  // (no game: nothing of ours kept, never a call)
             link_ = 0;
@@ -739,6 +753,15 @@ private:
             sent_.Reset();
             reactions_.Reset();  // fix-form-copy-reactions-0143
             reactions_said_ = 0;
+            world_verb_ = 0;  // fix-torch-slug-glide-stuck-0144 F2
+            world_frames_ = 0;
+            world_done_run_ = 0;
+            world_probed_ = false;
+            world_probes_ = 0;
+            left_noted_ = 0;
+            left_said_verb_ = 0;
+            left_note_.reset();
+            repel_noted_ = 0;
             stall_ = {};
             prev_body_at_.reset();
             body_speed_ = 0;
@@ -842,7 +865,7 @@ private:
             // game moved on" (design-forms-control-452 P2 (1)).
             std::int32_t v = 0;
             if (guest.Read(bn::addr::ActionVerbAt(bsa, 0), &v, sizeof v)) {
-                slot_ = ef::Slot{v, WorldVerb(v)};
+                slot_ = ef::Slot{v, WorldVerb(v), ReactionVerb(v)};
                 // fix-form-copy-reactions-0143: a reaction the game put in the slot (a hit, a freeze, its death) is
                 // one more move for the others' copies, as the pad's; the move after it is sent even when it is the
                 // one sent before (sent_ forgets), so the copy leaves the reaction as this form does.
@@ -1419,8 +1442,21 @@ private:
     // design-form-actions-all P1 step 4 (N1): while an ability plays, slot 0's record result word (u32 at record +0x78,
     // the record [bsa + 0x1c0 + 8 * 0]: coop_boss_native.h kActionNoSlot's note; F7: 4 = not read this update, 2 / 3
     // = finished) each frame, and the first frame it is 2 or 3.
+    // fix-torch-slug-glide-stuck-0144 F2: also while the slot holds a world verb and no move plays: the reaction's
+    // word, counted per verb (world_verb_: its frames, and its 2 / 3 run of frames in a row).
     void NoteResult(CoopPuppet::Guest& guest, std::uint64_t bsa) {
-        if (!driver_.Playing()) {
+        const bool world = !driver_.Playing() && slot_ && slot_->world;
+        if (!world) {
+            world_verb_ = 0;
+            world_frames_ = 0;
+            world_done_run_ = 0;
+        } else if (slot_->verb != world_verb_) {
+            world_verb_ = slot_->verb;
+            world_frames_ = 0;
+            world_done_run_ = 0;
+            world_probed_ = false;
+        }
+        if (!driver_.Playing() && !world) {
             result_word_.reset();
             return;
         }
@@ -1429,12 +1465,23 @@ private:
         if (!guest.Read(bsa + kBsaSlotRecords, &record, sizeof record) || record == 0 ||
             !guest.Read(record + kRecordResult, &w, sizeof w)) {
             result_word_.reset();
+            world_done_run_ = 0;
             return;
         }
         result_word_ = w;
+        if (world) {
+            ++world_frames_;
+            world_done_run_ = w == 2 || w == 3 ? world_done_run_ + 1 : 0;
+            return;
+        }
         if ((w == 2 || w == 3) && !result_done_at_) {
             result_done_at_ = frame_no_;
         }
+    }
+    // F2: the slot's reaction finished (kClipSettleFrames frames of 2 / 3, the slot on it all along), never a death.
+    bool WorldDone() const {
+        return ReactionVerb(world_verb_) && world_verb_ != ef::verb::kInterruptDie &&  // (never Land / Fall)
+               world_done_run_ >= ef::Driver::kClipSettleFrames;
     }
     static std::string ResultText(std::optional<std::uint32_t> w) { return w ? std::to_string(*w) : "unread"; }
     static std::string VerbText(std::int32_t verb, std::string_view variant) {
@@ -1578,6 +1625,8 @@ private:
             return "hit";
         case ef::Driver::EndBy::clip:
             return "flag (the game's command finished)";  // design-forms-487 P1
+        case ef::Driver::EndBy::world:
+            return "the game's reaction";  // fix-torch-slug-glide-stuck-0144 F1
         }
         return "?";
     }
@@ -2066,6 +2115,7 @@ private:
         if (!ef::FormMayMove(life_)) {
             // design-form-damage D1 (G1): the form is dying: nothing asked, the presses above and any PvP flinch dropped.
             s.hit.store(false, std::memory_order_release);
+            s.repel.store(false, std::memory_order_release);
             if (!dying_noted_) {
                 dying_noted_ = true;
                 Say("form died: no move asked of it from now on (its own death plays)");
@@ -2141,6 +2191,36 @@ private:
             rest_run_ = 0;  // (an empty name is skipped: it neither breaks nor adds to the run)
         }
         p.hit = s.hit.exchange(false, std::memory_order_acq_rel);  // design-forms-pvp-hit P2
+        // fix-torch-slug-glide-stuck-0144 F3: the victim guarded our swing: the Repelled (asked once, the kind's root
+        // willing); the game's own Repelled after our zeroed contact was not run (one line per kind).
+        p.repel = s.repel.exchange(false, std::memory_order_acq_rel);
+        if (p.repel && repel_noted_++ < 6) {
+            Say(std::string("pvp: the victim guarded our form's swing: its Repelled ") +
+                (driver_.RepelRefused() ? "refused by the kind's root before: nothing asked"
+                                        : "asked (verb " + std::to_string(ef::verb::kInterruptRepelled) + ")"));
+        }
+        if (const auto dropped = s.repel_dropped.load(std::memory_order_acquire); dropped != repel_dropped_seen_) {
+            repel_dropped_seen_ = dropped;
+            if (std::find(repel_dropped_kinds_.begin(), repel_dropped_kinds_.end(), kind_->actor) ==
+                repel_dropped_kinds_.end()) {
+                repel_dropped_kinds_.push_back(kind_->actor);
+                Say("form move: the game's Repelled (" + std::to_string(ef::verb::kInterruptRepelled) + ") after our " +
+                    "zeroed contact on a player copy not run (kind " + std::string(kind_->actor) +
+                    "; the victim judges; " + std::to_string(dropped) + " so far)");
+            }
+        }
+        // fix-torch-slug-glide-stuck-0144 F2: a finished reaction still in the slot is left by the Driver.
+        p.world_done = WorldDone();
+        // ... and a probe (log only, at most 4 a form): a reaction in the slot over kWorldProbeFrames with word 4.
+        if (world_verb_ != 0 && !world_probed_ && world_frames_ > kWorldProbeFrames && result_word_ &&
+            *result_word_ == 4 && world_probes_ < 4) {
+            world_probed_ = true;
+            ++world_probes_;
+            Say("form move: PROBE world verb " + std::to_string(world_verb_) + " in the slot " +
+                std::to_string(world_frames_) + " frames, result word 4, AS command " +
+                (named ? *command : std::string("unread")) + ", body speed " + Fixed(body_speed_) + " m/s" +
+                SpeedClock());
+        }
         if (p.hit && driver_.HitRefused() && hit_refused_noted_++ == 0) {
             Say("pvp hit on the form: its kind's action root refused InterruptSmallHit: no reaction asked (hearts "
                 "still drop)");
@@ -2182,6 +2262,23 @@ private:
         }
         const bool pressed = p.attack || p.attack2 || p.special;
         const auto move = driver_.Step(p, frame_no_, slot_);
+        // fix-torch-slug-glide-stuck-0144 F2: one line a reaction left (at most 8 a form), with the answer when asked.
+        left_note_.reset();
+        if (const auto left = driver_.LeftReaction(); left && *left != left_said_verb_) {
+            left_said_verb_ = *left;
+            if (left_noted_ < 8) {
+                ++left_noted_;
+                const std::string head = "form move: reaction " + std::to_string(*left) + " finished (result word " +
+                                         ResultText(result_word_) + ") and nobody asked after it: ";
+                if (move) {
+                    left_note_ = head + std::to_string(move->verb) + " asked, answer ";
+                } else {
+                    Say(head + "nothing asked (" + (driver_.WaitRefused() ? "Wait refused" : "busy") + ")");
+                }
+            }
+        } else if (!left) {
+            left_said_verb_ = 0;
+        }
         // Heroes vs Villains row 4 (hv-night): a possession's B/Y/X/ZR press left the form in Wait; what the press met.
         if (pressed && hv_press_noted_ < 8 && s.villain.load(std::memory_order_acquire)) {
             ++hv_press_noted_;
@@ -2749,6 +2846,21 @@ private:
     ef::SentVerb sent_;                 // design-form-move P1 (4): what the copies were last told
     CoopFormCopies::Reactions reactions_;  // fix-form-copy-reactions-0143: the form's reactions the copies are told
     std::uint32_t reactions_said_ = 0;     // ... their log lines this form
+    // fix-torch-slug-glide-stuck-0144 F2: the world verb in the slot while no move plays (0: none), its frames, its run
+    // of finished words (2 / 3) in a row; the probe (said for this verb; lines this form); the left lines.
+    static constexpr std::uint64_t kWorldProbeFrames = 180;
+    std::int32_t world_verb_ = 0;
+    std::uint64_t world_frames_ = 0;
+    std::uint64_t world_done_run_ = 0;
+    bool world_probed_ = false;
+    int world_probes_ = 0;
+    int left_noted_ = 0;
+    std::int32_t left_said_verb_ = 0;
+    std::optional<std::string> left_note_;  // the line waiting for this frame's answer
+    // F3: the Repelled lines (AskRepelled: per form; the dropped game asks: per kind, for the run).
+    int repel_noted_ = 0;
+    std::uint64_t repel_dropped_seen_ = 0;
+    std::vector<std::string_view> repel_dropped_kinds_;
     int refusals_ = 0;
     int taken_noted_ = 0;
     bool brain_noted_ = false;
@@ -3949,6 +4061,18 @@ void AskReaction() noexcept {
     if (s.form_live.load(std::memory_order_acquire)) s.hit.store(true, std::memory_order_release);
 }
 
+void AskRepelled() noexcept {
+    Shared& s = TheShared();
+    if (s.form_live.load(std::memory_order_acquire)) s.repel.store(true, std::memory_order_release);
+}
+
+void NoteZeroedContact() noexcept {
+    Shared& s = TheShared();
+    if (s.form_live.load(std::memory_order_acquire)) {
+        s.zeroed_at.store(s.frame_now.load(std::memory_order_acquire) + 1, std::memory_order_release);
+    }
+}
+
 
 bool OnRequest(std::uint64_t bsa, const CoopBossNative::Request& request, bool own, std::uint64_t* answer) {
     if (!IsForm(bsa) || own) {
@@ -3958,6 +4082,18 @@ bool OnRequest(std::uint64_t bsa, const CoopBossNative::Request& request, bool o
     Shared& s = TheShared();
     if (!a) {
         return false;
+    }
+    if (a->verb == ef::verb::kInterruptRepelled) {
+        // fix-torch-slug-glide-stuck-0144 F3: the game answers our form's contact on a player copy, which our Life step
+        // set to 0 (the victim judges), with a Repelled; that one is no reaction of the victim's guard: taken, not run,
+        // counted (the caller says it once per kind). A real guard comes back in PVP_HURT (AskRepelled).
+        const std::uint64_t at = s.zeroed_at.load(std::memory_order_acquire);
+        const std::uint64_t now = s.frame_now.load(std::memory_order_acquire) + 1;
+        if (at != 0 && now >= at && now - at <= kZeroedRepelFrames) {
+            *answer = bn::addr::kActionTaken;
+            s.repel_dropped.fetch_add(1, std::memory_order_acq_rel);
+            return true;
+        }
     }
     if (LeftToGame(a->verb, ef::kKinds[std::min(s.form_kind.load(std::memory_order_acquire), ef::kKinds.size() - 1)])) {
         // fix-form-copy-reactions-0143: counted before the game stores it in the slot, for the others' copies.
