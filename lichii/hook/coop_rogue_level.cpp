@@ -201,8 +201,8 @@ const Row* Find(std::uint8_t id) {
 }
 
 std::string_view ArsenalId(std::uint8_t id) {
-    if (id == 0 || id > ar::kRows.size()) return {};
-    return ar::kRows[id - 1u].id;
+    if (id == 0 || static_cast<std::size_t>(id) > ar::kRows.size()) return {};
+    return ar::kRows[static_cast<std::size_t>(id) - 1].id;
 }
 
 int Picks::Level(std::uint8_t id) const {

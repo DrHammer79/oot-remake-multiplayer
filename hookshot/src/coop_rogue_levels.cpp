@@ -105,7 +105,9 @@ void Chosen(Levels& L, const pk::Chosen& c) {
         Log("rogue: grant " + std::string(row->name) + " (phase 3)");
         return;
     }
-    Log(CoopRogueEffectsGame::ArmPicked(arsenal, level));
+    // (ArmPicked logs an armed row itself; a refusal is logged here)
+    const std::string line = CoopRogueEffectsGame::ArmPicked(arsenal, level);
+    if (line.find(" armed, level ") == std::string::npos && line.find(" owned, level ") == std::string::npos) Log(line);
     L.armed = true;
 }
 
