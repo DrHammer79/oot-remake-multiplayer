@@ -65,6 +65,12 @@ changes: the main monitor, side by side for 2 players, quarters for 3-4.
   start says why). The start says "your own place" for such a window. **Place the windows** puts every game
   back in the setup's places and forgets the remembered ones, so they stay there at the next start. A game
   started alone is never affected.
+- Monitors are known by their identity, not only by their number: the setup window saves each chosen monitor's
+  identity (`local_monitor_ids`, written by the window beside `local_monitors`; not to be typed), so a monitor
+  that Windows numbers again after it is unplugged and plugged back keeps its player, and its remembered window
+  place. A monitor that is unplugged is a Problem and its player plays on another monitor; when it is back, the
+  next start puts the player there again, at their own place. A remembered place on a monitor that moved comes
+  along with it; on a monitor that changed size it is not used (the start says so).
 - The start says the plan (and writes it to `logs\local-coop.log`): Notes (the start goes on), Problems
   (a monitor in `local_monitors` that is gone, fewer monitors than players for `monitors`). The start
   still goes on with a Problem: the shared or other monitor it says.
