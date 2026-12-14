@@ -55,13 +55,22 @@ TRAIN_PATHS=(hookshot/PIN-v4 hookshot/patches-v4 tools/squadala_ui_mod.py mods/s
 # Everything the build job reads from the repo (the train + the scripts its steps call).
 EXPORT_PATHS=("${TRAIN_PATHS[@]}" tools/release tools/hookshot/zs_shared_test.py)
 
-COMMIT=$(git -C "$REPO" rev-parse HEAD)
+# (a worktree made on the Windows side has a .git file naming a Windows path that WSL's git cannot follow: the same
+# gitdir through wslpath)
+GIT=git
+if [ -f "$REPO/.git" ] && ! (cd "$REPO" && git rev-parse HEAD) >/dev/null 2>&1; then
+  gd=$(sed -n 's/^gitdir: //p' "$REPO/.git" | tr -d '\r')
+  export GIT_DIR; GIT_DIR=$(wslpath -u "$gd") GIT_WORK_TREE="$REPO"; export GIT_WORK_TREE
+  (cd "$REPO" && git rev-parse HEAD) >/dev/null 2>&1 || die "git cannot read $REPO (gitdir $gd)"
+fi
+g() { (cd "$REPO" && "$GIT" "$@"); }
+COMMIT=$(g rev-parse HEAD)
 if [ "$DIRTY" = 1 ]; then
   # (working tree: blob shas of the files as they are now)
-  KEYSRC=$(cd "$REPO" && git ls-files -co --exclude-standard -- "${TRAIN_PATHS[@]}" | LC_ALL=C sort | while read -r p; do
-    [ -f "$p" ] && printf '%s %s\n' "$p" "$(git hash-object "$p")"; done)
+  KEYSRC=$(g ls-files -co --exclude-standard -- "${TRAIN_PATHS[@]}" | LC_ALL=C sort | while read -r p; do
+    [ -f "$REPO/$p" ] && printf '%s %s\n' "$p" "$(g hash-object "$p")"; done)
 else
-  KEYSRC=$(git -C "$REPO" ls-tree -r HEAD -- "${TRAIN_PATHS[@]}" | awk '{print $4" "$3}' | LC_ALL=C sort)
+  KEYSRC=$(g ls-tree -r HEAD -- "${TRAIN_PATHS[@]}" | awk '{print $4" "$3}' | LC_ALL=C sort)
 fi
 [ -n "$KEYSRC" ] || die "no train files found"
 LSTAG=$(sed -n 's/^tag=//p' "$REPO/hookshot/PIN-v4")
@@ -74,7 +83,7 @@ LONGSHOT_VERSION="$LSTAG-squadala-${KEY::12}"
 VERSION="${VERSION:-dev-${COMMIT::8}}"
 case "$VERSION" in *[!A-Za-z0-9._-]*|"") die "version '$VERSION' is not [A-Za-z0-9._-]";; esac
 if [ -z "$RELEASE_URL" ]; then
-  gh_repo=$(git -C "$REPO" remote get-url origin | sed -E 's#^(https://github.com/|git@github.com:)##; s#\.git$##')
+  gh_repo=$(g remote get-url origin | sed -E 's#^(https://github.com/|git@github.com:)##; s#\.git$##')
   RELEASE_URL="https://github.com/$gh_repo/releases/download/builders-$VERSION"
 fi
 SET="$OUT/squadala-builder/$KEY16"
@@ -89,13 +98,14 @@ say "key $KEY16, Longshot $LONGSHOT_VERSION, files named for $VERSION, platforms
 SRC="$ROOT/repo-$KEY16"
 rm -rf "${SRC:?}"; mkdir -p "$SRC"
 if [ "$DIRTY" = 1 ]; then
-  (cd "$REPO" && git ls-files -co --exclude-standard -- "${EXPORT_PATHS[@]}" | tar -cf - -T -) | tar -xf - -C "$SRC"
+  (cd "$REPO" && g ls-files -co --exclude-standard -- "${EXPORT_PATHS[@]}" | tar -cf - -T -) | tar -xf - -C "$SRC"
 else
-  git -C "$REPO" archive HEAD -- "${EXPORT_PATHS[@]}" | tar -xf - -C "$SRC"
+  (cd "$REPO" && "$GIT" archive HEAD -- "${EXPORT_PATHS[@]}") | tar -xf - -C "$SRC"
 fi
 
 # Longshot's source, fetched once (the workflow fetches it every run at a forge download speed).
 MIRROR="$ROOT/longshot.git"
+unset GIT_DIR GIT_WORK_TREE  # (from here on git is Longshot's: the repo's inputs are exported)
 if [ ! -d "$MIRROR" ]; then git init -q --bare "$MIRROR"; git -C "$MIRROR" remote add origin "$LS_REPO.git"; fi
 if ! git -C "$MIRROR" cat-file -e "$LS_COMMIT^{commit}" 2>/dev/null; then
   say "fetching Longshot $LS_COMMIT"
