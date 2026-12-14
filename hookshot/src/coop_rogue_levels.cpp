@@ -191,7 +191,10 @@ void Watch(Levels& L, std::uint64_t now_ms) {
         if (number == me) continue;
         const auto value = CoopModData::Get(number, CoopModData::kCoopModId, lv::kModKey);
         const auto picks = value ? lv::UnpackPicks(*value) : std::nullopt;
-        if (!picks) continue;
+        if (!picks) {   // (a value cleared at its owner's card close: the last one stays, my card still reads it)
+            if (const auto was = L.others.find(number); was != L.others.end()) now[number] = was->second;
+            continue;
+        }
         if (const auto was = L.others.find(number); was != L.others.end()) {   // (a first sight: no old notices)
             for (const auto& [id, level] : lv::Gained(was->second, *picks)) {
                 const lv::Row* r = lv::Find(id);
