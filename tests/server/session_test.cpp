@@ -1550,7 +1550,7 @@ TEST_CASE("design-reset-fence-seq-0144: a joiner after the load is fenced until 
   h.receive(2, FlagLoad{h.room() + 1, 1}, kChannelProgress);
   h.receive(2, FlagLoad{h.room(), 2}, kChannelProgress);
   CHECK(h.session.stats().load_ack_refused == 2);
-  CHECK(h.session.stats().load_acks == 0);
+  CHECK(h.session.stats().load_acks == 1);  // player 3's, above
   h.receive(2, FlagSet{0, {flag(5, 1)}}, kChannelProgress);
   CHECK(messages_of<FlagSet>(h, 1).empty());
   // A host's FLAG_RESET with a load number of its own is refused: the server gives the numbers.

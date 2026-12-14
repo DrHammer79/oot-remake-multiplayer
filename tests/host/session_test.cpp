@@ -231,9 +231,10 @@ TEST_CASE("design-reset-fence-seq-0144: a guest's change right after the host's 
   const std::vector<proto::FlagEntry> save{entry(kChest, 0)};
   REQUIRE(a.session.with_client([&](net::Client& c) { return c.send_flag_reset(save); }));
   REQUIRE(pump(server, peers, [&] {
-    return b.store.get(kChest) == 0 && server.session().stats().load_acks == 1;
+    // Two acks of the guest's: its join's (phase 2: after its snapshot), then the reset's.
+    return b.store.get(kChest) == 0 && server.session().stats().load_acks == 2;
   }));
-  CHECK(b.session.flags()->stats().load_acks_sent == 1);
+  CHECK(b.session.flags()->stats().load_acks_sent == 2);
   // The guest opens it again the moment it can: kept on both games, nothing refused, no time waited.
   b.store.set(kChest, 1);
   REQUIRE(pump(server, peers, [&] { return a.store.get(kChest) == 1 && b.session.flags()->pending() == 0; }));
