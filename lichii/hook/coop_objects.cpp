@@ -3125,6 +3125,7 @@ public:
             // again (a slot is a component's for good otherwise, and 256 of
             // them fill up over a long session). Nothing given there is owed.
             life_scene_ = *scene;
+            LifeRefusedEnd("the scene ended");
             CoopActorEvents::TheLifeTable().Clear();
             CoopActorEvents::TheKeptDeaths().Clear();  // (deaths kept past their revive: the scene before's)
             CoopDifficulty::TheKinds().Clear();  // difficulty: the kinds of the scene before
@@ -5510,7 +5511,16 @@ private:
         return CoopActorEvents::HitIdReached(TheMover().TakenId(life), ours);
     }
     std::string life_scene_;
-    bool life_table_full_said_ = false;
+    // fix-life-step-give-refused-0144: changes the Life step table refused in this scene (LifeRefusedEnd says the total).
+    std::size_t life_refused_ = 0;
+    static constexpr std::size_t kLifeRefusedEvery = 32;
+    void LifeRefusedEnd(const char* why) {
+        if (life_refused_ > 1 && life_refused_ % kLifeRefusedEvery != 0) {
+            LOG_WARNING(Core, "coop: objects: the game's Life step table refused {} changes in all ({})",
+                        life_refused_, why);
+        }
+        life_refused_ = 0;
+    }
     static constexpr std::size_t kStepHitsKept = 4096;
     static constexpr u64 kGivenWaitUs = 250'000;
     std::vector<std::pair<u64, s32>> step_hits_;
@@ -5545,6 +5555,7 @@ private:
 #ifdef COOP_HOOKSHOT
                 CoopCounters::TheHostRing().Clear();
                 ring_count_seen_ = CoopCounters::TheHostRing().Count();
+                LifeRefusedEnd("the game's heap was made again");
                 CoopActorEvents::TheLifeTable().Clear();  // (another heap's components)
                 CoopDifficulty::TheKinds().Clear();
                 CoopActorEvents::TheRing().Forget();
@@ -8134,7 +8145,8 @@ private:
             // enemy-late-kill: tied, the fall our replayed hit was to deal, its damage step not having taken it:
             // the Life step drops it if the replay lands first and withdraws the replay if it takes the fall.
             const u32 tied_to = routed.tied ? TheMover().ReplayedId(*life) : CoopActorEvents::kNoHitId;
-            if (steps.Give(*life, routed.amount, (w.hurt <= 0 && !w.heal) || w.test_kill, tied_to)) {
+            CoopActorEvents::GiveRefused why = CoopActorEvents::GiveRefused::none;
+            if (steps.Give(*life, routed.amount, (w.hurt <= 0 && !w.heal) || w.test_kill, tied_to, &why)) {
                 LOG_INFO(Core, "coop: objects: share {} {:#x}: {} through the game's Life step at life {} (to {}){}",
                          w.hurt > 0 ? "hurt" : "life", w.address, routed.amount, old, w.life,
                          tied_to != CoopActorEvents::kNoHitId
@@ -8151,11 +8163,23 @@ private:
                 }
                 return;
             }
-            if (!life_table_full_said_) {
-                life_table_full_said_ = true;
-                LOG_WARNING(Core, "coop: objects: no room to give a hit to the game's Life step ({:#x} '{}'): "
-                                  "while its table is full an enemy's is lost, anything else's life written",
-                            w.address, NameOf(w.address));
+            if (why == CoopActorEvents::GiveRefused::nothing) {
+                // fix-life-step-give-refused-0144: a hurt and the change taken back above (a raise not taken) that
+                // cancel: our copy's life is already where the two together leave it. Nothing to give, none lost.
+                LOG_INFO(Core, "coop: objects: share {:#x} '{}': the change and the one taken back from its Life step "
+                               "cancel: nothing to give",
+                         w.address, NameOf(w.address));
+                return;
+            }
+            // fix-life-step-give-refused-0144: counted, not latched once: the first, then every kLifeRefusedEvery-th,
+            // with why and how many slots live components hold; a total when the scene (or heap) ends.
+            ++life_refused_;
+            if (life_refused_ == 1 || life_refused_ % kLifeRefusedEvery == 0) {
+                LOG_WARNING(Core, "coop: objects: the game's Life step table refused a change for {:#x} '{}' ({}; {} "
+                                  "of {} slots live, refusal {} in this scene): an enemy's is lost, anything else's "
+                                  "life written",
+                            w.address, NameOf(w.address), CoopActorEvents::GiveRefusedName(why), steps.Live(),
+                            CoopActorEvents::LifeTable::kSlots, life_refused_);
             }
 #endif
             break;
