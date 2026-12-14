@@ -291,3 +291,155 @@ TEST_CASE("rogue hud: the text screen made, opened direct, written, never into a
     CHECK(g.Count(At(rs::addr::kUnload)) == 1);
     CHECK(life.Now() == rs::State::none);
 }
+
+// ---- P5: the level bar ----
+
+namespace {
+
+// A pretend game for the bar: the HUD's layout with (or without) Pa_RogueBar_00 and its animations, float calls kept.
+struct BarGame final : nui::Game {
+    static constexpr std::uint64_t kLay = 0x94000000, kPane = 0x95000000, kPlayer = 0x96000000;
+    std::map<std::uint64_t, std::uint8_t> mem;
+    std::map<std::string, std::uint64_t> anims;   // path -> animation
+    std::map<std::uint64_t, std::int32_t> last;   // player -> its last frame
+    bool has_pane = true, floats = true;
+    std::vector<std::pair<std::uint64_t, float>> stops;
+    std::vector<std::uint64_t> shows;
+    std::size_t calls = 0;
+
+    void Anim(const std::string& name, std::int32_t frames) {
+        const std::uint64_t a = 0x97000000 + anims.size() * 0x100, p = kPlayer + anims.size() * 0x100;
+        anims[std::string(hud::kBarPane) + "/" + name] = a;
+        Write(a + hud::addr::kAnimPlayer, &p, sizeof p);
+        last[p] = frames;
+    }
+    bool Read(std::uint64_t a, void* out, std::size_t n) override {
+        auto* o = static_cast<std::uint8_t*>(out);
+        for (std::size_t i = 0; i < n; ++i) {
+            const auto it = mem.find(a + i);
+            if (it == mem.end()) return false;
+            o[i] = it->second;
+        }
+        return true;
+    }
+    bool Write(std::uint64_t a, const void* in, std::size_t n) override {
+        const auto* p = static_cast<const std::uint8_t*>(in);
+        for (std::size_t i = 0; i < n; ++i) mem[a + i] = p[i];
+        return true;
+    }
+    std::string Text(std::uint64_t a) {
+        std::string s;
+        for (char c; Read(a + s.size(), &c, 1) && c != 0;) s.push_back(c);
+        return s;
+    }
+    std::optional<std::uint64_t> Call(std::uint64_t f, const std::array<std::uint64_t, 5>& x) override {
+        ++calls;
+        if (f == At(nui::addr::kMalloc)) return 0x90000000;
+        if (f == At(fsa::kFindPane)) return x[0] == kLay && has_pane && Text(x[1]) == hud::kBarPane ? kPane : 0;
+        if (f == At(hud::addr::kAnimFind)) {
+            const auto it = anims.find(Text(x[1]));
+            return x[0] == kLay && it != anims.end() ? it->second : 0;
+        }
+        if (f == At(hud::addr::kAnimLastFrame)) {
+            const auto it = last.find(x[0]);
+            return it == last.end() ? 0 : static_cast<std::uint64_t>(static_cast<std::uint32_t>(it->second));
+        }
+        if (f == At(hud::addr::kPaneShow)) {
+            if (x[1] == 1) shows.push_back(x[0]);
+            return 0;
+        }
+        return 0;
+    }
+    std::optional<std::uint64_t> CallFloat(std::uint64_t f, std::uint64_t x0, float s0) override {
+        ++calls;
+        if (!floats || f != At(hud::addr::kAnimStopAt)) return std::nullopt;
+        stops.emplace_back(x0, s0);
+        return 0;
+    }
+    std::uint64_t Main() const override { return kMain; }
+    std::uint64_t AnimOf(const char* name) const { return anims.at(std::string(hud::kBarPane) + "/" + name); }
+};
+
+}  // namespace
+
+TEST_CASE("rogue hud bar: xp of need -> the fill's frame (full at 0, empty at the last frame)") {
+    CHECK(hud::BarFrame(0, 60, 100) == doctest::Approx(100.0f));
+    CHECK(hud::BarFrame(30, 60, 100) == doctest::Approx(50.0f));
+    CHECK(hud::BarFrame(45, 60, 120) == doctest::Approx(30.0f));
+    CHECK(hud::BarFrame(60, 60, 100) == doctest::Approx(0.0f));
+    CHECK(hud::BarFrame(90, 60, 100) == doctest::Approx(0.0f));    // (never past full)
+    CHECK(hud::BarFrame(5, 0, 100) == doctest::Approx(0.0f));      // (no need: full)
+    CHECK(hud::BarFrame(30, 60, 0) == doctest::Approx(0.0f));      // (no last frame read)
+    CHECK(hud::BarFrame(30, 60, -4) == doctest::Approx(0.0f));
+}
+
+TEST_CASE("rogue hud bar: found, its length at the gauge's last frame, fill and trail stopped, shown once") {
+    BarGame g;
+    g.Anim(hud::kBarFill, 100);
+    g.Anim(hud::kBarTrace, 100);
+    g.Anim(hud::kBarMax, 40);
+    hud::Bar bar;
+    bar.Step(g, BarGame::kLay, 15, 60);
+    REQUIRE(g.stops.size() == 3);
+    CHECK(g.stops[0] == std::make_pair(g.AnimOf(hud::kBarMax), 40.0f));
+    CHECK(g.stops[1].first == g.AnimOf(hud::kBarFill));
+    CHECK(g.stops[1].second == doctest::Approx(75.0f));
+    CHECK(g.stops[2].first == g.AnimOf(hud::kBarTrace));
+    CHECK(g.stops[2].second == doctest::Approx(75.0f));
+    CHECK(g.shows == std::vector<std::uint64_t>{BarGame::kPane});
+    CHECK(bar.Shown());
+    const auto lines = bar.TakeLines();
+    CHECK(std::find(lines.begin(), lines.end(), "rogue: hud bar: shown") != lines.end());
+
+    const std::size_t calls = g.calls;
+    bar.Step(g, BarGame::kLay, 15, 60);   // (the same xp: nothing called)
+    CHECK(g.calls == calls);
+    bar.Step(g, BarGame::kLay, 30, 60);
+    REQUIRE(g.stops.size() == 5);
+    CHECK(g.stops[3].second == doctest::Approx(50.0f));
+    CHECK(g.shows.size() == 1);           // (shown once per layout)
+
+    bar.Step(g, 0, 0, 0);                 // (the HUD closed: forgotten, nothing called)
+    CHECK(!bar.Shown());
+    CHECK(g.stops.size() == 5);
+    bar.Step(g, BarGame::kLay, 30, 60);   // (open again: found again, shown again)
+    CHECK(g.shows.size() == 2);
+}
+
+TEST_CASE("rogue hud bar: no fill animation, no bar pane or no float calls: hidden, the numbers only, said once") {
+    SUBCASE("the fill animation is not in the lookup's list (read-rogue-icon-set NOT proven)") {
+        BarGame g;
+        g.Anim(hud::kBarMax, 40);
+        hud::Bar bar;
+        bar.Step(g, BarGame::kLay, 15, 60);
+        CHECK(g.stops.empty());
+        CHECK(g.shows.empty());
+        const auto lines = bar.TakeLines();
+        REQUIRE(lines.size() == 1);
+        CHECK(lines[0] == "rogue: hud bar: no FunctionalAnimGaugeRatio in Pa_RogueBar_00: the numbers only");
+        const std::size_t calls = g.calls;
+        bar.Step(g, BarGame::kLay, 30, 60);   // (not looked for again on this layout)
+        CHECK(g.calls == calls);
+        CHECK(bar.TakeLines().empty());
+    }
+    SUBCASE("a pack before P5") {
+        BarGame g;
+        g.has_pane = false;
+        g.Anim(hud::kBarFill, 100);
+        hud::Bar bar;
+        bar.Step(g, BarGame::kLay, 15, 60);
+        CHECK(g.stops.empty());
+        CHECK(g.shows.empty());
+        CHECK(bar.TakeLines() == std::vector<std::string>{"rogue: hud bar: no Pa_RogueBar_00 (a pack before P5): the "
+                                                          "numbers only"});
+    }
+    SUBCASE("a game with no float calls") {
+        BarGame g;
+        g.floats = false;
+        g.Anim(hud::kBarFill, 100);
+        hud::Bar bar;
+        bar.Step(g, BarGame::kLay, 15, 60);
+        CHECK(g.shows.empty());
+        CHECK(!bar.Shown());
+    }
+}

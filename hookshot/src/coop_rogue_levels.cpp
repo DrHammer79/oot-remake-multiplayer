@@ -66,6 +66,7 @@ struct Levels {
     // P2: the HUD (made with the pick screen) and the result card (made once both are gone)
     CoopRogueScreens::Lifetime hud_life{CoopRogueHud::kScreen, CoopRogueHud::kOwnPane};
     CoopRogueHud::TextScreen hud{"hud", CoopRogueHud::Panes(), nui::addr::kInfoOpenDirect};
+    CoopRogueHud::Bar bar;             // P5: the party level bar on the HUD
     CoopRogueScreens::Lifetime result_life{CoopRogueResult::kScreen, CoopRogueResult::kOwnPane};
     CoopRogueHud::TextScreen result{"result", CoopRogueResult::Panes(), nui::addr::kInfoOpenMode};
     CoopRogueResult::Pad result_pad;
@@ -301,6 +302,10 @@ void StepHud(Levels& L, nui::Game& game, const std::optional<CoopRogueModule::Ru
         }
         L.hud.Step(game, L.hud_life.Screen(), texts, now_ms);
         for (auto& l : L.hud.TakeLines()) Log(l);
+        L.bar.Step(game, texts ? L.hud.Layout() : 0, texts ? run->info.xp : 0, texts ? run->info.xp_need : 0);
+        for (auto& l : L.bar.TakeLines()) Log(l);
+    } else {
+        L.bar.Step(game, 0, 0, 0);   // (a load: what it found is forgotten, no call made)
     }
     L.hud_life.Step(game, playing, build, now_ms);
     for (auto& l : L.hud_life.TakeLines()) Log(l);
