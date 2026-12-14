@@ -164,7 +164,7 @@ std::uint8_t IdOf(std::string_view arsenal_id) {
 struct Built {
     std::vector<Row> rows;
     Built() {
-        static_assert(ar::kRows.size() < kFillerHeart, "coop_rogue_level: the arsenal's ids run into the fillers'");
+        static_assert(ar::kRows.size() < kGrantHeart, "coop_rogue_level: the arsenal's ids run into the grants'");
         for (std::size_t i = 0; i < ar::kRows.size(); ++i) {
             const ar::Row& a = ar::kRows[i];
             if (!a.live || a.trial) continue;
@@ -178,6 +178,16 @@ struct Built {
             r.name = a.name;
             rows.push_back(r);
         }
+        // Phase 3's grant rows (design 4.5): {id, kind, max level, ages, cap = max level, -, -, filler, name}.
+        rows.push_back(Row{kGrantHeart, Kind::grant, 17, kAgesBoth, 17, 0, 0, false, "Heart Container"});
+        rows.push_back(Row{kGrantMagic, Kind::grant, 2, kAgesBoth, 2, 0, 0, false, "Great Fairy's Magic"});
+        rows.push_back(Row{kGrantDefence, Kind::grant, 1, kAgesBoth, 1, 0, 0, false, "Great Fairy's Defence"});
+        rows.push_back(Row{kGrantBow, Kind::grant, 3, kAgeAdult, 3, 0, 0, false, "Bow"});
+        rows.push_back(Row{kGrantSlingshot, Kind::grant, 3, kAgeChild, 3, 0, 0, false, "Slingshot"});
+        rows.push_back(Row{kGrantBombs, Kind::grant, 3, kAgesBoth, 3, 0, 0, false, "Bomb Bag"});
+        rows.push_back(Row{kGrantDekuShield, Kind::grant, 1, kAgeChild, 1, 0, 0, false, "Deku Shield"});
+        rows.push_back(Row{kGrantHylianShield, Kind::grant, 1, kAgesBoth, 1, 0, 0, false, "Hylian Shield"});
+        rows.push_back(Row{kGrantMirrorShield, Kind::grant, 1, kAgeAdult, 1, 0, 0, false, "Mirror Shield"});
         rows.push_back(Row{kFillerHeart, Kind::grant, 1, kAgesBoth, 0, 0, 0, true, "Heart Refill"});
         rows.push_back(Row{kFillerMagic, Kind::grant, 1, kAgesBoth, 0, 0, 0, true, "Magic Refill"});
         rows.push_back(Row{kFillerAmmo, Kind::grant, 1, kAgesBoth, 0, 0, 0, true, "Ammo Refill"});
@@ -234,17 +244,19 @@ std::optional<Picks> UnpackPicks(std::span<const std::uint8_t> b) {
     return p;
 }
 
-int Take(Picks& p, std::uint8_t id) {
+int Take(Picks& p, std::uint8_t id, int held) {
     const Row* row = Find(id);
     if (row == nullptr || row->filler) return 1;
+    held = std::clamp(held, 0, 254);
     for (auto& [i, l] : p.rows) {
         if (i == id) {
-            l = static_cast<std::uint8_t>(std::min({l + 1, row->max_level, 255}));
+            l = static_cast<std::uint8_t>(std::min({std::max<int>(l, held) + 1, row->max_level, 255}));
             return l;
         }
     }
-    if (p.rows.size() < kMaxPickRows) p.rows.emplace_back(id, std::uint8_t{1});
-    return 1;
+    const int level = std::max(std::min(held + 1, row->max_level), 1);
+    if (p.rows.size() < kMaxPickRows) p.rows.emplace_back(id, static_cast<std::uint8_t>(level));
+    return level;
 }
 
 std::vector<std::pair<std::uint8_t, std::uint8_t>> Gained(const Picks& was, const Picks& now) {
@@ -255,11 +267,17 @@ std::vector<std::pair<std::uint8_t, std::uint8_t>> Gained(const Picks& was, cons
     return out;
 }
 
-Me MeOf(const Picks& p, std::uint8_t age, bool hearts_low) {
+Me MeOf(const Picks& p, std::uint8_t age, bool hearts_low, std::span<const std::pair<std::uint8_t, int>> held) {
     Me me;
     me.age = age;
     me.hearts_low = hearts_low;
     for (const auto& [id, l] : p.rows) me.owned.emplace_back(id, static_cast<int>(l));
+    for (const auto& [id, l] : held) {
+        if (l <= 0) continue;
+        auto it = std::find_if(me.owned.begin(), me.owned.end(), [&](const auto& o) { return o.first == id; });
+        if (it == me.owned.end()) me.owned.emplace_back(id, l);
+        else it->second = std::max(it->second, l);
+    }
     return me;
 }
 
