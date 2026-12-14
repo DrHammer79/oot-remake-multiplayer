@@ -25,12 +25,10 @@ Insert menu keeps showing it. `LICHII_COOP_LOCAL_PACE=off` keeps a game's own ca
 ## Music with one game per player
 
 Only game 1 plays the game's music (field, battle, boss, fanfares, song jingles, cutscene music); every game plays
-its own sound effects. The kit starts games 2..N with `LICHII_COOP_MUSIC=off` for that run (local-coop.ps1
-`Set-KitLocalEnvironment`, local-coop.sh `local_coop_launch`); patch-v4 0064 sets the game's music sound groups to
-volume 0 there (docs/game-study.md, "The game's music: its sound groups"). `local_music = all` in `coop-options.ini`
-gives every game its music, as before 0.14.4; `one` (the default) or any other value: game 1 alone. Each game's log
-says `coop: local co-op: LICHII_COOP_MUSIC=off: music off in this game`. Split screen in one game, a game started
-alone, online play: the music as always. design-local-coop-music-0144.
+its own sound effects. `local_music = all` in `coop-options.ini` (in `Squadala files`) gives every game its music, as
+before 0.14.4; `one` (the default) or any other value: game 1 alone. Games 2..N start with `LICHII_COOP_MUSIC=off`
+for that run (patch-v4 0064), and their log says `coop: local co-op: LICHII_COOP_MUSIC=off: music off in this game`.
+Split screen in one game, a game started alone, online play: the music as always.
 
 ## Choosing the layout
 
