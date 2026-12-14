@@ -274,6 +274,19 @@ void SetRunOn(bool on, bool session) {
 bool RunOn() { return (g_run_on.load(std::memory_order_relaxed) & 1) != 0; }
 bool RunInSession() { return (g_run_on.load(std::memory_order_relaxed) & 2) != 0; }
 
+namespace {
+std::atomic<bool> g_wave_start{false};
+std::atomic<bool> g_revive_all{false};
+std::atomic<bool> g_all_down{false};
+}  // namespace
+
+void SignalWaveStart() { g_wave_start.store(true, std::memory_order_relaxed); }
+bool TakeWaveStart() { return g_wave_start.exchange(false, std::memory_order_relaxed); }
+void SetReviveAll(bool on) { g_revive_all.store(on, std::memory_order_relaxed); }
+bool ReviveAll() { return g_revive_all.load(std::memory_order_relaxed); }
+void NoteAllDown() { g_all_down.store(true, std::memory_order_relaxed); }
+bool TakeAllDown() { return g_all_down.exchange(false, std::memory_order_relaxed); }
+
 InRun Interplay(Mode m, bool run_on, bool session) {
     if (!run_on) return InRun::unchanged;
     switch (m) {

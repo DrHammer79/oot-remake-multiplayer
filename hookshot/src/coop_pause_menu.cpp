@@ -758,8 +758,19 @@ void Menu::TrialLines(std::vector<Line>& out) const {
         info.own_name = s == 3;
         out.push_back({info, Act::kTrialInfo, {}});
     }
+    if (session_.trial.state == 5 && !t.result.empty()) {   // (P1c: the result, design 4.5)
+        Row res = Note(t.result);
+        res.own_name = true;
+        out.push_back({res, Act::kTrialInfo, {}});
+        if (t.record) out.push_back({Note("A new record!"), Act::kTrialInfo, {}});
+    }
     if (Guest()) {
         out.push_back({Note("The host starts the run."), Act::kNone, {}});
+        return;
+    }
+    if (session_.trial.state == 5) {
+        out.push_back({Action("Again", ""), Act::kTrialAgain, "A fresh run from wave 1, with the starter kit again."});
+        out.push_back({Action("Back", ""), Act::kTrialBack, "Back to your story file as it was saved."});
         return;
     }
     if (!TrialOn()) {
@@ -2653,6 +2664,12 @@ void Menu::Decide(Act act) {
         if (TrialOn() && !Guest()) request_ = Request{Request::Kind::kTrialEnd, {}};
         break;
     case Act::kTrialArena: case Act::kTrialInfo: break;   // (read only)
+    case Act::kTrialAgain:   // (design-rogue-core P1c: at the result, host/solo)
+        if (session_.trial.state == 5 && !Guest()) request_ = Request{Request::Kind::kTrialAgain, {}};
+        break;
+    case Act::kTrialBack:
+        if (session_.trial.state == 5 && !Guest()) request_ = Request{Request::Kind::kTrialEnd, {}};
+        break;
     case Act::kPasteJoin:   // (the clipboard; Paste joins at once when it held a code or an address)
         paste_join_ = true;
         request_ = Request{Request::Kind::kPaste, {}};

@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "coop_rogue_records.h"
 #include "coop_rogue_run.h"
 
 namespace {
@@ -372,4 +373,55 @@ TEST_CASE("rogue run: the run-on switch") {
     CoopRogue::SetRunOn(false, true);   // (no run: never a session's run)
     CHECK_FALSE(CoopRogue::RunOn());
     CHECK_FALSE(CoopRogue::RunInSession());
+}
+
+// ---- P1c: the records file (design 4.5) ----
+
+TEST_CASE("rogue records: a line round trip, bad lines not read") {
+    CoopRogue::Record r{"BarinadeStage", 2, 7, 245000, 31, 4, "2026-12-14"};
+    CHECK(CoopRogue::FormatRecord(r) == "v1 BarinadeStage 2 7 245000 31 4 2026-12-14");
+    CHECK(CoopRogue::ParseRecord(CoopRogue::FormatRecord(r)) == r);
+    CHECK(CoopRogue::ParseRecord("v1 BarinadeStage 2 7 245000 31 4 2026-12-14\r") == r);
+    CHECK_FALSE(CoopRogue::ParseRecord("v2 BarinadeStage 2 7 245000 31 4 2026-12-14"));
+    CHECK_FALSE(CoopRogue::ParseRecord("v1 BarinadeStage 0 7 245000 31 4 2026-12-14"));   // (no players)
+    CHECK_FALSE(CoopRogue::ParseRecord("v1 BarinadeStage 2 x 245000 31 4 2026-12-14"));
+    CHECK_FALSE(CoopRogue::ParseRecord("v1 BarinadeStage 2 7 245000 31 4"));
+    CHECK_FALSE(CoopRogue::ParseRecord("# my best runs"));
+    CHECK(CoopRogue::PlayersBucket(1) == 1);
+    CHECK(CoopRogue::PlayersBucket(4) == 4);
+    CHECK(CoopRogue::PlayersBucket(9) == 4);
+}
+
+TEST_CASE("rogue records: best 10 per arena and players by wave then time, unknown lines kept, new record") {
+    using CoopRogue::Record;
+    std::string text = "# my runs\nv9 future line\n";
+    // The first run of its kind is a record.
+    auto a = CoopRogue::AddRecord(text, Record{"BarinadeStage", 1, 3, 90000, 5, 1, "2026-12-14"});
+    CHECK(a.new_record);
+    CHECK(a.kept);
+    CHECK(a.text.starts_with("# my runs\nv9 future line\n"));
+    // A worse one: kept, no record. A better one: a record, first in its group.
+    a = CoopRogue::AddRecord(a.text, Record{"BarinadeStage", 1, 2, 30000, 2, 1, "2026-12-14"});
+    CHECK_FALSE(a.new_record);
+    a = CoopRogue::AddRecord(a.text, Record{"BarinadeStage", 1, 3, 80000, 6, 1, "2026-12-14"});   // (same wave, faster)
+    CHECK(a.new_record);
+    CHECK(a.text.find("v1 BarinadeStage 1 3 80000") < a.text.find("v1 BarinadeStage 1 3 90000"));
+    // Another players count is its own group (5 players count as 4+).
+    a = CoopRogue::AddRecord(a.text, Record{"BarinadeStage", 5, 1, 10000, 0, 1, "2026-12-14"});
+    CHECK(a.new_record);
+    a = CoopRogue::AddRecord(a.text, Record{"BarinadeStage", 4, 1, 20000, 0, 1, "2026-12-14"});
+    CHECK_FALSE(a.new_record);   // (4 and 5 share a group: 5's was faster)
+    // Ten kept: the worst of eleven goes.
+    std::string many;
+    for (int i = 0; i < 10; ++i) {
+        many = CoopRogue::AddRecord(many, Record{"GanondorfStage", 2, static_cast<std::uint32_t>(10 + i), 1000, 0, 1,
+                                                "2026-12-14"}).text;
+    }
+    const auto last = CoopRogue::AddRecord(many, Record{"GanondorfStage", 2, 1, 1000, 0, 1, "2026-12-14"});
+    CHECK_FALSE(last.kept);
+    CHECK_FALSE(last.new_record);
+    CHECK(last.text == many);   // (the eleventh, the worst, is not kept; the ten stay as they were)
+    std::size_t lines = 0;
+    for (const char c : last.text) lines += c == '\n';
+    CHECK(lines == 10);
 }

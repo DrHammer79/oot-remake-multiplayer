@@ -5329,3 +5329,33 @@ TEST_CASE("pause menu: Trial of Courage on the title's first page, with no Host 
     m.Open(Page::kMain);
     CHECK(RowNamed(m.view(), "Trial of Courage") == nullptr);
 }
+
+TEST_CASE("pause menu: Trial of Courage's result: the line, Again and Back (design-rogue-core P1c)") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    Session s;
+    s.trial.state = 5;
+    s.trial.wave = 6;
+    s.trial.result = "Wave 6   4:02   21 kills";
+    s.trial.record = true;
+    m.SetSession(s);
+    m.Open(Page::kTrial);
+    CHECK(Names(m) == std::vector<std::string>{"Arena", "Result", "Wave 6   4:02   21 kills", "A new record!", "Again",
+                                               "Back"});
+    SelectRow(m, "Again");
+    m.Press(Input::kDecide);
+    auto r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kTrialAgain);
+    SelectRow(m, "Back");
+    m.Press(Input::kDecide);
+    r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kTrialEnd);
+    // A guest reads the result, nothing to press.
+    Session g = Joined();
+    g.trial = s.trial;
+    m.SetSession(g);
+    CHECK(Names(m) == std::vector<std::string>{"Arena", "Result", "Wave 6   4:02   21 kills", "A new record!",
+                                               "The host starts the run."});
+}

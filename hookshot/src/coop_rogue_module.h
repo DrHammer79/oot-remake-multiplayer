@@ -43,6 +43,8 @@ struct MenuTrial {
     std::uint32_t elapsed_ms = 0;
     std::string arena;            // the scene the run is (or would be) fought in
     std::string problem;          // StartProblem now ("" Start can be pressed)
+    std::string result;           // at the result: "Wave 5   3:07   14 kills" (design 4.5)
+    bool record = false;          // and it is a new record
 };
 MenuTrial MenuState();
 // coop-options.ini's trial_arena (the menu's Options, read each time the tab shows): the arena the next Start uses.
@@ -52,5 +54,7 @@ void SetArena(const std::string& scene);
 // first, then the same trip). End run: the run ends (the trip home).
 void MenuStart();
 void MenuEnd();
+// Again (P1c, at the result): a fresh run with the kit (Back is MenuEnd: the trip home).
+void MenuAgain();
 
 }  // namespace CoopRogueModule

@@ -149,7 +149,8 @@ struct Request {
                       kResync,      // (G2b) a guest's Resync from host
                       kUnstuck,     // design-unstuck-row-0143: Your game's Unstuck (the module sends "/unstuck")
                       // design-rogue-core P1b: Game modes > Trial of Courage's Start run / End run (CoopRogueModule)
-                      kTrialStart, kTrialEnd };
+                      kTrialStart, kTrialEnd,
+                      kTrialAgain };   // design-rogue-core P1c: the result's Again (its Back is kTrialEnd)
     Kind kind = Kind::kHost;
     std::string text;
 };
@@ -218,6 +219,8 @@ struct Session {
         std::uint32_t elapsed_ms = 0;
         std::string arena;            // the run's arena (idle: the one Start uses)
         std::string problem;          // why Start cannot be pressed now (StartProblem; "" it can)
+        std::string result;           // P1c, at the result: "Wave 5   3:07   14 kills"
+        bool record = false;          // and it is a new record
         bool operator==(const Trial&) const = default;
     };
     Trial trial;
@@ -513,7 +516,7 @@ private:
         // design-native-tabs-redesign P2: Join's rows to its lists and its address page; a list's List options
         kOpenNear, kOpenPublic, kOpenAddress, kOpenFindOptions,
         // design-rogue-core P1b: Game modes' Trial of Courage row and its page's rows
-        kOpenTrial, kTrialArena, kTrialStart, kTrialEnd, kTrialInfo
+        kOpenTrial, kTrialArena, kTrialStart, kTrialEnd, kTrialInfo, kTrialAgain, kTrialBack
     };
     struct Line;   // a row, what it does and its help
     std::vector<Line> Lines() const;
