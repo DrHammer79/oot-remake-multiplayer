@@ -12,7 +12,7 @@
 # --builders: the squadala-builders.json of this release (CI's squadala-builder workflow): the kit then installs Squadala
 # onto the player's Longshot 4 (scripts/longshot-install.sh), and carries a static zstd for its delta, built here from
 # PIN-v4's zstd-pack source (needs curl, make and a C compiler). None: the kit builds the game as before.
-# --licenses: the CMake build folder that fetched ENet and fmt (_deps/enet-src, _deps/fmt-src): their
+# --licenses: the CMake build folder that fetched ENet, fmt and SpeexDSP (_deps/enet-src, _deps/fmt-src, _deps/speexdsp-src): their
 # licence texts go in data/licenses/.
 # --cache DIR: keep the static zstd built for --builders in DIR, keyed by its source's SHA-256 and the compiler (row bs-9).
 # --layout clean|old: default linux-longshot/LAYOUT.txt (old = the Linux bridge, flat as up to 0.14.0).
@@ -67,6 +67,8 @@ enet_licence=$(kit_dep_license enet "$licenses")
 fmt_licence=$(kit_dep_license fmt "$licenses" "$(kit_build_of "$module")" "$repo/build"*)
 [[ -n $enet_licence ]] || die "ENet's LICENSE not found in the ENet source of $licenses ($(kit_dep_source "$licenses" enet))"
 [[ -n $fmt_licence ]] || die "fmt's LICENSE not found in the fmt source of $licenses ($(kit_dep_source "$licenses" fmt))"
+speex_licence=$(KIT_DEP_GLOB='COPYING*' kit_dep_license speexdsp "$(kit_build_of "$module")" "$licenses" "$repo/build"*)   # (the echo cancel, in the module)
+[[ -n $speex_licence ]] || die "SpeexDSP's COPYING not found in the SpeexDSP source of $licenses ($(kit_dep_source "$licenses" speexdsp))"
 src=$repo/tools/release/kit/linux-longshot
 pin=$repo/hookshot/PIN
 linux_pin=$repo/hookshot/LINUX.txt
@@ -229,6 +231,7 @@ cp -- "$repo/LICENSE" "$kit/data/licenses/oot-remake-multiplayer-GPL-3.0.txt"
 text "$repo/THIRD_PARTY_NOTICES.md" "$kit/data/licenses/THIRD_PARTY_NOTICES.md"
 cp -- "$enet_licence" "$kit/data/licenses/ENet-MIT.txt"
 cp -- "$fmt_licence" "$kit/data/licenses/fmt-MIT.txt"
+cp -- "$speex_licence" "$kit/data/licenses/speexdsp-BSD.txt"
 
 [[ -z $commit || $commit =~ ^[0-9a-f]{40}$ ]] || die "--commit: a full commit sha, not '$commit'"
 branch=export dirty=''

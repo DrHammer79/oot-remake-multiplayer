@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <tuple>
 
 namespace CoopEnemyForms {
@@ -687,6 +688,7 @@ std::optional<Move> Driver::Step(const Pad& pad, std::uint64_t frame, std::optio
         ended_ = Ended{now.verb,    now.variant,       frames,           now.seen,           *by,
                        now.command, now.last_frame,    !now.read,        now.done_last,      now.first_not_done,
                        now.clips,   now.asks,          now.carry_refused, HeldBound(now),    now.stepped};
+        end_verb_ = now.verb;  // (fix-form-drift-rest-0144 r2: the stop goes out while the slot still holds it)
         playing_.reset();
         loco_ = 0;  // (the want is asked again now, whatever was asked before the ability)
     }
@@ -743,8 +745,16 @@ std::optional<Move> Driver::Step(const Pad& pad, std::uint64_t frame, std::optio
     in.facing_yaw = pad.body_facing_yaw;
     in.turn_deg = k.turn_deg;
     in.hop_now = k.hop || k.head_off;
+    // fix-form-drift-rest-0144 r2 (review finding 2, the Dinolfos move-cut slide): the frame our runner ends a move
+    // (Playing() false from here) the slot still holds the move's verb, and the Wait asked now takes it only after this
+    // frame's read: no stop went out on that frame, so the move's lunge / root speed stayed on the mover. With the
+    // stick at rest the stop now goes out while the slot holds the ended move's verb too (never a world verb).
+    if (end_verb_ && (want_ != verb::kWait || !slot || slot->world || slot->verb != *end_verb_)) {
+        end_verb_.reset();
+    }
     in.rest_verb = slot && !slot->world &&
-                   (slot->verb == verb::kWait || slot->verb == k.walk || (k.run != 0 && slot->verb == k.run));
+                   (slot->verb == verb::kWait || slot->verb == k.walk || (k.run != 0 && slot->verb == k.run) ||
+                    end_verb_.has_value());
     drive_ = fd::Step(in);
     if (want_ != verb::kWait) {
         auto place = Lead(pad);
@@ -1454,6 +1464,55 @@ std::string PlaceMoveText(const PlaceMoveWorld& w, const PlaceMoveOut& o) {
                          : "; the form being made goes there at its first live frame";
     }
     return t;
+}
+
+// design-form-world-parity-0143 phase 1, N1: hearts, rupees, magic jars and the Gold Skulltula token (section 2 F2, F5).
+bool IsFormPickup(std::string_view actor) {
+    for (const std::string_view p : {std::string_view("Obj_Heart"), std::string_view("Obj_Rupee"),
+                                     std::string_view("Obj_MagicJar"), std::string_view("Item_Token_Gold")}) {
+        if (actor.substr(0, p.size()) == p) return true;
+    }
+    return false;
+}
+
+std::vector<std::string> PickupWatch::Step(const std::vector<Seen>& seen, std::uint64_t frame) {
+    std::vector<std::string> lines;
+    const auto metres = [](float d) {
+        char text[32];
+        std::snprintf(text, sizeof text, "%.2f", static_cast<double>(d));
+        return std::string(text);
+    };
+    for (auto it = near_.begin(); it != near_.end();) {
+        const auto now = std::find_if(seen.begin(), seen.end(), [&](const Seen& s) { return s.actor == it->actor; });
+        if (now == seen.end()) {
+            if (lines_ < kLines) {
+                ++lines_;
+                lines.push_back("form pickup: " + it->name + " went at " + metres(it->d) + " m");
+            }
+            it = near_.erase(it);
+            continue;
+        }
+        it->d = now->d;
+        if (!(now->d <= kNearM)) {
+            it = near_.erase(it);  // (walked off: no line)
+            continue;
+        }
+        if (!it->said && frame - it->since >= kStillFrames) {
+            it->said = true;
+            if (lines_ < kLines) {
+                ++lines_;
+                lines.push_back("form pickup: " + it->name + " at " + metres(now->d) + " m for " +
+                                std::to_string(kStillFrames) + " frames, still there");
+            }
+        }
+        ++it;
+    }
+    for (const Seen& s : seen) {
+        if (s.d <= kNearM && std::none_of(near_.begin(), near_.end(), [&](const Near& n) { return n.actor == s.actor; })) {
+            near_.push_back(Near{s.actor, s.name, frame, s.d, false});
+        }
+    }
+    return lines;
 }
 
 }  // namespace CoopEnemyForms

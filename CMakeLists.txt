@@ -86,6 +86,11 @@ if(NOT TARGET monocypher)
   include(cmake/monocypher.cmake)
 endif()
 
+# The voice chat's echo cancel (cmake/speexdsp.cmake).
+if(NOT TARGET speexdsp_aec)
+  include(cmake/speexdsp.cmake)
+endif()
+
 add_subdirectory(coop)
 if(COOP_BUILD_HOOKSHOT)
   add_subdirectory(hookshot)

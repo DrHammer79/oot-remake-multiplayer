@@ -495,6 +495,17 @@ TEST_CASE("teleport: the arrival event is the entrance's own, else the plain one
     CHECK(CoopTeleport::ArrivalEvent("KakarikoVillage_Child", "Kakariko_WellSide") == "Dm_SY_BancChangeArrive");
     CHECK(CoopTeleport::ArrivalEvent("KokiriForest_Child", "LostWoodBridge_FrontOfHyruleField") ==
           "Dm_SY_BancChangeArrive");
+    // fix-arrival-no-event-0144 (rows 1150, 1079): the starts the hand table lacked get their doors' own arrival
+    // (coop_arrival_events.inc), not the plain one that never began there.
+    CHECK(CoopTeleport::ArrivalEvent("ZoraFountain_Child", "ZoraFountain_FromInsideJabuJabuBelly") ==
+          "Dm_SY_BancChangeArrive_ZoraFountain_01");
+    CHECK(CoopTeleport::ArrivalEvent("GoronCity_Child", "GoronCity_LostWoodSide_after") ==
+          "Dm_SY_BancChangeArrive_GoronCity_02");
+    CHECK(CoopTeleport::ArrivalEvent("GoronCity_Child", "GoronCity_LostWoodSide_before") ==
+          "Dm_SY_BancChangeArrive_GoronCity_02_before");
+    CHECK(CoopTeleport::ArrivalEvent("ZoraRiver_Child", "ZoraRiver_LostWoodSide") == "ZoraRiver_ArriveFromLostWood_Child");
+    // Two doors to one start, one of them plain (the game pairs the plain arrival with that starter): plain.
+    CHECK(CoopTeleport::ArrivalEvent("KokiriForest_Child", "KokiriForest_FrontOfLostWood") == "Dm_SY_BancChangeArrive");
     // Every start point of the table has an arrival (the plain one at least).
     CHECK(CoopTeleport::ArrivalEvent("", "") == "Dm_SY_BancChangeArrive");
 }

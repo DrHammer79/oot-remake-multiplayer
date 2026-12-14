@@ -99,6 +99,7 @@
 #include "coop_hv_side_game.h"
 #include "coop_hv_spirit_game.h"
 #include "coop_rogue_module.h"
+#include "coop_rogue_pick_ui.h"
 #include "coop_horse_hit.h"
 #include "coop_pvp_stun_game.h"
 #include "coop_enemy_forms_game.h"
@@ -1666,6 +1667,8 @@ CoopHostMenu::Menu& HostMenu() {
     return menu;
 }
 
+static void UiHeapLog(bool at_load);   // (defined below: the screens' heap lines; Trial of Courage asks one)
+
 namespace {
 
 // F6 and F7 (CoopDraw::Keys), only while one of this process's windows has
@@ -1979,6 +1982,14 @@ public:
     bool Read(std::uint64_t a, void* out, std::size_t n) override { return CoopRuntime::Read(a, out, n); }
     bool Write(std::uint64_t a, const void* in, std::size_t n) override { return CoopRuntime::Write(a, in, n); }
     std::optional<std::uint64_t> Call(std::uint64_t f, const std::array<std::uint64_t, 5>& x) override {
+        HosCoopCall k{};
+        k.function = f;
+        for (std::size_t i = 0; i < x.size(); ++i) k.x[i] = x[i];
+        std::uint64_t x0 = 0;
+        if (g_api == nullptr || g_api->call(ctx_, &k, &x0) == 0) return std::nullopt;
+        return x0;
+    }
+    std::optional<std::uint64_t> CallWide(std::uint64_t f, const std::array<std::uint64_t, 8>& x) override {
         HosCoopCall k{};
         k.function = f;
         for (std::size_t i = 0; i < x.size(); ++i) k.x[i] = x[i];
@@ -2453,9 +2464,20 @@ void NativeStep(void* ctx) {
     PartyStep(game, ctx, now);   // (its own memory: on even when the chat's texts got none)
     {   // row 342 P-MENU: the form swap screen (coop_form_swap_screen.h) shows the open strip; its own memory
         auto& swap = CoopFormSwapScreen::TheScreen();
-        swap.Step(game, CoopEnemyFormsGame::StripView(+[](std::string_view w) { return CoopI18n::Tr(w); },
-                                                      CoopI18n::GameLanguage()));
+        swap.Publish(game, now);   // (fix-form-swap-screen-0144: the banner holds the strip's line only without it)
+        swap.Step(game,
+                  CoopEnemyFormsGame::StripView(+[](std::string_view w) { return CoopI18n::Tr(w); },
+                                                CoopI18n::GameLanguage()),
+                  now);
         for (const auto& l : swap.TakeLines()) LOG_INFO(Core, "coop: {}", l);
+    }
+    if (CoopRoguePickUi::DevOn()) {   // Trial of Courage P0: the pick screen (LICHII_COOP_ROGUE_DEV=1 only)
+        if (CoopRoguePickUi::Step(game, now, CoopRuntime::MainBuildHex(), !CoopSave::SessionLive())) {
+            static CoopOffFrame::Slot rogue_heap_read;   // (made or unloaded: its screen heap line now, off the frame)
+            rogue_heap_read.Start([] { UiHeapLog(false); });
+        }
+        for (const auto& l : CoopRoguePickUi::TheDev().TakeLines()) LOG_INFO(Core, "coop: {}", l);
+        for (auto& n : CoopRoguePickUi::TheDev().TakeNotices()) CoopHook::LocalNotice(std::move(n));
     }
     if (g_native.block == Native::Block::kFailed) return;
     if (g_native.block == Native::Block::kNone) {
@@ -2878,7 +2900,10 @@ static CoopDraw::Scene BuildScene() {
             +[](std::string_view w) { return CoopI18n::Tr(w); }, CoopI18n::GameLanguage(),
             +[](std::string_view l) { return CoopNativeUi::Width(l) <= CoopNativeUi::kBannerWidth; });
         const bool dbno_wants = s.dbno && hold.Want(*s.dbno, now_ms);
-        switch (CoopNativeUi::PickHeld(dbno_wants, knock, strip.has_value())) {
+        // (fix-form-swap-screen-0144: the swap screen names the slot at the bottom; its old line stays off the top)
+        switch (CoopNativeUi::PickHeld(
+            dbno_wants, knock,
+            CoopNativeUi::StripOnBanner(strip.has_value(), CoopFormSwapScreen::Screen::CanShow()))) {
         case CoopNativeUi::HeldSource::kDbno:
             CoopNativeUi::HoldBanner(
                 pace.Text(*s.dbno, CoopDbnoDraw::BannerLine(*s.dbno, CoopNativeUi::kBannerWidth), now_ms));
@@ -3156,7 +3181,8 @@ bool TypeKey(std::uint32_t vk, bool repeat) {
         if (peer != 0 && (*text)[0] != '/') {
             g_box.Sent(CoopHook::SendWhisper(peer, *text));   // (not sent: the notice says why)
         } else {
-            g_box.Sent(CoopRogueModule::OnChat(*text) || CoopHook::SendTypedChat(*text));   // (not sent: the notice says why)
+            g_box.Sent(CoopRogueModule::OnChat(*text) || CoopRoguePickUi::OnChat(*text) ||
+                       CoopHook::SendTypedChat(*text));   // (not sent: the notice says why)
         }
     }
     return taken;
@@ -5987,6 +6013,14 @@ void DressCharacters(void* ctx) {
     static bool own_worn = false;
     // (look-link-cs: and his equipment Hidden, ForModel's custom on Link)
     own_worn = own_worn || own.eyes || own.hair || own.custom != 0;
+    // design-no-pack-visible-players-0143 N3 probe (reads only): the menu's model actors for the stand-in meter's
+    // 'in menu list' (CoopPuppet::NoteMenuActors).
+    // (only while the probe's test switch is on: with it off nothing is read, as before)
+    static const bool standin_probe = CoopStandIn::SwitchFromEnv() == CoopStandIn::Switch::on;
+    if (standin_probe && CoopPauseTab::GameMenuUp()) {
+        const auto menu = CoopPauseTab::MenuActors();
+        CoopPuppet::NoteMenuActors({menu[0].actor, menu[1].actor, menu[2].actor, menu[3].actor});
+    }
     if (own_worn || character != 0) {
         // (the model key: the actor name and the character shown, ModelKey, so another pick or age is looked up anew;
         // `picture`: dressed only on the Customize screen, its rows are the page's)
@@ -6943,6 +6977,14 @@ COOP_HOOKSHOT_EXPORT uint64_t hos_coop_pad(uint64_t buttons, int32_t stick[4]) n
                 // Row 342: holding the left stick in opens the forms menu (design-ootrr-buttons); while a form is
                 // on the pad is the form's (coop_enemy_forms_game.h).
                 pad.buttons = CoopHvSpiritGame::OnPad(pad.buttons, s);  // Heroes vs Villains: a spirit's pad
+                // Trial of Courage P0 (coop_rogue_pick_ui.h): my pick screen holds the pad (dev switch only).
+                static_assert(CoopRoguePick::kPadA == CoopPauseTab::kPadA && CoopRoguePick::kPadLeft == CoopPauseTab::kPadLeft &&
+                              CoopRoguePick::kPadRight == CoopPauseTab::kPadRight &&
+                              CoopRoguePick::kPadStickLeft == CoopPauseTab::kPadStickLeft &&
+                              CoopRoguePick::kPadStickRight == CoopPauseTab::kPadStickRight &&
+                              CoopRoguePickUi::kPadL == CoopPauseTab::kPadL && CoopRoguePickUi::kPadR == CoopPauseTab::kPadR &&
+                              CoopRoguePickUi::kPadUp == CoopPauseTab::kPadUp);
+                pad.buttons = CoopRoguePickUi::OnPad(pad.buttons, s, SteadyMs());
                 return CoopEnemyFormsGame::OnPad(pad.buttons, s, SteadyMs());
             });
         // (a test's view, LICHII_COOP_TEST_STATE: the last pad that came with buttons, and what the game got of it)

@@ -1092,8 +1092,8 @@ TEST_CASE("enemy forms kinds P5: each new kind maps only moves its own AI asks (
         CHECK(kKinds[i].places);
         CHECK(kKinds[i].camera_radius_m > 0);
     }
-    for (const char* out : {"CoopForm_Stalfos_Weak", "CoopForm_Stalchild_Big", "CoopForm_Leever", "CoopForm_Leever_Big",
-                            "CoopForm_Poe", "CoopForm_Biri"}) {
+    // (Poe, Biri: rows since design-form-kinds-families-0143 phase 2)
+    for (const char* out : {"CoopForm_Stalfos_Weak", "CoopForm_Stalchild_Big", "CoopForm_Leever", "CoopForm_Leever_Big"}) {
         CAPTURE(out);
         CHECK(KindOf(out) == nullptr);
     }
@@ -1139,7 +1139,7 @@ TEST_CASE("enemy forms kinds P6: each new kind maps only moves its own AI asks (
 }
 
 TEST_CASE("enemy forms kinds P7: Big Octo maps only moves its own AI asks (coop_enemy_forms_kinds.h top)") {
-    CHECK(kKinds.size() == 20);
+    CHECK(kKinds.size() == 32);  // (design-form-kinds-families-0143 phases 1, 2 and 3 add 4 + 5 + 3 rows after them)
     const Kind& octo = Row("CoopForm_MiddleBoss_BigOcto");
     CHECK(octo.walk == verb::kWalk);
     CHECK(octo.run == 0);  // no Run asked: the stick walks
@@ -1155,7 +1155,177 @@ TEST_CASE("enemy forms kinds P7: Big Octo maps only moves its own AI asks (coop_
     // the top of coop_enemy_forms_kinds.h.
     for (const char* out : {"CoopForm_MiddleBoss_IronKnuckle_Nabooru", "CoopForm_MiddleBoss_GerudoThief",
                             "CoopForm_Leever_Big", "CoopForm_MiddleBoss_DarkLink", "CoopForm_MiddleBoss_FlareDancer",
-                            "CoopForm_MiddleBoss_Poe_Meg", "CoopForm_Poe", "CoopForm_Keese", "CoopForm_Stinger"}) {
+                            "CoopForm_MiddleBoss_Poe_Meg", "CoopForm_Stinger"}) {  // (Poe: phase 2's row)
+        // (Keese: a row since design-form-kinds-families-0143 phase 1)
+        CAPTURE(out);
+        CHECK(KindOf(out) == nullptr);
+    }
+}
+
+TEST_CASE("enemy forms kinds families P1: the flyers ask their own Walk, swoop and Wait, nothing else") {
+    // design-form-kinds-families-0143 phase 1 (appendix A): rows 20-23, after the 20 shipped ones (unchanged).
+    REQUIRE(kKinds.size() == 32);
+    CHECK(kKinds[19].actor == "CoopForm_MiddleBoss_BigOcto");
+    const char* const flyers[] = {"CoopForm_Keese", "CoopForm_Keese_Fire", "CoopForm_Keese_Ice", "CoopForm_Guay"};
+    for (std::size_t i = 0; i < 4; ++i) {
+        const Kind& k = kKinds[20 + i];
+        CAPTURE(k.actor);
+        CHECK(k.actor == flyers[i]);
+        CHECK(k.enemy == "Enemy_" + std::string(k.actor.substr(std::string_view("CoopForm_").size())));
+        CHECK(k.air);
+        CHECK(k.walk == verb::kWalk);
+        CHECK(k.run == 0);
+        CHECK(k.attack == Ask{.verb = verb::kBasicAttack});
+        CHECK(k.attack2.Empty());
+        CHECK(k.special.Empty());  // (Guay's PreparatoryOperation01 only if the owner asks)
+        CHECK(k.jump.Empty());
+        CHECK(k.jump_free.Empty());
+        CHECK_FALSE(k.Hides());
+        CHECK(k.evade.Empty());
+        CHECK(k.PoseCount() == 0);
+        CHECK(k.places);
+        CHECK(k.appear == 0);  // (no Appear in a Keese's or Guay's root)
+        CHECK_FALSE(k.drowns);  // (no InterruptDrown in their roots)
+        CHECK_FALSE(k.hop);
+        CHECK_FALSE(k.head_off);
+        CHECK(k.age == Age::any);
+        CHECK(AgeFits(k, false));
+        CHECK(KindOf(k.actor) == &k);
+        // Never Guay's Disappear 96 (deletes the actor) nor Land / Fly / Metamorphose.
+        for (const Ask& a : {k.attack, k.attack2, k.special, k.jump, k.jump_free}) {
+            CHECK(a.verb != verb::kDisappear);
+            CHECK(a.verb != 32);
+            CHECK(a.verb != 7);
+            CHECK(a.verb != 201);
+        }
+    }
+    CHECK(Row("CoopForm_Keese").camera_radius_m == 1.3f);
+    CHECK(Row("CoopForm_Keese_Fire").camera_radius_m == 1.3f);
+    CHECK(Row("CoopForm_Keese_Ice").camera_radius_m == 1.3f);
+    CHECK(Row("CoopForm_Guay").camera_radius_m == 1.5f);
+    for (std::size_t i = 0; i < 20; ++i) {
+        CAPTURE(kKinds[i].actor);
+        CHECK_FALSE(kKinds[i].air);  // (the shipped rows: no air line)
+    }
+}
+
+TEST_CASE("enemy forms kinds families P2: the floaters ask their own Walk, attack and A / ZR move, nothing else") {
+    // design-form-kinds-families-0143 phase 2 (appendix B): rows 24-28, after the flyers (unchanged).
+    REQUIRE(kKinds.size() == 32);
+    CHECK(kKinds[23].actor == "CoopForm_Guay");
+    const char* const floaters[] = {"CoopForm_Bubble_Blue", "CoopForm_Bubble_White", "CoopForm_Bubble_Red",
+                                    "CoopForm_Poe", "CoopForm_Biri"};
+    for (std::size_t i = 0; i < 5; ++i) {
+        const Kind& k = kKinds[24 + i];
+        CAPTURE(k.actor);
+        CHECK(k.actor == floaters[i]);
+        CHECK(k.enemy == "Enemy_" + std::string(k.actor.substr(std::string_view("CoopForm_").size())));
+        CHECK_FALSE(k.air);  // (the "form air:" line is the flyers' N1 check)
+        CHECK(k.walk == verb::kWalk);
+        CHECK(k.run == 0);
+        CHECK(k.attack2.Empty());
+        CHECK(k.jump_free.Empty());
+        CHECK_FALSE(k.Hides());
+        CHECK(k.evade.Empty());
+        CHECK(k.PoseCount() == 0);
+        CHECK(k.places);
+        CHECK(k.appear == 0);  // (the Appear ask of new rows is design-form-swap-effect's)
+        CHECK_FALSE(k.drowns);  // (no InterruptDrown in their roots)
+        CHECK_FALSE(k.hop);
+        CHECK_FALSE(k.head_off);
+        CHECK(k.age == Age::any);
+        CHECK(AgeFits(k, false));
+        CHECK(KindOf(k.actor) == &k);
+        // Never Vanish 101 (the Poe's reaches OneShotDeathRequestDeath), Fly 7 or a root-only ask.
+        for (const Ask& a : {k.attack, k.attack2, k.special, k.jump, k.jump_free}) {
+            CHECK(a.verb != 101);
+            CHECK(a.verb != 7);
+            CHECK_FALSE(a.root_only);
+            CHECK_FALSE(a.needs_target);
+        }
+    }
+    const Ask dash{.verb = 169, .variant = "Patrol"};
+    CHECK(Row("CoopForm_Bubble_Blue").attack == Ask{.verb = verb::kBasicAttack});
+    CHECK(Row("CoopForm_Bubble_White").attack == Ask{.verb = verb::kBasicAttack});
+    CHECK(Row("CoopForm_Bubble_Red").attack == Ask{.verb = 114});  // JumpAttack: the only attack its AI asks
+    for (const char* bubble : {"CoopForm_Bubble_Blue", "CoopForm_Bubble_White", "CoopForm_Bubble_Red"}) {
+        CAPTURE(bubble);
+        CHECK(Row(bubble).special == dash);
+    }
+    for (const char* bubble : {"CoopForm_Bubble_Blue", "CoopForm_Bubble_White"}) {
+        CAPTURE(bubble);
+        CHECK(Row(bubble).jump.Empty());  // (no jump among their asks)
+        CHECK(Row(bubble).a_frames == 0);
+    }
+    CHECK(Row("CoopForm_Bubble_Red").jump == Ask{.verb = 114});  // (owner 12-09: a jump attack is on A too)
+    const Kind& poe = Row("CoopForm_Poe");
+    CHECK(poe.attack == Ask{.verb = verb::kBasicAttack});
+    CHECK(poe.jump == Ask{.verb = 100});  // Transform: its fade
+    CHECK(poe.special.Empty());
+    const Kind& biri = Row("CoopForm_Biri");
+    CHECK(biri.attack == Ask{.verb = verb::kBasicAttack});
+    CHECK(biri.jump == Ask{.verb = 13});
+    CHECK(biri.special.Empty());
+    CHECK(Row("CoopForm_Bubble_Blue").camera_radius_m == 1.4f);
+    CHECK(Row("CoopForm_Bubble_White").camera_radius_m == 1.4f);
+    CHECK(Row("CoopForm_Bubble_Red").camera_radius_m == 1.5f);
+    CHECK(poe.camera_radius_m == 1.8f);
+    CHECK(biri.camera_radius_m == 1.4f);
+}
+
+TEST_CASE("enemy forms kinds families P3: the ground kinds ask their own walk and a root-only attack, no A") {
+    // design-form-kinds-families-0143 phase 3 (appendix C): rows 29-31, after the floaters (unchanged).
+    REQUIRE(kKinds.size() == 32);
+    CHECK(kKinds[28].actor == "CoopForm_Biri");
+    const char* const ground[] = {"CoopForm_Floormaster", "CoopForm_Gohma_Larva", "CoopForm_Amos"};
+    for (std::size_t i = 0; i < 3; ++i) {
+        const Kind& k = kKinds[29 + i];
+        CAPTURE(k.actor);
+        CHECK(k.actor == ground[i]);
+        CHECK(k.enemy == "Enemy_" + std::string(k.actor.substr(std::string_view("CoopForm_").size())));
+        CHECK_FALSE(k.air);
+        CHECK(k.attack.root_only);  // (design F3: in the root, asked by none of its AI)
+        CHECK_FALSE(k.attack.needs_target);
+        CHECK(k.attack2.Empty());
+        CHECK(k.special.Empty());
+        CHECK(k.jump.Empty());  // (Floormaster's Hide ends the actor: no hide pair, no A)
+        CHECK(k.jump_free.Empty());
+        CHECK_FALSE(k.Hides());
+        CHECK(k.evade.Empty());
+        CHECK(k.places);
+        CHECK(k.appear == 0);  // (the Appear ask of new rows is design-form-swap-effect's)
+        CHECK_FALSE(k.drowns);  // (no InterruptDrown in their roots)
+        CHECK_FALSE(k.hop);
+        CHECK_FALSE(k.head_off);
+        CHECK(k.age == Age::any);
+        CHECK(AgeFits(k, false));
+        CHECK(KindOf(k.actor) == &k);
+    }
+    const Kind& floor = Row("CoopForm_Floormaster");
+    CHECK(floor.walk == verb::kWalk);
+    CHECK(floor.run == verb::kRun);
+    CHECK(floor.attack == Ask{.verb = 116, .root_only = true});  // RushAttack
+    CHECK(floor.PoseCount() == 0);
+    CHECK(floor.camera_radius_m == 1.9f);
+    const Kind& larva = Row("CoopForm_Gohma_Larva");
+    CHECK(larva.walk == verb::kWalk);
+    CHECK(larva.run == 0);  // (its Run is in the root, asked by none of its AI)
+    CHECK(larva.attack == Ask{.verb = verb::kBasicAttack, .root_only = true});  // its leap
+    CHECK(larva.PoseCount() == 0);
+    CHECK(larva.camera_radius_m == 1.7f);
+    const Kind& armos = Row("CoopForm_Amos");
+    CHECK(armos.walk == 203);  // BattleRun: its hop
+    CHECK(armos.run == 0);
+    CHECK(armos.attack == Ask{.verb = verb::kBasicAttack, .root_only = true});
+    REQUIRE(armos.PoseCount() == 1);
+    CHECK(armos.poses[0] == Pose{.ask = {.verb = 262}, .leave = {.verb = 90}});  // Rest (the statue), GetUp
+    CHECK(armos.camera_radius_m == 2.0f);
+    // The stick asks the Armos' BattleRun as any walk: every frame, at every stick length.
+    Driver d(armos);
+    CHECK(d.WantFor(0.5f) == 203);
+    CHECK(d.WantFor(1.0f) == 203);
+    // Left out: check_form refuses the Leevers (no EnemyAttack body sensor; their Disappear ends the actor).
+    for (const char* out : {"CoopForm_Leever", "CoopForm_Leever_Big", "CoopForm_Floormaster_Little"}) {
         CAPTURE(out);
         CHECK(KindOf(out) == nullptr);
     }
@@ -2793,7 +2963,7 @@ TEST_CASE("enemy forms actions P1: a variation is asked by plug: has-plug 1 and 
             }
         }
     }
-    CHECK(kVariants.count == 8);  // Chance, Left, Right, ToBehind, Fast, Appear, Paralysis, Bend
+    CHECK(kVariants.count == 9);  // Chance, Left, Right, ToBehind, Fast, Appear, Paralysis, Bend, Patrol (Bubbles' Dash)
     CHECK_FALSE(VariantIndex(""));
     CHECK_FALSE(VariantIndex("Ice"));
     const auto pool = CoopEnemyFormsGame::VariantPoolBytes();
@@ -3270,6 +3440,140 @@ TEST_CASE("form hearts: the enemy's set-up writing its max again gets Link's pai
     CHECK_FALSE(h.Keep(9, 72));  // given up: the form keeps the game's
     CHECK_FALSE(h.Taken());
     CHECK_FALSE(h.Back(5, false, 80, 80));
+}
+
+TEST_CASE("form hearts: Mirror moves a heal of Link's hidden word into the form (design-form-world-parity-0143 P1)") {
+    FormHearts none;  // no take: nothing
+    CHECK_FALSE(none.Mirror(12, 4, 12, false, false).form);
+    CHECK_FALSE(none.Mirror(12, 4, 12, false, false).link);
+
+    FormHearts h;
+    REQUIRE(h.Take(FormHearts::Pair{12, 12}));  // swapped full
+    h.Held(true);
+    // the form lost to 4: Link's word follows it
+    auto w = h.Mirror(12, 4, 12, false, false);
+    CHECK_FALSE(w.form);
+    REQUIRE(w.link);
+    CHECK(*w.link == 4);
+    CHECK(w.moved == 0);
+    // a potion: Link 4 -> 8, the form gets it
+    w = h.Mirror(8, 4, 12, false, false);
+    REQUIRE(w.form);
+    CHECK(*w.form == 8);
+    CHECK_FALSE(w.link);  // (Link's word is 8 already)
+    CHECK(w.moved == 4);
+    // two heals in a row
+    w = h.Mirror(10, 8, 12, false, false);
+    CHECK(*w.form == 10);
+    w = h.Mirror(11, 10, 12, false, false);
+    CHECK(*w.form == 11);
+    // a heal past the max clamps at 12
+    w = h.Mirror(16, 11, 12, false, false);
+    REQUIRE(w.form);
+    CHECK(*w.form == 12);
+    REQUIRE(w.link);
+    CHECK(*w.link == 12);
+    // the form full: no change
+    w = h.Mirror(12, 12, 12, false, false);
+    CHECK_FALSE(w.form);
+    CHECK_FALSE(w.link);
+    // Back after mirroring = the form's last life
+    CHECK_FALSE(h.Back(12, false, 12, 12));  // (no change)
+    REQUIRE(h.Back(7, false, 12, 12));
+    CHECK(*h.Back(7, false, 12, 12) == 7);
+}
+
+TEST_CASE("form hearts: Mirror: a hidden-Link loss costs the form, never below 1, died, downed, life 0: no writes") {
+    FormHearts h;
+    REQUIRE(h.Take(FormHearts::Pair{8, 12}));
+    h.Held(true);
+    auto w = h.Mirror(6, 8, 12, false, false);  // his own rule: 8 -> 6
+    REQUIRE(w.form);
+    CHECK(*w.form == 6);
+    CHECK(w.moved == -2);
+    w = h.Mirror(1, 6, 12, false, false);  // a loss past the form's life leaves 1
+    REQUIRE(w.form);
+    CHECK(*w.form == 1);
+    CHECK_FALSE(w.link);
+    CHECK_FALSE(h.Mirror(5, 1, 12, true, false).form);   // died
+    CHECK_FALSE(h.Mirror(5, 1, 12, false, true).form);   // downed
+    CHECK_FALSE(h.Mirror(5, 0, 12, false, false).form);  // the form at 0 takes no heal
+    CHECK_FALSE(h.Mirror(0, 1, 12, false, false).link);  // Link's word 0: none
+}
+
+TEST_CASE("form hearts: Back after a heal on the last frame keeps the heal, a mirror not held stops it") {
+    FormHearts h;
+    REQUIRE(h.Take(FormHearts::Pair{12, 12}));
+    h.Held(true);
+    REQUIRE(h.Mirror(12, 4, 12, false, false).link);  // Link's word 4
+    // a potion lands on the last frame, unmirrored: Link 4 -> 8, the form still 4: Link keeps his 8 (no write)
+    CHECK_FALSE(h.Back(4, false, 8, 12));
+    REQUIRE(h.Back(3, false, 8, 12));  // (and a hit on that frame too: 8 + 3 - 4)
+    CHECK(*h.Back(3, false, 8, 12) == 7);
+
+    FormHearts f;  // the form's write not held: taken stays, the heal is still in Back's sum
+    REQUIRE(f.Take(FormHearts::Pair{12, 12}));
+    f.Held(true);
+    REQUIRE(f.Mirror(12, 4, 12, false, false).link);
+    REQUIRE(f.Mirror(8, 4, 12, false, false).form);
+    f.MirrorNotHeld(false, 8);
+    CHECK(f.MirrorStopped());
+    CHECK_FALSE(f.Mirror(10, 4, 12, false, false).form);  // stopped
+    CHECK_FALSE(f.Back(4, false, 8, 12));                // Link keeps the heal on his own word (8)
+    CHECK(*f.Back(2, false, 8, 12) == 6);                // the form's later loss of 2 still counts
+
+    FormHearts l;  // the form took it, Link's write not held: Back = the form's life
+    REQUIRE(l.Take(FormHearts::Pair{12, 12}));
+    l.Held(true);
+    REQUIRE(l.Mirror(12, 4, 12, false, false).link);
+    l.MirrorNotHeld(true, 12);  // (Link's word still 12)
+    CHECK(*l.Back(4, false, 12, 12) == 4);
+}
+
+TEST_CASE("form pickup watch: N1 lines for a pickup near the form (design-form-world-parity-0143 P1)") {
+    CHECK(IsFormPickup("Obj_Heart"));
+    CHECK(IsFormPickup("Obj_Rupee_Green"));
+    CHECK(IsFormPickup("Obj_MagicJar_Small"));
+    CHECK(IsFormPickup("Item_Token_Gold"));
+    CHECK_FALSE(IsFormPickup("Obj_Pot"));
+    PickupWatch p;
+    using S = PickupWatch::Seen;
+    CHECK(p.Step({S{1, "Obj_Heart", 0.5f}, S{2, "Obj_Rupee_Blue", 3.0f}}, 0).empty());
+    CHECK(p.Step({S{1, "Obj_Heart", 0.5f}, S{2, "Obj_Rupee_Blue", 3.0f}}, 24).empty());
+    auto lines = p.Step({S{1, "Obj_Heart", 0.4f}, S{2, "Obj_Rupee_Blue", 0.8f}}, 30);
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0] == "form pickup: Obj_Heart at 0.40 m for 30 frames, still there");
+    lines = p.Step({S{1, "Obj_Heart", 0.4f}}, 36);  // the rupee went while near
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0] == "form pickup: Obj_Rupee_Blue went at 0.80 m");
+    CHECK(p.Step({S{1, "Obj_Heart", 2.0f}}, 42).empty());  // walked off: no line
+    CHECK(p.Step({}, 48).empty());                       // (not near any more: no "went")
+}
+
+TEST_CASE("link no-hit window: N2 counts bit 1 after a drop of Link's life outside a form") {
+    NoHitWindow n;
+    int bit_frames = 3;
+    const auto bit = [&]() -> std::optional<bool> { return bit_frames-- > 0; };
+    CHECK_FALSE(n.Step(12, true, bit).done);
+    CHECK_FALSE(n.Watching());
+    CHECK_FALSE(n.Step(10, true, bit).done);  // the drop: bit held (1)
+    CHECK(n.Watching());
+    CHECK_FALSE(n.Step(10, true, bit).done);  // (2)
+    CHECK_FALSE(n.Step(10, true, bit).done);  // (3)
+    auto out = n.Step(10, true, bit);         // cleared
+    CHECK(out.done);
+    CHECK(out.seen);
+    CHECK(out.frames == 3);
+    // a drop with no bit at all: done after kWaitFrames
+    const auto never = []() -> std::optional<bool> { return false; };
+    CHECK_FALSE(n.Step(8, true, never).done);
+    for (int i = 1; i + 1 < NoHitWindow::kWaitFrames; ++i) CHECK_FALSE(n.Step(8, true, never).done);
+    out = n.Step(8, true, never);
+    CHECK(out.done);
+    CHECK_FALSE(out.seen);
+    // in a form: nothing watched
+    CHECK_FALSE(n.Step(4, false, bit).done);
+    CHECK_FALSE(n.Watching());
 }
 
 TEST_CASE("form attack aim: fix-form-attack-direction-0141, AimFor picks lock, else stick, else the body's facing") {
@@ -3865,4 +4169,125 @@ TEST_CASE("form swap effect: Torch Slug, Gibdo and Lizalfos rise with their own 
         rising += k.appear != 0 ? 1 : 0;
     }
     CHECK(rising == 10);  // the 7 before and these 3 (design 4.4)
+}
+
+TEST_CASE("fix-form-drift-rest-0144 r2: only the game's own motion is busy, a tail, a swap-in push and a slope slide count") {
+    using B = DriftBusy;
+    {
+        // A body just made, then pushed at 4.39 m/s with nothing busy (row 1139's LikeLike / Big Octo shape): a line
+        // on its 10th frame, saying it came 0 frames after "made" (no window hides it any more).
+        Drift d;
+        CHECK_FALSE(d.Step(B::made, 0.0f));
+        int said_at = 0;
+        for (int f = 1; f <= 11; ++f) {
+            if (d.Step(B::none, 4.39f)) said_at = f;
+        }
+        CHECK(said_at == static_cast<int>(Drift::kFrames));
+        CHECK(d.after() == B::made);
+        CHECK(d.since() == 0);
+        CHECK_FALSE(d.Step(B::stick, 4.39f));  // (ended by the stick)
+        CHECK(d.run == 0);
+        CHECK_FALSE(d.said);
+    }
+    {
+        // A move's tail (row 1131's Dinolfos): 3 quiet slow frames after the move, then 10 over kSpeed: said, "after
+        // move 3f".
+        Drift d;
+        CHECK_FALSE(d.Step(B::move, 3.0f));
+        for (int i = 0; i < 3; ++i) CHECK_FALSE(d.Step(B::none, 0.1f));
+        for (std::uint64_t i = 1; i < Drift::kFrames; ++i) CHECK_FALSE(d.Step(B::none, 0.5f));
+        CHECK(d.Step(B::none, 0.17f));
+        CHECK(d.after() == B::move);
+        CHECK(d.since() == 3);
+        CHECK_FALSE(d.Step(B::none, 0.17f));  // once a run
+        CHECK_FALSE(d.Step(B::none, 0.0f));   // stopped: said again after the next 10
+        for (std::uint64_t i = 1; i < Drift::kFrames; ++i) CHECK_FALSE(d.Step(B::none, 0.4f));
+        CHECK(d.Step(B::none, 0.4f));
+        CHECK(d.since() == 15);  // (quiet since the move: 3 slow + 11 of the first run + 1 still)
+    }
+    {
+        // The air and a world verb (a hit's reaction, Fall, Land) never count, however long; Reset is a new form.
+        Drift d;
+        for (int i = 0; i < 40; ++i) CHECK_FALSE(d.Step(B::air, 2.0f));
+        for (int i = 0; i < 40; ++i) CHECK_FALSE(d.Step(B::world, 4.0f));
+        CHECK(d.run == 0);
+        d.Reset();
+        CHECK(d.after() == B::made);
+        CHECK(std::string(DriftBusyName(B::world)) == "world verb");
+    }
+}
+
+TEST_CASE("fix-form-drift-rest-0144 r2: Drift::Air is the air by the frame's own step, never a walkable slope") {
+    constexpr float kDt = 1.0f / 60.0f;
+    // Round 1's proxy (|dy| > 5 mm a sample) hid a fast slope slide; a 4.4 m/s slide down 10 degrees is not air.
+    const float step = 4.4f * kDt;
+    CHECK_FALSE(Drift::Air(-step * std::tan(10.0f * 3.14159265f / 180.0f), step, kDt));
+    // Down 45 degrees (a steep ramp still walked) at any speed: not air. A 250 ms sample of a slow slide: not air.
+    CHECK_FALSE(Drift::Air(-0.05f, 0.05f, kDt));
+    CHECK_FALSE(Drift::Air(-0.02f, 0.10f, 0.25f));
+    // A still body's noise: not air.
+    CHECK_FALSE(Drift::Air(0.004f, 0.0f, kDt));
+    // A hop's fall / landing (row 1138, 0.16 m in 11 frames at 0.18 m/s): air. Straight up or down: air.
+    CHECK(Drift::Air(-0.16f / 11.0f, 0.18f * kDt, kDt));
+    CHECK(Drift::Air(0.05f, 0.0f, kDt));
+    // Not known: air (not still).
+    CHECK(Drift::Air(std::nanf(""), 0.0f, kDt));
+    CHECK(Drift::Air(0.0f, 0.0f, 0.0f));
+}
+
+TEST_CASE("fix-form-drift-rest-0144 r2: the stop goes out on the frame a move ends while the slot still holds it") {
+    namespace fd = CoopFormDrive;
+    const Kind& k = Row("CoopForm_Stalfos");
+    Driver d(k);
+    Pad a = LinkPad(0.0f);
+    a.body_facing_yaw = 0.0f;
+    a.attack = true;
+    auto m = d.Step(a, 1, Slot{verb::kWait, false});
+    REQUIRE(m);
+    REQUIRE(m->verb == k.attack.verb);
+    d.Answer(true, 1);
+    a.attack = false;
+    // While it plays: busy, no call. The frame it ends (by its count here) the slot still holds the move's verb:
+    // Wait is asked and the stop goes out with it (round 1: no call on that frame, the lunge left on the mover).
+    std::uint64_t f = 2;
+    for (; f < 2000 && d.Playing(); ++f) {
+        const auto w = d.Step(a, f, Slot{k.attack.verb, false});
+        if (d.Playing()) {
+            CHECK(d.Drive().want == fd::Want::none);
+        } else {
+            REQUIRE(w);
+            CHECK(w->verb == verb::kWait);
+            CHECK(d.Drive().want == fd::Want::stop);
+        }
+        if (w) d.Answer(true, f);
+    }
+    CHECK_FALSE(d.Playing());
+    // The Wait ask still not in the slot the next frame: the stop again.
+    d.Step(a, f++, Slot{k.attack.verb, false});
+    CHECK(d.Drive().want == fd::Want::stop);
+    // In the slot: the stop as before. A world verb: nothing.
+    d.Step(a, f++, Slot{verb::kWait, false});
+    CHECK(d.Drive().want == fd::Want::stop);
+    d.Step(a, f++, Slot{verb::kWait, true});
+    CHECK(d.Drive().want == fd::Want::none);
+    // Once the slot left the move's verb, that verb back in the slot is not ours to stop.
+    d.Step(a, f++, Slot{k.attack.verb, false});
+    CHECK(d.Drive().want == fd::Want::none);
+}
+
+TEST_CASE("fix-form-drift-rest-0144: the DRIFT line's cause guess from the logged readings") {
+    CHECK(CompassGap(350.0f, 10.0f) == doctest::Approx(20.0f));
+    CHECK(CompassGap(10.0f, 190.0f) == doctest::Approx(180.0f));
+    // Tektite landing: the height changed.
+    CHECK(GuessDrift(280.0f, 67.0f, 0.351f, 67.0f, 0.16f) == DriftCause::slope);
+    // Along its own facing: a walk's or a move's speed left on the body.
+    CHECK(GuessDrift(40.0f, 33.0f, 0.347f, 32.0f, 0.0f) == DriftCause::own_speed);
+    // Away from our hidden Link (he stands kLeadM ahead along the facing) while he is near.
+    CHECK(GuessDrift(215.0f, 33.0f, 0.347f, 32.0f, 0.0f) == DriftCause::link_push);
+    // The same heading with Link out at the Z-target place (1.343 m, row 1138): not his push.
+    CHECK(GuessDrift(215.0f, 33.0f, 1.343f, 32.0f, 0.0f) == DriftCause::outside);
+    // Dinolfos (row 1131): 70 degrees off its facing, Link ahead: something outside.
+    CHECK(GuessDrift(147.0f, 77.0f, 0.335f, 69.0f, 0.0f) == DriftCause::outside);
+    CHECK(GuessDrift(std::nullopt, std::nullopt, std::nullopt, std::nullopt, 0.0f) == DriftCause::outside);
+    CHECK(std::string(DriftCauseName(DriftCause::link_push)) == "Link's push");
 }
