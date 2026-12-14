@@ -1414,7 +1414,7 @@ TEST_CASE("rando: only the presets this OOTRR can make are offered, a bad one go
 }
 
 TEST_CASE("rando: the kit's own open presets are OOTRR1- strings given to generate (rows 250/255)") {
-    for (const char* p : {"open", "open_fast", "full_open"}) {
+    for (const char* p : {"open", "open_fast", "full_open", "dungeons_hard"}) {
         const std::string s = OwnPresetString(p);
         CHECK(IsSettingsString(s));
         const auto args = GenerateArgs(p, "abc", "seed.ootrr", "");
@@ -1438,6 +1438,9 @@ TEST_CASE("rando: the kit's own open presets are OOTRR1- strings given to genera
     // full_open (owner 11-29): offered as "Full shuffle (all open)", with no zh name of its own (we add none).
     CHECK(FolderFor("abc", "full_open") != FolderFor("abc", "open"));
     CHECK(ManifestText().find("{\"value\": \"full_open\", \"name\": \"Full shuffle (all open)\"}") != std::string::npos);
+    // dungeons_hard (row 498, owner 12-04): offered as "Shuffled dungeons (hard)", no zh name of its own either.
+    CHECK(FolderFor("abc", "dungeons_hard") != FolderFor("abc", "full_open"));
+    CHECK(ManifestText().find("{\"value\": \"dungeons_hard\", \"name\": \"Shuffled dungeons (hard)\"}") != std::string::npos);
 }
 
 TEST_CASE("rando: a kit preset's seed built before 0.12.0 is made again under its string's folder (row 53)") {
