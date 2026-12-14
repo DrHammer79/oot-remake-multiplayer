@@ -98,7 +98,9 @@ public:
     // The next HostStart only (local co-op's game 1, CoopPause's LocalHostStep): its listener on 127.0.0.1 alone, the
     // session of this PC's games. A later Host from the menu in the same run is a usual host again.
     void LoopbackNextHost() { loopback_next_ = true; }
-    int Join(const HosCoopJoinOptions* options);
+    // `asker`: who asked (the player's Join, or auto-rejoin with its reason), said with the relay's answer in the
+    // log, so a report tells the player's own retries from an automatic ask (row 1218).
+    int Join(const HosCoopJoinOptions* options, const std::string& asker = "the menu's Join");
     // A join refused before it starts (CoopPause's Join: an address by a name this PC did not find, looked up off the
     // game's threads): co-op stops and the status says `why` with `problem`, as Join's own refusals do. Always 0.
     int Refuse(const std::string& why, int problem);
@@ -153,6 +155,7 @@ private:
         std::string name, password;
         std::string code, room, relay_host;
         std::uint16_t relay_port = 0;
+        std::string asker;
     };
     bool Busy(const char* what);
     void StopThread();  // with calls_ held: asks the running session to stop; its thread goes to retired_

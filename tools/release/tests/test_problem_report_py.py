@@ -286,6 +286,16 @@ class Masking(unittest.TestCase):
                 ("[hos host] coop: bosses: Gohma: its own move made late was not taken by the game (3: its slot had taken a request this frame)", False),]:
             self.assertEqual(pr.is_problem(line), not routine, line)
 
+    def test_refused_sends_lines_0144(self):
+        head = "[hos host] coop: host: messages the server could not send: "
+        for tail, routine in [
+                ("reliable 0, unreliable 1 (OBJECT_SAMPLE 1); players dropped to rejoin 0", True),
+                ("reliable 0, unreliable 3; players dropped to rejoin 0", True),
+                ("reliable 1, unreliable 0 (FLAGS 1); players dropped to rejoin 0", False),
+                ("reliable 10, unreliable 1 (FLAGS 10, OBJECT_SAMPLE 1); players dropped to rejoin 0", False),
+                ("reliable 0, unreliable 1 (OBJECT_SAMPLE 1); players dropped to rejoin 1", False),]:
+            self.assertEqual(pr.is_problem(head + tail), not routine, tail)
+
     def test_lock_line_one_largest_0141(self):
         mask = pr.Mask()
         with tempfile.TemporaryDirectory() as d:

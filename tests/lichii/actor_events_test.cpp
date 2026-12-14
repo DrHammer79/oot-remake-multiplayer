@@ -449,9 +449,9 @@ TEST_CASE("actor events: freed Life slots at a run's end become empty, gives and
     for (std::uint64_t i = 0; i < 200; ++i) {
         REQUIRE(table.Give(0x9000'0000 + i * 0x40, 1));
     }
-    const std::uint64_t kept = 0x9000'0000 + 123 * 0x40;
+    constexpr std::uint64_t kept = 0x9000'0000 + 123 * 0x40;   // (constexpr: no capture, clang -Wunused-lambda-capture)
     for (std::uint64_t walk = 0; walk < LifeTable::kKeepSweeps + 1; ++walk) {
-        table.Sweep([kept](std::uint64_t c) { return c == kept; });
+        table.Sweep([](std::uint64_t c) { return c == kept; });
     }
     CHECK(table.Live() == 1);
     CHECK(table.Pending(kept) == 1);

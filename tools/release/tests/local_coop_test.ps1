@@ -495,6 +495,12 @@ try {
     Set-KitLocalEnvironment 2 27561 'pw' 0
     Check ($env:LICHII_COOP_VOICE -eq 'off') 'game 2: off even when game 1 was started with ptt'
     $script:KitLocalVoiceAtLoad = $voiceWas
+    # (design-local-coop-music-0144 P1, patch-v4 0064: music only in game 1; games 2..N start with LICHII_COOP_MUSIC=off)
+    $env:LICHII_COOP_MUSIC = 'off'
+    Set-KitLocalEnvironment 1 27561 'pw' 0
+    Check (-not $env:LICHII_COOP_MUSIC) 'game 1: plays the music (no LICHII_COOP_MUSIC, even one left in the environment)'
+    foreach ($pl in 2, 3, 4) { Set-KitLocalEnvironment $pl 27561 'pw' 0; Check ($env:LICHII_COOP_MUSIC -eq 'off') "game ${pl}: music off for the run (sound effects on)" }
+    Check (@($script:KitLocalRunKeys) -contains 'LICHII_COOP_MUSIC') 'LICHII_COOP_MUSIC is a run key: put back after the starts, never left for a split-screen game'
     Set-KitLocalEnvironment 3 27561 'pw' 30
     # (row 301: each game's window shape, Hookshot patch 0047's switches; none given: none set, none left from before)
     Check (-not $env:HOS_ASPECT -and -not $env:HOS_OUTPUT_RES -and -not $env:HOS_WINDOW_SIZE) 'game 3 with no shape: the game''s own picture'
