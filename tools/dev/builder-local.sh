@@ -129,6 +129,9 @@ step() {  # step <platform> <name> <command...>: timed, logged to <W>/steps.tsv
 build_one() {
   local PLATFORM="$1"
   local W="$ROOT/$PLATFORM"
+  # (the variables the workflow puts in GITHUB_ENV reach every later step there: Longshot's scripts read them, e.g.
+  # the packager's compile takes its compiler from LONGSHOT_MINGW and its version text from LONGSHOT_VERSION)
+  export PLATFORM W SQ_VERSION="$VERSION" SQ_RELEASE_URL="$RELEASE_URL" LONGSHOT_VERSION LS_COMMIT
   WS="$W/run-$KEY16"; rm -rf "${WS:?}"; mkdir -p "$WS" "$W/bin" "$W/out-$KEY16"
   local O="$W/out-$KEY16"; rm -rf "${O:?}"; mkdir -p "$O"
   export PATH="$W/bin:$PATH"
@@ -152,7 +155,7 @@ build_one() {
   # The stock release (PIN-v4's bases) and its pack: fetch-base keeps a file whose SHA-256 matches
   step "$PLATFORM" bases python3 -I tools/release/squadala_builder.py fetch-base --pin hookshot/PIN-v4 --platform "$PLATFORM" --out "$W/bases" --all
   local first; first=$(python3 -I tools/release/squadala_builder.py bases --pin hookshot/PIN-v4 --platform "$PLATFORM" | head -1 | cut -d' ' -f4)
-  local STOCK="$W/bases/$first"
+  local STOCK="$W/bases/$first"; export STOCK
   if [ ! -f "$W/stock.pack" ] || [ "$(cat "$W/stock.pin" 2>/dev/null)" != "$pinhash" ]; then
     step "$PLATFORM" stock-pack bash -c 'set -eu
       python3 -I tools/release/squadala_builder.py pack "$1" --out "$2/stock.pack"
@@ -192,14 +195,14 @@ build_one() {
   if [ "$PLATFORM" = windows-x64 ]; then
     step "$PLATFORM" llvm-mingw bash -c 'cd "$1/longshot" && python3 -I scripts/longshot_builder.py llvm-mingw "$1/mingw" | tail -1 > "$1/mingw.path"' _ "$W"
     LONGSHOT_MINGW=$(cat "$W/mingw.path")
-    PROGRAM="$W/bin/longshot-builder.exe"
+    PROGRAM="$W/bin/longshot-builder.exe"; export LONGSHOT_MINGW PROGRAM
     step "$PLATFORM" program bash -c 'set -eu; cd "$1/longshot"
       python3 -I scripts/longshot_builder.py build --target windows --llvm-mingw "$2" --cache "$1/rust" --out "$3" --symbols "$4" ${5:+--jobs "$5"}
       python3 -I scripts/longshot_builder.py check "$3" --target windows' _ "$W" "$LONGSHOT_MINGW" "$PROGRAM" "$O/longshot-builder.exe.debug" "$JOBS"
   else
     step "$PLATFORM" link-tools bash -c 'cd "$1/longshot" && python3 -I scripts/longshot_builder.py link-tools "$1/linktools" > "$1/linktools.txt"' _ "$W"
     LONGSHOT_LLVM=$(sed -n 's/^llvm=//p' "$W/linktools.txt"); LONGSHOT_SYSROOT=$(sed -n 's/^sysroot=//p' "$W/linktools.txt")
-    PROGRAM="$W/bin/longshot-builder"
+    PROGRAM="$W/bin/longshot-builder"; export LONGSHOT_LLVM LONGSHOT_SYSROOT PROGRAM
     step "$PLATFORM" program bash -c 'set -eu; cd "$1/longshot"
       python3 -I scripts/longshot_builder.py build --target linux --linker "$2/bin/clang" --sysroot "$3" --cache "$1/rust" --out "$4" --symbols "$5" ${6:+--jobs "$6"}
       python3 -I scripts/longshot_builder.py check "$4" --target linux' _ "$W" "$LONGSHOT_LLVM" "$LONGSHOT_SYSROOT" "$PROGRAM" "$O/longshot-builder.debug" "$JOBS"
@@ -214,7 +217,7 @@ build_one() {
     step "$PLATFORM" stock-tree "$W/bin/longshot-packager" release unpack "$W/stock.pack" "$W/stock-tree"; fresh_tree=1
   fi
   step "$PLATFORM" tools "$W/bin/longshot-packager" tools install "$W/tools" --lock "$W/longshot/tools.lock" --system "$PLATFORM" --cache "$W/tools-cache" --only $only
-  local TOOLS; TOOLS=$(dirname "$(find "$W/tools" -maxdepth 3 -type d -name "$compiler" | head -1)")
+  local TOOLS; TOOLS=$(dirname "$(find "$W/tools" -maxdepth 3 -type d -name "$compiler" | head -1)"); export TOOLS
   if [ "$fresh_tree" = 1 ]; then
     # (first run of this PIN: the stage tree had no shaders yet; copy them in now, as the workflow does)
     step "$PLATFORM" shaders python3 -I tools/release/squadala_builder.py shaders --from "$W/stock-tree" --to "$W/longshot"
@@ -236,12 +239,17 @@ build_one() {
       --add "longshot-rs/prebuilt/$3/liblongshot_rs.a=$1/rs/liblongshot_rs.a" --tools "$4" --reuse "$1/stock.pack" > "$1/sources.log"
     tail -3 "$1/sources.log"
     "$1/bin/longshot-packager" release attach "$5" "$1/squadala.pack" --out "$6"' _ "$W" "$LONGSHOT_VERSION" "$PLATFORM" "$TOOLS" "$PROGRAM" "$O/$full"
+  export FULL="$O/$full"
 
   step "$PLATFORM" deltas-manifest bash -c 'set -eu
     W="$1" P="$2" V="$3" O="$4" FULL="$5" URL="$6"
-    python3 -I tools/release/squadala_builder.py bases --pin hookshot/PIN-v4 --platform "$P" | while read -r p tag sha file; do
-      python3 -I tools/release/squadala_builder.py delta --base "$W/bases/$file" --full "$FULL" --out "$O/squadala-builder-$V-$P-from-$tag.zst"
-    done
+    # (one delta per base, side by side: each is one single-threaded zstd -19 of several minutes; same command as CI)
+    pids=""
+    while read -r p tag sha file; do
+      python3 -I tools/release/squadala_builder.py delta --base "$W/bases/$file" --full "$FULL" --out "$O/squadala-builder-$V-$P-from-$tag.zst" &
+      pids="$pids $!"
+    done < <(python3 -I tools/release/squadala_builder.py bases --pin hookshot/PIN-v4 --platform "$P")
+    for pid in $pids; do wait "$pid"; done
     python3 -I tools/release/squadala_builder.py manifest --pin hookshot/PIN-v4 --version "$V" --platform "$P" --full "$FULL" \
       --deltas "$O" --release-url "$URL" --out "$O/squadala-builders.json" --squadala-ui "$(python3 -I tools/squadala_ui_mod.py --stamp)"' \
     _ "$W" "$PLATFORM" "$VERSION" "$O" "$O/$full" "$RELEASE_URL"
