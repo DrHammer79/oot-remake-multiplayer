@@ -4,6 +4,8 @@
 
 #include "coop_teleport.h"
 
+#include "coop/protocol/scene_place.hpp"
+
 #include <cmath>
 #include <utility>
 
@@ -489,8 +491,10 @@ std::optional<EntranceRespawn> PlanEntranceRespawn(const Local& local) {
     return r;
 }
 
-Trip::Actions Trip::Start(std::uint8_t number, std::string name, const Local& local, std::uint64_t now_us) {
+Trip::Actions Trip::Start(std::uint8_t number, std::string name, const Local& local, std::uint64_t now_us,
+                          bool same_scene_only) {
     Actions a;
+    same_only_ = same_scene_only;
     if (requested_) {
         a.cancel_scene = true;  // the old one's scene change is no longer wanted
         a.restore_start = !loaded_;
@@ -541,6 +545,11 @@ Trip::Actions Trip::Accepted(std::uint8_t number, const coop::protocol::JoinTarg
     phase_ = Phase::idle;
     if (!local.scene || !local.position || local.event || local.fighting) {
         a.lines.push_back("teleport: stopped: your game got busy (a load, a cutscene or a fight)");
+        return a;
+    }
+    if (same_only_ && !same) {
+        // design-unstuck-row-0143 phase 2: the fall loop's Beside never loads; the asker falls back to its own target
+        a.lines.push_back("teleport: " + name_ + " is in " + target.scene + " now: not moved there");
         return a;
     }
     const auto theirs = AgeOfScene(target.scene);
@@ -968,6 +977,10 @@ std::optional<int> FallLoop::Add(std::optional<std::int32_t> main_verb, const st
         scene_ = *scene;
         times_.clear();
         in_fall_ = false;
+        due_us_ = 0;
+    }
+    if (due_us_ != 0 && now_us - due_us_ >= kWindowUs) {
+        due_us_ = 0;  // held off for a whole window: given up (the edges in the window still count)
     }
     const bool falling = main_verb && *main_verb == kPreAbyss;
     const bool edge = falling && !in_fall_;
@@ -982,7 +995,97 @@ std::optional<int> FallLoop::Add(std::optional<std::int32_t> main_verb, const st
         return std::nullopt;
     }
     times_.push_back(now_us);
+    if (static_cast<int>(times_.size()) >= kFalls && due_us_ == 0) {
+        due_us_ = now_us;
+    }
     return static_cast<int>(times_.size());
+}
+
+std::optional<FallOther> NearestPartner(const Local& local, std::span<const FallOther> others, std::uint8_t self) {
+    if (!local.scene || !local.position) {
+        return std::nullopt;
+    }
+    std::optional<FallOther> best;
+    float best_d = 0.0f;
+    for (const auto& o : others) {
+        if (o.number == 0 || o.number == self || !o.scene || !o.place ||
+            !coop::protocol::same_place(*o.scene, *local.scene)) {
+            continue;
+        }
+        const float dx = o.place->x - local.position->x;
+        const float dy = o.place->y - local.position->y;
+        const float dz = o.place->z - local.position->z;
+        const float d = dx * dx + dy * dy + dz * dz;
+        if (!best || d < best_d) {
+            best = o;
+            best_d = d;
+        }
+    }
+    return best;
+}
+
+bool FallHeld(const UnstuckIn& in) {
+    UnstuckIn free = in;
+    free.last_move_us = 0;  // the fall loop ignores the cooldown
+    const auto plan = PlanUnstuck(free);
+    const auto* no = std::get_if<UnstuckNo>(&plan);
+    if (no == nullptr) {
+        return false;
+    }
+    switch (*no) {
+    case UnstuckNo::loading:
+    case UnstuckNo::event:
+    case UnstuckNo::round:
+    case UnstuckNo::pvp_hit:
+    case UnstuckNo::down:
+    case UnstuckNo::carried:
+    case UnstuckNo::carrying:
+    case UnstuckNo::not_ground:
+        return true;
+    case UnstuckNo::cooldown:
+    case UnstuckNo::boss_fight:
+    case UnstuckNo::no_entrance:
+        return false;  // a target refusal: the partner may still be asked, the target says it
+    }
+    return true;
+}
+
+std::string FallDoneLine(const UnstuckPlan& plan) {
+    if (plan.kind == UnstuckPlan::Kind::fight_arrival) {
+        return "unstuck: you kept falling: at your spot in the boss room";
+    }
+    return "unstuck: you kept falling: at the entrance";
+}
+
+FallRescue::Step FallRescue::Tick(bool due, bool held, const std::optional<FallOther>& partner,
+                                  std::optional<bool> moved, std::uint64_t now_us) {
+    Step s;
+    if (asking_) {
+        if (moved) {
+            asking_ = false;
+            s.kind = *moved ? Kind::beside : Kind::to_target;
+            if (*moved) s.partner = asked_;
+            return s;
+        }
+        if (now_us - asked_us_ >= kAnswerUs) {
+            asking_ = false;
+            s.kind = Kind::to_target;  // no answer in time (or another asker took the result slot)
+        }
+        return s;
+    }
+    if (!due || held) {
+        return s;
+    }
+    if (partner) {
+        asking_ = true;
+        asked_us_ = now_us;
+        asked_ = *partner;
+        s.kind = Kind::ask;
+        s.partner = partner;
+        return s;
+    }
+    s.kind = Kind::to_target;
+    return s;
 }
 
 } // namespace CoopTeleport
