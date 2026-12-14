@@ -2496,25 +2496,27 @@ inline GuardWord ArmGuardWord(const GuardWord& found, std::uint32_t type) {
     return {type, static_cast<std::uint8_t>(found.flags | kDefenderWordBit)};
 }
 
-// One Life's words while we hold them: what we found (put back on release) and the Life they belong to.
+// One Life's words while we hold them: what we found (put back on release) and the Life they belong to. Only the type
+// and the defender bit are ours: the flag byte's other bits stay the game's (read each step, never pinned or put back).
 class HeldWord {
 public:
     bool Held() const { return life_ != 0; }
     std::uint64_t Life() const { return life_; }
     const GuardWord& Saved() const { return saved_; }
-    // Hold `life`'s words (what was found is saved the first time only); the words to write.
+    // Hold `life`'s words (what was found is saved the first time only); the words to write over `found`.
     GuardWord Hold(std::uint64_t life, const GuardWord& found, std::uint32_t type) {
         if (life_ != life) {
             life_ = life;
             saved_ = found;
         }
-        return ArmGuardWord(saved_, type);
+        return ArmGuardWord(found, type);
     }
-    // Let go: the saved words to put back, once; nothing when not held.
-    std::optional<GuardWord> Release() {
+    // Let go: the saved type and defender bit to put back over `found`, once; nothing when not held.
+    std::optional<GuardWord> Release(const GuardWord& found) {
         if (life_ == 0) return std::nullopt;
         life_ = 0;
-        return saved_;
+        return GuardWord{saved_.type, static_cast<std::uint8_t>((found.flags & ~kDefenderWordBit) |
+                                                                (saved_.flags & kDefenderWordBit))};
     }
     // The Life is gone (a remade body, a new scene): nothing to put back.
     void Drop() { life_ = 0; }
@@ -2545,7 +2547,7 @@ public:
         if (life == 0) return {};
         if (held_.Held() && held_.Life() != life) held_.Drop();  // our Link's Life was remade: nothing to put back
         if (held_.Held()) {
-            if (const auto saved = held_.Release()) return {WordStep::restore, *saved, seq_};
+            if (const auto saved = held_.Release(found)) return {WordStep::restore, *saved, seq_};
         }
         const std::uint64_t armed = armed_.exchange(0, std::memory_order_relaxed);
         if (armed == 0) return {};
@@ -2579,7 +2581,7 @@ public:
             if (fresh) return {WordStep::write, words, 0};
             return found != words ? WordAction{WordStep::keep, words, 0} : WordAction{};
         }
-        if (const auto saved = h.Release()) return {WordStep::restore, *saved, 0};
+        if (const auto saved = h.Release(found)) return {WordStep::restore, *saved, 0};
         return {};
     }
     bool AnyHeld() const {
