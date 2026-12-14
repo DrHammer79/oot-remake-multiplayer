@@ -247,6 +247,42 @@ void Run::Mirror(const RunInfo& in, std::uint64_t now) {
     left_ms_ = in.state_left_ms;
     state_at_ = now;
     clock_at_ = now;
+    heard_at_ = now;
+    dirty_ = false;
+}
+
+bool Run::TakeOver(std::uint64_t now) {
+    if (owner_ || info_.state == RunState::idle) return false;
+    const RunInfo at = Now(now);
+    const std::uint32_t in = InState(now);
+    const std::uint32_t left = in >= left_ms_ ? 0 : left_ms_ - in;   // (the state's time left, as run on)
+    info_ = at;
+    // The owner's Tick counts from the state's start: that start put back so the time left stays.
+    const std::uint32_t full = info_.state == RunState::gather      ? kGatherMaxMs
+                               : info_.state == RunState::countdown ? kCountdownMs
+                               : info_.state == RunState::over      ? kOverMs
+                                                                    : 0;
+    const std::uint32_t gone = full > left ? full - left : 0;
+    state_at_ = now >= gone ? now - gone : 0;
+    left_ms_ = full;
+    clock_at_ = now;   // (elapsed_ms holds the clock as run on to now)
+    owner_ = true;
+    dirty_ = true;
+    ever_sent_ = true;
+    sent_at_ = 0;
+    return true;
+}
+
+bool Run::HostLost(std::uint64_t now) const {
+    return !owner_ && info_.state != RunState::idle && now >= heard_at_ && now - heard_at_ >= kNoHostMs;
+}
+
+void Run::Drop(std::uint64_t now) {
+    if (info_.state == RunState::idle) return;
+    owner_ = true;
+    info_ = Now(now);
+    if (info_.state != RunState::leaving) Enter(RunState::leaving, now);
+    ever_sent_ = false;   // (a guest's own end: nothing to clear on the wire)
     dirty_ = false;
 }
 
@@ -286,6 +322,12 @@ void SetReviveAll(bool on) { g_revive_all.store(on, std::memory_order_relaxed); 
 bool ReviveAll() { return g_revive_all.load(std::memory_order_relaxed); }
 void NoteAllDown() { g_all_down.store(true, std::memory_order_relaxed); }
 bool TakeAllDown() { return g_all_down.exchange(false, std::memory_order_relaxed); }
+
+namespace {
+std::atomic<bool> g_flags_local{false};
+}  // namespace
+void SetFlagsLocal(bool on) { g_flags_local.store(on, std::memory_order_relaxed); }
+bool FlagsLocal() { return g_flags_local.load(std::memory_order_relaxed); }
 
 InRun Interplay(Mode m, bool run_on, bool session) {
     if (!run_on) return InRun::unchanged;

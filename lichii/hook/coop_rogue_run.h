@@ -36,6 +36,7 @@ inline constexpr std::uint8_t kPhases = 4;
 inline constexpr std::uint32_t kGatherMaxMs = 90000;   // the gather starts the countdown after this, one player in
 inline constexpr std::uint32_t kCountdownMs = 5000;
 inline constexpr std::uint32_t kOverMs = 3000;
+inline constexpr std::uint32_t kNoHostMs = 10000;      // P1d: a guest with no host trial_run this long: its run ends
 inline constexpr std::uint32_t kSendEveryMs = 1000;    // trial_run again every 1 s in waves
 inline constexpr std::uint32_t kSendGapMs = 250;       // MOD_DATA: one send per 250 ms (docs/protocol.md)
 
@@ -122,6 +123,13 @@ public:
 
     // ---- a mirror (guest): the host's trial_run as received at "now" (idle clears) ----
     void Mirror(const RunInfo& in, std::uint64_t now);
+    // P1d, host migration (design 4.3): the new host's mirror becomes the owner, same run id, seed, wave and clock
+    // (as run on to "now"); its trial_run goes out at once. False when idle or already the owner.
+    bool TakeOver(std::uint64_t now);
+    // P1d: a guest that heard no host value for kNoHostMs ends its run as a disconnect (the module: Drop + home).
+    bool HostLost(std::uint64_t now) const;
+    // A guest's own end (the host gone, our connection gone, a quit by hand): leaving, ours from here.
+    void Drop(std::uint64_t now);
 
     // ---- trial_run's send rule (owner): on a state/wave change (one send per 250 ms), else every 1 s in waves;
     // the idle value (cleared) once after a run. ----
@@ -140,6 +148,7 @@ private:
     bool dirty_ = false;
     bool ever_sent_ = false;
     std::uint64_t sent_at_ = 0;
+    std::uint64_t heard_at_ = 0;   // a mirror: the last host value (Mirror)
 };
 
 // Why a run cannot start now ("" = it can): design 4.4's refusals, in this order.
@@ -192,5 +201,10 @@ bool ReviveAll();
 // Nobody is standing in the run (coop_dbno_game.cpp, from the DBNO machine): the owner's Run::AllDown. Taken once.
 void NoteAllDown();
 bool TakeAllDown();
+
+// design-rogue-core P1d: flags stay local (FlagWatcher::set_run, read by the hook each frame): set by the module from
+// before a run's trip to the title until the story save's load is over.
+void SetFlagsLocal(bool on);
+bool FlagsLocal();
 
 }  // namespace CoopRogue
