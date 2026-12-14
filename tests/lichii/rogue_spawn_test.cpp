@@ -311,7 +311,7 @@ TEST_CASE("rogue field F0: field scenes, the hour, the centre and ring lines") {
     CHECK(rs::RingLine(r) == "rogue: ring fill asked 4 made 3 waited 9");
 }
 
-TEST_CASE("rogue field F0: 48 live in a field scene (F1's top N), 32 elsewhere; each pulse's ring fill taken once") {
+TEST_CASE("rogue field F0: 48 live in a field scene (F1's top N), 32 elsewhere, each pulse's ring fill taken once") {
     const auto& stal = Kind("Stalchild");
     const std::vector<Player> players{At(0, 0)};
     const auto spots = Ring(15, 40);
