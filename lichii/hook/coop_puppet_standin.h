@@ -4,9 +4,9 @@
 // same slot, create and take as any copy and then writes only its place, its turn and its shown/hidden park
 // (Director::StandInFrame); every other per-copy feature skips it by IsStandIn.
 //
-// Header only, standard C++ (tests/lichii/puppet_standin_test.cpp). Phase 0: the order (Decide) is whole, but only the
-// test switch LICHII_COOP_STANDIN reaches it (In::rules false): 1 = a stand-in for everyone, pack or not; 0 or unset =
-// never (today). Phase 1 turns In::rules on.
+// Header only, standard C++ (tests/lichii/puppet_standin_test.cpp). Phase 1 (on by default): the players' Director hands
+// Decide the pack facts (rule (a)) and the chain's last-name refusals and timeouts (rule (b)). The test switch
+// LICHII_COOP_STANDIN: 1 = a stand-in for everyone, pack or not; 0 = never (names only, as before); unset = the rules.
 #pragma once
 
 #include <array>
@@ -29,6 +29,25 @@ inline bool IsStandIn(std::string_view name) { return name == kChild || name == 
 inline bool IsAdult(std::string_view name) { return name == kAdult; }
 // The plain pack puppet of that age (the last name of today's chain, rule (b)).
 inline std::string PlainFor(bool adult) { return adult ? "CoopPuppet_Adult" : "CoopPuppet_Child"; }
+
+// Rule (b): 'actor' is the LAST name of today's chain for an age (nothing falls back from it by refusals): the plain
+// puppet CoopPuppet_<Age> or its quiet copy CoopPuppet_<Age>Quiet, or Link's real Player CoopNative_<Age> (which keeps
+// retrying), each also as its _NoLift / _Carry / _Pvp twin. Its age, or none for every other name (a colour, _Green, a
+// character, a character's real Player: those fall back first, exactly as before). 'timeouts': CoopNative_<Age> falls
+// back to the puppet after its own timeouts (kNativeTimeouts), so for timeouts only the puppet names are last.
+inline std::optional<bool> LastNameAge(std::string_view actor, bool timeouts = false) {
+    for (const std::string_view tail : {std::string_view("_Pvp"), std::string_view("_NoLift"), std::string_view("_Carry")}) {
+        if (actor.size() > tail.size() && actor.substr(actor.size() - tail.size()) == tail) {
+            actor.remove_suffix(tail.size());
+        }
+    }
+    for (const bool adult : {false, true}) {
+        const std::string plain = PlainFor(adult);
+        if (actor == plain || actor == plain + "Quiet") return adult;
+        if (!timeouts && actor == (adult ? "CoopNative_Adult" : "CoopNative_Child")) return adult;
+    }
+    return std::nullopt;
+}
 
 // What shows a remote player in this game, in the order Decide asks for them (section 4.4).
 enum class Body : std::uint8_t { native, puppet, standin, name_only };
@@ -133,7 +152,19 @@ struct Age {
     bool plain_taken = false;   // a pack body of this age was taken (IsPackBodyOf)
     int refused = 0;            // stand-in refusals in a row (a create that answered zeroes it)
     int timeouts = 0;           // stand-in timeouts in a row (a spawn zeroes it)
+    // Rule (b), phase 1: the player's refused streak at the latest refusal of this age's LAST name (LastNameAge), and
+    // that last name's create timeouts in a row. Kept once they open rung 3 (Opened): the decision stands this run.
+    int last_streak = 0;
+    int last_timeouts = 0;
     bool Ended() const { return refused >= kStandInRefused || timeouts >= kStandInTimeouts; }
+    bool Opened() const { return last_streak >= kPlainRefused || last_timeouts >= kPlainTimeouts; }
+    // A refusal of the last name with the player's streak (not zeroed by today's fallbacks) after it.
+    void LastRefused(int streak) {
+        if (!Opened()) last_streak = streak;
+    }
+    void LastTimedOut() {
+        if (!Opened()) ++last_timeouts;
+    }
 };
 
 // The visible bits of actor+0x4ac (ExecuteModelSetVisible's 0x800000 with the shown bit 0x10000: coop_puppet.h).

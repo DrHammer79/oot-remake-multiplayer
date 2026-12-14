@@ -1147,6 +1147,37 @@ Issue 250, (2). Each player can wear a character model mod (a "playable <charact
 - **A pick per age (opt-in, `lichii/hook/coop_char_ages.h`).** The mod stores one number (`CharacterMenu_SelectedCharacter`) and builds the player's model from it when the game makes the player. The player is a resident actor: the game makes it at a save load, at an age change and in the mod's swap, not at a plain area load of the same age (lane run 2026-11-23: after a title load the number was 2 through two same-age loads and Link stayed Link until the first age change). With "Character by age" on, the hook keeps a child's pick and an adult's pick of its own (`coop-character-ages.txt`) and writes the pick of the age Link is (`Sequence_IsChildhood`) into that number at both moments. Each frame it writes it through the game's setter (queued), which is in time for an age change. At a save load that is too late (the save's own number is in when the player is made), so at patch 0024's wrap 6 (`HOS_COOP_WRAP_SAVE_LOADED`, the game's thread, the save in and the player not made yet) it writes the number straight into the Int's live value (`GameFlags::set_int_now`, then the same value queued for the applier's saved copy) and holds it for up to 20 s: after each pass of the game's flag applier (wrap 1, phase 1) a value the game put back is written again (`LoadHold`), until the mod's page or swap runs, a pick changes, or the pick wanted for Link's age now is another (`LoadHold::Follow`, checked at each applier pass on the game's thread and each frame: the Master Sword or the Door of Time soon after an adult load must not get the adult's pick put back while the game makes the child, and a pick made on the mod's page must not get the held pick written over it). The log says each step: `save load (child): the save's pick 0, wanted 2: written in place; read back 2`, the first value the game put back in each hold, the hold's summary (applier passes, values the game put back, what ended it), and `our Link made (...): the mod's pick N at its first frame seen` for each new Link. Other players see the pick on the puppet as any pick (the puppet reads the same number). While the mod's page is open or its swap runs, a changed number is the player's pick for the current age and is stored, not written. A pick whose model is not installed is shown as Link and kept. The Settings rows list `characters.json` rows with `picker: true` whose model is installed (`ParseCharacters`, `Pickable`). Checked in game: an age change shows the age's pick in its first picture. Played (2026-11-23, two games): the save-load write on a title load, a System Load and Try Again; the new Link had the pick of its age, so the player is made after wrap 6 and the value holds until then. Not played: a guest's load of the host's save.
 - **Needs the mod's code in the game.** The kit's Longshot leaves `exefs` patches out; Longshot takes them at build time since its #134 (merged after v3.0.0). Until the pin is past it, the mod's picker shows and a pick does nothing.
 
+## No pack: the stand-in
+
+(design-no-pack-visible-players-0143; phase 1, on by default.) When this game cannot make another player's pack body,
+it shows them as the game's own pause-menu Link, `PouchPlayer_Child` / `PouchPlayer_Adult` (the stand-in): a row in
+every player's ActorInfo, no pack needed, with no life, sensors, perception or collision. The Director makes it through
+the same slot, create and take as any copy and then writes only its place, its turn and its hide park
+(`Director::StandInFrame`); every other per-copy feature (gear, pose, animation, sound, effects, lift, carry, PvP,
+dressing) skips it by `CoopStandIn::IsStandIn`. The order per remote player (`CoopStandIn::Decide`,
+`lichii/hook/coop_puppet_standin.h`): 1 the real Player, 2 the pack puppet (both exactly as before), 3 the stand-in,
+4 the name tag only.
+
+- Rule (a): no puppet pack known at start (`CoopPuppetConfig::HasPack()` false or `CoopPackDir::PackMissingWhy()` not
+  empty, handed over by `Director::SetStandInPack`): the stand-in from the first create, both ages.
+- Rule (b): no pack body of that age (`CoopPuppet_<Age>*`, `CoopNative_<Age>*`) was ever taken in this run and the
+  game refuses the LAST name of today's chain (`CoopPuppet_<Age>`, its quiet copy, `CoopNative_<Age>`, or their
+  _NoLift / _Carry / _Pvp twins: `CoopStandIn::LastNameAge`) while that player's refused streak (the colour,
+  _Green and character refusals before it included) is at least 6, or that last puppet name timed out twice. About 17 s
+  with no fallbacks before it, about 34 s for the usual colour -> _Green -> plain chain. Once a pack body of an age is
+  taken, rung 3 is closed for that age in this run.
+- Rung 4: the stand-in of an age refused 6 times in a row or timed out twice: that age is never asked again in this
+  run; the player shows by name tag and fairy (NoCopyMask).
+- Log, one line per change per player: `coop: puppet: P<n>: body <old> -> <new> (<actor>): <why>`.
+- Chat (Longshot module, `CoopPackNotice`), once per run: when the first stand-in is made, "No puppet pack: other
+  players show as a plain Link, without their look, items or moves. Close the game and run Start Squadala.bat again."
+  (Linux: start-squadala.sh); only after rung 4, the older "names only" line. Solo: nothing is made or said.
+- Test switch `LICHII_COOP_STANDIN`: `1` = a stand-in for everyone, pack or not (the phase 0 probe, with its meter line
+  `coop: puppet: standin: ...` every 10 s); `0` = never (names only, as before 0.14.4); unset = the rules above.
+- The name tag, its marker and the minimap dot are drawn from the player's network place (`coop_hook.cpp`,
+  `coop::overlay::collect`), never from the slot's actor: a stand-in changes none of them.
+- Not done yet (phase 2): a reason (b) decision is not asked again at a scene change; the "pack is ready" line.
+
 ## Not done
 
 1. The local player's current AS command name and frame, for the sampler. 0x3abebc0 reads a frame; the name was not found.
