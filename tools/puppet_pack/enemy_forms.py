@@ -124,12 +124,36 @@ KINDS = (
     ("Enemy_Keese_Fire", "CoopForm_Keese_Fire", (("Walk", 1, False), ("BasicAttack", 112, False))),
     ("Enemy_Keese_Ice", "CoopForm_Keese_Ice", (("Walk", 1, False), ("BasicAttack", 112, False))),
     ("Enemy_Guay", "CoopForm_Guay", (("Walk", 1, False), ("BasicAttack", 112, False))),
+    # design-form-kinds-families-0143 phase 2 (appendix B): the floaters. Each asks its own Walk (its module keeps it
+    # at its floating height: ExecuteFloatingMovement, ExecuteFloatingUpAndDown, ExecuteEnemyBiriMove). Bubbles: the
+    # attack (Red: JumpAttack, the only one its AI asks) and ZR Dash:Patrol. Poe: A Transform (its fade), never Vanish
+    # 101 (reaches OneShotDeathRequestDeath: FORM_FATAL_NODES). Biri: A Jump; its rest Wait is root-only
+    # (REST_ROOT_ONLY).
+    ("Enemy_Bubble_Blue", "CoopForm_Bubble_Blue",
+     (("Walk", 1, False), ("BasicAttack", 112, False), ("Dash:Patrol", 169, False))),
+    ("Enemy_Bubble_White", "CoopForm_Bubble_White",
+     (("Walk", 1, False), ("BasicAttack", 112, False), ("Dash:Patrol", 169, False))),
+    ("Enemy_Bubble_Red", "CoopForm_Bubble_Red",
+     (("Walk", 1, False), ("JumpAttack", 114, False), ("Dash:Patrol", 169, False))),
+    ("Enemy_Poe", "CoopForm_Poe", (("Walk", 1, False), ("BasicAttack", 112, False), ("Transform", 100, False))),
+    ("Enemy_Biri", "CoopForm_Biri", (("Walk", 1, False), ("BasicAttack", 112, False), ("Jump", 13, False))),
 )
 # (the enemy's actor, the form's actor). The hook (coop_enemy_forms.h kForms) makes these same ones.
 FORMS = tuple((enemy, actor) for enemy, actor, _ in KINDS)
 MOVES = {actor: moves for _, actor, moves in KINDS}
 # Asked of every kind: Wait when the stick is let go (coop_enemy_forms.h verb::kWait, Move's default).
 COMMON_MOVES = (("Wait", 40, False),)
+# design-form-kinds-families-0143 R1 (F3): kinds whose rest move Wait is in their action root but asked by none of their
+# AI (the dump romfs, 2026-12-13: Biri; Leever and Big Leever with phase 3). check_form takes their Wait as root_only;
+# the hook still asks Wait 40 at rest for every kind (coop_enemy_forms.h verb::kWait).
+REST_ROOT_ONLY = ("CoopForm_Biri",)
+
+
+def common_moves(name):
+    """COMMON_MOVES of form `name`: its Wait root_only when it is in REST_ROOT_ONLY."""
+    if name in REST_ROOT_ONLY:
+        return tuple((c, v, True) for c, v, _ in COMMON_MOVES)
+    return COMMON_MOVES
 # AI node types a form's kept AI must not hold (forms-kinds-p7, review-a105-6): a node starting an event (the
 # mid-bosses' brain roots: BossCommon.StartEvent.module) or writing the save's GameData (the Gerudo Thief's
 # InterruptDie: OneShotSetNonStructGameDataBool, its "defeated" record). A form is the player, made by the game
@@ -1120,7 +1144,7 @@ def check_form(members, source, name, ai_global, flatten, ref_to_member):
     unknown = sorted(reactions - set(INTERRUPT_VERBS))
     if unknown:  # (a reaction the hook would refuse: not in its kInterruptVerbs)
         raise FormError(f"{source}'s action roots play a reaction the hook does not know: {', '.join(unknown)}")
-    every = tuple(moves) + COMMON_MOVES
+    every = tuple(moves) + common_moves(name)  # (R1: REST_ROOT_ONLY)
     # (each command by its FULL name: a variation `Verb:Name` is its own command of the root, design-form-actions-all
     # F3; the game runs it when the request's plug names it)
     missing = [c for c, _, _ in every if c not in commands]

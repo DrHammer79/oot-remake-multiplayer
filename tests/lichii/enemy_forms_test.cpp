@@ -1092,8 +1092,8 @@ TEST_CASE("enemy forms kinds P5: each new kind maps only moves its own AI asks (
         CHECK(kKinds[i].places);
         CHECK(kKinds[i].camera_radius_m > 0);
     }
-    for (const char* out : {"CoopForm_Stalfos_Weak", "CoopForm_Stalchild_Big", "CoopForm_Leever", "CoopForm_Leever_Big",
-                            "CoopForm_Poe", "CoopForm_Biri"}) {
+    // (Poe, Biri: rows since design-form-kinds-families-0143 phase 2)
+    for (const char* out : {"CoopForm_Stalfos_Weak", "CoopForm_Stalchild_Big", "CoopForm_Leever", "CoopForm_Leever_Big"}) {
         CAPTURE(out);
         CHECK(KindOf(out) == nullptr);
     }
@@ -1139,7 +1139,7 @@ TEST_CASE("enemy forms kinds P6: each new kind maps only moves its own AI asks (
 }
 
 TEST_CASE("enemy forms kinds P7: Big Octo maps only moves its own AI asks (coop_enemy_forms_kinds.h top)") {
-    CHECK(kKinds.size() == 24);  // (design-form-kinds-families-0143 phase 1 adds 4 rows after them)
+    CHECK(kKinds.size() == 29);  // (design-form-kinds-families-0143 phases 1 and 2 add 4 + 5 rows after them)
     const Kind& octo = Row("CoopForm_MiddleBoss_BigOcto");
     CHECK(octo.walk == verb::kWalk);
     CHECK(octo.run == 0);  // no Run asked: the stick walks
@@ -1155,7 +1155,7 @@ TEST_CASE("enemy forms kinds P7: Big Octo maps only moves its own AI asks (coop_
     // the top of coop_enemy_forms_kinds.h.
     for (const char* out : {"CoopForm_MiddleBoss_IronKnuckle_Nabooru", "CoopForm_MiddleBoss_GerudoThief",
                             "CoopForm_Leever_Big", "CoopForm_MiddleBoss_DarkLink", "CoopForm_MiddleBoss_FlareDancer",
-                            "CoopForm_MiddleBoss_Poe_Meg", "CoopForm_Poe", "CoopForm_Stinger"}) {
+                            "CoopForm_MiddleBoss_Poe_Meg", "CoopForm_Stinger"}) {  // (Poe: phase 2's row)
         // (Keese: a row since design-form-kinds-families-0143 phase 1)
         CAPTURE(out);
         CHECK(KindOf(out) == nullptr);
@@ -1164,7 +1164,7 @@ TEST_CASE("enemy forms kinds P7: Big Octo maps only moves its own AI asks (coop_
 
 TEST_CASE("enemy forms kinds families P1: the flyers ask their own Walk, swoop and Wait, nothing else") {
     // design-form-kinds-families-0143 phase 1 (appendix A): rows 20-23, after the 20 shipped ones (unchanged).
-    REQUIRE(kKinds.size() == 24);
+    REQUIRE(kKinds.size() == 29);
     CHECK(kKinds[19].actor == "CoopForm_MiddleBoss_BigOcto");
     const char* const flyers[] = {"CoopForm_Keese", "CoopForm_Keese_Fire", "CoopForm_Keese_Ice", "CoopForm_Guay"};
     for (std::size_t i = 0; i < 4; ++i) {
@@ -1207,6 +1207,70 @@ TEST_CASE("enemy forms kinds families P1: the flyers ask their own Walk, swoop a
         CAPTURE(kKinds[i].actor);
         CHECK_FALSE(kKinds[i].air);  // (the shipped rows: no air line)
     }
+}
+
+TEST_CASE("enemy forms kinds families P2: the floaters ask their own Walk, attack and A / ZR move, nothing else") {
+    // design-form-kinds-families-0143 phase 2 (appendix B): rows 24-28, after the flyers (unchanged).
+    REQUIRE(kKinds.size() == 29);
+    CHECK(kKinds[23].actor == "CoopForm_Guay");
+    const char* const floaters[] = {"CoopForm_Bubble_Blue", "CoopForm_Bubble_White", "CoopForm_Bubble_Red",
+                                    "CoopForm_Poe", "CoopForm_Biri"};
+    for (std::size_t i = 0; i < 5; ++i) {
+        const Kind& k = kKinds[24 + i];
+        CAPTURE(k.actor);
+        CHECK(k.actor == floaters[i]);
+        CHECK(k.enemy == "Enemy_" + std::string(k.actor.substr(std::string_view("CoopForm_").size())));
+        CHECK_FALSE(k.air);  // (the "form air:" line is the flyers' N1 check)
+        CHECK(k.walk == verb::kWalk);
+        CHECK(k.run == 0);
+        CHECK(k.attack2.Empty());
+        CHECK(k.jump_free.Empty());
+        CHECK_FALSE(k.Hides());
+        CHECK(k.evade.Empty());
+        CHECK(k.PoseCount() == 0);
+        CHECK(k.places);
+        CHECK(k.appear == 0);  // (the Appear ask of new rows is design-form-swap-effect's)
+        CHECK_FALSE(k.drowns);  // (no InterruptDrown in their roots)
+        CHECK_FALSE(k.hop);
+        CHECK_FALSE(k.head_off);
+        CHECK(k.age == Age::any);
+        CHECK(AgeFits(k, false));
+        CHECK(KindOf(k.actor) == &k);
+        // Never Vanish 101 (the Poe's reaches OneShotDeathRequestDeath), Fly 7 or a root-only ask.
+        for (const Ask& a : {k.attack, k.attack2, k.special, k.jump, k.jump_free}) {
+            CHECK(a.verb != 101);
+            CHECK(a.verb != 7);
+            CHECK_FALSE(a.root_only);
+            CHECK_FALSE(a.needs_target);
+        }
+    }
+    const Ask dash{.verb = 169, .variant = "Patrol"};
+    CHECK(Row("CoopForm_Bubble_Blue").attack == Ask{.verb = verb::kBasicAttack});
+    CHECK(Row("CoopForm_Bubble_White").attack == Ask{.verb = verb::kBasicAttack});
+    CHECK(Row("CoopForm_Bubble_Red").attack == Ask{.verb = 114});  // JumpAttack: the only attack its AI asks
+    for (const char* bubble : {"CoopForm_Bubble_Blue", "CoopForm_Bubble_White", "CoopForm_Bubble_Red"}) {
+        CAPTURE(bubble);
+        CHECK(Row(bubble).special == dash);
+    }
+    for (const char* bubble : {"CoopForm_Bubble_Blue", "CoopForm_Bubble_White"}) {
+        CAPTURE(bubble);
+        CHECK(Row(bubble).jump.Empty());  // (no jump among their asks)
+        CHECK(Row(bubble).a_frames == 0);
+    }
+    CHECK(Row("CoopForm_Bubble_Red").jump == Ask{.verb = 114});  // (owner 12-09: a jump attack is on A too)
+    const Kind& poe = Row("CoopForm_Poe");
+    CHECK(poe.attack == Ask{.verb = verb::kBasicAttack});
+    CHECK(poe.jump == Ask{.verb = 100});  // Transform: its fade
+    CHECK(poe.special.Empty());
+    const Kind& biri = Row("CoopForm_Biri");
+    CHECK(biri.attack == Ask{.verb = verb::kBasicAttack});
+    CHECK(biri.jump == Ask{.verb = 13});
+    CHECK(biri.special.Empty());
+    CHECK(Row("CoopForm_Bubble_Blue").camera_radius_m == 1.4f);
+    CHECK(Row("CoopForm_Bubble_White").camera_radius_m == 1.4f);
+    CHECK(Row("CoopForm_Bubble_Red").camera_radius_m == 1.5f);
+    CHECK(poe.camera_radius_m == 1.8f);
+    CHECK(biri.camera_radius_m == 1.4f);
 }
 
 TEST_CASE("enemy forms P2: a do-action prompt ends the form only with A") {
@@ -2841,7 +2905,7 @@ TEST_CASE("enemy forms actions P1: a variation is asked by plug: has-plug 1 and 
             }
         }
     }
-    CHECK(kVariants.count == 8);  // Chance, Left, Right, ToBehind, Fast, Appear, Paralysis, Bend
+    CHECK(kVariants.count == 9);  // Chance, Left, Right, ToBehind, Fast, Appear, Paralysis, Bend, Patrol (Bubbles' Dash)
     CHECK_FALSE(VariantIndex(""));
     CHECK_FALSE(VariantIndex("Ice"));
     const auto pool = CoopEnemyFormsGame::VariantPoolBytes();

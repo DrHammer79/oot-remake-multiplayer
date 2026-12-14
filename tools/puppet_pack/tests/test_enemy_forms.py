@@ -552,12 +552,55 @@ class CheckFormTest(unittest.TestCase):
 
     def test_the_flyers_ask_walk_and_the_swoop_only(self):
         # design-form-kinds-families-0143 phase 1 (appendix A): the four flyers, after the 20 shipped rows.
-        self.assertEqual([a for _, a in enemy_forms.FORMS[20:]],
+        self.assertEqual([a for _, a in enemy_forms.FORMS[20:24]],
                          ["CoopForm_Keese", "CoopForm_Keese_Fire", "CoopForm_Keese_Ice", "CoopForm_Guay"])
-        for _, actor in enemy_forms.FORMS[20:]:
+        for _, actor in enemy_forms.FORMS[20:24]:
             self.assertEqual(enemy_forms.MOVES[actor], (("Walk", 1, False), ("BasicAttack", 112, False)))
         self.assertEqual(enemy_forms.COMMON_MOVES, (("Wait", 40, False),))  # (every row's rest, unchanged)
-        self.assertEqual(len(enemy_forms.KINDS), 24)
+        self.assertEqual(len(enemy_forms.KINDS), 29)  # (+ phase 2's five floaters)
+
+    def test_the_floaters_ask_their_own_moves(self):
+        # design-form-kinds-families-0143 phase 2 (appendix B): the five floaters, after the flyers.
+        self.assertEqual([a for _, a in enemy_forms.FORMS[24:]],
+                         ["CoopForm_Bubble_Blue", "CoopForm_Bubble_White", "CoopForm_Bubble_Red", "CoopForm_Poe",
+                          "CoopForm_Biri"])
+        dash = ("Dash:Patrol", 169, False)
+        self.assertEqual(enemy_forms.MOVES["CoopForm_Bubble_Blue"],
+                         (("Walk", 1, False), ("BasicAttack", 112, False), dash))
+        self.assertEqual(enemy_forms.MOVES["CoopForm_Bubble_White"], enemy_forms.MOVES["CoopForm_Bubble_Blue"])
+        self.assertEqual(enemy_forms.MOVES["CoopForm_Bubble_Red"],
+                         (("Walk", 1, False), ("JumpAttack", 114, False), dash))
+        self.assertEqual(enemy_forms.MOVES["CoopForm_Poe"],
+                         (("Walk", 1, False), ("BasicAttack", 112, False), ("Transform", 100, False)))
+        self.assertEqual(enemy_forms.MOVES["CoopForm_Biri"],
+                         (("Walk", 1, False), ("BasicAttack", 112, False), ("Jump", 13, False)))
+        # the Poe never maps Vanish (its tree reaches OneShotDeathRequestDeath, R2), no row maps it
+        for actor, moves in enemy_forms.MOVES.items():
+            self.assertNotIn("Vanish", [c.split(":")[0] for c, _, _ in moves], actor)
+        self.assertEqual(enemy_forms.FATAL_KEPT,
+                         {"CoopForm_Stalchild": ("Disappear",), "CoopForm_BabyDodongo": ("Dive",)})
+        # the Poe's lantern is a component (ActorHolderRef) the form keeps
+        self.assertNotIn("ActorHolderRef", enemy_forms.FORM_DROP_COMPONENTS)
+
+    def test_the_rest_is_root_only_only_for_rest_root_only_kinds(self):
+        # design-form-kinds-families-0143 R1: Wait 40 stays every kind's rest; check_form takes it as root_only only
+        # for a kind in REST_ROOT_ONLY (Biri: its root has Wait, none of its AI asks it).
+        from unittest import mock
+        self.assertEqual(enemy_forms.REST_ROOT_ONLY, ("CoopForm_Biri",))
+        self.assertEqual(enemy_forms.common_moves("CoopForm_Biri"), (("Wait", 40, True),))
+        for _, actor in enemy_forms.FORMS:
+            if actor != "CoopForm_Biri":
+                self.assertEqual(enemy_forms.common_moves(actor), (("Wait", 40, False),), actor)
+        no_wait_asked = (1, 96, 112)
+        m, gai = checked_members(asks=no_wait_asked)
+        with self.assertRaisesRegex(enemy_forms.FormError, "asks Wait"):
+            check(m, gai)
+        with mock.patch.object(enemy_forms, "REST_ROOT_ONLY", ("CoopForm_Stalchild",)):
+            self.assertEqual(check(m, gai), 1)
+            # root-only still needs the command in the root
+            m, gai = checked_members(asks=no_wait_asked, commands=[c for c in STALCHILD_MOVES if c != "Wait"])
+            with self.assertRaisesRegex(enemy_forms.FormError, "no Wait command"):
+                check(m, gai)
 
     @unittest.skipUnless(os.environ.get("COOP_TEST_ROMFS"), "needs the game's romfs (COOP_TEST_ROMFS)")
     def test_every_row_passes_check_form_on_the_romfs(self):
@@ -579,6 +622,19 @@ class CheckFormTest(unittest.TestCase):
                 packs[enemy] = read(os.path.join(romfs, "Pack", "Actor", enemy + ".pack.zs"))
                 self.assertGreater(enemy_forms.check_form(packs[enemy], enemy, actor, gai, build.flatten_actor_param,
                                                           build.ref_to_member), 0)
+        # design-form-kinds-families-0143 phase 2: the Poe's Vanish is refused by R2, the Biri passes only by
+        # REST_ROOT_ONLY, the Poe's lantern (ActorHolder, Weapon_PoeCantera) is in its pack.
+        poe = enemy_forms.MOVES["CoopForm_Poe"] + (("Vanish", 101, False),)
+        with mock.patch.dict(enemy_forms.MOVES, {"CoopForm_Poe": poe}):
+            with self.assertRaisesRegex(enemy_forms.FormError, "move ends the actor: Vanish"):
+                enemy_forms.check_form(packs["Enemy_Poe"], "Enemy_Poe", "CoopForm_Poe", gai,
+                                       build.flatten_actor_param, build.ref_to_member)
+        with mock.patch.object(enemy_forms, "REST_ROOT_ONLY", ()):
+            with self.assertRaisesRegex(enemy_forms.FormError, "no AI of Enemy_Biri asks Wait"):
+                enemy_forms.check_form(packs["Enemy_Biri"], "Enemy_Biri", "CoopForm_Biri", gai,
+                                       build.flatten_actor_param, build.ref_to_member)
+        holder = build.ref_to_member(dict(build.flatten_actor_param(packs["Enemy_Poe"], "Enemy_Poe"))["ActorHolderRef"])
+        self.assertIn(b"Weapon_PoeCantera", packs["Enemy_Poe"][holder])
         guay = enemy_forms.MOVES["CoopForm_Guay"] + (("Disappear", 96, False),)
         with mock.patch.dict(enemy_forms.MOVES, {"CoopForm_Guay": guay}):
             with self.assertRaisesRegex(enemy_forms.FormError, "move ends the actor: Disappear"):
