@@ -1971,7 +1971,11 @@ TEST_CASE("forms glide-stuck F2: a finished reaction in the slot is left: Wait a
     CHECK_FALSE(f.Step(done, 6, Slot{verb::kInterruptDie, true, true}));
     CHECK_FALSE(f.LeftReaction());
     Pad fall = LinkPad(0.5f);
+    fall.world_done = true;  // (review: Land / Fall are never left, even with a finished word)
     CHECK_FALSE(f.Step(fall, 7, Slot{33, true, false}));
+    CHECK_FALSE(f.LeftReaction());
+    CHECK_FALSE(f.Step(fall, 8, Slot{32, true, false}));
+    CHECK_FALSE(f.LeftReaction());
 }
 
 // fix-torch-slug-glide-stuck-0144 F3: the victim's guard asks the Repelled once (Pad::repel), as Pad::hit asks the

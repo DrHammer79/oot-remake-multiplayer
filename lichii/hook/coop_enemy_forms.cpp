@@ -719,7 +719,7 @@ std::optional<Move> Driver::Step(const Pad& pad, std::uint64_t frame, std::optio
     // no AI to ask a next move, so a finished reaction stayed in the slot for good (the body kept its last speed, the
     // stick dead). It is left as after any ended move: the kept press, the stick's walk, Rest's Wait.
     if (slot && slot->world) {
-        if (!pad.world_done || slot->verb == verb::kInterruptDie) {
+        if (!pad.world_done || !slot->reaction || slot->verb == verb::kInterruptDie) {  // (Land / Fall: never left)
             if (press) {
                 kept_ = Kept{*press, frame, dir};
             }

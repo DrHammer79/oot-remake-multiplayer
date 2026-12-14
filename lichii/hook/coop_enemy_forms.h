@@ -525,7 +525,7 @@ struct Pad {
     // AskRepelled): the body's Repelled reaction (verb::kInterruptRepelled) is asked as `hit` asks the small hit (hit
     // first when both). The game's own Repelled after a contact our Life step zeroed is not run (OnRequest).
     bool repel = false;
-    // fix-torch-slug-glide-stuck-0144 F2: the slot holds a reaction (a world verb, never InterruptDie) whose slot record
+    // fix-torch-slug-glide-stuck-0144 F2: the slot holds a reaction (Slot::reaction, never InterruptDie) whose slot record
     // result word read 2 or 3 (finished) on Driver::kClipSettleFrames frames in a row, the slot on that verb all along:
     // the Driver leaves it as after any ended move (the kept press, the stick's walk, Rest's Wait).
     bool world_done = false;
