@@ -3,6 +3,7 @@
 #include "coop_rogue_hud.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 
 #include "coop_form_swap_screen.h"   // (the game's pane calls, as the form swap and pick screens make them)
@@ -87,6 +88,97 @@ std::vector<std::string> TextsFor(const CoopRogue::RunInfo& run, const std::vect
                 std::to_string(run.xp_need));
     t.push_back(Fit(picks, kLineWidth));
     return t;
+}
+
+float BarFrame(std::uint32_t xp, std::uint32_t need, std::int32_t last) {
+    if (last <= 0) return 0.0f;
+    const double ratio = need == 0 ? 1.0 : std::min(1.0, static_cast<double>(xp) / static_cast<double>(need));
+    return static_cast<float>(static_cast<double>(last) * (1.0 - ratio));
+}
+
+// ---- Bar ----
+
+void Bar::Say(const std::string& line) {
+    if (std::find(said_.begin(), said_.end(), line) != said_.end()) return;
+    if (said_.size() < 64) said_.push_back(line);
+    if (lines_.size() < 64) lines_.push_back("rogue: hud bar: " + line);
+}
+
+void Bar::Forget() {
+    layout_ = pane_ = 0;
+    fill_ = trace_ = {};
+    had_.reset();
+    shown_ = dead_ = false;
+}
+
+Bar::Anim Bar::FindAnim(nui::Game& game, const char* name) {
+    const std::string path = std::string(kBarPane) + "/" + name;
+    if (path.size() + 1 > kNameBytes || !game.Write(block_, path.c_str(), path.size() + 1)) return {};
+    const auto a = game.Call(game.At(addr::kAnimFind), {layout_, block_, 0, 0, 0});
+    std::uint64_t player = 0;
+    if (!a || *a == 0 || !ReadValue(game, *a + addr::kAnimPlayer, player) || player == 0) return {};
+    const auto l = game.Call(game.At(addr::kAnimLastFrame), {player, 0, 0, 0, 0});
+    const auto last = l ? static_cast<std::int32_t>(static_cast<std::uint32_t>(*l)) : 0;
+    if (last <= 0) return {};
+    return {*a, last};
+}
+
+void Bar::Find(nui::Game& game) {
+    dead_ = true;
+    if (block_ == 0) {
+        const auto block = game.Call(game.At(nui::addr::kMalloc), {kNameBytes, 0, 0, 0, 0});
+        if (!block || *block == 0) {
+            Say("the game gave no memory: the numbers only");
+            return;
+        }
+        block_ = *block;
+    }
+    const std::string name = kBarPane;
+    const auto p = game.Write(block_, name.c_str(), name.size() + 1)
+                       ? game.Call(game.At(fsa::kFindPane), {layout_, block_, 0, 0, 0})
+                       : std::nullopt;
+    if (!p || *p == 0) {
+        Say(std::string("no ") + kBarPane + " (a pack before P5): the numbers only");
+        return;
+    }
+    pane_ = *p;
+    fill_ = FindAnim(game, kBarFill);
+    if (fill_.anim == 0) {   // (read-rogue-icon-set NOT proven: the game makes it in code; not in the lookup's list)
+        Say(std::string("no ") + kBarFill + " in " + kBarPane + ": the numbers only");
+        return;
+    }
+    trace_ = FindAnim(game, kBarTrace);
+    const Anim max = FindAnim(game, kBarMax);
+    if (max.anim != 0) game.CallFloat(game.At(addr::kAnimStopAt), max.anim, static_cast<float>(max.last));
+    Say("found (fill last frame " + std::to_string(fill_.last) + (trace_.anim ? ", trail" : ", no trail") +
+        (max.anim ? ", length " + std::to_string(max.last) : ", no length") + ")");
+    dead_ = false;
+}
+
+void Bar::Step(nui::Game& game, std::uint64_t layout, std::uint32_t xp, std::uint32_t need) {
+    if (layout == 0) {
+        if (layout_ != 0) Forget();
+        return;
+    }
+    if (layout != layout_) {
+        Forget();
+        layout_ = layout;
+        Find(game);
+    }
+    if (dead_) return;
+    const float frame = BarFrame(xp, need, fill_.last);
+    if (had_ && std::fabs(*had_ - frame) < 0.01f) return;
+    if (!game.CallFloat(game.At(addr::kAnimStopAt), fill_.anim, frame)) {
+        Say("the fill could not be stopped (no float calls): the numbers only");
+        dead_ = true;
+        return;
+    }
+    had_ = frame;
+    if (trace_.anim != 0) game.CallFloat(game.At(addr::kAnimStopAt), trace_.anim, BarFrame(xp, need, trace_.last));
+    if (!shown_ && game.Call(game.At(addr::kPaneShow), {pane_, 1, 0, 0, 0})) {
+        shown_ = true;
+        Say("shown");
+    }
 }
 
 // ---- TextScreen ----
