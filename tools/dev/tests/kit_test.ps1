@@ -68,7 +68,8 @@ try {
     Check 'this repo''s own run''s artifact is taken (exit 0)' ($r.code -eq 0 -and $r.out -match 'artifact of run 7 ') $r.out
 
     foreach ($case in @(@('CMAKE_HOME_DIRECTORY:INTERNAL=C:/elsewhere', 'configured from', 'a build folder of another source folder'),
-                        @('COOP_DEBUG_PANELS:BOOL=ON', 'COOP_DEBUG_PANELS', 'a build with the debug panels'))) {
+                        @('COOP_DEBUG_PANELS:BOOL=ON', 'COOP_DEBUG_PANELS', 'a build with the debug panels'),
+                        @('CMAKE_LINKER:FILEPATH=C:/Program Files/LLVM/bin/lld-link.exe', 'lld-link', 'a build linked with lld-link'))) {
         [IO.File]::WriteAllText((Join-Path $build 'CMakeCache.txt'), $case[0] + $CRLF)
         $r = Run-Kit @('-Candidate', $a, '-Ninja', $nOk, '-Gh', $ghNone, '-NoLinux', '-WhatIf')
         Check "$($case[2]) refused (exit 2)" ($r.code -eq 2 -and $r.out -match $case[1]) $r.out
