@@ -52,7 +52,8 @@ function Get-SquadalaProgramSource([string]$Kit) {
         return $carried
     }
     $bases = @()
-    if ($p.deltas) { $bases = @($p.deltas.PSObject.Properties | ForEach-Object { $_.Name.ToLowerInvariant() }) }
+    # (bs-14: a delta from an earlier Squadala program, base squadala-<version>, names no Longshot release)
+    if ($p.deltas) { $bases = @($p.deltas.PSObject.Properties | Where-Object { "$($_.Value.base)" -notlike 'squadala-*' } | ForEach-Object { $_.Name.ToLowerInvariant() }) }
     if ($carried) { $bases = @(@($bases) + @($carried.Bases) | Select-Object -Unique) }
     return [pscustomobject]@{
         Exe = $(if ($carried) { $carried.Exe } else { $null }); MadeFor = "v$tag"; Bases = $bases
