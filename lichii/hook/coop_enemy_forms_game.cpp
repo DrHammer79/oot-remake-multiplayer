@@ -804,6 +804,10 @@ private:
             mirror_noted_ = 0;
             last_loss_ms_.reset();
             hit_lines_ = 0;
+            spacing_.Reset();  // design-form-world-parity-0143 phase 4 (the measured window stays)
+            spacing_on_ = false;
+            spacing_said_ = false;
+            spacing_check_ = false;
             pickups_.Reset();
             made_at_.reset();
             made_ms_ = 0;
@@ -962,6 +966,12 @@ private:
         // own attack turns and runs to, is held along the player's aim from the press, not the form's turning facing;
         // a lock-on target's bearing is followed while it moves.
         anchor_.SetAim(form != 0 ? AimNow() : std::nullopt);
+        // design-form-world-parity-0143 phase 3: hidden Link's Tgt sensor may open for pickups under a live form; never
+        // under a Heroes vs Villains possession (skip_gate: the spirit's anchor holds the same no-hit bit on him).
+        anchor_.SetTgtOpen(form != 0 && !s.skip_gate.load(std::memory_order_acquire));
+        // design-form-world-parity-0143 phase 4: the form's hurt sensors no-hit for Link's window after each loss
+        // (ef::HitSpacing; stepped by last frame's ReadLife, so the window starts the frame after the loss's read).
+        anchor_.SetFormNoHit(form != 0 && spacing_on_);
         if (form == 0 && keeping) {
             // (the arriving Link, shown by the game, is hidden from his first frame: one Begin a frame, review n3)
             anchor_.BeginHidden(guest, main, link_, true);
@@ -1149,6 +1159,25 @@ private:
             }
             last_loss_ms_ = now_ms;
         }
+        // design-form-world-parity-0143 phase 4: the window after this frame's loss (never at a death); the line says
+        // whether the window is Link's measured one or the build's guess, and once a form whether the form's own Life
+        // held a no-hit on its hurt sensors the frame after its first loss (the game's own spacing, N2).
+        if (spacing_check_) {
+            spacing_check_ = false;
+            if (!spacing_said_) {
+                spacing_said_ = true;
+                const auto game = anchor_.FormGameBit();
+                const char* own = !game  ? "not read (no hurt sensor in its no-hit map)"
+                                  : *game ? "yes (the game spaces its hits; ours sits on top)"
+                                          : "no";
+                Say(std::string("form hit spacing: the form's own no-hit on its hurt sensors after a loss: ") + own +
+                    "; ours " + std::to_string(spacing_.Frames()) + " frames (" +
+                    (spacing_.FromLink() ? "Link's measured window" : "build guess, Link's window not measured yet") +
+                    ")");
+            }
+        }
+        spacing_on_ = spacing_.Step(out.lost, life_.Died(), form != 0);
+        if (out.lost && spacing_on_ && !spacing_said_) spacing_check_ = true;
         if (out.died_now) {
             Say("form died: life 0 (Die asked by the game: verb " + (verb ? std::to_string(*verb) : std::string("?")) +
                 " now)");
@@ -1266,6 +1295,9 @@ private:
             }
             CoopLifeGauge::TheRefresher().Want(now_ms);
         }
+        // design-form-world-parity-0143 phase 3: a loss of hidden Link's own while his Tgt sensor is open may be an
+        // attack that reached him: the Tgt closes for the session (the Anchor's line).
+        if (w.moved < 0) anchor_.TgtLoss(-w.moved);
         if (w.moved != 0 && mirror_noted_ < kMirrorLines) {
             ++mirror_noted_;
             Say(std::string("form hearts: ") +
@@ -1349,6 +1381,11 @@ private:
         const auto out = link_window_.Step(life >= 0 ? std::optional<std::int32_t>(life) : std::nullopt, plain,
                                            [&] { return LinkNoHitBit1(guest); });
         if (!out.done) return;
+        // design-form-world-parity-0143 phase 4: a form's window after a loss is Link's, as measured here.
+        if (out.seen && spacing_.Measured(out.frames)) {
+            Say("form hit spacing: forms now use Link's measured no-hit window, " + std::to_string(spacing_.Frames()) +
+                " frames");
+        }
         Say(out.seen ? "link no-hit after a hit: bit 1 held " + std::to_string(out.frames) + " frames"
                      : "link no-hit after a hit: bit 1 not seen in " + std::to_string(ef::NoHitWindow::kWaitFrames) +
                            " frames");
@@ -2821,6 +2858,11 @@ private:
     int hit_lines_ = 0;                             // N2: "form hit:" lines this form (at most kHitLines)
     static constexpr int kHitLines = 64;
     ef::NoHitWindow link_window_;                   // N2: Link's own no-hit window outside a form (a session's lines)
+    // design-form-world-parity-0143 phase 4
+    ef::HitSpacing spacing_;      // the window rule (its measured length kept for the session)
+    bool spacing_on_ = false;     // our no-hit on the form's hurt sensors next Begin
+    bool spacing_said_ = false;   // this form's "form hit spacing:" line
+    bool spacing_check_ = false;  // the line is due the frame after the first loss (the game's bit read by then)
     ef::PickupWatch pickups_;                       // N1
     static constexpr std::uint64_t kPickupEveryFrames = 6;
     std::optional<std::array<float, 3>> made_at_;   // N3: where this form was first seen, and when
