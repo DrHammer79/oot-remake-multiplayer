@@ -885,10 +885,12 @@ public static class FakeLongshot {
 {"v": 1, "version": "0.14.0-test", "url": "https://example.invalid/release/", "longshot": {"tag": "v4.0.0", "commit": "b518d140c"},
  "decode": ["-d", "--long=31"], "platforms": {"windows-x64": {"program": "Longshot.exe",
  "full": {"name": "squadala-builder-windows-x64.exe", "size": $fullSize, "sha256": "$fullSha"},
- "deltas": {"$baseSha": {"base": "v4.0.0", "name": "squadala-builder-from-v4.0.0.zst", "size": 10, "sha256": "$('e' * 64)"}}}}}
+ "deltas": {"$baseSha": {"base": "v4.0.0", "name": "squadala-builder-from-v4.0.0.zst", "size": 10, "sha256": "$('e' * 64)"},
+   "$('f' * 64)": {"base": "squadala-0.13.9", "name": "squadala-builder-from-squadala-0.13.9.zst", "size": 10, "sha256": "$('e' * 64)"}}}}}
 "@)
     $bsrc = Get-SquadalaProgramSource $bkit
     Check ($bsrc -and $bsrc.Manifest -and -not $bsrc.Exe -and $bsrc.MadeFor -eq 'v4.0.0' -and $bsrc.Bases -contains $baseSha) 'list only: a Longshot 4 kit (made_for = the list''s tag, bases = its deltas''), not the 0.13 start'
+    Check (-not ($bsrc.Bases -contains ('f' * 64))) 'bs-14: a delta from an earlier Squadala program names no Longshot release (not a base)'
     # (the downloader: the served folder, or offline; Install-SquadalaBuilder wrapped to see what it is given, then run
     # without the base: the delta itself is longshot_delta_test.ps1's, with a real zstd)
     $realDownload = ${function:Get-KitDownload}

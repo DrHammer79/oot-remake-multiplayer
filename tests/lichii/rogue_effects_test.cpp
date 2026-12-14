@@ -30,7 +30,7 @@ TEST_CASE("rogue effects: the Runner fires at once, then every cooldown, holds k
     REQUIRE(f);
     CHECK(f->row->id == "bomb_bloom");
     CHECK(f->count == 1);
-    CHECK(f->pct == 100);
+    CHECK(f->pct == 150);
     CHECK_FALSE(r.Step(5999, {}, 0, 12));  // L1: 5000 ms
     re::Hold menu;
     menu.menu = true;
@@ -46,15 +46,15 @@ TEST_CASE("rogue effects: the Runner fires at once, then every cooldown, holds k
 
 TEST_CASE("rogue effects: over the cap a fire is skipped and its timer kept ready, count cut to the room") {
     re::Runner r;
-    REQUIRE(r.Arm("bomb_bloom", 5) == re::Runner::Armed::ok);  // L5: 3 bombs, 175 %
+    REQUIRE(r.Arm("bomb_bloom", 5) == re::Runner::Armed::ok);  // L5: 2 bombs, 200 %
     CHECK_FALSE(r.Step(0, {}, 1, 1));                          // full
-    auto f = r.Step(10, {}, 10, 12);                           // ready: room for 2
+    auto f = r.Step(10, {}, 11, 12);                           // ready: room for 1
     REQUIRE(f);
-    CHECK(f->count == 2);
-    CHECK(f->pct == 175);
+    CHECK(f->count == 1);
+    CHECK(f->pct == 200);
     CHECK(f->level == 5);
-    CHECK_FALSE(r.Step(3009, {}, 0, 12));
-    CHECK(r.Step(3010, {}, 0, 12));
+    CHECK_FALSE(r.Step(3509, {}, 0, 12));
+    CHECK(r.Step(3510, {}, 0, 12));
 }
 
 TEST_CASE("rogue effects: a scene swap re-arms at a full cooldown, Disarm stops") {
@@ -63,8 +63,8 @@ TEST_CASE("rogue effects: a scene swap re-arms at a full cooldown, Disarm stops"
     CHECK(r.level() == 5);
     r.Rearm(100);
     CHECK_FALSE(r.Step(100, {}, 0, 12));
-    CHECK_FALSE(r.Step(3099, {}, 0, 12));
-    CHECK(r.Step(3100, {}, 0, 12));
+    CHECK_FALSE(r.Step(3599, {}, 0, 12));  // L5: 3500 ms
+    CHECK(r.Step(3600, {}, 0, 12));
     r.Disarm();
     CHECK_FALSE(r.On());
     CHECK_FALSE(r.Step(99999, {}, 0, 12));
@@ -176,4 +176,102 @@ TEST_CASE("rogue effects: the dev command") {
     CHECK(re::ParseCommand("/rogue effect off")->kind == re::Command::Kind::off);
     CHECK(re::ParseCommand("/rogue off")->kind == re::Command::Kind::off);
     CHECK(re::Usage().find("bomb_bloom") != std::string::npos);
+}
+
+namespace {
+float Flat(const re::Vec3& a, const re::Vec3& b) {
+    return std::sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[2] - b[2]) * (a[2] - b[2]));
+}
+}  // namespace
+
+TEST_CASE("rogue effects: P0b trial rows arm (dev command), the Usage names them") {
+    for (const char* id : {"megaton_tremor", "dins_ember", "nut_burst", "chu_pack"}) {
+        CAPTURE(id);
+        re::Runner r;
+        REQUIRE(r.Arm(id, 1) == re::Runner::Armed::ok);
+        const auto f = r.Step(0, {}, 0, 12);
+        REQUIRE(f);
+        CHECK(f->row->id == id);
+        CHECK(re::Usage().find(id) != std::string::npos);
+    }
+    re::Runner r;
+    REQUIRE(r.Arm("nut_burst", 5) == re::Runner::Armed::ok);
+    auto f = r.Step(0, {}, 9, 12);
+    REQUIRE(f);
+    CHECK(f->count == 3);  // L5: 5 nuts, cut to the room under the cap
+}
+
+TEST_CASE("rogue effects: create orders of each Aim (P0b)") {
+    const re::Vec3 link{10.0f, 5.0f, 20.0f};
+    const std::vector<re::Vec3> foes{{10.0f, 5.0f, 26.0f}};  // 6 m ahead (+z)
+
+    // bomb_bloom (at_foe): the same places and targets as P0a's Places / Targets.
+    const auto& bloom = *CoopRogueArsenal::Find("bomb_bloom");
+    auto o = re::Orders(bloom, link, std::nullopt, foes, 2);
+    const auto p = re::Places(link, std::nullopt, foes, 2);
+    REQUIRE(o.size() == 2);
+    for (std::size_t i = 0; i < 2; ++i) {
+        CHECK(o[i].at == p[i]);
+        CHECK(o[i].target == 0);
+        CHECK(o[i].delay_ms == 0);
+        CHECK_FALSE(o[i].yaw);
+    }
+
+    // megaton_tremor (at_link): on Link's feet, the second ring 0.4 s later.
+    const auto& tremor = *CoopRogueArsenal::Find("megaton_tremor");
+    o = re::Orders(tremor, link, 0.5f, foes, 2);
+    REQUIRE(o.size() == 2);
+    CHECK(o[0].at == link);
+    CHECK(o[1].at == link);
+    CHECK(o[0].delay_ms == 0);
+    CHECK(o[1].delay_ms == 400);
+    CHECK(o[0].target == -1);
+
+    // dins_ember (at_link): one dome on Link.
+    o = re::Orders(*CoopRogueArsenal::Find("dins_ember"), link, std::nullopt, {}, 1);
+    REQUIRE(o.size() == 1);
+    CHECK(o[0].at == link);
+
+    // nut_burst (ring): evenly 2 m round Link, the first ahead of him, 1 m up.
+    const auto& nut = *CoopRogueArsenal::Find("nut_burst");
+    o = re::Orders(nut, link, 0.0f, foes, 4);
+    REQUIRE(o.size() == 4);
+    for (const auto& n : o) {
+        CHECK(Flat(n.at, link) == doctest::Approx(2.0f).epsilon(1e-4));
+        CHECK(n.at[1] == doctest::Approx(6.0f));
+        CHECK(n.delay_ms == 0);
+    }
+    CHECK(o[0].at[0] == doctest::Approx(10.0f));
+    CHECK(o[0].at[2] == doctest::Approx(22.0f));  // ahead (+z)
+    CHECK(o[2].at[2] == doctest::Approx(18.0f));  // behind
+    CHECK(Flat(o[0].at, o[1].at) == doctest::Approx(2.0f * std::sqrt(2.0f)).epsilon(1e-4));
+
+    // chu_pack (toward_foe): 1 m toward the nearest enemy, turned to face it; none near: ahead of Link.
+    const auto& chu = *CoopRogueArsenal::Find("chu_pack");
+    const std::vector<re::Vec3> side{{16.0f, 5.0f, 20.0f}};  // 6 m to +x
+    o = re::Orders(chu, link, 0.0f, side, 1);
+    REQUIRE(o.size() == 1);
+    CHECK(o[0].at[0] == doctest::Approx(11.0f));
+    CHECK(o[0].at[2] == doctest::Approx(20.0f));
+    CHECK(o[0].target == 0);
+    REQUIRE(o[0].yaw);
+    CHECK(*o[0].yaw == doctest::Approx(std::atan2(1.0f, 0.0f)));
+    o = re::Orders(chu, link, 0.0f, {}, 3);
+    REQUIRE(o.size() == 3);
+    CHECK(o[0].at[2] == doctest::Approx(21.0f));
+    CHECK(o[0].target == -1);
+    CHECK(o[1].at[0] != doctest::Approx(o[2].at[0]));  // spread side by side
+    for (const auto& c : o) {
+        REQUIRE(c.yaw);
+        CHECK(*c.yaw == doctest::Approx(0.0f));
+    }
+}
+
+TEST_CASE("rogue effects: YawMatrix's forward column reads back as the yaw Link's facing is read with") {
+    for (const float yaw : {0.0f, 0.7f, -2.0f, 3.0f}) {
+        const auto m = re::YawMatrix(yaw);
+        CHECK(std::atan2(m[2], m[8]) == doctest::Approx(yaw));
+        CHECK(m[4] == 1.0f);
+        CHECK(m[0] * m[8] - m[2] * m[6] == doctest::Approx(1.0f));  // a pure turn (det of the flat part)
+    }
 }

@@ -436,11 +436,20 @@ enum class MadeOurs : std::uint8_t {
 // the corner after the one the leg was heading for) and can cross the lava pit, where no wall ends it. Its roll goes
 // on instead, to the place its old owner's roll was heading for (CoopBrainState: put into our Target slot in the
 // frame of the hand-over, before this table's caller); the next leg goes on from the carried corner.
+// fix-kd-down-stall-0144 (`in_stun`: its body in its old owner's stun, anim::IsStun, not one of our own game: the
+// callers' own-time check comes first): a boss's stun is its old owner's own AI's interrupt (King Dodongo's bomb:
+// DungeonBossDodongo.action.interruptweakpointhit.module, whose chance time counter ends his 'Down' after 180 frames,
+// 130 after the first hit; DungeonBossCommonParam ChanceTimeParameters). Our AI never ran it: no chance time here (no
+// hit takes life), nothing ends it, and the move it was in before (the old owner's, put in) is no move its body runs.
+// Neither go on nor start that move over: its AI chooses again (rows 1114 1116 1138 1139, 'Down' 25 s at one life).
 constexpr MadeOurs PlanMadeOurs(bool turns, std::optional<bool> attacking, bool put_action, bool own_ask_same,
                                 bool own_node, bool own_ask_other = false, bool in_ride = false,
-                                bool in_roll = false) {
+                                bool in_roll = false, bool in_stun = false) {
     if (put_action && in_roll) {
         return MadeOurs::roll_on;
+    }
+    if (in_stun) {
+        return MadeOurs::rechoose;
     }
     if (turns && attacking.has_value() && !*attacking && put_action) {
         return own_ask_same && !in_ride ? MadeOurs::resume : MadeOurs::rechoose;
@@ -569,6 +578,7 @@ struct Counts {
     std::uint64_t made_ours_own_other = 0;
     // Row 361: made ours mid-roll: its roll went on to its old owner's target place (PlanMadeOurs roll_on).
     std::uint64_t made_ours_mid_roll = 0;
+    std::uint64_t made_ours_mid_stun = 0;  // fix-kd-down-stall-0144: made ours in its old owner's stun: re-chosen
     // ... and of those, chosen again at the roll's end (its own AI's last ask was another move).
     std::uint64_t mid_roll_rechosen = 0;
     // B3 (design-b3-skulltula): our AI's asks of the move it is in (a repeat, IsRepeat): not recorded, not sent; an

@@ -26,6 +26,7 @@ the hook's LICHII_COOP_ENEMY_FORMS=0 turns them off); a pack made without the fl
 (forms-kinds-342), each checked by check_form. Nothing from the game is in this file.
 """
 import os
+import struct
 
 from . import ainb, byml, msbt
 from .boss_beaten import murmur3
@@ -115,17 +116,72 @@ KINDS = (
     ("Enemy_MiddleBoss_BigOcto", "CoopForm_MiddleBoss_BigOcto",
      (("Walk", 1, False), ("SpinAttack", 117, False), ("Warp", 23, False), ("Jump", 13, False),
       ("TurnAround", 21, False))),
+    # design-form-kinds-families-0143 phase 1 (appendix A): the flyers. Each asks its own Walk (its module flies it:
+    # ExecutePhysicsSetForwardDirY, Keese's SetMoveUpDir), BasicAttack (the swoop, a body sensor) and Wait. Not
+    # mapped: Land 32 (a world verb), Fly 7, Fire Keese's Metamorphose 201 (left to the game), Guay's Disappear 96
+    # (deletes the actor: FORM_FATAL_NODES).
+    ("Enemy_Keese", "CoopForm_Keese", (("Walk", 1, False), ("BasicAttack", 112, False))),
+    ("Enemy_Keese_Fire", "CoopForm_Keese_Fire", (("Walk", 1, False), ("BasicAttack", 112, False))),
+    ("Enemy_Keese_Ice", "CoopForm_Keese_Ice", (("Walk", 1, False), ("BasicAttack", 112, False))),
+    ("Enemy_Guay", "CoopForm_Guay", (("Walk", 1, False), ("BasicAttack", 112, False))),
+    # design-form-kinds-families-0143 phase 2 (appendix B): the floaters. Each asks its own Walk (its module keeps it
+    # at its floating height: ExecuteFloatingMovement, ExecuteFloatingUpAndDown, ExecuteEnemyBiriMove). Bubbles: the
+    # attack (Red: JumpAttack, the only one its AI asks) and ZR Dash:Patrol. Poe: A Transform (its fade), never Vanish
+    # 101 (reaches OneShotDeathRequestDeath: FORM_FATAL_NODES). Biri: A Jump; its rest Wait is root-only
+    # (REST_ROOT_ONLY).
+    ("Enemy_Bubble_Blue", "CoopForm_Bubble_Blue",
+     (("Walk", 1, False), ("BasicAttack", 112, False), ("Dash:Patrol", 169, False))),
+    ("Enemy_Bubble_White", "CoopForm_Bubble_White",
+     (("Walk", 1, False), ("BasicAttack", 112, False), ("Dash:Patrol", 169, False))),
+    ("Enemy_Bubble_Red", "CoopForm_Bubble_Red",
+     (("Walk", 1, False), ("JumpAttack", 114, False), ("Dash:Patrol", 169, False))),
+    ("Enemy_Poe", "CoopForm_Poe", (("Walk", 1, False), ("BasicAttack", 112, False), ("Transform", 100, False))),
+    ("Enemy_Biri", "CoopForm_Biri", (("Walk", 1, False), ("BasicAttack", 112, False), ("Jump", 13, False))),
+    # design-form-kinds-families-0143 phase 3 (appendix C): the ground kinds the old rules left out, reachable by
+    # root_only moves (F3). Floormaster: Walk / Run (asked), RushAttack root_only; its Hide reaches
+    # OneShotDeathRequestDeath (the divide into small hands: FORM_FATAL_NODES), so it has no hide pair. Gohma Larva:
+    # Walk (asked), BasicAttack root_only (its leap). Armos: BattleRun root_only (its hop), BasicAttack root_only, L its
+    # Rest (the statue, asked) left by its GetUp (asked). Leever and Big Leever are left out: check_form refuses them
+    # (no EnemyAttack body sensor, attack_plan: their ControllerSet has only the Tgt and Chemical sensors), and their
+    # Disappear ends the actor (FORM_FATAL_NODES).
+    ("Enemy_Floormaster", "CoopForm_Floormaster",
+     (("Walk", 1, False), ("Run", 4, False), ("RushAttack", 116, _R))),
+    ("Enemy_Gohma_Larva", "CoopForm_Gohma_Larva", (("Walk", 1, False), ("BasicAttack", 112, _R))),
+    ("Enemy_Amos", "CoopForm_Amos",
+     (("BattleRun", 203, _R), ("BasicAttack", 112, _R), ("Rest", 262, False), ("GetUp", 90, False))),
 )
 # (the enemy's actor, the form's actor). The hook (coop_enemy_forms.h kForms) makes these same ones.
 FORMS = tuple((enemy, actor) for enemy, actor, _ in KINDS)
 MOVES = {actor: moves for _, actor, moves in KINDS}
 # Asked of every kind: Wait when the stick is let go (coop_enemy_forms.h verb::kWait, Move's default).
 COMMON_MOVES = (("Wait", 40, False),)
+# design-form-kinds-families-0143 R1 (F3): kinds whose rest move Wait is in their action root but asked by none of their
+# AI (the dump romfs, 2026-12-13: Biri; Leever and Big Leever too, but check_form refuses them on their attack sensor,
+# phase 3). check_form takes their Wait as root_only; the hook still asks Wait 40 at rest for every kind
+# (coop_enemy_forms.h verb::kWait).
+REST_ROOT_ONLY = ("CoopForm_Biri",)
+
+
+def common_moves(name):
+    """COMMON_MOVES of form `name`: its Wait root_only when it is in REST_ROOT_ONLY."""
+    if name in REST_ROOT_ONLY:
+        return tuple((c, v, True) for c, v, _ in COMMON_MOVES)
+    return COMMON_MOVES
 # AI node types a form's kept AI must not hold (forms-kinds-p7, review-a105-6): a node starting an event (the
 # mid-bosses' brain roots: BossCommon.StartEvent.module) or writing the save's GameData (the Gerudo Thief's
 # InterruptDie: OneShotSetNonStructGameDataBool, its "defeated" record). A form is the player, made by the game
 # at his place: it must never start its enemy's fight event or change the save. Matched as parts of the type name.
 FORM_REFUSED_NODES = ("StartEvent", "SetNonStructGameData", "SetGameData")
+# design-form-kinds-families-0143 R2 (F6): node types that END the actor (Guay, Leever and Big Leever Disappear:
+# OneShotGenericDeleteThisActor / OneShotActorSleepThis; Poe Vanish: OneShotDeathRequestDeath). A kind's mapped
+# command whose tree (fatal_moves: its root node, every link, every module it runs) holds one would delete the form
+# under the player (Leave::form_gone), so check_form refuses the row. Matched as parts of the type name.
+FORM_FATAL_NODES = ("DeleteThisActor", "ActorSleepThis", "DeathRequestDeath")
+# Shipped moves R2 would refuse, kept as they ship (as P1_KEPT): the dump romfs (read 2026-12-13) has the Stalchild's
+# Disappear module (Stalchild.action.Disappear) reach OneShotGenericDeleteThisActor and the Baby Dodongo's Dive module
+# (BabyDodongo.action.dive) reach OneShotActorSleepThis, both the hide pair's sink since 0.13 (Stalchild row 0, P1) and
+# P5. The rule holds for every other move of every row.
+FATAL_KEPT = {"CoopForm_Stalchild": ("Disappear",), "CoopForm_BabyDodongo": ("Dive",)}
 # Moves kept exactly as P1 shipped them (0.13.0, A #105 21:57: row 0 stays as it is): checked against the action root
 # only, not by asked_verbs. The Stalchild's Run is asked by none of its AI (dump romfs, 2026-11-29); no game run has
 # shown it either way. design-form-move P1 (3) R1: the Stalchild's Run is no longer a move of its row, so nothing is
@@ -140,7 +196,14 @@ AI_GLOBAL_GLOB = "AI.Global.Product.*.pack.zs"
 # 447 BSA actors of the dump romfs, 5 run without PerceptionReceiverRef and 7 without AttentionSenderRef (both: the
 # player's own Player_Child / Player_Adult / Player_Base, and Animal_Butterfly), so a BSA actor needs neither. The
 # form's PerceptionEmitterRef stays (enemies see it, the player's affiliation makes it their foe).
-FORM_DROP_COMPONENTS = ("ActorGameDataSetting", "DropRef", "PerceptionReceiverRef", "AttentionSenderRef")
+# design-form-world-parity-0143 Phase 2 (a): and its life condition (GameLifeConditionRef). Of the 20 kinds only Enemy_Stalfos
+# has one (ActorSystem/GameLifeCondition/Enemy: a distance / camera rule that deletes the actor; the lane romfs, read
+# 12-13); the 19 others and the spirit (spirit_fairy.py) have none, so a form is never deleted by it while the player
+# is on it. Not the player's NoDelete: a form ends by kRequestDelete (coop_puppet.h) and no read says NoDelete leaves
+# that call alone. check_form_life refuses a form (and so its Villain) that still has one.
+FORM_DROP_COMPONENTS = ("ActorGameDataSetting", "DropRef", "PerceptionReceiverRef", "AttentionSenderRef",
+                        "GameLifeConditionRef")
+FORM_LIFE_CONDITION = "GameLifeConditionRef"
 # The form's brain root: the player's own (Player_Child's and Player_Adult's BSAParam BrainAinPath; their packs hold
 # the same 581-byte AI/Player.brain.root.ainb: one command `Root`, one node ExecuteGenericSetResultSuccess). It sets
 # no brain verb, so the form's BSA stays in the verb it is made in (0: lichii/hook/coop_enemy_forms.h
@@ -360,6 +423,102 @@ def check_defeat(files, name, actor_param_path, ref_to_member):
         raise FormError(f"{name}'s EnemyCommonParam is not in its pack ({common})")
     if byml.loads(files[common]).get(DEFEAT_KEY) is not False:
         raise FormError(f"{name}'s death would count a kill ({DEFEAT_KEY} is not false)")
+
+
+# design-form-world-parity-0143 Phase 2 (b) (OWNER Q1 yes, 12-13 03:33 UTC: "the hearts are Link's"): the world hurts a form
+# by Link's own numbers. A DamageParameters file (Life/DamageParameters/*.game__life__DamageParameters) holds
+# ExternalDamageParameters (hits: defence, reactions, IsMergeSameFrameHitInfo), InternalDamageParameters (the world: fall,
+# electric shock, lava, burn, frozen, poison bog, scorching, under water) and the two calculator types (every kind and
+# Player_Child / Player_Adult, the lane romfs, read 12-13). The enemies' internal numbers are sized for a 2-9 life enemy
+# (fall 20 = 5 hearts from 15 m on the Stalchild, Moblin, Stalfos and both Wolfos; Torch Slug lava 999); Link's are
+# fall 2 from 10 m + 0.2 / m, shock 0, lava 1 (Player.game__life__DamageParameters, both ages share it).
+# The form has its own LifeParam (named after it): the enemy's own file, its `$parent` and LifeParameters kept, whose
+# DamageParameters is the form's own file = the enemy's merged with InternalDamageParameters := the player's whole block.
+# ExternalDamageParameters and the calculator types stay the enemy's (owner 12-04: "Damage should also be the same as
+# native enemies"). The Villain is built from the form's files and gets both; the Foe keeps the enemy's own LifeParam
+# (its own, MaxLife 1000: make_foe_variant). Two kinds' LifeParam name no DamageParameters of their own (Enemy_Dinolfos ->
+# Enemy_Lizalfos's, Enemy_Tektite_Blue -> Enemy_Tektite_Red's, by `$parent`): the merged chain is read.
+FORM_WORLD_DAMAGE_KEY = "InternalDamageParameters"
+LIFE_DAMAGE_DIR, LIFE_DAMAGE_SUFFIX = "Life/DamageParameters/", ".game__life__DamageParameters.bgyml"
+
+
+def life_plan(members, source, name, flatten, ref_to_member, shared=None):
+    """{"life": (the enemy's LifeParam member, the form's own), "damage": (the enemy's DamageParameters member, the
+    form's own)}. FormError when the enemy's LifeParam is not in its pack or names (through its chain) no
+    DamageParameters in its pack or `shared`."""
+    shared = shared or {}
+    life_src = ref_to_member(dict(flatten(members, source)).get("LifeRef"))
+    if not life_src or life_src not in members:
+        raise FormError(f"{source} has no LifeParam in its pack")
+    dmg_src = ref_to_member(_merged(life_src, ref_to_member, members, shared).get("DamageParameters"))
+    if not dmg_src or (dmg_src not in members and dmg_src not in shared):
+        raise FormError(f"{source}'s LifeParam names no DamageParameters in its pack ({dmg_src})")
+    return {"life": (life_src, f"{LIFE_PARAM_DIR}{name}{LIFE_PARAM_SUFFIX}"),
+            "damage": (dmg_src, f"{LIFE_DAMAGE_DIR}{name}{LIFE_DAMAGE_SUFFIX}")}
+
+
+def player_world_damage(player_members, player_components, ref_to_member, shared=None):
+    """(the player's DamageParameters member, its merged InternalDamageParameters block) from the player's pack and
+    merged ActorParam. FormError naming what is missing (the kind is left out, as every other build check)."""
+    shared = shared or {}
+    life = ref_to_member(player_components.get("LifeRef"))
+    if not life or life not in player_members:
+        raise FormError(f"the player's pack has no LifeParam ({life})")
+    dmg = ref_to_member(_merged(life, ref_to_member, player_members, shared).get("DamageParameters"))
+    if not dmg or dmg not in player_members:
+        raise FormError(f"the player's pack has no DamageParameters ({dmg})")
+    block = _merged(dmg, ref_to_member, player_members, shared).get(FORM_WORLD_DAMAGE_KEY)
+    if not isinstance(block, dict) or not block:
+        raise FormError(f"the player's DamageParameters has no {FORM_WORLD_DAMAGE_KEY}")
+    return dmg, block
+
+
+def form_life_files(members, plan, world, ref_to_member, shared=None):
+    """({member: bytes} of the form's own LifeParam and DamageParameters (life_plan's names), its LifeRef). `world`:
+    the player's InternalDamageParameters block (player_world_damage)."""
+    life_src, life_own = plan["life"]
+    dmg_src, dmg_own = plan["damage"]
+    dmg = _merged(dmg_src, ref_to_member, members, shared or {})
+    dmg[FORM_WORLD_DAMAGE_KEY] = world
+    life = dict(byml.loads(members[life_src]))  # the enemy's own file: its $parent and LifeParameters kept
+    life["DamageParameters"] = _work(dmg_own)
+    return {life_own: byml.dumps(life), dmg_own: byml.dumps(dmg)}, "?" + life_own
+
+
+def life_sources(members, source, name, flatten, ref_to_member, player_members, player_components, shared=None):
+    """{the form's own life file: [the game's files it is made from]} for build.py's size table (as attack_sources):
+    its LifeParam is the enemy's own file (its $parent kept, not merged); its DamageParameters holds the enemy's
+    merged chain and the player's block, so it gets the room of both."""
+    packs = (members, shared or {})
+    plan = life_plan(members, source, name, flatten, ref_to_member, shared)
+    player_dmg, _ = player_world_damage(player_members, player_components, ref_to_member, shared)
+    chain = [p for p, _ in _chain(plan["damage"][0], ref_to_member, *packs)[0]]
+    chain += [p for p, _ in _chain(player_dmg, ref_to_member, player_members, shared or {})[0]]
+    return {plan["life"][1]: [plan["life"][0]], plan["damage"][1]: chain}
+
+
+def check_form_life(files, name, actor_param_path, ref_to_member, enemy_damage=None, world=None):
+    """FormError when actor `name` (a form or its Villain) keeps a life condition (Phase 2 (a)), or, given
+    `enemy_damage` (the enemy's merged DamageParameters) and `world` (the player's block): unless its LifeParam is
+    its form's own and names a DamageParameters in `files` whose InternalDamageParameters is `world` and whose
+    every other key is the enemy's (Phase 2 (b))."""
+    comps = (byml.loads(files[actor_param_path(name)]) or {}).get("Components") or {}
+    if FORM_LIFE_CONDITION in comps:
+        raise FormError(f"{name} keeps a {FORM_LIFE_CONDITION} ({comps[FORM_LIFE_CONDITION]}): the game may delete it")
+    if enemy_damage is None:
+        return
+    life = ref_to_member(comps.get("LifeRef"))
+    if not life or not life.startswith(LIFE_PARAM_DIR + "CoopForm_") or life not in files:
+        raise FormError(f"{name}'s LifeParam is not its form's own ({life})")
+    dmg = ref_to_member(byml.loads(files[life]).get("DamageParameters"))
+    if not dmg or not dmg.startswith(LIFE_DAMAGE_DIR + "CoopForm_") or dmg not in files:
+        raise FormError(f"{name}'s DamageParameters is not its form's own ({dmg})")
+    doc = byml.loads(files[dmg])
+    if doc.get(FORM_WORLD_DAMAGE_KEY) != world:
+        raise FormError(f"{name}'s {FORM_WORLD_DAMAGE_KEY} is not the player's")
+    rest = {k: v for k, v in doc.items() if k != FORM_WORLD_DAMAGE_KEY}
+    if rest != {k: v for k, v in enemy_damage.items() if k != FORM_WORLD_DAMAGE_KEY}:
+        raise FormError(f"{name}'s DamageParameters is not the enemy's but for {FORM_WORLD_DAMAGE_KEY}")
 
 
 # design-form-attack phase A1 (owner 12-04: "attacks dont do anything"): the form's attack sensors authored as the
@@ -689,9 +848,15 @@ def build_form(members, source, name, player_members, player_components, flatten
     defeat, comps["GameParameterTableRef"] = defeat_files(
         members, defeat_plan(members, source, name, flatten, ref_to_member))
     files.update(defeat)
+    life_plan_ = life_plan(members, source, name, flatten, ref_to_member, shared)
+    _, world = player_world_damage(player_members, player_components, ref_to_member, shared)
+    life, comps["LifeRef"] = form_life_files(members, life_plan_, world, ref_to_member, shared)
+    files.update(life)
     files[actor_param_path(name)] = byml.dumps({"Components": comps})
     check_form_attack(files, name, actor_param_path, ref_to_member, shared)
     check_defeat(files, name, actor_param_path, ref_to_member)
+    check_form_life(files, name, actor_param_path, ref_to_member,
+                    _merged(life_plan_["damage"][0], ref_to_member, members, shared or {}), world)
     return files
 
 
@@ -878,6 +1043,78 @@ def refused_nodes(members, ai_global, bsa, sched, ref_to_member):
     return sorted(out)
 
 
+def _node_children(f, i):
+    """The node indices node `i` of AI file `f` (ainb._File) links to, every link kind (a node with no body in place,
+    as a made-up file's: none)."""
+    base = ainb.HEADER + ainb.COMMAND * f.commands
+    (body,) = struct.unpack_from("<I", f.data, base + ainb.NODE * i + ainb.NODE_BODY)
+    counts = body + ainb.BODY_LINKS
+    if body < base + ainb.NODE * f.nodes or counts + 2 * ainb.LINK_KINDS > f.pool:
+        return []
+    total = sum(f.data[counts + 2 * k] for k in range(ainb.LINK_KINDS))
+    if counts + 2 * ainb.LINK_KINDS + 4 * total > f.pool:
+        return []
+    out = []
+    for link in struct.unpack_from(f"<{total}I", f.data, counts + 2 * ainb.LINK_KINDS):
+        if 0 <= link <= f.pool - 0x10:
+            (child,) = struct.unpack_from("<I", f.data, link)
+            if child < f.nodes:
+                out.append(child)
+    return out
+
+
+def _command_root(f, c):
+    (root,) = struct.unpack_from("<h", f.data, ainb.HEADER + ainb.COMMAND * c + 0x14)
+    return root
+
+
+def command_tree(members, ai_global, data, command):
+    """The node types command `command` of AI file `data` (an action root) runs: its root node, every node linked
+    from it, and every command of each module (`<X>.module`) one of them runs, from the pack or else AI.Global, each
+    module opened once (as the design's fsum.py collects them). An unreadable module is left out."""
+    out, opened = set(), set()
+
+    def walk(fdata, roots):
+        f = ainb._File(fdata)
+        names = f.node_names()
+        seen, todo = set(), list(roots)
+        while todo:
+            i = todo.pop()
+            if i in seen or not 0 <= i < f.nodes:
+                continue
+            seen.add(i)
+            out.add(names[i])
+            member = _module_member(names[i])
+            if member and member not in opened:
+                opened.add(member)
+                sub = _from(members, ai_global, member)
+                if sub:
+                    try:
+                        sf = ainb._File(sub)
+                        walk(sub, [_command_root(sf, c) for c in range(sf.commands)])
+                    except (ainb.AinbError, struct.error):
+                        pass
+            todo.extend(_node_children(f, i))
+
+    names = ainb.command_names(data)
+    if command in names:
+        walk(data, [_command_root(ainb._File(data), names.index(command))])
+    return out
+
+
+def fatal_moves(members, ai_global, root, commands):
+    """[(command, node type)] of `commands` whose tree in action root `root` (command_tree) holds a FORM_FATAL_NODES
+    node (it ends the actor), sorted."""
+    out = set()
+    for c in commands:
+        try:
+            types = command_tree(members, ai_global, root, c)
+        except (ainb.AinbError, struct.error) as e:
+            raise FormError(f"the action root's {c}: {e}") from None
+        out.update((c, t) for t in types if any(part in t for part in FORM_FATAL_NODES))
+    return sorted(out)
+
+
 def check_form(members, source, name, ai_global, flatten, ref_to_member):
     """Raise FormError unless form `name` (made from enemy `source`, its pack `members`) can be driven with no AI of its
     own: its SchedulerParam is one form_scheduler takes (no custom scheduler), its action root (BSAParam
@@ -885,7 +1122,8 @@ def check_form(members, source, name, ai_global, flatten, ref_to_member):
     the game has no such move to play), each but a root_only row asked by the enemy's own AI (asked_verbs, the plain
     verb number: the game itself asks it; read from the enemy's AI though the form keeps none of it), and none of the
     AI files the form keeps (kept_ai_files: the action layer) holds a FORM_REFUSED_NODES node (an event start or a
-    GameData write), and its attack is a body sensor (attack_plan). `ai_global` is the game's AI.Global pack ({member:
+    GameData write), no mapped command ends the actor (fatal_moves, FORM_FATAL_NODES; FATAL_KEPT aside), and its attack
+    is a body sensor (attack_plan). `ai_global` is the game's AI.Global pack ({member:
     bytes}, empty when the
     romfs has none). Returns how many AI files the form keeps."""
     moves = MOVES.get(name)
@@ -919,12 +1157,15 @@ def check_form(members, source, name, ai_global, flatten, ref_to_member):
     unknown = sorted(reactions - set(INTERRUPT_VERBS))
     if unknown:  # (a reaction the hook would refuse: not in its kInterruptVerbs)
         raise FormError(f"{source}'s action roots play a reaction the hook does not know: {', '.join(unknown)}")
-    every = tuple(moves) + COMMON_MOVES
+    every = tuple(moves) + common_moves(name)  # (R1: REST_ROOT_ONLY)
     # (each command by its FULL name: a variation `Verb:Name` is its own command of the root, design-form-actions-all
     # F3; the game runs it when the request's plug names it)
     missing = [c for c, _, _ in every if c not in commands]
     if missing:
         raise FormError(f"{source}'s action root has no {', '.join(missing)} command")
+    fatal = fatal_moves(members, ai_global, root, [c for c, _, _ in every if c not in FATAL_KEPT.get(name, ())])
+    if fatal:  # (design-form-kinds-families-0143 R2)
+        raise FormError(f"{source}'s move ends the actor: " + ", ".join(f"{c} {t}" for c, t in fatal))
     asked = asked_verbs(members, ai_global, bsa, ref_to_member, {c.split(":")[0]: v for c, v, _ in every})
     unasked = [c for c, v, root_only in every
                if not root_only and v not in asked and c not in P1_KEPT.get(name, ())]
@@ -1112,6 +1353,7 @@ def check_villain(files, name, members, source, flatten, actor_param_path, ref_t
         raise FormError(f"{name}'s SensorHitRef is not its form's own ({hit})")
     if byml.loads(files[hit]).get("IsThroughSameAffiliation") is not False:
         raise FormError(f"{name}'s SensorHitParam passes through its own affiliation")
+    check_form_life(files, name, actor_param_path, ref_to_member)  # (Phase 2 (a): never deleted either)
 
 
 def foe_attack_off(source):
@@ -1161,6 +1403,7 @@ def make_foe_variant(files, form_name, members, source, flatten, ref_to_member, 
     name = plan["name"]
     form_own = set(attack_sources(members, source, form_name, flatten, ref_to_member, shared))
     form_own |= {k for k in (FORM_ATTACK_COLLECTION, FORM_TARGET_COLLECTION) if k not in members}  # (n2: the form's only)
+    form_own |= {own for _, own in life_plan(members, source, form_name, flatten, ref_to_member, shared).values()}
     out = {k: v for k, v in files.items() if k != form_ap and k not in form_own}
     enemy = dict(flatten(members, source))
     comps = dict((byml.loads(files[form_ap]) or {}).get("Components") or {})

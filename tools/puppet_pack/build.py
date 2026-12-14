@@ -42,7 +42,7 @@ if __package__ in (None, ""):
 
 from . import merge_tables  # noqa: E402
 from . import parts  # noqa: E402  (the make's parts and their store, design-pack-parts-0144)
-from . import ainb, asb_carry, bfres, byml, longpath, native_copy, charsel_ui, coop_chat, coop_menu, coop_talk, dumpcheck, dungeon_rooms, enemy_forms, spirit_fairy, form_icons, form_swap_ui, hud, look_cap, look_items, look_live, look_metal, map_captures, map_icons, msbt, nup, pause_menu, rstb, sarc, skin, talk_marks, title_menu, tunic, tunic_extra, ui_pack, voice_cache, zs  # noqa: E402
+from . import ainb, asb_carry, bfres, byml, longpath, native_copy, charsel_ui, coop_chat, coop_menu, coop_talk, dumpcheck, dungeon_rooms, enemy_forms, spirit_fairy, form_icons, form_swap_ui, hud, look_cap, look_items, look_live, look_metal, map_captures, map_icons, msbt, nup, pause_menu, rogue_ui, rstb, sarc, skin, talk_marks, title_menu, tunic, tunic_extra, ui_pack, voice_cache, zs  # noqa: E402
 
 TITLE_ID = "0400486024DEC000"
 DEFAULT_MOD_NAME = "coop-puppet"
@@ -308,6 +308,28 @@ IMPACT_DROP_INFO = ("ActorName", "AnimationResources", "DisplayRadius", "FmdbNam
 IMPACT_COMPONENTS = {
     "LODRef": "?Component/LODParam/Default.engine__component__LODParam.bgyml",
 }
+
+
+class StageClock:
+    """Phase 0 of design-pack-parts-0144: one "stage <name> <seconds>" line per stage of the make, into the log (the
+    kit's make.out). start(name) ends the stage running (its line) and starts the next; end() ends the last. Times
+    only: nothing the make writes changes."""
+
+    def __init__(self, log=print, clock=time.monotonic):
+        self.log = log
+        self.clock = clock
+        self.name = None
+        self.t0 = 0.0
+
+    def start(self, name):
+        self.end()
+        self.name = name
+        self.t0 = self.clock()
+
+    def end(self):
+        if self.name is not None:
+            self.log(f"stage {self.name} {self.clock() - self.t0:.1f}")
+            self.name = None
 
 
 class BuildError(RuntimeError):
@@ -3195,6 +3217,12 @@ def write_enemy_forms(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, 
                                                           ref_to_member, shared).items():
             held = {p: (members.get(p) or shared.get(p)) for p in src_chain}
             table.add_new(path, chain_entry(table, src_chain, files[path], held))
+        # design-form-world-parity-0143 Phase 2 (b): its own LifeParam and DamageParameters (the enemy's and Link's
+        # world numbers): the room of every game file in them.
+        for path, src_chain in enemy_forms.life_sources(members, source, name, flatten_actor_param, ref_to_member,
+                                                        player_members, player_components, shared).items():
+            held = {p: (members.get(p) or player_members.get(p) or shared.get(p)) for p in src_chain}
+            table.add_new(path, chain_entry(table, src_chain, files[path], held))
         out.append({"actor": name, "from": source, "pack": dst_rel, "pack_bytes": len(pack),
                     "members": sorted(files)})
         log(f"{name}: from {source}, {len(files)} files, {len(pack)} bytes -> {dst_rel} ({kept_ai} AI files of its action layer kept;"
@@ -3271,6 +3299,16 @@ def write_enemy_forms(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, 
                                                          (name, enemy_forms.copy_name(name), enemy_forms.foe_name(name),
                                                           enemy_forms.villain_name(name))])
     return out
+
+
+def hv_manifest(forms):
+    """design-hv-setup-menu-0144: the manifest's "hv" key, what this pack made for Heroes vs Villains, the one thing the
+    game reads for its setup check (HV_READY): "spirit" (CoopSpiritFairy made) and "kinds" (each enemy whose Villain and
+    Foe copies were both made, by its actor name; coop/protocol heroes_villains.hpp kHvKinds is what the mode needs)."""
+    foes = {f["from"] for f in forms if f.get("foe")}
+    villains = {f["from"] for f in forms if f.get("villain")}
+    return {"spirit": any(f.get("actor") == spirit_fairy.SPIRIT_NAME for f in forms),
+            "kinds": sorted(foes & villains)}
 
 
 def write_spirit_fairy(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, log=print):
@@ -3968,7 +4006,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
           look_copies=look_items.COPIES, perception=True, blade_copies=look_items.BLADE_COPIES,
           skins=(), test_skin=None, game_has=None, game_read=None, game_reader=None, skin_effects=False, body=False, liftable=False,
           pvp=False, characters=None, charsel_native=False, cloth=True, effects=True, carry=False,
-          enemy_forms_on=False, voice_cache_dir=None, parts_store=None, game_key=None):
+          enemy_forms_on=False, voice_cache_dir=None, parts_store=None, game_key=None, stages=None):
     """`game_reader`: the game as a hud reader (hud.NupReader for a .nup build, whose extracted `romfs` holds no sound
     file): the Character Select voices' game files are read through it (character_voices).
     `voice_cache_dir`: the kit's voice cache folder (`--voice-cache`, voice_cache.py, row 490; None: no cache, the
@@ -3996,7 +4034,10 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     `body`: every puppet gets a body of its own (`--puppet-body`, puppet_body; on in the kit: its pack passes it).
     `liftable`: every young (child) puppet gets Ruto's LiftableRef (`--puppet-liftable`, liftable_param; on in the kit).
     `pvp`: every puppet gets a `_Pvp` copy beside it (`--puppet-pvp`, add_pvp; on in the kit); the manifest
-    then says "pvp": true."""
+    then says "pvp": true.
+    `stages`: a StageClock for the "stage <name> <s>" lines (None: one on `log`)."""
+    stages = stages or StageClock(log)
+    stages.start("setup")
     heaps = heaps or {}
     if not os.path.isfile(os.path.join(romfs, "Pack", "ZsDic.pack.zs")):
         raise BuildError(f"{romfs} does not look like the game's romfs (no Pack/ZsDic.pack.zs)")
@@ -4035,6 +4076,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
                          table=table, rows=(new_ai, new_gai))
 
     tunics_off = not tunics  # --tunics none: on purpose, the kit says nothing (kit-paths.ps1)
+    stages.start("tunics")
     made_tunics = part("tunics", lambda out, say, rec: make_tunics(out, say, rec, romfs, dicts, tunics),
                        {"tunics": tunics}) if tunics else {}
     tunic_files = made_tunics.get("tunics", {})
@@ -4047,11 +4089,13 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     look_copies = max(0, min(look_copies, look_items.MAX_COPIES))
     look_on = {"tunics": bool(tunics), "green": "green" in look_files, "look_copies": look_copies,
                "blade_copies": blade_copies}
+    stages.start("look")
     made_look = part("look", lambda out, say, rec: make_look(out, say, rec, romfs, dicts, ai_rows, gai, look_on["tunics"],
                                                           look_on["green"], look_copies, blade_copies), look_on)
     look_files.update(made_look["look_files"])
     look_item_files, blade_files = made_look["look_items"], made_look["blade_items"]
     # R1: with the Character Select mod, the other players' Links name a project its hook never redirects.
+    stages.start("characters")
     link_projects = part("characters", lambda out, say, rec: make_characters(out, say, rec, romfs, dicts)
                          )["link_projects"] if characters else {}
     # The Character Select mod's voices: each puppet its own sound list (character_voices; none: as before). The
@@ -4063,6 +4107,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     # path, size and time), only with a store (no key is made without one).
     mod_key = parts.game_key(characters["dir"]) if characters and parts_store is not None else None
     skin_keys = [[sid, folder, parts.game_key(folder) if parts_store is not None else None] for sid, folder in skins]
+    stages.start("puppets")
     made_puppets = part("puppets", lambda out, say, rec: make_puppets(
         out, say, rec, romfs, dicts, ai_rows, sp, heaps, sound, player_footsteps, sound_user, basic_xlink, tunics,
         test_tunic, skins, test_skin, game_has, game_read, skin_effects, body, pvp, characters, cloth, effects,
@@ -4076,11 +4121,13 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     made, sound_lists = made_puppets["actors"], made_puppets["sound_lists"]
     any_body, pvp_failed = made_puppets["body"], made_puppets["pvp_failed"]
     pvp_on = bool(clients and not pvp_failed)
+    stages.start("native")
     made_native = part("native", lambda out, say, rec: make_native(
         out, say, rec, romfs, dicts, ai_rows, sp, characters, cloth, link_projects, pvp_on, sound, player_footsteps),
         {"characters": characters, "mod": mod_key, "cloth": cloth, "link_projects": link_projects, "pvp": pvp_on,
          "sound": sound, "player_footsteps": player_footsteps}, reads=("characters",))
     native_copies = made_native["native_copies"]
+    stages.start("actors-small")
     if enemy_forms_on and game_reader is not None:   # (the forms' game files into the romfs folder: the part's input)
         fetch_from_game(romfs, game_reader, forms_game_files(game_reader))
         fetch_from_game(romfs, game_reader, [f"Pack/Actor/{spirit_fairy.SPIRIT_SOURCE}.pack.zs"])
@@ -4095,6 +4142,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     # All or nothing (title_menu.build writes only when every file was made).
     # One view of the game's files for every UI builder (ui_pack.PackRun): what one made is what the next reads (the
     # language archives get both steps' labels), and each size-table entry grows once from the game's original.
+    stages.start("ui-run")
     ui_run = ui_pack.PackRun(romfs, table)
     # Co-op's own Characters tab (charsel_ui.py: Snail's page, picker and Customize for Link, the owner 2026-11-22),
     # with the - menu's four-tab header: only when no Character Select mod brings his (charsel_native, main:
@@ -4102,6 +4150,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     # the title rows' and the pause menu's edits go on top of its files. The code patch goes into the pack's exefs
     # (the bytes the kit put there before the game's build: hookshot-build.ps1). All or nothing: on any trouble neither
     # the files nor the code patch (a tab whose code points at screens the game lacks would be worse than none).
+    stages.start("ui-characters-tab")
     charsel_files = []
     if pause_tab and charsel_native:
         try:
@@ -4114,6 +4163,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
             log(f"characters tab: left out ({e}); the - menu keeps the game's three tabs and co-op's")
             charsel_files = []
             charsel_ui.remove_code_patch(mod_dir)
+    stages.start("ui-title")
     title_files = []
     if title_rows:
         try:
@@ -4130,6 +4180,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     # game's own right of the Map, when every file it is made from is the game's own and co-op's Characters tab is
     # made (with the Character Select mod his layout category and screens table win). Tried first without writing
     # (all of it can be made), so the pause menu leaves its page out of the strip only when the screen has it.
+    stages.start("ui-coop-menu-trial")
     coop_screen = False
     if pause_tab and charsel_native:
         try:
@@ -4138,6 +4189,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         except (coop_menu.CoopMenuError, charsel_ui.CharselError, ui_pack.UiPackError, sarc.SarcError, OSError,
                 ValueError, KeyError, IndexError, struct.error) as e:
             log(f"co-op's - menu screen: left out ({e}); the - menu's tabs keep their page in the strip")
+    stages.start("ui-pause-tab")
     pause_files = []
     if pause_tab:
         try:
@@ -4147,6 +4199,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         except (pause_menu.PauseMenuError, OSError, ValueError, KeyError, IndexError, struct.error) as e:
             log(f"pause menu: the Multiplayer tab left out ({e}); the pause menu keeps its four")
             coop_screen = False
+    stages.start("ui-coop-menu")
     if coop_screen:
         try:
             pause_files += coop_menu.build(romfs, out_romfs, dicts, table,
@@ -4158,6 +4211,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     # The other players on the game's own maps (map_icons.py, native-ui-audit item 8): hidden copies of the map icon
     # part in MapMenu_00, after the menus' steps through the same view (ui_run), so their edits of Common are kept.
     # Hookshot's game only (the module shows them); left out on any trouble: the maps then show no other players.
+    stages.start("ui-map-icons")
     if pause_tab:
         try:
             pause_files += map_icons.build(romfs, out_romfs, dicts, table,
@@ -4171,6 +4225,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     # Common and Mals win; the kit's start merges our row, layout name, layout and messages into his copies:
     # merge_tables merge_rows / merge_members). It was made only with co-op's own Characters tab, so a kit with his
     # mod had chat on the banner. Left out on any trouble: chat stays on the banner (the module finds no CoopTalk_00).
+    stages.start("ui-talk")
     talk_window = False
     if pause_tab:
         try:
@@ -4185,6 +4240,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     # dialog hidden and the game's HUD text lines added, for the room's chat in the bottom left corner. Made whenever
     # the chat window is tried (after it, in the same pack run). Left out on any trouble: the module finds no
     # CoopChat_00 and chat stays as 0.14.2 (the chat window, or the banner).
+    stages.start("ui-chat")
     chat_log = False
     if pause_tab:
         try:
@@ -4198,6 +4254,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     # Row 342 P-MENU (form_swap_ui.py): the form swap screen CoopFormSwap_00, the item choice's layout on a screen of the
     # banner's class, only with forms made (--enemy-forms). Left out on any trouble: the module finds no screen and D-pad
     # Down keeps P1's hold toggle (coop_enemy_forms_game.h StripCanShow).
+    stages.start("ui-form-swap")
     form_swap = False
     if pause_tab and forms:
         try:
@@ -4208,11 +4265,24 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         except (form_swap_ui.FormSwapError, ui_pack.UiPackError, sarc.SarcError, OSError, ValueError, KeyError,
                 IndexError, struct.error) as e:
             log(f"co-op's form swap screen: left out ({e}); D-pad Down keeps the hold toggle")
+    # Trial of Courage P0 (rogue_ui.py, design-rogue-levelup): the pick screen CoopRoguePick_00, a row with no
+    # LifetimeGroup (the game never makes it; the module makes it per pick, so with the mode off it costs no screen
+    # heap). Left out on any trouble: the module finds no screen and the dev trigger says so.
+    if pause_tab:
+        try:
+            pause_files += rogue_ui.build(romfs, out_romfs, dicts, table,
+                                          lambda root, r, data: write(os.path.join(root, r), data), recompress,
+                                          log, run=ui_run)
+        except (rogue_ui.RogueUiError, ui_pack.UiPackError, sarc.SarcError, OSError, ValueError, KeyError,
+                IndexError, struct.error) as e:
+            log(f"Trial of Courage's pick screen: left out ({e})")
     # Row 342 P-ICONS (form_icons.py): each made form's picture, UI/Tex/Icon/<form actor>.bntx.zs, drawn from its
     # compendium actor in the player's own romfs (only with the swap screen: its slots are where they show). A kind
     # that cannot be drawn has none and its slot shows its name only.
+    stages.start("form-icons")
     icon_files = write_form_icons(romfs, out_romfs, dicts, table, forms, log, game_reader) if form_swap else []
 
+    stages.start("tables")
     if characters:
         # The mod's own rows first, the pack's own over them, then the player's own Link's heaps (as the mod alone).
         mod_ai = character_mod_rows(characters, rel(romfs, ai_path), dicts, ai_rows, log)
@@ -4279,6 +4349,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         write(os.path.join(out_romfs, r), recompress(dicts, read(path), new))
         log(f"wrote {r}")
 
+    stages.start("maps")
     guards = guard_scenes(romfs, dicts) if seen_by else {}
     quiet_scenes = sorted(guards)
     if seen_by:
@@ -4291,6 +4362,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         "impacts": impacts,
         "native_copies": native_copies,
         **({"forms": forms} if enemy_forms_on else {}),
+        "hv": hv_manifest(forms),  # design-hv-setup-menu-0144: read by the game's setup check (PACK CHANGE)
         "tunics": tunic_files,
         "skins": made_puppets["skins"],
         "test_skin": made_puppets["test_skin"],
@@ -4361,6 +4433,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
                               store=parts_store, game=game_key, log=log))
     manifest["tool_sha256"] = tool_hash()  # the kit compares it with its own tool (Get-PuppetPackHint)
     write(os.path.join(mod_dir, "coop_puppet.json"), json.dumps(manifest, indent=1).encode())
+    stages.end()
     return manifest
 
 
@@ -4507,8 +4580,11 @@ def main(argv=None):
         # without them a .nup gave an empty room table).
         tmp = tempfile.mkdtemp(prefix="coop-puppet-")
         try:
+            stages = StageClock()
+            stages.start("extract")
             with nup.Nup(a.romfs) as n:
                 extract_nup(n, tmp, menus=bool(a.title_rows or a.pause_tab))
+            stages.end()
             print(f"read the game files from {a.romfs}")
             with nup.Nup(a.romfs) as n:
                 return _main_build(a, tmp, hud.NupReader(n))
@@ -4588,7 +4664,10 @@ def _main_build_run(a, romfs, hud_reader, mod_dir, heaps, skins):
         print(f"error: {_os_error_text(e)}", file=sys.stderr)
         return 1
     if hud_reader is not None and not a.no_hud:
+        stages = StageClock()
+        stages.start("hud")
         parts.run("hud", lambda out, say: {} if _build_hud(hud_reader, out, a.hud_lang, say) else None, mod_dir, store=store, game=a.game_key, flags={"lang": a.hud_lang})
+        stages.end()
     deep = longpath.long_files(mod_dir)
     if deep:
         # (Longshot reads no mod file past longpath.GAME_MAX: a pack with one would miss it in game. Not done: the kit

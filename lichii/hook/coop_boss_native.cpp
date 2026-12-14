@@ -475,8 +475,10 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 const bool own_ask_other = own_other_verb.has_value();
                 const bool in_ride = RideStartsInOwnGame(b.name, b.animation);
                 const bool in_roll = RollsOnToItsWall(b.name, b.animation);
+                const bool in_stun = coop::protocol::anim::IsStun(b.animation);  // (fix-kd-down-stall-0144)
                 const MadeOurs plan = PlanMadeOurs(turns_, b.attacking, actions_on_ && e.put_action.has_value(),
-                                                   own_ask_same, e.own_node != 0, own_ask_other, in_ride, in_roll);
+                                                   own_ask_same, e.own_node != 0, own_ask_other, in_ride, in_roll,
+                                                   in_stun);
                 if (e.role == Role::copy && b.role == Role::owner && e.wanted && !b.plain && !OwnTime(e) && !from_hit &&
                     plan == MadeOurs::roll_on) {
                     // Row 361: its old owner left, loaded or was handed past mid-roll: the roll goes on here to the
@@ -507,7 +509,13 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                          ", no attack): its own AI goes on, nothing started over (boss turns)");
                     e.resumed_at = steps_;  // (row 149: its AI chooses again if the old owner's move state differs)
                 } else if (e.role == Role::copy && b.role == Role::owner && e.wanted && !b.plain && !OwnTime(e) && !from_hit) {
-                    if (plan == MadeOurs::restart_move) {
+                    if (in_stun) {
+                        // fix-kd-down-stall-0144: its old owner's stun (its chance time) ran in that game's AI only.
+                        e.rechoose = true;
+                        ++counts_.made_ours_mid_stun;
+                        Note(b.name + ": made ours in its old owner's stun ('" + b.animation +
+                             "'): our AI never ran that stun, so it chooses again (no chance time here to end it)");
+                    } else if (plan == MadeOurs::restart_move) {
                         // Row 178: made ours in the middle of the owner's move (Phantom Ganon handed over mid
                         // RushAttack when his owner went down): that move starts over as ours (SetRestart).
                         SetRestart(e);
@@ -1370,7 +1378,8 @@ void Table::EndSession() {
         const bool in_ride = RideStartsInOwnGame(e.name, e.seen_animation);
         const bool in_roll = RollsOnToItsWall(e.name, e.seen_animation);
         const MadeOurs plan = PlanMadeOurs(turns_, e.seen_attacking, actions_on_ && e.put_action.has_value(),
-                                           own_ask_same, e.own_node != 0, own_ask_other, in_ride, in_roll);
+                                           own_ask_same, e.own_node != 0, own_ask_other, in_ride, in_roll,
+                                           coop::protocol::anim::IsStun(e.seen_animation));
         std::string what;
         if (plan == MadeOurs::resume || (plan == MadeOurs::roll_on && own_ask_same)) {
             // Its own AI is in the move its body runs (or its roll goes on to its wall): nothing to do.

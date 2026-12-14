@@ -39,7 +39,10 @@ enum class Page { kMain, kHost, kJoin, kLocal, kSettings, kCommands, kCustomize,
                   // design-native-tabs-redesign P2 (pages <= 7 rows): Join a game > Type an address (Address, Port,
                   // Password, Join), and a found-games list's List options (Search, Show, Sort, Refresh). Off the
                   // title, kFind is the list of one kind (Games near you or Public games: find_online_).
-                  kAddress, kFindOptions };
+                  kAddress, kFindOptions,
+                  // design-hv-setup-menu-0144: Heroes vs Villains' setup page (from Game modes and the title's Host a
+                  // game) and its More rules (the values' pages)
+                  kHvSetup, kHvRules };
 
 // The chat's commands, as the Commands page lists them (docs/setup.md "Chat
 // commands"): what is typed, and what it does. A new command adds its line here.
@@ -59,7 +62,8 @@ inline constexpr const char* kCommandsHelp = "The chat's commands, and the key t
 // The word the play-test bridge's `menu` state member shows for a page (docs/playtest.md): "main", "host", "join",
 // "local", "settings", "commands", "customize", "find", and G2b's "your-game", "invite", "connection", "rules",
 // "question", "set-you", "set-voice", "set-controls", "set-map", "set-hosting", "set-game", "who-can-join",
-// "down-but-not-out", "shared-items", "difficulty", "game-modes", P2's "address", "find-options", and "custom-difficulty"
+// "down-but-not-out", "shared-items", "difficulty", "game-modes", P2's "address", "find-options", "custom-difficulty", and
+// design-hv-setup-menu-0144's "hv-setup" and "hv-rules"
 // (words with '-': the test parsers take [\w-]+).
 const char* PageWord(Page page);
 // The key that opens the chat box, in words, from LICHII_COOP_CHAT_KEY ("T"
@@ -127,6 +131,7 @@ struct Request {
                       kNgPlus,     // (Navi) kNgPlus: `text` is the New Game+ level chosen (coop_ngplus.h)
                       kSaveSet,    // (Navi) kSaveSet: `text` "multiplayer" or "solo" (CoopSave::ChooseSaveSet)
                       kSetPassword, kAllow, kDeny, kRefreshFound,
+                      kCopyHvSetup,    // the Heroes vs Villains setup's "hv setup:" line onto the clipboard (CopyLine)
                       // kChat: `text` is a chat command line ("/pvp on", "/dbno time 60"), sent as the chat box sends
                       // it (CoopHook::SendChat), so a host row and the command are one path and the chat line says
                       // what changed; the server takes it from the host only.
@@ -144,7 +149,10 @@ struct Request {
                       kOpenLobby,   // (G2b) Your game's Players row: the module shows the Lobby tab; text "let-in":
                                     // the "NAME asks to join" row, the Lobby's Let in page (Let in / Refuse)
                       kResync,      // (G2b) a guest's Resync from host
-                      kUnstuck };   // design-unstuck-row-0143: Your game's Unstuck (the module sends "/unstuck")
+                      kUnstuck,     // design-unstuck-row-0143: Your game's Unstuck (the module sends "/unstuck")
+                      // design-rando-settings-menu-0143 phase 5 (Q4): the Host page's Randomizer settings: the module
+                      // puts the Mods tab on the randomizer's page and says where it is
+                      kOpenRando };
     Kind kind = Kind::kHost;
     std::string text;
 };
@@ -191,7 +199,17 @@ struct Session {
     bool floor_switches = true;   // shared floor switches in this session (CoopSwitchStandMode::InForce)
     bool pickups_shared = false;  // the host's item pickup rule in this session (CoopPickupShare::Setting)
     bool pause_world = false;     // the world runs in menus in this session (CoopPauseWorldMode::InForce)
-    coop::protocol::HvSettings hv;   // Heroes vs Villains in this session (CoopHvMode::InForce)
+    coop::protocol::HvSettings hv;   // Heroes vs Villains in this session, on = staged or started (CoopHvMode::Wanted)
+    // design-hv-setup-menu-0144: the setup's stage, the server's last check (CoopHvSetupGame::Now), this player's number
+    // and whether a Start waits for its answer.
+    coop::protocol::HvStage hv_stage = coop::protocol::HvStage::off;
+    std::optional<coop::protocol::HvPreflight> hv_preflight;
+    std::uint8_t self_number = 0;
+    bool hv_starting = false;
+    // Phase 2, the Place row: bit i = coop::protocol::kHvPlaces[i] entered on this save (CoopHvPlaceGame::Entered;
+    // nothing: no save in play), and each place's name as the game says it (empty: the table's).
+    std::optional<std::uint16_t> hv_entered;
+    std::array<std::string, coop::protocol::kHvPlaces.size()> hv_place_names;
     coop::protocol::HvSide side = coop::protocol::HvSide::hero;   // this player's side (the server's SIDE_STATE)
     struct SidePlayer {
         std::uint8_t number = 0;
@@ -199,7 +217,7 @@ struct Session {
         coop::protocol::HvSide side = coop::protocol::HvSide::hero;
         bool operator==(const SidePlayer&) const = default;
     };
-    std::vector<SidePlayer> sides;   // hosting with Sides: Host assigns: everyone, for the host's rows
+    std::vector<SidePlayer> sides;   // Heroes vs Villains staged or started: everyone, for the setup page's rows
     bool round_running = false;                                     // a Heroes vs Villains round runs
     bool dbno = true;
     int dbno_bleed_s = 45, dbno_revive_tenths = 50, dbno_revive_life = 12;
@@ -255,6 +273,11 @@ struct SeedOffer {
     // help in place of `help` when set. On the title the plain row and `help`, as every page's title rows.
     std::string value;
     std::string menu_help;
+    // design-rando-settings-menu-0143 phase 3, off the title only (no layout insert on its native page): a View settings
+    // row on the question, its value the host's settings in words (CoopSeedGate::Offer::summary), A listing every
+    // setting the host changed (`settings_lines`, each a note); B back to the question. Empty: no such row.
+    std::string settings;
+    std::vector<std::string> settings_lines;
     bool operator==(const SeedOffer&) const = default;
 };
 
@@ -370,6 +393,9 @@ public:
     // design-longshot4-ui 0028: Longshot's Skip title screen is on (CoopLongshotSettings::kSkipTitleKey): the title's
     // Host and Join are passed by at the start, so the Settings page says where they are (kSkipTitleNotes).
     void SetSkipTitle(bool on);
+    // design-rando-settings-menu-0143 phase 5 (Q4): the Host page (off the title, before hosting) has a Randomizer
+    // settings row (the module: the Mods tab has the randomizer). Off: no such row (the tests that do not ask for it).
+    void SetRandoShortcut(bool on) { rando_shortcut_ = on; }
     // Player 2 to 9 of this PC's local co-op (CoopLocalStart::LocalSeat): game 1 has voice, this game's is off for the
     // run (coop_voice.cpp ForLocalSeat), so the Voice page shows it off as a value to read with kGame1HasVoice.
     void SetLocalSeat(bool on) { local_seat_ = on; }
@@ -483,7 +509,7 @@ private:
         kDifficultyBossLife, kDifficultyBossDamage, kDifficultyNow, kOpenCustomDifficulty,
         kCharAges, kCharChild, kCharAdult,
         kLocalGames, kLocalStart, kLocalLayout, kLocalFit,
-        kSeedYes, kSeedNo, kSeedOk,
+        kSeedYes, kSeedNo, kSeedOk, kSeedView, kOpenRando,
         kOpenYourGame, kOpenInvite, kOpenConnection, kOpenRules,
         kOpenSetYou, kOpenSetVoice, kOpenSetControls, kOpenSetMap, kOpenSetHosting, kOpenSetGame,
         kYes, kNo, kPasteJoin, kOpenLobby, kResync, kUnstuck,
@@ -494,7 +520,11 @@ private:
         kHvMalice, kHvMaliceStart, kHvMaliceTime, kHvMaliceLoss, kHvMaliceHit,
         kHvSides, kHvAssign1, kHvAssign2, kHvAssign3, kHvAssign4, kHvAssign5,  // (the host's player rows, in order)
         // design-native-tabs-redesign P2: Join's rows to its lists and its address page; a list's List options
-        kOpenNear, kOpenPublic, kOpenAddress, kOpenFindOptions
+        kOpenNear, kOpenPublic, kOpenAddress, kOpenFindOptions,
+        // design-hv-setup-menu-0144: the setup page, its pages, Start / Test alone / Stop (the module's /hv), More rules
+        kOpenHvSetup, kHvSetupPage, kHvStart, kHvTestAlone, kHvStop, kOpenHvRules,
+        kHvPlace,  // (Phase 2: the setup's Place row)
+        kHvCopy    // (Phase 3: the checklist's Copy setup)
     };
     struct Line;   // a row, what it does and its help
     std::vector<Line> Lines() const;
@@ -511,9 +541,16 @@ private:
     // there is one, "None" when none could be made (the page's help says why).
     std::string CodeValue() const;
     void HostRuleLines(std::vector<Line>& out, bool guest) const;
-    int HvPages() const;         // Game modes' pages while Heroes vs Villains is on
+    int HvPages() const;         // More rules' pages
+    int HvSetupPages() const;    // the setup page's pages: the setup, the players (5 a page), the checklist
+    std::string HvNameOf(std::uint8_t number) const;
+    std::string HvFirstFail(bool test_alone) const;   // Start's grey reason, "" none
+    void HvSetupLines(std::vector<Line>& out, bool guest) const;
+    // Phase 2: a place's name ("" the whole world), and why the host's Start waits for the place ("" it does not).
+    std::string HvPlaceName(const std::string& scene) const;
+    std::string HvPlaceHeld(const std::string& scene) const;
     bool RaceBlocksHv() const;   // Race mode on (chosen, or this session's)
-    void HvLines(std::vector<Line>& out, bool guest, const Line* race) const;   // the Game modes page
+    void HvLines(std::vector<Line>& out, bool guest) const;   // More rules
     void FoundLines(std::vector<Line>& out) const;   // the games found, a page of them (Games near you, Public games)
     void JoinFormLines(std::vector<Line>& out, bool off) const;   // Type an address's rows
     void YourGameLines(std::vector<Line>& out, bool host) const;
@@ -577,10 +614,12 @@ private:
     std::string password_before_;  // join_password_ as it was when its typing began
     std::string rejoin_host_, rejoin_code_;
     std::optional<SeedOffer> seed_offer_;   // SetSeedOffer
+    bool seed_view_ = false;                 // its View settings list shows (off the title)
     void SeedOfferLines(std::vector<Line>& out) const;
     std::string controller_row_, keyboard_row_;
     std::optional<std::vector<std::string>> microphones_;
     bool skip_title_ = false;   // SetSkipTitle
+    bool rando_shortcut_ = false;   // SetRandoShortcut
     bool local_seat_ = false;   // SetLocalSeat
     std::string voice_words_, voice_note_;   // SetVoiceStatus
     int ngplus_level_ = 0, ngplus_unlocked_ = 0, ngplus_hearts_ = 0;   // (Navi) New Game+ (SetNgPlus)
@@ -609,7 +648,9 @@ private:
     bool find_online_ = true;                 // the Find a game page lists the relay's rooms (else this network's)
     std::string find_search_, search_before_; // its search, as typed
     int find_filter_ = 0, find_sort_ = 0;      // its filter and order (CoopBrowse)
-    int hv_page_ = 0;                          // Game modes' page of rows (from 0) while Heroes vs Villains is on
+    int hv_page_ = 0;                          // More rules' page of rows (from 0)
+    int hv_setup_page_ = 0;                    // the setup page's page (from 0)
+    Page hv_setup_from_ = Page::kGameModes;    // where the setup page was opened (B goes back there)
     int find_page_ = 0;                        // its page of games (kFindPerPage a page; FindPage keeps it in range)
     std::vector<Found> found_;                // what it lists now (SetFound), the search kept
     std::string found_state_;                 // why it lists none ("" looking)

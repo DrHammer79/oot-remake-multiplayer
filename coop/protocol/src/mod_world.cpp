@@ -157,4 +157,35 @@ World world_of(const ModList& host, const ModList& theirs) {
   return {};
 }
 
+std::vector<ModDiff> mod_diffs(const ModList& host, const ModList& mine) {
+  std::vector<ModDiff> out;
+  const auto find = [](const ModList& list, const std::string& id) -> const ModEntry* {
+    for (const auto& e : list.mods) {
+      if (e.id == id) return &e;
+    }
+    return nullptr;
+  };
+  int kit_other = 0;  // > 0: the host's kit is older (its hashes made an older way), < 0: ours is
+  for (const auto& h : host.mods) {
+    const ModEntry* m = find(mine, h.id);
+    if (m == nullptr) {
+      out.push_back({ModDiffKind::missing, &h, nullptr});
+    } else if (m->version != h.version) {
+      out.push_back({ModDiffKind::version, &h, m});
+    } else if (m->hash != h.hash && m->hash != ModHash{} && h.hash != ModHash{}) {
+      if (hash_way(m->hash) == hash_way(h.hash)) {
+        out.push_back({ModDiffKind::files, &h, m});
+      } else if (kit_other == 0) {
+        kit_other = hash_way(m->hash) > hash_way(h.hash) ? 1 : -1;
+      }
+    }
+  }
+  if (kit_other > 0) out.push_back({ModDiffKind::host_kit_older, nullptr, nullptr});
+  if (kit_other < 0) out.push_back({ModDiffKind::own_kit_older, nullptr, nullptr});
+  for (const auto& m : mine.mods) {
+    if (find(host, m.id) == nullptr) out.push_back({ModDiffKind::extra, nullptr, &m});
+  }
+  return out;
+}
+
 }  // namespace coop::protocol
