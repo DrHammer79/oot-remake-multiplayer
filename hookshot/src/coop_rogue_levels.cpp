@@ -1,0 +1,310 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Trial of Courage: real level-ups in a run (coop_rogue_levels.h; design-rogue-levelup P1).
+#include "coop_rogue_levels.h"
+
+#include <algorithm>
+#include <atomic>
+#include <deque>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "common/logging.h"
+#include "coop_difficulty.h"
+#include "coop_enemy_forms_game.h"
+#include "coop_hook.h"
+#include "coop_i18n.h"
+#include "coop_mod_data.h"
+#include "coop_pause_tab.h"
+#include "coop_rogue_effects_game.h"
+#include "coop_rogue_level.h"
+#include "coop_rogue_module.h"
+#include "coop_rogue_pick.h"
+#include "coop_rogue_pick_ui.h"
+#include "coop_rogue_run.h"
+#include "coop_rogue_screens.h"
+
+namespace CoopRogueLevels {
+namespace {
+
+namespace lv = CoopRogueLevel;
+namespace pk = CoopRoguePick;
+namespace nui = CoopNativeUi;
+using RS = CoopRogue::RunState;
+
+constexpr std::uint64_t kWatchEveryMs = 250;   // the others' values read this often (the channel's own send gap)
+
+std::atomic<bool> g_live{false};     // a run's levels are on: OnPad / Busy do anything
+std::atomic<bool> g_shield{false};   // my pick is open: my Link takes 0 of an enemy's hit
+std::atomic<std::uint64_t> g_shield_hits{0};
+
+struct Levels {
+    std::mutex mutex;
+    bool on = false;
+    std::uint32_t run_id = 0;
+    lv::Ledger ledger;
+    std::deque<int> owed;              // levels owed, not rolled yet (rolled when the picker is free)
+    int seen_level = 0;                // the party level last logged (a guest's line)
+    lv::Picks picks;
+    std::optional<lv::Picks> set;      // what MOD_DATA holds of ours (none: nothing set this run)
+    pk::Picker picker;
+    CoopRogueScreens::Lifetime life{CoopRoguePickUi::kScreen, CoopRoguePickUi::kOwnPane};
+    CoopRoguePickUi::Screen screen;
+    std::map<std::uint8_t, lv::Picks> others;
+    std::uint64_t watched_ms = 0;
+    bool armed = false;                // a pick armed a row this run (disarmed at its end)
+    bool was_open = false;
+    int open_level = 0;
+    std::uint64_t hits_at_open = 0;
+};
+
+Levels& The() {
+    static Levels l;   // (constructed at a run's first step: never with the mode off)
+    return l;
+}
+
+void Log(const std::string& line) { LOG_INFO(Core, "coop: {}", line); }
+
+std::string NameOf(const lv::Row& r) { return CoopI18n::Tr(r.name); }
+
+// The offer's name on the strip: "<name>  Lv <n>" (the level it would become; a filler has no level).
+std::string OfferName(const Levels& L, const lv::Row& r) {
+    if (r.filler) return NameOf(r);
+    return NameOf(r) + "  Lv " + std::to_string(std::min(L.picks.Level(r.id) + 1, r.max_level));
+}
+
+void Begin(Levels& L, const CoopRogueModule::RunView& run) {
+    L.on = true;
+    L.run_id = run.info.run_id;
+    L.ledger = lv::Ledger{};
+    L.owed.clear();
+    L.seen_level = 0;
+    L.picks = lv::Picks{};
+    L.picker.Clear();
+    L.others.clear();
+    L.armed = false;
+    Log("rogue: levels on (run " + std::to_string(run.info.run_id) + ")");
+}
+
+// A pick taken (by A or by the timer): the row one level up and armed.
+void Chosen(Levels& L, const pk::Chosen& c) {
+    L.picks.answered = std::max(L.picks.answered, c.level);
+    const lv::Row* row = lv::Find(c.id);
+    if (row == nullptr) {
+        Log("rogue: level " + std::to_string(c.level) + " pick none");
+        return;
+    }
+    const int level = lv::Take(L.picks, c.id);
+    const std::string_view arsenal = lv::ArsenalId(c.id);
+    Log("rogue: level " + std::to_string(c.level) + " pick " +
+        (arsenal.empty() ? std::string(row->name) : std::string(arsenal)) + " lv " + std::to_string(level) +
+        (c.automatic ? " (auto)" : " (player)"));
+    if (row->filler || arsenal.empty()) {
+        Log("rogue: grant " + std::string(row->name) + " (phase 3)");
+        return;
+    }
+    Log(CoopRogueEffectsGame::ArmPicked(arsenal, level));
+    L.armed = true;
+}
+
+// The levels the party reached that I owe, and the next owed pick rolled once the picker is free.
+void Owe(Levels& L, const CoopRogue::RunInfo& info) {
+    const int party_level = std::max<int>(info.party_level, 1);
+    if (party_level != L.seen_level) {
+        L.seen_level = party_level;
+        if (party_level > 1) {
+            Log("rogue: level " + std::to_string(party_level) + " xp " + std::to_string(info.xp) + "/" +
+                std::to_string(info.xp_need) + " party " + std::to_string(info.party_size));
+        }
+    }
+    const int dropped_before = L.ledger.Dropped();
+    for (const int level : L.ledger.Due(party_level)) L.owed.push_back(level);
+    if (L.ledger.Dropped() != dropped_before) {
+        Log("rogue: join: " + std::to_string(L.ledger.Dropped()) + " old levels dropped (at most " +
+            std::to_string(lv::kJoinMostPicks) + " picks owed)");
+    }
+    if (L.owed.empty() || L.picker.Open() || L.picker.Waiting() > 0) return;
+    const int level = L.owed.front();
+    L.owed.pop_front();
+    CoopHook::MapView v;
+    const std::uint8_t age = CoopHook::CurrentMapView(v) && v.adult ? lv::kAgeAdult : lv::kAgeChild;
+    // (hearts_low: phase 3's grant rows are the only ones it weighs; P1 has none, so it stays false here)
+    const auto offers =
+        lv::Roll(info.seed, CoopModData::MyNumber(), level, 0, lv::MeOf(L.picks, age, false), lv::Table());
+    pk::Pick p{level, offers, {}};
+    std::string ids;
+    for (const auto& o : offers) {
+        const lv::Row* r = lv::Find(o.id);
+        p.names.push_back(r != nullptr ? OfferName(L, *r) : std::string("?"));
+        ids += (ids.empty() ? "" : ",") + std::to_string(o.id);
+    }
+    Log("rogue: offers " + std::to_string(level) + " " + ids);
+    L.picker.Queue(std::move(p));
+}
+
+// The run is not in play for me (over, result, leaving, idle): nothing owed, nothing open, nothing armed.
+void Stop(Levels& L, RS state) {
+    if (L.picker.Open() || L.picker.Waiting() > 0 || !L.owed.empty()) {
+        Log(std::string("rogue: picks dropped: the run is ") + CoopRogue::StateName(state));
+        L.picker.Clear();
+        L.owed.clear();
+    }
+    if (L.armed) {
+        CoopRogueEffectsGame::DisarmPicked();
+        L.armed = false;
+    }
+}
+
+// My value (MOD_DATA coop/rogue) when it changed.
+void Publish(Levels& L) {
+    if (L.set && *L.set == L.picks) return;
+    const auto bytes = lv::PackPicks(L.picks);
+    const auto r = CoopModData::Set(CoopModData::kCoopModId, lv::kModKey, bytes);
+    if (r != CoopModData::SetResult::done) {
+        Log(std::string("rogue: picks value not set: ") + CoopModData::Words(r));
+    }
+    L.set = L.picks;
+}
+
+// The others' values: a banner notice for each row that gained a level (design 4.2 watching player).
+void Watch(Levels& L, std::uint64_t now_ms) {
+    if (now_ms - L.watched_ms < kWatchEveryMs) return;
+    L.watched_ms = now_ms;
+    const std::uint8_t me = CoopModData::MyNumber();
+    std::map<std::uint8_t, lv::Picks> now;
+    for (const auto& [number, name] : CoopModData::Players()) {
+        if (number == me) continue;
+        const auto value = CoopModData::Get(number, CoopModData::kCoopModId, lv::kModKey);
+        const auto picks = value ? lv::UnpackPicks(*value) : std::nullopt;
+        if (!picks) continue;
+        if (const auto was = L.others.find(number); was != L.others.end()) {   // (a first sight: no old notices)
+            for (const auto& [id, level] : lv::Gained(was->second, *picks)) {
+                const lv::Row* r = lv::Find(id);
+                if (r == nullptr) {
+                    Log("rogue: " + name + " took row " + std::to_string(id) + ": not in this version's table");
+                    continue;
+                }
+                CoopHook::LocalNotice(name + " " + CoopI18n::Tr("took") + " " + NameOf(*r) +
+                                      (r->filler ? std::string() : " " + std::to_string(level)));
+            }
+        }
+        now[number] = *picks;
+    }
+    L.others = std::move(now);
+}
+
+// No run any more and the screen gone: the value cleared, everything forgotten.
+void Finish(Levels& L) {
+    if (L.set) CoopModData::Set(CoopModData::kCoopModId, lv::kModKey, {});
+    L.set.reset();
+    L.on = false;
+    L.picks = lv::Picks{};
+    L.others.clear();
+    Log("rogue: levels off");
+}
+
+}  // namespace
+
+bool Step(nui::Game& game, std::uint64_t now_ms, std::string_view build, bool solo) {
+    const auto run = CoopRogueModule::RunNow();
+    if (!run && !g_live.load(std::memory_order_acquire)) return false;   // mode off / no run: nothing
+    Levels& L = The();
+    std::lock_guard lock(L.mutex);
+    if (run && (!L.on || run->info.run_id != L.run_id)) {
+        if (L.on) Stop(L, RS::idle);   // (another run: the last one's picks end)
+        Begin(L, *run);
+    }
+    const RS state = run ? run->info.state : RS::idle;
+    const bool playing = run && run->in_arena && (state == RS::countdown || state == RS::waves);
+    if (state != RS::countdown && state != RS::waves) Stop(L, state);
+    if (playing && state == RS::waves) Owe(L, run->info);
+
+    const bool down = nui::PlayUiDown();
+    CoopHook::MapView v;
+    const bool event = !down && CoopHook::CurrentMapView(v) && v.event;
+    const bool held = down || event || CoopPauseTab::GameMenuUp() || CoopEnemyFormsGame::StripOpen() ||
+                      nui::ScreenShows(game, nui::kGameTalkVtable);
+    const bool made = L.life.Now() == CoopRogueScreens::State::made;
+    if (made) {
+        if (const auto c = L.picker.Step(now_ms, solo, held)) Chosen(L, *c);
+    }
+    if (!down) {
+        const auto view = made ? L.picker.ViewNow(now_ms) : std::nullopt;
+        L.screen.Step(game, L.life.Screen(),
+                      view ? std::optional<CoopRoguePickUi::Shown>(CoopRoguePickUi::ShownFor(*view)) : std::nullopt);
+        for (auto& l : L.screen.TakeLines()) Log(l);
+    }
+    // (the screen lives from my arrival in the arena to my run's end; closed by Screen first, then unloaded)
+    const bool want = playing;
+    const auto life = L.life.Step(game, want, build, now_ms);
+    for (auto& l : L.life.TakeLines()) Log(l);
+    if (life == CoopRogueScreens::State::failed && want && (L.picker.Waiting() > 0 || L.picker.Open())) {
+        while (const auto c = L.picker.AutoNow(now_ms)) {   // (design s2: no screen = the auto-pick, a banner line)
+            Chosen(L, *c);
+            if (const lv::Row* r = lv::Find(c->id)) {
+                CoopHook::LocalNotice(CoopI18n::Tr("Trial of Courage: no pick screen in this game: took") + " " +
+                                      NameOf(*r));
+            }
+        }
+    }
+
+    const bool open = L.picker.Open();
+    if (open && !L.was_open) {
+        const auto view = L.picker.ViewNow(now_ms);
+        L.open_level = view ? view->level : 0;
+        L.hits_at_open = g_shield_hits.load(std::memory_order_relaxed);
+    }
+    if (!open && L.was_open) {
+        Log("rogue: shield: " + std::to_string(g_shield_hits.load(std::memory_order_relaxed) - L.hits_at_open) +
+            " enemy hits held while choosing level " + std::to_string(L.open_level));
+    }
+    L.was_open = open;
+    g_shield.store(open, std::memory_order_release);
+    L.picks.choosing = open;
+    if (run) {
+        Publish(L);
+        Watch(L, now_ms);
+    } else if (L.life.Now() == CoopRogueScreens::State::none && !L.screen.IsOpen()) {
+        Finish(L);
+    }
+    g_live.store(L.on, std::memory_order_release);
+    return L.life.TakeHeapAsk();
+}
+
+std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t now_ms) noexcept {
+    if (!g_live.load(std::memory_order_acquire) || stick == nullptr) return buttons;
+    try {
+        Levels& L = The();
+        std::lock_guard lock(L.mutex);
+        std::optional<pk::Chosen> chosen;
+        const std::uint64_t out = L.picker.OnPad(buttons, stick, now_ms, chosen);
+        if (chosen) Chosen(L, *chosen);
+        g_shield.store(L.picker.Open(), std::memory_order_release);
+        return out;
+    } catch (...) {
+        return buttons;
+    }
+}
+
+std::int32_t Shield(std::uint64_t life, std::int32_t sum, const std::function<std::uint64_t()>& attacker) noexcept {
+    if (!g_shield.load(std::memory_order_acquire) || sum <= 0) return sum;
+    try {
+        using K = CoopDifficulty::Kind;
+        auto& kinds = CoopDifficulty::TheKinds();
+        const bool ours = kinds.Of(life) == K::our_link_life;
+        if (!ours) return sum;
+        const K by = kinds.Of(attacker());
+        const bool enemy = by == K::enemy || by == K::folded_enemy || by == K::boss;
+        const std::int32_t out = lv::ShieldTakes(sum, true, ours, enemy);
+        if (out != sum) g_shield_hits.fetch_add(1, std::memory_order_relaxed);
+        return out;
+    } catch (...) {
+        return sum;
+    }
+}
+
+bool Busy() noexcept { return g_live.load(std::memory_order_acquire); }
+
+}  // namespace CoopRogueLevels
