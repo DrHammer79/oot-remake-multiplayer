@@ -135,7 +135,8 @@ function Show-KitLocalSetup([string]$Kit, [hashtable]$Start, [string[]]$Problems
         $ci = if ($look -and $look.Color) { [Array]::IndexOf($script:KitLocalSetupColors, "$($look.Color)") + 1 } else { 0 }; $co.SelectedIndex = [Math]::Max(0, $ci)
         $mo = & $combo 326 $y 200 $monItems
         $spec = if (@($Start.Monitors).Count -ge $p) { "$(@($Start.Monitors)[$p - 1])" } else { '' }
-        $m = if ($spec) { Find-KitLocalMonitor $Monitors $spec } else { $null }
+        $sid = if (@($Start.MonitorIds).Count -ge $p) { "$(@($Start.MonitorIds)[$p - 1])" } else { '' }   # (its identity: found where Windows numbers it now)
+        $m = if ($spec) { Find-KitLocalMonitor $Monitors $spec $sid } else { $null }
         $mo.SelectedIndex = if ($m) { [int]$m.Index } else { 0 }
         $sc = & $combo 534 $y 104 @('Auto', 'Full screen', 'Window')
         $sv = if (@($Start.Full).Count -ge $p) { "$(@($Start.Full)[$p - 1])".Trim().ToLowerInvariant() } else { '' }
@@ -159,13 +160,14 @@ function Show-KitLocalSetup([string]$Kit, [hashtable]$Start, [string[]]$Problems
     $state = @{ Plan = $null; Choice = $null; First = $true }
     $read = {
         $n = 2; foreach ($r in $count) { if ($r.Checked) { $n = [int]$r.Tag } }
-        $looks = @(); $mons = @()
+        $looks = @(); $mons = @(); $monIds = @()
         for ($p = 1; $p -le 4; $p++) {
             $row = $rows[$p - 1]
             $looks += , @{ Name = $row.Name.Text.Trim(); Color = $(if ($row.Color.SelectedIndex -gt 0) { "$($row.Color.SelectedItem)" } else { '' }) }
             $mons += $(if ($row.Monitor.SelectedIndex -gt 0) { $mx = $Monitors[$row.Monitor.SelectedIndex - 1]; if ($mx.Name) { "$($mx.Name)" } else { "$($mx.Index)" } } else { '' })
+            $monIds += $(if ($row.Monitor.SelectedIndex -gt 0) { "$($Monitors[$row.Monitor.SelectedIndex - 1].Id)" } else { '' })   # (local_monitor_ids)
         }
-        @{ Players = $n; V4 = [bool]$Start.V4; Split = (($mode.SelectedIndex -eq 1) -and -not $Start.V4); Layout = $keys[[Math]::Max(0, $layout.SelectedIndex)]; Monitors = @($mons | Select-Object -First $n)
+        @{ Players = $n; V4 = [bool]$Start.V4; Split = (($mode.SelectedIndex -eq 1) -and -not $Start.V4); Layout = $keys[[Math]::Max(0, $layout.SelectedIndex)]; Monitors = @($mons | Select-Object -First $n); MonitorIds = @($monIds | Select-Object -First $n)
             Full = @(for ($p = 1; $p -le $n; $p++) { $rw = $rows[$p - 1]; "$(@($rw.ScreenValues)[[Math]::Max(0, $rw.Screen.SelectedIndex)])" })
             Share = $shares[[Math]::Max(0, $share.SelectedIndex)]; Fit = $(if ($fit.SelectedIndex -eq 1) { '16:9' } else { 'fill' }); Looks = $looks
             Pads = @(for ($p = 1; $p -le $n; $p++) { $rw = $rows[$p - 1]; "$(@($rw.PadValues)[[Math]::Max(0, $rw.Pad.SelectedIndex)])" }) }
@@ -288,7 +290,7 @@ function Show-KitLocalSetup([string]$Kit, [hashtable]$Start, [string[]]$Problems
         $fit.SelectedIndex = if ("$($c.Fit)" -eq '16:9') { 1 } else { 0 }
         for ($q = 1; $q -le 4; $q++) {
             $spec = if (@($c.Monitors).Count -ge $q) { "$(@($c.Monitors)[$q - 1])" } else { '' }
-            $m = if ($spec) { Find-KitLocalMonitor $Monitors $spec } else { $null }
+            $m = if ($spec) { Find-KitLocalMonitor $Monitors $spec $(if (@($c.MonitorIds).Count -ge $q) { "$(@($c.MonitorIds)[$q - 1])" } else { '' }) } else { $null }
             $rows[$q - 1].Monitor.SelectedIndex = if ($m) { [int]$m.Index } else { 0 }
             $rows[$q - 1].Screen.SelectedIndex = [Math]::Max(0, [Array]::IndexOf([string[]]$screenValues, $(if (@($c.Full).Count -ge $q) { "$(@($c.Full)[$q - 1])" } else { '' })))
             if (-not $Start.V4 -and $c.ContainsKey('Pads')) { & $fillPad $rows[$q - 1] $q $(if (@($c.Pads).Count -ge $q) { "$(@($c.Pads)[$q - 1])" } else { '' }) }

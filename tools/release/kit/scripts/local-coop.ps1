@@ -301,12 +301,12 @@ function Get-KitLocalSetupStart([string]$Kit, [int]$Players = 0) {
     $looks = @(1..4 | ForEach-Object { @{ Name = ''; Color = '' } })
     $v4 = Test-KitLocalV4 $Kit
     return @{ Players = $Players; V4 = $v4; Split = ((Get-KitLocalSplitWanted $Kit) -and -not $v4); Layout = $(if ($c.Layout) { $c.Layout } else { 'auto' })
-        Monitors = @($c.Monitors); Full = @($c.Full); Share = $(if ($c.Share) { $c.Share } else { 'side' }); Fit = $(if ($c.Fit) { $c.Fit } else { 'fill' }); Looks = $looks
+        Monitors = @($c.Monitors); MonitorIds = @($c.MonitorIds); Full = @($c.Full); Share = $(if ($c.Share) { $c.Share } else { 'side' }); Fit = $(if ($c.Fit) { $c.Fit } else { 'fill' }); Looks = $looks
         Pads = @($c.Pads) }
 }
 
 # The window's Start: every key into the kit's coop-options.ini (local_players, local_split (not on Longshot 4: it has
-# no split screen, the key stays as it is), local_layout, local_monitors, local_share, local_fit). The looks, this start
+# no split screen, the key stays as it is), local_layout, local_monitors (+ local_monitor_ids), local_share, local_fit). The looks, this start
 # ($script:KitLocalSetupLooks; '' = keep): player 1's colour is the kit's own color (the file the game's look row writes
 # for game 1, coop_title.cpp LookFile) and LICHII_COOP_COLOR (play.ps1 read it before; the start hands it to game 1);
 # player 1's name: Set-KitLocalPlayer1Name at the start; players 2-4: Write-KitLocalPlayer.
@@ -324,6 +324,9 @@ function Save-KitLocalSetup([string]$Kit, [hashtable]$Choice) {
     $set = @(, @('local_players', "$($Choice.Players)"))
     if (-not (Test-KitLocalV4 $Kit)) { $set += , @('local_split', $(if ($Choice.Split) { 'on' } else { 'off' })) }
     $set += @(@('local_layout', "$($Choice.Layout)"), @('local_monitors', ($mon -join ',')), @('local_share', "$($Choice.Share)"), @('local_fit', "$($Choice.Fit)"))
+    # (local_monitor_ids: each chosen monitor's identity beside its entry; a caller without MonitorIds writes none, so an
+    # old id never stays with a new choice)
+    $set += , @('local_monitor_ids', (ConvertTo-KitLocalMonitorIds $mon @($Choice.MonitorIds)))
     if ($Choice.ContainsKey('Full')) {   # (local_full, positional as local_monitors; a caller without Full keeps the file's)
         $fl = @($Choice.Full | ForEach-Object { "$_".Trim().ToLowerInvariant() })
         while ($fl.Count -and -not $fl[-1]) { $fl = @($fl | Select-Object -First ($fl.Count - 1)) }
@@ -337,7 +340,7 @@ function Save-KitLocalSetup([string]$Kit, [hashtable]$Choice) {
 
 # ---- Named setups (design-local-display-361 row R4, issue #361: "Desk", "TV"...) ----
 # Up to $script:KitLocalPresetMax setups the setup window's "Save as" keeps in the kit's coop-options.ini, one line each:
-#   local_preset_N = Desk | players=2 | split=off | layout=monitors | monitors=\\.\DISPLAY1,\\.\DISPLAY2 | share=side | fit=fill | pads= | full=window
+#   local_preset_N = Desk | players=2 | split=off | layout=monitors | monitors=\\.\DISPLAY1,\\.\DISPLAY2 | share=side | fit=fill | pads= | full=window | ids=...
 # (N = 1..3; the keys as Save-KitLocalSetup's local_* keys; a key it does not know is skipped, so a later kit may add one).
 # Nothing is written until a player presses Save as; the last setup (local_layout..., the hint's L) stays what Start
 # saves, as before. Looks (names, tunics) are not part of a setup: each player keeps their own.
@@ -359,6 +362,8 @@ function ConvertTo-KitLocalPresetLine([string]$Name, [hashtable]$Choice) {
         "monitors=$($mon -join ',')", "share=$("$($Choice.Share)".ToLowerInvariant())", "fit=$("$($Choice.Fit)".ToLowerInvariant())")
     if ($Choice.ContainsKey('Full')) { $fl = @(@($Choice.Full) | Select-Object -First $n | ForEach-Object { "$_".Trim().ToLowerInvariant() }); while ($fl.Count -and -not $fl[-1]) { $fl = @($fl | Select-Object -First ($fl.Count - 1)) }; $parts += "full=$($fl -join ',')" }
     if ($Choice.ContainsKey('Pads')) { $parts += "pads=$((@($Choice.Pads) | Select-Object -First $n | ForEach-Object { "$_".Trim() }) -join ',')" }
+    $ids = ConvertTo-KitLocalMonitorIds $mon @(@($Choice.MonitorIds) | Select-Object -First $n)   # (each chosen monitor's identity, local_monitor_ids' form)
+    if ($ids) { $parts += "ids=$ids" }
     return ($parts -join ' | ')
 }
 
@@ -381,6 +386,7 @@ function ConvertFrom-KitLocalPresetLine([string]$Line) {
     $c.Full = @(("$($kv['full'])" -split ',') | ForEach-Object { $v = $_.Trim().ToLowerInvariant(); if ($v -in @('full', 'window')) { $v } else { '' } })   # (none: auto, a setup saved before local_full)
     while ($c.Full.Count -and -not $c.Full[-1]) { $c.Full = @($c.Full | Select-Object -First ($c.Full.Count - 1)) }
     if ($kv.ContainsKey('pads')) { $c.Pads = @(("$($kv['pads'])" -split ',') | ForEach-Object { $_.Trim() }) }
+    $c.MonitorIds = @(ConvertFrom-KitLocalMonitorIds "$($kv['ids'])" $mon)
     return @{ Name = $name; Choice = $c }
 }
 
@@ -880,7 +886,24 @@ public static class KitLocalWin32 {
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Device;
     }
     [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetMonitorInfoW")] static extern bool GetMonitorInfoEx(IntPtr m, ref MonitorInfoEx info);
-    // (every monitor, physical pixels: "l|t|r|b|work l|t|r|b|dpi|primary 1/0|device name (\\.\DISPLAYn)")
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct DisplayDevice {
+        public int Size;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Name;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Text;
+        public int Flags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Id;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Key;
+    }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "EnumDisplayDevicesW")] static extern bool EnumDisplayDevices(string device, uint n, ref DisplayDevice dd, uint flags);
+    // (a monitor's identity: the device interface path of the first monitor of its device name (EDD_GET_DEVICE_INTERFACE_NAME),
+    // as patch-v4 0049's window-now.txt monitor_id and Longshot's own full-screen row name it; '' when Windows gives none)
+    static string MonitorId(string device) {
+        if (string.IsNullOrEmpty(device)) return "";
+        DisplayDevice dd = new DisplayDevice(); dd.Size = Marshal.SizeOf(typeof(DisplayDevice));
+        try { return EnumDisplayDevices(device, 0, ref dd, 1) && dd.Id != null ? dd.Id : ""; } catch (Exception) { return ""; }
+    }
+    // (every monitor, physical pixels: "l|t|r|b|work l|t|r|b|dpi|primary 1/0|device name (\\.\DISPLAYn)|id (MonitorId)")
     public static string[] Monitors() {
         IntPtr o = Aware();
         try {
@@ -892,7 +915,7 @@ public static class KitLocalWin32 {
                     try { if (GetDpiForMonitor(m, 0, out x, out y) != 0 || x == 0) x = 96; } catch (Exception) { x = 96; }
                     list.Add(string.Join("|", new string[] { mi.L.ToString(), mi.T.ToString(), mi.R.ToString(), mi.B.ToString(),
                         mi.WL.ToString(), mi.WT.ToString(), mi.WR.ToString(), mi.WB.ToString(), x.ToString(),
-                        ((mi.Flags & 1) != 0 ? "1" : "0"), mi.Device ?? "" }));
+                        ((mi.Flags & 1) != 0 ? "1" : "0"), mi.Device ?? "", MonitorId(mi.Device).Replace("|", " ") }));
                 }
                 return true;
             }, IntPtr.Zero);
@@ -925,8 +948,9 @@ function Get-KitLocalWorkArea {
 }
 
 # ---- Layouts (design-local-coop-layouts phase 1: coop-options.ini local_layout, local_monitors, local_share, local_fit) ----
-# Every monitor, ordered left to right, then top to bottom ("monitor 1..M"): @{ Index; Name (\\.\DISPLAYn); Rect and Work
-# ([left, top, right, bottom], physical pixels); Dpi; Primary }. Windows not asked: the primary's work area, 96 dpi.
+# Every monitor, ordered left to right, then top to bottom ("monitor 1..M"): @{ Index; Name (\\.\DISPLAYn); Id (its
+# identity, KitLocalWin32.MonitorId: kept when it is replugged or renumbered; '' none); Rect and Work ([left, top, right,
+# bottom], physical pixels); Dpi; Primary }. Windows not asked: the primary's work area, 96 dpi.
 function Get-KitLocalMonitors {
     $out = @()
     try {
@@ -936,10 +960,10 @@ function Get-KitLocalMonitors {
             if ($f.Count -lt 11) { continue }
             $n = @($f[0..9] | ForEach-Object { [int]$_ })
             if ($n[2] -le $n[0] -or $n[3] -le $n[1]) { continue }
-            $out += , @{ Name = $f[10]; Rect = @($n[0..3]); Work = @($n[4..7]); Dpi = $(if ($n[8] -gt 0) { $n[8] } else { 96 }); Primary = ($n[9] -ne 0) }
+            $out += , @{ Name = $f[10]; Id = $(if ($f.Count -ge 12) { ConvertTo-KitLocalMonitorId $f[11] } else { '' }); Rect = @($n[0..3]); Work = @($n[4..7]); Dpi = $(if ($n[8] -gt 0) { $n[8] } else { 96 }); Primary = ($n[9] -ne 0) }
         }
     } catch { }
-    if (-not $out) { $w = Get-KitLocalWorkArea; $out = @(@{ Name = ''; Rect = $w; Work = $w; Dpi = 96; Primary = $true }) }
+    if (-not $out) { $w = Get-KitLocalWorkArea; $out = @(@{ Name = ''; Id = ''; Rect = $w; Work = $w; Dpi = 96; Primary = $true }) }
     $out = @($out | Sort-Object { $_.Rect[0] }, { $_.Rect[1] })
     for ($i = 0; $i -lt $out.Count; $i++) { $out[$i].Index = $i + 1 }
     return , $out
@@ -958,6 +982,7 @@ function Get-KitLocalChoice([string]$Kit) {
     return @{
         Layout = "$(Get-KitLocalIniValue $text 'local_layout')".ToLowerInvariant()
         Monitors = $mon
+        MonitorIds = @(ConvertFrom-KitLocalMonitorIds "$(Get-KitLocalIniValue $text 'local_monitor_ids')" $mon)
         Full = $full
         Share = "$(Get-KitLocalIniValue $text 'local_share')".ToLowerInvariant()
         Fit = "$(Get-KitLocalIniValue $text 'local_fit')".ToLowerInvariant()
@@ -966,13 +991,65 @@ function Get-KitLocalChoice([string]$Kit) {
 }
 
 # A monitor of $Monitors named by $Spec: its device name (\\.\DISPLAY2 or DISPLAY2), else its number 1..M; $null.
-function Find-KitLocalMonitor([object[]]$Monitors, [string]$Spec) {
+# $Id (local_monitor_ids, phase 2 of design-local-coop-remember-0143): the monitor with that identity first, wherever
+# Windows numbers it now. An id no monitor has while Windows gives ids = not connected ($null: never guessed by name,
+# Longshot's own rule); an id two monitors have is not used (the name, as before).
+function Find-KitLocalMonitor([object[]]$Monitors, [string]$Spec, [string]$Id = '') {
     $s = "$Spec".Trim()
     if (-not $s) { return $null }
+    $want = ConvertTo-KitLocalMonitorId $Id
+    if ($want -and @(@($Monitors) | Where-Object { $_.Id }).Count) {
+        $hits = @(@($Monitors) | Where-Object { $_.Id -and (ConvertTo-KitLocalMonitorId $_.Id) -ieq $want })
+        if ($hits.Count -eq 1) { return $hits[0] }
+        if ($hits.Count -eq 0) { return $null }
+    }
     $bare = $s -replace '^\\\\\.\\', ''
     foreach ($m in $Monitors) { if ($m.Name -and ($m.Name -replace '^\\\\\.\\', '') -ieq $bare) { return $m } }
     if ($s -match '^\d+$' -and [int]$s -ge 1 -and [int]$s -le $Monitors.Count) { return $Monitors[[int]$s - 1] }
     return $null
+}
+
+# A monitor identity as compared: trimmed; '' when it has a control character (hos_monitor_copy_id's rule). Compared
+# without case (-ieq). Pure.
+function ConvertTo-KitLocalMonitorId([string]$Id) {
+    $t = "$Id".Trim()
+    if ($t -match '[\x00-\x1f\x7f]') { return '' }
+    return $t
+}
+
+# local_monitor_ids's value for $Monitors (each player's local_monitors entry) and $Ids (each one's identity): per player
+# "<entry>+<id>", each part URI-escaped (an id has # and ; that an ini value would cut), '' when it has none. The entry is
+# kept with its id, so a local_monitors changed by something that does not write ids (Linux, a hand edit) is never
+# matched with an old id. Pure.
+function ConvertTo-KitLocalMonitorIds([object[]]$Monitors, [object[]]$Ids) {
+    $Monitors = @($Monitors); $Ids = @($Ids)
+    $out = @(for ($i = 0; $i -lt $Monitors.Count; $i++) {
+        $s = "$($Monitors[$i])".Trim()
+        $id = if ($Ids.Count -gt $i) { ConvertTo-KitLocalMonitorId "$($Ids[$i])" } else { '' }
+        if ($s -and $id) { "$([uri]::EscapeDataString($s))+$([uri]::EscapeDataString($id))" } else { '' }
+    })
+    while ($out.Count -and -not $out[-1]) { $out = @($out | Select-Object -First ($out.Count - 1)) }
+    return ($out -join ',')
+}
+
+# local_monitor_ids's $Text -> each player's identity for $Monitors (local_monitors' entries, positional); '' where none
+# or where its entry is not that player's local_monitors entry any more. Pure.
+function ConvertFrom-KitLocalMonitorIds([string]$Text, [object[]]$Monitors) {
+    $Monitors = @($Monitors)
+    $parts = @("$Text" -split ',')
+    $out = @(for ($i = 0; $i -lt $Monitors.Count; $i++) {
+        $id = ''
+        $p = if ($parts.Count -gt $i) { "$($parts[$i])".Trim() } else { '' }
+        $plus = $p.IndexOf('+')
+        if ($plus -gt 0) {
+            try {
+                $s = [uri]::UnescapeDataString($p.Substring(0, $plus))
+                if ($s.Trim() -ieq "$($Monitors[$i])".Trim()) { $id = ConvertTo-KitLocalMonitorId ([uri]::UnescapeDataString($p.Substring($plus + 1))) }
+            } catch { $id = '' }
+        }
+        $id
+    })
+    return $out   # (callers: @(ConvertFrom-KitLocalMonitorIds ...))
 }
 
 # "monitor 2 (2560x1440, Windows: 1)": our number (left to right) and Windows Settings' usual one (DISPLAYn; usually,
@@ -1010,6 +1087,7 @@ function Get-KitLocalPlan([object[]]$Monitors, [int]$Players, [hashtable]$Choice
     $primary = @($Monitors | Where-Object { $_.Primary })[0]
     if (-not $primary) { $primary = $Monitors[0] }
     $specs = @($Choice.Monitors)
+    $specIds = @($Choice.MonitorIds)
     # (local_full: each player's screen when alone on a monitor; '' = auto: full screen under monitors/auto, as before)
     $specsFull = @($Choice.Full)
     $want = @(for ($p = 1; $p -le $Players; $p++) {
@@ -1022,7 +1100,7 @@ function Get-KitLocalPlan([object[]]$Monitors, [int]$Players, [hashtable]$Choice
         $spec = if ($specs.Count -ge $p) { "$($specs[$p - 1])" } else { '' }
         $m = $null
         if ($spec) {
-            $m = Find-KitLocalMonitor $Monitors $spec
+            $m = Find-KitLocalMonitor $Monitors $spec $(if ($specIds.Count -ge $p) { "$($specIds[$p - 1])" } else { '' })
             if (-not $m) { $problems += "Player $p's monitor $spec (local_monitors) is not connected: player $p is on another monitor." }
         }
         if (-not $m) { $m = if ($own) { $Monitors[($p - 1) % $count] } elseif ($p -gt 1) { $on[0] } else { $primary } }
@@ -1147,11 +1225,14 @@ function ConvertFrom-KitLocalWindowNow([string]$Text) {
 }
 
 # The key of plan slot $Slot of a $Players-game plan with layout $Layout on monitor $Monitor (Get-KitLocalMonitors's):
-# players|layout|monitor name|slot rect from the monitor's corner|full. Another setup, monitor or share is another key. Pure.
-function Get-KitLocalSlotKey([int]$Players, [string]$Layout, $Slot, $Monitor) {
+# players|layout|monitor|slot rect from the monitor's corner|full; monitor = its identity (phase 2: the same monitor
+# renumbered by Windows keeps its key), its device name when it has none or with $ByName (the key phase 1 saved). Another
+# setup, monitor or share is another key. Pure.
+function Get-KitLocalSlotKey([int]$Players, [string]$Layout, $Slot, $Monitor, [switch]$ByName) {
+    $mon = if (-not $ByName -and $Monitor -and $Monitor.Id) { "$($Monitor.Id)" -replace '[\t\r\n|]', ' ' } else { "$($Monitor.Name)" }
     $rel = ''
     if ($Slot.Rect -and $Monitor) { $rel = "$($Slot.Rect[0] - $Monitor.Rect[0]),$($Slot.Rect[1] - $Monitor.Rect[1]),$($Slot.Rect[2]),$($Slot.Rect[3])" }
-    return "$Players|$Layout|$($Monitor.Name)|$rel|$(if ($Slot.Full) { '1' } else { '0' })"
+    return "$Players|$Layout|$mon|$rel|$(if ($Slot.Full) { '1' } else { '0' })"
 }
 
 # Whether two rects ([x, y, w, h]) are the same place within $Slack pixels each. Pure.
@@ -1230,19 +1311,37 @@ function Update-KitLocalPlaces([string]$Profile, [switch]$Forget) {
     Save-KitLocalPlaces $Profile (Merge-KitLocalPlace (Read-KitLocalPlaces $Profile) $now $seat)
 }
 
-# Where a remembered place ($Entry, Read-KitLocalPlaces's) goes on $Monitors now: @{ Monitor; Rect; Why = '' } or
-# @{ Why = <why it is not used> }. Its monitor is the one whose rect is its monitor_rect (phase 1; ids in phase 2), and at
-# least $script:KitLocalPlaceOnScreen pixels of it each way are on that monitor's work area. Pure.
+# Where a remembered place ($Entry, Read-KitLocalPlaces's) goes on $Monitors now: @{ Monitor; Rect; By ('id' or 'place');
+# Why = '' } or @{ Why = <why it is not used> }. Its monitor: the one with its monitor_id (phase 2; one monitor only):
+# moved = the place moves with it, another size = not used; else the one whose rect is its monitor_rect (phase 1's rule,
+# also when the game's id and the launcher's differ). At least $script:KitLocalPlaceOnScreen pixels of it each way must be
+# on that monitor's work area. Pure.
 function Resolve-KitLocalOwnPlace($Entry, [object[]]$Monitors) {
     $mr = $Entry.MonitorRect
-    $m = $null
-    if ($mr) { $m = @(@($Monitors) | Where-Object { $_.Rect[0] -eq $mr[0] -and $_.Rect[1] -eq $mr[1] -and ($_.Rect[2] - $_.Rect[0]) -eq $mr[2] -and ($_.Rect[3] - $_.Rect[1]) -eq $mr[3] })[0] }
+    $m = $null; $by = ''
+    $r = @($Entry.Rect)
+    $id = ConvertTo-KitLocalMonitorId "$($Entry.MonitorId)"
+    if ($id) {
+        $hits = @(@($Monitors) | Where-Object { $_.Id -and (ConvertTo-KitLocalMonitorId $_.Id) -ieq $id })
+        if ($hits.Count -eq 1) {
+            $m = $hits[0]; $by = 'id'
+            if ($mr) {
+                if (($m.Rect[2] - $m.Rect[0]) -ne $mr[2] -or ($m.Rect[3] - $m.Rect[1]) -ne $mr[3]) { return @{ Why = 'its monitor changed size' } }
+                $dx = $m.Rect[0] - $mr[0]; $dy = $m.Rect[1] - $mr[1]
+                $r = @(($r[0] + $dx), ($r[1] + $dy), $r[2], $r[3])
+            }
+        }
+    }
+    if (-not $m -and $mr) {
+        $m = @(@($Monitors) | Where-Object { $_.Rect[0] -eq $mr[0] -and $_.Rect[1] -eq $mr[1] -and ($_.Rect[2] - $_.Rect[0]) -eq $mr[2] -and ($_.Rect[3] - $_.Rect[1]) -eq $mr[3] })[0]
+        if ($m) { $by = 'place' }
+    }
     if (-not $m) { return @{ Why = 'its monitor is not connected (or changed size or place)' } }
-    $r = $Entry.Rect; $w = $m.Work
+    $w = $m.Work
     $iw = [math]::Min($r[0] + $r[2], $w[2]) - [math]::Max($r[0], $w[0])
     $ih = [math]::Min($r[1] + $r[3], $w[3]) - [math]::Max($r[1], $w[1])
     if ($iw -lt $script:KitLocalPlaceOnScreen -or $ih -lt $script:KitLocalPlaceOnScreen) { return @{ Why = 'it is not on the screen' } }
-    return @{ Monitor = $m; Rect = $r; Why = '' }
+    return @{ Monitor = $m; Rect = $r; By = $by; Why = '' }
 }
 
 # The one insertion point (Get-KitLocalLayout): each slot of $Layout gets its key (Key; SlotRect and SlotFull: the plan's
@@ -1253,7 +1352,7 @@ function Resolve-KitLocalOwnPlace($Entry, [object[]]$Monitors) {
 function Set-KitLocalOwnPlaces([hashtable]$Layout, [string[]]$Profiles, [switch]$Forget) {
     $plan = $Layout.Plan
     $slots = @($plan.Slots)
-    $Layout.OwnNotes = @()
+    $Layout.OwnNotes = @(); $Layout.OwnLog = @()
     for ($i = 0; $i -lt $slots.Count; $i++) {
         $s = $slots[$i]
         if (-not $s) { continue }
@@ -1265,10 +1364,22 @@ function Set-KitLocalOwnPlaces([hashtable]$Layout, [string[]]$Profiles, [switch]
         Update-KitLocalPlaces $prof -Forget:$Forget
         $places = Read-KitLocalPlaces $prof
         $e = @($places | Where-Object { $_.Key -eq $s.Key })[0]
+        if (-not $e -and $m -and $m.Id) {
+            # (an entry phase 1 keyed by the monitor's device name: taken over under the identity key, once)
+            $old = Get-KitLocalSlotKey $slots.Count $plan.Layout $s $m -ByName
+            $e = @($places | Where-Object { $_.Key -eq $old })[0]
+            if ($e) {
+                $e.Key = $s.Key
+                $places = @(@($e) + @($places | Where-Object { $_.Key -ne $old -and $_.Key -ne $s.Key }))
+                Save-KitLocalPlaces $prof $places
+            }
+        }
         if (-not $e) { continue }
         if ($Forget) { Save-KitLocalPlaces $prof @($places | Where-Object { $_.Key -ne $s.Key }); continue }
         $use = Resolve-KitLocalOwnPlace $e $Layout.Monitors
         if ($use.Why) { $Layout.OwnNotes += "player $($i + 1)'s own window place is not used: $($use.Why)."; continue }
+        # (log only, design N3: the game's monitor_id and the launcher's id for one monitor should be the same string)
+        if ($use.By -eq 'place' -and "$($e.MonitorId)" -and "$($use.Monitor.Id)") { $Layout.OwnLog += "  Log: player $($i + 1)'s own place found by its monitor's place, not its id (game: $($e.MonitorId); launcher: $($use.Monitor.Id))." }
         $um = $use.Monitor
         $dpi = $um.Dpi; $frame = Get-KitLocalFrame $dpi
         $scr = @($um.Rect[0], $um.Rect[1], ($um.Rect[2] - $um.Rect[0]), ($um.Rect[3] - $um.Rect[1]))
@@ -1296,7 +1407,9 @@ function Write-KitLocalPlan([string]$Kit, [hashtable]$Layout) {
     if ($plan.Layout -ne 'tile' -or $plan.Notes -or $plan.Problems -or $own -or @($Layout.OwnNotes).Count) {
         foreach ($l in $lines) { Write-Host $l -ForegroundColor $(if ($l -like '  Problem:*') { 'Yellow' } else { 'Gray' }) }
     }
-    Write-KitLocalLog $Kit $lines
+    # (log only: each monitor's identity, the one window-now.txt's monitor_id is matched with)
+    $log = @($lines) + @(@($Layout.Monitors) | Where-Object { $_ -and $_.Id } | ForEach-Object { "  monitor $($_.Index) id: $($_.Id)" }) + @(@($Layout.OwnLog) | Where-Object { $_ })
+    Write-KitLocalLog $Kit $log
 }
 
 # The switches for player $Player's window in $Layout, with the player's own output_res from $Folder's options file.
