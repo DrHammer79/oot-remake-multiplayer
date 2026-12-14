@@ -258,7 +258,8 @@ def committed_dump(release):
 
 
 def check_dump(ootrr, release):
-    r = subprocess.run([str(ootrr), "settings-dump", "--compact"], capture_output=True, text=True, timeout=120)
+    r = subprocess.run([str(ootrr), "settings-dump", "--compact"], capture_output=True, text=True, encoding="utf-8",
+                       timeout=120)  # (UTF-8 as printed: Windows would read it as cp1252, "Dampé" garbled)
     if r.returncode != 0:
         return ["ootrr settings-dump --compact exited %d: %s" % (r.returncode, r.stderr.strip()[:200])]
     out = r.stdout
