@@ -106,6 +106,7 @@
   {"name": "Draw jobs end their own command buffer on v4 (patches-v4 0059, row 1149) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_drawjob_own_cmdbuf_v4.py", "-v"], "cost": 1.5},
   {"name": "Device-lost report names the work after the last write-back (patches-v4 0060) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_devlost_gap_markers_v4.py", "-v"], "cost": 1.0},
   {"name": "Renderer version line from its own sources on v4 (patches-v4 0061, bs-16) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_renderer_version_v4.py", "-v"], "cost": 1.0},
+  {"name": "Hook API PR 7a on v4 (patches-v4 0062) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_hook_api_7a_v4.py", "-v"], "cost": 1.0},
   {"name": "Local co-op window memory's window state (patches-v4 0049) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_coop_window_state_v4.py", "-v"], "cost": 1.8},
   {"name": "Hook site signature check tool (fix-title-step-sig) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_check_site_signatures.py", "-v"], "cost": 4.7},
   {"name": "Native copies' contact guard (Longshot patch 0053) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_native_guard.py", "-v"], "cost": 1.4},
