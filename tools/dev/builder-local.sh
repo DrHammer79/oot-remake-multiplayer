@@ -8,6 +8,7 @@
 #
 #   tools/dev/builder-local.sh [--platform windows-x64|linux-x64|both] [--version V] [--release-url URL]
 #                              [--root DIR] [--out DIR] [--dirty] [--force] [--jobs N]
+#                              [--inputs TAR --commit SHA] [--print-inputs]
 #
 # --root    the warm folders (default ~/sqb-local, WSL's own disk: /mnt/c is many times slower for cargo)
 #           <root>/longshot.git        Longshot's source, fetched once (blob:none), shared by both platforms
@@ -18,9 +19,11 @@
 #           job's artifact), <out>/squadala-builder/<key16>/squadala-builders.json (both platforms merged, as the
 #           manifest job) and BUILD-INFO.json (key, inputs, version, per-step seconds). A complete <key16> is a hit:
 #           nothing is built (--force builds again).
-# --dirty   build the working tree's inputs (an uncommitted patch); default: the committed HEAD (git show), so the
-#           store key always names what was built. A dirty build's key is marked "-dirty" and is never a hit.
-# key       SHA-256 over "<path> <blob sha>" of every file of the train: hookshot/PIN-v4, hookshot/patches-v4/**,
+# --dirty   build the working tree's inputs as git would commit them (git stash create: tracked + staged files);
+#           default: the committed HEAD. Either way the key is made from the bytes built, so it names what was built.
+# --inputs  a tar of the files --print-inputs names (builder-local.ps1 makes it with Windows git: WSL's git reads a
+#           repo on /mnt/c in minutes); --commit names the commit it came from.
+# key       SHA-256 over "<path> <SHA-256 of its bytes>" of every file of the train: hookshot/PIN-v4, hookshot/patches-v4/**,
 #           tools/squadala_ui_mod.py, mods/squadala-ui/**, tools/release/squadala_builder.py, the workflow and this
 #           script (the program's inputs + the recipe, as bs-6's train), plus the Longshot version text.
 # The Longshot version text compiled into the program is <PIN tag>-squadala-<key12> (row bs-6: not the Squadala
@@ -30,7 +33,7 @@ set -euo pipefail
 say() { printf '%s builder-local: %s\n' "$(date -u +%H:%M:%S)" "$*" >&2; }
 die() { say "FAIL: $*"; exit 1; }
 
-PLATFORM=both VERSION="" RELEASE_URL="" ROOT="${SQB_LOCAL_ROOT:-$HOME/sqb-local}" OUT="" DIRTY=0 FORCE=0 JOBS=""
+INPUTS="" COMMIT="" PRINT_INPUTS=0 PLATFORM=both VERSION="" RELEASE_URL="" ROOT="${SQB_LOCAL_ROOT:-$HOME/sqb-local}" OUT="" DIRTY=0 FORCE=0 JOBS=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --platform) PLATFORM="$2"; shift 2;;
@@ -39,9 +42,12 @@ while [ $# -gt 0 ]; do
     --root) ROOT="$2"; shift 2;;
     --out) OUT="$2"; shift 2;;
     --dirty) DIRTY=1; shift;;
+    --inputs) INPUTS="$2"; shift 2;;
+    --commit) COMMIT="$2"; shift 2;;
     --force) FORCE=1; shift;;
     --jobs) JOBS="$2"; shift 2;;
-    -h|--help) sed -n '2,30p' "$0"; exit 0;;
+    --print-inputs) PRINT_INPUTS=1; shift;;
+    -h|--help) sed -n '2,32p' "$0"; exit 0;;
     *) die "unknown argument $1";;
   esac
 done
@@ -54,62 +60,61 @@ TRAIN_PATHS=(hookshot/PIN-v4 hookshot/patches-v4 tools/squadala_ui_mod.py mods/s
              .github/workflows/squadala-builder.yml tools/dev/builder-local.sh)
 # Everything the build job reads from the repo (the train + the scripts its steps call).
 EXPORT_PATHS=("${TRAIN_PATHS[@]}" tools/release tools/hookshot/zs_shared_test.py)
+[ "$PRINT_INPUTS" = 1 ] && { printf '%s\n' "${EXPORT_PATHS[@]}"; exit 0; }
 
-# (a worktree made on the Windows side has a .git file naming a Windows path that WSL's git cannot follow: the same
-# gitdir through wslpath)
-GIT=git
-if [ -f "$REPO/.git" ] && ! (cd "$REPO" && git rev-parse HEAD) >/dev/null 2>&1; then
-  gd=$(sed -n 's/^gitdir: //p' "$REPO/.git" | tr -d '\r')
-  export GIT_DIR; GIT_DIR=$(wslpath -u "$gd") GIT_WORK_TREE="$REPO"; export GIT_WORK_TREE
-  (cd "$REPO" && git rev-parse HEAD) >/dev/null 2>&1 || die "git cannot read $REPO (gitdir $gd)"
+# The inputs: a tar of the repo's files (--inputs, what builder-local.ps1 hands over: Windows git reads the repo in a
+# second, WSL's git over /mnt/c needs minutes), else git here: HEAD, or with --dirty the working tree as git would
+# commit it ('git stash create': tracked files and staged new ones, line endings as git stores them).
+if [ -z "$INPUTS" ]; then
+  GIT=git
+  if [ -f "$REPO/.git" ] && ! (cd "$REPO" && git rev-parse HEAD) >/dev/null 2>&1; then
+    # (a worktree made on the Windows side names a Windows gitdir: the same through wslpath)
+    gd=$(sed -n 's/^gitdir: //p' "$REPO/.git" | tr -d '\r')
+    export GIT_DIR GIT_WORK_TREE; GIT_DIR=$(wslpath -u "$gd"); GIT_WORK_TREE="$REPO"
+  fi
+  g() { (cd "$REPO" && "$GIT" "$@"); }
+  COMMIT=$(g rev-parse HEAD) || die "git cannot read $REPO"
+  TREEISH=HEAD
+  if [ "$DIRTY" = 1 ]; then st=$(g stash create); [ -n "$st" ] && TREEISH=$st; fi
+  mkdir -p "$ROOT"; INPUTS="$ROOT/inputs.tar"
+  g archive --format=tar "$TREEISH" -- "${EXPORT_PATHS[@]}" > "$INPUTS"
+  unset GIT_DIR GIT_WORK_TREE
 fi
-g() { (cd "$REPO" && "$GIT" "$@"); }
-COMMIT=$(g rev-parse HEAD)
-if [ "$DIRTY" = 1 ]; then
-  # (working tree: blob shas of the files as they are now)
-  KEYSRC=$(g ls-files -co --exclude-standard -- "${TRAIN_PATHS[@]}" | LC_ALL=C sort | while read -r p; do
-    [ -f "$REPO/$p" ] && printf '%s %s\n' "$p" "$(g hash-object "$p")"; done)
-else
-  KEYSRC=$(g ls-tree -r HEAD -- "${TRAIN_PATHS[@]}" | awk '{print $4" "$3}' | LC_ALL=C sort)
-fi
-[ -n "$KEYSRC" ] || die "no train files found"
-LSTAG=$(sed -n 's/^tag=//p' "$REPO/hookshot/PIN-v4")
-LS_COMMIT=$(sed -n 's/^commit=//p' "$REPO/hookshot/PIN-v4")
-LS_REPO=$(sed -n 's/^repo=//p' "$REPO/hookshot/PIN-v4")
+[ -n "$COMMIT" ] || COMMIT=unknown
+mkdir -p "$ROOT"
+SRC="$ROOT/repo-$$"
+rm -rf "${SRC:?}"; mkdir -p "$SRC"
+tar -xf "$INPUTS" -C "$SRC" || die "cannot unpack $INPUTS"
+[ -f "$SRC/hookshot/PIN-v4" ] || die "the inputs have no hookshot/PIN-v4"
+
+# The key: SHA-256 over "<path> <SHA-256 of its bytes>" of every train file (the program's inputs + the recipe, as row
+# bs-6's train) and the Longshot pin. Content only, so the same files give the same key from any checkout.
+KEYSRC=$(cd "$SRC" && find "${TRAIN_PATHS[@]}" -type f 2>/dev/null | LC_ALL=C sort | xargs -r -d '\n' sha256sum | awk '{print $2" "$1}')
+[ -n "$KEYSRC" ] || die "no train files in the inputs"
+LSTAG=$(sed -n 's/^tag=//p' "$SRC/hookshot/PIN-v4")
+LS_COMMIT=$(sed -n 's/^commit=//p' "$SRC/hookshot/PIN-v4")
+LS_REPO=$(sed -n 's/^repo=//p' "$SRC/hookshot/PIN-v4")
 KEY=$(printf '%s\nlongshot %s %s\n' "$KEYSRC" "$LSTAG" "$LS_COMMIT" | sha256sum | cut -c1-64)
 KEY16=${KEY::16}
-[ "$DIRTY" = 1 ] && KEY16="$KEY16-dirty"
 LONGSHOT_VERSION="$LSTAG-squadala-${KEY::12}"
 VERSION="${VERSION:-dev-${COMMIT::8}}"
 case "$VERSION" in *[!A-Za-z0-9._-]*|"") die "version '$VERSION' is not [A-Za-z0-9._-]";; esac
-if [ -z "$RELEASE_URL" ]; then
-  gh_repo=$(g remote get-url origin | sed -E 's#^(https://github.com/|git@github.com:)##; s#\.git$##')
-  RELEASE_URL="https://github.com/$gh_repo/releases/download/builders-$VERSION"
-fi
+RELEASE_URL="${RELEASE_URL:-https://github.com/${SQB_GH_REPO:-daurosk/oot-remake-multiplayer}/releases/download/builders-$VERSION}"
 SET="$OUT/squadala-builder/$KEY16"
-if [ "$FORCE" = 0 ] && [ "$DIRTY" = 0 ] && [ -f "$SET/BUILD-INFO.json" ]; then
+if [ "$FORCE" = 0 ] && [ -f "$SET/BUILD-INFO.json" ]; then
   have=1; for p in $PLATS; do [ -f "$SET/$p/squadala-builders.json" ] || have=0; done
-  if [ "$have" = 1 ]; then say "hit: $SET (key $KEY16; nothing built)"; echo "$SET"; exit 0; fi
+  if [ "$have" = 1 ]; then rm -rf "${SRC:?}"; say "hit: $SET (key $KEY16; nothing built)"; echo "$SET"; exit 0; fi
 fi
-mkdir -p "$ROOT"
 say "key $KEY16, Longshot $LONGSHOT_VERSION, files named for $VERSION, platforms: $PLATS"
-
-# The inputs, exported once per run into the root (WSL disk; LF bytes as git holds them, as on a Linux runner).
-SRC="$ROOT/repo-$KEY16"
-rm -rf "${SRC:?}"; mkdir -p "$SRC"
-if [ "$DIRTY" = 1 ]; then
-  (cd "$REPO" && g ls-files -co --exclude-standard -- "${EXPORT_PATHS[@]}" | tar -cf - -T -) | tar -xf - -C "$SRC"
-else
-  (cd "$REPO" && "$GIT" archive HEAD -- "${EXPORT_PATHS[@]}") | tar -xf - -C "$SRC"
-fi
 
 # Longshot's source, fetched once (the workflow fetches it every run at a forge download speed).
 MIRROR="$ROOT/longshot.git"
 unset GIT_DIR GIT_WORK_TREE  # (from here on git is Longshot's: the repo's inputs are exported)
 if [ ! -d "$MIRROR" ]; then git init -q --bare "$MIRROR"; git -C "$MIRROR" remote add origin "$LS_REPO.git"; fi
-if ! git -C "$MIRROR" cat-file -e "$LS_COMMIT^{commit}" 2>/dev/null; then
+if ! git -C "$MIRROR" cat-file -e "$LS_COMMIT^{tree}" 2>/dev/null || ! git -C "$MIRROR" ls-tree -r "$LS_COMMIT" >/dev/null 2>&1; then
+  # (whole blobs, one commit deep: the stage trees are --shared clones of this and check out without a network)
   say "fetching Longshot $LS_COMMIT"
-  git -C "$MIRROR" fetch -q --filter=blob:none origin "$LS_COMMIT" || git -C "$MIRROR" fetch -q --filter=blob:none origin
+  git -C "$MIRROR" fetch -q --depth 1 origin "$LS_COMMIT"
 fi
 
 T0=$(date +%s)
