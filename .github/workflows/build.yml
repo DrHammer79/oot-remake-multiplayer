@@ -828,6 +828,9 @@ jobs:
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/ci-runner/job_started_test.ps1
       - name: WSL runners' lane check tests (status-feed.ps1)
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/ci-runner/wsl/status_feed_test.ps1
+      - name: WSL runners' memory guard tests (job-started.sh)
+        shell: bash
+        run: bash tools/ci-runner/wsl/job_started_test.sh
       - name: CI runner script checks
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/ci-runner/scripts_test.ps1
 
