@@ -6,7 +6,8 @@ ctest with doctest_discover_tests starts a test program once per case (7,274 sta
 doctest_program. This runner reads ctest's own list (ctest --show-only=json-v1), lists the cases of each such program
 (--list-test-cases, 0.1 s), cuts them into contiguous --first/--last ranges balanced by the case times of the last run
 (<build>/run-tests-times.json, from doctest's --duration), and runs the ranges largest first on --jobs processes. Every
-other ctest test (server start/stop, coop_test, exefs join) runs through ctest -LE doctest_program beside them, with
+other ctest test (server start/stop, coop_test, exefs join) runs through ctest -LE doctest_program -j 1 in one of the
+--jobs slots (first: exefs alone takes a minute or more; never more than --jobs processes at once, as ctest -j), with
 its own properties (PASS_REGULAR_EXPRESSION, WILL_FAIL, ENVIRONMENT, TIMEOUT). A range that ran fewer cases than it
 holds fails (a crash loses no case silently).
 
@@ -266,11 +267,13 @@ def main(argv=None, runner=run):
         if not others or a.test_case:
             return None
         cmd = ctest_base + ["--output-on-failure", "--interactive-debug-mode", "0", "-LE", LABEL,
-                            "-j", str(min(2, jobs))]
+                            "-j", "1"]
         return runner(cmd, build, None, None)
 
-    with ThreadPoolExecutor(max_workers=1) as side, ThreadPoolExecutor(max_workers=jobs) as shards:
-        other_f = side.submit(others_run)   # beside the ranges: exefs_join_current_protocol alone can take minutes
+    with ThreadPoolExecutor(max_workers=jobs) as shards:
+        # one slot of the --jobs, taken first (the longest task): at most --jobs processes at once, as ctest -j had;
+        # a third busy process beside two ranges starved timing cases on a full PC (playtest Pause(2s), 12-14)
+        other_f = shards.submit(others_run)
         futs = [shards.submit(shard, i, t) for i, t in enumerate(tasks)]
         results = [f.result() for f in futs]
         doctest_s = time.monotonic() - t0
