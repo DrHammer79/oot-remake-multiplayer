@@ -100,11 +100,17 @@ function Read-Slot([string]$p) { $t = (& $Python -B $slotPy read $p 2>$null) -jo
 function Drop-Lock { if ($script:lock) { $script:lock.Dispose(); $script:lock = $null; Remove-Item -LiteralPath $lockPath -Force -ErrorAction SilentlyContinue } }
 function Test-ModuleDir([string]$d) {   # the module, the server and a SHA256SUMS that holds for both
     foreach ($n in 'hookshot_coop.so', 'coop_server', 'SHA256SUMS') { if (-not (Test-Path -LiteralPath (Join-Path $d $n))) { return $false } }
-    $ok = 0
+    $ok = @{}
     foreach ($l in Get-Content -LiteralPath (Join-Path $d 'SHA256SUMS')) {
-        if ($l -match '^([0-9a-f]{64})\s+\*?(\S+)$') { if ((Get-Sha (Join-Path $d $Matches[2])) -ne $Matches[1]) { return $false }; $ok++ }
+        if ($l -match '^([0-9a-f]{64})\s+\*?(\S+)$') { if ((Get-Sha (Join-Path $d $Matches[2])) -ne $Matches[1]) { return $false }; $ok[$Matches[2]] = 1 }
     }
-    return $ok -ge 2
+    return [bool]($ok['hookshot_coop.so'] -and $ok['coop_server'])   # (both named and both holding)
+}
+function Test-ModuleCache([string]$d) {   # a kept module, and one built in WSL only by this make_kit_linux_module.sh (its recipe is no part of the code tree key)
+    if (-not (Test-ModuleDir $d)) { return $false }
+    $s = @(Get-Content -LiteralPath (Join-Path $d 'SOURCE.txt') -ErrorAction SilentlyContinue)
+    if (-not $s.Count -or "$($s[0])" -notlike 'built in WSL*') { return $true }
+    return ($s -contains ('recipe ' + (Get-Sha $modSh)))
 }
 function Test-KitDistro { try { @((& wsl.exe -l -q 2>$null) | ForEach-Object { ("$_" -replace [char]0, '').Trim() }) -contains $KitDistro } catch { $false } }
 function Initialize-KitDistro {   # once: Ubuntu 22.04 imported as -KitDistro under kit-cache\wsl, then make_kit_linux_module.sh setup
@@ -230,7 +236,7 @@ $linSrc = ''   # where the Linux module comes from: cache | artifact | wsl
 $modCache = Join-Path $cacheRoot "linux-module\$tree"
 if (-not $NoLinux) {
     if ($LinuxRun) { $LinuxFrom = 'artifact' }
-    if (-not $NoCache -and $LinuxFrom -ne 'artifact' -and (Test-ModuleDir $modCache)) { $linSrc = 'cache' }
+    if (-not $NoCache -and $LinuxFrom -ne 'artifact' -and (Test-ModuleCache $modCache)) { $linSrc = 'cache' }
     elseif ($LinuxFrom -eq 'wsl') { }
     elseif ($LinuxRun) { $art = [pscustomobject]@{ run = $LinuxRun; created = '?'; branch = '?' } }
     else {
@@ -324,7 +330,7 @@ if (-not $NoLinux) {
         Remove-Item -LiteralPath $tmpC -Recurse -Force -ErrorAction SilentlyContinue
         New-Item -ItemType Directory -Force $tmpC | Out-Null
         Copy-Item -Path (Join-Path $linBin '*') -Destination $tmpC
-        [IO.File]::WriteAllText((Join-Path $tmpC 'SOURCE.txt'), "$linNote; candidate $full; $((Get-Date).ToUniversalTime().ToString('o'))$NL")
+        [IO.File]::WriteAllText((Join-Path $tmpC 'SOURCE.txt'), "$linNote; candidate $full; $((Get-Date).ToUniversalTime().ToString('o'))$NL" + $(if ($linSrc -eq 'wsl') { 'recipe ' + (Get-Sha $modSh) + $NL } else { '' }))
         if (Test-Path -LiteralPath $modCache) { Remove-Item -LiteralPath $modCache -Recurse -Force }
         try { Rename-Item -LiteralPath $tmpC -NewName (Split-Path -Leaf $modCache) -ErrorAction Stop } catch { Remove-Item -LiteralPath $tmpC -Recurse -Force -ErrorAction SilentlyContinue }
     }

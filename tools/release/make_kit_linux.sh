@@ -110,9 +110,11 @@ if [[ -n $builders ]]; then
     [[ -n ${zsha:-} ]] || die 'hookshot/PIN-v4 has no zstd-pack=<url> sha256 <hex>'
     # --cache DIR (tools/dev/kit.ps1, row bs-9): the built zstd is kept under the source's SHA-256 and the compiler's
     # version line, and taken from there while both are the same (no download, no make).
+    # (the recipe below is part of the key: a changed make line never takes a zstd built by the old one)
+    zmake=(zstd-release HAVE_ZLIB=0 HAVE_LZMA=0 HAVE_LZ4=0 LDFLAGS=-static)
     zkey=''
     if [[ -n $cache ]]; then
-        zkey=$cache/zstd-${zsha:0:16}-$(cc --version 2>/dev/null | head -n1 | sha256sum | cut -c1-12)
+        zkey=$cache/zstd-${zsha:0:16}-$(printf '%s\n' "$(cc --version 2>/dev/null | head -n1)" "${zmake[*]}" strip | sha256sum | cut -c1-12)
         if [[ -x $zkey/zstd && -f $zkey/LICENSE ]]; then
             install -m 755 "$zkey/zstd" "$kit/scripts/zstd"
             cp -- "$zkey/LICENSE" "$kit/data/licenses/zstd-BSD.txt"
@@ -124,7 +126,7 @@ if [[ -n $builders ]]; then
     curl -fsSL --retry 3 -o "$ztmp/zstd.tar.gz" "$zurl" || die "download of $zurl failed"
     echo "$zsha  $ztmp/zstd.tar.gz" | sha256sum -c --quiet - || die "$zurl: SHA-256 differs from PIN-v4"
     mkdir "$ztmp/src" && tar -xzf "$ztmp/zstd.tar.gz" -C "$ztmp/src" --strip-components=1
-    make -s -C "$ztmp/src/programs" -j4 zstd-release HAVE_ZLIB=0 HAVE_LZMA=0 HAVE_LZ4=0 LDFLAGS=-static >"$ztmp/make.log" 2>&1 ||
+    make -s -C "$ztmp/src/programs" -j4 "${zmake[@]}" >"$ztmp/make.log" 2>&1 ||
         { tail -n 20 "$ztmp/make.log" >&2; die 'zstd did not build'; }
     install -m 755 "$ztmp/src/programs/zstd" "$kit/scripts/zstd"
     strip "$kit/scripts/zstd"
