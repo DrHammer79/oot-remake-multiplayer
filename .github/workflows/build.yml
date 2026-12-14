@@ -404,6 +404,8 @@ jobs:
         run: python tools/hookshot/tests/test_coop_window_state_v4.py -v
       - name: Insert menu pads behind other windows on v4 (patches-v4 0058, from v3 0039) tests
         run: python tools/hookshot/tests/test_menu_pads_behind_v4.py -v
+      - name: Hook API PR 7a on v4 (patches-v4 0059) tests
+        run: python tools/hookshot/tests/test_hook_api_7a_v4.py -v
       - name: Hook site signature check tool (fix-title-step-sig) tests
         run: python tools/hookshot/tests/test_check_site_signatures.py -v
       - name: Native copies' contact guard (Longshot patch 0053) tests
