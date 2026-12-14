@@ -1513,7 +1513,9 @@ TEST_CASE("rando settings editor: Left / Right change a value, A never does, liv
     CHECK(e.Value(LabelOf("zora_fountain")) == "Open");
     e.Press(Input::kRight);
     CHECK(e.Value(LabelOf("zora_fountain")) == "Open");
-    e.Press(Input::kDecide);   // (A: no change)
+    e.Press(Input::kDecide);   // (A: no change; its help is cut here, so A opens its About pages: B back)
+    if (e.View().title == LabelOf("zora_fountain")) e.Press(Input::kBack);
+    CHECK(e.View().title == PageOf("zora_fountain"));
     CHECK(e.Value(LabelOf("zora_fountain")) == "Open");
     e.ToTop();
     // "needs": Kokiri Forest Closed needs Skip Zelda Meeting off; Skip Zelda Meeting is greyed until the forest is Open

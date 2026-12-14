@@ -75,6 +75,7 @@ public:
     // Typing into Excluded locations' search (phase 4): the tab types into typed(), then EndTyping.
     bool typing() const { return typing_; }
     std::string& typed() { return search_typed_; }
+    const std::string& typed() const { return search_typed_; }
     void EndTyping(bool keep);
     // The answer to the last press or Apply, for the foot of the page ("" none); taken once.
     std::string TakeNote() { return std::exchange(note_, std::string()); }
