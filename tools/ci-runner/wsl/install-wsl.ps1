@@ -8,6 +8,7 @@
 #     and free commit >= 40 GB;
 #  2. copies tools\ci-runner\wsl into the distro over stdin and runs setup.sh as root (packages, user squadala-ci
 #     without sudo, wsl.conf without interop or Windows drives, hooks, runner folders, systemd units);
+#     then mirror-seed.ps1 (the git mirror jobs check out from, seeded from this clone);
 #  3. restarts the distro so wsl.conf applies, then checks /mnt/c is gone and Windows programs do not start;
 #  4. registers each runner with a fresh registration token piped on stdin (never printed, never on a command line);
 #  5. registers the logon task 'squadala-ci status feed' (status-feed.ps1) and starts it.
@@ -66,6 +67,8 @@ $code = Invoke-WslStdin "-d $Distro -u root -- sh -c `"rm -rf /opt/squadala-ci/s
 if ($code -ne 0) { throw "copy into $Distro failed ($code)." }
 & $wsl -d $Distro -u root -- env "RUNNERS=$Runners" bash /opt/squadala-ci/src/setup.sh
 if ($LASTEXITCODE -ne 0) { throw "setup.sh failed ($LASTEXITCODE)." }
+# 2b. The git mirror the jobs check out from (bs-10), seeded from this clone.
+& (Join-Path $src 'mirror-seed.ps1') -Distro $Distro
 
 # 3. Restart the distro so wsl.conf (systemd, no interop, no drives) applies; check it did.
 Get-ScheduledTask -TaskName 'squadala-ci status feed' -ErrorAction SilentlyContinue | Stop-ScheduledTask
