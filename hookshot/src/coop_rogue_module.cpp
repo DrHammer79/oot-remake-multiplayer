@@ -448,7 +448,10 @@ bool DevOn() {
     static const bool on = [] {
         const char* v = std::getenv("LICHII_COOP_TRIAL_DEV");
         const bool yes = v != nullptr && std::string_view(v) == "1";
-        if (yes) LOG_INFO(Core, "coop: rogue: LICHII_COOP_TRIAL_DEV=1: /trial kit, /trial arena, /trial back, /trial here, /trial time");
+        if (yes) {
+            LOG_INFO(Core, "coop: rogue: LICHII_COOP_TRIAL_DEV=1: /trial kit, /trial arena, /trial back, /trial here, "
+                           "/trial time");
+        }
         return yes;
     }();
     return on;
@@ -486,7 +489,8 @@ bool OnChat(const std::string& text) {
     } else if (cmd == "back") {
         Back(g_state);
     } else {
-        Say("/trial start | /trial end | /trial kit | /trial arena [scene] | /trial back | /trial here | /trial time <h>");
+        Say("/trial start | /trial end | /trial kit | /trial arena [scene] | /trial back | /trial here | "
+            "/trial time <h>");
     }
     return true;
 }

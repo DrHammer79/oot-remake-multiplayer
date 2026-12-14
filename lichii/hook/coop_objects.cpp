@@ -3716,7 +3716,7 @@ public:
             }
             PlanExtras(*scene, seen, enemies);
             PlanHorde(*scene, self, server_now_us, seen, enemies);
-            PlanRogue(system, r, *scene, self, seen, enemies);  // Trial of Courage P0: returns at once with the dev switch off
+            PlanRogue(system, r, *scene, self, seen, enemies);  // Trial of Courage P0: returns at once, dev switch off
             PlanTokens(enemies);
             CoopSpawn::TheDirector().SetEnemies(main_, std::move(enemies));
         }
@@ -7760,11 +7760,13 @@ private:
                          player);
             } else if (main_ == 0 ||
                        !CoopBoss::MoveLink(system, main_, CoopBoss::Vec{(*to)[0], (*to)[1], (*to)[2]})) {
-                LOG_INFO(Core, "coop: rogue: edge pull-back {} failed (the place move was not asked: LICHII_COOP_BOSS=0?)",
+                LOG_INFO(Core,
+                         "coop: rogue: edge pull-back {} failed (the place move was not asked: LICHII_COOP_BOSS=0?)",
                          player);
             } else {
                 rogue_pull_.Asked(*to, now);
-                LOG_INFO(Core, "coop: rogue: edge pull-back: place move asked to {:.1f} {:.1f} {:.1f} ({} learned points)",
+                LOG_INFO(Core,
+                         "coop: rogue: edge pull-back: place move asked to {:.1f} {:.1f} {:.1f} ({} learned points)",
                          (*to)[0], (*to)[1], (*to)[2], rogue_spots_.Learned());
             }
         }
@@ -7793,7 +7795,8 @@ private:
                     }
                 }
             }
-            LOG_INFO(Core, "coop: {}", CoopRogueSpawn::FarLine(CoopRogueSpawn::CountFar(rogue_.All(), states, kStateAsleep)));
+            const auto far = CoopRogueSpawn::CountFar(rogue_.All(), states, kStateAsleep);
+            LOG_INFO(Core, "coop: {}", CoopRogueSpawn::FarLine(far));
         }
     }
     // In a session: the share walk's enemies; each one bound becomes a made id of ours (Sync::ShareMade).
