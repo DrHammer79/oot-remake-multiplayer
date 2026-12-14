@@ -960,6 +960,31 @@ class Kit(unittest.TestCase):
         state = pr.read_report_state(self.kit.report_state)
         self.assertIsNone(pr.new_report([path], state, self.kit.logs, "kit: Squadala-v0.14.1", USER, PC, None, None))
 
+    def test_filter26_designed_notes(self):
+        lines = [
+            "[hos Presentation Thread] coop: enemy form: not taken again: no load followed the end (Enemy_Stalchild, after the form's actor went)",
+            "[hos Presentation Thread] coop: enemy form: not taken again: no load followed the end (Enemy_Freezard, after an event)",
+            "[hos Presentation Thread] coop: enemy form: not taken again: the re-take was refused (Enemy_Stalchild, after a loading zone)",
+            "[hos Presentation Thread] coop: enemy form: not taken again: forms are off",
+            "[hos sead::MainThread] coop: pvp stun: P1's copy never showed the stun pose in 2000 ms (last no shown body): no boomerang stun look (refused, or the shown body never played it)",
+            "[hos Presentation Thread] coop: objects: share a hit for our enemy that was not here was lost (1 from player 2)",
+        ]
+        for line in lines:
+            self.assertEqual(pr.line_kind(line), "context", line)
+        for line in [
+            "[hos host] coop: enemy form: the start was refused",
+            "[hos host] coop: pvp native: the client refused the hit",
+            "[hos host] coop: objects: share damage to our enemy was lost",
+        ]:
+            self.assertEqual(pr.line_kind(line), "problem", line)
+        state = pr.read_report_state(self.kit.report_state)
+        path = self.log("longshot_log.s.txt", "6" * 32, lines)
+        self.assertIsNone(pr.new_report([path], state, self.kit.logs, "kit: Squadala-v0.14.3", USER, PC, None, None))
+        path = self.log("longshot_log.t.txt", "7" * 32, lines + ["[hos host] coop: enemy form: the start was refused"])
+        text = pr.new_report([path], state, self.kit.logs, "kit: Squadala-v0.14.3", USER, PC, None, None)[2]
+        for part in ("not taken again: no load followed", "never showed the stun pose", "enemy that was not here was lost"):
+            self.assertIn(part, text)
+
     def test_session_module_version_0142(self):
         a = self.log("longshot_log.a.txt", "a" * 32, ["[hos host] coop: build v0.14.0, protocol 21", "[hos host] coop: flags: could not apply a flag of mod A"])
         b = self.log("longshot_log.b.txt", "b" * 32, ["[hos host] coop: flags: could not apply a flag of mod B"])
