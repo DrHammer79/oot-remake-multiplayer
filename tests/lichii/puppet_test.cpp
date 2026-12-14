@@ -8179,3 +8179,79 @@ TEST_CASE("puppet stand-in rung 4: the stand-in refused 6x ends at the name tag 
     CHECK(d.StandInNotice().names_only);
     CHECK_FALSE(d.StandInNotice().made);
 }
+
+// fix-navi-puppet-frozen-0144 (owner 0.14.3 play 12-14: "other players' Navi puppets are sometimes frozen in the air"):
+// a plain copy (a fairy, a body puppet) the game no longer runs (its state not 'present', not a delete's) was skipped
+// by the live step: not moved, parked or hidden, so it hung drawn where it was. Now: the real Player's rule (a short
+// suspend changes nothing), then not drawn until the game runs it again, and then drawn at their place at once.
+TEST_CASE("fix-navi-puppet-frozen-0144: a copy the game no longer runs is not drawn, then shows at their place") {
+    Game g;
+    std::vector<std::string> log;
+    Director d([&](const std::string& line) { log.push_back(line); }, false, true);
+    MakeLive(d, g);
+    g.guest.Set(kActor + 0x4AC, Director::kNativeHideBits);
+    const auto drawn = [&]() {
+        std::uint32_t f = 0;
+        REQUIRE(g.guest.Read(kActor + 0x4AC, &f, 4));
+        return (f & Director::kNativeHideBits) == Director::kNativeHideBits;
+    };
+    const auto said = [&](const char* text) {
+        return std::count_if(log.begin(), log.end(),
+                             [&](const std::string& l) { return l.find(text) != std::string::npos; });
+    };
+    std::uint64_t now = 20;
+    d.SetInput(Wants({At(1, 4, 5, 6)}));
+    Frame(d, g, now);
+    CHECK(drawn());
+    CHECK(d.LiveMask() == (1u << 1));
+
+    // A suspend of fewer than kNativeSuspendFrames frames: nothing (still drawn, no line), and it ends the count.
+    g.guest.Set(kActor + addr::kActorRequest, std::uint32_t{0x400});
+    g.guest.Set(kActor + addr::kActorState, std::uint32_t{addr::kStateSuspended});
+    for (std::uint32_t i = 0; i + 1 < Director::kNativeSuspendFrames; ++i) {
+        Frame(d, g, now += 33);
+        CHECK(drawn());
+        CHECK(d.Slots()[0].phase == Phase::live);
+    }
+    g.guest.Set(kActor + addr::kActorState, std::uint32_t{addr::kStatePresent});
+    Frame(d, g, now += 33);
+    CHECK(drawn());
+    CHECK(said("is not run by the game") == 0);
+
+    // A long one: not drawn from frame kNativeSuspendFrames on (said once), not live, kept (no delete).
+    g.guest.Set(kActor + addr::kActorState, std::uint32_t{addr::kStateSuspended});
+    for (std::uint32_t i = 0; i + 1 < Director::kNativeSuspendFrames; ++i) Frame(d, g, now += 33);
+    CHECK(drawn());
+    Frame(d, g, now += 33);
+    CHECK_FALSE(drawn());
+    // Their player goes on 14 m (an eased jump were it drawn): nothing written while the game does not run it.
+    d.SetInput(Wants({At(1, 18, 5, 6)}));
+    for (int i = 0; i < 30; ++i) {
+        CHECK(Frame(d, g, now += 33).empty());
+        CHECK_FALSE(drawn());
+        CHECK(d.LiveMask() == 0u);
+        CHECK(d.Slots()[0].phase == Phase::live);
+    }
+    CheckPosition(g.guest, kActor + addr::kActorPosition, 4, 5, 6);
+    CHECK(said("P1 Animal_Cow_LinkHouse is not run by the game (state 5, request word 0x400; frame 10 of it): "
+               "not drawn until it runs again") == 1);
+
+    // Run again: drawn at once at their place (not eased in from where it hung), live again, said once.
+    g.guest.Set(kActor + addr::kActorRequest, std::uint32_t{0});
+    g.guest.Set(kActor + addr::kActorState, std::uint32_t{addr::kStatePresent});
+    Frame(d, g, now += 33);
+    CHECK(drawn());
+    CHECK(d.LiveMask() == (1u << 1));
+    CheckPosition(g.guest, kActor + addr::kActorPosition, 18, 5, 6);
+    CHECK(said("P1 Animal_Cow_LinkHouse is run by the game again after 40 frame(s) not run") == 1);
+    CHECK(said("target jump") == 0);
+
+    // Another state than the suspend (6): not drawn on its first frame.
+    g.guest.Set(kActor + addr::kActorState, std::uint32_t{6});
+    Frame(d, g, now += 33);
+    CHECK_FALSE(drawn());
+    CHECK(said("is not run by the game (state 6, ") == 1);
+    g.guest.Set(kActor + addr::kActorState, std::uint32_t{addr::kStatePresent});
+    Frame(d, g, now += 33);
+    CHECK(drawn());
+}
