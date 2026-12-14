@@ -839,9 +839,10 @@ void FlagWatcher::handle(FlagStore& store, Incoming& message, Table& answers) {
   if (auto* load = std::get_if<protocol::FlagLoad>(&message)) {
     // The server's join number is our snapshot's. Another room (a server started again) counts its loads from 0, so
     // a number of the old room's would be above everything it has given and every ack refused until the 10 s bound:
-    // start at its number. The same room (a rejoin) keeps ours (phase 2 claims with it; it is never above the
-    // server's).
-    if (load->room != room_) load_ = load->load;
+    // start that room at 0; the join number is ours once its snapshot is in (join_snapshot_done). Not before: a drop
+    // while the snapshot is held would else claim loads our game never had. The same room (a rejoin) keeps ours
+    // (phase 2 claims with it; it is never above the server's).
+    if (load->room != room_) load_ = 0;
     room_ = load->room;
     // Phase 2: the server's join number; our game has those loads once the snapshot after it is in.
     if (role_ == FlagRole::player) {
