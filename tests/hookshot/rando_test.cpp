@@ -3726,3 +3726,31 @@ TEST_CASE("rando: solo - no randomizer, or a randomizer seed with no session: no
         for (const std::string& l : rando.TakeLines()) CHECK(l.find("RESTART") == std::string::npos);
     }
 }
+
+// design-rando-settings-menu-0143 r2 F5: a preset picked over a settings string is set FIRST (the string still wins in
+// Wanted, so that Set plans nothing), THEN the string is cleared: the one change, one build of the preset. The reverse
+// order would build the old preset in between.
+TEST_CASE("rando: a preset picked over a settings string plans no build between its two Sets (F5)") {
+    World w;
+    CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
+    loader.Start();
+    auto hooks = w.Hooks();
+    hooks.probe_presets = false;
+    Rando rando(loader, hooks);
+    rando.Start();
+    w.Settings(loader);
+    REQUIRE(loader.Set(kFolder, "seed", "OWN1"));
+    REQUIRE(loader.Set(kFolder, "settings", "OOTRR1-EYAQCTABAHIHE"));
+    REQUIRE(loader.Set(kFolder, "on", "1"));
+    rando.Wait();
+    REQUIRE(w.runs.size() == 2);   // generate + build of the string
+    REQUIRE(loader.Set(kFolder, "preset", "keysanity"));
+    rando.Wait();
+    CHECK(w.runs.size() == 2);     // the string still wins: nothing planned, nothing built
+    CHECK(On(loader, FolderFor("OWN1", "OOTRR1-EYAQCTABAHIHE")));
+    REQUIRE(loader.Set(kFolder, "settings", ""));
+    rando.Wait();
+    REQUIRE(w.runs.size() == 4);   // the preset, once
+    CHECK(w.runs[2].find(L"keysanity") != std::wstring::npos);
+    CHECK(On(loader, FolderFor("OWN1", "keysanity")));
+}
