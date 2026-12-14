@@ -45,6 +45,9 @@
 # -Port         the default server port written into the kit (27510)
 # -Release      the release tag: the kit is named Squadala-<Release>
 # -NoZip        skip the zip
+# -DeltaFrom    the previous release's Squadala-<prev>-windows.zip: also Squadala-<tag>-windows-from-<prev>.zip and its
+#               .sha256, the changed-files update (make_update_delta.ps1; design-build-seconds-0144 3.11, row bs-13).
+#               Not uploading them is the undo: every updater then takes the whole zip
 # -Longshot4Program  Squadala's Longshot 4 program (v4.1.0 + hookshot/patches-v4; design-longshot4-install I1): into
 #               longshot4\Longshot.exe with longshot4\squadala-program.json (made_for = hookshot/PIN-v4's tag, bases = its
 #               builder's SHA-256); Start Squadala.bat then installs onto the player's Longshot (scripts\longshot-install.ps1)
@@ -59,6 +62,7 @@ param(
     [ValidateRange(1, 65535)][int]$Port = 27510,
     [ValidatePattern('^[A-Za-z0-9._-]*$')][string]$Release = '',
     [switch]$NoZip,
+    [string]$DeltaFrom = '',
     [string]$Longshot4Program = '',
     [string]$Builders = '',
     [string]$CacheDir = ''
@@ -362,5 +366,11 @@ if (-not $NoZip) {
     Write-Host ('Zip: {0} ({1:N1} MB), SHA-256 {2}' -f $zip, ((Get-Item $zip).Length / 1MB), $hash)
     Write-Host "Release assets: $name-windows.zip, $name-windows.sha256 and Update.bat, all in $OutRoot"
     Mark-KitStep 'zip'
+    if ($DeltaFrom) {
+        if ((Split-Path -Leaf $DeltaFrom) -notmatch '^Squadala-(v\d[0-9A-Za-z.-]*)-windows\.zip$') { throw "-DeltaFrom: not a Squadala-<tag>-windows.zip: $DeltaFrom" }
+        $dname = "$name-windows-from-$($Matches[1])"
+        & (Join-Path $here 'make_update_delta.ps1') -Kit $top -BaseZip $DeltaFrom -Out (Join-Path $OutRoot "$dname.zip") -Sum (Join-Path $OutRoot "$dname.sha256")
+        Write-Host "Changed-files update assets: $dname.zip and $dname.sha256 (only kits of $($Matches[1]) take them)"
+    }
 }
 Write-Host "Kit step times: $($kitTimes -join ' ') total=$($kitSw.Elapsed.TotalSeconds.ToString('F1', [Globalization.CultureInfo]::InvariantCulture))s"

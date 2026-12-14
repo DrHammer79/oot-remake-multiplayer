@@ -7,6 +7,7 @@
 #
 #   tools/release/make_kit_linux.sh --module build/hookshot/hookshot_coop.so --server build/server/coop_server \
 #       --licenses build [--release v0.1.0-beta1] [--out dist] [--no-zip] [--builders squadala-builders.json]
+#       [--delta-from Squadala-<prev>-linux.zip]   (the changed-files update beside the zip: see the step at the end)
 #
 # --builders: the squadala-builders.json of this release (CI's squadala-builder workflow): the kit then installs Squadala
 # onto the player's Longshot 4 (scripts/longshot-install.sh), and carries a static zstd for its delta, built here from
@@ -34,7 +35,7 @@
 #                 tools/puppet_pack/, docs/ (SETUP-LINUX.md, KNOWN-ISSUES.md), licenses/
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
-module='' server='' licenses='' release='' builders='' out=$repo/dist zip=1 layout='' commit='' cache=''
+module='' server='' licenses='' release='' builders='' out=$repo/dist zip=1 layout='' commit='' cache='' delta_from=''
 while (($#)); do
     case $1 in
         --module) module=$2; shift ;;
@@ -44,6 +45,7 @@ while (($#)); do
         --builders) builders=$2; shift ;;
         --out) out=$2; shift ;;
         --no-zip) zip=0 ;;
+        --delta-from) delta_from=$2; shift ;;
         --layout) layout=$2; shift ;;
         --commit) commit=$2; shift ;;
         --cache) cache=$2; shift ;;
@@ -293,5 +295,14 @@ if ((zip)); then
     (cd "$out" && zip -q -r -X "$z" "$name")
     printf '%s  %s\n' "$(sha256sum "$z" | cut -d' ' -f1)" "${z##*/}" >"$s"
     echo "Zip: $z ($(du -h "$z" | cut -f1)), SHA-256 $(cut -d' ' -f1 "$s") in ${s##*/} ($layout layout)"
+fi
+# --delta-from <the previous release's Squadala-<prev>-linux.zip>: the changed-files update beside the whole zip,
+# Squadala-<tag>-linux-from-<prev>.zip and its .sha256 (make_update_delta.sh; design-build-seconds-0144 3.11, row bs-13).
+# scripts/update.sh of a <prev> kit takes it; anything else takes the whole zip. Not uploading it is the undo.
+if [[ -n $delta_from ]]; then
+    ((zip)) && [[ -n $release ]] || die '--delta-from needs the zip and --release'
+    [[ ${delta_from##*/} =~ ^Squadala-(v[0-9][0-9A-Za-z.-]*)-linux\.zip$ ]] || die "--delta-from: not a Squadala-<tag>-linux.zip: $delta_from"
+    bash "$repo/tools/release/make_update_delta.sh" "$top" "$delta_from" "$out/$name-from-${BASH_REMATCH[1]}.zip" "${BASH_REMATCH[1]}" "$release" ||
+        die '--delta-from: make_update_delta.sh failed'
 fi
 echo "Kit: $top"
