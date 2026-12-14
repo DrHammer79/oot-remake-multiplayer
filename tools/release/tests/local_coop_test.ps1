@@ -1684,6 +1684,76 @@ try {
     $addBody = [regex]::Match($lcMem, 'function Add-KitLocalCoopV4[\s\S]*?\n}').Value
     Check ($addBody -match '\$placePress = -not \$PlaceOnly' -and $addBody -match '-Forget:\$placePress' -and $addBody.Contains('.Own) { $v = ''move'' }')) 'memory [note 1]: Start missing games folds the running seats first; Place the windows forgets; an own place is never a restart'
     Check (([regex]::Matches($lcMem, '-ProfileDir \$')).Count -eq 3) 'memory: every v4 local co-op start sets the state file (start, start missing, restart)'
+    # --- Monitor identity (design-local-coop-remember-0143 phase 2): local_monitor_ids, id slot keys, places by id ---
+    function New-IdMonitor([int]$I, [string]$Id, [int]$X, [int]$W = 1920, [int]$H = 1080, [bool]$Primary = $false) {
+        $m = New-FakeMonitor $I $X 0 $W $H 96 $Primary 40; $m.Id = $Id; $m
+    }
+    $idA = '\\?\DISPLAY#GSM5B09#5&2a2f8b0e&0&UID4353#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}'
+    $idB = '\\?\DISPLAY#DEL41A8#5&2a2f8b0e&0&UID4357#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}'
+    Check ((ConvertTo-KitLocalMonitorId " $idA ") -eq $idA -and (ConvertTo-KitLocalMonitorId "a`tb") -eq '' -and (ConvertTo-KitLocalMonitorId '') -eq '') 'identity: an id is trimmed; one with a control character is none (hos_monitor_copy_id)'
+    $idsText = ConvertTo-KitLocalMonitorIds @('\\.\DISPLAY1', '\\.\DISPLAY2', '') @($idA, $idB, '')
+    $back = ConvertFrom-KitLocalMonitorIds $idsText @('\\.\DISPLAY1', '\\.\DISPLAY2')
+    Check ($idsText -notmatch '[#;|\s]' -and $back.Count -eq 2 -and $back[0] -eq $idA -and $back[1] -eq $idB) "identity: local_monitor_ids round trip; no # ; | or space in the value [$idsText]"
+    $stale = ConvertFrom-KitLocalMonitorIds $idsText @('\\.\DISPLAY2', '\\.\DISPLAY2')
+    Check ($stale[0] -eq '' -and $stale[1] -eq $idB -and (ConvertFrom-KitLocalMonitorIds 'junk,%zz+%zz' @('a', 'b'))[1] -eq '') 'identity: an id whose local_monitors entry changed (Linux, a hand edit) is not used; a bad value is none'
+    Check ((ConvertTo-KitLocalMonitorIds @('\\.\DISPLAY1', '') @('', '')) -eq '') 'identity: no ids: an empty local_monitor_ids'
+    # (renumbered: A was DISPLAY2 on the right, now it is DISPLAY2... named DISPLAY1 on the left; B the other way)
+    $was = @((New-IdMonitor 1 $idB 0 1920 1080 $true), (New-IdMonitor 2 $idA 1920 2560 1440))
+    $now = @((New-IdMonitor 1 $idA 0 2560 1440 $true), (New-IdMonitor 2 $idB 2560 1920 1080))
+    $now[0].Name = '\\.\DISPLAY1'; $now[1].Name = '\\.\DISPLAY2'
+    Check ((Find-KitLocalMonitor $now '\\.\DISPLAY2' $idA).Index -eq 1 -and (Find-KitLocalMonitor $now '\\.\DISPLAY2' '').Index -eq 2) 'identity: a monitor is found by its id first, wherever Windows numbers it now (no id: the name, as before)'
+    $gone = @((New-IdMonitor 1 $idB 0 1920 1080 $true))
+    $gone[0].Name = '\\.\DISPLAY2'
+    Check ($null -eq (Find-KitLocalMonitor $gone '\\.\DISPLAY2' $idA) -and (Find-KitLocalMonitor $gone '\\.\DISPLAY2' '').Index -eq 1) 'identity: its id gone: not connected (never another monitor that now has its name)'
+    $twice = @((New-IdMonitor 1 $idA 0), (New-IdMonitor 2 $idA 1920))
+    Check ((Find-KitLocalMonitor $twice '2' $idA).Index -eq 2 -and (Find-KitLocalMonitor $memMon '\\.\DISPLAY2' $idA).Index -eq 2) 'identity: an id two monitors have, or monitors with no ids: the name or number as before'
+    $kitI = Join-Path $root 'kit-ids'
+    Write-File (Join-Path $kitI 'coop-options.ini') "local_layout = monitors`r`nlocal_monitors = \\.\DISPLAY1, \\.\DISPLAY2`r`nlocal_monitor_ids = $(ConvertTo-KitLocalMonitorIds @('\\.\DISPLAY1', '\\.\DISPLAY2') @($idB, $idA))`r`nlocal_full = window, window`r`n"
+    $chI = Get-KitLocalChoice $kitI
+    $plI = Get-KitLocalPlan $now 2 $chI
+    Check ($chI.MonitorIds[1] -eq $idA -and $plI.Slots[0].Monitor -eq 2 -and $plI.Slots[1].Monitor -eq 1 -and -not $plI.Problems) "identity: renumbered monitors keep their players (player 1 on B, player 2 on A) [$($plI.Slots[0].Monitor),$($plI.Slots[1].Monitor)]"
+    $plG = Get-KitLocalPlan $gone 2 $chI
+    Check ($plG.Problems.Count -ge 1 -and $plG.Problems[0] -match "Player 2's monitor .* is not connected" -and $plG.Slots[1].Monitor -eq 1) "identity: player 2's monitor unplugged: a Problem, player 2 on the other monitor [$($plG.Problems -join ' | ')]"
+    $layW = Get-KitLocalLayout 2 -Monitors $was -Kit $kitI
+    $layN = Get-KitLocalLayout 2 -Monitors $now -Kit $kitI
+    Check ($layW.Plan.Slots[1].Key -eq $layN.Plan.Slots[1].Key -and $layN.Plan.Slots[1].Key.Contains($idA) -and $layN.Plan.Slots[1].Key -notmatch 'DISPLAY[12]\|') "identity: a slot's key names its monitor's id, the same after renumbering [$($layN.Plan.Slots[1].Key)]"
+    # (a remembered place on monitor A: found by its id after renumbering, moved with the monitor, not used when it changed size)
+    $profI = Join-Path $root 'idseat\profileB'
+    $kA = $layW.Plan.Slots[1].Key
+    Save-KitLocalPlaces $profI @(@{ Key = $kA; Rect = @(2100, 100, 1280, 720); Full = $false; MonitorRect = @(1920, 0, 2560, 1440); Dpi = 96; MonitorId = $idA })
+    $layR = Get-KitLocalLayout 2 -Monitors $now -Kit $kitI -Profiles @('', $profI)
+    Check ($layR.Plan.Slots[1].Own -and ($layR.Rects[1] -join ',') -eq '180,100,1280,720' -and $layR.Plan.Slots[1].Monitor -eq 1) "identity: its own place comes along with its monitor (renumbered and moved left) [$($layR.Rects[1] -join ',')]"
+    $layU = Get-KitLocalLayout 2 -Monitors $gone -Kit $kitI -Profiles @('', $profI)
+    Check (-not $layU.Plan.Slots[1].Own -and (Read-KitLocalPlaces $profI).Count -eq 1) 'identity: unplugged: the plan''s fallback, the entry kept'
+    $layB = Get-KitLocalLayout 2 -Monitors $was -Kit $kitI -Profiles @('', $profI)
+    Check ($layB.Plan.Slots[1].Own -and ($layB.Rects[1] -join ',') -eq '2100,100,1280,720' -and $layB.Plan.Slots[1].Monitor -eq 2) 'identity: plugged back: player 2 on that monitor again, at their own place'
+    $resized = @((New-IdMonitor 1 $idB 0 1920 1080 $true), (New-IdMonitor 2 $idA 1920 3840 2160))
+    $useS = Resolve-KitLocalOwnPlace (Read-KitLocalPlaces $profI)[0] $resized
+    Check ($useS.Why -match 'changed size') "identity: its monitor changed size: not used, said why [$($useS.Why)]"
+    $other = @((New-IdMonitor 1 $idB 0 1920 1080 $true), (New-IdMonitor 2 'other-id' 1920 2560 1440))
+    $useP = Resolve-KitLocalOwnPlace (Read-KitLocalPlaces $profI)[0] $other
+    Check ($useP.Monitor.Index -eq 2 -and $useP.By -eq 'place') 'identity: no monitor with its id: found by its monitor''s place as phase 1 (game and launcher ids differ), logged'
+    # (an entry phase 1 keyed by the device name is taken over under the id key)
+    $kName = Get-KitLocalSlotKey 2 'monitors' $layW.Plan.Slots[1] $was[1] -ByName
+    Save-KitLocalPlaces $profI @(@{ Key = $kName; Rect = @(2000, 50, 1280, 720); Full = $false; MonitorRect = @(1920, 0, 2560, 1440); Dpi = 96; MonitorId = $idA })
+    $layL = Get-KitLocalLayout 2 -Monitors $was -Kit $kitI -Profiles @('', $profI)
+    $rdL = @(Read-KitLocalPlaces $profI)
+    Check ($kName.Contains('\\.\DISPLAY2') -and $layL.Plan.Slots[1].Own -and $rdL.Count -eq 1 -and $rdL[0].Key -eq $kA) "identity: a place saved under the device name key (phase 1) is used and kept under the id key [$($rdL[0].Key)]"
+    $logI = Read-File (Join-Path $kitI 'logs\local-coop.log')
+    Check ($logI.Contains("monitor 2 id: $idA")) 'identity: the plan log names each monitor''s id (design N3: compare with window-now.txt monitor_id)'
+    # (the setup window and saved setups keep the ids)
+    $null = Save-KitLocalSetup $kitI @{ Players = 2; Split = $false; Layout = 'monitors'; Monitors = @('\\.\DISPLAY2', '\\.\DISPLAY1'); MonitorIds = @($idA, $idB); Share = 'side'; Fit = 'fill'; Looks = @() }
+    $chS = Get-KitLocalChoice $kitI
+    Check ($chS.MonitorIds[0] -eq $idA -and $chS.MonitorIds[1] -eq $idB -and (Get-KitLocalSetupStart $kitI).MonitorIds[0] -eq $idA) 'identity: Start saves local_monitor_ids beside local_monitors; the setup window starts with them'
+    $null = Save-KitLocalSetup $kitI @{ Players = 2; Split = $false; Layout = 'monitors'; Monitors = @('\\.\DISPLAY2', '\\.\DISPLAY1'); Share = 'side'; Fit = 'fill'; Looks = @() }
+    Check ((Read-File (Join-Path $kitI 'coop-options.ini')) -match '(?m)^local_monitor_ids = \r?$') 'identity: a caller without ids clears local_monitor_ids (an old id never stays with a new choice)'
+    $lineI = ConvertTo-KitLocalPresetLine 'Desk' @{ Players = 2; Split = $false; Layout = 'monitors'; Monitors = @('\\.\DISPLAY2', '\\.\DISPLAY1'); MonitorIds = @($idA, ''); Share = 'side'; Fit = 'fill' }
+    $preI = ConvertFrom-KitLocalPresetLine $lineI
+    Check ($lineI -match ' \| ids=\S+$' -and $preI.Choice.MonitorIds[0] -eq $idA -and $preI.Choice.MonitorIds[1] -eq '' -and $preI.Choice.Monitors[0] -eq '\\.\DISPLAY2') "identity: a saved setup keeps its ids (ids=) [$lineI]"
+    $lsText = Read-File (Join-Path $scripts 'local-setup.ps1')
+    Check ($lsText.Contains('Find-KitLocalMonitor $Monitors $spec $sid') -and $lsText.Contains('MonitorIds = @($monIds | Select-Object -First $n)')) 'identity: the setup window finds each saved monitor by id and saves the chosen ones'' ids'
+    $lcId = Read-File (Join-Path $scripts 'local-coop.ps1')
+    Check ($lcId.Contains('EnumDisplayDevices(device, 0, ref dd, 1)') -and $lcId -match 'Id = \$\(if \(\$f\.Count -ge 12\)') 'identity: Windows'' monitor list carries the device interface path (EDD_GET_DEVICE_INTERFACE_NAME, as patch 0049)'
 } finally {
     if (Test-Path -LiteralPath $root) {
         # (the junctions first: removing a junction leaves what it names)
