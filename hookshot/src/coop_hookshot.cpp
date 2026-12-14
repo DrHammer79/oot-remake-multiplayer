@@ -4057,6 +4057,35 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
         // (no life) reaches this step too (sum 0). The walk hands them to the Sync (CoopObjects::NoteOurLinkStepHit).
         // A new hit is a new copy of the record the step took last (Life+0x1b20.., CoopHitReplay::Fingerprint; the
         // attack id alone repeats across hits of one attack, review-b213-1) in a step that did not take our replay.
+        // build-pvp-guard-reaction-p3 (coop_pvp_native.h OurGuardWord / CopyGuardWords): the game's guard-type word on
+        // the Life the game would have written it on, for a strike that crossed the wire; the game's own selectors play
+        // the reaction. What we found is put back.
+        static std::atomic<std::uint32_t> guard_word_lines{0};
+        const auto read_guard_word = [a](CoopPvpNative::GuardWord* w) {
+            return CoopRuntime::Read(a + CoopPvpNative::kLifeDefenderGuardType, &w->type, sizeof w->type) &&
+                   CoopRuntime::Read(a + CoopPvpNative::kLifeGuardWordFlags, &w->flags, sizeof w->flags);
+        };
+        const auto write_guard_word = [a](const CoopPvpNative::GuardWord& w) {
+            return CoopRuntime::Write(a + CoopPvpNative::kLifeDefenderGuardType, &w.type, sizeof w.type) &&
+                   CoopRuntime::Write(a + CoopPvpNative::kLifeGuardWordFlags, &w.flags, sizeof w.flags);
+        };
+        if (a != 0 && a == CoopDbno::OurLifeComponent() && CoopPvpNative::TheOurGuardWord().Busy()) {
+            // The victim: our Link plays the game's guard (GuardSuccess) for one step after a guarded strike.
+            static const std::uint32_t defender_word = CoopPvpNative::FirstTables().guard_words.defender;
+            if (CoopPvpNative::GuardWord found; read_guard_word(&found)) {
+                const auto act = CoopPvpNative::TheOurGuardWord().Step(a, found, defender_word);
+                if (act.step != CoopPvpNative::WordStep::none && write_guard_word(act.words) &&
+                    guard_word_lines.fetch_add(1, std::memory_order_relaxed) < 64) {
+                    if (act.step == CoopPvpNative::WordStep::write) {
+                        LOG_INFO(Core, "coop: pvp: guard word: our Link def {} -> {} for strike {} (was flag {:#04x})",
+                                 found.type, act.words.type, act.seq, found.flags);
+                    } else {
+                        LOG_INFO(Core, "coop: pvp: guard word: our Link def {} -> {} restored (strike {})", found.type,
+                                 act.words.type, act.seq);
+                    }
+                }
+            }
+        }
         if (a != 0 && a == CoopDbno::OurLifeComponent()) {
             if (replay_taken != CoopHitReplay::kNoId) {
                 // fix-pvp-gate-closed-hits-0142: our replay dealt its strike: nothing is owed for a copy's sword to
@@ -4184,6 +4213,31 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                     if (victim != 0 && CoopPvpNative::TheCopyGuardFlags().Guards(victim) &&
                         CoopObjects::OurHitOnCopy(guest, attacker, from)) {
                         withhold_victim = victim;
+                    }
+                }
+            }
+        }
+        // build-pvp-guard-reaction-p3: the attacker's half. A _Pvp copy whose shown guard faces us carries the game's
+        // GuardSuccessRepelAttacker word while it does, so our Link's own step reads it (main+0x49f950) and plays the
+        // bounce, the spark and the hit-stop as against a Stalfos' shield. Written in the copy's step whenever the flag
+        // is on (not at the hit), so the order of the two Lives' steps does not matter; put back once it is off.
+        if (a != 0 && (CoopPvpNative::TheCopyGuardFlags().AnyWord() || CoopPvpNative::TheCopyGuardWords().AnyHeld()) &&
+            CoopPvpNative::TheCopyLives().Holds(a)) {
+            static const std::uint32_t copy_word = CoopPvpNative::FirstTables().guard_words.copy;
+            BridgeGuest guest;
+            const std::uint8_t number = CoopObjects::PvpCopyOfLife(guest, a);
+            if (CoopPvpNative::GuardWord found; number != 0 && read_guard_word(&found)) {
+                const auto act = CoopPvpNative::TheCopyGuardWords().Step(
+                    number, a, found, CoopPvpNative::TheCopyGuardFlags().Word(number), copy_word);
+                if (act.step != CoopPvpNative::WordStep::none && write_guard_word(act.words) &&
+                    act.step != CoopPvpNative::WordStep::keep &&
+                    guard_word_lines.fetch_add(1, std::memory_order_relaxed) < 64) {
+                    if (act.step == CoopPvpNative::WordStep::write) {
+                        LOG_INFO(Core, "coop: pvp: guard word: copy P{} def {} -> {} (guards toward us)", number,
+                                 found.type, act.words.type);
+                    } else {
+                        LOG_INFO(Core, "coop: pvp: guard word: copy P{} def {} -> {} restored", number, found.type,
+                                 act.words.type);
                     }
                 }
             }
