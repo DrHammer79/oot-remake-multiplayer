@@ -4016,7 +4016,7 @@ TEST_CASE("pause menu: Game modes > Heroes vs Villains: the setup page, More rul
         a.SetSession(h);
         SelectRow(a, "Page");
         a.Press(Input::kRight);
-        CHECK(Names(a) == std::vector<std::string>{"Page", "P2"});
+        CHECK(Names(a) == std::vector<std::string>{"Page", "P2", "Copy setup"});
         CHECK(RowNamed(a.view(), "P2")->value == "Mods differ");
         SelectRow(a, "Page");
         a.Press(Input::kRight);
