@@ -2159,7 +2159,7 @@ struct Remote {
     float fade = 1.0f;
     std::uint8_t status = 0;  // PLAYER_STATUS flags
     bool adult = false;
-    // Presence says child (native puppets phase 3: only a young Link is liftable). Age not known: false.
+    // Presence says child. Age not known: false (and adult false: a lift waits for a known age).
     bool young = false;
     std::optional<Anim> anim;
     std::uint32_t anim_serial = 0;
@@ -2400,11 +2400,11 @@ public:
     // look not refused (NativeLookRefused: the real Player wears their colours, tunic and look copies by its
     // donor's textures, Target::donor). Every other case is the plain puppet, as in 0.12.0.
     static bool NativeShows(const Remote& r, Show show, const char* why);
-    // Row 312 (lift-child-312): whether young player `r` is near enough to our Link (`ours`) to be lifted, so their
-    // look donor (the young puppet with the Lift prompt) shows instead of the real Player, which the game never
+    // Row 312 (lift-child-312): whether player `r` (any known age: owner 2026-12-14) is near enough to our Link
+    // (`ours`) to be lifted, so their look donor (the puppet with the Lift prompt) shows instead of the real Player, which the game never
     // lifts. `lifting`: lifting is on (a connected session) and the pack lifts. In within kLiftNearM (flat) and
     // kLiftNearUpM up or down, out past kLiftLeaveM (`was`: the last answer), so the copy does not flip at the edge.
-    // An adult is never lifted (owner rule 2026-11-19, coop_lift_player.h): never near.
+    // An age not known yet is never near (coop_lift_player.h: such a copy is never asked).
     static bool LiftNear(bool was, bool lifting, const Remote& r, const std::optional<Vec3>& ours);
     static constexpr float kLiftNearM = 2.0f;    // the game's Lift prompt needs Link about 1 m away, facing
     static constexpr float kLiftLeaveM = 2.6f;

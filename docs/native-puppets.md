@@ -222,7 +222,15 @@ The plan (phase 2):
 
 ## 4. Lifting another player
 
-**Owner rule (2026-11-19, absolute): only a YOUNG Link can be lifted, carried the way Link carries Ruto.**
+**Owner rule (2026-12-14, build-carry-any-age-0144): every player can carry every other player, whatever either
+age** (young carries adult, adult carries young, adult carries adult, young carries young), each carried the way
+Link carries Ruto. Every puppet copy (child and adult) and the real Player_Child and Player_Adult get Ruto's
+`LiftableRef`; the only age gate left is "age not read yet" (wire name `not_young`, kept). The carried player sits
+where the game's Lifter puts it, Ruto's `LiftPosOffset` from the carrier's own hand bone, so it is over the
+carrier's head for every pair of sizes; adult copies get no carry twin (Ruto's pose is retargeted on the young
+skeleton only). The rest of this section is the 2026-11-19 young-only design it replaces.
+
+**Owner rule (2026-11-19, superseded 2026-12-14): only a YOUNG Link can be lifted, carried the way Link carries Ruto.**
 "You should only be able to grab a young link, like how you grab ruto. You can basically give link the same
 animation." An adult Link is never liftable (no lift reaction in the game, no `LIFT_ASK`, no message); a young
 Link may be lifted by a young or an adult Link (the lifter's age is never a reason to refuse; the game's own
