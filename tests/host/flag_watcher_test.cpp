@@ -307,6 +307,99 @@ TEST_CASE("design-reset-fence-seq-0144: a host's watcher never acks a save load"
   CHECK(w.stats().load_acks_sent == 0);
 }
 
+TEST_CASE("design-reset-fence-seq-0144 p2: a reconnect claims the old number, resends, then acks the join after its snapshot") {
+  FakeStore store = game();
+  FlagWatcher w(shared(), FlagRole::player);
+  // Our join: the room and number 3, then an empty table (the host had none): the snapshot applied, the join acked.
+  w.receive(proto::FlagLoad{0xabcdu, 3});
+  w.receive(proto::FlagSnapshot{0, 1, {}});
+  CHECK(only_ack(w.frame(store)));
+  CHECK(w.stats().load_acks_sent == 1);
+  store.set(kChest, 1);
+  w.frame(store);  // sent, never answered
+  REQUIRE(w.pending() == 1);
+  // The connection drops; the reconnect's welcome. The server's join (number 5) and its snapshot (two parts) come.
+  w.reset();
+  w.receive(proto::FlagLoad{0xabcdu, 5});
+  w.receive(proto::FlagSnapshot{0, 2, {entry(kDoor, 1)}});
+  auto out = decode(w.frame(store));
+  // Held: the claim of the number our game had goes at once, nothing else yet.
+  REQUIRE(out.size() == 1);
+  CHECK(std::get<proto::FlagLoad>(out[0]) == proto::FlagLoad{0xabcdu, 3});
+  CHECK(w.stats().load_claims_sent == 1);
+  // The last part, and our game changes another flag that frame: the resend (made before the loads), then the join's
+  // ack, then the new change.
+  w.receive(proto::FlagSnapshot{1, 2, {entry(kKey1, 0)}});
+  store.set(kKey0, 1);
+  out = decode(w.frame(store));
+  REQUIRE(out.size() == 3);
+  REQUIRE(std::holds_alternative<proto::FlagSet>(out[0]));
+  CHECK(std::get<proto::FlagSet>(out[0]).flags == std::vector{entry(kChest, 1)});
+  CHECK(std::get<proto::FlagLoad>(out[1]) == proto::FlagLoad{0xabcdu, 5});
+  REQUIRE(std::holds_alternative<proto::FlagSet>(out[2]));
+  CHECK(std::get<proto::FlagSet>(out[2]).flags == std::vector{entry(kKey0, 1)});
+  CHECK(w.stats().load_acks_sent == 2);
+  CHECK(w.stats().load_claims_sent == 1);
+}
+
+TEST_CASE("design-reset-fence-seq-0144 p2: a drop while another room's join snapshot is held claims 0 there") {
+  FakeStore store = game();
+  FlagWatcher w(shared(), FlagRole::player);
+  w.receive(proto::FlagLoad{0xabcdu, 3});
+  w.receive(proto::FlagSnapshot{0, 1, {}});
+  w.frame(store);
+  store.set(kChest, 1);
+  w.frame(store);  // sent, never answered
+  REQUIRE(w.pending() == 1);
+  // Another server (room 0x1234, number 5): its snapshot is held when the connection drops again.
+  w.reset();
+  w.receive(proto::FlagLoad{0x1234u, 5});
+  w.receive(proto::FlagSnapshot{0, 2, {entry(kDoor, 1)}});
+  auto out = decode(w.frame(store));
+  REQUIRE(out.size() == 1);
+  CHECK(std::get<proto::FlagLoad>(out[0]) == proto::FlagLoad{0xabcdu, 3});
+  // The rejoin of that room claims 0 there: our game never had its loads, so the resend is judged by none.
+  w.reset();
+  out = decode(w.frame(store));
+  REQUIRE_FALSE(out.empty());
+  CHECK(std::get<proto::FlagLoad>(out[0]) == proto::FlagLoad{0x1234u, 0});
+}
+
+TEST_CASE("design-reset-fence-seq-0144 p2: a resend in the frame that acks a host load goes before the ack") {
+  FakeStore store = game();
+  FlagWatcher w(shared(), FlagRole::player);
+  w.receive(proto::FlagLoad{0xabcdu, 0});
+  w.receive(proto::FlagSnapshot{0, 1, {}});
+  w.frame(store);
+  store.set(kChest, 1);
+  w.frame(store);
+  REQUIRE(w.pending() == 1);
+  w.reset();  // no join FLAG_LOAD yet; the host's save load (number 1) comes first
+  CHECK(w.receive(proto::FlagReset{1, {entry(kDoor, 1)}, 1}));
+  const auto out = decode(w.frame(store));
+  REQUIRE(out.size() == 3);
+  CHECK(std::get<proto::FlagLoad>(out[0]) == proto::FlagLoad{0xabcdu, 0});  // the claim
+  REQUIRE(std::holds_alternative<proto::FlagSet>(out[1]));
+  CHECK(std::get<proto::FlagSet>(out[1]).flags == std::vector{entry(kChest, 1)});
+  CHECK(std::get<proto::FlagLoad>(out[2]) == proto::FlagLoad{0xabcdu, 1});  // the ack after it
+}
+
+TEST_CASE("design-reset-fence-seq-0144 p2: no claim when never told a room, none from a host's watcher") {
+  FakeStore store = game();
+  FlagWatcher w(shared(), FlagRole::player);
+  w.frame(store);
+  w.reset();
+  CHECK(w.frame(store).empty());
+  CHECK(w.stats().load_claims_sent == 0);
+  FlagWatcher h(shared(), FlagRole::host);
+  h.receive(proto::FlagLoad{0xabcdu, 2});
+  h.frame(store);
+  h.reset();
+  for (const auto& m : decode(h.frame(store))) CHECK_FALSE(std::holds_alternative<proto::FlagLoad>(m));
+  CHECK(h.stats().load_claims_sent == 0);
+  CHECK(h.stats().load_acks_sent == 0);
+}
+
 TEST_CASE("flag watcher: the server's answer to a change refused after the host's save load puts the value back") {
   FakeStore store = game();
   FlagWatcher w(shared(), FlagRole::player);
