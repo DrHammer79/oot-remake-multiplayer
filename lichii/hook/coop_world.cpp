@@ -798,6 +798,9 @@ void WorldSync::Drain(std::uint64_t now_us) {
             }
             r.player = v->player_number;
             r.got_us = now_us;
+            if (r.samples.empty()) {
+                r.seed = true;  // fix-box-sync-0144: a new run of moves starts from where our copy stands (Move)
+            }
             if (r.samples.empty() || v->time_us > r.samples.back().time_us) {
                 r.samples.push_back({v->time_us, v->position, v->rotation});
                 if (r.samples.size() > kKeepSamples) {
@@ -1434,7 +1437,11 @@ void WorldSync::Poses(std::uint64_t now_us, std::vector<CoopObjects::PoseWrite>&
             w.still = true;  // row 385: placed from another game's moves each frame (carried, thrown, pushed)
             // Row 414: its mover may hold it (a pot or rock carried): its real Player's Lifter holds our copy while
             // that player's sample shows the carry (object_hold::Wanted), else it follows these places.
-            w.held_by = r->second.player;
+            // fix-box-sync-0144 (owner 12-14, push blocks janky): a push block (pushed or pulled, never lifted), a shifter
+            // or a roller is never in its mover's hands. Named as its holder, the pusher's real Player here tried to lift
+            // the block ('P3's Lifter takes object' 4 times, carry arms over its 'Push') while it was placed each frame.
+            const bool liftable = !IsPushBlock(o.name) && !o.shifter && !o.roller;
+            w.held_by = liftable ? r->second.player : 0;
             out.push_back(w);
         }
     }
@@ -1485,6 +1492,19 @@ void WorldSync::Move(Object& o, std::uint8_t self, std::uint64_t now_us,
                       (remote || (r->place && o.place_seen != r->place_serial)) && KeepsForTrigger(o, "move", out);
     if (kept) {
         remote = false;
+    }
+    if (!kept && !o.ours && remote && r->seed) {
+        // fix-box-sync-0144 (owner 12-14, boxes janky): a new run of moves (a push step after a rest, another player
+        // taking over, a lift) starts kBlockStartM / kLooseStartM away from where the mover's copy rested: its game
+        // only claims it that far out. PoseAt held our copy at the first move until the show delay reached it, so it
+        // jumped those 5-15 cm at each start. The run now starts at our copy's own place one send period earlier.
+        r->seed = false;
+        const Sample first = r->samples.front();
+        if (Finite(o.position) && Distance(o.position, first.position) <= kSeedNearM &&
+            first.time_us > kMoveEveryUs) {
+            r->samples.push_front({first.time_us - kMoveEveryUs, o.position,
+                                   o.rotation ? UnitQuat(o.rotation) : first.rotation});
+        }
     }
     if (!kept && !o.ours && r != nullptr && r->place && o.place_seen != r->place_serial) {
         o.place_seen = r->place_serial;
