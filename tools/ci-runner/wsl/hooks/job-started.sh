@@ -56,7 +56,7 @@ legacy=0; [ -e "$LEGACY" ] && { legacy=1; POLL_S=30; }
 waited=0; next_log=0
 while :; do
     reason=""
-    if ! read -r ts commit disk busy < "$STATUS" 2>/dev/null; then
+    if ! read -r ts commit disk busy 2>/dev/null < "$STATUS"; then
         reason="no status file $STATUS (status-feed.ps1 not running on Windows?)"
     elif ! [[ "$ts" =~ ^[0-9]+$ && "$commit" =~ ^[0-9]+$ && "$disk" =~ ^[0-9]+$ && "${busy:-}" =~ ^[01]$ ]]; then
         reason="bad status line in $STATUS"
