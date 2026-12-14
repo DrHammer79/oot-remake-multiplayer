@@ -688,11 +688,11 @@ class Kit(unittest.TestCase):
         self.assertEqual(note, "no load start found after the title")
 
     def test_devlost_record_sent_with_log_lines_and_gpu(self):
-        # tooling-devlost-context-0141: a 'device lost' crash record goes with the last 40 lines of its run's log before it
-        # and the GPU / driver line, masked; another reason gets none.
+        # tooling-devlost-context-0141: a 'device lost' crash record goes with the last 60 lines of its run's log before it
+        # (fix-devlost-writeback-gap-0144: 60, as the Windows kit) and the GPU / driver line, masked; another reason gets none.
         pr.set_choice(self.kit, True)
         lines = (["[hos Presentation Thread] vulkan: GPU: NVIDIA Test 9000, driver 999.1, VRAM 2.6 of 30.7 GB"]
-                 + [f"[hos host] frame line {i} of /home/testuser/game" for i in range(1, 46)]
+                 + [f"[hos host] frame line {i} of /home/testuser/game" for i in range(1, 66)]
                  + ["[hos host] net: peer 192.168.7.8 gone", "[hos Presentation Thread] error: VK_ERROR_DEVICE_LOST (VkResult -4)"])
         log = self.log("longshot_log.6.txt", "6" * 32, lines)
         pend = self.game / "bug-reports" / "pending"
@@ -702,7 +702,7 @@ class Kit(unittest.TestCase):
         z = self.add([log])
         files = zip_text(z)
         dl, other = files["crash-record-1.txt"], files["crash-record-2.txt"]
-        self.assertIn("frame line 45 ", dl)
+        self.assertIn("frame line 65 ", dl)
         self.assertIn("frame line 7 ", dl)
         self.assertNotIn("frame line 6 ", dl)
         self.assertIn("DEVICE_LOST", dl)
@@ -714,6 +714,39 @@ class Kit(unittest.TestCase):
         self.assertNotIn("frame line", other)
         self.assertNotIn("GPU / driver", other)
         self.assertEqual(pr.check_zip(z, USER, PC), "")
+
+    def test_devlost_gpu_lines_first_and_last(self):
+        # fix-devlost-writeback-gap-0144 (rows 957, 1152), as problem-send.ps1: the GPU path's start lines (first of each) and the
+        # memory side's last lines before the loss (sparse mirrors, imports, write-backs left out, drawn parts, the device-lost
+        # report's memory line), then the other GPU lines; at most 16
+        log = self.log("longshot_log.8.txt", "8" * 32, [
+            "[hos Presentation Thread] vulkan: GPU: NVIDIA Test 3070, driver 999.2, VRAM 2.0 of 8.0 GB",
+            "[hos Presentation Thread] vk: GPU hang watch: work that finishes nothing for 30 s ends the game (gpu_hang_seconds)",
+            "[hos Presentation Thread] vk: sparse mirrors: unbound 600+ submissions 1 (10 MB)", "[hos Presentation Thread] vk: imports: 3 (old)",
+            "[hos Presentation Thread] vk: drawn parts: 1 (old)"]
+            + [f"[hos host] gap line {i}" for i in range(1, 71)]
+            + ["[hos Presentation Thread] vk: sparse mirrors: unbound 600+ submissions 45 (1040 MB)",
+               "[hos Presentation Thread] vk: imports: 52, 19 retired given back (524 MB)",
+               "[hos Presentation Thread] vk: write-backs left out (600 submits): 12", "[hos Presentation Thread] vk: drawn parts: 4 (8 MB)",
+               "[hos Presentation Thread] error: VK_ERROR_DEVICE_LOST (VkResult -4)",
+               "[hos Presentation Thread] vk: device lost: memory: sparse binds signalled 548, done 547; recording 70123, GPU done 70121; "
+               "dead blocks 45, frees waiting 3; blocks grown at the last submission 12 (recording 70123); last write-back: pool "
+               "0x2c0000000, 8101 KB, diff, drawn parts yes",
+               "[hos Presentation Thread] vk: device lost: 2 checkpoints (9000 markers set)"])
+        pend = self.game / "bug-reports" / "pending"
+        pend.mkdir(parents=True, exist_ok=True)
+        rec = pend / "crash-20261212T100100Z.txt"
+        rec.write_text(f"when: 2026-12-12T10:00:00Z\nreason: device lost\nrun_id: {'8' * 32}\n")
+        tail, gpu = pr.devlost_lines(rec, [log])
+        g = "\n".join(gpu)
+        self.assertEqual(len(tail), 61)
+        self.assertIn("checkpoints (9000", tail[-1])
+        for want in ("submissions 45 ", "imports: 52", "write-backs left out (600", "drawn parts: 4 ", "device lost: memory: sparse binds signalled 548",
+                     "GPU hang watch", "NVIDIA Test 3070"):
+            self.assertIn(want, g)
+        for old in ("submissions 1 (", "imports: 3 ", "drawn parts: 1 "):
+            self.assertNotIn(old, g)
+        self.assertLessEqual(len(gpu), pr.DEVLOST_GPU_MAX)
 
     def test_unclean_device_lost_sent_like_a_crash(self):
         # tooling-devlost-send-0141: an unclean-*.txt with 'log_tail_device_lost: yes' is sent (once) with the log lines; 'no' is not.
