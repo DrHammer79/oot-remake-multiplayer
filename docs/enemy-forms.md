@@ -382,7 +382,16 @@ run with the forms on, whether the gate is on or not.
   form's game already landed each hit, and hits on the form are its own game's) at that player's sampled place,
   through the copy director (`SetFormCopies`, key bit 58), while their latest `PLAYER_FORM` is on, heard in the last
   12 s, in our own scene, and our pack has that copy. The copy has no AI: each of their moves after its newest is asked
-  once, in order, through the game's request action verb with no AI node (as our own form). A copy that starts or
+  once, in order, through the game's request action verb with no AI node (as our own form). Each is asked once the
+  copy's body shows it (fix-form-puppet-mirror-0144, `Copies::AskClock`): the body (its pose track) and place (its
+  sample) are shown the player's show delay late (`CoopShowDelay`, at least 60 ms), so a move asked the frame it came
+  played its sound, effect and Foe hit 2-4 frames before the swing seen. A move waits that delay (at most 250 ms) from
+  the frame it was first seen, one a frame and in order (two that came together go on two frames running); the last
+  move's each-frame repeat runs on until then; reactions wait the same; the grab path and HoldDelete do not wait.
+  The ask line says `... asked (slot was <n>, after <ms> ms)`.
+  Every 600 sets the gap line says `form copy: player <n> gap at each set: own step max .., mean ..; sample travel
+  max .., mean ..; over <k> sets (own step bound 0.50 m)`: the own step is the copy's place now vs the place the last
+  set wrote (its own module's move), the sample travel the new sample vs that set; the bound applies to the own step. A copy that starts or
   missed more than 8 starts from the newest move. Its own other asks are answered as taken; the world's (fall, land,
   its hit reactions, death) stay the game's. It pushes nobody: every rigid body of it gets layer mask 0 through the
   game's own layer-mask setter (main+0x15b3a0, as the game's ExecutePhysicsChangeRigidBodyEnableLayerMask... node),
