@@ -17,7 +17,7 @@ def preset(**kw):
 class CheckPresets(unittest.TestCase):
     def test_header_strings_are_found(self):
         found = cp.own_presets(cp.HEADER.read_text(encoding="utf-8"))
-        self.assertEqual(sorted(found), ["full_open", "open", "open_fast"])
+        self.assertEqual(sorted(found), ["dungeons_hard", "full_open", "open", "open_fast"])
         for s in found.values():
             self.assertTrue(s.startswith("OOTRR1-"))
 
@@ -51,6 +51,23 @@ class CheckPresets(unittest.TestCase):
         self.assertEqual(len(bad), 1)
         self.assertIn("shuffle_silver_rupees", bad[0])
         self.assertEqual(cp.check({"full_open": preset(shuffle_silver_rupees=False)}), [])
+
+    def test_dungeons_hard(self):
+        # row 498: its values, and nothing else away from OOTRR's defaults
+        defaults = {"door_of_time_escape": "moat", "gerudo_fortress": "normal", "door_of_time_condition": "vanilla",
+                    "shuffle_pots": "off", "enemy_health": 100}
+        good = dict(defaults)
+        good.update(cp.DUNGEONS_HARD)
+        self.assertEqual(cp.check({"dungeons_hard": {"settings": good, "warnings": []}}, defaults), [])
+        low = dict(good, enemy_health=100)
+        bad = cp.check({"dungeons_hard": {"settings": low, "warnings": []}}, defaults)
+        self.assertEqual(len(bad), 1)
+        self.assertIn("enemy_health", bad[0])
+        more = dict(good, gerudo_fortress="open")
+        bad = cp.check({"dungeons_hard": {"settings": more, "warnings": []}}, defaults)
+        self.assertEqual(len(bad), 1)
+        self.assertIn("gerudo_fortress", bad[0])
+        self.assertEqual(cp.check({"dungeons_hard": {"settings": more, "warnings": []}}), [])  # no defaults: not checked
 
     def test_warnings_fail(self):
         p = preset()
