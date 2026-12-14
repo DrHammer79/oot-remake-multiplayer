@@ -1392,7 +1392,7 @@ void Stop(Shared& s, FrameSide& f) {
     f.shown_targets.clear();
     f.holds.clear();
     f.foe_said.clear();
-    f.grab_sender = cg::Sender{};
+    f.grab_sender.Reset();  // (the seq goes on: the others keep our last seq while the session lasts)
     TheGrabHolder().lock.store(false, std::memory_order_release);
     TheGrabHolder().victims.store(0, std::memory_order_release);
     std::lock_guard lock(s.mutex);
