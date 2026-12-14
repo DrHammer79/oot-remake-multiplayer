@@ -5420,3 +5420,66 @@ TEST_CASE("pause menu: Heroes vs Villains setup Phase 3: the checklist on the ti
     CHECK(Names(m).back() == "Copy setup");
     CHECK(RowNamed(m.view(), "All players ready") != nullptr);
 }
+
+// design-rando-settings-menu-0143 phase 3: off the title the question has a View settings row (its value the host's
+// settings in words) listing what the host changed; B goes back to the question, never No. The title's own offer page
+// has the rows of before (no layout insert).
+TEST_CASE("pause tab: seed gate: View settings lists the host's settings off the title, the title's rows as before") {
+    SeedOffer o;
+    o.lines = {"Saria is playing a randomizer.", ""};
+    o.yes = "Yes";
+    o.value = "Build the Seed";
+    o.settings = "Custom (2 changed)";
+    o.settings_lines = {"Kokiri Forest: Open", "Enemy health: 1.25x"};
+    Menu m;
+    m.Show({});
+    m.SetSeedOffer(o);
+    CHECK(Names(m) == std::vector<std::string>{"Saria is playing a randomizer.", "", "Yes", "View settings"});
+    CHECK(Selected(m) == "Yes");   // (one press still says Yes)
+    CHECK(m.view().rows[3].value == "Custom (2 changed)");
+    m.Press(Input::kDown);
+    CHECK(Selected(m) == "View settings");
+    m.Press(Input::kDecide);
+    CHECK_FALSE(m.TakeRequest());
+    CHECK(Names(m) == o.settings_lines);
+    m.Press(Input::kBack);
+    CHECK_FALSE(m.TakeRequest());   // (back to the question: not the offer's No)
+    CHECK(m.seed_offer().has_value());
+    CHECK(Selected(m) == "View settings");
+    m.Press(Input::kBack);           // (now the No)
+    auto r = m.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->kind == Request::Kind::kSeedNo);
+
+    Menu title;
+    title.SetTitle(true);
+    title.Show({});
+    title.SetSeedOffer(o);
+    CHECK(Names(title) == std::vector<std::string>{"Saria is playing a randomizer.", "", "Yes"});
+}
+
+// design-rando-settings-menu-0143 phase 5 (Q4): with the randomizer there (SetRandoShortcut), the Host page before
+// hosting ends with Randomizer settings, which asks the module for the Mods tab; the title's Host page has none.
+TEST_CASE("pause tab: the Host page's Randomizer settings row (phase 5), only off the title and with the randomizer") {
+    Menu m;
+    m.SetRandoShortcut(true);
+    m.Show(CoopTitleMenu::Options{});
+    m.Press(Input::kDecide);   // Host a game
+    REQUIRE(m.page() == Page::kHost);
+    CHECK(Names(m) == std::vector<std::string>{"Start hosting", "Who can join", "Players", "Approve joins", "Game rules",
+                                               "Randomizer settings"});
+    for (int i = 0; i < 5; ++i) m.Press(Input::kDown);
+    REQUIRE(Selected(m) == "Randomizer settings");
+    CHECK(SelectedValue(m) == "Mods tab");
+    m.Press(Input::kDecide);
+    auto r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kOpenRando);
+
+    Menu title;
+    title.SetTitle(true);
+    title.SetRandoShortcut(true);
+    title.Show(CoopTitleMenu::Options{});
+    title.Press(Input::kDecide);
+    if (title.page() == Page::kHost) CHECK(RowNamed(title.view(), "Randomizer settings") == nullptr);
+}

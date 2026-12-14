@@ -128,8 +128,24 @@ std::string FitLine(const std::string& text, std::size_t n) {
     return text.substr(0, cut) + "...";
 }
 
+void FillSummary(Offer& offer, const CoopRandoSchema::Schema& schema, const CoopRandoSchema::Values& values) {
+    const std::vector<const CoopRandoSchema::Setting*> changed = CoopRandoSchema::Changed(schema, values);
+    if (const CoopRandoSchema::Preset* p = schema.FindPreset(CoopRandoSchema::MatchPreset(schema, values))) {
+        offer.summary = p->name.empty() ? p->id : p->name;
+    } else {
+        offer.summary = changed.empty() ? std::string("Default") : "Custom (" + std::to_string(changed.size()) + " changed)";
+    }
+    offer.changed.clear();
+    const CoopRandoSchema::Values now = CoopRandoSchema::Effective(schema, values);
+    for (const CoopRandoSchema::Setting* s : changed) {
+        offer.changed.push_back(s->label + ": " + CoopRandoSchema::ValueLabel(*s, now.at(s->id)));
+    }
+}
+
 std::vector<std::string> WorkingLines(const Offer& offer) {
-    const std::string settings = CoopRando::SettingsString(offer.settings).empty()
+    // (phase 3: the string's words once this game's OOTRR read them; the string itself, cut, until then)
+    const std::string settings = !offer.summary.empty() ? offer.summary
+                                 : CoopRando::SettingsString(offer.settings).empty()
                                      ? offer.preset
                                      : CoopRando::SettingsString(offer.settings);
     return {FitLine("Seed: " + CoopRando::SeedWord(offer.seed)), FitLine("Settings: " + settings), ""};

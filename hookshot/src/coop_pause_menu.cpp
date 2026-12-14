@@ -1163,6 +1163,10 @@ std::vector<Menu::Line> Menu::Lines() const {
             out.push_back({Toggle("Approve joins", options_.approve_joins), Act::kApproveJoins,
                            "On: you let in each player who asks to join (Let in or Refuse on Your game)."});
             out.push_back({PageRow("Game rules", ""), Act::kOpenRules, kNextHostRules});
+            if (rando_shortcut_ && !title_) {   // (design-rando-settings-menu-0143 phase 5, Q4: the seed's home is the Mods tab)
+                out.push_back({PageRow("Randomizer settings", "Mods tab"), Act::kOpenRando,
+                               "The randomizer's seed and settings for your game: the Mods tab, OoT Remake Randomizer."});
+            }
         }
         break;
     }
@@ -2057,6 +2061,15 @@ void Menu::SetNote(std::vector<std::string> lines) {
 // Seed gate (docs/seed-gate.md): the offer's rows. Its words are the module's own (names, seed words): shown as they are.
 void Menu::SeedOfferLines(std::vector<Line>& out) const {
     const SeedOffer& o = *seed_offer_;
+    if (seed_view_ && !title_ && o.state == SeedOffer::State::kAsk && !o.settings_lines.empty()) {
+        // (design-rando-settings-menu-0143 phase 3: View settings: what the host changed, OOTRR's words; B goes back)
+        for (const std::string& text : o.settings_lines) {
+            Row r = Note(text);
+            r.own_name = true;
+            out.push_back({r, Act::kNone, {}, true});
+        }
+        return;
+    }
     for (const std::string& text : o.lines) {
         Row r = Note(text);
         r.own_name = true;
@@ -2071,11 +2084,17 @@ void Menu::SeedOfferLines(std::vector<Line>& out) const {
     };
     if (o.state == SeedOffer::State::kAsk && !o.yes.empty()) action(o.yes, Act::kSeedYes);
     if (o.state == SeedOffer::State::kDone) action("Okay", Act::kSeedOk);
+    if (!title_ && o.state == SeedOffer::State::kAsk && !o.settings_lines.empty()) {   // (off the title only)
+        Row r = Action("View settings", o.settings);
+        r.own_value = true;
+        out.push_back({r, Act::kSeedView, "Every setting the host changed from OOTRR's default.", false});
+    }
 }
 
 void Menu::SetSeedOffer(std::optional<SeedOffer> offer) {
     const bool moved = offer && (!seed_offer_ || seed_offer_->state != offer->state);
     seed_offer_ = std::move(offer);
+    if (moved || !seed_offer_) seed_view_ = false;
     if (moved) {   // (a new offer or a new step: the page opens on its one row to press, if any)
         note_.clear();
         Go(Page::kJoin, seed_offer_->state == SeedOffer::State::kDone ? Act::kSeedOk : Act::kSeedYes);
@@ -2550,6 +2569,11 @@ bool Menu::Press(Input input) {
             Go(Page::kMain, Act::kOpenHost);
             break;
         case Page::kJoin:
+            if (seed_offer_ && seed_view_) {   // (View settings: back to the question)
+                seed_view_ = false;
+                Go(Page::kJoin, Act::kSeedView);
+                break;
+            }
             if (seed_offer_) {   // (seed gate: Back is No; nothing while the seed is built; on the done page, as Okay)
                 Decide(seed_offer_->state == SeedOffer::State::kDone ? Act::kSeedOk : Act::kSeedNo);
                 break;
@@ -2638,6 +2662,12 @@ void Menu::Decide(Act act) {
     case Act::kSeedOk:
         if (seed_offer_ && seed_offer_->state == SeedOffer::State::kDone) {
             request_ = Request{Request::Kind::kSeedOk, {}};
+        }
+        break;
+    case Act::kSeedView:
+        if (seed_offer_ && !seed_offer_->settings_lines.empty()) {
+            seed_view_ = true;
+            Clamp();
         }
         break;
     case Act::kOpenHost:
@@ -2742,6 +2772,7 @@ void Menu::Decide(Act act) {
     case Act::kOpenSetHosting: Go(Page::kSetHosting); break;
     case Act::kOpenSetGame: Go(Page::kSetGame); break;
     case Act::kOpenLobby: request_ = Request{Request::Kind::kOpenLobby, {}}; break;
+    case Act::kOpenRando: request_ = Request{Request::Kind::kOpenRando, {}}; break;
     case Act::kOpenLetIn: request_ = Request{Request::Kind::kOpenLobby, "let-in"}; break;   // (the Lobby's Let in page)
     case Act::kOpenWhoCanJoin: Go(Page::kWhoCanJoin); break;
     case Act::kOpenDownButNotOut: Go(Page::kDownButNotOut); break;
