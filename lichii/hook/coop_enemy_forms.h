@@ -450,6 +450,24 @@ inline std::optional<std::array<float, 3>> ChargePlaceFor(std::int32_t asked_ver
     if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) return std::nullopt;
     return place;
 }
+// fix-form-player-lockon-0144 (rca cause 2): the forms caller's lock place for this frame's moves. A live lock: its
+// place (and actor). Else with ZL held (the Anchor's hold): the hold player's shown place, else the nearest player in
+// reach (foe_at, searched before this with no live lock), each with its actor; by_hold says the place is the hold's
+// (the Target slot, the follow and the charge take it as a lock; the charge's actor is the body's). No ZL: the live lock
+// or none (today).
+struct LockAim {
+    std::optional<std::array<float, 3>> at;
+    std::uint64_t actor = 0;  // (by_hold only; a live lock's actor is the caller's own find)
+    bool by_hold = false;
+};
+inline LockAim LockOrHold(const std::optional<std::array<float, 3>>& live_at, bool zl,
+                          const std::optional<std::array<float, 3>>& hold_at, std::uint64_t hold_actor,
+                          const std::optional<std::array<float, 3>>& foe_at, std::uint64_t foe_actor) {
+    if (live_at || !zl) return {live_at, 0, false};
+    if (hold_at) return {hold_at, hold_actor, true};
+    if (foe_at) return {foe_at, foe_actor, true};
+    return {};
+}
 inline std::string_view ChargeByName(ChargeBy by) {
     switch (by) {
     case ChargeBy::lock: return "the lock-on target";
@@ -516,6 +534,9 @@ struct Pad {
     std::optional<std::array<float, 3>> lock_at;
     // Row 4: with no lock_at, the nearest other player's body in reach (NearestFoe): moves aim at it as at a lock.
     std::optional<std::array<float, 3>> foe_at;
+    // fix-form-player-lockon-0144: ZL holds the form's hold (CoopFormAnchor::Anchor::HoldOn): the player in reach
+    // (foe_at) is the aim before the stick (AimFor). False: today's order.
+    bool zl = false;
     // design-forms-pvp-hit P2: a PvP strike on our form was applied since the last frame (CoopEnemyFormsGame::
     // AskReaction): the body's small-hit reaction (verb::kInterruptSmallHit) is asked, as the game asks it of a hit
     // enemy, ahead of any press or locomotion.
@@ -710,10 +731,10 @@ public:
     enum class AimBy : std::uint8_t { none, lock, stick, facing, foe };
     AimBy AimSource() const { return aim_by_; }
     static std::string_view AimName(AimBy by);
-    // The aim of an attack pressed now: at the lock-on target (its bearing from the body); else the stick's world yaw
-    // when it is held past kStickDeadZone (and ours to read); else the nearest other player in reach (Pad::foe_at,
-    // row 4); else the body's own facing (Link's when the body's is
-    // unread). Yaw atan2(x, z), radians.
+    // The aim of an attack pressed now: at the lock-on target (its bearing from the body); else (fix-form-player-lockon-
+    // 0144) with ZL held (Pad::zl) the nearest other player in reach; else the stick's world yaw when it is held past
+    // kStickDeadZone (and ours to read); else the nearest other player in reach (Pad::foe_at, row 4); else the body's
+    // own facing (Link's when the body's is unread). Yaw atan2(x, z), radians.
     static std::pair<std::optional<float>, AimBy> AimFor(const Pad& pad);
     // P3: the last asked ability is a needs_target Ask (the caller writes the lock-on place into Target slot 0 first,
     // and drops the ask if that write did not land: Refused(false)).
