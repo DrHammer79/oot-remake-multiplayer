@@ -22,6 +22,7 @@
 #include "coop_pause_tab.h"
 #include "coop_local_game.h"
 #include "coop_race_mode.h"
+#include "coop_rogue_director.h"
 #include "coop_rogue_kit.h"
 #include "coop_rogue_run.h"
 #include "coop_rogue_spawn.h"   // field arena F0: ParseHour, CentreLine
@@ -411,6 +412,15 @@ void RunFrame(State& s, std::uint64_t now) {
         g_run.End(now);
     }
     g_run.Tick(now, CoopRogue::Party{1, g_in_arena ? 1 : 0});
+    // design-rogue-hordes P1 (coop_rogue_director.h): the wave is the run's clock (it never waits for kills); the
+    // director's kills go into the party's count and pool of experience.
+    if (g_run.Owner() && g_run.State() == RS::waves) {
+        const auto clock = g_run.Now(now);
+        if (const std::uint16_t w = CoopRogueDirector::WaveAt(clock.elapsed_ms); w > clock.wave) g_run.SetWave(w);
+        // (merge with build-rogue-levelup-p1: also AddXpLocked(k.xp) here, once per kill: its pool entry under the
+        // g_mutex this frame already holds; the public CoopRogueModule::AddXp takes g_mutex itself and would deadlock)
+        for (const CoopRogueDirector::Kill& k : CoopRogueDirector::TakeKills()) g_run.AddKill(k.xp);
+    }
     const auto r = g_run.Now(now);
     if (r.state != g_said_state) {
         Log(std::string("run: ") + CoopRogue::StateName(r.state) + " (wave " + std::to_string(r.wave) + ", " +
@@ -440,6 +450,28 @@ void RunFrame(State& s, std::uint64_t now) {
             RunHome();
         }
     }
+}
+
+// What the objects' side needs of the run (coop_rogue_director.h RunView): published when it changes.
+void PublishRun(std::uint64_t now) {
+    using RS = CoopRogue::RunState;
+    static CoopRogueDirector::RunView said;
+    const auto r = g_run.Now(now);
+    CoopRogueDirector::RunView v;
+    v.on = r.state != RS::idle;
+    v.waves = r.state == RS::waves;
+    v.owner = g_run.Owner();
+    if (v.on) {
+        v.run_id = r.run_id;
+        v.seed = r.seed;
+        v.wave = r.wave;
+        v.arena = r.arena;
+        v.players = static_cast<std::uint8_t>(r.party_size == 0 ? 1 : r.party_size);
+    }
+    if (v == said) return;
+    if (said.waves && !v.waves) CoopRogueDirector::DropKills();   // (a kill after the waves' end counts nothing)
+    said = v;
+    CoopRogueDirector::Publish(v);
 }
 
 }  // namespace
@@ -509,6 +541,7 @@ void Frame() {
     case Step::back_to_title: BackToTitle(g_state, now); break;
     }
     RunFrame(g_state, now);   // (idle run: returns at once)
+    PublishRun(now);
 }
 
 }  // namespace CoopRogueModule

@@ -84,6 +84,8 @@ Filter-24 (0143) makes two more UPnP router answers context: `could not forward 
 
 Filter-23 (0143) makes the two map change events the module refuses on purpose context: `pause world: the map change event ... is refused while the world runs under a menu` (asked again once the menu shuts) and `scene flow: the map change event ... is refused: the way back to the title has pressed Title Screen`. So is `cutscene: our game started <name>: not sent (<reason>)` for the four reasons a story scene is never shared by rule (a part of a gift scene, no event setting of that name, it changes the player's own things, it turns a room of each game's own); any other reason still counts.
 
+Filter-25 (0144) quiets the self-heal note `enemy form: form gauge: the containers are stuck (...): the game's refresh asked` (routine; `STILL FOUGHT` stays a problem) and makes `host: refused a connection, reason 9: <name>'s knock was replaced by a new one from the same address` context (the joiner pressed Join again).
+
 Since filter-13 there is a third class beside the problem and routine patterns, **context** (`PROBLEM_CONTEXT` in `problem_report.py`, `$ProblemContext` in `problem-report.ps1`): the notice `the game was not started with Start Squadala` (the title and the chat already tell the player). It never makes a report by itself and is not counted as a problem; when a report is sent for other lines it stays in the text (it explains stale-pack lines), and it is not marked as sent (nor hidden by a mark left from when its line was still a problem). Since filter-21 the `coop: seen:` tally is context too: the header says `N seen kind(s)` beside the problem count, the tally comes last as `seen Nx <line>` (so the bot does not count it as problem lines), and a new crash record takes the context lines with it even with no problem line. A fourth, **pair** lines (`PROBLEM_PAIR`): `request 0x.. in handle slot 0x.. timed out before it gave an actor` is a problem only when the same report also has a `its create timed out` line (the abandon line); alone it is routine and left out. Routine too: `player N asked for our save again within 10 s: ignored` (the host answers the first ask). Also routine: `the host's save not written: this game uses its own saves (<path>)` (a local co-op game 2 or a guest keeps its own saves; any other reason still counts). Routine too: the info note `pvp stun: our Link plays '<anim>' 0.5 s in (<rule> held|not taken yet)`.
 
 Every line is masked with collect-logs' own `Protect-LogText` (`scripts\log-mask.ps1`): IP addresses become their kind
@@ -192,8 +194,14 @@ Longshot crash record (`<game>\bug-reports\pending\crash-<UTC>.txt`, not the `un
 problem lines are, players' names too (every name the game's logs give, also those of sessions reported before, and
 any the record itself gives where the module writes one); a line the address gate stops becomes `(a line with an
 address was left out)`; 64 KB at most. A graphics `device lost` (or `Vulkan fatal`) record also comes with the
-last 40 lines of that run's log before the `device lost` line and the log's GPU name, driver version and VRAM lines
-(same masking), so the team can see what the game was doing and on which card.
+last 60 lines of that run's log before the `device lost` line and up to 16 GPU lines (same masking): the log's GPU
+name, driver version and VRAM lines, the first line of each start line that names the card's path, and the last line
+before the loss of each memory kind (the video-memory allowance, `mem: commit_free=`, `vk: sparse mirrors:`,
+`vk: imports:`, `vk: write-backs left out`, `vk: drawn parts` and the device-lost report's own
+`vk: device lost: memory:` line, 0.14.4), so the team can see what the game was doing and on which card. On
+Windows (0.14.4) it also holds the System log's display events of the 10 minutes before the record (id 4101, the
+display driver was reset, and any event of NVIDIA's driver `nvlddmkm`): each only as its UTC time, id and source,
+never the event's text.
 Quiet sessions send nothing. Whole logs are never sent (collect-logs stays the way to send those, by hand).
 
 **The gate.** Right before each upload the zip is checked again: only those file names, small, UTF-8, and every line

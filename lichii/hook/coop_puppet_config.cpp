@@ -612,6 +612,10 @@ void Configure(bool perceived_safe) {
                           [](const std::string& line) { LOG_INFO(Core, "{}", line); });
     // fix-fairy-no-pack-0142: a pack actor's refused create names the missing pack, not a guess.
     CoopPuppet::TheDirector().SetRefusedWhy(CoopPackDir::PackMissingWhy());
+    // design-no-pack-visible-players-0143 rule (a): no puppet pack known at start: other players are the game's own
+    // pause-menu Link (PouchPlayer_<Age>) from their first create, not names only.
+    const std::string missing = CoopPackDir::PackMissingWhy();
+    CoopPuppet::TheDirector().SetStandInPack(!HasPack() || !missing.empty(), missing);
 }
 
 }  // namespace CoopPuppetConfig

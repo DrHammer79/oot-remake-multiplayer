@@ -73,6 +73,16 @@ class Masking(unittest.TestCase):
                  "row 502 guard; coop: draw slots: H1: the table ran out (taken 9 of 8 a frame set, total 40, most 9, frame set 1 of 2, slot index 0)")
         self.assertTrue(pr.is_problem(guard))
         self.assertIn("draw slots: H1: the table ran out", guard[:300])
+        # (row 1149, patches-v4 0059) the row 1149 guard and the native NVN layer's trouble lines; not its statistics
+        for line in (
+                "[hos ModuleSystemWorker5] nvn: nvnCommandBufferEndRecording on another job's command buffer 0x1006c6ad88 (lr 0x8008678c, 0 more since the last line): run on its own 0x1006c6b010, row 1149 guard; coop: draw slots: H2: the frame set moved (taken 3 of 8 a frame set, total 40, most 5, frame set 1 of 2, slot index 11)",
+                "[hos ModuleSystemWorker5] nvn: nvnCommandBufferFinalize with a finalized command buffer 0x1006c6ad88 (lr 0x80001234, 0 more since the last line): answered 0, row 1149 guard",
+                "[hos ModuleSystemWorker5] nvn: pool class 16 link 0x800000002 is not a block: a block written after its free (row 1149); that list dropped, its blocks from the heap",
+                "[hos ModuleSystemWorker5] nvn: BeginRecording while recording",
+                "[hos ModuleSystemWorker5] nvn: command buffer 0x1006c6ad88 names slot 12, which is not its own: a new one",
+        ):
+            self.assertTrue(pr.is_problem(line), line)
+        self.assertFalse(pr.is_problem("[hos host] nvn: native NVN layer: 512 procs"))
         self.assertTrue(pr.is_problem("[hos host] CRASH: access violation at 0x1234"))
         self.assertTrue(pr.is_problem("[hos host] Warning: coop: x"))
 
@@ -239,6 +249,12 @@ class Masking(unittest.TestCase):
                 ("[hos host] warning: coop: save: our game did not save within 6 s: sending our last save on disk at once", False),]:
             self.assertEqual(pr.is_problem(line), not routine, line)
 
+    def test_life_step_refused_0144(self):
+        # fix-life-step-give-refused-0144: the Life step table's refusal (counted, with why) and its scene total
+        for line in ["[hos Presentation Thread] warning: coop: objects: the game's Life step table refused a change for 0x1053035c70 'Enemy_DungeonBoss_Gohma_Egg' (its table is full; 256 of 256 slots live, refusal 1 in this scene): an enemy's is lost, anything else's life written",
+                     "[hos Presentation Thread] warning: coop: objects: the game's Life step table refused 40 changes in all (the scene ended)"]:
+            self.assertTrue(pr.is_problem(line), line)
+
     def test_filter19_other_seed_refusal(self):
         for line, routine in [
                 ("[gst guest] warning: coop: server refused: the host plays another randomizer seed than this game (or none, or this game plays one the host does not): only games on the host's seed join", True),
@@ -269,6 +285,16 @@ class Masking(unittest.TestCase):
                 ("[hos host] coop: bosses: Gohma: the owner's move was not taken by the game (2)", False),
                 ("[hos host] coop: bosses: Gohma: its own move made late was not taken by the game (3: its slot had taken a request this frame)", False),]:
             self.assertEqual(pr.is_problem(line), not routine, line)
+
+    def test_refused_sends_lines_0144(self):
+        head = "[hos host] coop: host: messages the server could not send: "
+        for tail, routine in [
+                ("reliable 0, unreliable 1 (OBJECT_SAMPLE 1); players dropped to rejoin 0", True),
+                ("reliable 0, unreliable 3; players dropped to rejoin 0", True),
+                ("reliable 1, unreliable 0 (FLAGS 1); players dropped to rejoin 0", False),
+                ("reliable 10, unreliable 1 (FLAGS 10, OBJECT_SAMPLE 1); players dropped to rejoin 0", False),
+                ("reliable 0, unreliable 1 (OBJECT_SAMPLE 1); players dropped to rejoin 1", False),]:
+            self.assertEqual(pr.is_problem(head + tail), not routine, tail)
 
     def test_lock_line_one_largest_0141(self):
         mask = pr.Mask()
@@ -678,11 +704,11 @@ class Kit(unittest.TestCase):
         self.assertEqual(note, "no load start found after the title")
 
     def test_devlost_record_sent_with_log_lines_and_gpu(self):
-        # tooling-devlost-context-0141: a 'device lost' crash record goes with the last 40 lines of its run's log before it
-        # and the GPU / driver line, masked; another reason gets none.
+        # tooling-devlost-context-0141: a 'device lost' crash record goes with the last 60 lines of its run's log before it
+        # (fix-devlost-writeback-gap-0144: 60, as the Windows kit) and the GPU / driver line, masked; another reason gets none.
         pr.set_choice(self.kit, True)
         lines = (["[hos Presentation Thread] vulkan: GPU: NVIDIA Test 9000, driver 999.1, VRAM 2.6 of 30.7 GB"]
-                 + [f"[hos host] frame line {i} of /home/testuser/game" for i in range(1, 46)]
+                 + [f"[hos host] frame line {i} of /home/testuser/game" for i in range(1, 66)]
                  + ["[hos host] net: peer 192.168.7.8 gone", "[hos Presentation Thread] error: VK_ERROR_DEVICE_LOST (VkResult -4)"])
         log = self.log("longshot_log.6.txt", "6" * 32, lines)
         pend = self.game / "bug-reports" / "pending"
@@ -692,7 +718,7 @@ class Kit(unittest.TestCase):
         z = self.add([log])
         files = zip_text(z)
         dl, other = files["crash-record-1.txt"], files["crash-record-2.txt"]
-        self.assertIn("frame line 45 ", dl)
+        self.assertIn("frame line 65 ", dl)
         self.assertIn("frame line 7 ", dl)
         self.assertNotIn("frame line 6 ", dl)
         self.assertIn("DEVICE_LOST", dl)
@@ -704,6 +730,39 @@ class Kit(unittest.TestCase):
         self.assertNotIn("frame line", other)
         self.assertNotIn("GPU / driver", other)
         self.assertEqual(pr.check_zip(z, USER, PC), "")
+
+    def test_devlost_gpu_lines_first_and_last(self):
+        # fix-devlost-writeback-gap-0144 (rows 957, 1152), as problem-send.ps1: the GPU path's start lines (first of each) and the
+        # memory side's last lines before the loss (sparse mirrors, imports, write-backs left out, drawn parts, the device-lost
+        # report's memory line), then the other GPU lines; at most 16
+        log = self.log("longshot_log.8.txt", "8" * 32, [
+            "[hos Presentation Thread] vulkan: GPU: NVIDIA Test 3070, driver 999.2, VRAM 2.0 of 8.0 GB",
+            "[hos Presentation Thread] vk: GPU hang watch: work that finishes nothing for 30 s ends the game (gpu_hang_seconds)",
+            "[hos Presentation Thread] vk: sparse mirrors: unbound 600+ submissions 1 (10 MB)", "[hos Presentation Thread] vk: imports: 3 (old)",
+            "[hos Presentation Thread] vk: drawn parts: 1 (old)"]
+            + [f"[hos host] gap line {i}" for i in range(1, 71)]
+            + ["[hos Presentation Thread] vk: sparse mirrors: unbound 600+ submissions 45 (1040 MB)",
+               "[hos Presentation Thread] vk: imports: 52, 19 retired given back (524 MB)",
+               "[hos Presentation Thread] vk: write-backs left out (600 submits): 12", "[hos Presentation Thread] vk: drawn parts: 4 (8 MB)",
+               "[hos Presentation Thread] error: VK_ERROR_DEVICE_LOST (VkResult -4)",
+               "[hos Presentation Thread] vk: device lost: memory: sparse binds signalled 548, done 547; recording 70123, GPU done 70121; "
+               "dead blocks 45, frees waiting 3; blocks grown at the last submission 12 (recording 70123); last write-back: pool "
+               "0x2c0000000, 8101 KB, diff, drawn parts yes",
+               "[hos Presentation Thread] vk: device lost: 2 checkpoints (9000 markers set)"])
+        pend = self.game / "bug-reports" / "pending"
+        pend.mkdir(parents=True, exist_ok=True)
+        rec = pend / "crash-20261212T100100Z.txt"
+        rec.write_text(f"when: 2026-12-12T10:00:00Z\nreason: device lost\nrun_id: {'8' * 32}\n")
+        tail, gpu = pr.devlost_lines(rec, [log])
+        g = "\n".join(gpu)
+        self.assertEqual(len(tail), 61)
+        self.assertIn("checkpoints (9000", tail[-1])
+        for want in ("submissions 45 ", "imports: 52", "write-backs left out (600", "drawn parts: 4 ", "device lost: memory: sparse binds signalled 548",
+                     "GPU hang watch", "NVIDIA Test 3070"):
+            self.assertIn(want, g)
+        for old in ("submissions 1 (", "imports: 3 ", "drawn parts: 1 "):
+            self.assertNotIn(old, g)
+        self.assertLessEqual(len(gpu), pr.DEVLOST_GPU_MAX)
 
     def test_unclean_device_lost_sent_like_a_crash(self):
         # tooling-devlost-send-0141: an unclean-*.txt with 'log_tail_device_lost: yes' is sent (once) with the log lines; 'no' is not.
@@ -865,6 +924,20 @@ class Kit(unittest.TestCase):
             self.assertEqual(pr.line_kind(line), "context", line)
         self.assertEqual(pr.line_kind("[hos BaseProcExecutor3] coop: cutscene: our game started Dm_InsideGanonCastle_0190: not sent (another reason)"), "problem")
         path = self.log("longshot_log.q.txt", "9" * 32, lines)
+        state = pr.read_report_state(self.kit.report_state)
+        self.assertIsNone(pr.new_report([path], state, self.kit.logs, "kit: Squadala-v0.14.1", USER, PC, None, None))
+
+    def test_filter25_form_gauge_heal_and_replaced_knock(self):
+        heal = "[hos host] coop: enemy form: form gauge: the containers are stuck (gauge 12 of 48, shown 12 of 48, a form on): the game's refresh asked"
+        knock = "[hos host] coop: host: refused a connection, reason 9: Mido's knock was replaced by a new one from the same address"
+        self.assertEqual(pr.line_kind(heal), "")
+        self.assertEqual(pr.line_kind(knock), "context")
+        for line in [
+            "[hos host] warning: coop: enemy form: form gauge: STILL FOUGHT: 3 refreshes (another intake takes the pair)",
+            "[hos host] coop: host: refused a connection, reason 9: the host did not like it",
+        ]:
+            self.assertEqual(pr.line_kind(line), "problem", line)
+        path = self.log("longshot_log.p.txt", "f" * 32, [heal, knock])
         state = pr.read_report_state(self.kit.report_state)
         self.assertIsNone(pr.new_report([path], state, self.kit.logs, "kit: Squadala-v0.14.1", USER, PC, None, None))
 

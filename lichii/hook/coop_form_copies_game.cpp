@@ -50,6 +50,7 @@
 #include "coop_pvp_game.h"
 #include "coop_pvp_native_game.h"
 #include "coop_pvp_stun_game.h"
+#include "coop_show_delay.h"
 #include "coop_spawn.h"
 #include "coop_svc.h"
 
@@ -406,6 +407,7 @@ public:
                 };
                 if (plan && fc::WriteSnap(write, st.actor, *plan, st.target, st.rows_want)) {
                     st.at = st.target;
+                    st.last_set = st.target;  // (fix-form-puppet-mirror-0144: NoteGap's own step starts here)
                     if (plan->rows) {
                         st.rows_at = st.rows_want;
                         if (st.sets_said < kTransformSetsSaid) {
@@ -454,6 +456,7 @@ private:
         std::optional<fc::Rows> rows_want;  // its player's sampled rotation as rows (none: place only)
         bool target_known = false;
         std::uint32_t done = 0;  // the seq of the newest move asked (fc::Copies::After)
+        fc::Copies::AskClock ask_clock;  // fix-form-puppet-mirror-0144: each move asked once the body shown has it
         std::vector<std::uint64_t> clear;  // bodies still to set to layer mask 0 this frame
         bool foe = false;        // A3m: the Foe copy (its sensors are not cleared)
         bool held = false;       // A3m 1c: its delete is held under our riding Link
@@ -486,7 +489,9 @@ private:
         std::uint8_t aim_place_cleared = 0;       // ... the slots (bit n) whose game clear was called this ask
         std::optional<float> anim_last_frame;     // its AS frame last read
         std::uint64_t gap_sets = 0;               // sets measured since the last gap line
-        float gap_sum_m = 0, gap_max_m = 0;
+        float gap_sum_m = 0, gap_max_m = 0;     // 'own step': the copy now vs the place of the last set
+        float travel_sum_m = 0, travel_max_m = 0;  // 'sample travel': the new sample vs the last set
+        std::optional<std::array<float, 3>> last_set;  // the place the last set wrote (none: no set yet)
         std::uint64_t proof_ms = 0;               // fix-hv-spirit-415-0141: a spirit fairy's last proof line
     };
 
@@ -611,6 +616,8 @@ private:
                     SayGap(st);
                 }
                 st.done = 0;
+                st.ask_clock = {};  // (fix-form-puppet-mirror-0144: its newest move waits for its body once)
+                st.last_set.reset();
                 st.repeat.reset();
                 st.verb_now = 0;
                 st.anim_frames_said = st.anim_said = 0;
@@ -773,7 +780,12 @@ private:
             st.said_drive = true;
             Say("player " + std::to_string(st.player) + "'s copy: their moves drive it now (asked with no AI node)");
         }
+        const std::uint64_t now_ms = SteadyMs();
+        st.ask_clock.See(st.epoch, st.done, next.moves, now_ms);
         std::optional<fc::Copies::Ask> ask = fc::Copies::AskNow(st.actor != 0, next.moves, st.done);
+        if (ask && !st.ask_clock.Due(ask->move.seq, now_ms, fc::Copies::AskWaitMs(CoopShowDelay::Us(st.player)))) {
+            ask.reset();  // fix-form-puppet-mirror-0144: held for the body shown; the previous move repeats meanwhile
+        }
         const bool fresh = ask.has_value();
         if (fresh) {
             // design-form-move round 5 P2 (2): a locomotion verb is asked again every frame until the next verb.
@@ -826,7 +838,8 @@ private:
             guest.Read(bn::addr::ActionVerbAt(st.bsa, 0), &slot, sizeof slot);
             Say("form copy: player " + std::to_string(st.player) + " verb " + std::to_string(move.action.verb) +
                 (move.variant.empty() ? std::string() : ":" + move.variant) + " seq " + std::to_string(move.seq) +
-                " asked (slot was " + std::to_string(slot) + ")");
+                " asked (slot was " + std::to_string(slot) + ", after " +
+                std::to_string(st.ask_clock.WaitedMs(move.seq, now_ms)) + " ms)");
         }
         if (fresh) {
             ++st.asks_noted;  // (a per-frame repeat is not logged as an ask)
@@ -1086,20 +1099,28 @@ private:
         return c;
     }
 
-    // design-form-move round 5 P2 (2), gate G6: the copy's own step between two sets (its place before this frame's
-    // set vs its player's sample).
+    // design-form-move round 5 P2 (2), gate G6: the copy's own step between two sets. fix-form-puppet-mirror-0144: split
+    // in two. 'Own step': its place now vs the place the LAST set wrote (what its own module moved it); 'sample
+    // travel': the new sample vs that last set (its player's move in one frame: a slow frame of two games on one PC
+    // makes it long). Before, one number (the copy before the set vs the NEW sample) held both, so the sample's own
+    // travel read as the copy's step. The 0.50 m bound and its DESIGN QUESTION apply to the own step only.
     static void NoteGap(State& st) {
-        if (st.actor == 0) {
+        if (st.actor == 0 || !st.last_set) {
             return;
         }
-        const float dx = st.at[0] - st.target[0], dz = st.at[2] - st.target[2];
-        const float gap = std::sqrt(dx * dx + dz * dz);
-        if (!std::isfinite(gap) || gap > 1.0f) {
+        const auto flat = [](const std::array<float, 3>& a, const std::array<float, 3>& b) {
+            const float dx = a[0] - b[0], dz = a[2] - b[2];
+            return std::sqrt(dx * dx + dz * dz);
+        };
+        const float gap = flat(st.at, *st.last_set), travel = flat(st.target, *st.last_set);
+        if (!std::isfinite(gap) || !std::isfinite(travel) || gap > 1.0f || travel > 1.0f) {
             return;  // (a placement: a jump over 1 m is a plain set, not a step)
         }
         ++st.gap_sets;
         st.gap_sum_m += gap;
         st.gap_max_m = std::max(st.gap_max_m, gap);
+        st.travel_sum_m += travel;
+        st.travel_max_m = std::max(st.travel_max_m, travel);
         if (st.gap_sets >= kCopyGapEvery) {
             SayGap(st);
         }
@@ -1108,17 +1129,21 @@ private:
         if (st.gap_sets == 0) {
             return;
         }
-        char text[96];
-        std::snprintf(text, sizeof text, "mean %.3f m, max %.3f m over %llu sets",
-                      static_cast<double>(st.gap_sum_m / static_cast<float>(st.gap_sets)),
-                      static_cast<double>(st.gap_max_m), static_cast<unsigned long long>(st.gap_sets));
+        const float n = static_cast<float>(st.gap_sets);
+        char text[160];
+        std::snprintf(text, sizeof text,
+                      "own step max %.3f m, mean %.3f m; sample travel max %.3f m, mean %.3f m; over %llu sets",
+                      static_cast<double>(st.gap_max_m), static_cast<double>(st.gap_sum_m / n),
+                      static_cast<double>(st.travel_max_m), static_cast<double>(st.travel_sum_m / n),
+                      static_cast<unsigned long long>(st.gap_sets));
         const float bound = fc::GapBoundM();
         char over[96];
-        std::snprintf(over, sizeof over, " (bound %.2f m%s)", static_cast<double>(bound),
+        std::snprintf(over, sizeof over, " (own step bound %.2f m%s)", static_cast<double>(bound),
                       st.gap_max_m > bound ? ": over it, DESIGN QUESTION, design-form-move G6" : "");
-        Say("form copy: player " + std::to_string(st.player) + " gap to the sample before each set " + text + over);
+        Say("form copy: player " + std::to_string(st.player) + " gap at each set: " + text + over);
         st.gap_sets = 0;
         st.gap_sum_m = st.gap_max_m = 0;
+        st.travel_sum_m = st.travel_max_m = 0;
     }
 
     // design-form-move round 5 P2 (3), N4 (i)/(iii): what the copy plays: its AS command, the controller's commanded speed (fact 17) and its move state (CoopMoveProbe: the ground check).

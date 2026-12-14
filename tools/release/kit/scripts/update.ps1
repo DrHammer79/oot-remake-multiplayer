@@ -330,7 +330,7 @@ function Select-KitRelease($Releases) {
         $zip = $pair[0]; $sum = $pair[1]
         if (-not $best -or (Compare-KitVersion $tag $best.Tag) -gt 0) {
             $best = @{ Tag = $tag; Zip = [string]$zip.browser_download_url; Sum = [string]$sum.browser_download_url;
-                       Size = [long]$zip.size; Page = [string]$r.html_url }
+                       Size = [long]$zip.size; Page = [string]$r.html_url; Assets = @($r.assets) }
         }
     }
     return $best
@@ -357,6 +357,123 @@ function Read-KitSha256([string]$File) {
     $text = [System.IO.File]::ReadAllText($File)
     if ($text -notmatch '(?i)\b([0-9a-f]{64})\b') { throw "No SHA-256 in $File." }
     return $Matches[1].ToLowerInvariant()
+}
+
+# --- The changed-files update (design-build-seconds-0144 3.11, row bs-13) ----------------
+# A release may carry, beside the whole zip, Squadala-<tag>-windows-from-<prev>.zip and its .sha256
+# (make_update_delta.ps1): FILES.sha256 (every file of the whole kit with its SHA-256) and only the files that changed
+# since <prev>. A clean kit of exactly <prev>, going forward with no unfinished update, takes it: the whole new kit is
+# made in TEMP from it and this kit's identical files, every file is checked against FILES.sha256, and it is installed
+# as an unpacked whole zip is (backup, put back on failure, VERSION.txt last, the player's files never touched); the
+# files proved identical stay in place. Anything else (no such asset, a kit file the player changed, a damaged download,
+# a signature that does not check) takes the whole zip, as before.
+# The undo: update_changed_files = no in coop-options.ini (or OOT_COOP_UPDATE_WHOLE=1): always the whole zip.
+function Get-KitUpdateChanged([string]$KitDir) {
+    if ($env:OOT_COOP_UPDATE_WHOLE -eq '1') { return $false }
+    $file = Join-Path (Get-KitHomeDir $KitDir) 'coop-options.ini'
+    if (Test-Path -LiteralPath $file) {
+        foreach ($line in [System.IO.File]::ReadAllLines($file)) {
+            if ($line -match '^\s*update_changed_files\s*=\s*no\s*$') { return $false }
+        }
+    }
+    return $true
+}
+
+# The changed-files zip of $Release (as Select-KitRelease gives it) for a kit of version $From: @{ Zip; Sum; Size }, or
+# $null when the release has none for it.
+function Get-KitReleaseDelta($Release, [string]$From) {
+    if (-not $Release -or -not $From -or -not $Release.Assets) { return $null }
+    $n = "Squadala-$($Release.Tag)-windows-from-$From"
+    $zip = @($Release.Assets) | Where-Object { $_.name -eq "$n.zip" } | Select-Object -First 1
+    $sum = @($Release.Assets) | Where-Object { $_.name -eq "$n.sha256" } | Select-Object -First 1
+    if (-not $zip -or -not $sum) { return $null }
+    return @{ Zip = [string]$zip.browser_download_url; Sum = [string]$sum.browser_download_url; Size = [long]$zip.size }
+}
+
+# (.NET, not Get-FileHash: the cmdlet costs about 15 ms a file, and a kit has hundreds)
+$KitSha = [System.Security.Cryptography.SHA256]::Create()
+function Get-KitSha([string]$Path) {
+    $s = [System.IO.File]::OpenRead($Path)
+    try { return ([BitConverter]::ToString($KitSha.ComputeHash($s)) -replace '-', '').ToLowerInvariant() } finally { $s.Dispose() }
+}
+
+# Copies a file, making its folder first (each folder once per $Made); File.Copy, not Copy-Item: the cmdlet costs about
+# 15 ms a file. Overwrites, keeps the file's time and attributes, as Copy-Item -Force does.
+function Copy-KitPlain([string]$From, [string]$To, [hashtable]$Made) {
+    $dir = [System.IO.Path]::GetDirectoryName($To)
+    if (-not $Made.ContainsKey($dir)) { [void][System.IO.Directory]::CreateDirectory($dir); $Made[$dir] = $true }
+    [System.IO.File]::Copy($From, $To, $true)
+}
+
+# FILES.sha256 of a changed-files zip: @{ From; To; Files (top-relative path with '\' -> SHA-256) }. Throws on a bad list.
+function Read-KitFileList([string]$File) {
+    $lines = [System.IO.File]::ReadAllLines($File)
+    if (-not $lines.Count -or $lines[0] -notmatch '^# from (\S+) to (\S+)\s*$') { throw 'its file list has no "# from <version> to <version>" line' }
+    $out = @{ From = $Matches[1]; To = $Matches[2]; Files = [ordered]@{} }
+    foreach ($l in @($lines | Select-Object -Skip 1)) {
+        if (-not $l.Trim()) { continue }
+        if ($l -notmatch '^([0-9a-f]{64})  (.+)$') { throw "its file list has a bad line: $l" }
+        $rel = $Matches[2].Replace('/', '\')
+        $h = $Matches[1]
+        if (-not (Test-KitRelativePath $rel)) { throw "its file list names a path outside the kit: $rel" }
+        $out.Files[$rel] = $h
+    }
+    return $out
+}
+
+# The whole new kit from an unpacked changed-files zip ($Delta: FILES.sha256 and the kit's top folder) and this kit
+# ($KitDir), in $Out: @{ Kit = its top folder; Same = the files taken from this kit (top-relative) }. Every file of the
+# result is the one FILES.sha256 names; throws why not.
+function New-KitFromDelta([string]$KitDir, [string]$Delta, [string]$From, [string]$To, [string]$Out) {
+    $list = Read-KitFileList (Join-Path $Delta 'FILES.sha256')
+    if ($list.From -ne $From -or $list.To -ne $To) { throw "it is from $($list.From) to $($list.To), not from $From to $To" }
+    $tops = @(Get-ChildItem -LiteralPath $Delta -Directory -Force)
+    if ($tops.Count -ne 1) { throw 'it holds no kit folder' }
+    $new = Join-Path $Out $tops[0].Name
+    Move-Item -LiteralPath $tops[0].FullName -Destination $new
+    $have = @{}
+    foreach ($f in @(Get-KitFiles $new)) {
+        if (-not $list.Files.Contains($f)) { throw "it has a file its list does not name: $f" }
+        if ((Get-KitSha (Join-Path $new $f)) -ne $list.Files[$f]) { throw "its $f is not the one its list names" }
+        $have[$f.ToLowerInvariant()] = $true
+    }
+    $same = New-Object System.Collections.Generic.List[string]
+    $made = @{}
+    foreach ($rel in @($list.Files.Keys)) {
+        if ($have.ContainsKey($rel.ToLowerInvariant())) { continue }
+        if (Test-KitPlayerPath $rel) { continue }   # (never installed: the player's own stays)
+        $mineFile = Join-Path $KitDir $rel
+        if (-not (Test-Path -LiteralPath $mineFile -PathType Leaf)) { throw "this kit has no $rel" }
+        if ((Get-KitSha $mineFile) -ne $list.Files[$rel]) { throw "this kit's $rel is not its $From file" }
+        Copy-KitPlain $mineFile (Join-Path $new $rel) $made
+        $same.Add($rel)
+    }
+    return @{ Kit = $new; Same = [string[]]$same.ToArray() }
+}
+
+# Downloads and checks the changed-files zip ($Delta, Get-KitReleaseDelta: SHA-256, then the signature as for the whole
+# zip) and makes the whole new kit from it under $Work (New-KitFromDelta). Throws why it cannot.
+function Get-KitDeltaKit([string]$KitDir, $Delta, [string]$From, [string]$To, [string]$Work) {
+    $zip = Join-Path $Work "changed-$To.zip"
+    Get-KitDownload $Delta.Sum "$zip.sha256"
+    Get-KitDownload $Delta.Zip $zip
+    $want = Read-KitSha256 "$zip.sha256"
+    $got = Get-KitSha $zip
+    if ($got -ne $want) { throw "the download is damaged (SHA-256 $got, the release says $want)" }
+    Write-Host "SHA-256 checked: $got"
+    if ((Test-KitSignature $KitDir $zip) -eq 'good') { Write-Host 'Signature checked: signed by this project''s release workflow.' }
+    $d = Join-Path $Work 'changed'
+    New-Item -ItemType Directory -Force -Path $d | Out-Null
+    $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+    if (Test-Path -LiteralPath $tar) {
+        & $tar -x -f $zip -C $d
+        if ($LASTEXITCODE -ne 0) { throw "it does not unpack (tar $LASTEXITCODE)" }
+    } else {
+        Expand-Archive -LiteralPath $zip -DestinationPath $d
+    }
+    $k = Join-Path $Work 'changed-kit'
+    New-Item -ItemType Directory -Force -Path $k | Out-Null
+    return (New-KitFromDelta $KitDir $d $From $To $k)
 }
 
 # --- What belongs to the player ---------------------------------------------------------
@@ -1148,11 +1265,8 @@ function Save-KitPrevious([string]$KitDir, [string]$Ver, [string[]]$Files) {
     if (-not (Test-KitSafeVersion $Ver) -or -not $Files) { return '' }
     $part = Join-Path (Join-Path (Get-KitHomeDir $KitDir) $Previous) "$Ver.part"
     Remove-KitPreviousDir $KitDir $part
-    foreach ($rel in $Files) {
-        $to = Join-Path $part $rel
-        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $to) | Out-Null
-        Copy-Item -LiteralPath (Join-Path $KitDir $rel) -Destination $to -Force
-    }
+    $made = @{}
+    foreach ($rel in $Files) { Copy-KitPlain (Join-Path $KitDir $rel) (Join-Path $part $rel) $made }
     return $part
 }
 
@@ -1364,7 +1478,9 @@ function Undo-KitLayoutForBack([string]$Dir) {
 # with the new kit's kit-layout.ps1 (the old version is then kept in home\previous\<old>\ by the tidy-up's moves); back
 # from a clean kit to an old-layout one, the tidy-up runs backwards first (Undo-KitLayoutForBack), which already puts the
 # old version back when it is the one going back to, else that version is installed over it as between two old kits.
-function Invoke-KitSwitch([string]$Dir, [string]$Source, [string]$To, [string]$Mine, [bool]$Back, [bool]$Unfinished) {
+# $Same: top-relative files the new kit has byte for byte as this kit has them (the changed-files update proved it): left
+# in place, neither backed up nor written again.
+function Invoke-KitSwitch([string]$Dir, [string]$Source, [string]$To, [string]$Mine, [bool]$Back, [bool]$Unfinished, [string[]]$Same = @()) {
     # A stopped update may have written the new VERSION.txt already: the backup is named
     # after the version that update started from.
     $from = if ($Unfinished) { Get-KitUnfinishedFrom $Dir } else { '' }
@@ -1421,7 +1537,7 @@ function Invoke-KitSwitch([string]$Dir, [string]$Source, [string]$To, [string]$M
         if ((Test-Path -LiteralPath $p) -and (Test-KitComplete $p)) { $part = $p }
     }
     $keep = if ($Back) { Get-KitUpdaterFiles $srcClean } else { @() }
-    try { $n = Install-KitFiles $Source $Dir $backup $To $newEmu $from $keep $Back $srcClean $Back } catch {
+    try { $n = Install-KitFiles $Source $Dir $backup $To $newEmu $from ([string[]](@($keep) + @($Same))) $Back $srcClean $Back } catch {
         if ($part -and -not $Unfinished) { try { Remove-KitPreviousDir $Dir $part } catch { } }
         throw
     }
@@ -1672,34 +1788,54 @@ function Invoke-KitUpdate {
     try {
         $zip = Join-Path $work "oot-coop-$($newest.Tag).zip"
         $sum = "$zip.sha256"
-        Write-Host 'Downloading...'
-        Get-KitDownload $newest.Sum $sum
-        Get-KitDownload $newest.Zip $zip
-        $want = Read-KitSha256 $sum
-        $got = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-        if ($got -ne $want) { throw "The download is damaged (SHA-256 $got, the release says $want). Nothing changed; try again." }
-        Write-Host "SHA-256 checked: $got"
-        if ((Test-KitSignature $dir $zip) -eq 'good') { Write-Host 'Signature checked: signed by this project''s release workflow.' }
-
-        $unpacked = Join-Path $work 'kit'
-        New-Item -ItemType Directory -Force -Path $unpacked | Out-Null
-        $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
-        if (Test-Path -LiteralPath $tar) {
-            & $tar -x -f $zip -C $unpacked
-            if ($LASTEXITCODE -ne 0) { throw "Unpacking failed (tar $LASTEXITCODE). Nothing changed." }
-        } else {
-            Expand-Archive -LiteralPath $zip -DestinationPath $unpacked
+        # The changed-files zip when this kit is the release it was made from (Get-KitReleaseDelta); any problem with it: the
+        # whole zip, as before.
+        $newKit = ''; $same = @()
+        $delta = if (-not $back -and -not $unfinished -and $mine -and (Test-KitClean $dir) -and (Get-KitUpdateChanged $dir)) { Get-KitReleaseDelta $newest $mine } else { $null }
+        if ($delta -and -not $Api -and -not ((Test-KitDownloadUrl $delta.Zip $Repo) -and (Test-KitDownloadUrl $delta.Sum $Repo))) { $delta = $null }
+        if ($delta) {
+            Write-Host ('Downloading only what changed since {0} ({1:N1} MB)...' -f $mine, ($delta.Size / 1MB))
+            try {
+                $d = Get-KitDeltaKit $dir $delta $mine $newest.Tag $work
+                if (-not (Test-KitFolder $d.Kit)) { throw 'it makes no kit' }
+                $why = Test-KitNewKit $d.Kit
+                if ($why) { throw "it makes no co-op kit ($why)" }
+                $newKit = $d.Kit; $same = @($d.Same)
+                Write-Host "Every file checked against the release's list: $(@($same).Count) unchanged files stay as they are."
+            } catch {
+                Write-Host "The changed-files update cannot be used ($(Get-KitErrorText $_)): downloading the whole kit."
+            }
         }
-        $newKit = Get-KitUnpackedRoot $unpacked
-        if (-not (Test-KitFolder $newKit)) { throw 'The release zip holds no kit. Nothing changed.' }
-        $why = Test-KitNewKit $newKit
-        if ($why) { throw "The release zip is not a co-op kit ($why). Nothing changed." }
+        if (-not $newKit) {
+            Write-Host 'Downloading...'
+            Get-KitDownload $newest.Sum $sum
+            Get-KitDownload $newest.Zip $zip
+            $want = Read-KitSha256 $sum
+            $got = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($got -ne $want) { throw "The download is damaged (SHA-256 $got, the release says $want). Nothing changed; try again." }
+            Write-Host "SHA-256 checked: $got"
+            if ((Test-KitSignature $dir $zip) -eq 'good') { Write-Host 'Signature checked: signed by this project''s release workflow.' }
+
+            $unpacked = Join-Path $work 'kit'
+            New-Item -ItemType Directory -Force -Path $unpacked | Out-Null
+            $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+            if (Test-Path -LiteralPath $tar) {
+                & $tar -x -f $zip -C $unpacked
+                if ($LASTEXITCODE -ne 0) { throw "Unpacking failed (tar $LASTEXITCODE). Nothing changed." }
+            } else {
+                Expand-Archive -LiteralPath $zip -DestinationPath $unpacked
+            }
+            $newKit = Get-KitUnpackedRoot $unpacked
+            if (-not (Test-KitFolder $newKit)) { throw 'The release zip holds no kit. Nothing changed.' }
+            $why = Test-KitNewKit $newKit
+            if ($why) { throw "The release zip is not a co-op kit ($why). Nothing changed." }
+        }
 
         # The version kept for Revert: a stopped update may have written the new VERSION.txt already ($mine is then the new
         # one), so it is the one that update started from, as Invoke-KitSwitch names the backup.
         $keptVer = if ($unfinished) { Get-KitUnfinishedFrom $dir } else { '' }
         if (-not $keptVer) { $keptVer = $mine }
-        $r = Invoke-KitSwitch $dir $newKit $newest.Tag $mine $back $unfinished
+        $r = Invoke-KitSwitch $dir $newKit $newest.Tag $mine $back $unfinished $same
         $n = $r.N; $backup = $r.Backup
         foreach ($l in @($r.Notes)) { if ($l) { Write-Host $l } }
         # After the install: an emulator kit updated to a Hookshot-only one has the new launcher now.

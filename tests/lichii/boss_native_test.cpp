@@ -3102,6 +3102,81 @@ TEST_CASE("native boss: row 361: King Dodongo made ours mid-roll rolls on: nothi
     }
 }
 
+TEST_CASE("native boss: fix-kd-down-stall-0144: made ours in its old owner's stun, its AI chooses again") {
+    // Rows 1114 1116 1138 1139: King Dodongo 'Down' (brain 12, action 117) 25 s at one life, until the stall check's
+    // re-choice. His 'Down' is his owner's own interrupt (the bomb: interruptweakpointhit, its chance time counter);
+    // a game made his owner there never ran it. Before: the old owner's attack (put in, its node known) started over
+    // under the stun (row 178's plan), or went on: nothing ended the 'Down'. Now its AI chooses again at once.
+    using CoopBossNative::MadeOurs;
+    for (const bool turns : {false, true}) {
+        for (const bool own_same : {false, true}) {
+            CHECK(PlanMadeOurs(turns, true, true, own_same, true, false, false, false, true) == MadeOurs::rechoose);
+            CHECK(PlanMadeOurs(turns, false, true, own_same, true, false, false, false, true) == MadeOurs::rechoose);
+            CHECK(PlanMadeOurs(turns, false, true, own_same, true, true, false, false, true) == MadeOurs::rechoose);
+        }
+    }
+    CHECK(PlanMadeOurs(true, true, true, false, true, false, false, true, true) == MadeOurs::roll_on);  // (a roll)
+    CHECK(PlanMadeOurs(true, true, true, false, true) == MadeOurs::restart_move);  // no stun: row 178 as before
+
+    FakeGuest g;
+    const std::int32_t brain = 12;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    auto move = ActionFromRequest(GameRequest(117, 0));
+    REQUIRE(move);
+    move->flags = 1;  // (Attack)
+    for (const char* stun : {"Down", "Stun_L_Ed"}) {
+        CAPTURE(std::string(stun));
+        Table t;
+        t.SetOn(true, true);
+        t.SetTurns(true);
+        Boss copy{kActor, kBsa, Role::copy, "Enemy_DungeonBoss_Dodongo", 2};
+        copy.animation = stun;
+        copy.life = 19;
+        t.Publish({copy});
+        CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(117, kNode), true, false));
+        t.Receive(kActor, BossBsa{3, 12, move, {}});
+        REQUIRE(t.Step(g, false, 0, kMain));
+        REQUIRE(t.Step(g, true, kBlock, kMain));
+        CHECK_FALSE(t.Step(g, true, 0, kMain));
+        (void)t.TakeNotes();
+        Boss ours = copy;
+        ours.role = Role::owner;
+        ours.attacking = true;
+        t.Publish({ours});
+        g.bytes.erase(kBlock + addr::kReqVerb);
+        const auto call = t.Step(g, false, kBlock, kMain);
+        REQUIRE(call);
+        CHECK(call->function == kMain + addr::kSetBrainVerb);  // chosen again, not the old attack started over
+        CHECK(call->x[0] == kBsa);
+        CHECK_FALSE(g.bytes.contains(kBlock + addr::kReqVerb));
+        CHECK(t.Totals().made_ours_mid_stun == 1);
+        const auto notes = t.TakeNotes();
+        CHECK(std::any_of(notes.begin(), notes.end(), [&](const std::string& n) {
+            return n.find(std::string("made ours in its old owner's stun ('") + stun) != std::string::npos;
+        }));
+    }
+    // Not a stun: the old owner's attack starts over as before (row 178).
+    {
+        Table t;
+        t.SetOn(true, true);
+        t.SetTurns(true);
+        Boss copy{kActor, kBsa, Role::copy, "Enemy_DungeonBoss_Dodongo", 2};
+        copy.animation = "Attack";
+        copy.life = 19;
+        t.Publish({copy});
+        CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(117, kNode), true, false));
+        t.Receive(kActor, BossBsa{3, 12, move, {}});
+        REQUIRE(t.Step(g, false, 0, kMain));
+        REQUIRE(t.Step(g, true, kBlock, kMain));
+        CHECK_FALSE(t.Step(g, true, 0, kMain));
+        Boss ours = copy;
+        ours.role = Role::owner;
+        ours.attacking = true;
+        t.Publish({ours});
+        CHECK(t.Totals().made_ours_mid_stun == 0);
+    }
+}
+
 TEST_CASE("native boss: boss turns: every boss fights the Player only (puppets unseen, our Link the attacker)") {
     // review-charsel-0118 M1: a boss whose own perception picked a puppet never attacks (the attack permission is the
     // Player's), so it never reaches an attack end and never takes a turn. With turns on, every boss of every

@@ -339,3 +339,21 @@ TEST_CASE("rogue run: arenas by id") {
     CHECK(ArenaName(0) == "BarinadeStage");
     CHECK(ArenaName(200) == "BarinadeStage");
 }
+
+TEST_CASE("rogue run: a kill adds to the party's kills and experience, in waves only (design-rogue-hordes P1)") {
+    CoopRogue::Run run;
+    CHECK_FALSE(run.AddKill(3));   // idle
+    REQUIRE(run.Start(0, 1, 42, 0, 0));
+    CHECK_FALSE(run.AddKill(3));   // gather
+    run.Tick(1, CoopRogue::Party{1, 1});
+    run.Tick(1 + CoopRogue::kCountdownMs, CoopRogue::Party{1, 1});
+    REQUIRE(run.State() == CoopRogue::RunState::waves);
+    CHECK(run.AddKill(3));
+    CHECK(run.AddKill(5));
+    const auto r = run.Now(2 + CoopRogue::kCountdownMs);
+    CHECK(r.kills == 2);
+    CHECK(r.xp == 0);   // (experience: levelup's pool entry)
+    CoopRogue::Run mirror;
+    mirror.Mirror(r, 0);
+    CHECK_FALSE(mirror.AddKill(1));   // a mirror counts nothing
+}

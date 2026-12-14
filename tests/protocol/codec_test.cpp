@@ -2571,6 +2571,33 @@ TEST_CASE("flag reset: type 135, progress channel, both ways, the same entries a
   CHECK(encode(FlagReset{0, {}}, out) == Error::bad_value);  // at least one entry
   const FlagEntry delta{FlagKey(0x1234u, std::uint16_t{0}), FlagKind::count_delta, 1};
   CHECK(encode(FlagReset{0, {delta}}, out) == Error::bad_value);  // totals only
+  // design-reset-fence-seq-0144 (protocol 27): the server's load number goes with it, after the player field.
+  m = FlagReset{1, {zero}, 0x01020304u};
+  out.clear();
+  REQUIRE(encode(m, out) == Error::none);
+  REQUIRE(decode(out, back) == Error::none);
+  CHECK(std::get<FlagReset>(back).load == 0x01020304u);
+  CHECK(back == m);
+}
+
+TEST_CASE("flag load: type 136, progress channel, both ways, room and load number") {
+  CHECK(static_cast<int>(MessageType::flag_load) == 136);
+  CHECK(kProtocolVersion == 27);
+  CHECK(channel_of(MessageType::flag_load) == kChannelProgress);
+  CHECK(allowed_on_channel(MessageType::flag_load, kChannelProgress));
+  CHECK_FALSE(allowed_on_channel(MessageType::flag_load, kChannelSession));
+  CHECK(may_send(Sender::client, MessageType::flag_load));
+  CHECK(may_send(Sender::server, MessageType::flag_load));
+  CHECK(type_name(static_cast<std::uint16_t>(MessageType::flag_load)) == "FLAG_LOAD");
+  const Message m = FlagLoad{0xdeadbeefu, 42};
+  std::vector<std::uint8_t> out;
+  REQUIRE(encode(m, out) == Error::none);
+  Message back;
+  REQUIRE(decode(out, back) == Error::none);
+  CHECK(back == m);
+  CHECK(type_of(back) == MessageType::flag_load);
+  out.pop_back();  // 8 bytes of body, no fewer
+  CHECK(decode(out, back) != Error::none);
 }
 
 TEST_CASE("save ask and save part: types 206 and 207, session channel, both ways, parts checked") {
@@ -4568,6 +4595,24 @@ TEST_CASE("heroes villains: types 580 to 584, session channel, who sends what, e
   CHECK(check_received(Message{SideSet{2, 1}}, Sender::server, kChannelSession) != Error::none);
   CHECK(encode(Message{SideSet{0, 1}}, out) == Error::bad_value);
   CHECK(encode(Message{SideSet{2, 3}}, out) == Error::bad_value);
+  // design-hv-setup-menu-0144 (protocol 27): HV_READY from a game, HV_PREFLIGHT from the server, HV_SETUP both ways.
+  CHECK(static_cast<int>(MessageType::hv_ready) == 586);
+  CHECK(static_cast<int>(MessageType::hv_preflight) == 587);
+  CHECK(static_cast<int>(MessageType::hv_setup) == 589);
+  CHECK(check_received(Message{HvReady{3, 0}}, Sender::client, kChannelSession) == Error::none);
+  CHECK(check_received(Message{HvReady{3, 0}}, Sender::server, kChannelSession) != Error::none);
+  CHECK(check_received(Message{HvPreflight{}}, Sender::server, kChannelSession) == Error::none);
+  CHECK(check_received(Message{HvPreflight{}}, Sender::client, kChannelSession) != Error::none);
+  CHECK(check_received(Message{HvSetup{}}, Sender::client, kChannelSession) == Error::none);
+  CHECK(check_received(Message{HvSetup{}}, Sender::server, kChannelSession) == Error::none);
+  CHECK(check_received(Message{HvSetup{}}, Sender::server, kChannelProgress) != Error::none);
+  CHECK(encode(Message{HvReady{4, 0}}, out) == Error::bad_value);
+  CHECK(encode(Message{HvPreflight{0x10, {}}}, out) == Error::bad_value);
+  CHECK(encode(Message{HvPreflight{0, {{1, 0x80}}}}, out) == Error::bad_value);
+  CHECK(encode(Message{HvPreflight{0, {{1, 0}, {1, 1}}}}, out) == Error::bad_value);  // a player twice
+  CHECK(encode(Message{HvSetup{static_cast<HvStage>(3), 0, 0, {}, {}}}, out) == Error::bad_value);
+  CHECK(encode(Message{HvSetup{HvStage::started, 0, 2, {}, {}}}, out) == Error::bad_value);
+  CHECK(type_name(589) == "HV_SETUP");
   const HvScore score{{{1, 2, 0}, {16, 0, 255}}};
   CHECK(check_received(Message{score}, Sender::server, kChannelSession) == Error::none);
   CHECK(check_received(Message{score}, Sender::client, kChannelSession) != Error::none);
