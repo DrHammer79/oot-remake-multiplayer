@@ -11,6 +11,20 @@ foreach(source IN LISTS coop_test_sources)
   endif()
 endforeach()
 
+# One ctest test per doctest case (doctest_discover_tests) runs a CMake script after every relink of a test program
+# that lists every case (21 s of the 26 s step) and starts the program once per case. OFF (tools/dev/dev-build.ps1,
+# build-seconds bs-1): one ctest test per program, labelled doctest_program; tools/dev/run_tests.py runs those in
+# shards balanced by case time. CI keeps ON. Undo: -DCOOP_CTEST_DISCOVER=ON (dev-build: COOP_CTEST_DISCOVER=1).
+option(COOP_CTEST_DISCOVER "One ctest test per doctest case (OFF: one per program, label doctest_program)" ON)
+function(coop_add_doctests target)
+  if(COOP_CTEST_DISCOVER)
+    doctest_discover_tests(${target})
+  else()
+    add_test(NAME ${target} COMMAND ${target} WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+    set_tests_properties(${target} PROPERTIES LABELS doctest_program)
+  endif()
+endfunction()
+
 add_executable(coop_tests
   main.cpp
   smoke_test.cpp
@@ -407,7 +421,7 @@ endif()
 target_link_libraries(coop_tests PRIVATE coop coop_presence coop_host coop_overlay coop_voice monocypher doctest::doctest coop_warnings)
 # The session tests run the real server in process.
 target_link_libraries(coop_tests PRIVATE coop_server_lib)
-doctest_discover_tests(coop_tests)
+coop_add_doctests(coop_tests)
 
 add_subdirectory(server)
 
