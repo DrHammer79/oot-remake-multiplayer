@@ -1295,6 +1295,7 @@ struct FrameSide {
     std::map<std::uint64_t, fc::Hold> holds;
     std::map<std::uint8_t, bool> foe_said;
     cg::Sender grab_sender;  // design-form-grab phase 2: GRAB_STATE of the holds on our Link
+    std::string grab_gear;   // phase 3 (NG4): our shield and tunic when the hold began ("" none)
     std::uint64_t session_since_ms = 0;  // swap effect: when this session began here (0: no session)
     bool HasFoe() const {
         return std::any_of(shown_targets.begin(), shown_targets.end(), [](const auto& e) { return e.second.foe; });
@@ -1350,6 +1351,25 @@ void GrabFrame(Shared& s, FrameSide& f, coop::host::Session* session, std::uint6
                             std::to_string(m.seq) +
                             (m.On() ? std::string() : ", " + cg::Pairs::EndName(m.End())) + ")" +
                             (sent ? "" : " (not sent)"));
+        }
+    }
+    // Phase 3 (NG4's line): our shield and tunic at a hold's start and end (the sampler's last PLAYER_EQUIP): a Like
+    // Like's swallow takes nothing (its Foe's attack entry 0 has no theft attributes); "CHANGED" = NG4 fails.
+    for (const proto::GrabState& m : out) {
+        std::string gear = "shield ? tunic ?";
+        if (const auto& e = session->sampler().last_equipment()) {
+            gear = "shield " + e->shield.value_or("-") + ", tunic " + e->armor.value_or("-");
+        }
+        if (m.On()) {
+            if (was && was->holder == m.holder && was->epoch == m.epoch) {
+                continue;  // (a 500 ms repeat)
+            }
+            f.grab_gear = gear;
+            lines.push_back("grab: our equipment before the hold: " + gear);
+        } else if (!f.grab_gear.empty()) {
+            lines.push_back("grab: our equipment after the hold: " + gear +
+                            (gear == f.grab_gear ? " (same)" : " (CHANGED from " + f.grab_gear + ")"));
+            f.grab_gear.clear();
         }
     }
     for (const auto& l : lines) {
