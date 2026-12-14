@@ -1519,6 +1519,8 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, coo
     FrameSide& f = TheFrameSide();
     if (session == nullptr) {
         f.session_since_ms = 0;  // (swap effect: the next session's first kQuietJoinMs are quiet)
+        TheGrabHolder().lock.store(false, std::memory_order_release);  // (design-form-grab P2: no session, no pair)
+        TheGrabHolder().victims.store(0, std::memory_order_release);
     }
     // A3m 1c: with no session a Foe copy our Link rides is still held (below); nothing else is shown.
     if (!SwitchOnNow() || main_base == 0 || (session == nullptr && f.holds.empty() && !f.HasFoe())) {
