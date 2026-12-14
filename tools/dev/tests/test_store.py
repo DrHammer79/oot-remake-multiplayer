@@ -83,6 +83,13 @@ class Store(unittest.TestCase):
         git(self.repo, "commit", "-q", "-m", msg)
         return git(self.repo, "rev-parse", "HEAD")
 
+    def commit_tool(self):
+        """A commit whose own squadala_builder.py is the stand-in (it is a key input, so a new train)."""
+        self.write("tools/release/squadala_builder.py", STUB)
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "--allow-empty", "-m", "relist tool")
+        return git(self.repo, "rev-parse", "HEAD")
+
     def make_set(self, version, train="", head=None):
         d = tempfile.mkdtemp(dir=self.t, prefix="set-")
         plats = {}
@@ -134,15 +141,17 @@ class Store(unittest.TestCase):
         self.assertFalse(os.path.isdir(os.path.join(self.root, "builders", store.key(self.repo, self.c1), "0.14.4")))
 
     def test_other_version_without_train_is_a_miss(self):
-        self.main("put", "builders", "--dir", self.make_set("0.14.3"), "--repo", self.repo)
-        self.write("tools/release/squadala_builder.py", STUB)
-        self.assertIsNone(store.get_builders(self.root, self.repo, self.c1, "0.14.4"))
+        r = self.commit_tool()
+        self.main("put", "builders", "--dir", self.make_set("0.14.3", head=r), "--repo", self.repo)
+        self.assertIsNone(store.get_builders(self.root, self.repo, r, "0.14.4"))
 
     def test_other_version_with_train_is_relisted_and_stored(self):
         self.main("put", "builders", "--dir", self.make_set("0.14.3", train="a" * 64), "--repo", self.repo)
         self.assertIsNone(store.get_builders(self.root, self.repo, self.c1, "0.14.4"))   # no relist tool: a miss
-        self.write("tools/release/squadala_builder.py", STUB)
-        got = store.get_builders(self.root, self.repo, self.c1, "0.14.4")
+        r = self.commit_tool()
+        self.main("put", "builders", "--dir", self.make_set("0.14.3", train="a" * 64, head=r), "--repo", self.repo)
+        os.remove(os.path.join(self.repo, "tools", "release", "squadala_builder.py"))   # r's own tool is used
+        got = store.get_builders(self.root, self.repo, r, "0.14.4")
         self.assertTrue(got and got.endswith("0.14.4"))
         m = store.check_set(got)
         self.assertEqual(m["version"], "0.14.4")
