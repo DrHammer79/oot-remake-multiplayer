@@ -384,6 +384,7 @@ void RunFrame(State& s, std::uint64_t now) {
     if (g_run.Owner() && g_run.State() == RS::waves) {
         const auto clock = g_run.Now(now);
         if (const std::uint16_t w = CoopRogueDirector::WaveAt(clock.elapsed_ms); w > clock.wave) g_run.SetWave(w);
+        // (merge with build-rogue-levelup-p1: also CoopRogueModule::AddXp(k.xp) here, its pool entry, once per kill)
         for (const CoopRogueDirector::Kill& k : CoopRogueDirector::TakeKills()) g_run.AddKill(k.xp);
     }
     const auto r = g_run.Now(now);

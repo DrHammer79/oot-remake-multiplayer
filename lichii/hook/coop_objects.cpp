@@ -7711,7 +7711,9 @@ private:
         if (walk.link) {
             players.push_back(*walk.link);  // (P0: our own Link; P1 adds the others')
         }
-        const std::vector<CoopRogueSpawn::Marker> candidates = rogue_spots_.Candidates();
+        // P1: in a run the arena's floor markers first, then the learned points (design appendix C).
+        const std::vector<CoopRogueSpawn::Marker> candidates = rogue_spots_.Candidates(
+            rogue_run_.Running() ? CoopRogueSpawn::ArenaSpots(scene) : std::span<const CoopRogueSpawn::Marker>{});
         rogue_.Pulse(now, candidates, players, walk.enemies);
         for (const std::string& line : rogue_.Says(now, rogue_frames_)) {
             LOG_INFO(Core, "coop: {}", line);
@@ -7763,8 +7765,10 @@ private:
         const CoopRogueDirector::Caps caps = CoopRogueDirector::CapsFor(session);
         if (!rogue_run_.Running()) {
             rogue_run_.Start(run.run_id, run.seed, run.players);
-            LOG_INFO(Core, "coop: rogue: run {} waves in {}: director on ({} players, caps awake {} own {} total {}{})",
+            LOG_INFO(Core, "coop: rogue: run {} waves in {}: director on ({} players, caps awake {} own {} total {}, "
+                           "arena table {} markers + learned points{})",
                      run.run_id, scene, run.players, caps.awake, caps.own, caps.total,
+                     CoopRogueSpawn::ArenaSpots(scene).size(),
                      session ? "; guess: own cap = 200 / 25 samples a second per enemy, N6 not measured" : "");
         }
         // (Solo: every live one is ours and awake. A session: the same count stands for all three until F2 reads
