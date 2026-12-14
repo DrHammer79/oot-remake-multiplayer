@@ -366,7 +366,10 @@ public:
     };
 
     // The command: refused (a line, nothing to send) or asked (`ask` set).
-    Actions Start(std::uint8_t number, std::string name, const Local& local, std::uint64_t now_us);
+    // same_scene_only (design-unstuck-row-0143 phase 2, the fall loop's Beside): an answer from another scene ends the
+    // trip with no scene change (nothing loads; the asker takes its own fallback).
+    Actions Start(std::uint8_t number, std::string name, const Local& local, std::uint64_t now_us,
+                  bool same_scene_only = false);
     // That player's answers. Answers from another player than ours are dropped.
     // their_age: the partner's age (their samples), for a scene of both ages.
     Actions Accepted(std::uint8_t number, const coop::protocol::JoinTarget& target, const Local& local,
@@ -392,6 +395,7 @@ private:
     std::uint64_t since_us_ = 0;  // travelling: since the first ask
     std::uint64_t asked_us_ = 0;  // travelling: the last ask
     bool map_event_ = false;      // the game's map change event carries the trip (else a talk or sign)
+    bool same_only_ = false;      // this trip: an answer from another scene ends it (Start's same_scene_only)
     std::uint64_t event_us_ = 0;  // travelling: the last map change event asked
     int event_asks_ = 0;          // travelling: map change events asked in this trip
     bool menu_up_ = false;        // travelling: a game menu was in front at the last tick
@@ -508,8 +512,9 @@ private:
     std::optional<std::string> scene_;
 };
 
-// Our Link's void-outs (the game's PreAbyss, verb 156): rising edges counted per scene over kWindowUs. Phase 1 only
-// logs the count (design N2); a scene change empties it.
+// Our Link's void-outs (the game's PreAbyss, verb 156): rising edges counted per scene over kWindowUs; a scene change
+// empties it. Phase 2: the kFalls-th edge within the window makes it due, and it stays due kWindowUs from then (the
+// game's own respawn runs first; a hold-off keeps it that long), until Clear (a placing done, or given up).
 class FallLoop {
 public:
     static constexpr std::int32_t kPreAbyss = 156;
@@ -518,13 +523,56 @@ public:
     // A rising edge of PreAbyss this frame: the falls in the window, this one included; nothing otherwise.
     std::optional<int> Add(std::optional<std::int32_t> main_verb, const std::optional<std::string>& scene,
                            std::uint64_t now_us);
-    bool Due() const { return static_cast<int>(times_.size()) >= kFalls; }
-    void Clear() { times_.clear(); }
+    bool Due() const { return due_us_ != 0; }
+    void Clear() { times_.clear(), due_us_ = 0; }
 
 private:
     bool in_fall_ = false;
+    std::uint64_t due_us_ = 0;  // when it became due; 0 not due
     std::string scene_;
     std::vector<std::uint64_t> times_;
+};
+
+// design-unstuck-row-0143 phase 2: the fall loop's act. Another player standing in our scene (the place stream) is
+// asked first (Beside, same scene only); no partner, a refusal, an answer from another scene or none in kAnswerUs:
+// PlanUnstuck's target (8a-8d), the cooldown ignored. The hook carries out the steps (coop_teleport_game.cpp).
+struct FallOther {
+    std::uint8_t number = 0;
+    std::string name;
+    std::optional<std::string> scene;  // nothing: not known, or loading
+    std::optional<Vec> place;          // their shown place
+};
+// The nearest other player in our scene (coop::protocol::same_place) with a known place; nothing when none.
+std::optional<FallOther> NearestPartner(const Local& local, std::span<const FallOther> others, std::uint8_t self);
+// The fall loop waits (nothing said) while one of these holds: 1 loading, 2 event, 3 round or PvP hit, 4 down,
+// 5 carried / carrying, 7 not on the ground (the game's own respawn not ended yet). The cooldown (6) is ignored.
+bool FallHeld(const UnstuckIn& in);
+// The chat line of the fall loop's placing at a target.
+std::string FallDoneLine(const UnstuckPlan& plan);
+
+class FallRescue {
+public:
+    static constexpr std::uint64_t kAnswerUs = 10'000'000;
+    enum class Kind : std::uint8_t {
+        none,       // not due, or held off, or waiting for the answer
+        ask,        // ask `partner` (Beside, Asker::unstuck, same scene only)
+        beside,     // the partner's answer moved us: done
+        to_target,  // PlanUnstuck's target now (no partner, refused, another scene, no answer in time)
+    };
+    struct Step {
+        Kind kind = Kind::none;
+        std::optional<FallOther> partner;  // ask, beside: who
+    };
+    // due: FallLoop::Due; held: FallHeld; partner: NearestPartner now; moved: TakeRespawnMove(Asker::unstuck).
+    Step Tick(bool due, bool held, const std::optional<FallOther>& partner, std::optional<bool> moved,
+              std::uint64_t now_us);
+    bool Asking() const { return asking_; }
+    void Drop() { asking_ = false; }
+
+private:
+    bool asking_ = false;
+    std::uint64_t asked_us_ = 0;
+    FallOther asked_;
 };
 
 } // namespace CoopTeleport
