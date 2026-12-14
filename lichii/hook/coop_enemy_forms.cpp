@@ -575,6 +575,8 @@ bool Driver::VariantSwitch(std::int32_t verb, std::string_view variant) const {
 
 std::optional<Move> Driver::Step(const Pad& pad, std::uint64_t frame, std::optional<Slot> slot) {
     step_frame_ = frame;
+    slot_now_ = slot ? slot->verb : 0;  // (fix-torch-slug-glide-stuck-0144 F1: Play::over at the answer)
+    left_reaction_.reset();
     drive_ = {};  // (owner8 form control P1: every return before the locomotion / rest branch is "busy": no call)
     carry_asked_ = false;
     if (!retry_) {
@@ -612,7 +614,10 @@ std::optional<Move> Driver::Step(const Pad& pad, std::uint64_t frame, std::optio
     }
     // design-forms-pvp-hit P2: a PvP hit on our form: its small-hit reaction cuts what plays (as a hit enemy's does),
     // with no place, for kHitFrames; not under the ground (sunk) and never again once the game refused it.
-    if (pad.hit && !sunk_ && !hit_refused_) {
+    // fix-torch-slug-glide-stuck-0144 F3: the victim guarded our form's swing: its Repelled, the same way (own refusal).
+    const bool hit_ask = pad.hit && !hit_refused_;
+    const bool repel_ask = !hit_ask && pad.repel && !repel_refused_;
+    if ((hit_ask || repel_ask) && !sunk_) {
         if (playing_) {
             ended_ = Ended{playing_->verb,      playing_->variant,    frame - playing_->from, playing_->seen,
                            EndBy::hit,          playing_->command,    playing_->last_frame,   !playing_->read,
@@ -627,7 +632,7 @@ std::optional<Move> Driver::Step(const Pad& pad, std::uint64_t frame, std::optio
         aim_yaw_.reset();
         aim_by_ = AimBy::none;
         Move m;
-        m.verb = verb::kInterruptSmallHit;
+        m.verb = hit_ask ? verb::kInterruptSmallHit : verb::kInterruptRepelled;
         m.start_over = last_ability_ == m.verb;
         asked_ = m;
         asked_frames_ = kHitFrames;
@@ -662,6 +667,22 @@ std::optional<Move> Driver::Step(const Pad& pad, std::uint64_t frame, std::optio
             now.seen = true;
         }
         const std::uint64_t frames = frame - now.from;
+        // fix-torch-slug-glide-stuck-0144 F1: the game put a reaction in the slot over the move (a Repelled, a real
+        // enemy's hit, a freeze): the move is over, never asked again over it (the carry-on below re-asked it every
+        // frame: 112 over 146 over 112, 42 times). Our own reaction (its verb is the slot's) and Land / Fall (a jump
+        // move meets them by design: not Slot::reaction) play on; a reaction already there at the ask counts only once
+        // the move's own verb was seen. A press is kept as today.
+        if (slot && slot->reaction && slot->verb != now.verb && (now.seen || slot->verb != now.over)) {
+            ended_ = Ended{now.verb,    now.variant,       frames,            now.seen,       EndBy::world,
+                           now.command, now.last_frame,    !now.read,         now.done_last,  now.first_not_done,
+                           now.clips,   now.asks,          now.carry_refused, HeldBound(now), now.stepped};
+            playing_.reset();
+            loco_ = 0;  // (the want is asked again once the reaction is left)
+            if (press) {
+                kept_ = Kept{*press, frame, dir};
+            }
+            return std::nullopt;
+        }
         const auto by = AnimEnd(now, pad, frames);
         if (now.change) {
             clip_change_ = std::move(now.change);
@@ -694,11 +715,17 @@ std::optional<Move> Driver::Step(const Pad& pad, std::uint64_t frame, std::optio
     }
     // A move the game plays on the form (a hit, Fall, Land) plays whole: nothing asked (no Wait either) until it leaves.
     // (An InterruptDrown its kind cannot play never reaches the slot: CoopEnemyFormsGame::LeftToGame.)
+    // fix-torch-slug-glide-stuck-0144 F2: ... or until it finished (Pad::world_done; never InterruptDie): the form has
+    // no AI to ask a next move, so a finished reaction stayed in the slot for good (the body kept its last speed, the
+    // stick dead). It is left as after any ended move: the kept press, the stick's walk, Rest's Wait.
     if (slot && slot->world) {
-        if (press) {
-            kept_ = Kept{*press, frame, dir};
+        if (!pad.world_done || !slot->reaction || slot->verb == verb::kInterruptDie) {  // (Land / Fall: never left)
+            if (press) {
+                kept_ = Kept{*press, frame, dir};
+            }
+            return std::nullopt;
         }
-        return std::nullopt;
+        left_reaction_ = slot->verb;
     }
     Dir press_dir = dir;
     if (!press && after_) {
@@ -846,7 +873,8 @@ void Driver::Answer(bool taken, std::uint64_t frame) {
         play.variant = asked_->variant;
         play.from = frame;
         play.frames = asked_frames_;
-        play.hit = v == verb::kInterruptSmallHit;  // (kHitFrames by its count)
+        play.hit = v == verb::kInterruptSmallHit || v == verb::kInterruptRepelled;  // (kHitFrames by its count)
+        play.over = slot_now_;
         play.carry = *asked_;  // design-forms-487 R1 (1): re-asked each frame while it plays
         play.asks = 1;
         playing_ = play;
@@ -866,6 +894,9 @@ void Driver::Refused(bool lasting) {
     }
     if (asked_ && asked_frames_ != 0 && asked_->verb == verb::kInterruptSmallHit) {
         hit_refused_ = true;  // design-forms-pvp-hit P2: the kind's action root lacks it
+    }
+    if (lasting && asked_ && asked_frames_ != 0 && asked_->verb == verb::kInterruptRepelled && !asked_button_) {
+        repel_refused_ = true;  // fix-torch-slug-glide-stuck-0144 F3: the kind's action root lacks it
     }
     if (lasting && asked_ && asked_frames_ != 0 && asked_button_ &&
         !(asked_button_ == Button::jump && kind_->Hides())) {

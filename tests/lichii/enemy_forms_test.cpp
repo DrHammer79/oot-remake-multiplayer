@@ -1971,6 +1971,192 @@ TEST_CASE("forms pvp hit P2: a hit on our form asks its small-hit reaction once,
     CHECK((!m || m->verb != verb::kInterruptSmallHit));
 }
 
+// fix-torch-slug-glide-stuck-0144 F1: a reaction the game put in the slot over an ability (a Repelled, a real enemy's
+// hit) ends it: never asked again over it (the carry-on re-asked 112 over 146 42 times); a press is kept for after.
+TEST_CASE("forms glide-stuck F1: a reaction in the slot ends the playing ability, nothing asked, the press kept") {
+    const Kind& k = Row("CoopForm_Wolfos");
+    Driver d(k);
+    Run(d, LinkPad(0.0f), 1, 5);
+    Pad attack = LinkPad(0.0f);
+    attack.attack = true;
+    auto m = d.Step(attack, 10, Slot{verb::kWait, false});
+    REQUIRE(m);
+    REQUIRE(m->verb == k.attack.verb);
+    d.Answer(true, 10);
+    for (std::uint64_t f = 11; f <= 14; ++f) {
+        m = d.Step(LinkPad(0.0f), f, Slot{k.attack.verb, false});
+        REQUIRE(m);
+        CHECK(d.AskedCarryOn());  // (carried on while it plays)
+        d.Answer(true, f);
+    }
+    // Land / Fall during the ability (a jump move meets them by design): carried on as today.
+    for (std::uint64_t f = 15; f <= 16; ++f) {
+        m = d.Step(LinkPad(0.0f), f, Slot{f == 15 ? 33 : 32, true, false});
+        REQUIRE(m);
+        CHECK(d.AskedCarryOn());
+        d.Answer(true, f);
+    }
+    CHECK(d.Playing());
+    // The game's Repelled in the slot, a press made the same frame: ended by the world, nothing asked.
+    attack.attack = true;
+    CHECK_FALSE(d.Step(attack, 17, Slot{verb::kInterruptRepelled, true, true}));
+    CHECK_FALSE(d.Playing());
+    const auto ended = d.TakeEnded();
+    REQUIRE(ended);
+    CHECK(ended->verb == k.attack.verb);
+    CHECK(ended->by == Driver::EndBy::world);
+    // The reaction plays on (not finished): nothing asked, no carry-on, no Wait.
+    for (std::uint64_t f = 18; f <= 40; ++f) {
+        CHECK_FALSE(d.Step(LinkPad(1.0f), f, Slot{verb::kInterruptRepelled, true, true}));
+    }
+    // The slot left it by itself: the kept press is too old (kPressKeepFrames); the stick's run is asked.
+    m = d.Step(LinkPad(1.0f), 41, Slot{verb::kWait, false});
+    REQUIRE(m);
+    CHECK(m->verb == verb::kRun);
+}
+
+TEST_CASE("forms glide-stuck F1: our own small hit and a reaction there at the ask do not end the move") {
+    const Kind& k = Row("CoopForm_Wolfos");
+    Driver d(k);
+    Run(d, LinkPad(0.0f), 1, 5);
+    Pad hit = LinkPad(0.0f);
+    hit.hit = true;
+    auto m = d.Step(hit, 10, Slot{verb::kWait, false});
+    REQUIRE(m);
+    REQUIRE(m->verb == verb::kInterruptSmallHit);
+    d.Answer(true, 10);
+    for (std::uint64_t f = 11; f < 10 + Driver::kHitFrames; ++f) {
+        CHECK_FALSE(d.Step(LinkPad(0.0f), f, Slot{verb::kInterruptSmallHit, true, true}));
+        CHECK(d.Playing());
+    }
+    // An attack asked while a finished Repelled still holds the slot (F2): the 146 there at its ask does not end it.
+    Driver e(k);
+    Run(e, LinkPad(0.0f), 1, 5);
+    Pad attack = LinkPad(0.0f);
+    attack.attack = true;
+    attack.world_done = true;
+    m = e.Step(attack, 10, Slot{verb::kInterruptRepelled, true, true});
+    REQUIRE(m);
+    REQUIRE(m->verb == k.attack.verb);
+    REQUIRE(e.LeftReaction() == std::optional<std::int32_t>(verb::kInterruptRepelled));
+    e.Answer(true, 10);
+    m = e.Step(LinkPad(0.0f), 11, Slot{verb::kInterruptRepelled, true, true});
+    CHECK(e.Playing());
+    CHECK((m && e.AskedCarryOn()));
+    e.Answer(true, 11);
+    m = e.Step(LinkPad(0.0f), 12, Slot{k.attack.verb, false});
+    CHECK(e.Playing());
+    e.Answer(true, 12);
+    // Once its verb was seen, the same reaction again is a new one: ended.
+    CHECK_FALSE(e.Step(LinkPad(0.0f), 13, Slot{verb::kInterruptRepelled, true, true}));
+    CHECK_FALSE(e.Playing());
+    const auto ended = e.TakeEnded();
+    REQUIRE(ended);
+    CHECK(ended->by == Driver::EndBy::world);
+}
+
+// fix-torch-slug-glide-stuck-0144 F2: a FINISHED reaction still in the slot (Pad::world_done) is left as after any
+// ended move: Wait at rest (its slow-down: no glide), the stick's walk, a kept press; never after InterruptDie; not
+// finished: nothing (today's rule).
+TEST_CASE("forms glide-stuck F2: a finished reaction in the slot is left: Wait at rest, the walk, the press, never Die") {
+    const Kind& k = Row("CoopForm_Wolfos");
+    Driver d(k);
+    Run(d, LinkPad(0.0f), 1, 5);
+    const Slot repelled{verb::kInterruptRepelled, true, true};
+    CHECK_FALSE(d.Step(LinkPad(0.0f), 6, repelled));
+    CHECK_FALSE(d.LeftReaction());
+    Pad done = LinkPad(0.0f);
+    done.world_done = true;
+    auto m = d.Step(done, 7, repelled);
+    REQUIRE(m);
+    CHECK(m->verb == verb::kWait);
+    CHECK(d.LeftReaction() == std::optional<std::int32_t>(verb::kInterruptRepelled));
+    d.Answer(true, 7);
+    Pad walk = LinkPad(0.5f);
+    walk.world_done = true;
+    m = d.Step(walk, 8, repelled);
+    REQUIRE(m);
+    CHECK(m->verb == k.walk);
+    d.Answer(true, 8);
+    // A press kept while the reaction played is asked once it finished.
+    Driver e(k);
+    Run(e, LinkPad(0.0f), 1, 5);
+    Pad attack = LinkPad(0.0f);
+    attack.attack = true;
+    CHECK_FALSE(e.Step(attack, 6, repelled));
+    m = e.Step(done, 8, repelled);
+    REQUIRE(m);
+    CHECK(m->verb == k.attack.verb);
+    // InterruptDie (even "finished") and Fall: never left.
+    Driver f(k);
+    Run(f, LinkPad(0.0f), 1, 5);
+    CHECK_FALSE(f.Step(done, 6, Slot{verb::kInterruptDie, true, true}));
+    CHECK_FALSE(f.LeftReaction());
+    Pad fall = LinkPad(0.5f);
+    fall.world_done = true;  // (review: Land / Fall are never left, even with a finished word)
+    CHECK_FALSE(f.Step(fall, 7, Slot{33, true, false}));
+    CHECK_FALSE(f.LeftReaction());
+    CHECK_FALSE(f.Step(fall, 8, Slot{32, true, false}));
+    CHECK_FALSE(f.LeftReaction());
+}
+
+// fix-torch-slug-glide-stuck-0144 F3: the victim's guard asks the Repelled once (Pad::repel), as Pad::hit asks the
+// small hit: it cuts what plays, plays kHitFrames, then the want; refused for good: never asked again.
+TEST_CASE("forms glide-stuck F3: AskRepelled asks the Repelled once, then the want, never once refused") {
+    const Kind& k = Row("CoopForm_Wolfos");
+    Driver d(k);
+    Run(d, LinkPad(0.0f), 1, 5);
+    Pad attack = LinkPad(0.0f);
+    attack.attack = true;
+    REQUIRE(d.Step(attack, 10, Slot{verb::kWait, false})->verb == k.attack.verb);
+    d.Answer(true, 10);
+    Pad repel = LinkPad(0.0f);
+    repel.repel = true;
+    auto m = d.Step(repel, 12, Slot{k.attack.verb, false});
+    REQUIRE(m);
+    CHECK(m->verb == verb::kInterruptRepelled);
+    CHECK_FALSE(m->place);
+    const auto ended = d.TakeEnded();
+    REQUIRE(ended);
+    CHECK(ended->by == Driver::EndBy::hit);
+    d.Answer(true, 12);
+    for (std::uint64_t f = 13; f < 12 + Driver::kHitFrames; ++f) {
+        CHECK_FALSE(d.Step(LinkPad(1.0f), f, Slot{verb::kInterruptRepelled, true, true}));  // (ours: no F1 end)
+    }
+    // Its count ends it with the game's Repelled finished in the slot (F2): the want.
+    Pad after = LinkPad(1.0f);
+    after.world_done = true;
+    m = d.Step(after, 12 + Driver::kHitFrames, Slot{verb::kInterruptRepelled, true, true});
+    REQUIRE(m);
+    CHECK(m->verb == verb::kRun);
+    // A hit the same frame goes first.
+    Driver h(k);
+    Run(h, LinkPad(0.0f), 1, 5);
+    Pad both = LinkPad(0.0f);
+    both.hit = true;
+    both.repel = true;
+    CHECK(h.Step(both, 6, Slot{verb::kWait, false})->verb == verb::kInterruptSmallHit);
+    // Refused by the kind's root: never again.
+    Driver e(k);
+    Run(e, LinkPad(0.0f), 1, 5);
+    REQUIRE(e.Step(repel, 6, Slot{verb::kWait, false})->verb == verb::kInterruptRepelled);
+    e.Refused();
+    CHECK(e.RepelRefused());
+    m = e.Step(repel, 7, Slot{verb::kWait, false});
+    CHECK((!m || m->verb != verb::kInterruptRepelled));
+}
+
+TEST_CASE("forms glide-stuck: a reaction is every Interrupt verb, never Land / Fall") {
+    using CoopEnemyFormsGame::ReactionVerb;
+    for (const auto v : CoopEnemyFormsGame::kInterruptVerbs) {
+        CHECK(ReactionVerb(v));
+    }
+    CHECK_FALSE(ReactionVerb(32));
+    CHECK_FALSE(ReactionVerb(33));
+    CHECK_FALSE(ReactionVerb(verb::kWait));
+    CHECK_FALSE(ReactionVerb(verb::kBasicAttack));
+}
+
 TEST_CASE("form move P1: a refused move is never asked every frame") {
     Driver e(Row("CoopForm_Wolfos"));
     Pad q = LinkPad(0.0f);
