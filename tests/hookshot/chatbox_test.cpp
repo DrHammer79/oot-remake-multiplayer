@@ -250,6 +250,54 @@ TEST_CASE("chat box P3: Tab types nothing, the typing mark only to All, T opens 
     CHECK(b.scroll() == 0);
 }
 
+TEST_CASE("chat box fix-chat-scroll-0144: PageUp / PageDown a page, the wheel 3 rows a notch, the write-back") {
+    Box b;
+    b.SetChannels(true);
+    REQUIRE(b.Key(kKeyOpen, false));
+    b.Char('t');
+    CHECK(b.Key(CoopChatBox::kKeyPageUp, false));
+    CHECK(b.scroll() == CoopChatBox::kScrollPage);
+    b.Key(CoopChatBox::kKeyPageUp, true);   // (again on each repeat while held)
+    CHECK(b.scroll() == 14);
+    b.Key(CoopChatBox::kKeyPageDown, false);
+    CHECK(b.scroll() == 7);
+    b.Key(CoopChatBox::kKeyPageDown, false);
+    b.Key(CoopChatBox::kKeyPageDown, true);
+    CHECK(b.scroll() == 0);   // (never below the newest)
+    CHECK(b.text().empty());  // (types nothing)
+    CHECK(b.Wheel(1));
+    CHECK(b.scroll() == 3);
+    CHECK(b.Wheel(2));
+    CHECK(b.scroll() == 9);
+    CHECK(b.Wheel(-1));
+    CHECK(b.scroll() == 6);
+    CHECK(b.Wheel(-5));
+    CHECK(b.scroll() == 0);
+    // The write-back: only when the place is still the one the glue read.
+    b.Wheel(4);   // 12
+    b.HoldScroll(12, 4);
+    CHECK(b.scroll() == 4);
+    b.HoldScroll(12, 0);   // (a key since: its step kept)
+    CHECK(b.scroll() == 4);
+    b.Key(kKeyEscape, false);
+    CHECK_FALSE(b.open());
+    CHECK_FALSE(b.Wheel(1));   // (closed: not taken, the host's wheel)
+    b.HoldScroll(4, 0);
+    CHECK(b.scroll() == 4);   // (closed: untouched; the next open starts at 0)
+}
+
+TEST_CASE("chat box fix-chat-scroll-0144: the log off (Solo, 0.14.2's box): Page keys and the wheel change nothing") {
+    Box b;
+    REQUIRE(b.Key(kKeyOpen, false));
+    b.Char('t');
+    CHECK(b.Key(CoopChatBox::kKeyPageUp, false));   // (taken, as every key while the box is open)
+    CHECK(b.scroll() == 0);
+    CHECK_FALSE(b.Wheel(1));
+    CHECK(b.scroll() == 0);
+    CHECK(b.text().empty());
+    CHECK_FALSE(Box().Wheel(1));   // (closed)
+}
+
 TEST_CASE("chat box P3: a refused private line keeps the box, its recipient and its text") {
     Box b;
     b.SetChannels(true);

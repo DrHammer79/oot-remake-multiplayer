@@ -291,8 +291,8 @@ Longshot: the **Lobby** tab of the − menu, right after **Multiplayer**. Multip
   name in the player's colour and the words in the game's own; each line stays 10 seconds, then fades. Up to five
   lines show; a long one wraps to three. Menus, loads, cutscenes and talk hide them for a moment (nothing is lost).
 - **Typing.** **T** opens the chat there: the last lines over a soft panel and a line to type on (`All: hello`).
-  **Tab** picks who it goes to: everyone, then each other player in turn (`To Saria: hello`). **Up** and **Down**
-  scroll back through the session's chat. Enter sends, Esc closes. **H** shows the panel without a typing line for
+  **Tab** picks who it goes to: everyone, then each other player in turn (`To Saria: hello`). **Up** / **Down** (a row),
+  **PageUp** / **PageDown** (a page) and the mouse wheel scroll back through the session's chat. Enter sends, Esc closes. **H** shows the panel without a typing line for
   a few seconds while you keep playing (it takes no key from the game).
 - **Private lines.** `/w <player> <text>` (a number or the start of a name) sends to one player only; `/r <text>`
   answers the last one who wrote to you. A private line to you comes in the game's talk window with the sender's
