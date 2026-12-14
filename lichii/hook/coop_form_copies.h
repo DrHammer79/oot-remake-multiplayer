@@ -21,6 +21,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -157,6 +158,15 @@ bool SentReaction(std::int32_t verb);
 // The game's world-verb asks of our form as OnRequest counts them: (count << 32) | the newest asked verb.
 inline constexpr std::uint64_t PackAsk(std::uint32_t count, std::int32_t verb) {
     return (std::uint64_t{count} << 32) | static_cast<std::uint32_t>(verb);
+}
+// One more ask of verb in word (PackAsk): count + 1 and verb the newest, in one compare-exchange, so two asks at the
+// same moment from two game threads each add their 1 (a load then a store lost one: design-thread-audit-part2 F1).
+// No lock, no wait.
+inline void CountAsk(std::atomic<std::uint64_t>& word, std::int32_t verb) noexcept {
+    std::uint64_t before = word.load(std::memory_order_relaxed);
+    while (!word.compare_exchange_weak(before, PackAsk(static_cast<std::uint32_t>(before >> 32) + 1, verb),
+                                       std::memory_order_acq_rel, std::memory_order_relaxed)) {
+    }
 }
 // Once a frame the form's main slot is read (its verb: slot), after it the asks so far (asks, PackAsk: the game's
 // ask runs our OnRequest before it stores the slot, so the ask that put a verb there is already counted). left:
