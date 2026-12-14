@@ -5,12 +5,16 @@
 #include "coop/protocol/race.hpp"
 #include "coop/protocol/heroes_villains.hpp"
 #include "coop/protocol/scene_place.hpp"
+#include "coop/protocol/difficulty.hpp"
+#include "coop/protocol/join_password.hpp"
+#include "coop/protocol/traffic_crypto.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <limits>
 #include <set>
+#include <span>
 #include <utility>
 
 namespace coop::server {

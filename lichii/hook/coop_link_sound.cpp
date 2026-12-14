@@ -13,7 +13,7 @@
 #include <tuple>
 #include <utility>
 
-#include "coop/protocol/messages.hpp"
+#include "coop/protocol/messages/player.hpp"
 #include "coop_navi_state.h"  // fix-owner6-nayru: FindIndex, the xlink chain
 #include "coop_ocarina_sound.h"  // design-ocarina-songs-heard: the songs' catch
 #include "coop_puppet.h"

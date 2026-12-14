@@ -112,6 +112,7 @@
 #include "coop/net/path_mark.hpp"
 #include "coop/net/traffic.hpp"
 #include "coop/protocol/messages.hpp"
+#include "coop/protocol/traffic_crypto.hpp"
 
 struct _ENetHost;
 struct _ENetPeer;

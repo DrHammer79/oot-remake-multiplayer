@@ -1,10 +1,12 @@
 #include "coop/protocol/codec.hpp"
+#include "coop/protocol/difficulty.hpp"
 
 #include <algorithm>
 #include <bit>
 #include <cmath>
 #include <iterator>
 #include <limits>
+#include <span>
 #include <string>
 #include <type_traits>
 #include <utility>

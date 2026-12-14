@@ -11,7 +11,7 @@
 #include "coop/host/as_vars.hpp"
 #include "coop/host/event_owner.hpp"
 #include "coop/host/game_memory.hpp"
-#include "coop/protocol/messages.hpp"
+#include "coop/protocol/messages/player.hpp"
 
 namespace coop::host {
 

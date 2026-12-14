@@ -34,7 +34,8 @@
 #include <string>
 #include <string_view>
 
-#include "coop/protocol/messages.hpp"
+#include "coop/protocol/messages/player.hpp"
+#include "coop/protocol/messages/modes.hpp"
 #include "coop/protocol/scene_place.hpp"
 #include "coop_hit_taken.h"  // CopyHitWatch: StepLook, MovesSince
 #include "coop_pvp.h"

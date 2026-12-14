@@ -10,7 +10,7 @@
 #include <vector>
 
 #include "coop/protocol/heroes_villains.hpp"
-#include "coop/protocol/messages.hpp"
+#include "coop/protocol/messages/session.hpp"
 
 namespace CoopHvMode {
 

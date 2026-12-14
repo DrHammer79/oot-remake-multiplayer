@@ -16,7 +16,7 @@
 
 #include "coop/host/outgoing.hpp"
 #include "coop/host/player_reader.hpp"
-#include "coop/protocol/messages.hpp"
+#include "coop/protocol/messages/player.hpp"
 
 namespace coop::host {
 

@@ -30,20 +30,11 @@
 #include <string_view>
 #include <vector>
 
+#include "coop/protocol/key_bytes.hpp"
+
 namespace coop::protocol {
 
-inline constexpr std::size_t kKeyShareBytes = 32;
-using KeyShare = std::array<std::uint8_t, kKeyShareBytes>;
-
-// A player's own key (protocol 11, the Lobby): 16 random bytes a kit makes
-// once and keeps (player-key.txt beside coop.ini), so the host's mutes and
-// bans follow the player, not the name. It goes to the server sealed in
-// JOIN_PROOF (seal_player_key), never in the plain HELLO, so nobody on the
-// way (a relay) reads it, and the server never relays it.
-inline constexpr std::size_t kPlayerKeyBytes = 16;
-using PlayerKey = std::array<std::uint8_t, kPlayerKeyBytes>;
-inline constexpr std::size_t kSealedPlayerKeyBytes = kPlayerKeyBytes + 16;  // the key, then its tag
-using SealedPlayerKey = std::array<std::uint8_t, kSealedPlayerKeyBytes>;
+// KeyShare, PlayerKey and SealedPlayerKey are in key_bytes.hpp (the messages carry them).
 
 // Bytes a sealed packet has on top of its message: counter and tag.
 inline constexpr std::size_t kSealCounterBytes = 8;

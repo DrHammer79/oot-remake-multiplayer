@@ -27,7 +27,7 @@
 
 #include <map>
 
-#include "coop/protocol/messages.hpp"
+#include "coop/protocol/messages/modes.hpp"
 #include "coop_boss_native.h"
 #include "coop_form_copies.h"
 #include "coop_pose.h"

@@ -53,7 +53,7 @@
 #include <variant>
 #include <vector>
 
-#include "coop/protocol/messages.hpp"
+#include "coop/protocol/messages/objects.hpp"
 #include "coop_boss_mirror.h"
 #include "coop_caller_orders.h"
 #include "coop_puppet.h"

@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "coop/protocol/codec.hpp"
+#include "coop/protocol/difficulty.hpp"
 #include "samples.hpp"
 
 using namespace coop::protocol;

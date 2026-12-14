@@ -45,7 +45,7 @@
 #include "coop_menu_tint.h"
 #include "coop_puppet.h"
 #include "coop/protocol/join_password.hpp"
-#include "coop/protocol/messages.hpp"
+#include "coop/protocol/messages/session.hpp"
 #include "coop_lan.h"
 #include "coop_map_page.h"
 #include "coop_native_ui.h"   // ScreenLive: the strip calls into the pages' screen only while it is live

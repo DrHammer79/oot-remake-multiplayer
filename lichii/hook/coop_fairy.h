@@ -35,7 +35,7 @@
 #include <utility>
 #include <vector>
 
-#include "coop/protocol/messages.hpp"
+#include "coop/protocol/messages/player.hpp"
 #include "coop_puppet.h"
 #include "coop_caller_orders.h"
 #include "coop_navi_state.h"
