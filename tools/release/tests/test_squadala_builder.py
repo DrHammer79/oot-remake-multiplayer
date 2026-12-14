@@ -233,6 +233,110 @@ class Delta(unittest.TestCase):
         self.assertFalse(os.path.exists(out) or os.path.exists(out + ".part"), "nothing left of a wrong result")
 
 
+class Relist(unittest.TestCase):
+    """Row bs-6: a set built before from the same patch train, under this run's version, bytes unchanged."""
+    TRAIN = "c" * 64
+
+    def make(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        files, out = os.path.join(d, "files"), os.path.join(d, "out")
+        os.makedirs(files)
+        pin = {"tag": "v4.0.0", "commit": "b518d140c"}
+        plats = {}
+        for p in sb.PLATFORMS:
+            full = sb.full_name("0.14.3-rc1", p)
+            delta = sb.delta_name("0.14.3-rc1", p, "v4.0.0")
+            for n, b in ((full, b"full " + p.encode()), (delta, b"delta " + p.encode())):
+                with open(os.path.join(files, n), "wb") as f:
+                    f.write(b)
+            plats[p] = {"program": "Longshot.exe" if p == "windows-x64" else "Longshot",
+                        "full": {"name": full, "size": 5 + len(p), "sha256": hashlib.sha256(b"full " + p.encode()).hexdigest()},
+                        "deltas": {SHA_A: {"base": "v4.0.0", "name": delta, "size": 6 + len(p),
+                                           "sha256": hashlib.sha256(b"delta " + p.encode()).hexdigest()}}}
+        listed = {"v": 1, "version": "0.14.3-rc1", "url": "https://x/builders-0.14.3-rc1/", "longshot": pin,
+                  "decode": ["-d", "--long=31"], "squadala_ui": SHA_B, "train": self.TRAIN, "platforms": plats}
+        return d, files, out, pin, listed
+
+    def test_renamed_same_bytes_one_list_per_platform(self):
+        d, files, out, pin, listed = self.make()
+        url = "https://github.com/daurosk/oot-remake-multiplayer/releases/download/builders-0.14.4"
+        self.assertEqual(sb.relist(listed, files, out, "0.14.4", url, self.TRAIN, pin), list(sb.PLATFORMS))
+        for p in sb.PLATFORMS:
+            with open(os.path.join(out, p, "squadala-builders.json"), encoding="utf-8") as f:
+                m = json.load(f)
+            self.assertEqual((m["version"], m["url"], m["train"], m["built_as"], m["squadala_ui"], list(m["platforms"])),
+                             ("0.14.4", url + "/", self.TRAIN, "0.14.3-rc1", SHA_B, [p]))
+            w = m["platforms"][p]
+            self.assertEqual(w["full"]["name"], sb.full_name("0.14.4", p))
+            self.assertEqual(w["full"]["sha256"], listed["platforms"][p]["full"]["sha256"], "the bytes stay the tested ones")
+            self.assertEqual(w["deltas"][SHA_A]["name"], sb.delta_name("0.14.4", p, "v4.0.0"))
+            for f in (w["full"], w["deltas"][SHA_A]):
+                self.assertEqual(sb.sha256_file(os.path.join(out, p, f["name"])), f["sha256"])
+            self.assertEqual(sorted(os.listdir(os.path.join(out, p))),
+                             sorted([w["full"]["name"], w["deltas"][SHA_A]["name"], "squadala-builders.json"]))
+        # the list a reused set leaves keeps its first build's name and its train: reusable again
+        with open(os.path.join(out, "linux-x64", "squadala-builders.json"), encoding="utf-8") as f:
+            again = json.load(f)
+        self.assertEqual(sb.train_of(again), self.TRAIN)
+
+    def test_refused(self):
+        for what in ("train", "pin", "sha", "missing", "name", "platform", "old list"):
+            with self.subTest(what=what):
+                d, files, out, pin, listed = self.make()
+                train = self.TRAIN
+                if what == "train":
+                    train = "d" * 64
+                elif what == "pin":
+                    pin = dict(pin, commit="other")
+                elif what == "sha":
+                    with open(os.path.join(files, listed["platforms"]["linux-x64"]["full"]["name"]), "ab") as f:
+                        f.write(b"x")
+                elif what == "missing":
+                    os.remove(os.path.join(files, listed["platforms"]["windows-x64"]["deltas"][SHA_A]["name"]))
+                elif what == "name":
+                    listed["platforms"]["windows-x64"]["full"]["name"] = "../squadala-builder-x"
+                elif what == "platform":
+                    del listed["platforms"]["linux-x64"]
+                else:
+                    del listed["train"]
+                with self.assertRaises(sb.Fail):
+                    sb.relist(listed, files, out, "0.14.4", "https://x", train, pin)
+                self.assertFalse(os.path.exists(out), "nothing written when a check fails")
+
+    def test_commands(self):
+        d, files, out, pin, listed = self.make()
+        lp, pp = os.path.join(d, "list.json"), os.path.join(d, "PIN-v4")
+        with open(lp, "w", encoding="utf-8") as f:
+            json.dump(listed, f)
+        with open(pp, "w", encoding="utf-8") as f:
+            f.write("tag=v4.0.0\ncommit=b518d140c\nbases=windows-x64/v4.0.0/%s\n" % SHA_A)
+        self.assertEqual(sb.main(["relist", "--list", lp, "--files", files, "--pin", pp, "--train", self.TRAIN,
+                                  "--version", "0.14.4", "--release-url", "https://x", "--out", out]), 0)
+        self.assertEqual(sb.main(["relist", "--list", lp, "--files", files, "--pin", pp, "--train", "d" * 64,
+                                  "--version", "0.14.4", "--release-url", "https://x", "--out", out + "2"]), 1)
+        self.assertEqual(sb.train_of(listed), self.TRAIN)
+        self.assertEqual(sb.train_of({"v": 1}), "", "a list from before bs-6 has no train")
+        self.assertEqual(sb.train_of({"train": "not hex"}), "")
+
+    def test_manifest_records_the_train(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        pin = os.path.join(d, "PIN-v4")
+        with open(pin, "w", encoding="utf-8") as f:
+            f.write("tag=v4.0.0\nbases=windows-x64/v4.0.0/%s\n" % SHA_A)
+        full = os.path.join(d, sb.full_name("0.14.4", "windows-x64"))
+        with open(full, "wb") as f:
+            f.write(b"full program")
+        out = os.path.join(d, "m.json")
+        args = ["manifest", "--pin", pin, "--version", "0.14.4", "--platform", "windows-x64", "--full", full,
+                "--deltas", d, "--release-url", "https://x", "--out", out]
+        self.assertEqual(sb.main(args + ["--train", self.TRAIN]), 0)
+        with open(out, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["train"], self.TRAIN)
+        self.assertEqual(sb.main(args + ["--train", "short"]), 1)
+
+
 class ReleaseAction(unittest.TestCase):
     """The tag's run never replaces a release's builder files: the kits carry the release's list."""
     FULL = {"name": "squadala-builder-0.14.0-linux-x64", "size": 10, "sha256": SHA_A}
