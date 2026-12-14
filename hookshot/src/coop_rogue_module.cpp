@@ -179,7 +179,7 @@ void Back(State& s) {
 
 // /trial here: where our Link stands, as the field arena's centre candidate (F4), and one pull-back place move onto a
 // floor point he stood on (F7: the rogue walk logs 'rogue: edge pull-back <player> ok|failed').
-void Here() {
+void HereCmd() {
     CoopHook::MapView v;
     if (!InGame(v)) return Say("load a game first");
     const CoopRogueSpawn::Point at{v.self[0], v.self[1], v.self[2]};
@@ -197,7 +197,7 @@ void Here() {
 
 // /trial time <h>: our clock to h:00 by the game's own setter (CoopTime::RequestSet, as a Sun's Song; F5). On a run
 // file only (the set may open the clock gate, which writes save flags) and solo (in a session it is a group jump).
-void Time(const std::string& arg) {
+void TimeCmd(const std::string& arg) {
     const auto h = CoopRogueSpawn::ParseHour(arg);
     if (!h) return Say("/trial time <hour 0-23>");
     if (!CoopSave::TrialOn()) return Say("the clock is set on a run file only: /trial kit first");
@@ -470,9 +470,9 @@ bool OnChat(const std::string& text) {
     } else if (g_state.step != Step::idle && !(leave_cmd && g_state.step == Step::kit_loading)) {
         Say("busy with the last command");
     } else if (cmd == "here") {
-        Here();
+        HereCmd();
     } else if (cmd == "time") {
-        Time(arg);
+        TimeCmd(arg);
     } else if (cmd == "start") {
         StartRun(g_state);
     } else if (!g_run.Idle() && cmd == "back") {
