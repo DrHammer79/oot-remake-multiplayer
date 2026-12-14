@@ -571,6 +571,10 @@ std::string RandoSettingsSummary(const std::string& settings_string) {
     return g_rando_tool ? g_rando_tool->SummaryOf(settings_string) : std::string();
 }
 
+CoopRandoTool::Tool* RandoTool() {
+    return g_rando_tool.get();
+}
+
 std::vector<std::string> PartFallbackLines() {
     static std::mutex m;
     static std::optional<std::vector<std::string>> lines;
@@ -612,8 +616,8 @@ void DropLabels(const std::string& why) {
     if (g_running) g_host->DropLabels(why);
 }
 
-void DropLabel(std::size_t mod, std::uint32_t slot, const std::string& why) {
-    if (g_running) g_host->DropLabel(mod, slot, why);
+void DropLabel(std::size_t mod, std::uint32_t slot, const std::string& why, std::uint64_t serial) {
+    if (g_running) g_host->DropLabel(mod, slot, why, serial);
 }
 
 bool OverlayWanted() {

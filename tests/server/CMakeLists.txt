@@ -22,7 +22,7 @@ target_link_libraries(coop_server_tests PRIVATE coop_server_lib doctest::doctest
 if(MSVC)
   target_compile_options(coop_server_tests PRIVATE /bigobj)
 endif()
-doctest_discover_tests(coop_server_tests)
+coop_add_doctests(coop_server_tests)
 
 # The real program starts, listens on a free port and stops by itself. Every test that starts a listener gives
 # --bind 127.0.0.1: a program that listens on all addresses makes Windows Defender Firewall ask about its path.

@@ -703,6 +703,10 @@ std::uint64_t ScreenByVtable(Game& game, std::uint64_t vtable_offset, std::uint6
     return 0;
 }
 
+std::uint64_t ScreenByVtableName(Game& game, std::uint64_t vtable_offset, std::uint64_t guest_name) {
+    return guest_name == 0 ? 0 : FindScreen(game, vtable_offset, guest_name, 0);
+}
+
 std::uint64_t BannerScreen(Game& game) { return ScreenByVtable(game, addr::kInfoVtable, addr::kNameT_Text_00); }
 std::uint64_t TalkScreen(Game& game) {
     return FindScreen(game, addr::kInfoVtable, game.At(addr::kNameT_Message_00), g_chat_mark.load());

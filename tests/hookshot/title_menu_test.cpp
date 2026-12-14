@@ -1681,3 +1681,17 @@ TEST_CASE("title menu: fix-local-same-world-2: a local co-op seat joins player 1
     REQUIRE(!s.empty());
     CHECK(s.front() == "Player 1's game on this PC could not be reached.");
 }
+
+TEST_CASE("title menu: hv_place (Heroes vs Villains setup Phase 2) is read and written, no line is the whole world") {
+    CHECK(Options::Read("", "").hv.place.empty());
+    CHECK(Options::Read("", "hv_place = FireTemple\r\n").hv.place == "FireTemple");
+    Options o;
+    std::string coop, options;
+    o.hv.place = "SpiritTemple";
+    o.Write(coop, options);
+    CHECK(IniGet(options, "hv_place") == "SpiritTemple");
+    CHECK(Options::Read("", options).hv.place == "SpiritTemple");
+    o.hv.place.clear();
+    o.Write(coop, options);
+    CHECK_FALSE(IniGet(options, "hv_place").has_value());
+}

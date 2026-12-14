@@ -1485,3 +1485,17 @@ TEST_CASE("fix-boss-entry-giveup-0143: a Link in the water, the air, on Epona or
     CHECK_FALSE(CoopBoss::MovableVerb(70));      // Climb
     CHECK(CoopBoss::BossName(*CoopBoss::RoomOfScene("WaterTemple")) == "Morpha");
 }
+
+TEST_CASE("bsc-scenes-fix-close-0144: a defeat heard while we fight ends our fight too, and we say so once") {
+    // Our copy dies after its owner's: the owner's defeat comes first. Our BOSS_ROOM defeated tells the server's
+    // ledger that the fight ended in our game too (reports 892/896: "missing beaten" from a game that ran the death).
+    Sync s;
+    ToFight(s);
+    s.Receive(From(1, Forest(), proto::BossState::defeated));
+    auto a = s.Tick(Alive(Forest().arrive, false, true), 30 * kS);
+    CHECK(Has(a, proto::BossState::defeated));
+    CHECK(s.phase() == Sync::Phase::done);
+    a = s.Tick(Alive(Forest().arrive, false, true), 40 * kS);
+    CHECK_FALSE(Has(a, proto::BossState::defeated));
+    CHECK_FALSE(a.beaten_here);  // no death of ours is claimed
+}

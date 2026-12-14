@@ -153,13 +153,13 @@ As on Windows ([setup.md, "Discord status"](setup.md#discord-status)): with Disc
 
 ## NVIDIA DLSS
 
-A normal build offers AMD FSR 3.1 and the game's own upscaler: Longshot has **NVIDIA DLSS** and **DLAA** only in a game built with NVIDIA's DLSS SDK, which is under NVIDIA's own license and never in the kit. With an NVIDIA RTX card, run `bash start-squadala.sh --dlss` from a terminal once: it asks whether you accept NVIDIA's license (**y**), downloads the SDK into `data/work/ngx-sdk` and builds the game again with it. Then in the game: **Graphics → Upscaler: NVIDIA DLSS**.
+A normal build offers AMD FSR 3.1 and the game's own upscaler: Longshot has **NVIDIA DLSS** and **DLAA** only in a game built with NVIDIA's DLSS SDK, which is under NVIDIA's own license and never in the kit. With an NVIDIA RTX card, run `bash start-squadala.sh --dlss` from a terminal once: it asks whether you accept NVIDIA's license (**y**), downloads NVIDIA's files (0.13 kits: the SDK into `data/work/ngx-sdk`; Longshot 4 kits: Squadala's builder, [above](#with-your-longshot-4)) and builds the game again with them. Then in the game: **Graphics → Upscaler: NVIDIA DLSS**.
 
-The kit remembers it (`data/dlss.txt`), so the builds after an update keep DLSS; `--no-dlss` builds the game again without it. NVIDIA's Linux driver loads DLSS only from a folder whose whole path is plain ASCII: keep the kit in a folder such as `~/OoT-Coop`. A game built with DLSS holds NVIDIA's files (`data/game/ngx/`): never share it.
+The kit remembers it (0.13 kits: `data/dlss.txt`; Longshot 4 kits: Squadala's profile), so the builds after an update keep DLSS; `--no-dlss` builds the game again without it. NVIDIA's Linux driver loads DLSS only from a folder whose whole path is plain ASCII: keep the kit in a folder such as `~/OoT-Coop`. A game built with DLSS holds NVIDIA's files (`data/game/ngx/`): never share it.
 
 ## AMD FSR 4
 
-Longshot has **AMD FSR 4** and **AMD FSR 4 Native AA** only in a game built with FSR 4 that has AMD's FSR 4 library beside it. `bash start-squadala.sh --fsr4` builds the game again with FSR 4 (the kit remembers it in `data/fsr4.txt`; `--no-fsr4` builds it again without). AMD publishes its FSR 4 runtime for Windows only, so on Linux the kit downloads nothing: put a Vulkan `amd_fidelityfx_upscaler_vk.so` in `data/game/` yourself. Then in the game: **Graphics → Upscaler: AMD FSR 4**; without that file the row says AMD's files were not found, and AMD FSR 3.1 stays in every build.
+**Longshot 4 kits: `--fsr4` does nothing there yet; the rest of this section is for 0.13 kits.** Longshot has **AMD FSR 4** and **AMD FSR 4 Native AA** only in a game built with FSR 4 that has AMD's FSR 4 library beside it. `bash start-squadala.sh --fsr4` builds the game again with FSR 4 (the kit remembers it in `data/fsr4.txt`; `--no-fsr4` builds it again without). AMD publishes its FSR 4 runtime for Windows only, so on Linux the kit downloads nothing: put a Vulkan `amd_fidelityfx_upscaler_vk.so` in `data/game/` yourself. Then in the game: **Graphics → Upscaler: AMD FSR 4**; without that file the row says AMD's files were not found, and AMD FSR 3.1 stays in every build.
 
 ## Going back to an older version
 

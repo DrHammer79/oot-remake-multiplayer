@@ -11,6 +11,14 @@
 //                         "rogue: arena <scene> age <child|adult> in".
 //   /trial back           the game to its title, the story folder mounted again, the story slot hashed and compared:
 //                         "rogue: kit restored <n> files, <d> differ"; the marker deleted; Continue pressed.
+//
+// The run (P1a, solo; coop_rogue_run.h, design 4.1). Still only with the dev switch (the menu rows are P1b):
+//   /trial start          refused with StartProblem's line, else the run's gather: the /trial kit trip, 60 frames
+//                         after the load the map change to the arena; in the arena the countdown (chat "get ready!",
+//                         "3", "2", "1"), then "Wave 1". A trip step that fails before the run file is mounted cancels
+//                         the run (idle, a line); once it is mounted the run ends and the trip home starts.
+//   /trial end            the run ends (leaving): the /trial back trip, then idle. Also when the title is opened by
+//                         hand mid-run. While a run is on, /trial kit and /trial arena are refused, /trial back = end.
 #pragma once
 
 #include <string>

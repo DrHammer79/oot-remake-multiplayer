@@ -7908,3 +7908,274 @@ TEST_CASE("puppet (fix-fairy-no-pack-0142): look copies made once are never turn
     for (std::uint64_t t = 2000; t < 60000; t += 250) Frame(d, g, t);
     CHECK_FALSE(d.LookCopiesOff());
 }
+
+
+// design-no-pack-visible-players-0143 phase 0: the stand-in (coop_puppet_standin.h) in the Director and the planner.
+TEST_CASE("puppet stand-in: the switch names the game's pause Link for that age, before every other rung") {
+    Director d;
+    d.SetStandInSwitch(CoopStandIn::Switch::unset);
+    CHECK(d.StandInAges() == 0);  // unset: never (phase 0)
+    d.SetStandInSwitch(CoopStandIn::Switch::off);
+    CHECK(d.StandInAges() == 0);
+    d.SetStandInSwitch(CoopStandIn::Switch::on);
+    CHECK(d.StandInAges() == 3);  // 1: both ages, pack or not
+
+    CoopPuppet::PlannerSettings s;
+    CoopPuppet::Planner p(s);
+    std::vector<CoopPuppet::Remote> remotes(2);
+    remotes[0].number = 2;
+    remotes[0].scene = "Kokiri";
+    remotes[0].position = {1, 2, 3};
+    remotes[1].number = 3;
+    remotes[1].scene = "Kokiri";
+    remotes[1].position = {4, 2, 3};
+    remotes[1].adult = true;
+    const auto actors = [&](std::uint64_t now) {
+        std::map<std::uint8_t, std::string> out;
+        for (const auto& t : p.Plan(kBase, std::string("Kokiri"), CoopPuppet::Vec3{0, 0, 0}, false, remotes, now).targets) {
+            out[t.number] = t.actor;
+        }
+        return out;
+    };
+    auto a = actors(1000);
+    REQUIRE(a.count(2) == 1);
+    REQUIRE(a.count(3) == 1);
+    CHECK(a[2].rfind("CoopPuppet_Child", 0) == 0);  // no ages: today's names
+    CHECK(a[3].rfind("CoopPuppet_Adult", 0) == 0);
+    p.SetStandInAges(1);  // the child only
+    a = actors(2000);
+    CHECK(a[2] == "PouchPlayer_Child");
+    CHECK(a[3].rfind("CoopPuppet_Adult", 0) == 0);
+    p.SetStandInAges(3);
+    a = actors(3000);
+    CHECK(a[3] == "PouchPlayer_Adult");
+}
+
+TEST_CASE("puppet stand-in: only its place, turn and hide park reach the actor, no call but its create and delete") {
+    Game g;
+    std::vector<std::string> log;
+    Director d([&](const std::string& line) { log.push_back(line); });
+    d.SetStandInSwitch(CoopStandIn::Switch::on);
+    GiveAnimation(g, 3.0f);  // (an AS it could be asked to play: it never is)
+    Target t = Playing("Walk", 2.0f, 1);
+    t.number = 2;
+    t.actor = "PouchPlayer_Child";
+    t.position = {4, 5, 6};
+    d.SetInput(Wants({t}));
+    auto calls = Frame(d, g, 0);
+    REQUIRE(calls.size() == 2);
+    CHECK(calls[1].function == kBase + addr::kCreate);
+    g.Spawn(calls[1].x[3]);
+    Frame(d, g, 10);
+    Frame(d, g, 15);
+    REQUIRE(d.Slots()[0].phase == Phase::live);
+    const std::set<std::uint64_t> allowed = {kActor + addr::kActorPosition, kActor + addr::kActorPositionRequest,
+                                             kActor + addr::kActorRotation, kActor + addr::kActorRotationRequest};
+    const auto only_place = [&] {
+        for (const auto& [at, size] : g.guest.writes) {
+            if (at >= kActor && at < kActor + 0x400) {
+                INFO("write at actor+" << std::hex << (at - kActor));
+                CHECK(allowed.count(at) == 1);
+            }
+        }
+        g.guest.writes.clear();
+    };
+    g.guest.writes.clear();
+    for (std::uint64_t now = 20; now < 400; now += 20) {
+        t.position = {4.0f + static_cast<float>(now) / 1000.0f, 5, 6};
+        t.anim_serial = static_cast<std::uint32_t>(now);
+        d.SetInput(Wants({t}));
+        CHECK(Frame(d, g, now).empty());
+    }
+    only_place();
+    CheckPosition(g.guest, kActor + addr::kActorPosition, 4.38f, 5, 6);
+    // Hidden: parked under its spot, as a puppet is; still no call.
+    t.show = CoopPuppet::Show::hide;
+    t.position = {40, 5, 6};
+    d.SetInput(Wants({t}));
+    CHECK(Frame(d, g, 500).empty());
+    CheckPosition(g.guest, kActor + addr::kActorPosition, 40, 5 - Director::kHideDrop, 6);
+    only_place();
+    // The meter's line comes every 10 s while it lives.
+    t.show = CoopPuppet::Show::show;
+    d.SetInput(Wants({t}));
+    for (std::uint64_t now = 600; now < 21000; now += 500) Frame(d, g, now);
+    int lines = 0;
+    for (const auto& l : log) lines += l.rfind("coop: puppet: standin: P2 PouchPlayer_Child state 4", 0) == 0;
+    CHECK(lines >= 2);
+    CHECK(lines <= 3);
+    // Their body goes: the delete, as any copy's.
+    d.SetInput(Wants({}));
+    bool deleted = false;
+    for (std::uint64_t now = 21000; now < 21000 + 2 * Director::kLeaveGraceMs + 1000 && !deleted; now += 250) {
+        for (const auto& c : Frame(d, g, now)) deleted = deleted || c.function == kBase + addr::kRequestDelete;
+    }
+    CHECK(deleted);
+    // Never dressed by us, posed, or sounded: not in the dress list.
+    CHECK(d.DressTargets().empty());
+}
+
+TEST_CASE("puppet stand-in: refused 6x, that age is the name tag only, never asked again (no retry loop)") {
+    Game g;
+    g.create_result = 0;  // the game will not make it
+    std::vector<std::string> log;
+    Director d([&](const std::string& line) { log.push_back(line); });
+    d.SetStandInSwitch(CoopStandIn::Switch::on);
+    d.SetInput(Wants({At(2, 0, 0, 0, "PouchPlayer_Child")}));
+    int creates = 0;
+    for (std::uint64_t t = 0; t < 120000; t += 250) {
+        for (const auto& c : Frame(d, g, t)) creates += c.function == kBase + addr::kCreate;
+    }
+    CHECK(creates == CoopStandIn::kStandInRefused);
+    CHECK(d.StandInEnded(false));
+    CHECK_FALSE(d.StandInEnded(true));
+    CHECK((d.NoCopyMask() & (1u << 2)) != 0);  // shown by name tag at once
+    int said = 0;
+    for (const auto& l : log) {
+        said += l == "coop: puppet: P2: body stand-in -> name tag only (PouchPlayer_Child): PouchPlayer_Child refused 6x";
+    }
+    CHECK(said == 1);
+    // The planner still has the age (Decide: name_only), so the player never falls back to a pack copy in this run.
+    CHECK(d.StandInAges() == 3);
+}
+
+TEST_CASE("puppet stand-in: switch 0 and unset never name it (today's copies)") {
+    for (const auto sw : {CoopStandIn::Switch::off, CoopStandIn::Switch::unset}) {
+        Director d;
+        d.SetStandInSwitch(sw);
+        CHECK(d.StandInAges() == 0);
+        CHECK_FALSE(d.StandInEnded(false));
+    }
+}
+
+// design-no-pack-visible-players-0143 phase 1: rules (a) and (b) on by default, the stand-in's notice state.
+namespace {
+// Refusals of 'actor' for player 2 until 'until_ms' (the Director's own retry timing); the creates asked.
+int RefuseFor(Director& d, Game& g, const std::string& actor, std::uint64_t from_ms, std::uint64_t until_ms) {
+    g.create_result = 0;
+    d.SetInput(Wants({At(2, 0, 0, 0, actor)}));
+    int creates = 0;
+    for (std::uint64_t t = from_ms; t < until_ms; t += 250) {
+        for (const auto& c : Frame(d, g, t)) creates += c.function == kBase + addr::kCreate;
+    }
+    return creates;
+}
+}  // namespace
+
+TEST_CASE("puppet stand-in rule (a): no pack known at start names the stand-in at the first create, both ages") {
+    std::vector<std::string> log;
+    Director d([&](const std::string& line) { log.push_back(line); });
+    d.SetStandInSwitch(CoopStandIn::Switch::unset);
+    CHECK(d.StandInAges() == 0);  // a pack: today's names
+    d.SetStandInPack(true, "no coop-puppet folder");
+    CHECK(d.StandInAges() == 3);
+    Game g;
+    d.SetInput(Wants({At(2, 0, 0, 0, "PouchPlayer_Child")}));
+    auto calls = Frame(d, g, 0);
+    REQUIRE(calls.size() == 2);
+    g.Spawn(calls[1].x[3]);
+    Frame(d, g, 10);
+    Frame(d, g, 15);
+    int said = 0;
+    for (const auto& l : log) {
+        said += l == "coop: puppet: P2: body none -> stand-in (PouchPlayer_Child): no puppet pack (no coop-puppet folder)";
+    }
+    CHECK(said == 1);
+    CHECK(d.StandInNotice().made);
+    CHECK_FALSE(d.StandInNotice().names_only);
+    CHECK_FALSE(d.StandInNotice().off);
+    // No manifest at all (Lichii: PackMissingWhy is ""): the same, with its reason.
+    Director e;
+    e.SetStandInSwitch(CoopStandIn::Switch::unset);
+    e.SetStandInPack(true, "");
+    CHECK(e.StandInAges() == 3);
+    // Switch 0: never, pack or not (names only, as before).
+    e.SetStandInSwitch(CoopStandIn::Switch::off);
+    CHECK(e.StandInAges() == 0);
+    CHECK(e.StandInNotice().off);
+}
+
+TEST_CASE("puppet stand-in rule (b): the chain's last name refused with a streak of 6 opens it for that age only") {
+    Director d;
+    d.SetStandInSwitch(CoopStandIn::Switch::unset);
+    Game g;
+    CHECK(RefuseFor(d, g, "CoopPuppet_Child", 0, 16000) == 5);  // 0, 1, 2, 7, 12 s
+    CHECK(d.StandInAges() == 0);
+    CHECK(RefuseFor(d, g, "CoopPuppet_Child", 16000, 18000) == 1);  // the 6th at 17 s
+    CHECK(d.StandInAges() == 1);  // the child only
+}
+
+TEST_CASE("puppet stand-in rule (b): the colour refusals before the last name count, a colour alone never opens it") {
+    Director d;
+    d.SetStandInSwitch(CoopStandIn::Switch::unset);
+    Game g;
+    RefuseFor(d, g, "CoopPuppet_Adult_Red", 0, 40000);  // today's tunic fallback after 6 (and more)
+    CHECK(d.StandInAges() == 0);
+    CHECK(RefuseFor(d, g, "CoopPuppet_Adult", 40000, 40500) == 1);  // the last name's FIRST refusal: streak >= 6
+    CHECK(d.StandInAges() == 2);
+}
+
+TEST_CASE("puppet stand-in rule (b): a refused CoopNative_<Age> (no refusal fallback) opens it, quiet and twins too") {
+    for (const std::string actor : {"CoopNative_Child", "CoopPuppet_ChildQuiet", "CoopPuppet_Child_NoLift_Pvp"}) {
+        CAPTURE(actor);
+        Director d;
+        d.SetStandInSwitch(CoopStandIn::Switch::unset);
+        Game g;
+        RefuseFor(d, g, actor, 0, 18000);
+        CHECK(d.StandInAges() == 1);
+    }
+}
+
+TEST_CASE("puppet stand-in rule (b): a streak zeroed by the player leaving starts again") {
+    Director d;
+    d.SetStandInSwitch(CoopStandIn::Switch::unset);
+    Game g;
+    CHECK(RefuseFor(d, g, "CoopPuppet_Child", 0, 8000) == 4);
+    d.SetInput(Wants({}));
+    Frame(d, g, 8000);  // they left: the streak is zeroed (NoCopyFrame)
+    CHECK(RefuseFor(d, g, "CoopPuppet_Child", 20000, 34000) == 3);  // (the slot's own slow retries go on)
+    CHECK(d.StandInAges() == 0);  // a streak of 3 after the leave, not 7
+    RefuseFor(d, g, "CoopPuppet_Child", 34000, 50000);
+    CHECK(d.StandInAges() == 1);
+}
+
+TEST_CASE("puppet stand-in rule (b): a pack body once taken closes rung 3 for the run") {
+    Director d;
+    d.SetStandInSwitch(CoopStandIn::Switch::unset);
+    Game g;
+    d.SetInput(Wants({At(2, 0, 0, 0, "CoopPuppet_Child")}));
+    auto calls = Frame(d, g, 0);
+    REQUIRE(calls.size() == 2);
+    g.Spawn(calls[1].x[3]);
+    Frame(d, g, 10);
+    Frame(d, g, 15);
+    REQUIRE(d.Slots()[0].phase == Phase::live);
+    d.SetInput(Wants({}));
+    for (std::uint64_t t = 20; t < 2 * Director::kLeaveGraceMs + 2000; t += 250) Frame(d, g, t);
+    RefuseFor(d, g, "CoopPuppet_Child", 20000, 80000);  // later refusals are a load's
+    CHECK(d.StandInAges() == 0);
+    CHECK(d.StandInWhy(false).why == "CoopPuppet_Child made: the pack works");
+}
+
+TEST_CASE("puppet stand-in rule (b): the last puppet name timed out 2x opens it") {
+    Director d;
+    d.SetStandInSwitch(CoopStandIn::Switch::unset);
+    Game g;  // the create answers, but the game never makes it
+    d.SetInput(Wants({At(2, 0, 0, 0, "CoopPuppet_Adult")}));
+    std::uint64_t t = 0;
+    for (; t < 120000 && d.StandInAges() == 0; t += 100) Frame(d, g, t);
+    CHECK(d.StandInAges() == 2);
+    CHECK(t > 2 * Director::kCreateTimeoutMs);
+    CHECK(d.StandInWhy(true).why == "CoopPuppet_Adult timed out 2x, never made");
+}
+
+TEST_CASE("puppet stand-in rung 4: the stand-in refused 6x ends at the name tag only, and the notice knows it") {
+    Director d;
+    d.SetStandInSwitch(CoopStandIn::Switch::unset);
+    d.SetStandInPack(true, "x");
+    Game g;
+    CHECK(RefuseFor(d, g, "PouchPlayer_Child", 0, 120000) == CoopStandIn::kStandInRefused);
+    CHECK(d.StandInEnded(false));
+    CHECK(d.StandInNotice().names_only);
+    CHECK_FALSE(d.StandInNotice().made);
+}

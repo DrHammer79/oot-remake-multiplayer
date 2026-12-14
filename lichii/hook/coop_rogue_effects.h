@@ -11,7 +11,8 @@
 // - Attribution (design N3 / N4, REVIEW FIX 12-13): by the Life step's own hit record. A sum whose attacker is an
 //   actor the Runner made is that fire's hit: on an enemy it takes the row's percent and counts; on our own Link it
 //   is dropped (no self-damage) unless PvP is on. Any other sum (an enemy's hit in the same frames) is untouched.
-// - ParseCommand: the dev command `/rogue effect <id> [level]` / `/rogue effect off` (LICHII_COOP_ROGUE_DEV=1).
+// - ParseCommand: the dev command `/rogue effect <id> [level]` / `/rogue effect off` (LICHII_COOP_ROGUE_DEV=1);
+//   P1a: `/rogue wave` stands in for a new wave (the hordes' director calls it in a run).
 #pragma once
 
 #include <array>
@@ -35,6 +36,8 @@ inline constexpr float kInFrontM = 1.5f;    // ... the blast this far in front o
 inline constexpr float kAheadM = 2.0f;      // no enemy that near: this far ahead of Link's feet (design P0a)
 inline constexpr float kSpreadM = 1.5f;     // CHOICE (P0a builder): more actors than enemies go this far to the side
 inline constexpr std::size_t kCapAll = 12;  // design 4.1: 16 copy slots, 4 left for real arrows / bombs
+inline constexpr float kRingM = 2.0f;       // Aim::ring: this far round Link (appendix A2 nut_burst)
+inline constexpr float kOutM = 1.0f;        // CHOICE (P0b builder): Aim::toward_foe: this far from Link
 
 // Design 4.1: live shared effect actors per player = max(1, 12 / max(1, players - 1)). Solo (1 player): 12.
 std::size_t LiveCap(std::size_t players);
@@ -60,7 +63,7 @@ class Runner {
 public:
     enum class Armed : std::uint8_t { ok, unknown, not_live };
     // Arms `id` at `level` (clamped to the row's levels) for our Link; it fires at the next Step. One row in P0a: a
-    // new arm replaces the old one.
+    // new arm replaces the old one. A make row that is live, or a P0b trial row (its proof run).
     Armed Arm(std::string_view id, int level);
     void Disarm();
     bool On() const { return row_ != nullptr; }
@@ -68,6 +71,11 @@ public:
     int level() const { return level_; }
     // A scene swap: the timer starts again at a full cooldown from `now_ms`.
     void Rearm(std::uint64_t now_ms);
+    // P1a upgrades: the cooldown in thousandths (Zora's Haste x Kokiri Bloom) and more actors a fire (Kokiri Bloom).
+    void Tune(std::uint32_t cooldown_permille, std::uint32_t extra) {
+        cooldown_permille_ = cooldown_permille == 0 ? 1000 : cooldown_permille;
+        extra_ = extra;
+    }
     // The fire due at `now_ms`, if any. `live`: our made actors still live; `cap`: LiveCap.
     std::optional<Fire> Step(std::uint64_t now_ms, const Hold& hold, std::size_t live, std::size_t cap);
 
@@ -75,6 +83,8 @@ private:
     const Row* row_ = nullptr;
     int level_ = 1;
     std::optional<std::uint64_t> last_;  // the last fire (or re-arm); none: ready
+    std::uint32_t cooldown_permille_ = 1000;
+    std::uint32_t extra_ = 0;
 };
 
 // Where `count` actors of a fire go (see above). `foes`: living enemies' places (any order); `facing_yaw`: Link's
@@ -83,6 +93,21 @@ std::vector<Vec3> Places(const Vec3& link, std::optional<float> facing_yaw, cons
                          std::uint32_t count);
 // The index in `foes` of each place's enemy (-1: ahead of Link), same order as Places.
 std::vector<int> Targets(const Vec3& link, const std::vector<Vec3>& foes, std::uint32_t count);
+
+// One actor of a fire (P0b): where it is made, which way it faces (none: the create's own unturned), how long after
+// the fire, and the index in `foes` it is aimed at (-1: none).
+struct MakeOrder {
+    Vec3 at{};
+    std::optional<float> yaw;
+    std::uint32_t delay_ms = 0;
+    int target = -1;
+};
+// The actors of a fire of `row` (its Aim, lift and stagger; see coop_rogue_arsenal.h Aim).
+std::vector<MakeOrder> Orders(const Row& row, const Vec3& link, std::optional<float> facing_yaw,
+                          const std::vector<Vec3>& foes, std::uint32_t count);
+// A turn about the up axis as the actor's 3x3 (row-major, as the create's argument and the rotation Link's facing is read from): its
+// forward column (m[2], m[5], m[8]) is (sin yaw, 0, cos yaw), so atan2(m[2], m[8]) == yaw.
+std::array<float, 9> YawMatrix(float yaw);
 
 // A hit sum at `pct` percent, rounded to the nearest; a positive sum stays at least 1.
 std::int32_t Scaled(std::int32_t sum, std::uint32_t pct);
@@ -115,7 +140,7 @@ private:
 
 // /rogue in the chat (dev switch only). Nothing when the text is not /rogue ("/roguex" is chat).
 struct Command {
-    enum class Kind : std::uint8_t { show, effect, off, bad };
+    enum class Kind : std::uint8_t { show, effect, off, bad, wave };
     Kind kind = Kind::show;
     std::string id;  // effect
     int level = 1;   // effect: 1-5 (default 1)

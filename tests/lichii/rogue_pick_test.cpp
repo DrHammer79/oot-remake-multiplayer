@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Trial of Courage: the pick state machine (lichii/hook/coop_rogue_pick.h; design-rogue-levelup 4.0 / 4.3, phase P0).
+#include <doctest/doctest.h>
+
+#include <optional>
+
+#include "coop_rogue_pick.h"
+
+namespace {
+
+namespace pk = CoopRoguePick;
+using CoopRogueLevel::Offer;
+
+pk::Pick Three(int level) {
+    return {level, {Offer{1, 10}, Offer{2, 30}, Offer{3, 20}}, {"One", "Two", "Three"}};
+}
+
+std::uint64_t Pad(pk::Picker& p, std::uint64_t b, std::uint64_t now, std::optional<pk::Chosen>& c) {
+    std::int32_t s[4] = {100, -200, 300, -400};
+    const std::uint64_t out = p.OnPad(b, s, now, c);
+    if (p.Open()) {
+        for (int i = 0; i < 4; ++i) CHECK(s[i] == 0);
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("rogue pick: the queue opens the oldest, the next 0.5 s after the last closed") {
+    pk::Picker p;
+    CHECK_FALSE(p.Step(0, true).has_value());
+    CHECK_FALSE(p.Open());
+    p.Queue(Three(2));
+    p.Queue(Three(3));
+    p.Step(100, true);
+    REQUIRE(p.Open());
+    CHECK(p.Waiting() == 1);
+    CHECK(p.ViewNow(100)->level == 2);
+    std::optional<pk::Chosen> c;
+    Pad(p, pk::kPadA, 200, c);
+    REQUIRE(c.has_value());
+    CHECK(*c == pk::Chosen{2, 0, 1, false});
+    p.Step(200 + pk::kGapMs - 1, true);
+    CHECK_FALSE(p.Open());
+    p.Step(200 + pk::kGapMs, true);
+    REQUIRE(p.Open());
+    CHECK(p.ViewNow(800)->level == 3);
+}
+
+TEST_CASE("rogue pick: the timer is 30 s solo, 15 s in a session, at 0 the auto-pick") {
+    pk::Picker solo;
+    solo.Queue(Three(2));
+    solo.Step(1000, true);
+    CHECK(solo.ViewNow(1000)->seconds_left == 30);
+    CHECK(solo.ViewNow(1000 + 29001)->seconds_left == 1);
+    CHECK_FALSE(solo.Step(1000 + pk::kSoloMs - 1, true).has_value());
+    const auto c = solo.Step(1000 + pk::kSoloMs, true);
+    REQUIRE(c.has_value());
+    CHECK(*c == pk::Chosen{2, 1, 2, true});   // the highest weight
+    pk::Picker session;
+    session.Queue(Three(2));
+    session.Step(0, false);
+    CHECK(session.ViewNow(0)->seconds_left == 15);
+    CHECK(session.Step(pk::kSessionMs, false).has_value());
+}
+
+TEST_CASE("rogue pick: the cursor turns with Left / Right (edges only, wrapping) and the view rotates") {
+    pk::Picker p;
+    p.Queue(Three(2));
+    p.Step(0, true);
+    auto v = *p.ViewNow(0);
+    CHECK(v.slots == std::array<int, 3>{2, 0, 1});       // the cursor's offer in the middle slot
+    CHECK(v.names == std::array<std::string, 3>{"Three", "One", "Two"});
+    CHECK(v.caption == "One");
+    CHECK(v.arrows);
+    std::optional<pk::Chosen> c;
+    Pad(p, pk::kPadRight, 10, c);
+    Pad(p, pk::kPadRight, 20, c);                      // (held: no second step)
+    CHECK(p.Cursor() == 1);
+    Pad(p, 0, 30, c);
+    Pad(p, pk::kPadStickRight, 40, c);
+    CHECK(p.Cursor() == 2);
+    v = *p.ViewNow(40);
+    CHECK(v.slots == std::array<int, 3>{1, 2, 0});
+    CHECK(v.caption == "Three");
+    Pad(p, 0, 50, c);
+    Pad(p, pk::kPadRight, 60, c);
+    CHECK(p.Cursor() == 0);                            // wrapped
+    Pad(p, pk::kPadLeft, 70, c);
+    CHECK(p.Cursor() == 2);
+    CHECK_FALSE(c.has_value());
+}
+
+TEST_CASE("rogue pick: fewer than 3 offers do not wrap and hide the empty slot") {
+    pk::Picker p;
+    p.Queue({4, {Offer{7, 0}, Offer{8, 0}}, {"Heart Refill", "Magic Refill"}});
+    p.Step(0, true);
+    auto v = *p.ViewNow(0);
+    CHECK(v.slots == std::array<int, 3>{pk::kNone, 0, 1});
+    std::optional<pk::Chosen> c;
+    Pad(p, pk::kPadLeft, 10, c);
+    CHECK(p.Cursor() == 0);
+    Pad(p, pk::kPadRight, 20, c);
+    Pad(p, 0, 25, c);
+    Pad(p, pk::kPadRight, 30, c);
+    CHECK(p.Cursor() == 1);
+    CHECK(p.ViewNow(30)->slots == std::array<int, 3>{0, 1, pk::kNone});
+}
+
+TEST_CASE("rogue pick: the pad is held while open and the picking A until let go") {
+    pk::Picker p;
+    std::optional<pk::Chosen> c;
+    CHECK(Pad(p, pk::kPadA | pk::kPadLeft, 0, c) == (pk::kPadA | pk::kPadLeft));   // (nothing open: as it came)
+    Pad(p, 0, 1, c);
+    p.Queue(Three(2));
+    p.Step(5, true);
+    CHECK(Pad(p, pk::kPadLeft, 10, c) == 0);
+    CHECK(Pad(p, pk::kPadA | (1ull << 6), 20, c) == 0);
+    REQUIRE(c.has_value());
+    CHECK_FALSE(p.Open());
+    CHECK(Pad(p, pk::kPadA | (1ull << 6), 30, c) == 0);                 // still down: held
+    CHECK(Pad(p, pk::kPadA | pk::kPadRight, 40, c) == pk::kPadRight);   // L let go; A still held, Right new
+    CHECK(Pad(p, 0, 50, c) == 0);
+    CHECK(Pad(p, pk::kPadA, 60, c) == pk::kPadA);                       // a fresh A is Link's again
+}
+
+TEST_CASE("rogue pick: Clear ends everything with nothing chosen") {
+    pk::Picker p;
+    p.Queue(Three(2));
+    p.Queue(Three(3));
+    p.Step(0, true);
+    p.Clear();
+    CHECK_FALSE(p.Open());
+    CHECK_FALSE(p.Step(100000, true).has_value());
+    CHECK_FALSE(p.ViewNow(0).has_value());
+}

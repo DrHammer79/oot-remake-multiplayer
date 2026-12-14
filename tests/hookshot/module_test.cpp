@@ -3337,8 +3337,14 @@ TEST_CASE("hookshot: design-pause-run phase 1: every path that makes WorldRuns f
     // design-carry-free-actions P1: the third read is HeldFreeHere (held free never under a menu over a running world).
     CHECK(input_reads == 3);
     CHECK(module.find("return CoopLiftPlayerGame::HeldFree() && !CoopPauseWorld::OurInputOff();") != std::string::npos);
-    CHECK(src.find("return InputOff(WorldRuns(), g_runs_kind.load(std::memory_order_relaxed), picture_live);") !=
+    CHECK(src.find("return InputOff(WorldRuns(), g_runs_kind.load(std::memory_order_relaxed), picture_live) || forms_live;") !=
           std::string::npos);
+    // design-pause-run phase 2: the forms swap strip is the last kind at the call site; it lets nothing go (menu_up is
+    // MenuLetsGo) and FormsInputOff is set in Follow, the one place every path of OnScreen passes.
+    CHECK(module.find(": forms   ? CoopPauseWorld::MenuKind::kForms") != std::string::npos);
+    CHECK(module.find("const bool forms = CoopEnemyFormsGame::StripOpen();") != std::string::npos);
+    CHECK(on_body.find("const bool menu_up = MenuLetsGo(menu);") != std::string::npos);
+    CHECK(src.find("g_forms_live.store(FormsInputOff(kind, g_free));") != std::string::npos);
     // design-pause-live-world C2 / review B2: the "row hidden by us" bit comes from the atomic, never g_hidden.
     CHECK(src.find("const bool picture_live = g_hidden_state.load(std::memory_order_relaxed) != 0 &&") != std::string::npos);
     // C5: per update no game call; the lookup only for screens allowed now, never under a held world.

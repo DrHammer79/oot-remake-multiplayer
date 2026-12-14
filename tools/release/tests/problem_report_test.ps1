@@ -54,7 +54,17 @@ Check (-not (Test-ProblemLine '[hos host] coop: host: player 2 joined: Mido')) '
 # (row 1113, patches-v4 0057) the exe's row 502 guard line is a problem, and its H1/H2 verdict survives the 300-char cut
 $guard = '[hos GraphicsWorker] nvn: nvnCommandBufferEndRecording with no command buffer (lr 0x8007bc58, 0 more since the last line): answered 0x1c0000a1b2c3d4, row 502 guard; coop: draw slots: H1: the table ran out (taken 9 of 8 a frame set, total 40, most 9, frame set 1 of 2, slot index 0)'
 Check (Test-ProblemLine $guard) 'the row 502 guard line is a problem'
+# fix-life-step-give-refused-0144: the Life step table's refusal (counted, with why) and its scene total
+foreach ($l in @('[hos Presentation Thread] warning: coop: objects: the game''s Life step table refused a change for 0x1053035c70 ''Enemy_DungeonBoss_Gohma_Egg'' (its table is full; 256 of 256 slots live, refusal 1 in this scene): an enemy''s is lost, anything else''s life written',
+    '[hos Presentation Thread] warning: coop: objects: the game''s Life step table refused 40 changes in all (the scene ended)')) { Check (Test-ProblemLine $l) "a Life step refusal is a problem: $l" }
 Check ($guard.Substring(0, [Math]::Min(300, $guard.Length)) -match 'draw slots: H1: the table ran out') 'the row 502 verdict is inside the cut'
+# (row 1149, patches-v4 0059) the exe's row 1149 guard and the native NVN layer's trouble lines are problems; its statistics are not
+Check (Test-ProblemLine '[hos ModuleSystemWorker5] nvn: nvnCommandBufferEndRecording on another job''s command buffer 0x1006c6ad88 (lr 0x8008678c, 0 more since the last line): run on its own 0x1006c6b010, row 1149 guard; coop: draw slots: H2: the frame set moved (taken 3 of 8 a frame set, total 40, most 5, frame set 1 of 2, slot index 11)') 'a 0059 nvn line is a problem'
+Check (Test-ProblemLine '[hos ModuleSystemWorker5] nvn: nvnCommandBufferFinalize with a finalized command buffer 0x1006c6ad88 (lr 0x80001234, 0 more since the last line): answered 0, row 1149 guard') 'a 0059 nvn line is a problem'
+Check (Test-ProblemLine '[hos ModuleSystemWorker5] nvn: pool class 16 link 0x800000002 is not a block: a block written after its free (row 1149); that list dropped, its blocks from the heap') 'a 0059 nvn line is a problem'
+Check (Test-ProblemLine '[hos ModuleSystemWorker5] nvn: BeginRecording while recording') 'a 0059 nvn line is a problem'
+Check (Test-ProblemLine '[hos ModuleSystemWorker5] nvn: command buffer 0x1006c6ad88 names slot 12, which is not its own: a new one') 'a 0059 nvn line is a problem'
+Check (-not (Test-ProblemLine '[hos host] nvn: native NVN layer: 512 procs')) 'an nvn statistics line is not a problem'
 $lockLog = New-Log 'lock_log.txt' '33333333333333333333333333333333' @(
     "[hos sead::MainThread] warning: coop: multiplayer tab: the menu's lock held 90 ms",
     "[hos sead::MainThread] warning: coop: multiplayer tab: the menu's lock waited 200 ms",
@@ -419,6 +429,15 @@ foreach ($c in @(
     @{ l = '[gst guest] warning: coop: rando: the host plays another randomizer seed than this game could not be applied'; r = $false }
 )) { Check ((Test-ProblemLine $c.l) -eq (-not $c.r)) "filter-19 seed routine=$($c.r): $($c.l)" }
 
+# row 1216: one unreliable sample lost is by design; a reliable loss or a drop stays a problem
+foreach ($c in @(
+    @{ t = 'reliable 0, unreliable 1 (OBJECT_SAMPLE 1); players dropped to rejoin 0'; r = $true }
+    @{ t = 'reliable 0, unreliable 3; players dropped to rejoin 0'; r = $true }
+    @{ t = 'reliable 1, unreliable 0 (FLAGS 1); players dropped to rejoin 0'; r = $false }
+    @{ t = 'reliable 10, unreliable 1 (FLAGS 10, OBJECT_SAMPLE 1); players dropped to rejoin 0'; r = $false }
+    @{ t = 'reliable 0, unreliable 1 (OBJECT_SAMPLE 1); players dropped to rejoin 1'; r = $false }
+)) { Check ((Test-ProblemLine "[hos host] coop: host: messages the server could not send: $($c.t)") -eq (-not $c.r)) "refused sends routine=$($c.r): $($c.t)" }
+
 # filter-19: a failed or timed-out start merge keeps its last 5 output lines as context; one that ended with 0 none
 $m = 0
 foreach ($c in @(
@@ -489,6 +508,19 @@ foreach ($l in $ctx24) {
 $log24 = New-Log 'filter24_real_log.txt' 'bbbb2424bbbb2424bbbb2424bbbb2424' ($ctx24 + '[hos host] coop: host: refused a connection, reason 7: wrong thing')
 $r24 = New-ProblemReport @($log24) $s24 (Join-Path $tmp 'f24real') '' 'Testuser' 'TESTPC-01'
 Check ($null -ne $r24) 'filter-24: a real problem beside them makes a report'
+
+# filter-25 (0144): the form gauge's self-heal note is routine, a knock replaced from the same address is context
+$heal25 = '[hos host] coop: enemy form: form gauge: the containers are stuck (gauge 12 of 48, shown 12 of 48, a form on): the game''s refresh asked'
+$knock25 = '[hos host] coop: host: refused a connection, reason 9: Mido''s knock was replaced by a new one from the same address'
+Check ((Get-ProblemKind $heal25) -eq '') 'filter-25: the form gauge self-heal note is routine'
+Check ((Get-ProblemKind $knock25) -eq 'context') 'filter-25: a replaced knock is context'
+foreach ($l in @(
+    '[hos host] warning: coop: enemy form: form gauge: STILL FOUGHT: 3 refreshes (another intake takes the pair)',
+    '[hos host] coop: host: refused a connection, reason 9: the host did not like it'
+)) { Check ((Get-ProblemKind $l) -eq 'problem') "filter-25 problem: $l" }
+$s25 = @{ choice = 'on'; runs = @(); sent = [ordered]@{} }
+$log25 = New-Log 'filter25_log.txt' 'cccc2525cccc2525cccc2525cccc2525' @($heal25, $knock25)
+Check ($null -eq (New-ProblemReport @($log25) $s25 (Join-Path $tmp 'f25') '' 'Testuser' 'TESTPC-01')) 'filter-25: these lines alone make no report'
 
 # filter-23 (0143): a map change event refused on purpose (under a menu, on the way to the title) is context
 $ctx23 = @(
@@ -611,3 +643,4 @@ Check ($shTails.Count -eq 3 -and $shTails[2] -like '*joining <name>''s game*') '
 Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 if ($failed) { Write-Host "$failed check(s) failed"; exit 1 }
 Write-Host 'problem report tests: all passed'
+
