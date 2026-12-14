@@ -1478,7 +1478,7 @@ private:
     }
     // F2: the slot's reaction finished (kClipSettleFrames frames of 2 / 3, the slot on it all along), never a death.
     bool WorldDone() const {
-        return world_verb_ != 0 && world_verb_ != ef::verb::kInterruptDie &&
+        return ReactionVerb(world_verb_) && world_verb_ != ef::verb::kInterruptDie &&  // (never Land / Fall)
                world_done_run_ >= ef::Driver::kClipSettleFrames;
     }
     static std::string ResultText(std::optional<std::uint32_t> w) { return w ? std::to_string(*w) : "unread"; }
