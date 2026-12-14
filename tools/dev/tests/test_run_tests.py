@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -117,8 +118,7 @@ class Pure(unittest.TestCase):
 
 class EndToEnd(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.build = self.tmp.name
+        self.build = tempfile.mkdtemp()
         self.fake = os.path.join(self.build, "fake_doctest.py")
         with open(self.fake, "w") as f:
             f.write(FAKE)
@@ -132,7 +132,7 @@ class EndToEnd(unittest.TestCase):
     def tearDown(self):
         for k in ("FAKE_N", "FAKE_RAN", "FAKE_FAIL", "FAKE_CRASH"):
             os.environ.pop(k, None)
-        self.tmp.cleanup()
+        shutil.rmtree(self.build, ignore_errors=True)   # (Windows: a scanner may still hold a file)
 
     def json(self, programs=True):
         tests = [{"name": "coop_tests", "command": [sys.executable, self.fake],

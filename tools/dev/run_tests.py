@@ -144,7 +144,14 @@ def save_times(path, data):
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=0, sort_keys=True)
-    os.replace(tmp, path)
+    for attempt in range(5):   # (Windows: a scanner may hold the old file for a moment)
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == 4:
+                raise
+            time.sleep(0.2)
 
 
 def child_env(extra):
