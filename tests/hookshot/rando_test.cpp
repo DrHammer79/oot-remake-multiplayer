@@ -1414,7 +1414,7 @@ TEST_CASE("rando: only the presets this OOTRR can make are offered, a bad one go
 }
 
 TEST_CASE("rando: the kit's own open presets are OOTRR1- strings given to generate (rows 250/255)") {
-    for (const char* p : {"open", "open_fast", "full_open"}) {
+    for (const char* p : {"open", "open_fast", "full_open", "dungeons_hard"}) {
         const std::string s = OwnPresetString(p);
         CHECK(IsSettingsString(s));
         const auto args = GenerateArgs(p, "abc", "seed.ootrr", "");
@@ -1438,6 +1438,9 @@ TEST_CASE("rando: the kit's own open presets are OOTRR1- strings given to genera
     // full_open (owner 11-29): offered as "Full shuffle (all open)", with no zh name of its own (we add none).
     CHECK(FolderFor("abc", "full_open") != FolderFor("abc", "open"));
     CHECK(ManifestText().find("{\"value\": \"full_open\", \"name\": \"Full shuffle (all open)\"}") != std::string::npos);
+    // dungeons_hard (row 498, owner 12-04): offered as "Shuffled dungeons (hard)", no zh name of its own either.
+    CHECK(FolderFor("abc", "dungeons_hard") != FolderFor("abc", "full_open"));
+    CHECK(ManifestText().find("{\"value\": \"dungeons_hard\", \"name\": \"Shuffled dungeons (hard)\"}") != std::string::npos);
 }
 
 TEST_CASE("rando: a kit preset's seed built before 0.12.0 is made again under its string's folder (row 53)") {
@@ -3725,4 +3728,32 @@ TEST_CASE("rando: solo - no randomizer, or a randomizer seed with no session: no
         CHECK(w.runs.size() == 2);
         for (const std::string& l : rando.TakeLines()) CHECK(l.find("RESTART") == std::string::npos);
     }
+}
+
+// design-rando-settings-menu-0143 r2 F5: a preset picked over a settings string is set FIRST (the string still wins in
+// Wanted, so that Set plans nothing), THEN the string is cleared: the one change, one build of the preset. The reverse
+// order would build the old preset in between.
+TEST_CASE("rando: a preset picked over a settings string plans no build between its two Sets (F5)") {
+    World w;
+    CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
+    loader.Start();
+    auto hooks = w.Hooks();
+    hooks.probe_presets = false;
+    Rando rando(loader, hooks);
+    rando.Start();
+    w.Settings(loader);
+    REQUIRE(loader.Set(kFolder, "seed", "OWN1"));
+    REQUIRE(loader.Set(kFolder, "settings", "OOTRR1-EYAQCTABAHIHE"));
+    REQUIRE(loader.Set(kFolder, "on", "1"));
+    rando.Wait();
+    REQUIRE(w.runs.size() == 2);   // generate + build of the string
+    REQUIRE(loader.Set(kFolder, "preset", "keysanity"));
+    rando.Wait();
+    CHECK(w.runs.size() == 2);     // the string still wins: nothing planned, nothing built
+    CHECK(On(loader, FolderFor("OWN1", "OOTRR1-EYAQCTABAHIHE")));
+    REQUIRE(loader.Set(kFolder, "settings", ""));
+    rando.Wait();
+    REQUIRE(w.runs.size() == 4);   // the preset, once
+    CHECK(w.runs[2].find(L"keysanity") != std::wstring::npos);
+    CHECK(On(loader, FolderFor("OWN1", "keysanity")));
 }

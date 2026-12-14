@@ -685,6 +685,9 @@ are in [pause-world.md](pause-world.md), "Events stop only their own cast". Game
   sky does not run backwards.
 - **Issue 144.** Both players beat the Deku Tree's lone scrub (room B); B finishes the talk while A's text is still up:
   A's talk ends normally and the scrub is gone in both games.
+- **The forms swap strip.** A opens the forms swap strip next to enemies: on A's screen they keep moving, Link stands
+  (the stick and buttons work the strip only) and can be hit. Solo: the strip works as in 0.14.x. The log has
+  `coop: pause world: forms up: ... world_runs 1 ... menu holds held none (the strip takes none)`.
 - **Still stopped.** Game Over, a warp, Farore's Wind, a scene load, the title and the credits stop only that player's
   game, as before.
 - **Solo and row off.** Solo, and a session hosted with the row off: every talk, sign and cutscene stops the world as

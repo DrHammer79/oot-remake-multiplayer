@@ -1669,6 +1669,19 @@ public:
     };
     std::vector<QuietKill> TakeQuietKills() { return std::exchange(quiet_kills_, {}); }
     std::optional<coop::protocol::ObjectId> IdOf(std::uint64_t address) const;
+    // Trial of Courage P0 (coop_rogue_spawn.h, design-rogue-hordes section 3): the enemy our dev command made at
+    // `address` is bound now: at its first walk it becomes a made id of ours at once (the run-time spawn rule's
+    // body without its IsRunTimeSpawn wait or SpawnTwin), sent as OBJECT_SPAWN, then an ordinary shared enemy.
+    void ShareMade(std::uint64_t address, std::string name) { share_made_[address] = std::move(name); }
+    // Whether `id` is one of those (P1: the kill intake, the kill gate's rule).
+    bool IsRogue(const coop::protocol::ObjectId& id) const { return rogue_ids_.contains(id); }
+    // P1 (design-rogue-hordes 4.1 "Kill -> experience"): each death of one of those, ours (our OBJECT_REMOVE dead)
+    // or another owner's after a hand-over (theirs received), once per id; the run's director counts them.
+    struct RogueDeath {
+        coop::protocol::ObjectId id{};
+        std::string name;
+    };
+    std::vector<RogueDeath> TakeRogueDeaths() { return std::exchange(rogue_deaths_, {}); }
     // Difficulty's night horde (coop_difficulty.h Horde): how many players'
     // Links stand within kRollNearM of `at`, we among them: the others in our
     // scene whose last place (under kSceneStaleUs old) is that near.
@@ -2260,6 +2273,10 @@ private:
     std::map<std::uint64_t, std::uint64_t> bound_;  // actor to director key
     std::uint64_t next_key_ = 1;
     std::uint64_t made_counter_ = 0;
+    std::map<std::uint64_t, std::string> share_made_;      // ShareMade: actor to its name, until its first walk
+    std::set<coop::protocol::ObjectId> rogue_ids_;         // IsRogue
+    std::vector<RogueDeath> rogue_deaths_;                 // TakeRogueDeaths
+    std::set<coop::protocol::ObjectId> rogue_dead_;        // (each id's death once)
     std::uint8_t decider_ = 0;
     std::set<std::uint64_t> refused_;  // our own rolls, to delete
     std::size_t refused_count_ = 0;
