@@ -129,6 +129,7 @@ them on needs no new pack. Solo and in a session alike (nothing needs Host or Jo
   ends it (48 to 108), four times that while its clip is still playing. A press made in the last 20 frames plays right
   after it. A hit reaction from a player's hit takes 30 frames. Nothing else is asked meanwhile.
 - **Aim**: an attack or a jump goes at the lock-on target, else where the stick points, else where the form faces.
+  While ZL is held in a form with nothing locked, a player in reach (PvP on) goes before the stick (newer than 0.14.3).
 
 ### Link
 
@@ -343,6 +344,11 @@ run with the forms on, whether the gate is on or not.
   closer than that in front of the form would be behind him, so when a player our lock-on can take (PvP on, their
   copy up, in our scene) stands ahead of the form inside that distance, he stands half-way to the nearest one
   instead, as he does on a live lock (newer than 0.14.2). The hold's `anchor lock: zl` line says which player was offered.
+  Since Navi's own pick stays empty in a form, the hold names the player itself: their body in our Link's lock-on list
+  turns the Navi override on for them, and ZL reaches the game only after that (at most 150 ms after the press), so the
+  game's lock meets them as a target. While ZL is held our hidden Link faces the target (else the way the form faced at
+  the press), so the lock camera stays steady instead of following the form's turns. The hold line adds `hold player`,
+  `override ... frames before pass`, `aim` and `view max` (newer than 0.14.3).
 - **Their form, shown.** Every other game makes the pack's `CoopFormCopy_<X>` (made beside each form by
   `build.py --enemy-forms`: the form's own files without `SensorHitRef`, so it neither gives nor takes a hit: the
   form's game already landed each hit, and hits on the form are its own game's) at that player's sampled place,
