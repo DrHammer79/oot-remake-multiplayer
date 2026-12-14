@@ -91,6 +91,16 @@
 // and Biri's AI: the Appear ask of new rows is design-form-swap-effect's). Camera radius: each Enemy_<X>_Dictionary
 // (Bubble Blue / White 1.4, Red 1.5 and Biri 1.4 through $parent, Poe 1.8). Bari is left out (it splits into Biris on
 // death, an ActorHolder of its own).
+// design-form-kinds-families-0143 phase 3 (appendix C; the dump romfs read 2026-12-13): the ground kinds the old rules
+// left out, reached by root_only moves (design F3: in the action root, asked by none of the kind's AI). Asked
+// (asked_verbs): Floormaster Walk 1, Run 4, Wait 40, Hide 92, Appear 95; Gohma Larva Walk 1, Wait 40; Armos Wait 40,
+// Rest 262, GetUp 90. Root only: Floormaster RushAttack 116, Gohma Larva BasicAttack 112 (its leap,
+// ExecuteJumpToTarget), Armos BattleRun 203 (its hop, ExecuteAmosJumpAction) and BasicAttack 112. The Armos' Rest
+// (the statue, OneShotBSAChangeForm) is its L pose, left by its GetUp. Floormaster has NO hide pair: its Hide reaches
+// OneShotDeathRequestDeath (its divide into small hands; enemy_forms.py FORM_FATAL_NODES refuses it). Leever and Big
+// Leever are left out: check_form refuses them (no EnemyAttack body sensor: their ControllerSet has only Tgt and
+// Chemical sensors), and their Disappear ends the actor (OneShotActorSleepThis). Camera radius: each
+// Enemy_<X>_Dictionary (Floormaster 1.9, Gohma Larva 1.7, Armos 2.0).
 // Every kind is held in the fight brain verb LandBattle (860217336, kDrivenBrainVerb), whose AI names the node our
 // moves are asked with. Every ask node passes a TargetPos (the node's input of that name, same files): the moves get
 // a place ahead of the form (`places`), where the enemy's AI puts its foe.
@@ -218,7 +228,7 @@ struct Kind {
 // The rows (tools/puppet_pack/enemy_forms.py KINDS, the same asks: tests/test_enemy_forms.py). Row 0 is the default
 // kind (P1's Stalchild, unchanged); the others are made only once a kind is chosen (CoopEnemyFormsGame::ChooseKind).
 // The asks: coord reports/design-form-actions-all-appendix.md T1, one row each, in its column order.
-inline constexpr std::array<Kind, 29> kKinds{{
+inline constexpr std::array<Kind, 32> kKinds{{
     // design-form-move P1 (3) R1: run 0 (its AS has no Run clip, design-form-kinds-a R1).
     {.enemy = "Enemy_Stalchild", .actor = "CoopForm_Stalchild", .age = Age::child, .walk = 1, .run = 0,
      .attack = {.verb = 112}, .sink = 96, .rise = 95,
@@ -394,6 +404,25 @@ inline constexpr std::array<Kind, 29> kKinds{{
      .attack = {.verb = 112}, .jump = {.verb = 13},
      .places = true, .reach_m = 2.0f, .camera_radius_m = 1.4f, .appear = 0,
      .attack_frames = 90, .a_frames = 90, .r_frames = 0},
+    // design-form-kinds-families-0143 phase 3: the ground kinds the old rules left out (appendix C), each attack a
+    // root_only command. No A on any of them (Floormaster's Hide ends the actor). Move times: 90 frames when unread (a
+    // CHOICE, as the rows above).
+    {.enemy = "Enemy_Floormaster", .actor = "CoopForm_Floormaster", .age = Age::any, .walk = 1, .run = 4,
+     .attack = {.verb = 116, .root_only = true},
+     .places = true, .reach_m = 2.0f, .camera_radius_m = 1.9f, .appear = 0,
+     .attack_frames = 90, .a_frames = 0, .r_frames = 0},
+    {.enemy = "Enemy_Gohma_Larva", .actor = "CoopForm_Gohma_Larva", .age = Age::any, .walk = 1, .run = 0,
+     .attack = {.verb = 112, .root_only = true},
+     .places = true, .reach_m = 2.0f, .camera_radius_m = 1.7f, .appear = 0,
+     .attack_frames = 90, .a_frames = 0, .r_frames = 0},
+    // Armos: the stick asks BattleRun 203 (root only; its hop, ExecuteAmosAdvancedMove + ExecuteAmosJumpAction), asked
+    // every frame as any walk (a CHOICE: no `hop`, which is the Tektite's one-hop-per-ask Run, design-form-move fact
+    // 19; unread for the Armos). L: Rest 262 (the statue), left by GetUp 90 (both asked by its AI).
+    {.enemy = "Enemy_Amos", .actor = "CoopForm_Amos", .age = Age::any, .walk = 203, .run = 0,
+     .attack = {.verb = 112, .root_only = true},
+     .poses = {{{.ask = {.verb = 262}, .leave = {.verb = 90}}}},
+     .places = true, .reach_m = 2.0f, .camera_radius_m = 2.0f, .appear = 0,
+     .attack_frames = 90, .a_frames = 0, .r_frames = 0},
 }};
 
 // The row of form actor `actor` (none: not a kind).
