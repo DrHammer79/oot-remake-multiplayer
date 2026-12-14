@@ -54,6 +54,9 @@ Check (-not (Test-ProblemLine '[hos host] coop: host: player 2 joined: Mido')) '
 # (row 1113, patches-v4 0057) the exe's row 502 guard line is a problem, and its H1/H2 verdict survives the 300-char cut
 $guard = '[hos GraphicsWorker] nvn: nvnCommandBufferEndRecording with no command buffer (lr 0x8007bc58, 0 more since the last line): answered 0x1c0000a1b2c3d4, row 502 guard; coop: draw slots: H1: the table ran out (taken 9 of 8 a frame set, total 40, most 9, frame set 1 of 2, slot index 0)'
 Check (Test-ProblemLine $guard) 'the row 502 guard line is a problem'
+# fix-life-step-give-refused-0144: the Life step table's refusal (counted, with why) and its scene total
+foreach ($l in @('[hos Presentation Thread] warning: coop: objects: the game''s Life step table refused a change for 0x1053035c70 ''Enemy_DungeonBoss_Gohma_Egg'' (its table is full; 256 of 256 slots live, refusal 1 in this scene): an enemy''s is lost, anything else''s life written',
+    '[hos Presentation Thread] warning: coop: objects: the game''s Life step table refused 40 changes in all (the scene ended)')) { Check (Test-ProblemLine $l) "a Life step refusal is a problem: $l" }
 Check ($guard.Substring(0, [Math]::Min(300, $guard.Length)) -match 'draw slots: H1: the table ran out') 'the row 502 verdict is inside the cut'
 # (row 1149, patches-v4 0059) the exe's row 1149 guard and the native NVN layer's trouble lines are problems; its statistics are not
 Check (Test-ProblemLine '[hos ModuleSystemWorker5] nvn: nvnCommandBufferEndRecording on another job''s command buffer 0x1006c6ad88 (lr 0x8008678c, 0 more since the last line): run on its own 0x1006c6b010, row 1149 guard; coop: draw slots: H2: the frame set moved (taken 3 of 8 a frame set, total 40, most 5, frame set 1 of 2, slot index 11)') 'a 0059 nvn line is a problem'
@@ -631,3 +634,4 @@ Check ($shTails.Count -eq 3 -and $shTails[2] -like '*joining <name>''s game*') '
 Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 if ($failed) { Write-Host "$failed check(s) failed"; exit 1 }
 Write-Host 'problem report tests: all passed'
+
