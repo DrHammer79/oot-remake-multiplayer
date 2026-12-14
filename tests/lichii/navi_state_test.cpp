@@ -526,4 +526,9 @@ TEST_CASE("navi state: fix-form-player-lockon-0144, the form's hold player is he
     CHECK(HeldPlayerOrHold(on_p3, one, false, 2) == 3);
     // her pick of another player not held: no player (never the hold over her own pick)
     CHECK(HeldPlayerOrHold(on_p3, zero, false, 2) == 0);
+    // a live lock on an enemy (LockingOn 1, her pick no player's body): the game's lock wins, never the hold
+    CHECK(HeldPlayerOrHold(on_enemy, one, true, 2) == 0);
+    CHECK(HeldPlayerOrHold(on_enemy, one, false, 2) == 0);
+    // LockingOn 1 with her pick on the hold player: that player (HeldPlayer)
+    CHECK(HeldPlayerOrHold(on_p2, one, true, 2) == 2);
 }
