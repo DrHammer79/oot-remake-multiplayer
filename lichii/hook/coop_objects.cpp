@@ -5997,6 +5997,7 @@ private:
             return in;
         };
         std::optional<coop::protocol::Vec3> player;
+        bool dbno_link = false;  // fix-dbno-world-check-no-work-0144: GiveDbno named our Link in this walk
         std::vector<coop::protocol::Vec3> foes;  // down but not out: living enemies, where they stand
         std::vector<CoopHvProbe::Seen> hv_seen;  // Heroes vs Villains step 0 (LICHII_COOP_HV_PROBE)
         const bool hv_probe = CoopHvProbe::On();
@@ -6243,6 +6244,7 @@ private:
                         ReadHorseCopies(r, a);  // anim-sync-all P3: our hits on the others' horses
                     }
                     if (known.first == "Player_Child" || known.first == "Player_Adult") {
+                        dbno_link = true;
                         GiveDbno(r, a, value->first + 8, life,
                                  known.first == "Player_Adult");  // down but not out (coop_dbno_game.h)
                         // design-enemy-status-looks P0a: our shown body's bad condition (our Link, and our form's
@@ -6658,6 +6660,13 @@ private:
             CoopHvGame::NoteEnemies(main_, std::move(hv_game_seen), player ? &link_at : nullptr);
         }
         sync_.SetPlayer(player);
+        if (!dbno_link) {
+            // fix-dbno-world-check-no-work-0144: no Link of ours in this walk (a scene load, the title, Character
+            // Select's Customize screen, a save load): the down's body names no actor until he is seen again (the
+            // Crawl never calls the game on the gone one).
+            CoopDbno::SetOurComponents(0, 0, false, 0);
+            CoopDbno::SetOurLifeComponent(0);
+        }
         NoteOurLinkHit();  // row 230: a Redead's or Gibdo's scream on our Link (its Life step's hits)
         sync_.SetLures(CoopProjectiles::TheLures().Get());  // issue 151: our cast lures
         player_ = player;
