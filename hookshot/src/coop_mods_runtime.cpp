@@ -571,6 +571,10 @@ std::string RandoSettingsSummary(const std::string& settings_string) {
     return g_rando_tool ? g_rando_tool->SummaryOf(settings_string) : std::string();
 }
 
+CoopRandoTool::Tool* RandoTool() {
+    return g_rando_tool.get();
+}
+
 std::vector<std::string> PartFallbackLines() {
     static std::mutex m;
     static std::optional<std::vector<std::string>> lines;
