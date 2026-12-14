@@ -66,16 +66,7 @@ class _Module:
         self.defs.setdefault(name, []).append(node)
 
     def _import(self, node):
-        if isinstance(node, ast.ImportFrom) and (node.level == 1 or node.module == "puppet_pack"
-                                                 or (node.module or "").startswith("puppet_pack.")):
-            mod = node.module if node.level == 1 else (node.module or "")[len("puppet_pack."):] or None
-            for a in node.names:
-                local = a.asname or a.name
-                self.imports[local] = ("mod", a.name) if mod is None else ("name", mod, a.name)
-        elif isinstance(node, ast.Import):
-            for a in node.names:
-                if a.name.startswith("puppet_pack."):
-                    self.imports[a.asname or a.name] = ("mod", a.name[len("puppet_pack."):])
+        _add_import(self.imports, node)
 
     def _top(self, node):
         if isinstance(node, (ast.Import, ast.ImportFrom)):
@@ -92,6 +83,20 @@ class _Module:
                     self._import(sub)
             for name in _made_names(node):
                 self._own(name, node)
+
+
+def _add_import(imports, node):
+    """local name -> ("mod", module) | ("name", module, name) for an import of the package (others are left out)."""
+    if isinstance(node, ast.ImportFrom) and (node.level == 1 or node.module == "puppet_pack"
+                                             or (node.module or "").startswith("puppet_pack.")):
+        mod = node.module if node.level == 1 else (node.module or "")[len("puppet_pack."):] or None
+        for a in node.names:
+            local = a.asname or a.name
+            imports[local] = ("mod", a.name) if mod is None else ("name", mod, a.name)
+    elif isinstance(node, ast.Import):
+        for a in node.names:
+            if a.name.startswith("puppet_pack."):
+                imports[a.asname or a.name] = ("mod", a.name[len("puppet_pack."):])
 
 
 def _made_names(node):
@@ -182,20 +187,27 @@ def reach(entries, folder=None):
             if imp is not None:
                 todo.append((imp[1], "*") if imp[0] == "mod" else (imp[1], imp[2]))
             continue
-        mod_aliases = {k for k, v in m.imports.items() if v[0] == "mod"}
         for node in nodes:
+            # The definition's own imports (`from . import voices` inside a function) are followed like the module's.
+            local = {}
+            for sub in ast.walk(node):
+                if isinstance(sub, (ast.Import, ast.ImportFrom)):
+                    _add_import(local, sub)
+            imports = {**m.imports, **local}
+            mod_aliases = {k for k, v in imports.items() if v[0] == "mod"}
             dynamic = dynamic or _dynamic(node, mod_aliases)
             in_attr = set()
             for sub in ast.walk(node):
                 if isinstance(sub, ast.Attribute) and isinstance(sub.value, ast.Name) \
                         and sub.value.id in mod_aliases:
                     in_attr.add(id(sub.value))
-                    todo.append((m.imports[sub.value.id][1], sub.attr))
+                    todo.append((imports[sub.value.id][1], sub.attr))
             for sub in ast.walk(node):
                 if isinstance(sub, ast.Name) and id(sub) not in in_attr:
-                    if sub.id in m.defs:
-                        todo.append((mod, sub.id))
-                    elif sub.id in m.imports:
+                    if sub.id in local:
+                        imp = local[sub.id]
+                        todo.append((imp[1], "*") if imp[0] == "mod" else (imp[1], imp[2]))
+                    if sub.id in m.defs or sub.id in m.imports:
                         todo.append((mod, sub.id))
     return seen, whole, dynamic
 
