@@ -2417,7 +2417,27 @@ private:
         }
         std::optional<std::uint32_t> field;
         if (std::uint32_t v = 0; field_at != 0 && guest.Read(field_at, &v, sizeof v)) field = v;
-        const auto out = navi_override_.Frame(player, field);
+        // design-form-attack B3 step 4: Navi's target is the player's live Foe copy (their aim body since form-damage
+        // D3 step 1) -> no override: the Foe's own affiliation gives her the Enemy type (D9).
+        bool foe_target = false;
+        std::uint32_t navi_id = CoopNaviState::kNoLock;
+        if (player != 0 && field_at != 0) {
+            const u64 aim = CoopPuppet::TheDirector().LivePvpAimActor(player);
+            std::uint32_t aim_id = CoopNaviState::kNoLock;
+            foe_target = aim != 0 &&
+                         guest.Read(field_at - CoopNaviOverride::addr::kOverride + CoopNaviOverride::addr::kTargetId,
+                                    &navi_id, sizeof navi_id) &&
+                         guest.Read(aim + CoopPvpNative::kActorId, &aim_id, sizeof aim_id) && aim_id == navi_id &&
+                         CoopFormCopiesGame::FoeCopyOf(aim) == player;
+        }
+        {
+            const auto copy = foe_target ? CoopFormCopiesGame::ShownCopyOf(player) : std::nullopt;
+            if (const auto line = foe_target_log_.Line(player, foe_target, navi_id, copy ? copy->kind : std::string(),
+                                                       field)) {
+                LOG_INFO(Core, "{}", *line);
+            }
+        }
+        const auto out = navi_override_.Frame(CoopNaviOverride::OverridePlayer(player, foe_target), field);
         for (const std::string& line : out.log) LOG_INFO(Core, "{}", line);
         if (out.store && !guest.Write(field_at, &*out.store, sizeof *out.store) && !navi_override_write_said_) {
             navi_override_write_said_ = true;
@@ -2640,6 +2660,7 @@ private:
     std::uint8_t aim_number_ = 0;
     std::uint64_t aim_calls_ = 0;
     CoopNaviOverride::Override navi_override_;  // design-navi-target phase 3
+    CoopNaviOverride::FoeTargetLog foe_target_log_;  // design-form-attack B3 step 4
     bool navi_override_write_said_ = false;
     bool navi_manager_missing_said_ = false;  // design-form-attack B1: the "manager was not found" line, once until found
 };

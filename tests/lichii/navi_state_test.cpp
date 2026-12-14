@@ -410,6 +410,15 @@ TEST_CASE("navi state: PlayerOfLock names the player whose body our lock-on hold
     CHECK(PlayerOfLock(0x100, {}) == 0);
 }
 
+TEST_CASE("navi state: design-form-attack B3: a formed player's Foe copy id names that player") {
+    // PlayerBodies lists LivePvpAimActor first: with a live Foe it IS the Foe (CoopPuppet::FoeBodies::Apply), and
+    // the _Pvp body that held the place is among the parked ones (the lock-on switch off for it, row 382).
+    const std::vector<Body> bodies{{2, 0x1330 /* Foe copy */}, {2, 0x1330}, {2, 0x100 /* parked Link body */}};
+    CHECK(PlayerOfLock(0x1330, bodies) == 2);
+    CHECK(PlayerOfLock(0x100, bodies) == 2);
+    CHECK(PlayerOfLock(0x999, bodies) == 0);  // a real enemy of the same kind is no player
+}
+
 TEST_CASE("navi state: WithTarget measures her place from the target's shown body, else no target") {
     State s{proto::kNaviAttentionEnemy, proto::kNaviLockingOn, 0, {}};
     const std::array<float, 3> navi{10.0f, 3.0f, -4.0f};
