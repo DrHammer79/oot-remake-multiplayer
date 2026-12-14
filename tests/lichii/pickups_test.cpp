@@ -208,6 +208,24 @@ TEST_CASE("pickups: what the start merge said (fix-local-coop-profile-files-0141
     CHECK(CoopPickups::MergeSaidOf("", "One-time pickups:").empty());
 }
 
+TEST_CASE("pickups: only keys our game's 64-bit key list holds are shared as flags (row 1180)") {
+    const std::vector<std::uint64_t> keys{0x11, 0xa3cec9ac7c7e6ca0ull, 0x33, 0x44};
+    // 0xa3cec9ac7c7e6ca0 is not in the list; 0x44's answer is nothing (the list not in): stop there.
+    const auto split = CoopPickups::SplitByList(keys, [](std::uint64_t k) -> std::optional<bool> {
+        if (k == 0x44) return std::nullopt;
+        return k != 0xa3cec9ac7c7e6ca0ull;
+    });
+    CHECK(split.share == std::vector<std::uint64_t>{0x11, 0x33});
+    CHECK(split.not_listed == std::vector<std::uint64_t>{0xa3cec9ac7c7e6ca0ull});
+    CHECK(split.taken == 3);  // 0x44 is asked again next frame
+    const auto none = CoopPickups::SplitByList(keys, [](std::uint64_t) -> std::optional<bool> { return std::nullopt; });
+    CHECK(none.taken == 0);
+    CHECK(none.share.empty());
+    const auto all = CoopPickups::SplitByList(keys, [](std::uint64_t) -> std::optional<bool> { return true; });
+    CHECK(all.share == keys);  // Solo and every list that holds them: as before
+    CHECK(all.taken == keys.size());
+}
+
 TEST_CASE("pickups: the start merge's why lines ride along (fix-start-merge-essentials-0142)") {
     const std::string text =
         "Game files: 8668 of the game's files taken out of OoT.nup for the merge (once, kept in x)\n"
