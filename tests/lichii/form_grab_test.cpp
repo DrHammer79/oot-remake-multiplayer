@@ -238,3 +238,22 @@ TEST_CASE("form grab P2: NG5's watch: one refusal line per hold, the record and 
     w.Begin(std::nullopt);
     CHECK(w.End(5)->find("life not read") != std::string::npos);
 }
+
+TEST_CASE("form grab P2: a sender reset mid-session keeps its seq, so the others take its next hold") {
+    Sender s;
+    Pairs p;
+    for (const auto& m : s.Tick(Sender::Hold{2, 7}, proto::GrabEnd::none, 0)) {
+        p.Apply(1, m, 0);
+    }
+    REQUIRE(p.Of(1));
+    s.Reset();  // (forms switched off here: no off said)
+    CHECK_FALSE(s.Current());
+    p.Expire(2000);
+    CHECK_FALSE(p.Of(1));
+    const auto out = s.Tick(Sender::Hold{3, 9}, proto::GrabEnd::none, 3000);
+    REQUIRE(out.size() == 1);
+    CHECK(out[0].seq == 2);
+    p.Apply(1, out[0], 3000);
+    REQUIRE(p.Of(1));
+    CHECK(p.Of(1)->holder == 3);
+}

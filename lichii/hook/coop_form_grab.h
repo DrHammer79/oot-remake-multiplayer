@@ -120,6 +120,12 @@ public:
         return out;
     }
     std::optional<Hold> Current() const { return cur_; }
+    // Our side stopped (forms off, no game): the hold is dropped unsaid (the others' 1.5 s silence ends it); the seq
+    // goes on, so the next hold's on is a later seq than any the others heard from us this session.
+    void Reset() {
+        cur_.reset();
+        sent_ms_ = 0;
+    }
 
 private:
     static coop::protocol::GrabState Make(const Hold& h, std::uint16_t seq, bool on, coop::protocol::GrabEnd why) {
