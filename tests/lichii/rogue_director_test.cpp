@@ -190,22 +190,22 @@ TEST_CASE("rogue director: a kill counts once, only a bound one, with its kind's
     d.Start(1, kSeed, 1);
     const auto asks = d.Tick(0, 1, 1, {}, CapsFor(false));
     REQUIRE(asks.size() >= 2);
-    CHECK_FALSE(d.Died(asks[0].tag));   // not bound: no kill
+    CHECK_FALSE(d.Died(asks[0].tag).has_value());   // not bound: no kill
     d.Bound(asks[0].tag);
     CHECK(d.WaveOf(asks[0].tag) == std::optional<std::uint16_t>(1));
     const auto k = d.Died(asks[0].tag);
-    REQUIRE(k);
+    REQUIRE(k.has_value());
     CHECK(k->kind == asks[0].kind);
     CHECK(k->wave == 1);
     CHECK(k->xp == W::XpOf(W::kKinds[asks[0].kind], false));
-    CHECK_FALSE(d.Died(asks[0].tag));   // once
-    CHECK_FALSE(d.WaveOf(asks[0].tag));
+    CHECK_FALSE(d.Died(asks[0].tag).has_value());   // once
+    CHECK_FALSE(d.WaveOf(asks[0].tag).has_value());
     CHECK(d.Kills() == 1);
     // Another key (a rogue id's death in a session): once per key.
-    CHECK(d.DiedKey(77, 5, false, 3));
-    CHECK_FALSE(d.DiedKey(77, 5, false, 3));
+    CHECK(d.DiedKey(77, 5, false, 3).has_value());
+    CHECK_FALSE(d.DiedKey(77, 5, false, 3).has_value());
     CHECK(d.Kills() == 2);
-    CHECK_FALSE(d.Died(9999));
+    CHECK_FALSE(d.Died(9999).has_value());
 }
 
 TEST_CASE("rogue director: a new host goes on from made_index with the same plan") {

@@ -4,6 +4,7 @@
 #include "coop_rogue_spawn.h"
 
 #include <algorithm>
+#include <iterator>
 #include <atomic>
 #include <cctype>
 #include <cmath>
