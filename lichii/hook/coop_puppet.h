@@ -1121,12 +1121,37 @@ public:
     // design-no-pack-visible-players-0143 (coop_puppet_standin.h): the ages whose remote players this game shows by the
     // game's own PouchPlayer_<Age> (bit 0 child, bit 1 adult): CoopStandIn::Decide says stand-in, or the name tag only
     // once that age's stand-in failed (then the Director asks for it no more: StandInEnded). The planner names the
-    // stand-in for them (Planner::SetStandInAges). Phase 0: only the test switch LICHII_COOP_STANDIN. Any thread.
+    // stand-in for them (Planner::SetStandInAges). Phase 1: rules (a) and (b) (SetStandInPack), and the test switch
+    // LICHII_COOP_STANDIN. Any thread.
     std::uint8_t StandInAges() const;
     bool StandInEnded(bool adult) const;
+    // Decide's answer and reason for an age now (the log line's why; tests).
+    CoopStandIn::Out StandInWhy(bool adult) const { return StandInDecide(adult); }
     void SetStandInSwitch(CoopStandIn::Switch sw) {
         std::lock_guard lock(tunic_mutex_);
         standin_switch_ = sw;
+    }
+    // Rule (a), the players' Director only (CoopPuppetConfig::Configure): no puppet pack known at start (!HasPack() or
+    // PackMissingWhy() not empty) and the reason in words ("" = no manifest found).
+    void SetStandInPack(bool missing, std::string why) {
+        std::lock_guard lock(tunic_mutex_);
+        standin_pack_missing_ = missing;
+        standin_missing_why_ = why.empty() ? std::string("no manifest found") : std::move(why);
+    }
+    // The chat's notice (CoopPackNotice::TakeLines): a stand-in was made in this run; an age ended at the name tag
+    // only (rung 4); the switch is 0 (names only, as before). Any thread.
+    struct StandInNoticeState {
+        bool made = false;
+        bool names_only = false;
+        bool off = false;
+    };
+    StandInNoticeState StandInNotice() const {
+        StandInNoticeState s;
+        s.made = standin_made_.load(std::memory_order_relaxed);
+        s.names_only = standin_names_only_.load(std::memory_order_relaxed);
+        std::lock_guard lock(tunic_mutex_);
+        s.off = standin_switch_ == CoopStandIn::Switch::off;
+        return s;
     }
     // Row 469: wanted and not live this long = no copy here (10 s create timeout + one 5 s retry).
     static constexpr std::uint64_t kNoCopyMs = 15000;
@@ -2043,6 +2068,10 @@ private:
     // the planner), its probe meter per player number and the last body said per player (0xff: none yet).
     CoopStandIn::Switch standin_switch_ = CoopStandIn::SwitchFromEnv();
     std::array<CoopStandIn::Age, 2> standin_age_{};
+    bool standin_pack_missing_ = false;    // rule (a) (SetStandInPack)
+    std::string standin_missing_why_;
+    std::atomic<bool> standin_made_{false};        // StandInNotice
+    std::atomic<bool> standin_names_only_{false};
     std::array<CoopStandIn::Meter, 32> standin_meter_{};
     std::array<std::uint8_t, 32> body_said_ = [] {
         std::array<std::uint8_t, 32> a{};
@@ -2449,6 +2478,9 @@ private:
 // Configure once, before the game starts (CoopSvc does it).
 void Configure(PlannerSettings settings, bool verbose, Director::Log log);
 Director& TheDirector();
+// design-no-pack-visible-players-0143: the players' Director's stand-in state for the chat's notice (any thread; never
+// configures the puppets: before Configure, {off}: names only, as before).
+Director::StandInNoticeState StandInNotice();
 
 // Native puppets phase 3 (coop_lift_player.h): lifting another player. All of it does nothing until
 // WatchGamePlaces(true) (the lift switch on and connected: coop_lift_player_game.cpp Frame).

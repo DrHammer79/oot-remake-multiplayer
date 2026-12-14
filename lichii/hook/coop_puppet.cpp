@@ -1151,6 +1151,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                     if (CoopStandIn::IsStandIn(slot.actor_name)) {
                         auto& a = standin_age_[CoopStandIn::IsAdult(slot.actor_name)];
                         a.refused = a.timeouts = 0;
+                        standin_made_.store(true, std::memory_order_relaxed);  // (the chat's line: StandInNotice)
                     }
                     for (const bool adult : {false, true}) {
                         if (CoopStandIn::IsPackBodyOf(slot.actor_name, adult)) standin_age_[adult].plain_taken = true;
@@ -1204,6 +1205,11 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                 }
                 if (counts && CoopStandIn::IsStandIn(slot.actor_name)) {
                     StandInFailed(slot, true);  // design-no-pack-visible-players-0143 rung 4 (kStandInTimeouts)
+                }
+                // design-no-pack-visible-players-0143 rule (b): the chain's last puppet name timed out (counted as today).
+                if (const auto age = CoopStandIn::LastNameAge(slot.actor_name, true); counts && age) {
+                    std::lock_guard lock(tunic_mutex_);
+                    standin_age_[*age ? 1 : 0].LastTimedOut();
                 }
                 if (counts && IsCarryActor(slot.actor_name) && ++carry_timeouts_[slot.actor_name] == kCarryTimeouts) {
                     CarryFails(slot.actor_name, "P" + std::to_string(slot.number),
@@ -1906,15 +1912,21 @@ void Director::NoCopyFrame(std::uint32_t live, std::uint64_t now_ms) {
     no_copy_mask_.store(mask, std::memory_order_relaxed);
 }
 
-// design-no-pack-visible-players-0143 (coop_puppet_standin.h). Phase 0: only the test switch reaches Decide (In::rules
-// off); phase 1 hands it the pack facts and the player's streak.
+// design-no-pack-visible-players-0143 (coop_puppet_standin.h). Phase 1: the rules are on: the pack facts (rule (a),
+// SetStandInPack) and the age's last-name refusals (with the player's streak) and timeouts (rule (b)).
 CoopStandIn::Out Director::StandInDecide(bool adult) const {
     CoopStandIn::In in;
     {
         std::lock_guard lock(tunic_mutex_);
         in.sw = standin_switch_;
+        in.rules = true;
+        in.pack_missing = standin_pack_missing_;
+        in.missing_why = standin_missing_why_;
         const CoopStandIn::Age& a = standin_age_[adult ? 1 : 0];
         in.plain_taken = a.plain_taken;
+        in.last_name = a.last_streak > 0 || a.last_timeouts > 0;
+        in.refused_streak = a.last_streak;
+        in.last_timeouts = a.last_timeouts;
         in.standin_refused = a.refused;
         in.standin_timeouts = a.timeouts;
     }
@@ -1968,7 +1980,10 @@ void Director::StandInFailed(Slot& slot, bool timed_out) {
         }
         ended_now = !was && a.Ended();
     }
-    if (ended_now) NoteBody(slot.number, CoopStandIn::Body::name_only, slot.actor_name, StandInDecide(adult).why);
+    if (ended_now) {
+        standin_names_only_.store(true, std::memory_order_relaxed);  // (the chat's names-only line: StandInNotice)
+        NoteBody(slot.number, CoopStandIn::Body::name_only, slot.actor_name, StandInDecide(adult).why);
+    }
 }
 
 std::optional<Call> Director::StandInNext(Slot& slot, const Target* t, std::uint64_t now_ms) {
@@ -2131,6 +2146,12 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
         // Row 469: the same count per player number, which the tunic / native fallbacks below do not zero (NoCopyMask).
         if (slot.number < refused_streak_.size()) ++refused_streak_[slot.number];
         slot.phase = Phase::idle;
+        // design-no-pack-visible-players-0143 rule (b): a refusal of the chain's LAST name, with the player's streak
+        // (the colour / _Green / character refusals before it included). Decide opens rung 3 at kPlainRefused.
+        if (const auto age = CoopStandIn::LastNameAge(slot.actor_name); age && slot.number < refused_streak_.size()) {
+            std::lock_guard lock(tunic_mutex_);
+            standin_age_[*age ? 1 : 0].LastRefused(refused_streak_[slot.number]);
+        }
         // design-no-pack-visible-players-0143 rung 4: kStandInRefused in a row and that age's stand-in is asked no more.
         if (CoopStandIn::IsStandIn(slot.actor_name)) {
             StandInFailed(slot, false);
@@ -9076,6 +9097,11 @@ void Configure(PlannerSettings settings, bool verbose, Director::Log log) {
 Director& TheDirector() {
     Configure({}, false, {});
     return *g_director;
+}
+
+Director::StandInNoticeState StandInNotice() {
+    if (!g_configured || g_director == nullptr) return {false, false, true};  // (no puppets: names only, as before)
+    return g_director->StandInNotice();
 }
 
 void WatchGamePlaces(bool on) {
