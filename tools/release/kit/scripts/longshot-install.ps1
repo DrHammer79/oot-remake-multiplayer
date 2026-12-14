@@ -1599,6 +1599,9 @@ function Test-SquadalaRoom([string]$SqHome, [string]$Cache, [bool]$Built = $fals
 }
 
 function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]$AskLocal, [switch]$Restart, [switch]$ChooseGame) {
+    # (design-pack-parts-0144 phase 0: time lines of this start, puppet-pack.ps1 Write-SquadalaTimeLine)
+    $startT0 = [DateTime]::UtcNow
+    $timeLine = { param($What, $Since) if (Get-Command Write-SquadalaTimeLine -ErrorAction SilentlyContinue) { Write-SquadalaTimeLine $What $Since } }
     $sq = Get-SquadalaHome
     $was = Read-SquadalaInstallJson $sq
     $remembered = if ($was -and $was.longshot_from) { [string]$was.longshot_from } else { '' }
@@ -1779,10 +1782,14 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     }
     $began = [DateTime]::UtcNow
     if (Get-Command Get-SquadalaBuildBegan -ErrorAction SilentlyContinue) { $began = Get-SquadalaBuildBegan }
+    $t0 = [DateTime]::UtcNow
     $code = Invoke-SquadalaBuilder $exe (@('build', '--profile', $profileDir, '--game', $game, '--output', 'user') + $upArgs) $cache 'Building' $pack
+    & $timeLine 'build 1' $t0
     if ($pack -and -not $pack.Done) {
         if ($code -eq 0) { Write-Host '  The game is built; the puppet pack is still being made (the game starts when it is done).' }
+        $t0 = [DateTime]::UtcNow
         [void](Wait-SquadalaPackMake $pack)
+        & $timeLine 'pack wait after build 1' $t0
     }
     # (a pack the make switched in has none of your own tunic files yet: a make that ended DURING the build was switched
     # in by Invoke-SquadalaBuilder's Update-SquadalaPackMake (Complete-SquadalaPackMake, Done already), one that ended
@@ -1792,10 +1799,15 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     if (Get-Command Set-SquadalaPackWhyEnv -ErrorAction SilentlyContinue) { Set-SquadalaPackWhyEnv $profileDir }
     # (the build records the list: a pack switched in after it began is entered off ("copied") by Longshot, so the
     # same rule runs again; when it switched a mod on, the game is built again with it, at most two builds a start)
-    if ($code -eq 0 -and (Enable-SquadalaMods $exe $profileDir $cache $kitMods $modsFailed) -gt 0) {
+    $t0 = [DateTime]::UtcNow
+    $more = $code -eq 0 -and (Enable-SquadalaMods $exe $profileDir $cache $kitMods $modsFailed) -gt 0
+    & $timeLine $(if ($more) { 'mods list (a mod switched on: build 2)' } else { 'mods list (unchanged: no build 2)' }) $t0
+    if ($more) {
         Write-Host '  Putting the co-op pack into the game: Longshot builds once more (seconds to a few minutes; its window shows the progress).'
         [void](Approve-SquadalaKitModCode $exe $profileDir $cache $kitMods $Kit)   # (a mod switched in after the first build: its code too)
+        $t0 = [DateTime]::UtcNow
         $code = Invoke-SquadalaBuilder $exe @('build', '--profile', $profileDir, '--game', $game, '--output', 'user') $cache 'Building with the co-op pack'
+        & $timeLine 'build 2' $t0
     }
     Complete-SquadalaCharacterSelect $Kit $csMods $code
     $shaders = Get-SquadalaShaderLines $cache
@@ -1842,6 +1854,7 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     if (-not $Restart) {   # (too little free memory for the games about to start: one line)
         try { . (Join-Path $PSScriptRoot 'start-checks.ps1'); Show-KitMemoryProblem ([math]::Max(1, $players)) } catch { }
     }
+    & $timeLine 'start to game launch (the start merge runs in the game after this)' $startT0
     if ($players -ge 2) {
         . (Join-Path $PSScriptRoot 'local-coop.ps1')
         $games = @(Start-KitLocalCoopV4 $Kit $v4 $players)
