@@ -5058,7 +5058,7 @@ TEST_CASE("flag watcher: a refused FLAG_RESET is dropped when we stop hosting") 
 
 // ---- design-rogue-core P1d: a Trial of Courage run keeps flags local (set_run) ----
 
-TEST_CASE("flag watcher: in a run nothing is sent and nothing received is written; after it a re-base sends nothing") {
+TEST_CASE("flag watcher: in a run nothing is sent and nothing received is written, after it a re-base sends nothing") {
   FakeStore store = game();
   FlagWatcher w(shared(), FlagRole::player);
   w.frame(store);
