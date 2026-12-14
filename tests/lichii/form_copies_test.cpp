@@ -2,6 +2,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -10,6 +11,7 @@
 #include <ostream>
 #include <set>
 #include <string>
+#include <thread>
 #include <variant>
 #include <vector>
 
@@ -1846,4 +1848,26 @@ TEST_CASE("form-puppet-mirror: a reaction waits the same, a new epoch or a copy 
     CHECK_FALSE(c.fresh);
     c.Frame({proto::FormMove{5, Act(8), ""}}, 4060, 60);
     CHECK(c.fresh);
+}
+
+TEST_CASE("form copies: asks counted from 4 threads at once lose no count (design-thread-audit-part2 F1)") {
+    std::atomic<std::uint64_t> word{0};
+    constexpr int kThreads = 4;
+    constexpr int kAsks = 10000;
+    std::vector<std::thread> threads;
+    for (int t = 0; t < kThreads; ++t) {
+        threads.emplace_back([&word, t] {
+            for (int i = 0; i < kAsks; ++i) CountAsk(word, 100 + t);
+        });
+    }
+    for (auto& th : threads) th.join();
+    const std::uint64_t w = word.load();
+    CHECK((w >> 32) == std::uint64_t{kThreads} * kAsks);
+    const auto newest = static_cast<std::int32_t>(static_cast<std::uint32_t>(w));
+    CHECK(newest >= 100);
+    CHECK(newest < 100 + kThreads);
+    // One ask: count 1, that verb (as PackAsk).
+    std::atomic<std::uint64_t> one{0};
+    CountAsk(one, 37);
+    CHECK(one.load() == PackAsk(1, 37));
 }
