@@ -2996,6 +2996,7 @@ void Table::Reset() {
     dying_.clear();
     shot_ends_.clear();
     stream_notes_ = 0;
+    update_held_kinds_.clear();  // (said once per kind per session)
     for (auto& slot : dying_life_) {
         slot.store(0, std::memory_order_relaxed);
     }
