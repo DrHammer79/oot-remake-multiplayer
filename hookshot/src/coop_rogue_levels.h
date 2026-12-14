@@ -14,7 +14,9 @@
 //  - My picks go out as MOD_DATA coop/rogue (coop_rogue_level.h PackPicks); a watcher gets a banner notice
 //    "<name> took <row> <level>" when another player's value gains a level.
 //  - Run end (over, result, leaving, idle): pending picks dropped, the screen closed and unloaded, every row a pick
-//    armed disarmed; at idle my MOD_DATA value is cleared (phase 2 moves that to the result card's close).
+//    armed disarmed; my MOD_DATA value is cleared when my result card closes (else at idle).
+//  - P2: the run HUD (coop_rogue_hud.h) lives with the pick screen; the result card (coop_rogue_result.h) is made at
+//    my run's over/result once both are unloaded, A closes it (OnPad).
 // Mode off (no run): Step, OnPad, Shield and Busy return in their first line; nothing is made, set or held.
 // Logs (coop: family): 'rogue: level L xp X/N party P' (the host's module), 'rogue: offers L a,b,c', 'rogue: level L
 // pick <id> lv <n> (auto|player)', 'rogue: grant <what> (phase 3)', 'rogue: shield: <n> enemy hits held while choosing
