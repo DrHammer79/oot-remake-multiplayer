@@ -419,6 +419,15 @@ foreach ($c in @(
     @{ l = '[gst guest] warning: coop: rando: the host plays another randomizer seed than this game could not be applied'; r = $false }
 )) { Check ((Test-ProblemLine $c.l) -eq (-not $c.r)) "filter-19 seed routine=$($c.r): $($c.l)" }
 
+# row 1216: one unreliable sample lost is by design; a reliable loss or a drop stays a problem
+foreach ($c in @(
+    @{ t = 'reliable 0, unreliable 1 (OBJECT_SAMPLE 1); players dropped to rejoin 0'; r = $true }
+    @{ t = 'reliable 0, unreliable 3; players dropped to rejoin 0'; r = $true }
+    @{ t = 'reliable 1, unreliable 0 (FLAGS 1); players dropped to rejoin 0'; r = $false }
+    @{ t = 'reliable 10, unreliable 1 (FLAGS 10, OBJECT_SAMPLE 1); players dropped to rejoin 0'; r = $false }
+    @{ t = 'reliable 0, unreliable 1 (OBJECT_SAMPLE 1); players dropped to rejoin 1'; r = $false }
+)) { Check ((Test-ProblemLine "[hos host] coop: host: messages the server could not send: $($c.t)") -eq (-not $c.r)) "refused sends routine=$($c.r): $($c.t)" }
+
 # filter-19: a failed or timed-out start merge keeps its last 5 output lines as context; one that ended with 0 none
 $m = 0
 foreach ($c in @(
