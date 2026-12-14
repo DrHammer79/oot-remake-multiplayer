@@ -1519,7 +1519,7 @@ TEST_CASE("form target player: NearPlayerAhead takes the nearest player ahead of
 
 TEST_CASE("form target player: a ZL hold with no lock stands Link half-way to a player up close, a live lock wins") {
     Hold w;  // form at (7, 1, -2) facing +x, R 2.0
-    const std::vector<NearPlayer> near{{2, {8.4f, 1.0f, -2.0f}}};  // 1.4 m ahead: behind Link at R
+    const std::vector<NearPlayer> near{{2, {8.4f, 1.0f, -2.0f}, {}}};  // 1.4 m ahead: behind Link at R
     w.a.SetNearPlayers(near);
     w.Step(false);  // ZL up: kLeadM, the players change nothing
     CHECK(w.X() == doctest::Approx(7.0f + addr::kLeadM));
