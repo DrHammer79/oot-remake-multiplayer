@@ -6499,6 +6499,20 @@ TEST_CASE("native boss: fix-enemy-heal-hold-verb40: a free slot record (updated,
     CHECK(t.Totals().heal_update_held == 0);
 }
 
+TEST_CASE("native boss: fix-enemy-heal-hold-verb40: a new session (Reset) says the update wait again") {
+    Table t;
+    t.SetOn(true, true);
+    for (int session = 0; session < 2; ++session) {
+        FakeGuest g;
+        Row822(t, g);
+        RecordTook(g, true);
+        CHECK(FramesToAsk(t, g, Table::kHealHoldSteps + 10 * Table::kHealSteps) == 0);
+        CHECK(t.Totals().heal_update_held == 1);  // (counts_ start over with the session)
+        t.Reset();
+        t.SetOn(true, true);
+    }
+}
+
 TEST_CASE("native boss: fix-enemy-move-same-verb: a same-verb hold past kHealHoldSteps is said with the variation") {
     Table t;
     t.SetOn(true, true);
