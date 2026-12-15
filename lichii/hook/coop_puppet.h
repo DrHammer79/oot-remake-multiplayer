@@ -1230,6 +1230,25 @@ public:
         return {lift_failed_.begin(), lift_failed_.end()};
     }
     static constexpr int kLiftDropsFallback = 3;
+    // fix-players-invisible-until-load-0144: actors whose create the game dropped (state 4) kDropsHere times in a row in
+    // THIS scene, none of that name made here since. The game drops every create of some bodies for the rest of a
+    // scene (owner 12-14 runs: "request ... dropped (state 4); trying again in 5 s" 12x to 26x per player, the
+    // player unseen until a load); the planner shows the next body down for them (DropFallback) until our next scene
+    // load, which empties the list. Any thread.
+    std::vector<std::string> DroppedHere() const {
+        std::lock_guard lock(tunic_mutex_);
+        return {dropped_here_.begin(), dropped_here_.end()};
+    }
+    // The game's own stand-in may close DropFallback's chain (LICHII_COOP_STANDIN=0 turns it off). Any thread.
+    bool StandInAllowed() const {
+        std::lock_guard lock(tunic_mutex_);
+        return standin_switch_ != CoopStandIn::Switch::off;
+    }
+    static constexpr int kDropsHere = 2;
+    // A drop is asked again after this (5 s once the name is on DroppedHere: nothing below it is left to try).
+    static constexpr std::uint64_t kDropRetryMs = 1000;
+    // Once listed: the next create waits this long, so the planner (another thread) names the next body down first.
+    static constexpr std::uint64_t kDropFellMs = 200;
     // Row 7 (puppet-carry-0121): the pack's carry twins (PlannerSettings::carry_actors, PackCarryActors), the young
     // copies with Ruto's carried pose. While no carry twin was ever made, the first state-4 drop of one, its
     // kCarryTimeouts-th create timeout or kRefusedFast-th refusal turns the pose off for the session (CarryOff): the
@@ -2017,8 +2036,12 @@ private:
     std::vector<std::string> no_lift_actors_;      // SetNoLiftActors (sorted)
     std::set<std::string> lift_failed_;            // guarded by tunic_mutex_
     std::map<std::string, int> lift_drops_;        // by actor name: state-4 drops before it was ever taken
+    std::map<std::string, int> drops_here_;        // by actor name: state-4 drops in a row in this scene (calc thread)
+    std::set<std::string> dropped_here_;           // DroppedHere; guarded by tunic_mutex_
     std::set<std::string> lift_taken_;             // actors taken once: their drops are a load's, never the pack's
     void LiftDropped(const std::string& actor, const std::string& who);
+    // fix-players-invisible-until-load-0144: counts a state-4 drop in this scene; true when it put `actor` on DroppedHere.
+    bool DroppedInScene(const std::string& actor, const std::string& who);
     std::vector<std::string> carry_actors_;        // SetCarryActors (sorted)
     std::atomic<bool> carry_off_{false};
     bool carry_made_ = false;                      // a carry twin was taken once: the game makes them
@@ -2341,6 +2364,13 @@ std::vector<std::string> PackNoLiftActors(std::string_view manifest);
 // CoopPuppet_Child_Carry_Pvp. A twin's name as it is.
 std::string CarryActor(std::string_view actor);
 bool IsCarryActor(std::string_view actor);
+// fix-players-invisible-until-load-0144: the body shown for `actor` while the game drops its create in this scene
+// (`dropped`: Director::DroppedHere). One step at a time, each only while the name it reaches is on `dropped` too:
+// a carry or no-lift twin -> the copy itself; a real Player (CoopNative_*) -> `donor` (its look donor's copy; the
+// plain puppet when none); a colour, character or green copy -> the plain CoopPuppet_<Age> (quiet kept, _Pvp kept);
+// the plain one -> the game's own stand-in when `standin_ok`. A name not on `dropped` comes back as it is.
+std::string DropFallback(const std::string& actor, const std::string& donor, bool adult,
+                         const std::vector<std::string>& dropped, bool standin_ok);
 // The carry twins a manifest names (build.py "actors" entries), sorted.
 std::vector<std::string> PackCarryActors(std::string_view manifest);
 
@@ -2446,6 +2476,11 @@ public:
     void SetFailedTunics(std::vector<std::string> names) { failed_tunics_ = std::move(names); }
     // Lifting actors whose creates the game drops (Director::FailedLifts): their no-lift twin (NoLiftActor).
     void SetFailedLifts(std::vector<std::string> names) { failed_lifts_ = std::move(names); }
+    // fix-players-invisible-until-load-0144 (Director::DroppedHere, StandInAllowed): DropFallback's list.
+    void SetDroppedHere(std::vector<std::string> names, bool standin_ok) {
+        dropped_here_ = std::move(names);
+        standin_ok_ = standin_ok;
+    }
     // Row 7: the carry twins do not work here (Director::CarryOff): the plain copies.
     void SetCarryOff(bool off) { carry_off_ = off; }
     // design-no-pack-visible-players-0143 (Director::StandInAges): bit 0 child, bit 1 adult: ActorFor names the game's
@@ -2457,6 +2492,8 @@ private:
     PlannerSettings settings_;
     std::vector<std::string> failed_tunics_;
     std::vector<std::string> failed_lifts_;
+    std::vector<std::string> dropped_here_;  // SetDroppedHere
+    bool standin_ok_ = true;
     bool carry_off_ = false;
     std::uint8_t standin_ages_ = 0;
     std::string scene_;
