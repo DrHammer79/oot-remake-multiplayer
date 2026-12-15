@@ -2550,6 +2550,21 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
                 }
                 return std::nullopt;
             }
+            // fix-charsel-black-screen-0144 (Input::link_gate): no create while the game is making its player; asked
+            // once our Link is there (retry_ms stays due).
+            if (input_.link_gate && CoopPose::FindPlayer(guest, input_.main_base) == 0) {
+                if (!link_wait_said_) {
+                    link_wait_said_ = true;
+                    Say("P" + std::to_string(slot.number) + " " + t->actor +
+                        ": creates wait: the game has no Link of ours now (it is making its player: Character "
+                        "Select's swap, a load or an age change); asked once it has one");
+                }
+                return std::nullopt;
+            }
+            if (link_wait_said_) {
+                link_wait_said_ = false;
+                Say("creates go on: our Link is there again");
+            }
             // Row 469 step 7: a body the module holds (SetCreatesHeld) is not asked for at all; asked at once when
             // the hold ends (retry_ms stays due). Said once a run.
             if (CreateHeld(t->actor)) {
@@ -9749,6 +9764,7 @@ void StampDrawing(Input& input, std::uint64_t now_ms) {
     input.camera = camera_seen;
     input.drawn_since_ms = drawn_since_ms;
     input.settle_ms = 1000;
+    input.link_gate = true;   // fix-charsel-black-screen-0144: the real game: no create while it has no Link of ours
 }
 
 } // namespace CoopPuppet
