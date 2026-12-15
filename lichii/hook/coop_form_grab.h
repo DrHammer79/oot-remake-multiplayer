@@ -15,6 +15,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "coop/protocol/messages.hpp"
@@ -303,6 +304,78 @@ private:
     bool on_ = false;
     std::uint32_t bites_ = 0;
     std::optional<std::int32_t> life_;
+};
+
+// ---- design-form-grab step 2b: the copy ride (GRAB COPY RIDE GO, Coordinator #397, 12-14) ----
+// Phase 2 step 2: on the holder's game (its own live form) and on a third game (the holder's Foe copy) the HELD
+// player's Link copy rides the holder's form by the game's own ride call (coop_lift_player.h seat::kRide, mode 1,
+// seat 0 as the Player's own ReactionEaten mount gives it: G3), so that game's own module plays the hold; at off the
+// game's own get-off (mode 3). NG3 (the ride call on a copy does not crash: P0b crashed once on a pack-made seat with
+// the real Link) is NOT proven, so this ships OFF: only LICHII_COOP_GRAB_COPY_RIDE=1 turns it on (the owner's test).
+// Off = phase 2 as built (no bind, no ride call: CoopPuppet::Director::GrabRideCall returns first).
+inline constexpr const char* kCopyRideSwitch = "LICHII_COOP_GRAB_COPY_RIDE";
+inline bool CopyRideOfEnv(const char* v) {
+    return v != nullptr && v[0] == '1' && v[1] == '\0';
+}
+
+// Whose seat VICTIM's Link copy rides here: none, our own live form (we hold them), or the holder's Foe copy (a third
+// game). Never our own Link (its hold is the game's own, phase 1) and never with the switch off.
+enum class RideHost : std::uint8_t { none, our_form, holder_copy };
+inline RideHost CopyRideHost(bool on, const std::optional<Pairs::Pair>& pair, std::uint8_t victim, std::uint8_t self,
+                             bool ours_on, std::uint32_t ours_epoch) {
+    if (!on || !pair || victim == 0 || self == 0 || victim == self || pair->holder == victim) {
+        return RideHost::none;
+    }
+    if (pair->holder == self) {
+        return ours_on && ours_epoch != 0 && ours_epoch == pair->epoch ? RideHost::our_form : RideHost::none;
+    }
+    return RideHost::holder_copy;
+}
+
+// ONE ride call per hold (design phase 2 step 2): the want given to CoopLiftPlayer::SeatRide for the copy's slot.
+// host: the seat's actor this frame (0: no hold); bound, tries: the SeatRide's; idle, riding_host: the copy's Rider
+// read ([rider+0x38] 0, [rider+0x190] names host). Spent (no further call this hold) once the copy rode and the game
+// let it go (its own Attack_End) or the one call stayed idle for kRefusedFrames (the game refused it: NG3's "not
+// ridden"). A new host (another hold, a re-made form) waits for the old cell's unbind.
+class CopyRideGate {
+public:
+    static constexpr int kRefusedFrames = 3;
+    bool Want(std::uint64_t host, bool bound, int tries, bool idle, bool riding_host) {
+        if (host != host_) {
+            if (bound) {
+                return false;  // off the old seat and unbound first
+            }
+            *this = CopyRideGate{};
+            host_ = host;
+        }
+        if (host == 0) {
+            return false;
+        }
+        if (riding_host) {
+            rode_ = true;
+            idle_frames_ = 0;
+            return !spent_;
+        }
+        if (tries >= 1 && idle) {
+            if ((rode_ || ++idle_frames_ >= kRefusedFrames) && !spent_) {
+                spent_ = true;
+                refused_ = !rode_;
+            }
+        } else {
+            idle_frames_ = 0;
+        }
+        return !spent_;
+    }
+    bool Spent() const { return spent_; }
+    // Read once after the spend: the one call was refused (never rode).
+    bool TakeRefused() { return std::exchange(refused_, false); }
+
+private:
+    std::uint64_t host_ = 0;
+    bool rode_ = false;
+    bool spent_ = false;
+    bool refused_ = false;
+    int idle_frames_ = 0;
 };
 
 }  // namespace CoopFormGrab
