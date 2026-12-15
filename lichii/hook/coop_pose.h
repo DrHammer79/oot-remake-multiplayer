@@ -293,7 +293,7 @@ private:
     // around the shown time that carried it (SpanBones).
     std::vector<std::optional<std::vector<std::uint16_t>>> timed_sent_;
     bool SentIn(std::size_t i, std::uint16_t bone) const;
-    void SpanBones(Pose& out, std::uint64_t show, std::size_t i) const;
+    void SpanBones(Pose& out, std::uint64_t show, std::uint64_t delay_ms, std::size_t i) const;
     // idle-twitch: when each bone was last sent (made time), and the slow ones being eased.
     struct Ramp {
         BonePose from;

@@ -1,6 +1,7 @@
 #include "coop/presence/presence.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <utility>
@@ -67,6 +68,40 @@ std::optional<Quat> rotation_up_to(const std::deque<Sample>& samples, std::size_
 }
 
 bool valid_number(std::uint8_t n) { return n >= 1 && n <= coop::protocol::kMaxPlayers; }
+
+
+// A packed rotation (PoseBone: "smallest three", CoopPose::PackRot32) as a quaternion.
+std::array<float, 4> unpack_rotation(std::uint32_t packed) {
+  std::array<float, 4> q{};
+  const std::uint32_t largest = packed >> 30;
+  float sum = 0.0f;
+  int shift = 20;
+  for (std::uint32_t i = 0; i < 4; ++i) {
+    if (i == largest) continue;
+    q[i] = (static_cast<float>((packed >> shift) & 1023u) / 511.0f - 1.0f) * 0.70710678f;
+    sum += q[i] * q[i];
+    shift -= 10;
+  }
+  q[largest] = std::sqrt((std::max)(0.0f, 1.0f - sum));
+  return q;
+}
+
+// fix-players-choppy-0144: whether a bone moved from `a` to `b` in `seconds` faster than the track eases (ShowDelay).
+bool moves_fast(const protocol::PoseBone& a, const protocol::PoseBone& b, float seconds) {
+  if (a.rotation && b.rotation) {
+    const auto p = unpack_rotation(*a.rotation), q = unpack_rotation(*b.rotation);
+    const float d = std::fabs(p[0] * q[0] + p[1] * q[1] + p[2] * q[2] + p[3] * q[3]);
+    if (2.0f * std::acos((std::min)(d, 1.0f)) > ShowDelay::kFastRad * seconds) return true;
+  }
+  const auto far = [&](const auto& x, const auto& y) {
+    if (!x || !y) return false;
+    for (std::size_t i = 0; i < 3; ++i) {
+      if (std::fabs(static_cast<float>((*x)[i] - (*y)[i])) / protocol::kPoseUnit > ShowDelay::kFastUnit * seconds) return true;
+    }
+    return false;
+  };
+  return far(a.translation, b.translation) || far(a.scale, b.scale);
+}
 
 }  // namespace
 
@@ -387,10 +422,15 @@ void Presence::seen_pose(std::uint8_t number, const protocol::PlayerPose& pose, 
   std::uint64_t gap = 0;
   for (const protocol::PoseBone& b : pose.bones) {
     if (b.bone >= 1024) continue;
-    if (p->bone_sent_us_.size() <= b.bone) p->bone_sent_us_.resize(std::size_t{b.bone} + 1, 0);
-    std::uint64_t& last = p->bone_sent_us_[b.bone];
-    if (last != 0 && made > last && made - last <= ShowDelay::kMaxPoseGapUs) gap = (std::max)(gap, made - last);
-    if (made > last) last = made;
+    if (p->bone_sent_.size() <= b.bone) p->bone_sent_.resize(std::size_t{b.bone} + 1);
+    auto& [last, was] = p->bone_sent_[b.bone];
+    if (made <= last) continue;
+    if (last != 0 && made - last > gap && made - last <= ShowDelay::kMaxPoseGapUs &&
+        moves_fast(was, b, static_cast<float>(made - last) / 1e6f)) {
+      gap = made - last;
+    }
+    last = made;
+    was = b;
   }
   p->delay_.seen_pose(made, server_now_us, gap);
 }
