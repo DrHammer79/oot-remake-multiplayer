@@ -33,7 +33,6 @@ using CoopNativeInput::View;
 
 struct Glue {
     CoopPlayerInput::WrapsVerdict wraps;  // from Hookshot's world hello (SetWrapsPresent)
-    std::atomic<bool> failed{false};   // this session
     CoopPlayerInput::Wraps input;
     std::mutex mutex;                  // the senders and receivers, and the view below
     CoopNativeInput::Sender sender;
@@ -77,7 +76,9 @@ bool On() {
     Glue& g = TheGlue();
     // Rows 368/369: and only once our Link ran through the Player's real pad read (patch 0017 r2's sites): a game
     // with the first 0017 alone has wraps 16-19, which never run, so a copy there would read our pad.
-    return Switch() && g.wraps.Present() && g.input.PadSeen() && !g.failed.load(std::memory_order_relaxed);
+    // (fix-carry-refused-custom-models-0144: a failed real Player is that player's alone, CoopPuppet::NativeAllowed's
+    // mask; before, one failure turned this off, so every copy was a puppet and every lift refused for the session)
+    return Switch() && g.wraps.Present() && g.input.PadSeen();
 }
 
 bool Allowed(std::uint8_t number) {
@@ -85,11 +86,9 @@ bool Allowed(std::uint8_t number) {
 }
 
 void Fail(std::uint8_t number, const std::string& why) {
-    if (!TheGlue().failed.exchange(true)) {
-        LOG_WARNING(Core, "coop: native player: P{}'s real Player {}: every copy is the plain puppet until the next "
-                          "session",
-                    number, why);
-    }
+    LOG_WARNING(Core, "coop: native player: P{}'s real Player {}: P{}'s copy is the plain puppet {} (the other players "
+                      "keep theirs)",
+                number, why, number, CoopPuppet::NativeRetryText(number));
 }
 
 int Wrap(std::uint32_t id, int phase, std::uint64_t* x, const CoopPlayerInput::Guest& guest) {
@@ -231,7 +230,7 @@ void Frame(coop::host::Session* session, std::uint64_t main_base) {
             if (g.connected) {
                 g.sender.Reset();
                 for (auto& r : g.receivers) r.Reset();
-                g.failed.store(false);  // the next session tries the real Player again
+                CoopPuppet::ForgetNativeFailures();  // the next session tries every real Player again
             }
             g.connected = false;
             return;
