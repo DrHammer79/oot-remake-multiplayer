@@ -2399,3 +2399,87 @@ TEST_CASE("pose: rot32 on a captured pose stream (POSE_CAPTURE=<file of LICHII_C
     CHECK(limb_off < 0.006);
     CHECK(flips_off_zero == 0);
 }
+
+// fix-players-choppy-0144: at 4+ watchers a pose carries ~60 of Link's ~120 moving bones, so a fast bone comes in
+// every 2nd-4th pose. Fill held it between (drawn still for 2-4 intervals, then a jump: the 5-player log's "limbs:
+// uneven 0.3-0.6, jumps 17-220/s"); now it is blended between the poses that carried it. Bone 1 goes in every pose,
+// bone 2 (a limb's swing, 0.8 rad once a second: past idle-twitch's slow ramp) in every 3rd; 15 poses a second, each
+// 120 ms old when it comes; drawn every 16 ms. Before: at the samples' delay (230 ms). After: blended by bone, at the
+// delay that covers the bone's resend gap (338 ms); at 230 ms blending by bone alone is worse (checked).
+TEST_CASE("pose: a fast bone left out of poses is drawn between its own sends, not held and jumped") {
+    auto angle_of = [](const CoopPose::Quat& q) { return 2.0f * std::atan2(q[2], q[3]); };
+    auto quat = [](float a) { return CoopPose::Quat{0.0f, 0.0f, std::sin(a / 2), std::cos(a / 2)}; };
+    struct Out {
+        float worst_step = 0.0f;   // the largest frame step of bone 2 (radians)
+        float worst_error = 0.0f;  // the largest distance from where it really was at the shown time
+        int held_then_jumped = 0;  // frames bone 2 moved after 3+ still frames
+    };
+    auto run = [&](bool tell_sent, std::uint64_t delay_ms) {
+        CoopPose::Track t;
+        const std::uint64_t interval = 66;
+        const std::uint64_t start = 10'000;
+        std::uint64_t made = start;
+        int k = 0;
+        Out o;
+        std::optional<float> last;
+        int still = 0;
+        // Each pose comes 120 ms after it was made; a frame every 16 ms draws now - 230 ms.
+        for (std::uint64_t now = start; now < start + 3'000; now += 16) {
+            for (; made + 120 <= now; made += interval, ++k) {
+                CoopPose::Pose p;
+                p.skeleton = 7;
+                // a limb's swing: 0.8 rad either way, once a second (a run's step)
+                const float a = 0.8f * std::sin(6.2831853f * static_cast<float>(made - start) / 1000.0f);
+                CoopPose::BonePose b1;
+                b1.bone = 1;
+                b1.rotation = quat(a);
+                p.bones.push_back(b1);
+                if (k % 3 == 0) {
+                    CoopPose::BonePose b2;
+                    b2.bone = 2;
+                    b2.rotation = quat(a);
+                    p.bones.push_back(b2);
+                }
+                if (tell_sent) {
+                    t.Add(std::move(p), now, made);
+                } else {
+                    t.Push(t.Fill(std::move(p)), now, made);  // the old way: every bone of the filled pose counts
+                }
+            }
+            if (now < start + 600) continue;  // settled
+            const auto shown = t.At(now, delay_ms);
+            REQUIRE(shown);
+            REQUIRE(shown->bones.size() == 2);
+            const float a = angle_of(*shown->bones[1].rotation);
+            const float truth = 0.8f * std::sin(6.2831853f * static_cast<float>(now - delay_ms - start) / 1000.0f);
+            o.worst_error = std::max(o.worst_error, std::fabs(a - truth));
+            if (last) {
+                const float step = std::fabs(a - *last);
+                o.worst_step = std::max(o.worst_step, step);
+                if (step < 1e-5f) {
+                    ++still;
+                } else {
+                    if (still >= 3) ++o.held_then_jumped;
+                    still = 0;
+                }
+            }
+            last = a;
+        }
+        return o;
+    };
+    const Out before = run(false, 230);
+    const Out after_230 = run(true, 230);
+    // The delay the fix sets for this stream (ShowDelay: 90th percentile age 120 + the bone's resend gap 198 +
+    // kPoseMarginUs 20).
+    const Out after = run(true, 338);
+    MESSAGE("same 230 ms delay, blended by bone: worst step " << after_230.worst_step << " rad, "
+                                                              << after_230.held_then_jumped << " held-then-jumped");
+    MESSAGE("bone sent every 3rd pose: worst frame step " << before.worst_step << " rad, " << before.held_then_jumped
+                                                           << " held-then-jumped, worst error " << before.worst_error
+                                                           << " rad -> " << after.worst_step << " rad, "
+                                                           << after.held_then_jumped << ", " << after.worst_error << " rad");
+    CHECK(before.held_then_jumped > 5);
+    CHECK(after.held_then_jumped == 0);
+    CHECK(after.worst_step < before.worst_step);
+    CHECK(after.worst_error < before.worst_error);
+}
