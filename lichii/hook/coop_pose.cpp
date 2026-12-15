@@ -661,7 +661,7 @@ bool Track::SentIn(std::size_t i, std::uint16_t bone) const {
 // not carry (Fill's held copy) is taken from the nearest poses on either side that did, at `show`: its own samples,
 // blended over their own interval, instead of held for 2-4 intervals and then jumped. With no such pose yet on the
 // later side (it comes within the show delay, mostly) it stays as blended.
-void Track::SpanBones(Pose& out, std::uint64_t show, std::size_t i) const {
+void Track::SpanBones(Pose& out, std::uint64_t show, std::uint64_t delay_ms, std::size_t i) const {
     if (i + 1 >= timed_.size()) return;
     for (BonePose& x : out.bones) {
         if (SentIn(i, x.bone) && SentIn(i + 1, x.bone)) continue;
@@ -688,6 +688,9 @@ void Track::SpanBones(Pose& out, std::uint64_t show, std::size_t i) const {
         const std::uint64_t from = timed_[*before].first;
         const std::uint64_t to = timed_[*after].first;
         if (to <= from || show < from) continue;
+        // Longer than the delay: `after` came once `show` was well past `before` (a limb at rest that starts to move in
+        // a small session), and the span would jump to its middle at once: as blended, over the last interval.
+        if (to - from > delay_ms) continue;
         const float t = std::min(1.0f, static_cast<float>(show - from) / static_cast<float>(to - from));
         BonePose y = Between(*a, *b, t);
         y.flags = t < 0.5f ? a->flags : b->flags;
@@ -704,7 +707,7 @@ std::optional<Pose> Track::At(std::uint64_t now_ms, std::uint64_t delay_ms) cons
             const auto& [b_ms, b] = timed_[i + 1];
             if (show < b_ms) {
                 Pose out = Blend(a, b, static_cast<float>(show - a_ms) / static_cast<float>(b_ms - a_ms));
-                SpanBones(out, show, i);
+                SpanBones(out, show, delay_ms, i);
                 return out;
             }
         }

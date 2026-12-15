@@ -14,6 +14,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "coop/protocol/messages.hpp"
@@ -141,7 +142,8 @@ class Player {
   std::deque<Sample> samples_;
   std::optional<std::uint64_t> last_shown_us_;
   ShowDelay delay_;  // report 37: how late this player is drawn
-  std::vector<std::uint64_t> bone_sent_us_;  // fix-players-choppy-0144: per bone of Link's pose, its last made time
+  // fix-players-choppy-0144: per bone of Link's pose, its last made time and value.
+  std::vector<std::pair<std::uint64_t, protocol::PoseBone>> bone_sent_;
 };
 
 class Presence {
@@ -184,7 +186,7 @@ class Presence {
   void seen(std::uint8_t number, std::uint64_t sample_us, std::uint64_t server_now_us);
   // fix-players-choppy-0144: the same for a PLAYER_POSE of `number`: its limbs are drawn with
   // the same delay, so it must cover their age and interval too (ShowDelay::seen_pose).
-  // Its gap is the longest time since one of the bones it carries was last sent (the bone budget's resend).
+  // Its gap is the longest time since one of the moving bones it carries was last sent (the bone budget's resend).
   void seen_pose(std::uint8_t number, const protocol::PlayerPose& pose, std::uint64_t server_now_us);
   // How late `number` is drawn now (at least Settings::show_delay_us); the
   // floor for a player not known.

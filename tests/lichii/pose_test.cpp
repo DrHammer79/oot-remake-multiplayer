@@ -18,6 +18,7 @@
 #include <string_view>
 #include <vector>
 
+#include "coop/presence/presence.hpp"
 #include "coop/protocol/codec.hpp"
 #include "coop_form_copies_game.h"
 #include "coop_pose.h"
@@ -2482,4 +2483,61 @@ TEST_CASE("pose: a fast bone left out of poses is drawn between its own sends, n
     CHECK(after.held_then_jumped == 0);
     CHECK(after.worst_step < before.worst_step);
     CHECK(after.worst_error < before.worst_error);
+}
+
+// fix-players-choppy-0144 (review): the delay Presence sets for the stream Link's own picker makes (BonePicker, PlanFor):
+// 300 bones, 120 of them swinging `swing` rad once a second, the rest breathing (0.02 rad every 4 s). Slow bones go
+// every 100-500 ms (their change is under a packed step for long) and are eased by the track: they must not set the
+// delay, or every session's players, and the enemies they own, are drawn later for bones that need none of it.
+TEST_CASE("pose: only bones that really move set the show delay: a small or still session keeps the samples' aim") {
+    auto delay_ms = [](std::size_t watchers, std::uint64_t age_us, float swing) {
+        coop::presence::Presence p;
+        coop::protocol::Welcome w;
+        w.player_number = 1;
+        p.on_welcome(w);
+        coop::protocol::PlayerJoined join;
+        join.player_number = 2;
+        join.nickname = "Zelda";
+        REQUIRE(p.on_joined(join));
+        const CoopPose::StreamPlan plan = CoopPose::PlanFor(watchers);
+        CoopPose::BonePicker picker;
+        std::uint32_t seq = 0;
+        for (std::uint64_t ms = 100'000; ms < 110'000; ms += plan.IntervalMs()) {
+            const float t = static_cast<float>(ms - 100'000) / 1000.0f;
+            coop::protocol::PlayerPose pose;
+            for (std::uint16_t i = 0; i < 300; ++i) {
+                const float breath = 0.02f * std::sin(1.5708f * t + 0.1f * i);
+                const float a = i < 120 && swing > 0.0f ? swing * std::sin(6.2832f * t + 0.3f * i) : breath;
+                coop::protocol::PoseBone b;
+                b.bone = i;
+                b.rotation = CoopPose::PackRot32({0.0f, 0.0f, std::sin(a / 2), std::cos(a / 2)});
+                pose.bones.push_back(b);
+            }
+            pose.bones = picker.Pick(7, pose.bones, ms, plan.bytes - CoopPose::kPoseHeaderBytes);
+            const std::uint64_t made = ms * 1000, now = made + age_us;
+            coop::protocol::PlayerSample s;
+            s.player_number = 2;
+            s.position = coop::protocol::Vec3{0, 0, 0};
+            s.time = {made, ++seq};
+            p.on_sample(s);
+            p.seen(2, made, now);
+            pose.player_number = 2;
+            pose.skeleton = 7;
+            pose.time = {made, seq};
+            p.seen_pose(2, pose, now);
+            p.shown(2, now);
+        }
+        return p.show_delay_us(2) / 1000;
+    };
+    const auto lan_still = delay_ms(1, 5'000, 0.0f), lan_run = delay_ms(1, 5'000, 0.8f);
+    const auto net_still = delay_ms(4, 120'000, 0.0f), net_run = delay_ms(4, 120'000, 0.8f);
+    MESSAGE("delay ms: 2 players still " << lan_still << ", running " << lan_run << "; 5 players still " << net_still
+                                          << ", running " << net_run);
+    CHECK(lan_still <= 100);   // the samples' aim: 5 + 60, or presence's floor
+    CHECK(lan_run <= 100);
+    CHECK(net_still == 180);   // 120 + 60
+    CHECK(net_run > 220);      // a bone in every 2nd-4th pose: its gap is covered
+    CHECK(net_run <= 120 + 250 + 20);
+    static_assert(coop::presence::ShowDelay::kFastRad == CoopPose::kRampRad);
+    static_assert(coop::presence::ShowDelay::kFastUnit == CoopPose::kRampUnit);
 }
