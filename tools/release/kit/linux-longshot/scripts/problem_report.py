@@ -82,7 +82,9 @@ PROBLEM_CONTEXT = re.compile(
     r"coop: scene flow: the map change event \S+ is refused: the way back to the title has pressed Title Screen|"
     r"coop: cutscene: our game started \S+: not sent \((?:a part of a gift scene|the game has no event setting of that name|it changes the player's own things|it turns a room of each game's own)|"
     r"coop: host: relay: a guest asked for the direct way: not taken, they come through the relay\s*$|"
-    r"coop: enemy form: not taken again: |coop: pvp stun: P\d+'s copy never showed the stun pose in \d+ ms \(last |coop: objects: share a hit for our enemy that was not here was lost \(\d+ from player \d+\)")
+    r"coop: enemy form: not taken again: |coop: pvp stun: P\d+'s copy never showed the stun pose in \d+ ms \(last |coop: objects: share a hit for our enemy that was not here was lost \(\d+ from player \d+\)|"
+    r"(?:server refused: |Multiplayer page says: Turned away: |the join was turned away \()the host banned you from this game|coop: bosses: .*: ours held '.*' \(brain -?\d+, action (?:-?\d+|none), life -?\d+\) \d+ s with no hit: stuck, its AI chooses again \(\d+ of \d+\)\s*$|"
+    r"coop: save: our game is in its autosave cooldown for longer than the wait and its last save is more than \d+ s old: sending our last save on disk at once|coop: host: refused a connection, reason 3\b")
 PROBLEM_PAIR = re.compile(r"coop: puppet: P\d+: request 0x\w+ in handle slot 0x\w+ timed out before it gave an actor")
 PROBLEM_PAIR_NEEDS = "its create timed out"
 # CENSUS lines (flag census, design-flag-census-0142): the flags the game wrote that no list of ours has. Never a problem
