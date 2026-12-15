@@ -17,6 +17,7 @@
 //                         after the load the map change to the arena; in the arena the countdown (chat "get ready!",
 //                         "3", "2", "1"), then "Wave 1". A trip step that fails before the run file is mounted cancels
 //                         the run (idle, a line); once it is mounted the run ends and the trip home starts.
+//   /trial xp <n>         (P1 levelup) n XP into the party's pool, as n kill points would.
 //   /trial end            the run ends (leaving): the /trial back trip, then idle. Also when the title is opened by
 //                         hand mid-run. While a run is on, /trial kit and /trial arena are refused, /trial back = end.
 //
@@ -31,7 +32,10 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
+
+#include "coop_rogue_run.h"
 
 namespace CoopRogueModule {
 
@@ -65,5 +69,18 @@ void MenuStart();
 void MenuEnd();
 // Again (P1c, at the result): a fresh run with the kit (Back is MenuEnd: the trip home).
 void MenuAgain();
+
+// ---- design-rogue-levelup P1 (coop_rogue_levels.h) ----
+// The run as the level glue sees it (any thread, never waits on the trip's steps): nothing while idle (one load).
+struct RunView {
+    CoopRogue::RunInfo info;
+    bool owner = true;      // solo / host: our game owns the run
+    bool in_arena = false;  // trial_me phase in_arena (design-rogue-levelup: the pick screen is made from here on)
+};
+std::optional<RunView> RunNow();
+// A kill's XP into the party's pool (design-rogue-hordes "OnKill(kind, elite, xp) to levelup's party pool"; host or
+// solo, waves only). The levels gained (0: none, or not ours to add). Any thread.
+// Dev (until the hordes' director calls it): "/trial xp <n>" adds n.
+int AddXp(std::uint32_t points);
 
 }  // namespace CoopRogueModule
