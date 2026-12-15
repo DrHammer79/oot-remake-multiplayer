@@ -467,23 +467,67 @@ squadala_kit_code_foreign() {   # DIR HASH... : prints the exefs files (relative
         ((ok)) || printf '%s\n' "${x#"$dir/exefs/"}"
     done < <(find "$dir/exefs" -type f -print0 2>/dev/null)
 }
+# squadala_bundled_mods KIT PROFILE (build-legacy-glitches-0144, owner 0.14.4): the mods the kit carries whole
+# (KIT/data/longshot/mods/<folder>, each a manifest mod with a mod.toml: Legacy Glitches by Layz), as longshot-install.ps1
+# Install-SquadalaBundledMods: each put into <profile>/mods/<folder> with the kit's stamp (coop-bundled.txt, the copy's
+# content stamp), NEVER switched on (Longshot enters a manifest folder it has not listed off: the Mods tab's switch is the
+# player's). A folder there without the stamp is the player's own: left alone; one with the kit's stamp now: nothing.
+# Made in mods/_<folder>.new (Longshot skips a folder starting with _) and swapped in. Never stops the start.
+# Prints the folders that hold the kit's copy now, one per line (squadala_approve_kit_code accepts their code).
+SQUADALA_BUNDLED_STAMP=coop-bundled.txt
+squadala_bundled_stamp() {   # DIR: sha256 of its "<file>:<sha256>" lines (C order), the stamp file left out
+    [[ -d $1 ]] || return 0
+    (cd "$1" && find . -type f ! -path "./$SQUADALA_BUNDLED_STAMP" -print0 | LC_ALL=C sort -z |
+        while IFS= read -r -d '' x; do printf '%s:%s\n' "${x#./}" "$(sha256_of "$x")"; done) | sha256sum | cut -d' ' -f1
+}
+squadala_bundled_mods() {
+    local kit=$1 profile=$2 src f dst want had name
+    [[ -d $kit/data/longshot/mods ]] || return 0
+    for src in "$kit"/data/longshot/mods/*/; do
+        src=${src%/}; f=${src##*/}
+        [[ $f =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && -f $src/mod.toml ]] || continue
+        dst=$profile/mods/$f
+        want=$(squadala_bundled_stamp "$src")
+        if [[ -e $dst ]]; then
+            [[ -f $dst/$SQUADALA_BUNDLED_STAMP ]] || continue   # (the player's own copy)
+            if [[ $(head -n1 "$dst/$SQUADALA_BUNDLED_STAMP" | tr -d '\r') == "$want" ]]; then printf '%s\n' "$f"; continue; fi
+        fi
+        had=0; [[ -e $dst ]] && had=1
+        if rm -rf -- "$profile/mods/_$f.new" && mkdir -p "$profile/mods" && cp -R -- "$src" "$profile/mods/_$f.new" &&
+            printf '%s\n' "$want" >"$profile/mods/_$f.new/$SQUADALA_BUNDLED_STAMP" && rm -rf -- "$dst" && mv -- "$profile/mods/_$f.new" "$dst"; then
+            name=$(sed -n 's/^[[:space:]]*name[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$dst/mod.toml" | head -n1)
+            say "  ${name:-$f}: $( ((had)) && echo updated || echo added) in the Mods tab (off until you switch it on there)" >&2
+            printf '%s\n' "$f"
+        else
+            say "  $f: the kit's copy could not be put into the profile; the next start tries again." >&2
+        fi
+    done
+}
+squadala_mod_toml_id() {   # DIR: its mod.toml's id, empty without one
+    [[ -f $1/mod.toml ]] && sed -n 's/^[[:space:]]*id[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$1/mod.toml" | head -n1
+}
+
 squadala_approve_kit_code() {
-    local program=$1 profile=$2 cache=$3 kit=${4:-} d f py out pick id sha folders=() code csf= cshash= foreign
+    local program=$1 profile=$2 cache=$3 kit=${4:-} d f py out pick id sha folders=() code csf= cshash= foreign bundled= kh
     if [[ -n $kit && -f $kit/data/longshot/CHARACTER-SELECT.txt ]]; then
         csf=$(pin_get "$kit/data/longshot/CHARACTER-SELECT.txt" folder) || csf=
         cshash=$(pin_get "$kit/data/longshot/CHARACTER-SELECT.txt" code_sha256) || cshash=
     fi
     for d in "$profile"/mods/*/; do
         d=${d%/}; f=${d##*/}
-        [[ $f == coop-puppet || ( -n $csf && $f == "$csf" && -f $d/coop-charsel.txt ) ]] || continue
+        bundled=; [[ -n $kit && -f $d/$SQUADALA_BUNDLED_STAMP && -f $kit/data/longshot/mods/$f/mod.toml ]] && bundled=1
+        [[ $f == coop-puppet || ( -n $csf && $f == "$csf" && -f $d/coop-charsel.txt ) || -n $bundled ]] || continue
         compgen -G "$d/exefs/*" >/dev/null || continue
         if [[ $f == coop-puppet ]]; then foreign=$(squadala_kit_code_foreign "$d" "$SQUADALA_PACK_CODE_SHA256")
+        elif [[ -n $bundled ]]; then   # (a mod the kit carries whole: its own exefs files)
+            kh=(); while IFS= read -r -d '' x; do kh+=("$(sha256_of "$x")"); done < <(find "$kit/data/longshot/mods/$f/exefs" -type f -print0 2>/dev/null)
+            foreign=$(squadala_kit_code_foreign "$d" ${kh[@]+"${kh[@]}"})
         else foreign=$(IFS=,; squadala_kit_code_foreign "$d" $cshash); fi
         if [[ -n $foreign ]]; then
             say "  $f: its exefs has code the kit did not put there ($(printf '%s' "$foreign" | tr '\n' ' ')): the kit leaves it to you; if the Mods tab says it waits, accept it there only if you trust it."
             continue
         fi
-        folders+=("$f")
+        folders+=("$f"$'\t'"$(squadala_mod_toml_id "$d")")   # (the folder and its mod.toml id: a manifest mod's row has that id)
     done
     ((${#folders[@]})) || return 0
     py=
@@ -510,9 +554,10 @@ for line in sys.stdin.read().splitlines():
             rows = mods
 if rows is None:
     sys.exit(3)
-for f in sys.argv[1:]:
+for a in sys.argv[1:]:
+    f, _, mid = a.partition("\t")
     for r in rows:
-        if isinstance(r, dict) and (r.get("id") == "local/" + f or r.get("path") == "mods/" + f):
+        if isinstance(r, dict) and (r.get("id") in ("local/" + f, mid or None) or r.get("path") == "mods/" + f):
             if (r.get("trust") or {}).get("asks") is True:
                 print("%s\t%s\t%s" % (f, r.get("id"), r.get("sha256") or ""))
             break
@@ -1122,6 +1167,7 @@ squadala_install() {
     squadala_charsel "$kit" "$profile" "$game" "$SQUADALA_PROGRAM" "$cache"   # (before the code approval and the build: his ExeFS in this build)
     squadala_rando_step "$kit" "$sq" "$SQUADALA_PROGRAM" "$profile" "$cache"   # (OOTRR into <home>/tools/ootrr, as Windows)
     squadala_pack_step "$kit" "$profile" "$cache" "$game"
+    squadala_bundled_mods "$kit" "$profile" >/dev/null   # (build-legacy-glitches-0144: the mods the kit carries whole, put in off)
     squadala_approve_kit_code "$SQUADALA_PROGRAM" "$profile" "$cache" "$kit"   # (the kit's own mods' code in this build)
     code=0
     squadala_run "$SQUADALA_PROGRAM" "$cache" Building build --profile "$profile" --game "$game" ${SQUADALA_UP_ARGS[@]+"${SQUADALA_UP_ARGS[@]}"} --output user || code=$?
