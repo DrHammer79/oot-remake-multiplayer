@@ -1445,6 +1445,12 @@ private:
         std::uint64_t missing_ms = 0; // when its player left the plan; 0 wanted
         std::uint64_t lost_ms = 0;    // when the engine deleted it (a load, often)
         bool wait_said = false;       // "waiting for the game to draw" logged
+        // fix-crash-as-custom-param-0144 (coop_elink_heap.h): no Player-effect create before this (a wait for room in
+        // the game's ELinkUserCreate heap), when the wait line was last said (0 never), and the heap's free bytes
+        // read right before this slot's last such create (0 none: nothing to learn from).
+        std::uint64_t elink_wait_until = 0;
+        std::uint64_t elink_wait_said_ms = 0;
+        std::uint64_t elink_free_before = 0;
         std::string wanted_actor;     // the actor its target asked for, last seen
         std::uint64_t wanted_since_ms = 0;  // since when (Input::settle_ms)
         int refused = 0;                    // creates refused in a row
@@ -1812,6 +1818,12 @@ private:
     void Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms);
     std::optional<Call> Next(Slot& slot, Guest& guest, std::uint64_t now_ms);
     std::optional<Call> Create(Slot& slot, const Target& target, Guest& guest);
+    // fix-crash-as-custom-param-0144: true = the Player-effect body `target` waits for room in the game's
+    // ELinkUserCreate heap (asked again later); false = make it now. Says the heap line before each such create.
+    bool ELinkRoomWait(Slot& slot, const Target& target, Guest& guest, std::uint64_t now_ms);
+    // The same, once a slot's such body is live: what it took, and the need raised to it (CoopELinkHeap::Learn).
+    void ELinkTook(Slot& slot, Guest& guest);
+    int LivePlayerEffectBodies() const;
     std::uint64_t Resolve(Slot& slot, Guest& guest);
     std::optional<Call> Animate(Slot& slot, const Target& target, Guest& guest,
                                 std::uint64_t now_ms);
@@ -2045,6 +2057,9 @@ private:
     Input input_;
     CoopFollow::Cadence cadence_;  // jitter-2: the game frames' time made even (coop_follow.h)
     std::vector<Slot> slots_;
+    std::uint64_t elink_need_ = 0;        // fix-crash-as-custom-param-0144: one Player user's room (0: kNeedDefault)
+    std::uint64_t elink_said_ms_ = 0;     // the last heap line before a create (kELinkLineMs apart)
+    bool elink_unknown_said_ = false;     // "not readable" said once a run
     std::string NativeOffWords(const Slot& slot, Guest& guest, std::uint32_t state) const;
     CoopLinkSound::Budget sound_budget_;  // every puppet's sound starts together
     CoopLinkSound::Budget effect_budget_;  // every puppet's effect starts together (row 310)
