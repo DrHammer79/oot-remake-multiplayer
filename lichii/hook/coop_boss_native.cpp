@@ -480,7 +480,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 const MadeOurs plan = PlanMadeOurs(turns_, b.attacking, actions_on_ && e.put_action.has_value(),
                                                    own_ask_same, e.own_node != 0, own_ask_other, in_ride, in_roll,
                                                    in_stun);
-                if (e.role == Role::copy && b.role == Role::owner && e.wanted && !b.plain && !OwnTime(e) && !from_hit &&
+                if (e.role == Role::copy && b.role == Role::owner && e.wanted && !OwnTime(e) && !from_hit &&
                     plan == MadeOurs::roll_on) {
                     // Row 361: its old owner left, loaded or was handed past mid-roll: the roll goes on here to the
                     // place it was heading for (carried, put in first), nothing chosen again or started over.
@@ -494,7 +494,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                          std::to_string(e.put_action->verb) +
                          "): its roll goes on to its old owner's target place, nothing chosen again (row 361)" +
                          (e.roll_rechoose ? "; its AI chooses again at the roll's end" : ""));
-                } else if (e.role == Role::copy && b.role == Role::owner && e.wanted && !b.plain && !OwnTime(e) && !from_hit &&
+                } else if (e.role == Role::copy && b.role == Role::owner && e.wanted && !OwnTime(e) && !from_hit &&
                     plan == MadeOurs::resume && own_ask_other &&
                     !(turns_ && b.attacking.has_value() && !*b.attacking)) {
                     // Twinrova hand-over (NEXT49 A 9588): its own AI had left the owner's move: it goes on.
@@ -502,14 +502,14 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                     Note(b.name + ": made ours mid-move (verb " + std::to_string(e.put_action->verb) +
                          "), its own AI already in verb " + std::to_string(*own_other_verb) +
                          ": its AI goes on, nothing started over");
-                } else if (e.role == Role::copy && b.role == Role::owner && e.wanted && !b.plain && !OwnTime(e) && !from_hit &&
+                } else if (e.role == Role::copy && b.role == Role::owner && e.wanted && !OwnTime(e) && !from_hit &&
                     plan == MadeOurs::resume) {
                     // Boss turns, condition (1): handed to us between moves. Its body runs the owner's move (not an
                     // attack) and its own brain asked that same move, in the owner's brain verb: it goes on from here.
                     Note(b.name + ": made ours between moves (verb " + std::to_string(e.put_action->verb) +
                          ", no attack): its own AI goes on, nothing started over (boss turns)");
                     e.resumed_at = steps_;  // (row 149: its AI chooses again if the old owner's move state differs)
-                } else if (e.role == Role::copy && b.role == Role::owner && e.wanted && !b.plain && !OwnTime(e) && !from_hit) {
+                } else if (e.role == Role::copy && b.role == Role::owner && e.wanted && !OwnTime(e) && !from_hit) {
                     if (in_stun) {
                         // fix-kd-down-stall-0144: its old owner's stun (its chance time) ran in that game's AI only.
                         e.rechoose = true;
@@ -543,6 +543,8 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 e.hold_asks = 0;
                 e.hold_rechoices = 0;
                 e.stall_rechoices = 0;  // (another game's turn since: judged anew)
+                // build-sync-enemies-0144 P1: a plain enemy is watched for a stall for a while after it became ours.
+                e.made_ours_at = b.role == Role::owner && e.role == Role::copy ? steps_ : 0;
                 // (own asks kept across a role change: all learnt as a copy, the owner learns none; a brain
                 // change puts them away under its verb, as an owner too (SwitchOwnAsks). NEXT29 and NEXT36b: a copy that had them forgotten put
                 // its attacks in through another move's node, no bullet.)
@@ -649,6 +651,13 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 ++counts_.plain_deaths;
             }
             e.dying = b.own_death;
+            // build-sync-enemies-0144 P1: a plain enemy just made ours whose body holds one fight move with no hit
+            // and its AI asking it again is stuck in a move its own AI never chose (it ran as a copy): its AI chooses
+            // again, once, within kPlainWatchSteps of the hand-over. Out of that window, as before (never judged).
+            if (b.role == Role::owner && e.made_ours_at != 0 && steps_ - e.made_ours_at <= kPlainWatchSteps &&
+                !e.dying) {
+                Hold(e, b, member_waits(b), kPlainStallSteps, kMaxPlainStallRechoices);
+            }
         } else {
             // Probe 3 run 20261123-092928: Twinrova's sisters died here (life 0, their owner's death) mid-fight, no
             // outro: their copies' own death flow (which starts the fusion event in the game that runs it) was
@@ -735,7 +744,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
     }
 }
 
-void Table::Hold(Entry& e, const Boss& b, bool member_waits) {
+void Table::Hold(Entry& e, const Boss& b, bool member_waits, std::uint64_t stall_steps, int max_rechoices) {
     const std::optional<std::int32_t> action =
         e.mine.action ? std::optional<std::int32_t>(e.mine.action->verb) : std::nullopt;
     const bool same = b.animation == e.hold_animation && e.mine.brain_verb == e.hold_brain &&
@@ -765,7 +774,7 @@ void Table::Hold(Entry& e, const Boss& b, bool member_waits) {
         e.hold_asks = 0;
         return;
     }
-    if (steps_ - e.hold_since < kStallSteps || e.hold_asks == 0 || e.hold_rechoices >= kMaxStallRechoices) {
+    if (steps_ - e.hold_since < stall_steps || e.hold_asks == 0 || e.hold_rechoices >= max_rechoices) {
         return;
     }
     ++e.hold_rechoices;
@@ -780,8 +789,8 @@ void Table::Hold(Entry& e, const Boss& b, bool member_waits) {
     ++counts_.owner_stalls;
     Note(b.name + ": ours held '" + b.animation + "' (brain " + std::to_string(e.hold_brain) + ", action " +
          (action ? std::to_string(*action) : std::string("none")) + ", life " + std::to_string(*b.life) + ") " +
-         std::to_string(kStallSteps / 60) + " s with no hit: stuck, its AI chooses again (" +
-         std::to_string(e.hold_rechoices) + " of " + std::to_string(kMaxStallRechoices) + ")");
+         std::to_string(stall_steps / 60) + " s with no hit: stuck, its AI chooses again (" +
+         std::to_string(e.hold_rechoices) + " of " + std::to_string(max_rechoices) + ")");
 }
 
 bool Table::Watches(std::uint64_t component) const {
@@ -2271,7 +2280,7 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
                     return true;
                 }
             }
-            if (e.restart_action && !e.dying && !e.plain) {
+            if (e.restart_action && !e.dying) {
                 // Row 178: the move it was in as a copy, started over as ours (Publish). Our caller's call: the
                 // wrap keeps it as any ask of ours (kReqStartOver with it), so every copy starts it over too.
                 if (block_ == 0) {
@@ -2314,7 +2323,7 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
                 e.restart_action.reset();  // (a block it cannot write: its AI chooses again instead)
                 e.rechoose = true;
             }
-            if (e.rechoose && !e.dying && !e.plain) {
+            if (e.rechoose && !e.dying) {
                 // Row 149: the brain verb it is in, set again (force) through the game's own function. Our
                 // caller's call: the wrap keeps it as any change of ours, so every copy does the same.
                 CoopPuppet::Call c;
