@@ -2186,17 +2186,16 @@ private:
     std::array<std::uint32_t, proto::kMaxPlayers + 1> last_{};
 };
 
-// What a game that is not the victim does with a PVP_RESULT (5.4): the attacker plays the guard's recoil when
-// guarded (U6: its own game may already have clanged), everyone else replays a landed kind on its copy of the
-// victim (the game's own hit reaction; CopyLives keeps the copy alive); nothing for the other outcomes.
-enum class ResultPlay : std::uint8_t { none, replay_on_copy, attacker_recoil };
+// What a game that is not the victim does with a PVP_RESULT (5.4): a third game replays a landed kind on its copy
+// of the victim (the game's own hit reaction; CopyLives keeps the copy alive); nothing for the other outcomes. The
+// attacker plays nothing here: its recoil on a guard is the game's own, from the copy's guard word
+// (build-pvp-guard-reaction-p3), and a withheld flinch is settled by SettleWithheld.
+enum class ResultPlay : std::uint8_t { none, replay_on_copy };
 
 inline ResultPlay PlayResult(const proto::PvpResult& r, std::uint8_t self) {
     if (self == 0 || r.player_number == self || r.player_number == 0) return ResultPlay::none;
     const bool landed = r.outcome == proto::PvpOutcome::taken || r.outcome == proto::PvpOutcome::guard_broken;
-    if (r.attacker == self) {
-        return r.outcome == proto::PvpOutcome::guarded ? ResultPlay::attacker_recoil : ResultPlay::none;
-    }
+    if (r.attacker == self) return ResultPlay::none;
     return landed ? ResultPlay::replay_on_copy : ResultPlay::none;
 }
 
