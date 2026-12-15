@@ -589,7 +589,8 @@ TEST_CASE("mods v4: row 1224: a folder profile.json does not name loads after ev
         t.Start();
         const std::vector<std::string> indexed = t.loader->Indexed();
         REQUIRE_FALSE(indexed.empty());
-        CAPTURE(c.listed, c.recorded);
+        CAPTURE(c.listed);
+        CAPTURE(c.recorded);
         CHECK(indexed.back() == c.winner);
         const auto outside = CoopRando::OutsideSizeTable(t.profile / "mods", t.loader->Rows(), &indexed, nullptr, nullptr);
         REQUIRE(outside.has_value());
