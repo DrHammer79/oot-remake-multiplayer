@@ -12,6 +12,7 @@
 // view_mutex. OnFrame never holds two at once.
 
 #include "coop_hook.h"
+#include "coop_freeze_watch.h"  // fix-native-adopt-freeze-0144
 #include "coop_mem_probe.h"
 #include "coop_fresh.h"
 #include "coop/protocol/scene_place.hpp"
@@ -3797,6 +3798,8 @@ private:
                             late);
             }
             round_ms = now_round_ms;
+            // fix-native-adopt-freeze-0144: a stalled game main thread named from here (it cannot log itself).
+            if (const auto line = CoopFreezeWatch::The().Check(now_round_ms)) LOG_WARNING(Core, "{}", *line);
             if (const auto slow = session_->take_slow_hold()) {
                 LOG_WARNING(Core, "coop: the network lock was held {} ms by {}", slow->ms, slow->where);
             }

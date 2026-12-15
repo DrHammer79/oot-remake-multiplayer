@@ -2,6 +2,7 @@
 #include "coop_puppet.h"
 
 #include "coop_body_count.h"  // row 953: our live puppets, strays and untracked actors
+#include "coop_freeze_watch.h"  // fix-native-adopt-freeze-0144
 #include "coop_camera.h"
 #include "coop_cloth.h"
 #include "coop_char_colours.h"
@@ -757,6 +758,7 @@ std::string Director::NativeOffWords(const Slot& slot, Guest& guest, std::uint32
 
 void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     ++frames_;
+    CoopFreezeWatch::The().Frame(now_ms);  // fix-native-adopt-freeze-0144: the main thread ran co-op's frame
     // fix-ocarina-puppet-upside-down-0143: our own Link's side of the watcher's "hand bone" facts, once per Ocarina
     // in our hand (OwnHand), read every kOwnHandMs while another player is here (reads only; none alone).
     if (!slots_.empty() && now_ms - std::min(now_ms, own_hand_ms_) >= kOwnHandMs) {
@@ -1113,9 +1115,25 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
         std::uint32_t state = 0;
         const bool have_state =
             slot.actor != 0 && ReadValue(guest, slot.actor + addr::kActorState, state);
+        // fix-native-adopt-freeze-0144: a real Player body's first co-op frame after its take (the game ran a frame
+        // with it). Three owner runs hung between "took actor" and this line: when it is missing, the game's frame of
+        // the take is where (the freeze watch's line says whether a co-op call was open then).
+        if (const auto note = slot.native && slot.phase == Phase::creating ? CoopFreezeWatch::The().Last(slot.actor)
+                                                                           : std::nullopt;
+            note && note->step == CoopFreezeWatch::Step::taken && frames_ > note->own_frame) {
+            CoopFreezeWatch::The().Note(slot.number, slot.actor_name, slot.actor, CoopFreezeWatch::Step::first_frame,
+                                        now_ms);
+            Say("P" + std::to_string(slot.number) + " " + slot.actor_name + " actor " + Hex(slot.actor) +
+                ": first frame after its take, state " + (have_state ? std::to_string(state) : "-") + " after " +
+                std::to_string(now_ms - slot.since_ms) + " ms");
+        }
         switch (slot.phase) {
         case Phase::creating:
             if (have_state && state == addr::kStatePresent) {
+                if (slot.native) {
+                    CoopFreezeWatch::The().Note(slot.number, slot.actor_name, slot.actor,
+                                                CoopFreezeWatch::Step::present, now_ms);
+                }
                 Vec3 at{};
                 ReadValue(guest, slot.actor + addr::kActorPosition, at);
                 const auto list = sound_lists_.find(slot.actor_name);
@@ -2119,6 +2137,7 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
     case Pending::create:
         Say(who + ": create " + slot.actor_name + " requested (returned " +
             Hex(result & 0xffffffff) + "), handle slot " + Hex(slot.handle));
+        if (slot.native) CoopFreezeWatch::The().Note(slot.number, slot.actor_name, 0, CoopFreezeWatch::Step::asked, now_ms);
         if ((result & 0xffffffff) != 0) {
             slot.refused = 0;
             if (slot.number < refused_streak_.size()) refused_streak_[slot.number] = 0;  // row 469
@@ -2226,6 +2245,10 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
         } else {
             TookActor(slot, result, vtable);
             Say(who + ": took actor " + Hex(result) + " from request " + Hex(slot.request));
+            if (slot.native) {
+                CoopFreezeWatch::The().Note(slot.number, slot.actor_name, result, CoopFreezeWatch::Step::taken, now_ms,
+                                            frames_);
+            }
         }
         break;
     case Pending::drop:
@@ -7679,6 +7702,9 @@ void Director::Poll(Slot& slot, Guest& guest, std::uint64_t now_ms) {
     slot.request = request;
     if (state == addr::kRequestReady) {
         slot.take = true;
+        if (slot.native) {
+            CoopFreezeWatch::The().Note(slot.number, slot.actor_name, 0, CoopFreezeWatch::Step::ready, now_ms);
+        }
     } else if (state == addr::kRequestDrop) {
         slot.drop = true;
     } else if (state == 5 || state == 6) {
