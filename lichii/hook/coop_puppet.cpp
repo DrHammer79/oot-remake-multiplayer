@@ -991,6 +991,17 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
         scene_ = input_.scene;
         scene_since_ms_ = now_ms;
         not_live_since_ms_ = {};  // row 469: a new place: each player's 'not live' wait starts again
+        // fix-players-invisible-until-load-0144: the drops were this scene's (a load is what ended them in the owner's
+        // 12-14 runs): every body is asked again as the planner names it.
+        drops_here_.clear();
+        {
+            std::lock_guard lock(tunic_mutex_);
+            if (!dropped_here_.empty()) {
+                Say("a new scene: " + std::to_string(dropped_here_.size()) +
+                    " body(ies) the game dropped in the last one are asked again");
+                dropped_here_.clear();
+            }
+        }
         // Row 509: the load made our Link anew (its table may be a deleted seat Link's): no seat stays listed from the
         // old place; each seat is listed again once its new Link is present (below).
         CoopNativeGuard::ClearSeats();
@@ -1155,6 +1166,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                 slot.phase = Phase::live;
                 slot.since_ms = now_ms;
                 ELinkTook(slot, guest);   // fix-crash-as-custom-param-0144: what its effect user took
+                drops_here_.erase(slot.actor_name);  // fix-players-invisible-until-load-0144: made here: a new count
                 slot.shown = Show::show;  // a new actor stands where it was made
                 slot.seen = Show::show;
                 if (slot.native && RemoteNative(slot)) {
@@ -2173,6 +2185,27 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
             slot.retry_ms = now_ms;
             break;
         }
+        // fix-players-invisible-until-load-0144: a refusal while our scene loads is the load's (owner 12-14 9edde379:
+        // CoopNative_Child_C095 refused 15 lines into a load, said as 'the game does not know' it, a name the game
+        // made earlier that session). Said why, not counted (no fallback, no 'does not know'), asked again soon.
+        {
+            // (the newest input: input_ is this frame's, taken after the answers are read)
+            const auto [now_scene, now_undrawn] = [this] {
+                std::lock_guard lock(input_mutex_);
+                return std::make_pair(next_input_.scene, next_input_.camera && next_input_.drawn_since_ms == 0);
+            }();
+            if (const std::string load = now_scene.empty()       ? std::string("while the scene loads")
+                                         : slot.scene != now_scene ? "after the scene changed (asked in '" + slot.scene + "')"
+                                         : now_undrawn ? std::string("while the game draws no frame (a load)")
+                                                       : std::string();
+                !load.empty()) {
+                Say(who + ": create " + slot.actor_name + " refused " + load + ": not counted, asked again in " +
+                    std::to_string(kRefusedRetryMs / 1000) + " s");
+                slot.phase = Phase::idle;
+                slot.retry_ms = now_ms + kRefusedRetryMs;
+                break;
+            }
+        }
         ++slot.refused;
         // Row 469: the same count per player number, which the tunic / native fallbacks below do not zero (NoCopyMask).
         if (slot.number < refused_streak_.size()) ++refused_streak_[slot.number];
@@ -2237,7 +2270,14 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
                 if (IsPackActor(slot.actor_name)) known = refused_why_;
             }
             if (slot.refused == 1 && refused_said_.emplace(static_cast<unsigned>(slot.number), slot.actor_name).second) {
-                Say(known.empty()
+                // fix-players-invisible-until-load-0144: a name the game made this session is in its table: never
+                // 'does not know' then.
+                const bool made_before = lift_taken_.count(slot.actor_name) != 0;
+                Say(made_before
+                        ? who + ": create " + slot.actor_name + " refused, though the game made it earlier this "
+                              "session (so its actor table has it): it takes no new actor now; trying again each "
+                              "second, then every 5 s"
+                    : known.empty()
                         ? who + ": create refused (most often the game does not know " + slot.actor_name +
                               ": no row in the actor table it reads, e.g. a mod with its own RSDB/ActorInfo, or an "
                               "older puppet pack); trying again each second, then every 5 s"
@@ -2263,15 +2303,27 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
             }
         }
         break;
-    case Pending::drop:
+    case Pending::drop: {
         slot.drop = false;
         WriteValue(guest, slot.handle, std::uint64_t{0});
-        Say(who + ": request " + Hex(slot.request) + " dropped (state 4); trying again in 5 s");
+        // fix-players-invisible-until-load-0144: drops of one body come in a run that lasts the scene; the first is
+        // asked again soon, and at kDropsHere in a row the planner shows the next body down (DropFallback) at once.
+        const bool again = drops_here_.count(slot.actor_name) != 0 && drops_here_[slot.actor_name] + 1 >= kDropsHere;
+        const bool listed = [&] {
+            std::lock_guard lock(tunic_mutex_);
+            return dropped_here_.count(slot.actor_name) != 0;
+        }();
+        Say(who + ": request " + Hex(slot.request) + " dropped (state 4); " +
+            (listed ? std::string("trying again in 5 s")
+             : again ? std::string("the next body down next")
+                     : "trying again in " + std::to_string(kDropRetryMs / 1000) + " s"));
         LiftDropped(slot.actor_name, who);
         CarryFails(slot.actor_name, who, "dropped (state 4)");
+        const bool fell = DroppedInScene(slot.actor_name, who);
         slot.phase = Phase::idle;
-        slot.retry_ms = now_ms + 5000;
+        slot.retry_ms = now_ms + (fell ? kDropFellMs : listed ? 5000 : kDropRetryMs);
         break;
+    }
     case Pending::remove:
         Say(who + ": delete requested (returned " + Hex(result & 0xff) + ")");
         break;
@@ -8228,6 +8280,20 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
         };
         if (!CoopStandIn::IsStandIn(t.actor)) t.actor = twins(std::move(t.actor));  // (no _Pvp / lift / carry stand-in)
         if (!t.donor.empty()) t.donor = twins(std::move(t.donor));
+        // fix-players-invisible-until-load-0144: a body the game keeps dropping in this scene (Director::DroppedHere)
+        // is shown by the next one down until our next load, never by nothing.
+        if (!dropped_here_.empty()) {
+            const bool was_native = CoopNativePlayer::IsPlayerActor(t.actor);
+            std::string shown = DropFallback(t.actor, t.donor, r.adult, dropped_here_, standin_ok_);
+            if (shown != t.actor) {
+                if (was_native && !CoopNativePlayer::IsPlayerActor(shown)) {
+                    t.donor.clear();  // the donor's copy IS the body now
+                    t.native_parked = false;
+                }
+                t.actor = std::move(shown);
+            }
+            if (!t.donor.empty()) t.donor = DropFallback(t.donor, {}, r.adult, dropped_here_, standin_ok_);
+        }
         if (r.character != 0 && (IsCharacterActor(t.actor) || CoopNativePlayer::IsNativeCharacter(t.actor))) {
             t.custom = (static_cast<std::uint64_t>(r.character) << 32) | (r.custom & 0xFFFFFFu);
         }
@@ -8437,6 +8503,52 @@ std::vector<std::string> PackCarryActors(std::string_view manifest) {
     std::sort(out.begin(), out.end());
     out.erase(std::unique(out.begin(), out.end()), out.end());
     return out;
+}
+
+std::string DropFallback(const std::string& actor, const std::string& donor, bool adult,
+                         const std::vector<std::string>& dropped, bool standin_ok) {
+    const auto out = [&dropped](const std::string& n) {
+        return std::find(dropped.begin(), dropped.end(), n) != dropped.end();
+    };
+    const std::string plain = adult ? "CoopPuppet_Adult" : "CoopPuppet_Child";
+    const std::string quiet = QuietActor(plain);
+    std::string name = actor;
+    std::string next_donor = donor;
+    for (int step = 0; step < 8 && !name.empty() && out(name); ++step) {
+        if (CoopStandIn::IsStandIn(name)) break;  // nothing below the game's own stand-in: it keeps being asked
+        std::string_view v = name;
+        const bool pvp = v.size() > kPvpTail.size() && v.ends_with(kPvpTail);
+        if (pvp) v.remove_suffix(kPvpTail.size());
+        const auto with_pvp = [pvp](std::string_view n) {
+            return pvp ? std::string(n) + std::string(kPvpTail) : std::string(n);
+        };
+        if (v.size() > kCarrySuffix.size() && v.ends_with(kCarrySuffix)) {
+            v.remove_suffix(kCarrySuffix.size());
+            name = with_pvp(v);  // the copy without Ruto's carried pose
+        } else if (v.size() > kNoLiftSuffix.size() && v.ends_with(kNoLiftSuffix)) {
+            v.remove_suffix(kNoLiftSuffix.size());
+            const std::string base = v.substr(0, quiet.size()) == quiet ? quiet : plain;
+            if (v == base) {
+                if (!standin_ok) break;
+                name = CoopStandIn::ActorFor(adult);
+            } else {
+                name = NoLiftActor(with_pvp(base));  // (a twin is never asked with its lift pieces again)
+            }
+        } else if (CoopNativePlayer::IsPlayerActor(name)) {
+            name = !next_donor.empty() ? next_donor : with_pvp(plain);  // their look donor's copy shows them
+            next_donor.clear();
+        } else {
+            const std::string base = v.substr(0, quiet.size()) == quiet ? quiet : plain;
+            if (v != base && v.substr(0, plain.size()) == plain) {
+                name = with_pvp(base);  // a colour, character or green copy -> the plain one
+            } else if (v.substr(0, 11) == "CoopPuppet_" && standin_ok) {
+                name = CoopStandIn::ActorFor(adult);  // the plain one -> the game's own body
+            } else {
+                break;
+            }
+        }
+    }
+    return name;
 }
 
 std::string LookItemName(std::string_view item, std::size_t copy) {
@@ -8964,6 +9076,17 @@ void Director::LiftDropped(const std::string& actor, const std::string& who) {
         Say(who + ": young puppet: lift pieces dropped " + std::to_string(kLiftDropsFallback) + "x -> no-lift twin (" +
             actor + " -> " + NoLiftActor(actor) + "; lifting this player is off for the session)");
     }
+}
+
+bool Director::DroppedInScene(const std::string& actor, const std::string& who) {
+    if (++drops_here_[actor] < kDropsHere) return false;
+    {
+        std::lock_guard lock(tunic_mutex_);
+        if (!dropped_here_.insert(actor).second) return false;
+    }
+    Say(who + ": " + actor + " dropped by the game " + std::to_string(kDropsHere) + "x in a row in '" + input_.scene +
+        "' (state 4: the game does not make it here now): the next body down until our next scene load");
+    return true;
 }
 
 // Row 7 (puppet-carry-0121). 0.13.0 rc1 put Ruto's carried pose on every young copy and the game dropped each one's
@@ -9941,6 +10064,7 @@ void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
             .count());
     g_planner->SetFailedTunics(g_director->FailedTunics());
     g_planner->SetFailedLifts(g_director->FailedLifts());
+    g_planner->SetDroppedHere(g_director->DroppedHere(), g_director->StandInAllowed());
     g_planner->SetCarryOff(g_director->CarryOff());
     g_planner->SetStandInAges(g_director->StandInAges());  // design-no-pack-visible-players-0143
     auto input = g_planner->Plan(main_base, scene, position, local_event, remotes, now_ms, own_gear, own_drawn, own_color);
