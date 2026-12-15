@@ -3610,6 +3610,19 @@ def gold_twins(actors, game_rows, served_rows, game_bools, served_bools):
     return sorted(twins), sorted(flags), unmatched
 
 
+def game_saved_list(names):
+    """The game's own saved values list among the GameDataList files of its GameData, or None for none: the newest
+    version's (GameDataList.Product.<version>.byml.zs). fix-one-time-list-missing-0144 (rows 1317-1356, 9 installs):
+    a RomFS taken out of a .nup that holds the base game and an update (nup.py lays the update's tree over the base's,
+    as the emulator does), or dumped from both, keeps the base's Product.100 beside the update's Product.110; the game
+    reads its own version's. one_time_keys asked for exactly one and wrote no list for those games (no heart check,
+    no one-time pickups shared from the start)."""
+    def version(name):
+        m = re.fullmatch(r"GameDataList\.Product\.(\d+)" + re.escape(GAMEDATA_TAIL), name)
+        return (1, int(m.group(1))) if m else (0, 0)
+    return max(names, key=lambda n: (version(n), n)) if names else None
+
+
 def one_time_keys(root, romfs, say=print, keep=False):
     """Row 219 (#84): the 64-bit keys of every placement the game, as it is served, gives once, written to
     `<mods>/coop-one-time-keys.txt` for the co-op module, which shares them from the session's start (the host's
@@ -3633,7 +3646,8 @@ def one_time_keys(root, romfs, say=print, keep=False):
     gd = os.path.join(romfs, *GAMEDATA[1:]) if romfs else ""
     lists = sorted(f for f in os.listdir(gd) if f.startswith("GameDataList") and f.endswith(GAMEDATA_TAIL)) \
         if gd and os.path.isdir(gd) else []
-    if len(lists) != 1 or not os.path.isdir(os.path.join(romfs, BANC)):
+    fname = game_saved_list(lists)
+    if fname is None or not os.path.isdir(os.path.join(romfs, BANC)):
         if keep and not romfs and os.path.isfile(out_path):
             # (fix-start-merge-essentials-0142: the game's files could not be read this start, said by game_romfs; the
             # list an earlier start made of the same profile's game stays: the module checks its served line)
@@ -3641,10 +3655,12 @@ def one_time_keys(root, romfs, say=print, keep=False):
             return 0
         if os.path.isfile(out_path):
             os.remove(out_path)   # (no game files: an old list must not stay)
-        say("One-time pickups: not listed without the game's own GameData and Banc (--romfs): each is shared once "
-            "seen in a game, as before.")
+        # (fix-one-time-list-missing-0144: which of the game's files is missing, so the module's refusal line says it)
+        why = ("the game's own files were not read (--romfs)" if not romfs
+               else f"no GameData/GameDataList in the game's files ({romfs})" if fname is None
+               else f"no Banc folder in the game's files ({romfs})")
+        say(f"One-time pickups: not listed: {why}: each is shared once seen in a game, as before.")
         return 0
-    fname = lists[0]
     game_path = os.path.join(gd, fname)
     having = [p for _, p in load_order(root) if fname in gamedata_of(p)]
     served_path = os.path.join(having[-1], *GAMEDATA, fname) if having else game_path
@@ -3684,13 +3700,15 @@ def one_time_keys(root, romfs, say=print, keep=False):
                      + [f"twin {h:016x}" for h in twins]
                      + [f"flag {f:08x}" for f in flags]) + "\n"
     write_atomic(out_path, text.encode("utf-8"))
+    beside = [f for f in lists if f != fname]
     say(f"One-time pickups: {len(pickups)} placed pickups, {len(holders)} one-time holders and {len(twins)} gold-twin "
         f"pickups, {len(flags)} gold-twin flags{' of ' + served_rel if having else ''} listed for co-op "
         f"(heart sources: {sum(1 for _, k in hearts if k != 'container')} heart pieces "
         f"({sum(1 for _, k in hearts if k == 'chest')} in chests, {sum(1 for _, k in hearts if k == 'reward')} rewards), "
         f"{sum(1 for _, k in hearts if k == 'container')} heart containers; {anchors_unmatched} heart map anchors not "
         f"matched) "
-        f"({ONE_TIME_FILE}); {unmatched} new saved-once rows of {served_rel if having else 'the game'} not matched.")
+        f"({ONE_TIME_FILE}); {unmatched} new saved-once rows of {served_rel if having else 'the game'} not matched."
+        + (f" The game's list: {fname} ({', '.join(beside)} beside it, an older version's: not read)." if beside else ""))
     return 0
 
 
