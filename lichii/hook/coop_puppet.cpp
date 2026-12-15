@@ -89,6 +89,9 @@ std::atomic<bool> g_our_throw_from_set{false};
 std::atomic<bool> g_our_got_off{false};                    // carry-fable S2: OurLinkGotOff
 std::atomic<std::uint8_t> g_our_thrown_state{0};           // row 460: OurLinkThrownState (CoopLiftPlayer::ThrownState)
 std::atomic<std::uint32_t> g_held_preabyss{0};             // row 461: NoteHeldPreAbyssSkipped (this hold)
+std::atomic<int> g_grab_copy_ride{-2};  // design-form-grab step 2b: GrabCopyRide, -2 not read yet, 0 off, 1 on
+std::array<std::atomic<std::uint64_t>, 32> g_grab_ride_host{};  // step 2b: SetGrabRideHost, per held player
+std::array<std::atomic<std::uint64_t>, 32> g_grab_bound_host{};  // step 2b: GrabCopyRidesHost, the bound cell's host
 std::atomic<int> g_carry_seat{-2};                         // CarrySeat: -2 not read yet, -1 off, else the seat
 struct KeptPlace {
     Vec3 drawn{};
@@ -1057,6 +1060,13 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
             slot.self_velocity_owed = false;
             slot.seat_ride.Reset();  // carry-fable S2 (the cell is ours; the game's Rider sees its seat gone itself)
             slot.seat_said = false;
+            if (slot.grab_ride.Bound() && PlayerOf(slot.number) < g_grab_bound_host.size()) {
+                g_grab_bound_host[PlayerOf(slot.number)].store(0, std::memory_order_relaxed);
+            }
+            slot.grab_ride.Reset();  // design-form-grab step 2b (the same cell, the same rule)
+            slot.grab_gate = CoopFormGrab::CopyRideGate{};
+            slot.grab_host = 0;
+            slot.grab_said = false;
             // Row 414: the same for its object hold (the link cell is ours; the game's let-go was asked on the way).
             if (slot.object_actor != 0 && slot.number < kDonorBase && PlayerOf(slot.number) < g_object_native.size()) {
                 g_object_native[PlayerOf(slot.number)].store(0, std::memory_order_relaxed);
@@ -2618,6 +2628,9 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             if (auto c = SeatRideCall(slot, guest, going)) return c;
             // Off and unbound first (asked again): never a delete under a Rider that is pending or riding (P0).
             if (going && slot.seat_ride.HoldsDelete()) return std::nullopt;
+            // design-form-grab step 2b (off by default): this player's Link copy rides the form holding them.
+            if (auto c = GrabRideCall(slot, guest, going)) return c;
+            if (going && slot.grab_ride.HoldsDelete()) return std::nullopt;
         }
         // Phase 4: a copy lifted by our Link or holding something keeps its plain or _Pvp actor until that
         // ends; the re-make would drop what it carries (CoopPvpNative::RemakeNow).
@@ -6391,6 +6404,152 @@ std::optional<Call> Director::SeatRideCall(Slot& slot, Guest& guest, bool ending
     }
     return std::nullopt;
 }
+// design-form-grab step 2b (GRAB COPY RIDE GO, Coordinator #397; OFF by default: GrabCopyRide, NG3 unproven, P0b):
+// on the HOLDER's game (our own live form) and on a THIRD game (the holder's Foe copy) the held player's Link copy (this
+// slot) rides the holder's form's own seat by the game's own ride call, as SeatRideCall's steps (bind, ONE ride call
+// while the Rider is idle, wait while pending, the game's get-off at off, unbind only when idle), so that game's own
+// module plays Attack_Loop, its bites and Attack_End on the copy. The rider here is the COPY's own Rider (a Link copy
+// keeps the Player's RiderRef: native_copy.py drops none), never our real Link. One call a hold (CopyRideGate): a
+// refused call or the game's own let-go is not asked again. Every step is logged for NG3 ("grab: copy ride ...").
+std::optional<Call> Director::GrabRideCall(Slot& slot, Guest& guest, bool ending) {
+    namespace st = CoopLiftPlayer::seat;
+    namespace th = CoopLiftPlayer::third_hold;
+    namespace ba = CoopBossNative::addr;
+    // Off (the default): nothing here ever runs: no read, no bind, no ride call.
+    if (!GrabCopyRide() && !slot.grab_ride.Bound()) return std::nullopt;
+    // A player's Link copy only (CoopPuppet_*), never a real Player or the fairies' Navi copies; its cell is the
+    // carry seat's too: never while that one is bound.
+    if (slot.native || slot.actor == 0 || slot.block == 0 || slot.number >= kFreshBase ||
+        slot.actor_name.rfind("CoopPuppet_", 0) != 0 || slot.seat_ride.Bound()) {
+        return std::nullopt;
+    }
+    const std::uint8_t victim = PlayerOf(slot.number);
+    const std::uint64_t asked = ending || !GrabCopyRide() ? 0 : GrabRideHost(victim);
+    if (asked == 0 && !slot.grab_ride.Bound()) {
+        slot.grab_gate.Want(0, false, 0, true, false);
+        slot.grab_said = false;
+        return std::nullopt;
+    }
+    const std::string who = "P" + std::to_string(victim);
+    // The copy's Rider (its own, from the Player's pack) and the host's Ridable (the enemy's own seat, G1 / G7).
+    const std::uint64_t host = slot.grab_ride.Bound() ? slot.grab_host : asked;
+    std::uint64_t copy_table = 0, rider = 0, host_table = 0, ridable = 0;
+    const bool rider_read = ReadValue(guest, slot.actor + ba::kActorComponents, copy_table) && copy_table != 0 &&
+                            ReadValue(guest, copy_table + st::kComponentRider, rider) && rider != 0;
+    const bool ridable_read = host != 0 && ReadValue(guest, host + ba::kActorComponents, host_table) &&
+                              host_table != 0 && ReadValue(guest, host_table + st::kComponentRidable, ridable) &&
+                              ridable != 0;
+    bool riding_any = false, riding_host = false;
+    std::uint32_t rider_state = 0;
+    std::uint32_t gen = st::kNoGeneration;
+    if (rider_read) {
+        ReadValue(guest, rider + st::kRiderState, rider_state);
+        std::uint64_t record = 0, ridden = 0;
+        if (ReadValue(guest, rider + st::kRiderGeneration, gen) && gen != st::kNoGeneration) {
+            riding_any = true;
+            riding_host = host != 0 && ReadValue(guest, rider + st::kRiderRecord, record) && record != 0 &&
+                          ReadValue(guest, record + st::kRecordActor, ridden) && ridden == host;
+        }
+    }
+    // The gate, as SeatRideCall's: the host's record names it with its generation, and both vtables read.
+    std::uint64_t vt = 0, base_vt = 0;
+    const bool vt_read = ReadValue(guest, input_.main_base + th::kLinkVtableGot, vt) && vt != 0 &&
+                         ReadValue(guest, input_.main_base + th::kLinkBaseVtableGot, base_vt) && base_vt != 0;
+    bool gate = false;
+    if (vt_read && host != 0) {
+        std::uint64_t record = 0, record_actor = 0;
+        std::uint32_t record_gen = 0, actor_gen = 0;
+        gate = ReadValue(guest, host + th::kActorRecord, record) && record != 0 &&
+               ReadValue(guest, record + th::kRecordActor, record_actor) &&
+               ReadValue(guest, record + th::kRecordGeneration, record_gen) &&
+               ReadValue(guest, host + th::kActorGeneration, actor_gen) &&
+               CoopLiftPlayer::LinkGateOk(host, record_actor, record_gen, actor_gen);
+    }
+    // Bound: the cell names the host already (only the same host keeps the ride; another or none: off first).
+    const bool ready = asked != 0 && rider_read &&
+                       (slot.grab_ride.Bound() ? asked == slot.grab_host : ridable_read && gate);
+    if (asked != 0 && !ready && !slot.grab_ride.Bound() && !slot.grab_said) {
+        slot.grab_said = true;
+        Say("grab: copy ride: " + who + "'s copy " + slot.actor_name + " does not ride the form at " + Hex(asked) + " (" +
+            (!rider_read ? "the copy's Rider not read: NG3, a copy with no Rider"
+             : !ridable_read ? "the form has no Ridable read"
+                             : "the link gate failed") +
+            "): the copy stands at its sampled place");
+    }
+    // Unbound and not ready (a read missed this frame): no ride and the gate left as it is (a 0 there would re-arm a
+    // spent hold: one call a hold). The hold's real end (asked 0) resets it above.
+    const bool want = (ready || slot.grab_ride.Bound()) &&
+                      slot.grab_gate.Want(ready ? asked : 0, slot.grab_ride.Bound(), slot.grab_ride.RideTries(),
+                                          rider_state == 0, riding_host);
+    if (slot.grab_gate.TakeRefused()) {
+        Say("grab: copy ride: NG3 FAILS: the game refused the one ride call of " + who + "'s copy on " + Hex(host) +
+            " (rider state " + std::to_string(rider_state) + "): the copy is not ridden this hold (no further call)");
+    }
+    const int waited = slot.grab_ride.WaitFrames();
+    const auto step = slot.grab_ride.Frame(want, riding_host, riding_any, rider_state == 0);
+    if (slot.grab_ride.Mounted()) {
+        Say("grab: copy ride: " + who + "'s copy is ON the form's seat after " + std::to_string(waited) +
+            " pending frame(s) (NG3: the ride call taken, no crash yet)");
+    }
+    const std::uint64_t cell = slot.block + block::kThirdLink;
+    Call c;
+    switch (step) {
+    case CoopLiftPlayer::SeatRide::Do::nothing:
+        break;
+    case CoopLiftPlayer::SeatRide::Do::bind:
+        slot.grab_host = asked;
+        if (victim < g_grab_bound_host.size()) g_grab_bound_host[victim].store(asked, std::memory_order_relaxed);
+        WriteValue(guest, cell, vt + th::kVtableOffset);  // want: vt read
+        WriteValue(guest, cell + 8, std::uint64_t{0});
+        WriteValue(guest, cell + 0x10, th::kLinkGeneration);
+        c.function = input_.main_base + th::kBind;
+        c.x[0] = cell;
+        c.x[1] = asked;
+        c.x[2] = 0;
+        return c;
+    case CoopLiftPlayer::SeatRide::Do::ride:
+    case CoopLiftPlayer::SeatRide::Do::get_off: {
+        const bool off = step == CoopLiftPlayer::SeatRide::Do::get_off;
+        if (!rider_read) return std::nullopt;  // (the copy gone: nothing ridden)
+        std::uint64_t arg = 0;
+        ReadValue(guest, input_.main_base + st::kRideArgGot, arg);
+        if (!off || slot.grab_ride.OffTries() == 1) {
+            Say(off ? "grab: copy ride: " + who + "'s copy gets off the form (the game's own get-off, main+" +
+                          Hex(st::kRide) + " mode 3; NG3's get-off)"
+                    : "grab: copy ride: " + who + "'s copy " + slot.actor_name + " rides the form at " + Hex(host) +
+                          " (the game's own ride, main+" + Hex(st::kRide) + " seat " + std::to_string(st::kSeat) +
+                          ", rider state " + std::to_string(rider_state) + "; NG3 under test)");
+        }
+        c.function = input_.main_base + st::kRide;
+        c.x[0] = rider;
+        c.x[1] = cell;
+        c.x[2] = static_cast<std::uint64_t>(off ? st::kModeOff : st::kModeRide);
+        c.x[3] = static_cast<std::uint64_t>(st::kSeat);
+        c.x[4] = arg;
+        return c;
+    }
+    case CoopLiftPlayer::SeatRide::Do::unbind:
+        if (slot.grab_ride.GotOff()) {
+            Say("grab: copy ride: " + who + "'s copy is off the form (NG3: ride and get-off done)");
+        }
+        slot.grab_host = 0;
+        if (victim < g_grab_bound_host.size()) g_grab_bound_host[victim].store(0, std::memory_order_relaxed);
+        if (vt_read) WriteValue(guest, cell, base_vt + th::kVtableOffset);
+        c.function = input_.main_base + th::kUnbind;
+        c.x[0] = cell;
+        return c;
+    case CoopLiftPlayer::SeatRide::Do::ride_gave_up:
+        Say("grab: copy ride: NG3: " + who + "'s copy never mounted (" + std::to_string(slot.grab_ride.WaitFrames()) +
+            " frames pending, rider state " + std::to_string(rider_state) + "): not ridden");
+        break;
+    case CoopLiftPlayer::SeatRide::Do::off_gave_up:
+        Say("grab: copy ride: " + who + "'s copy still rides after " + std::to_string(slot.grab_ride.OffTries()) +
+            " get-off calls: the game keeps it (its delete waits, bounded)");
+        break;
+    }
+    return std::nullopt;
+}
+
 static_assert(block::kSeatVelocity + 0x10 <= block::kSize);
 
 // Row 414 (CoopLiftPlayer::object_hold; reports/remote-hold-414.md): on a game where another player holds a thing (a
@@ -6574,7 +6733,8 @@ void Director::AfterLiftFrame(Slot& slot, const Target* t, std::uint64_t now_ms)
     const bool in_lift = PlayerLifted(player) ||
                          slot.lift_held_said == CoopLiftPlayer::HeldBy::this_copy || slot.let_go_owed ||
                          slot.lift_yield.Yielding() ||
-                         ThirdHeld(slot) || carrier || slot.release_left.Active();  // (carry-smooth-0121)
+                         ThirdHeld(slot) || carrier || slot.release_left.Active() ||  // (carry-smooth-0121)
+                         slot.grab_ride.Bound();  // design-form-grab step 2b: a ridden copy is made fresh after
     if (in_lift && slot.lift_fresh) {
         slot.lift_fresh = false;  // a new lift before the swap: never swap a copy being lifted (the spare goes, hidden)
         Say("P" + std::to_string(slot.number) + " lift again before its fresh copy: made after this lift");
@@ -7157,7 +7317,9 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
                 }
             }
         }
-        const bool left = holds || yields || letting_go || ThirdHeld(slot) || thrown;  // (step 2: a carrier's Lifter)
+        // design-form-grab step 2b: a copy riding (or about to ride) a form's seat is the game's: no place of ours.
+        const bool left = holds || yields || letting_go || ThirdHeld(slot) || thrown ||  // (step 2: a carrier's Lifter)
+                          slot.grab_ride.Bound();
         if (left) {
             slot.meter.Reset();
             slot.follow.Reset();
@@ -9232,6 +9394,34 @@ std::optional<std::int32_t> CarrySeat() {
 
 void SetCarrySeat(std::optional<std::int32_t> seat) {
     g_carry_seat.store(seat.value_or(-1), std::memory_order_relaxed);
+}
+
+bool GrabCopyRide() {
+    int on = g_grab_copy_ride.load(std::memory_order_relaxed);
+    if (on == -2) {
+        on = CoopFormGrab::CopyRideOfEnv(std::getenv(CoopFormGrab::kCopyRideSwitch)) ? 1 : 0;
+        g_grab_copy_ride.store(on, std::memory_order_relaxed);
+    }
+    return on == 1;
+}
+
+void SetGrabCopyRide(bool on) {
+    g_grab_copy_ride.store(on ? 1 : 0, std::memory_order_relaxed);
+}
+
+void SetGrabRideHost(std::uint8_t victim, std::uint64_t host) {
+    if (victim < g_grab_ride_host.size()) {
+        g_grab_ride_host[victim].store(host, std::memory_order_relaxed);
+    }
+}
+
+std::uint64_t GrabRideHost(std::uint8_t victim) {
+    return victim < g_grab_ride_host.size() ? g_grab_ride_host[victim].load(std::memory_order_relaxed) : 0;
+}
+
+bool GrabCopyRidesHost(std::uint64_t actor) {
+    return actor != 0 && std::any_of(g_grab_bound_host.begin(), g_grab_bound_host.end(),
+                                     [actor](const auto& h) { return h.load(std::memory_order_relaxed) == actor; });
 }
 
 bool OurLinkLifterHeld() {
