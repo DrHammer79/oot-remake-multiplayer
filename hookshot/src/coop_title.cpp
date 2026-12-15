@@ -150,6 +150,7 @@ std::atomic<bool> g_menu{false};   // this title has the menu's labels (the mark
 // the title's cursor to be put on the selected row at the next step, and while a field is typed into the key focused
 // and Letter's letter (CoopTitleNative::TypingLook).
 std::atomic<int> g_native_page{-1};
+std::atomic<bool> g_join_page_asked{false};   // AskJoinPage: OnPad opens co-op's Join page (the seed gate's offer)
 int g_native_top = 0;                 // (g_mutex)
 bool g_native_refocus = false;        // (g_mutex)
 int g_native_key = CoopTitleNative::kFirstKey;   // (g_mutex)
@@ -2173,6 +2174,13 @@ static std::uint64_t OnPadRun(std::uint64_t buttons, std::int32_t stick[4], bool
                 g_native_key = CoopTitleNative::kFirstKey, g_native_letter = 0;
                 open_native = true;
             };
+            // (fix-seed-builds-old-one-0144: the seed gate's offer came while no co-op page showed: the Join page
+            // opens on it, as the player's own Join would, B back to Multiplayer's rows)
+            if (g_join_page_asked.exchange(false) && !rows_wait && g_native_page.load() < 0 && !InGame()) {
+                g_sub = true;
+                page(CoopPauseMenu::Page::kJoin);
+                LOG_INFO(Core, "coop: title: the seed gate's offer: co-op's Join page opened on the title's buttons");
+            }
             // (a click's A just after the rows changed under the mouse (Multiplayer's rows, the title's again): the
             // click that changed them, not the row now there; kept from the game too)
             if ((down & kA) != 0 && ClickThrough()) {
@@ -2250,6 +2258,14 @@ std::string TestState() {
     return fmt::format("title={} sub={} native_page={} title_focus={} auto_load={} auto_press={}", up ? 1 : 0,
                        g_sub.load() ? 1 : 0, g_native_page.load(), up ? FocusedIndex(g_screen.load()) : -1,
                        g_auto_load_until.load() != 0 ? 1 : 0, g_auto_press_ms.load() != 0 ? 1 : 0);
+}
+
+void AskJoinPage() {
+    // (a page open already: it goes to Join, where SetSeedOffer put the menu; else OnPad opens it)
+    int open = g_native_page.load();
+    const int join = static_cast<int>(CoopPauseMenu::Page::kJoin);
+    if (open >= 0 && g_native_page.compare_exchange_strong(open, join)) return;
+    g_join_page_asked = true;
 }
 
 bool Up() {
