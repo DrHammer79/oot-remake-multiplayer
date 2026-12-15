@@ -1551,13 +1551,18 @@ void SeedYes() {
     }
 }
 
-// Each frame, g_mutex held: a refusal that came becomes an offer. True when the page changed.
-bool SeedGateStep() {
-    std::optional<coop::protocol::JoinWorld> world = CoopModShare::TakeRefusal();
+// Each frame, g_mutex held: a refusal that came (`world`, taken before the lock with `by_hand`, the OOTRR-* folders on:
+// CoopModsRuntime::HandSeedsOn) becomes an offer. True when the page changed.
+bool SeedGateStep(std::optional<coop::protocol::JoinWorld> world, const std::vector<std::string>& by_hand) {
     if (!world) return false;
     const std::vector<coop::protocol::ModEntry> mine =
         CoopModShare::HelloSeeds().value_or(std::vector<coop::protocol::ModEntry>{});
-    g_seed = CoopSeedGate::Plan(*world, mine, CoopHook::OwnRelease());
+    g_seed = CoopSeedGate::Plan(*world, mine, CoopHook::OwnRelease(), by_hand);
+    if (!by_hand.empty()) {
+        LOG_INFO(Core, "coop: seed gate: {} is on, put in by hand (OOTRR's own folder): no seed co-op counts; the "
+                       "offer says so, and its Yes switches it off",
+                 by_hand.front());
+    }
     g_seed_join = g_join_text;
     g_seed_run.reset();
     g_seed_since_ms = 0;
@@ -2636,15 +2641,24 @@ static void MenuStep() {
         for (const CoopMenuHandoff::Event& e : events) {
             if (e.event == HOS_COOP_MENU_SHOW && !opening) opening = GatherOpening();
         }
+        // (seed gate: the refusal and the hand-put OOTRR folders taken before the lock: the loader's rows have their own)
+        std::optional<coop::protocol::JoinWorld> refusal = CoopModShare::TakeRefusal();
+        const std::vector<std::string> by_hand = refusal ? CoopModsRuntime::HandSeedsOn() : std::vector<std::string>{};
         MenuLock lock(__func__);
-        const bool seed_changed = SeedGateStep() || std::exchange(g_seed_repaint, false);   // (seed gate)
+        const bool seed_changed = SeedGateStep(std::move(refusal), by_hand) || std::exchange(g_seed_repaint, false);
         // (seed gate: a join refused from another tab, the Lobby's Public games: Longshot's menu goes to the Multiplayer
         // tab, whose Join page shows the offer, as a private game picked there goes to it (OpenJoinRoom). Only while
-        // Longshot's menu shows one of co-op's tabs, and never over the title's own pages, which show it already)
-        if (std::exchange(g_seed_came, false) && !g_native &&
-            (g_shown || g_tab_shown[kLobbyTab] || g_tab_shown[kModsTab])) {
-            g_wanted = kMultiplayerTab;
-            LOG_INFO(Core, "coop: seed gate: Longshot's menu goes to the Multiplayer tab, where the offer is");
+        // Longshot's menu shows one of co-op's tabs. On the title (fix-seed-builds-old-one-0144): its own Join page
+        // opens on the offer; a join made there had closed the page, so the offer came with nothing showing it and the
+        // player's next Join went to the list, never to the offer)
+        if (std::exchange(g_seed_came, false)) {
+            if (!g_native && (g_shown || g_tab_shown[kLobbyTab] || g_tab_shown[kModsTab])) {
+                g_wanted = kMultiplayerTab;
+                LOG_INFO(Core, "coop: seed gate: Longshot's menu goes to the Multiplayer tab, where the offer is");
+            } else if (CoopTitle::Up()) {
+                CoopTitle::AskJoinPage();
+                LOG_INFO(Core, "coop: seed gate: the title opens co-op's Join page, where the offer is");
+            }
         }
         g_outside = outside ? &*outside : nullptr;
         g_opening = opening ? &*opening : nullptr;
@@ -3052,7 +3066,8 @@ void Open(CoopPauseMenu::Page page) {
         // A new code copied already: ready to press Join (if the Join page is still open when the clipboard is read).
         PasteThen([last](std::optional<std::string> got) {
             const std::string clip = got.value_or(std::string());
-            if (g_menu.page() == CoopPauseMenu::Page::kJoin && coop::server::nat::looks_like_code(clip) &&
+            if (g_menu.page() == CoopPauseMenu::Page::kJoin && !g_menu.seed_offer() &&   // (an offer's page: no paste)
+                coop::server::nat::looks_like_code(clip) &&
                 (!last || clip.find(*last) == std::string::npos)) {
                 g_menu.Paste(clip);
             }

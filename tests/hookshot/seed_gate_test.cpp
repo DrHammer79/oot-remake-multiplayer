@@ -249,3 +249,40 @@ TEST_CASE("seed gate: the host's settings in words: Custom (N changed), a preset
     CoopSeedGate::FillSummary(o, *schema, CoopRandoSchema::FromPreset(*schema, *keys));
     CHECK(o.summary == keys->name);
 }
+
+
+// fix-seed-builds-old-one-0144 (a player's logs, v0.14.3): OOTRR-JS5B4LSQ, OOTRR's own folder put in by hand beside the
+// kit's seeds, never counts for co-op (the server compares randomizer-* seeds only). The question says so in the place
+// of its blank line (the title's buttons are few) and every line still fits a button; without one, the lines of before.
+TEST_CASE("seed gate: a hand-put OOTRR folder does not count: the question says so (fix-seed-builds-old-one-0144)") {
+    const auto world = HostWorld({Seed("randomizer-ab12-keysanity")},
+                                 {R("on", "1"), R("seed", "AB12"), R("preset", "keysanity"), R("settings", "")});
+    const auto plain = Plan(world, {}, "v0.12.0");
+    REQUIRE(plain.action == Action::kBuild);
+    CHECK(plain.lines.back().empty());
+    CHECK_FALSE(Says(plain, "put in by hand"));
+
+    const auto o = Plan(world, {}, "v0.12.0", {"OOTRR-AB12"});
+    REQUIRE(o.action == Action::kBuild);
+    CHECK(o.yes == "Yes");
+    CHECK(Says(o, "Your OOTRR-AB12 (put in by hand)"));
+    CHECK(Says(o, "does not count: Yes turns it off."));
+    CHECK(o.lines.size() == plain.lines.size() + 1);   // (two lines in, the blank one out)
+    CHECK(o.lines.back() == "Is this okay?");
+    CHECK(o.lines[0] == plain.lines[0]);
+    for (const std::string& l : o.lines) CHECK(l.size() <= CoopSeedGate::kLineBytes);
+
+    const auto off = Plan(HostWorld({}, {}), {}, "v0.12.0", {"OOTRR-b9rb49s23ymg-with-a-very-long-name"});
+    REQUIRE(off.action == Action::kTurnOff);
+    CHECK(Says(off, "does not count"));
+    for (const std::string& l : off.lines) CHECK(l.size() <= CoopSeedGate::kLineBytes);
+}
+
+TEST_CASE("seed gate: OOTRR's own folders by name, any case (fix-seed-builds-old-one-0144)") {
+    CHECK(CoopRando::IsOotrrFolder("OOTRR-JS5B4LSQ"));
+    CHECK(CoopRando::IsOotrrFolder("ootrr-b9rb49s23ymg"));
+    CHECK_FALSE(CoopRando::IsOotrrFolder("OOTRR-"));
+    CHECK_FALSE(CoopRando::IsOotrrFolder("randomizer-JS5B4LSQ-scc0f4060"));
+    CHECK_FALSE(CoopRando::IsOotrrFolder("oot-remake-randomizer"));
+    CHECK_FALSE(CoopRando::IsOotrrFolder("My OOTRR-JS5B4LSQ"));
+}

@@ -40,6 +40,18 @@ namespace CoopRando {
 inline constexpr const char* kFolder = "oot-remake-randomizer";  // the switch and the settings
 inline constexpr const char* kId = "oot-remake-randomizer";
 inline constexpr const char* kSeedPrefix = "randomizer-";          // + the seed word: one built seed
+// OOTRR's own output folder (OOTRR-<seed word>), copied into mods by hand: no seed of co-op's (only kSeedPrefix folders
+// the Mods tab built are; the server never counts it), so the seed gate says so and its Yes switches it off
+// (fix-seed-builds-old-one-0144). Any case.
+inline bool IsOotrrFolder(std::string_view name) {
+    constexpr std::string_view kOotrr = "ootrr-";
+    if (name.size() <= kOotrr.size()) return false;
+    for (std::size_t i = 0; i < kOotrr.size(); ++i) {
+        const char c = name[i];
+        if ((c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c) != kOotrr[i]) return false;
+    }
+    return true;
+}
 inline constexpr const char* kSeedFile = "coop-seed.txt";          // OOTRR writes it into a Hookshot mod
 inline constexpr const char* kPresetFile = "coop-rando.txt";       // we write the preset it was built with
 inline constexpr const char* kLogFile = "last-build.txt";          // in kFolder: OOTRR's output

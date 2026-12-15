@@ -5483,3 +5483,39 @@ TEST_CASE("pause tab: the Host page's Randomizer settings row (phase 5), only of
     title.Press(Input::kDecide);
     if (title.page() == Page::kHost) CHECK(RowNamed(title.view(), "Randomizer settings") == nullptr);
 }
+
+
+// fix-seed-builds-old-one-0144 (a player's logs, v0.14.3): a join made on the title closes its page; the refusal's offer
+// came with no page showing it, and the title's Join then opened on the list (the title's Join opens there): the player
+// joined again, was refused again, and never saw the offer. Join opens on an offer not answered yet, title or not; once
+// it is answered (No), Join goes to the list again.
+TEST_CASE("pause tab: seed gate: Join opens on an offer not answered yet, on the title too (fix-seed-builds-old-one-0144)") {
+    SeedOffer o;
+    o.lines = {"Saria is playing a randomizer.", ""};
+    o.yes = "Yes";
+    Menu title;
+    title.SetTitle(true);
+    title.Show({});
+    title.SetSeedOffer(o);
+    title.Open(Page::kMain);   // (the title's page closed: its Multiplayer rows)
+    title.Open(Page::kJoin);   // (the title's Join row)
+    CHECK(title.page() == Page::kJoin);
+    CHECK(Names(title) == std::vector<std::string>{"Saria is playing a randomizer.", "", "Yes"});
+    CHECK(Selected(title) == "Yes");
+    title.Press(Input::kBack);   // (No)
+    auto r = title.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->kind == Request::Kind::kSeedNo);
+    CHECK_FALSE(title.seed_offer().has_value());
+    title.Open(Page::kMain);
+    title.Open(Page::kJoin);
+    CHECK(title.page() == Page::kFind);   // (no offer: the title's Join is the list again)
+
+    Menu m;   // (the pause menu's Join page)
+    m.Show({});
+    m.SetSeedOffer(o);
+    m.Open(Page::kMain);
+    m.Open(Page::kJoin);
+    CHECK(m.page() == Page::kJoin);
+    CHECK(Selected(m) == "Yes");
+}

@@ -50,6 +50,9 @@ std::vector<std::string> PartFallbackLines();
 // (and `problem`) when a setting or a switch could not be written.
 bool AdoptSeed(const std::string& seed, const std::string& preset, const std::string& settings, std::string* problem);
 bool SeedsOff(std::string* problem);
+// The OOTRR-* folders on now (CoopRando::IsOotrrFolder: OOTRR's own output put in by hand, no seed co-op counts), for
+// the seed gate's question (fix-seed-builds-old-one-0144). Not with the menu's lock held: the loader's rows are copied.
+std::vector<std::string> HandSeedsOn();
 // How AdoptSeed's seed stands: still building (`status` the randomizer's line), ready (its folder `folder` built and
 // switched on for the next start), or failed (`status` says why: its build's own failure line or what the randomizer's
 // settings plan instead, CoopRando::Rando::For; never a line left from an earlier step).
