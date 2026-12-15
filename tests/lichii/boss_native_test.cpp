@@ -6877,3 +6877,105 @@ TEST_CASE("native boss: fix-enemy-group-glitch-0144: SetEvent without a test hol
     t.Publish(group);
     CHECK(t.CopiesRunningOwn().size() == kGroup + 1);
 }
+
+// build-sync-enemies-0144 P1: a plain enemy made ours gets the same start as a boss's (its AI ran none of its body as a
+// copy), and a short stall watch after the hand-over.
+namespace {
+
+Boss PlainOwnerIn(std::string animation, std::int32_t life) {
+    Boss b = Baba(Role::owner);
+    b.animation = std::move(animation);
+    b.life = life;
+    return b;
+}
+
+std::optional<CoopPuppet::Call> HoldPlain(Table& t, FakeGuest& g, std::uint64_t steps, std::string animation = "Attack") {
+    for (std::uint64_t i = 0; i < steps; ++i) {
+        CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(5, kNode), false, false));
+        t.Publish({PlainOwnerIn(animation, 4)});
+        if (auto c = t.Step(g, false, 0, kMain)) {
+            return c;
+        }
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
+TEST_CASE("build-sync-enemies-0144 P1: a plain enemy copy made ours chooses again, as a boss does") {
+    FakeGuest g;
+    const std::int32_t brain = 4;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    Table t;
+    t.SetOn(true, true);
+    t.Publish({Baba(Role::copy)});
+    t.Receive(kActor, BossBsa{3, 4, std::nullopt, {}});
+    while (t.Step(g, false, 0, kMain)) {
+        CHECK_FALSE(t.Step(g, true, 0, kMain));  // (the owner's first state put in)
+    }
+    t.Publish({PlainOwnerIn("Attack", 4)});
+    const auto c = t.Step(g, false, 0, kMain);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kSetBrainVerb);
+    CHECK(c->x[0] == kBsa);
+    CHECK(c->x[1] == 4);
+    CHECK(c->x[2] == 1);
+    CHECK_FALSE(t.OnBrainVerb(kBsa, brain, true, true));
+    CHECK_FALSE(t.Step(g, true, 0, kMain));
+    CHECK(t.Totals().owner_rechosen == 1);
+}
+
+TEST_CASE("build-sync-enemies-0144 P1: a plain enemy stuck in one move soon after it was made ours chooses again, once") {
+    FakeGuest g;
+    const std::int32_t brain = 4;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    Table t;
+    t.SetOn(true, true);
+    t.Publish({Baba(Role::copy)});
+    t.Receive(kActor, BossBsa{3, 4, std::nullopt, {}});
+    while (t.Step(g, false, 0, kMain)) {
+        CHECK_FALSE(t.Step(g, true, 0, kMain));
+    }
+    t.Publish({PlainOwnerIn("Attack", 4)});
+    REQUIRE(t.Step(g, false, 0, kMain));  // (the hand-over's own re-choice)
+    CHECK_FALSE(t.OnBrainVerb(kBsa, brain, true, true));
+    CHECK_FALSE(t.Step(g, true, 0, kMain));
+    CHECK_FALSE(HoldPlain(t, g, Table::kPlainStallSteps - 2));
+    const auto c = HoldPlain(t, g, 4);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kSetBrainVerb);
+    CHECK(t.Totals().owner_stalls == 1);
+    CHECK_FALSE(t.OnBrainVerb(kBsa, brain, true, true));
+    CHECK_FALSE(t.Step(g, true, 0, kMain));
+    // Once per held move: still stuck, it is left (the server's rules hand it on).
+    CHECK_FALSE(HoldPlain(t, g, Table::kPlainStallSteps * 2));
+    CHECK(t.Totals().owner_stalls == 1);
+}
+
+TEST_CASE("build-sync-enemies-0144 P1: a plain enemy ours from the start, or long after its hand-over, is never judged") {
+    FakeGuest g;
+    const std::int32_t brain = 4;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    Table t;
+    t.SetOn(true, true);
+    t.Publish({PlainOwnerIn("Attack", 4)});
+    CHECK_FALSE(HoldPlain(t, g, Table::kStallSteps + 10));
+    CHECK(t.Totals().owner_stalls == 0);
+    // Made ours, then kept moving past the watch: a move held after it is its own AI's, not judged.
+    Table u;
+    u.SetOn(true, true);
+    u.Publish({Baba(Role::copy)});
+    u.Receive(kActor, BossBsa{3, 4, std::nullopt, {}});
+    while (u.Step(g, false, 0, kMain)) {
+        CHECK_FALSE(u.Step(g, true, 0, kMain));
+    }
+    u.Publish({PlainOwnerIn("Attack", 4)});
+    REQUIRE(u.Step(g, false, 0, kMain));
+    CHECK_FALSE(u.OnBrainVerb(kBsa, brain, true, true));
+    CHECK_FALSE(u.Step(g, true, 0, kMain));
+    for (std::uint64_t i = 0; i < Table::kPlainWatchSteps; i += 60) {
+        CHECK_FALSE(HoldPlain(u, g, 60, i % 120 == 0 ? "Walk" : "Attack"));
+    }
+    CHECK_FALSE(HoldPlain(u, g, Table::kPlainStallSteps * 2));
+    CHECK(u.Totals().owner_stalls == 0);
+}
