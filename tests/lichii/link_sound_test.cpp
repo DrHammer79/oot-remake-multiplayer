@@ -109,6 +109,7 @@ void Reset() {
     TakeFormLines();
     ResetSoundCounts();
     SetSwapBlock(0, 0);
+    ResetEmitCheck();
 }
 
 struct Clean {  // the catcher is global: each test starts and ends with it empty
@@ -130,6 +131,110 @@ TEST_CASE("link sound: the emit wrap keeps only our own Link's names, read throu
     CHECK_FALSE(OnEmit(kOurUser, 0x90000, g.AsRead()));  // unreadable
     CHECK(TakeCaught() == std::vector<std::string>{"Pl_Voice_Attack_00"});
     CHECK(TakeCaught().empty());
+}
+
+// fix-random-sfx-0144: our user's running list (CoopPuppetSound::Events' layout): each event's asset at +0x30, its
+// link at event + offset, the next link at link + 8, the list's end at user + 0x28.
+void PutEvents(FakeGuest& g, std::uint64_t user, const std::vector<std::pair<std::uint64_t, std::uint64_t>>& events) {
+    namespace sa = CoopPuppetSound::addr;
+    constexpr std::int32_t kOffset = 0x10;
+    g.Put<std::int32_t>(user + sa::kUserLinkOffset, kOffset);
+    std::uint64_t next = user + sa::kUserEvents;  // the head: the end
+    for (auto it = events.rbegin(); it != events.rend(); ++it) {
+        g.Put<std::uint64_t>(it->first + sa::kEventAsset, it->second);
+        g.Put<std::uint64_t>(it->first + kOffset + sa::kLinkNext, next);
+        next = it->first + kOffset;
+    }
+    g.Put<std::uint64_t>(user + sa::kUserFirstLink, next == user + sa::kUserEvents ? 0 : next);
+}
+
+// One wrapped emit of ours: phase 0, the game's function (`made` the events it leaves), phase 1.
+bool WrappedEmit(FakeGuest& g, const std::vector<std::pair<std::uint64_t, std::uint64_t>>& made) {
+    EmitBegin();
+    const bool kept = OnEmit(kOurUser, kCell, g.AsRead());
+    PutEvents(g, kOurUser, made);
+    OnEmitDone(g.AsRead());
+    return kept;
+}
+
+TEST_CASE("fix-random-sfx-0144: a sound our game's emit made no event for is not sent, one it made is") {
+    Clean clean;
+    FakeGuest g;
+    SetOurUser(kOurUser);
+    PutEvents(g, kOurUser, {});
+    OnEmitDone(g.AsRead());  // the host's first phase 1: the check is on
+    CHECK(EmitCheckNow().on);
+    PutAsset(g, "SleepParalysis_Mashing");
+    CHECK(WrappedEmit(g, {}));  // asked, nothing started on our Link
+    CHECK(TakeCaught().empty());
+    CHECK(WrappedEmit(g, {}));
+    CHECK(TakeCaught().empty());
+    const auto lines = TakeProbeLines();
+    REQUIRE(lines.size() == 1);  // said once per name
+    CHECK(lines[0].find("'SleepParalysis_Mashing' not sent") != std::string::npos);
+    PutAsset(g, "Throw_02");
+    CHECK(WrappedEmit(g, {{0x30000, kAsset}}));  // the game started it
+    CHECK(TakeCaught() == std::vector<std::string>{"Throw_02"});
+    const EmitCheck c = EmitCheckNow();
+    CHECK(c.checked == 3);
+    CHECK(c.made == 1);
+    CHECK(c.unmade == 2);
+    CHECK_FALSE(c.aside);
+}
+
+TEST_CASE("fix-random-sfx-0144: an event of the same asset already running is not this emit's, a new one is") {
+    Clean clean;
+    FakeGuest g;
+    SetOurUser(kOurUser);
+    OnEmitDone(g.AsRead());
+    PutAsset(g, "FootStep");
+    PutEvents(g, kOurUser, {{0x30000, kAsset}, {0x31000, 0x77000}});  // a step still sounding, another key
+    CHECK(WrappedEmit(g, {{0x30000, kAsset}, {0x31000, 0x77000}}));
+    CHECK(TakeCaught().empty());  // the list is as before: this emit made nothing
+    CHECK(WrappedEmit(g, {{0x30000, kAsset}, {0x32000, kAsset}, {0x31000, 0x77000}}));
+    CHECK(TakeCaught() == std::vector<std::string>{"FootStep"});
+}
+
+TEST_CASE("fix-random-sfx-0144: another user's emit inside ours does not take our check, before any phase 1 all go") {
+    Clean clean;
+    FakeGuest g;
+    SetOurUser(kOurUser);
+    PutAsset(g, "Jump");
+    CHECK(OnEmit(kOurUser, kCell, g.AsRead()));  // no phase 1 seen yet: as before
+    CHECK(TakeCaught() == std::vector<std::string>{"Jump"});
+    OnEmitDone(g.AsRead());
+    PutEvents(g, kOurUser, {});
+    EmitBegin();
+    CHECK(OnEmit(kOurUser, kCell, g.AsRead()));
+    EmitBegin();  // a nested emit on another user
+    CHECK_FALSE(OnEmit(kOurUser + 8, kCell, g.AsRead()));
+    OnEmitDone(g.AsRead());
+    CHECK(TakeCaught().empty());  // ours still waits for its own phase 1
+    PutEvents(g, kOurUser, {{0x30000, kAsset}});
+    OnEmitDone(g.AsRead());
+    CHECK(TakeCaught() == std::vector<std::string>{"Jump"});
+}
+
+TEST_CASE("fix-random-sfx-0144: kEmitCheckProof sounds checked and none made: the check steps aside, said once") {
+    Clean clean;
+    FakeGuest g;
+    SetOurUser(kOurUser);
+    OnEmitDone(g.AsRead());
+    PutAsset(g, "FootStep");
+    for (std::size_t i = 0; i + 1 < kEmitCheckProof; ++i) {
+        WrappedEmit(g, {});
+    }
+    CHECK(TakeCaught().empty());
+    CHECK_FALSE(EmitCheckNow().aside);
+    WrappedEmit(g, {});  // the proof's last: sent, and the check is aside
+    CHECK(EmitCheckNow().aside);
+    CHECK(TakeCaught() == std::vector<std::string>{"FootStep"});
+    WrappedEmit(g, {});
+    CHECK(TakeCaught() == std::vector<std::string>{"FootStep"});
+    const auto lines = TakeProbeLines();
+    CHECK(std::count_if(lines.begin(), lines.end(), [](const std::string& l) {
+              return l.find("stepped aside") != std::string::npos;
+          }) == 1);
 }
 
 TEST_CASE("link sound: names the protocol refuses are not kept") {
