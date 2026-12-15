@@ -664,9 +664,10 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             }
             // Row 511 G1 (design-fix-511 E4): the yes needs THIS carrier's copy able to hold THIS Link: else the
             // carrier saw a 2 s carry never taken here and a snap back to the pick-up spot (tributoo 67157-67292).
+            const std::string carrier_why = CoopPuppet::NativeFailWhy(a.player_number);
             const auto block = CoopLiftPlayer::CanHold(native_on, CoopPuppet::CarrierHere(a.player_number),
                                                        CoopPuppet::CreatesHeld(), CoopObjects::OurLinkHasLiftable(),
-                                                       seat_on);
+                                                       seat_on, !carrier_why.empty());
             local.can_hold = block == CoopLiftPlayer::HoldBlock::none;
             const auto answer = g.victim.Ask(a, local, lifter_at, now_us);
             LOG_INFO(Core, "coop: lift: P{} lifts our Link (lift {}): {}", a.player_number, a.lift,
@@ -677,6 +678,9 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                          CoopLiftPlayer::HoldBlockText(block),
                          block == CoopLiftPlayer::HoldBlock::bodies_held
                              ? std::string(" (") + CoopPuppet::CreatesHeldWhy() + ")"
+                         : block == CoopLiftPlayer::HoldBlock::carrier_failed
+                             ? " (P" + std::to_string(a.player_number) + "'s real Player " + carrier_why + "; " +
+                                   CoopPuppet::NativeRetryText(a.player_number) + ")"
                              : std::string());
                 if (block == CoopLiftPlayer::HoldBlock::native_off && !g.cannot_hold_said) {
                     g.cannot_hold_said = true;  // row 438: once a session

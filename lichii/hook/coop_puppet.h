@@ -1994,6 +1994,10 @@ private:
     std::atomic<bool> null_reads_zero_{true};
     mutable std::mutex tunic_mutex_;
     std::set<std::string> tunic_failed_;           // guarded by tunic_mutex_
+    // fix-carry-refused-custom-models-0144: the characters' real Players NativeFails put on tunic_failed_, with their
+    // player's failures this session (NativeStrikes); RetryNativeCharacters takes them off again. Guarded by tunic_mutex_.
+    std::map<std::string, int> native_character_fails_;
+    std::uint32_t native_scene_loads_ = 0;  // NativeSceneLoads() last seen (the director's frame)
     std::map<std::string, int> tunic_timeouts_;    // by actor name
     bool tunic_proven_ = false;  // a tunic puppet spawned with its model: the pack has them
     // Per player number: their real Player's create timeouts in a row (reset when it spawns; kNativeTimeouts).
@@ -2012,6 +2016,9 @@ private:
     void TunicFails(const std::string& actor, const std::string& why);
     // A remote real Player failed: a character's (CoopNative_<Age>_C<nnn>) only drops that copy, Link's ends them all.
     void NativeFails(const Slot& slot, const std::string& why);
+    // fix-carry-refused-custom-models-0144: the failed characters' real Players are tried again: `all` (a new session)
+    // every one, else (our zone loaded) those whose player failed fewer than kNativeStrikes times this session.
+    void RetryNativeCharacters(bool all);
     // Row 405: a live real Player kept on its player's place each frame (coop_native_keep.h).
     void NativeKeep(Slot& slot, Guest& guest, const Vec3& at, const Target& t, std::uint64_t now_ms);
     std::vector<std::string> no_lift_actors_;      // SetNoLiftActors (sorted)
@@ -2667,6 +2674,21 @@ bool NativeOwnSteps();
 int PlayerIdOurs();
 void SetNativeFail(void (*fail)(std::uint8_t number, const std::string& why));
 void NativeFailed(std::uint8_t number, const std::string& why);
+// fix-carry-refused-custom-models-0144: a real Player that fails ends only its player's (NativeAllowed masks that bit),
+// and only until our next scene load (NativeLookSceneLoaded), up to kNativeStrikes failures of that player a session.
+// NativeCharacterFailed: a character's real Player failed (Director::NativeFails; its puppet stands in, the bit stays):
+// counted and its words kept the same way. Both return that player's failures this session. Any thread.
+inline constexpr std::uint8_t kNativeStrikes = 3;
+std::uint8_t NativeCharacterFailed(std::uint8_t number, const std::string& why);
+std::uint8_t NativeStrikes(std::uint8_t number);
+// The last failure's words of player number's real Player here ("" none or tried again): the lift refusal says it.
+std::string NativeFailWhy(std::uint8_t number);
+// "until our next zone load (failure n of 3 this session)" or "for the rest of the session (n failures)".
+std::string NativeRetryText(std::uint8_t number);
+// Goes up with each of our scene loads (NativeLookSceneLoaded): the Director retries its failed characters.
+std::uint32_t NativeSceneLoads();
+// A new session: no failure kept (coop_native_player_game.cpp).
+void ForgetNativeFailures();
 // Row 11 looks: player `number`'s real Player cannot wear their look (CoopNativeLook::Result::why: another body
 // layout, another item worn, no donor made): only that player is the plain copy again, until their look changes
 // (LookKey: age, colour, tunic and look copy, gear). The caller logs why (CoopNativeLook::Dresser). Key 0: none
