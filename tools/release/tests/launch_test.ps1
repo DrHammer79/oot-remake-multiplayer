@@ -1540,6 +1540,15 @@ try {
         $pmJson = { param($sha) '{"actors": [], "sound": true, "tunics": {}, "tunics_off": true, "characters": {"mod": "OoT Character Select", "numbers": {"5": 7}, "variants": {"5": ["Child", "Adult"]}, "colours": {"offset": 62574416, "head": "fd7bbfa9000100b40b2c40b96b1d0051"}, "barslist": {"file": "' + $blRel + '", "sha256": "' + $sha + '", "voices": true}}}' }
         Write-File $pm (& $pmJson $blSha)
         Check ($null -eq (Get-PuppetPackHint $pm (Join-Path $ck 'no-tool'))) "Character Select voices: the same sound lists: nothing said [$(Get-PuppetPackHint $pm (Join-Path $ck 'no-tool'))]"
+        # fix-puppet-voices-0144: the start merge wrote the pack's lists into his file and kept his own in
+        # _coop-archives (merge_tables merge_barslist): his own counts, so the pack is not made again at every start.
+        $blKept = Join-Path $csDir "_coop-archives\$blRel"
+        Write-File $blKept 'lists'
+        Write-File (Join-Path $csDir "romfs\$blRel") 'lists with the puppets'' lists'
+        $blLen = (Get-Item -LiteralPath (Join-Path $csDir "romfs\$blRel")).Length
+        Write-File "$blKept.txt" "coop-members 5`nout OoT Character Select/romfs/$blRel $blLen 0123456789abcdef`nin x 1 2`n"
+        Check ((Get-KitCharacterSelectFileHash $pm 'OoT Character Select' $blRel) -eq $blSha) 'Character Select voices: the merged sound lists count as his own kept copy'
+        Check ($null -eq (Get-PuppetPackHint $pm (Join-Path $ck 'no-tool'))) 'Character Select voices: the merged sound lists: nothing said'
         Write-File (Join-Path $csDir "romfs\$blRel") 'new lists'
         Check ((Get-PuppetPackHint $pm (Join-Path $ck 'no-tool')) -match 'other Character Select voices') 'Character Select voices: the mod''s sound lists changed: the pack is made again'
         Remove-Item -LiteralPath (Join-Path $csDir "romfs\$blRel") -Force
