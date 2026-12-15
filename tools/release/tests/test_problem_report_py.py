@@ -985,6 +985,32 @@ class Kit(unittest.TestCase):
         for part in ("not taken again: no load followed", "never showed the stun pose", "enemy that was not here was lost"):
             self.assertIn(part, text)
 
+    def test_filter27_designed_notes(self):
+        lines = [
+            "[hos sead::MainThread] warning: coop: server refused: the host banned you from this game: you cannot join it again until the host stops hosting",
+            "[hos Presentation Thread] coop: bosses: Boss_Goma: ours held 'Wait' (brain 3, action 12, life 6) 20 s with no hit: stuck, its AI chooses again (1 of 3)",
+            "[hos Presentation Thread] coop: bosses: Boss_Dodongo: ours held 'Roll' (brain 2, action none, life 12) 20 s with no hit: stuck, its AI chooses again (3 of 3)",
+            "[hos host] warning: coop: save: our game is in its autosave cooldown for longer than the wait and its last save is more than 30 s old: sending our last save on disk at once, not the game as it is now",
+            "[hos host] coop: host: refused a connection, reason 3",
+            "[hos host] coop: host: refused a connection, reason 3: 4 players wait for the host's answer already",
+        ]
+        for line in lines:
+            self.assertEqual(pr.line_kind(line), "context", line)
+        for line in [
+            "[hos host] warning: coop: server refused: wrong game build",
+            "[hos Presentation Thread] coop: bosses: Boss_Goma: ours held 'Wait' 60 s with no hit: stuck, its AI gave up",
+            "[hos host] warning: coop: save: could not send our save to player 2",
+            "[hos host] coop: host: refused a connection, reason 13",
+        ]:
+            self.assertEqual(pr.line_kind(line), "problem", line)
+        state = pr.read_report_state(self.kit.report_state)
+        path = self.log("longshot_log.u.txt", "8" * 32, lines)
+        self.assertIsNone(pr.new_report([path], state, self.kit.logs, "kit: Squadala-v0.14.3", USER, PC, None, None))
+        path = self.log("longshot_log.v.txt", "9" * 32, lines + ["[hos host] warning: coop: save: could not send our save to player 2"])
+        text = pr.new_report([path], state, self.kit.logs, "kit: Squadala-v0.14.3", USER, PC, None, None)[2]
+        for part in ("the host banned you", "its AI chooses again", "autosave cooldown for longer", "reason 3", "could not send our save"):
+            self.assertIn(part, text)
+
     def test_session_module_version_0142(self):
         a = self.log("longshot_log.a.txt", "a" * 32, ["[hos host] coop: build v0.14.0, protocol 21", "[hos host] coop: flags: could not apply a flag of mod A"])
         b = self.log("longshot_log.b.txt", "b" * 32, ["[hos host] coop: flags: could not apply a flag of mod B"])
