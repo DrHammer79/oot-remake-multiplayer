@@ -2275,7 +2275,9 @@ def other_actor_fit(root, romfs, order, codec, say=print):
 
     game_dir = os.path.join(romfs, "Pack", "Actor")
     game_packs = read_packs(game_dir, sorted(f for f in os.listdir(game_dir) if f.endswith(".pack.zs")))
-    mod_packs = [(n, dict(read_packs(os.path.join(p, "romfs", "Pack", "Actor"), fs_))) for n, p, fs_ in scanned]
+    # (fix-size-tables-memory-0144: lazy, one pack in memory at a time; other_shorts keeps a small record per member
+    # with an entry, never the bytes. Every member of every pack at once ran out of memory with large mods.)
+    mod_packs = ((n, read_packs(os.path.join(p, "romfs", "Pack", "Actor"), fs_)) for n, p, fs_ in scanned)
     shorts = size_guard.other_shorts(game_packs, game_table, mod_packs, entry_of)
     fit, per_mod = {}, {}
     for s in shorts:
