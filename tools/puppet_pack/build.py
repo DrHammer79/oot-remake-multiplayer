@@ -4515,7 +4515,7 @@ def main(argv=None):
     ap.add_argument("--puppet-liftable", nargs="?", const=True, default=False, choices=[True, "auto"],
                     type=lambda v: "auto" if v == "auto" else v,
                     help="native puppets phase 3 (docs/native-puppets.md): every puppet (young and adult) gets Ruto's "
-                         "LiftableRef, so Link can lift and carry it as Ruto; adult puppets never. "
+                         "LiftableRef, so Link can lift and carry it as Ruto. "
                          "'--puppet-liftable auto' (the kit's pack, row 317): the same, or no lifting (a note) when "
                          "the romfs lacks Ruto's pieces; the kit's pack passes it")
     ap.add_argument("--voice-cache", metavar="DIR",
