@@ -380,6 +380,21 @@ void Presence::seen(std::uint8_t number, std::uint64_t sample_us, std::uint64_t 
   if (Player* p = find(number)) p->delay_.seen(sample_us, server_now_us);
 }
 
+void Presence::seen_pose(std::uint8_t number, const protocol::PlayerPose& pose, std::uint64_t server_now_us) {
+  Player* p = find(number);
+  const std::uint64_t made = pose.time.server_time_us;
+  if (p == nullptr || made == 0) return;
+  std::uint64_t gap = 0;
+  for (const protocol::PoseBone& b : pose.bones) {
+    if (b.bone >= 1024) continue;
+    if (p->bone_sent_us_.size() <= b.bone) p->bone_sent_us_.resize(std::size_t{b.bone} + 1, 0);
+    std::uint64_t& last = p->bone_sent_us_[b.bone];
+    if (last != 0 && made > last && made - last <= ShowDelay::kMaxPoseGapUs) gap = (std::max)(gap, made - last);
+    if (made > last) last = made;
+  }
+  p->delay_.seen_pose(made, server_now_us, gap);
+}
+
 std::uint64_t Presence::show_delay_us(std::uint8_t number) const {
   const Player* p = player(number);
   return p == nullptr ? settings_.show_delay_us

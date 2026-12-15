@@ -252,7 +252,7 @@ Pose Blend(const Pose& o, const Pose& b, float t) {
 
 }  // namespace
 
-void Track::Push(Pose pose, std::uint64_t now_ms, std::uint64_t made_ms) {
+void Track::Push(Pose pose, std::uint64_t now_ms, std::uint64_t made_ms, const std::vector<std::uint16_t>* sent) {
     // jitter-3: timed poses by their made time; another bone list or an
     // untimed pose starts them over; one not newer (out of order) is left out.
     // puppet-smooth-a-2: a pose that only adds bones or parts (a bone that moved for the first
@@ -267,10 +267,20 @@ void Track::Push(Pose pose, std::uint64_t now_ms, std::uint64_t made_ms) {
     }
     if (made_ms == 0 || (!timed_.empty() && !SameBones(timed_.back().second, pose))) {
         timed_.clear();
+        timed_sent_.clear();
     }
     if (made_ms != 0 && (timed_.empty() || made_ms > timed_.back().first)) {
-        if (timed_.size() >= kKeepPoses) timed_.erase(timed_.begin());
+        if (timed_.size() >= kKeepPoses) {
+            timed_.erase(timed_.begin());
+            timed_sent_.erase(timed_sent_.begin());
+        }
         timed_.emplace_back(made_ms, pose);
+        std::optional<std::vector<std::uint16_t>> bones;
+        if (sent != nullptr) {
+            bones = *sent;
+            std::sort(bones->begin(), bones->end());
+        }
+        timed_sent_.push_back(std::move(bones));
     }
     if (newest_ && SameBones(*newest_, pose)) {
         older_ = std::move(newest_);
@@ -370,7 +380,10 @@ std::size_t Track::Add(Pose sent, std::uint64_t now_ms, std::uint64_t made_ms) {
     if (!timed && made_ms != 0) {
         for (const BonePose& b : sent.bones) sent_ms_[b.bone] = made_ms;
     }
-    Push(Fill(std::move(sent)), now_ms, made_ms);
+    std::vector<std::uint16_t> sent_bones;  // fix-players-choppy-0144: what came (eased bones count: they are set)
+    sent_bones.reserve(sent.bones.size());
+    for (const BonePose& b : sent.bones) sent_bones.push_back(b.bone);
+    Push(Fill(std::move(sent)), now_ms, made_ms, &sent_bones);
     return ramps_.size();
 }
 
@@ -639,6 +652,49 @@ std::vector<proto::PoseBone> MergeBones(const std::vector<proto::PoseBone>& movi
     return out;
 }
 
+bool Track::SentIn(std::size_t i, std::uint16_t bone) const {
+    if (i >= timed_sent_.size() || !timed_sent_[i]) return true;
+    return std::binary_search(timed_sent_[i]->begin(), timed_sent_[i]->end(), bone);
+}
+
+// fix-players-choppy-0144: `out` is the blend of timed_[i] and timed_[i + 1] at `show`. A bone one of the two did
+// not carry (Fill's held copy) is taken from the nearest poses on either side that did, at `show`: its own samples,
+// blended over their own interval, instead of held for 2-4 intervals and then jumped. With no such pose yet on the
+// later side (it comes within the show delay, mostly) it stays as blended.
+void Track::SpanBones(Pose& out, std::uint64_t show, std::size_t i) const {
+    if (i + 1 >= timed_.size()) return;
+    for (BonePose& x : out.bones) {
+        if (SentIn(i, x.bone) && SentIn(i + 1, x.bone)) continue;
+        std::optional<std::size_t> before;
+        for (std::size_t j = i + 1; j-- > 0;) {
+            if (SentIn(j, x.bone)) {
+                before = j;
+                break;
+            }
+        }
+        std::optional<std::size_t> after;
+        for (std::size_t j = i + 1; j < timed_.size(); ++j) {
+            if (SentIn(j, x.bone)) {
+                after = j;
+                break;
+            }
+        }
+        if (!before || *before > i) continue;
+        if (!after) continue;  // its next send not here yet: as blended (the show delay covers it, mostly)
+        if (*after <= i) continue;
+        const BonePose* a = FindBone(timed_[*before].second, x.bone);
+        const BonePose* b = FindBone(timed_[*after].second, x.bone);
+        if (a == nullptr || b == nullptr || !SameParts(*a, *b)) continue;
+        const std::uint64_t from = timed_[*before].first;
+        const std::uint64_t to = timed_[*after].first;
+        if (to <= from || show < from) continue;
+        const float t = std::min(1.0f, static_cast<float>(show - from) / static_cast<float>(to - from));
+        BonePose y = Between(*a, *b, t);
+        y.flags = t < 0.5f ? a->flags : b->flags;
+        x = y;
+    }
+}
+
 std::optional<Pose> Track::At(std::uint64_t now_ms, std::uint64_t delay_ms) const {
     if (!timed_.empty()) {
         const std::uint64_t show = now_ms - std::min(now_ms, delay_ms);
@@ -647,7 +703,9 @@ std::optional<Pose> Track::At(std::uint64_t now_ms, std::uint64_t delay_ms) cons
             const auto& [a_ms, a] = timed_[i];
             const auto& [b_ms, b] = timed_[i + 1];
             if (show < b_ms) {
-                return Blend(a, b, static_cast<float>(show - a_ms) / static_cast<float>(b_ms - a_ms));
+                Pose out = Blend(a, b, static_cast<float>(show - a_ms) / static_cast<float>(b_ms - a_ms));
+                SpanBones(out, show, i);
+                return out;
             }
         }
         return timed_.back().second;  // past the newest: held (as presence holds the place)
