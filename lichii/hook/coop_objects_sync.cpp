@@ -1123,9 +1123,13 @@ bool LifelessKillHere(std::string_view name, bool reacts, bool life_read, bool o
     return !IsDeathAnimation(owner_animation);
 }
 
+bool IsPicturePerformer(std::string_view name) {
+    return name.starts_with("Enemy_GhostPicturePerformer_Poe_");
+}
+
 bool PictureDeathHere(std::string_view name, bool life_read, bool owned_by_other, std::string_view own_animation,
                       std::string_view owner_animation) {
-    if (!name.starts_with("Enemy_GhostPicturePerformer_Poe_") || life_read || !owned_by_other) {
+    if (!IsPicturePerformer(name) || life_read || !owned_by_other) {
         return false;
     }
     return IsDeathAnimation(own_animation) && !IsDeathAnimation(owner_animation);
@@ -2517,6 +2521,29 @@ void Sync::MarkOwnDeath(Object& o, std::string_view own, std::uint64_t now_us, s
     }
 }
 
+void Sync::StartPictureDeath(Object& o, std::uint64_t now_us, const char* why) {
+    // Its own death animation (the one its game showed for a death here, else the owner's newest when that is a
+    // death, else kPictureDie), played once over what it shows (Plays: the row 175 replay), and no owner's animation
+    // over it. Deleted only kPictureDeathGraceUs on if its own death never ended it.
+    std::string die = o.picture_die;
+    if (die.empty() && !o.received.empty() && o.received.back().animation &&
+        IsDeathAnimation(o.received.back().animation->name)) {
+        die = o.received.back().animation->name;
+    }
+    if (die.empty()) {
+        die = std::string(kPictureDie);
+    }
+    o.picture_die = std::move(die);
+    o.picture_die_at = std::max<std::uint64_t>(now_us, 1);
+    o.picture_kill_due = false;
+    o.picture_cut = false;
+    o.picture_replayed = o.animation && IsDeathAnimation(o.animation->name);  // dying here already: nothing to play
+    if (o.dead_at == 0) {
+        o.dead_at = std::max<std::uint64_t>(now_us, 1);
+    }
+    notes_.emplace_back(why + o.name);
+}
+
 void Sync::NoteOwnBrainWant(std::uint64_t address, std::uint64_t now_us) {
     const auto it = objects_.find(address);
     if (it == objects_.end() || !it->second.reacts) {
@@ -3716,7 +3743,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         if (o.dead_at == 0) {
             continue;
         }
-        if (o.dead_now || now_us - o.dead_at < kDeadGraceUs) {
+        // fix-forest-painting-enemies-0144: a painting's Poe playing its death here gets kPictureDeathGraceUs.
+        if (o.dead_now || now_us - o.dead_at < kDeadGraceUs ||
+            (o.picture_die_at != 0 && now_us - o.picture_die_at < kPictureDeathGraceUs)) {
             if (o.dead_now) {
                 dead_.insert(address);
             }
@@ -4290,6 +4319,10 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 }
             } else if (wake_ && owner != owners_.end() && owner->second.player != 0 &&
                        !OwnerEventKeeps(o, now_us) &&  // S2: our copy's own logic runs; the owner keeps it
+                       // fix-forest-painting-enemies-0144: a painting's Poe is never woken to us by our own picture
+                       // manager (it leaves the painting OUR Link is near): its owner's manager picks the painting
+                       // for every game, or each player's Link handed her on and she jumped between paintings.
+                       !IsPicturePerformer(o.name) &&
                        now_seen.contains(address) &&
                        !o.received.empty() && now_us >= o.received.back().time &&
                        now_us - o.received.back().time <= kPoseStaleUs &&
@@ -4352,7 +4385,10 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             if (why == PartnerWhy::member || (event_ours_ && why != PartnerWhy::none)) {
                 o.event_until = now_us + kEventKeepUs;
                 o.event_why = why;
-                if (event_ours_) {
+                // fix-forest-painting-enemies-0144: a painting's Poe our event binds (a shutter, the falling
+                // ceiling, the bow's chest: owner log 12-14, 'bound by the event' 20-30 m away) acts for our event
+                // here, but is not claimed: its owner's picture manager keeps choosing her painting for all.
+                if (event_ours_ && !IsPicturePerformer(o.name)) {
                     o.chase_until = std::max(o.chase_until, o.event_until);
                     o.own_event_until = o.event_until;  // S2: told to the copies (object_state::in_event)
                 }
@@ -5047,6 +5083,11 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                     // Row 175: it died here first (our hit, sent to its owner): its own death runs here and ends
                     // it (the room logic goes on from it); no write and no delete.
                     notes_.emplace_back("dead in its owner's game after our kill: ours runs its own death: " + o->name);
+                } else if (o != nullptr && o->dead_at == 0 && !o->life && IsPicturePerformer(o->name)) {
+                    // fix-forest-painting-enemies-0144: a painting's Poe killed in another game (its owner's arrow, or
+                    // a third player's sent to the owner): ours dies here by its own death, so this game's room logic
+                    // goes on too (before: deleted kDeadGraceUs later with no death; only the killer's room went on).
+                    StartPictureDeath(*o, now_us, "dead in another game: ours plays its own death: ");
                 } else if (o != nullptr && (o->quiet_gone || (o->dead_at == 0 && GoesWithoutDeath(o->address, now_us)))) {
                     o->dead_now = true;
                     o->place_seen.reset();
@@ -5463,6 +5504,10 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                     DeadByWrite(*o, own != owners_.end() ? own->second.epoch : 0, now_us, send,
                                 "its copy's death in the hitter's game (no life to read)");
                     CreditKill(*o, damage->player_number, self, send);
+                    if (IsPicturePerformer(o->name) && o->picture_die_at == 0) {
+                        // fix-forest-painting-enemies-0144: our own painting's Poe dies here too (its room logic).
+                        StartPictureDeath(*o, now_us, "killed in the hitter's game: ours plays its own death: ");
+                    }
                 }
                 continue;
             }
@@ -6133,7 +6178,7 @@ bool DeathReadFromAnimation(std::string_view name, bool reacts, bool life_read) 
     if (life_read) {
         return false;  // (a life that can be read sends its fall as hits)
     }
-    if (name.starts_with("Enemy_GhostPicturePerformer_Poe_")) {
+    if (IsPicturePerformer(name)) {
         return true;  // PictureDeathHere
     }
     if (!reacts || IsBossOrPart(name)) {
