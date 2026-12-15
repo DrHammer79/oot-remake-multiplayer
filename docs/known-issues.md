@@ -48,6 +48,10 @@ Playing as the enemies you beat ([enemy-forms.md](enemy-forms.md)) is **experime
 
 Known issues with enemy forms on: see the **Enemy forms are experimental** entry under "Known issues" below.
 
+## New in 0.14.4
+
+- **Legacy Glitches by Layz** comes with the kit (build-legacy-glitches-0144): Native HSS, hookshot storage as in the older game (one instruction of the game's code made a no-op). It is **off**: in Squadala's **Mods** tab switch **Legacy Glitches** on and restart the game (no build: Longshot builds it in behind its switch). Each player's own choice in co-op. Its game behaviour is not fully tested yet ([mods.md](mods.md#legacy-glitches)).
+
 ## New in 0.14.2
 
 In 0.14.2 (protocol 25: it plays with 0.14.1): a small fix for Randomizer co-op. Your saves and Randomizer seeds stay: no seed has to be rebuilt. The fixes below were checked in the code and unit tests, **not yet seen in a game**; if something is still wrong, send `/bugreport` from both PCs.
