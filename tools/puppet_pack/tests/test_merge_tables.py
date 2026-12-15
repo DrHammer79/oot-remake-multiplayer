@@ -2033,6 +2033,31 @@ class OneTimeKeysTest(unittest.TestCase):
         self.assertEqual(self.run_it(), 0)
         self.assertEqual(self.listed(), ("served - -", [0x10, 0x16, 0x17, 0x19], []))
 
+    def test_base_and_update_lists_the_newest_one(self):
+        """fix-one-time-list-missing-0144 (rows 1317-1356): a .nup with the base game and an update (or a dump of both)
+        keeps the base's GameDataList.Product.100 beside the update's: the list is the update's, never none."""
+        older = {"Data": {"Bool64bitKey": [], "Bool": []}}
+        self.put(os.path.join(self.romfs, "GameData", "GameDataList.Product.100.byml.zs"), older)
+        self.assertEqual(self.run_it(), 0)
+        self.assertEqual(self.listed(), ("served - -", [0x10, 0x16, 0x17, 0x19], []))
+        self.assertIn(f"The game's list: {GD} (GameDataList.Product.100.byml.zs beside it", self.lines[0])
+        self.assertEqual(mt.game_saved_list(["GameDataList.Product.111.byml.zs", "GameDataList.Product.99.byml.zs",
+                                             "GameDataList.Product.110.byml.zs"]), "GameDataList.Product.111.byml.zs")
+        self.assertEqual(mt.game_saved_list(["GameDataList.byml.zs"]), "GameDataList.byml.zs")
+        self.assertIsNone(mt.game_saved_list([]))
+
+    def test_not_listed_says_which_game_file_is_missing(self):
+        shutil.rmtree(os.path.join(self.romfs, "Banc"))
+        self.assertEqual(self.run_it(), 0)
+        self.assertEqual(self.lines, [f"One-time pickups: not listed: no Banc folder in the game's files ({self.romfs}): "
+                                      "each is shared once seen in a game, as before."])
+        shutil.rmtree(os.path.join(self.romfs, "GameData"))
+        self.run_it()
+        self.assertIn("not listed: no GameData/GameDataList in the game's files", self.lines[0])
+        self.run_it(romfs="")
+        self.assertIn("not listed: the game's own files were not read (--romfs)", self.lines[0])
+        self.assertFalse(os.path.exists(os.path.join(self.mods, mt.ONE_TIME_FILE)))
+
     def test_heart_pieces_and_containers_are_named_for_the_heart_check(self):
         """Rows 514/515: the host's save check counts the taken heart pieces and containers from these lines."""
         self.assertEqual(self.run_it(), 0)
