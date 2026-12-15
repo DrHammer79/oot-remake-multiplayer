@@ -436,7 +436,6 @@ Vec3 Rides::Seat() {
 #include <cstdlib>
 #include <cstring>
 #include <limits>
-#include <unordered_map>
 
 #include <fmt/format.h>
 
@@ -654,7 +653,9 @@ public:
     }
 
 private:
-    // The horses on our actor list (name cached by address).
+    // The horses on our actor list. Each actor's name is read anew on every walk (fix-epona-ride-sync-0144): kept by
+    // address it went stale when an area's load put Epona at an address another actor had at the last walk (row 172,
+    // coop_objects.cpp), and then she was never found: no PLAYER_RIDE, riding or free, for as long as she was out.
     // `near` set: also the names of the actors within kLookM of `own`, for
     // the log line of a ride with no horse found.
     void Walk(Core::Memory::Memory& memory, std::vector<HorseSeen>& out,
@@ -666,7 +667,6 @@ private:
             return;
         }
         const u64 head = *lists + kListHead;
-        std::unordered_map<u64, std::string> names;
         std::size_t walked = 0;
         auto node = Get<u64>(memory, head);
         while (node && *node != 0 && *node != head && walked < kMaxWalk) {
@@ -674,8 +674,7 @@ private:
             const auto owner = Get<u64>(memory, *node + kNodeOwner);
             if (owner && *owner + kActorNode == *node) {
                 const u64 a = *owner;
-                auto it = names_.find(a);
-                std::string name = it != names_.end() ? it->second : Name(memory, a);
+                const std::string name = Name(memory, a);
                 if (near != nullptr && own && near->size() < 400) {
                     Vec3 at{};
                     for (std::size_t i = 0; i < 3; ++i) {
@@ -700,11 +699,9 @@ private:
                     h.animation = Slot0(memory, a);
                     out.push_back(std::move(h));
                 }
-                names.emplace(a, std::move(name));
             }
             node = Get<u64>(memory, *node);
         }
-        names_ = std::move(names);
     }
 
     // anim-sync-all P1: our horse as CoopPose's horse source (0 none), set when it changes.
@@ -730,7 +727,6 @@ private:
     u64 mounted_us_ = 0;  // for the log: how long the ride was
     bool owns_ = false;   // Epona in our OwnedHorseList, as last asked
     u64 owns_at_us_ = 0;
-    std::unordered_map<u64, std::string> names_;
 };
 
 Glue& TheGlue() {
