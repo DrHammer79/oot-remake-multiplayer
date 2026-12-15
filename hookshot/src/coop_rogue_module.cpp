@@ -111,6 +111,11 @@ constexpr int kLocalAfterFrames = 180;
 constexpr std::uint64_t kLocalMaxMs = 120000;
 int g_local_frames = 0;
 std::uint64_t g_local_since = 0;
+// (levelup P1) What RunNow hands out: written under g_mutex at the end of each frame step and at each AddXp, read
+// under its own lock (the level glue on the game's thread never waits on a trip step).
+std::mutex g_view_mutex;
+std::optional<RunView> g_view;
+std::atomic<bool> g_view_on{false};   // g_view holds a run (mode off: RunNow is one load)
 
 std::uint64_t NowMs() {
     return static_cast<std::uint64_t>(
@@ -757,6 +762,7 @@ void AgainToTitle(State& s, std::uint64_t now) {
     s.until = now + kTitleWaitMs;
     Log("again: the story folder is mounted: the run file next");
 }
+int AddXpLocked(std::uint32_t points);   // (below: the party pool, under g_mutex)
 
 // Each frame with a run on (under g_mutex): the owner's timed steps, the lines, the trip home.
 void RunFrame(State& s, std::uint64_t now) {
@@ -794,9 +800,12 @@ void RunFrame(State& s, std::uint64_t now) {
     if (g_run.Owner() && g_run.State() == RS::waves) {
         const auto clock = g_run.Now(now);
         if (const std::uint16_t w = CoopRogueDirector::WaveAt(clock.elapsed_ms); w > clock.wave) g_run.SetWave(w);
-        // (merge with build-rogue-levelup-p1: also AddXpLocked(k.xp) here, once per kill: its pool entry under the
-        // g_mutex this frame already holds; the public CoopRogueModule::AddXp takes g_mutex itself and would deadlock)
-        for (const CoopRogueDirector::Kill& k : CoopRogueDirector::TakeKills()) g_run.AddKill(k.xp);
+        // Each kill: the party's count (AddKill) and its pool entry (design-rogue-levelup 4.0) through AddXpLocked,
+        // under the g_mutex this frame already holds (the public CoopRogueModule::AddXp takes g_mutex itself).
+        for (const CoopRogueDirector::Kill& k : CoopRogueDirector::TakeKills()) {
+            g_run.AddKill(k.xp);
+            AddXpLocked(k.xp);
+        }
     }
     const auto r = g_run.Now(now);
     CoopRogue::SetReviveAll(r.state == CoopRogue::RunState::result || r.state == CoopRogue::RunState::leaving);
@@ -854,7 +863,43 @@ void PublishRun(std::uint64_t now) {
     CoopRogueDirector::Publish(v);
 }
 
+// (under g_mutex) The run's view for RunNow.
+void PublishView(std::uint64_t now) {
+    std::optional<RunView> v;
+    if (!g_run.Idle()) v = RunView{g_run.Now(now), g_run.Owner(), g_in_arena};
+    std::lock_guard lock(g_view_mutex);
+    g_view = v;
+    g_view_on.store(v.has_value(), std::memory_order_release);
+}
+
+// (under g_mutex) design-rogue-levelup 4.0: the host's (solo: our) party pool.
+int AddXpLocked(std::uint32_t points) {
+    const std::uint64_t now = NowMs();
+    // (the players in the run: everyone in the session; solo 1. P1a runs solo only.)
+    const int party = std::max<int>(1, static_cast<int>(CoopModData::Players().size()));
+    const int gained = g_run.AddXp(points, party);
+    if (gained > 0) {
+        const auto r = g_run.Now(now);
+        Log("level " + std::to_string(r.party_level) + " xp " + std::to_string(r.xp) + "/" + std::to_string(r.xp_need) +
+            " party " + std::to_string(r.party_size));
+    }
+    PublishView(now);
+    return gained;
+}
+
 }  // namespace
+
+std::optional<RunView> RunNow() {
+    if (!g_view_on.load(std::memory_order_acquire)) return std::nullopt;
+    std::lock_guard lock(g_view_mutex);
+    return g_view;
+}
+
+int AddXp(std::uint32_t points) {
+    if (!g_view_on.load(std::memory_order_acquire)) return 0;   // (no run: nothing to add to)
+    std::lock_guard lock(g_mutex);
+    return AddXpLocked(points);
+}
 
 bool DevOn() {
     static const bool on = [] {
@@ -879,6 +924,18 @@ bool OnChat(const std::string& text) {
     const bool leave_cmd = cmd == "back" || cmd == "end";
     if (cmd == "end") {
         EndRun(g_state);
+    } else if (cmd == "xp") {
+        // (levelup P1: stands in for kills until the hordes' director calls AddXp)
+        char* end = nullptr;
+        const unsigned long n = std::strtoul(arg.c_str(), &end, 10);
+        if (g_run.State() != CoopRogue::RunState::waves || !g_run.Owner()) {
+            Say("XP counts only in the waves of a run of ours.");
+        } else if (arg.empty() || end == nullptr || *end != '\0' || n == 0 || n > 100000) {
+            Say("/trial xp <1-100000>");
+        } else {
+            const int gained = AddXpLocked(static_cast<std::uint32_t>(n));
+            Log("xp " + arg + " (dev): " + std::to_string(gained) + " level(s) gained");
+        }
     } else if (g_state.step != Step::idle && !(leave_cmd && g_state.step == Step::kit_loading)) {
         Say("busy with the last command");
     } else if (cmd == "start") {
@@ -896,7 +953,7 @@ bool OnChat(const std::string& text) {
     } else if (cmd == "back") {
         Back(g_state);
     } else {
-        Say("/trial start | /trial end | /trial again | /trial kit | /trial arena [scene] | /trial back");
+        Say("/trial start | /trial end | /trial again | /trial xp <n> | /trial kit | /trial arena [scene] | /trial back");
     }
     g_busy.store(g_state.step != Step::idle || !g_run.Idle(), std::memory_order_relaxed);
     return true;
@@ -935,6 +992,7 @@ void Frame() {
     if (g_run.Idle()) CoopRogue::SetReviveAll(false);
     Publish(now);
     PublishRun(now);   // (design-rogue-hordes P1: the objects' side's run view)
+    PublishView(now);  // (design-rogue-levelup P1: RunNow's view; the frame the run goes idle clears it)
     LocalFlags(g_state, now);
     g_busy.store(g_state.step != Step::idle || !g_run.Idle() || CoopRogue::FlagsLocal() ||
                      (CoopSave::SessionLive() && HostRunHeard()),
