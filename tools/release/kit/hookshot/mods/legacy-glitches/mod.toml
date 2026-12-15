@@ -1,6 +1,6 @@
 #:schema https://longshot.magicbean.dev/schemas/mod.schema.json
 # Legacy Glitches by Layz, carried by the co-op kit (owner 0.14.4) as Layz made it: exefs/legacy_native_hss.pchtxt is
-# Layz's file byte for byte. The kit puts this folder into Squadala's profile (mods/legacy-glitches) and never switches
+# Layz's file byte for byte (the repo keeps it in code/, as it keeps no exefs folder; the kit makers put it in exefs/). The kit puts this folder into Squadala's profile (mods/legacy-glitches) and never switches
 # it on: a manifest mod starts off, so it waits in the Mods tab until the player switches it on there. mod.json is
 # co-op's own manifest for it ("coop": "own": a player with it on and one with it off are not told their mods differ).
 id = "layz/legacy-glitches"

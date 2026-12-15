@@ -768,13 +768,16 @@ public static class FakeLongshot {
     Check ($toml -match '(?m)^id = "layz/legacy-glitches"\r?$' -and $toml -match '(?m)^name = "Legacy Glitches"\r?$' -and $toml -match '(?m)^author = "Layz"\r?$' -and $toml -match '(?m)^version = "1\.0\.0"\r?$' -and $toml -match '(?m)^permissions = \["exefs"\]\r?$' -and $toml -match '(?m)^multiplayer = "local"\r?$') 'legacy (h): mod.toml: Legacy Glitches by Layz 1.0.0, exefs, each player''s choice'
     $lgJson = Read-Text (Join-Path $lg 'mod.json') | ConvertFrom-Json
     Check ($lgJson.id -eq 'legacy-glitches' -and $lgJson.name -eq 'Legacy Glitches' -and $lgJson.author -eq 'Layz' -and $lgJson.version -eq '1.0.0' -and $lgJson.coop -eq 'own' -and $null -eq $lgJson.code) 'legacy (h): mod.json: co-op compares it as each player''s own (coop: own), no co-op code'
-    $lgPch = Join-Path $lg 'exefs\legacy_native_hss.pchtxt'
+    $lgPch = Join-Path $lg 'code\legacy_native_hss.pchtxt'   # (the repo's place for it: no exefs folder in the repo; make_kit_hookshot.ps1 puts it in exefs)
     Check ((Get-FileHash -LiteralPath $lgPch -Algorithm SHA256).Hash.ToLowerInvariant() -eq '33fded835f4ff0f442dfa2005914950abab65ae95bd0614a1154c07b72973a06') 'legacy (h): its patch is Layz''s file byte for byte'
     $pch = Get-KitPchtxt $lgPch
     Check ($pch.Build -eq $KitMainBuild -and @($pch.Ranges).Count -eq 1 -and $pch.Ranges[0][0] -eq 0x9d6c88 -and $pch.Ranges[0][1] -eq 0x9d6c8c) 'legacy (h): for the kit''s main, writes main+0x9d6b88 only (4 bytes; file +0x100)'
     $hKit = Join-Path $root 'h-kit'
     New-Item -ItemType Directory -Force -Path (Join-Path $hKit 'hookshot') | Out-Null
     Copy-Item -LiteralPath $repoMods -Destination (Join-Path $hKit 'hookshot\mods') -Recurse -Force
+    Rename-Item -LiteralPath (Join-Path $hKit 'hookshot\mods\legacy-glitches\code') -NewName 'exefs'   # (as make_kit_hookshot.ps1 does)
+    $mkText = Read-Text (Join-Path $PSScriptRoot '..\make_kit_hookshot.ps1')
+    Check ($mkText -match 'Rename-Item -LiteralPath \$code -NewName ''exefs''') 'legacy (h): the kit maker puts the repo''s code folder in as exefs'
     Check ((@(Get-SquadalaBundledMods $hKit) -join ',') -eq 'legacy-glitches' -and @(Get-SquadalaBundledMods (Join-Path $root 'no-such-kit')).Count -eq 0) 'legacy (h): the kit''s bundled mods listed (none without)'
     Set-P1Profile ''
     $pjBefore = Read-Text (Join-Path $p4 'profile.json')

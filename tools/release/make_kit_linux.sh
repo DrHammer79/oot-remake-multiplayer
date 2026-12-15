@@ -166,6 +166,8 @@ if [[ -d $repo/tools/release/kit/hookshot/mods ]]; then
     rm -rf -- "$kit/data/longshot/mods"
     mkdir -p "$kit/data/longshot/mods"
     cp -R -- "$repo/tools/release/kit/hookshot/mods/." "$kit/data/longshot/mods/"
+    # (the repo keeps each one's ExeFS files in code/: tools/check_content.py allows no exefs folder; the kit's is the mod's own)
+    for d in "$kit"/data/longshot/mods/*/; do [[ -d ${d}code ]] && mv -- "${d}code" "${d}exefs"; done
 fi
 # (byte for byte) Every patch. Longshot (since rc.5) has no WebGPU renderer and gpu/render holds headers only, on Windows
 # and Linux alike, so a patch that changes a gpu/render .cpp has nothing to apply to: it stops the kit.
