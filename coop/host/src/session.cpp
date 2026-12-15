@@ -294,6 +294,11 @@ void Session::handle(const net::Event& event) {
         // Report 37: how old another game's sample is here sets how late it is drawn.
         if (const auto* sample = std::get_if<protocol::PlayerSample>(&event.message)) {
           presence_.seen(sample->player_number, sample->time.server_time_us, client_.server_now_us());
+        } else if (const auto* pose = std::get_if<protocol::PlayerPose>(&event.message);
+                   pose != nullptr && pose->time.sequence != 0) {
+          // fix-players-choppy-0144: the limbs are drawn with that delay too (show_delay.hpp seen_pose).
+          // Link's own body pose only (sequence set; a piece's or copy's pose rides the same send with 0).
+          presence_.seen_pose(pose->player_number, *pose, client_.server_now_us());
         }
       }
       // FLAG_STATE comes to the watcher as its flag_state event, which the
