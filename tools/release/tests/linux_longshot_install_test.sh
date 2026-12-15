@@ -306,6 +306,30 @@ rm -rf "$cs/exefs"; : >"$ver/calls.txt"; out=$(inst)
 check 'code: no exefs, no call' bash -c '! grep -q "^mod " "$1"' _ "$ver/calls.txt"
 rm -rf "$cs" "$sq/profile/mods/hand"; unset FAKE_INSTALLED
 
+# --- build-legacy-glitches-0144: the mods the kit carries whole (data/longshot/mods/<folder>: Legacy Glitches by Layz) put
+# into the profile stamped, never switched on, their code accepted (Longshot builds it behind its switch); again: nothing ---
+mkdir -p "$kit/data/longshot/mods"
+cp -R -- "${BASH_SOURCE%/*}/../kit/hookshot/mods/." "$kit/data/longshot/mods/"
+lgp="$sq/profile/mods/legacy-glitches"
+rm -rf "$lgp"
+export FAKE_INSTALLED='[{"id": "layz/legacy-glitches", "kind": "manifest", "path": "mods/legacy-glitches", "enabled": false, "trust": {"accepted": false, "asks": true}, "sha256": "ef56"}]'
+if { python3 -c '' || python -c ''; } >/dev/null 2>&1 </dev/null; then
+: >"$ver/calls.txt"
+out=$(inst); code=$?
+check 'legacy: put into the profile, stamped, said off' bash -c '[[ $1 == 0 && -f $2/exefs/legacy_native_hss.pchtxt && -s $2/coop-bundled.txt && $3 == *"Legacy Glitches: added in the Mods tab (off until you switch it on there)"* ]]' _ "$code" "$lgp" "$out"
+((code == 0)) || printf '%s\n' "$out"
+check 'legacy: its code accepted (its mod.toml id), never switched on' bash -c 'grep -q "allow layz/legacy-glitches --yes --sha256 ef56" "$1" && ! grep -q "enable layz/legacy-glitches" "$1" && ! grep -q "layz/legacy-glitches" "$2"' _ "$ver/calls.txt" "$sq/profile/profile.json"
+stamp1=$(cat "$lgp/coop-bundled.txt")
+: >"$ver/calls.txt"; out=$(inst)
+check 'legacy: the same kit again: nothing said, the same stamp' bash -c '[[ $1 != *"Legacy Glitches: added"* && $1 != *"Legacy Glitches: updated"* && $(cat "$2/coop-bundled.txt") == "$3" ]]' _ "$out" "$lgp" "$stamp1"
+echo '// mine' >>"$lgp/exefs/legacy_native_hss.pchtxt"
+: >"$ver/calls.txt"; out=$(inst)
+check 'legacy: a patch the player changed: kept, not accepted by the kit' bash -c '! grep -q "allow layz/legacy-glitches" "$1" && grep -q "// mine" "$2/exefs/legacy_native_hss.pchtxt" && [[ $3 == *"did not put there (legacy_native_hss.pchtxt"* ]]' _ "$ver/calls.txt" "$lgp" "$out"
+else
+    echo "skip legacy: (no python3 on this box: the kit says it did not check, see squadala_approve_kit_code)"
+fi
+rm -rf "$lgp" "$kit/data/longshot/mods"; unset FAKE_INSTALLED
+
 # --- The puppet pack (phase I6): made into mods/_coop-puppet.new before the build, swapped in, switched on once -------
 if { python3 -c '' || python -c ''; } >/dev/null 2>&1 </dev/null; then
 # (the fake pack tool needs no zstandard: the PC's Python as it is; the choice itself is tested below)
