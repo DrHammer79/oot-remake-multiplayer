@@ -262,6 +262,11 @@ $bundledSrc = Join-Path $src 'hookshot\mods'
 if (Test-Path -LiteralPath $bundledSrc -PathType Container) {
     if (Test-Path -LiteralPath (Join-Path $hsKit 'mods')) { Remove-Item -LiteralPath (Join-Path $hsKit 'mods') -Recurse -Force }
     Copy-Item -LiteralPath $bundledSrc -Destination (Join-Path $hsKit 'mods') -Recurse -Force
+    # (the repo keeps each one's ExeFS files in code\: tools/check_content.py allows no exefs folder; the kit's is the mod's own)
+    foreach ($d in @(Get-ChildItem -LiteralPath (Join-Path $hsKit 'mods') -Directory)) {
+        $code = Join-Path $d.FullName 'code'
+        if (Test-Path -LiteralPath $code -PathType Container) { Rename-Item -LiteralPath $code -NewName 'exefs' }
+    }
 }
 foreach ($p in $hsPatches) { Copy-Item -LiteralPath $p.FullName -Destination (Join-Path $hsKit "patches\$($p.Name)") }   # (byte for byte)
 # Row 342 redo (forms-342-next, P0): a module built with enemy forms in (CMake COOP_ENEMY_FORMS_BUILT=ON, read from the

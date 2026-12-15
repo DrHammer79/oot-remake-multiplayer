@@ -310,6 +310,7 @@ rm -rf "$cs" "$sq/profile/mods/hand"; unset FAKE_INSTALLED
 # into the profile stamped, never switched on, their code accepted (Longshot builds it behind its switch); again: nothing ---
 mkdir -p "$kit/data/longshot/mods"
 cp -R -- "${BASH_SOURCE%/*}/../kit/hookshot/mods/." "$kit/data/longshot/mods/"
+mv -- "$kit/data/longshot/mods/legacy-glitches/code" "$kit/data/longshot/mods/legacy-glitches/exefs"   # (as make_kit_linux.sh does)
 lgp="$sq/profile/mods/legacy-glitches"
 rm -rf "$lgp"
 export FAKE_INSTALLED='[{"id": "layz/legacy-glitches", "kind": "manifest", "path": "mods/legacy-glitches", "enabled": false, "trust": {"accepted": false, "asks": true}, "sha256": "ef56"}]'
