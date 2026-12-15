@@ -135,6 +135,19 @@ check 'profile 2 again: the key stays; a changed pack is mirrored again; the sam
     local_coop_profile "$SQUADALA_PROFILE" "$SQUADALA_HOME/profileB" 2 python3 &&
     local_coop_player_files "$SQUADALA_HOME/profileB" 2 27562 pw2 && [ -f "$SQUADALA_HOME/profileB/mods/coop-puppet/sub/new.bin" ]' &&
     check 'profile 2 again: player-key.txt kept' [ "$(cat "$pB/squadala/player-key.txt")" = "$key" ]
+# fix-local-coop-join-wait-0144: the host's shared mod settings (the randomizer's seed) are player 1's in player 2's
+mkdir -p "$SQUADALA_PROFILE/mods/oot-remake-randomizer"
+printf '{"id":"oot-remake-randomizer","settings":[{"key":"on","shared":true},{"key":"seed","shared":true},{"key":"look"}]}' >"$SQUADALA_PROFILE/mods/oot-remake-randomizer/mod.json"
+printf '{"settings":{"oot-remake-randomizer":{"on":"1","seed":"P1SEED"}}}' >"$SQUADALA_PROFILE/mods/coop-mods.settings.json"
+printf '{"settings":{"oot-remake-randomizer":{"seed":"OLDSEED","look":"mine"},"other":{"k":"v"}}}' >"$pB/mods/coop-mods.settings.json"
+check 'profile 2: the host'"'"'s shared mod settings are player 1'"'"'s (seed, switch), player 2'"'"'s own stay' lc '
+    local_coop_profile "$SQUADALA_PROFILE" "$SQUADALA_HOME/profileB" 2 python3 >/dev/null &&
+    python3 -c "import json, sys; d = json.load(open(sys.argv[1]))[\"settings\"]; sys.exit(0 if d == {\"oot-remake-randomizer\": {\"on\": \"1\", \"seed\": \"P1SEED\", \"look\": \"mine\"}, \"other\": {\"k\": \"v\"}} else 1)" "$SQUADALA_HOME/profileB/mods/coop-mods.settings.json"'
+printf '{"settings":{}}' >"$SQUADALA_PROFILE/mods/coop-mods.settings.json"
+check 'profile 2: player 1 has none set: player 2'"'"'s shared ones go, its own stay' lc '
+    local_coop_profile "$SQUADALA_PROFILE" "$SQUADALA_HOME/profileB" 2 python3 >/dev/null &&
+    python3 -c "import json, sys; d = json.load(open(sys.argv[1]))[\"settings\"]; sys.exit(0 if d == {\"oot-remake-randomizer\": {\"look\": \"mine\"}, \"other\": {\"k\": \"v\"}} else 1)" "$SQUADALA_HOME/profileB/mods/coop-mods.settings.json"'
+rm -rf "$SQUADALA_PROFILE/mods/oot-remake-randomizer" "$SQUADALA_PROFILE/mods/coop-mods.settings.json"
 check 'a new player gets pad N' lc 'local_coop_player_files "$SQUADALA_HOME/profileC" 3 1 p && grep -qx LICHII_COOP_PAD=3 "$SQUADALA_HOME/profileC/squadala/coop-player.ini"'
 
 # --- whole starts with the fake program -------------------------------------------------------------------------------

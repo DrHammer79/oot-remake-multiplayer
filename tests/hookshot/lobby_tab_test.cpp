@@ -857,6 +857,31 @@ TEST_CASE("lobby tab: a join with no host to answer says so, not 'Co-op is start
     CHECK(WaitingText(0, "", true, 5000) == Waiting{});   // (co-op off: nothing, held or not)
 }
 
+TEST_CASE("lobby tab: a join that waits for this game's own seed says so, never 'the host has not answered' (fix-local-coop-join-wait-0144)") {
+    // Wolf: local co-op's game 2 sat on "Joining the host's game..." while HELLO waited for its mods' hashes and its
+    // randomizer made a seed (about a minute).
+    SeedWork hashing;
+    hashing.hashing = true;
+    for (const int state : {3, 4, 5}) {
+        const Waiting w = WaitingText(state, "ANSWER-1234", false, kNoAnswerMs * 7, hashing);
+        CHECK(w.line == "Getting this game's randomizer seed ready for the join (1:10).");
+        CHECK(w.next == "Its mods are checked first. Keep this page open: it joins by itself.");
+    }
+    SeedWork making = hashing;
+    making.making = "seed JUJUL3RS (settings OOTRR1-AMAQABABA...) is made again for the other mods' size tables (the co-op "
+                    "puppets') (about a minute)";
+    const Waiting m = WaitingText(3, "", false, 5000, making);
+    CHECK(m.line == "Getting this game's randomizer seed ready for the join (0:05).");
+    CHECK(m.next == "Randomizer: " + making.making + ". Keep this page open: it joins by itself.");
+    // A seed made while the join is out already (hashed): the usual lines; our hosting and the host's approval as before.
+    SeedWork made_only;
+    made_only.making = making.making;
+    CHECK(WaitingText(5, "", false, 0, made_only).line == "Joining the host's game...");
+    CHECK(WaitingText(2, "", false, 0, hashing).line == "Co-op is starting...");
+    CHECK(WaitingText(3, "", true, 0, hashing).line == "The host has not answered yet (0:00).");
+    CHECK(WaitingText(0, "", false, 0, hashing) == Waiting{});
+}
+
 TEST_CASE("Lobby tab: the host's held knock line names the oldest asker, then how many more") {
     CHECK(KnockBanner({}).empty());   // (Solo, a guest, nobody asking: no held line)
     CHECK(KnockBanner({}, true).empty());
