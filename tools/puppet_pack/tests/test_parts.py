@@ -707,6 +707,16 @@ class MakeLockTest(unittest.TestCase):
         with open(note, encoding="utf-8") as f:
             self.assertEqual(f.read(), "failed\nPACK\n")
 
+    def test_plan_to_out_file_in_the_background(self):
+        import subprocess
+        out, err = os.path.join(self.dir, "make.out"), os.path.join(self.dir, "make.err")
+        r = subprocess.run([sys.executable, "-I", "-B", os.path.join(parts.FOLDER, "build.py"), "--romfs", self.dir,
+                            "--mod-dir", os.path.join(self.dir, "none"), "--plan", "--background", "--out", out,
+                            "--err", err], capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stdout), (0, ""), r.stderr)
+        with open(out, encoding="utf-8") as f:
+            self.assertEqual(json.loads(f.read())["why"], "none")
+
     def test_main_with_a_held_lock_says_so(self):
         note = os.path.join(self.dir, "make.txt")
         import subprocess
