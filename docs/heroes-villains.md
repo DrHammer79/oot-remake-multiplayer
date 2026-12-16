@@ -287,8 +287,8 @@ kind a Villain takes)", once per enemy per 5 s.
 Hard or not possible now, and why:
 
 - **Deku Scrub, Peahat** and any other kind not in `kHvKinds`: not takeable.
-- **Like Like**: its Foe swings no attack (`FOE_ATTACK_OFF`: where its swallow keeps the shield / tunic is not read), so
-  it could not reach a Hero.
+- **Like Like**: not in `kHvKinds`. It was left out while its Foe swung no attack; its Foe swallows again since
+  design-form-grab phase 3, but the list has not taken it yet.
 - **Bosses and mini-bosses**: groups with parts, the boss room move (`BOSS_ROOM`), boss native sync, intros and
   cutscenes, and the dungeon's own flags. Never in the MVP; mini-bosses (two are form kinds) only behind a host
   setting later.
