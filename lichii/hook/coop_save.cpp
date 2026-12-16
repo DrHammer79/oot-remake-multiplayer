@@ -1170,6 +1170,31 @@ bool TitleUp() {
     return g_title_up;
 }
 
+namespace {
+std::atomic<bool> g_title_screen{false};   // NoteTitleScreen (the title's calc thread; no lock: any thread reads it)
+std::atomic<int> g_title_focus{-1};        // NoteTitleFocus
+}  // namespace
+
+void NoteTitleScreen(bool lives) {
+    g_title_screen.store(lives);
+}
+
+bool TitleScreen() {
+    return g_title_screen.load();
+}
+
+bool OnTitle() {
+    return TitleScreen() || TitleUp();
+}
+
+void NoteTitleFocus(int button) {
+    g_title_focus.store(button);
+}
+
+int TitleFocus() {
+    return g_title_focus.load();
+}
+
 void CancelPendingSwitch(std::string_view why) {
     std::lock_guard lock(g_mutex);
     if (g_pending.empty() || g_suspended) return;

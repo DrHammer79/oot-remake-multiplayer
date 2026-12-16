@@ -1209,7 +1209,7 @@ void NativeTags(void* ctx) {
         // Dropped on a scene change (CurrentMapView's scene name), a warp, a reload and at the title; the mod sets
         // them again. A room change keeps the scene's name: nothing dropped.
         CoopHook::MapView view;
-        const bool title = CoopSave::TitleUp();
+        const bool title = CoopSave::OnTitle();   // (a page of the title, Options, too: its own scene is no map)
         const bool have_view = !title && CoopHook::CurrentMapView(view);
         const bool moved = title || (have_view && !label_scene.empty() && view.scene != label_scene);
         if (have_view) label_scene = view.scene;
@@ -2592,7 +2592,7 @@ void NativeStep(void* ctx) {
         static std::optional<std::vector<std::string>> part;
         if (!part && CoopModsRuntime::Loader() != nullptr) part = CoopModsRuntime::PartFallbackLines();
         if (fed && part && !part->empty()) {
-            if (once.Step(CoopSave::TitleUp(), CoopObjects::OurLinkActor().has_value())) came = now;
+            if (once.Step(CoopSave::OnTitle(), CoopObjects::OurLinkActor().has_value())) came = now;
             if (came != 0 && now - came < CoopNativeUi::ChatFeed::kStaleMs) {
                 for (const std::string& t : *part) in.push_back({t, true, now - came, 0});
             }

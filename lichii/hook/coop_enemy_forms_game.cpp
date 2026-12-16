@@ -3817,7 +3817,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
             strip_open = s.strip.Open();
         }
         ef::KeepSeen seen;
-        seen.in_game = main_base != 0 && !CoopSave::TitleUp();  // (where last_form is forgotten)
+        seen.in_game = main_base != 0 && !CoopSave::OnTitle();  // (where last_form is forgotten; a title page too)
         seen.reading = scene.has_value();
         seen.link_known = s.link_known.load(std::memory_order_acquire);
         seen.player_input = in.toggle || player_pick || strip_open;
@@ -3904,7 +3904,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         // strip opens on it while it is listed and takeable, else on the first form (none: Link); in a form on Link.
         // review-0140-k C2: main_base stays set at the title (the game process runs: coop_hook passes view.game ?
         // base_ : 0), so the title is read from Hookshot's title module too (CoopSave::TitleUp; false on the emulator).
-        if (main_base == 0 || CoopSave::TitleUp()) {
+        if (main_base == 0 || CoopSave::OnTitle()) {   // (fix-stuck-load-title-subscreen-0144: its pages too)
             f.last_form.clear();
         } else if (f.session.On()) {
             f.last_form = std::string(ef::kKinds[form_row].enemy);
