@@ -994,6 +994,7 @@ Error check_object_state(const ObjectState& s) {
       before = h.seq;
     }
   }
+  if (s.ask && s.ask->seq == 0) return Error::bad_value;  // design-boss-event-flag-0142 P1
   if (s.look) {
     const ObjectLook& l = *s.look;
     for (const float v : {l.stun, l.stun_shown, l.hurt[0], l.hurt[1], l.hurt[2], l.hurt[3], l.damage, l.damage_shown}) {
@@ -1145,6 +1146,9 @@ void write_object_state(const ObjectState& s, Writer& w) {
         for (const float f : h.at) w.f32(f);
       }
     });
+  }
+  if (s.ask) {
+    component(ObjectComponent::ask, [&] { w.u32(s.ask->seq); });  // design-boss-event-flag-0142 P1
   }
   if (s.part_orders) {
     component(ObjectComponent::part_orders, [&] {  // design-boss-part-targets S4
@@ -2273,6 +2277,11 @@ Error decode_component(ObjectComponent id, Reader& c, ObjectState& s, bool& know
         before = h.seq;
       }
       return Error::none;
+    }
+    case ObjectComponent::ask: {  // design-boss-event-flag-0142 P1
+      BossAskMark& a = s.ask.emplace();
+      COOP_READ(c.u32(a.seq));
+      return a.seq == 0 ? Error::bad_value : Error::none;
     }
     case ObjectComponent::part_orders: {  // design-boss-part-targets S4
       BossPartOrders& p = s.part_orders.emplace();

@@ -4897,6 +4897,19 @@ TEST_CASE("object samples carry a steered boss's pick and hits, component 33 (de
   CHECK(encode(s, out) == Error::bad_value);
 }
 
+TEST_CASE("object samples carry the owner's scene ask, component 34 (design-boss-event-flag-0142 P1)") {
+  CHECK(static_cast<int>(ObjectComponent::ask) == 34);
+  ObjectSample s{0, test::kPlacedId, 3, {}};
+  s.state.time = {100, 1};
+  s.state.ask = BossAskMark{7};
+  Message back;
+  REQUIRE(decode(must_encode(s), back) == Error::none);
+  CHECK(std::get<ObjectSample>(back) == s);
+  Bytes out;
+  s.state.ask->seq = 0;  // a mark is 1 or more
+  CHECK(encode(s, out) == Error::bad_value);
+}
+
 TEST_CASE("object samples carry a root's orders to each of its parts, component 32 (design-boss-part-targets S4)") {
   CHECK(static_cast<int>(ObjectComponent::part_orders) == 32);
   // A protocol 21 server re-encodes samples without 32 (relay and kept state): it needs protocol 22.

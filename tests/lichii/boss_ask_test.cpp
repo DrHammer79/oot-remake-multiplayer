@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// design-boss-event-flag-0142: the boss ask rules (coop_boss_ask.h).
+#include <doctest/doctest.h>
+
+#include <vector>
+
+#include "coop_boss_ask.h"
+
+using CoopBossAsk::Book;
+using CoopBossAsk::Boss;
+using CoopBossAsk::Verdict;
+
+namespace {
+constexpr std::uint64_t kS = 1'000'000;
+constexpr std::uint64_t kGohma = 0x1000;
+const char* kDie = "Work/Event/EventSetting/InsideTheDekuTree_BossDie.engine__event__EventSettingParam.gyml";
+}  // namespace
+
+TEST_CASE("boss ask P1: a copy's death request waits for its owner's ask, then passes for 10 s") {
+    Book b;
+    const std::vector<Boss> bosses{{kGohma, "Enemy_DungeonBoss_Gohma", true}};
+    b.Publish(bosses);
+    CHECK(b.Gate(kDie, 1 * kS) == Verdict::hold);
+    CHECK(b.Gate("InsideTheDekuTree_BossDie", 2 * kS) == Verdict::hold);  // the bare setting name too
+    b.MarkIn(kGohma, 1, 3 * kS);
+    CHECK(b.Gate(kDie, 3 * kS) == Verdict::owner_asked);
+    CHECK(b.Gate(kDie, 3 * kS + CoopBossAsk::kOwnerAskUs - 1) == Verdict::owner_asked);
+    CHECK(b.Gate(kDie, 3 * kS + CoopBossAsk::kOwnerAskUs) == Verdict::hold);
+    // The same mark again is not a new ask; a new seq is.
+    b.MarkIn(kGohma, 1, 20 * kS);
+    CHECK(b.Gate(kDie, 20 * kS) == Verdict::hold);
+    b.MarkIn(kGohma, 2, 21 * kS);
+    CHECK(b.Gate(kDie, 21 * kS) == Verdict::owner_asked);
+    CHECK_FALSE(b.TakeLines().empty());
+}
+
+TEST_CASE("boss ask P1: never stuck, never another request, ours passes, no copy passes") {
+    Book b;
+    std::vector<Boss> bosses{{kGohma, "Enemy_DungeonBoss_Gohma", true}};
+    b.Publish(bosses);
+    CHECK(b.Gate(kDie, 1 * kS) == Verdict::hold);
+    CHECK(b.Gate(kDie, 1 * kS + CoopBossAsk::kHoldMaxUs - 1) == Verdict::hold);
+    CHECK(b.Gate(kDie, 1 * kS + CoopBossAsk::kHoldMaxUs) == Verdict::held_too_long);
+    // A door, a story scene, another boss's scene: untouched.
+    CHECK(b.Gate("InsideTheDekuTree_BossRoomDoor", 2 * kS) == Verdict::pass);
+    CHECK(b.Gate("Get_StoneOfFire_DefeatBoss", 2 * kS) == Verdict::pass);
+    // Ours: the game's own ask.
+    bosses[0].copy = false;
+    b.Publish(bosses);
+    CHECK(b.Gate(kDie, 3 * kS) == Verdict::pass);
+    // No boss here (Solo, or the copy gone).
+    b.Publish({});
+    CHECK(b.Gate(kDie, 4 * kS) == Verdict::pass);
+}
+
+TEST_CASE("boss ask P2/P3: the sisters' merge, Ganon's bind and Gohma's appear are boss-asked too") {
+    Book b;
+    const std::vector<Boss> bosses{{1, "Enemy_DungeonBoss_Kotake", true}, {2, "Enemy_DungeonBoss_Ganon_SecondHalfBattle", true},
+                                   {3, "Enemy_DungeonBoss_Gohma", true}};
+    b.Publish(bosses);
+    CHECK(b.Gate("SageOfSpirit_BossChange", kS) == Verdict::hold);
+    CHECK(b.Gate("InsideGanonCastle_Dungeon_BossBind0", kS) == Verdict::hold);
+    CHECK(b.Gate("InsideTheDekuTree_BossAppear", kS) == Verdict::hold);
+    b.MarkIn(1, 1, 2 * kS);
+    CHECK(b.Gate("SageOfSpirit_BossChange", 2 * kS) == Verdict::owner_asked);
+    CHECK(b.Gate("InsideGanonCastle_Dungeon_BossBind0", 2 * kS) == Verdict::hold);
+}
+
+TEST_CASE("boss ask P1: the copy's flag is set once, 1.5 s after its owner's ask, unless it rose itself") {
+    Book b;
+    const std::vector<Boss> bosses{{kGohma, "Enemy_DungeonBoss_Gohma", true}, {0x2000, "Enemy_DungeonBoss_Dodongo", true}};
+    b.Publish(bosses);
+    b.MarkIn(kGohma, 1, 10 * kS);
+    b.MarkIn(0x2000, 1, 10 * kS);
+    b.CopyRose(0x2000, 10 * kS + 200'000);  // King Dodongo's copy asked on its own
+    CHECK(b.Due(10 * kS + CoopBossAsk::kForceAfterUs - 1).empty());
+    const auto due = b.Due(10 * kS + CoopBossAsk::kForceAfterUs);
+    REQUIRE(due.size() == 1);
+    CHECK(due[0].key == kGohma);
+    CHECK(b.Due(12 * kS).empty());  // once per ask
+    b.MarkIn(kGohma, 2, 30 * kS);
+    CHECK(b.Due(30 * kS + CoopBossAsk::kForceAfterUs).size() == 1);
+    // Past the owner's window: nothing.
+    b.MarkIn(kGohma, 3, 50 * kS);
+    CHECK(b.Due(50 * kS + CoopBossAsk::kOwnerAskUs).empty());
+}
+
+TEST_CASE("boss ask P1: the owner's mark rides the samples for 10 s, fresh once per rise") {
+    Book b;
+    const std::vector<Boss> bosses{{kGohma, "Enemy_DungeonBoss_Gohma", false}};
+    b.Publish(bosses);
+    bool fresh = false;
+    CHECK_FALSE(b.OutFor(kGohma, kS, &fresh));
+    b.OwnerRose(kGohma, 2 * kS);
+    CHECK(b.OutFor(kGohma, 2 * kS, &fresh) == std::optional<std::uint32_t>(1));
+    CHECK(fresh);
+    CHECK(b.OutFor(kGohma, 3 * kS, &fresh) == std::optional<std::uint32_t>(1));
+    CHECK_FALSE(fresh);
+    CHECK_FALSE(b.OutFor(kGohma, 2 * kS + CoopBossAsk::kMarkUs, &fresh));
+    b.OwnerRose(kGohma, 20 * kS);
+    CHECK(b.OutFor(kGohma, 20 * kS, &fresh) == std::optional<std::uint32_t>(2));
+    CHECK(fresh);
+    // A boss gone from the walk is forgotten.
+    b.Publish({});
+    CHECK_FALSE(b.OutFor(kGohma, 20 * kS, &fresh));
+}

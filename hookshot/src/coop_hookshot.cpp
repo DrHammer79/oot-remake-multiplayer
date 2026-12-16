@@ -86,6 +86,7 @@
 #include "coop_boss_watch.h"  // design-boss-target-steer-0142 phase 0: TheAimContacts
 #include "coop_every.h"
 #include "coop_boss_scenes.h"
+#include "coop_boss_ask.h"  // design-boss-event-flag-0142 P1: the copy's ask gate
 #include "coop_shooter_probe.h"
 #include "coop_drop_probe.h"
 #include "coop_drops.h"
@@ -4895,6 +4896,13 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             // One death cutscene per game (coop_boss_scenes.h refuse_deaths): a boss's death asked again after it
             // played here is not run; x0 0 is the manager's own "not taken" (phase 1 still reports it).
             if (named && CoopBossScenes::RefuseAsk(name)) {
+                x[0] = 0;
+                return 1;
+            }
+            // design-boss-event-flag-0142 P1: a boss copy's own request of one of its boss's scenes waits for its
+            // owner's ask (coop_boss_ask.h Gate; at most 90 s). Any other request (doors, story, ours) passes.
+            if (named && CoopBossAsk::On() &&
+                CoopBossAsk::TheBook().Gate(name, CoopEvery::NowUs()) == CoopBossAsk::Verdict::hold) {
                 x[0] = 0;
                 return 1;
             }
