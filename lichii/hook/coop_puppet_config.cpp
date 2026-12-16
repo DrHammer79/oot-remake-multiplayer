@@ -585,7 +585,7 @@ void Configure(bool perceived_safe) {
         settings.no_lift_actors = PackNoLiftActors();
         if (!settings.no_lift_actors.empty()) {
             lines.push_back("coop: the puppet pack has " + std::to_string(settings.no_lift_actors.size()) +
-                            " no-lift twins (a young copy the game drops 3x is shown without lifting)");
+                            " no-lift twins (a lifting copy the game drops 3x is shown without lifting)");
         }
         settings.carry_actors = PackCarryActors();
         if (!settings.carry_actors.empty()) {

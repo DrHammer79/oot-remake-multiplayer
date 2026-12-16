@@ -8383,9 +8383,9 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
         if (r.number >= 1 && r.number < 32) {
             MovesHold& h = moves_hold_[r.number];
             // Row 312 (lift-child-312): the real Player has no Lift prompt and no LiftableRef (native_copy.py: it is
-            // the game's Player, which the game never lifts), and the lifter watches only drawn copies. So a young
-            // player near our Link, with lifting on (a connected session, WatchGamePlaces) and a pack that lifts
-            // (its no-lift twins), is shown by their look donor, the young puppet that offers Lift; back to the
+            // the game's Player, which the game never lifts), and the lifter watches only drawn copies. So a player
+            // (any age: owner 2026-12-14) near our Link, with lifting on (a connected session, WatchGamePlaces) and a pack that lifts
+            // (its no-lift twins), is shown by their look donor, the puppet that offers Lift; back to the
             // real Player once they are out of reach and moving again (kNativeBackMs, below).
             h.lift_near = LiftNear(h.lift_near, g_watch_places.load(std::memory_order_relaxed) &&
                                                     !settings_.no_lift_actors.empty(), r, position);
@@ -9133,7 +9133,7 @@ bool Planner::NativeShows(const Remote& r, Show show, const char* why) {
 }
 
 bool Planner::LiftNear(bool was, bool lifting, const Remote& r, const std::optional<Vec3>& ours) {
-    if (!lifting || !r.young || !ours) return false;
+    if (!lifting || !(r.young || r.adult) || !ours) return false;  // any known age (owner 2026-12-14)
     const float dx = r.position[0] - (*ours)[0], dy = r.position[1] - (*ours)[1], dz = r.position[2] - (*ours)[2];
     if (std::fabs(dy) > kLiftNearUpM) return false;
     const float reach = was ? kLiftLeaveM : kLiftNearM;

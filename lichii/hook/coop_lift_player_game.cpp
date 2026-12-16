@@ -68,7 +68,7 @@ const char* RefusalText(proto::LiftRefusal r) {
     case proto::LiftRefusal::not_sharing: return "their game does not share lifts";
     case proto::LiftRefusal::freed: return "freed";
     case proto::LiftRefusal::too_far: return "too far";
-    case proto::LiftRefusal::not_young: return "not a young Link";
+    case proto::LiftRefusal::not_young: return "their age not read";
     }
     return "?";
 }
@@ -453,7 +453,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                 // carry that ends in a snap back). The cause is named in THEIR log ('cannot carry our Link here').
                 LOG_INFO(Core, "coop: lift: P{} cannot be carried: their game cannot hold their Link in our hands "
                                "(no real Player of us there, its player bodies held, or their Link has no Liftable: "
-                               "a mod's Player_Child pack; their log names which)",
+                               "a mod's Player_Child or Player_Adult pack; their log names which)",
                          a.player_number);
             }
         } else if (was == a.player_number) {
@@ -462,8 +462,8 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                      a.player_number, RefusalText(a.refusal), a.lift, lift);
         }
     }
-    // Each remote player's presence (age, scene, place): only a young Link's copy is liftable, re-read every frame
-    // (the age can change, as at the Master Sword).
+    // Each remote player's presence (age, scene, place): a copy is asked for once its player's age is known, child
+    // or adult (owner 2026-12-14: every pair lifts), re-read every frame (the age can change, as at the Master Sword).
     std::vector<CoopPuppet::Remote> remotes;
     bool have_remotes = false;
     auto Remotes = [&]() -> const std::vector<CoopPuppet::Remote>& {
@@ -479,7 +479,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         // interactions-smooth P3 (CoopLiftPlayer::KnownRefusal): what each drawn copy's game is KNOWN to answer a lift
         // now, for the director's LiftYield: a known refusal never puts that copy in our Link's hands (no rise then
         // drop). Only known values: an age, status or place not had yet is today's path (asked; put back on a
-        // refusal). From the same Remotes() as the young check (Collect hands each player's sounds out once).
+        // refusal). From the same Remotes() as the age check (Collect hands each player's sounds out once).
         std::array<proto::LiftRefusal, 32> known_no{};
         known_no.fill(proto::LiftRefusal::none);
         const Vec3 our_feet = reading ? Vec3{reading->position[0], reading->position[1], reading->position[2]}
@@ -487,17 +487,12 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         if (reading && scene) {
             for (const auto& p : CoopPuppet::GamePlaces()) {
                 if (p.facing) copy_facings[p.number] = *p.facing;
-                bool young = false;
+                bool aged = false;
                 for (const auto& r : Remotes()) {
                     if (r.number != p.number) continue;
-                    young = r.young;
+                    aged = r.young || r.adult;
                     if (r.number == 0 || r.number >= known_no.size()) continue;
                     CoopLiftPlayer::KnownOfCopy k;
-                    if (r.young) {
-                        k.young = true;
-                    } else if (r.adult) {
-                        k.young = false;
-                    }
                     k.status = r.status;
                     const auto dbno = CoopDbno::StateOfPlayer(r.number);
                     k.dbno_out = dbno == CoopDbno::State::out || dbno == CoopDbno::State::spectating;
@@ -512,7 +507,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                     k.not_sharing_us = g.not_sharing_us[r.number];
                     known_no[r.number] = CoopLiftPlayer::KnownRefusal(k, now_us);
                 }
-                copies.push_back(CopyView{p.number, p.drawn, p.game, young, p.left, p.held});
+                copies.push_back(CopyView{p.number, p.drawn, p.game, aged, p.left, p.held});
             }
         }
         for (std::size_t n = 1; n < known_no.size(); ++n) {
@@ -636,7 +631,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     local.lifting = g.lifter.Held() != 0 || g.lifter.LiftGoesOn();
     g.lifting.store(g.lifter.Held() != 0, std::memory_order_relaxed);
     local.lifter_holds = CoopPuppet::OurLinkLifterHeld();  // carry-edge-0121: the carrier copy's Lifter holds us
-    local.young = reading && reading->age == proto::Age::child;
+    local.aged = reading && (reading->age == proto::Age::child || reading->age == proto::Age::adult);
     // carry-form: a formed player is not lifted (Victim::Ask busy), from the form's start (s.on), not only once its
     // copy is live (form_live, up to 4 s later).
     // Heroes vs Villains: a spirit is not lifted either (FormedForLift).
@@ -741,7 +736,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         g.victim.Place(d->place, now_us);
     }
     // lift-model-b (third games): every end path of another pair's lift. Our scene changed: all end. Either player
-    // gone, in another place, or not a young Link now (the lifted): that lift ends. No place for kPlaceWaitUs: ends.
+    // gone, in another place, or its age not known now (the lifted): that lift ends. No place for kPlaceWaitUs: ends.
     if (scene != g.watch_scene) {
         g.watcher.Reset();
         g.watch_let_go.clear();
@@ -762,7 +757,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             for (const auto& r : Remotes()) {
                 const bool here = scene && r.scene && coop::protocol::same_place(*r.scene, *scene);
                 if (r.number == c.lifter) lifter_here = here;
-                if (r.number == c.lifted) lifted_here = here && r.young;
+                if (r.number == c.lifted) lifted_here = here && (r.young || r.adult);
             }
             if (!lifter_here) gone.push_back(c.lifter);
             if (!lifted_here) gone.push_back(c.lifted);
@@ -889,7 +884,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     CoopLiftPrompt::SetCarried(g.victim.Carried());
     if (step.freed) {
         LOG_INFO(Core, "coop: lift: our Link freed itself from P{}{}", step.freed->lifter,
-                 step.freed->refusal == proto::LiftRefusal::not_young ? " (not a young Link now)"
+                 step.freed->refusal == proto::LiftRefusal::not_young ? " (our age not read)"
                  : step.struggled                                     ? " (struggled free)"
                  : step.hooked ? " (its hookshot bit a target: the game's own pull takes it out of the hands)"
                  : step.not_held ? " (the carrier's copy here does not hold our Link: no half carry)"
