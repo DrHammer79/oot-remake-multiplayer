@@ -590,6 +590,8 @@ std::optional<proto::Animation> Slot0(Core::Memory::Memory& memory, u64 actor) {
 
 // WeRide: -1 not known, 0 on foot, 1 riding (set by Glue::Frame in a session, read by any thread).
 std::atomic<int> g_we_ride{-1};
+// OurEponaOut: -1 not known (not won, no session), 0 not on our list, 1 on it (Glue::Frame).
+std::atomic<int> g_epona_out{-1};
 
 class Glue {
 public:
@@ -606,6 +608,7 @@ public:
             rider_.Reset();
             SetSource(0);
             g_we_ride.store(-1, std::memory_order_relaxed);
+            g_epona_out.store(-1, std::memory_order_relaxed);
             return;
         }
         main_ = main_base;
@@ -677,6 +680,8 @@ public:
                 logged_none_ = false;
             }
         }
+        // build-sync-epona-0144 P3: our own Epona on our list (riding her, or sent free), for the horse rescue.
+        g_epona_out.store(owns_ ? ((rider_.Riding() || rider_.Free()) ? 1 : 0) : -1, std::memory_order_relaxed);
         // anim-sync-all P1: the horse we send PLAYER_RIDE for is a pose source too (every bone: her gears, head,
         // tail, saddle), so the others' copy of her moves as she does here.
         SetSource((rider_.Riding() || rider_.Free()) ? rider_.Horse() : 0);
@@ -824,6 +829,11 @@ void OnEvent(const coop::net::Event& event) {
     if (!off) {
         TheGlue().Receive(event, SteadyUs());
     }
+}
+
+std::optional<bool> OurEponaOut() {
+    const int v = g_epona_out.load(std::memory_order_relaxed);
+    return v < 0 ? std::nullopt : std::optional<bool>(v == 1);
 }
 
 std::optional<bool> WeRide() {

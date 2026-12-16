@@ -226,4 +226,9 @@ void OnEvent(const coop::net::Event& event);
 // (LICHII_COOP_RIDE=0).
 std::optional<bool> WeRide();
 
+// build-sync-epona-0144 P3 (coop_horse_call.h rescue): whether our own Epona is on our live actor list (the walk Frame
+// sends her by: riding her, or her free place). None: no session, the ride module off, or Epona not won in this game.
+// Any thread.
+std::optional<bool> OurEponaOut();
+
 } // namespace CoopRide
