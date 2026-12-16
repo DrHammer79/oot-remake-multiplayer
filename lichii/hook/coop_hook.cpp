@@ -1430,7 +1430,8 @@ public:
                 event_result_.Visit(hold_scene_, played);
                 // Row 336: a lock-only event (class live in 0.12.0) whose set is given up lands as it did there.
                 result_hold = CoopEventResult::HoldFor(hold_scene_, event_result_.Applied(), played, have_key,
-                                                       event_result_.GivenUp(result_held_events_, SteadyMs()));
+                                                       event_result_.GivenUp(result_held_events_, SteadyMs(),
+                                                                             OurLinkInEvent(reading)));
                 const std::pair<std::size_t, std::size_t> waits{result_hold.waiting_keys.size(),
                                                                 result_hold.waiting.size()};
                 if (waits != trigger_wait_logged_) {
@@ -1792,7 +1793,12 @@ public:
                 // Row 98(2) (owner 07:40 UTC 2026-11-17): RESULT only, never a replay here (a replay binds our Link:
                 // "movement stuck"). The old replay ways (the eye switch's plug, the requester's WantFromRoom) are
                 // not asked for a held gimmick event any more; story scenes keep theirs (SharedScenes).
-                if (event_result_.Want(*name, hold_scene_, link)) {
+                // Owner 06:06 UTC 2026-12-15 (option A): a room locked until all its enemies are dead runs its own
+                // clear here (its kills land, our asker asks it), so its locks open live as in solo.
+                if (CoopEventResult::IsEnemyClear(*name)) {
+                    LOG_INFO(Core, "coop: dungeon: result: {}: another player cleared the room: our room plays its own "
+                                   "clear (its kills land here; no result set)", *name);
+                } else if (event_result_.Want(*name, hold_scene_, link)) {
                     LOG_INFO(Core, "coop: dungeon: result: {}: another player played it: setting our asker's result "
                              "here (no replay)", *name);
                 } else {
