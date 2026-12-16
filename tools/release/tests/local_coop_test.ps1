@@ -806,6 +806,23 @@ try {
     $global:r446 = $null
     $r = Restart-KitLocalHost $sleeperExe $sleeper.Id 27561 'pw446' 0 $lay -CloseSeconds 10 -Close { param($p) $false } -Launch { $global:r446 = 'called'; [pscustomobject]@{ HasExited = $true; Id = 0 } }
     Check ($r.State -eq 'kept' -and -not $sleeper.HasExited -and $null -eq $global:r446) "row 446: the close not taken: game 1 keeps running, nothing started ($($r.Why))"
+    Check ($r.Why -match 'did not take the close \(the close said no\)') "row 1507: the kept line says which case ($($r.Why))"
+    # Row 1507: the close goes to the game's own window (class Longshot / Hookshot), not .NET's first window of the process
+    $wins = @('11|#32770|1|0|0', '12|Longshot|1|0|1', '13|Longshot|0|0|0')
+    $q = Request-KitLocalGameClose $sleeper -List { param($id) $wins } -Post { param($w) $global:posted1507 = $w.Handle; 0 }
+    Check ($q.Asked -and $global:posted1507 -eq 12 -and -not $sleeper.HasExited) "row 1507: a box in front and the game window disabled: WM_CLOSE to the visible game window (posted to $global:posted1507)"
+    Check ((Select-KitLocalCloseWindow @('21|Longshot|0|0|0', '22|Hookshot|1|1|0')).Handle -eq 22 -and (Select-KitLocalCloseWindow @('23|Longshot|0|0|0')).Handle -eq 23) 'row 1507: a visible game window first, a hidden one only when none is visible'
+    Check ($null -eq (Select-KitLocalCloseWindow @('24|#32770|1|0|0', '25|longshot|1|0|0', 'bad')) -and $null -eq (Select-KitLocalCloseWindow @())) 'row 1507: no game window (class exact): none picked'
+    $q = Request-KitLocalGameClose $sleeper -List { param($id) @('31|Longshot|1|0|0') } -Post { param($w) 5 }
+    Check (-not $q.Asked -and $q.Why -match 'its window \(Longshot\) refused the close \(Windows error 5\)') "row 1507: the post refused: not asked, said ($($q.Why))"
+    $q = Request-KitLocalGameClose $sleeper -List { param($id) @() } -Post { param($w) $global:posted1507 = 'wrong'; 0 }
+    Check (-not $q.Asked -and $q.Why -match '^no window of its process \d+ was found$' -and $global:posted1507 -ne 'wrong' -and -not $sleeper.HasExited) "row 1507: no window: CloseMainWindow says no, not asked ($($q.Why))"
+    $q = Request-KitLocalGameClose $sleeper -List { param($id) @('41|#32770|1|0|0', '42|IME|0|0|0') }
+    Check (-not $q.Asked -and $q.Why -match 'none of its 2 windows is the game''s \(visible: 1\)') "row 1507: only other windows: said with the count ($($q.Why))"
+    $realWins = $null; try { Initialize-KitLocalWin32; $realWins = [KitLocalWin32]::WindowsOf([uint32]$sleeper.Id) } catch { $realWins = "$_" }
+    Check ($realWins -is [string[]]) "row 1507: KitLocalWin32.WindowsOf compiles and lists a process's windows ($(@($realWins).Count))"
+    $lcClose = Read-File (Join-Path $scripts 'local-coop.ps1')
+    Check (([regex]::Matches($lcClose, 'CloseMainWindow\(\)')).Count -eq 1 -and ([regex]::Matches($lcClose, 'Request-KitLocalGameClose \$(old|g)\b')).Count -eq 3) 'row 1507: every close of a game goes through Request-KitLocalGameClose (v3 + v4 restart, split fallback)'
     $r = Restart-KitLocalHost 'C:\not\this.exe' $sleeper.Id 27561 'pw446' 0 $lay -Close $kill -Launch { [pscustomobject]@{ HasExited = $true; Id = 0 } }
     Check ($r.State -eq 'kept' -and -not $sleeper.HasExited) 'row 446: another exe under that process number: never closed'
     $r = Restart-KitLocalHost $sleeperExe $sleeper.Id 27561 'pw446' 0 $lay -CloseSeconds 10 -Close $kill -Launch {
