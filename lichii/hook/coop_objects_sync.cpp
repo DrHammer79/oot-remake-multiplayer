@@ -2421,6 +2421,10 @@ proto::ObjectState Sync::StateOf(Object& o, std::uint64_t now_us) {
     if (o.look) {
         state.look = o.look;  // row 344: its model's stun look (an older build skips it)
     }
+    if (o.no_hit) {
+        // design-boss-owner-model-0144 P2: closed and open both (a copy opens with its owner; an older build skips it)
+        state.guard = *o.no_hit ? proto::object_guard::takes_no_hit : std::uint8_t{0};
+    }
     if (o.status) {
         state.status = o.status;  // design-enemy-status-looks P1: its bad condition (component 34)
     }
@@ -3175,6 +3179,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         o.shooter = s.shooter;
         o.look = s.look;  // row 344
         o.status = s.status;  // design-enemy-status-looks P1
+        o.no_hit = s.guard;  // design-boss-owner-model-0144 P2
         o.brain = s.brain;
         if (s.brain) {
             o.brain_in.reset();  // row 149: our own values are sent from here on
@@ -3656,6 +3661,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         o.shooter = s->shooter;
         o.look = s->look;  // row 344
         o.status = s->status;  // design-enemy-status-looks P1
+        o.no_hit = s->guard;  // design-boss-owner-model-0144 P2
         o.brain = s->brain;
         if (s->brain) {
             o.brain_in.reset();  // row 149: our own values are sent from here on
@@ -4293,7 +4299,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                                  (o.shooter && o.sent_shooter_seq != o.shooter->seq) ||  // rows 222, 286: a new shot at once
                                  (o.shots && o.sent_shots_seq != o.shots->seq) ||  // PR #335: a new bullet awake at once
                                  LookChanged(o.look, o.sent_look) ||  // row 344: a stun's start and end at once
-                                 StatusChanged(o.status, o.sent_status);  // design-enemy-status-looks P1: the same
+                                 StatusChanged(o.status, o.sent_status) ||  // design-enemy-status-looks P1: the same
+                                 o.no_hit != o.sent_no_hit;  // design-boss-owner-model-0144 P2: a weak point at once
             if (!o.sent_once || changed || now_us - o.sent_at >= kStillEveryUs) {
                 proto::ObjectSample sample;
                 sample.id = o.id;
@@ -4318,6 +4325,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 o.sent_slots = std::move(slots);
                 o.sent_look = o.look;
                 o.sent_status = o.status;
+                o.sent_no_hit = o.no_hit;
                 if (o.bsa) {
                     o.sent_bsa_seq = o.bsa->seq;
                 }
@@ -5452,6 +5460,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 o->received_seed = true;
             }
             o->bsa_in.reset();
+            o->no_hit_in.clear();  // design-boss-owner-model-0144 P2: the new owner's say from its first sample
             o->variants_in.reset();
             o->orders_in.reset();
             o->part_orders_in.reset();  // S4
@@ -5537,6 +5546,18 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 // Row 149: the owner's blackboard move state (a full list replaces ours, a delta changes it).
                 std::size_t dropped = 0;
                 o->brain_in = proto::MergeKeyed(o->brain_in ? &*o->brain_in : nullptr, *sample->state.brain, dropped);
+            }
+            if (sample->state.guard) {
+                // design-boss-owner-model-0144 P2: the owner's weak point, shown as late as its pose (Guards).
+                const bool closed = (*sample->state.guard & proto::object_guard::takes_no_hit) != 0;
+                const std::uint64_t t = sample->state.time.server_time_us;
+                if ((o->no_hit_in.empty() || o->no_hit_in.back().second != closed) &&
+                    (o->no_hit_in.empty() || t >= o->no_hit_in.back().first)) {
+                    o->no_hit_in.emplace_back(t, closed);
+                    while (o->no_hit_in.size() > kGuardKeep) {
+                        o->no_hit_in.pop_front();
+                    }
+                }
             }
             if (sample->state.shots) {
                 o->shots_in = sample->state.shots;  // Twinrova hand-over: the owner's shots
@@ -5964,6 +5985,29 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
         }
     }
     ReplayStuns(self, now_us, writes);
+}
+
+void Sync::Guards(std::uint64_t now_us, std::vector<GuardWant>& out) const {
+    for (const auto& [address, o] : objects_) {
+        if (!IsBossOrPart(o.name)) {
+            continue;
+        }
+        GuardWant w;
+        w.address = address;
+        const auto owner = owners_.find(o.id);
+        if (owner != owners_.end() && owner->second.player != 0 && owner->second.player != self_ &&
+            !o.no_hit_in.empty()) {
+            const std::uint64_t behind = BehindUs(owner->second.player);
+            const std::uint64_t t = now_us > behind ? now_us - behind : 0;
+            for (const auto& [at, closed] : o.no_hit_in) {
+                if (at > t) {
+                    break;
+                }
+                w.closed = closed;
+            }
+        }
+        out.push_back(w);
+    }
 }
 
 void Sync::TakeTakeoverPlaces(std::uint64_t now_us, std::vector<PoseWrite>& out) {

@@ -195,6 +195,7 @@ add_executable(coop_tests
   lichii/boss_door_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_door.cpp
   lichii/boss_watch_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_watch.cpp
   lichii/boss_aim_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_aim.cpp
+  lichii/boss_guard_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_guard.cpp
   lichii/boss_ask_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_ask.cpp
   lichii/teleport_test.cpp
   lichii/heroes_villains_test.cpp

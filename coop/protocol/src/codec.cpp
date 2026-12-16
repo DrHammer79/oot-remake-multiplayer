@@ -1198,6 +1198,9 @@ void write_object_state(const ObjectState& s, Writer& w) {
       }
     });
   }
+  if (s.guard) {
+    component(ObjectComponent::guard, [&] { w.u8(*s.guard); });  // design-boss-owner-model-0144 P2 (1 byte)
+  }
   if (s.slot) {
     component(ObjectComponent::slot, [&] {  // design-child-ids-0142 P1: maker id, holder hash, item (15 bytes)
       write_object_id(s.slot->maker, w);
@@ -2351,6 +2354,9 @@ Error decode_component(ObjectComponent id, Reader& c, ObjectState& s, bool& know
       }
       return Error::none;
     }
+    case ObjectComponent::guard:  // design-boss-owner-model-0144 P2
+      COOP_READ(c.u8(s.guard.emplace()));
+      return Error::none;
     case ObjectComponent::slot: {  // design-child-ids-0142 P1
       ObjectSlot& slot = s.slot.emplace();
       COOP_TRY(read_object_id(c, slot.maker));
