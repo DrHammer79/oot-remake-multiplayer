@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// design-boss-target-steer-0142 phase 1: the boss aim rules (coop_boss_aim.h).
+#include "coop_boss_aim.h"
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+namespace CoopBossAim {
+namespace proto = coop::protocol;
+
+bool Steered(std::string_view actor) {
+    return actor == "Enemy_DungeonBoss_Gohma";
+}
+
+float Distance(const proto::Vec3& a, const proto::Vec3& b) {
+    const float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
+    return std::sqrt(dx * dx + dy * dy + dz * dz);
+}
+
+std::optional<Pick> Policy::Choose(std::uint64_t boss, const proto::Vec3& boss_at, std::span<const Candidate> candidates) {
+    const Candidate* nearest = nullptr;
+    float nearest_m = 0.0f;
+    const Candidate* kept = nullptr;
+    float kept_m = 0.0f;
+    const auto now = current_.find(boss);
+    for (const Candidate& c : candidates) {
+        if (!c.ok) continue;
+        const float m = Distance(c.at, boss_at);
+        if (!std::isfinite(m) || m > kAreaM) continue;
+        if (nearest == nullptr || m < nearest_m) {
+            nearest = &c;
+            nearest_m = m;
+        }
+        if (now != current_.end() && now->second == c.player) {
+            kept = &c;
+            kept_m = m;
+        }
+    }
+    if (nearest == nullptr) {
+        current_.erase(boss);
+        return std::nullopt;
+    }
+    if (kept != nullptr && kept_m <= nearest_m + kHysteresisM) {
+        return Pick{kept->player, kept_m, false};
+    }
+    const bool changed = now == current_.end() || now->second != nearest->player;
+    current_[boss] = nearest->player;
+    return Pick{nearest->player, nearest_m, changed};
+}
+
+void Policy::Keep(std::span<const std::uint64_t> bosses) {
+    std::erase_if(current_, [bosses](const auto& e) {
+        return std::find(bosses.begin(), bosses.end(), e.first) == bosses.end();
+    });
+}
+
+void Board::SetSelf(std::uint8_t self) {
+    std::lock_guard lock(mutex_);
+    self_ = self;
+}
+
+std::uint8_t Board::Self() const {
+    std::lock_guard lock(mutex_);
+    return self_;
+}
+
+void Board::Own(std::uint64_t boss, std::optional<std::uint8_t> player) {
+    std::lock_guard lock(mutex_);
+    owned_[boss].player = player;
+}
+
+std::uint32_t Board::Hit(std::uint64_t boss, std::uint8_t player, std::int32_t quarters, const proto::Vec3& at,
+                         std::uint64_t now_us) {
+    std::lock_guard lock(mutex_);
+    Owned& o = owned_[boss];
+    proto::BossAimHit h;
+    h.seq = ++o.seq;
+    h.player = player;
+    h.quarters = std::clamp<std::int32_t>(quarters, 0, proto::kMaxBossAimQuarters);
+    h.at = at;
+    o.hits.emplace_back(now_us + kHitShowUs, h);
+    while (o.hits.size() > proto::kMaxBossAimHits) o.hits.erase(o.hits.begin());
+    return h.seq;
+}
+
+std::optional<proto::BossAim> Board::Out(std::uint64_t boss, std::uint64_t now_us, bool* fresh) {
+    std::lock_guard lock(mutex_);
+    if (fresh != nullptr) *fresh = false;
+    const auto it = owned_.find(boss);
+    if (it == owned_.end() || self_ == 0) return std::nullopt;
+    Owned& o = it->second;
+    std::erase_if(o.hits, [now_us](const auto& h) { return h.first <= now_us; });
+    if (!o.player && o.hits.empty()) return std::nullopt;
+    proto::BossAim aim;
+    aim.player = o.player ? (*o.player == 0 ? self_ : *o.player) : 0;
+    for (const auto& [until, h] : o.hits) aim.hits.push_back(h);
+    const std::uint64_t key = (std::uint64_t{aim.player} << 32) | (aim.hits.empty() ? 0 : aim.hits.back().seq);
+    if (key != o.sent_key) {
+        o.sent_key = key;
+        if (fresh != nullptr) *fresh = true;
+    }
+    return aim;
+}
+
+void Board::KeepOwned(std::span<const std::uint64_t> bosses) {
+    std::lock_guard lock(mutex_);
+    std::erase_if(owned_, [bosses](const auto& e) {
+        return std::find(bosses.begin(), bosses.end(), e.first) == bosses.end();
+    });
+}
+
+void Board::In(std::uint64_t copy, const proto::BossAim& aim, std::uint8_t self, const proto::Vec3& from) {
+    std::lock_guard lock(mutex_);
+    self_ = self;
+    Copy& c = copies_[copy];
+    c.player = aim.player;
+    for (const proto::BossAimHit& h : aim.hits) {
+        if (h.seq <= c.seq_in) continue;
+        c.seq_in = h.seq;
+        if (self != 0 && h.player == self && h.quarters > 0 && ours_.size() < 16) {
+            ours_.push_back(Given{h.seq, h.quarters, h.at, from});
+        }
+    }
+}
+
+std::optional<std::uint8_t> Board::AimedAt(std::uint64_t copy) const {
+    std::lock_guard lock(mutex_);
+    const auto it = copies_.find(copy);
+    if (it == copies_.end() || it->second.player == 0) return std::nullopt;
+    return it->second.player;
+}
+
+std::vector<Board::Given> Board::TakeOurs() {
+    std::lock_guard lock(mutex_);
+    return std::exchange(ours_, {});
+}
+
+void Board::Forget() {
+    std::lock_guard lock(mutex_);
+    owned_.clear();
+    copies_.clear();
+    ours_.clear();
+}
+
+Board& TheBoard() {
+    static Board board;
+    return board;
+}
+
+}  // namespace CoopBossAim

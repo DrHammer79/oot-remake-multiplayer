@@ -1234,6 +1234,9 @@ enum class ObjectComponent : std::uint16_t {
   // design-boss-part-targets S4 (0.14.1): a group root's orders to each of its parts, in the root's samples
   // (BossPartOrders below). The first id over 31: read_object_state's seen mask is 64 bits wide.
   part_orders = 32,
+  // design-boss-target-steer-0142 phase 1: who a steered boss goes at, and its hits on other players' real-Player
+  // copies in its owner's game (BossAim below). An older reader skips it by its length: no version change.
+  aim = 33,
 };
 
 struct ObjectLife {
@@ -1533,6 +1536,25 @@ struct BossShots {
 // Whether a bullet name may go on the wire (1 to kMaxBossShotChars printable ASCII characters).
 bool ValidShotName(std::string_view name);
 
+// Component 33 (design-boss-target-steer-0142 phase 1): the player a steered boss goes at (its owner's pick, 0 none)
+// and the hits its attack landed on another player's real-Player copy in the owner's game, newest kMaxBossAimHits
+// for a short while (samples may be lost); seq is the owner's own count for this boss, from 1, so each hit is taken
+// once, by the game of the player it names (CoopObjects::HurtOurLink: its own shield, i-frames and fairy).
+inline constexpr std::size_t kMaxBossAimHits = 4;
+inline constexpr std::int32_t kMaxBossAimQuarters = 80;  // 20 hearts
+struct BossAimHit {
+  std::uint32_t seq = 0;
+  std::uint8_t player = 0;     // 1 to kMaxPlayers
+  std::int32_t quarters = 0;   // 0 to kMaxBossAimQuarters
+  Vec3 at{};                   // the copy's place when it was hit (finite)
+  bool operator==(const BossAimHit&) const = default;
+};
+struct BossAim {
+  std::uint8_t player = 0;  // 0 to kMaxPlayers
+  std::vector<BossAimHit> hits;  // oldest first, seqs rising
+  bool operator==(const BossAim&) const = default;
+};
+
 // The components of OBJECT_SAMPLE, OBJECT_SPAWN and HANDOVER_STATE. time is
 // always sent; the others when the sender has them. Floats must be finite.
 struct ObjectState {
@@ -1558,6 +1580,7 @@ struct ObjectState {
   std::optional<BossShooterCalls> shooter;          // rows 222, 286: its Shooter's calls (component 30)
   std::optional<ObjectLook> look;                   // row 344: its model's stun look (component 31)
   std::optional<BossPartOrders> part_orders;        // design-boss-part-targets S4: a root's orders per part (32)
+  std::optional<BossAim> aim;                       // design-boss-target-steer-0142 P1: the boss's pick + hits (33)
   bool operator==(const ObjectState&) const = default;
 };
 // The server's keep rule for components 25-28: each of s's keyed lists merged onto kept's (MergeKeyed); a list s

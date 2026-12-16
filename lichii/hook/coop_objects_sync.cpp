@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "coop_boss_aim.h"  // design-boss-target-steer-0142 P1
 #include "coop_objects_sync.h"
 
 #include <cstdio>  // std::snprintf (TurnLine)
@@ -4060,7 +4061,11 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             for (const proto::SlotAnimation& s : o.slots) {
                 slots += std::to_string(s.slot) + ":" + s.animation.name + ";";
             }
-            const bool changed = life != o.sent_life || Moved(o.position, o.sent_position) ||
+            // design-boss-target-steer-0142 P1: a steered boss's pick and hits (CoopBossAim::Board), a new one at once.
+            CoopBossAim::TheBoard().SetSelf(self);
+            bool aim_fresh = false;
+            const auto aim = CoopBossAim::TheBoard().Out(address, now_us, &aim_fresh);
+            const bool changed = aim_fresh || life != o.sent_life || Moved(o.position, o.sent_position) ||
                                  Turned(rotation, o.sent_rotation) ||
                                  animation != o.sent_animation || slots != o.sent_slots ||
                                  (o.bsa && o.sent_bsa_seq != o.bsa->seq) ||  // native boss sync: a new boss verb at once
@@ -4080,6 +4085,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 if (o.strike_out && now_us < o.strike_show_until) {
                     sample.state.strike = o.strike_out;  // row 230: its scream froze our Link
                 }
+                if (aim) sample.state.aim = aim;  // design-boss-target-steer-0142 P1
                 send.emplace_back(sample);
                 ++samples_sent_;  // field arena F0: SamplesSent
                 o.sent_at = now_us;
@@ -5329,6 +5335,11 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                         o->frame_loop.See(a->name, a->frame);  // coop_npc_anim.h
                     }
                 }
+            }
+            if (sample->state.aim) {  // design-boss-target-steer-0142 P1: the owner's pick; its hits on our Link
+                const proto::Vec3 from =
+                    sample->state.position && Finite(*sample->state.position) ? *sample->state.position : o->position;
+                CoopBossAim::TheBoard().In(o->address, *sample->state.aim, self, from);
             }
             if (sample->state.strike && sample->state.strike->seq != o->strike_seq_in) {
                 // Row 230: the owner's Link was frozen by this one's scream: ours too when it stands in its reach.

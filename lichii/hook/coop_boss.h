@@ -69,6 +69,7 @@ struct Event;
 
 namespace CoopPuppet {
 class Guest;
+struct Call;  // design-boss-target-steer-0142 P1: AimFrame's Set
 }
 
 namespace CoopBoss {
@@ -448,8 +449,10 @@ const Room* FightRoomIn(std::string_view scene);
 // design-boss-target-steer-0142 phase 0 (proof N1-N3): the calc thread, once a frame (coop_objects.cpp, beside the
 // _Pvp Life publish): reads Target slot 0 of every boss this game owns while another player's body is here, publishes
 // those bodies' Life components for the Life step's N2 note, and logs the aim watch's lines ("boss aim: ...").
-// Read only. Nothing while no shared walk names a boss of ours (solo: never).
-void AimFrame(CoopPuppet::Guest& guest);
+// Nothing while no shared walk names a boss of ours (solo: never). Phase 1 (coop_boss_aim.h): a steered boss's slot 0
+// is set to the player it goes at, on the owner and on each copy (the owner's pick): the one game call of this frame
+// (ActorLink::Set) is returned for the cave; the hits it landed on another player's copy go to that player's game.
+std::optional<CoopPuppet::Call> AimFrame(CoopPuppet::Guest& guest, std::uint64_t main_base);
 // - the game's scene change, as the pull into a boss room asks it (taken
 //   only while an event runs); an empty `start` is the scene's own start, an
 //   empty `scene` clears an earlier request;
