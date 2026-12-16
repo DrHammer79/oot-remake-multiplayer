@@ -113,6 +113,8 @@ Mods Loadout::mods() const {
             m.magnet_dm = ra::At(r, r.amount, o.level);
         } else if (r.id == "swiftness") {
             m.stride_pct = ra::At(r, r.amount, o.level);
+        } else if (r.id == "ice_arrow") {
+            m.frost_pct = ra::At(r, r.pct, o.level);
         }
     }
     return m;

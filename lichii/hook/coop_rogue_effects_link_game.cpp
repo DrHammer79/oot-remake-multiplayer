@@ -59,6 +59,8 @@ std::atomic<std::int32_t> g_link_carry{0};
 std::atomic<std::uint64_t> g_warded{0};       // hits a ward took
 std::atomic<std::uint64_t> g_fortified{0};    // enemy hits Fortitude cut
 std::atomic<std::uint64_t> g_mighty{0};       // our hits Might raised
+std::atomic<std::uint32_t> g_frost{100};       // P2c ice_arrow: our Link's own hits on a frozen enemy
+std::atomic<std::uint64_t> g_frosted{0};      // our hits on frozen enemies it raised
 std::atomic<bool> g_busy{false};
 std::atomic<std::int64_t> g_mp_most{-1};      // -1: not known
 // P2 combos: iron_hide's every nth (0: none) and its count of enemy hits, the looks still to start; embrace held for
@@ -98,7 +100,7 @@ struct State {
     std::uint64_t magic_at = 0;     // our Link's magic record value (0: not found)
     std::uint64_t magic_link = 0;   // ... found on this actor
     std::set<std::string> missing;  // keys our user does not have (said once)
-    std::uint64_t said_warded = 0, said_fortified = 0, said_mighty = 0;
+    std::uint64_t said_warded = 0, said_fortified = 0, said_mighty = 0, said_frosted = 0;
 };
 
 State& TheState() {
@@ -132,6 +134,7 @@ std::optional<std::pair<std::uint64_t, std::uint64_t>> LifeWords(CoopPuppet::Gue
 void PublishMods(const rl::Loadout& loadout) {
     const rl::Mods m = loadout.mods();
     g_might.store(m.might_pct, std::memory_order_release);
+    g_frost.store(m.frost_pct, std::memory_order_release);
     g_fortitude.store(m.fortitude_pct, std::memory_order_release);
     g_iron_every.store(m.iron_every, std::memory_order_release);
     if (!m.embrace) {
@@ -196,6 +199,7 @@ void SayCounts(State& s) {
     say(g_warded.load(std::memory_order_relaxed), s.said_warded, "nayrus_ward: hits taken by the ward so far");
     say(g_fortified.load(std::memory_order_relaxed), s.said_fortified, "fortitude: enemy hits cut so far");
     say(g_mighty.load(std::memory_order_relaxed), s.said_mighty, "might: our hits raised so far");
+    say(g_frosted.load(std::memory_order_relaxed), s.said_frosted, "ice_arrow: our hits on frozen enemies raised so far");
 }
 
 // (lock held) The next call of the job being done, or of the next job.
@@ -539,13 +543,15 @@ std::int32_t OnOurLink(std::int32_t sum, std::uint64_t attacker, bool ours) {
     return took;
 }
 
-std::int32_t OnOther(std::uint64_t life, std::int32_t sum, std::uint64_t attacker, bool ours) {
+std::int32_t OnOther(std::uint64_t life, std::int32_t sum, std::uint64_t attacker, bool ours, bool frozen) {
     const std::uint32_t pct = g_might.load(std::memory_order_acquire);
-    if (sum <= 0 || pct == 100 || attacker == 0) {
+    const std::uint32_t frost = frozen ? g_frost.load(std::memory_order_acquire) : 100;
+    if (sum <= 0 || (pct == 100 && frost == 100) || attacker == 0) {
         return sum;
     }
     const std::uint64_t link = g_link_actor.load(std::memory_order_acquire);
-    if (!ours && (link == 0 || attacker != link)) {
+    const bool mine = link != 0 && attacker == link;   // our Link's own hit (not a made actor's)
+    if (!ours && !mine) {
         return sum;  // (not our hit: another player's is scaled in their own game)
     }
     if (CoopPvp::On()) {
@@ -555,8 +561,16 @@ std::int32_t OnOther(std::uint64_t life, std::int32_t sum, std::uint64_t attacke
             return sum;  // (PvP: a hit on another player's body is not an enemy's)
         }
     }
-    g_mighty.fetch_add(1, std::memory_order_relaxed);
-    return CoopRogueEffects::Scaled(sum, pct);
+    std::int32_t out = sum;
+    if (pct != 100) {
+        g_mighty.fetch_add(1, std::memory_order_relaxed);
+        out = CoopRogueEffects::Scaled(out, pct);
+    }
+    if (frost != 100 && mine) {   // P2c ice_arrow: after Might, as Might comes after the row's own percent
+        g_frosted.fetch_add(1, std::memory_order_relaxed);
+        out = CoopRogueEffects::Scaled(out, frost);
+    }
+    return out;
 }
 
 }  // namespace CoopRogueEffectsLinkGame

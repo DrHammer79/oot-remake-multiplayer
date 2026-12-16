@@ -134,6 +134,9 @@ void Chosen(Levels& L, const pk::Chosen& c) {
         return;
     }
     if (arsenal.empty()) return;
+    if (arsenal == "ice_arrow" && level == 1) {
+        CoopRogueGrants::Queue(lv::kGrantIceArrow, 1);   // P2c: the row is the Ice Arrow item (its levels: the frost)
+    }
     // (ArmPicked logs an armed row itself; a refusal is logged here)
     const std::string line = CoopRogueEffectsGame::ArmPicked(arsenal, level);
     if (line.find(" armed, level ") == std::string::npos && line.find(" owned, level ") == std::string::npos) Log(line);
