@@ -545,6 +545,8 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 e.stall_rechoices = 0;  // (another game's turn since: judged anew)
                 // build-sync-enemies-0144 P1: a plain enemy is watched for a stall for a while after it became ours.
                 e.made_ours_at = b.role == Role::owner && e.role == Role::copy ? steps_ : 0;
+                e.still_since = 0;  // (design-boss-owner-model-0144 P1c: its take-over watch starts anew)
+                e.takeover_rechoices = 0;
                 // (own asks kept across a role change: all learnt as a copy, the owner learns none; a brain
                 // change puts them away under its verb, as an owner too (SwitchOwnAsks). NEXT29 and NEXT36b: a copy that had them forgotten put
                 // its attacks in through another move's node, no bullet.)
@@ -694,6 +696,9 @@ void Table::Publish(const std::vector<Boss>& bosses) {
             }
             if (b.role == Role::owner) {
                 Hold(e, b, member_waits(b));
+                if (takeover_watch_ && !e.rechoose) {
+                    StillWatch(e, b, member_waits(b));  // design-boss-owner-model-0144 P1c
+                }
             }
             if (e.dying) {
                 e.restart_action.reset();
@@ -752,6 +757,59 @@ void Table::Publish(const std::vector<Boss>& bosses) {
             held_life_[i].store(want[i], std::memory_order_release);
         }
     }
+}
+
+// design-boss-owner-model-0144 P1c (rule 2): our boss held still in one animation in one place with no hit chooses
+// again from its root brain verb (Entry::rechoose, Step). Row 149's stall check (Hold) needs 25 s, its AI asking and
+// an attack or reaction; a body stuck in a move its own AI never chose (King Dodongo walking into a wall after a
+// take-over), or an AI that lost its target in a wait (Ganondorf in 'Wait' for minutes with nobody hit, bubba000
+// 12-15: only a ground pound under him woke it), shows as one animation that goes nowhere. Within kTakeoverWatchSteps
+// of a take-over: kTakeoverStillSteps so, at most kMaxTakeoverRechoices per take-over ('take-over stuck: restarted');
+// else kIdleStillSteps, at most kMaxIdleRechoices per still stretch ('idle: restarted').
+void Table::StillWatch(Entry& e, const Boss& b, bool member_waits) {
+    const bool takeover = e.made_ours_at != 0 && steps_ - e.made_ours_at <= kTakeoverWatchSteps;
+    const bool judged = b.position && !e.event_held && !e.dying && !(NotBegun(b.name) && !e.hit) &&
+                        StallJudged(b.animation, b.life) && !coop::protocol::anim::IsStun(b.animation) &&
+                        !member_waits && (takeover || b.own_attack.value_or(false) || IdleWaitJudged(b.name)) &&
+                        (takeover ? e.takeover_rechoices < kMaxTakeoverRechoices : e.idle_rechoices < kMaxIdleRechoices);
+    const auto moved = [&] {
+        float d2 = 0.0f;
+        for (std::size_t i = 0; i < 3; ++i) {
+            const float d = (*b.position)[i] - (*e.still_at)[i];
+            d2 += d * d;
+        }
+        return d2 > kTakeoverStillM * kTakeoverStillM;
+    };
+    const bool same = e.still_at && b.position && b.animation == e.still_animation && b.life == e.still_life && !moved();
+    if (!same) {
+        e.idle_rechoices = 0;  // (it moved, changed its move or was hit: a new stretch)
+    }
+    if (!judged || e.still_since == 0 || !same) {
+        e.still_since = judged ? steps_ : 0;
+        e.still_animation = b.animation;
+        e.still_at = b.position;
+        e.still_life = b.life;
+        return;
+    }
+    if (steps_ - e.still_since < (takeover ? kTakeoverStillSteps : kIdleStillSteps)) {
+        return;
+    }
+    e.still_since = steps_;
+    e.rechoose = true;
+    if (takeover) {
+        ++e.takeover_rechoices;
+        ++counts_.takeover_stuck;
+        Note(b.name + ": take-over stuck: restarted ('" + b.animation + "' " + std::to_string(kTakeoverStillSteps) +
+             " frames in one place with no hit, " + std::to_string((steps_ - e.made_ours_at) / 60) +
+             " s after it was made ours): its AI chooses again from its root (" +
+             std::to_string(e.takeover_rechoices) + " of " + std::to_string(kMaxTakeoverRechoices) + ")");
+        return;
+    }
+    ++e.idle_rechoices;
+    ++counts_.idle_stuck;
+    Note(b.name + ": idle: restarted ('" + b.animation + "' " + std::to_string(kIdleStillSteps / 60) +
+         " s in one place with no hit: its AI lost its fight): its AI chooses again from its root (" +
+         std::to_string(e.idle_rechoices) + " of " + std::to_string(kMaxIdleRechoices) + ")");
 }
 
 void Table::Hold(Entry& e, const Boss& b, bool member_waits, std::uint64_t stall_steps, int max_rechoices) {
@@ -925,6 +983,9 @@ bool Table::OnBrainVerb(std::uint64_t bsa, std::int32_t verb, bool force, bool o
         if (wants_.size() < kMaxWants && std::find(wants_.begin(), wants_.end(), e->actor) == wants_.end()) {
             wants_.push_back(e->actor);
         }
+    }
+    if (!e->plain && verb != e->wanted->brain_verb) {
+        NoteFind(*e);  // fix-gohma-start-0144
     }
     return true;
 }
@@ -1186,6 +1247,13 @@ bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed
         a->changed = changed;
         Keep(*e, std::move(*a));
     }
+    const auto same = [&](const std::optional<BossAction>& m) {
+        return m && m->slot == ask_slot && m->verb == ask_verb;
+    };
+    // (review-0144-bt: the owner's move now, or the one put in: either is no find)
+    if (!e->plain && changed && !same(e->put_action) && !same(e->wanted->action)) {
+        NoteFind(*e);  // fix-gohma-start-0144: its own start of another move than the owner's
+    }
     ++counts_.copy_skipped;
     return true;
 }
@@ -1391,6 +1459,10 @@ bool StallJudged(std::string_view animation, std::optional<std::int32_t> life, s
     namespace anim = coop::protocol::anim;
     return !animation.empty() && animation != "Sleep" && life && *life > 0 && !anim::IsDeath(animation) &&
            !anim::IsEvent(animation) && own_attack.value_or(true);
+}
+
+bool IdleWaitJudged(std::string_view name) {
+    return name == "Enemy_DungeonBoss_Ganondorf";
 }
 
 bool Table::OwnTime(const Entry& e) const {
@@ -1859,6 +1931,16 @@ bool Table::TurnsOn() const {
     return turns_;
 }
 
+void Table::SetTakeoverWatch(bool on) {
+    std::lock_guard lock(mutex_);
+    takeover_watch_ = on;
+}
+
+bool Table::TakeoverWatchOn() const {
+    std::lock_guard lock(mutex_);
+    return takeover_watch_;
+}
+
 void Table::SetHeldFromFirst(bool on) {
     std::lock_guard lock(mutex_);
     held_from_first_ = on;
@@ -2000,6 +2082,18 @@ bool Table::TestMove(std::string_view name, std::int32_t verb) {
 std::vector<std::uint64_t> Table::TakeOwnWants() {
     std::lock_guard lock(mutex_);
     return std::exchange(wants_, {});
+}
+
+std::vector<std::uint64_t> Table::TakeOwnFinds() {
+    std::lock_guard lock(mutex_);
+    return std::exchange(finds_, {});
+}
+
+void Table::NoteFind(const Entry& e) {
+    // (mutex_ held by the wrap)
+    if (finds_.size() < kMaxWants && std::find(finds_.begin(), finds_.end(), e.actor) == finds_.end()) {
+        finds_.push_back(e.actor);
+    }
 }
 
 std::vector<std::pair<std::uint64_t, coop::protocol::Vec3>> Table::TakeReturns() {
@@ -3113,6 +3207,7 @@ void Table::Reset() {
     by_bsa_.clear();
     early_.clear();  // B3 (3.4)
     wants_.clear();
+    finds_.clear();
     served_ = 0;
     counts_ = {};
     for (auto& slot : held_life_) {

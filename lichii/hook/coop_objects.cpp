@@ -3432,6 +3432,7 @@ public:
             std::lock_guard lock(g_unready_mutex);
             sync_.SetUnready(g_unready);
             sync_.SetTakesTurns(CoopBossNative::TheTable().TurnsOn());
+            sync_.SetTakeoverPlace(CoopBossNative::TheTable().TakeoverWatchOn());  // design-boss-owner-model-0144 P1c
             sync_.SetMirrorBoss(CoopBossNative::TheTable().MirrorOn());  // design-150-darklink-mirror-0141
             sync_.SetSharesOrders(CoopBossOrders::TheTable().On());  // row 222: option A, else C's flag
             sync_.SetDying(g_dying);
@@ -9071,6 +9072,7 @@ private:
         // this game has it: the enemy sharing does not place those.
         std::erase_if(poses, [this](const PoseWrite& w) { return world_.Places(w.address); });
         world_.Poses(now_us, poses);
+        sync_.TakeTakeoverPlaces(now_us, poses);  // design-boss-owner-model-0144 P1c: a boss handed to us, at its old owner's place
         // Row 178: our own boss that fell out of its room goes back to its fight start, by the same call.
         for (const auto& [actor, start] : CoopBossNative::TheTable().TakeReturns()) {
             // Row 287: and in its battle move state (the put-back moves the body only; left in its knock-down's
@@ -9118,6 +9120,10 @@ private:
         // to act on our Link (issue 101; no play to give back: its brain is let run instead).
         for (const u64 a : CoopBossNative::TheTable().TakeOwnWants()) {
             sync_.NoteOwnBrainWant(a, now_us);
+        }
+        // fix-gohma-start-0144: a boss copy's own AI left its owner's pre-battle ceiling wait (our Link looked up).
+        for (const u64 a : CoopBossNative::TheTable().TakeOwnFinds()) {
+            sync_.NoteOwnFind(a, now_us);
         }
         // Issue 239: a followed copy was written where the Follower drew it, not where it was wished.
         const auto drawn = TheMover().Drawn();

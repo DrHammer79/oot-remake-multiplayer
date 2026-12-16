@@ -747,7 +747,27 @@ std::string_view PackFamily(std::string_view name) {
     if (name.starts_with("Enemy_MiddleBoss_Lizalfos")) return "middleboss_lizalfos";
     if (name.starts_with("Enemy_Stalfos")) return "stalfos";
     if (name.starts_with("Enemy_Wolfos")) return "wolfos";
+    // fix-ironknuckle-sit-0144 (Inside Ganon's Castle room 24, and the IronKnuckleBlackStage hall): the Black and White
+    // knuckle sit on their thrones linked to each other by a Reference link (Banc InsideGanonCastle_Static), and the
+    // seated one's Sit module (Enemy_IronKnuckle.action.Sit: QueryActorGetReferenceLinkDstActor -> QueryLifeGetLifeByActor
+    // -> SelectorMathLessOrEqualS32) stands it up from its partner's life in ITS OWN game. With an owner each (turns,
+    // fewer-fighting-enemies pick, chases) the partner died in one game while the seated one's owner was another: there
+    // its partner's life never fell (a copy, asleep or far), so it stayed seated for good, and every copy followed its
+    // owner's Sit (verb 189). One family: one owner for the pair, the partner's death and the stand-up in one game.
+    // (Spirit Temple's Silver knuckles sit alone, no Reference: a lone one sends nothing. Nabooru's is a mid-boss.)
+    if (name.starts_with("Enemy_IronKnuckle_")) return "ironknuckle";
     return {};
+}
+
+bool SeatedTakesNoHit(std::string_view name, std::string_view animation) {
+    // Only the Reference-linked throne pair (Black, White): it stands up from its partner's life, never from a hit.
+    // A lone Silver (Spirit Temple) or another knuckle keeps the plain N4 rule: the hand-over to its hitter as before.
+    if (PackFamily(name) != "ironknuckle" || !(name.starts_with("Enemy_IronKnuckle_Black") ||
+                                               name.starts_with("Enemy_IronKnuckle_White"))) {
+        return false;
+    }
+    const std::string_view base = AnimationBase(animation);
+    return base == "Sit" || base == "StandUp";
 }
 
 bool KeepsTarget(std::string_view name) {
@@ -1206,6 +1226,13 @@ bool WaitsOnCeilingForLink(std::string_view actor, std::string_view animation) {
     // Not her 'Sleep' (also a pre-battle word, coop::protocol::anim::IsPreBattle): she sleeps on no ceiling.
     const std::string_view base = AnimationBase(animation);
     return IsCeilingWait(base) || (IsBoss(actor) && base.starts_with("Pre_Battle_Ceiling"));
+}
+
+bool WaitsUnfoundOnCeiling(std::string_view actor, std::string_view animation) {
+    // review-0144-bt: only her wait itself ('Pre_Battle_Ceiling_Wait'), not her '_Turn' / '_Find': in those the owner's
+    // own AI already found its Link, and a copy whose own AI then asks to go back to its wait is no find of ours.
+    const std::string_view base = AnimationBase(animation);
+    return IsCeilingWait(base) || (IsBoss(actor) && base.starts_with("Pre_Battle_Ceiling_Wait"));
 }
 
 bool UnderCeilingEnemy(const proto::Vec3& enemy, const proto::Vec3& link) {
@@ -2658,6 +2685,24 @@ void Sync::NoteOwnBrainWant(std::uint64_t address, std::uint64_t now_us) {
     o.brain_want_at = now_us;
 }
 
+void Sync::NoteOwnFind(std::uint64_t address, std::uint64_t now_us) {
+    const auto it = objects_.find(address);
+    if (it == objects_.end() || !IsBoss(it->second.name)) {
+        return;
+    }
+    Object& o = it->second;
+    const bool waits = !o.received.empty() && o.received.back().animation &&
+                       WaitsUnfoundOnCeiling(o.name, o.received.back().animation->name);
+    if (!waits) {
+        return;  // a fight's own other move: the owner's verbs drive it, nothing to claim
+    }
+    if (o.own_find_at == 0 || now_us < o.own_find_at || now_us - o.own_find_at > kCeilingFindKeepUs) {
+        notes_.emplace_back("bosses: " + o.name + ": our game's own AI found our Link while its owner's waits on "
+                            "the ceiling: claimed for our game, its fight starts here (fix-gohma-start-0144)");
+    }
+    o.own_find_at = std::max<std::uint64_t>(now_us, 1);
+}
+
 std::optional<float> Sync::LureDistance(const proto::Vec3& at) const {
     std::optional<float> best;
     for (const proto::Vec3& lure : lures_) {
@@ -3413,8 +3458,20 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 // (a nut, the boomerang, the hookshot). Its own reaction is refused or put back (the gate, the
                 // Mover); the owner's game makes the stun. Waits kZeroHitWaitUs for a fall read late.
                 const auto own = owners_.find(o.id);
-                if (own != owners_.end() && own->second.player != 0 && own->second.player != self && o.reacts &&
-                    !o.guard && !o.npc && !IsBossOrPart(o.name)) {
+                // fix-ironknuckle-sit-0144: a knuckle on its throne ('Sit', and its 'StandUp' off it) takes no life
+                // from any hit; that is no stun. Said as one, every sword hit of every player on the seated one
+                // handed it to the hitter (bubba000 1215-185830 longshot_log.1.txt:34671-35184: P2, P3, P4 and the
+                // host by turns, each for well under a second), so no game kept it long enough to stand it up.
+                const std::string_view own_anim = o.animation ? std::string_view(o.animation->name) : std::string_view();
+                const std::string_view owner_anim = !o.received.empty() && o.received.back().animation
+                                                        ? std::string_view(o.received.back().animation->name)
+                                                        : std::string_view();
+                const bool seated = SeatedTakesNoHit(o.name, own_anim) || SeatedTakesNoHit(o.name, owner_anim);
+                if (seated && own != owners_.end() && own->second.player != 0 && own->second.player != self) {
+                    notes_.emplace_back("N4: a hit of ours on the copy of " + o.name +
+                                        " on its throne took no life: no stun, nothing said (its owner stands it up)");
+                } else if (own != owners_.end() && own->second.player != 0 && own->second.player != self && o.reacts &&
+                           !o.guard && !o.npc && !IsBossOrPart(o.name)) {
                     o.zero_hit_at = std::max<std::uint64_t>(now_us, 1);
                     o.zero_hit_record = s.hit_record;
                 }
@@ -4604,7 +4661,10 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 owner->second.player != self && now_seen.contains(address) && !o.received.empty() &&
                 now_us >= o.received.back().time && now_us - o.received.back().time <= kPoseStaleUs &&
                 o.received.back().animation && WaitsOnCeilingForLink(o.name, o.received.back().animation->name) &&
-                UnderCeilingEnemy(o.position, *player_)) {
+                (UnderCeilingEnemy(o.position, *player_) ||
+                 // fix-gohma-start-0144: our Link looked up at her from anywhere (her own AI here found it)
+                 (o.own_find_at != 0 && now_us >= o.own_find_at && now_us - o.own_find_at <= kCeilingFindKeepUs &&
+                  WaitsUnfoundOnCeiling(o.name, o.received.back().animation->name)))) {
                 ChaseStep(o, now_us);
             }
         }
@@ -5945,6 +6005,27 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             if (o != nullptr && handed->state.brain) {
                 o->brain_in = handed->state.brain;  // row 149: the old owner's blackboard move state, ours to take
             }
+            // design-boss-owner-model-0144 P1c (rule 2): a boss goes on from its old owner's last place, the one its
+            // move state (above) and its last move were in, not from where its copy was drawn here (a copy delay
+            // behind: King Dodongo's roll target and Gohma's wall run were the old owner's, from that place).
+            if (o != nullptr && takeover_place_ && IsBoss(o->name) && handed->state.position &&
+                Finite(*handed->state.position) &&
+                !(mirror_boss_ && CoopBossMirror::MirrorsOwnLink(o->name))) {
+                const float d = Distance(o->position, *handed->state.position);
+                if (d > kTakeoverPlaceMaxM) {
+                    notes_.emplace_back("ours now " + std::to_string(static_cast<int>(d)) +
+                                        " m from its old owner's last place: left where it stands: " + o->name);
+                } else if (d > kTakeoverPlaceMinM) {
+                    PoseWrite w;
+                    w.address = o->address;
+                    w.position = *handed->state.position;
+                    if (handed->state.rotation) {
+                        w.rotation = MatOf(*handed->state.rotation);
+                    }
+                    o->take_place = w;
+                    o->take_place_at = std::max<std::uint64_t>(now_us, 1);
+                }
+            }
             // The old owner's life never has our own hits of the last kDamageSumUs in it (summed here, not sent
             // yet): they come off it, or the hand-over gives that life back. A boss always takes its old owner's
             // life; an enemy only where that is the lower one (its own life has our hits in it otherwise).
@@ -5999,6 +6080,25 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
         }
     }
     ReplayStuns(self, now_us, writes);
+}
+
+void Sync::TakeTakeoverPlaces(std::uint64_t now_us, std::vector<PoseWrite>& out) {
+    for (auto& [address, o] : objects_) {
+        if (!o.take_place) {
+            continue;
+        }
+        const auto owner = owners_.find(o.id);
+        if (owner != owners_.end() && owner->second.player == self_ && owner->second.player != 0) {
+            notes_.emplace_back("ours now: put at its old owner's last place (" +
+                                std::to_string(Distance(o.position, o.take_place->position)).substr(0, 4) +
+                                " m from its copy), before its AI's first frame as ours: " + o.name);
+            out.push_back(*o.take_place);
+            o.position = o.take_place->position;
+            o.take_place.reset();
+        } else if (now_us < o.take_place_at || now_us - o.take_place_at > kHandedUs) {
+            o.take_place.reset();  // never ours (an older hand-over, taken back): left to its owner's samples
+        }
+    }
 }
 
 void Sync::ReplayStuns(std::uint8_t self, std::uint64_t now_us, std::vector<LifeWrite>& writes) {

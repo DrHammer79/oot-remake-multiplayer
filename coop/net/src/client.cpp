@@ -177,6 +177,9 @@ std::string_view refuse_reason_text(proto::RefuseReason reason) {
     case proto::RefuseReason::wrong_world:
       return "the host plays another randomizer seed than this game (or none, or this game plays one the host "
              "does not): only games on the host's seed join";
+    case proto::RefuseReason::mods_differ:
+      return "your mods differ from the host's (a public game): your game switches them to match at the title, "
+             "then join again";
     case proto::RefuseReason::world_not_ready:
       return "the host's game is still checking its randomizer seed: join again in a moment";
     case proto::RefuseReason::wrong_coop_version:

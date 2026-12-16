@@ -41,8 +41,11 @@ inline constexpr std::uint32_t kSetsPerSecond = 4;
 // Phase 2: the player who last hit the boss is gone at for this long (design: "last hitter for 4 s").
 inline constexpr std::uint64_t kHitterUs = 4'000'000;
 
-// The bosses in kSteeredBosses (their N4 rows are clean, docs/boss-multiplayer.md "Boss target steer"). The server's
-// no-turn row (server/boss_turns.hpp TurnRule::steered) names the same bosses.
+// The bosses in kSteeredBosses (their N4 rows are clean, docs/boss-multiplayer.md "Boss target steer"), and with
+// all (design-boss-owner-model-0144 phase 1b, switch CoopCoreSwitches::BossSteerAll, key boss_steer_all) those in
+// kSteeredAllBosses too. The one-argument form reads the switch. The server's no-turn row
+// (server/boss_turns.hpp TurnRule::steered; every boss with boss_one_owner, phase 1a) is the server's own.
+bool Steered(std::string_view actor, bool all);
 bool Steered(std::string_view actor);
 // The bosses steered so far (one added per phase 3 commit, each a clean N4 row).
 inline constexpr std::string_view kSteeredBosses[] = {
@@ -57,6 +60,54 @@ inline constexpr std::string_view kSteeredBosses[] = {
     "Enemy_DungeonBoss_Ganon_SecondHalfBattle",
     "Enemy_DungeonBoss_Gohma",  // phase 1; N4 clean (only her event's OneShotSetOwnAsInstrumentPlayer)
 };
+// design-boss-owner-model-0144 phase 1b: the N4 check of every other boss (docs/boss-multiplayer.md "Boss target
+// steer", phase 1b). Passes: none of its AI nodes reads a Player-only state of its TARGET that picks an attack or acts
+// on a player; its target reads are place, direction, validity, sameness or defeat (they read a real-Player copy as
+// well as our Link). A read of OUR Player (lens of truth, hiding hole, out of room) does not depend on the target and
+// is the same steered or not.
+inline constexpr std::string_view kSteeredAllBosses[] = {
+    // No target state node; his flying and land attacks read the target's place only. His rally ball is each game's
+    // own shot until phase 4 (the copy player returns their own game's ball, as Barinade's beam).
+    "Enemy_DungeonBoss_PhantomGanon",
+    // Ganondorf_Common_IsSpecialAttackForNearPlayer is a board bool his punch sets from the distance to his target.
+    "Enemy_DungeonBoss_Ganondorf",
+    // His body reads only QueryTargetIsValid (QueryGetPlayerStatusIsActiveGlassTruth is our own Player's lens). His
+    // hands fail (below) and are parts of their own: not steered here (phase 4 steers parts).
+    "Enemy_DungeonBoss_BongoBongo",
+    // Mid-bosses: only the common enemy nodes (TargetIsValid / IsDefeated / IsInaccessible) and their events.
+    "Enemy_MiddleBoss_BigOcto",
+    "Enemy_MiddleBoss_Poe_Meg",
+    "Enemy_MiddleBoss_FlareDancer",  // IsCheckPlayerAttackOnly is a param of her hookshot-hit sensor (false)
+    // QueryTargetIsSameTarget (sameness) and the pair's CoopSwitch read places; ContactSurfaceMaterial is physics.
+    "Enemy_MiddleBoss_Lizalfos",
+    // QueryTargetIsSameTarget; ForbidAttackPermission is the game's per-target attack slot (any target);
+    // QueryTargetGetIsActiveSkipASEvent only sets his own IsTargetPosLock during a large attack (a copy: no lock, the
+    // swing still goes at its place).
+    "Enemy_MiddleBoss_IronKnuckle_Nabooru",
+};
+// The bosses whose N4 check FAILED (phase 1b): they keep one owner unsteered (they go at the owner's Link). Said once
+// per fight in the owner's game ('boss aim: <boss> not steered').
+struct NotSteered {
+    std::string_view actor;
+    std::string_view why;
+};
+inline constexpr NotSteered kNotSteered[] = {
+    {"Enemy_DungeonBoss_Morpha", "QueryTargetIsSwim picks her attack from the target's swimming"},
+    {"Enemy_DungeonBoss_Twinrova", "QueryTargetGetTargetEquipedMirrorShieldAbsorbElement picks her element"},
+    {"Enemy_DungeonBoss_Kotake", "QueryKotakeKoumeGetBattleTargetMirrorShieldState picks her shot"},
+    {"Enemy_DungeonBoss_Koume", "QueryKotakeKoumeGetBattleTargetMirrorShieldState picks her shot"},
+    {"Enemy_KotakeKoumeBattleManager", "the sisters read the target's Mirror Shield state"},
+    {"Enemy_DungeonBoss_BongoBongo_LeftHand", "grab: OneShotEnemyRequestPredationEatDamageToPlayer, catch position"},
+    {"Enemy_DungeonBoss_BongoBongo_RightHand", "grab: OneShotEnemyRequestPredationEatDamageToPlayer, catch position"},
+    {"Enemy_DeadHand", "his hands' grab acts on the Player (PredationEatDamageToPlayer, QueryIsPlayerChild)"},
+    {"Enemy_MiddleBoss_GerudoThief", "QueryPlayerGetCurrentActionVerb / TargetIsInAttackMotionLastFrame pick her counter"},
+    {"Enemy_MiddleBoss_GerudoThief_02", "QueryPlayerGetCurrentActionVerb / TargetIsInAttackMotionLastFrame pick her counter"},
+    {"Enemy_MiddleBoss_GerudoThief_03", "QueryPlayerGetCurrentActionVerb / TargetIsInAttackMotionLastFrame pick her counter"},
+    {"Enemy_MiddleBoss_GerudoThief_04", "QueryPlayerGetCurrentActionVerb / TargetIsInAttackMotionLastFrame pick her counter"},
+    {"Enemy_MiddleBoss_DarkLink", "his mirror copy runs its own AI by design (outside the owner model)"},
+};
+// Why a boss is not steered (a kNotSteered row), none for a steered or unknown name.
+std::optional<std::string_view> NotSteeredWhy(std::string_view actor);
 
 // One player who may be gone at. player 0 = our own Link (the owner's), else the other player's number.
 struct Candidate {
@@ -82,7 +133,8 @@ std::string_view WhyName(Why why);
 class Policy {
 public:
     // Phase 2: stunned -> the nearest; else a hitter who may be chosen (ok, in the area) -> the hitter; else the
-    // nearest with hysteresis. Ball returner (Phantom Ganon, Ganondorf): not built, both bosses' N4 rows are open.
+    // nearest with hysteresis. Phantom Ganon and Ganondorf (kSteeredAllBosses, phase 1b) use this rule too; a
+    // ball-returner rule of their own is not built.
     std::optional<Pick> Choose(std::uint64_t boss, const coop::protocol::Vec3& boss_at,
                                std::span<const Candidate> candidates, const Mood& mood = {});
     void Keep(std::span<const std::uint64_t> bosses);  // bosses not listed are forgotten
@@ -93,6 +145,57 @@ private:
 };
 
 float Distance(const coop::protocol::Vec3& a, const coop::protocol::Vec3& b);
+
+// design-boss-owner-model-0144 phase 1b (Coordinator #413 20:12, a player's Ganondorf stood ~3 min hitting nobody):
+// a steered boss always has someone to go at. Idle = slot 0 holds an actor but the boss's animation, brain verb and
+// life have not changed and nobody hit it or was hit by it for kIdleUs: it goes at another player for kIdleAvoidUs
+// (our Link too; with nobody else the same one is set again, which restarts its FrameTimeSinceTargetSet). Lost = slot
+// 0 held an actor this fight and holds none for kLostUs: said once per loss (a slot that is not an actor target is
+// not set from outside: its AI's own perception picks again; the take-over stuck watch is phase 1c's).
+// Behind boss_steer_all with the phase 1b list.
+inline constexpr std::uint64_t kIdleUs = 15'000'000;
+inline constexpr std::uint64_t kIdleAvoidUs = 10'000'000;
+inline constexpr std::uint64_t kLostUs = 3'000'000;
+// A boss that moved this far from where it last acted acts too (a walk or a circle in one looping animation).
+inline constexpr float kMovedM = 1.0f;
+class Keeper {
+public:
+    struct Seen {
+        std::uint64_t sign = 0;        // its animation + brain verb + life this frame (any change = it acts)
+        bool hit = false;              // it hit someone or was hit (the aim board's hitter, a contact)
+        bool actor_target = false;     // slot 0 holds an actor (kind 2) whose link still holds
+        std::optional<std::uint8_t> aimed;  // whom the policy has it go at now
+        std::uint8_t kind = 0;         // slot 0's kind byte (said with a loss)
+        std::optional<coop::protocol::Vec3> at;  // its place (moved kMovedM = it acts)
+    };
+    struct Said {
+        bool idle = false;
+        std::optional<std::uint8_t> avoided;  // idle: whom it stops going at for kIdleAvoidUs
+        bool lost = false;
+        std::uint64_t lost_us = 0;
+    };
+    Said See(std::uint64_t boss, std::uint64_t now_us, const Seen& seen);
+    // An avoided player is not ok while the avoid lasts, unless nobody else is ok.
+    void Filter(std::uint64_t boss, std::uint64_t now_us, std::span<Candidate> candidates) const;
+    // Once after an idle: set slot 0 even when it already names the pick.
+    bool TakeForce(std::uint64_t boss);
+    void Keep(std::span<const std::uint64_t> bosses);  // bosses not listed are forgotten
+    void Forget() { state_.clear(); }
+
+private:
+    struct State {
+        std::uint64_t sign = 0;
+        std::uint64_t active_at = 0;
+        std::optional<std::uint8_t> avoid;
+        std::uint64_t avoid_until = 0;
+        bool force = false;
+        bool held = false;  // slot 0 held an actor this fight
+        std::uint64_t lost_at = 0;
+        bool lost_said = false;
+        std::optional<coop::protocol::Vec3> moved_from;  // its place when it last acted or moved
+    };
+    std::map<std::uint64_t, State> state_;
+};
 
 // The owner's picks and hits (calc thread) for the object walk's samples, and the copy side's received picks and
 // hits for our Link (the walk's Apply). One mutex.

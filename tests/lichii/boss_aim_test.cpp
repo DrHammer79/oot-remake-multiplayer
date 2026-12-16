@@ -23,11 +23,32 @@ TEST_CASE("boss aim: the bosses with a clean N4 row are steered, the others not"
     CHECK(CoopBossAim::Steered("Enemy_DungeonBoss_Volvagia"));
     CHECK(CoopBossAim::Steered("Enemy_DungeonBoss_Ganon"));
     CHECK(CoopBossAim::Steered("Enemy_DungeonBoss_Ganon_SecondHalfBattle"));
-    // Open N4 rows: they keep turns.
-    for (const char* open : {"Enemy_DungeonBoss_PhantomGanon", "Enemy_DungeonBoss_Morpha", "Enemy_DungeonBoss_BongoBongo",
-                             "Enemy_DungeonBoss_Twinrova", "Enemy_DungeonBoss_Ganondorf", "Enemy_MiddleBoss_DeadHand"}) {
-        CHECK_FALSE(CoopBossAim::Steered(open));
+    // Phase 1b's rows: steered only with boss_steer_all; the first six either way.
+    for (const auto all : CoopBossAim::kSteeredAllBosses) {
+        CHECK(CoopBossAim::Steered(all, true));
+        CHECK_FALSE(CoopBossAim::Steered(all, false));
+        CHECK_FALSE(CoopBossAim::NotSteeredWhy(all).has_value());
     }
+    for (const auto first : CoopBossAim::kSteeredBosses) {
+        CHECK(CoopBossAim::Steered(first, false));
+        CHECK(CoopBossAim::Steered(first, true));
+    }
+    for (const char* name : {"Enemy_DungeonBoss_PhantomGanon", "Enemy_DungeonBoss_Ganondorf", "Enemy_DungeonBoss_BongoBongo",
+                             "Enemy_MiddleBoss_IronKnuckle_Nabooru", "Enemy_MiddleBoss_Lizalfos"}) {
+        CHECK(CoopBossAim::Steered(name, true));
+    }
+    // Failed N4 checks: never steered, each with its reason.
+    for (const auto& n : CoopBossAim::kNotSteered) {
+        CHECK_FALSE(CoopBossAim::Steered(n.actor, true));
+        REQUIRE(CoopBossAim::NotSteeredWhy(n.actor).has_value());
+        CHECK_FALSE(CoopBossAim::NotSteeredWhy(n.actor)->empty());
+    }
+    for (const char* open : {"Enemy_DungeonBoss_Morpha", "Enemy_DungeonBoss_Twinrova", "Enemy_DeadHand",
+                             "Enemy_DungeonBoss_BongoBongo_LeftHand", "Enemy_MiddleBoss_GerudoThief"}) {
+        CHECK_FALSE(CoopBossAim::Steered(open, true));
+        CHECK(CoopBossAim::NotSteeredWhy(open).has_value());
+    }
+    CHECK_FALSE(CoopBossAim::NotSteeredWhy("Enemy_DungeonBoss_Gohma").has_value());
 }
 
 TEST_CASE("boss aim: the nearest, kept until another is 2 m nearer") {
@@ -232,4 +253,91 @@ TEST_CASE("boss aim: a hit after the boss left the reads, or from a new owner, i
     given = two.TakeOurs();
     REQUIRE(given.size() == 1);
     CHECK(given[0].quarters == 12);
+}
+
+// design-boss-owner-model-0144 phase 1b: a steered boss keeps someone to go at.
+TEST_CASE("boss aim keeper: idle for kIdleUs -> another player for a while, the same one set again when alone") {
+    using CoopBossAim::Keeper;
+    Keeper k;
+    Keeper::Seen seen;
+    seen.sign = 7;
+    seen.actor_target = true;
+    seen.aimed = 2;
+    CHECK_FALSE(k.See(kBoss, 0, seen).idle);
+    // Acting (a changed sign or a hit) keeps it from idling.
+    seen.sign = 8;
+    CHECK_FALSE(k.See(kBoss, CoopBossAim::kIdleUs - 1, seen).idle);
+    seen.hit = true;
+    CHECK_FALSE(k.See(kBoss, 2 * CoopBossAim::kIdleUs - 2, seen).idle);
+    seen.hit = false;
+    // Its first place is acting; a bob under kMovedM is not (moving kMovedM is: the test below).
+    seen.at = coop::protocol::Vec3{0.0f, 0.0f, 0.0f};
+    CHECK_FALSE(k.See(kBoss, 2 * CoopBossAim::kIdleUs - 1, seen).idle);
+    seen.at = coop::protocol::Vec3{0.5f, 0.2f, 0.0f};
+    const std::uint64_t t = 3 * CoopBossAim::kIdleUs;
+    const auto said = k.See(kBoss, t, seen);
+    REQUIRE(said.idle);
+    REQUIRE(said.avoided);
+    CHECK(*said.avoided == 2);
+    CHECK(k.TakeForce(kBoss));
+    CHECK_FALSE(k.TakeForce(kBoss));
+    // P2 is avoided while others are ok; with P2 alone it stays ok.
+    std::vector<Candidate> c{At(0, 10.0f), At(2, 5.0f)};
+    k.Filter(kBoss, t + 1, c);
+    CHECK(c[0].ok);
+    CHECK_FALSE(c[1].ok);
+    Policy p;
+    const auto pick = p.Choose(kBoss, {0, 0, 0}, c);
+    REQUIRE(pick);
+    CHECK(pick->player == 0);  // our Link, P2 being avoided
+    std::vector<Candidate> alone{At(2, 5.0f)};
+    k.Filter(kBoss, t + 1, alone);
+    CHECK(alone[0].ok);
+    // The avoid ends after kIdleAvoidUs.
+    std::vector<Candidate> later{At(0, 10.0f), At(2, 5.0f)};
+    k.Filter(kBoss, t + CoopBossAim::kIdleAvoidUs, later);
+    CHECK(later[1].ok);
+    // The next idle is a whole kIdleUs after the last.
+    CHECK_FALSE(k.See(kBoss, t + CoopBossAim::kIdleUs - 1, seen).idle);
+    CHECK(k.See(kBoss, t + CoopBossAim::kIdleUs, seen).idle);
+}
+
+TEST_CASE("boss aim keeper: a lost target is said once per loss, only after it held one") {
+    using CoopBossAim::Keeper;
+    Keeper k;
+    Keeper::Seen none;
+    none.sign = 1;
+    // Never held an actor (an intro): no loss.
+    CHECK_FALSE(k.See(kBoss, 0, none).lost);
+    CHECK_FALSE(k.See(kBoss, 10 * CoopBossAim::kLostUs, none).lost);
+    Keeper::Seen held = none;
+    held.actor_target = true;
+    k.See(kBoss, 11 * CoopBossAim::kLostUs, held);
+    const std::uint64_t t = 12 * CoopBossAim::kLostUs;
+    CHECK_FALSE(k.See(kBoss, t, none).lost);
+    CHECK_FALSE(k.See(kBoss, t + CoopBossAim::kLostUs - 1, none).lost);
+    const auto said = k.See(kBoss, t + CoopBossAim::kLostUs, none);
+    CHECK(said.lost);
+    CHECK(said.lost_us == CoopBossAim::kLostUs);
+    CHECK_FALSE(k.See(kBoss, t + 2 * CoopBossAim::kLostUs, none).lost);  // once
+    k.See(kBoss, t + 3 * CoopBossAim::kLostUs, held);                     // held again: a new loss may be said
+    k.See(kBoss, t + 4 * CoopBossAim::kLostUs, none);
+    CHECK(k.See(kBoss, t + 5 * CoopBossAim::kLostUs, none).lost);
+    // A boss that leaves the list is forgotten.
+    const std::uint64_t other = 0x2000;
+    k.Keep(std::span<const std::uint64_t>(&other, 1));
+    CHECK_FALSE(k.TakeForce(kBoss));
+}
+
+TEST_CASE("boss aim keeper: a boss that moves kMovedM in one looping animation is acting, not idle") {
+    using CoopBossAim::Keeper;
+    Keeper k;
+    Keeper::Seen seen;
+    seen.sign = 1;
+    seen.actor_target = true;
+    seen.at = coop::protocol::Vec3{0.0f, 0.0f, 0.0f};
+    k.See(kBoss, 0, seen);
+    seen.at = coop::protocol::Vec3{CoopBossAim::kMovedM, 0.0f, 0.0f};
+    CHECK_FALSE(k.See(kBoss, CoopBossAim::kIdleUs, seen).idle);  // it walked: acting
+    CHECK(k.See(kBoss, 2 * CoopBossAim::kIdleUs, seen).idle);    // stood there since
 }

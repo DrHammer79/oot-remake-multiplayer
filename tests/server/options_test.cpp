@@ -173,6 +173,26 @@ TEST_CASE("command line: --dbno on or off, on by default") {
   }
 }
 
+TEST_CASE("command line: --boss-one-owner on or off, on by default (design-boss-owner-model-0144 P1a)") {
+  std::string error;
+  CHECK(parse_command_line({}, error)->boss_one_owner);
+  auto off = parse_command_line({"--boss-one-owner", "off"}, error);
+  REQUIRE(off.has_value());
+  CHECK_FALSE(off->boss_one_owner);
+  auto on = parse_command_line({"--boss-one-owner", "on"}, error);
+  REQUIRE(on.has_value());
+  CHECK(on->boss_one_owner);
+  error.clear();
+  CHECK(!parse_command_line({"--boss-one-owner", "maybe"}, error).has_value());
+  CHECK(!error.empty());
+  CHECK(std::string(usage()).find("--boss-one-owner") != std::string::npos);
+  CHECK(parse_command_line({}, error)->boss_parts_follow_root);  // P4
+  auto parts_off = parse_command_line({"--boss-parts-follow-root", "off"}, error);
+  REQUIRE(parts_off.has_value());
+  CHECK_FALSE(parts_off->boss_parts_follow_root);
+  CHECK(std::string(usage()).find("--boss-parts-follow-root") != std::string::npos);
+}
+
 TEST_CASE("command line: --pvp on or off, on by default") {
   std::string error;
   CHECK(parse_command_line({}, error)->pvp);   // (defaults-show-0130: a bare coop_server's session had PvP off)

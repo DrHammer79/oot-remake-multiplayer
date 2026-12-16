@@ -3259,6 +3259,10 @@ SessionConfig quiet_config() {
   config.ping_interval_us = 1'000'000 * kSecond;
   config.position_stale_us = 1'000'000 * kSecond;
   config.boss_turn_us = 0;  // boss turns have their own cases
+  // design-boss-owner-model-0144 P1a: the cases written before one owner per boss read the old model (the key's way
+  // back); the one-owner cases turn it on.
+  config.boss_one_owner = false;
+  config.boss_parts_follow_root = false;  // (P4: the same)
   return config;
 }
 
@@ -13286,6 +13290,252 @@ TEST_CASE("an event ring goes to the sender's scene less the server's own drops 
   CHECK(messages_to<EventRing>(h, 1).empty());
 }
 
+
+TEST_CASE("mods gate (public games, design-mods-match-host-0144): a player whose mods still differ after the grace is closed") {
+  SessionConfig config;
+  config.mods_gate = true;
+  config.mods_grace_us = 20'000'000;
+  config.silence_timeout_us = 600'000'000;  // (the test's games send no PONGs while the clock jumps)
+  Harness h(config);
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.join(3, "Mika");
+  h.receive(1, ModList{0, {ModEntry{"chests", "1", {}}}}, kChannelSession);
+  h.receive(2, ModList{0, {ModEntry{"chests", "1", {}}, ModEntry{"grief", "1", {}}}}, kChannelSession);  // a mod more
+  h.receive(3, ModList{0, {ModEntry{"chests", "1", {}}}}, kChannelSession);                            // the same
+  h.clear();
+  h.now += 19'000'000;
+  h.session.tick(h.now);
+  h.collect();
+  CHECK_FALSE(refused_of(h.to(2)));
+  h.now += 1'000'000;
+  h.session.tick(h.now);
+  h.collect();
+  const auto r = refused_of(h.to(2));
+  REQUIRE(r);
+  CHECK(r->reason == RefuseReason::mods_differ);
+  CHECK(std::find(h.dropped.begin(), h.dropped.end(), ConnectionId{2}) != h.dropped.end());
+  CHECK_FALSE(refused_of(h.to(3)));   // the same mods stay
+  CHECK_FALSE(refused_of(h.to(1)));   // the host is never checked
+  CHECK(h.session.stats().mods_differ == 1);
+  CHECK(h.session.player_count() == 2);
+}
+
+TEST_CASE("mods gate: a player who matches within the grace stays, and off (a private game) nobody is closed") {
+  SessionConfig config;
+  config.mods_gate = true;
+  config.silence_timeout_us = 600'000'000;
+  Harness h(config);
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.receive(1, ModList{0, {ModEntry{"chests", "1", {}}}}, kChannelSession);
+  h.receive(2, ModList{0, {ModEntry{"chests", "2", {}}}}, kChannelSession);   // another version
+  h.now += 10'000'000;
+  h.session.tick(h.now);
+  h.receive(2, ModList{0, {ModEntry{"chests", "1", {}}}}, kChannelSession);   // matched (its restart, rejoined)
+  h.clear();
+  h.now += 30'000'000;
+  h.session.tick(h.now);
+  h.collect();
+  CHECK_FALSE(refused_of(h.to(2)));
+  CHECK(h.session.player_count() == 2);
+  // The host changes its mods: the grace starts again for everyone else.
+  h.receive(1, ModList{0, {}}, kChannelSession);
+  h.clear();
+  h.now += config.mods_grace_us;
+  h.session.tick(h.now);
+  h.collect();
+  REQUIRE(refused_of(h.to(2)));
+
+  SessionConfig open;
+  open.silence_timeout_us = 600'000'000;
+  Harness p(open);
+  p.join(1, "Link");
+  p.join(2, "Zelda");
+  p.receive(1, ModList{0, {ModEntry{"chests", "1", {}}}}, kChannelSession);
+  p.receive(2, ModList{0, {}}, kChannelSession);
+  p.clear();
+  p.now += 60'000'000;
+  p.session.tick(p.now);
+  p.collect();
+  CHECK_FALSE(refused_of(p.to(2)));
+}
+
+TEST_CASE("mods gate: a new host list gives a player who already differed its whole grace again") {
+  SessionConfig config;
+  config.mods_gate = true;
+  config.mods_grace_us = 20'000'000;
+  config.silence_timeout_us = 600'000'000;
+  Harness h(config);
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.receive(1, ModList{0, {ModEntry{"chests", "1", {}}}}, kChannelSession);
+  h.receive(2, ModList{0, {ModEntry{"grief", "1", {}}}}, kChannelSession);   // differs from t0
+  h.now += 15'000'000;
+  h.session.tick(h.now);
+  h.receive(1, ModList{0, {ModEntry{"hud", "1", {}}}}, kChannelSession);     // the host changes its mods at t0+15
+  h.clear();
+  h.now += 10'000'000;   // t0+25: past the first grace, inside the new one
+  h.session.tick(h.now);
+  h.collect();
+  CHECK_FALSE(refused_of(h.to(2)));
+  h.now += 10'000'000;   // t0+35: the new grace is over
+  h.session.tick(h.now);
+  h.collect();
+  REQUIRE(refused_of(h.to(2)));
+  CHECK(refused_of(h.to(2))->reason == RefuseReason::mods_differ);
+}
+
+// design-boss-owner-model-0144 P1a (SessionConfig::boss_one_owner): one owner per boss for the whole fight.
+namespace {
+SessionConfig one_owner_config() {
+  SessionConfig config = quiet_config();
+  config.boss_one_owner = true;
+  return config;
+}
+bool any_line(const std::vector<std::string>& lines, const std::string& part) {
+  return std::any_of(lines.begin(), lines.end(), [&](const std::string& l) { return l.find(part) != std::string::npos; });
+}
+}  // namespace
+
+TEST_CASE("design-boss-owner-model-0144 P1a: no boss takes a turn across 10 attack ends, the key off gives them back") {
+  REQUIRE(SessionConfig{}.boss_one_owner);  // on by default
+  for (const char* actor : {"Enemy_DungeonBoss_PhantomGanon", "Enemy_DungeonBoss_Morpha", "Enemy_DungeonBoss_BongoBongo",
+                            "Enemy_DungeonBoss_Twinrova", "Enemy_DungeonBoss_Ganondorf", "Enemy_IronKnuckle_Silver"}) {
+    CAPTURE(actor);
+    std::vector<std::string> lines;
+    TableHarness h(actor, one_owner_config(), &lines);
+    for (int i = 0; i < 10; ++i) {
+      h.run(13 * kSecond);  // (past every row's least time, Twinrova's 12 s too)
+      attack_ends(h, 1, 0, 11);
+      h.run(250'000);
+      CHECK(h.root_asks(1).empty());
+    }
+    CHECK(h.session.object_owner(placed(7)) == owned(1, 0));
+    CHECK(h.session.stats().boss_turns == 0);
+    CHECK_FALSE(any_line(lines, "boss turns:"));
+  }
+  // The way back: Phantom Ganon's turn at his attack's end, as before.
+  TableHarness off("Enemy_DungeonBoss_PhantomGanon", quiet_config());
+  off.run(2 * kSecond);
+  attack_ends(off, 1, 0, 11);  // (a quick first attack, the owner's own hit just now: it stays, as before)
+  off.run(5 * kSecond);
+  attack_ends(off, 1, 0, 11);
+  off.run(250'000);
+  CHECK(off.root_asks(1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+}
+
+TEST_CASE("design-boss-owner-model-0144 P1a: an owner downed mid-attack keeps the boss until the attack ends or its cap") {
+  {  // the attack ends: then to the other player
+    std::vector<std::string> lines;
+    TableHarness h("Enemy_DungeonBoss_PhantomGanon", one_owner_config(), &lines);
+    h.receive(1, ObjectSample{0, placed(7), 0, attack_state(11, true)}, kChannelObjectSamples);
+    h.run(250'000);
+    h.receive(1, DbnoStatus{0, DbnoState::downed, 400, 0, 0, 50}, kChannelSession);
+    h.run(2 * kSecond);
+    CHECK(h.root_asks(1).empty());
+    CHECK(h.session.stats().boss_kept_mid_attack > 0);
+    CHECK(said(lines, "boss one owner: Enemy_DungeonBoss_PhantomGanon of player 1 attacks on in its owner's game "
+                      "(downed): no hand-over until the attack ends"));
+    h.receive(1, ObjectSample{0, placed(7), 0, attack_state(11, false)}, kChannelObjectSamples);
+    h.run(500'000);
+    CHECK(h.root_asks(1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+  }
+  {  // an attack that never says it ended: at most attack_hold_max_us from its start
+    const SessionConfig config = one_owner_config();
+    TableHarness h("Enemy_DungeonBoss_Morpha", config);
+    h.receive(1, ObjectSample{0, placed(7), 0, attack_state(11, true)}, kChannelObjectSamples);
+    h.receive(1, DbnoStatus{0, DbnoState::downed, 400, 0, 0, 50}, kChannelSession);
+    h.run(config.attack_hold_max_us - kSecond);
+    CHECK(h.root_asks(1).empty());
+    h.run(2 * kSecond);
+    CHECK(h.root_asks(1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+  }
+  {  // the key off: no busy wait for an attack (a roll and a stun only), at once
+    TableHarness h("Enemy_DungeonBoss_PhantomGanon", quiet_config());
+    h.receive(1, ObjectSample{0, placed(7), 0, attack_state(11, true)}, kChannelObjectSamples);
+    h.receive(1, DbnoStatus{0, DbnoState::downed, 400, 0, 0, 50}, kChannelSession);
+    h.run(500'000);
+    CHECK(h.root_asks(1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+  }
+  {  // a paused owner's boss stands still: no busy wait (its margin only)
+    TableHarness h("Enemy_DungeonBoss_PhantomGanon", one_owner_config());
+    h.receive(1, ObjectSample{0, placed(7), 0, attack_state(11, true)}, kChannelObjectSamples);
+    h.receive(1, PlayerStatus{0, status::paused}, kChannelSession);
+    h.run(3 * kSecond);
+    CHECK(h.root_asks(1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+  }
+}
+
+TEST_CASE("design-boss-owner-model-0144 P1a: an owner that leaves mid-attack gives the boss on at once, and the fight line") {
+  std::vector<std::string> lines;
+  TableHarness h("Enemy_DungeonBoss_Ganondorf", one_owner_config(), &lines);
+  h.receive(1, ObjectSample{0, placed(7), 0, attack_state(11, true)}, kChannelObjectSamples);
+  h.run(250'000);
+  h.session.disconnected(1, h.now);
+  CHECK(h.session.object_owner(placed(7)) == owned(2, 1));
+  for (int i = 0; i < 8; ++i) {  // the new owner fights on: its samples, past the fight line's 30 s
+    h.receive(2, ObjectSample{0, placed(7), 1, attack_state(10 - i % 2, false)}, kChannelObjectSamples);
+    h.run(5 * kSecond);
+  }
+  CHECK(any_line(lines, "one owner: hand-overs 1 (unfit 0, gone 1, stun 0, turns 0)"));
+}
+
+TEST_CASE("design-boss-owner-model-0144 P1a: the first-pick rules end when the fight begins (unready)") {
+  const std::vector<ObjectId> ids{placed(7), placed(8), placed(9)};
+  {  // one owner: an owner's game that says unready mid-fight keeps it
+    TableHarness h("Enemy_DungeonBoss_Morpha", one_owner_config());
+    h.run(kSecond);  // the fight began in its owner's game
+    h.receive(1, turns_present("Field", ids, object_presence::unready), kChannelOwnership);
+    h.run(2 * kSecond);
+    CHECK(h.root_asks(1).empty());
+    CHECK(h.session.object_owner(placed(7)) == owned(1, 0));
+  }
+  {  // the key off: to the ready game, as before (row 189 / boss-copy-b)
+    TableHarness h("Enemy_DungeonBoss_Morpha", quiet_config());
+    h.run(kSecond);
+    h.receive(1, turns_present("Field", ids, object_presence::unready), kChannelOwnership);
+    h.run(2 * kSecond);
+    CHECK(h.root_asks(1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+  }
+}
+
+TEST_CASE("design-boss-owner-model-0144 P4: a boss's own parts follow its root's owner, a part mid-attack ends it first") {
+  std::vector<std::string> lines;
+  SessionConfig config = rotation_config(&lines);
+  config.boss_one_owner = true;
+  config.boss_parts_follow_root = true;
+  RotationHarness h("Enemy_DungeonBoss_Morpha", true, true, config);
+  REQUIRE(h.session.object_owner(placed(8)) == owned(1, 0));
+  REQUIRE(h.session.object_owner(placed(9)) == owned(1, 0));
+  for (int i = 0; i < 3; ++i) {  // its attack ends: no rotation, no even out (3 players, one holds both)
+    h.run(5 * kSecond);
+    h.part_attack_ends(1, placed(8), 0);
+    h.run(250'000);
+  }
+  CHECK(h.asks() == 0);
+  h.receive(1, ObjectSample{0, placed(9), 0, attack_state(3, true)}, kChannelObjectSamples);  // tentacle 9 grabs
+  h.receive(1, PlayerStatus{0, status::paused}, kChannelSession);
+  for (int i = 0; i < 16 && messages_to<HandoverAsk>(h, 1).empty(); ++i) h.run(250'000);  // unfit: paused 2 s
+  std::optional<std::uint8_t> to;  // (the player number the root is asked to)
+  for (const auto& a : messages_to<HandoverAsk>(h, 1)) {
+    CHECK(a.id == placed(7));  // the root only: its parts wait for it
+    to = a.to_player;
+  }
+  REQUIRE(to.has_value());
+  h.receive(1, HandoverState{0, placed(7), 0, state_at(0, 11)}, kChannelOwnership);
+  REQUIRE(h.session.object_owner(placed(7)) == owned(*to, 1));
+  h.clear();
+  h.run(500'000);
+  CHECK(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(8), 0, *to}});  // 9 still grabs
+  h.receive(1, HandoverState{0, placed(8), 0, state_at(0, 3)}, kChannelOwnership);
+  CHECK(h.session.object_owner(placed(8)) == owned(*to, 1));
+  h.clear();
+  h.receive(1, ObjectSample{0, placed(9), 0, attack_state(3, false)}, kChannelObjectSamples);  // its grab ends
+  h.run(500'000);
+  CHECK(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(9), 0, *to}});
+  CHECK(any_line(lines, "(follows its root's owner)"));
+}
 
 // Steam guest links (design-steam-relay-0144 phase 5, design-direct-links-0142 r4): only two guests who both came
 // through the host's Steam link (its PEER ports) are offered a link, by Steam member id; nobody else ever is.

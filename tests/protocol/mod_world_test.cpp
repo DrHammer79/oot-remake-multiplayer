@@ -206,3 +206,37 @@ TEST_CASE("mod world: the setup's place (hv_place): read, written, kept by a pre
   CHECK((hv_preflight({host}, false, 1, 0, "").session & kHvSessionPlace) == 0);
   CHECK((hv_preflight({host}, false, 1, 0, "Market_Child").session & kHvSessionPlace) != 0);
 }
+
+
+TEST_CASE("mod world: match the host (design-mods-match-host-0144): what a guest switches, tells, and never touches") {
+  using namespace coop::protocol;
+  const ModList host{1, {entry("hud", 7, true), entry("chests", 3, true), entry("gone", 1, true),
+                         entry("randomizer-abc", 5, true), entry(kRandoModId, 0)}};
+  std::vector<InstalledMod> installed{{"hud", "", true},  {"chests", "", false}, {"extra", "", true},
+                                      {"idle", "", false}, {"randomizer-xyz", "", true}};
+  MatchPlan p = match_plan(host, installed, nullptr);
+  CHECK(p.off == std::vector<std::string>{"extra"});    // on here, the host lacks it
+  CHECK(p.on == std::vector<std::string>{"chests"});    // installed and off here, the host runs it
+  REQUIRE(p.missing.size() == 1);
+  CHECK(p.missing[0].id == "gone");                     // told, not switched
+  CHECK(p.switches());
+  // Seeds and the randomizer's control mod are the seed gate's: never switched, never missing.
+  for (const auto& id : p.off) CHECK_FALSE(is_seed_id(id));
+  // Another version: told, left as it is.
+  installed[1] = {"chests", "2", false};
+  p = match_plan(host, installed, nullptr);
+  CHECK(p.on.empty());
+  REQUIRE(p.other_version.size() == 1);
+  CHECK(p.other_version[0].id == "chests");
+  // Same version, other files (both hashed the same way): told only; a hash not known yet is no difference.
+  installed[1] = {"chests", "", true};
+  ModList mine{0, {entry("hud", 8, true), entry("chests", 0)}};
+  p = match_plan(host, installed, &mine);
+  REQUIRE(p.other_files.size() == 1);
+  CHECK(p.other_files[0].id == "hud");
+  // The host's own list against itself: nothing to do.
+  std::vector<InstalledMod> same{{"hud", "", true}, {"chests", "", true}, {"gone", "", true}};
+  CHECK(match_plan(host, same, &host).empty());
+  // A host with no mods: every needed-alike mod on here goes off, off ones stay off.
+  CHECK(match_plan(ModList{}, same, nullptr).off.size() == 3);
+}
