@@ -1608,6 +1608,12 @@ private:
         std::uint64_t rewear_ms = 0;        // no new "left behind" check before this
         std::array<std::uint64_t, kGearCount> far_since_ms{};  // first far reading of each piece; 0 near
         std::array<std::uint8_t, kGearCount> rewear_tries{};   // re-wears since the piece was last near
+        // fix-puppet-gear-rewear-refused-0144: a wear the game refused (its equip returned 0 and the slot does not
+        // hold the piece, MadeIn) is not worn: Dress asks for that name again kRewearMs apart, kRewearTries at most,
+        // counted anew after a park (Show::hide) or a new actor. equip_tried: the name the tries count for.
+        std::array<std::uint8_t, kGearCount> equip_tries{};
+        std::array<std::uint64_t, kGearCount> equip_retry_ms{};
+        std::array<std::string, kGearCount> equip_tried{};
         // design-look-mismatch (Undressed): re-wears of a piece the game took off since it last matched, and no
         // new one before this time
         std::array<std::uint8_t, kGearCount> undressed_tries{};
@@ -1875,6 +1881,8 @@ private:
                              std::uint64_t now_ms);
     void LeftBehind(Slot& slot, Guest& guest, std::uint64_t now_ms);
     void RefusedCopy(Slot& slot, Guest& guest, std::size_t i, std::uint64_t piece, std::uint64_t now_ms);
+    // The name of the piece the game holds in equipment slot `s` of `actor`: "" none, nullopt not read (not set up).
+    std::optional<std::string> MadeIn(Guest& guest, std::uint64_t actor, int s) const;
     // design-look-mismatch: a real Player (or its donor) whose look differs from the other at an equipment handle
     // (native_undressed_) while its player wears a piece there, we believe it worn, and the game's slot is empty:
     // the game took it off (another player's real Player is a second Player in OUR game and follows OUR save: our
