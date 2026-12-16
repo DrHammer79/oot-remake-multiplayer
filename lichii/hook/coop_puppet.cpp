@@ -2416,22 +2416,53 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
         }
         ++slot.sync_next;
         break;
-    case Pending::equip:
-        slot.worn[slot.equip_index] = slot.equip_name;
-        slot.worn_ms[slot.equip_index] = now_ms;   // (no refusal reading in this frame: RefusedCopy, TwinCheck)
-        if (const int s = kGearSlots[slot.equip_index]; s >= 0) {
-            // A new piece is worn put away, whatever the old one was.
-            slot.in_hand = static_cast<std::uint8_t>(slot.in_hand & ~(1u << s));
-            slot.hold_known = static_cast<std::uint8_t>(slot.hold_known & ~(1u << s));
+    case Pending::equip: {
+        // fix-puppet-gear-rewear-refused-0144: the game's equip returns 0 when it makes no piece. Then the piece is
+        // worn only if its slot already holds that very piece (a left-behind piece worn again: the game makes no
+        // second one, bubba000 0.14.3 log 40139/41994); otherwise it was refused and is NOT worn: recorded as worn,
+        // nothing asked for it again until its player's gear changed (the other player swung with no sword).
+        const std::size_t i = slot.equip_index;
+        const bool made = (result & 0xff) != 0;
+        std::optional<std::string> held;   // (refused only) what the game's slot holds: "" none, nullopt not read
+        if (!made && kGearSlots[i] >= 0) {
+            held = MadeIn(guest, slot.actor, kGearSlots[i]);
         }
-        Say(who + " wears " + kGearNames[slot.equip_index] + " '" + slot.equip_name +
-            "' (returned " + Hex(result & 0xff) + ")");
-        if (slot.equip_index == kGearHead) {
-            slot.head_show = (result & 0xff) != 0 && ShowHeadArmor();   // then shown (#91)
+        if (made || (held && *held == slot.equip_name)) {
+            slot.worn[i] = slot.equip_name;
+            slot.worn_ms[i] = now_ms;   // (no refusal reading in this frame: RefusedCopy, TwinCheck)
+            slot.equip_tries[i] = 0;
+            slot.equip_tried[i].clear();
+            if (const int s = kGearSlots[i]; s >= 0) {
+                // A new piece is worn put away, whatever the old one was.
+                slot.in_hand = static_cast<std::uint8_t>(slot.in_hand & ~(1u << s));
+                slot.hold_known = static_cast<std::uint8_t>(slot.hold_known & ~(1u << s));
+            }
+            Say(who + " wears " + kGearNames[i] + " '" + slot.equip_name + "' (returned " + Hex(result & 0xff) +
+                (made ? std::string(")") : std::string("): its slot already holds that piece (the game makes no second one)")));
+        } else {
+            if (slot.equip_tried[i] != slot.equip_name) {
+                slot.equip_tried[i] = slot.equip_name;
+                slot.equip_tries[i] = 0;
+            }
+            ++slot.equip_tries[i];
+            slot.equip_retry_ms[i] = now_ms + kRewearMs;
+            const std::string holds = !held ? std::string("its slot not read")
+                                    : held->empty() ? std::string("its slot holds nothing")
+                                                    : "its slot holds '" + *held + "'";
+            Say(who + " wears " + kGearNames[i] + " '" + slot.equip_name + "' (returned 0): refused, " + holds +
+                (slot.equip_tries[i] < kRewearTries
+                     ? "; not worn, asked again in " + std::to_string(kRewearMs) + " ms (try " +
+                           std::to_string(slot.equip_tries[i]) + " of " + std::to_string(kRewearTries) + ")"
+                     : "; not worn, given up after " + std::to_string(kRewearTries) +
+                           " tries (asked anew after a park or when their gear changes)"));
+        }
+        if (i == kGearHead) {
+            slot.head_show = made && ShowHeadArmor();   // then shown (#91)
             slot.head_hair_back = false;   // (the show call moves the hair for the new piece)
         }
         SeenGear(slot);
         break;
+    }
     case Pending::unequip: {
         const std::size_t i = slot.equip_index;
         if ((result & 0xff) != 0) {
@@ -3255,6 +3286,9 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     slot.hold_id = {};
     slot.far_since_ms = {};
     slot.rewear_tries = {};
+    slot.equip_tries = {};
+    slot.equip_retry_ms = {};
+    slot.equip_tried = {};
     slot.undressed_tries = {};
     slot.undressed_ms = {};
     slot.refused_since_ms = {};   // (a new actor: no reading of the old one's pieces carries over)
@@ -3678,6 +3712,7 @@ std::optional<Call> Director::Equip(Slot& slot, const Target& target, Guest& gue
         }
     }
     if (target.show == Show::hide && slot.number < kDonorBase) {
+        slot.equip_tries = {};   // (a refused wear is asked anew once shown again: fix-puppet-gear-rewear-refused-0144)
         return std::nullopt;  // parked: a piece made now would stay down there
     }
     // (row 11 looks: a donor is never shown; it wears its player's pieces under the floor, so the real Player
@@ -3792,6 +3827,10 @@ std::optional<Call> Director::Equip(Slot& slot, const Target& target, Guest& gue
             want->size() >= block::kGearCapacity) {
             continue;
         }
+        if (slot.equip_tried[i] == *want &&
+            (slot.equip_tries[i] >= kRewearTries || now_ms < slot.equip_retry_ms[i])) {
+            continue;   // refused (Finish): asked again kRewearMs apart, kRewearTries at most
+        }
         // Looks G3: the game's boots equip sets OUR save's Bool addr::kBootsWriteFlag when its get (the live byte)
         // reads 0. So the call carries that byte as `hold_one`: the runtime makes it read 1 for the call alone and
         // puts back what it read (CoopCallers::HoldOne, around the game call): the game's get is true, nothing is
@@ -3856,6 +3895,36 @@ std::optional<std::string> Director::Wearable(const std::optional<std::string>& 
 // in its slot: another actor there (the game's item kept from before) or none, on readings kRefusedForMs apart, is
 // a twin the game did not make. Then every puppet wears that twin's copy, as 0.12.0 did (Wearable), for the whole
 // run: the piece is worn again at once. Said once per twin.
+std::optional<std::string> Director::MadeIn(Guest& guest, std::uint64_t actor, int s) const {
+    std::uint64_t parts = 0;
+    std::uint64_t eu = 0;
+    std::uint32_t id = 0xFFFFFFFFu;
+    if (s < 0 || !ReadValue(guest, actor + addr::kActorParts, parts) || parts == 0 ||
+        !ReadValue(guest, parts + addr::kPartsEquipmentUser, eu) || eu == 0) {
+        return std::nullopt;
+    }
+    const std::uint64_t link = eu + addr::kEquipSlots + addr::kEquipSlotStride * static_cast<std::uint64_t>(s);
+    if (!ReadValue(guest, link + addr::kEquipSlotId, id)) {
+        return std::nullopt;
+    }
+    if (id == 0xFFFFFFFFu) {
+        return std::string();
+    }
+    std::uint64_t holder = 0;
+    std::uint64_t piece = 0;
+    std::uint64_t text = 0;
+    std::array<char, 96> name{};   // (zeros: the last one ends the name, only size - 1 read)
+    if (!ReadValue(guest, link + addr::kEquipSlotHolder, holder) || holder == 0 ||
+        !ReadValue(guest, holder + addr::kHolderActor, piece) || piece == 0) {
+        return std::string();
+    }
+    if (!ReadValue(guest, piece + addr::kActorName, text) || text == 0 ||
+        !guest.Read(text, name.data(), name.size() - 1)) {
+        return std::nullopt;
+    }
+    return std::string(name.data());
+}
+
 void Director::TwinCheck(Slot& slot, Guest& guest, std::uint64_t now_ms) {
     std::uint64_t parts = 0;
     std::uint64_t eu = 0;
@@ -4444,9 +4513,19 @@ void Director::LeftBehind(Slot& slot, Guest& guest, std::uint64_t now_ms) {
             "P" + std::to_string(slot.number) + " " + kGearNames[i] + " '" + slot.worn[i] + "'";
         if (slot.rewear_tries[i] >= kRewearTries) {
             if (slot.rewear_tries[i] == kRewearTries) {
+                ++slot.rewear_tries[i];
+                if (!slot.native && slot.number < kDonorBase) {
+                    // fix-puppet-gear-rewear-refused-0144: the game keeps the piece it has (its equip of the same
+                    // piece returns 0 and makes none), so wearing it again never brings it back: the puppet is
+                    // made again with its gear, as for a piece no call takes off (issue 91). A real Player is
+                    // never made again for a piece (looks G3).
+                    Say(what + " still left behind (" + text + " away) after " + std::to_string(kRewearTries) +
+                        " tries: the puppet is made again with its gear");
+                    slot.remake = true;
+                    return;
+                }
                 Say(what + " still left behind (" + text + " away) after " +
                     std::to_string(kRewearTries) + " tries: given up");
-                ++slot.rewear_tries[i];
             }
             continue;
         }

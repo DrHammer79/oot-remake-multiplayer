@@ -102,7 +102,7 @@ struct Game {
     std::uint64_t create_result = 1;  // what the game's create returns
     bool queue_anyway = false;        // a request in the handle even so
     std::uint64_t unequip_result = 1; // what the game's armor take-off returns
-    std::uint64_t equip_result = 0;   // what the game's equip call returns (1: worn)
+    std::uint64_t equip_result = 1;   // what the game's equip call returns (1: made; 0: none made)
     std::array<std::uint64_t, 8> slot_state{};  // what the game's state read (kEquipState) returns per slot
     std::vector<Call> state_checks;            // those reads, in order
     Game() {
@@ -1357,6 +1357,14 @@ TEST_CASE("puppet gear: a friend's boots are worn and our save's Bool is never w
 }
 
 TEST_CASE("puppet gear: a mask is worn in state 1, other pieces in state 2") {
+    // (the game makes these masks (equip 1): its head show / hair calls are not what this case counts)
+    const auto NoHead = [](Director& dd, Game& gg, std::uint64_t now) {
+        auto c = Frame(dd, gg, now);
+        c.erase(std::remove_if(c.begin(), c.end(), [](const auto& x) {
+                    return x.function == kBase + addr::kShowHeadArmor || x.function == kBase + addr::kHeadArmorHairBack;
+                }), c.end());
+        return c;
+    };
     Game g;
     Director d;
     MakeLive(d, g);
@@ -1369,7 +1377,7 @@ TEST_CASE("puppet gear: a mask is worn in state 1, other pieces in state 2") {
     t.gear[2] = "Armor_Child_Mask_Keaton";  // head, kind 7
     t.gear[3] = "Armor_Adult_Goron";        // tunic, kind 8
     d.SetInput(Wants({t}));
-    const auto calls = Frame(d, g, 30);
+    const auto calls = NoHead(d, g, 30);
     REQUIRE(calls.size() == 2);
     CHECK(calls[0].x[1] == 7u);
     CHECK(calls[0].x[3] == 1u);
@@ -1377,6 +1385,14 @@ TEST_CASE("puppet gear: a mask is worn in state 1, other pieces in state 2") {
     CHECK(calls[1].x[3] == 2u);
 }
 TEST_CASE("puppet gear: where null reads cannot give 0, the Hookshot is left off the puppet, and its slot is not ours (issue 232)") {
+    // (the game makes these masks (equip 1): its head show / hair calls are not what this case counts)
+    const auto NoHead = [](Director& dd, Game& gg, std::uint64_t now) {
+        auto c = Frame(dd, gg, now);
+        c.erase(std::remove_if(c.begin(), c.end(), [](const auto& x) {
+                    return x.function == kBase + addr::kShowHeadArmor || x.function == kBase + addr::kHeadArmorHairBack;
+                }), c.end());
+        return c;
+    };
     Game g;
     Director d;
     d.SetNullReadsZero(false);
@@ -1389,27 +1405,27 @@ TEST_CASE("puppet gear: where null reads cannot give 0, the Hookshot is left off
     Target t = At(1, 4, 5, 6);
     t.gear[2] = "Armor_Child_Mask_Skull";
     d.SetInput(Wants({t}));
-    auto calls = Frame(d, g, 20);
+    auto calls = NoHead(d, g, 20);
     REQUIRE(calls.size() == 1);  // the mask only
     CHECK(calls[0].x[1] == 7u);
 
     // The held slot is the Hookshot: no call is made for it, now or later.
     t.gear[CoopPuppet::kGearHeld] = "Weapon_Range_Hookshot";
     d.SetInput(Wants({t}));
-    CHECK(Frame(d, g, 100).empty());
-    CHECK(Frame(d, g, 3000).empty());
-    CHECK(Frame(d, g, 9000).empty());
+    CHECK(NoHead(d, g, 100).empty());
+    CHECK(NoHead(d, g, 3000).empty());
+    CHECK(NoHead(d, g, 9000).empty());
 
     // Its going away is no take-off either: the mask stays, nothing is made again.
     t.gear[CoopPuppet::kGearHeld] = "";
     d.SetInput(Wants({t}));
-    CHECK(Frame(d, g, 10000).empty());
-    CHECK(Frame(d, g, 20000).empty());
+    CHECK(NoHead(d, g, 10000).empty());
+    CHECK(NoHead(d, g, 20000).empty());
 
     // Any other piece of the same slot is worn as before: the slingshot, kind 5.
     t.gear[CoopPuppet::kGearHeld] = "Weapon_Range_SlingShot";
     d.SetInput(Wants({t}));
-    calls = Frame(d, g, 30000);
+    calls = NoHead(d, g, 30000);
     REQUIRE(calls.size() == 1);
     CHECK(calls[0].function == kBase + addr::kEquip);
     CHECK(calls[0].x[1] == 5u);
@@ -1421,15 +1437,15 @@ TEST_CASE("puppet gear: where null reads cannot give 0, the Hookshot is left off
     // frame's, as for a mask taken off)
     t.gear[CoopPuppet::kGearHeld] = "Weapon_Range_Hookshot";
     d.SetInput(Wants({t}));
-    CHECK(Frame(d, g, 40000).empty());
-    calls = Frame(d, g, 41000);
+    CHECK(NoHead(d, g, 40000).empty());
+    calls = NoHead(d, g, 41000);
     REQUIRE(calls.size() == 1);
     CHECK(calls[0].function == kBase + addr::kRequestDelete);
     // Made again (a delete, then a malloc and a create over the next frames),
     // and the Hookshot is never worn on it.
     bool equipped = false;
     for (std::uint64_t ms = 42000; ms <= 60000; ms += 1000) {
-        for (const auto& c : Frame(d, g, ms)) {
+        for (const auto& c : NoHead(d, g, ms)) {
             if (c.function == kBase + addr::kEquip) {
                 equipped = true;
             }
@@ -1474,6 +1490,14 @@ TEST_CASE("puppet gear: where null reads give 0, the Hookshot and the Longshot a
     CHECK_FALSE(off.LeftOff("Weapon_Range_SlingShot"));
 }
 TEST_CASE("puppet gear: a mask taken off is taken off with the game's call, a held item is only put away") {
+    // (the game makes these masks (equip 1): its head show / hair calls are not what this case counts)
+    const auto NoHead = [](Director& dd, Game& gg, std::uint64_t now) {
+        auto c = Frame(dd, gg, now);
+        c.erase(std::remove_if(c.begin(), c.end(), [](const auto& x) {
+                    return x.function == kBase + addr::kShowHeadArmor || x.function == kBase + addr::kHeadArmorHairBack;
+                }), c.end());
+        return c;
+    };
     Game g;
     Director d;
     MakeLive(d, g);
@@ -1486,40 +1510,40 @@ TEST_CASE("puppet gear: a mask taken off is taken off with the game's call, a he
     t.gear[CoopPuppet::kGearHeld] = "Weapon_Range_SlingShot";
     t.gear[2] = "Armor_Child_Mask_Skull";
     d.SetInput(Wants({t}));
-    auto calls = Frame(d, g, 20);
+    auto calls = NoHead(d, g, 20);
     REQUIRE(calls.size() == 2);  // the mask and the slingshot
 
     // The slingshot's slot empties: put away as its player's, nothing made again.
     t.gear[CoopPuppet::kGearHeld] = "";
     d.SetInput(Wants({t}));
-    CHECK(Frame(d, g, 100).empty());
-    CHECK(Frame(d, g, 3000).empty());
+    CHECK(NoHead(d, g, 100).empty());
+    CHECK(NoHead(d, g, 3000).empty());
 
     // The mask comes off: a moment of "" (a load) is nothing...
     t.gear[2] = "";
     d.SetInput(Wants({t}));
-    CHECK(Frame(d, g, 3100).empty());
+    CHECK(NoHead(d, g, 3100).empty());
     t.gear[2] = "Armor_Child_Mask_Skull";
     d.SetInput(Wants({t}));
-    CHECK(Frame(d, g, 3200).empty());  // still worn: no call
+    CHECK(NoHead(d, g, 3200).empty());  // still worn: no call
     t.gear[2] = "";
     d.SetInput(Wants({t}));
-    CHECK(Frame(d, g, 3300).empty());
-    CHECK(Frame(d, g, 3300 + Director::kTakeOffMs - 10).empty());
+    CHECK(NoHead(d, g, 3300).empty());
+    CHECK(NoHead(d, g, 3300 + Director::kTakeOffMs - 10).empty());
     // ...gone this long, the game's own call takes it off (head: index 0).
-    calls = Frame(d, g, 3300 + Director::kTakeOffMs);
+    calls = NoHead(d, g, 3300 + Director::kTakeOffMs);
     REQUIRE(calls.size() == 1);
     CHECK(calls[0].function == kBase + addr::kUnequipArmor);
     CHECK(calls[0].x[0] == kEu);
     CHECK(calls[0].x[1] == 0u);
     CHECK(calls[0].x[2] == 0u);
     // Taken off: no remake, nothing more.
-    CHECK(Frame(d, g, 3300 + Director::kTakeOffMs + 10).empty());
-    CHECK(Frame(d, g, 3300 + Director::kTakeOffMs + 5000).empty());
+    CHECK(NoHead(d, g, 3300 + Director::kTakeOffMs + 10).empty());
+    CHECK(NoHead(d, g, 3300 + Director::kTakeOffMs + 5000).empty());
     // Put on again later: worn with the equip call.
     t.gear[2] = "Armor_Child_Mask_Bunny";
     d.SetInput(Wants({t}));
-    calls = Frame(d, g, 9000);
+    calls = NoHead(d, g, 9000);
     REQUIRE(calls.size() == 1);
     CHECK(calls[0].function == kBase + addr::kEquip);
     CHECK(calls[0].x[1] == 7u);
@@ -1718,6 +1742,14 @@ TEST_CASE("puppet gear: each hand item is worn in the same hand slot as on its p
 }
 
 TEST_CASE("puppet gear: a refused take-off and a sword taken off make the puppet again") {
+    // (the game makes these masks (equip 1): its head show / hair calls are not what this case counts)
+    const auto NoHead = [](Director& dd, Game& gg, std::uint64_t now) {
+        auto c = Frame(dd, gg, now);
+        c.erase(std::remove_if(c.begin(), c.end(), [](const auto& x) {
+                    return x.function == kBase + addr::kShowHeadArmor || x.function == kBase + addr::kHeadArmorHairBack;
+                }), c.end());
+        return c;
+    };
     Game g;
     Director d;
     MakeLive(d, g);
@@ -1730,15 +1762,15 @@ TEST_CASE("puppet gear: a refused take-off and a sword taken off make the puppet
     Target t = At(1, 4, 5, 6);
     t.gear[2] = "Armor_Child_Mask_Skull";
     d.SetInput(Wants({t}));
-    REQUIRE(Frame(d, g, 20).size() == 1);
+    REQUIRE(NoHead(d, g, 20).size() == 1);
     t.gear[2] = "";
     d.SetInput(Wants({t}));
-    CHECK(Frame(d, g, 100).empty());
-    auto calls = Frame(d, g, 100 + Director::kTakeOffMs);
+    CHECK(NoHead(d, g, 100).empty());
+    auto calls = NoHead(d, g, 100 + Director::kTakeOffMs);
     // Asked and refused; the next frame deletes it, to make it again.
     REQUIRE(calls.size() == 1);
     CHECK(calls[0].function == kBase + addr::kUnequipArmor);
-    calls = Frame(d, g, 110 + Director::kTakeOffMs);
+    calls = NoHead(d, g, 110 + Director::kTakeOffMs);
     REQUIRE(calls.size() == 1);
     CHECK(calls[0].function == kBase + addr::kRequestDelete);
 
@@ -1752,12 +1784,12 @@ TEST_CASE("puppet gear: a refused take-off and a sword taken off make the puppet
     Target t2 = At(1, 4, 5, 6);
     t2.gear[0] = "Weapon_Sword_Kokiri";
     d2.SetInput(Wants({t2}));
-    REQUIRE(Frame(d2, g2, 20).size() == 1);
+    REQUIRE(NoHead(d2, g2, 20).size() == 1);
     t2.gear[0] = "";
     d2.SetInput(Wants({t2}));
-    CHECK(Frame(d2, g2, 100).empty());
-    CHECK(Frame(d2, g2, 100 + Director::kTakeOffMs).empty());
-    calls = Frame(d2, g2, 110 + Director::kTakeOffMs);
+    CHECK(NoHead(d2, g2, 100).empty());
+    CHECK(NoHead(d2, g2, 100 + Director::kTakeOffMs).empty());
+    calls = NoHead(d2, g2, 110 + Director::kTakeOffMs);
     REQUIRE(calls.size() == 1);
     CHECK(calls[0].function == kBase + addr::kRequestDelete);
 }
@@ -2983,16 +3015,96 @@ TEST_CASE("puppet gear: nothing is worn while parked, a piece left behind is wor
     CHECK(Frame(d, g, 2600).empty());
     CHECK(Frame(d, g, 2700).size() == 1);  // try 3
     CHECK(Frame(d, g, 3800).empty());
-    CHECK(Frame(d, g, 3900).empty());       // given up
-    CHECK(Frame(d, g, 6000).empty());
+    // fix-puppet-gear-rewear-refused-0144: still left behind after kRewearTries: a puppet (not a real Player) is
+    // made again with its gear, since the game keeps the piece it has (never "given up" with the sword 500 m away).
+    int deletes = 0;
+    for (std::uint64_t now = 3900; now <= 6000; now += 100) {
+        for (const auto& c : Frame(d, g, now)) deletes += c.function == kBase + addr::kRequestDelete ? 1 : 0;
+    }
+    CHECK(deletes >= 1);
     int tries = 0;
     int given_up = 0;
+    int remade = 0;
     for (const auto& line : log) {
-        tries += line.find("worn again") != std::string::npos ? 1 : 0;
+        tries += line.find("left behind (") != std::string::npos && line.find("worn again") != std::string::npos ? 1 : 0;
         given_up += line.find("given up") != std::string::npos ? 1 : 0;
+        remade += line.find("tries: the puppet is made again with its gear") != std::string::npos ? 1 : 0;
     }
     CHECK(tries == 3);
-    CHECK(given_up == 1);
+    CHECK(given_up == 0);
+    CHECK(remade == 1);
+}
+
+TEST_CASE("puppet gear (fix-puppet-gear-rewear-refused-0144): a wear the game refused is not worn, asked again") {
+    Game g;
+    std::vector<std::string> log;
+    Director d([&](const std::string& line) { log.push_back(line); });
+    MakeLive(d, g);
+    constexpr std::uint64_t kParts = 0x500000000;
+    constexpr std::uint64_t kEu = kParts + 0x800;
+    constexpr std::uint64_t kHolder = kParts + 0x2800;
+    constexpr std::uint64_t kPiece = kParts + 0x2900;
+    constexpr std::uint64_t kName = kParts + 0x2400;   // (clear of the piece's fields up to +0x31c + 12)
+    g.guest.Map(kParts, 0x3000);
+    g.guest.Set(kActor + addr::kActorParts, kParts);
+    g.guest.Set(kParts + addr::kPartsEquipmentUser, kEu);
+    for (std::uint32_t s = 0; s < 8; ++s) {
+        g.guest.Set(kEu + addr::kEquipSlots + addr::kEquipSlotStride * s + addr::kEquipSlotId,
+                    std::uint32_t{0xFFFFFFFF});
+    }
+    const auto count = [&](const char* what) {
+        int n = 0;
+        for (const auto& line : log) n += line.find(what) != std::string::npos ? 1 : 0;
+        return n;
+    };
+    const auto equips = [&](std::uint64_t from, std::uint64_t to) {
+        int n = 0;
+        for (std::uint64_t now = from; now < to; now += 50) {
+            for (const auto& c : Frame(d, g, now)) n += c.function == kBase + addr::kEquip ? 1 : 0;
+        }
+        return n;
+    };
+    Target t = At(1, 4, 5, 6);
+    t.gear[0] = "Weapon_Sword_Kokiri";
+    t.drawn = std::uint8_t{0};
+    t.show = CoopPuppet::Show::show;
+    d.SetInput(Wants({t}));
+
+    // Refused (returned 0, its slot empty): not worn, asked again kRewearMs apart, kRewearTries at most.
+    g.equip_result = 0;
+    CHECK(equips(30, 30 + Director::kRewearMs - 50) == 1);
+    CHECK(equips(30 + Director::kRewearMs, 10000) == Director::kRewearTries - 1);
+    CHECK(count("(returned 0): refused, its slot holds nothing") == Director::kRewearTries);
+    CHECK(count("given up after") == 1);
+
+    // A park, then shown again: asked anew; the game wears it now: worn, nothing more.
+    t.show = CoopPuppet::Show::hide;
+    d.SetInput(Wants({t}));
+    CHECK(equips(10000, 10200) == 0);
+    t.show = CoopPuppet::Show::show;
+    d.SetInput(Wants({t}));
+    g.equip_result = 1;
+    CHECK(equips(10200, 10300) == 1);
+    CHECK(equips(10300, 15000) == 0);
+
+    // Another sword, returned 0 while its slot already holds that very piece (a left-behind piece worn again: the
+    // game makes no second one): worn, not asked again.
+    const std::uint64_t link = kEu + addr::kEquipSlots;
+    g.guest.Set(link + addr::kEquipSlotId, std::uint32_t{0x30});
+    g.guest.Set(link + addr::kEquipSlotHolder, kHolder);
+    g.guest.Set(kHolder + addr::kHolderActor, kPiece);
+    g.guest.Set(kPiece + addr::kActorState, addr::kStatePresent);
+    g.guest.Set(kPiece + addr::kActorPosition, CoopPuppet::Vec3{4.0f, 5.0f, 6.0f});   // (at the puppet)
+    std::array<char, 64> text{};
+    const std::string_view master = "Weapon_Sword_Master";
+    std::memcpy(text.data(), master.data(), master.size());
+    g.guest.Write(kName, text.data(), text.size());
+    g.guest.Set(kPiece + addr::kActorName, kName);
+    t.gear[0] = std::string(master);
+    d.SetInput(Wants({t}));
+    g.equip_result = 0;
+    CHECK(equips(15000, 20000) == 1);
+    CHECK(count("its slot already holds that piece") == 1);
 }
 
 TEST_CASE("puppet gear (row 320): a twin the game did not make falls back to the 0.12.0 copy, made twins stay") {
