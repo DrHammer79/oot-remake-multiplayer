@@ -4740,7 +4740,15 @@ def main(argv=None):
     ap.add_argument("--lock", metavar="FILE",
                     help="hold FILE locked while the make runs and say in it how it ended (parts.MakeLock: a make the "
                          "kit started beside the game)")
+    ap.add_argument("--background", action="store_true",
+                    help="run at below-normal priority (a make the kit started beside the game; its job processes too)")
+    ap.add_argument("--out", metavar="FILE", help="this make's output lines into FILE (a make with no console of its own)")
+    ap.add_argument("--err", metavar="FILE", help="its error lines into FILE")
     a = ap.parse_args(argv)
+    _redirect(a.out, 1, "stdout")
+    _redirect(a.err, 2, "stderr")
+    if a.background:
+        _below_normal()
     if a.plan:
         return _main_plan(a)
     if a.lock:
@@ -4756,6 +4764,31 @@ def main(argv=None):
         finally:
             lock.close(code == 0)
     return _main_make(a)
+
+
+def _redirect(path, fd, name):
+    """Output descriptor fd (1 or 2) into path, at the OS level, so the job processes the make starts write there too."""
+    if not path:
+        return
+    getattr(sys, name).flush()
+    f = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0), 0o644)
+    os.dup2(f, fd)
+    os.close(f)
+    setattr(sys, name, open(fd, "w", encoding="utf-8", errors="replace", buffering=1, closefd=False))
+
+
+def _below_normal():
+    """This process (and the job processes it starts later) at below-normal priority: Windows hands a child a parent's
+    BELOW_NORMAL class; elsewhere nice 10. A refusal is ignored (the make runs as it is)."""
+    try:
+        if os.name == "nt":
+            import ctypes
+            k = ctypes.windll.kernel32
+            k.SetPriorityClass(k.GetCurrentProcess(), 0x4000)   # BELOW_NORMAL_PRIORITY_CLASS
+        else:
+            os.nice(10)
+    except (OSError, AttributeError):
+        pass
 
 
 def _main_plan(a):

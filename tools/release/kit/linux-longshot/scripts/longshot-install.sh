@@ -670,6 +670,31 @@ if gone:
     print(gone[0])
 ' "$2" 2>/dev/null </dev/null || true
 }
+# design-pack-parts-0144 phase 4: squadala_pack_held NOTE: 0 while a make started beside the game at an earlier start runs
+# (REFRESH: it holds one byte of NOTE, data/pack-make.txt, past its text: build.py --lock, parts.MakeLock).
+squadala_pack_held() {
+    [[ -f $1 ]] || return 1
+    local py
+    py=$(squadala_any_python) || return 1
+    "$py" -I -c 'import fcntl, sys
+f = open(sys.argv[1], "r+b")
+try:
+    fcntl.lockf(f, fcntl.LOCK_EX | fcntl.LOCK_NB, 1, 1 << 20, 0)
+except OSError:
+    sys.exit(0)
+sys.exit(1)' "$1" 2>/dev/null </dev/null
+}
+# squadala_pack_plan PY TOOL GAME MOD STORE: the tool's plan for the pack in place (build.py --plan, parts.plan_pack) as
+# "<answer> <parts made> <of> <minutes>"; empty when it gives none (an older tool, an error: a wait).
+squadala_pack_plan() {
+    "$1" -I -B "$2/build.py" --romfs "$3" --mod-dir "$4" --parts-store "$5" --plan </dev/null 2>/dev/null | tail -n 1 |
+        "$1" -I -c 'import json, sys
+try:
+    d = json.loads(sys.stdin.read())
+    print(d["answer"], int(d.get("make", 0)), int(d.get("of", 9)), max(1, -(-int(d.get("seconds", 60)) // 60)))
+except Exception:
+    pass' 2>/dev/null
+}
 SQUADALA_PACK_MADE=0   # 1 when the step ends with a current pack in place (--pack says so)
 squadala_pack_step() {   # the make (squadala_pack_make), then the pack in place switched on in Longshot's list
     local program=${SQUADALA_PROGRAM-}
@@ -725,6 +750,30 @@ squadala_pack_make() {
         SQUADALA_PACK_WHY='this kit has no pack tool (data/tools/puppet_pack/build.py)'
         return 0
     fi
+    # REFRESH (design-pack-parts-0144 phase 4): a make started beside the game still runs -> none over it, the pack in
+    # place is played; one that ended whole ("ready") goes in now, before the mods list and the build; one that failed is said.
+    local note=$kit/data/pack-make.txt
+    if squadala_pack_held "$note"; then
+        say '  Puppet pack: a new one is still being made beside the game (started at an earlier start); this start plays with the pack in place, and the new one goes in at the next start.'
+        return 0
+    fi
+    case $(head -n 1 "$note" 2>/dev/null) in
+        ready)
+            if [[ -f $new/coop_puppet.json ]]; then
+                cp -f "$kit/data/pack-new.stamp" "$new/.coop-stamp" 2>/dev/null || rm -f "$new/.coop-stamp"
+                if { [[ ! -e $mod ]] || mv "$mod" "$old"; } && mv "$new" "$mod"; then
+                    rm -rf "$old"
+                    rm -f "$kit/data/logs/pack-make-failed.txt"
+                    say '  Puppet pack: the one made beside the game is in place now.'
+                else
+                    [[ ! -e $mod && -e $old ]] && mv "$old" "$mod"
+                fi
+            fi ;;
+        failed)
+            say '  The puppet pack made beside the game last time could not be made (data/pack-make.log says why): the pack in place stays, and it is made again.'
+            squadala_pack_fail_tail "$kit" "the make beside the game failed" ;;
+    esac
+    rm -f "$note" "$kit/data/pack-new.stamp"
     stamp=$(squadala_pack_stamp "$kit" "$profile") || stamp=
     [[ -f $mod/coop_puppet.json ]] && had=1
     if [[ -z ${SQUADALA_PACK_FRESH-} && -n $stamp && -f $mod/coop_puppet.json && $(cat "$mod/.coop-stamp" 2>/dev/null) == "$stamp" ]]; then
@@ -745,6 +794,28 @@ squadala_pack_make() {
         return 0
     }
     py=$SQUADALA_PACK_PY
+    # REFRESH: the pack in place is whole and the tool's plan says it can be played (same format, same game): the make runs
+    # in a session of its own (setsid: closing this window does not stop it) at low priority (--background), holding
+    # data/pack-make.txt (--lock); its pack waits in _coop-puppet.new and goes in at the next start (above).
+    if ((had)) && [[ -z ${SQUADALA_PACK_FRESH-} && -z $(squadala_pack_gap "$py" "$mod") ]]; then
+        local p_ans='' p_make=0 p_of=9 p_min=1
+        read -r p_ans p_make p_of p_min <<<"$(squadala_pack_plan "$py" "$tool" "$game" "$mod" "$kit/data/pack-parts")" || true
+        if [[ $p_ans == refresh || $p_ans == none ]]; then
+            rm -rf "$new" "$old"
+            mkdir -p "$profile/mods" "$kit/data/voice-cache"
+            printf '%s' "$stamp" >"$kit/data/pack-new.stamp"
+            local bg=("$py" -I -B -u -X faulthandler "$tool/build.py" --romfs "$game" --mod-dir "$new" --title-rows --pause-tab
+                --puppet-body=auto --puppet-liftable=auto --puppet-pvp=auto --enemy-forms --puppet-carry --voice-cache "$kit/data/voice-cache"
+                --parts-store "$kit/data/pack-parts" --lock "$note" --background --out "$kit/data/pack-make.log" --err "$kit/data/pack-make.err")
+            if command -v setsid >/dev/null 2>&1; then setsid "${bg[@]}" </dev/null >/dev/null 2>&1 9>&- &
+            else nohup "${bg[@]}" </dev/null >/dev/null 2>&1 9>&- &
+            fi
+            disown 2>/dev/null || true
+            if ((p_make > 0)); then p_ans="$p_make of $p_of parts are"; else p_ans='it is'; fi
+            say "  Puppet pack: $p_ans being made again beside the game (about $p_min min); the game starts now with the pack in place, and the new pack goes in at your next start."
+            return 0
+        fi
+    fi
     say '  Making the puppet pack (how you see the other players; 1 to 4 minutes; with the Character Select mod about 20 minutes the FIRST time: its characters'\'' voices are made from your game, then kept for later updates) ... The lines below count up: it is working, keep this window open.'
     # (numpy makes Character Select's voices from the game's own clips; without it they are silent, by design)
     "$py" -I -c 'import numpy' 2>/dev/null ||

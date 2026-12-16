@@ -197,6 +197,7 @@ function Stop-SquadalaPackLeftover($Paths, [string]$Kit = '') {
         $id = 0
         [void][int]::TryParse($first, [ref]$id)
         $line = if ($first -eq 'ready') { '  The puppet pack made while a game ran is not whole any more: it is made again.' }
+                elseif ($first -eq 'failed') { '  The puppet pack made beside the game last time could not be made (pack\make.err says why): the pack in place stays, and it is made again.' }
                 else { '  The puppet pack''s make was stopped last time: the pack from before stays in play, and the voices made so far are kept: the make carries on from them.' }
         if ($id -gt 0) {
             $p = Get-Process -Id $id -ErrorAction SilentlyContinue
@@ -252,10 +253,44 @@ function Read-SquadalaNewLines([string]$Path, [long]$Pos, [switch]$All) {
     return $r
 }
 
+# design-pack-parts-0144 phase 4: a make the kit started beside the game (REFRESH) holds one byte of make.txt locked for as
+# long as it runs (build.py --lock, parts.MakeLock: at 1 MiB, past its text, so the note stays readable); Windows lets go
+# of it when that Python ends. $true while such a make runs.
+function Test-SquadalaPackMakeHeld($Paths) {
+    if (-not (Test-Path -LiteralPath $Paths.Note)) { return $false }
+    $fs = $null
+    try { $fs = [System.IO.File]::Open($Paths.Note, 'Open', 'ReadWrite', 'ReadWrite') } catch { return $false }
+    try {
+        try { $fs.Lock(1048576, 1) } catch [System.IO.IOException] { return $true }
+        $fs.Unlock(1048576, 1)
+        return $false
+    } finally { $fs.Dispose() }
+}
+
+# The pack tool's plan for the pack in place (build.py --plan, parts.plan_pack): answer wait / refresh / none, the parts
+# made again (make, of) and about how many seconds. $null when the tool gives none (an older tool, an error): a wait.
+function Get-SquadalaPackPlan([string]$Python, [string]$Tool, [string]$Game, $Paths) {
+    $a = @('-X', 'utf8') + @(Get-KitPackArgs $Tool $Game $Paths.Mod '' $Paths.Parts) + @('--plan')
+    $was = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $out = @(& $Python @a 2>$null)
+        if ($LASTEXITCODE -ne 0 -or -not $out) { return $null }
+        return ("$($out[-1])" | ConvertFrom-Json -ErrorAction Stop)
+    } catch { return $null } finally { $ErrorActionPreference = $was }
+}
+
 # Starts the make when one is needed, beside whatever runs next (the builder). Returns the make for
 # Update-/Wait-SquadalaPackMake, or $null when there is nothing to wait for (the line why was said). $Force: made even
 # when the pack in place is up to date (make-puppet-pack.cmd).
-function Start-SquadalaPackMake([string]$Kit, [string]$SqHome, [string]$ProfileDir, [string]$Game, [switch]$Force) {
+# REFRESH (design-pack-parts-0144 phase 4): a pack in place the module can use (the tool's plan says refresh or none, and
+# no file of it is gone) is played as it is while the new one is made beside the game, in its own hidden process at
+# below-normal priority that outlives this window (--lock, --background); it waits in _coop-puppet.new ("ready") and goes
+# in at the next start, before the mods list and the one build. Returns $null then (nothing to wait for). WAIT (no pack, a
+# damaged one, another format or game, -Force, -Repair): as before. $Repair (Start Squadala.bat -Repair): made with every
+# kept part made again (--repair).
+function Start-SquadalaPackMake([string]$Kit, [string]$SqHome, [string]$ProfileDir, [string]$Game, [switch]$Force, [switch]$Repair) {
+    if ($Repair) { $Force = $true }
     $script:SquadalaPackWhy = ''
     $p = Get-SquadalaPackPaths $SqHome $ProfileDir
     $toolDir = Join-Path $Kit 'tools\puppet_pack'
@@ -270,6 +305,11 @@ function Start-SquadalaPackMake([string]$Kit, [string]$SqHome, [string]$ProfileD
     }
     $handed = $false
     try {
+    if (Test-SquadalaPackMakeHeld $p) {
+        Write-Host '  Puppet pack: a new one is still being made beside the game (started at an earlier start); this start plays with the pack in place, and the new one goes in at the next start.'
+        $script:SquadalaPackWhy = ''
+        return $null
+    }
     $stopped = Stop-SquadalaPackLeftover $p $Kit
     if ($stopped) { Write-Host $stopped }
     # (a whole pack still waiting, a game running or a held file: it goes in at the next start; none made over it)
@@ -311,13 +351,30 @@ function Start-SquadalaPackMake([string]$Kit, [string]$SqHome, [string]$ProfileD
     $kept = [bool](Get-ChildItem -LiteralPath $p.VoiceCache -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '.partial-*' } | Select-Object -First 1)
     $cs = Get-KitCharacterSelectSeen (Join-Path $p.New 'coop_puppet.json')
     $estimate = Get-SquadalaPackEstimate ([bool]$cs) $kept
+    if (-not $Force -and (Test-Path -LiteralPath $manifest)) {
+        $plan = Get-SquadalaPackPlan $python $tool $Game $p
+        $hint = "$(Get-PuppetPackHint $manifest $toolDir)"
+        if ($plan -and "$($plan.answer)" -in @('refresh', 'none') -and $hint -notmatch 'incomplete|could not be read') {
+            $n = [int]$plan.make
+            $min = [math]::Max(1, [int][math]::Ceiling([double]$plan.seconds / 60))
+            if ($hint) { Write-Host "  $((($hint -split '\. ')[0]).TrimEnd('.'))." }
+            Write-Host "  Puppet pack: $(if ($n -gt 0) { "$n of $($plan.of) parts are" } else { 'it is' }) being made again beside the game (about $min min); the game starts now with the pack in place, and the new pack goes in at your next start."
+            $bgArgs = @('-X', 'utf8', '-X', 'faulthandler') + @(Get-KitPackArgs $tool $Game $p.New $p.VoiceCache $p.Parts) + @(Get-KitFormsPackArgs (Join-Path $Kit 'hookshot')) + @('--lock', $p.Note, '--background', '--out', $p.Out, '--err', $p.Err)
+            foreach ($f in $p.Out, $p.Err) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
+            # (a hidden console of its own, no redirect here: it outlives this window, whose console would end a child sharing
+            # it; the tool writes its own lines to make.out / make.err (--out/--err) and lowers its own priority (--background))
+            [void](Start-Process -FilePath $python -ArgumentList (Join-SquadalaArgs $bgArgs) -WorkingDirectory $p.State -WindowStyle Hidden -PassThru)
+            $script:SquadalaPackWhy = ''
+            return $null
+        }
+    }
     $why = if (Test-Path -LiteralPath $manifest) { Get-PuppetPackHint $manifest $toolDir } else { 'Puppet pack: none yet.' }
     if ($why) { Write-Host "  $((($why -split '\. ')[0]).TrimEnd('.'))." }
     $words = if ($estimate -gt 4) { 'about 20 minutes this first time: the Character Select characters'' voices are made from your game, then kept' } else { '1 to 4 minutes' }
     Write-Host "  Making the puppet pack beside the game build (how you see the other players; $words). Its lines count up below. Closing the window is safe: the next start carries on."
     # (fix-pack-make-crash-0144: -X faulthandler: a Python that stops itself (a fatal error, an abort, an access violation
     # in a native part) writes its Python stack to make.err first, so the why line and the problem report name the step)
-    $packArgs = @('-X', 'utf8', '-X', 'faulthandler') + @(Get-KitPackArgs $tool $Game $p.New $p.VoiceCache $p.Parts) + @(Get-KitFormsPackArgs (Join-Path $Kit 'hookshot'))
+    $packArgs = @('-X', 'utf8', '-X', 'faulthandler') + @(Get-KitPackArgs $tool $Game $p.New $p.VoiceCache $p.Parts) + @(Get-KitFormsPackArgs (Join-Path $Kit 'hookshot')) + @(if ($Repair) { '--repair' })
     foreach ($f in $p.Out, $p.Err) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
     # (-NoNewWindow: the make belongs to this window, so closing it stops the make too; the next start carries on)
     $proc = Start-Process -FilePath $python -ArgumentList (Join-SquadalaArgs $packArgs) -WorkingDirectory $p.State -NoNewWindow -PassThru -RedirectStandardOutput $p.Out -RedirectStandardError $p.Err
