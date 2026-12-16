@@ -1984,6 +1984,16 @@ class CharselValuesTest(unittest.TestCase):
         self.merge()   # (a broken memo: read again, no error)
         self.assertEqual(read(self.values).decode("utf-8"), "coop-charsel-values 1\n0x385 Int\n")
 
+    def test_a_memo_of_another_release_is_not_used(self):
+        # (the memo names this file's hash: a release that reads the lists otherwise reads them again once)
+        self.merge()
+        os.remove(self.values)
+        with mock.patch.object(mt, "_charsel_memo_tool", "0123456789abcdef"), \
+                mock.patch.object(mt, "charsel_added_values", return_value=[(0x999, "Int")]) as read_again:
+            self.merge()
+        self.assertEqual(read_again.call_count, 1)
+        self.assertEqual(read(self.values).decode("utf-8"), "coop-charsel-values 1\n0x999 Int\n")
+
     def test_no_file_when_character_select_is_off(self):
         self.merge()
         self.assertTrue(os.path.isfile(self.values))
