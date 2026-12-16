@@ -41,6 +41,8 @@ inline TurnRule turn_rule(std::string_view actor, std::uint64_t boss_turn_us, bo
   // back and forth between two players without reaching either (report 138's shuttle).
   // design-boss-target-steer-0142 phase 1: steered (CoopBossAim::Steered), no turns. Its old row was {2, 6 s}.
   if (actor == "Enemy_DungeonBoss_Gohma") return {2, 6'000'000, false, true};
+  // King Dodongo: design-boss-target-steer-0142 phase 3, steered (no turns). Its old row was the default.
+  if (actor == "Enemy_DungeonBoss_Dodongo") return {1, boss_turn_us, false, true};
   // Ganon (both halves: the second half is a part of his group): the player he faces is the bait and the others
   // need time behind him at the tail; a turn at every swing turned him round before anyone got there.
   if (actor == "Enemy_DungeonBoss_Ganon") return {2, 6'000'000, false};

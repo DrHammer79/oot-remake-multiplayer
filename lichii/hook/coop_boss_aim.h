@@ -41,9 +41,14 @@ inline constexpr std::uint32_t kSetsPerSecond = 4;
 // Phase 2: the player who last hit the boss is gone at for this long (design: "last hitter for 4 s").
 inline constexpr std::uint64_t kHitterUs = 4'000'000;
 
-// Phase 1: Gohma only (her N4 row is clean, docs/boss-multiplayer.md "Boss target steer"). The server's no-turn row
-// (server/boss_turns.hpp TurnRule::steered) names the same bosses.
+// The bosses in kSteeredBosses (their N4 rows are clean, docs/boss-multiplayer.md "Boss target steer"). The server's
+// no-turn row (server/boss_turns.hpp TurnRule::steered) names the same bosses.
 bool Steered(std::string_view actor);
+// The bosses steered so far (one added per phase 3 commit, each a clean N4 row).
+inline constexpr std::string_view kSteeredBosses[] = {
+    "Enemy_DungeonBoss_Dodongo",  // phase 3; N4 clean: QueryPerceptionFilterConditionIsPlayerInteracted is his bomb pick, not his target; his roll corner stays slot 1
+    "Enemy_DungeonBoss_Gohma",  // phase 1; N4 clean (only her event's OneShotSetOwnAsInstrumentPlayer)
+};
 
 // One player who may be gone at. player 0 = our own Link (the owner's), else the other player's number.
 struct Candidate {

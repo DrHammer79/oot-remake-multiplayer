@@ -10,7 +10,12 @@ namespace CoopBossAim {
 namespace proto = coop::protocol;
 
 bool Steered(std::string_view actor) {
-    return actor == "Enemy_DungeonBoss_Gohma";
+    // docs/boss-multiplayer.md "Boss target steer, phase 0 proof", N4 per boss: only the clean rows. Open (not
+    // steered, they keep turns): Phantom Ganon, Morpha, Bongo Bongo, Twinrova, Ganondorf, Dead Hand.
+    for (const std::string_view steered : kSteeredBosses) {
+        if (actor == steered) return true;
+    }
+    return false;
 }
 
 float Distance(const proto::Vec3& a, const proto::Vec3& b) {
