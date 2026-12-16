@@ -2850,8 +2850,9 @@ std::optional<CoopPuppet::Call> Director::Next(CoopPuppet::Guest& guest, std::ui
                 continue;
             }
         }
-        if (StandInOnly(copy.actor)) {
-            // Never the game's own lure: a fish here would go for it.
+        if (StandInOnly(copy.actor) && !copy.real) {
+            // Never the game's own lure: a fish here would go for it. (design-epona-native-seat-0144: a ride copy
+            // asks for the game's own horse only with LICHII_COOP_HORSE_SEAT, its brain held, coop_ride.h.)
             std::lock_guard lock(mutex_);
             if (no_stand_in_.count(copy.actor) != 0) {
                 started_.insert(copy.key);

@@ -194,7 +194,8 @@ void PatchMain(std::uint64_t title_id, std::string_view module, std::string_view
              "of cave",
              kCaveOffset, kHooks[0].offset, kHooks[1].offset, kCave.size());
     // The AI hold's own cave and hook (coop_hold.h), when asked for.
-    if (EnvOn("LICHII_COOP_OBJECTS_AI_HOLD")) {
+    // (design-epona-native-seat-0144: LICHII_COOP_HORSE_SEAT holds another player's horse copy with it.)
+    if (EnvOn("LICHII_COOP_OBJECTS_AI_HOLD") || EnvOn("LICHII_COOP_HORSE_SEAT")) {
         const std::size_t at = header + CoopHold::kHookOffset;
         if (Word(original, at) != CoopHold::kHookOriginal ||
             Word(out, at) != CoopHold::kHookOriginal) {

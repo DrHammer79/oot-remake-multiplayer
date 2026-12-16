@@ -3477,7 +3477,8 @@ bool Start(const HosCoopApi* api) {
     if (direct) {
         LOG_WARNING(Core, "coop: the game was not started with Start Squadala (the kit's start file): the title and the chat say so");
     }
-    g_hold = EnvOn("LICHII_COOP_OBJECTS_AI_HOLD");
+    // design-epona-native-seat-0144: LICHII_COOP_HORSE_SEAT holds another player's horse copy (coop_ride.h).
+    g_hold = EnvOn("LICHII_COOP_OBJECTS_AI_HOLD") || EnvOn("LICHII_COOP_HORSE_SEAT");
     CoopLinkSound::SetProbe(EnvOn("LICHII_COOP_DEBUG_SOUND"));  // every user's sounds named once in the log
     // Flags through the game's own functions (coop_flag_native.h): its writes as events from the applier's wrap, ours
     // through its setters on the calc thread. LICHII_COOP_FLAG_EVENTS=0 / LICHII_COOP_FLAG_SETTERS=0: as on the

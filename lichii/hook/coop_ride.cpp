@@ -11,7 +11,9 @@
 #include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <limits>
+#include <utility>
 
 namespace CoopRide {
 
@@ -19,6 +21,61 @@ namespace proto = coop::protocol;
 
 bool IsHorse(std::string_view actor_name) {
     return actor_name == kHorse;
+}
+
+bool HorseSeatOn() {
+    static const bool on = [] {
+        const char* v = std::getenv("LICHII_COOP_HORSE_SEAT");
+        return v != nullptr && *v != '\0' && std::string_view(v) != "0";
+    }();
+    return on;
+}
+
+std::vector<std::uint64_t> CopyHorses(const std::map<std::uint64_t, std::uint64_t>& live) {
+    std::vector<std::uint64_t> out;
+    for (const auto& t : PoseTargets(live)) {  // ride keys of players 1..kMaxPlayers, made
+        out.push_back(t.actor);
+    }
+    return out;
+}
+
+void DropCopies(std::vector<HorseSeen>& horses, const std::vector<std::uint64_t>& copies) {
+    std::erase_if(horses, [&](const HorseSeen& h) {
+        return std::find(copies.begin(), copies.end(), h.address) != copies.end();
+    });
+}
+
+namespace {
+std::mutex g_copies_mutex;
+std::vector<std::uint64_t> g_copy_horses;  // guarded
+std::vector<std::uint64_t> g_refused;      // guarded
+} // namespace
+
+void SetCopyHorseActors(std::vector<std::uint64_t> actors) {
+    std::lock_guard lock(g_copies_mutex);
+    g_copy_horses = std::move(actors);
+}
+
+std::vector<std::uint64_t> CopyHorseActors() {
+    std::lock_guard lock(g_copies_mutex);
+    return g_copy_horses;
+}
+
+bool IsCopyHorse(std::uint64_t actor) {
+    std::lock_guard lock(g_copies_mutex);
+    return actor != 0 && std::find(g_copy_horses.begin(), g_copy_horses.end(), actor) != g_copy_horses.end();
+}
+
+void RefuseCopyHorse(std::uint64_t actor) {
+    std::lock_guard lock(g_copies_mutex);
+    if (actor != 0 && g_refused.size() < 16 && std::find(g_refused.begin(), g_refused.end(), actor) == g_refused.end()) {
+        g_refused.push_back(actor);
+    }
+}
+
+std::vector<std::uint64_t> TakeRefusedCopyHorses() {
+    std::lock_guard lock(g_copies_mutex);
+    return std::exchange(g_refused, {});
 }
 
 namespace {
@@ -373,8 +430,15 @@ std::vector<CoopSpawn::Copy> Rides::Plan(const std::optional<std::string>& scene
         CoopSpawn::Copy c;
         // (seat only: the mount Receive gives their next ride, so that ride keeps this copy)
         const std::uint32_t mount = seat_only ? (ride != nullptr ? ride->mount : 0u) + 1u : ride->mount;
+        if (const auto no = refused_.find(r.number); no != refused_.end() && no->second == mount) {
+            continue;  // design-epona-native-seat-0144 read guard: this mount's copy was linked by the horse manager
+        }
         c.key = kKeyBit | (std::uint64_t(r.number) << 32) | mount;
         c.actor = seat_only ? std::string(kHorse) : ride->message.horse;
+        // design-epona-native-seat-0144 P1: the game's own horse (her brain held by the Director's hold entry,
+        // CopyHorseActors), placed with her setter so her physics takes the place written.
+        c.real = native_;
+        c.setter = native_;
         const auto last = drawn_.find(r.number);
         if (got_off) {
             c.position = last->second.position;
@@ -437,16 +501,16 @@ std::vector<CoopSpawn::Copy> Rides::Plan(const std::optional<std::string>& scene
         } else if (how == kShownSeat) {
             changes_.push_back("P" + std::to_string(number) + " rides on their screen with no PLAYER_RIDE from " +
                                "their game: " + std::string(kHorse) + " under them at the seat (horse copy " +
-                               std::string(kHorseStandIn) + ")");
+                               CopyName() + ")");
         } else if (how == proto::kRideRiding) {
             changes_.push_back("P" + std::to_string(number) + " rides " +
                                rides[number].message.horse + " (horse copy " +
-                               std::string(kHorseStandIn) + (before != 0 ? ", the same copy)" : ")"));
+                               CopyName() + (before != 0 ? ", the same copy)" : ")"));
         } else {
             changes_.push_back("P" + std::to_string(number) + "'s " + rides[number].message.horse +
                                (before != 0 ? std::string(" waits, nobody on her (the same copy)")
                                             : " is here, nobody on her (horse copy " +
-                                                  std::string(kHorseStandIn) + ")"));
+                                                  CopyName() + ")"));
         }
     }
     for (const auto& [number, how] : shown_) {
@@ -462,6 +526,27 @@ std::vector<CoopSpawn::Copy> Rides::Plan(const std::optional<std::string>& scene
     }
     shown_ = std::move(shown);
     return out;
+}
+
+void Rides::Refuse(std::uint8_t number) {
+    std::uint32_t mount = 0;
+    {
+        std::lock_guard lock(mutex_);
+        const auto it = rides_.find(number);
+        mount = it != rides_.end() ? it->second.mount : 0;
+    }
+    // A seat-only copy has the mount its next ride gets (Plan): that one is refused too.
+    const auto shown = shown_.find(number);
+    if (shown != shown_.end() && shown->second == kShownSeat) {
+        ++mount;
+    }
+    refused_[number] = mount;
+    changes_.push_back("P" + std::to_string(number) + "'s horse copy was linked by our horse manager: deleted, not " +
+                       "made again until their next ride (read guard)");
+}
+
+std::string Rides::CopyName() const {
+    return native_ ? "the game's " + std::string(kHorse) + ", brain held" : std::string(kHorseStandIn);
 }
 
 std::vector<std::string> Rides::Changes() {
@@ -607,11 +692,29 @@ public:
             }
             rider_.Reset();
             SetSource(0);
+            SetCopyHorseActors({});
             g_we_ride.store(-1, std::memory_order_relaxed);
             g_epona_out.store(-1, std::memory_order_relaxed);
             return;
         }
         main_ = main_base;
+        // design-epona-native-seat-0144 P1: the copies are the game's own horse (LICHII_COOP_HORSE_SEAT), and each
+        // one the director has live is known to every scan of ours (and the hold) before the walk below.
+        rides_.SetNative(HorseSeatOn());
+        if (rides_.Native()) {
+            const auto live = CoopSpawn::TheDirector().Live();
+            for (const u64 refused : TakeRefusedCopyHorses()) {
+                for (const auto& t : PoseTargets(live)) {
+                    if (t.actor == refused) {
+                        LOG_WARNING(Core, "coop: ride: P{}'s horse copy (actor {:#x}) is linked by our horse manager: "
+                                          "deleted (read guard, never expected)",
+                                    t.number, refused);
+                        rides_.Refuse(t.number);
+                    }
+                }
+            }
+            SetCopyHorseActors(CopyHorses(live));
+        }
         // Ours: send while we ride.
         const bool riding =
             own_animation &&
@@ -770,6 +873,8 @@ private:
             }
             node = Get<u64>(memory, *node);
         }
+        // design-epona-native-seat-0144 P1: another player's horse copy (the game's own horse) is never ours.
+        DropCopies(out, CopyHorseActors());
     }
 
     // anim-sync-all P1: our horse as CoopPose's horse source (0 none), set when it changes.
