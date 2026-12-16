@@ -195,7 +195,7 @@ TEST_CASE("match host: leaving the title stops the count, the option off and a p
     CoopMatchHost::Matcher told;
     f.option_on = true;
     proto::MatchPlan missing;
-    missing.missing.push_back({"chests", "1.2", {}});
+    missing.missing.push_back(proto::ModEntry{"chests", "1.2", {}});
     auto out = told.Tick(f, missing);
     REQUIRE(out.lines.size() == 1);
     CHECK(out.lines[0] == "chests 1.2: you don't have it. Ask the host for its mod folder.");
