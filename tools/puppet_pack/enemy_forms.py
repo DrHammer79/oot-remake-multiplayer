@@ -169,6 +169,12 @@ KINDS = (
     ("Enemy_Stinger", "CoopForm_Stinger",
      (("Walk", 1, False), ("BasicAttack", 112, False), ("Dive", 93, False), ("JumpOut", 91, False))),
     ("Enemy_ShellBlade", "CoopForm_ShellBlade", (("Swim", 84, False), ("BasicAttack", 112, False))),
+    # design-form-kinds-families-0143 phase 6 (appendix F): the wall and thread kinds. Neither asks a walk: turrets, the
+    # stick their root's Turn (root_only), L LockOnWait (asked). Off their wall / thread by the guess rule (N5 not read;
+    # the hook logs its guess once per form).
+    ("Enemy_Skullwalltula", "CoopForm_Skullwalltula",
+     (("Turn", 22, _R), ("BasicAttack", 112, False), ("LockOnWait", 65, False))),
+    ("Enemy_Skulltula", "CoopForm_Skulltula", (("Turn", 22, _R), ("BasicAttack", 112, False), ("LockOnWait", 65, False))),
 )
 # (the enemy's actor, the form's actor). The hook (coop_enemy_forms.h kForms) makes these same ones.
 FORMS = tuple((enemy, actor) for enemy, actor, _ in KINDS)

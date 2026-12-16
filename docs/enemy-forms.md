@@ -62,7 +62,7 @@ Ctrl for the left, C for the right).
 | 1 | The Stalchild playable alone, behind a switch | as child in Hyrule Field at night: become a Stalchild, walk, swing, sink and rise, kill a Stalchild, lose hearts when hit, a loading zone makes you Link again | 0.13.2 |
 | 2 | The strip (game's item-choice look, pictures from the enemies' models), unlocks = kinds you killed (per save, the game's own kill record), 2-3 more ground enemies | the strip with Link and the enemies you killed, each with its picture and name | 0.13.2 (names only); every form open by default since 0.14.0; each enemy's picture in the swap screen's slots 0.14.4 |
 | 3 | Co-op: the others see the real enemy (the owner's moves asked again on their copy, as boss copies), its shots and effects, kill credit to the killer; older games see Link | two games: one player is a Moblin, the other sees the Moblin swing with the same animation | 0.13.2 |
-| 4 | More families: flying, water, turrets, wall walkers; then mini-bosses | each new one in the strip | in part: 0.13.2 has 20 kinds, two of them mini-bosses (Lizalfos, Big Octo); 0.14.4 adds the flyers (Keese x3, Guay), the floaters (Bubble x3, Poe, Biri) and Floormaster, Gohma Larva, Armos, the shooters and turrets (Octorok, Moblin with club, Green Bubble, Deku Baba), the water kinds (Stinger, Shell Blade); no wall kind yet |
+| 4 | More families: flying, water, turrets, wall walkers; then mini-bosses | each new one in the strip | in part: 0.13.2 has 20 kinds, two of them mini-bosses (Lizalfos, Big Octo); 0.14.4 adds the flyers (Keese x3, Guay), the floaters (Bubble x3, Poe, Biri) and Floormaster, Gohma Larva, Armos, the shooters and turrets (Octorok, Moblin with club, Green Bubble, Deku Baba), the water kinds (Stinger, Shell Blade), the wall and thread kinds (Skullwalltula, Skulltula); no mini-boss of design-form-kinds-families phase 7 yet |
 
 ## The game's numbers the form uses (read from the game's main and romfs, P1 step 2)
 
@@ -197,7 +197,7 @@ Link is shown again where the form was. Each end is one `coop: enemy form: back 
 
 ## The kinds (P2, `lichii/hook/coop_enemy_forms_kinds.h`, `tools/puppet_pack/enemy_forms.py` KINDS)
 
-38 kinds, one row each, the same in both files (a test checks them against each other). Each button asks one command of
+40 kinds, one row each, the same in both files (a test checks them against each other). Each button asks one command of
 the enemy's own action root (most are ones its own AI asks; a few are only in the action root). Moves are asked with a
 place ahead of the form, or at the lock-on target, where the enemy's AI puts its foe (each ask node's `TargetPos`); the
 Stalchild's take none.
@@ -246,6 +246,8 @@ player in PvP besides taking hearts.
 | Deku Baba (`Dekubaba`) | both | Turn (never walks) | BasicAttack (the bite) | - | Dive | - | - | - | - |
 | Stinger (`Stinger`) | both | Walk | BasicAttack | - | Dive / JumpOut (sink, rise) | - | - | - | - |
 | Shell Blade (`ShellBlade`) | both | Swim | BasicAttack | - | - | - | - | - | - |
+| Skullwalltula (`Skullwalltula`) | both | Turn (root only; never walks) | BasicAttack | - | - | - | - | LockOnWait | - |
+| Skulltula (`Skulltula`) | both | Turn (root only; never walks) | BasicAttack | - | - | - | - | LockOnWait | - |
 
 The flyers (design-form-kinds-families-0143 phase 1): the enemy's own Walk module flies it and its Wait hovers; the
 stick asks Walk toward a place ahead at the body's own height, so nothing of ours sets a height and there is no up /
@@ -284,6 +286,10 @@ The water kinds (design-form-kinds-families-0143 phase 5): the Stinger walks and
 the Shell Blade travels with its own Swim; each maps only what its own AI asks. Not read (design N6): that either
 moves when made on land at Link's feet; the log says it once per form (`form water guess:`), and `form loco:` (body
 speed) confirms or overturns it. If it is overturned the kinds are made only in water (design-form-world-parity).
+
+The wall and thread kinds (design-form-kinds-families-0143 phase 6): turrets like the Octorok; the stick asks the
+root's Turn, Y / B the bite, L the LockOnWait their AI asks. Not read (design N5): that their own modules turn and bite
+with the body off its wall or thread; the log says it once per form (`form wall guess:`).
 
 ### The jump button and the status effects (owner 12-09, fix-owner8-form-attacks)
 

@@ -576,7 +576,7 @@ class CheckFormTest(unittest.TestCase):
         for _, actor in enemy_forms.FORMS[20:24]:
             self.assertEqual(enemy_forms.MOVES[actor], (("Walk", 1, False), ("BasicAttack", 112, False)))
         self.assertEqual(enemy_forms.COMMON_MOVES, (("Wait", 40, False),))  # (every row's rest, unchanged)
-        self.assertEqual(len(enemy_forms.KINDS), 38)  # (+ phase 2's five floaters, phase 3's three ground kinds, phase 4's four)
+        self.assertEqual(len(enemy_forms.KINDS), 40)  # (+ phase 2's five floaters, phase 3's three ground kinds, phase 4's four)
 
     def test_the_floaters_ask_their_own_moves(self):
         # design-form-kinds-families-0143 phase 2 (appendix B): the five floaters, after the flyers.
@@ -656,6 +656,15 @@ class CheckFormTest(unittest.TestCase):
         for actor in ("CoopForm_Stinger", "CoopForm_ShellBlade"):
             self.assertNotIn(actor, enemy_forms.FORM_SHOTS)
             self.assertNotIn(actor, enemy_forms.REST_ROOT_ONLY)
+
+    def test_the_wall_and_thread_kinds_turn_and_bite(self):
+        # design-form-kinds-families-0143 phase 6 (appendix F): Skullwalltula and Skulltula after the water kinds; their
+        # stick is the root's Turn (root_only: none of their AI asks it), L their asked LockOnWait.
+        self.assertEqual([a for _, a in enemy_forms.FORMS[38:40]], ["CoopForm_Skullwalltula", "CoopForm_Skulltula"])
+        for actor in ("CoopForm_Skullwalltula", "CoopForm_Skulltula"):
+            self.assertEqual(enemy_forms.MOVES[actor],
+                             (("Turn", 22, True), ("BasicAttack", 112, False), ("LockOnWait", 65, False)), actor)
+            self.assertNotIn(actor, enemy_forms.FORM_SHOTS)
 
     def test_the_rest_is_root_only_only_for_rest_root_only_kinds(self):
         # design-form-kinds-families-0143 R1: Wait 40 stays every kind's rest; check_form takes it as root_only only
