@@ -634,13 +634,8 @@ void SetBossNative() {
         t.SetTurns(turns);
         LOG_INFO(Core, "coop: bosses: turns {} (LICHII_COOP_BOSS_TURNS)", turns ? "on" : "off");
     }
-    // enemy-sync phase 2: copies held from their owner's first state (the kill switch until phase 7).
-    const bool held = CoopBossNative::CopyBodySwitch(Env("LICHII_COOP_COPY_BODY"));
-    if (t.HeldFromFirstOn() != held) {
-        t.SetHeldFromFirst(held);
-        LOG_INFO(Core, "coop: bosses: copies held from the owner's first state {} (LICHII_COOP_COPY_BODY)",
-                 held ? "on" : "off");
-    }
+    // enemy-sync phase 2: copies are held from their owner's first state (Table::held_from_first_, always on since
+    // phase 7 removed the LICHII_COOP_COPY_BODY kill switch).
     // design-150-darklink-mirror-0141: each game's Dark Link mirrors its own Link (kill switch).
     const bool mirror = CoopBossNative::MirrorSwitch(Env("LICHII_COOP_DARKLINK_MIRROR"));
     if (t.MirrorOn() != mirror) {

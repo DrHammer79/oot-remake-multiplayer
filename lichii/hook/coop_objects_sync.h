@@ -864,9 +864,6 @@ std::uint64_t PartOrdersKey(const coop::protocol::BossPartOrders& orders);
 // a townsperson has its own sync), a fish or a world object. Of these, only one with a BSA component is
 // published (a part with none follows its root as before).
 bool OnBrainPath(std::string_view name);
-// LICHII_COOP_ENEMY_BRAIN's text (empty when unset): the brain path is on unless "0" or "off" (defaults-sweep-0121,
-// OWNER 2026-11-29: "everything should be on"); "0" leaves every plain enemy on the old path (opt-in before 0.13.0).
-bool EnemyBrainSwitch(std::string_view value);
 
 // enemy-anim-b: an actor whose slot 0 is sent and set by its playing frame
 // (AS slot +0x10c, what the game's getter 0x37b5e70 reads): townspeople
@@ -1614,12 +1611,6 @@ public:
     // How many chests shown open here our Link then opened again (their
     // content may count twice), this session.
     unsigned ChestsOpenedTwice() const { return chests_opened_twice_; }
-
-    // Present thread: the enemy copies whose own AI is held (the AI hold,
-    // coop_hold.h): an Enemy_ we do not own that its owner's samples place
-    // right now, so exactly the enemies Poses moves. One that becomes ours
-    // (or whose owner fell silent) is not in the next list.
-    std::vector<std::uint64_t> Holds(std::uint64_t now_us) const;
 
     // Present thread: the enemy copies that became ours since the last ask
     // (OBJECT_OWNER moved them to us from another player), by address.

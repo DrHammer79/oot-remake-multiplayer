@@ -1775,7 +1775,7 @@ public:
         std::vector<CoopCopyGate::GateEntry> entries;
         gated_now_.clear();
         const bool fresh = now_ms <= want_ms_ || now_ms - want_ms_ <= kGateStaleMs;
-        if (CoopCopyGate::Table::On() && main_ != 0 && block_ != 0 && fresh) {  // (no block: no owner play either)
+        if (main_ != 0 && block_ != 0 && fresh) {  // (no block: no owner play either)
             for (const PlayWish& p : work_plays_) {
                 if (!p.gate || p.slot != 0 || gated_now_.contains(p.address) ||
                     std::find(ungate_.begin(), ungate_.end(), p.address) != ungate_.end() ||
@@ -3575,7 +3575,7 @@ public:
                 }
                 if (owner && *owner != 0) {
                     const bool owner_dead = sync_.OwnerSaysDead(s.address);
-                    const bool plain = !IsBossOrPart(s.name);  // (seen with a BSA only under LICHII_COOP_ENEMY_BRAIN)
+                    const bool plain = !IsBossOrPart(s.name);  // (a plain enemy on the brain path: OnBrainPath)
                     const std::optional<std::int32_t> life =
                         s.life ? std::optional<std::int32_t>(s.life->life) : std::nullopt;
                     CoopBossNative::Boss b{s.address, s.bsa_component,
@@ -4924,7 +4924,6 @@ public:
     bool wake_far_ = true;  // LICHII_COOP_OBJECTS_ASLEEP=0 turns it off (issue 101)
     std::size_t asleep_placed_ = 0;  // copy-frames placed in state 6 since the last log
     bool drive_ = false;
-    int ai_hold_ = 0;  // 0 off, 1 set the brain skip bit on copies, 2 clear it
     u64 test_take_ = 0;
     u64 take_at_ = 0;
     int drive_mode_ = 0;
@@ -6593,19 +6592,13 @@ private:
                         hit_lives_.erase(last);
                     }
                 }
-                // One model for every enemy (fable-g4-enemies), on by default since defaults-sweep-0121 (=0 turns it off):
-                // LICHII_COOP_ENEMY_BRAIN (on unless =0) puts every plain Enemy_ on the bosses' native path (the owner's brain
+                // One model for every enemy (fable-g4-enemies; always on since enemy-sync phase 7 removed the
+                // LICHII_COOP_ENEMY_BRAIN=0 old path): every plain Enemy_ is on the bosses' native path (the owner's brain
                 // and action verbs through the game's own two functions, the copy's own brain's changes skipped),
                 // so a copy's own AI no longer moves it against the owner's place. A plain one's Life is not held
                 // and its death, own hit and own wake run its own brain (CoopBossNative, Boss::plain). Its
                 // animation slots and its samples' hit place stay as a plain enemy's.
-                static const bool enemy_brain = [] {
-                    const bool on = EnemyBrainSwitch(EnvText("LICHII_COOP_ENEMY_BRAIN"));  // on unless =0 (defaults-sweep-0121)
-                    LOG_INFO(Core, "coop: objects: enemies' brain path {} (LICHII_COOP_ENEMY_BRAIN)",
-                             on ? "on: plain enemies take the owner's verbs" : "off: plain copies are posed");
-                    return on;
-                }();
-                if (enemy_brain && OnBrainPath(s.name)) {
+                if (OnBrainPath(s.name)) {
                     if (const auto table = r.Ptr(a + kActorComponents)) {
                         s.bsa_component = r.Ptr(*table + CoopBossNative::addr::kComponentBsa).value_or(0);
                     }
@@ -9077,9 +9070,6 @@ private:
                 plays.push_back(std::move(w));
             }
         }
-        if (ai_hold_ != 0) {
-            TheMover().Hold(sync_.Holds(now_us), CoopHold::MasksFor(ai_hold_));
-        }
         if (const auto ours = sync_.TakeOursNow(); release_ && !ours.empty()) {
             std::vector<u64> no_replay;
             for (const u64 a : ours) {
@@ -9168,8 +9158,7 @@ private:
         {
             const double now_ms = static_cast<double>(SteadyNowMs());
             // enemy-sync phase 2: plain enemy copies of the brain path too (back from their own time or a sample
-            // gap: eased, not snapped); their first put is exact (a room entered after its owner). Off with
-            // LICHII_COOP_COPY_BODY=0.
+            // gap: eased, not snapped); their first put is exact (a room entered after its owner).
             const bool plain_eased = CoopBossNative::TheTable().HeldFromFirstOn();
             for (Mover::Pose& p : wish) {
                 const auto name = names_.find(p.actor);
@@ -9282,14 +9271,6 @@ private:
                              "(cleared), {} had it clear, {} skipped (over 64 in a frame)",
                              cleared, clear, dropped);
                 }
-            }
-            if (ai_hold_ != 0) {
-                const auto [frames, kept] = TheMover().TakeHolds();
-                LOG_INFO(Core,
-                         "coop: objects: ai hold mode {}: {} copy-frames held, brain skip bit as "
-                         "asked in {}; {} plays in {:.1f} s",
-                         ai_hold_, frames, kept, played,
-                         static_cast<double>(now_us - drift_at_) / 1e6);
             }
             drift_at_ = now_us;
             drift_sum_ = 0.0f;
@@ -9880,7 +9861,6 @@ Objects& Instance() {
         objects.replay_ = EnvOnUnlessZero("LICHII_COOP_OBJECTS_HIT_REPLAY");
         objects.hurt_ = EnvFlag("LICHII_COOP_OBJECTS_HURT") || objects.replay_;
         objects.drive_ = EnvFlag("LICHII_COOP_OBJECTS_TEST_DRIVE");
-        objects.ai_hold_ = EnvNumber("LICHII_COOP_OBJECTS_AI_HOLD");
         objects.test_take_ = EnvHex("LICHII_COOP_OBJECTS_TEST_TAKE");
         objects.drive_mode_ = objects.drive_ ? EnvNumber("LICHII_COOP_OBJECTS_TEST_DRIVE") : 0;
         objects.hearts_to_link_ = EnvOnUnlessZero("LICHII_COOP_HEARTS_TO_LINK");
