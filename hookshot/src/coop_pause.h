@@ -156,6 +156,9 @@ bool AutoRejoining();
 // while this game is in a friend's game it joined itself (never with co-op from the game's start), and taken back when
 // it is due no more or the player leaves, hosts or joins (CoopAutoRejoin::RestartMark).
 void RejoinAfterRestart(bool due);
+// Match host (design-mods-match-host-0144): the same mark for the restart that puts the host's mods on; its own flag, so
+// the randomizer's checks (RejoinAfterRestart false) never take it back. Kept until the player's own Leave, Host or Join.
+void RejoinForMods(bool due);
 // Hosting with a relay room puts it on the relay's public room list (coop-options.ini list_room), or not; saved at once.
 bool ListRoom();
 // The kit's relay ("host" or "host:port", coop-options.ini relay), "" none: the files' setting.

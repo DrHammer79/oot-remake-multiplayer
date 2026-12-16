@@ -13284,6 +13284,102 @@ TEST_CASE("an event ring goes to the sender's scene less the server's own drops 
   CHECK(messages_to<EventRing>(h, 1).empty());
 }
 
+
+TEST_CASE("mods gate (public games, design-mods-match-host-0144): a player whose mods still differ after the grace is closed") {
+  SessionConfig config;
+  config.mods_gate = true;
+  config.mods_grace_us = 20'000'000;
+  config.silence_timeout_us = 600'000'000;  // (the test's games send no PONGs while the clock jumps)
+  Harness h(config);
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.join(3, "Mika");
+  h.receive(1, ModList{0, {ModEntry{"chests", "1", {}}}}, kChannelSession);
+  h.receive(2, ModList{0, {ModEntry{"chests", "1", {}}, ModEntry{"grief", "1", {}}}}, kChannelSession);  // a mod more
+  h.receive(3, ModList{0, {ModEntry{"chests", "1", {}}}}, kChannelSession);                            // the same
+  h.clear();
+  h.now += 19'000'000;
+  h.session.tick(h.now);
+  h.collect();
+  CHECK_FALSE(refused_of(h.to(2)));
+  h.now += 1'000'000;
+  h.session.tick(h.now);
+  h.collect();
+  const auto r = refused_of(h.to(2));
+  REQUIRE(r);
+  CHECK(r->reason == RefuseReason::mods_differ);
+  CHECK(std::find(h.dropped.begin(), h.dropped.end(), ConnectionId{2}) != h.dropped.end());
+  CHECK_FALSE(refused_of(h.to(3)));   // the same mods stay
+  CHECK_FALSE(refused_of(h.to(1)));   // the host is never checked
+  CHECK(h.session.stats().mods_differ == 1);
+  CHECK(h.session.player_count() == 2);
+}
+
+TEST_CASE("mods gate: a player who matches within the grace stays, and off (a private game) nobody is closed") {
+  SessionConfig config;
+  config.mods_gate = true;
+  config.silence_timeout_us = 600'000'000;
+  Harness h(config);
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.receive(1, ModList{0, {ModEntry{"chests", "1", {}}}}, kChannelSession);
+  h.receive(2, ModList{0, {ModEntry{"chests", "2", {}}}}, kChannelSession);   // another version
+  h.now += 10'000'000;
+  h.session.tick(h.now);
+  h.receive(2, ModList{0, {ModEntry{"chests", "1", {}}}}, kChannelSession);   // matched (its restart, rejoined)
+  h.clear();
+  h.now += 30'000'000;
+  h.session.tick(h.now);
+  h.collect();
+  CHECK_FALSE(refused_of(h.to(2)));
+  CHECK(h.session.player_count() == 2);
+  // The host changes its mods: the grace starts again for everyone else.
+  h.receive(1, ModList{0, {}}, kChannelSession);
+  h.clear();
+  h.now += config.mods_grace_us;
+  h.session.tick(h.now);
+  h.collect();
+  REQUIRE(refused_of(h.to(2)));
+
+  SessionConfig open;
+  open.silence_timeout_us = 600'000'000;
+  Harness p(open);
+  p.join(1, "Link");
+  p.join(2, "Zelda");
+  p.receive(1, ModList{0, {ModEntry{"chests", "1", {}}}}, kChannelSession);
+  p.receive(2, ModList{0, {}}, kChannelSession);
+  p.clear();
+  p.now += 60'000'000;
+  p.session.tick(p.now);
+  p.collect();
+  CHECK_FALSE(refused_of(p.to(2)));
+}
+
+TEST_CASE("mods gate: a new host list gives a player who already differed its whole grace again") {
+  SessionConfig config;
+  config.mods_gate = true;
+  config.mods_grace_us = 20'000'000;
+  config.silence_timeout_us = 600'000'000;
+  Harness h(config);
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.receive(1, ModList{0, {ModEntry{"chests", "1", {}}}}, kChannelSession);
+  h.receive(2, ModList{0, {ModEntry{"grief", "1", {}}}}, kChannelSession);   // differs from t0
+  h.now += 15'000'000;
+  h.session.tick(h.now);
+  h.receive(1, ModList{0, {ModEntry{"hud", "1", {}}}}, kChannelSession);     // the host changes its mods at t0+15
+  h.clear();
+  h.now += 10'000'000;   // t0+25: past the first grace, inside the new one
+  h.session.tick(h.now);
+  h.collect();
+  CHECK_FALSE(refused_of(h.to(2)));
+  h.now += 10'000'000;   // t0+35: the new grace is over
+  h.session.tick(h.now);
+  h.collect();
+  REQUIRE(refused_of(h.to(2)));
+  CHECK(refused_of(h.to(2))->reason == RefuseReason::mods_differ);
+}
+
 // ---- fix-spawn-grief-0144: a player's made OBJECT_SPAWN is checked (coop/protocol/spawn_guard.hpp) ----
 
 namespace {

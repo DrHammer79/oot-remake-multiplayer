@@ -50,6 +50,17 @@ Every game tells the others which mods it runs (ids, versions and a hash of thei
 
 A mod marked `"coop": "own"` (a HUD, a camera) is your own business and is not compared.
 
+**Your game matches the host's mods by itself** (from 0.14.4). Only mods every player needs alike count: `"coop"` is `everyone` (the default, also for a mod with no `mod.json`, such as a plain texture pack: give it a `mod.json` with `"coop": "own"` to keep it yours). Randomizer seeds are the seed gate's ([seed-gate.md](seed-gate.md)): the host's seed wins.
+
+- When you join, your game compares its mods with the host's. A mod you run that the host does not is switched off; a mod the host runs that you have (same version) but have off is switched on.
+- At the title the chat says "Matching the host's mods (1 mod off, 1 mod on): Squadala restarts in 5 s and joins again.", then Squadala restarts and joins the same game again. In a played file nothing restarts: the chat says it happens at the title.
+- A mod the host runs that you do not have, or have in another version or with other files, is not switched: the chat names it and says to ask the host for its folder.
+- Your own choices are kept: before switching, your game writes what you had into `<profile>\squadala\coop-match-host.txt`. The start right after the match keeps the host's set (also when you join again by hand). After that, a start that does not join a game by itself (you play alone or host) puts every mod back as you had it; a start that joins again (`rejoin_once`, or Auto-rejoin on with a last game) keeps the host's set.
+- The host's list is the truth. A host who changes mods mid-session: everyone matches again at their next title.
+- `match_host_mods = off` in coop-options.ini turns the switching off (you are only told, as before 0.14.4).
+- **Public games** are stricter: the server closes a player whose mods still differ 20 s after it saw them differ (mods differ). Your game then matches at the title anyway; join again after the restart. The list a game sends is its own word (a changed game can lie), so this stops ordinary mods; the server's own checks guard against the rest.
+- A mod with code may need the Squadala window and a second restart to switch (the Mods tab says "Restart needed").
+
 A setting marked `"shared"` is the host's in a co-op game: your tab shows the host's value, locked. The randomizer's seed is one. A guest keeps the host's values as its own afterwards, so a restart before joining again plays the same seed; change them in the tab to play your own.
 
 ### Character Select
