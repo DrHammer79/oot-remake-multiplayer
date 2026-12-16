@@ -8795,3 +8795,81 @@ TEST_CASE("fix-navi-puppet-frozen-0144: a copy the game no longer runs is not dr
     Frame(d, g, now += 33);
     CHECK(drawn());
 }
+
+// fix-native-adopt-freeze-cause-0144: the game's main thread hung after the take of a 5th remote real Player (5 of 5),
+// 4 ran on. The planner gives at most kMaxNativeBodies real Players (local seats first), holders kept, then by number;
+// the rest are their look copy (the donor is the body); a freed real Player promotes the next.
+TEST_CASE("native player: at most kMaxNativeBodies real Players, holders first, the next one promoted") {
+    NativeReset reset;
+    CoopPuppet::PlannerSettings s;
+    s.native_player = true;
+    std::vector<CoopPuppet::Remote> remotes(6);
+    for (std::size_t i = 0; i < remotes.size(); ++i) {
+        remotes[i].number = static_cast<std::uint8_t>(i + 1);
+        remotes[i].scene = "Kokiri";
+        remotes[i].adult = i % 2 == 1;
+    }
+    CoopPuppet::SetNativeAllowed(0x7eu);
+    const auto natives = [](const CoopPuppet::Input& in) {
+        std::vector<int> out;
+        for (const auto& t : in.targets) {
+            if (CoopNativePlayer::IsPlayerActor(t.actor)) out.push_back(t.number);
+        }
+        return out;
+    };
+    const auto plan = [&](CoopPuppet::Planner& p, std::uint64_t now) {
+        return p.Plan(kBase, std::string("Kokiri"), CoopPuppet::Vec3{10, 0, 10}, false, remotes, now);
+    };
+    REQUIRE(CoopPuppet::kMaxNativeBodies == 4);
+    SUBCASE("6 want one: 4 real, stable across passes, the rest their copy") {
+        CoopPuppet::Planner p(s);
+        auto in = plan(p, 1000);
+        REQUIRE(in.targets.size() == 6);
+        CHECK(natives(in) == std::vector<int>{1, 2, 3, 4});
+        for (const auto& t : in.targets) {
+            if (t.number <= 4) {
+                CHECK_FALSE(t.donor.empty());
+                continue;
+            }
+            CHECK(t.actor.rfind("CoopPuppet_", 0) == 0);   // the look donor's copy is the body
+            CHECK(t.donor.empty());
+            CHECK_FALSE(t.native_parked);
+        }
+        CHECK(p.TakeNotes().size() == 2);   // P5, P6 capped: one line each
+        in = plan(p, 1100);
+        CHECK(natives(in) == std::vector<int>{1, 2, 3, 4});
+        CHECK(p.TakeNotes().empty());       // once per change
+        SUBCASE("a freed real Player promotes the 5th") {
+            remotes.erase(remotes.begin() + 1);   // P2 left
+            in = plan(p, 1200);
+            CHECK(natives(in) == std::vector<int>{1, 3, 4, 5});
+            const auto notes = p.TakeNotes();
+            REQUIRE(notes.size() == 1);
+            CHECK(notes[0].rfind("P5: its real Link again", 0) == 0);
+        }
+        SUBCASE("a local seat Link counts first") {
+            p.SetNativeHeld(0, 1);
+            in = plan(p, 1200);
+            CHECK(natives(in) == std::vector<int>{1, 2, 3});
+        }
+    }
+    SUBCASE("a slot that holds one (creating: Director::NativeHolders) keeps it over a lower number") {
+        CoopPuppet::Planner p(s);
+        p.SetNativeHeld((1u << 6) | (1u << 5), 0);
+        const auto in = plan(p, 1000);
+        CHECK(natives(in) == std::vector<int>{1, 2, 5, 6});
+        CHECK(plan(p, 1100).targets.size() == 6);
+        CHECK(natives(plan(p, 1200)) == std::vector<int>{1, 2, 5, 6});
+    }
+    SUBCASE("PvP on (row 2): 4 _Pvp twins, the rest their _Pvp copies") {
+        CoopPuppet::SetPvpCopies(0x7eu);
+        CoopPuppet::SetNativePvpCopies(true);
+        CoopPuppet::Planner p(s);
+        const auto in = plan(p, 1000);
+        CHECK(natives(in) == std::vector<int>{1, 2, 3, 4});
+        for (const auto& t : in.targets) {
+            CHECK(CoopPvpNative::IsPvpActor(t.actor));
+            if (t.number > 4) CHECK(t.actor.rfind("CoopPuppet_", 0) == 0);
+        }
+    }
+}
