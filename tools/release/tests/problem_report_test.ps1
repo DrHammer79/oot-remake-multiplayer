@@ -433,8 +433,8 @@ foreach ($c in @(
 foreach ($c in @(
     @{ t = 'reliable 0, unreliable 1 (OBJECT_SAMPLE 1); players dropped to rejoin 0'; r = $true }
     @{ t = 'reliable 0, unreliable 3; players dropped to rejoin 0'; r = $true }
-    @{ t = 'reliable 1, unreliable 0 (FLAGS 1); players dropped to rejoin 0'; r = $false }
-    @{ t = 'reliable 10, unreliable 1 (FLAGS 10, OBJECT_SAMPLE 1); players dropped to rejoin 0'; r = $false }
+    @{ t = 'reliable 1, unreliable 0 (FLAGS 1); players dropped to rejoin 0'; r = $true }   # (filter-28: no one dropped: sends to a player already going, counted only; context)
+    @{ t = 'reliable 10, unreliable 1 (FLAGS 10, OBJECT_SAMPLE 1); players dropped to rejoin 0'; r = $true }
     @{ t = 'reliable 0, unreliable 1 (OBJECT_SAMPLE 1); players dropped to rejoin 1'; r = $false }
 )) { Check ((Test-ProblemLine "[hos host] coop: host: messages the server could not send: $($c.t)") -eq (-not $c.r)) "refused sends routine=$($c.r): $($c.t)" }
 
@@ -548,7 +548,6 @@ $ctx23 = @(
     '[hos ModuleSystemWorker2] coop: scene flow: the map change event Dm_SY_BancChangeGo is refused: the way back to the title has pressed Title Screen (said 8 times at most)',
     '[hos BaseProcExecutor3] coop: cutscene: our game started Dm_InsideGanonCastle_0190: not sent (a part of a gift scene (its setting gives the gift): joined alone it spends the gift here without it)',
     '[hos BaseProcExecutor3] coop: cutscene: our game started Dm_InsideGanonCastle_0190: not sent (the game has no event setting of that name)',
-    '[hos BaseProcExecutor3] coop: cutscene: our game started Dm_InsideGanonCastle_0190: not sent (it changes the player''s own things)',
     '[hos BaseProcExecutor3] coop: cutscene: our game started Dm_InsideGanonCastle_0190: not sent (it turns a room of each game''s own (the held flags bring it))'
 )
 foreach ($l in $ctx23) { Check ((Get-ProblemKind $l) -eq 'context') "filter-23 context: $l" }
@@ -716,6 +715,31 @@ $log27r = New-Log 'filter27_real_log.txt' 'abce2727abce2727abce2727abce2727' ($c
 $r27 = New-ProblemReport @($log27r) $s27 (Join-Path $tmp 'f27real') '' 'Testuser' 'TESTPC-01'
 $z27 = if ($r27) { Read-ReportZip $r27.Zip } else { '' }
 Check ($null -ne $r27 -and $z27 -match 'the host banned you' -and $z27 -match 'its AI chooses again' -and $z27 -match 'autosave cooldown for longer' -and $z27 -match 'reason 3' -and $z27 -match 'could not send our save') 'filter-27: beside a real problem they stay in the text'
+
+# filter-28 (0144): designed notes: a horse hit that is not ours, a copy's PreDie judged by its player's game, a story scene
+# that changes the player's own things, a boss's restart refused as its slot was busy (routine); the slow-disk save list
+# watch and the server's send counters with no player dropped (context). The near lines still count.
+foreach ($l in @(
+    '[hos host] coop: horse hit: horse copy hit (P2''s Epona, counted 4): not sent: not ours (an enemy''s or another player''s) (3 so far)',
+    '[hos Presentation Thread] coop: native player: P2''s copy''s own PreDie (the game''s death reaction, it would ask Delayed_GameOver) not taken: its player''s game judges its death (600 times)',
+    '[hos BaseProcExecutor3] coop: cutscene: our game started Dm_InsideGanonCastle_0190: not sent (it changes the player''s own things)',
+    '[hos Presentation Thread] coop: bosses: Boss_Goma: its move started over as ours was not taken by the game (3: its slot had taken a request this frame)'
+)) { Check ((Get-ProblemKind $l) -eq '') "filter-28 routine: $l" }
+$ctx28 = @(
+    '[hos ModuleSystemWorker2] warning: coop: title: save list: not read again after 10 s (state 1, the game reading; a save yes, a Master Quest save no, latest slot -1): still watched',
+    '[hos host] coop: host: messages the server could not send: reliable 2, unreliable 1 (PLAYER_LEFT 1, PLAYER_POSE 1, DIFFICULTY 1); players dropped to rejoin 0'
+)
+foreach ($l in $ctx28) { Check ((Get-ProblemKind $l) -eq 'context') "filter-28 context: $l" }
+foreach ($l in @(
+    '[hos host] coop: horse hit: horse copy hit (P2''s Epona, counted 4): not sent: the server is gone (3 so far)',
+    '[hos ModuleSystemWorker2] warning: coop: title: save list: the game''s re-read never ran after 10 s (state 1; a save yes): the new list shows when the title opens again',
+    '[hos Presentation Thread] coop: bosses: Boss_Goma: its move started over as ours was not taken by the game (2)',
+    '[hos Presentation Thread] coop: bosses: Boss_Goma: its own move made late was not taken by the game (3: its slot had taken a request this frame)',
+    '[hos host] coop: host: messages the server could not send: reliable 1, unreliable 0 (PLAYER_LEFT 1); players dropped to rejoin 1'
+)) { Check ((Get-ProblemKind $l) -eq 'problem') "filter-28 problem: $l" }
+$s28 = @{ choice = 'on'; runs = @(); sent = [ordered]@{} }
+$log28 = New-Log 'filter28_log.txt' 'abcd2828abcd2828abcd2828abcd2828' $ctx28
+Check ($null -eq (New-ProblemReport @($log28) $s28 (Join-Path $tmp 'f28') '' 'Testuser' 'TESTPC-01')) 'filter-28: these lines alone make no report'
 
 Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 if ($failed) { Write-Host "$failed check(s) failed"; exit 1 }
