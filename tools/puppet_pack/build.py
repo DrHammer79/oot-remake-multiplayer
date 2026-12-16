@@ -3136,6 +3136,7 @@ def forms_game_files(game_reader):
     """RomFS paths write_enemy_forms reads: each enemy_forms.FORMS enemy's pack, the packs of the forms' attack files
     (Link's sword's collection, the SensorHitParams) and the newest AI.Global pack."""
     rels = [f"Pack/Actor/{source}.pack.zs" for source, _name in enemy_forms.FORMS]
+    rels += [f"Pack/Actor/{shot}.pack.zs" for shot in enemy_forms.FORM_SHOTS.values()]  # (R3: the shooters' shots)
     rels += [enemy_forms.FORM_ATTACK_COLLECTION_PACK, enemy_forms.FORM_SENSOR_HIT_PACK]
     globals_ = sorted(game_reader.glob(f"Pack/{enemy_forms.AI_GLOBAL_GLOB}"),
                       key=lambda r: enemy_forms._product(r.split("/")[-1]) or 0)
@@ -3210,6 +3211,19 @@ def write_enemy_forms(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, 
             files = enemy_forms.build_form(members, source, name, player_members, player_components,
                                            flatten_actor_param, collect_members, ref_to_member, actor_param_path,
                                            ai_global, shared)
+            # design-form-kinds-families-0143 R3 (phase 4): a shooter's own shot and its copy's; none made: the kind
+            # is left out (its Shooter would make the enemy's shot, which hurts players and not enemies).
+            shot_source = enemy_forms.FORM_SHOTS.get(name)
+            shot_members, shots = None, {}
+            if shot_source:
+                shot_src = os.path.join(romfs, "Pack", "Actor", f"{shot_source}.pack.zs")
+                if not os.path.isfile(shot_src) or shot_source not in ai_rows:
+                    raise enemy_forms.FormError(f"no {shot_source} (its shot) in this romfs")
+                shot_members = sarc.read(dicts.decompress(read(shot_src)))
+                shot_shared = {**{k: player_members[k] for k in (enemy_forms.FORM_TARGET_COLLECTION,)
+                                  if k in player_members}, **shared}
+                shots = enemy_forms.build_shots(shot_members, shot_source, name, flatten_actor_param,
+                                                ref_to_member, actor_param_path, shot_shared)
         except (enemy_forms.FormError, BuildError, byml.BymlError) as e:
             log(f"{name}: left out: {e}")
             continue
@@ -3240,6 +3254,32 @@ def write_enemy_forms(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, 
             table.add_new(path, chain_entry(table, src_chain, files[path], held))
         out.append({"actor": name, "from": source, "pack": dst_rel, "pack_bytes": len(pack),
                     "members": sorted(files)})
+        if shots:
+            # R3: its own ShooterParam (the enemy's, its shot repointed) and each shot pack, sized as the form's files.
+            shooter_src = ref_to_member(flatten_actor_param(members, source).get("ShooterRef"))
+            own_shooter = enemy_forms.shooter_path(name)
+            table.add_new(own_shooter, chain_entry(table, [shooter_src], files[own_shooter], members))
+            shot_chain = [path for path, _ in actor_param_chain(shot_members, shot_source)]
+            shot_attack = enemy_forms.shot_attack_sources(shot_members, shot_source, name, flatten_actor_param,
+                                                          ref_to_member, shot_shared)
+            for shot, shot_files in shots.items():
+                shot_pack = sarc.write(shot_files)
+                shot_rel = f"Pack/Actor/{shot}.pack.zs"
+                write(os.path.join(out_romfs, shot_rel), dicts.compress(shot_pack, PACK_DICT))
+                new_ai.append(enemy_forms.form_row(ai_rows[shot_source], shot, INFO_OVERRIDES))
+                new_gai.append({"__RowId": shot})
+                table.add_new(strip_zs(shot_rel), ((len(shot_pack) + 0x1F) & ~0x1F) + PACK_SIZE_MARGIN)
+                table.add_new(actor_param_path(shot),
+                              chain_entry(table, shot_chain, shot_files[actor_param_path(shot)], shot_members))
+                for path, src_chain in shot_attack.items():
+                    if path in shot_files:
+                        held = {p: (shot_members.get(p) or shared.get(p)) for p in src_chain}
+                        table.add_new(path, chain_entry(table, src_chain, shot_files[path], held))
+                out.append({"actor": shot, "from": shot_source, "copy_of": name, "shot": True, "pack": shot_rel,
+                            "pack_bytes": len(shot_pack), "members": sorted(shot_files)})
+                log(f"{shot}: the shot of {name} ({shot_source}"
+                    f"{', its attack on ' + enemy_forms.FORM_ATTACK_LAYER if shot_attack else ', its own sensors kept'}"
+                    f"), {len(shot_pack)} bytes -> {shot_rel}")
         log(f"{name}: from {source}, {len(files)} files, {len(pack)} bytes -> {dst_rel} ({kept_ai} AI files of its action layer kept;"
             f" {enemy_forms.check_form_attack(files, name, actor_param_path, ref_to_member, shared)} attack sensors on"
             f" {enemy_forms.FORM_ATTACK_LAYER}, collection {enemy_forms.FORM_ATTACK_COLLECTION.split('/')[-1].split('.')[0]})")
@@ -3258,6 +3298,10 @@ def write_enemy_forms(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, 
             table.add_new(strip_zs(copy_rel), ((len(copy_pack) + 0x1F) & ~0x1F) + PACK_SIZE_MARGIN)
             table.add_new(actor_param_path(copy),
                           chain_entry(table, ap_chain, copy_files[actor_param_path(copy)], members))
+            if enemy_forms.shooter_path(copy) in copy_files:  # (R3: the copy's own ShooterParam, its shot's copy)
+                table.add_new(enemy_forms.shooter_path(copy),
+                              chain_entry(table, [ref_to_member(flatten_actor_param(members, source).get("ShooterRef"))],
+                                          copy_files[enemy_forms.shooter_path(copy)], members))
             out.append({"actor": copy, "from": source, "copy_of": name, "pack": copy_rel,
                         "pack_bytes": len(copy_pack), "members": sorted(copy_files)})
             log(f"{copy}: the others' copy of {name}, {len(copy_pack)} bytes -> {copy_rel}")
