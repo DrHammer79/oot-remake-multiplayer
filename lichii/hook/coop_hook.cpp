@@ -1529,7 +1529,9 @@ public:
         }
 #ifdef COOP_HOOKSHOT
         // The title's menu up: a guest's load through it is a save load (player report #96, docs/flags.md "Saves").
-        session_->set_title_up(CoopSave::TitleUp());
+        // fix-stuck-load-title-subscreen-0144: a page of the title (Options) is the title too: its own scene's Link
+        // is never sampled for the others nor taken as play (CoopSave::OnTitle).
+        session_->set_title_up(CoopSave::OnTitle());
         // Patch 0024: every save the game loads, from its own load nodes (docs/flags.md, "A load window").
         session_->set_native_save_loads(CoopSave::NativeSaveLoads());
         // design-rogue-core P1d: a Trial of Courage run keeps flags local, from before the trip to the title until
@@ -1923,7 +1925,7 @@ public:
             break;
         case CoopStuckLoad::WindowLine::warn: {
 #ifdef COOP_HOOKSHOT
-            const bool title = CoopSave::TitleUp();
+            const bool title = CoopSave::OnTitle();   // (a page of the title, Options, too)
 #else
             const bool title = false;
 #endif
@@ -2606,7 +2608,7 @@ public:
             // play, no event, no menu (the world-running pause is a menu too), no swap strip), then the native step
             // shows it on the game's banner once (coop_hookshot.cpp NativeStep, coop_form_unlock_notice.h).
             for (const auto& line : CoopFormUnlockNotice::Frame(
-                     CoopEnemyFormsUnlock::TakeNewlyEarned(), CoopSave::TitleUp(),
+                     CoopEnemyFormsUnlock::TakeNewlyEarned(), CoopSave::OnTitle(),
                      view.game && reading && !reading->event_running.value_or(false) &&
                          !reading->in_menu.value_or(false) && !CoopEnemyFormsGame::StripOpen(),
                      reading && reading->age ? std::optional<bool>(*reading->age == coop::protocol::Age::adult)
@@ -2838,7 +2840,7 @@ public:
         // (Navi) New Game+ (coop_ngplus.h): Ganon's death unlocks it; with a level on, the kept hearts.
         if (memory) {
             CoopNgPlus::Frame(*memory, reading.has_value(), !report.connected || report.hosting,  // host or alone
-                              CoopSave::TitleUp());
+                              CoopSave::OnTitle());
         }
         for (auto& line : CoopNgPlus::TakeLines()) {
             chat_.Add(std::move(line), true);
@@ -4245,7 +4247,7 @@ private:
         in.host_own = session_ != nullptr && CoopGoldMode::HostsOwn();
         if (in.host_own) in.host_id = CoopGoldMode::RaceId();
         if (const auto dir = CoopGoldMode::RaceDir(); !dir.empty()) in.records = dir / "own-values";
-        in.in_game = !CoopSave::TitleUp();
+        in.in_game = !CoopSave::OnTitle();   // (a page of the title, Options, is no game played)
         in.formed = CoopEnemyFormsGame::OurFormOn();
         in.race_mode = CoopRaceMode::InForce();
         in.now_ms = static_cast<std::int64_t>(SteadyMs());
@@ -5510,7 +5512,7 @@ void LocalFrameOff(Core::System& system, bool writes) {
     if (writes) {
         CoopLocalGame::Frame(facts);
         // (Navi) New Game+ alone (coop_ngplus.h): no chat box here, the log and the Settings page say it.
-        CoopNgPlus::Frame(memory, facts.position.has_value(), true, CoopSave::TitleUp());
+        CoopNgPlus::Frame(memory, facts.position.has_value(), true, CoopSave::OnTitle());
         for (const auto& line : CoopNgPlus::TakeLines()) {
             LOG_INFO(Core, "coop: {}", line);
         }
@@ -5705,7 +5707,7 @@ void CharAgesFrame(EmulatorMemory& memory, std::optional<std::int32_t> pick,
     const CharPageState page = CharPageNow(flags);
     in.page_open = page.page_open;
     in.swap_busy = page.swap_busy;
-    in.title = CoopSave::TitleUp();
+    in.title = CoopSave::OnTitle();   // (a page of the title too: the age read there is a stale save's)
     CoopCharAges::Step step;
     CoopCharAges::Stored stored;
     static bool published = false;
@@ -5954,8 +5956,9 @@ void StuckLoadFrame(Core::System& system) {
     EmulatorMemory memory(system.ApplicationMemory(), base);
     CoopStuckLoad::Sample sample;
     sample.title_up = CoopSave::TitleUp();
+    sample.title_screen = CoopSave::TitleScreen();   // (a page of the title, Options: still the title)
     sample.loading = coop::host::GameFlags(memory).get_bool(loading_hash).value_or(false);
-    if (!sample.title_up && !sample.loading) {
+    if (!sample.title_up && !sample.title_screen && !sample.loading) {   // (the title's own scene has a Link)
         if (const auto reading = coop::host::PlayerReader(memory).read()) {
             sample.link = true;
             if (reading->scene) st.map = *reading->scene;
@@ -5990,6 +5993,10 @@ void StuckLoadFrame(Core::System& system) {
         about.session_live = CoopSave::SessionLive();
         about.opening = st.watch.Opening();
         about.free_mb = CoopHostMenu::CommitFreeMb();
+        about.title = CoopSave::TitleUp()       ? CoopStuckLoad::TitleState::up
+                      : CoopSave::TitleScreen() ? CoopStuckLoad::TitleState::page
+                                                : CoopStuckLoad::TitleState::gone;
+        about.title_focus = CoopSave::TitleFocus();
         const std::string what = CoopStuckLoad::AboutText(about);
         const bool kept = st.record.Write(CoopFiles::BugReports(), CoopProblemAsk::StuckName(now_s),
                                           line + "\n" + what + "\n");
