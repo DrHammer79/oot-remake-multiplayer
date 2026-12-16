@@ -46,10 +46,15 @@ inline constexpr std::uint64_t kHitterUs = 4'000'000;
 bool Steered(std::string_view actor);
 // The bosses steered so far (one added per phase 3 commit, each a clean N4 row).
 inline constexpr std::string_view kSteeredBosses[] = {
-    "Enemy_DungeonBoss_Dodongo",  // phase 3; N4 clean: QueryPerceptionFilterConditionIsPlayerInteracted is his bomb pick, not his target; his roll corner stays slot 1
-    "Enemy_DungeonBoss_Barinade",  // phase 3; N4 clean (no Player-only node); her parts with own owners keep their own targets
-    "Enemy_DungeonBoss_Volvagia",  // phase 3; N4 clean (event only)
-    "Enemy_DungeonBoss_Ganon",  // phase 3; N4 clean (none by name); the second half is a part and reads his row
+    // Phase 3. N4 clean: QueryPerceptionFilterConditionIsPlayerInteracted is his bomb pick, not his target; his
+    // roll corner stays in slot 1.
+    "Enemy_DungeonBoss_Dodongo",
+    "Enemy_DungeonBoss_Barinade",  // N4 clean; her parts with owners of their own keep their own targets
+    "Enemy_DungeonBoss_Volvagia",  // N4 clean (event only)
+    // N4 clean (none by name). His second half is a plain part of his group (the server reads his row) but fights
+    // as its own body with its own Target slot: steered where this game's walk names it (guess, logged).
+    "Enemy_DungeonBoss_Ganon",
+    "Enemy_DungeonBoss_Ganon_SecondHalfBattle",
     "Enemy_DungeonBoss_Gohma",  // phase 1; N4 clean (only her event's OneShotSetOwnAsInstrumentPlayer)
 };
 

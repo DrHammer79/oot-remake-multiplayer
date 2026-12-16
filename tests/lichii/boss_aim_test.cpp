@@ -16,10 +16,18 @@ constexpr std::uint64_t kBoss = 0x1000;
 Candidate At(std::uint8_t player, float x, bool ok = true) { return Candidate{player, {x, 0.0f, 0.0f}, ok}; }
 }  // namespace
 
-TEST_CASE("boss aim: Gohma is steered, the others not yet") {
+TEST_CASE("boss aim: the bosses with a clean N4 row are steered, the others not") {
     CHECK(CoopBossAim::Steered("Enemy_DungeonBoss_Gohma"));
-    CHECK_FALSE(CoopBossAim::Steered("Enemy_DungeonBoss_Dodongo"));
-    CHECK_FALSE(CoopBossAim::Steered("Enemy_DungeonBoss_PhantomGanon"));
+    CHECK(CoopBossAim::Steered("Enemy_DungeonBoss_Dodongo"));  // phase 3: the clean N4 rows
+    CHECK(CoopBossAim::Steered("Enemy_DungeonBoss_Barinade"));
+    CHECK(CoopBossAim::Steered("Enemy_DungeonBoss_Volvagia"));
+    CHECK(CoopBossAim::Steered("Enemy_DungeonBoss_Ganon"));
+    CHECK(CoopBossAim::Steered("Enemy_DungeonBoss_Ganon_SecondHalfBattle"));
+    // Open N4 rows: they keep turns.
+    for (const char* open : {"Enemy_DungeonBoss_PhantomGanon", "Enemy_DungeonBoss_Morpha", "Enemy_DungeonBoss_BongoBongo",
+                             "Enemy_DungeonBoss_Twinrova", "Enemy_DungeonBoss_Ganondorf", "Enemy_MiddleBoss_DeadHand"}) {
+        CHECK_FALSE(CoopBossAim::Steered(open));
+    }
 }
 
 TEST_CASE("boss aim: the nearest, kept until another is 2 m nearer") {
