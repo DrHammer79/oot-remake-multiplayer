@@ -1249,7 +1249,8 @@ jobs:
             cp "$p" "$v3/data/longshot/patches/"
           done
           echo "V3=$v3" >> "$GITHUB_ENV"
-          bash "$v3/scripts/build.sh" --renderer-only "$RUNNER_TEMP/vk" --jobs 4
+          # KIT is the v4 kit (set above): the v3 scripts must find their own data/ (lib.sh takes KIT first)
+          KIT="$v3" bash "$v3/scripts/build.sh" --renderer-only "$RUNNER_TEMP/vk" --jobs 4
       # (the renderer build compiles no host file: our patches' host/*.c and host/posix/*.c, syntax only, with
       # Longshot's Linux clang and build.py's flags; the windows job does the same for Windows)
       - name: Our patches' Linux host code compiles (Longshot's clang, syntax only)
