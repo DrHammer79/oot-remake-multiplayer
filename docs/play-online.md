@@ -24,7 +24,7 @@ No router settings, no VPN, no server of ours.
 
 What Host.bat does for this, by itself:
 
-- It makes a **new random join password** each time it starts (20 letters, 100 random bits) and puts it in the invite code, so nobody has to type it. If you set your own `server_password` in `coop-options.ini`, that one is used instead (an empty `server_password =` line is the same as none: a new random one). **Every session has a join password**: the server does not start without one. Hosting from the game, you can change it while you host: the pause menu, System, Multiplayer, Hosting, **Join password**, **Change join password** (the list on the right turns into typing keys: Letter, Delete, OK, Cancel; the PC keyboard types too). Players who join after that need the new one; players already in stay in (one who drops gets back in on its own, with the password it joined with), and the invite code is made again with it: copy the new one from the Hosting page.
+- It makes a **new random join password** each time it starts (20 letters, 100 random bits) and puts it in the invite code, so nobody has to type it. If you set your own `server_password` in `coop-options.ini` (at least 6 characters, from 0.14.4: a shorter one falls to guessing; the server, Host.bat and the game's Host refuse it, while joining an older host's shorter one still works), that one is used instead (an empty `server_password =` line is the same as none: a new random one). **Every session has a join password**: the server does not start without one. Hosting from the game, you can change it while you host: the pause menu, System, Multiplayer, Hosting, **Join password**, **Change join password** (the list on the right turns into typing keys: Letter, Delete, OK, Cancel; the PC keyboard types too). Players who join after that need the new one; players already in stay in (one who drops gets back in on its own, with the password it joined with), and the invite code is made again with it: copy the new one from the Hosting page.
 - With the join password the **game traffic is encrypted** (X25519 and XChaCha20-Poly1305, from the password and the join messages; the password itself is never sent). Someone on the path (a shared Wi-Fi, a VPN, a relay) can neither read nor change it. The co-op panel's first line ends in `, encrypted`. Every session is encrypted: there is no plain mode, and a game does not join a server that does not encrypt.
 - It asks your router to **forward the game's UDP port** (UPnP) while the server runs; see [Let the router forward the port](#let-the-router-forward-the-port-upnp). Many routers have UPnP off; the invite code then still works for most friends through the answer code.
 - It asks a free public **STUN server** (Google's `stun.l.google.com`, then Cloudflare's `stun.cloudflare.com`) which internet address and port your router gives the game's port. That address goes into the invite code.
@@ -101,8 +101,15 @@ either side of it (your own controls' buttons or keys), and on the title's Join 
   bit); a listing without the mark is treated as private, so an older host's wrong-password count is never touched.
 - **You stay in charge.** Kick, ban and mute (voice and chat) are in the Lobby tab. A ban follows the player's key,
   not their name, and is **kept**: `coop-bans.txt` beside `coop.ini` lists the banned keys, and they stay out of every
-  game you host (delete a line to let one back in). **Ask me before letting players in** (`approve_joins = on`) and the
-  most players (Players) work as in a private game. The server limits each player's message rate.
+  game you host (delete a line to let one back in). The most players (Players) work as in a private game. The server
+  limits each player's message rate.
+- **Each new player waits for your answer.** A public game asks you about every new player (**Approve joins**, on by
+  default for public games: Host a game, the title's Host page, or `public_approve_joins = off` in `coop-options.ini` to
+  let them in at once; Host.bat passes `--open-joins` then). Its password is public, so without this a stranger would be
+  in with no step of yours. The banner and the Lobby tab's **Let in** page show who asks; `/allow` and `/deny` answer. A
+  player you let in once, a rejoin after a dropped connection and your own game are never asked about. The official
+  public game (`--dedicated`, no host to answer) lets players in at once. A guest's game adds one split-screen player at
+  most (`SessionConfig::max_guest_seats`), so a stranger cannot fill the room; your own game adds as many as it holds.
 - **Guests cannot touch your files.** No player writes a file on your PC or runs a command there, and every message is
   size- and bounds-checked before it is read (`tests/protocol/codec_test.cpp`, `tests/protocol/fuzz_test.cpp`). What
   players *can* change is the shared progress co-op shares (flags, items, opened chests), as in any co-op game, and that

@@ -279,7 +279,7 @@ int main(int argc, char** argv) {
   }
   if (!line->password_env.empty()) {
     line->password = environment(line->password_env);
-    if (const char* why = password_problem(line->password)) {
+    if (const char* why = host_password_problem(line->password)) {
       std::fprintf(stderr, "coop_server: the join password in %s is %s\n",
                    line->password_env.c_str(), why);
       return 2;
@@ -386,6 +386,7 @@ int main(int argc, char** argv) {
     config.relay_room = line->relay_room;
     config.relay_list = line->relay_list;
     config.public_game = line->public_game;
+    config.public_open_joins = line->open_joins;
     if (!line->official_key_file.empty()) {
       std::string why;
       config.official_key = read_official_key(line->official_key_file, why);

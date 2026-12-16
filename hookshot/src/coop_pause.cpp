@@ -974,7 +974,9 @@ bool Host(const CoopTitleMenu::Options& o, bool test) {
     h.difficulty_enemies = lobby.custom.count_pct;
     h.difficulty_boss_life = lobby.custom.boss_hp_pct;
     h.difficulty_boss_damage = lobby.custom.boss_damage_pct;
-    h.approve_joins = o.approve_joins ? 1 : 0;
+    // (a public game: its own Approve joins, on unless turned off, as its password is public; open_joins says off)
+    h.approve_joins = (o.public_game ? o.public_approve_joins : o.approve_joins) ? 1 : 0;
+    h.open_joins = o.public_game && !o.public_approve_joins ? 1 : 0;
     h.same_network_open = o.same_network_open ? 1 : 0;   // (on, the default: this network's players need no password)
     h.max_players = static_cast<std::uint8_t>(o.max_players);
     // coop-options.ini's relay lines, as Host.bat uses them (issue 261: a room name friends type in Join a game).

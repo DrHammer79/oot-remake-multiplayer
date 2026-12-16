@@ -1357,7 +1357,70 @@ TEST_CASE("public game: listed with the public bit, relay only, a guest joins wi
   REQUIRE(right.connected);
   CHECK(join_with(right, coop::protocol::public_join_password("forest-4821"), [&] { pump(); right.pump(); },
                   [&] { return host.session()->player_count() == 1; }));
+  // (fix-public-join-guard-0144) A stranger with the room's public password is held for the host's answer: the first
+  // player in (the host) asks about them and they are no player until it says yes.
+  Guest stranger;
+  stranger.connect(host.port());
+  for (int i = 0; i < 200 && !stranger.connected; ++i) {
+    pump();
+    stranger.pump();
+  }
+  REQUIRE(stranger.connected);
+  CHECK_FALSE(join_with(stranger, coop::protocol::public_join_password("forest-4821"),
+                        [&] { pump(); stranger.pump(); right.pump(); },
+                        [&] { return host.session()->player_count() == 2; }));
   host.stop();
+}
+
+TEST_CASE("same network open: closed when the game is also open online (a relay), kept for this network alone") {
+  EnetLife enet;
+  RelayServer relay_server(0, 0x7F000001u, RelayConfig{});
+  REQUIRE(relay_server.start());
+  for (int online = 0; online < 2; ++online) {
+    std::vector<std::string> said;
+    HostServiceConfig c;
+    c.port = 0;
+    c.bind = 0x7F000001u;
+    c.helper_bind = 0x7F000001u;
+    c.session.join_password = "friends-only";
+    c.session.same_network_open = true;
+    if (online) c.relay_via = "127.0.0.1:" + std::to_string(relay_server.port());
+    c.log = [&](const std::string& line) { said.push_back(line); };
+    HostService host(c);
+    std::string error;
+    REQUIRE(host.start(error));
+    const auto has = [&](const std::string& start) {
+      return std::any_of(said.begin(), said.end(), [&](const std::string& l) { return l.rfind(start, 0) == 0; });
+    };
+    CHECK(has("players from a private address (this network) join without the join password") == !online);
+    CHECK(has("players on this network need the join password too") == (online == 1));
+    host.stop();
+  }
+}
+
+TEST_CASE("public game: new joiners wait for the host by default, open joins and a dedicated server let them in") {
+  EnetLife enet;
+  RelayServer relay_server(0, 0x7F000001u, RelayConfig{});
+  REQUIRE(relay_server.start());
+  for (int kind = 0; kind < 3; ++kind) {   // 0 the default, 1 public_open_joins, 2 dedicated
+    std::vector<std::string> said;
+    HostServiceConfig c;
+    c.port = 0;
+    c.public_game = true;
+    c.relay_via = "127.0.0.1:" + std::to_string(relay_server.port());
+    c.relay_room = "lake-1234";
+    c.helper_bind = 0x7F000001u;
+    c.public_open_joins = kind == 1;
+    c.session.dedicated = kind == 2;
+    c.log = [&](const std::string& line) { said.push_back(line); };
+    HostService host(c);
+    std::string error;
+    REQUIRE(host.start(error));
+    const bool asks = std::find(said.begin(), said.end(),
+                                "each new player waits until the host lets them in (/allow or /deny)") != said.end();
+    CHECK(asks == (kind == 0));
+    host.stop();
+  }
 }
 
 // (a named namespace with using-declarations, as room_list_tests: the using-directive for coop::protocol in an

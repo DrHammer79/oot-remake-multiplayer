@@ -272,6 +272,31 @@ TEST_CASE("command line: --approve-joins, off by default (docs/protocol.md, Host
   CHECK(std::string(usage()).find("--approve-joins") != std::string::npos);
 }
 
+TEST_CASE("command line: a host's --password has at least 6 characters, joins keep any (audit B4)") {
+  std::string error;
+  CHECK_FALSE(parse_command_line({"--password", "12345"}, error).has_value());
+  CHECK(error.find("shorter than 6 characters") != std::string::npos);
+  CHECK(parse_command_line({"--password", "123456"}, error).has_value());
+  CHECK(host_password_problem("1") != nullptr);
+  CHECK(host_password_problem("\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9") != nullptr);   // (5 characters, 10 bytes)
+  CHECK(host_password_problem("ABCDEFGHJKLMNPQRSTUV") == nullptr);                  // (a made one)
+  CHECK(password_problem("1") == nullptr);   // (a join to an older host's short password still goes)
+}
+
+TEST_CASE("command line: --open-joins only with --public and without --approve-joins (fix-public-join-guard-0144)") {
+  std::string error;
+  CHECK_FALSE(parse_command_line({}, error)->open_joins);
+  auto pub = parse_command_line({"--relay-via", "relay.example.net", "--relay-room", "forest-4821", "--public",
+                                 "--open-joins"}, error);
+  REQUIRE(pub.has_value());
+  CHECK(pub->open_joins);
+  CHECK_FALSE(parse_command_line({"--open-joins"}, error).has_value());
+  CHECK(error.find("--public") != std::string::npos);
+  CHECK_FALSE(parse_command_line({"--relay-via", "relay.example.net", "--relay-room", "forest-4821", "--public",
+                                  "--open-joins", "--approve-joins"}, error).has_value());
+  CHECK(std::string(usage()).find("--open-joins") != std::string::npos);
+}
+
 TEST_CASE("command line: --same-network-open, off by default (docs/protocol.md, Same network)") {
   std::string error;
   CHECK_FALSE(parse_command_line({}, error)->same_network_open);
