@@ -5212,11 +5212,16 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 // (The names stay IsAnnounced/IsLateEncounter's: a fortress cell's Enemy_MiddleBoss_GerudoThief is
                 // a late encounter; the server refuses renames and far announces.)
                 namespace guard = coop::protocol::spawn_guard;
+                // Only copies made from that player's announces (and ones held for it), not every placed object it
+                // owns (a host owns a whole room's pots and enemies).
                 std::size_t live = 0;
                 for (const auto& [key, d] : decided_) {
-                    if (d.removed || d.id.kind != proto::ObjectKind::placed) continue;
+                    if (d.removed || !d.announced || d.id == spawn->id) continue;
                     const auto owner = owners_.find(d.id);
                     if (owner != owners_.end() && owner->second.player == spawn->player_number) ++live;
+                }
+                for (const auto& [hid, h] : held_) {
+                    if (h.owner == spawn->player_number && hid != spawn->id) ++live;
                 }
                 if (live >= guard::kPlacedAnnounceLive + 8) {
                     std::uint64_t& noted = spawn_guard_noted_[spawn->player_number];
@@ -5289,6 +5294,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             if (by_slot) {
                 d.slot = spawn->state.slot;  // design-child-ids-0142 P1: bound to our own maker's actor there
             }
+            d.announced = !made;  // fix-spawn-grief-0144: its owner's announce cap counts it
             decided_.emplace(next_key_++, std::move(d));
             if (made) {
                 owners_[spawn->id] = {spawn->id.maker, 0};
