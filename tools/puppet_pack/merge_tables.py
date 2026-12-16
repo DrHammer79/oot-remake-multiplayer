@@ -3421,6 +3421,19 @@ def charsel_added_values(codec, own_raw, game_raw):
 CHARSEL_MEMO = "coop-charsel-memo.txt"
 CHARSEL_MEMO_HEAD = "coop-charsel-memo 1"
 CHARSEL_MEMO_KEEP = 8   # (lines kept: the newest first)
+_charsel_memo_tool = None
+
+
+def charsel_memo_head():
+    """The memo's first line: CHARSEL_MEMO_HEAD and the FNV-1a 64 of this file, so a release that reads the lists
+    otherwise (saved_of, charsel_added_values) reads them again once instead of keeping an older one's answer."""
+    global _charsel_memo_tool
+    if _charsel_memo_tool is None:
+        try:
+            _charsel_memo_tool = fnv64(os.path.abspath(__file__))[0]
+        except OSError:
+            _charsel_memo_tool = "-"
+    return f"{CHARSEL_MEMO_HEAD} {_charsel_memo_tool}"
 
 
 def _charsel_memo_lines(root):
@@ -3429,7 +3442,7 @@ def _charsel_memo_lines(root):
     except (OSError, ValueError):
         return []
     lines = (text or "").split("\n")
-    return [line for line in lines[1:] if line.count("\t") == 2] if lines[0] == CHARSEL_MEMO_HEAD else []
+    return [line for line in lines[1:] if line.count("\t") == 2] if lines[0] == charsel_memo_head() else []
 
 
 def charsel_memo_get(root, key):
@@ -3456,7 +3469,7 @@ def charsel_memo_put(root, key, values):
     rest = [x for x in _charsel_memo_lines(root) if not x.startswith(f"{key[0]}\t{key[1]}\t")]
     try:
         write_atomic(os.path.join(root, CHARSEL_MEMO),
-                     ("\n".join([CHARSEL_MEMO_HEAD, line] + rest[:CHARSEL_MEMO_KEEP - 1]) + "\n").encode("utf-8"))
+                     ("\n".join([charsel_memo_head(), line] + rest[:CHARSEL_MEMO_KEEP - 1]) + "\n").encode("utf-8"))
     except OSError:
         pass
 
