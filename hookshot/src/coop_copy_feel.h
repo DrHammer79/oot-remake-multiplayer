@@ -35,11 +35,11 @@ struct Row {
     std::uint64_t x0;        // the function's own "nothing" answer (hos_coop_copy_feel.h): x0, and x1 when two_regs
     bool two_regs;
 };
-inline constexpr std::array<Row, kFeels> kRows{{
-    {HOS_COOP_WRAP_FEEL_RUMBLE, "rumble", true, 0, true},                   // x0:x1 0:0, rumble off (main+0xa448f8)
-    {HOS_COOP_WRAP_FEEL_SHAKE, "camera shake", true, 0xffffffffu, false},   // w0 -1, no shake (main+0x2b8d354)
-    {HOS_COOP_WRAP_FEEL_NOTICE, "HUD notice", true, 0, false},              // w0 0, nothing queued (main+0x4b427c)
-}};
+inline constexpr std::array<Row, kFeels> kRows{
+    Row{HOS_COOP_WRAP_FEEL_RUMBLE, "rumble", true, 0, true},                   // x0:x1 0:0, rumble off (main+0xa448f8)
+    Row{HOS_COOP_WRAP_FEEL_SHAKE, "camera shake", true, 0xffffffffu, false},   // w0 -1, no shake (main+0x2b8d354)
+    Row{HOS_COOP_WRAP_FEEL_NOTICE, "HUD notice", true, 0, false},              // w0 0, nothing queued (main+0x4b427c)
+};
 
 // The row of a wrap id; nullopt for any other id (a save setter's).
 std::optional<std::size_t> RowOf(std::uint32_t id);
