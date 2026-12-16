@@ -527,7 +527,7 @@ function New-KitFromDelta([string]$KitDir, [string]$Delta, [string]$From, [strin
     $have = @{}
     foreach ($f in @(Get-KitFiles $new)) {
         if (-not $list.Files.Contains($f)) { throw "it has a file its list does not name: $f" }
-        if ((Get-KitSha (Join-Path $new $f)) -ne $list.Files[$f]) { throw "its $f is not the one its list names" }
+        if ((Get-KitSha ([System.IO.Path]::Combine($new, $f))) -ne $list.Files[$f]) { throw "its $f is not the one its list names" }
         $have[$f.ToLowerInvariant()] = $true
     }
     $same = New-Object System.Collections.Generic.List[string]
@@ -535,10 +535,11 @@ function New-KitFromDelta([string]$KitDir, [string]$Delta, [string]$From, [strin
     foreach ($rel in @($list.Files.Keys)) {
         if ($have.ContainsKey($rel.ToLowerInvariant())) { continue }
         if (Test-KitPlayerPath $rel) { continue }   # (never installed: the player's own stays)
-        $mineFile = Join-Path $KitDir $rel
-        if (-not (Test-Path -LiteralPath $mineFile -PathType Leaf)) { throw "this kit has no $rel" }
+        # (.NET paths, no cmdlets: this loop runs for every unchanged file, a few hundred)
+        $mineFile = [System.IO.Path]::Combine($KitDir, $rel)
+        if (-not [System.IO.File]::Exists($mineFile)) { throw "this kit has no $rel" }
         if ((Get-KitSha $mineFile) -ne $list.Files[$rel]) { throw "this kit's $rel is not its $From file" }
-        Copy-KitPlain $mineFile (Join-Path $new $rel) $made
+        Copy-KitPlain $mineFile ([System.IO.Path]::Combine($new, $rel)) $made
         $same.Add($rel)
     }
     return @{ Kit = $new; Same = [string[]]$same.ToArray() }
@@ -554,19 +555,24 @@ function Get-KitDeltaKit([string]$KitDir, $Delta, [string]$From, [string]$To, [s
     $got = Get-KitSha $zip
     if ($got -ne $want) { throw "the download is damaged (SHA-256 $got, the release says $want)" }
     Write-Host "SHA-256 checked: $got"
-    if ((Test-KitSignature $KitDir $zip) -eq 'good') { Write-Host 'Signature checked: signed by this project''s release workflow.' }
-    $d = Join-Path $Work 'changed'
-    New-Item -ItemType Directory -Force -Path $d | Out-Null
-    $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
-    if (Test-Path -LiteralPath $tar) {
-        & $tar -x -f $zip -C $d
-        if ($LASTEXITCODE -ne 0) { throw "it does not unpack (tar $LASTEXITCODE)" }
-    } else {
-        Expand-Archive -LiteralPath $zip -DestinationPath $d
-    }
-    $k = Join-Path $Work 'changed-kit'
-    New-Item -ItemType Directory -Force -Path $k | Out-Null
-    return (New-KitFromDelta $KitDir $d $From $To $k)
+    # (the signature is checked beside the unpacking and the file checks; its answer is waited for before the kit is used)
+    $sig = Start-KitSignature $KitDir $zip
+    try {
+        $d = Join-Path $Work 'changed'
+        New-Item -ItemType Directory -Force -Path $d | Out-Null
+        $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+        if (Test-Path -LiteralPath $tar) {
+            & $tar -x -f $zip -C $d
+            if ($LASTEXITCODE -ne 0) { throw "it does not unpack (tar $LASTEXITCODE)" }
+        } else {
+            Expand-Archive -LiteralPath $zip -DestinationPath $d
+        }
+        $k = Join-Path $Work 'changed-kit'
+        New-Item -ItemType Directory -Force -Path $k | Out-Null
+        $made = New-KitFromDelta $KitDir $d $From $To $k
+    } catch { Stop-KitSignature $sig; throw }
+    if ((Wait-KitSignature $sig) -eq 'good') { Write-Host 'Signature checked: signed by this project''s release workflow.' }
+    return $made
 }
 
 # --- What belongs to the player ---------------------------------------------------------
@@ -768,24 +774,50 @@ function Get-KitVerifySignature([string]$KitDir) {
 # codes: 0 good, 1 does not check, 2 could not check. Returns 'good', 'none' (no verifier in
 # this kit, gh missing or not logged in, or verify_signature = no) or throws when it does not
 # check. A kit from before the verifier has none: the SHA-256 is then the only check.
-function Test-KitSignature([string]$KitDir, [string]$Zip) {
-    if ((Get-KitVerifySignature $KitDir) -eq 'no') { Write-Host 'Signature check skipped (verify_signature = no).'; return 'none' }
+function Test-KitSignature([string]$KitDir, [string]$Zip) { return (Wait-KitSignature (Start-KitSignature $KitDir $Zip)) }
+
+# The same check started beside the work that follows it (row speed-updates-0144: gh's attestation check takes 5 to 10 s
+# and the unpacking, the file checks and the changed-files kit need none of its answer): the verifier runs in its own
+# process from here, and Wait-KitSignature, called before anything in the kit is written, gives the answer as
+# Test-KitSignature does (prints the same lines, throws the same way). @{ Answer } when it is known at once (skipped, no
+# verifier), else @{ Proc; Out }.
+function Start-KitSignature([string]$KitDir, [string]$Zip) {
+    if ((Get-KitVerifySignature $KitDir) -eq 'no') { Write-Host 'Signature check skipped (verify_signature = no).'; return @{ Answer = 'none' } }
     $verifier = Join-Path (Get-KitHomeDir $KitDir) 'scripts\verify_kit.ps1'
-    if (-not (Test-Path -LiteralPath $verifier -PathType Leaf)) { return 'none' }
-    # gh that is not logged in fails every check: that is "could not check", not a bad file.
+    if (-not (Test-Path -LiteralPath $verifier -PathType Leaf)) { return @{ Answer = 'none' } }
+    # gh that is not logged in fails every check: that is "could not check", not a bad file (exit 3 below).
     $gh = Get-Command gh -ErrorAction SilentlyContinue
-    if (-not $env:OOT_COOP_VERIFY_NO_AUTH_CHECK -and $gh) {
-        & $gh.Source auth status *> $null
-        if ($LASTEXITCODE -ne 0) {
-            Write-Host "Signature not checked: the GitHub CLI is not logged in ('gh auth login'). The SHA-256 is checked."
-            return 'none'
-        }
-    }
+    $auth = [bool](-not $env:OOT_COOP_VERIFY_NO_AUTH_CHECK -and $gh)
     $ps = Join-Path $PSHOME 'powershell.exe'
     if (-not (Test-Path -LiteralPath $ps)) { $ps = 'powershell' }
-    $out = & $ps -NoProfile -ExecutionPolicy Bypass -File $verifier -Zip $Zip -Repo $Repo 2>&1 | ForEach-Object { "$_" }
-    $code = $LASTEXITCODE
+    $out = "$Zip.verify.txt"
+    $run = "$Zip.verify.ps1"
+    $q = { param($s) "'" + $s.Replace("'", "''") + "'" }
+    [System.IO.File]::WriteAllText($run, (
+        $(if ($auth) { "& $(& $q $gh.Source) auth status *> `$null; if (`$LASTEXITCODE -ne 0) { exit 3 }`r`n" } else { '' }) +
+        "& $(& $q $verifier) -Zip $(& $q $Zip) -Repo $(& $q $Repo)`r`nexit `$LASTEXITCODE`r`n"))
+    $p = Start-Process -FilePath $ps -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $run + '"')) -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError "$out.err"
+    [void]$p.Handle   # (Windows PowerShell 5.1: without the handle taken now, ExitCode stays empty after the wait)
+    return @{ Proc = $p; Out = $out }
+}
+
+# A Start-KitSignature not waited for (the update stopped before it needed the answer): its process ends.
+function Stop-KitSignature($Sig) {
+    if ($Sig -and $Sig.Proc) { try { if (-not $Sig.Proc.HasExited) { $Sig.Proc.Kill() } } catch { } }
+}
+
+# The answer of a Start-KitSignature: 'good', 'none' or throws (Test-KitSignature).
+function Wait-KitSignature($Sig) {
+    if (-not $Sig) { return 'none' }
+    if ($Sig.ContainsKey('Answer')) { return $Sig.Answer }
+    $Sig.Proc.WaitForExit()
+    $code = $Sig.Proc.ExitCode
+    $out = @(foreach ($f in $Sig.Out, "$($Sig.Out).err") { if (Test-Path -LiteralPath $f) { [System.IO.File]::ReadAllLines($f) } })
     if ($code -eq 0) { return 'good' }
+    if ($code -eq 3) {
+        Write-Host "Signature not checked: the GitHub CLI is not logged in ('gh auth login'). The SHA-256 is checked."
+        return 'none'
+    }
     if ($code -eq 1) {
         $last = @($out | Where-Object { $_ -match 'FAIL' } | Select-Object -Last 1)
         if ($last) { Write-Host $last[0] }
@@ -1021,11 +1053,13 @@ function Get-KitUnpackedRoot([string]$Dir) {
 function Copy-KitFile([string]$From, [string]$To) {
     for ($try = 1; ; $try++) {
         try {
-            Copy-Item -LiteralPath $From -Destination $To -Force -ErrorAction Stop
+            # File.Copy first (Copy-Item costs about 15 ms a file); Copy-Item -Force, which also writes over a read-only or
+            # hidden file, when it fails
+            try { [System.IO.File]::Copy($From, $To, $true) } catch { Copy-Item -LiteralPath $From -Destination $To -Force -ErrorAction Stop }
             # (VERSION.txt's write time is the kit's install time: problem-report.ps1 filter-10 reads no session last written
             # before it. Copy-Item keeps the unpacked file's own time, the pack time of the release, hours before the
             # install: a game of the old kit played in between was read as the new kit's. Stamped now. problem-report 0.14.2)
-            if ((Split-Path -Leaf $To) -imatch '^VERSION\.txt(\.new)?$') {
+            if ([System.IO.Path]::GetFileName($To) -imatch '^VERSION\.txt(\.new)?$') {
                 try { (Get-Item -LiteralPath $To -Force -ErrorAction Stop).LastWriteTimeUtc = [datetime]::UtcNow } catch { }
             }
             return
@@ -1118,7 +1152,7 @@ function Install-KitFiles([string]$NewKit, [string]$KitDir, [string]$Backup, [st
     $atHome = Get-KitHomeDir $KitDir
     $playerDir = { param([string]$Rel) if ($Layout -and (Test-Path -LiteralPath (Join-Path $KitDir $Rel))) { $KitDir } else { $atHome } }
     $left = @{}
-    foreach ($k in $Leave) { if (Test-Path -LiteralPath (Join-Path $KitDir $k) -PathType Leaf) { $left[$k.ToLowerInvariant()] = $true } }
+    foreach ($k in $Leave) { if ([System.IO.File]::Exists([System.IO.Path]::Combine($KitDir, $k))) { $left[$k.ToLowerInvariant()] = $true } }
     $newFiles = Get-KitInstallOrder @(Get-KitFiles $NewKit | Where-Object { -not (Test-KitPlayerPath $_) -and -not $left.ContainsKey($_.ToLowerInvariant()) })
     # Files of the old kit that the new one no longer has: only those the old kit's MANIFEST.txt lists (a kit before
     # this updater has none, so nothing is removed), and only plain files inside the kit. Going to a clean kit only a
@@ -1128,9 +1162,12 @@ function Install-KitFiles([string]$NewKit, [string]$KitDir, [string]$Backup, [st
     if (Test-Path -LiteralPath $manifest) {
         $keep = @{}
         foreach ($f in $newFiles) { $keep[$f.ToLowerInvariant()] = $true }
-        $gone = @([System.IO.File]::ReadAllLines($manifest) | ForEach-Object { $_.Trim() } | Where-Object {
-            $_ -and -not $_.StartsWith('#') -and (Test-KitRelativePath $_) -and -not (Test-KitPlayerPath $_) -and
-            -not $keep.ContainsKey($_.ToLowerInvariant()) -and -not $left.ContainsKey($_.ToLowerInvariant()) -and (Test-Path -LiteralPath (Join-Path $KitDir $_) -PathType Leaf)
+        # (a foreach and .NET paths, not a pipeline of cmdlets: a MANIFEST.txt has a few hundred lines)
+        $gone = @(foreach ($l in [System.IO.File]::ReadAllLines($manifest)) {
+            $l = $l.Trim()
+            if (-not $l -or $l.StartsWith('#') -or -not (Test-KitRelativePath $l) -or (Test-KitPlayerPath $l)) { continue }
+            if ($keep.ContainsKey($l.ToLowerInvariant()) -or $left.ContainsKey($l.ToLowerInvariant())) { continue }
+            if ([System.IO.File]::Exists([System.IO.Path]::Combine($KitDir, $l))) { $l }
         })
         # (Update.bat and Revert.bat last: an Update.bat exists at every step)
         $gone = @($gone | Where-Object { (Split-Path -Leaf $_) -notin 'Update.bat', 'Revert.bat' }) + @($gone | Where-Object { (Split-Path -Leaf $_) -in 'Update.bat', 'Revert.bat' })
@@ -1170,12 +1207,13 @@ function Install-KitFiles([string]$NewKit, [string]$KitDir, [string]$Backup, [st
             Move-Item -LiteralPath $shaders -Destination $shadersBackup -ErrorAction Stop
             $script:ShadersMoved = $true
         }
+        # (Copy-KitPlain and .NET paths: Test-Path, New-Item and Copy-Item cost about 15 ms a file each, and a whole-zip
+        # update backs up every file of the kit)
+        $madeB = @{}
         foreach ($rel in @($newFiles) + @($gone)) {
-            $dest = Join-Path $KitDir $rel
-            if (Test-Path -LiteralPath $dest -PathType Leaf) {
-                $b = Join-Path $Backup $rel
-                New-Item -ItemType Directory -Force -Path (Split-Path -Parent $b) | Out-Null
-                Copy-Item -LiteralPath $dest -Destination $b -Force
+            $dest = [System.IO.Path]::Combine($KitDir, $rel)
+            if ([System.IO.File]::Exists($dest)) {
+                Copy-KitPlain $dest ([System.IO.Path]::Combine($Backup, $rel)) $madeB
                 $saved.Add($rel)
             }
         }
@@ -1202,9 +1240,11 @@ function Install-KitFiles([string]$NewKit, [string]$KitDir, [string]$Backup, [st
             $created.Add($newRel)
         }
         # Folders the new kit has that this one lacks (empty user\ folders, logs\).
-        Get-ChildItem -LiteralPath $NewKit -Recurse -Directory -Force | ForEach-Object {
-            $d = Join-Path $KitDir $_.FullName.Substring($NewKit.Length + 1)
-            if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
+        $madeD = @{}
+        foreach ($nd in [System.IO.Directory]::GetDirectories($NewKit, '*', [System.IO.SearchOption]::AllDirectories)) {
+            $d = [System.IO.Path]::Combine($KitDir, $nd.Substring($NewKit.Length + 1))
+            if (-not [System.IO.File]::Exists($d)) { [void][System.IO.Directory]::CreateDirectory($d) }
+            $madeD[$d] = $true
         }
         # (1) home, (2) Tools\, (3) the top files; the old launchers kept before (3).
         $group = 0
@@ -1215,10 +1255,11 @@ function Install-KitFiles([string]$NewKit, [string]$KitDir, [string]$Backup, [st
                 $group++
                 if ($group -eq 2 -and $Layout) { Invoke-KitLogAside $KitDir { [void](Save-KitLayoutLaunchers $KitDir) }; Stop-KitForTest 'copies' }
             }
-            $dest = Join-Path $KitDir $rel
+            $dest = [System.IO.Path]::Combine($KitDir, $rel)
             if (-not $saved.Contains($rel)) { $created.Add($rel) }
-            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
-            if ($g -eq 2) { Copy-KitFileAside (Join-Path $NewKit $rel) $dest } else { Copy-KitFile (Join-Path $NewKit $rel) $dest }
+            $dd = [System.IO.Path]::GetDirectoryName($dest)
+            if (-not $madeD.ContainsKey($dd)) { [void][System.IO.Directory]::CreateDirectory($dd); $madeD[$dd] = $true }
+            if ($g -eq 2) { Copy-KitFileAside ([System.IO.Path]::Combine($NewKit, $rel)) $dest } else { Copy-KitFile ([System.IO.Path]::Combine($NewKit, $rel)) $dest }
         }
         while ($group -lt 2) {
             Stop-KitForTest $(if ($group -eq 0) { 'home' } else { 'tools' })
@@ -1330,7 +1371,7 @@ function Get-KitOwnFiles([string]$KitDir, [string[]]$Also) {
     foreach ($rel in $from) {
         if (-not $rel -or $rel.StartsWith('#') -or -not (Test-KitRelativePath $rel) -or (Test-KitPlayerPath $rel)) { continue }
         if ($seen.ContainsKey($rel.ToLowerInvariant())) { continue }
-        if (-not (Test-Path -LiteralPath (Join-Path $KitDir $rel) -PathType Leaf)) { continue }
+        if (-not [System.IO.File]::Exists([System.IO.Path]::Combine($KitDir, $rel))) { continue }
         $seen[$rel.ToLowerInvariant()] = $true
         $names.Add($rel)
     }
@@ -1888,6 +1929,8 @@ function Invoke-KitUpdate {
 
     $work = Join-Path ([System.IO.Path]::GetTempPath()) ('oot-coop-update-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
     New-Item -ItemType Directory -Force -Path $work | Out-Null
+    # (the seconds of the update in its log: row speed-updates-0144)
+    $clock = [System.Diagnostics.Stopwatch]::StartNew()
     try {
         $zip = Join-Path $work "oot-coop-$($newest.Tag).zip"
         $sum = "$zip.sha256"
@@ -1917,27 +1960,31 @@ function Invoke-KitUpdate {
             $got = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
             if ($got -ne $want) { throw "The download is damaged (SHA-256 $got, the release says $want). Nothing changed; try again." }
             Write-Host "SHA-256 checked: $got"
-            if ((Test-KitSignature $dir $zip) -eq 'good') { Write-Host 'Signature checked: signed by this project''s release workflow.' }
-
-            $unpacked = Join-Path $work 'kit'
-            New-Item -ItemType Directory -Force -Path $unpacked | Out-Null
-            $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
-            if (Test-Path -LiteralPath $tar) {
-                & $tar -x -f $zip -C $unpacked
-                if ($LASTEXITCODE -ne 0) { throw "Unpacking failed (tar $LASTEXITCODE). Nothing changed." }
-            } else {
-                Expand-Archive -LiteralPath $zip -DestinationPath $unpacked
-            }
-            $newKit = Get-KitUnpackedRoot $unpacked
-            if (-not (Test-KitFolder $newKit)) { throw 'The release zip holds no kit. Nothing changed.' }
-            $why = Test-KitNewKit $newKit
-            if ($why) { throw "The release zip is not a co-op kit ($why). Nothing changed." }
+            # (the signature is checked beside the unpacking; its answer is waited for before anything is installed)
+            $sig = Start-KitSignature $dir $zip
+            try {
+                $unpacked = Join-Path $work 'kit'
+                New-Item -ItemType Directory -Force -Path $unpacked | Out-Null
+                $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+                if (Test-Path -LiteralPath $tar) {
+                    & $tar -x -f $zip -C $unpacked
+                    if ($LASTEXITCODE -ne 0) { throw "Unpacking failed (tar $LASTEXITCODE). Nothing changed." }
+                } else {
+                    Expand-Archive -LiteralPath $zip -DestinationPath $unpacked
+                }
+                $newKit = Get-KitUnpackedRoot $unpacked
+                if (-not (Test-KitFolder $newKit)) { throw 'The release zip holds no kit. Nothing changed.' }
+                $why = Test-KitNewKit $newKit
+                if ($why) { throw "The release zip is not a co-op kit ($why). Nothing changed." }
+            } catch { Stop-KitSignature $sig; throw }
+            if ((Wait-KitSignature $sig) -eq 'good') { Write-Host 'Signature checked: signed by this project''s release workflow.' }
         }
 
         # The version kept for Revert: a stopped update may have written the new VERSION.txt already ($mine is then the new
         # one), so it is the one that update started from, as Invoke-KitSwitch names the backup.
         $keptVer = if ($unfinished) { Get-KitUnfinishedFrom $dir } else { '' }
         if (-not $keptVer) { $keptVer = $mine }
+        $tReady = $clock.Elapsed.TotalSeconds
         $r = Invoke-KitSwitch $dir $newKit $newest.Tag $mine $back $unfinished $same
         $n = $r.N; $backup = $r.Backup
         foreach ($l in @($r.Notes)) { if ($l) { Write-Host $l } }
@@ -1945,6 +1992,8 @@ function Invoke-KitUpdate {
         $hsOnly = [bool](Get-KitStartFile $dir)
         if ($n) { Write-Host "$(if ($back) { 'Went back' } else { 'Updated' }) to $($newest.Tag): $n files. The replaced files are in $backup (delete it once the new version works)." }
         else { Write-Host "Went back to $($newest.Tag): this folder has its $($newest.Tag) files again." }
+        $tAll = $clock.Elapsed.TotalSeconds
+        Write-Host ('Update time: {0:N1} s ({1}download and checks {2:N1} s, install {3:N1} s).' -f $tAll, $(if ($same.Count) { 'changed files, ' } else { '' }), $tReady, ($tAll - $tReady))
         if ($script:ShadersMoved) {
             Write-Host "The emulator changed, so its old shader cache was moved to $backup\$ShaderCache. The first minutes of play may stutter while a new one is built."
         } elseif ($unfinished -and -not (Test-Path -LiteralPath (Join-Path $dir $ShaderCache))) {
