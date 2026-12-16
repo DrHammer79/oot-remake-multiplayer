@@ -4104,17 +4104,17 @@ constexpr std::array<const char*, 13> kTwins{
 
 } // namespace
 
-TEST_CASE("rando twins: a gold twin is each game's own, never a shared world object") {
+TEST_CASE("rando twins: a gold twin is a world object, never a breakable the objects sync shares or deletes") {
     for (const char* name : kTwins) {
         CAPTURE(name);
         CHECK(CoopWorld::IsGoldTwin(name));
         CHECK_FALSE(CoopWorld::IsBreakable(name));
-        CHECK_FALSE(CoopWorld::IsWorldObject(name));
-        CHECK_FALSE(CoopObjects::IsShared(name));
+        CHECK(CoopWorld::IsWorldObject(name));  // the walk feeds it to WorldSync
+        CHECK_FALSE(CoopObjects::IsShared(name));  // no copy, no kills-late delete
         CHECK_FALSE(CoopWorld::IsMovable(name));
         CHECK_FALSE(CoopWorld::IsFaller(name));
         CHECK_FALSE(CoopWorld::IsRoller(name));
-        CHECK_FALSE(CoopWorld::IsGrassActor(name));
+        CHECK_FALSE(CoopWorld::IsGrassActor(name));  // never the grass delete
         CHECK_FALSE(CoopWorld::IsShifter(name));
         CHECK_FALSE(CoopWorld::IsLyingKey(name));
     }
@@ -4129,40 +4129,112 @@ TEST_CASE("rando twins: a gold twin is each game's own, never a shared world obj
     CHECK(CoopObjects::IsShared("Obj_LiftRock_A_01"));
 }
 
-TEST_CASE("rando twins: a replayed break never deletes a gold twin, a plain pot beside it still goes") {
+namespace {
+
+bool LifeZeroTo(const WorldSync::Out& out, std::uint64_t address) {
+    return std::any_of(out.lives.begin(), out.lives.end(),
+                       [address](const auto& l) { return l.address == address && l.life == 0; });
+}
+
+} // namespace
+
+TEST_CASE("rando twins: our gold twin broken here is sent once, as a pot's break") {
+    WorldSync w;
+    Walk(w, 1000 * kMs, {Thing(0x200, 0x484, 1, "Obj_Pot_A_01_Gold")});
+    Walk(w, 2000 * kMs, {Thing(0x200, 0x484, 1, "Obj_Pot_A_01_Gold")});
+    std::size_t sent = 0;
+    for (std::uint64_t t = 2100; t < 9000; t += 100) {
+        const auto out = Walk(w, t * kMs, t < 2500 ? std::vector<Seen>{Thing(0x200, 0x484, 0, "Obj_Pot_A_01_Gold")}
+                                                   : std::vector<Seen>{});
+        for (const auto& b : Sent<proto::WorldBreak>(out)) {
+            CHECK(b.hash == 0x484);
+            CHECK(b.flags == 0);  // not kept: forgotten with the scene, as a pot's
+            ++sent;
+        }
+        CHECK(out.lives.empty());  // the copy that broke here is the game's doing
+    }
+    CHECK(sent == 1);
+    CHECK(w.Broken(0x484));
+    CHECK_FALSE(Removed(w, 0x200));
+}
+
+TEST_CASE("rando twins: another game's break is made by life 0 here, again while it stands, never a delete") {
+    WorldSync w;
+    Walk(w, 1000 * kMs, {Thing(0x200, 0x484, 1, "Obj_Pot_A_01_Gold")});
+    Walk(w, 5000 * kMs, {Thing(0x200, 0x484, 1, "Obj_Pot_A_01_Gold")});
+    w.Receive(BreakOf(0x484));
+    const auto first = Walk(w, 5100 * kMs, {Thing(0x200, 0x484, 1, "Obj_Pot_A_01_Gold")});
+    CHECK(LifeZeroTo(first, 0x200));
+    CHECK(std::any_of(first.notes.begin(), first.notes.end(), [](const std::string& n) {
+        return n.find("broken by another player: life 0 (a gold twin") != std::string::npos;
+    }));
+    // It does not break (a twin that took no life 0): written again each second, kFallerTries in all, then one line.
+    int writes = 1;
+    bool gave_up = false;
+    for (std::uint64_t t = 5200; t < 30000; t += 100) {
+        const auto out = Walk(w, t * kMs, {Thing(0x200, 0x484, 1, "Obj_Pot_A_01_Gold")});
+        writes += LifeZeroTo(out, 0x200) ? 1 : 0;
+        for (const std::string& n : out.notes) {
+            if (n.find("did not break on life 0") != std::string::npos) {
+                CHECK_FALSE(gave_up);
+                gave_up = true;
+            }
+        }
+        CHECK_FALSE(Removed(w, 0x200));  // a delete would hide its item (row 484)
+    }
+    CHECK(writes == WorldSync::kFallerTries);
+    CHECK(gave_up);
+}
+
+TEST_CASE("rando twins: a twin first seen after the break (late joiner, rejoin, room loaded later) breaks by life 0") {
     WorldSync w;
     // The server replays the scene's breaks on entry, before this game has seen the respawned twin.
     w.Receive(BreakOf(0x484));
     w.Receive(BreakOf(0x485));
-    const std::vector<Seen> seen{Thing(0x200, 0x484, 1, "Obj_Pot_A_01_Gold"),
-                                 Thing(0x210, 0x485, 1, "Obj_Pot_A_01")};
-    bool said = false;
-    for (std::uint64_t t = 1000; t < 9000; t += 100) {
-        const auto out = Walk(w, t * kMs, seen);
-        for (const std::string& note : out.notes) {
-            CHECK(note.find("0000000000000484") == std::string::npos);  // no line at all of the twin
-            if (note.find("gold twins here") != std::string::npos) {
+    const std::vector<Seen> seen{Thing(0x200, 0x484, 1, "Obj_Pot_A_01_Gold"), Thing(0x210, 0x485, 1, "Obj_Pot_A_01")};
+    const auto out = Walk(w, 1000 * kMs, seen);
+    CHECK(LifeZeroTo(out, 0x200));  // the twin breaks itself: its item shows
+    CHECK_FALSE(LifeZeroTo(out, 0x210));
+    CHECK(std::any_of(out.notes.begin(), out.notes.end(), [](const std::string& n) {
+        return n.find("broken before we saw it: life 0") != std::string::npos;
+    }));
+    bool said = std::any_of(out.notes.begin(), out.notes.end(),
+                            [](const std::string& n) { return n.find("gold twins here") != std::string::npos; });
+    for (std::uint64_t t = 1100; t < 9000; t += 100) {
+        const auto later = Walk(w, t * kMs, seen);
+        for (const std::string& n : later.notes) {
+            if (n.find("gold twins here") != std::string::npos) {
                 CHECK_FALSE(said);  // once a scene
                 said = true;
             }
         }
-        const auto removes = w.Removes();
-        CHECK(std::find(removes.begin(), removes.end(), std::uint64_t{0x200}) == removes.end());
+        CHECK_FALSE(Removed(w, 0x200));
     }
     CHECK(said);
-    CHECK(w.Count() == 1);  // only the plain pot is tracked
-    const auto removes = w.Removes();
-    CHECK(std::find(removes.begin(), removes.end(), std::uint64_t{0x210}) != removes.end());  // no regression
+    CHECK(Removed(w, 0x210));  // the plain pot beside it is still deleted (no regression)
 }
 
-TEST_CASE("rando twins: our gold twin broken here sends nothing") {
+TEST_CASE("rando twins: our own twin that respawns while the scene is held is broken again, never 'back'") {
     WorldSync w;
-    Walk(w, 1000 * kMs, {Thing(0x200, 0x484, 1, "Obj_Pot_A_01_Gold")});
-    Walk(w, 2000 * kMs, {Thing(0x200, 0x484, 1, "Obj_Pot_A_01_Gold")});
-    for (std::uint64_t t = 2100; t < 9000; t += 100) {
-        const auto out = Walk(w, t * kMs, t < 2500 ? std::vector<Seen>{Thing(0x200, 0x484, 0, "Obj_Pot_A_01_Gold")}
-                                                   : std::vector<Seen>{});
-        CHECK(out.send.empty());
-    }
-    CHECK_FALSE(w.Broken(0x484));
+    Walk(w, 1000 * kMs, {Thing(0x200, 0x484, 1, "Obj_LiftRock_A_01_Gold")});
+    Walk(w, 1100 * kMs, {Thing(0x200, 0x484, 0, "Obj_LiftRock_A_01_Gold")});
+    Walk(w, 1200 * kMs, {});
+    Walk(w, 1300 * kMs, {});
+    // Its room loads again 8 s later: the game made the twin whole (no saved row).
+    const auto out = Walk(w, 9000 * kMs, {Thing(0x400, 0x484, 1, "Obj_LiftRock_A_01_Gold")});
+    CHECK(Sent<proto::WorldBreak>(out).empty());  // no "restored": the break stays for everyone
+    CHECK(w.Broken(0x484));
+    CHECK(LifeZeroTo(out, 0x400));
+    CHECK(std::any_of(out.notes.begin(), out.notes.end(), [](const std::string& n) {
+        return n.find("broken here before (it came back): life 0") != std::string::npos;
+    }));
+    // A plain pot that comes back is still "back" (the _Respawn pot test above).
+}
+
+TEST_CASE("rando twins: a carried gold twin is sent as a pot's carry") {
+    WorldSync w;
+    Walk(w, 1000 * kMs, {Thing(0x100, 0x11, 1, "Obj_Pot_A_01_Gold")});
+    Walk(w, 1100 * kMs, {Thing(0x100, 0x11, 1, "Obj_Pot_A_01_Gold", {1.5f, 2.0f, 3.0f})});
+    const auto out = Walk(w, 1200 * kMs, {Thing(0x100, 0x11, 1, "Obj_Pot_A_01_Gold", {2.0f, 2.0f, 3.0f})});
+    CHECK_FALSE(Sent<proto::WorldMove>(out).empty());
 }
