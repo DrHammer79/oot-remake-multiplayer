@@ -626,6 +626,19 @@ bool EnemyBrainSwitch(std::string_view value) {
     return CoopCoreSwitches::OnUnlessOff(value);   // on by default since defaults-sweep-0121 (OWNER 2026-11-29)
 }
 
+// design-enemy-status-looks P1: a status to send at once: begun, ended, another kind, or a refresh (left_ms grew by
+// more than 100 ms). As CoopStatus::StatusChanged (coop_status.h, unit tested there), kept here so this file stays
+// free of the game-side headers.
+static bool StatusChanged(const std::optional<proto::StatusLook>& now, const std::optional<proto::StatusLook>& sent) {
+    if (now.has_value() != sent.has_value()) return true;
+    if (!now) return false;
+    if (now->kind != sent->kind) return true;
+    if (now->left_ms == proto::kStatusNoTimer || sent->left_ms == proto::kStatusNoTimer) {
+        return now->left_ms != sent->left_ms;
+    }
+    return now->left_ms > sent->left_ms + 100;
+}
+
 // Row 344: a look to send at once: one begun or ended, or a value 0.05 or more from the one sent (a stun's fade
 // goes out in steps; the samples sent anyway carry the rest).
 static bool LookChanged(const std::optional<proto::ObjectLook>& now, const std::optional<proto::ObjectLook>& sent) {
@@ -2325,6 +2338,9 @@ proto::ObjectState Sync::StateOf(Object& o, std::uint64_t now_us) {
     if (o.look) {
         state.look = o.look;  // row 344: its model's stun look (an older build skips it)
     }
+    if (o.status) {
+        state.status = o.status;  // design-enemy-status-looks P1: its bad condition (component 34)
+    }
     if (o.brain) {
         state.brain = o.brain;  // row 149: its blackboard move state (every sample: the server's hand-over state)
     }
@@ -3032,6 +3048,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         o.part_orders = s.part_orders;  // S4
         o.shooter = s.shooter;
         o.look = s.look;  // row 344
+        o.status = s.status;  // design-enemy-status-looks P1
         o.brain = s.brain;
         if (s.brain) {
             o.brain_in.reset();  // row 149: our own values are sent from here on
@@ -3216,6 +3233,15 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                             o.blast_until = now_us + kBlastCreditUs;
                         }
                     }
+                    drop = 0;
+                }
+                // design-enemy-status-looks P1 (no double damage): a copy wearing a condition we started takes the
+                // condition's own ticks in our game (BurnContinuousDamage, FrozenDamage); its owner's game takes its
+                // own and sends them in its samples. A drop with no new hit record of ours (none this walk, none
+                // waiting for its fall) is such a tick: not sent; the owner's life comes back with the samples.
+                if (drop > 0 && o.status_worn && !s.own_hit && !our_hit &&
+                    !(o.record_seen && now_us - o.record_seen_at <= kHitPlaceKeepUs)) {
+                    status_ticks_ += static_cast<std::size_t>(drop);
                     drop = 0;
                 }
                 // Another game's, or nobody's yet (kept until the owner is
@@ -3485,6 +3511,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         o.part_orders = s->part_orders;  // S4
         o.shooter = s->shooter;
         o.look = s->look;  // row 344
+        o.status = s->status;  // design-enemy-status-looks P1
         o.brain = s->brain;
         if (s->brain) {
             o.brain_in.reset();  // row 149: our own values are sent from here on
@@ -4068,7 +4095,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                                  (o.part_orders && o.sent_part_orders_key != PartOrdersKey(*o.part_orders)) ||  // S4
                                  (o.shooter && o.sent_shooter_seq != o.shooter->seq) ||  // rows 222, 286: a new shot at once
                                  (o.shots && o.sent_shots_seq != o.shots->seq) ||  // PR #335: a new bullet awake at once
-                                 LookChanged(o.look, o.sent_look);  // row 344: a stun's start and end at once
+                                 LookChanged(o.look, o.sent_look) ||  // row 344: a stun's start and end at once
+                                 StatusChanged(o.status, o.sent_status);  // design-enemy-status-looks P1: the same
             if (!o.sent_once || changed || now_us - o.sent_at >= kStillEveryUs) {
                 proto::ObjectSample sample;
                 sample.id = o.id;
@@ -4090,6 +4118,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 o.sent_animation = animation;
                 o.sent_slots = std::move(slots);
                 o.sent_look = o.look;
+                o.sent_status = o.status;
                 if (o.bsa) {
                     o.sent_bsa_seq = o.bsa->seq;
                 }
@@ -5321,7 +5350,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                                            sample->state.velocity, sample->state.animation,
                                            sample->state.slots.value_or(
                                                std::vector<proto::SlotAnimation>{}),
-                                           sample->state.look});
+                                           sample->state.look, sample->state.status});
                     while (o->received.size() > kKeepSamples) {
                         o->received.pop_front();
                     }
@@ -6151,6 +6180,38 @@ void Sync::Looks(std::uint64_t now_us, std::vector<LookWant>& out) const {
             w.look = shown->look.value_or(proto::ObjectLook{});
         }
         out.push_back(w);
+    }
+}
+
+void Sync::Statuses(std::uint64_t now_us, std::vector<StatusWant>& out) const {
+    for (const auto& [address, o] : objects_) {
+        StatusWant w;
+        w.address = address;
+        w.name = o.name;
+        const auto owner = owners_.find(o.id);
+        const bool copy = owner != owners_.end() && owner->second.player != 0 && owner->second.player != self_;
+        if (copy) {
+            w.from = 2;  // stale until a fresh sample says
+            if (!o.received.empty() && now_us >= o.received.back().time &&
+                now_us - o.received.back().time <= kPoseStaleUs) {
+                // The sample shown now (as late as its pose, as Looks), so the ice breaks with its own break-out.
+                const std::uint64_t behind = BehindUs(owner->second.player);
+                const std::uint64_t t = now_us > behind ? now_us - behind : 0;
+                const Received* shown = &o.received.front();
+                for (const Received& r : o.received) {
+                    if (r.time <= t) shown = &r;
+                }
+                w.from = 0;
+                w.status = shown->status;
+            }
+        }
+        out.push_back(std::move(w));
+    }
+}
+
+void Sync::SetStatusWorn(const std::vector<std::uint64_t>& worn) {
+    for (auto& [address, o] : objects_) {
+        o.status_worn = std::find(worn.begin(), worn.end(), address) != worn.end();
     }
 }
 

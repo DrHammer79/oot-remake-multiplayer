@@ -527,6 +527,34 @@ Error encode_body(const Whisper& m, Writer& w) {
   return Error::none;
 }
 
+// design-enemy-status-looks P1/P2: components 34 (object) and 13 (player), StatusLook.
+Error check_status(const StatusLook& s) {
+  if (s.kind == status_kind::none || s.kind > status_kind::last) return Error::bad_value;
+  if (s.left_ms > kMaxStatusLeftMs && s.left_ms != kStatusNoTimer) return Error::bad_value;
+  return Error::none;
+}
+void write_status(Writer& w, const StatusLook& s) {
+  w.u8(s.kind);
+  w.u8(0);  // flags
+  w.u16(s.left_ms);
+}
+// A kind this build does not know, or none, is no status (the optional is reset); flags are ignored.
+Error read_status(Reader& c, std::optional<StatusLook>& out) {
+  StatusLook s;
+  std::uint8_t flags = 0;
+  COOP_READ(c.u8(s.kind));
+  COOP_READ(c.u8(flags));
+  COOP_READ(c.u16(s.left_ms));
+  if (s.left_ms > kMaxStatusLeftMs && s.left_ms != kStatusNoTimer) s.left_ms = kMaxStatusLeftMs;
+  if (s.kind == status_kind::none || s.kind > status_kind::last) {
+    out.reset();
+  } else {
+    out = s;
+  }
+  return Error::none;
+}
+
+
 Error encode_body(const PlayerSample& m, Writer& w) {
   if (!valid_player_or_self(m.player_number)) return Error::bad_value;
   if (m.position && !all_finite(*m.position)) return Error::bad_value;
@@ -552,6 +580,7 @@ Error encode_body(const PlayerSample& m, Writer& w) {
 
   // build-pvp-shield-block-p1: component 12 carries only its known bits.
   if (m.guard_state && (*m.guard_state & ~kGuardStateBits) != 0) return Error::bad_value;
+  if (m.status) COOP_TRY(check_status(*m.status));
 
   auto component = [&w](SampleComponent id, auto&& write) {
     w.u16(static_cast<std::uint16_t>(id));
@@ -599,6 +628,7 @@ Error encode_body(const PlayerSample& m, Writer& w) {
   }
   if (m.shield_state) component(SampleComponent::shield_state, [&] { w.u32(*m.shield_state); });
   if (m.guard_state) component(SampleComponent::guard_state, [&] { w.u8(*m.guard_state); });
+  if (m.status) component(SampleComponent::status, [&] { write_status(w, *m.status); });
   return Error::none;
 }
 
@@ -983,6 +1013,7 @@ Error check_object_state(const ObjectState& s) {
   }
   if (s.orders) COOP_TRY(check_orders(*s.orders));
   if (s.part_orders) COOP_TRY(check_part_orders(*s.part_orders));
+  if (s.status) COOP_TRY(check_status(*s.status));
   if (s.look) {
     const ObjectLook& l = *s.look;
     for (const float v : {l.stun, l.stun_shown, l.hurt[0], l.hurt[1], l.hurt[2], l.hurt[3], l.damage, l.damage_shown}) {
@@ -1181,6 +1212,7 @@ void write_object_state(const ObjectState& s, Writer& w) {
       }
     });
   }
+  if (s.status) component(ObjectComponent::status, [&] { write_status(w, *s.status); });  // design-enemy-status-looks P1
   if (s.look) {
     component(ObjectComponent::look, [&] {  // row 344: the stun pair; row 349: the hurt and damage looks when not 0
       const ObjectLook& l = *s.look;
@@ -1862,6 +1894,8 @@ Error decode_component(SampleComponent id, Reader& c, PlayerSample& m, bool& kno
       // refusal here (game or server) would drop that player's whole sample.
       *m.guard_state &= kGuardStateBits;
       return Error::none;
+    case SampleComponent::status:  // design-enemy-status-looks P2
+      return read_status(c, m.status);
   }
   known = false;
   return Error::none;
@@ -2242,6 +2276,8 @@ Error decode_component(ObjectComponent id, Reader& c, ObjectState& s, bool& know
       }
       return Error::none;
     }
+    case ObjectComponent::status:  // design-enemy-status-looks P1
+      return read_status(c, s.status);
     case ObjectComponent::look: {
       // Row 344: a u8 mask, one f32 for each bit set (lowest first). Row 349: bits 2-5 the hurt flash, 6-7 the
       // damage look (a row-344 build skipped them by their f32s).
