@@ -754,7 +754,7 @@ squadala_pack_make() {
     rc=$kit/data/pack-make.rc
     rm -f "$rc"
     { "$py" -I -B -u -X faulthandler "$tool/build.py" --romfs "$game" --mod-dir "$new" --title-rows --pause-tab --puppet-body=auto \
-            --puppet-liftable=auto --puppet-pvp=auto --enemy-forms --puppet-carry --voice-cache "$kit/data/voice-cache" \
+            --puppet-liftable=auto --puppet-pvp=auto --enemy-forms --puppet-carry --voice-cache "$kit/data/voice-cache" --parts-store "$kit/data/pack-parts" \
             </dev/null 9>&- 2>&1 && echo 0 >"$rc" || echo $? >"$rc"; } | tee "$kit/data/pack-make.log" | sed 's/^/    /'   # (the make's own exit code, not sed's)
     if [[ $(cat "$rc" 2>/dev/null) != 0 || ! -f $new/coop_puppet.json ]]; then
         local last code what
