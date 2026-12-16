@@ -4778,3 +4778,29 @@ TEST_CASE("lift player: a character copy's AS variables are not written while it
     CHECK_FALSE(hp::CopyTakesAsVars(false, false)); // a Link copy: never (its pose copy)
     CHECK_FALSE(hp::CopyTakesAsVars(false, true));
 }
+
+TEST_CASE("lift player: a character carrier's arms first, then the bind (fix-carry-npc-horizontal-0144-3)") {
+    namespace th = CoopLiftPlayer::third_hold;
+    namespace oh = CoopLiftPlayer::object_hold;
+    CHECK(th::CarrierArmsFirst(true));         // a Character Select carrier: no bones come, the AS is its only arms
+    CHECK_FALSE(th::CarrierArmsFirst(false));  // a Link carrier: as before (its player's poses come)
+    // wanted, not held, ready, a character, arms not ready, nothing bound: the bind waits
+    CHECK(th::ArmsWait(true, false, false, true, false, false));
+    CHECK_FALSE(th::ArmsWait(true, false, false, true, true, false));   // arms show + variables kept (or timed out)
+    CHECK_FALSE(th::ArmsWait(true, true, false, true, false, false));   // already held
+    CHECK_FALSE(th::ArmsWait(true, false, true, true, false, false));   // busy waits on its own (parked, settling)
+    CHECK_FALSE(th::ArmsWait(true, false, false, false, false, false)); // a Link carrier never waits
+    CHECK_FALSE(th::ArmsWait(false, false, false, true, false, false)); // no carry
+    CHECK_FALSE(th::ArmsWait(true, false, false, true, false, true));   // a bound cell goes on to its lift
+    // the wait ends: arms + variables, or kArmsFirstFrames (lifted anyway, said once)
+    CHECK(oh::ArmsReady(false, false, oh::kArmsFirstFrames));
+    // A wait keeps the ThirdHold from binding (no try spent), and it binds the frame the wait ends.
+    ThirdHold h;
+    CHECK(h.Frame(true, false, false, true) == ThirdHold::Do::nothing);
+    CHECK(h.Frame(true, false, false, false) == ThirdHold::Do::bind);
+    // The wiring (coop_puppet.cpp): the player hold waits on it, and CarrierPoseCall asks the arms while arming.
+    const std::string src = SourceOf("coop_puppet.cpp");
+    CHECK(src.find("slot.third_hold.Frame(want, held, other, busy || arms_wait)") != std::string::npos);
+    CHECK(src.find("(slot.third_carried != 0 && slot.third_arming)") != std::string::npos);
+    CHECK(src.find("th::CarrierArmsFirst(IsCharacterActor(slot.actor_name) ||") != std::string::npos);
+}

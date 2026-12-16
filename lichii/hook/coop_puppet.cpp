@@ -1095,6 +1095,9 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
             slot.object_last_held = false;
             slot.object_arming = false;  // row 501 F1
             slot.object_arming_frames = 0;
+            slot.third_arming = false;  // fix-carry-npc-horizontal-0144-3
+            slot.third_arming_frames = 0;
+            slot.third_arms_said = false;
             slot.object_arms_said = false;
             slot.carry_arms_shown = false;
             slot.carry_vars_kept = false;
@@ -5371,7 +5374,8 @@ std::optional<Call> Director::CarrierPoseCall(Slot& slot, const Target* target, 
     // as a held thing here: the same lift-up clip, and the same walk layer.
     // Row 501 F1: an object its Lifter is about to take (arming: ObjectHoldCall waits for the arms) counts as held
     // here, so the carry variables and 'CommonUpper' come BEFORE the game pins it to the hand.
-    const bool arming = slot.object_actor != 0 && slot.object_arming;
+    // fix-carry-npc-horizontal-0144-3: and a player a character carrier's Lifter is about to take (ThirdHoldCall).
+    const bool arming = (slot.object_actor != 0 && slot.object_arming) || (slot.third_carried != 0 && slot.third_arming);
     const bool holds_object = (slot.object_actor != 0 && slot.object_last_held) || arming ||
                               (slot.third_carried != 0 && slot.third_last_held);
     // carry-walk-fable-4 (owner cd044db67: "gliding while carrying persists"): slot 0 follows its player's sampled
@@ -6377,7 +6381,27 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
             g_our_carrier_wait.fetch_add(1, std::memory_order_relaxed);
         }
     }
-    const auto step = slot.third_hold.Frame(want, held, other, busy);
+    // fix-carry-npc-horizontal-0144-3 (third_hold::CarrierArmsFirst): a character carrier's arms first, then the bind
+    // (row 501 F1's gate, as ObjectHoldCall's): while ARMING, CarrierPoseCall writes the carry variables and asks
+    // 'CommonUpper' (third_arming counts as held there), and no lift try is spent until they show or time out.
+    const bool arms_first = th::CarrierArmsFirst(IsCharacterActor(slot.actor_name) ||
+                                                 CoopNativePlayer::IsNativeCharacter(slot.actor_name));
+    slot.third_arming = want && !held && !busy && arms_first;
+    slot.third_arming_frames = slot.third_arming ? slot.third_arming_frames + 1 : 0;
+    const bool third_arms_ready = CoopLiftPlayer::object_hold::ArmsReady(slot.carry_arms_shown, slot.carry_vars_kept,
+                                                                          slot.third_arming_frames);
+    if (slot.third_arming && third_arms_ready && !slot.third_arms_said) {
+        slot.third_arms_said = true;
+        const bool timed_out = !(slot.carry_arms_shown && slot.carry_vars_kept);
+        Say(who + " (a character) arms first for " + whom + ": " +
+            (timed_out ? "the carry arms " + std::string(slot.carry_arms_shown ? "show" : "do not show") +
+                             " and its carry variables are " + (slot.carry_vars_kept ? "kept" : "not kept") + " after " +
+                             std::to_string(CoopLiftPlayer::object_hold::kArmsFirstFrames) + " frames: lifted anyway"
+                       : "the carry arms show and its carry variables read back as its player's after " +
+                             std::to_string(slot.third_arming_frames) + " frame(s): lifted now (upright overhead)"));
+    }
+    const bool arms_wait = th::ArmsWait(want, held, busy, arms_first, third_arms_ready, slot.third_hold.Bound());
+    const auto step = slot.third_hold.Frame(want, held, other, busy || arms_wait);
     if (!want && !held && !slot.third_hold.Bound()) {
         if (slot.third_carried != 0) Say(who + "'s Lifter: " + whom + (self ? " no longer held" : "'s donor no longer held"));
         if (self) g_our_lifter_holds.store(false, std::memory_order_relaxed);
@@ -6386,6 +6410,9 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
         slot.third_carried = 0;
         slot.third_gate_said = false;
         slot.third_last_held = false;
+        slot.third_arming = false;
+        slot.third_arming_frames = 0;
+        slot.third_arms_said = false;  // said again next carry
     } else {
         slot.third_carried = carried;
     }
