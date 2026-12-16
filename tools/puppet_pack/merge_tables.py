@@ -346,7 +346,65 @@ def store_winners(root, order):
             if len(mods) > 1 and mods[-1] in _profile["store"]]
 
 
+# fix-rando-old-seed-merge-0144 (rows 1240, 1260, v0.14.3): two randomizer seeds on at one start (a preset changed:
+# the old preset's folder still on beside the new one; a seed put in by hand beside a built one). Both add the seed's
+# saved values, so merge_gamedata refused the whole list ("room twice") and Character Select's and the seed's values
+# were missing. Only one seed ever plays: the one the module keeps (coop_rando Plan::merge_seed, written to
+# SEED_KEEP_FILE in the randomizer's control folder), else the first row of them (the last in load order: its files
+# win). Every other seed that is on is left out of every step of this merge, said once; it is never moved or deleted
+# (the module switches it off: Decide).
+SEED_FILE = "coop-seed.txt"          # OOTRR writes it into every seed (coop_rando kSeedFile)
+SEED_KEEP_FILE = "merge-seed.txt"    # in CONTROL (coop_rando kMergeSeedFile)
+_seeds_said = set()
+
+
+def is_seed(name, path):
+    """A randomizer seed folder: ours (randomizer-<seed>), or one put in by hand (OOTRR's coop-seed.txt in it, or a
+    folder named Randomizer / OoT_Randomizer_<hash> / zz_OOTRR-CUSTOM as OOTRR's page and app name it). Not the randomizer's control folder."""
+    folded = fold(name)
+    if folded.split("/", 1)[0] == CONTROL:
+        return False
+    leaf = folded.rsplit("/", 1)[-1]
+    # (review-0144-al: the names exactly, not any mod whose name starts with "randomizer" or holds "ootrr": a second
+    # such mod is not a seed and must not be left out of the merge)
+    return (os.path.isfile(os.path.join(path, SEED_FILE)) or leaf == "randomizer" or leaf.startswith("randomizer-")
+            or leaf.startswith("oot_randomizer_") or leaf.startswith("zz_ootrr"))
+
+
+def kept_seed(root):
+    """The seed folder the module keeps (SEED_KEEP_FILE's first line), "" none."""
+    try:
+        with open(os.path.join(root, CONTROL, SEED_KEEP_FILE), encoding="utf-8") as f:
+            return f.readline().strip()
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
+def one_seed(root, order, say=print):
+    """order without every seed folder but one (see SEED_KEEP_FILE above)."""
+    seeds = [n for n, p in order if is_seed(n, p)]
+    if len(seeds) < 2:
+        return order
+    want = kept_seed(root)
+    keep = next((n for n in seeds if want and fold(n) == fold(want)), None)
+    why = "the randomizer's settings ask for it"
+    if keep is None:
+        keep, why = seeds[-1], "the first row of them"
+    left = [n for n in seeds if n != keep]
+    key = (os.path.abspath(root), keep, tuple(left))
+    if key not in _seeds_said:
+        _seeds_said.add(key)
+        say(f"Randomizer seeds: {', '.join(left)} left out of this merge: only one seed plays, {keep} ({why}). "
+            f"Switch the other off in the Mods tab (it is not deleted).")
+    return [(n, p) for n, p in order if n not in left]
+
+
 def load_order(root):
+    """The mods that are on, in load order, with one randomizer seed at most (one_seed)."""
+    return one_seed(root, mods_on(root))
+
+
+def mods_on(root):
     """The mods that are on, in the order Longshot indexes them (the last one's file wins). A mod the list does not
     name keeps Longshot's own place, or is off with the list's "default off" line. With --profile (Longshot v4): the
     profile's profile.json (profile_order)."""
