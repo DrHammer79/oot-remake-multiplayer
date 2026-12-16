@@ -569,6 +569,23 @@ inline constexpr std::uint32_t kTakeLogFrames = 15;
 inline bool CarrierReady(bool native, bool parked, std::uint32_t live_frames) {
     return !native || (!parked && live_frames >= kCarrierReadyFrames);
 }
+// fix-carry-npc-horizontal-0144-3 (dauro: "the player is in the player's right hand and just floating there
+// horizontally"): the game's Lifter pins the held body at Ruto's offset from the CARRIER's hand bone (Weapon_R),
+// with that hand's orientation; overhead and upright only while the carrier's arms are in Pose_Ruto. A Character
+// Select carrier's real Player (or a character puppet) takes no bones (Director::HolderTakesPose / PoseFrame: none
+// of its player's poses come, design-fix-501 2.4, and its skeleton is the character's), so its arms come ONLY from
+// the game's own AS: 'CommonUpper' with its player's carry variables (CarrierPoseCall). Those were asked only once
+// the Lifter held (third_last_held), so the bind and lift ran on a carrier with its arms down: the body on the right
+// hand, lying. Row 501 F1 (object_hold::ArmsReady) is now the player carry's too for such a carrier: ARMING (the
+// carry variables written, 'CommonUpper' asked) before the bind, which waits (no try spent) until the arms show and
+// the variables read back, or object_hold::kArmsFirstFrames passed. Every screen calls this one path: the held
+// player's (our Link, kSelf) and a third game's (a donor). A Link carrier is unchanged (its player's poses come).
+inline bool CarrierArmsFirst(bool character) { return character; }
+// Whether this frame's bind waits for the arms: wanted, not held yet, the carrier ready (else 'busy' waits anyway),
+// arms first for it, and not yet ready ('arms_ready': object_hold::ArmsReady's answer), and no link cell bound.
+inline bool ArmsWait(bool want, bool held, bool busy, bool arms_first, bool arms_ready, bool bound) {
+    return want && !held && !busy && arms_first && !arms_ready && !bound;
+}
 }  // namespace third_hold
 
 // throw-c (owner on rc0130-cand 988aa6111: "throw still does not work ... an invisible wall blocking the player from
