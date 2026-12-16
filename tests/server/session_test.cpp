@@ -2947,6 +2947,7 @@ T by(std::uint8_t player, T m) {
 
 TEST_CASE("a break goes to the players in its scene once and to those who come later") {
   ObjectHarness h;
+  h.receive(1, sample_in("Kakariko"), kChannelPlayerSamples);  // fix-spawn-grief-0144: from the sender's own scene
   h.receive(2, sample_in("Kakariko"), kChannelPlayerSamples);
   h.receive(3, sample_in("Market"), kChannelPlayerSamples);
   h.clear();
@@ -3037,6 +3038,7 @@ TEST_CASE("a late cut or break for a scene nobody is in is not kept") {
 
 TEST_CASE("a break that the game put back is forgotten") {
   ObjectHarness h;
+  h.receive(1, sample_in("Kakariko"), kChannelPlayerSamples);  // fix-spawn-grief-0144: from the sender's own scene
   h.receive(2, sample_in("Kakariko"), kChannelPlayerSamples);
   h.receive(1, broke("Kakariko", 0x11), kChannelSession);
   h.clear();
@@ -3157,6 +3159,7 @@ TEST_CASE("the breaks and places of a scene end when its last player leaves") {
 
 TEST_CASE("sword hits on a sign are passed on and the last four kept for those who come later") {
   ObjectHarness h;
+  h.receive(1, sample_in("Kakariko"), kChannelPlayerSamples);  // fix-spawn-grief-0144: from the sender's own scene
   h.receive(2, sample_in("Kakariko"), kChannelPlayerSamples);
   h.clear();
   WorldHit hit;
@@ -3178,6 +3181,7 @@ TEST_CASE("sword hits on a sign are passed on and the last four kept for those w
 
 TEST_CASE("a sign's cut words are passed on and the latest kept for those who come later") {
   ObjectHarness h;
+  h.receive(1, sample_in("Kakariko"), kChannelPlayerSamples);  // fix-spawn-grief-0144: from the sender's own scene
   h.receive(2, sample_in("Kakariko"), kChannelPlayerSamples);
   h.clear();
   SignCut cut;
@@ -13340,4 +13344,30 @@ TEST_CASE("fix-spawn-grief-0144: a boss death from a game not in that scene is r
   h.clear();
   h.join(3, "Saria");
   CHECK(messages_to<BossScene>(h, 3).empty());
+}
+
+TEST_CASE("fix-spawn-grief-0144: world changes only in the sender's scene, near its Link, at a game's rate") {
+  ObjectHarness h;
+  PlayerSample at_home = sample_in("Kakariko");
+  at_home.position = Vec3{0.0f, 0.0f, 0.0f};
+  h.receive(1, at_home, kChannelPlayerSamples);
+  h.receive(2, sample_in("Graveyard"), kChannelPlayerSamples);
+  h.receive(3, at_home, kChannelPlayerSamples);
+  h.clear();
+  // Another player's scene: refused (the Graveyard has a player, but not the sender).
+  h.receive(3, WorldBreak{0, "Graveyard", 0x99, {1.0f, 0.0f, 0.0f}, 0}, kChannelSession);
+  CHECK(messages_to<WorldBreak>(h, 2).empty());
+  // Far from its Link: refused; near: relayed.
+  h.receive(3, WorldBreak{0, "Kakariko", 0x98, {500.0f, 0.0f, 0.0f}, 0}, kChannelSession);
+  CHECK(messages_to<WorldBreak>(h, 1).empty());
+  h.receive(3, WorldBreak{0, "Kakariko", 0x97, {10.0f, 0.0f, 0.0f}, 0}, kChannelSession);
+  CHECK(messages_to<WorldBreak>(h, 1).size() == 1);
+  CHECK(h.session.stats().world_change_refused == 2);
+  // A flood: 64 at once, then 20 a second.
+  for (std::uint64_t i = 0; i < 80; ++i) {
+    h.receive(3, WorldBreak{0, "Kakariko", 0x1000 + i, {10.0f, 0.0f, 0.0f}, 0}, kChannelSession);
+  }
+  CHECK(messages_to<WorldBreak>(h, 1).size() == 64);
+  CHECK(h.session.stats().world_change_refused == 19);
+  CHECK(h.session.guard_refusals(3) == 19);
 }

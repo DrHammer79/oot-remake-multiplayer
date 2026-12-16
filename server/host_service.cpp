@@ -532,7 +532,8 @@ void HostService::stop() {
   say("spawns refused (fix-spawn-grief-0144): actor not allowed " + count(stats.spawn_refused_actor) +
       ", too many alive " + count(stats.spawn_refused_many) + ", too fast " + count(stats.spawn_refused_fast) +
       "; drops refused " + count(stats.drop_refused) + ", room event floods " + count(stats.room_event_flood) +
-      ", boss deaths not kept " + count(stats.boss_death_unkept));
+      ", boss deaths not kept " + count(stats.boss_death_unkept) + ", world changes refused " +
+      count(stats.world_change_refused));
   say("host save loads " + count(stats.host_resets) + ", over the rate " + count(stats.rate_limited) + " dropped, " + count(stats.rate_deferred) + " waited");
   // design-reset-fence-seq-0144: timed out above 0 means a guest's FLAG_LOAD was lost (read the order on that path).
   say("save load fence: refused " + count(stats.reset_fenced) + ", acks " + count(stats.load_acks) + ", acks refused " +

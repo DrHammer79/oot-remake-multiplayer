@@ -751,6 +751,9 @@ struct Stats {
   std::uint64_t drop_refused = 0;
   std::uint64_t room_event_flood = 0;
   std::uint64_t boss_death_unkept = 0;
+  // WORLD_BREAK/PLACE/HIT/MOVE, SIGN_CUT, GRASS_CUT refused: for a scene that is not the sender's (nor the one it just
+  // left), far from its Link (kWorldReachM), or over its rate (kWorldBurst / kWorldMoveBurst).
+  std::uint64_t world_change_refused = 0;
   std::uint64_t dead_reset = 0;           // a respawn found the killed object still kept (a slower game's dying copy)
   std::uint64_t stale_scenes = 0;
   // fix-scene-relay-order-0143: a DUNGEON_EVENT, SWITCH_STATE, PLATFORM_CLOCK or PLATFORM_COUNTER naming a scene its
@@ -991,6 +994,8 @@ class Session {
     // of the guard it took (spawns, drops, floods, unkept boss deaths), for moderation (guard_refusals).
     protocol::spawn_guard::Rate drop_rate;
     protocol::spawn_guard::Rate room_event_rate;
+    protocol::spawn_guard::Rate world_rate;
+    protocol::spawn_guard::Rate world_move_rate;
     std::uint64_t guard_refused = 0;
     std::deque<std::pair<std::string, std::string>> mod_data_held;
     // The scene the player is in, from its latest OBJECT_PRESENT or
@@ -1630,6 +1635,10 @@ class Session {
                      std::uint64_t now_us);
   // One refusal of the guard: counted on the player (guard_refusals) and logged once a minute per player.
   void guard_refused(Connection& c, const std::string& what, std::uint64_t now_us);
+  // fix-spawn-grief-0144 (coordinator 19:40): a change to the world of the sender's scene, from that scene (or the one
+  // it just left), near its Link (at: the place it names, none: not judged), at a game's rate. False = refused.
+  bool world_allowed(Connection& c, const std::string& scene, const protocol::Vec3* at, bool move, const char* what,
+                     std::uint64_t now_us);
  public:
   // The client a joiner runs, for the server's log (docs/crossplay.md): its HELLO's build_id, printable ASCII only, at
   // most 48 characters; "unnamed" when none.

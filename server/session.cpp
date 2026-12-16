@@ -95,7 +95,7 @@ std::uint64_t Stats::dropped() const {
   std::uint64_t total = before_welcome + repeated_hello + after_refused + rate_limited +
                         join_dropped + flag_refused + object_refused + damage_dropped +
                         group_refused + spawn_refused_actor + spawn_refused_many + spawn_refused_fast + drop_refused +
-                        room_event_flood;
+                        room_event_flood + world_change_refused;
   for (std::uint64_t n : by_error) total += n;
   return total;
 }
@@ -3013,7 +3013,8 @@ void Session::on_damage(ConnectionId id, Connection& c, Damage& d, std::uint64_t
 // the players in it. A cut the scene already has (the same place and size,
 // bit for bit) is not passed on, so a cut can never go round between games.
 void Session::on_grass_cut(ConnectionId id, Connection& c, GrassCut& cut,
-                           std::uint64_t /*now_us*/) {
+                           std::uint64_t now_us) {
+  if (!world_allowed(c, cut.scene, &cut.position, false, "GRASS_CUT", now_us)) return;  // fix-spawn-grief-0144
   // A cut never moves the player: only its samples and OBJECT_PRESENT do. A
   // late one from the scene it has left is still a cut there, kept and passed
   // on. One for a scene nobody is in is dropped: that grass has grown back.
@@ -3044,8 +3045,18 @@ void Session::on_grass_cut(ConnectionId id, Connection& c, GrassCut& cut,
 // scene in world_ and replayed by set_scene; moves are only passed on. All
 // three go to the players in the sender's scene.
 void Session::on_world(ConnectionId id, Connection& c, std::uint8_t channel, Message& message,
-                       std::uint64_t /*now_us*/) {
+                       std::uint64_t now_us) {
   set_sender(message, c.number);
+  {
+    // fix-spawn-grief-0144: a lying game's world changes (pots, crates, signs, blocks) stay near its own Link.
+    bool ok = true;
+    if (const auto* b = std::get_if<WorldBreak>(&message)) ok = world_allowed(c, b->scene, &b->position, false, "WORLD_BREAK", now_us);
+    else if (const auto* p = std::get_if<WorldPlace>(&message)) ok = world_allowed(c, p->scene, &p->position, false, "WORLD_PLACE", now_us);
+    else if (const auto* h = std::get_if<WorldHit>(&message)) ok = world_allowed(c, h->scene, &h->from, false, "WORLD_HIT", now_us);
+    else if (const auto* k = std::get_if<SignCut>(&message)) ok = world_allowed(c, k->scene, nullptr, false, "SIGN_CUT", now_us);
+    else if (const auto* v = std::get_if<WorldMove>(&message)) ok = world_allowed(c, v->scene, &v->position, true, "WORLD_MOVE", now_us);
+    if (!ok) return;
+  }
   // As for grass cuts: these never move the player, and one for a scene
   // nobody is in is not kept (the games there have reset it).
   if (auto* b = std::get_if<WorldBreak>(&message)) {
@@ -6151,6 +6162,28 @@ bool Session::spawn_allowed(Connection& c, const ObjectSpawn& spawn, protocol::s
                     std::string(guard::Text(v)) + " (live " + std::to_string(live) + (trial ? ", trial run on" : "") +
                     ")",
                 now_us);
+  return false;
+}
+
+bool Session::world_allowed(Connection& c, const std::string& scene, const Vec3* at, bool move, const char* what,
+                            std::uint64_t now_us) {
+  namespace guard = protocol::spawn_guard;
+  const char* why = nullptr;
+  if (scene != c.scene && scene != c.named_before) {
+    why = "another scene";
+  } else if (at != nullptr && scene == c.scene && c.position && now_us - c.position_at <= guard::kWorldPlaceFreshUs) {
+    const float dx = (*at)[0] - (*c.position)[0], dy = (*at)[1] - (*c.position)[1], dz = (*at)[2] - (*c.position)[2];
+    const float d2 = dx * dx + dy * dy + dz * dz;
+    if (!(d2 <= guard::kWorldReachM * guard::kWorldReachM)) why = "far from its Link";
+  }
+  if (why == nullptr) {
+    const bool ok = move ? c.world_move_rate.Take(now_us, guard::kWorldMoveBurst, guard::kWorldMoveRefillUs)
+                         : c.world_rate.Take(now_us, guard::kWorldBurst, guard::kWorldRefillUs);
+    if (ok) return true;
+    why = "too fast";
+  }
+  ++stats_.world_change_refused;
+  guard_refused(c, std::string(what) + " in " + scene + ": " + why, now_us);
   return false;
 }
 
