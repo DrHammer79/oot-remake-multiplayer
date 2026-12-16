@@ -67,6 +67,14 @@ using Quat = std::array<float, 4>;  // x, y, z, w
 using Mat3 = std::array<float, 9>;  // rows of 3, as the actor holds it
 
 // Offsets into main of build e0f3ccfaf50065ae (docs/puppet.md).
+// fix-native-adopt-freeze-cause-0144: at most this many real Players (CoopNativePlayer::IsPlayerActor: remote players'
+// CoopNative_* bodies, their characters and _Pvp twins, and local co-op seats' Player_<Age>) besides our own Link. The
+// game's main thread hung in the frame after the take of a 5th one while 4 were live: 5 of 5 such takes froze (owner
+// logs .3:5190, .4:29870, latest:19798; second tester .1:19722, .3:50331), 665 takes with 0-3 live ran on, and
+// "physics load ... real=4" ran fine. Which game table holds 5 players is not known. The Planner gives real Players to
+// this many (holders first, then by number); the rest are shown by their look copy; Director never asks for more.
+inline constexpr std::size_t kMaxNativeBodies = 4;
+
 namespace addr {
 inline constexpr std::uint64_t kCreate = 0x372a70;          // requestCreateActorAsync
 inline constexpr std::uint64_t kActorManagerPtr = 0x4e91888;
@@ -1256,6 +1264,9 @@ public:
         std::lock_guard lock(tunic_mutex_);
         return standin_switch_ != CoopStandIn::Switch::off;
     }
+    // fix-native-adopt-freeze-cause-0144: bit n = player n's own slot holds a real Player (creating, live or being
+    // deleted), as of the last NewFrame. The Planner keeps these first under kMaxNativeBodies. Any thread.
+    std::uint32_t NativeHolders() const { return native_holders_.load(std::memory_order_relaxed); }
     static constexpr int kDropsHere = 2;
     // A drop is asked again after this (5 s once the name is on DroppedHere: nothing below it is left to try).
     static constexpr std::uint64_t kDropRetryMs = 1000;
@@ -2075,6 +2086,13 @@ private:
     bool tunic_proven_ = false;  // a tunic puppet spawned with its model: the pack has them
     // Per player number: their real Player's create timeouts in a row (reset when it spawns; kNativeTimeouts).
     std::array<int, coop::protocol::kMaxPlayers + 1> native_timeouts_{};
+    // fix-native-adopt-freeze-cause-0144: NativeHolders (NewFrame), and the slots told once that their real Player
+    // waits for room (NativeBodies >= kMaxNativeBodies; cleared when one is made).
+    std::atomic<std::uint32_t> native_holders_{0};
+    std::set<std::uint8_t> native_cap_said_;
+    // Every real Player of ours in the game or asked for: slots creating, live or deleting one, strays and late
+    // creates of one (an old body counts until the game has deleted it: state 7).
+    std::size_t NativeBodies() const;
     // Row 724: per player number, the real Players of theirs that spawned this session (NativeProofKey: "" for Link's,
     // either age or its PvP twin; a character's own name): that actor's later create timeouts never end it (cleared
     // with native_timeouts_ by ResetNativeTimeouts). Per actor (round 2 review): Link's real Player spawning proves
@@ -2559,6 +2577,15 @@ public:
     // design-no-pack-visible-players-0143 (Director::StandInAges): bit 0 child, bit 1 adult: ActorFor names the game's
     // PouchPlayer_<Age> for that age before every other rung.
     void SetStandInAges(std::uint8_t ages) { standin_ages_ = ages; }
+    // fix-native-adopt-freeze-cause-0144: Director::NativeHolders, and how many local co-op seat Links (Player_<Age>,
+    // CoopLocalGame::AddTargets) come beside this plan: they come first and are real, so the remote players share
+    // kMaxNativeBodies minus them.
+    void SetNativeHeld(std::uint32_t holders, std::size_t seat_links) {
+        native_held_ = holders;
+        seat_links_ = seat_links;
+    }
+    // The log lines the last Plan made (a player shown by its copy for the cap, or given its real Player again).
+    std::vector<std::string> TakeNotes() { return std::exchange(notes_, {}); }
     const PlannerSettings& settings() const { return settings_; }
 
 private:
@@ -2582,6 +2609,14 @@ private:
         bool lift_near = false;  // row 312: LiftNear's last answer (its hysteresis)
     };
     std::map<std::uint8_t, MovesHold> moves_hold_;
+    // fix-native-adopt-freeze-cause-0144 (CapNatives): SetNativeHeld, the players given a real Player by the last
+    // plan, those shown by their copy for the cap, and the log lines (TakeNotes).
+    std::uint32_t native_held_ = 0;
+    std::size_t seat_links_ = 0;
+    std::uint32_t native_given_ = 0;
+    std::uint32_t native_capped_ = 0;
+    std::vector<std::string> notes_;
+    void CapNatives(Input& in);
 };
 
 // The process-wide pair the hook and the SVC handler share.
