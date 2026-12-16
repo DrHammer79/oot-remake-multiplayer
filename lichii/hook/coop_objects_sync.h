@@ -1034,7 +1034,7 @@ struct GroupInput {
     coop::protocol::Vec3 position{};
     // design-child-ids-0142 phase 1: a made child's maker, by its slot (ObjectSlot): a part with one follows that
     // maker while it is in the walk, at any distance (the link is the game's own, not a guess by place).
-    std::optional<coop::protocol::ObjectId> maker;
+    std::optional<coop::protocol::ObjectId> maker{};  // {}: clang -Wextra lets the older 3-item inits leave it out
 };
 // A part keeps the root it was linked to while within this many times the
 // rule's reach, so one near the edge does not flip between groups.
