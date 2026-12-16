@@ -3136,6 +3136,7 @@ def forms_game_files(game_reader):
     """RomFS paths write_enemy_forms reads: each enemy_forms.FORMS enemy's pack, the packs of the forms' attack files
     (Link's sword's collection, the SensorHitParams) and the newest AI.Global pack."""
     rels = [f"Pack/Actor/{source}.pack.zs" for source, _name in enemy_forms.FORMS]
+    rels += [f"Pack/Actor/{shot}.pack.zs" for shot in enemy_forms.FORM_SHOTS.values()]  # (R3: the shooters' shots)
     rels += [enemy_forms.FORM_ATTACK_COLLECTION_PACK, enemy_forms.FORM_SENSOR_HIT_PACK]
     globals_ = sorted(game_reader.glob(f"Pack/{enemy_forms.AI_GLOBAL_GLOB}"),
                       key=lambda r: enemy_forms._product(r.split("/")[-1]) or 0)
@@ -3210,6 +3211,19 @@ def write_enemy_forms(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, 
             files = enemy_forms.build_form(members, source, name, player_members, player_components,
                                            flatten_actor_param, collect_members, ref_to_member, actor_param_path,
                                            ai_global, shared)
+            # design-form-kinds-families-0143 R3 (phase 4): a shooter's own shot and its copy's; none made: the kind
+            # is left out (its Shooter would make the enemy's shot, which hurts players and not enemies).
+            shot_source = enemy_forms.FORM_SHOTS.get(name)
+            shot_members, shots = None, {}
+            if shot_source:
+                shot_src = os.path.join(romfs, "Pack", "Actor", f"{shot_source}.pack.zs")
+                if not os.path.isfile(shot_src) or shot_source not in ai_rows:
+                    raise enemy_forms.FormError(f"no {shot_source} (its shot) in this romfs")
+                shot_members = sarc.read(dicts.decompress(read(shot_src)))
+                shot_shared = {**{k: player_members[k] for k in (enemy_forms.FORM_TARGET_COLLECTION,)
+                                  if k in player_members}, **shared}
+                shots = enemy_forms.build_shots(shot_members, shot_source, name, flatten_actor_param,
+                                                ref_to_member, actor_param_path, shot_shared)
         except (enemy_forms.FormError, BuildError, byml.BymlError) as e:
             log(f"{name}: left out: {e}")
             continue
@@ -3240,6 +3254,32 @@ def write_enemy_forms(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, 
             table.add_new(path, chain_entry(table, src_chain, files[path], held))
         out.append({"actor": name, "from": source, "pack": dst_rel, "pack_bytes": len(pack),
                     "members": sorted(files)})
+        if shots:
+            # R3: its own ShooterParam (the enemy's, its shot repointed) and each shot pack, sized as the form's files.
+            shooter_src = ref_to_member(flatten_actor_param(members, source).get("ShooterRef"))
+            own_shooter = enemy_forms.shooter_path(name)
+            table.add_new(own_shooter, chain_entry(table, [shooter_src], files[own_shooter], members))
+            shot_chain = [path for path, _ in actor_param_chain(shot_members, shot_source)]
+            shot_attack = enemy_forms.shot_attack_sources(shot_members, shot_source, name, flatten_actor_param,
+                                                          ref_to_member, shot_shared)
+            for shot, shot_files in shots.items():
+                shot_pack = sarc.write(shot_files)
+                shot_rel = f"Pack/Actor/{shot}.pack.zs"
+                write(os.path.join(out_romfs, shot_rel), dicts.compress(shot_pack, PACK_DICT))
+                new_ai.append(enemy_forms.form_row(ai_rows[shot_source], shot, INFO_OVERRIDES))
+                new_gai.append({"__RowId": shot})
+                table.add_new(strip_zs(shot_rel), ((len(shot_pack) + 0x1F) & ~0x1F) + PACK_SIZE_MARGIN)
+                table.add_new(actor_param_path(shot),
+                              chain_entry(table, shot_chain, shot_files[actor_param_path(shot)], shot_members))
+                for path, src_chain in shot_attack.items():
+                    if path in shot_files:
+                        held = {p: (shot_members.get(p) or shared.get(p)) for p in src_chain}
+                        table.add_new(path, chain_entry(table, src_chain, shot_files[path], held))
+                out.append({"actor": shot, "from": shot_source, "copy_of": name, "shot": True, "pack": shot_rel,
+                            "pack_bytes": len(shot_pack), "members": sorted(shot_files)})
+                log(f"{shot}: the shot of {name} ({shot_source}"
+                    f"{', its attack on ' + enemy_forms.FORM_ATTACK_LAYER if shot_attack else ', its own sensors kept'}"
+                    f"), {len(shot_pack)} bytes -> {shot_rel}")
         log(f"{name}: from {source}, {len(files)} files, {len(pack)} bytes -> {dst_rel} ({kept_ai} AI files of its action layer kept;"
             f" {enemy_forms.check_form_attack(files, name, actor_param_path, ref_to_member, shared)} attack sensors on"
             f" {enemy_forms.FORM_ATTACK_LAYER}, collection {enemy_forms.FORM_ATTACK_COLLECTION.split('/')[-1].split('.')[0]})")
@@ -3258,6 +3298,10 @@ def write_enemy_forms(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, 
             table.add_new(strip_zs(copy_rel), ((len(copy_pack) + 0x1F) & ~0x1F) + PACK_SIZE_MARGIN)
             table.add_new(actor_param_path(copy),
                           chain_entry(table, ap_chain, copy_files[actor_param_path(copy)], members))
+            if enemy_forms.shooter_path(copy) in copy_files:  # (R3: the copy's own ShooterParam, its shot's copy)
+                table.add_new(enemy_forms.shooter_path(copy),
+                              chain_entry(table, [ref_to_member(flatten_actor_param(members, source).get("ShooterRef"))],
+                                          copy_files[enemy_forms.shooter_path(copy)], members))
             out.append({"actor": copy, "from": source, "copy_of": name, "pack": copy_rel,
                         "pack_bytes": len(copy_pack), "members": sorted(copy_files)})
             log(f"{copy}: the others' copy of {name}, {len(copy_pack)} bytes -> {copy_rel}")
@@ -4035,6 +4079,15 @@ def make_ui(out, say, rec, romfs, dicts, stages, title_rows, pause_tab, charsel_
     them. The start merge rewrites these files in place, so the part is a copy part (parts.PARTS)."""
     out_romfs = os.path.join(out, "romfs")
     table, log = rec.table, say
+    # Left out for a reason of this PC (a file held open, a full disk, the icon tools missing): the part is not kept,
+    # the next make tries again (a game file that does not fit is the same on every make: kept).
+    soft = []
+
+    def left(e, line):
+        if isinstance(e, OSError) and not isinstance(e, (FileNotFoundError, NotADirectoryError)):
+            soft.append(line)
+        log(line)
+
     # The title screen's Host, Join and Co-op Settings rows (title_menu.py): left out on any trouble,
     # the puppets do not need them.
     # Only for Hookshot's game (--title-rows): the emulator has no title menu, its rows would do nothing.
@@ -4059,7 +4112,7 @@ def make_ui(out, say, rec, romfs, dicts, stages, title_rows, pause_tab, charsel_
             charsel_ui.write_code_patch(out)
         except (charsel_ui.CharselError, ui_pack.UiPackError, sarc.SarcError, OSError, ValueError, KeyError,
                 IndexError, struct.error) as e:
-            log(f"characters tab: left out ({e}); the - menu keeps the game's three tabs and co-op's")
+            left(e, f"characters tab: left out ({e}); the - menu keeps the game's three tabs and co-op's")
             charsel_files = []
             charsel_ui.remove_code_patch(out)
     stages.start("ui-title")
@@ -4070,7 +4123,7 @@ def make_ui(out, say, rec, romfs, dicts, stages, title_rows, pause_tab, charsel_
                                            lambda root, r, data: write(os.path.join(root, r), data), recompress, log,
                                            run=ui_run)
         except (title_menu.TitleMenuError, OSError, ValueError, KeyError, IndexError, struct.error) as e:
-            log(f"title menu: rows left out ({e}); the title keeps its own three, co-op uses the Minus prompt")
+            left(e, f"title menu: rows left out ({e}); the title keeps its own three, co-op uses the Minus prompt")
     # The pause menu's Multiplayer tab and page (pause_menu.py, issue 264): Hookshot's game only (--pause-tab), with
     # the co-op module that shows them (patch 0030); both stored hidden, so without the module the menu is the game's.
     # After the title rows, through the same view (ui_run): its labels join theirs in each language archive. All or
@@ -4087,7 +4140,7 @@ def make_ui(out, say, rec, romfs, dicts, stages, title_rows, pause_tab, charsel_
             coop_screen = True
         except (coop_menu.CoopMenuError, charsel_ui.CharselError, ui_pack.UiPackError, sarc.SarcError, OSError,
                 ValueError, KeyError, IndexError, struct.error) as e:
-            log(f"co-op's - menu screen: left out ({e}); the - menu's tabs keep their page in the strip")
+            left(e, f"co-op's - menu screen: left out ({e}); the - menu's tabs keep their page in the strip")
     stages.start("ui-pause-tab")
     pause_files = []
     if pause_tab:
@@ -4096,7 +4149,7 @@ def make_ui(out, say, rec, romfs, dicts, stages, title_rows, pause_tab, charsel_
                                            lambda root, r, data: write(os.path.join(root, r), data), recompress, log,
                                            run=ui_run, minus_page=not coop_screen)
         except (pause_menu.PauseMenuError, OSError, ValueError, KeyError, IndexError, struct.error) as e:
-            log(f"pause menu: the Multiplayer tab left out ({e}); the pause menu keeps its four")
+            left(e, f"pause menu: the Multiplayer tab left out ({e}); the pause menu keeps its four")
             coop_screen = False
     stages.start("ui-coop-menu")
     if coop_screen:
@@ -4106,7 +4159,7 @@ def make_ui(out, say, rec, romfs, dicts, stages, title_rows, pause_tab, charsel_
                                            log, run=ui_run)
         except (coop_menu.CoopMenuError, charsel_ui.CharselError, ui_pack.UiPackError, sarc.SarcError, OSError,
                 ValueError, KeyError, IndexError, struct.error) as e:   # (it was made a moment ago: never seen)
-            log(f"co-op's - menu screen: NOT made after its trial ({e}); the - menu's tabs have no page this time")
+            left(e, f"co-op's - menu screen: NOT made after its trial ({e}); the - menu's tabs have no page this time")
     # The other players on the game's own maps (map_icons.py, native-ui-audit item 8): hidden copies of the map icon
     # part in MapMenu_00, after the menus' steps through the same view (ui_run), so their edits of Common are kept.
     # Hookshot's game only (the module shows them); left out on any trouble: the maps then show no other players.
@@ -4118,7 +4171,7 @@ def make_ui(out, say, rec, romfs, dicts, stages, title_rows, pause_tab, charsel_
                                            log, run=ui_run)
         except (map_icons.MapIconsError, ui_pack.UiPackError, sarc.SarcError, OSError, ValueError, KeyError,
                 IndexError, struct.error) as e:
-            log(f"map icons: left out ({e}); the maps show no other players")
+            left(e, f"map icons: left out ({e}); the maps show no other players")
     # Co-op's chat window (coop_talk.py, row 340): the talk window's layout on a screen of the banner's class, for chat
     # in the game's own talk window. Row 356: with the Character Select mod too (its layout category, screens table,
     # Common and Mals win; the kit's start merges our row, layout name, layout and messages into his copies:
@@ -4134,7 +4187,7 @@ def make_ui(out, say, rec, romfs, dicts, stages, title_rows, pause_tab, charsel_
             talk_window = True
         except (coop_talk.CoopTalkError, ui_pack.UiPackError, sarc.SarcError, OSError, ValueError, KeyError,
                 IndexError, struct.error) as e:
-            log(f"co-op's chat window: left out ({e}); chat stays on the banner")
+            left(e, f"co-op's chat window: left out ({e}); chat stays on the banner")
     # design-chat-global-private-0143 P1 (coop_chat.py): the chat log CoopChat_00, the game's small
     # PlayerStatus3D_00 layout (never the talk window's: fix-crash-screen-alloc-null-0144) with the game's HUD text lines added, for the room's chat in the bottom left corner. Made whenever
     # the chat window is tried (after it, in the same pack run). Left out on any trouble: the module finds no
@@ -4149,7 +4202,7 @@ def make_ui(out, say, rec, romfs, dicts, stages, title_rows, pause_tab, charsel_
             chat_log = True
         except (coop_chat.CoopChatError, ui_pack.UiPackError, sarc.SarcError, OSError, ValueError, KeyError,
                 IndexError, struct.error) as e:
-            log(f"co-op's chat log: left out ({e}); chat stays as before")
+            left(e, f"co-op's chat log: left out ({e}); chat stays as before")
     # Row 342 P-MENU (form_swap_ui.py): the form swap screen CoopFormSwap_00, the item choice's layout on a screen of the
     # banner's class, only with forms made (--enemy-forms). Left out on any trouble: the module finds no screen and D-pad
     # Down keeps P1's hold toggle (coop_enemy_forms_game.h StripCanShow).
@@ -4163,7 +4216,7 @@ def make_ui(out, say, rec, romfs, dicts, stages, title_rows, pause_tab, charsel_
             form_swap = True
         except (form_swap_ui.FormSwapError, ui_pack.UiPackError, sarc.SarcError, OSError, ValueError, KeyError,
                 IndexError, struct.error) as e:
-            log(f"co-op's form swap screen: left out ({e}); D-pad Down keeps the hold toggle")
+            left(e, f"co-op's form swap screen: left out ({e}); D-pad Down keeps the hold toggle")
     # Trial of Courage P0 + P2 (rogue_ui.py, design-rogue-levelup): the pick screen CoopRoguePick_00, the run HUD
     # CoopRogueHud_00 and the result card CoopRogueResult_00, rows with no LifetimeGroup (the game never makes them; the
     # module makes them for a run, so with the mode off they cost no screen heap). Left out on any trouble (the HUD and
@@ -4175,15 +4228,17 @@ def make_ui(out, say, rec, romfs, dicts, stages, title_rows, pause_tab, charsel_
                                           log, run=ui_run)
         except (rogue_ui.RogueUiError, ui_pack.UiPackError, sarc.SarcError, OSError, ValueError, KeyError,
                 IndexError, struct.error) as e:
-            log(f"Trial of Courage's screens: left out ({e})")
+            left(e, f"Trial of Courage's screens: left out ({e})")
     # Row 342 P-ICONS (form_icons.py): each made form's picture, UI/Tex/Icon/<form actor>.bntx.zs, drawn from its
     # compendium actor in the player's own romfs (only with the swap screen: its slots are where they show). A kind
     # that cannot be drawn has none and its slot shows its name only.
     stages.start("form-icons")
     icon_files = write_form_icons(romfs, out_romfs, dicts, table, forms, log, game_reader) if form_swap else []
+    if form_swap and any("copy_of" not in f for f in forms) and form_icons.have_tools():
+        soft.append("form icons")
     return {"charsel_native": charsel_files, "title_menu": title_files, "pause_menu": pause_files,
             "coop_screen": coop_screen, "talk_window": talk_window, "chat_log": chat_log, "form_swap": form_swap,
-            "form_icons": icon_files}
+            "form_icons": icon_files}, not soft
 
 
 # The ui part's data beside its code (parts.code_key hashes Python only): read by charsel_ui, coop_menu and ui_pack.
@@ -4345,11 +4400,18 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     # The menus and screens (make_ui): one part, after the actor parts (the form swap screen and the icons read the forms).
     # Its "ui-*" stage lines come from make_ui when it is made; a reuse is all in "ui".
     stages.start("ui")
-    made_ui = part("ui", lambda out, say, rec: make_ui(out, say, rec, romfs, dicts, stages, title_rows, pause_tab,
-                                                       charsel_native, forms, game_reader),
+    ui_made = {}
+
+    def ui(out, say, rec):   # (None: made, not kept; make_ui says why)
+        piece, keep = make_ui(out, say, rec, romfs, dicts, stages, title_rows, pause_tab, charsel_native, forms,
+                              game_reader)
+        ui_made.update(piece)
+        return piece if keep else None
+
+    made_ui = part("ui", ui,
                    {"title_rows": bool(title_rows), "pause_tab": bool(pause_tab), "charsel_native": bool(charsel_native),
                     "data": ui_data_key() if parts_store is not None else None},
-                   reads=parts.READS["ui"])
+                   reads=parts.READS["ui"]) or ui_made
     if not made_ui["charsel_native"]:
         charsel_ui.remove_code_patch(mod_dir)   # (none written by the part: none from an older make either)
     charsel_files, title_files, pause_files, icon_files = (made_ui[k] for k in ("charsel_native", "title_menu",
@@ -4762,8 +4824,69 @@ def _main_build(a, romfs, hud_reader=None):
             longpath.drop_long(mod_dir)
 
 
+def _hud_beside(game, mod_dir, store_root, game_key, lang):
+    """The hud part in a process of its own, beside build() (design-pack-parts-0144 phase 5: it reads the game through
+    its own reader and writes only its own folder; no size-table entry, no row). game: the .nup or the romfs folder.
+    -> its log lines (said by the make's process once both are done)."""
+    lines = []
+
+    def say(*args):
+        lines.append(" ".join(str(x) for x in args))
+
+    store = parts.Store(store_root, log=say) if store_root else None
+    clock = StageClock(say)
+    clock.start("hud")
+
+    def run(reader):
+        parts.run("hud", lambda out, s: {} if _build_hud(reader, out, lang, s) else None, mod_dir, store=store,
+                  game=game_key, flags={"lang": lang}, log=say)
+
+    if os.path.isfile(game) and nup.is_nup(game):
+        with nup.Nup(game) as n:
+            run(hud.NupReader(n))
+    else:
+        run(hud.DirReader(game))
+    clock.end()
+    return lines
+
+
+def _start_hud_beside(a, mod_dir):
+    """A future of _hud_beside in one more process, or None (PUPPET_PACK_JOBS=1, or no process could be started: the
+    hud is then made after the rest, as before)."""
+    want = os.environ.get("PUPPET_PACK_JOBS", "").strip()
+    if want.isdigit() and int(want) <= 1:
+        return None
+    try:
+        from concurrent.futures import ProcessPoolExecutor
+        pool = ProcessPoolExecutor(max_workers=1)
+        job = pool.submit(_hud_beside, a.romfs, mod_dir, a.parts_store, a.game_key, a.hud_lang)
+        job.pool = pool
+        return job
+    except Exception as e:   # (ImportError, OSError, a pickling error: the hud is made in this process instead)
+        print(f"hud: made after the rest ({e.__class__.__name__}: {e})")
+        return None
+
+
+def _finish_hud_beside(job, wait=True):
+    """Its lines said; True when the hud was made there. A process that failed (it died, or the make raised) says one
+    line and returns False: the caller makes the hud in this process, as before."""
+    try:
+        for line in job.result() if wait else ():
+            print(line)
+        return wait
+    except Exception as e:
+        print(f"hud: its own process failed ({e.__class__.__name__}: {e}); made here")
+        return False
+    finally:
+        job.pool.shutdown(wait=True, cancel_futures=True)
+
+
 def _main_build_run(a, romfs, hud_reader, mod_dir, heaps, skins):
     store = parts.Store(a.parts_store) if a.parts_store else None
+    want_hud = hud_reader is not None and not a.no_hud
+    # Phase 5 (design-pack-parts-0144): the hud (13% of a first make) is made in a process of its own beside the rest.
+    hud_job = _start_hud_beside(a, mod_dir) if want_hud else None
+    made = False
     try:
         tunics = [] if a.tunics.strip().lower() == "none" else [c.strip() for c in a.tunics.split(",") if c.strip()]
         build(romfs, mod_dir, heaps=heaps, sound=not a.no_sound, effects=not a.no_effects,
@@ -4781,6 +4904,7 @@ def _main_build_run(a, romfs, hud_reader, mod_dir, heaps, skins):
               enemy_forms_on=a.enemy_forms, voice_cache_dir=a.voice_cache,
               characters=None if a.no_characters else find_characters(mod_dir),
               charsel_native=charsel_native_wanted(mod_dir), parts_store=store, game_key=a.game_key)
+        made = True
     except BuildError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
@@ -4790,7 +4914,10 @@ def _main_build_run(a, romfs, hud_reader, mod_dir, heaps, skins):
     except OSError as e:  # (player row 437: a plain line, not a traceback; with what to do when the folder is too deep)
         print(f"error: {_os_error_text(e)}", file=sys.stderr)
         return 1
-    if hud_reader is not None and not a.no_hud:
+    finally:
+        if hud_job is not None and not made:   # (the make failed: the hud's process ends before the kit goes on)
+            _finish_hud_beside(hud_job, wait=False)
+    if want_hud and not (hud_job is not None and _finish_hud_beside(hud_job)):
         stages = StageClock()
         stages.start("hud")
         parts.run("hud", lambda out, say: {} if _build_hud(hud_reader, out, a.hud_lang, say) else None, mod_dir, store=store, game=a.game_key, flags={"lang": a.hud_lang})

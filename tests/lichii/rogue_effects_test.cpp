@@ -184,6 +184,53 @@ float Flat(const re::Vec3& a, const re::Vec3& b) {
 }
 }  // namespace
 
+TEST_CASE("rogue effects: P1b the Runner holds every owned make row, each on its own timer, taking turns") {
+    re::Runner r;
+    REQUIRE(r.Arm("bomb_bloom", 1) == re::Runner::Armed::ok);   // 5000 ms
+    REQUIRE(r.Arm("chu_pack", 1) == re::Runner::Armed::ok);     // 8000 ms
+    CHECK(r.Size() == 2);
+    CHECK(r.Show() == "bomb_bloom 1, chu_pack 1");
+    auto f = r.Step(0, {}, 0, 12);
+    REQUIRE(f);
+    CHECK(f->row->id == "bomb_bloom");
+    f = r.Step(0, {}, 1, 12);  // the next row in turn, the same frame
+    REQUIRE(f);
+    CHECK(f->row->id == "chu_pack");
+    CHECK_FALSE(r.Step(4999, {}, 0, 12));
+    f = r.Step(5000, {}, 0, 12);
+    REQUIRE(f);
+    CHECK(f->row->id == "bomb_bloom");
+    // A row armed again takes the new level; its timer runs on.
+    REQUIRE(r.Arm("bomb_bloom", 3) == re::Runner::Armed::ok);
+    CHECK(r.Size() == 2);
+    CHECK(r.Level("bomb_bloom") == 3);
+    f = r.Step(9249, {}, 0, 12);  // chu_pack is due (8000 ms); bomb_bloom not yet (L3: 4250 ms from 5000)
+    REQUIRE(f);
+    CHECK(f->row->id == "chu_pack");
+    CHECK_FALSE(r.Step(9249, {}, 1, 12));
+    f = r.Step(9250, {}, 1, 12);
+    REQUIRE(f);
+    CHECK(f->row->id == "bomb_bloom");
+    // Four slots (appendix A1), then full.
+    REQUIRE(r.Arm("megaton_tremor", 1) == re::Runner::Armed::ok);
+    REQUIRE(r.Arm("nut_burst", 1) == re::Runner::Armed::ok);
+    CHECK(r.Arm("dins_ember", 1) == re::Runner::Armed::full);
+    CHECK(r.Size() == re::kMakeSlots);
+    r.Disarm("chu_pack");
+    CHECK(r.Level("chu_pack") == 0);
+    CHECK(r.Arm("dins_ember", 1) == re::Runner::Armed::ok);
+    // The cap holds every row back, the timers kept ready.
+    re::Runner cap;
+    REQUIRE(cap.Arm("bomb_bloom", 1) == re::Runner::Armed::ok);
+    REQUIRE(cap.Arm("chu_pack", 1) == re::Runner::Armed::ok);
+    CHECK_FALSE(cap.Step(0, {}, 3, 3));
+    CHECK(cap.Step(1, {}, 2, 3));
+    cap.Rearm(100);
+    CHECK_FALSE(cap.Step(100, {}, 0, 12));
+    cap.Disarm();
+    CHECK_FALSE(cap.On());
+}
+
 TEST_CASE("rogue effects: P0b trial rows arm (dev command), the Usage names them") {
     for (const char* id : {"megaton_tremor", "dins_ember", "nut_burst", "chu_pack"}) {
         CAPTURE(id);

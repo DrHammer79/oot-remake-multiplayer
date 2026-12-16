@@ -139,6 +139,7 @@
 #include "coop_session_end.h"
 #include "coop_boss_native.h"
 #include "coop_objects.h"
+#include "coop_status.h"  // design-enemy-status-looks P2
 #include "coop_link_sound.h"
 #include "coop_char_colours.h"
 #include "coop_charsel_tidy.h"
@@ -2854,9 +2855,11 @@ public:
         }
         // No puppet pack (Longshot module only): said once, when another player is first shown: the stand-in line
         // when the game's own pause Link shows them, names only when even that failed (design-no-pack-visible-players).
+        // Phase 2: "your puppet pack is ready" once, while a stand-in shows and a made pack waits (Longshot only).
         const auto standin = CoopPuppet::StandInNotice();
         for (auto& line : CoopPackNotice::TakeLines(
-                 !view.others.empty(), CoopPackNotice::Bodies{standin.made, standin.names_only, standin.off})) {
+                 !view.others.empty(),
+                 CoopPackNotice::Bodies{standin.made, standin.names_only, standin.off, standin.shown}, SteadyMs())) {
             chat_.Add(std::move(line), true);
         }
         // The co-op name was this PC's user or PC name and is now a random one (coop_name_privacy.h): said once.
@@ -3714,6 +3717,8 @@ private:
                                                   : "playing");
                 }
             }
+            // design-enemy-status-looks P2: our shown body's bad condition (the objects walk's read), component 13.
+            reading->status = CoopStatus::TheOurStatus().Get();
         }
         return reading;
     }
@@ -5107,6 +5112,11 @@ private:
         auto& asker = CoopHorseCall::TheAsker();
         for (const auto& line : asker.TakeNotes()) {
             LOG_INFO(Core, "coop: story: {}", line);
+        }
+        // design-epona-native-seat-0144 read guard (c): the horse copies live here, and those the manager linked.
+        asker.SetCopies(CoopRide::CopyHorseActors());
+        for (const std::uint64_t refused : asker.TakeRefused()) {
+            CoopRide::RefuseCopyHorse(refused);
         }
         // U14: once per area load, one line on whether Epona's Song finds her here (CoopHorseCall::Asker::Probe).
         if (scene && *scene != horse_probe_scene_) {
