@@ -442,7 +442,10 @@ void ComeBackFrame(Core::System& system, std::uint64_t main_base, const Local& l
     Glue& g = TheGlue();
     namespace save = coop::host::save;
     if (auto armed = CoopOwnRecord::TakeComeBack()) {
-        g.come_back = Glue::ComeBack{std::move(*armed), now};
+        Glue::ComeBack c;
+        c.binding = std::move(*armed);
+        c.since_us = now;
+        g.come_back = std::move(c);
         LOG_INFO(Core, "coop: come back: armed (the first load of the host's game after the title)");
     }
     const bool down = CoopDbno::Shown().has_value();
