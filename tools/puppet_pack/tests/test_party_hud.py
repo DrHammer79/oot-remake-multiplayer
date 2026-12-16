@@ -46,7 +46,8 @@ class PartyHudTest(unittest.TestCase):
             want = ph.WHOLE if "Heart" in p.name else ph.PART if "Gauge" in p.name else ph.LABEL
             self.assertEqual(shows[p.name], want)
             kind = struct.unpack_from("<I", n, p.record + 0x38)[0]
-            self.assertEqual(kind & 1, 0, p.name)                                         # stored hidden
+            self.assertEqual(kind & 1, 1, p.name)                                         # stored visible
+            self.assertEqual(ui_pack.pane_alpha(n, p.record), 0.0, p.name)               # at its own alpha 0 (row 434)
             self.assertEqual(struct.unpack_from("<I", n, p.record + 0x28)[0], 3)          # under N_ScaleL_00
             self.assertEqual(n[p.record + 0x1c:p.record + 0x24], d[src + 0x1c:src + 0x24])   # at the source's place
             size = struct.unpack_from("<2f", n, p.record + 0x2c)
@@ -55,6 +56,9 @@ class PartyHudTest(unittest.TestCase):
             self.assertEqual(scale, ph.LABEL_SCALE if want == ph.LABEL else ph.HEART_SCALE)
             self.assertEqual(p.id, ui_pack.part_id(p.name))
         self.assertEqual(shows["Pa_HeartGauge_00"], "PaHeartGauge_00")                    # the game's own as it was
+        for p in before:
+            self.assertEqual(ui_pack.pane_alpha(n, p.record), 1.0, p.name)                # (the game's own panes: as they were)
+        self.assertEqual(len(ui_pack.alpha_table(n)), len(ui_pack.alpha_table(d)) + 1)   # (one alpha-0 entry for all 68)
         self.assertEqual(n[:8], d[:8])
 
     def test_twice_is_once(self):

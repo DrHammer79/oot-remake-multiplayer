@@ -5,8 +5,10 @@ at run time: 20 whole hearts (PaHeartGaugeChildNoGauge_00) and one part heart (P
 onto the heart that is partly filled. The game's gauge object sets those from Link's own life every time it changes, so
 they cannot show another player. This step adds our own copies of the same two part layouts to PlayerStatus_00, for
 SLOTS other players: HEARTS whole hearts and one part heart each, and one line of the game's text (PaEnemyLocation_00)
-for the player's name; and one more line for "+N" when more players are there than slots, and one for our own "You" and voice state. Every copy is stored hidden
-and at the source's place: the co-op module (hookshot/src/coop_party_hud.h) places, shows and sets them with the
+for the player's name; and one more line for "+N" when more players are there than slots, and one for our own "You" and voice state. Every copy is stored
+VISIBLE at its own alpha 0 (row 434, design-heart-ring-434 P2: the game calculates it from the layout's first frame, so
+the module lights it in place by its alpha alone; a never-calculated part draws at the canvas centre) and at the
+source's place: the co-op module (hookshot/src/coop_party_hud.h) places, shows and sets them with the
 game's own calls, as the game sets its own. A game without the module looks as it always did.
 
 Nothing of the game is in this file: the copies are made from the player's own layout at pack time.
@@ -58,10 +60,10 @@ def names():
 
 def _copy(name):
     if name.startswith("Pa_CoopHeart_"):
-        return ui_pack.Copy(SOURCE, name, hidden=True, part_layout=WHOLE, size=HEART_SIZE, scale=HEART_SCALE)
+        return ui_pack.Copy(SOURCE, name, alpha=0.0, part_layout=WHOLE, size=HEART_SIZE, scale=HEART_SCALE)
     if name.startswith("Pa_CoopGauge_"):
-        return ui_pack.Copy(SOURCE, name, hidden=True, part_layout=PART, size=HEART_SIZE, scale=HEART_SCALE)
-    return ui_pack.Copy(SOURCE, name, hidden=True, part_layout=LABEL, size=LABEL_SIZE, scale=LABEL_SCALE)
+        return ui_pack.Copy(SOURCE, name, alpha=0.0, part_layout=PART, size=HEART_SIZE, scale=HEART_SCALE)
+    return ui_pack.Copy(SOURCE, name, alpha=0.0, part_layout=LABEL, size=LABEL_SIZE, scale=LABEL_SCALE)
 
 
 def add_party(layout):
