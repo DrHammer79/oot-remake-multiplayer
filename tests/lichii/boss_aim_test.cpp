@@ -110,6 +110,28 @@ TEST_CASE("boss aim: the board carries the pick and each hit once, to its player
     CHECK_FALSE(owner.Out(kBoss, 0, &fresh));
 }
 
+TEST_CASE("boss aim P4: a copy keeps the owner's pick for Barinade's slot 0 (her beam's aim)") {
+    // The owner's game picks P3 for Barinade; P2's copy of her goes at P3's copy, P3's own copy at P3's Link.
+    REQUIRE(CoopBossAim::Steered("Enemy_DungeonBoss_Barinade"));
+    Board owner;
+    owner.SetSelf(1);
+    owner.Own(kBoss, std::uint8_t{3});
+    bool fresh = false;
+    const auto out = owner.Out(kBoss, 10, &fresh);
+    REQUIRE(out);
+    CHECK(fresh);
+    CHECK(out->player == 3);
+    Board two, three;
+    two.In(0x2000, *out, 2, {0, 0, 0});
+    three.In(0x3000, *out, 3, {0, 0, 0});
+    CHECK(two.AimedAt(0x2000) == std::optional<std::uint8_t>(3));
+    CHECK(three.AimedAt(0x3000) == std::optional<std::uint8_t>(3));
+    // The owner's own Link (player 0 in its policy) goes out as its own number.
+    owner.Own(kBoss, std::uint8_t{0});
+    CHECK(owner.Out(kBoss, 11, &fresh)->player == 1);
+    CHECK(fresh);
+}
+
 TEST_CASE("boss aim: quarters are capped at the wire's most") {
     Board b;
     b.SetSelf(1);
