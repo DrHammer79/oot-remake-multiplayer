@@ -266,11 +266,11 @@ struct Kind {
 // The asks: coord reports/design-form-actions-all-appendix.md T1, one row each, in its column order.
 // design-form-kinds-families-0143 phase 4 (N4, not read: the generated main is not on this PC): a shooter's attack
 // asked with no target actor (ZL free: the place ahead only) still shoots (OneShotShooterShoot), and its Shooter makes
-// the shot the pack names (CoopFormShot_<X>). Confirmed by "form move: verb 112 played ..." with the shot seen leaving
+// the shot the pack names (CoopFormShot_<X>). Confirmed by "form move: slot B verb 112 asked and taken" with the shot seen leaving
 // the body; overturned by the move ending with no shot (then: needs_target on the attack, a row change).
 inline constexpr std::string_view kShotGuess =
-    "form shot guess: verb 112 asked blind shoots the pack's CoopFormShot (N4); confirmed by 'form move: verb 112 "
-    "played' with a shot seen, overturned by no shot (then the attack needs a ZL target)";
+    "form shot guess: verb 112 asked blind shoots the pack's CoopFormShot (N4); confirmed by 'form move: slot B verb "
+    "112 asked and taken' with a shot seen, overturned by no shot (then the attack needs a ZL target)";
 
 // design-form-kinds-families-0143 phase 5 (N6, not read): a water kind made on land (at Link's feet) still moves by its
 // own Walk / Swim. Confirmed by "form loco:" lines with a body speed above 0; overturned by "form loco: STALLED" or a
