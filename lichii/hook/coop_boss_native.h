@@ -346,6 +346,13 @@ bool PlainDeath(std::optional<std::int32_t> life, bool owner_dead);
 // hand stunned in 'DamageLp', verb 13, or his body in 'Attack', verb 40, read as attacking for the whole wait).
 bool StallJudged(std::string_view animation, std::optional<std::int32_t> life,
                  std::optional<bool> own_attack = std::nullopt);
+// design-boss-owner-model-0144 P1c idle watch (Table::StillWatch, out of a take-over's window): it judges a fight move
+// with its own Attack or Interrupt attribute (Boss::own_attack), and a wait its AI chose only for these bosses.
+// Ganondorf's 'Wait' (verb 103, attributes 0x0) after his AI lost its target is such a wait (bubba000 12-15). Every
+// other boss's no-attack phase waits on the players: Gohma on the ceiling, Barinade's jellyfish, Phantom Ganon in his
+// paintings, Volvagia burrowed, Morpha in her water, Bongo Bongo's hands, Twinrova in the air, Dead Hand under the
+// ground (fix-deadhand-wait-stall-0141, fix-boss-stall-waits-0143): never re-chosen there.
+bool IdleWaitJudged(std::string_view name);
 
 // fix-boss-stall-waits-0143: the group a boss member belongs to whose members order each other by the game's own
 // actor messages (docs/dungeons-boss.md "Bongo Bongo's messages", read-bpt-5: the body orders a hand 0x34260000 and
@@ -598,8 +605,8 @@ struct Counts {
     std::uint64_t made_ours_own_other = 0;
     // Row 361: made ours mid-roll: its roll went on to its old owner's target place (PlanMadeOurs roll_on).
     std::uint64_t made_ours_mid_roll = 0;
-    std::uint64_t takeover_stuck = 0;
-    std::uint64_t idle_stuck = 0;  // design-boss-owner-model-0144 P1c: still kIdleStillSteps with no hit: re-chosen  // design-boss-owner-model-0144 P1c: stuck soon after its take-over: re-chosen
+    std::uint64_t takeover_stuck = 0;  // design-boss-owner-model-0144 P1c: stuck soon after its take-over: re-chosen
+    std::uint64_t idle_stuck = 0;      // design-boss-owner-model-0144 P1c: still kIdleStillSteps with no hit: re-chosen
     std::uint64_t made_ours_mid_stun = 0;  // fix-kd-down-stall-0144: made ours in its old owner's stun: re-chosen
     // ... and of those, chosen again at the roll's end (its own AI's last ask was another move).
     std::uint64_t mid_roll_rechosen = 0;

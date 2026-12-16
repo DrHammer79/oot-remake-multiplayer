@@ -770,7 +770,7 @@ void Table::StillWatch(Entry& e, const Boss& b, bool member_waits) {
     const bool takeover = e.made_ours_at != 0 && steps_ - e.made_ours_at <= kTakeoverWatchSteps;
     const bool judged = b.position && !e.event_held && !e.dying && !(NotBegun(b.name) && !e.hit) &&
                         StallJudged(b.animation, b.life) && !coop::protocol::anim::IsStun(b.animation) &&
-                        !member_waits &&
+                        !member_waits && (takeover || b.own_attack.value_or(false) || IdleWaitJudged(b.name)) &&
                         (takeover ? e.takeover_rechoices < kMaxTakeoverRechoices : e.idle_rechoices < kMaxIdleRechoices);
     const auto moved = [&] {
         float d2 = 0.0f;
@@ -1449,6 +1449,10 @@ bool StallJudged(std::string_view animation, std::optional<std::int32_t> life, s
     namespace anim = coop::protocol::anim;
     return !animation.empty() && animation != "Sleep" && life && *life > 0 && !anim::IsDeath(animation) &&
            !anim::IsEvent(animation) && own_attack.value_or(true);
+}
+
+bool IdleWaitJudged(std::string_view name) {
+    return name == "Enemy_DungeonBoss_Ganondorf";
 }
 
 bool Table::OwnTime(const Entry& e) const {
