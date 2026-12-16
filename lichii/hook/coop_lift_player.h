@@ -2763,6 +2763,19 @@ private:
     std::string key_;
     std::uint64_t said_ms_ = 0;
 };
+// fix-carry-npc-horizontal-0144-2 (round 2, the owner bug loop's probable cause; the probe above stays to tell it):
+// whether a copy's AS takes its player's sampled AS variables (row 307 Writer) now. A Link copy never does (its pose
+// copy shows its player's blend). A Character Select character's copy does, EXCEPT while carried
+// (CoopPose::AsShown): then, as its bones already are not, nothing of ours drives its AS but its player's command, so
+// it shows the carried stand exactly as a Link copy does. Why (Player_Child.root.asb, the AS both copies run, walked
+// node by node): the carried player's own game samples its Link held off the ground, so InAir is expected to arrive 1
+// (and LinearVelXZ the carrier's walk) for the whole hold (the probe line prints it), and the commands a carried player plays read it: WeaponEquipOn /
+// Off (+Upper), GuardNayru / GuardBreak, DamageS, DamageLStand, Knockback, WallOff, GrabEd and more pick their AIR
+// variants on InAir; Move, Land, Rolling, SlippingDown pick swim/water ones on InWater; 'Wait' itself reads neither
+// InAir nor a lying clip (1618 nodes: InWater only picks a Wait_Service_LookAround variant, LiftableType 8 the
+// empty-handed stand). A Link copy keeps its ground values there. Once the carry ends its writes go on from its
+// player's samples (the Writer writes what differs), so nothing is left behind.
+inline bool CopyTakesAsVars(bool character_copy, bool carried) { return character_copy && !carried; }
 }  // namespace held_probe
 
 } // namespace CoopLiftPlayer
