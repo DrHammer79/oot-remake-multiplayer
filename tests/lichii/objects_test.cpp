@@ -11974,10 +11974,13 @@ struct MostCopy {
         s.id = id;
         s.epoch = 1;
     }
-    void Sample(std::uint64_t ms, std::int32_t max) {
+    // (own_max: the copy's most as its game shows it at the walk after the sample; P1's read-back)
+    void Sample(std::uint64_t ms, std::int32_t max, std::int32_t own_max = 2) {
         s.state.life = proto::ObjectLife{2, max};
         sync.Receive(s);
-        RTick(sync, ms * kMs, {Enemy(0x100, 0x11, 2, 0.0f, name)});
+        Seen e = Enemy(0x100, 0x11, 2, 0.0f, name);
+        e.life = proto::ObjectLife{2, own_max};
+        RTick(sync, ms * kMs, {e});
     }
     std::size_t Notes(std::string_view part) {
         std::size_t n = 0;
@@ -12007,6 +12010,54 @@ TEST_CASE("objects: copy most: a boss copy's most differing from its owner's for
     c.Sample(7100, 30);
     CHECK(c.Notes("copy most 2, its owner's 30") == 1);
     CHECK(c.sync.MostDiffers() == 2);
+}
+
+// design-copy-most-life-0142 P1: a higher owner's most is written into the copy once, read back, kept or tried again.
+TEST_CASE("objects: copy most P1: a higher owner's most held 2 s is written once, kept, the raise levels its life") {
+    MostCopy c;
+    c.Sample(10, 40);
+    c.Sample(1000, 40);
+    CHECK(c.sync.TakeMostWrites().empty());  // (held 2 s first)
+    c.Sample(2100, 40);
+    const auto w = c.sync.TakeMostWrites();
+    REQUIRE(w.size() == 1);
+    CHECK(w[0].address == 0x100);
+    CHECK(w[0].most == 40);
+    CHECK(c.Notes("copy most 2 -> 40 (its owner's): written: Enemy_DungeonBoss_Ganondorf") == 1);
+    c.Sample(2200, 40, 40);  // (on its way: its game takes it before this walk)
+    CHECK(c.sync.TakeMostWrites().empty());
+    c.Sample(2300, 40, 40);
+    CHECK(c.sync.MostKept() == 1);
+    const auto notes = c.sync.TakeNotes();
+    std::size_t kept = 0;
+    for (const auto& n : notes) kept += n.find("copy most 40 kept (its owner's)") != std::string::npos ? 1 : 0;
+    CHECK(kept == 1);
+    CHECK(c.sync.TakeMostWrites().empty());  // never written again once level
+    CHECK(c.sync.MostWritten() == 1);
+}
+
+TEST_CASE("objects: copy most P1: a most the game puts back is tried 3 times, then left, a lower one is logged only") {
+    MostCopy c;
+    c.Sample(10, 40);
+    std::size_t writes = 0;
+    for (std::uint64_t ms = 2100; ms <= 9000; ms += 1100) {
+        c.Sample(ms, 40);  // (its game shows 2 again every walk)
+        writes += c.sync.TakeMostWrites().size();
+    }
+    CHECK(writes == 3);
+    CHECK(c.sync.MostPutBack() == 3);
+    CHECK(c.Notes("left as the game keeps it") == 1);
+    MostCopy low;
+    low.Sample(10, 1);
+    low.Sample(2100, 1);
+    CHECK(low.sync.TakeMostWrites().empty());
+    CHECK(low.Notes("copy most above its owner's: left (lowering not proven)") == 1);
+    MostCopy off;
+    off.sync.SetMostFollow(false);
+    off.Sample(10, 40);
+    off.Sample(2100, 40);
+    CHECK(off.sync.TakeMostWrites().empty());
+    CHECK(off.sync.MostDiffers() == 1);  // (P0's count goes on)
 }
 
 TEST_CASE("objects: copy most: a difference shorter than 2 s is not counted") {
