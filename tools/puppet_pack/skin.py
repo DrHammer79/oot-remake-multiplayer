@@ -57,6 +57,12 @@ def find_romfs(mod_dir):
     for cand in (os.path.join(mod_dir, "romfs"), mod_dir):
         if os.path.isdir(os.path.join(cand, "Pack", "Actor")):
             return cand
+    for cand in (os.path.join(mod_dir, "romfs"), mod_dir):
+        model_dir = os.path.join(cand, "Model")
+        if os.path.isdir(model_dir) and any(n.startswith("Armor_") for n in os.listdir(model_dir)):
+            # (review-0144-cf: a tunic set, design-custom-models-0145 phase 3, said as such, not as a broken folder)
+            raise SkinError(f"{mod_dir}: a tunic model only (Model/Armor_*): tunics come in a later version; this one "
+                            "takes Link's body (Model/Player_Adult or Player_Child)")
     raise SkinError(f"{mod_dir}: no romfs folder with Pack/Actor or Model/Player_<Age>.Player_<Age>.bfres.zs in it")
 
 
