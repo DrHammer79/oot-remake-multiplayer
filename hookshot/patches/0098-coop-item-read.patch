@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: coop-fetch <coop-fetch@localhost>
-Date: Wed, 16 Dec 2026 00:18:58 -0900
+Date: Wed, 16 Dec 2026 00:42:38 -0900
 Subject: [PATCH] Co-op item read: the saved selected item, answered for
  another player's real Player in their update
 
@@ -146,18 +146,18 @@ index 000000000..674567911
 +
 +#endif
 diff --git a/nx2/coop_hooks.py b/nx2/coop_hooks.py
-index 659d07c5a..2f42c3cce 100644
+index 659d07c5a..2c9c0fa8d 100644
 --- a/nx2/coop_hooks.py
 +++ b/nx2/coop_hooks.py
-@@ -109,6 +109,8 @@ def install(lifter, img, build_id):
-     coop_copy_ctx.install(lifter, img, build_id)
-     import coop_copy_feel   # (patch 0092: the copy context counts rumble, camera shake and HUD notice requests)
-     coop_copy_feel.install(lifter, img, build_id)
+@@ -105,6 +105,8 @@ def install(lifter, img, build_id):
+     coop_player_slot.install(lifter, img, build_id)
+     import coop_player_status   # (patch 0085: another player's Player never writes our PlayerStatus)
+     coop_player_status.install(lifter, img, build_id)
 +    import coop_item_read   # (patch 0098: the saved selected item read answers another player's item in their update)
 +    coop_item_read.install(lifter, img, build_id)
-     import coop_gauge_lift   # (patch 0074: the heart gauge takes an enemy form's life in instead of Link's)
-     coop_gauge_lift.install(lifter, img, build_id)
-     return len(FRAME_SITES) + 1
+     import coop_copy_ctx   # (patch 0089: the copy context: actor update pair + save setter wraps)
+     coop_copy_ctx.install(lifter, img, build_id)
+     import coop_copy_feel   # (patch 0092: the copy context counts rumble, camera shake and HUD notice requests)
 diff --git a/nx2/coop_item_read.py b/nx2/coop_item_read.py
 new file mode 100644
 index 000000000..a08eebf9f
