@@ -210,6 +210,7 @@ void Machine::Enter(State state, std::uint64_t now_us) {
     watch_ = 0;
     spectate_since_us_ = now_us;
     quiet_us_ = 0;
+    boss_told_ = false;
     move_ = Move::none;
     move_to_ = 0;
     move_since_us_ = 0;
@@ -592,7 +593,19 @@ Output Machine::Frame(const Input& in) {
             break;
         }
         watch_ = PickWatch(in);
-        quiet_us_ = in.connected && Quiet(in) ? quiet_us_ + step : 0;
+        {
+            // design-boss-owner-model-0144 P5 (rule 7): in a boss fight a spectator watches until the boss falls
+            // (CoopBoss::Fighting over: its death's outro ran, or its defeat was heard). The quiet rule waits: a
+            // boss away from the one watched (under the floor, across the room) is no end of the fight. A move
+            // already asked, the row 318 entrance (nobody here to watch) and the wipe stand as they are.
+            const bool boss_hold = in.boss_spectate && !run;
+            if (boss_hold && !boss_told_ && move_ == Move::none && watch_ != 0) {
+                boss_told_ = true;
+                out.by = watch_;
+                out.events.push_back(Event::boss_watch);
+            }
+            quiet_us_ = in.connected && !boss_hold && Quiet(in) ? quiet_us_ + step : 0;
+        }
         {
             // Coming back: first our Link is moved (beside the one watched,
             // else to the entrance), then up. Never up where we lay with an
@@ -1017,6 +1030,9 @@ std::optional<std::string> OwnLine(Event event, std::string_view by_name) {
             return "You are back: you go to " + std::string(by_name);  // row 330: not left at the last save
         }
         break;
+    case Event::boss_watch:
+        return "The boss fight goes on: you watch " + std::string(by_name.empty() ? "a teammate" : by_name) +
+               " until the boss falls";
     case Event::died:
     case Event::alone:  // the respawned line that follows says it
         break;

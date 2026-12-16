@@ -76,6 +76,7 @@ struct Game {
     bool game_over = false;       // row 350: the game's Game Over saved (one frame: Step clears it)
     bool villain = false;         // Heroes vs Villains
     bool boss_fight = false;      // design-dbno-boss-revive-grow-0142: CoopBoss::Fighting
+    bool boss_spectate = false;   // design-boss-owner-model-0144 P5: the fight with boss_down_spectate on
     Input::Run run{};             // design-rogue-core P1c: a Trial of Courage run (wave_start: one frame)
     // Teammate::here as the glue's ShownHere gives it outside a dungeon (in
     // the game, our place, a position); false: the test sets it itself.
@@ -108,6 +109,7 @@ struct Game {
         in.game_over = std::exchange(game_over, false);
         in.villain = villain;
         in.boss_fight = boss_fight;
+        in.boss_spectate = boss_spectate;
         in.run = run;
         run.wave_start = false;
         Output out = machine.Frame(in);
@@ -2338,4 +2340,75 @@ TEST_CASE("dbno run: every player down in a session: all down, nobody out") {
     CHECK(out.state == State::downed);
     CHECK_FALSE(g.Saw(Event::wiped));
     CHECK(*g.life == CoopDbno::kDownedLife);
+}
+
+
+// --- design-boss-owner-model-0144 P5: downed players spectate until the boss falls ---
+
+TEST_CASE("dbno boss spectate: no enemy near the one watched mid-fight: still watching until the boss falls") {
+    Game g;
+    g.team = {Threatened(Mate(2, {30, 0, 0}), CoopDbno::Threat::clear)};
+    g.boss_fight = true;
+    g.boss_spectate = true;
+    Spectate(g);
+    // The boss away from them (quiet) for long: no move, no respawn while the fight runs.
+    CHECK(g.Run(30 * kS).state == State::spectating);
+    CHECK(g.beside_asks == 0);
+    CHECK(g.entrance_asks == 0);
+    CHECK_FALSE(g.Saw(Event::respawned));
+    CHECK(std::count(g.events.begin(), g.events.end(), Event::boss_watch) == 1);
+    CHECK(CoopDbno::OwnLine(Event::boss_watch, "Saria") ==
+          "The boss fight goes on: you watch Saria until the boss falls");
+    // The boss falls (its outro over): the quiet rule, then up beside them.
+    g.boss_fight = false;
+    g.boss_spectate = false;
+    CHECK(g.Run(CoopDbno::kQuietUs - kFrame).state == State::spectating);
+    g.Run(2 * kFrame);
+    const Output o = g.Step();
+    CHECK(o.state == State::up);
+    CHECK(g.beside_asks == 1);
+    CHECK(g.Saw(Event::respawned));
+    CHECK(g.life == CoopDbno::kRespawnLife);
+}
+
+TEST_CASE("dbno boss spectate: the key off (boss_fight only): back up by the quiet rule as before") {
+    Game g;
+    g.team = {Threatened(Mate(2, {30, 0, 0}), CoopDbno::Threat::clear)};
+    g.boss_fight = true;
+    Spectate(g);
+    CHECK(g.Run(CoopDbno::kQuietUs + 3 * kFrame).state == State::up);
+    CHECK_FALSE(g.Saw(Event::boss_watch));
+}
+
+TEST_CASE("dbno boss spectate: nobody left up mid-fight: the wipe and the real Game Over, unchanged") {
+    Game g;
+    g.team = {Threatened(Mate(2, {30, 0, 0}), CoopDbno::Threat::enemy)};
+    g.boss_fight = true;
+    g.boss_spectate = true;
+    Spectate(g);
+    g.Run(5 * kS);
+    g.team[0].state = State::out;  // the last one standing died the game's death
+    CHECK(g.Run(CoopDbno::kWipeGraceUs - kFrame).state == State::spectating);
+    const Output o = g.Step();
+    CHECK(o.state == State::out);
+    CHECK(g.Saw(Event::wiped));
+    CHECK(g.life == 0);
+}
+
+TEST_CASE("dbno boss spectate: gave up mid-fight: watching until the boss falls too") {
+    Game g;
+    g.team = {Threatened(Mate(2, {1, 0, 0}), CoopDbno::Threat::clear)};
+    g.boss_fight = true;
+    g.boss_spectate = true;
+    g.Down();
+    g.Step();
+    g.give_up = true;
+    g.Run(CoopDbno::kGiveUpUs + 2 * kFrame);
+    g.give_up = false;
+    REQUIRE(g.machine.Now() == State::spectating);
+    CHECK(g.Run(20 * kS).state == State::spectating);
+    CHECK(g.Saw(Event::boss_watch));
+    g.boss_fight = false;
+    g.boss_spectate = false;
+    CHECK(g.Run(CoopDbno::kQuietUs + 3 * kFrame).state == State::up);
 }
