@@ -2939,8 +2939,12 @@ void Session::on_damage(ConnectionId id, Connection& c, Damage& d, std::uint64_t
       // its owner (TurnRule::stun_stays: King Dodongo) is not handed over. The DAMAGE 0 above went to the owner, whose
       // game replays the stun's hit record (ReplayStuns): its own AI takes the stun, every copy follows. A hand-over
       // here came mid-roll or mid-move and gave the stunner's body (where its copy ate the bomb) the old owner's roll.
-      // design-boss-owner-model-0144 P3: every boss's stun is its owner's to apply (boss_stun_to_owner).
-      if (config_.boss_stun_to_owner || turn_rule(root->actor, config_.boss_turn_us, config_.boss_turn_table).stun_stays) {
+      // design-boss-owner-model-0144 P3: every boss's stun is its owner's to apply (boss_stun_to_owner), when the
+      // DAMAGE 0 carries the stun's hit record: that record is what the owner's game replays (ReplayStuns skips a stun
+      // without one). A stun with none (an older game, a weak-point hit that moved no hit id) would be lost there, so
+      // it takes the way back below (the stunner gets the boss, where the stun already is).
+      if ((config_.boss_stun_to_owner && d.hit_record) ||
+          turn_rule(root->actor, config_.boss_turn_us, config_.boss_turn_table).stun_stays) {
         ++f.kept_one_owner;
         ++stats_.boss_stun_kept;
         root->stun_retry.reset();
