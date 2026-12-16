@@ -365,8 +365,10 @@ def is_seed(name, path):
     if folded.split("/", 1)[0] == CONTROL:
         return False
     leaf = folded.rsplit("/", 1)[-1]
-    return (os.path.isfile(os.path.join(path, SEED_FILE)) or leaf.startswith("randomizer")
-            or leaf.startswith("oot_randomizer") or "ootrr" in leaf)
+    # (review-0144-al: the names exactly, not any mod whose name starts with "randomizer" or holds "ootrr": a second
+    # such mod is not a seed and must not be left out of the merge)
+    return (os.path.isfile(os.path.join(path, SEED_FILE)) or leaf == "randomizer" or leaf.startswith("randomizer-")
+            or leaf.startswith("oot_randomizer_") or leaf.startswith("zz_ootrr"))
 
 
 def kept_seed(root):

@@ -1897,6 +1897,14 @@ class MergeGameDataTest(unittest.TestCase):
         self.assert_one_seed(self.two_seeds(built, "Randomizer", keep=built), built, "Randomizer")
         self.assertTrue(os.path.isdir(os.path.join(self.mods, "Randomizer")))
 
+    def test_only_seed_names_are_seeds(self):
+        # review-0144-al: a mod merely named like the randomizer is not a seed (two of them: one was left out)
+        for name in ("Randomizer", "randomizer-AT38ZZCL-open", "OoT_Randomizer_0123456789abcdef", "zz_OOTRR-CUSTOM",
+                     "zz_OOTRR-test"):
+            self.assertTrue(mt.is_seed(name, os.path.join(self.mods, "none")), name)
+        for name in ("Randomizer Tracker", "randomizerHud", "OOTRR Fonts", mt.CONTROL, mt.CONTROL + "/x"):
+            self.assertFalse(mt.is_seed(name, os.path.join(self.mods, "none")), name)
+
     def assert_refused(self, why):
         raw = read(os.path.join(self.mods, self.HAND, "romfs", "GameData", GD))
         self.assertEqual(self.merge(), {})
