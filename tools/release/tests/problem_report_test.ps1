@@ -689,14 +689,25 @@ $ctx27 = @(
     '[hos Presentation Thread] coop: bosses: Boss_Dodongo: ours held ''Roll'' (brain 2, action none, life 12) 20 s with no hit: stuck, its AI chooses again (3 of 3)',
     '[hos host] warning: coop: save: our game is in its autosave cooldown for longer than the wait and its last save is more than 30 s old: sending our last save on disk at once, not the game as it is now',
     '[hos host] coop: host: refused a connection, reason 3',
-    '[hos host] coop: host: refused a connection, reason 3: 4 players wait for the host''s answer already'
+    '[hos host] coop: host: refused a connection, reason 3: 4 players wait for the host''s answer already',
+    '[hos sead::MainThread] warning: coop: voice: microphone USB Audio Device is not connected; silence until it is back',
+    '[hos host] coop: save: our game''s gate refused the autosave ask (step 4, a player state it does not save in (a talk or a cutscene), +0x158 = 0x0, Bool 0x1a2b clear, no cooldown): asked again every 500 ms for 25 s',
+    '[hos host] warning: coop: save: our game did not save within 25 s of the ask (it took the ask or was in a talk or a cutscene the whole wait): sending our last save on disk, not the game as it is now',
+    '[hos host] warning: coop: save: our game did not save within 60 s of the ask (it refused: a boss room, just saved at a door, or its own off bits): sending our last save on disk, not the game as it is now',
+    '[hos host] warning: coop: save: our game''s autosave is off (its own setting): sending our last save on disk at once, not the game as it is now',
+    '[hos host] warning: coop: save: our game''s own gate refused the autosave the whole window: the guests get our last save on disk',
+    '[hos host] coop: save: our game''s gate refused the autosave ask (step 2, the game''s autosave-off Bool 0x1a2b is set, +0x158 = 0x0) after 1 refusals: the guests get our last save on disk at once',
+    '[hos host] coop: multiplayer tab: local co-op: launcher: 1 started, 0 ran already, 0 did not start; restart asked [], restarted [], lost [], not refit [1]: Not enough free memory for 1 game (about 6 GB needed, 3 GB free: RAM + page file). The game may close: close other programs, or free space on drive C: (too full for the page file to grow).'
 )
 foreach ($l in $ctx27) { Check ((Get-ProblemKind $l) -eq 'context') "filter-27 context: $l" }
 foreach ($l in @(
     '[hos host] warning: coop: server refused: wrong game build',
     '[hos Presentation Thread] coop: bosses: Boss_Goma: ours held ''Wait'' 60 s with no hit: stuck, its AI gave up',
     '[hos host] warning: coop: save: could not send our save to player 2',
-    '[hos host] coop: host: refused a connection, reason 13'
+    '[hos host] coop: host: refused a connection, reason 13',
+    '[hos sead::MainThread] warning: coop: voice: microphone USB Audio Device could not be opened',
+    '[hos host] warning: coop: save: our game''s own gate refused the autosave the whole window: the test''s autosave is not asked',
+    '[hos host] coop: multiplayer tab: local co-op: launcher: 1 started, 0 ran already, 0 did not start; restart asked [], restarted [], lost [2], not refit [1]: Not enough free memory for 1 game (about 6 GB needed, 3 GB free: RAM + page file). The game may close: close other programs.'
 )) { Check ((Get-ProblemKind $l) -eq 'problem') "filter-27 problem: $l" }
 $s27 = @{ choice = 'on'; runs = @(); sent = [ordered]@{} }
 $log27 = New-Log 'filter27_log.txt' 'abcd2727abcd2727abcd2727abcd2727' $ctx27
