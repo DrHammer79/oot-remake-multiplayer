@@ -342,14 +342,13 @@ index 5bfae8fff..900f5de24 100644
      assert "redact" not in logger, "the game logs raw: the builder redacts each line (build_core::game_log)"
      for marker in ("void hos_log(", "void hos_log_at("):
          wrapper = block(threads, marker)
-@@ -228,6 +232,10 @@ def main():
+@@ -228,6 +232,9 @@ def main():
                      assert "CRASH: went on after the builder's read" in stderr, "the game goes on once read"
++                    assert "fatal" not in values and "guest_pc" not in values, "(coop-crash-fatal-text) a fault has no fatal message"
                  else:
                      assert "exit: 3" in head and one(values, "reason") == "hos_fatal"
 +                    # (coop-crash-fatal-text) the fatal message and where the halted guest thread stopped
 +                    assert one(values, "fatal") == "trap at 0x83c66310 (insn 00000000)" and one(values, "guest_pc") == "0x83c66310"
-+                if mode == "segv":
-+                    assert "fatal" not in values and "guest_pc" not in values, "a fault has no fatal message"
                      assert "FATAL: went on (1 0)" in stderr, "the first fault wins; the second waits and writes nothing"
          print("PASS: a real fault and a fatal error, read by the builder and from the game's own copies")
  
