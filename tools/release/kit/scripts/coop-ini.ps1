@@ -26,6 +26,12 @@ function Test-CoopPassword([string]$Value) {
     return ([System.Text.Encoding]::UTF8.GetByteCount($Value) -le 128)
 }
 
+# A join password a host chooses (server_password): as Test-CoopPassword, and at least 6 characters (the server's
+# host_password_problem: a short one falls to guessing). Joins keep Test-CoopPassword, so an older host's still works.
+function Test-CoopHostPassword([string]$Value) {
+    return (Test-CoopPassword $Value) -and $Value.Length -ge 6
+}
+
 # A player colour (coop-options.ini's color, the emulator's LICHII_COOP_COLOR): one of the
 # names below (case does not matter) or #RRGGBB / RRGGBB. The names are the emulator's
 # (lichii/hook/coop_colors.cpp); keep the two lists the same.

@@ -122,6 +122,11 @@ std::optional<CommandLine> parse_command_line(const std::vector<std::string>& ar
 // null when it is fine. Empty passes here (the option may come from an
 // environment variable); main then refuses to start without a password.
 const char* password_problem(std::string_view password);
+// A password a host chooses (coop_server --password / --password-env, the game's Host page, a change while hosting):
+// password_problem, and at least kMinHostPasswordChars characters, as a short one falls to guessing from many
+// addresses (audit B4). Joins keep password_problem: an older host's shorter password still lets its friends in.
+inline constexpr std::size_t kMinHostPasswordChars = 6;
+const char* host_password_problem(std::string_view password);
 
 // The --help text.
 const char* usage();

@@ -33,6 +33,16 @@ const char* password_problem(std::string_view password) {
   return nullptr;
 }
 
+const char* host_password_problem(std::string_view password) {
+  if (const char* why = password_problem(password)) return why;
+  std::size_t chars = 0;
+  for (const char ch : password) {
+    if ((static_cast<unsigned char>(ch) & 0xC0) != 0x80) ++chars;   // (UTF-8: a character's first byte)
+  }
+  if (chars < kMinHostPasswordChars) return "shorter than 6 characters";
+  return nullptr;
+}
+
 std::optional<protocol::DifficultyChoice> parse_difficulty(const std::string& text) {
   using protocol::DifficultyPreset;
   protocol::DifficultyChoice c;
@@ -218,7 +228,7 @@ std::optional<CommandLine> parse_command_line(const std::vector<std::string>& ar
       }
       const std::string& value = args[++i];
       if (arg == "--password") {
-        if (const char* why = password_problem(value)) {
+        if (const char* why = host_password_problem(value)) {
           error = std::string("--password: ") + why;
           return std::nullopt;
         }

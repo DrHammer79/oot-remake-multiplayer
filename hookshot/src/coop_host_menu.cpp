@@ -416,9 +416,14 @@ int Menu::HostStart(const HosCoopHostOptions* o) {
         Fail("that join password is kept for public games; choose another one", HOS_COOP_PROBLEM_BAD_PASSWORD);
         return 0;
     }
+    if (job.same_network_open && (job.upnp || job.invite || !job.relay_via.empty())) {
+        // (as HostService::start: open online too, so this network's players need the password as well, audit B4;
+        // the status says so, so the network line carries the password)
+        job.same_network_open = false;
+    }
     if (job.password.empty()) {
         job.password = nat::make_password();  // every session has one; the invite code carries it
-    } else if (const char* why = coop::server::password_problem(job.password)) {
+    } else if (const char* why = coop::server::host_password_problem(job.password)) {
         Fail(std::string("the join password is ") + why, HOS_COOP_PROBLEM_BAD_PASSWORD);
         return 0;
     } else if (job.password.find(' ') != std::string::npos) {
@@ -1161,7 +1166,7 @@ int Menu::SetPassword(const char* password) {
     const char* why = status_.state != HOS_COOP_HOSTING ? "the join password changes only while hosting"
                       : text.empty()                    ? "type the new join password first"
                       : text.find(' ') != std::string::npos ? "the join password has a space; use one without"
-                                                            : coop::server::password_problem(text);
+                                                            : coop::server::host_password_problem(text);
     if (why != nullptr) {
         status_.problem = HOS_COOP_PROBLEM_BAD_PASSWORD;
         CopyText(status_.message, sizeof status_.message,

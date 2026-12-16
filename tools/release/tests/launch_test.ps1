@@ -187,6 +187,8 @@ try {
     . (Join-Path $kitSrc 'scripts\coop-ini.ps1')
     foreach ($good in 'blue', 'Purple', '#FF8020', 'ff8020') { Check (Test-CoopColor $good) "a colour: $good" }
     foreach ($bad in 'blurple', '#FF802', '#GG8020', '') { Check (-not (Test-CoopColor $bad)) "not a colour: '$bad'" }
+    # A host's server_password: at least 6 characters (audit B4); a join keeps any (an older host's short one).
+    Check (-not (Test-CoopHostPassword '12345') -and (Test-CoopHostPassword 'hunter2') -and (Test-CoopPassword '1')) 'host password: at least 6 characters, a join keeps any'
     # privacy-name (0.11.1 player report): a new player's offered name is random, a valid co-op name, never this PC's names.
     foreach ($i in 1..50) {
         $n = New-CoopName

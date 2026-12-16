@@ -1371,6 +1371,32 @@ TEST_CASE("public game: listed with the public bit, relay only, a guest joins wi
   host.stop();
 }
 
+TEST_CASE("same network open: closed when the game is also open online (a relay), kept for this network alone") {
+  EnetLife enet;
+  RelayServer relay_server(0, 0x7F000001u, RelayConfig{});
+  REQUIRE(relay_server.start());
+  for (int online = 0; online < 2; ++online) {
+    std::vector<std::string> said;
+    HostServiceConfig c;
+    c.port = 0;
+    c.bind = 0x7F000001u;
+    c.helper_bind = 0x7F000001u;
+    c.session.join_password = "friends-only";
+    c.session.same_network_open = true;
+    if (online) c.relay_via = "127.0.0.1:" + std::to_string(relay_server.port());
+    c.log = [&](const std::string& line) { said.push_back(line); };
+    HostService host(c);
+    std::string error;
+    REQUIRE(host.start(error));
+    const auto has = [&](const std::string& start) {
+      return std::any_of(said.begin(), said.end(), [&](const std::string& l) { return l.rfind(start, 0) == 0; });
+    };
+    CHECK(has("players from a private address (this network) join without the join password") == !online);
+    CHECK(has("players on this network need the join password too") == (online == 1));
+    host.stop();
+  }
+}
+
 TEST_CASE("public game: new joiners wait for the host by default, open joins and a dedicated server let them in") {
   EnetLife enet;
   RelayServer relay_server(0, 0x7F000001u, RelayConfig{});
