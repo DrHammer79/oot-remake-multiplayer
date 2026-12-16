@@ -3262,6 +3262,13 @@ SessionConfig quiet_config() {
 
 // Players 1 and 2 in the Field, both with enemy 7 loaded. Player 1 owns it
 // and has said it stands at x = 0 with life 12.
+// design-boss-owner-model-0144 P3: the way back (boss_stun_to_owner off): a stun by a copy hands the boss to the
+// stunner, as before P3. The tests of that hand-over run with it.
+SessionConfig stun_handover(SessionConfig config) {
+  config.boss_stun_to_owner = false;
+  return config;
+}
+
 struct OwnerHarness : Harness {
   explicit OwnerHarness(SessionConfig config = quiet_config()) : Harness(std::move(config)) {
     join(1, "Link");
@@ -4002,7 +4009,7 @@ TEST_CASE("review-geno-0119-3: a stun right after a boss turn still hands the bo
   // A turn passes at every attack's end now (#308), and boss_hitter_cooldown_us (8 s) counted from any change of
   // owner refused nearly every stun from another player (Gohma's eye, a ball sent back into a copy Phantom Ganon).
   // A turn starts no hitter cooldown; a hand-over to a stunner still does.
-  TurnHarness h;
+  TurnHarness h(stun_handover(turn_config()));
   h.stand(1, 4);
   h.stand(2, 6);
   h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
@@ -4035,7 +4042,7 @@ TEST_CASE("review-geno-0119-3: a stun right after a boss turn still hands the bo
 // holds (boss_hitter_cooldown_us 8 s, boss_owner_hit_hold_us 6 s): only by stun_handover_cooldown_us (1 s) since
 // her last change of owner. A life hit keeps both holds. A turn's ask still pending is re-aimed at the stunner.
 TEST_CASE("fix-528: a boss stun 3 s after a stun hand-over hands her to the stunner, 0.5 s after: not yet") {
-  OwnerHarness h;
+  OwnerHarness h(stun_handover(quiet_config()));
   h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
   h.stand(1, 4);
   h.stand(2, 6);
@@ -4059,7 +4066,7 @@ TEST_CASE("fix-528: a boss stun 3 s after a stun hand-over hands her to the stun
 // 'Down' after a bomb he ate there) while the owner's moved on, and only the owner could hurt it. It is asked again
 // once the term ends, within boss_stun_retry_us.
 TEST_CASE("fix-boss-sync-0144: a boss stun refused by the cooldown is asked again once the cooldown ends") {
-  OwnerHarness h;
+  OwnerHarness h(stun_handover(quiet_config()));
   h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
   h.stand(1, 4);
   h.stand(2, 6);
@@ -4085,7 +4092,7 @@ TEST_CASE("fix-boss-sync-0144: a boss stun refused by the cooldown is asked agai
 
 TEST_CASE("fix-boss-sync-0144: a refused boss stun is not asked again when the owner's boss is stunned too, or late") {
   {
-    OwnerHarness h;
+    OwnerHarness h(stun_handover(quiet_config()));
     h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
     h.stand(1, 4);
     h.stand(2, 6);
@@ -4105,7 +4112,7 @@ TEST_CASE("fix-boss-sync-0144: a refused boss stun is not asked again when the o
     SessionConfig config = quiet_config();
     config.log = [&lines](const std::string& line) { lines.push_back(line); };
     config.stun_handover_cooldown_us = 3'000'000;  // a hold longer than boss_stun_retry_us (1.5 s)
-    OwnerHarness h(config);
+    OwnerHarness h(stun_handover(config));
     h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
     h.stand(1, 4);
     h.stand(2, 6);
@@ -4125,7 +4132,7 @@ TEST_CASE("fix-boss-sync-0144: a refused boss stun is not asked again when the o
   {
     SessionConfig off = quiet_config();  // the switch: as before
     off.boss_stun_retry_us = 0;
-    OwnerHarness h(off);
+    OwnerHarness h(stun_handover(off));
     h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
     h.stand(1, 4);
     h.stand(2, 6);
@@ -4142,7 +4149,7 @@ TEST_CASE("fix-boss-sync-0144: a refused boss stun is not asked again when the o
 
 TEST_CASE("fix-528: a boss stun 2 s after the owner's own hit hands her over, a life hit does not") {
   {
-    OwnerHarness h;  // the defaults: a life hit never hands a boss over
+    OwnerHarness h(stun_handover(quiet_config()));  // the defaults: a life hit never hands a boss over
     h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
     h.receive(1, ObjectSample{0, placed(7), 0, state_at(0, 12)}, kChannelObjectSamples);
     h.stand(1, 4);
@@ -4157,7 +4164,7 @@ TEST_CASE("fix-528: a boss stun 2 s after the owner's own hit hands her over, a 
     CHECK(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
   }
   {
-    OwnerHarness h(hit_handover_config());  // a build that hands a boss over on a life hit: both holds as before
+    OwnerHarness h(stun_handover(hit_handover_config()));  // a build that hands a boss over on a life hit: both holds as before
     h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
     h.receive(1, ObjectSample{0, placed(7), 0, state_at(0, 12)}, kChannelObjectSamples);
     h.stand(1, 4);
@@ -4172,7 +4179,7 @@ TEST_CASE("fix-528: a boss stun 2 s after the owner's own hit hands her over, a 
 }
 
 TEST_CASE("fix-528: a stun while a boss turn is asked: the answer hands her to the stunner, one change") {
-  TurnHarness h;
+  TurnHarness h(stun_handover(turn_config()));
   h.join(3, "Saria");
   h.receive(3, turns_present("Field", {placed(7)}), kChannelOwnership);
   h.stand(1, 4);
@@ -4198,7 +4205,7 @@ TEST_CASE("fix-528: a stun while another stun's ask is pending, or in her finish
   std::vector<std::string> lines;
   SessionConfig config;
   config.log = [&lines](const std::string& line) { lines.push_back(line); };
-  OwnerHarness h(config);
+  OwnerHarness h(stun_handover(config));
   h.join(3, "Saria");
   h.receive(3, present_in("Field", {placed(7)}), kChannelOwnership);
   h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
@@ -4513,7 +4520,7 @@ TEST_CASE("row 215: a boss at life 0 stays with its owner's game: hits, the near
   std::vector<std::string> lines;
   SessionConfig config = hit_handover_config();  // the hitter rule for every hit, and the near rule on
   config.log = [&lines](const std::string& line) { lines.push_back(line); };
-  OwnerHarness h(config);
+  OwnerHarness h(stun_handover(config));
   h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
   h.receive(1, ObjectSample{0, placed(7), 0, state_at(0, 0)}, kChannelObjectSamples);  // his finish
   h.stand(1, 12);  // the owner by the wall, player 2 at the boss
@@ -4552,7 +4559,7 @@ TEST_CASE("row 215: a boss at life 0 stays with its owner's game: hits, the near
 
 TEST_CASE("row 215: a boss in its death animation stays, as does one whose answer comes at life 0") {
   SUBCASE("its death animation, life not yet 0") {
-    OwnerHarness h;
+    OwnerHarness h(stun_handover(quiet_config()));
     h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
     h.receive(1, ObjectSample{0, placed(7), 0, dying_state(2, "Dead_Fall")}, kChannelObjectSamples);
     h.stand(1, 4);
@@ -4566,7 +4573,7 @@ TEST_CASE("row 215: a boss in its death animation stays, as does one whose answe
     CHECK(h.session.object_owner(placed(7)) == owned(1, 0));
   }
   SUBCASE("asked while it lived, answered in its finish") {
-    OwnerHarness h;
+    OwnerHarness h(stun_handover(quiet_config()));
     h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
     h.receive(1, ObjectSample{0, placed(7), 0, state_at(0, 5)}, kChannelObjectSamples);
     h.stand(1, 4);
@@ -4600,7 +4607,7 @@ TEST_CASE("row 215: boss turns never pass a boss on at life 0, even at its attac
 }
 
 TEST_CASE("gohma-sync: by default a boss hit that takes life stays with the owner, a stun hands it over") {
-  OwnerHarness h;  // the defaults
+  OwnerHarness h(stun_handover(quiet_config()));  // the defaults
   h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
   h.receive(1, ObjectSample{0, placed(7), 0, state_at(0, 11)}, kChannelObjectSamples);  // a fight
   h.stand(1, 12);  // the owner by the wall, player 2 at the boss: no near-player move
@@ -4628,7 +4635,7 @@ TEST_CASE("gohma-sync: by default a boss hit that takes life stays with the owne
 }
 
 TEST_CASE("issue 150: a DAMAGE of 0 (a stun in the hitter's game) asks for the boss, harmless to the owner") {
-  OwnerHarness h;
+  OwnerHarness h(stun_handover(quiet_config()));
   h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
   h.stand(1, 4);
   h.stand(2, 6);
@@ -4689,7 +4696,7 @@ TEST_CASE("boss hand-over: a hit passed on after the ask is taken off the answer
     CAPTURE(window);
     SessionConfig config = quiet_config();
     if (!window) config.hit_window_us = 1;  // the old cap alone cannot hide it here
-    OwnerHarness h(config);
+    OwnerHarness h(stun_handover(config));
     h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
     h.receive(1, ObjectSample{0, placed(7), 0, state_at(0, 20)}, kChannelObjectSamples);
     h.stand(1, 4);
@@ -4712,7 +4719,7 @@ TEST_CASE("boss hand-over: a refill inside the hit window is not capped back to 
   std::vector<std::string> lines;
   SessionConfig config = quiet_config();
   config.log = [&lines](const std::string& line) { lines.push_back(line); };
-  OwnerHarness h(config);
+  OwnerHarness h(stun_handover(config));
   h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
   h.receive(1, ObjectSample{0, placed(7), 0, state_at(0, 3)}, kChannelObjectSamples);
   h.stand(1, 4);
@@ -4734,7 +4741,7 @@ TEST_CASE("boss hand-over: a refill inside the hit window is not capped back to 
   CHECK(messages_to<HandoverState>(h, 2) == std::vector<HandoverState>{{1, placed(7), 1, state_at(0, 18)}});
 
   // An older game answers with the life as read (the hit not in it yet): still taken off, once.
-  OwnerHarness old(quiet_config());
+  OwnerHarness old(stun_handover(quiet_config()));
   old.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
   old.receive(1, ObjectSample{0, placed(7), 0, state_at(0, 3)}, kChannelObjectSamples);
   old.stand(1, 4);
@@ -4776,7 +4783,7 @@ TEST_CASE("boss life: a refill reaches every copy at once, and a late joiner get
 }
 
 TEST_CASE("boss hand-over: a hit already in the answer's life is not taken off again") {
-  OwnerHarness h;
+  OwnerHarness h(stun_handover(quiet_config()));
   h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
   h.receive(1, ObjectSample{0, placed(7), 0, state_at(0, 20)}, kChannelObjectSamples);
   h.stand(1, 4);
@@ -4788,7 +4795,7 @@ TEST_CASE("boss hand-over: a hit already in the answer's life is not taken off a
   h.receive(1, HandoverState{0, placed(7), 0, state_at(0, 17)}, kChannelOwnership);  // its pending hit in
   CHECK(messages_to<HandoverState>(h, 2) == std::vector<HandoverState>{{1, placed(7), 1, state_at(0, 17)}});
   // An older game answers with the life as read: the old cap still takes the hit off, once.
-  OwnerHarness old;
+  OwnerHarness old(stun_handover(quiet_config()));
   old.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
   old.receive(1, ObjectSample{0, placed(7), 0, state_at(0, 20)}, kChannelObjectSamples);
   old.stand(1, 4);
@@ -4801,7 +4808,7 @@ TEST_CASE("boss hand-over: a hit already in the answer's life is not taken off a
 }
 
 TEST_CASE("boss hand-over: the new owner's own DAMAGE from before it comes back to it (H4)") {
-  OwnerHarness h;
+  OwnerHarness h(stun_handover(quiet_config()));
   h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
   h.stand(1, 4);
   h.stand(2, 6);
@@ -9073,7 +9080,7 @@ TEST_CASE("bsc-scenes-fix-close-0144: back in the room before the death counts, 
 }
 
 TEST_CASE("a boss never goes to a game whose boss has not begun its fight (unready), by hit or by being near") {
-  OwnerHarness h;
+  OwnerHarness h(stun_handover(quiet_config()));
   h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
   ObjectPresent unready = present_in("Field", {placed(7)});
   unready.objects[0].flags = object_presence::unready;  // player 2 has not played the intro
@@ -9489,7 +9496,7 @@ TEST_CASE("boss-copy-b: when a boss's owner leaves, a game that has played its i
 }
 
 TEST_CASE("boss-copy-b: a late joiner's stun hands it the boss once its game says ready (its copy left pre-battle)") {
-  OwnerHarness h;
+  OwnerHarness h(stun_handover(quiet_config()));
   h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
   h.receive(2, boss_presence(object_presence::awake | object_presence::unready), kChannelOwnership);
   h.receive(1, ObjectSample{0, placed(7), 0, state_at(0, 11)}, kChannelObjectSamples);  // a fight
@@ -11660,7 +11667,7 @@ TEST_CASE("SH5: own_owner parts spread over the players, keep them, and never fo
 }
 
 TEST_CASE("SH5: a stun on a part hands the root only, every part keeps its player") {
-  PartHarness h;
+  PartHarness h(kOwnPart, stun_handover(quiet_config()));
   h.run(250'000);
   h.answer(1, placed(8), 0);
   h.answer(1, placed(9), 0);
@@ -12171,7 +12178,7 @@ TEST_CASE("fix-dodongo-roll-0144: the turn table off (the way back) hands King D
   {
     SessionConfig config = quiet_config();
     config.boss_turn_table = false;
-    TableHarness h("Enemy_DungeonBoss_Dodongo", config);
+    TableHarness h("Enemy_DungeonBoss_Dodongo", stun_handover(config));
     h.run(5 * kSecond);
     h.clear();
     h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);
@@ -12179,7 +12186,7 @@ TEST_CASE("fix-dodongo-roll-0144: the turn table off (the way back) hands King D
     CHECK(h.session.stats().boss_stun_kept == 0);
   }
   {
-    TableHarness h("Enemy_DungeonBoss_Gohma", quiet_config());  // (her row has no stun_stays)
+    TableHarness h("Enemy_DungeonBoss_Gohma", stun_handover(quiet_config()));  // (her row has no stun_stays)
     h.run(5 * kSecond);
     h.clear();
     h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);
@@ -13521,4 +13528,45 @@ TEST_CASE("fix-spawn-grief-0144 (review-0144-bj): a made spawn or an announce fa
   h.receive(3, ObjectSpawn{0, placed(5), "Enemy_Skulltula_Gold", 0, far}, kChannelOwnership);
   CHECK(h.session.stats().placed_announce_refused == 1);
   CHECK(messages_to<ObjectSpawn>(h, 1).size() == 1);
+}
+
+// design-boss-owner-model-0144 P3 (rule 4): a stun by a copy on any boss stays with its owner: the DAMAGE 0 goes to
+// the owner's game, which replays the stun's hit record on its own boss (ReplayStuns), and no hand-over is asked, also
+// not later (no stun retry). The way back (boss_stun_to_owner false) is the older tests' hand-over (stun_handover).
+TEST_CASE("design-boss-owner-model-0144 P3: a stun by a copy keeps every boss with its owner, who gets the stun") {
+  for (const char* boss : {"Enemy_DungeonBoss_Gohma", "Enemy_DungeonBoss_PhantomGanon", "Enemy_DungeonBoss_Morpha",
+                           "Enemy_DungeonBoss_Ganondorf", "Enemy_DungeonBoss_Ganon", "Enemy_MiddleBoss_IronKnuckle_Nabooru"}) {
+    CAPTURE(std::string(boss));
+    TableHarness h(boss, quiet_config());
+    REQUIRE(h.session.object_owner(placed(7)) == owned(1, 0));
+    h.run(5 * kSecond);
+    h.clear();
+    h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);
+    CHECK(h.root_asks(1).empty());
+    CHECK(messages_to<Damage>(h, 1).size() == 1);  // to the owner's game, which replays it
+    CHECK(h.session.stats().boss_stun_kept == 1);
+    CHECK(h.session.stats().boss_to_hitter == 0);
+    h.run(3 * kSecond);  // (past boss_stun_retry_us: nothing asked again)
+    CHECK(h.root_asks(1).empty());
+    CHECK(h.session.object_owner(placed(7)) == owned(1, 0));
+  }
+}
+
+TEST_CASE("design-boss-owner-model-0144 P3: the way back hands Gohma to her stunner, King Dodongo's row still keeps his") {
+  {
+    TableHarness h("Enemy_DungeonBoss_Gohma", stun_handover(quiet_config()));
+    h.run(5 * kSecond);
+    h.clear();
+    h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);
+    CHECK(h.root_asks(1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+    CHECK(h.session.stats().boss_stun_kept == 0);
+  }
+  {
+    TableHarness h("Enemy_DungeonBoss_Dodongo", stun_handover(quiet_config()));
+    h.run(5 * kSecond);
+    h.clear();
+    h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);
+    CHECK(h.root_asks(1).empty());
+    CHECK(h.session.stats().boss_stun_kept == 1);
+  }
 }
