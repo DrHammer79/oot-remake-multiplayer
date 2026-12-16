@@ -543,16 +543,22 @@ Error encode_body(const PeerLink& m, Writer& w) {
   w.u8(m.other);
   w.u16(m.link);
   w.u8(m.up ? 1 : 0);
+  if (m.poses_by_server || m.worse) w.u8(static_cast<std::uint8_t>((m.poses_by_server ? 1 : 0) | (m.worse ? 2 : 0)));
   return Error::none;
 }
 
 Error decode_body(Reader& r, PeerLink& m) {
-  std::uint8_t up = 0;
+  std::uint8_t up = 0, flags = 0;
   COOP_READ(r.u8(m.other));
   COOP_READ(r.u16(m.link));
   COOP_READ(r.u8(up));
-  if (!valid_player(m.other) || m.link == 0 || up > 1) return Error::bad_value;
+  if (r.left() > 0) COOP_READ(r.u8(flags));   // (the flags byte: absent from a first r4 game, both false)
+  if (!valid_player(m.other) || m.link == 0 || up > 1 || flags > 3 || (up == 1 && (flags & 2) != 0)) {
+    return Error::bad_value;
+  }
   m.up = up == 1;
+  m.poses_by_server = (flags & 1) != 0;
+  m.worse = (flags & 2) != 0;
   return Error::none;
 }
 
