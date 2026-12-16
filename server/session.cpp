@@ -1527,7 +1527,13 @@ void Session::on_mods(ConnectionId id, Connection& c, Message& message, std::uin
   hv_recheck(now_us);
   // Seed gate: the host's list (or settings) came: the joiners who wait for its seed check are let in or refused now.
   if (host_ && *host_ == id) recheck_world_waits(now_us);
-  if (std::holds_alternative<ModList>(message)) mods_gate_check(now_us);
+  if (std::holds_alternative<ModList>(message)) {
+    // Mods gate: a new host list starts every player's grace again (their games match the new list at their title).
+    if (host_ && *host_ == id) {
+      for (auto& [cid, other] : connections_) other.mods_differ_since = 0;
+    }
+    mods_gate_check(now_us);
+  }
 }
 
 void Session::mods_gate_check(std::uint64_t now_us) {

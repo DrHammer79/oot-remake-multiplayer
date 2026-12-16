@@ -202,3 +202,21 @@ TEST_CASE("match host: leaving the title stops the count, the option off and a p
     f.now_ms += 2 * CoopMatchHost::kNoticeMs;
     CHECK_FALSE(told.Tick(f, missing).act);
 }
+
+TEST_CASE("match host: the record is written whole over the old one, with no temp file left") {
+    const fs::path home = ModTestDir("coop-match-host-write") / "squadala";
+    const fs::path file = home / CoopMatchHost::kFile;
+    CoopMatchHost::Record r;
+    CoopMatchHost::Remember(r, "Mika", {{"local/chests", "mods/chests", true}});
+    r.keep_next_start = true;
+    WriteFile(file, "coop-match-host 1\nhost Old\n");
+    REQUIRE(CoopMatchHost::WriteRecord(file, r));
+    const auto now = CoopMatchHost::Parse(ReadFile(file));
+    REQUIRE(now);
+    CHECK(now->host == "Mika");
+    CHECK(now->keep_next_start);
+    CHECK(SameOwn(now->own, r.own));
+    fs::path tmp = file;
+    tmp += ".tmp";
+    CHECK_FALSE(fs::exists(tmp));
+}

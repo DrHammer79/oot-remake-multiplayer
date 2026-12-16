@@ -294,15 +294,9 @@ void MatchAct(const coop::protocol::MatchPlan& plan, const std::vector<std::pair
     }
     CoopMatchHost::Remember(record, host, before);
     record.keep_next_start = true;   // (the restart's start keeps the match, also when the player joins by hand)
-    std::error_code ec;
-    std::filesystem::create_directories(file.parent_path(), ec);
-    {
-        std::ofstream out(file, std::ios::binary | std::ios::trunc);
-        out << CoopMatchHost::Text(record);
-        if (!out) {
-            MatchLine("Your own mod choices could not be saved: nothing was switched.");
-            return;
-        }
+    if (!CoopMatchHost::WriteRecord(file, record)) {
+        MatchLine("Your own mod choices could not be saved: nothing was switched.");
+        return;
     }
     int asked = 0;
     for (const auto& [name, on] : asks) {
