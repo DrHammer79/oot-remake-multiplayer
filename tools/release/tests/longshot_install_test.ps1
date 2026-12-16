@@ -1029,6 +1029,9 @@ if done:
     print(f"voices: {done} of 3 kept from the start that was stopped")
 print(f"voices: {done} of 3 done (0 min, about 9 min left)")
 open(part, "w").write(str(done + 1))
+if os.environ.get("FAKE_PACK_FATAL"):
+    sys.stderr.write('Fatal Python error: Aborted\n\nCurrent thread 0x00001234 (most recent call first):\n  File "C:\\k\\tools\\puppet_pack\\bfres.py", line 120 in read\n  File "C:\\k\\build.py", line 9 in <module>\n')
+    sys.stderr.flush()
 time.sleep(int(os.environ.get("FAKE_PACK_SLEEP", "0")))
 os.makedirs(mod, exist_ok=True)
 json.dump({"made": done + 1}, open(os.path.join(mod, "coop_puppet.json"), "w"))
@@ -1071,6 +1074,21 @@ $m = Start-SquadalaPackMake $Kit $Sq $Prof $Game -Force
         $env:FAKE_PACK_SLEEP = '0'; $env:FAKE_PACK_EXIT = '3'
         $out = @(& { $mm = Start-SquadalaPackMake $pkit $sqh $prof $game -Force; $script:i6ok = Wait-SquadalaPackMake $mm } 6>&1 | ForEach-Object { "$_" })
         Check (-not $script:i6ok -and (Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -eq '{"made": 2}' -and -not (Test-Path -LiteralPath $pp.New) -and ($out -match 'could not be made \(code 3')) "i6 failed make: the pack before stays, the half one gone [$($out -join ' / ')]"
+        # 2b. fix-pack-make-crash-0144: a make that crashed (0xC0000409, row 1289): named as a crash in the window and the why
+        # line, with the Python's fatal line and newest frame (-X faulthandler); its own last lines kept for the problem
+        # report. (the fake's voice count put back: the cases below count its runs)
+        $partFile = Join-Path $pp.VoiceCache '.partial-test\done.txt'
+        $partWas = Read-Text $partFile
+        $env:FAKE_PACK_EXIT = '-1073740791'; $env:FAKE_PACK_FATAL = '1'
+        $failFile = Get-SquadalaPackFailFile $pkit
+        Remove-Item -LiteralPath $failFile -Force -ErrorAction SilentlyContinue
+        $out = @(& { $mm = Start-SquadalaPackMake $pkit $sqh $prof $game -Force; $script:i6ok = Wait-SquadalaPackMake $mm } 6>&1 | ForEach-Object { "$_" })
+        $why = $script:SquadalaPackWhy
+        Remove-Item -LiteralPath 'Env:FAKE_PACK_FATAL' -ErrorAction SilentlyContinue
+        [System.IO.File]::WriteAllText($partFile, $partWas)
+        Check (-not $script:i6ok -and ($out -match 'could not be made \(it crashed: 0xC0000409, fail-fast') -and $why -like 'the make failed: it crashed (0xC0000409, fail-fast*; it said: Fatal Python error: Aborted @ bfres.py:120 in read') "i6 crashed make: named a crash, with the fatal line and its newest frame [$why]"
+        Check ((Read-Text $failFile) -match '(?s)^why: the make failed: it crashed \(0xC0000409.*make\.err \(last \d+ lines\):.*Fatal Python error: Aborted.*bfres\.py", line 120.*make\.out \(last \d+ lines\):.*voices:') 'i6 crashed make: its own last lines kept in logs\pack-make-failed.txt (why, make.err, make.out)'
+        Check ((Get-SquadalaPackCrashWords 3) -eq '' -and (Get-SquadalaPackCrashWords 1) -eq '' -and (Get-SquadalaPackCrashWords -1073741819) -like '0xC0000005, access violation*' -and (Get-SquadalaPackCrashWords 3221225725) -like '0xC00000FD, stack overflow*') 'crash words: a tool''s own exit is no crash; NTSTATUS codes named (Int32 or UInt32)'
         # 3. Made while a game runs (another window's, it holds the pack's files): the new pack waits whole, the next start
         # puts it in.
         $env:FAKE_PACK_EXIT = '0'
