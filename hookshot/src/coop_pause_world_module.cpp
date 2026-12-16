@@ -36,6 +36,7 @@ const HosCoopApi* g_api = nullptr;
 std::atomic<bool> g_listed{false};
 std::atomic<std::int64_t> g_release{-1};   // the hold index a test asked to release, -1 none
 std::atomic<bool> g_world_runs{false};     // WorldRuns
+std::atomic<MenuKind> g_front_kind{MenuKind::kNone};  // the menu kind the last OnScreen saw in front (CameraInputOff)
 std::atomic<MenuKind> g_runs_kind{MenuKind::kNone};   // the menu kind Follow last saw (OurInputOff)
 std::atomic<bool> g_forms_live{false};     // design-pause-run phase 2: FormsInputOff at the last Follow (OurInputOff)
 std::atomic<bool> g_menu_up{false};        // OnScreen's menu_up last time (state `menu_up`, for the test)
@@ -785,6 +786,7 @@ void OnScreen(void* ctx, MenuKind (*kind_now)()) noexcept {
     }
     // (design-pause-run phase 2: the forms swap strip lets nothing go and keeps no tail: MenuLetsGo)
     const bool menu_up = MenuLetsGo(menu);
+    g_front_kind.store(menu, std::memory_order_relaxed);   // (fix-quickswitch-camera-0144: whatever the setting)
     g_free = g_watch = false;   // (set for the picture only at the normal end below, after the release)
     try {
         if (g_release.load(std::memory_order_relaxed) >= 0) {
@@ -899,6 +901,10 @@ bool OurInputOff() noexcept {
     const bool forms_live = g_forms_live.load(std::memory_order_relaxed) &&
                             Fresh(g_last_us.load(std::memory_order_relaxed), NowUs());
     return InputOff(WorldRuns(), g_runs_kind.load(std::memory_order_relaxed), picture_live) || forms_live;
+}
+
+bool CameraInputOff() noexcept {
+    return CameraOff(g_front_kind.load(std::memory_order_relaxed)) && Fresh(g_last_us.load(std::memory_order_relaxed), NowUs());
 }
 
 bool RefuseMapChangeNow(std::string_view event_name) noexcept {

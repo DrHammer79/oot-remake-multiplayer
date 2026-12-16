@@ -4348,6 +4348,24 @@ TEST_CASE("carry-free P1: the pad site lets buttons and camera stick through hel
     CHECK(PadWhileOff(false, false, false, false) == HeldPad{true, true, true});
 }
 
+TEST_CASE("fix-quickswitch-camera-0144: the R item choice zeroes only the camera stick at our Link's pad site") {
+    using CoopLiftPlayer::HeldPad;
+    using CoopLiftPlayer::PadSiteOff;
+    constexpr HeldPad none{false, false, false};
+    constexpr HeldPad all{true, true, true};
+    // input on, no item choice: nothing zeroed (as before the fix)
+    CHECK(PadSiteOff(false, all, false) == none);
+    // input on, the item choice in front (solo, co-op idle, a session: the world runs under it): the camera stick only;
+    // the buttons and the move stick stay the player's
+    CHECK(PadSiteOff(false, all, true) == HeldPad{false, false, true});
+    // input off (a menu over a running world, held, thrown): PadWhileOff's answer, the camera stick added under the
+    // item choice
+    CHECK(PadSiteOff(true, all, false) == all);
+    CHECK(PadSiteOff(true, HeldPad{false, true, false}, false) == HeldPad{false, true, false});
+    CHECK(PadSiteOff(true, HeldPad{false, true, false}, true) == HeldPad{false, true, true});
+    CHECK(PadSiteOff(true, HeldPad{false, false, false}, true) == HeldPad{false, false, true});
+}
+
 TEST_CASE("carry-free P1: struggle by the move stick only while held free, none while the aim fallback aims (B1)") {
     using CoopLiftPlayer::StruggleMask;
     constexpr std::uint64_t a = 1ull << 0, b = 1ull << 1, x = 1ull << 2, y = 1ull << 3;
