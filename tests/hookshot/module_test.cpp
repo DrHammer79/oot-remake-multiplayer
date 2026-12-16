@@ -3252,7 +3252,7 @@ TEST_CASE("hookshot: patch-v4 0069 (horse guard, v3 0095 on v4): three wrap site
                             "+coop.wrap.horseRegister\tcore", "+COOP_WRAPPER(56) COOP_WRAPPER(57) COOP_WRAPPER(58)",
                             "COOP_BITS(56, 58)"})
         CHECK(patch.find(row) != std::string::npos);
-    // (the first words are the v3 table's: every function at its wrap entry, signatures of three words)
+    // (three words inside each function, at signature_offset 0x1c / 0x14 / 0x34; the v3 table checks its entry words)
     CHECK(patch.find("signature = \"b9401828 b940b269 6b09011f\"") != std::string::npos);
     CHECK(patch.find("signature = \"a90e4ff4 910303fd f9413828\"") != std::string::npos);
     CHECK(patch.find("signature = \"aa0003f3 910023e1 910043e2\"") != std::string::npos);
