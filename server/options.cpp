@@ -205,6 +205,17 @@ std::optional<CommandLine> parse_command_line(const std::vector<std::string>& ar
         return std::nullopt;
       }
       ++i;
+    } else if (arg == "--boss-one-owner") {
+      const std::string value = has_value ? args[i + 1] : std::string();
+      if (value == "on" || value == "1" || value == "yes") {
+        line.boss_one_owner = true;
+      } else if (value == "off" || value == "0" || value == "no") {
+        line.boss_one_owner = false;
+      } else {
+        error = "--boss-one-owner needs on or off";
+        return std::nullopt;
+      }
+      ++i;
     } else if (arg == "--approve-joins") {
       line.approve_joins = true;
     } else if (arg == "--same-network-open") {
@@ -381,6 +392,7 @@ const char* usage() {
          "                   [--pose-upload-kbps N] [--run-for-ms N]\n"
          "                   [--password TEXT | --password-env NAME] [--pvp on|off] [--party-wait on|off]\n"
          "                   [--difficulty WHICH] [--dbno on|off] [--approve-joins] [--same-network-open]\n"
+         "                   [--boss-one-owner on|off]\n"
          "  --port N         UDP port to listen on (default 27510, 0 for any)\n"
          "  --bind ADDRESS   listen only on this IPv4 address of this PC, for\n"
          "                   example its Hamachi or Radmin address (default: all)\n"
@@ -444,6 +456,9 @@ const char* usage() {
          "  --party-wait on|off  wait for the party before a boss door, a locked\n"
          "                   room or a big chest (default: on); the host can\n"
          "                   change it in the game with /wait\n"
+         "  --boss-one-owner on|off  one owner per boss for the whole fight: no\n"
+         "                   turns; it changes hands only when its owner is\n"
+         "                   down, paused or gone (default: on)\n"
          "  --difficulty WHICH  auto, easy, normal, hard or custom:LIFE,DAMAGE,\n"
          "                   ENEMIES (percent, steps of 25), scaled with the number\n"
          "                   of players unless \",fixed\" follows (default: auto,\n"
