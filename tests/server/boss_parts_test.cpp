@@ -58,7 +58,7 @@ TEST_CASE("turn_rule: the default row is today's rule, the changed rows, the tab
   CHECK(turn_rule("Enemy_DungeonBoss_Volvagia", 4 * kS) == TurnRule{1, 4 * kS, false, true});  // steered
   CHECK(turn_rule("Enemy_DungeonBoss_Dodongo", 4 * kS) == TurnRule{1, 4 * kS, false, true});  // steered
   CHECK(turn_rule("Enemy_DungeonBoss_Gohma", 7 * kS) == TurnRule{2, 6 * kS, false, true});  // steered: no turns
-  CHECK(turn_rule("Enemy_DungeonBoss_Ganon", 4 * kS) == TurnRule{2, 6 * kS, false});
+  CHECK(turn_rule("Enemy_DungeonBoss_Ganon", 4 * kS) == TurnRule{2, 6 * kS, false, true});  // steered
   CHECK(turn_rule("Enemy_DungeonBoss_Ganon_SecondHalfBattle", 4 * kS) == TurnRule{1, 4 * kS, false});  // a part
   CHECK(turn_rule("Enemy_DungeonBoss_BongoBongo", 4 * kS) == TurnRule{1, 4 * kS, true});
   CHECK(turn_rule("Enemy_DungeonBoss_BongoBongo", 4 * kS, false) == TurnRule{1, 4 * kS, false});
