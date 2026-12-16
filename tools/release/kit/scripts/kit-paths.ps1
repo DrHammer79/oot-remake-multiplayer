@@ -1040,7 +1040,7 @@ function Get-KitHookshotGame([string]$Kit) {
         $g = "$(Get-Content -LiteralPath $where -TotalCount 1)".Trim()
         if ($g -and -not [System.IO.Path]::IsPathRooted($g)) { return (Join-Path $Kit $g) }
         # (row 505: a -Out game on a drive that is not there now, e.g. an unplugged USB drive E:, is not followed: every
-        # Join-Path on it would stop the start. Get-KitHookshotNeed says 'moved' and names it: Get-KitHookshotGameOffDrive)
+        # Join-Path on it would stop the start; the 0.13 build said 'moved' and named it)
         if ($g -and -not (Test-KitOtherKitGame $Kit $g) -and (Test-KitPathDrive $g)) { return $g }
     }
     return $own
@@ -3638,7 +3638,7 @@ function Get-KitDownload([string[]]$Urls, [string]$To, [string]$Sha256, [string[
     return ($failed -join '; ')
 }
 
-# The kit's puppet pack command, one place for every caller (hookshot-build.ps1's pack step, make-puppet-pack.cmd, the
+# The kit's puppet pack command, one place for every caller (puppet-pack.ps1, make-puppet-pack.cmd, the
 # test kits' jobs): python's arguments for tools\puppet_pack\build.py from the game file $From into the pack folder $Mod.
 # --title-rows / --pause-tab: the title's Host, Join and Co-op Settings rows and the pause menu's Multiplayer tab. They
 # make the pack replace three files the game reads at boot (each language's Mals archive, the Title and Common layout

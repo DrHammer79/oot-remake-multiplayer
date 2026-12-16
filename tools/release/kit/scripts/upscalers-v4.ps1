@@ -1,5 +1,5 @@
 # Upscalers (NVIDIA DLSS, AMD FSR 4, Intel XeSS) on a Longshot 4 kit (design-v4-dlss, phase P1; reports/design-v4-dlss.md).
-# Dot-sourced (hookshot-build.ps1's v4 branch for "NVIDIA DLSS.bat", "AMD FSR 4.bat", "Intel XeSS.bat"; tests): functions only.
+# Dot-sourced (scripts\upscaler.ps1 for "NVIDIA DLSS.bat", "AMD FSR 4.bat", "Intel XeSS.bat"; tests): functions only.
 # Needs kit-paths.ps1, longshot-find.ps1 and longshot-install.ps1 dot-sourced first.
 #
 # The ONE mechanism (design section 2): Squadala's upscaler choice lives in player 1's Squadala profile.json (upscalers +
