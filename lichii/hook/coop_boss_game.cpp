@@ -917,19 +917,15 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
            const std::optional<coop::protocol::Vec3>& position, bool event_running, std::optional<bool> shut_in,
            coop::host::Session* session, std::uint64_t server_now_us, bool in_menu) {
     // Native boss sync: during our event a copy boss runs its own changes (the intro's, the death's; boss-fix).
-    // design-pause-run-v2 phase 3 (appendix D2.3): not when the game left every boss actor of ours out of the event
-    // (the event run's gate refused their pause: a sign, Navi, a text in the boss room): the fight goes on, the copies
-    // stay on their owner's changes. None refused (solo, option off, the emulator, the intro, the death): as before.
-    bool boss_event = main_base != 0 && event_running;
-    if (boss_event && CoopEventRefused::TheSet().Size() != 0) {
-        const auto actors = CoopBossNative::TheTable().Actors();
-        std::size_t refused = 0;
-        for (const std::uint64_t a : actors) {
-            if (CoopEventRefused::TheSet().Has(a)) ++refused;
-        }
-        boss_event = CoopEventRefused::BossEventHolds(true, actors.size(), refused);
-    }
-    CoopBossNative::TheTable().SetEvent(boss_event);
+    // design-pause-run-v2 phase 3 (appendix D2.3), per actor since fix-enemy-group-glitch-0144: an actor whose pause
+    // the event run's gate refused (the game runs it on: a sign, Navi, a text, a door or another player's event while
+    // the fight goes on) stays on its owner's changes, and an owner of it goes on sending. Before, one actor the event
+    // held (the event's own cast, one far off) gave every enemy of a big fight its own AI for the event and about 2 s
+    // after it, eased back to its owner's place at the end, and stopped every owner's verbs: the group glitched at
+    // every event of any player. None refused (solo, option off, the emulator, the intro, the death): as before.
+    const bool boss_event = main_base != 0 && event_running;
+    CoopBossNative::TheTable().SetEvent(
+        boss_event, [](std::uint64_t actor) { return CoopEventRefused::TheSet().Has(actor); });
     TheGlue().Frame(system, main_base, scene, position, event_running, shut_in, session, server_now_us, in_menu);
     Watch(event_running, scene);
     Asks(session != nullptr);
