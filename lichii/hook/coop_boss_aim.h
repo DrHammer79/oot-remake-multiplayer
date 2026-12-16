@@ -145,6 +145,53 @@ private:
 
 float Distance(const coop::protocol::Vec3& a, const coop::protocol::Vec3& b);
 
+// design-boss-owner-model-0144 phase 1b (Coordinator #413 20:12, a player's Ganondorf stood ~3 min hitting nobody):
+// a steered boss always has someone to go at. Idle = slot 0 holds an actor but the boss's animation, brain verb and
+// life have not changed and nobody hit it or was hit by it for kIdleUs: it goes at another player for kIdleAvoidUs
+// (our Link too; with nobody else the same one is set again, which restarts its FrameTimeSinceTargetSet). Lost = slot
+// 0 held an actor this fight and holds none for kLostUs: said once per loss (a slot that is not an actor target is
+// not set from outside: its AI's own perception picks again; the take-over stuck watch is phase 1c's).
+// Behind boss_steer_all with the phase 1b list.
+inline constexpr std::uint64_t kIdleUs = 15'000'000;
+inline constexpr std::uint64_t kIdleAvoidUs = 10'000'000;
+inline constexpr std::uint64_t kLostUs = 3'000'000;
+class Keeper {
+public:
+    struct Seen {
+        std::uint64_t sign = 0;        // its animation + brain verb + life this frame (any change = it acts)
+        bool hit = false;              // it hit someone or was hit (the aim board's hitter, a contact)
+        bool actor_target = false;     // slot 0 holds an actor (kind 2) whose link still holds
+        std::optional<std::uint8_t> aimed;  // whom the policy has it go at now
+        std::uint8_t kind = 0;         // slot 0's kind byte (said with a loss)
+    };
+    struct Said {
+        bool idle = false;
+        std::optional<std::uint8_t> avoided;  // idle: whom it stops going at for kIdleAvoidUs
+        bool lost = false;
+        std::uint64_t lost_us = 0;
+    };
+    Said See(std::uint64_t boss, std::uint64_t now_us, const Seen& seen);
+    // An avoided player is not ok while the avoid lasts, unless nobody else is ok.
+    void Filter(std::uint64_t boss, std::uint64_t now_us, std::span<Candidate> candidates) const;
+    // Once after an idle: set slot 0 even when it already names the pick.
+    bool TakeForce(std::uint64_t boss);
+    void Keep(std::span<const std::uint64_t> bosses);  // bosses not listed are forgotten
+    void Forget() { state_.clear(); }
+
+private:
+    struct State {
+        std::uint64_t sign = 0;
+        std::uint64_t active_at = 0;
+        std::optional<std::uint8_t> avoid;
+        std::uint64_t avoid_until = 0;
+        bool force = false;
+        bool held = false;  // slot 0 held an actor this fight
+        std::uint64_t lost_at = 0;
+        bool lost_said = false;
+    };
+    std::map<std::uint64_t, State> state_;
+};
+
 // The owner's picks and hits (calc thread) for the object walk's samples, and the copy side's received picks and
 // hits for our Link (the walk's Apply). One mutex.
 class Board {
