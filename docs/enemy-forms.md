@@ -192,8 +192,14 @@ Link is shown again where the form was. Each end is one `coop: enemy form: back 
   failed start leaves plain Link. Never owed after the button, a pick, death, downed, the form's death, the switch off or
   a Heroes vs Villains possession; dropped at the title, after 60 s with no reading, on any forms input (the button,
   the strip, a pick), and when the new place refuses the kind (age, kills, the randomizer's held pack, with its chat
-  line). Doors, ladders, crawlspaces, talks and events alone still give Link back until the player picks again. Log
-  lines: `form end facts`, `owed again`, `taken again`, `not taken again`, `after act`.
+  line). Log lines: `form end facts`, `owed again`, `taken again`, `not taken again`, `after act`, `keep guess`.
+- **Back after an event** (Phase 2): an event or cutscene that ended the form is played by Link (never hidden); 20
+  frames after it ends (chained events: once, after the last) the same kind is started as a press would start it. A
+  load during the event (a loading zone's walk) makes it the loading-zone case above. Every event, long or short.
+- **Back after Link's own act** (Phase 3): after A at a door, a ladder or ivy, a crawlspace or a talk, Link does it;
+  once he is on the ground with another prompt (or none) for 20 frames, the same kind is started again. A door into
+  another scene is the loading-zone case. Not over within 30 s (text boxes and the door's own scene not counted):
+  dropped. `LICHII_COOP_FORM_KEEP_ACTS=0` turns this off (doors then stay Link's until the player picks again).
 
 ## The kinds (P2, `lichii/hook/coop_enemy_forms_kinds.h`, `tools/puppet_pack/enemy_forms.py` KINDS)
 
