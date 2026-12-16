@@ -9780,6 +9780,8 @@ Objects& Instance() {
         {
             const std::string platforms = EnvText("LICHII_COOP_PLATFORMS");
             objects.platforms_mode_ = platforms == "0" ? 0 : platforms == "probe" ? 2 : 1;
+            // design-looping-movers-phase-0143 P3 switch (on unless 0): the spikes' place.
+            objects.platforms_.SetSpikes(EnvOnUnlessZero("LICHII_COOP_SPIKES"));
             const std::string share = EnvText("LICHII_COOP_SWITCH_SHARE");  // room-objects
             objects.switch_share_mode_ = share == "0" ? 0 : share == "probe" ? 2 : 1;
         }
