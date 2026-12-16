@@ -27,6 +27,7 @@
 // ask would make a second horse) or the manager is not built for this area (+0x3d6 bit 0 clear: the load's build will).
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -37,6 +38,7 @@
 #include <string_view>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "coop_puppet.h"
@@ -55,6 +57,12 @@ inline constexpr std::uint32_t kStateAsked = 0x100;
 inline constexpr std::uint64_t kMgrBuilt = 0x3d6;    // mgr+: u8; bit 0 = built for this area (main+0x32d5cb0)
 inline constexpr std::uint64_t kMgrHorse = 0x70;     // mgr+: the horse link QueryOwnedHorseHasOwnedHorse reads
 inline constexpr std::uint32_t kStateBlocked = 0x400;  // +0x2a0: the query says no while it is set
+// design-epona-native-seat-0144 P1, read guard (c): the last-ridden link (OwnedHorseMgr+0xa0, set by main+0x329f0c0 via
+// main+0x2bc440). With another player's horse copy live (the game's own Epona, coop_ride.h), the manager is read every
+// kGuardEvery frames: +0x70 (owned, Epona's Song) or +0xa0 (last ridden) naming a copy is never expected (its brain is
+// held, the game patch refuses the links): a note, and the copy is deleted (CoopRide::RefuseCopyHorse via TakeRefused).
+inline constexpr std::uint64_t kMgrLastRidden = 0xa0;
+inline constexpr int kGuardEvery = 30;
 
 // Frames the live list must read her (and our Link be ready) before the ask: a queued String64Array element reads so
 // before the game's applier wrote the saved copy (as coop::host::OcarinaEquip::kSettleFrames).
@@ -165,6 +173,19 @@ public:
         std::lock_guard lock(mutex_);
         return rescue_;
     }
+    // Read guard: each frame, the horse copies live here (CoopRide::CopyHorseActors; empty: no read).
+    void SetCopies(std::vector<std::uint64_t> copies) {
+        std::lock_guard lock(mutex_);
+        copies_ = std::move(copies);
+        if (copies_.empty()) {
+            guard_frames_ = 0;
+        }
+    }
+    // The copies the manager linked since the last ask (to delete).
+    std::vector<std::uint64_t> TakeRefused() {
+        std::lock_guard lock(mutex_);
+        return std::exchange(refused_, {});
+    }
     // U14 (Discord 532: a player could not call Epona after leaving Kakariko; no log of theirs). Once per area
     // load, after the settle frames with the live list reading her and our Link an adult in play, the manager is
     // only read (no ask) and one note says whether Epona's Song can find her there: the manager built, its area
@@ -200,8 +221,12 @@ public:
                 return c;
             }
             const bool rescue = !ask && !look && rescue_;
-            if ((!ask && !look && !rescue) || main == 0) {
+            const bool guard = !ask && !look && !rescue && !copies_.empty() && ++guard_frames_ >= kGuardEvery;
+            if ((!ask && !look && !rescue && !guard) || main == 0) {
                 return std::nullopt;
+            }
+            if (guard) {
+                guard_frames_ = 0;
             }
             std::uint64_t got = 0, system = 0;
             if (!guest.Read(main + kGameSystemGot, &got, sizeof got) || got == 0 ||
@@ -211,7 +236,7 @@ public:
             CoopPuppet::Call c;
             c.function = main + kOwnedHorseMgr;
             c.x[0] = system;
-            next_ = ask ? Next::manager : look ? Next::probe : Next::rescue_manager;
+            next_ = ask ? Next::manager : look ? Next::probe : rescue ? Next::rescue_manager : Next::guard;
             return c;
         }
         const Next done = next_;
@@ -241,6 +266,10 @@ public:
         }
         if (done == Next::rescue_manager) {
             return Rescue(guest, result, main);
+        }
+        if (done == Next::guard) {
+            Guard(guest, result);
+            return std::nullopt;
         }
         if (done == Next::create) {
             Spend("asked the game's horse manager for her, as an area load does (she comes to Epona's Song here now)");
@@ -293,7 +322,31 @@ public:
     }
 
 private:
-    enum class Next { none, manager, create, probe, alloc, rescue_manager, rescued };
+    enum class Next { none, manager, create, probe, alloc, rescue_manager, rescued, guard };
+    // Read guard (c): a horse copy linked at +0x70 or +0xa0 is refused (deleted by the ride module).
+    void Guard(CoopPuppet::Guest& guest, std::uint64_t mgr) {
+        if (mgr == 0) {
+            return;
+        }
+        constexpr std::array<std::pair<std::uint64_t, const char*>, 2> kLinks{
+            {{kMgrHorse, "owned (+0x70, Epona's Song)"}, {kMgrLastRidden, "last ridden (+0xa0)"}}};
+        for (const auto& [at, what] : kLinks) {
+            std::uint64_t horse = 0;
+            if (!guest.Read(mgr + at, &horse, sizeof horse) || horse == 0 ||
+                std::find(copies_.begin(), copies_.end(), horse) == copies_.end()) {
+                continue;
+            }
+            if (std::find(refused_.begin(), refused_.end(), horse) == refused_.end()) {
+                refused_.push_back(horse);
+                char line[200];
+                std::snprintf(line, sizeof line,
+                              "the game's horse manager links another player's horse copy 0x%llx as %s: the copy is "
+                              "deleted (read guard, never expected)",
+                              static_cast<unsigned long long>(horse), what);
+                notes_.push_back(line);
+            }
+        }
+    }
     // P3: the manager read; asked only when it is built for this area and links no horse.
     std::optional<CoopPuppet::Call> Rescue(CoopPuppet::Guest& guest, std::uint64_t mgr, std::uint64_t main) {
         std::uint8_t built = 0;
@@ -368,6 +421,10 @@ private:
     std::array<float, 12> place_{};
     std::uint64_t place_buf_ = 0;  // the game's malloc, once a game (main_)
     std::uint64_t main_ = 0;
+    // design-epona-native-seat-0144 read guard (c)
+    std::vector<std::uint64_t> copies_;
+    std::vector<std::uint64_t> refused_;
+    int guard_frames_ = 0;
 };
 
 inline Asker& TheAsker() {

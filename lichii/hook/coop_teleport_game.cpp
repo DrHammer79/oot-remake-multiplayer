@@ -18,8 +18,11 @@
 #include "coop_form_copies_game.h"  // fix-form-copy-tag-marker-0143: Teleport beside a formed player
 
 #include "coop/presence/presence.hpp"
+#include "coop_own_record.h"  // design-join-load-place-0142 phase 3: the guest's binding and the come-back
 
+#include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <mutex>
 #include <string_view>
@@ -81,6 +84,27 @@ constexpr const char* kBancChangeEvent = "Dm_SY_BancChangeGo";
 // The arrival event's starter of a start with no entrance actor (a boss stage) is emptied after the game's event
 // reserved it (ArrivalStarter, issue 289). LICHII_COOP_ARRIVAL_STARTER=keep leaves the game's reservation as it is:
 // only for a proof run that shows the black arrival again.
+// design-unstuck-row-0143 phase 3: Unstuck while Link swims or has fallen 3 s. LICHII_COOP_UNSTUCK_SWIM=0 goes back
+// to phase 1's case 7 (the design's fallback if a place move is not taken there).
+// design-join-load-place-0142 phase 3: "Come back where I left" (on unless LICHII_COOP_COME_BACK=0; the menu's row
+// sets it live: SetComeBack); LICHII_COOP_COME_BACK=start: the design's fallback, the start point only (no place move).
+bool ComeBackByEnv() {
+    const char* v = std::getenv("LICHII_COOP_COME_BACK");
+    return v == nullptr || std::string_view(v) != "0";
+}
+
+bool ComeBackPlaceByEnv() {
+    const char* v = std::getenv("LICHII_COOP_COME_BACK");
+    return v == nullptr || std::string_view(v) != "start";
+}
+
+std::atomic<bool> g_come_back_on{ComeBackByEnv()};
+
+bool SwimFallByEnv() {
+    const char* v = std::getenv("LICHII_COOP_UNSTUCK_SWIM");
+    return v == nullptr || std::string_view(v) != "0";
+}
+
 bool StarterByEnv() {
     const char* v = std::getenv("LICHII_COOP_ARRIVAL_STARTER");
     return v == nullptr || std::string_view(v) != "keep";
@@ -214,6 +238,32 @@ struct Glue {
     // Present thread only: the press waiting for a free frame, the last move carried out, the void-out count.
     UnstuckWant unstuck;
     std::uint64_t unstuck_moved_us = 0;
+    // phase 3: since when our Link's main verb is what it is (Fall held 3 s), and the check 1 s after a move asked
+    // while Link swam or fell (the guess line's answer).
+    std::optional<std::int32_t> verb_last;
+    std::uint64_t verb_since_us = 0;
+    struct MoveCheck {
+        Vec to;
+        std::uint64_t at_us = 0;
+        std::int32_t verb = 0;
+    };
+    std::optional<MoveCheck> unstuck_check;
+    // design-join-load-place-0142 phase 3 (present thread only): the place record's last write (time and scene), and the
+    // come-back of a rejoin (armed by the first load of the host's co-op slot after a title) until it is carried out.
+    static constexpr std::uint64_t kPlaceEveryUs = 30'000'000;
+    static constexpr std::uint64_t kComeBackGiveUpUs = 60'000'000;
+    std::uint64_t place_written_us = 0;
+    std::string place_scene;
+    bool place_said_fail = false;
+    struct ComeBack {
+        CoopOwnRecord::Binding binding;
+        std::uint64_t since_us = 0;       // armed
+        std::uint64_t free_since_us = 0;  // free play first seen after the load (settle before reading)
+        std::optional<ComeBackPlan> plan; // decided: waiting for the scene (map_change), then the place move
+        std::uint64_t arrived_us = 0;     // map_change: the record's scene in with Link free since
+    };
+    std::optional<ComeBack> come_back;
+    std::optional<MoveCheck> come_back_check;
     FallLoop falls;
     FallRescue rescue;  // phase 2: the fall loop's act (Beside first, then the target)
     bool beside_same_scene = false;  // the next Beside trip: same scene only (the fall loop's)
@@ -382,6 +432,179 @@ void FallFrame(Core::System& system, std::uint64_t main_base, const Local& local
     }
 }
 
+// design-join-load-place-0142 phase 3 (own place). Present thread, in a session. The place record of the co-op slot
+// we play as a guest is written every 30 s and at each scene change (never in a load, an event or while down, never
+// while a come-back waits: the host's place after the load must not replace the one we came for). A come-back armed by
+// the first load of that slot after a title waits for free play to settle, reads the record, plans (PlanComeBack) and
+// makes the trip: the map change event to the start point, then the place move once Link stands in that scene.
+void ComeBackFrame(Core::System& system, std::uint64_t main_base, const Local& local, std::uint64_t now,
+                   std::vector<Trip::Actions>& all) {
+    Glue& g = TheGlue();
+    namespace save = coop::host::save;
+    if (auto armed = CoopOwnRecord::TakeComeBack()) {
+        Glue::ComeBack c;
+        c.binding = std::move(*armed);
+        c.since_us = now;
+        g.come_back = std::move(c);
+        LOG_INFO(Core, "coop: come back: armed (the first load of the host's game after the title)");
+    }
+    const bool down = CoopDbno::Shown().has_value();
+    const bool free = main_base != 0 && local.scene && local.position && !local.loading_banc && !local.event &&
+                      !local.menu && !LoadReserved(local) && !down && g.trip.phase() == Trip::Phase::idle;
+    const auto wall_ms = [] {
+        return static_cast<std::int64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                             std::chrono::system_clock::now().time_since_epoch())
+                                             .count());
+    };
+    if (!g.come_back) {
+        const auto b = CoopOwnRecord::Guest();
+        if (!b || !local.scene || !local.position || local.loading_banc || local.event || LoadReserved(local) || down) {
+            return;
+        }
+        if (g.place_scene == *local.scene && g.place_written_us != 0 && now - g.place_written_us < Glue::kPlaceEveryUs) {
+            return;
+        }
+        save::PlaceRecord r;
+        r.scene = *local.scene;
+        r.start = NearestStart(*local.scene, *local.position).value_or("-");
+        r.x = local.position->x, r.y = local.position->y, r.z = local.position->z;
+        if (local.age) r.age = static_cast<std::uint8_t>(*local.age);
+        r.written_ms = wall_ms();
+        g.place_written_us = now;
+        g.place_scene = *local.scene;
+        if (!save::save_place_record(b->records, b->id, r)) {
+            if (!std::exchange(g.place_said_fail, true)) {
+                LOG_WARNING(Core, "coop: come back: our place in this game could not be kept (the record could not be written)");
+            }
+        } else {
+            g.place_said_fail = false;
+        }
+        return;
+    }
+    Glue::ComeBack& c = *g.come_back;
+    if (now - c.since_us > Glue::kComeBackGiveUpUs) {
+        LOG_INFO(Core, "coop: come back: given up: {} in {} s", c.plan ? "the place move never had a free frame there"
+                                                                       : "no free play after the load",
+                 Glue::kComeBackGiveUpUs / 1'000'000);
+        g.come_back.reset();
+        return;
+    }
+    if (!c.plan) {
+        if (!free) {
+            c.free_since_us = 0;
+            return;
+        }
+        if (c.free_since_us == 0) {
+            c.free_since_us = now;
+        }
+        if (now - c.free_since_us < Trip::kSettleUs) {
+            return;
+        }
+        const auto rec = save::load_place_record(c.binding.records, c.binding.id);
+        if (!rec) {
+            LOG_INFO(Core, "coop: come back: no place kept for this game: we stay where the host's game put us");
+            g.come_back.reset();
+            return;
+        }
+        ComeBackIn in;
+        in.scene = rec->scene;
+        in.start = rec->start;
+        in.at = Vec{rec->x, rec->y, rec->z};
+        if (rec->age) in.age = static_cast<coop::protocol::Age>(*rec->age);
+        in.written_ms = rec->written_ms;
+        in.now_ms = wall_ms();
+        in.on = g_come_back_on.load();
+        in.place_move = ComeBackPlaceByEnv();
+        in.local = local;
+        const auto plan = PlanComeBack(in);
+        if (const auto* no = std::get_if<ComeBackNo>(&plan)) {
+            LOG_INFO(Core, "coop: come back: not made ({}): we stay where the host's game put us ({})",
+                     ComeBackReason(*no), *local.scene);
+            g.come_back.reset();
+            return;
+        }
+        const ComeBackPlan& p = std::get<ComeBackPlan>(plan);
+        LOG_INFO(Core, "coop: come back guess: the place move right after the map change event's arrival lands Link at "
+                       "the kept place (design risk: parts of /teleport not yet run in a game); the next 'come back: "
+                       "check' line says where Link stands 1 s after it (LICHII_COOP_COME_BACK=start is the fallback)");
+        if (p.dungeon) {
+            LOG_INFO(Core, "coop: come back guess: {}'s start point {} (its first that is not a back door) is the "
+                           "dungeon's entrance; the arrival line of this trip names where Link stands", p.scene, p.start);
+        }
+        if (!p.map_change) {
+            const bool ok = CoopBoss::MoveLink(system, main_base, CoopBoss::Vec{p.place->x, p.place->y, p.place->z});
+            LOG_INFO(Core, "coop: come back: place move in {} to {:.1f} {:.1f} {:.1f}: {}", p.scene, p.place->x,
+                     p.place->y, p.place->z, ok ? "asked" : "NOT asked");
+            if (ok) {
+                std::lock_guard lock(g.mutex);
+                g.lines.push_back("come back: you are back where you left");
+                g.come_back_check = Glue::MoveCheck{*p.place, now + 1'000'000, 0};
+            }
+            g.come_back.reset();
+            return;
+        }
+        if (!g.by_event) {
+            LOG_INFO(Core, "coop: come back: not made (the map change event is off: LICHII_COOP_TELEPORT_EVENT=0)");
+            g.come_back.reset();
+            return;
+        }
+        Trip::Actions map;
+        map.scene = p.scene;
+        map.start = p.start;
+        map.start_event = true;
+        all.push_back(std::move(map));
+        g.entrance_until_us = now + Glue::kEntranceOpenUs;
+        LOG_INFO(Core, "coop: come back: map change to {} at {} (kept {} min ago){}", p.scene, p.start,
+                 (in.now_ms - in.written_ms) / 60'000, p.place ? ", then the place move" : ": the start point only");
+        c.plan = p;
+        return;
+    }
+    // The map change asked: wait for its scene with Link free there, then the place move.
+    if (!free || *local.scene != c.plan->scene) {
+        c.arrived_us = 0;
+        return;
+    }
+    if (c.arrived_us == 0) {
+        c.arrived_us = now;
+    }
+    if (now - c.arrived_us < Trip::kSettleUs) {
+        return;
+    }
+    const ComeBackPlan p = *c.plan;
+    g.come_back.reset();
+    if (!p.place) {
+        LOG_INFO(Core, "coop: come back: at {} of {} (start point only)", p.start, p.scene);
+        std::lock_guard lock(g.mutex);
+        g.lines.push_back("come back: you are back where you left");
+        return;
+    }
+    const bool ok = CoopBoss::MoveLink(system, main_base, CoopBoss::Vec{p.place->x, p.place->y, p.place->z});
+    LOG_INFO(Core, "coop: come back: in {}: place move to {:.1f} {:.1f} {:.1f}: {}", p.scene, p.place->x, p.place->y,
+             p.place->z, ok ? "asked" : "NOT asked (left at the start point)");
+    if (ok) {
+        g.come_back_check = Glue::MoveCheck{*p.place, now + 1'000'000, 0};
+    }
+    std::lock_guard lock(g.mutex);
+    g.lines.push_back("come back: you are back where you left");
+}
+
+// The guess line's answer: where Link stands 1 s after the come-back's place move.
+void ComeBackCheck(const Local& local, std::uint64_t now) {
+    Glue& g = TheGlue();
+    if (!g.come_back_check || now < g.come_back_check->at_us) {
+        return;
+    }
+    const auto c = *std::exchange(g.come_back_check, std::nullopt);
+    if (!local.position) {
+        LOG_INFO(Core, "coop: come back: check 1 s after the place move: no place read");
+        return;
+    }
+    const float dx = local.position->x - c.to.x, dy = local.position->y - c.to.y, dz = local.position->z - c.to.z;
+    const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
+    LOG_INFO(Core, "coop: come back: check 1 s after the place move: Link {:.1f} from the kept place: {}", d,
+             d < kComeBackNear ? "taken" : "NOT taken (LICHII_COOP_COME_BACK=start is the fallback)");
+}
+
 // design-unstuck-row-0143 phase 1: the row's want, planned again and carried out on the first free frame; the
 // void-out count logged only (N2). Present thread, in a session.
 void UnstuckFrame(Core::System& system, std::uint64_t main_base, const Local& local, coop::host::Session& session,
@@ -392,8 +615,25 @@ void UnstuckFrame(Core::System& system, std::uint64_t main_base, const Local& lo
         LOG_INFO(Core, "coop: unstuck: void fall seen ({} in {} s) in {}", *n, FallLoop::kWindowUs / 1'000'000,
                  local.scene.value_or("-"));
     }
+    if (verb != g.verb_last) {
+        g.verb_last = verb;
+        g.verb_since_us = now;
+    }
+    if (g.unstuck_check && now >= g.unstuck_check->at_us) {
+        const auto c = *std::exchange(g.unstuck_check, std::nullopt);
+        if (local.position) {
+            const float dx = local.position->x - c.to.x, dy = local.position->y - c.to.y, dz = local.position->z - c.to.z;
+            const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
+            LOG_INFO(Core, "coop: unstuck: check 1 s after the move asked at verb {}: Link {:.1f} from the target: {}",
+                     c.verb, d, d < 3.0f ? "taken" : "NOT taken (LICHII_COOP_UNSTUCK_SWIM=0 is the fallback)");
+        } else {
+            LOG_INFO(Core, "coop: unstuck: check 1 s after the move asked at verb {}: no place read", c.verb);
+        }
+    }
     UnstuckIn in;
     in.local = local;
+    in.verb_since_us = g.verb_since_us;
+    in.swim_fall = SwimFallByEnv();
     in.hv_round = CoopHvSideGame::RoundRunning();
     in.hv_spirit = CoopHvSpiritGame::Active();
     in.pvp_on = CoopPvp::SwitchOn();
@@ -453,7 +693,16 @@ void UnstuckFrame(Core::System& system, std::uint64_t main_base, const Local& lo
             break;
         }
         const UnstuckPlan& p = std::get<UnstuckPlan>(plan);
+        const bool swim_fall = !CoopBoss::MovableVerb(in.main_verb);  // phase 3: let through by case 7
+        if (swim_fall) {
+            LOG_INFO(Core, "coop: unstuck guess: a place move is taken while Link {} (verb {}; design N1, no PROBE GO "
+                           "read yet): the next 'unstuck: check 1 s after the move' line says taken or NOT taken",
+                     *in.main_verb == 33 ? "has fallen 3 s" : "swims", *in.main_verb);
+        }
         const bool ok = CoopBoss::MoveLink(system, main_base, CoopBoss::Vec{p.place.x, p.place.y, p.place.z});
+        if (ok && swim_fall) {
+            g.unstuck_check = Glue::MoveCheck{p.place, now + 1'000'000, *in.main_verb};
+        }
         LOG_INFO(Core, "coop: unstuck: {} {} of {}: place move to {:.1f} {:.1f} {:.1f}: {}",
                  p.kind == UnstuckPlan::Kind::fight_arrival ? "fight arrival" : p.walk_in ? "entrance (boss not made)"
                                                                                            : "entrance",
@@ -576,6 +825,10 @@ bool ToEntrance() {
     g.want_entrance = true;
     g.respawn_moved.Ask(Asker::dbno);
     return true;
+}
+
+void SetComeBack(bool on) {
+    g_come_back_on.store(on);
 }
 
 bool MapChange(std::string scene, std::string start) {
@@ -900,6 +1153,8 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
     // design-unstuck-row-0143: only in a session (solo: the solo frame passes no session; nothing here runs then)
     if (session != nullptr) {
         UnstuckFrame(system, main_base, local, *session, server_now_us, now);
+        ComeBackFrame(system, main_base, local, now, all);   // design-join-load-place-0142 phase 3
+        ComeBackCheck(local, now);
     } else {
         std::lock_guard lock(g.mutex);
         g.want_unstuck = false;
@@ -907,6 +1162,8 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
         g.unstuck.Drop();
         g.falls.Clear();
         g.rescue.Drop();
+        g.come_back.reset();   // (a come-back is a session's: dropped with it)
+        g.come_back_check.reset();
     }
 
     {

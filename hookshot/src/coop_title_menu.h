@@ -138,6 +138,10 @@ struct Options {
     bool same_network_open = true;    // the host's: on, the default, players from a private address join without
                                       // the join password; off (same_network_password = on), they need it too
     bool auto_rejoin = false;      // auto_rejoin (join the last friend's game again by itself: coop_auto_rejoin.h)
+    // LICHII_COOP_COME_BACK (design-join-load-place-0142 phase 3, "Come back where I left"): on unless 0; "start" (a
+    // hand-set line, the design's fallback: the start point only, no place move) is kept as it is while on.
+    bool come_back = true;
+    bool come_back_start = false;
     int damage_taken = 100;        // damage_taken (our own "Damage taken", percent: coop_difficulty.h)
     bool reconnect = true;         // reconnect = off (a dropped friend's game tried again even with auto_rejoin off:
                                    // on by default, defaults-0130; no menu row, the ini line only; never written)
@@ -159,6 +163,8 @@ struct Options {
     std::string voice_mic;         // LICHII_COOP_VOICE_MIC: the voice's microphone by its name ("": the game's)
     bool map_players = true;       // LICHII_COOP_MAP (0: no other players on the minimap and the pause map)
     bool map_names = true;         // LICHII_COOP_MAP_NAMES (0: their icons without names)
+    bool enemy_hearts = false;     // LICHII_COOP_ENEMY_HEARTS (1: the Z-targeted enemy's hearts at the top middle of the
+                                   // HUD, design-enemy-health-display; off by default)
     std::string relay = kDefaultRelay;   // relay (host and join rooms through it, Host.bat's too; kDefaultRelay without a
                                    // line; Co-op Settings' Relay row writes it)
     std::string relay_key;         // relay_key (that relay's host key; read only)
@@ -246,12 +252,14 @@ std::string RelayShareLine(std::string_view relay_line, std::string_view passwor
 // The code a host gives its friends: its relay room line, else the relay's join code line, else the invite code (which
 // holds its password); "" none yet. `copied` (the clipboard) puts the join password after a relay line
 // (RelayShareLine); shown (the Host page's Code row) it is bare: the password is shown only when the player asks.
+// The host's Steam code (hos_coop_host.h steam_code, design-steam-relay-0144) comes first when there is one (owner,
+// 12-16: "Steam code first on the Host screen when Steam runs"), with the join password after it when copied.
 std::string HostShareText(std::string_view relay_room, std::string_view relay_code, std::string_view invite,
-                          std::string_view password, bool copied);
+                          std::string_view password, bool copied, std::string_view steam_code = {});
 // What HostShareText's line is, for the note after a copy: "room name", "join code" or "invite code". Every Copy row
 // of the host's code takes its text from HostShareText and its words from here, so the clipboard always holds the
 // code the row shows (fix-copy-code-wrong-0143: one row showed the relay's code and copied the invite code).
-const char* HostShareWords(std::string_view relay_room, std::string_view relay_code);
+const char* HostShareWords(std::string_view relay_room, std::string_view relay_code, std::string_view steam_code = {});
 // A Join line that names a relay room or join code ("<room or code>@<relay>") but no join password after it: the line
 // an older host copied. Join cannot use it alone; the guest types the host's password.
 bool RelayLineWithoutPassword(std::string_view join_line);

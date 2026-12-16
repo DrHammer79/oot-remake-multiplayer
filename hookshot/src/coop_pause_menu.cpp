@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "coop/protocol/join_password.hpp"
+#include "coop/protocol/difficulty.hpp"
 #include "coop_i18n.h"
 #include "coop_list_pages.h"
 
@@ -1400,8 +1401,14 @@ std::vector<Menu::Line> Menu::Lines() const {
         out.push_back({Toggle("Auto-rejoin", options_.auto_rejoin), Act::kAutoRejoin,
                        "Joins your last friend's game again by itself: a few seconds after the game starts, and when "
                        "the connection drops without you leaving. Off: you join again yourself."});
+        out.push_back({Toggle("Come back where I left", options_.come_back), Act::kComeBack,
+                       "When you join a friend's game again, you go back to where you were in it (within a day), "
+                       "not where the host's save starts. Off: where the host's save starts."});
         out.push_back({Choice("Damage taken", std::to_string(options_.damage_taken) + "%"), Act::kDamageTaken,
                        "How much of an enemy's hit your own Link takes. Only yours: nobody else changes."});
+        out.push_back({Toggle("Enemy hearts", options_.enemy_hearts), Act::kEnemyHearts,
+                       "While you Z-target an enemy, its life as hearts at the top of the screen, counted in hits at "
+                       "this difficulty. Only on your screen."});
         out.push_back({Choice("Password on this network", options_.same_network_open ? "Not needed" : "Needed"),
                        Act::kSameNetwork,
                        "Not needed: when you host, players from a private address join without the join password. "
@@ -3149,10 +3156,12 @@ void Menu::Decide(Act act) {
     case Act::kVoice:
     case Act::kMapPlayers:
     case Act::kMapNames:
+    case Act::kEnemyHearts:
     case Act::kCharAges:
     case Act::kSameNetwork:
     case Act::kListRoom:
     case Act::kAutoRejoin:
+    case Act::kComeBack:
     case Act::kOriginal:
     case Act::kGameKind:
     case Act::kApproveJoins:
@@ -3380,6 +3389,14 @@ void Menu::Change(Act act, int step) {
         break;
     case Act::kAutoRejoin:
         options_.auto_rejoin = step > 0 ? true : step < 0 ? false : !options_.auto_rejoin;
+        request_ = Request{Request::Kind::kSave, {}};
+        break;
+    case Act::kEnemyHearts:
+        options_.enemy_hearts = step > 0 ? true : step < 0 ? false : !options_.enemy_hearts;
+        request_ = Request{Request::Kind::kSave, {}};
+        break;
+    case Act::kComeBack:
+        options_.come_back = step > 0 ? true : step < 0 ? false : !options_.come_back;
         request_ = Request{Request::Kind::kSave, {}};
         break;
     case Act::kDamageTaken:
@@ -4463,7 +4480,8 @@ Page Menu::SettingsGroup(Act act) {
         return Page::kSetMap;
     case Act::kPlayers: case Act::kRoom: case Act::kListRoom: case Act::kSameNetwork: case Act::kHostPort: case Act::kRelay:
         return Page::kSetHosting;
-    case Act::kSaveSet: case Act::kNgPlus: case Act::kOriginal: case Act::kAutoRejoin: case Act::kDamageTaken:
+    case Act::kSaveSet: case Act::kNgPlus: case Act::kOriginal: case Act::kAutoRejoin: case Act::kComeBack:
+    case Act::kDamageTaken: case Act::kEnemyHearts:
         return Page::kSetGame;
     default:   // (Proximity voice chat, Microphone, Voice mode and the voice note)
         return Page::kSetVoice;

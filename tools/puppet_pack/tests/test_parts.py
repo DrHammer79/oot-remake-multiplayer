@@ -522,6 +522,18 @@ class ActorPartsTest(unittest.TestCase):
         self.assertEqual(self.said(said), {p: "reused" if p in build.SIDE_PARTS else "made" for p in ACTOR_PARTS}, said[-3000:])
         self.assertSamePack(first, plain, "side parts")
 
+    def test_ui_left_out_for_this_pc_is_not_kept(self):
+        # A menu left out by an OSError (a file held open, a full disk) or icon tools missing: tried again next make.
+        from unittest import mock
+        with mock.patch.object(build.title_menu, "build", side_effect=PermissionError(13, "held open")):
+            _pack, said = self.make()
+        self.assertIn("part ui: made, not kept", said)
+        _pack, said = self.make()
+        self.assertIn("part ui: made ", said)
+        self.assertNotIn("not kept", said)
+        _pack, said = self.make()
+        self.assertIn("part ui: reused", said)
+
     def test_changed_inputs_equal_from_scratch(self):
         # Each change: only the parts whose key holds it are made again, and the pack is the one made from scratch.
         self.make()

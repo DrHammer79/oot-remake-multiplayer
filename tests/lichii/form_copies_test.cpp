@@ -374,7 +374,7 @@ TEST_CASE("form copies: the pack's copies from its manifest, only kinds the hook
     CHECK(PackCopiesIn(R"({"forms": [{"actor": "CoopForm_Stalchild"}]})").empty());  // a P1 pack: no copy
     CHECK(PackCopiesIn(R"({"forms": [{"actor": "CoopForm_Stalchild"}, {"actor": "CoopFormCopy_Stalchild",
                          "copy_of": "CoopForm_Stalchild"}]})") == std::set<std::string>{"CoopFormCopy_Stalchild"});
-    CHECK(PackCopiesIn(R"({"forms": [{"actor": "CoopFormCopy_Octorok"}]})").empty());  // a kind the hook does not know
+    CHECK(PackCopiesIn(R"({"forms": [{"actor": "CoopFormCopy_Peahat"}]})").empty());  // a kind the hook does not know
 }
 
 TEST_CASE("form copies: the copy's bodies all go to layer mask 0, settled ones only, each once") {
@@ -780,7 +780,7 @@ TEST_CASE("form attack A3m: the copy's name: the Foe with PvP on and in the pack
     // The manifest lists the Foe beside the copy (phase A3p); only kinds the hook knows.
     CHECK(PackCopiesIn(R"({"forms": [{"actor": "CoopFormCopy_Stalchild"}, {"actor": "CoopFormFoe_Stalchild"}]})") ==
           std::set<std::string>{"CoopFormCopy_Stalchild", "CoopFormFoe_Stalchild"});
-    CHECK(PackCopiesIn(R"({"forms": [{"actor": "CoopFormFoe_Octorok"}]})").empty());
+    CHECK(PackCopiesIn(R"({"forms": [{"actor": "CoopFormFoe_Peahat"}]})").empty());
 }
 
 TEST_CASE("form attack A3m: a PvP switch remakes the copy as a kind change does") {

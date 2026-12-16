@@ -62,6 +62,9 @@ inline constexpr const char* kHostOffFile = "host-switched-off.txt";
 // In kFolder: the host's hand-put seed folder a host's world switched ON in this guest's game (it had it off), switched
 // off again when it plays alone (Want::host_on, Plan::remember_on / forget).
 inline constexpr const char* kHostOnFile = "host-switched-on.txt";
+// fix-rando-old-seed-merge-0144 (rows 1240, 1260): in kFolder, the one seed folder the start merge may read
+// (Plan::merge_seed; merge_tables.py SEED_KEEP_FILE). Every other seed folder that is on is left out of the merge.
+inline constexpr const char* kMergeSeedFile = "merge-seed.txt";
 inline constexpr const char* kTablesFile = "coop-tables.txt";      // in a seed: the size tables it was built beside
 // In a seed, for the players to share (player report: no spoiler log to post): OOTRR's own spoiler log (`generate
 // --spoiler`, kept as <seed folder>.spoiler.txt beside the seed file in kFolder) and the seed's OOTRR1- settings string
@@ -177,6 +180,9 @@ struct Plan {
     std::vector<std::string> remember;  // a guest: `off` goes into kHostOffFile, to come back on alone
     std::vector<std::string> remember_on;  // a guest: the host's hand-put seed switched on, into kHostOnFile
     bool forget = false;                // kHostOffFile and kHostOnFile are done with (removed)
+    // fix-rando-old-seed-merge-0144: the seed folder this game keeps (folder; a guest's host hand-put seed: Want::keep),
+    // "" none. Written to kMergeSeedFile: the start merge reads only that seed (two seeds' saved values: "room twice").
+    std::string merge_seed;
 };
 // What the game must do for `want`, given the seeds built and which mods are on now (Loader rows). `tables`: the
 // TablesStamp of the other mods' size tables now; a built seed with another one is refreshed (none: not compared),
@@ -622,6 +628,9 @@ private:
     void Check();                         // settings -> Plan -> act (a setting's thread)
     std::string switch_said_;             // Switch: the last plan it acted on and said (under mutex_), said once
     void Switch(const Plan& plan);        // the list's switches for a plan that builds nothing
+    void Remember(const Plan& plan);      // Switch's kHostOffFile / kHostOnFile part
+    void SwitchOthersOff(const Plan& plan);   // a build / refresh plan: the other seeds off before it (row 1260)
+    void NoteMergeSeed(const Plan& plan);     // kMergeSeedFile = plan.merge_seed (removed when empty)
     void Work(Plan plan, Want want);      // the worker: builds until the settings stop changing
     void Build(const Plan& plan, const Want& want);
     void Say(std::string line);

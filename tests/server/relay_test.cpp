@@ -22,6 +22,7 @@
 #include "coop/protocol/codec.hpp"
 #include "coop/protocol/join_password.hpp"
 #include "coop/protocol/traffic_crypto.hpp"
+#include "coop/protocol/difficulty.hpp"
 #include "enet_server.hpp"
 #include "host_service.hpp"
 #include "relay.hpp"
