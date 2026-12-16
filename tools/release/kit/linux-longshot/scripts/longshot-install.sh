@@ -598,35 +598,105 @@ squadala_any_python() {   # the first python that runs (Windows has a python3 st
     done
     return 1
 }
+# squadala_builder_python KIT (build-linux-v4-i3-0144; the Linux twin of puppet-pack.ps1 Get-SquadalaPackPython): the
+# Python of Longshot's Linux builder (numpy, zstandard, astc_encoder, texture2ddecoder: the pack tool and Character
+# Select's tool run on it). Longshot 4 carries no Python and tools.lock has no linux-x64 Python (the Linux AppImage
+# carries its own), so its one pinned source is the AppImage data/longshot/LINUX.txt names, as on Windows the Python is
+# the one hookshot\TOOLS.txt's tools.lock names. Places, first hit: Squadala home's python/ (unpacked once, stamped with
+# that AppImage's SHA-256, shared by every kit), else a 0.13 kit's data/builder/image (already on this PC), else the
+# AppImage downloaded once (Longshot's server, then the co-op mirror; SHA-256 checked), unpacked (no FUSE) into
+# <home>/python and the 95 MB file deleted. Sets SQUADALA_BUILDER_PY (its python3), or fails with SQUADALA_BUILDER_PY_WHY.
+# Call it directly (not in $(...)): the two variables are its answer. No v3 build is run.
+SQUADALA_BUILDER_PY='' SQUADALA_BUILDER_PY_WHY=''
+# squadala_builder_python_here KIT: that Python when it is on this PC already (nothing downloaded), else nothing.
+squadala_builder_python_here() {
+    local pin=$1/data/longshot/LINUX.txt to want
+    to=$(squadala_home)/python
+    want=$( [[ -f $pin ]] && pin_get "$pin" sha256 ) || want=''
+    if [[ -x $to/usr/python/bin/python3 && ( -z $want || $(cat "$to/.stamp" 2>/dev/null) == "$want" ) ]]; then
+        printf '%s\n' "$to/usr/python/bin/python3"
+    elif [[ -x $1/data/builder/image/usr/python/bin/python3 ]]; then
+        printf '%s\n' "$1/data/builder/image/usr/python/bin/python3"
+    fi
+    return 0
+}
+squadala_builder_python() {
+    local kit=$1 pin=$1/data/longshot/LINUX.txt sq to py name url want mirror dl new old
+    SQUADALA_BUILDER_PY='' SQUADALA_BUILDER_PY_WHY=''
+    sq=$(squadala_home) to=$sq/python
+    py=$to/usr/python/bin/python3
+    want=$( [[ -f $pin ]] && pin_get "$pin" sha256 ) || want=''
+    local here
+    here=$(squadala_builder_python_here "$kit")
+    if [[ -n $here ]]; then SQUADALA_BUILDER_PY=$here; return 0; fi
+    name=$( [[ -f $pin ]] && pin_get "$pin" appimage ) || name=''
+    url=$( [[ -f $pin ]] && pin_get "$pin" url ) || url=''
+    if [[ -z $want || -z $name || -z $url || ! $name =~ ^[A-Za-z0-9._-]+$ ]]; then
+        SQUADALA_BUILDER_PY_WHY='the kit has no data/longshot/LINUX.txt (unzip the whole kit again)'; return 1
+    fi
+    if [[ $url != https://git.magicbean.dev/MagicBeanDev/Longshot/releases/download/* && -z ${OOT_COOP_FETCH_LOCAL-} ]]; then
+        SQUADALA_BUILDER_PY_WHY="data/longshot/LINUX.txt names no Longshot release download ($url)"; return 1
+    fi
+    mirror=${OOT_COOP_MIRROR:-$(pin_get "$pin" mirror || true)}
+    mirror=${mirror%/}
+    [[ -z $mirror || $mirror == https://* || -n ${OOT_COOP_FETCH_LOCAL-} ]] || mirror=''
+    dl=$sq/downloads new=$to.new old=$to.old
+    mkdir -p "$dl" || { SQUADALA_BUILDER_PY_WHY="$dl could not be made"; return 1; }
+    say "  Getting Longshot's builder Python (about 95 MB, once) ..."
+    if [[ ! -f $dl/$name || $(sha256_of "$dl/$name") != "$want" ]]; then
+        if ! fetch_verified "$dl/$name" "$want" "$url" ${mirror:+"$mirror/$name"}; then
+            SQUADALA_BUILDER_PY_WHY="its download failed: $KIT_FETCH_WHY"; return 1
+        fi
+    fi
+    chmod +x "$dl/$name"
+    rm -rf "$new" "$old"
+    mkdir -p "$new" || { SQUADALA_BUILDER_PY_WHY="$new could not be made"; return 1; }
+    # (--appimage-extract is the AppImage runtime's own unpacker: no FUSE, no root)
+    if ! (cd "$new" && "$dl/$name" --appimage-extract >/dev/null 2>&1 </dev/null) || [[ ! -x $new/squashfs-root/usr/python/bin/python3 ]]; then
+        rm -rf "$new"
+        SQUADALA_BUILDER_PY_WHY="$name could not be unpacked, or has no usr/python (is the disk full?)"; return 1
+    fi
+    printf '%s' "$want" >"$new/squashfs-root/.stamp"
+    # (the new folder REPLACES python/: the old one kept aside until the new one is in, as Get-SquadalaPackPython)
+    if [[ -e $to ]] && ! mv -T -- "$to" "$old"; then rm -rf "$new"; SQUADALA_BUILDER_PY_WHY="$to is in use"; return 1; fi
+    if ! mv -T -- "$new/squashfs-root" "$to"; then
+        [[ -e $old && ! -e $to ]] && mv -T -- "$old" "$to"
+        rm -rf "$new"; SQUADALA_BUILDER_PY_WHY="$to could not be written"; return 1
+    fi
+    rm -rf "$new" "$old" "$dl/$name"
+    SQUADALA_BUILDER_PY=$py
+}
+
 # squadala_pack_python KIT (fix-linux-no-coop-0141): SQUADALA_PACK_PY, the Python that can make the pack. The pack tool needs
 # the zstandard package (tools/puppet_pack/zs.py, nup.py: "this tool needs the 'zstandard' Python package"); the python3 of
 # SteamOS and of most distros has none, so on 0.14.0 every make failed and no pack was ever made (no Multiplayer row on the
 # title, the others' look and your own tunic colour missing: rows 587/642/647/652/653, Discord 12-10). As the 0.13 kit did
-# (build.sh: the pack on Longshot's builder Python, numpy added): that Python first (got once by build.sh --builder-only,
-# about 95 MB, as squadala_charsel), else the PC's python3/python when it has zstandard. None: 1, SQUADALA_PACK_PY_WHY says
+# (build.sh: the pack on Longshot's builder Python, numpy added): that Python first when it is here (squadala_builder_python:
+# about 95 MB, got once, as squadala_charsel), else the PC's python3/python when it has zstandard, else that Python got. None: 1, SQUADALA_PACK_PY_WHY says
 # why. numpy (Character Select's voices only) is pip-installed once into the builder's Python, as squadala_charsel does.
 # OOT_COOP_PACK_PY (tests): used as it is.
 SQUADALA_PACK_PY='' SQUADALA_PACK_PY_WHY=''
 squadala_py_zstd() { "$1" -I -c 'import zstandard' >/dev/null 2>&1 </dev/null; }
 squadala_pack_python() {
-    local kit=$1 bpy=$1/data/builder/image/usr/python/bin/python3 x pc=''
+    local kit=$1 bpy x pc=''
     SQUADALA_PACK_PY='' SQUADALA_PACK_PY_WHY=''
     if [[ -n ${OOT_COOP_PACK_PY-} ]]; then SQUADALA_PACK_PY=$OOT_COOP_PACK_PY; return 0; fi
-    if [[ ! -x $bpy ]] || ! squadala_py_zstd "$bpy"; then
+    # (the builder Python already on this PC first: squadala_builder_python downloads only when it has none in place)
+    bpy=$(squadala_builder_python_here "$kit")
+    if [[ -z $bpy ]] || ! squadala_py_zstd "$bpy"; then
         for x in python3 python; do
             command -v "$x" >/dev/null 2>&1 && "$x" -c '' >/dev/null 2>&1 </dev/null || continue
             [[ -n $pc ]] || pc=$(command -v "$x")
             if squadala_py_zstd "$x"; then SQUADALA_PACK_PY=$(command -v "$x"); return 0; fi
         done
-        if [[ -f $kit/scripts/build.sh && -f $kit/data/longshot/LINUX.txt ]]; then
-            say "  The puppet pack needs Python's zstandard package${pc:+ ($pc has none)}: using Longshot's builder Python (it has it)."
-            (KIT=$kit bash "$kit/scripts/build.sh" --builder-only) 9>&- || true
-        fi
-        if [[ ! -x $bpy ]] || ! squadala_py_zstd "$bpy"; then
+        say "  The puppet pack needs Python's zstandard package${pc:+ ($pc has none)}: using Longshot's builder Python (it has it)."
+        bpy=''
+        squadala_builder_python "$kit" && bpy=$SQUADALA_BUILDER_PY
+        if [[ -z $bpy ]] || ! squadala_py_zstd "$bpy"; then
             if [[ -n $pc ]]; then
-                SQUADALA_PACK_PY_WHY="$pc has no zstandard package and Longshot's builder Python could not be had"
+                SQUADALA_PACK_PY_WHY="$pc has no zstandard package and Longshot's builder Python could not be had${SQUADALA_BUILDER_PY_WHY:+ ($SQUADALA_BUILDER_PY_WHY)}"
             else
-                SQUADALA_PACK_PY_WHY="no python3 on this PC and Longshot's builder Python could not be had"
+                SQUADALA_PACK_PY_WHY="no python3 on this PC and Longshot's builder Python could not be had${SQUADALA_BUILDER_PY_WHY:+ ($SQUADALA_BUILDER_PY_WHY)}"
             fi
             return 1
         fi
@@ -872,7 +942,7 @@ squadala_pack_make() {
 # characters on the player's yes, asked again with yes as the default when the last game picked one of them
 # (coop-charsel-wanted.txt in the profile's mods), out after uninstall-character-select.sh, again after
 # reinstall-character-select.sh) on Squadala's profile mods, before the code approval and the build so his ExeFS is in this
-# build. His tool's Python is Longshot's builder's (build.sh --builder-only: data/longshot/LINUX.txt's AppImage, once, the
+# build. His tool's Python is Longshot's builder's (squadala_builder_python: data/longshot/LINUX.txt's AppImage, once, the
 # same Longshot release whose tools.lock Python the Windows kit uses); the game RomFS it reads is taken out of the .nup only
 # when it runs, into <home>/downloads/charsel-romfs, removed here. The kit's copy is switched on (squadala_enable_mod) before
 # the one-copy check. Never stops the start. Prints nothing on stdout but the step's lines.
@@ -881,10 +951,10 @@ squadala_charsel() {
     local kit=$1 profile=$2 game=$3 program=$4 cache=$5 sq py
     [[ -f $kit/data/longshot/CHARACTER-SELECT.txt && -f $kit/scripts/charsel.sh ]] || return 0
     sq=$(squadala_home)
-    py=${OOT_COOP_CHARSEL_PY:-$kit/data/builder/image/usr/python/bin/python3}   # (OOT_COOP_CHARSEL_PY: tests)
+    py=${OOT_COOP_CHARSEL_PY-}   # (OOT_COOP_CHARSEL_PY: tests)
     if [[ -z ${OOT_COOP_CHARSEL_PY-} ]]; then
-        if ! (KIT=$kit bash "$kit/scripts/build.sh" --builder-only) 9>&- || [[ ! -x $py ]]; then
-            say "Character Select was not installed: Longshot's builder (its Python runs his tool) could not be had (said why above). The game and co-op work without it; start again to retry."
+        if squadala_builder_python "$kit"; then py=$SQUADALA_BUILDER_PY; else
+            say "Character Select was not installed: Longshot's builder Python (it runs his tool) could not be had: $SQUADALA_BUILDER_PY_WHY. The game and co-op work without it; start again to retry."
             return 0
         fi
         # (numpy: his tool and his characters' voices; as build.sh does for the pack)

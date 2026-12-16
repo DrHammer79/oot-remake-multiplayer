@@ -1147,16 +1147,15 @@ jobs:
 
   # Co-op on Longshot for Linux and Steam Deck (docs/setup-linux.md): the module as a .so and
   # the server, built on Ubuntu 22.04 (glibc 2.35, Longshot's own baseline) and loaded as the patched
-  # game loads it (tests/hookshot/load_module.c); the Linux kit zip (tools/release/make_kit_linux.sh);
-  # then the kit's own scripts/build.sh without a game: Longshot's Linux builder (hookshot/LINUX.txt)
-  # unpacked, our patches applied, Longshot's Linux tools fetched, and the patched renderer compiled.
-  # The game itself needs a player's files: not here. Full tier, pushes to linux-longshot, and the tag tier
+  # game loads it (tests/hookshot/load_module.c); the Linux kit zip (tools/release/make_kit_linux.sh), Longshot 4
+  # only from 0.14.4 on (design-longshot4-install I3: a stand-in builder list here; Squadala's Linux program itself is
+  # built by squadala-builder.yml's linux-x64 leg). The game itself needs a player's files: not here. Full tier, pushes to linux-longshot, and the tag tier
   # (a release tag v*: the only Build job of a tag push).
   linux-longshot:
     needs: scope
     if: needs.scope.outputs.tier != 'full' && needs.scope.outputs.full == 'true' && needs.scope.outputs.longshot == 'true' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/heads/integrate-') || startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/linux-longshot')))
     runs-on: ubuntu-22.04
-    name: linux-longshot (module, kit, patched renderer)
+    name: linux-longshot (module, kit)
     env:
       CMAKE_BUILD_PARALLEL_LEVEL: 4
     steps:
@@ -1188,11 +1187,16 @@ jobs:
             echo "$f: newest glibc symbol $newest"
             [ "$(printf '%s\nGLIBC_2.35\n' "$newest" | sort -V | tail -n1)" = GLIBC_2.35 ] || { echo "::error::$f needs $newest"; exit 1; }
           done
+      # (a Longshot 4 kit with a stand-in builder list: the real list is the release's, squadala-builder.yml; the kit's
+      # own static zstd is built and applies a delta)
       - name: The Linux kit
         run: |
           release=$(if [ "$GITHUB_REF_TYPE" = tag ]; then echo "$GITHUB_REF_NAME"; else echo "ci-${GITHUB_SHA::8}"; fi)
+          # (v1 with a linux-x64 full file that cannot be had: a start below gets as far as the install and stops there)
+          printf '{"v": 1, "longshot": {"tag": "v4.1.0"}, "platforms": {"linux-x64": {"full": {"name": "Longshot", "sha256": "%s", "size": 1}, "program": "Longshot"}}, "url": "https://127.0.0.1:9/", "version": "0.0"}\n' \
+            "$(printf 'ab%.0s' $(seq 32))" > "$RUNNER_TEMP/builders.json"
           bash tools/release/make_kit_linux.sh --module "$MODULE" --server "$SERVER" --licenses build \
-            --release "$release" --out "$RUNNER_TEMP/kit"
+            --builders "$RUNNER_TEMP/builders.json" --release "$release" --out "$RUNNER_TEMP/kit"
           # Squadala-<tag>-linux.zip and its checksum only (no oot-coop-* copy from v0.11.4 on): Squadala-<tag>-linux.sha256
           # for a clean-layout kit, Squadala-<tag>-linux.zip.sha256 for an old-layout one (the Linux bridge; design-kit-cleanup K6)
           (cd "$RUNNER_TEMP/kit" && sha256sum -c Squadala-*-linux*.sha256)
@@ -1206,18 +1210,16 @@ jobs:
           for f in tools/puppet_pack/*/data/*; do
             cmp -s "$f" "$kitdir/data/$f" || { echo "::error::the kit misses $f (or it differs)"; exit 1; }
           done
+          # (Longshot 4 only, design-longshot4-install I3: no Longshot 3 build in the kit)
+          for f in scripts/build.sh scripts/apply_patch.py scripts/game-core-files.txt scripts/discord_status.py data/longshot/PIN data/longshot/patches; do
+            if [ -e "$kitdir/$f" ]; then echo "::error::the Longshot 4 kit still has $f (the Longshot 3 build)"; exit 1; fi
+          done
           echo "KIT=$kitdir" >> "$GITHUB_ENV"
           echo "KIT_TOP=$kittop" >> "$GITHUB_ENV"
-      # (a Longshot 4 kit, with a stand-in builder list: its own static zstd is built and applies a delta)
-      - name: The Linux kit with a builder list carries a working zstd
+      - name: The Linux kit carries a working zstd
         run: |
           set -eu
-          printf '{"platforms": {"linux-x64": {}}}\n' > "$RUNNER_TEMP/builders.json"
-          bash tools/release/make_kit_linux.sh --module "$MODULE" --server "$SERVER" --licenses build \
-            --builders "$RUNNER_TEMP/builders.json" --out "$RUNNER_TEMP/kit4" --no-zip
-          z=$(ls -d "$RUNNER_TEMP"/kit4/Squadala-*-linux)
-          if [ -d "$z/Squadala files" ]; then z="$z/Squadala files"; fi
-          z=$z/scripts/zstd
+          z=$KIT/scripts/zstd
           file "$z" | grep -q 'statically linked'
           "$z" -q -f --long=31 --patch-from=hookshot/PIN-v4 THIRD_PARTY_NOTICES.md -o "$RUNNER_TEMP/d.zst"
           "$z" -q -f -d --long=31 --patch-from=hookshot/PIN-v4 "$RUNNER_TEMP/d.zst" -o "$RUNNER_TEMP/d.out"
@@ -1227,37 +1229,55 @@ jobs:
       # build.sh runs build.py from data/tools on the players' PCs).
       - name: The Linux kit's puppet pack tool runs from the kit alone
         run: python3 -I tools/release/tests/kit_pack_check.py "$KIT/data"
-      - name: Longshot's Linux builder with our patches, and the patched renderer (no game)
-        run: bash "$KIT/scripts/build.sh" --renderer-only "$RUNNER_TEMP/vk" --jobs 4
+      # (Longshot 4 only: no Longshot on the runner and the stand-in list's program cannot be had, so the start stops at
+      # the install in plain words; never a Longshot 3 build)
+      # Longshot 3's build is no longer in the kit (design-longshot4-install I3), but its patches (hookshot/patches) are
+      # still the Windows kit's v3 fallback until I6 removes them: their Linux checks run on a folder made from the repo
+      # as make_kit_linux.sh up to 0.14.3 laid it out (build.sh, lib.sh, apply_patch.py; PIN, LINUX.txt, the patches).
+      - name: Longshot 3's Linux builder with hookshot/patches, and the patched renderer (no game; until I6)
+        run: |
+          set -eu
+          v3=$RUNNER_TEMP/v3
+          mkdir -p "$v3/scripts" "$v3/data/longshot/patches"
+          for f in build.sh lib.sh; do tr -d '\r' < "tools/release/kit/linux-longshot/scripts/$f" > "$v3/scripts/$f"; done
+          tr -d '\r' < tools/release/kit/scripts/apply_patch.py > "$v3/scripts/apply_patch.py"
+          tr -d '\r' < hookshot/PIN > "$v3/data/longshot/PIN"
+          tr -d '\r' < hookshot/LINUX.txt > "$v3/data/longshot/LINUX.txt"
+          for p in hookshot/patches/*.patch; do
+            # (Longshot since rc.5 has no WebGPU renderer and gpu/render holds headers only: such a patch has nothing to apply to)
+            if grep -qE '^diff --git a/gpu/render/[^ ]*\.cpp ' "$p"; then echo "::error::$p changes gpu/render (the WebGPU renderer, gone since rc.5)"; exit 1; fi
+            cp "$p" "$v3/data/longshot/patches/"
+          done
+          echo "V3=$v3" >> "$GITHUB_ENV"
+          bash "$v3/scripts/build.sh" --renderer-only "$RUNNER_TEMP/vk" --jobs 4
       # (the renderer build compiles no host file: our patches' host/*.c and host/posix/*.c, syntax only, with
       # Longshot's Linux clang and build.py's flags; the windows job does the same for Windows)
       - name: Our patches' Linux host code compiles (Longshot's clang, syntax only)
-        run: bash tools/hookshot/host_compile_check.sh "$KIT"
+        run: bash tools/hookshot/host_compile_check.sh "$V3"
       # (patch 0039: the Insert menu's pads, in front and behind other windows, on the patched source; Longshot's own
       # tests/ is not in the AppImage, so the test is ours)
       - name: Patch 0039's menu pads on the patched source
-        run: python3 -I -B tools/hookshot/menu_pads_behind_test.py "$KIT/data/builder/source" --cc gcc-12
+        run: python3 -I -B tools/hookshot/menu_pads_behind_test.py "$V3/data/builder/source" --cc gcc-12
       # (patches 0047 and 0048: a local co-op window's own shape, HOS_ASPECT shapes and narrow HOS_OUTPUT_RES, and local
       # co-op's Field of view, HOS_FOV_DEFAULT; Longshot's own tests/ is not in the AppImage, so the test is ours)
       - name: Patches 0047 and 0048, split screen shapes and local co-op's Field of view, on the patched source
-        run: python3 -I -B tools/hookshot/split_shapes_test.py "$KIT/data/builder/source" --cc gcc-12
+        run: python3 -I -B tools/hookshot/split_shapes_test.py "$V3/data/builder/source" --cc gcc-12
       # (patch 0023: its tests, tools/hookshot/null_guards_cases_test.py (ours: the AppImage ships no tests/), on the patched
-      # source: the install, the words, a real Lifter's text, the lift's own chain (fastfp, guest locals) writing and
-      # counting the guard, and the emitted C compiled with gcc and run on fake memory; with Longshot's own
-      # Python from the kit, which has what nx2/lift.py imports: capstone)
+      # source, with Longshot's own Python from the AppImage, which has what nx2/lift.py imports: capstone)
       - name: Patch 0023's null guards on the patched source
-        run: '"$KIT/data/builder/image/usr/python/bin/python3" -I -B tools/hookshot/null_guards_test.py "$KIT/data/builder/source" --cc gcc-12'
+        run: '"$V3/data/builder/image/usr/python/bin/python3" -I -B tools/hookshot/null_guards_test.py "$V3/data/builder/source" --cc gcc-12'
       # (patch 0061, row 379: a left-out GPU write is still written back where it lies over a texture the GPU drew;
       # tools/hookshot/drawn_writeback/ holds the tests, ours: the AppImage ships no tests/)
       - name: Patch 0061's drawn write-back on the patched source
-        run: python3 -I -B tools/hookshot/drawn_writeback_test.py "$KIT/data/builder/source" --cxx g++-12
-      - name: A first start without a game stops in plain words
+        run: python3 -I -B tools/hookshot/drawn_writeback_test.py "$V3/data/builder/source" --cxx g++-12
+      - name: A first start without Longshot stops in plain words
         run: |
           set +e
           out=$(bash "$KIT_TOP/start-squadala.sh" --no-update </dev/null 2>&1)
           code=$?
           printf '%s\n' "$out" | tail -n 15
-          [ $code -ne 0 ] && printf '%s' "$out" | grep -q 'needs your game file' || { echo "::error::expected the no-game message"; exit 1; }
+          [ $code -ne 0 ] && printf '%s' "$out" | grep -q 'The game is not ready' || { echo "::error::expected the install's plain-words stop"; exit 1; }
+          if printf '%s' "$out" | grep -q "Longshot 3\|builder (about 95 MB"; then echo "::error::the start ran the Longshot 3 build"; exit 1; fi
           # one start file: the old name (start-oot-coop.sh, up to v0.11.3) is not in the kit
           [ ! -e "$KIT_TOP/start-oot-coop.sh" ] || { echo "::error::the kit still has start-oot-coop.sh"; exit 1; }
       # The Linux module and server by code tree hash (design-dev-speed 3.4, rows dev-speed-9 / -11): a release's Linux
