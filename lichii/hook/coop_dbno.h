@@ -333,6 +333,11 @@ struct Input {
     bool villain = false;
     // design-dbno-boss-revive-grow-0142: our boss fight runs (CoopBoss::Fighting: its intro, fight or outro).
     bool boss_fight = false;
+    // design-boss-owner-model-0144 P5 (rule 7): boss_fight with the boss_down_spectate key on (coop_dbno_game.cpp
+    // BossDownSpectate, LICHII_COOP_BOSS_DOWN_SPECTATE, on unless 0/off). A spectating player stays one until the
+    // fight is over (the boss's death and its outro, or its defeat heard from another game): never back up by the
+    // quiet rule mid-fight. Nobody up is the wipe and the real Game Over for all, as ever. Off: the quiet rule.
+    bool boss_spectate = false;
     // design-rogue-core 4.4 (P1c): a Trial of Courage run is on. Its rules are the run's (RunRules), also solo with
     // no session: a lethal hit downs us whoever is near (no entrance trip in the arena), the bleed-out ends in
     // spectating, and nobody standing is the run's end (Output::all_down) instead of the game's death and Game Over.
@@ -367,6 +372,9 @@ enum class Event : std::uint8_t {
     // Row 330: we held A to give up while downed: spectating at once, as a
     // bleed-out (Output::by: whom we watch); with nobody up, the wipe.
     gave_up,
+    // design-boss-owner-model-0144 P5: spectating in a boss fight (Input::boss_spectate): we watch until the boss
+    // falls (once per spectating spell, when the hold first applies).
+    boss_watch,
 };
 
 struct Output {
@@ -471,6 +479,8 @@ private:
     std::uint8_t boss_downs_ = 0;
     std::uint8_t earlier_downs_ = 0;
     std::uint64_t boss_fight_us_ = 0;
+    // design-boss-owner-model-0144 P5: Event::boss_watch told in this spectating spell.
+    bool boss_told_ = false;
 };
 
 // --- The other players' states (DBNO_STATE), for the screen and the reviver ---
