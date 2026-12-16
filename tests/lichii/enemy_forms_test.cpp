@@ -4776,8 +4776,8 @@ std::vector<P1bFrame> P1bRun(const Kind& k) {
 TEST_CASE("form move P1b: every walking kind from rest with the stick behind: never Turn (22), a place within turn_deg of the facing") {
     int walkers = 0;
     for (const Kind& k : kKinds) {
-        if (k.hop || k.head_off) {
-            continue;
+        if (k.hop || k.head_off || k.walk == verb::kTurn) {
+            continue;   // (a turret's stick asks its own Turn 22: it never walks, design-form-kinds-families-0143 Q3)
         }
         CAPTURE(k.actor);
         ++walkers;
