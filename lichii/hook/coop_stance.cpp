@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// design-battle-stance-per-player-0142 P0: the log-only probe of the game's "in battle" state: coop_stance_probe.h.
-#include "coop_stance_probe.h"
+// design-battle-stance-per-player-0142 P1: our Link's battle stance answers only its own fights: coop_stance.h.
+#include "coop_stance.h"
 
 #include <array>
+#include <atomic>
 #include <cinttypes>
 #include <cmath>
 #include <cstdio>
 #include <utility>
 
-namespace CoopStanceProbe {
+namespace CoopStance {
 
 namespace {
 
@@ -147,19 +148,50 @@ Look ReadLook(const Reader& read, std::uint64_t main_base, std::uint64_t link, c
             break;
         }
     }
-    look.others_only = look.ready && OthersOnly(look.listed);
+    // A list longer than kMaxListed (or one not followed to its end) is never others only: an unread holder may be ours.
+    look.others_only = look.ready && look.count >= 0 && static_cast<std::size_t>(look.count) <= look.listed.size() &&
+                       OthersOnly(look.listed);
     return look;
 }
 
-void Probe::Publish(std::vector<Fight> fights, std::uint64_t now_ms) {
+std::uint32_t StanceAnswer(std::uint32_t game_word, bool others_only, bool on) {
+    return on && others_only && game_word == 1 ? 0 : game_word;
+}
+
+void Stance::SetWord(std::uint64_t actor) {
+    std::atomic_ref<std::uint64_t>(word_).store(actor, std::memory_order_relaxed);
+}
+
+std::uint64_t Stance::Word() const {
+    return std::atomic_ref<const std::uint64_t>(word_).load(std::memory_order_relaxed);
+}
+
+void Stance::SetOn(bool on) {
+    std::lock_guard lock(mutex_);
+    on_ = on;
+    if (!on) {
+        SetWord(0);
+    }
+}
+
+bool Stance::On() const {
+    std::lock_guard lock(mutex_);
+    return on_;
+}
+
+void Stance::Publish(std::vector<Fight> fights, std::uint64_t now_ms) {
     std::lock_guard lock(mutex_);
     fights_ = std::move(fights);
     published_ms_ = fights_.empty() ? 0 : now_ms;
+    if (published_ms_ == 0) {
+        SetWord(0);  // no enemy on the walk (or the session ended): nothing of others' can hold it
+    }
 }
 
-void Probe::Frame(const Reader& read, std::uint64_t main_base, std::uint64_t link, std::uint64_t now_ms) {
+void Stance::Frame(const Reader& read, std::uint64_t main_base, std::uint64_t link, std::uint64_t now_ms) {
     std::lock_guard lock(mutex_);
     if (published_ms_ == 0 || now_ms < published_ms_ || now_ms - published_ms_ > kFreshMs) {
+        SetWord(0);
         return;  // not in a session (or the walk stalled): nothing read
     }
     if (!site_ok_) {
@@ -175,6 +207,7 @@ void Probe::Frame(const Reader& read, std::uint64_t main_base, std::uint64_t lin
                                          Hex(kStanceTestWord) + ": another build, nothing is looked at");
     }
     if (!*site_ok_) {
+        SetWord(0);
         return;
     }
     // The line first, so each line counts the looks of one kLineMs window: [line_ms_, line_ms_ + kLineMs).
@@ -184,9 +217,15 @@ void Probe::Frame(const Reader& read, std::uint64_t main_base, std::uint64_t lin
     if (now_ms - line_ms_ >= kLineMs) {
         line_ms_ = now_ms;
         if (counts_.ready > 0) {
-            std::string text = "stance: " + std::to_string(counts_.ready) + " of " + std::to_string(counts_.looks) +
-                               " looks in battle, " + std::to_string(counts_.others_only) +
-                               " held only by others' copies (targeting_us=0); last: " + last_ready_;
+            // P1 guess line (design 2 "not proven" #1): others' copies alone hold the state (K > 0) and the read at
+            // main+0xbbca0 is our Link's ready stance. Confirmed when the owner sees no ready stance while a friend
+            // fights ~8 m away with these lines showing K > 0; overturned when the stance stays (another reader).
+            std::string text = "stance guess: " + std::to_string(counts_.ready) + " of " +
+                               std::to_string(counts_.looks) + " looks in battle, " +
+                               std::to_string(counts_.others_only) +
+                               " held only by others' copies (targeting_us=0), " + std::to_string(counts_.answered) +
+                               " answered 'not in battle' for our Link at main+0xbbca0" + (on_ ? "" : " (off)") +
+                               "; last: " + last_ready_;
             if (!last_others_.empty() && last_others_ != last_ready_) {
                 text += "; last others-only: " + last_others_;
             }
@@ -210,23 +249,30 @@ void Probe::Frame(const Reader& read, std::uint64_t main_base, std::uint64_t lin
                 last_others_ = LookText(look);
             }
         }
+        const std::uint32_t game = look.read && look.ready ? 1u : 0u;
+        const bool quiet = look.read && link != 0 && StanceAnswer(game, look.others_only, on_) != game;
+        SetWord(quiet ? link : 0);
+        if (quiet) {
+            ++counts_.answered;
+        }
     }
 }
 
-std::vector<std::string> Probe::TakeLines() {
+std::vector<std::string> Stance::TakeLines() {
     std::lock_guard lock(mutex_);
     return std::exchange(lines_, {});
 }
 
-Probe::Counts Probe::GetCounts() const {
+Stance::Counts Stance::GetCounts() const {
     std::lock_guard lock(mutex_);
     return counts_;
 }
 
-void Probe::Reset() {
+void Stance::Reset() {
     std::lock_guard lock(mutex_);
     fights_.clear();
     published_ms_ = 0;
+    SetWord(0);
     site_ok_.reset();
     looked_ms_ = 0;
     line_ms_ = 0;
@@ -236,9 +282,9 @@ void Probe::Reset() {
     lines_.clear();
 }
 
-Probe& TheProbe() {
-    static Probe probe;
+Stance& TheStance() {
+    static Stance probe;
     return probe;
 }
 
-}  // namespace CoopStanceProbe
+}  // namespace CoopStance

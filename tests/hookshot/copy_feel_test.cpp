@@ -118,3 +118,65 @@ TEST_CASE("copy feel: more callers than the list holds are counted, the line say
     CHECK_FALSE(c.Count(CoopCopyFeel::kFeels, 0, HOS_COOP_KIND_COPY, kCopyActor, 1));
     CHECK(CoopCopyFeel::Line(c.Now(), c.Callers(), c.CallersFull()).find("(caller list full)") != std::string::npos);
 }
+
+TEST_CASE("copy feel phase 2: refuse skips a copy's request with the function's own nothing answer, seats keep theirs") {
+    Table t;
+    CHECK(t.OnFrame(1000).empty());
+    // Off (the default until the owner check): counted, the call runs, the registers are the game's.
+    t.Enter(HOS_COOP_KIND_COPY, kCopyActor, kA, 0x1000);
+    auto off = Call(0x804b17bc);
+    bool skip = true;
+    auto k0 = t.Feel(HOS_COOP_WRAP_FEEL_RUMBLE, off.data(), kA, &skip);
+    REQUIRE(k0);
+    CHECK_FALSE(k0->refused);
+    CHECK_FALSE(skip);
+    CHECK(off[0] == 0x7ff000);
+
+    t.SetRefuse(true);
+    // A copy: each request skipped, x0 (x1) the function's own "nothing" answer.
+    auto r = Call(0x804b1800);
+    auto kr = t.Feel(HOS_COOP_WRAP_FEEL_RUMBLE, r.data(), kA, &skip);
+    REQUIRE(kr);
+    CHECK(kr->refused);
+    CHECK(skip);
+    CHECK(r[0] == 0);
+    CHECK(r[1] == 0);   // rumble: x0:x1 0:0
+    auto s = Call(0x804b1900);
+    CHECK(t.Feel(HOS_COOP_WRAP_FEEL_SHAKE, s.data(), kA, &skip));
+    CHECK(skip);
+    CHECK(s[0] == 0xffffffffu);   // camera shake: w0 -1
+    CHECK(s[1] == 3);             // (x1 left alone)
+    auto n = Call(0x804adb0c);
+    CHECK(t.Feel(HOS_COOP_WRAP_FEEL_NOTICE, n.data(), kA, &skip));
+    CHECK(skip);
+    CHECK(n[0] == 0);   // HUD notice: w0 0
+    // A known caller is skipped again without a new line.
+    auto again = Call(0x804b1800);
+    CHECK_FALSE(t.Feel(HOS_COOP_WRAP_FEEL_RUMBLE, again.data(), kA, &skip));
+    CHECK(skip);
+    CHECK(again[0] == 0);
+    // A seat's Link nested in it: its own feel (it plays at this PC).
+    t.Enter(HOS_COOP_KIND_SEAT, kSeatActor, kA, 0x0f00);
+    auto seat = Call(0x804b1800);
+    CHECK(t.Feel(HOS_COOP_WRAP_FEEL_RUMBLE, seat.data(), kA, &skip));
+    CHECK_FALSE(skip);
+    CHECK(seat[0] == 0x7ff000);
+    t.Leave(kA, 0x0f00);
+    t.Leave(kA, 0x1000);
+    // A name alone (our own form): never refused.
+    t.Enter(HOS_COOP_KIND_NAMED, kCopyActor, kA, 0x2000);
+    auto form = Call(0x804b1a00);
+    CHECK(t.Feel(HOS_COOP_WRAP_FEEL_RUMBLE, form.data(), kA, &skip));
+    CHECK_FALSE(skip);
+    t.Leave(kA, 0x2000);
+    // Our own Link (no note): nothing, the call runs.
+    auto ours = Call(0x804b1800);
+    CHECK_FALSE(t.Feel(HOS_COOP_WRAP_FEEL_RUMBLE, ours.data(), kA, &skip));
+    CHECK_FALSE(skip);
+    CHECK(ours[0] == 0x7ff000);
+    // The feel line names the refusals.
+    const auto lines = t.OnFrame(1000 + CoopCopyCtx::kLineEveryMs);
+    bool said = false;
+    for (const auto& l : lines) said = said || l.find("; refused rumble 2 camera shake 1 HUD notice 1") != std::string::npos;
+    CHECK(said);
+}

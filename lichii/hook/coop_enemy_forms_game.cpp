@@ -2807,6 +2807,7 @@ private:
                 (p.stick_yaw ? Fixed(*p.stick_yaw) : std::string("none")) + ", " + LinkOffText());
         }
         NoteAir(guest, k);
+        NoteGuess(k);
         if (!held) {
             return;
         }
@@ -2859,6 +2860,17 @@ private:
             Fixed(form_at_[1] - air_ground_y_) + " m, slot verb " +
             (slot_ ? std::to_string(slot_->verb) : std::string("unread")) + ", cmd " +
             (cmd ? Fixed(*cmd) : std::string("unread")) + " m/s, body speed " + Fixed(body_speed_) + " m/s");
+    }
+
+    // design-form-kinds-families-0143 phases 4-7 (guess rule, owner 12-08): a row built on an unread game fact
+    // (Kind::guess: N4 the blind shot, N5 a wall body on the ground, N6 a water body, phase 7's root-only swings) says
+    // its guess once per form, naming the line that confirms or overturns it. Log only.
+    void NoteGuess(const ef::Kind& k) {
+        if (k.guess.empty() || guess_form_ == form_) {
+            return;
+        }
+        guess_form_ = form_;
+        Say(std::string(k.guess) + " (kind " + std::string(k.actor) + ")");
     }
 
     static std::string Hex(std::uint64_t v) {
@@ -3014,6 +3026,7 @@ private:
     std::uint64_t loco_frames_ = 0;       // frames this form with the stick held ("form loco" every 300th)
     int loco_noted_ = 0;  // "form loco" lines this form
     std::uint64_t air_form_ = 0;     // the form NoteAir's place and counts are of
+    std::uint64_t guess_form_ = 0;   // the form NoteGuess said its row's guess for
     float air_ground_y_ = 0;         // its first place's height (where it was made: our Link's feet)
     std::uint64_t air_frames_ = 0;   // NoteAir calls this form
     int air_noted_ = 0;              // "form air" lines this form

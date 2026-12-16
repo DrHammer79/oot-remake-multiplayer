@@ -128,7 +128,23 @@ TEST_CASE("rogue level: combo weight and the combo row itself") {
     CHECK(lv::Weight(kTable[3], me, kTable) == 0);      // the combo needs both partners
     me.owned = {{1, 1}, {3, 1}};
     CHECK(lv::Weight(kTable[0], me, kTable) == 60);     // owned x2, pairs with my Nayru Shell x3
+    CHECK(lv::Weight(kTable[3], me, kTable) == 0);      // appendix A4: both partners at max level first
+    me.owned = {{1, 5}, {3, 2}};
+    CHECK(lv::Weight(kTable[3], me, kTable) == 0);
+    me.owned = {{1, 5}, {3, 3}};
     CHECK(lv::Weight(kTable[3], me, kTable) == 10);
+}
+
+TEST_CASE("rogue level: a combo I own replaced its partners (appendix A4)") {
+    lv::Me me;
+    me.age = lv::kAgeAdult;
+    me.weapon_slots = 1;
+    me.owned = {{1, 4}, {3, 3}, {4, 1}};               // Bomb Bloom below max, but Bomb Shell replaced it
+    CHECK(lv::Weight(kTable[0], me, kTable) == 0);      // never offered again (it would arm beside the combo)
+    CHECK(lv::Weight(kTable[2], me, kTable) == 0);
+    CHECK(lv::Weight(kTable[1], me, kTable) == 10);     // its weapon slot is free again
+    me.owned = {{1, 4}, {3, 3}};
+    CHECK(lv::Weight(kTable[1], me, kTable) == 0);      // without the combo Bomb Bloom holds the one slot
 }
 
 TEST_CASE("rogue level: fillers fill a short roll in table order, auto-pick takes the highest weight") {

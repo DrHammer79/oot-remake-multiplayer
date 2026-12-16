@@ -17,7 +17,7 @@ struct Kind {
     std::string_view actor;
     std::string_view as;
 };
-constexpr std::array<Kind, 20> kKinds{{
+constexpr std::array<Kind, 29> kKinds{{
     {"Obj_Kokiri_Door_A_01", "Door"},        // both ages, 1 each; its own event root plays Push_R_ByPlayer
     {"Obj_Kokiri_Door_A_03", "DoorKokiri"},  // the adult village's houses (5), Door.root AI
     {"Obj_Kakariko_Door_A_01", "Door"},      // Door.root (4)
@@ -29,6 +29,15 @@ constexpr std::array<Kind, 20> kKinds{{
     {"Obj_Kakariko_Door_A_07", "Door"},      // Door.root (3)
     {"Obj_Kakariko_Door_A_08", "Door"},      // (2)
     {"Obj_Door_A_02", "Door"},               // Market, Door.root
+    {"Obj_Door_NPCHouseA", "Door"},          // Market, Door.root (appendix row "NPCHouseA/B, PodsRoom"; names from
+    {"Obj_Door_NPCHouseB", "Door"},          // the game's own actor list in owner-logs-20261121-143725)
+    {"Obj_Door_PodsRoom", "Door"},
+    {"Obj_Door_ShopAnything", "Door"},       // Obj_Door_Shop* (7): RestrictedDoor_Single_InOutSeparateCondition.root;
+    {"Obj_Door_ShopBombChu", "Door"},        // six names known (same log + the romfs string pool); the 7th is not
+    {"Obj_Door_ShopBombBoring", "Door"},     // listed until its whole name is read
+    {"Obj_Door_ShopHitTarget", "Door"},
+    {"Obj_Door_ShopMask", "Door"},
+    {"Obj_Door_ShopMedicine", "Door"},
     {"Obj_LakeHrl_Door_A_01", "Door"},       // Door.root (2)
     {"Obj_LakeHrl_Door_B_01", "Door"},       // restricted (2)
     {"Obj_LonLon_Door_A_01", "Door"},        // restricted (2)

@@ -22,8 +22,8 @@ namespace CoopRogueWaves {
 
 enum class Tier : std::uint8_t { small, medium, heavy, champion };
 
-// One row of appendix A. phase 1: a v1 kind (Plan uses it from first_wave on); phase 2: kept for P2 (the P0 dev
-// command may make it for its own check, Plan never uses it).
+// One row of appendix A. phase 1: a v1 kind; phase 2: added by P2 (build-rogue-elites-0144: the three medium kinds
+// and the three champions). Plan uses both from first_wave on (InPlan); champions only as a champion wave's first.
 struct KindRow {
     std::string_view actor;  // the game's actor name (Pack/Actor/<actor>.pack)
     std::uint16_t cost = 1;
@@ -70,6 +70,9 @@ struct WaveRules {
 };
 inline constexpr WaveRules kWaveRules{};
 
+// Whether Plan makes a row (phase 1 and P2's phase 2 rows).
+inline constexpr bool InPlan(const KindRow& k) { return k.phase == 1 || k.phase == 2; }
+
 // The row of an actor name ("Enemy_Moblin"), or of a P0 command's kind without the prefix ("Moblin"); any case.
 const KindRow* FindKind(std::string_view name);
 
@@ -78,9 +81,10 @@ unsigned Budget(unsigned wave, unsigned players);
 
 struct Make {
     std::uint8_t kind = 0;  // index into kKinds
-    bool elite = false;     // P2 (always false before it)
+    bool elite = false;     // P2 (coop_rogue_elite.h): life x 3, damage x 1.5, cost x 3 of the budget, xp cost x 5
 };
-// The wave's make list (appendix B "Plan"); never over Budget, never a kind before its first wave, phase 1 kinds only.
+// The wave's make list (appendix B "Plan"); never over Budget (an elite counts cost x 3), never a kind before its
+// first wave; a champion wave (CoopRogueElite::ChampionWave) opens with one champion, which no other entry is.
 std::vector<Make> Plan(std::uint64_t seed, unsigned wave, unsigned players);
 
 // splitmix64 (the stream Plan draws from).

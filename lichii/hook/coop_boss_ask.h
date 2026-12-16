@@ -3,7 +3,7 @@
 // design-boss-event-flag-0142 phases 1-3: a scene a boss asks for itself (BossCommon.StartEvent's IsRequestEvent,
 // docs/boss-multiplayer.md "Who asks which scene") plays in a copy's game at its OWNER's ask, never because the copy
 // ran ahead. Pure rules (tests/lichii/boss_ask_test.cpp); the glue (coop_boss_game.cpp Asks) feeds them:
-// - the owner's game: its boss's flag rose -> OwnerRose; the boss's samples carry the mark (object component 34,
+// - the owner's game: its boss's flag rose -> OwnerRose; the boss's samples carry the mark (object component 36,
 //   ObjectComponent::ask: the owner's rise count) for kMarkUs (OutFor);
 // - a copy's game: the mark came (MarkIn); its copy's own request of one of that boss's scenes passes our event
 //   request wrap (hookshot wrap 3, Gate) only if its owner asked within kOwnerAskUs, else it is answered "not taken"

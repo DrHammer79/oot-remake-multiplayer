@@ -30,6 +30,7 @@
 #include "coop_race_mode.h"
 #include "coop_rogue_arena.h"   // field arena F1: the arena rows, the field start refusal, dusk
 #include "coop_rogue_director.h"
+#include "coop_rogue_elite.h"      // P2: the champion wave's clock hold
 #include "coop_rogue_kit.h"
 #include "coop_rogue_records.h"
 #include "coop_mod_data.h"
@@ -119,6 +120,10 @@ std::uint64_t g_local_since = 0;
 std::mutex g_view_mutex;
 std::optional<RunView> g_view;
 std::atomic<bool> g_view_on{false};   // g_view holds a run (mode off: RunNow is one load)
+// design-rogue-hordes P2 (coop_rogue_elite.h): the run owner's wave clock with the champion hold, and the run it is of.
+CoopRogueElite::ChampionClock g_champion_clock;
+std::uint32_t g_champion_clock_run = 0;
+bool g_champion_held = false;   // the "held" line said for the current wave
 
 std::uint64_t NowMs() {
     return static_cast<std::uint64_t>(
@@ -895,12 +900,41 @@ void RunFrame(State& s, std::uint64_t now) {
     // director's kills go into the party's count and pool of experience.
     if (g_run.Owner() && g_run.State() == RS::waves) {
         const auto clock = g_run.Now(now);
-        if (const std::uint16_t w = CoopRogueDirector::WaveAt(clock.elapsed_ms); w > clock.wave) g_run.SetWave(w);
+        // P2: the clock with the champion hold. A new run starts it at wave 1; a host change (or a clock out of step
+        // with the run's wave) goes on from the run's wave as beginning now (that wave may run up to one wave long).
+        const std::uint16_t run_wave = std::max<std::uint16_t>(clock.wave, 1);
+        if (clock.run_id != g_champion_clock_run || g_champion_clock.Wave() != run_wave) {
+            if (run_wave == 1) {
+                g_champion_clock.Reset();
+            } else {
+                g_champion_clock.Resume(run_wave, clock.elapsed_ms);
+                Log("wave clock goes on from wave " + std::to_string(run_wave) + " at " +
+                    std::to_string(clock.elapsed_ms) + " ms");
+            }
+            g_champion_clock_run = clock.run_id;
+            g_champion_held = false;
+        }
         // Each kill: the party's count (AddKill) and its pool entry (design-rogue-levelup 4.0) through AddXpLocked,
         // under the g_mutex this frame already holds (the public CoopRogueModule::AddXp takes g_mutex itself).
         for (const CoopRogueDirector::Kill& k : CoopRogueDirector::TakeKills()) {
             g_run.AddKill(k.xp);
             AddXpLocked(k.xp);
+            if (k.kind < CoopRogueWaves::kKinds.size() &&
+                CoopRogueWaves::kKinds[k.kind].tier == CoopRogueWaves::Tier::champion) {
+                g_champion_clock.ChampionDone(k.wave, clock.elapsed_ms);
+                Log("champion of wave " + std::to_string(k.wave) + " down at " +
+                    std::to_string(clock.elapsed_ms) + " ms");
+            }
+        }
+        if (g_champion_clock.Holding(clock.elapsed_ms) && !g_champion_held) {
+            g_champion_held = true;
+            Log("wave " + std::to_string(g_champion_clock.Wave()) +
+                " held for its champion (at most " + std::to_string(CoopRogueElite::kChampionHoldMostMs / 1000) +
+                " s from its start)");
+        }
+        if (const std::uint16_t w = g_champion_clock.Tick(clock.elapsed_ms); w > clock.wave) {
+            g_run.SetWave(w);
+            g_champion_held = false;
         }
     }
     const auto r = g_run.Now(now);
