@@ -14,7 +14,6 @@
 #include <string_view>
 #include <vector>
 
-#include "coop/protocol/codec.hpp"
 #include "coop/protocol/messages/flags.hpp"
 
 namespace coop::host {
