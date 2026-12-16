@@ -1,6 +1,6 @@
 // Trial of Courage, the wave rules (lichii/hook/coop_rogue_waves.h; coord reports/design-rogue-hordes.md appendix A,
 // B, P0 step 6): Budget's curve points, Plan the same for the same seed and another for another, never over budget,
-// never a kind before its first wave, phase 1 kinds only; the percents and experience.
+// never a kind before its first wave, champions only as a champion wave's first (P2); the percents and experience.
 #include <doctest/doctest.h>
 
 #include <cstdint>
@@ -29,6 +29,7 @@ TEST_CASE("rogue waves: Plan is the same for the same seed, another for another"
         REQUIRE(a.size() == b.size());
         for (std::size_t i = 0; i < a.size(); ++i) {
             CHECK(a[i].kind == b[i].kind);
+            CHECK(a[i].elite == b[i].elite);
         }
     }
     std::set<std::string> lists;   // (a std::string per plan: g++ 13 -O2 read set<vector<uint8_t>>'s memcmp as stringop-overread)
@@ -42,18 +43,24 @@ TEST_CASE("rogue waves: Plan is the same for the same seed, another for another"
     CHECK(lists.size() > 1);
 }
 
-TEST_CASE("rogue waves: Plan spends the budget exactly, kinds only from their first wave, v1 kinds only") {
+TEST_CASE("rogue waves: Plan spends the budget exactly, kinds only from their first wave, champions first only") {
     for (std::uint64_t seed = 0; seed < 40; ++seed) {
         for (unsigned w = 1; w <= 20; ++w) {
             for (unsigned p = 1; p <= 4; ++p) {
                 unsigned spent = 0;
-                for (const auto& m : rw::Plan(seed, w, p)) {
+                const auto plan = rw::Plan(seed, w, p);
+                for (std::size_t i = 0; i < plan.size(); ++i) {
+                    const auto& m = plan[i];
                     REQUIRE(m.kind < rw::kKinds.size());
                     const auto& k = rw::kKinds[m.kind];
                     CHECK(k.first_wave <= w);
-                    CHECK(k.phase == 1);
-                    CHECK_FALSE(m.elite);
-                    spent += k.cost;
+                    CHECK(rw::InPlan(k));
+                    const bool champion = k.tier == rw::Tier::champion;
+                    CHECK(champion == (i == 0 && w % 5 == 0));   // (wave 5's budget 16 always fits a 10)
+                    if (w < 6 || champion) {
+                        CHECK_FALSE(m.elite);
+                    }
+                    spent += m.elite ? k.cost * 3 : k.cost;
                 }
                 // Never over; and nothing left over (Stalchild costs 1 from wave 1: it always fits the rest).
                 CHECK(spent == rw::Budget(w, p));

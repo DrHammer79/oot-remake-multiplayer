@@ -18,6 +18,7 @@
 
 #include "coop/net/enet_late_round.hpp"
 #include "coop/net/path_mark.hpp"
+#include "coop/protocol/traffic_crypto.hpp"
 #include "session.hpp"
 #include "test_delay.hpp"
 

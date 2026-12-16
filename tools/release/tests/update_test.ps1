@@ -386,7 +386,31 @@ try {
     $skit = Join-Path $tmp 'kit-sig-none'; New-OldKit $skit; Set-Verifier $skit 2 'Could not check the signature: no gh (test)'
     $out = & $ps -NoProfile -ExecutionPolicy Bypass -File $updater -Kit $skit -Yes -Api $good 2>&1
     Check ($LASTEXITCODE -eq 0 -and (Read-File "$skit\Host.bat") -eq 'new host' -and ($out -join ' ') -match 'Signature not checked: Could not check') 'cannot check the signature: updated on the SHA-256, and said'
+    # A kit folder with letters outside ANSI (a player's name): the verifier still runs, a failed check is still refused
+    # (the signature process's own script was read as ANSI and named no verifier; that ended 'good')
+    $skit = Join-Path $tmp ('kit-sig-' + [char]0x00E9 + [char]0x6F22); New-OldKit $skit; Set-Verifier $skit 1 'FAIL: no valid attestation (test)'
+    $out = & $ps -NoProfile -ExecutionPolicy Bypass -File $updater -Kit $skit -Yes -Api $good 2>&1
+    Check ($LASTEXITCODE -ne 0 -and ($out -join ' ') -match 'signature does not check' -and (Read-File "$skit\Host.bat") -eq 'old host') 'a kit in a non-ANSI folder: a failed signature is still refused'
     Remove-Item Env:\OOT_COOP_VERIFY_NO_AUTH_CHECK
+    # gh's login is asked only after a failed check (row speed-updates-0144: 'gh auth status' is a request of its own, ~10 s):
+    # a good check never asks; a failed one with gh logged out is "not checked"; logged in, it is refused.
+    $fakeGh = Join-Path $tmp 'fake-gh'; New-Item -ItemType Directory -Force -Path $fakeGh | Out-Null
+    $oldPath = $env:PATH; $env:PATH = "$fakeGh;$env:PATH"
+    function Set-FakeGh([int]$Code) { Write-File "$fakeGh\gh.bat" ("@echo off`r`necho asked>>`"$fakeGh\asked.txt`"`r`nexit /b $Code`r`n"); Remove-Item -LiteralPath "$fakeGh\asked.txt" -ErrorAction SilentlyContinue }
+    try {
+        Set-FakeGh 1
+        $skit = Join-Path $tmp 'kit-sig-good-noauth'; New-OldKit $skit; Set-Verifier $skit 0 'OK (test)'
+        $out = & $ps -NoProfile -ExecutionPolicy Bypass -File $updater -Kit $skit -Yes -Api $good 2>&1
+        Check ($LASTEXITCODE -eq 0 -and ($out -join ' ') -match 'Signature checked' -and -not (Test-Path "$fakeGh\asked.txt")) 'a good signature: gh''s login never asked'
+        Set-FakeGh 1
+        $skit = Join-Path $tmp 'kit-sig-bad-loggedout'; New-OldKit $skit; Set-Verifier $skit 1 'FAIL: no valid attestation (test)'
+        $out = & $ps -NoProfile -ExecutionPolicy Bypass -File $updater -Kit $skit -Yes -Api $good 2>&1
+        Check ($LASTEXITCODE -eq 0 -and (Read-File "$skit\Host.bat") -eq 'new host' -and ($out -join ' ') -match 'not logged in' -and (Test-Path "$fakeGh\asked.txt")) 'a failed check with gh logged out: not checked, updated on the SHA-256, and said'
+        Set-FakeGh 0
+        $skit = Join-Path $tmp 'kit-sig-bad-loggedin'; New-OldKit $skit; Set-Verifier $skit 1 'FAIL: no valid attestation (test)'
+        $out = & $ps -NoProfile -ExecutionPolicy Bypass -File $updater -Kit $skit -Yes -Api $good 2>&1
+        Check ($LASTEXITCODE -ne 0 -and ($out -join ' ') -match 'signature does not check' -and (Read-File "$skit\Host.bat") -eq 'old host') 'a failed check with gh logged in: refused, nothing changed'
+    } finally { $env:PATH = $oldPath }
 
     # -Check says a new version is out, and says so when it cannot read the list.
     $out = & $ps -NoProfile -ExecutionPolicy Bypass -File $updater -Kit $kit -Check -Api $good 2>&1

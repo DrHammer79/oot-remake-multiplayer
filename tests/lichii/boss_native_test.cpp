@@ -5081,6 +5081,75 @@ TEST_CASE("native boss: B3: the owner records its AI's repeats of a move once, n
     CHECK(t.OwnerState(kActor)->seq == seq + 3);
 }
 
+TEST_CASE("native boss: fix-boss-change-window-0144: an owner's moves in two slots at once are recorded once each") {
+    // Ganon (row 1465): its main and sub moves (action verbs 41 134 0 0 0) asked every frame, alternately. Each slot's
+    // repeat is no change: the owner's seq rises by the two moves only, and a copy taking its samples joins the stream
+    // (no resync) and plays them in order.
+    const auto in_slot = [](std::int32_t verb, std::int32_t slot) {
+        Request r = PlainAsk(verb, kNode);
+        std::memcpy(r.data() + addr::kReqSlot, &slot, 4);
+        return r;
+    };
+    Table owner;
+    owner.SetOn(true, true);
+    owner.Publish({Gohma(Role::owner)});
+    Table copy;
+    copy.SetOn(true, true);
+    copy.Publish({Gohma(Role::copy)});
+    std::uint32_t first = 0;
+    std::vector<std::uint32_t> sent;
+    for (int sample = 0; sample < 20; ++sample) {
+        // A real change every 4th sample (the sub move goes from 134 to 135 and back), else the same two moves.
+        const std::int32_t sub = 134 + (sample / 4) % 2;
+        for (int frame = 0; frame < 5; ++frame) {  // ~5 frames a sample: 10 asks
+            CHECK_FALSE(owner.OnActionVerb(kBsa, in_slot(41, 0), sample == 0 && frame == 0, false));
+            CHECK_FALSE(owner.OnActionVerb(kBsa, in_slot(sub, 1), frame == 0 && sample % 4 == 0, false));
+        }
+        const auto s = owner.OwnerState(kActor);
+        REQUIRE(s);
+        if (sample == 0) {
+            first = s->seq;
+        }
+        sent.push_back(s->seq);
+        copy.Receive(kActor, *s);
+    }
+    // 2 moves at the start, then one change per 4 samples (4 more), never one per ask.
+    CHECK(sent.back() == first + 4);
+    CHECK(owner.Totals().owner_repeats == 200 - 6);
+    CHECK(copy.Totals().resyncs == 0);
+}
+
+TEST_CASE("native boss: fix-boss-change-window-0144: a slot's repeat after another slot's ask is no change") {
+    const auto in_slot = [](std::int32_t verb, std::int32_t slot) {
+        Request r = PlainAsk(verb, kNode);
+        std::memcpy(r.data() + addr::kReqSlot, &slot, 4);
+        return r;
+    };
+    Table t;
+    t.SetOn(true, true);
+    t.Publish({Gohma(Role::owner)});
+    CHECK_FALSE(t.OnActionVerb(kBsa, in_slot(41, 0), true, false));
+    CHECK_FALSE(t.OnActionVerb(kBsa, in_slot(134, 1), true, false));
+    const std::uint32_t seq = t.OwnerState(kActor)->seq;
+    CHECK_FALSE(t.OnActionVerb(kBsa, in_slot(41, 0), false, false));
+    CHECK_FALSE(t.OnActionVerb(kBsa, in_slot(134, 1), false, false));
+    CHECK(t.OwnerState(kActor)->seq == seq);
+    // Another move in slot 0, a start-over, or the old move back in slot 0: changes.
+    CHECK_FALSE(t.OnActionVerb(kBsa, in_slot(42, 0), false, false));
+    CHECK(t.OwnerState(kActor)->seq == seq + 1);
+    CHECK_FALSE(t.OnActionVerb(kBsa, in_slot(41, 0), false, false));
+    CHECK(t.OwnerState(kActor)->seq == seq + 2);
+    CHECK_FALSE(t.OnActionVerb(kBsa, in_slot(134, 1), false, false));  // slot 1 still asks its move: no change
+    CHECK(t.OwnerState(kActor)->seq == seq + 2);
+    // Made a copy and ours again: our first ask in each slot is a change again.
+    t.Publish({Gohma(Role::copy)});
+    t.Publish({Gohma(Role::owner)});
+    const std::uint32_t again = t.OwnerState(kActor) ? t.OwnerState(kActor)->seq : 0;
+    CHECK_FALSE(t.OnActionVerb(kBsa, in_slot(134, 1), false, false));
+    REQUIRE(t.OwnerState(kActor));
+    CHECK(t.OwnerState(kActor)->seq == again + 1);
+}
+
 TEST_CASE("native boss: B3: an owner's repeats still count as its AI acting (row 149's stall check)") {
     Table t;
     t.SetOn(true, true);

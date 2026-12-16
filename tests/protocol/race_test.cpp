@@ -60,7 +60,7 @@ using Public = List<Hello, Welcome, Refused, PlayerJoined, PlayerLeft, Ping, Pon
                     TestPayload, Host, PlayerEquip, PlayerPose, JoinChallenge, JoinProof, PlayerLife, PvpMode, PvpHit,
                     PvpHurt, RejoinToken, RejoinClaim, PlayerRide, OcarinaNote, DbnoMode, DbnoStatus, DbnoRevive,
                     DbnoThreat, Difficulty, BossDifficulty, VoiceFrame, ModList, ModSettings, ModData, LobbyAction, LobbyMutes, LobbyResult,
-                    LocalJoin, LocalJoined, LocalLeave, LinkSound, LinkEffect, PlayerLook, JoinKnock, JoinAllow, PvpStrike,
+                    LocalJoin, LocalJoined, LocalLeave, LinkSound, LinkEffect, EnemySound, PlayerLook, JoinKnock, JoinAllow, PvpStrike,
                     PvpResult, PvpNative, Emote, PartyWaitMode, NaviSample, NaviState, PlayerInput, PlayerForm, FormMoves, KillCredit,
                     HorseHit, PlayerName, OcarinaSound, SidePick, SideState, PossessAsk, PossessState, RoundState, SideSet, HvScore, OcarinaBend, Whisper,
                     HvReady, HvPreflight, HvSetup, GrabState, EventRing>;

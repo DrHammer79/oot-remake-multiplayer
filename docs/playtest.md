@@ -696,6 +696,20 @@ are in [pause-world.md](pause-world.md), "Events stop only their own cast". Game
   for each event that ran with the world moving. An event that went wrong with the world moving: send its name (it
   goes in the kept table).
 
+### Check by hand (live picture behind menus)
+
+Two games in a session, the host's "World never pauses" row on. Stand near walking enemies. The screens and panes are
+listed in [pause-world.md](pause-world.md), "What a player sees behind a menu".
+
+- **Menus.** The + menu (Items and System pages), the - menu, the R item choice and the ocarina's notes: the game
+  moves behind each one, sharp, with no frozen or blurred still.
+- **A dialog.** On the + menu's System page choose back to title, then cancel: the world moves behind the dialog and
+  Link does not walk under it.
+- **Equipment.** Change tunic or boots while an enemy walks behind: say whether the world shows behind Link.
+- **Sound.** Music and enemy sounds go on behind every menu.
+- **Solo and row off.** The + menu is frozen and blurred, as in the original game.
+- **The log.** Send the `coop: pause world: ... up:` and `... open:` lines with any screen that stayed still.
+
 ### Set a test up (start a boss or a dungeon in one call)
 
 Do not walk to a boss or give things one by one. Four tools do it (all need the verb gate, `LICHII_COOP_PLAYTEST_VERBS=1` and `LICHII_COOP_CHEATS=1`):

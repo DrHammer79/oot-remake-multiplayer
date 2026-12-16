@@ -245,6 +245,44 @@ TEST_CASE("rando: seed words and folders as OOTRR names them") {
     CHECK(SeedWord(a) == a);
 }
 
+TEST_CASE("rando: a changed preset switches the other seeds off before its build or refresh (row 1260)") {
+    // fix-rando-old-seed-merge-0144: the old preset's folder was switched off only once the new one was built and
+    // current, so the start merge read both seeds (both add its saved values: "room twice").
+    const std::string old_folder = "randomizer-AT38ZZCL-full_shuffle";
+    const std::vector<CoopMods::Row> rows{RowNamed(old_folder, true), RowNamed("OoT Character Select", true)};
+    {
+        const Plan p = Decide({true, "AT38ZZCL", "full_open"}, {{old_folder, "AT38ZZCL", "full_shuffle", "", true, ""}},
+                              rows);
+        CHECK(p.what == Plan::Do::build);
+        CHECK(p.folder == FolderFor("AT38ZZCL", "full_open"));
+        CHECK(p.merge_seed == p.folder);
+        CHECK(p.off == std::vector<std::string>{old_folder});
+    }
+    {   // built before spoiler.txt / settings.txt: refreshed, the old one off first too
+        const std::string folder = FolderFor("AT38ZZCL", "full_open");
+        const Plan p = Decide({true, "AT38ZZCL", "full_open"},
+                              {{old_folder, "AT38ZZCL", "full_shuffle", "", true, ""},
+                               {folder, "AT38ZZCL", "full_open", "", false, ""}},
+                              {RowNamed(old_folder, true), RowNamed(folder, true)});
+        CHECK(p.what == Plan::Do::refresh);
+        CHECK(p.off == std::vector<std::string>{old_folder});
+    }
+    {   // a guest building the host's seed: its own seed off and remembered (on again alone)
+        Want want{true, "HOST1", "default"};
+        want.guest = true;
+        const Plan p = Decide(want, {{old_folder, "AT38ZZCL", "full_shuffle", "", true, ""}}, rows);
+        CHECK(p.what == Plan::Do::build);
+        CHECK(p.remember == std::vector<std::string>{old_folder});
+    }
+    {   // a guest in a host's hand-put seed: that one is the merge's
+        Want want{false, "", ""};
+        want.guest = true;
+        want.keep = "randomizer-HAND";
+        CHECK(Decide(want, {}, {RowNamed("randomizer-HAND", true)}).merge_seed == "randomizer-HAND");
+    }
+    CHECK(Decide({false, "AB12", ""}, {}, rows).merge_seed.empty());
+}
+
 TEST_CASE("rando: what to do for the settings, the seeds built and the switches") {
     const std::vector<Built> built{{"randomizer-AB12", "AB12", "default", "", true, ""},
                                    {"randomizer-ZZ-easy", "ZZ", "easy", "", true, ""}};

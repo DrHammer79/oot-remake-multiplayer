@@ -35,6 +35,7 @@ Lane lane_of(MessageType type) {
       return Lane::voice;
     case MessageType::link_sound:
     case MessageType::link_effect:
+    case MessageType::enemy_sound:
     case MessageType::emote:
     case MessageType::ocarina_note:
     case MessageType::ocarina_sound:

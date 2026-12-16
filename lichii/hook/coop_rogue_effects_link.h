@@ -28,6 +28,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "coop_rogue_arsenal.h"
@@ -56,6 +57,12 @@ struct Mods {
     std::int32_t vessel_quarters = 0;    // hearts added, in quarters
     std::uint32_t font_pct = 0;          // magic back every font_every_ms, percent of the most
     std::uint32_t font_every_ms = 0;
+    // P2: iron_hide's every nth enemy hit dropped (0: none); embrace owned; magnet's reach (decimetres, 0: none) and
+    // swiftness' percent (100: none), both N5 guesses (trial rows).
+    std::uint32_t iron_every = 0;
+    bool embrace = false;
+    std::uint32_t magnet_dm = 0;
+    std::uint32_t stride_pct = 100;
     // A timed Link row's cooldown with Haste.
     std::uint32_t Cooldown(std::uint32_t ms) const;
     // The Runner's make rows: Haste x Bloom, in thousandths.
@@ -88,6 +95,7 @@ public:
     Armed Arm(std::string_view id, int level);
     // Every row goes; a ward that is up ends at the next Step, the hearts of a Heart Vessel are taken back then.
     void Disarm();
+    void Disarm(std::string_view id);  // one row (P2: a combo replaces its partners)
     bool On() const { return !owned_.empty(); }
     // Still something to do: rows owned, a ward to end, hearts to take back.
     bool Busy() const { return On() || ward_on_ || vessel_target_ != 0; }
@@ -100,6 +108,10 @@ public:
     // A scene swap (design 4.4): every timer at a full cooldown from `now_ms`, a ward up ends.
     void Rearm(std::uint64_t now_ms);
     bool WardOn() const { return ward_on_; }
+    // P2b embrace: true once each time it becomes ready (its pick, a new wave); the Life step then holds it until a
+    // killing blow is turned (Embraced: the ward and the fill come at the next Step).
+    bool TakeEmbraceReady() { return std::exchange(embrace_new_, false); }
+    void Embraced() { embraced_ = true; }
     std::uint64_t WardUntil() const { return ward_until_; }
     // What is due at `now_ms`. `vitals`: none while our Link's records cannot be read (no heal, gift or vessel then).
     Orders Step(std::uint64_t now_ms, const Hold& hold, const std::optional<Vitals>& vitals);
@@ -122,6 +134,8 @@ private:
     std::int32_t vessel_ = 0;         // quarters of max we added and still hold
     std::int32_t vessel_target_ = 0;  // the Heart Vessel's quarters last put in force
     std::optional<std::uint64_t> font_last_;
+    bool embrace_new_ = false;
+    bool embraced_ = false;
 };
 
 // `pct` percent of a hit `sum`, the parts of a point carried in `carry` (hundredths, below 100) to the next hit.
