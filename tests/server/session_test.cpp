@@ -13541,7 +13541,7 @@ TEST_CASE("design-boss-owner-model-0144 P3: a stun by a copy keeps every boss wi
     REQUIRE(h.session.object_owner(placed(7)) == owned(1, 0));
     h.run(5 * kSecond);
     h.clear();
-    h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);
+    h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}, HitRecord{}}, kChannelOwnership);
     CHECK(h.root_asks(1).empty());
     CHECK(messages_to<Damage>(h, 1).size() == 1);  // to the owner's game, which replays it
     CHECK(h.session.stats().boss_stun_kept == 1);
@@ -13563,6 +13563,28 @@ TEST_CASE("design-boss-owner-model-0144 P3: the way back hands Gohma to her stun
   }
   {
     TableHarness h("Enemy_DungeonBoss_Dodongo", stun_handover(quiet_config()));
+    h.run(5 * kSecond);
+    h.clear();
+    h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);
+    CHECK(h.root_asks(1).empty());
+    CHECK(h.session.stats().boss_stun_kept == 1);
+  }
+}
+
+// review-0144-ca: a stun with no hit record (an older game, a weak-point hit that moved no hit id) has nothing for the
+// owner's game to replay (ReplayStuns skips it): with P3 on it takes the way back (the stunner gets the boss, where
+// the stun is) instead of being lost; King Dodongo's row keeps his either way.
+TEST_CASE("design-boss-owner-model-0144 P3: a stun without its hit record is handed to the stunner, not lost") {
+  {
+    TableHarness h("Enemy_DungeonBoss_PhantomGanon", quiet_config());
+    h.run(5 * kSecond);
+    h.clear();
+    h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);
+    CHECK(h.root_asks(1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+    CHECK(h.session.stats().boss_stun_kept == 0);
+  }
+  {
+    TableHarness h("Enemy_DungeonBoss_Dodongo", quiet_config());
     h.run(5 * kSecond);
     h.clear();
     h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);
