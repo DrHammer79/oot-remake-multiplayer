@@ -3244,6 +3244,18 @@ TEST_CASE("hookshot: patch 0096 (copy feel refuse): 0089's filter skips a feel r
     CHECK(feel.find("-1 for no shake (main+0x2b8d354)") != std::string::npos);
 }
 
+TEST_CASE("pack guards phase 2: the Director clears the room write of a seat's Link only, a copy's pack has it off") {
+    const std::string director = ReadFile(kRepo / "lichii" / "hook" / "coop_puppet.cpp");
+    const std::size_t seat = director.find("} else if (slot.native && CoopNativeGuard::IsSeatNumber(slot.number)) {");
+    REQUIRE(seat != std::string::npos);
+    const std::size_t first = director.find("clear_sets_room(table, local_table);");
+    REQUIRE(first != std::string::npos);
+    CHECK(first > seat);   // (no call in the remote copy's branch above it)
+    CHECK(director.find("clear_sets_room(table, local_table);", first + 1) == std::string::npos);
+    const std::string pack = ReadFile(kRepo / "tools" / "puppet_pack" / "native_copy.py");
+    CHECK(pack.find("VOLUME_STATS_OFF = (\"IsSetDungeonRoomID\",)") != std::string::npos);
+}
+
 TEST_CASE("hookshot: patch-v4 0030 (row 521 seat case): the seat bodies' header is the module's, the export and the five areas are there") {
     const std::string patch = ReadFile(kRepo / "hookshot" / "patches-v4" / "0030-coop-v4-area-own-link.patch");
     CHECK(NewFile(patch, "host/hos_coop_seat_bodies.h") ==

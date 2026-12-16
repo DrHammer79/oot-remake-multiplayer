@@ -1419,8 +1419,10 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                     // tag, the boxes), as a drawn puppet or donor is below; parked, their donor sets it instead.
                     // (LiveSeenActor stays the perception puppet's only: SeenPuppetActor is never a real Player.)
                     // Row 521 (design-fix-521 1d): only our Link sets the game's current dungeon room (the HUD
-                    // minimap's floor, the room's light and room queries): clear the room write of every other
-                    // player's Player whose table the guard accepted (never our Link's: Set/SetSeat refuse it).
+                    // minimap's floor, the room's light and room queries): clear the room write of a local seat's
+                    // Link whose table the guard accepted (never our Link's: SetSeat refuses it). A remote copy's
+                    // tracker comes from its pack with IsSetDungeonRoomID false (native_copy.py VOLUME_STATS_OFF,
+                    // design-copy-pack-guards-0142 phase 2): no per-pass clear for copies.
                     const auto clear_sets_room = [&](std::uint64_t table, std::uint64_t local_table) {
                         const auto write = [&guest](std::uint64_t a, const void* in, std::size_t size) {
                             return guest.Write(a, in, size);
@@ -1456,7 +1458,6 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         std::uint32_t id = 0, local_id = 0;
                         auto starter = CoopNativeGuard::Starter::none;
                         const bool listed = CoopNativeGuard::Set(slot.number, table, local_table);
-                        if (listed) clear_sets_room(table, local_table);  // row 521
                         if (listed && local_link != 0 &&
                             ReadValue(guest, slot.actor + CoopNativeGuard::kActorUnit, unit) &&
                             ReadValue(guest, slot.actor + CoopNativeGuard::kActorId, id) &&
