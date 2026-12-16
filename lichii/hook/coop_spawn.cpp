@@ -2911,7 +2911,14 @@ std::optional<CoopPuppet::Call> Director::Next(CoopPuppet::Guest& guest, std::ui
         }
         const auto free = std::find_if(slots_.begin(), slots_.end(),
                                        [](const Slot& s) { return s.key == 0; });
-        if (free == slots_.end()) {
+        // fix-longshot-water-unmade-0144: a long-lived kind (an enemy, a drop, ...) never takes the shot lane's
+        // kShotSlots, so another player's shot is made even while those fill their own slots for a whole scene.
+        const bool lane_kept =
+            free != slots_.end() && !ShotLane(copy.key) &&
+            std::size_t(std::count_if(slots_.begin(), slots_.end(), [](const Slot& s) {
+                return s.key != 0 && !ShotLane(s.key);
+            })) >= kSlots - kShotSlots;
+        if (free == slots_.end() || lane_kept) {
             // design-copy-giveup-retry-0141 (case F): asked the frame a slot frees; a long wait is said once.
             if (slots_full_since_ == 0) {
                 slots_full_since_ = now_ms;
@@ -2924,9 +2931,15 @@ std::optional<CoopPuppet::Call> Director::Next(CoopPuppet::Guest& guest, std::ui
                 };
                 const auto waiting = std::count_if(copies_.begin(), copies_.end(),
                                                    [&](const Copy& w) { return Due(w, now_ms); });
-                Say(std::to_string(waiting) + " copies wait for a free slot (" + std::to_string(kSlots) + " busy: " +
+                Say(std::to_string(waiting) + " copies wait for a free slot (" +
+                    std::to_string(busy({Phase::creating, Phase::waiting, Phase::live})) + " of " +
+                    std::to_string(kSlots) + " busy: " +
                     std::to_string(busy({Phase::creating, Phase::waiting})) + " being made, " +
-                    std::to_string(busy({Phase::live})) + " live)");
+                    std::to_string(busy({Phase::live})) + " live; " + std::to_string(kShotSlots) +
+                    " kept for shots)");
+            }
+            if (lane_kept) {
+                continue;  // the shot lane's slots: a shot later in the list may still take one
             }
             return std::nullopt;  // all busy: next frame
         }

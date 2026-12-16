@@ -676,7 +676,18 @@ public:
     explicit Director(Log log = {}) : log_(std::move(log)) {}
 
     static constexpr int kMaxCallsPerFrame = 4;
-    static constexpr std::size_t kSlots = 16;
+    // fix-longshot-water-unmade-0144: kSlots was 16, shared by every copy kind. In a scene full of shared enemies
+    // and drops their long-lived copies held all 16 for the whole stay ("16 busy: 0 being made, 16 live", v0.14.3
+    // player logs), so another player's shot (a hookshot tip lives ~1 s) never got one: "seen: shot longshot of p3
+    // drawn 0 ms" for every shot in a Water Temple session. Now kShotSlots of them are kept for the shot lane
+    // (ShotLane: the spawn sync's own copies), and the long-lived kinds keep their 16.
+    static constexpr std::size_t kShotSlots = 4;
+    static constexpr std::size_t kSlots = 16 + kShotSlots;
+    // The shot lane: the spawn sync's copies (shots, thrown bombs, lures, Farore's point, cast fields, hit carriers),
+    // keyed by its own counter with no kind bit. Every other kind (enemies 63, drops 62, rides 61, forms 59, form
+    // copies 58, the run's own 57, rogue enemies 56) has a key bit of 56-63 set; those never take the last
+    // kShotSlots free slots.
+    static constexpr bool ShotLane(std::uint64_t key) { return (key >> 56) == 0; }
     static constexpr std::uint64_t kSlotSize = 0x180;  // arg 0x100, name 0x10, handle 8, text 0x40
     // Issue 169: after the slots, one fixed cell per animation name played
     // on a copy (a played slot may keep the name's pointer, so a cell is
