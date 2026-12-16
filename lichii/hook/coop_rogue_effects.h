@@ -138,23 +138,27 @@ struct Judged {
     Why why = Why::not_ours;
     std::int32_t sum = 0;    // what the game takes
     std::uint64_t fire = 0;  // enemy_hit / self_dropped: the fire whose actor hit
+    bool shattered = false;  // enemy_hit on a frozen enemy at the row's frozen_pct (P2c shatter)
 };
 
 class Attribution {
 public:
-    void Made(std::uint64_t actor, std::uint64_t fire, std::uint32_t pct);
+    // `frozen_pct` (P2c shatter, Row::frozen_pct): its hit on a frozen enemy at that percent instead (0: pct always).
+    void Made(std::uint64_t actor, std::uint64_t fire, std::uint32_t pct, std::uint32_t frozen_pct = 0);
     void Gone(std::uint64_t actor);
     void Clear() { made_.clear(); }
     bool Holds(std::uint64_t actor) const { return made_.count(actor) != 0; }
     std::size_t Size() const { return made_.size(); }
-    // The Life step's sum on `life` whose record names `attacker` (0: none or unreadable).
+    // The Life step's sum on `life` whose record names `attacker` (0: none or unreadable). `frozen`: `life`'s enemy is
+    // frozen now (CoopRogueCombos::FrozenSlot).
     Judged Judge(std::uint64_t life, std::uint64_t attacker, std::int32_t sum, std::uint64_t our_link_life,
-                 bool pvp) const;
+                 bool pvp, bool frozen = false) const;
 
 private:
     struct Entry {
         std::uint64_t fire = 0;
         std::uint32_t pct = 100;
+        std::uint32_t frozen_pct = 0;
     };
     std::map<std::uint64_t, Entry> made_;
 };

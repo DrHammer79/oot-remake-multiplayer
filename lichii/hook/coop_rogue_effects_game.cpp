@@ -98,6 +98,7 @@ struct FireLog {
     std::uint32_t bombs = 0;  // still out
     std::uint32_t hits = 0;   // enemy sums its bombs dealt (the Life step)
     std::uint32_t made = 0;
+    std::uint32_t shattered = 0;  // P2c: of the hits, on a frozen enemy at the row's frozen_pct
 };
 
 // The Life step's side (any game thread): attribution and what it saw, under its own lock (never held across a walk).
@@ -107,7 +108,10 @@ struct Hits {
     std::map<std::uint64_t, FireLog> fires;
     std::vector<std::int32_t> self_dropped;      // logged by the calc caller
     std::set<std::uint64_t> others;              // enemy hits near a fire by other attackers (named by the caller)
+    std::set<std::uint64_t> frozen;              // P2c: the Life components of the enemies frozen now (FrozenRead)
 };
+
+std::atomic<bool> g_any_frozen{false};   // Hits::frozen has any (the Life step takes the lock only then)
 
 Hits& TheHits() {
     static Hits h;
@@ -135,6 +139,9 @@ struct Calc {
     std::optional<std::pair<Vec3, Vec3>> stride_put;            // (where we put our Link, where he was)
     std::optional<Vec3> stride_last;
     std::uint64_t magnet_moved = 0, magnet_kept = 0, stride_moved = 0, stride_kept = 0, guess_said_ms = 0;
+    // P2c shatter: the enemies frozen at the last read, the lines said
+    std::set<std::uint64_t> frozen_seen;
+    std::uint64_t frozen_lines = 0;
 };
 
 // Constructed at the first /rogue with the dev switch on, or a run's first pick (P1; never with the mode off).
@@ -197,6 +204,69 @@ std::vector<Vec3> LivingFoes(CoopPuppet::Guest& guest, std::uint64_t main_base) 
     return out;
 }
 
+// P2c shatter (appendix A4): the Life components of the living enemies frozen now, read every kFrozenEveryFrames
+// frames while `wanted` (shatter or ice_arrow owned): an enemy whose action slots hold the game's InterruptFrozen verb
+// (CoopRogueCombos::FrozenSlot; BSA +0x54, as coop_objects.cpp reads a boss's verbs). Each newly frozen enemy's line
+// (the first 20, then every 20th) is the read's proof in the owner's log. Not wanted: the set is emptied once.
+constexpr std::uint64_t kFrozenEveryFrames = 3;   // CHOICE: 0.1 s at 30 frames a second; a freeze lasts seconds
+void FrozenRead(Calc& c, CoopPuppet::Guest& guest, std::uint64_t main_base, bool wanted) {
+    if (wanted && main_base != 0 && c.frames % kFrozenEveryFrames != 0) {
+        return;  // (the last read stands)
+    }
+    std::set<std::uint64_t> now;
+    if (wanted && main_base != 0) {
+        const std::uint64_t form = CoopEnemyFormsGame::OurFormActor();
+        CoopFairy::WalkActors(guest, main_base, [&](std::uint64_t a) {
+            if (a == form || !CoopFairy::ActorPresent(guest, a)) {
+                return false;
+            }
+            const std::string name = NameOf(guest, a);
+            if (!name.starts_with("Enemy_") || !CoopDifficulty::IsEnemy(name, false)) {
+                return false;
+            }
+            const auto life = LifeOf(guest, a);
+            std::uint64_t table = 0, bsa = 0;
+            if (!life || life->second <= 0 || !guest.Read(a + bn::addr::kActorComponents, &table, sizeof table) ||
+                table == 0 || !guest.Read(table + bn::addr::kComponentBsa, &bsa, sizeof bsa) || bsa == 0) {
+                return false;
+            }
+            std::array<std::int32_t, bn::addr::kBsaActionSlots> verbs{};
+            for (std::size_t slot = 0; slot < verbs.size(); ++slot) {
+                if (!guest.Read(bn::addr::ActionVerbAt(bsa, slot), &verbs[slot], sizeof verbs[slot])) {
+                    return false;
+                }
+            }
+            const int slot = CoopRogueCombos::FrozenSlot(verbs);
+            if (slot < 0) {
+                return false;
+            }
+            now.insert(life->first);
+            if (!c.frozen_seen.contains(life->first) && (++c.frozen_lines <= 20 || c.frozen_lines % 20 == 0)) {
+                LOG_INFO(Core, "coop: rogue: frozen read: {} (life {}) frozen: InterruptFrozen (verb {}) in action slot {}",
+                         name, Hex(life->first), CoopRogueCombos::kInterruptFrozen, slot);
+            }
+            return false;
+        });
+    }
+    if (now != c.frozen_seen) {
+        Hits& h = TheHits();
+        std::lock_guard lock(h.mutex);
+        h.frozen = now;
+        g_any_frozen.store(!now.empty(), std::memory_order_release);
+    }
+    c.frozen_seen = std::move(now);
+}
+
+// Whether `life`'s enemy is frozen now (any thread).
+bool FrozenNow(std::uint64_t life) {
+    if (life == 0 || !g_any_frozen.load(std::memory_order_acquire)) {
+        return false;
+    }
+    Hits& h = TheHits();
+    std::lock_guard lock(h.mutex);
+    return h.frozen.contains(life);
+}
+
 // (Calc's lock held) A fire's bombs that are done: forgotten by the attribution, and its line once the last went.
 void Finish(Calc& c, std::uint64_t now_ms) {
     const auto live = CoopSpawn::TheDirector().Live();
@@ -217,7 +287,8 @@ void Finish(Calc& c, std::uint64_t now_ms) {
                 b.made_ms = now_ms;
                 fresh = true;
                 std::lock_guard lock(h.mutex);
-                h.attribution.Made(b.actor, b.fire, b.pct);
+                const re::Row* made_row = CoopRogueArsenal::Find(b.row);
+                h.attribution.Made(b.actor, b.fire, b.pct, made_row != nullptr ? made_row->frozen_pct : 0);
                 ++h.fires[b.fire].made;
             } else if (now_ms - b.asked_ms > kMakeWaitMs) {
                 done = true;
@@ -263,8 +334,11 @@ void Finish(Calc& c, std::uint64_t now_ms) {
         if (auto f = h.fires.find(b.fire); f != h.fires.end() && --f->second.bombs == 0) {
             // (P1b: in a session the spawn sync shared each made bomb, bombchu and nut with the effect bit and removed a
             // bomb as exploded; the dome went as our cast field, the tremor's look as LINK_EFFECT)
-            LOG_INFO(Core, "coop: rogue: effect {} fired, hit {} (level {}, {} made)", f->second.id, f->second.hits,
-                     f->second.level, f->second.made);
+            LOG_INFO(Core, "coop: rogue: effect {} fired, hit {} (level {}, {} made){}", f->second.id, f->second.hits,
+                     f->second.level, f->second.made,
+                     f->second.shattered != 0
+                         ? ", " + std::to_string(f->second.shattered) + " of them on a frozen enemy (shatter)"
+                         : std::string{});
             h.fires.erase(f);
         }
         it = c.bombs.erase(it);
@@ -471,6 +545,8 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
             c.stride_put.reset();
             c.magnet_put.clear();
         }
+        // P2c shatter: the frozen read while shatter (its made tremor) or ice_arrow (our own hits) wants it.
+        FrozenRead(c, guest, main, !hold.loading && (c.runner.Level("shatter") > 0 || m.frost_pct > 100));
     }
     const std::size_t cap = re::LiveCap(g_players.load(std::memory_order_acquire));
     if (const auto fire = c.runner.Step(now_ms, hold, c.bombs.size(), cap); fire && fire->count != 0) {
@@ -532,7 +608,7 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
 }
 
 // The Life step's judgement of P0a's made actors (below LifeStep).
-re::Judged Judge(std::uint64_t life, std::uint64_t by, std::int32_t sum, std::uint64_t link_life);
+re::Judged Judge(std::uint64_t life, std::uint64_t by, std::int32_t sum, std::uint64_t link_life, bool frozen);
 
 void UseCaller() {
     static const bool registered = [] {
@@ -709,18 +785,19 @@ std::int32_t LifeStep(std::uint64_t life, std::int32_t sum, const std::function<
     }
     const std::uint64_t by = attacker();
     const std::uint64_t link_life = g_link_life.load(std::memory_order_acquire);
-    const re::Judged j = Judge(life, by, sum, link_life);
+    const bool frozen = life != link_life && FrozenNow(life);   // P2c shatter / ice_arrow
+    const re::Judged j = Judge(life, by, sum, link_life, frozen);
     const bool ours = j.why != re::Judged::Why::not_ours;
     // P1a: Nayru's Ward and Hylian Fortitude on our Link, Goron's Might on our hits (after the row's own percent).
     if (life != 0 && life == link_life) {
         return CoopRogueEffectsLinkGame::OnOurLink(j.sum, by, ours);
     }
-    return CoopRogueEffectsLinkGame::OnOther(life, j.sum, by, ours);
+    return CoopRogueEffectsLinkGame::OnOther(life, j.sum, by, ours, frozen);
 }
 
 namespace {
 
-re::Judged Judge(std::uint64_t life, std::uint64_t by, std::int32_t sum, std::uint64_t link_life) {
+re::Judged Judge(std::uint64_t life, std::uint64_t by, std::int32_t sum, std::uint64_t link_life, bool frozen) {
     Hits& h = TheHits();
     std::lock_guard lock(h.mutex);
     if (h.attribution.Size() == 0 && h.fires.empty()) {
@@ -728,11 +805,12 @@ re::Judged Judge(std::uint64_t life, std::uint64_t by, std::int32_t sum, std::ui
         none.sum = sum;
         return none;
     }
-    const re::Judged j = h.attribution.Judge(life, by, sum, link_life, CoopPvp::On());
+    const re::Judged j = h.attribution.Judge(life, by, sum, link_life, CoopPvp::On(), frozen);
     switch (j.why) {
     case re::Judged::Why::enemy_hit:
         if (auto f = h.fires.find(j.fire); f != h.fires.end()) {
             ++f->second.hits;
+            f->second.shattered += j.shattered ? 1 : 0;
         }
         break;
     case re::Judged::Why::self_dropped:

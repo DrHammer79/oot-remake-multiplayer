@@ -7,7 +7,9 @@
 //   (mountain_roar: a tremor then a ring of blasts). Its parts are listed in coop_rogue_combos_a/b/c.cpp (by phase);
 //   a make combo with no parts is its own one part. Orders turns a fire into the director's create orders (the
 //   Runner's CoopRogueEffects::Orders per part), at most `most` actors (LiveCap), the parts in their order.
-// - Ready: appendix A4 "both partners at max level -> the next level-up offers the fusion".
+// - Ready: appendix A4 "both partners at max level -> the next level-up offers the fusion" (the levelup roll's rule,
+//   coop_rogue_level.cpp Weight, through the levels-only form).
+// - Frozen (P2c shatter): an enemy is frozen while one of its action slots holds the game's InterruptFrozen verb.
 // - Embrace (P2b): once per wave a killing blow leaves our Link at kEmbraceQuarters.
 // - IronDrops (P2c): iron_hide drops every nth enemy hit on our Link.
 // - Pull / Stride (P2c, N5 GUESS): what magnet and swiftness put where; whether the game keeps it is logged.
@@ -60,6 +62,23 @@ std::vector<PartOrder> Orders(const Row& row, const Vec3& link, std::optional<fl
 
 // Appendix A4: the combo may be offered (`level_a` / `level_b`: the levels I own of its partners).
 bool Ready(const Row& combo, int level_a, int level_b);
+// The same rule on levels alone (`max_a` / `max_b`: the partners' max levels), for the levelup roll's own view rows.
+constexpr bool Ready(int level_a, int max_a, int level_b, int max_b) {
+    return max_a >= 1 && max_b >= 1 && level_a >= max_a && level_b >= max_b;
+}
+
+// P2c shatter: the game's ActionVerb InterruptFrozen (enum order, coop_enemy_forms_game.h kInterruptVerbs' note: 148),
+// the reaction an enemy plays while it is frozen (an Ice Arrow's hit). `verbs`: its action slots' verbs this frame
+// (BSA +0x54, CoopBossNative::addr::ActionVerbAt). The slot that holds it (-1: not frozen).
+inline constexpr std::int32_t kInterruptFrozen = 148;
+constexpr int FrozenSlot(std::span<const std::int32_t> verbs) {
+    for (std::size_t i = 0; i < verbs.size(); ++i) {
+        if (verbs[i] == kInterruptFrozen) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
 
 // P2b embrace: a hit that takes `took` from our Link's `life` (quarters) and would leave none leaves him at
 // kEmbraceQuarters (at or below that: the hit is dropped; the ward and the fill follow, coop_rogue_effects_link.cpp).
