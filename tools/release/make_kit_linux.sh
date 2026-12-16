@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
-# Builds the Linux co-op kit for Longshot: one folder and a zip of it, which a player
+# Builds the Linux co-op kit for Longshot 4: one folder and a zip of it, which a player
 # unzips and starts with `bash start-squadala.sh`. The Linux twin of make_kit_hookshot.ps1, in the
 # same layout and wording (docs/setup-linux.md). Nothing of the game or of Longshot is in it: the
-# kit downloads Longshot's own Linux builder (data/longshot/LINUX.txt) and builds the game on the
-# player's PC from their own game file.
+# kit installs Squadala's Longshot program (a delta from the player's own Longshot 4, or the whole file) and has it
+# build the game on the player's PC from their own game file (design-longshot4-install, phase I3).
 #
 #   tools/release/make_kit_linux.sh --module build/hookshot/hookshot_coop.so --server build/server/coop_server \
-#       --licenses build [--release v0.1.0-beta1] [--out dist] [--no-zip] [--builders squadala-builders.json]
+#       --licenses build --builders squadala-builders.json [--release v0.1.0-beta1] [--out dist] [--no-zip]
 #       [--delta-from Squadala-<prev>-linux.zip]   (the changed-files update beside the zip: see the step at the end)
 #
-# --builders: the squadala-builders.json of this release (CI's squadala-builder workflow): the kit then installs Squadala
-# onto the player's Longshot 4 (scripts/longshot-install.sh), and carries a static zstd for its delta, built here from
-# PIN-v4's zstd-pack source (needs curl, make and a C compiler). None: the kit builds the game as before.
+# --builders (needed): the squadala-builders.json of this release (CI's squadala-builder workflow) with a linux-x64
+# program: the kit installs Squadala onto the player's Longshot 4 (scripts/longshot-install.sh), and carries a static
+# zstd for its delta, built here from PIN-v4's zstd-pack source (needs curl, make and a C compiler). From 0.14.4 on the
+# kit is Longshot 4 only: no Longshot 3 build (hookshot/PIN, hookshot/patches, build.sh) is in it.
 # --licenses: the CMake build folder that fetched ENet, fmt and SpeexDSP (_deps/enet-src, _deps/fmt-src, _deps/speexdsp-src): their
 # licence texts go in data/licenses/.
 # --cache DIR: keep the static zstd built for --builders in DIR, keyed by its source's SHA-256 and the compiler (row bs-9).
@@ -29,9 +30,9 @@
 #   (Snail's mod out of the game, or made again: scripts/character-select.sh sets the answer, then the start runs),
 #   uninstall-squadala.sh (Squadala off this PC: scripts/uninstall.sh), choose-game-file.sh (start-squadala.sh --choose-game),
 #   README.txt, VERSION.txt, MANIFEST.txt
-#   scripts/      start.sh, build.sh, charsel.sh, update.sh, collect-logs.sh, lib.sh, longshot-find.sh, longshot-install.sh, local-coop.sh, uninstall.sh,
-#                 local_place.py, apply_patch.py, coop.ini.template, squadala-builders.json and zstd (with --builders)
-#   data/         coop-options.ini, server/coop_server, longshot/ (PIN, LINUX.txt, patches/, hookshot_coop.so),
+#   scripts/      start.sh, charsel.sh, update.sh, collect-logs.sh, lib.sh, longshot-find.sh, longshot-install.sh, local-coop.sh, uninstall.sh,
+#                 local_place.py, coop.ini.template, squadala-builders.json and zstd
+#   data/         coop-options.ini, server/coop_server, longshot/ (PIN-v4, LINUX.txt: the builder Python's AppImage, hookshot_coop.so),
 #                 tools/puppet_pack/, docs/ (SETUP-LINUX.md, KNOWN-ISSUES.md), licenses/
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
@@ -57,7 +58,8 @@ die() { echo "make_kit_linux: $*" >&2; exit 1; }
 [[ -f $module ]] || die "--module: no hookshot_coop.so at '$module'"
 [[ -f $server ]] || die "--server: no coop_server at '$server'"
 [[ -d $licenses ]] || die "--licenses: no build folder at '$licenses'"
-[[ -z $builders ]] || grep -q '"linux-x64"' "$builders" 2>/dev/null || die "--builders: no list with a linux-x64 program at '$builders'"
+[[ -n $builders ]] || die '--builders: the squadala-builders.json of this release is needed (the kit is Longshot 4 only)'
+grep -q '"linux-x64"' "$builders" 2>/dev/null || die "--builders: no list with a linux-x64 program at '$builders'"
 kind=$(file -b "$module" 2>/dev/null)   # ("ELF 64-bit LSB shared object, x86-64, ...")
 [[ $kind == *'ELF 64-bit'* && $kind == *'shared object'* && $kind == *x86-64* ]] || die "$module is not an x86-64 Linux shared object"
 file -b "$server" 2>/dev/null | grep -q 'ELF 64-bit.*x86-64' || die "$server is not an x86-64 Linux program"
@@ -70,10 +72,10 @@ fmt_licence=$(kit_dep_license fmt "$licenses" "$(kit_build_of "$module")" "$repo
 speex_licence=$(KIT_DEP_GLOB='COPYING*' kit_dep_license speexdsp "$(kit_build_of "$module")" "$licenses" "$repo/build"*)   # (the echo cancel, in the module)
 [[ -n $speex_licence ]] || die "SpeexDSP's COPYING not found in the SpeexDSP source of $licenses ($(kit_dep_source "$licenses" speexdsp))"
 src=$repo/tools/release/kit/linux-longshot
-pin=$repo/hookshot/PIN
+pin=$repo/hookshot/PIN-v4   # (the Longshot Squadala's program is made from: VERSION.txt, SOURCE.txt)
+# (the AppImage whose Python the pack and Character Select's tool run on: longshot-install.sh squadala_builder_python)
 linux_pin=$repo/hookshot/LINUX.txt
-[[ $(sed -n 's/^tag=//p' "$pin") == "$(sed -n 's/^tag=//p' "$linux_pin")" ]] ||
-    die "hookshot/PIN and hookshot/LINUX.txt name different Longshot releases"
+[[ -n $(sed -n 's/^sha256=//p' "$linux_pin") ]] || die 'hookshot/LINUX.txt has no sha256'
 
 name=Squadala-${release:-dev}-linux
 mkdir -p "$out" && out=$(cd "$out" && pwd)   # absolute: the zip step below runs inside it
@@ -86,7 +88,7 @@ top=$out/$name
 kit=$top
 [[ $layout == clean ]] && kit="$top/Squadala files"
 rm -rf "$top"
-mkdir -p "$kit/scripts" "$kit/data/server" "$kit/data/longshot/patches" "$kit/data/tools/puppet_pack" \
+mkdir -p "$kit/scripts" "$kit/data/server" "$kit/data/longshot" "$kit/data/tools/puppet_pack" \
     "$kit/data/docs" "$kit/data/licenses"
 text() {   # text FROM TO: LF line ends
     mkdir -p "$(dirname "$2")"
@@ -104,10 +106,10 @@ else
     tr -d '\r' <"$src/Tools/README.txt" | sed -e '/^This folder: /d' -e 's#"Squadala files/\([^"]*\)"#\1#g' -e 's#Tools/##g' >"$top/README.txt"
 fi
 for f in revert.sh uninstall-character-select.sh reinstall-character-select.sh uninstall-squadala.sh choose-game-file.sh; do text "$src/Tools/$f" "$tools/$f"; done
-for f in start.sh build.sh charsel.sh update.sh collect-logs.sh lib.sh kit-layout.sh character-select.sh longshot-find.sh longshot-install.sh local-coop.sh uninstall.sh; do
+for f in start.sh charsel.sh update.sh collect-logs.sh lib.sh kit-layout.sh character-select.sh longshot-find.sh longshot-install.sh local-coop.sh uninstall.sh; do
     text "$src/scripts/$f" "$kit/scripts/$f"
 done
-if [[ -n $builders ]]; then
+{
     text "$builders" "$kit/scripts/squadala-builders.json"
     # The zstd that applies the delta (as the Windows kit's scripts\zstd.exe): built static from PIN-v4's pinned source.
     read -r zurl _ zsha < <(sed -n 's/^zstd-pack=//p' "$repo/hookshot/PIN-v4" | tr -d '\r') || true
@@ -142,13 +144,10 @@ if [[ -n $builders ]]; then
     fi
     rm -rf "$ztmp"
     fi
-fi
-text "$repo/tools/release/kit/scripts/apply_patch.py" "$kit/scripts/apply_patch.py"
-text "$repo/tools/release/kit/scripts/discord_status.py" "$kit/scripts/discord_status.py"
+}
 text "$src/scripts/problem_report.py" "$kit/scripts/problem_report.py"
 text "$src/scripts/local_place.py" "$kit/scripts/local_place.py"   # (local co-op window places: design-linux-local-coop P2)
 text "$repo/tools/release/kit/scripts/problem-send-url.txt" "$kit/scripts/problem-send-url.txt"
-text "$repo/tools/release/kit/scripts/game-core-files.txt" "$kit/scripts/game-core-files.txt"   # (C2-3: the core build, build.sh game_mismatch)
 text "$repo/tools/release/kit/coop.ini.template" "$kit/scripts/coop.ini.template"
 text "$repo/tools/release/kit/coop-options.ini" "$kit/data/coop-options.ini"
 cp -- "$repo/tools/release/kit/assets/squadala-icon.png" "$kit/data/squadala-icon.png"   # (the window and menu icon, start.sh)
@@ -156,10 +155,10 @@ chmod 755 "$top/start-squadala.sh" "$top/start-squadala-local-coop.sh" "$tools"/
 [[ $layout == old ]] || chmod 755 "$top/collect-logs.sh"
 install -m 755 "$server" "$kit/data/server/coop_server"
 install -m 644 "$module" "$kit/data/longshot/hookshot_coop.so"
-text "$pin" "$kit/data/longshot/PIN"
+text "$pin" "$kit/data/longshot/PIN-v4"
 text "$linux_pin" "$kit/data/longshot/LINUX.txt"
-text "$repo/tools/release/kit/hookshot/OOTRR.txt" "$kit/data/longshot/OOTRR.txt"   # (the randomizer build.sh fetches)
-text "$repo/tools/release/kit/hookshot/CHARACTER-SELECT.txt" "$kit/data/longshot/CHARACTER-SELECT.txt"   # (Snail's mod build.sh fetches, asked first)
+text "$repo/tools/release/kit/hookshot/OOTRR.txt" "$kit/data/longshot/OOTRR.txt"   # (the randomizer longshot-install.sh fetches)
+text "$repo/tools/release/kit/hookshot/CHARACTER-SELECT.txt" "$kit/data/longshot/CHARACTER-SELECT.txt"   # (Snail's mod charsel.sh fetches, asked first)
 # (build-legacy-glitches-0144: the mods the kit carries whole, byte for byte: data/longshot/mods/<folder>, Legacy Glitches
 # by Layz; longshot-install.sh squadala_bundled_mods puts each into the profile, off)
 if [[ -d $repo/tools/release/kit/hookshot/mods ]]; then
@@ -169,15 +168,6 @@ if [[ -d $repo/tools/release/kit/hookshot/mods ]]; then
     # (the repo keeps each one's ExeFS files in code/: tools/check_content.py allows no exefs folder; the kit's is the mod's own)
     for d in "$kit"/data/longshot/mods/*/; do [[ -d ${d}code ]] && mv -- "${d}code" "${d}exefs"; done
 fi
-# (byte for byte) Every patch. Longshot (since rc.5) has no WebGPU renderer and gpu/render holds headers only, on Windows
-# and Linux alike, so a patch that changes a gpu/render .cpp has nothing to apply to: it stops the kit.
-for p in "$repo"/hookshot/patches/*.patch; do
-    n=${p##*/}
-    if grep -qE '^diff --git a/gpu/render/[^ ]*\.cpp ' "$p"; then
-        die "hookshot/patches/$n changes gpu/render (the WebGPU renderer, gone from Longshot since rc.5)"
-    fi
-    cp -- "$p" "$kit/data/longshot/patches/"
-done
 # The puppet pack tool: make_kit_hookshot.ps1's list, plus every module build.py imports.
 pack=$repo/tools/puppet_pack
 files=(ainb.py build.py __init__.py byml.py dumpcheck.py dungeon_rooms.py hud.py nup.py rstb.py sarc.py texture.py
@@ -259,9 +249,10 @@ The co-op code (the module, the server, the puppet pack tool, these scripts), GP
   ${release:+(tag $release) }commit $commit; data/longshot/hookshot_coop.so is its CMake target hookshot_coop.
 
 Longshot: Team MagicBean's static recompilation, GPL-3.0. Not in this kit: start-squadala.sh
-downloads Longshot $ls_tag's own Linux builder (data/longshot/LINUX.txt) and builds the game on your PC from your own game:
+installs Squadala's Longshot program (Longshot $ls_tag with the co-op patches; made from your own Longshot 4 by a delta,
+or downloaded whole: scripts/squadala-builders.json), which builds the game on your PC from your own game:
   https://git.magicbean.dev/MagicBeanDev/Longshot/src/commit/$ls_commit
-  with the patches in data/longshot/patches (hookshot/patches in the co-op repo).
+  with the patches in hookshot/patches-v4 of the co-op repo (the commit above).
 
 If a link stops working, open an issue on the co-op repo and the source will be sent to you.
 EOF

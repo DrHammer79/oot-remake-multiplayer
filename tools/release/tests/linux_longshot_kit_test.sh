@@ -1036,26 +1036,30 @@ mv "$HOME/Downloads-away" "$HOME/Downloads"
 rm -rf "$kit2"
 
 # --- start.sh (Linux only: its checks read this PC) --------------------------------------------
+# (Longshot 4 only from 0.14.4 on, design-longshot4-install I3: a start installs Squadala on the player's Longshot 4,
+# tested in linux_longshot_install_test.sh with a stand-in Longshot, its restart loop too. Here what a start does before
+# that, on this kit with a stand-in builder list and no Longshot: it stops at the install in plain words and never runs
+# the 0.13 build (build.sh). The 0.13 start's game cases went with that build.)
 if [[ $(uname -s) == Linux ]]; then
+    mkdir -p "$XDG_DATA_HOME/applications"   # (the menu entries below; a 0.13 start made it with its own entry)
+    printf '{"v": 1, "longshot": {"tag": "v4.1.0"}, "platforms": {"linux-x64": {"full": {"name": "Longshot", "sha256": "%s", "size": 1}, "program": "Longshot"}}, "url": "%s/", "version": "0.0"}\n' \
+        "$(printf 'ab%.0s' {1..32})" "$tmp/no-release" >"$kit/scripts/squadala-builders.json"
     : >"$log"
-    # (the problem-report address lookup (problem_report.py ADDRESS_LOOKUP) kept offline in every start below: this kit
-    # has no address, and a looked-up one makes the start ask and write logs/problem-send.json)
-    https_proxy=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 OOT_COOP_SECRET=1 bash "$kit/start-squadala.sh" --no-update </dev/null >"$tmp/start1.txt" 2>&1; export CODE=$?
-    check 'start: builds if needed, then starts the game in data/game' bash -c '[ $CODE -eq 0 ] && grep -q "^started $2 1 $3$" "$1"' _ "$log" "$D" "$D/game"
+    https_proxy=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 OOT_COOP_SECRET=1 OOT_COOP_NO_SHORTCUT=1 bash "$kit/start-squadala.sh" --no-update </dev/null >"$tmp/start1.txt" 2>&1; export CODE=$?
+    check 'start: Longshot 4 only: no Longshot and no program to be had -> stops at the install in plain words, no 0.13 build' bash -c \
+        '[ $CODE -ne 0 ] && grep -q "The game is not ready" "$1" && ! grep -q "^started \|^build.py " "$2"' _ "$tmp/start1.txt" "$log"
+    ((CODE != 0)) || tail -n 20 "$tmp/start1.txt"
     check 'start: without a terminal, what it says goes to data/logs/start.log' has "$D/logs/start.log" 'start without a terminal'
-    # MsgNotFound (P-parked): start.sh's own merge after build.sh (its pack step) parks the tab's files that build.sh's
-    # merge left in play (from the 2nd merge on): the game is built again without the tab's code, then it starts.
-    : >"$log"; rm -f "$tmp/merges"
-    https_proxy=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 FAKE_MERGE_COUNT=$tmp/merges FAKE_PARK_FROM=2 OOT_COOP_SECRET=1 bash "$kit/start-squadala.sh" --no-update </dev/null >"$tmp/startpark.txt" 2>&1; export CODE=$?
-    check "start: the merge after the pack step parks the tab's files: the game built again without its code, then started" \
-        bash -c '[ $CODE -eq 0 ] && grep -q "kept aside just now" "$1" && [ ! -e "$2" ] && grep -q "^started " "$3" && [ "$(cat "$4")" = 4 ] && [ "$(cat "$5")" = 1 ] && ! grep -q "coop-puppet/exefs/" "$6"' _ \
-        "$tmp/startpark.txt" "$csn" "$log" "$tmp/merges" "$D/charsel-parked.txt" "$D/game/coop-built-from.txt"
-    : >"$log"; rm -f "$tmp/merges"
-    https_proxy=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 FAKE_MERGE_COUNT=$tmp/merges FAKE_PARK_FROM=99 OOT_COOP_SECRET=1 bash "$kit/start-squadala.sh" --no-update </dev/null >"$tmp/startpark2.txt" 2>&1; export CODE=$?
-    check "start: put back again: the tab's code back in before the game starts (no second build round)" \
-        bash -c '[ $CODE -eq 0 ] && [ -f "$1" ] && grep -q "^started " "$2" && [ "$(cat "$3")" = 2 ] && ! grep -q "just now" "$4"' _ \
-        "$csn" "$log" "$tmp/merges" "$tmp/startpark2.txt"
-    check 'start: an applications menu entry for this kit (Steam: Add a Non-Steam Game)' bash -c 'grep -qF "Exec=bash \"$2/start-squadala.sh\"" "$1" && grep -q "^Categories=Game;" "$1"' _ "$XDG_DATA_HOME/applications/oot-coop.desktop" "$kit"
+    rm -f "$kit/scripts/squadala-builders.json"
+    bash "$kit/start-squadala.sh" --no-update </dev/null >"$tmp/start0.txt" 2>&1; export CODE=$?
+    check 'start: a kit without its builder list (scripts/squadala-builders.json): unzip again, nothing built' bash -c \
+        '[ $CODE -ne 0 ] && grep -q "Files of the kit are missing" "$1"' _ "$tmp/start0.txt"
+    printf '{"v": 1, "platforms": {"windows-x64": {"full": {"sha256": "x"}}}}\n' >"$kit/scripts/squadala-builders.json"
+    bash "$kit/start-squadala.sh" --no-update </dev/null >"$tmp/start0b.txt" 2>&1; export CODE=$?
+    check 'start: a builder list with no Linux program: said, nothing built' bash -c \
+        '[ $CODE -ne 0 ] && grep -q "has no Linux one" "$1"' _ "$tmp/start0b.txt"
+    printf '{"v": 1, "longshot": {"tag": "v4.1.0"}, "platforms": {"linux-x64": {"full": {"name": "Longshot", "sha256": "%s", "size": 1}, "program": "Longshot"}}, "url": "%s/", "version": "0.0"}\n' \
+        "$(printf 'ab%.0s' {1..32})" "$tmp/no-release" >"$kit/scripts/squadala-builders.json"
     check 'start: "sh start-squadala.sh" works too (POSIX sh start file)' sh -n "$kit/start-squadala.sh"
     bash "$kit/start-squadala.sh" --nope </dev/null >"$tmp/start2.txt" 2>&1; export CODE=$?
     check 'start: an unknown option is refused' bash -c '[ $CODE -ne 0 ] && grep -q "Unknown option" "$1"' _ "$tmp/start2.txt"
@@ -1078,141 +1082,26 @@ if [[ $(uname -s) == Linux ]]; then
     vsize=$(wc -c <"$tmp/steam/userdata/7/config/shortcuts.vdf")
     : >"$log"
     OOT_COOP_STEAM_DIR=$tmp/steam bash "$kit/start-squadala.sh" --no-update </dev/null >"$tmp/start4.txt" 2>&1
-    check 'start: an old menu entry (start-oot-coop.sh) now runs start-squadala.sh, named Squadala' bash -c \
-        'grep -qF "Exec=bash \"$2/start-squadala.sh\"" "$1" && grep -qx "Name=Squadala" "$1"' _ "$XDG_DATA_HOME/applications/oot-coop.desktop" "$kit"
+    check 'start: an old menu entry (start-oot-coop.sh) now runs start-squadala.sh' bash -c \
+        'grep -qF "Exec=bash \"$2/start-squadala.sh\"" "$1"' _ "$XDG_DATA_HOME/applications/oot-coop.desktop" "$kit"
+    # (its name: start.sh kit_menu_entry, after a good install, writes an entry still named "OoT Co-op" again)
+    check 'start: kit_menu_entry names an entry still called "OoT Co-op" Squadala (Steam: Add a Non-Steam Game)' bash -c '
+        eval "$(sed -n "/^kit_menu_entry() {/,/^}/p" "$1/scripts/start.sh")"; say() { :; }
+        KIT_TOP=$2 kit_menu_entry /none && grep -qx "Name=Squadala" "$3" && grep -q "^Categories=Game;" "$3" && grep -qF "Exec=bash \"$2/start-squadala.sh\"" "$3"' \
+        _ "$kit" "$kit" "$XDG_DATA_HOME/applications/oot-coop.desktop"
     check 'start: a desktop entry for this kit runs start-squadala.sh; another one is left alone' bash -c \
         'grep -qF "$2/start-squadala.sh" "$1/coop.desktop" && grep -qF "/elsewhere/start-oot-coop.sh" "$1/other.desktop"' _ "$HOME/Desktop" "$kit"
     check 'start: the Steam entry runs start-squadala.sh, its other bytes and another entry as they were' bash -c \
         'LC_ALL=C grep -qaF "\"$2/start-squadala.sh\"" "$1" && ! LC_ALL=C grep -qaF "$2/start-oot-coop.sh" "$1" && LC_ALL=C grep -qaF "/elsewhere/start-oot-coop.sh" "$1" &&
          [ "$(wc -c <"$1")" -eq "$3" ] && [ -f "$1.before-squadala" ]' _ "$tmp/steam/userdata/7/config/shortcuts.vdf" "$kit" "$vsize"
     check 'start: it says which entries moved' bash -c 'grep -q "now starts start-squadala.sh" "$1"' _ "$tmp/start4.txt"
-    : >"$log"
-    bash "$kit/start-squadala.sh" --pack </dev/null >"$tmp/start5.txt" 2>&1; export CODE=$?
-    check 'start --pack: the pack made again even when current, the game not started' bash -c '[ $CODE -eq 0 ] && grep -q "^puppet_pack" "$1" && ! grep -q "^started" "$1" && grep -q "the puppet pack is made" "$2"' _ "$log" "$tmp/start5.txt"
-    # Issue 309 (0.11.8 Linux, Character Select on: "tunic colours do not change"): your own Link's colour needs, at
-    # every start and in this order, the pack's own tunic files (self_tunic.py, from data/coop-options.ini's color)
-    # and then every other mod's Link models renamed to them (merge_tables.py merge_self_models: Character Select's
-    # Model/Player_* win over the pack's, so without it your Link names the game's shared tunic textures and the
-    # module finds none of yours to paint), both before the game. Stand-ins log what start.sh gives them.
-    cat >"$D/tools/puppet_pack/self_tunic.py" <<'EOF'
-import os, sys
-with open(os.environ["FAKE_LOG"], "a") as f:
-    f.write("self_tunic %s\n" % " ".join(sys.argv[1:]))
-print("green")
-EOF
-    cat >"$D/tools/puppet_pack/merge_tables.py" <<'EOF'
-import os, sys
-
-
-def charsel_native_parked(pack):   # (build.sh's Characters-tab code rule reads it)
-    return False
-
-
-if __name__ == "__main__":
-    with open(os.environ["FAKE_LOG"], "a") as f:
-        f.write("merge_tables %s\n" % " ".join(sys.argv[1:]))
-EOF
-    mkdir -p "$D/game/mods"
-    : >"$log"
-    bash "$kit/start-squadala.sh" --no-update </dev/null >"$tmp/start309.txt" 2>&1; export CODE=$?
-    check 'start (#309): your tunic files, then the mods'"'"' Link models renamed to them, then the game' bash -c \
-        '[ $CODE -eq 0 ] && s=$(grep -n "^self_tunic " "$1" | head -n1 | cut -d: -f1) && g=$(grep -n "^started " "$1" | head -n1 | cut -d: -f1) &&
-         [ -n "$s" ] && [ -n "$g" ] && m=$(grep -n "^merge_tables " "$1" | cut -d: -f1 | awk -v s="$s" "\$1 > s" | head -n1) &&
-         [ -n "$m" ] && [ "$m" -lt "$g" ]' _ "$log"
-    # (MsgNotFound fix: build.sh merges too, before its Characters-tab code rule and so before your tunic files)
-    check 'start: build.sh merges before its Characters-tab code rule (before the tunic step)' bash -c \
-        's=$(grep -n "^self_tunic " "$1" | head -n1 | cut -d: -f1) && b=$(grep -n "^merge_tables " "$1" | head -n1 | cut -d: -f1) && [ -n "$b" ] && [ "$b" -lt "$s" ]' _ "$log"
-    check 'start (#309): self_tunic.py reads the pack, data/coop-options.ini (where Customize saves) and coop.ini' grep -qF \
-        "self_tunic --pack $D/game/mods/contents/0400486024DEC000/coop-puppet --options $D/coop-options.ini --coop-ini $D/game/coop.ini" "$log"
-    check 'start (#309): merge_tables.py gets the game'"'"'s mods folder and its own romfs (the dictionaries)' grep -qF \
-        "merge_tables --mods $D/game/mods --romfs $D/game/romfs" "$log"
-    check 'start (#309): it says your Link wears the green files with your colour painted on' has "$D/logs/start.log" 'your coop-options.ini color is painted on'
-    # Row 265 with the MsgNotFound rebuild (review-01112-g): when start.sh's merge parks the Characters tab's files and
-    # build.sh runs again (its pack step may make the pack again), your tunic files go in again BEFORE the merge after
-    # it, which renames the mods' Link models to them; the game starts after that merge.
-    cat >"$D/tools/puppet_pack/merge_tables.py" <<'EOF'
-import os, shutil, sys
-
-
-def charsel_native_parked(pack):
-    return os.path.isdir(os.path.join(pack, "_coop-menus"))
-
-
-if __name__ == "__main__":
-    pack = os.path.join(sys.argv[sys.argv.index("--mods") + 1], "contents", "0400486024DEC000", "coop-puppet")
-    count = os.environ["FAKE_MERGE_COUNT"]
-    n = (int(open(count).read() or 0) if os.path.exists(count) else 0) + 1
-    open(count, "w").write(str(n))
-    if n >= int(os.environ["FAKE_PARK_FROM"]):
-        os.makedirs(os.path.join(pack, "_coop-menus"), exist_ok=True)
-    else:
-        shutil.rmtree(os.path.join(pack, "_coop-menus"), ignore_errors=True)
-    with open(os.environ["FAKE_LOG"], "a") as f:
-        f.write("merge_tables %d\n" % n)
-EOF
-    : >"$log"; rm -f "$tmp/merges"
-    FAKE_MERGE_COUNT=$tmp/merges FAKE_PARK_FROM=2 bash "$kit/start-squadala.sh" --no-update </dev/null >"$tmp/start265.txt" 2>&1; export CODE=$?
-    check 'start (row 265 + MsgNotFound rebuild): your tunic files again after the rebuild, before the last merge, then the game' bash -c \
-        '[ $CODE -eq 0 ] && grep -q "kept aside just now" "$2" && [ "$(grep -c "^self_tunic " "$1")" = 2 ] &&
-         t=$(grep -n "^self_tunic " "$1" | tail -n1 | cut -d: -f1) && m3=$(grep -n "^merge_tables 3$" "$1" | cut -d: -f1) &&
-         m4=$(grep -n "^merge_tables 4$" "$1" | cut -d: -f1) && g=$(grep -n "^started " "$1" | head -n1 | cut -d: -f1) &&
-         [ -n "$m3" ] && [ -n "$m4" ] && [ -n "$g" ] && [ "$m3" -lt "$t" ] && [ "$t" -lt "$m4" ] && [ "$m4" -lt "$g" ]' _ "$log" "$tmp/start265.txt"
-    rm -rf "$D/game/mods/contents/0400486024DEC000/coop-puppet/_coop-menus"
-    rm -f "$D/tools/puppet_pack/self_tunic.py" "$D/tools/puppet_pack/merge_tables.py"
-    # Rows 472 + 473 (design-restart-472 phase 2): the game's menu Restart exits with code 75 (hos_coop_restart.h) and
-    # start.sh starts itself again, as a start does: without the one-time arguments, the start lock taken again although
-    # the after-game problem report (a stand-in that leaves a child running past the restart) is still there, and the
-    # game never holding the lock's file. The stand-in game exits 75 once, then 0.
-    check 'restart: start.sh'"'"'s restart code is hos_coop_restart.h'"'"'s' bash -c \
-        'grep -q "^#define HOS_COOP_RESTART_EXIT_CODE 75 " "$1" && grep -q "^restart_code=75 " "$2"' _ \
-        "$repo/hookshot/src/hos_coop_restart.h" "$src/scripts/start.sh"
-    mv "$D/game/longshot" "$tmp/longshot-before-restart"
-    cat >"$D/game/longshot" <<'EOF'
-#!/bin/sh
-held=no; [ -e /proc/self/fd/9 ] && held=yes
-echo "restart-game loop=${OOT_COOP_RESTART_LOOP-} start=${OOT_COOP_KIT_START-} fd9=$held" >>"$FAKE_LOG"
-[ -e "$FAKE_RESTART_MARK" ] && exit 0
-: >"$FAKE_RESTART_MARK"
-exit 75
-EOF
-    chmod +x "$D/game/longshot"
-    cp "$kit/scripts/problem_report.py" "$tmp/problem_report-before-restart.py"
-    cat >"$kit/scripts/problem_report.py" <<'EOF'
-import os, subprocess, sys
-if "after-game-bg" in sys.argv:
-    held = os.path.exists("/proc/self/fd/9")
-    with open(os.environ["FAKE_LOG"], "a") as f:
-        f.write("restart-report fd9=%s\n" % ("yes" if held else "no"))
-    # (a report still sending when the start runs again: a child that keeps every file this one was given)
-    subprocess.Popen(["sleep", "8"], close_fds=False, pass_fds=(9,) if held else ())
-EOF
-    [ -f "$D/logs/problem-send.json" ] && cp "$D/logs/problem-send.json" "$tmp/problem-send-before-restart.json"
-    printf '{"send": "on"}\n' >"$D/logs/problem-send.json"
-    : >"$log"; rm -f "$tmp/restart-mark"
-    FAKE_RESTART_MARK=$tmp/restart-mark OOT_COOP_NO_UPDATE=1 https_proxy=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 \
-        bash "$kit/start-squadala.sh" --no-update --jobs 2 </dev/null >"$tmp/start-restart.txt" 2>&1; export CODE=$?
-    check 'restart: exit code 75 -> start.sh runs again and the game starts a second time (exit 0 at the end)' bash -c \
-        '[ $CODE -eq 0 ] && [ "$(grep -c "^restart-game " "$1")" = 2 ] && grep -q "asked for a restart" "$2"' _ "$log" "$tmp/start-restart.txt"
-    check 'restart: the game knows start.sh loops (OOT_COOP_RESTART_LOOP=1) and is a kit start' bash -c \
-        '[ "$(grep -c "^restart-game loop=1 start=1 " "$1")" = 2 ]' _ "$log"
-    check 'restart: the game and the after-game report never hold the start lock'"'"'s file (fd 9)' bash -c \
-        '! grep -q "fd9=yes" "$1" && grep -q "^restart-report fd9=no" "$1"' _ "$log"
-    check 'restart: the second start took the lock although the report'"'"'s child still runs (no "starting already")' bash -c \
-        '! grep -q "starting already" "$1"' _ "$tmp/start-restart.txt"
-    check 'restart: the one-time arguments dropped (--no-update: a restart looks for updates), the others kept (--jobs 2)' bash -c \
-        'grep -q "starts again (--jobs 2)\.$" "$1"' _ "$tmp/start-restart.txt"
-    check 'restart: --game, --exefs, --problem-reports (with their values), --rebuild, --pack, --logs, --check-only, --choose-game are one-time' bash -c \
-        'grep -qF -- "--game | --exefs | --problem-reports) skip_next=1 ;;" "$1" && grep -qF -- "--rebuild | --pack | --logs | --check-only | --no-update | --choose-game) ;;" "$1"' _ "$src/scripts/start.sh"
-    rm -f "$D/logs/problem-send.json"
-    [ -f "$tmp/problem-send-before-restart.json" ] && mv -f "$tmp/problem-send-before-restart.json" "$D/logs/problem-send.json"
-    mv -f "$tmp/problem_report-before-restart.py" "$kit/scripts/problem_report.py"
-    mv -f "$tmp/longshot-before-restart" "$D/game/longshot"
     chmod -w "$D"
     if [[ ! -w $D ]]; then
         bash "$kit/start-squadala.sh" --no-update </dev/null >"$tmp/start4.txt" 2>&1
         check 'start: a read-only kit folder is said' has "$tmp/start4.txt" 'read-only'
     fi
     chmod u+w "$D"
+    rm -f "$kit/scripts/squadala-builders.json"
 else
     echo "skip start.sh cases (not Linux: $(uname -s))"
 fi
@@ -1479,8 +1368,17 @@ if [[ $(uname -s) == Linux ]]; then
     # Both layouts (K6): clean (LAYOUT.txt) and old (the Linux bridge); with a zip when this PC has zip.
     zarg=--no-zip
     command -v zip >/dev/null && zarg=
+    # (Longshot 4 only, design-longshot4-install I3: --builders is needed; a stand-in list. The kit's static zstd is built
+    # once into MK_CACHE (KIT_TEST_ZSTD_CACHE keeps it between runs), then taken from there)
+    printf '{"v": 1, "platforms": {"linux-x64": {}}}\n' >"$mk/builders.json"
+    mkcache=${KIT_TEST_ZSTD_CACHE:-$mk/cache}
+    bash "$release/make_kit_linux.sh" --module "$mk/hookshot_coop.so" --server "$mk/coop_server" --licenses "$mk/build" \
+        --release v0.0.0-test --out "$mk/out-none" --no-zip >"$tmp/mk0.txt" 2>&1; export CODE=$?
+    check 'make_kit_linux.sh: no --builders -> refused (Longshot 4 only), no kit' bash -c \
+        '[ $CODE -ne 0 ] && grep -q "Longshot 4 only" "$1" && [ ! -e "$2" ]' _ "$tmp/mk0.txt" "$mk/out-none/Squadala-v0.0.0-test-linux"
     for lay in clean old; do
         bash "$release/make_kit_linux.sh" --module "$mk/hookshot_coop.so" --server "$mk/coop_server" --licenses "$mk/build" \
+            --builders "$mk/builders.json" --cache "$mkcache" \
             --release v0.0.0-test --out "$mk/out-$lay" --layout $lay $zarg >"$tmp/mk.txt" 2>&1 || tail -n5 "$tmp/mk.txt"
         mtop=$mk/out-$lay/Squadala-v0.0.0-test-linux mkit=$mtop pre=
         [[ $lay == clean ]] && { mkit="$mtop/Squadala files"; pre='Squadala files/'; }
@@ -1493,6 +1391,11 @@ if [[ $(uname -s) == Linux ]]; then
         check "make_kit_linux.sh $lay: voice_table.json is in the kit beside voices.py, byte for byte, and in MANIFEST.txt" bash -c \
             'cmp -s "$2/tools/puppet_pack/voice_table.json" "$1/data/tools/puppet_pack/voice_table.json" && [ -f "$1/data/tools/puppet_pack/voices.py" ] && grep -qxF -- "${3}data/tools/puppet_pack/voice_table.json" "$1/MANIFEST.txt"' _ "$mkit" "$repo" "$pre"
         check "make_kit_linux.sh $lay: scripts/kit-layout.sh is in it (the layout move, also in the bridge)" [ -f "$mkit/scripts/kit-layout.sh" ]
+        check "make_kit_linux.sh $lay: Longshot 4 only: the builder list, the zstd, PIN-v4 and LINUX.txt (the builder Python); no Longshot 3 build" bash -c \
+            '[ -f "$1/scripts/squadala-builders.json" ] && [ -x "$1/scripts/zstd" ] && [ -f "$1/data/longshot/PIN-v4" ] && [ -f "$1/data/longshot/LINUX.txt" ] &&
+             for f in scripts/build.sh scripts/apply_patch.py scripts/game-core-files.txt scripts/discord_status.py data/longshot/PIN data/longshot/patches; do [ ! -e "$1/$f" ] || exit 1; done' _ "$mkit"
+        check "make_kit_linux.sh $lay: SOURCE.txt names patches-v4 and PIN-v4's commit" bash -c \
+            'grep -q "hookshot/patches-v4" "$1/data/licenses/SOURCE.txt" && grep -qF "$(sed -n "s/^commit=//p" "$2/hookshot/PIN-v4")" "$1/data/licenses/SOURCE.txt"' _ "$mkit" "$repo"
         if [[ $lay == clean ]]; then
             check 'make_kit_linux.sh clean: the top is start-squadala.sh, start-squadala-local-coop.sh, collect-logs.sh, Tools, "Squadala files"' \
                 [ "$(cd "$mtop" && ls -A | LC_ALL=C sort | tr '\n' '|')" = 'Squadala files|Tools|collect-logs.sh|start-squadala-local-coop.sh|start-squadala.sh|' ]

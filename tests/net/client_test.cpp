@@ -1078,8 +1078,9 @@ TEST_CASE("client: every refusal reason the protocol has is named") {
   CHECK(refuse_reason_text(proto::RefuseReason::wrong_world).find("randomizer seed") != std::string_view::npos);
   CHECK(refuse_reason_text(proto::RefuseReason::world_not_ready).find("checking its randomizer seed") !=
         std::string_view::npos);
+  CHECK(refuse_reason_text(proto::RefuseReason::mods_differ).starts_with("your mods differ from the host's"));
   CHECK(refuse_reason_text(proto::RefuseReason::no_player_key).starts_with("public games need this game's player key"));
-  CHECK(refuse_reason_text(static_cast<proto::RefuseReason>(14)) == "unknown reason");
+  CHECK(refuse_reason_text(static_cast<proto::RefuseReason>(15)) == "unknown reason");
 }
 
 TEST_CASE("client: send_chat sends CHAT and refuses empty, long or bad text") {
