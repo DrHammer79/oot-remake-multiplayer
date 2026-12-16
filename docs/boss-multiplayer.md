@@ -238,11 +238,11 @@ for every row unless the row says otherwise:
 | Ganondorf | dash, slam, shockwaves | turn rule + perception; shocks split | coop_enemy_shots.cpp:58-61 | at the turn's player | - |
 | Ganon | sword swings, tail | turn rule (2 ends, 6 s) + perception | boss_turns.hpp:39-41 | he faces the turn's player | - |
 | Dead Hand | grab (hands), bite | the hands are plain enemies (the nearer player owns each); his body: turn rule + perception | "Mini-bosses" below (row 232) | a hand grabs the player near it | - |
-| Dark Link | every move | **owner's Link only**: his Player* keys read his own game's Link and are never carried | "Mini-bosses" below (Dark Link row) | he answers the owner's moves on both screens; with turns, each player's in turn | proposed fix-150-darklink-aim |
+| Dark Link | every move | **mirror per game** (design-150-darklink-mirror-0141): every game's copy runs its own AI, body, animation and place, so his Player* keys read THAT game's Link; the owner only judges his one life (held life, hits sent whole), his death releases every copy; no turns, a stun moves nothing. Phase 2: a copy whose Link is downed or an enemy form is held in its own slot 0 by the copy gate (`LICHII_COOP_DARKLINK_UNFIT_GATE=0`: only the log) | coop_boss_native.cpp (Entry::mirror, UnfitWatch in coop_boss_mirror.h); "Mini-bosses" below | each player fights their own Dark Link copying them, on one life bar; other players' Links swing at air on your screen | `LICHII_COOP_DARKLINK_MIRROR=0`: the owner's mirror on every screen |
 | Big Octo | facing, spin, Shabom | turn rule + perception; Shaboms are owner-made minions | coop_objects_sync.cpp:465-466; "Mini-bosses" below | he turns to the turn's player | - |
 
 No row keeps "always player 1". What is left of #150: attacks aimed at one player while others wait (Bongo Bongo's
-hands) and Dark Link's mirroring of the owner. Barinade's beam is each game's own aim (row above).
+hands). Dark Link mirrors each game's own Link (row above). Barinade's beam is each game's own aim (row above).
 
 ## Findings of the every-stage runs (2026-11-21, two games, the boss rush stages)
 

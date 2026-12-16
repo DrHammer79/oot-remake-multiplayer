@@ -7002,3 +7002,78 @@ TEST_CASE("native boss: the crash note names each entry, the copies first, its l
     CHECK(cut == "bosses n=2 step=0 zero_fixes=0\n" + copy_line + "+1 more\n");
     CHECK(t.CrashNote(10).empty());  // not even the head: none
 }
+
+// design-150-darklink-mirror-0141 phase 2 (build-boss-rooms-0144): an unfit Link's own Dark Link.
+TEST_CASE("native boss: design-150 phase 2: our Link unfit: the copy is held idle, the log answers 'copy attacks?'") {
+    CHECK(CoopBossMirror::UnfitGateSwitch(""));
+    CHECK_FALSE(CoopBossMirror::UnfitGateSwitch("0"));
+    Table t;
+    t.SetOn(true, true);
+    Boss b = DarkLink(Role::copy);
+    b.attacking = false;
+    t.Publish({b});
+    (void)t.TakeNotes();
+    CHECK(t.CopiesGatedIdle().empty());  // fit: his own AI, nothing held
+    t.SetOurUnfit("downed");
+    t.Publish({b});
+    CHECK(Has(t.CopiesGatedIdle(), kActor));
+    CHECK(Said(t, "dark link mirror: our Link unfit (downed): gated idle"));
+    b.attacking = true;  // his AI still swings at our downed Link: the guess holds
+    t.Publish({b});
+    t.Publish({b});
+    std::vector<std::string> notes = t.TakeNotes();
+    CHECK(std::count_if(notes.begin(), notes.end(), [](const std::string& n) {
+              return n == "dark link mirror: our Link unfit (downed): copy attacks? yes";
+          }) == 1);  // once per unfit spell
+    t.SetOurUnfit("");
+    t.Publish({b});
+    CHECK(t.CopiesGatedIdle().empty());
+    notes = t.TakeNotes();
+    CHECK(std::find(notes.begin(), notes.end(), "dark link mirror: our Link fit again: own AI") != notes.end());
+    CHECK(std::none_of(notes.begin(), notes.end(), [](const std::string& n) { return n.find("attacks? no") != std::string::npos; }));
+    // Nothing of the owner's is put in meanwhile (still a mirror copy, its own place and keys).
+    CHECK(Has(t.CopiesRunningOwn(), kActor));
+}
+
+TEST_CASE("native boss: design-150 phase 2: no attack while unfit says 'no', the switch off only logs, owner never held") {
+    Table t;
+    t.SetOn(true, true);
+    Boss b = DarkLink(Role::copy);
+    b.attacking = false;
+    t.SetOurUnfit("form");
+    t.Publish({b});
+    CHECK(Has(t.CopiesGatedIdle(), kActor));
+    t.SetOurUnfit("");
+    t.Publish({b});
+    CHECK(Said(t, "dark link mirror: our Link unfit (form): copy attacks? no"));
+
+    Table off;
+    off.SetOn(true, true);
+    off.SetUnfitGate(false);
+    off.SetOurUnfit("downed");
+    b.attacking = true;
+    off.Publish({b});
+    CHECK(off.CopiesGatedIdle().empty());
+    CHECK(Said(off, "dark link mirror: our Link unfit (downed): copy attacks? yes"));
+
+    Table own;
+    own.SetOn(true, true);
+    own.SetOurUnfit("downed");
+    own.Publish({DarkLink(Role::copy)});
+    CHECK(Has(own.CopiesGatedIdle(), kActor));
+    own.Publish({DarkLink(Role::owner)});  // made ours: never left held
+    CHECK(own.CopiesGatedIdle().empty());
+
+    Table mirror_off;
+    mirror_off.SetOn(true, true);
+    mirror_off.SetMirror(false);
+    mirror_off.SetOurUnfit("downed");
+    mirror_off.Publish({DarkLink(Role::copy)});
+    CHECK(mirror_off.CopiesGatedIdle().empty());  // =0: today's code (the owner's mirror), nothing held
+
+    Table liz;
+    liz.SetOn(true, true);
+    liz.SetOurUnfit("downed");
+    liz.Publish({Boss{kActor, kBsa, Role::copy, "Enemy_MiddleBoss_Lizalfos", 2, 0}});
+    CHECK(liz.CopiesGatedIdle().empty());  // other mid-bosses unchanged
+}

@@ -646,6 +646,8 @@ void SetBossNative() {
         t.SetMirror(mirror);
         LOG_INFO(Core, "coop: bosses: dark link mirror {} (LICHII_COOP_DARKLINK_MIRROR)", mirror ? "on" : "off");
     }
+    // design-150-darklink-mirror-0141 phase 2: an unfit Link's own Dark Link held idle (switch; the log stays).
+    t.SetUnfitGate(CoopBossMirror::UnfitGateSwitch(Env("LICHII_COOP_DARKLINK_UNFIT_GATE")));
     if (t.BrainOn() == brain && t.ActionsOn() == actions) {
         return;
     }
