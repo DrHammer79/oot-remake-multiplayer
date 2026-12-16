@@ -354,7 +354,7 @@ std::uint64_t ScreenByVtableName(Game& game, std::uint64_t vtable_offset, std::u
 std::uint64_t BannerScreen(Game& game);
 std::uint64_t TalkScreen(Game& game);   // 0: none (a pack without it: chat stays on the banner)
 // design-chat-global-private-0143 P1: the pack's CoopChat_00 (tools/puppet_pack/coop_chat.py) is one more screen of
-// the banner's class on the talk window's layout, so its layout has T_Message_00 too. It is told apart by a pane only
+// the banner's class (a 0.14.3 pack's on the talk window's layout, so with T_Message_00 too). It is told apart by a pane only
 // it has, kChatLogMark, whose name the module writes into guest memory (the game's strings have no name of ours) and
 // gives here once (SetChatLogMark, the texts' block, flag on or off). TalkScreen skips a screen whose layout has it;
 // ChatLogScreen is that screen (0: none, or no mark given yet). Each screen's answer is kept while its layout stays.

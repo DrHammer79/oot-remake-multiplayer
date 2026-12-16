@@ -4244,8 +4244,8 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         except (coop_talk.CoopTalkError, ui_pack.UiPackError, sarc.SarcError, OSError, ValueError, KeyError,
                 IndexError, struct.error) as e:
             log(f"co-op's chat window: left out ({e}); chat stays on the banner")
-    # design-chat-global-private-0143 P1 (coop_chat.py): the chat log CoopChat_00, the talk window's layout with its
-    # dialog hidden and the game's HUD text lines added, for the room's chat in the bottom left corner. Made whenever
+    # design-chat-global-private-0143 P1 (coop_chat.py): the chat log CoopChat_00, the game's small
+    # PlayerStatus3D_00 layout (never the talk window's: fix-crash-screen-alloc-null-0144) with the game's HUD text lines added, for the room's chat in the bottom left corner. Made whenever
     # the chat window is tried (after it, in the same pack run). Left out on any trouble: the module finds no
     # CoopChat_00 and chat stays as 0.14.2 (the chat window, or the banner).
     stages.start("ui-chat")
