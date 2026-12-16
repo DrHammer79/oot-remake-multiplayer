@@ -284,7 +284,13 @@ class MergeTablesTest(unittest.TestCase):
         with open(os.path.join(self.mods, mt.LIST_FILE), "w", encoding="utf-8", newline="\n") as f:
             f.write(f"coop-mods 1\non {PACK}\non randomizer-S1\non randomizer-NAX1\n")
         self.assertEqual(self.run_merge(), 0)
-        self.assertEqual(self.table(PACK).by_crc, {1: 100, 4: 4})  # the hand seed's in, our seed's not
+        # fix-rando-old-seed-merge-0144: one seed at most goes into a merge, the first row of them (our seed S1 here;
+        # it is sized beside the tables already): the hand seed's entries are left out with it.
+        self.assertEqual(self.table(PACK).by_crc, {1: 100})
+        with open(os.path.join(self.mods, mt.LIST_FILE), "w", encoding="utf-8", newline="\n") as f:
+            f.write(f"coop-mods 1\non {PACK}\noff randomizer-S1\non randomizer-NAX1\n")
+        self.assertEqual(self.run_merge(), 0)
+        self.assertEqual(self.table(PACK).by_crc, {1: 100, 4: 4})  # the hand seed alone: its entries are in
 
     def test_a_mod_under_the_pack_by_name_gets_its_entries_into_the_packs_table(self):
         # Player report 101: "bestbuddy" (RSDB tables made larger, its own size table) sorts under "contents/", so
@@ -1838,6 +1844,58 @@ class MergeGameDataTest(unittest.TestCase):
         # (the seed grew 4 for 900, Character Select 8: neither covers the other's room)
         self.assertEqual(self.merge(), {})
         self.assertIn("room twice", self.lines[-1])
+
+    # fix-rando-old-seed-merge-0144 (rows 1240, 1260): two seed folders on at one start.
+    def two_seeds(self, first, second, keep=None):
+        """The setUp seed gone; `first` and `second` each add the seed's Bool 950 (+8), Character Select its Int 900;
+        `keep`: the module's merge-seed.txt. Returns the lines said (the merge's and the one-seed line)."""
+        shutil.rmtree(os.path.join(self.mods, self.HAND))
+        self.raws = {}
+        for mod in (first, second):
+            seed = self.game_list()
+            seed["Data"]["Bool"].append({"Hash": byml.UInt(950), "DefaultValue": True})
+            seed["MetaData"]["AllDataSaveSize"] = 108
+            self.raws[mod] = self.put(os.path.join(self.mods, mod, "romfs", "GameData", GD), seed)
+            with open(os.path.join(self.mods, mod, mt.SEED_FILE), "w", encoding="utf-8") as f:
+                f.write("AT38ZZCL\n")
+        if keep is not None:
+            os.makedirs(os.path.join(self.mods, mt.CONTROL), exist_ok=True)
+            with open(os.path.join(self.mods, mt.CONTROL, mt.SEED_KEEP_FILE), "w", encoding="utf-8") as f:
+                f.write(keep + "\n")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.merge()
+        return out.getvalue().splitlines() + self.lines
+
+    def assert_one_seed(self, lines, kept, left):
+        self.assertFalse([ln for ln in lines if "room twice" in ln or "could not be merged" in ln], lines)
+        self.assertEqual(self.served(kept), ({("Bool", 1): False, ("Bool", 2): False, ("Bool", 950): True,
+                                              ("Int", 3): 5, ("Int", 900): 0}, 116))
+        self.assertEqual(read(os.path.join(self.mods, left, "romfs", "GameData", GD)), self.raws[left])
+        said = [ln for ln in lines if ln.startswith("Randomizer seeds:")]
+        self.assertEqual(len(said), 1, lines)
+        self.assertIn(f"{left} left out of this merge", said[0])
+        self.assertIn(f"only one seed plays, {kept}", said[0])
+
+    def test_a_changed_preset_merges_only_the_seed_the_module_keeps(self):
+        # Row 1260: the old preset's folder sorts after the new one (it would win), but the module keeps the new one.
+        old, new = "randomizer-AT38ZZCL-full_shuffle", "randomizer-AT38ZZCL-full_open-e0f7040b"
+        self.assert_one_seed(self.two_seeds(new, old, keep=new), new, old)
+        self.assertEqual([n for n, _ in mt.load_order(self.mods)], [self.CS, new])
+
+    def test_two_seeds_without_the_modules_word_keep_the_first_row(self):
+        old, new = "randomizer-AT38ZZCL-full_shuffle", "randomizer-AT38ZZCL-full_open-e0f7040b"
+        lines = self.two_seeds(new, old)
+        self.assert_one_seed(lines, old, new)
+        self.assertIn("the first row of them", [ln for ln in lines if ln.startswith("Randomizer seeds:")][0])
+
+    def test_a_hand_put_seed_beside_a_built_one_is_left_out_not_deleted(self):
+        # Row 1240: "Randomizer" (put in by hand, first row: it would win) beside the kit-built seed the module keeps.
+        built = "randomizer-AT4RP85L-open-4e21a872"
+        with open(os.path.join(self.mods, mt.LIST_FILE), "w", encoding="utf-8", newline="\n") as f:
+            f.write(f"coop-mods 1\non Randomizer\non {built}\non {self.CS}\n")   # the first row wins
+        self.assert_one_seed(self.two_seeds(built, "Randomizer", keep=built), built, "Randomizer")
+        self.assertTrue(os.path.isdir(os.path.join(self.mods, "Randomizer")))
 
     def assert_refused(self, why):
         raw = read(os.path.join(self.mods, self.HAND, "romfs", "GameData", GD))
