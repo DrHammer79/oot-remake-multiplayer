@@ -64,6 +64,14 @@ std::string Runner::Show() const {
     return out;
 }
 
+void Runner::Poke() {
+    for (Entry& e : armed_) {
+        if (e.row->on_ward_hit) {
+            e.poked = true;
+        }
+    }
+}
+
 void Runner::Rearm(std::uint64_t now_ms) {
     for (Entry& e : armed_) {
         e.last = now_ms;
@@ -80,9 +88,10 @@ std::optional<Fire> Runner::Step(std::uint64_t now_ms, const Hold& hold, std::si
         const Row& row = *e.row;
         const auto cooldown = static_cast<std::uint32_t>(
             static_cast<std::uint64_t>(CoopRogueArsenal::At(row, row.cooldown_ms, e.level)) * cooldown_permille_ / 1000);
-        if (e.last && now_ms - *e.last < cooldown) {
-            continue;
+        if ((row.on_ward && !ward_) || (row.on_ward_hit && !e.poked) || (e.last && now_ms - *e.last < cooldown)) {
+            continue;  // (P2: a ward combo waits on its ward; a poke waits out the least gap, kept)
         }
+        e.poked = false;
         Fire f;
         f.row = e.row;
         f.level = e.level;

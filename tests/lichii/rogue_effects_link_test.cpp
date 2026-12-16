@@ -41,8 +41,8 @@ TEST_CASE("rogue link: P1a's rows are in the one table, live, with appendix A2 /
         CHECK(r->block != ra::Block::make);
         CHECK(ra::RowOk(*r));
     }
-    CHECK(ra::Find("magnet") == nullptr);     // N5: P2
-    CHECK(ra::Find("swiftness") == nullptr);  // N5: P2
+    CHECK(ra::Find("magnet")->trial);     // N5: P2c's guess, never offered
+    CHECK(ra::Find("swiftness")->trial);  // N5: P2c's guess, never offered
     CHECK(ra::Find("nayrus_ward")->thing == "NayruLove");
     CHECK(ra::Find("nayrus_ward")->kind == ra::Kind::ability);
     CHECK(ra::Find("might")->kind == ra::Kind::upgrade);

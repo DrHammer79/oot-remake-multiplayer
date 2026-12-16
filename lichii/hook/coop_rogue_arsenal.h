@@ -79,6 +79,16 @@ struct Row {
     // Player_Adult's user; a child Link's user has no such key: the tremor hits all the same, the look is logged
     // missing once); dins_ember: DinTrigger (appendix A2 "MAKE ExpandFireField + KEY DinTrigger").
     std::string_view look{};
+    // P2 (combos, appendix A4, coop_rogue_combos.h; upgrades magnet and swiftness, appendix A3, N5):
+    //   on_ward      make: fires (on its own timer) only while our ward is up (goddess_wrath)
+    //   on_ward_hit  make: fires when our ward takes a hit or goes down, cooldown_ms the least gap (ward_breaker)
+    //   ward_every_ms / ward_ms: the combo's own ward, up ward_ms every ward_every_ms (x Haste), its looks ward_looks
+    //   every_nth    iron_hide: every nth enemy hit on our Link is dropped
+    bool on_ward = false;
+    bool on_ward_hit = false;
+    Levels ward_every_ms{};
+    std::array<std::string_view, 2> ward_looks{};
+    std::uint32_t every_nth = 0;
     // Every table fills a Row by field name (designated initializers): a new field can never shift another's numbers.
 };
 
@@ -149,6 +159,57 @@ inline constexpr std::array kRows{
     Row{.id = "fortitude", .name = "Hylian Fortitude", .kind = Kind::upgrade, .max_level = kMaxLevel,
         .block = Block::scale, .ages = Ages::both, .live = true, .proof = "fact 8",
         .amount = Levels{90, 80, 70, 62, 55}},
+    // P2c (appendix A3): the two upgrades that wait on N5, built as the GUESS the brief asks for (trial: the dev command
+    // arms them, the pick never offers them; each logs whether its write stuck, coop_rogue_effects_game.cpp).
+    //   magnet:    amount = the reach in decimetres (3, 4.5, 6, 8, 10 m): a drop within it is put nearer Link each frame
+    //   swiftness: amount = Link's ground move in percent (105 .. 125): the extra put on his place each frame
+    Row{.id = "magnet", .name = "Fairy's Lure", .kind = Kind::upgrade, .max_level = kMaxLevel, .block = Block::scale,
+        .ages = Ages::both, .live = false, .proof = "N5 (P2c guess)", .trial = true,
+        .amount = Levels{30, 45, 60, 80, 100}},
+    Row{.id = "swiftness", .name = "Bunny's Stride", .kind = Kind::upgrade, .max_level = kMaxLevel,
+        .block = Block::scale, .ages = Ages::both, .live = false, .proof = "N5 (P2c guess)", .trial = true,
+        .amount = Levels{105, 110, 115, 120, 125}},
+    // P2 combos (appendix A4: both partners at their max level -> the next level-up offers it; it replaces both). One
+    // level; the make combos' parts are in coop_rogue_combos_a/b/c.cpp (a row without parts is its own one part). A
+    // combo whose block rests on an open N-line is a trial row like its partners (never offered until they prove).
+    // P2a: mountain_roar, sunburst, ward_breaker, forest_ambush.
+    Row{.id = "mountain_roar", .name = "Death Mountain's Roar", .kind = Kind::combo, .max_level = 1,
+        .block = Block::make, .thing = "PlayerShockWave", .cooldown_ms = Levels{5000}, .count = Levels{7},
+        .pct = Levels{200}, .partner_a = "bomb_bloom", .partner_b = "megaton_tremor", .proof = "A4, N1",
+        .aim = Aim::at_link, .trial = true, .look = "ShockWave_Ground"},
+    Row{.id = "sunburst", .name = "Sunburst", .kind = Kind::combo, .max_level = 1, .block = Block::make,
+        .thing = "Item_DekuNut", .cooldown_ms = Levels{6000}, .count = Levels{2}, .pct = Levels{250},
+        .partner_a = "dins_ember", .partner_b = "nut_burst", .proof = "A4, N1, N2", .aim = Aim::at_link, .trial = true,
+        .look = "DinTrigger"},
+    Row{.id = "ward_breaker", .name = "Ward Breaker", .kind = Kind::combo, .max_level = 1, .block = Block::make,
+        .thing = "PlayerShockWave", .cooldown_ms = Levels{400}, .count = Levels{1}, .pct = Levels{200},
+        .partner_a = "nayrus_ward", .partner_b = "megaton_tremor", .proof = "A4, N1", .aim = Aim::at_link,
+        .trial = true, .ward_ms = Levels{3000}, .look = "ShockWave_Ground", .on_ward_hit = true,
+        .ward_every_ms = Levels{12000}},
+    Row{.id = "forest_ambush", .name = "Forest Ambush", .kind = Kind::combo, .max_level = 1, .block = Block::make,
+        .thing = "Item_DekuNut", .cooldown_ms = Levels{5000}, .count = Levels{10}, .pct = Levels{200},
+        .partner_a = "nut_burst", .partner_b = "bomb_bloom", .proof = "A4, N2", .aim = Aim::ring, .trial = true},
+    // P2b: chu_stampede, fairy_fountain, embrace.
+    Row{.id = "chu_stampede", .name = "Chu Stampede", .kind = Kind::combo, .max_level = 1, .block = Block::make,
+        .thing = "Item_Bombchu", .cooldown_ms = Levels{4000}, .count = Levels{5}, .pct = Levels{200},
+        .partner_a = "chu_pack", .partner_b = "haste", .proof = "A4, N2", .aim = Aim::toward_foe, .trial = true},
+    Row{.id = "fairy_fountain", .name = "Fountain's Blessing", .kind = Kind::combo, .max_level = 1,
+        .block = Block::vitals, .thing = "Healing_HP", .cooldown_ms = Levels{4000}, .partner_a = "fairys_favor",
+        .partner_b = "great_fairys_gift", .live = true, .proof = "A4 (facts 6, 7, 10)", .amount = Levels{1},
+        .ward_ms = Levels{500}},
+    Row{.id = "embrace", .name = "Great Fairy's Embrace", .kind = Kind::combo, .max_level = 1,
+        .block = Block::vitals, .thing = "Healing_HP_Full", .partner_a = "fairys_favor", .partner_b = "heart_vessel",
+        .live = true, .proof = "A4 (facts 6-8, 10)", .amount = Levels{6}, .ward_ms = Levels{3000}},
+    // P2c: goddess_wrath, iron_hide (shatter waits: its partner is a granted ice arrow, no row of this table, and the
+    // frozen state has no read yet; logged as a design question).
+    Row{.id = "goddess_wrath", .name = "Wrath of the Three", .kind = Kind::combo, .max_level = 1,
+        .block = Block::make, .thing = "ExpandFireField", .cooldown_ms = Levels{1500}, .count = Levels{1},
+        .pct = Levels{133}, .partner_a = "dins_ember", .partner_b = "nayrus_ward", .proof = "A4, N1",
+        .aim = Aim::at_link, .trial = true, .ward_ms = Levels{3000}, .look = "DinTrigger", .on_ward = true,
+        .ward_every_ms = Levels{12000}, .ward_looks = {"NayruTrigger", "FaroreTrigger"}},
+    Row{.id = "iron_hide", .name = "Iron Knuckle's Hide", .kind = Kind::combo, .max_level = 1, .block = Block::scale,
+        .pct = Levels{230}, .partner_a = "fortitude", .partner_b = "might", .live = true, .proof = "A4 (fact 8)",
+        .amount = Levels{40}, .every_nth = 10},
 };
 
 constexpr const Row* Find(std::string_view id) {
@@ -184,6 +245,9 @@ constexpr bool RowOk(const Row& r) {
     }
     if (((r.block == Block::make || r.block == Block::key) && r.thing.empty()) || (r.live && r.trial)) {
         return false;
+    }
+    if ((r.on_ward || r.on_ward_hit) && (r.block != Block::make || r.ward_every_ms[0] == 0 || r.ward_ms[0] == 0)) {
+        return false;  // (a make combo tied to its own ward)
     }
     if (r.block != Block::make && (r.set_off || !r.look.empty())) {
         return false;  // (only a made actor is set off; a make row's look goes with its fire)

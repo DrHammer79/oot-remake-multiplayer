@@ -21,6 +21,8 @@
 #include "coop_boss_native.h"
 #include "coop_caller_orders.h"
 #include "coop_difficulty.h"
+#include "coop_drops.h"
+#include "coop_rogue_combos.h"
 #include "coop_rogue_effects_make.h"
 #include "coop_enemy_forms_game.h"
 #include "coop_fairy.h"
@@ -125,6 +127,14 @@ struct Calc {
     std::optional<std::string> scene;
     bool rearm = false;   // the present thread saw a scene swap
     std::set<std::string> named;
+    // P2 combos: the ward hits seen, our ward up last frame (a poke when it goes down)
+    std::uint64_t warded_seen = 0;
+    bool ward_was = false;
+    // P2c N5 guesses: what we put last frame (checked this frame: did the game keep it), counts for the line
+    std::map<std::uint64_t, std::pair<Vec3, Vec3>> magnet_put;  // drop -> (where we put it, where it was)
+    std::optional<std::pair<Vec3, Vec3>> stride_put;            // (where we put our Link, where he was)
+    std::optional<Vec3> stride_last;
+    std::uint64_t magnet_moved = 0, magnet_kept = 0, stride_moved = 0, stride_kept = 0, guess_said_ms = 0;
 };
 
 // Constructed at the first /rogue with the dev switch on, or a run's first pick (P1; never with the mode off).
@@ -310,6 +320,75 @@ std::vector<CoopSpawn::Copy> Wanted(const Calc& c, std::uint64_t now_ms) {
     return out;
 }
 
+// P2c (design N5 GUESSES: the trial rows magnet and swiftness, armed by the dev command only). magnet puts each drop
+// within its reach a step nearer our Link (its place, actor + 0x31c); swiftness puts our Link a part of his own move
+// this frame further along it. Each frame first reads whether the game kept last frame's put: kept when the actor is
+// now nearer the place we put it than the place it was (both move on the same way), counted for the line every 5 s.
+float Apart(const Vec3& a, const Vec3& b) {
+    const float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
+    return std::sqrt(dx * dx + dy * dy + dz * dz);
+}
+
+void Guesses(Calc& c, CoopPuppet::Guest& guest, std::uint64_t main, const Vec3& link_at,
+             const CoopRogueEffectsLink::Mods& m, std::uint64_t now_ms) {
+    constexpr std::uint64_t kSayMs = 5000;
+    if (m.stride_pct > 100) {
+        if (c.stride_put && Apart(link_at, c.stride_put->first) < Apart(link_at, c.stride_put->second)) {
+            ++c.stride_kept;
+        }
+        c.stride_put.reset();
+        if (c.stride_last) {
+            const Vec3 extra = CoopRogueCombos::Stride(*c.stride_last, link_at, m.stride_pct);
+            const Vec3 to{link_at[0] + extra[0], link_at[1], link_at[2] + extra[2]};
+            if ((extra[0] != 0.0f || extra[2] != 0.0f) &&
+                guest.Write(c.link + CoopPuppet::addr::kActorPosition, to.data(), sizeof to)) {
+                c.stride_put = std::pair{to, link_at};
+                ++c.stride_moved;
+            }
+        }
+        c.stride_last = c.stride_put ? c.stride_put->first : link_at;
+    } else {
+        c.stride_last.reset();
+        c.stride_put.reset();
+    }
+    if (m.magnet_dm != 0) {
+        std::map<std::uint64_t, std::pair<Vec3, Vec3>> put;
+        CoopFairy::WalkActors(guest, main, [&](std::uint64_t a) {
+            if (!CoopFairy::ActorPresent(guest, a) || !CoopDrops::IsDrop(NameOf(guest, a))) {
+                return false;
+            }
+            Vec3 at{};
+            if (!guest.Read(a + CoopPuppet::addr::kActorPosition, at.data(), sizeof at)) {
+                return false;
+            }
+            if (const auto was = c.magnet_put.find(a);
+                was != c.magnet_put.end() && Apart(at, was->second.first) < Apart(at, was->second.second)) {
+                ++c.magnet_kept;
+            }
+            if (const auto to = CoopRogueCombos::Pull(at, link_at, static_cast<float>(m.magnet_dm) / 10.0f);
+                to && put.size() < 16 && guest.Write(a + CoopPuppet::addr::kActorPosition, to->data(), sizeof *to)) {
+                put[a] = std::pair{*to, at};
+                ++c.magnet_moved;
+            }
+            return false;
+        });
+        c.magnet_put = std::move(put);
+    } else {
+        c.magnet_put.clear();
+    }
+    if ((c.magnet_moved != 0 || c.stride_moved != 0) && now_ms - c.guess_said_ms >= kSayMs) {
+        c.guess_said_ms = now_ms;
+        if (m.magnet_dm != 0) {
+            LOG_INFO(Core, "coop: rogue: magnet (N5 guess): {} drop puts so far, {} kept by the next frame",
+                     c.magnet_moved, c.magnet_kept);
+        }
+        if (m.stride_pct > 100) {
+            LOG_INFO(Core, "coop: rogue: swiftness (N5 guess): {} puts on our Link so far, {} kept by the next frame",
+                     c.stride_moved, c.stride_kept);
+        }
+    }
+}
+
 std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
                                      std::uint64_t /*now_ms*/) {
     if (after_call) {
@@ -376,11 +455,27 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
     {  // P1a: Zora's Haste and Kokiri Bloom on the make rows (1000 / 0 while not owned)
         const CoopRogueEffectsLink::Mods m = CoopRogueEffectsLinkGame::Mods();
         c.runner.Tune(m.MakePermille(), m.bloom_extra);
+        // P2 combos: goddess_wrath fires while our ward is up; ward_breaker when it takes a hit or goes down.
+        const bool ward = CoopRogueEffectsLinkGame::WardUp();
+        const std::uint64_t warded = CoopRogueEffectsLinkGame::WardedHits();
+        if (warded != c.warded_seen || (c.ward_was && !ward)) {
+            c.runner.Poke();
+        }
+        c.warded_seen = warded;
+        c.ward_was = ward;
+        c.runner.SetWard(ward);
+        if (!hold.Any() && c.link != 0 && main != 0) {
+            Guesses(c, guest, main, link_at, m, now_ms);  // P2c magnet / swiftness (N5 guesses)
+        } else {
+            c.stride_last.reset();
+            c.stride_put.reset();
+            c.magnet_put.clear();
+        }
     }
     const std::size_t cap = re::LiveCap(g_players.load(std::memory_order_acquire));
     if (const auto fire = c.runner.Step(now_ms, hold, c.bombs.size(), cap); fire && fire->count != 0) {
         const auto foes = LivingFoes(guest, main);
-        const auto orders = re::Orders(*fire->row, link_at, facing, foes, fire->count);
+        const auto orders = CoopRogueCombos::Orders(*fire->row, link_at, facing, foes, fire->count);  // (P2: parts)
         const std::uint64_t id = ++c.fires;
         {
             Hits& h = TheHits();
@@ -391,14 +486,15 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
             f.bombs = static_cast<std::uint32_t>(orders.size());
         }
         std::string where;
-        for (const re::MakeOrder& o : orders) {
+        for (const CoopRogueCombos::PartOrder& po : orders) {
+            const re::MakeOrder& o = po.order;
             Bomb b;
             b.key = CoopSpawn::Director::kRogueKeyBit | ++c.seq;
             b.fire = id;
             b.pct = fire->pct;
             b.row = fire->row->id;
-            b.thing = fire->row->thing;
-            b.set_off = fire->row->set_off;
+            b.thing = po.thing;
+            b.set_off = po.set_off;
             b.at = o.at;
             if (o.yaw) {
                 b.rotation = re::YawMatrix(*o.yaw);
@@ -452,6 +548,21 @@ void UseCaller() {
 
 // Arms `id` at `level` (c.mutex held): a Link-side row joins what our Link owns, a make row is the Runner's. The line.
 std::string ArmRow(Calc& c, const std::string& id, int level) {
+    std::string replaced;
+    if (const re::Row* combo = CoopRogueArsenal::Find(id);
+        combo != nullptr && combo->kind == CoopRogueArsenal::Kind::combo && (combo->live || combo->trial)) {
+        // P2 (appendix A4): a combo replaces both its partners (their timers, wards and upgrades go with them).
+        for (const std::string_view p : {combo->partner_a, combo->partner_b}) {
+            if (c.runner.Level(p) != 0 || CoopRogueEffectsLinkGame::Show().find(std::string(p) + " ") != std::string::npos) {
+                replaced += (replaced.empty() ? "" : " and ") + std::string(p);
+            }
+            c.runner.Disarm(p);
+            CoopRogueEffectsLinkGame::Disarm(p);
+        }
+        if (!replaced.empty()) {
+            replaced = " (replaces " + replaced + ")";
+        }
+    }
     if (const re::Row* row = CoopRogueArsenal::Find(id);
         row != nullptr && row->block != CoopRogueArsenal::Block::make) {
         // P1a: a Link-side row joins what our Link owns (the make row stays armed beside it).
@@ -466,7 +577,7 @@ std::string ArmRow(Calc& c, const std::string& id, int level) {
         UseCaller();
         g_active.store(true, std::memory_order_release);
         const std::string line = "rogue: " + id + " owned, level " +
-                                 std::to_string(CoopRogueArsenal::ClampLevel(*row, level)) + " (owned: " +
+                                 std::to_string(CoopRogueArsenal::ClampLevel(*row, level)) + replaced + " (owned: " +
                                  CoopRogueEffectsLinkGame::Show() + ")";
         LOG_INFO(Core, "coop: {}", line);
         return line;
@@ -483,13 +594,16 @@ std::string ArmRow(Calc& c, const std::string& id, int level) {
     }
     const re::Row& row = *CoopRogueArsenal::Find(id);
     const int armed = c.runner.Level(id);
+    if (row.ward_every_ms[0] != 0) {
+        CoopRogueEffectsLinkGame::Arm(id, level);  // P2: its own ward is the Link side's
+    }
     UseCaller();
     g_active.store(true, std::memory_order_release);
     const std::string line = "rogue: effect " + std::string(row.id) + " armed, level " + std::to_string(armed) +
                              " (every " + std::to_string(CoopRogueArsenal::At(row, row.cooldown_ms, armed)) +
                              " ms, " + std::to_string(CoopRogueArsenal::At(row, row.count, armed)) + " " +
                              std::string(row.thing) + ", hit " + std::to_string(CoopRogueArsenal::At(row, row.pct, armed)) +
-                             "%)";
+                             "%)" + replaced;
     LOG_INFO(Core, "coop: {}", line);
     return line;
 }

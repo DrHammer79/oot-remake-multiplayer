@@ -82,6 +82,10 @@ public:
     // A scene swap: every timer starts again at a full cooldown from `now_ms`.
     void Rearm(std::uint64_t now_ms);
     // P1a upgrades: the cooldown in thousandths (Zora's Haste x Kokiri Bloom) and more actors a fire (Kokiri Bloom).
+    // P2 combos: our ward is up now (a Row::on_ward row fires only then), and it took a hit or went down (each
+    // Row::on_ward_hit row fires at the next Step, its cooldown_ms the least gap).
+    void SetWard(bool up) { ward_ = up; }
+    void Poke();
     void Tune(std::uint32_t cooldown_permille, std::uint32_t extra) {
         cooldown_permille_ = cooldown_permille == 0 ? 1000 : cooldown_permille;
         extra_ = extra;
@@ -95,8 +99,10 @@ private:
         const Row* row = nullptr;
         int level = 1;
         std::optional<std::uint64_t> last;  // the last fire (or re-arm); none: ready
+        bool poked = false;                 // P2: an on_ward_hit row's fire is asked
     };
     std::vector<Entry> armed_;
+    bool ward_ = false;
     std::size_t next_ = 0;  // the row asked first at the next Step
     std::uint32_t cooldown_permille_ = 1000;
     std::uint32_t extra_ = 0;
