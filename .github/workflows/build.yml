@@ -442,6 +442,8 @@ jobs:
         run: python tools/hookshot/tests/test_puppet_bow_guard.py -v
       - name: Pool heap guard (Longshot patch 0076, rows 448 and 500) tests
         run: python tools/hookshot/tests/test_heap_null_guard.py -v
+      - name: Create memory guard (Longshot patch 0094, fix-create-oom-crash-0144) tests
+        run: python tools/hookshot/tests/test_create_oom_guard.py -v
       - name: Draw slot guard (Longshot patch 0077, row 502) tests
         run: python tools/hookshot/tests/test_cmdbuf_slot_guard.py -v
       - name: Loading screen kept (Longshot patch 0079, rows 516 to 518) tests

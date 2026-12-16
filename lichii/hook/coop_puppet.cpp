@@ -2360,10 +2360,23 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
             std::lock_guard lock(tunic_mutex_);
             return dropped_here_.count(slot.actor_name) != 0;
         }();
+        // fix-create-oom-crash-0144: the game is out of actor memory here; every create in this scene waits (one
+        // back-off for all slots and both Directors: 5 s, 10, 20, 40 s at most, none again after a load), so the game's
+        // unchecked effect-user path (main+0x871a3c -> 0x32b6d0, a write at guest 0) is not tried again and again.
+        const auto gate = create_gate_->Dropped(input_.scene, now_ms);
         Say(who + ": request " + Hex(slot.request) + " dropped (state 4); " +
-            (listed ? std::string("trying again in 5 s")
-             : again ? std::string("the next body down next")
-                     : "trying again in " + std::to_string(kDropRetryMs / 1000) + " s"));
+            (again && !listed ? std::string("the next body down next; ") : std::string()) + "every create in '" +
+            input_.scene + "' waits " + std::to_string(gate.wait_ms / 1000) + " s (drop " + std::to_string(gate.drops) +
+            " here)");
+        if (gate.drops == 1) {
+            // (the first in a scene: the effect heap's margin, once; the actor's own heap is named by the game guard,
+            // hookshot patch 0094, when its array is not made)
+            namespace eh = CoopELinkHeap;
+            const eh::Reading heap = eh::Read(
+                [&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); }, input_.main_base);
+            Say(who + ": first drop in '" + input_.scene + "': " +
+                eh::Line(heap, elink_need_ != 0 ? elink_need_ : eh::kNeedDefault, LivePlayerEffectBodies()));
+        }
         LiftDropped(slot.actor_name, who);
         CarryFails(slot.actor_name, who, "dropped (state 4)");
         const bool fell = DroppedInScene(slot.actor_name, who);
@@ -2673,6 +2686,8 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
         slot.wanted_actor = t->actor;
         slot.wanted_since_ms = now_ms;
     }
+    // fix-create-oom-crash-0144: a heavy create answered (made, dropped, refused, timed out): the gate's claim is free.
+    if (slot.phase != Phase::creating) create_gate_->Release(this, slot.number);
     if (slot.phase != Phase::allocating) {
         if (auto c = DeleteStray(slot, guest, now_ms)) {
             return c;  // before anything else: never two of one player
@@ -2740,12 +2755,19 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
                 slot.retry_ms = now_ms;
                 return std::nullopt;
             }
+            // fix-create-oom-crash-0144: the scene's create gate (a state-4 drop's back-off, one heavy create in
+            // flight, a donor after its player's own body); a heavy body that passes holds the gate's claim.
+            if (CreateGateWait(slot, *t, now_ms)) {
+                return std::nullopt;
+            }
             // fix-crash-as-custom-param-0144: a Player-effect body is made only when the game's ELinkUserCreate heap
             // has room for its effect user (else the game's own setup writes through NULL); else it waits, retried.
             if (ELinkRoomWait(slot, *t, guest, now_ms)) {
+                create_gate_->Release(this, slot.number);
                 return std::nullopt;
             }
             auto c = Create(slot, *t, guest);
+            if (!c) create_gate_->Release(this, slot.number);
             if (c) {
                 if (CoopStandIn::IsStandIn(slot.actor_name) && slot.number < standin_meter_.size()) {
                     standin_meter_[slot.number].Created(now_ms);
@@ -3095,6 +3117,36 @@ int Director::LivePlayerEffectBodies() const {
         }
     }
     return n;
+}
+
+// fix-create-oom-crash-0144: true while this create waits at the scene's gate (coop_create_gate.h). A heavy body (a
+// Player-effect body: puppet copy or real Player copy; or a Navi look copy) that may go holds the gate's claim until it is
+// answered (Next gives it back), so never two heavy creates are in flight; a donor's heavy body is asked after its
+// player's own heavy body is live (or kDonorAfterOwnMs after that one was wanted), so a remote player in a full scene
+// costs one heavy actor, not two at once.
+bool Director::CreateGateWait(Slot& slot, const Target& target, std::uint64_t now_ms) {
+    if (create_gate_->WaitLeft(input_.scene, now_ms) != 0) return true;  // (said with the drop that began it)
+    const auto heavy = [](std::string_view name) {
+        return CoopELinkHeap::IsPlayerEffectActor(name) || IsLookCopy(name);
+    };
+    if (!heavy(target.actor)) return false;
+    if (const std::uint8_t player = PlayerOf(slot.number); player != slot.number) {
+        for (const auto& own : slots_) {
+            if (own.number != player) continue;
+            const Target* own_target = Wanted(player);
+            if (own_target != nullptr && heavy(own_target->actor) && own.phase != Phase::live &&
+                now_ms - own.wanted_since_ms < kDonorAfterOwnMs) {
+                if (!slot.donor_wait_said) {
+                    slot.donor_wait_said = true;
+                    Say("P" + std::to_string(slot.number) + ": " + target.actor + " waits for P" +
+                        std::to_string(player) + "'s own body (" + own_target->actor + ") to be live first");
+                }
+                return true;
+            }
+        }
+    }
+    slot.donor_wait_said = false;
+    return !create_gate_->Claim(this, slot.number, now_ms);
 }
 
 bool Director::ELinkRoomWait(Slot& slot, const Target& target, Guest& guest, std::uint64_t now_ms) {
@@ -9629,6 +9681,7 @@ void OnEvent(const coop::net::Event& event) {
 void Configure(PlannerSettings settings, bool verbose, Director::Log log) {
     std::call_once(g_once, [&] {
         g_director = std::make_unique<Director>(std::move(log), verbose, settings.debug_anim);
+        g_director->SetCreateGate(CoopCreateGate::Shared());  // fix-create-oom-crash-0144: one gate with the fairies'
         g_main_director.store(g_director.get(), std::memory_order_relaxed);  // row 430 (ShownPlace)
         g_director->SetPoseCopy(true);
         g_director->SetAsVarsProbe(settings.as_vars_probe);

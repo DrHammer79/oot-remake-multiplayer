@@ -31,6 +31,7 @@
 #include "coop/protocol/messages.hpp"
 #include "coop_as_vars.h"
 #include "coop_char_colours.h"  // row 353: GearPiece (a parked real Player's hidden gear)
+#include "coop_create_gate.h"  // fix-create-oom-crash-0144: the scene's create gate
 #include "coop_native_keep.h"  // row 405: the real Player kept on its player's place
 #include "coop_native_player.h"
 #include "coop_ocarina.h"
@@ -1280,6 +1281,15 @@ public:
         return name.rfind("CoopPuppet_", 0) == 0 || name.rfind("CoopNative_", 0) == 0 || IsLookCopy(name) ||
                name.find("_Blade") != std::string_view::npos;
     }
+    // fix-create-oom-crash-0144: the scene's create gate (coop_create_gate.h: a state-4 drop's back-off for every create,
+    // one heavy create in flight). The game's one is shared by the puppets' and the fairies' Directors
+    // (CoopCreateGate::Shared()); a Director made alone (tests) has its own.
+    void SetCreateGate(std::shared_ptr<CoopCreateGate::Gate> gate) {
+        if (gate) create_gate_ = std::move(gate);
+    }
+    const CoopCreateGate::Gate& CreateGate() const { return *create_gate_; }
+    // A donor's heavy body waits for its player's own heavy body to be live, at most this long after that one was wanted.
+    static constexpr std::uint64_t kDonorAfterOwnMs = 30000;
     // fix-fairy-no-pack-0142: the known reason a pack actor's create is refused (CoopPackDir::PackMissingWhy: no pack
     // where the game reads it), said in place of the guess; "" none known. Any thread.
     void SetRefusedWhy(std::string why) {
@@ -1481,6 +1491,7 @@ private:
         std::string wanted_actor;     // the actor its target asked for, last seen
         std::uint64_t wanted_since_ms = 0;  // since when (Input::settle_ms)
         int refused = 0;                    // creates refused in a row
+        bool donor_wait_said = false;       // fix-create-oom-crash-0144: "waits for its player's own body" said
         std::string anim_name;        // played on it; "" none yet
         CoopOcarina::HandBind ocarina_hand;  // issue 152: Ocarina in hand while it plays
         CoopOcarina::LookLine ocarina_look;  // design-ocarina-songs-heard phase 3: the "ocarina look" line
@@ -1854,6 +1865,7 @@ private:
     // fix-crash-as-custom-param-0144: true = the Player-effect body `target` waits for room in the game's
     // ELinkUserCreate heap (asked again later); false = make it now. Says the heap line before each such create.
     bool ELinkRoomWait(Slot& slot, const Target& target, Guest& guest, std::uint64_t now_ms);
+    bool CreateGateWait(Slot& slot, const Target& target, std::uint64_t now_ms);  // fix-create-oom-crash-0144
     // The same, once a slot's such body is live: what it took, and the need raised to it (CoopELinkHeap::Learn).
     void ELinkTook(Slot& slot, Guest& guest);
     int LivePlayerEffectBodies() const;
@@ -2105,6 +2117,7 @@ private:
     std::vector<Slot> slots_;
     std::uint64_t elink_need_ = 0;        // fix-crash-as-custom-param-0144: one Player user's room (0: kNeedDefault)
     std::uint64_t elink_said_ms_ = 0;     // the last heap line before a create (kELinkLineMs apart)
+    std::shared_ptr<CoopCreateGate::Gate> create_gate_ = std::make_shared<CoopCreateGate::Gate>();  // SetCreateGate
     bool elink_unknown_said_ = false;     // "not readable" said once a run
     std::string NativeOffWords(const Slot& slot, Guest& guest, std::uint32_t state) const;
     CoopLinkSound::Budget sound_budget_;  // every puppet's sound starts together
