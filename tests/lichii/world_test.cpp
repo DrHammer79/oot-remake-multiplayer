@@ -1513,6 +1513,35 @@ TEST_CASE("world: a block pushed next to our Link is sent while it moves, then w
     }
 }
 
+TEST_CASE("world: a block that moves here with no Link of ours at it is not ours to send (build-sync-world-0144 P3)") {
+    // The pusher's game owns a pushed block: 6 m across is inside the 15 m mover reach, but no push of ours.
+    WorldSync w;
+    const proto::Vec3 across{1.0f, 2.0f, 9.0f};
+    Walk(w, 1000 * kMs, {Thing(0x100, 0x50, std::nullopt, kBox)}, across);
+    auto out = Walk(w, 1100 * kMs, {Thing(0x100, 0x50, std::nullopt, kBox, {1.4f, 2.0f, 3.0f})}, across);
+    CHECK(out.send.empty());
+    CHECK(w.MoverOf(0x50) == 0);
+    bool said = false;
+    for (const auto& n : out.notes) said = said || n.find("not a push of ours") != std::string::npos;
+    CHECK(said);
+    // It rests here as it is: still no claim, no place sent, and the line is not said again at once.
+    for (std::uint64_t t = 1200; t < 2500; t += 100) {
+        out = Walk(w, t * kMs, {Thing(0x100, 0x50, std::nullopt, kBox, {1.4f, 2.0f, 3.0f})}, across);
+        CHECK(out.send.empty());
+        CHECK(out.notes.empty());
+    }
+    // Our Link comes to it and pushes it: ours from there (from the place it rests at now, not 40 cm on).
+    out = Walk(w, 2600 * kMs, {Thing(0x100, 0x50, std::nullopt, kBox, {1.6f, 2.0f, 3.0f})},
+               proto::Vec3{1.6f, 2.0f, 4.0f});
+    REQUIRE(Sent<proto::WorldMove>(out).size() == 1);
+    CHECK(Sent<proto::WorldMove>(out)[0].position[0] == doctest::Approx(1.6f));
+    // An Armos statue and a grave are pushed by Link too; a roller and a pot are not this rule's.
+    CHECK(CoopWorld::IsPushedByLink("Obj_AmosStatue_A_01"));
+    CHECK(CoopWorld::IsPushedByLink("Obj_Tombstone_A_01"));
+    CHECK_FALSE(CoopWorld::IsPushedByLink("Obj_DodongoCave_RollingRock_A_01"));
+    CHECK_FALSE(CoopWorld::IsPushedByLink("Obj_Pot_A_01"));
+}
+
 TEST_CASE("world: an object that moves far from our Link is not ours to send") {
     WorldSync w;
     const proto::Vec3 far_link{100.0f, 2.0f, 3.0f};

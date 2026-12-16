@@ -161,6 +161,10 @@ constexpr SharedAnchor kSharedAnchors[] = {
 };
 constexpr float kSharedAnchorM = 0.1f;  // a placed anchor is read back this near its Banc place
 
+bool IsPushedByLink(std::string_view name) {
+    return IsMovable(name) && !IsRoller(name);
+}
+
 bool IsPushBlock(std::string_view name) {
     return IsMovable(name) && (name.find("MovableBox_") != std::string_view::npos ||
                                name.starts_with("Obj_SliderBox_"));
@@ -1634,6 +1638,28 @@ void WorldSync::Move(Object& o, std::uint8_t self, std::uint64_t now_us,
         const bool turned = o.shifter && Turn(o.rest_rotation, o.rotation) > kShiftTurnRad;
         if (!near || !Finite(o.position) || (!shifted && !turned)) {
             return;
+        }
+        if (!o.breakable && IsPushedByLink(o.name)) {
+            // build-sync-world-0144 P3: the pusher's game owns a pushed block. A start of a move with no Link of ours
+            // at it is not a push of ours: the block's own push node sliding it to its grid cell after another
+            // player's push (row 244), or another player's body pushing our copy before their moves came. Not sent
+            // (the others would follow a move nobody made there); it rests here as it is, and the pusher's moves and
+            // rest place still put it where theirs is.
+            const float across = player ? std::hypot((*player)[0] - o.position[0], (*player)[2] - o.position[2])
+                                        : -1.0f;
+            if (!player || across > kPusherM) {
+                if (o.self_moved_noted_us == 0 || now_us - o.self_moved_noted_us >= kSelfMoveNoteUs) {
+                    o.self_moved_noted_us = now_us;
+                    char away[48];
+                    std::snprintf(away, sizeof away, "; our Link %.1f m across", static_cast<double>(across));
+                    out.notes.push_back(Line("world: %016llx %s moved here with no Link of ours at it: not a push of "
+                                             "ours, not sent (the pusher's game owns it)%s",
+                                             o.hash, o.name, player ? away : "; our Link's place not known"));
+                }
+                o.rest = o.position;
+                o.rest_rotation = o.rotation;
+                return;
+            }
         }
         o.ours = true;
         o.moved_us = now_us;
