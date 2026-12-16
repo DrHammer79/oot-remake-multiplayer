@@ -162,6 +162,13 @@ struct SessionConfig {
   // the password joins whatever it plays (the tests that are not about mods).
   bool seed_gate = true;
   std::uint64_t world_wait_us = 30'000'000;
+  // Mods gate (public games: HostService sets it with public_game; design-mods-match-host-0144): a player whose
+  // needed-alike mods (MOD_LIST against the host's, coop/protocol/mod_world.hpp mod_diffs: a mod missing, more,
+  // another version or other files) still differ mods_grace_us after they were first seen to differ is refused with
+  // mods_differ and closed. The grace lets its game match the host by itself (coop_match_host.h: 5 s notice, restart,
+  // join again). Never the host; a split-screen seat goes with its game. Off: players are only told (private games).
+  bool mods_gate = false;
+  std::uint64_t mods_grace_us = 20'000'000;
   std::uint64_t silence_timeout_us = 10'000'000;  // nothing heard from a player
   // fix-net-stall-drop-0143: the same for a player whose game says it is loading (status::loading): a load may hold
   // its game's network thread, so it gets 30 s (the transport's time-out follows: transport_timeout_ms).
@@ -566,6 +573,7 @@ struct Stats {
   std::uint64_t world_refused = 0;     // joiners refused: their randomizer seed is not the host's (wrong_world)
   std::uint64_t world_waited = 0;      // joiners who waited for the host's seed check
   std::uint64_t world_not_ready = 0;   // ... and were refused: it did not come in world_wait_us (world_not_ready)
+  std::uint64_t mods_differ = 0;       // mods gate: players closed, their mods still differing after the grace
   // The Lobby (docs/protocol.md "Lobby"): the host's kicks, bans and mutes.
   std::uint64_t lobby_done = 0;      // LOBBY_ACTIONs carried out
   std::uint64_t lobby_refused = 0;   // LOBBY_ACTION from a player who does not host
@@ -952,6 +960,7 @@ class Session {
     std::string nickname;
     // Its last MOD_LIST, with its number (docs/protocol.md, "Mods").
     std::optional<protocol::ModList> mods;
+    std::uint64_t mods_differ_since = 0;  // mods gate: when its list was first seen to differ from the host's; 0 none
     // Its co-op release (coop_release of its HELLO; "" not known) and its game's HV_READY: the Heroes vs Villains
     // preflight (design-hv-setup-menu-0144; a seat reads its game's).
     std::string release;
@@ -1309,6 +1318,9 @@ class Session {
   protocol::JoinCheck world_check(const protocol::Hello& hello) const;
   protocol::JoinWorld host_world(protocol::WorldMismatch mismatch) const;
   void recheck_world_waits(std::uint64_t now_us);
+  // Mods gate (SessionConfig::mods_gate): each joined player's list against the host's now; one still differing after
+  // the grace is refused with mods_differ and closed. After every MOD_LIST and at each tick.
+  void mods_gate_check(std::uint64_t now_us);
   void on_mod_data(ConnectionId id, Connection& c, protocol::ModData& data, std::uint64_t now_us);
   bool take_mod_data_slot(Connection& c, std::uint64_t now_us);
   void relay_mod_data(ConnectionId id, Connection& c, const std::string& mod_id, const std::string& key);
