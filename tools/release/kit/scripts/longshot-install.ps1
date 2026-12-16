@@ -1159,6 +1159,8 @@ function Enable-SquadalaMods([string]$Exe, [string]$ProfileDir, [string]$Cache, 
 $script:SquadalaPackCodeSha256 = 'e9e93e0b94d6946038455bc3767b149b479958fcfc17e3e381e41657cb691b5a'
 function Get-SquadalaKitCodeHashes([string]$Kit, [string]$Folder) {
     if ($Folder -eq 'coop-puppet') { return @($script:SquadalaPackCodeSha256) }
+    $bundled = Get-SquadalaBundledCodeHashes $Kit $Folder   # (a mod the kit carries whole: its own exefs files)
+    if ($null -ne $bundled) { return $bundled }
     if (-not $Kit -or -not (Get-Command Get-KitCharacterSelectPin -ErrorAction SilentlyContinue)) { return @() }
     $op = Get-KitCharacterSelectPin $Kit
     if (-not $op -or "$($op.folder)" -ne $Folder) { return @() }
@@ -1223,6 +1225,91 @@ function Approve-SquadalaKitModCode([string]$Exe, [string]$ProfileDir, [string]$
         Write-Host "  ${name}: its code patch was not accepted (${code}: ${text}). Accept it in the Mods tab." -ForegroundColor Yellow
     }
     return $done
+}
+
+# build-legacy-glitches-0144 (owner 0.14.4: "a legacy glitches mod made by Layz that i want to add"): the mods the kit
+# carries whole, as their authors made them: <kit>\hookshot\mods\<folder>, each a manifest mod (a mod.toml asking for
+# the permission exefs). Today one: Legacy Glitches by Layz (legacy-glitches: one ExeFS patch, a NOP at main+0x9d6b88).
+# Each start puts the kit's copy into <profile>\mods\<folder> (Install-SquadalaBundledMods) and NEVER switches it on:
+# Longshot enters a manifest folder it has not listed OFF (loader/mod.rs; Get-KitModTomlId), so it waits in the Mods tab
+# until the player switches it on there; the player's switch is never written by the kit. Its code is accepted for the
+# player like the kit's own mods (Approve-SquadalaKitModCode: only while every exefs file is the kit's, by SHA-256), so
+# Longshot builds it in behind a switch whether it is on or off (docs/modding/unsafe.md "Switching without a build"):
+# turning it on or off in the Mods tab then takes only a restart, no build. Its mod.toml says multiplayer = "local": each
+# player's own choice in co-op (it changes only that player's own game code; co-op syncs what it leads to, not how).
+# The folders the kit carries (those with a mod.toml), by name; @() for a kit without any.
+function Get-SquadalaBundledMods([string]$Kit) {
+    if (-not $Kit) { return @() }
+    $root = Join-Path $Kit 'hookshot\mods'
+    return @(Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match '^[A-Za-z0-9][A-Za-z0-9._-]*$' -and (Test-Path -LiteralPath (Join-Path $_.FullName 'mod.toml') -PathType Leaf) } |
+        ForEach-Object { $_.Name } | Sort-Object)
+}
+# The content stamp of a bundled mod's folder: SHA-256 (lower case) over "<file under it, '/'>:<its SHA-256>" lines in
+# ordinal order, the kit's stamp file left out. '' for a folder that is not there.
+$script:SquadalaBundledStampName = 'coop-bundled.txt'
+function Get-SquadalaBundledStamp([string]$Dir) {
+    if (-not (Test-Path -LiteralPath $Dir -PathType Container)) { return '' }
+    $root = ([System.IO.Path]::GetFullPath($Dir)).TrimEnd('\') + '\'
+    $rows = [System.Collections.Generic.List[string]]::new()
+    foreach ($f in @(Get-ChildItem -LiteralPath $Dir -File -Recurse -Force -ErrorAction SilentlyContinue)) {
+        if ($f.Name -eq $script:SquadalaBundledStampName -and ($f.DirectoryName.TrimEnd('\') + '\') -eq $root) { continue }
+        $rows.Add("$($f.FullName.Substring($root.Length) -replace '\\', '/'):$("$((Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash)".ToLowerInvariant())")
+    }
+    $a = $rows.ToArray()
+    [System.Array]::Sort($a, [System.StringComparer]::Ordinal)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try { $h = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes(($a -join "`n") + "`n")) } finally { $sha.Dispose() }
+    return (-join ($h | ForEach-Object { $_.ToString('x2') }))
+}
+# The SHA-256s of the kit's own exefs files for $Folder when it is a mod the kit carries, else $null (not one of them).
+function Get-SquadalaBundledCodeHashes([string]$Kit, [string]$Folder) {
+    if (-not $Folder -or @(Get-SquadalaBundledMods $Kit) -notcontains $Folder) { return $null }
+    $ex = Join-Path $Kit "hookshot\mods\$Folder\exefs"
+    return @(Get-ChildItem -LiteralPath $ex -File -Recurse -Force -ErrorAction SilentlyContinue |
+        ForEach-Object { "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash)".ToLowerInvariant() })
+}
+# Puts each mod the kit carries into <profile>\mods\<folder>, stamped (coop-bundled.txt: the kit copy's content stamp).
+# A folder there without the stamp is the player's own copy: left as it is. One whose stamp is the kit's now: nothing
+# (a file the player changed in it stays, and its code is then not accepted by the kit). Else (none yet, or an older
+# kit's): made in mods\_<folder>.new (Longshot skips a folder starting with '_') and swapped in. profile.json is never
+# written: a new folder is entered off by Longshot, a folder it lists keeps the player's switch. Never stops the start.
+# Returns the folders that hold the kit's copy now (Approve-SquadalaKitModCode's for them).
+function Install-SquadalaBundledMods([string]$Kit, [string]$ProfileDir) {
+    $out = @()
+    foreach ($f in @(Get-SquadalaBundledMods $Kit)) {
+        $src = Join-Path $Kit "hookshot\mods\$f"
+        $dst = Join-Path $ProfileDir "mods\$f"
+        $stampFile = Join-Path $dst $script:SquadalaBundledStampName
+        try {
+            $want = Get-SquadalaBundledStamp $src
+            if (Test-Path -LiteralPath $dst) {
+                if (-not (Test-Path -LiteralPath $stampFile -PathType Leaf)) { continue }   # (the player's own copy)
+                if ((Read-KitFirstLine $stampFile) -eq $want) { $out += $f; continue }
+            }
+            $new = Join-Path $ProfileDir "mods\_$f.new"
+            if (Test-Path -LiteralPath $new) { Remove-Item -LiteralPath $new -Recurse -Force }
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $new) | Out-Null
+            Copy-Item -LiteralPath $src -Destination $new -Recurse -Force
+            [System.IO.File]::WriteAllText((Join-Path $new $script:SquadalaBundledStampName), "$want`n")
+            $had = Test-Path -LiteralPath $dst
+            if ($had) { Remove-Item -LiteralPath $dst -Recurse -Force }
+            Move-Item -LiteralPath $new -Destination $dst
+            $name = Get-SquadalaBundledName $dst $f
+            Write-Host "  ${name}: $(if ($had) { 'updated' } else { 'added' }) in the Mods tab (off until you switch it on there)" -ForegroundColor Green
+            $out += $f
+        } catch {
+            Write-Host "  ${f}: the kit's copy could not be put into the profile ($($_.Exception.Message)); the next start tries again." -ForegroundColor Yellow
+        }
+    }
+    return $out
+}
+# A mod folder's mod.toml name (its first name = "..." line), else $Fallback.
+function Get-SquadalaBundledName([string]$Dir, [string]$Fallback) {
+    foreach ($l in @(Get-Content -LiteralPath (Join-Path $Dir 'mod.toml') -ErrorAction SilentlyContinue)) {
+        if ($l -match '^\s*name\s*=\s*"([^"]+)"') { return $Matches[1] }
+    }
+    return $Fallback
 }
 
 # Character Select on Longshot 4 (design-v4-kit-mods P4): the 0.13 start's own step (kit-paths.ps1
@@ -1769,8 +1856,10 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     # (your own tunic files in the pack in place now, before the build and the game read its files)
     [void](Set-SquadalaSelfTunic $profileDir)
     [void](Enable-SquadalaMods $exe $profileDir $cache $kitMods $modsFailed)
+    # (build-legacy-glitches-0144: the mods the kit carries whole put in, never switched on; their code accepted below)
+    $bundledMods = @(Install-SquadalaBundledMods $Kit $profileDir)
     # (fix-native-tabs-cs: the code patches of the kit's own mods accepted before the build reads the trust)
-    [void](Approve-SquadalaKitModCode $exe $profileDir $cache $kitMods $Kit)
+    [void](Approve-SquadalaKitModCode $exe $profileDir $cache (@($kitMods) + $bundledMods) $Kit)
     # (design-v4-dlss P2: an upscaler the player's own Longshot builds with is asked once; a yes goes on THIS build as
     # the builder's own --upscaler <whole list> --accept-licenses <vendor>, which writes it into the profile)
     # (not on -Restart, the game's menu restart: its console may take no answer while the game is closed, so a question
@@ -1805,7 +1894,7 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     & $timeLine $(if ($more) { 'mods list (a mod switched on: build 2)' } else { 'mods list (unchanged: no build 2)' }) $t0
     if ($more) {
         Write-Host '  Putting the co-op pack into the game: Longshot builds once more (seconds to a few minutes; its window shows the progress).'
-        [void](Approve-SquadalaKitModCode $exe $profileDir $cache $kitMods $Kit)   # (a mod switched in after the first build: its code too)
+        [void](Approve-SquadalaKitModCode $exe $profileDir $cache (@($kitMods) + $bundledMods) $Kit)   # (a mod switched in after the first build: its code too)
         $t0 = [DateTime]::UtcNow
         $code = Invoke-SquadalaBuilder $exe @('build', '--profile', $profileDir, '--game', $game, '--output', 'user') $cache 'Building with the co-op pack'
         & $timeLine 'build 2' $t0

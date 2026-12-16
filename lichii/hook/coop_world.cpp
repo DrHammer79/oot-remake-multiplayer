@@ -161,6 +161,10 @@ constexpr SharedAnchor kSharedAnchors[] = {
 };
 constexpr float kSharedAnchorM = 0.1f;  // a placed anchor is read back this near its Banc place
 
+bool IsPushedByLink(std::string_view name) {
+    return IsMovable(name) && !IsRoller(name);
+}
+
 bool IsPushBlock(std::string_view name) {
     return IsMovable(name) && (name.find("MovableBox_") != std::string_view::npos ||
                                name.starts_with("Obj_SliderBox_"));
@@ -798,6 +802,9 @@ void WorldSync::Drain(std::uint64_t now_us) {
             }
             r.player = v->player_number;
             r.got_us = now_us;
+            if (r.samples.empty()) {
+                r.seed = true;  // fix-box-sync-0144: a new run of moves starts from where our copy stands (Move)
+            }
             if (r.samples.empty() || v->time_us > r.samples.back().time_us) {
                 r.samples.push_back({v->time_us, v->position, v->rotation});
                 if (r.samples.size() > kKeepSamples) {
@@ -1434,7 +1441,11 @@ void WorldSync::Poses(std::uint64_t now_us, std::vector<CoopObjects::PoseWrite>&
             w.still = true;  // row 385: placed from another game's moves each frame (carried, thrown, pushed)
             // Row 414: its mover may hold it (a pot or rock carried): its real Player's Lifter holds our copy while
             // that player's sample shows the carry (object_hold::Wanted), else it follows these places.
-            w.held_by = r->second.player;
+            // fix-box-sync-0144 (owner 12-14, push blocks janky): a push block (pushed or pulled, never lifted), a shifter
+            // or a roller is never in its mover's hands. Named as its holder, the pusher's real Player here tried to lift
+            // the block ('P3's Lifter takes object' 4 times, carry arms over its 'Push') while it was placed each frame.
+            const bool liftable = !IsPushBlock(o.name) && !o.shifter && !o.roller;
+            w.held_by = liftable ? r->second.player : 0;
             out.push_back(w);
         }
     }
@@ -1485,6 +1496,19 @@ void WorldSync::Move(Object& o, std::uint8_t self, std::uint64_t now_us,
                       (remote || (r->place && o.place_seen != r->place_serial)) && KeepsForTrigger(o, "move", out);
     if (kept) {
         remote = false;
+    }
+    if (!kept && !o.ours && remote && r->seed) {
+        // fix-box-sync-0144 (owner 12-14, boxes janky): a new run of moves (a push step after a rest, another player
+        // taking over, a lift) starts kBlockStartM / kLooseStartM away from where the mover's copy rested: its game
+        // only claims it that far out. PoseAt held our copy at the first move until the show delay reached it, so it
+        // jumped those 5-15 cm at each start. The run now starts at our copy's own place one send period earlier.
+        r->seed = false;
+        const Sample first = r->samples.front();
+        if (Finite(o.position) && Distance(o.position, first.position) <= kSeedNearM &&
+            first.time_us > kMoveEveryUs) {
+            r->samples.push_front({first.time_us - kMoveEveryUs, o.position,
+                                   o.rotation ? UnitQuat(o.rotation) : first.rotation});
+        }
     }
     if (!kept && !o.ours && r != nullptr && r->place && o.place_seen != r->place_serial) {
         o.place_seen = r->place_serial;
@@ -1614,6 +1638,28 @@ void WorldSync::Move(Object& o, std::uint8_t self, std::uint64_t now_us,
         const bool turned = o.shifter && Turn(o.rest_rotation, o.rotation) > kShiftTurnRad;
         if (!near || !Finite(o.position) || (!shifted && !turned)) {
             return;
+        }
+        if (!o.breakable && IsPushedByLink(o.name)) {
+            // build-sync-world-0144 P3: the pusher's game owns a pushed block. A start of a move with no Link of ours
+            // at it is not a push of ours: the block's own push node sliding it to its grid cell after another
+            // player's push (row 244), or another player's body pushing our copy before their moves came. Not sent
+            // (the others would follow a move nobody made there); it rests here as it is, and the pusher's moves and
+            // rest place still put it where theirs is.
+            const float across = player ? std::hypot((*player)[0] - o.position[0], (*player)[2] - o.position[2])
+                                        : -1.0f;
+            if (!player || across > kPusherM) {
+                if (o.self_moved_noted_us == 0 || now_us - o.self_moved_noted_us >= kSelfMoveNoteUs) {
+                    o.self_moved_noted_us = now_us;
+                    char away[48];
+                    std::snprintf(away, sizeof away, "; our Link %.1f m across", static_cast<double>(across));
+                    out.notes.push_back(Line("world: %016llx %s moved here with no Link of ours at it: not a push of "
+                                             "ours, not sent (the pusher's game owns it)%s",
+                                             o.hash, o.name, player ? away : "; our Link's place not known"));
+                }
+                o.rest = o.position;
+                o.rest_rotation = o.rotation;
+                return;
+            }
         }
         o.ours = true;
         o.moved_us = now_us;

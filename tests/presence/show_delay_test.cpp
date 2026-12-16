@@ -298,8 +298,15 @@ TEST_CASE("show delay: Presence takes the gap of the bone the budget sends least
       pose.player_number = 2;
       pose.time = {now - 100'000, static_cast<std::uint32_t>(k + 1)};
       pose.skeleton = 7;
-      pose.bones.push_back(proto::PoseBone{1});
-      if (k % every == 0) pose.bones.push_back(proto::PoseBone{2});
+      // A rotation that swings 0.28 rad between one send and the next (packed: w left out, x 0 or 0.14).
+      const auto bone = [](std::uint16_t n, bool out) {
+        proto::PoseBone b;
+        b.bone = n;
+        b.rotation = (3u << 30) | ((out ? 611u : 511u) << 20) | (511u << 10) | 511u;
+        return b;
+      };
+      pose.bones.push_back(bone(1, k % 2 == 0));
+      if (k % every == 0) pose.bones.push_back(bone(2, k / every % 2 == 0));
       p.seen_pose(2, pose, now);
       p.shown(2, now);
     }

@@ -48,6 +48,10 @@ Playing as the enemies you beat ([enemy-forms.md](enemy-forms.md)) is **experime
 
 Known issues with enemy forms on: see the **Enemy forms are experimental** entry under "Known issues" below.
 
+## New in 0.14.4
+
+- **Legacy Glitches by Layz** comes with the kit (build-legacy-glitches-0144): Native HSS, hookshot storage as in the older game (one instruction of the game's code made a no-op). It is **off**: in Squadala's **Mods** tab switch **Legacy Glitches** on and restart the game (no build: Longshot builds it in behind its switch). Each player's own choice in co-op. Its game behaviour is not fully tested yet ([mods.md](mods.md#legacy-glitches)).
+
 ## New in 0.14.2
 
 In 0.14.2 (protocol 25: it plays with 0.14.1): a small fix for Randomizer co-op. Your saves and Randomizer seeds stay: no seed has to be rebuilt. The fixes below were checked in the code and unit tests, **not yet seen in a game**; if something is still wrong, send `/bugreport` from both PCs.
@@ -321,6 +325,7 @@ In 0.11.8. Watched working in a two-game run (marked *seen*): the Gold Skulltula
 
 ## Not yet checked in a game, or only partly
 
+- **PvP shield block, the game's own reaction (next release, after 0.14.2)**: a slash on a raised shield pushes the blocking player back with the game's guard animation and clang, and the attacker's sword bounces off as on a Stalfos' shield; from behind the hit lands as before. Built from the game's own guard words, not yet seen in a game.
 - **Difficulty (new in 0.14.1)**: Easy, Normal, Hard and Custom scale with the number of players unless the host turns **Scale with players** off, so Hard with many players reaches the highest values. On Normal, enemy damage on Link grows to 105% for 2 players, 110% for 3, never above 125% (enemy life up to 300%; boss damage the same as other enemies'). Boss life with scaling grows to 160% for 2 players, 220% for 3, 270% for 4, up to 800%, and a boss fight is counted for the players in the boss room at the boss's first hit (mini-bosses outside a boss room count everyone in the session). The Difficulty page's **In force** rows and the **Custom values** page have not been seen in a game. Each player can set their own **Damage taken** (Settings > Game, 50 to 150%).
 - **Moved here from Known issues (fixed in the code since 0.11.4 to 0.11.9, never seen working in a game; tell us if one still happens)**: a crash on loading after a quit to the title ([#340](https://github.com/daurosk/oot-remake-multiplayer/issues/340)); the title's Continue showing right after a new save (tracker row 124); masks, the sword's blade (5 or more players, the Giant's Knife) and the ocarina's turn on another player's Link ([#91](https://github.com/daurosk/oot-remake-multiplayer/issues/91); in 0.13.0 the other player is the game's own Link, so these are only worth a look again); an invisible Lizalfos in Dodongo's Cavern ([#238](https://github.com/daurosk/oot-remake-multiplayer/issues/238)); a boss stuck in one move (King Dodongo rolling, tracker row 149; King Dodongo's roll was fixed again for 0.13.0); the Deku Tree's moving floor ([#196](https://github.com/daurosk/oot-remake-multiplayer/issues/196)); a click in the server window freezing the game world ([#239](https://github.com/daurosk/oot-remake-multiplayer/issues/239)); the hit spark and landing sound of another player's seed, arrow or Deku Nut ([#166](https://github.com/daurosk/oot-remake-multiplayer/issues/166)).
 

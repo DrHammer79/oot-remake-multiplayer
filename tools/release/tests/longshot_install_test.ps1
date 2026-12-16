@@ -759,6 +759,65 @@ public static class FakeLongshot {
     $cl = @((Read-Text $calls) -split "`n" | Where-Object { $_ } | ForEach-Object { ((($_ -replace '^\d+:', '') -split '\|') | Where-Object { $_ -in 'installed', 'allow', 'build', 'play' }) -join '' })
     Check ($r.Code -eq '0' -and (($cl | Where-Object { $_ }) -join ',') -eq 'installed,allow,build,play') "code (g): the start accepts before its build [$($cl -join ',')]"
     Remove-Item -LiteralPath $csKit -Recurse -Force -ErrorAction SilentlyContinue
+    # (h) build-legacy-glitches-0144 (owner 0.14.4): the mods the kit carries whole (hookshot\mods\<folder>; Legacy Glitches
+    # by Layz, one ExeFS patch). Put into the profile stamped, never switched on (a manifest row: Longshot enters it off),
+    # its code accepted only while it is the kit's, so Longshot builds it in behind its switch (on/off: a restart).
+    $repoMods = Join-Path $PSScriptRoot '..\kit\hookshot\mods'
+    $lg = Join-Path $repoMods 'legacy-glitches'
+    $toml = Read-Text (Join-Path $lg 'mod.toml')
+    Check ($toml -match '(?m)^id = "layz/legacy-glitches"\r?$' -and $toml -match '(?m)^name = "Legacy Glitches"\r?$' -and $toml -match '(?m)^author = "Layz"\r?$' -and $toml -match '(?m)^version = "1\.0\.0"\r?$' -and $toml -match '(?m)^permissions = \["exefs"\]\r?$' -and $toml -match '(?m)^multiplayer = "local"\r?$') 'legacy (h): mod.toml: Legacy Glitches by Layz 1.0.0, exefs, each player''s choice'
+    $lgJson = Read-Text (Join-Path $lg 'mod.json') | ConvertFrom-Json
+    Check ($lgJson.id -eq 'legacy-glitches' -and $lgJson.name -eq 'Legacy Glitches' -and $lgJson.author -eq 'Layz' -and $lgJson.version -eq '1.0.0' -and $lgJson.coop -eq 'own' -and $null -eq $lgJson.code) 'legacy (h): mod.json: co-op compares it as each player''s own (coop: own), no co-op code'
+    $lgPch = Join-Path $lg 'code\legacy_native_hss.pchtxt'   # (the repo's place for it: no exefs folder in the repo; make_kit_hookshot.ps1 puts it in exefs)
+    Check ((Get-FileHash -LiteralPath $lgPch -Algorithm SHA256).Hash.ToLowerInvariant() -eq '33fded835f4ff0f442dfa2005914950abab65ae95bd0614a1154c07b72973a06') 'legacy (h): its patch is Layz''s file byte for byte'
+    $pch = Get-KitPchtxt $lgPch
+    Check ($pch.Build -eq $KitMainBuild -and @($pch.Ranges).Count -eq 1 -and $pch.Ranges[0][0] -eq 0x9d6c88 -and $pch.Ranges[0][1] -eq 0x9d6c8c) 'legacy (h): for the kit''s main, writes main+0x9d6b88 only (4 bytes; file +0x100)'
+    $hKit = Join-Path $root 'h-kit'
+    New-Item -ItemType Directory -Force -Path (Join-Path $hKit 'hookshot') | Out-Null
+    Copy-Item -LiteralPath $repoMods -Destination (Join-Path $hKit 'hookshot\mods') -Recurse -Force
+    Rename-Item -LiteralPath (Join-Path $hKit 'hookshot\mods\legacy-glitches\code') -NewName 'exefs'   # (as make_kit_hookshot.ps1 does)
+    $mkText = Read-Text (Join-Path $PSScriptRoot '..\make_kit_hookshot.ps1')
+    Check ($mkText -match 'Rename-Item -LiteralPath \$code -NewName ''exefs''') 'legacy (h): the kit maker puts the repo''s code folder in as exefs'
+    Check ((@(Get-SquadalaBundledMods $hKit) -join ',') -eq 'legacy-glitches' -and @(Get-SquadalaBundledMods (Join-Path $root 'no-such-kit')).Count -eq 0) 'legacy (h): the kit''s bundled mods listed (none without)'
+    Set-P1Profile ''
+    $pjBefore = Read-Text (Join-Path $p4 'profile.json')
+    $lgP = Join-Path $p4 'mods\legacy-glitches'
+    Remove-Item -LiteralPath $lgP -Recurse -Force -ErrorAction SilentlyContinue
+    $said = @(Install-SquadalaBundledMods $hKit $p4 6>&1)
+    $saidT = ($said | ForEach-Object { "$_" }) -join "`n"
+    Check ("$($said[-1])" -eq 'legacy-glitches' -and (Test-Path -LiteralPath (Join-Path $lgP 'exefs\legacy_native_hss.pchtxt')) -and (Read-KitFirstLine (Join-Path $lgP 'coop-bundled.txt')) -eq (Get-SquadalaBundledStamp (Join-Path $hKit 'hookshot\mods\legacy-glitches')) -and $saidT -match 'Legacy Glitches: added in the Mods tab \(off until you switch it on there\)') "legacy (h): put into the profile, stamped, said [$saidT]"
+    Check ((Read-Text (Join-Path $p4 'profile.json')) -ceq $pjBefore -and (Get-KitModTomlId (Join-Path $p4 'mods') 'legacy-glitches') -eq 'layz/legacy-glitches' -and $null -eq (Get-SquadalaModEntry $p4 'legacy-glitches') -and -not (Test-Path -LiteralPath (Join-Path $p4 'mods\_legacy-glitches.new'))) 'legacy (h): left OFF: profile.json untouched, a manifest row (Longshot enters it off), no work folder left'
+    $liText = Read-Text (Join-Path $scripts 'longshot-install.ps1')
+    Check (-not ($liText -match '(?m)^\s*\[void\]\(Enable-SquadalaMods [^\r\n]*bundled') -and @([regex]::Matches($liText, 'Approve-SquadalaKitModCode \$exe \$profileDir \$cache \(@\(\$kitMods\) \+ \$bundledMods\)')).Count -eq 2) 'legacy (h): the start never switches a bundled mod on, and accepts its code at both builds'
+    $stampT = (Get-Item -LiteralPath (Join-Path $lgP 'coop-bundled.txt')).LastWriteTimeUtc
+    $said = @(Install-SquadalaBundledMods $hKit $p4 6>&1)
+    Check ($said.Count -eq 1 -and "$($said[0])" -eq 'legacy-glitches' -and (Get-Item -LiteralPath (Join-Path $lgP 'coop-bundled.txt')).LastWriteTimeUtc -eq $stampT) 'legacy (h): the same kit again: nothing written, nothing said'
+    $kh = @(Get-SquadalaKitCodeHashes $hKit 'legacy-glitches')
+    Check ($kh.Count -eq 1 -and $kh[0] -eq '33fded835f4ff0f442dfa2005914950abab65ae95bd0614a1154c07b72973a06' -and @(Get-SquadalaForeignCode $lgP $kh).Count -eq 0 -and $null -eq (Get-SquadalaBundledCodeHashes $hKit 'coop-puppet')) 'legacy (h): the installed copy''s code is the kit''s own'
+    $lgRows = '[{"id": "layz/legacy-glitches", "kind": "manifest", "enabled": false, "trust": {"accepted": false, "asks": true}, "sha256": "ef56"}]'
+    $env:FAKE_INSTALLED = $lgRows
+    Remove-Item -LiteralPath $calls -Force -ErrorAction SilentlyContinue
+    $said = @(Approve-SquadalaKitModCode $exeP $p4 'c' @('legacy-glitches') $hKit 6>&1)
+    $cl = @((Read-Text $calls) -split "`n" | Where-Object { $_ })
+    Check ("$($said[-1])" -eq '1' -and $cl.Count -eq 2 -and $cl[1] -eq "10:mod|--profile|$p4|--output|json|allow|layz/legacy-glitches|--yes|--sha256|ef56" -and $null -eq (Get-SquadalaModEntry $p4 'legacy-glitches')) "legacy (h): its code accepted while it stays off (built in behind its switch) [$($cl -join ' / ')]"
+    # (the player changes the installed patch: kept, and the kit no longer accepts that code)
+    Add-Content -LiteralPath (Join-Path $lgP 'exefs\legacy_native_hss.pchtxt') -Value '// mine'
+    $said = @(Install-SquadalaBundledMods $hKit $p4 6>&1)
+    Remove-Item -LiteralPath $calls -Force -ErrorAction SilentlyContinue
+    $saidA = @(Approve-SquadalaKitModCode $exeP $p4 'c' @('legacy-glitches') $hKit 6>&1)
+    Check ($said.Count -eq 1 -and (Read-Text (Join-Path $lgP 'exefs\legacy_native_hss.pchtxt')) -match '// mine' -and "$($saidA[-1])" -eq '0' -and -not ((Read-Text $calls) -match '\|allow\|') -and ((($saidA | ForEach-Object { "$_" }) -join "`n") -match 'did not put there \(legacy_native_hss\.pchtxt\)')) 'legacy (h): a patch the player changed: kept, not accepted by the kit, said'
+    # (a newer kit's copy: put in again over the old stamped one)
+    Add-Content -LiteralPath (Join-Path $hKit 'hookshot\mods\legacy-glitches\README.txt') -Value 'v2'
+    $said = @(Install-SquadalaBundledMods $hKit $p4 6>&1)
+    Check ("$($said[-1])" -eq 'legacy-glitches' -and ((($said | ForEach-Object { "$_" }) -join "`n") -match 'Legacy Glitches: updated') -and @(Get-SquadalaForeignCode $lgP $kh).Count -eq 0 -and (Read-Text (Join-Path $lgP 'README.txt')) -match 'v2') 'legacy (h): a newer kit''s copy replaces the old one'
+    # (a copy put in by hand, no stamp: the player's own, left alone and not accepted by the kit)
+    Remove-Item -LiteralPath $lgP -Recurse -Force
+    Write-File (Join-Path $lgP 'mod.toml') 'id = "me/mine"'
+    $said = @(Install-SquadalaBundledMods $hKit $p4 6>&1)
+    Check ($said.Count -eq 0 -and (Read-Text (Join-Path $lgP 'mod.toml')) -eq 'id = "me/mine"') 'legacy (h): a copy of the player''s own (no stamp): left alone'
+    $env:FAKE_INSTALLED = ''
+    Remove-Item -LiteralPath $lgP -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $calls -Force -ErrorAction SilentlyContinue
     # --- 17. design-v4-kit-mods P3: the randomizer on Longshot 4 (OOTRR into <home>\tools\ootrr, seeds in profile\mods) ---
     # (a stand-in ootrr.exe, compiled here: 'shuffle 1 1' ends with 0 as OOTRR's does; zipped as a release with its SHA-256)
     $oSrc = Join-Path $root 'fake-ootrr'
@@ -1029,6 +1088,9 @@ if done:
     print(f"voices: {done} of 3 kept from the start that was stopped")
 print(f"voices: {done} of 3 done (0 min, about 9 min left)")
 open(part, "w").write(str(done + 1))
+if os.environ.get("FAKE_PACK_FATAL"):
+    sys.stderr.write('Fatal Python error: Aborted\n\nCurrent thread 0x00001234 (most recent call first):\n  File "C:\\k\\tools\\puppet_pack\\bfres.py", line 120 in read\n  File "C:\\k\\build.py", line 9 in <module>\n')
+    sys.stderr.flush()
 time.sleep(int(os.environ.get("FAKE_PACK_SLEEP", "0")))
 os.makedirs(mod, exist_ok=True)
 json.dump({"made": done + 1}, open(os.path.join(mod, "coop_puppet.json"), "w"))
@@ -1071,6 +1133,21 @@ $m = Start-SquadalaPackMake $Kit $Sq $Prof $Game -Force
         $env:FAKE_PACK_SLEEP = '0'; $env:FAKE_PACK_EXIT = '3'
         $out = @(& { $mm = Start-SquadalaPackMake $pkit $sqh $prof $game -Force; $script:i6ok = Wait-SquadalaPackMake $mm } 6>&1 | ForEach-Object { "$_" })
         Check (-not $script:i6ok -and (Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -eq '{"made": 2}' -and -not (Test-Path -LiteralPath $pp.New) -and ($out -match 'could not be made \(code 3')) "i6 failed make: the pack before stays, the half one gone [$($out -join ' / ')]"
+        # 2b. fix-pack-make-crash-0144: a make that crashed (0xC0000409, row 1289): named as a crash in the window and the why
+        # line, with the Python's fatal line and newest frame (-X faulthandler); its own last lines kept for the problem
+        # report. (the fake's voice count put back: the cases below count its runs)
+        $partFile = Join-Path $pp.VoiceCache '.partial-test\done.txt'
+        $partWas = Read-Text $partFile
+        $env:FAKE_PACK_EXIT = '-1073740791'; $env:FAKE_PACK_FATAL = '1'
+        $failFile = Get-SquadalaPackFailFile $pkit
+        Remove-Item -LiteralPath $failFile -Force -ErrorAction SilentlyContinue
+        $out = @(& { $mm = Start-SquadalaPackMake $pkit $sqh $prof $game -Force; $script:i6ok = Wait-SquadalaPackMake $mm } 6>&1 | ForEach-Object { "$_" })
+        $why = $script:SquadalaPackWhy
+        Remove-Item -LiteralPath 'Env:FAKE_PACK_FATAL' -ErrorAction SilentlyContinue
+        [System.IO.File]::WriteAllText($partFile, $partWas)
+        Check (-not $script:i6ok -and ($out -match 'could not be made \(it crashed: 0xC0000409, fail-fast') -and $why -like 'the make failed: it crashed (0xC0000409, fail-fast*; it said: Fatal Python error: Aborted @ bfres.py:120 in read') "i6 crashed make: named a crash, with the fatal line and its newest frame [$why]"
+        Check ((Read-Text $failFile) -match '(?s)^why: the make failed: it crashed \(0xC0000409.*make\.err \(last \d+ lines\):.*Fatal Python error: Aborted.*bfres\.py", line 120.*make\.out \(last \d+ lines\):.*voices:') 'i6 crashed make: its own last lines kept in logs\pack-make-failed.txt (why, make.err, make.out)'
+        Check ((Get-SquadalaPackCrashWords 3) -eq '' -and (Get-SquadalaPackCrashWords 1) -eq '' -and (Get-SquadalaPackCrashWords -1073741819) -like '0xC0000005, access violation*' -and (Get-SquadalaPackCrashWords 3221225725) -like '0xC00000FD, stack overflow*') 'crash words: a tool''s own exit is no crash; NTSTATUS codes named (Int32 or UInt32)'
         # 3. Made while a game runs (another window's, it holds the pack's files): the new pack waits whole, the next start
         # puts it in.
         $env:FAKE_PACK_EXIT = '0'

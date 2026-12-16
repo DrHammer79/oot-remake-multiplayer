@@ -23,10 +23,10 @@ namespace {
 constexpr std::uint64_t kFrame = 16'667;
 const Vec3 kLink{0.0f, 0.0f, 0.0f};
 
-// A young (child) player's copy unless said otherwise: only those are ever lifted.
+// A player's copy whose age is known (child or adult: either is lifted) unless said otherwise.
 // `left`: the director left it to the game (LiftYield; round 6: only such a copy is asked for).
-CopyView Copy(std::uint8_t number, Vec3 drawn, std::optional<Vec3> game, bool young = true, bool left = true) {
-    return CopyView{number, drawn, game, young, left, std::nullopt};
+CopyView Copy(std::uint8_t number, Vec3 drawn, std::optional<Vec3> game, bool aged = true, bool left = true) {
+    return CopyView{number, drawn, game, aged, left, std::nullopt};
 }
 
 // A copy the game lifted onto our Link's hands: drawn on the floor beside us, raised 0.9 m by the game.
@@ -45,7 +45,7 @@ Local Here(std::uint8_t self = 2) {
     Local l;
     l.self = self;
     l.our_link = Vec3{10.0f, 0.0f, 10.0f};
-    l.young = true;
+    l.aged = true;
     return l;
 }
 
@@ -244,7 +244,7 @@ TEST_CASE("lift player: a game that cannot hold our Link refuses at once (row 43
         Victim v;  // the grown-up rule still answers first
         Local l = Here();
         l.can_hold = false;
-        l.young = false;
+        l.aged = false;
         CHECK(v.Ask(ask, l, close_by, 0).refusal == proto::LiftRefusal::not_young);
     }
     {
@@ -267,6 +267,10 @@ TEST_CASE("lift player: the yes is per carrier: no real Player of it, its Lifter
     CHECK(CanHold(true, CarrierHere::ready, false, std::nullopt, false) == HoldBlock::none);  // not read: no check
     CHECK(CanHold(false, CarrierHere::ready, false, true, false) == HoldBlock::native_off);   // row 438
     CHECK(CanHold(true, CarrierHere::none, false, true, false) == HoldBlock::no_carrier);
+    // fix-carry-refused-custom-models-0144: the carrier's real Player failed here: said, not 'no real Player'
+    CHECK(CanHold(true, CarrierHere::none, false, true, false, true) == HoldBlock::carrier_failed);
+    CHECK(CanHold(true, CarrierHere::ready, false, true, false, true) == HoldBlock::none);  // back again: it holds
+    CHECK(std::string(CoopLiftPlayer::HoldBlockText(HoldBlock::carrier_failed)).find("failed") != std::string::npos);
     CHECK(CanHold(true, CarrierHere::none, true, true, false) == HoldBlock::bodies_held);    // velvet
     CHECK(CanHold(true, CarrierHere::no_lifter, false, true, false) == HoldBlock::carrier_no_lifter);
     CHECK(CanHold(true, CarrierHere::ready, false, false, false) == HoldBlock::no_liftable);  // husky
@@ -471,25 +475,50 @@ TEST_CASE("lift player: input off holds only while the lift's frame renews it") 
     CHECK(InputOffFresh(2'000'000, 1'000'000));  // a stamp from a later read: still fresh
 }
 
-// Owner rule (2026-11-19): only a YOUNG Link is lifted, carried as Ruto; any lifter age.
+// Owner rule (2026-12-14, build-carry-any-age-0144; young-only before): every age lifts every age, carried as Ruto.
+// Only a copy whose player's age is not known yet is never asked for.
 
-TEST_CASE("lift player: an adult's copy (or one whose age is not known) is never asked for, and logs nothing") {
+TEST_CASE("lift player: a copy whose age is not known is never asked for, and logs nothing") {
     Lifter lifter = Lifting();
     std::uint64_t now = 0;
     for (int i = 0; i < 10; ++i) {
-        const CopyView adult = Copy(2, {0.5f, 0.0f, 0.0f}, Vec3{0.3f, 0.9f, 0.0f}, false);
-        const auto out = lifter.Frame(kLink, {adult}, now += kFrame);
+        const CopyView unknown = Copy(2, {0.5f, 0.0f, 0.0f}, Vec3{0.3f, 0.9f, 0.0f}, false);
+        const auto out = lifter.Frame(kLink, {unknown}, now += kFrame);
         CHECK_FALSE(out.ask);
         CHECK_FALSE(out.place);
         CHECK(out.rose_alone == 0);  // no probe line either: nothing happens at all
     }
     CHECK(lifter.Held() == 0);
-    // Not our own lift either: still no line for an adult.
+    // Not our own lift either: still no line for an age not known.
     Lifter idle;
     CHECK(idle.Frame(kLink, {Copy(2, {0.5f, 0, 0}, Vec3{0.3f, 0.9f, 0.0f}, false)}, kFrame).rose_alone == 0);
-    // The same player young again (the age is re-read every frame): asked as usual.
+    // The same player's age known again (re-read every frame): asked as usual.
     lifter.Frame(kLink, {Lifted()}, now += kFrame);
     CHECK(lifter.Frame(kLink, {Lifted()}, now += kFrame).ask);
+}
+
+TEST_CASE("lift player: every age pair lifts (owner 2026-12-14): the rules hold no age kind, only whether it is known") {
+    // LiftableCopy: the pack's young and adult puppet copies are both left to the game's lift; their no-lift twins
+    // and the real Player stand-ins never.
+    CHECK(LiftableCopy("CoopPuppet_Child_Red"));
+    CHECK(LiftableCopy("CoopPuppet_Adult_Red"));
+    CHECK(LiftableCopy("CoopPuppet_Adult_Pvp"));
+    CHECK_FALSE(LiftableCopy("CoopPuppet_Adult_Red_NoLift"));
+    CHECK_FALSE(LiftableCopy("CoopPuppet_Child_NoLift_Pvp"));
+    CHECK_FALSE(LiftableCopy("CoopNative_Adult"));
+    CHECK_FALSE(LiftableCopy("Player_Adult"));
+    // An adult player's copy (its age known) is asked for exactly as a young one's.
+    Lifter lifter = Lifting();
+    std::uint64_t now = 0;
+    const CopyView adult = Copy(2, {0.5f, 0.0f, 0.0f}, Vec3{0.3f, 0.9f, 0.0f}, true);
+    lifter.Frame(kLink, {adult}, now += kFrame);
+    CHECK(lifter.Frame(kLink, {adult}, now += kFrame).ask);
+    // An adult lifted game (its age read) says yes.
+    Victim v;
+    Local grown_up = Here(2);
+    grown_up.aged = true;
+    CHECK(v.Ask(proto::LiftAsk{1, 2, 0}, grown_up, Vec3{10.5f, 0.0f, 10.0f}, 0).refusal == proto::LiftRefusal::none);
+    CHECK(v.Carried());
 }
 
 TEST_CASE("lift player: an adult lifter lifts a young Link (the lifter's age is never a reason)") {
@@ -516,13 +545,13 @@ TEST_CASE("lift player: the copy grows up while asked or carried: the lift ends 
     REQUIRE(lifter.Frame(kLink, {Lifted()}, now += kFrame).ask);
     lifter.Frame(kLink, {Copy(2, {0.5f, 0, 0}, Vec3{0.3f, 0.9f, 0.0f}, false)}, now += kFrame);
     CHECK(lifter.Held() == 0);
-    // Carried, then adult: one landed place where we last had it, then let go.
+    // Carried, then its age not known: one landed place where we last had it, then let go.
     Lifter carry = Lifting();
     carry.Frame(kLink, {Lifted()}, now += kFrame);
     REQUIRE(carry.Frame(kLink, {Lifted()}, now += kFrame).ask);
     carry.Answer(proto::LiftAnswer{2, 1, proto::LiftRefusal::none, 0}, now);
     REQUIRE(carry.Frame(kLink, {Lifted()}, now += kFrame).place);
-    // Row 402: not young for kLostUs running (one frame's word is not enough).
+    // Row 402: age not known for kLostUs running (one frame's word is not enough).
     const std::uint64_t grown = now + kFrame;
     for (now = grown; now - grown < kLostUs; now += kFrame) {
         CHECK_FALSE(carry.Frame(kLink, {Copy(2, {0.5f, 0, 0}, Vec3{0.3f, 0.9f, 0.0f}, false)}, now).place);
@@ -532,7 +561,7 @@ TEST_CASE("lift player: the copy grows up while asked or carried: the lift ends 
     CHECK(out.place->phase == proto::LiftPhase::landed);
     CHECK(out.place->position == Vec3{0.3f, 0.9f, 0.0f});
     CHECK(carry.Held() == 0);
-    // Flying when it grows up: the same.
+    // Flying when its age stops being known: the same.
     Lifter fly = Lifting();
     fly.Frame(kLink, {Lifted()}, now += kFrame);
     fly.Frame(kLink, {Lifted()}, now += kFrame);
@@ -550,25 +579,25 @@ TEST_CASE("lift player: the copy grows up while asked or carried: the lift ends 
     CHECK(fly.Held() == 0);
 }
 
-TEST_CASE("lift player: the lifted game refuses when its own Link is adult or its age not read (not_young)") {
+TEST_CASE("lift player: the lifted game refuses only while its own age is not read (not_young)") {
     Victim v;
     Local adult = Here(2);
-    adult.young = false;
+    adult.aged = false;
     const auto a = v.Ask(proto::LiftAsk{1, 2, 0}, adult, Vec3{10.5f, 0.0f, 10.0f}, 0);
     CHECK(a.refusal == proto::LiftRefusal::not_young);
     CHECK(a.lifter == 1);
     CHECK_FALSE(v.Carried());
     CHECK_FALSE(v.Frame(adult, kFrame).input_off);  // nothing taken: input stays ours
-    // Age changed while the ask was on its way (asked as child, adult when it lands): the answer is the game's now.
+    // Age not read when the ask lands: the answer is the game's now.
     Victim w;
     Local grown = Here(2);
-    grown.young = false;
+    grown.aged = false;
     CHECK(w.Ask(proto::LiftAsk{1, 2, 0}, grown, Vec3{10.5f, 0.0f, 10.0f}, 0).refusal == proto::LiftRefusal::not_young);
-    // Young: yes.
+    // Age read (child or adult alike: Local has no age kind at all): yes.
     CHECK(w.Ask(proto::LiftAsk{1, 2, 0}, Here(2), Vec3{10.5f, 0.0f, 10.0f}, 0).refusal == proto::LiftRefusal::none);
 }
 
-TEST_CASE("lift player: grown up while lifted, the lifted game frees itself (not_young) and its Link is its own") {
+TEST_CASE("lift player: age not read while lifted, the lifted game frees itself (not_young) and its Link is its own") {
     Victim v;
     std::uint64_t now = 0;
     REQUIRE(v.Ask(proto::LiftAsk{1, 2, 0}, Here(2), Vec3{10.5f, 0.0f, 10.0f}, now).refusal == proto::LiftRefusal::none);
@@ -576,7 +605,7 @@ TEST_CASE("lift player: grown up while lifted, the lifted game frees itself (not
     CHECK(v.Frame(Here(2), now).input_off);
     CHECK(v.Carried());
     Local grown = Here(2);
-    grown.young = false;
+    grown.aged = false;
     const auto step = v.Frame(grown, now += kFrame);
     REQUIRE(step.freed);
     CHECK(step.freed->refusal == proto::LiftRefusal::not_young);
@@ -783,7 +812,7 @@ TEST_CASE("lift player: our Link's lift from its action verbs (the game's Action
     CHECK(LiftableCopy("CoopPuppet_Child_Red_Carry_Pvp"));  // rc17o's P66
     CHECK(LiftableCopy("CoopPuppet_Child_Blue"));
     CHECK_FALSE(LiftableCopy("CoopPuppet_Child_Red_NoLift_Pvp"));
-    CHECK_FALSE(LiftableCopy("CoopPuppet_Adult_Red"));
+    CHECK(LiftableCopy("CoopPuppet_Adult_Red"));  // build-carry-any-age-0144: every age is lifted
     CHECK_FALSE(LiftableCopy("Player"));
 }
 
@@ -1084,7 +1113,7 @@ TEST_CASE("lift player: round 8, only the slot drawing a player's liftable copy 
     CHECK_FALSE(LiftKeyed(2, true, "CoopNative_Child_Pvp"));        // a real Player (run by the game)
     CHECK_FALSE(LiftKeyed(2, true, "CoopPuppet_Child_Green"));      // native: never, whatever its actor
     CHECK_FALSE(LiftKeyed(0x42, false, "CoopPuppet_Child_Green_NoLift_Pvp"));
-    CHECK_FALSE(LiftKeyed(2, false, "CoopPuppet_Adult_Green"));
+    CHECK(LiftKeyed(2, false, "CoopPuppet_Adult_Green"));           // an adult's copy too (every age lifts)
     CHECK_FALSE(LiftKeyed(0, false, "CoopPuppet_Child_Green"));     // our own Link
 
     const Vec3 floor{1.0f, 0.0f, 0.0f};
@@ -1115,9 +1144,9 @@ TEST_CASE("lift player: round 8, every skip of a copy our Link's lift is on is s
     };
     Lifter l;
     l.SetOurLift(OurLift::carrying);
-    SUBCASE("not young by its presence") {
+    SUBCASE("its age not known by its presence") {
         CopyView c = Copy(2, floor, hands, false);
-        CHECK(Said(l, c).find("young") != std::string::npos);
+        CHECK(Said(l, c).find("age not known") != std::string::npos);
         CHECK(Said(l, c).empty());  // once
     }
     SUBCASE("the game's place not read, not moved, out of reach") {
@@ -1201,9 +1230,9 @@ TEST_CASE("lift-model: the lifted game echoes the lift and takes only its places
     const Vec3 close_by{10.5f, 0.0f, 10.0f};
     Victim v;
     // A refusal names the asked lift too.
-    Local adult = Here();
-    adult.young = false;
-    CHECK(v.Ask(proto::LiftAsk{1, 2, 4}, adult, close_by, 0) ==
+    Local unread = Here();
+    unread.aged = false;
+    CHECK(v.Ask(proto::LiftAsk{1, 2, 4}, unread, close_by, 0) ==
           proto::LiftAnswer{proto::kPlayerSelf, 1, proto::LiftRefusal::not_young, 4});
     std::uint64_t now = kFrame;
     REQUIRE(v.Ask(proto::LiftAsk{1, 2, 5}, Here(), close_by, now) ==
@@ -1313,7 +1342,7 @@ TEST_CASE("player lift: a third game's watcher starts on a held place and ends o
     CHECK(w.HolderOf(2) == 1);
     w.Place(proto::LiftPlace{1, 2, P::landed, {0, 0, 0}, 4, {}, {}}, self, kFrame);
     CHECK(w.HolderOf(2) == 0);
-    // An answer that ends it (struggled free, a drop, a revive, not young): only that lift's.
+    // An answer that ends it (struggled free, a drop, a revive, age not read): only that lift's.
     w.Place(proto::LiftPlace{1, 2, P::held, {1, 2, 3}, 5, {}, {}}, self, 0);
     w.Answer(proto::LiftAnswer{2, 1, proto::LiftRefusal::none, 5});
     w.Answer(proto::LiftAnswer{2, 1, proto::LiftRefusal::freed, 4});
@@ -1894,7 +1923,7 @@ TEST_CASE("lift-throw-0131-2: every end of a thrown flight (time, an event, down
         if (end == 0) now += kThrownMaxUs;
         if (end == 1) local.event = true;
         if (end == 2) local.down = true;
-        if (end == 3) local.young = false;
+        if (end == 3) local.aged = false;
         const auto s = v.Frame(local, now += kFrame);
         CHECK_FALSE(s.flying);
         CHECK_FALSE(s.input_off);
@@ -2345,7 +2374,7 @@ TEST_CASE("row 402: while our verbs carry, the place does not end the carry, the
     REQUIRE(out.place);
     CHECK(out.place->phase == proto::LiftPhase::held);
     const CopyView glitch_young = Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.0f, 1.25f, 0.0f}, false);
-    CHECK_FALSE(l.Frame(kLink, {glitch_young}, now += kFrame).place);  // one frame not young: waits
+    CHECK_FALSE(l.Frame(kLink, {glitch_young}, now += kFrame).place);  // one frame age not known: waits
     CHECK(l.Now() == Lifter::State::holding);
     out = l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.0f, 1.25f, 0.0f})}, now += kFrame);
     REQUIRE(out.place);
@@ -2371,7 +2400,7 @@ TEST_CASE("row 406 rc8c (fails on 60fb2f97e, B 29930): a throw that finds our he
     Local here;
     here.self = 2;
     here.our_link = Vec3{1.0f, 0.0f, 3.0f};  // stood on the floor (y 0) when lifted
-    here.young = true;
+    here.aged = true;
     Victim v;
     REQUIRE(v.Ask(proto::LiftAsk{1, 2, 4}, here, Vec3{1.5f, 2.0f, 3.0f}, now).refusal == proto::LiftRefusal::none);
     v.Place(proto::LiftPlace{1, 2, proto::LiftPhase::held, {1, 2, 3}, 4, {}, {}}, now);
@@ -4348,6 +4377,24 @@ TEST_CASE("carry-free P1: the pad site lets buttons and camera stick through hel
     CHECK(PadWhileOff(false, false, false, false) == HeldPad{true, true, true});
 }
 
+TEST_CASE("fix-quickswitch-camera-0144: the R item choice zeroes only the camera stick at our Link's pad site") {
+    using CoopLiftPlayer::HeldPad;
+    using CoopLiftPlayer::PadSiteOff;
+    constexpr HeldPad none{false, false, false};
+    constexpr HeldPad all{true, true, true};
+    // input on, no item choice: nothing zeroed (as before the fix)
+    CHECK(PadSiteOff(false, all, false) == none);
+    // input on, the item choice in front (solo, co-op idle, a session: the world runs under it): the camera stick only;
+    // the buttons and the move stick stay the player's
+    CHECK(PadSiteOff(false, all, true) == HeldPad{false, false, true});
+    // input off (a menu over a running world, held, thrown): PadWhileOff's answer, the camera stick added under the
+    // item choice
+    CHECK(PadSiteOff(true, all, false) == all);
+    CHECK(PadSiteOff(true, HeldPad{false, true, false}, false) == HeldPad{false, true, false});
+    CHECK(PadSiteOff(true, HeldPad{false, true, false}, true) == HeldPad{false, true, true});
+    CHECK(PadSiteOff(true, HeldPad{false, false, false}, true) == HeldPad{false, false, true});
+}
+
 TEST_CASE("carry-free P1: struggle by the move stick only while held free, none while the aim fallback aims (B1)") {
     using CoopLiftPlayer::StruggleMask;
     constexpr std::uint64_t a = 1ull << 0, b = 1ull << 1, x = 1ull << 2, y = 1ull << 3;
@@ -4514,16 +4561,10 @@ TEST_CASE("lift player: interactions-smooth P3: KnownRefusal refuses on known va
     const std::uint64_t now = 10'000'000;
     KnownOfCopy unknown;  // a join: nothing known yet
     CHECK(KnownRefusal(unknown, now) == proto::LiftRefusal::none);
-    KnownOfCopy child;
-    child.young = true;
+    KnownOfCopy child;  // (no age in it: every known age is lifted, owner 2026-12-14)
     child.status = 0;
     child.distance = 1.0f;
     CHECK(KnownRefusal(child, now) == proto::LiftRefusal::none);
-    SUBCASE("an adult by presence") {
-        KnownOfCopy k = child;
-        k.young = false;
-        CHECK(KnownRefusal(k, now) == proto::LiftRefusal::not_young);
-    }
     SUBCASE("a not_sharing answer counts kKnownNotSharingUs, then the next lift asks again") {
         KnownOfCopy k = child;
         k.not_sharing_us = now - 1'000'000;

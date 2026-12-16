@@ -29,6 +29,7 @@
 #include <utility>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <thread>
 #include <map>
 #include <vector>
@@ -40,6 +41,18 @@ namespace CoopRando {
 inline constexpr const char* kFolder = "oot-remake-randomizer";  // the switch and the settings
 inline constexpr const char* kId = "oot-remake-randomizer";
 inline constexpr const char* kSeedPrefix = "randomizer-";          // + the seed word: one built seed
+// OOTRR's own output folder (OOTRR-<seed word>), copied into mods by hand: no seed of co-op's (only kSeedPrefix folders
+// the Mods tab built are; the server never counts it), so the seed gate says so and its Yes switches it off
+// (fix-seed-builds-old-one-0144). Any case.
+inline bool IsOotrrFolder(std::string_view name) {
+    constexpr std::string_view kOotrr = "ootrr-";
+    if (name.size() <= kOotrr.size()) return false;
+    for (std::size_t i = 0; i < kOotrr.size(); ++i) {
+        const char c = name[i];
+        if ((c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c) != kOotrr[i]) return false;
+    }
+    return true;
+}
 inline constexpr const char* kSeedFile = "coop-seed.txt";          // OOTRR writes it into a Hookshot mod
 inline constexpr const char* kPresetFile = "coop-rando.txt";       // we write the preset it was built with
 inline constexpr const char* kLogFile = "last-build.txt";          // in kFolder: OOTRR's output
@@ -518,6 +531,12 @@ public:
         // Row 288: whose Characters tab code this game holds (its exefs_patches.txt; coop_pause_tab.h
         // SnailCodeBuiltIn / CharselCodeBuiltIn). Asked once, at Start. Empty: none.
         std::function<CharactersCode()> characters_code;
+        // The move of a built seed from its stage into the mods folder, and the copy tried when it fails (tests: a
+        // move or copy that fails). Empty: fs::rename / fs::copy (recursive).
+        std::function<void(const std::filesystem::path& from, const std::filesystem::path& to, std::error_code& ec)>
+            rename;
+        std::function<void(const std::filesystem::path& from, const std::filesystem::path& to, std::error_code& ec)>
+            copy;
         // Longshot 4: Squadala home (two folders above the module home <version>\squadala), where the v4 start keeps
         // OOTRR (tools\ootrr) and its setup result. Empty: v3 (the game folder's tools\ootrr).
         std::filesystem::path squadala_home;

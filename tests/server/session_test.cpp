@@ -3974,6 +3974,92 @@ TEST_CASE("fix-528: a boss stun 3 s after a stun hand-over hands her to the stun
   CHECK(h.session.stats().boss_to_hitter == 2);
 }
 
+// fix-boss-sync-0144 (issues 150, 437): a boss stun refused by a term that passes (the 1 s cooldown after a change,
+// another ask pending) was dropped: the stunner's boss lay stunned (Gohma's eye open, King Dodongo
+// 'Down' after a bomb he ate there) while the owner's moved on, and only the owner could hurt it. It is asked again
+// once the term ends, within boss_stun_retry_us.
+TEST_CASE("fix-boss-sync-0144: a boss stun refused by the cooldown is asked again once the cooldown ends") {
+  OwnerHarness h;
+  h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
+  h.stand(1, 4);
+  h.stand(2, 6);
+  h.clear();
+  h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);
+  REQUIRE(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+  h.receive(1, HandoverState{0, placed(7), 0, state_at(0, 12)}, kChannelOwnership);
+  REQUIRE(h.session.object_owner(placed(7)) == owned(2, 1));
+  h.receive(2, ObjectSample{0, placed(7), 1, state_at(0, 12)}, kChannelObjectSamples);  // 2's stun is over
+  h.clear();
+  h.run(500'000);
+  h.receive(1, Damage{0, placed(7), 1, 0, 0, {}, {}}, kChannelOwnership);  // 0.5 s after the change: refused now
+  CHECK(messages_to<HandoverAsk>(h, 2).empty());
+  h.run(kSecond);  // the cooldown has ended: asked again, no new stun needed
+  CHECK(messages_to<HandoverAsk>(h, 2) == std::vector<HandoverAsk>{{placed(7), 1, 1}});
+  CHECK(h.session.stats().boss_to_hitter == 2);
+  h.receive(2, HandoverState{0, placed(7), 1, state_at(0, 12)}, kChannelOwnership);
+  CHECK(h.session.object_owner(placed(7)) == owned(1, 2));
+  h.clear();
+  h.run(3 * kSecond);
+  CHECK(h.asks() == 0);  // asked once
+}
+
+TEST_CASE("fix-boss-sync-0144: a refused boss stun is not asked again when the owner's boss is stunned too, or late") {
+  {
+    OwnerHarness h;
+    h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
+    h.stand(1, 4);
+    h.stand(2, 6);
+    h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);
+    h.receive(1, HandoverState{0, placed(7), 0, state_at(0, 12)}, kChannelOwnership);
+    REQUIRE(h.session.object_owner(placed(7)) == owned(2, 1));
+    h.clear();
+    h.run(500'000);
+    h.receive(1, Damage{0, placed(7), 1, 0, 0, {}, {}}, kChannelOwnership);  // refused: the cooldown
+    h.receive(2, ObjectSample{0, placed(7), 1, attack_state(12, false, "Down")}, kChannelObjectSamples);
+    h.run(2 * kSecond);
+    CHECK(messages_to<HandoverAsk>(h, 2).empty());  // both games show her stun: no change of owner cuts it
+    CHECK(h.session.stats().boss_to_hitter == 1);
+  }
+  {
+    std::vector<std::string> lines;
+    SessionConfig config = quiet_config();
+    config.log = [&lines](const std::string& line) { lines.push_back(line); };
+    config.stun_handover_cooldown_us = 3'000'000;  // a hold longer than boss_stun_retry_us (1.5 s)
+    OwnerHarness h(config);
+    h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
+    h.stand(1, 4);
+    h.stand(2, 6);
+    h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);
+    h.receive(1, HandoverState{0, placed(7), 0, state_at(0, 12)}, kChannelOwnership);
+    h.receive(2, ObjectSample{0, placed(7), 1, state_at(0, 12)}, kChannelObjectSamples);
+    h.clear();
+    h.run(500'000);
+    h.receive(1, Damage{0, placed(7), 1, 0, 0, {}, {}}, kChannelOwnership);
+    h.run(4 * kSecond);
+    CHECK(messages_to<HandoverAsk>(h, 2).empty());
+    CHECK(std::any_of(lines.begin(), lines.end(), [](const std::string& l) {
+      return l.find("boss stun: ") == 0 && l.find("was not handed over within 1500 ms (its owner had just changed)") !=
+                                               std::string::npos;
+    }));
+  }
+  {
+    SessionConfig off = quiet_config();  // the switch: as before
+    off.boss_stun_retry_us = 0;
+    OwnerHarness h(off);
+    h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
+    h.stand(1, 4);
+    h.stand(2, 6);
+    h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);
+    h.receive(1, HandoverState{0, placed(7), 0, state_at(0, 12)}, kChannelOwnership);
+    h.receive(2, ObjectSample{0, placed(7), 1, state_at(0, 12)}, kChannelObjectSamples);
+    h.clear();
+    h.run(500'000);
+    h.receive(1, Damage{0, placed(7), 1, 0, 0, {}, {}}, kChannelOwnership);
+    h.run(2 * kSecond);
+    CHECK(messages_to<HandoverAsk>(h, 2).empty());
+  }
+}
+
 TEST_CASE("fix-528: a boss stun 2 s after the owner's own hit hands her over, a life hit does not") {
   {
     OwnerHarness h;  // the defaults: a life hit never hands a boss over
@@ -4046,8 +4132,11 @@ TEST_CASE("fix-528: a stun while another stun's ask is pending, or in her finish
   CHECK(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
   h.receive(1, HandoverState{0, placed(7), 0, state_at(0, 12)}, kChannelOwnership);
   CHECK(h.session.object_owner(placed(7)) == owned(2, 1));
+  // fix-boss-sync-0144: the new owner's boss is in the stun player 3 made too: 3's kept stun is not asked again.
+  h.receive(2, ObjectSample{0, placed(7), 1, attack_state(12, false, "Down")}, kChannelObjectSamples);
   h.clear();
   h.run(2 * kSecond);
+  CHECK(messages_to<HandoverAsk>(h, 2).empty());
   h.receive(2, ObjectSample{0, placed(7), 1, state_at(0, 0)}, kChannelObjectSamples);  // her finish
   h.receive(3, Damage{0, placed(7), 1, 0, 0, {}, {}}, kChannelOwnership);
   CHECK(messages_to<HandoverAsk>(h, 2).empty());
@@ -4057,7 +4146,8 @@ TEST_CASE("fix-528: a stun while another stun's ask is pending, or in her finish
   REQUIRE(fight != lines.end());
   CHECK(fight->find("owner changes 1 (turn 0, stun 1, finder 0, unready 0, other 0)") != std::string::npos);
   CHECK(fight->find("stuns asked 3 given 1, refused: cooldown 0, owner hit 0, ask pending 1, stunner unfit 0, "
-                    "finish 1 (its end)") != std::string::npos);
+                    "finish 1; refused stuns asked again: given 0, owner stunned too 1, lapsed 0 (its end)") !=
+        std::string::npos);
 }
 
 // ai-turns: a plain enemy takes turns only of a kind its owner's game lists (object_presence::takes_turns), at most
@@ -10790,39 +10880,45 @@ TEST_CASE("pvp native: an attacker who leaves takes its strikes in flight with i
   CHECK(h.session.stats().pvp_results_dropped == 1);
 }
 
-TEST_CASE("player lift: only a young Link is asked: an adult or an unknown age is refused not_young") {
+TEST_CASE("player lift: every age is asked (owner 2026-12-14), only an age not read yet is refused not_young") {
   Harness h;
   h.join(1, "Link");
   h.join(2, "Zelda");
   h.receive(1, LiftShare{true}, kChannelOwnership);
   h.receive(2, LiftShare{true}, kChannelOwnership);
-  // Placed together, but the lifted player's samples carry no age: refused, nothing reaches it.
+  // Placed together, but the lifted player's samples carry no age yet: refused, nothing reaches it.
   h.receive(1, young_at("Graveyard", Vec3{1, 0, 0}, Age::adult), kChannelPlayerSamples);
   h.receive(2, sample_at("Graveyard", Vec3{1, 0, 0}), kChannelPlayerSamples);
   h.clear();
   h.receive(1, LiftAsk{0, 2, 0}, kChannelOwnership);
   CHECK(h.to(2).empty());
   CHECK(only_message_to<LiftAnswer>(h, 1) == LiftAnswer{2, 1, LiftRefusal::not_young, 0});
-  // Adult: refused the same way.
+  CHECK(h.session.stats().lifts_not_young == 1);
+  // Adult lifted by an adult: passed on.
   h.receive(2, young_at("Graveyard", Vec3{1, 0, 0}, Age::adult), kChannelPlayerSamples);
   h.clear();
   h.receive(1, LiftAsk{0, 2, 0}, kChannelOwnership);
-  CHECK(h.to(2).empty());
-  CHECK(only_message_to<LiftAnswer>(h, 1) == LiftAnswer{2, 1, LiftRefusal::not_young, 0});
-  CHECK(h.session.stats().lifts_not_young == 2);
-  // Young (the lifter is adult: its age is never a reason): passed on.
+  CHECK(only_message_to<LiftAsk>(h, 2) == LiftAsk{1, 2, 0});
+  // Young lifted by an adult: passed on.
   h.receive(2, young_at("Graveyard", Vec3{1, 0, 0}), kChannelPlayerSamples);
   h.clear();
   h.receive(1, LiftAsk{0, 2, 0}, kChannelOwnership);
   CHECK(only_message_to<LiftAsk>(h, 2) == LiftAsk{1, 2, 0});
-  // A later sample without an age keeps the last one (child).
+  // Adult lifted by a young Link: passed on.
+  h.receive(1, young_at("Graveyard", Vec3{1, 0, 0}), kChannelPlayerSamples);
+  h.receive(2, young_at("Graveyard", Vec3{1, 0, 0}, Age::adult), kChannelPlayerSamples);
+  h.clear();
+  h.receive(1, LiftAsk{0, 2, 0}, kChannelOwnership);
+  CHECK(only_message_to<LiftAsk>(h, 2) == LiftAsk{1, 2, 0});
+  // A later sample without an age keeps the last one (adult).
   h.receive(2, sample_at("Graveyard", Vec3{1, 0, 0}), kChannelPlayerSamples);
   h.clear();
   h.receive(1, LiftAsk{0, 2, 0}, kChannelOwnership);
   CHECK(only_message_to<LiftAsk>(h, 2) == LiftAsk{1, 2, 0});
+  CHECK(h.session.stats().lifts_not_young == 1);
 }
 
-TEST_CASE("player lift: grown up while carried, the lifter's places stop at the server, its answers still go") {
+TEST_CASE("player lift: grown up while carried, the lifter's places still reach it and its answers still go") {
   Harness h;
   h.join(1, "Link");
   h.join(2, "Zelda");
@@ -10839,16 +10935,16 @@ TEST_CASE("player lift: grown up while carried, the lifter's places stop at the 
   h.clear();
   h.receive(1, LiftPlace{0, 2, LiftPhase::flying, {1, 2, 3}, 0, Vec3{5, 0, -1}, {}}, kChannelPlayerSamples);
   CHECK(only_message_to<LiftPlace>(h, 2) == LiftPlace{1, 2, LiftPhase::flying, {1, 2, 3}, 0, Vec3{5, 0, -1}, {}});
-  // The lifted player is adult now (the Master Sword): no place (flying or landed) reaches it.
+  // The lifted player is adult now (the Master Sword): an adult is carried too, so its places still reach it (its
+  // own game ends the carry by the event).
   h.receive(2, young_at("Graveyard", Vec3{1, 0, 0}, Age::adult), kChannelPlayerSamples);
   h.clear();
-  h.receive(1, LiftPlace{0, 2, LiftPhase::flying, {1, 2, 3}, 0, {}, {}}, kChannelPlayerSamples);
   h.receive(1, LiftPlace{0, 2, LiftPhase::landed, {1, 2, 3}, 0, {}, {}}, kChannelPlayerSamples);
-  CHECK(messages_to<LiftPlace>(h, 2).empty());
+  CHECK(only_message_to<LiftPlace>(h, 2) == LiftPlace{1, 2, LiftPhase::landed, {1, 2, 3}, 0, {}, {}});
   CHECK(messages_to<LiftAnswer>(h, 1).empty());  // a place gets no answer from the server
   // Its own freed answer still reaches the lifter.
-  h.receive(2, LiftAnswer{0, 1, LiftRefusal::not_young, 0}, kChannelOwnership);
-  CHECK(only_message_to<LiftAnswer>(h, 1) == LiftAnswer{2, 1, LiftRefusal::not_young, 0});
+  h.receive(2, LiftAnswer{0, 1, LiftRefusal::freed, 0}, kChannelOwnership);
+  CHECK(only_message_to<LiftAnswer>(h, 1) == LiftAnswer{2, 1, LiftRefusal::freed, 0});
 }
 
 TEST_CASE("lobby: the server console (coop_server --dedicated) lists, kicks, bans, unbans and mutes by number, never shows addresses") {

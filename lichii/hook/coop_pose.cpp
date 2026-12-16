@@ -661,7 +661,7 @@ bool Track::SentIn(std::size_t i, std::uint16_t bone) const {
 // not carry (Fill's held copy) is taken from the nearest poses on either side that did, at `show`: its own samples,
 // blended over their own interval, instead of held for 2-4 intervals and then jumped. With no such pose yet on the
 // later side (it comes within the show delay, mostly) it stays as blended.
-void Track::SpanBones(Pose& out, std::uint64_t show, std::size_t i) const {
+void Track::SpanBones(Pose& out, std::uint64_t show, std::uint64_t delay_ms, std::size_t i) const {
     if (i + 1 >= timed_.size()) return;
     for (BonePose& x : out.bones) {
         if (SentIn(i, x.bone) && SentIn(i + 1, x.bone)) continue;
@@ -688,6 +688,9 @@ void Track::SpanBones(Pose& out, std::uint64_t show, std::size_t i) const {
         const std::uint64_t from = timed_[*before].first;
         const std::uint64_t to = timed_[*after].first;
         if (to <= from || show < from) continue;
+        // Longer than the delay: `after` came once `show` was well past `before` (a limb at rest that starts to move in
+        // a small session), and the span would jump to its middle at once: as blended, over the last interval.
+        if (to - from > delay_ms) continue;
         const float t = std::min(1.0f, static_cast<float>(show - from) / static_cast<float>(to - from));
         BonePose y = Between(*a, *b, t);
         y.flags = t < 0.5f ? a->flags : b->flags;
@@ -704,7 +707,7 @@ std::optional<Pose> Track::At(std::uint64_t now_ms, std::uint64_t delay_ms) cons
             const auto& [b_ms, b] = timed_[i + 1];
             if (show < b_ms) {
                 Pose out = Blend(a, b, static_cast<float>(show - a_ms) / static_cast<float>(b_ms - a_ms));
-                SpanBones(out, show, i);
+                SpanBones(out, show, delay_ms, i);
                 return out;
             }
         }
@@ -1048,6 +1051,9 @@ struct StateData {
     // sender proof line's window (kFormProofMs: the send that left most changed bones out).
     std::optional<std::size_t> form_copy;
     std::string form_model;
+    // fix-hookshot-chain-puppet-0144: which of copies_outbox is our newest live hookshot chain (SourceKind::shot), the
+    // lead copy when no form is (TakeOutgoing, kShotBodyQuarters).
+    std::optional<std::size_t> shot_copy;
     struct FormProof {
         std::string model;
         std::uint64_t since_ms = 0;
@@ -1631,6 +1637,7 @@ void OnCalcFrame(CoopPuppet::Guest& guest, std::uint64_t main_base,
             // anim-sync-all P1: our copies' bodies (our Epona), every bone; one source per skeleton id (B2).
             s.copies_outbox.clear();
             s.form_copy.reset();
+            s.shot_copy.reset();
             if (CopyPoseOn()) {
                 for (std::size_t k = 0; k < s.sources.size(); ++k) {
                     for (const std::uint64_t actor : s.sources[k]) {
@@ -1646,6 +1653,9 @@ void OnCalcFrame(CoopPuppet::Guest& guest, std::uint64_t main_base,
                         if (k == static_cast<std::size_t>(SourceKind::form) && !s.form_copy) {
                             s.form_copy = s.copies_outbox.size();
                             s.form_model = skel->model;
+                        }
+                        if (k == static_cast<std::size_t>(SourceKind::shot) && !s.shot_copy) {
+                            s.shot_copy = s.copies_outbox.size();  // the newest first (Sync::PoseSources)
                         }
                         s.copies_outbox.push_back(std::move(*pose));
                     }
@@ -2136,18 +2146,26 @@ std::vector<proto::PlayerPose> TakeOutgoing(std::uint64_t server_now_us, std::ui
     // fix-form-puppet-mirror-0144: our form's body is not one of them: it picks first, in its own larger share
     // (kFormBodyQuarters), stamped as Link's pose (read on his frame); the others share half of what it leaves.
     std::vector<proto::PlayerPose> pieces;
+    // fix-hookshot-chain-puppet-0144: with no form, our newest live hookshot chain leads the same way, in
+    // kShotBodyQuarters / 4: its 128 bones all move while it flies, and as one of the extras (half of what is left, in
+    // turn with the held pieces) it never came whole on the others' copy at 4+ watchers before the tip was back
+    // (B3 waits for every bone), so they saw the tip only.
     const Pose* form = s.form_copy && *s.form_copy < s.copies_outbox.size() ? &s.copies_outbox[*s.form_copy] : nullptr;
-    if (form != nullptr) {
-        auto& p = s.copies_sent[form->skeleton];
+    const Pose* shot = form == nullptr && s.shot_copy && *s.shot_copy < s.copies_outbox.size()
+                           ? &s.copies_outbox[*s.shot_copy]
+                           : nullptr;
+    const Pose* lead = form != nullptr ? form : shot;
+    if (lead != nullptr) {
+        auto& p = s.copies_sent[lead->skeleton];
         p.out_ms = now_ms;
         p.picker.SetLean(true);
-        const std::size_t cap = left * kFormBodyQuarters / 4;
+        const std::size_t cap = left * (form != nullptr ? kFormBodyQuarters : kShotBodyQuarters) / 4;
         if (cap > kPoseHeaderBytes) {
             proto::PlayerPose m;
             m.time = {body.time.server_time_us, 0};
-            m.skeleton = form->skeleton;
-            m.bones = p.picker.Pick(form->skeleton, Encode(*form), now_ms, cap - kPoseHeaderBytes);
-            NoteFormSend(s, *form, p.picker, cap, now_ms);
+            m.skeleton = lead->skeleton;
+            m.bones = p.picker.Pick(lead->skeleton, Encode(*lead), now_ms, cap - kPoseHeaderBytes);
+            if (form != nullptr) NoteFormSend(s, *form, p.picker, cap, now_ms);
             if (!m.bones.empty()) {
                 ++s.copies_sent_n;
                 s.copies_bones = m.bones.size();
@@ -2169,7 +2187,7 @@ std::vector<proto::PlayerPose> TakeOutgoing(std::uint64_t server_now_us, std::ui
         extras.push_back(Extra{&piece, &p.picker, false});
     }
     for (const Pose& body_copy : s.copies_outbox) {
-        if (&body_copy == form) continue;  // (picked above)
+        if (&body_copy == lead) continue;  // (picked above)
         auto& p = s.copies_sent[body_copy.skeleton];
         p.out_ms = now_ms;
         extras.push_back(Extra{&body_copy, &p.picker, true});

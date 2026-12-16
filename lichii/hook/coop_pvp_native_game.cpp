@@ -132,7 +132,6 @@ struct Glue {
     // coop_pvp_game.cpp's Frame for a native attacker's old sword 242 (MeleeAmount).
     std::array<std::atomic<std::uint32_t>, proto::kMaxPlayers + 1> weapons{};
     CoopPvpNative::Tables tables = CoopPvpNative::FirstTables();
-    std::set<std::string> guard_names;  // U5: each main AS name logged once while a strike is judged
     std::uint64_t not_ours = 0;         // copy hits not ours (an enemy's, ...): counted, logged on powers of 2
     CoopPvpNative::SwingOnce swing_once;  // one strike per swing: the game's own attack id (pvp-knockdown-2)
     std::uint64_t swing_agains = 0;     // second touches not sent: counted, logged on powers of 2
@@ -923,28 +922,6 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             const bool lock_on = anim && CoopPvpNative::LockOnStance(*anim);
             in.guarding = CoopPvpNative::GuardsStrike(
                 reading && CoopPvpNative::Guarding(guard_on, lock_on, reading->rotation, at_self, s.from), g.guard, s);
-            if (anim && g.guard_names.size() < 64 && g.guard_names.insert(std::string(*anim)).second) {
-                LOG_INFO(Core, "coop: pvp native: U5: our Link's main AS at a strike: {} (name guard {}, lock-on {})",
-                         *anim, CoopPvpNative::GuardAnim(*anim) ? "yes" : "no", lock_on ? "yes" : "no");
-            }
-            // The game's own guard bits at each strike (at most 256 lines a run): what Guarding used, beside the
-            // old AS name rule, for the owner's logs.
-            static std::uint32_t guard_bit_lines = 0;
-            if (guard_bit_lines < 256) {
-                ++guard_bit_lines;
-                if (words) {
-                    const auto part = static_cast<std::uint32_t>(*words & 0xff);
-                    const auto eu = static_cast<std::uint32_t>((*words >> 8) & 0xffffffffu);
-                    const bool as_guard = anim && CoopPvpNative::GuardAnim(*anim);
-                    LOG_INFO(Core, "coop: pvp native: U5 bits at P{}'s strike {}: player +0x32 {:#04x} (bit 4 {}), "
-                                   "EquipmentUser +0x13a0 {:#010x} (bit 5 {}), AS guard {}, lock-on {}, guarded {}",
-                             a, s.seq, part, (part >> 4) & 1u, eu, (eu >> 5) & 1u, as_guard ? "yes" : "no",
-                             lock_on ? "yes" : "no", in.guarding ? "yes" : "no");
-                } else {
-                    LOG_INFO(Core, "coop: pvp native: U5 bits at P{}'s strike {}: not read (the AS name rule; guarded "
-                                   "{})", a, s.seq, in.guarding ? "yes" : "no");
-                }
-            }
             std::optional<std::uint8_t> object_cause;
             if (s.source == proto::PvpSource::shot || s.source == proto::PvpSource::blast) {
                 std::lock_guard lock(g.mutex);
@@ -1118,8 +1095,8 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
 
     update_gates();
 
-    // 3. Results about others: the third game replays a landed kind on its copy of the victim; the attacker
-    //    notes a guard (U6: its own game may have clanged on the copy's shield already).
+    // 3. Results about others: the third game replays a landed kind on its copy of the victim; the attacker's own
+    //    reaction to a guard is the game's (build-pvp-guard-reaction-p3: the copy's guard word), only logged here.
     for (const auto& r : results) {
         // Gap 8: the victim answered one of our strikes (any outcome): it judges that item kind natively.
         if (r.attacker == self && self != 0 && r.player_number != 0 && r.player_number != self) {
@@ -1185,10 +1162,6 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                 LOG_INFO(Core, "coop: pvp native: P{} hit P{} (outcome {}): replayed on our copy", r.attacker,
                          r.player_number, static_cast<int>(r.outcome));
             }
-            break;
-        case CoopPvpNative::ResultPlay::attacker_recoil:
-            LOG_INFO(Core, "coop: pvp native: P{} guarded our strike {} (U6: the recoil is the game's own clang "
-                           "on the copy's shield, if it played)", r.player_number, r.seq);
             break;
         case CoopPvpNative::ResultPlay::none:
             if (r.attacker == self) {

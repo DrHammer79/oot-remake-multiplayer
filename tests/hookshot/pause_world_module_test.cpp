@@ -273,3 +273,25 @@ TEST_CASE("pause world module: a throw inside the turn gives it back (row 462)")
     P::OnScreen(nullptr, &KindNow);
     CHECK(g_work.load() > before);
 }
+
+// fix-quickswitch-camera-0144: CameraInputOff follows the kind the last screen update saw, whatever the setting (solo
+// and co-op idle too: the item choice never stops the world), and is off at the first update after it closes.
+TEST_CASE("pause world module: the camera's input is off while the R item choice is in front, solo too") {
+    const Session session = Fresh();
+    g_kind = P::MenuKind::kQuick;
+    P::OnScreen(nullptr, &KindNow);
+    CHECK(P::CameraInputOff());
+    g_kind = P::MenuKind::kNone;   // (closed: back the same update)
+    P::OnScreen(nullptr, &KindNow);
+    CHECK_FALSE(P::CameraInputOff());
+    g_kind = P::MenuKind::kMenu;   // (the + / - menu: InputOff's, not this)
+    P::OnScreen(nullptr, &KindNow);
+    CHECK_FALSE(P::CameraInputOff());
+    CoopPauseWorldMode::TestSet(false);   // (the setting not in force: solo, co-op idle)
+    g_kind = P::MenuKind::kQuick;
+    P::OnScreen(nullptr, &KindNow);
+    CHECK(P::CameraInputOff());
+    g_kind = P::MenuKind::kNone;
+    P::OnScreen(nullptr, &KindNow);
+    CHECK_FALSE(P::CameraInputOff());
+}

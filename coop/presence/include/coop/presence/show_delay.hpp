@@ -52,6 +52,10 @@ class ShowDelay {
   static constexpr double kFall = 0.05;
   static constexpr std::uint64_t kPoseMarginUs = 20'000;  // a frame at 50+ fps; the gap is measured
   static constexpr std::uint64_t kMaxPoseGapUs = 250'000;  // a longer gap is a pause, not the stream's rate
+  // Only a bone that really moves sets the gap: a step over these a second (CoopPose's kRampRad, kRampUnit). A slower
+  // one (idle breathing) goes every 100-500 ms in every session, and the track eases it: it needs no delay.
+  static constexpr float kFastRad = 0.35f;
+  static constexpr float kFastUnit = 0.2f;
   static constexpr std::uint64_t kPoseStaleUs = 2'000'000;  // no pose this long (none sent, another scene): forgotten
 
   // A sample made at `sample_us` came at `now_us` (both server time). A time
@@ -69,8 +73,8 @@ class ShowDelay {
   }
 
   // A PLAYER_POSE made at `sample_us` came at `now_us` (both server time). Its age as seen(); `gap_us`: how long
-  // since the bones it carries were last sent (Presence::seen_pose: the longest of them, so the bone the budget
-  // sends least often), over kMaxPoseGapUs or 0 left out. Times of 0 are left out.
+  // since the moving bones it carries were last sent (Presence::seen_pose: the longest of them, so the one the
+  // budget sends least often), over kMaxPoseGapUs or 0 left out. Times of 0 are left out.
   void seen_pose(std::uint64_t sample_us, std::uint64_t now_us, std::uint64_t gap_us) {
     if (sample_us == 0 || now_us == 0) return;
     const std::uint64_t age = now_us > sample_us ? now_us - sample_us : 0;

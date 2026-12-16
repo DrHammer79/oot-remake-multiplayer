@@ -3,6 +3,8 @@
 // memory is a set of fake pages.
 #include <doctest/doctest.h>
 
+#include <functional>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -102,7 +104,7 @@ struct Game {
     std::uint64_t create_result = 1;  // what the game's create returns
     bool queue_anyway = false;        // a request in the handle even so
     std::uint64_t unequip_result = 1; // what the game's armor take-off returns
-    std::uint64_t equip_result = 0;   // what the game's equip call returns (1: worn)
+    std::uint64_t equip_result = 1;   // what the game's equip call returns (1: made; 0: none made)
     std::array<std::uint64_t, 8> slot_state{};  // what the game's state read (kEquipState) returns per slot
     std::vector<Call> state_checks;            // those reads, in order
     Game() {
@@ -679,7 +681,7 @@ TEST_CASE("puppet: a young lifting copy the game drops 3x switches to its no-lif
     for (int drop = 1; drop <= Director::kLiftDropsFallback; ++drop) {
         CHECK(d.FailedLifts().empty());
         DropCreate(d, g, Frame(d, g, t), t + 100);
-        t += 5200;
+        t += 100 + CoopCreateGate::kMaxWaitMs;  // (the scene's create gate: fix-create-oom-crash-0144)
     }
     CHECK(d.FailedLifts() == std::vector<std::string>{"CoopPuppet_Child_Red"});
     // The planner then asks for the twin (the next create is CoopPuppet_Child_Red_NoLift).
@@ -698,7 +700,7 @@ TEST_CASE("puppet: no switch without a twin in the pack, or for an actor that wa
         Director d;  // a pack without twins (lifting off, or an older pack)
         d.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Child_Red")}));
         std::uint64_t t = 0;
-        for (int drop = 0; drop < 2 * Director::kLiftDropsFallback; ++drop, t += 5200) {
+        for (int drop = 0; drop < 2 * Director::kLiftDropsFallback; ++drop, t += 100 + CoopCreateGate::kMaxWaitMs) {
             DropCreate(d, g, Frame(d, g, t), t + 100);
         }
         CHECK(d.FailedLifts().empty());
@@ -719,7 +721,7 @@ TEST_CASE("puppet: no switch without a twin in the pack, or for an actor that wa
         std::uint64_t t = 20;
         for (int drop = 0; drop < 2 * Director::kLiftDropsFallback; ++drop) {  // ... and dropped while it loads
             DropCreate(d, g, calls, t + 100);
-            t += 5200;
+            t += 100 + CoopCreateGate::kMaxWaitMs;  // (the scene's create gate)
             calls = Frame(d, g, t);
         }
         CHECK(d.FailedLifts().empty());
@@ -1357,6 +1359,14 @@ TEST_CASE("puppet gear: a friend's boots are worn and our save's Bool is never w
 }
 
 TEST_CASE("puppet gear: a mask is worn in state 1, other pieces in state 2") {
+    // (the game makes these masks (equip 1): its head show / hair calls are not what this case counts)
+    const auto NoHead = [](Director& dd, Game& gg, std::uint64_t now) {
+        auto c = Frame(dd, gg, now);
+        c.erase(std::remove_if(c.begin(), c.end(), [](const auto& x) {
+                    return x.function == kBase + addr::kShowHeadArmor || x.function == kBase + addr::kHeadArmorHairBack;
+                }), c.end());
+        return c;
+    };
     Game g;
     Director d;
     MakeLive(d, g);
@@ -1369,7 +1379,7 @@ TEST_CASE("puppet gear: a mask is worn in state 1, other pieces in state 2") {
     t.gear[2] = "Armor_Child_Mask_Keaton";  // head, kind 7
     t.gear[3] = "Armor_Adult_Goron";        // tunic, kind 8
     d.SetInput(Wants({t}));
-    const auto calls = Frame(d, g, 30);
+    const auto calls = NoHead(d, g, 30);
     REQUIRE(calls.size() == 2);
     CHECK(calls[0].x[1] == 7u);
     CHECK(calls[0].x[3] == 1u);
@@ -1377,6 +1387,14 @@ TEST_CASE("puppet gear: a mask is worn in state 1, other pieces in state 2") {
     CHECK(calls[1].x[3] == 2u);
 }
 TEST_CASE("puppet gear: where null reads cannot give 0, the Hookshot is left off the puppet, and its slot is not ours (issue 232)") {
+    // (the game makes these masks (equip 1): its head show / hair calls are not what this case counts)
+    const auto NoHead = [](Director& dd, Game& gg, std::uint64_t now) {
+        auto c = Frame(dd, gg, now);
+        c.erase(std::remove_if(c.begin(), c.end(), [](const auto& x) {
+                    return x.function == kBase + addr::kShowHeadArmor || x.function == kBase + addr::kHeadArmorHairBack;
+                }), c.end());
+        return c;
+    };
     Game g;
     Director d;
     d.SetNullReadsZero(false);
@@ -1389,27 +1407,27 @@ TEST_CASE("puppet gear: where null reads cannot give 0, the Hookshot is left off
     Target t = At(1, 4, 5, 6);
     t.gear[2] = "Armor_Child_Mask_Skull";
     d.SetInput(Wants({t}));
-    auto calls = Frame(d, g, 20);
+    auto calls = NoHead(d, g, 20);
     REQUIRE(calls.size() == 1);  // the mask only
     CHECK(calls[0].x[1] == 7u);
 
     // The held slot is the Hookshot: no call is made for it, now or later.
     t.gear[CoopPuppet::kGearHeld] = "Weapon_Range_Hookshot";
     d.SetInput(Wants({t}));
-    CHECK(Frame(d, g, 100).empty());
-    CHECK(Frame(d, g, 3000).empty());
-    CHECK(Frame(d, g, 9000).empty());
+    CHECK(NoHead(d, g, 100).empty());
+    CHECK(NoHead(d, g, 3000).empty());
+    CHECK(NoHead(d, g, 9000).empty());
 
     // Its going away is no take-off either: the mask stays, nothing is made again.
     t.gear[CoopPuppet::kGearHeld] = "";
     d.SetInput(Wants({t}));
-    CHECK(Frame(d, g, 10000).empty());
-    CHECK(Frame(d, g, 20000).empty());
+    CHECK(NoHead(d, g, 10000).empty());
+    CHECK(NoHead(d, g, 20000).empty());
 
     // Any other piece of the same slot is worn as before: the slingshot, kind 5.
     t.gear[CoopPuppet::kGearHeld] = "Weapon_Range_SlingShot";
     d.SetInput(Wants({t}));
-    calls = Frame(d, g, 30000);
+    calls = NoHead(d, g, 30000);
     REQUIRE(calls.size() == 1);
     CHECK(calls[0].function == kBase + addr::kEquip);
     CHECK(calls[0].x[1] == 5u);
@@ -1421,15 +1439,15 @@ TEST_CASE("puppet gear: where null reads cannot give 0, the Hookshot is left off
     // frame's, as for a mask taken off)
     t.gear[CoopPuppet::kGearHeld] = "Weapon_Range_Hookshot";
     d.SetInput(Wants({t}));
-    CHECK(Frame(d, g, 40000).empty());
-    calls = Frame(d, g, 41000);
+    CHECK(NoHead(d, g, 40000).empty());
+    calls = NoHead(d, g, 41000);
     REQUIRE(calls.size() == 1);
     CHECK(calls[0].function == kBase + addr::kRequestDelete);
     // Made again (a delete, then a malloc and a create over the next frames),
     // and the Hookshot is never worn on it.
     bool equipped = false;
     for (std::uint64_t ms = 42000; ms <= 60000; ms += 1000) {
-        for (const auto& c : Frame(d, g, ms)) {
+        for (const auto& c : NoHead(d, g, ms)) {
             if (c.function == kBase + addr::kEquip) {
                 equipped = true;
             }
@@ -1474,6 +1492,14 @@ TEST_CASE("puppet gear: where null reads give 0, the Hookshot and the Longshot a
     CHECK_FALSE(off.LeftOff("Weapon_Range_SlingShot"));
 }
 TEST_CASE("puppet gear: a mask taken off is taken off with the game's call, a held item is only put away") {
+    // (the game makes these masks (equip 1): its head show / hair calls are not what this case counts)
+    const auto NoHead = [](Director& dd, Game& gg, std::uint64_t now) {
+        auto c = Frame(dd, gg, now);
+        c.erase(std::remove_if(c.begin(), c.end(), [](const auto& x) {
+                    return x.function == kBase + addr::kShowHeadArmor || x.function == kBase + addr::kHeadArmorHairBack;
+                }), c.end());
+        return c;
+    };
     Game g;
     Director d;
     MakeLive(d, g);
@@ -1486,40 +1512,40 @@ TEST_CASE("puppet gear: a mask taken off is taken off with the game's call, a he
     t.gear[CoopPuppet::kGearHeld] = "Weapon_Range_SlingShot";
     t.gear[2] = "Armor_Child_Mask_Skull";
     d.SetInput(Wants({t}));
-    auto calls = Frame(d, g, 20);
+    auto calls = NoHead(d, g, 20);
     REQUIRE(calls.size() == 2);  // the mask and the slingshot
 
     // The slingshot's slot empties: put away as its player's, nothing made again.
     t.gear[CoopPuppet::kGearHeld] = "";
     d.SetInput(Wants({t}));
-    CHECK(Frame(d, g, 100).empty());
-    CHECK(Frame(d, g, 3000).empty());
+    CHECK(NoHead(d, g, 100).empty());
+    CHECK(NoHead(d, g, 3000).empty());
 
     // The mask comes off: a moment of "" (a load) is nothing...
     t.gear[2] = "";
     d.SetInput(Wants({t}));
-    CHECK(Frame(d, g, 3100).empty());
+    CHECK(NoHead(d, g, 3100).empty());
     t.gear[2] = "Armor_Child_Mask_Skull";
     d.SetInput(Wants({t}));
-    CHECK(Frame(d, g, 3200).empty());  // still worn: no call
+    CHECK(NoHead(d, g, 3200).empty());  // still worn: no call
     t.gear[2] = "";
     d.SetInput(Wants({t}));
-    CHECK(Frame(d, g, 3300).empty());
-    CHECK(Frame(d, g, 3300 + Director::kTakeOffMs - 10).empty());
+    CHECK(NoHead(d, g, 3300).empty());
+    CHECK(NoHead(d, g, 3300 + Director::kTakeOffMs - 10).empty());
     // ...gone this long, the game's own call takes it off (head: index 0).
-    calls = Frame(d, g, 3300 + Director::kTakeOffMs);
+    calls = NoHead(d, g, 3300 + Director::kTakeOffMs);
     REQUIRE(calls.size() == 1);
     CHECK(calls[0].function == kBase + addr::kUnequipArmor);
     CHECK(calls[0].x[0] == kEu);
     CHECK(calls[0].x[1] == 0u);
     CHECK(calls[0].x[2] == 0u);
     // Taken off: no remake, nothing more.
-    CHECK(Frame(d, g, 3300 + Director::kTakeOffMs + 10).empty());
-    CHECK(Frame(d, g, 3300 + Director::kTakeOffMs + 5000).empty());
+    CHECK(NoHead(d, g, 3300 + Director::kTakeOffMs + 10).empty());
+    CHECK(NoHead(d, g, 3300 + Director::kTakeOffMs + 5000).empty());
     // Put on again later: worn with the equip call.
     t.gear[2] = "Armor_Child_Mask_Bunny";
     d.SetInput(Wants({t}));
-    calls = Frame(d, g, 9000);
+    calls = NoHead(d, g, 9000);
     REQUIRE(calls.size() == 1);
     CHECK(calls[0].function == kBase + addr::kEquip);
     CHECK(calls[0].x[1] == 7u);
@@ -1718,6 +1744,14 @@ TEST_CASE("puppet gear: each hand item is worn in the same hand slot as on its p
 }
 
 TEST_CASE("puppet gear: a refused take-off and a sword taken off make the puppet again") {
+    // (the game makes these masks (equip 1): its head show / hair calls are not what this case counts)
+    const auto NoHead = [](Director& dd, Game& gg, std::uint64_t now) {
+        auto c = Frame(dd, gg, now);
+        c.erase(std::remove_if(c.begin(), c.end(), [](const auto& x) {
+                    return x.function == kBase + addr::kShowHeadArmor || x.function == kBase + addr::kHeadArmorHairBack;
+                }), c.end());
+        return c;
+    };
     Game g;
     Director d;
     MakeLive(d, g);
@@ -1730,15 +1764,15 @@ TEST_CASE("puppet gear: a refused take-off and a sword taken off make the puppet
     Target t = At(1, 4, 5, 6);
     t.gear[2] = "Armor_Child_Mask_Skull";
     d.SetInput(Wants({t}));
-    REQUIRE(Frame(d, g, 20).size() == 1);
+    REQUIRE(NoHead(d, g, 20).size() == 1);
     t.gear[2] = "";
     d.SetInput(Wants({t}));
-    CHECK(Frame(d, g, 100).empty());
-    auto calls = Frame(d, g, 100 + Director::kTakeOffMs);
+    CHECK(NoHead(d, g, 100).empty());
+    auto calls = NoHead(d, g, 100 + Director::kTakeOffMs);
     // Asked and refused; the next frame deletes it, to make it again.
     REQUIRE(calls.size() == 1);
     CHECK(calls[0].function == kBase + addr::kUnequipArmor);
-    calls = Frame(d, g, 110 + Director::kTakeOffMs);
+    calls = NoHead(d, g, 110 + Director::kTakeOffMs);
     REQUIRE(calls.size() == 1);
     CHECK(calls[0].function == kBase + addr::kRequestDelete);
 
@@ -1752,12 +1786,12 @@ TEST_CASE("puppet gear: a refused take-off and a sword taken off make the puppet
     Target t2 = At(1, 4, 5, 6);
     t2.gear[0] = "Weapon_Sword_Kokiri";
     d2.SetInput(Wants({t2}));
-    REQUIRE(Frame(d2, g2, 20).size() == 1);
+    REQUIRE(NoHead(d2, g2, 20).size() == 1);
     t2.gear[0] = "";
     d2.SetInput(Wants({t2}));
-    CHECK(Frame(d2, g2, 100).empty());
-    CHECK(Frame(d2, g2, 100 + Director::kTakeOffMs).empty());
-    calls = Frame(d2, g2, 110 + Director::kTakeOffMs);
+    CHECK(NoHead(d2, g2, 100).empty());
+    CHECK(NoHead(d2, g2, 100 + Director::kTakeOffMs).empty());
+    calls = NoHead(d2, g2, 110 + Director::kTakeOffMs);
     REQUIRE(calls.size() == 1);
     CHECK(calls[0].function == kBase + addr::kRequestDelete);
 }
@@ -2599,7 +2633,7 @@ TEST_CASE("puppet join: deleted by a load before the camera goes, made again aft
     CHECK(calls[0].function == kBase + addr::kCreate);
 }
 
-TEST_CASE("puppet join: a dropped create of the wrong age is followed by the right one at once") {
+TEST_CASE("puppet join: a dropped create of the wrong age is followed by the right one once the scene's gate opens") {
     Game g;
     Director d;
     d.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Adult")}));
@@ -2613,9 +2647,11 @@ TEST_CASE("puppet join: a dropped create of the wrong age is followed by the rig
     REQUIRE(d.Slots()[0].phase == Phase::idle);
     // The same actor waits 5 s...
     CHECK(Frame(d, g, 200).empty());
-    // ...the child, now that the age is read right, does not.
+    // ...the child, now that the age is read right, as soon as the scene's create gate opens (fix-create-oom-crash-0144:
+    // a drop means the game is short of actor memory here, whichever body is asked next).
     d.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Child")}));
-    calls = Frame(d, g, 300);
+    CHECK(Frame(d, g, 300).empty());
+    calls = Frame(d, g, 100 + CoopCreateGate::kFirstWaitMs);
     REQUIRE(calls.size() == 1);
     CHECK(calls[0].function == kBase + addr::kCreate);
     CHECK(d.Slots()[0].actor_name == "CoopPuppet_Child");
@@ -2983,16 +3019,96 @@ TEST_CASE("puppet gear: nothing is worn while parked, a piece left behind is wor
     CHECK(Frame(d, g, 2600).empty());
     CHECK(Frame(d, g, 2700).size() == 1);  // try 3
     CHECK(Frame(d, g, 3800).empty());
-    CHECK(Frame(d, g, 3900).empty());       // given up
-    CHECK(Frame(d, g, 6000).empty());
+    // fix-puppet-gear-rewear-refused-0144: still left behind after kRewearTries: a puppet (not a real Player) is
+    // made again with its gear, since the game keeps the piece it has (never "given up" with the sword 500 m away).
+    int deletes = 0;
+    for (std::uint64_t now = 3900; now <= 6000; now += 100) {
+        for (const auto& c : Frame(d, g, now)) deletes += c.function == kBase + addr::kRequestDelete ? 1 : 0;
+    }
+    CHECK(deletes >= 1);
     int tries = 0;
     int given_up = 0;
+    int remade = 0;
     for (const auto& line : log) {
-        tries += line.find("worn again") != std::string::npos ? 1 : 0;
+        tries += line.find("left behind (") != std::string::npos && line.find("worn again") != std::string::npos ? 1 : 0;
         given_up += line.find("given up") != std::string::npos ? 1 : 0;
+        remade += line.find("tries: the puppet is made again with its gear") != std::string::npos ? 1 : 0;
     }
     CHECK(tries == 3);
-    CHECK(given_up == 1);
+    CHECK(given_up == 0);
+    CHECK(remade == 1);
+}
+
+TEST_CASE("puppet gear (fix-puppet-gear-rewear-refused-0144): a wear the game refused is not worn, asked again") {
+    Game g;
+    std::vector<std::string> log;
+    Director d([&](const std::string& line) { log.push_back(line); });
+    MakeLive(d, g);
+    constexpr std::uint64_t kParts = 0x500000000;
+    constexpr std::uint64_t kEu = kParts + 0x800;
+    constexpr std::uint64_t kHolder = kParts + 0x2800;
+    constexpr std::uint64_t kPiece = kParts + 0x2900;
+    constexpr std::uint64_t kName = kParts + 0x2400;   // (clear of the piece's fields up to +0x31c + 12)
+    g.guest.Map(kParts, 0x3000);
+    g.guest.Set(kActor + addr::kActorParts, kParts);
+    g.guest.Set(kParts + addr::kPartsEquipmentUser, kEu);
+    for (std::uint32_t s = 0; s < 8; ++s) {
+        g.guest.Set(kEu + addr::kEquipSlots + addr::kEquipSlotStride * s + addr::kEquipSlotId,
+                    std::uint32_t{0xFFFFFFFF});
+    }
+    const auto count = [&](const char* what) {
+        int n = 0;
+        for (const auto& line : log) n += line.find(what) != std::string::npos ? 1 : 0;
+        return n;
+    };
+    const auto equips = [&](std::uint64_t from, std::uint64_t to) {
+        int n = 0;
+        for (std::uint64_t now = from; now < to; now += 50) {
+            for (const auto& c : Frame(d, g, now)) n += c.function == kBase + addr::kEquip ? 1 : 0;
+        }
+        return n;
+    };
+    Target t = At(1, 4, 5, 6);
+    t.gear[0] = "Weapon_Sword_Kokiri";
+    t.drawn = std::uint8_t{0};
+    t.show = CoopPuppet::Show::show;
+    d.SetInput(Wants({t}));
+
+    // Refused (returned 0, its slot empty): not worn, asked again kRewearMs apart, kRewearTries at most.
+    g.equip_result = 0;
+    CHECK(equips(30, 30 + Director::kRewearMs - 50) == 1);
+    CHECK(equips(30 + Director::kRewearMs, 10000) == Director::kRewearTries - 1);
+    CHECK(count("(returned 0): refused, its slot holds nothing") == Director::kRewearTries);
+    CHECK(count("given up after") == 1);
+
+    // A park, then shown again: asked anew; the game wears it now: worn, nothing more.
+    t.show = CoopPuppet::Show::hide;
+    d.SetInput(Wants({t}));
+    CHECK(equips(10000, 10200) == 0);
+    t.show = CoopPuppet::Show::show;
+    d.SetInput(Wants({t}));
+    g.equip_result = 1;
+    CHECK(equips(10200, 10300) == 1);
+    CHECK(equips(10300, 15000) == 0);
+
+    // Another sword, returned 0 while its slot already holds that very piece (a left-behind piece worn again: the
+    // game makes no second one): worn, not asked again.
+    const std::uint64_t link = kEu + addr::kEquipSlots;
+    g.guest.Set(link + addr::kEquipSlotId, std::uint32_t{0x30});
+    g.guest.Set(link + addr::kEquipSlotHolder, kHolder);
+    g.guest.Set(kHolder + addr::kHolderActor, kPiece);
+    g.guest.Set(kPiece + addr::kActorState, addr::kStatePresent);
+    g.guest.Set(kPiece + addr::kActorPosition, CoopPuppet::Vec3{4.0f, 5.0f, 6.0f});   // (at the puppet)
+    std::array<char, 64> text{};
+    const std::string_view master = "Weapon_Sword_Master";
+    std::memcpy(text.data(), master.data(), master.size());
+    g.guest.Write(kName, text.data(), text.size());
+    g.guest.Set(kPiece + addr::kActorName, kName);
+    t.gear[0] = std::string(master);
+    d.SetInput(Wants({t}));
+    g.equip_result = 0;
+    CHECK(equips(15000, 20000) == 1);
+    CHECK(count("its slot already holds that piece") == 1);
 }
 
 TEST_CASE("puppet gear (row 320): a twin the game did not make falls back to the 0.12.0 copy, made twins stay") {
@@ -3759,10 +3875,13 @@ struct NativeReset {
         CoopPuppet::SetGameHolds(0);
         CoopPuppet::WatchGamePlaces(false);
         for (std::uint8_t n = 1; n < 32; ++n) CoopPuppet::ForgetNative(n);
+        CoopPuppet::ForgetNativeFailures();
     }
 };
 std::vector<std::pair<int, std::string>> g_native_fails;
 void RecordNativeFail(std::uint8_t number, const std::string& why) { g_native_fails.emplace_back(number, why); }
+// Player n's real Player is off here (failed: CoopPuppet::NativeAllowed masks it).
+bool NativeOff(std::uint8_t n) { return (CoopPuppet::NativeAllowed() & (1u << n)) == 0; }
 
 // A spawned real Player's three components (Player, Life, Physics).
 void GiveComponents(Game& g) {
@@ -4078,6 +4197,58 @@ TEST_CASE("native player G4: a character's real Player not made twice drops only
     CHECK(d.NativeTimeouts(1) == 0);   // (Link's real Player of that player counts its own timeouts from 0)
 }
 
+// fix-carry-refused-custom-models-0144 (velvet .1:3118: P1's real Player "not made in 10 s, 2x" made every copy a puppet
+// and refused every lift for the session): a failure ends only that player's real Player, until our next zone load.
+TEST_CASE("native player: a failed real Player is that player's only, tried again at our next zone load") {
+    NativeReset reset;
+    g_native_fails.clear();
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    CoopPuppet::SetNativeFail(&RecordNativeFail);
+    CoopPuppet::NativeFailed(1, "was not made in 10004 ms, 2x");
+    CHECK(CoopPuppet::NativeAllowed() == (0xffffu & ~(1u << 1)));  // P3's and the others' stay
+    CHECK(CoopPuppet::NativeFailWhy(1).find("not made") != std::string::npos);
+    CHECK(CoopPuppet::NativeFailWhy(3).empty());
+    CHECK(CoopPuppet::NativeRetryText(1).find("next zone load") != std::string::npos);
+    REQUIRE(g_native_fails.size() == 1);
+    CoopPuppet::NativeLookSceneLoaded();                            // our zone loaded: tried again
+    CHECK(CoopPuppet::NativeAllowed() == 0xffffu);
+    CHECK(CoopPuppet::NativeFailWhy(1).empty());
+    for (int i = 0; i < CoopPuppet::kNativeStrikes - 1; ++i) CoopPuppet::NativeFailed(1, "was not made");
+    CHECK(CoopPuppet::NativeStrikes(1) == CoopPuppet::kNativeStrikes);
+    CHECK(CoopPuppet::NativeRetryText(1).find("rest of the session") != std::string::npos);
+    CoopPuppet::NativeLookSceneLoaded();                            // the third failure: kept for the session
+    CHECK(CoopPuppet::NativeAllowed() == (0xffffu & ~(1u << 1)));
+    CHECK_FALSE(CoopPuppet::NativeFailWhy(1).empty());
+    CoopPuppet::ForgetNative(1);                                    // they left: whoever has P1 next starts clean
+    CHECK(CoopPuppet::NativeAllowed() == 0xffffu);
+    CHECK(CoopPuppet::NativeStrikes(1) == 0);
+    CHECK(CoopPuppet::NativeFailWhy(1).empty());
+    CoopPuppet::NativeFailed(1, "was not made");
+    CoopPuppet::ForgetNativeFailures();                             // a new session
+    CHECK(CoopPuppet::NativeAllowed() == 0xffffu);
+}
+
+TEST_CASE("native player G4: a failed character's real Player is its puppet only until our next zone load") {
+    NativeReset reset;
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    Game g;
+    Director d;
+    d.SetInput(Wants({At(1, 0, 0, 0, "CoopNative_Child_C095")}));
+    Frame(d, g, 0);
+    Frame(d, g, Director::kCreateTimeoutMs + 1);
+    Frame(d, g, Director::kCreateTimeoutMs + 6000);
+    Frame(d, g, 2 * Director::kCreateTimeoutMs + 6001);   // not made twice: its puppet
+    auto failed = d.FailedTunics();
+    REQUIRE(std::find(failed.begin(), failed.end(), "CoopNative_Child_C095") != failed.end());
+    CHECK(CoopPuppet::NativeFailWhy(1).find("CoopNative_Child_C095") != std::string::npos);  // the lift says it
+    CHECK(CoopPuppet::NativeAllowed() == 0xffffu);       // Link's real Players stay
+    CoopPuppet::NativeLookSceneLoaded();
+    Frame(d, g, 2 * Director::kCreateTimeoutMs + 6100);   // the director sees the load
+    failed = d.FailedTunics();
+    CHECK(std::find(failed.begin(), failed.end(), "CoopNative_Child_C095") == failed.end());
+    CHECK(CoopPuppet::NativeFailWhy(1).empty());
+}
+
 TEST_CASE("native player: a real Player without its components ends the session's real Players") {
     NativeReset reset;
     g_native_fails.clear();
@@ -4087,7 +4258,7 @@ TEST_CASE("native player: a real Player without its components ends the session'
     Director d;
     MakeNativeLive(d, g, At(1, 0, 0, 0, "Player_Child"), kBase + addr::kActorVtable, false);
     for (std::uint64_t t = 240; t < 600; t += 33) Frame(d, g, t);
-    CHECK(CoopPuppet::NativeAllowed() == 0u);  // every copy plain at the next plan
+    CHECK(CoopPuppet::NativeAllowed() == (0xffffu & ~(1u << 1)));  // every copy plain at the next plan
     REQUIRE_FALSE(g_native_fails.empty());
     CHECK(g_native_fails[0].first == 1);
     CHECK(g_native_fails[0].second.find("component") != std::string::npos);
@@ -4113,7 +4284,7 @@ TEST_CASE("native player: one create timeout (a slow load) keeps the real Player
     REQUIRE(again.size() == 1);
     CHECK(again[0].function == kBase + addr::kCreate);    // the real Player asked again
     Frame(d, g, 2 * Director::kCreateTimeoutMs + 6001);   // timeout 2: the fallback
-    CHECK(CoopPuppet::NativeAllowed() == 0u);
+    CHECK(CoopPuppet::NativeAllowed() == (0xffffu & ~(1u << 1)));
     REQUIRE(g_native_fails.size() == 1);
     CHECK(g_native_fails[0].first == 1);
     CHECK(g_native_fails[0].second.find("2x") != std::string::npos);
@@ -4165,7 +4336,7 @@ TEST_CASE("native player: create timeouts count in a row per player, reset by a 
     Frame(d, g, t += Director::kCreateTimeoutMs + 1);                // timeout 1 of the new session
     REQUIRE(made());
     Frame(d, g, t += Director::kCreateTimeoutMs + 1);                // timeout 2 in a row: the plain puppet
-    CHECK(CoopPuppet::NativeAllowed() == 0u);
+    CHECK(CoopPuppet::NativeAllowed() == (0xffffu & ~(1u << 1)));
     CHECK(g_native_fails.size() == 1);
 }
 
@@ -4244,7 +4415,7 @@ TEST_CASE("native player: a spawned character does not prove Link's real Player:
     CHECK(CoopPuppet::NativeAllowed() == 0xffffu);
     REQUIRE(NextCreate(d, g, t));
     Frame(d, g, t += Director::kCreateTimeoutMs + 1);                 // timeout 2: the plain puppet
-    CHECK(CoopPuppet::NativeAllowed() == 0u);
+    CHECK(CoopPuppet::NativeAllowed() == (0xffffu & ~(1u << 1)));
     CHECK(g_native_fails.size() == 1);
 }
 
@@ -4303,7 +4474,7 @@ TEST_CASE("native player: a made actor the game has not run yet is kept, held ou
         CHECK(CoopPuppet::NativeAllowed() == 0xffffu);                // no fallback for slow phases
         CHECK(g_native_fails.empty());
     } else {
-        CHECK(CoopPuppet::NativeAllowed() == 0u);                     // never run twice: the plain puppet
+        CHECK(CoopPuppet::NativeAllowed() == (0xffffu & ~(1u << 1)));                     // never run twice: the plain puppet
         REQUIRE(g_native_fails.size() == 1);
         CHECK(g_native_fails[0].second.find("not run by the game") != std::string::npos);
     }
@@ -4406,7 +4577,7 @@ TEST_CASE("native player: an actor class without the known setter ends the sessi
     Director d;
     MakeNativeLive(d, g, At(2, 0, 0, 0, "Player_Child"), kVtable, true);
     for (std::uint64_t t = 240; t < 600; t += 33) Frame(d, g, t);
-    CHECK(CoopPuppet::NativeAllowed() == 0u);
+    CHECK(CoopPuppet::NativeAllowed() == (0xffffu & ~(1u << 2)));
     REQUIRE_FALSE(g_native_fails.empty());
     CHECK(g_native_fails[0].first == 2);
     CHECK(g_native_fails[0].second.find("setter") != std::string::npos);
@@ -4452,23 +4623,138 @@ TEST_CASE("native player: put back on its player's place with the game's setter,
     CHECK(Frame(d, g, 499).empty());  // it stayed there: nothing more
     CHECK(g_native_fails.empty());
 
-    // It never follows (the game has it back where it was each frame): put back once every kFarWaitMs, and after
-    // kNativeFarPuts in a row (~3 s, as the 90 frames before) the session's real Players end.
+    // It never follows (the game has it back where it was each frame) while its input comes on time: put back once
+    // every kFarWaitMs, and after kNativeFarPuts in a row (~3 s, as the 90 frames before) only that player's copy is
+    // their puppet (fix-native-player-far-fallback-0144: the session's other real Players stay).
     d.SetInput(Wants({At(1, 5.0f, 0, 0, "Player_Child")}));
     std::uint64_t t = 532;
     const std::uint64_t from = t;
     int puts = 0;
-    for (std::uint32_t i = 0; i < 400 && g_native_fails.empty(); ++i, t += 33) {
+    for (std::uint32_t i = 0; i < 400 && !NativeOff(1); ++i, t += 33) {
+        CoopPuppet::NativeInputHeard(1);
         g.guest.Set(kActor + addr::kActorPosition, std::array<float, 3>{0, 0, 0});
         Frame(d, g, t);
         if (g.guest.Get<std::array<float, 3>>(kActor + addr::kActorPosition)[0] > 4.9f) ++puts;
     }
-    REQUIRE(g_native_fails.size() == 1);
+    REQUIRE(NativeOff(1));
     CHECK(puts == static_cast<int>(Director::kNativeFarPuts));
     CHECK(t - from >= Director::kNativeFarPuts * static_cast<std::uint64_t>(CoopNativeKeep::kFarWaitMs) - 200);
     CHECK(g_native_fails[0].first == 1);
     CHECK(g_native_fails[0].second.find("does not follow") != std::string::npos);
-    CHECK(CoopPuppet::NativeAllowed() == 0u);
+    CHECK(CoopPuppet::NativeAllowed() == (0xffffu & ~(1u << 1)));
+}
+
+// fix-native-player-far-fallback-0144: put-backs from the network or a jump of their place never count.
+namespace {
+// Player 1's live real Player held at the origin by the game each frame while its player stands 'want' off;
+// 'heard' says whether their input frames came that frame. Returns how many frames it was put on their place.
+int HeldOff(Director& d, Game& g, std::uint64_t& t, std::uint64_t ms, const std::function<Target(std::uint64_t)>& want,
+            const std::function<bool(std::uint64_t)>& heard) {
+    int puts = 0;
+    for (const std::uint64_t end = t + ms; t < end; t += 33) {
+        if (heard(t)) CoopPuppet::NativeInputHeard(1);
+        d.SetInput(Wants({want(t)}));
+        g.guest.Set(kActor + addr::kActorPosition, std::array<float, 3>{0, 0, 0});
+        Frame(d, g, t);
+        const auto at = g.guest.Get<std::array<float, 3>>(kActor + addr::kActorPosition);
+        if (std::fabs(at[0]) > 1.0f) ++puts;
+    }
+    return puts;
+}
+}  // namespace
+
+TEST_CASE("native player: far fallback: a 3 s gap of their input puts it back, never counted, on time it counts") {
+    NativeReset reset;
+    g_native_fails.clear();
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    CoopPuppet::SetNativeFail(&RecordNativeFail);
+    Game g;
+    Director d;
+    MakeNativeLive(d, g, At(1, 0, 0, 0, "Player_Child"), kBase + addr::kActorVtable, true);
+    std::uint64_t t = 240;
+    const auto off = [](std::uint64_t) { return At(1, 5.0f, 0, 0, "Player_Child"); };
+    HeldOff(d, g, t, 200, [](std::uint64_t) { return At(1, 0, 0, 0, "Player_Child"); },
+            [](std::uint64_t) { return true; });
+    const std::uint64_t gap = t;
+    const int puts = HeldOff(d, g, t, 3500, off, [&](std::uint64_t) { return false; });  // connection lost 3.5 s
+    CHECK(puts >= 4);                                     // put on their place all the same
+    CHECK_FALSE(NativeOff(1));
+    CHECK(g_native_fails.empty());
+    CHECK(t - gap >= 3000);
+    // Their input on time again and it still never follows: that is counted, for that player only.
+    HeldOff(d, g, t, 5000, off, [](std::uint64_t) { return true; });
+    CHECK(NativeOff(1));
+    REQUIRE(g_native_fails.size() == 1);
+    CHECK(g_native_fails[0].second.find("does not follow") != std::string::npos);
+    CHECK(CoopPuppet::NativeAllowed() == (0xffffu & ~(1u << 1)));  // the others' real Players stay
+}
+
+TEST_CASE("native player: far fallback: late place samples or no input yet are never counted") {
+    NativeReset reset;
+    g_native_fails.clear();
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    CoopPuppet::SetNativeFail(&RecordNativeFail);
+    Game g;
+    Director d;
+    MakeNativeLive(d, g, At(1, 0, 0, 0, "Player_Child"), kBase + addr::kActorVtable, true);
+    std::uint64_t t = 240;
+    SUBCASE("no input of theirs came yet (a PLAYER_INPUT never sent)") {
+        CHECK(HeldOff(d, g, t, 6000, [](std::uint64_t) { return At(1, 5.0f, 0, 0, "Player_Child"); },
+                      [](std::uint64_t) { return false; }) >= 5);
+    }
+    SUBCASE("their samples 3 s late, input on time") {
+        CHECK(HeldOff(d, g, t, 6000,
+                      [](std::uint64_t) {
+                          Target w = At(1, 5.0f, 0, 0, "Player_Child");
+                          w.sample_age_ms = 3000;
+                          return w;
+                      },
+                      [](std::uint64_t) { return true; }) >= 5);
+    }
+    CHECK_FALSE(NativeOff(1));
+    CHECK(g_native_fails.empty());
+}
+
+TEST_CASE("native player: far fallback: their place jumping (a warp, a void-out) is put there, never counted") {
+    NativeReset reset;
+    g_native_fails.clear();
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    CoopPuppet::SetNativeFail(&RecordNativeFail);
+    Game g;
+    Director d;
+    MakeNativeLive(d, g, At(1, 0, 0, 0, "Player_Child"), kBase + addr::kActorVtable, true);
+    std::uint64_t t = 240;
+    // A warp every 400 ms, 10 m off each time (past kFarNowM): put there at once each time, the input on time.
+    const int puts = HeldOff(d, g, t, 6000,
+                             [](std::uint64_t at) {
+                                 return At(1, 10.0f + static_cast<float>((at / 400) % 2) * 10.0f, 0, 0, "Player_Child");
+                             },
+                             [](std::uint64_t) { return true; });
+    CHECK(puts >= 10);
+    CHECK_FALSE(NativeOff(1));
+    CHECK(g_native_fails.empty());
+}
+
+TEST_CASE("native player: far fallback: 5 players: one stray is that player's puppet only, tried at a scene load") {
+    NativeReset reset;
+    using CoopPuppet::Planner;
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    std::array<CoopPuppet::Remote, 6> r{};
+    for (std::uint8_t n = 1; n <= 5; ++n) r[n].number = n;
+    const std::string why = "does not follow its player's input";
+    CoopPuppet::NativeFailed(4, why);
+    for (std::uint8_t n = 1; n <= 5; ++n) CHECK(Planner::NativeShows(r[n], CoopPuppet::Show::show, nullptr) == (n != 4));
+    CoopPuppet::NativeLookSceneLoaded();                   // our next scene: tried again
+    CHECK(Planner::NativeShows(r[4], CoopPuppet::Show::show, nullptr));
+    CoopPuppet::NativeFailed(4, why);
+    CoopPuppet::NativeLookSceneLoaded();
+    CoopPuppet::NativeFailed(4, why);
+    CHECK(CoopPuppet::NativeStrikes(4) == CoopPuppet::kNativeStrikes);
+    CoopPuppet::NativeLookSceneLoaded();                   // the last try: their puppet for the session
+    CHECK_FALSE(Planner::NativeShows(r[4], CoopPuppet::Show::show, nullptr));
+    CHECK(Planner::NativeShows(r[5], CoopPuppet::Show::show, nullptr));
+    CoopPuppet::ForgetNative(4);                           // left: whoever has the number next starts again
+    CHECK(Planner::NativeShows(r[4], CoopPuppet::Show::show, nullptr));
 }
 
 TEST_CASE("native player: a local co-op player's real Player is never checked or put back") {
@@ -5540,7 +5826,7 @@ TEST_CASE("native look: the Director keeps the donor made and parked, and lets i
     }
 
     SUBCASE("the donor (stand-in or hidden) wears its player's look: eyes, hair, the same player") {
-        // (looks-native-0130 G1: the donor's own number kDonorBase + 1 has no look; it was dressed with "none" and
+        // (looks-native-0130 G1: the donor's own number CoopPuppet::kDonorBase + 1 has no look; it was dressed with "none" and
         // every action's stand-in showed the game's own eyes, hair and grip)
         coop::net::Client client{coop::net::ClientConfig{}};   // (never started: nothing sent)
         coop::net::Event look;
@@ -5732,7 +6018,8 @@ TEST_CASE("native moves: the planner parks the real Player at once and shows it 
 // Row 312 (lift-child-312, rc17f hand-shots-0121-6 p4/lift2-before-A): a young player standing next to our Link was
 // their real Player, which has no Lift prompt and is never lifted: A did nothing. With lifting on (a connected
 // session) and a pack that lifts, a young player within reach is shown by their donor (the young puppet with Lift);
-// out of reach, the real Player again after kNativeBackMs. An adult never; lifting off or a pack without it: never.
+// out of reach, the real Player again after kNativeBackMs. An adult too (owner 2026-12-14: every age is lifted); an age
+// not known yet, lifting off or a pack without it: never.
 TEST_CASE("native moves: a young player near our Link is shown by their liftable donor (row 312)") {
     NativeReset reset;
     using CoopPuppet::Planner;
@@ -5746,7 +6033,11 @@ TEST_CASE("native moves: a young player near our Link is shown by their liftable
     CHECK_FALSE(Planner::LiftNear(false, true, r, std::nullopt));  // our Link not read
     CoopPuppet::Remote adult = r;
     adult.young = false;
-    CHECK_FALSE(Planner::LiftNear(false, true, adult, ours));  // adults are never lifted (owner rule 11-19)
+    adult.adult = true;
+    CHECK(Planner::LiftNear(false, true, adult, ours));        // an adult is lifted too (owner 2026-12-14)
+    CoopPuppet::Remote unknown = r;
+    unknown.young = false;
+    CHECK_FALSE(Planner::LiftNear(false, true, unknown, ours));  // age not known yet: never
     r.position = {2.3f, 0.0f, 0.0f};
     CHECK_FALSE(Planner::LiftNear(false, true, r, ours));      // 2.3 m coming in: not yet
     CHECK(Planner::LiftNear(true, true, r, ours));             // 2.3 m going out: still near (no flicker)
@@ -6846,7 +7137,7 @@ TEST_CASE("form copies native P1: HideFormed hides every body of a formed player
     real.actor = "Player";
     real.donor = "CoopPuppet_Child_Blue";
     Target pvp;  // a body of player 1's under a donor number
-    pvp.number = static_cast<std::uint8_t>(kDonorBase + 1);
+    pvp.number = static_cast<std::uint8_t>(CoopPuppet::kDonorBase + 1);
     pvp.actor = "CoopPuppet_Child_Blue_Pvp";
     Target other;  // player 2: untouched
     other.number = 2;
@@ -6876,7 +7167,7 @@ TEST_CASE("form damage D3: HideFormed hides a formed player's _Pvp bodies too, t
     twin.actor = "CoopNative_Child_Pvp";
     twin.donor = "CoopPuppet_Child_Red_Pvp";
     Target spare;  // another body of player 1's (a lift's fresh spare)
-    spare.number = static_cast<std::uint8_t>(kDonorBase + 1);
+    spare.number = static_cast<std::uint8_t>(CoopPuppet::kDonorBase + 1);
     spare.actor = "CoopPuppet_Child_Red_Pvp";
     Target plain;  // player 2's plain _Pvp puppet (not native)
     plain.number = 2;
@@ -8180,6 +8471,255 @@ TEST_CASE("puppet stand-in rung 4: the stand-in refused 6x ends at the name tag 
     CHECK_FALSE(d.StandInNotice().made);
 }
 
+TEST_CASE("puppet: DropFallback steps a body the game drops here down one name at a time (fix-players-invisible-until-load-0144)") {
+    using CoopPuppet::DropFallback;
+    const std::vector<std::string> none;
+    CHECK(DropFallback("CoopPuppet_Child_C098_Carry", "", false, none, true) == "CoopPuppet_Child_C098_Carry");
+    // The owner's 12-14 run (velvet longshot_log.4): P2's carry twin dropped all scene long -> its copy -> the plain
+    // copy -> the game's own stand-in, each only once the one before is dropped here too.
+    std::vector<std::string> d{"CoopPuppet_Child_C098_Carry"};
+    CHECK(DropFallback("CoopPuppet_Child_C098_Carry", "", false, d, true) == "CoopPuppet_Child_C098");
+    d.push_back("CoopPuppet_Child_C098");
+    CHECK(DropFallback("CoopPuppet_Child_C098_Carry", "", false, d, true) == "CoopPuppet_Child");
+    d.push_back("CoopPuppet_Child");
+    CHECK(DropFallback("CoopPuppet_Child_C098_Carry", "", false, d, true) == CoopStandIn::ActorFor(false));
+    CHECK(DropFallback("CoopPuppet_Child_C098_Carry", "", false, d, false) == "CoopPuppet_Child");  // stand-in off
+    // A real Player -> its look donor's copy, then that copy's own steps.
+    CHECK(DropFallback("CoopNative_Child_C095", "CoopPuppet_Child_C095_Carry", false, {"CoopNative_Child_C095"},
+                       true) == "CoopPuppet_Child_C095_Carry");
+    CHECK(DropFallback("CoopNative_Child_C095", "CoopPuppet_Child_C095_Carry", false,
+                       {"CoopNative_Child_C095", "CoopPuppet_Child_C095_Carry"}, true) == "CoopPuppet_Child_C095");
+    CHECK(DropFallback("CoopNative_Child", "", false, {"CoopNative_Child"}, true) == "CoopPuppet_Child");
+    // _Pvp and quiet kept; the adult's names.
+    CHECK(DropFallback("CoopPuppet_Adult_C099_Pvp", "", true, {"CoopPuppet_Adult_C099_Pvp"}, true) ==
+          "CoopPuppet_Adult_Pvp");
+    CHECK(DropFallback("CoopPuppet_ChildQuiet_Red", "", false, {"CoopPuppet_ChildQuiet_Red"}, true) ==
+          "CoopPuppet_ChildQuiet");
+    CHECK(DropFallback("CoopPuppet_Child_Red_NoLift", "", false, {"CoopPuppet_Child_Red_NoLift"}, true) ==
+          "CoopPuppet_Child_NoLift");
+    // Nothing below the game's own stand-in: it keeps being asked.
+    CHECK(DropFallback(CoopStandIn::ActorFor(true), "", true, {CoopStandIn::ActorFor(true)}, true) ==
+          CoopStandIn::ActorFor(true));
+}
+
+TEST_CASE("puppet: a body the game drops twice in a scene is listed until the next scene (fix-players-invisible-until-load-0144)") {
+    Game g;
+    Director d;
+    d.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Child_Red")}));
+    std::uint64_t t = 0;
+    DropCreate(d, g, Frame(d, g, t), t + 100);
+    CHECK(d.DroppedHere().empty());  // one drop: asked again (once the scene's create gate opens: fix-create-oom-crash-0144)
+    t += 100 + CoopCreateGate::kFirstWaitMs + 50;
+    DropCreate(d, g, Frame(d, g, t), t + 100);
+    CHECK(d.DroppedHere() == std::vector<std::string>{"CoopPuppet_Child_Red"});
+    // The planner names the next body down; it is asked once the gate's second wait (10 s) is over.
+    d.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Child")}));
+    const auto calls = Frame(d, g, t + 100 + 2 * CoopCreateGate::kFirstWaitMs + 10);
+    bool asked = false;
+    for (const auto& c : calls) asked = asked || c.function == kBase + addr::kCreate;
+    CHECK(asked);
+    CHECK(d.Slots()[0].actor_name == "CoopPuppet_Child");
+    // Our next scene asks every body again.
+    d.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Child_Red")}, "HyruleField_Child"));
+    Frame(d, g, t + 1000);
+    CHECK(d.DroppedHere().empty());
+}
+
+TEST_CASE("puppet: the create gate's back-off: 5 s, 10, 20, 40 s at most, a new scene starts again (fix-create-oom-crash-0144)") {
+    CoopCreateGate::Gate gate;
+    CHECK(gate.WaitLeft("CastleTownMarket", 0) == 0);
+    CHECK(gate.Dropped("CastleTownMarket", 0).wait_ms == 5000);
+    CHECK(gate.WaitLeft("CastleTownMarket", 1000) == 4000);
+    CHECK(gate.WaitLeft("", 1000) == 4000);  // a load's empty name is no new scene
+    CHECK(gate.Dropped("CastleTownMarket", 6000).wait_ms == 10000);
+    CHECK(gate.Dropped("CastleTownMarket", 17000).wait_ms == 20000);
+    CHECK(gate.Dropped("CastleTownMarket", 40000).wait_ms == 40000);
+    const auto fifth = gate.Dropped("CastleTownMarket", 90000);
+    CHECK(fifth.wait_ms == 40000);
+    CHECK(fifth.drops == 5);
+    CHECK(gate.WaitLeft("HyruleField_Child", 90001) == 0);  // the load freed the memory
+    CHECK(gate.DropsHere() == 0);
+    CHECK(gate.Dropped("HyruleField_Child", 91000).wait_ms == 5000);
+    // One heavy create in flight, of any Director sharing the gate; a claim never given back ends by itself.
+    int a = 0, b = 0;
+    CHECK(gate.Claim(&a, 1, 0));
+    CHECK(gate.Claim(&a, 1, 10));
+    CHECK_FALSE(gate.Claim(&a, 2, 10));
+    CHECK_FALSE(gate.Claim(&b, 1, 10));
+    CHECK(gate.Claim(&b, 1, 10 + CoopCreateGate::kClaimMaxMs));
+    gate.Release(&a, 1);  // not a's any more: kept
+    CHECK(gate.Holds(&b, 1));
+    gate.Release(&b, 1);
+    CHECK(gate.Claim(&a, 2, 10 + CoopCreateGate::kClaimMaxMs + 1));
+}
+
+TEST_CASE("puppet: a state-4 drop makes every slot's create in the scene wait, not only the dropped one's (fix-create-oom-crash-0144)") {
+    Game g;
+    Director d;
+    // (light bodies: only the back-off is looked at here)
+    d.SetInput(Wants({At(1, 0, 0, 0)}));
+    const auto creates = [&](std::uint64_t from, std::uint64_t to) {
+        int n = 0;
+        for (std::uint64_t s = from; s < to; s += 100) n += Count(Frame(d, g, s), kBase + addr::kCreate);
+        return n;
+    };
+    // The game drops the last create of `calls` (state 4) at `at`.
+    const auto drop = [&](const std::vector<Call>& calls, std::uint64_t at) {
+        std::uint64_t handle = 0;
+        for (const auto& c : calls) {
+            if (c.function == kBase + addr::kCreate) handle = c.x[3];
+        }
+        REQUIRE(handle != 0);
+        g.Request(handle);
+        g.guest.Set(kRequest, std::uint32_t{addr::kRequestDrop});
+        CHECK(Count(Frame(d, g, at), kBase + addr::kDropCreate) == 1);
+    };
+    const auto first = Frame(d, g, 0);
+    REQUIRE(Count(first, kBase + addr::kCreate) == 1);
+    drop(first, 100);
+    CHECK(d.CreateGate().DropsHere() == 1);
+    // A third player arrives: it waits too (before the fix: each slot on its own clock, the others at once).
+    d.SetInput(Wants({At(1, 0, 0, 0), At(2, 0, 0, 0), At(3, 0, 0, 0)}));
+    CHECK(creates(200, 100 + CoopCreateGate::kFirstWaitMs) == 0);
+    std::uint64_t t = 100 + CoopCreateGate::kFirstWaitMs;
+    auto again = Frame(d, g, t);
+    REQUIRE(Count(again, kBase + addr::kCreate) >= 1);
+    // A second drop: 10 s for everyone.
+    drop(again, t + 100);
+    CHECK(d.CreateGate().DropsHere() == 2);
+    CHECK(creates(t + 200, t + 100 + 2 * CoopCreateGate::kFirstWaitMs) == 0);
+    // Our next scene: asked at once.
+    d.SetInput(Wants({At(1, 0, 0, 0), At(2, 0, 0, 0), At(3, 0, 0, 0)}, "HyruleField_Child"));
+    t += 2 * CoopCreateGate::kFirstWaitMs;  // (still inside the Market's wait)
+    CHECK(creates(t, t + 1000) >= 1);
+    CHECK(d.CreateGate().DropsHere() == 0);
+}
+
+TEST_CASE("puppet: never two heavy creates in flight, a donor's copy after its player's own body (fix-create-oom-crash-0144)") {
+    Game g;  // the create answers; the game makes the actor only when the test says so
+    Director d;
+    d.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Child_Red"), At(2, 0, 0, 0, "CoopPuppet_Child_Blue")}));
+    const auto first = Frame(d, g, 0);
+    REQUIRE(Count(first, kBase + addr::kCreate) == 1);  // before the fix: 2 at once
+    std::uint64_t handle = 0;
+    for (const auto& c : first) {
+        if (c.function == kBase + addr::kCreate) handle = c.x[3];
+    }
+    for (std::uint64_t t = 100; t < 3000; t += 100) CHECK(Count(Frame(d, g, t), kBase + addr::kCreate) == 0);
+    // The first is made (taken): the second goes.
+    g.Spawn(handle);
+    int later = 0;
+    for (std::uint64_t t = 3000; t < 4000; t += 100) later += Count(Frame(d, g, t), kBase + addr::kCreate);
+    CHECK(later == 1);
+
+    // A donor (kDonorBase + n) waits while its player's own heavy body is not live: here refused, asked again soon.
+    Game g2;
+    g2.create_result = 0;
+    Director d2;
+    d2.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Child_Red"), At(CoopPuppet::kDonorBase + 1, 0, 0, 0, "CoopPuppet_Child_Red_Carry")}));
+    for (std::uint64_t t = 0; t < 3000; t += 100) Frame(d2, g2, t);
+    for (const auto& s : d2.Slots()) {
+        if (s.number == CoopPuppet::kDonorBase + 1) CHECK(s.actor_name.empty());  // never asked (before the fix: asked, refused too)
+        if (s.number == 1) CHECK(s.actor_name == "CoopPuppet_Child_Red");
+    }
+    // ... but not for ever: kDonorAfterOwnMs after the own body was wanted it is asked.
+    bool donor = false;
+    for (std::uint64_t t = 3000; t < Director::kDonorAfterOwnMs + 10000 && !donor; t += 100) {
+        Frame(d2, g2, t);
+        for (const auto& s : d2.Slots()) donor = donor || (s.number == CoopPuppet::kDonorBase + 1 && !s.actor_name.empty());
+    }
+    CHECK(donor);
+}
+
+TEST_CASE("puppet: a create refused after our scene changed is the load's: not counted (fix-players-invisible-until-load-0144)") {
+    Game g;
+    g.create_result = 0;
+    std::vector<std::string> lines;
+    Director d([&lines](const std::string& l) { lines.push_back(l); });
+    d.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Child_Blue")}));
+    auto c = d.Step(g.guest, false, 0, 0);
+    REQUIRE(c);
+    REQUIRE(c->function == kBase + addr::kMalloc);
+    c = d.Step(g.guest, true, kHeap, 0);
+    REQUIRE(c);
+    REQUIRE(c->function == kBase + addr::kCreate);
+    // Our scene changes before the game's answer (a refusal) is read.
+    d.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Child_Blue")}, "HyruleField_Child"));
+    d.Step(g.guest, true, 0, 10);
+    bool load = false;
+    bool unknown = false;
+    for (const auto& l : lines) {
+        load = load || l.find("refused after the scene changed") != std::string::npos;
+        unknown = unknown || l.find("does not know") != std::string::npos;
+    }
+    CHECK(load);
+    CHECK_FALSE(unknown);
+    CHECK(d.FailedTunics().empty());
+}
+
+namespace {
+// fix-charsel-black-screen-0144: the scene module's chain down to our Link (CoopPose::FindPlayer, as fairy_test's
+// MakePlayerChain), away from the Game's pages; `state` is the Link actor's state (4: there).
+void PutOurLink(FakeGuest& g, std::uint64_t actor, std::uint32_t state) {
+    const std::uint64_t scene = 0x510000000, table = scene + 0x1000, array = scene + 0x2000,
+                        manager = scene + 0x3000, link = scene + 0x4000, holder = scene + 0x5000;
+    g.Map(kBase + 0x4e97648, 8);
+    for (std::uint64_t at : {scene, table, array, manager, link, holder, actor}) g.Map(at, 0x400);
+    g.Set(kBase + 0x4e97648, scene);
+    g.Set(scene + 0x1f0, table);
+    g.Set(table + 0x50, std::uint32_t{0x10});
+    g.Set(table + 0x58, array);
+    g.Set(array + 0x78, manager);
+    g.Set(manager + 0x30, std::uint64_t{1});
+    g.Set(manager + 0x40, link);
+    g.Set(link + 0x10, std::uint32_t{5});
+    g.Set(link + 0x8, holder);
+    g.Set(holder + 0x48, std::uint32_t{5});
+    g.Set(holder + 0x40, actor);
+    g.Set(actor + 0x2c, state);
+}
+}  // namespace
+
+TEST_CASE("puppet join: no create while the game has no Link of ours (Character Select's field swap), at once after") {
+    Game g;
+    std::vector<std::string> log;
+    Director d([&](const std::string& line) { log.push_back(line); });
+    auto in = Wants({At(1, 0, 0, 0)});
+    in.link_gate = true;
+    d.SetInput(in);
+    // Our old Link deleted, the new one not made yet (his fade is up): the block only, no create.
+    auto calls = Frame(d, g, 0);
+    REQUIRE(calls.size() == 1);
+    CHECK(calls[0].function == kBase + addr::kMalloc);
+    CHECK(Frame(d, g, 1000).empty());
+    CHECK(Frame(d, g, 9000).empty());
+    CHECK(d.Slots()[0].phase == Phase::idle);
+    // A Link actor being made (not state 4 yet): still none.
+    const std::uint64_t link = 0x520000000;
+    PutOurLink(g.guest, link, 2);
+    CHECK(Frame(d, g, 9100).empty());
+    // The game made our new Link: the copy is asked for at once.
+    PutOurLink(g.guest, link, 4);
+    calls = Frame(d, g, 9200);
+    REQUIRE(calls.size() == 1);
+    CHECK(calls[0].function == kBase + addr::kCreate);
+    const auto said = [&](const char* text) {
+        return std::count_if(log.begin(), log.end(), [&](const std::string& l) { return l.find(text) != std::string::npos; });
+    };
+    CHECK(said("creates wait: the game has no Link of ours") == 1);   // once per wait
+    CHECK(said("creates go on: our Link is there again") == 1);
+}
+
+TEST_CASE("puppet join: without the Link gate (a test, no game) a create goes as before") {
+    Game g;
+    Director d;
+    d.SetInput(Wants({At(1, 0, 0, 0)}));   // link_gate off: no Link of ours anywhere, created all the same
+    const auto calls = Frame(d, g, 0);   // the block and the create in one frame, as before
+    REQUIRE(calls.size() == 2);
+    CHECK(calls[0].function == kBase + addr::kMalloc);
+    CHECK(calls[1].function == kBase + addr::kCreate);
+}
+
 // fix-navi-puppet-frozen-0144 (owner 0.14.3 play 12-14: "other players' Navi puppets are sometimes frozen in the air"):
 // a plain copy (a fairy, a body puppet) the game no longer runs (its state not 'present', not a delete's) was skipped
 // by the live step: not moved, parked or hidden, so it hung drawn where it was. Now: the real Player's rule (a short
@@ -8254,4 +8794,82 @@ TEST_CASE("fix-navi-puppet-frozen-0144: a copy the game no longer runs is not dr
     g.guest.Set(kActor + addr::kActorState, std::uint32_t{addr::kStatePresent});
     Frame(d, g, now += 33);
     CHECK(drawn());
+}
+
+// fix-native-adopt-freeze-cause-0144: the game's main thread hung after the take of a 5th remote real Player (5 of 5),
+// 4 ran on. The planner gives at most kMaxNativeBodies real Players (local seats first), holders kept, then by number;
+// the rest are their look copy (the donor is the body); a freed real Player promotes the next.
+TEST_CASE("native player: at most kMaxNativeBodies real Players, holders first, the next one promoted") {
+    NativeReset reset;
+    CoopPuppet::PlannerSettings s;
+    s.native_player = true;
+    std::vector<CoopPuppet::Remote> remotes(6);
+    for (std::size_t i = 0; i < remotes.size(); ++i) {
+        remotes[i].number = static_cast<std::uint8_t>(i + 1);
+        remotes[i].scene = "Kokiri";
+        remotes[i].adult = i % 2 == 1;
+    }
+    CoopPuppet::SetNativeAllowed(0x7eu);
+    const auto natives = [](const CoopPuppet::Input& in) {
+        std::vector<int> out;
+        for (const auto& t : in.targets) {
+            if (CoopNativePlayer::IsPlayerActor(t.actor)) out.push_back(t.number);
+        }
+        return out;
+    };
+    const auto plan = [&](CoopPuppet::Planner& p, std::uint64_t now) {
+        return p.Plan(kBase, std::string("Kokiri"), CoopPuppet::Vec3{10, 0, 10}, false, remotes, now);
+    };
+    REQUIRE(CoopPuppet::kMaxNativeBodies == 4);
+    SUBCASE("6 want one: 4 real, stable across passes, the rest their copy") {
+        CoopPuppet::Planner p(s);
+        auto in = plan(p, 1000);
+        REQUIRE(in.targets.size() == 6);
+        CHECK(natives(in) == std::vector<int>{1, 2, 3, 4});
+        for (const auto& t : in.targets) {
+            if (t.number <= 4) {
+                CHECK_FALSE(t.donor.empty());
+                continue;
+            }
+            CHECK(t.actor.rfind("CoopPuppet_", 0) == 0);   // the look donor's copy is the body
+            CHECK(t.donor.empty());
+            CHECK_FALSE(t.native_parked);
+        }
+        CHECK(p.TakeNotes().size() == 2);   // P5, P6 capped: one line each
+        in = plan(p, 1100);
+        CHECK(natives(in) == std::vector<int>{1, 2, 3, 4});
+        CHECK(p.TakeNotes().empty());       // once per change
+        SUBCASE("a freed real Player promotes the 5th") {
+            remotes.erase(remotes.begin() + 1);   // P2 left
+            in = plan(p, 1200);
+            CHECK(natives(in) == std::vector<int>{1, 3, 4, 5});
+            const auto notes = p.TakeNotes();
+            REQUIRE(notes.size() == 1);
+            CHECK(notes[0].rfind("P5: its real Link again", 0) == 0);
+        }
+        SUBCASE("a local seat Link counts first") {
+            p.SetNativeHeld(0, 1);
+            in = plan(p, 1200);
+            CHECK(natives(in) == std::vector<int>{1, 2, 3});
+        }
+    }
+    SUBCASE("a slot that holds one (creating: Director::NativeHolders) keeps it over a lower number") {
+        CoopPuppet::Planner p(s);
+        p.SetNativeHeld((1u << 6) | (1u << 5), 0);
+        const auto in = plan(p, 1000);
+        CHECK(natives(in) == std::vector<int>{1, 2, 5, 6});
+        CHECK(plan(p, 1100).targets.size() == 6);
+        CHECK(natives(plan(p, 1200)) == std::vector<int>{1, 2, 5, 6});
+    }
+    SUBCASE("PvP on (row 2): 4 _Pvp twins, the rest their _Pvp copies") {
+        CoopPuppet::SetPvpCopies(0x7eu);
+        CoopPuppet::SetNativePvpCopies(true);
+        CoopPuppet::Planner p(s);
+        const auto in = plan(p, 1000);
+        CHECK(natives(in) == std::vector<int>{1, 2, 3, 4});
+        for (const auto& t : in.targets) {
+            CHECK(CoopPvpNative::IsPvpActor(t.actor));
+            if (t.number > 4) CHECK(t.actor.rfind("CoopPuppet_", 0) == 0);
+        }
+    }
 }

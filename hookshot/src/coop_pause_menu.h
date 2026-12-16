@@ -40,6 +40,8 @@ enum class Page { kMain, kHost, kJoin, kLocal, kSettings, kCommands, kCustomize,
                   // Password, Join), and a found-games list's List options (Search, Show, Sort, Refresh). Off the
                   // title, kFind is the list of one kind (Games near you or Public games: find_online_).
                   kAddress, kFindOptions,
+                  // design-rogue-core P1b: Game rules > Game modes > Trial of Courage (Arena, Start run / End run)
+                  kTrial,
                   // design-hv-setup-menu-0144: Heroes vs Villains' setup page (from Game modes and the title's Host a
                   // game) and its More rules (the values' pages)
                   kHvSetup, kHvRules };
@@ -62,8 +64,8 @@ inline constexpr const char* kCommandsHelp = "The chat's commands, and the key t
 // The word the play-test bridge's `menu` state member shows for a page (docs/playtest.md): "main", "host", "join",
 // "local", "settings", "commands", "customize", "find", and G2b's "your-game", "invite", "connection", "rules",
 // "question", "set-you", "set-voice", "set-controls", "set-map", "set-hosting", "set-game", "who-can-join",
-// "down-but-not-out", "shared-items", "difficulty", "game-modes", P2's "address", "find-options", "custom-difficulty", and
-// design-hv-setup-menu-0144's "hv-setup" and "hv-rules"
+// "down-but-not-out", "shared-items", "difficulty", "game-modes", P2's "address", "find-options", "custom-difficulty",
+// design-hv-setup-menu-0144's "hv-setup" and "hv-rules", and design-rogue-core P1b's "trial"
 // (words with '-': the test parsers take [\w-]+).
 const char* PageWord(Page page);
 // The key that opens the chat box, in words, from LICHII_COOP_CHAT_KEY ("T"
@@ -150,6 +152,9 @@ struct Request {
                                     // the "NAME asks to join" row, the Lobby's Let in page (Let in / Refuse)
                       kResync,      // (G2b) a guest's Resync from host
                       kUnstuck,     // design-unstuck-row-0143: Your game's Unstuck (the module sends "/unstuck")
+                      // design-rogue-core P1b: Game modes > Trial of Courage's Start run / End run (CoopRogueModule)
+                      kTrialStart, kTrialEnd,
+                      kTrialAgain,   // design-rogue-core P1c: the result's Again (its Back is kTrialEnd)
                       // design-rando-settings-menu-0143 phase 5 (Q4): the Host page's Randomizer settings: the module
                       // puts the Mods tab on the randomizer's page and says where it is
                       kOpenRando };
@@ -222,6 +227,20 @@ struct Session {
     bool dbno = true;
     int dbno_bleed_s = 45, dbno_revive_tenths = 50, dbno_revive_life = 12;
     bool dbno_boss = true;   // design-dbno-boss-revive-grow-0142: revives take longer in boss fights (boss_grow != 0)
+    // Trial of Courage (design-rogue-core 3, P1b): the run as the module sees it (CoopRogueModule::MenuTrial).
+    struct Trial {
+        bool offered = true;          // false: an emulator kit (no save-folder switch): "Not on this version."
+        int state = 0;                // CoopRogue::RunState (0 idle, 1 gather, 2 countdown, 3 waves, 4 over, 5 result,
+                                      // 6 leaving)
+        int wave = 0;
+        std::uint32_t elapsed_ms = 0;
+        std::string arena;            // the run's arena (idle: the one Start uses)
+        std::string problem;          // why Start cannot be pressed now (StartProblem; "" it can)
+        std::string result;           // P1c, at the result: "Wave 5   3:07   14 kills"
+        bool record = false;          // and it is a new record
+        bool operator==(const Trial&) const = default;
+    };
+    Trial trial;
 
     bool operator==(const Session&) const = default;
 };
@@ -524,7 +543,9 @@ private:
         // design-hv-setup-menu-0144: the setup page, its pages, Start / Test alone / Stop (the module's /hv), More rules
         kOpenHvSetup, kHvSetupPage, kHvStart, kHvTestAlone, kHvStop, kOpenHvRules,
         kHvPlace,  // (Phase 2: the setup's Place row)
-        kHvCopy    // (Phase 3: the checklist's Copy setup)
+        kHvCopy,   // (Phase 3: the checklist's Copy setup)
+        // design-rogue-core P1b: Game modes' Trial of Courage row and its page's rows
+        kOpenTrial, kTrialArena, kTrialStart, kTrialEnd, kTrialInfo, kTrialAgain, kTrialBack
     };
     struct Line;   // a row, what it does and its help
     std::vector<Line> Lines() const;
@@ -551,6 +572,9 @@ private:
     std::string HvPlaceHeld(const std::string& scene) const;
     bool RaceBlocksHv() const;   // Race mode on (chosen, or this session's)
     void HvLines(std::vector<Line>& out, bool guest) const;   // More rules
+    bool TrialOn() const { return session_.trial.state != 0; }   // a Trial of Courage run is on (design-rogue-core 4.6)
+    Line TrialRow() const;                                        // Game modes' Trial of Courage row
+    void TrialLines(std::vector<Line>& out) const;                // its page
     void FoundLines(std::vector<Line>& out) const;   // the games found, a page of them (Games near you, Public games)
     void JoinFormLines(std::vector<Line>& out, bool off) const;   // Type an address's rows
     void YourGameLines(std::vector<Line>& out, bool host) const;
@@ -598,6 +622,7 @@ private:
     Act question_act_ = Act::kNone;   // the question page asks before this (kLeave)
     Page question_from_ = Page::kMain;   // and No goes back here
     Page rules_from_ = Page::kHost;   // Game rules was opened from here (Host a game or Your game)
+    Page trial_from_ = Page::kGameModes;   // Trial of Courage was opened from here (Game modes, or the title's first page)
     bool paste_join_ = false;   // Paste code and join: the paste that comes joins at once
     bool show_password_ = false;   // the Host page shows the join password (A on its row; hidden on another page)
     std::string new_password_;     // Change join password, while typed (handed to the host on Enter, then cleared)

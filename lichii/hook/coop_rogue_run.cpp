@@ -4,6 +4,7 @@
 #include "coop_rogue_run.h"
 
 #include <algorithm>
+#include <atomic>
 
 #include "coop_rogue_level.h"
 
@@ -271,6 +272,42 @@ void Run::Mirror(const RunInfo& in, std::uint64_t now) {
     left_ms_ = in.state_left_ms;
     state_at_ = now;
     clock_at_ = now;
+    heard_at_ = now;
+    dirty_ = false;
+}
+
+bool Run::TakeOver(std::uint64_t now) {
+    if (owner_ || info_.state == RunState::idle) return false;
+    const RunInfo at = Now(now);
+    const std::uint32_t in = InState(now);
+    const std::uint32_t left = in >= left_ms_ ? 0 : left_ms_ - in;   // (the state's time left, as run on)
+    info_ = at;
+    // The owner's Tick counts from the state's start: that start put back so the time left stays.
+    const std::uint32_t full = info_.state == RunState::gather      ? kGatherMaxMs
+                               : info_.state == RunState::countdown ? kCountdownMs
+                               : info_.state == RunState::over      ? kOverMs
+                                                                    : 0;
+    const std::uint32_t gone = full > left ? full - left : 0;
+    state_at_ = now >= gone ? now - gone : 0;
+    left_ms_ = full;
+    clock_at_ = now;   // (elapsed_ms holds the clock as run on to now)
+    owner_ = true;
+    dirty_ = true;
+    ever_sent_ = true;
+    sent_at_ = 0;
+    return true;
+}
+
+bool Run::HostLost(std::uint64_t now) const {
+    return !owner_ && info_.state != RunState::idle && now >= heard_at_ && now - heard_at_ >= kNoHostMs;
+}
+
+void Run::Drop(std::uint64_t now) {
+    if (info_.state == RunState::idle) return;
+    owner_ = true;
+    info_ = Now(now);
+    if (info_.state != RunState::leaving) Enter(RunState::leaving, now);
+    ever_sent_ = false;   // (a guest's own end: nothing to clear on the wire)
     dirty_ = false;
 }
 
@@ -288,6 +325,47 @@ void Run::Sent(std::uint64_t now) {
     dirty_ = false;
 }
 
+namespace {
+std::atomic<std::uint8_t> g_run_on{0};   // bit0 a run is on, bit1 it is a session's
+}  // namespace
+
+void SetRunOn(bool on, bool session) {
+    g_run_on.store(static_cast<std::uint8_t>((on ? 1 : 0) | (on && session ? 2 : 0)), std::memory_order_relaxed);
+}
+bool RunOn() { return (g_run_on.load(std::memory_order_relaxed) & 1) != 0; }
+bool RunInSession() { return (g_run_on.load(std::memory_order_relaxed) & 2) != 0; }
+
+namespace {
+std::atomic<bool> g_wave_start{false};
+std::atomic<bool> g_revive_all{false};
+std::atomic<bool> g_all_down{false};
+}  // namespace
+
+void SignalWaveStart() { g_wave_start.store(true, std::memory_order_relaxed); }
+bool TakeWaveStart() { return g_wave_start.exchange(false, std::memory_order_relaxed); }
+void SetReviveAll(bool on) { g_revive_all.store(on, std::memory_order_relaxed); }
+bool ReviveAll() { return g_revive_all.load(std::memory_order_relaxed); }
+void NoteAllDown() { g_all_down.store(true, std::memory_order_relaxed); }
+bool TakeAllDown() { return g_all_down.exchange(false, std::memory_order_relaxed); }
+
+namespace {
+std::atomic<bool> g_flags_local{false};
+}  // namespace
+void SetFlagsLocal(bool on) { g_flags_local.store(on, std::memory_order_relaxed); }
+bool FlagsLocal() { return g_flags_local.load(std::memory_order_relaxed); }
+
+InRun Interplay(Mode m, bool run_on, bool session) {
+    if (!run_on) return InRun::unchanged;
+    switch (m) {
+    case Mode::difficulty: return InRun::ignored;
+    case Mode::pvp: return InRun::off;
+    case Mode::hv: case Mode::race: case Mode::teleport: case Mode::resync: return InRun::refused;
+    case Mode::pause_world: return session ? InRun::forced_on : InRun::unchanged;
+    case Mode::party_wait: return InRun::off;
+    }
+    return InRun::unchanged;
+}
+
 std::string StartProblem(const StartAsk& a) {
     if (a.run != RunState::idle) return "A run is on already.";
     if (!a.folder_switch) return "Not on this version.";
@@ -295,7 +373,6 @@ std::string StartProblem(const StartAsk& a) {
     if (a.race) return "Not with Race on: one game mode at a time.";
     if (a.hv) return "Not with Heroes vs Villains on: one game mode at a time.";
     if (a.rando) return "Not with a randomizer seed: its shuffled items would change the kit.";
-    if (a.split_seat) return "Not with a split-screen player in.";
     if (!a.needs_update.empty()) {
         std::string line;
         for (const auto& n : a.needs_update) line += (line.empty() ? "" : ", ") + n;
@@ -303,6 +380,7 @@ std::string StartProblem(const StartAsk& a) {
     }
     if (!a.file) return "Load or save a story file first.";
     if (a.event_fight) return "Not during an event or a boss fight.";
+    if (a.field_arena && !a.field_reached) return "Hyrule Field arena: this story file has not reached Hyrule Field yet.";
     return {};
 }
 

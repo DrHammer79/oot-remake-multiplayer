@@ -15,6 +15,8 @@
 #include "coop_guard.h"
 #include "coop_kill_gate.h"
 #include "coop_pickups.h"
+#include "coop_rogue_arena.h"
+#include "coop_rogue_waves.h"   // field arena F2: another game's share spawn (FindKind)
 #include "coop_world.h"
 
 #include <algorithm>
@@ -595,11 +597,12 @@ bool PlaysByFrame(std::string_view name) {
            (name.starts_with("Enemy_") && !IsBossOrPart(name));
 }
 
-// Row 392 (review): a copy is shown up to ShowDelay::kMaxUs late; the samples kept (sent at most every
+// Row 392 (review): a copy is shown up to ShowDelay::kMaxUs (+ its owner's copy extra, coop_copy_delay.h) late; the samples kept (sent at most every
 // kSampleEveryUs) must reach back past that, with room for a few sent early and a late one, or the copy sits on
 // its oldest sample and steps at the sample rate on a slow link.
 static_assert((Sync::kKeepSamples - 1) * Sync::kSampleEveryUs >=
-                  coop::presence::ShowDelay::kMaxUs + Sync::kExtrapolateUs + Sync::kSampleEveryUs,
+                  coop::presence::ShowDelay::kMaxUs + CoopCopyDelay::kMaxExtraUs + Sync::kExtrapolateUs +
+                      Sync::kSampleEveryUs,
               "kKeepSamples must cover the longest show delay");
 
 bool FollowedEachFrame(std::string_view name) {
@@ -1123,9 +1126,13 @@ bool LifelessKillHere(std::string_view name, bool reacts, bool life_read, bool o
     return !IsDeathAnimation(owner_animation);
 }
 
+bool IsPicturePerformer(std::string_view name) {
+    return name.starts_with("Enemy_GhostPicturePerformer_Poe_");
+}
+
 bool PictureDeathHere(std::string_view name, bool life_read, bool owned_by_other, std::string_view own_animation,
                       std::string_view owner_animation) {
-    if (!name.starts_with("Enemy_GhostPicturePerformer_Poe_") || life_read || !owned_by_other) {
+    if (!IsPicturePerformer(name) || life_read || !owned_by_other) {
         return false;
     }
     return IsDeathAnimation(own_animation) && !IsDeathAnimation(owner_animation);
@@ -1539,6 +1546,7 @@ void Sync::Reset() {
     rogue_ids_.clear();
     rogue_deaths_.clear();
     rogue_dead_.clear();
+    rogue_ended_.clear();
     CoopKillGate::TheTable().Forget();  // design-form-unlock-counts 2b: none of these actors is ours to judge now
     taken_.clear();  // a new scene's actors were made knowing every key
     chest_animations_.clear();
@@ -2517,6 +2525,29 @@ void Sync::MarkOwnDeath(Object& o, std::string_view own, std::uint64_t now_us, s
     }
 }
 
+void Sync::StartPictureDeath(Object& o, std::uint64_t now_us, const char* why) {
+    // Its own death animation (the one its game showed for a death here, else the owner's newest when that is a
+    // death, else kPictureDie), played once over what it shows (Plays: the row 175 replay), and no owner's animation
+    // over it. Deleted only kPictureDeathGraceUs on if its own death never ended it.
+    std::string die = o.picture_die;
+    if (die.empty() && !o.received.empty() && o.received.back().animation &&
+        IsDeathAnimation(o.received.back().animation->name)) {
+        die = o.received.back().animation->name;
+    }
+    if (die.empty()) {
+        die = std::string(kPictureDie);
+    }
+    o.picture_die = std::move(die);
+    o.picture_die_at = std::max<std::uint64_t>(now_us, 1);
+    o.picture_kill_due = false;
+    o.picture_cut = false;
+    o.picture_replayed = o.animation && IsDeathAnimation(o.animation->name);  // dying here already: nothing to play
+    if (o.dead_at == 0) {
+        o.dead_at = std::max<std::uint64_t>(now_us, 1);
+    }
+    notes_.emplace_back(why + o.name);
+}
+
 void Sync::NoteOwnBrainWant(std::uint64_t address, std::uint64_t now_us) {
     const auto it = objects_.find(address);
     if (it == objects_.end() || !it->second.reacts) {
@@ -3323,6 +3354,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             if (r.reason == proto::RemoveReason::dead && rogue_ids_.contains(o.id) && rogue_dead_.insert(o.id).second) {
                 rogue_deaths_.push_back({o.id, o.name});   // (Trial of Courage P1: a kill of the run)
             }
+            if (rogue_ids_.contains(o.id)) {
+                rogue_ended_.insert(o.id);  // (field arena F2: RogueCounts)
+            }
             if (IsHatchingEgg(o.name) && r.reason == proto::RemoveReason::gone &&
                 !(o.animation && IsDeathAnimation(o.animation->name))) {
                 EndMadeEgg(self, o, owner->second.epoch, now_us, send, false);  // (its remove just went)
@@ -3519,6 +3553,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 // We roll this scene's enemies: share it.
                 o.id = {proto::ObjectKind::made, self, ++made_counter_};
                 owners_[o.id] = {self, 0};
+                if (CoopRogueArena::RollIsRogue(rogue_run_on_, rogue_arena_, o.name)) {
+                    rogue_ids_.insert(o.id);  // field arena F1: a run enemy (rule 4)
+                }
                 proto::ObjectSpawn spawn;
                 spawn.id = o.id;
                 spawn.actor = o.name;
@@ -3716,7 +3753,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         if (o.dead_at == 0) {
             continue;
         }
-        if (o.dead_now || now_us - o.dead_at < kDeadGraceUs) {
+        // fix-forest-painting-enemies-0144: a painting's Poe playing its death here gets kPictureDeathGraceUs.
+        if (o.dead_now || now_us - o.dead_at < kDeadGraceUs ||
+            (o.picture_die_at != 0 && now_us - o.picture_die_at < kPictureDeathGraceUs)) {
             if (o.dead_now) {
                 dead_.insert(address);
             }
@@ -4042,6 +4081,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                     sample.state.strike = o.strike_out;  // row 230: its scream froze our Link
                 }
                 send.emplace_back(sample);
+                ++samples_sent_;  // field arena F0: SamplesSent
                 o.sent_at = now_us;
                 o.sent_once = true;
                 o.sent_life = life;
@@ -4290,6 +4330,10 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 }
             } else if (wake_ && owner != owners_.end() && owner->second.player != 0 &&
                        !OwnerEventKeeps(o, now_us) &&  // S2: our copy's own logic runs; the owner keeps it
+                       // fix-forest-painting-enemies-0144: a painting's Poe is never woken to us by our own picture
+                       // manager (it leaves the painting OUR Link is near): its owner's manager picks the painting
+                       // for every game, or each player's Link handed her on and she jumped between paintings.
+                       !IsPicturePerformer(o.name) &&
                        now_seen.contains(address) &&
                        !o.received.empty() && now_us >= o.received.back().time &&
                        now_us - o.received.back().time <= kPoseStaleUs &&
@@ -4352,7 +4396,10 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             if (why == PartnerWhy::member || (event_ours_ && why != PartnerWhy::none)) {
                 o.event_until = now_us + kEventKeepUs;
                 o.event_why = why;
-                if (event_ours_) {
+                // fix-forest-painting-enemies-0144: a painting's Poe our event binds (a shutter, the falling
+                // ceiling, the bow's chest: owner log 12-14, 'bound by the event' 20-30 m away) acts for our event
+                // here, but is not claimed: its owner's picture manager keeps choosing her painting for all.
+                if (event_ours_ && !IsPicturePerformer(o.name)) {
                     o.chase_until = std::max(o.chase_until, o.event_until);
                     o.own_event_until = o.event_until;  // S2: told to the copies (object_state::in_event)
                 }
@@ -4810,7 +4857,18 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                            !MinionMaker(spawn->actor).empty() || IsRunTimeSpawn(spawn->actor)))) {
                 continue;
             }
-            if (made && IsRunTimeSpawn(spawn->actor) && find(spawn->id) == nullptr) {
+            if (made && IsRolled(spawn->actor) && CoopRogueArena::RollIsRogue(rogue_run_on_, rogue_arena_, spawn->actor)) {
+                rogue_ids_.insert(spawn->id);  // field arena F1: another roller's roll is a run enemy too (rule 4)
+            }
+            // Field arena F2 (shares): with a run on in a circle arena every game makes its share of the wave; another
+            // game's made enemy of an appendix A kind is a run enemy (the caps, the kill count, the kill gate). It is
+            // no twin of ours (row 348): two shares make the same kind side by side by design.
+            const bool rogue_share = made && rogue_run_on_ && CoopRogueArena::RowOf(rogue_arena_).Circle() &&
+                                     CoopRogueWaves::FindKind(spawn->actor) != nullptr;
+            if (rogue_share) {
+                rogue_ids_.insert(spawn->id);
+            }
+            if (made && IsRunTimeSpawn(spawn->actor) && !rogue_share && find(spawn->id) == nullptr) {
                 // Row 348: two games made the same enemy at once and each shared its own (a wave both games'
                 // Links set off). The lower player number's is the one: a higher one's is not made here (it
                 // deletes its own when ours reaches it); ours goes for a lower one's (OBJECT_REMOVE gone), one
@@ -4820,7 +4878,8 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 for (auto it = objects_.begin(); it != objects_.end(); ++it) {
                     const Object& o = it->second;
                     if (o.id.kind != proto::ObjectKind::made || o.id.maker != self || o.spawned_us == 0 ||
-                        o.name != spawn->actor || o.dead_at != 0 || now_us - o.spawned_us > kSpawnTwinUs) {
+                        o.name != spawn->actor || o.dead_at != 0 || now_us - o.spawned_us > kSpawnTwinUs ||
+                        rogue_ids_.contains(o.id)) {  // (field arena F2: a run enemy of ours is no twin)
                         continue;
                     }
                     const float d = Distance(o.first_position, *spawn->state.position);
@@ -4953,6 +5012,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             }
         } else if (const auto* remove = std::get_if<proto::ObjectRemove>(&m)) {
             held_.erase(remove->id);
+            if (rogue_ids_.contains(remove->id)) {
+                rogue_ended_.insert(remove->id);  // (field arena F2: RogueCounts)
+            }
             if (remove->reason == proto::RemoveReason::dead && rogue_ids_.contains(remove->id) &&
                 rogue_dead_.insert(remove->id).second) {
                 // Trial of Courage P1: one of ours died where another game owned it (a hand-over): a kill of the run.
@@ -5047,6 +5109,11 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                     // Row 175: it died here first (our hit, sent to its owner): its own death runs here and ends
                     // it (the room logic goes on from it); no write and no delete.
                     notes_.emplace_back("dead in its owner's game after our kill: ours runs its own death: " + o->name);
+                } else if (o != nullptr && o->dead_at == 0 && !o->life && IsPicturePerformer(o->name)) {
+                    // fix-forest-painting-enemies-0144: a painting's Poe killed in another game (its owner's arrow, or
+                    // a third player's sent to the owner): ours dies here by its own death, so this game's room logic
+                    // goes on too (before: deleted kDeadGraceUs later with no death; only the killer's room went on).
+                    StartPictureDeath(*o, now_us, "dead in another game: ours plays its own death: ");
                 } else if (o != nullptr && (o->quiet_gone || (o->dead_at == 0 && GoesWithoutDeath(o->address, now_us)))) {
                     o->dead_now = true;
                     o->place_seen.reset();
@@ -5177,6 +5244,10 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 lost_ours_[owner->id] = walk_;
             }
         } else if (const auto* sample = std::get_if<proto::ObjectSample>(&m)) {
+            ++samples_in_;  // field arena F6: SamplesIn
+            if (rogue_ids_.contains(sample->id)) {
+                ++rogue_samples_in_;
+            }
             if (const auto h = held_.find(sample->id); h != held_.end()) {
                 h->second.heard_us = now_us;  // its owner still has it
                 if (sample->state.position && Finite(*sample->state.position)) {
@@ -5236,6 +5307,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                     o->received.clear();
                 }
                 if (o->received.empty() || t > o->received.back().time) {
+                    // build-sync-enemies-0144 P3: its lateness and spacing, for the owner's copy delay.
+                    CoopCopyDelay::Instance().Sample(own != owners_.end() ? own->second.player : 0, t, now_us,
+                                                     o->received.empty() ? 0 : o->received.back().time);
                     // Report 109: since when the owner shows this animation.
                     const auto& was = o->received.empty() ? std::nullopt : o->received.back().animation;
                     const auto& now_anim = sample->state.animation;
@@ -5463,6 +5537,10 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                     DeadByWrite(*o, own != owners_.end() ? own->second.epoch : 0, now_us, send,
                                 "its copy's death in the hitter's game (no life to read)");
                     CreditKill(*o, damage->player_number, self, send);
+                    if (IsPicturePerformer(o->name) && o->picture_die_at == 0) {
+                        // fix-forest-painting-enemies-0144: our own painting's Poe dies here too (its room logic).
+                        StartPictureDeath(*o, now_us, "killed in the hitter's game: ours plays its own death: ");
+                    }
                 }
                 continue;
             }
@@ -5988,6 +6066,15 @@ void Sync::Poses(std::uint64_t now_us, std::vector<PoseWrite>& out) const {
         w.address = address;
         const Received& last = o.received.back();
         std::optional<proto::Quat> rotation;
+        // build-sync-enemies-0144 P3: a moving copy drawn past its newest sample is starved (coop_copy_delay.h).
+        // Only while it is still run on (kExtrapolateUs): past that its owner stopped sending (it fell asleep or out
+        // of the owner's reach, its stop was lost), which says nothing about the line; counted, each such copy
+        // weighed ~150 starved draws (up to kPoseStaleUs) and raised its owner's delay on a clean LAN.
+        if ((t <= last.time || t - last.time <= kExtrapolateUs) && last.velocity && Finite(*last.velocity) &&
+            (*last.velocity)[0] * (*last.velocity)[0] + (*last.velocity)[1] * (*last.velocity)[1] +
+                    (*last.velocity)[2] * (*last.velocity)[2] > kCopyMovingSq) {
+            CoopCopyDelay::Instance().Show(owner->second.player, t > last.time, now_us);
+        }
         if (t >= last.time) {
             const float ahead =
                 static_cast<float>(std::min(t - last.time, kExtrapolateUs)) / 1e6f;
@@ -6133,7 +6220,7 @@ bool DeathReadFromAnimation(std::string_view name, bool reacts, bool life_read) 
     if (life_read) {
         return false;  // (a life that can be read sends its fall as hits)
     }
-    if (name.starts_with("Enemy_GhostPicturePerformer_Poe_")) {
+    if (IsPicturePerformer(name)) {
         return true;  // PictureDeathHere
     }
     if (!reacts || IsBossOrPart(name)) {
