@@ -150,6 +150,10 @@ struct SessionConfig {
   // (protocol::kSameNetworkPassword) is taken from a private address only
   // (is_same_network). Off: everyone needs the join password, as before.
   bool same_network_open = false;
+  // Most split-screen seats (LOCAL_JOIN) one game that does not host may add (HostService::start: 1 in a public
+  // game, so a stranger cannot fill the room; audit-join-access-0144); on a dedicated server every game is such a
+  // game. The host's own game adds as many as the room holds. Empty: no cap (a private game, as before).
+  std::optional<std::uint8_t> max_guest_seats;
   // How long a held joiner waits for the host's answer: 10 min (kMaxKnockWaitSeconds), so a host in a cutscene, the
   // opening or a load still gets to answer (it was 60 s; design-host-approval-unanswered).
   std::uint64_t approve_wait_us = 600'000'000;
