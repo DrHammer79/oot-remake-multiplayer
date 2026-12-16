@@ -44,7 +44,7 @@ diff --git a/game/crates/api/src/services/menu_input/tests.rs b/game/crates/api/
 index 6c0d8af8a..720474dcc 100644
 --- a/game/crates/api/src/services/menu_input/tests.rs
 +++ b/game/crates/api/src/services/menu_input/tests.rs
-@@ -131,6 +131,37 @@ fn the_controller_s_button_the_chord_and_the_touchpad() {
+@@ -131,6 +131,41 @@ fn the_controller_s_button_the_chord_and_the_touchpad() {
      assert!(!r.tick(), "Home opens nothing with the row Off");
  }
  
@@ -70,8 +70,12 @@ index 6c0d8af8a..720474dcc 100644
 +    r.at.pad = 0;
 +    assert!(r.tick());
 +    let (_, back) = confirm_back(r.at.bound.0, r.at.bound.1);
++    // (Longshot v4.1.0: the open menu is always the hosted page (Menu::hosted_page), so Back is the page's: the UI
++    // reads the pad and answers it in Menu::presented, which closes the menu behind as in front)
 +    r.at.pad = 1 << back;
-+    assert!(!r.tick(), "behind: Back closes it");
++    r.begin();
++    r.frame(0, true);
++    assert!(!r.m.is_open(), "behind: Back closes it");
 +    // (the keys keep their focus test: a window press behind is nobody's)
 +    let mut r = Rig::new();
 +    r.at.front = false;
