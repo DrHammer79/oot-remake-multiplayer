@@ -133,7 +133,8 @@ std::string_view WhyName(Why why);
 class Policy {
 public:
     // Phase 2: stunned -> the nearest; else a hitter who may be chosen (ok, in the area) -> the hitter; else the
-    // nearest with hysteresis. Ball returner (Phantom Ganon, Ganondorf): not built, both bosses' N4 rows are open.
+    // nearest with hysteresis. Phantom Ganon and Ganondorf (kSteeredAllBosses, phase 1b) use this rule too; a
+    // ball-returner rule of their own is not built.
     std::optional<Pick> Choose(std::uint64_t boss, const coop::protocol::Vec3& boss_at,
                                std::span<const Candidate> candidates, const Mood& mood = {});
     void Keep(std::span<const std::uint64_t> bosses);  // bosses not listed are forgotten
