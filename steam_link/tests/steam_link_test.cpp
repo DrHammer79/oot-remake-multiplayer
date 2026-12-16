@@ -183,7 +183,7 @@ TEST_CASE("steam_link: library folders come from libraryfolders.vdf") {
   CHECK_FALSE(steam_library_candidates().empty());
 }
 
-TEST_CASE("steam_link: a guest plays through the host's lobby; the server sees it at 127.0.0.1") {
+TEST_CASE("steam_link: a guest plays through the host's lobby, and the server sees it at 127.0.0.1") {
   std::string why;
   REQUIRE(net_start(why));
   Hub hub;
