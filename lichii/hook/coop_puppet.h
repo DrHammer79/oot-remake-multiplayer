@@ -964,6 +964,14 @@ struct Input {
     // while the other game loads, its age reads adult for a moment, and a
     // wrong-age puppet is made and dropped. 0 (a test) creates at once.
     std::uint64_t settle_ms = 0;
+    // fix-charsel-black-screen-0144: no create while the game has no Link of ours (CoopPose::FindPlayer finds none:
+    // the game is making its player: Character Select's field swap, a save or area load, an age change). A create
+    // then goes into the game's actor queue the player's own create waits on (his MinusMenuToMain: a fade to black,
+    // a SceneTransition pause, SceneRequestCreateResidentActors with IsWaitBaseProcRequestEmpty, WaitCreateActor), and
+    // a copy made then can take the very memory the new player is made in (owner 12-15 run .1: P6's copy 'took actor
+    // 0x105f252650', our old Link's own address, under his fade; the new Link never came: a black screen). Set by the
+    // real game (StampDrawing); a test leaves it off and creates as before.
+    bool link_gate = false;
 };
 
 Mat3 QuatToMatrix(const Quat& q);  // rows; normalises q, identity if it is 0
@@ -2109,6 +2117,7 @@ private:
     void NoCopyFrame(std::uint32_t live, std::uint64_t now_ms);
     std::atomic<std::uint32_t> no_copy_mask_{0};
     bool held_said_ = false;  // the 'bodies held' line said (once a run)
+    bool link_wait_said_ = false;  // fix-charsel-black-screen-0144: the 'creates wait for our Link' line said (per wait)
     std::array<std::uint64_t, 32> not_live_since_ms_{};
     std::array<int, 32> refused_streak_{};
     // design-no-pack-visible-players-0143: the stand-in's switch and per-age counts (tunic_mutex_: StandInAges is read by

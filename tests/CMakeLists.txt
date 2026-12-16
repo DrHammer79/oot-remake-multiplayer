@@ -274,6 +274,7 @@ add_executable(coop_tests
   lichii/native_look_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_native_look.cpp
   lichii/gear_params_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_gear_params.cpp
   lichii/charsel_tidy_test.cpp
+  lichii/charsel_swap_watch_test.cpp
   lichii/char_slots_test.cpp
   lichii/char_ages_test.cpp
   lichii/eye_switch_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_eye_switch.cpp
