@@ -151,6 +151,18 @@ TEST_CASE("rogue spawn: the dev command") {
     c = rs::Parse("/rogue clear");
     REQUIRE(c);
     CHECK(c->kind == rs::Command::Kind::clear);
+    // design-rogue-bosses B0: one mini-boss by name.
+    c = rs::Parse("/rogue boss FlareDancer");
+    REQUIRE(c);
+    CHECK(c->kind == rs::Command::Kind::boss);
+    CHECK(c->count == 1);
+    CHECK(c->row == &rw::FindBoss("Enemy_MiddleBoss_FlareDancer")->kind);
+    for (const char* bad : {"/rogue boss", "/rogue boss Moblin", "/rogue boss FlareDancer 2", "/rogue boss DarkLink"}) {
+        c = rs::Parse(bad);
+        REQUIRE(c);
+        CHECK(c->kind == rs::Command::Kind::bad);
+    }
+    CHECK(rs::Usage().find("/rogue boss <kind> (Lizalfos, FlareDancer, Poe_Meg, BigOcto)") != std::string::npos);
     // Not ours: the Effect Runner's /rogue lines and plain chat go on.
     CHECK_FALSE(rs::Parse("/rogue effect bomb_bloom 2").has_value());
     CHECK_FALSE(rs::Parse("/rogue").has_value());

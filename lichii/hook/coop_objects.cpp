@@ -78,6 +78,8 @@
 #include "coop_difficulty.h"
 #include "coop_rogue_effects_game.h"  // Trial of Courage: DevOn (LICHII_COOP_ROGUE_DEV)
 #include "coop_rogue_spawn.h"         // Trial of Courage P0: the dev command's made enemies
+#include "coop_rogue_boss.h"          // design-rogue-bosses B0: the run's mini-bosses (no scene, the death rule)
+#include "coop_native_guard.h"        // design-rogue-bosses B0: an actor's starter key (kActorUnit, kActorId)
 #include "coop_rogue_director.h"      // Trial of Courage P1: the run's waves (design-rogue-hordes phase 1)
 #include "coop_rogue_elite.h"         // Trial of Courage P2: an elite's percents
 #include "coop_rogue_arena.h"         // Trial of Courage field arena F1: the circle's edge rule, rolls as run enemies
@@ -3176,6 +3178,8 @@ public:
                 // Trial of Courage P0: the dev command, solo (no session needed). Not in a session waiting for its
                 // clock: there the share walk owns the director's enemy list (a rogue-only list would drop its copies).
                 RogueSolo(system, scene);
+            } else if (session == nullptr) {
+                RogueBossIdle();  // design-rogue-bosses B0: no run: nothing listed
             }
             return;
         }
@@ -7848,7 +7852,39 @@ private:
         // Field arena F2 (the awake cap): run enemies awake in our walk that are not on our made list: solo the game's
         // own rolls that count (F1 rule 4), a session every rogue id of another owner's or a roll (any owner's).
         std::size_t others_awake = 0;
+        // design-rogue-bosses B0: the run's mini-bosses in our walk (ours and copies; dead ones too), and ours.
+        std::vector<CoopRogueBoss::Live> bosses;
+        std::vector<CoopRogueBoss::Watch::Seen> bosses_ours;
     };
+    // design-rogue-bosses B0: a Trial boss of the run in our walk: listed (the wrap refuses its events), and when we
+    // own it, followed by the Watch (its lines, the delete 10 s after life 0).
+    void RogueBossSeen(Reader& r, RogueWalk& walk, u64 a, const std::string& name, bool dead, bool copy) {
+        if (!CoopRogueBoss::IsTrialBoss(name)) {
+            return;
+        }
+        CoopRogueBoss::Live l;
+        l.address = a;
+        l.actor = name;
+        l.unit = r.Get<u64>(a + CoopNativeGuard::kActorUnit).value_or(0);
+        l.id = r.Get<u32>(a + CoopNativeGuard::kActorId).value_or(0);
+        l.copy = copy;
+        walk.bosses.push_back(std::move(l));
+        if (!copy) {
+            walk.bosses_ours.push_back({a, name, dead});
+        }
+    }
+    // No run, no dev command: nothing listed, nothing followed.
+    void RogueBossIdle() {
+        if (CoopRogueBoss::TheRegistry().Any()) {
+            CoopRogueBoss::TheRegistry().Publish({});
+        }
+        rogue_boss_watch_.Reset();
+    }
+    bool RogueBossAsked() const {
+        return rogue_boss_watch_.Count() > 0 ||
+               std::any_of(rogue_.All().begin(), rogue_.All().end(),
+                           [](const auto& m) { return !m.gone && CoopRogueBoss::IsTrialBoss(m.name); });
+    }
     // Our Link: where he stands and faces (column 2 of his rotation is the way he faces, as Drive's), and the floor
     // he stood on (CoopTeleport::Grounded, the teleport's landing rule: height steady for 300 ms, no event) learned.
     void RogueLink(Reader& r, const std::string& scene, u64 link, RogueWalk& walk) {
@@ -7891,6 +7927,21 @@ private:
         std::vector<CoopSpawn::Doomed> doomed;
         RogueRun(r, scene, now, session, walk, doomed);
         for (const CoopRogueSpawn::Command& c : CoopRogueSpawn::TakeCommands()) {
+            if (c.kind == CoopRogueSpawn::Command::Kind::boss && c.row != nullptr) {
+                // design-rogue-bosses B0: one mini-boss by name, as a run's boss wave makes it; in a session only
+                // while the host's run is on (the server refuses it otherwise), one at a time.
+                if (session && !CoopRogueDirector::RunOn()) {
+                    LOG_INFO(Core, "coop: rogue: boss {} refused: in a session only while the host's Trial run is on",
+                             c.row->actor);
+                } else if (RogueBossAsked()) {
+                    LOG_INFO(Core, "coop: rogue: boss {} refused: one is live (\"/rogue clear\" or beat it)", c.row->actor);
+                } else {
+                    rogue_.Add(scene, *c.row, 1, now,
+                               rogue_frames_.Mean(now > Spawner::kFrameBeforeMs ? now - Spawner::kFrameBeforeMs : 0, now));
+                    LOG_INFO(Core, "coop: rogue: boss {} asked in {} ({})", c.row->actor, scene, player);
+                }
+                continue;
+            }
             if (c.kind == CoopRogueSpawn::Command::Kind::make && c.row != nullptr && session &&
                 !CoopRogueDirector::RunOn()) {
                 // fix-spawn-grief-0144: in a session the dev command's enemies are made in every game of the scene
@@ -7915,6 +7966,22 @@ private:
                     doomed.push_back({a, r.Get<u64>(a).value_or(0), 0});
                 }
                 LOG_INFO(Core, "coop: rogue: cleared {}, live 0", live.size());
+            }
+        }
+        {
+            // design-rogue-bosses B0: the run's mini-bosses: listed for the wrap; ours followed (B-N1/N2 lines, the
+            // delete request 10 s after life 0 when its death waits for its refused scene).
+            CoopRogueBoss::TheRegistry().Publish(walk.bosses);
+            const std::set<u64> present(walk.actors.begin(), walk.actors.end());
+            auto out = rogue_boss_watch_.Step(walk.bosses_ours, present, now);
+            for (const u64 a : out.remove) {
+                doomed.push_back({a, r.Get<u64>(a).value_or(0), 0});
+            }
+            for (const std::string& line : out.lines) {
+                LOG_INFO(Core, "coop: {} ({})", line, player);
+            }
+            for (const std::string& line : CoopRogueBoss::TheRegistry().TakeLines()) {
+                LOG_INFO(Core, "coop: {}", line);
             }
         }
         if (!doomed.empty()) {
@@ -8265,6 +8332,7 @@ private:
         const CoopRogueDirector::RunView run = CoopRogueDirector::Current();
         sync_.SetRogueRun(run.on, run.arena);
         if (!RogueOn()) {
+            RogueBossIdle();
             return;
         }
         RogueWalk walk;
@@ -8272,6 +8340,10 @@ private:
         for (const Seen& s : seen) {
             if (!CoopDifficulty::IsEnemy(s.name, false)) {
                 continue;
+            }
+            if (rogue_.Ours(s.address) || sync_.IsRogueAt(s.address) || rogue_boss_watch_.Tracks(s.address)) {
+                const u8 owner = sync_.OwnerAt(s.address);
+                RogueBossSeen(r, walk, s.address, s.name, s.life && s.life->life <= 0, owner != 0 && owner != self);
             }
             if (!rogue_.Ours(s.address) && !(s.life && s.life->life <= 0) &&
                 (sync_.IsRogueAt(s.address) || CoopRogueArena::RollIsRogue(run.on, run.arena, s.name)) &&
@@ -8337,6 +8409,9 @@ private:
                 const auto value = LifeValue(r, a);
                 const auto life = value ? r.Get<s32>(value->first + 8) : std::nullopt;
                 const bool roll = CoopRogueArena::RollIsRogue(run.on, run.arena, name) && !rogue_.Ours(a);
+                if (rogue_.Ours(a) || rogue_boss_watch_.Tracks(a)) {
+                    RogueBossSeen(r, walk, a, name, life && *life <= 0, false);  // design-rogue-bosses B0 (solo)
+                }
                 if (life && *life <= 0) {
                     if (rogue_.Ours(a)) {
                         walk.dead.insert(a);
@@ -9978,6 +10053,7 @@ private:
     std::string rogue_field_scene_;
     CoopRogueSpawn::FieldWatch rogue_field_;
     CoopRogueSpawn::FarCheck rogue_far_;
+    CoopRogueBoss::Watch rogue_boss_watch_;  // design-rogue-bosses B0
     CoopRogueSpawn::InWatch rogue_in_;            // field arena F6: samples in/s
     CoopRogueArena::AsleepWatch rogue_asleep_;    // field arena F2 rule 3: our own asleep run enemies
     CoopRogueSpawn::PullCheck rogue_pull_;

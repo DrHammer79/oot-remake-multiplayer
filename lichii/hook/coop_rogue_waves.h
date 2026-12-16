@@ -20,7 +20,7 @@
 
 namespace CoopRogueWaves {
 
-enum class Tier : std::uint8_t { small, medium, heavy, champion };
+enum class Tier : std::uint8_t { small, medium, heavy, champion, boss };
 
 // One row of appendix A. phase 1: a v1 kind; phase 2: added by P2 (build-rogue-elites-0144: the three medium kinds
 // and the three champions). Plan uses both from first_wave on (InPlan); champions only as a champion wave's first.
@@ -54,6 +54,27 @@ inline constexpr std::array<KindRow, 18> kKinds{{
     {"Enemy_IronKnuckle_Silver", 10, 10, Tier::champion, 3.5f, 2},
     {"Enemy_IronKnuckle_White", 10, 15, Tier::champion, 3.5f, 2},
 }};
+
+// design-rogue-bosses: a boss wave's mini-boss (a real game mini-boss made by name, run by the boss owner model;
+// spawn_guard kTrialBosses holds the same names). kind.first_wave: its first boss wave; pair: the game's own pair
+// fight (two of it make one entry, one budget); arenas: bit (1 << CoopRogueArena id) of each arena it may rise in.
+inline constexpr std::uint32_t kAllArenas = 0xffffffffu;
+struct BossRow {
+    KindRow kind;
+    bool pair = false;
+    std::uint32_t arenas = kAllArenas;
+};
+// The B0 candidates (coord reports/design-rogue-bosses.md section 2 "Kinds"); a kind the owner's B0 check fails is
+// taken out here (and from spawn_guard kTrialBosses). Big Octo is bound to its water arena (it circles a centre its own
+// query computes): no Trial arena holds that water, so it rises in none until B0 proves otherwise.
+inline constexpr std::array<BossRow, 4> kBossKinds{{
+    {{"Enemy_MiddleBoss_Lizalfos", 10, 10, Tier::boss, 6.0f, 3}, true, kAllArenas},
+    {{"Enemy_MiddleBoss_FlareDancer", 12, 20, Tier::boss, 6.0f, 3}, false, kAllArenas},
+    {{"Enemy_MiddleBoss_Poe_Meg", 12, 30, Tier::boss, 6.0f, 3}, false, kAllArenas},
+    {{"Enemy_MiddleBoss_BigOcto", 15, 30, Tier::boss, 8.0f, 3}, false, 0u},
+}};
+// The boss row of an actor name, or of a dev command's kind ("FlareDancer", "MiddleBoss_FlareDancer"); any case.
+const BossRow* FindBoss(std::string_view name);
 
 // Appendix B, the design numbers (tuned only here).
 struct WaveRules {

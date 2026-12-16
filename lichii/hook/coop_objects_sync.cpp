@@ -5084,10 +5084,14 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             }
             // design-child-ids-0142 phase 1: a made child named by its maker slot (component 37), any kind.
             const bool by_slot = made && child_slots_on_ && spawn->state.slot.has_value();
+            // design-rogue-bosses B0: a Trial boss wave's mini-boss (spawn_guard kTrialBosses), made here only while
+            // a run is on (story play: a made boss is never ours to make).
+            const bool trial_boss =
+                made && rogue_run_on_ && coop::protocol::spawn_guard::IsTrialBoss(spawn->actor);
             if (made && (spawn->id.maker == self || spawn->id.maker == 0 ||
                          !(by_slot || IsRolled(spawn->actor) || IsHatchling(spawn->actor) ||
                            IsSplitPart(spawn->actor) || !MinionMaker(spawn->actor).empty() ||
-                           IsRunTimeSpawn(spawn->actor)))) {
+                           IsRunTimeSpawn(spawn->actor) || trial_boss))) {
                 continue;
             }
             if (made) {
@@ -5099,18 +5103,21 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 const guard::Kind kind = guard::KindOf(spawn->actor, by_slot);
                 std::size_t live = 0;
                 for (const auto& [key, d] : decided_) {
-                    if (!d.removed && d.id.kind == proto::ObjectKind::made && d.id.maker == spawn->id.maker) ++live;
+                    if (!d.removed && d.id.kind == proto::ObjectKind::made && d.id.maker == spawn->id.maker &&
+                        (kind != guard::Kind::trial_boss || guard::IsTrialBoss(d.name))) {
+                        ++live;  // (a Trial boss: counted among its maker's Trial bosses only)
+                    }
                 }
                 constexpr std::size_t kSlack = 8;  // a remove that comes after the next spawn
-                const bool refuse = kind != guard::Kind::enemy ||
-                                    live >= guard::LimitsFor(kind, rogue_run_on_).live + kSlack;
+                const bool allowed = kind == guard::Kind::enemy || (kind == guard::Kind::trial_boss && trial_boss);
+                const bool refuse = !allowed || live >= guard::LimitsFor(kind, rogue_run_on_).live + kSlack;
                 if (refuse) {
                     std::uint64_t& noted = spawn_guard_noted_[spawn->id.maker];
                     if (noted == 0 || now_us - noted >= 60'000'000) {
                         noted = now_us == 0 ? 1 : now_us;
                         notes_.emplace_back("spawn guard: player " + std::to_string(spawn->id.maker) + "'s " +
                                             spawn->actor.substr(0, 64) + " refused: " +
-                                            (kind != guard::Kind::enemy ? "actor not allowed"
+                                            (!allowed ? "actor not allowed"
                                                                         : "too many alive (" + std::to_string(live) + ")"));
                     }
                     continue;
@@ -5124,8 +5131,8 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             // no twin of ours (row 348): two shares make the same kind side by side by design.
             const bool rogue_share = made && rogue_run_on_ && CoopRogueArena::RowOf(rogue_arena_).Circle() &&
                                      CoopRogueWaves::FindKind(spawn->actor) != nullptr;
-            if (rogue_share) {
-                rogue_ids_.insert(spawn->id);
+            if (rogue_share || trial_boss) {
+                rogue_ids_.insert(spawn->id);  // (design-rogue-bosses: a Trial boss is a run enemy: kill gate, clean-up)
             }
             if (made && !by_slot && IsRunTimeSpawn(spawn->actor) && !rogue_share && find(spawn->id) == nullptr) {
                 // Row 348: two games made the same enemy at once and each shared its own (a wave both games'
