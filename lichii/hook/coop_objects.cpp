@@ -1333,6 +1333,18 @@ public:
                     LOG_INFO(Core, "coop: objects: {}", line);
                 }
                 status_worn_ = status_looks_.Worn();
+                // design-enemy-status-looks P4 (U6): with the native seat on, another player's horse is the game's own
+                // Epona; whether her body takes a condition at all is said once per answer (read only).
+                if (CoopRide::HorseSeatOn()) {
+                    for (const u64 horse : CoopRide::CopyHorseActors()) {
+                        if (const auto line = horse_check_.Note(guest, horse)) {
+                            if (!std::exchange(horse_guess_said_, true)) {
+                                LOG_INFO(Core, "coop: objects: {}", CoopStatus::kHorseGuess);
+                            }
+                            LOG_INFO(Core, "coop: objects: {}", *line);
+                        }
+                    }
+                }
                 // design-enemy-status-looks P3: a form's status hit on us starts the game's own condition on our
                 // shown body (our form's actor while formed, else our Link).
                 if (CoopStatus::TheSelfStarts().Pending() != 0) {
@@ -2141,6 +2153,8 @@ private:
     CoopColors::StunLooks stun_looks_;                     // row 344: the looks we wrote (calc thread)
     std::vector<CoopStatus::StatusLooks::Want> status_wants_;  // design-enemy-status-looks P1: the latest
     bool status_guess_said_ = false;  // design-enemy-status-looks: kGuessLines logged (calc thread)
+    CoopStatus::HorseCheck horse_check_;                   // design-enemy-status-looks P4 (U6, calc thread)
+    bool horse_guess_said_ = false;
     CoopStatus::StatusLooks status_looks_;                 // design-enemy-status-looks P1: what we started (calc thread)
     std::vector<std::pair<u64, CoopStatus::Kind>> status_worn_;  // design-enemy-status-looks P1: its Worn (mutex_)
     bool stun_end_ = false;                                // row 344: EndStuns asked
@@ -9224,6 +9238,10 @@ private:
             std::vector<CoopStatus::StatusLooks::Want> wants;
             wants.reserve(statuses.size());
             for (Sync::StatusWant& s : statuses) {
+                // design-enemy-status-looks P4: a boss part's probable answers, said once a session on its first copy.
+                if (s.from == 0) {
+                    for (const std::string& line : boss_guesses_.Seen(s.name)) LOG_INFO(Core, "coop: objects: {}", line);
+                }
                 wants.push_back({s.address, static_cast<CoopStatus::StatusLooks::From>(s.from), s.status,
                                  std::move(s.name)});
             }
@@ -9860,6 +9878,7 @@ private:
     bool boss_own_said_ = false;  // row 130: the last 'boss copies run their own' line logged
     // design-enemy-status-looks P1 (C4a): the copies frozen by a condition we started, as of the last frame.
     std::vector<u64> status_frozen_;
+    CoopStatus::BossGuesses boss_guesses_;  // design-enemy-status-looks P4 (C4b / U9)
     bool StatusFrozen(u64 address) const {
         return std::find(status_frozen_.begin(), status_frozen_.end(), address) != status_frozen_.end();
     }
