@@ -595,11 +595,12 @@ bool PlaysByFrame(std::string_view name) {
            (name.starts_with("Enemy_") && !IsBossOrPart(name));
 }
 
-// Row 392 (review): a copy is shown up to ShowDelay::kMaxUs late; the samples kept (sent at most every
+// Row 392 (review): a copy is shown up to ShowDelay::kMaxUs (+ its owner's copy extra, coop_copy_delay.h) late; the samples kept (sent at most every
 // kSampleEveryUs) must reach back past that, with room for a few sent early and a late one, or the copy sits on
 // its oldest sample and steps at the sample rate on a slow link.
 static_assert((Sync::kKeepSamples - 1) * Sync::kSampleEveryUs >=
-                  coop::presence::ShowDelay::kMaxUs + Sync::kExtrapolateUs + Sync::kSampleEveryUs,
+                  coop::presence::ShowDelay::kMaxUs + CoopCopyDelay::kMaxExtraUs + Sync::kExtrapolateUs +
+                      Sync::kSampleEveryUs,
               "kKeepSamples must cover the longest show delay");
 
 bool FollowedEachFrame(std::string_view name) {
@@ -6037,7 +6038,10 @@ void Sync::Poses(std::uint64_t now_us, std::vector<PoseWrite>& out) const {
         const Received& last = o.received.back();
         std::optional<proto::Quat> rotation;
         // build-sync-enemies-0144 P3: a moving copy drawn past its newest sample is starved (coop_copy_delay.h).
-        if (last.velocity && Finite(*last.velocity) &&
+        // Only while it is still run on (kExtrapolateUs): past that its owner stopped sending (it fell asleep or out
+        // of the owner's reach, its stop was lost), which says nothing about the line; counted, each such copy
+        // weighed ~150 starved draws (up to kPoseStaleUs) and raised its owner's delay on a clean LAN.
+        if ((t <= last.time || t - last.time <= kExtrapolateUs) && last.velocity && Finite(*last.velocity) &&
             (*last.velocity)[0] * (*last.velocity)[0] + (*last.velocity)[1] * (*last.velocity)[1] +
                     (*last.velocity)[2] * (*last.velocity)[2] > kCopyMovingSq) {
             CoopCopyDelay::Instance().Show(owner->second.player, t > last.time, now_us);
