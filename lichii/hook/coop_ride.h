@@ -167,12 +167,34 @@ public:
     void SetSeat(const Vec3& offset);
     Vec3 Seat();
 
+    // build-sync-epona-0144 P1: a free horse copy (nobody on her) is not put at each heard place in 30-a-second steps.
+    // It glides: taken forward by her heard speed (at most kAheadMaxUs), closing the rest with a short ease (kGlideTauUs),
+    // and starting from where the copy was last drawn, so a rider getting off leaves her where she stood under them
+    // (owner 12-14: "Epona separate"). Drifted past kPutBackM from her owner's place: put back there at once (logged).
+    static constexpr float kPutBackM = 4.0f;
+    static constexpr std::uint64_t kAheadMaxUs = 150'000;
+    static constexpr float kGlideTauUs = 80'000.0f;
+    static constexpr float kMaxSpeed = 30.0f;  // metres a second: a faster heard move is a jump, no speed taken
+    // build-sync-epona-0144 P2: a rider whose game still says riding while their own command has been on foot this
+    // long has got off: the copy stays standing where it was last drawn (their game's off or free then takes it).
+    static constexpr std::uint64_t kGetOffUs = 1'000'000;
+
 private:
     struct Ride {
         coop::protocol::PlayerRide message;
         std::uint64_t at_us = 0;
         std::uint32_t mount = 0;  // goes up with each new ride: a new copy key
+        Vec3 velocity{};          // a free horse's, from her last two free places (metres a second)
     };
+    // build-sync-epona-0144 P1/P2: where each player's copy was last drawn (present thread).
+    struct Drawn {
+        Vec3 position{};
+        Mat3 rotation{1, 0, 0, 0, 1, 0, 0, 0, 1};
+        std::uint64_t at_us = 0;
+    };
+    std::map<std::uint8_t, Drawn> drawn_;
+    std::map<std::uint8_t, std::uint64_t> afoot_since_;  // riding heard, their command on foot since (present thread)
+    static constexpr std::uint8_t kShownOff = 0x40;      // P2: got off on their screen, their game still says riding
     std::mutex mutex_;
     std::map<std::uint8_t, Ride> rides_;  // guarded
     // present thread: kRideRiding, kRideFree or kShownSeat (a horse at the seat, their game sending none)
@@ -203,5 +225,10 @@ void OnEvent(const coop::net::Event& event);
 // the state reads CoopObjects::SoloLinkRiding), no animation read in the last one, or the ride module is off
 // (LICHII_COOP_RIDE=0).
 std::optional<bool> WeRide();
+
+// build-sync-epona-0144 P3 (coop_horse_call.h rescue): whether our own Epona is on our live actor list (the walk Frame
+// sends her by: riding her, or her free place). None: no session, the ride module off, or Epona not won in this game.
+// Any thread.
+std::optional<bool> OurEponaOut();
 
 } // namespace CoopRide
