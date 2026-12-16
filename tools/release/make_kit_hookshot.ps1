@@ -28,7 +28,8 @@
 #   Uninstall Squadala.bat  Squadala's Longshot 4 install off this PC (scripts\uninstall.ps1; asks to keep the saves)
 #   Choose Game File.bat    another game file (.nup) for the game: Start Squadala.bat -ChooseGame (a list of the .nup files found, or one dragged in)
 #   server\                 coop_server.exe and the Visual C++ runtime
-#   hookshot\               hookshot_coop.dll (the co-op module), the runtime, PIN, TOOLS.txt, patches\
+#   hookshot\               hookshot_coop.dll (the co-op module), the runtime, PIN, TOOLS.txt, patches\;
+#                           squadala-steam-link.exe + steam_appid.txt (the Steam link, MIT; steam_api64.dll with -SteamApi)
 #   scripts\                everything else the launcher runs; collect-logs.cmd for bug reports
 #   tools\puppet_pack\      builds the other players' Link from the player's own game
 #   nucleus\                OoTCoop.js, the Nucleus Co-op split-screen handler (tools\nucleus), and README.txt: how
@@ -41,6 +42,10 @@
 # -BuildDir     this repo's CMake build folder with coop_server and hookshot_coop (Release; default build\)
 # -HookshotDll  hookshot_coop.dll (default: found under -BuildDir)
 # -ServerExe    coop_server.exe (default: found under -BuildDir); tools/dev/kit.ps1 passes the staged, tag-stamped copies of both
+# -SteamLink    squadala-steam-link.exe (design-steam-relay-0144 phase 3; default: found under -BuildDir). None found: the
+#               kit has no Steam link and the game offers no Steam rows (it says so here)
+# -SteamApi     steam_api64.dll from the Steamworks SDK's redistributable_bin (its agreement allows shipping it with the
+#               program that uses it). None: the Steam link loads an installed Spacewar's (steam://install/480)
 # -OutRoot      where the kit folder goes (default ..\coop-kit beside the main checkout)
 # -Port         the default server port written into the kit (27510)
 # -Release      the release tag: the kit is named Squadala-<Release>
@@ -58,6 +63,8 @@ param(
     [string]$BuildDir = '',
     [string]$HookshotDll = '',
     [string]$ServerExe = '',
+    [string]$SteamLink = '',
+    [string]$SteamApi = '',
     [string]$OutRoot = '',
     [ValidateRange(1, 65535)][int]$Port = 27510,
     [ValidatePattern('^[A-Za-z0-9._-]*$')][string]$Release = '',
@@ -269,6 +276,27 @@ if (Test-Path -LiteralPath $bundledSrc -PathType Container) {
     }
 }
 foreach ($p in $hsPatches) { Copy-Item -LiteralPath $p.FullName -Destination (Join-Path $hsKit "patches\$($p.Name)") }   # (byte for byte)
+# The Steam link (design-steam-relay-0144 phase 3): its own program (steam_link/, MIT) and steam_appid.txt beside the
+# module (it looks for itself there: coop_steam_link.cpp HelperFile; longshot-install.ps1 puts both in the module's home;
+# the runtime DLLs above serve it too). Steam's steam_api64.dll only from -SteamApi; else it loads an installed Spacewar's.
+if (-not $SteamLink) {
+    $SteamLink = @('steam_link\squadala-steam-link.exe', 'steam_link\Release\squadala-steam-link.exe') |
+        ForEach-Object { Join-Path $BuildDir $_ } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+}
+if ($SteamLink) {
+    if (-not (Test-Path -LiteralPath $SteamLink)) { throw "-SteamLink: no file at $SteamLink" }
+    if (Test-BinaryHas $SteamLink 'VCRUNTIME140D.dll') { throw "$SteamLink is a Debug build; build Release." }
+    Copy-Item -LiteralPath $SteamLink -Destination (Join-Path $hsKit 'squadala-steam-link.exe')
+    Copy-Item -LiteralPath (Join-Path $repo 'steam_link\steam_appid.txt') -Destination (Join-Path $hsKit 'steam_appid.txt')
+    Write-Host '  hookshot\squadala-steam-link.exe: the Steam link (Steam code, Steam friends)'
+} else {
+    Write-Host "  No squadala-steam-link.exe under $BuildDir (build the squadala-steam-link target): this kit has no Steam link." -ForegroundColor Yellow
+}
+if ($SteamApi) {
+    if (-not $SteamLink) { throw '-SteamApi without the Steam link program: nothing would use it.' }
+    if (-not (Test-Path -LiteralPath $SteamApi) -or (Split-Path -Leaf $SteamApi) -ne 'steam_api64.dll') { throw "-SteamApi: no steam_api64.dll at $SteamApi" }
+    Copy-Item -LiteralPath $SteamApi -Destination (Join-Path $hsKit 'steam_api64.dll')
+}
 # Row 342 redo (forms-342-next, P0): a module built with enemy forms in (CMake COOP_ENEMY_FORMS_BUILT=ON, read from the
 # CMakeCache of the build that made the DLL, else -BuildDir's: kit.ps1 passes a staged copy of it) gets hookshot\ENEMY-FORMS.txt, which kit-paths.ps1 Get-KitFormsPackArgs
 # turns into the pack's --enemy-forms. A normal build: no file.
@@ -298,6 +326,7 @@ Copy-Text (Join-Path $repo 'THIRD_PARTY_NOTICES.md') (Join-Path $lic 'THIRD_PART
 Copy-Item $enetLicense (Join-Path $lic 'ENet-MIT.txt')
 Copy-Item -LiteralPath $fmtLicense (Join-Path $lic 'fmt-MIT.txt')
 Copy-Item -LiteralPath $speexLicense (Join-Path $lic 'speexdsp-BSD.txt')
+if ($SteamLink) { Copy-Text (Join-Path $repo 'steam_link\LICENSE') (Join-Path $lic 'squadala-steam-link-MIT.txt') }
 
 $commit = Invoke-Git $repo rev-parse HEAD
 [System.IO.File]::WriteAllLines((Join-Path $lic 'SOURCE.txt'), [string[]]@(

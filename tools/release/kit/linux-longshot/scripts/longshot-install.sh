@@ -159,6 +159,12 @@ squadala_install_module() {
     for so in "$kit"/data/longshot/*.so; do
         cp -f -- "$so" "$to/${so##*/}.new" && mv -f -- "$to/${so##*/}.new" "$to/${so##*/}" || return 1
     done
+    # (the Steam link beside the module, design-steam-relay-0144: the module starts it from its own folder)
+    if [[ -f $kit/data/longshot/squadala-steam-link ]]; then
+        cp -f -- "$kit/data/longshot/squadala-steam-link" "$to/squadala-steam-link.new" &&
+            chmod 755 "$to/squadala-steam-link.new" && mv -f -- "$to/squadala-steam-link.new" "$to/squadala-steam-link" || return 1
+        cp -f -- "$kit/data/longshot/steam_appid.txt" "$to/steam_appid.txt" || return 1
+    fi
     if [[ -f $kit/data/squadala-icon.png ]]; then cp -f -- "$kit/data/squadala-icon.png" "$to/squadala-icon.png" || return 1; fi
     if [[ ! -f $to/coop.ini && -f $kit/scripts/coop.ini.template ]]; then
         sed -e 's/^\(server\|name\|password\) = @[A-Z]*@\r\?$/# \1 =/' -e 's/@PORT@/27510/' \

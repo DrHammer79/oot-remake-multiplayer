@@ -422,6 +422,11 @@ function Install-SquadalaModule([string]$Kit, [string]$VersionDir, [string]$Prev
         }
     }
     Get-ChildItem -LiteralPath $hs -Filter '*.dll' -File | Copy-Item -Destination $home_ -Force
+    # (the Steam link beside the module, design-steam-relay-0144: the module starts it from its own folder)
+    foreach ($n in 'squadala-steam-link.exe', 'steam_appid.txt') {
+        $f = Join-Path $hs $n
+        if (Test-Path -LiteralPath $f) { Copy-Item -LiteralPath $f -Destination $home_ -Force }
+    }
     $icon = Join-Path $Kit 'scripts\squadala-icon.png'
     if (Test-Path -LiteralPath $icon) { Copy-Item -LiteralPath $icon -Destination $home_ -Force }
     $ini = Join-Path $home_ 'coop.ini'
