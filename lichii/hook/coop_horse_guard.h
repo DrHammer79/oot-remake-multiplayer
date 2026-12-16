@@ -38,11 +38,11 @@ struct Entry {
     std::uint64_t cave;      // its entry in the cave
     const char* what;
 };
-inline constexpr std::array<Entry, 3> kEntries{{
-    {0x329f0c0, 0xd503237f, kCaveOffset + 0x00, "last ridden (main+0x329f0c0)"},              // pacibsp
-    {0x329d500, 0xb4000ea1, kCaveOffset + 0x40, "copy and register owned (main+0x329d500)"},  // cbz x1, 0x329d6d4
-    {0x2e3d170, 0xd503237f, kCaveOffset + 0x80, "register owned (main+0x2e3d170)"},           // pacibsp
-}};
+inline constexpr std::array<Entry, 3> kEntries{
+    Entry{0x329f0c0, 0xd503237f, kCaveOffset + 0x00, "last ridden (main+0x329f0c0)"},              // pacibsp
+    Entry{0x329d500, 0xb4000ea1, kCaveOffset + 0x40, "copy and register owned (main+0x329d500)"},  // cbz x1, 0x329d6d4
+    Entry{0x2e3d170, 0xd503237f, kCaveOffset + 0x80, "register owned (main+0x2e3d170)"},           // pacibsp
+};
 
 // `b <cave entry>` at the function's first word.
 constexpr std::uint32_t HookWord(const Entry& e) {
