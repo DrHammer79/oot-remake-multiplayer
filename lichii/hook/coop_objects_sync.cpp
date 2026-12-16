@@ -5889,6 +5889,27 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             if (o != nullptr && handed->state.brain) {
                 o->brain_in = handed->state.brain;  // row 149: the old owner's blackboard move state, ours to take
             }
+            // design-boss-owner-model-0144 P1c (rule 2): a boss goes on from its old owner's last place, the one its
+            // move state (above) and its last move were in, not from where its copy was drawn here (a copy delay
+            // behind: King Dodongo's roll target and Gohma's wall run were the old owner's, from that place).
+            if (o != nullptr && takeover_place_ && IsBoss(o->name) && handed->state.position &&
+                Finite(*handed->state.position) &&
+                !(mirror_boss_ && CoopBossMirror::MirrorsOwnLink(o->name))) {
+                const float d = Distance(o->position, *handed->state.position);
+                if (d > kTakeoverPlaceMaxM) {
+                    notes_.emplace_back("ours now " + std::to_string(static_cast<int>(d)) +
+                                        " m from its old owner's last place: left where it stands: " + o->name);
+                } else if (d > kTakeoverPlaceMinM) {
+                    PoseWrite w;
+                    w.address = o->address;
+                    w.position = *handed->state.position;
+                    if (handed->state.rotation) {
+                        w.rotation = MatOf(*handed->state.rotation);
+                    }
+                    o->take_place = w;
+                    o->take_place_at = std::max<std::uint64_t>(now_us, 1);
+                }
+            }
             // The old owner's life never has our own hits of the last kDamageSumUs in it (summed here, not sent
             // yet): they come off it, or the hand-over gives that life back. A boss always takes its old owner's
             // life; an enemy only where that is the lower one (its own life has our hits in it otherwise).
@@ -5943,6 +5964,25 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
         }
     }
     ReplayStuns(self, now_us, writes);
+}
+
+void Sync::TakeTakeoverPlaces(std::uint64_t now_us, std::vector<PoseWrite>& out) {
+    for (auto& [address, o] : objects_) {
+        if (!o.take_place) {
+            continue;
+        }
+        const auto owner = owners_.find(o.id);
+        if (owner != owners_.end() && owner->second.player == self_ && owner->second.player != 0) {
+            notes_.emplace_back("ours now: put at its old owner's last place (" +
+                                std::to_string(Distance(o.position, o.take_place->position)).substr(0, 4) +
+                                " m from its copy), before its AI's first frame as ours: " + o.name);
+            out.push_back(*o.take_place);
+            o.position = o.take_place->position;
+            o.take_place.reset();
+        } else if (now_us < o.take_place_at || now_us - o.take_place_at > kHandedUs) {
+            o.take_place.reset();  // never ours (an older hand-over, taken back): left to its owner's samples
+        }
+    }
 }
 
 void Sync::ReplayStuns(std::uint8_t self, std::uint64_t now_us, std::vector<LifeWrite>& writes) {
