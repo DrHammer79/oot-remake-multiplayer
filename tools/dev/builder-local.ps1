@@ -41,7 +41,11 @@ if ($Key) { $a += '--key' }
 $sw = [Diagnostics.Stopwatch]::StartNew()
 try { $lines = & wsl.exe -d $Distro -- bash @a; $code = $LASTEXITCODE } finally { Remove-Item -Force $tar -ErrorAction SilentlyContinue }
 if ($code) { Write-Host "builder-local: the WSL build failed (exit $code)"; exit 1 }
-if ($Key) { ($lines | Select-Object -Last 1).Trim(); exit 0 }
+if ($Key) {
+    $f = ($lines | Select-Object -Last 1).Trim() -split ' ', 3
+    '{0} {1} {2}' -f $f[0], $f[1], ((& wsl.exe -d $Distro -- wslpath -w $f[2]) -join '').Trim()
+    exit 0
+}
 $wset = ($lines | Select-Object -Last 1).Trim()
 $set = ((& wsl.exe -d $Distro -- wslpath -w $wset) -join '').Trim()
 Write-Host ("builder-local: WSL part {0:N0} s -> {1}" -f $sw.Elapsed.TotalSeconds, $set)
