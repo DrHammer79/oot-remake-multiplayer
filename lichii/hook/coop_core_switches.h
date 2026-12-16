@@ -32,5 +32,8 @@ inline bool Puppets() { return EnvOnUnlessOff("LICHII_COOP_PUPPET"); }
 inline bool Objects() { return EnvOnUnlessOff("LICHII_COOP_OBJECTS"); }
 // Objects a player makes (seeds, nuts, bombs, arrows) shown in the other games (coop_spawn.cpp).
 inline bool Spawn() { return EnvOnUnlessOff("LICHII_COOP_SPAWN"); }
+// design-rogue-bosses B1: Trial of Courage boss waves (every 10th wave a real mini-boss) in the runs this game hosts;
+// off ("0"): those waves stay champion waves. The host's value rides its trial_run (flags kFlagBosses).
+inline bool TrialBosses() { return EnvOnUnlessOff("LICHII_COOP_TRIAL_BOSSES"); }
 
 }  // namespace CoopCoreSwitches
