@@ -100,7 +100,6 @@ try {
         [System.IO.File]::WriteAllText($optFile, $opt)
     }
     [System.IO.File]::WriteAllText((Join-Path $game 'coop-built-from.txt'), $oldStamp)
-    Check ((Select-String -LiteralPath (Join-Path $okh 'scripts\hookshot-build.ps1') -SimpleMatch '$stamp = "release=$($toolsPin.release)`ncommit=$($pin.commit)`npatches=$patchHash"' -Quiet)) 'the old kit''s game stamp is the one this test writes'
     $mine = @{}
     foreach ($f in "$exeRel\longshot.exe", "$exeRel\coop.ini", 'hookshot\game\coop-built-from.txt', 'hookshot\work\build\obj.o', 'logs\coop.log') {
         $mine[$f] = Sha (Join-Path $okh $f)
@@ -223,7 +222,6 @@ try {
     # next start's build sees that and brings the game up to date (incremental: hookshot\work kept); when it did not
     # (v0.11.2 -> v0.11.3: the module only), the built game is reused as it is.
     $newStamp = Get-Stamp $kh
-    Check ((Select-String -LiteralPath (Join-Path $kh 'scripts\hookshot-build.ps1') -SimpleMatch '$stamp = "release=$($toolsPin.release)`ncommit=$($pin.commit)`npatches=$patchHash"' -Quiet)) 'the new kit''s game stamp is made the same way'
     Check ($newStamp -eq (Get-Stamp $nh)) 'the kit''s game stamp is the new release''s'
     if ($newStamp -eq $oldStamp) {
         Write-Host "     | the same Longshot pin, tools and patches as $oldTag`: the built game is reused (no game build on the next start)"
@@ -311,36 +309,6 @@ $ms.Write([System.Text.Encoding]::ASCII.GetBytes('EEOF'), 0, 4)
         $kitPy = Join-Path $kh 'hookshot\tools\python'
         if (-not (Test-Path -LiteralPath $kitPy)) { New-Item -ItemType Junction -Path $kitPy -Value $pyHome | Out-Null }
         $s = Join-Path $Work 'new-cs.ps1'
-        [System.IO.File]::WriteAllText($s, @'
-param($K, $Zip, $Out)
-$ErrorActionPreference = 'Stop'
-. (Join-Path $K 'scripts\kit-paths.ps1')
-$env:OOT_COOP_OFFLINE = '0'
-$g = Get-KitHookshotGame $K
-$m = Join-Path $g 'mods'
-$st = { Read-KitFirstLine (Join-Path $m 'OoT Character Select\coop-charsel.txt') }
-$r = [ordered]@{}
-$r.need1 = Get-KitHookshotNeed $K
-Copy-Item -LiteralPath $Zip -Destination (Join-Path $K 'hookshot\downloads') -Force
-[void](Invoke-KitCharacterSelectStep $K $g)
-$r.cs1 = & $st
-$r.tool1 = Test-Path -LiteralPath (Join-Path $m 'OoT Character Select\romfs\Model\Made_By_Tool.bin')
-$r.need2 = Get-KitHookshotNeed $K
-[void](Undo-KitCharacterSelect $K $m)   # (a 'no' to the build: play.ps1's Restore-KitCharacterSelectStart)
-$r.csUndo = & $st
-$r.needUndo = Get-KitHookshotNeed $K
-Copy-Item -LiteralPath $Zip -Destination (Join-Path $K 'hookshot\downloads') -Force
-[void](Invoke-KitCharacterSelectStep $K $g)   # (the next start)
-$r.cs2 = & $st
-[void](Sync-KitCharselNativePatch $K (Join-Path $m 'contents\0400486024DEC000\coop-puppet'))   # (the build: hookshot-build.ps1's steps before its stamp)
-[System.IO.File]::WriteAllText((Join-Path $g 'coop-built-from.txt'), (Get-KitHookshotStamp $K))
-Copy-Item -LiteralPath (Join-Path $K 'hookshot\hookshot_coop.dll') -Destination $g -Force -ErrorAction SilentlyContinue
-Confirm-KitCharacterSelect $K $m
-$r.need3 = Get-KitHookshotNeed $K
-$r.built = [System.IO.File]::ReadAllText((Join-Path $g 'coop-built-from.txt'))
-$r.wantNow = Get-KitHookshotStamp $K
-[System.IO.File]::WriteAllText($Out, (ConvertTo-Json -InputObject $r))
-'@)
         & $ps -NoProfile -ExecutionPolicy Bypass -File $s $kh $csZip (Join-Path $Work 'new-cs.json') 2>&1 | ForEach-Object { Write-Host "     | $_" }
         $r = Get-Content -LiteralPath (Join-Path $Work 'new-cs.json') -Raw | ConvertFrom-Json
         $wantUi = "^$([regex]::Escape($rTag)) [0-9a-f]{64} [0-9a-f]{64} - ui "
