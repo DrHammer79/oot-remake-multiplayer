@@ -20,6 +20,7 @@
 #include "coop/presence/presence.hpp"
 
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <mutex>
 #include <string_view>
@@ -81,6 +82,13 @@ constexpr const char* kBancChangeEvent = "Dm_SY_BancChangeGo";
 // The arrival event's starter of a start with no entrance actor (a boss stage) is emptied after the game's event
 // reserved it (ArrivalStarter, issue 289). LICHII_COOP_ARRIVAL_STARTER=keep leaves the game's reservation as it is:
 // only for a proof run that shows the black arrival again.
+// design-unstuck-row-0143 phase 3: Unstuck while Link swims or has fallen 3 s. LICHII_COOP_UNSTUCK_SWIM=0 goes back
+// to phase 1's case 7 (the design's fallback if a place move is not taken there).
+bool SwimFallByEnv() {
+    const char* v = std::getenv("LICHII_COOP_UNSTUCK_SWIM");
+    return v == nullptr || std::string_view(v) != "0";
+}
+
 bool StarterByEnv() {
     const char* v = std::getenv("LICHII_COOP_ARRIVAL_STARTER");
     return v == nullptr || std::string_view(v) != "keep";
@@ -214,6 +222,16 @@ struct Glue {
     // Present thread only: the press waiting for a free frame, the last move carried out, the void-out count.
     UnstuckWant unstuck;
     std::uint64_t unstuck_moved_us = 0;
+    // phase 3: since when our Link's main verb is what it is (Fall held 3 s), and the check 1 s after a move asked
+    // while Link swam or fell (the guess line's answer).
+    std::optional<std::int32_t> verb_last;
+    std::uint64_t verb_since_us = 0;
+    struct MoveCheck {
+        Vec to;
+        std::uint64_t at_us = 0;
+        std::int32_t verb = 0;
+    };
+    std::optional<MoveCheck> unstuck_check;
     FallLoop falls;
     FallRescue rescue;  // phase 2: the fall loop's act (Beside first, then the target)
     bool beside_same_scene = false;  // the next Beside trip: same scene only (the fall loop's)
@@ -392,8 +410,25 @@ void UnstuckFrame(Core::System& system, std::uint64_t main_base, const Local& lo
         LOG_INFO(Core, "coop: unstuck: void fall seen ({} in {} s) in {}", *n, FallLoop::kWindowUs / 1'000'000,
                  local.scene.value_or("-"));
     }
+    if (verb != g.verb_last) {
+        g.verb_last = verb;
+        g.verb_since_us = now;
+    }
+    if (g.unstuck_check && now >= g.unstuck_check->at_us) {
+        const auto c = *std::exchange(g.unstuck_check, std::nullopt);
+        if (local.position) {
+            const float dx = local.position->x - c.to.x, dy = local.position->y - c.to.y, dz = local.position->z - c.to.z;
+            const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
+            LOG_INFO(Core, "coop: unstuck: check 1 s after the move asked at verb {}: Link {:.1f} from the target: {}",
+                     c.verb, d, d < 3.0f ? "taken" : "NOT taken (LICHII_COOP_UNSTUCK_SWIM=0 is the fallback)");
+        } else {
+            LOG_INFO(Core, "coop: unstuck: check 1 s after the move asked at verb {}: no place read", c.verb);
+        }
+    }
     UnstuckIn in;
     in.local = local;
+    in.verb_since_us = g.verb_since_us;
+    in.swim_fall = SwimFallByEnv();
     in.hv_round = CoopHvSideGame::RoundRunning();
     in.hv_spirit = CoopHvSpiritGame::Active();
     in.pvp_on = CoopPvp::SwitchOn();
@@ -453,7 +488,16 @@ void UnstuckFrame(Core::System& system, std::uint64_t main_base, const Local& lo
             break;
         }
         const UnstuckPlan& p = std::get<UnstuckPlan>(plan);
+        const bool swim_fall = !CoopBoss::MovableVerb(in.main_verb);  // phase 3: let through by case 7
+        if (swim_fall) {
+            LOG_INFO(Core, "coop: unstuck guess: a place move is taken while Link {} (verb {}; design N1, no PROBE GO "
+                           "read yet): the next 'unstuck: check 1 s after the move' line says taken or NOT taken",
+                     *in.main_verb == 33 ? "has fallen 3 s" : "swims", *in.main_verb);
+        }
         const bool ok = CoopBoss::MoveLink(system, main_base, CoopBoss::Vec{p.place.x, p.place.y, p.place.z});
+        if (ok && swim_fall) {
+            g.unstuck_check = Glue::MoveCheck{p.place, now + 1'000'000, *in.main_verb};
+        }
         LOG_INFO(Core, "coop: unstuck: {} {} of {}: place move to {:.1f} {:.1f} {:.1f}: {}",
                  p.kind == UnstuckPlan::Kind::fight_arrival ? "fight arrival" : p.walk_in ? "entrance (boss not made)"
                                                                                            : "entrance",

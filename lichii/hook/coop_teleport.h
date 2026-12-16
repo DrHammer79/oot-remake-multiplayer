@@ -450,6 +450,8 @@ enum class UnstuckNo : std::uint8_t {
 };
 inline constexpr std::uint64_t kUnstuckCooldownUs = 30'000'000;
 inline constexpr std::uint64_t kUnstuckPvpUs = 15'000'000;  // on the server's clock (CoopPvp::LastHurt)
+// design-unstuck-row-0143 phase 3: a Fall held this long counts as a long fall (case 7 lets it through).
+inline constexpr std::uint64_t kUnstuckLongFallUs = 3'000'000;
 
 struct UnstuckIn {
     Local local;               // scene, place, event, fighting (our boss fight), reserved / loading scene
@@ -467,7 +469,15 @@ struct UnstuckIn {
     std::uint64_t last_move_us = 0;  // the last Unstuck move carried out (0: none)
     const CoopBoss::Room* fight_room = nullptr;  // a fight (intro or fight phase) in our scene (Director::FightRoomIn)
     std::optional<bool> boss_made;   // our game has made that room's boss (CoopObjects::LastBossAlive of AppearBodies)
+    // phase 3: since when main_verb is what it is (0: not known), and the switch (LICHII_COOP_UNSTUCK_SWIM=0: off,
+    // case 7 as phase 1 had it: the design's fallback if a place move is not taken while Link swims or falls).
+    std::uint64_t verb_since_us = 0;
+    bool swim_fall = true;
 };
+
+// Case 7 (phase 3): a ground verb (CoopBoss::MovableVerb), or, with swim_fall on, Swim (84), WaterDive (18) or a Fall
+// (33) held at least kUnstuckLongFallUs. Every other held verb (climb, slide, Ride, PreAbyss, PreEvent ...) refuses.
+bool UnstuckVerbFree(const UnstuckIn& in);
 
 struct UnstuckPlan {
     enum class Kind : std::uint8_t { fight_arrival, entrance };

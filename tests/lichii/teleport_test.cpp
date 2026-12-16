@@ -1360,7 +1360,7 @@ TEST_CASE("unstuck: each refusal alone (cases 1 to 7)") {
     in = ok;
     in.carrying = true;
     CHECK(No(in) == UnstuckNo::carrying);
-    for (const std::int32_t verb : {33, 84, 18, 24, 70, 35, 114, 156, 159}) {  // Fall, Swim, dive, Ride, Climb, Slide ...
+    for (const std::int32_t verb : {33, 24, 70, 35, 114, 156, 159}) {  // Fall (short), Ride, Climb, Slide ...
         in = ok;
         in.main_verb = verb;
         CHECK(No(in) == UnstuckNo::not_ground);
@@ -1370,6 +1370,47 @@ TEST_CASE("unstuck: each refusal alone (cases 1 to 7)") {
     CHECK_FALSE(No(in));
     CHECK(CoopTeleport::UnstuckLine(UnstuckNo::not_ground, ok) == "unstuck: stand on the ground first");
     CHECK(CoopTeleport::UnstuckLine(UnstuckNo::event, ok) == "unstuck: not during a cutscene or a talk");
+}
+
+TEST_CASE("unstuck phase 3: swim, dive and a fall held 3 s are let through, the switch off refuses them") {
+    const UnstuckIn ok = Free("IceCavern", 0, 100, 0);
+    for (const std::int32_t verb : {84, 18}) {  // Swim, WaterDive
+        UnstuckIn in = ok;
+        in.main_verb = verb;
+        CHECK_FALSE(No(in));
+        CHECK(Plan(in).place.y == Plan(ok).place.y);  // the same entrance as on the ground
+        in.swim_fall = false;
+        CHECK(No(in) == UnstuckNo::not_ground);
+    }
+    UnstuckIn fall = ok;
+    fall.main_verb = 33;
+    fall.verb_since_us = 0;  // not known: never long
+    CHECK(No(fall) == UnstuckNo::not_ground);
+    fall.verb_since_us = fall.now_us - CoopTeleport::kUnstuckLongFallUs + 1;
+    CHECK(No(fall) == UnstuckNo::not_ground);
+    fall.verb_since_us = fall.now_us - CoopTeleport::kUnstuckLongFallUs;
+    CHECK_FALSE(No(fall));
+    fall.swim_fall = false;
+    CHECK(No(fall) == UnstuckNo::not_ground);
+    fall.swim_fall = true;
+    fall.verb_since_us = fall.now_us + kS;  // a clock behind: not long
+    CHECK(No(fall) == UnstuckNo::not_ground);
+    for (const std::int32_t verb : {24, 70, 35, 114, 156, 159}) {  // still refused when long held
+        UnstuckIn in = ok;
+        in.main_verb = verb;
+        in.verb_since_us = in.now_us - 10 * kS;
+        CHECK(No(in) == UnstuckNo::not_ground);
+    }
+    // the order holds: cooldown before case 7, case 7's refusal unchanged
+    UnstuckIn swim = ok;
+    swim.main_verb = 84;
+    swim.last_move_us = swim.now_us - kS;
+    CHECK(No(swim) == UnstuckNo::cooldown);
+    // the fall loop still waits for a ground verb (the game's own respawn ended)
+    CHECK(CoopTeleport::FallHeld(swim));
+    swim.last_move_us = 0;
+    CHECK(CoopTeleport::FallHeld(swim));
+    CHECK_FALSE(CoopTeleport::FallHeld(ok));
 }
 
 TEST_CASE("unstuck: the first case that applies wins") {
