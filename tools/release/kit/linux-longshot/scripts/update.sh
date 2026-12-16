@@ -151,13 +151,17 @@ delta_kit() {
         echo 'Signature check skipped (verify_signature = no).'
     elif [[ $1 != https://* ]] || ! command -v gh >/dev/null; then
         :  # a local test download, or no GitHub CLI: the SHA-256 is the check
-    elif [[ -z ${OOT_COOP_VERIFY_NO_AUTH_CHECK-} ]] && ! gh auth status >/dev/null 2>&1; then
-        echo "Signature not checked: the GitHub CLI is not logged in ('gh auth login'). The SHA-256 is checked."
     else
+        # (gh's login is asked only after a failed check: 'gh auth status' is a request to GitHub of its own, about 10 s
+        # on a loaded PC, and a good check already says gh works; row speed-updates-0144)
         cp "$z" "$work/${1##*/}"
-        gh attestation verify "$work/${1##*/}" --repo "$REPO" --signer-workflow "$REPO/.github/workflows/release-attest.yml" >"$work/verify.txt" 2>&1 ||
-            { tail -n 2 "$work/verify.txt"; echo 'Its release signature does not check.'; return 1; }
-        echo 'Signature: OK (signed by our release workflow).'
+        if gh attestation verify "$work/${1##*/}" --repo "$REPO" --signer-workflow "$REPO/.github/workflows/release-attest.yml" >"$work/verify.txt" 2>&1; then
+            echo 'Signature: OK (signed by our release workflow).'
+        elif [[ -z ${OOT_COOP_VERIFY_NO_AUTH_CHECK-} ]] && ! gh auth status >/dev/null 2>&1; then
+            echo "Signature not checked: the GitHub CLI is not logged in ('gh auth login'). The SHA-256 is checked."
+        else
+            tail -n 2 "$work/verify.txt"; echo 'Its release signature does not check.'; return 1
+        fi
     fi
     mkdir -p "$d" "$k" && unzip_to "$z" "$d" >/dev/null || { echo 'It does not unpack.'; return 1; }
     [[ -f $d/FILES.sha256 && $(head -n1 "$d/FILES.sha256" | tr -d '\r') == "# from $current to $tag" ]] ||
@@ -475,12 +479,13 @@ else
             echo 'Signature check skipped (verify_signature = no).'
         elif [[ $zip_url != https://* ]] || ! command -v gh >/dev/null; then
             :  # a local test download, or no GitHub CLI: the SHA-256 is the check
-        elif [[ -z ${OOT_COOP_VERIFY_NO_AUTH_CHECK-} ]] && ! gh auth status >/dev/null 2>&1; then
-            echo "Signature not checked: the GitHub CLI is not logged in ('gh auth login'). The SHA-256 is checked."
         else
+            # (gh's login asked only after a failed check, as in delta_kit)
             cp "$work/kit.zip" "$work/${zip_url##*/}"
             if gh attestation verify "$work/${zip_url##*/}" --repo "$REPO" --signer-workflow "$REPO/.github/workflows/release-attest.yml" >"$work/verify.txt" 2>&1; then
                 echo 'Signature: OK (signed by our release workflow).'
+            elif [[ -z ${OOT_COOP_VERIFY_NO_AUTH_CHECK-} ]] && ! gh auth status >/dev/null 2>&1; then
+                echo "Signature not checked: the GitHub CLI is not logged in ('gh auth login'). The SHA-256 is checked."
             else
                 tail -n 2 "$work/verify.txt"
                 echo "The download's release signature does not check. Nothing changed."

@@ -284,7 +284,13 @@ class MergeTablesTest(unittest.TestCase):
         with open(os.path.join(self.mods, mt.LIST_FILE), "w", encoding="utf-8", newline="\n") as f:
             f.write(f"coop-mods 1\non {PACK}\non randomizer-S1\non randomizer-NAX1\n")
         self.assertEqual(self.run_merge(), 0)
-        self.assertEqual(self.table(PACK).by_crc, {1: 100, 4: 4})  # the hand seed's in, our seed's not
+        # fix-rando-old-seed-merge-0144: one seed at most goes into a merge, the first row of them (our seed S1 here;
+        # it is sized beside the tables already): the hand seed's entries are left out with it.
+        self.assertEqual(self.table(PACK).by_crc, {1: 100})
+        with open(os.path.join(self.mods, mt.LIST_FILE), "w", encoding="utf-8", newline="\n") as f:
+            f.write(f"coop-mods 1\non {PACK}\noff randomizer-S1\non randomizer-NAX1\n")
+        self.assertEqual(self.run_merge(), 0)
+        self.assertEqual(self.table(PACK).by_crc, {1: 100, 4: 4})  # the hand seed alone: its entries are in
 
     def test_a_mod_under_the_pack_by_name_gets_its_entries_into_the_packs_table(self):
         # Player report 101: "bestbuddy" (RSDB tables made larger, its own size table) sorts under "contents/", so
@@ -1839,6 +1845,66 @@ class MergeGameDataTest(unittest.TestCase):
         self.assertEqual(self.merge(), {})
         self.assertIn("room twice", self.lines[-1])
 
+    # fix-rando-old-seed-merge-0144 (rows 1240, 1260): two seed folders on at one start.
+    def two_seeds(self, first, second, keep=None):
+        """The setUp seed gone; `first` and `second` each add the seed's Bool 950 (+8), Character Select its Int 900;
+        `keep`: the module's merge-seed.txt. Returns the lines said (the merge's and the one-seed line)."""
+        shutil.rmtree(os.path.join(self.mods, self.HAND))
+        self.raws = {}
+        for mod in (first, second):
+            seed = self.game_list()
+            seed["Data"]["Bool"].append({"Hash": byml.UInt(950), "DefaultValue": True})
+            seed["MetaData"]["AllDataSaveSize"] = 108
+            self.raws[mod] = self.put(os.path.join(self.mods, mod, "romfs", "GameData", GD), seed)
+            with open(os.path.join(self.mods, mod, mt.SEED_FILE), "w", encoding="utf-8") as f:
+                f.write("AT38ZZCL\n")
+        if keep is not None:
+            os.makedirs(os.path.join(self.mods, mt.CONTROL), exist_ok=True)
+            with open(os.path.join(self.mods, mt.CONTROL, mt.SEED_KEEP_FILE), "w", encoding="utf-8") as f:
+                f.write(keep + "\n")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.merge()
+        return out.getvalue().splitlines() + self.lines
+
+    def assert_one_seed(self, lines, kept, left):
+        self.assertFalse([ln for ln in lines if "room twice" in ln or "could not be merged" in ln], lines)
+        self.assertEqual(self.served(kept), ({("Bool", 1): False, ("Bool", 2): False, ("Bool", 950): True,
+                                              ("Int", 3): 5, ("Int", 900): 0}, 116))
+        self.assertEqual(read(os.path.join(self.mods, left, "romfs", "GameData", GD)), self.raws[left])
+        said = [ln for ln in lines if ln.startswith("Randomizer seeds:")]
+        self.assertEqual(len(said), 1, lines)
+        self.assertIn(f"{left} left out of this merge", said[0])
+        self.assertIn(f"only one seed plays, {kept}", said[0])
+
+    def test_a_changed_preset_merges_only_the_seed_the_module_keeps(self):
+        # Row 1260: the old preset's folder sorts after the new one (it would win), but the module keeps the new one.
+        old, new = "randomizer-AT38ZZCL-full_shuffle", "randomizer-AT38ZZCL-full_open-e0f7040b"
+        self.assert_one_seed(self.two_seeds(new, old, keep=new), new, old)
+        self.assertEqual([n for n, _ in mt.load_order(self.mods)], [self.CS, new])
+
+    def test_two_seeds_without_the_modules_word_keep_the_first_row(self):
+        old, new = "randomizer-AT38ZZCL-full_shuffle", "randomizer-AT38ZZCL-full_open-e0f7040b"
+        lines = self.two_seeds(new, old)
+        self.assert_one_seed(lines, old, new)
+        self.assertIn("the first row of them", [ln for ln in lines if ln.startswith("Randomizer seeds:")][0])
+
+    def test_a_hand_put_seed_beside_a_built_one_is_left_out_not_deleted(self):
+        # Row 1240: "Randomizer" (put in by hand, first row: it would win) beside the kit-built seed the module keeps.
+        built = "randomizer-AT4RP85L-open-4e21a872"
+        with open(os.path.join(self.mods, mt.LIST_FILE), "w", encoding="utf-8", newline="\n") as f:
+            f.write(f"coop-mods 1\non Randomizer\non {built}\non {self.CS}\n")   # the first row wins
+        self.assert_one_seed(self.two_seeds(built, "Randomizer", keep=built), built, "Randomizer")
+        self.assertTrue(os.path.isdir(os.path.join(self.mods, "Randomizer")))
+
+    def test_only_seed_names_are_seeds(self):
+        # review-0144-al: a mod merely named like the randomizer is not a seed (two of them: one was left out)
+        for name in ("Randomizer", "randomizer-AT38ZZCL-open", "OoT_Randomizer_0123456789abcdef", "zz_OOTRR-CUSTOM",
+                     "zz_OOTRR-test"):
+            self.assertTrue(mt.is_seed(name, os.path.join(self.mods, "none")), name)
+        for name in ("Randomizer Tracker", "randomizerHud", "OOTRR Fonts", mt.CONTROL, mt.CONTROL + "/x"):
+            self.assertFalse(mt.is_seed(name, os.path.join(self.mods, "none")), name)
+
     def assert_refused(self, why):
         raw = read(os.path.join(self.mods, self.HAND, "romfs", "GameData", GD))
         self.assertEqual(self.merge(), {})
@@ -1963,6 +2029,36 @@ class CharselValuesTest(unittest.TestCase):
         shutil.rmtree(os.path.join(self.mods, self.HAND))
         self.merge()
         self.assertTrue(read(self.values).decode("utf-8").startswith("coop-charsel-values 1\n0xd6b580ea Bool\n0x384 Int\n"))
+
+    def test_the_same_two_lists_are_read_once(self):
+        # (speed-game-boot-0144: a later start with the same lists takes the kept answer; a changed list is read again)
+        self.merge()
+        self.assertTrue(os.path.isfile(os.path.join(self.mods, mt.CHARSEL_MEMO)))
+        os.remove(self.values)
+        with mock.patch.object(mt, "charsel_added_values", side_effect=AssertionError("read again")):
+            self.merge()
+        self.assertEqual(read(self.values).decode("utf-8"), "coop-charsel-values 1\n0xd6b580ea Bool\n0x384 Int\n")
+        cs = self.game_list()
+        cs["Data"]["Int"].append({"Hash": byml.UInt(901), "DefaultValue": 0})
+        cs["MetaData"]["AllDataSaveSize"] = 116
+        self.put(os.path.join(self.mods, self.CS, "romfs", "GameData", GD), cs)
+        self.merge()
+        self.assertEqual(read(self.values).decode("utf-8"), "coop-charsel-values 1\n0x385 Int\n")
+        with open(os.path.join(self.mods, mt.CHARSEL_MEMO), "wb") as f:
+            f.write(b"\xff broken")
+        os.remove(self.values)
+        self.merge()   # (a broken memo: read again, no error)
+        self.assertEqual(read(self.values).decode("utf-8"), "coop-charsel-values 1\n0x385 Int\n")
+
+    def test_a_memo_of_another_release_is_not_used(self):
+        # (the memo names this file's hash: a release that reads the lists otherwise reads them again once)
+        self.merge()
+        os.remove(self.values)
+        with mock.patch.object(mt, "_charsel_memo_tool", "0123456789abcdef"), \
+                mock.patch.object(mt, "charsel_added_values", return_value=[(0x999, "Int")]) as read_again:
+            self.merge()
+        self.assertEqual(read_again.call_count, 1)
+        self.assertEqual(read(self.values).decode("utf-8"), "coop-charsel-values 1\n0x999 Int\n")
 
     def test_no_file_when_character_select_is_off(self):
         self.merge()
@@ -3328,6 +3424,85 @@ class MergeMembersTest(unittest.TestCase):
         self.assertIn("Both changed %s: co-op's part made on a-menu-mod's (both kept)." % tm.TITLE_LAYOUT, line)
 
 
+
+class BootSpeedTest(unittest.TestCase):
+    """speed-game-boot-0144: a later start (every file merged at an earlier one) asked Windows os.path.isfile for every
+    archive of every mod in both of merge_members' steps (36771 calls, 32 of 40 s in one player's mods folder), and
+    hashed every stamped file again in pure Python. Now one listing a folder, and a kept hash for an unchanged file."""
+
+    MOD = MergeMembersTest.MOD
+    setUp = MergeMembersTest.setUp
+    tearDown = MergeMembersTest.tearDown
+    put = staticmethod(MergeMembersTest.put)
+    archive = staticmethod(MergeMembersTest.archive)
+    merge = MergeMembersTest.merge
+    served = MergeMembersTest.served
+
+    def test_a_later_start_lists_each_mod_once_not_a_question_a_file(self):
+        for m in range(30):   # (mods of their own archives: each one mod's only, nothing to merge)
+            for k in range(6):
+                self.put(os.path.join(self.mods, f"extra-{m:02d}", "romfs", "Mals", f"EU{m:02d}{k}.Product.100.sarc.zs"),
+                         b"x")
+        self.assertEqual(self.merge()[0], 0)
+        real = os.path.isfile
+        with mock.patch.object(mt.os.path, "isfile", side_effect=real) as asked:
+            failed, _ = self.merge()
+        self.assertEqual(failed, 0)
+        self.assertIn("already", self.lines[0])
+        self.assertEqual(self.served()["A.msbt"], b"pack A")
+        # (before: 180 archives x 32 mods x 2 steps; now the game's copies and the kept files only)
+        self.assertLess(asked.call_count, 60, asked.call_count)
+
+    def test_the_listing_sees_every_write_this_tool_makes(self):
+        base = os.path.join(self.mod, "romfs")
+        new = os.path.join(base, "Mals", "New.Product.100.sarc.zs")
+        with mt.tree_index():
+            self.assertTrue(mt.tree_has(base, MALS))
+            self.assertFalse(mt.tree_has(base, "Mals/New.Product.100.sarc.zs"))
+            mt.write_atomic(new, b"n")
+            self.assertTrue(mt.tree_has(base, "Mals/New.Product.100.sarc.zs"))
+            with mt.tree_index():   # (an inner block shares the outer listing)
+                self.assertTrue(mt.tree_has(base, "Mals/New.Product.100.sarc.zs"))
+            mt.replace_settled(new, new + ".moved")
+            self.assertFalse(mt.tree_has(base, "Mals/New.Product.100.sarc.zs"))
+            self.assertTrue(mt.remove_settled(os.path.join(base, "Mals")))
+            self.assertFalse(mt.tree_has(base, MALS))
+        self.assertIsNone(mt._TREES)
+        self.assertFalse(mt.tree_has(base, MALS))   # (outside the block: the file system itself)
+
+    def test_a_kept_hash_is_used_only_for_the_same_file(self):
+        path = os.path.join(self.dir, "t.bin")
+        self.put(path, b"abcd")
+        want = mt.fnv64_bytes(b"abcd")
+        mt.hashes_load(self.dir)
+        try:
+            self.assertEqual(mt.fnv64(path), (want, 4))
+            mt.hashes_save()
+            self.assertTrue(os.path.isfile(os.path.join(self.dir, mt.HASHES_FILE)))
+            mt.hashes_load(self.dir)
+            with mock.patch.object(mt, "fnv64_bytes", side_effect=AssertionError("read again")):
+                self.assertEqual(mt.fnv64(path), (want, 4))   # the next run: not read
+            st = os.stat(path)
+            with open(path, "r+b") as f:   # (same size, same file, a new write time)
+                f.write(b"wxyz")
+            os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+            self.assertEqual(mt.fnv64(path), (mt.fnv64_bytes(b"wxyz"), 4))
+            mt.write_atomic(path, b"0123")   # (this tool's write: a new file)
+            self.assertEqual(mt.fnv64(path), (mt.fnv64_bytes(b"0123"), 4))
+            with open(os.path.join(self.dir, mt.HASHES_FILE), "wb") as f:
+                f.write(b"\xff\xfe broken")
+            mt.hashes_load(self.dir)   # (a broken file: no hashes, no error)
+            self.assertEqual(mt._hashes["known"], {})
+        finally:
+            mt._hashes.update(path=None, known={}, changed=False)
+
+    def test_without_a_run_nothing_is_kept(self):
+        path = os.path.join(self.dir, "t.bin")
+        self.put(path, b"abcd")
+        self.assertEqual(mt.fnv64(path), (mt.fnv64_bytes(b"abcd"), 4))
+        self.assertEqual(mt._hashes["known"], {})
+
+
 class SnailCustomizeTest(MergeMembersTest):
     """0.11.9: co-op's customization in Character Select's Customize screen: its message file gets the placeholders
     the module writes co-op's words through (Coop_Custom_00..12), its own messages kept."""
@@ -3809,11 +3984,43 @@ class SelfModelsTest(unittest.TestCase):
                                       "given co-op's own tunic names (expected 1..1): with it on, your Link's tunic "
                                       "colour does not change."))   # (a real failure stays counted)
 
-    def test_a_model_with_two_of_the_games_tunic_names_is_still_a_failure(self):
-        twice = self.child + b"Angin_Tile_A_Alb\x00"
+    def test_a_model_naming_the_tunic_texture_twice_gets_your_names_in_both_and_undo_puts_them_back(self):
+        # fix-tunic-names-count-0144 (rows 1438/1466: a mod's Player_Adult named 'Angin_Tile_A_Alb' twice, "expected
+        # 1..1 ... found 2", and the whole start merge read as failed): each string-table entry of the name is renamed
+        entry = lambda s: struct.pack("<H", len(s)) + s.encode() + b"\x00"
+        twice = b"FRES" + bytes(12) + entry("Angin_Tile_A_Alb") + entry("Mt_Vest_Player_Adult_Alb") + bytes(2) + \
+            entry("Angin_Tile_A_Alb")
+        self.put(os.path.join(self.top, "romfs", *mt.SELF_MODELS["Adult"].split("/")), twice)
+        self.assertEqual(mt.merge_self_models(self.mods, "", self.lines.append), 0)
+        adult = self.model(self.top, "Adult")
+        own = self.tunic.tile_name("green", self.tunic.SELF_LETTER).encode() + b"\x00"
+        self.assertEqual(adult.count(own), 2)
+        self.assertNotIn(b"Angin_Tile_A_Alb\x00", adult)
+        self.assertEqual(len(adult), len(twice))
+        self.assertFalse(any("could not be given" in l or "kept as the mod ships it" in l for l in self.lines))
+        mt.undo(self.mods, say=self.lines.append)
+        self.assertEqual(self.model(self.top, "Adult"), twice)
+
+    def test_a_model_this_cannot_rename_is_kept_said_once_and_no_failure(self):
+        import importlib.util
+        here = os.path.dirname(os.path.abspath(__file__))
+        path = os.path.join(here, "..", "..", "release", "kit", "linux-longshot", "scripts", "problem_report.py")
+        spec = importlib.util.spec_from_file_location("problem_report_tunic_count", path)
+        pr = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pr)
+        twice = self.child + b"Angin_Tile_A_Alb\x00"   # (two copies, neither a string-table entry: not readable)
         self.put(os.path.join(self.top, "romfs", *mt.SELF_MODELS["Child"].split("/")), twice)
-        self.assertGreaterEqual(mt.merge_self_models(self.mods, "", self.lines.append), 1)
-        self.assertTrue(any("could not be given" in l for l in self.lines))
+        self.assertEqual(mt.merge_self_models(self.mods, "", self.lines.append), 0)
+        said = [l for l in self.lines if "kept as the mod ships it" in l]
+        self.assertEqual(len(said), 1)
+        self.assertIn("OoT Character Select's " + mt.SELF_MODELS["Child"], said[0])
+        self.assertFalse(pr.is_problem("[hos sead::MainThread] coop: merge: " + said[0]))
+        self.assertEqual(self.model(self.top, "Child"), twice)   # (the mod's own, untouched)
+        self.lines = []
+        self.assertEqual(mt.merge_self_models(self.mods, "", self.lines.append), 0)
+        self.assertFalse(any("kept as the mod ships it" in l for l in self.lines))   # (the next start: silent)
+        mt.undo(self.mods, say=self.lines.append)
+        self.assertEqual(self.model(self.top, "Child"), twice)
 
 
 class MergeGameDataUnderContentsTest(MergeGameDataTest):
@@ -4763,7 +4970,7 @@ class StartMergeEssentialsTest(ProfileGameNupTest):
     Link): the co-op lists run whatever the size-table steps do; the game files survive a killed start and are taken
     out once for a home's games; a relative profile "game"."""
 
-    def run_steps(self, won=(), raising=()):
+    def run_steps(self, won=(), raising=(), models=0):
         from unittest import mock
         ran = []
 
@@ -4780,7 +4987,7 @@ class StartMergeEssentialsTest(ProfileGameNupTest):
                 mock.patch.object(mt, "merge_gamedata", fake("gamedata", {})), \
                 mock.patch.object(mt, "one_time_keys", fake("once", 0)), \
                 mock.patch.object(mt, "merge_members", fake("members", (0, {}))), \
-                mock.patch.object(mt, "merge_self_models", fake("models", 0)), \
+                mock.patch.object(mt, "merge_self_models", fake("models", models)), \
                 mock.patch.object(mt, "merge_mods", fake("mods", 0)), \
                 mock.patch.object(mt, "guard_menus", fake("guard", 0)), \
                 mock.patch.object(mt, "park_menus", fake("park", 0)):
@@ -4808,6 +5015,14 @@ class StartMergeEssentialsTest(ProfileGameNupTest):
         self.assertEqual(ran, ["rows", "gamedata", "once", "members", "models", "mods", "park"])
         self.assertIn("One-time pickups: not listed (MergeError: once broke).", said)
         self.assertEqual(self.run_steps()[:2], (0, ["rows", "gamedata", "once", "members", "models", "mods", "guard"]))
+
+    def test_a_self_model_miss_is_said_not_a_failed_merge(self):
+        # fix-tunic-names-count-0144 (rows 1438/1466): one Link model not given co-op's tunic names changes only your
+        # own Link's colour; it made the start's merge "ended with 1 (failed)" beside tables that all merged
+        self.assertEqual(self.run_steps(models=1)[0], 0)
+        code, ran, said = self.run_steps(raising=("models",))
+        self.assertEqual((code, ran), (0, ["rows", "gamedata", "once", "members", "models", "mods", "guard"]))
+        self.assertIn("Self models: not merged (MergeError: models broke).", said)
 
     def test_a_relative_game_is_the_profile_folder_s(self):
         self.write_profile(os.path.join("..", "..", "OoT.nup"))

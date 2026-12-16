@@ -67,6 +67,7 @@
 #include "coop_status.h"  // design-enemy-status-looks P0
 #include "coop_flags.h"
 #include "coop_hold.h"
+#include "coop_horse_guard.h"
 #include "coop_actor_events.h"
 #include "coop_boss_native.h"
 #include "coop_brain_state.h"
@@ -77,11 +78,12 @@
 #include "coop_rogue_effects_game.h"  // Trial of Courage: DevOn (LICHII_COOP_ROGUE_DEV)
 #include "coop_rogue_spawn.h"         // Trial of Courage P0: the dev command's made enemies
 #include "coop_rogue_director.h"      // Trial of Courage P1: the run's waves (design-rogue-hordes phase 1)
+#include "coop_rogue_elite.h"         // Trial of Courage P2: an elite's percents
 #include "coop_rogue_arena.h"         // Trial of Courage field arena F1: the circle's edge rule, rolls as run enemies
 #include "coop_time.h"                // field arena F2: the night swap reads the game's clock (ClockSeconds)
 #include "coop_teleport.h"            // Grounded: where our Link stood on the floor (the rogue's learned points)
 #include "coop_shooter_probe.h"
-#include "coop_stance_probe.h"
+#include "coop_stance.h"
 #include "coop_puppet.h"
 #include "coop_shot_reflect.h"
 #include "coop_pvp.h"
@@ -154,6 +156,7 @@
 #include "coop_rejoin_ease.h"
 #include "coop_frame_clock.h"
 #include "coop_link_sound.h"
+#include "coop_enemy_sound.h"  // build-sync-net-lanes-0144 P3
 #include "coop_pose.h"  // row 316: OurNavi (her effects)
 #include "coop_ocarina.h"
 #include "coop_puppet_sound.h"
@@ -1040,6 +1043,18 @@ public:
         stun_wants_.clear();
         hurt_wants_.clear();
         stun_end_ = true;
+        status_wants_.clear();  // design-enemy-status-looks P1: every condition we started ends with them
+    }
+    // design-enemy-status-looks P1: each copy's owner's condition (CoopStatus::StatusLooks), started and ended at the
+    // start of each game frame on the calc thread beside the stun looks.
+    void WantStatuses(std::vector<CoopStatus::StatusLooks::Want> wants) {
+        std::lock_guard lock(mutex_);
+        status_wants_ = std::move(wants);
+    }
+    // The copies wearing a condition we started, as of the last game frame (present thread: the tick and pose rules).
+    std::vector<std::pair<u64, CoopStatus::Kind>> StatusWorn() {
+        std::lock_guard lock(mutex_);
+        return status_worn_;
     }
 
     // The basement's turning floor (coop_pivot.h): turned to `t` from the next game frame on, one write a frame
@@ -1317,6 +1332,24 @@ public:
                 if (std::exchange(stun_end_, false)) {
                     stun_looks_.EndAll(guest, alive);
                     hurt_looks_.EndAll(guest, alive);  // row 349
+                    status_looks_.EndAll(guest, alive);  // design-enemy-status-looks P1
+                }
+                // design-enemy-status-looks P1: the owners' conditions on our copies (the game's own start / heal).
+                if (!status_wants_.empty() && !std::exchange(status_guess_said_, true)) {
+                    for (const char* guess : CoopStatus::kGuessLines) LOG_INFO(Core, "coop: {}", guess);
+                }
+                for (const auto& line : status_looks_.Show(guest, status_wants_, alive, SteadyMs())) {
+                    LOG_INFO(Core, "coop: objects: {}", line);
+                }
+                status_worn_ = status_looks_.Worn();
+                // design-enemy-status-looks P3: a form's status hit on us starts the game's own condition on our
+                // shown body (our form's actor while formed, else our Link).
+                if (CoopStatus::TheSelfStarts().Pending() != 0) {
+                    const u64 form = CoopEnemyFormsGame::OurFormActor();
+                    const u64 body = form != 0 ? form : OurLinkActor().value_or(0);
+                    for (const auto& line : CoopStatus::TheSelfStarts().Run(guest, body)) {
+                        LOG_INFO(Core, "coop: objects: {}", line);
+                    }
                 }
                 stun_looks_.Show(guest, stun_wants_, alive);
                 hurt_looks_.Show(guest, hurt_wants_, alive);  // row 349: the owner's hit flash
@@ -1894,6 +1927,12 @@ private:
 #else
         const auto bytes = CoopHold::Table(components, masks_);
         guest.Write(main_ + CoopHold::kTableOffset, bytes.data(), bytes.size());
+        if (CoopRide::HorseSeatOn()) {
+            // design-epona-native-seat-0144 P2: the horse guard's table (coop_horse_guard.h): another player's horse
+            // copy is never linked, copied or registered as ours by the game's horse functions.
+            const auto guard = CoopHorseGuard::Table(CoopRide::CopyHorseActors());
+            guest.Write(main_ + CoopHorseGuard::kTableOffset, guard.data(), guard.size());
+        }
 #endif
         held_before_ = std::unordered_set<u64>(components.begin(), components.end());
     }
@@ -2109,6 +2148,10 @@ private:
     std::vector<Pose> poses_;
     std::vector<CoopColors::StunLooks::Want> stun_wants_;  // row 344: the latest (WantStuns)
     CoopColors::StunLooks stun_looks_;                     // row 344: the looks we wrote (calc thread)
+    std::vector<CoopStatus::StatusLooks::Want> status_wants_;  // design-enemy-status-looks P1: the latest
+    bool status_guess_said_ = false;  // design-enemy-status-looks: kGuessLines logged (calc thread)
+    CoopStatus::StatusLooks status_looks_;                 // design-enemy-status-looks P1: what we started (calc thread)
+    std::vector<std::pair<u64, CoopStatus::Kind>> status_worn_;  // design-enemy-status-looks P1: its Worn (mutex_)
     bool stun_end_ = false;                                // row 344: EndStuns asked
     std::vector<CoopColors::HurtLooks::Want> hurt_wants_;  // row 349: the latest (WantStuns)
     CoopColors::HurtLooks hurt_looks_;                     // row 349: the hurt looks we wrote (calc thread)
@@ -3117,7 +3160,7 @@ public:
                 CoopBossShooter::TheTable().Publish({});  // rows 222, 286: our bosses' AI shoots again
                 CoopBrainState::TheTable().Publish({});   // row 149: nothing to hand over
                 CoopShooterProbe::TheProbe().Publish({});
-                CoopStanceProbe::TheProbe().Publish({}, SteadyNowMs());  // (design-battle-stance P0: nothing looked at)
+                CoopStance::TheStance().Publish({}, SteadyNowMs());  // (design-battle-stance P1: the answer word 0)
                 TheMover().EndStuns();  // row 344: no copy shows another game's stun look any more
                 CoopBossShots::TheTable().Leave();       // no owner or copy: no shot is sent or counted
                 sharing_ = false;
@@ -3205,21 +3248,42 @@ public:
         // fix-527-boss K2: our room (coop_fairy publishes it), stamped on the same clock as the walk's deletes.
         sync_.SetOurRoom(TheOurRoom().load(), server_now_us);
         NoteBosses(seen, sync_.Owned(), *scene);
-        {  // design-battle-stance-per-player-0142 P0 (coop_stance_probe.h, log only): the walk's enemies, whose they are
-           // and whether they are on us, for the probe of the game's "in battle" state.
-            std::vector<CoopStanceProbe::Fight> fights;
+        {  // design-battle-stance-per-player-0142 P1 (coop_stance.h): the walk's enemies, whose they are and whether
+           // they are on us, for our Link's answer to the game's "in battle" state.
+            std::vector<CoopStance::Fight> fights;
             for (const Seen& s : seen) {
                 if (s.name.starts_with("Enemy_")) {
                     fights.push_back({s.address, s.name, sync_.Ours(s.address), sync_.OwnerOf(s.address),
                                       sync_.TargetingUs(s.address, server_now_us), IsBossOrPart(s.name)});
                 }
             }
-            CoopStanceProbe::TheProbe().Publish(std::move(fights), SteadyNowMs());
+            CoopStance::TheStance().Publish(std::move(fights), SteadyNowMs());
         }
         const u8 self =
             session->with_client([](coop::net::Client& c) { return c.player_number(); });
         if (self == 0) {
             return;
+        }
+        {  // build-sync-net-lanes-0144 P3 (coop_enemy_sound.h): the sound users of our shared enemies (their starts go
+           // to the others) and of our copies of the others' (the owner's starts are replayed on them).
+            std::vector<CoopEnemySound::Ours> ours;
+            std::vector<CoopEnemySound::Copy> copies;
+            const auto read = [&r](std::uint64_t a, void* o, std::size_t n) { return r.Read(a, o, n); };
+            for (const Seen& s : seen) {
+                if (!CoopDifficulty::IsEnemy(s.name, false)) continue;
+                const auto ours_now = sync_.Ours(s.address);
+                const auto id = ours_now ? sync_.IdOf(s.address) : std::nullopt;
+                if (!id) continue;  // not shared (no owner yet)
+                const u64 user = CoopLinkSound::SoundUserOf(s.address, read);
+                if (user == 0) continue;
+                if (*ours_now) {
+                    ours.push_back({user, *id});
+                } else {
+                    copies.push_back({*id, s.address, user});
+                }
+            }
+            CoopEnemySound::SetOurs(std::move(ours));
+            CoopEnemySound::SetCopies(std::move(copies));
         }
         if (!sharing_) {
             static const bool registered = [] {
@@ -3335,6 +3399,7 @@ public:
             (void)registered;
             CoopSpawn::UseDirector();  // makes the rolled enemies another game decided
             sync_.SetHurt(hurt_);
+            sync_.SetMostFollow(most_follow_);  // design-copy-most-life-0142 P1: LICHII_COOP_MOST_FOLLOW=0 turns it off
             sync_.SetWake(wake_);  // issue 132: LICHII_COOP_OBJECTS_WAKE=0 turns it off
             // A projectile copy's blast here is not our hit (docs/objects.md, "Projectiles").
             sync_.SetBlastNear([](const coop::protocol::Vec3& at, std::uint64_t now) {
@@ -3621,6 +3686,9 @@ public:
             bosses.Publish(list);
             TheMover().WantIdleGate(bosses.CopiesGatedIdle());
             for (const auto& [address, state] : sync_.BossVerbsIn()) {
+                // design-enemy-status-looks P1 (C4a): a boss copy we froze plays none of its owner's verbs while the
+                // game's own freeze holds it; the latest (kept by the sync) goes on the frame after the thaw.
+                if (StatusFrozen(address)) continue;
                 bosses.Receive(address, state, sync_.BossVariantsIn(address));  // (row 222 part 2: its variations)
             }
             for (const std::string& note : bosses.TakeNotes()) {
@@ -3687,9 +3755,11 @@ public:
                 }
                 orders.Publish(members);
                 for (const auto& [address, state] : sync_.BossOrdersIn()) {
+                    if (StatusFrozen(address)) continue;  // design-enemy-status-looks P1 (C4a): after the thaw
                     orders.Receive(address, state);
                 }
                 for (const auto& [root, state] : sync_.BossPartOrdersIn()) {
+                    if (StatusFrozen(root)) continue;  // design-enemy-status-looks P1 (C4a)
                     orders.ReceiveRoot(root, state);  // S4: the root owner's orders to its parts
                 }
                 for (const std::string& note : orders.TakeNotes()) {
@@ -4246,6 +4316,15 @@ public:
 #endif
         for (const LifeWrite& w : writes) {
             WriteLife(system.ApplicationMemory(), r, w);
+        }
+        // design-copy-most-life-0142 P1: a boss copy's most set to its owner's (as our Link's from MaxLife); the next
+        // walks read it back (Sync::NoteMost: kept, or put back by the game).
+        for (const MostWrite& m : sync_.TakeMostWrites()) {
+            auto& memory = system.ApplicationMemory();
+            const auto value = LifeValue(r, m.address);
+            if (value && memory.IsValidVirtualAddressRange(value->second + 8, 4)) {
+                memory.Write32(value->second + 8, static_cast<u32>(m.most));
+            }
         }
         if (switch_share_mode_ != 0) {
             // Row 164 follow-up: the players whose world stands still (paused, the quick-switch menu, loading); their
@@ -4910,6 +4989,7 @@ public:
     s32 flag_max_logged_ = -1;
     s32 lower_logged_ = -1;   // row 238: the held value whose "already there" was logged (-1: none)
     bool hearts_to_link_ = true;  // LICHII_COOP_HEARTS_TO_LINK, on unless =0 (issue 88)
+    bool most_follow_ = true;     // LICHII_COOP_MOST_FOLLOW, on unless =0 (design-copy-most-life-0142 P1)
     // PvP hurts being given to our Link (GivePvp, CoopPvp::FollowLife).
     std::vector<CoopPvp::PendingGive> pvp_;
     s32 pvp_life_ = -1;  // our Link's life at the last GivePvp (after its write); -1: none (a new scene)
@@ -6297,6 +6377,12 @@ private:
                     const u64 navi_user =
                         navi_xlink ? r.Get<u64>(navi_xlink + CoopPuppetSound::addr::kXLinkEffectUser).value_or(0) : 0;
                     CoopLinkSound::SetOurNaviEffectUser(navi_user != effects ? navi_user : 0);
+                    // build-sync-net-lanes-0144 P3: and her sound user (her voice: the game's call), sent as LINK_SOUND
+                    // piece kNaviPiece and started on our fairy's own sound user there.
+                    const u64 navi_sounds =
+                        navi_xlink ? r.Get<u64>(navi_xlink + CoopPuppetSound::addr::kXLinkSoundUser).value_or(0) : 0;
+                    CoopLinkSound::SetOurNaviSoundUser(
+                        navi_sounds != CoopLinkSound::OurUser() && navi_sounds != effects ? navi_sounds : 0);
                     static u64 tracked_ms = 0;  // the walk's thread only
                     const u64 now = SteadyNowMs();
                     if (effects != 0 && now >= tracked_ms + CoopLinkSound::kTrackEveryMs) {
@@ -6366,6 +6452,12 @@ private:
                         if (life >= 0) f.life = life;
                         for (const auto& line : status_probe_.Note(g, a, f)) {
                             LOG_INFO(Core, "coop: objects: {}", line);
+                        }
+                        // design-enemy-status-looks P2: our shown body's condition for our samples (component 13):
+                        // our form's actor while we are formed (P3: a formed player's status is its form's), else Link.
+                        {
+                            const u64 shown_form = CoopEnemyFormsGame::OurFormActor();
+                            CoopStatus::TheOurStatus().Set(CoopStatus::ReadStatus(g, shown_form != 0 ? shown_form : a));
                         }
                         // Our form's actor is noted here only (the shared block below skips it), under its game
                         // name (the walk's own name for that address), so the probe sees one name per address.
@@ -6562,6 +6654,8 @@ private:
                         }
                         s.look = look;
                     }
+                    // design-enemy-status-looks P1: its bad condition (frozen ...), sent while one is on (component 34).
+                    s.status = CoopStatus::ReadStatus(g, a);
                 }
                 // Its life, read between two reads of its hit id (NewHits).
                 const auto life_value = LifeValue(r, a);
@@ -6748,6 +6842,16 @@ private:
         }
         stamps_ = std::move(stamps);
         life_components_ = std::move(life_components);
+        {   // design-enemy-health-display P2: the boss copies' owner life by Life component (OwnerLives), whole walk
+            const auto copies = sync_.BossCopyLives();
+            std::vector<OwnerLives::Entry> lives;
+            if (!copies.empty()) {
+                for (const auto& [component, actor] : life_components_) {
+                    if (const auto c = copies.find(actor); c != copies.end()) lives.push_back({component, c->second});
+                }
+            }
+            TheOwnerLives().Publish(lives, CoopDifficulty::SteadyMs());
+        }
         // Row 270: the walk is whole: the addresses it no longer marks, and the Life components it no longer sees
         // (but for one a kept give still waits on: StaleGiven), free their slots.
         CoopDifficulty::TheKinds().Sweep();
@@ -7373,6 +7477,16 @@ private:
             return true;
         }();
         (void)emote_caller;
+        // build-sync-net-lanes-0144 P3: the owners' enemy sounds on our copies (coop_enemy_sound.h); no call or memory
+        // until one is heard.
+        static const bool enemy_sound_caller = [] {
+            CoopSvc::AddCaller(CoopCallerOrders::kEnemySound, [](CoopPuppet::Guest& guest, bool after_call,
+                                                                 std::uint64_t result, std::uint64_t now_ms) {
+                return CoopEnemySound::Next(guest, after_call, result, now_ms, TheBossMain().load());
+            });
+            return true;
+        }();
+        (void)enemy_sound_caller;
         const auto want = CoopDbno::TakeLifeWrite();
         if (!want || life < 0 || *want == life || memory_ == nullptr ||
             !memory_->IsValidVirtualAddressRange(life_at, 4)) {
@@ -8041,8 +8155,9 @@ private:
             if (!wave) {
                 continue;
             }
-            const u64 pct = CoopDifficulty::RoguePercents(static_cast<std::uint16_t>(CoopRogueWaves::LifePct(*wave)),
-                                                          static_cast<std::uint16_t>(CoopRogueWaves::DamagePct(*wave)));
+            // P2: an elite's percents are its wave's x 3 life, x 1.5 damage (coop_rogue_elite.h).
+            const auto percents = CoopRogueElite::PercentsOf(*wave, rogue_run_.EliteOf(tag));
+            const u64 pct = CoopDifficulty::RoguePercents(percents.life, percents.damage);
             kinds.Mark(address, CoopDifficulty::Kind::rogue_enemy, pct);
             if (const auto component = life_of(address)) {
                 kinds.Mark(*component, CoopDifficulty::Kind::rogue_enemy_life, pct);
@@ -9071,6 +9186,27 @@ private:
             }
             TheMover().WantStuns(std::move(wants), std::move(hurts));  // on the calc thread (the dirty bits)
         }
+        // design-enemy-status-looks P1: each copy's owner's condition (shown as late as its pose), and the copies that
+        // wear one we started back to the sync (its drops with no hit of ours are the condition's ticks, not hits).
+        std::vector<u64> status_frozen;
+        {
+            std::vector<Sync::StatusWant> statuses;
+            sync_.Statuses(now_us, statuses);
+            std::vector<CoopStatus::StatusLooks::Want> wants;
+            wants.reserve(statuses.size());
+            for (Sync::StatusWant& s : statuses) {
+                wants.push_back({s.address, static_cast<CoopStatus::StatusLooks::From>(s.from), s.status,
+                                 std::move(s.name)});
+            }
+            TheMover().WantStatuses(std::move(wants));
+            std::vector<u64> worn;
+            for (const auto& [actor, kind] : TheMover().StatusWorn()) {
+                worn.push_back(actor);
+                if (kind == CoopStatus::Kind::frozen) status_frozen.push_back(actor);
+            }
+            sync_.SetStatusWorn(worn);
+            status_frozen_ = status_frozen;  // C4a: the boss verbs / orders held next frame
+        }
         std::vector<PlayWish> plays;
         sync_.Plays(now_us, plays);
         if (door_seen_on_) {
@@ -9087,8 +9223,14 @@ private:
                 plays.push_back(std::move(w));
             }
         }
-        if (ai_hold_ != 0) {
-            TheMover().Hold(sync_.Holds(now_us), CoopHold::MasksFor(ai_hold_));
+        if (ai_hold_ != 0 || CoopRide::HorseSeatOn()) {
+            // design-epona-native-seat-0144 P1: another player's horse copy (the game's own Epona) is held from its
+            // first frame (brain skip), with or without the enemies' hold.
+            std::vector<u64> held = ai_hold_ != 0 ? sync_.Holds(now_us) : std::vector<u64>{};
+            for (const u64 horse : CoopRide::CopyHorseActors()) {
+                held.push_back(horse);
+            }
+            TheMover().Hold(std::move(held), CoopHold::MasksFor(ai_hold_ != 0 ? ai_hold_ : 1));
         }
         if (const auto ours = sync_.TakeOursNow(); release_ && !ours.empty()) {
             std::vector<u64> no_replay;
@@ -9165,6 +9307,12 @@ private:
             };
             std::erase_if(wish, [&](const Mover::Pose& p) { return leaves_place(p.actor); });
             std::erase_if(plays, [&](const PlayWish& p) { return runs_own(p.address); });
+            // design-enemy-status-looks P1 (U2): a copy we froze holds its pose by the game's own freeze; its owner's
+            // command is not played on it again meanwhile (the next play after the end is the owner's latest). Its
+            // boss verbs and orders wait the same way (C4a, StatusFrozen above).
+            std::erase_if(plays, [&](const PlayWish& p) {
+                return std::find(status_frozen.begin(), status_frozen.end(), p.address) != status_frozen.end();
+            });
             if (own.empty() == boss_own_said_) {
                 boss_own_said_ = !own.empty();
                 LOG_INFO(Core, "coop: objects: {}", boss_own_said_
@@ -9620,6 +9768,11 @@ private:
     std::size_t drift_count_ = 0;
     u64 drift_at_ = 0;
     bool boss_own_said_ = false;  // row 130: the last 'boss copies run their own' line logged
+    // design-enemy-status-looks P1 (C4a): the copies frozen by a condition we started, as of the last frame.
+    std::vector<u64> status_frozen_;
+    bool StatusFrozen(u64 address) const {
+        return std::find(status_frozen_.begin(), status_frozen_.end(), address) != status_frozen_.end();
+    }
     CoopRejoinEase::RejoinEase rejoin_;  // row 347: boss copies eased back to their owner's place
     std::string rejoin_scene_;            // enemy-sync phase 2: rejoin_ forgets everything on a scene change
     CoopEvery::Every scan_{CoopEvery::kTwoFramesUs};
@@ -9805,6 +9958,8 @@ Objects& Instance() {
         {
             const std::string platforms = EnvText("LICHII_COOP_PLATFORMS");
             objects.platforms_mode_ = platforms == "0" ? 0 : platforms == "probe" ? 2 : 1;
+            // design-looping-movers-phase-0143 P3 switch (on unless 0): the spikes' place.
+            objects.platforms_.SetSpikes(EnvOnUnlessZero("LICHII_COOP_SPIKES"));
             const std::string share = EnvText("LICHII_COOP_SWITCH_SHARE");  // room-objects
             objects.switch_share_mode_ = share == "0" ? 0 : share == "probe" ? 2 : 1;
         }
@@ -9822,6 +9977,11 @@ Objects& Instance() {
         objects.test_take_ = EnvHex("LICHII_COOP_OBJECTS_TEST_TAKE");
         objects.drive_mode_ = objects.drive_ ? EnvNumber("LICHII_COOP_OBJECTS_TEST_DRIVE") : 0;
         objects.hearts_to_link_ = EnvOnUnlessZero("LICHII_COOP_HEARTS_TO_LINK");
+        objects.most_follow_ = EnvOnUnlessZero("LICHII_COOP_MOST_FOLLOW");
+        LOG_INFO(Core, "coop: objects: copy most guess: a boss copy's most life below its owner's is kept once written "
+                       "(design-copy-most-life-0142 P1, LICHII_COOP_MOST_FOLLOW {}): confirmed by \"copy most N kept\" "
+                       "lines, overturned by \"put back ... by the game\" (left after 3 tries); no play has shown a "
+                       "difference yet (\"copy most N, its owner's M\")", objects.most_follow_ ? "on" : "off");
         objects.wake_ = EnvOnUnlessZero("LICHII_COOP_OBJECTS_WAKE");
         objects.release_ = EnvOnUnlessZero("LICHII_COOP_OBJECTS_RELEASE");
         CoopCopyDelay::Table::SetOn(EnvOnUnlessZero("LICHII_COOP_COPY_DELAY"));  // build-sync-enemies-0144 P3

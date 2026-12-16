@@ -103,7 +103,8 @@ std::string_view PictureOf(std::uint8_t id, int level) {
     case lv::kGrantMirrorShield: return "Weapon_Shield_Mirror";
     default: break;
     }
-    static constexpr std::array<std::pair<std::string_view, std::string_view>, 9> kArsenal{{
+    // (P2 combos: a partner's picture; fairy_fountain and embrace have none, as their partners)
+    static constexpr std::array<std::pair<std::string_view, std::string_view>, 16> kArsenal{{
         {"bomb_bloom", "Item_Bomb"},
         {"megaton_tremor", "Item_Hammer"},
         {"dins_ember", "Item_DinFire"},
@@ -113,6 +114,13 @@ std::string_view PictureOf(std::uint8_t id, int level) {
         {"might", "Armor_Child_Gauntlet_Goron"},
         {"bloom", "Weapon_Sword_Kokiri"},
         {"haste", "Item_Scale_Silver"},
+        {"mountain_roar", "Item_Hammer"},
+        {"sunburst", "Item_DinFire"},
+        {"ward_breaker", "Item_NayruLove"},
+        {"forest_ambush", "Item_DekuNut"},
+        {"chu_stampede", "Item_Bombchu"},
+        {"goddess_wrath", "Item_DinFire"},
+        {"iron_hide", "Armor_Child_Gauntlet_Goron"},
     }};
     const std::string_view a = lv::ArsenalId(id);
     for (const auto& [row, icon] : kArsenal) {

@@ -41,7 +41,8 @@
 #include <variant>
 #include <vector>
 
-#include "coop/protocol/messages.hpp"
+#include "coop/protocol/messages/session.hpp"
+#include "coop/protocol/messages/objects.hpp"
 #include "coop_caller_orders.h"
 #include "coop_every.h"
 #include "coop_move_state.h"

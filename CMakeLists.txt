@@ -106,3 +106,7 @@ if(COOP_BUILD_TESTS)
   include(cmake/doctest.cmake)
   add_subdirectory(tests)
 endif()
+# squadala-steam-link (MIT, its own program; steam_link/README.md): after the tests, so its own tests find doctest.
+if(COOP_BUILD_PROGRAMS)
+  add_subdirectory(steam_link)
+endif()

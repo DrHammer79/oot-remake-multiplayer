@@ -45,7 +45,7 @@ if(COOP_HOOK_STRICT AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
 endif()
 
 add_library(hookshot_coop MODULE src/coop_hookshot.cpp src/coop_draw.cpp src/coop_map_page.cpp src/coop_dbno_draw.cpp src/coop_png.cpp src/coop_window_brand.cpp src/coop_discord_rpc.cpp src/coop_discord_rpc_os.cpp src/coop_local_pace_os.cpp src/coop_chatbox.cpp src/coop_players_open.cpp src/coop_native_ui.cpp src/coop_party_hud.cpp src/coop_enemy_hp.cpp src/coop_chat_log.cpp src/coop_cheats_panel.cpp
-  src/coop_host_menu.cpp src/coop_title.cpp src/coop_title_menu.cpp src/coop_input.cpp src/coop_pause.cpp
+  src/coop_host_menu.cpp src/coop_steam_link.cpp src/coop_title.cpp src/coop_title_menu.cpp src/coop_input.cpp src/coop_pause.cpp
   src/coop_pause_menu.cpp src/coop_original.cpp src/coop_pause_files.cpp src/coop_file_write.cpp src/coop_i18n.cpp src/coop_null_page.cpp
   src/coop_mod_json.cpp src/coop_mod_library.cpp src/coop_mods.cpp src/coop_mod_plugins.cpp src/coop_mod_labels.cpp src/coop_mod_guard.cpp
   src/coop_mod_screens.cpp src/coop_screen_watch.cpp src/coop_playtest.cpp src/coop_playtest_core.cpp src/coop_talk_text.cpp src/coop_form_swap_screen.cpp src/coop_native_icon.cpp

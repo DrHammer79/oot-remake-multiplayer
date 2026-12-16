@@ -157,6 +157,8 @@ struct Seen {
     bool parts_join = false;
     // Row 344: its model's stun look as its game draws it (CoopColors::ReadStun), only when not 0.
     std::optional<coop::protocol::ObjectLook> look;
+    // design-enemy-status-looks P1: its bad condition as its game has it (CoopStatus::ReadStatus), only when mapped.
+    std::optional<coop::protocol::StatusLook> status;
     // Where a boss copy's own new hit landed (its game's hit record, +0x27c; IsBoss only, never one we replayed,
     // checked near the boss): sent with our DAMAGE so the owner's replay lands there (boss-intro).
     std::optional<coop::protocol::Vec3> hit_at{};
@@ -300,6 +302,14 @@ struct PoseWrite {
 };
 
 // A life to write into an actor (its +0x1c10 life value).
+// design-copy-most-life-0142 P1: a boss copy's most life set to its owner's (the Life component's most, +0x1c18, the
+// same kind of write as our Link's most from MaxLife). Never its current life: that is levelled by the raise through
+// its own Life step. Produced once per difference, read back by the walk (Sync::NoteMost).
+struct MostWrite {
+    std::uint64_t address = 0;   // the copy (actor)
+    std::int32_t most = 0;       // its owner's most
+};
+
 struct LifeWrite {
     std::uint64_t address = 0;
     std::int32_t life = 0;  // the life it should have
@@ -779,6 +789,70 @@ bool IsBossPart(std::string_view name);
 // A boss or one of its parts named as one (what IsBoss was before row 149): the rules every boss actor shares
 // (its life, its hits, its slots and animations, its own native boss sync entry).
 bool IsBossOrPart(std::string_view name);
+
+// design-enemy-health-display P2 (hookshot/src/coop_enemy_hp.h): the boss copies' owner life by Life component, for
+// the game's thread. A boss copy here is held at life 1+ and never follows its owner (docs/boss-multiplayer.md), so
+// the enemy hearts take Sync's owner_life for it, never the held copy's life. One writer (the object walk, as
+// CoopDifficulty::Kinds is written: Publish at each whole walk, the whole table), any number of readers (Of); no lock:
+// a sequence count, a read torn by a Publish is read again. A copy that turns ours (hand-over: Sync::Ours) is not
+// published by the next walk, so the reader falls back to its own read the frame Ours says so. A table no walk
+// published for kStaleMs (the walk stopped: session gone, scene load) answers nothing (the design's fallback:
+// owner_life stale -> the last shown kept that long, then the local read).
+class OwnerLives {
+public:
+    static constexpr std::size_t kSlots = 64;
+    static constexpr std::uint64_t kStaleMs = 2000;
+    struct Entry {
+        std::uint64_t component = 0;
+        std::int32_t life = 0;
+    };
+    void Publish(std::span<const Entry> entries, std::uint64_t now_ms) noexcept {
+        const std::uint32_t s = seq_.load(std::memory_order_relaxed);
+        seq_.store(s + 1, std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_release);
+        std::size_t n = 0;
+        for (const Entry& e : entries) {
+            if (n == kSlots) break;
+            if (e.component == 0) continue;
+            slots_[n].component.store(e.component, std::memory_order_relaxed);
+            slots_[n].life.store(e.life, std::memory_order_relaxed);
+            ++n;
+        }
+        for (std::size_t i = n; i < kSlots; ++i) slots_[i].component.store(0, std::memory_order_relaxed);
+        stamp_ms_.store(now_ms, std::memory_order_relaxed);
+        seq_.store(s + 2, std::memory_order_release);
+    }
+    std::optional<std::int32_t> Of(std::uint64_t component, std::uint64_t now_ms) const noexcept {
+        if (component == 0) return std::nullopt;
+        for (int tries = 0; tries < 4; ++tries) {
+            const std::uint32_t s1 = seq_.load(std::memory_order_acquire);
+            if ((s1 & 1u) != 0) continue;
+            std::optional<std::int32_t> found;
+            const std::uint64_t stamp = stamp_ms_.load(std::memory_order_relaxed);
+            for (const Slot& slot : slots_) {
+                if (slot.component.load(std::memory_order_relaxed) == component) {
+                    found = slot.life.load(std::memory_order_relaxed);
+                    break;
+                }
+            }
+            std::atomic_thread_fence(std::memory_order_acquire);
+            if (seq_.load(std::memory_order_relaxed) != s1) continue;
+            if (stamp == 0 || now_ms > stamp + kStaleMs) return std::nullopt;
+            return found;
+        }
+        return std::nullopt;
+    }
+
+private:
+    struct Slot {
+        std::atomic<std::uint64_t> component{0};
+        std::atomic<std::int32_t> life{0};
+    };
+    std::array<Slot, kSlots> slots_{};
+    std::atomic<std::uint32_t> seq_{0};
+    std::atomic<std::uint64_t> stamp_ms_{0};
+};
+OwnerLives& TheOwnerLives();
 // ai-turns: a plain enemy kind that takes turns between players like a boss (Session::next_turn, listed in its
 // presence with object_presence::takes_turns): the big one-on-one melee fighters whose attacks come one at a time
 // (Moblin, Lizalfos, Dinolfos, Stalfos, Like Like, Iron Knuckle). Exact actor names; never a boss, a part, a pack
@@ -1116,6 +1190,10 @@ public:
 
     // Hurt through the game's damage field (LifeWrite::hurt); off: write life.
     void SetHurt(bool on) { hurt_ = on; }
+    // design-copy-most-life-0142 P1 (LICHII_COOP_MOST_FOLLOW, on unless =0): off = P0's count only.
+    void SetMostFollow(bool on) { most_follow_ = on; }
+    // P1's most writes for the walk to make (each once); taken.
+    std::vector<MostWrite> TakeMostWrites() { return std::exchange(most_writes_, {}); }
     // Test only (coop_testinput's "stun NAME"): our copy of the boss of that name nearest `near` (another
     // player owns it) tells its owner at the next Tick it is stunned here, as our game's own stun does (a
     // DAMAGE of 0, issue 150's hand-over). False: no such copy (none, or ours).
@@ -1575,6 +1653,23 @@ public:
     };
     void Looks(std::uint64_t now_us, std::vector<LookWant>& out) const;
 
+    // design-enemy-status-looks P1, present thread, every frame: each enemy the walk knows, with whose its shown
+    // condition is: from 0 (owner): a copy of another player's with a fresh sample, status = that sample's (shown as
+    // late as its pose, BehindUs; none: no condition); 1 (ours): ours or nobody's; 2 (stale): another player's with no
+    // fresh sample. For CoopStatus::StatusLooks::Show.
+    struct StatusWant {
+        std::uint64_t address = 0;
+        std::uint8_t from = 1;
+        std::optional<coop::protocol::StatusLook> status;
+        std::string name;
+    };
+    void Statuses(std::uint64_t now_us, std::vector<StatusWant>& out) const;
+    // The copies wearing a condition this game started (CoopStatus::StatusLooks::Worn), each game frame: a life drop on
+    // one with no new hit record of ours is the condition's tick (BurnContinuousDamage, FrozenDamage), not a hit: not
+    // sent, and its life comes back to its owner's with the samples. StatusTicks counts the life kept back so.
+    void SetStatusWorn(const std::vector<std::uint64_t>& worn);
+    std::size_t StatusTicks() const { return status_ticks_; }
+
     // Present thread: a chest's open idle from Plays was not sent this frame
     // (CoopGuard holds plays near our Link in an event). Its show-open clock
     // starts again, so a long event never turns it into a remove (review of
@@ -1769,6 +1864,9 @@ public:
     // design-enemy-status-looks P0: whether the object at `address` is ours (true), another player's (false), or has
     // no owner / is not known (nullopt). Two map finds.
     std::optional<bool> Ours(std::uint64_t address) const;
+    // design-enemy-health-display P2: each boss or boss part copy we hold (IsBossOrPart, owned by another player) with
+    // its owner's last life (owner_life, from the owner's samples), by actor address. For OwnerLives (the walk).
+    std::map<std::uint64_t, std::int32_t> BossCopyLives() const;
     // Sync digest (coop_digest.h): every shared object we hold (owner known), once per id, by id: name, owner,
     // epoch, life, max, dead; for a copy also local.owner_life, its owner's last life as its samples said.
     std::vector<CoopDigest::Entry> DigestEntries() const;
@@ -1834,6 +1932,10 @@ public:
     // difference), and those of them that read level again; both since the start (the 30 s count line says each window).
     std::size_t MostDiffers() const { return most_differs_; }
     std::size_t MostLevelAgain() const { return most_level_again_; }
+    // P1: most writes asked, read back kept, read back put back by the game (since the start).
+    std::size_t MostWritten() const { return most_written_; }
+    std::size_t MostKept() const { return most_kept_; }
+    std::size_t MostPutBack() const { return most_put_back_; }
     std::size_t HurtsLate() const { return hurt_late_; }
 
 private:
@@ -1849,6 +1951,7 @@ private:
         std::optional<coop::protocol::Animation> animation;
         std::vector<coop::protocol::SlotAnimation> slots;  // issue 150
         std::optional<coop::protocol::ObjectLook> look;     // row 344: none: the owner's model shows no stun
+        std::optional<coop::protocol::StatusLook> status;   // design-enemy-status-looks P1: none: no condition
     };
     struct Object {
         coop::protocol::ObjectId id;
@@ -1872,6 +1975,10 @@ private:
         std::optional<coop::protocol::BossPartOrders> part_orders_in;  // S4: a root's copy, the owner's latest
         std::optional<coop::protocol::BossShooterCalls> shooter;     // rows 222, 286: ours, as last read
         std::optional<coop::protocol::ObjectLook> look;              // row 344: ours, as last read (not 0)
+        std::optional<coop::protocol::StatusLook> status;            // design-enemy-status-looks P1: ours, as last read
+        // design-enemy-status-looks P1: a copy wearing a condition this game started (SetStatusWorn): its life drops
+        // with no new hit record of ours are the condition's own ticks, not hits (StatusTicks).
+        bool status_worn = false;
         std::optional<coop::protocol::BossShooterCalls> shooter_in;  // rows 222, 286: a copy's, the owner's latest
         std::optional<coop::protocol::KeyedValues> brain;       // row 149: ours, as last read
         // Row 149: the last owner's blackboard move state, from its samples or the hand-over state. Kept across
@@ -1897,6 +2004,7 @@ private:
         coop::protocol::Vec3 sent_position{};
         std::optional<coop::protocol::Quat> sent_rotation;
         std::optional<coop::protocol::ObjectLook> sent_look;  // row 344
+        std::optional<coop::protocol::StatusLook> sent_status;  // design-enemy-status-looks P1
         std::string sent_animation;
         std::string sent_slots;  // issue 150: the slot names last sent
         std::optional<std::uint32_t> sent_bsa_seq;  // native boss sync: the boss verbs' seq last sent
@@ -2059,6 +2167,12 @@ private:
         std::optional<std::int32_t> owner_max;
         std::uint64_t most_differs_since = 0;
         bool most_noted = false;
+        // P1: the most asked (0: none on its way) and when, the tries (a write the game put back), stopped after
+        // kMostTries put back (P0's count goes on).
+        std::int32_t most_asked = 0;
+        std::uint64_t most_asked_at = 0;
+        std::uint8_t most_tries = 0;
+        bool most_given_up = false;
         bool death_given = false;      // a dying copy boss's remaining life went to its own Life step (once)
         // fix-jabu-jellyfish-unstick-crash-0143: a boss part's death decided here (its life given to its own Life step, or
         // its owner's dead remove written) while it still reads alive: its boss is held from then (BossesWithPartsDying).
@@ -2505,11 +2619,20 @@ private:
     std::size_t most_differs_said_ = 0;
     std::size_t most_level_said_ = 0;
     std::uint64_t most_count_at_ = 0;
-    void NoteMost(Object& o, std::int32_t owner_max, std::uint64_t now_us);
+    // P1: the read-back window (~60 frames) and the tries per copy.
+    static constexpr std::uint64_t kMostCheckUs = 1'000'000;
+    static constexpr std::uint8_t kMostTries = 3;
+    bool most_follow_ = true;
+    std::vector<MostWrite> most_writes_;
+    std::size_t most_written_ = 0;
+    std::size_t most_kept_ = 0;
+    std::size_t most_put_back_ = 0;
+    void NoteMost(Object& o, std::int32_t owner_max, bool holding, std::uint64_t now_us);
     void CountMost(std::uint64_t now_us);
     BlastNear blast_near_;
     BlastNear shot_hit_near_;
     std::size_t blast_drops_ = 0;
+    std::size_t status_ticks_ = 0;  // design-enemy-status-looks P1: condition ticks kept back
 
     mutable std::mutex inbox_mutex_;
     std::vector<coop::protocol::Message> inbox_;
