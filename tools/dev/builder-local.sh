@@ -8,7 +8,7 @@
 #
 #   tools/dev/builder-local.sh [--platform windows-x64|linux-x64|both] [--version V] [--release-url URL]
 #                              [--root DIR] [--out DIR] [--dirty] [--force] [--jobs N]
-#                              [--inputs TAR --commit SHA] [--print-inputs] [--key]
+#                              [--inputs TAR --commit SHA] [--print-inputs] [--key] [--prior N]
 #
 # --root    the warm folders (default ~/sqb-local, WSL's own disk: /mnt/c is many times slower for cargo)
 #           <root>/longshot.git        Longshot's source, fetched once (blob:none), shared by both platforms
@@ -21,6 +21,11 @@
 #           nothing is built (--force builds again).
 # --dirty   build the working tree's inputs as git would commit them (git stash create: tracked + staged files);
 #           default: the committed HEAD. Either way the key is made from the bytes built, so it names what was built.
+# --prior   deltas also from the last N published Squadala programs (the workflow's SQ_PRIOR_RELEASES, row bs-14;
+#           default 2, 0 = none). The programs are kept in <root>/<platform>/prior (downloaded once); before a
+#           download, a file of the same name in the bs-8 store (<out>/builders/*/*/) or in the folders of
+#           SQB_PRIOR_SEED (':'-separated) is copied in (prior checks its SHA-256 either way; a copy, not a link, so
+#           builder-local.ps1's decode check reads it from Windows).
 # --key     print "<key16> <key> <set folder>" and stop (what a reader of the store looks up; nothing is built)
 # --inputs  a tar of the files --print-inputs names (builder-local.ps1 makes it with Windows git: WSL's git reads a
 #           repo on /mnt/c in minutes); --commit names the commit it came from.
@@ -34,7 +39,7 @@ set -euo pipefail
 say() { printf '%s builder-local: %s\n' "$(date -u +%H:%M:%S)" "$*" >&2; }
 die() { say "FAIL: $*"; exit 1; }
 
-INPUTS="" COMMIT="" PRINT_INPUTS=0 KEY_ONLY=0 PLATFORM=both VERSION="" RELEASE_URL="" ROOT="${SQB_LOCAL_ROOT:-$HOME/sqb-local}" OUT="" DIRTY=0 FORCE=0 JOBS=""
+INPUTS="" COMMIT="" PRINT_INPUTS=0 KEY_ONLY=0 PLATFORM=both VERSION="" RELEASE_URL="" ROOT="${SQB_LOCAL_ROOT:-$HOME/sqb-local}" OUT="" DIRTY=0 FORCE=0 JOBS="" PRIOR="${SQ_PRIOR_RELEASES:-2}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --platform) PLATFORM="$2"; shift 2;;
@@ -47,6 +52,7 @@ while [ $# -gt 0 ]; do
     --commit) COMMIT="$2"; shift 2;;
     --force) FORCE=1; shift;;
     --jobs) JOBS="$2"; shift 2;;
+    --prior) PRIOR="$2"; shift 2;;
     --print-inputs) PRINT_INPUTS=1; shift;;
     --key) KEY_ONLY=1; shift;;
     -h|--help) sed -n '2,32p' "$0"; exit 0;;
@@ -255,17 +261,34 @@ build_one() {
   export FULL="$O/$full"
 
   step "$PLATFORM" deltas-manifest bash -c 'set -eu
-    W="$1" P="$2" V="$3" O="$4" FULL="$5" URL="$6"
+    W="$1" P="$2" V="$3" O="$4" FULL="$5" URL="$6" PRIOR="$7" OUT="$8"
     # (one delta per base, side by side: each is one single-threaded zstd -19 of several minutes; same command as CI)
     pids=""
     while read -r p tag sha file; do
       python3 -I tools/release/squadala_builder.py delta --base "$W/bases/$file" --full "$FULL" --out "$O/squadala-builder-$V-$P-from-$tag.zst" &
       pids="$pids $!"
     done < <(python3 -I tools/release/squadala_builder.py bases --pin hookshot/PIN-v4 --platform "$P")
+    # (row bs-14: one delta per earlier Squadala program too, as the workflow; a prior that fails is skipped there too)
+    mkdir -p "$W/prior" && : > "$W/prior/prior.txt"
+    if [ "$PRIOR" -gt 0 ]; then
+      for f in "$OUT"/builders/*/*/squadala-builder-*-"$P"* $(for d in ${SQB_PRIOR_SEED//:/ }; do echo "$d"/squadala-builder-*-"$P"*; done); do
+        case "$f" in *.zst|*"*"*) continue;; esac
+        [ -f "$f" ] && [ ! -e "$W/prior/$(basename "$f")" ] && cp "$f" "$W/prior/$(basename "$f")" || true
+      done
+      python3 -I tools/release/squadala_builder.py prior --repo "${SQB_GH_REPO:-daurosk/oot-remake-multiplayer}" --platform "$P" \
+        --last "$PRIOR" --not-version "$V" --out "$W/prior" || { echo "prior failed: no deltas from earlier Squadala programs"; : > "$W/prior/prior.txt"; }
+    fi
+    full_sha=$(sha256sum "$FULL" | cut -d" " -f1)
+    while read -r p tag sha file; do
+      [ "$sha" != "$full_sha" ] || { echo "$tag: the same program, no delta"; continue; }
+      python3 -I tools/release/squadala_builder.py delta --base "$W/prior/$file" --full "$FULL" --out "$O/squadala-builder-$V-$P-from-$tag.zst" < /dev/null &
+      pids="$pids $!"
+    done < "$W/prior/prior.txt"
     for pid in $pids; do wait "$pid"; done
     python3 -I tools/release/squadala_builder.py manifest --pin hookshot/PIN-v4 --version "$V" --platform "$P" --full "$FULL" \
-      --deltas "$O" --release-url "$URL" --out "$O/squadala-builders.json" --squadala-ui "$(python3 -I tools/squadala_ui_mod.py --stamp)"' \
-    _ "$W" "$PLATFORM" "$VERSION" "$O" "$O/$full" "$RELEASE_URL"
+      --deltas "$O" --release-url "$URL" --out "$O/squadala-builders.json" --squadala-ui "$(python3 -I tools/squadala_ui_mod.py --stamp)" \
+      --train "$KEY" --extra-bases "$W/prior/prior.txt"' \
+    _ "$W" "$PLATFORM" "$VERSION" "$O" "$O/$full" "$RELEASE_URL" "$PRIOR" "$OUT"
 
   if [ "$PLATFORM" = linux-x64 ]; then
     step "$PLATFORM" kit-fetch-check bash -c 'set -eu
@@ -276,7 +299,13 @@ build_one() {
       base_sha=$(sha256sum "$STOCK" | cut -d" " -f1)
       rm -rf "${W:?}/kit-made"
       OOT_COOP_FETCH_LOCAL=1 squadala_fetch_builder "$W/local-builders.json" "$W/kit-made" "$STOCK" "$base_sha"
-      echo "made $SQUADALA_PROGRAM by $SQUADALA_VIA"; [ "$SQUADALA_VIA" = delta ]' _ "$W" "$O" "$STOCK"
+      echo "made $SQUADALA_PROGRAM by $SQUADALA_VIA"; [ "$SQUADALA_VIA" = delta ]
+      while read -r p tag sha file; do
+        grep -q "\"$sha\"" "$W/local-builders.json" || { echo "$tag: no delta listed"; continue; }
+        rm -rf "$W/kit-prior" && mkdir -p "$W/kit-prior" && cp "$W/prior/$file" "$W/kit-prior/Longshot"
+        OOT_COOP_FETCH_LOCAL=1 squadala_fetch_builder "$W/local-builders.json" "$W/kit-prior" < /dev/null
+        echo "$tag: made $SQUADALA_PROGRAM by $SQUADALA_VIA"; [ "$SQUADALA_VIA" = delta ]
+      done < "$W/prior/prior.txt"' _ "$W" "$O" "$STOCK"
   fi
 
   # Into the store (the build job's artifact: the files and the one-platform list; symbols beside them)
@@ -302,9 +331,10 @@ set_, key, key16, commit, version, lsv, dirty, secs, plats = sys.argv[1:10]
 lists = [json.load(open(p, encoding="utf-8")) for p in sorted(glob.glob(os.path.join(set_, "*", "squadala-builders.json")))]
 if len(lists) == 2:
     m, other = lists
-    for k in ("v", "version", "url", "longshot", "decode", "squadala_ui"):
+    for k in ("v", "version", "url", "longshot", "decode", "squadala_ui", "train", "built_as"):
         assert m.get(k) == other.get(k), "the two lists differ in " + k
     assert m.get("squadala_ui"), "no squadala_ui stamp"
+    assert m.get("train") == key, "the list's train is not this set's key (row bs-6)"
     m["platforms"].update(other["platforms"])
     assert sorted(m["platforms"]) == ["linux-x64", "windows-x64"]
     with open(os.path.join(set_, "squadala-builders.json"), "w", encoding="utf-8", newline="\n") as f:

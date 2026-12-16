@@ -38,6 +38,12 @@ if ($Dirty) { $a += '--dirty' }
 if ($Force) { $a += '--force' }
 if ($Jobs -gt 0) { $a += @('--jobs', "$Jobs") }
 if ($Key) { $a += '--key' }
+# (SQB_PRIOR_SEED: Windows folders holding earlier Squadala programs, ';'-separated; SQ_PRIOR_RELEASES: how many)
+foreach ($v in 'SQB_PRIOR_SEED/l', 'SQ_PRIOR_RELEASES') {
+    if ((Get-Item "env:$($v.Split('/')[0])" -ErrorAction SilentlyContinue) -and ($env:WSLENV -split ':') -notcontains $v) {
+        $env:WSLENV = (@($env:WSLENV, $v) | Where-Object { $_ }) -join ':'
+    }
+}
 $sw = [Diagnostics.Stopwatch]::StartNew()
 try { $lines = & wsl.exe -d $Distro -- bash @a; $code = $LASTEXITCODE } finally { Remove-Item -Force $tar -ErrorAction SilentlyContinue }
 if ($code) { Write-Host "builder-local: the WSL build failed (exit $code)"; exit 1 }
@@ -73,9 +79,32 @@ if (-not $NoDecode -and $Platform -ne 'linux-x64') {
     $first = ((& $py -I $sqb bases --pin $pin --platform windows-x64) | Select-Object -First 1).Split(' ')[3]
     $files = Join-Path $set 'windows-x64'
     $test = Join-Path $repo 'tools\release\tests\longshot_delta_test.ps1'
-    & powershell -NoProfile -ExecutionPolicy Bypass -File $test -Zstd $zexe -Stock (Join-Path $bases $first) -Manifest (Join-Path $files 'squadala-builders.json') -Files $files
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $test -Zstd $zexe -Stock (Join-Path $bases $first) -Manifest (Join-Path $files 'squadala-builders.json') -Files $files -Prior (((& wsl.exe -d $Distro -- wslpath -w "$root/windows-x64/prior") -join '').Trim())
     if ($LASTEXITCODE) { Write-Host 'builder-local: kit decode check FAILED'; exit 1 }
     Write-Host 'builder-local: kit decode check passed'
+}
+# Row bs-8: the set into the store as kind 'builders' (store\builders\<key>\<version>\, what kit.ps1 and coord's
+# fetch-builders read first), keyed by the commit's builder inputs. Not for -Dirty (the bytes are not that commit's),
+# not for one platform (a set has both), not when OOT_STORE=off or this checkout has no tools\dev\store.py.
+$storePy = Join-Path $repo 'tools\dev\store.py'
+if ($Dirty -or $Platform -ne 'both' -or $env:OOT_STORE -eq 'off' -or -not (Test-Path $storePy)) {
+    Write-Host 'builder-local: not put in the store (-Dirty, one platform, OOT_STORE=off or no store.py)'
+} else {
+    $py = Join-Path (Split-Path $repo -Parent) 'tools-venv\Scripts\python.exe'
+    if (-not (Test-Path $py)) { $py = 'python' }
+    $flat = Join-Path $tmp "put-$PID"
+    Remove-Item -Recurse -Force $flat -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path $flat | Out-Null
+    try {
+        Copy-Item (Join-Path $set 'squadala-builders.json') $flat
+        foreach ($p in 'windows-x64', 'linux-x64') {
+            Get-ChildItem -File (Join-Path $set $p) -Filter 'squadala-builder-*' | ForEach-Object {
+                New-Item -ItemType HardLink -Path (Join-Path $flat $_.Name) -Target $_.FullName | Out-Null
+            }
+        }
+        & $py -I $storePy put builders --dir $flat --repo $repo --rev $commit
+        if ($LASTEXITCODE) { Write-Host 'builder-local: store put FAILED'; exit 1 }
+    } finally { Remove-Item -Recurse -Force $flat -ErrorAction SilentlyContinue }
 }
 Write-Host ("builder-local: done in {0:N0} s" -f $sw.Elapsed.TotalSeconds)
 $set
