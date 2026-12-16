@@ -70,6 +70,11 @@ struct Hooks {
     std::function<std::uint8_t()> ngplus_level;
     // The host changed the join password while hosting: this game's own client takes it for its reconnects.
     std::function<void(const std::string&)> password_changed;
+    // The Steam link program (CoopSteamLink::HelperFile: squadala-steam-link next to the module), or "" for none:
+    // Host then gives no Steam code and Join refuses one. Empty: none.
+    std::function<std::string()> steam_helper;
+    // Tests: starts a fake Steam link instead of the program (CoopSteamLink::Spawn). Empty: the real program.
+    std::function<bool(const std::vector<std::string>& args, std::string& why)> steam_spawn;
 };
 
 // Most players at once for a server the title menu's Host starts: the options' number (1 to 16, more taken as 16),
@@ -157,6 +162,10 @@ private:
         std::uint16_t relay_port = 0;
         std::string asker;
     };
+    // "S-<13>": through the Steam link (design-steam-relay-0144); the game connects to the link's 127.0.0.1 port.
+    struct SteamJoinJob {
+        std::string name, password, code, program;
+    };
     bool Busy(const char* what);
     void StopThread();  // with calls_ held: asks the running session to stop; its thread goes to retired_
     void Reap();        // with calls_ held: waits for retired_ (the old session's end)
@@ -168,6 +177,9 @@ private:
     void RunHost(HostJob job, const std::atomic<bool>& stop);
     void RunJoin(JoinJob job, const std::atomic<bool>& stop);
     void RunRelayJoin(RelayJoinJob job, const std::atomic<bool>& stop);
+    void RunSteamJoin(SteamJoinJob job, const std::atomic<bool>& stop);
+    // A line from the host's Steam link (READY, FAIL, PEER, PING, RELAY): the status and the log. False: it ended.
+    bool SteamHostLine(const std::string& line);
     // The direct way first (issue 261): the relay passes this game's answer code to the host, whose address comes
     // back only when the host took it; then the join helper's way through both routers. True: joined that way and
     // served until Leave (or stopped). False: no direct way, the caller goes through the relay as before.

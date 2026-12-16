@@ -3,6 +3,7 @@
 
 #include "coop_difficulty.h"
 
+#include "coop_steam_link.h"   // (IsSteamCode: a Steam code is never a name to look up)
 #include "hos_coop_host.h"
 #include "session.hpp"   // (coop::server::is_same_network: the server's own rule for a line without the password)
 
@@ -782,7 +783,7 @@ bool AddressOk(std::string_view typed) {
 
 bool NeedsNameLookup(std::string_view server) {
     server = Trim(server);
-    if (server.find('@') != std::string_view::npos) {
+    if (server.find('@') != std::string_view::npos || CoopSteamLink::IsSteamCode(server)) {
         return false;
     }
     const std::string_view host = server.substr(0, server.rfind(':'));
@@ -817,12 +818,17 @@ std::string RelayShareLine(std::string_view relay_line, std::string_view passwor
 }
 
 std::string HostShareText(std::string_view relay_room, std::string_view relay_code, std::string_view invite,
-                          std::string_view password, bool copied) {
+                          std::string_view password, bool copied, std::string_view steam_code) {
+    if (const std::string_view steam = Trim(steam_code); !steam.empty()) {
+        return copied && !Trim(password).empty() ? std::string(steam) + " " + std::string(Trim(password))
+                                                 : std::string(steam);
+    }
     const std::string_view line = !Trim(relay_room).empty() ? relay_room : !Trim(relay_code).empty() ? relay_code : invite;
     return copied ? RelayShareLine(line, password) : std::string(Trim(line));
 }
 
-const char* HostShareWords(std::string_view relay_room, std::string_view relay_code) {
+const char* HostShareWords(std::string_view relay_room, std::string_view relay_code, std::string_view steam_code) {
+    if (!Trim(steam_code).empty()) return "Steam code";
     return !Trim(relay_room).empty() ? "room name" : !Trim(relay_code).empty() ? "join code" : "invite code";
 }
 
