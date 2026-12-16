@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <optional>
 #include <sstream>
 #include <set>
@@ -38,6 +39,8 @@
 #include "hos_coop_minimap_move.h"
 #include "hos_coop_pane_text.h"
 #include "hos_coop_world.h"
+#include "hos_coop_item_read.h"   // (patch 0098)
+#include "coop_item_read.h"
 #include "hos_coop_actors.h"
 #include "hos_coop_nodes.h"
 #include "hos_coop_gauge_intake.h"
@@ -1851,10 +1854,122 @@ TEST_CASE("hookshot: the game's selected-item step (patch 0066, design-carry-slo
     CHECK(branch.find("x[0] + 0x110") != std::string::npos);
     CHECK(branch.find("TheDirector().DressedByUs(actor)") != std::string::npos);
     CHECK(branch.find("return 0;") < branch.find("return 1;"));  // (everything else runs the game's step)
+    // design-carry-slot P3b: the only writes are their item object's, by the game's own set item's stores (SetTheirs),
+    // and only for an actor whose item the Director knows.
     CHECK(branch.find("Write(") == std::string::npos);
+    CHECK(branch.find("CoopPuppet::TheDirector().ItemOf(actor)") < branch.find("SetTheirItem(x[0], *theirs);"));
+    CHECK(module.find("CoopItemRead::SetTheirs(") != std::string::npos);
     CHECK(branch.find("item step skipped") != std::string::npos);  // the once-per-actor line (Not proven 5)
     CHECK(module.find("id == HOS_COOP_WRAP_ITEM_STEP", to) == std::string::npos);  // (no second branch)
     CHECK(module.find("WrapIn(HOS_COOP_WRAP_ITEM_STEP)") != std::string::npos);  // the hello's log line
+}
+
+TEST_CASE("hookshot: the saved item read (patch 0098, design-carry-slot P3b) answers their item only inside their real Player's update") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0098-coop-item-read.patch");
+    CHECK(NewFile(patch, "host/hos_coop_item_read.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_item_read.h"));
+    // The row, with the function's first words (main+0x17b6e0 in reports/main.flat: ldr x9, [x0, #0x3bc0]; cbz x9;
+    // pacibsp; sub sp, sp, #0x50; stp x29, x30, [sp, #0x10]; str x23, [sp, #0x20]).
+    CHECK(patch.find("+    (ITEM_READ, 0x17b6e0, (0xf95de009, 0xb4001c69, 0xd503237f, 0xd10143ff, 0xa9017bfd, 0xf90013f7)),") !=
+          std::string::npos);
+    CHECK(patch.find("+ITEM_READ = 59   # HOS_COOP_WRAP_ITEM_READ") != std::string::npos);
+    CHECK(HOS_COOP_WRAP_ITEM_READ == 59);  // 56-58 claimed by patch 0095; in the hello's 64 bits
+    // Hookshot calls the module for it only while a copy context note is open (the "open" word).
+    CHECK(patch.find("+    if (id == HOS_COOP_WRAP_ITEM_READ && !hos_coop_item_read_open()) return 0;") != std::string::npos);
+    CHECK(patch.find("__atomic_load_n(&m->open, __ATOMIC_RELAXED)") != std::string::npos);
+    CHECK(patch.find("+    coop_item_read.install(lifter, img, build_id)") != std::string::npos);
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    const std::size_t from = module.find("if (id == HOS_COOP_WRAP_ITEM_READ && phase == 0) {");
+    REQUIRE(from != std::string::npos);
+    const std::size_t to = NextWrapBranch(module, from);
+    REQUIRE(to != std::string::npos);
+    const std::string branch = module.substr(from, to - from);
+    CHECK(branch.find("CoopCopyCtx::TheTable().Now(ctx)") != std::string::npos);
+    CHECK(branch.find("CoopItemRead::Answer(") != std::string::npos);
+    CHECK(branch.find("Write(") == std::string::npos);
+    CHECK(module.find("WrapIn(HOS_COOP_WRAP_ITEM_READ)") != std::string::npos);  // the hello's log line
+
+    // Answer: a note on their real Player with their item known -> w0 their item, 1.
+    const std::uint64_t theirs = 0x80001000, other = 0x80002000;
+    const auto item_of = [&](std::uint64_t a) -> std::optional<std::int32_t> {
+        if (a == theirs) return 0x2e;
+        return std::nullopt;   // (our Link, a seat, a puppet, unknown)
+    };
+    std::uint64_t x[2] = {0x1234, 7};
+    CHECK(CoopItemRead::Answer(theirs, item_of, x) == 1);
+    CHECK(x[0] == 0x2e);
+    x[0] = 0x1234;
+    CHECK(CoopItemRead::Answer(std::nullopt, item_of, x) == 0);   // no note on this context
+    CHECK(CoopItemRead::Answer(other, item_of, x) == 0);          // a seat's / a puppet's note, or no item known
+    CHECK(CoopItemRead::Answer(std::uint64_t{0}, item_of, x) == 0);
+    CHECK(x[0] == 0x1234);
+    const auto none = [](std::uint64_t) -> std::optional<std::int32_t> { return -1; };
+    CHECK(CoopItemRead::Answer(theirs, none, x) == 1);   // their "none" is theirs too
+    CHECK(x[0] == 0xffffffffu);
+}
+
+TEST_CASE("hookshot: their item object takes their item with the game's own set item stores (design-carry-slot P3b)") {
+    std::map<std::uint64_t, std::uint64_t> mem;   // (address -> value of the size written)
+    const auto read = [&](std::uint64_t a, auto& v) {
+        const auto it = mem.find(a);
+        if (it == mem.end()) return false;
+        std::memcpy(&v, &it->second, sizeof v);
+        return true;
+    };
+    const auto write = [&](std::uint64_t a, const auto& v) {
+        std::uint64_t w = 0;
+        std::memcpy(&w, &v, sizeof v);
+        mem[a] = w;
+        return true;
+    };
+    constexpr std::uint64_t obj = 0x9000, actor = 0xa000, table = 0xb000, player = 0xc000;
+    const auto s32 = [&](std::uint64_t a) { return static_cast<std::int32_t>(static_cast<std::uint32_t>(mem[a])); };
+    mem[obj + 0x110] = actor;
+    mem[actor + 0x270] = table;
+    mem[table + 0x358] = player;
+    SUBCASE("the same item: nothing stored") {
+        mem[obj + 0x10] = 0x2e;
+        CHECK_FALSE(CoopItemRead::SetTheirs(read, write, obj, 0x2e));
+        CHECK(mem.count(obj + 0x3c) == 0);
+    }
+    SUBCASE("an item outside both sets (Deku Nuts 1 -> the bow 0x2e): +0x10, +0x3c -1, the Player's two") {
+        mem[obj + 0x10] = 1;
+        mem[obj + 0x3c] = 9;
+        CHECK(CoopItemRead::SetTheirs(read, write, obj, 0x2e));
+        CHECK(s32(obj + 0x10) == 0x2e);
+        CHECK(s32(obj + 0x3c) == -1);
+        CHECK(mem.count(obj + 0x0c) == 0);   // item 1 is not in the "previous" set
+        CHECK(mem[player + 0x1604] == 0);
+        float blend = 0;
+        std::memcpy(&blend, &mem[player + 0x160c], sizeof blend);
+        CHECK(blend == -1.0f);
+    }
+    SUBCASE("from a counted item (14): +0x0c the old item, +0x40 its count") {
+        mem[obj + 0x10] = 14;
+        mem[obj + 0x3c] = 3;
+        CHECK(CoopItemRead::SetTheirs(read, write, obj, 4));
+        CHECK(s32(obj + 0x0c) == 14);
+        CHECK(s32(obj + 0x40) == 3);
+        CHECK(s32(obj + 0x10) == 4);
+        CHECK(s32(obj + 0x3c) == -1);
+    }
+    SUBCASE("to a counted item (15): +0x3c is left (the game asks OUR save for it)") {
+        mem[obj + 0x10] = 0;   // (in the previous set: bit 0)
+        mem[obj + 0x3c] = 5;
+        CHECK(CoopItemRead::SetTheirs(read, write, obj, 15));
+        CHECK(s32(obj + 0x0c) == 0);
+        CHECK(mem.count(obj + 0x40) == 0);   // item 0 is not counted
+        CHECK(s32(obj + 0x3c) == 5);
+    }
+    SUBCASE("none (-1) or an unread object") {
+        mem[obj + 0x10] = 0x2e;
+        CHECK(CoopItemRead::SetTheirs(read, write, obj, -1));
+        CHECK(s32(obj + 0x10) == -1);
+        CHECK(s32(obj + 0x3c) == -1);
+        CHECK_FALSE(CoopItemRead::SetTheirs(read, write, 0x7000, 4));
+    }
+    CHECK(CoopItemRead::In(0x32, CoopItemRead::kCountMask));
+    CHECK_FALSE(CoopItemRead::In(0x33, ~0ull));
+    CHECK_FALSE(CoopItemRead::In(-1, ~0ull));
 }
 
 TEST_CASE("hookshot: the Player's event veto slot (patch 0069, native-veto) is one row after the event request's, a copy's vote is dropped there") {
