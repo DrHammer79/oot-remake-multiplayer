@@ -187,6 +187,12 @@ struct ClientConfig {
   // The client's clock in microseconds. Empty means std::chrono::steady_clock.
   // It must not go backwards by much: a step back only pauses the timers.
   std::function<std::uint64_t()> now_us;
+
+  // build-sync-net-lanes-0144 P1 (coop/net/lanes.hpp): all this game sends, at most this many bytes a second, the
+  // least needed lanes skipped first; 0: no cap. The kit's LICHII_COOP_NET_SEND_KBS.
+  std::uint32_t send_cap_bytes_per_second = 0;
+  // How often EVENT_RING goes while a ring count moved.
+  std::uint32_t ring_interval_ms = 1000;
 };
 
 // ENet flags for a packet on `channel`: 0 to 2 reliable and ordered, 3 and 4
@@ -625,6 +631,13 @@ class Client {
   TrafficTable received_by_type_;  // traffic(): what reached on_receive
   std::size_t rejected_taken_ = 0;  // rejected_ at the last traffic()
   std::uint64_t skipped_untaken_ = 0;  // unreliable messages skipped since the last traffic()
+  SendBudget budget_;   // lanes.hpp: the send cap
+  LaneTable lanes_;     // traffic(): by lane
+  RingCheck rings_;     // the others' EVENT_RINGs against what came
+  std::array<std::uint32_t, protocol::kRingLanes> ring_sent_{};  // ours, since this connection's WELCOME
+  bool ring_moved_ = false;
+  std::uint64_t next_ring_us_ = 0;
+  void send_ring(std::uint64_t now);
   bool race_ = false;
   std::size_t race_dropped_ = 0;
 

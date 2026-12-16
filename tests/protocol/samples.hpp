@@ -103,6 +103,8 @@ inline std::vector<Message> object_messages() {
   all.push_back(OcarinaBend{0, 0, 0});
   all.push_back(Whisper{0, 2, "meet at the well"});
   all.push_back(Whisper{3, 16, "x"});
+  all.push_back(EventRing{0, {{0, 12}, {1, 0xffffffffu}}});
+  all.push_back(EventRing{4, {{7, 0}}});
   {
     FlagDigest d{3, 0x9e3779b9u, 1200, 0x8000000000000001ull, {}};
     for (std::size_t i = 0; i < d.buckets.size(); ++i) d.buckets[i] = static_cast<std::uint32_t>(i * 0x01010101u);
