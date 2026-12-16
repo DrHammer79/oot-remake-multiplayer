@@ -67,6 +67,7 @@
 #include "coop_status.h"  // design-enemy-status-looks P0
 #include "coop_flags.h"
 #include "coop_hold.h"
+#include "coop_horse_guard.h"
 #include "coop_actor_events.h"
 #include "coop_boss_native.h"
 #include "coop_brain_state.h"
@@ -1876,6 +1877,12 @@ private:
 #else
         const auto bytes = CoopHold::Table(components, masks_);
         guest.Write(main_ + CoopHold::kTableOffset, bytes.data(), bytes.size());
+        if (CoopRide::HorseSeatOn()) {
+            // design-epona-native-seat-0144 P2: the horse guard's table (coop_horse_guard.h): another player's horse
+            // copy is never linked, copied or registered as ours by the game's horse functions.
+            const auto guard = CoopHorseGuard::Table(CoopRide::CopyHorseActors());
+            guest.Write(main_ + CoopHorseGuard::kTableOffset, guard.data(), guard.size());
+        }
 #endif
         held_before_ = std::unordered_set<u64>(components.begin(), components.end());
     }
@@ -9062,8 +9069,14 @@ private:
                 plays.push_back(std::move(w));
             }
         }
-        if (ai_hold_ != 0) {
-            TheMover().Hold(sync_.Holds(now_us), CoopHold::MasksFor(ai_hold_));
+        if (ai_hold_ != 0 || CoopRide::HorseSeatOn()) {
+            // design-epona-native-seat-0144 P1: another player's horse copy (the game's own Epona) is held from its
+            // first frame (brain skip), with or without the enemies' hold.
+            std::vector<u64> held = ai_hold_ != 0 ? sync_.Holds(now_us) : std::vector<u64>{};
+            for (const u64 horse : CoopRide::CopyHorseActors()) {
+                held.push_back(horse);
+            }
+            TheMover().Hold(std::move(held), CoopHold::MasksFor(ai_hold_ != 0 ? ai_hold_ : 1));
         }
         if (const auto ours = sync_.TakeOursNow(); release_ && !ours.empty()) {
             std::vector<u64> no_replay;
