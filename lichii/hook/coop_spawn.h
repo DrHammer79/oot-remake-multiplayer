@@ -254,6 +254,11 @@ public:
     // kDoomWalks walks (so a copy the director just made is never taken
     // for one).
     void SetShooters(std::vector<CoopEnemyShots::Shooter> shooters) { shooters_ = std::move(shooters); }
+    // fix-dmt-rocks-0144: our player number and the trail's rock owner (CoopEnemyShots::RockOwner; 0: none).
+    void SetRockOwner(std::uint8_t self, std::uint8_t owner) {
+        rock_self_ = self;
+        rock_owner_ = owner;
+    }
     void SetHide(bool on) { hide_ = on; }
     static constexpr unsigned kDoomWalks = 2;
     // The enemy shots to delete now (filled by Tick).
@@ -557,6 +562,8 @@ private:
     };
     std::map<std::uint64_t, Local> local_;
     std::vector<CoopEnemyShots::Shooter> shooters_;
+    std::uint8_t rock_self_ = 0;   // fix-dmt-rocks-0144: SetRockOwner
+    std::uint8_t rock_owner_ = 0;
     std::vector<ReflectAsk> reflect_asks_;
     bool hide_ = true;
     std::vector<Doomed> doom_;
