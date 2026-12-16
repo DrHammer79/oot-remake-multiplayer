@@ -94,6 +94,8 @@ std::atomic<std::uint32_t> g_held_preabyss{0};             // row 461: NoteHeldP
 std::atomic<int> g_grab_copy_ride{-2};  // design-form-grab step 2b: GrabCopyRide, -2 not read yet, 0 off, 1 on
 std::array<std::atomic<std::uint64_t>, 32> g_grab_ride_host{};  // step 2b: SetGrabRideHost, per held player
 std::array<std::atomic<std::uint64_t>, 32> g_grab_bound_host{};  // step 2b: GrabCopyRidesHost, the bound cell's host
+std::array<std::atomic<std::uint64_t>, 32> g_horse_ride_host{};  // design-epona-native-seat-0144 P3: SetHorseRideHost
+std::atomic<std::uint32_t> g_horse_seated{0};                   // P3: HorseSeated (bit n: player n's cell bound)
 std::atomic<int> g_carry_seat{-2};                         // CarrySeat: -2 not read yet, -1 off, else the seat
 struct KeptPlace {
     Vec3 drawn{};
@@ -1081,6 +1083,12 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
             slot.grab_gate = CoopFormGrab::CopyRideGate{};
             slot.grab_host = 0;
             slot.grab_said = false;
+            if (slot.horse_ride.Bound() && PlayerOf(slot.number) < 32) {  // design-epona-native-seat-0144 P3 (the same)
+                g_horse_seated.fetch_and(~(1u << PlayerOf(slot.number)), std::memory_order_relaxed);
+            }
+            slot.horse_ride.Reset();
+            slot.horse_host = 0;
+            slot.horse_said = false;
             // Row 414: the same for its object hold (the link cell is ours; the game's let-go was asked on the way).
             if (slot.object_actor != 0 && slot.number < kDonorBase && PlayerOf(slot.number) < g_object_native.size()) {
                 g_object_native[PlayerOf(slot.number)].store(0, std::memory_order_relaxed);
@@ -2713,6 +2721,10 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             // design-form-grab step 2b (off by default): this player's Link copy rides the form holding them.
             if (auto c = GrabRideCall(slot, guest, going)) return c;
             if (going && slot.grab_ride.HoldsDelete()) return std::nullopt;
+            // design-epona-native-seat-0144 P3 (LICHII_COOP_HORSE_SEAT): this player's Link copy rides its horse copy;
+            // a copy that goes gets off first (never a delete under a pending or riding Rider, bounded).
+            if (auto c = HorseRideCall(slot, guest, going)) return c;
+            if (going && slot.horse_ride.HoldsDelete()) return std::nullopt;
         }
         // Phase 4: a copy lifted by our Link or holding something keeps its plain or _Pvp actor until that
         // ends; the re-make would drop what it carries (CoopPvpNative::RemakeNow).
@@ -6433,6 +6445,7 @@ std::optional<Call> Director::SeatRideCall(Slot& slot, Guest& guest, bool ending
     // KILL SWITCH: off (the default), nothing here ever runs: no bind, no ride call (P0b: the call crashed the game).
     const std::optional<std::int32_t> seat_on = CarrySeat();
     if (!seat_on && !slot.seat_ride.Bound()) return std::nullopt;
+    if (slot.horse_ride.Bound()) return std::nullopt;  // (design-epona-native-seat-0144 P3: the cell is the horse's)
     const std::uint8_t a = PlayerOf(slot.number);
     const auto our_carry = static_cast<OurCarry>(g_our_carry.load(std::memory_order_relaxed));
     const bool our_carrier = a != 0 && g_our_carrier.load(std::memory_order_relaxed) == a;
@@ -6578,7 +6591,7 @@ std::optional<Call> Director::GrabRideCall(Slot& slot, Guest& guest, bool ending
     // A player's Link copy only (CoopPuppet_*), never a real Player or the fairies' Navi copies; its cell is the
     // carry seat's too: never while that one is bound.
     if (slot.native || slot.actor == 0 || slot.block == 0 || slot.number >= kFreshBase ||
-        slot.actor_name.rfind("CoopPuppet_", 0) != 0 || slot.seat_ride.Bound()) {
+        slot.actor_name.rfind("CoopPuppet_", 0) != 0 || slot.seat_ride.Bound() || slot.horse_ride.Bound()) {
         return std::nullopt;
     }
     const std::uint8_t victim = PlayerOf(slot.number);
@@ -6703,6 +6716,155 @@ std::optional<Call> Director::GrabRideCall(Slot& slot, Guest& guest, bool ending
     case CoopLiftPlayer::SeatRide::Do::off_gave_up:
         Say("grab: copy ride: " + who + "'s copy still rides after " + std::to_string(slot.grab_ride.OffTries()) +
             " get-off calls: the game keeps it (its delete waits, bounded)");
+        break;
+    }
+    return std::nullopt;
+}
+
+// design-epona-native-seat-0144 P3 (coord reports/design-epona-native-seat-0144.md; LICHII_COOP_HORSE_SEAT, default off):
+// another player who rides Epona is seated on their horse copy (the game's own Animal_Epona_Adult with its own Ridable,
+// its brain held, coop_ride.h) by the game's own ride call, as OneShotPlayerRideOnLastRiddenAnimal seats Link:
+// main+0x2e9d5c0(their copy's Rider, the link cell naming the horse, mode 1, seat 0, [main+0x4c7e618]). The steps are
+// SeatRide's (bind, ONE ride call, wait while pending, get-off mode 3 when the ride is over, unbind only once the
+// Rider is idle and rides nothing), on the slot's link cell (kThirdLink: never while the carry seat or the grab ride
+// has it). While the cell is bound the copy is the seat's (no place of ours, the 'left' rule) and the ride module keeps
+// the horse copy (HorseSeated), so neither goes from under a Rider that is pending or riding.
+Call HorseRideArgs(std::uint64_t main_base, std::uint64_t rider, std::uint64_t cell, bool off, std::uint64_t arg) {
+    namespace st = CoopLiftPlayer::seat;
+    Call c;
+    c.function = main_base + st::kRide;
+    c.x[0] = rider;
+    c.x[1] = cell;
+    c.x[2] = static_cast<std::uint64_t>(off ? st::kModeOff : st::kModeRide);
+    c.x[3] = static_cast<std::uint64_t>(st::kSeat);
+    c.x[4] = arg;
+    return c;
+}
+
+std::optional<Call> Director::HorseRideCall(Slot& slot, Guest& guest, bool ending) {
+    namespace st = CoopLiftPlayer::seat;
+    namespace th = CoopLiftPlayer::third_hold;
+    namespace ba = CoopBossNative::addr;
+    const std::uint8_t player = PlayerOf(slot.number);
+    // Off (the default) and nothing bound: nothing here ever runs (no read, no bind, no ride call).
+    if (slot.native || slot.actor == 0 || slot.block == 0 || slot.number >= kFreshBase || player == 0 ||
+        player >= g_horse_ride_host.size() || slot.actor_name.rfind("CoopPuppet_", 0) != 0) {
+        return std::nullopt;
+    }
+    const std::uint64_t asked = ending ? 0 : HorseRideHost(player);
+    if (asked == 0 && !slot.horse_ride.Bound()) {
+        slot.horse_said = false;
+        return std::nullopt;
+    }
+    if (!slot.horse_ride.Bound() && (slot.seat_ride.Bound() || slot.grab_ride.Bound() || ThirdHeld(slot))) {
+        return std::nullopt;  // (the link cell is the carry's or the grab's now: the horse waits)
+    }
+    const std::string who = "P" + std::to_string(player);
+    const std::uint64_t host = slot.horse_ride.Bound() ? slot.horse_host : asked;
+    std::uint64_t copy_table = 0, rider = 0, host_table = 0, ridable = 0;
+    const bool rider_read = ReadValue(guest, slot.actor + ba::kActorComponents, copy_table) && copy_table != 0 &&
+                            ReadValue(guest, copy_table + st::kComponentRider, rider) && rider != 0;
+    const bool ridable_read = host != 0 && ReadValue(guest, host + ba::kActorComponents, host_table) &&
+                              host_table != 0 && ReadValue(guest, host_table + st::kComponentRidable, ridable) &&
+                              ridable != 0;
+    bool riding_any = false, riding_host = false;
+    std::uint32_t rider_state = 0;
+    std::uint32_t gen = st::kNoGeneration;
+    if (rider_read) {
+        ReadValue(guest, rider + st::kRiderState, rider_state);
+        std::uint64_t record = 0, ridden = 0;
+        if (ReadValue(guest, rider + st::kRiderGeneration, gen) && gen != st::kNoGeneration) {
+            riding_any = true;
+            riding_host = host != 0 && ReadValue(guest, rider + st::kRiderRecord, record) && record != 0 &&
+                          ReadValue(guest, record + st::kRecordActor, ridden) && ridden == host;
+        }
+    }
+    // The gate, as GrabRideCall's: the horse's record names it with its generation, and both vtables read.
+    std::uint64_t vt = 0, base_vt = 0;
+    const bool vt_read = ReadValue(guest, input_.main_base + th::kLinkVtableGot, vt) && vt != 0 &&
+                         ReadValue(guest, input_.main_base + th::kLinkBaseVtableGot, base_vt) && base_vt != 0;
+    bool gate = false;
+    if (vt_read && host != 0) {
+        std::uint64_t record = 0, record_actor = 0;
+        std::uint32_t record_gen = 0, actor_gen = 0;
+        gate = ReadValue(guest, host + th::kActorRecord, record) && record != 0 &&
+               ReadValue(guest, record + th::kRecordActor, record_actor) &&
+               ReadValue(guest, record + th::kRecordGeneration, record_gen) &&
+               ReadValue(guest, host + th::kActorGeneration, actor_gen) &&
+               CoopLiftPlayer::LinkGateOk(host, record_actor, record_gen, actor_gen);
+    }
+    // Bound: only the same horse keeps the ride (another or none: off first, then the new one).
+    const bool ready =
+        asked != 0 && rider_read && (slot.horse_ride.Bound() ? asked == slot.horse_host : ridable_read && gate);
+    if (asked != 0 && !ready && !slot.horse_ride.Bound() && !slot.horse_said) {
+        slot.horse_said = true;
+        Say("horse seat: " + who + "'s copy " + slot.actor_name + " is not seated on their horse copy " + Hex(asked) +
+            " (" +
+            (!rider_read ? "the copy's Rider not read: NP2, a copy with no Rider"
+             : !ridable_read ? "the horse has no Ridable read"
+                             : "the link gate failed") +
+            "): it shows in its riding pose at its sampled place");
+    }
+    // Our event, menu or load (busy): no first call; a seated rider stays.
+    const bool want = ready || (slot.horse_ride.Bound() && asked == slot.horse_host && asked != 0);
+    const int waited = slot.horse_ride.WaitFrames();
+    const auto step = slot.horse_ride.Frame(want, riding_host, riding_any, rider_state == 0, input_.local_event);
+    if (slot.horse_ride.Mounted()) {
+        Say("horse seat: " + who + " mounted (Rider names copy " + Hex(host) + ") after " + std::to_string(waited) +
+            " pending frame(s): seated by the game's ride (NP1)");
+    }
+    const std::uint64_t cell = slot.block + block::kThirdLink;
+    const std::uint32_t bit = 1u << player;
+    switch (step) {
+    case CoopLiftPlayer::SeatRide::Do::nothing:
+        break;
+    case CoopLiftPlayer::SeatRide::Do::bind: {
+        slot.horse_host = asked;
+        g_horse_seated.fetch_or(bit, std::memory_order_relaxed);
+        WriteValue(guest, cell, vt + th::kVtableOffset);  // want: vt read
+        WriteValue(guest, cell + 8, std::uint64_t{0});
+        WriteValue(guest, cell + 0x10, th::kLinkGeneration);
+        Call c;
+        c.function = input_.main_base + th::kBind;
+        c.x[0] = cell;
+        c.x[1] = asked;
+        c.x[2] = 0;
+        return c;
+    }
+    case CoopLiftPlayer::SeatRide::Do::ride:
+    case CoopLiftPlayer::SeatRide::Do::get_off: {
+        const bool off = step == CoopLiftPlayer::SeatRide::Do::get_off;
+        if (!rider_read) return std::nullopt;  // (the copy gone: nothing ridden)
+        std::uint64_t arg = 0;
+        ReadValue(guest, input_.main_base + st::kRideArgGot, arg);
+        if (!off || slot.horse_ride.OffTries() == 1) {
+            Say(off ? "horse seat: " + who + "'s copy gets off their horse copy (the game's own get-off, main+" +
+                          Hex(st::kRide) + " mode 3)"
+                    : "horse seat: " + who + "'s copy " + slot.actor_name + " rides their horse copy " + Hex(host) +
+                          " (the game's own ride, main+" + Hex(st::kRide) + " seat " + std::to_string(st::kSeat) +
+                          ", rider state " + std::to_string(rider_state) + ")");
+        }
+        return HorseRideArgs(input_.main_base, rider, cell, off, arg);
+    }
+    case CoopLiftPlayer::SeatRide::Do::unbind: {
+        if (slot.horse_ride.GotOff()) {
+            Say("horse seat: " + who + "'s copy is off their horse copy (ride and get-off done)");
+        }
+        slot.horse_host = 0;
+        g_horse_seated.fetch_and(~bit, std::memory_order_relaxed);
+        if (vt_read) WriteValue(guest, cell, base_vt + th::kVtableOffset);
+        Call c;
+        c.function = input_.main_base + th::kUnbind;
+        c.x[0] = cell;
+        return c;
+    }
+    case CoopLiftPlayer::SeatRide::Do::ride_gave_up:
+        Say("horse seat: " + who + "'s copy never mounted (" + std::to_string(slot.horse_ride.WaitFrames()) +
+            " frames pending, rider state " + std::to_string(rider_state) + "): shown in its riding pose (NP1)");
+        break;
+    case CoopLiftPlayer::SeatRide::Do::off_gave_up:
+        Say("horse seat: " + who + "'s copy still rides after " + std::to_string(slot.horse_ride.OffTries()) +
+            " get-off calls: the game keeps it (its delete and the horse's wait, bounded)");
         break;
     }
     return std::nullopt;
@@ -7476,8 +7638,10 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
             }
         }
         // design-form-grab step 2b: a copy riding (or about to ride) a form's seat is the game's: no place of ours.
+        // design-epona-native-seat-0144 P3: a copy seated on its horse (mounting, riding, getting off) is the game's
+        // ride's: the seat carries it, no place of ours.
         const bool left = holds || yields || letting_go || ThirdHeld(slot) || thrown ||  // (step 2: a carrier's Lifter)
-                          slot.grab_ride.Bound();
+                          slot.grab_ride.Bound() || slot.horse_ride.Bound();
         if (left) {
             slot.meter.Reset();
             slot.follow.Reset();
@@ -9649,6 +9813,20 @@ void SetGrabRideHost(std::uint8_t victim, std::uint64_t host) {
 
 std::uint64_t GrabRideHost(std::uint8_t victim) {
     return victim < g_grab_ride_host.size() ? g_grab_ride_host[victim].load(std::memory_order_relaxed) : 0;
+}
+
+void SetHorseRideHost(std::uint8_t player, std::uint64_t horse) {
+    if (player < g_horse_ride_host.size()) {
+        g_horse_ride_host[player].store(horse, std::memory_order_relaxed);
+    }
+}
+
+std::uint64_t HorseRideHost(std::uint8_t player) {
+    return player < g_horse_ride_host.size() ? g_horse_ride_host[player].load(std::memory_order_relaxed) : 0;
+}
+
+std::uint32_t HorseSeated() {
+    return g_horse_seated.load(std::memory_order_relaxed);
 }
 
 bool GrabCopyRidesHost(std::uint64_t actor) {
