@@ -2889,6 +2889,24 @@ void Session::on_damage(ConnectionId id, Connection& c, Damage& d, std::uint64_t
       auto keep = [&](const char* why) {
         if (config_.boss_stun_retry_us != 0) root->stun_retry = Object::StunRetry{id, stamp(now_us), why};
       };
+      // fix-dodongo-roll-0144 (issue 437; design-boss-owner-model rules 1 and 4): a boss whose row keeps its stuns with
+      // its owner (TurnRule::stun_stays: King Dodongo) is not handed over. The DAMAGE 0 above went to the owner, whose
+      // game replays the stun's hit record (ReplayStuns): its own AI takes the stun, every copy follows. A hand-over
+      // here came mid-roll or mid-move and gave the stunner's body (where its copy ate the bomb) the old owner's roll.
+      if (turn_rule(root->actor, config_.boss_turn_us, config_.boss_turn_table).stun_stays) {
+        ++f.kept_one_owner;
+        ++stats_.boss_stun_kept;
+        root->stun_retry.reset();
+        if (!f.one_owner_said) {
+          f.one_owner_said = true;
+          const auto owner = connections_.find(*root->owner);
+          log("boss stun: " + (root->actor.empty() ? std::string("a boss") : root->actor) + " in " + root->scene +
+              ": player " + std::to_string(c.number) + "'s stun stays with its owner player " +
+              std::to_string(owner != connections_.end() ? owner->second.number : 0) +
+              " (one owner for the fight): the owner's game replays it");
+        }
+        return;
+      }
       if (busy(c) || !has_loaded(id, *root) || root->unready.contains(id)) {
         ++f.refused_unfit;
         root->stun_retry.reset();
@@ -3948,7 +3966,8 @@ void Session::log_boss_fight(Object& o, std::uint64_t now_us, bool end) {
       std::to_string(f.refused_owner_hit) + ", ask pending " + std::to_string(f.refused_pending) +
       ", stunner unfit " + std::to_string(f.refused_unfit) + ", finish " + std::to_string(f.refused_finish) +
       "; refused stuns asked again: given " + std::to_string(f.again_given) + ", owner stunned too " +
-      std::to_string(f.again_met) + ", lapsed " + std::to_string(f.again_lapsed) + (end ? " (its end)" : ""));
+      std::to_string(f.again_met) + ", lapsed " + std::to_string(f.again_lapsed) + "; kept with the owner " +
+      std::to_string(f.kept_one_owner) + (end ? " (its end)" : ""));
   if (end) {
     f = Object::FightLog{};
     f.ended = true;  // no more lines in this finish
