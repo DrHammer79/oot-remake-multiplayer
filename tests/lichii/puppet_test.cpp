@@ -8404,9 +8404,9 @@ TEST_CASE("puppet stand-in rule (a): no pack known at start names the stand-in a
         said += l == "coop: puppet: P2: body none -> stand-in (PouchPlayer_Child): no puppet pack (no coop-puppet folder)";
     }
     CHECK(said == 1);
-    CHECK(d.StandInNotice().made);
-    CHECK_FALSE(d.StandInNotice().names_only);
-    CHECK_FALSE(d.StandInNotice().off);
+    CHECK(d.StandInNotice(0).made);
+    CHECK_FALSE(d.StandInNotice(0).names_only);
+    CHECK_FALSE(d.StandInNotice(0).off);
     // No manifest at all (Lichii: PackMissingWhy is ""): the same, with its reason.
     Director e;
     e.SetStandInSwitch(CoopStandIn::Switch::unset);
@@ -8415,7 +8415,7 @@ TEST_CASE("puppet stand-in rule (a): no pack known at start names the stand-in a
     // Switch 0: never, pack or not (names only, as before).
     e.SetStandInSwitch(CoopStandIn::Switch::off);
     CHECK(e.StandInAges() == 0);
-    CHECK(e.StandInNotice().off);
+    CHECK(e.StandInNotice(0).off);
 }
 
 TEST_CASE("puppet stand-in rule (b): the chain's last name refused with a streak of 6 opens it for that age only") {
@@ -8499,8 +8499,8 @@ TEST_CASE("puppet stand-in rung 4: the stand-in refused 6x ends at the name tag 
     Game g;
     CHECK(RefuseFor(d, g, "PouchPlayer_Child", 0, 120000) == CoopStandIn::kStandInRefused);
     CHECK(d.StandInEnded(false));
-    CHECK(d.StandInNotice().names_only);
-    CHECK_FALSE(d.StandInNotice().made);
+    CHECK(d.StandInNotice(0).names_only);
+    CHECK_FALSE(d.StandInNotice(0).made);
 }
 
 TEST_CASE("puppet: DropFallback steps a body the game drops here down one name at a time (fix-players-invisible-until-load-0144)") {

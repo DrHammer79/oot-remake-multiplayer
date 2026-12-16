@@ -1025,6 +1025,17 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
         drops_here_.clear();
         {
             std::lock_guard lock(tunic_mutex_);
+            // design-no-pack-visible-players-0143 phase 2: a reason (b) stand-in decision asks the plain puppet again
+            // at the first create here (kPlainRefusedAgain refusals put the stand-in back). Reason (a) never re-asks.
+            if (!standin_pack_missing_ && standin_switch_ == CoopStandIn::Switch::unset) {
+                for (const bool adult : {false, true}) {
+                    if (standin_age_[adult ? 1 : 0].SceneChanged()) {
+                        Say("stand-in: a new scene: " + CoopStandIn::PlainFor(adult) + " asked again (rule (b); " +
+                            std::to_string(CoopStandIn::kPlainRefusedAgain) + " refusals put " +
+                            CoopStandIn::ActorFor(adult) + " back)");
+                    }
+                }
+            }
             if (!dropped_here_.empty()) {
                 Say("a new scene: " + std::to_string(dropped_here_.size()) +
                     " body(ies) the game dropped in the last one are asked again");
@@ -1224,14 +1235,26 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                 {
                     // design-no-pack-visible-players-0143: a stand-in made zeroes its age's counts; a pack body of an
                     // age made closes rung 3 for that age (rule (b), phase 1).
-                    std::lock_guard lock(tunic_mutex_);
-                    if (CoopStandIn::IsStandIn(slot.actor_name)) {
-                        auto& a = standin_age_[CoopStandIn::IsAdult(slot.actor_name)];
-                        a.refused = a.timeouts = 0;
-                        standin_made_.store(true, std::memory_order_relaxed);  // (the chat's line: StandInNotice)
+                    // Phase 2: a pack body taken after a reason (b) decision clears that age's stand-in state for
+                    // the run, with its one line.
+                    std::optional<bool> cleared;
+                    {
+                        std::lock_guard lock(tunic_mutex_);
+                        if (CoopStandIn::IsStandIn(slot.actor_name)) {
+                            auto& a = standin_age_[CoopStandIn::IsAdult(slot.actor_name)];
+                            a.refused = a.timeouts = 0;
+                            standin_made_.store(true, std::memory_order_relaxed);  // (the chat's line: StandInNotice)
+                        }
+                        for (const bool adult : {false, true}) {
+                            if (CoopStandIn::IsPackBodyOf(slot.actor_name, adult) && standin_age_[adult].Taken()) {
+                                cleared = adult;
+                            }
+                        }
                     }
-                    for (const bool adult : {false, true}) {
-                        if (CoopStandIn::IsPackBodyOf(slot.actor_name, adult)) standin_age_[adult].plain_taken = true;
+                    if (cleared) {
+                        Say("P" + std::to_string(slot.number) + ": " + CoopStandIn::PlainFor(*cleared) +
+                            " made: the pack works (" + slot.actor_name + "; the " +
+                            CoopStandIn::ActorFor(*cleared) + " decision is cleared for this run)");
                     }
                 }
             } else if (const bool made = slot.taken != 0 && slot.actor == slot.taken && have_state && !Gone(state);
@@ -2070,6 +2093,8 @@ CoopStandIn::Out Director::StandInDecide(bool adult) const {
         in.last_timeouts = a.last_timeouts;
         in.standin_refused = a.refused;
         in.standin_timeouts = a.timeouts;
+        in.again = a.again;                  // phase 2: re-asked at a scene change
+        in.again_refused = a.again_refused;
     }
     in.adult = adult;
     return CoopStandIn::Decide(in);
@@ -2203,6 +2228,7 @@ void Director::StandInFrame(Slot& slot, Guest& guest, const Target& t, std::uint
         Pose(slot, guest, drawn, &rotation, now_ms);
         NoteShown(this, slot.number, drawn, now_ms);  // the name tag's place, as a puppet's
         meter.Wrote(drawn, rotation, true);
+        standin_shown_ms_.store(std::max<std::uint64_t>(SteadyMs(), 1), std::memory_order_relaxed);  // phase 2's notice
     }
     if (meter.Due(now_ms)) {
         std::uint32_t state = 0;
@@ -2840,10 +2866,13 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
                 if (CoopStandIn::IsStandIn(slot.actor_name) && slot.number < standin_meter_.size()) {
                     standin_meter_[slot.number].Created(now_ms);
                 }
+                // (a pack body of an age: Decide's why too, so a stand-in -> puppet line says the phase 2 re-ask)
                 NoteBody(slot.number, CoopStandIn::BodyOf(slot.actor_name), slot.actor_name,
                          CoopStandIn::IsStandIn(slot.actor_name)
                              ? StandInDecide(CoopStandIn::IsAdult(slot.actor_name)).why
-                             : std::string());
+                         : CoopStandIn::IsPackBodyOf(slot.actor_name, false) ? StandInDecide(false).why
+                         : CoopStandIn::IsPackBodyOf(slot.actor_name, true)  ? StandInDecide(true).why
+                                                                             : std::string());
                 slot.since_ms = now_ms;
                 slot.since_frame = frames_;
                 slot.made_wait_said = false;
@@ -10058,7 +10087,7 @@ Director& TheDirector() {
 
 Director::StandInNoticeState StandInNotice() {
     if (!g_configured || g_director == nullptr) return {false, false, true};  // (no puppets: names only, as before)
-    return g_director->StandInNotice();
+    return g_director->StandInNotice(SteadyMs());
 }
 
 void WatchGamePlaces(bool on) {

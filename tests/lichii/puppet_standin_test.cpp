@@ -191,3 +191,75 @@ TEST_CASE("stand-in: the chain's last name per age (rule (b)) and its twins, nev
     b.LastTimedOut();
     CHECK(b.Opened());
 }
+
+TEST_CASE("stand-in phase 2: a reason (b) decision is asked again at a scene change") {
+    // (b) opened by the player's streak at the chain's last name; the Director's In from the Age, as StandInDecide.
+    const auto decide = [](const si::Age& a, bool pack_missing = false) {
+        si::In in;
+        in.rules = true;
+        in.pack_missing = pack_missing;
+        in.plain_taken = a.plain_taken;
+        in.last_name = a.last_streak > 0 || a.last_timeouts > 0;
+        in.refused_streak = a.last_streak;
+        in.last_timeouts = a.last_timeouts;
+        in.standin_refused = a.refused;
+        in.standin_timeouts = a.timeouts;
+        in.again = a.again;
+        in.again_refused = a.again_refused;
+        return si::Decide(in);
+    };
+    si::Age a;
+    CHECK_FALSE(a.SceneChanged());  // nothing decided: nothing to ask again
+    a.LastRefused(si::kPlainRefused);
+    REQUIRE(decide(a).body == si::Body::standin);
+    // A scene change where the create answers: the puppet is asked, taken, the state cleared with its one line.
+    CHECK(a.SceneChanged());
+    CHECK(decide(a).body == si::Body::puppet);
+    CHECK(decide(a).why == "CoopPuppet_Child asked again after a scene change");
+    CHECK(a.Taken());               // the "made: the pack works" line
+    CHECK_FALSE(a.Opened());
+    CHECK_FALSE(a.again);
+    CHECK(decide(a).why == "CoopPuppet_Child made: the pack works");
+    CHECK_FALSE(a.SceneChanged());  // rung 3 closed for the run
+    CHECK_FALSE(a.Taken());         // (the line once)
+    a.LastRefused(si::kPlainRefused);  // a later refusal is a load's: never the stand-in again
+    CHECK(decide(a).body == si::Body::puppet);
+    // A scene change still refused: kPlainRefusedAgain refusals put the stand-in back (about 1 s: at 0 and 1 s).
+    si::Age b;
+    b.LastRefused(si::kPlainRefused);
+    CHECK(b.SceneChanged());
+    b.LastRefused(si::kPlainRefused + 1);
+    CHECK(decide(b).body == si::Body::puppet);  // one refusal: still asking
+    b.LastRefused(si::kPlainRefused + 2);
+    CHECK(decide(b).body == si::Body::standin);
+    CHECK(decide(b).why == "CoopPuppet_Child refused 2x again after a scene change");
+    CHECK(b.last_streak == si::kPlainRefused);  // the decision stands (not re-counted from the streak)
+    // ... and the next scene asks again from 0.
+    CHECK(b.SceneChanged());
+    CHECK(b.again_refused == 0);
+    CHECK(decide(b).body == si::Body::puppet);
+    // A timeout of the re-ask puts the stand-in back at once (it already waited the create timeout).
+    b.LastTimedOut();
+    CHECK(decide(b).body == si::Body::standin);
+    // A (b) decision by timeouts is asked again the same way.
+    si::Age c;
+    c.LastTimedOut();
+    c.LastTimedOut();
+    REQUIRE(decide(c).body == si::Body::standin);
+    CHECK(c.SceneChanged());
+    CHECK(decide(c).body == si::Body::puppet);
+    // Reason (a) never re-asks: no pack at start answers before the re-ask (the table is fixed for the run).
+    si::Age d;
+    d.LastRefused(si::kPlainRefused);
+    d.SceneChanged();
+    CHECK(decide(d, true).body == si::Body::standin);
+    CHECK(decide(d, true).why.rfind("no puppet pack (", 0) == 0);
+    // Rung 4 stands too: an age whose stand-in failed is still the name tag after the re-ask gave up.
+    si::Age e;
+    e.LastRefused(si::kPlainRefused);
+    e.refused = si::kStandInRefused;
+    e.SceneChanged();
+    e.LastRefused(7);
+    e.LastRefused(8);
+    CHECK(decide(e).body == si::Body::name_only);
+}
