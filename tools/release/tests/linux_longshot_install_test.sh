@@ -62,6 +62,7 @@ printf '%s | cache=%s\n' "$*" "${LONGSHOT_CACHE-}" >>"$dir/calls.txt"
 case $1 in
     info) [[ -n ${FAKE_FAIL_INFO-} ]] && exit 3; printf '{\n  "build": {\n    "folder": "%s/builds/sq"\n  },\n  "platform": "linux-x64"\n}\n' "$dir" ;;
     build) [[ -f $dir/fail-build ]] && exit 7; mkdir -p "$dir/builds/sq/logs" ;;
+    play) if [[ -n ${FAKE_RESTART_MARK-} && ! -e $FAKE_RESTART_MARK ]]; then : >"$FAKE_RESTART_MARK"; exit 75; fi ;;
     mod) case " $* " in
             *" installed "*) printf '{"ok": true, "command": "installed", "result": {"mods": %s}}\n' "${FAKE_INSTALLED:-[]}" ;;
             *" allow "*) [[ " $* " == *" ${FAKE_ALLOW_FAIL:-none} "* ]] && exit 1; printf '{"ok": true, "result": {"accepted": true}}\n' ;;
@@ -414,7 +415,7 @@ fi
 # --- fix-linux-no-coop-0141: the pack's Python must have zstandard (SteamOS's python3 has none: 0.14.0 made no pack) --
 # Stand-in pythons: 'import zstandard' answers FAKE_ZSTD (1: not there); everything else runs. Only these on PATH.
 pyb=$tmp/pybin; mkdir -p "$pyb"
-for t in bash mkdir chmod cat rm; do   # (wrappers, not links: Git Bash copies a linked .exe away from its DLLs)
+for t in bash mkdir chmod cat rm cp mv cut sha256sum sleep; do   # (wrappers, not links: Git Bash copies a linked .exe away from its DLLs)
     printf '#!%s\nexec %q "$@"\n' "$BASH" "$(command -v "$t")" >"$pyb/$t"; chmod +x "$pyb/$t"
 done
 fakepy() {  # fakepy FILE ZSTD_RC
@@ -433,13 +434,33 @@ check 'pack python: python3 with zstandard: that one' bash -c 'grep -q "^rc=0 py
 fakepy "$pk2/data/builder/image/usr/python/bin/python3" 0
 ( PATH=$pyb; squadala_pack_python "$pk2"; echo "rc=$? py=$SQUADALA_PACK_PY" ) >"$tmp/py3.out" 2>&1
 check "pack python: Longshot's builder Python first (as the 0.13 kit)" bash -c 'grep -q "^rc=0 py=$2$" "$1"' _ "$tmp/py3.out" "$pk2/data/builder/image/usr/python/bin/python3"
+# build-linux-v4-i3-0144: no build.sh (the kit is Longshot 4 only): the builder Python is got by squadala_builder_python,
+# from data/longshot/LINUX.txt's AppImage (a stand-in that unpacks a python3), into Squadala home's python/, once.
 rm -rf "$pk2/data/builder"; fakepy "$pyb/python3" 1
+app=$tmp/Longshot-py.AppImage
+printf '#!%s\n[[ $1 == --appimage-extract ]] || exit 9\nmkdir -p squashfs-root/usr/python/bin\nprintf "#!%%s\\nexit 0\\n" "%s" >squashfs-root/usr/python/bin/python3\nchmod +x squashfs-root/usr/python/bin/python3\n' "$BASH" "$BASH" >"$app"
+appsha=$(sha256_of "$app")
+printf 'tag=v3.2.0\nappimage=Longshot-py.AppImage\nurl=%s\nsha256=%s\n' "$app" "$appsha" >"$pk2/data/longshot/LINUX.txt"
+( PATH=$pyb; SQUADALA_HOME=$tmp/pyhome; squadala_pack_python "$pk2"; echo "rc=$? py=$SQUADALA_PACK_PY" ) >"$tmp/py4.out" 2>&1
+check "pack python: no zstandard on the PC: Longshot's builder Python got once into Squadala home (no build.sh), stamped, the AppImage deleted" bash -c '
+    grep -q "^rc=0 py=$2/python/usr/python/bin/python3$" "$1" && grep -q "needs Python.s zstandard package" "$1" &&
+    [ "$(cat "$2/python/.stamp")" = "$3" ] && [ ! -e "$2/downloads/Longshot-py.AppImage" ] && [ ! -e "$2/python.new" ]' _ "$tmp/py4.out" "$tmp/pyhome" "$appsha"
+mv "$app" "$app.away"
+( PATH=$pyb; SQUADALA_HOME=$tmp/pyhome; squadala_pack_python "$pk2"; echo "rc=$? py=$SQUADALA_PACK_PY" ) >"$tmp/py4b.out" 2>&1
+check "pack python: the next time it is there: used, nothing downloaded" bash -c '
+    grep -q "^rc=0 py=$2/python/usr/python/bin/python3$" "$1" && ! grep -q "Getting Longshot" "$1"' _ "$tmp/py4b.out" "$tmp/pyhome"
+( PATH=$pyb; SQUADALA_HOME=$tmp/pyhome2; squadala_pack_python "$pk2"; echo "rc=$? py=$SQUADALA_PACK_PY why=$SQUADALA_PACK_PY_WHY" ) >"$tmp/py4c.out" 2>&1
+check "pack python: its download fails: none, and why says so" bash -c '
+    grep -q "^rc=1 py= why=.*builder Python could not be had (its download failed" "$1" && [ ! -e "$2/python" ]' _ "$tmp/py4c.out" "$tmp/pyhome2"
+mv "$app.away" "$app"
+printf 'tag=v3.2.0\nappimage=Longshot-py.AppImage\nurl=%s\nsha256=%s\n' "$app" "$(printf 'cd%.0s' {1..32})" >"$pk2/data/longshot/LINUX.txt"
+( PATH=$pyb; SQUADALA_HOME=$tmp/pyhome; squadala_builder_python "$pk2"; echo "rc=$? py=$SQUADALA_BUILDER_PY" ) >"$tmp/py4d.out" 2>&1
+check "builder python: one stamped for another AppImage is not taken (got again; here the download is wrong: fails, the old one kept)" bash -c '
+    grep -q "^rc=1 py=$" "$1" && [ -x "$2/python/usr/python/bin/python3" ]' _ "$tmp/py4d.out" "$tmp/pyhome"
 : >"$pk2/data/longshot/LINUX.txt"
-printf '#!%s\n[[ $1 == --builder-only ]] || exit 9\nmkdir -p "$KIT/data/builder/image/usr/python/bin"\nprintf "#!%%s\\nexit 0\\n" "$BASH" >"$KIT/data/builder/image/usr/python/bin/python3"\nchmod +x "$KIT/data/builder/image/usr/python/bin/python3"\n' "$BASH" >"$pk2/scripts/build.sh"
-( PATH=$pyb; squadala_pack_python "$pk2"; echo "rc=$? py=$SQUADALA_PACK_PY" ) >"$tmp/py4.out" 2>&1
-check "pack python: no zstandard on the PC: Longshot's builder got (build.sh --builder-only) and used" bash -c '
-    grep -q "^rc=0 py=$2$" "$1" && grep -q "needs Python.s zstandard package" "$1"' _ "$tmp/py4.out" "$pk2/data/builder/image/usr/python/bin/python3"
-rm -rf "$pk2/data/builder" "$pk2/scripts/build.sh"
+( PATH=$pyb; SQUADALA_HOME=$tmp/pyhome3; squadala_builder_python "$pk2"; echo "rc=$? why=$SQUADALA_BUILDER_PY_WHY" ) >"$tmp/py4e.out" 2>&1
+check "builder python: no LINUX.txt in the kit: said" grep -q "^rc=1 why=the kit has no data/longshot/LINUX.txt" "$tmp/py4e.out"
+rm -rf "$pk2/data/builder"
 mkdir -p "$pk2/data/tools/puppet_pack"; : >"$pk2/data/tools/puppet_pack/build.py"
 ( PATH=$pyb; squadala_pack_make "$pk2" "$tmp/pyprof" "" "$tmp/game.nup"; echo "made=$SQUADALA_PACK_MADE why=$SQUADALA_PACK_WHY" ) >"$tmp/py5.out" 2>&1
 check 'pack: no Python that can make it: says the title has no Multiplayer row and what to install; the why reaches the game' bash -c '
@@ -588,6 +609,18 @@ if [[ $(uname -s) == Linux && $(id -u) != 0 ]]; then
     : >"$ver/calls.txt"
     OOT_COOP_NO_SHORTCUT=1 OOT_COOP_PACK_PY=$packpy bash "$kit/scripts/start.sh" --pack </dev/null >"$tmp/pack2.out" 2>&1; code=$?
     check 'start.sh --pack: made, builds, no game started, no update check' bash -c '[[ $1 == 0 && $(grep -c "^play " "$2") == 0 ]] && grep -q "Done: the puppet pack" "$3"' _ "$code" "$ver/calls.txt" "$tmp/pack2.out"
+    # Rows 472 + 473 (design-restart-472 phase 2) on Longshot 4 (moved here from the 0.13 start's cases): the game's menu
+    # Restart exits with code 75 and start.sh starts itself again through the kit's start file, without the one-time
+    # arguments; the second game exits 0.
+    cp "$release/kit/linux-longshot/start-squadala.sh" "$kit/"
+    : >"$ver/calls.txt"; rm -f "$tmp/restart-mark"
+    FAKE_RESTART_MARK=$tmp/restart-mark OOT_COOP_NO_SHORTCUT=1 OOT_COOP_PROBLEM_ADDRESS_LOOKUP=off bash "$kit/scripts/start.sh" --no-update --jobs 2 \
+        </dev/null >"$tmp/restart.out" 2>&1; code=$?
+    check 'restart: exit code 75 -> start.sh runs again and the game is played a second time (exit 0 at the end)' bash -c \
+        '[[ $1 == 0 && $(grep -c "^play --profile " "$2") == 2 ]] && grep -q "asked for a restart" "$3"' _ "$code" "$ver/calls.txt" "$tmp/restart.out"
+    check 'restart: --no-update dropped (a restart looks for updates), --jobs 2 kept' grep -q 'starts again (--jobs 2)\.$' "$tmp/restart.out"
+    ((code == 0)) || tail -n 20 "$tmp/restart.out"
+    rm -f "$kit/start-squadala.sh"
     echo 'coop: a line' >"$ver/builds/sq/logs/longshot_log.txt"
     mkdir -p "$kit/data/game" && echo 'coop: another game' >"$kit/data/game/longshot_log.txt"
     bash "$kit/scripts/collect-logs.sh" </dev/null >"$tmp/logs.out" 2>&1

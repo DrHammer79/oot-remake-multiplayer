@@ -627,8 +627,11 @@ constexpr bool CopyWatched(std::uint32_t key) {
     }
     return false;
 }
+// fix-gohma-walls-0144: follow_move (CoopMoveState::CopyFollowsOwner) puts the CCT move state back to the owner's
+// too, by the same frames (only a state the game has a slot for, CoopMoveState::AtMadeOurs' rule).
 std::vector<BrainValue> CopyPlan(std::span<const Key> keys, const BrainState& theirs, const BrainState& ours,
-                                 std::map<std::uint32_t, std::uint64_t>& differ, std::uint64_t frame);
+                                 std::map<std::uint32_t, std::uint64_t>& differ, std::uint64_t frame,
+                                 bool follow_move = false);
 
 // design-boss-sync-adult2 P0: one boss's fight line, every kFightLineUs while it is walked (owner and copy alike):
 // "<actor> <owner|copy> p<owner>: rows <key>=<value>...; watch <key>=<value>...; back <key>=<count>..."

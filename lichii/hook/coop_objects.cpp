@@ -7917,6 +7917,15 @@ private:
         std::vector<CoopSpawn::Doomed> doomed;
         RogueRun(r, scene, now, session, walk, doomed);
         for (const CoopRogueSpawn::Command& c : CoopRogueSpawn::TakeCommands()) {
+            if (c.kind == CoopRogueSpawn::Command::Kind::make && c.row != nullptr && session &&
+                !CoopRogueDirector::RunOn()) {
+                // fix-spawn-grief-0144: in a session the dev command's enemies are made in every game of the scene
+                // (Sync::ShareMade); outside the host's Trial of Courage run that is no mode of the session's, only
+                // enemies forced on the others. Solo only (or in a run); the server refuses a flood all the same.
+                LOG_INFO(Core, "coop: rogue: make {} {} refused: in a session only while the host's Trial run is on",
+                         c.count, c.row->actor);
+                continue;
+            }
             if (c.kind == CoopRogueSpawn::Command::Kind::make && c.row != nullptr) {
                 rogue_.Add(scene, *c.row, c.count, now,
                            rogue_frames_.Mean(now > Spawner::kFrameBeforeMs ? now - Spawner::kFrameBeforeMs : 0, now));

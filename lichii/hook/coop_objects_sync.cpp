@@ -5,6 +5,7 @@
 
 #include <cstdio>  // std::snprintf (TurnLine)
 #include "coop/protocol/animation_words.hpp"
+#include "coop/protocol/spawn_guard.hpp"  // fix-spawn-grief-0144
 #include "coop_core_switches.h"
 #include "coop_seen.h"
 #include "coop_sensor_claim.h"
@@ -5097,6 +5098,32 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                            IsRunTimeSpawn(spawn->actor)))) {
                 continue;
             }
+            if (made) {
+                // fix-spawn-grief-0144 (coop/protocol/spawn_guard.hpp): what a player's game makes for the others, as
+                // the server checks it (an old or modified server may not): a regular enemy, a boss's minion, a made
+                // child by its maker slot; never a boss body, an NPC or an object; at most its live count per maker
+                // (no rate here: a scene's replay comes at once). Refused: no copy made, noted once a minute.
+                namespace guard = coop::protocol::spawn_guard;
+                const guard::Kind kind = guard::KindOf(spawn->actor, by_slot);
+                std::size_t live = 0;
+                for (const auto& [key, d] : decided_) {
+                    if (!d.removed && d.id.kind == proto::ObjectKind::made && d.id.maker == spawn->id.maker) ++live;
+                }
+                constexpr std::size_t kSlack = 8;  // a remove that comes after the next spawn
+                const bool refuse = kind != guard::Kind::enemy ||
+                                    live >= guard::LimitsFor(kind, rogue_run_on_).live + kSlack;
+                if (refuse) {
+                    std::uint64_t& noted = spawn_guard_noted_[spawn->id.maker];
+                    if (noted == 0 || now_us - noted >= 60'000'000) {
+                        noted = now_us == 0 ? 1 : now_us;
+                        notes_.emplace_back("spawn guard: player " + std::to_string(spawn->id.maker) + "'s " +
+                                            spawn->actor.substr(0, 64) + " refused: " +
+                                            (kind != guard::Kind::enemy ? "actor not allowed"
+                                                                        : "too many alive (" + std::to_string(live) + ")"));
+                    }
+                    continue;
+                }
+            }
             if (made && IsRolled(spawn->actor) && CoopRogueArena::RollIsRogue(rogue_run_on_, rogue_arena_, spawn->actor)) {
                 rogue_ids_.insert(spawn->id);  // field arena F1: another roller's roll is a run enemy too (rule 4)
             }
@@ -5187,6 +5214,34 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                           spawn->player_number == self)) {
                 continue;  // we have that placement ourselves
             }
+            if (!made) {
+                // fix-spawn-grief-0144 (review-0144-bj): an announced placement this game lacks is made from the
+                // announce alone, so a lying game could name made-up placements: at most its owner's cap of copies.
+                // (The names stay IsAnnounced/IsLateEncounter's: a fortress cell's Enemy_MiddleBoss_GerudoThief is
+                // a late encounter; the server refuses renames and far announces.)
+                namespace guard = coop::protocol::spawn_guard;
+                // Only copies made from that player's announces (and ones held for it), not every placed object it
+                // owns (a host owns a whole room's pots and enemies).
+                std::size_t live = 0;
+                for (const auto& [key, d] : decided_) {
+                    if (d.removed || !d.announced || d.id == spawn->id) continue;
+                    const auto owner = owners_.find(d.id);
+                    if (owner != owners_.end() && owner->second.player == spawn->player_number) ++live;
+                }
+                for (const auto& [hid, h] : held_) {
+                    if (h.owner == spawn->player_number && hid != spawn->id) ++live;
+                }
+                if (live >= guard::kPlacedAnnounceLive + 8) {
+                    std::uint64_t& noted = spawn_guard_noted_[spawn->player_number];
+                    if (noted == 0 || now_us - noted >= 60'000'000) {
+                        noted = now_us == 0 ? 1 : now_us;
+                        notes_.emplace_back("spawn guard: player " + std::to_string(spawn->player_number) +
+                                            "'s announce of " + spawn->actor.substr(0, 64) +
+                                            " refused: too many (" + std::to_string(live) + ")");
+                    }
+                    continue;
+                }
+            }
             if (!made && IsAnnounced(spawn->actor) && gold_taken_.contains(spawn->id.value)) {
                 // skulltula-0118: its token is taken (a key of this save): no copy.
                 notes_.emplace_back("its token is taken: no copy made of " + spawn->actor);
@@ -5247,6 +5302,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             if (by_slot) {
                 d.slot = spawn->state.slot;  // design-child-ids-0142 P1: bound to our own maker's actor there
             }
+            d.announced = !made;  // fix-spawn-grief-0144: its owner's announce cap counts it
             decided_.emplace(next_key_++, std::move(d));
             if (made) {
                 owners_[spawn->id] = {spawn->id.maker, 0};
