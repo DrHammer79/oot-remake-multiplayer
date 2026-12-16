@@ -254,3 +254,73 @@ TEST_CASE("boss aim: a hit after the boss left the reads, or from a new owner, i
     REQUIRE(given.size() == 1);
     CHECK(given[0].quarters == 12);
 }
+
+// design-boss-owner-model-0144 phase 1b: a steered boss keeps someone to go at.
+TEST_CASE("boss aim keeper: idle for kIdleUs -> another player for a while, the same one set again when alone") {
+    using CoopBossAim::Keeper;
+    Keeper k;
+    Keeper::Seen seen;
+    seen.sign = 7;
+    seen.actor_target = true;
+    seen.aimed = 2;
+    CHECK_FALSE(k.See(kBoss, 0, seen).idle);
+    // Acting (a changed sign or a hit) keeps it from idling.
+    seen.sign = 8;
+    CHECK_FALSE(k.See(kBoss, CoopBossAim::kIdleUs - 1, seen).idle);
+    seen.hit = true;
+    CHECK_FALSE(k.See(kBoss, 2 * CoopBossAim::kIdleUs - 2, seen).idle);
+    seen.hit = false;
+    const std::uint64_t t = 3 * CoopBossAim::kIdleUs;
+    const auto said = k.See(kBoss, t, seen);
+    REQUIRE(said.idle);
+    REQUIRE(said.avoided);
+    CHECK(*said.avoided == 2);
+    CHECK(k.TakeForce(kBoss));
+    CHECK_FALSE(k.TakeForce(kBoss));
+    // P2 is avoided while others are ok; with P2 alone it stays ok.
+    std::vector<Candidate> c{At(0, 10.0f), At(2, 5.0f)};
+    k.Filter(kBoss, t + 1, c);
+    CHECK(c[0].ok);
+    CHECK_FALSE(c[1].ok);
+    Policy p;
+    const auto pick = p.Choose(kBoss, {0, 0, 0}, c);
+    REQUIRE(pick);
+    CHECK(pick->player == 0);  // our Link, P2 being avoided
+    std::vector<Candidate> alone{At(2, 5.0f)};
+    k.Filter(kBoss, t + 1, alone);
+    CHECK(alone[0].ok);
+    // The avoid ends after kIdleAvoidUs.
+    std::vector<Candidate> later{At(0, 10.0f), At(2, 5.0f)};
+    k.Filter(kBoss, t + CoopBossAim::kIdleAvoidUs, later);
+    CHECK(later[1].ok);
+    // The next idle is a whole kIdleUs after the last.
+    CHECK_FALSE(k.See(kBoss, t + CoopBossAim::kIdleUs - 1, seen).idle);
+    CHECK(k.See(kBoss, t + CoopBossAim::kIdleUs, seen).idle);
+}
+
+TEST_CASE("boss aim keeper: a lost target is said once per loss, only after it held one") {
+    using CoopBossAim::Keeper;
+    Keeper k;
+    Keeper::Seen none;
+    none.sign = 1;
+    // Never held an actor (an intro): no loss.
+    CHECK_FALSE(k.See(kBoss, 0, none).lost);
+    CHECK_FALSE(k.See(kBoss, 10 * CoopBossAim::kLostUs, none).lost);
+    Keeper::Seen held = none;
+    held.actor_target = true;
+    k.See(kBoss, 11 * CoopBossAim::kLostUs, held);
+    const std::uint64_t t = 12 * CoopBossAim::kLostUs;
+    CHECK_FALSE(k.See(kBoss, t, none).lost);
+    CHECK_FALSE(k.See(kBoss, t + CoopBossAim::kLostUs - 1, none).lost);
+    const auto said = k.See(kBoss, t + CoopBossAim::kLostUs, none);
+    CHECK(said.lost);
+    CHECK(said.lost_us == CoopBossAim::kLostUs);
+    CHECK_FALSE(k.See(kBoss, t + 2 * CoopBossAim::kLostUs, none).lost);  // once
+    k.See(kBoss, t + 3 * CoopBossAim::kLostUs, held);                     // held again: a new loss may be said
+    k.See(kBoss, t + 4 * CoopBossAim::kLostUs, none);
+    CHECK(k.See(kBoss, t + 5 * CoopBossAim::kLostUs, none).lost);
+    // A boss that leaves the list is forgotten.
+    const std::uint64_t other = 0x2000;
+    k.Keep(std::span<const std::uint64_t>(&other, 1));
+    CHECK_FALSE(k.TakeForce(kBoss));
+}
