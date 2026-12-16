@@ -371,6 +371,36 @@ TEST_CASE("sync-epona P3: no rescue while the manager links her, in an event, un
     }
 }
 
+TEST_CASE("sync-epona P3: a rescue not asked yet is called off by a load/event or by her coming back (review-0144-o)") {
+    // Not ready (a load, event, menu or a child) after the 2 s: nothing created then.
+    {
+        Asker a;
+        FakeGuest g = Game();
+        a.Watch(true, true, LinkAt(0, 0, 0));
+        Lose(a, kRescueLostFrames);
+        REQUIRE(a.Rescuing());
+        Lose(a, 1, false);
+        CHECK_FALSE(a.Rescuing());
+        CHECK_FALSE(a.Step(g, false, 0, kMain).has_value());
+    }
+    // She is on the list again while the manager is being asked: its answer creates nothing.
+    {
+        Asker a;
+        FakeGuest g = Game();
+        a.Watch(true, true, LinkAt(0, 0, 0));
+        Lose(a, kRescueLostFrames);
+        REQUIRE(a.Step(g, false, 0, kMain));  // the buffer
+        a.Step(g, true, kBuf, kMain);
+        const auto c = a.Step(g, false, 0, kMain);
+        REQUIRE(c);
+        CHECK(c->function == kMain + kOwnedHorseMgr);
+        a.Watch(true, true, LinkAt(0, 0, 0));
+        CHECK_FALSE(a.Rescuing());
+        CHECK_FALSE(a.Step(g, true, kMgr, kMain).has_value());
+        CHECK_FALSE(a.Step(g, false, 0, kMain).has_value());
+    }
+}
+
 TEST_CASE("sync-epona P3: the rescue place is behind Link's facing, level with him") {
     LinkPlace l;
     l.position = {1.0f, 2.0f, 3.0f};
