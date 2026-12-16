@@ -1256,9 +1256,17 @@ public:
                               reading ? reading->age : std::nullopt);
                     // Row 294: Epona registered by co-op in this area, asked of the game's horse manager once she
                     // reads in the live list, outside events, menus and loads, while our Link is an adult.
+                    // build-sync-epona-0144 P3: and our own Epona gone from this area asked again behind our Link.
+                    std::optional<CoopHorseCall::LinkPlace> horse_link;
+                    if (reading) {
+                        horse_link.emplace();
+                        horse_link->position = reading->position;
+                        horse_link->rotation = reading->rotation ? CoopPuppet::QuatToMatrix(*reading->rotation)
+                                                                 : std::array<float, 9>{1, 0, 0, 0, 1, 0, 0, 0, 1};
+                    }
                     FollowHorseCall(*memory, reading && reading->event_running.value_or(true),
                                     reading && reading->age == coop::protocol::Age::adult,
-                                    reading ? reading->scene : std::nullopt);
+                                    reading ? reading->scene : std::nullopt, horse_link);
                     // issue 58: Zelda's Letter spent, Ruto's Letter for everyone;
                     // row 117: Ruto's Letter spent once shown in any game
                     MendLetters(*memory, reading && reading->event_running.has_value() &&
@@ -5047,7 +5055,8 @@ private:
 
     // Row 294 (coop_horse_call.h): while Epona registered by co-op waits for the horse manager's ask, each frame says
     // whether the live OwnedHorseList reads her and our Link is ready (an adult, no event, menu, pause or load).
-    void FollowHorseCall(EmulatorMemory& memory, bool in_event, bool adult, const std::optional<std::string>& scene) {
+    void FollowHorseCall(EmulatorMemory& memory, bool in_event, bool adult, const std::optional<std::string>& scene,
+                         const std::optional<CoopHorseCall::LinkPlace>& link = std::nullopt) {
         auto& asker = CoopHorseCall::TheAsker();
         for (const auto& line : asker.TakeNotes()) {
             LOG_INFO(Core, "coop: story: {}", line);
@@ -5056,12 +5065,16 @@ private:
         if (scene && *scene != horse_probe_scene_) {
             horse_probe_scene_ = *scene;
             asker.Probe(*scene);
+            asker.NewArea();  // build-sync-epona-0144 P3: nothing lost in this area yet
         }
-        if (!asker.Waiting() && !asker.Probing()) {
+        // P3: our own Epona on our actor list (CoopRide's walk; none: Epona not won here, or no session).
+        const std::optional<bool> epona_out = CoopRide::OurEponaOut();
+        if (!asker.Waiting() && !asker.Probing() && !epona_out) {
             return;
         }
         if (!adult) {
             asker.Frame(false, false);  // a child: nothing read (review C2: no list reads per frame)
+            asker.Watch(false, epona_out, link);
             return;
         }
         std::uint8_t status = 0;
@@ -5076,7 +5089,12 @@ private:
                                      coop::protocol::status::loading)) != 0;
         if (busy || !CoopObjects::OurLinkActor().has_value()) {
             asker.Frame(false, false);  // not ready: the live list is read only on ready frames
+            asker.Watch(false, epona_out, link);
             return;
+        }
+        asker.Watch(true, epona_out, link);
+        if (!asker.Waiting() && !asker.Probing()) {
+            return;  // P3 only: no list read
         }
         coop::host::GameFlags flags(memory);
         const CoopQuests::EponaHorse state = CoopQuests::CheckEpona([&](std::uint32_t i) {
