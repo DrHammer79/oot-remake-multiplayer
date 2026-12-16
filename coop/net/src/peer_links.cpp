@@ -200,7 +200,14 @@ void PeerLinks::tick(std::uint64_t now_us) {
     close(other, nullptr);
   }
   // Pose upload share: one window a second while links are open.
-  if (links_.empty() || config_.pose_cap_bytes_per_second == 0 || pose_step_ >= 2) return;
+  if (config_.pose_cap_bytes_per_second == 0 || pose_step_ >= 2) return;
+  if (links_.size() < 2) {
+    // One link carries each pose at most once: one more pose stream, which is the cap itself, so a lone near link
+    // (two Steam guests side by side) is never cut to far poses by its own seal and frame bytes.
+    pose_window_us_ = 0;
+    pose_bytes_ = 0;
+    return;
+  }
   if (pose_window_us_ == 0) {
     pose_window_us_ = now_us == 0 ? 1 : now_us;
     pose_bytes_ = 0;
