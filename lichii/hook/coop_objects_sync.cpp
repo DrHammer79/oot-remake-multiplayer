@@ -6343,6 +6343,12 @@ void Sync::CreditKill(Object& o, std::uint8_t killer, std::uint8_t self, std::ve
         notes_.emplace_back("kill credit: none in the hall (" + scene_ + "): " + o.name);
         return;
     }
+    if (rogue_run_on_) {
+        // design-rogue-bosses B0: no kill counts in a Trial run, for anyone (the gate's Why::rogue): a run's
+        // mini-boss or any of its enemies is never a form unlock kill.
+        notes_.emplace_back("kill credit: none in a Trial run: " + o.name);
+        return;
+    }
     o.kill_credited.insert(killer);
     // design-form-unlock-counts 2b step 1 (review n2): marked in the same call, before our enemy's death procedure
     // can run, so the count gate refuses our own game's count of it (rule 4); the killer's game adds it.
@@ -6371,7 +6377,8 @@ void Sync::PublishKillGate(std::uint8_t self) const {
 
 void Sync::ShareKill(Object& o, std::uint8_t self, std::uint64_t now_us, std::vector<proto::Message>& send) {
     if (!credit_kills || !o.name.starts_with("Enemy_") || o.name.size() > proto::kMaxActorNameChars ||
-        !CoopEnemyFormsUnlock::SharedKill(o.name) || CoopKillGate::IsHall(scene_)) {
+        !CoopEnemyFormsUnlock::SharedKill(o.name) || CoopKillGate::IsHall(scene_) ||
+        rogue_run_on_) {  // (design-rogue-bosses B0: no kill counts in a Trial run, a run's mini-boss included)
         return;
     }
     const bool theirs = !o.kill_credited.empty();  // another player's last hit: the gate refused our own count (rule 4)
