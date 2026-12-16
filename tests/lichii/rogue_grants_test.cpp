@@ -92,6 +92,10 @@ TEST_CASE("rogue grants: every row's flags are item flags of game_items, at ever
             for (const auto n : names) CHECK_MESSAGE(CoopCheatGive::IsItemFlag(n), std::string(n));
         }
     }
+    // P2c: the Ice Arrow gift of the arsenal row ice_arrow (a gift id, no row of the roll's table).
+    CHECK(lv::Find(lv::kGrantIceArrow) == nullptr);
+    REQUIRE(gr::FlagsOf(lv::kGrantIceArrow, 1).size() == 1);
+    for (const auto n : gr::FlagsOf(lv::kGrantIceArrow, 1)) CHECK_MESSAGE(CoopCheatGive::IsItemFlag(n), std::string(n));
     // The ammo refill's flags too (count, got, capacity).
     for (const char* n : {"PouchData.Item_Arrow_Normal.StockNum", "IsGet.Item_Arrow_Normal",
                           "PouchData.Item_DekuSeed.StockNum", "IsGet.Item_DekuSeed", "PouchData.Item_Bomb.StockNum",

@@ -733,8 +733,9 @@ TEST_CASE("boss scenes: fix-boss-intro-unmade-0143: no intro where our game has 
     proto::BossScene start = first.send[0];
     start.player_number = 1;
 
-    SUBCASE("boss not made (unread or read gone): no intro, one chat line naming the starter") {
+    SUBCASE("boss not made, door entry off (unread or read gone): no intro, one chat line naming the starter") {
         Director c;
+        c.SetDoorEntry(false);  // build-boss-rooms-0144: every event-appear room takes the door entry when on
         c.Receive(start);
         Actions out = c.Tick(at(2), {}, 1'100'000);
         CHECK_FALSE(out.play);
@@ -744,12 +745,23 @@ TEST_CASE("boss scenes: fix-boss-intro-unmade-0143: no intro where our game has 
         CHECK(c.phase(kVolvagia) == Phase::intro);
         CHECK(c.Tick(at(2), {}, 1'200'000).chat.empty());  // once per fight
         Director d;
+        d.SetDoorEntry(false);
         d.Receive(start);
         Local gone = at(3);
         gone.boss_made = false;
         Actions out3 = d.Tick(gone, {}, 1'100'000);
         CHECK_FALSE(out3.play);
         CHECK(out3.chat.size() == 1);
+    }
+    SUBCASE("boss not made, door entry on (phase 2, build-boss-rooms-0144): no intro, no chat, the door entry instead") {
+        Director c;
+        c.Receive(start);
+        Actions out = c.Tick(at(2), {}, 1'100'000);
+        CHECK_FALSE(out.play);
+        CHECK(out.chat.empty());
+        bool door = false;
+        for (const auto& line : out.log) door = door || line.find("door entry instead") != std::string::npos;
+        CHECK(door);
     }
     SUBCASE("boss made: the intro plays here as today") {
         Director c;
@@ -1048,6 +1060,26 @@ TEST_CASE("bsc-scenes-fix-close-0144: a fight first heard at its death is late, 
         CHECK_FALSE(late.Late(kGohma));
         CHECK_FALSE(late.DeathBegun(kGohma));
     }
+}
+
+TEST_CASE("design-boss-event-flag-0142 P3: the boss-asked settings come from the boss's own table, not the name list") {
+    using CoopBossScenes::Kind;
+    using CoopBossScenes::OfEvent;
+    CHECK(OfEvent("InsideTheDekuTree_BossAppear") == std::optional(std::pair<std::uint8_t, Kind>{0, Kind::intro}));
+    CHECK(OfEvent("InsideTheDekuTree_BossDie") == std::optional(std::pair<std::uint8_t, Kind>{0, Kind::outro}));
+    CHECK(OfEvent("InsideTheDekuTree_BossDie_DreamWorld") == std::optional(std::pair<std::uint8_t, Kind>{0, Kind::outro}));
+    CHECK(OfEvent("Get_StoneOfFire_DefeatBoss") == std::optional(std::pair<std::uint8_t, Kind>{1, Kind::outro}));
+    CHECK(OfEvent("Get_StoneOfFire_AppearBoss") == std::optional(std::pair<std::uint8_t, Kind>{1, Kind::intro}));  // listed
+    CHECK(OfEvent("SageOfSpirit_BossEnd") == std::optional(std::pair<std::uint8_t, Kind>{7, Kind::outro}));
+    CHECK(OfEvent("InsideGanonCastle_Dungeon_BossDie_1") == std::optional(std::pair<std::uint8_t, Kind>{8, Kind::outro}));
+    CHECK(OfEvent("InsideGanonCastle_Dungeon_BossDie_2") == std::optional(std::pair<std::uint8_t, Kind>{9, Kind::outro}));
+    // Ganon's sword moment is its own row's intro, never his death; the sisters' merge and his bind theirs.
+    CHECK(OfEvent("InsideGanonCastle_Dungeon_Boss_GetMasterSword") ==
+          std::optional(std::pair<std::uint8_t, Kind>{11, Kind::intro}));
+    CHECK(OfEvent("SageOfSpirit_BossChange") == std::optional(std::pair<std::uint8_t, Kind>{10, Kind::intro}));
+    CHECK(OfEvent("InsideGanonCastle_Dungeon_BossBind0") == std::optional(std::pair<std::uint8_t, Kind>{12, Kind::intro}));
+    // Mini-bosses have no row.
+    CHECK_FALSE(OfEvent("SageOfSpirit_MiddleBossEnd"));
 }
 
 TEST_CASE("fix-ganon-p2-black-0144: a mid-fight stage change is never skipped (Ganon's Master Sword moment)") {

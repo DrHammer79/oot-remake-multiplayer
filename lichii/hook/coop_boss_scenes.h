@@ -73,7 +73,9 @@ struct Boss {
     // The event settings the boss's own logic asks the game for instead (RSDB EventSetting, read from each boss's
     // DungeonBossCommonParam EventStartParameters, 2026-11-14): e.g. Gohma's "Appear" asks
     // InsideTheDekuTree_BossAppear (Get_StoneOfForest's Boss_Appear entry), whose flow plays Dm_Deku_BossIn as a
-    // sub-event the request wrap never sees. Empty: none.
+    // sub-event the request wrap never sees. Empty: none. design-boss-event-flag-0142 phase 3: the settings the boss
+    // asks ITSELF (BossCommon.StartEvent's Appear and Die, CoopBossWatch::kAskScenes) are not listed here: OfEvent and
+    // the death to ask read them from that one table by the row's actor (coop_boss_scenes.cpp kBossActors).
     std::array<std::string_view, 2> intro_asks{};
     std::array<std::string_view, 2> outro_asks{};
 };
@@ -120,6 +122,9 @@ struct Local {
     // design-boss-door-entry-0142: whether the room's boss door actor is on our actor list (found by its place;
     // nothing: not read yet). A door entry is asked only at a door that is there.
     std::optional<bool> boss_door;
+    // build-boss-rooms-0144: the boss door's lock open in our game (IsChainLockDoorOpen.<door>; nothing: the door
+    // has no boss lock, or unread). A door entry is never asked through a lock still on (design N4).
+    std::optional<bool> boss_door_open;
 };
 
 // One of our game's own event requests since the last tick.

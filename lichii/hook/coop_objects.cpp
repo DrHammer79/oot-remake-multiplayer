@@ -2426,8 +2426,13 @@ public:
         } else {
             aim_chain_ = 0;
             PublishLives(guest);  // gap 7: once a frame, also with PvP off (then none)
-            CoopBoss::AimFrame(guest);  // design-boss-target-steer-0142 phase 0: read only (no boss of ours: nothing)
+            // design-boss-target-steer-0142: phase 0 reads (no boss of ours: nothing); phase 1 may ask one Set.
+            auto boss_set = CoopBoss::AimFrame(guest, main_base);
             NaviOverrideFrame(guest, main_base);  // design-navi-target phase 3: once a frame, also with PvP off
+            if (boss_set) {
+                pending_ = Pending::boss;
+                return boss_set;
+            }
         }
         if (main_base == 0 || pending_ != Pending::none || !CoopPvpNativeGame::On()) {
             return std::nullopt;
@@ -2690,7 +2695,7 @@ private:
         return c;
     }
 
-    enum class Pending : std::uint8_t { none, aim, hand };
+    enum class Pending : std::uint8_t { none, aim, hand, boss };  // boss: design-boss-target-steer-0142 P1
     static constexpr unsigned kAimChain = 8;  // calls chained in one frame (a swap is 3: on, hand-over, off)
     unsigned aim_chain_ = 0;
     std::pair<std::uint32_t, u64> hand_key_{CoopPvpNative::kNoLockId, 0};

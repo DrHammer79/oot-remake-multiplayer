@@ -88,6 +88,7 @@
 #include "coop_boss_watch.h"  // design-boss-target-steer-0142 phase 0: TheAimContacts
 #include "coop_every.h"
 #include "coop_boss_scenes.h"
+#include "coop_boss_ask.h"  // design-boss-event-flag-0142 P1: the copy's ask gate
 #include "coop_shooter_probe.h"
 #include "coop_drop_probe.h"
 #include "coop_child_probe.h"  // design-child-ids-0142 P2: the holder table (a copy maker's own fill)
@@ -5064,6 +5065,13 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
                 x[0] = 0;
                 return 1;
             }
+            // design-boss-event-flag-0142 P1: a boss copy's own request of one of its boss's scenes waits for its
+            // owner's ask (coop_boss_ask.h Gate; at most 90 s). Any other request (doors, story, ours) passes.
+            if (named && CoopBossAsk::On() &&
+                CoopBossAsk::TheBook().Gate(name, CoopEvery::NowUs()) == CoopBossAsk::Verdict::hold) {
+                x[0] = 0;
+                return 1;
+            }
             // The Forest Temple's twisting hallway never turns under another player standing in it
             // (coop_hallway.h): the eye's turn is not run, and the lines say who is in the way.
             if (named && CoopHallway::RefuseAsk(name)) {
@@ -7335,12 +7343,31 @@ COOP_HOOKSHOT_EXPORT int hos_coop_view(double eye[3], double target[3]) {
             // swap in / out; at rest (no form, a Link-sized one) the game's view untouched. An event: the game's at once.
             const std::uint64_t now = SteadyMs();
             // (design-thread-audit U2: one call under the Glide's leaf lock; the log line stays outside it)
-            const auto glide = CoopFormCamera::TheGlide().StepAll(CoopEnemyFormsGame::CameraRadius(),
-                                                                  CoopEnemyFormsGame::CameraEvent(), now);
+            // design-forms-camera-458 Phase 2: the lock-on (guess: stretched as any view; the fallback switch eases it).
+            const bool form_locked = CoopEnemyFormsGame::CameraLock();
+            const auto form_radius = CoopEnemyFormsGame::CameraRadius();
+            const auto glide = CoopFormCamera::TheGlide().StepAll(
+                CoopFormCamera::RadiusFor(form_radius, form_locked, CoopFormCamera::LockEases()),
+                CoopEnemyFormsGame::CameraEvent(), now);
             CoopFormCamera::Used used;
             if (CoopFormCamera::Apply(eye, target, glide.factors, &used)) {
                 framed = 1;
             }
+            static bool form_was_locked = false;  // (one game thread calls this export: the patch's word)
+            if (form_radius && form_locked != form_was_locked) {
+                static bool guess_said = false;
+                if (form_locked && !guess_said) {
+                    guess_said = true;
+                    LOG_INFO(Core, "coop: enemy form: form camera guess: the stretch stays while ZL locks on (N2); "
+                                   "confirmed by the owner seeing the form and its target both in view, overturned if "
+                                   "the target leaves the screen (then LICHII_COOP_FORM_CAMERA_LOCK_EASE=1)");
+                }
+                LOG_INFO(Core, "coop: enemy form: form camera: lock-on {}, used factor {:.2f} height {:.2f}, game "
+                               "distance {:.2f} m{}",
+                         form_locked ? "on" : "off", used.k, used.h, used.game_distance_m,
+                         CoopFormCamera::LockEases() ? " (lock ease on)" : "");
+            }
+            form_was_locked = form_radius && form_locked;
             if (glide.settled) {
                 const auto& to = glide.target;
                 LOG_INFO(Core, "coop: enemy form: form camera: {} radius {:.2f}, factor {:.2f}, height {:.2f}; game "

@@ -4989,6 +4989,50 @@ TEST_CASE("horse hits: type 575, round-trip and refuse bad values") {
   CHECK(std::get<HorseHit>(relayed).player_number == 1);
 }
 
+TEST_CASE("object samples carry a steered boss's pick and hits, component 35 (design-boss-target-steer-0142 P1)") {
+  CHECK(static_cast<int>(ObjectComponent::aim) == 35);
+  CHECK(kProtocolVersion >= 27);
+  ObjectSample s{0, test::kPlacedId, 3, {}};
+  s.state.time = {100, 1};
+  s.state.aim = BossAim{2, {BossAimHit{1, 2, 4, Vec3{1.0f, 2.0f, 3.0f}}, BossAimHit{3, 3, 8, Vec3{4.0f, 5.0f, 6.0f}}}};
+  Message back;
+  REQUIRE(decode(must_encode(s), back) == Error::none);
+  CHECK(std::get<ObjectSample>(back) == s);
+  ObjectSample plain{0, test::kPlacedId, 3, {}};
+  plain.state.time = {100, 1};
+  REQUIRE(decode(must_encode(plain), back) == Error::none);
+  CHECK_FALSE(std::get<ObjectSample>(back).state.aim);
+  // Refused: seqs not rising, a hit on player 0, too many quarters, too many hits, a player past kMaxPlayers.
+  Bytes out;
+  s.state.aim->hits[1].seq = 1;
+  CHECK(encode(s, out) == Error::bad_value);
+  s.state.aim->hits[1].seq = 3;
+  s.state.aim->hits[0].player = 0;
+  CHECK(encode(s, out) == Error::bad_value);
+  s.state.aim->hits[0].player = 2;
+  s.state.aim->hits[0].quarters = kMaxBossAimQuarters + 1;
+  CHECK(encode(s, out) == Error::bad_value);
+  s.state.aim->hits[0].quarters = 4;
+  for (std::uint32_t i = 0; i < kMaxBossAimHits; ++i) s.state.aim->hits.push_back(BossAimHit{10 + i, 2, 1, Vec3{}});
+  CHECK(encode(s, out) == Error::bad_value);
+  s.state.aim->hits.resize(2);
+  s.state.aim->player = static_cast<std::uint8_t>(kMaxPlayers + 1);
+  CHECK(encode(s, out) == Error::bad_value);
+}
+
+TEST_CASE("object samples carry the owner's scene ask, component 36 (design-boss-event-flag-0142 P1)") {
+  CHECK(static_cast<int>(ObjectComponent::ask) == 36);
+  ObjectSample s{0, test::kPlacedId, 3, {}};
+  s.state.time = {100, 1};
+  s.state.ask = BossAskMark{7};
+  Message back;
+  REQUIRE(decode(must_encode(s), back) == Error::none);
+  CHECK(std::get<ObjectSample>(back) == s);
+  Bytes out;
+  s.state.ask->seq = 0;  // a mark is 1 or more
+  CHECK(encode(s, out) == Error::bad_value);
+}
+
 TEST_CASE("a made child's spawn names its maker slot, component 37 (design-child-ids-0142 P1)") {
   CHECK(static_cast<int>(ObjectComponent::slot) == 37);
   ObjectSpawn s;

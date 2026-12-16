@@ -1953,7 +1953,7 @@ class FormsFromNupTest(unittest.TestCase):
         game = {f"Pack/{enemy_forms.AI_GLOBAL_GLOB.replace('*', n)}": b"" for n in ("100", "110", "99")}
         rels = build.forms_game_files(_FakeNupReader(game))
         self.assertEqual(rels[:-1], [f"Pack/Actor/{s}.pack.zs" for s, _n in enemy_forms.FORMS]
-                         + [f"Pack/Actor/{s}.pack.zs" for s in enemy_forms.FORM_SHOTS.values()]  # (R3: the shots)
+                         + [f"Pack/Actor/{s}.pack.zs" for s in enemy_forms.form_shot_packs()]  # (R3 + P4: the shots)
                          + ["Pack/Actor/Weapon_Sword_Kokiri.pack.zs", "Pack/ResidentCommon.pack.zs"])
         self.assertEqual(rels[-1], f"Pack/{enemy_forms.AI_GLOBAL_GLOB.replace('*', '110')}")
 
@@ -2120,6 +2120,114 @@ class FormShotTest(unittest.TestCase):
         ccomps = byml.loads(shots["CoopFormShotCopy_Stalchild"][
             build.actor_param_path("CoopFormShotCopy_Stalchild")])["Components"]
         self.assertNotIn("SensorHitRef", ccomps)
+
+
+HOLDER = "Component/ActorHolderParam/Enemy_Stalchild.game__component__ActorHolderParam.bgyml"
+BUBBLE_AP = "Work/Actor/Fake_Bubble.engine__actor__ActorParam.gyml"
+
+
+def holder_members(actor="Fake_Bubble"):
+    """enemy_members() with an ActorHolder making \"actor\" (Enemy_MiddleBoss_BigOcto's shape, F10: setting Shabom)."""
+    m = enemy_members()
+    ap = byml.loads(m[AP])
+    ap["Components"]["ActorHolderRef"] = "?" + HOLDER
+    m[AP] = byml.dumps(ap)
+    m[HOLDER] = byml.dumps({"Settings": [{"Name": "Shabom", "Actor": f"Work/Actor/{actor}.engine__actor__ActorParam.gyml",
+                                          "MaxActors": 24, "IsAutoRecreate": True}]})
+    return m
+
+
+class FormShotKindsTest(unittest.TestCase):
+    """design-form-actions-all P4 (appendix A2): Dodongo keeps its side-less fire shot (a test only); the Big Octo's
+    holder makes the form's own bubble on the player's side, the copy's holder its copy, the Foe and Villain the
+    enemy's."""
+
+    def setUp(self):
+        from unittest import mock
+        p = mock.patch.dict(enemy_forms.FORM_HOLDER_SHOTS, {"CoopForm_Stalchild": "Fake_Bubble"})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_the_real_tables(self):
+        self.assertEqual(enemy_forms.FORM_SHOTS_KEPT, {"CoopForm_Dodongo": "Dodongo_Bullet_Fire"})
+        self.assertIn(("Enemy_MiddleBoss_BigOcto", "CoopForm_MiddleBoss_BigOcto"), enemy_forms.FORMS)
+        self.assertNotIn("CoopForm_Dodongo", enemy_forms.FORM_SHOTS)
+        self.assertIn("Enemy_Shabom", enemy_forms.form_shot_packs())
+        self.assertIn("Enemy_Shabom_BigOctoChild", enemy_forms.form_shot_packs())
+
+    def test_a_kept_shooter_must_make_its_kept_shot(self):
+        from unittest import mock
+        with mock.patch.dict(enemy_forms.FORM_HOLDER_SHOTS, {}, clear=True), \
+                mock.patch.dict(enemy_forms.FORM_SHOTS_KEPT, {"CoopForm_Stalchild": "Fake_Fire"}):
+            files = form(shooter_members(shot="Fake_Fire"))
+            comps = byml.loads(files["Actor/CoopForm_Stalchild.engine__actor__ActorParam.bgyml"])["Components"]
+            self.assertEqual(comps["ShooterRef"], "?" + SHOOTER)  # (the enemy's own: the fire hits by the form's body)
+            with self.assertRaisesRegex(enemy_forms.FormError, "FORM_SHOTS_KEPT"):
+                form(shooter_members(shot="Other_Bullet"))
+
+    def test_the_holder_makes_the_forms_own_bubble(self):
+        m = holder_members()
+        files = form(m)
+        comps = byml.loads(files["Actor/CoopForm_Stalchild.engine__actor__ActorParam.bgyml"])["Components"]
+        own = "Component/ActorHolderParam/CoopForm_Stalchild.game__component__ActorHolderParam.bgyml"
+        self.assertEqual(comps["ActorHolderRef"], "?" + own)
+        doc = byml.loads(files[own])
+        self.assertEqual(doc["Settings"][0]["Actor"],
+                         "Work/Actor/CoopFormShot_Stalchild.engine__actor__ActorParam.gyml")
+        self.assertEqual(doc["Settings"][0]["MaxActors"], 24)  # (the rest as the enemy's)
+        self.assertEqual(files[HOLDER], m[HOLDER])  # the enemy's own file unchanged
+        name, copy = enemy_forms.make_copy_variant(files, "CoopForm_Stalchild", build.actor_param_path)
+        ccomps = byml.loads(copy[build.actor_param_path(name)])["Components"]
+        cown = "Component/ActorHolderParam/CoopFormCopy_Stalchild.game__component__ActorHolderParam.bgyml"
+        self.assertEqual(ccomps["ActorHolderRef"], "?" + cown)
+        self.assertEqual(byml.loads(copy[cown])["Settings"][0]["Actor"],
+                         "Work/Actor/CoopFormShotCopy_Stalchild.engine__actor__ActorParam.gyml")
+        foe, foe_files = enemy_forms.make_foe_variant(files, "CoopForm_Stalchild", m, "Enemy_Stalchild",
+                                                      build.flatten_actor_param, build.ref_to_member,
+                                                      build.actor_param_path, shared_members())
+        self.assertEqual(byml.loads(foe_files[build.actor_param_path(foe)])["Components"]["ActorHolderRef"],
+                         "?" + HOLDER)
+        villain, villain_files = enemy_forms.make_villain_variant(files, "CoopForm_Stalchild", m, "Enemy_Stalchild",
+                                                                  build.flatten_actor_param, build.ref_to_member,
+                                                                  build.actor_param_path)
+        self.assertEqual(byml.loads(villain_files[build.actor_param_path(villain)])["Components"]["ActorHolderRef"],
+                         "?" + HOLDER)
+
+    def test_a_holder_not_making_the_bubble_leaves_the_kind_out(self):
+        with self.assertRaisesRegex(enemy_forms.FormError, "never makes Fake_Bubble"):
+            form(holder_members(actor="Other_Bubble"))
+        with self.assertRaisesRegex(enemy_forms.FormError, "no ActorHolderParam"):
+            form(enemy_members())
+
+    def test_check_form_holder_refuses_the_enemys_bubble(self):
+        files = form(holder_members())
+        own = "Component/ActorHolderParam/CoopForm_Stalchild.game__component__ActorHolderParam.bgyml"
+        files[own] = byml.dumps({"Settings": [{"Name": "Shabom", "Actor": BUBBLE_AP}]})
+        with self.assertRaisesRegex(enemy_forms.FormError, "still makes Fake_Bubble"):
+            enemy_forms.check_form_holder(files, "CoopForm_Stalchild", build.actor_param_path, build.ref_to_member)
+
+    def test_the_bubble_is_on_the_players_side(self):
+        s = shot_members()
+        doc = byml.loads(s[SHOT_AP])
+        doc["Components"]["AffiliationRef"] = "?Enemy/EnemyCommon"
+        doc["Components"]["DropRef"] = "?x"
+        s[SHOT_AP] = byml.dumps(doc)
+        shared = {**shared_members(), enemy_forms.FORM_TARGET_COLLECTION: player()[0][enemy_forms.FORM_TARGET_COLLECTION]}
+        pc = player()[1]
+        shots = enemy_forms.build_shots(s, "Fake_Bullet", "CoopForm_Stalchild", build.flatten_actor_param,
+                                        build.ref_to_member, build.actor_param_path, shared, pc["AffiliationRef"],
+                                        {"Aff/extra.bgyml": b"aff"})
+        own = shots["CoopFormShot_Stalchild"]
+        comps = byml.loads(own[build.actor_param_path("CoopFormShot_Stalchild")])["Components"]
+        self.assertEqual(comps["AffiliationRef"], pc["AffiliationRef"])
+        self.assertNotIn("DropRef", comps)
+        self.assertIn("Aff/extra.bgyml", own)
+        self.assertGreater(enemy_forms.check_form_attack(own, "CoopFormShot_Stalchild", build.actor_param_path,
+                                                         build.ref_to_member, shared), 0)
+        ccomps = byml.loads(shots["CoopFormShotCopy_Stalchild"][
+            build.actor_param_path("CoopFormShotCopy_Stalchild")])["Components"]
+        self.assertNotIn("SensorHitRef", ccomps)
+        self.assertEqual(ccomps["AffiliationRef"], pc["AffiliationRef"])
 
 
 if __name__ == "__main__":
