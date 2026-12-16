@@ -481,6 +481,43 @@ Error encode_body(const Chat& m, Writer& w) {
 
 Error check_whisper(const Whisper& m);
 
+// EVENT_RING: u8 player field, u8 count (1 to kMaxRingEntries), count x (u8 lane below kMaxRingEntries, u32 sent);
+// each lane once.
+Error check_event_ring(const EventRing& m) {
+  if (!valid_player_or_self(m.player_number)) return Error::bad_value;
+  if (m.lanes.empty() || m.lanes.size() > kMaxRingEntries) return Error::bad_value;
+  std::uint32_t seen = 0;
+  for (const RingCount& c : m.lanes) {
+    if (c.lane >= kMaxRingEntries || (seen & (1u << c.lane)) != 0) return Error::bad_value;
+    seen |= 1u << c.lane;
+  }
+  return Error::none;
+}
+
+Error encode_body(const EventRing& m, Writer& w) {
+  COOP_TRY(check_event_ring(m));
+  w.u8(m.player_number);
+  w.u8(static_cast<std::uint8_t>(m.lanes.size()));
+  for (const RingCount& c : m.lanes) {
+    w.u8(c.lane);
+    w.u32(c.sent);
+  }
+  return Error::none;
+}
+
+Error decode_body(Reader& r, EventRing& m) {
+  COOP_READ(r.u8(m.player_number));
+  std::uint8_t count = 0;
+  COOP_READ(r.u8(count));
+  if (count == 0 || count > kMaxRingEntries) return Error::bad_value;
+  m.lanes.resize(count);
+  for (RingCount& c : m.lanes) {
+    COOP_READ(r.u8(c.lane));
+    COOP_READ(r.u32(c.sent));
+  }
+  return check_event_ring(m);
+}
+
 Error encode_body(const Whisper& m, Writer& w) {
   COOP_TRY(check_whisper(m));
   COOP_TRY(check_string(m.text, kMaxChatChars));
@@ -5034,7 +5071,7 @@ MessageType type_of(const Message& message) {
       MessageType::flag_digest, MessageType::flag_digest_ask,
       MessageType::pickup_share, MessageType::flag_load,
       MessageType::hv_ready, MessageType::hv_preflight, MessageType::hv_setup,
-      MessageType::grab_state,
+      MessageType::grab_state, MessageType::event_ring,
   };
   static_assert(std::size(kTypes) == std::variant_size_v<Message>);
   return kTypes[message.index()];
@@ -5166,9 +5203,30 @@ std::string type_name(std::uint16_t type) {
     case MessageType::player_name: return "PLAYER_NAME";
     case MessageType::story_end: return "STORY_END";
     case MessageType::whisper: return "WHISPER";
+    case MessageType::event_ring: return "EVENT_RING";
     case MessageType::pickup_share: return "PICKUP_SHARE";
   }
   return "type " + std::to_string(type);
+}
+
+std::optional<RingLane> ring_lane_of(MessageType type) {
+  switch (type) {
+    case MessageType::link_sound:
+    case MessageType::link_effect:
+    case MessageType::emote:
+      return RingLane::sounds;
+    case MessageType::world_break:
+    case MessageType::world_place:
+    case MessageType::world_hit:
+    case MessageType::sign_cut:
+    case MessageType::grass_cut:
+    case MessageType::door_play:
+    case MessageType::dungeon_event:
+    case MessageType::switch_state:
+      return RingLane::world;
+    default:
+      return std::nullopt;
+  }
 }
 
 std::uint8_t channel_of(MessageType type) {
@@ -5251,6 +5309,7 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::player_life:
     case MessageType::chat:
     case MessageType::whisper:
+    case MessageType::event_ring:
     case MessageType::pickup_share:
     case MessageType::join_partner:
     case MessageType::player_equip:
@@ -5415,6 +5474,7 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::player_life:
     case MessageType::chat:
     case MessageType::whisper:
+    case MessageType::event_ring:
     case MessageType::hv_setup:
     case MessageType::pickup_share:
     case MessageType::player_sample:
@@ -5549,7 +5609,7 @@ auto* player_field(M& message) {
                       std::is_same_v<T, FormMoves> || std::is_same_v<T, KillCredit> || std::is_same_v<T, GrabState> ||
                       std::is_same_v<T, HorseHit> || std::is_same_v<T, PossessAsk> ||
                       std::is_same_v<T, PossessState> || std::is_same_v<T, PlayerName> ||
-                      std::is_same_v<T, Whisper> ||
+                      std::is_same_v<T, Whisper> || std::is_same_v<T, EventRing> ||
                       std::is_same_v<T, FlagDigest> || std::is_same_v<T, FlagDigestAsk> ||
                       std::is_same_v<T, PickupShare>) {
           field = &m.player_number;
@@ -5650,6 +5710,7 @@ Error decode(std::span<const std::uint8_t> bytes, Message& out) {
     case MessageType::player_status: return decode_as<PlayerStatus>(body, out);
     case MessageType::chat: return decode_as<Chat>(body, out);
     case MessageType::whisper: return decode_as<Whisper>(body, out);
+    case MessageType::event_ring: return decode_as<EventRing>(body, out);
     case MessageType::pickup_share: return decode_as<PickupShare>(body, out);
     case MessageType::player_sample: return decode_as<PlayerSample>(body, out);
     case MessageType::test_payload: return decode_as<TestPayload>(body, out);

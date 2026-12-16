@@ -678,6 +678,10 @@ public:
         } else {
             config.seeds = [] { return CoopModShare::HelloSeeds(); };
         }
+        // build-sync-net-lanes-0144 P1: the send cap (coop/net/lanes.hpp), KB/s; 0 none.
+        config.send_cap_bytes_per_second = coop::net::send_cap_from_kbs(std::getenv("LICHII_COOP_NET_SEND_KBS"));
+        LOG_INFO(Core, "coop: net send cap {} KB/s (LICHII_COOP_NET_SEND_KBS; 0: none)",
+                 config.send_cap_bytes_per_second / 1000);
         CoopGoldMode::OnConnection();  // row 63: an earlier session's mode ends here; Shared until told
         client_ = std::make_unique<coop::net::Client>(std::move(config));
         if (!client_->start()) {
@@ -3976,6 +3980,10 @@ private:
             }
         });
         LOG_INFO(Core, "coop: net: {}", coop::net::traffic_line(net.traffic, extras));
+        // build-sync-net-lanes-0144 P1: one line per lane (KB/s each way, skipped over the send cap, lost).
+        for (const std::string& line : coop::net::lane_lines(net.traffic.lanes, ms)) {
+            LOG_INFO(Core, "coop: net lane {}", line);
+        }
     }
 
     // What the session handled, for the log and the panel. Network thread,

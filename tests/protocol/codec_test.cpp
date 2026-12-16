@@ -4917,3 +4917,41 @@ TEST_CASE("object samples carry a root's orders to each of its parts, component 
   raw[differ[0]] = 0;
   CHECK(decode_bytes(raw) == Error::bad_value);
 }
+
+TEST_CASE("an event ring has its number, channel, layout and refusals (build-sync-net-lanes-0144 P1)") {
+  CHECK(static_cast<int>(MessageType::event_ring) == 660);
+  CHECK(type_name(660) == "EVENT_RING");
+  CHECK(channel_of(MessageType::event_ring) == kChannelSession);
+  CHECK(allowed_on_channel(MessageType::event_ring, kChannelSession));
+  CHECK_FALSE(allowed_on_channel(MessageType::event_ring, kChannelPlayerSamples));
+  CHECK(may_send(Sender::client, MessageType::event_ring));
+  CHECK(may_send(Sender::server, MessageType::event_ring));
+  Message n = EventRing{0, {{0, 5}, {1, 0x01020304u}}};
+  Bytes bytes;
+  REQUIRE(encode(n, bytes) == Error::none);
+  // u16 type, u16 length, u8 player, u8 count, then (u8 lane, u32 sent) each.
+  CHECK(bytes == Bytes{0x94, 0x02, 12, 0, 0, 2, 0, 5, 0, 0, 0, 1, 0x04, 0x03, 0x02, 0x01});
+  Message back;
+  REQUIRE(decode(bytes, back) == Error::none);
+  CHECK(back == n);
+  CHECK(check_received(n, Sender::client, kChannelSession) == Error::none);
+  CHECK(check_received(EventRing{2, {{0, 1}}}, Sender::client, kChannelSession) == Error::wrong_sender);
+  CHECK(sender_of(EventRing{3, {{0, 1}}}) == std::uint8_t{3});
+  // Refused: no lane, a lane twice, a lane past kMaxRingEntries, more than kMaxRingEntries entries.
+  for (const EventRing& bad : {EventRing{0, {}}, EventRing{0, {{1, 1}, {1, 2}}}, EventRing{0, {{8, 1}}}}) {
+    Bytes out;
+    CHECK(encode(Message{bad}, out) == Error::bad_value);
+  }
+  EventRing many;
+  for (std::uint8_t i = 0; i < 9; ++i) many.lanes.push_back({static_cast<std::uint8_t>(i % 8), 0});
+  Bytes out;
+  CHECK(encode(Message{many}, out) == Error::bad_value);
+  // The ring lanes: what everyone in the sender's scene gets; a stream or a one-owner hit has none.
+  CHECK(ring_lane_of(MessageType::link_sound) == RingLane::sounds);
+  CHECK(ring_lane_of(MessageType::emote) == RingLane::sounds);
+  CHECK(ring_lane_of(MessageType::world_break) == RingLane::world);
+  CHECK(ring_lane_of(MessageType::door_play) == RingLane::world);
+  CHECK_FALSE(ring_lane_of(MessageType::damage));
+  CHECK_FALSE(ring_lane_of(MessageType::player_pose));
+  CHECK_FALSE(ring_lane_of(MessageType::event_ring));
+}
