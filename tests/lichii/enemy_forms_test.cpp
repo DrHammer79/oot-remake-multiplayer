@@ -4567,3 +4567,84 @@ TEST_CASE("form player lock-on 0144: LockOrHold, the hold's place with ZL and no
     CHECK_FALSE(a.at);
     CHECK_FALSE(a.by_hold);
 }
+
+// design-form-move-p1b-0144 (P1b "turn first", N10): no Turn (22) ask of ours; the owner8 heading is the turn from rest.
+namespace {
+// Stick 1.0 straight behind a still body, 12 frames, the facing fed from the head; the asks and heads, per frame.
+struct P1bFrame {
+    std::optional<Move> ask;
+    CoopFormDrive::Out drive;
+    float facing = 0.0f;
+};
+std::vector<P1bFrame> P1bRun(const Kind& k) {
+    constexpr float kBehind = 3.14159265f;
+    Driver d(k);
+    std::vector<P1bFrame> out;
+    float facing = 0.0f;
+    std::int32_t now = verb::kWait;
+    for (std::uint64_t f = 1; f <= 12; ++f) {
+        Pad p = LinkPad(1.0f, kBehind);
+        p.body_facing_yaw = facing;
+        P1bFrame fr;
+        fr.facing = facing;
+        fr.ask = d.Step(p, f, Slot{now, false});
+        fr.drive = d.Drive();
+        if (fr.ask) {
+            d.Answer(true, f);
+            now = fr.ask->verb;
+        }
+        if (fr.drive.want == CoopFormDrive::Want::head) {
+            facing = std::atan2(fr.drive.dir[0], fr.drive.dir[2]);
+        }
+        out.push_back(fr);
+    }
+    return out;
+}
+}  // namespace
+
+TEST_CASE("form move P1b: every walking kind from rest with the stick behind: never Turn (22), a place within turn_deg of the facing") {
+    int walkers = 0;
+    for (const Kind& k : kKinds) {
+        if (k.hop || k.head_off) {
+            continue;
+        }
+        CAPTURE(k.actor);
+        ++walkers;
+        const float cap = k.turn_deg > 0.0f ? k.turn_deg : CoopFormDrive::kTurnDegPerFrame;
+        int asks = 0;
+        for (const P1bFrame& fr : P1bRun(k)) {
+            REQUIRE(fr.drive.want == CoopFormDrive::Want::head);
+            CHECK(CoopFormDrive::AngleDeg(std::atan2(fr.drive.dir[0], fr.drive.dir[2]), fr.facing) <= cap + 1e-3f);
+            if (!fr.ask) {
+                continue;
+            }
+            ++asks;
+            CHECK(fr.ask->verb != verb::kTurn);
+            CHECK((fr.ask->verb == k.walk || fr.ask->verb == k.run));
+            REQUIRE(fr.ask->place);
+            const auto& pl = *fr.ask->place;  // (the body is at the origin)
+            CHECK(std::hypot(pl[0], pl[2]) == doctest::Approx(Driver::kLeadM).epsilon(1e-3));
+            CHECK(CoopFormDrive::AngleDeg(std::atan2(pl[0], pl[2]), fr.facing) <= cap + 0.05f);
+        }
+        CHECK(asks > 0);
+    }
+    CHECK(walkers > 0);
+}
+
+TEST_CASE("form move P1b: hop kinds and head_off kinds are never headed, and never asked Turn (22)") {
+    int rows = 0;
+    for (const Kind& k : kKinds) {
+        if (!k.hop && !k.head_off) {
+            continue;
+        }
+        CAPTURE(k.actor);
+        ++rows;
+        for (const P1bFrame& fr : P1bRun(k)) {
+            CHECK(fr.drive.want != CoopFormDrive::Want::head);
+            if (fr.ask) {
+                CHECK(fr.ask->verb != verb::kTurn);
+            }
+        }
+    }
+    CHECK(rows >= 3);  // (two Tektites and the Big Octo)
+}
