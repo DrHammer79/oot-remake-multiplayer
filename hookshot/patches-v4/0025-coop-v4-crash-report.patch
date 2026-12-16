@@ -862,6 +862,19 @@ index 567382bbb..7efcba4e6 100644
  label = "Save my pipeline list"
  help = "Helps remove first-load stutter for everyone: saves the pipelines your play built (shader hashes and draw state, no game data) with a filled-in report as a zip in Downloads, copies the report and opens the \"Submit your pipelines\" issue. Attach the zip there and paste the report. Nothing is uploaded for you."
  verb = "Save"
+diff --git a/game/mods/menu/test/menu.test.ts b/game/mods/menu/test/menu.test.ts
+index 986ba4366..f15e856f0 100644
+--- a/game/mods/menu/test/menu.test.ts
++++ b/game/mods/menu/test/menu.test.ts
+@@ -130,6 +130,8 @@ function wantKeys(page: string): string[] {
+       continue;
+     if (e === "save" || e === "restart" || e === "quit")
+       continue;   // (the banner's power menu's)
++    if (e === "save_pipeline_list")
++      continue;   // (oot-remake-multiplayer's patch-v4 0025: never shown in a co-op build, game/mods/developer's hideWhen)
+     if (bind && (!isBind(e) || typeof e !== "string")) {
+       continue;
+     } else if (bind) {
 diff --git a/gpu/vk/perf_report.cpp b/gpu/vk/perf_report.cpp
 index fe0d99f64..57b6d3964 100644
 --- a/gpu/vk/perf_report.cpp
