@@ -1605,6 +1605,7 @@ public:
                          r.from, r.to);
             }
         }
+        CoopFrameTop::Here("map-localnet-quests");  // fix-396: the part that just ran (coop_frame_top.h)
         // Issue 106, LICHII_COOP_DEBUG_SAMPLES=1: samples sent a second (at most
         // about 60, with high refresh too) and presents a second.
         if (debug_samples_) {
@@ -1661,6 +1662,7 @@ public:
             coop::host::map_drop_log().game_reset("save load seen (" + std::to_string(report.save_load_flags) +
                                                   " flags back)");
         }
+        CoopFrameTop::Here("samples-and-save-load");  // fix-396: the part that just ran (coop_frame_top.h)
         // deku-dungeon-2 (DUNGEON_EVENT, issues 176 and 196): a gimmick event
         // our game starts goes out at once, and another player's start is
         // offered like a held flag, so the event runs in both games together
@@ -1733,9 +1735,11 @@ public:
             dungeon_kept_.Clear();  // fix-event-start-lost-0143: no hold (co-op idle, solo): nothing of ours waits
             result_held_events_.clear();  // co-op idle or no hold: nothing of others waits (row 336 clock stops)
         }
+        CoopFrameTop::Here("dungeon-event-starts");  // fix-396: the part that just ran (coop_frame_top.h)
         if (shared_scenes_) {
             SharedScenes(view, reading, memory, report.server_now_us);
         }
+        CoopFrameTop::Here("shared-scenes");  // fix-396: the part that just ran (coop_frame_top.h)
         // Boss cutscenes (coop_boss_scenes.h): another player's boss intro or
         // death, asked of our game by name, as a story cutscene's.
         if (live_events_) {
@@ -1987,6 +1991,7 @@ public:
                                "given to it (the save decides)");
             }
         }
+        CoopFrameTop::Here("live-events-and-holds");  // fix-396: the part that just ran (coop_frame_top.h)
         // Issue 167: the host's save for the guests (coop_save.h): a guest asks
         // once, the host sends its newest save a part a frame, and again to
         // everyone after its own save load.
@@ -1994,6 +1999,7 @@ public:
             CoopSave::OnFrame(c, report.host_reset, report.hosting && report.save_load_kept);
             return 0;
         });
+        CoopFrameTop::Here("save-send");  // fix-396: the part that just ran (coop_frame_top.h)
         if (auto line = CoopSave::TakeNotice(); !line.empty()) {
             LOG_INFO(Core, "coop: notice: {}", line);
             chat_.Add(std::move(line), true);
@@ -2113,6 +2119,7 @@ public:
             }
             CoopObjects::TakenForOthers(keys);
         }
+        CoopFrameTop::Here("notices-and-taken");  // fix-396: the part that just ran (coop_frame_top.h)
         // Issue 148: a boss door left shut in this save by an older build (a "shut in" flag that was
         // shared then) is opened once per scene load while Link is in no boss room.
         if (game_store) {
@@ -2246,6 +2253,7 @@ public:
             }
             CoopObjects::OwnCountDrops(drops);
         }
+        CoopFrameTop::Here("boss-flags-and-drops");  // fix-396: the part that just ran (coop_frame_top.h)
         if (game_store) {  // a lock opened twice: our second key back (docs/dungeon.md)
             for (const std::uint32_t key : CoopObjects::TakeKeyRefunds()) {
                 const auto now = game_store->read(coop::protocol::FlagKey{key, 0});
@@ -2335,7 +2343,7 @@ public:
                 if (!out.chat.empty()) chat_.Add(std::move(out.chat), true);
             }
         }
-        CoopFrameTop::Here("in-play-and-hud-checks");  // fix-283: the part that just ran (coop_frame_top.h)
+        CoopFrameTop::Here("keys-life-and-heart-check");  // fix-283: the part that just ran (coop_frame_top.h)
         // Issue 144: changes from the others to actors near our Link wait while
         // our Link is in an event (a talk, a cutscene).
         // G1: any event in our game lets the actors it binds here act for it; only our Link's own
