@@ -12960,3 +12960,73 @@ TEST_CASE("heroes villains setup: Phase 2's place goes out in HV_SETUP at the St
   REQUIRE(messages_to<HvSetup>(h, 2).size() == 1);
   CHECK(messages_to<HvSetup>(h, 2)[0].scene.empty());
 }
+
+TEST_CASE("a Link's sounds and effects and its Navi go to the others in its place only (build-sync-net-lanes-0144 P1)") {
+  ObjectHarness h;
+  h.receive(1, sample_in("Graveyard_Adult"), kChannelPlayerSamples);
+  h.receive(2, sample_in("Graveyard_Child"), kChannelPlayerSamples);  // the same place, seven years before
+  h.receive(3, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);
+  h.clear();
+  h.receive(1, LinkSound{0, "Link_Swing"}, kChannelSession);
+  h.receive(1, NaviSample{0, kNaviShown, {0.5f, 1.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 1.0f}}, kChannelPlayerSamples);
+  REQUIRE(messages_to<LinkSound>(h, 2).size() == 1);
+  CHECK(messages_to<LinkSound>(h, 2).front().player_number == 1);
+  CHECK(messages_to<NaviSample>(h, 2).size() == 1);
+  CHECK(messages_to<LinkSound>(h, 3).empty());
+  CHECK(messages_to<NaviSample>(h, 3).empty());
+  CHECK(h.session.stats().interest_skipped >= 2);
+  // A chat line or an emote is still everyone's.
+  h.receive(1, Emote{0, 1}, kChannelSession);
+  CHECK(messages_to<Emote>(h, 3).size() == 1);
+}
+
+TEST_CASE("a player's newest Navi state is given to a player who comes into its place (build-sync-net-lanes-0144 P1)") {
+  ObjectHarness h;
+  h.receive(1, sample_in("KokiriForest"), kChannelPlayerSamples);
+  h.receive(3, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);
+  NaviState s;
+  s.type = kNaviAttentionEnemy;
+  s.flags = kNaviLockingOn;
+  h.receive(1, s, kChannelPlayerSamples);
+  CHECK(messages_to<NaviState>(h, 3).empty());  // another place
+  h.clear();
+  h.receive(3, sample_in("KokiriForest"), kChannelPlayerSamples);
+  const auto got = messages_to<NaviState>(h, 3);
+  REQUIRE(got.size() == 1);
+  CHECK(got.front().player_number == 1);
+  CHECK(got.front().type == kNaviAttentionEnemy);
+  CHECK(got.front().flags == kNaviLockingOn);
+  CHECK(h.session.stats().navi_replayed == 1);
+  // Its own place again: nothing new (it came in no other place).
+  h.clear();
+  h.receive(3, sample_in("KokiriForest"), kChannelPlayerSamples);
+  CHECK(messages_to<NaviState>(h, 3).empty());
+}
+
+TEST_CASE("an event ring goes to the sender's scene less the server's own drops (build-sync-net-lanes-0144 P1)") {
+  ObjectHarness h;
+  h.receive(1, sample_in("KokiriForest"), kChannelPlayerSamples);
+  h.receive(2, sample_in("KokiriForest"), kChannelPlayerSamples);
+  h.receive(3, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);
+  GrassCut g;
+  g.scene = "KokiriForest";
+  g.position = {1.0f, 2.0f, 3.0f};
+  g.radius = 1.0f;
+  h.receive(1, g, kChannelSession);
+  h.receive(1, g, kChannelSession);  // the same cut again: kept back on purpose
+  DoorPlay d;
+  d.placement = 1;
+  d.command = 2;
+  h.receive(1, d, kChannelSession);
+  CHECK(messages_to<GrassCut>(h, 2).size() == 1);
+  h.clear();
+  h.receive(1, EventRing{0, {{0, 4}, {1, 3}}}, kChannelSession);
+  const auto got = messages_to<EventRing>(h, 2);
+  REQUIRE(got.size() == 1);
+  CHECK(got.front().player_number == 1);
+  REQUIRE(got.front().lanes.size() == 2);
+  CHECK(got.front().lanes[0] == RingCount{0, 4});
+  CHECK(got.front().lanes[1] == RingCount{1, 2});  // 3 sent, 1 never meant to arrive
+  CHECK(messages_to<EventRing>(h, 3).empty());
+  CHECK(messages_to<EventRing>(h, 1).empty());
+}
