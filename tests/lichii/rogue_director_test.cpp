@@ -396,8 +396,9 @@ TEST_CASE("rogue field F2: far-apart players: each game's caps are its own, one 
     near.Start(1, kSeed, 2);
     far.Start(1, kSeed, 2);
     const Counts full{kAwakeCap, 3, 20};   // (its walk is full; its own and the session's are not)
-    CHECK(near.Tick(0, 5, 2, full, CapsFor(true), RA::ShareOf(roster, 1)).empty());
-    CHECK(far.Tick(0, 5, 2, Counts{0, 0, 20}, CapsFor(true), RA::ShareOf(roster, 2)).size() ==
+    // (wave 4: wave 5 opens with a champion (P2), which leaves rank 2's share of it under a pulse)
+    CHECK(near.Tick(0, 4, 2, full, CapsFor(true), RA::ShareOf(roster, 1)).empty());
+    CHECK(far.Tick(0, 4, 2, Counts{0, 0, 20}, CapsFor(true), RA::ShareOf(roster, 2)).size() ==
           W::kWaveRules.per_pulse);
 }
 

@@ -77,6 +77,7 @@
 #include "coop_rogue_effects_game.h"  // Trial of Courage: DevOn (LICHII_COOP_ROGUE_DEV)
 #include "coop_rogue_spawn.h"         // Trial of Courage P0: the dev command's made enemies
 #include "coop_rogue_director.h"      // Trial of Courage P1: the run's waves (design-rogue-hordes phase 1)
+#include "coop_rogue_elite.h"         // Trial of Courage P2: an elite's percents
 #include "coop_rogue_arena.h"         // Trial of Courage field arena F1: the circle's edge rule, rolls as run enemies
 #include "coop_time.h"                // field arena F2: the night swap reads the game's clock (ClockSeconds)
 #include "coop_teleport.h"            // Grounded: where our Link stood on the floor (the rogue's learned points)
@@ -8016,8 +8017,9 @@ private:
             if (!wave) {
                 continue;
             }
-            const u64 pct = CoopDifficulty::RoguePercents(static_cast<std::uint16_t>(CoopRogueWaves::LifePct(*wave)),
-                                                          static_cast<std::uint16_t>(CoopRogueWaves::DamagePct(*wave)));
+            // P2: an elite's percents are its wave's x 3 life, x 1.5 damage (coop_rogue_elite.h).
+            const auto percents = CoopRogueElite::PercentsOf(*wave, rogue_run_.EliteOf(tag));
+            const u64 pct = CoopDifficulty::RoguePercents(percents.life, percents.damage);
             kinds.Mark(address, CoopDifficulty::Kind::rogue_enemy, pct);
             if (const auto component = life_of(address)) {
                 kinds.Mark(*component, CoopDifficulty::Kind::rogue_enemy_life, pct);
