@@ -717,9 +717,9 @@ std::string PropText(std::uint32_t bits) {
 }
 
 std::string PropsLine(std::string_view name, std::string_view body, const PropSnapshot& theirs,
-                      const std::optional<PropSnapshot>& ours) {
+                      const std::optional<PropSnapshot>& ours, bool in_list) {
     std::string line = "link effect props: '" + std::string(name) + "' of " + std::string(body) +
-                       " (in its list at once): ";
+                       (in_list ? " (in its list at once): " : " (never in its list): ");
     if (theirs.values.empty()) return line + "its user's properties not readable (fix-puppet-link-effects-0144)";
     std::size_t listed = 0, differ = 0;
     std::string items;
@@ -1219,7 +1219,7 @@ std::optional<CoopPuppet::Call> Next(Player& player, Budget& budget, CoopPuppet:
                          in ? "in its user's list at once (the emit made its event)"
                             : "never in its user's list (the emit made no event)",
                          " (read " + std::to_string(now_ms >= at ? now_ms - at : 0) + " ms after the start)");
-            if (!in) continue;
+            // review-0144-t: the props line for either outcome (a property-chosen asset may make no event at all).
             if (PropKey(name) && player.reported.size() < kReportedMax &&
                 player.reported.insert("props|" + name).second) {
                 std::uint64_t holder = 0, xlink = 0;
@@ -1228,9 +1228,10 @@ std::optional<CoopPuppet::Call> Next(Player& player, Budget& budget, CoopPuppet:
                     const auto snap = ReadProps(
                         [&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); }, xlink,
                         user);
-                    say(PropsLine(name, player.who.empty() ? who : player.who, snap, OurProps(name)));
+                    say(PropsLine(name, player.who.empty() ? who : player.who, snap, OurProps(name), in));
                 }
             }
+            if (!in) continue;
             if (std::any_of(held.begin(), held.end(), [&name](const Cast& c) { return c.name == name; }) &&
                 player.verify_held_ms.size() < kReportedMax) {
                 player.verify_held_ms[name] = at;

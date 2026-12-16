@@ -436,8 +436,10 @@ PropSnapshot ReadProps(const std::function<bool(std::uint64_t, void*, std::size_
 std::string PropText(std::uint32_t bits);
 // The line for a key in a body's list at once: its values next to ours at our last emit of the key (the ones that
 // differ), or all of them when we never emitted it.
+// review-0144-t: also for a start never listed (an asset that chose no child by its properties makes no event), so
+// "in_list" says which of the two first reads it was.
 std::string PropsLine(std::string_view name, std::string_view body, const PropSnapshot& theirs,
-                      const std::optional<PropSnapshot>& ours);
+                      const std::optional<PropSnapshot>& ours, bool in_list = true);
 // Our Link's values at our last emit of a PropKey (the emit wrap keeps them; any thread).
 void NoteOurProps(std::string_view name, PropSnapshot snap);
 std::optional<PropSnapshot> OurProps(std::string_view name);
