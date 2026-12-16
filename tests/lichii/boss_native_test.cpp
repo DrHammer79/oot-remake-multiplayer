@@ -7276,6 +7276,7 @@ TEST_CASE("design-boss-owner-model-0144 P1c: a boss of ours idle 20 s in one pla
         b.animation = "Wait";
         b.life = life;
         b.position = coop::protocol::Vec3{x, 2.0f, 0.0f};
+        b.own_attack = false;  // verb 103, attributes 0x0 (bubba000 12-15 host log)
         return b;
     };
     const auto hold = [&](Table& t, std::uint64_t steps, float x, std::int32_t life = 30) {
@@ -7318,4 +7319,45 @@ TEST_CASE("design-boss-owner-model-0144 P1c: a boss of ours idle 20 s in one pla
     off.SetTakeoverWatch(false);
     CHECK_FALSE(hold(off, Table::kIdleStillSteps * 2, 0.0f));
     CHECK(off.Totals().idle_stuck == 0);
+}
+
+TEST_CASE("design-boss-owner-model-0144 P1c: the idle watch never re-chooses a wait on the players (review-0144-bq)") {
+    // Barinade spinning while her jellyfish fight (any boss's no-attack phase: Phantom Ganon in his paintings,
+    // Volvagia burrowed, Dead Hand under the ground): one animation, one place, no hit, no Attack attribute.
+    CHECK(IdleWaitJudged("Enemy_DungeonBoss_Ganondorf"));
+    CHECK_FALSE(IdleWaitJudged("Enemy_DungeonBoss_Barinade"));
+    CHECK_FALSE(IdleWaitJudged("Enemy_DungeonBoss_PhantomGanon"));
+    FakeGuest g;
+    const std::int32_t brain = 4;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    const auto bari = [](std::optional<bool> own_attack) {
+        Boss b{kActor, kBsa, Role::owner, "Enemy_DungeonBoss_Barinade", 1};
+        b.animation = "Spin";
+        b.life = 24;
+        b.position = coop::protocol::Vec3{0.0f, 1.0f, 0.0f};
+        b.own_attack = own_attack;
+        return b;
+    };
+    const auto hold = [&](Table& t, std::uint64_t steps, std::optional<bool> own_attack) {
+        for (std::uint64_t i = 0; i < steps; ++i) {
+            t.Publish({bari(own_attack)});
+            if (auto c = t.Step(g, false, 0, kMain)) {
+                return std::optional<CoopPuppet::Call>(c);
+            }
+        }
+        return std::optional<CoopPuppet::Call>();
+    };
+    {
+        Table t;  // a wait (no Attack attribute) or nothing read: never judged
+        t.SetOn(true, true);
+        CHECK_FALSE(hold(t, Table::kIdleStillSteps * 2, false));
+        CHECK_FALSE(hold(t, Table::kIdleStillSteps * 2, std::nullopt));
+        CHECK(t.Totals().idle_stuck == 0);
+    }
+    {
+        Table t;  // a fight move held as long: judged, as Ganondorf's wait
+        t.SetOn(true, true);
+        REQUIRE(hold(t, Table::kIdleStillSteps + 2, true));
+        CHECK(t.Totals().idle_stuck == 1);
+    }
 }
