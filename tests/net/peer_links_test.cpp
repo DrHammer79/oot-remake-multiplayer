@@ -265,59 +265,96 @@ TEST_CASE("peer links: no lateness check without the server clock or samples by 
 }
 
 TEST_CASE("peer links: pose upload over the cap -> far poses on every link, then poses by the server, once each") {
+  Side a(/*pose_cap*/ 300), b, c;   // A (2) linked to B (3) and C (4)
+  a.links.offer(offer_of(3, 0xB0B), 2);
+  b.links.offer(offer_of(2, 0xA11), 3);
+  PeerOffer ac = offer_of(4, 0xC0C, 8), ca = offer_of(2, 0xA11, 8);
+  ac.link = ca.link = 10;
+  a.links.offer(ac, 2);
+  c.links.offer(ca, 4);
+  // Both of A's links are up (8 of B's and of C's samples came over them).
+  for (std::uint32_t i = 1; i <= 8; ++i) {
+    for (Side* s : {&b, &c}) {
+      s->links.send(Message{sample(i)});
+      for (const Frame& f : s->take(static_cast<std::uint8_t>(LinkFrame::data))) REQUIRE(a.links.receive(f, 1000));
+    }
+  }
+  REQUIRE(a.links.up(3));
+  REQUIRE(a.links.up(4));
+  a.frames.clear();
+  a.told.clear();
+  const PlayerPose pose = a_pose();
+  std::uint64_t now = 1'000;
+  std::uint32_t seq = 9;
+  const auto second = [&](int poses) {   // 50 poses in one second; B's and C's samples keep A's links up
+    std::size_t sent = 0;
+    for (int i = 0; i < poses; ++i) {
+      a.links.send(Message{pose});
+      sent += a.take(static_cast<std::uint8_t>(LinkFrame::data)).size();
+      now += 1'000'000 / static_cast<std::uint64_t>(poses);
+      for (Side* s : {&b, &c}) {
+        s->links.send(Message{sample(seq)});
+        for (const Frame& f : s->take(static_cast<std::uint8_t>(LinkFrame::data))) REQUIRE(a.links.receive(f, now));
+      }
+      ++seq;
+      a.links.tick(now);
+    }
+    return sent;
+  };
+  a.links.tick(now);   // (the window opens)
+  CHECK(second(50) == 100);   // near (no position known): every one, on both links
+  CHECK(a.links.pose_step() == 1);
+  CHECK(a.logged("Steam links pose upload "));
+  CHECK(a.logged("KB/s cap: every link gets far poses only"));
+  CHECK(a.told.empty());
+  CHECK(second(50) == 34);   // every 3rd (pose counts 50-99) on each link, still over the cap
+  CHECK(a.links.pose_step() == 2);
+  CHECK(a.logged("poses go through the server again"));
+  REQUIRE(a.told.size() == 2);
+  CHECK(a.told[0].up);
+  CHECK(a.told[0].poses_by_server);
+  CHECK(a.told[1].poses_by_server);
+  CHECK(second(50) == 0);
+  // Samples and Navi stay on the link.
+  a.links.send(Message{sample(1)});
+  a.links.send(Message{NaviSample{}});
+  CHECK(a.take(static_cast<std::uint8_t>(LinkFrame::data)).size() == 4);   // (on both links)
+  const auto lines = std::count_if(a.logs.begin(), a.logs.end(),
+                                   [](const std::string& l) { return l.find("pose upload") != std::string::npos; });
+  CHECK(lines == 2);
+  // A quiet second says down with poses still by the server; every link closed: judged afresh.
+  a.links.tick(now + 2'000'000);
+  REQUIRE(a.told.size() == 4);
+  CHECK_FALSE(a.told[2].up);
+  CHECK(a.told[2].poses_by_server);
+  a.links.clear();
+  CHECK(a.links.pose_step() == 0);
+}
+
+TEST_CASE("peer links: one link is never cut by the pose cap (it is one more pose stream at most)") {
   Side a(/*pose_cap*/ 300), b;
   a.links.offer(offer_of(3, 0xB0B), 2);
   b.links.offer(offer_of(2, 0xA11), 3);
-  // A's link is up (8 of B's samples came over it).
   for (std::uint32_t i = 1; i <= 8; ++i) {
     b.links.send(Message{sample(i)});
     for (const Frame& f : b.take(static_cast<std::uint8_t>(LinkFrame::data))) REQUIRE(a.links.receive(f, 1000));
   }
   REQUIRE(a.links.up(3));
   a.frames.clear();
-  a.told.clear();
   const PlayerPose pose = a_pose();
   std::uint64_t now = 1'000;
-  std::uint32_t seq = 9;
-  const auto second = [&](int poses) {   // 50 poses in one second; B's samples keep A's link up
-    std::size_t sent = 0;
-    for (int i = 0; i < poses; ++i) {
-      a.links.send(Message{pose});
-      sent += a.take(static_cast<std::uint8_t>(LinkFrame::data)).size();
-      now += 1'000'000 / static_cast<std::uint64_t>(poses);
-      b.links.send(Message{sample(seq++)});
-      for (const Frame& f : b.take(static_cast<std::uint8_t>(LinkFrame::data))) REQUIRE(a.links.receive(f, now));
-      a.links.tick(now);
-    }
-    return sent;
-  };
-  a.links.tick(now);   // (the window opens)
-  CHECK(second(50) == 50);   // near (no position known): every one
-  CHECK(a.links.pose_step() == 1);
-  CHECK(a.logged("Steam links pose upload "));
-  CHECK(a.logged("KB/s cap: every link gets far poses only"));
-  CHECK(a.told.empty());
-  CHECK(second(50) == 17);   // every 3rd (pose counts 50-99), still over the cap
-  CHECK(a.links.pose_step() == 2);
-  CHECK(a.logged("poses go through the server again"));
-  REQUIRE(a.told.size() == 1);
-  CHECK(a.told[0].up);
-  CHECK(a.told[0].poses_by_server);
-  CHECK(second(50) == 0);
-  // Samples and Navi stay on the link.
-  a.links.send(Message{sample(1)});
-  a.links.send(Message{NaviSample{}});
-  CHECK(a.take(static_cast<std::uint8_t>(LinkFrame::data)).size() == 2);
-  const auto lines = std::count_if(a.logs.begin(), a.logs.end(),
-                                   [](const std::string& l) { return l.find("pose upload") != std::string::npos; });
-  CHECK(lines == 2);
-  // A quiet second says down with poses still by the server; every link closed: judged afresh.
-  a.links.tick(now + 2'000'000);
-  REQUIRE(a.told.size() == 2);
-  CHECK_FALSE(a.told[1].up);
-  CHECK(a.told[1].poses_by_server);
-  a.links.clear();
+  std::size_t sent = 0;
+  for (int i = 0; i < 150; ++i) {   // 3 s of 50 poses a second, far over a 300 B/s cap
+    a.links.send(Message{pose});
+    sent += a.take(static_cast<std::uint8_t>(LinkFrame::data)).size();
+    now += 20'000;
+    b.links.send(Message{sample(9 + static_cast<std::uint32_t>(i))});
+    for (const Frame& f : b.take(static_cast<std::uint8_t>(LinkFrame::data))) REQUIRE(a.links.receive(f, now));
+    a.links.tick(now);
+  }
+  CHECK(sent == 150);
   CHECK(a.links.pose_step() == 0);
+  CHECK_FALSE(a.logged("pose upload"));
 }
 
 TEST_CASE("peer links: PEER_LINK flags byte round-trips, the 4-byte form reads as no flags") {
