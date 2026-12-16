@@ -11573,6 +11573,31 @@ TEST_CASE("kill credit 2b: no credit in the hall (Boss Rush), for anyone") {
     CHECK(GateFor(0x100, "WolfosStage").why == CoopKillGate::Why::hall);
 }
 
+TEST_CASE("design-rogue-bosses B0: no KILL_CREDIT in a Trial run (a run's mini-boss, a plain enemy), for anyone") {
+    const std::string boss = "Enemy_MiddleBoss_FlareDancer";
+    Sync sync;
+    sync.credit_kills = true;
+    std::vector<std::string> self_credits;
+    sync.credit_self = [&](const std::string& enemy) { self_credits.push_back(enemy); };
+    sync.SetRogueRun(true, 3);
+    Tick(sync, 0, {Enemy(0x100, 0x11, 3, 0.0f, boss), Enemy(0x200, 0x12, 3, 5.0f, "Enemy_Wolfos")});
+    const proto::ObjectId id = *sync.IdOf(0x100);
+    const proto::ObjectId wolfos = *sync.IdOf(0x200);
+    Own(sync, id, 1);
+    Own(sync, wolfos, 1);
+    sync.Receive(Where(2, kScene, 5 * kMs));
+    sync.Receive(Hit(id, 2, 5));
+    sync.Receive(Hit(wolfos, 2, 5));
+    CHECK(All<proto::KillCredit>(Tick(sync, 10 * kMs, {Enemy(0x100, 0x11, 3, 0.0f, boss),
+                                                        Enemy(0x200, 0x12, 3, 5.0f, "Enemy_Wolfos")}))
+              .empty());
+    Tick(sync, 20 * kMs, {Enemy(0x100, 0x11, 0, 0.0f, boss)});
+    CHECK(All<proto::KillCredit>(Tick(sync, 30 * kMs, {})).empty());
+    CHECK(All<proto::KillCredit>(Tick(sync, 40 * kMs, {})).empty());  // (the kept-dead boss's death point too)
+    CHECK(self_credits.empty());
+    CHECK_FALSE(CoopKillGate::TheTable().Look(0x200).credited);
+}
+
 TEST_CASE("kill credit 2b: a kept-dead boss killed by P: one credit per player in the scene, P once, us by ourselves") {
     const std::string boss = "Enemy_MiddleBoss_IronKnuckle_Nabooru";
     Sync sync;
