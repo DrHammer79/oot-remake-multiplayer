@@ -4795,8 +4795,69 @@ def _main_build(a, romfs, hud_reader=None):
             longpath.drop_long(mod_dir)
 
 
+def _hud_beside(game, mod_dir, store_root, game_key, lang):
+    """The hud part in a process of its own, beside build() (design-pack-parts-0144 phase 5: it reads the game through
+    its own reader and writes only its own folder; no size-table entry, no row). game: the .nup or the romfs folder.
+    -> its log lines (said by the make's process once both are done)."""
+    lines = []
+
+    def say(*args):
+        lines.append(" ".join(str(x) for x in args))
+
+    store = parts.Store(store_root, log=say) if store_root else None
+    clock = StageClock(say)
+    clock.start("hud")
+
+    def run(reader):
+        parts.run("hud", lambda out, s: {} if _build_hud(reader, out, lang, s) else None, mod_dir, store=store,
+                  game=game_key, flags={"lang": lang}, log=say)
+
+    if os.path.isfile(game) and nup.is_nup(game):
+        with nup.Nup(game) as n:
+            run(hud.NupReader(n))
+    else:
+        run(hud.DirReader(game))
+    clock.end()
+    return lines
+
+
+def _start_hud_beside(a, mod_dir):
+    """A future of _hud_beside in one more process, or None (PUPPET_PACK_JOBS=1, or no process could be started: the
+    hud is then made after the rest, as before)."""
+    want = os.environ.get("PUPPET_PACK_JOBS", "").strip()
+    if want.isdigit() and int(want) <= 1:
+        return None
+    try:
+        from concurrent.futures import ProcessPoolExecutor
+        pool = ProcessPoolExecutor(max_workers=1)
+        job = pool.submit(_hud_beside, a.romfs, mod_dir, a.parts_store, a.game_key, a.hud_lang)
+        job.pool = pool
+        return job
+    except Exception as e:   # (ImportError, OSError, a pickling error: the hud is made in this process instead)
+        print(f"hud: made after the rest ({e.__class__.__name__}: {e})")
+        return None
+
+
+def _finish_hud_beside(job, wait=True):
+    """Its lines said; True when the hud was made there. A process that failed (it died, or the make raised) says one
+    line and returns False: the caller makes the hud in this process, as before."""
+    try:
+        for line in job.result() if wait else ():
+            print(line)
+        return wait
+    except Exception as e:
+        print(f"hud: its own process failed ({e.__class__.__name__}: {e}); made here")
+        return False
+    finally:
+        job.pool.shutdown(wait=True, cancel_futures=True)
+
+
 def _main_build_run(a, romfs, hud_reader, mod_dir, heaps, skins):
     store = parts.Store(a.parts_store) if a.parts_store else None
+    want_hud = hud_reader is not None and not a.no_hud
+    # Phase 5 (design-pack-parts-0144): the hud (13% of a first make) is made in a process of its own beside the rest.
+    hud_job = _start_hud_beside(a, mod_dir) if want_hud else None
+    made = False
     try:
         tunics = [] if a.tunics.strip().lower() == "none" else [c.strip() for c in a.tunics.split(",") if c.strip()]
         build(romfs, mod_dir, heaps=heaps, sound=not a.no_sound, effects=not a.no_effects,
@@ -4814,6 +4875,7 @@ def _main_build_run(a, romfs, hud_reader, mod_dir, heaps, skins):
               enemy_forms_on=a.enemy_forms, voice_cache_dir=a.voice_cache,
               characters=None if a.no_characters else find_characters(mod_dir),
               charsel_native=charsel_native_wanted(mod_dir), parts_store=store, game_key=a.game_key)
+        made = True
     except BuildError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
@@ -4823,7 +4885,10 @@ def _main_build_run(a, romfs, hud_reader, mod_dir, heaps, skins):
     except OSError as e:  # (player row 437: a plain line, not a traceback; with what to do when the folder is too deep)
         print(f"error: {_os_error_text(e)}", file=sys.stderr)
         return 1
-    if hud_reader is not None and not a.no_hud:
+    finally:
+        if hud_job is not None and not made:   # (the make failed: the hud's process ends before the kit goes on)
+            _finish_hud_beside(hud_job, wait=False)
+    if want_hud and not (hud_job is not None and _finish_hud_beside(hud_job)):
         stages = StageClock()
         stages.start("hud")
         parts.run("hud", lambda out, say: {} if _build_hud(hud_reader, out, a.hud_lang, say) else None, mod_dir, store=store, game=a.game_key, flags={"lang": a.hud_lang})
