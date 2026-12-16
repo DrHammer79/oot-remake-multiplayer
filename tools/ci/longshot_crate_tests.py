@@ -14,6 +14,7 @@ import argparse
 import glob
 import os
 import re
+import shutil
 import sys
 
 ALWAYS = ("crash",)
@@ -72,8 +73,16 @@ def cargo_env(lb, rt, cache, work):
     under = triple.replace("-", "_")
     flags, cxx = lb.linux_link(linker, sysroot, work, under)
     env = dict(os.environ)
+    # build-compile's driver test links for real with "clang" and "ld.lld" off PATH (else it asks LONGSHOT_NO_CLANG=1):
+    # the runner has neither, so tools.lock's llvm (the packager's own linker) goes on PATH. A bundle with no ld.lld and
+    # none on the PC: that one test is told so, by its own switch, and says it was skipped.
+    llvm_bin = os.path.dirname(linker)
+    path = os.pathsep.join([bin_dir, llvm_bin, env.get("PATH", "")])
+    if shutil.which("clang", path=path) is None or shutil.which("ld.lld", path=path) is None:
+        print("longshot_crate_tests: no clang and ld.lld in %s or on PATH: LONGSHOT_NO_CLANG=1" % llvm_bin)
+        env["LONGSHOT_NO_CLANG"] = "1"
     env.update({
-        "PATH": os.pathsep.join([bin_dir, env.get("PATH", "")]),
+        "PATH": path,
         "RUSTC": os.path.join(bin_dir, "rustc"),
         "CARGO_HOME": home,
         "CARGO_TARGET_DIR": os.path.join(work, "target"),

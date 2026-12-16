@@ -121,7 +121,7 @@ bool Udp::send_to(std::uint16_t to_port, const void* data, std::size_t size) {
   a.sin_addr.s_addr = htonl(kLoopback);
   const auto sent = ::sendto(native(handle_), static_cast<const char*>(data), static_cast<int>(size), 0,
                              reinterpret_cast<sockaddr*>(&a), sizeof a);
-  return sent == static_cast<decltype(sent)>(size);
+  return sent >= 0 && static_cast<std::size_t>(sent) == size;
 }
 
 int Udp::receive(void* buf, std::size_t cap, std::uint16_t& from_port) {
