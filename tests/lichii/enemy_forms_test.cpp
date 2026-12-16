@@ -1474,8 +1474,8 @@ TEST_CASE("enemy forms kinds families P7: the mini-bosses ask their own moves, t
     CHECK(dark.special == Ask{.verb = 169});                      // Dash (asked)
     CHECK(dark.jump == Ask{.verb = 114, .root_only = true});      // JumpAttack: every jump attack on A
     CHECK(dark.evade == Ask{.verb = 10, .root_only = true});      // BackFlip
-    CHECK(dark.evade_left == Ask{.verb = 8, .root_only = true});  // SideStep
-    CHECK(dark.evade_right == Ask{.verb = 8, .root_only = true});
+    CHECK(dark.evade_left == Ask{.verb = 8, .variant = "Left", .root_only = true});  // SideStep:Left (as the Stalfos)
+    CHECK(dark.evade_right == Ask{.verb = 8, .variant = "Right", .root_only = true});
     CHECK(dark.evade_fwd == Ask{.verb = 99});                     // Rolling (asked)
     CHECK(dark.guess == kRootGuess);
     const Kind& meg = Row("CoopForm_MiddleBoss_Poe_Meg");

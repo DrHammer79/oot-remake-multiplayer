@@ -248,7 +248,7 @@ player in PvP besides taking hearts.
 | Shell Blade (`ShellBlade`) | both | Swim | BasicAttack | - | - | - | - | - | - |
 | Skullwalltula (`Skullwalltula`) | both | Turn (root only; never walks) | BasicAttack | - | - | - | - | LockOnWait | - |
 | Skulltula (`Skulltula`) | both | Turn (root only; never walks) | BasicAttack | - | - | - | - | LockOnWait | - |
-| Dark Link (`MiddleBoss_DarkLink`) | both | Walk | BasicAttack (root only) | Charge (root only) | JumpAttack (root only) | at rest or back BackFlip; left, right SideStep (root only); forward Rolling | Dash | - | - |
+| Dark Link (`MiddleBoss_DarkLink`) | both | Walk | BasicAttack (root only) | Charge (root only) | JumpAttack (root only) | at rest or back BackFlip; left, right SideStep:Left / :Right (root only); forward Rolling | Dash | - | - |
 | Meg (`MiddleBoss_Poe_Meg`) | both | Walk (root only) | BasicAttack | - | - | - | - | Provoke, Cower | - |
 | Amy (`Poe_Amy`) | both | Walk (floats) | BasicAttack | - | Transform (fades out and back) | - | - | - | - |
 | Beth (`Poe_Beth`) | both | Walk (floats) | BasicAttack | - | Transform (fades out and back) | - | - | - | - |

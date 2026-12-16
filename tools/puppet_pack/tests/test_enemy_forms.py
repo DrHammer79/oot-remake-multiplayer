@@ -675,7 +675,8 @@ class CheckFormTest(unittest.TestCase):
                           "CoopForm_Poe_Beth", "CoopForm_Poe_Joelle"])
         self.assertEqual(enemy_forms.MOVES["CoopForm_MiddleBoss_DarkLink"],
                          (("Walk", 1, False), ("BasicAttack", 112, True), ("Charge", 67, True), ("Dash", 169, False),
-                          ("JumpAttack", 114, True), ("BackFlip", 10, True), ("SideStep", 8, True), ("Rolling", 99, False)))
+                          ("JumpAttack", 114, True), ("BackFlip", 10, True), ("SideStep:Left", 8, True), ("SideStep:Right", 8, True),
+                          ("Rolling", 99, False)))
         self.assertEqual(enemy_forms.MOVES["CoopForm_MiddleBoss_Poe_Meg"],
                          (("Walk", 1, True), ("BasicAttack", 112, False), ("Provoke", 80, False), ("Cower", 89, False)))
         for sister in ("CoopForm_Poe_Amy", "CoopForm_Poe_Beth", "CoopForm_Poe_Joelle"):
