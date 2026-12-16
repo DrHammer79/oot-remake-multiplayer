@@ -49,6 +49,7 @@ struct Glue {
     std::map<std::uint8_t, std::size_t> guests_told;  // host: differences last told per guest
     std::map<std::uint8_t, int> seedless;  // a player's seed against the host's, as last told: 0 same, 1 none, 2 other files (#59)
     std::optional<proto::JoinWorld> refusal;  // seed gate: the last REFUSED wrong_world's world, until taken
+    std::optional<ModsRefusal> mods_refusal;  // mods gate: the host's list at a REFUSED mods_differ, until taken
     std::vector<std::string> lines;
     void Line(std::string text) {
         if (lines.size() < 32) {
@@ -243,6 +244,12 @@ std::optional<proto::JoinWorld> TakeRefusal() {
     return std::exchange(g.refusal, std::nullopt);
 }
 
+std::optional<ModsRefusal> TakeModsRefusal() {
+    Glue& g = TheGlue();
+    std::lock_guard lock(g.mutex);
+    return std::exchange(g.mods_refusal, std::nullopt);
+}
+
 void SetProvider(Provider provider) {
     Glue& g = TheGlue();
     std::lock_guard lock(g.mutex);
@@ -314,6 +321,12 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         return;
     case EventKind::refused:
         if (event.world) g.refusal = event.world;  // seed gate: the menu offers to play the host's seed
+        if (event.refuse_reason == proto::RefuseReason::mods_differ) {   // (mods gate: matched at the title)
+            if (const auto host = g.lists.find(g.host_number); host != g.lists.end()) {
+                const auto name = g.names.find(g.host_number);
+                g.mods_refusal = ModsRefusal{host->second, name != g.names.end() ? name->second : std::string()};
+            }
+        }
         return;
     case EventKind::player_left:
         g.lists.erase(event.player);
@@ -536,6 +549,10 @@ View Now() {
     v.hosting = g.hosting;
     v.host_list_known = g.hosting || g.lists.count(g.host_number) != 0;
     v.differences = g.differences;
+    if (g.connected && !g.hosting) {
+        if (const auto host = g.lists.find(g.host_number); host != g.lists.end()) v.host_list = host->second;
+        if (const auto name = g.names.find(g.host_number); name != g.names.end()) v.host_name = name->second;
+    }
     for (const auto& [number, n] : g.guests_told) {
         if (n > 0) {
             const auto name = g.names.find(number);
