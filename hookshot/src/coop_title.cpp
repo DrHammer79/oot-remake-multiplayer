@@ -1492,7 +1492,9 @@ void RefreshSaveList(void* ctx) {
 
 // Link is in the game: this game's own row has a scene (CoopHook::PlayerList).
 bool InGame() {
-    if (TitleUp()) return false;   // (the title's own scene has a Link: not a file played)
+    // (the title's own scene has a Link: not a file played; a page of it, Options or a pick's confirmation, too:
+    // review-0144-n on fix-stuck-load-title-subscreen-0144)
+    if (TitleUp() || CoopSave::TitleScreen()) return false;
     for (const auto& row : CoopHook::PlayerList()) {
         if (row.self) {
             return row.scene.has_value() && !row.scene->empty();
@@ -2029,6 +2031,16 @@ static bool AutoLoadReady(bool test) {
 // OnPad's work; *nav: the host's save loads by itself (its presses run, or come for certain): the player's input held
 // (CoopNavLock, OnPad).
 static std::uint64_t OnPadRun(std::uint64_t buttons, std::int32_t stick[4], bool* nav) {
+    // review-0144-n: CoopSave::TitleScreen is cleared only by the screen's deleting destructor (HOS_COOP_TITLE_GONE).
+    // Should the screen ever go another way, the object is no UITitleScreen any more (TitleUp's own check): the flag
+    // goes too, or every OnTitle reader would take play for the title.
+    if (CoopSave::TitleScreen()) {
+        const std::uint64_t s = g_screen.load();
+        if (s == 0 || Read64(s) != Main(kTitleVtable)) {
+            CoopSave::NoteTitleScreen(false);
+            LOG_WARNING(Core, "coop: title: the title screen is gone without its destructor's call (screen {:#x})", s);
+        }
+    }
     {   // (first: a Join from co-op's page on the title's buttons waits for the host's save while that page stays open)
         std::lock_guard lock(g_mutex);
         WatchHostSave(TitleUp());
