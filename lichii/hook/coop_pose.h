@@ -208,8 +208,15 @@ inline constexpr std::size_t kNaviSlotDiv = 4;
 // his copy and draw the form copy), so the pieces' half left the form's body capped (an Iron Knuckle, 237 bones, at
 // ~1968 B of a 3960 B send with 1165 B unused; at 3 players every kind over ~90 bones) while bones nobody draws went
 // every send: held, then jumping limbs. Link's moving bones keep the rest (a game that shows Link instead - no copy in
-// its pack, an older game - and his track stays fresh for the swap back). Epona and hook copies keep the pieces' half.
+// its pack, an older game - and his track stays fresh for the swap back). Epona copies keep the pieces' half.
 inline constexpr std::size_t kFormBodyQuarters = 3;
+// fix-hookshot-chain-puppet-0144 (owner 12-14: "the others see only the hook tip, not the whole chain"): with no form,
+// our newest live hookshot chain (SourceKind::shot, Item_Hookshot_Chain: 128 bones, all moving while it flies) picks
+// first the same way, lean, in kShotBodyQuarters / 4. In the pieces' half, in turn with the hookshot's own body in the
+// hand, it took ~1-2 s to come whole at 4+ watchers (864 B a send), and the copy waits for every bone (B3, kCopyWholeMs)
+// while the tip is out 0.2-1.5 s: the others drew the tip with its AS only. Link stays drawn here (aiming, pulled
+// along: few moving bones) on the quarter left, for the tip's short life.
+inline constexpr std::size_t kShotBodyQuarters = 3;
 // The form body's sender line and each copy's evenness line: at most one per this (per copy).
 inline constexpr std::uint64_t kFormProofMs = 10000;
 std::uint32_t NaviSkeletonId(std::uint32_t bone_count);

@@ -64,6 +64,8 @@
 #include "coop_pause_tab.h"
 #include "coop_pause_world.h"
 #include "coop_teleport_game.h"   // design-unstuck-row-0143: UnstuckHeld
+#include "coop_rogue_module.h"   // design-rogue-core P1b: Game modes > Trial of Courage
+#include "coop_rogue_run.h"
 #include "coop_pvp_game.h"
 #include "coop_party_wait_game.h"
 #include "coop_room_list.h"
@@ -427,6 +429,15 @@ CoopPauseMenu::Session SessionNow() {
     s.public_game = s.hosting && g_hosted_public;
     s.by_launcher = launcher;
     if (s.state == State::kJoined) s.resync_held = CoopSave::ResyncHeld();   // (row 620: the save's own answer)
+    {   // design-rogue-core P1b: Game modes > Trial of Courage (also with no session: solo)
+        CoopRogueModule::SetArena(g_menu.options().trial_arena);
+        const CoopRogueModule::MenuTrial t = CoopRogueModule::MenuState();
+        s.trial = {t.offered, t.state, t.wave, t.elapsed_ms, t.arena, t.problem, t.result, t.record};
+        // (design 4.6: Resync from host is refused in a run)
+        if (s.state == State::kJoined && t.state != 0 && s.resync_held.empty()) {
+            s.resync_held = CoopRogue::kNotInRunLine;
+        }
+    }
     // design-unstuck-row-0143: the hook's last plan says whether Unstuck can be pressed now (live sessions only)
     if (s.state == State::kJoined || s.state == State::kHosting) s.unstuck_held = CoopTeleport::UnstuckHeld();
     // fix-host-migration-page-0141: the server's host now (its HOST message), so a migrated host's pages are a host's.
@@ -1551,13 +1562,18 @@ void SeedYes() {
     }
 }
 
-// Each frame, g_mutex held: a refusal that came becomes an offer. True when the page changed.
-bool SeedGateStep() {
-    std::optional<coop::protocol::JoinWorld> world = CoopModShare::TakeRefusal();
+// Each frame, g_mutex held: a refusal that came (`world`, taken before the lock with `by_hand`, the OOTRR-* folders on:
+// CoopModsRuntime::HandSeedsOn) becomes an offer. True when the page changed.
+bool SeedGateStep(std::optional<coop::protocol::JoinWorld> world, const std::vector<std::string>& by_hand) {
     if (!world) return false;
     const std::vector<coop::protocol::ModEntry> mine =
         CoopModShare::HelloSeeds().value_or(std::vector<coop::protocol::ModEntry>{});
-    g_seed = CoopSeedGate::Plan(*world, mine, CoopHook::OwnRelease());
+    g_seed = CoopSeedGate::Plan(*world, mine, CoopHook::OwnRelease(), by_hand);
+    if (!by_hand.empty()) {
+        LOG_INFO(Core, "coop: seed gate: {} is on, put in by hand (OOTRR's own folder): no seed co-op counts; the "
+                       "offer says so, and its Yes switches it off",
+                 by_hand.front());
+    }
     g_seed_join = g_join_text;
     g_seed_run.reset();
     g_seed_since_ms = 0;
@@ -1781,6 +1797,18 @@ void Act(const Request& r) {
     case Request::Kind::kResync:   // (G2b) a guest's Resync from host: the host's save again (the chat says how it goes)
         // (row 620: the note only when the ask was taken; otherwise the chat says why, with no claim it was asked)
         if (CoopSave::RequestResync()) g_menu.SetNote({"Asked the host for their save again."});
+        break;
+    case Request::Kind::kTrialStart:   // design-rogue-core P1b: the module says each step in the chat
+        CoopRogueModule::MenuStart();
+        g_menu.SetNote({"Trial of Courage: saving, then the title screen."});
+        break;
+    case Request::Kind::kTrialAgain:   // design-rogue-core P1c
+        CoopRogueModule::MenuAgain();
+        g_menu.SetNote({"Trial of Courage: again."});
+        break;
+    case Request::Kind::kTrialEnd:
+        CoopRogueModule::MenuEnd();
+        g_menu.SetNote({"Trial of Courage: back to your story file."});
         break;
     case Request::Kind::kOpenRando:   // design-rando-settings-menu-0143 phase 5 (Q4): the Mods tab, the randomizer's page
         // (no jump between tabs from here: the design's fallback. The Mods tab is put on the randomizer's page, so R
@@ -2636,15 +2664,24 @@ static void MenuStep() {
         for (const CoopMenuHandoff::Event& e : events) {
             if (e.event == HOS_COOP_MENU_SHOW && !opening) opening = GatherOpening();
         }
+        // (seed gate: the refusal and the hand-put OOTRR folders taken before the lock: the loader's rows have their own)
+        std::optional<coop::protocol::JoinWorld> refusal = CoopModShare::TakeRefusal();
+        const std::vector<std::string> by_hand = refusal ? CoopModsRuntime::HandSeedsOn() : std::vector<std::string>{};
         MenuLock lock(__func__);
-        const bool seed_changed = SeedGateStep() || std::exchange(g_seed_repaint, false);   // (seed gate)
+        const bool seed_changed = SeedGateStep(std::move(refusal), by_hand) || std::exchange(g_seed_repaint, false);
         // (seed gate: a join refused from another tab, the Lobby's Public games: Longshot's menu goes to the Multiplayer
         // tab, whose Join page shows the offer, as a private game picked there goes to it (OpenJoinRoom). Only while
-        // Longshot's menu shows one of co-op's tabs, and never over the title's own pages, which show it already)
-        if (std::exchange(g_seed_came, false) && !g_native &&
-            (g_shown || g_tab_shown[kLobbyTab] || g_tab_shown[kModsTab])) {
-            g_wanted = kMultiplayerTab;
-            LOG_INFO(Core, "coop: seed gate: Longshot's menu goes to the Multiplayer tab, where the offer is");
+        // Longshot's menu shows one of co-op's tabs. On the title (fix-seed-builds-old-one-0144): its own Join page
+        // opens on the offer; a join made there had closed the page, so the offer came with nothing showing it and the
+        // player's next Join went to the list, never to the offer)
+        if (std::exchange(g_seed_came, false)) {
+            if (!g_native && (g_shown || g_tab_shown[kLobbyTab] || g_tab_shown[kModsTab])) {
+                g_wanted = kMultiplayerTab;
+                LOG_INFO(Core, "coop: seed gate: Longshot's menu goes to the Multiplayer tab, where the offer is");
+            } else if (CoopTitle::Up()) {
+                CoopTitle::AskJoinPage();
+                LOG_INFO(Core, "coop: seed gate: the title opens co-op's Join page, where the offer is");
+            }
         }
         g_outside = outside ? &*outside : nullptr;
         g_opening = opening ? &*opening : nullptr;
@@ -3052,7 +3089,8 @@ void Open(CoopPauseMenu::Page page) {
         // A new code copied already: ready to press Join (if the Join page is still open when the clipboard is read).
         PasteThen([last](std::optional<std::string> got) {
             const std::string clip = got.value_or(std::string());
-            if (g_menu.page() == CoopPauseMenu::Page::kJoin && coop::server::nat::looks_like_code(clip) &&
+            if (g_menu.page() == CoopPauseMenu::Page::kJoin && !g_menu.seed_offer() &&   // (an offer's page: no paste)
+                coop::server::nat::looks_like_code(clip) &&
                 (!last || clip.find(*last) == std::string::npos)) {
                 g_menu.Paste(clip);
             }
@@ -3571,6 +3609,7 @@ bool TestMenu(const std::string& page) {
             {"hv-setup", CoopPauseMenu::Page::kHvSetup},
             {"hv-rules", CoopPauseMenu::Page::kHvRules},
             {"address", CoopPauseMenu::Page::kAddress},       {"find-options", CoopPauseMenu::Page::kFindOptions},
+            {"trial", CoopPauseMenu::Page::kTrial},
             {"custom-difficulty", CoopPauseMenu::Page::kCustomDifficulty}};
         const std::string_view which = std::string_view(page).substr(5);
         for (const auto& [word, at] : kPages) {

@@ -691,13 +691,15 @@ bool FileSelectRuns() {
 
 namespace {
 // Seed gate: a row the server counts as a randomizer seed (its mod id randomizer-..., coop/protocol/mod_world.hpp
-// is_seed_id), or one whose folder is named so in any case: switched off, unless it is `keep`.
+// is_seed_id), or one whose folder is named so in any case, or OOTRR's own output folder put in by hand (OOTRR-*,
+// CoopRando::IsOotrrFolder: no seed co-op counts, fix-seed-builds-old-one-0144): switched off, unless it is `keep`.
 bool SeedRowsOff(const std::string& keep, std::string* problem) {
     bool ok = true;
     for (const CoopMods::Row& r : g_loader->Rows()) {
         std::string low = r.name;
         for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        const bool seed = coop::protocol::is_seed_id(r.id) || low.rfind(CoopRando::kSeedPrefix, 0) == 0;
+        const bool seed = coop::protocol::is_seed_id(r.id) || low.rfind(CoopRando::kSeedPrefix, 0) == 0 ||
+                          CoopRando::IsOotrrFolder(r.name);
         if (seed && r.on && (keep.empty() || !CoopMods::NameSame(r.name, keep))) {
             ok = g_loader->AskOn(r.name, false, problem) && ok;   // (v4 with no window: at the next start)
         }
@@ -726,6 +728,15 @@ bool AdoptSeed(const std::string& seed, const std::string& preset, const std::st
                      CoopRando::SettingsName(CoopRando::SettingsString(settings).empty() ? preset : settings) +
                      ") becomes this game's own" + (ok ? "" : ": a setting could not be written"));
     return ok;
+}
+
+std::vector<std::string> HandSeedsOn() {
+    std::vector<std::string> out;
+    if (!g_loader) return out;
+    for (const CoopMods::Row& r : g_loader->Rows()) {
+        if (r.on && CoopRando::IsOotrrFolder(r.name)) out.push_back(r.name);
+    }
+    return out;
 }
 
 bool SeedsOff(std::string* problem) {

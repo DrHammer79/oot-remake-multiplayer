@@ -1109,13 +1109,28 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     on_pvp_result(id, c, message, now_us);
     return;
   }
+  if (auto* ring = std::get_if<EventRing>(&message)) {
+    // build-sync-net-lanes-0144 P1: the sender's ring counts, less what this server dropped on purpose (those were
+    // never meant to arrive), to the others in its scene, never kept.
+    ring->player_number = c.number;
+    for (RingCount& count : ring->lanes) {
+      if (count.lane < c.ring_withheld.size()) count.sent -= c.ring_withheld[count.lane];
+    }
+    if (c.scene.empty()) return;
+    send_to_scene(c.scene, id, channel, message);
+    ++stats_.relayed;
+    return;
+  }
   if (auto* cut = std::get_if<GrassCut>(&message)) {
     on_grass_cut(id, c, *cut, now_us);
     return;
   }
   if (auto* door = std::get_if<DoorPlay>(&message)) {
     // design-door-open-seen-0142: relayed to the others in the scene the server has for the sender, never kept.
-    if (c.scene.empty()) return;
+    if (c.scene.empty()) {
+      withhold(c, MessageType::door_play);
+      return;
+    }
     door->player_number = c.number;
     send_to_scene(c.scene, id, channel, message);
     ++stats_.relayed;
@@ -1128,6 +1143,7 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
                                                                              : std::get<SwitchState>(message).scene;
     if (!scene_ok) {  // late, from the scene it left (fix-scene-relay-order-0143: as it came, not as it left the queue)
       ++stats_.scene_relay_late;
+      withhold(c, type_of(message));
       return;
     }
     relay_to_scene(scene, id, channel, message, now_us);
@@ -1240,8 +1256,12 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     }
   }
   ledger_take(c, message, now_us);  // bsc-scenes-ledger
+  // build-sync-net-lanes-0144 P1: a player's Navi as it was last told, for a player who comes into its place later.
+  if (const auto* navi = std::get_if<NaviState>(&message)) c.navi_state = *navi;
   if (std::holds_alternative<PlayerSample>(message) || std::holds_alternative<PlayerPose>(message)) {
     send_streamed(id, c, channel, message, now_us);
+  } else if (place_only(message)) {
+    send_to_place(id, c, channel, message);
   } else {
     send_to_others(id, channel, message);
   }
@@ -1714,9 +1734,9 @@ void Session::on_lift(ConnectionId id, Connection& c, Message& message,
     ++stats_.lifts_unplaced;
     return;
   }
-  // Owner rule: only a young (child) Link is lifted, whatever the lifter's age. A lifted player whose last
-  // sample says adult, or no age yet, is never asked (not_young), and gets no place: its game freed itself.
-  if (it->second.age != Age::child && !std::holds_alternative<LiftAnswer>(message)) {
+  // Owner rule (2026-12-14, build-carry-any-age-0144; young-only before): every age lifts every age. Only a lifted
+  // player whose samples carried no age yet is never asked (not_young: 'age not read'), and gets no place.
+  if (!it->second.age.has_value() && !std::holds_alternative<LiftAnswer>(message)) {
     if (std::holds_alternative<LiftAsk>(message)) {
       LiftAnswer no;
       no.player_number = to_number;
@@ -2343,6 +2363,13 @@ bool Session::set_scene(ConnectionId id, Connection& c, const std::string& scene
   }
   // The switches and gimmicks the others set off here while this game was still loading the scene.
   replay_scene_relays(id, scene, now_us);
+  // build-sync-net-lanes-0144 P1: their Navi went only to their place (place_only); here, the newest of each one
+  // already in this place, so this game shows her look at once, not after the next change or half second.
+  for (const auto& [oid, o] : connections_) {
+    if (same_game(oid, id) || o.state != State::joined || !o.navi_state || !same_place(o.scene, scene)) continue;
+    send(id, kChannelPlayerSamples, *o.navi_state);
+    ++stats_.navi_replayed;
+  }
   return true;
 }
 
@@ -2931,6 +2958,7 @@ void Session::on_grass_cut(ConnectionId id, Connection& c, GrassCut& cut,
   // on. One for a scene nobody is in is dropped: that grass has grown back.
   if (!scene_has_player(cut.scene)) {
     ++stats_.world_unkept;
+    withhold(c, MessageType::grass_cut);
     return;
   }
   cut.player_number = c.number;
@@ -2941,6 +2969,7 @@ void Session::on_grass_cut(ConnectionId id, Connection& c, GrassCut& cut,
   };
   if (std::any_of(cuts.begin(), cuts.end(), same)) {
     ++stats_.grass_repeated;
+    withhold(c, MessageType::grass_cut);
     return;
   }
   if (cuts.size() >= kMaxGrassCuts) cuts.pop_front();
@@ -2961,18 +2990,23 @@ void Session::on_world(ConnectionId id, Connection& c, std::uint8_t channel, Mes
   if (auto* b = std::get_if<WorldBreak>(&message)) {
     if (!scene_has_player(b->scene)) {
       ++stats_.world_unkept;
+      withhold(c, MessageType::world_break);
       return;
     }
     if (!world_.on_break(*b)) {
       ++stats_.world_repeated;
       // A lock a second player opened too: the others must hear of it, so
       // the one who spent the second key gives it back (docs/dungeon.md).
-      if ((b->flags & world_break::kept) == 0) return;
+      if ((b->flags & world_break::kept) == 0) {
+        withhold(c, MessageType::world_break);
+        return;
+      }
     }
     send_to_scene(b->scene, id, channel, message);
   } else if (auto* p = std::get_if<WorldPlace>(&message)) {
     if (!scene_has_player(p->scene)) {
       ++stats_.world_unkept;
+      withhold(c, MessageType::world_place);
       return;
     }
     world_.on_place(*p);
@@ -2980,6 +3014,7 @@ void Session::on_world(ConnectionId id, Connection& c, std::uint8_t channel, Mes
   } else if (auto* h = std::get_if<WorldHit>(&message)) {
     if (!scene_has_player(h->scene)) {
       ++stats_.world_unkept;
+      withhold(c, MessageType::world_hit);
       return;
     }
     world_.on_hit(*h);
@@ -2987,6 +3022,7 @@ void Session::on_world(ConnectionId id, Connection& c, std::uint8_t channel, Mes
   } else if (auto* k = std::get_if<SignCut>(&message)) {
     if (!scene_has_player(k->scene)) {
       ++stats_.world_unkept;
+      withhold(c, MessageType::sign_cut);
       return;
     }
     world_.on_sign_cut(*k);
@@ -5704,6 +5740,31 @@ void Session::send(ConnectionId to, std::uint8_t channel, const Message& m) {
   SendAction action{to, channel, {}};
   if (encode(m, action.bytes) != Error::none) return;  // our own message; cannot happen
   actions_.push_back(std::move(action));
+}
+
+// build-sync-net-lanes-0144 P1: what only a player in the sender's place shows (a sound or effect on its Link, its
+// Navi): never to a player in another place (same_place: either era of it). A scene not known yet: everyone, as before.
+bool Session::place_only(const Message& m) {
+  return std::holds_alternative<LinkSound>(m) || std::holds_alternative<LinkEffect>(m) ||
+         std::holds_alternative<NaviSample>(m) || std::holds_alternative<NaviState>(m);
+}
+
+void Session::send_to_place(ConnectionId from, const Connection& sender, std::uint8_t channel, const Message& m) {
+  if (race_held(m)) return;
+  std::vector<std::uint8_t> bytes;
+  if (encode(m, bytes) != Error::none) return;
+  for (const auto& [id, r] : connections_) {
+    if (same_game(id, from) || r.state != State::joined) continue;
+    if (!sender.scene.empty() && !r.scene.empty() && !same_place(sender.scene, r.scene)) {
+      ++stats_.interest_skipped;
+      continue;
+    }
+    actions_.push_back(SendAction{id, channel, bytes});
+  }
+}
+
+void Session::withhold(Connection& c, MessageType type) {
+  if (const auto lane = ring_lane_of(type)) ++c.ring_withheld[static_cast<std::size_t>(*lane)];
 }
 
 void Session::send_to_others(ConnectionId except, std::uint8_t channel, const Message& m) {

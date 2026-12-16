@@ -710,7 +710,7 @@ struct Stats {
   std::uint64_t lifts_watched = 0;        // LIFT_PLACE / LIFT_ANSWER copies to a third sharing game in the scene
   std::uint64_t lifts_not_sharing = 0;    // LIFT_ASK answered not_sharing by the server
   std::uint64_t lifts_unplaced = 0;       // LIFT_ASK answered too_far: the lifter's place not known there
-  std::uint64_t lifts_not_young = 0;      // LIFT_ASK answered not_young / LIFT_PLACE dropped: not a child Link
+  std::uint64_t lifts_not_young = 0;      // LIFT_ASK answered not_young / LIFT_PLACE dropped: no age read yet
   std::uint64_t pvp_strikes_relayed = 0;  // PVP_STRIKE passed on to its victim
   std::uint64_t pvp_strikes_dropped = 0;  // PvP off, not native, other scene, no fresh place, not its object
   std::uint64_t pvp_strikes_flood = 0;    // past kPvpStrikesPerSecond from one attacker
@@ -745,6 +745,7 @@ struct Stats {
   // player (far, another scene), poses held back by the upload cap, and the
   // stream bytes that were sent.
   std::uint64_t interest_skipped = 0;
+  std::uint64_t navi_replayed = 0;  // NAVI_STATEs given to a player who came into their place
   std::uint64_t upload_capped = 0;
   std::uint64_t stream_bytes = 0;         // a late message's old scene, not taken back
   std::uint64_t group_links = 0;          // OBJECT_GROUP entries taken
@@ -1016,6 +1017,10 @@ class Session {
     // (interest counts every n-th), and its share of the pose upload cap.
     std::array<std::uint32_t, protocol::kMaxPlayers + 1> samples_due{};
     std::array<std::uint32_t, protocol::kMaxPlayers + 1> poses_due{};
+    // build-sync-net-lanes-0144 P1: as a sender, its ring-lane messages this server dropped on purpose (EVENT_RING
+    // counts go out less these), and its newest NAVI_STATE (for a player who comes into its place).
+    std::array<std::uint32_t, protocol::kRingLanes> ring_withheld{};
+    std::optional<protocol::NaviState> navi_state;
     double upload_budget = 0;
     std::uint64_t upload_time = 0;
     // PLAYER_STATUS bits, and since when it is paused or dead (0: it is not).
@@ -1577,6 +1582,9 @@ class Session {
 
   bool race_held(const protocol::Message& m);  // race mode drops it (counted)
   void send(ConnectionId to, std::uint8_t channel, const protocol::Message& m);
+  static bool place_only(const protocol::Message& m);
+  void send_to_place(ConnectionId from, const Connection& sender, std::uint8_t channel, const protocol::Message& m);
+  void withhold(Connection& c, protocol::MessageType type);
   void send_to_others(ConnectionId except, std::uint8_t channel,
                       const protocol::Message& m);
   // PLAYER_SAMPLE and PLAYER_POSE: to each other player by interest.

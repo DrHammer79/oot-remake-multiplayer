@@ -1499,3 +1499,29 @@ TEST_CASE("bsc-scenes-fix-close-0144: a defeat heard while we fight ends our fig
     CHECK_FALSE(Has(a, proto::BossState::defeated));
     CHECK_FALSE(a.beaten_here);  // no death of ours is claimed
 }
+
+TEST_CASE("boss: with boss pull-in off we are never pulled in, and it is said once (build-sync-net-lanes-0144 P2)") {
+    Sync s;
+    s.SetPullIn(false);
+    s.Tick(Held(), 1 * kS);
+    s.Receive(From(1, Forest(), proto::BossState::intro_end));
+    auto a = s.Tick(Held(), 2 * kS);
+    CHECK_FALSE(a.pull);
+    const auto said = [](const auto& out) {
+        return std::count_if(out.log.begin(), out.log.end(), [](const std::string& l) {
+            return l.find("LICHII_COOP_SYNC_BOSS_PULL=0") != std::string::npos;
+        });
+    };
+    CHECK(said(a) == 1);
+    for (int t = 3; t < 40; ++t) {
+        const auto b = s.Tick(Held(), static_cast<std::uint64_t>(t) * kS);
+        CHECK_FALSE(b.pull);
+        CHECK(said(b) == 0);
+        s.Receive(From(1, Forest(), proto::BossState::intro_end));
+    }
+    // On again (the default): pulled as before.
+    Sync on;
+    on.Tick(Held(), 1 * kS);
+    on.Receive(From(1, Forest(), proto::BossState::intro_end));
+    CHECK(on.Tick(Held(), 2 * kS).pull);
+}

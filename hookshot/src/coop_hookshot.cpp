@@ -876,6 +876,7 @@ void LogBossNative() {
         c.brain_applied == said.brain_applied && c.action_applied == said.action_applied &&
         c.brain_came == said.brain_came && c.brain_already == said.brain_already &&
         c.copy_own_run == said.copy_own_run && c.copy_own_late == said.copy_own_late &&
+        c.event_left_running == said.event_left_running &&
         c.copy_life_held == said.copy_life_held && c.copy_killed == said.copy_killed &&
         c.copy_finished == said.copy_finished && c.copy_shot_hits == said.copy_shot_hits &&
         c.copy_hits_to_owner == said.copy_hits_to_owner && c.copy_own_stuns == said.copy_own_stuns &&
@@ -898,6 +899,7 @@ void LogBossNative() {
     LOG_INFO(Core, "coop: bosses: ours sent {} brain + {} action verbs ({} by plug); copies: {} own skipped, {} brain + "
                    "{} action verbs put in ({} waited for a node, {} asked with node 0; {} answered a busy slot, {} of them asked again next frame), {} own run in our event, a death or a rally ({} late, {} hits by our shots, {} own stuns, {} rallies, {} made ours after our hit; "
                    "{} hits that took life left to the owner), "
+                   "{} left running by an event (their owner's changes go on), "
                    "{} own minions not made; {} own Life steps held at 1, {} let die after the owner's, {} ended in their death; "
                    "plain enemies: {} own other phases told, {} deaths begun; {} boss bodies dead before the outro; "
                    "owner's brain verbs given to copies {} ({} the copy was in already); variations put in: {} named, {} "
@@ -908,7 +910,7 @@ void LogBossNative() {
                    "with its own AI in another move; {} owner's repeats not sent, {} left out by a copy, {} early asks "
                    "learnt, {} moves asked again (not taken; {} given up)",
              c.owner_brain, c.owner_action, c.plug_actions, c.copy_skipped, c.brain_applied, c.action_applied,
-             c.action_waiting, c.action_no_node, c.action_slot_busy, c.action_busy_again, c.copy_own_run, c.copy_own_late, c.copy_shot_hits, c.copy_own_stuns, c.copy_rallies, c.made_ours_late, c.copy_hits_to_owner, c.minions_stopped, c.copy_life_held,
+             c.action_waiting, c.action_no_node, c.action_slot_busy, c.action_busy_again, c.copy_own_run, c.copy_own_late, c.copy_shot_hits, c.copy_own_stuns, c.copy_rallies, c.made_ours_late, c.copy_hits_to_owner, c.event_left_running, c.minions_stopped, c.copy_life_held,
              c.copy_killed, c.copy_finished, c.plain_wants, c.plain_deaths, c.body_deaths, c.brain_came,
              c.brain_already, c.variant_named, c.variant_plain, c.variant_unknown, c.variant_pool_full,
              c.variant_node_moved, c.variant_node_conflict, c.copy_own_move, c.own_move_renamed, c.owner_move_left, c.owner_variants, g_plug_read.load(),
@@ -1216,7 +1218,7 @@ void NativeTags(void* ctx) {
         // Dropped on a scene change (CurrentMapView's scene name), a warp, a reload and at the title; the mod sets
         // them again. A room change keeps the scene's name: nothing dropped.
         CoopHook::MapView view;
-        const bool title = CoopSave::TitleUp();
+        const bool title = CoopSave::OnTitle();   // (a page of the title, Options, too: its own scene is no map)
         const bool have_view = !title && CoopHook::CurrentMapView(view);
         const bool moved = title || (have_view && !label_scene.empty() && view.scene != label_scene);
         if (have_view) label_scene = view.scene;
@@ -2599,7 +2601,7 @@ void NativeStep(void* ctx) {
         static std::optional<std::vector<std::string>> part;
         if (!part && CoopModsRuntime::Loader() != nullptr) part = CoopModsRuntime::PartFallbackLines();
         if (fed && part && !part->empty()) {
-            if (once.Step(CoopSave::TitleUp(), CoopObjects::OurLinkActor().has_value())) came = now;
+            if (once.Step(CoopSave::OnTitle(), CoopObjects::OurLinkActor().has_value())) came = now;
             if (came != 0 && now - came < CoopNativeUi::ChatFeed::kStaleMs) {
                 for (const std::string& t : *part) in.push_back({t, true, now - came, 0});
             }
@@ -4857,7 +4859,15 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         // A sound the game starts (patch 0014): kept when it is on our own Link (coop_link_sound.h). While our Link
         // is inside an enemy form, his own emits are answered here instead (design-form-sound: x0 = 0, the game's
         // function not run, nothing caught or sent; the form body's own action makes the enemy's sounds).
+        // fix-random-sfx-0144: phase 1 (after the game's searchAndEmit) sends a kept name of ours only if that emit
+        // made an event of its asset on our Link's sound user (CoopLinkSound::OnEmitDone).
+        if (phase == 1) {
+            CoopLinkSound::OnEmitDone(
+                [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); });
+            return 0;
+        }
         if (phase == 0) {
+            CoopLinkSound::EmitBegin();  // first: phase 1 comes even when phase 0 answers the call
             const auto read = [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); };
             if (CoopEnemyFormsGame::OurFormOn() && CoopLinkSound::AnswerFormEmit(x[0], x[1], read)) {
                 x[0] = 0;
@@ -5148,6 +5158,31 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         return 0;
     }
     if (id == HOS_COOP_WRAP_BRAIN_VERB && phase == 0) {
+        // Rows 791 1281 1296 (rca-crash-brain-verbsetter-null-0144): a set on no BSA. The game's callers pass the BSA
+        // ([[actor + 0x270] + 0x188]) unchecked (OneShotBSABrainVerbSetter main+0x673320 passes 0 itself when the table
+        // is 0, main+0x67339c) and this function writes the verb at BSA + 0x28 (main+0x673408): with x0 0 that write is
+        // the crash (guest 0x28; the null page makes the reads before it give 0). No BSA has no verb to set: skipped (x0
+        // stays 0, no caller reads it). Once a run the asking node's actor (x3, [[[node + 8] + 8] + 0x1f0]) is named.
+        if (x[0] == 0) {
+            static std::atomic<bool> said_no_bsa{false};
+            if (!said_no_bsa.exchange(true)) {
+                const auto read = [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); };
+                std::uint64_t context = 0, holder = 0, actor = 0, table = 0;
+                if (x[3] != 0 && read(x[3] + 8, &context, 8) && context != 0 && read(context + 8, &holder, 8) &&
+                    holder != 0 && read(holder + 0x1f0, &actor, 8) && actor != 0) {
+                    read(actor + CoopBossNative::addr::kActorComponents, &table, 8);
+                }
+                std::string name;
+                const std::string who = actor == 0 ? std::string("none")
+                                        : CoopEventRun::ReadActorName(read, actor, &name) ? "'" + name + "'"
+                                                                                           : std::string("unnamed");
+                LOG_WARNING(Core, "coop: bosses: brain verb {} set on no BSA, skipped (the game's set writes at 0x28); "
+                                  "caller main+{:#x}, the asking node's actor {}, its component table {} (once a run)",
+                            static_cast<std::int32_t>(x[1]), x[30] - CoopRuntime::MainBase(), who,
+                            table != 0 ? "set" : "none");
+            }
+            return 1;
+        }
         // Native boss sync: a boss's brain verb change (x0 BSA, w1 verb, w2 force). A copy's own is skipped
         // once the owner's verbs have come (1: the game's function does not run; x0 0 as a defined result, though
         // no caller reads one). Row 342 P3: the others' forms' copies' own brain changes are refused while in their

@@ -295,6 +295,9 @@ function Test-ProblemCrashCurrent($File, [string]$Version, $Installed) {
 # line (as a crash's lines go), raw too.
 $script:StuckFsMax = 40
 $script:StuckCoopMax = 30
+# fix-stuck-load-title-subscreen-0144 (rows 1336 1343 1348: 26 of the 30 lines were these): the periodic 'coop:' lines
+# are left out of the stuck record's last StuckCoopMax lines, so the lines that say what the player did stay in.
+$script:StuckCoopSkip = 'native tags: no markers|memory: screen heap|memory: process|mem: commit_free|flags native: the game''s applier ran|world wraps: the game''s flag applier'
 function Get-ProblemStuckLines([string[]]$Logs) {
     foreach ($log in @($Logs | Sort-Object { (Get-Item -LiteralPath $_ -ErrorAction SilentlyContinue).LastWriteTime } -Descending)) {
         $lines = @()
@@ -305,10 +308,11 @@ function Get-ProblemStuckLines([string[]]$Logs) {
         $began = -1; $gone = -1
         for ($i = $stuck; $i -ge 0 -and ($began -lt 0 -or $gone -lt 0); $i--) {
             if ($began -lt 0 -and $lines[$i] -match 'scene load began') { $began = $i }
-            if ($gone -lt 0 -and $lines[$i] -match "title's menu is gone") { $gone = $i }
+            # (the later of the menu's and the title screen's going: a page of the title, Options, hides the menu only)
+            if ($gone -lt 0 -and $lines[$i] -match "title's menu is gone|title: the title screen is gone") { $gone = $i }
         }
         $coop = New-Object 'System.Collections.Generic.List[string]'
-        for ($i = $stuck - 1; $i -ge 0 -and $coop.Count -lt $script:StuckCoopMax; $i--) { if ($lines[$i] -match 'coop:') { $coop.Insert(0, $lines[$i]) } }
+        for ($i = $stuck - 1; $i -ge 0 -and $coop.Count -lt $script:StuckCoopMax; $i--) { if ($lines[$i] -match 'coop:' -and $lines[$i] -notmatch $script:StuckCoopSkip) { $coop.Insert(0, $lines[$i]) } }
         if ($gone -lt 0) { return @{ Fs = @(); Coop = $coop.ToArray(); Note = 'no load start found after the title' } }
         $from = [Math]::Max($began, $gone)
         return @{ Fs = @($lines[$from..$stuck] | Where-Object { $_ -match 'fs: OpenFile\(.*\): not found' } | Select-Object -First $script:StuckFsMax)
@@ -496,6 +500,50 @@ function Get-ProblemCrashText([string]$Path, [hashtable]$Mask, [string]$UserName
     $out.ToString()
 }
 
+# tooling-problem-filter-28-0144 (row 1385): a report whose sessions say 'OOTRR could not make the seed' goes with the
+# last $ProblemOotrrKept lines of OOTRR's own output (last-build.txt, which collect-logs picks too), masked as the rest, in
+# problem-report.txt under its own heading (no new file name: the bot takes the zip as before). (as problem_report.py)
+$script:ProblemOotrrKept = 40
+$script:ProblemOotrrSeed = 'OOTRR could not make the seed \('
+$script:ProblemOotrrPath = 'OOTRR could not make the seed \([^)]*\): OOTRR''s output is in (.+?last-build\.txt)\s*$'
+# The last-build.txt the newest session's seed line names; with only the chat's short line (no path), the game's mods
+# folder up to three folders above a log (where collect-logs looks). $null when there is none.
+function Get-ProblemOotrrFile([string[]]$Logs) {
+    $sorted = @(@($Logs) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } |
+        Sort-Object { (Get-Item -LiteralPath $_).LastWriteTime } -Descending)
+    foreach ($log in $sorted) {
+        $hit = @(Select-String -LiteralPath $log -Pattern $script:ProblemOotrrPath -Encoding UTF8 -ErrorAction SilentlyContinue) | Select-Object -Last 1
+        if ($hit) {
+            $p = $hit.Matches[0].Groups[1].Value
+            if (Test-Path -LiteralPath $p -PathType Leaf) { return $p }
+        }
+    }
+    foreach ($log in $sorted) {
+        $d = Split-Path -Parent $log
+        for ($i = 0; $i -lt 3 -and $d; $i++) {
+            $p = Join-Path $d 'mods\oot-remake-randomizer\last-build.txt'
+            if (Test-Path -LiteralPath $p -PathType Leaf) { return $p }
+            $d = Split-Path -Parent $d
+        }
+    }
+    $null
+}
+# Its last lines under their own heading, masked as a crash's lines (an address line left out, cut as problem lines are).
+function Get-ProblemOotrrText([string]$Path, $Mask, [string]$UserName, [string]$PcName, $Names) {
+    if ($null -eq $Names) { $Names = New-Object 'System.Collections.Generic.HashSet[string]' }
+    $all = @([System.IO.File]::ReadAllLines($Path))   # (a BOM picks the encoding: PowerShell's *> writes UTF-16)
+    $n = $all.Count
+    while ($n -gt 0 -and -not $all[$n - 1].Trim()) { $n-- }
+    $from = [math]::Max(0, $n - $script:ProblemOotrrKept)
+    $out = @('', "OOTRR's output (last-build.txt): its last $($n - $from) of $n line(s):")
+    for ($i = $from; $i -lt $n; $i++) {
+        $m = Protect-ProblemNames (Protect-LogText $all[$i] $Mask $UserName $PcName) $Names
+        if (Test-ProblemHasAddress $m) { $m = '(a line with an address was left out)' } elseif ($m.Length -gt (Get-ProblemLineCut $m)) { $m = $m.Substring(0, (Get-ProblemLineCut $m)) }
+        $out += $m
+    }
+    ($out -join "`r`n") + "`r`n"
+}
+
 # The zip to send for one report: its problem-report.txt (from the report zip problem-report.ps1 just made, or a short
 # one when only a crash is new) and the new crash records as crash-record-<n>.txt. $null when there is nothing new.
 function New-ProblemSendZip([string]$ReportZip, [System.IO.FileInfo[]]$Crashes, [string]$OutZip, [string]$Version = '',
@@ -512,6 +560,12 @@ function New-ProblemSendZip([string]$ReportZip, [System.IO.FileInfo[]]$Crashes, 
             $z = [System.IO.Compression.ZipFile]::OpenRead($ReportZip)
             try { [System.IO.Compression.ZipFileExtensions]::ExtractToFile($z.GetEntry('problem-report.txt'), $report) }
             finally { $z.Dispose() }
+            try {   # (tooling-problem-filter-28-0144: OOTRR's own output with its failed seed)
+                if ([System.IO.File]::ReadAllText($report) -match $script:ProblemOotrrSeed) {
+                    $build = Get-ProblemOotrrFile $Logs
+                    if ($build) { [System.IO.File]::AppendAllText($report, (Get-ProblemOotrrText $build $mask $UserName $PcName $Names), (New-Object System.Text.UTF8Encoding $false)) }
+                }
+            } catch { }
         } else {
             $lines = @("Squadala! problem report: 0 new problem(s) from 0 session(s), $(@($Crashes).Count) crash record(s)",
                 "Kit: $(Protect-LogText $Version $mask $UserName $PcName)",
@@ -739,7 +793,7 @@ function Add-ProblemSendReport([string]$Kit, [string]$Version = '', [string[]]$L
         $tails = New-Object 'System.Collections.Generic.List[string]'
         $old = New-Object System.Collections.ArrayList
         $crashes = @(Get-ProblemCrashRecords $GameDirs $ss.crashes $Version $installed $old)
-        $report = New-ProblemReport $Logs $rs (Join-Path $Kit 'logs') $Version $UserName $PcName $names $installed $tails -HasCrash:($crashes.Count -gt 0)
+        $report = New-ProblemReport $Logs $rs (Join-Path $Kit 'logs') $Version $UserName $PcName $names $installed $tails -HasCrash:($crashes.Count -gt 0) -PackTailFile (Join-Path $Kit 'logs\pack-make-failed.txt')
         # (a crash record is masked with every player's name in the logs, also those of sessions read before)
         if ($crashes) { Get-ProblemLogNames $Logs $names }
         $out = Join-Path (Get-ProblemSendDir $Kit) ((Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + (New-ProblemSendId) + '.zip')
