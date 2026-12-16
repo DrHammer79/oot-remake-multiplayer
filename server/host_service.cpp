@@ -145,7 +145,7 @@ bool HostService::set_join_password(const std::string& password, std::string& er
     error = "that join password is kept for public games; choose another one";
     return false;
   }
-  if (const char* why = password_problem(password)) {
+  if (const char* why = host_password_problem(password)) {
     error = std::string("the join password is ") + why;
     return false;
   }
@@ -192,6 +192,12 @@ bool HostService::start(std::string& error) {
   } else if (protocol::is_public_join_password(config_.session.join_password)) {
     return fail("that join password is kept for public games; choose another one", HostProblem::kNoPassword);
   }
+  // The same network without the password only while the game is reachable from this network alone (audit B4): a
+  // router forward, an invite code or a relay brings players from the internet, and a tunnel, a VPN or a router that
+  // rewrites a forwarded port's source hands them in from a private address, where the same-network key is public.
+  const bool online = config_.upnp || config_.invite || !config_.relay_via.empty();
+  const bool same_network_closed = config_.session.same_network_open && online;
+  if (same_network_closed) config_.session.same_network_open = false;
   if (config_.session.join_password.empty()) {
     return fail("a join password is needed: every session has one, and it also encrypts the traffic",
                 HostProblem::kNoPassword);
@@ -240,12 +246,9 @@ bool HostService::start(std::string& error) {
   if (config_.session.approve_joins) say("each new player waits until the host lets them in (/allow or /deny)");
   if (config_.session.same_network_open) {
     say("players from a private address (this network) join without the join password");
-    // Open online too: a port forward, a tunnel or a VPN on this network brings
-    // players from the internet in from a private address, without the password.
-    if (config_.upnp || config_.invite || !config_.relay_via.empty()) {
-      say("this game is also open online: a tunnel, a VPN or a forwarded port on this network can let others in "
-          "without the password; choose Password on this network: Needed unless you trust this network");
-    }
+  } else if (same_network_closed) {
+    say("players on this network need the join password too: this game is also open online, and a tunnel, a VPN or "
+        "a forwarded port on this network can let others in without the password");
   }
   if (!config_.session.allowed.empty()) {
     say("only the " + std::to_string(config_.session.allowed.size()) +

@@ -279,7 +279,7 @@ int main(int argc, char** argv) {
   }
   if (!line->password_env.empty()) {
     line->password = environment(line->password_env);
-    if (const char* why = password_problem(line->password)) {
+    if (const char* why = host_password_problem(line->password)) {
       std::fprintf(stderr, "coop_server: the join password in %s is %s\n",
                    line->password_env.c_str(), why);
       return 2;

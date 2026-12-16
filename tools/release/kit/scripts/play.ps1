@@ -563,6 +563,10 @@ elseif ($Mode -eq 'host') {
         Write-Host 'coop-options.ini: server_password has a space or is longer than 128 characters; the server was not started.'
         exit 1
     }
+    elseif (-not (Test-CoopHostPassword $Password)) {
+        Write-Host 'coop-options.ini: server_password is shorter than 6 characters; the server was not started.'
+        exit 1
+    }
 }
 elseif ($Mode -eq 'join' -or $ask) {
     Write-Host 'Join password: every session has one; the host sees it in the server window. Enter keeps the one in [ ].'
