@@ -375,8 +375,8 @@ TEST_CASE("forms gate: Frame on an Unlock forms flip: rebase, one rule line, the
 }
 
 TEST_CASE("forms gate: all unlocked offers every finished kind with no kill, and writes nothing") {
-    // Every kind of the forms table (kForms, the 32 finished kinds: 20 + the flyers, floaters and ground kinds of
-    // design-form-kinds-families-0143 phases 1 to 3), nothing killed on this save.
+    // Every kind of the forms table (kForms, the 36 finished kinds: 20 + the flyers, floaters, ground kinds and
+    // shooters of design-form-kinds-families-0143 phases 1 to 4), nothing killed on this save.
     std::vector<std::string_view> kinds;
     Save save;
     for (const auto& form : CoopEnemyForms::kForms) {
@@ -385,7 +385,7 @@ TEST_CASE("forms gate: all unlocked offers every finished kind with no kill, and
             save.ints[c->hash] = 0;
         }
     }
-    REQUIRE(kinds.size() == 32);
+    REQUIRE(kinds.size() == 36);
     int reads = 0;
     const ReadInt read = [&](std::uint32_t h) {
         ++reads;
