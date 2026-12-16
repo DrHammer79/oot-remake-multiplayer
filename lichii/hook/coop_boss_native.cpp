@@ -3025,6 +3025,58 @@ std::vector<std::string> Table::TakeNotes() {
     return std::exchange(notes_, {});
 }
 
+std::string Table::CrashNote(std::size_t cap) const {
+    std::lock_guard lock(mutex_);
+    if (by_bsa_.empty()) {
+        return {};
+    }
+    std::string out = "bosses n=" + std::to_string(by_bsa_.size()) + " step=" + std::to_string(steps_) +
+                      " zero_fixes=" + std::to_string(counts_.zero_fixes) + "\n";
+    if (out.size() > cap) {
+        return {};
+    }
+    std::size_t left = by_bsa_.size();
+    const auto line = [](std::uint64_t bsa, const Entry& e) {
+        std::string s = e.name.empty() ? std::string("unnamed") : e.name;
+        for (char& c : s) {
+            if (c == ':' || c == '/' || c == '\\' || c == ' ' || static_cast<unsigned char>(c) < 32) {
+                c = '_';  // (one word; nothing label() would redact the line for)
+            }
+        }
+        s += e.role == Role::owner ? " ours" : " copy=" + std::to_string(e.owner);
+        s += " bsa=" + Hex(bsa) + " actor=" + Hex(e.actor);   // (Hex: 0x...)
+        s += " brain=" + (e.read_brain ? std::to_string(*e.read_brain) : std::string("?"));
+        s += " wanted=" + (e.wanted ? std::to_string(e.wanted->brain_verb) : std::string("-"));
+        s += " starts=" + std::to_string(e.own_starts) + " skipped=" + std::to_string(e.own_skipped);
+        s += " zero=" + std::to_string(e.zero_steps) + " drift_fixes=" + std::to_string(e.drift_fixes);
+        if (e.dying) s += " dying";
+        if (e.plain) s += " plain";
+        if (e.held) s += " held";
+        if (e.mirror) s += " mirror";
+        return s + "\n";
+    };
+    constexpr std::size_t kMoreRoom = 16;  // "+<k> more\n"
+    bool full = false;
+    for (const bool copies : {true, false}) {  // (the copies first: a put of ours is what a record would prove)
+        for (const auto& [bsa, e] : by_bsa_) {
+            if (full || (e.role == Role::copy) != copies) {
+                continue;
+            }
+            std::string l = line(bsa, e);
+            if (out.size() + l.size() + (left > 1 ? kMoreRoom : 0) > cap) {
+                full = true;
+                continue;
+            }
+            out += l;
+            --left;
+        }
+    }
+    if (left > 0) {
+        out += "+" + std::to_string(left) + " more\n";
+    }
+    return out;
+}
+
 void Table::Reset() {
     std::lock_guard lock(mutex_);
     by_bsa_.clear();

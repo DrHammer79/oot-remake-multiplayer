@@ -37,8 +37,11 @@ game), then one `Session N: module vX (protocol P)` line for each session read (
 protocol P`; `module version not in the log` when a log has none), then one line per new problem with how many times it came
 (`2x [hos Presentation Thread] coop: boss: could not move into the boss room ... giving up`). When a session ended in a crash (a
 `CRASH:` line in its log), a last part under the one heading `Before the crash (the last 30 coop: lines of each crashed run,
-not counted):` gives, as `Session N:`, the last 30 `coop:` lines written before the first `CRASH:` line, in their order, so the
-report says what led up to it (scene loads, menus, events). They are masked as every line is (a line that still holds an
+with every boss brain line before them (the newest 60), not counted):` gives, as `Session N:`, the last 30 `coop:` lines written
+before the first `CRASH:` line, in their order, so the report says what led up to it (scene loads, menus, events), and with them
+every `coop: bosses:` brain line of that run before it (a copy's brain verb against its owner's, its own AI started again, a
+put-back refused, a copy held from its owner's first state, ours held in a brain verb; the newest 60), each once, in the log's
+order (row 1313: the crash record's own `coop_note:` lines name every boss entry's brain verb at the crash). They are masked as every line is (a line that still holds an
 address is replaced by a note), cut at 300 characters, not counted as problems, and given for the newest 3 crashed sessions.
 A crash seen before makes no report by itself; when its new crash record is sent, the same lines go in that zip's
 `problem-report.txt`. The bot's Version column shows

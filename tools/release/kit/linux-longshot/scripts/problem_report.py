@@ -108,7 +108,13 @@ SESSIONS_LISTED = 20
 # newest CRASH_TAIL_RUNS crashed runs of one report)
 CRASH_TAIL_LINES = 30
 CRASH_TAIL_RUNS = 3
-CRASH_TAIL_HEADING = f"Before the crash (the last {CRASH_TAIL_LINES} coop: lines of each crashed run, not counted):"
+# (tooling-crash-record-boss-brains-0144, row 1313: every boss brain line of the run before the crash goes with them, the
+# newest CRASH_BRAIN_LINES, in the log's order: the 523 discriminator "a copy's brain verb is N, the owner's M", "its own
+# AI started again (brain 0)", "put back ... refused", "held from the owner's first state", "ours held ... (brain N")
+CRASH_BRAIN_LINES = 60
+CRASH_BRAIN = re.compile(r"coop: bosses: .*(?:brain verb|\(brain \d|started again|put back|owner's first state)")
+CRASH_TAIL_HEADING = (f"Before the crash (the last {CRASH_TAIL_LINES} coop: lines of each crashed run, with every boss brain "
+                      f"line before them (the newest {CRASH_BRAIN_LINES}), not counted):")
 PROBLEM_LOCK = re.compile(r"multiplayer tab: the menu's lock (?:held|waited) (\d+) ms")
 PROBLEM_LOCK_MIN = 500
 NAME_AT = re.compile(r"player \d+ (?:joined|left): (?P<a>[^(]+?)(?= \(|$)|player \d+ '(?P<b>[^']+)'|"
@@ -434,17 +440,21 @@ def read_run(path, mask, user, pc, known, names=None, crash_tail=None):
     seen_kinds = {}
     lock_max, lock_line = 0, ""
     merge_tail = []
-    coop_tail = collections.deque(maxlen=CRASH_TAIL_LINES)
+    coop_tail = collections.deque(maxlen=CRASH_TAIL_LINES)   # (line number, line)
+    brain_tail = collections.deque(maxlen=CRASH_BRAIN_LINES)  # (row 1313: the boss brain lines)
     before_crash = None   # set at the first CRASH line
     with open(path, encoding="utf-8", errors="replace") as f:
-        for line in f:
+        for n, line in enumerate(f):
             line = line.rstrip("\r\n")
             add_names(line, names)
             if before_crash is None:
                 if "CRASH:" in line:
-                    before_crash = list(coop_tail)
+                    # (the last coop: lines and the boss brain lines, each once, in the log's order)
+                    before_crash = [t for _, t in sorted(dict(list(coop_tail) + list(brain_tail)).items())]
                 elif "coop:" in line:
-                    coop_tail.append(line)
+                    coop_tail.append((n, line))
+                    if "coop: bosses: " in line and CRASH_BRAIN.search(line):
+                        brain_tail.append((n, line))
             if not module and "coop: build " in line:
                 mm = PROBLEM_MODULE.search(line)
                 if mm:

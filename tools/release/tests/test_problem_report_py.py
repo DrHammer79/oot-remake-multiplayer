@@ -335,6 +335,34 @@ class Masking(unittest.TestCase):
             self.assertIsNone(pr.new_report(logs[1:], state, Path(d), "", USER, PC, None, None, again))
             self.assertEqual(len(again), 32)
 
+    def test_crash_context_keeps_every_boss_brain_line(self):
+        # tooling-crash-record-boss-brains-0144 (row 1313): the boss brain lines before the crash go with the last 30
+        # coop: lines (each once, the log's order; the newest CRASH_BRAIN_LINES), other boss lines do not
+        brain = ["[hos host] coop: bosses: Enemy_Guay: a copy's brain verb is 0, the owner's 18 (own sets skipped 0, "
+                 "started 1)",
+                 "[hos host] coop: bosses: Enemy_Guay: brain verb 18 put back 3 times, refused: left until the owner's next "
+                 "state",
+                 "[hos host] coop: bosses: Enemy_Guay: action stream: copy 2 verb 4"]
+        early = ["[hos host] coop: bosses: Enemy_Peahat: a copy's brain verb is %d, the owner's 3 (own sets skipped 0, "
+                 "started 0)" % i for i in range(100, 170)]
+        lines = early + brain + ["[hos host] coop: menu: step %d end" % i for i in range(1, 41)] + [
+            "[hos host] coop: bosses: Enemy_Guay: a copy's brain verb is 12, the owner's 18 (own sets skipped 2, started 1)",
+            "[hos host] CRASH: exception 0xc0000005 (read 0x1f) at longshot.exe+0x1a2b3c",
+            "[hos host] coop: bosses: Enemy_Guay: a copy's brain verb is 44, the owner's 18 (after)"]
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d) / "longshot_log.txt"
+            log.write_text("\n".join(["[hos host] run_id: %032d" % 7] + lines) + "\n", encoding="utf-8")
+            tail = []
+            pr.read_run(str(log), pr.Mask(), USER, PC, [], None, tail)
+            self.assertEqual(len(tail), 30 + pr.CRASH_BRAIN_LINES - 1, tail[:3])   # (the last one in both: once)
+            self.assertIn("a copy's brain verb is 0, the owner's 18", tail[-32])
+            self.assertIn("put back 3 times, refused", tail[-31])
+            self.assertIn("brain verb is 12, the owner's 18", tail[-1])
+            self.assertEqual(tail[-30], "[hos host] coop: menu: step 12 end")
+            self.assertFalse(any("action stream" in t or "(after)" in t for t in tail))
+            self.assertIn("brain verb is 113,", tail[0])   # (the newest 60 brain lines: 113..169 and the three Guay ones)
+            self.assertFalse(any("brain verb is 112," in t for t in tail))
+
     def test_crash_context_short_and_no_log(self):
         with tempfile.TemporaryDirectory() as d:
             state = pr.read_report_state(Path(d) / "state.json")

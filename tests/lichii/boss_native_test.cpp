@@ -6979,3 +6979,26 @@ TEST_CASE("build-sync-enemies-0144 P1: a plain enemy ours from the start, or lon
     CHECK_FALSE(HoldPlain(u, g, Table::kPlainStallSteps * 2));
     CHECK(u.Totals().owner_stalls == 0);
 }
+
+TEST_CASE("native boss: the crash note names each entry, the copies first, its lines whole within the cap") {
+    // tooling-crash-record-boss-brains-0144 (row 1313): the record's coop_note lines
+    Table t;
+    CHECK(t.CrashNote(1536).empty());  // no entry: no note
+    t.SetOn(true, true);
+    Boss guay{kActor + 0x100, kBsa + 0x100, Role::owner, "Enemy_Guay", 1};
+    t.Publish({guay, Gohma(Role::copy)});
+    t.Receive(kActor, BossBsa{5, 18, std::nullopt, {}});
+    CHECK(t.OnBrainVerb(kBsa, 2, false, false));  // its own set: skipped
+    const std::string note = t.CrashNote(1536);
+    const std::string copy_line = "Enemy_DungeonBoss_Gohma copy=2 bsa=0x2000000 actor=0x1000000 brain=? wanted=18 "
+                                  "starts=0 skipped=1 zero=0 drift_fixes=0\n";
+    const std::string owner_line = "Enemy_Guay ours bsa=0x2000100 actor=0x1000100 brain=? wanted=- starts=0 skipped=0 "
+                                   "zero=0 drift_fixes=0\n";
+    CHECK(note == "bosses n=2 step=0 zero_fixes=0\n" + copy_line + owner_line);
+    CHECK(note.find(':') == std::string::npos);
+    CHECK(note.find('/') == std::string::npos);
+    // A cap with room for the head and one line: the copy's line, then how many were left out.
+    const std::string cut = t.CrashNote(std::string("bosses n=2 step=0 zero_fixes=0\n").size() + copy_line.size() + 16);
+    CHECK(cut == "bosses n=2 step=0 zero_fixes=0\n" + copy_line + "+1 more\n");
+    CHECK(t.CrashNote(10).empty());  // not even the head: none
+}
