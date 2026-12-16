@@ -1000,6 +1000,12 @@ public:
     // The server frees the fight lock of such a boss on its own (boss_stall_us), so it can be handed over.
     static constexpr std::uint64_t kStallSteps = 1500;
     static constexpr int kMaxStallRechoices = 3;  // per held move; then left (the server's hand-over is next)
+    // build-sync-enemies-0144 P1: a plain enemy (never judged by kStallSteps) is judged for this long after it was
+    // made ours: its body ran its old owner's moves as a copy, so a move it was handed in may be one its own AI never
+    // chose and never ends. Stuck for kPlainStallSteps there: its AI chooses again, at most once per held move.
+    static constexpr std::uint64_t kPlainWatchSteps = 1800;  // 30 s
+    static constexpr std::uint64_t kPlainStallSteps = 480;   // 8 s
+    static constexpr int kMaxPlainStallRechoices = 1;
     // Row 178's fall guard: our own boss (never a plain enemy, not dying, not in our event) whose place is this
     // far below its first seen place (its fight start: no boss room's floor is 40 m under its boss's start;
     // free fall covers it in under 3 s) fell out of its room: its AI chooses again once per fall (its brain
@@ -1138,6 +1144,7 @@ private:
         std::optional<std::int32_t> hold_action;
         std::optional<std::int32_t> hold_life;
         std::uint64_t hold_since = 0;
+        std::uint64_t made_ours_at = 0;  // build-sync-enemies-0144 P1: the step a copy became ours (0: not)
         std::uint64_t hold_asks = 0;
         int hold_rechoices = 0;
         bool rechoose = false;
@@ -1238,7 +1245,8 @@ private:
         bool no_node_noted = false;
     };
     void EndStartHold(Entry& e, const char* why);  // (says the hold's asks again; clears it)
-    void Hold(Entry& e, const Boss& b, bool member_waits);   // the owner's stall check (Publish)
+    void Hold(Entry& e, const Boss& b, bool member_waits, std::uint64_t stall_steps = kStallSteps,
+              int max_rechoices = kMaxStallRechoices);   // the owner's stall check (Publish)
     void Fall(Entry& e, const Boss& b);   // row 178's fall guard (Publish; a boss, owner or copy: its start)
     bool OwnTime(const Entry& e) const;   // the copy's own changes run now
     // fix-enemy-move-not-taken-0141: the front change is an owner's move for the slot answered busy (row 211): it goes
