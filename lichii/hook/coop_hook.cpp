@@ -780,8 +780,10 @@ public:
             const auto list = CoopPickups::LoadOneTime(file, note);
             if (!list || list->hearts.empty()) {
                 one_time_why_ = list ? file + " has no heart lines" : note;
+                // (fix-one-time-list-missing-0144: the start merge's word first: a report cuts the line, and the
+                // file's path before it hid it in all 9 v0.14.3 reports)
                 if (const std::string said = CoopPickups::StartMergeSaid("One-time pickups:"); !said.empty()) {
-                    one_time_why_ += "; the start merge said: " + said;
+                    one_time_why_ = "the start merge said: " + said + "; " + one_time_why_;
                 }
             }
             if (list) {
