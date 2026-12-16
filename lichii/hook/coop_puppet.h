@@ -887,6 +887,8 @@ struct Target {
     // swing, a roll, an item...): their real Player is kept, parked out of sight with no input, and the donor is
     // drawn as their puppet. Back to the real Player = show/hide only: the real Player is never deleted for it.
     bool native_parked = false;
+    // fix-native-player-far-fallback-0144: Remote::sample_age_ms (CoopNativeKeep::PutCounts); unset: not known.
+    std::optional<std::uint64_t> sample_age_ms;
 };
 // THE rule for "is this target drawn" (design-form-damage D3 step 1 removed design-forms-pvp-hit P1's unseen hurt
 // body: a formed player's every body is hidden, their Foe is their hit body).
@@ -1329,7 +1331,8 @@ public:
     // Row 11: a real Player farther than this from its player's place is put there (the game's own setter), after
     // CoopNativeKeep::kFarWaitMs past it (design-native-keep-patience-0142); put back this many times in a row with
     // no frame under kNativeFarM between them (~3 s at 600 ms each, as the 90 frames before), it does not follow its
-    // player's input: the session's real Players end.
+    // player's input: that player's copy is their puppet until our next scene load (fix-native-player-far-fallback-
+    // 0144: only put-backs with their input and place on time count, CoopNativeKeep::PutCounts).
     static constexpr float kNativeFarM = 1.5f;
     static constexpr std::uint32_t kNativeFarPuts = 5;
     // Row 381: one frame of a real Player's settle (Slot::native_settling) from its own AS command `own` (slot 0, as
@@ -1523,6 +1526,8 @@ private:
         bool model_checked = false;         // a tunic puppet's model (kTunicModelCheckMs)
         bool native = false;                // a real Player_<Age> (coop_native_player.h): run by the game
         std::uint32_t native_far = 0;       // its put-backs in a row, no frame under kNativeFarM between (row 11)
+        // fix-native-player-far-fallback-0144: a put-back not counted was said (CoopNativeKeep::PutCounts; once a run)
+        bool native_far_excused = false;
         std::uint64_t native_keep_ms = 0;   // row 405: the last frame CoopNativeKeep::Step ran (0: none yet)
         // design-native-keep-patience-0142: how long it has been past kNativeFarM (CoopNativeKeep::Keep::far_ms;
         // 0: not). Cleared with native_keep_ms, always.
@@ -2082,8 +2087,13 @@ private:
     std::size_t late_index_ = 0;                   // the Slot::late entry a Pending::late_take/late_drop is for
     static constexpr int kNativeTimeouts = 2;
     void TunicFails(const std::string& actor, const std::string& why);
-    // A remote real Player failed: a character's (CoopNative_<Age>_C<nnn>) only drops that copy, Link's ends them all.
+    // A remote real Player failed: a character's (CoopNative_<Age>_C<nnn>) only drops that copy, Link's only that
+    // player's real Player (NativeFailed); both are tried again at our next zone load.
     void NativeFails(const Slot& slot, const std::string& why);
+    // Since player n's last input frames came (NativeInputHeard), on our clock; unset: none came yet.
+    std::optional<std::uint64_t> NativeInputAge(std::uint8_t number, std::uint64_t now_ms);
+    std::array<std::uint32_t, coop::protocol::kMaxPlayers + 1> input_heard_{};     // NativeInputAge's last count
+    std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1> input_heard_ms_{};  // ... and when it changed
     // fix-carry-refused-custom-models-0144: the failed characters' real Players are tried again: `all` (a new session)
     // every one, else (our zone loaded) those whose player failed fewer than kNativeStrikes times this session.
     void RetryNativeCharacters(bool all);
@@ -2271,6 +2281,8 @@ struct Remote {
     // Issue 86: their DBNO state is not up (SetDownedPlayers; Publish fills it). Their crawl is then DBNO's, shown;
     // otherwise a crawl is a crawlspace and their copy is hidden (coop::host::visibility).
     bool downed = false;
+    // fix-native-player-far-fallback-0144: how old their newest place sample is (server now - its time); unset: none.
+    std::optional<std::uint64_t> sample_age_ms;
 };
 
 struct PlannerSettings {
@@ -2805,6 +2817,9 @@ bool NativeLookRefused(std::uint8_t number, std::uint64_t look_key);
 void ForgetNative(std::uint8_t number);
 // Our scene loaded (Planner::Plan): every transient refusal is tried again.
 void NativeLookSceneLoaded();
+// Input frames of player n came (the network thread, CoopNativePlayerGame::OnEvent); the count, any thread.
+void NativeInputHeard(std::uint8_t number);
+std::uint32_t NativeInputHeardCount(std::uint8_t number);
 // The calc thread: TheDirector's NativeLooks(), none while the puppets are off.
 std::vector<Director::LookView> NativeLooks();
 // The calc thread: TheDirector's SetNativeDressed (nothing while the puppets are off).
