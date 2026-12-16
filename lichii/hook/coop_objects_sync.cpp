@@ -408,6 +408,12 @@ struct PartRule {
     GroupPart part;
 };
 
+constexpr bool IsBongoHandName(std::string_view name) {
+    return name == "Enemy_DungeonBoss_BongoBongo_LeftHand" || name == "Enemy_DungeonBoss_BongoBongo_RightHand";
+}
+
+std::atomic<bool> g_bongo_hand_wraps{false};
+
 const std::vector<PartRule>& PartRules() {
     constexpr float kAny = 0.0f;
     constexpr float kSummoned = 40.0f;  // what a boss calls up stays near it
@@ -450,9 +456,14 @@ const std::vector<PartRule>& PartRules() {
         // ever grabbed. Morpha's copy in game i still sends tentacle i the owner's attack (carried keys, M1).
         // An older server ignores the bit: the tentacles follow Morpha's owner as before.
         r.push_back({"Enemy_DungeonBoss_Morpha_Tentacle", GroupPart{{"Enemy_DungeonBoss_Morpha"}, kAny, true, true}});
-        boss("Enemy_DungeonBoss_BongoBongo",
-             {"Enemy_DungeonBoss_BongoBongo_LeftHand", "Enemy_DungeonBoss_BongoBongo_RightHand"},
-             kAny);
+        // design-boss-part-targets P6b: each hand has a player of its own (SH5 own_owner, the server's part_owner, S1
+        // rotation), not the body's owner: a hand's target search runs in the game that runs it, so with both hands in
+        // the body's owner's game only that player was ever attacked. The body's owner still decides each hand's orders
+        // (S4, coop_boss_orders.h: wraps 60/61, patch 0099) and takes their answers; the clap joins both hands in its
+        // game (object_state::parts_join, 6a). An older server ignores the bit: the hands follow the body as before.
+        // Only with both wraps (SetBongoHandWraps): without them PartOf gives the hands the body's owner (own_owner off).
+        r.push_back({"Enemy_DungeonBoss_BongoBongo_LeftHand", GroupPart{{"Enemy_DungeonBoss_BongoBongo"}, kAny, true, true}});
+        r.push_back({"Enemy_DungeonBoss_BongoBongo_RightHand", GroupPart{{"Enemy_DungeonBoss_BongoBongo"}, kAny, true, true}});
         boss("Enemy_DungeonBoss_Ganon",
              {"Enemy_DungeonBoss_Ganon_Attention", "Enemy_DungeonBoss_Ganon_Crystal",
               "Enemy_DungeonBoss_Ganon_LegAttention", "Enemy_DungeonBoss_Ganon_SecondHalfBattle"},
@@ -508,9 +519,23 @@ const std::vector<PartRule>& PartRules() {
 
 const GroupPart* PartOf(std::string_view name) {
     for (const PartRule& rule : PartRules()) {
-        if (rule.member == name) return &rule.part;
+        if (rule.member != name) continue;
+        if (IsBongoHandName(name) && !BongoHandWraps()) {
+            // design-boss-part-targets P6b: the runtime lacks wraps 60/61, so the hands' rule without own_owner.
+            static const GroupPart unwrapped{rule.part.roots, rule.part.reach, rule.part.boss, false};
+            return &unwrapped;
+        }
+        return &rule.part;
     }
     return nullptr;
+}
+
+void SetBongoHandWraps(bool both_wrapped) {
+    g_bongo_hand_wraps.store(both_wrapped, std::memory_order_relaxed);
+}
+
+bool BongoHandWraps() {
+    return g_bongo_hand_wraps.load(std::memory_order_relaxed);
 }
 
 std::optional<std::int32_t> RaisedMaxLife(std::int32_t link_max, std::int32_t flag) {

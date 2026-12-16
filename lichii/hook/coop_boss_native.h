@@ -680,6 +680,13 @@ public:
     void SetMirror(bool on);
     bool MirrorOn() const;
     bool Mirrors(std::string_view name) const;  // on, and the mirror boss (or a part of it)
+    // design-150-darklink-mirror-0141 phase 2: our Link's unfitness for the next Publish ("" fit, "downed", "form";
+    // CoopObjects each walk) and the unfit gate's switch (LICHII_COOP_DARKLINK_UNFIT_GATE, on unless "0").
+    void SetOurUnfit(std::string why);
+    void SetUnfitGate(bool on);
+    // The mirror copies held in their own slot 0 now (our Link unfit, CoopBossMirror::UnfitWatch), by actor: the
+    // objects layer hands them to the copy gate with nothing passing.
+    std::vector<std::uint64_t> CopiesGatedIdle() const;
     bool BrainOn() const;
     bool ActionsOn() const;
 
@@ -1138,6 +1145,7 @@ private:
         bool plain = false;                // (Boss::plain)
         bool mirror = false;               // design-150-darklink-mirror-0141: Dark Link with the mirror on (SetMirror)
         bool mirror_said = false;          // ... "a copy mirrors its own Link" said (once per entry)
+        CoopBossMirror::UnfitWatch unfit;  // ... phase 2: our Link unfit (gated idle, the "copy attacks?" log)
         std::uint64_t part_hold_since = 0;  // fix-discord-u16-b1: the step its hold began (0: none)
         bool part_hold_spent = false;       // ... held kPartHoldSteps: not again until no part of it is dying
         std::optional<std::int32_t> part_hold_verb;  // fix-discord-u16-b1-3: its brain verb when the hold began
@@ -1319,6 +1327,8 @@ private:
     bool turns_ = false;
     bool held_from_first_ = true;  // (enemy-sync phase 2: SetHeldFromFirst)
     bool mirror_ = true;           // (design-150-darklink-mirror-0141: SetMirror)
+    std::string our_unfit_;        // (phase 2: SetOurUnfit)
+    bool unfit_gate_ = true;       // (phase 2: SetUnfitGate)
     // Row 524 (design-fix-523 3.3): the highest seq any entry of ours has held. A re-made entry of ours goes on above
     // it, so a copy that lived through our entry's absence never holds a higher seq of us. Never cleared (not by
     // EndSession, a new game or Reset): a seq that only rises is harmless.

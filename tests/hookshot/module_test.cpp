@@ -3380,6 +3380,33 @@ TEST_CASE("hookshot: patch-v4 0069 (horse guard, v3 0095 on v4): three wrap site
     CHECK(module.find("if (id >= HOS_COOP_WRAP_HORSE_FIRST && id <= HOS_COOP_WRAP_HORSE_LAST) {") != std::string::npos);
 }
 
+TEST_CASE("hookshot: patch-v4 0076 (boss hands, v3 0099 on v4): two wrap sites 60-61, the module's ids, the mask bits") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches-v4" / "0076-coop-v4-boss-hands-wrap.patch");
+    const std::string ids = ReadFile(kRepo / "hookshot" / "src" / "hos_coop_boss_hands.h");
+    CHECK(ids.find("HOS_COOP_WRAP_BOSS_HAND 60u") != std::string::npos);
+    CHECK(ids.find("HOS_COOP_WRAP_BOSS_BODY 61u") != std::string::npos);
+    for (const char* row : {"name = \"coop.wrap.bossHand\"", "wrapper = \"hos_coop_wrap_60\"", "f_8266ecb0",
+                            "name = \"coop.wrap.bossBody\"", "wrapper = \"hos_coop_wrap_61\"", "f_82670550",
+                            "+coop.wrap.bossHand\tcore", "+coop.wrap.bossBody\tcore",
+                            "+COOP_WRAPPER(60) COOP_WRAPPER(61)", "COOP_BITS(60, 61)"})
+        CHECK(patch.find(row) != std::string::npos);
+    // (main+0x264ecb0 / main+0x2650550 = f_8266ecb0 / f_82670550; three words inside each, at 0x14 / 0x18, no relative
+    // words; v3 0099's table checks the entry words)
+    CHECK(patch.find("signature_offset = 0x14\n+signature = \"910183fd aa0003f4 91010000\"") != std::string::npos);
+    CHECK(patch.find("signature_offset = 0x18\n+signature = \"9101c3fd aa0003f4 91010000\"") != std::string::npos);
+    const std::string v3 = ReadFile(kRepo / "hookshot" / "patches" / "0099-coop-boss-hands-wrap.patch");
+    CHECK(v3.find("(60, 0x264ecb0,") != std::string::npos);
+    CHECK(v3.find("(61, 0x2650550,") != std::string::npos);
+    // The module answers both through its one hos_coop_wrap, as v3's 0099, and makes the hands a player each only
+    // when the exe's hello carries both bits (a kit without them keeps the body's owner for the hands).
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    CHECK(module.find("if ((id == HOS_COOP_WRAP_BOSS_HAND || id == HOS_COOP_WRAP_BOSS_BODY) && phase == 0) {") !=
+          std::string::npos);
+    CHECK(module.find("const bool hand_wraps = WrapIn(HOS_COOP_WRAP_BOSS_HAND) && WrapIn(HOS_COOP_WRAP_BOSS_BODY);") !=
+          std::string::npos);
+    CHECK(module.find("CoopObjects::SetBongoHandWraps(hand_wraps);") != std::string::npos);
+}
+
 TEST_CASE("hookshot: patch 0096 (copy feel refuse): 0089's filter skips a feel request the module refused, never a setter") {
     const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0096-coop-copy-feel-refuse.patch");
     CHECK(patch.find("diff --git a/host/coop_native_guard.c") != std::string::npos);

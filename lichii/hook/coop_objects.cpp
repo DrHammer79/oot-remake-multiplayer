@@ -1002,6 +1002,13 @@ public:
                 std::exchange(release_dropped_, 0)};
     }
 
+    // design-150-darklink-mirror-0141 phase 2: the mirror copies held in their own slot 0 (our Link unfit:
+    // CoopBossNative::Table::CopiesGatedIdle), gated with nothing passing from the next game frame.
+    void WantIdleGate(std::vector<u64> actors) {
+        std::lock_guard lock(mutex_);
+        idle_gate_ = std::move(actors);
+    }
+
     void Want(u64 main, std::vector<Pose> poses, std::vector<u64> removes,
               std::vector<PlayWish> plays) {
         std::lock_guard lock(mutex_);
@@ -1286,6 +1293,7 @@ public:
                 return c;
             }
             work_plays_ = plays_;
+            work_idle_gate_ = idle_gate_;
             next_play_ = 0;
             TrimPlayNotes();  // issue #242: per-actor notes of copies no longer played (coop_mem_probe.h)
             GateFrame(guest, now_ms);
@@ -1826,6 +1834,16 @@ public:
                 entries.push_back({controller, p.address, pass});
                 gated_now_.insert(p.address);
             }
+            // design-150-darklink-mirror-0141 phase 2: an unfit Link's own Dark Link plays none of its own swings.
+            for (const u64 a : work_idle_gate_) {
+                if (gated_now_.contains(a) || !Alive(guest, a)) {
+                    continue;
+                }
+                if (const u64 controller = Controller(guest, a); controller != 0) {
+                    entries.push_back({controller, a, CoopCopyGate::Pass::none});
+                    gated_now_.insert(a);
+                }
+            }
         }
         ungate_.clear();
         gate.Update(entries);
@@ -2198,6 +2216,8 @@ private:
     static constexpr u64 kGateLogMs = 5000;
     std::unordered_set<u64> gated_now_;                   // the copies gated this frame
     std::vector<u64> ungate_;                             // made ours since the last frame (Release)
+    std::vector<u64> idle_gate_;       // design-150-darklink-mirror-0141 phase 2 (WantIdleGate)
+    std::vector<u64> work_idle_gate_;  // ... this frame's copy (GateFrame)
     std::unordered_map<u64, std::string> refused_name_;   // the last own ask refused per copy (one note per change)
     u64 gate_put_back_ = 0;
     u64 gate_refused_said_ = 0;
@@ -3659,7 +3679,12 @@ public:
             }
             TheBossMain().store(main_);
             bosses.SetPartsDying(sync_.BossesWithPartsDying());  // fix-discord-u16-b1 (before Publish's step)
+            // design-150-darklink-mirror-0141 phase 2: our Link unfit (downed, or played as an enemy form).
+            bosses.SetOurUnfit(CoopDbno::OurState() != CoopDbno::State::up ? "downed"
+                               : CoopEnemyFormsGame::OurFormActor() != 0   ? "form"
+                                                                           : "");
             bosses.Publish(list);
+            TheMover().WantIdleGate(bosses.CopiesGatedIdle());
             for (const auto& [address, state] : sync_.BossVerbsIn()) {
                 // design-enemy-status-looks P1 (C4a): a boss copy we froze plays none of its owner's verbs while the
                 // game's own freeze holds it; the latest (kept by the sync) goes on the frame after the thaw.
