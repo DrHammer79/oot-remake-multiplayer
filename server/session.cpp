@@ -3582,6 +3582,7 @@ std::optional<ConnectionId> Session::next_turn(Object& o, ConnectionId owner, st
   // not listed, and a plain enemy, keep today's rule (1 attack end, boss_turn_us).
   const TurnRule rule = o.boss ? turn_rule(o.actor, config_.boss_turn_us, config_.boss_turn_table)
                                : TurnRule{1, config_.boss_turn_us, false};
+  if (rule.steered) return std::nullopt;  // design-boss-target-steer-0142: one owner, the boss goes at each player
   if (now_us - turn_began < rule.min_us) return std::nullopt;
   // A plain enemy (ai-turns): only a kind its owner's game lists (takes_turns: the hook's big melee kinds), and at
   // most one move per enemy_turn_gap_us (report 138's shuttle).

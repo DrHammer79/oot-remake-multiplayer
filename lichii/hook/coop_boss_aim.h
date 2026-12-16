@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+// design-boss-target-steer-0142 phase 1 (Gohma): who a steered boss goes at, and the hits it landed on another player's
+// real-Player copy in its owner's game. Pure rules (tests/lichii/boss_aim_test.cpp); the hook (coop_boss_game.cpp
+// AimFrame) reads the places and puts the chosen body in the boss's Target slot 0 through the game's own
+// ActorLink::Set; the object walk (coop_objects_sync.cpp) carries the pick and the hits in the boss's samples
+// (ObjectComponent::aim), and the hit player's own game takes each hit on its own Link (CoopObjects::HurtOurLink).
+// One decision maker: only the boss OWNER's game picks; a copy's game only shows the same pick (its copy boss faces
+// that player) and takes the hits aimed at its own Link. No session (Solo): nothing here is called.
+
+#include <array>
+#include <cstdint>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <span>
+#include <string_view>
+#include <vector>
+
+#include "coop/protocol/messages.hpp"
+
+namespace CoopBossAim {
+
+// The nearest rule's hysteresis: the boss keeps its player until another is this much nearer (design phase 1).
+inline constexpr float kHysteresisM = 2.0f;
+// A player farther from the boss than this is not in its fight (outside the boss's area: never chosen). Guess
+// (logged): every boss room of the eight dungeons fits in it.
+inline constexpr float kAreaM = 40.0f;
+// How long one hit rides the boss's samples (they may be lost; the receiver takes each seq once), as row 230's.
+inline constexpr std::uint64_t kHitShowUs = 1'500'000;
+
+// A Target slot's ActorLink sits at slot + 0x08 (record +0x10, generation +0x18: CoopBossWatch::aim_addr). The game's
+// own write of an actor into an ActorLink is ActorLink::Set main+0x2bc440 (link, actor, u16 0), as our lock-on's
+// (coop_pvp_native.h kActorLinkSet; it stores [actor+0x1b0] and [actor+0x18] and lets the old actor go first).
+inline constexpr std::uint64_t kSlotLink = 0x08;
+inline constexpr std::uint64_t kActorLinkSet = 0x2bc440;
+inline constexpr std::uint64_t kActorPosition = 0x31c;  // 3 x f32 (coop_boss_shots.h)
+// The most Sets per boss per second: the game's own node may write slot 0 again (N3); we put ours back at most this
+// often and say how often we had to.
+inline constexpr std::uint32_t kSetsPerSecond = 4;
+
+// Phase 1: Gohma only (her N4 row is clean, docs/boss-multiplayer.md "Boss target steer"). The server's no-turn row
+// (server/boss_turns.hpp TurnRule::steered) names the same bosses.
+bool Steered(std::string_view actor);
+
+// One player who may be gone at. player 0 = our own Link (the owner's), else the other player's number.
+struct Candidate {
+    std::uint8_t player = 0;
+    coop::protocol::Vec3 at{};
+    bool ok = false;  // shown as a real-Player copy (not parked, not a pack look), not downed
+};
+struct Pick {
+    std::uint8_t player = 0;
+    float metres = 0.0f;
+    bool changed = false;  // another player than the frame before (or the first pick)
+};
+
+// The owner's rule, per boss: the nearest player in the area, kept until another is kHysteresisM nearer.
+class Policy {
+public:
+    std::optional<Pick> Choose(std::uint64_t boss, const coop::protocol::Vec3& boss_at,
+                               std::span<const Candidate> candidates);
+    void Keep(std::span<const std::uint64_t> bosses);  // bosses not listed are forgotten
+    void Forget() { current_.clear(); }
+
+private:
+    std::map<std::uint64_t, std::uint8_t> current_;
+};
+
+float Distance(const coop::protocol::Vec3& a, const coop::protocol::Vec3& b);
+
+// The owner's picks and hits (calc thread) for the object walk's samples, and the copy side's received picks and
+// hits for our Link (the walk's Apply). One mutex.
+class Board {
+public:
+    struct Given {
+        std::uint32_t seq = 0;
+        std::int32_t quarters = 0;
+        coop::protocol::Vec3 at{};
+        coop::protocol::Vec3 from{};  // the boss's place in the owner's game
+    };
+    // Owner side. player 0 = our own Link (sent as our number, SetSelf).
+    void SetSelf(std::uint8_t self);
+    std::uint8_t Self() const;
+    void Own(std::uint64_t boss, std::optional<std::uint8_t> player);
+    std::uint32_t Hit(std::uint64_t boss, std::uint8_t player, std::int32_t quarters, const coop::protocol::Vec3& at,
+                      std::uint64_t now_us);
+    // The component for the boss's next sample (none: not steered); fresh: another pick or hit than the last asked
+    // (the walk then sends at once).
+    std::optional<coop::protocol::BossAim> Out(std::uint64_t boss, std::uint64_t now_us, bool* fresh);
+    void KeepOwned(std::span<const std::uint64_t> bosses);
+    // Copy side: the owner's component on the sample of our copy at `copy`. Hits for `self` not taken yet are kept for
+    // TakeOurs; the pick is kept for AimedAt.
+    void In(std::uint64_t copy, const coop::protocol::BossAim& aim, std::uint8_t self, const coop::protocol::Vec3& from);
+    std::optional<std::uint8_t> AimedAt(std::uint64_t copy) const;  // a player's number (ours too)
+    std::vector<Given> TakeOurs();
+    void Forget();
+
+private:
+    struct Owned {
+        std::optional<std::uint8_t> player;
+        std::uint32_t seq = 0;
+        std::vector<std::pair<std::uint64_t, coop::protocol::BossAimHit>> hits;  // (sent until, hit)
+        std::uint64_t sent_key = 0;
+    };
+    struct Copy {
+        std::uint8_t player = 0;
+        std::uint32_t seq_in = 0;
+    };
+    mutable std::mutex mutex_;
+    std::uint8_t self_ = 0;
+    std::map<std::uint64_t, Owned> owned_;
+    std::map<std::uint64_t, Copy> copies_;
+    std::vector<Given> ours_;
+};
+Board& TheBoard();
+
+}  // namespace CoopBossAim

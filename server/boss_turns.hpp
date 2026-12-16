@@ -16,6 +16,10 @@ struct TurnRule {
   // S3: an attack end of a plain (not own_owner) part of the group counts as the root's (Bongo Bongo: his hands'
   // phase has no attack on the body, so without it only the body's owner was ever attacked).
   bool part_edges = false;
+  // design-boss-target-steer-0142: the boss's owner game puts the player it goes at in its own target slot
+  // (lichii/hook/coop_boss_aim.h): it takes no turns and keeps one owner for the fight (next_turn gives none); the
+  // non-turn hand-overs (owner down, paused, away, left) are kept. table = false gives the default row back.
+  bool steered = false;
   bool operator==(const TurnRule&) const = default;
 };
 
@@ -35,7 +39,8 @@ inline TurnRule turn_rule(std::string_view actor, std::uint64_t boss_turn_us, bo
   }
   // Queen Gohma: her claw is one short attack and she must crawl to her target first; a turn at every claw sent her
   // back and forth between two players without reaching either (report 138's shuttle).
-  if (actor == "Enemy_DungeonBoss_Gohma") return {2, 6'000'000, false};
+  // design-boss-target-steer-0142 phase 1: steered (CoopBossAim::Steered), no turns. Its old row was {2, 6 s}.
+  if (actor == "Enemy_DungeonBoss_Gohma") return {2, 6'000'000, false, true};
   // Ganon (both halves: the second half is a part of his group): the player he faces is the bait and the others
   // need time behind him at the tail; a turn at every swing turned him round before anyone got there.
   if (actor == "Enemy_DungeonBoss_Ganon") return {2, 6'000'000, false};

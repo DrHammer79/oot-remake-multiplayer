@@ -12001,33 +12001,20 @@ bool said(const std::vector<std::string>& lines, const std::string& text) {
 }
 }  // namespace
 
-TEST_CASE("bpt S2: Queen Gohma turns at her second attack end and 6 s with one owner, counted again per owner") {
+TEST_CASE("design-boss-target-steer-0142 P1: a steered Queen Gohma takes no turns, one owner for the fight") {
+  // Her old row was {2 attack ends, 6 s}; steered (TurnRule::steered) her owner's game puts the player she goes at
+  // in her own target slot (lichii/hook/coop_boss_aim.h), so no attack end hands her over.
   std::vector<std::string> lines;
   TableHarness h("Enemy_DungeonBoss_Gohma", quiet_config(), &lines);
   REQUIRE(h.session.object_owner(placed(7)) == owned(1, 0));
-  h.run(7 * kSecond);
-  attack_ends(h, 1, 0, 11);  // her first claw (7 s in): today a turn, now she stays
-  h.run(250'000);
-  CHECK(h.root_asks(1).empty());
-  h.run(kSecond);
-  attack_ends(h, 1, 0, 11);  // the second: player 2's turn
-  h.run(250'000);
-  REQUIRE(h.root_asks(1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
-  CHECK(said(lines, "boss turns: Enemy_DungeonBoss_Gohma of player 1: its attack ended: to player 2 (turn 1) (attack 2 of 2)"));
-  h.answer(1, 0);
-  REQUIRE(h.session.object_owner(placed(7)) == owned(2, 1));
-  h.clear();
-  // Player 2: two attack ends within 6 s are not enough, nor one after 6 s (counted from player 2's own first).
-  h.run(kSecond);
-  attack_ends(h, 2, 1, 11);
-  h.run(kSecond);
-  attack_ends(h, 2, 1, 11);
-  h.run(250'000);
-  CHECK(h.root_asks(2).empty());  // 2 ends, 2.5 s
-  h.run(4 * kSecond);
-  attack_ends(h, 2, 1, 11);  // the third, 6.75 s: back to player 1
-  h.run(250'000);
-  CHECK(h.root_asks(2) == std::vector<HandoverAsk>{{placed(7), 1, 1}});
+  for (int i = 0; i < 6; ++i) {
+    h.run(4 * kSecond);
+    attack_ends(h, 1, 0, 11);
+    h.run(250'000);
+    CHECK(h.root_asks(1).empty());
+  }
+  CHECK(h.session.object_owner(placed(7)) == owned(1, 0));
+  CHECK(std::none_of(lines.begin(), lines.end(), [](const std::string& l) { return l.rfind("boss turns:", 0) == 0; }));
 }
 
 TEST_CASE("bpt S2: the turn table off gives Gohma today's rule (every attack end, 4 s)") {
