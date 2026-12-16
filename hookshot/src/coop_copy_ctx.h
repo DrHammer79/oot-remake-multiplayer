@@ -105,8 +105,11 @@ public:
     // Refusing (phase 2) and Refuses(note kind, hash): the hash register is set to 0 in `x` (the setter writes nothing).
     std::optional<NewKey> Write(std::uint32_t id, std::uint64_t* x, const void* ctx);
     // A feel request (wrap id of hos_coop_copy_feel.h, registers) on `ctx` (design-copy-feel-guards-0142 phase 1):
-    // counted when in a note; a caller not seen before (for this request and kind) comes back once.
-    std::optional<CoopCopyFeel::NewCaller> Feel(std::uint32_t id, const std::uint64_t* x, const void* ctx);
+    // counted when in a note; a caller not seen before (for this request and kind) comes back once. Phase 2: Refusing()
+    // and a COPY's note (its row's refuse on): x0 (x1) get the function's "nothing" answer and *skip is set (the filter
+    // then skips the game's function).
+    std::optional<CoopCopyFeel::NewCaller> Feel(std::uint32_t id, std::uint64_t* x, const void* ctx,
+                                                bool* skip = nullptr);
     // A per-site guard said "another player's" (kind bits) for `actor` on `ctx` (N8).
     void Site(std::uint32_t site, std::uint32_t kind, std::uint64_t actor, const void* ctx);
     // Once a frame (the calc thread): marks notes untouched for kStaleFrames frames stale; the per-60 s lines when

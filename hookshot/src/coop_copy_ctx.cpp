@@ -230,12 +230,23 @@ std::optional<NewKey> Table::Write(std::uint32_t id, std::uint64_t* x, const voi
     return std::nullopt;
 }
 
-std::optional<CoopCopyFeel::NewCaller> Table::Feel(std::uint32_t id, const std::uint64_t* x, const void* ctx) {
+std::optional<CoopCopyFeel::NewCaller> Table::Feel(std::uint32_t id, std::uint64_t* x, const void* ctx, bool* skip) {
+    if (skip != nullptr) *skip = false;
     const auto row = CoopCopyFeel::RowOf(id);
     if (x == nullptr || !row) return std::nullopt;
     const auto in = Inner(ctx);
     if (!in) return std::nullopt;
-    return feel_.Count(*row, KindOf(in->kind), in->kind, in->actor, x[30]);
+    auto said = feel_.Count(*row, KindOf(in->kind), in->kind, in->actor, x[30]);
+    // Phase 2: a copy's request only (a seat plays at this PC: its pad and camera are its own; a name alone is ours).
+    const CoopCopyFeel::Row& r = CoopCopyFeel::kRows[*row];
+    if (Refusing() && r.refuse && (in->kind & kCopy) != 0) {
+        x[0] = r.x0;
+        if (r.two_regs) x[1] = 0;
+        feel_.Refuse(*row);
+        if (skip != nullptr) *skip = true;
+        if (said) said->refused = true;
+    }
+    return said;
 }
 
 void Table::Site(std::uint32_t site, std::uint32_t kind, std::uint64_t actor, const void* ctx) {
@@ -324,7 +335,7 @@ std::vector<std::string> Table::OnFrame(std::uint64_t now_ms) {
     // design-copy-feel-guards-0142 phase 1: the feel requests counted in a note (totals), when they changed.
     const CoopCopyFeel::Totals f = feel_.Now();
     if (f != feel_last_) {
-        lines.push_back(CoopCopyFeel::Line(f, feel_.Callers(), feel_.CallersFull()));
+        lines.push_back(CoopCopyFeel::Line(f, feel_.Callers(), feel_.CallersFull(), feel_.RefusedNow()));
         feel_last_ = f;
     }
     last_ = t;
