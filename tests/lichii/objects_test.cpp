@@ -4971,6 +4971,48 @@ TEST_CASE("objects: a copy Gohma in her owner's pre-battle ceiling wait with our
     CHECK_FALSE(run(1.0f, "Pre_Battle_Ceiling_Wait", 1));  // ours already: our own AI finds our Link
 }
 
+TEST_CASE("objects: fix-gohma-start-0144: a copy Gohma whose own AI found our Link in her owner's ceiling wait is "
+          "flagged targeting from anywhere in the room") {
+    static constexpr const char* kGohma = "Enemy_DungeonBoss_Gohma";
+    // Our Link 20 m across from her (not under her: row 303's rule alone says nothing), looking up.
+    auto run = [&](bool found, const std::string& owners, std::uint8_t owner = 2,
+                  const char* name = kGohma) {
+        Sync sync;
+        sync.SetPlayer(proto::Vec3{20.0f, 0.0f, 0.0f});
+        auto seen = [&] {
+            Seen s = Acting(0x100, 0x11, 2, 0.0f, owners, name);
+            s.position[1] = 13.0f;
+            return s;
+        };
+        Tick(sync, 0, {seen()});
+        const proto::ObjectId id = *sync.IdOf(0x100);
+        Own(sync, id, owner);
+        std::optional<std::uint8_t> flags;
+        for (std::uint64_t t = 10; t < 1500; t += 66) {
+            proto::ObjectSample s = OwnerSample(id, owner, t * kMs, 0.0f, 2, owners);
+            s.state.position = proto::Vec3{0.0f, 13.0f, 0.0f};
+            sync.Receive(s);
+            if (found && t >= 100 && t < 400) {
+                sync.NoteOwnFind(0x100, t * kMs);  // her brain here asked its find (Table::TakeOwnFinds)
+            }
+            for (const auto& p : All<proto::ObjectPresent>(Tick(sync, t * kMs, {seen()}))) {
+                flags = p.objects[0].flags;
+            }
+        }
+        return flags && (*flags & kTargeting) != 0;
+    };
+    CHECK(run(true, "Pre_Battle_Ceiling_Wait"));         // found here: the server gives her to us (row 303)
+    CHECK_FALSE(run(false, "Pre_Battle_Ceiling_Wait"));  // not found, not under her: the owner keeps her
+    CHECK_FALSE(run(true, "Walk"));                      // her fight runs: a copy's own other move claims nothing
+    // review-0144-bt: the owner's own AI found its Link (her turn / find): a copy's own ask back to its wait is no find.
+    CHECK_FALSE(run(true, "Pre_Battle_Ceiling_Find"));
+    CHECK_FALSE(run(true, "Pre_Battle_Ceiling_Turn"));
+    CHECK(CoopObjects::WaitsUnfoundOnCeiling(kGohma, "Pre_Battle_Ceiling_Wait"));
+    CHECK_FALSE(CoopObjects::WaitsUnfoundOnCeiling(kGohma, "Pre_Battle_Ceiling_Find_LOD"));
+    CHECK_FALSE(run(true, "Pre_Battle_Ceiling_Wait", 1));  // ours already: our own AI runs her find
+    CHECK_FALSE(run(true, "Pre_Battle_Ceiling_Wait", 2, "Enemy_Gohma_Larva"));  // no boss
+}
+
 TEST_CASE("objects: a copy whose wake the Mover put back once is flagged targeting (issue 157)") {
     // A buried Peahat's AI asks for its rise once; the Mover plays the
     // owner's ground animation over it on the next game frame, so every walk

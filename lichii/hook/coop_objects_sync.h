@@ -713,6 +713,8 @@ bool IsCeilingWait(std::string_view name);
 // Row 303: that, or a boss in its pre-battle wait on the ceiling (Gohma's 'Pre_Battle_Ceiling_*'), whose fight its
 // own game's AI starts only for a Link it perceives: a copy's player under it claims it (the server hands it over).
 bool WaitsOnCeilingForLink(std::string_view actor, std::string_view animation);
+// fix-gohma-start-0144: that wait before any Link was found (not her '_Turn' / '_Find'): a copy's own find counts only then.
+bool WaitsUnfoundOnCeiling(std::string_view actor, std::string_view animation);
 // Our Link at `link` stands under a ceiling enemy at `enemy`: within
 // kCeilingUnderM across (x, z) and below it by at most kCeilingDropM (y up).
 inline constexpr float kCeilingUnderM = 4.0f;
@@ -1649,6 +1651,13 @@ public:
     // does (kWakeLatchUs): OBJECT_PRESENT flags it targeting and the server hands it over, never while its
     // owner's game fights it (in_fight, the owner's Link nearer). Present thread.
     void NoteOwnBrainWant(std::uint64_t address, std::uint64_t now_us);
+    // fix-gohma-start-0144 (CoopBossNative::Table::TakeOwnFinds): a boss copy whose own AI asked to leave what its
+    // owner plays. Read only while the owner's boss waits on its ceiling for its Link (WaitsOnCeilingForLink): our
+    // game's Link found her (Gohma's look-up, from anywhere in the room, not only under her), so the copy is flagged
+    // targeting for kCeilingFindKeepUs and the server gives her to us (row 303, chased_by): our game's AI plays her
+    // find and intro and every other game's copy follows it.
+    void NoteOwnFind(std::uint64_t address, std::uint64_t now_us);
+    static constexpr std::uint64_t kCeilingFindKeepUs = 3'000'000;
     static constexpr std::uint64_t kWakeLatchUs = 1'200'000;
     // Present thread (row 169): the boss copies read in a stun of their own this walk (their own game's stun
     // animation, the owner's last one not a stun: the reading that asks the hand-over, issue 150), every walk while
@@ -2169,6 +2178,7 @@ private:
         std::uint64_t took_over_at = 0;  // issue 157: its own AI's play put back (NoteTakeover)
         std::string took_over_name;      // ... and what it was (a guard's, issue 191)
         std::uint64_t brain_want_at = 0; // issue 101: its own brain asked for another phase (NoteOwnBrainWant)
+        std::uint64_t own_find_at = 0;   // fix-gohma-start-0144: a boss copy's own AI left its owner's wait (NoteOwnFind)
         std::uint64_t owner_anim_since = 0;  // the owner's animation (base name) is this one since
         // Row 392: `received` holds only our hand-over stand-in (where the copy stood here when it changed hands),
         // until the new owner's first real sample; one stamped no later than the stand-in replaces it.

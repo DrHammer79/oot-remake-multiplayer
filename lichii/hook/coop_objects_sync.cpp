@@ -1208,6 +1208,13 @@ bool WaitsOnCeilingForLink(std::string_view actor, std::string_view animation) {
     return IsCeilingWait(base) || (IsBoss(actor) && base.starts_with("Pre_Battle_Ceiling"));
 }
 
+bool WaitsUnfoundOnCeiling(std::string_view actor, std::string_view animation) {
+    // review-0144-bt: only her wait itself ('Pre_Battle_Ceiling_Wait'), not her '_Turn' / '_Find': in those the owner's
+    // own AI already found its Link, and a copy whose own AI then asks to go back to its wait is no find of ours.
+    const std::string_view base = AnimationBase(animation);
+    return IsCeilingWait(base) || (IsBoss(actor) && base.starts_with("Pre_Battle_Ceiling_Wait"));
+}
+
 bool UnderCeilingEnemy(const proto::Vec3& enemy, const proto::Vec3& link) {
     const float dx = enemy[0] - link[0];
     const float dz = enemy[2] - link[2];
@@ -2656,6 +2663,24 @@ void Sync::NoteOwnBrainWant(std::uint64_t address, std::uint64_t now_us) {
     Object& o = it->second;
     o.own_ai_at = now_us;  // row 97: its own AI acts (read while our event runs)
     o.brain_want_at = now_us;
+}
+
+void Sync::NoteOwnFind(std::uint64_t address, std::uint64_t now_us) {
+    const auto it = objects_.find(address);
+    if (it == objects_.end() || !IsBoss(it->second.name)) {
+        return;
+    }
+    Object& o = it->second;
+    const bool waits = !o.received.empty() && o.received.back().animation &&
+                       WaitsUnfoundOnCeiling(o.name, o.received.back().animation->name);
+    if (!waits) {
+        return;  // a fight's own other move: the owner's verbs drive it, nothing to claim
+    }
+    if (o.own_find_at == 0 || now_us < o.own_find_at || now_us - o.own_find_at > kCeilingFindKeepUs) {
+        notes_.emplace_back("bosses: " + o.name + ": our game's own AI found our Link while its owner's waits on "
+                            "the ceiling: claimed for our game, its fight starts here (fix-gohma-start-0144)");
+    }
+    o.own_find_at = std::max<std::uint64_t>(now_us, 1);
 }
 
 std::optional<float> Sync::LureDistance(const proto::Vec3& at) const {
@@ -4604,7 +4629,10 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 owner->second.player != self && now_seen.contains(address) && !o.received.empty() &&
                 now_us >= o.received.back().time && now_us - o.received.back().time <= kPoseStaleUs &&
                 o.received.back().animation && WaitsOnCeilingForLink(o.name, o.received.back().animation->name) &&
-                UnderCeilingEnemy(o.position, *player_)) {
+                (UnderCeilingEnemy(o.position, *player_) ||
+                 // fix-gohma-start-0144: our Link looked up at her from anywhere (her own AI here found it)
+                 (o.own_find_at != 0 && now_us >= o.own_find_at && now_us - o.own_find_at <= kCeilingFindKeepUs &&
+                  WaitsUnfoundOnCeiling(o.name, o.received.back().animation->name)))) {
                 ChaseStep(o, now_us);
             }
         }
