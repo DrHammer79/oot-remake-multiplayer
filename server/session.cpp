@@ -94,8 +94,9 @@ std::string version_note(std::uint16_t theirs, const std::string& host_release =
 std::uint64_t Stats::dropped() const {
   std::uint64_t total = before_welcome + repeated_hello + after_refused + rate_limited +
                         join_dropped + flag_refused + object_refused + damage_dropped +
-                        group_refused + spawn_refused_actor + spawn_refused_many + spawn_refused_fast + drop_refused +
-                        room_event_flood + world_change_refused;
+                        group_refused + spawn_refused_actor + spawn_refused_many + spawn_refused_fast + spawn_refused_far +
+                        drop_refused +
+                        room_event_flood + world_change_refused + placed_announce_refused;
   for (std::uint64_t n : by_error) total += n;
   return total;
 }
@@ -2661,6 +2662,11 @@ void Session::on_object_message(ConnectionId id, Connection& c, std::uint8_t cha
     // Relayed to the scene, and kept for players who enter later.
     oid = spawn->id;
     auto it = objects_.find(oid);
+    if (it != objects_.end() && it->second.scene == c.scene &&
+        ((it->second.held && it->second.present.count(id) != 0) || it->second.owner == id) &&
+        !placed_announce_allowed(id, c, it->second, *spawn, now_us)) {
+      return;  // fix-spawn-grief-0144 (review-0144-bj): counted and logged by placed_announce_allowed
+    }
     if (it != objects_.end() && it->second.held && it->second.scene == c.scene &&
         it->second.present.count(id) != 0) {
       // Sent in the owner hold (no owner yet): its game will not send it again. Kept; the sender owns it when the
@@ -6152,6 +6158,12 @@ bool Session::spawn_allowed(Connection& c, const ObjectSpawn& spawn, protocol::s
     }
   }
   const bool trial = kind == guard::Kind::enemy && trial_run_on();
+  if (kind != guard::Kind::refused && spawn_far(c, spawn, now_us)) {
+    ++stats_.spawn_refused_far;
+    guard_refused(c, (spawn.actor.size() <= 64 ? spawn.actor : spawn.actor.substr(0, 64) + "...") +
+                         ": far from its Link", now_us);
+    return false;
+  }
   const guard::Verdict v = c.spawn_budget.Take(kind, trial, live, now_us);
   if (v == guard::Verdict::ok) return true;
   if (v == guard::Verdict::actor) ++stats_.spawn_refused_actor;
@@ -6162,6 +6174,48 @@ bool Session::spawn_allowed(Connection& c, const ObjectSpawn& spawn, protocol::s
                     std::string(guard::Text(v)) + " (live " + std::to_string(live) + (trial ? ", trial run on" : "") +
                     ")",
                 now_us);
+  return false;
+}
+
+bool Session::spawn_far(const Connection& c, const ObjectSpawn& spawn, std::uint64_t now_us) const {
+  namespace guard = protocol::spawn_guard;
+  if (!spawn.state.position) return false;
+  const Vec3& at = *spawn.state.position;
+  if (!std::isfinite(at[0]) || !std::isfinite(at[1]) || !std::isfinite(at[2])) return true;
+  if (!c.position || now_us - c.position_at > guard::kWorldPlaceFreshUs) return false;
+  const float dx = at[0] - (*c.position)[0], dy = at[1] - (*c.position)[1], dz = at[2] - (*c.position)[2];
+  return !(dx * dx + dy * dy + dz * dz <= guard::kSpawnReachM * guard::kSpawnReachM);
+}
+
+bool Session::placed_announce_allowed(ConnectionId id, Connection& c, const Object& o, const ObjectSpawn& spawn,
+                                      std::uint64_t now_us) {
+  namespace guard = protocol::spawn_guard;
+  const std::string actor = spawn.actor.size() <= 64 ? spawn.actor : spawn.actor.substr(0, 64) + "...";
+  if (spawn_far(c, spawn, now_us)) {
+    ++stats_.placed_announce_refused;
+    guard_refused(c, "placed announce " + actor + ": far from its Link", now_us);
+    return false;
+  }
+  if (!o.actor.empty()) {
+    if (o.actor == spawn.actor) return true;  // its owner's announce again (a hand-over, a room's keyed values)
+    ++stats_.placed_announce_refused;
+    guard_refused(c, "placed announce " + actor + ": renames " + o.actor, now_us);
+    return false;
+  }
+  std::size_t live = 0;
+  for (const auto& [oid, other] : objects_) {
+    if (oid.kind == ObjectKind::placed && other.owner == id && !other.actor.empty() && !other.removed &&
+        other.scene == c.scene) {
+      ++live;
+    }
+  }
+  const char* why = live >= guard::kPlacedAnnounceLive ? "too many alive"
+                    : !c.placed_announce_rate.Take(now_us, guard::kPlacedAnnounceBurst, guard::kPlacedAnnounceRefillUs)
+                        ? "too fast"
+                        : nullptr;
+  if (why == nullptr) return true;
+  ++stats_.placed_announce_refused;
+  guard_refused(c, "placed announce " + actor + ": " + why + " (live " + std::to_string(live) + ")", now_us);
   return false;
 }
 

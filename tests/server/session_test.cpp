@@ -13371,3 +13371,45 @@ TEST_CASE("fix-spawn-grief-0144: world changes only in the sender's scene, near 
   CHECK(h.session.stats().world_change_refused == 19);
   CHECK(h.session.guard_refusals(3) == 19);
 }
+
+TEST_CASE("fix-spawn-grief-0144 (review-0144-bj): a placed announce never renames, and first announces are capped") {
+  GuardHarness h;
+  h.receive(3, present_in("Graveyard", {placed(1)}), kChannelOwnership);
+  h.receive(3, ObjectSpawn{0, placed(1), "Enemy_Skulltula_Gold", 0, state_at(3, 1)}, kChannelOwnership);
+  CHECK(messages_to<ObjectSpawn>(h, 1).size() == 1);
+  // Renamed to a mini-boss: refused; the same name again (a room's keyed values, a hand-over): relayed.
+  h.receive(3, ObjectSpawn{0, placed(1), "Enemy_MiddleBoss_BigOcto", 0, state_at(3, 1)}, kChannelOwnership);
+  CHECK(messages_to<ObjectSpawn>(h, 1).size() == 1);
+  CHECK(h.session.stats().placed_announce_refused == 1);
+  h.receive(3, ObjectSpawn{0, placed(1), "Enemy_Skulltula_Gold", 0, state_at(3, 1)}, kChannelOwnership);
+  CHECK(messages_to<ObjectSpawn>(h, 1).size() == 2);
+  // Made-up placements: 24 first announces at once, then 2 a second.
+  std::vector<ObjectId> fake;
+  for (std::uint64_t i = 100; i < 140; ++i) fake.push_back(placed(i));
+  h.receive(3, present_in("Graveyard", fake), kChannelOwnership);
+  h.clear();
+  for (const ObjectId& oid : fake) {
+    h.receive(3, ObjectSpawn{0, oid, "Enemy_Moblin", 0, state_at(3, 1)}, kChannelOwnership);
+  }
+  CHECK(messages_to<ObjectSpawn>(h, 1).size() == 23);  // (one of the 24 was the Gold Skulltula's)
+  CHECK(h.session.stats().placed_announce_refused == 1 + 17);
+  CHECK(h.session.guard_refusals(3) == 18);
+}
+
+TEST_CASE("fix-spawn-grief-0144 (review-0144-bj): a made spawn or an announce far from the sender's Link is refused") {
+  GuardHarness h;
+  PlayerSample here = sample_in("Graveyard");
+  here.position = Vec3{0.0f, 0.0f, 0.0f};
+  h.receive(3, here, kChannelPlayerSamples);
+  h.clear();
+  ObjectState far = state_at(500.0f, 1);
+  h.receive(3, ObjectSpawn{0, ObjectId{ObjectKind::made, 3, 1}, "Enemy_Moblin", 0, far}, kChannelOwnership);
+  CHECK(h.session.stats().spawn_refused_far == 1);
+  h.receive(3, ObjectSpawn{0, ObjectId{ObjectKind::made, 3, 2}, "Enemy_Moblin", 0, state_at(20.0f, 1)},
+            kChannelOwnership);
+  CHECK(messages_to<ObjectSpawn>(h, 1).size() == 1);
+  h.receive(3, present_in("Graveyard", {placed(5)}), kChannelOwnership);
+  h.receive(3, ObjectSpawn{0, placed(5), "Enemy_Skulltula_Gold", 0, far}, kChannelOwnership);
+  CHECK(h.session.stats().placed_announce_refused == 1);
+  CHECK(messages_to<ObjectSpawn>(h, 1).size() == 1);
+}
