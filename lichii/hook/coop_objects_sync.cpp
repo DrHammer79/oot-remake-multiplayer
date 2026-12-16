@@ -5250,7 +5250,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 const std::uint64_t behind = BehindUs(owner->owner);
                 o->received.push_back({now_us > behind ? now_us - behind : 0, o->position,
                                        o->rotation ? std::optional(QuatOf(*o->rotation)) : std::nullopt,
-                                       std::nullopt, std::nullopt, {}, std::nullopt});
+                                       std::nullopt, std::nullopt, {}, std::nullopt, std::nullopt});
                 o->owner_anim_since = 0;  // (no animation in it: the new owner's first sample starts its own)
                 o->received_seed = true;
             }
