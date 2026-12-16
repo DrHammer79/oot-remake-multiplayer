@@ -94,7 +94,9 @@ std::string version_note(std::uint16_t theirs, const std::string& host_release =
 std::uint64_t Stats::dropped() const {
   std::uint64_t total = before_welcome + repeated_hello + after_refused + rate_limited +
                         join_dropped + flag_refused + object_refused + damage_dropped +
-                        group_refused;
+                        group_refused + spawn_refused_actor + spawn_refused_many + spawn_refused_fast + spawn_refused_far +
+                        drop_refused +
+                        room_event_flood + world_change_refused + placed_announce_refused;
   for (std::uint64_t n : by_error) total += n;
   return total;
 }
@@ -1140,6 +1142,21 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     ++stats_.relayed;
     return;
   }
+  if (std::holds_alternative<DungeonEvent>(message) || std::holds_alternative<SwitchState>(message) ||
+      std::holds_alternative<StoryEnd>(message)) {
+    // fix-spawn-grief-0144 item 3: a player's room events at a game's rate, not a flood forced on its scene.
+    if (!c.room_event_rate.Take(now_us, protocol::spawn_guard::kRoomEventBurst,
+                                protocol::spawn_guard::kRoomEventRefillUs)) {
+      ++stats_.room_event_flood;
+      guard_refused(c,
+                    std::string(std::holds_alternative<DungeonEvent>(message)  ? "DUNGEON_EVENT"
+                                : std::holds_alternative<SwitchState>(message) ? "SWITCH_STATE"
+                                                                               : "STORY_END") +
+                        ": too fast",
+                    now_us);
+      return;
+    }
+  }
   if (std::holds_alternative<DungeonEvent>(message) || std::holds_alternative<SwitchState>(message)) {
     // deku-dungeon-2, room-objects: relayed to the others in the sender's scene, never kept.
     set_sender(message, c.number);
@@ -1228,6 +1245,20 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
   // design-drop-owner-roll-0142 P1: a source's sourced drops come from one game, the first that sent one for it in
   // the scene (its roller). Another game's for the same source (two kills inside one round trip) are withheld; that
   // game deletes its own when the roller's arrives.
+  if (const auto* drop = std::get_if<DropSpawn>(&message)) {
+    // fix-spawn-grief-0144 item 3: a pickup the games share, in the sender's own scene, at a game's rate.
+    const char* why = !protocol::spawn_guard::IsDropActor(drop->actor) ? "no shared pickup"
+                      : drop->scene != c.scene                         ? "another scene"
+                      : !c.drop_rate.Take(now_us, protocol::spawn_guard::kDropBurst,
+                                          protocol::spawn_guard::kDropRefillUs)
+                          ? "too fast"
+                          : nullptr;
+    if (why != nullptr) {
+      ++stats_.drop_refused;
+      guard_refused(c, "drop " + drop->actor.substr(0, 64) + ": " + why, now_us);
+      return;
+    }
+  }
   if (const auto* drop = std::get_if<DropSpawn>(&message);
       drop != nullptr && (drop->flags & drop_spawn::sourced) != 0) {
     auto& sources = drop_sources_[drop->scene];
@@ -1268,7 +1299,13 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
       death != nullptr && death->kind == BossSceneKind::outro_start) {
     BossScene kept = *death;  // the sender's number is set above
     kept.kind = BossSceneKind::outro_end;
-    if (boss_beaten_.size() < 64 && boss_beaten_.emplace(std::pair{death->boss, death->scene}, kept).second) {
+    if (death->scene != c.scene) {
+      // fix-spawn-grief-0144 item 3: only a game in that boss's scene took its death; a claim from anywhere else is
+      // relayed as it came (each game judges it by its own scene) but never kept as progress for joiners.
+      ++stats_.boss_death_unkept;
+      guard_refused(c, "boss " + std::to_string(death->boss) + " death in " + death->scene + ": not in that scene",
+                    now_us);
+    } else if (boss_beaten_.size() < 64 && boss_beaten_.emplace(std::pair{death->boss, death->scene}, kept).second) {
       log("boss " + std::to_string(death->boss) + " died in " + death->scene + " (player " + std::to_string(c.number) +
           "'s game took its death): kept for players who join");
     }
@@ -2668,6 +2705,11 @@ void Session::on_object_message(ConnectionId id, Connection& c, std::uint8_t cha
     // Relayed to the scene, and kept for players who enter later.
     oid = spawn->id;
     auto it = objects_.find(oid);
+    if (it != objects_.end() && it->second.scene == c.scene &&
+        ((it->second.held && it->second.present.count(id) != 0) || it->second.owner == id) &&
+        !placed_announce_allowed(id, c, it->second, *spawn, now_us)) {
+      return;  // fix-spawn-grief-0144 (review-0144-bj): counted and logged by placed_announce_allowed
+    }
     if (it != objects_.end() && it->second.held && it->second.scene == c.scene &&
         it->second.present.count(id) != 0) {
       // Sent in the owner hold (no owner yet): its game will not send it again. Kept; the sender owns it when the
@@ -2700,6 +2742,9 @@ void Session::on_object_message(ConnectionId id, Connection& c, std::uint8_t cha
       ++stats_.object_refused;
       return;
     }
+    // fix-spawn-grief-0144: only what a player's game makes for the others, at its rate and count.
+    const auto kind = protocol::spawn_guard::KindOf(spawn->actor, spawn->state.slot.has_value());
+    if (!spawn_allowed(c, *spawn, kind, now_us)) return;
     if (objects_.size() >= config_.max_objects) {
       ++stats_.object_table_full;
       return;
@@ -2710,6 +2755,7 @@ void Session::on_object_message(ConnectionId id, Connection& c, std::uint8_t cha
     o.first_at = stamp(now_us);
     o.owner = id;
     o.made = true;
+    o.spawn_kind = kind;
     o.projectile = (spawn->flags & object_spawn::projectile) != 0;
     o.actor = spawn->actor;
     o.spawn_flags = spawn->flags;
@@ -2932,6 +2978,24 @@ void Session::on_damage(ConnectionId id, Connection& c, Damage& d, std::uint64_t
       auto keep = [&](const char* why) {
         if (config_.boss_stun_retry_us != 0) root->stun_retry = Object::StunRetry{id, stamp(now_us), why};
       };
+      // fix-dodongo-roll-0144 (issue 437; design-boss-owner-model rules 1 and 4): a boss whose row keeps its stuns with
+      // its owner (TurnRule::stun_stays: King Dodongo) is not handed over. The DAMAGE 0 above went to the owner, whose
+      // game replays the stun's hit record (ReplayStuns): its own AI takes the stun, every copy follows. A hand-over
+      // here came mid-roll or mid-move and gave the stunner's body (where its copy ate the bomb) the old owner's roll.
+      if (turn_rule(root->actor, config_.boss_turn_us, config_.boss_turn_table).stun_stays) {
+        ++f.kept_one_owner;
+        ++stats_.boss_stun_kept;
+        root->stun_retry.reset();
+        if (!f.one_owner_said) {
+          f.one_owner_said = true;
+          const auto owner = connections_.find(*root->owner);
+          log("boss stun: " + (root->actor.empty() ? std::string("a boss") : root->actor) + " in " + root->scene +
+              ": player " + std::to_string(c.number) + "'s stun stays with its owner player " +
+              std::to_string(owner != connections_.end() ? owner->second.number : 0) +
+              " (one owner for the fight): the owner's game replays it");
+        }
+        return;
+      }
       if (busy(c) || !has_loaded(id, *root) || root->unready.contains(id)) {
         ++f.refused_unfit;
         root->stun_retry.reset();
@@ -3016,7 +3080,8 @@ void Session::on_damage(ConnectionId id, Connection& c, Damage& d, std::uint64_t
 // the players in it. A cut the scene already has (the same place and size,
 // bit for bit) is not passed on, so a cut can never go round between games.
 void Session::on_grass_cut(ConnectionId id, Connection& c, GrassCut& cut,
-                           std::uint64_t /*now_us*/) {
+                           std::uint64_t now_us) {
+  if (!world_allowed(c, cut.scene, &cut.position, false, "GRASS_CUT", now_us)) return;  // fix-spawn-grief-0144
   // A cut never moves the player: only its samples and OBJECT_PRESENT do. A
   // late one from the scene it has left is still a cut there, kept and passed
   // on. One for a scene nobody is in is dropped: that grass has grown back.
@@ -3047,8 +3112,18 @@ void Session::on_grass_cut(ConnectionId id, Connection& c, GrassCut& cut,
 // scene in world_ and replayed by set_scene; moves are only passed on. All
 // three go to the players in the sender's scene.
 void Session::on_world(ConnectionId id, Connection& c, std::uint8_t channel, Message& message,
-                       std::uint64_t /*now_us*/) {
+                       std::uint64_t now_us) {
   set_sender(message, c.number);
+  {
+    // fix-spawn-grief-0144: a lying game's world changes (pots, crates, signs, blocks) stay near its own Link.
+    bool ok = true;
+    if (const auto* b = std::get_if<WorldBreak>(&message)) ok = world_allowed(c, b->scene, &b->position, false, "WORLD_BREAK", now_us);
+    else if (const auto* p = std::get_if<WorldPlace>(&message)) ok = world_allowed(c, p->scene, &p->position, false, "WORLD_PLACE", now_us);
+    else if (const auto* h = std::get_if<WorldHit>(&message)) ok = world_allowed(c, h->scene, &h->from, false, "WORLD_HIT", now_us);
+    else if (const auto* k = std::get_if<SignCut>(&message)) ok = world_allowed(c, k->scene, nullptr, false, "SIGN_CUT", now_us);
+    else if (const auto* v = std::get_if<WorldMove>(&message)) ok = world_allowed(c, v->scene, &v->position, true, "WORLD_MOVE", now_us);
+    if (!ok) return;
+  }
   // As for grass cuts: these never move the player, and one for a scene
   // nobody is in is not kept (the games there have reset it).
   if (auto* b = std::get_if<WorldBreak>(&message)) {
@@ -3991,7 +4066,8 @@ void Session::log_boss_fight(Object& o, std::uint64_t now_us, bool end) {
       std::to_string(f.refused_owner_hit) + ", ask pending " + std::to_string(f.refused_pending) +
       ", stunner unfit " + std::to_string(f.refused_unfit) + ", finish " + std::to_string(f.refused_finish) +
       "; refused stuns asked again: given " + std::to_string(f.again_given) + ", owner stunned too " +
-      std::to_string(f.again_met) + ", lapsed " + std::to_string(f.again_lapsed) + (end ? " (its end)" : ""));
+      std::to_string(f.again_met) + ", lapsed " + std::to_string(f.again_lapsed) + "; kept with the owner " +
+      std::to_string(f.kept_one_owner) + (end ? " (its end)" : ""));
   if (end) {
     f = Object::FightLog{};
     f.ended = true;  // no more lines in this finish
@@ -6119,6 +6195,134 @@ void Session::send_streamed(ConnectionId from, const Connection& sender, std::ui
     stats_.stream_bytes += bytes.size();
     actions_.push_back(SendAction{id, channel, bytes});
   }
+}
+
+bool Session::trial_run_on() const {
+  const auto on = [](const Connection& c) {
+    const auto* run = mod_data_value(c.mod_data, "coop", "trial_run");
+    return run != nullptr && !run->empty();
+  };
+  // The official (dedicated) game has no host: its first joiner holds host_ but no host's powers (hosts_rules), so a
+  // stranger's trial_run never raises the caps there.
+  if (config_.dedicated || !host_) return false;
+  const auto host = connections_.find(*host_);
+  return host != connections_.end() && on(host->second);
+}
+
+bool Session::spawn_allowed(Connection& c, const ObjectSpawn& spawn, protocol::spawn_guard::Kind kind,
+                            std::uint64_t now_us) {
+  namespace guard = protocol::spawn_guard;
+  std::size_t live = 0;
+  if (kind != guard::Kind::refused) {
+    for (const auto& [oid, o] : objects_) {
+      if (o.made && !o.removed && oid.kind == ObjectKind::made && oid.maker == c.number && o.spawn_kind == kind) {
+        ++live;
+      }
+    }
+  }
+  const bool trial = kind == guard::Kind::enemy && trial_run_on();
+  if (kind != guard::Kind::refused && spawn_far(c, spawn, now_us)) {
+    ++stats_.spawn_refused_far;
+    guard_refused(c, (spawn.actor.size() <= 64 ? spawn.actor : spawn.actor.substr(0, 64) + "...") +
+                         ": far from its Link", now_us);
+    return false;
+  }
+  const guard::Verdict v = c.spawn_budget.Take(kind, trial, live, now_us);
+  if (v == guard::Verdict::ok) return true;
+  if (v == guard::Verdict::actor) ++stats_.spawn_refused_actor;
+  if (v == guard::Verdict::many) ++stats_.spawn_refused_many;
+  if (v == guard::Verdict::fast) ++stats_.spawn_refused_fast;
+  guard_refused(c,
+                (spawn.actor.size() <= 64 ? spawn.actor : spawn.actor.substr(0, 64) + "...") + ": " +
+                    std::string(guard::Text(v)) + " (live " + std::to_string(live) + (trial ? ", trial run on" : "") +
+                    ")",
+                now_us);
+  return false;
+}
+
+bool Session::spawn_far(const Connection& c, const ObjectSpawn& spawn, std::uint64_t now_us) const {
+  namespace guard = protocol::spawn_guard;
+  if (!spawn.state.position) return false;
+  const Vec3& at = *spawn.state.position;
+  if (!std::isfinite(at[0]) || !std::isfinite(at[1]) || !std::isfinite(at[2])) return true;
+  if (!c.position || now_us - c.position_at > guard::kWorldPlaceFreshUs) return false;
+  const float dx = at[0] - (*c.position)[0], dy = at[1] - (*c.position)[1], dz = at[2] - (*c.position)[2];
+  return !(dx * dx + dy * dy + dz * dz <= guard::kSpawnReachM * guard::kSpawnReachM);
+}
+
+bool Session::placed_announce_allowed(ConnectionId id, Connection& c, const Object& o, const ObjectSpawn& spawn,
+                                      std::uint64_t now_us) {
+  namespace guard = protocol::spawn_guard;
+  const std::string actor = spawn.actor.size() <= 64 ? spawn.actor : spawn.actor.substr(0, 64) + "...";
+  if (spawn_far(c, spawn, now_us)) {
+    ++stats_.placed_announce_refused;
+    guard_refused(c, "placed announce " + actor + ": far from its Link", now_us);
+    return false;
+  }
+  if (!o.actor.empty()) {
+    if (o.actor == spawn.actor) return true;  // its owner's announce again (a hand-over, a room's keyed values)
+    ++stats_.placed_announce_refused;
+    guard_refused(c, "placed announce " + actor + ": renames " + o.actor, now_us);
+    return false;
+  }
+  std::size_t live = 0;
+  for (const auto& [oid, other] : objects_) {
+    if (oid.kind == ObjectKind::placed && other.owner == id && !other.actor.empty() && !other.removed &&
+        other.scene == c.scene) {
+      ++live;
+    }
+  }
+  const char* why = live >= guard::kPlacedAnnounceLive ? "too many alive"
+                    : !c.placed_announce_rate.Take(now_us, guard::kPlacedAnnounceBurst, guard::kPlacedAnnounceRefillUs)
+                        ? "too fast"
+                        : nullptr;
+  if (why == nullptr) return true;
+  ++stats_.placed_announce_refused;
+  guard_refused(c, "placed announce " + actor + ": " + why + " (live " + std::to_string(live) + ")", now_us);
+  return false;
+}
+
+bool Session::world_allowed(Connection& c, const std::string& scene, const Vec3* at, bool move, const char* what,
+                            std::uint64_t now_us) {
+  namespace guard = protocol::spawn_guard;
+  const char* why = nullptr;
+  if (scene != c.scene && scene != c.named_before) {
+    why = "another scene";
+  } else if (at != nullptr && scene == c.scene && c.position && now_us - c.position_at <= guard::kWorldPlaceFreshUs) {
+    const float dx = (*at)[0] - (*c.position)[0], dy = (*at)[1] - (*c.position)[1], dz = (*at)[2] - (*c.position)[2];
+    const float d2 = dx * dx + dy * dy + dz * dz;
+    if (!(d2 <= guard::kWorldReachM * guard::kWorldReachM)) why = "far from its Link";
+  }
+  if (why == nullptr) {
+    const bool ok = move ? c.world_move_rate.Take(now_us, guard::kWorldMoveBurst, guard::kWorldMoveRefillUs)
+                         : c.world_rate.Take(now_us, guard::kWorldBurst, guard::kWorldRefillUs);
+    if (ok) return true;
+    why = "too fast";
+  }
+  ++stats_.world_change_refused;
+  guard_refused(c, std::string(what) + " in " + scene + ": " + why, now_us);
+  return false;
+}
+
+void Session::guard_refused(Connection& c, const std::string& what, std::uint64_t now_us) {
+  ++c.guard_refused;
+  ++c.spawn_refused_unlogged;
+  constexpr std::uint64_t kLogEveryUs = 60'000'000;
+  if (c.spawn_refused_logged_us == 0 || now_us - c.spawn_refused_logged_us >= kLogEveryUs) {
+    log("spawn guard: refused player " + std::to_string(c.number) + " (" + c.nickname + ") in " +
+        (c.scene.empty() ? std::string("?") : c.scene) + ": " + what + "; " +
+        std::to_string(c.spawn_refused_unlogged) + " refused since the last line, " + std::to_string(c.guard_refused) +
+        " since it joined");
+    c.spawn_refused_logged_us = now_us == 0 ? 1 : now_us;
+    c.spawn_refused_unlogged = 0;
+  }
+}
+
+std::uint64_t Session::guard_refusals(std::uint8_t number) const {
+  for (const auto& [id, c] : connections_) {
+    if (c.number == number && c.state == State::joined) return c.guard_refused;
+  }
+  return 0;
 }
 
 void Session::log(const std::string& line) const {
