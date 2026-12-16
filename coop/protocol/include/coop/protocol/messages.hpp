@@ -70,7 +70,8 @@ namespace coop::protocol {
 // guest's ack of a host save load on channel 1 (docs/protocol.md, "Saves"). A 26 game or server refuses type 136 and
 // would read the load number as flags, so mixed versions are refused at HELLO. Rides 27 too: Heroes vs Villains setup
 // (design-hv-setup-menu-0144 P1), HV_READY 586, HV_PREFLIGHT 587, HV_SETUP 589; and EVENT_RING 660 (build-sync-net-lanes-0144 P1);
-// object component 33, aim (design-boss-target-steer-0142 P1: a 26 server would drop it when it re-encodes samples).
+// object component 33, aim (design-boss-target-steer-0142 P1: a 26 server would drop it when it re-encodes samples);
+// object component 34, ask (design-boss-event-flag-0142 P1).
 inline constexpr std::uint16_t kProtocolVersion = 27;
 // A public game (anyone joins without typing a password) lists itself on the relay's room list with this bit
 // on top of kProtocolVersion; the relay repeats the version as given. A listing without it is a private game
@@ -1238,6 +1239,8 @@ enum class ObjectComponent : std::uint16_t {
   // design-boss-target-steer-0142 phase 1: who a steered boss goes at, and its hits on other players' real-Player
   // copies in its owner's game (BossAim below). An older reader skips it by its length: no version change.
   aim = 33,
+  // design-boss-event-flag-0142 P1: the owner's boss asked for a scene of its own (its rise count, BossAskMark).
+  ask = 34,
 };
 
 struct ObjectLife {
@@ -1556,6 +1559,14 @@ struct BossAim {
   bool operator==(const BossAim&) const = default;
 };
 
+// Component 34 (design-boss-event-flag-0142 P1): the boss's own "I ask for a scene" flag rose in its owner's game
+// (BossCommon.StartEvent's IsRequestEvent); seq counts the owner's rises of this boss, from 1. Sent for 10 s after a
+// rise; a copy's game lets its copy's request of that boss's scenes through (lichii/hook/coop_boss_ask.h).
+struct BossAskMark {
+  std::uint32_t seq = 0;  // 1 or more
+  bool operator==(const BossAskMark&) const = default;
+};
+
 // The components of OBJECT_SAMPLE, OBJECT_SPAWN and HANDOVER_STATE. time is
 // always sent; the others when the sender has them. Floats must be finite.
 struct ObjectState {
@@ -1582,6 +1593,7 @@ struct ObjectState {
   std::optional<ObjectLook> look;                   // row 344: its model's stun look (component 31)
   std::optional<BossPartOrders> part_orders;        // design-boss-part-targets S4: a root's orders per part (32)
   std::optional<BossAim> aim;                       // design-boss-target-steer-0142 P1: the boss's pick + hits (33)
+  std::optional<BossAskMark> ask;                   // design-boss-event-flag-0142 P1: its owner's scene ask (34)
   bool operator==(const ObjectState&) const = default;
 };
 // The server's keep rule for components 25-28: each of s's keyed lists merged onto kept's (MergeKeyed); a list s

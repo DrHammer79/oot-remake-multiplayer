@@ -26,6 +26,7 @@
 #include "coop_boss_scenes.h"
 #include "coop_boss_watch.h"
 #include "coop_boss_aim.h"  // design-boss-target-steer-0142 phase 1
+#include "coop_boss_ask.h"  // design-boss-event-flag-0142 phase 1
 #include <map>
 #include "coop_brain_state.h"  // design-boss-event-flag-0142 P0: TakeAskRises
 #include "coop_enemy_forms_game.h"  // fix-form-place-move-0143: a move while formed (PlaceMove)
@@ -881,6 +882,14 @@ void Watch(bool event_running, const std::optional<std::string>& scene) {
         aim_bosses = std::move(ours);
         aim_copies = std::move(theirs);
     }
+    if (CoopBossAsk::On()) {
+        // design-boss-event-flag-0142 P1: every walked boss, dead ones too (a dead boss asks its death), for the gate.
+        std::vector<CoopBossAsk::Boss> all;
+        for (const auto& r : walk->reads) {
+            all.push_back(CoopBossAsk::Boss{r.key, r.actor, r.copy});
+        }
+        CoopBossAsk::TheBook().Publish(all);
+    }
     std::lock_guard lock(watch_mutex);
     for (const auto& line : TheWatch().Step(walk->at_us, event_running, walk->reads, scenes)) {
         LOG_INFO(Core, "coop: {}", line);
@@ -900,11 +909,39 @@ void Asks(bool session) {
     if (!session) {
         std::lock_guard lock(watch_mutex);
         TheAsks().Forget();
+        CoopBossAsk::TheBook().Forget();  // design-boss-event-flag-0142 P1: Solo: no copy listed, the gate passes all
         return;
     }
     const auto changes = CoopBrainState::TheTable().TakeAskRises();
     auto requests = CoopLiveEvents::TheGameRequests().Since(asks_cursor);
     const std::uint64_t now_us = CoopEvery::NowUs();  // steady, as the watch's: the line's times are lengths
+    if (CoopBossAsk::On()) {
+        // design-boss-event-flag-0142 P1: an owner's rise goes out in its boss's samples; a copy's is noted (no force).
+        for (const auto& c : changes) {
+            if (!c.up) continue;
+            if (c.copy) {
+                CoopBossAsk::TheBook().CopyRose(c.actor, now_us);
+            } else {
+                CoopBossAsk::TheBook().OwnerRose(c.actor, now_us);
+            }
+        }
+        // Its owner asked and our copy did not within 1.5 s: its own flag is set (its own AI asks the scene).
+        for (const auto& b : CoopBossAsk::TheBook().Due(now_us)) {
+            static bool guessed = false;
+            if (!std::exchange(guessed, true)) {
+                LOG_INFO(Core, "coop: boss ask guess: setting a copy's IsRequestEvent from outside starts its own "
+                         "request (N1); confirmed by 'IsRequestEvent 0->1 copy' + 'let through (owner asked)' after a "
+                         "'set by us' note, overturned by the flag set and no request of its scenes (then "
+                         "LICHII_COOP_BOSS_ASK=0 and the held copy is let through at 90 s)");
+            }
+            const bool set = CoopBrainState::TheTable().ForceAsk(b.key);
+            LOG_INFO(Core, "coop: boss ask: {} (copy): its owner asked 1.5 s ago and it did not: {}", b.actor,
+                     set ? "its IsRequestEvent is set" : "no ask key found (not set)");
+        }
+        for (const auto& line : CoopBossAsk::TheBook().TakeLines()) {
+            LOG_INFO(Core, "coop: {}", line);
+        }
+    }
     std::lock_guard lock(watch_mutex);
     CoopBossWatch::Asks& asks = TheAsks();
     for (const auto& c : changes) {
@@ -1289,6 +1326,7 @@ void ForgetFights(bool guest) {
         TheAimWatch().Forget();  // design-boss-target-steer-0142 phase 0: no end lines for a forgotten fight
         TheAimPolicy().Forget();  // phase 1
         CoopBossAim::TheBoard().Forget();
+        CoopBossAsk::TheBook().Forget();  // design-boss-event-flag-0142 P1
     }
     LOG_INFO(Core, "coop: boss: the host loaded a save: the fights this session knew are forgotten");
 }

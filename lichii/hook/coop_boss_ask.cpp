@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// design-boss-event-flag-0142: the boss ask rules (coop_boss_ask.h).
+#include "coop_boss_ask.h"
+
+#include <algorithm>
+#include <cstdlib>
+#include <utility>
+
+#include "coop_boss_watch.h"  // kAskScenes, SettingOf, SceneOf
+
+namespace CoopBossAsk {
+
+std::string_view VerdictName(Verdict v) {
+    switch (v) {
+        case Verdict::pass: return "pass";
+        case Verdict::owner_asked: return "let through (owner asked)";
+        case Verdict::hold: return "held (no owner ask yet)";
+        case Verdict::held_too_long: return "let through (held 90 s)";
+    }
+    return "pass";
+}
+
+bool On() {
+    static const bool on = [] {
+        const char* v = std::getenv("LICHII_COOP_BOSS_ASK");
+        return v == nullptr || std::string_view(v) != "0";
+    }();
+    return on;
+}
+
+void Book::Publish(std::span<const Boss> bosses) {
+    std::lock_guard lock(mutex_);
+    bosses_.assign(bosses.begin(), bosses.end());
+    const auto gone = [&](const auto& e) {
+        return std::none_of(bosses_.begin(), bosses_.end(), [&](const Boss& b) { return b.key == e.first; });
+    };
+    std::erase_if(copies_, gone);
+    std::erase_if(owned_, gone);
+    for (const Boss& b : bosses_) {
+        if (b.copy) {
+            copies_.try_emplace(b.key);
+            owned_.erase(b.key);
+        } else {
+            copies_.erase(b.key);  // made ours: its own asks are the owner's now
+        }
+    }
+    if (copies_.empty()) held_since_.clear();
+}
+
+void Book::OwnerRose(std::uint64_t key, std::uint64_t now_us) {
+    std::lock_guard lock(mutex_);
+    Owned& o = owned_[key];
+    ++o.seq;
+    o.rose_at = std::max<std::uint64_t>(now_us, 1);
+}
+
+std::optional<std::uint32_t> Book::OutFor(std::uint64_t key, std::uint64_t now_us, bool* fresh) {
+    std::lock_guard lock(mutex_);
+    if (fresh != nullptr) *fresh = false;
+    const auto it = owned_.find(key);
+    if (it == owned_.end() || it->second.rose_at == 0 || now_us < it->second.rose_at ||
+        now_us - it->second.rose_at >= kMarkUs) {
+        return std::nullopt;
+    }
+    if (it->second.sent != it->second.seq) {
+        it->second.sent = it->second.seq;
+        if (fresh != nullptr) *fresh = true;
+    }
+    return it->second.seq;
+}
+
+void Book::MarkIn(std::uint64_t key, std::uint32_t seq, std::uint64_t now_us) {
+    std::lock_guard lock(mutex_);
+    Copy& c = copies_[key];
+    if (seq == 0 || seq == c.seq) return;
+    c.seq = seq;
+    c.asked_at = std::max<std::uint64_t>(now_us, 1);
+    c.forced = false;
+}
+
+void Book::CopyRose(std::uint64_t key, std::uint64_t now_us) {
+    std::lock_guard lock(mutex_);
+    copies_[key].rose_at = std::max<std::uint64_t>(now_us, 1);
+}
+
+std::vector<Boss> Book::Due(std::uint64_t now_us) {
+    std::lock_guard lock(mutex_);
+    std::vector<Boss> due;
+    for (auto& [key, c] : copies_) {
+        if (c.forced || c.asked_at == 0 || now_us < c.asked_at || now_us - c.asked_at < kForceAfterUs ||
+            now_us - c.asked_at >= kOwnerAskUs) {
+            continue;
+        }
+        // Its own flag rose since shortly before the owner's ask (the copy asks on its own: nothing to set).
+        if (c.rose_at != 0 && c.rose_at + kForceAfterUs >= c.asked_at) {
+            continue;
+        }
+        c.forced = true;
+        const auto b = std::find_if(bosses_.begin(), bosses_.end(), [key](const Boss& x) { return x.key == key; });
+        if (b != bosses_.end()) due.push_back(*b);
+    }
+    return due;
+}
+
+Verdict Book::Gate(std::string_view request, std::uint64_t now_us) {
+    const std::string_view setting = CoopBossWatch::SettingOf(request);
+    std::lock_guard lock(mutex_);
+    bool copy_here = false;
+    bool owner_asked = false;
+    for (const Boss& b : bosses_) {
+        if (!CoopBossWatch::SceneOf(b.actor, setting)) continue;
+        if (!b.copy) return Verdict::pass;  // ours (or one of ours of that name): the game's own ask
+        copy_here = true;
+        const auto c = copies_.find(b.key);
+        if (c != copies_.end() && c->second.asked_at != 0 && now_us >= c->second.asked_at &&
+            now_us - c->second.asked_at < kOwnerAskUs) {
+            owner_asked = true;
+        }
+    }
+    if (!copy_here) return Verdict::pass;
+    const auto said = [&](Verdict v) {
+        const std::string tag = std::string(setting) + "/" + std::string(VerdictName(v));
+        std::uint32_t& n = said_[tag];
+        if (++n <= 3 || n % 100 == 0) {
+            Say("boss ask: request '" + std::string(setting) + "' of a boss copy: " + std::string(VerdictName(v)) +
+                " (" + std::to_string(n) + "x)");
+        }
+        return v;
+    };
+    if (owner_asked) {
+        held_since_.erase(std::string(setting));
+        return said(Verdict::owner_asked);
+    }
+    auto [it, fresh] = held_since_.try_emplace(std::string(setting), std::max<std::uint64_t>(now_us, 1));
+    if (!fresh && now_us >= it->second && now_us - it->second >= kHoldMaxUs) {
+        return said(Verdict::held_too_long);
+    }
+    return said(Verdict::hold);
+}
+
+void Book::Say(std::string line) {
+    if (lines_.size() < 64) lines_.push_back(std::move(line));
+}
+
+std::vector<std::string> Book::TakeLines() {
+    std::lock_guard lock(mutex_);
+    return std::exchange(lines_, {});
+}
+
+void Book::Forget() {
+    std::lock_guard lock(mutex_);
+    bosses_.clear();
+    copies_.clear();
+    owned_.clear();
+    held_since_.clear();
+    said_.clear();
+    lines_.clear();
+}
+
+Book& TheBook() {
+    static Book book;
+    return book;
+}
+
+}  // namespace CoopBossAsk

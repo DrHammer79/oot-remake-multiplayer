@@ -747,6 +747,16 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 }
             }
             break;
+        case Pending::ask:
+            // design-boss-event-flag-0142 P1: ForceAsk's write; its effect shows as a rise (AskOf) next frame.
+            if (const auto it = entries_.find(pending_actor_); it != entries_.end()) {
+                const std::optional<BrainState> now = ReadValues(guest, it->second, it->second.asks);
+                const BrainValue* v = now && !it->second.asks.empty() ? ValueOf(*now, it->second.asks.front().key.id)
+                                                                     : nullptr;
+                Note(it->second.member.name + ": boss ask: IsRequestEvent set by us: now " +
+                     (v != nullptr ? std::to_string(v->value) : std::string("not read")));
+            }
+            break;
         case Pending::none:
             break;
         }
@@ -757,7 +767,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
     if (block_ == 0 && !allocating_ && !malloc_failed_ &&
         std::any_of(entries_.begin(), entries_.end(), [&guest](const auto& listed) {
             // (an actor with a blackboard key of ours, or a CCT: the others carry nothing, so no block for them)
-            return listed.second.slots.size() > 1 || MoveOf(guest, listed.first).has_value();
+            return listed.second.slots.size() > 1 || listed.second.force_ask || MoveOf(guest, listed.first).has_value();
         })) {
         // Made while the boss is still a copy, so the values go in the frame it is made ours.
         CoopPuppet::Call c;
@@ -766,6 +776,30 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
         allocating_ = true;
         pending_ = Pending::malloc;
         return c;
+    }
+    // design-boss-event-flag-0142 P1: a forced ask first (one bool through the game's own setter, as a put-back's).
+    if (block_ != 0) {
+        for (auto& [actor, e] : entries_) {
+            if (!std::exchange(e.force_ask, false)) continue;
+            (void)FindBoard(guest, e);
+            if (e.blackboard == 0 || e.asks.empty() || e.asks.front().name_at == 0) {
+                Note(e.member.name + ": boss ask: IsRequestEvent not found: not set");
+                continue;
+            }
+            std::array<std::uint8_t, addr::kValueBytes> block{};
+            block[0] = 1;
+            if (!guest.Write(block_, block.data(), block.size())) {
+                return std::nullopt;
+            }
+            CoopPuppet::Call c;
+            c.function = main_base + addr::kSetBool;
+            c.x[0] = e.blackboard;
+            c.x[1] = e.asks.front().name_at;
+            c.x[2] = block_;
+            pending_ = Pending::ask;
+            pending_actor_ = actor;
+            return c;
+        }
     }
     for (auto& [actor, e] : entries_) {
         if (e.member.role != Role::owner) {
@@ -1086,6 +1120,14 @@ void Table::AskOf(CoopPuppet::Guest& guest, Entry& e) {
                                          v->value != 0});
     }
     e.ask_last = v->value;
+}
+
+bool Table::ForceAsk(std::uint64_t actor) {
+    std::lock_guard lock(mutex_);
+    const auto it = entries_.find(actor);
+    if (it == entries_.end() || it->second.asks.empty()) return false;
+    it->second.force_ask = true;
+    return true;
 }
 
 std::vector<std::uint64_t> Table::TakeChanged() {

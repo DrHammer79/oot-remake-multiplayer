@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+// design-boss-event-flag-0142 phases 1-3: a scene a boss asks for itself (BossCommon.StartEvent's IsRequestEvent,
+// docs/boss-multiplayer.md "Who asks which scene") plays in a copy's game at its OWNER's ask, never because the copy
+// ran ahead. Pure rules (tests/lichii/boss_ask_test.cpp); the glue (coop_boss_game.cpp Asks) feeds them:
+// - the owner's game: its boss's flag rose -> OwnerRose; the boss's samples carry the mark (object component 34,
+//   ObjectComponent::ask: the owner's rise count) for kMarkUs (OutFor);
+// - a copy's game: the mark came (MarkIn); its copy's own request of one of that boss's scenes passes our event
+//   request wrap (hookshot wrap 3, Gate) only if its owner asked within kOwnerAskUs, else it is answered "not taken"
+//   (the game's own node asks again every frame) for at most kHoldMaxUs; when its owner asked and the copy's flag has
+//   not risen within kForceAfterUs, the copy's flag is set (Due -> CoopBrainState::Table::ForceAsk) so its own AI
+//   starts the same scene.
+// No session (Solo): nothing is fed, the gate has no copy listed and lets every request through.
+
+#include <cstdint>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace CoopBossAsk {
+
+inline constexpr std::uint64_t kOwnerAskUs = 10'000'000;   // an owner's ask lets its copies' requests through this long
+inline constexpr std::uint64_t kForceAfterUs = 1'500'000;  // its copy's flag is set when it has not risen by then
+inline constexpr std::uint64_t kHoldMaxUs = 90'000'000;    // a held copy request is let through after this (never stuck)
+inline constexpr std::uint64_t kMarkUs = kOwnerAskUs;      // the owner's mark rides the boss's samples this long
+
+// One boss of the walk in our game (the glue's Publish, every frame).
+struct Boss {
+    std::uint64_t key = 0;  // its actor
+    std::string actor;      // its name
+    bool copy = false;      // another player's
+};
+
+enum class Verdict : std::uint8_t {
+    pass,         // not a boss-asked scene, or no copy of its boss here, or ours: the game decides
+    owner_asked,  // a copy's request, its owner asked within kOwnerAskUs: let through
+    hold,         // a copy's request before its owner's ask: "not taken"
+    held_too_long // held kHoldMaxUs: let through (the line says so)
+};
+std::string_view VerdictName(Verdict v);
+
+class Book {
+public:
+    // Every frame (the walk's bosses, owner and copy, dead ones too: the death is asked by a dead boss).
+    void Publish(std::span<const Boss> bosses);
+    // The owner's side: our boss's flag rose.
+    void OwnerRose(std::uint64_t key, std::uint64_t now_us);
+    // The mark for its next sample (nothing: none within kMarkUs). fresh: another mark than the last asked.
+    std::optional<std::uint32_t> OutFor(std::uint64_t key, std::uint64_t now_us, bool* fresh);
+    // A copy's side: the owner's mark on the samples of our copy at `key` (a new seq = a new ask).
+    void MarkIn(std::uint64_t key, std::uint32_t seq, std::uint64_t now_us);
+    // Our copy's own flag rose.
+    void CopyRose(std::uint64_t key, std::uint64_t now_us);
+    // The copies whose flag is to be set now (each owner ask at most once), with their names.
+    std::vector<Boss> Due(std::uint64_t now_us);
+    // The wrap (any game thread): our game asks for the event `request`.
+    Verdict Gate(std::string_view request, std::uint64_t now_us);
+    // The gate's lines since the last take ("boss ask: ...").
+    std::vector<std::string> TakeLines();
+    void Forget();
+
+private:
+    struct Copy {
+        std::uint32_t seq = 0;
+        std::uint64_t asked_at = 0;  // the owner's last ask came (0: none)
+        std::uint64_t rose_at = 0;   // our copy's own flag rose (0: never)
+        bool forced = false;         // set for this ask already
+    };
+    struct Owned {
+        std::uint32_t seq = 0;
+        std::uint64_t rose_at = 0;
+        std::uint32_t sent = 0;
+    };
+    mutable std::mutex mutex_;
+    std::vector<Boss> bosses_;
+    std::map<std::uint64_t, Copy> copies_;
+    std::map<std::uint64_t, Owned> owned_;
+    std::map<std::string, std::uint64_t, std::less<>> held_since_;  // by setting
+    std::map<std::string, std::uint32_t, std::less<>> said_;        // lines per setting and verdict (bounded)
+    std::vector<std::string> lines_;
+    void Say(std::string line);
+};
+Book& TheBook();
+
+// LICHII_COOP_BOSS_ASK=0: no gate, no mark, no forcing (the phase 0 lines stay).
+bool On();
+
+}  // namespace CoopBossAsk
