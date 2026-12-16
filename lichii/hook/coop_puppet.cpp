@@ -7433,6 +7433,43 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
                                                                           : std::string("another thing")));
                 }
             }
+            // fix-carry-npc-horizontal-0144 (CoopLiftPlayer::held_probe): while our Lifter holds this copy, whether its
+            // body's matrix is tipped (the game's lift or a write of ours) or only its pose (its AS, its AS variables).
+            if (game_held) {
+                namespace hp = CoopLiftPlayer::held_probe;
+                const bool held_now = *game_held == CoopLiftPlayer::HeldBy::this_copy;
+                std::optional<float> tilt;
+                std::string slot0;
+                if (held_now) {
+                    std::array<float, 9> rows{};
+                    if (ReadValue(guest, slot.actor + addr::kActorRotation, rows)) tilt = hp::TiltOfRows(rows);
+                    slot0 = Playing(guest, Controller(guest, slot.actor)).value_or("(not read)");
+                }
+                const auto say = slot.held_probe.Frame(held_now, tilt, slot0, now_ms);
+                if (say == hp::Watch::Say::end) {
+                    Say(who + " lift probe: " + slot.actor_name + " no longer held");
+                } else if (say != hp::Watch::Say::nothing) {
+                    const bool character = IsCharacterActor(slot.actor_name);
+                    const std::string deg = tilt ? std::to_string(static_cast<int>(*tilt + 0.5f)) + " deg" : "?";
+                    std::string vars = " none sampled";
+                    if (target.as_vars) {
+                        vars.clear();
+                        if (target.as_vars->move) {
+                            vars += " InAir " + std::to_string(target.as_vars->move->bits & 1u) + " InWater " +
+                                    std::to_string((target.as_vars->move->bits >> 1) & 1u);
+                        }
+                        if (target.as_vars->ints) {
+                            vars += " LiftableType " + std::to_string((*target.as_vars->ints)[1]);
+                        }
+                    }
+                    Say(who + " lift probe" + (say == hp::Watch::Say::start ? "" : " (changed)") + ": held " +
+                        slot.actor_name + (character ? " (a Character Select character's copy)" : " (a Link copy)") +
+                        ": body tilt " + deg + ", " + hp::TiltWord(tilt) + "; its AS slot 0 '" + slot0 +
+                        "', its player's command '" + (target.anim ? target.anim->name : std::string()) +
+                        "'; its player's AS variables" + vars +
+                        (character ? " (written on this copy: row 307)" : " (not written on a Link copy)"));
+                }
+            }
         }
         {
             // The game's place and whether it is left to the game go out together (the glue reads both at once).

@@ -2705,4 +2705,64 @@ inline bool OurLinkInLift(const Victim& v, const Victim::Step& s) {
     return v.By() != 0 || v.Carried() || s.input_off || s.flying;
 }
 
+
+// fix-carry-npc-horizontal-0144 (dauro 12-16: "when someone pickups a npc character, the person getting held looks
+// completely horizontal"). Not reproduced from code: a Link copy and a Character Select character's copy take the same
+// lift (Ruto's LiftableParam: LiftPosOffset/PutPosOffset, LiftRotationFrame 5, no bone or rotation of the held body's
+// own), and while carried neither takes bones (CoopPose::AsShown: its AS plays its player's sampled command, 'Wait'
+// held). What differs for a character copy is its model (Snail's NPC rig, IsRetarget sets) and that the director writes
+// its player's AS variables on it (row 307: InAir, InWater, LiftableType ...), which a Link copy never takes. The probe
+// says which one tips the body: the body's matrix (a tilt here, the game's or our write) or its pose (no tilt, the AS).
+namespace held_probe {
+inline constexpr float kPi = 3.14159265358979f;
+inline constexpr float kLeanDeg = 15.0f;  // the body's up axis this far off world up: leaning
+inline constexpr float kFlatDeg = 60.0f;  // ... this far: lying (the owner's "completely horizontal")
+inline std::optional<float> TiltOfUp(float x, float y, float z) {
+    const float len = std::sqrt(x * x + y * y + z * z);
+    if (!std::isfinite(len) || len < 1e-3f) return std::nullopt;
+    return std::acos(std::clamp(y / len, -1.0f, 1.0f)) * 180.0f / kPi;
+}
+// An actor's tilt from its rotation rows (+0x328, row-major 3x3 as the Mover writes it): its up axis is column 1.
+inline std::optional<float> TiltOfRows(const std::array<float, 9>& m) { return TiltOfUp(m[1], m[4], m[7]); }
+// The same from a rotation quaternion (x, y, z, w; PlayerReading::rotation): (0, 1, 0) turned by it.
+inline std::optional<float> TiltOfQuat(const std::array<float, 4>& q) {
+    const float x = q[0], y = q[1], z = q[2], w = q[3];
+    return TiltOfUp(2.0f * (x * y - w * z), 1.0f - 2.0f * (x * x + z * z), 2.0f * (y * z + w * x));
+}
+inline const char* TiltWord(std::optional<float> deg) {
+    if (!deg) return "tilt not read";
+    return *deg >= kFlatDeg ? "lying (its matrix is tipped)" : *deg >= kLeanDeg ? "leaning" : "upright";
+}
+// When a probe line is due: the hold starting, the tilt word or the AS command changing (at most one a kGapMs), and
+// once when it ends. Pure (tests).
+class Watch {
+public:
+    static constexpr std::uint64_t kGapMs = 250;
+    enum class Say : std::uint8_t { nothing, start, change, end };
+    Say Frame(bool held, std::optional<float> tilt, std::string_view slot0, std::uint64_t now_ms) {
+        if (!held) {
+            const bool was = held_;
+            held_ = false;
+            return was ? Say::end : Say::nothing;
+        }
+        const std::string key = std::string(TiltWord(tilt)) + "|" + std::string(slot0);
+        if (!held_) {
+            held_ = true;
+            key_ = key;
+            said_ms_ = now_ms;
+            return Say::start;
+        }
+        if (key == key_ || now_ms - std::min(now_ms, said_ms_) < kGapMs) return Say::nothing;
+        key_ = key;
+        said_ms_ = now_ms;
+        return Say::change;
+    }
+
+private:
+    bool held_ = false;
+    std::string key_;
+    std::uint64_t said_ms_ = 0;
+};
+}  // namespace held_probe
+
 } // namespace CoopLiftPlayer

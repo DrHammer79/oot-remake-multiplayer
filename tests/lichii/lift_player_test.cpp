@@ -4731,3 +4731,41 @@ TEST_CASE("design-carry-free-actions P3: thrown mid-action (aiming): the game's 
         CHECK(now - out >= kThrownNoFallUs);
     }
 }
+
+
+// fix-carry-npc-horizontal-0144: the held body's tilt probe (CoopLiftPlayer::held_probe).
+TEST_CASE("lift player: held probe reads a body's tilt from its rows and its quaternion") {
+    namespace hp = CoopLiftPlayer::held_probe;
+    const std::array<float, 9> upright{1, 0, 0, 0, 1, 0, 0, 0, 1};
+    // Pitched 90 degrees about x: its up axis (column 1) lies along z.
+    const std::array<float, 9> lying{1, 0, 0, 0, 0, -1, 0, 1, 0};
+    REQUIRE(hp::TiltOfRows(upright).has_value());
+    CHECK(*hp::TiltOfRows(upright) < 0.5f);
+    CHECK(*hp::TiltOfRows(lying) == doctest::Approx(90.0f).epsilon(0.01));
+    CHECK(std::string(hp::TiltWord(hp::TiltOfRows(upright))) == "upright");
+    CHECK(std::string(hp::TiltWord(hp::TiltOfRows(lying))) == "lying (its matrix is tipped)");
+    CHECK(std::string(hp::TiltWord(std::nullopt)) == "tilt not read");
+    CHECK_FALSE(hp::TiltOfRows(std::array<float, 9>{}).has_value());
+    // Quaternions: none, a yaw only (still upright), and 90 degrees about x (lying).
+    CHECK(*hp::TiltOfQuat({0, 0, 0, 1}) < 0.5f);
+    const float s = std::sqrt(0.5f);
+    CHECK(*hp::TiltOfQuat({0, s, 0, s}) < 0.5f);
+    CHECK(*hp::TiltOfQuat({s, 0, 0, s}) == doctest::Approx(90.0f).epsilon(0.01));
+    CHECK(*hp::TiltOfQuat({0, 0, s, s}) == doctest::Approx(90.0f).epsilon(0.01));
+}
+
+TEST_CASE("lift player: held probe says the hold's start, its changes (at most one a quarter second) and its end") {
+    namespace hp = CoopLiftPlayer::held_probe;
+    hp::Watch w;
+    using S = hp::Watch::Say;
+    CHECK(w.Frame(false, std::nullopt, "", 0) == S::nothing);
+    CHECK(w.Frame(true, 2.0f, "Wait", 100) == S::start);
+    CHECK(w.Frame(true, 3.0f, "Wait", 116) == S::nothing);   // same word, same command
+    CHECK(w.Frame(true, 88.0f, "Wait", 200) == S::nothing);  // changed, but within kGapMs of the last line
+    CHECK(w.Frame(true, 88.0f, "Wait", 400) == S::change);
+    CHECK(w.Frame(true, 88.0f, "Wait", 900) == S::nothing);
+    CHECK(w.Frame(true, 88.0f, "Fall", 1200) == S::change);
+    CHECK(w.Frame(false, std::nullopt, "", 1300) == S::end);
+    CHECK(w.Frame(false, std::nullopt, "", 1316) == S::nothing);
+    CHECK(w.Frame(true, 1.0f, "Wait", 1400) == S::start);    // the next hold starts anew
+}
