@@ -31,6 +31,13 @@ inline constexpr double kWallNearM = 1.5;
 inline constexpr double kWallSpanM = 2.0;
 inline constexpr double kMinDistanceM = 0.1;   // an eye this close to the target: leave the game's view
 
+// Phase 2 (design-forms-camera-458, N2: lock-on framing when stretched). GUESS until the owner's ZL check: the stretch
+// stays while a lock is on (the game's own lock-on framing, scaled back and up like any view: both stay in view). The
+// design's fallback, LICHII_COOP_FORM_CAMERA_LOCK_EASE=1 (read once): the factors glide back to 1 while a lock is on.
+// The radius the Glide is stepped with: none (rest) while locked with the fallback on, else the form's.
+std::optional<float> RadiusFor(std::optional<float> radius, bool locked, bool ease_on_lock);
+bool LockEases();
+
 struct Factors {
     float k = 1.0f;  // distance factor (>= 1: never closer than the game chose)
     float h = 0.0f;  // look height in metres (>= 0)

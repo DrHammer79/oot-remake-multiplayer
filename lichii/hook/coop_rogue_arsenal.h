@@ -89,6 +89,9 @@ struct Row {
     Levels ward_every_ms{};
     std::array<std::string_view, 2> ward_looks{};
     std::uint32_t every_nth = 0;
+    // P2c shatter (appendix A4, build-rogue-arsenal-a4-0144): a hit of this make row's actor on an enemy that is frozen
+    // now (CoopRogueCombos::Frozen, its action verb InterruptFrozen) takes this percent instead of pct (0: no such rule).
+    std::uint32_t frozen_pct = 0;
     // Every table fills a Row by field name (designated initializers): a new field can never shift another's numbers.
 };
 
@@ -200,8 +203,7 @@ inline constexpr std::array kRows{
     Row{.id = "embrace", .name = "Great Fairy's Embrace", .kind = Kind::combo, .max_level = 1,
         .block = Block::vitals, .thing = "Healing_HP_Full", .partner_a = "fairys_favor", .partner_b = "heart_vessel",
         .live = true, .proof = "A4 (facts 6-8, 10)", .amount = Levels{6}, .ward_ms = Levels{3000}},
-    // P2c: goddess_wrath, iron_hide (shatter waits: its partner is a granted ice arrow, no row of this table, and the
-    // frozen state has no read yet; logged as a design question).
+    // P2c: goddess_wrath, iron_hide (shatter and its partner ice_arrow: at the end of the table, so no id above moves).
     Row{.id = "goddess_wrath", .name = "Wrath of the Three", .kind = Kind::combo, .max_level = 1,
         .block = Block::make, .thing = "ExpandFireField", .cooldown_ms = Levels{1500}, .count = Levels{1},
         .pct = Levels{133}, .partner_a = "dins_ember", .partner_b = "nayrus_ward", .proof = "A4, N1",
@@ -210,6 +212,22 @@ inline constexpr std::array kRows{
     Row{.id = "iron_hide", .name = "Iron Knuckle's Hide", .kind = Kind::combo, .max_level = 1, .block = Block::scale,
         .pct = Levels{230}, .partner_a = "fortitude", .partner_b = "might", .live = true, .proof = "A4 (fact 8)",
         .amount = Levels{40}, .every_nth = 10},
+    // P2c shatter (DESIGN QUESTION rogue-arsenal answered 08:17 UTC 12-16, build-rogue-arsenal-a4-0144). Appended last:
+    // the levelup ids are the index + 1, so every row above keeps its id.
+    //   ice_arrow: the granted Ice Arrow item as a row of this table (design fact 15: elemental arrows stay REAL ITEMS
+    //              on the bow's own button; the pick gives the item, coop_rogue_grants kGrantIceArrow). Its levels are
+    //              a SCALE like Might: pct = our Link's own hits on a FROZEN enemy (CHOICE 110 .. 175). Adult only (the
+    //              bow's age, as the Bow grant). Live: the gift is the game's own item flags; the frozen read logs
+    //              itself ("rogue: frozen read: ...") so the owner's logs prove it.
+    //   shatter:   megaton_tremor + ice_arrow at max -> the tremor (megaton_tremor L5's own numbers) whose hit on a
+    //              frozen enemy takes pct 400 (appendix A4). A trial row while megaton_tremor is one (N1).
+    Row{.id = "ice_arrow", .name = "Ice Arrows", .kind = Kind::upgrade, .max_level = kMaxLevel, .block = Block::scale,
+        .pct = Levels{110, 120, 135, 150, 175}, .ages = Ages::adult, .live = true,
+        .proof = "fact 15 (the item); the frozen read (A4 shatter)"},
+    Row{.id = "shatter", .name = "Frostbreak", .kind = Kind::combo, .max_level = 1, .block = Block::make,
+        .thing = "PlayerShockWave", .cooldown_ms = Levels{2400}, .count = Levels{2}, .pct = Levels{200},
+        .partner_a = "megaton_tremor", .partner_b = "ice_arrow", .proof = "A4, N1 + the frozen read",
+        .aim = Aim::at_link, .stagger_ms = 400, .trial = true, .look = "ShockWave_Ground", .frozen_pct = 400},
 };
 
 constexpr const Row* Find(std::string_view id) {
@@ -248,6 +266,9 @@ constexpr bool RowOk(const Row& r) {
     }
     if ((r.on_ward || r.on_ward_hit) && (r.block != Block::make || r.ward_every_ms[0] == 0 || r.ward_ms[0] == 0)) {
         return false;  // (a make combo tied to its own ward)
+    }
+    if (r.frozen_pct != 0 && r.block != Block::make) {
+        return false;  // (shatter's rule is its made actor's hit)
     }
     if (r.block != Block::make && (r.set_off || !r.look.empty())) {
         return false;  // (only a made actor is set off; a make row's look goes with its fire)

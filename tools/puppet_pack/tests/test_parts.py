@@ -325,6 +325,9 @@ def _files(root):
             p = os.path.join(d, n)
             with open(p, "rb") as f:
                 out[os.path.relpath(p, root).replace(os.sep, "/")] = f.read()
+    if "coop_puppet.json" in out:   # (what the pack was assembled from is only written with a store: phase 3, the plan)
+        m = json.loads(out["coop_puppet.json"])
+        out["coop_puppet.json"] = json.dumps({k: v for k, v in m.items() if k not in ("parts", "part_code", "game_key")})
     return out
 
 
@@ -587,6 +590,137 @@ class ActorPartsTest(unittest.TestCase):
         for colour in ("red", "blue", "green"):
             self.assertTrue(self_tunic.put(mod, colour, painted=False), colour)
         self.assertEqual(_files(self.store), store_before)
+
+
+class PlanTest(PartsBuildTest):
+    """Phase 3: build.py --plan (parts.plan_pack) on the pack in place, --repair and format.json."""
+
+    def plan(self, mod, store, romfs=None):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = build.main(["--romfs", romfs or self.romfs, "--mod-dir", mod, "--plan", "--parts-store", store])
+        self.assertEqual(code, 0)
+        return json.loads(out.getvalue())
+
+    def test_answers(self):
+        store = os.path.join(self.dir, "store")
+        self.assertEqual(self.plan(os.path.join(self.dir, "none"), store)["why"], "none")
+        mod, _ = self.make("pack", "--parts-store", store)
+        with open(os.path.join(mod, "coop_puppet.json"), encoding="utf-8") as f:
+            m = json.load(f)
+        self.assertEqual(m["format"], parts.pack_format()[0])
+        self.assertEqual(set(m["part_code"]), {p.name for p in parts.PARTS})
+        self.assertIn("maps", m["parts"])
+        self.assertEqual(list(m)[-1], "tool_sha256")
+        p = self.plan(mod, store)
+        self.assertEqual((p["answer"], p["make"]), ("none", 0), p)
+        # Another tool (same format, same code of every part): a refresh, nothing to make but the assemble.
+        m2 = dict(m, tool_sha256="0" * 64)
+        self._put(mod, m2)
+        self.assertEqual(self.plan(mod, store)["answer"], "refresh")
+        # One part's code other: it and the parts reading it are made again, the rest reused.
+        self._put(mod, dict(m, part_code=dict(m["part_code"], characters="x")))
+        p = self.plan(mod, store)
+        self.assertEqual(p["answer"], "refresh")
+        made = {k for k, v in p["parts"].items() if v == "make"}
+        self.assertEqual(made, {"characters", "puppets", "native", "ui"})
+        self.assertEqual(p["make"], 4)
+        # Another format: wait, unless format.json accepts the pack's tool.
+        self._put(mod, dict(m, format=0))
+        self.assertEqual(self.plan(mod, store)["why"], "format")
+        self._put(mod, {k: v for k, v in m.items() if k != "format"})
+        self.assertEqual(self.plan(mod, store)["why"], "format")    # (a 0.14.3 pack has none)
+        # Another game: wait.
+        self._put(mod, dict(m, game_key="1" * 64))
+        self.assertEqual(self.plan(mod, store)["why"], "game")
+        # A table gone: damage.
+        self._put(mod, m)
+        os.remove(os.path.join(mod, "romfs", *m["tables"][0].split("/")))
+        self.assertEqual(self.plan(mod, store)["why"], "damage")
+        with open(os.path.join(mod, "coop_puppet.json"), "w") as f:
+            f.write("{")
+        self.assertEqual(self.plan(mod, store)["why"], "damage")
+
+    def test_accepts(self):
+        folder = os.path.join(self.dir, "tool")
+        shutil.copytree(parts.FOLDER, folder, ignore=shutil.ignore_patterns("tests", "__pycache__"))
+        with open(os.path.join(folder, parts.FORMAT_FILE), "w") as f:
+            json.dump({"format": 2, "accepts": ["a" * 64]}, f)
+        mod = os.path.join(self.dir, "old")
+        os.makedirs(mod)
+        self._put(mod, {"format": 1, "tool_sha256": "a" * 64, "tables": []})
+        self.assertEqual(parts.plan_pack(mod, None, None, "b" * 64, folder)["answer"], "refresh")
+        self._put(mod, {"format": 1, "tool_sha256": "c" * 64, "tables": []})
+        self.assertEqual(parts.plan_pack(mod, None, None, "b" * 64, folder)["why"], "format")
+
+    def test_damaged_link_part_file_waits(self):
+        store = os.path.join(self.dir, "store")
+        mod, _ = self.make("pack", "--parts-store", store)
+        with open(os.path.join(mod, "coop_puppet.json"), encoding="utf-8") as f:
+            m = json.load(f)
+        # (a link part's file: the hud part is made after the manifest; give it the key the store has)
+        hud_key = next(iter(os.listdir(os.path.join(store, "hud"))))
+        with open(os.path.join(store, "hud", hud_key, parts.RECORD), encoding="utf-8") as f:
+            rec = json.load(f)
+        self._put(mod, dict(m, parts=dict(m["parts"], hud=rec["key"])))
+        self.assertEqual(self.plan(mod, store)["answer"], "none")
+        os.remove(os.path.join(mod, "coop_hud", "hud.json"))
+        p = self.plan(mod, store)
+        self.assertEqual((p["why"], p["missing"]), ("damage", ["coop_hud/hud.json"]))
+
+    def test_repair_empties_the_store(self):
+        store = os.path.join(self.dir, "store")
+        self.make("first", "--parts-store", store)
+        _, said = self.make("second", "--parts-store", store, "--repair")
+        self.assertIn("repair: every kept part removed", said)
+        self.assertIn("part maps: made", said)
+        self.assertIn("part hud: made", said)
+
+    def _put(self, mod, m):
+        with open(os.path.join(mod, "coop_puppet.json"), "w", encoding="utf-8") as f:
+            json.dump(m, f)
+
+
+class MakeLockTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def test_held_by_another_process_ready_after(self):
+        import subprocess
+        note = os.path.join(self.dir, "make.txt")
+        lock = parts.MakeLock(note, "PACK")
+        with open(note, encoding="utf-8") as f:       # (readable while held: the lock is past the text)
+            self.assertEqual(f.read(), f"{os.getpid()}\nPACK\n")
+        root = os.path.dirname(parts.FOLDER)
+        try_lock = ("import sys; sys.path.insert(0, sys.argv[1]); from puppet_pack import parts\n"
+                    "try:\n parts.MakeLock(sys.argv[2], 'X')\nexcept parts.LockHeld:\n sys.exit(3)\n")
+        r = subprocess.run([sys.executable, "-c", try_lock, root, note])
+        self.assertEqual(r.returncode, 3)
+        lock.close(True)
+        with open(note, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "ready\nPACK\n")
+        r = subprocess.run([sys.executable, "-c", try_lock, root, note])
+        self.assertEqual(r.returncode, 0)
+        lock = parts.MakeLock(note, "PACK")
+        lock.close(False)
+        with open(note, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "failed\nPACK\n")
+
+    def test_main_with_a_held_lock_says_so(self):
+        note = os.path.join(self.dir, "make.txt")
+        import subprocess
+        holder = subprocess.Popen([sys.executable, "-c",
+                                   "import sys, time; sys.path.insert(0, sys.argv[1]); from puppet_pack import parts; "
+                                   "held = parts.MakeLock(sys.argv[2], 'X'); print('held', flush=True); time.sleep(30)",
+                                   os.path.dirname(parts.FOLDER), note], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(holder.kill)
+        self.assertEqual(holder.stdout.readline().strip(), "held")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = build.main(["--romfs", self.dir, "--mod-dir", os.path.join(self.dir, "m"), "--lock", note])
+        self.assertEqual(code, 3)
+        self.assertIn("another make of the puppet pack is running", err.getvalue())
 
 
 if __name__ == "__main__":

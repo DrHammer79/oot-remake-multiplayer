@@ -174,12 +174,27 @@ jobs:
           if ! sed 's/\r$//' tools/ci-runner/wsl/squadala-checkout.sh | cmp -s - /opt/squadala-ci/bin/squadala-checkout; then
             echo "::warning::$RUNNER_NAME's squadala-checkout differs from this commit's tools/ci-runner/wsl/squadala-checkout.sh: $fix."
           fi
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      # FETCH RETRY (row tooling-ci-checkout-shallow-0144): actions/checkout tries a fetch 3 times within a minute; a
+      # dropped link (asan of Build full 49166510734: curl 92 x3 after a 10-min fetch, no build ran) gets one more
+      # checkout after it, so one network fall does not end the job.
+      - id: checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         if: steps.mirror.outputs.ok != 'true'
+        continue-on-error: true
+        with:
+          ref: ${{ inputs.sha }}
+          # (TREELESS: this job's tools/ci_scope.py needs history (merge-base with dev / integrate-*, a push's
+          # before..HEAD) but only commits; tree:0 fetches commit objects alone and git fetches the trees of the few commits
+          # it diffs when it needs them (one batched fetch each), instead of every tree of all history as blob:none did:
+          # row tooling-ci-checkout-shallow-0144. Every other checkout here is fetch-depth 1, the action's default.)
+          fetch-depth: 0
+          filter: tree:0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        if: steps.mirror.outputs.ok != 'true' && steps.checkout.outcome == 'failure'
         with:
           ref: ${{ inputs.sha }}
           fetch-depth: 0
-          filter: blob:none
+          filter: tree:0
       - id: dedup
         name: Same code tree as a green or running full-tier Build (manual runs only)
         if: github.event_name == 'workflow_dispatch' && !inputs.full_run
@@ -259,8 +274,17 @@ jobs:
           if ! sed 's/\r$//' tools/ci-runner/wsl/squadala-checkout.sh | cmp -s - /opt/squadala-ci/bin/squadala-checkout; then
             echo "::warning::$RUNNER_NAME's squadala-checkout differs from this commit's tools/ci-runner/wsl/squadala-checkout.sh: $fix."
           fi
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      # FETCH RETRY (row tooling-ci-checkout-shallow-0144): actions/checkout tries a fetch 3 times within a minute; a
+      # dropped link (asan of Build full 49166510734: curl 92 x3 after a 10-min fetch, no build ran) gets one more
+      # checkout after it, so one network fall does not end the job.
+      - id: checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         if: steps.mirror.outputs.ok != 'true'
+        continue-on-error: true
+        with:
+          ref: ${{ inputs.sha }}
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        if: steps.mirror.outputs.ok != 'true' && steps.checkout.outcome == 'failure'
         with:
           ref: ${{ inputs.sha }}
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
@@ -484,6 +508,16 @@ jobs:
         run: python tools/hookshot/tests/test_start_mode_memory_v4.py -v
       - name: Hook API PR 7a on v4 (patches-v4 0062) tests
         run: python tools/hookshot/tests/test_hook_api_7a_v4.py -v
+      - name: Hook API PR 8 on v4 (patches-v4 0070) tests
+        run: python tools/hookshot/tests/test_hook_api_8_v4.py -v
+      - name: Hook API PR 9 on v4 (patches-v4 0071) tests
+        run: python tools/hookshot/tests/test_hook_api_9_v4.py -v
+      - name: Hook API PR 10 on v4 (patches-v4 0072) tests
+        run: python tools/hookshot/tests/test_hook_api_10_v4.py -v
+      - name: Hook API PR 11 on v4 (patches-v4 0073) tests
+        run: python tools/hookshot/tests/test_hook_api_11_v4.py -v
+      - name: Hook API PR 12 on v4 (patches-v4 0074) tests
+        run: python tools/hookshot/tests/test_hook_api_12_v4.py -v
       - name: Local co-op music only in game 1 on v4 (patches-v4 0064, design-local-coop-music-0144) tests
         run: python tools/hookshot/tests/test_coop_music_v4.py -v
       - name: Crash evidence on v4, the heap registers 0x200 bytes and the abort/terminate record (patches-v4 0067, fix-crash-evidence-0144) tests
@@ -944,8 +978,17 @@ jobs:
           if ! sed 's/\r$//' tools/ci-runner/wsl/squadala-checkout.sh | cmp -s - /opt/squadala-ci/bin/squadala-checkout; then
             echo "::warning::$RUNNER_NAME's squadala-checkout differs from this commit's tools/ci-runner/wsl/squadala-checkout.sh: $fix."
           fi
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      # FETCH RETRY (row tooling-ci-checkout-shallow-0144): actions/checkout tries a fetch 3 times within a minute; a
+      # dropped link (asan of Build full 49166510734: curl 92 x3 after a 10-min fetch, no build ran) gets one more
+      # checkout after it, so one network fall does not end the job.
+      - id: checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         if: steps.mirror.outputs.ok != 'true'
+        continue-on-error: true
+        with:
+          ref: ${{ inputs.sha }}
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        if: steps.mirror.outputs.ok != 'true' && steps.checkout.outcome == 'failure'
         with:
           ref: ${{ inputs.sha }}
       - name: Settings for ${{ matrix.job }}

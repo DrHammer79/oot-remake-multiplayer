@@ -262,9 +262,9 @@ std::int32_t Scaled(std::int32_t sum, std::uint32_t pct) {
     return std::max<std::int32_t>(1, static_cast<std::int32_t>(capped));
 }
 
-void Attribution::Made(std::uint64_t actor, std::uint64_t fire, std::uint32_t pct) {
+void Attribution::Made(std::uint64_t actor, std::uint64_t fire, std::uint32_t pct, std::uint32_t frozen_pct) {
     if (actor != 0) {
-        made_[actor] = Entry{fire, pct};
+        made_[actor] = Entry{fire, pct, frozen_pct};
     }
 }
 
@@ -273,7 +273,7 @@ void Attribution::Gone(std::uint64_t actor) {
 }
 
 Judged Attribution::Judge(std::uint64_t life, std::uint64_t attacker, std::int32_t sum, std::uint64_t our_link_life,
-                          bool pvp) const {
+                          bool pvp, bool frozen) const {
     Judged j;
     j.sum = sum;
     if (attacker == 0 || sum <= 0) {
@@ -294,7 +294,8 @@ Judged Attribution::Judge(std::uint64_t life, std::uint64_t attacker, std::int32
         return j;
     }
     j.why = Judged::Why::enemy_hit;
-    j.sum = Scaled(sum, it->second.pct);
+    j.shattered = frozen && it->second.frozen_pct != 0;  // (P2c shatter: a frozen enemy takes the row's frozen_pct)
+    j.sum = Scaled(sum, j.shattered ? it->second.frozen_pct : it->second.pct);
     return j;
 }
 

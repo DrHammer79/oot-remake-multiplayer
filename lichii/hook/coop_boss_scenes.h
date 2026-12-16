@@ -73,7 +73,9 @@ struct Boss {
     // The event settings the boss's own logic asks the game for instead (RSDB EventSetting, read from each boss's
     // DungeonBossCommonParam EventStartParameters, 2026-11-14): e.g. Gohma's "Appear" asks
     // InsideTheDekuTree_BossAppear (Get_StoneOfForest's Boss_Appear entry), whose flow plays Dm_Deku_BossIn as a
-    // sub-event the request wrap never sees. Empty: none.
+    // sub-event the request wrap never sees. Empty: none. design-boss-event-flag-0142 phase 3: the settings the boss
+    // asks ITSELF (BossCommon.StartEvent's Appear and Die, CoopBossWatch::kAskScenes) are not listed here: OfEvent and
+    // the death to ask read them from that one table by the row's actor (coop_boss_scenes.cpp kBossActors).
     std::array<std::string_view, 2> intro_asks{};
     std::array<std::string_view, 2> outro_asks{};
 };

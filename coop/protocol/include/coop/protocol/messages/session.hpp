@@ -68,7 +68,9 @@ namespace coop::protocol {
 // 27 (0.14.4, on top of 26): design-reset-fence-seq-0144 phase 1, FLAG_RESET's load number and FLAG_LOAD (136), the
 // guest's ack of a host save load on channel 1 (docs/protocol.md, "Saves"). A 26 game or server refuses type 136 and
 // would read the load number as flags, so mixed versions are refused at HELLO. Rides 27 too: Heroes vs Villains setup
-// (design-hv-setup-menu-0144 P1), HV_READY 586, HV_PREFLIGHT 587, HV_SETUP 589; and EVENT_RING 660 (build-sync-net-lanes-0144 P1).
+// (design-hv-setup-menu-0144 P1), HV_READY 586, HV_PREFLIGHT 587, HV_SETUP 589; and EVENT_RING 660 (build-sync-net-lanes-0144 P1);
+// object component 35, aim (design-boss-target-steer-0142 P1: a 26 server would drop it when it re-encodes samples);
+// object component 36, ask (design-boss-event-flag-0142 P1).
 // Also rides 27: design-enemy-status-looks P1, OBJECT_SAMPLE component 34 and PLAYER_SAMPLE component 13 (StatusLook,
 // a body's bad condition): a 26 server re-encodes what it relays and keeps no 34 in an object's last state.
 inline constexpr std::uint16_t kProtocolVersion = 27;

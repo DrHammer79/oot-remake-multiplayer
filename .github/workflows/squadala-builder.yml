@@ -69,10 +69,13 @@ jobs:
       src: ${{ steps.keys.outputs.src }}
       train: ${{ steps.keys.outputs.train }}
     steps:
+      # (TREELESS, row tooling-ci-checkout-shallow-0144: tools/ci_scope.py below needs history, commits only; tree:0
+      # skips every tree of all history (blob:none fetched them); git fetches the trees of the commits it diffs on demand.
+      # The other jobs here are fetch-depth 1, the action's default.)
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           fetch-depth: 0
-          filter: blob:none
+          filter: tree:0
       # (src: the program's inputs, also the cache key; train: src + the recipe, the reuse key of row bs-6)
       - id: keys
         name: Version and patch-train keys
