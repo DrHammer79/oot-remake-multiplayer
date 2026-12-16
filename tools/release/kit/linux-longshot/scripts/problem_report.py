@@ -856,6 +856,10 @@ def crash_records(game_dirs, known, version="", installed=None, old=None):
 
 STUCK_FS_MAX = 40
 STUCK_COOP_MAX = 30
+# fix-stuck-load-title-subscreen-0144 (rows 1336 1343 1348: 26 of the 30 lines were these): the periodic 'coop:' lines are
+# left out of the stuck record's last STUCK_COOP_MAX lines (as problem-send.ps1's StuckCoopSkip).
+STUCK_COOP_SKIP = re.compile(r"native tags: no markers|memory: screen heap|memory: process|mem: commit_free|"
+                             r"flags native: the game's applier ran|world wraps: the game's flag applier")
 
 
 def stuck_lines(logs):
@@ -881,8 +885,10 @@ def stuck_lines(logs):
         if stuck < 0:
             continue
         began = next((i for i in range(stuck, -1, -1) if "scene load began" in lines[i]), -1)
-        gone = next((i for i in range(stuck, -1, -1) if "title's menu is gone" in lines[i]), -1)
-        coop = [l for l in lines[:stuck] if "coop:" in l][-STUCK_COOP_MAX:]
+        # (the later of the menu's and the title screen's going: a page of the title, Options, hides the menu only)
+        gone = next((i for i in range(stuck, -1, -1)
+                     if "title's menu is gone" in lines[i] or "title: the title screen is gone" in lines[i]), -1)
+        coop = [l for l in lines[:stuck] if "coop:" in l and not STUCK_COOP_SKIP.search(l)][-STUCK_COOP_MAX:]
         if gone < 0:
             return [], coop, "no load start found after the title"
         start = max(began, gone)

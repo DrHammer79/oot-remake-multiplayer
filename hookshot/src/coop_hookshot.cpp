@@ -1207,7 +1207,7 @@ void NativeTags(void* ctx) {
         // Dropped on a scene change (CurrentMapView's scene name), a warp, a reload and at the title; the mod sets
         // them again. A room change keeps the scene's name: nothing dropped.
         CoopHook::MapView view;
-        const bool title = CoopSave::TitleUp();
+        const bool title = CoopSave::OnTitle();   // (a page of the title, Options, too: its own scene is no map)
         const bool have_view = !title && CoopHook::CurrentMapView(view);
         const bool moved = title || (have_view && !label_scene.empty() && view.scene != label_scene);
         if (have_view) label_scene = view.scene;

@@ -98,7 +98,7 @@ std::optional<fs::file_time_type> WriteTime(const std::string& slot_dir) {
     return t;
 }
 
-bool InGame(CoopHook::MapView& v) { return !CoopSave::TitleUp() && CoopHook::CurrentMapView(v); }
+bool InGame(CoopHook::MapView& v) { return !CoopSave::OnTitle() && CoopHook::CurrentMapView(v); }   // (Options: title)
 
 void Back(State& s);
 void RunHome();
@@ -178,7 +178,7 @@ void Back(State& s) {
     s.step = Step::back_to_title;
     s.t0 = NowMs();
     s.until = s.t0 + kTitleWaitMs;
-    if (!CoopSave::TitleUp()) CoopPauseTab::ToTitle();
+    if (!CoopSave::OnTitle()) CoopPauseTab::ToTitle();   // (on a title page already: no to-title asked)
     Log("back: to the title");
 }
 

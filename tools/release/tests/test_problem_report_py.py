@@ -722,6 +722,25 @@ class Kit(unittest.TestCase):
         self.assertEqual(fs, [])
         self.assertEqual(note, "no load start found after the title")
 
+    def test_stuck_lines_title_page_and_periodic_lines(self):
+        # fix-stuck-load-title-subscreen-0144: an Options page logs the menu's going; the load starts where the title
+        # screen went, and the periodic coop: lines are not among the last STUCK_COOP_MAX.
+        log = self.log("longshot_log.8.txt", "8" * 32, [
+            "[hos sead::MainThread] coop: native ui: the title's menu is gone: screens handed out once the game's HUD screen has run",
+            "[hos ARes Loading 1] fs: OpenFile(content:/Tex/Options_Page_Alb.bntx): not found: neither the game nor any mod has it",
+            "[hos sead::MainThread] coop: title: the title screen is gone (a file's load starts, or the game ends; the focus was last on button 0)",
+            "[hos coop] coop: mem: commit_free=5000 ours=1 actors=2 notes=3",
+            "[hos coop] coop: memory: screen heap 12 MB",
+            "[hos coop] coop: world wraps: the game's flag applier ran 9 times so far",
+            "[hos ARes Loading 1] fs: OpenFile(content:/Tex/Picked_Alb.bntx): not found: neither the game nor any mod has it",
+            "[hos Presentation Thread] warning: coop: stuck load: a scene load (the game's Sequence_IsLoadingBanc) has run 120 s"])
+        fs, coop, note = pr.stuck_lines([log])
+        self.assertEqual(len(fs), 1)
+        self.assertIn("Picked_Alb", fs[0])
+        self.assertEqual(note, "")
+        self.assertEqual(len(coop), 2)
+        self.assertIn("title screen is gone", coop[1])
+
     def test_devlost_record_sent_with_log_lines_and_gpu(self):
         # tooling-devlost-context-0141: a 'device lost' crash record goes with the last 60 lines of its run's log before it
         # (fix-devlost-writeback-gap-0144: 60, as the Windows kit) and the GPU / driver line, masked; another reason gets none.

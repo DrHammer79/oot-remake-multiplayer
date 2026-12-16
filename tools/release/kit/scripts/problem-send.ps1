@@ -295,6 +295,9 @@ function Test-ProblemCrashCurrent($File, [string]$Version, $Installed) {
 # line (as a crash's lines go), raw too.
 $script:StuckFsMax = 40
 $script:StuckCoopMax = 30
+# fix-stuck-load-title-subscreen-0144 (rows 1336 1343 1348: 26 of the 30 lines were these): the periodic 'coop:' lines
+# are left out of the stuck record's last StuckCoopMax lines, so the lines that say what the player did stay in.
+$script:StuckCoopSkip = 'native tags: no markers|memory: screen heap|memory: process|mem: commit_free|flags native: the game''s applier ran|world wraps: the game''s flag applier'
 function Get-ProblemStuckLines([string[]]$Logs) {
     foreach ($log in @($Logs | Sort-Object { (Get-Item -LiteralPath $_ -ErrorAction SilentlyContinue).LastWriteTime } -Descending)) {
         $lines = @()
@@ -305,10 +308,11 @@ function Get-ProblemStuckLines([string[]]$Logs) {
         $began = -1; $gone = -1
         for ($i = $stuck; $i -ge 0 -and ($began -lt 0 -or $gone -lt 0); $i--) {
             if ($began -lt 0 -and $lines[$i] -match 'scene load began') { $began = $i }
-            if ($gone -lt 0 -and $lines[$i] -match "title's menu is gone") { $gone = $i }
+            # (the later of the menu's and the title screen's going: a page of the title, Options, hides the menu only)
+            if ($gone -lt 0 -and $lines[$i] -match "title's menu is gone|title: the title screen is gone") { $gone = $i }
         }
         $coop = New-Object 'System.Collections.Generic.List[string]'
-        for ($i = $stuck - 1; $i -ge 0 -and $coop.Count -lt $script:StuckCoopMax; $i--) { if ($lines[$i] -match 'coop:') { $coop.Insert(0, $lines[$i]) } }
+        for ($i = $stuck - 1; $i -ge 0 -and $coop.Count -lt $script:StuckCoopMax; $i--) { if ($lines[$i] -match 'coop:' -and $lines[$i] -notmatch $script:StuckCoopSkip) { $coop.Insert(0, $lines[$i]) } }
         if ($gone -lt 0) { return @{ Fs = @(); Coop = $coop.ToArray(); Note = 'no load start found after the title' } }
         $from = [Math]::Max($began, $gone)
         return @{ Fs = @($lines[$from..$stuck] | Where-Object { $_ -match 'fs: OpenFile\(.*\): not found' } | Select-Object -First $script:StuckFsMax)

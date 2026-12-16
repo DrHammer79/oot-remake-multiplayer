@@ -351,7 +351,20 @@ $noTitleLog = New-Log 'longshot_log.7.txt' '77777777777777777777777777777777' @(
     '[hos Presentation Thread] warning: coop: stuck load: a scene load (the game''s Sequence_IsLoadingBanc) has run 120 s and not ended')
 $nt = Get-ProblemStuckLines @($noTitleLog)
 Check (@($nt.Fs).Count -eq 0 -and $nt.Note -eq 'no load start found after the title') 'no menu-gone line: no boot lines, said so'
-Remove-Item -LiteralPath $bootLog, $noTitleLog -Force -ErrorAction SilentlyContinue
+# fix-stuck-load-title-subscreen-0144: the load starts at the title screen's going (after an Options page's menu-gone
+# line), and the periodic coop: lines are not among the last 30
+$pageLog = New-Log 'longshot_log.8.txt' '88888888888888888888888888888888' @(
+    '[hos sead::MainThread] coop: native ui: the title''s menu is gone: screens handed out once the game''s HUD screen has run',
+    '[hos ARes Loading 1] fs: OpenFile(content:/Tex/Options_Page_Alb.bntx): not found: neither the game nor any mod has it (1 such opens so far)',
+    '[hos sead::MainThread] coop: title: the title screen is gone (a file''s load starts, or the game ends; the focus was last on button 0)',
+    '[hos coop] coop: mem: commit_free=5000 ours=1 actors=2 notes=3',
+    '[hos coop] coop: memory: screen heap 12 MB',
+    '[hos ARes Loading 1] fs: OpenFile(content:/Tex/Picked_Alb.bntx): not found: neither the game nor any mod has it (2 such opens so far)',
+    '[hos Presentation Thread] warning: coop: stuck load: a scene load (the game''s Sequence_IsLoadingBanc) has run 120 s and not ended')
+$pl = Get-ProblemStuckLines @($pageLog)
+Check (@($pl.Fs).Count -eq 1 -and $pl.Fs[0] -match 'Picked_Alb') 'title page: the load starts where the title screen went'
+Check (@($pl.Coop).Count -eq 2 -and $pl.Coop[1] -match 'title screen is gone') 'title page: periodic coop: lines left out'
+Remove-Item -LiteralPath $bootLog, $noTitleLog, $pageLog -Force -ErrorAction SilentlyContinue
 
 # tooling-devlost-context-0141: a 'device lost' crash record goes with the last 60 log lines of its run before it and the GPU lines, masked
 # (fix-igpu-wmma-network-stub-0143: 60 lines; the GPU path's start lines, the last allowance and memory lines among the GPU lines)
