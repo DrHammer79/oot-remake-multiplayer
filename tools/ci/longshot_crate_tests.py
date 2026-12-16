@@ -14,6 +14,7 @@ import argparse
 import glob
 import os
 import re
+import shutil
 import sys
 
 ALWAYS = ("crash",)
@@ -77,6 +78,29 @@ def crates(source, patch_dir):
     return names, missing
 
 
+def llvm_path(llvm_bin, work, path):
+    """(PATH for the tests, whether LONGSHOT_NO_CLANG=1): tools.lock's llvm first, with an lld-link beside it.
+
+    The tests that compile or link for real take the first "clang" on PATH and say LONGSHOT_NO_CLANG=1 only when there
+    is none (build-compile's toolchain and prepare tests, longshot-builder's site_hooks). The ubuntu-22.04 runner HAS
+    one, /usr/bin/clang 14: it cannot read the site hooks' opaque-pointer IR ("expected type", Build full 49795029657)
+    and has no lld, so the switch alone never applies. tools.lock's llvm (clang + ld.lld: the packager's own) goes in
+    front, and the Windows link's lld-link (clang -fuse-ld=lld for an msvc target; the bundle has none, posix_spawn
+    failed in 49825125528) is its ld.lld by that name: lld picks its flavour by the name it is run as. A bundle with no
+    clang or no ld.lld: the PATH as it was, and the switch."""
+    clang, lld = (shutil.which(n, path=llvm_bin) for n in ("clang", "ld.lld"))
+    if clang is None or lld is None:
+        print("longshot_crate_tests: no clang and ld.lld in %s: LONGSHOT_NO_CLANG=1" % llvm_bin)
+        return path, True
+    alias = os.path.join(work, "lld-link-bin")
+    os.makedirs(alias, exist_ok=True)
+    link = os.path.join(alias, "lld-link")
+    if not os.path.lexists(link):
+        os.symlink(os.path.realpath(lld), link)
+    print("longshot_crate_tests: clang, ld.lld from %s, lld-link -> %s" % (llvm_bin, os.path.realpath(lld)))
+    return os.pathsep.join([llvm_bin, alias, path]), False
+
+
 def cargo_env(lb, rt, cache, work):
     """The environment and cargo path of longshot_builder.cmd_packager (pinned Rust, offline crates, tools.lock's clang
     against its sysroot), for tests: same linker and shaderc, so what links in the packager links here"""
@@ -89,14 +113,11 @@ def cargo_env(lb, rt, cache, work):
     under = triple.replace("-", "_")
     flags, cxx = lb.linux_link(linker, sysroot, work, under)
     env = dict(os.environ)
-    # build-compile's real-link tests (the driver's C++ link, a Windows link's same bytes) want a developer's own clang
-    # with ld.lld AND lld-link on PATH, else LONGSHOT_NO_CLANG=1 (their own switch). The runner has none, and tools.lock's
-    # llvm (bin/clang alone, the packager's linker above) is not that PC LLVM: on PATH it failed the Windows link
-    # (no lld-link). So: their switch, said here.
-    print("longshot_crate_tests: no developer LLVM on this runner: LONGSHOT_NO_CLANG=1 (build-compile's real-link tests)")
-    env["LONGSHOT_NO_CLANG"] = "1"
+    path, no_clang = llvm_path(os.path.dirname(linker), work, env.get("PATH", ""))
+    if no_clang:
+        env["LONGSHOT_NO_CLANG"] = "1"
     env.update({
-        "PATH": os.pathsep.join([bin_dir, env.get("PATH", "")]),
+        "PATH": os.pathsep.join([bin_dir, path]),
         "RUSTC": os.path.join(bin_dir, "rustc"),
         "CARGO_HOME": home,
         "CARGO_TARGET_DIR": os.path.join(work, "target"),
