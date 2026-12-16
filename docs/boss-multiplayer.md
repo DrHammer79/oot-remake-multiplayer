@@ -493,7 +493,7 @@ Barinade, Volvagia, Ganon and his second half), each with a no-turn row (`TurnRu
 the policy picks, per boss and frame: while stunned the nearest; else whoever hit it within 4 s; else the nearest
 in 40 m, kept until another is 2 m nearer. The pick goes into slot 0 by the game's ActorLink::Set (main+0x2bc440),
 only while the slot already holds an actor (kind 2), at most 4 sets a second. Hits on a real-Player copy go to that
-player in the boss's samples (object component 33, `aim`), taken there by HurtOurLink; copies face the same pick.
+player in the boss's samples (object component 35, `aim`), taken there by HurtOurLink; copies face the same pick.
 `LICHII_COOP_BOSS_AIM=0` turns steering off. The guesses are logged once as `coop: boss aim guess:` lines.
 
 ## Who asks which scene (design-boss-event-flag-0142 phase 0, 2026-12-12)
@@ -555,7 +555,7 @@ table (`CoopBrainState::kAskKeys`), the requests are the wrap's (`CoopLiveEvents
 `CoopBossWatch::Asks` (tests/lichii/boss_watch_test.cpp).
 
 Built (build-boss-aim-0144, phases 1-3; `lichii/hook/coop_boss_ask.*`, tests/lichii/boss_ask_test.cpp): the owner's
-rise goes out in the boss's samples for 10 s (object component 34, `ask`: the owner's rise count). In a copy's game
+rise goes out in the boss's samples for 10 s (object component 36, `ask`: the owner's rise count). In a copy's game
 our event request wrap holds the copy's own request of one of that boss's scenes (this table) until its owner asked
 within 10 s, at most 90 s (`boss ask: request '<setting>' of a boss copy: held / let through ...`); a scene our glue
 asks itself because another game started it passes for 30 s; every other request passes untouched. When the owner

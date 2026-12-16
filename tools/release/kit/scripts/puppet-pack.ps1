@@ -17,13 +17,13 @@ param([string]$Romfs = '', [switch]$Squadala)
 # WHOLE new pack replaces the one in place (a rename in the same folder), so a window closed during the ~20 min first
 # voice make leaves the pack from before in play (design-fix-526 fault 3); the voices made so far stay in the voice
 # cache's partial folder (voice_cache.Partial, row 526 phase 2) and the next start carries on from them.
-# State, <Squadala home>\pack\: voice-cache\, variants\ (packs kept for other Character Select sets, Save-KitPuppetPack),
+# State, <Squadala home>\pack\: voice-cache\, parts\ (the pack's parts kept for the next make, parts.py), variants\ (packs kept for other Character Select sets, Save-KitPuppetPack),
 # make.txt (a make running: its Python's process id, its folder), make.out / make.err (the pack tool's lines).
 function Get-SquadalaPackPaths([string]$SqHome, [string]$ProfileDir) {
     $st = Join-Path $SqHome 'pack'
     return [pscustomobject]@{
         Mod = (Join-Path $ProfileDir 'mods\coop-puppet'); New = (Join-Path $ProfileDir 'mods\_coop-puppet.new')
-        Home = $SqHome; State = $st; VoiceCache = (Join-Path $st 'voice-cache'); Variants = (Join-Path $st 'variants')
+        Home = $SqHome; State = $st; VoiceCache = (Join-Path $st 'voice-cache'); Parts = (Join-Path $st 'parts'); Variants = (Join-Path $st 'variants')
         Note = (Join-Path $st 'make.txt'); Out = (Join-Path $st 'make.out'); Err = (Join-Path $st 'make.err')
     }
 }
@@ -317,7 +317,7 @@ function Start-SquadalaPackMake([string]$Kit, [string]$SqHome, [string]$ProfileD
     Write-Host "  Making the puppet pack beside the game build (how you see the other players; $words). Its lines count up below. Closing the window is safe: the next start carries on."
     # (fix-pack-make-crash-0144: -X faulthandler: a Python that stops itself (a fatal error, an abort, an access violation
     # in a native part) writes its Python stack to make.err first, so the why line and the problem report name the step)
-    $packArgs = @('-X', 'utf8', '-X', 'faulthandler') + @(Get-KitPackArgs $tool $Game $p.New $p.VoiceCache) + @(Get-KitFormsPackArgs (Join-Path $Kit 'hookshot'))
+    $packArgs = @('-X', 'utf8', '-X', 'faulthandler') + @(Get-KitPackArgs $tool $Game $p.New $p.VoiceCache $p.Parts) + @(Get-KitFormsPackArgs (Join-Path $Kit 'hookshot'))
     foreach ($f in $p.Out, $p.Err) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
     # (-NoNewWindow: the make belongs to this window, so closing it stops the make too; the next start carries on)
     $proc = Start-Process -FilePath $python -ArgumentList (Join-SquadalaArgs $packArgs) -WorkingDirectory $p.State -NoNewWindow -PassThru -RedirectStandardOutput $p.Out -RedirectStandardError $p.Err

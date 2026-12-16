@@ -34,7 +34,7 @@
 #include <string_view>
 #include <vector>
 
-#include "coop/protocol/messages.hpp"
+#include "coop/protocol/messages/world.hpp"
 
 namespace CoopDoorSeen {
 

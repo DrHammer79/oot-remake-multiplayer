@@ -8,6 +8,7 @@
 #pragma once
 
 #include <atomic>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -40,7 +41,22 @@ struct Bodies {
     bool made = false;        // a stand-in was made in this run
     bool names_only = false;  // an age's stand-in failed too (rung 4)
     bool off = true;          // no stand-ins (the test switch 0)
+    bool shown = false;       // phase 2: a stand-in is shown now
 };
+
+// design-no-pack-visible-players-0143 phase 2 (Longshot only): a pack made while this game ran waits in
+// _coop-puppet.new (CoopProfileMods::PackWaiting) and the next kit start puts it in. Said once per run, only while a
+// stand-in is shown and someone is there to see; looked for no more than every kReadyLookMs.
+#ifdef _WIN32
+inline constexpr const char* kTextReady =
+    "Your puppet pack is ready. Close the game and run Start Squadala.bat again to see the other players fully.";
+#else
+inline constexpr const char* kTextReady =
+    "Your puppet pack is ready. Close the game and run start-squadala.sh again to see the other players fully.";
+#endif
+inline constexpr std::uint64_t kReadyLookMs = 10000;
+// Whether a made pack waits for the next start (the Longshot module sets it: SetPackWaiting; none = never asked).
+using PackWaitingFn = bool (*)();
 
 // The once-per-run decision, apart for the tests.
 class Once {
@@ -72,16 +88,32 @@ inline std::atomic<bool>& StandInSaid() {
     static std::atomic<bool> s{false};
     return s;
 }
+inline std::atomic<PackWaitingFn>& Waiting() {
+    static std::atomic<PackWaitingFn> f{nullptr};
+    return f;
+}
+inline std::atomic<bool>& ReadySaid() {
+    static std::atomic<bool> s{false};
+    return s;
+}
+inline std::atomic<std::uint64_t>& ReadyNextMs() {  // the next look (0: at once)
+    static std::atomic<std::uint64_t> s{0};
+    return s;
+}
 // Tests only: a new run (the once-per-run lines unsaid).
 inline void ResetForTests() {
     TheOnce() = Once{};
     StandInSaid().store(false);
+    ReadySaid().store(false);
+    ReadyNextMs().store(0);
 }
 }  // namespace detail
 
 // The module's start, once: `pack` is whether the puppet pack is there (Longshot
 // indexes its mod files once at start, so it does not change while it runs).
 inline void Enable(bool pack) { detail::State().store(pack ? 1 : 2); }
+// Phase 2: the Longshot module's look for a waiting pack (the emulator never sets one: no ready line there).
+inline void SetPackWaiting(PackWaitingFn fn) { detail::Waiting().store(fn); }
 
 // The game's own start file (longshot.exe in the kit's game folder, or a Longshot the player built) started by hand
 // instead of the kit's start file (player report 225, 0.11.8): the launcher is what makes the puppet pack, the
@@ -118,7 +150,8 @@ inline constexpr const char* kDirectHint =
 // Present thread, once per frame: the lines to add to the chat, or nothing. At most two pack lines in a run: the
 // stand-in line when the first stand-in is made (with a pack too: one the game will not use, rule (b)), and the
 // names-only line only after a stand-in failed (or, with the stand-in switched off, today's rule).
-inline std::vector<std::string> TakeLines(bool others, const Bodies& bodies = {}) {
+// Phase 2: the ready line once, while a stand-in is shown and a made pack waits ('now_ms': a steady clock).
+inline std::vector<std::string> TakeLines(bool others, const Bodies& bodies = {}, std::uint64_t now_ms = 0) {
     if (detail::DirectOn().load(std::memory_order_relaxed) && !detail::DirectSaid().exchange(true)) {
         return {kDirectText};
     }
@@ -133,6 +166,11 @@ inline std::vector<std::string> TakeLines(bool others, const Bodies& bodies = {}
     std::vector<std::string> lines;
     if (bodies.made && !detail::StandInSaid().exchange(true)) lines.emplace_back(kTextStandIn);
     if (bodies.names_only && detail::TheOnce().Due(false, others)) lines.emplace_back(kText);
+    if (const PackWaitingFn waiting = detail::Waiting().load(); waiting != nullptr && bodies.shown &&
+        !detail::ReadySaid().load(std::memory_order_relaxed) && now_ms >= detail::ReadyNextMs().load()) {
+        detail::ReadyNextMs().store(now_ms + kReadyLookMs);
+        if (waiting() && !detail::ReadySaid().exchange(true)) lines.emplace_back(kTextReady);
+    }
     return lines;
 }
 

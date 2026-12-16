@@ -78,6 +78,9 @@ bool PackPresent(const std::filesystem::path& game_dir);
 // <title id>/coop-puppet on 3: no user's folder names in a problem report), whether the folder is there without its
 // coop_puppet.json, a whole pack waiting beside it (_coop-puppet.new), and what the kit's start said (kPackWhyEnv).
 std::string PackMissingLine(const std::filesystem::path& game_dir);
+// A whole pack made while a game ran waits beside the pack's folder in _coop-puppet.new (its coop_puppet.json, written
+// last by every make); the next kit start puts it in (puppet-pack.ps1). design-no-pack-visible-players-0143 phase 2.
+bool PackWaiting(const std::filesystem::path& game_dir);
 
 struct Entry {
     std::string id;
