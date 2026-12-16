@@ -999,6 +999,7 @@ class Kit(unittest.TestCase):
                 ("[hos host] coop: look: the gear wardrobe's step failed (invalid map<K, T> key): tried again at the next step", "problem"),
                 ("[hos host] warning: coop: memory: low: This PC is almost out of memory (312 MB left). The game may close: close other programs, or make the page file larger.", "context"),
                 ("[hos host] warning: coop: this game's network thread ran 812 ms late (a long load or a busy PC held it up)", "context"),
+                ("[hos host] warning: coop: host: the server's thread ran 1184 ms late (a long load or a busy PC held it up)", "context"),
                 ("[hos host] warning: coop: no packets from the server for 5003 ms (round trip 40 ms, loss 0%, datagram 1392 bytes): a firewall or VPN may be dropping them", "context"),
                 ("[hos host] warning: coop: connection lost; reconnecting (nothing from the server for 10000 ms, round trip 40 ms)", "context"),
                 ("[hos host] warning: coop: host: player 2 left: Ann (timed out: no packets for 10 s)", "context"),

@@ -83,6 +83,8 @@ Filter-20 (0143) quiets a replayed ocarina sound not sent (`a replay (its cell i
 
 Filter-30 (0144) makes these context: the look wardrobes' `step failed (bad allocation)` and the look worker's `pass failed (bad allocation)` (the PC ran out of memory; the next step or pass paints again). Any other reason in those lines stays a problem.
 
+Filter-31 (0144) makes the host's own stall `host: the server's thread ran N ms late` context, as the game's `network thread ran N ms late` (same cause: a long load or a busy PC).
+
 Filter-22 (0143) makes these context (the text of a report sent for other lines keeps them; alone they make none): a join turned away for a wrong join password (the client's `server refused`, `join was turned away` and Multiplayer page lines, also the same-network password ask), the host's `refused a connection, reason 6` and `too many wrong join passwords from one address` (the relay variant stays a problem), and the router not removing a UPnP forward at exit (`remove it in the router's page`).
 
 Filter-24 (0143) makes two more UPnP router answers context: `could not forward UDP port <n>: the router already forwards it to another device` (the Host page already says so) and `could not renew the forward; trying again in 60 seconds` (one missed renew, asked again).
