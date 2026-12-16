@@ -544,6 +544,40 @@ function Get-ProblemOotrrText([string]$Path, $Mask, [string]$UserName, [string]$
     ($out -join "`r`n") + "`r`n"
 }
 
+# fix-crash-record-fatal-text-0144 (rca-crash-hos-fatal-ai-0144): beside a crash record, the game folder's exefs_switch.txt
+# (<game>\[diagnostics\]bug-reports\pending\<record>): its header and its 'switch <n> <mod>' lines only (which mods'
+# ExeFS patches the build put behind a switch; the 'write' lines after them are bytes, not read), masked as the record.
+# Read at the send: a rebuild since the crash may have changed it, which the heading says. At most $ProblemExefsSwitchMax.
+$script:ProblemExefsSwitchMax = 64
+function Get-ProblemExefsSwitchText([string]$CrashPath, $Mask, [string]$UserName, [string]$PcName, $Names) {
+    if ($null -eq $Names) { $Names = New-Object 'System.Collections.Generic.HashSet[string]' }
+    $game = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $CrashPath))
+    if ((Split-Path -Leaf $game) -eq 'diagnostics') { $game = Split-Path -Parent $game }
+    $file = Join-Path $game 'exefs_switch.txt'
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return "The game folder's exefs_switch.txt: none (no mod's ExeFS patches are behind a switch)`r`n" }
+    $rows = @()
+    try {
+        $r = New-Object System.IO.StreamReader($file, (New-Object System.Text.UTF8Encoding $false), $true)
+        try {
+            $n = 0
+            while ($n -lt 4096 -and $null -ne ($line = $r.ReadLine())) {
+                $n++
+                if ($line.StartsWith("write`t")) { break }   # (the switch lines come first)
+                if ($line.StartsWith('# exefs_switch.txt') -or $line.StartsWith("switch`t")) { $rows += ($line -replace "`t", ' ') }
+                if ($rows.Count -gt $script:ProblemExefsSwitchMax) { break }
+            }
+        } finally { $r.Dispose() }
+    } catch { return "The game folder's exefs_switch.txt: not read`r`n" }
+    $switches = @($rows | Where-Object { $_.StartsWith('switch ') }).Count
+    $out = "The game folder's exefs_switch.txt at this send (its header and switch lines; a rebuild since the crash may have changed it): $switches switch(es)`r`n"
+    foreach ($l in $rows) {
+        $m = Protect-ProblemNames (Protect-LogText $l $Mask $UserName $PcName) $Names
+        if (Test-ProblemHasAddress $m) { $m = '(a line with an address was left out)' } elseif ($m.Length -gt 300) { $m = $m.Substring(0, 300) }
+        $out += $m + "`r`n"
+    }
+    $out
+}
+
 # The zip to send for one report: its problem-report.txt (from the report zip problem-report.ps1 just made, or a short
 # one when only a crash is new) and the new crash records as crash-record-<n>.txt. $null when there is nothing new.
 function New-ProblemSendZip([string]$ReportZip, [System.IO.FileInfo[]]$Crashes, [string]$OutZip, [string]$Version = '',
@@ -606,6 +640,7 @@ function New-ProblemSendZip([string]$ReportZip, [System.IO.FileInfo[]]$Crashes, 
                     }
                 }
             }
+            if ($c.Name -notlike 'stuck-*') { $text += Get-ProblemExefsSwitchText $c.FullName $mask $UserName $PcName $Names }   # (fix-crash-record-fatal-text-0144)
             [System.IO.File]::WriteAllText((Join-Path $stage "crash-record-$n.txt"), $text, (New-Object System.Text.UTF8Encoding $false))
         }
         $dir = Split-Path -Parent $OutZip
