@@ -3224,6 +3224,21 @@ TEST_CASE("hookshot: patch 0092 (copy feel, count only): the header is the modul
     CHECK(module.find("WrapIn(HOS_COOP_WRAP_FEEL_RUMBLE)") != std::string::npos);
 }
 
+TEST_CASE("hookshot: patch 0095 (horse guard): the header is the module's, three rows, the module refuses only copies") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0095-coop-horse-guard.patch");
+    CHECK(NewFile(patch, "host/hos_coop_horse_guard.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_horse_guard.h"));
+    const std::string rows = NewFile(patch, "nx2/coop_horse_guard.py");
+    for (const char* row : {"(HORSE_LAST_RIDDEN, 0x329f0c0, (0xd503237f,", "(HORSE_COPY_OWNED, 0x329d500, (0xb4000ea1,",
+                            "(HORSE_REGISTER, 0x2e3d170, (0xd503237f,", "HORSE_LAST_RIDDEN = 56", "HORSE_COPY_OWNED = 57",
+                            "HORSE_REGISTER = 58"})
+        CHECK(rows.find(row) != std::string::npos);
+    CHECK(patch.find("+    coop_horse_guard.install(lifter, img, build_id)") != std::string::npos);
+    CHECK(patch.find("diff --git a/host/coop_world.c") == std::string::npos);   // (straight to the module's hos_coop_wrap)
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    CHECK(module.find("if (id >= HOS_COOP_WRAP_HORSE_FIRST && id <= HOS_COOP_WRAP_HORSE_LAST) {") != std::string::npos);
+    CHECK(module.find("if (horse == 0 || !CoopRide::IsCopyHorse(horse)) return 0;") != std::string::npos);
+}
+
 TEST_CASE("hookshot: patch-v4 0030 (row 521 seat case): the seat bodies' header is the module's, the export and the five areas are there") {
     const std::string patch = ReadFile(kRepo / "hookshot" / "patches-v4" / "0030-coop-v4-area-own-link.patch");
     CHECK(NewFile(patch, "host/hos_coop_seat_bodies.h") ==

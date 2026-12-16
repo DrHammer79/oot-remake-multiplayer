@@ -10,9 +10,11 @@
 
 #include "coop/protocol/codec.hpp"
 #include "coop_objects_sync.h"
+#include "coop_horse_guard.h"
 #include "coop_ride.h"
 #include "coop_test_paths.hpp"
 #include <cstdio>
+#include <cstring>
 
 namespace proto = coop::protocol;
 using CoopRide::HorseSeen;
@@ -795,5 +797,84 @@ TEST_CASE("native-seat P1: the copy's brain is held with the switch, and the dir
     CHECK(read("/../hookshot/src/coop_hookshot.cpp").find("EnvOn(\"LICHII_COOP_HORSE_SEAT\")") != std::string::npos);
     CHECK(read("/../lichii/hook/coop_spawn.cpp").find("StandInOnly(copy.actor) && !copy.real") != std::string::npos);
     CHECK(read("/../lichii/hook/coop_hook.cpp").find("asker.SetCopies(CoopRide::CopyHorseActors())") !=
+          std::string::npos);
+}
+
+// design-epona-native-seat-0144 P2 (guard layer (b), the emulator's cave): each of the three horse functions' first word
+// branches to its cave entry; a horse in the table returns at once (before the last-ridden link main+0x2bc440 at
+// main+0x329f0f8), any other runs the moved word and goes on at the function's second word.
+TEST_CASE("native-seat P2: the horse guard cave returns for a copy before the game's link and goes on for any other") {
+    namespace hg = CoopHorseGuard;
+    auto word = [](std::size_t at) {
+        return std::uint32_t(hg::kCave[at]) | std::uint32_t(hg::kCave[at + 1]) << 8 |
+               std::uint32_t(hg::kCave[at + 2]) << 16 | std::uint32_t(hg::kCave[at + 3]) << 24;
+    };
+    auto branch_target = [](std::uint32_t w, std::uint64_t pc) {
+        std::int64_t imm = std::int64_t(w & 0x3ffffff);
+        if ((imm & 0x2000000) != 0) imm -= 0x4000000;
+        return std::uint64_t(std::int64_t(pc) + imm * 4);
+    };
+    constexpr std::uint32_t kRet = 0xd65f03c0, kPacibsp = 0xd503237f;
+    CHECK(hg::kCaveOffset > 0x3c46780 + 8);  // after the pause counters' ring pointer
+    CHECK(hg::kCaveOffset + hg::kCave.size() <= hg::kTableOffset);
+    CHECK(hg::kTableOffset + hg::kTableSize <= 0x3c47000);  // CoopSvc::kCaveEnd: rodata
+    for (const hg::Entry& e : hg::kEntries) {
+        const std::uint32_t hook = hg::HookWord(e);
+        CHECK((hook & 0xfc000000u) == 0x14000000u);  // b, not bl: LR stays the caller's
+        CHECK(branch_target(hook, e.offset) == e.cave);
+        const std::size_t base = e.cave - hg::kCaveOffset;
+        // Every entry: the table's address (adr x10 to kTableOffset after the linker's relax), then the scan.
+        const std::uint32_t adr = word(base + 8);
+        REQUIRE((adr & 0x9f00001fu) == 0x1000000au);
+        const std::int64_t lo = (adr >> 29) & 3, hi = (adr >> 5) & 0x7ffff;
+        CHECK(e.cave + 8 + std::uint64_t((hi << 2) | lo) == hg::kTableOffset);
+        // The end: a hit's ret, then the moved word and the branch to the function's second word.
+        // (the branch on: the last word of entries A and C, the one before B's ret; the rest of each 64 is nops)
+        const std::size_t last = base + (e.original == kPacibsp ? 0x34 : 0x30);
+        const std::uint32_t tail = word(last);
+        CHECK((tail & 0xfc000000u) == 0x14000000u);
+        CHECK(branch_target(tail, hg::kCaveOffset + last) == e.offset + 4);
+        if (e.original == kPacibsp) {
+            CHECK(word(last - 4) == kPacibsp);
+            CHECK(word(last - 8) == kRet);  // a hit returns before the pacibsp (nothing signed, nothing pushed)
+        } else {
+            CHECK(word(last - 4) == 0xb4000041u);  // cbz x1, +8 (to the ret): the moved cbz x1 to a bare ret
+            CHECK(word(last + 4) == kRet);
+        }
+    }
+    CHECK(hg::kEntries[0].offset == 0x329f0c0);  // before main+0x329f0f8's bl main+0x2bc440 (the mgr+0xa0 link)
+    // The horse read: x1 for the first two, [x0+0x18] for the register.
+    CHECK(word(0x00) == 0xaa0103e9u);  // mov x9, x1
+    CHECK(word(0x40) == 0xaa0103e9u);
+    CHECK(word(0x80) == 0xf9400c09u);  // ldr x9, [x0, #0x18]
+    // The table: count, then the horses (0 and past kMaxHorses left out).
+    std::vector<std::uint64_t> horses{0x1000, 0, 0x2000};
+    for (int i = 0; i < 10; ++i) horses.push_back(0x3000 + i);
+    const auto t = hg::Table(horses);
+    std::uint32_t count = 0;
+    std::memcpy(&count, t.data(), 4);
+    CHECK(count == hg::kMaxHorses);
+    std::uint64_t first = 0, second = 0;
+    std::memcpy(&first, t.data() + 8, 8);
+    std::memcpy(&second, t.data() + 16, 8);
+    CHECK(first == 0x1000);
+    CHECK(second == 0x2000);
+    CHECK(hg::Table({})[0] == 0);
+}
+
+TEST_CASE("native-seat P2: the guard is patched with the switch and its table written each game frame (source)") {
+    auto read = [](const char* rel) {
+        std::string path = std::string(COOP_TEST_SOURCE_DIR) + rel;
+        std::FILE* f = std::fopen(path.c_str(), "rb");
+        REQUIRE(f != nullptr);
+        std::string s;
+        char buf[4096];
+        for (std::size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) s.append(buf, n);
+        std::fclose(f);
+        return s;
+    };
+    const std::string svc = read("/../lichii/hook/coop_svc.cpp");
+    CHECK(svc.find("if (EnvOn(\"LICHII_COOP_HORSE_SEAT\")) {\n        namespace hg = CoopHorseGuard;") != std::string::npos);
+    CHECK(read("/../lichii/hook/coop_objects.cpp").find("CoopHorseGuard::Table(CoopRide::CopyHorseActors())") !=
           std::string::npos);
 }

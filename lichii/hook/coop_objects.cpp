@@ -67,6 +67,7 @@
 #include "coop_status.h"  // design-enemy-status-looks P0
 #include "coop_flags.h"
 #include "coop_hold.h"
+#include "coop_horse_guard.h"
 #include "coop_actor_events.h"
 #include "coop_boss_native.h"
 #include "coop_brain_state.h"
@@ -1874,6 +1875,12 @@ private:
 #else
         const auto bytes = CoopHold::Table(components, masks_);
         guest.Write(main_ + CoopHold::kTableOffset, bytes.data(), bytes.size());
+        if (CoopRide::HorseSeatOn()) {
+            // design-epona-native-seat-0144 P2: the horse guard's table (coop_horse_guard.h): another player's horse
+            // copy is never linked, copied or registered as ours by the game's horse functions.
+            const auto guard = CoopHorseGuard::Table(CoopRide::CopyHorseActors());
+            guest.Write(main_ + CoopHorseGuard::kTableOffset, guard.data(), guard.size());
+        }
 #endif
         held_before_ = std::unordered_set<u64>(components.begin(), components.end());
     }
