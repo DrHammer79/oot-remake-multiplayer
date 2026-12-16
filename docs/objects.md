@@ -188,7 +188,7 @@ Now (`IsRunTimeSpawn`, `Sync::SpawnTwin`; tested in `objects_test.cpp`, row 348 
 ### Children named by their maker's slot (design-child-ids-0142 phase 1)
 
 A maker's pack names the children it holds (`ActorHolderParam`: the Floormaster's Littles, the Big Leever's Leevers, Gohma's eggs; the list is `lichii/hook/coop_holders.inc`, made from the romfs by `tools/puppet_pack/holders.py`). Each walk, a fresh hashless actor of such a child kind is looked for in the live makers of its kind (nearest first, within 60 m): the pointer path from the maker to the word that holds the child's handle (`coop_child_probe.h` `FindSlot`; the first path a bounded search finds, then learned per maker kind and holder, one block read for its later children). That is its slot: the maker's object id, the holder's name hash and the item (the word). Then (`Sync::SlotCallOf`):
-- the maker is ours: the child is shared with its slot (object component 35 on its `OBJECT_SPAWN`; log `child slot: shared <name> item <n>`);
+- the maker is ours: the child is shared with its slot (object component 37 on its `OBJECT_SPAWN`; log `child slot: shared <name> item <n>`);
 - another game announced that slot: our own maker's actor there is that child (bound, never made twice; `child slot: our maker's own <name> in item <n> is player <p>'s`);
 - a copy maker's own fill with no word yet waits 1.5 s (`kSlotWaitUs`), then is deleted (`... no owner's word: deleted`); an announced slot our maker has not filled by then is made by name by the spawn director, as before.
 - A child named by its slot follows the maker that holds it in the groups (any distance), not the nearest maker of its kind.

@@ -93,6 +93,7 @@ struct MakerRow {
     bool moved_by_other = false;  // another game's live moves placed it within kQuietUs (WorldSync MovedByOther)
     bool died_by_word = false;    // its roller's word said it dead first: an owner's OBJECT_REMOVE dead, a mover's break
     std::string name;             // its actor kind (design-child-ids-0142 P2: a copy maker's own fill, CoopChildProbe)
+    std::uint8_t awaited = 0;     // design-child-ids-0142 P2: the owner's slot words for its children not yet bound here
     bool operator==(const MakerRow&) const = default;
 };
 // The roller verdict at a create, first match wins (design section 2, rules 1-7).

@@ -136,6 +136,8 @@ TEST_CASE("child slot: a copy maker's own fill is stopped at the create, by the 
     CHECK(StopsChildCreate("Enemy_Floormaster_Little", "Enemy_Floormaster", false));
     CHECK(StopsChildCreate("Enemy_DungeonBoss_Gohma_Egg", "Enemy_DungeonBoss_Gohma", false));
     CHECK(StopsChildCreate("Enemy_Leever", "Enemy_Leever_Big", false));
+    // The owner announced a child of that maker we have not bound: made, bound by its slot (design section 2).
+    CHECK_FALSE(StopsChildCreate("Enemy_Floormaster_Little", "Enemy_Floormaster", false, true));
     // Ours: made (we share it with its slot).
     CHECK_FALSE(StopsChildCreate("Enemy_Floormaster_Little", "Enemy_Floormaster", true));
     // The shared thing in the frame is no holder maker of that child (another enemy nearby): made, slot rules decide.

@@ -63,9 +63,11 @@ inline bool IsHolderChild(std::string_view child) {
 
 // Phase 2: the create wrap's stop rule for a copy maker's own fill. `maker` is the shared thing found in the create's
 // caller frame (CoopDrops::Makers::InFrame) and `maker_ours` whether our game owns it: a child of a holder of that
-// maker's kind made by a copy is stopped before it exists (the owner's child comes by its slot, made here by name).
-inline bool StopsChildCreate(std::string_view child, std::string_view maker, bool maker_ours) {
-    if (maker_ours || maker.empty()) return false;
+// maker's kind made by a copy is stopped before it exists, unless the owner announced a child of that maker we have
+// not bound yet (`awaited`): then the fill is that child, bound by its slot (design 2: "a copy maker's own fill of a
+// slot the owner has not announced is stopped"; an announced one is bound, so the maker's holder keeps its real child).
+inline bool StopsChildCreate(std::string_view child, std::string_view maker, bool maker_ours, bool awaited = false) {
+    if (maker_ours || awaited || maker.empty()) return false;
     for (const Holder& h : kHolders) {
         if (h.child == child && h.maker == maker) return true;
     }

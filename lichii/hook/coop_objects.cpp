@@ -3883,6 +3883,7 @@ public:
                     row.moved_by_other = world_.MovedByOther(m.address, server_now_us);
                     row.died_by_word = m.died_by_word || world_.BreakWritten(m.address);
                     row.name = m.name;
+                    row.awaited = m.awaited;
                     rows.emplace(m.address, row);
                 }
                 CoopDrops::TheMakers().Publish(std::move(rows));

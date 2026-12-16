@@ -1801,13 +1801,21 @@ void Sync::Bind(const std::map<std::uint64_t, std::uint64_t>& live) {
 
 std::vector<Sync::DropMaker> Sync::DropMakers() const {
     std::vector<DropMaker> out;
+    std::map<proto::ObjectId, std::uint8_t> awaited;  // design-child-ids-0142 P2: per maker, slot words still open
+    for (const auto& [key, d] : decided_) {
+        if (d.slot && !d.removed && !d.slot_bound && d.address == 0) {
+            std::uint8_t& n = awaited[d.slot->maker];
+            if (n < 255) ++n;
+        }
+    }
     for (const auto& [address, o] : objects_) {
         const std::uint8_t owner = OwnerOf(o.id);
         if (owner == 0 && !word_dead_.contains(address)) {
             continue;  // no owner known: no shared thing yet (verdict rule 1, the game's own roll passes)
         }
+        const auto open = awaited.find(o.id);
         out.push_back({address, o.id, owner == self_, !o.life && o.reacts && !IsBossOrPart(o.name),
-                       word_dead_.contains(address), o.name});
+                       word_dead_.contains(address), o.name, open != awaited.end() ? open->second : std::uint8_t{0}});
     }
     return out;
 }
@@ -5029,7 +5037,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             if (!spawn->state.position || !Finite(*spawn->state.position)) {
                 continue;
             }
-            // design-child-ids-0142 phase 1: a made child named by its maker slot (component 35), any kind.
+            // design-child-ids-0142 phase 1: a made child named by its maker slot (component 37), any kind.
             const bool by_slot = made && child_slots_on_ && spawn->state.slot.has_value();
             if (made && (spawn->id.maker == self || spawn->id.maker == 0 ||
                          !(by_slot || IsRolled(spawn->actor) || IsHatchling(spawn->actor) ||

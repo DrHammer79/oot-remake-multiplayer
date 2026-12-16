@@ -2716,7 +2716,7 @@ void Session::on_object_message(ConnectionId id, Connection& c, std::uint8_t cha
     // lacks stays), so the last state holds all of them; the sample is relayed as it came.
     ObjectState next = sample->state;
     stats_.keyed_dropped += KeepKeyed(o.last_state ? &*o.last_state : nullptr, next);
-    // design-child-ids-0142 P1: a made child's maker slot (component 35) comes once, on its spawn: kept for the
+    // design-child-ids-0142 P1: a made child's maker slot (component 37) comes once, on its spawn: kept for the
     // replay to a later player.
     if (!next.slot && o.last_state) next.slot = o.last_state->slot;
     o.last_state = std::move(next);
