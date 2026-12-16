@@ -6212,6 +6212,9 @@ bool Session::trial_run_on() const {
 bool Session::spawn_allowed(Connection& c, const ObjectSpawn& spawn, protocol::spawn_guard::Kind kind,
                             std::uint64_t now_us) {
   namespace guard = protocol::spawn_guard;
+  // design-rogue-bosses B0: a Trial boss wave's mini-boss is a made boss only while the host's run is on; in story
+  // play (or on the official game) it is refused as any other boss body.
+  if (kind == guard::Kind::trial_boss && !trial_run_on()) kind = guard::Kind::refused;
   std::size_t live = 0;
   if (kind != guard::Kind::refused) {
     for (const auto& [oid, o] : objects_) {
@@ -6220,7 +6223,7 @@ bool Session::spawn_allowed(Connection& c, const ObjectSpawn& spawn, protocol::s
       }
     }
   }
-  const bool trial = kind == guard::Kind::enemy && trial_run_on();
+  const bool trial = (kind == guard::Kind::enemy || kind == guard::Kind::trial_boss) && trial_run_on();
   if (kind != guard::Kind::refused && spawn_far(c, spawn, now_us)) {
     ++stats_.spawn_refused_far;
     guard_refused(c, (spawn.actor.size() <= 64 ? spawn.actor : spawn.actor.substr(0, 64) + "...") +

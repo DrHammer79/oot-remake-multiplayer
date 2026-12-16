@@ -30,6 +30,19 @@ const KindRow* FindKind(std::string_view name) {
     return nullptr;
 }
 
+const BossRow* FindBoss(std::string_view name) {
+    constexpr std::string_view kPrefix = "Enemy_";
+    constexpr std::string_view kBossPrefix = "Enemy_MiddleBoss_";
+    for (const BossRow& b : kBossKinds) {
+        const std::string_view actor = b.kind.actor;
+        if (SameNoCase(name, actor) || SameNoCase(name, actor.substr(kPrefix.size())) ||
+            SameNoCase(name, actor.substr(kBossPrefix.size()))) {
+            return &b;
+        }
+    }
+    return nullptr;
+}
+
 unsigned Budget(unsigned wave, unsigned players) {
     const unsigned w = std::max(1u, wave);
     const unsigned p = std::max(1u, players);

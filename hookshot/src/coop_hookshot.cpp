@@ -89,6 +89,7 @@
 #include "coop_every.h"
 #include "coop_boss_scenes.h"
 #include "coop_boss_ask.h"  // design-boss-event-flag-0142 P1: the copy's ask gate
+#include "coop_rogue_boss.h"  // design-rogue-bosses B0: a Trial run's mini-boss starts no event
 #include "coop_shooter_probe.h"
 #include "coop_drop_probe.h"
 #include "coop_child_probe.h"  // design-child-ids-0142 P2: the holder table (a copy maker's own fill)
@@ -5077,6 +5078,26 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
                 named = false;  // (not one of our game's events: no request line for it)
                 x[0] = 0;
                 return 1;
+            }
+            // design-rogue-bosses B0: a Trial run's mini-boss (ours or a copy) never starts an event: a request whose
+            // starter link is the boss, or one of its kind's own scenes, is answered "not taken" (its AI asks again
+            // each frame; a death left waiting is removed by its owner 10 s after life 0, coop_rogue_boss.h Watch).
+            if (CoopRogueBoss::TheRegistry().Any()) {
+                std::array<CoopRogueBoss::Starter, 2> starters{};
+                std::size_t n = 0;
+                for (const std::uint64_t link : {x[1] + CoopNativeGuard::kArgStarter, x[1] + CoopNativeGuard::kArgStarter2}) {
+                    CoopRogueBoss::Starter s;
+                    if (x[1] != 0 && CoopRuntime::Read(link + CoopNativeGuard::kLinkUnit, &s.unit, sizeof s.unit) &&
+                        CoopRuntime::Read(link + CoopNativeGuard::kLinkId, &s.id, sizeof s.id)) {
+                        starters[n++] = s;
+                    }
+                }
+                const std::string_view setting =
+                    named ? CoopBossWatch::SettingOf(std::string_view(name)) : std::string_view{};
+                if (CoopRogueBoss::TheRegistry().Refuses(std::span(starters.data(), n), setting)) {
+                    x[0] = 0;
+                    return 1;
+                }
             }
             // One death cutscene per game (coop_boss_scenes.h refuse_deaths): a boss's death asked again after it
             // played here is not run; x0 0 is the manager's own "not taken" (phase 1 still reports it).
