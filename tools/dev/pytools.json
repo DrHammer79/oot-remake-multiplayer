@@ -112,6 +112,7 @@
   {"name": "Renderer version line from its own sources on v4 (patches-v4 0061, bs-16) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_renderer_version_v4.py", "-v"], "cost": 1.0},
   {"name": "Crash note: the boss brain table in the crash record on v4 (patches-v4 0068, row 1313) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_crash_note_v4.py", "-v"], "cost": 0.5},
   {"name": "Hook API PR 7a on v4 (patches-v4 0062) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_hook_api_7a_v4.py", "-v"], "cost": 1.0},
+  {"name": "Hook API PR 8 on v4 (patches-v4 0070) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_hook_api_8_v4.py", "-v"], "cost": 1.0},
   {"name": "Local co-op music only in game 1 on v4 (patches-v4 0064, design-local-coop-music-0144) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_coop_music_v4.py", "-v"], "cost": 1.0},
   {"name": "Crash evidence on v4, the heap registers 0x200 bytes and the abort/terminate record (patches-v4 0067, fix-crash-evidence-0144) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_crash_evidence_v4.py", "-v"], "cost": 1.0},
   {"name": "Local co-op window memory's window state (patches-v4 0049) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_coop_window_state_v4.py", "-v"], "cost": 1.8},
