@@ -1273,8 +1273,6 @@ public:
         return name.rfind("CoopPuppet_", 0) == 0 || name.rfind("CoopNative_", 0) == 0 || IsLookCopy(name) ||
                name.find("_Blade") != std::string_view::npos;
     }
-    // fix-fairy-no-pack-0142: the known reason a pack actor's create is refused (CoopPackDir::PackMissingWhy: no pack
-    // where the game reads it), said in place of the guess; "" none known. Any thread.
     // fix-create-oom-crash-0144: the scene's create gate (coop_create_gate.h: a state-4 drop's back-off for every create,
     // one heavy create in flight). The game's one is shared by the puppets' and the fairies' Directors
     // (CoopCreateGate::Shared()); a Director made alone (tests) has its own.
@@ -1284,6 +1282,8 @@ public:
     const CoopCreateGate::Gate& CreateGate() const { return *create_gate_; }
     // A donor's heavy body waits for its player's own heavy body to be live, at most this long after that one was wanted.
     static constexpr std::uint64_t kDonorAfterOwnMs = 30000;
+    // fix-fairy-no-pack-0142: the known reason a pack actor's create is refused (CoopPackDir::PackMissingWhy: no pack
+    // where the game reads it), said in place of the guess; "" none known. Any thread.
     void SetRefusedWhy(std::string why) {
         std::lock_guard lock(tunic_mutex_);
         refused_why_ = std::move(why);
