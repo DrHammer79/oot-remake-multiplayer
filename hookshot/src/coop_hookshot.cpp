@@ -6360,12 +6360,18 @@ void DressCharacters(void* ctx) {
             static std::uint64_t horse = 0, search_ms = 0;
             static bool searched = false;
             BridgeGuest guest;
-            if (horse != 0 && !CoopFairy::ActorNamed(guest, horse, "Animal_Epona_Adult")) horse = 0;
+            // (design-epona-native-seat-0144: another player's horse copy is the game's own Epona too; never ours)
+            if (horse != 0 && (!CoopFairy::ActorNamed(guest, horse, "Animal_Epona_Adult") || CoopRide::IsCopyHorse(horse))) {
+                horse = 0;
+            }
             const std::uint64_t now_ms = SteadyMs();
             if (horse == 0 && (!searched || now_ms - std::min(now_ms, search_ms) >= 500)) {
                 searched = true;
                 search_ms = now_ms;
-                horse = CoopFairy::FindActor(guest, g.main_base, "Animal_Epona_Adult");
+                horse = CoopFairy::WalkActors(guest, g.main_base, [&guest](std::uint64_t a) {
+                    return CoopFairy::ActorPresent(guest, a) && CoopFairy::ActorNamed(guest, a, "Animal_Epona_Adult") &&
+                           !CoopRide::IsCopyHorse(a);
+                });
             }
             if (horse != 0) own.Frame(g, horse, cell(7), mine);
         }

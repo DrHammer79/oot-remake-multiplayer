@@ -191,6 +191,7 @@ index 8e713608b..659d07c5a 100644
 +    coop_create_oom_guard.install(lifter, img, build_id)
      import coop_loading_fade_keep   # (patch 0079: the loading screen made once and never unloaded)
      coop_loading_fade_keep.install(lifter, img, build_id)
-     import coop_charsel_screens_free   # (patch 0087: Character Select's closed menu let go before another screen is made)-- 
+     import coop_charsel_screens_free   # (patch 0087: Character Select's closed menu let go before another screen is made)
+-- 
 2.56.0.windows.4
 
