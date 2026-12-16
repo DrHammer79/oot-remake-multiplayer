@@ -114,6 +114,36 @@ either side of it (your own controls' buttons or keys), and on the title's Join 
 Not there yet (said plainly): a ban made by name only (a player without a key) is not kept after the session; there is
 no server-wide block list or report button; chat has the per-player rate limit but no word filter.
 
+## Steam: a Steam code and Steam friends (0.14.4)
+
+With Steam open on both PCs, a friend can join through Steam instead of an invite code. Nobody's internet address
+reaches anyone: Valve's relays carry the game between the PCs.
+
+- **Host**: Host a game as usual. With Steam open, the Host page shows a **Steam code** row first (`S-` and 13 letters
+  or digits), above the usual Code. Press A on it: the Steam code and your join password go on the clipboard. Send it
+  to a Steam friend.
+- **Join**: Join a game > Paste code and join takes a Steam code like any code. Or open **Steam friends**: your Steam
+  friends hosting a game are listed; pick one, type the host's join password, then Join.
+- The join password, Approve joins and everything else work as with an invite code. Players with Steam and without it
+  can be in one game: friends without Steam use the Code row.
+- Only Steam friends can use your Steam code (Steam keeps the game to friends; a public game is open to anyone with
+  the code).
+
+What you need:
+
+- Steam open and signed in, on both PCs. The kit carries the Steam link (`squadala-steam-link`, a small program of its
+  own beside the co-op module). It uses Steam's free test app **Spacewar** (App 480): if the Steam code row says
+  **Off**, install Spacewar once from Steam (open `steam://install/480` in a browser or Steam's address bar), then
+  host again.
+- While you host or join through Steam, or look at the Steam friends list, your friends see you "Playing Spacewar" in
+  Steam. It ends with the session.
+- `LICHII_COOP_STEAM = off` in the kit's `coop-options.ini` turns it all off: no Steam rows, nothing of Steam starts.
+
+**Steam Deck**: in Game Mode, Steam may not let the game's Steam link in as Spacewar (the Steam code row says **Off**).
+Then switch to Desktop Mode, open Steam there, and start Squadala from Desktop Mode: the Steam code works there.
+
+Solo play never starts anything of Steam: only Host, Join with a Steam code, or the Steam friends list do.
+
 ## When the invite code does not work: a free VPN network
 
 1. **Everyone** installs [Radmin VPN](https://www.radmin-vpn.com) (free, no account). The host clicks **Network > Create network**, picks a name and a password, and sends both to the others; the others click **Network > Join network** and type them in. ([Hamachi](#hamachi) works the same way.)

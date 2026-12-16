@@ -1037,6 +1037,9 @@ if (-not (Test-Path -LiteralPath $module)) {
 Copy-Item -LiteralPath $module -Destination $exeDir -Force
 Get-ChildItem -LiteralPath $hs -Filter '*.dll' -File | Where-Object { $_.Name -ne 'hookshot_coop.dll' } |
     Where-Object { -not (Test-Path -LiteralPath (Join-Path $exeDir $_.Name)) } | Copy-Item -Destination $exeDir
+foreach ($n in 'squadala-steam-link.exe', 'steam_appid.txt') {   # (the Steam link beside the module: design-steam-relay-0144)
+    if (Test-Path -LiteralPath (Join-Path $hs $n)) { Copy-Item -LiteralPath (Join-Path $hs $n) -Destination $exeDir -Force }
+}
 Write-Host "  hookshot_coop.dll -> $exeDir"
 # the window's icon: the module (hookshot/src/coop_window_brand.cpp) sets it, with the title "Squadala!", from this png beside the exe
 $brandIcon = Join-Path $PSScriptRoot 'squadala-icon.png'

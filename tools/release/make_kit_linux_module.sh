@@ -12,7 +12,8 @@
 #       CI's flags (Release, gcc-12/g++-12, COOP_BUILD_HOOKSHOT=ON, COOP_BUILD_TESTS=OFF, static libstdc++/libgcc); one
 #       kept build folder, and the sources are synced by content (rsync -c), so a new candidate recompiles only what changed.
 #       Then CI's checks: the module loads as the game loads it (tests/hookshot/load_module.c), no system C++ runtime,
-#       nothing newer than glibc 2.35. Out: hookshot_coop.so, coop_server, SHA256SUMS (as the artifact), TOOLCHAIN.txt.
+#       nothing newer than glibc 2.35. Out: hookshot_coop.so, coop_server, squadala-steam-link (the Steam link), SHA256SUMS (as the
+#       artifact), TOOLCHAIN.txt.
 set -euo pipefail
 die() { echo "make_kit_linux_module: $*" >&2; exit 1; }
 cmd=${1:-}; shift || true
@@ -56,24 +57,26 @@ build)
            -DCOOP_BUILD_TESTS=OFF "-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc" "${deps[@]}")
     cmake -S "$work/src" -B "$work/build" -G Ninja "${flags[@]}" > "$work/configure.log" 2>&1 || { tail -n 20 "$work/configure.log" >&2; die 'cmake configure failed'; }
     mark configure
-    cmake --build "$work/build" --target hookshot_coop coop_server --parallel "$(nproc)" > "$work/build.log" 2>&1 ||
+    cmake --build "$work/build" --target hookshot_coop coop_server squadala-steam-link --parallel "$(nproc)" > "$work/build.log" 2>&1 ||
         { grep -m 20 -E 'error|Error' "$work/build.log" >&2 || tail -n 20 "$work/build.log" >&2; die 'build failed'; }
     steps=$(grep -c '^\[' "$work/build.log" || true)
     mark build
     module=$work/build/hookshot/hookshot_coop.so server=$work/build/server/coop_server
+    steam_link=$work/build/steam_link/squadala-steam-link   # (the Steam link: design-steam-relay-0144 phase 3)
     [[ -f $module && -x $server ]] || die 'the build made no hookshot/hookshot_coop.so or server/coop_server'
+    [[ -x $steam_link ]] || die 'the build made no steam_link/squadala-steam-link'
     # CI's checks (build.yml linux-longshot, "The module loads as the game loads it")
     gcc-12 -O2 -o "$work/load_module" "$work/src/tests/hookshot/load_module.c" -ldl
     "$work/load_module" "$module" >/dev/null || die 'the module does not load as the game loads it (load_module.c)'
-    for f in "$module" "$server"; do
+    for f in "$module" "$server" "$steam_link"; do
         if objdump -p "$f" | grep -qE 'NEEDED.*(libstdc\+\+|libgcc_s)'; then die "$f needs the system's C++ runtime"; fi
         newest=$(objdump -T "$f" | grep -oE 'GLIBC_[0-9.]+' | sort -t. -k1,1 -k2,2n -u | tail -n1)
         [[ $(printf '%s\nGLIBC_2.35\n' "$newest" | sort -V | tail -n1) == GLIBC_2.35 ]] || die "$f needs $newest (CI allows up to GLIBC_2.35)"
     done
     mark checks
     mkdir -p "$out"
-    install -m 755 "$module" "$server" "$out/"
-    (cd "$out" && sha256sum hookshot_coop.so coop_server > SHA256SUMS)
+    install -m 755 "$module" "$server" "$steam_link" "$out/"
+    (cd "$out" && sha256sum hookshot_coop.so coop_server squadala-steam-link > SHA256SUMS)
     { echo "built: $(date -u +%FT%TZ) in WSL ($(. /etc/os-release && echo "$PRETTY_NAME"), $(ldd --version | head -n1))"
       echo "compiler: $(g++-12 --version | head -n1)"; echo "cmake: $(cmake --version | head -n1)"
       echo "ninja steps: $steps"; } > "$out/TOOLCHAIN.txt"
