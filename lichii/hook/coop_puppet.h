@@ -1241,9 +1241,10 @@ public:
     std::optional<std::int32_t> ItemOf(std::uint64_t actor) const {
         if (actor == 0) return std::nullopt;
         for (std::size_t i = 0; i < dressed_actor_.size(); ++i) {
-            if (dressed_actor_[i].load(std::memory_order_relaxed) != actor) continue;
-            const std::int64_t item = dressed_item_[i].load(std::memory_order_relaxed);
-            if (item == kNoItem) return std::nullopt;
+            if (dressed_actor_[i].load(std::memory_order_acquire) != actor) continue;
+            const std::int64_t item = dressed_item_[i].load(std::memory_order_acquire);
+            // (the entry took another actor meanwhile: NewFrame empties it first; not known this time)
+            if (item == kNoItem || dressed_actor_[i].load(std::memory_order_acquire) != actor) return std::nullopt;
             return static_cast<std::int32_t>(item);
         }
         return std::nullopt;

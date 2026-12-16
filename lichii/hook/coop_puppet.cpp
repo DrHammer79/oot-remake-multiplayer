@@ -1944,8 +1944,13 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
             !CoopStandIn::IsStandIn(slot.actor_name)) {  // (design-no-pack-visible-players-0143: never dressed by us)
             const bool real = slot.native && slot.number >= 1 && slot.number <= coop::protocol::kMaxPlayers;
             const std::optional<std::int32_t> item = real ? items[slot.number] : std::nullopt;
-            dressed_item_[dressed].store(item ? *item : kNoItem, std::memory_order_relaxed);   // (before its actor)
-            dressed_actor_[dressed++].store(slot.actor, std::memory_order_relaxed);
+            // (ItemOf reads actor, item, actor again: an entry taking another actor is emptied first, so a reader
+            // never pairs one actor with the item of the actor that replaces it)
+            if (dressed_actor_[dressed].load(std::memory_order_relaxed) != slot.actor) {
+                dressed_actor_[dressed].store(0, std::memory_order_release);
+            }
+            dressed_item_[dressed].store(item ? *item : kNoItem, std::memory_order_release);
+            dressed_actor_[dressed++].store(slot.actor, std::memory_order_release);
         }
     }
     for (; dressed < dressed_actor_.size(); ++dressed) dressed_actor_[dressed].store(0, std::memory_order_relaxed);
