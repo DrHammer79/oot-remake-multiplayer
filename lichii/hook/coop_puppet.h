@@ -1691,6 +1691,8 @@ private:
         // interactions-smooth P3: the last 'its game is known to refuse' reason said (LiftYield::KnownNo); none: not said.
         coop::protocol::LiftRefusal lift_known_no_said = coop::protocol::LiftRefusal::none;
         CoopLiftPlayer::HeldBy lift_held_said = CoopLiftPlayer::HeldBy::nothing;  // round 7: last logged
+        CoopLiftPlayer::held_probe::Watch held_probe;  // fix-carry-npc-horizontal-0144: the held body's tilt lines
+        bool as_vars_carried = false;  // fix-carry-npc-horizontal-0144-2: carried as last said (row 307 writes off)
         // carry-smooth-0121 (a): our Link threw this copy: left to the game's own throw until it lands and is handed
         // back to its samples (CoopLiftPlayer::ReleaseLeft), not put back into the hands by the late samples.
         CoopLiftPlayer::ReleaseLeft release_left;
@@ -1704,6 +1706,9 @@ private:
         bool third_gate_said = false;
         bool third_last_held = false;  // its Lifter held that player's donor when last read (CarrierHolds)
         bool third_busy_said = false;  // carry-hold-rc13: its 'waits to take' line said this carry
+        bool third_arming = false;     // fix-carry-npc-horizontal-0144-3: a character carrier's arms first (ThirdHoldCall)
+        int third_arming_frames = 0;   // director frames of this arming
+        bool third_arms_said = false;  // the arming's outcome said (once a carry)
         std::uint32_t native_live_frames = 0;  // carry-hold-rc13: frames live on its place since the last park
         std::uint32_t take_log_frames = 0;  // carry-held-grav: post-take lines still to say (TakeLog)
         std::uint32_t take_log_number = 0;  // carry-held-grav: the frame number of the next post-take line
