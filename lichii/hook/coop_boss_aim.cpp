@@ -2,6 +2,8 @@
 // design-boss-target-steer-0142 phase 1: the boss aim rules (coop_boss_aim.h).
 #include "coop_boss_aim.h"
 
+#include "coop_core_switches.h"
+
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -9,13 +11,84 @@
 namespace CoopBossAim {
 namespace proto = coop::protocol;
 
-bool Steered(std::string_view actor) {
-    // docs/boss-multiplayer.md "Boss target steer, phase 0 proof", N4 per boss: only the clean rows. Open (not
-    // steered, they keep turns): Phantom Ganon, Morpha, Bongo Bongo, Twinrova, Ganondorf, Dead Hand.
+bool Steered(std::string_view actor, bool all) {
+    // docs/boss-multiplayer.md "Boss target steer", N4 per boss: only the clean rows (phase 1b: kSteeredAllBosses
+    // too; the failed ones are kNotSteered).
     for (const std::string_view steered : kSteeredBosses) {
         if (actor == steered) return true;
     }
+    if (!all) return false;
+    for (const std::string_view steered : kSteeredAllBosses) {
+        if (actor == steered) return true;
+    }
     return false;
+}
+
+bool Steered(std::string_view actor) {
+    static const bool all = CoopCoreSwitches::BossSteerAll();  // read once, as every switch
+    return Steered(actor, all);
+}
+
+std::optional<std::string_view> NotSteeredWhy(std::string_view actor) {
+    for (const NotSteered& n : kNotSteered) {
+        if (actor == n.actor) return n.why;
+    }
+    return std::nullopt;
+}
+
+Keeper::Said Keeper::See(std::uint64_t boss, std::uint64_t now_us, const Seen& seen) {
+    Said said;
+    auto [it, fresh] = state_.try_emplace(boss);
+    State& s = it->second;
+    const bool moved = seen.at && (!s.moved_from || Distance(*seen.at, *s.moved_from) >= kMovedM);
+    if (fresh || seen.sign != s.sign || seen.hit || moved) {
+        s.sign = seen.sign;
+        s.active_at = now_us;
+        if (seen.at) s.moved_from = seen.at;
+    }
+    if (seen.actor_target) {
+        s.held = true;
+        s.lost_at = 0;
+        s.lost_said = false;
+        if (now_us - s.active_at >= kIdleUs) {
+            said.idle = true;
+            said.avoided = seen.aimed;
+            s.avoid = seen.aimed;
+            s.avoid_until = now_us + kIdleAvoidUs;
+            s.force = true;
+            s.active_at = now_us;  // the next idle is a whole kIdleUs later
+        }
+    } else if (s.held) {
+        if (s.lost_at == 0) {
+            s.lost_at = now_us;
+        } else if (!s.lost_said && now_us - s.lost_at >= kLostUs) {
+            s.lost_said = true;
+            said.lost = true;
+            said.lost_us = now_us - s.lost_at;
+        }
+    }
+    return said;
+}
+
+void Keeper::Filter(std::uint64_t boss, std::uint64_t now_us, std::span<Candidate> candidates) const {
+    const auto it = state_.find(boss);
+    if (it == state_.end() || !it->second.avoid || now_us >= it->second.avoid_until) return;
+    const std::uint8_t avoid = *it->second.avoid;
+    const bool others = std::any_of(candidates.begin(), candidates.end(),
+                                    [avoid](const Candidate& c) { return c.ok && c.player != avoid; });
+    if (!others) return;
+    for (Candidate& c : candidates) {
+        if (c.player == avoid) c.ok = false;
+    }
+}
+
+bool Keeper::TakeForce(std::uint64_t boss) {
+    const auto it = state_.find(boss);
+    return it != state_.end() && std::exchange(it->second.force, false);
+}
+
+void Keeper::Keep(std::span<const std::uint64_t> bosses) {
+    std::erase_if(state_, [&](const auto& e) { return std::find(bosses.begin(), bosses.end(), e.first) == bosses.end(); });
 }
 
 float Distance(const proto::Vec3& a, const proto::Vec3& b) {
