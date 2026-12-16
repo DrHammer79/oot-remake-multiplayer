@@ -182,6 +182,9 @@ std::string_view refuse_reason_text(proto::RefuseReason reason) {
              "then join again";
     case proto::RefuseReason::world_not_ready:
       return "the host's game is still checking its randomizer seed: join again in a moment";
+    case proto::RefuseReason::no_player_key:
+      return "public games need this game's player key (player-key.txt in the kit), and it sent none: "
+             "start the game again so it makes one, then join again";
     case proto::RefuseReason::wrong_coop_version:
       return "another co-op version: this game and the host's are different releases; "
              "run Update.bat in the older kit so both have the newest";
@@ -900,8 +903,9 @@ bool Client::apply_room(const proto::Message& message, std::uint8_t channel,
       if (names_asked_.empty()) config_.hello.nickname = name->nickname;  // the next join asks for this one
     }
   } else if (const auto* chat = std::get_if<proto::Chat>(&message)) {
+    // (player 0: the server's own line, a vote or a kick: fix-public-automod-0144)
     const Player* known = find_player(chat->player_number);
-    if (known == nullptr || known->self) return false;
+    if (chat->player_number != proto::kPlayerSelf && (known == nullptr || known->self)) return false;
     event.kind = EventKind::chat;
     event.player = chat->player_number;
     event.text = chat->text;

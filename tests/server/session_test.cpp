@@ -13297,6 +13297,341 @@ TEST_CASE("an event ring goes to the sender's scene less the server's own drops 
   CHECK(messages_to<EventRing>(h, 1).empty());
 }
 
+// fix-public-kick-ban-0144: relayed guests are all 127.0.0.1; the relay link's source tag tells them apart.
+namespace {
+constexpr std::uint32_t kLoopback = 0x0100007F;  // 127.0.0.1 in ENet's memory order
+// A fake relay link: the ports 40000 to 49999 are relayed guests, one source per hundred ports (a guest that comes
+// back from a new port in the same hundred is the same guest); other ports have none (an old relay, the host's game).
+void fake_relay(Harness& h) {
+  h.session.set_relay_source([](std::uint16_t port) -> std::optional<std::array<std::uint8_t, 16>> {
+    if (port < 40000 || port > 49999) return std::nullopt;
+    std::array<std::uint8_t, 16> tag{};
+    tag[0] = static_cast<std::uint8_t>(port / 100);
+    tag[1] = 0x5a;
+    return tag;
+  });
+}
+std::optional<Refused> join_relayed(Harness& h, ConnectionId id, const std::string& name,
+                                    std::optional<std::uint8_t> key, std::uint16_t port) {
+  REQUIRE(h.session.connected(id, h.now, kLoopback, port));
+  h.collect();
+  if (key) h.player_keys[id] = key_of(*key);
+  h.receive(id, hello_from(name), kChannelSession);
+  const auto refused = all_to<Refused>(h, id);
+  if (!refused.empty()) return refused.front();
+  REQUIRE_FALSE(all_to<Welcome>(h, id).empty());
+  return std::nullopt;
+}
+SessionConfig public_config() {
+  SessionConfig c;
+  c.public_game = true;
+  return c;
+}
+}  // namespace
+
+TEST_CASE("lobby: a ban holds a relayed guest by its relay source, whatever key or name it comes back with") {
+  Harness h;
+  fake_relay(h);
+  REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+  REQUIRE_FALSE(join_relayed(h, 2, "Grief", 2, 40001));
+  REQUIRE_FALSE(join_relayed(h, 3, "Friend", 3, 40101));
+  h.clear();
+  h.receive(1, LobbyAction{LobbyActionKind::ban, 2}, kChannelSession);
+  CHECK(h.session.player_count() == 2);
+  h.clear();
+  // A new key and name from the same guest (a new port): still out.
+  CHECK(join_relayed(h, 4, "Grief2", 4, 40002) == Refused{RefuseReason::banned});
+  h.clear();
+  // Another relayed guest (all are 127.0.0.1): in. The friend already in stays.
+  CHECK_FALSE(join_relayed(h, 5, "Saria", 5, 40201));
+  CHECK(h.session.player_count() == 3);
+  CHECK(h.session.stats().lobby_banned == 1);
+  // An old relay (no source): today's rule, by key only; 127.0.0.1 is never banned.
+  CHECK_FALSE(join_relayed(h, 6, "Old", 6, 30000));
+}
+
+TEST_CASE("public game: a kick holds the player out for kick_hold_us under a new key and name, others get in") {
+  Harness h(public_config());
+  fake_relay(h);
+  REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+  REQUIRE_FALSE(join_relayed(h, 2, "Grief", 2, 40001));
+  h.clear();
+  h.receive(1, LobbyAction{LobbyActionKind::kick, 2}, kChannelSession);
+  CHECK(h.session.player_count() == 1);
+  h.clear();
+  CHECK(join_relayed(h, 3, "Grief2", 3, 40002) == Refused{RefuseReason::kicked});   // same source, new key
+  h.clear();
+  CHECK(join_relayed(h, 4, "Grief", 2, 41001) == Refused{RefuseReason::kicked});    // same key, new source
+  h.clear();
+  CHECK_FALSE(join_relayed(h, 5, "Saria", 5, 40201));
+  CHECK(h.session.stats().kick_held == 2);
+  // The hold runs out: back in.
+  h.run(600'000'000);
+  h.clear();
+  CHECK_FALSE(join_relayed(h, 6, "Grief", 2, 40003));
+}
+
+TEST_CASE("private game: a kick is not held (the player may join again at once)") {
+  Harness h;
+  fake_relay(h);
+  REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+  REQUIRE_FALSE(join_relayed(h, 2, "Zelda", 2, 40001));
+  h.receive(1, LobbyAction{LobbyActionKind::kick, 2}, kChannelSession);
+  h.clear();
+  CHECK_FALSE(join_relayed(h, 3, "Zelda", 2, 40002));
+  CHECK(h.session.stats().kick_held == 0);
+}
+
+TEST_CASE("public game: a joiner without a player key is refused (no_player_key), the first player in hosts") {
+  Harness h(public_config());
+  fake_relay(h);
+  CHECK_FALSE(join_relayed(h, 1, "Link", std::nullopt, 30000));
+  CHECK(join_relayed(h, 2, "Nokey", std::nullopt, 40001) == Refused{RefuseReason::no_player_key});
+  CHECK(h.session.stats().keyless_refused == 1);
+  CHECK_FALSE(join_relayed(h, 3, "Keyed", 3, 40101));
+}
+
+TEST_CASE("join password: wrong guesses from one relayed guest block that guest only, not every relayed player") {
+  Harness h(with_password("hunter2"));
+  fake_relay(h);
+  ConnectionId next = 1;
+  for (int i = 0; i < 5; ++i) {
+    const ConnectionId id = next++;
+    REQUIRE(h.session.connected(id, h.now, kLoopback, static_cast<std::uint16_t>(40001 + i)));
+    h.collect();
+    h.clear();
+    h.receive(id, hello_from("Ganon"), kChannelSession);
+    auto challenge = only_message_to<JoinChallenge>(h, id);
+    REQUIRE(challenge);
+    h.receive(id, JoinProof{h.proof("guess" + std::to_string(i), challenge->nonce)}, kChannelSession);
+  }
+  CHECK(h.session.stats().bad_password == 5);
+  CHECK(h.session.wrong_guess_addresses() == 1);
+  CHECK_FALSE(h.session.connected(next++, h.now, kLoopback, 40009));  // the guesser, from a new port
+  CHECK(h.session.stats().password_blocked == 1);
+  CHECK(h.session.connected(next++, h.now, kLoopback, 40101));        // another relayed player
+}
+
+// fix-public-automod-0144: the server moderates a public or dedicated game by itself.
+namespace {
+std::vector<std::string> server_lines(const Harness& h, ConnectionId id) {
+  std::vector<std::string> out;
+  for (const Chat& c : all_to<Chat>(h, id)) {
+    if (c.player_number == kPlayerSelf) out.push_back(c.text);
+  }
+  return out;
+}
+bool said(const Harness& h, ConnectionId id, const std::string& part) {
+  for (const std::string& line : server_lines(h, id)) {
+    if (line.find(part) != std::string::npos) return true;
+  }
+  return false;
+}
+SessionConfig dedicated_public_config() {
+  SessionConfig c = public_config();
+  c.dedicated = true;
+  return c;
+}
+}  // namespace
+
+TEST_CASE("automod: a flood of refused host-only messages gets the game kicked by the server, and held out") {
+  Harness h(public_config());
+  fake_relay(h);
+  REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+  REQUIRE_FALSE(join_relayed(h, 2, "Grief", 2, 40001));
+  REQUIRE_FALSE(join_relayed(h, 3, "Saria", 3, 40101));
+  h.clear();
+  for (int i = 0; i < 19; ++i) h.receive(2, BossAlive{0, 0x0020, 0x0020}, kChannelProgress);
+  h.run(250'000);
+  CHECK(h.session.player_count() == 3);  // 19: not yet
+  h.receive(2, BossAlive{0, 0x0020, 0x0020}, kChannelProgress);
+  h.run(250'000);
+  CHECK(h.session.player_count() == 2);
+  CHECK(h.session.stats().auto_kicks == 1);
+  CHECK(said(h, 1, "Grief was kicked by the server (too many refused host-only messages)"));
+  CHECK(said(h, 3, "Grief was kicked by the server"));
+  REQUIRE_FALSE(all_to<Refused>(h, 2).empty());
+  CHECK(all_to<Refused>(h, 2).front().reason == RefuseReason::kicked);
+  h.clear();
+  CHECK(join_relayed(h, 4, "Grief2", 4, 40002) == Refused{RefuseReason::kicked});  // held out
+}
+
+TEST_CASE("automod: refusals spread out over minutes, or in a private game, kick nobody") {
+  {
+    Harness h(public_config());
+    REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+    REQUIRE_FALSE(join_keyed(h, 2, "Zelda", 2));
+    for (int i = 0; i < 40; ++i) {
+      h.receive(2, BossAlive{0, 0x0020, 0x0020}, kChannelProgress);
+      h.now += 4'000'000;  // one every 4 s: 15 a minute (no ticks: the silent host would time out)
+    }
+    h.session.tick(h.now);
+    h.collect();
+    CHECK(h.session.stats().auto_kicks == 0);
+    CHECK(all_to<Refused>(h, 2).empty());
+  }
+  Harness h;
+  REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+  REQUIRE_FALSE(join_keyed(h, 2, "Zelda", 2));
+  for (int i = 0; i < 40; ++i) h.receive(2, BossAlive{0, 0x0020, 0x0020}, kChannelProgress);
+  h.run(250'000);
+  CHECK(h.session.player_count() == 2);
+}
+
+TEST_CASE("automod: a public game's player whose mods change mid-game is kicked, hashes found later are no change") {
+  Harness h(public_config());
+  REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+  REQUIRE_FALSE(join_keyed(h, 2, "Zelda", 2));
+  ModHash known{};
+  known[0] = 7;
+  h.receive(2, ModList{0, {ModEntry{"skins", "2", {}}}}, kChannelSession);
+  h.receive(2, ModList{0, {ModEntry{"skins", "2", known}}}, kChannelSession);  // its hash found: fine
+  h.run(250'000);
+  CHECK(h.session.player_count() == 2);
+  h.clear();
+  h.receive(2, ModList{0, {ModEntry{"skins", "2", known}, ModEntry{"spawner", "1", {}}}}, kChannelSession);
+  CHECK(all_to<ModList>(h, 1).empty());  // not relayed
+  h.run(250'000);
+  CHECK(h.session.player_count() == 1);
+  CHECK(said(h, 1, "Zelda was kicked by the server (changed its mods mid-game)"));
+}
+
+TEST_CASE("automod: a mid-game mod change that makes the list the host's (the mods gate's ask) is not kicked") {
+  Harness h(public_config());
+  REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+  REQUIRE_FALSE(join_keyed(h, 2, "Zelda", 2));
+  h.receive(1, ModList{0, {ModEntry{"skins", "3", {}}}}, kChannelSession);
+  h.receive(2, ModList{0, {ModEntry{"skins", "2", {}}}}, kChannelSession);
+  h.receive(2, ModList{0, {ModEntry{"skins", "3", {}}}}, kChannelSession);  // now the host's
+  h.run(250'000);
+  CHECK(h.session.player_count() == 2);
+  CHECK(h.session.stats().auto_kicks == 0);
+  h.receive(2, ModList{0, {ModEntry{"skins", "3", {}}, ModEntry{"spawner", "1", {}}}}, kChannelSession);
+  h.run(250'000);
+  CHECK(h.session.player_count() == 1);  // away from the host's again: kicked
+}
+
+TEST_CASE("votekick: a majority of the other games kicks the player, held out, the line goes to everyone") {
+  Harness h(public_config());
+  fake_relay(h);
+  REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+  REQUIRE_FALSE(join_relayed(h, 2, "Saria", 2, 40001));
+  REQUIRE_FALSE(join_relayed(h, 3, "Darunia", 3, 40101));
+  REQUIRE_FALSE(join_relayed(h, 4, "Grief", 4, 40201));
+  h.clear();
+  h.receive(2, Chat{0, "/votekick 4"}, kChannelSession);
+  // Never relayed as a line; everyone (the target too) is told.
+  for (ConnectionId id : {1u, 3u, 4u}) {
+    for (const Chat& c : all_to<Chat>(h, id)) CHECK(c.player_number == kPlayerSelf);
+  }
+  CHECK(said(h, 1, "Saria started a vote to kick Grief: 1 of 2 votes"));
+  CHECK(said(h, 4, "started a vote to kick Grief"));
+  CHECK(h.session.player_count() == 4);
+  h.receive(2, Chat{0, "/votekick Grief"}, kChannelSession);
+  CHECK(said(h, 2, "your vote is in already"));
+  h.clear();
+  h.receive(3, Chat{0, "/VOTEKICK grief"}, kChannelSession);
+  CHECK(h.session.player_count() == 3);
+  CHECK(said(h, 1, "Grief was voted out (2 of 2 votes)"));
+  CHECK(said(h, 1, "Grief was kicked by a vote"));
+  CHECK(h.session.stats().votes_started == 1);
+  CHECK(h.session.stats().votes_passed == 1);
+  h.clear();
+  CHECK(join_relayed(h, 5, "Grief", 5, 40202) == Refused{RefuseReason::kicked});
+}
+
+TEST_CASE("votekick: games from one source are one vote, so a griefer and its second game cannot vote a player out") {
+  Harness h(public_config());
+  fake_relay(h);
+  REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+  REQUIRE_FALSE(join_relayed(h, 2, "Darunia", 2, 40101));
+  REQUIRE_FALSE(join_relayed(h, 3, "Grief", 3, 40201));
+  REQUIRE_FALSE(join_relayed(h, 4, "Grief2", 4, 40205));  // the same PC (same relay source), another key
+  h.clear();
+  h.receive(3, Chat{0, "/votekick 2"}, kChannelSession);
+  CHECK(said(h, 1, "Grief started a vote to kick Darunia: 1 of 2 votes"));
+  h.receive(4, Chat{0, "/votekick 2"}, kChannelSession);
+  CHECK(h.session.player_count() == 4);  // still 1 of 2: its second game is no second vote
+  CHECK(h.session.stats().votes_passed == 0);
+  h.receive(1, Chat{0, "/votekick 2"}, kChannelSession);
+  CHECK(h.session.player_count() == 3);  // another source agrees: out
+}
+
+TEST_CASE("votekick: the host's game, your own game, too few players, a private game and a second start are refused") {
+  {
+    Harness h(public_config());
+    REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+    REQUIRE_FALSE(join_keyed(h, 2, "Saria", 2));
+    h.clear();
+    h.receive(2, Chat{0, "/votekick 1"}, kChannelSession);
+    CHECK(said(h, 2, "the host's game cannot be voted out"));
+    h.receive(2, Chat{0, "/votekick 2"}, kChannelSession);
+    CHECK(said(h, 2, "that is your own game"));
+    CHECK(server_lines(h, 1).empty());               // a refused vote is told to its voter alone
+    REQUIRE_FALSE(join_keyed(h, 3, "Darunia", 3));
+    h.clear();
+    h.receive(2, Chat{0, "/votekick 3"}, kChannelSession);
+    CHECK(said(h, 1, "Saria started a vote to kick Darunia: 1 of 2 votes"));   // Link and Saria may vote
+  }
+  {
+    Harness h(dedicated_public_config());
+    REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+    REQUIRE_FALSE(join_keyed(h, 2, "Saria", 2));
+    h.clear();
+    h.receive(2, Chat{0, "/votekick 1"}, kChannelSession);
+    CHECK(said(h, 2, "at least 2 other players"));
+  }
+  {
+    Harness h(public_config());
+    for (ConnectionId id = 1; id <= 5; ++id) {
+      REQUIRE_FALSE(join_keyed(h, id, "P" + std::to_string(id), static_cast<std::uint8_t>(id)));
+    }
+    h.clear();
+    h.receive(2, Chat{0, "/votekick 4"}, kChannelSession);
+    CHECK(said(h, 1, "1 of 3 votes"));   // 4 other games: 3 needed
+    h.receive(2, Chat{0, "/votekick 5"}, kChannelSession);
+    CHECK(said(h, 2, "you started a vote a short while ago"));
+    CHECK(h.session.stats().votes_refused == 1);
+    // The vote runs out after 60 s.
+    h.clear();
+    h.now += 61'000'000;
+    h.session.tick(h.now);
+    h.collect();
+    CHECK(said(h, 1, "the vote to kick P4 ran out"));
+  }
+  Harness h;  // a private game: the host kicks
+  REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+  REQUIRE_FALSE(join_keyed(h, 2, "Saria", 2));
+  REQUIRE_FALSE(join_keyed(h, 3, "Darunia", 3));
+  h.clear();
+  h.receive(2, Chat{0, "/votekick 3"}, kChannelSession);
+  CHECK(said(h, 2, "/votekick is for public games"));
+  CHECK(all_to<Chat>(h, 1).empty());
+  CHECK(h.session.player_count() == 3);
+}
+
+TEST_CASE("votekick: in the dedicated official game the progress host can be voted out too") {
+  Harness h(dedicated_public_config());
+  for (ConnectionId id = 1; id <= 3; ++id) {
+    REQUIRE_FALSE(join_keyed(h, id, "P" + std::to_string(id), static_cast<std::uint8_t>(id)));
+  }
+  h.clear();
+  h.receive(2, Chat{0, "/votekick 1"}, kChannelSession);
+  h.receive(3, Chat{0, "/votekick 1"}, kChannelSession);
+  CHECK(h.session.player_count() == 2);
+  CHECK(said(h, 2, "P1 was voted out (2 of 2 votes)"));
+}
+
+TEST_CASE("lobby: the host's kick and ban are told to every game as a server line") {
+  Harness h;
+  REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+  REQUIRE_FALSE(join_keyed(h, 2, "Saria", 2));
+  REQUIRE_FALSE(join_keyed(h, 3, "Grief", 3));
+  h.clear();
+  h.receive(1, LobbyAction{LobbyActionKind::ban, 3}, kChannelSession);
+  CHECK(said(h, 1, "Grief was banned by the host"));
+  CHECK(said(h, 2, "Grief was banned by the host"));
+}
 
 TEST_CASE("mods gate (public games, design-mods-match-host-0144): a player whose mods still differ after the grace is closed") {
   SessionConfig config;
@@ -14031,4 +14366,21 @@ TEST_CASE("design-boss-owner-model-0144 P3: a stun without its hit record is han
     CHECK(h.root_asks(1).empty());
     CHECK(h.session.stats().boss_stun_kept == 1);
   }
+}
+
+TEST_CASE("automod: a flood of spawns the spawn guard refuses gets the game kicked by the server (public game)") {
+  Harness h(public_config());
+  REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+  REQUIRE_FALSE(join_keyed(h, 2, "Zelda", 2));
+  REQUIRE_FALSE(join_keyed(h, 3, "Grief", 3));
+  for (ConnectionId id : {1u, 2u, 3u}) h.receive(id, present_in("Graveyard", {}), kChannelOwnership);
+  h.clear();
+  for (std::uint64_t n = 1; n <= 20; ++n) {
+    h.receive(3, ObjectSpawn{0, ObjectId{ObjectKind::made, 3, n}, "Npc_Malon", 0, state_at(1, 1)}, kChannelOwnership);
+  }
+  CHECK(h.session.guard_refusals(3) == 20);
+  h.run(250'000);
+  CHECK(h.session.player_count() == 2);
+  CHECK(h.session.stats().auto_kicks == 1);
+  CHECK(said(h, 1, "Grief was kicked by the server (too many refused spawns or world changes)"));
 }

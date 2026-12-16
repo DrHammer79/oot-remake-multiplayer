@@ -192,6 +192,9 @@ enum class RefuseReason : std::uint8_t {
   // close. MOD_LIST is the game's own word (a changed game can lie): this stops ordinary mods, the server's own checks
   // stay the guard. Older games show it as an unknown reason.
   mods_differ = 13,
+  // A public game (fix-public-kick-ban-0144): the game sent no player key (player-key.txt), so the host could not
+  // keep it out once kicked or banned. Older games show it as an unknown reason; the raw value is kept on decode.
+  no_player_key = 14,
   // Never sent: the game's own refusal of a server that did not encrypt
   // although the game has a join password (docs/protocol.md "Encrypted
   // traffic"), so nobody on the path can stand in for a no-password server.
@@ -305,7 +308,9 @@ struct Pong {
 };
 
 struct Chat {
-  std::uint8_t player_number = kPlayerSelf;  // 0 from a client, 1 to 16 relayed
+  // 0 from a client, 1 to 16 relayed; 0 from the server: the server's own line (fix-public-automod-0144: votes and
+  // kicks; a game before 0.14.4 drops it)
+  std::uint8_t player_number = kPlayerSelf;
   std::string text;  // up to 200 characters
   bool operator==(const Chat&) const = default;
 };

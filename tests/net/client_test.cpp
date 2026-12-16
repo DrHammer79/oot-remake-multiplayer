@@ -391,7 +391,7 @@ TEST_CASE("client: handshake, ping, clock offset and messages") {
 
   // A relayed CHAT reaches the caller; a bad one is dropped and counted.
   server.send(proto::Chat{1, "hey"}, proto::kChannelSession);
-  server.send(proto::Chat{0, "no player"}, proto::kChannelSession);  // wrong sender
+  server.send(proto::Whisper{0, 2, "no player"}, proto::kChannelSession);  // wrong sender (a CHAT with 0: the server's line)
   server.send(proto::Chat{1, "wrong channel"}, proto::kChannelPlayerSamples);
   server.send(config_for(server).hello, proto::kChannelSession);  // client-only type
   server.send_bytes({0xff, 0xff, 0x00, 0x00}, proto::kChannelSession);  // unknown type
@@ -1079,7 +1079,8 @@ TEST_CASE("client: every refusal reason the protocol has is named") {
   CHECK(refuse_reason_text(proto::RefuseReason::world_not_ready).find("checking its randomizer seed") !=
         std::string_view::npos);
   CHECK(refuse_reason_text(proto::RefuseReason::mods_differ).starts_with("your mods differ from the host's"));
-  CHECK(refuse_reason_text(static_cast<proto::RefuseReason>(14)) == "unknown reason");
+  CHECK(refuse_reason_text(proto::RefuseReason::no_player_key).starts_with("public games need this game's player key"));
+  CHECK(refuse_reason_text(static_cast<proto::RefuseReason>(15)) == "unknown reason");
 }
 
 TEST_CASE("client: send_chat sends CHAT and refuses empty, long or bad text") {
