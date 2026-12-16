@@ -413,6 +413,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
             continue;
         }
         Entry e;
+        e.event_held = event_ && event_all_;  // (a new one: as SetEvent left the others; per actor at its next call)
         const bool mirror = mirror_ && CoopBossMirror::MirrorsOwnLink(b.name);  // design-150-darklink-mirror-0141
         if (const auto it = by_bsa_.find(b.bsa); it != by_bsa_.end() && it->second.actor == b.actor) {
             e = std::move(it->second);
@@ -642,7 +643,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
         if (b.plain) {
             // A plain enemy's death is its own game's from its first frame: no boss glue names it.
             if (b.own_death && !e.dying && b.role == Role::copy) {
-                if (e.wanted && !event_ && !OwnWindow(e)) {
+                if (e.wanted && !e.event_held && !OwnWindow(e)) {
                     MakeLate(e);  // its death's first changes, skipped a moment ago
                 }
                 ++counts_.plain_deaths;
@@ -662,7 +663,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                                                      // back, a Bongo Bongo hand, a Stalfos, is held again)
                 }
                 if (!was_dying && e.body_dead) {
-                    if (e.wanted && !event_ && !OwnWindow(e)) {
+                    if (e.wanted && !e.event_held && !OwnWindow(e)) {
                         MakeLate(e);  // its death's first changes, skipped a moment ago
                     }
                     ++counts_.body_deaths;
@@ -756,7 +757,7 @@ void Table::Hold(Entry& e, const Boss& b, bool member_waits) {
         e.hit = e.hit || (e.top_life && *b.life < *e.top_life);
         e.top_life = std::max(e.top_life.value_or(*b.life), *b.life);
     }
-    if (!same || event_ || e.dying || (NotBegun(b.name) && !e.hit) || !StallJudged(b.animation, b.life, b.own_attack) ||
+    if (!same || e.event_held || e.dying || (NotBegun(b.name) && !e.hit) || !StallJudged(b.animation, b.life, b.own_attack) ||
         member_waits) {
         // A new move, or none to judge (our event's, its death's, a cutscene's, its wait before the fight, nothing
         // read, another member of its order group acting or waiting: fix-boss-stall-waits-0143): counted from now.
@@ -862,7 +863,7 @@ bool Table::OnBrainVerb(std::uint64_t bsa, std::int32_t verb, bool force, bool o
         return false;  // not a boss we know
     }
     if (e->role == Role::owner) {
-        if (event_) {
+        if (e->event_held) {
             return false;  // our event's verb (its cutscene), not the fight's: sent when it is over
         }
         e->mine.brain_verb = verb;
@@ -976,7 +977,7 @@ bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed
         if (!own) {
             NoteGameAsk(*e, request);  // (every ask of its AI here reaches the game)
         }
-        if (event_) {
+        if (e->event_held) {
             return false;  // our event's move, not the fight's
         }
         bool plug = false;
@@ -1377,7 +1378,7 @@ bool Table::OwnTime(const Entry& e) const {
     // design-enemy-sync phase 6: our event (and kAfterEventSteps after it), its death (and a part's way back from
     // life 0), and the listed rally exception (NoteOwnRally). Nothing else: a hit, a shot, its own stun or its start.
     // design-150-darklink-mirror-0141: a mirror copy (Dark Link) always: its own AI mirrors our Link.
-    return (e.mirror && e.role == Role::copy) || event_ || e.dying || OwnWindow(e);
+    return (e.mirror && e.role == Role::copy) || e.event_held || e.dying || OwnWindow(e);
 }
 
 bool Table::OwnWindow(const Entry& e) const {
@@ -1386,7 +1387,7 @@ bool Table::OwnWindow(const Entry& e) const {
 
 bool Table::LeavesPlace(const Entry& e) const {
     // design-150-darklink-mirror-0141: a mirror copy's place is always its own (no row-347 ease, no first put).
-    return (e.mirror && e.role == Role::copy) || event_ || e.dying ||
+    return (e.mirror && e.role == Role::copy) || e.event_held || e.dying ||
            steps_ < e.own_until;  // (not a rally's answer: its place stays the owner's)
 }
 
@@ -1617,7 +1618,7 @@ void Table::SetDying(std::vector<std::string> bodies) {
             continue;
         }
         if (now) {
-            if (e.wanted && !event_ && !OwnWindow(e)) {
+            if (e.wanted && !e.event_held && !OwnWindow(e)) {
                 MakeLate(e);  // its own death's first changes, skipped a moment ago
             }
             Release(e.life_component);
@@ -1679,23 +1680,48 @@ std::vector<Table::CopyVerb> Table::CopyBrainVerbs() const {
 }
 
 void Table::SetEvent(bool running) {
+    SetEvent(running, {});
+}
+
+void Table::SetEvent(bool running, const std::function<bool(std::uint64_t actor)>& keeps_running) {
     std::lock_guard lock(mutex_);
-    if (running == event_) {
-        return;
+    if (running && !event_) {
+        event_since_ = steps_;
     }
     event_ = running;
+    event_all_ = !keeps_running;
+    // (no keeps_running: every entry at once, as before; with one, a copy's own time waits kEventSettleSteps)
+    const bool settled = !keeps_running || steps_ >= event_since_ + kEventSettleSteps;
     for (auto& [bsa, e] : by_bsa_) {
+        const bool left_running = running && keeps_running && e.actor != 0 && keeps_running(e.actor);
+        bool held = running && !left_running;
+        if (held && e.role == Role::copy && !e.event_held && !settled) {
+            held = false;  // (the gate may name it a frame late)
+        }
+        if (left_running && !e.left_running_counted) {
+            e.left_running_counted = true;
+            ++counts_.event_left_running;
+        }
+        if (!running) {
+            e.left_running_counted = false;
+        }
+        if (held == e.event_held) {
+            continue;
+        }
+        e.event_held = held;
         if (e.role == Role::copy && e.wanted) {
-            if (running && !OwnWindow(e)) {
+            if (held && !OwnWindow(e)) {
                 MakeLate(e);
             }
-            if (!running) {
+            if (!held && !running) {
                 e.own_until = std::max(e.own_until, steps_ + kAfterEventSteps);  // (its place too: row 347)
                 e.event_until = steps_ + kAfterEventSteps;  // (not ready to own it meanwhile: CopyInOwnEvent)
             }
-            Note(e.name + (running ? ": our event: the copy runs its own (the owner's wait)"
-                                   : ": our event is over (its own still runs for a moment)"));
-        } else if (e.role == Role::owner && !running) {
+            // (held, then left running while the event runs: from the owner's state again at its next step, eased)
+            Note(e.name + (held      ? ": our event: the copy runs its own (the owner's wait)"
+                           : running ? ": our event leaves it running: the copy takes its owner's changes again"
+                                     : ": our event is over (its own still runs for a moment)"));
+        } else if (e.role == Role::owner && !held) {
             e.record_after_event = true;  // its brain verb now goes out as a change (Step)
         }
     }
@@ -1895,7 +1921,7 @@ void Table::Fall(Entry& e, const Boss& b) {
         return;
     }
     e.fall_calm = 0;
-    if (b.role != Role::owner || e.dying || event_ || std::exchange(e.fallen, true)) {
+    if (b.role != Role::owner || e.dying || e.event_held || std::exchange(e.fallen, true)) {
         return;
     }
     ++counts_.owner_fell;
@@ -2038,7 +2064,7 @@ bool Table::CopyInOwnEvent(std::span<const std::string_view> names) const {
         return false;
     }
     for (const auto& [bsa, e] : by_bsa_) {
-        if (e.role == Role::copy && e.wanted && (event_ || steps_ < e.event_until) &&
+        if (e.role == Role::copy && e.wanted && (e.event_held || steps_ < e.event_until) &&
             std::find(names.begin(), names.end(), e.name) != names.end()) {
             return true;
         }
@@ -2210,7 +2236,7 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
         // Not during our event: its verbs are the cutscene's; once it is
         // over the verb it left goes out as a change.
         const std::int32_t own = now;
-        if (!event_ && read) {
+        if (!e.event_held && read) {
             e.mine.brain_verb = own;
             if (held_from_first_ && !e.have_mine && !e.dying) {
                 // enemy-sync phase 2: its state now goes out from this step (OwnerState), with no change kept yet
