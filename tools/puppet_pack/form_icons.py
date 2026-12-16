@@ -62,12 +62,19 @@ class IconError(ValueError):
 
 def have_tools():
     """'' when numpy, texture2ddecoder and astc_encoder can be imported, else what is missing."""
-    missing = []
-    for mod in ("numpy", "texture2ddecoder", "astc_encoder"):
-        try:
-            __import__(mod)
-        except ImportError:
-            missing.append(mod)
+    missing = []   # (each by its own name, not a loop over strings: parts.code_key reads a constant import)
+    try:
+        __import__("numpy")
+    except ImportError:
+        missing.append("numpy")
+    try:
+        __import__("texture2ddecoder")
+    except ImportError:
+        missing.append("texture2ddecoder")
+    try:
+        __import__("astc_encoder")
+    except ImportError:
+        missing.append("astc_encoder")
     return ", ".join(missing)
 
 
