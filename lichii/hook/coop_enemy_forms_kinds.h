@@ -115,6 +115,13 @@
 // its carried Link under water; built by the guess rule (owner 12-08), each logs kWaterGuess once per form. The
 // Stinger's A is its hide pair Dive / JumpOut (both asked). Camera radius: Enemy_<X>_Dictionary (Stinger 1.5, Shell
 // Blade 1.9).
+// design-form-kinds-families-0143 phase 6 (appendix F; the dump romfs read 2026-12-16): the wall and thread kinds.
+// Asked: Skullwalltula BasicAttack 112, Flee 11, LockOnWait 65, Struggle 183, Wait 40; Skulltula BasicAttack 112,
+// GetOff 28, LockOnWait 65, StandUp 85, Wait 40. Neither asks a walk: as turrets (design Q3) the stick asks the
+// root's Turn 22 (root only), L its LockOnWait. Both pass check_form. Not read (N5): their attack and turn modules
+// (ExecuteSkullwalltulaAttackMove, QuerySkullwalltulaFrontWallCheck) work on a body made at Link's feet, off its wall
+// or thread; built by the guess rule, each logs kWallGuess once per form. Camera radius: Enemy_<X>_Dictionary
+// (Skullwalltula 1.3, Skulltula 2.2).
 // Every kind is held in the fight brain verb LandBattle (860217336, kDrivenBrainVerb), whose AI names the node our
 // moves are asked with. Every ask node passes a TargetPos (the node's input of that name, same files): the moves get
 // a place ahead of the form (`places`), where the enemy's AI puts its foe.
@@ -261,7 +268,14 @@ inline constexpr std::string_view kWaterGuess =
     "form water guess: a water kind made on land moves by its own Walk / Swim (N6); confirmed by 'form loco:' with "
     "body speed above 0, overturned by 'form loco: STALLED' or speed 0 (then it is made only in water)";
 
-inline constexpr std::array<Kind, 38> kKinds{{
+// design-form-kinds-families-0143 phase 6 (N5, not read): a wall / thread body made on the ground (at Link's feet) still
+// turns and bites. Confirmed by "form move: slot B verb 112 asked and taken" and the bite seen; overturned by the ask
+// refused or the body falling or stalling (then: not kinds, said here, design phase 6's fallback).
+inline constexpr std::string_view kWallGuess =
+    "form wall guess: a wall / thread body made on the ground turns and bites (N5); confirmed by 'form move: slot B "
+    "verb 112 asked and taken' with a bite seen, overturned by it refused or the body falling (then not kinds)";
+
+inline constexpr std::array<Kind, 40> kKinds{{
     // design-form-move P1 (3) R1: run 0 (its AS has no Run clip, design-form-kinds-a R1).
     {.enemy = "Enemy_Stalchild", .actor = "CoopForm_Stalchild", .age = Age::child, .walk = 1, .run = 0,
      .attack = {.verb = 112}, .sink = 96, .rise = 95,
@@ -491,6 +505,18 @@ inline constexpr std::array<Kind, 38> kKinds{{
      .attack = {.verb = 112},
      .places = true, .reach_m = 2.0f, .camera_radius_m = 1.9f, .appear = 0,
      .attack_frames = 90, .a_frames = 0, .r_frames = 0, .guess = kWaterGuess},
+    // design-form-kinds-families-0143 phase 6: the wall and thread kinds (appendix F; N5 guessed, kWallGuess). Turrets:
+    // the stick their root's Turn 22, Y / B BasicAttack, L LockOnWait 65 (asked).
+    {.enemy = "Enemy_Skullwalltula", .actor = "CoopForm_Skullwalltula", .age = Age::any, .walk = 22, .run = 0,
+     .attack = {.verb = 112},
+     .poses = {{{.ask = {.verb = 65}}}},
+     .places = true, .reach_m = 2.0f, .camera_radius_m = 1.3f, .appear = 0,
+     .attack_frames = 90, .a_frames = 0, .r_frames = 0, .guess = kWallGuess},
+    {.enemy = "Enemy_Skulltula", .actor = "CoopForm_Skulltula", .age = Age::any, .walk = 22, .run = 0,
+     .attack = {.verb = 112},
+     .poses = {{{.ask = {.verb = 65}}}},
+     .places = true, .reach_m = 2.0f, .camera_radius_m = 2.2f, .appear = 0,
+     .attack_frames = 90, .a_frames = 0, .r_frames = 0, .guess = kWallGuess},
 }};
 
 // The row of form actor `actor` (none: not a kind).
