@@ -70,6 +70,8 @@ namespace coop::protocol {
 // guest's ack of a host save load on channel 1 (docs/protocol.md, "Saves"). A 26 game or server refuses type 136 and
 // would read the load number as flags, so mixed versions are refused at HELLO. Rides 27 too: Heroes vs Villains setup
 // (design-hv-setup-menu-0144 P1), HV_READY 586, HV_PREFLIGHT 587, HV_SETUP 589; and EVENT_RING 660 (build-sync-net-lanes-0144 P1).
+// Also rides 27: design-enemy-status-looks P1, OBJECT_SAMPLE component 34 and PLAYER_SAMPLE component 13 (StatusLook,
+// a body's bad condition): a 26 server re-encodes what it relays and keeps no 34 in an object's last state.
 inline constexpr std::uint16_t kProtocolVersion = 27;
 // A public game (anyone joins without typing a password) lists itself on the relay's room list with this bit
 // on top of kProtocolVersion; the relay repeats the version as given. A listing without it is a private game
@@ -283,6 +285,30 @@ enum class MessageType : std::uint16_t {
   event_ring = 660,  // 660 to 664: lane rings (docs/protocol.md, "Lanes", protocol 27; 661 to 664 kept)
 };
 
+// design-enemy-status-looks P1/P2 (protocol 27): a body's bad condition as its owner's game has it now (frozen,
+// burning, shocked ...: the game's own Condition component, lichii/hook/coop_status.h), so every other game puts its
+// copy of that body into the same condition and the game draws its own ice / fire / sparks there. OBJECT_SAMPLE
+// component 34 and PLAYER_SAMPLE component 13, the same 4 bytes: u8 kind (status_kind below: OUR numbers, mapped from
+// the game's BadConditionType in one table), u8 flags (0; a reader ignores it), u16 left_ms (what the owner's game has
+// left, at most kMaxStatusLeftMs, or kStatusNoTimer: held until told). Sent only while kind is not none: the sample
+// after the end has no component. A reader treats a kind it does not know as none (no status).
+namespace status_kind {
+inline constexpr std::uint8_t none = 0;
+inline constexpr std::uint8_t frozen = 1;
+inline constexpr std::uint8_t burning = 2;
+inline constexpr std::uint8_t shocked = 3;  // ElectricShock
+inline constexpr std::uint8_t light_shock = 4;
+inline constexpr std::uint8_t sleep_paralysis = 5;
+inline constexpr std::uint8_t last = sleep_paralysis;
+}  // namespace status_kind
+inline constexpr std::uint16_t kMaxStatusLeftMs = 60'000;
+inline constexpr std::uint16_t kStatusNoTimer = 0xffff;
+struct StatusLook {
+  std::uint8_t kind = status_kind::none;
+  std::uint16_t left_ms = 0;
+  bool operator==(const StatusLook&) const = default;
+};
+
 // PLAYER_SAMPLE component ids.
 enum class SampleComponent : std::uint16_t {
   time = 1,
@@ -297,6 +323,7 @@ enum class SampleComponent : std::uint16_t {
   as_move = 10,  // row 380: AsVars::move, u8 count + f32 each + u32 bits (older builds skip it as unknown)
   shield_state = 11,  // fix-twinrova-0140: u32, the Link's Mirror Shield state (older builds skip it as unknown)
   guard_state = 12,  // build-pvp-shield-block-p1: u8, the Link's guard (kGuardState* bits; older builds skip it as unknown)
+  status = 13,  // design-enemy-status-looks P1 (protocol 27): StatusLook, the sender's shown body's bad condition
 };
 
 // PLAYER_EQUIP component ids. 1 to 8 are the game's equipped actor names
@@ -839,6 +866,9 @@ struct PlayerSample {
   // (bit 0 the game's guard bit, EquipmentUser +0x13a0 bit 5; bit 1 the Z-target stance). Other bits: never written, dropped on read.
   // Nothing: an older sender or a failed read.
   std::optional<std::uint8_t> guard_state;
+  // design-enemy-status-looks P2 (component 13, protocol 27): the sender's shown body's bad condition (its Link, or
+  // its form's actor), StatusLook. Nothing: none on (or an older sender).
+  std::optional<StatusLook> status;
   bool operator==(const PlayerSample&) const = default;
 };
 
@@ -1234,6 +1264,8 @@ enum class ObjectComponent : std::uint16_t {
   // design-boss-part-targets S4 (0.14.1): a group root's orders to each of its parts, in the root's samples
   // (BossPartOrders below). The first id over 31: read_object_state's seen mask is 64 bits wide.
   part_orders = 32,
+  // 33 is kept for ocarina-songs-p1. design-enemy-status-looks P1 (protocol 27): its bad condition (StatusLook below).
+  status = 34,
 };
 
 struct ObjectLife {
@@ -1558,6 +1590,7 @@ struct ObjectState {
   std::optional<BossShooterCalls> shooter;          // rows 222, 286: its Shooter's calls (component 30)
   std::optional<ObjectLook> look;                   // row 344: its model's stun look (component 31)
   std::optional<BossPartOrders> part_orders;        // design-boss-part-targets S4: a root's orders per part (32)
+  std::optional<StatusLook> status;                 // design-enemy-status-looks P1: its bad condition (34)
   bool operator==(const ObjectState&) const = default;
 };
 // The server's keep rule for components 25-28: each of s's keyed lists merged onto kept's (MergeKeyed); a list s

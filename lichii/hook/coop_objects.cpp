@@ -1033,6 +1033,18 @@ public:
         stun_wants_.clear();
         hurt_wants_.clear();
         stun_end_ = true;
+        status_wants_.clear();  // design-enemy-status-looks P1: every condition we started ends with them
+    }
+    // design-enemy-status-looks P1: each copy's owner's condition (CoopStatus::StatusLooks), started and ended at the
+    // start of each game frame on the calc thread beside the stun looks.
+    void WantStatuses(std::vector<CoopStatus::StatusLooks::Want> wants) {
+        std::lock_guard lock(mutex_);
+        status_wants_ = std::move(wants);
+    }
+    // The copies wearing a condition we started, as of the last game frame (present thread: the tick and pose rules).
+    std::vector<std::pair<u64, CoopStatus::Kind>> StatusWorn() {
+        std::lock_guard lock(mutex_);
+        return status_worn_;
     }
 
     // The basement's turning floor (coop_pivot.h): turned to `t` from the next game frame on, one write a frame
@@ -1309,6 +1321,21 @@ public:
                 if (std::exchange(stun_end_, false)) {
                     stun_looks_.EndAll(guest, alive);
                     hurt_looks_.EndAll(guest, alive);  // row 349
+                    status_looks_.EndAll(guest, alive);  // design-enemy-status-looks P1
+                }
+                // design-enemy-status-looks P1: the owners' conditions on our copies (the game's own start / heal).
+                for (const auto& line : status_looks_.Show(guest, status_wants_, alive, SteadyMs())) {
+                    LOG_INFO(Core, "coop: objects: {}", line);
+                }
+                status_worn_ = status_looks_.Worn();
+                // design-enemy-status-looks P3: a form's status hit on us starts the game's own condition on our
+                // shown body (our form's actor while formed, else our Link).
+                if (CoopStatus::TheSelfStarts().Pending() != 0) {
+                    const u64 form = CoopEnemyFormsGame::OurFormActor();
+                    const u64 body = form != 0 ? form : OurLinkActor().value_or(0);
+                    for (const auto& line : CoopStatus::TheSelfStarts().Run(guest, body)) {
+                        LOG_INFO(Core, "coop: objects: {}", line);
+                    }
                 }
                 stun_looks_.Show(guest, stun_wants_, alive);
                 hurt_looks_.Show(guest, hurt_wants_, alive);  // row 349: the owner's hit flash
@@ -2091,6 +2118,9 @@ private:
     std::vector<Pose> poses_;
     std::vector<CoopColors::StunLooks::Want> stun_wants_;  // row 344: the latest (WantStuns)
     CoopColors::StunLooks stun_looks_;                     // row 344: the looks we wrote (calc thread)
+    std::vector<CoopStatus::StatusLooks::Want> status_wants_;  // design-enemy-status-looks P1: the latest
+    CoopStatus::StatusLooks status_looks_;                 // design-enemy-status-looks P1: what we started (calc thread)
+    std::vector<std::pair<u64, CoopStatus::Kind>> status_worn_;  // design-enemy-status-looks P1: its Worn (mutex_)
     bool stun_end_ = false;                                // row 344: EndStuns asked
     std::vector<CoopColors::HurtLooks::Want> hurt_wants_;  // row 349: the latest (WantStuns)
     CoopColors::HurtLooks hurt_looks_;                     // row 349: the hurt looks we wrote (calc thread)
@@ -3596,6 +3626,9 @@ public:
             bosses.SetPartsDying(sync_.BossesWithPartsDying());  // fix-discord-u16-b1 (before Publish's step)
             bosses.Publish(list);
             for (const auto& [address, state] : sync_.BossVerbsIn()) {
+                // design-enemy-status-looks P1 (C4a): a boss copy we froze plays none of its owner's verbs while the
+                // game's own freeze holds it; the latest (kept by the sync) goes on the frame after the thaw.
+                if (StatusFrozen(address)) continue;
                 bosses.Receive(address, state, sync_.BossVariantsIn(address));  // (row 222 part 2: its variations)
             }
             for (const std::string& note : bosses.TakeNotes()) {
@@ -3662,9 +3695,11 @@ public:
                 }
                 orders.Publish(members);
                 for (const auto& [address, state] : sync_.BossOrdersIn()) {
+                    if (StatusFrozen(address)) continue;  // design-enemy-status-looks P1 (C4a): after the thaw
                     orders.Receive(address, state);
                 }
                 for (const auto& [root, state] : sync_.BossPartOrdersIn()) {
+                    if (StatusFrozen(root)) continue;  // design-enemy-status-looks P1 (C4a)
                     orders.ReceiveRoot(root, state);  // S4: the root owner's orders to its parts
                 }
                 for (const std::string& note : orders.TakeNotes()) {
@@ -6342,6 +6377,12 @@ private:
                         for (const auto& line : status_probe_.Note(g, a, f)) {
                             LOG_INFO(Core, "coop: objects: {}", line);
                         }
+                        // design-enemy-status-looks P2: our shown body's condition for our samples (component 13):
+                        // our form's actor while we are formed (P3: a formed player's status is its form's), else Link.
+                        {
+                            const u64 shown_form = CoopEnemyFormsGame::OurFormActor();
+                            CoopStatus::TheOurStatus().Set(CoopStatus::ReadStatus(g, shown_form != 0 ? shown_form : a));
+                        }
                         // Our form's actor is noted here only (the shared block below skips it), under its game
                         // name (the walk's own name for that address), so the probe sees one name per address.
                         if (const u64 form = CoopEnemyFormsGame::OurFormActor(); form != 0) {
@@ -6537,6 +6578,8 @@ private:
                         }
                         s.look = look;
                     }
+                    // design-enemy-status-looks P1: its bad condition (frozen ...), sent while one is on (component 34).
+                    s.status = CoopStatus::ReadStatus(g, a);
                 }
                 // Its life, read between two reads of its hit id (NewHits).
                 const auto life_value = LifeValue(r, a);
@@ -9046,6 +9089,27 @@ private:
             }
             TheMover().WantStuns(std::move(wants), std::move(hurts));  // on the calc thread (the dirty bits)
         }
+        // design-enemy-status-looks P1: each copy's owner's condition (shown as late as its pose), and the copies that
+        // wear one we started back to the sync (its drops with no hit of ours are the condition's ticks, not hits).
+        std::vector<u64> status_frozen;
+        {
+            std::vector<Sync::StatusWant> statuses;
+            sync_.Statuses(now_us, statuses);
+            std::vector<CoopStatus::StatusLooks::Want> wants;
+            wants.reserve(statuses.size());
+            for (Sync::StatusWant& s : statuses) {
+                wants.push_back({s.address, static_cast<CoopStatus::StatusLooks::From>(s.from), s.status,
+                                 std::move(s.name)});
+            }
+            TheMover().WantStatuses(std::move(wants));
+            std::vector<u64> worn;
+            for (const auto& [actor, kind] : TheMover().StatusWorn()) {
+                worn.push_back(actor);
+                if (kind == CoopStatus::Kind::frozen) status_frozen.push_back(actor);
+            }
+            sync_.SetStatusWorn(worn);
+            status_frozen_ = status_frozen;  // C4a: the boss verbs / orders held next frame
+        }
         std::vector<PlayWish> plays;
         sync_.Plays(now_us, plays);
         if (door_seen_on_) {
@@ -9140,6 +9204,12 @@ private:
             };
             std::erase_if(wish, [&](const Mover::Pose& p) { return leaves_place(p.actor); });
             std::erase_if(plays, [&](const PlayWish& p) { return runs_own(p.address); });
+            // design-enemy-status-looks P1 (U2): a copy we froze holds its pose by the game's own freeze; its owner's
+            // command is not played on it again meanwhile (the next play after the end is the owner's latest). Its
+            // boss verbs and orders wait the same way (C4a, StatusFrozen above).
+            std::erase_if(plays, [&](const PlayWish& p) {
+                return std::find(status_frozen.begin(), status_frozen.end(), p.address) != status_frozen.end();
+            });
             if (own.empty() == boss_own_said_) {
                 boss_own_said_ = !own.empty();
                 LOG_INFO(Core, "coop: objects: {}", boss_own_said_
@@ -9595,6 +9665,11 @@ private:
     std::size_t drift_count_ = 0;
     u64 drift_at_ = 0;
     bool boss_own_said_ = false;  // row 130: the last 'boss copies run their own' line logged
+    // design-enemy-status-looks P1 (C4a): the copies frozen by a condition we started, as of the last frame.
+    std::vector<u64> status_frozen_;
+    bool StatusFrozen(u64 address) const {
+        return std::find(status_frozen_.begin(), status_frozen_.end(), address) != status_frozen_.end();
+    }
     CoopRejoinEase::RejoinEase rejoin_;  // row 347: boss copies eased back to their owner's place
     std::string rejoin_scene_;            // enemy-sync phase 2: rejoin_ forgets everything on a scene change
     CoopEvery::Every scan_{CoopEvery::kTwoFramesUs};
