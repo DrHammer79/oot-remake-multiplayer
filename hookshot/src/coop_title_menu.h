@@ -125,6 +125,9 @@ struct Options {
                                    // Longshot 4 it is off whatever the line says (Read's longshot4; local-coop.ps1
                                    // Get-KitLocalSetupPlan -V4 starts no split screen there)
     bool approve_joins = false;    // approve_joins (the host's: each new player waits for /allow or /deny); read only
+    // public_approve_joins = off (the host's, for a public game: Approve joins there; no line: on, as its password is
+    // public and the room is on the open list, so a stranger waits for the host's answer: HostServiceConfig)
+    bool public_approve_joins = true;
     bool gold_own = false;         // gold_skulltulas = own (the host's: Gold Skulltulas not shared; no line: shared)
     bool race = false;             // race = on (the host's race mode, coop_race_mode.h; no line: off)
     bool floor_switches = true;    // floor_switches = off (the host's: coop_switch_stand_mode.h; no line: on)

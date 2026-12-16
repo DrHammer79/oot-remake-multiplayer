@@ -101,8 +101,14 @@ either side of it (your own controls' buttons or keys), and on the title's Join 
   bit); a listing without the mark is treated as private, so an older host's wrong-password count is never touched.
 - **You stay in charge.** Kick, ban and mute (voice and chat) are in the Lobby tab. A ban follows the player's key,
   not their name, and is **kept**: `coop-bans.txt` beside `coop.ini` lists the banned keys, and they stay out of every
-  game you host (delete a line to let one back in). **Ask me before letting players in** (`approve_joins = on`) and the
-  most players (Players) work as in a private game. The server limits each player's message rate.
+  game you host (delete a line to let one back in). The most players (Players) work as in a private game. The server
+  limits each player's message rate.
+- **Each new player waits for your answer.** A public game asks you about every new player (**Approve joins**, on by
+  default for public games: Host a game, the title's Host page, or `public_approve_joins = off` in `coop-options.ini` to
+  let them in at once; Host.bat passes `--open-joins` then). Its password is public, so without this a stranger would be
+  in with no step of yours. The banner and the Lobby tab's **Let in** page show who asks; `/allow` and `/deny` answer. A
+  player you let in once, a rejoin after a dropped connection and your own game are never asked about. The official
+  public game (`--dedicated`, no host to answer) lets players in at once.
 - **Guests cannot touch your files.** No player writes a file on your PC or runs a command there, and every message is
   size- and bounds-checked before it is read (`tests/protocol/codec_test.cpp`, `tests/protocol/fuzz_test.cpp`). What
   players *can* change is the shared progress co-op shares (flags, items, opened chests), as in any co-op game, and that

@@ -384,6 +384,7 @@ int main(int argc, char** argv) {
     config.relay_room = line->relay_room;
     config.relay_list = line->relay_list;
     config.public_game = line->public_game;
+    config.public_open_joins = line->open_joins;
     if (!line->official_key_file.empty()) {
       std::string why;
       config.official_key = read_official_key(line->official_key_file, why);
