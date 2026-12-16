@@ -28,13 +28,16 @@
 #include "coop_local_game.h"
 #include "coop_lobby_game.h"
 #include "coop_race_mode.h"
+#include "coop_rogue_arena.h"   // field arena F1: the arena rows, the field start refusal, dusk
 #include "coop_rogue_director.h"
 #include "coop_rogue_kit.h"
 #include "coop_rogue_records.h"
 #include "coop_mod_data.h"
 #include "coop_rogue_run.h"
+#include "coop_rogue_spawn.h"   // field arena F0: ParseHour, CentreLine
 #include "coop_save.h"
 #include "coop_teleport_game.h"
+#include "coop_time.h"          // field arena F0: /trial time (the game's own setter)
 #include "coop_testinput.h"
 #include "coop_title.h"
 
@@ -224,6 +227,37 @@ void Back(State& s) {
     Log("back: to the title");
 }
 
+// ---- design-rogue-field-arena F0 (measure only, coord reports/design-rogue-field-arena.md 2 F4, F5, F7) ----
+
+// /trial here: where our Link stands, as the field arena's centre candidate (F4), and one pull-back place move onto a
+// floor point he stood on (F7: the rogue walk logs 'rogue: edge pull-back <player> ok|failed').
+void HereCmd() {
+    CoopHook::MapView v;
+    if (!InGame(v)) return Say("load a game first");
+    const CoopRogueSpawn::Point at{v.self[0], v.self[1], v.self[2]};
+    LOG_INFO(Core, "coop: {}", CoopRogueSpawn::CentreLine(v.scene, at));
+    char text[64];
+    std::snprintf(text, sizeof text, "%.1f %.1f %.1f", at[0], at[1], at[2]);
+    Say(std::string("centre noted: ") + v.scene + " " + text +
+        (CoopRogueSpawn::IsFieldScene(v.scene) ? "" : " (not a Hyrule Field scene)"));
+    if (CoopObjects::AskRoguePullBack()) {
+        Log("edge pull-back: one place move asked for the next rogue walk");
+    } else {
+        Log("edge pull-back - failed (LICHII_COOP_ROGUE_DEV=1 is needed too: the learned points)");
+    }
+}
+
+// /trial time <h>: our clock to h:00 by the game's own setter (CoopTime::RequestSet, as a Sun's Song; F5). On a run
+// file only (the set may open the clock gate, which writes save flags) and solo (in a session it is a group jump).
+void TimeCmd(const std::string& arg) {
+    const auto h = CoopRogueSpawn::ParseHour(arg);
+    if (!h) return Say("/trial time <hour 0-23>");
+    if (!CoopSave::TrialOn()) return Say("the clock is set on a run file only: /trial kit first");
+    if (CoopSave::SessionLive()) return Say("solo only in this version (no Host/Join).");
+    if (!CoopTime::RequestSet(*h * 3600u)) return Say("the clock cannot be set now");
+    Say("clock to " + std::to_string(*h) + ":00 asked");
+}
+
 // ---- the frame steps (under g_mutex) ----
 
 void KitSaving(State& s, std::uint64_t now) {
@@ -301,9 +335,12 @@ void KitIn(State& s) {
         return;
     }
     // (the run's trip: on to the arena, the game's own map change)
-    const std::string scene(CoopRogue::ArenaName(g_run.Now(NowMs()).arena));
-    if (const std::string why = CoopTestInput::WarpProblem(scene, ""); !why.empty()) return Abort(s, why);
-    if (!CoopTeleport::MapChange(scene, "")) return Abort(s, "the map change to the arena cannot be asked");
+    // (design-rogue-field-arena F1: the row's scene by the run file's age and its start point; a sealed room: its own)
+    const CoopRogueArena::Row& row = CoopRogueArena::RowOf(g_run.Now(NowMs()).arena);
+    const std::string scene(CoopRogueArena::SceneOf(row, s.age == CoopRogue::Age::adult));
+    const std::string start(row.start);
+    if (const std::string why = CoopTestInput::WarpProblem(scene, start); !why.empty()) return Abort(s, why);
+    if (!CoopTeleport::MapChange(scene, start)) return Abort(s, "the map change to the arena cannot be asked");
     const std::string own = s.own_dir;
     s = State{};
     s.run = true;
@@ -407,6 +444,43 @@ std::uint64_t NewSeed() {
     return (static_cast<std::uint64_t>(rd()) << 32) | rd();
 }
 
+// design-rogue-field-arena F1: whether the story slot's progress.sav has reached Hyrule Field (the clock gate's two
+// flags, CoopRogueArena::FieldReached), read again only when the file was written since. A slot not read: reached
+// (the trip's own checks still hold; the field's clock may then stay pinned, logged once).
+bool FieldReachedOf(const std::string& slot_dir) {
+    static std::string dir;
+    static std::optional<fs::file_time_type> when;
+    static bool reached = true;
+    std::error_code ec;
+    const auto t = fs::last_write_time(fs::path(slot_dir) / "progress.sav", ec);
+    const std::optional<fs::file_time_type> now = ec ? std::nullopt : std::optional<fs::file_time_type>(t);
+    if (dir == slot_dir && when == now) return reached;
+    dir = slot_dir;
+    when = now;
+    reached = true;
+    const auto slot = save::read_slot(slot_dir);
+    if (!slot || slot->files.empty()) {
+        Log("field arena: the story slot's progress.sav could not be read: taken as reached");
+        return reached;
+    }
+    const auto& p = slot->files.front().bytes;
+    const auto value = [&](std::uint32_t hash) -> std::optional<std::uint32_t> {
+        auto at = save::save_value_at(p, hash);
+        if (!at) at = save::save_value_at(p, hash, save::kSaveTypeBool);
+        if (!at || at->offset + 4 > p.size()) return std::nullopt;
+        std::uint32_t v = 0;
+        for (std::size_t i = 0; i < 4; ++i) v |= static_cast<std::uint32_t>(p[at->offset + i]) << (8 * i);
+        return v;
+    };
+    const auto arrive = value(CoopRogueArena::kArriveEntranceHash);
+    const auto adult_first = value(CoopRogueArena::kEnteredFirstAdultHash);
+    reached = CoopRogueArena::FieldReached(arrive, adult_first);
+    Log(std::string("field arena: story slot ") + (reached ? "has" : "has NOT") + " reached Hyrule Field (arrive " +
+        (arrive ? std::to_string(*arrive) : std::string("-")) + ", first adult " +
+        (adult_first ? std::to_string(*adult_first) : std::string("-")) + ")");
+    return reached;
+}
+
 // design 4.4's refusals, as the game is now (P1b: the menu's Start row says the first one).
 CoopRogue::StartAsk Ask(const State& s) {
     CoopRogue::StartAsk a;
@@ -423,6 +497,9 @@ CoopRogue::StartAsk Ask(const State& s) {
     a.file = !CoopSave::PlayedSlotDir().empty();
     CoopHook::MapView v;
     a.event_fight = InGame(v) && (v.event || CoopBoss::Fighting());
+    // design-rogue-field-arena F1: the field arena needs a story file that reached Hyrule Field (its clock gate)
+    a.field_arena = CoopRogueArena::RowOf(g_arena).Circle();
+    if (a.field_arena && a.file) a.field_reached = FieldReachedOf(CoopSave::PlayedSlotDir());
     // P1d: a player whose game sent no trial_me (an older game: it cannot take part)
     if (a.session) {
         const std::uint8_t me = CoopModData::MyNumber();
@@ -537,6 +614,25 @@ CoopRogue::Party PartyNow() {
         if (m->phase == CoopRogue::Phase::in_arena) ++p.in_arena;
     }
     return p;
+}
+
+// design-rogue-field-arena F2 (shares): the roster is every player whose trial_me says in_arena (we: our trip reached
+// the arena), by player number; our rank in it. Each game reads the same MOD_DATA, so every game finds the same split
+// (a game one value late makes one entry late, never a foreign one). Downed players are not left out: each wave's start
+// brings the spectating ones back up beside one standing (SignalWaveStart), so at a wave's start nobody is down.
+// Solo: {0, 1}. The director takes it when it plans a wave, and uses it only in a circle arena.
+CoopRogueArena::Share ShareNow() {
+    if (!CoopSave::SessionLive()) return {};
+    const std::uint8_t me = CoopModData::MyNumber();
+    std::vector<std::uint8_t> roster;
+    if (g_in_arena) roster.push_back(me);
+    for (const auto& [n, name] : CoopModData::Players()) {
+        if (n == me) continue;
+        const auto b = CoopModData::Get(n, CoopModData::kCoopModId, "trial_me");
+        const auto m = b ? CoopRogue::UnpackMe(*b) : std::nullopt;
+        if (m && m->phase == CoopRogue::Phase::in_arena) roster.push_back(n);
+    }
+    return CoopRogueArena::ShareOf(roster, me);
 }
 
 // The owner's trial_run (design 4.2), in a session only: on a state or wave change, else every 1 s in waves; the
@@ -813,6 +909,13 @@ void RunFrame(State& s, std::uint64_t now) {
         Log(std::string("run: ") + CoopRogue::StateName(r.state) + " (wave " + std::to_string(r.wave) + ", " +
             std::to_string(r.elapsed_ms) + " ms)");
         if (r.state == RS::countdown) CoopHook::LocalNotice("Trial of Courage: get ready!");
+        // design-rogue-field-arena F1 (4.4 "Time"): the owner (host, or solo) sets dusk once at the countdown in a
+        // circle arena; guests follow by the shipped time sync. The clock is the run file's: Back loads the story's.
+        if (r.state == RS::countdown && g_run.Owner() && CoopRogueArena::RowOf(r.arena).Circle()) {
+            const bool asked = CoopTime::RequestSet(CoopRogueArena::kDuskHour * 3600u);
+            Log(std::string("field arena: dusk ") + std::to_string(CoopRogueArena::kDuskHour) + ":00 " +
+                (asked ? "asked" : "could not be asked (the clock stays as the file's)"));
+        }
         if (r.state == RS::leaving) CoopHook::LocalNotice("Trial of Courage: the run ends: back to your story file.");
         if (r.state == RS::result) Result(r);
         g_said_state = r.state;
@@ -856,6 +959,7 @@ void PublishRun(std::uint64_t now) {
         v.wave = r.wave;
         v.arena = r.arena;
         v.players = static_cast<std::uint8_t>(r.party_size == 0 ? 1 : r.party_size);
+        v.share = ShareNow();
     }
     if (v == said) return;
     if (said.waves && !v.waves) CoopRogueDirector::DropKills();   // (a kill after the waves' end counts nothing)
@@ -905,7 +1009,10 @@ bool DevOn() {
     static const bool on = [] {
         const char* v = std::getenv("LICHII_COOP_TRIAL_DEV");
         const bool yes = v != nullptr && std::string_view(v) == "1";
-        if (yes) LOG_INFO(Core, "coop: rogue: LICHII_COOP_TRIAL_DEV=1: /trial kit, /trial arena, /trial back");
+        if (yes) {
+            LOG_INFO(Core, "coop: rogue: LICHII_COOP_TRIAL_DEV=1: /trial kit, /trial arena, /trial back, /trial here, "
+                           "/trial time");
+        }
         return yes;
     }();
     return on;
@@ -938,6 +1045,10 @@ bool OnChat(const std::string& text) {
         }
     } else if (g_state.step != Step::idle && !(leave_cmd && g_state.step == Step::kit_loading)) {
         Say("busy with the last command");
+    } else if (cmd == "here") {
+        HereCmd();
+    } else if (cmd == "time") {
+        TimeCmd(arg);
     } else if (cmd == "start") {
         StartRun(g_state);
     } else if (cmd == "again") {
@@ -953,7 +1064,8 @@ bool OnChat(const std::string& text) {
     } else if (cmd == "back") {
         Back(g_state);
     } else {
-        Say("/trial start | /trial end | /trial again | /trial xp <n> | /trial kit | /trial arena [scene] | /trial back");
+        Say("/trial start | /trial end | /trial again | /trial xp <n> | /trial kit | /trial arena [scene] | /trial back | "
+            "/trial here | /trial time <h>");
     }
     g_busy.store(g_state.step != Step::idle || !g_run.Idle(), std::memory_order_relaxed);
     return true;
