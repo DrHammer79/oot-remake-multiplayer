@@ -198,6 +198,68 @@ TEST_CASE("enemy sound: not replayed over the copy's own start, nor when stale, 
     CHECK(CountsNow().no_copy == 2);
 }
 
+// review-0144-af: the owner's stop of a looped asset is not sent; without a kill a looped replay played on forever and
+// its handle was reused for a newer one (no way left to stop it).
+namespace {
+// Runs one heard name to its emit on our copy; returns the emit call.
+CoopPuppet::Call Replay(FakeGuest& g, const std::string& name, std::uint64_t now_ms) {
+    Heard(proto::EnemySound{2, kTheirs, name}, now_ms);
+    auto c = ToSearch(g, now_ms);
+    REQUIRE(c);
+    REQUIRE(c->function == kMain + CoopLinkSound::addr::kSearchAsset);
+    g.Put<std::uint64_t>(kBlock + kAssetAt, 0xa55e7);
+    c = Next(g, true, 1, now_ms, kMain);
+    REQUIRE(c);
+    return *c;
+}
+}  // namespace
+
+TEST_CASE("enemy sound: a replay is stopped after kLongestMs, on a restart of its name, and before its handle is reused") {
+    Clean clean;
+    FakeGuest g = CopyHere();
+    SetCopies({{kTheirs, kCopyActor, kCopyUser}});
+    auto c = Replay(g, "Enemy_Keese_FlyLoop", 1000);
+    CHECK(c.function == kMain + CoopLinkSound::addr::kEmit);
+    CHECK(c.x[2] == kBlock + kHandlesAt);
+    CHECK_FALSE(Next(g, true, 0, 1000, kMain));
+    CHECK_FALSE(Next(g, false, 0, 1000 + kLongestMs - 1, kMain));  // still young: nothing heard, no call
+    auto k = Next(g, false, 0, 1000 + kLongestMs, kMain);           // the game's handle kill on it
+    REQUIRE(k);
+    CHECK(k->function == kMain + CoopPuppetSound::addr::kKill);
+    CHECK(k->x[0] == kBlock + kHandlesAt);
+    CHECK_FALSE(Next(g, true, 0, 1000 + kLongestMs, kMain));  // stopped once, then nothing
+    CHECK(CountsNow().stopped == 1);
+    CHECK_FALSE(Next(g, false, 0, 1000 + 3 * kLongestMs, kMain));
+
+    // The same name again on that copy (past kSameMs): the old one is stopped first, then it starts on that handle.
+    c = Replay(g, "Enemy_Keese_FlyLoop", 10000);
+    CHECK(c.x[2] == kBlock + kHandlesAt);
+    CHECK_FALSE(Next(g, true, 0, 10000, kMain));
+    const auto restart = Replay(g, "Enemy_Keese_FlyLoop", 10000 + kSameMs + 1);
+    CHECK(restart.function == kMain + CoopPuppetSound::addr::kKill);
+    CHECK(restart.x[0] == kBlock + kHandlesAt);
+    c = *Next(g, true, 0, 10000 + kSameMs + 1, kMain);
+    CHECK(c.function == kMain + CoopLinkSound::addr::kEmit);
+    CHECK(c.x[2] == kBlock + kHandlesAt);
+    CHECK_FALSE(Next(g, true, 0, 10000 + kSameMs + 1, kMain));
+
+    // Every handle taken: the oldest is stopped before a newer name takes it.
+    std::uint64_t t = 20000;
+    Reset();
+    SetCopies({{kTheirs, kCopyActor, kCopyUser}});
+    for (std::size_t i = 0; i < kHandles; ++i, t += 10) {
+        c = Replay(g, "N" + std::to_string(i), t);
+        CHECK(c.x[2] == kBlock + kHandlesAt + 8 * i);
+        CHECK_FALSE(Next(g, true, 0, t, kMain));
+    }
+    const auto reuse = Replay(g, "Newer", t);
+    CHECK(reuse.function == kMain + CoopPuppetSound::addr::kKill);
+    CHECK(reuse.x[0] == kBlock + kHandlesAt);  // N0, the oldest
+    c = *Next(g, true, 0, t, kMain);
+    CHECK(c.function == kMain + CoopLinkSound::addr::kEmit);
+    CHECK(c.x[2] == kBlock + kHandlesAt);
+}
+
 TEST_CASE("enemy sound: a name not in the copy's user is said once") {
     Clean clean;
     FakeGuest g = CopyHere();
