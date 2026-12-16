@@ -89,7 +89,7 @@
 #include "coop_shooter_probe.h"
 #include "coop_drop_probe.h"
 #include "coop_drops.h"
-#include "coop_stance_probe.h"
+#include "coop_stance.h"
 #include "coop_discord_rpc.h"
 #include "coop_hallway.h"
 #include "coop_dbno_body.h"
@@ -234,6 +234,7 @@
 #include "coop_fairy.h"
 #include "coop_navi_state.h"
 #include "hos_coop_native_guard.h"
+#include "hos_coop_stance.h"
 #include "hos_coop_lift_prompt.h"
 #include "hos_coop_seat_links.h"
 #include "hos_coop_copy_ctx.h"   // design-copy-context-0142 (patch 0089)
@@ -773,13 +774,23 @@ void ShooterProbe() {
     }
 }
 
-// design-battle-stance-per-player-0142 P0 (coop_stance_probe.h): the game's "in battle" state and the enemies holding
-// it, counted every 30 s while a session's walk runs. Log only; Solo reads nothing.
-void StanceProbe() {
-    CoopStanceProbe::Probe& probe = CoopStanceProbe::TheProbe();
-    probe.Frame([](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); },
-                CoopRuntime::MainBase(), CoopObjects::OurLinkActor().value_or(0), SteadyMs());
-    for (const std::string& line : probe.TakeLines()) {
+// design-battle-stance-per-player-0142 P1 (coop_stance.h): our Link's battle stance answers only its own fights. While
+// a session's walk runs, the game's "in battle" state and the enemies holding it are looked at every 100 ms; the answer
+// word goes to Hookshot's guard (patch 0097, hos_coop_stance_words) and a counted guess line every 30 s. Solo: nothing.
+void StanceFrame() {
+    CoopStance::Stance& stance = CoopStance::TheStance();
+    static const bool on = Env("LICHII_COOP_STANCE") != "0";
+    static bool said = false;
+    if (!said) {
+        said = true;
+        stance.SetOn(on);
+        LOG_INFO(Core, "coop: stance: {}", on ? "our Link's battle stance answers only its own fights (patch 0097's guard "
+                                                "of main+0xbbca0; LICHII_COOP_STANCE=0 gives the game's answer always)"
+                                              : "off (LICHII_COOP_STANCE=0): the game's answer always, looks logged");
+    }
+    stance.Frame([](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); },
+                 CoopRuntime::MainBase(), CoopObjects::OurLinkActor().value_or(0), SteadyMs());
+    for (const std::string& line : stance.TakeLines()) {
         LOG_INFO(Core, "coop: {}", line);
     }
 }
@@ -3825,7 +3836,7 @@ void Frame(void* ctx, int site) {
         LogBossShooter();
         ShooterProbe();
         DropProbe();
-        StanceProbe();   // design-battle-stance-per-player-0142 P0
+        StanceFrame();   // design-battle-stance-per-player-0142 P1
         LogBossShots();
         CoopMapPage::Frame(ctx, g_api);   // the Map page's panes, found once while the game plays
         if (const auto menu = CoopMapPage::MenuState()) {  // minimap-b: the drop log's menu state (patch 0018)
@@ -6636,6 +6647,12 @@ COOP_HOOKSHOT_EXPORT const uint64_t* hos_coop_native_copies(void) {
     return CoopNativeGuard::Words();
 }
 static_assert(CoopNativeGuard::kSlots == HOS_COOP_NATIVE_GUARD_SLOTS);
+// design-battle-stance-per-player-0142 P1 (patch 0097, hos_coop_stance.h): our Link's actor while only others'
+// copies hold the game's "in battle" state, else 0, for Hookshot's guard of the stance test's read main+0xbbca0.
+COOP_HOOKSHOT_EXPORT const uint64_t* hos_coop_stance_words(void) {
+    return CoopStance::TheStance().Words();
+}
+static_assert(HOS_COOP_STANCE_WORDS == 1);
 // Row 509 (patch 0078, hos_coop_seat_links.h): the local co-op seats' Links' component tables, for Hookshot's guard of
 // the game's PlayerStatus.CurrentPos write (only our Link writes it).
 COOP_HOOKSHOT_EXPORT const uint64_t* hos_coop_seat_links(void) {
