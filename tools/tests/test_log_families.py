@@ -31,6 +31,8 @@ MODULE_FAMILIES = {
     '- Skipping "coop ai hold"': (True, MODULE + " (exefs loader, Lichii only)"),
     '- Skipping "coop counters"': (True, MODULE + " (exefs loader, Lichii only)"),
     '- Skipping "coop puppet"': (True, MODULE + " (exefs loader, Lichii only)"),
+    '- Applying "coop horse guard"': (True, MODULE + " (exefs loader, Lichii only)"),
+    '- Skipping "coop horse guard"': (True, MODULE + " (exefs loader, Lichii only)"),
 }
 HOST_FAMILIES = {
     "coop": (True, "the bridge's and the host menu's lines: server, names"),
