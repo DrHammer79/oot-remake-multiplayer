@@ -3251,6 +3251,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                     o.react_at = now_us;
                 }
             }
+            if (s.own_hit && s.hit_ours && *s.hit_ours) {
+                CoopBossAim::TheBoard().HitBy(o.address, 0, now_us);  // design-boss-target-steer-0142 P2: our Link
+            }
             if (s.own_hit && s.hit_ours && *s.hit_ours && fell == 0 && stepped.value_or(0) == 0 &&
                 o.zero_hit_at == 0) {
                 // design-enemy-sync phase 4 (step 1, N4): our game's own hit on a copy of another player's plain
@@ -4048,6 +4051,10 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 notes_.emplace_back("scream: our " + o.name + " froze our Link ('" + anim + "', " +
                                     std::to_string(hit.took) + " quarters): shared for the Links in its reach");
             }
+        }
+        if (known && owner->second.player == self && o.animation) {
+            // design-boss-target-steer-0142 P2: a stunned steered boss goes at the nearest (CoopBossAim::Mood).
+            CoopBossAim::TheBoard().Stunned(address, IsStunFor(o.name, o.animation->name));
         }
         // The owner's samples.
         if (known && owner->second.player == self &&
@@ -5606,6 +5613,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             const std::int32_t have = o->hurt_until != 0 ? o->hurt_target : *o->life;
             Lower(*o, std::max(0, have - amount), now_us, writes, damage->player_number, damage->hit_at,
                   damage->hit_record);
+            CoopBossAim::TheBoard().HitBy(o->address, damage->player_number, now_us);  // steer P2: last hitter
             o->fight_until = now_us + kFightUs;
             if (have > 0 && have - amount <= 0) {
                 CreditKill(*o, damage->player_number, self, send);  // row 342 P3: their hit killed it here
@@ -5728,6 +5736,7 @@ void Sync::ReplayStuns(std::uint8_t self, std::uint64_t now_us, std::vector<Life
         w.stun = true;
         w.hitter = from;
         w.record = record;
+        CoopBossAim::TheBoard().HitBy(o.address, from, now_us);  // design-boss-target-steer-0142 P2: last hitter
         {
             std::lock_guard lock(inbox_mutex_);
             const auto place = places_.find(from);

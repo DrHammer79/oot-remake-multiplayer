@@ -1042,12 +1042,14 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             if (!b.real) continue;
             if (const auto at = PlaceOf(guest, b.actor)) candidates.push_back({b.player, *at, true});
         }
-        const auto pick = TheAimPolicy().Choose(r.key, *boss_at, candidates);
+        const auto pick =
+            TheAimPolicy().Choose(r.key, *boss_at, candidates, CoopBossAim::TheBoard().MoodOf(r.key, now_us));
         CoopBossAim::TheBoard().Own(r.key, pick ? std::optional(pick->player) : std::nullopt);
         if (!pick) continue;
         if (pick->changed) {
-            LOG_INFO(Core, "coop: boss aim: {} goes at {} (nearest, {:.1f} m)", r.actor,
-                     pick->player == 0 ? std::string("our Link") : "P" + std::to_string(pick->player), pick->metres);
+            LOG_INFO(Core, "coop: boss aim: {} goes at {} ({}, {:.1f} m)", r.actor,
+                     pick->player == 0 ? std::string("our Link") : "P" + std::to_string(pick->player),
+                     CoopBossAim::WhyName(pick->why), pick->metres);
         }
         const std::uint64_t want = pick->player == 0 ? link : director.NativeDressedActor(pick->player);
         want_set(r, want, pick->player == 0 ? std::string("our Link") : "P" + std::to_string(pick->player) + "'s copy");

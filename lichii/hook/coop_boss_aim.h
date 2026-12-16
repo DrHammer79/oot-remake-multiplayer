@@ -38,6 +38,8 @@ inline constexpr std::uint64_t kActorPosition = 0x31c;  // 3 x f32 (coop_boss_sh
 // The most Sets per boss per second: the game's own node may write slot 0 again (N3); we put ours back at most this
 // often and say how often we had to.
 inline constexpr std::uint32_t kSetsPerSecond = 4;
+// Phase 2: the player who last hit the boss is gone at for this long (design: "last hitter for 4 s").
+inline constexpr std::uint64_t kHitterUs = 4'000'000;
 
 // Phase 1: Gohma only (her N4 row is clean, docs/boss-multiplayer.md "Boss target steer"). The server's no-turn row
 // (server/boss_turns.hpp TurnRule::steered) names the same bosses.
@@ -49,17 +51,27 @@ struct Candidate {
     coop::protocol::Vec3 at{};
     bool ok = false;  // shown as a real-Player copy (not parked, not a pack look), not downed
 };
+// Phase 2: what the owner's game knows of the boss this frame besides places (Board::MoodOf).
+struct Mood {
+    std::optional<std::uint8_t> hitter;  // who hit it within kHitterUs (0 = our Link)
+    bool stunned = false;                // its own stun animation plays (IsStunFor): the nearest, not the hitter
+};
+enum class Why : std::uint8_t { nearest, hitter, stunned };
 struct Pick {
     std::uint8_t player = 0;
     float metres = 0.0f;
     bool changed = false;  // another player than the frame before (or the first pick)
+    Why why = Why::nearest;
 };
+std::string_view WhyName(Why why);
 
 // The owner's rule, per boss: the nearest player in the area, kept until another is kHysteresisM nearer.
 class Policy {
 public:
+    // Phase 2: stunned -> the nearest; else a hitter who may be chosen (ok, in the area) -> the hitter; else the
+    // nearest with hysteresis. Ball returner (Phantom Ganon, Ganondorf): not built, both bosses' N4 rows are open.
     std::optional<Pick> Choose(std::uint64_t boss, const coop::protocol::Vec3& boss_at,
-                               std::span<const Candidate> candidates);
+                               std::span<const Candidate> candidates, const Mood& mood = {});
     void Keep(std::span<const std::uint64_t> bosses);  // bosses not listed are forgotten
     void Forget() { current_.clear(); }
 
@@ -89,6 +101,10 @@ public:
     // (the walk then sends at once).
     std::optional<coop::protocol::BossAim> Out(std::uint64_t boss, std::uint64_t now_us, bool* fresh);
     void KeepOwned(std::span<const std::uint64_t> bosses);
+    // Phase 2 (owner side, the object walk): a hit on our boss by a player (0 = our Link), and its stun now.
+    void HitBy(std::uint64_t boss, std::uint8_t player, std::uint64_t now_us);
+    void Stunned(std::uint64_t boss, bool stunned);
+    Mood MoodOf(std::uint64_t boss, std::uint64_t now_us) const;
     // Copy side: the owner's component on the sample of our copy at `copy`. Hits for `self` not taken yet are kept for
     // TakeOurs; the pick is kept for AimedAt.
     void In(std::uint64_t copy, const coop::protocol::BossAim& aim, std::uint8_t self, const coop::protocol::Vec3& from);
@@ -111,6 +127,12 @@ private:
     std::uint8_t self_ = 0;
     std::map<std::uint64_t, Owned> owned_;
     std::map<std::uint64_t, Copy> copies_;
+    struct Marks {
+        std::uint8_t hitter = 0;
+        std::uint64_t hit_at = 0;  // 0: no hit
+        bool stunned = false;
+    };
+    std::map<std::uint64_t, Marks> marks_;
     std::vector<Given> ours_;
 };
 Board& TheBoard();

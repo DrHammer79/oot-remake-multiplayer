@@ -18,11 +18,23 @@ float Distance(const proto::Vec3& a, const proto::Vec3& b) {
     return std::sqrt(dx * dx + dy * dy + dz * dz);
 }
 
-std::optional<Pick> Policy::Choose(std::uint64_t boss, const proto::Vec3& boss_at, std::span<const Candidate> candidates) {
+std::string_view WhyName(Why why) {
+    switch (why) {
+        case Why::hitter: return "last hitter";
+        case Why::stunned: return "stunned: nearest";
+        case Why::nearest: break;
+    }
+    return "nearest";
+}
+
+std::optional<Pick> Policy::Choose(std::uint64_t boss, const proto::Vec3& boss_at, std::span<const Candidate> candidates,
+                                   const Mood& mood) {
     const Candidate* nearest = nullptr;
     float nearest_m = 0.0f;
     const Candidate* kept = nullptr;
     float kept_m = 0.0f;
+    const Candidate* hitter = nullptr;
+    float hitter_m = 0.0f;
     const auto now = current_.find(boss);
     for (const Candidate& c : candidates) {
         if (!c.ok) continue;
@@ -36,17 +48,27 @@ std::optional<Pick> Policy::Choose(std::uint64_t boss, const proto::Vec3& boss_a
             kept = &c;
             kept_m = m;
         }
+        if (mood.hitter && *mood.hitter == c.player) {
+            hitter = &c;
+            hitter_m = m;
+        }
     }
     if (nearest == nullptr) {
         current_.erase(boss);
         return std::nullopt;
     }
+    const Why why = mood.stunned ? Why::stunned : Why::nearest;
+    if (!mood.stunned && hitter != nullptr) {
+        const bool changed = now == current_.end() || now->second != hitter->player;
+        current_[boss] = hitter->player;
+        return Pick{hitter->player, hitter_m, changed, Why::hitter};
+    }
     if (kept != nullptr && kept_m <= nearest_m + kHysteresisM) {
-        return Pick{kept->player, kept_m, false};
+        return Pick{kept->player, kept_m, false, why};
     }
     const bool changed = now == current_.end() || now->second != nearest->player;
     current_[boss] = nearest->player;
-    return Pick{nearest->player, nearest_m, changed};
+    return Pick{nearest->player, nearest_m, changed, why};
 }
 
 void Policy::Keep(std::span<const std::uint64_t> bosses) {
@@ -105,9 +127,36 @@ std::optional<proto::BossAim> Board::Out(std::uint64_t boss, std::uint64_t now_u
 
 void Board::KeepOwned(std::span<const std::uint64_t> bosses) {
     std::lock_guard lock(mutex_);
-    std::erase_if(owned_, [bosses](const auto& e) {
+    const auto gone = [bosses](const auto& e) {
         return std::find(bosses.begin(), bosses.end(), e.first) == bosses.end();
-    });
+    };
+    std::erase_if(owned_, gone);
+    std::erase_if(marks_, gone);
+}
+
+void Board::HitBy(std::uint64_t boss, std::uint8_t player, std::uint64_t now_us) {
+    std::lock_guard lock(mutex_);
+    Marks& m = marks_[boss];
+    m.hitter = player;
+    m.hit_at = std::max<std::uint64_t>(now_us, 1);
+}
+
+void Board::Stunned(std::uint64_t boss, bool stunned) {
+    std::lock_guard lock(mutex_);
+    if (!stunned && marks_.find(boss) == marks_.end()) return;
+    marks_[boss].stunned = stunned;
+}
+
+Mood Board::MoodOf(std::uint64_t boss, std::uint64_t now_us) const {
+    std::lock_guard lock(mutex_);
+    Mood mood;
+    const auto it = marks_.find(boss);
+    if (it == marks_.end()) return mood;
+    mood.stunned = it->second.stunned;
+    if (it->second.hit_at != 0 && now_us >= it->second.hit_at && now_us - it->second.hit_at < kHitterUs) {
+        mood.hitter = it->second.hitter;
+    }
+    return mood;
 }
 
 void Board::In(std::uint64_t copy, const proto::BossAim& aim, std::uint8_t self, const proto::Vec3& from) {
@@ -141,6 +190,7 @@ void Board::Forget() {
     owned_.clear();
     copies_.clear();
     ours_.clear();
+    marks_.clear();
 }
 
 Board& TheBoard() {
