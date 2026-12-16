@@ -2787,6 +2787,13 @@ void Menu::Decide(Act act) {
         request_ = Request{Request::Kind::kHost, {}};
         break;
     case Act::kOpenJoin:
+        // (fix-seed-builds-old-one-0144: a refused join's offer not answered yet: Join opens on it, never on the list.
+        // On the title the page had closed for the join, so the offer came while no page showed, and Join went on to
+        // the list: the player joined again, was refused again, and the old seed was built again at each start)
+        if (seed_offer_) {
+            Go(Page::kJoin, seed_offer_->state == SeedOffer::State::kDone ? Act::kSeedOk : Act::kSeedYes);
+            break;
+        }
         // (the title: Join opens on the list; from the list, Enter a code or address opens the Join page)
         if (title_ && page_ == Page::kMain && !InSession()) {
             Go(Page::kFind);
