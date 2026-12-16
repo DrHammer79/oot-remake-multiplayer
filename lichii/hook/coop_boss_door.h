@@ -35,18 +35,28 @@ inline constexpr std::uint64_t kAnswerUs = 8'000'000;      // no request of it s
 inline constexpr std::uint64_t kInsideUs = 60'000'000;     // taken: the boss made by then (the event's length)
 inline constexpr std::uint64_t kFindUs = 3'000'000;        // the door actor unread this long: not found
 
-// The boss door of a room (CoopBoss::Rooms() index) that takes a door entry in this phase, or null. Phase 1:
-// Jabu-Jabu only (its door asks the appear setting itself, no boss lock). Other rooms keep the walk-in rule.
+// The boss door of a room (CoopBoss::Rooms() index) that takes a door entry, or null. Phase 2: every event-appear
+// room (not Gohma: placed, never unmade). Jabu-Jabu's door asks the appear setting itself; the other doors ask the
+// common walk-through and the room's own asker makes the boss once Link is in. A room switched off (SetRoomsOff,
+// LICHII_COOP_BOSS_DOOR_OFF=<scene,...>) keeps the walk-in rule.
 const CoopLiveEvents::BossDoor* RowFor(std::uint8_t room);
+// Rooms switched off for the door entry, a bit per CoopBoss::Rooms() index (the design's "per room off").
+void SetRoomsOff(std::uint8_t mask);
+// The bit of a room named by its scene in a comma list ("ForestTemple,ShadowTemple"), unknown names left out.
+std::uint8_t RoomsOffOf(std::string_view list);
+// The probable parts of a room's door entry not yet seen in a game (the guess rule): "" none. Logged once per entry
+// as "coop: boss door guess: ...", naming the line that confirms or overturns it.
+std::string_view GuessOf(std::uint8_t room);
 // The event the door entry asks: the door placement's ShutterEvent, else its NomralEvent.
 std::string_view EventOf(const CoopLiveEvents::BossDoor& row);
 // The door actor's name (the placement's actor, docs/dungeons-boss.md "Boss doors"), "" none.
 std::string_view ActorName(std::uint8_t room);
-// Where our Link stands for the door entry: kStandM before the door against its forward ("through"), kSideM
-// sideways by player number (1 in the middle, 2 right, 3 left, 4 two right, ...).
+// Where our Link stands for the door entry: kStandM before the door on the side away from the room's centre (the
+// placement's forward, turned round when it points out of the room: King Dodongo's door, N3), kSideM sideways by
+// player number (1 in the middle, 2 right, 3 left, 4 two right, ...).
 Vec StandFor(const CoopLiveEvents::BossDoor& row, std::uint8_t number);
 
-enum class Outcome : std::uint8_t { taken, refused, walked_in, timed_out, no_door, not_inside, left };
+enum class Outcome : std::uint8_t { taken, refused, walked_in, timed_out, no_door, not_inside, left, locked };
 const char* OutcomeName(Outcome outcome);  // "taken", "refused", "walked in", "timed out", ...
 
 // One door entry (one per fight). Present thread.
@@ -58,6 +68,9 @@ public:
         bool here = false;                   // our Link is in the boss's area, in its room's scene
         std::optional<bool> made;            // our game has the boss (CoopBoss::MayMoveIn's `made`)
         std::optional<bool> door_found;      // the door actor is on the actor list (nothing: not read yet)
+        // The door's boss lock open in our game (IsChainLockDoorOpen.<door>: the lock removes itself as its room
+        // loads); nothing: no lock, or unread. A lock still on after kFindUs: no door entry (design N4).
+        std::optional<bool> unlocked;
         std::optional<bool> answer;          // our game's request of the door event this tick: taken / refused
     };
     struct Out {
