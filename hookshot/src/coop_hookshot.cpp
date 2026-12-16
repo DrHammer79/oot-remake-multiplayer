@@ -2590,7 +2590,7 @@ void NativeStep(void* ctx) {
         static std::optional<std::vector<std::string>> part;
         if (!part && CoopModsRuntime::Loader() != nullptr) part = CoopModsRuntime::PartFallbackLines();
         if (fed && part && !part->empty()) {
-            if (once.Step(CoopSave::TitleUp(), CoopObjects::OurLinkActor().has_value())) came = now;
+            if (once.Step(CoopSave::OnTitle(), CoopObjects::OurLinkActor().has_value())) came = now;
             if (came != 0 && now - came < CoopNativeUi::ChatFeed::kStaleMs) {
                 for (const std::string& t : *part) in.push_back({t, true, now - came, 0});
             }
