@@ -388,6 +388,29 @@ class PartsBuildTest(unittest.TestCase):
         self.assertIn("part maps: reused", said3)
         self.assertNotIn("part hud: reused", said3)
 
+    def test_hud_beside_the_make_equals_hud_after_it(self):
+        # Phase 5: the hud is made in a process of its own beside the rest; the pack is the one made in one process.
+        from unittest import mock
+        store = os.path.join(self.dir, "store")
+        with mock.patch.dict(os.environ, {"PUPPET_PACK_JOBS": "1"}):
+            after, said_after = self.make("after")
+        with mock.patch.dict(os.environ, {"PUPPET_PACK_JOBS": "4"}), \
+                mock.patch.object(build, "_start_hud_beside", wraps=build._start_hud_beside) as start:
+            beside, said = self.make("beside")
+            beside2, said2 = self.make("beside-store", "--parts-store", store)
+            beside3, said3 = self.make("beside-store-2", "--parts-store", store)
+        self.assertEqual(start.call_count, 3)
+        self.assertNotIn("its own process failed", said + said2 + said3)
+        self.assertNotIn("hud: made after the rest", said)
+        self.assertEqual(_files(beside), _files(after))
+        self.assertEqual(_files(beside2), _files(after))
+        self.assertEqual(_files(beside3), _files(after))
+        self.assertIn("coop_hud/hud.json", _files(beside))
+        self.assertIn("part hud: made", said2)      # (its lines are said by the make's process)
+        self.assertIn("part hud: reused", said3)
+        for text in (said_after, said):
+            self.assertEqual(len([l for l in text.splitlines() if l.startswith("stage hud ")]), 1, text[-2000:])
+
 
 ACTOR_PARTS = ("tunics", "look", "characters", "puppets", "native", "actors-small", "ui")
 
