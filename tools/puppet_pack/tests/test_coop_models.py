@@ -360,6 +360,12 @@ class CoopModelsTest(unittest.TestCase):
             self.skipTest("this system makes no symlinks")
         self.left_out(root, "is a link")
 
+    def test_tunic_only_said_as_later(self):
+        root = os.path.join(self.dir, "tunic")
+        self.put(root, "romfs/Model/Armor_Adult_Zora.Armor_Adult_Zora.bfres.zs", self.plain(fake_model("Armor_Adult_Zora")))
+        self.put(root, "romfs/Tex/Mt_Armor_SSKai_Alb.bntx.zs", self.plain(fake_tex()))
+        self.left_out(root, "tunics come in a later version")
+
     def test_meta(self):
         self.assertEqual(coop_models.read_meta(self.model())["id"], "SSLink")
         self.assertEqual(coop_models.read_meta(self.dir), {})
