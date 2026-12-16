@@ -3,6 +3,8 @@
 // The Link-side rows in the game (coop_rogue_effects_link_game.h).
 #include "coop_rogue_effects_link_game.h"
 
+#include "coop_rogue_combos.h"
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -59,6 +61,14 @@ std::atomic<std::uint64_t> g_fortified{0};    // enemy hits Fortitude cut
 std::atomic<std::uint64_t> g_mighty{0};       // our hits Might raised
 std::atomic<bool> g_busy{false};
 std::atomic<std::int64_t> g_mp_most{-1};      // -1: not known
+// P2 combos: iron_hide's every nth (0: none) and its count of enemy hits, the looks still to start; embrace held for
+// the Life step, a killing blow it turned (the Step does the rest), our Link's life as last read (quarters).
+std::atomic<std::uint32_t> g_iron_every{0};
+std::atomic<std::uint64_t> g_iron_hits{0};
+std::atomic<std::uint32_t> g_iron_looks{0};
+std::atomic<bool> g_embrace_ready{false};
+std::atomic<bool> g_embraced{false};
+std::atomic<std::int32_t> g_life_now{0};
 
 struct Job {
     enum class Kind : std::uint8_t { look, ward_on, ward_off };
@@ -123,6 +133,10 @@ void PublishMods(const rl::Loadout& loadout) {
     const rl::Mods m = loadout.mods();
     g_might.store(m.might_pct, std::memory_order_release);
     g_fortitude.store(m.fortitude_pct, std::memory_order_release);
+    g_iron_every.store(m.iron_every, std::memory_order_release);
+    if (!m.embrace) {
+        g_embrace_ready.store(false, std::memory_order_release);
+    }
     g_busy.store(loadout.Busy(), std::memory_order_release);
 }
 
@@ -286,10 +300,33 @@ void Disarm() {
     PublishMods(s.loadout);
 }
 
+void Disarm(std::string_view id) {
+    State& s = TheState();
+    std::lock_guard lock(s.mutex);
+    s.loadout.Disarm(id);
+    PublishMods(s.loadout);
+}
+
+bool WardUp() {
+    const std::uint64_t until = g_ward_until.load(std::memory_order_acquire);
+    return until != 0 && SteadyMs() < until;
+}
+
+std::uint64_t WardedHits() {
+    return g_warded.load(std::memory_order_acquire);
+}
+
 void Wave() {
     State& s = TheState();
     std::lock_guard lock(s.mutex);
     s.loadout.Wave();
+}
+
+void Look(std::string_view key) {
+    State& s = TheState();
+    std::lock_guard lock(s.mutex);
+    Push(s, Job{Job::Kind::look, std::string(key)});
+    g_busy.store(true, std::memory_order_release);
 }
 
 std::string Show() {
@@ -338,7 +375,20 @@ std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, const Here& here)
     if (s.link != 0 && !here.hold.loading) {
         vitals = ReadVitals(s, guest);
     }
+    if (vitals) {
+        g_life_now.store(vitals->life, std::memory_order_release);  // (P2b embrace: the Life step's life)
+    }
+    if (g_embraced.exchange(false, std::memory_order_acq_rel)) {
+        s.loadout.Embraced();
+    }
     const rl::Orders o = s.loadout.Step(here.now_ms, here.hold, vitals);
+    if (s.loadout.TakeEmbraceReady()) {
+        g_embrace_ready.store(true, std::memory_order_release);
+        LOG_INFO(Core, "coop: rogue: embrace: ready (once this wave)");
+    }
+    if (g_iron_looks.exchange(0, std::memory_order_acq_rel) != 0) {
+        Push(s, Job{Job::Kind::look, std::string(CoopRogueCombos::kIronKey)});  // (P2c iron_hide: one a frame)
+    }
     for (const std::string& line : o.lines) {
         LOG_INFO(Core, "coop: rogue: {}", line);
     }
@@ -456,7 +506,9 @@ std::int32_t OnOurLink(std::int32_t sum, std::uint64_t attacker, bool ours) {
         return 0;  // Nayru's Ward takes every hit
     }
     const std::uint32_t pct = g_fortitude.load(std::memory_order_acquire);
-    if (pct == 100 || attacker == 0) {
+    const std::uint32_t iron = g_iron_every.load(std::memory_order_acquire);
+    const bool embrace = g_embrace_ready.load(std::memory_order_acquire);
+    if ((pct == 100 && iron == 0 && !embrace) || attacker == 0) {
         return sum;  // (no attacker: not an enemy's hit)
     }
     if (CoopPvp::On()) {
@@ -466,10 +518,24 @@ std::int32_t OnOurLink(std::int32_t sum, std::uint64_t attacker, bool ours) {
             return sum;  // (PvP: another player's hit is not an enemy's)
         }
     }
-    std::int32_t carry = g_link_carry.load(std::memory_order_relaxed);
-    const std::int32_t took = rl::Taken(sum, pct, carry);
-    g_link_carry.store(carry, std::memory_order_relaxed);
-    g_fortified.fetch_add(1, std::memory_order_relaxed);
+    std::int32_t took = sum;
+    if (pct != 100) {
+        std::int32_t carry = g_link_carry.load(std::memory_order_relaxed);
+        took = rl::Taken(sum, pct, carry);
+        g_link_carry.store(carry, std::memory_order_relaxed);
+        g_fortified.fetch_add(1, std::memory_order_relaxed);
+    }
+    if (iron != 0 && CoopRogueCombos::IronDrops(g_iron_hits.fetch_add(1, std::memory_order_relaxed) + 1, iron)) {
+        g_iron_looks.fetch_add(1, std::memory_order_relaxed);
+        return 0;  // P2c iron_hide: every nth enemy hit dropped
+    }
+    if (embrace) {
+        const auto saved = CoopRogueCombos::Embrace(g_life_now.load(std::memory_order_acquire), took);
+        if (saved.saved && g_embrace_ready.exchange(false, std::memory_order_acq_rel)) {
+            g_embraced.store(true, std::memory_order_release);
+            return saved.took;  // P2b embrace: the killing blow leaves our Link at 3 hearts
+        }
+    }
     return took;
 }
 
