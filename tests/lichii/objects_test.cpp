@@ -4361,6 +4361,8 @@ TEST_CASE("objects: a pair or pack of one family is one group under its lowest i
         CHECK_FALSE(CoopObjects::SeatedTakesNoHit("Enemy_IronKnuckle_Black", ""));
         CHECK_FALSE(CoopObjects::SeatedTakesNoHit("Enemy_Redead", "Sit"));
         CHECK_FALSE(CoopObjects::SeatedTakesNoHit("Enemy_MiddleBoss_IronKnuckle_Nabooru", "Sit"));
+        // Spirit Temple's lone Silver keeps the plain N4 rule (a hit on its seated copy hands it over, as before).
+        CHECK_FALSE(CoopObjects::SeatedTakesNoHit("Enemy_IronKnuckle_Silver", "Sit"));
         // A Spirit Temple Silver alone in its room: nothing sent.
         CHECK(CoopObjects::GroupsOf(std::vector<GroupInput>{{id(3), "Enemy_IronKnuckle_Silver", {0, 0, 0}}}).empty());
     }
