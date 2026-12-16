@@ -115,7 +115,15 @@ bool InArea(const Boss& b, std::string_view boss_scene, const std::optional<Vec>
         const float dx = p.x - room->centre_x;
         const float dz = p.z - room->centre_z;
         const float r = room->radius + kAnteGrow;
-        return dx * dx + dz * dz <= r * r && p.y >= room->y_low - kAnteHigh && p.y <= room->y_high + kAnteHigh;
+        // build-boss-rooms-0144 (design-boss-door-entry-0142 phase 2): the band reaches the boss door's own height
+        // (its placement, scene data): Forest's door (59.5) is below its room's band, Shadow's (42.0) far above its
+        // pit, so a Link waiting at those doors was outside the area (CoopBossDoor::GuessOf: its guess line).
+        float low = room->y_low, high = room->y_high;
+        if (const CoopLiveEvents::BossDoor* door = CoopLiveEvents::BossDoorOf(room->index)) {
+            low = std::min(low, door->y);
+            high = std::max(high, door->y);
+        }
+        return dx * dx + dz * dz <= r * r && p.y >= low - kAnteHigh && p.y <= high + kAnteHigh;
     }
     if (scene != boss_scene || !starter || !Finite(*starter)) {
         return false;
@@ -533,6 +541,7 @@ void Director::DoorStep(std::uint8_t b, const Local& local, const std::vector<Re
     in.here = local.scene == room->scene && Here(b, local);
     in.made = local.boss_made;
     in.door_found = local.boss_door;
+    in.unlocked = local.boss_door_open;
     for (const Request& r : ours) {
         if (!r.searched && r.name == event) {
             in.answer = in.answer.value_or(false) || r.taken;  // our ask, or his own walk through the door
@@ -645,6 +654,9 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
                 const CoopLiveEvents::BossDoor* door = DoorFor(*room);
                 if (door != nullptr && !f.door.Started() && !local.event) {
                     out.move_to = f.door.Start(*door, local.self, now_us).stand;
+                    if (const std::string_view guess = CoopBossDoor::GuessOf(room->index); !guess.empty()) {
+                        out.door_log.push_back("guess: " + std::string(guess));
+                    }
                     out.door_log.push_back(std::string(room->scene) + ": our game has not made " +
                                            std::string(kBosses[b].name) + ": our Link stood at the boss door, its " +
                                            std::string(CoopBossDoor::EventOf(*door)) + " to be asked");

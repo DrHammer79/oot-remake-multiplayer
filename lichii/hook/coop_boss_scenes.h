@@ -120,6 +120,9 @@ struct Local {
     // design-boss-door-entry-0142: whether the room's boss door actor is on our actor list (found by its place;
     // nothing: not read yet). A door entry is asked only at a door that is there.
     std::optional<bool> boss_door;
+    // build-boss-rooms-0144: the boss door's lock open in our game (IsChainLockDoorOpen.<door>; nothing: the door
+    // has no boss lock, or unread). A door entry is never asked through a lock still on (design N4).
+    std::optional<bool> boss_door_open;
 };
 
 // One of our game's own event requests since the last tick.

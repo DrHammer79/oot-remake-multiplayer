@@ -1257,7 +1257,7 @@ TEST_CASE("boss doors: no door or appear event is a shared played event (a door 
     }
 }
 
-TEST_CASE("boss doors: the door and the appear asker are in the boss's area (Forest and Shadow doors by height not)") {
+TEST_CASE("boss doors: the door and the appear asker are in the boss's area (Forest and Shadow doors too, by their height)") {
     const auto bosses = CoopBossScenes::Bosses();
     for (const auto& d : CoopLiveEvents::BossDoors()) {
         CAPTURE(d.scene);
@@ -1268,9 +1268,9 @@ TEST_CASE("boss doors: the door and the appear asker are in the boss's area (For
         CHECK(flat <= room->radius + CoopBossScenes::kAnteGrow);
         const auto& b = bosses[d.boss];
         const bool in = CoopBossScenes::InArea(b, d.scene, std::nullopt, d.scene, CoopBoss::Vec{d.x, d.y, d.z});
-        // Phase 0 finding (docs/dungeons-boss.md "Boss doors"): Forest's door (59.5) is below the area's height band
-        // (71 - 6) and Shadow's (42.0) above it (6 + 6): a Link waiting at those doors is not in the area today.
-        CHECK(in == (d.boss != 3 && d.boss != 6));
+        // Phase 0 found Forest's door (59.5) below the area's height band (71 - 6) and Shadow's (42.0) above it
+        // (6 + 6); phase 2 (build-boss-rooms-0144) stretches the band to the door's own height: every door is in.
+        CHECK(in);
         if (!d.appear.empty() && !d.door_asks_appear) {
             CHECK(CoopBossScenes::InArea(b, d.scene, std::nullopt, d.scene,
                                          CoopBoss::Vec{d.asker_x, d.asker_y, d.asker_z}));
