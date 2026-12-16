@@ -120,7 +120,9 @@ public:
     Mood MoodOf(std::uint64_t boss, std::uint64_t now_us) const;
     // Copy side: the owner's component on the sample of our copy at `copy`. Hits for `self` not taken yet are kept for
     // TakeOurs; the pick is kept for AimedAt.
-    void In(std::uint64_t copy, const coop::protocol::BossAim& aim, std::uint8_t self, const coop::protocol::Vec3& from);
+    // `owner`: the player whose sample carried it (its seqs are that game's own: another owner starts the count anew).
+    void In(std::uint64_t copy, const coop::protocol::BossAim& aim, std::uint8_t self, const coop::protocol::Vec3& from,
+            std::uint8_t owner = 0);
     std::optional<std::uint8_t> AimedAt(std::uint64_t copy) const;  // a player's number (ours too)
     std::vector<Given> TakeOurs();
     void Forget();
@@ -135,6 +137,7 @@ private:
     struct Copy {
         std::uint8_t player = 0;
         std::uint32_t seq_in = 0;
+        std::uint8_t owner = 0;  // whose seqs seq_in counts
     };
     mutable std::mutex mutex_;
     std::uint8_t self_ = 0;
@@ -147,6 +150,9 @@ private:
     };
     std::map<std::uint64_t, Marks> marks_;
     std::vector<Given> ours_;
+    // Hit seqs rise across every boss and never restart in this game (an Owned entry is dropped whenever its boss
+    // leaves the frame's reads, and a fresh count from 1 would be taken as old by the copies).
+    std::uint32_t next_seq_ = 0;
 };
 Board& TheBoard();
 
