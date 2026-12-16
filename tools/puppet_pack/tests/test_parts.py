@@ -451,6 +451,11 @@ class ActorPartsTest(unittest.TestCase):
         self.put(os.path.join(self.cs, build.CHARACTERS_FILE), json.dumps(doc).encode())
         self.store = os.path.join(self.dir, "store")
         self.n = 0
+        # (one process: the side parts' own test below lets them run in theirs)
+        from unittest import mock
+        patcher = mock.patch.dict(os.environ, {"PUPPET_PACK_JOBS": "1"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     write = PartsBuildTest.write
 
@@ -505,6 +510,17 @@ class ActorPartsTest(unittest.TestCase):
             again, text = self.make()
             self.assertEqual(self.said(text), {q: "made" if q == p else "reused" for q in ACTOR_PARTS}, p)
             self.assertSamePack(again, plain, f"{p} made again")
+
+    def test_side_parts_in_their_own_process(self):
+        # Phase 5: actors-small and ui made in a second process beside the rest, found in the store by the make's own
+        # process (their size-table reads checked on the replay): the same pack as one made in one process.
+        from unittest import mock
+        plain, _ = self.make(store=False)
+        with mock.patch.dict(os.environ, {"PUPPET_PACK_JOBS": ""}):
+            first, said = self.make()
+        self.assertIn("side parts: actors-small, ui made in a process of their own", said)
+        self.assertEqual(self.said(said), {p: "reused" if p in build.SIDE_PARTS else "made" for p in ACTOR_PARTS}, said[-3000:])
+        self.assertSamePack(first, plain, "side parts")
 
     def test_ui_left_out_for_this_pc_is_not_kept(self):
         # A menu left out by an OSError (a file held open, a full disk) or icon tools missing: tried again next make.
