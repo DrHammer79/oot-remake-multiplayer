@@ -4035,6 +4035,15 @@ def make_ui(out, say, rec, romfs, dicts, stages, title_rows, pause_tab, charsel_
     them. The start merge rewrites these files in place, so the part is a copy part (parts.PARTS)."""
     out_romfs = os.path.join(out, "romfs")
     table, log = rec.table, say
+    # Left out for a reason of this PC (a file held open, a full disk, the icon tools missing): the part is not kept,
+    # the next make tries again (a game file that does not fit is the same on every make: kept).
+    soft = []
+
+    def left(e, line):
+        if isinstance(e, OSError) and not isinstance(e, (FileNotFoundError, NotADirectoryError)):
+            soft.append(line)
+        log(line)
+
     # The title screen's Host, Join and Co-op Settings rows (title_menu.py): left out on any trouble,
     # the puppets do not need them.
     # Only for Hookshot's game (--title-rows): the emulator has no title menu, its rows would do nothing.
@@ -4059,7 +4068,7 @@ def make_ui(out, say, rec, romfs, dicts, stages, title_rows, pause_tab, charsel_
             charsel_ui.write_code_patch(out)
         except (charsel_ui.CharselError, ui_pack.UiPackError, sarc.SarcError, OSError, ValueError, KeyError,
                 IndexError, struct.error) as e:
-            log(f"characters tab: left out ({e}); the - menu keeps the game's three tabs and co-op's")
+            left(e, f"characters tab: left out ({e}); the - menu keeps the game's three tabs and co-op's")
             charsel_files = []
             charsel_ui.remove_code_patch(out)
     stages.start("ui-title")
@@ -4070,7 +4079,7 @@ def make_ui(out, say, rec, romfs, dicts, stages, title_rows, pause_tab, charsel_
                                            lambda root, r, data: write(os.path.join(root, r), data), recompress, log,
                                            run=ui_run)
         except (title_menu.TitleMenuError, OSError, ValueError, KeyError, IndexError, struct.error) as e:
-            log(f"title menu: rows left out ({e}); the title keeps its own three, co-op uses the Minus prompt")
+            left(e, f"title menu: rows left out ({e}); the title keeps its own three, co-op uses the Minus prompt")
     # The pause menu's Multiplayer tab and page (pause_menu.py, issue 264): Hookshot's game only (--pause-tab), with
     # the co-op module that shows them (patch 0030); both stored hidden, so without the module the menu is the game's.
     # After the title rows, through the same view (ui_run): its labels join theirs in each language archive. All or
@@ -4087,7 +4096,7 @@ def make_ui(out, say, rec, romfs, dicts, stages, title_rows, pause_tab, charsel_
             coop_screen = True
         except (coop_menu.CoopMenuError, charsel_ui.CharselError, ui_pack.UiPackError, sarc.SarcError, OSError,
                 ValueError, KeyError, IndexError, struct.error) as e:
-            log(f"co-op's - menu screen: left out ({e}); the - menu's tabs keep their page in the strip")
+            left(e, f"co-op's - menu screen: left out ({e}); the - menu's tabs keep their page in the strip")
     stages.start("ui-pause-tab")
     pause_files = []
     if pause_tab:
@@ -4096,7 +4105,7 @@ def make_ui(out, say, rec, romfs, dicts, stages, title_rows, pause_tab, charsel_
                                            lambda root, r, data: write(os.path.join(root, r), data), recompress, log,
                                            run=ui_run, minus_page=not coop_screen)
         except (pause_menu.PauseMenuError, OSError, ValueError, KeyError, IndexError, struct.error) as e:
-            log(f"pause menu: the Multiplayer tab left out ({e}); the pause menu keeps its four")
+            left(e, f"pause menu: the Multiplayer tab left out ({e}); the pause menu keeps its four")
             coop_screen = False
     stages.start("ui-coop-menu")
     if coop_screen:
@@ -4106,7 +4115,7 @@ def make_ui(out, say, rec, romfs, dicts, stages, title_rows, pause_tab, charsel_
                                            log, run=ui_run)
         except (coop_menu.CoopMenuError, charsel_ui.CharselError, ui_pack.UiPackError, sarc.SarcError, OSError,
                 ValueError, KeyError, IndexError, struct.error) as e:   # (it was made a moment ago: never seen)
-            log(f"co-op's - menu screen: NOT made after its trial ({e}); the - menu's tabs have no page this time")
+            left(e, f"co-op's - menu screen: NOT made after its trial ({e}); the - menu's tabs have no page this time")
     # The other players on the game's own maps (map_icons.py, native-ui-audit item 8): hidden copies of the map icon
     # part in MapMenu_00, after the menus' steps through the same view (ui_run), so their edits of Common are kept.
     # Hookshot's game only (the module shows them); left out on any trouble: the maps then show no other players.
@@ -4118,7 +4127,7 @@ def make_ui(out, say, rec, romfs, dicts, stages, title_rows, pause_tab, charsel_
                                            log, run=ui_run)
         except (map_icons.MapIconsError, ui_pack.UiPackError, sarc.SarcError, OSError, ValueError, KeyError,
                 IndexError, struct.error) as e:
-            log(f"map icons: left out ({e}); the maps show no other players")
+            left(e, f"map icons: left out ({e}); the maps show no other players")
     # Co-op's chat window (coop_talk.py, row 340): the talk window's layout on a screen of the banner's class, for chat
     # in the game's own talk window. Row 356: with the Character Select mod too (its layout category, screens table,
     # Common and Mals win; the kit's start merges our row, layout name, layout and messages into his copies:
@@ -4134,7 +4143,7 @@ def make_ui(out, say, rec, romfs, dicts, stages, title_rows, pause_tab, charsel_
             talk_window = True
         except (coop_talk.CoopTalkError, ui_pack.UiPackError, sarc.SarcError, OSError, ValueError, KeyError,
                 IndexError, struct.error) as e:
-            log(f"co-op's chat window: left out ({e}); chat stays on the banner")
+            left(e, f"co-op's chat window: left out ({e}); chat stays on the banner")
     # design-chat-global-private-0143 P1 (coop_chat.py): the chat log CoopChat_00, the game's small
     # PlayerStatus3D_00 layout (never the talk window's: fix-crash-screen-alloc-null-0144) with the game's HUD text lines added, for the room's chat in the bottom left corner. Made whenever
     # the chat window is tried (after it, in the same pack run). Left out on any trouble: the module finds no
@@ -4149,7 +4158,7 @@ def make_ui(out, say, rec, romfs, dicts, stages, title_rows, pause_tab, charsel_
             chat_log = True
         except (coop_chat.CoopChatError, ui_pack.UiPackError, sarc.SarcError, OSError, ValueError, KeyError,
                 IndexError, struct.error) as e:
-            log(f"co-op's chat log: left out ({e}); chat stays as before")
+            left(e, f"co-op's chat log: left out ({e}); chat stays as before")
     # Row 342 P-MENU (form_swap_ui.py): the form swap screen CoopFormSwap_00, the item choice's layout on a screen of the
     # banner's class, only with forms made (--enemy-forms). Left out on any trouble: the module finds no screen and D-pad
     # Down keeps P1's hold toggle (coop_enemy_forms_game.h StripCanShow).
@@ -4163,7 +4172,7 @@ def make_ui(out, say, rec, romfs, dicts, stages, title_rows, pause_tab, charsel_
             form_swap = True
         except (form_swap_ui.FormSwapError, ui_pack.UiPackError, sarc.SarcError, OSError, ValueError, KeyError,
                 IndexError, struct.error) as e:
-            log(f"co-op's form swap screen: left out ({e}); D-pad Down keeps the hold toggle")
+            left(e, f"co-op's form swap screen: left out ({e}); D-pad Down keeps the hold toggle")
     # Trial of Courage P0 + P2 (rogue_ui.py, design-rogue-levelup): the pick screen CoopRoguePick_00, the run HUD
     # CoopRogueHud_00 and the result card CoopRogueResult_00, rows with no LifetimeGroup (the game never makes them; the
     # module makes them for a run, so with the mode off they cost no screen heap). Left out on any trouble (the HUD and
@@ -4175,15 +4184,17 @@ def make_ui(out, say, rec, romfs, dicts, stages, title_rows, pause_tab, charsel_
                                           log, run=ui_run)
         except (rogue_ui.RogueUiError, ui_pack.UiPackError, sarc.SarcError, OSError, ValueError, KeyError,
                 IndexError, struct.error) as e:
-            log(f"Trial of Courage's screens: left out ({e})")
+            left(e, f"Trial of Courage's screens: left out ({e})")
     # Row 342 P-ICONS (form_icons.py): each made form's picture, UI/Tex/Icon/<form actor>.bntx.zs, drawn from its
     # compendium actor in the player's own romfs (only with the swap screen: its slots are where they show). A kind
     # that cannot be drawn has none and its slot shows its name only.
     stages.start("form-icons")
     icon_files = write_form_icons(romfs, out_romfs, dicts, table, forms, log, game_reader) if form_swap else []
+    if form_swap and any("copy_of" not in f for f in forms) and form_icons.have_tools():
+        soft.append("form icons")
     return {"charsel_native": charsel_files, "title_menu": title_files, "pause_menu": pause_files,
             "coop_screen": coop_screen, "talk_window": talk_window, "chat_log": chat_log, "form_swap": form_swap,
-            "form_icons": icon_files}
+            "form_icons": icon_files}, not soft
 
 
 # The ui part's data beside its code (parts.code_key hashes Python only): read by charsel_ui, coop_menu and ui_pack.
@@ -4345,11 +4356,18 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     # The menus and screens (make_ui): one part, after the actor parts (the form swap screen and the icons read the forms).
     # Its "ui-*" stage lines come from make_ui when it is made; a reuse is all in "ui".
     stages.start("ui")
-    made_ui = part("ui", lambda out, say, rec: make_ui(out, say, rec, romfs, dicts, stages, title_rows, pause_tab,
-                                                       charsel_native, forms, game_reader),
+    ui_made = {}
+
+    def ui(out, say, rec):   # (None: made, not kept; make_ui says why)
+        piece, keep = make_ui(out, say, rec, romfs, dicts, stages, title_rows, pause_tab, charsel_native, forms,
+                              game_reader)
+        ui_made.update(piece)
+        return piece if keep else None
+
+    made_ui = part("ui", ui,
                    {"title_rows": bool(title_rows), "pause_tab": bool(pause_tab), "charsel_native": bool(charsel_native),
                     "data": ui_data_key() if parts_store is not None else None},
-                   reads=("characters", "actors-small"))
+                   reads=("characters", "actors-small")) or ui_made
     if not made_ui["charsel_native"]:
         charsel_ui.remove_code_patch(mod_dir)   # (none written by the part: none from an older make either)
     charsel_files, title_files, pause_files, icon_files = (made_ui[k] for k in ("charsel_native", "title_menu",
