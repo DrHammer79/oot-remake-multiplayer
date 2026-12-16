@@ -150,7 +150,7 @@ std::vector<AiGraph> AiGraphsOf(const ReadFn& read, std::uint64_t actor) {
         }
     };
     // Both AI components the actor's update runs (coop_pivot.h ai): an object's (the floor's), then the BSA's.
-    for (const auto [slot, list] : {std::pair{ai::kComponentObjAi, ai::kObjAiRunners},
+    for (const auto& [slot, list] : {std::pair{ai::kComponentObjAi, ai::kObjAiRunners},
                                     std::pair{ai::kComponentAi, ai::kAiRunners}}) {
         const auto comp = Get<std::uint64_t>(read, *table + slot);
         const auto runners = comp && *comp != 0 ? Get<std::uint64_t>(read, *comp + list) : std::nullopt;
