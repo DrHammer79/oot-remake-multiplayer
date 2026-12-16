@@ -144,6 +144,8 @@ public:
     std::optional<Kill> DiedKey(std::uint64_t key, std::uint8_t kind, bool elite, std::uint16_t wave);
     // The wave an ask was made in (its percents): nothing for a tag not ours.
     std::optional<std::uint16_t> WaveOf(std::uint64_t tag) const;
+    // P2: whether an ask of ours is an elite (its percents, CoopRogueElite::PercentsOf): false for a tag not ours.
+    bool EliteOf(std::uint64_t tag) const;
     // The run's end: the last wave's line and the totals; forgets the run.
     void End();
 

@@ -1360,7 +1360,7 @@ TEST_CASE("unstuck: each refusal alone (cases 1 to 7)") {
     in = ok;
     in.carrying = true;
     CHECK(No(in) == UnstuckNo::carrying);
-    for (const std::int32_t verb : {33, 84, 18, 24, 70, 35, 114, 156, 159}) {  // Fall, Swim, dive, Ride, Climb, Slide ...
+    for (const std::int32_t verb : {33, 24, 70, 35, 114, 156, 159}) {  // Fall (short), Ride, Climb, Slide ...
         in = ok;
         in.main_verb = verb;
         CHECK(No(in) == UnstuckNo::not_ground);
@@ -1370,6 +1370,47 @@ TEST_CASE("unstuck: each refusal alone (cases 1 to 7)") {
     CHECK_FALSE(No(in));
     CHECK(CoopTeleport::UnstuckLine(UnstuckNo::not_ground, ok) == "unstuck: stand on the ground first");
     CHECK(CoopTeleport::UnstuckLine(UnstuckNo::event, ok) == "unstuck: not during a cutscene or a talk");
+}
+
+TEST_CASE("unstuck phase 3: swim, dive and a fall held 3 s are let through, the switch off refuses them") {
+    const UnstuckIn ok = Free("IceCavern", 0, 100, 0);
+    for (const std::int32_t verb : {84, 18}) {  // Swim, WaterDive
+        UnstuckIn in = ok;
+        in.main_verb = verb;
+        CHECK_FALSE(No(in));
+        CHECK(Plan(in).place.y == Plan(ok).place.y);  // the same entrance as on the ground
+        in.swim_fall = false;
+        CHECK(No(in) == UnstuckNo::not_ground);
+    }
+    UnstuckIn fall = ok;
+    fall.main_verb = 33;
+    fall.verb_since_us = 0;  // not known: never long
+    CHECK(No(fall) == UnstuckNo::not_ground);
+    fall.verb_since_us = fall.now_us - CoopTeleport::kUnstuckLongFallUs + 1;
+    CHECK(No(fall) == UnstuckNo::not_ground);
+    fall.verb_since_us = fall.now_us - CoopTeleport::kUnstuckLongFallUs;
+    CHECK_FALSE(No(fall));
+    fall.swim_fall = false;
+    CHECK(No(fall) == UnstuckNo::not_ground);
+    fall.swim_fall = true;
+    fall.verb_since_us = fall.now_us + kS;  // a clock behind: not long
+    CHECK(No(fall) == UnstuckNo::not_ground);
+    for (const std::int32_t verb : {24, 70, 35, 114, 156, 159}) {  // still refused when long held
+        UnstuckIn in = ok;
+        in.main_verb = verb;
+        in.verb_since_us = in.now_us - 10 * kS;
+        CHECK(No(in) == UnstuckNo::not_ground);
+    }
+    // the order holds: cooldown before case 7, case 7's refusal unchanged
+    UnstuckIn swim = ok;
+    swim.main_verb = 84;
+    swim.last_move_us = swim.now_us - kS;
+    CHECK(No(swim) == UnstuckNo::cooldown);
+    // the fall loop still waits for a ground verb (the game's own respawn ended)
+    CHECK(CoopTeleport::FallHeld(swim));
+    swim.last_move_us = 0;
+    CHECK(CoopTeleport::FallHeld(swim));
+    CHECK_FALSE(CoopTeleport::FallHeld(ok));
 }
 
 TEST_CASE("unstuck: the first case that applies wins") {
@@ -1739,4 +1780,98 @@ TEST_CASE("unstuck fall loop: the chat line of its placing") {
     CHECK(CoopTeleport::FallDoneLine(p) == "unstuck: you kept falling: at the entrance");
     p.kind = UnstuckPlan::Kind::fight_arrival;
     CHECK(CoopTeleport::FallDoneLine(p) == "unstuck: you kept falling: at your spot in the boss room");
+}
+
+TEST_CASE("come back (design-join-load-place-0142 phase 3): the kept place, its age, a day, the dungeon entrance") {
+    using CoopTeleport::ComeBackIn;
+    using CoopTeleport::ComeBackNo;
+    using CoopTeleport::ComeBackPlan;
+    constexpr std::int64_t kNow = 1'800'000'000'000;
+    const auto In = [](const char* scene, const char* start, float x, float y, float z) {
+        ComeBackIn in;
+        in.scene = scene;
+        in.start = start;
+        in.at = Vec{x, y, z};
+        in.age = proto::Age::adult;
+        in.written_ms = kNow - 60'000;
+        in.now_ms = kNow;
+        in.local.scene = "HyruleField";
+        in.local.position = Vec{0, 0, 0};
+        in.local.age = proto::Age::adult;
+        return in;
+    };
+    const auto No = [](const ComeBackIn& in) -> std::optional<ComeBackNo> {
+        const auto r = CoopTeleport::PlanComeBack(in);
+        if (const auto* no = std::get_if<ComeBackNo>(&r)) return *no;
+        return std::nullopt;
+    };
+    const auto Plan = [](const ComeBackIn& in) { return std::get<ComeBackPlan>(CoopTeleport::PlanComeBack(in)); };
+
+    // another scene: the map change to the kept start point, then the place move to the kept place
+    const ComeBackIn ok = In("DeathMountainCrater_Adult", "Crater_GoronCitySide", -50.0f, 121.0f, -18.0f);
+    REQUIRE_FALSE(No(ok));
+    CHECK(Plan(ok).map_change);
+    CHECK(Plan(ok).start == "Crater_GoronCitySide");
+    REQUIRE(Plan(ok).place);
+    CHECK(Plan(ok).place->x == doctest::Approx(-50.0f));
+    // a start the table lacks: the nearest one of that scene
+    ComeBackIn in = ok;
+    in.start = "-";
+    CHECK(Plan(in).start == "Crater_GoronCitySide");
+    // the fallback switch: the start point only
+    in = ok;
+    in.place_move = false;
+    CHECK_FALSE(Plan(in).place);
+    CHECK(Plan(in).map_change);
+    // off
+    in = ok;
+    in.on = false;
+    CHECK(No(in) == ComeBackNo::off);
+    // a day: 24 h is used, a minute more is not; a record from a clock far ahead is not
+    in = ok;
+    in.written_ms = kNow - CoopTeleport::kComeBackMaxAgeMs;
+    CHECK_FALSE(No(in));
+    in.written_ms -= 60'000;
+    CHECK(No(in) == ComeBackNo::old);
+    in.written_ms = kNow + CoopTeleport::kComeBackClockSlackMs + 1;
+    CHECK(No(in) == ComeBackNo::old);
+    in.written_ms = 0;
+    CHECK(No(in) == ComeBackNo::old);
+    // the other age: kept as a child, or a place of the other age's scene
+    in = ok;
+    in.age = proto::Age::child;
+    CHECK(No(in) == ComeBackNo::other_age);
+    in = ok;
+    in.local.age = proto::Age::child;
+    in.age.reset();
+    CHECK(No(in) == ComeBackNo::other_age);  // (DeathMountainCrater_Adult is an adult's scene)
+    // a scene with no start point of ours, and a boss stage (never)
+    in = ok;
+    in.scene = "NoSuchScene";
+    CHECK(No(in) == ComeBackNo::no_start);
+    in = ok;
+    in.scene = "BarinadeStage";
+    in.start = "BarinadeStage";
+    CHECK(No(in) == ComeBackNo::boss_stage);
+    // a dungeon: its entrance start only (never a back door), no place move
+    in = ok;
+    in.scene = "IceCavern";
+    in.start = "IceCavern_FromZoraFountain_Backdoor";
+    in.at = Vec{-40.0f, 98.0f, 60.0f};
+    CHECK(Plan(in).dungeon);
+    CHECK(Plan(in).start == "IceCavern_FromZoraFountain");
+    CHECK_FALSE(Plan(in).place);
+    CHECK(Plan(in).map_change);
+    in.local.scene = "IceCavern";  // the load put Link in that dungeon already
+    CHECK(No(in) == ComeBackNo::here);
+    CHECK(CoopTeleport::DungeonEntranceStart("SpiritTemple") == std::optional<std::string>("SpiritTemple_Entrance"));
+    // the same scene: the place move alone, unless Link already stands there
+    in = ok;
+    in.local.scene = "DeathMountainCrater_Adult";
+    in.local.position = Vec{0, 0, 0};
+    REQUIRE_FALSE(No(in));
+    CHECK_FALSE(Plan(in).map_change);
+    CHECK(Plan(in).place);
+    in.local.position = Vec{-49.0f, 121.0f, -18.0f};
+    CHECK(No(in) == ComeBackNo::here);
 }

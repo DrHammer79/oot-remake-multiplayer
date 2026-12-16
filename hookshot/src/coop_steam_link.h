@@ -1,0 +1,60 @@
+#pragma once
+// The Steam link (reports/design-steam-relay-0144): this module starts squadala-steam-link, a separate program under
+// its own licence (steam_link/, MIT) that owns Steam (App 480), and talks to it only over 127.0.0.1 UDP with short
+// "SQSL 1 ..." text lines (steam_link/README.md). Nothing of Steam is linked or included here: the game's datagrams
+// pass through the helper as they pass through the join helper (127.0.0.1 both ways).
+
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace CoopSteamLink {
+
+// "S-" and 13 letters or digits as the helper makes them (Crockford base32 of a Steam lobby id; either case, '-'
+// inside ignored). A join line of this shape goes through Steam, never to a name lookup.
+bool IsSteamCode(std::string_view text);
+
+// squadala-steam-link(.exe) next to this module; "" when it is not there or LICHII_COOP_STEAM is 0/no/off/false
+// (coop-options.ini steam = off, as the kit's launcher sets the switches).
+std::string HelperFile();
+
+// Starts args[0] with the rest as its arguments, without a window, its working folder its own; false and why when
+// it did not start. The program ends on its own (QUIT, or 15 s without an ALIVE).
+using Spawn = std::function<bool(const std::vector<std::string>& args, std::string& why)>;
+bool SpawnProcess(const std::vector<std::string>& args, std::string& why);
+
+class Helper {
+public:
+    // An empty spawn: SpawnProcess (tests give a fake helper).
+    explicit Helper(std::string program, Spawn spawn = {});
+    ~Helper();   // Stop()
+    Helper(const Helper&) = delete;
+    Helper& operator=(const Helper&) = delete;
+
+    // Opens this side's control socket (127.0.0.1, any port) and starts the program with --control <port>.
+    // ENet must be initialised (the host and join threads do).
+    bool Start(std::string& why);
+    // A control line for the helper (without "SQSL 1 "); held until the helper first spoke.
+    void Send(const std::string& line);
+    // The helper's lines since the last call (without "SQSL 1 "), waiting up to wait_ms for one; sends ALIVE every
+    // 2 s. "FAIL ..." made here when the helper never spoke within 10 s.
+    std::vector<std::string> Service(std::uint32_t wait_ms);
+    // QUIT, once; the socket closes.
+    void Stop();
+    bool Started() const { return socket_ != kNoSocket; }
+
+private:
+    static constexpr std::intptr_t kNoSocket = -1;
+    void SendNow(const std::string& line);
+    std::string program_;
+    Spawn spawn_;
+    std::intptr_t socket_ = kNoSocket;   // (an ENetSocket)
+    std::uint16_t helper_port_ = 0;      // learnt from its first line
+    std::vector<std::string> held_;
+    std::uint64_t started_ms_ = 0, alive_ms_ = 0;
+    bool said_no_start_ = false;
+};
+
+}  // namespace CoopSteamLink

@@ -288,6 +288,7 @@ std::optional<protocol::Equipment> PlayerReader::read_equipment() {
   e.tool = read_slot_name(addr::kEquipSlotTool);
   e.sub_tool = read_slot_name(addr::kEquipSlotSubTool);
   if (e.drawn) e.lit = read_lit(*e.drawn);
+  e.item = read_item();
   if (e == protocol::Equipment{}) return std::nullopt;
   return e;
 }
@@ -402,6 +403,20 @@ std::uint8_t PlayerReader::read_lit(std::uint8_t drawn) {
     if (piece && plays_effect(*piece, addr::kBurnKey)) lit = static_cast<std::uint8_t>(lit | (1u << i));
   }
   return lit;
+}
+
+// design-carry-slot P3a: what our game derived from our save's selected item, sent so another player's game keeps it
+// on our real Player there (the selected-item step is skipped for it, patch 0066).
+std::optional<std::int32_t> PlayerReader::read_item() {
+  const auto actor = find_player_actor();
+  if (!actor) return std::nullopt;
+  const auto components = read_ptr(memory_, *actor + addr::kActorComponents);
+  if (!components) return std::nullopt;
+  const auto player = read_ptr(memory_, *components + addr::kComponentsPlayer);
+  if (!player) return std::nullopt;
+  const auto item = read_u32(memory_, *player + addr::kPlayerItemObject + addr::kItemObjectItem);
+  if (!item) return std::nullopt;
+  return static_cast<std::int32_t>(*item);
 }
 
 bool PlayerReader::plays_effect(std::uint64_t actor, std::string_view key) {

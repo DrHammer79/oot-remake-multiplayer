@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -11974,10 +11975,13 @@ struct MostCopy {
         s.id = id;
         s.epoch = 1;
     }
-    void Sample(std::uint64_t ms, std::int32_t max) {
+    // (own_max: the copy's most as its game shows it at the walk after the sample; P1's read-back)
+    void Sample(std::uint64_t ms, std::int32_t max, std::int32_t own_max = 2) {
         s.state.life = proto::ObjectLife{2, max};
         sync.Receive(s);
-        RTick(sync, ms * kMs, {Enemy(0x100, 0x11, 2, 0.0f, name)});
+        Seen e = Enemy(0x100, 0x11, 2, 0.0f, name);
+        e.life = proto::ObjectLife{2, own_max};
+        RTick(sync, ms * kMs, {e});
     }
     std::size_t Notes(std::string_view part) {
         std::size_t n = 0;
@@ -12007,6 +12011,54 @@ TEST_CASE("objects: copy most: a boss copy's most differing from its owner's for
     c.Sample(7100, 30);
     CHECK(c.Notes("copy most 2, its owner's 30") == 1);
     CHECK(c.sync.MostDiffers() == 2);
+}
+
+// design-copy-most-life-0142 P1: a higher owner's most is written into the copy once, read back, kept or tried again.
+TEST_CASE("objects: copy most P1: a higher owner's most held 2 s is written once, kept, the raise levels its life") {
+    MostCopy c;
+    c.Sample(10, 40);
+    c.Sample(1000, 40);
+    CHECK(c.sync.TakeMostWrites().empty());  // (held 2 s first)
+    c.Sample(2100, 40);
+    const auto w = c.sync.TakeMostWrites();
+    REQUIRE(w.size() == 1);
+    CHECK(w[0].address == 0x100);
+    CHECK(w[0].most == 40);
+    CHECK(c.Notes("copy most 2 -> 40 (its owner's): written: Enemy_DungeonBoss_Ganondorf") == 1);
+    c.Sample(2200, 40, 40);  // (on its way: its game takes it before this walk)
+    CHECK(c.sync.TakeMostWrites().empty());
+    c.Sample(2300, 40, 40);
+    CHECK(c.sync.MostKept() == 1);
+    const auto notes = c.sync.TakeNotes();
+    std::size_t kept = 0;
+    for (const auto& n : notes) kept += n.find("copy most 40 kept (its owner's)") != std::string::npos ? 1 : 0;
+    CHECK(kept == 1);
+    CHECK(c.sync.TakeMostWrites().empty());  // never written again once level
+    CHECK(c.sync.MostWritten() == 1);
+}
+
+TEST_CASE("objects: copy most P1: a most the game puts back is tried 3 times, then left, a lower one is logged only") {
+    MostCopy c;
+    c.Sample(10, 40);
+    std::size_t writes = 0;
+    for (std::uint64_t ms = 2100; ms <= 9000; ms += 1100) {
+        c.Sample(ms, 40);  // (its game shows 2 again every walk)
+        writes += c.sync.TakeMostWrites().size();
+    }
+    CHECK(writes == 3);
+    CHECK(c.sync.MostPutBack() == 3);
+    CHECK(c.Notes("left as the game keeps it") == 1);
+    MostCopy low;
+    low.Sample(10, 1);
+    low.Sample(2100, 1);
+    CHECK(low.sync.TakeMostWrites().empty());
+    CHECK(low.Notes("copy most above its owner's: left (lowering not proven)") == 1);
+    MostCopy off;
+    off.sync.SetMostFollow(false);
+    off.Sample(10, 40);
+    off.Sample(2100, 40);
+    CHECK(off.sync.TakeMostWrites().empty());
+    CHECK(off.sync.MostDiffers() == 1);  // (P0's count goes on)
 }
 
 TEST_CASE("objects: copy most: a difference shorter than 2 s is not counted") {
@@ -12231,4 +12283,56 @@ TEST_CASE("objects: fix-lost-kill-split-0143, a DAMAGE for our enemy not on our 
         Own(owner, id, 1, 3);
         CHECK(Tick(owner, 2700 * kMs, {Enemy(0x100, 0x11, 4)}).writes.empty());
     }
+}
+
+TEST_CASE("objects: boss copies publish their owner's life by Life component, ours never (enemy hearts P2)") {
+    const std::string twinrova = "Enemy_DungeonBoss_Twinrova";
+    Sync owner;
+    Seen e = Enemy(0x100, 0x11, 12, 0.0f, twinrova);
+    Tick(owner, 0, {e});
+    const proto::ObjectId id = *owner.IdOf(0x100);
+    Own(owner, id, 1, 4);
+    const auto samples = All<proto::ObjectSample>(Tick(owner, 10 * kMs, {e}));
+    REQUIRE(samples.size() == 1);
+    CHECK(owner.BossCopyLives().empty());  // (no player number: nothing is anyone's copy)
+
+    Sync copy;
+    Seen c = Enemy(0x200, 0x11, 12, 0.0f, twinrova);
+    Tick(copy, 0, {c}, 2);
+    Own(copy, id, 1, 4);
+    Tick(copy, 1000 * kMs, {c}, 2);
+    CHECK(copy.BossCopyLives().empty());  // a copy with no sample yet: no owner life, nothing (never a guess)
+    proto::ObjectSample s = samples[0];
+    s.player_number = 1;
+    s.state.life = proto::ObjectLife{4, 12};
+    s.state.time = {1100 * kMs, 1};
+    copy.Receive(s);
+    Tick(copy, 1110 * kMs, {c}, 2);
+    CHECK(copy.BossCopyLives() == std::map<std::uint64_t, std::int32_t>{{0x200, 4}});
+    // Hand-over: the boss turns ours (player 2): our own life from then on, not published.
+    Own(copy, id, 2, 5);
+    Tick(copy, 1120 * kMs, {c}, 2);
+    CHECK(copy.BossCopyLives().empty());
+}
+
+TEST_CASE("objects: OwnerLives answers by component, a torn-free whole table, nothing once stale") {
+    using CoopObjects::OwnerLives;
+    auto lives = std::make_unique<OwnerLives>();
+    CHECK_FALSE(lives->Of(0x10, 0));  // never published
+    const std::vector<OwnerLives::Entry> two{{0x10, 7}, {0x20, 30}, {0, 99}};
+    lives->Publish(two, 1000);
+    CHECK(lives->Of(0x10, 1000) == 7);
+    CHECK(lives->Of(0x20, 1500) == 30);
+    CHECK_FALSE(lives->Of(0x30, 1000));
+    CHECK_FALSE(lives->Of(0, 1000));
+    CHECK(lives->Of(0x10, 1000 + OwnerLives::kStaleMs) == 7);
+    CHECK_FALSE(lives->Of(0x10, 1001 + OwnerLives::kStaleMs));  // the walk stopped: the local read again
+    lives->Publish(std::vector<OwnerLives::Entry>{{0x20, 25}}, 4000);  // 0x10 turned ours (or left)
+    CHECK_FALSE(lives->Of(0x10, 4000));
+    CHECK(lives->Of(0x20, 4000) == 25);
+    std::vector<OwnerLives::Entry> many;
+    for (std::uint64_t i = 1; i <= OwnerLives::kSlots + 5; ++i) many.push_back({i, static_cast<std::int32_t>(i)});
+    lives->Publish(many, 5000);
+    CHECK(lives->Of(OwnerLives::kSlots, 5000) == static_cast<std::int32_t>(OwnerLives::kSlots));
+    CHECK_FALSE(lives->Of(OwnerLives::kSlots + 1, 5000));  // (a full table keeps the first kSlots)
 }
