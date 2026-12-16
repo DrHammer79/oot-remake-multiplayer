@@ -785,7 +785,9 @@ function Start-KitSignature([string]$KitDir, [string]$Zip) {
     if ((Get-KitVerifySignature $KitDir) -eq 'no') { Write-Host 'Signature check skipped (verify_signature = no).'; return @{ Answer = 'none' } }
     $verifier = Join-Path (Get-KitHomeDir $KitDir) 'scripts\verify_kit.ps1'
     if (-not (Test-Path -LiteralPath $verifier -PathType Leaf)) { return @{ Answer = 'none' } }
-    # gh that is not logged in fails every check: that is "could not check", not a bad file (exit 3 below).
+    # gh that is not logged in fails every check: that is "could not check", not a bad file (exit 3 below). Asked only
+    # after a failed check: 'gh auth status' is a request to GitHub of its own (10 s on a loaded PC, row speed-updates-0144),
+    # and a good check already says gh works.
     $gh = Get-Command gh -ErrorAction SilentlyContinue
     $auth = [bool](-not $env:OOT_COOP_VERIFY_NO_AUTH_CHECK -and $gh)
     $ps = Join-Path $PSHOME 'powershell.exe'
@@ -794,8 +796,9 @@ function Start-KitSignature([string]$KitDir, [string]$Zip) {
     $run = "$Zip.verify.ps1"
     $q = { param($s) "'" + $s.Replace("'", "''") + "'" }
     [System.IO.File]::WriteAllText($run, (
-        $(if ($auth) { "& $(& $q $gh.Source) auth status *> `$null; if (`$LASTEXITCODE -ne 0) { exit 3 }`r`n" } else { '' }) +
-        "& $(& $q $verifier) -Zip $(& $q $Zip) -Repo $(& $q $Repo)`r`nexit `$LASTEXITCODE`r`n"))
+        "& $(& $q $verifier) -Zip $(& $q $Zip) -Repo $(& $q $Repo)`r`n`$c = `$LASTEXITCODE`r`n" +
+        $(if ($auth) { "if (`$c -ne 0) { & $(& $q $gh.Source) auth status *> `$null; if (`$LASTEXITCODE -ne 0) { exit 3 } }`r`n" } else { '' }) +
+        "exit `$c`r`n"))
     $p = Start-Process -FilePath $ps -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $run + '"')) -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError "$out.err"
     [void]$p.Handle   # (Windows PowerShell 5.1: without the handle taken now, ExitCode stays empty after the wait)
     return @{ Proc = $p; Out = $out }
