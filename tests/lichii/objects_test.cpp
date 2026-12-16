@@ -5004,6 +5004,11 @@ TEST_CASE("objects: fix-gohma-start-0144: a copy Gohma whose own AI found our Li
     CHECK(run(true, "Pre_Battle_Ceiling_Wait"));         // found here: the server gives her to us (row 303)
     CHECK_FALSE(run(false, "Pre_Battle_Ceiling_Wait"));  // not found, not under her: the owner keeps her
     CHECK_FALSE(run(true, "Walk"));                      // her fight runs: a copy's own other move claims nothing
+    // review-0144-bt: the owner's own AI found its Link (her turn / find): a copy's own ask back to its wait is no find.
+    CHECK_FALSE(run(true, "Pre_Battle_Ceiling_Find"));
+    CHECK_FALSE(run(true, "Pre_Battle_Ceiling_Turn"));
+    CHECK(CoopObjects::WaitsUnfoundOnCeiling(kGohma, "Pre_Battle_Ceiling_Wait"));
+    CHECK_FALSE(CoopObjects::WaitsUnfoundOnCeiling(kGohma, "Pre_Battle_Ceiling_Find_LOD"));
     CHECK_FALSE(run(true, "Pre_Battle_Ceiling_Wait", 1));  // ours already: our own AI runs her find
     CHECK_FALSE(run(true, "Pre_Battle_Ceiling_Wait", 2, "Enemy_Gohma_Larva"));  // no boss
 }

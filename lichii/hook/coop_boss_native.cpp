@@ -1189,8 +1189,11 @@ bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed
         a->changed = changed;
         Keep(*e, std::move(*a));
     }
-    if (!e->plain && changed &&
-        !(e->put_action && e->put_action->slot == ask_slot && e->put_action->verb == ask_verb)) {
+    const auto same = [&](const std::optional<BossAction>& m) {
+        return m && m->slot == ask_slot && m->verb == ask_verb;
+    };
+    // (review-0144-bt: the owner's move now, or the one put in: either is no find)
+    if (!e->plain && changed && !same(e->put_action) && !same(e->wanted->action)) {
         NoteFind(*e);  // fix-gohma-start-0144: its own start of another move than the owner's
     }
     ++counts_.copy_skipped;
