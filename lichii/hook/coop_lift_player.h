@@ -4,13 +4,17 @@
 // "Lifting another player"; docs/protocol.md, "Player lift"). The rules only, without any game or network
 // code (tests/lichii/lift_player_test.cpp); coop_lift_player_game.cpp is the glue.
 //
-// - Owner rule (2026-11-19): only a YOUNG (child) Link can be lifted, carried as Link carries Ruto in Jabu-Jabu;
-//   any lifter age may lift him (the game's own lift rules decide; no lifter-age code here). Gated on every side:
-//   the pack gives only the child copies (CoopPuppet_Child*) a LiftableRef, the Lifter asks only for a copy whose
-//   player presence says child (CopyView::young, re-checked every frame), the server refuses an ask to a player
-//   whose last sample is not child (not_young), and the lifted game refuses (Local::young) and, lifted, frees
-//   itself the moment its Link is not child any more (not_young): its Link is its own again and falls by its own
-//   character controller, the game's own drop.
+// - Owner rule (2026-12-14, build-carry-any-age-0144; was young-only since 2026-11-19): every player carries every
+//   other player, whatever either age: young carries adult, adult carries young, adult carries adult, young carries
+//   young, each as Link carries Ruto in Jabu-Jabu. No age code decides a pair: the pack gives every copy, child
+//   and adult (CoopPuppet_Child*, CoopPuppet_Adult*), and the real Player_Child and Player_Adult the same
+//   LiftableRef, the Lifter asks for a copy whose player's age is known (CopyView::aged, re-read every frame), and
+//   the lifted game refuses only while its own age is not read (Local::aged; not_young on the wire, kept for older
+//   builds, now means 'age not read') and frees itself once it is not read for a frame (its Link falls by its own
+//   character controller, the game's own drop). The carried Link sits where the game's own Lifter puts the
+//   Liftable: Ruto's LiftPosOffset from the lifter's own hand bone, so a carried player's feet are in the
+//   carrier's raised hands and its body over the carrier's head for every pair of sizes (the bone moves with the
+//   carrier's size; the carried size only adds height above it).
 // - The lift itself is the game's own: the child copy built with the pack switch --puppet-liftable has a
 //   LiftableRef, Ruto's (Npc_Zora_Ruto_Child_001's LiftableParam: her LiftableType, offsets and weight), so our
 //   Link's own lifter picks it up, carries it and throws or sets it down with the game's Ruto set (Player AS:
@@ -182,11 +186,13 @@ inline const char* LiftText(OurLift l) {
     }
     return "no lift";
 }
-// Whether a copy's actor can be lifted by the game at all: the pack gives Ruto's LiftableRef only to the young
-// copies (CoopPuppet_Child*), never to their no-lift twins (build.py nolift_name: "_NoLift") nor to a real Player
-// stand-in. Only those are left to the game's lift (LiftYield); any other copy is placed as always.
+// Whether a copy's actor can be lifted by the game at all: the pack gives Ruto's LiftableRef to every puppet copy,
+// young and adult (CoopPuppet_Child*, CoopPuppet_Adult*; build-carry-any-age-0144), never to their no-lift twins
+// (build.py nolift_name: "_NoLift") nor to a real Player stand-in. Only those are left to the game's lift
+// (LiftYield); any other copy is placed as always.
 inline bool LiftableCopy(std::string_view actor) {
-    return actor.starts_with("CoopPuppet_Child") && actor.find("_NoLift") == std::string_view::npos;
+    return (actor.starts_with("CoopPuppet_Child") || actor.starts_with("CoopPuppet_Adult")) &&
+           actor.find("_NoLift") == std::string_view::npos;
 }
 // Row 312 round 8 (rc17q: standing lift overhead ~0.4 s then dropped, NO 'asking' line in any try): the place
 // record the Lifter reads (CoopPuppet::GamePlaces, one per player) and the hold (SetGameHolds, by player) belong
@@ -952,7 +958,7 @@ struct CopyView {
     std::uint8_t number = 0;
     Vec3 drawn{};
     std::optional<Vec3> game{};
-    bool young = false;  // its player's presence says child now; not known: no (only a young Link is lifted)
+    bool aged = false;  // its player's presence says child or adult now; not known: no (never asked then)
     // Row 312 round 6: the director left it to the game on its last frame (LiftYield or the Lifter's hold). Only
     // such a copy is asked for: LiftYield's checks (PickUpStarts, MovedTowardUs, NearestCopy) run on the director's
     // own frame, the same frame as the copy's place and our Link's verbs; the glue runs on another thread.
@@ -1025,18 +1031,18 @@ public:
             Watch(our_link, copies, now_us, out);
             break;
         case State::asking:
-            if (now_us - since_us_ >= kAnswerWaitUs || mine == nullptr || !mine->young) {
-                Drop();  // no answer, the copy is gone, or it is not young now: the director places it again
+            if (now_us - since_us_ >= kAnswerWaitUs || mine == nullptr || !mine->aged) {
+                Drop();  // no answer, the copy is gone, or its age is not known now: the director places it again
             }
             break;
         case State::holding:
         case State::flying:
-            if (mine == nullptr || !mine->game || !mine->young) {
-                // Not young any more (grown up while carried; the lifted game frees itself too): let go there.
+            if (mine == nullptr || !mine->game || !mine->aged) {
+                // Its age not known any more (the lifted game frees itself too): let go there.
                 // The copy is gone (they left, a load): the last place we had ends the lift.
                 // Row 402 (rc7 A 9020-9091, lift 2: 'P2 landed at -119.00 97.83 58.68' = the hands, while our verbs
                 // said carrying and our Lifter still held the copy (A 9086)): a frame with no copy, no game place or
-                // no young word (the glue's list is empty on a frame with no reading or scene) ended a real carry, and
+                // no age word (the glue's list is empty on a frame with no reading or scene) ended a real carry, and
                 // the carried player was let go at the hands, straight down through us. Only kLostUs running ends it.
                 if (lost_us_ == 0) lost_us_ = now_us == 0 ? 1 : now_us;
                 if (now_us - lost_us_ < kLostUs) break;
@@ -1148,9 +1154,9 @@ private:
         if (!OurLinkLiftsNow()) skip_said_.clear();  // a new lift says its skips again
         for (const auto& c : copies) {
             int& n = rising_[c.number];
-            if (!c.young) {
-                n = 0;  // an adult (or age not known) is never lifted: no ask, no probe line
-                Skip(c, "not a young Link by its presence (age not known, or adult)", out);
+            if (!c.aged) {
+                n = 0;  // age not known (a join, first samples): no ask, no probe line
+                Skip(c, "its age not known by its presence", out);
                 continue;
             }
             // Row 312 round 5: moved by the game (any direction: the standing press moved it across into the hands,
@@ -1490,11 +1496,10 @@ private:
 };
 
 // interactions-smooth P3 (design-interactions-smooth Phase 3, r2 C4): what the lifter's game already KNOWS of one
-// player whose young copy our Link's lift may take. Only a KNOWN value refuses; anything not known yet (a join, first
+// player whose copy our Link's lift may take. Only a KNOWN value refuses; anything not known yet (a join, first
 // samples, a game that never answered) is today's path: asked, and put back on a refusal.
 inline constexpr std::uint64_t kKnownNotSharingUs = 5'000'000;  // a not_sharing answer counts this long (LIFT_SHARE's period)
 struct KnownOfCopy {
-    std::optional<bool> young;           // its presence's age: true child, false adult; nothing: not known
     std::optional<std::uint8_t> status;  // its presence's PLAYER_STATUS flags; nothing: not known
     bool dbno_out = false;               // its DBNO state is out or watching (downed is liftable, row 317)
     bool dbno_downed = false;            // its DBNO state is downed (its dead bit is that down then, not a death)
@@ -1504,7 +1509,6 @@ struct KnownOfCopy {
 };
 // The refusal Victim::Ask (or the server) would give, in Victim::Ask's order, from known values only; none: ask.
 inline proto::LiftRefusal KnownRefusal(const KnownOfCopy& k, std::uint64_t now_us) {
-    if (k.young.has_value() && !*k.young) return proto::LiftRefusal::not_young;
     if (k.not_sharing_us != 0 && now_us >= k.not_sharing_us && now_us - k.not_sharing_us < kKnownNotSharingUs) {
         return proto::LiftRefusal::not_sharing;
     }
@@ -1518,7 +1522,7 @@ inline proto::LiftRefusal KnownRefusal(const KnownOfCopy& k, std::uint64_t now_u
 }
 inline const char* KnownRefusalText(proto::LiftRefusal r) {
     switch (r) {
-    case proto::LiftRefusal::not_young: return "an adult by its presence";
+    case proto::LiftRefusal::not_young: return "its age not read";
     case proto::LiftRefusal::not_sharing: return "its game answered: cannot be carried";
     case proto::LiftRefusal::down: return "down by its DBNO state or status";
     case proto::LiftRefusal::event: return "in an event, a load, a menu or paused by its status";
@@ -1804,9 +1808,9 @@ struct Local {
     bool event = false;     // our Link in an event, a load or a menu (PLAYER_STATUS away bits but dead)
     bool down = false;      // dead, life 0, out or watching (spectating): never lifted. Row 317: NOT a Link
                             // down but not out (`downed`): that one may be lifted and carried to safety
-    bool downed = false;    // down but not out (row 317): lifted like any young Link, struggles free too (row 312)
+    bool downed = false;    // down but not out (row 317): lifted like any Link, struggles free too (row 312)
     bool lifting = false;   // our Link holds another player's copy (Lifter::Held)
-    bool young = false;     // our Link is child now (PlayerReading::age); not read: no
+    bool aged = false;      // our Link's age is read now, child or adult (PlayerReading::age); not read: no
     std::optional<Vec3> our_link;
     std::optional<std::int32_t> main_verb;  // row 419: our Link's own main action verb (Fall in the air); not read: none
     // carry-edge-0121: whether the carrier copy's own Lifter holds our real Link now (CoopPuppet::OurLinkLifterHeld);
@@ -1848,7 +1852,7 @@ enum class HoldBlock : std::uint8_t {
     bodies_held,        // no real Player of the carrier because the module holds player bodies (SetCreatesHeld)
     no_carrier,         // no live real Player of the carrier here (only a look donor, or none yet)
     carrier_no_lifter,  // its real Player's Lifter does not read
-    no_liftable,        // our Link has no Liftable (a mod's Player_Child pack without the LiftableRef)
+    no_liftable,        // our Link has no Liftable (a mod's Player_Child or Player_Adult pack without the LiftableRef)
     carrier_failed,     // the carrier's real Player (Link's or its character's) failed here: its puppet stands in for now
 };
 
@@ -1877,7 +1881,7 @@ inline const char* HoldBlockText(HoldBlock b) {
     case HoldBlock::bodies_held: return "our game holds player bodies (restart the game)";
     case HoldBlock::no_carrier: return "our game has no real Player of the carrier";
     case HoldBlock::carrier_no_lifter: return "the carrier's real Player here has no Lifter read";
-    case HoldBlock::no_liftable: return "our Link has no Liftable (a mod's Player_Child pack)";
+    case HoldBlock::no_liftable: return "our Link has no Liftable (a mod's Player_Child or Player_Adult pack)";
     case HoldBlock::carrier_failed:
         return "the carrier's real Player failed in our game, so its puppet stands in (tried again at our next zone load)";
     }
@@ -1924,8 +1928,8 @@ public:
             a.refusal = proto::LiftRefusal::busy;  // not for us (the server names us; kept for safety)
         } else if (local.formed) {
             a.refusal = proto::LiftRefusal::busy;  // carry-form: our player is an enemy form (owner 12-04)
-        } else if (!local.young) {
-            a.refusal = proto::LiftRefusal::not_young;  // only a young Link is lifted (owner rule)
+        } else if (!local.aged) {
+            a.refusal = proto::LiftRefusal::not_young;  // our age not read (any age is lifted: owner 2026-12-14)
         } else if (local.can_hold.has_value() && !*local.can_hold) {
             a.refusal = proto::LiftRefusal::not_sharing;  // row 438: nothing here can hold our Link
         } else if (by_ != 0 && by_ != m.player_number && !thrown_) {
@@ -2015,9 +2019,9 @@ public:
         }
         if (thrown_) {
             // Row 419: the game's own throw flies our Link. It ends on the game's own landing: our Link's main verb
-            // was Fall and is now another (Land, Wait, Swim, ...). A down, an event, grown up or kThrownMaxUs (a guard
+            // was Fall and is now another (Land, Wait, Swim, ...). A down, an event, age not read or kThrownMaxUs (a guard
             // only) end it where it is. No answer either way (the carrier let go already).
-            if (now_us - thrown_us_ >= kThrownMaxUs || !local.young || local.down || local.event || !local.our_link) {
+            if (now_us - thrown_us_ >= kThrownMaxUs || !local.aged || local.down || local.event || !local.our_link) {
                 End();
                 return s;
             }
@@ -2076,8 +2080,8 @@ public:
             s.held_after_us = now_us >= ask_us_ ? now_us - ask_us_ : 0;
         }
         proto::LiftRefusal why = proto::LiftRefusal::none;
-        if (!local.young) {
-            why = proto::LiftRefusal::not_young;  // grown up while lifted: free, our Link falls by its own
+        if (!local.aged) {
+            why = proto::LiftRefusal::not_young;  // our age not read while lifted: free, our Link falls by its own
         } else if (local.down || local.event || !local.our_link) {
             why = proto::LiftRefusal::freed;
         } else if (now_us - place_us_ >= kPlaceWaitUs) {
@@ -2174,7 +2178,7 @@ private:
 // lift-model-b (third games): a game that neither lifts nor is lifted sees another pair's lift by the server's
 // copies of its places and its end (server on_lift). Per lifted player: who holds them, since the first held place,
 // until the lift ends: a landed place, an answer that ends it (freed or any refusal), no place for kPlaceWaitUs, either
-// player gone or not a young Link now (Forget), our own Link in it (that game's Lifter/Victim decide), the scene
+// player gone or its age not known now (Forget), our own Link in it (that game's Lifter/Victim decide), the scene
 // changed or the connection reset (Reset). A newer lift number replaces an older one; an older one's late place is
 // ignored (SameLift).
 class Watcher {
@@ -2232,7 +2236,7 @@ public:
         });
     }
 
-    // A player left, changed scene, or is not a young Link now: every lift they are in ends.
+    // A player left, changed scene, or its age is not known now: every lift they are in ends.
     void Forget(std::uint8_t player) {
         std::erase_if(carries_, [&](const Carry& k) { return k.lifter == player || k.lifted == player; });
     }

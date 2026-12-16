@@ -1734,9 +1734,9 @@ void Session::on_lift(ConnectionId id, Connection& c, Message& message,
     ++stats_.lifts_unplaced;
     return;
   }
-  // Owner rule: only a young (child) Link is lifted, whatever the lifter's age. A lifted player whose last
-  // sample says adult, or no age yet, is never asked (not_young), and gets no place: its game freed itself.
-  if (it->second.age != Age::child && !std::holds_alternative<LiftAnswer>(message)) {
+  // Owner rule (2026-12-14, build-carry-any-age-0144; young-only before): every age lifts every age. Only a lifted
+  // player whose samples carried no age yet is never asked (not_young: 'age not read'), and gets no place.
+  if (!it->second.age.has_value() && !std::holds_alternative<LiftAnswer>(message)) {
     if (std::holds_alternative<LiftAsk>(message)) {
       LiftAnswer no;
       no.player_number = to_number;

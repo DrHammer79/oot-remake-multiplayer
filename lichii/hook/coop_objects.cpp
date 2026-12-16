@@ -9930,8 +9930,8 @@ std::optional<std::uint64_t> FindOurLinkMagic(Core::System& system, std::uint64_
     return std::nullopt;
 }
 
-// Row 419 (owner: "The player should literally be lifted and thrown"): the pack gives the real Player_Child Ruto's
-// LiftableRef (tools/puppet_pack/build.py write_player_liftable), so the carrier copy's own Lifter can lift our Link.
+// Row 419 (owner: "The player should literally be lifted and thrown"): the pack gives the real Player_Child and
+// (build-carry-any-age-0144) Player_Adult Ruto's LiftableRef (tools/puppet_pack/build.py write_player_liftable), so the carrier copy's own Lifter can lift our Link.
 // Every Lifter's try step (main+0x2e50570) takes a target only when its Liftable [[actor+0x270]+0x2c0] has halfword
 // +0x276 bit 2 set (lift-model-3 (4)b.2). This step, on the calc thread every game frame, keeps that bit CLEAR on
 // our Link except while our co-op carry is on (held or thrown: OurInputOff) and the carrier's Lifter does NOT hold us
@@ -9974,36 +9974,41 @@ void LiftGateStep(CoopPuppet::Guest& guest) {
     // 0.13.4 log.2: 6 of 6 carries never taken, 0 Liftable lines in all 5 logs; a seed's Player_Child pack served).
     g_our_liftable.store(liftable != 0 ? 1 : 0, std::memory_order_relaxed);
     if (liftable == 0) {
-        // review-fix-511 CHANGES 2: only a young Link is ever lifted (Victim: not_young first), and Player_Adult has
-        // no Liftable by design: said for Player_Child only (actor +0x260 -> its name, as the puppet's NameFits).
+        // review-fix-511 CHANGES 2: said for Link's own actors only (actor +0x260 -> its name, as the puppet's
+        // NameFits). build-carry-any-age-0144: every age is lifted, so Player_Adult is said too (its pack has the
+        // LiftableRef as Player_Child's has).
         constexpr u64 kActorName = 0x260;
         u64 text = 0;
         char name[13] = {};
-        const bool child = guest.Read(*link + kActorName, &text, sizeof text) && text != 0 &&
-                           guest.Read(text, name, sizeof name) && std::memcmp(name, "Player_Child", 13) == 0;
-        if (child && none_said_link != *link) {
+        const bool named = guest.Read(*link + kActorName, &text, sizeof text) && text != 0 &&
+                           guest.Read(text, name, sizeof name);
+        const bool child = named && std::memcmp(name, "Player_Child", 13) == 0;
+        const bool adult = named && std::memcmp(name, "Player_Adult", 13) == 0;
+        const char* const actor = child ? "Player_Child" : "Player_Adult";
+        if ((child || adult) && none_said_link != *link) {
             none_said_link = *link;
             // fix-local-coop-profile-files-0141 (row 543): + what the start merge said of Player_Child (it gives a
             // mod's pack the LiftableRef, merge_tables.py merge_members_one), the line the report keeps.
             // fix-lift-pack-wins-charsel-0143: the problem report keeps 300 chars of a line (problem-report.ps1), and
             // the fixed words ate 220 of them, so the merge's verdict ('(checked)', 'merged again') was always cut:
             // short fixed words, and the merge's words without the repeated 'Actor packs: ' and pack path.
-            std::string said = CoopPickups::StartMergeSaid("Actor packs:", "Player_Child");
+            std::string said = CoopPickups::StartMergeSaid("Actor packs:", actor);
+            const std::string pack_rel = std::string("Pack/Actor/") + actor + ".pack.zs";
             // fix-lift-rando-seed-pack-0144 (rows 1149 1150): the merge said the winner's Player_Child had the pack's
             // members (a seed's), yet the game's Link had no Liftable: whether that file is still the merge's output
             // (else something rewrote it after the merge), first, so the 300-char cut keeps it.
             const std::string now =
-                CoopPickups::MergedFileNow(CoopPackDir::ModsDir(), said, "Pack/Actor/Player_Child.pack.zs");
+                CoopPickups::MergedFileNow(CoopPackDir::ModsDir(), said, pack_rel);
             const auto cut_all = [&said](std::string_view from, std::string_view to) {
                 for (std::size_t at = said.find(from); at != std::string::npos; at = said.find(from, at + to.size())) {
                     said.replace(at, from.size(), to);
                 }
             };
             cut_all("Actor packs: ", "");
-            cut_all("Pack/Actor/Player_Child.pack.zs", "Player_Child");
-            LOG_INFO(Core, "coop: lift: our Link has no Liftable (no LiftableRef in its Player_Child pack): no one can "
+            cut_all(pack_rel, actor);
+            LOG_INFO(Core, "coop: lift: our Link has no Liftable (no LiftableRef in its {} pack): no one can "
                            "carry it{}{}",
-                     now.empty() ? std::string() : " [" + now + "]",
+                     actor, now.empty() ? std::string() : " [" + now + "]",
                      said.empty() ? std::string() : " (start merge: " + said + ")");
         }
         return;
