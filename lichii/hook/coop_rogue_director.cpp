@@ -3,6 +3,8 @@
 // Trial of Courage, the wave director (coop_rogue_director.h; design-rogue-hordes P1).
 #include "coop_rogue_director.h"
 
+#include "coop_rogue_elite.h"
+
 #include <algorithm>
 #include <atomic>
 #include <mutex>
@@ -227,6 +229,18 @@ void Director::Bound(std::uint64_t tag) {
     if (it->second.wave == wave_) {
         ++made_index_;
     }
+    // P2 (coop_rogue_elite.h): an elite or a champion says so once at its bind (the tell: N4's key, none yet).
+    if (const std::uint8_t kind = it->second.kind; kind < CoopRogueWaves::kKinds.size()) {
+        const bool champion = CoopRogueWaves::kKinds[kind].tier == CoopRogueWaves::Tier::champion;
+        if (it->second.elite || champion) {
+            const auto pct = CoopRogueElite::PercentsOf(it->second.wave, it->second.elite);
+            const auto tell = CoopRogueElite::TellKey(CoopRogueWaves::kKinds[kind].actor);
+            lines_.push_back(std::string("rogue: ") + (champion ? "champion " : "elite ") + Short(kind) + " of wave " +
+                             std::to_string(it->second.wave) + " up: life " + std::to_string(pct.life) +
+                             "% damage " + std::to_string(pct.damage) + "%, tell " +
+                             (tell ? std::string(*tell) : std::string("none (N4 not scanned)")));
+        }
+    }
     if (const auto c = waves_.find(it->second.wave); c != waves_.end()) {
         ++c->second.made;
     }
@@ -292,6 +306,11 @@ std::optional<Kill> Director::DiedKey(std::uint64_t key, std::uint8_t kind, bool
         return std::nullopt;
     }
     return KillOf(Entry{kind, elite, wave, 0, true});
+}
+
+bool Director::EliteOf(std::uint64_t tag) const {
+    const auto it = asked_.find(tag);
+    return it != asked_.end() && it->second.elite;
 }
 
 std::optional<std::uint16_t> Director::WaveOf(std::uint64_t tag) const {
