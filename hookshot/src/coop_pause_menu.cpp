@@ -1402,6 +1402,9 @@ std::vector<Menu::Line> Menu::Lines() const {
                        "the connection drops without you leaving. Off: you join again yourself."});
         out.push_back({Choice("Damage taken", std::to_string(options_.damage_taken) + "%"), Act::kDamageTaken,
                        "How much of an enemy's hit your own Link takes. Only yours: nobody else changes."});
+        out.push_back({Toggle("Enemy hearts", options_.enemy_hearts), Act::kEnemyHearts,
+                       "While you Z-target an enemy, its life as hearts at the top of the screen, counted in hits at "
+                       "this difficulty. Only on your screen."});
         out.push_back({Choice("Password on this network", options_.same_network_open ? "Not needed" : "Needed"),
                        Act::kSameNetwork,
                        "Not needed: when you host, players from a private address join without the join password. "
@@ -3149,6 +3152,7 @@ void Menu::Decide(Act act) {
     case Act::kVoice:
     case Act::kMapPlayers:
     case Act::kMapNames:
+    case Act::kEnemyHearts:
     case Act::kCharAges:
     case Act::kSameNetwork:
     case Act::kListRoom:
@@ -3380,6 +3384,10 @@ void Menu::Change(Act act, int step) {
         break;
     case Act::kAutoRejoin:
         options_.auto_rejoin = step > 0 ? true : step < 0 ? false : !options_.auto_rejoin;
+        request_ = Request{Request::Kind::kSave, {}};
+        break;
+    case Act::kEnemyHearts:
+        options_.enemy_hearts = step > 0 ? true : step < 0 ? false : !options_.enemy_hearts;
         request_ = Request{Request::Kind::kSave, {}};
         break;
     case Act::kDamageTaken:
@@ -4464,6 +4472,7 @@ Page Menu::SettingsGroup(Act act) {
     case Act::kPlayers: case Act::kRoom: case Act::kListRoom: case Act::kSameNetwork: case Act::kHostPort: case Act::kRelay:
         return Page::kSetHosting;
     case Act::kSaveSet: case Act::kNgPlus: case Act::kOriginal: case Act::kAutoRejoin: case Act::kDamageTaken:
+    case Act::kEnemyHearts:
         return Page::kSetGame;
     default:   // (Proximity voice chat, Microphone, Voice mode and the voice note)
         return Page::kSetVoice;

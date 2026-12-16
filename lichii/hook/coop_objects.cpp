@@ -6742,6 +6742,16 @@ private:
         }
         stamps_ = std::move(stamps);
         life_components_ = std::move(life_components);
+        {   // design-enemy-health-display P2: the boss copies' owner life by Life component (OwnerLives), whole walk
+            const auto copies = sync_.BossCopyLives();
+            std::vector<OwnerLives::Entry> lives;
+            if (!copies.empty()) {
+                for (const auto& [component, actor] : life_components_) {
+                    if (const auto c = copies.find(actor); c != copies.end()) lives.push_back({component, c->second});
+                }
+            }
+            TheOwnerLives().Publish(lives, CoopDifficulty::SteadyMs());
+        }
         // Row 270: the walk is whole: the addresses it no longer marks, and the Life components it no longer sees
         // (but for one a kept give still waits on: StaleGiven), free their slots.
         CoopDifficulty::TheKinds().Sweep();

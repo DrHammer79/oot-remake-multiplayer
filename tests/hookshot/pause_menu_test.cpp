@@ -1094,8 +1094,9 @@ TEST_CASE("pause tab: Settings: name, Link's look, players and voice chat (off b
     CHECK_FALSE(v.rows[4].on);   // (List my room: off unless turned on)
     CHECK(v.rows[5].value == "Not needed");   // (the password on this network: not needed unless chosen, row 251)
     m.Open(Page::kSetGame);
-    CHECK(Names(m) == std::vector<std::string>{"Auto-rejoin", "Damage taken", "New Game+", "Saves", "Original game"});
+    CHECK(Names(m) == std::vector<std::string>{"Auto-rejoin", "Damage taken", "Enemy hearts", "New Game+", "Saves", "Original game"});
     CHECK_FALSE(m.view().rows[0].on);   // (Auto-rejoin: off unless turned on)
+    CHECK_FALSE(m.view().rows[2].on);   // (Enemy hearts: off unless turned on, design-enemy-health-display)
     m.Open(Page::kSetVoice);
     CHECK(Names(m) == std::vector<std::string>{"Proximity voice chat"});   // (off: no Voice mode row)
     CHECK(m.view().rows[0].kind == RowKind::kToggle);
@@ -1942,6 +1943,18 @@ TEST_CASE("pause tab: Settings: List my room and Auto-rejoin, under Room name, o
     CHECK(m.options().damage_taken == 50);
     m.Press(Input::kLeft);
     CHECK(m.options().damage_taken == 150);
+    // "Enemy hearts" (design-enemy-health-display P3): our own, on the Game page; A turns it, Left off, Right on.
+    SelectRow(m, "Enemy hearts");
+    CHECK(m.view().help.find("Z-target") != std::string::npos);
+    CHECK_FALSE(m.options().enemy_hearts);
+    m.Press(Input::kDecide);
+    CHECK(m.options().enemy_hearts);
+    CHECK(m.TakeRequest()->kind == Request::Kind::kSave);
+    m.Press(Input::kLeft);
+    CHECK_FALSE(m.options().enemy_hearts);
+    CHECK(m.TakeRequest()->kind == Request::Kind::kSave);
+    m.Press(Input::kRight);
+    CHECK(m.options().enemy_hearts);
     // As the files have them; written back as coop-options.ini's lines.
     CoopTitleMenu::Options o;
     o.list_room = true;
@@ -4656,9 +4669,10 @@ const MapLine kMapMultiplayer[] = {
     {"Settings > Hosting > Password on this network", MapSet::kNone, "D4 A D4 A D5", "D4 A D4 A D5", "D3 A D4 A D5"},
     {"Settings > Game > Auto-rejoin", MapSet::kNone, "D4 A D5 A", "D4 A D5 A", "D3 A D5 A"},
     {"Settings > Game > Damage taken", MapSet::kNone, "D4 A D5 A D", "D4 A D5 A D", "D3 A D5 A D"},
-    {"Settings > Game > New Game+", MapSet::kNone, "D4 A D5 A D2", "D4 A D5 A D2", "D3 A D5 A D2"},
-    {"Settings > Game > Saves", MapSet::kNone, "D4 A D5 A D3", "D4 A D5 A D3", "D3 A D5 A D3"},
-    {"Settings > Game > Original game", MapSet::kNone, "D4 A D5 A D4", "D4 A D5 A D4", "D3 A D5 A D4"},
+    {"Settings > Game > Enemy hearts", MapSet::kNone, "D4 A D5 A D2", "D4 A D5 A D2", "D3 A D5 A D2"},
+    {"Settings > Game > New Game+", MapSet::kNone, "D4 A D5 A D3", "D4 A D5 A D3", "D3 A D5 A D3"},
+    {"Settings > Game > Saves", MapSet::kNone, "D4 A D5 A D4", "D4 A D5 A D4", "D3 A D5 A D4"},
+    {"Settings > Game > Original game", MapSet::kNone, "D4 A D5 A D5", "D4 A D5 A D5", "D3 A D5 A D5"},
     // Customize Link
     {"Customize Link > Your name", MapSet::kNone, "D3 A U", "D3 A U", "D2 A U"},
     {"Customize Link > Kokiri Tunic", MapSet::kNone, "D3 A", "D3 A", "D2 A"},
