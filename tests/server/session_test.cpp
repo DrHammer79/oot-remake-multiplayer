@@ -3216,6 +3216,7 @@ SessionConfig quiet_config() {
   // design-boss-owner-model-0144 P1a: the cases written before one owner per boss read the old model (the key's way
   // back); the one-owner cases turn it on.
   config.boss_one_owner = false;
+  config.boss_parts_follow_root = false;  // (P4: the same)
   return config;
 }
 
@@ -13278,4 +13279,41 @@ TEST_CASE("design-boss-owner-model-0144 P1a: the first-pick rules end when the f
     h.run(2 * kSecond);
     CHECK(h.root_asks(1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
   }
+}
+
+TEST_CASE("design-boss-owner-model-0144 P4: a boss's own parts follow its root's owner, a part mid-attack ends it first") {
+  std::vector<std::string> lines;
+  SessionConfig config = rotation_config(&lines);
+  config.boss_one_owner = true;
+  config.boss_parts_follow_root = true;
+  RotationHarness h("Enemy_DungeonBoss_Morpha", true, true, config);
+  REQUIRE(h.session.object_owner(placed(8)) == owned(1, 0));
+  REQUIRE(h.session.object_owner(placed(9)) == owned(1, 0));
+  for (int i = 0; i < 3; ++i) {  // its attack ends: no rotation, no even out (3 players, one holds both)
+    h.run(5 * kSecond);
+    h.part_attack_ends(1, placed(8), 0);
+    h.run(250'000);
+  }
+  CHECK(h.asks() == 0);
+  h.receive(1, ObjectSample{0, placed(9), 0, attack_state(3, true)}, kChannelObjectSamples);  // tentacle 9 grabs
+  h.receive(1, PlayerStatus{0, status::paused}, kChannelSession);
+  for (int i = 0; i < 16 && messages_to<HandoverAsk>(h, 1).empty(); ++i) h.run(250'000);  // unfit: paused 2 s
+  std::optional<std::uint8_t> to;  // (the player number the root is asked to)
+  for (const auto& a : messages_to<HandoverAsk>(h, 1)) {
+    CHECK(a.id == placed(7));  // the root only: its parts wait for it
+    to = a.to_player;
+  }
+  REQUIRE(to.has_value());
+  h.receive(1, HandoverState{0, placed(7), 0, state_at(0, 11)}, kChannelOwnership);
+  REQUIRE(h.session.object_owner(placed(7)) == owned(*to, 1));
+  h.clear();
+  h.run(500'000);
+  CHECK(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(8), 0, *to}});  // 9 still grabs
+  h.receive(1, HandoverState{0, placed(8), 0, state_at(0, 3)}, kChannelOwnership);
+  CHECK(h.session.object_owner(placed(8)) == owned(*to, 1));
+  h.clear();
+  h.receive(1, ObjectSample{0, placed(9), 0, attack_state(3, false)}, kChannelObjectSamples);  // its grab ends
+  h.run(500'000);
+  CHECK(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(9), 0, *to}});
+  CHECK(any_line(lines, "(follows its root's owner)"));
 }
