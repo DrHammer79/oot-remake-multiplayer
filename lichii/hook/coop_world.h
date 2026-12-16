@@ -774,6 +774,18 @@ public:
         const auto it = objects_.find(address);
         return it != objects_.end() && it->second.ours;
     }
+    // design-drop-owner-roll-0142 P1: another game's live moves placed this actor within kQuietUs (its mover's game is
+    // where it lands and breaks: the roller of its drop).
+    bool MovedByOther(std::uint64_t address, std::uint64_t now_us) const {
+        const auto it = objects_.find(address);
+        return it != objects_.end() && !it->second.ours && it->second.followed_us != 0 &&
+               now_us - it->second.followed_us < kQuietUs;
+    }
+    // design-drop-owner-roll-0142 P1: a break from elsewhere (its mover's or owner's WORLD_BREAK) is being made here.
+    bool BreakWritten(std::uint64_t address) const {
+        const auto it = objects_.find(address);
+        return it != objects_.end() && it->second.life_written_us != 0;
+    }
     // Issue 194: Poses moves this actor (a world object, or a moved block's base anchor):
     // no event's partner, so its pose goes on while our Link is in an event.
     bool Follows(std::uint64_t address) const {

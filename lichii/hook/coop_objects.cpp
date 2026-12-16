@@ -50,6 +50,7 @@
 
 #include "coop_objects.h"
 #include "coop_child_probe.h"
+#include "coop_drops.h"  // design-drop-owner-roll-0142 P1: the verdict table (CoopDrops::Makers)
 #include "coop_magic_record.h"
 #include "coop_dungeon.h"
 #include "coop_life_gauge.h"
@@ -531,16 +532,6 @@ struct ActorStamp {
 // LICHII_COOP_OBJECTS_CHEAT: what it sets is in coop_cheat_items.h.
 
 // Keys to give back for locks opened twice (WorldSync::Out::key_refunds).
-// NEXT2-72: TakeQuietKills.
-std::mutex& QuietKillMutex() {
-    static std::mutex m;
-    return m;
-}
-std::vector<QuietKill>& QuietKillQueue() {
-    static std::vector<QuietKill> q;
-    return q;
-}
-
 std::mutex& KeyRefundMutex() {
     static std::mutex m;
     return m;
@@ -1817,7 +1808,7 @@ public:
         std::vector<CoopCopyGate::GateEntry> entries;
         gated_now_.clear();
         const bool fresh = now_ms <= want_ms_ || now_ms - want_ms_ <= kGateStaleMs;
-        if (CoopCopyGate::Table::On() && main_ != 0 && block_ != 0 && fresh) {  // (no block: no owner play either)
+        if (main_ != 0 && block_ != 0 && fresh) {  // (no block: no owner play either)
             for (const PlayWish& p : work_plays_) {
                 if (!p.gate || p.slot != 0 || gated_now_.contains(p.address) ||
                     std::find(ungate_.begin(), ungate_.end(), p.address) != ungate_.end() ||
@@ -3227,6 +3218,9 @@ public:
             return;
         }
         CoopFrameTop::Here("objects-collect-walk");  // fix-283: the part that just ran (coop_frame_top.h)
+        if (child_slots_) {
+            ChildSlots(r, seen);  // design-child-ids-0142 phase 1: each made child's maker slot
+        }
         // Issue 200, row 97: our event's actors become ours (Sync::SetEvent).
         // G1: another player's event here: its bound actors act for it, none is claimed.
         sync_.SetEvent(TheLocalEvent().load(), server_now_us, TheOwnEvent().load());
@@ -3437,6 +3431,7 @@ public:
             }
             sync_.SetBeingMade(std::move(being_made));
         }
+        sync_.SetChildSlots(child_slots_);  // design-child-ids-0142 P1 kill switch (LICHII_COOP_CHILD_SLOTS=0)
         sync_.Tick(*scene, self, server_now_us, seen, send, writes);
         {
             // bsc-watch (design-boss-sync-complete phase 1): this walk's bosses for coop_boss_game's watch.
@@ -3650,7 +3645,7 @@ public:
                 }
                 if (owner && *owner != 0) {
                     const bool owner_dead = sync_.OwnerSaysDead(s.address);
-                    const bool plain = !IsBossOrPart(s.name);  // (seen with a BSA only under LICHII_COOP_ENEMY_BRAIN)
+                    const bool plain = !IsBossOrPart(s.name);  // (a plain enemy on the brain path: OnBrainPath)
                     const std::optional<std::int32_t> life =
                         s.life ? std::optional<std::int32_t>(s.life->life) : std::nullopt;
                     CoopBossNative::Boss b{s.address, s.bsa_component,
@@ -3864,13 +3859,6 @@ public:
             // of a hammer switch or the box puzzle's last corner would raise our own asker's trigger here (a replay
             // that binds our Link): those world objects follow only once our game has played the event.
             world_.SetTriggerKeepers(TriggerFollowKeepers(system, *scene));
-            if (auto quiet = sync_.TakeQuietKills(); !quiet.empty()) {
-                std::lock_guard lock(QuietKillMutex());
-                auto& q = QuietKillQueue();
-                for (const auto& k : quiet) {
-                    if (q.size() < 64) q.push_back({k.address, {k.at[0], k.at[1], k.at[2]}});
-                }
-            }
             for (const auto& d : sync_.TakeGoldDeaths()) {
                 world_.OweToken(d.placement, d.at, server_now_us);  // row 63: the token comes from the share
             }
@@ -3887,6 +3875,24 @@ public:
                 return true;
             });
             world_.Tick(*scene, self, server_now_us, seen, player_, world);
+            if (CoopDrops::OwnerRollOn() || child_slots_) {
+                // design-drop-owner-roll-0142 P1: the verdict inputs for the create wrap (CoopDrops::Makers), each walk;
+                // design-child-ids-0142 P2: the same rows name a copy maker for the wrap's child stop.
+                std::map<u64, CoopDrops::MakerRow> rows;
+                for (const Sync::DropMaker& m : sync_.DropMakers()) {
+                    CoopDrops::MakerRow row;
+                    row.id = m.id;
+                    row.owned = m.owned;
+                    row.lifeless = m.lifeless;
+                    row.moved_by_us = world_.MovesHere(m.address);
+                    row.moved_by_other = world_.MovedByOther(m.address, server_now_us);
+                    row.died_by_word = m.died_by_word || world_.BreakWritten(m.address);
+                    row.name = m.name;
+                    row.awaited = m.awaited;
+                    rows.emplace(m.address, row);
+                }
+                CoopDrops::TheMakers().Publish(std::move(rows));
+            }
             for (const u64 placement : world.token_keys) {
                 CoopWorld::QueueTokenKeys(placement);
             }
@@ -4562,6 +4568,16 @@ public:
     bool hit_probe_on_ = false;  // LICHII_COOP_HIT_PROBE=1: a fall given in place of a replay never taken, said
     std::size_t hit_probe_lines_ = 0;
     bool child_probe_ = false;  // LICHII_COOP_CHILD_PROBE=1 (design-child-ids-0142 phase 0: opt-in, read only)
+    // design-child-ids-0142 phase 1 (ChildSlots): on unless LICHII_COOP_CHILD_SLOTS=0 (the kill switch until phase 2).
+    bool child_slots_ = true;
+    struct SlotReadState {
+        std::optional<ChildSlotSeen> slot;
+        int tries = 0;
+    };
+    static constexpr int kSlotTries = 3;  // walks a fresh child is looked for in its makers (its handle may come late)
+    std::unordered_map<u64, SlotReadState> slot_reads_;                 // child actor -> its slot read
+    std::map<std::string, std::vector<std::uint64_t>> slot_learned_;   // "maker/holder" -> the holder block's path
+    std::set<std::string> slot_said_;                                  // kinds said once: no slot found
     std::vector<CoopLiftRide::Lift> ride_lifts_;  // jabu-lifts (#65): this walk's lifts
     bool lift_ride_on_ = true;                    // LICHII_COOP_LIFT_RIDE=0 turns it off
     bool puppet_carry_on_ = true;                 // N5: LICHII_COOP_PUPPET_CARRY=0 turns it off
@@ -4994,7 +5010,6 @@ public:
     bool wake_far_ = true;  // LICHII_COOP_OBJECTS_ASLEEP=0 turns it off (issue 101)
     std::size_t asleep_placed_ = 0;  // copy-frames placed in state 6 since the last log
     bool drive_ = false;
-    int ai_hold_ = 0;  // 0 off, 1 set the brain skip bit on copies, 2 clear it
     u64 test_take_ = 0;
     u64 take_at_ = 0;
     int drive_mode_ = 0;
@@ -6677,19 +6692,13 @@ private:
                         hit_lives_.erase(last);
                     }
                 }
-                // One model for every enemy (fable-g4-enemies), on by default since defaults-sweep-0121 (=0 turns it off):
-                // LICHII_COOP_ENEMY_BRAIN (on unless =0) puts every plain Enemy_ on the bosses' native path (the owner's brain
+                // One model for every enemy (fable-g4-enemies; always on since enemy-sync phase 7 removed the
+                // LICHII_COOP_ENEMY_BRAIN=0 old path): every plain Enemy_ is on the bosses' native path (the owner's brain
                 // and action verbs through the game's own two functions, the copy's own brain's changes skipped),
                 // so a copy's own AI no longer moves it against the owner's place. A plain one's Life is not held
                 // and its death, own hit and own wake run its own brain (CoopBossNative, Boss::plain). Its
                 // animation slots and its samples' hit place stay as a plain enemy's.
-                static const bool enemy_brain = [] {
-                    const bool on = EnemyBrainSwitch(EnvText("LICHII_COOP_ENEMY_BRAIN"));  // on unless =0 (defaults-sweep-0121)
-                    LOG_INFO(Core, "coop: objects: enemies' brain path {} (LICHII_COOP_ENEMY_BRAIN)",
-                             on ? "on: plain enemies take the owner's verbs" : "off: plain copies are posed");
-                    return on;
-                }();
-                if (enemy_brain && OnBrainPath(s.name)) {
+                if (OnBrainPath(s.name)) {
                     if (const auto table = r.Ptr(a + kActorComponents)) {
                         s.bsa_component = r.Ptr(*table + CoopBossNative::addr::kComponentBsa).value_or(0);
                     }
@@ -9203,14 +9212,14 @@ private:
                 plays.push_back(std::move(w));
             }
         }
-        if (ai_hold_ != 0 || CoopRide::HorseSeatOn()) {
+        if (CoopRide::HorseSeatOn()) {
             // design-epona-native-seat-0144 P1: another player's horse copy (the game's own Epona) is held from its
-            // first frame (brain skip), with or without the enemies' hold.
-            std::vector<u64> held = ai_hold_ != 0 ? sync_.Holds(now_us) : std::vector<u64>{};
+            // first frame (brain skip). Enemy copies are no longer held (enemy-sync phase 7).
+            std::vector<u64> held;
             for (const u64 horse : CoopRide::CopyHorseActors()) {
                 held.push_back(horse);
             }
-            TheMover().Hold(std::move(held), CoopHold::MasksFor(ai_hold_ != 0 ? ai_hold_ : 1));
+            TheMover().Hold(std::move(held), CoopHold::MasksFor(1));
         }
         if (const auto ours = sync_.TakeOursNow(); release_ && !ours.empty()) {
             std::vector<u64> no_replay;
@@ -9306,8 +9315,7 @@ private:
         {
             const double now_ms = static_cast<double>(SteadyNowMs());
             // enemy-sync phase 2: plain enemy copies of the brain path too (back from their own time or a sample
-            // gap: eased, not snapped); their first put is exact (a room entered after its owner). Off with
-            // LICHII_COOP_COPY_BODY=0.
+            // gap: eased, not snapped); their first put is exact (a room entered after its owner).
             const bool plain_eased = CoopBossNative::TheTable().HeldFromFirstOn();
             for (Mover::Pose& p : wish) {
                 const auto name = names_.find(p.actor);
@@ -9421,14 +9429,6 @@ private:
                              cleared, clear, dropped);
                 }
             }
-            if (ai_hold_ != 0) {
-                const auto [frames, kept] = TheMover().TakeHolds();
-                LOG_INFO(Core,
-                         "coop: objects: ai hold mode {}: {} copy-frames held, brain skip bit as "
-                         "asked in {}; {} plays in {:.1f} s",
-                         ai_hold_, frames, kept, played,
-                         static_cast<double>(now_us - drift_at_) / 1e6);
-            }
             drift_at_ = now_us;
             drift_sum_ = 0.0f;
             drift_max_ = 0.0f;
@@ -9518,6 +9518,76 @@ private:
                            {actors_.size(), anim_logged_.size(),
                             CoopMemProbe::TableBytes(actors_) + CoopMemProbe::TableBytes(anim_logged_)});
     }
+
+    // design-child-ids-0142 phase 1 (coop_child_probe.h FindSlot): each made actor of a holder child kind (no placement
+    // hash) is looked for in the live makers of its kind in this walk, nearest first; where it sits (the holder's
+    // block, the item) is its slot (Seen::child_slot), read once per child life. The first path found for a maker kind
+    // and holder is learned (one block read for its later children) and said once as a guess.
+    void ChildSlots(Reader& r, std::vector<Seen>& seen) {
+        const auto read = [&r](u64 at, void* out, std::size_t size) { return r.Read(at, out, size); };
+        const CoopChildProbe::Limits limits = CoopChildProbe::SlotLimits();
+        std::unordered_set<u64> now;
+        for (Seen& s : seen) {
+            now.insert(s.address);
+            if (s.hash != 0 && s.hash != ~u64{0}) continue;
+            const auto rows = CoopChildProbe::MakersOf(s.name);
+            if (rows.empty()) continue;
+            SlotReadState& st = slot_reads_[s.address];
+            if (!st.slot && st.tries < kSlotTries) {
+                ++st.tries;
+                std::vector<std::pair<float, const Seen*>> makers;
+                for (const Seen& m : seen) {
+                    if (m.address == s.address) continue;
+                    const bool kind = std::any_of(rows.begin(), rows.end(),
+                                                  [&m](const CoopChildProbe::Holder* h) { return h->maker == m.name; });
+                    if (!kind) continue;
+                    float d2 = 0.0f;
+                    for (std::size_t i = 0; i < 3; ++i) {
+                        const float d = m.position[i] - s.position[i];
+                        d2 += d * d;
+                    }
+                    if (std::isfinite(d2) && d2 <= kSlotMakerReachM * kSlotMakerReachM) makers.emplace_back(d2, &m);
+                }
+                std::sort(makers.begin(), makers.end(),
+                          [](const auto& a, const auto& b) { return a.first < b.first; });
+                for (const auto& [d2, m] : makers) {
+                    for (const CoopChildProbe::Holder* h : rows) {
+                        if (h->maker != m->name) continue;
+                        const std::string key = std::string(h->maker) + "/" + std::string(h->holder);
+                        const auto learned = slot_learned_.find(key);
+                        const auto got = CoopChildProbe::FindSlot(
+                            read, m->address, s.address, learned != slot_learned_.end() ? &learned->second : nullptr,
+                            limits);
+                        if (!got) continue;
+                        st.slot = ChildSlotSeen{m->address, h->hash, got->item};
+                        if (learned == slot_learned_.end() || learned->second != got->prefix) {
+                            std::string path;
+                            for (const u64 off : got->prefix) path += CoopChildProbe::Hex(off) + ">";
+                            LOG_INFO(Core,
+                                     "coop: child-slot guess: {} of {} holder {} sits at {}[item {}] (the holder's slot "
+                                     "block; confirm: the 'coop: child-probe: child' item paths agree on both games; "
+                                     "overturn: they differ, or 'in no live maker's memory'; switch "
+                                     "LICHII_COOP_CHILD_SLOTS=0)",
+                                     s.name, m->name, h->holder, path.empty() ? std::string("the maker") : path,
+                                     got->item);
+                            slot_learned_[key] = got->prefix;
+                        }
+                        break;
+                    }
+                    if (st.slot) break;
+                }
+                if (!st.slot && st.tries == kSlotTries && slot_said_.insert(s.name).second) {
+                    LOG_INFO(Core, "coop: child-slot: {} found in no live maker's holder ({} walks): today's rule for it",
+                             s.name, kSlotTries);
+                }
+            }
+            if (st.slot) s.child_slot = st.slot;
+        }
+        for (auto it = slot_reads_.begin(); it != slot_reads_.end();) {
+            it = now.contains(it->first) ? std::next(it) : slot_reads_.erase(it);
+        }
+    }
+    static constexpr float kSlotMakerReachM = 60.0f;  // makers further than this from a fresh child are not searched
 
     // design-child-ids-0142 phase 0 (coop_child_probe.h): each holder maker (coop_holders.inc) is noted when first
     // seen; each made child of a holder kind (no placement hash) first seen gets one line naming the maker whose
@@ -9924,6 +9994,8 @@ Objects& Instance() {
     static const bool once = [] {
         objects.debug_ = EnvFlag("LICHII_COOP_DEBUG_OBJECTS");
         objects.child_probe_ = EnvFlag("LICHII_COOP_CHILD_PROBE");  // design-child-ids-0142 phase 0: log only
+        // design-child-ids-0142 phase 1: the kill switch (on unless LICHII_COOP_CHILD_SLOTS=0).
+        objects.child_slots_ = EnvOnUnlessZero("LICHII_COOP_CHILD_SLOTS");
         objects.aggro_ = EnvFlag("LICHII_COOP_DEBUG_AGGRO");
         objects.cheat_ = EnvFlag("LICHII_COOP_OBJECTS_CHEAT");
         objects.share_ = CoopCoreSwitches::Objects();  // on unless =0 (coop_core_switches.h)
@@ -9953,7 +10025,6 @@ Objects& Instance() {
         objects.replay_ = EnvOnUnlessZero("LICHII_COOP_OBJECTS_HIT_REPLAY");
         objects.hurt_ = EnvFlag("LICHII_COOP_OBJECTS_HURT") || objects.replay_;
         objects.drive_ = EnvFlag("LICHII_COOP_OBJECTS_TEST_DRIVE");
-        objects.ai_hold_ = EnvNumber("LICHII_COOP_OBJECTS_AI_HOLD");
         objects.test_take_ = EnvHex("LICHII_COOP_OBJECTS_TEST_TAKE");
         objects.drive_mode_ = objects.drive_ ? EnvNumber("LICHII_COOP_OBJECTS_TEST_DRIVE") : 0;
         objects.hearts_to_link_ = EnvOnUnlessZero("LICHII_COOP_HEARTS_TO_LINK");
@@ -10609,21 +10680,6 @@ void Share(Core::System& system, coop::host::Session* session,
     }
 }
 
-std::vector<std::uint64_t> OwnedActors() {
-    Objects& objects = Instance();
-    std::vector<std::uint64_t> out;
-    if (objects.share_) {
-        for (const auto& [address, name] : objects.OwnedNow()) {
-            out.push_back(address);
-        }
-    }
-    return out;
-}
-
-std::vector<QuietKill> TakeQuietKills() {
-    std::lock_guard lock(QuietKillMutex());
-    return std::exchange(QuietKillQueue(), {});
-}
 
 void OwnCountDrops(const std::vector<std::uint32_t>& key_flags) {
     if (key_flags.empty()) {

@@ -696,6 +696,8 @@ struct Stats {
   std::uint64_t grass_relayed = 0;   // GRASS_CUT kept and passed on to its scene
   std::uint64_t grass_repeated = 0;  // GRASS_CUT the scene already has: not passed on
   std::uint64_t grass_replayed = 0;  // kept cuts sent to a player who entered the scene
+  // design-drop-owner-roll-0142 P1: a sourced DROP_SPAWN from a game that is not its source's first (roller): withheld.
+  std::uint64_t drop_source_withheld = 0;
   // Shared world objects (docs/world.md). Relayed ones count in relayed too.
   std::uint64_t world_relayed = 0;   // WORLD_BREAK, WORLD_MOVE, WORLD_PLACE passed on
   std::uint64_t world_repeated = 0;  // WORLD_BREAK the scene already has: not passed on
@@ -1723,6 +1725,10 @@ class Session {
   // kMaxGrassCuts a scene; sent to a player who enters the scene. Forgotten
   // when no player is in the scene.
   std::map<std::string, std::deque<protocol::GrassCut>> grass_;
+  // design-drop-owner-roll-0142 P1: per scene, each drop source and the player number of the game that sent its first
+  // sourced DROP_SPAWN (its roller); forgotten with the grass (forget_empty_grass), at most kMaxDropSources a scene.
+  std::map<std::string, std::map<protocol::ObjectId, std::uint8_t>> drop_sources_;
+  static constexpr std::size_t kMaxDropSources = 1024;
   // fix-scene-relay-order-0143: DUNGEON_EVENT and SWITCH_STATE relayed in the last scene_relay_late_us, oldest first,
   // with the players that had them (relay_to_scene, replay_scene_relays).
   struct SceneRelay {

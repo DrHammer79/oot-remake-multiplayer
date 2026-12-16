@@ -72,7 +72,9 @@ namespace coop::protocol {
 // object component 35, aim (design-boss-target-steer-0142 P1: a 26 server would drop it when it re-encodes samples);
 // object component 36, ask (design-boss-event-flag-0142 P1).
 // Also rides 27: design-enemy-status-looks P1, OBJECT_SAMPLE component 34 and PLAYER_SAMPLE component 13 (StatusLook,
-// a body's bad condition): a 26 server re-encodes what it relays and keeps no 34 in an object's last state.
+// a body's bad condition): a 26 server re-encodes what it relays and keeps no 34 in an object's last state. And
+// DROP_SPAWN flag bit 2 sourced + the source's object id (design-drop-owner-roll-0142 P1: a 26 reader refuses the bit);
+// OBJECT_SPAWN component 37 slot (design-child-ids-0142 P1, skipped by older builds).
 inline constexpr std::uint16_t kProtocolVersion = 27;
 // A public game (anyone joins without typing a password) lists itself on the relay's room list with this bit
 // on top of kProtocolVersion; the relay repeats the version as given. A listing without it is a private game

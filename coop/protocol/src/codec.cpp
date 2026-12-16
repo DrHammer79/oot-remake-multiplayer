@@ -1005,6 +1005,7 @@ Error check_object_state(const ObjectState& s) {
       before = v.seq;
     }
   }
+  if (s.slot) COOP_TRY(check_object_id(s.slot->maker));  // design-child-ids-0142 P1
   if (s.shots) {
     if (s.shots->recent.size() > kMaxBossShots) return Error::bad_value;
     std::uint32_t before = 0;
@@ -1195,6 +1196,13 @@ void write_object_state(const ObjectState& s, Writer& w) {
         w.u8(p.to);
         write_orders(p.orders, w);
       }
+    });
+  }
+  if (s.slot) {
+    component(ObjectComponent::slot, [&] {  // design-child-ids-0142 P1: maker id, holder hash, item (15 bytes)
+      write_object_id(s.slot->maker, w);
+      w.u32(s.slot->holder);
+      w.u8(s.slot->item);
     });
   }
   if (s.shots) {
@@ -2341,6 +2349,13 @@ Error decode_component(ObjectComponent id, Reader& c, ObjectState& s, bool& know
         if (std::exchange(seen[part.to], true)) return Error::bad_value;
         COOP_TRY(read_orders(c, part.orders));
       }
+      return Error::none;
+    }
+    case ObjectComponent::slot: {  // design-child-ids-0142 P1
+      ObjectSlot& slot = s.slot.emplace();
+      COOP_TRY(read_object_id(c, slot.maker));
+      COOP_READ(c.u32(slot.holder));
+      COOP_READ(c.u8(slot.item));
       return Error::none;
     }
     case ObjectComponent::status:  // design-enemy-status-looks P1
@@ -3743,7 +3758,7 @@ Error decode_body(Reader& r, SignCut& m) {
 }
 
 // DROP_SPAWN: u8 player, object id (made), scene, actor, position, u64 time,
-// u8 flags (bits 0 and 1, the others 0).
+// u8 flags (bits 0 to 2, the others 0); with bit 2 (sourced, protocol 27) the source's object id.
 Error encode_body(const DropSpawn& m, Writer& w) {
   if (!valid_player_or_self(m.player_number)) return Error::bad_value;
   COOP_TRY(check_object_id(m.id));
@@ -3751,7 +3766,8 @@ Error encode_body(const DropSpawn& m, Writer& w) {
   COOP_TRY(check_string(m.scene, kMaxSceneChars));
   COOP_TRY(check_string(m.actor, kMaxActorNameChars));
   if (m.scene.empty() || m.actor.empty() || !all_finite(m.position)) return Error::bad_value;
-  if ((m.flags & ~(drop_spawn::owned | drop_spawn::again)) != 0) return Error::bad_value;
+  if ((m.flags & ~(drop_spawn::owned | drop_spawn::again | drop_spawn::sourced)) != 0) return Error::bad_value;
+  if ((m.flags & drop_spawn::sourced) != 0) COOP_TRY(check_object_id(m.source));
   w.u8(m.player_number);
   write_object_id(m.id, w);
   w.str(m.scene);
@@ -3759,6 +3775,7 @@ Error encode_body(const DropSpawn& m, Writer& w) {
   for (float f : m.position) w.f32(f);
   w.u64(m.time_us);
   w.u8(m.flags);
+  if ((m.flags & drop_spawn::sourced) != 0) write_object_id(m.source, w);
   return Error::none;
 }
 
@@ -3774,7 +3791,8 @@ Error decode_body(Reader& r, DropSpawn& m) {
   COOP_TRY(read_floats(r, m.position));
   COOP_READ(r.u64(m.time_us));
   COOP_READ(r.u8(m.flags));
-  if ((m.flags & ~(drop_spawn::owned | drop_spawn::again)) != 0) return Error::bad_value;
+  if ((m.flags & ~(drop_spawn::owned | drop_spawn::again | drop_spawn::sourced)) != 0) return Error::bad_value;
+  if ((m.flags & drop_spawn::sourced) != 0) COOP_TRY(read_object_id(r, m.source));
   return Error::none;
 }
 

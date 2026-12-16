@@ -624,10 +624,6 @@ bool OnBrainPath(std::string_view name) {
            !IsOwnPuzzle(name) && !CoopEnemyShots::IsEnemyShot(name);
 }
 
-bool EnemyBrainSwitch(std::string_view value) {
-    return CoopCoreSwitches::OnUnlessOff(value);   // on by default since defaults-sweep-0121 (OWNER 2026-11-29)
-}
-
 // design-enemy-status-looks P1: a status to send at once: begun, ended, another kind, or a refresh (left_ms grew by
 // more than 100 ms). As CoopStatus::StatusChanged (coop_status.h, unit tested there), kept here so this file stays
 // free of the game-side headers.
@@ -910,9 +906,18 @@ std::vector<proto::ObjectGroupEntry> GroupsOf(
             continue;
         }
         const GroupInput* root = nullptr;
+        // design-child-ids-0142 phase 1: a child named by its slot follows the maker that holds it, at any distance.
+        if (m.maker) {
+            for (const GroupInput& r : walk) {
+                if (r.id == *m.maker && r.id != m.id) {
+                    root = &r;
+                    break;
+                }
+            }
+        }
         // The root linked last time stays while within kGroupKeep times the
         // reach, so a part near the edge does not flip between groups.
-        if (const auto was = linked.find(m.id); was != linked.end()) {
+        if (const auto was = linked.find(m.id); root == nullptr && was != linked.end()) {
             for (const GroupInput& r : walk) {
                 if (r.id != was->second) continue;
                 const float keep = part->reach * kGroupKeep;
@@ -1581,6 +1586,9 @@ void Sync::Reset() {
     fish_sent_.clear();
     fish_at_ = 0;
     decided_.clear();
+    slot_bound_.clear();       // design-child-ids-0142 P1: the slot table goes with the scene
+    word_dead_.clear();        // design-drop-owner-roll-0142 P1
+    slot_first_seen_.clear();
     held_.clear();
     late_damage_.clear();
     copy_killed_.clear();
@@ -1785,11 +1793,43 @@ void Sync::Bind(const std::map<std::uint64_t, std::uint64_t>& live) {
             bound_[address] = key;
         }
     }
+    // design-child-ids-0142 phase 1: our own actors bound to an announced slot are copies of it as well.
+    for (const auto& [address, key] : slot_bound_) {
+        if (decided_.contains(key)) {
+            bound_[address] = key;
+        }
+    }
+}
+
+std::vector<Sync::DropMaker> Sync::DropMakers() const {
+    std::vector<DropMaker> out;
+    std::map<proto::ObjectId, std::uint8_t> awaited;  // design-child-ids-0142 P2: per maker, slot words still open
+    for (const auto& [key, d] : decided_) {
+        if (d.slot && !d.removed && !d.slot_bound && d.address == 0) {
+            std::uint8_t& n = awaited[d.slot->maker];
+            if (n < 255) ++n;
+        }
+    }
+    for (const auto& [address, o] : objects_) {
+        const std::uint8_t owner = OwnerOf(o.id);
+        if (owner == 0 && !word_dead_.contains(address)) {
+            continue;  // no owner known: no shared thing yet (verdict rule 1, the game's own roll passes)
+        }
+        const auto open = awaited.find(o.id);
+        out.push_back({address, o.id, owner == self_, !o.life && o.reacts && !IsBossOrPart(o.name),
+                       word_dead_.contains(address), o.name, open != awaited.end() ? open->second : std::uint8_t{0}});
+    }
+    return out;
 }
 
 std::vector<EnemyCopy> Sync::Creates() const {
     std::vector<EnemyCopy> out;
     for (const auto& [key, d] : decided_) {
+        // design-child-ids-0142 phase 1: a child named by its slot is our own maker's actor there (bound: never
+        // made), or made by name only once our maker had kSlotWaitUs to fill the slot itself.
+        if (d.slot && (d.slot_bound || (d.address == 0 && last_tick_us_ < d.got_us + kSlotWaitUs))) {
+            continue;
+        }
         out.push_back({key, d.name, d.position, d.removed, d.dead ? std::uint8_t{0} : kRemakes});
     }
     return out;
@@ -2649,6 +2689,49 @@ void Sync::NoteDrift(std::uint64_t address, const proto::Vec3& put, const proto:
     }
 }
 
+// design-child-ids-0142 phase 1: a fresh actor the walk found in a live maker's holder (Seen::child_slot) is that
+// maker's child in that slot, in every game the same (maker id, holder, item). The owner's word for the slot binds
+// our own actor there; our own maker's fill is shared with its slot; a copy maker's own fill waits kSlotWaitUs for
+// the owner's word and is then deleted. A maker nobody owns yet, or one not in our walk: today's rules (none).
+Sync::SlotCall Sync::SlotCallOf(std::uint8_t self, const Seen& s, std::uint64_t now_us, std::uint64_t& key,
+                                std::optional<proto::ObjectSlot>& slot) {
+    if (!child_slots_on_ || !s.child_slot || (s.hash != 0 && s.hash != kNoHash)) {
+        return SlotCall::none;
+    }
+    const auto maker = objects_.find(s.child_slot->maker);
+    if (maker == objects_.end()) {
+        return SlotCall::none;
+    }
+    slot = proto::ObjectSlot{maker->second.id, s.child_slot->holder, s.child_slot->item};
+    bool found = false;
+    for (const auto& [k, d] : decided_) {
+        if (d.removed || d.slot != slot || d.slot_bound || d.address != 0 || being_made_.contains(k)) {
+            continue;
+        }
+        if (!found || d.got_us > decided_.at(key).got_us) {
+            key = k;  // the newest word for the slot (a re-made child, IsAutoRecreate, is a new id in it)
+            found = true;
+        }
+    }
+    if (found) {
+        return SlotCall::bind;
+    }
+    const std::uint8_t owner = OwnerOf(maker->second.id);
+    if (owner == self) {
+        slot_first_seen_.erase(s.address);
+        return SlotCall::share;
+    }
+    const auto first = slot_first_seen_.try_emplace(s.address, now_us).first;
+    if (now_us - first->second < kSlotWaitUs) {
+        return SlotCall::hold;
+    }
+    if (owner == 0) {
+        slot_first_seen_.erase(s.address);
+        return SlotCall::none;
+    }
+    return SlotCall::refuse;
+}
+
 void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_us,
                 const std::vector<Seen>& seen, std::vector<proto::Message>& send,
                 std::vector<LifeWrite>& writes) {
@@ -3492,6 +3575,21 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             d.twin = kTwinRetired;
         }
     }
+    // design-child-ids-0142 phase 1: our own actor bound to a slot left the walk. While the owner's child lives, the
+    // director makes it by name now (Creates); a held fill that left is forgotten.
+    for (auto it = slot_bound_.begin(); it != slot_bound_.end();) {
+        if (now_seen.contains(it->first)) {
+            ++it;
+            continue;
+        }
+        if (const auto d = decided_.find(it->second); d != decided_.end() && !d->second.removed) {
+            d->second.slot_bound = false;
+            d->second.address = 0;
+        }
+        it = slot_bound_.erase(it);
+    }
+    std::erase_if(slot_first_seen_, [&now_seen](const auto& e) { return !now_seen.contains(e.first); });
+    std::erase_if(word_dead_, [&now_seen](const std::uint64_t a) { return !now_seen.contains(a); });
     for (auto it = decided_.begin(); it != decided_.end();) {
         // A copy removed by its maker and no longer on our list is done.
         const bool left = it->second.address == 0 || !now_seen.contains(it->second.address);
@@ -3560,6 +3658,11 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             o.max = s->life->max;
             o.walk_alive = s->life->life > 0;  // fix-discord-u16-b1-3 (first seen at 0: no death of ours)
         }
+        // design-child-ids-0142 phase 1: a made child found in its maker's holder is named by that slot.
+        std::uint64_t slot_key = 0;
+        std::optional<proto::ObjectSlot> slot;
+        const SlotCall slot_call =
+            bound_.contains(s->address) ? SlotCall::none : SlotCallOf(self, *s, now_us, slot_key, slot);
         if (const auto bound = bound_.find(s->address); bound != bound_.end()) {
             // A copy the director made of a decided or announced one.
             Decided& d = decided_.at(bound->second);
@@ -3568,6 +3671,42 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             }
             d.address = s->address;
             o.id = d.id;
+            o.slot = d.slot;
+        } else if (slot_call == SlotCall::bind) {
+            // The owner announced this slot: our own maker's actor in it is that child (bound, never doubled).
+            Decided& d = decided_.at(slot_key);
+            d.address = s->address;
+            d.slot_bound = true;
+            slot_bound_[s->address] = slot_key;
+            bound_[s->address] = slot_key;
+            slot_first_seen_.erase(s->address);
+            o.id = d.id;
+            o.slot = slot;
+            notes_.emplace_back("child slot: our maker's own " + s->name + " in item " + std::to_string(slot->item) +
+                                " is player " + std::to_string(d.id.maker) + "'s");
+        } else if (slot_call == SlotCall::share) {
+            // Our maker filled this slot: shared with its slot, so every other game takes its own actor there.
+            o.id = {proto::ObjectKind::made, self, ++made_counter_};
+            o.spawned_us = now_us;
+            o.slot = slot;
+            owners_[o.id] = {self, 0};
+            proto::ObjectSpawn spawn;
+            spawn.id = o.id;
+            spawn.actor = o.name;
+            spawn.state = StateOf(o, now_us);
+            spawn.state.slot = slot;
+            send.emplace_back(std::move(spawn));
+            notes_.emplace_back("child slot: shared " + s->name + " item " + std::to_string(slot->item));
+        } else if (slot_call == SlotCall::hold) {
+            continue;  // a copy maker's own fill: the owner's word may still come
+        } else if (slot_call == SlotCall::refuse) {
+            if (!refused_.contains(s->address)) {
+                ++refused_count_;
+                notes_.emplace_back("child slot: our copy maker's own " + s->name + " in item " +
+                                    std::to_string(slot->item) + ", no owner's word: deleted");
+            }
+            refused.insert(s->address);
+            continue;
         } else if (const auto made = share_made_.find(s->address);
                    made != share_made_.end() && made->second == s->name) {
             // Trial of Courage P0 (ShareMade): an enemy our dev command made, bound by the director: ours, a made id
@@ -3777,9 +3916,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             own.dead_at = now_us;
             if (own.life && *own.life > 0) {
                 Lower(own, 0, now_us, writes, 0);
-                if (quiet_kills_.size() < 64) {
-                    quiet_kills_.push_back({s->address, own.position});  // NEXT2-72: its drop was rolled at the copy's death
-                }
+                // NEXT2-72, design-drop-owner-roll-0142 P2: its drop was rolled at the copy's death long ago: our
+                // game's roll at this kill is stopped at the create (verdict rule 2).
+                word_dead_.insert(s->address);
             } else {
                 own.dead_now = true;
             }
@@ -4587,7 +4726,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
     std::vector<GroupInput> walk;
     walk.reserve(objects_.size());
     for (const auto& [address, o] : objects_) {
-        walk.push_back({o.id, o.name, o.position});
+        walk.push_back({o.id, o.name, o.position,
+                        o.slot ? std::optional<proto::ObjectId>{o.slot->maker} : std::nullopt});  // child-ids P1
     }
     std::vector<proto::ObjectGroupEntry> groups = GroupsOf(walk, group_links_);
     group_links_.clear();
@@ -4916,9 +5056,12 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             if (!spawn->state.position || !Finite(*spawn->state.position)) {
                 continue;
             }
+            // design-child-ids-0142 phase 1: a made child named by its maker slot (component 37), any kind.
+            const bool by_slot = made && child_slots_on_ && spawn->state.slot.has_value();
             if (made && (spawn->id.maker == self || spawn->id.maker == 0 ||
-                         !(IsRolled(spawn->actor) || IsHatchling(spawn->actor) || IsSplitPart(spawn->actor) ||
-                           !MinionMaker(spawn->actor).empty() || IsRunTimeSpawn(spawn->actor)))) {
+                         !(by_slot || IsRolled(spawn->actor) || IsHatchling(spawn->actor) ||
+                           IsSplitPart(spawn->actor) || !MinionMaker(spawn->actor).empty() ||
+                           IsRunTimeSpawn(spawn->actor)))) {
                 continue;
             }
             if (made && IsRolled(spawn->actor) && CoopRogueArena::RollIsRogue(rogue_run_on_, rogue_arena_, spawn->actor)) {
@@ -4932,7 +5075,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             if (rogue_share) {
                 rogue_ids_.insert(spawn->id);
             }
-            if (made && IsRunTimeSpawn(spawn->actor) && !rogue_share && find(spawn->id) == nullptr) {
+            if (made && !by_slot && IsRunTimeSpawn(spawn->actor) && !rogue_share && find(spawn->id) == nullptr) {
                 // Row 348: two games made the same enemy at once and each shared its own (a wave both games'
                 // Links set off). The lower player number's is the one: a higher one's is not made here (it
                 // deletes its own when ours reaches it); ours goes for a lower one's (OBJECT_REMOVE gone), one
@@ -4971,7 +5114,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                     objects_.erase(twin);
                 }
             }
-            if (made && IsSplitPart(spawn->actor)) {
+            if (made && !by_slot && IsSplitPart(spawn->actor)) {
                 // Row 172: two games split the same Floormaster at once (each shared its brood). The lower player
                 // number's is the one: a higher one's is not made here (it removes its own when ours reaches it);
                 // ours goes for a lower one's (OBJECT_REMOVE gone: the others delete their copies of it).
@@ -5068,6 +5211,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             d.position = *spawn->state.position;
             d.spawned_at = d.position;
             d.got_us = now_us;
+            if (by_slot) {
+                d.slot = spawn->state.slot;  // design-child-ids-0142 P1: bound to our own maker's actor there
+            }
             decided_.emplace(next_key_++, std::move(d));
             if (made) {
                 owners_[spawn->id] = {spawn->id.maker, 0};
@@ -5076,6 +5222,13 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             }
         } else if (const auto* remove = std::get_if<proto::ObjectRemove>(&m)) {
             held_.erase(remove->id);
+            if (remove->reason == proto::RemoveReason::dead && remove->player_number != self) {
+                // design-drop-owner-roll-0142 P1 (verdict rule 2): its roller's word said it dead; our copy's own death
+                // after this rolls nothing (the previous owner's word after a hand-over too).
+                if (const Object* dead = find(remove->id); dead != nullptr) {
+                    word_dead_.insert(dead->address);
+                }
+            }
             if (rogue_ids_.contains(remove->id)) {
                 rogue_ended_.insert(remove->id);  // (field arena F2: RogueCounts)
             }
@@ -5200,8 +5353,8 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                         if (IsBossPart(o->name)) {
                             o->death_due_at = std::max<std::uint64_t>(now_us, 1);  // (fix-jabu-jellyfish-unstick-crash-0143)
                         }
-                        if (had == owners_.end() && quiet_kills_.size() < 64) {
-                            quiet_kills_.push_back({o->address, o->position});  // NEXT2-72: no second drop
+                        if (had == owners_.end()) {
+                            word_dead_.insert(o->address);  // NEXT2-72: no second drop (verdict rule 2)
                         }
                     } else if (had == owners_.end() && !o->life) {
                         o->dead_now = true;
@@ -6313,21 +6466,6 @@ void Sync::SetStatusWorn(const std::vector<std::uint64_t>& worn) {
     }
 }
 
-std::vector<std::uint64_t> Sync::Holds(std::uint64_t now_us) const {
-    std::vector<PoseWrite> placed;
-    Poses(now_us, placed);
-    std::vector<std::uint64_t> out;
-    for (const PoseWrite& w : placed) {
-        const auto o = objects_.find(w.address);
-        // Native boss sync: a boss copy that takes its owner's verbs must
-        // run its own AI, so it is never held (also between owners).
-        if (o != objects_.end() && o->second.reacts && !o->second.boss_native) {
-            out.push_back(w.address);
-        }
-    }
-    return out;
-}
-
 float FrameAfter(float frame, float rate, std::int64_t age_us) {
     if (!std::isfinite(frame) || !std::isfinite(rate)) {
         return 0.0f;
@@ -6530,6 +6668,13 @@ std::vector<std::uint64_t> Sync::Removes() const {
     std::vector<std::uint64_t> out(hidden_.begin(), hidden_.end());
     out.insert(out.end(), refused_.begin(), refused_.end());
     out.insert(out.end(), dead_.begin(), dead_.end());
+    // design-child-ids-0142 phase 1: our own actor bound to a slot whose owner removed it (the director never made
+    // it, so it is not the director's to delete).
+    for (const auto& [address, key] : slot_bound_) {
+        if (const auto d = decided_.find(key); d != decided_.end() && d->second.removed) {
+            out.push_back(address);
+        }
+    }
     return out;
 }
 

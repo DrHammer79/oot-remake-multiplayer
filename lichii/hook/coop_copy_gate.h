@@ -13,7 +13,7 @@
 // only (Gated, Refuse); the miss with no copies is one atomic load. Clear from another thread (a scene change) only
 // sets the count to 0 and asks the writer to wipe the slots at its next frame.
 //
-// Kill switch: LICHII_COOP_COPY_BODY=0 (the Mover then never fills it).
+// Always on (enemy-sync phase 7 removed the LICHII_COOP_COPY_BODY kill switch).
 //
 // enemy-sync phase 6: bosses and their parts are gated too. Each entry says which own stun of the copy still plays
 // (Pass): a plain enemy's own plain stun (the N4 fallback), a boss's own stun (row 169: a weak-point hit, the only
@@ -206,15 +206,6 @@ public:
     // The total of refused asks so far (the 5 s log line).
     std::uint64_t RefusedTotal() const { return refused_.load(std::memory_order_relaxed); }
     std::size_t Count() const { return count_.load(std::memory_order_acquire); }
-
-    // LICHII_COOP_COPY_BODY=0 turns the gate off (read once).
-    static bool On() {
-        static const bool on = [] {
-            const char* v = std::getenv("LICHII_COOP_COPY_BODY");
-            return v == nullptr || std::string_view(v) != "0";
-        }();
-        return on;
-    }
 
 private:
     static constexpr std::uint64_t kEmpty = 0;
