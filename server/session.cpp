@@ -1527,6 +1527,43 @@ void Session::on_mods(ConnectionId id, Connection& c, Message& message, std::uin
   hv_recheck(now_us);
   // Seed gate: the host's list (or settings) came: the joiners who wait for its seed check are let in or refused now.
   if (host_ && *host_ == id) recheck_world_waits(now_us);
+  if (std::holds_alternative<ModList>(message)) mods_gate_check(now_us);
+}
+
+void Session::mods_gate_check(std::uint64_t now_us) {
+  if (!config_.mods_gate || !host_) return;
+  const auto host = connections_.find(*host_);
+  if (host == connections_.end() || !host->second.mods) return;   // (the host's list not in yet: nobody is checked)
+  const ModList& host_mods = *host->second.mods;
+  std::vector<ConnectionId> over;
+  for (auto& [cid, c] : connections_) {
+    if (cid == *host_ || c.state != State::joined || c.parent || !c.mods) continue;
+    bool differs = false;
+    for (const ModDiff& d : mod_diffs(host_mods, *c.mods)) {
+      // (hashes made another way: one kit is older, which wrong_coop_version already turns away)
+      differs = differs || (d.kind != ModDiffKind::host_kit_older && d.kind != ModDiffKind::own_kit_older);
+    }
+    if (!differs) {
+      if (c.mods_differ_since != 0) log("player " + std::to_string(c.number) + "'s mods match the host's now");
+      c.mods_differ_since = 0;
+    } else if (c.mods_differ_since == 0) {
+      c.mods_differ_since = now_us == 0 ? 1 : now_us;
+      log("player " + std::to_string(c.number) + "'s mods differ from the host's: " +
+          std::to_string(config_.mods_grace_us / 1'000'000) + " s to match them (public game)");
+    } else if (now_us - c.mods_differ_since >= config_.mods_grace_us) {
+      over.push_back(cid);
+    }
+  }
+  for (const ConnectionId cid : over) {
+    const auto it = connections_.find(cid);
+    if (it == connections_.end()) continue;
+    ++stats_.mods_differ;
+    send(cid, kChannelSession, Refused{RefuseReason::mods_differ});
+    actions_.push_back(DisconnectAction{cid});
+    remove_player(cid, LeaveReason::kicked, now_us,
+                  "mods still differ from the host's after " + std::to_string(config_.mods_grace_us / 1'000'000) +
+                      " s (public game)");
+  }
 }
 
 // Seed gate (SessionConfig::seed_gate, docs/seed-gate.md). The first player in hosts and is never checked.
@@ -5405,6 +5442,7 @@ void Session::tick(std::uint64_t now_us, std::uint64_t stood_still_us, std::size
   run_deferred(now_us);  // reliable messages that waited for their sender's rate
   run_held_mod_data(now_us);  // MOD_DATA changes that waited for their sender's budget
   hv_send(hv_.tick(now_us));   // Heroes vs Villains: a round's clock
+  mods_gate_check(now_us);     // public games: a player whose mods still differ after its grace (cheap: no list, no work)
   if (hv_pending_ && now_us - hv_told_us_ >= kHvPreflightGapUs) hv_recheck(now_us);   // a held preflight (<= 1/s)
   ledger_close(now_us);       // bsc-scenes-ledger: fights whose death's wait is over
   // Scenes kept for a dropped player's rejoin whose window is over.
