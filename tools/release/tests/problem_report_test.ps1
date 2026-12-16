@@ -433,8 +433,8 @@ foreach ($c in @(
 foreach ($c in @(
     @{ t = 'reliable 0, unreliable 1 (OBJECT_SAMPLE 1); players dropped to rejoin 0'; r = $true }
     @{ t = 'reliable 0, unreliable 3; players dropped to rejoin 0'; r = $true }
-    @{ t = 'reliable 1, unreliable 0 (FLAGS 1); players dropped to rejoin 0'; r = $false }
-    @{ t = 'reliable 10, unreliable 1 (FLAGS 10, OBJECT_SAMPLE 1); players dropped to rejoin 0'; r = $false }
+    @{ t = 'reliable 1, unreliable 0 (FLAGS 1); players dropped to rejoin 0'; r = $true }   # (filter-28: no one dropped: sends to a player already going, counted only; context)
+    @{ t = 'reliable 10, unreliable 1 (FLAGS 10, OBJECT_SAMPLE 1); players dropped to rejoin 0'; r = $true }
     @{ t = 'reliable 0, unreliable 1 (OBJECT_SAMPLE 1); players dropped to rejoin 1'; r = $false }
 )) { Check ((Test-ProblemLine "[hos host] coop: host: messages the server could not send: $($c.t)") -eq (-not $c.r)) "refused sends routine=$($c.r): $($c.t)" }
 
@@ -548,7 +548,6 @@ $ctx23 = @(
     '[hos ModuleSystemWorker2] coop: scene flow: the map change event Dm_SY_BancChangeGo is refused: the way back to the title has pressed Title Screen (said 8 times at most)',
     '[hos BaseProcExecutor3] coop: cutscene: our game started Dm_InsideGanonCastle_0190: not sent (a part of a gift scene (its setting gives the gift): joined alone it spends the gift here without it)',
     '[hos BaseProcExecutor3] coop: cutscene: our game started Dm_InsideGanonCastle_0190: not sent (the game has no event setting of that name)',
-    '[hos BaseProcExecutor3] coop: cutscene: our game started Dm_InsideGanonCastle_0190: not sent (it changes the player''s own things)',
     '[hos BaseProcExecutor3] coop: cutscene: our game started Dm_InsideGanonCastle_0190: not sent (it turns a room of each game''s own (the held flags bring it))'
 )
 foreach ($l in $ctx23) { Check ((Get-ProblemKind $l) -eq 'context') "filter-23 context: $l" }
@@ -681,6 +680,80 @@ Check ($null -eq (New-ProblemReport @($log26) $s26 (Join-Path $tmp 'f26') '' 'Te
 $log26r = New-Log 'filter26_real_log.txt' 'abce2626abce2626abce2626abce2626' ($ctx26 + '[hos host] coop: enemy form: the start was refused')
 $r26 = New-ProblemReport @($log26r) $s26 (Join-Path $tmp 'f26real') '' 'Testuser' 'TESTPC-01'
 Check ($null -ne $r26 -and (Read-ReportZip $r26.Zip) -match 'not taken again: no load followed' -and (Read-ReportZip $r26.Zip) -match 'never showed the stun pose' -and (Read-ReportZip $r26.Zip) -match 'enemy that was not here was lost') 'filter-26: beside a real problem they stay in the text'
+
+# fix-pack-make-crash-0144: the failed pack make's kept lines (puppet-pack.ps1 Save-SquadalaPackFailTail) go into a report
+# that has the game's 'no puppet pack' line, masked, under their heading; never into one without it, never counted.
+$packFail = Join-Path $tmp 'pack-make-failed.txt'
+[System.IO.File]::WriteAllText($packFail, "why: the make crashed (0xC0000409, fail-fast: its Python or a native part stopped itself)`r`nmake.err (last 1 lines):`r`n  File ""C:\Users\Testuser\Squadala\tools\puppet_pack\bfres.py"", line 120 in read`r`n")
+$sPk = @{ choice = 'on'; runs = @(); sent = [ordered]@{} }
+$logPk = New-Log 'pack_log.txt' 'abcf3030abcf3030abcf3030abcf3030' @('[hos host] coop: look: no puppet pack at <profile>/mods/coop-puppet (Longshot 4): no such folder; the kit''s start said: the make failed: it crashed (0xC0000409, fail-fast)')
+$rPk = New-ProblemReport @($logPk) $sPk (Join-Path $tmp 'pk') '' 'Testuser' 'TESTPC-01' -PackTailFile $packFail
+$tPk = if ($rPk) { Read-ReportZip $rPk.Zip } else { '' }
+Check ($null -ne $rPk -and $rPk.Count -eq 1 -and $tPk.Contains($script:ProblemPackTailHeading) -and $tPk -match 'bfres\.py", line 120 in read' -and $tPk -notmatch 'Testuser') "pack tail: a 'no puppet pack' report carries the make's own last lines, masked, not counted [$tPk]"
+$sPk2 = @{ choice = 'on'; runs = @(); sent = [ordered]@{} }
+$logPk2 = New-Log 'pack2_log.txt' 'abd03030abd03030abd03030abd03030' @('[hos Presentation Thread] coop: boss: could not move into the boss room of InsideTheDekuTree after 5 tries; giving up')
+$rPk2 = New-ProblemReport @($logPk2) $sPk2 (Join-Path $tmp 'pk2') '' 'Testuser' 'TESTPC-01' -PackTailFile $packFail
+Check ($null -ne $rPk2 -and -not (Read-ReportZip $rPk2.Zip).Contains($script:ProblemPackTailHeading)) 'pack tail: a report without the no puppet pack line has none'
+
+# filter-27 (0144): a host's ban, a boss AI's designed re-choice, the autosave-cooldown fallback and a full game (reason 3) are designed notes
+$ctx27 = @(
+    '[hos sead::MainThread] warning: coop: server refused: the host banned you from this game: you cannot join it again until the host stops hosting',
+    '[hos Presentation Thread] coop: bosses: Boss_Goma: ours held ''Wait'' (brain 3, action 12, life 6) 20 s with no hit: stuck, its AI chooses again (1 of 3)',
+    '[hos Presentation Thread] coop: bosses: Boss_Dodongo: ours held ''Roll'' (brain 2, action none, life 12) 20 s with no hit: stuck, its AI chooses again (3 of 3)',
+    '[hos host] warning: coop: save: our game is in its autosave cooldown for longer than the wait and its last save is more than 30 s old: sending our last save on disk at once, not the game as it is now',
+    '[hos host] coop: host: refused a connection, reason 3',
+    '[hos host] coop: host: refused a connection, reason 3: 4 players wait for the host''s answer already',
+    '[hos sead::MainThread] warning: coop: voice: microphone USB Audio Device is not connected; silence until it is back',
+    '[hos host] coop: save: our game''s gate refused the autosave ask (step 4, a player state it does not save in (a talk or a cutscene), +0x158 = 0x0, Bool 0x1a2b clear, no cooldown): asked again every 500 ms for 25 s',
+    '[hos host] warning: coop: save: our game did not save within 25 s of the ask (it took the ask or was in a talk or a cutscene the whole wait): sending our last save on disk, not the game as it is now',
+    '[hos host] warning: coop: save: our game did not save within 60 s of the ask (it refused: a boss room, just saved at a door, or its own off bits): sending our last save on disk, not the game as it is now',
+    '[hos host] warning: coop: save: our game''s autosave is off (its own setting): sending our last save on disk at once, not the game as it is now',
+    '[hos host] warning: coop: save: our game''s own gate refused the autosave the whole window: the guests get our last save on disk',
+    '[hos host] coop: save: our game''s gate refused the autosave ask (step 2, the game''s autosave-off Bool 0x1a2b is set, +0x158 = 0x0) after 1 refusals: the guests get our last save on disk at once',
+    '[hos host] coop: multiplayer tab: local co-op: launcher: 1 started, 0 ran already, 0 did not start; restart asked [], restarted [], lost [], not refit [1]: Not enough free memory for 1 game (about 6 GB needed, 3 GB free: RAM + page file). The game may close: close other programs, or free space on drive C: (too full for the page file to grow).'
+)
+foreach ($l in $ctx27) { Check ((Get-ProblemKind $l) -eq 'context') "filter-27 context: $l" }
+foreach ($l in @(
+    '[hos host] warning: coop: server refused: wrong game build',
+    '[hos Presentation Thread] coop: bosses: Boss_Goma: ours held ''Wait'' 60 s with no hit: stuck, its AI gave up',
+    '[hos host] warning: coop: save: could not send our save to player 2',
+    '[hos host] coop: host: refused a connection, reason 13',
+    '[hos sead::MainThread] warning: coop: voice: microphone USB Audio Device could not be opened',
+    '[hos host] warning: coop: save: our game''s own gate refused the autosave the whole window: the test''s autosave is not asked',
+    '[hos host] coop: multiplayer tab: local co-op: launcher: 1 started, 0 ran already, 0 did not start; restart asked [], restarted [], lost [2], not refit [1]: Not enough free memory for 1 game (about 6 GB needed, 3 GB free: RAM + page file). The game may close: close other programs.'
+)) { Check ((Get-ProblemKind $l) -eq 'problem') "filter-27 problem: $l" }
+$s27 = @{ choice = 'on'; runs = @(); sent = [ordered]@{} }
+$log27 = New-Log 'filter27_log.txt' 'abcd2727abcd2727abcd2727abcd2727' $ctx27
+Check ($null -eq (New-ProblemReport @($log27) $s27 (Join-Path $tmp 'f27') '' 'Testuser' 'TESTPC-01')) 'filter-27: these lines alone make no report'
+$log27r = New-Log 'filter27_real_log.txt' 'abce2727abce2727abce2727abce2727' ($ctx27 + '[hos host] warning: coop: save: could not send our save to player 2')
+$r27 = New-ProblemReport @($log27r) $s27 (Join-Path $tmp 'f27real') '' 'Testuser' 'TESTPC-01'
+$z27 = if ($r27) { Read-ReportZip $r27.Zip } else { '' }
+Check ($null -ne $r27 -and $z27 -match 'the host banned you' -and $z27 -match 'its AI chooses again' -and $z27 -match 'autosave cooldown for longer' -and $z27 -match 'reason 3' -and $z27 -match 'could not send our save') 'filter-27: beside a real problem they stay in the text'
+
+# filter-28 (0144): designed notes: a horse hit that is not ours, a copy's PreDie judged by its player's game, a story scene
+# that changes the player's own things, a boss's restart refused as its slot was busy (routine); the slow-disk save list
+# watch and the server's send counters with no player dropped (context). The near lines still count.
+foreach ($l in @(
+    '[hos host] coop: horse hit: horse copy hit (P2''s Epona, counted 4): not sent: not ours (an enemy''s or another player''s) (3 so far)',
+    '[hos Presentation Thread] coop: native player: P2''s copy''s own PreDie (the game''s death reaction, it would ask Delayed_GameOver) not taken: its player''s game judges its death (600 times)',
+    '[hos BaseProcExecutor3] coop: cutscene: our game started Dm_InsideGanonCastle_0190: not sent (it changes the player''s own things)',
+    '[hos Presentation Thread] coop: bosses: Boss_Goma: its move started over as ours was not taken by the game (3: its slot had taken a request this frame)'
+)) { Check ((Get-ProblemKind $l) -eq '') "filter-28 routine: $l" }
+$ctx28 = @(
+    '[hos ModuleSystemWorker2] warning: coop: title: save list: not read again after 10 s (state 1, the game reading; a save yes, a Master Quest save no, latest slot -1): still watched',
+    '[hos host] coop: host: messages the server could not send: reliable 2, unreliable 1 (PLAYER_LEFT 1, PLAYER_POSE 1, DIFFICULTY 1); players dropped to rejoin 0'
+)
+foreach ($l in $ctx28) { Check ((Get-ProblemKind $l) -eq 'context') "filter-28 context: $l" }
+foreach ($l in @(
+    '[hos host] coop: horse hit: horse copy hit (P2''s Epona, counted 4): not sent: the server is gone (3 so far)',
+    '[hos ModuleSystemWorker2] warning: coop: title: save list: the game''s re-read never ran after 10 s (state 1; a save yes): the new list shows when the title opens again',
+    '[hos Presentation Thread] coop: bosses: Boss_Goma: its move started over as ours was not taken by the game (2)',
+    '[hos Presentation Thread] coop: bosses: Boss_Goma: its own move made late was not taken by the game (3: its slot had taken a request this frame)',
+    '[hos host] coop: host: messages the server could not send: reliable 1, unreliable 0 (PLAYER_LEFT 1); players dropped to rejoin 1'
+)) { Check ((Get-ProblemKind $l) -eq 'problem') "filter-28 problem: $l" }
+$s28 = @{ choice = 'on'; runs = @(); sent = [ordered]@{} }
+$log28 = New-Log 'filter28_log.txt' 'abcd2828abcd2828abcd2828abcd2828' $ctx28
+Check ($null -eq (New-ProblemReport @($log28) $s28 (Join-Path $tmp 'f28') '' 'Testuser' 'TESTPC-01')) 'filter-28: these lines alone make no report'
 
 Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 if ($failed) { Write-Host "$failed check(s) failed"; exit 1 }

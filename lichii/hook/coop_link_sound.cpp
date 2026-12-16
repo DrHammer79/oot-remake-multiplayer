@@ -17,6 +17,7 @@
 #include "coop_navi_state.h"  // fix-owner6-nayru: FindIndex, the xlink chain
 #include "coop_ocarina_sound.h"  // design-ocarina-songs-heard: the songs' catch
 #include "coop_puppet.h"
+#include "coop_puppet_sound.h"  // fix-random-sfx-0144: the running list's walk (addr)
 #include "coop_spawn.h"  // design-nayru-puppet: CastFieldStandIn (Din's Fire is never repeated nor carried)
 
 namespace CoopLinkSound {
@@ -461,6 +462,114 @@ std::string NameAt(std::uint64_t asset_cell, const Read& read) {
     return {};  // longer than the protocol takes
 }
 
+namespace {
+// fix-random-sfx-0144: phase 0 -> phase 1 of one emit on this thread (nested emits stack, matched by depth).
+struct PendingEmit {
+    int depth = 0;
+    std::uint64_t user = 0;
+    std::uint64_t asset = 0;
+    std::string name;
+    std::vector<std::uint64_t> before;  // the events of the asset our user ran before the game's emit
+};
+thread_local std::vector<PendingEmit> t_pending;
+thread_local int t_depth = 0;
+std::atomic<bool> g_check_on{false};     // a phase 1 was seen: names wait for it
+std::atomic<bool> g_check_aside{false};  // kEmitCheckProof checked, none made: every name goes as before
+EmitCheck& CheckCounts() {  // under CaughtMutex
+    static EmitCheck c;
+    return c;
+}
+std::set<std::string>& UnheardSaid() {  // under CaughtMutex
+    static std::set<std::string> s;
+    return s;
+}
+
+// The events in user's running list (CoopPuppetSound::Events' walk, with a plain Read) whose asset is `asset`.
+std::vector<std::uint64_t> EventsOf(std::uint64_t user, std::uint64_t asset, const Read& read) {
+    namespace sa = CoopPuppetSound::addr;
+    std::vector<std::uint64_t> out;
+    std::int32_t offset = 0;
+    std::uint64_t link = 0;
+    if (user == 0 || asset == 0 || !read(user + sa::kUserLinkOffset, &offset, sizeof offset) ||
+        !read(user + sa::kUserFirstLink, &link, sizeof link)) {
+        return out;
+    }
+    const std::uint64_t head = user + sa::kUserEvents;
+    for (int i = 0; link != 0 && link != head && i < kEmitCheckWalk; ++i) {
+        const std::uint64_t event = link - static_cast<std::uint64_t>(static_cast<std::int64_t>(offset));
+        std::uint64_t a = 0;
+        if (read(event + sa::kEventAsset, &a, sizeof a) && a == asset) {
+            out.push_back(event);
+        }
+        if (!read(link + sa::kLinkNext, &link, sizeof link)) {
+            break;
+        }
+    }
+    return out;
+}
+}  // namespace
+
+void EmitBegin() {
+    ++t_depth;
+}
+
+void OnEmitDone(const Read& read) {
+    const int depth = t_depth;
+    if (t_depth > 0) {
+        --t_depth;  // (the first call can be a phase 1 without its phase 0)
+    }
+    g_check_on.store(true, std::memory_order_relaxed);
+    if (t_pending.empty() || t_pending.back().depth != depth) {
+        return;  // nearly every call: not a sound of our Link's
+    }
+    PendingEmit p = std::move(t_pending.back());
+    t_pending.pop_back();
+    const std::vector<std::uint64_t> after = EventsOf(p.user, p.asset, read);
+    const bool made = std::any_of(after.begin(), after.end(), [&p](std::uint64_t e) {
+        return std::find(p.before.begin(), p.before.end(), e) == p.before.end();
+    });
+    std::lock_guard lock(CaughtMutex());
+    auto& c = CheckCounts();
+    ++c.checked;
+    ++(made ? c.made : c.unmade);
+    if (!made && c.made == 0 && c.checked >= kEmitCheckProof &&
+        !g_check_aside.exchange(true, std::memory_order_relaxed)) {
+        ProbeLines().push_back("coop: link sound: the emit check stepped aside (" + std::to_string(c.checked) +
+                               " of our Link's sounds checked, none seen in its running list): every one is sent "
+                               "as before (fix-random-sfx-0144)");
+    }
+    if (!made && !g_check_aside.load(std::memory_order_relaxed)) {
+        if (UnheardSaid().size() < kUnheardSaidMax && UnheardSaid().insert(p.name).second) {
+            ProbeLines().push_back("coop: link sound '" + p.name +
+                                   "' not sent: the game's emit made no sound on our Link (first time; " +
+                                   std::to_string(c.unmade) + " of " + std::to_string(c.checked) +
+                                   " checked so far; fix-random-sfx-0144)");
+        }
+        return;
+    }
+    if (Caught().size() < kCaughtMax) {
+        Caught().push_back(std::move(p.name));
+    }
+}
+
+EmitCheck EmitCheckNow() {
+    std::lock_guard lock(CaughtMutex());
+    EmitCheck c = CheckCounts();
+    c.on = g_check_on.load(std::memory_order_relaxed);
+    c.aside = g_check_aside.load(std::memory_order_relaxed);
+    return c;
+}
+
+void ResetEmitCheck() {
+    std::lock_guard lock(CaughtMutex());
+    CheckCounts() = {};
+    UnheardSaid().clear();
+    g_check_on.store(false, std::memory_order_relaxed);
+    g_check_aside.store(false, std::memory_order_relaxed);
+    t_pending.clear();
+    t_depth = 0;
+}
+
 bool OnEmit(std::uint64_t user, std::uint64_t asset_cell, const Read& read) {
     const std::uint64_t ours = OurUser();
     const std::uint64_t our_effects = OurEffectUser();
@@ -536,6 +645,14 @@ bool OnEmit(std::uint64_t user, std::uint64_t asset_cell, const Read& read) {
     auto& caught = Caught();
     if (caught.size() >= kCaughtMax) {
         return false;
+    }
+    if (g_check_on.load(std::memory_order_relaxed) && !g_check_aside.load(std::memory_order_relaxed) &&
+        t_pending.size() < 8) {
+        // fix-random-sfx-0144: sent at phase 1 only if this emit made an event of the asset on our user.
+        std::uint64_t asset = 0;
+        read(asset_cell, &asset, sizeof asset);
+        t_pending.push_back(PendingEmit{t_depth, user, asset, std::move(name), EventsOf(user, asset, read)});
+        return true;
     }
     caught.push_back(std::move(name));
     return true;

@@ -482,6 +482,37 @@ heap comes out of; free and largest only for the heap classes whose numbers are 
 the last time (at most 3000 such lines a run). Plain guest reads off the game's thread: no lock, no game call, no write;
 build e0f3ccfa only; a failed read writes nothing. Solo too. Tests: `tests/hookshot/ui_heap_test.cpp`.
 
+## Create memory guard
+
+Patch 0094 (`nx2/coop_create_oom_guard.py`, fix-create-oom-crash-0144). While the game creates an actor (its BaseProcCreateAndDeleteThread: main+0x3bcdd78 ->
+main+0x8715c0 -> main+0x8719c0) it makes two arrays for the actor's effect user from the heap it was given (tryAlloc,
+the heap's vtable +0x30, at main+0x871a40 and main+0x871b34). In a full scene (Castle Town Market with several co-op
+players: each remote player is up to three heavy actors) the heap has no room and tryAlloc returns 0. The game then
+skips storing the array (cbz x0 to main+0x871ab8 / main+0x871ac8) but still calls the binder (main+0x32b6d0, vtable
++0x50 at main+0x871adc), which stores each entry into the array it never made (`stp x8, x9, [x27]` at main+0x32b85c,
+x27 = 0 + index * 16): a write at guest 0, crash lr 0x8034b858.
+
+The guard (two `Lifter.unless` rows, patch 0023's; both at labels of the function itself):
+
+- main+0x871ab8: x0 is 0 and the count w24 is 1 or more: the first array was not made. It is asked once of the heap the
+  game itself uses when given none ([HeapMgr + 8], the same load as main+0x871b74), at the game's own tryAlloc call
+  main+0x871a34 (x19 = 0 marks the second try). Not made there either: the load it replaces, then the bind is skipped.
+- main+0x871ac8 (the bind's first instruction, where every path meets): an array with a count of 1 or more and no
+  pointer (the entry x27: +8 for the first, +0x18 for the second): the second array is asked once of that heap the same
+  way (main+0x871b28); else the function's own epilogue runs (x19..x30 from its frame, sp + 0x70, return) without the
+  bind and without its 'bound' byte (entry + 0x20). The effect user is left with no property values; the actor is made.
+
+One line each time, at most 8 a run per site: `coop: create: an actor's effect-user array (N bytes) not made in heap
+H (class main+V, caller lr ..., ...): asked once of the game's own default heap | its bind is skipped`. Its heap and
+class answer which heap runs out (the RCA's open point). Build e0f3ccfa only; every word the guard relies on is
+checked, or it is left out. Test: `tools/hookshot/tests/test_create_oom_guard.py` (words decoded, and the C in a
+harness where a C compiler is found).
+
+This is the last line of defence. The module keeps the game from being asked again and again in such a scene: the
+Directors' shared create gate (`lichii/hook/coop_create_gate.h`): after a state-4 drop every create in the scene waits
+(5 s, then 10, 20, 40 s at most; a new scene starts again), never two heavy creates (puppet or real Player copies, Navi
+look copies) wait for the game's answer at once, and a player's look donor is asked after that player's own body.
+
 ## Loading screen kept
 
 Patch 0079 (`nx2/coop_loading_fade_keep.py`, rows 516 to 518: the endless black screen at loading zones). Pool kind 0x3b

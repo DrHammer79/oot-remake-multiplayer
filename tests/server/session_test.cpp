@@ -10880,39 +10880,45 @@ TEST_CASE("pvp native: an attacker who leaves takes its strikes in flight with i
   CHECK(h.session.stats().pvp_results_dropped == 1);
 }
 
-TEST_CASE("player lift: only a young Link is asked: an adult or an unknown age is refused not_young") {
+TEST_CASE("player lift: every age is asked (owner 2026-12-14), only an age not read yet is refused not_young") {
   Harness h;
   h.join(1, "Link");
   h.join(2, "Zelda");
   h.receive(1, LiftShare{true}, kChannelOwnership);
   h.receive(2, LiftShare{true}, kChannelOwnership);
-  // Placed together, but the lifted player's samples carry no age: refused, nothing reaches it.
+  // Placed together, but the lifted player's samples carry no age yet: refused, nothing reaches it.
   h.receive(1, young_at("Graveyard", Vec3{1, 0, 0}, Age::adult), kChannelPlayerSamples);
   h.receive(2, sample_at("Graveyard", Vec3{1, 0, 0}), kChannelPlayerSamples);
   h.clear();
   h.receive(1, LiftAsk{0, 2, 0}, kChannelOwnership);
   CHECK(h.to(2).empty());
   CHECK(only_message_to<LiftAnswer>(h, 1) == LiftAnswer{2, 1, LiftRefusal::not_young, 0});
-  // Adult: refused the same way.
+  CHECK(h.session.stats().lifts_not_young == 1);
+  // Adult lifted by an adult: passed on.
   h.receive(2, young_at("Graveyard", Vec3{1, 0, 0}, Age::adult), kChannelPlayerSamples);
   h.clear();
   h.receive(1, LiftAsk{0, 2, 0}, kChannelOwnership);
-  CHECK(h.to(2).empty());
-  CHECK(only_message_to<LiftAnswer>(h, 1) == LiftAnswer{2, 1, LiftRefusal::not_young, 0});
-  CHECK(h.session.stats().lifts_not_young == 2);
-  // Young (the lifter is adult: its age is never a reason): passed on.
+  CHECK(only_message_to<LiftAsk>(h, 2) == LiftAsk{1, 2, 0});
+  // Young lifted by an adult: passed on.
   h.receive(2, young_at("Graveyard", Vec3{1, 0, 0}), kChannelPlayerSamples);
   h.clear();
   h.receive(1, LiftAsk{0, 2, 0}, kChannelOwnership);
   CHECK(only_message_to<LiftAsk>(h, 2) == LiftAsk{1, 2, 0});
-  // A later sample without an age keeps the last one (child).
+  // Adult lifted by a young Link: passed on.
+  h.receive(1, young_at("Graveyard", Vec3{1, 0, 0}), kChannelPlayerSamples);
+  h.receive(2, young_at("Graveyard", Vec3{1, 0, 0}, Age::adult), kChannelPlayerSamples);
+  h.clear();
+  h.receive(1, LiftAsk{0, 2, 0}, kChannelOwnership);
+  CHECK(only_message_to<LiftAsk>(h, 2) == LiftAsk{1, 2, 0});
+  // A later sample without an age keeps the last one (adult).
   h.receive(2, sample_at("Graveyard", Vec3{1, 0, 0}), kChannelPlayerSamples);
   h.clear();
   h.receive(1, LiftAsk{0, 2, 0}, kChannelOwnership);
   CHECK(only_message_to<LiftAsk>(h, 2) == LiftAsk{1, 2, 0});
+  CHECK(h.session.stats().lifts_not_young == 1);
 }
 
-TEST_CASE("player lift: grown up while carried, the lifter's places stop at the server, its answers still go") {
+TEST_CASE("player lift: grown up while carried, the lifter's places still reach it and its answers still go") {
   Harness h;
   h.join(1, "Link");
   h.join(2, "Zelda");
@@ -10929,16 +10935,16 @@ TEST_CASE("player lift: grown up while carried, the lifter's places stop at the 
   h.clear();
   h.receive(1, LiftPlace{0, 2, LiftPhase::flying, {1, 2, 3}, 0, Vec3{5, 0, -1}, {}}, kChannelPlayerSamples);
   CHECK(only_message_to<LiftPlace>(h, 2) == LiftPlace{1, 2, LiftPhase::flying, {1, 2, 3}, 0, Vec3{5, 0, -1}, {}});
-  // The lifted player is adult now (the Master Sword): no place (flying or landed) reaches it.
+  // The lifted player is adult now (the Master Sword): an adult is carried too, so its places still reach it (its
+  // own game ends the carry by the event).
   h.receive(2, young_at("Graveyard", Vec3{1, 0, 0}, Age::adult), kChannelPlayerSamples);
   h.clear();
-  h.receive(1, LiftPlace{0, 2, LiftPhase::flying, {1, 2, 3}, 0, {}, {}}, kChannelPlayerSamples);
   h.receive(1, LiftPlace{0, 2, LiftPhase::landed, {1, 2, 3}, 0, {}, {}}, kChannelPlayerSamples);
-  CHECK(messages_to<LiftPlace>(h, 2).empty());
+  CHECK(only_message_to<LiftPlace>(h, 2) == LiftPlace{1, 2, LiftPhase::landed, {1, 2, 3}, 0, {}, {}});
   CHECK(messages_to<LiftAnswer>(h, 1).empty());  // a place gets no answer from the server
   // Its own freed answer still reaches the lifter.
-  h.receive(2, LiftAnswer{0, 1, LiftRefusal::not_young, 0}, kChannelOwnership);
-  CHECK(only_message_to<LiftAnswer>(h, 1) == LiftAnswer{2, 1, LiftRefusal::not_young, 0});
+  h.receive(2, LiftAnswer{0, 1, LiftRefusal::freed, 0}, kChannelOwnership);
+  CHECK(only_message_to<LiftAnswer>(h, 1) == LiftAnswer{2, 1, LiftRefusal::freed, 0});
 }
 
 TEST_CASE("lobby: the server console (coop_server --dedicated) lists, kicks, bans, unbans and mutes by number, never shows addresses") {
@@ -13049,4 +13055,74 @@ TEST_CASE("heroes villains setup: Phase 2's place goes out in HV_SETUP at the St
   h.receive(1, HvSetup{HvStage::staged, 0, 0, {}, {}}, kChannelSession);
   REQUIRE(messages_to<HvSetup>(h, 2).size() == 1);
   CHECK(messages_to<HvSetup>(h, 2)[0].scene.empty());
+}
+
+TEST_CASE("a Link's sounds and effects and its Navi go to the others in its place only (build-sync-net-lanes-0144 P1)") {
+  ObjectHarness h;
+  h.receive(1, sample_in("Graveyard_Adult"), kChannelPlayerSamples);
+  h.receive(2, sample_in("Graveyard_Child"), kChannelPlayerSamples);  // the same place, seven years before
+  h.receive(3, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);
+  h.clear();
+  h.receive(1, LinkSound{0, "Link_Swing"}, kChannelSession);
+  h.receive(1, NaviSample{0, kNaviShown, {0.5f, 1.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 1.0f}}, kChannelPlayerSamples);
+  REQUIRE(messages_to<LinkSound>(h, 2).size() == 1);
+  CHECK(messages_to<LinkSound>(h, 2).front().player_number == 1);
+  CHECK(messages_to<NaviSample>(h, 2).size() == 1);
+  CHECK(messages_to<LinkSound>(h, 3).empty());
+  CHECK(messages_to<NaviSample>(h, 3).empty());
+  CHECK(h.session.stats().interest_skipped >= 2);
+  // A chat line or an emote is still everyone's.
+  h.receive(1, Emote{0, 1}, kChannelSession);
+  CHECK(messages_to<Emote>(h, 3).size() == 1);
+}
+
+TEST_CASE("a player's newest Navi state is given to a player who comes into its place (build-sync-net-lanes-0144 P1)") {
+  ObjectHarness h;
+  h.receive(1, sample_in("KokiriForest"), kChannelPlayerSamples);
+  h.receive(3, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);
+  NaviState s;
+  s.type = kNaviAttentionEnemy;
+  s.flags = kNaviLockingOn;
+  h.receive(1, s, kChannelPlayerSamples);
+  CHECK(messages_to<NaviState>(h, 3).empty());  // another place
+  h.clear();
+  h.receive(3, sample_in("KokiriForest"), kChannelPlayerSamples);
+  const auto got = messages_to<NaviState>(h, 3);
+  REQUIRE(got.size() == 1);
+  CHECK(got.front().player_number == 1);
+  CHECK(got.front().type == kNaviAttentionEnemy);
+  CHECK(got.front().flags == kNaviLockingOn);
+  CHECK(h.session.stats().navi_replayed == 1);
+  // Its own place again: nothing new (it came in no other place).
+  h.clear();
+  h.receive(3, sample_in("KokiriForest"), kChannelPlayerSamples);
+  CHECK(messages_to<NaviState>(h, 3).empty());
+}
+
+TEST_CASE("an event ring goes to the sender's scene less the server's own drops (build-sync-net-lanes-0144 P1)") {
+  ObjectHarness h;
+  h.receive(1, sample_in("KokiriForest"), kChannelPlayerSamples);
+  h.receive(2, sample_in("KokiriForest"), kChannelPlayerSamples);
+  h.receive(3, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);
+  GrassCut g;
+  g.scene = "KokiriForest";
+  g.position = {1.0f, 2.0f, 3.0f};
+  g.radius = 1.0f;
+  h.receive(1, g, kChannelSession);
+  h.receive(1, g, kChannelSession);  // the same cut again: kept back on purpose
+  DoorPlay d;
+  d.placement = 1;
+  d.command = 2;
+  h.receive(1, d, kChannelSession);
+  CHECK(messages_to<GrassCut>(h, 2).size() == 1);
+  h.clear();
+  h.receive(1, EventRing{0, {{0, 4}, {1, 3}}}, kChannelSession);
+  const auto got = messages_to<EventRing>(h, 2);
+  REQUIRE(got.size() == 1);
+  CHECK(got.front().player_number == 1);
+  REQUIRE(got.front().lanes.size() == 2);
+  CHECK(got.front().lanes[0] == RingCount{0, 4});
+  CHECK(got.front().lanes[1] == RingCount{1, 2});  // 3 sent, 1 never meant to arrive
+  CHECK(messages_to<EventRing>(h, 3).empty());
+  CHECK(messages_to<EventRing>(h, 1).empty());
 }

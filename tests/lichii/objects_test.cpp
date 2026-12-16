@@ -1135,6 +1135,38 @@ TEST_CASE("objects: a copy is placed where the owner's enemy was 100 ms ago") {
     CHECK(poses.empty());
 }
 
+TEST_CASE("build-sync-enemies-0144 P3: a copy whose owner stopped sending counts as starved only while it is run on") {
+    CoopCopyDelay::Instance().Reset();
+    Sync sync;
+    Tick(sync, 0, {Enemy(0x100, 0x11, 2, 50.0f)});
+    const proto::ObjectId id = *sync.IdOf(0x100);
+    Own(sync, id, 2);
+    const auto sample = [&](std::uint64_t t, float x, float vx) {
+        proto::ObjectSample s;
+        s.player_number = 2;
+        s.id = id;
+        s.state.time = {t, 0};
+        s.state.position = proto::Vec3{x, 0.0f, 0.0f};
+        s.state.velocity = proto::Vec3{vx, 0.0f, 0.0f};
+        s.state.rotation = proto::Quat{0, 0, 0, 1};
+        sync.Receive(s);
+    };
+    sample(1000 * kMs, 0.0f, 20.0f);
+    sample(1050 * kMs, 1.0f, 20.0f);  // then nothing more: asleep in its owner's game
+    Tick(sync, 1100 * kMs, {Enemy(0x100, 0x11, 2, 50.0f)});
+    std::vector<CoopObjects::PoseWrite> poses;
+    for (const std::uint64_t at : {1120, 1200, 1290, 1500, 2000, 3000}) {
+        sync.Poses(at * kMs, poses);  // shows at - 100 ms: 1020 (fed), 1100, 1190 (run on), then 1400.. (stands)
+    }
+    CHECK(poses.size() == 6);
+    const auto stats = CoopCopyDelay::Instance().TakeStats();
+    REQUIRE(stats.size() == 1);
+    CHECK(stats[0].owner == 2);
+    CHECK(stats[0].shows == 3);
+    CHECK(stats[0].starved == 2);
+    CoopCopyDelay::Instance().Reset();
+}
+
 TEST_CASE("objects: a copy that changes hands stays where it stands until the new owner's samples move it (row 392)") {
     Sync sync;
     const auto walk = [&](std::uint64_t t, float x) { Tick(sync, t, {Enemy(0x100, 0x11, 2, x)}); };
@@ -4799,6 +4831,33 @@ TEST_CASE("objects: a copy whose own AI acts near our Link is flagged targeting 
     Own(sync, id, 2);
     const auto flags = Wake(sync, id, 10, 800, 5.0f, "Appear", "Wait_Ground");
     CHECK_FALSE(flags.has_value());
+}
+
+TEST_CASE("objects: fix-forest-painting-enemies-0144, a painting's Poe is never woken to us by our own picture manager") {
+    // Owner log 12-14: each game's manager shows her in the painting away from ITS Link, so her copy near ours plays
+    // another animation than the owner's; issue 132's wake handed her to that player, and she jumped painting.
+    auto run = [](const std::string& name) {
+        Sync sync;
+        sync.SetWake(true);
+        sync.SetPlayer(proto::Vec3{0.0f, 0.0f, 0.0f});
+        Tick(sync, 0, {Acting(0x100, 0x11, std::nullopt, 5.0f, "Pct_Wait", name)});
+        const proto::ObjectId id = *sync.IdOf(0x100);
+        Own(sync, id, 2);
+        std::optional<std::uint8_t> flags;
+        for (std::uint64_t t = 10; t < 1500; t += 66) {
+            proto::ObjectSample s = OwnerSample(id, 2, t * kMs, 5.0f, 2, "Pct_Wait");
+            s.state.life.reset();
+            sync.Receive(s);
+            for (const auto& p :
+                 All<proto::ObjectPresent>(Tick(sync, t * kMs, {Acting(0x100, 0x11, std::nullopt, 5.0f, "Pct_Appear", name)}))) {
+                flags = p.objects[0].flags;
+            }
+        }
+        return flags && (*flags & kTargeting) != 0;
+    };
+    CHECK_FALSE(run("Enemy_GhostPicturePerformer_Poe_Beth"));
+    CHECK_FALSE(run("Enemy_GhostPicturePerformer_Poe_Joelle"));
+    CHECK(run("Enemy_Dekubaba"));  // any other enemy as before (issue 132)
 }
 
 TEST_CASE("objects: a ceiling Skulltula copy with our Link under it is flagged targeting (issue 35)") {

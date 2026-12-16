@@ -2033,6 +2033,31 @@ class OneTimeKeysTest(unittest.TestCase):
         self.assertEqual(self.run_it(), 0)
         self.assertEqual(self.listed(), ("served - -", [0x10, 0x16, 0x17, 0x19], []))
 
+    def test_base_and_update_lists_the_newest_one(self):
+        """fix-one-time-list-missing-0144 (rows 1317-1356): a .nup with the base game and an update (or a dump of both)
+        keeps the base's GameDataList.Product.100 beside the update's: the list is the update's, never none."""
+        older = {"Data": {"Bool64bitKey": [], "Bool": []}}
+        self.put(os.path.join(self.romfs, "GameData", "GameDataList.Product.100.byml.zs"), older)
+        self.assertEqual(self.run_it(), 0)
+        self.assertEqual(self.listed(), ("served - -", [0x10, 0x16, 0x17, 0x19], []))
+        self.assertIn(f"The game's list: {GD} (GameDataList.Product.100.byml.zs beside it", self.lines[0])
+        self.assertEqual(mt.game_saved_list(["GameDataList.Product.111.byml.zs", "GameDataList.Product.99.byml.zs",
+                                             "GameDataList.Product.110.byml.zs"]), "GameDataList.Product.111.byml.zs")
+        self.assertEqual(mt.game_saved_list(["GameDataList.byml.zs"]), "GameDataList.byml.zs")
+        self.assertIsNone(mt.game_saved_list([]))
+
+    def test_not_listed_says_which_game_file_is_missing(self):
+        shutil.rmtree(os.path.join(self.romfs, "Banc"))
+        self.assertEqual(self.run_it(), 0)
+        self.assertEqual(self.lines, [f"One-time pickups: not listed: no Banc folder in the game's files ({self.romfs}): "
+                                      "each is shared once seen in a game, as before."])
+        shutil.rmtree(os.path.join(self.romfs, "GameData"))
+        self.run_it()
+        self.assertIn("not listed: no GameData/GameDataList in the game's files", self.lines[0])
+        self.run_it(romfs="")
+        self.assertIn("not listed: the game's own files were not read (--romfs)", self.lines[0])
+        self.assertFalse(os.path.exists(os.path.join(self.mods, mt.ONE_TIME_FILE)))
+
     def test_heart_pieces_and_containers_are_named_for_the_heart_check(self):
         """Rows 514/515: the host's save check counts the taken heart pieces and containers from these lines."""
         self.assertEqual(self.run_it(), 0)
@@ -2660,9 +2685,10 @@ class MergeMembersTest(unittest.TestCase):
         self.assertEqual(got["Phive/His.bgyml"], b"his own")
 
     def test_the_puppet_packs_own_actor_packs_are_left_as_before(self):
-        # (Player_Adult: a pack the puppet pack ships whose members are merged on purpose, as for its liftable
-        # Player_Child, is not this test's case)
-        self.ACTOR = "Pack/Actor/Player_Adult.pack.zs"
+        # (Player_Child and Player_Adult: packs the puppet pack ships whose members are merged on purpose for their
+        # LiftableRef, PACK_ARCHIVES, are not this test's case: any other actor pack it ships is)
+        self.assertNotIn("Pack/Actor/Npc_Zora_Ruto_Child_001.pack.zs", mt.PACK_ARCHIVES)
+        self.ACTOR = "Pack/Actor/Npc_Zora_Ruto_Child_001.pack.zs"
         game = self.actor_packs()
         shutil.rmtree(self.seed)
         pack_pack = self.archive(dict(game, **{"AI/Player.action.walk.module.ainb": b"pack walk"}))
@@ -3123,6 +3149,81 @@ class MergeMembersTest(unittest.TestCase):
         self.assertIn("already", next(l for l in self.lines if cat in l))
         mt.undo(self.mods, say=self.lines.append)            # --undo: his own table back
         self.assertEqual(read(os.path.join(self.mod, "romfs", *cat.split("/"))), his_raw)
+
+    def test_the_sound_lists_the_mod_wins_get_each_puppets_voice_list(self):
+        # fix-puppet-voices-0144 (owner, 0.14.3: every other player spoke with Link's voice): Character Select ships
+        # its own BarslistPack and wins it, so the puppets' rows named lists the game never had ('sound list
+        # Player_Adult_V33' while the game read his file). The pack's lists go into his copy, his own stay.
+        bl = "Sound/ResourceListPack/BarslistPack.Product.111.byml.zs"
+
+        def table(d):
+            return zstandard.ZstdCompressor(write_content_size=True).compress(byml.dumps(d))
+        link = {"Bars": ["Player.bars", "Player_Adult.bars"]}
+        game = {"BarslistTable": {"Player_Adult": link, "Npc": {"Bars": ["Npc.bars"]}}, "LargeBars": {"Player.bars": 0}}
+        self.put(os.path.join(self.romfs, *bl.split("/")), table(game))
+        his = {"BarslistTable": {"Player_Adult": link, "Npc": {"Bars": ["Npc.bars"]},
+                                 "Player_Adult_V02": {"Bars": ["PlayerVoice_Adult_Saria.bars", "Player.bars", "Player_Adult.bars"]},
+                                 "His_Own": {"Bars": ["his.bars"]}},
+               "LargeBars": {"Player.bars": 0}}
+        his_raw = table(his)
+        self.put(os.path.join(self.mod, "romfs", *bl.split("/")), his_raw)
+        v02 = {"Bars": ["CoopVoice_Adult_Custom_Saria.bars", "Player.bars", "Player_Adult.bars"]}
+        v33 = {"Bars": ["CoopVoice_Adult_Hylia_Man_Spry.bars", "Player.bars", "Player_Adult.bars"]}
+        ours = {"BarslistTable": dict(his["BarslistTable"], Player_Adult_V02=v02, Player_Adult_V33=v33, CoopPuppet_Adult=link),
+                "LargeBars": {"Player.bars": 0}}
+        self.put(os.path.join(self.pack, "romfs", *bl.split("/")), table(ours))
+        failed, _ = self.merge()
+        self.assertEqual(failed, 0)
+
+        def served():
+            raw = read(os.path.join(self.mod, "romfs", *bl.split("/")))
+            return byml.loads(zstandard.ZstdDecompressor().decompressobj().decompress(raw))["BarslistTable"]
+        got = served()
+        self.assertEqual(got["Player_Adult_V33"], v33)        # a puppet's own voice list: now in the served table
+        self.assertEqual(got["CoopPuppet_Adult"], link)       # Link's puppets: a list the mod's hook leaves alone
+        self.assertEqual(got["Player_Adult_V02"], v02)        # the pack's voice (his own voice files the kit deleted)
+        self.assertEqual(got["His_Own"], {"Bars": ["his.bars"]})
+        self.assertEqual(got["Player_Adult"], link)
+        line = next(l for l in self.lines if bl in l)
+        self.assertTrue(line.startswith("Voices: the game reads ") and "sound lists" in line, line)
+        self.assertIn("Player_Adult_V33", line)
+        # The pack is made from his own copy, not the merged one (build.py character_voices, the kit's hash).
+        self.assertEqual(read(mt.mod_original(self.mod, bl)), his_raw)
+        self.merge()                                         # the next start: nothing new
+        self.assertIn("already", next(l for l in self.lines if bl in l))
+        self.assertEqual(served()["Player_Adult_V33"], v33)
+        mt.undo(self.mods, say=self.lines.append)            # --undo: his own table back
+        self.assertEqual(read(os.path.join(self.mod, "romfs", *bl.split("/"))), his_raw)
+        self.assertEqual(mt.mod_original(self.mod, bl), os.path.join(self.mod, "romfs", *bl.split("/")))
+
+    def test_sound_lists_not_merged_without_the_games_copy_say_the_voices(self):
+        bl = "Sound/ResourceListPack/BarslistPack.Product.111.byml.zs"
+        raw = zstandard.ZstdCompressor(write_content_size=True).compress(byml.dumps({"BarslistTable": {}}))
+        self.put(os.path.join(self.mod, "romfs", *bl.split("/")), raw)
+        self.put(os.path.join(self.pack, "romfs", *bl.split("/")), raw)
+        failed, _ = self.merge()
+        self.assertEqual(failed, 1)
+        line = next(l for l in self.lines if bl in l)
+        self.assertIn("speak with Link's voice", line)
+
+    def test_merge_barslist_rules(self):
+        same = {"Bars": ["Player.bars"]}
+        game = byml.dumps({"BarslistTable": {"A": same, "B": same}})
+        win = byml.dumps({"BarslistTable": {"A": same, "B": {"Bars": ["win.bars"]}}})
+        near = byml.dumps({"BarslistTable": {"A": {"Bars": ["near.bars"]}, "B": {"Bars": ["near.bars"]},
+                                             "N": {"Bars": ["near.bars"]}}})
+        far = byml.dumps({"BarslistTable": {"N": {"Bars": ["far.bars"]}, "F": {"Bars": ["far.bars"]}}})
+        pack = byml.dumps({"BarslistTable": {"B": {"Bars": ["pack.bars"]}, "A": same}})
+        data, put = mt.merge_barslist(win, game, [near, far, pack], pack_last=True)
+        got = byml.loads(data)["BarslistTable"]
+        self.assertEqual(got["A"], {"Bars": ["near.bars"]})   # the winner had the game's: the nearer mod's
+        self.assertEqual(got["B"], {"Bars": ["pack.bars"]})   # the pack's list wins over the winner's change
+        self.assertEqual(got["N"], {"Bars": ["near.bars"]})   # two mods: the nearer one's
+        self.assertEqual(got["F"], {"Bars": ["far.bars"]})
+        self.assertEqual(sorted(put), ["BarslistTable/A", "BarslistTable/B", "BarslistTable/F", "BarslistTable/N"])
+        self.assertEqual(mt.merge_barslist(win, game, [win], pack_last=False), (win, []))   # nothing new: as it was
+        data, _ = mt.merge_barslist(win, game, [near], pack_last=False)
+        self.assertEqual(byml.loads(data)["BarslistTable"]["B"], {"Bars": ["win.bars"]})   # the winner's change stays
 
     def test_the_pack_that_wins_gets_the_mods_members(self):
         os.rename(self.mod, os.path.join(self.mods, "a-menu-mod"))
@@ -4648,6 +4749,13 @@ class MenusFirstTest(unittest.TestCase):
             "UI/Layout2Archive/Title.Product.100.Nin_Ounce_NVN2.blarc.zs",
             "UI/Layout2Archive/Common.Product.100.Nin_Ounce_NVN2.blarc.zs", mt.CATEGORY_FILE,
             "Mals/CNzh.Product.110.sarc.zs", "Mals/USen.Product.110.sarc.zs", "Pack/Actor/Player_Child.pack.zs"])
+
+    def test_sound_lists_after_ui_before_the_rest(self):
+        bl = "Sound/ResourceListPack/BarslistPack.Product.111.byml.zs"
+        self.assertEqual(mt.menus_first(["Mals/USen.Product.110.sarc.zs", bl, mt.CATEGORY_FILE]),
+                         [mt.CATEGORY_FILE, bl, "Mals/USen.Product.110.sarc.zs"])
+        self.assertTrue(mt.is_barslist(bl))
+        self.assertFalse(mt.is_barslist("Sound/ResourceListPack/BarslistPack.Product.111.byml"))
 
 
 class StartMergeEssentialsTest(ProfileGameNupTest):

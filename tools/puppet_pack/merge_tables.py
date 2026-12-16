@@ -53,6 +53,7 @@ Prints what it did, one line each. Exit 0 also when there is nothing to do; 1 wh
 (said why; the game starts anyway and the module says the puppets are off).
 """
 import argparse
+import copy
 import fnmatch
 import glob
 import hashlib
@@ -111,6 +112,16 @@ MEMBERS_HEAD = "coop-members 5"
 # Common) and wins it, so the game never loaded CoopTalk_00 and chat stayed on the banner. merge_members merges it like
 # an archive: every name a lower mod or the pack added to a category (told from the game's own) goes into the winner's.
 CATEGORY_FILE = "UI/LayoutArchiveCategory.Product.100.byml.zs"   # (coop_menu.CATEGORY)
+# fix-puppet-voices-0144 (owner, 0.14.3: every other player still spoke with Link's voice): the game's sound list table
+# (build.py BARSLIST_GLOB, character_voices). The pack ships the Character Select mod's table with each puppet's own
+# list added (Player_<Age>_V<NN> naming the voice the pack made, CoopPuppet_<Age>), but the mod ships the same file and
+# wins it, so the game never had those lists: every puppet's row asked for a list the served table lacked
+# ('spawned ... sound list Player_Adult_V33' with 'mods: Sound/ResourceListPack/BarslistPack... <- OoT Character
+# Select'). merge_members merges it like the layout category table: every list the pack changed from the game's own
+# goes into the winner's copy (the pack's lists win: they are the mod's remade from the player's own game, whose own
+# voice archives the kit deleted), every list another mod under the winner added where the winner has the game's.
+BARSLIST_DIR = "Sound/ResourceListPack"
+BARSLIST_RE = re.compile(r"^Sound/ResourceListPack/BarslistPack\.Product\.[0-9]+\.byml\.zs$")
 
 
 class MergeError(Exception):
@@ -1010,6 +1021,77 @@ def merge_category(win, game, theirs):
     return byml.dumps(w, big=win[:2] == b"BY"), added
 
 
+def is_barslist(rel):
+    """The game's sound list table (BARSLIST_RE)."""
+    return bool(BARSLIST_RE.match(rel))
+
+
+def barslist_files(mod_path):
+    """The sound list tables a mod ships (romfs paths with '/'), [] when none."""
+    d = os.path.join(mod_path, "romfs", *BARSLIST_DIR.split("/"))
+    try:
+        names = sorted(os.listdir(d))
+    except OSError:
+        return []
+    return [f"{BARSLIST_DIR}/{n}" for n in names
+            if is_barslist(f"{BARSLIST_DIR}/{n}") and os.path.isfile(os.path.join(d, n))]
+
+
+def merge_barslist(win, game, theirs, pack_last=False):
+    """fix-puppet-voices-0144: the sound list table (BARSLIST_RE: {section: {list name: list}}, BarslistTable and
+    LargeBars) the winner ships, with the lists of the other copies (theirs, the nearer mod first, the pack last when
+    pack_last). A list a copy has as the game has it, or as the winner has it, is skipped. The pack's list goes in
+    whatever the winner has (the puppets' own voice lists, made from the mod's); another mod's only where the winner has
+    none or the game's, and the nearer mod's first. Returns (bytes, ["section/name" put in]); the winner's bytes as they
+    are when nothing is put in."""
+    w, g = byml.loads(win), byml.loads(game)
+    if not isinstance(w, dict) or not isinstance(g, dict):
+        raise MergeError("the sound list table is not a table")
+    put, taken = [], set()
+    for i, data in enumerate(theirs):
+        pack = pack_last and i == len(theirs) - 1
+        t = byml.loads(data)
+        if not isinstance(t, dict):
+            raise MergeError("the sound list table is not a table")
+        for section, lists in t.items():
+            if not isinstance(lists, dict):
+                continue
+            games = g.get(section) if isinstance(g.get(section), dict) else {}
+            mine = w.setdefault(section, {})
+            if not isinstance(mine, dict):
+                raise MergeError(f"the winner's {section} is not a table")
+            for name, value in lists.items():
+                if (name in games and same(value, games[name])) or (name in mine and same(value, mine[name])):
+                    continue
+                key = f"{section}/{name}"
+                if not pack and (key in taken or (name in mine and not (name in games and same(mine[name], games[name])))):
+                    continue   # (a nearer mod gave it, or the winner changed it: the winner's)
+                mine[name] = copy.deepcopy(value)
+                taken.add(key)
+                if key not in put:
+                    put.append(key)
+    if not put:
+        return win, []
+    return byml.dumps(w, big=win[:2] == b"BY"), put
+
+
+def mod_original(mod_path, rel):
+    """The mod's own copy of `rel` as it shipped it: the copy merge_members kept in `_coop-archives` while the file
+    in the mod is the one this tool wrote there (the stamp's `out` or `prev` line has its length and hash), else
+    the file itself. The pack reads the mod's sound list table through this (build.py character_voices), so the merge
+    written into the mod is never taken for the mod's own."""
+    path = os.path.join(mod_path, "romfs", *rel.split("/"))
+    kept = os.path.join(mod_path, MEMBERS_KEEP, *rel.split("/"))
+    stamp = read_text(kept + ".txt")
+    if stamp is None or not os.path.isfile(kept) or not os.path.isfile(path):
+        return path
+    h, n = fnv64(path)
+    lines = stamp.split("\n")
+    if any(l.startswith(("out ", "prev ")) and l.endswith(f" {n} {h}") for l in lines[1:]):
+        return kept
+    return path
+
+
 _GONE = object()   # (merge_params: a key a copy does not have)
 
 
@@ -1090,8 +1172,9 @@ def menus_first(files):
     Characters): the game's start merge (coop_start_merge_module.cpp) is cut at its time limit, and the layout archives
     and the layout category table came after all seventeen Mals archives, so a cut start left the pack's MenuOverlay_00
     (no Character Select header: the strip's slot 3, the Map, hidden) and no Common stamp (the Characters page held).
-    The UI files go first, in their own order; the rest keep theirs."""
-    return sorted(files, key=lambda rel: 0 if rel.startswith("UI/") else 1)
+    The UI files go first, in their own order; then the sound list table (fix-puppet-voices-0144: one small table, the
+    other players' voices); the rest keep theirs."""
+    return sorted(files, key=lambda rel: 0 if rel.startswith("UI/") else 1 if is_barslist(rel) else 2)
 
 
 def merge_members(root, romfs, say=print):
@@ -1123,6 +1206,8 @@ def merge_members(root, romfs, say=print):
     if CATEGORY_FILE not in files and any(os.path.isfile(os.path.join(p, "romfs", *CATEGORY_FILE.split("/")))
                                           for _, p in order):
         files.append(CATEGORY_FILE)
+    # fix-puppet-voices-0144: the pack's sound list table (each puppet's own voice list), where another mod wins it.
+    files += [rel for rel in (barslist_files(pack_path) if pack_path else []) if rel not in files]
     files = menus_first(files)
     codec = Codec(romfs)
     failed, fit = 0, {}
@@ -1158,7 +1243,7 @@ def merge_members(root, romfs, say=print):
             if not os.path.isfile(game):
                 if pack is not None:
                     tell(f"{area_of(rel)}: {win_name} ships {rel} too and wins it; not merged without the game's own copy "
-                        "(--romfs): the co-op menus' text and panes are missing with it on.")
+                        f"(--romfs): {lost_with(rel)}")
                     failed += 1
                 else:
                     tell(f"{area_of(rel)}: {win_name} and {names} both ship {rel}; the game reads {win_name}'s. Not merged without "
@@ -1175,8 +1260,8 @@ def merge_members(root, romfs, say=print):
                                           pack_wins=win_path == pack_path))
             except (OSError, ValueError, KeyError, IndexError, MergeError, sarc.SarcError) as e:
                 if pack is not None:
-                    tell(f"{area_of(rel)}: {win_name}'s {rel} could not be merged with the puppet pack's ({e}): the co-op menus' "
-                        "text and panes are missing with it on.")
+                    tell(f"{area_of(rel)}: {win_name}'s {rel} could not be merged with the puppet pack's ({e}): "
+                        f"{lost_with(rel)}")
                     failed += 1
                 else:
                     tell(f"{area_of(rel)}: {win_name}'s {rel} could not be merged with what {names} changed ({e}): their changes "
@@ -1338,14 +1423,19 @@ ARCHIVE_TAILS = (".sarc.zs", ".blarc.zs")
 # liftable. merge_members gives the winner's copy the pack's changed members (the ActorParam's LiftableRef, the
 # LiftableParam file) where the winner left them as the game has them (his changes are cloth, controller and
 # animation params: both kept), as for the menu archives.
-PACK_ARCHIVES = ("Pack/Actor/Player_Child.pack.zs",)
+# build-carry-any-age-0144 (owner 2026-12-14: every age carries every age): Player_Adult's pack the same way.
+PACK_ARCHIVES = ("Pack/Actor/Player_Child.pack.zs", "Pack/Actor/Player_Adult.pack.zs")
 LIFT_NOTE = "other players cannot carry this Link"
+
+
+def pack_actor(rel):
+    """The actor a PACK_ARCHIVES pack is: Pack/Actor/Player_Adult.pack.zs -> Player_Adult."""
+    return rel.rsplit("/", 1)[-1][:-len(ACTOR_PACK_TAIL)]
 
 
 def player_actor_param(rel):
     """The ActorParam member of a PACK_ARCHIVES pack (build.py actor_param_path)."""
-    actor = rel.rsplit("/", 1)[-1][:-len(ACTOR_PACK_TAIL)]
-    return f"Actor/{actor}.engine__actor__ActorParam.bgyml"
+    return f"Actor/{pack_actor(rel)}.engine__actor__ActorParam.bgyml"
 
 
 def liftable_ref_of(data):
@@ -1449,7 +1539,15 @@ def is_actor_pack(rel):
 
 def area_of(rel):
     """The word a line about archive `rel` starts with."""
-    return "Actor packs" if is_actor_pack(rel) else "Textures" if is_texture_archive(rel) else "Menus"
+    return ("Actor packs" if is_actor_pack(rel) else "Textures" if is_texture_archive(rel)
+            else "Voices" if is_barslist(rel) else "Menus")
+
+
+def lost_with(rel):
+    """What is missing when the pack's copy of `rel` is not merged into the winner's (the end of the line said)."""
+    if is_barslist(rel):
+        return "the other players' characters speak with Link's voice (or the viewer's pick) with it on."
+    return "the co-op menus' text and panes are missing with it on."
 
 
 def between_mods_only(rel):
@@ -1894,7 +1992,7 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
             say(f"Actor packs: {win_name}'s {rel} has no LiftableRef though merged at an earlier start: merged again.")
         else:
             say(f"{area_of(rel)}: {win_name}'s {rel} has {whose} members already (merged at an earlier start)."
-                + (" Its Player_Child gives Link his Liftable (checked)." if lift_check else ""))
+                + (f" Its {pack_actor(rel)} gives Link his Liftable (checked)." if lift_check else ""))
             return next((int(l.split()[2]) for l in old.split("\n") if l.startswith("fit ") and len(l.split()) == 3), 0)
     ours = stamp_names(old, file_line(root, path)) and os.path.isfile(orig_path)
     if not ours:  # (the mod's own archive: the first start with it, or a new copy of the mod)
@@ -1926,6 +2024,30 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
         write_atomic(path, data)
         say(f"Menus: the game reads {win_name}'s {rel}; merged in {whose} layouts ({len(added)}: "
             f"{', '.join(added) or 'none'}). Its own copy is kept in {win_name}/{MEMBERS_KEEP}.")
+        return need
+    if is_barslist(rel):   # (fix-puppet-voices-0144: a byml table of sound lists, not an archive)
+        datas, lengths = [], []
+        for mod_path, file in list(reversed([(p, t) for (_, p), t in zip(others, more)])) + (
+                [(pack_path, pack_file)] if pack_file else []):
+            with open(file, "rb") as f:
+                d = codec.unpack(f.read())
+            datas.append(d)
+            lengths.append((mod_path, len(d)))
+        new_data, put = merge_barslist(win_data, game_data, datas, pack_last=bool(pack_file))
+        data = codec.pack(new_data, orig_raw) if put else orig_raw
+        key = rel[:-3]
+        need = size_needed(root, codec, key, len(new_data), lengths + [(win_path, len(win_data))])
+        stamp = f"{MEMBERS_HEAD}\nout {os.path.relpath(path, root).replace(os.sep, '/')} {len(data)} {fnv64_bytes(data)}\n{ins}"
+        if need:
+            stamp += f"fit {key} {need}\n"
+        stamp += prev_line(root, path, ours)
+        write_atomic(stamp_path, stamp.encode("utf-8"))   # (the stamp first, as merge_rows_one)
+        write_atomic(path, data)
+        voices = [k.split("/", 1)[1] for k in put if k.startswith("BarslistTable/")]
+        shown = ", ".join(voices[:6]) + (f" and {len(voices) - 6} more" if len(voices) > 6 else "")
+        say(f"Voices: the game reads {win_name}'s {rel}; merged in {whose} sound lists ({len(put)}"
+            + (f": {shown}" if shown else "") + f"), so each player's character speaks with its own voice. "
+            f"Its own copy is kept in {win_name}/{MEMBERS_KEEP}.")
         return need
     theirs, entries = _members(win_data)
     games, _ = _members(game_data)
@@ -2087,9 +2209,10 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
     lift_check = rel in PACK_ARCHIVES and own_file is not None and player_liftable(codec, own_file, rel) is True
     if lift_check and player_liftable(codec, path, rel) is False:
         # Row 511 G3 (iii): still none after the merge (the edit raised, or the winner's ActorParam unreadable).
-        say(f"Actor packs: {win_name}'s Player_Child has no LiftableRef: {LIFT_NOTE} (every carry of it is refused).")
-    elif lift_check:   # (said before the merge line: the hook's lift line quotes the first Player_Child line)
-        say(f"Actor packs: {win_name}'s Player_Child gives Link his Liftable (checked"
+        say(f"Actor packs: {win_name}'s {pack_actor(rel)} has no LiftableRef: {LIFT_NOTE} (every carry of it is "
+            "refused).")
+    elif lift_check:   # (said before the merge line: the hook's lift line quotes the first line of its actor)
+        say(f"Actor packs: {win_name}'s {pack_actor(rel)} gives Link his Liftable (checked"
             + (", put back on it" if lifted else "") + ").")
     lost = "other mod's change" if is_actor_pack(rel) or pack_wins else "co-op part"
     say(f"{area_of(rel)}: the game reads {win_name}'s {rel}; merged in {whose} members ({len(take)}: "
@@ -3617,6 +3740,19 @@ def gold_twins(actors, game_rows, served_rows, game_bools, served_bools):
     return sorted(twins), sorted(flags), unmatched
 
 
+def game_saved_list(names):
+    """The game's own saved values list among the GameDataList files of its GameData, or None for none: the newest
+    version's (GameDataList.Product.<version>.byml.zs). fix-one-time-list-missing-0144 (rows 1317-1356, 9 installs):
+    a RomFS taken out of a .nup that holds the base game and an update (nup.py lays the update's tree over the base's,
+    as the emulator does), or dumped from both, keeps the base's Product.100 beside the update's Product.110; the game
+    reads its own version's. one_time_keys asked for exactly one and wrote no list for those games (no heart check,
+    no one-time pickups shared from the start)."""
+    def version(name):
+        m = re.fullmatch(r"GameDataList\.Product\.(\d+)" + re.escape(GAMEDATA_TAIL), name)
+        return (1, int(m.group(1))) if m else (0, 0)
+    return max(names, key=lambda n: (version(n), n)) if names else None
+
+
 def one_time_keys(root, romfs, say=print, keep=False):
     """Row 219 (#84): the 64-bit keys of every placement the game, as it is served, gives once, written to
     `<mods>/coop-one-time-keys.txt` for the co-op module, which shares them from the session's start (the host's
@@ -3640,7 +3776,8 @@ def one_time_keys(root, romfs, say=print, keep=False):
     gd = os.path.join(romfs, *GAMEDATA[1:]) if romfs else ""
     lists = sorted(f for f in os.listdir(gd) if f.startswith("GameDataList") and f.endswith(GAMEDATA_TAIL)) \
         if gd and os.path.isdir(gd) else []
-    if len(lists) != 1 or not os.path.isdir(os.path.join(romfs, BANC)):
+    fname = game_saved_list(lists)
+    if fname is None or not os.path.isdir(os.path.join(romfs, BANC)):
         if keep and not romfs and os.path.isfile(out_path):
             # (fix-start-merge-essentials-0142: the game's files could not be read this start, said by game_romfs; the
             # list an earlier start made of the same profile's game stays: the module checks its served line)
@@ -3648,10 +3785,12 @@ def one_time_keys(root, romfs, say=print, keep=False):
             return 0
         if os.path.isfile(out_path):
             os.remove(out_path)   # (no game files: an old list must not stay)
-        say("One-time pickups: not listed without the game's own GameData and Banc (--romfs): each is shared once "
-            "seen in a game, as before.")
+        # (fix-one-time-list-missing-0144: which of the game's files is missing, so the module's refusal line says it)
+        why = ("the game's own files were not read (--romfs)" if not romfs
+               else f"no GameData/GameDataList in the game's files ({romfs})" if fname is None
+               else f"no Banc folder in the game's files ({romfs})")
+        say(f"One-time pickups: not listed: {why}: each is shared once seen in a game, as before.")
         return 0
-    fname = lists[0]
     game_path = os.path.join(gd, fname)
     having = [p for _, p in load_order(root) if fname in gamedata_of(p)]
     served_path = os.path.join(having[-1], *GAMEDATA, fname) if having else game_path
@@ -3691,13 +3830,15 @@ def one_time_keys(root, romfs, say=print, keep=False):
                      + [f"twin {h:016x}" for h in twins]
                      + [f"flag {f:08x}" for f in flags]) + "\n"
     write_atomic(out_path, text.encode("utf-8"))
+    beside = [f for f in lists if f != fname]
     say(f"One-time pickups: {len(pickups)} placed pickups, {len(holders)} one-time holders and {len(twins)} gold-twin "
         f"pickups, {len(flags)} gold-twin flags{' of ' + served_rel if having else ''} listed for co-op "
         f"(heart sources: {sum(1 for _, k in hearts if k != 'container')} heart pieces "
         f"({sum(1 for _, k in hearts if k == 'chest')} in chests, {sum(1 for _, k in hearts if k == 'reward')} rewards), "
         f"{sum(1 for _, k in hearts if k == 'container')} heart containers; {anchors_unmatched} heart map anchors not "
         f"matched) "
-        f"({ONE_TIME_FILE}); {unmatched} new saved-once rows of {served_rel if having else 'the game'} not matched.")
+        f"({ONE_TIME_FILE}); {unmatched} new saved-once rows of {served_rel if having else 'the game'} not matched."
+        + (f" The game's list: {fname} ({', '.join(beside)} beside it, an older version's: not read)." if beside else ""))
     return 0
 
 
@@ -3790,11 +3931,12 @@ def undo(root, say=print):
 GAME_FILES_DIR = "coop-game-files"
 GAME_FILES_STAMP = "coop-game-files.txt"
 GAME_FILES_USER = "coop-game-files.user"   # (+pid, in a <key>.part a start merges from where it is: not moved while it runs)
-GAME_FILES_HEAD = "coop-game-files 1"
-# (what the steps read from the game: dictionaries, RSDB tables, saved values, the size table, the menu archives and
-# the layout category table (merge_members), the actor packs (other_actor_fit); GAME_TREES whole: one_time_keys' scenes)
+GAME_FILES_HEAD = "coop-game-files 2"   # (2: fix-puppet-voices-0144, the sound list table: a copy taken before is taken again)
+# (what the steps read from the game: dictionaries, RSDB tables, saved values, the size table, the menu archives, the
+# layout category table and the sound list table (merge_members), the actor packs (other_actor_fit); GAME_TREES whole:
+# one_time_keys' scenes)
 GAME_FILES = ("Pack/ZsDic.pack.zs", "RSDB/*", "GameData/*", "System/Resource/*", "Mals/*", "UI/Layout2Archive/*",
-              CATEGORY_FILE, "Pack/Actor/*.pack.zs")
+              CATEGORY_FILE, "Pack/Actor/*.pack.zs", BARSLIST_DIR + "/BarslistPack.Product.*.byml.zs")
 GAME_TREES = ("Banc",)
 
 

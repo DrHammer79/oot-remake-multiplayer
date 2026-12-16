@@ -714,6 +714,9 @@ def character_voices(characters, romfs, dicts, log=print, game=None, voice_cache
         mine = os.path.join(characters["dir"], "romfs", r)
         if not os.path.isfile(mine):
             continue
+        # fix-puppet-voices-0144: the start merge writes the pack's lists into the mod's copy (merge_tables
+        # merge_barslist) and keeps the mod's own in _coop-archives: the lists are made from the mod's own.
+        mine = merge_tables.mod_original(characters["dir"], r)
         try:
             raw = read(mine)
             doc = byml.loads(dicts.decompress(raw))
@@ -1428,18 +1431,21 @@ def add_cloth(doc, player_components, members, actor, files, cloth_path=None):
 
 
 # Native puppets phase 3 (docs/native-puppets.md "Lifting another player", `--puppet-liftable`, on in the kit).
-# Owner rule (2026-11-19): only a YOUNG Link can be lifted, and he is carried as Link carries Ruto in Jabu-Jabu.
-# So only the child puppets (CoopPuppet_Child*, LIFTABLE_VARIANTS) get a LiftableRef, and it is Ruto's own
+# Owner rule (2026-12-14, build-carry-any-age-0144; young-only since 2026-11-19): every player carries every other
+# player, whatever either age, each carried as Link carries Ruto in Jabu-Jabu. So every puppet, child and adult
+# (CoopPuppet_Child*, CoopPuppet_Adult*: LIFTABLE_VARIANTS) gets a LiftableRef, and it is Ruto's own
 # (LIFTABLE_SOURCE, Npc_Zora_Ruto_Child_001: Component/LiftableParam/NpcZoraRutoChild; her LiftableType, lift
 # and put offsets, weight 19 and SpecialDeal), its `$parent` chain merged as far as her pack holds it. Link's own
 # lifter then lifts the copy as it lifts Ruto: the game picks Link's Ruto set by the LiftableType (Player_Child
 # and Player_Adult AS: Lift_Ready_Ruto, Lift_Up_Ruto, Pose_Ruto / _Run / _Caution, Lift_Put_Ruto,
-# Lift_Throw_Ruto). An adult puppet has no LiftableRef at all: the game itself can never lift it. The hook
+# Lift_Throw_Ruto). Both sizes take the same param: the game's Lifter puts the Liftable at Ruto's LiftPosOffset from
+# the lifter's own hand bone, so a carried player's feet are in the carrier's raised hands and its body over the
+# carrier's head whatever either size (the bone moves with the carrier; the carried size only adds height). The hook
 # (coop_lift_player.h, LICHII_COOP_LIFT_PLAYER=1) sees the lift and asks the lifted player's game. Not run in a
 # game yet: whether a lifter takes Ruto's LiftGrade on a copy without her AI, and what SpecialDeal,
 # IsResetBehaviorModeOnThrown and KeepSensorHitToParent do there, are phase 3's UNKNOWNs.
 LIFTABLE_SOURCE = "Npc_Zora_Ruto_Child_001"
-LIFTABLE_VARIANTS = ("Child",)
+LIFTABLE_VARIANTS = ("Child", "Adult")
 
 
 def liftable_param(source_members):
@@ -1491,6 +1497,10 @@ def carry_seat_param():
     }
 
 
+# fix-crash-evidence-0144 (rca-crash-create-80692278-0144-2): the seat is made only when the seat ride can run
+# (`--puppet-carry-seat`, off by default; the carry-seat probe's pack passes it with LICHII_COOP_CARRY_SEAT). The ride
+# is off (coop_lift_player.h KILL SWITCH), and an unused Ridable on every young copy was the component whose delete
+# crashed the owner's game (BaseProcCreateAndDeleteThread, a delegate at Ridable+0x180 overwritten).
 def add_carry_seat(doc, actor, files):
     """Gives the puppet's ActorParam `doc` a RidableRef of its own (carry_seat_param). Returns (member path, bytes)."""
     path = f"Component/RidableParam/{actor}.game__component__RidableParam.bgyml"
@@ -1607,7 +1617,7 @@ def pvp_life_path(life_src, actor):
     return native_copy._own_path(life_src, actor)
 
 
-# Row 317 safety net (lift-create-0121-2): beside each lifting young copy (LIFTABLE_VARIANTS, --puppet-liftable) a
+# Row 317 safety net (lift-create-0121-2): beside each lifting copy (LIFTABLE_VARIANTS, --puppet-liftable) a
 # twin `<copy>_NoLift` (before a `_Pvp`: CoopPuppet_Child_NoLift_Pvp) built with liftable=None and no body of its own
 # (a `_Pvp` twin keeps its PvP body): the config of every run that made young puppets (cloth-313, puppet-run-307).
 # In 0.13.0 rc1 the game dropped every create of the young copy with the lift pieces (state 4), so the other player's
@@ -1818,7 +1828,7 @@ LIFT_ACTION_TYPE = 1217591945  # murmur3("Lift"): the client's ActionType
 # BlackboardRef and no AI of its own (ActorLogicSimpleActor), so that check could never pass on any copy (plain,
 # `_Pvp`, `_Carry`): the game never offered Lift at a player (rc17j hand-shots-0121-7: state prompt 'Empty' beside a
 # copy whose Lift client was in place, read from the kit's CoopPuppet_Child_Red_Carry_Pvp pack). The copy's
-# liftability is decided by the copy's own rules instead (only young copies get the client; the lifted game says no
+# liftability is decided by the copy's own rules instead (every lifting copy gets the client; the lifted game says no
 # while busy: CoopLiftPlayer::Victim::Ask), so the cut client keeps every check but the blackboard ones.
 LIFT_CHECK_BLACKBOARD = 3080474370  # murmur3("BlackBoard"): a CheckList entry's CheckType
 
@@ -1896,14 +1906,14 @@ def tunic_model_info(actor, variant, project):
 
 def build_pack(members, variant, sound=True, player_footsteps=False, sound_user=None, actor=None,
                project=None, basic_xlink=False, perception=None, as_ref=None, body=False, liftable=None,
-               carry=False, pvp=None, lift_prompt=None, cloth=True, cloth_path=None, effects=True):
+               carry=False, pvp=None, lift_prompt=None, cloth=True, cloth_path=None, effects=True, carry_seat=False):
     """Returns (pack bytes, actor param bytes, member list, equipment keys) for one variant.
     `actor`: the pack's actor (default CoopPuppet_<variant>); `project`: a model project of its own
     (a tunic colour), else the player's. `perception`: perception_members() to make the puppet a
     target of the game's perception (PERCEPTION_SOURCE), or None. `as_ref`: an AS root of its own
     (a skin's copy, skin.as_path), else the player's. `body`: the puppet's own body (`--puppet-body`,
     puppet_body). `liftable`: liftable_param() to make the puppet liftable (`--puppet-liftable`), or None;
-    only a young variant (LIFTABLE_VARIANTS) takes it: an adult puppet is never liftable. `carry`: with
+    every variant in LIFTABLE_VARIANTS (young and adult, owner 2026-12-14) takes it. `carry`: with
     `liftable`, the young puppet plays Ruto's carried pose (asb_carry): its ASRef on asb_carry.CARRY_AS (unless
     a skin gives its own AS) and an AnimationParam of its own with Ruto's animations, retargeted.
     `pvp`: attention_clients() to make this actor a `_Pvp` copy (`--puppet-pvp`: a body with the `Tgt` sensor,
@@ -1924,7 +1934,8 @@ def build_pack(members, variant, sound=True, player_footsteps=False, sound_user=
         add_pvp(doc, player_components, members, actor, files, pvp, variant)
     if liftable and variant in LIFTABLE_VARIANTS:
         add_liftable(doc, actor, files, liftable)
-        add_carry_seat(doc, actor, files)  # carry-fable S2: the seat our real Link rides while this player carries it
+        if carry_seat:
+            add_carry_seat(doc, actor, files)  # carry-fable S2: the seat our real Link rides (probe packs only)
         if lift_prompt is not None:
             add_lift_prompt(doc, actor, files, lift_prompt)
         if carry and variant in asb_carry.CARRY_VARIANTS and not as_ref:
@@ -2924,12 +2935,12 @@ def write_skins(romfs, out_romfs, dicts, table, skins, ai_rows=None, new_ai=None
             # Your own Link: the mod's player pack with its ASRef on the skin's own AS copy, so the puppets
             # keep the game's AS root. Put over Pack/Actor/Player_<age> only for the player who wears it.
             own = sk.members[v]
-            if lift_param is not None and f"Player_{v}" == PLAYER_LIFT_ACTOR:
+            if lift_param is not None and f"Player_{v}" in PLAYER_LIFT_ACTORS:
                 # Row 419: the wearer's own real Link is lifted and thrown by the game's own Lifter, as without a skin.
                 try:
                     before = own
-                    own, _ = add_player_liftable(own, lift_param)
-                    ap = actor_param_path(PLAYER_LIFT_ACTOR)
+                    own, _ = add_player_liftable(own, lift_param, f"Player_{v}")
+                    ap = actor_param_path(f"Player_{v}")
                     t.set(ap, grown_entry(t, ap, before, own[ap]))
                 except (BuildError, byml.BymlError) as e:
                     log(f"skin {skin_id}: your own Link in it is not liftable (no co-op carry): {e}")
@@ -3058,45 +3069,49 @@ def write_form_names(romfs, mod_dir, dicts, forms, log=print):
 # Link with the game's own Lifter (no puts, no hand arc). No Lift attention client: no prompt ever offers lifting a
 # real Player. The module keeps the Liftable's +0x276 bit 2 clear except during an asked co-op carry
 # (coop_lift_player.h), so nothing else (baby Dodongo, hookshot, solo) can take a real Link.
-PLAYER_LIFT_ACTOR = "Player_Child"
+# build-carry-any-age-0144 (owner 2026-12-14: every age carries every age): the real Player_Adult gets the same
+# LiftableRef as Player_Child, so an adult Link is held by a carrier copy's own Lifter as a young one is.
+PLAYER_LIFT_ACTORS = ("Player_Child", "Player_Adult")
+PLAYER_LIFT_ACTOR = PLAYER_LIFT_ACTORS[0]
 
 
-def add_player_liftable(members, lift_param):
-    """Player_Child's pack members with Ruto's LiftableRef on its own ActorParam: (new members, liftable path)."""
+def add_player_liftable(members, lift_param, actor=PLAYER_LIFT_ACTOR):
+    """`actor`'s (a PLAYER_LIFT_ACTORS name) pack members with Ruto's LiftableRef on its own ActorParam:
+    (new members, liftable path)."""
     files = dict(members)
-    path = actor_param_path(PLAYER_LIFT_ACTOR)
+    path = actor_param_path(actor)
     if path not in files:
         raise BuildError(f"{path} is not in the pack")
     doc = byml.loads(files[path])
     comps = doc.setdefault("Components", {})
-    lift_path, data, _ = add_liftable({"Components": comps}, PLAYER_LIFT_ACTOR, files, lift_param)
+    lift_path, data, _ = add_liftable({"Components": comps}, actor, files, lift_param)
     files[path] = byml.dumps(doc)
     return files, lift_path
 
 
-def write_player_liftable(romfs, out_romfs, dicts, table, lift_param, lift_chain, log=print):
-    """Row 419: Pack/Actor/Player_Child.pack with Ruto's LiftableRef (add_player_liftable). None (a note) on trouble:
-    the puppets do not need it."""
-    src = os.path.join(romfs, "Pack", "Actor", f"{PLAYER_LIFT_ACTOR}.pack.zs")
+def write_player_liftable(romfs, out_romfs, dicts, table, lift_param, lift_chain, log=print, actor=PLAYER_LIFT_ACTOR):
+    """Row 419: Pack/Actor/<actor>.pack (Player_Child, or Player_Adult: PLAYER_LIFT_ACTORS) with Ruto's LiftableRef
+    (add_player_liftable). None (a note) on trouble: the puppets do not need it."""
+    src = os.path.join(romfs, "Pack", "Actor", f"{actor}.pack.zs")
     if not os.path.isfile(src):
         log(f"note: real-player lift: missing {rel(romfs, src)}")
         return None
     members = sarc.read(dicts.decompress(read(src)))
     try:
-        files, lift_path = add_player_liftable(members, lift_param)
+        files, lift_path = add_player_liftable(members, lift_param, actor)
     except (BuildError, byml.BymlError) as e:
         log(f"note: real-player lift left out: {e}")
         return None
     pack = sarc.write(files)
-    dst_rel = f"Pack/Actor/{PLAYER_LIFT_ACTOR}.pack.zs"
+    dst_rel = f"Pack/Actor/{actor}.pack.zs"
     write(os.path.join(out_romfs, dst_rel), dicts.compress(pack, PACK_DICT))
     key = strip_zs(dst_rel)
     table.set(key, max(table.get(key) or 0, ((len(pack) + 0x1F) & ~0x1F) + PACK_SIZE_MARGIN))
-    ap = actor_param_path(PLAYER_LIFT_ACTOR)
+    ap = actor_param_path(actor)
     table.set(ap, grown_entry(table, ap, members, files[ap]))
     size = chain_entry(table, lift_chain, files[lift_path])
     table.add_new(lift_path, size)
-    log(f"{PLAYER_LIFT_ACTOR}: Ruto's LiftableRef -> {lift_path} ({size}), {len(pack)} bytes -> {dst_rel}")
+    log(f"{actor}: Ruto's LiftableRef -> {lift_path} ({size}), {len(pack)} bytes -> {dst_rel}")
     return {"pack": dst_rel, "param": lift_path, "size": size}
 
 
@@ -3532,7 +3547,7 @@ def make_characters(out, log, rec, romfs, dicts):
 
 def make_puppets(out, log, rec, romfs, dicts, ai_rows, sp, heaps, sound, player_footsteps, sound_user, basic_xlink,
                  tunics, test_tunic, skins, test_skin, game_has, game_read, skin_effects, body, pvp, characters, cloth,
-                 effects, link_projects, voiced):
+                 effects, link_projects, voiced, carry_seat=False):
     """The "puppets" part (parts.py): the carry files, the skins and every puppet copy (build_pack jobs and twins), with
     their rows and size-table entries. sp: _setup_pieces. Its pieces of coop_puppet.json and what the next parts read."""
     out_romfs = os.path.join(out, "romfs")
@@ -3578,13 +3593,16 @@ def make_puppets(out, log, rec, romfs, dicts, ai_rows, sp, heaps, sound, player_
     jobs = [(*j, False) for j in jobs]
     if clients:
         jobs = [j for job in jobs for j in (job, (*job[:5], True))]
-    # Each lifting young copy's twins right after it: its carry twin (CARRY_SUFFIX, with --puppet-carry and the carry
-    # files made) and its no-lift twin (NOLIFT_SUFFIX); no lifting: the jobs as before.
+    # Each lifting copy's twins right after it: its carry twin (CARRY_SUFFIX, with --puppet-carry and the carry files
+    # made; young copies only: asb_carry.CARRY_VARIANTS, Ruto's pose is retargeted on the young skeleton) and its
+    # no-lift twin (NOLIFT_SUFFIX, every LIFTABLE_VARIANTS copy); no lifting: the jobs as before.
     jobs = [(*j, None) for j in jobs]
     if lift_param is not None:
-        kinds = ("carry", "nolift") if carry_data is not None else ("nolift",)
+        def twin_kinds(v):
+            return ("carry", "nolift") if carry_data is not None and v in asb_carry.CARRY_VARIANTS else ("nolift",)
         jobs = [j for job in jobs
-                for j in ((job, *((*job[:6], k) for k in kinds)) if job[0] in LIFTABLE_VARIANTS else (job,))]
+                for j in ((job, *((*job[:6], k) for k in twin_kinds(job[0])))
+                          if job[0] in LIFTABLE_VARIANTS else (job,))]
     mod_anims = {}   # variant: the mod's changed AnimationParams for its characters' puppets
     param_entries = {}   # member path: the game's size-table entry of a param the mod changed
 
@@ -3682,7 +3700,8 @@ def make_puppets(out, log, rec, romfs, dicts, ai_rows, sp, heaps, sound, player_
                          as_ref=wears[1][v] if wears else None, body=has_body,
                          liftable=puppet_lift, carry=carry_twin and puppet_lift is not None,
                          lift_prompt=lift_grab if puppet_lift is not None else None,   # (row 312: the _Pvp copy too)
-                         pvp=clients if pvp_copy else None, cloth=cloth, cloth_path=cloth_path, effects=effects)
+                         pvp=clients if pvp_copy else None, cloth=cloth, cloth_path=cloth_path, effects=effects,
+                         carry_seat=carry_seat)
         has_cloth = cloth
         try:
             pack, ap, names, keys = build_pack(members, v, sound, player_footsteps, sound_user, actor, project,
@@ -3843,7 +3862,7 @@ def make_puppets(out, log, rec, romfs, dicts, ai_rows, sp, heaps, sound, player_
         log(f"{carry_twins} carry twins (<copy>{CARRY_SUFFIX}: Ruto's carried pose; a twin the game drops is "
             "replaced by its copy for the session)")
     if twins:
-        log(f"{twins} no-lift twins (<copy>{NOLIFT_SUFFIX}: a young copy the game drops 3x is shown without lifting)")
+        log(f"{twins} no-lift twins (<copy>{NOLIFT_SUFFIX}: a lifting copy the game drops 3x is shown without lifting)")
     if characters:
         log(f"characters: {sum(1 for m in made if m['character'] is not None)} puppets for {len(characters['files'])} "
             f"characters of the mod {characters['mod']} (CoopPuppet_<age>_C<file>, the mod's own model files)")
@@ -3991,9 +4010,13 @@ def make_actors_small(out, log, rec, romfs, dicts, ai_rows, sp, stand_in_effects
                         "pack": dst_rel, "pack_bytes": len(pack), "members": sorted(files)})
         log(f"{name}: {key} on {elink_user or '-'} / {slink_user or '-'}, {len(pack)} bytes -> {dst_rel}")
 
-    player_lift = None
+    player_lift = []
     if lift_param is not None:
-        player_lift = write_player_liftable(romfs, out_romfs, dicts, table, lift_param, lift_chain, log)
+        # build-carry-any-age-0144: both real Players (PLAYER_LIFT_ACTORS), each on its own (one failing leaves the
+        # other's, a note).
+        player_lift = [made for actor in PLAYER_LIFT_ACTORS
+                       if (made := write_player_liftable(romfs, out_romfs, dicts, table, lift_param, lift_chain, log,
+                                                         actor=actor))]
 
     forms = []
     if enemy_forms_on:
@@ -4011,7 +4034,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
           look_copies=look_items.COPIES, perception=True, blade_copies=look_items.BLADE_COPIES,
           skins=(), test_skin=None, game_has=None, game_read=None, game_reader=None, skin_effects=False, body=False, liftable=False,
           pvp=False, characters=None, charsel_native=False, cloth=True, effects=True, carry=False,
-          enemy_forms_on=False, voice_cache_dir=None, parts_store=None, game_key=None, stages=None):
+          enemy_forms_on=False, voice_cache_dir=None, parts_store=None, game_key=None, stages=None, carry_seat=False):
     """`game_reader`: the game as a hud reader (hud.NupReader for a .nup build, whose extracted `romfs` holds no sound
     file): the Character Select voices' game files are read through it (character_voices).
     `voice_cache_dir`: the kit's voice cache folder (`--voice-cache`, voice_cache.py, row 490; None: no cache, the
@@ -4037,7 +4060,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     skins' own copies of the game's effect files go into the pack too (skin.effect_files; every sword with
     that effect shows it, for everyone whose pack has the skin).
     `body`: every puppet gets a body of its own (`--puppet-body`, puppet_body; on in the kit: its pack passes it).
-    `liftable`: every young (child) puppet gets Ruto's LiftableRef (`--puppet-liftable`, liftable_param; on in the kit).
+    `liftable`: every puppet, young and adult, gets Ruto's LiftableRef (`--puppet-liftable`, liftable_param; on in the kit).
     `pvp`: every puppet gets a `_Pvp` copy beside it (`--puppet-pvp`, add_pvp; on in the kit); the manifest
     then says "pvp": true.
     `stages`: a StageClock for the "stage <name> <s>" lines (None: one on `log`)."""
@@ -4116,12 +4139,13 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     made_puppets = part("puppets", lambda out, say, rec: make_puppets(
         out, say, rec, romfs, dicts, ai_rows, sp, heaps, sound, player_footsteps, sound_user, basic_xlink, tunics,
         test_tunic, skins, test_skin, game_has, game_read, skin_effects, body, pvp, characters, cloth, effects,
-        link_projects, voiced),
+        link_projects, voiced, carry_seat=carry_seat),
         {"tunics": tunics, "test_tunic": test_tunic, "heaps": heaps, "sound": sound, "player_footsteps": player_footsteps,
          "sound_user": sound_user, "basic_xlink": basic_xlink, "skins": skin_keys, "test_skin": test_skin,
          "skin_effects": skin_effects, "body": body, "liftable": liftable, "carry": carry, "pvp": pvp,
          "perception": perception, "cloth": cloth, "effects": effects, "characters": characters, "mod": mod_key,
-         "link_projects": link_projects, "voices": sorted(voiced["lists"]) if voiced else None},
+         "link_projects": link_projects, "voices": sorted(voiced["lists"]) if voiced else None,
+         "carry_seat": carry_seat},
         reads=("tunics", "look", "characters"))
     made, sound_lists = made_puppets["actors"], made_puppets["sound_lists"]
     any_body, pvp_failed = made_puppets["body"], made_puppets["pvp_failed"]
@@ -4241,8 +4265,8 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         except (coop_talk.CoopTalkError, ui_pack.UiPackError, sarc.SarcError, OSError, ValueError, KeyError,
                 IndexError, struct.error) as e:
             log(f"co-op's chat window: left out ({e}); chat stays on the banner")
-    # design-chat-global-private-0143 P1 (coop_chat.py): the chat log CoopChat_00, the talk window's layout with its
-    # dialog hidden and the game's HUD text lines added, for the room's chat in the bottom left corner. Made whenever
+    # design-chat-global-private-0143 P1 (coop_chat.py): the chat log CoopChat_00, the game's small
+    # PlayerStatus3D_00 layout (never the talk window's: fix-crash-screen-alloc-null-0144) with the game's HUD text lines added, for the room's chat in the bottom left corner. Made whenever
     # the chat window is tried (after it, in the same pack run). Left out on any trouble: the module finds no
     # CoopChat_00 and chat stays as 0.14.2 (the chat window, or the banner).
     stages.start("ui-chat")
@@ -4431,7 +4455,8 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     if lift_param:
         manifest["liftable"] = True  # --puppet-liftable (off: the manifest as before)
         if player_lift:
-            manifest["player_liftable"] = player_lift   # row 419: the real Player_Child is liftable (gated by the module)
+            # row 419: the real Player_Child (and Player_Adult) is liftable (gated by the module): one entry each
+            manifest["player_liftable"] = player_lift
     if clients and not pvp_failed:
         manifest["pvp"] = True  # --puppet-pvp (off, or an auto pack missing a copy: the manifest as before)
     # The "maps" part (parts.py; parts_store: its kept copy is used again while its key holds).
@@ -4499,10 +4524,14 @@ def main(argv=None):
                          "failed pack; the kit's pack passes it")
     ap.add_argument("--puppet-liftable", nargs="?", const=True, default=False, choices=[True, "auto"],
                     type=lambda v: "auto" if v == "auto" else v,
-                    help="native puppets phase 3 (docs/native-puppets.md): every young (child) puppet gets Ruto's "
-                         "LiftableRef, so Link can lift and carry it as Ruto; adult puppets never. "
+                    help="native puppets phase 3 (docs/native-puppets.md): every puppet (young and adult) gets Ruto's "
+                         "LiftableRef, so Link can lift and carry it as Ruto. "
                          "'--puppet-liftable auto' (the kit's pack, row 317): the same, or no lifting (a note) when "
                          "the romfs lacks Ruto's pieces; the kit's pack passes it")
+    ap.add_argument("--puppet-carry-seat", action="store_true",
+                    help="with --puppet-liftable: the young puppets get the carry seat's RidableRef (add_carry_seat), "
+                         "for the carry-seat probe (LICHII_COOP_CARRY_SEAT) only; off: no Ridable on any puppet "
+                         "(the seat ride is off, fix-crash-evidence-0144)")
     ap.add_argument("--voice-cache", metavar="DIR",
                     help="row 490: keep the Character Select voices in DIR and put them back while the voice code, the "
                          "characters and the game's sound files are the same (the kit passes <kit>/hookshot/voice-cache; "
@@ -4657,6 +4686,7 @@ def _main_build_run(a, romfs, hud_reader, mod_dir, heaps, skins):
               game_has=(lambda path: _reader_has(hud_reader, path)) if hud_reader is not None else None,
               game_read=hud_reader.read if hud_reader is not None else None, game_reader=hud_reader,
               body=a.puppet_body, cloth=not a.no_cloth, liftable=a.puppet_liftable, pvp=a.puppet_pvp, carry=a.puppet_carry,
+              carry_seat=a.puppet_carry_seat,
               enemy_forms_on=a.enemy_forms, voice_cache_dir=a.voice_cache,
               characters=None if a.no_characters else find_characters(mod_dir),
               charsel_native=charsel_native_wanted(mod_dir), parts_store=store, game_key=a.game_key)

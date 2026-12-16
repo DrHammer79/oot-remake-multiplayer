@@ -154,7 +154,11 @@ public:
         if (out && *out) {
             was_out_ = true;  // she is here: a loss after this is one
             lost_frames_ = 0;
+            rescue_ = false;  // (review-0144-o: back before the ask went out: nothing asked)
             return;
+        }
+        if (!ready) {
+            rescue_ = false;  // (review-0144-o: a load, event, menu or child before the ask: never created then)
         }
         if (rescue_ || !ready || !out || !was_out_ || !link || rescues_ >= kMaxRescues) {
             lost_frames_ = 0;
@@ -347,6 +351,9 @@ private:
     std::optional<CoopPuppet::Call> Rescue(CoopPuppet::Guest& guest, std::uint64_t mgr, std::uint64_t main) {
         std::uint8_t built = 0;
         std::uint64_t horse = 0;
+        if (!rescue_) {
+            return std::nullopt;  // (review-0144-o: called off by Watch while the manager was asked)
+        }
         if (mgr == 0 || place_buf_ == 0 || !guest.Read(mgr + kMgrBuilt, &built, sizeof built) ||
             !guest.Read(mgr + kMgrHorse, &horse, sizeof horse) || (built & 1) == 0) {
             return std::nullopt;  // no manager (or not built yet): a later frame

@@ -351,7 +351,20 @@ $noTitleLog = New-Log 'longshot_log.7.txt' '77777777777777777777777777777777' @(
     '[hos Presentation Thread] warning: coop: stuck load: a scene load (the game''s Sequence_IsLoadingBanc) has run 120 s and not ended')
 $nt = Get-ProblemStuckLines @($noTitleLog)
 Check (@($nt.Fs).Count -eq 0 -and $nt.Note -eq 'no load start found after the title') 'no menu-gone line: no boot lines, said so'
-Remove-Item -LiteralPath $bootLog, $noTitleLog -Force -ErrorAction SilentlyContinue
+# fix-stuck-load-title-subscreen-0144: the load starts at the title screen's going (after an Options page's menu-gone
+# line), and the periodic coop: lines are not among the last 30
+$pageLog = New-Log 'longshot_log.8.txt' '88888888888888888888888888888888' @(
+    '[hos sead::MainThread] coop: native ui: the title''s menu is gone: screens handed out once the game''s HUD screen has run',
+    '[hos ARes Loading 1] fs: OpenFile(content:/Tex/Options_Page_Alb.bntx): not found: neither the game nor any mod has it (1 such opens so far)',
+    '[hos sead::MainThread] coop: title: the title screen is gone (a file''s load starts, or the game ends; the focus was last on button 0)',
+    '[hos coop] coop: mem: commit_free=5000 ours=1 actors=2 notes=3',
+    '[hos coop] coop: memory: screen heap 12 MB',
+    '[hos ARes Loading 1] fs: OpenFile(content:/Tex/Picked_Alb.bntx): not found: neither the game nor any mod has it (2 such opens so far)',
+    '[hos Presentation Thread] warning: coop: stuck load: a scene load (the game''s Sequence_IsLoadingBanc) has run 120 s and not ended')
+$pl = Get-ProblemStuckLines @($pageLog)
+Check (@($pl.Fs).Count -eq 1 -and $pl.Fs[0] -match 'Picked_Alb') 'title page: the load starts where the title screen went'
+Check (@($pl.Coop).Count -eq 2 -and $pl.Coop[1] -match 'title screen is gone') 'title page: periodic coop: lines left out'
+Remove-Item -LiteralPath $bootLog, $noTitleLog, $pageLog -Force -ErrorAction SilentlyContinue
 
 # tooling-devlost-context-0141: a 'device lost' crash record goes with the last 60 log lines of its run before it and the GPU lines, masked
 # (fix-igpu-wmma-network-stub-0143: 60 lines; the GPU path's start lines, the last allowance and memory lines among the GPU lines)
@@ -605,6 +618,24 @@ $seen2 = New-Log 'longshot_log.5.txt' '55555555555555555555555555555555' @('[hos
 [System.IO.File]::WriteAllText((Join-Path $game 'bug-reports\pending\crash-20261121T190500Z-1234-2.txt'), "Exception`r`n")
 $f9 = Read-ZipText (Add-ProblemSendReport $kit9 'kit: x' @($seen2) @($game) 'Testuser' 'TESTPC-01')
 Check ($f9['crash-record-1.txt'] -and $f9['problem-report.txt'] -match 'seen 1x \[hos host\] coop: seen: p3 shown') 'seen lines go with a new crash record'
+
+# tooling-problem-filter-28-0144 (row 1385): a failed OOTRR seed goes with the last 40 lines of OOTRR's own output, masked
+$ob = Join-Path $game 'mods\oot-remake-randomizer'
+New-Item -ItemType Directory -Path $ob -Force | Out-Null
+$obLines = @(1..50 | ForEach-Object { "ootrr line $_" }) + @('error: C:\Users\Testuser\ootrr\settings.json is damaged', 'fetching from 203.0.113.9:443 failed', '')
+[System.IO.File]::WriteAllText((Join-Path $ob 'last-build.txt'), ($obLines -join "`r`n"), (New-Object System.Text.UnicodeEncoding $false, $true))   # (UTF-16 with a BOM, as PowerShell's *> writes it)
+$seedLog = New-Log 'longshot_log.28.txt' '28282828282828282828282828282828' @("[hos host] coop: mods: randomizer: OOTRR could not make the seed (exit 1): OOTRR's output is in $ob\last-build.txt")
+$seedZip = Add-ProblemSendReport $kit 'kit: x' @($seedLog) @($game) 'Testuser' 'TESTPC-01'
+$sp = if ($seedZip) { "$((Read-ZipText $seedZip)['problem-report.txt'])" } else { '' }
+Check ($sp -match "OOTRR's output \(last-build\.txt\): its last 40 of 52 line\(s\):") 'filter-28: a failed seed goes with the last 40 lines of OOTRR''s output'
+Check ($sp -match 'ootrr line 50' -and $sp -match 'ootrr line 13\r?\n' -and $sp -notmatch 'ootrr line 12\r?\n') 'filter-28: only its last lines'
+Check ($sp -match 'C:\\Users\\<user>\\ootrr' -and $sp -notmatch 'Testuser' -and $sp -notmatch '203\.0\.113' -and $sp -match 'fetching from <public-1>:443') 'filter-28: masked as the rest'Check ($seedZip -and (Test-ProblemSendZip $seedZip 'Testuser' 'TESTPC-01') -eq '') 'filter-28: the zip passes the gate'
+$seedLog2 = New-Log 'longshot_log.29.txt' '29292929292929292929292929292929' @("[hos host] coop: mods: randomizer: OOTRR could not make the seed (exit 2): see last-build.txt in the game's mods folder, oot-remake-randomizer (the chat has its full path)")
+$seedZip2 = Add-ProblemSendReport $kit 'kit: x' @($seedLog2) @($game) 'Testuser' 'TESTPC-01'
+Check ($seedZip2 -and "$((Read-ZipText $seedZip2)['problem-report.txt'])" -match "OOTRR's output \(last-build\.txt\)") 'filter-28: the short line (no path) finds it in the game''s mods folder'
+$plainLog = New-Log 'longshot_log.30.txt' '30303030303030303030303030303030' @('[hos host] coop: mods: randomizer: the game reads it, failed: 30')
+$plainZip = Add-ProblemSendReport $kit 'kit: x' @($plainLog) @($game) 'Testuser' 'TESTPC-01'
+Check ($plainZip -and "$((Read-ZipText $plainZip)['problem-report.txt'])" -notmatch 'OOTRR''s output') 'filter-28: no seed line, no OOTRR output'
 
 Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 

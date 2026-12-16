@@ -46,9 +46,11 @@ struct Offer {
 void FillSummary(Offer& offer, const CoopRandoSchema::Schema& schema, const CoopRandoSchema::Values& values);
 
 // The offer for a refused join. `world`: the refusal's; `mine`: this game's seeds as its HELLO named them
-// (CoopModShare::HelloSeeds); `own_release`: this game's co-op release (coop_release of its build id), "" not known.
+// (CoopModShare::HelloSeeds); `own_release`: this game's co-op release (coop_release of its build id), "" not known;
+// `by_hand`: OOTRR-* folders on in this game (CoopRando::IsOotrrFolder, put in by hand): the question says the first
+// does not count and that Yes switches it off (fix-seed-builds-old-one-0144).
 Offer Plan(const coop::protocol::JoinWorld& world, const std::vector<coop::protocol::ModEntry>& mine,
-           const std::string& own_release);
+           const std::string& own_release, const std::vector<std::string>& by_hand = {});
 
 // The pages after a Yes, each line <= kLineBytes: the build under way (the seed and its settings, cut to fit; what is
 // happening in the help line under them, kBuildingHelp), done (the game closes on Okay or Back), and failed (`why` goes

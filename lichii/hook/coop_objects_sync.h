@@ -48,6 +48,7 @@
 #include "coop_digest.h"
 #include "coop_npc_anim.h"
 #include "coop_guard.h"
+#include "coop_copy_delay.h"
 #include "coop_show_delay.h"
 
 namespace CoopObjects {
@@ -669,6 +670,12 @@ bool LifelessKillHere(std::string_view name, bool reacts, bool life_read, bool o
 // (DAMAGE cause killed, as issue 133's lifeless kill), the owner's animation no longer goes on ours, and the owner's
 // "dead" leaves ours to its own game (its death runs the room logic here). Phantom Ganon's performers are his fight's
 // (the boss sync): never.
+// fix-forest-painting-enemies-0144: a Poe sister in her painting (Enemy_GhostPicturePerformer_Poe_*; Phantom Ganon's
+// performers are his fight's). Each game's picture manager shows her in the painting away from ITS Link, so her owner's
+// manager picks the painting for all: never woken or event-claimed to another game. Killed in any game, she dies by her
+// own death in every game (Sync::StartPictureDeath), so each game's room logic goes on.
+bool IsPicturePerformer(std::string_view name);
+
 bool PictureDeathHere(std::string_view name, bool life_read, bool owned_by_other, std::string_view own_animation,
                       std::string_view owner_animation);
 
@@ -1042,7 +1049,11 @@ public:
     static constexpr std::uint64_t kFightUs = 12'000'000;
     static constexpr std::uint64_t kBehindUs = 100'000;       // copies show the owner at least this late
     // Report 37: as late as that owner's puppet (coop_show_delay.h: from its samples' ages), never under kBehindUs.
-    static std::uint64_t BehindUs(std::uint8_t owner) { return std::max(kBehindUs, CoopShowDelay::Us(owner)); }
+    // build-sync-enemies-0144 P3: plus that owner's copies' own extra (coop_copy_delay.h: raised while its moving
+    // copies are drawn past their newest sample too often).
+    static std::uint64_t BehindUs(std::uint8_t owner) {
+        return std::max(kBehindUs, CoopShowDelay::Us(owner)) + CoopCopyDelay::Table::ExtraUs(owner);
+    }
     // Row 342 P3: KILL_CREDIT sent for another player's kill (CreditKill). Only while enemy forms are in the build
     // (forms-off-0131: CoopEnemyForms::kBuilt, false for 0.13.0: no form needs it); the unit tests set it.
     bool credit_kills = CoopEnemyForms::kBuilt;
@@ -1059,6 +1070,7 @@ public:
         return lan_us + 2 * (BehindUs(owner) - kBehindUs);
     }
     static constexpr std::uint64_t kExtrapolateUs = 150'000;
+    static constexpr float kCopyMovingSq = 0.2f * 0.2f;  // P3: a copy moving over 0.2 m/s counts for its owner's delay
     static constexpr std::uint64_t kPoseStaleUs = 2'500'000;  // no sample this long: let it be
     // Row 178 (the Forest playtest): Phantom Ganon fell ~3 km in his owner's game, and our copy followed him
     // there, so the next owner (the hand-over after a down, then 'left') had no boss in the room either. A boss
@@ -1080,6 +1092,10 @@ public:
     // Row 175 (run 20261119-232719): the owner's play handed over before our painting's death was read cut it off
     // ('Pct_Wait' at once, the room logic stalled). Its own death is played again over it this long after.
     static constexpr std::uint64_t kPictureReplayUs = 3'000'000;
+    // fix-forest-painting-enemies-0144: a painting killed in another game dies here by its own death (StartPictureDeath):
+    // its death animation when none was seen (reports/forest-0118-6.md: 'Pct_Die'), and how long before the delete.
+    static constexpr std::string_view kPictureDie = "Pct_Die";
+    static constexpr std::uint64_t kPictureDeathGraceUs = 10'000'000;
     static constexpr std::size_t kKeepSamples = 24;  // row 392: > the longest show delay (static_assert in .cpp)
     static constexpr std::uint64_t kLateSampleUs = 2'000'000;  // an OBJECT_SAMPLE this far behind at most is late
     static constexpr std::uint64_t kSceneStaleUs = 5'000'000;  // a player's scene, from its samples
@@ -1675,6 +1691,12 @@ public:
     void ShareMade(std::uint64_t address, std::string name) { share_made_[address] = std::move(name); }
     // Whether `id` is one of those (P1: the kill intake, the kill gate's rule).
     bool IsRogue(const coop::protocol::ObjectId& id) const { return rogue_ids_.contains(id); }
+    // Field arena F1 (design-rogue-field-arena rule 4): the run as the walk reads it; while a run is on in a circle
+    // arena, a roll's made id of an appendix A kind (ours as roller, or another roller's spawn) is a rogue id too.
+    void SetRogueRun(bool on, std::uint8_t arena) {
+        rogue_run_on_ = on;
+        rogue_arena_ = arena;
+    }
     // P1 (design-rogue-hordes 4.1 "Kill -> experience"): each death of one of those, ours (our OBJECT_REMOVE dead)
     // or another owner's after a hand-over (theirs received), once per id; the run's director counts them.
     struct RogueDeath {
@@ -1682,6 +1704,44 @@ public:
         std::string name;
     };
     std::vector<RogueDeath> TakeRogueDeaths() { return std::exchange(rogue_deaths_, {}); }
+    // Field arena F0 (coop_rogue_spawn.h FieldWatch): OBJECT_SAMPLEs our Tick has sent this game run (present thread).
+    std::uint64_t SamplesSent() const { return samples_sent_; }
+    // Field arena F2 / F6: OBJECT_SAMPLEs taken from other games (all, and those of rogue ids), this game run.
+    std::uint64_t SamplesIn() const { return samples_in_; }
+    std::uint64_t RogueSamplesIn() const { return rogue_samples_in_; }
+    // F2 rule 3 (MayMake): the session's rogue ids not yet removed (no OBJECT_REMOVE sent or taken), and of those the
+    // ones we own now: made here, or handed over to us (the design's review fix: "budget after hand-overs").
+    struct RogueCount {
+        std::size_t own = 0;
+        std::size_t total = 0;
+    };
+    RogueCount RogueCounts() const {
+        RogueCount c;
+        for (const auto& id : rogue_ids_) {
+            if (rogue_ended_.contains(id)) {
+                continue;
+            }
+            ++c.total;
+            if (const auto o = owners_.find(id); o != owners_.end() && o->second.player == self_ && self_ != 0) {
+                ++c.own;
+            }
+        }
+        return c;
+    }
+    // F2 rule 3 (recycle): whether the actor at 'address' is a rogue id we made and own now.
+    bool OwnsOurRogue(std::uint64_t address) const {
+        const auto id = IdOf(address);
+        if (!id || !rogue_ids_.contains(*id) || rogue_ended_.contains(*id) || id->maker != self_ || self_ == 0) {
+            return false;
+        }
+        const auto o = owners_.find(*id);
+        return o != owners_.end() && o->second.player == self_;
+    }
+    // F2 (awake cap): whether the actor at 'address' is a rogue id (any owner's).
+    bool IsRogueAt(std::uint64_t address) const {
+        const auto id = IdOf(address);
+        return id && rogue_ids_.contains(*id);
+    }
     // Difficulty's night horde (coop_difficulty.h Horde): how many players'
     // Links stand within kRollNearM of `at`, we among them: the others in our
     // scene whose last place (under kSceneStaleUs old) is that near.
@@ -2080,6 +2140,8 @@ private:
     // Row 175: `own` (its own animation, seen in a walk or by the Mover) is its own death here (o.own_death_at),
     // and a painting's death here goes to its owner (PictureDeathHere).
     void MarkOwnDeath(Object& o, std::string_view own, std::uint64_t now_us, std::uint8_t self);
+    // fix-forest-painting-enemies-0144: a painting's Poe killed in another game dies here by its own death.
+    void StartPictureDeath(Object& o, std::uint64_t now_us, const char* why);
     void DeadByWrite(Object& o, std::uint16_t epoch, std::uint64_t now_us,
                      std::vector<coop::protocol::Message>& send, const char* why);
     // Row 342 P3: another player's DAMAGE took our enemy `o` to 0 (its death runs here, so only our kill record goes
@@ -2275,8 +2337,14 @@ private:
     std::uint64_t made_counter_ = 0;
     std::map<std::uint64_t, std::string> share_made_;      // ShareMade: actor to its name, until its first walk
     std::set<coop::protocol::ObjectId> rogue_ids_;         // IsRogue
+    bool rogue_run_on_ = false;                            // SetRogueRun
+    std::uint8_t rogue_arena_ = 0;
     std::vector<RogueDeath> rogue_deaths_;                 // TakeRogueDeaths
     std::set<coop::protocol::ObjectId> rogue_dead_;        // (each id's death once)
+    std::uint64_t samples_sent_ = 0;                       // SamplesSent
+    std::uint64_t samples_in_ = 0;                         // SamplesIn
+    std::uint64_t rogue_samples_in_ = 0;                   // RogueSamplesIn
+    std::set<coop::protocol::ObjectId> rogue_ended_;       // RogueCounts: removed (sent or taken)
     std::uint8_t decider_ = 0;
     std::set<std::uint64_t> refused_;  // our own rolls, to delete
     std::size_t refused_count_ = 0;

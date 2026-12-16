@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "coop_native_keep.h"
@@ -151,6 +152,28 @@ TEST_CASE("native keep: patience: a body that does not follow is put back once e
     CHECK(r.snaps >= 4);
     CHECK(r.snaps <= 5);
     CHECK(r.closed == 0);
+}
+
+// fix-native-player-far-fallback-0144: only a put-back after the wait, with their input and place on time, counts.
+TEST_CASE("native keep: far fallback: what a put-back counts as") {
+    const Keep put = Step({0, 0, 0}, {3.0f, 0, 0}, 33.0, kFar, kFarWaitMs);
+    REQUIRE(put.kind == Kind::snap);
+    REQUIRE(put.wait == Wait::put);
+    CHECK(PutCounts(put, 80, 30) == Count::counts);
+    CHECK(PutCounts(put, std::nullopt, 30) == Count::counts);           // (no sample age known: a local target)
+    CHECK(PutCounts(put, 80, std::nullopt) == Count::no_input);        // no input of theirs came yet
+    CHECK(PutCounts(put, 80, kFreshMs + 1) == Count::input_late);     // a connection gap: their last stick repeated
+    CHECK(PutCounts(put, 3000, 30) == Count::samples_late);            // their place stood still, late
+    CHECK(PutCounts(put, kFreshMs, kFreshMs) == Count::counts);
+    const Keep first = Step({0, 0, 0}, {3.0f, 0, 0}, 0.0, kFar, 0.0);  // the first frame: put there, no wait
+    REQUIRE(first.kind == Kind::snap);
+    CHECK(PutCounts(first, 80, 30) == Count::jump);
+    const Keep warp = Step({0, 0, 0}, {kFarNowM + 4.0f, 0, 0}, 33.0, kFar, 0.0);  // their place jumped
+    REQUIRE(warp.kind == Kind::snap);
+    CHECK(PutCounts(warp, 80, 30) == Count::jump);
+    const Keep warp_mid = Step({0, 0, 0}, {kFarNowM + 4.0f, 0, 0}, 33.0, kFar, 200.0);  // ... during a wait
+    CHECK(PutCounts(warp_mid, 80, 30) == Count::jump);
+    CHECK(std::string(CountText(Count::input_late)).find("late") != std::string::npos);
 }
 
 TEST_CASE("native keep: a nudge moves on the ground plane only, toward the place, never past the dead band") {
