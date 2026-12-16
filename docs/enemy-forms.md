@@ -364,7 +364,9 @@ h = 0.35 per metre over 2 m, up to 1.2 m), gliding over 0.4 s on swap in and out
 Link keep the game's camera exactly; near a wall (the game's own eye under 3.5 m from the target) less is added, none
 at 1.5 m; an event or cutscene gives the game's camera back at once. Each form logs one `form camera:` line (its
 factors and the game's own distance). The view is also moved onto the form's body. Leave rules are the
-same for every kind.
+same for every kind. A ZL lock-on keeps the stretch (phase 2, a guess until the owner's check: the game's own lock
+framing, scaled); `LICHII_COOP_FORM_CAMERA_LOCK_EASE=1` glides the factors back to 1 while a lock is on. Each lock's
+start and end logs `form camera: lock-on on/off` with the factors used.
 
 ## The kill gate (P2, `lichii/hook/coop_enemy_forms_unlock.h`)
 

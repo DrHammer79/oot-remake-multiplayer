@@ -298,6 +298,8 @@ bool OnRequest(std::uint64_t bsa, const CoopBossNative::Request& request, bool o
 std::optional<float> CameraRadius() noexcept;
 std::string_view CameraKind() noexcept;
 bool CameraEvent() noexcept;
+// design-forms-camera-458 Phase 2: our form holds a live lock-on (ZL on a target) this frame.
+bool CameraLock() noexcept;
 // design-form-move P1 (6): the live form's actor and our Link's while a form is live (the view hook reads both places
 // and moves the game's view onto the body, CoopFormCamera::ShiftOnto); none: no form.
 std::optional<std::pair<std::uint64_t, std::uint64_t>> ViewActors() noexcept;

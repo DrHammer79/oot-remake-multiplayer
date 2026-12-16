@@ -236,6 +236,8 @@ struct Shared {
     // old Link stays hidden (keep_hidden) and the arriving Link is hidden from the frame he is found until the re-taken
     // form is live (3 s at most after he is found).
     std::atomic<bool> keeping{false};
+    // design-forms-camera-458 Phase 2: our form's live lock-on (the caller, each frame; CameraLock).
+    std::atomic<bool> form_lock{false};
     // (the caller, each frame: our Link's controller move state, Anchor::LinkState; -1 not read; the end facts line)
     std::atomic<std::int32_t> link_state{-1};
     std::optional<ui::Entry> pick;      // (pad_mutex) the strip's pick, taken by the frame
@@ -957,6 +959,7 @@ private:
         const bool keep_hidden = s.switching.load(std::memory_order_acquire) || keeping;
         std::optional<std::uint32_t> live_lock;
         std::optional<std::array<float, 3>> live_at;  // the live lock's target place (read once, before Begin)
+        s.form_lock.store(false, std::memory_order_release);
         if (form != 0) {
             // design-fix-493-2 phase 1: the live lock = our Navi's LockingOn 1 (read by ShareNavi earlier this frame,
             // no session needed) AND the Navi manager's target id; never the cursor link (our own Link by default).
@@ -964,6 +967,7 @@ private:
             const std::uint32_t navi_id = CoopNaviState::NaviTarget(read, main, {}).navi_id;
             live_lock = CoopFormAnchor::LiveLock(CoopFairy::OwnLockingOn(), navi_id);
             anchor_.SetLiveLock(live_lock);
+            s.form_lock.store(live_lock.has_value(), std::memory_order_release);  // (camera-458 P2: CameraLock)
             // design-forms-known-issues-0141 phase 1: while ZL is held our hidden Link stands outside the form's body
             // (the kind's own radius + 0.25 m, cap 2.5 m), on the line to the live lock's target when there is one.
             // ZL counts only as it reaches Link (OnPad), never under a menu, an event or a cutscene.
@@ -4325,6 +4329,10 @@ std::string_view CameraKind() noexcept {
         return {};
     }
     return ef::kKinds[std::min(s.form_kind.load(std::memory_order_acquire), ef::kKinds.size() - 1)].actor;
+}
+
+bool CameraLock() noexcept {
+    return TheShared().form_lock.load(std::memory_order_acquire);
 }
 
 bool CameraEvent() noexcept {
