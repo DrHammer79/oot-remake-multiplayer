@@ -3723,6 +3723,7 @@ std::optional<Call> Director::HeardCall(Slot& slot, const Target& t, Guest& gues
                                  (slot.native ? " (their real Player)"
                                   : slot.number >= kDonorBase ? " (their look donor '" + slot.actor_name + "')"
                                                               : " (their puppet '" + slot.actor_name + "')");
+        slot.link_effect.cast_of = player;  // fix-puppet-link-effects-0144: its held keys get the 2 s read
         if (auto c = CoopLinkSound::Next(
                 slot.link_effect, effect_budget_, guest, input_.main_base, slot.actor, user,
                 slot.block, now_ms,

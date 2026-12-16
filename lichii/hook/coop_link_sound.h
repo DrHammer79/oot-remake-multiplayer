@@ -139,7 +139,8 @@ bool LensOn();
 void SetOurUser(std::uint64_t user);
 std::uint64_t OurUser();
 // Our Link's effect (ELink) user, the same way (row 310).
-void SetOurEffectUser(std::uint64_t user);
+// fix-puppet-link-effects-0144: `xlink` the Link's xlink2 object (the user's property names), for the props line.
+void SetOurEffectUser(std::uint64_t user, std::uint64_t xlink = 0);
 std::uint64_t OurEffectUser();
 // The ELink users of the pieces our Link holds, by equipment slot (0: none): a held piece's own keys (the sword
 // trail `Blur_Default` is the sword's user's, not the Link's: romfs ELink2 table) go out as LINK_EFFECT piece
@@ -219,6 +220,23 @@ using TakeRefused = std::function<std::pair<std::uint64_t, std::string>()>;
 std::optional<std::string> SoundCountDue(std::uint64_t now_ms, bool world_runs, const TakeRefused& take_refused);
 // Zeroes the counts, the copy list and the window (tests; a session's end).
 void ResetSoundCounts();
+// fix-puppet-link-effects-0144 phase 1: what the relayed effect starts did (effect, piece and Navi cells), counted
+// whenever a body plays one (no copy needed); one line per kSoundCountEveryMs window that counted anything.
+struct EffectCounts {
+    std::uint64_t started = 0;           // emits made
+    std::uint64_t at_once = 0, never = 0;  // its user listed the key on the first read after it / did not
+    std::uint64_t stale = 0;             // starts dropped by Heard::Pop (older than kHeardStaleMs)
+    std::uint64_t budget_waits = 0;      // starts that waited on the shared effect budget (each once)
+    std::uint64_t killed_by_end = 0;     // starts killed by the sender's end
+    std::uint64_t killed_age_sum = 0, killed_age_max = 0;  // their age at the kill (ms since our emit)
+    std::uint64_t killed_young = 0;      // of them, killed under kEndAfterMs after our emit
+    bool Any() const {
+        return started || at_once || never || stale || budget_waits || killed_by_end;
+    }
+};
+std::string EffectCountLine(const EffectCounts& c);
+// The line of the window SoundCountDue closed last, once (the frame's thread).
+std::optional<std::string> TakeEffectCountLine();
 // An effect key to send: a start, or with `end` the end of one sent before.
 struct EffectOut {
     std::string name;
@@ -333,6 +351,7 @@ struct Sound {
     bool effect = false;      // a LINK_EFFECT key (row 310), not a sound
     bool end = false;         // with effect: its end
     std::uint8_t piece = 0;   // with effect: 0 the Link's user, slot + 1 a held piece's
+    bool waited = false;      // fix-puppet-link-effects-0144: it waited on the budget once (counted once)
 };
 
 // One player's sounds waiting to be played on their puppet.
@@ -411,7 +430,40 @@ struct Player {
     std::string who;  // the label Next was last given (Finish's lines use it too)
     // owner5c U2 review 3: keys started (emit made) and when: Next says kRefreshEveryMs later whether the user plays them.
     std::map<std::string, std::uint64_t, std::less<>> verify_ms;
+    // fix-puppet-link-effects-0144: each start is checked on the first read kTrackEveryMs after it (verify_ms); a held
+    // key (Casting of player cast_of) listed then is read again kRefreshEveryMs after its start (verify_held_ms).
+    std::map<std::string, std::uint64_t, std::less<>> verify_held_ms;
+    std::uint8_t cast_of = 0;  // the player whose held keys this body plays (set by the caller; 0: none)
 };
+
+// fix-puppet-link-effects-0144 phase 1: the ground / water keys whose assets are chosen by the user's properties.
+inline constexpr std::array<std::string_view, 8> kPropKeys{"FootEffect",   "LandGround",    "Jump",
+                                                            "Rolling",      "BrakeInWater",  "JumpInWater",
+                                                            "JumpLandInWater", "SideJump"};
+inline bool PropKey(std::string_view name) {
+    return std::find(kPropKeys.begin(), kPropKeys.end(), name) != kPropKeys.end();
+}
+inline constexpr std::size_t kPropsMax = 256;      // property names read per xlink
+inline constexpr std::size_t kPropsListMax = 24;   // values written in one line
+// An ELink user's property values with their names (the xlink's tables, CoopNaviState::FindIndex's order).
+struct PropSnapshot {
+    std::vector<std::string> names;
+    std::vector<std::uint32_t> values;  // the 4-byte values at [user + addr::kUserFloats], by index
+};
+PropSnapshot ReadProps(const std::function<bool(std::uint64_t, void*, std::size_t)>& read, std::uint64_t xlink,
+                       std::uint64_t user);
+// A value as text: a float, or a small integer when its bits are one.
+std::string PropText(std::uint32_t bits);
+// The line for a key in a body's list at once: its values next to ours at our last emit of the key (the ones that
+// differ), or all of them when we never emitted it.
+// review-0144-t: also for a start never listed (an asset that chose no child by its properties makes no event), so
+// "in_list" says which of the two first reads it was.
+std::string PropsLine(std::string_view name, std::string_view body, const PropSnapshot& theirs,
+                      const std::optional<PropSnapshot>& ours, bool in_list = true);
+// Our Link's values at our last emit of a PropKey (the emit wrap keeps them; any thread).
+void NoteOurProps(std::string_view name, PropSnapshot snap);
+std::optional<PropSnapshot> OurProps(std::string_view name);
+void ForgetOurProps();  // tests
 
 using Say = std::function<void(const std::string&)>;
 
