@@ -54,7 +54,8 @@ public:
     // The mark for its next sample (nothing: none within kMarkUs). fresh: another mark than the last asked.
     std::optional<std::uint32_t> OutFor(std::uint64_t key, std::uint64_t now_us, bool* fresh);
     // A copy's side: the owner's mark on the samples of our copy at `key` (a new seq = a new ask).
-    void MarkIn(std::uint64_t key, std::uint32_t seq, std::uint64_t now_us);
+    // `owner`: the player whose sample carried it (each owner game counts its own asks: another owner's seq is new).
+    void MarkIn(std::uint64_t key, std::uint32_t seq, std::uint64_t now_us, std::uint8_t owner = 0);
     // Our copy's own flag rose.
     void CopyRose(std::uint64_t key, std::uint64_t now_us);
     // The copies whose flag is to be set now (each owner ask at most once), with their names.
@@ -73,6 +74,7 @@ private:
         std::uint64_t asked_at = 0;  // the owner's last ask came (0: none)
         std::uint64_t rose_at = 0;   // our copy's own flag rose (0: never)
         bool forced = false;         // set for this ask already
+        std::uint8_t owner = 0;      // whose seqs `seq` counts
     };
     struct Owned {
         std::uint32_t seq = 0;
@@ -87,6 +89,9 @@ private:
     std::map<std::string, std::uint64_t, std::less<>> allowed_;     // by setting: our glue asked it then
     std::map<std::string, std::uint32_t, std::less<>> said_;        // lines per setting and verdict (bounded)
     std::vector<std::string> lines_;
+    // Owner ask seqs rise across every boss and never restart in this game (an Owned entry is dropped when its
+    // boss is a copy a moment, and a count from 1 again could equal the copies' last seq: that ask would be lost).
+    std::uint32_t next_seq_ = 0;
     void Say(std::string line);
 };
 Book& TheBook();

@@ -51,7 +51,7 @@ void Book::Publish(std::span<const Boss> bosses) {
 void Book::OwnerRose(std::uint64_t key, std::uint64_t now_us) {
     std::lock_guard lock(mutex_);
     Owned& o = owned_[key];
-    ++o.seq;
+    o.seq = ++next_seq_;
     o.rose_at = std::max<std::uint64_t>(now_us, 1);
 }
 
@@ -70,9 +70,13 @@ std::optional<std::uint32_t> Book::OutFor(std::uint64_t key, std::uint64_t now_u
     return it->second.seq;
 }
 
-void Book::MarkIn(std::uint64_t key, std::uint32_t seq, std::uint64_t now_us) {
+void Book::MarkIn(std::uint64_t key, std::uint32_t seq, std::uint64_t now_us, std::uint8_t owner) {
     std::lock_guard lock(mutex_);
     Copy& c = copies_[key];
+    if (c.owner != owner) {  // a hand-over: the new owner's seqs are its own count
+        c.owner = owner;
+        c.seq = 0;
+    }
     if (seq == 0 || seq == c.seq) return;
     c.seq = seq;
     c.asked_at = std::max<std::uint64_t>(now_us, 1);
