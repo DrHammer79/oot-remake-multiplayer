@@ -4331,6 +4331,39 @@ TEST_CASE("objects: a pair or pack of one family is one group under its lowest i
     CHECK(CoopObjects::MiddleBossPair(CoopObjects::PackFamily("Enemy_MiddleBoss_Lizalfos")));
     CHECK_FALSE(CoopObjects::MiddleBossPair(CoopObjects::PackFamily("Enemy_Lizalfos")));
     CHECK(CoopObjects::PackFamily("Enemy_Keese").empty());
+    // fix-ironknuckle-sit-0144: the Reference-linked throne pair (Black + White) is one family; the Silver too (alone in
+    // its rooms: nothing sent); never Nabooru's mid-boss knuckle, the forms or the dictionary models.
+    CHECK(CoopObjects::PackFamily("Enemy_IronKnuckle_Black") == "ironknuckle");
+    CHECK(CoopObjects::PackFamily("Enemy_IronKnuckle_White") == "ironknuckle");
+    CHECK(CoopObjects::PackFamily("Enemy_IronKnuckle_Silver") == "ironknuckle");
+    CHECK(CoopObjects::PackFamily("Enemy_MiddleBoss_IronKnuckle_Nabooru").empty());
+    CHECK(CoopObjects::PackFamily("Enemy_IronKnuckle_Black_Dictionary").empty());
+    CHECK(CoopObjects::PackFamily("CoopForm_IronKnuckle_Black").empty());
+    {  // fix-ironknuckle-sit-0144: Inside Ganon's Castle room 24's thrones (Banc places, 8 m apart): one group under the
+       // White's lower id, no boss bit, so one game owns both and the seated one stands up where its partner died.
+        const proto::ObjectId white = id(0x489228920fa0060bull);
+        const proto::ObjectId black = id(0x6b81391bef01efe8ull);
+        const std::vector<GroupInput> walk{{black, "Enemy_IronKnuckle_Black", {-4.756f, 149.647f, -20.678f}},
+                                           {white, "Enemy_IronKnuckle_White", {-4.756f, 149.647f, -28.654f}}};
+        const auto g = CoopObjects::GroupsOf(walk);
+        REQUIRE(g.size() == 1);
+        CHECK(g[0] == proto::ObjectGroupEntry{black, white, 0});
+        // The White dead and gone first: the Black is on its own again (said once), with the owner it had.
+        const std::vector<GroupInput> alone{{black, "Enemy_IronKnuckle_Black", {-4.756f, 149.647f, -20.678f}}};
+        const std::map<proto::ObjectId, proto::ObjectId> linked{{black, white}};
+        const auto a = CoopObjects::GroupsOf(alone, linked);
+        REQUIRE(a.size() == 1);
+        CHECK(a[0] == proto::ObjectGroupEntry{black, black, 0});
+        // On the throne a knuckle takes no life: a hit there is no stun (N4 says nothing); off it, as any enemy.
+        CHECK(CoopObjects::SeatedTakesNoHit("Enemy_IronKnuckle_White", "Sit"));
+        CHECK(CoopObjects::SeatedTakesNoHit("Enemy_IronKnuckle_Black", "StandUp"));
+        CHECK_FALSE(CoopObjects::SeatedTakesNoHit("Enemy_IronKnuckle_Black", "Walk"));
+        CHECK_FALSE(CoopObjects::SeatedTakesNoHit("Enemy_IronKnuckle_Black", ""));
+        CHECK_FALSE(CoopObjects::SeatedTakesNoHit("Enemy_Redead", "Sit"));
+        CHECK_FALSE(CoopObjects::SeatedTakesNoHit("Enemy_MiddleBoss_IronKnuckle_Nabooru", "Sit"));
+        // A Spirit Temple Silver alone in its room: nothing sent.
+        CHECK(CoopObjects::GroupsOf(std::vector<GroupInput>{{id(3), "Enemy_IronKnuckle_Silver", {0, 0, 0}}}).empty());
+    }
     {  // a Lizalfos pair 5 m apart: one group, never the boss bit (geno-fix-0119); one 40 m off stays alone (nothing sent)
         const std::vector<GroupInput> walk{{id(4), "Enemy_Lizalfos", {0, 0, 0}},
                                            {id(9), "Enemy_Dinolfos", {5, 0, 0}},
