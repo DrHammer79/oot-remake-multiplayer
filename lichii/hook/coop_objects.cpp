@@ -3800,8 +3800,9 @@ public:
                 return true;
             });
             world_.Tick(*scene, self, server_now_us, seen, player_, world);
-            if (CoopDrops::OwnerRollOn()) {
-                // design-drop-owner-roll-0142 P1: the verdict inputs for the create wrap (CoopDrops::Makers), each walk.
+            if (CoopDrops::OwnerRollOn() || child_slots_) {
+                // design-drop-owner-roll-0142 P1: the verdict inputs for the create wrap (CoopDrops::Makers), each walk;
+                // design-child-ids-0142 P2: the same rows name a copy maker for the wrap's child stop.
                 std::map<u64, CoopDrops::MakerRow> rows;
                 for (const Sync::DropMaker& m : sync_.DropMakers()) {
                     CoopDrops::MakerRow row;
@@ -3811,6 +3812,7 @@ public:
                     row.moved_by_us = world_.MovesHere(m.address);
                     row.moved_by_other = world_.MovedByOther(m.address, server_now_us);
                     row.died_by_word = m.died_by_word || world_.BreakWritten(m.address);
+                    row.name = m.name;
                     rows.emplace(m.address, row);
                 }
                 CoopDrops::TheMakers().Publish(std::move(rows));

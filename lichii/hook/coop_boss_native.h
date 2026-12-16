@@ -883,7 +883,9 @@ public:
 
     // A create request (any game thread): true when a boss named `maker` is a
     // copy here that takes its owner's verbs, so its own minion is not made
-    // (the owner's comes as a copy; CoopObjects::MinionMaker). Waits for the table, as the wraps.
+    // (the owner's comes as a copy; CoopObjects::MinionMaker). Waits for the table, as the wraps. design-child-ids-0142
+    // phase 2: a holder child (Gohma's eggs, King Dodongo's spawner, Big Octo's bubbles, Meg's decoys) is stopped by
+    // its maker found in the create's frame first (CoopChildProbe::StopsChildCreate); this stays the fallback.
     bool CopyMakes(std::string_view maker);
 
     // The copies that run their own changes now (our event and kAfterEventSteps after it, its death, a rally ball

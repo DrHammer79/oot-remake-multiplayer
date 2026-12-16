@@ -194,6 +194,9 @@ A maker's pack names the children it holds (`ActorHolderParam`: the Floormaster'
 - A child named by its slot follows the maker that holds it in the groups (any distance), not the nearest maker of its kind.
 A child found in no live maker's holder keeps the rules above (`coop: child-slot: <name> found in no live maker's holder`). The path is a guess until the phase 0 probe lines of two games agree (`coop: child-slot guess: ...`, once per maker kind and holder). Kill switch `LICHII_COOP_CHILD_SLOTS=0` (until phase 2 removes the name and distance rules).
 
+
+**Phase 2: a copy maker's own fill is stopped at its create.** Hookshot's create wrap asks, for every holder child kind (`CoopChildProbe::IsHolderChild`, the generated holder table), which shared thing made it: the one whose actor address is the word nearest the create argument in the caller's frame (`CoopDrops::Makers::InFrame`, the same rows the drop verdict reads, now with each thing's kind). When that thing is a copy here of one of the child's holder makers (`StopsChildCreate`: the Floormaster's Littles, the Big Leever's Leevers, Gohma's eggs and their larvae, King Dodongo's spawner, Big Octo's bubbles, Meg's decoys), the create is stopped before the actor exists; the owner's child comes by its slot and is made here by name. Ours, or a thing that is no holder maker of that child, is made as before. A guess until the phase 0 `coop: child-probe: child` lines are read (`coop: child-slot guess: ... created by shared ...`, at most 40 lines). The name rules (`MinionMaker` and `MinionOwner` by place, the Littles' and Leevers' `PartRules` distance, `SpawnTwin`, `SceneSpawnId`) stay as the fallback for a child whose maker or slot is not found, until the phase 0 lines prove the slot read for each kind; then they are removed for the proved kinds. Kill switch `LICHII_COOP_CHILD_SLOTS=0` (slots and the wrap rule).
+
 ## Design
 
 ### Projectiles

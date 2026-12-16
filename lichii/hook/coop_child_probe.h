@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <deque>
 #include <optional>
 #include <span>
@@ -50,6 +51,34 @@ inline std::vector<const Holder*> MakersOf(std::string_view child) {
         if (h.child == child) out.push_back(&h);
     }
     return out;
+}
+
+// design-child-ids-0142 phase 2: a kind some holder makes (coop_holders.inc); no allocation (the create wrap asks it).
+inline bool IsHolderChild(std::string_view child) {
+    for (const Holder& h : kHolders) {
+        if (h.child == child) return true;
+    }
+    return false;
+}
+
+// Phase 2: the create wrap's stop rule for a copy maker's own fill. `maker` is the shared thing found in the create's
+// caller frame (CoopDrops::Makers::InFrame) and `maker_ours` whether our game owns it: a child of a holder of that
+// maker's kind made by a copy is stopped before it exists (the owner's child comes by its slot, made here by name).
+inline bool StopsChildCreate(std::string_view child, std::string_view maker, bool maker_ours) {
+    if (maker_ours || maker.empty()) return false;
+    for (const Holder& h : kHolders) {
+        if (h.child == child && h.maker == maker) return true;
+    }
+    return false;
+}
+
+// The kill switch of design-child-ids-0142 (LICHII_COOP_CHILD_SLOTS=0): any thread.
+inline bool ChildSlotsOn() {
+    static const bool on = [] {
+        const char* v = std::getenv("LICHII_COOP_CHILD_SLOTS");
+        return v == nullptr || std::string_view(v) != "0";
+    }();
+    return on;
 }
 
 inline bool IsMaker(std::string_view name) {
