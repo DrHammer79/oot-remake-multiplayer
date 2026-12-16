@@ -1080,7 +1080,22 @@ try {
         Write-File (Join-Path $pkit 'tools\puppet_pack\build.py') @'
 import json, os, sys, time
 a = sys.argv
-mod = a[a.index("--mod-dir") + 1]; vc = a[a.index("--voice-cache") + 1]
+mod = a[a.index("--mod-dir") + 1]
+if "--plan" in a:   # (design-pack-parts-0144 phase 4: the tool's plan for the pack in place)
+    print(os.environ.get("FAKE_PACK_PLAN", '{"answer": "wait", "why": "none"}'))
+    sys.exit(0)
+for flag, fd in (("--out", 1), ("--err", 2)):
+    if flag in a:
+        f = os.open(a[a.index(flag) + 1], os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
+        os.dup2(f, fd)
+        sys.stdout = open(1, "w", buffering=1, closefd=False); sys.stderr = open(2, "w", buffering=1, closefd=False)
+lock = None
+if "--lock" in a:   # (as parts.MakeLock: a byte at 1 MiB held while it runs, then ready / failed)
+    import msvcrt
+    lock = os.fdopen(os.open(a[a.index("--lock") + 1], os.O_RDWR | os.O_CREAT | os.O_BINARY), "r+b", buffering=0)
+    lock.seek(1 << 20); msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+    lock.seek(0); lock.truncate(0); lock.write(f"{os.getpid()}\n{mod}\n".encode())
+vc = a[a.index("--voice-cache") + 1]
 part = os.path.join(vc, ".partial-test", "done.txt")
 os.makedirs(os.path.dirname(part), exist_ok=True)
 done = int(open(part).read()) if os.path.isfile(part) else 0
@@ -1093,8 +1108,12 @@ if os.environ.get("FAKE_PACK_FATAL"):
     sys.stderr.flush()
 time.sleep(int(os.environ.get("FAKE_PACK_SLEEP", "0")))
 os.makedirs(mod, exist_ok=True)
-json.dump({"made": done + 1}, open(os.path.join(mod, "coop_puppet.json"), "w"))
-sys.exit(int(os.environ.get("FAKE_PACK_EXIT", "0")))
+code = int(os.environ.get("FAKE_PACK_EXIT", "0"))
+if code == 0:
+    json.dump({"made": done + 1}, open(os.path.join(mod, "coop_puppet.json"), "w"))
+if lock:
+    lock.seek(0); lock.truncate(0); lock.write(f"{'ready' if code == 0 else 'failed'}\n{mod}\n".encode())
+sys.exit(code)
 '@
         $game = Join-Path $packRoot 'game.nup'
         Write-File $game $fakeNup
@@ -1185,6 +1204,32 @@ $m = Start-SquadalaPackMake $Kit $Sq $Prof $Game -Force
         Check (-not $script:i6ok -and ($out -match 'could not be put in place yet.*pack from before') -and (Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -eq '{"old": 2}' -and (Test-Path -LiteralPath (Join-Path $pp.New 'coop_puppet.json')) -and (Read-Text $pp.Note) -match '^ready') "i6 round 2: made, held file -> kept ready for the next start [$($out -join ' / ')]"
         $line = Stop-SquadalaPackLeftover $pp $pkit
         Check ($line -match 'in place now' -and (Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -match '^\{"made"' -and -not (Test-Path -LiteralPath $pp.New)) "i6 round 2: the next start puts it in [$line]"
+        # design-pack-parts-0144 phase 4: REFRESH. The tool's plan says the pack in place can be played: the make runs in a
+        # process of its own (it holds make.txt), the start goes on with the pack in place, a start while it runs makes none
+        # over it, and the next start after it puts the new one in. WAIT (another format): made beside the build as before.
+        $pFor = { param($s) $u = [DateTime]::UtcNow.AddSeconds(40); while (-not (& $s) -and [DateTime]::UtcNow -lt $u) { Start-Sleep -Milliseconds 200 } }
+        Write-File (Join-Path $pp.Mod 'coop_puppet.json') '{"old": 3}'   # (stale: made without sounds)
+        $env:FAKE_PACK_PLAN = '{"answer": "refresh", "make": 2, "of": 9, "seconds": 150}'; $env:FAKE_PACK_SLEEP = '6'; $env:FAKE_PACK_EXIT = '0'
+        $out = @(& { $script:p4m = Start-SquadalaPackMake $pkit $sqh $prof $game } 6>&1 | ForEach-Object { "$_" })
+        Check ($null -eq $script:p4m -and ($out -match '2 of 9 parts are being made again beside the game \(about 3 min\)') -and (Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -eq '{"old": 3}') "p4 refresh: no wait, the pack in place untouched [$($out -join ' / ')]"
+        & $pFor { Test-SquadalaPackMakeHeld $pp }
+        Check (Test-SquadalaPackMakeHeld $pp) 'p4 refresh: the make holds make.txt while it runs'
+        $out = @(& { $script:p4m = Start-SquadalaPackMake $pkit $sqh $prof $game } 6>&1 | ForEach-Object { "$_" })
+        Check ($null -eq $script:p4m -and ($out -match 'still being made beside the game') -and (Test-SquadalaPackMakeHeld $pp)) "p4 refresh: a start while it runs makes none over it, never stops it [$($out -join ' / ')]"
+        & $pFor { (Test-SquadalaPackReady $pp) -and -not (Test-SquadalaPackMakeHeld $pp) }
+        Check ((Test-SquadalaPackReady $pp) -and -not (Test-SquadalaPackMakeHeld $pp) -and (Read-Text $pp.Out) -match 'voices:') 'p4 refresh: the make ends "ready", its lines in make.out'
+        $line = Stop-SquadalaPackLeftover $pp $pkit
+        Check ($line -match 'in place now' -and (Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -match '^\{"made"' -and -not (Test-Path -LiteralPath $pp.New)) "p4 refresh: the next start puts it in before the build [$line]"
+        Write-File (Join-Path $pp.Mod 'coop_puppet.json') '{"old": 4}'
+        $env:FAKE_PACK_EXIT = '3'; $env:FAKE_PACK_SLEEP = '0'
+        [void](& { Start-SquadalaPackMake $pkit $sqh $prof $game } 6>&1)
+        & $pFor { "$(Get-Content -LiteralPath $pp.Note -TotalCount 1 -ErrorAction SilentlyContinue)".Trim() -eq 'failed' -and -not (Test-SquadalaPackMakeHeld $pp) }
+        $line = Stop-SquadalaPackLeftover $pp $pkit
+        Check ($line -match 'could not be made' -and (Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -eq '{"old": 4}' -and -not (Test-Path -LiteralPath $pp.Note)) "p4 refresh failed: the pack in place stays, the next start says so [$line]"
+        $env:FAKE_PACK_EXIT = '0'; $env:FAKE_PACK_PLAN = '{"answer": "wait", "why": "format"}'
+        $out = @(& { $mm = Start-SquadalaPackMake $pkit $sqh $prof $game; $script:i6ok = Wait-SquadalaPackMake $mm } 6>&1 | ForEach-Object { "$_" })
+        Check ($script:i6ok -and ($out -match 'Making the puppet pack beside the game build') -and (Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -match '^\{"made"') "p4 wait (another format): made beside the build and waited for [$($out -join ' / ')]"
+        Remove-Item -LiteralPath 'Env:FAKE_PACK_PLAN' -ErrorAction SilentlyContinue
         # fix-merge-pack-gone-0143 (row 1098): a game's start merge holds merge_tables.py merge_lock from its first read of
         # the pack to its last; the kit's swaps take the same lock. (a) The same lock file as the Python's (FNV-1a 64 of the
         # lower-case path; merge_tables.fnv64_bytes(os.path.normcase(r'C:\X\Mods')) = 1279afeda87c5535).
