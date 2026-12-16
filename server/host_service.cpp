@@ -128,6 +128,10 @@ void HostService::set_ngplus(std::uint8_t level) {
   if (server_) server_->session().set_ngplus(level);
 }
 
+void HostService::set_steam_member(std::uint16_t port, std::uint64_t member) {
+  if (server_) server_->session().set_steam_member(port, member);
+}
+
 bool HostService::set_join_password(const std::string& password, std::string& error) {
   if (!server_ || stopped_) {
     error = "not hosting";

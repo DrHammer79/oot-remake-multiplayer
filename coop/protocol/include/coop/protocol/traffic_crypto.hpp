@@ -93,6 +93,11 @@ std::optional<PlayerKey> open_player_key(const std::array<std::uint8_t, 32>& cli
 // game with it.
 std::array<std::uint8_t, 8> player_key_tag(const PlayerKey& key, std::string_view label);
 
+// Steam guest links (PEER_OFFER, design-steam-relay-0144 phase 5): both directions of one guest-to-guest link from
+// the server's pair key (BLAKE2b keyed by it, one key per direction). `lower`: this game has the lower player number
+// of the two; the lower's send key is the higher's receive key.
+TrafficKeys derive_peer_keys(const std::array<std::uint8_t, 32>& pair_key, bool lower);
+
 std::optional<TrafficKeys> derive_traffic_keys(const KeyPair& own, const KeyShare& peer,
                                                std::string_view password,
                                                std::span<const std::uint8_t> hello,

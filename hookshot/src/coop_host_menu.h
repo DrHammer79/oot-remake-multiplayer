@@ -42,6 +42,9 @@ struct Target {
     // Our own server (this game hosts): its first player, never checked by the seed gate, so its client does not wait
     // for the mods' hashes (docs/seed-gate.md).
     bool own = false;
+    // Joined through the Steam link: the guest helper's link port for Steam guest links (design-steam-relay-0144
+    // phase 5); 0 none.
+    std::uint16_t steam_link_port = 0;
 };
 
 struct Hooks {
