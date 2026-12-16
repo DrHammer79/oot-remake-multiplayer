@@ -28,7 +28,7 @@
 #include <vector>
 
 #include "coop/host/as_vars.hpp"
-#include "coop/protocol/messages.hpp"
+#include "coop/protocol/messages/player.hpp"
 #include "coop_as_vars.h"
 #include "coop_char_colours.h"  // row 353: GearPiece (a parked real Player's hidden gear)
 #include "coop_create_gate.h"  // fix-create-oom-crash-0144: the scene's create gate

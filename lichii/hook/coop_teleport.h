@@ -45,7 +45,7 @@
 #include <variant>
 #include <vector>
 
-#include "coop/protocol/messages.hpp"
+#include "coop/protocol/messages/session.hpp"
 #include "coop_rooms.h"
 
 namespace CoopBoss {

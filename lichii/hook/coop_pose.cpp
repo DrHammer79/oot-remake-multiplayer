@@ -16,7 +16,7 @@
 #include <set>
 
 #include "coop/net/client.hpp"
-#include "coop/protocol/messages.hpp"
+#include "coop/protocol/messages/player.hpp"
 #include "coop_fairy.h"
 #include "coop_puppet.h"
 #include "coop_show_delay.h"

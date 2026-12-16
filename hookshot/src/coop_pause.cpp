@@ -19,7 +19,9 @@
 #include <vector>
 
 #include "common/logging.h"
-#include "coop/protocol/messages.hpp"
+#include "coop/protocol/messages/session.hpp"
+#include "coop/protocol/messages/player.hpp"
+#include "coop/protocol/messages/modes.hpp"
 #include "coop_auto_rejoin.h"
 #include "coop_char_colours.h"
 #include "coop_colors.h"

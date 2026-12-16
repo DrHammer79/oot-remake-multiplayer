@@ -27,7 +27,8 @@
 #include <system_error>
 #include <vector>
 
-#include "coop/protocol/messages.hpp"
+#include "coop/protocol/messages/session.hpp"
+#include "coop/protocol/messages/flags.hpp"
 
 namespace coop::host::save {
 

@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "coop/protocol/join_password.hpp"
+#include "coop/protocol/difficulty.hpp"
 #include "coop_i18n.h"
 #include "coop_list_pages.h"
 

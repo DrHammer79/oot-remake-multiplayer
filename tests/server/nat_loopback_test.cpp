@@ -20,6 +20,7 @@
 #include <enet/enet.h>
 
 #include "coop/protocol/codec.hpp"
+#include "coop/protocol/traffic_crypto.hpp"
 #include "enet_server.hpp"
 #include "host_service.hpp"
 #include "join_helper.hpp"
