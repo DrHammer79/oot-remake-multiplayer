@@ -113,8 +113,15 @@ CRASH_TAIL_RUNS = 3
 # AI started again (brain 0)", "put back ... refused", "held from the owner's first state", "ours held ... (brain N")
 CRASH_BRAIN_LINES = 60
 CRASH_BRAIN = re.compile(r"coop: bosses: .*(?:brain verb|\(brain \d|started again|put back|owner's first state)")
+# fix-crash-record-fatal-text-0144 (rca-crash-hos-fatal-ai-0144): Longshot's own start lines of the mods' switched ExeFS
+# patches ('mods: <mod>: its ExeFS patches are on/off at this start (built in behind a switch)', then 'mods: ExeFS patches:
+# N of M switched mods on; ...') go with them too: which code mods were on in the run that crashed. The run's first
+# CRASH_EXEFS_LINES, in the log's order.
+CRASH_EXEFS_LINES = 40
+CRASH_EXEFS = re.compile(r"mods: .+: its ExeFS patches are (?:on|off) at this start|mods: ExeFS patches: \d+ of \d+ switched mods on")
 CRASH_TAIL_HEADING = (f"Before the crash (the last {CRASH_TAIL_LINES} coop: lines of each crashed run, with every boss brain "
-                      f"line before them (the newest {CRASH_BRAIN_LINES}), not counted):")
+                      f"line before them (the newest {CRASH_BRAIN_LINES}) and the start's switched ExeFS patch lines, not "
+                      f"counted):")
 PROBLEM_LOCK = re.compile(r"multiplayer tab: the menu's lock (?:held|waited) (\d+) ms")
 PROBLEM_LOCK_MIN = 500
 NAME_AT = re.compile(r"player \d+ (?:joined|left): (?P<a>[^(]+?)(?= \(|$)|player \d+ '(?P<b>[^']+)'|"
@@ -442,6 +449,7 @@ def read_run(path, mask, user, pc, known, names=None, crash_tail=None):
     merge_tail = []
     coop_tail = collections.deque(maxlen=CRASH_TAIL_LINES)   # (line number, line)
     brain_tail = collections.deque(maxlen=CRASH_BRAIN_LINES)  # (row 1313: the boss brain lines)
+    exefs_lines = []   # (fix-crash-record-fatal-text-0144: the start's switched ExeFS patch lines)
     before_crash = None   # set at the first CRASH line
     with open(path, encoding="utf-8", errors="replace") as f:
         for n, line in enumerate(f):
@@ -450,7 +458,9 @@ def read_run(path, mask, user, pc, known, names=None, crash_tail=None):
             if before_crash is None:
                 if "CRASH:" in line:
                     # (the last coop: lines and the boss brain lines, each once, in the log's order)
-                    before_crash = [t for _, t in sorted(dict(list(coop_tail) + list(brain_tail)).items())]
+                    before_crash = [t for _, t in sorted(dict(list(coop_tail) + list(brain_tail) + exefs_lines).items())]
+                elif "ExeFS patches" in line and len(exefs_lines) < CRASH_EXEFS_LINES and CRASH_EXEFS.search(line):
+                    exefs_lines.append((n, line))
                 elif "coop:" in line:
                     coop_tail.append((n, line))
                     if "coop: bosses: " in line and CRASH_BRAIN.search(line):
@@ -1077,6 +1087,43 @@ def show_crash_hint(kit, version, game_dirs=None):
         pass
 
 
+# fix-crash-record-fatal-text-0144 (rca-crash-hos-fatal-ai-0144): beside a crash record, the game folder's exefs_switch.txt
+# (<game>/[diagnostics/]bug-reports/pending/<record>): its header and its 'switch <n> <mod>' lines only (which mods' ExeFS
+# patches the build put behind a switch; the 'write' lines after them are bytes, not read), masked as the record. Read at
+# the send: a rebuild since the crash may have changed it, which the heading says. At most EXEFS_SWITCH_MAX.
+EXEFS_SWITCH_MAX = 64
+
+
+def exefs_switch_text(record, mask, user, pc, names=None):
+    names = set() if names is None else names
+    game = Path(record).parent.parent.parent
+    if game.name == "diagnostics":
+        game = game.parent
+    path = game / "exefs_switch.txt"
+    if not path.is_file():
+        return "The game folder's exefs_switch.txt: none (no mod's ExeFS patches are behind a switch)\r\n"
+    rows = []
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for n, line in enumerate(f):
+                line = line.rstrip("\r\n")
+                if n >= 4096 or line.startswith("write\t"):   # (the switch lines come first)
+                    break
+                if line.startswith("# exefs_switch.txt") or line.startswith("switch\t"):
+                    rows.append(line.replace("\t", " "))
+                if len(rows) > EXEFS_SWITCH_MAX:
+                    break
+    except OSError:
+        return "The game folder's exefs_switch.txt: not read\r\n"
+    switches = sum(1 for r in rows if r.startswith("switch "))
+    out = (f"The game folder's exefs_switch.txt at this send (its header and switch lines; a rebuild since the crash may "
+           f"have changed it): {switches} switch(es)\r\n")
+    for line in rows:
+        m = protect_names(protect(line, mask, user, pc), names)
+        out += ("(a line with an address was left out)" if has_address(m) else m[:300]) + "\r\n"
+    return out
+
+
 def crash_text(path, mask, user, pc, names=None):
     """A crash record masked as a problem line is: addresses and the rest, players' names (names, and any the record
     itself gives) as <name>, a line the address gate stops left out; 64 KB at most (the first 4000 lines)."""
@@ -1213,6 +1260,8 @@ def add_report(kit, version="", logs=None, game_dirs=None, user="", pc="", wait=
                     for l in group:
                         m = protect_names(protect(l, mask, user, pc), names)
                         text += ("(a line with an address was left out)" if has_address(m) else m) + "\r\n"
+            if not c.name.startswith("stuck-"):   # (fix-crash-record-fatal-text-0144)
+                text += exefs_switch_text(c, mask, user, pc, names)
             files[f"crash-record-{n}.txt"] = text
         out = kit.send_dir / f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(16)}.zip"
         write_zip(files, out)

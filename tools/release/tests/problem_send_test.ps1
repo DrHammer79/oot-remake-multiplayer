@@ -140,6 +140,20 @@ Check ($cr -match 'C:\\Users\\<user>\\Games' -and $cr -match 'PC: <pc>') 'the cr
 Check ($cr -notmatch '192\.168' -and $cr -match '<lan-1>') 'the crash record: addresses masked'
 Check ($cr -match 'longshot\.exe\+0x1234') 'the crash record: the crash itself kept'
 Check ($cr -notmatch 'Mido|Darunia' -and $cr -match 'last peer <name>') 'the crash record: players'' names masked (from the logs and its own name line)'
+Check ($cr -match "The game folder's exefs_switch.txt: none") 'the crash record: no switch table in the game folder, said (fix-crash-record-fatal-text-0144)'
+# fix-crash-record-fatal-text-0144: the game folder's exefs_switch.txt beside a crash record: its header and switch lines
+# only (masked), both layouts (bug-reports in the game folder, or under diagnostics)
+$swFile = Join-Path $game 'exefs_switch.txt'
+[System.IO.File]::WriteAllText($swFile, "# exefs_switch.txt 2 2 4`nswitch`t0`tOoT Character Select`nswitch`t1`tC:\Users\Testuser\mods\cheat menu`nwrite`t3c462f0`t00`tgame`nwrite`t3c462f0`t1f`t0`nswitch`t9`tlate`n")
+$sw = Get-ProblemExefsSwitchText $crash (New-MaskState) 'Testuser' 'TESTPC-01' $null
+Check ($sw -match '2 switch\(es\)' -and $sw -match '# exefs_switch\.txt 2 2 4' -and $sw -match 'switch 0 OoT Character Select' -and $sw -match 'switch 1 C:\\Users\\<user>\\mods') 'the switch table: its header and switch lines, masked'
+Check ($sw -notmatch 'write|3c462f0|Testuser|switch 9') 'the switch table: no write line, nothing after the first'
+Remove-Item -LiteralPath $swFile
+$swGame = Join-Path $tmp 'sw-organized'
+$swPend = Join-Path $swGame 'diagnostics\bug-reports\pending'
+New-Item -ItemType Directory -Path $swPend -Force | Out-Null
+[System.IO.File]::WriteAllText((Join-Path $swGame 'exefs_switch.txt'), "# exefs_switch.txt 2 1 2`nswitch`t0`tOoT Character Select`nwrite`t10`t00`tgame`n")
+Check ((Get-ProblemExefsSwitchText (Join-Path $swPend 'crash-20261121T180000Z.txt') (New-MaskState) 'Testuser' 'TESTPC-01' $null) -match '1 switch\(es\)') 'the switch table: the organized layout (diagnostics) finds the game folder'
 Check (@(Get-ChildItem (Join-Path $kit 'logs') -Filter 'coop-report-*.zip').Count -eq 1) 'the local coop-report zip is made as before'
 Check ((Test-ProblemSendZip $zip 'Testuser' 'TESTPC-01') -eq '') 'the queued zip passes the gate'
 
