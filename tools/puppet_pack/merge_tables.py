@@ -3033,11 +3033,11 @@ def model_state(data):
 
 def game_model(data, age):
     """self_model undone: co-op's own tunic names back to the game's (the mod's own model as it shipped)."""
-    out = tunic.rename(data, tunic.tile_name("green", tunic.SELF_LETTER), tunic.TILE, at_least=1, at_most=1)
-    out = tunic.rename(out, tunic.dark_name("green", tunic.SELF_LETTER), tunic.DARK, at_least=0, at_most=1)
+    out = tunic.rename_names(data, tunic.tile_name("green", tunic.SELF_LETTER), tunic.TILE, at_least=1)
+    out = tunic.rename_names(out, tunic.dark_name("green", tunic.SELF_LETTER), tunic.DARK, at_least=0)
     for n, ages in tunic_extra.EXTRA.items():
         if age in ages:
-            out = tunic.rename(out, tunic_extra.extra_name(n, "green", tunic.SELF_LETTER), n, at_least=0, at_most=1)
+            out = tunic.rename_names(out, tunic_extra.extra_name(n, "green", tunic.SELF_LETTER), n, at_least=0)
     return out
 
 
@@ -3142,7 +3142,17 @@ def merge_self_models(root, romfs, say=print):
                 write_atomic(target, data)
                 say(f"Your Link's colours: {name}'s {rel} names co-op's own tunic textures now (its own copy kept in "
                     f"{name}/{MODELS_KEEP}).")
-            except (OSError, ValueError, MergeError, tunic.TunicError) as e:
+            except tunic.TunicError as e:
+                # fix-tunic-names-count-0144 (rows 1438/1466): a model this cannot rename (tunic.rename_names) is the
+                # mod's own as it ships: kept, said once (a stamp naming the file, as row 606's), not retried at every
+                # start; and not counted: only your own Link's colour depends on it (_main: a miss is said, not failed)
+                if os.path.isfile(kept):
+                    os.remove(kept)
+                os.makedirs(os.path.dirname(kept), exist_ok=True)
+                write_atomic(stamp_path, f"{MODELS_HEAD}\n{MODELS_OWN} {line}\n".encode("utf-8"))
+                say(f"Your Link's colours: {name}'s {rel} is kept as the mod ships it ({e}): your tunic colour from "
+                    "Customize Link does not show on your own Link while it is on; the other players still see it.")
+            except (OSError, ValueError, MergeError) as e:
                 failed += 1
                 say(f"Your Link's colours: {name}'s {rel} could not be given co-op's own tunic names ({e}): with it "
                     "on, your Link's tunic colour does not change.")
@@ -4245,7 +4255,13 @@ def _main(a):
             for k, n in members_fit.items():
                 fit[k] = max(fit.get(k, 0), n)
             if not won:   # (row 202: your Link's colours with Character Select)
-                failed += step("Self models: not merged", lambda: merge_self_models(a.mods, a.romfs), 1)
+                # fix-tunic-names-count-0144 (rows 1438/1466): said, not counted. A Link model of a mod not given
+                # co-op's own tunic names changes only your own Link's colour; counted, one cosmetic model read as
+                # "merge: ended with 1 (failed)" beside tables that merged.
+                try:
+                    merge_self_models(a.mods, a.romfs)
+                except Exception as e:   # (its own line; nothing the other steps write depends on it)
+                    print(f"Self models: not merged ({type(e).__name__}: {e}).")
             failed += members_failed + step("Size tables: not merged", lambda: merge_mods(a.mods, a.romfs, fit=fit), 1)
         if broke:   # (a step that could not finish cannot say whether the table holds the menu files' sizes)
             park_menus(a.mods)
