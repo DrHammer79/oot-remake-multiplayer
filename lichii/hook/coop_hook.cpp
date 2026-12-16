@@ -673,6 +673,8 @@ public:
         config.hello.nickname = settings_.name;
         config.player_key = settings_.player_key;
         config.join_password = settings_.password;
+        config.steam_link_port = settings_.steam_link_port;   // (Steam guest links; 0: none)
+        config.log = [](const std::string& line) { LOG_INFO(Core, "{}", line); };
         // Seed gate (docs/seed-gate.md): HELLO names the randomizer seeds this game plays; the join waits until its
         // mods are hashed (the server lets in only the host's seed exactly).
         if (settings_.hosting) {

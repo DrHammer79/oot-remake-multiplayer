@@ -104,6 +104,11 @@ struct SessionConfig {
   float near_distance = 2000.0f;
   std::uint8_t far_pose_every = 3;
   std::uint8_t other_scene_sample_every = 6;
+  // Steam guest links (design-steam-relay-0144 phase 5, design-direct-links-0142 r4): two guests who both joined
+  // through the host's Steam link (set_steam_member named their 127.0.0.1 ports) and are in one place are offered a
+  // link of their own for PLAYER_SAMPLE, PLAYER_POSE and NAVI_SAMPLE (PEER_OFFER: a Steam member id, never an
+  // address). Nobody else is ever offered one. Off: no offer.
+  bool steam_links = true;
   // Most PLAYER_POSE bytes a second the server sends everyone together (the
   // host's upload), shared evenly by the players; past a player's share its
   // poses wait for the next one. 0: no cap.
@@ -666,6 +671,12 @@ struct Stats {
   std::uint64_t join_dropped = 0;
   // FLAG_SET and FLAG_STATE relayed (stage 1 step 4); in relayed too.
   std::uint64_t flag_relayed = 0;
+  // Steam guest links: offers made, offers withdrawn, streams not relayed to a linked guest (it has them by the
+  // link), and PEER_LINKs naming no offer of the sender's.
+  std::uint64_t peer_offers = 0;
+  std::uint64_t peer_ends = 0;
+  std::uint64_t peer_link_skipped = 0;
+  std::uint64_t peer_link_dropped = 0;
   std::uint64_t host_resets = 0;   // FLAG_RESETs from the host (its save load)
   // A rejoin (its token shown) after a host's save load it missed: given the load (Session::resync_rejoiner).
   std::uint64_t rejoin_load_resyncs = 0;
@@ -828,8 +839,16 @@ class Session {
   // max_half_open_per_address connections waiting for HELLO: the session
   // then keeps nothing of it, queues nothing for it, and the transport must
   // close it at once and not report it again.
+  // `port`: the transport's port of the peer (host order); only a 127.0.0.1 one is ever used (set_steam_member).
   bool connected(ConnectionId id, std::uint64_t now_us,
-                 std::optional<std::uint32_t> address = std::nullopt);
+                 std::optional<std::uint32_t> address = std::nullopt,
+                 std::optional<std::uint16_t> port = std::nullopt);
+
+  // The host's Steam helper's map (design-steam-relay-0144 phase 5): the 127.0.0.1 port it gave a Steam player
+  // toward this server, and that player's Steam member id; member 0 forgets the port. A connection from 127.0.0.1
+  // and such a port is a Steam guest (SessionConfig::steam_links). Port 0: the helper is gone, every port is
+  // forgotten (its freed ports may come back as a relay-room guest's). Never logged.
+  void set_steam_member(std::uint16_t port, std::uint64_t member);
 
   // One packet from a connection on a channel.
   void received(ConnectionId id, std::uint8_t channel,
@@ -971,6 +990,7 @@ class Session {
     double byte_budget = 0;
     std::uint64_t budget_time = 0;
     std::optional<std::uint32_t> address;
+    std::uint16_t port = 0;   // the transport's port of it (0: not told); see set_steam_member
     // While awaiting_proof or held: the HELLO to admit; the nonce it was sent.
     std::optional<protocol::Hello> pending_hello;
     // While held: its knock (JOIN_KNOCK) and since when it waits.
@@ -1703,6 +1723,23 @@ class Session {
   std::string session_game_build_;  // set while players are in
   std::string session_release_;     // the first player's co-op release (coop_release), "" none; while players are in
   std::map<ConnectionId, Connection> connections_;
+  // Steam guest links (SessionConfig::steam_links): the host helper's ports -> Steam members, and each offered pair
+  // (a < b by id) with its link number, the players' numbers as offered, and which side said up.
+  struct PeerPair {
+    ConnectionId a = 0, b = 0;
+    std::uint8_t number_a = 0, number_b = 0;
+    std::uint16_t link = 0;
+    bool up_a = false, up_b = false;
+  };
+  std::map<std::uint16_t, std::uint64_t> steam_members_;
+  std::vector<PeerPair> peer_pairs_;
+  std::uint16_t next_peer_link_ = 0;
+  std::uint64_t steam_member_of(const Connection& c) const;
+  bool may_peer_link(ConnectionId a, const Connection& ca, ConnectionId b, const Connection& cb) const;
+  bool peer_linked(ConnectionId from, ConnectionId to) const;
+  void review_peer_links();
+  void end_peer_link(std::size_t index, const char* why);
+  void on_peer_link(ConnectionId id, const Connection& c, const protocol::PeerLink& m);
   ConnectionId next_local_id_ = kLocalPlayerIds;
   std::uint64_t joins_ = 0;   // players joined so far (Connection::joined_order)
   // The host's connection; set while players are in.

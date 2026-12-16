@@ -1716,6 +1716,7 @@ CoopHostMenu::Menu& HostMenu() {
             s.name = t.name;
             s.password = t.password;
             s.hosting = t.own;   // (seed gate: our own server's first player waits for no hash)
+            s.steam_link_port = t.steam_link_port;   // (Steam guest links, design-steam-relay-0144 phase 5)
             return CoopHook::Begin(std::move(s));
         };
         h.disconnect = [] {

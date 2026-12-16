@@ -212,8 +212,9 @@ struct Harness {
     return loads.front().load.room;
   }
 
-  void connect(ConnectionId id, std::optional<std::uint32_t> address = std::nullopt) {
-    REQUIRE(session.connected(id, now, address));
+  void connect(ConnectionId id, std::optional<std::uint32_t> address = std::nullopt,
+               std::optional<std::uint16_t> port = std::nullopt) {
+    REQUIRE(session.connected(id, now, address, port));
     collect();
   }
 
@@ -230,8 +231,9 @@ struct Harness {
 
   // Connects and joins a player; returns the WELCOME.
   Welcome join(ConnectionId id, const std::string& nickname,
-               std::optional<std::uint32_t> address = std::nullopt) {
-    connect(id, address);
+               std::optional<std::uint32_t> address = std::nullopt,
+               std::optional<std::uint16_t> port = std::nullopt) {
+    connect(id, address, port);
     receive(id, hello_from(nickname), kChannelSession);
     for (const Sent& s : to(id)) {
       if (const auto* w = std::get_if<Welcome>(&s.message)) return *w;
@@ -13533,6 +13535,193 @@ TEST_CASE("design-boss-owner-model-0144 P4: a boss's own parts follow its root's
   h.run(500'000);
   CHECK(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(9), 0, *to}});
   CHECK(any_line(lines, "(follows its root's owner)"));
+}
+
+// Steam guest links (design-steam-relay-0144 phase 5, design-direct-links-0142 r4): only two guests who both came
+// through the host's Steam link (its PEER ports) are offered a link, by Steam member id; nobody else ever is.
+namespace {
+constexpr std::uint64_t kMemberA = 0x0110000100000a0aull;
+constexpr std::uint64_t kMemberB = 0x0110000100000b0bull;
+
+struct SteamRoom {
+  std::vector<std::string> logs;
+  Harness h;
+  explicit SteamRoom(bool fourth_relay) : h(config(logs)) {
+    const std::uint32_t loopback = enet_address(127, 0, 0, 1);
+    h.join(1, "Host", loopback, 41000);     // the host's own game: 127.0.0.1, not a Steam port
+    h.join(2, "Ann", loopback, 52001);      // Steam guests: the helper's ports
+    h.join(3, "Bob", loopback, 52002);
+    if (fourth_relay) {
+      h.join(4, "Rel", loopback, 52003);    // a relay-room guest: 127.0.0.1 too, a port the helper never named
+    } else {
+      h.join(4, "Dir", enet_address(25, 1, 2, 3), 40404);   // a direct guest
+    }
+    h.session.set_steam_member(52001, kMemberA);
+    h.session.set_steam_member(52002, kMemberB);
+    for (ConnectionId id = 1; id <= 4; ++id) h.receive(id, sample_at("Field", 0.0f), kChannelPlayerSamples);
+    h.run(250'000);
+    const auto offers = messages_to<PeerOffer>(h, 2);
+    if (offers.size() == 1) link_ = offers[0].link;
+  }
+  std::uint16_t link_ = 0;
+  static SessionConfig config(std::vector<std::string>& logs) {
+    SessionConfig c;
+    c.log = [&logs](const std::string& line) { logs.push_back(line); };
+    return c;
+  }
+  std::uint16_t link() const {
+    REQUIRE(link_ != 0);
+    return link_;
+  }
+  void up(ConnectionId id, std::uint8_t other, bool on = true) {
+    h.receive(id, PeerLink{other, link(), on}, kChannelSession);
+  }
+};
+
+std::size_t samples_from(const Harness& h, ConnectionId to, std::uint8_t from) {
+  std::size_t n = 0;
+  for (const PlayerSample& s : messages_to<PlayerSample>(h, to)) n += s.player_number == from ? 1 : 0;
+  return n;
+}
+}  // namespace
+
+TEST_CASE("steam guest links: two Steam guests in one place are offered each other's member id, nobody else") {
+  for (const bool relay : {false, true}) {
+    CAPTURE(relay);
+    SteamRoom r(relay);
+    const auto to_a = messages_to<PeerOffer>(r.h, 2);
+    const auto to_b = messages_to<PeerOffer>(r.h, 3);
+    REQUIRE(to_a.size() == 1);
+    REQUIRE(to_b.size() == 1);
+    CHECK(to_a[0].other == 3);
+    CHECK(to_a[0].member == kMemberB);
+    CHECK(to_b[0].other == 2);
+    CHECK(to_b[0].member == kMemberA);
+    CHECK(to_a[0].link == to_b[0].link);
+    CHECK(to_a[0].pair_key == to_b[0].pair_key);
+    CHECK(to_a[0].pair_key != std::array<std::uint8_t, 32>{});
+    CHECK(to_a[0].near_distance == SessionConfig{}.near_distance);
+    CHECK(to_a[0].far_pose_every == SessionConfig{}.far_pose_every);
+    // The host's game and the non-Steam guest (direct, or relay room at 127.0.0.1) get no offer, and no message
+    // the server sent anyone names a non-Steam player's member, address or port.
+    CHECK(messages_to<PeerOffer>(r.h, 1).empty());
+    CHECK(messages_to<PeerOffer>(r.h, 4).empty());
+    CHECK(r.h.session.stats().peer_offers == 1);
+    for (const Sent& s : r.h.sent) {
+      Bytes b = bytes_of(s.message);
+      const Bytes direct{25, 1, 2, 3};
+      CHECK(std::search(b.begin(), b.end(), direct.begin(), direct.end()) == b.end());
+    }
+    // No log line holds an address, a port or a member id.
+    for (const std::string& line : r.logs) {
+      CAPTURE(line);
+      for (const char* bad : {"127.0.0.1", "25.1.2.3", "52001", "52002", "52003", "40404", "41000"}) {
+        CHECK(line.find(bad) == std::string::npos);
+      }
+      CHECK(line.find(std::to_string(kMemberA)) == std::string::npos);
+      CHECK(line.find(std::to_string(kMemberB)) == std::string::npos);
+    }
+  }
+}
+
+TEST_CASE("steam guest links: no offer without the Steam map, in two places, or with steam_links off") {
+  SteamRoom r(false);
+  r.h.clear();
+  // Bob goes elsewhere: the offer is withdrawn from both.
+  r.h.receive(3, sample_at("Village", 0.0f), kChannelPlayerSamples);
+  r.h.run(250'000);
+  CHECK(messages_to<PeerEnd>(r.h, 2).size() == 1);
+  CHECK(messages_to<PeerEnd>(r.h, 3).size() == 1);
+  CHECK(messages_to<PeerEnd>(r.h, 1).empty());
+  CHECK(messages_to<PeerEnd>(r.h, 4).empty());
+  CHECK(r.h.session.stats().peer_ends == 1);
+  r.h.clear();
+  // Back in one place: a new offer, a new link number.
+  r.h.receive(3, sample_at("Field", 0.0f), kChannelPlayerSamples);
+  r.h.run(250'000);
+  CHECK(messages_to<PeerOffer>(r.h, 2).size() == 1);
+  // The helper forgets Bob (PEER out): withdrawn.
+  r.h.clear();
+  r.h.session.set_steam_member(52002, 0);
+  r.h.run(250'000);
+  CHECK(messages_to<PeerEnd>(r.h, 2).size() == 1);
+
+  SessionConfig off;
+  off.steam_links = false;
+  Harness h(off);
+  const std::uint32_t loopback = enet_address(127, 0, 0, 1);
+  h.join(2, "Ann", loopback, 52001);
+  h.join(3, "Bob", loopback, 52002);
+  h.session.set_steam_member(52001, kMemberA);
+  h.session.set_steam_member(52002, kMemberB);
+  h.receive(2, sample_at("Field", 0.0f), kChannelPlayerSamples);
+  h.receive(3, sample_at("Field", 0.0f), kChannelPlayerSamples);
+  h.run(500'000);
+  CHECK(messages_to<PeerOffer>(h, 2).empty());
+}
+
+TEST_CASE("steam guest links: up from both stops relaying the pair's three streams to each other, only them") {
+  SteamRoom r(false);
+  r.up(2, 3);
+  r.h.clear();
+  r.h.receive(2, sample_at("Field", 1.0f), kChannelPlayerSamples);
+  CHECK(samples_from(r.h, 3, 2) == 1);   // one side up: still relayed
+  r.up(3, 2);
+  r.h.clear();
+  const std::uint8_t pose_channel = channel_of(Message{a_pose()});
+  for (int i = 0; i < 3; ++i) {
+    r.h.now += 33'000;
+    r.h.receive(2, sample_at("Field", 2.0f), kChannelPlayerSamples);
+    r.h.receive(2, a_pose(), pose_channel);
+    r.h.receive(2, NaviSample{}, kChannelPlayerSamples);
+    r.h.receive(3, sample_at("Field", 2.0f), kChannelPlayerSamples);
+  }
+  CHECK(samples_from(r.h, 3, 2) == 0);
+  CHECK(messages_to<PlayerPose>(r.h, 3).empty());
+  CHECK(messages_to<NaviSample>(r.h, 3).empty());
+  CHECK(samples_from(r.h, 2, 3) == 0);
+  CHECK(samples_from(r.h, 1, 2) == 3);   // the host's game and the other guest still get them by the server
+  CHECK(samples_from(r.h, 4, 2) == 3);
+  CHECK(messages_to<PlayerPose>(r.h, 1).size() == 3);
+  CHECK(messages_to<NaviSample>(r.h, 4).size() == 3);
+  CHECK(r.h.session.stats().peer_link_skipped == 3 * 4);
+  // Down (1 s quiet on Ann's side): relayed again at once.
+  r.up(2, 3, false);
+  r.h.clear();
+  r.h.receive(2, sample_at("Field", 3.0f), kChannelPlayerSamples);
+  CHECK(samples_from(r.h, 3, 2) == 1);
+  // A PEER_LINK naming a link that is not the sender's is dropped.
+  const auto skipped = r.h.session.stats().peer_link_dropped;
+  r.h.receive(4, PeerLink{2, r.link(), true}, kChannelSession);
+  CHECK(r.h.session.stats().peer_link_dropped == skipped + 1);
+  // Bob leaves: Ann is told, and gets everything by the server again.
+  r.up(2, 3);
+  r.up(3, 2);
+  r.h.clear();
+  r.h.session.disconnected(3, r.h.now);
+  r.h.collect();
+  CHECK(messages_to<PeerEnd>(r.h, 2).size() == 1);
+}
+
+TEST_CASE("steam guest links (review-0144-by): the host's Steam helper gone forgets every port, links end") {
+  SteamRoom r(false);
+  r.up(2, 3);
+  r.up(3, 2);
+  r.h.clear();
+  r.h.session.set_steam_member(0, 0);   // (coop_host_menu: the helper ended while the server goes on)
+  r.h.run(250'000);
+  CHECK(messages_to<PeerEnd>(r.h, 2).size() == 1);
+  CHECK(messages_to<PeerEnd>(r.h, 3).size() == 1);
+  // A later 127.0.0.1 guest on a port the old helper had (a relay room's) is never taken for a Steam guest.
+  const std::uint32_t loopback = enet_address(127, 0, 0, 1);
+  r.h.session.disconnected(3, r.h.now);
+  r.h.collect();
+  r.h.join(5, "Rel", loopback, 52002);
+  r.h.receive(5, sample_at("Field", 0.0f), kChannelPlayerSamples);
+  r.h.run(250'000);
+  CHECK(messages_to<PeerOffer>(r.h, 2).empty());
+  CHECK(messages_to<PeerOffer>(r.h, 5).empty());
+  CHECK(r.h.session.stats().peer_offers == 1);
 }
 
 // ---- fix-spawn-grief-0144: a player's made OBJECT_SPAWN is checked (coop/protocol/spawn_guard.hpp) ----

@@ -123,7 +123,7 @@ std::vector<std::string> Session::key_bans() const {
 }
 
 bool Session::connected(ConnectionId id, std::uint64_t now_us,
-                        std::optional<std::uint32_t> address) {
+                        std::optional<std::uint32_t> address, std::optional<std::uint16_t> port) {
   if (id >= kLocalPlayerIds) return false;  // (the local players' numbers)
   if (!config_.allowed.empty()) {
     const bool ok = address && std::any_of(config_.allowed.begin(), config_.allowed.end(),
@@ -151,6 +151,7 @@ bool Session::connected(ConnectionId id, std::uint64_t now_us,
   c.connected_at = now_us;
   c.last_heard = now_us;
   c.address = address;
+  c.port = port.value_or(0);
   connections_[id] = std::move(c);
   return true;
 }
@@ -904,6 +905,10 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
   // every server-only type, so nothing else reaches here.
   if (auto* j = std::get_if<JoinPartner>(&message)) {
     on_join_partner(id, c, *j);
+    return;
+  }
+  if (const auto* link = std::get_if<PeerLink>(&message)) {   // (Steam guest links: never relayed)
+    on_peer_link(id, c, *link);
     return;
   }
   if (std::holds_alternative<FlagSet>(message)) {
@@ -5431,6 +5436,9 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
   const ConnectionId game = it->second.parent.value_or(id);
   Connection c = std::move(it->second);
   connections_.erase(it);
+  for (std::size_t i = peer_pairs_.size(); i-- > 0;) {   // its Steam guest links end with it
+    if (peer_pairs_[i].a == id || peer_pairs_[i].b == id) end_peer_link(i, "one of them left");
+  }
   // bsc-scenes-ledger: a player who left gets no "missing" line (its number may come back as someone else's).
   for (auto& [boss, ledger] : boss_ledger_) ledger.players.erase(c.number);
   // Left or kicked: no way back with an old password (the host may have changed
@@ -5592,6 +5600,7 @@ void Session::forgive_stood_still(std::uint64_t now_us, std::uint64_t stood_stil
 
 void Session::tick(std::uint64_t now_us, std::uint64_t stood_still_us, std::size_t transport_kept) {
   if (stood_still_us >= kStoodStillUs) forgive_stood_still(now_us, stood_still_us, transport_kept);
+  review_peer_links();   // Steam guest links: offers made and withdrawn (nothing without a Steam guest)
   run_deferred(now_us);  // reliable messages that waited for their sender's rate
   run_held_mod_data(now_us);  // MOD_DATA changes that waited for their sender's budget
   hv_send(hv_.tick(now_us));   // Heroes vs Villains: a round's clock
@@ -5970,10 +5979,15 @@ void Session::send_to_place(ConnectionId from, const Connection& sender, std::ui
   if (race_held(m)) return;
   std::vector<std::uint8_t> bytes;
   if (encode(m, bytes) != Error::none) return;
+  const bool navi = std::holds_alternative<NaviSample>(m);
   for (const auto& [id, r] : connections_) {
     if (same_game(id, from) || r.state != State::joined) continue;
     if (!sender.scene.empty() && !r.scene.empty() && !same_place(sender.scene, r.scene)) {
       ++stats_.interest_skipped;
+      continue;
+    }
+    if (navi && peer_linked(from, id)) {   // (its Steam guest link carries it)
+      ++stats_.peer_link_skipped;
       continue;
     }
     actions_.push_back(SendAction{id, channel, bytes});
@@ -6245,6 +6259,10 @@ void Session::send_streamed(ConnectionId from, const Connection& sender, std::ui
     } else if (!same) {
       every = config_.other_scene_sample_every;
     }
+    if (peer_linked(from, id)) {   // (its Steam guest link carries it)
+      ++stats_.peer_link_skipped;
+      continue;
+    }
     std::uint32_t& due = pose ? r.poses_due[n] : r.samples_due[n];
     const bool take = every <= 1 || due % every == 0;
     ++due;
@@ -6398,6 +6416,123 @@ std::uint64_t Session::guard_refusals(std::uint8_t number) const {
 
 void Session::log(const std::string& line) const {
   if (config_.log) config_.log(line);
+}
+
+// Steam guest links (design-steam-relay-0144 phase 5, design-direct-links-0142 r4). Only the host's Steam helper's
+// ports count: a relay-room guest, a direct guest and the host's own game are never Steam guests, so never offered,
+// and no message, log line or stat here holds an address or a member id.
+void Session::set_steam_member(std::uint16_t port, std::uint64_t member) {
+  if (port == 0) {   // the host's Steam helper is gone: none of its ports is a Steam guest's any more
+    steam_members_.clear();
+    return;
+  }
+  if (member == 0) {
+    steam_members_.erase(port);
+  } else {
+    steam_members_[port] = member;
+  }
+}
+
+std::uint64_t Session::steam_member_of(const Connection& c) const {
+  if (!c.address || ipv4_of(*c.address) != 0x7f000001u || c.port == 0) return 0;
+  const auto it = steam_members_.find(c.port);
+  return it == steam_members_.end() ? 0 : it->second;
+}
+
+bool Session::may_peer_link(ConnectionId a, const Connection& ca, ConnectionId b, const Connection& cb) const {
+  if (!config_.steam_links || a == b || same_game(a, b)) return false;
+  if (ca.state != State::joined || cb.state != State::joined || ca.parent || cb.parent) return false;
+  const std::uint64_t ma = steam_member_of(ca), mb = steam_member_of(cb);
+  if (ma == 0 || mb == 0 || ma == mb) return false;
+  return !ca.scene.empty() && !cb.scene.empty() && same_place(ca.scene, cb.scene);
+}
+
+bool Session::peer_linked(ConnectionId from, ConnectionId to) const {
+  for (const PeerPair& p : peer_pairs_) {
+    if (p.up_a && p.up_b && ((p.a == from && p.b == to) || (p.a == to && p.b == from))) return true;
+  }
+  return false;
+}
+
+void Session::review_peer_links() {
+  for (std::size_t i = peer_pairs_.size(); i-- > 0;) {
+    const PeerPair& p = peer_pairs_[i];
+    const auto a = connections_.find(p.a), b = connections_.find(p.b);
+    if (a == connections_.end() || b == connections_.end() || a->second.number != p.number_a ||
+        b->second.number != p.number_b || !may_peer_link(p.a, a->second, p.b, b->second)) {
+      end_peer_link(i, "not both Steam guests in one place any more");
+    }
+  }
+  if (!config_.steam_links || steam_members_.empty()) return;
+  for (auto a = connections_.begin(); a != connections_.end(); ++a) {
+    for (auto b = std::next(a); b != connections_.end(); ++b) {
+      if (!may_peer_link(a->first, a->second, b->first, b->second)) continue;
+      const bool offered = std::any_of(peer_pairs_.begin(), peer_pairs_.end(), [&](const PeerPair& p) {
+        return p.a == a->first && p.b == b->first;
+      });
+      if (offered) continue;
+      PeerPair p;
+      p.a = a->first;
+      p.b = b->first;
+      p.number_a = a->second.number;
+      p.number_b = b->second.number;
+      if (++next_peer_link_ == 0) ++next_peer_link_;
+      p.link = next_peer_link_;
+      PeerOffer offer;
+      offer.link = p.link;
+      std::random_device random;
+      for (std::size_t i = 0; i < offer.pair_key.size(); i += 4) {
+        const std::uint32_t v = random();
+        for (std::size_t k = 0; k < 4; ++k) offer.pair_key[i + k] = static_cast<std::uint8_t>(v >> (8 * k));
+      }
+      offer.near_distance = config_.near_distance;
+      offer.far_pose_every = std::max<std::uint8_t>(config_.far_pose_every, 1);
+      offer.other = p.number_b;
+      offer.member = steam_member_of(b->second);
+      send(p.a, kChannelSession, offer);
+      offer.other = p.number_a;
+      offer.member = steam_member_of(a->second);
+      send(p.b, kChannelSession, offer);
+      peer_pairs_.push_back(p);
+      ++stats_.peer_offers;
+      log("players " + std::to_string(p.number_a) + " and " + std::to_string(p.number_b) +
+          ": a Steam guest link offered (link " + std::to_string(p.link) + ")");
+    }
+  }
+}
+
+void Session::end_peer_link(std::size_t index, const char* why) {
+  const PeerPair p = peer_pairs_[index];
+  peer_pairs_.erase(peer_pairs_.begin() + static_cast<std::ptrdiff_t>(index));
+  ++stats_.peer_ends;
+  if (const auto a = connections_.find(p.a); a != connections_.end() && a->second.state == State::joined) {
+    send(p.a, kChannelSession, PeerEnd{p.number_b, p.link});
+  }
+  if (const auto b = connections_.find(p.b); b != connections_.end() && b->second.state == State::joined) {
+    send(p.b, kChannelSession, PeerEnd{p.number_a, p.link});
+  }
+  log("players " + std::to_string(p.number_a) + " and " + std::to_string(p.number_b) + ": Steam guest link " +
+      std::to_string(p.link) + " ended (" + why + "); their streams go through the server");
+}
+
+void Session::on_peer_link(ConnectionId id, const Connection& c, const PeerLink& m) {
+  for (PeerPair& p : peer_pairs_) {
+    if (p.link != m.link) continue;
+    const bool is_a = p.a == id && m.other == p.number_b;
+    const bool is_b = p.b == id && m.other == p.number_a;
+    if (!is_a && !is_b) break;
+    const bool was = p.up_a && p.up_b;
+    (is_a ? p.up_a : p.up_b) = m.up;
+    const bool now = p.up_a && p.up_b;
+    if (was != now) {
+      log("players " + std::to_string(p.number_a) + " and " + std::to_string(p.number_b) + ": Steam guest link " +
+          std::to_string(p.link) + (now ? " up: their player streams go by the link"
+                                         : " down: their player streams go through the server again"));
+    }
+    return;
+  }
+  ++stats_.peer_link_dropped;
+  (void)c;
 }
 
 }  // namespace coop::server
