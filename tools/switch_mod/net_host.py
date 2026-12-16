@@ -16,7 +16,7 @@ The first run has host options set (HOST_OPTIONS): the module skips what it does
 Then again with the module first (the session's host): coop_test must be let in, which the seed gate
 (protocol 19) does only once the module sent its MOD_LIST.
 Last, a module one protocol behind (the server newer): refused wrong_protocol_version, no crash.
-The protocol is always kProtocolVersion read from messages.hpp, so a bump that changes HELLO, WELCOME or the
+The protocol is always kProtocolVersion read from messages/session.hpp, so a bump that changes HELLO, WELCOME or the
 MOD_LIST without switch/net following fails here (ctest exefs_join_current_protocol, tests/CMakeLists.txt).
 """
 from __future__ import annotations
@@ -37,21 +37,22 @@ sys.path.insert(0, str(HERE))
 import deps  # noqa: E402
 from build import find_tool  # noqa: E402
 
-PROTOCOL_HPP = REPO / "coop" / "protocol" / "include" / "coop" / "protocol" / "messages.hpp"
+# kProtocolVersion and RefuseReason live in messages/session.hpp since the header split (bs-11).
+PROTOCOL_HPP = REPO / "coop" / "protocol" / "include" / "coop" / "protocol" / "messages" / "session.hpp"
 
 
 def protocol_version() -> int:
     m = re.search(r"kProtocolVersion\s*=\s*(\d+)", PROTOCOL_HPP.read_text(encoding="utf-8"))
     if not m:
-        sys.exit("net_host: kProtocolVersion not found in messages.hpp")
+        sys.exit("net_host: kProtocolVersion not found in messages/session.hpp")
     return int(m.group(1))
 
 
 def refuse_reason(name: str) -> int:
-    """RefuseReason::<name>'s number in messages.hpp (the module names reasons by the same table)."""
+    """RefuseReason::<name>'s number in messages/session.hpp (the module names reasons by the same table)."""
     m = re.search(rf"\b{name}\s*=\s*(\d+)", PROTOCOL_HPP.read_text(encoding="utf-8"))
     if not m:
-        sys.exit(f"net_host: RefuseReason::{name} not found in messages.hpp")
+        sys.exit(f"net_host: RefuseReason::{name} not found in messages/session.hpp")
     return int(m.group(1))
 
 

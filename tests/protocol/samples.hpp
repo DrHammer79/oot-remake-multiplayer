@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "coop/protocol/messages.hpp"
+#include "coop/protocol/join_password.hpp"
 
 namespace coop::protocol::test {
 
