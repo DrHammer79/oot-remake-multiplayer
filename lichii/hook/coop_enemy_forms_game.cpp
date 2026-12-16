@@ -959,7 +959,9 @@ private:
         const bool keep_hidden = s.switching.load(std::memory_order_acquire) || keeping;
         std::optional<std::uint32_t> live_lock;
         std::optional<std::array<float, 3>> live_at;  // the live lock's target place (read once, before Begin)
-        s.form_lock.store(false, std::memory_order_release);
+        if (form == 0) {
+            s.form_lock.store(false, std::memory_order_release);  // (one store a frame: the view hook reads it mid-frame)
+        }
         if (form != 0) {
             // design-fix-493-2 phase 1: the live lock = our Navi's LockingOn 1 (read by ShareNavi earlier this frame,
             // no session needed) AND the Navi manager's target id; never the cursor link (our own Link by default).
