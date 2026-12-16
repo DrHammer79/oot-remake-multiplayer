@@ -124,3 +124,24 @@ TEST_CASE("child slot: found by search, then through the learned prefix") {
     REQUIRE(again);
     CHECK(again->item == 7);
 }
+
+TEST_CASE("child slot: a copy maker's own fill is stopped at the create, by the holder table (design-child-ids-0142 P2)") {
+    using CoopChildProbe::IsHolderChild;
+    using CoopChildProbe::StopsChildCreate;
+    CHECK(IsHolderChild("Enemy_Floormaster_Little"));
+    CHECK(IsHolderChild("Enemy_DungeonBoss_Gohma_Egg"));
+    CHECK(IsHolderChild("Enemy_MiddleBoss_Poe_Meg_Dummy"));
+    CHECK_FALSE(IsHolderChild("Enemy_Octorok"));
+    // A copy maker's own child: stopped (the owner's comes by its slot).
+    CHECK(StopsChildCreate("Enemy_Floormaster_Little", "Enemy_Floormaster", false));
+    CHECK(StopsChildCreate("Enemy_DungeonBoss_Gohma_Egg", "Enemy_DungeonBoss_Gohma", false));
+    CHECK(StopsChildCreate("Enemy_Leever", "Enemy_Leever_Big", false));
+    // Ours: made (we share it with its slot).
+    CHECK_FALSE(StopsChildCreate("Enemy_Floormaster_Little", "Enemy_Floormaster", true));
+    // The shared thing in the frame is no holder maker of that child (another enemy nearby): made, slot rules decide.
+    CHECK_FALSE(StopsChildCreate("Enemy_Floormaster_Little", "Enemy_Leever_Big", false));
+    CHECK_FALSE(StopsChildCreate("Enemy_Floormaster_Little", "", false));
+    // Gohma's larva: held by both egg kinds.
+    CHECK(StopsChildCreate("Enemy_Gohma_Larva", "Enemy_Gohma_Egg", false));
+    CHECK(StopsChildCreate("Enemy_Gohma_Larva", "Enemy_DungeonBoss_Gohma_Egg", false));
+}

@@ -1798,7 +1798,7 @@ std::vector<Sync::DropMaker> Sync::DropMakers() const {
             continue;  // no owner known: no shared thing yet (verdict rule 1, the game's own roll passes)
         }
         out.push_back({address, o.id, owner == self_, !o.life && o.reacts && !IsBossOrPart(o.name),
-                       word_dead_.contains(address)});
+                       word_dead_.contains(address), o.name});
     }
     return out;
 }

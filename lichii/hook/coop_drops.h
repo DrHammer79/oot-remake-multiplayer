@@ -92,6 +92,7 @@ struct MakerRow {
     bool moved_by_us = false;     // our Link moves it live (WorldSync MovesHere)
     bool moved_by_other = false;  // another game's live moves placed it within kQuietUs (WorldSync MovedByOther)
     bool died_by_word = false;    // its roller's word said it dead first: an owner's OBJECT_REMOVE dead, a mover's break
+    std::string name;             // its actor kind (design-child-ids-0142 P2: a copy maker's own fill, CoopChildProbe)
     bool operator==(const MakerRow&) const = default;
 };
 // The roller verdict at a create, first match wins (design section 2, rules 1-7).

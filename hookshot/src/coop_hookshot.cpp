@@ -88,6 +88,7 @@
 #include "coop_boss_scenes.h"
 #include "coop_shooter_probe.h"
 #include "coop_drop_probe.h"
+#include "coop_child_probe.h"  // design-child-ids-0142 P2: the holder table (a copy maker's own fill)
 #include "coop_drops.h"
 #include "coop_stance_probe.h"
 #include "coop_discord_rpc.h"
@@ -3853,6 +3854,29 @@ void DropVerdict(const char* name, std::uint64_t arg, const float (&place)[3]) {
     }
 }
 
+// design-child-ids-0142 phase 2: the maker of a holder child's create, read from the create's caller frame as the drop
+// verdict reads a drop's (a guess until the phase 0 'child-probe' lines are read). A copy maker's own fill is stopped.
+void ChildVerdict(const char* name, std::uint64_t arg) {
+    const auto found = CoopDrops::TheMakers().InFrame(
+        [](std::uint64_t at, void* out, std::size_t n) { return CoopRuntime::Read(at, out, n); }, arg);
+    if (!found) {
+        return;  // no shared maker in the frame: the objects layer's slot rules (hold, refuse) decide after the create
+    }
+    const bool stop = CoopChildProbe::StopsChildCreate(name, found->row.name, found->row.owned);
+    static std::atomic<int> said{0};
+    if (said.fetch_add(1) < 40) {
+        LOG_INFO(Core,
+                 "coop: child-slot guess: {} created by shared {} {:#x} at arg{:+#x} in its caller's frame: {} (confirm: "
+                 "the 'coop: child-probe: child' line names that maker for it; overturn: another maker or none; switch "
+                 "LICHII_COOP_CHILD_SLOTS=0)",
+                 name, found->row.name, found->address, found->offset,
+                 stop ? "a copy's own fill, stopped" : (found->row.owned ? "ours, made" : "not its holder's maker, made"));
+    }
+    if (stop) {
+        t_create_stop = true;
+    }
+}
+
 // The world hooks (patch 0005): the game's C hands its world events here instead of into caves and guest rings.
 int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
     if (!g_on) {
@@ -4063,6 +4087,12 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
         if (!t_create_stop && name[0] != 0 && !CoopActorEvents::Ours(t_own_call, t_copy_game) &&
             CoopDrops::IsDrop(name) && CoopDrops::OwnerRollOn()) {
             DropVerdict(name, arg, place);
+        }
+        // design-child-ids-0142 phase 2: a copy maker's own fill of a holder (Littles, Leevers, Gohma's eggs, Meg's
+        // decoys ...) is stopped before it exists; the owner's child comes by its slot and is made here by name.
+        if (!t_create_stop && name[0] != 0 && !CoopActorEvents::Ours(t_own_call, t_copy_game) &&
+            CoopChildProbe::ChildSlotsOn() && CoopChildProbe::IsHolderChild(name)) {
+            ChildVerdict(name, arg);
         }
         // Twinrova hand-over: her bullets are made here once and woken later; their handles are kept
         // (coop_boss_shots.h). b: where the game keeps the request.

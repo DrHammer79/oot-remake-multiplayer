@@ -1335,6 +1335,7 @@ public:
         bool owned = false;
         bool lifeless = false;
         bool died_by_word = false;
+        std::string name;  // design-child-ids-0142 P2: the maker kind for the create wrap's child stop
     };
     std::vector<DropMaker> DropMakers() const;
     // design-child-ids-0142 phase 1: a made child is named by its maker slot (on by default; the kill switch
