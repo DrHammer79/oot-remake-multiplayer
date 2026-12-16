@@ -1597,6 +1597,17 @@ public:
     // Boss turns: our game reads its bosses' attacks and takes turns (LICHII_COOP_BOSS_TURNS on): every boss
     // or part is listed with object_presence::takes_turns.
     void SetTakesTurns(bool on) { takes_turns_ = on; }
+    // design-boss-owner-model-0144 P1c (LICHII_COOP_BOSS_TAKEOVER_WATCH): a boss handed to us is put at its old
+    // owner's last place (the HANDOVER_STATE's) before its AI's first frame as ours (TakeTakeoverPlaces). Off: it goes
+    // on from where its copy was drawn (as before).
+    void SetTakeoverPlace(bool on) { takeover_place_ = on; }
+    // The old owners' last places of bosses that are ours now, each given once (coop_objects Place writes them as it
+    // writes a copy's pose); one not ours within kHandedUs is dropped.
+    void TakeTakeoverPlaces(std::uint64_t now_us, std::vector<PoseWrite>& out);
+    // The farthest our copy may be drawn from its old owner's last place for the put: farther, the place is no
+    // copy delay behind (another floor, a warp) and it is left where it stands (noted).
+    static constexpr float kTakeoverPlaceMaxM = 8.0f;
+    static constexpr float kTakeoverPlaceMinM = 0.05f;
     // design-150-darklink-mirror-0141 (Table::SetMirror): the mirror boss (Dark Link) takes no turns and its copy's
     // stun is said to nobody (no DAMAGE 0 hand-over): every game fights its own, only its life is judged by one.
     void SetMirrorBoss(bool on) { mirror_boss_ = on; }
@@ -2073,6 +2084,9 @@ private:
         std::uint64_t handed_until = 0;
         std::uint64_t returned_until = 0;
         bool handed_took = false;
+        // design-boss-owner-model-0144 P1c: its old owner's last place, to put it at once it is ours (0: none).
+        std::optional<PoseWrite> take_place;
+        std::uint64_t take_place_at = 0;
         std::uint64_t react_at = 0;  // a copy: our last hit on it, or the owner's replayed, or its own stun (kHitNoWakeUs)
         // design-enemy-sync phase 4 (step 1): a copy's new hit id of our own game's with no fall (a stun), when seen
         // and its hit record; a DAMAGE 0 with that record goes out kZeroHitWaitUs later unless a fall came.
@@ -2627,6 +2641,7 @@ private:
     bool wake_ = true;
     std::vector<std::string> unready_;
     bool takes_turns_ = false;  // SetTakesTurns
+    bool takeover_place_ = true;  // SetTakeoverPlace (design-boss-owner-model-0144 P1c)
     bool mirror_boss_ = true;   // SetMirrorBoss
     bool shares_orders_ = false;  // SetSharesOrders
     std::vector<std::string> dying_;  // SetDying

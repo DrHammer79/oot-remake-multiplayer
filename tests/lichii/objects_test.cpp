@@ -12493,3 +12493,57 @@ TEST_CASE("objects: OwnerLives answers by component, a torn-free whole table, no
     CHECK(lives->Of(OwnerLives::kSlots, 5000) == static_cast<std::int32_t>(OwnerLives::kSlots));
     CHECK_FALSE(lives->Of(OwnerLives::kSlots + 1, 5000));  // (a full table keeps the first kSlots)
 }
+
+TEST_CASE("objects: design-boss-owner-model-0144 P1c: a boss handed to us is put at its old owner's last place, once") {
+    const std::string kBoss = "Enemy_DungeonBoss_Dodongo";
+    const auto handed = [](const proto::ObjectId& id, float x) {
+        proto::HandoverState h;
+        h.player_number = 2;
+        h.id = id;
+        h.epoch = 1;
+        h.state.position = proto::Vec3{x, 0.0f, 0.0f};
+        h.state.rotation = proto::Quat{0, 0, 0, 1};
+        return h;
+    };
+    for (const bool on : {true, false}) {
+        CAPTURE(on);
+        Sync sync;
+        sync.SetTakeoverPlace(on);
+        Tick(sync, 0, {Enemy(0x200, 0x11, 21, 0.0f, kBoss)});
+        const proto::ObjectId id = *sync.IdOf(0x200);
+        Own(sync, id, 2);
+        Tick(sync, 100 * kMs, {Enemy(0x200, 0x11, 21, 0.3f, kBoss)});  // (drawn a copy delay behind)
+        sync.Receive(handed(id, 1.5f));
+        Own(sync, id, 1, 1);
+        Tick(sync, 110 * kMs, {Enemy(0x200, 0x11, 21, 0.3f, kBoss)});
+        std::vector<CoopObjects::PoseWrite> poses;
+        sync.TakeTakeoverPlaces(110 * kMs, poses);
+        if (!on) {
+            CHECK(poses.empty());
+            continue;
+        }
+        REQUIRE(poses.size() == 1);
+        CHECK(poses[0].address == 0x200);
+        CHECK(poses[0].position[0] == doctest::Approx(1.5f));
+        CHECK(poses[0].rotation);
+        poses.clear();
+        sync.TakeTakeoverPlaces(120 * kMs, poses);
+        CHECK(poses.empty());  // once
+    }
+    // Far from its copy (another floor, a warp): left where it stands. Not a boss: never put.
+    Sync far;
+    Tick(far, 0, {Enemy(0x200, 0x11, 21, 0.0f, kBoss), Enemy(0x300, 0x12, 4, 0.0f)});
+    const proto::ObjectId boss = *far.IdOf(0x200);
+    const proto::ObjectId baba = *far.IdOf(0x300);
+    Own(far, boss, 2);
+    Own(far, baba, 2);
+    Tick(far, 100 * kMs, {Enemy(0x200, 0x11, 21, 0.0f, kBoss), Enemy(0x300, 0x12, 4, 0.0f)});
+    far.Receive(handed(boss, 40.0f));
+    far.Receive(handed(baba, 1.0f));
+    Own(far, boss, 1, 1);
+    Own(far, baba, 1, 1);
+    Tick(far, 110 * kMs, {Enemy(0x200, 0x11, 21, 0.0f, kBoss), Enemy(0x300, 0x12, 4, 0.0f)});
+    std::vector<CoopObjects::PoseWrite> poses;
+    far.TakeTakeoverPlaces(110 * kMs, poses);
+    CHECK(poses.empty());
+}
