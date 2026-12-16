@@ -68,14 +68,15 @@ bool Has(const std::vector<std::string>& lines, const std::string& part) {
 
 } // namespace
 
-TEST_CASE("boss door: phase 1 is Jabu-Jabu's door alone, its own appear event, stood before it") {
+TEST_CASE("boss door: Jabu-Jabu's door, its own appear event, stood before it") {
     const CoopLiveEvents::BossDoor* row = CoopBossDoor::RowFor(kBarinade);
     REQUIRE(row != nullptr);
     CHECK(CoopBossDoor::EventOf(*row) == kDoorEvent);
     CHECK(CoopBossDoor::ActorName(kBarinade) == "Obj_InsideJabu_Jabu_SwitchShutter_A_01");
+    CHECK(CoopBossDoor::RowFor(0) == nullptr);  // Gohma: placed, made in every game
     for (std::uint8_t r = 0; r < 8; ++r) {
-        if (r != kBarinade) {
-            CHECK(CoopBossDoor::RowFor(r) == nullptr);  // phase 2 adds each proven room
+        if (const auto* d = CoopBossDoor::RowFor(r)) {
+            CHECK_FALSE(d->appear.empty());  // only event-appear rooms take a door entry
         }
     }
     // Player 1 stands kStandM in front (the -forward side: outside), players 2 and 3 to either side.
@@ -329,4 +330,73 @@ TEST_CASE("boss door: the requester's own ask is never dropped as played (the fl
     shared.WantWith(kDoorEvent, {}, 0x1234);
     shared.Expire(kJabu, 1'000'000, [](const std::string&) { return true; });
     CHECK(shared.Waiting() == 0);
+}
+
+
+TEST_CASE("boss door phase 2: every door's stand is outside its room, King Dodongo's forward turned round (N3)") {
+    for (std::uint8_t r = 0; r < 8; ++r) {
+        const CoopLiveEvents::BossDoor* row = CoopLiveEvents::BossDoorOf(r);
+        REQUIRE(row != nullptr);
+        const CoopBoss::Room& room = *CoopBoss::RoomByIndex(r);
+        const Vec s = CoopBossDoor::StandFor(*row, 1);
+        const auto dist = [&](float x, float z) { return std::hypot(x - room.centre_x, z - room.centre_z); };
+        CHECK(dist(s.x, s.z) > dist(row->x, row->z));  // farther from the room than the door: outside
+    }
+    const CoopLiveEvents::BossDoor* dodongo = CoopLiveEvents::BossDoorOf(1);
+    CHECK(CoopBossDoor::StandFor(*dodongo, 1).x == doctest::Approx(dodongo->x - CoopBossDoor::kStandM));
+}
+
+TEST_CASE("boss door phase 2: the area reaches each boss door's height (Forest below its room, Shadow above)") {
+    for (std::uint8_t r = 1; r < 8; ++r) {
+        const CoopLiveEvents::BossDoor* row = CoopLiveEvents::BossDoorOf(r);
+        const CoopBossScenes::Boss& boss = CoopBossScenes::Bosses()[r];
+        const std::string scene(row->scene);
+        const Vec stand = CoopBossDoor::StandFor(*row, 1);
+        CHECK(CoopBossScenes::InArea(boss, scene, std::nullopt, scene, stand));
+    }
+    // Shadow's pit and Forest's room are still in it as before.
+    const CoopBoss::Room& shadow = *CoopBoss::RoomByIndex(6);
+    CHECK(CoopBossScenes::InArea(CoopBossScenes::Bosses()[6], "ShadowTemple", std::nullopt, "ShadowTemple",
+                                 Vec{shadow.centre_x, shadow.y_low + 1.0f, shadow.centre_z}));
+}
+
+TEST_CASE("boss door phase 2: a boss lock still on in our game: never asked, today's line after kFindUs (N4)") {
+    const CoopLiveEvents::BossDoor& row = *CoopLiveEvents::BossDoorOf(kBarinade);
+    Entry e;
+    e.Start(row, 2, 0);
+    Entry::In in;
+    in.free = true;
+    in.here = true;
+    in.made = false;
+    in.door_found = true;
+    in.unlocked = false;
+    in.now_us = 1'000'000;
+    CHECK_FALSE(e.Step(in).ask);
+    in.unlocked = true;  // the group's open flag came: asked
+    in.now_us = 1'100'000;
+    CHECK(e.Step(in).ask);
+    Entry f;
+    f.Start(row, 2, 0);
+    in.unlocked = false;
+    in.now_us = CoopBossDoor::kFindUs;
+    const Entry::Out out = f.Step(in);
+    REQUIRE(out.outcome);
+    CHECK(*out.outcome == Outcome::locked);
+    CHECK(out.fallback);
+    CHECK(std::string(CoopBossDoor::OutcomeName(Outcome::locked)) == "door locked here");
+}
+
+TEST_CASE("boss door phase 2: a room switched off keeps the walk-in rule, each guessed room names its line") {
+    CHECK(CoopBossDoor::RoomsOffOf("ForestTemple, InsideJabuJabuBelly,Nowhere") == ((1u << 3) | (1u << 2)));
+    CHECK(CoopBossDoor::RoomsOffOf("") == 0);
+    CoopBossDoor::SetRoomsOff(1u << kBarinade);
+    CHECK(CoopBossDoor::RowFor(kBarinade) == nullptr);
+    CoopBossDoor::SetRoomsOff(0);
+    CHECK(CoopBossDoor::RowFor(kBarinade) != nullptr);
+    for (std::uint8_t r : {1, 3, 4, 5, 6, 7}) {
+        CHECK(CoopBossDoor::GuessOf(r).find("confirmed by") != std::string_view::npos);
+        CHECK(CoopBossDoor::GuessOf(r).find("overturned by") != std::string_view::npos);
+    }
+    CHECK(CoopBossDoor::GuessOf(0).empty());
+    CHECK(CoopBossDoor::GuessOf(kBarinade).empty());
 }

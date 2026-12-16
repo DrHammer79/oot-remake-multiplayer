@@ -55,6 +55,7 @@
 #include "coop/host/player_reader.hpp"
 #include "coop/host/session.hpp"
 #include "coop/net/client.hpp"
+#include "coop_dungeon.h"  // build-boss-rooms-0144: LockDoorFlags (a boss door's lock)
 #include "coop_flags.h"
 #include "coop_puppet.h"
 #include "coop_svc.h"
@@ -340,6 +341,8 @@ struct Glue {
         // LICHII_COOP_BOSS_DOOR_STARTER=door.
         door_by_door = Env("LICHII_COOP_BOSS_DOOR_STARTER") == "door";
         scenes.SetDoorEntry(Env("LICHII_COOP_BOSS_DOOR") != "0", door_by_door ? "door" : "link");
+        // build-boss-rooms-0144: a room off (the design's per-room fallback): LICHII_COOP_BOSS_DOOR_OFF=ForestTemple,...
+        CoopBossDoor::SetRoomsOff(CoopBossDoor::RoomsOffOf(Env("LICHII_COOP_BOSS_DOOR_OFF")));
         if (on) {
             CoopSvc::AddCaller(kCallerOrder, [this](CoopPuppet::Guest& guest, bool after_call,
                                                     std::uint64_t result, std::uint64_t) {
@@ -697,6 +700,17 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
             if (const auto seen = mover.DoorSeen(name)) {
                 here.boss_door = *seen != 0;
             }
+            // build-boss-rooms-0144 (design N4): a boss lock's open Bool, read from our game (shared: once the group
+            // opened it, our lock removes itself as its room loads).
+            if (door->lock != 0) {
+                for (const auto& lock : CoopDungeon::LockDoorFlags()) {
+                    if (lock.door == door->door) {
+                        CoopHook::EmulatorMemory memory(system.ApplicationMemory(), main);
+                        here.boss_door_open = coop::host::GameFlags(memory).get_bool(lock.hash);
+                        break;
+                    }
+                }
+            }
             if (now_us - door_look_at >= 1'000'000) {  // looked for again each second (doors come with their room)
                 door_look_at = now_us;
                 mover.WantDoorLook(main, name, Vec{door->x, door->y, door->z});
@@ -730,7 +744,11 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
         wanted.push_back(std::move(*a.play));
     }
     for (const auto& line : a.door_log) {
-        LOG_INFO(Core, "coop: boss door: {}", line);
+        if (line.starts_with("guess: ")) {
+            LOG_INFO(Core, "coop: boss door guess: {}", std::string_view(line).substr(7));
+        } else {
+            LOG_INFO(Core, "coop: boss door: {}", line);
+        }
     }
     if (a.door_ask) {
         std::uint64_t starter = 0;
