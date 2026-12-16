@@ -486,6 +486,11 @@ bool PackPresent(const std::filesystem::path& game_dir) {
     return std::filesystem::is_regular_file(PackDir(game_dir) / "coop_puppet.json", ec);
 }
 
+bool PackWaiting(const std::filesystem::path& game_dir) {
+    std::error_code ec;
+    return std::filesystem::is_regular_file(PackDir(game_dir).parent_path() / "_coop-puppet.new" / "coop_puppet.json", ec);
+}
+
 std::string PackMissingLine(const std::filesystem::path& game_dir) {
     if (PackPresent(game_dir)) {
         return {};
@@ -494,7 +499,7 @@ std::string PackMissingLine(const std::filesystem::path& game_dir) {
     const bool v4 = !ProfileFromEnv().empty();
     std::error_code ec;
     const bool folder = std::filesystem::is_directory(pack, ec);
-    const bool waiting = std::filesystem::is_regular_file(pack.parent_path() / "_coop-puppet.new" / "coop_puppet.json", ec);
+    const bool waiting = PackWaiting(game_dir);
     std::string why;
     if (const char* w = std::getenv(kPackWhyEnv); w != nullptr) {
         why = w;
