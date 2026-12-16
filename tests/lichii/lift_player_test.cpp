@@ -267,6 +267,10 @@ TEST_CASE("lift player: the yes is per carrier: no real Player of it, its Lifter
     CHECK(CanHold(true, CarrierHere::ready, false, std::nullopt, false) == HoldBlock::none);  // not read: no check
     CHECK(CanHold(false, CarrierHere::ready, false, true, false) == HoldBlock::native_off);   // row 438
     CHECK(CanHold(true, CarrierHere::none, false, true, false) == HoldBlock::no_carrier);
+    // fix-carry-refused-custom-models-0144: the carrier's real Player failed here: said, not 'no real Player'
+    CHECK(CanHold(true, CarrierHere::none, false, true, false, true) == HoldBlock::carrier_failed);
+    CHECK(CanHold(true, CarrierHere::ready, false, true, false, true) == HoldBlock::none);  // back again: it holds
+    CHECK(std::string(CoopLiftPlayer::HoldBlockText(HoldBlock::carrier_failed)).find("failed") != std::string::npos);
     CHECK(CanHold(true, CarrierHere::none, true, true, false) == HoldBlock::bodies_held);    // velvet
     CHECK(CanHold(true, CarrierHere::no_lifter, false, true, false) == HoldBlock::carrier_no_lifter);
     CHECK(CanHold(true, CarrierHere::ready, false, false, false) == HoldBlock::no_liftable);  // husky
