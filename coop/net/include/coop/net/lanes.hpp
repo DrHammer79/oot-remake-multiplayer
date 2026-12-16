@@ -83,6 +83,7 @@ struct LaneCounts {
   std::uint64_t in_bytes = 0;
   std::uint64_t skipped = 0;  // not sent: over the cap (SendBudget)
   std::uint64_t lost = 0;     // sent to us and never came (RingCheck); ring lanes only
+  std::uint64_t off = 0;      // not sent or not taken: its sync switch is off (sync_switches.hpp, P2)
   bool operator==(const LaneCounts&) const = default;
 };
 struct LaneTraffic {
@@ -97,6 +98,7 @@ class LaneTable {
   void received(Lane lane, std::size_t bytes) { by_lane_[index(lane)].in_bytes += bytes; }
   void skipped(Lane lane) { ++by_lane_[index(lane)].skipped; }
   void lost(Lane lane, std::uint64_t n) { by_lane_[index(lane)].lost += n; }
+  void off(Lane lane) { ++by_lane_[index(lane)].off; }
   // The lanes with anything since the last take, in lane order; clears them.
   std::vector<LaneTraffic> take();
 
@@ -106,7 +108,7 @@ class LaneTable {
 };
 
 // "pose: out 45.0 KB/s, in 60.1 KB/s, skipped 0, lost -": one line per lane with traffic (lost only for a ring
-// lane). KB = 1000 bytes, over `ms` (at least a second).
+// lane; ", off N" after it when a sync switch kept N back). KB = 1000 bytes, over `ms` (at least a second).
 std::vector<std::string> lane_lines(const std::vector<LaneTraffic>& lanes, std::uint64_t ms);
 
 // A receiver's ring check, by sender (1 to kMaxPlayers) and ring lane.

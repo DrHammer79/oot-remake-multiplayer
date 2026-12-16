@@ -111,6 +111,7 @@
 #include "coop/net/clock.hpp"
 #include "coop/net/path_mark.hpp"
 #include "coop/net/traffic.hpp"
+#include <bitset>
 #include "coop/protocol/messages.hpp"
 
 struct _ENetHost;
@@ -193,6 +194,8 @@ struct ClientConfig {
   std::uint32_t send_cap_bytes_per_second = 0;
   // How often EVENT_RING goes while a ring count moved.
   std::uint32_t ring_interval_ms = 1000;
+  // build-sync-net-lanes-0144 P2 (sync_switches.hpp): the types a switched-off sync feature neither sends nor takes.
+  std::vector<std::uint16_t> off_types;
 };
 
 // ENet flags for a packet on `channel`: 0 to 2 reliable and ordered, 3 and 4
@@ -632,6 +635,8 @@ class Client {
   std::size_t rejected_taken_ = 0;  // rejected_ at the last traffic()
   std::uint64_t skipped_untaken_ = 0;  // unreliable messages skipped since the last traffic()
   SendBudget budget_;   // lanes.hpp: the send cap
+  std::bitset<TrafficTable::kTypes> off_types_;  // config_.off_types
+  bool switched_off(protocol::MessageType type) const;
   LaneTable lanes_;     // traffic(): by lane
   RingCheck rings_;     // the others' EVENT_RINGs against what came
   std::array<std::uint32_t, protocol::kRingLanes> ring_sent_{};  // ours, since this connection's WELCOME

@@ -818,6 +818,13 @@ Actions Sync::Step(const Local& local, std::uint64_t now_us) {
         unmade_said_ = false;
         return out;
     }
+    if (!pull_in_) {
+        if (!std::exchange(pull_off_said_, true)) {
+            out.log.push_back("another player is in the boss room of " + std::string(dungeon->scene) +
+                              ": not moving in (boss pull-in is off: LICHII_COOP_SYNC_BOSS_PULL=0)");
+        }
+        return out;
+    }
     if (!MayMoveIn(*dungeon, local.boss_made)) {
         // Row 361: past the door our game would have no boss (its appear event is the door's): walk in.
         if (!std::exchange(unmade_said_, true)) {

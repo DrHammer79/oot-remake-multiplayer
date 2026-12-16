@@ -204,7 +204,16 @@ std::string_view refuse_text(const Event& event) {
 }
 
 Client::Client(ClientConfig config)
-    : config_(sanitised(std::move(config))), budget_(config_.send_cap_bytes_per_second) {}
+    : config_(sanitised(std::move(config))), budget_(config_.send_cap_bytes_per_second) {
+  for (const std::uint16_t t : config_.off_types) {
+    if (t < off_types_.size()) off_types_.set(t);
+  }
+}
+
+bool Client::switched_off(proto::MessageType type) const {
+  const auto t = static_cast<std::size_t>(type);
+  return t < off_types_.size() && off_types_.test(t);
+}
 
 Client::~Client() {
   stop();
@@ -665,6 +674,11 @@ void Client::on_connected_message(proto::Message message, std::uint8_t channel) 
   if (const auto* sample = std::get_if<proto::PlayerSample>(&message); sample != nullptr && sample->scene) {
     rings_.scene(sample->player_number, *sample->scene);
   }
+  // P2: its sync switch is off here (after the ring count: it came, so it is no loss).
+  if (switched_off(proto::type_of(message))) {
+    lanes_.off(lane_of(proto::type_of(message)));
+    return;
+  }
   if (const auto* pong = std::get_if<proto::Pong>(&message)) {
     // Only an echo of a PING sent on this connection counts.
     const std::uint64_t now = now_us();
@@ -913,6 +927,10 @@ bool Client::send_on(const proto::Message& message, std::uint8_t channel) {
   }
   // build-sync-net-lanes-0144 P1: over the send cap the least needed lanes wait for the next (lanes.hpp).
   const Lane lane = lane_of(proto::type_of(message));
+  if (switched_off(proto::type_of(message))) {  // P2: its sync switch is off
+    lanes_.off(lane);
+    return false;
+  }
   if (sheddable(message) && !budget_.allow(shed_tier(lane), now_us())) {
     lanes_.skipped(lane);
     return false;
