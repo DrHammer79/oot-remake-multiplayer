@@ -3,6 +3,8 @@
 // memory is a set of fake pages.
 #include <doctest/doctest.h>
 
+#include <functional>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -4452,23 +4454,140 @@ TEST_CASE("native player: put back on its player's place with the game's setter,
     CHECK(Frame(d, g, 499).empty());  // it stayed there: nothing more
     CHECK(g_native_fails.empty());
 
-    // It never follows (the game has it back where it was each frame): put back once every kFarWaitMs, and after
-    // kNativeFarPuts in a row (~3 s, as the 90 frames before) the session's real Players end.
+    // It never follows (the game has it back where it was each frame) while its input comes on time: put back once
+    // every kFarWaitMs, and after kNativeFarPuts in a row (~3 s, as the 90 frames before) only that player's copy is
+    // their puppet (fix-native-player-far-fallback-0144: the session's other real Players stay).
     d.SetInput(Wants({At(1, 5.0f, 0, 0, "Player_Child")}));
     std::uint64_t t = 532;
     const std::uint64_t from = t;
     int puts = 0;
-    for (std::uint32_t i = 0; i < 400 && g_native_fails.empty(); ++i, t += 33) {
+    for (std::uint32_t i = 0; i < 400 && !CoopPuppet::NativeStraying(1); ++i, t += 33) {
+        CoopPuppet::NativeInputHeard(1);
         g.guest.Set(kActor + addr::kActorPosition, std::array<float, 3>{0, 0, 0});
         Frame(d, g, t);
         if (g.guest.Get<std::array<float, 3>>(kActor + addr::kActorPosition)[0] > 4.9f) ++puts;
     }
-    REQUIRE(g_native_fails.size() == 1);
+    REQUIRE(CoopPuppet::NativeStraying(1));
     CHECK(puts == static_cast<int>(Director::kNativeFarPuts));
     CHECK(t - from >= Director::kNativeFarPuts * static_cast<std::uint64_t>(CoopNativeKeep::kFarWaitMs) - 200);
-    CHECK(g_native_fails[0].first == 1);
-    CHECK(g_native_fails[0].second.find("does not follow") != std::string::npos);
-    CHECK(CoopPuppet::NativeAllowed() == 0u);
+    CHECK(g_native_fails.empty());
+    CHECK(CoopPuppet::NativeAllowed() == 0xffffu);
+    CoopPuppet::Remote one, two;
+    one.number = 1;
+    two.number = 2;
+    CHECK_FALSE(CoopPuppet::Planner::NativeShows(one, CoopPuppet::Show::show, nullptr));
+    CHECK(CoopPuppet::Planner::NativeShows(two, CoopPuppet::Show::show, nullptr));
+}
+
+// fix-native-player-far-fallback-0144: put-backs from the network or a jump of their place never count.
+namespace {
+// Player 1's live real Player held at the origin by the game each frame while its player stands 'want' off;
+// 'heard' says whether their input frames came that frame. Returns how many frames it was put on their place.
+int HeldOff(Director& d, Game& g, std::uint64_t& t, std::uint64_t ms, const std::function<Target(std::uint64_t)>& want,
+            const std::function<bool(std::uint64_t)>& heard) {
+    int puts = 0;
+    for (const std::uint64_t end = t + ms; t < end; t += 33) {
+        if (heard(t)) CoopPuppet::NativeInputHeard(1);
+        d.SetInput(Wants({want(t)}));
+        g.guest.Set(kActor + addr::kActorPosition, std::array<float, 3>{0, 0, 0});
+        Frame(d, g, t);
+        const auto at = g.guest.Get<std::array<float, 3>>(kActor + addr::kActorPosition);
+        if (std::fabs(at[0]) > 1.0f) ++puts;
+    }
+    return puts;
+}
+}  // namespace
+
+TEST_CASE("native player: far fallback: a 3 s gap of their input puts it back, never counted, on time it counts") {
+    NativeReset reset;
+    g_native_fails.clear();
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    CoopPuppet::SetNativeFail(&RecordNativeFail);
+    Game g;
+    Director d;
+    MakeNativeLive(d, g, At(1, 0, 0, 0, "Player_Child"), kBase + addr::kActorVtable, true);
+    std::uint64_t t = 240;
+    const auto off = [](std::uint64_t) { return At(1, 5.0f, 0, 0, "Player_Child"); };
+    HeldOff(d, g, t, 200, [](std::uint64_t) { return At(1, 0, 0, 0, "Player_Child"); },
+            [](std::uint64_t) { return true; });
+    const std::uint64_t gap = t;
+    const int puts = HeldOff(d, g, t, 3500, off, [&](std::uint64_t) { return false; });  // connection lost 3.5 s
+    CHECK(puts >= 4);                                     // put on their place all the same
+    CHECK_FALSE(CoopPuppet::NativeStraying(1));
+    CHECK(g_native_fails.empty());
+    CHECK(t - gap >= 3000);
+    // Their input on time again and it still never follows: that is counted, for that player only.
+    HeldOff(d, g, t, 5000, off, [](std::uint64_t) { return true; });
+    CHECK(CoopPuppet::NativeStraying(1));
+    CHECK(g_native_fails.empty());
+    CHECK(CoopPuppet::NativeAllowed() == 0xffffu);
+}
+
+TEST_CASE("native player: far fallback: late place samples or no input yet are never counted") {
+    NativeReset reset;
+    g_native_fails.clear();
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    CoopPuppet::SetNativeFail(&RecordNativeFail);
+    Game g;
+    Director d;
+    MakeNativeLive(d, g, At(1, 0, 0, 0, "Player_Child"), kBase + addr::kActorVtable, true);
+    std::uint64_t t = 240;
+    SUBCASE("no input of theirs came yet (a PLAYER_INPUT never sent)") {
+        CHECK(HeldOff(d, g, t, 6000, [](std::uint64_t) { return At(1, 5.0f, 0, 0, "Player_Child"); },
+                      [](std::uint64_t) { return false; }) >= 5);
+    }
+    SUBCASE("their samples 3 s late, input on time") {
+        CHECK(HeldOff(d, g, t, 6000,
+                      [](std::uint64_t) {
+                          Target w = At(1, 5.0f, 0, 0, "Player_Child");
+                          w.sample_age_ms = 3000;
+                          return w;
+                      },
+                      [](std::uint64_t) { return true; }) >= 5);
+    }
+    CHECK_FALSE(CoopPuppet::NativeStraying(1));
+    CHECK(g_native_fails.empty());
+}
+
+TEST_CASE("native player: far fallback: their place jumping (a warp, a void-out) is put there, never counted") {
+    NativeReset reset;
+    g_native_fails.clear();
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    CoopPuppet::SetNativeFail(&RecordNativeFail);
+    Game g;
+    Director d;
+    MakeNativeLive(d, g, At(1, 0, 0, 0, "Player_Child"), kBase + addr::kActorVtable, true);
+    std::uint64_t t = 240;
+    // A warp every 400 ms, 10 m off each time (past kFarNowM): put there at once each time, the input on time.
+    const int puts = HeldOff(d, g, t, 6000,
+                             [](std::uint64_t at) {
+                                 return At(1, 10.0f + static_cast<float>((at / 400) % 2) * 10.0f, 0, 0, "Player_Child");
+                             },
+                             [](std::uint64_t) { return true; });
+    CHECK(puts >= 10);
+    CHECK_FALSE(CoopPuppet::NativeStraying(1));
+    CHECK(g_native_fails.empty());
+}
+
+TEST_CASE("native player: far fallback: 5 players: one stray is that player's puppet only, tried at a scene load") {
+    NativeReset reset;
+    using CoopPuppet::Planner;
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    std::array<CoopPuppet::Remote, 6> r{};
+    for (std::uint8_t n = 1; n <= 5; ++n) r[n].number = n;
+    CHECK(CoopPuppet::NativeStrayed(4) == 1);
+    for (std::uint8_t n = 1; n <= 5; ++n) CHECK(Planner::NativeShows(r[n], CoopPuppet::Show::show, nullptr) == (n != 4));
+    CHECK(CoopPuppet::NativeAllowed() == 0xffffu);       // the session's real Players (and carries of our Link) stay
+    CoopPuppet::NativeLookSceneLoaded();                   // our next scene: tried again
+    CHECK(Planner::NativeShows(r[4], CoopPuppet::Show::show, nullptr));
+    CHECK(CoopPuppet::NativeStrayed(4) == 2);
+    CoopPuppet::NativeLookSceneLoaded();
+    CHECK(CoopPuppet::NativeStrayed(4) == CoopPuppet::kNativeStrayTries);
+    CoopPuppet::NativeLookSceneLoaded();                   // the last try: their puppet until they leave
+    CHECK_FALSE(Planner::NativeShows(r[4], CoopPuppet::Show::show, nullptr));
+    CHECK(Planner::NativeShows(r[5], CoopPuppet::Show::show, nullptr));
+    CoopPuppet::ForgetNative(4);                           // left: whoever has the number next starts again
+    CHECK(Planner::NativeShows(r[4], CoopPuppet::Show::show, nullptr));
 }
 
 TEST_CASE("native player: a local co-op player's real Player is never checked or put back") {
