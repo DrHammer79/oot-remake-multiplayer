@@ -49,7 +49,8 @@ inline TurnRule turn_rule(std::string_view actor, std::uint64_t boss_turn_us, bo
   if (actor == "Enemy_DungeonBoss_Volvagia") return {1, boss_turn_us, false, true};
   // Ganon (both halves: the second half is a part of his group): the player he faces is the bait and the others
   // need time behind him at the tail; a turn at every swing turned him round before anyone got there.
-  if (actor == "Enemy_DungeonBoss_Ganon") return {2, 6'000'000, false};
+  // design-boss-target-steer-0142 phase 3: steered (no turns); the player he goes at is the bait. Old row {2, 6 s}.
+  if (actor == "Enemy_DungeonBoss_Ganon") return {2, 6'000'000, false, true};
   // Bongo Bongo: today's count and time, and his hands' attack ends turn the whole group (S3) until the hands have
   // players of their own (design phase 6b turns this off).
   if (actor == "Enemy_DungeonBoss_BongoBongo") return {1, boss_turn_us, true};
