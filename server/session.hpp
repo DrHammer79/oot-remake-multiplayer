@@ -398,6 +398,15 @@ struct SessionConfig {
   // an own part's rotation (boss_parts.hpp, its root's row) read it. false: the default row for every boss (one attack
   // end, boss_turn_us, no part edges): the way back if a row's number is wrong.
   bool boss_turn_table = true;
+  // design-boss-owner-model-0144 P1a (rule 1): one owner per boss for the whole fight. A boss root takes no turns
+  // (next_turn), an own part never rotates or evens out (boss_parts.hpp), and the grab, near, pre-battle finder,
+  // unready and hitter rules act only before its fight began (the first pick: Object::one_owner_fight). It changes
+  // hands only when its owner is unfit (down, dead, paused, in a cutscene of its own, loading) or gone, and an unfit
+  // owner whose game still runs it keeps it through a busy window (an attack, a roll, a stun; capped by
+  // attack_hold_max_us, boss_roll_hold_max_us, boss_stun_hold_max_us: keeps_busy). A stun by a copy still hands it
+  // over until phase 3 (logged 'stun exception'). false (coop_server --boss-one-owner off): turns and rotations as
+  // before.
+  bool boss_one_owner = true;
   // Never mid-attack (enemy survey, 2026-11-21): while an enemy's owner says its attack runs, no rule but a turn
   // (which waits for the attack's end) and an unfit owner moves it: not a nearer player, not a chase, not the
   // near rule. A grab or hold (Like Like, Redead, Wallmaster, Floormaster, Dead Hand, a Bubble) stays on the
@@ -685,6 +694,7 @@ struct Stats {
   std::uint64_t boss_from_cutscene = 0;  // a boss asked away from an owner in a cutscene of its own
   std::uint64_t boss_kept_mid_roll = 0;  // row 361: ticks a rolling boss stayed with an unfit owner whose game runs it
   std::uint64_t boss_kept_mid_stun = 0;  // fix-kd-down-stall-0144: ticks a stunned boss stayed with such an owner
+  std::uint64_t boss_kept_mid_attack = 0;  // boss_one_owner: ticks an attacking boss stayed with such an owner
   std::uint64_t boss_kept_from_unready = 0;  // row 189: ticks a ready, unfit owner's boss was not asked to an unready game
   std::uint64_t boss_finish_kept = 0;  // row 215: hand-overs of a boss in its finish not made (asked or answered)
   std::uint64_t kept_by_logic = 0;      // row 212: a hand-over to a game whose logic did not make it, refused
@@ -1219,6 +1229,10 @@ class Session {
     // fix-kd-down-stall-0144 (boss_stun_hold_max_us): the same for its stun (anim::IsStun).
     std::uint64_t stun_since = 0;
     bool stun_hold_said = false;
+    // boss_one_owner: when its fight began under one owner (in a fight, out of its pre-battle wait and its event, its
+    // owner's game ready); 0: not yet (the first-pick rules may still move it). And the attack whose hold was logged.
+    std::uint64_t one_owner_fight = 0;
+    std::uint64_t busy_said_at = 0;
     // fix-boss-sync-0144 (boss_stun_retry_us): a boss root's stun by a copy that a passing term refused, asked again
     // by run_ownership (retry_boss_stun) once the term ends. `why`: the last term that held it.
     struct StunRetry {
@@ -1234,6 +1248,8 @@ class Session {
     // by the first term that failed (stunner unfit, finish, ask pending, owner hit, cooldown).
     struct FightLog {
       std::uint32_t turn = 0, stun = 0, finder = 0, unready = 0, other = 0;
+      // boss_one_owner: of 'other', the hand-overs from an unfit owner and from one that left (its one-owner line).
+      std::uint32_t unfit = 0, gone = 0;
       std::uint32_t stuns_asked = 0, stuns_given = 0;
       std::uint32_t refused_cooldown = 0, refused_owner_hit = 0, refused_pending = 0, refused_unfit = 0,
                     refused_finish = 0;
@@ -1567,6 +1583,11 @@ class Session {
   bool keeps_roll(Object& o, const Connection& owner, bool owner_cut, std::uint64_t now_us);
   // fix-kd-down-stall-0144: the same for a boss in its stun (anim::IsStun), up to boss_stun_hold_max_us.
   bool keeps_stun(Object& o, const Connection& owner, bool owner_cut, std::uint64_t now_us);
+  // boss_one_owner: one busy test for a boss root with an unfit owner whose game still runs it: its roll or stun (as
+  // above), or its attack (mid_attack, attack_hold_max_us); never for a loading, paused or cutscene-held owner.
+  bool keeps_busy(Object& o, const Connection& owner, bool owner_cut, std::uint64_t now_us);
+  // boss_one_owner: whether a boss root's fight began (marks Object::one_owner_fight); false with the key off.
+  bool one_owner_fight(Object& o, ConnectionId owner, std::uint64_t now_us);
   // fix-boss-sync-0144: a refused boss stun asked again (Object::stun_retry, boss_stun_retry_us); true: asked now.
   bool retry_boss_stun(const protocol::ObjectId& oid, Object& o, std::uint64_t now_us);
   // The same for the owner of a boss or of an enemy in its fight, sooner (fight_owner_dead_us, fight_owner_paused_us).
