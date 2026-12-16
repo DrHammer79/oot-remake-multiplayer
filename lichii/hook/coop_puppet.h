@@ -1032,6 +1032,9 @@ public:
     // a GearIsUnsafe piece stays off the puppet (issue 232). Default: yes.
     // (Atomic: Hookshot's create hook may turn it off on another thread.)
     void SetNullReadsZero(bool on) { null_reads_zero_.store(on); }
+    // design-carry-slot P2: the game's selected-item step is wrapped (patch 0066, said by Hookshot's hello): a piece
+    // still taken off a real Player is unexpected, so Undressed wears it again once (not kRewearTries times).
+    void SetItemStepWrapped(bool on) { item_step_wrapped_.store(on); }
     // A piece Equip leaves off the puppet: nothing is made for it, and the
     // piece its slot may still hold is neither put away nor re-worn.
     bool LeftOff(const std::string& name) const;
@@ -1645,6 +1648,9 @@ private:
         // new one before this time
         std::array<std::uint8_t, kGearCount> undressed_tries{};
         std::array<std::uint64_t, kGearCount> undressed_ms{};
+        // design-carry-slot P2: the piece in this slot was seen made (holder actor != 0) since it was last worn;
+        // Undressed acts only on a made piece now gone. Cleared on a wear, a new actor, a park.
+        std::array<bool, kGearCount> undressed_made{};
         std::array<std::uint64_t, kGearCount> refused_since_ms{};  // first reading of a copy not made (CopyRefused)
         std::array<std::string, kGearCount> refused_for{};          // the worn copy that reading was for
         // gear-refused-0130: the piece worn again once for this actor because the game's own equip replaced it
@@ -2076,6 +2082,7 @@ private:
     std::uint64_t own_throw_ms_ = 0;  // carry-smooth-0121: the steady ms our Link's main verb last said Throw; 0 never
     float tint_ = 0.0f;
     std::atomic<bool> null_reads_zero_{true};
+    std::atomic<bool> item_step_wrapped_{false};   // SetItemStepWrapped
     mutable std::mutex tunic_mutex_;
     std::set<std::string> tunic_failed_;           // guarded by tunic_mutex_
     // fix-carry-refused-custom-models-0144: the characters' real Players NativeFails put on tunic_failed_, with their
@@ -2861,6 +2868,9 @@ std::vector<Director::LookView> NativeLooks();
 void NativeDressed(std::uint8_t number, std::uint64_t actor);
 // The calc thread: TheDirector's SetNativeUndressed (nothing while the puppets are off).
 void NativeUndressed(std::uint8_t number, std::uint32_t handles);
+// design-carry-slot P2: Hookshot's hello says whether the game's selected-item step is wrapped (patch 0066);
+// nothing when puppets are not configured (Director::SetItemStepWrapped).
+void ItemStepWrapped(bool on);
 // Any thread: TheDirector's LiveMask(), 0 while the puppets are off.
 std::uint32_t LivePuppets();
 // Any thread (row 469): TheDirector's NoCopyMask(), 0 while the puppets are off.
