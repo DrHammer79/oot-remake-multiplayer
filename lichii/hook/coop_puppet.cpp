@@ -7962,6 +7962,7 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
         }
         t.position = r.position;
         t.velocity = r.velocity;
+        t.sample_age_ms = r.sample_age_ms;
         if (r.rotation) {
             t.rotation = QuatToMatrix(*r.rotation);
             t.turn = r.rotation;
@@ -8548,6 +8549,7 @@ bool Planner::LiftNear(bool was, bool lifting, const Remote& r, const std::optio
 
 bool Planner::NativeKept(const Remote& r) {
     if (r.number < 1 || r.number >= 32 || (NativeAllowed() & (1u << r.number)) == 0) return false;
+    if (NativeStraying(r.number)) return false;  // fix-native-player-far-fallback-0144: theirs strayed (this player only)
     // (G4: a character pick is kept too; Planner::ActorFor gives its real Player CoopNative_<Age>_C<nnn> when the pack
     // has it and it did not fail here, else the character's puppet as before: Link's real Player never wears a mesh)
     if (NativeLookRefused(r.number, LookKey(r))) return false;  // this look did not fit the real Player
@@ -8723,6 +8725,8 @@ void Director::TunicFails(const std::string& actor, const std::string& why) {
 // this frame by its velocity, as their puppet is drawn (coop_follow.h: at most kAheadMaxMs ahead). A nudge writes
 // the place only (its own facing stays) and owes the game's setter like any move.
 void Director::NativeKeep(Slot& slot, Guest& guest, const Vec3& at, const Target& t, std::uint64_t now_ms) {
+    // fix-native-player-far-fallback-0144: their input frames seen each live frame (a count that moved: on time now)
+    const auto input_age = NativeInputAge(slot.number, now_ms);
     // PLAYER CARRY (carry-fable-6; owner rc0130-cand 897ffd877: "When being held, the puppet doesn't move but the
     // nametag does ... Jumping updates the puppet position on the held player's screen. Moving around does not").
     // carry-hold-rc13 left a real Player whose Lifter holds a carried player (our real Link, or a third game's donor)
@@ -8789,12 +8793,33 @@ void Director::NativeKeep(Slot& slot, Guest& guest, const Vec3& at, const Target
     if (k.kind == CoopNativeKeep::Kind::snap) {
         Pose(slot, guest, t.position, &t.rotation, now_ms);
         slot.body_move = true;
-        if (++slot.native_far >= kNativeFarPuts) {
-            NativeFails(slot, "does not follow its player's input");
+        // fix-native-player-far-fallback-0144: a put-back counts only with their input and place on time; one from
+        // the network (late input or samples) or a jump of their place is put there all the same, not counted.
+        const auto counts = CoopNativeKeep::PutCounts(k, t.sample_age_ms, input_age);
+        char what[200];
+        std::snprintf(what, sizeof(what), "%.2f m off; their newest sample %s ms old, their input %s ms old",
+                      static_cast<double>(k.gap),
+                      t.sample_age_ms ? std::to_string(*t.sample_age_ms).c_str() : "?",
+                      input_age ? std::to_string(*input_age).c_str() : "(none yet) ?");
+        if (counts != CoopNativeKeep::Count::counts) {
+            slot.native_far = 0;
+            if (!slot.native_far_excused) {
+                slot.native_far_excused = true;  // (once until a frame under kNativeFarM or a counted put-back)
+                Say("P" + std::to_string(slot.number) + " real Player put back on their place, not counted as a stray (" +
+                    CoopNativeKeep::CountText(counts) + "; " + what + ")");
+            }
+        } else {
+            slot.native_far_excused = false;
+            if (++slot.native_far >= kNativeFarPuts) {
+                NativeStrays(slot, "does not follow its player's input (put back " + std::to_string(kNativeFarPuts) +
+                                       "x in a row with their input and place on time, each after " +
+                                       std::to_string(static_cast<int>(CoopNativeKeep::kFarWaitMs)) + " ms past " +
+                                       "1.5 m; the last " + what + ")");
+            }
         }
     } else {
         // (a wait past kNativeFarM is no frame under it: the put-backs in a row go on counting)
-        if (k.far_ms <= 0.0) slot.native_far = 0;
+        if (k.far_ms <= 0.0) slot.native_far = 0, slot.native_far_excused = false;
         if (k.kind == CoopNativeKeep::Kind::nudge) {
             Pose(slot, guest, k.to, nullptr, now_ms);
             slot.body_move = true;
@@ -8803,6 +8828,32 @@ void Director::NativeKeep(Slot& slot, Guest& guest, const Vec3& at, const Target
     if (const auto line = slot.native_keep_meter.Step(k, now_ms)) {
         Say("P" + std::to_string(slot.number) + " " + *line);
     }
+}
+
+std::optional<std::uint64_t> Director::NativeInputAge(std::uint8_t number, std::uint64_t now_ms) {
+    if (number >= input_heard_.size()) return std::nullopt;
+    const std::uint32_t heard = NativeInputHeardCount(number);
+    if (heard == 0) {
+        input_heard_[number] = 0;
+        return std::nullopt;
+    }
+    if (heard != input_heard_[number] || input_heard_ms_[number] == 0) {
+        input_heard_[number] = heard;
+        input_heard_ms_[number] = now_ms != 0 ? now_ms : 1;
+    }
+    return now_ms > input_heard_ms_[number] ? now_ms - input_heard_ms_[number] : 0;
+}
+
+void Director::NativeStrays(const Slot& slot, const std::string& why) {
+    // fix-native-player-far-fallback-0144: before this the whole session's real Players ended here (NativeFailed), and
+    // with them the carry of our Link by anyone. Now only this player's copy is their puppet (the others' real Players
+    // and their lifts stay), tried again at our next scene load, up to kNativeStrayTries times a session.
+    const int times = NativeStrayed(slot.number);
+    Say("warning: P" + std::to_string(slot.number) + "'s real Player " + why + ": their copy is their puppet " +
+        (times >= kNativeStrayTries ? std::string("until they leave (") + std::to_string(times) + " times this session)"
+                                    : std::string("until our next scene load (") + std::to_string(times) + " of " +
+                                          std::to_string(kNativeStrayTries) + ")") +
+        "; every other player's real Player stays");
 }
 
 void Director::NativeFails(const Slot& slot, const std::string& why) {
@@ -9398,14 +9449,48 @@ void NativeLookFailed(std::uint8_t number, std::uint64_t look_key, bool transien
     (transient ? g_look_waited : g_look_refused)[number].store(look_key, std::memory_order_relaxed);
 }
 
+// fix-native-player-far-fallback-0144: per player, their real Player strayed (NativeStrayed: bit n), how many times this
+// session, and how many input frame batches of theirs came (NativeInputHeard).
+std::atomic<std::uint32_t> g_native_strayed{0};
+std::array<std::atomic<int>, 32> g_native_stray_times{};
+std::array<std::atomic<std::uint32_t>, 32> g_input_heard{};
+
+int NativeStrayed(std::uint8_t number) {
+    if (number < 1 || number >= g_native_stray_times.size()) return 0;
+    g_native_strayed.fetch_or(1u << number, std::memory_order_relaxed);
+    return g_native_stray_times[number].fetch_add(1, std::memory_order_relaxed) + 1;
+}
+
+bool NativeStraying(std::uint8_t number) {
+    return number >= 1 && number < 32 && (g_native_strayed.load(std::memory_order_relaxed) & (1u << number)) != 0;
+}
+
+void NativeInputHeard(std::uint8_t number) {
+    if (number < g_input_heard.size()) g_input_heard[number].fetch_add(1, std::memory_order_relaxed);
+}
+
+std::uint32_t NativeInputHeardCount(std::uint8_t number) {
+    return number < g_input_heard.size() ? g_input_heard[number].load(std::memory_order_relaxed) : 0;
+}
+
 void ForgetNative(std::uint8_t number) {
     if (number < 1 || number >= g_look_refused.size()) return;
     g_look_refused[number].store(0, std::memory_order_relaxed);
     g_look_waited[number].store(0, std::memory_order_relaxed);
+    g_native_strayed.fetch_and(~(1u << number), std::memory_order_relaxed);
+    g_native_stray_times[number].store(0, std::memory_order_relaxed);
+    g_input_heard[number].store(0, std::memory_order_relaxed);
 }
 
 void NativeLookSceneLoaded() {
     for (auto& waited : g_look_waited) waited.store(0, std::memory_order_relaxed);
+    // fix-native-player-far-fallback-0144: a stray's player tried again with their real Player (the kPlainRefusedAgain
+    // way: a new scene, a new start), unless it strayed kNativeStrayTries times this session.
+    for (std::uint8_t n = 1; n < 32; ++n) {
+        if (g_native_stray_times[n].load(std::memory_order_relaxed) < kNativeStrayTries) {
+            g_native_strayed.fetch_and(~(1u << n), std::memory_order_relaxed);
+        }
+    }
 }
 
 bool NativeLookRefused(std::uint8_t number, std::uint64_t look_key) {
@@ -9509,6 +9594,10 @@ std::vector<Remote> CollectShown(coop::presence::Presence& p, std::uint64_t serv
         r.rotation = pose->rotation;
         r.fade = pose->fade;
         if (const auto* player = p.player(n)) {
+            if (!player->samples().empty()) {  // fix-native-player-far-fallback-0144 (CoopNativeKeep::PutCounts)
+                const std::uint64_t newest = player->samples().back().time.server_time_us;
+                r.sample_age_ms = server_now_us > newest ? (server_now_us - newest) / 1000 : 0;
+            }
             r.scene = player->scene();
             r.status = player->flags();
             r.adult = player->age() == coop::protocol::Age::adult;
