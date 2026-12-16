@@ -359,6 +359,16 @@ std::vector<Tab::Line> Tab::Lines() const {
                self ? why : "You stop hearing them. Only in your game: nobody is told." + muted, self);
         toggle("Mute their chat", (p->own_mutes & kChat) != 0, Act::kOwnChat,
                self ? why : "Their chat lines stop showing in your game. Nobody is told." + muted, self);
+        if (lobby_.public_game) {   // fix-public-automod-0144: the server's /votekick (public games only)
+            Line vote;
+            vote.row.name = "Vote to kick";
+            vote.row.fixed = self;
+            vote.act = Act::kVoteKick;
+            vote.help = self ? why
+                             : "Starts a vote to kick them, or adds yours: they leave when most other players agree "
+                               "within 60 seconds. As /votekick in the chat.";
+            out.push_back(std::move(vote));
+        }
         if (lobby_.hosting) {   // (host-only rows are absent for a guest, never dim)
             toggle("Mute voice for all", (p->host_mutes & kVoice) != 0, Act::kHostVoice,
                    self ? why : "The server stops passing their voice on to anyone.", self);
@@ -696,6 +706,15 @@ void Tab::Decide(const Line& line) {
             Open(Page::kQuestion, who);
             asked_ = line.act;
             Clamp();   // (the cursor on No, stay: the first selectable row)
+        }
+        return;
+    case Act::kVoteKick:
+        if (const Player* p = Shown(); p != nullptr && !p->self) {
+            Request r;
+            r.kind = Request::Kind::kSay;   // (the chat's /votekick: the server counts it and tells everyone)
+            r.name = "/votekick " + std::to_string(p->number);
+            request_ = std::move(r);
+            note_ = "Voted to kick " + p->name + ": the chat says how it goes.";
         }
         return;
     case Act::kNo: Back(); return;

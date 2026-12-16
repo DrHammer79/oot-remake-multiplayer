@@ -303,7 +303,9 @@ struct Pong {
 };
 
 struct Chat {
-  std::uint8_t player_number = kPlayerSelf;  // 0 from a client, 1 to 16 relayed
+  // 0 from a client, 1 to 16 relayed; 0 from the server: the server's own line (fix-public-automod-0144: votes and
+  // kicks; a game before 0.14.4 drops it)
+  std::uint8_t player_number = kPlayerSelf;
   std::string text;  // up to 200 characters
   bool operator==(const Chat&) const = default;
 };

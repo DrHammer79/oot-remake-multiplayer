@@ -145,6 +145,12 @@ struct SessionConfig {
   // kick holds that player's key, relay source and address out for kick_hold_us instead of letting it straight back.
   bool public_game = false;
   std::uint64_t kick_hold_us = 600'000'000;
+  // fix-public-automod-0144, public and dedicated games only (nobody may be there to kick): a player whose game sends
+  // auto_kick_refusals messages the server refuses as no honest game sends them (Session::note_refused: a spawn the
+  // spawn guard refuses, a host-only message from a guest) within auto_kick_window_us, or that changes its MOD_LIST
+  // mid-game, is kicked by the server (held out as any public kick). 0: off.
+  std::uint32_t auto_kick_refusals = 20;
+  std::uint64_t auto_kick_window_us = 60'000'000;
   // Bans the host made in earlier sessions, kept by their player key (lobby
   // ids "k:<hex>", the host's ban file): in force from the start and kept when
   // the session empties. Names are never kept (one is easy to change, and
@@ -579,6 +585,10 @@ struct Stats {
   std::uint64_t lobby_shared_key = 0;  // a player key another player in has too (a copied kit): by name
   std::uint64_t lobby_mutes_kept = 0;  // ... from the same address: it kept that player's mutes (a restart)
   std::uint64_t kick_held = 0;       // HELLOs refused: kicked from this public game within kick_hold_us
+  std::uint64_t auto_kicks = 0;      // players the server kicked: refused-message floods, a mid-game MOD_LIST change
+  std::uint64_t votes_started = 0;   // /votekick: votes started
+  std::uint64_t votes_passed = 0;    // ... that kicked their target
+  std::uint64_t votes_refused = 0;   // /votekick not taken (a private game, no such player, the host, too soon ...)
   std::uint64_t keyless_refused = 0;  // HELLOs refused in a public game: no player key (no_player_key)
   // Host approval (SessionConfig::approve_joins).
   std::uint64_t joins_held = 0;        // joiners held and the host asked (JOIN_KNOCK)
@@ -943,6 +953,12 @@ class Session {
     // A relayed guest's source tag ("s:" + hex, Session::source_of; empty: none): its bans, kick hold and
     // wrong-password count go by it, as a direct guest's go by its address.
     std::string source;
+    // fix-public-automod-0144: refused messages in the window that began at refusals_since (note_refused), and why
+    // the server kicks it at the next tick (empty: it does not).
+    std::uint32_t refusals = 0;
+    std::uint64_t refusals_since = 0;
+    std::string auto_kick_why;
+    std::uint64_t vote_started_us = 0;  // when this game last started a /votekick (kVoteStartEveryUs)
     // While awaiting_proof or held: the HELLO to admit; the nonce it was sent.
     std::optional<protocol::Hello> pending_hello;
     // While held: its knock (JOIN_KNOCK) and since when it waits.
@@ -1349,6 +1365,21 @@ class Session {
   std::string lobby_id(const Connection& c) const;
   // Whether this player may use the host's powers over the session (SessionConfig::dedicated: nobody may).
   bool hosts_rules(ConnectionId id) const { return !config_.dedicated && host_ && *host_ == id; }
+  // fix-public-automod-0144: whether the server moderates by itself (auto-kick, /votekick): a public or dedicated game.
+  bool self_moderated() const { return config_.public_game || config_.dedicated; }
+  // A message refused that no honest game sends (what: "spawns", "host-only messages" ...): counted against the
+  // player; at auto_kick_refusals in auto_kick_window_us the next tick kicks its game.
+  void note_refused(Connection& c, const char* what, std::uint64_t now_us);
+  // The kicks note_refused and on_mods asked for, by the server; and the votes whose time ran out.
+  void run_auto_kicks(std::uint64_t now_us);
+  void run_votes(std::uint64_t now_us);
+  // A line from the server to every game in (CHAT with player 0: a game before 0.14.4 drops it), and the log.
+  void say_to_all(const std::string& text);
+  void say_to(ConnectionId id, const std::string& text);
+  // /votekick N (or a name), a CHAT line the server takes (fix-public-automod-0144); never relayed.
+  void on_vote_kick(ConnectionId id, Connection& c, const std::string& text, std::uint64_t now_us);
+  // The game a connection belongs to (its parent for a split-screen seat).
+  ConnectionId game_of(ConnectionId id) const;
   // A ban of a player known by name (no key, or a key another player had)
   // holds for that name whatever key comes with it.
   bool lobby_banned(const std::string& id, const std::string& nickname,
@@ -1649,6 +1680,15 @@ class Session {
   // holds: lobby id, "s:" source or "a:" address -> until when (kept when the session empties; they run out).
   std::set<std::string> banned_sources_;
   std::map<std::string, std::uint64_t> kick_holds_;
+  // fix-public-automod-0144: running /votekick votes, by the target's game; one each.
+  struct KickVote {
+    std::uint8_t number = 0;        // the target game's player number, as voted
+    std::set<ConnectionId> voters;  // the voters' games
+    std::uint64_t until = 0;
+  };
+  std::map<ConnectionId, KickVote> votes_;
+  static constexpr std::uint64_t kVoteWindowUs = 60'000'000;
+  static constexpr std::uint64_t kVoteStartEveryUs = 120'000'000;
   static constexpr std::size_t kMaxKickHolds = 1024;
   RelaySource relay_source_;
   // Host approval, by lobby_id of a player key (never a name: a name is easy
