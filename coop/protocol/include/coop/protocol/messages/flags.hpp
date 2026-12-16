@@ -80,6 +80,15 @@ struct FlagEntry {
   bool operator==(const FlagEntry&) const = default;
 };
 
+// The hash of a flag name for FlagEntry: Murmur3 x86 32-bit, seed 0, over the
+// name's bytes.
+std::uint32_t flag_hash(std::string_view name);
+
+// The rules for one flag entry: a known key kind with only its own fields
+// set, a known value kind and a value it allows (a bool 0 or 1, an f32
+// finite), and a key64 flag a bool.
+bool valid_flag(const FlagEntry& entry);
+
 // Bytes of one flag entry on the wire: u8 key kind, the key (named: u32
 // hash, u16 index; key64: u64 key, u32 table), u8 kind, u32 value.
 inline constexpr std::size_t kFlagEntrySize = 12;       // named
