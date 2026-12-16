@@ -69,7 +69,8 @@ namespace coop::protocol {
 // 27 (0.14.4, on top of 26): design-reset-fence-seq-0144 phase 1, FLAG_RESET's load number and FLAG_LOAD (136), the
 // guest's ack of a host save load on channel 1 (docs/protocol.md, "Saves"). A 26 game or server refuses type 136 and
 // would read the load number as flags, so mixed versions are refused at HELLO. Rides 27 too: Heroes vs Villains setup
-// (design-hv-setup-menu-0144 P1), HV_READY 586, HV_PREFLIGHT 587, HV_SETUP 589; and EVENT_RING 660 (build-sync-net-lanes-0144 P1).
+// (design-hv-setup-menu-0144 P1), HV_READY 586, HV_PREFLIGHT 587, HV_SETUP 589; and EVENT_RING 660 (build-sync-net-lanes-0144 P1);
+// and DROP_SPAWN flag bit 2 sourced + the source's object id (design-drop-owner-roll-0142 P1: a 26 reader refuses the bit).
 inline constexpr std::uint16_t kProtocolVersion = 27;
 // A public game (anyone joins without typing a password) lists itself on the relay's room list with this bit
 // on top of kProtocolVersion; the relay repeats the version as given. A listing without it is a private game
@@ -2144,6 +2145,9 @@ struct SignCut {
 namespace drop_spawn {
 inline constexpr std::uint8_t owned = 1u << 0;  // the sender owns what dropped it
 inline constexpr std::uint8_t again = 1u << 1;  // told again for a player who came later
+// design-drop-owner-roll-0142 phase 1 (protocol 27): the thing that left it follows (DropSpawn::source). The server
+// relays the first sourced common drop per source per scene only.
+inline constexpr std::uint8_t sourced = 1u << 2;
 }  // namespace drop_spawn
 
 struct DropSpawn {
@@ -2154,6 +2158,7 @@ struct DropSpawn {
   Vec3 position{};
   std::uint64_t time_us = 0;  // server time when its maker first saw it
   std::uint8_t flags = 0;     // drop_spawn bits
+  ObjectId source;            // with drop_spawn::sourced: the shared thing whose death rolled it (its roller's word)
   bool operator==(const DropSpawn&) const = default;
 };
 

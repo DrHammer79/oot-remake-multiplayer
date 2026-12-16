@@ -3628,7 +3628,7 @@ Error decode_body(Reader& r, SignCut& m) {
 }
 
 // DROP_SPAWN: u8 player, object id (made), scene, actor, position, u64 time,
-// u8 flags (bits 0 and 1, the others 0).
+// u8 flags (bits 0 to 2, the others 0); with bit 2 (sourced, protocol 27) the source's object id.
 Error encode_body(const DropSpawn& m, Writer& w) {
   if (!valid_player_or_self(m.player_number)) return Error::bad_value;
   COOP_TRY(check_object_id(m.id));
@@ -3636,7 +3636,8 @@ Error encode_body(const DropSpawn& m, Writer& w) {
   COOP_TRY(check_string(m.scene, kMaxSceneChars));
   COOP_TRY(check_string(m.actor, kMaxActorNameChars));
   if (m.scene.empty() || m.actor.empty() || !all_finite(m.position)) return Error::bad_value;
-  if ((m.flags & ~(drop_spawn::owned | drop_spawn::again)) != 0) return Error::bad_value;
+  if ((m.flags & ~(drop_spawn::owned | drop_spawn::again | drop_spawn::sourced)) != 0) return Error::bad_value;
+  if ((m.flags & drop_spawn::sourced) != 0) COOP_TRY(check_object_id(m.source));
   w.u8(m.player_number);
   write_object_id(m.id, w);
   w.str(m.scene);
@@ -3644,6 +3645,7 @@ Error encode_body(const DropSpawn& m, Writer& w) {
   for (float f : m.position) w.f32(f);
   w.u64(m.time_us);
   w.u8(m.flags);
+  if ((m.flags & drop_spawn::sourced) != 0) write_object_id(m.source, w);
   return Error::none;
 }
 
@@ -3659,7 +3661,8 @@ Error decode_body(Reader& r, DropSpawn& m) {
   COOP_TRY(read_floats(r, m.position));
   COOP_READ(r.u64(m.time_us));
   COOP_READ(r.u8(m.flags));
-  if ((m.flags & ~(drop_spawn::owned | drop_spawn::again)) != 0) return Error::bad_value;
+  if ((m.flags & ~(drop_spawn::owned | drop_spawn::again | drop_spawn::sourced)) != 0) return Error::bad_value;
+  if ((m.flags & drop_spawn::sourced) != 0) COOP_TRY(read_object_id(r, m.source));
   return Error::none;
 }
 

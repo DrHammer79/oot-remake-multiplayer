@@ -3825,6 +3825,31 @@ thread_local std::uint64_t t_life_pass = 0;
 // (LIFE_STOPS passed for this component: that step's death keeps no revive, LIFE_REVIVE)
 thread_local std::uint64_t t_life_dead = 0;
 
+// design-drop-owner-roll-0142 phase 1: the verdict for one common drop create (CoopDrops::VerdictOf). The maker is
+// read from the create's caller frame (CoopDrops::Makers::InFrame, a guess until the phase 0 'dropprobe' lines are
+// read). A stop sets t_create_stop; a pass by a shared maker notes our roll's source.
+void DropVerdict(const char* name, std::uint64_t arg, const float (&place)[3]) {
+    const auto found = CoopDrops::TheMakers().InFrame(
+        [](std::uint64_t at, void* out, std::size_t n) { return CoopRuntime::Read(at, out, n); }, arg);
+    const CoopDrops::Verdict v = CoopDrops::VerdictOf(found ? &found->row : nullptr);
+    static std::atomic<int> said{0};
+    if (found && said.fetch_add(1) < 40) {
+        LOG_INFO(Core,
+                 "coop: drops: owner-roll guess: {} created with shared thing {:#x} at arg{:+#x} in its caller's frame: "
+                 "{} ({}) (confirm: the 'coop: dropprobe: drop create' lines name the dying thing at that arg slot on "
+                 "both games; overturn: another slot or none; switch LICHII_COOP_DROPS_OWNER_ROLL=0)",
+                 name, found->address, found->offset, CoopDrops::VerdictName(v),
+                 CoopDrops::Stops(v) ? "stopped" : "rolled here");
+    }
+    if (CoopDrops::Stops(v)) {
+        t_create_stop = true;
+        return;
+    }
+    if (found) {
+        CoopDrops::TheMakers().NoteRoll({name, {place[0], place[1], place[2]}, found->row.id, CoopDrops::SteadyMs()});
+    }
+}
+
 // The world hooks (patch 0005): the game's C hands its world events here instead of into caves and guest rings.
 int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
     if (!g_on) {
@@ -4028,6 +4053,12 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                         (CoopEnemyShots::StopAtCreate(name, {place[0], place[1], place[2]}, shot ? shooter : 0) ||
                          // Native boss sync: a copy boss's own minion (the owner's comes as a copy).
                          CoopBossNative::TheTable().CopyMakes(CoopObjects::MinionMaker(name)));
+        // design-drop-owner-roll-0142 phase 1: a common drop (rupees, fairies) is rolled only by its thing's roller;
+        // a copy's own roll is stopped here, before the actor exists. Our roller's roll notes its source for DROP_SPAWN.
+        if (!t_create_stop && name[0] != 0 && !CoopActorEvents::Ours(t_own_call, t_copy_game) &&
+            CoopDrops::IsDrop(name) && !CoopDrops::IsSupply(name) && CoopDrops::OwnerRollOn()) {
+            DropVerdict(name, arg, place);
+        }
         // Twinrova hand-over: her bullets are made here once and woken later; their handles are kept
         // (coop_boss_shots.h). b: where the game keeps the request.
         if (!t_create_stop && CoopBossShots::IsBullet(name) && CoopBossShots::TheTable().On()) {

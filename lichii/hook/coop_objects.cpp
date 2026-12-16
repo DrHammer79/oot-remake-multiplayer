@@ -50,6 +50,7 @@
 
 #include "coop_objects.h"
 #include "coop_child_probe.h"
+#include "coop_drops.h"  // design-drop-owner-roll-0142 P1: the verdict table (CoopDrops::Makers)
 #include "coop_magic_record.h"
 #include "coop_dungeon.h"
 #include "coop_life_gauge.h"
@@ -3816,6 +3817,21 @@ public:
                 return true;
             });
             world_.Tick(*scene, self, server_now_us, seen, player_, world);
+            if (CoopDrops::OwnerRollOn()) {
+                // design-drop-owner-roll-0142 P1: the verdict inputs for the create wrap (CoopDrops::Makers), each walk.
+                std::map<u64, CoopDrops::MakerRow> rows;
+                for (const Sync::DropMaker& m : sync_.DropMakers()) {
+                    CoopDrops::MakerRow row;
+                    row.id = m.id;
+                    row.owned = m.owned;
+                    row.lifeless = m.lifeless;
+                    row.moved_by_us = world_.MovesHere(m.address);
+                    row.moved_by_other = world_.MovedByOther(m.address, server_now_us);
+                    row.died_by_word = m.died_by_word || world_.BreakWritten(m.address);
+                    rows.emplace(m.address, row);
+                }
+                CoopDrops::TheMakers().Publish(std::move(rows));
+            }
             for (const u64 placement : world.token_keys) {
                 CoopWorld::QueueTokenKeys(placement);
             }

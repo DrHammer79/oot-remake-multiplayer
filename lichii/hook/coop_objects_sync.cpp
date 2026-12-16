@@ -1576,6 +1576,7 @@ void Sync::Reset() {
     fish_at_ = 0;
     decided_.clear();
     slot_bound_.clear();       // design-child-ids-0142 P1: the slot table goes with the scene
+    word_dead_.clear();        // design-drop-owner-roll-0142 P1
     slot_first_seen_.clear();
     held_.clear();
     late_damage_.clear();
@@ -1787,6 +1788,19 @@ void Sync::Bind(const std::map<std::uint64_t, std::uint64_t>& live) {
             bound_[address] = key;
         }
     }
+}
+
+std::vector<Sync::DropMaker> Sync::DropMakers() const {
+    std::vector<DropMaker> out;
+    for (const auto& [address, o] : objects_) {
+        const std::uint8_t owner = OwnerOf(o.id);
+        if (owner == 0) {
+            continue;  // no owner known: no shared thing yet (verdict rule 1, the game's own roll passes)
+        }
+        out.push_back({address, o.id, owner == self_, !o.life && o.reacts && !IsBossOrPart(o.name),
+                       word_dead_.contains(address)});
+    }
+    return out;
 }
 
 std::vector<EnemyCopy> Sync::Creates() const {
@@ -3524,6 +3538,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         it = slot_bound_.erase(it);
     }
     std::erase_if(slot_first_seen_, [&now_seen](const auto& e) { return !now_seen.contains(e.first); });
+    std::erase_if(word_dead_, [&now_seen](const std::uint64_t a) { return !now_seen.contains(a); });
     for (auto it = decided_.begin(); it != decided_.end();) {
         // A copy removed by its maker and no longer on our list is done.
         const bool left = it->second.address == 0 || !now_seen.contains(it->second.address);
@@ -5139,6 +5154,13 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             }
         } else if (const auto* remove = std::get_if<proto::ObjectRemove>(&m)) {
             held_.erase(remove->id);
+            if (remove->reason == proto::RemoveReason::dead && remove->player_number != self) {
+                // design-drop-owner-roll-0142 P1 (verdict rule 2): its roller's word said it dead; our copy's own death
+                // after this rolls nothing (the previous owner's word after a hand-over too).
+                if (const Object* dead = find(remove->id); dead != nullptr) {
+                    word_dead_.insert(dead->address);
+                }
+            }
             if (rogue_ids_.contains(remove->id)) {
                 rogue_ended_.insert(remove->id);  // (field arena F2: RogueCounts)
             }

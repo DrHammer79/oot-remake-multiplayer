@@ -1221,6 +1221,20 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     on_world(id, c, channel, message, now_us);
     return;
   }
+  // design-drop-owner-roll-0142 P1: a source's sourced drops come from one game, the first that sent one for it in
+  // the scene (its roller). Another game's for the same source (two kills inside one round trip) are withheld; that
+  // game deletes its own when the roller's arrives.
+  if (const auto* drop = std::get_if<DropSpawn>(&message);
+      drop != nullptr && (drop->flags & drop_spawn::sourced) != 0) {
+    auto& sources = drop_sources_[drop->scene];
+    if (sources.size() >= kMaxDropSources && !sources.contains(drop->source)) sources.clear();
+    const auto [first, added] = sources.try_emplace(drop->source, c.number);
+    if (!added && first->second != c.number) {
+      ++stats_.drop_source_withheld;
+      withhold(c, MessageType::drop_spawn);
+      return;
+    }
+  }
   if (std::holds_alternative<ObjectSpawn>(message) ||
       std::holds_alternative<ObjectSample>(message) ||
       std::holds_alternative<ObjectRemove>(message) ||
@@ -3052,6 +3066,7 @@ void Session::forget_empty_world(const std::string& scene) {
 
 void Session::forget_empty_grass(const std::string& scene) {
   if (!scene_kept(scene)) grass_.erase(scene);
+  if (!scene_kept(scene)) drop_sources_.erase(scene);  // design-drop-owner-roll-0142 P1: the drops end with the scene
 }
 
 void Session::forget_empty_dead(const std::string& scene) {
@@ -5298,6 +5313,7 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
     flags_.clear();
     objects_.clear();
     grass_.clear();
+    drop_sources_.clear();
     world_.clear();
     dead_.clear();
     drop_kept_.clear();
