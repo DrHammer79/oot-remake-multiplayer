@@ -44,6 +44,20 @@ class CrateList(unittest.TestCase):
             self.assertEqual(names, ["crash", "longshot-sites", "host-sys"])
             self.assertEqual(missing, ["game/crates/gone"])
 
+    def test_skips_are_exact_names_with_reasons(self):
+        cmd = t.cargo_cmd("cargo", "modtool", "x86_64-unknown-linux-gnu", 4)
+        self.assertEqual(cmd[:9], ["cargo", "test", "--locked", "--offline", "-p", "modtool", "--target",
+                                   "x86_64-unknown-linux-gnu", "--jobs"])
+        tail = cmd[cmd.index("--"):]
+        self.assertEqual(tail[:2], ["--", "--exact"])
+        self.assertEqual(tail[2::2], ["--skip"] * len(t.SKIP["modtool"]))
+        self.assertEqual(tail[3::2], [n for n, _ in t.SKIP["modtool"]])
+        self.assertNotIn("--", t.cargo_cmd("cargo", "crash", "x"), "a crate with no skips: no test arguments")
+        for crate, tests in t.SKIP.items():
+            for name, why in tests:
+                self.assertIn("::tests::", name, crate)
+                self.assertGreater(len(why), 40, "%s: %s has its reason" % (crate, name))
+
     def test_no_crash_crate(self):
         with tempfile.TemporaryDirectory() as d:
             names, missing = t.crates(d, d)

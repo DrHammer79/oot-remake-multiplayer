@@ -233,7 +233,7 @@ index 4db7b0008..c697bdc63 100644
  }
  
  /// The settings the environment's switches set (a system mod's setting's `"switch"`, `gpu/vk/switches.def`'s
-@@ -173,6 +289,152 @@ mod tests {
+@@ -173,6 +289,151 @@ mod tests {
          assert_eq!(set.len(), 3);
      }
  
@@ -241,13 +241,13 @@ index 4db7b0008..c697bdc63 100644
 +    fn a_kept_entry_holds_until_the_player_changes_its_setting() {
 +        let schema = crate::settings_file::Schema::native();
 +        let (keep, bad) = parse(
-+            "system/graphics:output_res=960x1080,system/graphics:fullscreen=0,system/fov:field_of_view=100,\
++            "system/graphics:output_res=960x1080,system/graphics:fullscreen=0,system/controls:mouse_camera=2,\
 +             system/graphics:frame_rate_cap=0,someone/script:x=1",
 +        );
 +        assert!(bad.is_empty(), "{bad:?}");
 +        // (the launcher's copy of the file's values: output_res and fullscreen saved, the others no line)
 +        let (base, _) = parse(
-+            "system/graphics:output_res=\"2560x1440\",system/graphics:fullscreen=true,system/fov:field_of_view=,\
++            "system/graphics:output_res=\"2560x1440\",system/graphics:fullscreen=true,system/controls:mouse_camera=,\
 +             system/graphics:frame_rate_cap=",
 +        );
 +        // (the first start, and a restart with nothing changed: every entry holds)
@@ -259,17 +259,17 @@ index 4db7b0008..c697bdc63 100644
 +        let (held, left) = kept(&keep, &base, &schema, file);
 +        assert_eq!(held, keep, "{left:?}");
 +        assert!(left.is_empty(), "{left:?}");
-+        // (the player chose another Output resolution and a Field of view in the game, saved, then Restart now: those
++        // (the player chose another Output resolution and a Mouse camera in the game, saved, then Restart now: those
 +        // two are theirs, the rest still the launcher's)
 +        let changed = |k: &str| match k {
 +            "output_res" => Some("1920x1080".to_owned()),
 +            "fullscreen" => Some("1".to_owned()),
-+            "field_of_view" => Some("110".to_owned()),
++            "mouse_camera" => Some("1".to_owned()),
 +            _ => None,
 +        };
 +        let (held, left) = kept(&keep, &base, &schema, changed);
 +        assert!(!held.contains_key(&("system/graphics".into(), "output_res".into())), "{held:?}");
-+        assert!(!held.contains_key(&("system/fov".into(), "field_of_view".into())), "{held:?}");
++        assert!(!held.contains_key(&("system/controls".into(), "mouse_camera".into())), "{held:?}");
 +        assert_eq!(held.get(&("system/graphics".into(), "fullscreen".into())).map(String::as_str), Some("0"));
 +        assert_eq!(held.get(&("system/graphics".into(), "frame_rate_cap".into())).map(String::as_str), Some("0"));
 +        let script = held.get(&("someone/script".into(), "x".into()));
@@ -360,7 +360,6 @@ index 4db7b0008..c697bdc63 100644
 +            ("fullscreen", "0", "fullscreen"),
 +            ("fullscreen_mode", "1", "fullscreen_mode"),
 +            ("fullscreen_monitor_id", "", "fullscreen_monitor"),
-+            ("field_of_view", "100", "field_of_view"),
 +            ("frame_rate_cap", "0", "frame_rate_cap"),
 +            ("mouse_camera", "2", "mouse_camera"),
 +        ];

@@ -17,6 +17,23 @@ import re
 import sys
 
 ALWAYS = ("crash",)
+# Upstream tests left out by name (cargo test's --skip), each with the reason it is no patch of ours: a test that fails
+# on the unpatched pin too, or one that fails by the runner's timing. fix-ci-longshot-crates-tests-0144; re-check each at
+# a new PIN-v4 (drop the entry once upstream fixed it).
+SKIP = {
+    "modtool": [
+        ("testing_game::tests::a_system_mod_inspects_the_mods_beside_it_and_its_controls_are_listed",
+         "stale upstream at the pin: Longshot 5d1c896db raised script::limits::MOD_FRAME_FAULT_NS from 8 to 50 ms and "
+         "left this test's budgetUsed at 0.25 (2 ms of 8; 0.04 of 50); no patch touches game/crates/script or "
+         "services/inspect.rs"),
+    ],
+    "build-driver": [
+        ("folder::tests::an_install_with_a_base_links_the_files_that_are_the_bases",
+         "upstream timing: the base's data/b is rewritten at the same size inside one mtime tick of its install, so its "
+         "stat still matches the note and it is linked, (2, 2) for (2, 1) (Build full 49819041015; passed in "
+         "49825125528); our patches touch only build-driver's bug_report.rs"),
+    ],
+}
 DIR_RE = re.compile(r"^(?:---|\+\+\+) [ab]/((?:builder|game)/crates/[^/\s]+)/")
 NAME_RE = re.compile(r"^name\s*=\s*\"([^\"]+)\"", re.M)
 
@@ -96,6 +113,14 @@ def cargo_env(lb, rt, cache, work):
     return os.path.join(bin_dir, "cargo"), triple, env
 
 
+def cargo_cmd(cargo, name, triple, jobs=0):
+    """The cargo test command of crate name: SKIP's tests of it left out by their exact names"""
+    cmd = [cargo, "test", "--locked", "--offline", "-p", name, "--target", triple] + (
+        ["--jobs", str(jobs)] if jobs else [])
+    skips = sum((["--skip", test] for test, _ in SKIP.get(name, [])), [])
+    return cmd + (["--", "--exact"] + skips if skips else [])
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("source", help="Longshot's source with our patches applied")
@@ -127,8 +152,9 @@ def main(argv=None):
     cargo, triple, env = cargo_env(lb, rt, cache, work)
     failed = []
     for name in names:
-        cmd = [cargo, "test", "--locked", "--offline", "-p", name, "--target", triple] + (
-            ["--jobs", str(a.jobs)] if a.jobs else [])
+        for test, why in SKIP.get(name, []):
+            print("longshot_crate_tests: %s: %s left out: %s" % (name, test, why))
+        cmd = cargo_cmd(cargo, name, triple, a.jobs)
         print("::group::cargo test -p %s" % name, flush=True)
         code = subprocess.run(cmd, cwd=source, env=env).returncode
         print("::endgroup::", flush=True)
