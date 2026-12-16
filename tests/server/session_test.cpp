@@ -12981,6 +12981,13 @@ TEST_CASE("a Link's sounds and effects and its Navi go to the others in its plac
   REQUIRE(messages_to<LinkSound>(h, 2).size() == 1);
   CHECK(messages_to<LinkSound>(h, 2).front().piece == kLinkEffectNavi);
   CHECK(messages_to<LinkSound>(h, 3).empty());
+  // P3: an owner's enemy sound (ENEMY_SOUND) goes to its place only, with its sender's number.
+  h.clear();
+  h.receive(1, EnemySound{0, ObjectId{ObjectKind::placed, 0, 77}, "Enemy_Keese_Fly"}, kChannelSession);
+  REQUIRE(messages_to<EnemySound>(h, 2).size() == 1);
+  CHECK(messages_to<EnemySound>(h, 2).front().player_number == 1);
+  CHECK(messages_to<EnemySound>(h, 2).front().id.value == 77);
+  CHECK(messages_to<EnemySound>(h, 3).empty());
   // A chat line or an emote is still everyone's.
   h.receive(1, Emote{0, 1}, kChannelSession);
   CHECK(messages_to<Emote>(h, 3).size() == 1);

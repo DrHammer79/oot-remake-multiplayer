@@ -1876,6 +1876,7 @@ void NaviRedDropped(NaviRed&) {
 #include "common/logging.h"
 #include "coop/host/session.hpp"
 #include "coop/net/client.hpp"
+#include "coop_enemy_sound.h"        // build-sync-net-lanes-0144 P3: our shared enemies' sounds sent here
 #include "coop_native_guard.h"       // design-fix-coop-sfx-dropout: the copies' refused event asks
 #include "coop_pause_world_mode.h"   // design-fix-coop-sfx-dropout: World runs in force (the kept count's n/a)
 
@@ -1908,9 +1909,32 @@ void Frame(coop::host::Session* session, std::uint64_t now_ms) {
     std::vector<std::string> names = TakeCaught();
     std::vector<EffectOut> effects = TakeCaughtEffects();
     std::vector<std::string> navi_voices = TakeCaughtNaviVoices();
-    if ((names.empty() && effects.empty() && navi_voices.empty()) || session == nullptr) {
+    // build-sync-net-lanes-0144 P3: our shared enemies' sounds (ENEMY_SOUND), their replays' notes, a count line.
+    std::vector<CoopEnemySound::Out> enemy = CoopEnemySound::TakeCaught();
+    for (const auto& line : CoopEnemySound::TakeNotes()) {
+        LOG_INFO(Core, "{}", line);
+    }
+    static std::uint64_t enemy_sent = 0;
+    static std::uint64_t enemy_line_ms = 0;
+    if (now_ms - std::min(now_ms, enemy_line_ms) >= 30000) {
+        enemy_line_ms = now_ms;
+        const CoopEnemySound::Counts n = CoopEnemySound::CountsNow();
+        static std::uint64_t said = 0;
+        if (n.caught + n.heard + enemy_sent != said) {
+            said = n.caught + n.heard + enemy_sent;
+            LOG_INFO(Core,
+                     "coop: enemy sounds: caught {}, sent {}, heard {}, played {}, already the copy's own {}, copy's own "
+                     "answered {}, no copy {}, not in its user {}, stale {}",
+                     n.caught, enemy_sent, n.heard, n.played, n.same, n.answered, n.no_copy, n.missing, n.stale);
+        }
+    }
+    if (session == nullptr) {
+        CoopEnemySound::Reset();  // co-op idle: nothing shared, nothing waits
+    }
+    if ((names.empty() && effects.empty() && navi_voices.empty() && enemy.empty()) || session == nullptr) {
         return;
     }
+    static CoopEnemySound::Limiter enemy_limiter;  // the frame's thread only
     static Limiter navi_limiter;  // the frame's thread only: her voice has its own (a call never takes the Link's)
     static std::uint64_t navi_sent = 0;
     static Limiter effect_limiter;  // the frame's thread only; an end always goes (one per start)
@@ -1954,6 +1978,15 @@ void Frame(coop::host::Session* session, std::uint64_t now_ms) {
                 LOG_INFO(Core, "coop: navi voice '{}' sent ({} sent)", name, navi_sent);
             }
             c.send(coop::protocol::LinkSound{coop::protocol::kPlayerSelf, std::move(name), kNaviPiece});
+        }
+        for (auto& e : enemy) {
+            if (!enemy_limiter.Allow(e, now_ms)) {
+                continue;
+            }
+            if (++enemy_sent <= 10 || enemy_sent % 500 == 0) {
+                LOG_INFO(Core, "coop: enemy sound '{}' sent ({} sent)", e.name, enemy_sent);
+            }
+            c.send(coop::protocol::EnemySound{coop::protocol::kPlayerSelf, e.id, std::move(e.name)});
         }
     });
 }

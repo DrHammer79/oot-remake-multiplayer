@@ -2774,6 +2774,24 @@ Error decode_body(Reader& r, LinkSound& m) {
   return check_link_sound(m);
 }
 
+Error encode_body(const EnemySound& m, Writer& w) {
+  COOP_TRY(check_object_id(m.id));
+  if (!valid_player_or_self(m.player_number) || !valid_link_sound_name(m.name)) return Error::bad_value;
+  w.u8(m.player_number);
+  write_object_id(m.id, w);
+  w.str(m.name);
+  return Error::none;
+}
+
+Error decode_body(Reader& r, EnemySound& m) {
+  m = EnemySound{};
+  COOP_READ(r.u8(m.player_number));
+  COOP_TRY(read_object_id(r, m.id));
+  COOP_TRY(r.str(m.name, kMaxLinkSoundChars));
+  if (!valid_player_or_self(m.player_number) || !valid_link_sound_name(m.name)) return Error::bad_value;
+  return Error::none;
+}
+
 Error check_link_effect(const LinkEffect& m) {
   if (!valid_player_or_self(m.player_number) || (m.flags & ~kLinkEffectFlags) != 0 ||
       !valid_link_sound_name(m.name) || m.piece > kLinkEffectNavi) {
@@ -5081,6 +5099,7 @@ MessageType type_of(const Message& message) {
       MessageType::pickup_share, MessageType::flag_load,
       MessageType::hv_ready, MessageType::hv_preflight, MessageType::hv_setup,
       MessageType::grab_state, MessageType::event_ring,
+      MessageType::enemy_sound,
   };
   static_assert(std::size(kTypes) == std::variant_size_v<Message>);
   return kTypes[message.index()];
@@ -5172,6 +5191,7 @@ std::string type_name(std::uint16_t type) {
     case MessageType::player_look: return "PLAYER_LOOK";
     case MessageType::link_sound: return "LINK_SOUND";
     case MessageType::link_effect: return "LINK_EFFECT";
+    case MessageType::enemy_sound: return "ENEMY_SOUND";
     case MessageType::boss_scene: return "BOSS_SCENE";
     case MessageType::boss_heart: return "BOSS_HEART";
     case MessageType::boss_alive: return "BOSS_ALIVE";
@@ -5222,6 +5242,7 @@ std::optional<RingLane> ring_lane_of(MessageType type) {
   switch (type) {
     case MessageType::link_sound:
     case MessageType::link_effect:
+    case MessageType::enemy_sound:
     case MessageType::emote:
       return RingLane::sounds;
     case MessageType::world_break:
@@ -5358,6 +5379,7 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::player_look:
     case MessageType::link_sound:
     case MessageType::link_effect:
+    case MessageType::enemy_sound:
     case MessageType::emote:
     case MessageType::player_form:
     case MessageType::kill_credit:
@@ -5547,6 +5569,7 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::player_look:
     case MessageType::link_sound:
     case MessageType::link_effect:
+    case MessageType::enemy_sound:
     case MessageType::boss_scene:
     case MessageType::boss_heart:
     case MessageType::boss_alive:
@@ -5609,7 +5632,7 @@ auto* player_field(M& message) {
                       std::is_same_v<T, VoiceFrame> ||
                       std::is_same_v<T, ModList> || std::is_same_v<T, ModSettings> ||
                       std::is_same_v<T, ModData> ||
-                      std::is_same_v<T, LinkSound> || std::is_same_v<T, LinkEffect> ||
+                      std::is_same_v<T, LinkSound> || std::is_same_v<T, LinkEffect> || std::is_same_v<T, EnemySound> ||
                       std::is_same_v<T, BossScene> || std::is_same_v<T, BossHeart> ||
                       std::is_same_v<T, BossAlive> || std::is_same_v<T, Emote> || std::is_same_v<T, PlayerLook> || std::is_same_v<T, LiftAsk> ||
                       std::is_same_v<T, LiftAnswer> || std::is_same_v<T, LiftPlace> ||
@@ -5736,6 +5759,7 @@ Error decode(std::span<const std::uint8_t> bytes, Message& out) {
     case MessageType::flag_digest_ask: return decode_as<FlagDigestAsk>(body, out);
     case MessageType::link_sound: return decode_as<LinkSound>(body, out);
     case MessageType::link_effect: return decode_as<LinkEffect>(body, out);
+    case MessageType::enemy_sound: return decode_as<EnemySound>(body, out);
     case MessageType::player_look: return decode_as<PlayerLook>(body, out);
     case MessageType::save_ask: return decode_as<SaveAsk>(body, out);
     case MessageType::save_part: return decode_as<SavePart>(body, out);

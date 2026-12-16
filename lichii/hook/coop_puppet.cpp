@@ -12,6 +12,7 @@
 #include "coop_ocarina_sound.h"  // design-ocarina-songs-heard: OwnOcarinaUser (the receiver's one-user line)
 #include "coop_move_probe.h"    // row 11 animations: the character controller chain (NativeGravity)
 #include "coop_look_share.h"
+#include "coop_enemy_sound.h"  // build-sync-net-lanes-0144 P3
 #include "coop_form_copies_game.h"  // anim-sync P4: PoseTargets (their form copies take their form's pose)
 #include "coop_pose.h"
 #include "coop_lift_player.h"
@@ -9073,6 +9074,12 @@ void OnEvent(const coop::net::Event& event) {
         auto& queue = g_ocarina_sounds[n];
         if (queue.size() >= CoopPuppetSound::kLongQueueMax) queue.erase(queue.begin());
         queue.push_back(CoopPuppetSound::LongEvent{song->id, song->what, now_ms});
+    } else if (const auto* enemy = std::get_if<coop::protocol::EnemySound>(&event.message);
+               event.kind == EventKind::message && enemy != nullptr) {
+        // build-sync-net-lanes-0144 P3: an owner's enemy sound, started on our copy of it (coop_enemy_sound.h).
+        CoopEnemySound::Heard(*enemy, static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                          std::chrono::steady_clock::now().time_since_epoch())
+                                          .count()));
     } else if (const auto* sound = std::get_if<coop::protocol::LinkSound>(&event.message);
                event.kind == EventKind::message && sound != nullptr) {
         if (sound->player_number == 0 || sound->player_number >= g_sounds.size()) {
