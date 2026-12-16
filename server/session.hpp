@@ -822,7 +822,8 @@ class Session {
 
   // The host's Steam helper's map (design-steam-relay-0144 phase 5): the 127.0.0.1 port it gave a Steam player
   // toward this server, and that player's Steam member id; member 0 forgets the port. A connection from 127.0.0.1
-  // and such a port is a Steam guest (SessionConfig::steam_links). Never logged.
+  // and such a port is a Steam guest (SessionConfig::steam_links). Port 0: the helper is gone, every port is
+  // forgotten (its freed ports may come back as a relay-room guest's). Never logged.
   void set_steam_member(std::uint16_t port, std::uint64_t member);
 
   // One packet from a connection on a channel.

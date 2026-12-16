@@ -616,6 +616,7 @@ void Menu::RunHost(HostJob job, const std::atomic<bool>& stop) {
                     std::uint64_t member = 0;
                     if (CoopSteamLink::ParsePeerLine(line, peer_port, member)) host.set_steam_member(peer_port, member);
                     if (!SteamHostLine(line)) {
+                        host.set_steam_member(0, 0);   // (its ports are nobody's now; Steam guest links end)
                         steam.reset();
                         break;
                     }
