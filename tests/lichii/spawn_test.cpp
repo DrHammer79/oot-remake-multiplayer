@@ -177,6 +177,71 @@ TEST_CASE("spawn: a bomb gone within a second did not explode") {
     CHECK(removes[0].reason == proto::RemoveReason::gone);
 }
 
+TEST_CASE("spawn: Trial of Courage P1b: the Runner's bomb is sent as an effect and removed as exploded however young") {
+    CoopSpawn::Sync sync;
+    std::vector<proto::Message> send;
+    std::vector<Copy> copies;
+    const std::map<std::uint64_t, std::uint64_t> none;
+    std::uint64_t now = 1'000'000;
+    sync.Tick(kScene, 1, now, {}, none, send, copies);
+    // The director's live list: our Runner's bomb (kRogueKeyBit) beside another copy.
+    const std::map<std::uint64_t, std::uint64_t> live{{CoopSpawn::Director::kRogueKeyBit | 1, 0x6000}, {7, 0x7000}};
+    const auto runner = CoopSpawn::Director::RogueAddresses(live);
+    CHECK(runner == std::set<std::uint64_t>{0x6000});
+    sync.SetRunnerMade(runner);
+    sync.Tick(kScene, 1, now, {Made(0x6000, 3.0f), Made(0x6100, 5.0f)}, none, send, copies);
+    const auto spawns = Of<proto::ObjectSpawn>(send);
+    REQUIRE(spawns.size() == 2);
+    const auto& effect = spawns[0].state.position->at(0) == 3.0f ? spawns[0] : spawns[1];
+    const auto& thrown = spawns[0].state.position->at(0) == 3.0f ? spawns[1] : spawns[0];
+    CHECK((effect.flags & proto::object_spawn::effect) != 0);
+    CHECK((thrown.flags & proto::object_spawn::effect) == 0);
+    const auto back = Wire(effect, 1);  // the bit goes over the wire
+    REQUIRE(std::holds_alternative<proto::ObjectSpawn>(back));
+    CHECK((std::get<proto::ObjectSpawn>(back).flags & proto::object_spawn::effect) != 0);
+    send.clear();
+    // Both gone within 66 ms: the thrown one did not explode (kExplodeMinUs), the Runner's did.
+    sync.Tick(kScene, 1, now + 33 * kMs, {}, none, send, copies);
+    sync.Tick(kScene, 1, now + 66 * kMs, {}, none, send, copies);
+    const auto removes = Of<proto::ObjectRemove>(send);
+    REQUIRE(removes.size() == 2);
+    for (const auto& r : removes) {
+        CHECK(r.reason == (r.id == effect.id ? proto::RemoveReason::exploded : proto::RemoveReason::gone));
+    }
+}
+
+TEST_CASE("spawn: Trial of Courage P1b: a copy of another player's effect actor is listed for the Life step (N4)") {
+    CoopSpawn::Sync sync;
+    std::vector<proto::Message> send;
+    std::vector<Copy> copies;
+    std::map<std::uint64_t, std::uint64_t> live;
+    std::uint64_t now = 5'000'000;
+    sync.Tick(kScene, 2, now, {}, live, send, copies);
+    for (const bool effect : {true, false}) {
+        proto::ObjectSpawn spawn;
+        spawn.id = {proto::ObjectKind::made, 1, effect ? 77u : 78u};
+        spawn.actor = "Item_Bomb";
+        spawn.flags = proto::object_spawn::projectile | (effect ? proto::object_spawn::effect : 0);
+        spawn.state.time = {4'990'000, 0};
+        spawn.state.position = proto::Vec3{effect ? 10.0f : 20.0f, 1.0f, 2.0f};
+        spawn.state.velocity = proto::Vec3{0.0f, 0.0f, 0.0f};
+        sync.Receive(Wire(spawn, 1));
+    }
+    now += 33 * kMs;
+    sync.Tick(kScene, 2, now, {}, live, send, copies);
+    REQUIRE(copies.size() == 2);
+    CHECK(copies[0].actor == "Item_Bomb");  // the game's own bomb (its blast here is in Blasts: no damage event)
+    CHECK(sync.EffectCopyAddresses().empty());  // (not made yet)
+    for (const auto& c : copies) {
+        live[c.key] = c.position[0] == doctest::Approx(10.0f) ? 0x9000 : 0x9100;
+    }
+    copies.clear();
+    now += 33 * kMs;
+    sync.Tick(kScene, 2, now, {Made(0x9000, 10.0f), Made(0x9100, 20.0f)}, live, send, copies);
+    CHECK(Of<proto::ObjectSpawn>(send).empty());  // copies are never sent back
+    CHECK(sync.EffectCopyAddresses() == std::set<std::uint64_t>{0x9000});
+}
+
 TEST_CASE("spawn: a seed is removed as gone, and other actors are not shared") {
     CHECK(CoopSpawn::IsShared("Shootable_DekuSeed"));
     CHECK_FALSE(CoopSpawn::IsShared("Enemy_Stalchild"));

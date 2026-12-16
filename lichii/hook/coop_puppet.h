@@ -28,7 +28,7 @@
 #include <vector>
 
 #include "coop/host/as_vars.hpp"
-#include "coop/protocol/messages.hpp"
+#include "coop/protocol/messages/player.hpp"
 #include "coop_as_vars.h"
 #include "coop_char_colours.h"  // row 353: GearPiece (a parked real Player's hidden gear)
 #include "coop_create_gate.h"  // fix-create-oom-crash-0144: the scene's create gate
@@ -428,7 +428,7 @@ void SetFairyOf(FairyOf of);
 // A puppet's memory block, from the game's malloc, kept for the whole run.
 
 namespace block {
-inline constexpr std::uint64_t kSize = 0xbe0;  // (0xb88 to 0xbe0: CoopPuppetSound::block::kLong*, design-ocarina-songs-heard; 0xab0 to 0xb88: kWalkRequest; 0xaa0 to 0xab0: kThrowFlyDir; 0xa90 to 0xaa0: kNativeStill) to 0x778: coop_puppet_flame.h's key and handle; then kDress; 0x880 to 0x980: coop_link_sound.h's effect cells (row 310: the Link's, then its held pieces'); then kNativeLook; 0x990 to 0xa10: her Navi's effect cells (row 316); 0xa10 to 0xa60: her Navi's red (CoopLinkSound::block::kNaviRed*); 0xa60 to 0xa80: the third-game hold's link and name (kThirdLink, kThirdName)
+inline constexpr std::uint64_t kSize = 0xc60;  // (0xbe0 to 0xc60: CoopLinkSound::block::kNaviVoice*, build-sync-net-lanes-0144; 0xb88 to 0xbe0: CoopPuppetSound::block::kLong*, design-ocarina-songs-heard; 0xab0 to 0xb88: kWalkRequest; 0xaa0 to 0xab0: kThrowFlyDir; 0xa90 to 0xaa0: kNativeStill) to 0x778: coop_puppet_flame.h's key and handle; then kDress; 0x880 to 0x980: coop_link_sound.h's effect cells (row 310: the Link's, then its held pieces'); then kNativeLook; 0x990 to 0xa10: her Navi's effect cells (row 316); 0xa10 to 0xa60: her Navi's red (CoopLinkSound::block::kNaviRed*); 0xa60 to 0xa80: the third-game hold's link and name (kThirdLink, kThirdName)
 // Character Select's colours on the puppet (coop_char_colours.h: names and arguments of its calls).
 inline constexpr std::uint64_t kDress = 0x780;      // CoopCharColours::kCellBytes
 // Row 11 looks: a real Player's texture copier's argument (CoopNativeLook::kCellBytes).
@@ -865,6 +865,8 @@ struct Target {
     // PLAYER_EQUIP's lit bits (issue 248): bit i set when the piece in their
     // slot i burns. Unset: not known (an older build), as 0.
     std::optional<std::uint8_t> lit;
+    // design-carry-slot P3a: PLAYER_EQUIP's item, their own Link's current item number (-1 none). Unset: not known.
+    std::optional<std::int32_t> item;
     // The player's colour, 0xRRGGBB (coop_colors.h): the puppet is tinted
     // with it while live. Unset: no tint.
     std::optional<std::uint32_t> color;
@@ -1032,6 +1034,9 @@ public:
     // a GearIsUnsafe piece stays off the puppet (issue 232). Default: yes.
     // (Atomic: Hookshot's create hook may turn it off on another thread.)
     void SetNullReadsZero(bool on) { null_reads_zero_.store(on); }
+    // design-carry-slot P2: the game's selected-item step is wrapped (patch 0066, said by Hookshot's hello): a piece
+    // still taken off a real Player is unexpected, so Undressed wears it again once (not kRewearTries times).
+    void SetItemStepWrapped(bool on) { item_step_wrapped_.store(on); }
     // A piece Equip leaves off the puppet: nothing is made for it, and the
     // piece its slot may still hold is neither put away nor re-worn.
     bool LeftOff(const std::string& name) const;
@@ -1164,10 +1169,15 @@ public:
         bool made = false;
         bool names_only = false;
         bool off = false;
+        bool shown = false;  // phase 2: a stand-in is shown now (the "pack is ready" line is looked for only then)
     };
-    StandInNoticeState StandInNotice() const {
+    static constexpr std::uint64_t kStandInShownMs = 2000;  // shown this lately = shown now
+    // 'steady_ms': the steady clock now (SteadyMs, the same clock StandInFrame notes the shown frame by).
+    StandInNoticeState StandInNotice(std::uint64_t steady_ms) const {
         StandInNoticeState s;
         s.made = standin_made_.load(std::memory_order_relaxed);
+        const std::uint64_t shown_ms = standin_shown_ms_.load(std::memory_order_relaxed);
+        s.shown = shown_ms != 0 && steady_ms >= shown_ms && steady_ms - shown_ms <= kStandInShownMs;
         s.names_only = standin_names_only_.load(std::memory_order_relaxed);
         std::lock_guard lock(tunic_mutex_);
         s.off = standin_switch_ == CoopStandIn::Switch::off;
@@ -1230,6 +1240,21 @@ public:
         }
         return false;
     }
+    // Any thread (design-carry-slot P3): the item number of the player whose real Player `actor` is (PLAYER_EQUIP
+    // item, their own game's), as of the last calc frame; nullopt for any other actor (a puppet, a donor, our Link, a
+    // local co-op player's) or when not known (an older sender).
+    std::optional<std::int32_t> ItemOf(std::uint64_t actor) const {
+        if (actor == 0) return std::nullopt;
+        for (std::size_t i = 0; i < dressed_actor_.size(); ++i) {
+            if (dressed_actor_[i].load(std::memory_order_acquire) != actor) continue;
+            const std::int64_t item = dressed_item_[i].load(std::memory_order_acquire);
+            // (the entry took another actor meanwhile: NewFrame empties it first; not known this time)
+            if (item == kNoItem || dressed_actor_[i].load(std::memory_order_acquire) != actor) return std::nullopt;
+            return static_cast<std::int32_t>(item);
+        }
+        return std::nullopt;
+    }
+    static constexpr std::int64_t kNoItem = INT64_MIN;   // (dressed_item_: none known)
     static constexpr std::size_t kDressedMax = 32;   // published actors (slots with an actor; more are not skipped)
     // Any thread (row 499, the bridge's 'equip_slot_ours'): 1 when the game's one registered player's EquipmentUser
     // ([[main+0x4c7e0d0]]+0x470) names our own Link's, 0 when it names another or none, -1 not known (no Link/game).
@@ -1645,6 +1670,9 @@ private:
         // new one before this time
         std::array<std::uint8_t, kGearCount> undressed_tries{};
         std::array<std::uint64_t, kGearCount> undressed_ms{};
+        // design-carry-slot P2: the piece in this slot was seen made (holder actor != 0) since it was last worn;
+        // Undressed acts only on a made piece now gone. Cleared on a wear, a new actor, a park.
+        std::array<bool, kGearCount> undressed_made{};
         std::array<std::uint64_t, kGearCount> refused_since_ms{};  // first reading of a copy not made (CopyRefused)
         std::array<std::string, kGearCount> refused_for{};          // the worn copy that reading was for
         // gear-refused-0130: the piece worn again once for this actor because the game's own equip replaced it
@@ -1680,6 +1708,8 @@ private:
         // interactions-smooth P3: the last 'its game is known to refuse' reason said (LiftYield::KnownNo); none: not said.
         coop::protocol::LiftRefusal lift_known_no_said = coop::protocol::LiftRefusal::none;
         CoopLiftPlayer::HeldBy lift_held_said = CoopLiftPlayer::HeldBy::nothing;  // round 7: last logged
+        CoopLiftPlayer::held_probe::Watch held_probe;  // fix-carry-npc-horizontal-0144: the held body's tilt lines
+        bool as_vars_carried = false;  // fix-carry-npc-horizontal-0144-2: carried as last said (row 307 writes off)
         // carry-smooth-0121 (a): our Link threw this copy: left to the game's own throw until it lands and is handed
         // back to its samples (CoopLiftPlayer::ReleaseLeft), not put back into the hands by the late samples.
         CoopLiftPlayer::ReleaseLeft release_left;
@@ -1693,6 +1723,9 @@ private:
         bool third_gate_said = false;
         bool third_last_held = false;  // its Lifter held that player's donor when last read (CarrierHolds)
         bool third_busy_said = false;  // carry-hold-rc13: its 'waits to take' line said this carry
+        bool third_arming = false;     // fix-carry-npc-horizontal-0144-3: a character carrier's arms first (ThirdHoldCall)
+        int third_arming_frames = 0;   // director frames of this arming
+        bool third_arms_said = false;  // the arming's outcome said (once a carry)
         std::uint32_t native_live_frames = 0;  // carry-hold-rc13: frames live on its place since the last park
         std::uint32_t take_log_frames = 0;  // carry-held-grav: post-take lines still to say (TakeLog)
         std::uint32_t take_log_number = 0;  // carry-held-grav: the frame number of the next post-take line
@@ -1725,6 +1758,12 @@ private:
         CoopFormGrab::CopyRideGate grab_gate;
         std::uint64_t grab_host = 0;  // the actor the cell was bound to (0: none)
         bool grab_said = false;
+        // design-epona-native-seat-0144 P3 (a copy only, LICHII_COOP_HORSE_SEAT): this player's Link copy rides its
+        // horse copy (the game's own Epona, coop_ride.h) by the game's own ride call (HorseRideCall), the same steps
+        // on the same cell (kThirdLink).
+        CoopLiftPlayer::SeatRide horse_ride;
+        std::uint64_t horse_host = 0;  // the horse the cell was bound to (0: none)
+        bool horse_said = false;
         bool third_going = false;      // (a donor) to be deleted or parked while held: the carrier lets go first
         bool third_event_said = false;  // row 448: 'no let-go until our event ends' logged for this hold
         bool third_hold_event_said = false;  // row 448: 'no carrier call until it ends' logged (ThirdHoldCall)
@@ -1788,6 +1827,8 @@ private:
         CoopLinkSound::NayruTimer nayru_timer;  // fix-owner6-nayru-3: its real Player body's Nayru timer (HeardCall)
         CoopLinkSound::Player link_piece = CoopLinkSound::PieceEffectPlayer();  // its held pieces' (the sword trail)
         CoopLinkSound::Player link_navi = CoopLinkSound::NaviEffectPlayer();  // row 316: their Navi's, on their fairy
+        // build-sync-net-lanes-0144 P3: their Navi's voice (her call), on their fairy's sound user
+        CoopLinkSound::Player link_navi_voice = CoopLinkSound::NaviVoicePlayer();
         CoopLinkSound::NaviRed navi_red;  // row 316: their Navi's red (Status_Red), on their fairy
         CoopPuppetFlame::State flame;       // their lit Deku stick's flame on it (issue 248)
         CoopAsVars::Writer as_vars;         // row 307: the player's AS variables on a character's AS
@@ -1845,7 +1886,7 @@ private:
     void NativeUnhide(Slot& slot, Guest& guest);
     enum class Pending {
         none, malloc, create, take, drop, remove, play, frame, sync, equip, unequip, hold, gravity,
-        hold_check, move, sound, link_sound, link_effect, link_piece, link_navi, navi_red, stray, own_state, head_show, head_hair, flame, dress, as_var,
+        hold_check, move, sound, link_sound, link_effect, link_piece, link_navi, link_navi_voice, navi_red, stray, own_state, head_show, head_hair, flame, dress, as_var,
         late_take, late_drop, carrier_pose, throw_kind, nayru, our_nayru, long_sound
     };
     // design-ocarina-songs-heard: the player's long Ocarina sounds on their own slot (CoopPuppetSound::NextLong).
@@ -2008,6 +2049,8 @@ private:
     std::optional<Call> SeatRideCall(Slot& slot, Guest& guest, bool ending);
     // design-form-grab step 2b: this player's Link copy rides the seat of the form holding them (SetGrabRideHost).
     std::optional<Call> GrabRideCall(Slot& slot, Guest& guest, bool ending);
+    // design-epona-native-seat-0144 P3: this player's Link copy rides its horse copy (SetHorseRideHost).
+    std::optional<Call> HorseRideCall(Slot& slot, Guest& guest, bool ending);
     std::optional<Call> ObjectHoldCall(Slot& slot, Guest& guest, const Target* target, bool ending);  // row 414
     // lift-anim-0131 order 2 (CoopCarriedPose::Carriers): that carrier's real Player plays its player's sampled carry
     // (Lift*) on slot 0 while its Lifter holds the donor; its AI's own slot-0 plays are skipped meanwhile.
@@ -2076,6 +2119,7 @@ private:
     std::uint64_t own_throw_ms_ = 0;  // carry-smooth-0121: the steady ms our Link's main verb last said Throw; 0 never
     float tint_ = 0.0f;
     std::atomic<bool> null_reads_zero_{true};
+    std::atomic<bool> item_step_wrapped_{false};   // SetItemStepWrapped
     mutable std::mutex tunic_mutex_;
     std::set<std::string> tunic_failed_;           // guarded by tunic_mutex_
     // fix-carry-refused-custom-models-0144: the characters' real Players NativeFails put on tunic_failed_, with their
@@ -2184,6 +2228,7 @@ private:
     std::string standin_missing_why_;
     std::atomic<bool> standin_made_{false};        // StandInNotice
     std::atomic<bool> standin_names_only_{false};
+    std::atomic<std::uint64_t> standin_shown_ms_{0};  // SteadyMs() of the last frame a stand-in was shown (phase 2)
     std::array<CoopStandIn::Meter, 32> standin_meter_{};
     std::array<std::uint8_t, 32> body_said_ = [] {
         std::array<std::uint8_t, 32> a{};
@@ -2209,6 +2254,7 @@ private:
         live_pvp_parked_all_{};  // LivePvpParkedActors() (row 433)
     std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1> live_seen_actor_{};  // LiveSeenActor()
     std::array<std::atomic<std::uint64_t>, kDressedMax> dressed_actor_{};  // DressedByUs()
+    std::array<std::atomic<std::int64_t>, kDressedMax> dressed_item_{};    // ItemOf(): beside dressed_actor_
     std::uint64_t equip_coop_link_ = 0;   // row 499: our Link while another player's actor was dressed in its life
     EquipGuard equip_guard_;              // row 499 / review C1: no write back of a Link being torn down
     std::uint64_t equip_written_link_ = 0;   // design 3a G3: the Link, eu and pair of our last write (0: none)
@@ -2279,6 +2325,7 @@ struct Remote {
     Gear gear;  // as Target::gear
     std::optional<std::uint8_t> drawn;               // as Target::drawn
     std::optional<std::uint8_t> lit;                 // as Target::lit
+    std::optional<std::int32_t> item;                // as Target::item
     // PLAYER_EQUIP's colour; unset: the player chose none, and Plan gives the
     // player's slot colour (coop::protocol::slot_color).
     std::optional<std::uint32_t> color;
@@ -2736,6 +2783,15 @@ void SetGrabCopyRide(bool on);
 // Link copy rides now, 0 none (no hold, the switch off, no session). Any thread.
 void SetGrabRideHost(std::uint8_t victim, std::uint64_t host);
 std::uint64_t GrabRideHost(std::uint8_t victim);
+// design-epona-native-seat-0144 P3 (coop_ride.h, LICHII_COOP_HORSE_SEAT): player `player`'s horse copy while they ride
+// it (0: on foot, no copy, or the switch off), set by the ride module each frame; their Link copy is seated on it by
+// the game's own ride (Director::HorseRideCall). HorseSeated: bit n while player n's copy's cell is bound to their
+// horse (mounting, riding or getting off): the ride module keeps that horse copy until it is let go. Any thread.
+void SetHorseRideHost(std::uint8_t player, std::uint64_t horse);
+// The ride call (main+0x2e9d5c0): (rider, cell, mode 1 ride / 3 off, seat 0, x4 = [main+0x4c7e618]).
+Call HorseRideArgs(std::uint64_t main_base, std::uint64_t rider, std::uint64_t cell, bool off, std::uint64_t arg);
+std::uint64_t HorseRideHost(std::uint8_t player);
+std::uint32_t HorseSeated();
 // Step 2b: a Link copy's cell is bound to ACTOR's seat now (bind .. unbind): that actor's delete waits (A3m 1c's
 // held delete, coop_form_copies_game.cpp), never a host deleted under a riding copy. Any thread.
 bool GrabCopyRidesHost(std::uint64_t actor);
@@ -2861,6 +2917,9 @@ std::vector<Director::LookView> NativeLooks();
 void NativeDressed(std::uint8_t number, std::uint64_t actor);
 // The calc thread: TheDirector's SetNativeUndressed (nothing while the puppets are off).
 void NativeUndressed(std::uint8_t number, std::uint32_t handles);
+// design-carry-slot P2: Hookshot's hello says whether the game's selected-item step is wrapped (patch 0066);
+// nothing when puppets are not configured (Director::SetItemStepWrapped).
+void ItemStepWrapped(bool on);
 // Any thread: TheDirector's LiveMask(), 0 while the puppets are off.
 std::uint32_t LivePuppets();
 // Any thread (row 469): TheDirector's NoCopyMask(), 0 while the puppets are off.

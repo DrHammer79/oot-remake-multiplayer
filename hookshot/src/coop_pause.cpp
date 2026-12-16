@@ -19,7 +19,9 @@
 #include <vector>
 
 #include "common/logging.h"
-#include "coop/protocol/messages.hpp"
+#include "coop/protocol/messages/session.hpp"
+#include "coop/protocol/messages/player.hpp"
+#include "coop/protocol/messages/modes.hpp"
 #include "coop_auto_rejoin.h"
 #include "coop_char_colours.h"
 #include "coop_colors.h"
@@ -657,7 +659,8 @@ std::string ShareCode(const HosCoopStatus& st, bool copied) {
                                         std::string_view(st.invite, strnlen(st.invite, sizeof st.invite)),
                                         copied ? std::string_view(st.password, strnlen(st.password, sizeof st.password))
                                                : std::string_view(),
-                                        copied);
+                                        copied,
+                                        std::string_view(st.steam_code, strnlen(st.steam_code, sizeof st.steam_code)));
 }
 
 // What follows from co-op's state, whether the tab is shown or not: the code to give friends on the clipboard once
@@ -677,10 +680,13 @@ void Follow(const HosCoopStatus& st) {
     // invite code is only taken alone when the relay has not answered in kRelayWaitMs or said why not)
     static std::uint64_t waited_session = 0, wait_from = 0;
     if (waited_session != session) waited_session = session, wait_from = NowMs();
-    const bool relay_in = st.relay_room[0] != 0 || st.relay_code[0] != 0;
+    // (the Steam code comes first when the Steam link has one: while it is still asking Steam, the copy waits for it
+    // as for the relay, at most kRelayWaitMs; design-steam-relay-0144)
+    const bool relay_in = st.relay_room[0] != 0 || st.relay_code[0] != 0 || st.steam_code[0] != 0;
     const bool relay_out = st.problem == HOS_COOP_PROBLEM_RELAY_FAILED || NowMs() - wait_from > kRelayWaitMs;
+    const bool steam_asking = st.steam_state == HOS_COOP_STEAM_STARTING && NowMs() - wait_from <= kRelayWaitMs;
     const std::string share = ShareCode(st, true);
-    if (host && !share.empty() && (relay_in || relay_out) && !g_copied && !g_copy_tried) {
+    if (host && !share.empty() && (relay_in || relay_out) && !steam_asking && !g_copied && !g_copy_tried) {
         // One copy at a time (it ends on a later Tick, and a busy clipboard's tries take ~0.5 s: queued each 250 ms
         // round they piled up and later wrote over what the player copied since). Linux: one try per code; Windows
         // tries again on the next round when it failed (a busy clipboard frees up).
@@ -1272,7 +1278,9 @@ void Save() {
     CoopHookshot::SetChatKey(g_menu.options().chat_key);   // the chat key too
     CoopHvMode::SetChoice(g_menu.options().hv);   // Heroes vs Villains: a host's change counts at once
     CoopHookshot::SetMapOptions(g_menu.options().map_players, g_menu.options().map_names);   // at once too
+    CoopHookshot::SetEnemyHearts(g_menu.options().enemy_hearts);   // (design-enemy-health-display P3: at once)
     g_auto_rejoin_on = g_menu.options().auto_rejoin;   // (the Auto-rejoin row: counts at once, as the files have it now)
+    CoopTeleport::SetComeBack(g_menu.options().come_back);   // design-join-load-place-0142 phase 3: at once too
     CoopDifficulty::SetDamageTaken(g_menu.options().damage_taken);
     g_reconnect_on = g_menu.options().reconnect;
     {   // Original game (coop_original.h): the mods list follows the switch now; the rest counts from the next start
@@ -1455,7 +1463,8 @@ void Copy(const std::string& text, const char* what, const std::string& shown = 
 // The words for ShareCode's line ("room name", "join code", "invite code").
 const char* ShareWords(const HosCoopStatus& st) {
     return CoopTitleMenu::HostShareWords(std::string_view(st.relay_room, strnlen(st.relay_room, sizeof st.relay_room)),
-                                         std::string_view(st.relay_code, strnlen(st.relay_code, sizeof st.relay_code)));
+                                         std::string_view(st.relay_code, strnlen(st.relay_code, sizeof st.relay_code)),
+                                         std::string_view(st.steam_code, strnlen(st.steam_code, sizeof st.steam_code)));
 }
 
 // The scan the Character by age rows were last filled from (g_mutex).

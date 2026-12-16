@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <optional>
 #include <sstream>
 #include <set>
@@ -38,6 +39,8 @@
 #include "hos_coop_minimap_move.h"
 #include "hos_coop_pane_text.h"
 #include "hos_coop_world.h"
+#include "hos_coop_item_read.h"   // (patch 0098)
+#include "coop_item_read.h"
 #include "hos_coop_actors.h"
 #include "hos_coop_nodes.h"
 #include "hos_coop_gauge_intake.h"
@@ -1851,10 +1854,122 @@ TEST_CASE("hookshot: the game's selected-item step (patch 0066, design-carry-slo
     CHECK(branch.find("x[0] + 0x110") != std::string::npos);
     CHECK(branch.find("TheDirector().DressedByUs(actor)") != std::string::npos);
     CHECK(branch.find("return 0;") < branch.find("return 1;"));  // (everything else runs the game's step)
+    // design-carry-slot P3b: the only writes are their item object's, by the game's own set item's stores (SetTheirs),
+    // and only for an actor whose item the Director knows.
     CHECK(branch.find("Write(") == std::string::npos);
+    CHECK(branch.find("CoopPuppet::TheDirector().ItemOf(actor)") < branch.find("SetTheirItem(x[0], *theirs);"));
+    CHECK(module.find("CoopItemRead::SetTheirs(") != std::string::npos);
     CHECK(branch.find("item step skipped") != std::string::npos);  // the once-per-actor line (Not proven 5)
     CHECK(module.find("id == HOS_COOP_WRAP_ITEM_STEP", to) == std::string::npos);  // (no second branch)
     CHECK(module.find("WrapIn(HOS_COOP_WRAP_ITEM_STEP)") != std::string::npos);  // the hello's log line
+}
+
+TEST_CASE("hookshot: the saved item read (patch 0098, design-carry-slot P3b) answers their item only inside their real Player's update") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0098-coop-item-read.patch");
+    CHECK(NewFile(patch, "host/hos_coop_item_read.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_item_read.h"));
+    // The row, with the function's first words (main+0x17b6e0 in reports/main.flat: ldr x9, [x0, #0x3bc0]; cbz x9;
+    // pacibsp; sub sp, sp, #0x50; stp x29, x30, [sp, #0x10]; str x23, [sp, #0x20]).
+    CHECK(patch.find("+    (ITEM_READ, 0x17b6e0, (0xf95de009, 0xb4001c69, 0xd503237f, 0xd10143ff, 0xa9017bfd, 0xf90013f7)),") !=
+          std::string::npos);
+    CHECK(patch.find("+ITEM_READ = 59   # HOS_COOP_WRAP_ITEM_READ") != std::string::npos);
+    CHECK(HOS_COOP_WRAP_ITEM_READ == 59);  // 56-58 claimed by patch 0095; in the hello's 64 bits
+    // Hookshot calls the module for it only while a copy context note is open (the "open" word).
+    CHECK(patch.find("+    if (id == HOS_COOP_WRAP_ITEM_READ && !hos_coop_item_read_open()) return 0;") != std::string::npos);
+    CHECK(patch.find("__atomic_load_n(&m->open, __ATOMIC_RELAXED)") != std::string::npos);
+    CHECK(patch.find("+    coop_item_read.install(lifter, img, build_id)") != std::string::npos);
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    const std::size_t from = module.find("if (id == HOS_COOP_WRAP_ITEM_READ && phase == 0) {");
+    REQUIRE(from != std::string::npos);
+    const std::size_t to = NextWrapBranch(module, from);
+    REQUIRE(to != std::string::npos);
+    const std::string branch = module.substr(from, to - from);
+    CHECK(branch.find("CoopCopyCtx::TheTable().Now(ctx)") != std::string::npos);
+    CHECK(branch.find("CoopItemRead::Answer(") != std::string::npos);
+    CHECK(branch.find("Write(") == std::string::npos);
+    CHECK(module.find("WrapIn(HOS_COOP_WRAP_ITEM_READ)") != std::string::npos);  // the hello's log line
+
+    // Answer: a note on their real Player with their item known -> w0 their item, 1.
+    const std::uint64_t theirs = 0x80001000, other = 0x80002000;
+    const auto item_of = [&](std::uint64_t a) -> std::optional<std::int32_t> {
+        if (a == theirs) return 0x2e;
+        return std::nullopt;   // (our Link, a seat, a puppet, unknown)
+    };
+    std::uint64_t x[2] = {0x1234, 7};
+    CHECK(CoopItemRead::Answer(theirs, item_of, x) == 1);
+    CHECK(x[0] == 0x2e);
+    x[0] = 0x1234;
+    CHECK(CoopItemRead::Answer(std::nullopt, item_of, x) == 0);   // no note on this context
+    CHECK(CoopItemRead::Answer(other, item_of, x) == 0);          // a seat's / a puppet's note, or no item known
+    CHECK(CoopItemRead::Answer(std::uint64_t{0}, item_of, x) == 0);
+    CHECK(x[0] == 0x1234);
+    const auto none = [](std::uint64_t) -> std::optional<std::int32_t> { return -1; };
+    CHECK(CoopItemRead::Answer(theirs, none, x) == 1);   // their "none" is theirs too
+    CHECK(x[0] == 0xffffffffu);
+}
+
+TEST_CASE("hookshot: their item object takes their item with the game's own set item stores (design-carry-slot P3b)") {
+    std::map<std::uint64_t, std::uint64_t> mem;   // (address -> value of the size written)
+    const auto read = [&](std::uint64_t a, auto& v) {
+        const auto it = mem.find(a);
+        if (it == mem.end()) return false;
+        std::memcpy(&v, &it->second, sizeof v);
+        return true;
+    };
+    const auto write = [&](std::uint64_t a, const auto& v) {
+        std::uint64_t w = 0;
+        std::memcpy(&w, &v, sizeof v);
+        mem[a] = w;
+        return true;
+    };
+    constexpr std::uint64_t obj = 0x9000, actor = 0xa000, table = 0xb000, player = 0xc000;
+    const auto s32 = [&](std::uint64_t a) { return static_cast<std::int32_t>(static_cast<std::uint32_t>(mem[a])); };
+    mem[obj + 0x110] = actor;
+    mem[actor + 0x270] = table;
+    mem[table + 0x358] = player;
+    SUBCASE("the same item: nothing stored") {
+        mem[obj + 0x10] = 0x2e;
+        CHECK_FALSE(CoopItemRead::SetTheirs(read, write, obj, 0x2e));
+        CHECK(mem.count(obj + 0x3c) == 0);
+    }
+    SUBCASE("an item outside both sets (Deku Nuts 1 -> the bow 0x2e): +0x10, +0x3c -1, the Player's two") {
+        mem[obj + 0x10] = 1;
+        mem[obj + 0x3c] = 9;
+        CHECK(CoopItemRead::SetTheirs(read, write, obj, 0x2e));
+        CHECK(s32(obj + 0x10) == 0x2e);
+        CHECK(s32(obj + 0x3c) == -1);
+        CHECK(mem.count(obj + 0x0c) == 0);   // item 1 is not in the "previous" set
+        CHECK(mem[player + 0x1604] == 0);
+        float blend = 0;
+        std::memcpy(&blend, &mem[player + 0x160c], sizeof blend);
+        CHECK(blend == -1.0f);
+    }
+    SUBCASE("from a counted item (14): +0x0c the old item, +0x40 its count") {
+        mem[obj + 0x10] = 14;
+        mem[obj + 0x3c] = 3;
+        CHECK(CoopItemRead::SetTheirs(read, write, obj, 4));
+        CHECK(s32(obj + 0x0c) == 14);
+        CHECK(s32(obj + 0x40) == 3);
+        CHECK(s32(obj + 0x10) == 4);
+        CHECK(s32(obj + 0x3c) == -1);
+    }
+    SUBCASE("to a counted item (15): +0x3c is left (the game asks OUR save for it)") {
+        mem[obj + 0x10] = 0;   // (in the previous set: bit 0)
+        mem[obj + 0x3c] = 5;
+        CHECK(CoopItemRead::SetTheirs(read, write, obj, 15));
+        CHECK(s32(obj + 0x0c) == 0);
+        CHECK(mem.count(obj + 0x40) == 0);   // item 0 is not counted
+        CHECK(s32(obj + 0x3c) == 5);
+    }
+    SUBCASE("none (-1) or an unread object") {
+        mem[obj + 0x10] = 0x2e;
+        CHECK(CoopItemRead::SetTheirs(read, write, obj, -1));
+        CHECK(s32(obj + 0x10) == -1);
+        CHECK(s32(obj + 0x3c) == -1);
+        CHECK_FALSE(CoopItemRead::SetTheirs(read, write, 0x7000, 4));
+    }
+    CHECK(CoopItemRead::In(0x32, CoopItemRead::kCountMask));
+    CHECK_FALSE(CoopItemRead::In(0x33, ~0ull));
+    CHECK_FALSE(CoopItemRead::In(-1, ~0ull));
 }
 
 TEST_CASE("hookshot: the Player's event veto slot (patch 0069, native-veto) is one row after the event request's, a copy's vote is dropped there") {
@@ -3226,6 +3341,71 @@ TEST_CASE("hookshot: patch 0092 (copy feel, count only): the header is the modul
     const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
     CHECK(module.find("if (CoopCopyFeel::RowOf(id)) {") != std::string::npos);
     CHECK(module.find("WrapIn(HOS_COOP_WRAP_FEEL_RUMBLE)") != std::string::npos);
+}
+
+TEST_CASE("hookshot: patch 0095 (horse guard): the header is the module's, three rows, the module refuses only copies") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0095-coop-horse-guard.patch");
+    CHECK(NewFile(patch, "host/hos_coop_horse_guard.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_horse_guard.h"));
+    const std::string rows = NewFile(patch, "nx2/coop_horse_guard.py");
+    for (const char* row : {"(HORSE_LAST_RIDDEN, 0x329f0c0, (0xd503237f,", "(HORSE_COPY_OWNED, 0x329d500, (0xb4000ea1,",
+                            "(HORSE_REGISTER, 0x2e3d170, (0xd503237f,", "HORSE_LAST_RIDDEN = 56", "HORSE_COPY_OWNED = 57",
+                            "HORSE_REGISTER = 58"})
+        CHECK(rows.find(row) != std::string::npos);
+    CHECK(patch.find("+    coop_horse_guard.install(lifter, img, build_id)") != std::string::npos);
+    CHECK(patch.find("diff --git a/host/coop_world.c") == std::string::npos);   // (straight to the module's hos_coop_wrap)
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    CHECK(module.find("if (id >= HOS_COOP_WRAP_HORSE_FIRST && id <= HOS_COOP_WRAP_HORSE_LAST) {") != std::string::npos);
+    CHECK(module.find("if (horse == 0 || !CoopRide::IsCopyHorse(horse)) return 0;") != std::string::npos);
+}
+
+TEST_CASE("hookshot: patch-v4 0069 (horse guard, v3 0095 on v4): three wrap sites 56-58, the module's ids, the mask bits") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches-v4" / "0069-coop-v4-horse-guard.patch");
+    const std::string ids = ReadFile(kRepo / "hookshot" / "src" / "hos_coop_horse_guard.h");
+    CHECK(ids.find("HOS_COOP_WRAP_HORSE_LAST_RIDDEN 56u") != std::string::npos);
+    CHECK(ids.find("HOS_COOP_WRAP_HORSE_COPY_OWNED 57u") != std::string::npos);
+    CHECK(ids.find("HOS_COOP_WRAP_HORSE_REGISTER 58u") != std::string::npos);
+    for (const char* row : {"name = \"coop.wrap.horseLastRidden\"", "wrapper = \"hos_coop_wrap_56\"", "f_832bf0c0",
+                            "name = \"coop.wrap.horseCopyOwned\"", "wrapper = \"hos_coop_wrap_57\"", "f_832bd500",
+                            "name = \"coop.wrap.horseRegister\"", "wrapper = \"hos_coop_wrap_58\"", "f_82e5d170",
+                            "+coop.wrap.horseLastRidden\tcore", "+coop.wrap.horseCopyOwned\tcore",
+                            "+coop.wrap.horseRegister\tcore", "+COOP_WRAPPER(56) COOP_WRAPPER(57) COOP_WRAPPER(58)",
+                            "COOP_BITS(56, 58)"})
+        CHECK(patch.find(row) != std::string::npos);
+    // (three words inside each function, at signature_offset 0x1c / 0x14 / 0x34; the v3 table checks its entry words)
+    CHECK(patch.find("signature = \"b9401828 b940b269 6b09011f\"") != std::string::npos);
+    CHECK(patch.find("signature = \"a90e4ff4 910303fd f9413828\"") != std::string::npos);
+    CHECK(patch.find("signature = \"aa0003f3 910023e1 910043e2\"") != std::string::npos);
+    // (the module answers all three through its one hos_coop_wrap, as v3's 0095)
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    CHECK(module.find("if (id >= HOS_COOP_WRAP_HORSE_FIRST && id <= HOS_COOP_WRAP_HORSE_LAST) {") != std::string::npos);
+}
+
+TEST_CASE("hookshot: patch 0096 (copy feel refuse): 0089's filter skips a feel request the module refused, never a setter") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0096-coop-copy-feel-refuse.patch");
+    CHECK(patch.find("diff --git a/host/coop_native_guard.c") != std::string::npos);
+    CHECK(patch.find("+#include \"hos_coop_copy_feel.h\"") != std::string::npos);
+    CHECK(patch.find("+        if (id >= HOS_COOP_WRAP_FEEL_FIRST && id <= HOS_COOP_WRAP_FEEL_LAST) return r == 1;") !=
+          std::string::npos);
+    CHECK(patch.find("diff --git a/nx2/") == std::string::npos);   // (no new wrap, no lift change)
+    CHECK(patch.find("coop-fetch@localhost") != std::string::npos);
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    CHECK(module.find("            return skip ? 1 : 0;\n") != std::string::npos);
+    // The answers the module puts in x0 (x1) are the ones the header names for each function.
+    const std::string feel = ReadFile(kRepo / "hookshot" / "src" / "hos_coop_copy_feel.h");
+    CHECK(feel.find("0:0 when rumble is off (main+0xa448f8)") != std::string::npos);
+    CHECK(feel.find("-1 for no shake (main+0x2b8d354)") != std::string::npos);
+}
+
+TEST_CASE("pack guards phase 2: the Director clears the room write of a seat's Link only, a copy's pack has it off") {
+    const std::string director = ReadFile(kRepo / "lichii" / "hook" / "coop_puppet.cpp");
+    const std::size_t seat = director.find("} else if (slot.native && CoopNativeGuard::IsSeatNumber(slot.number)) {");
+    REQUIRE(seat != std::string::npos);
+    const std::size_t first = director.find("clear_sets_room(table, local_table);");
+    REQUIRE(first != std::string::npos);
+    CHECK(first > seat);   // (no call in the remote copy's branch above it)
+    CHECK(director.find("clear_sets_room(table, local_table);", first + 1) == std::string::npos);
+    const std::string pack = ReadFile(kRepo / "tools" / "puppet_pack" / "native_copy.py");
+    CHECK(pack.find("VOLUME_STATS_OFF = (\"IsSetDungeonRoomID\",)") != std::string::npos);
 }
 
 TEST_CASE("hookshot: patch-v4 0030 (row 521 seat case): the seat bodies' header is the module's, the export and the five areas are there") {

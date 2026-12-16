@@ -102,9 +102,11 @@ enum {
                                                 tries, a full host, or no answer */
     HOS_COOP_PROBLEM_NO_WAY = 17,            /* joining, still WAIT_HOST: no way through the routers was found after
                                                 the helper's wait (both strict, or CGNAT): a VPN network is the way */
-    HOS_COOP_PROBLEM_UPNP_PORT_TAKEN = 18    /* the router did not open the port: it already forwards it to another
+    HOS_COOP_PROBLEM_UPNP_PORT_TAKEN = 18,   /* the router did not open the port: it already forwards it to another
                                                 device, or to an old address of this PC (UPnP error 718; still
                                                 hosting) */
+    HOS_COOP_PROBLEM_STEAM = 19              /* joining by Steam code: the Steam link said why it could not (Steam not
+                                                running, a wrong code, the host gone; design-steam-relay-0144) */
 };
 
 typedef struct HosCoopStatus {
@@ -126,7 +128,19 @@ typedef struct HosCoopStatus {
     int32_t problem;         /* HOS_COOP_PROBLEM_* for message */
     uint32_t stream_kbps;    /* host: other players' samples and poses sent in the last second, kilobits (the upload) */
     char relay_room[160];    /* "<room>@<relay>" (host with a relay room, once the relay holds it) */
+    char steam_code[32];     /* host: "S-" + 13 letters/digits once the Steam link has a lobby (steam_state READY);
+                                "" otherwise and in older modules (design-steam-relay-0144) */
+    uint8_t steam_state;     /* host: HOS_COOP_STEAM_*; 0 (off) in older modules */
+    uint8_t steam_reserved[3];
 } HosCoopStatus;
+
+/* HosCoopStatus::steam_state: the host's Steam link (squadala-steam-link, a separate program). */
+enum {
+    HOS_COOP_STEAM_OFF = 0,       /* not started: no Steam link program, steam = off, local co-op, a test host */
+    HOS_COOP_STEAM_STARTING = 1,  /* started; asking Steam for a lobby */
+    HOS_COOP_STEAM_READY = 2,     /* steam_code is the code for friends with Steam */
+    HOS_COOP_STEAM_FAILED = 3     /* it could not (Steam not running...): the log says why; other ways in still work */
+};
 
 /* The module's exports (extern "C"). */
 typedef int (*hos_coop_host_start_fn)(const HosCoopHostOptions *options);   /* 1: started; 0: refused (status) */

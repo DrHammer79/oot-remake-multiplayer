@@ -173,6 +173,8 @@ TagsNow TagsSeen();
 // "Names on map"; LICHII_COOP_MAP, LICHII_COOP_MAP_NAMES at start): count
 // from the next present. Any thread.
 void SetMapOptions(bool players, bool names);
+// design-enemy-health-display P3: Settings > Game > Enemy hearts (LICHII_COOP_ENEMY_HEARTS), counting at once.
+void SetEnemyHearts(bool on);
 
 // hos_coop_draw2: the scene drawn, in the game look when the HUD pack's font
 // and heart pictures load through the table's calls (the first call loads

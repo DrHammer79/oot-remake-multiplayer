@@ -1473,3 +1473,39 @@ TEST_CASE("difficulty: a Trial of Courage enemy scales by its own percents, not 
   CHECK(rogue->Of(kLife) == Kind::none);
   CHECK(rogue->Of(kEnemy) == Kind::none);
 }
+
+TEST_CASE("difficulty: PctFor is the percent the Life step takes each life Kind at (enemy hearts P2)") {
+  using CoopDifficulty::Kind;
+  auto kinds = std::make_unique<CoopDifficulty::Kinds>();
+  constexpr std::uint64_t kEnemy = 0x20'0000'1000, kBoss = 0x20'0000'2000, kFolded = 0x20'0000'3000;
+  constexpr std::uint64_t kRogue = 0x20'0000'4000, kLink = 0x20'0000'5000, kActor = 0x20'0000'6000;
+  CHECK(kinds->Mark(kEnemy, Kind::enemy_life));
+  CHECK(kinds->Mark(kBoss, Kind::boss_life));
+  CHECK(kinds->Mark(kFolded, Kind::folded_enemy_life, 0));
+  CHECK(kinds->Mark(kRogue, Kind::rogue_enemy_life, CoopDifficulty::RoguePercents(450, 120)));
+  CHECK(kinds->Mark(kLink, Kind::our_link_life));
+  CHECK(kinds->Mark(kActor, Kind::enemy));
+  Values v{};
+  v.hp_pct = 200;
+  v.boss_hp_pct = 1600;
+  v.count_pct = 300;
+  CHECK(kinds->PctFor(kEnemy, v) == 200);
+  CHECK(kinds->PctFor(kBoss, v) == 1600);
+  CHECK(kinds->PctFor(kFolded, v) == CoopDifficulty::Folded(200, CoopDifficulty::FoldCount(0, 300)));
+  CHECK(kinds->PctFor(kRogue, v) == 450);
+  CHECK(kinds->PctFor(kLink, v) == 100);   // not an enemy's life
+  CHECK(kinds->PctFor(kActor, v) == 100);  // an actor, not a Life component
+  CHECK(kinds->PctFor(0x99, v) == 100);    // never marked (solo, no Kind)
+  // The same percent Step scales by: an enemy at 200% takes half of each hit.
+  auto none = [] { return std::uint64_t{0}; };
+  std::int32_t took = 0;
+  for (int i = 0; i < 10; ++i) took += kinds->Step(kEnemy, 4, v, 1000, none);
+  CHECK(took == 20);
+  // 1..16 players' auto scaling and every level up to 1600: PctFor follows Values as given.
+  for (std::uint16_t pct : {100, 150, 300, 800, 1600}) {
+    v.hp_pct = pct;
+    v.boss_hp_pct = pct;
+    CHECK(kinds->PctFor(kEnemy, v) == pct);
+    CHECK(kinds->PctFor(kBoss, v) == pct);
+  }
+}

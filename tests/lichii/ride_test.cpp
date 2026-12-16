@@ -10,7 +10,12 @@
 
 #include "coop/protocol/codec.hpp"
 #include "coop_objects_sync.h"
+#include "coop_horse_guard.h"
+#include "coop_lift_player.h"
 #include "coop_ride.h"
+#include "coop_test_paths.hpp"
+#include <cstdio>
+#include <cstring>
 
 namespace proto = coop::protocol;
 using CoopRide::HorseSeen;
@@ -671,4 +676,317 @@ TEST_CASE("sync-epona P1: a horse copy is only ever the stand-in, never ours to 
         rides.Plan(std::string("HyruleField"), false, {Rider({20.0f, 1.0f, 60.0f}, Yaw(0.0f), "Wait")}, kP2Live, 1'000'000);
     REQUIRE(copies.size() == 1);
     CHECK_FALSE(copies[0].real);  // never the game's own actor whatever the pack has
+}
+
+// design-epona-native-seat-0144 P1 (LICHII_COOP_HORSE_SEAT): the copy is the game's own Animal_Epona_Adult, its brain
+// held, never ours. Before: always the stand-in (no Ridable), and nothing kept our scans off a copy.
+TEST_CASE("native-seat P1: switch on, the copy is the game's own Animal_Epona_Adult (real, setter), off the stand-in") {
+    CoopRide::Rider rider;
+    const Vec3 there{10.0f, 0.0f, 10.0f};
+    HorseSeen horse;
+    horse.address = 0x1;
+    horse.position = {10.0f, -1.0f, 10.3f};
+    auto sent = rider.Tick(true, there, Yaw(0.0f), {horse}, 5'000'000);
+    REQUIRE(sent);
+    const std::optional<std::string> scene = std::string("HyruleField");
+    for (const bool native : {false, true}) {
+        CoopRide::Rides rides;
+        rides.SetNative(native);
+        rides.Receive(Relayed(*sent), 5'000'000);
+        const auto copies = rides.Plan(scene, false, {Rider(there, Yaw(0.0f))}, kP2Live, 5'010'000);
+        REQUIRE(copies.size() == 1);
+        CHECK(copies[0].actor == "Animal_Epona_Adult");
+        CHECK(copies[0].real == native);
+        CHECK(copies[0].setter == native);
+        const auto changes = rides.Changes();
+        REQUIRE(changes.size() == 1);
+        CHECK(changes[0] == (native ? "P2 rides Animal_Epona_Adult (horse copy the game's Animal_Epona_Adult, brain held)"
+                                    : "P2 rides Animal_Epona_Adult (horse copy CoopRide_Epona)"));
+    }
+}
+
+TEST_CASE("native-seat P1: the live horse copies are known to the hold and every scan, and no scan takes one for ours") {
+    const std::uint64_t ride = CoopRide::Rides::kKeyBit;
+    const std::map<std::uint64_t, std::uint64_t> live{
+        {ride | (std::uint64_t{2} << 32) | 1, 0x1000},     // P2's horse copy
+        {ride | (std::uint64_t{3} << 32) | 4, 0},          // not made yet
+        {(1ull << 63) | (std::uint64_t{2} << 32), 0x4000},  // an enemy copy
+    };
+    const auto copies = CoopRide::CopyHorses(live);
+    REQUIRE(copies.size() == 1);
+    CHECK(copies[0] == 0x1000);
+    CoopRide::SetCopyHorseActors(copies);
+    CHECK(CoopRide::IsCopyHorse(0x1000));
+    CHECK_FALSE(CoopRide::IsCopyHorse(0x4000));
+    CHECK_FALSE(CoopRide::IsCopyHorse(0));
+    CHECK(CoopRide::CopyHorseActors() == copies);
+
+    // Our game has won Epona and stands on foot 2 m from P2's copy (within Rider::kNear): the walk sees two
+    // Animal_Epona_Adult; with the copy left out, only our own is sent free, and with no own one nothing is.
+    HorseSeen copy;
+    copy.address = 0x1000;
+    copy.position = {2.0f, 0.0f, 0.0f};
+    HorseSeen ours;
+    ours.address = 0x2000;
+    ours.position = {30.0f, 0.0f, 0.0f};
+    std::vector<HorseSeen> seen{copy, ours};
+    CoopRide::DropCopies(seen, CoopRide::CopyHorseActors());
+    REQUIRE(seen.size() == 1);
+    CHECK(seen[0].address == 0x2000);
+    std::vector<HorseSeen> only_copy{copy};
+    CoopRide::DropCopies(only_copy, CoopRide::CopyHorseActors());
+    CoopRide::Rider rider;
+    CHECK_FALSE(rider.Tick(false, Vec3{0.0f, 0.0f, 0.0f}, Yaw(0.0f), only_copy, 1'000'000, true).has_value());
+    CHECK_FALSE(rider.Free());  // OurEponaOut stays "not on our list": the rescue is not fooled either
+    // Riding with only the copy near (never expected: a copy is not ridable by us): no PLAYER_RIDE names it.
+    CHECK_FALSE(rider.Tick(true, Vec3{0.0f, 0.0f, 0.0f}, Yaw(0.0f), only_copy, 1'100'000, true).has_value());
+    CoopRide::SetCopyHorseActors({});
+    CHECK_FALSE(CoopRide::IsCopyHorse(0x1000));
+}
+
+TEST_CASE("native-seat P1: a copy the horse manager linked is deleted and not made again until the next ride") {
+    CoopRide::Rider rider;
+    const Vec3 there{10.0f, 0.0f, 10.0f};
+    HorseSeen horse;
+    horse.address = 0x1;
+    horse.position = {10.0f, -1.0f, 10.3f};
+    auto sent = rider.Tick(true, there, Yaw(0.0f), {horse}, 5'000'000);
+    REQUIRE(sent);
+    const std::optional<std::string> scene = std::string("HyruleField");
+    CoopRide::Rides rides;
+    rides.SetNative(true);
+    rides.Receive(Relayed(*sent), 5'000'000);
+    const auto first = rides.Plan(scene, false, {Rider(there, Yaw(0.0f))}, kP2Live, 5'010'000);
+    REQUIRE(first.size() == 1);
+    (void)rides.Changes();
+    CoopRide::RefuseCopyHorse(0x1000);
+    CoopRide::RefuseCopyHorse(0x1000);  // once
+    CHECK(CoopRide::TakeRefusedCopyHorses() == std::vector<std::uint64_t>{0x1000});
+    CHECK(CoopRide::TakeRefusedCopyHorses().empty());
+    rides.Refuse(2);
+    CHECK(rides.Plan(scene, false, {Rider(there, Yaw(0.0f))}, kP2Live, 5'020'000).empty());
+    rides.Receive(Relayed(*sent), 5'030'000);  // the same ride goes on: still none
+    CHECK(rides.Plan(scene, false, {Rider(there, Yaw(0.0f))}, kP2Live, 5'040'000).empty());
+    const auto changes = rides.Changes();
+    REQUIRE(changes.size() == 2);
+    CHECK(changes[0].find("linked by our horse manager") != std::string::npos);
+    CHECK(changes[1] == "P2 off the horse (copy deleted)");
+    // Off, then a new ride: a new key, made again.
+    proto::PlayerRide off;
+    rides.Receive(Relayed(off), 6'000'000);
+    rides.Receive(Relayed(*sent), 6'100'000);
+    const auto again = rides.Plan(scene, false, {Rider(there, Yaw(0.0f))}, kP2Live, 6'110'000);
+    REQUIRE(again.size() == 1);
+    CHECK(again[0].key != first[0].key);
+}
+
+TEST_CASE("native-seat P1: the copy's brain is held with the switch, and the director makes the real horse (source)") {
+    auto read = [](const char* rel) {
+        std::string path = std::string(COOP_TEST_SOURCE_DIR) + rel;
+        std::FILE* f = std::fopen(path.c_str(), "rb");
+        REQUIRE(f != nullptr);
+        std::string s;
+        char buf[4096];
+        for (std::size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) s.append(buf, n);
+        std::fclose(f);
+        return s;
+    };
+    const std::string objects = read("/../lichii/hook/coop_objects.cpp");
+    CHECK(objects.find("for (const u64 horse : CoopRide::CopyHorseActors())") != std::string::npos);
+    CHECK(objects.find("ai_hold_ != 0 || CoopRide::HorseSeatOn()") != std::string::npos);
+    CHECK(read("/../lichii/hook/coop_svc.cpp").find("EnvOn(\"LICHII_COOP_HORSE_SEAT\")") != std::string::npos);
+    CHECK(read("/../hookshot/src/coop_hookshot.cpp").find("EnvOn(\"LICHII_COOP_HORSE_SEAT\")") != std::string::npos);
+    CHECK(read("/../lichii/hook/coop_spawn.cpp").find("StandInOnly(copy.actor) && !copy.real") != std::string::npos);
+    CHECK(read("/../lichii/hook/coop_hook.cpp").find("asker.SetCopies(CoopRide::CopyHorseActors())") !=
+          std::string::npos);
+}
+
+// design-epona-native-seat-0144 P2 (guard layer (b), the emulator's cave): each of the three horse functions' first word
+// branches to its cave entry; a horse in the table returns at once (before the last-ridden link main+0x2bc440 at
+// main+0x329f0f8), any other runs the moved word and goes on at the function's second word.
+TEST_CASE("native-seat P2: the horse guard cave returns for a copy before the game's link and goes on for any other") {
+    namespace hg = CoopHorseGuard;
+    auto word = [](std::size_t at) {
+        return std::uint32_t(hg::kCave[at]) | std::uint32_t(hg::kCave[at + 1]) << 8 |
+               std::uint32_t(hg::kCave[at + 2]) << 16 | std::uint32_t(hg::kCave[at + 3]) << 24;
+    };
+    auto branch_target = [](std::uint32_t w, std::uint64_t pc) {
+        std::int64_t imm = std::int64_t(w & 0x3ffffff);
+        if ((imm & 0x2000000) != 0) imm -= 0x4000000;
+        return std::uint64_t(std::int64_t(pc) + imm * 4);
+    };
+    constexpr std::uint32_t kRet = 0xd65f03c0, kPacibsp = 0xd503237f;
+    CHECK(hg::kCaveOffset > 0x3c46780 + 8);  // after the pause counters' ring pointer
+    CHECK(hg::kCaveOffset + hg::kCave.size() <= hg::kTableOffset);
+    CHECK(hg::kTableOffset + hg::kTableSize <= 0x3c47000);  // CoopSvc::kCaveEnd: rodata
+    for (const hg::Entry& e : hg::kEntries) {
+        const std::uint32_t hook = hg::HookWord(e);
+        CHECK((hook & 0xfc000000u) == 0x14000000u);  // b, not bl: LR stays the caller's
+        CHECK(branch_target(hook, e.offset) == e.cave);
+        const std::size_t base = e.cave - hg::kCaveOffset;
+        // Every entry: the table's address (adr x10 to kTableOffset after the linker's relax), then the scan.
+        const std::uint32_t adr = word(base + 8);
+        REQUIRE((adr & 0x9f00001fu) == 0x1000000au);
+        const std::int64_t lo = (adr >> 29) & 3, hi = (adr >> 5) & 0x7ffff;
+        CHECK(e.cave + 8 + std::uint64_t((hi << 2) | lo) == hg::kTableOffset);
+        // The end: a hit's ret, then the moved word and the branch to the function's second word.
+        // (the branch on: the last word of entries A and C, the one before B's ret; the rest of each 64 is nops)
+        const std::size_t last = base + (e.original == kPacibsp ? 0x34 : 0x30);
+        const std::uint32_t tail = word(last);
+        CHECK((tail & 0xfc000000u) == 0x14000000u);
+        CHECK(branch_target(tail, hg::kCaveOffset + last) == e.offset + 4);
+        if (e.original == kPacibsp) {
+            CHECK(word(last - 4) == kPacibsp);
+            CHECK(word(last - 8) == kRet);  // a hit returns before the pacibsp (nothing signed, nothing pushed)
+        } else {
+            CHECK(word(last - 4) == 0xb4000041u);  // cbz x1, +8 (to the ret): the moved cbz x1 to a bare ret
+            CHECK(word(last + 4) == kRet);
+        }
+    }
+    CHECK(hg::kEntries[0].offset == 0x329f0c0);  // before main+0x329f0f8's bl main+0x2bc440 (the mgr+0xa0 link)
+    // The horse read: x1 for the first two, [x0+0x18] for the register.
+    CHECK(word(0x00) == 0xaa0103e9u);  // mov x9, x1
+    CHECK(word(0x40) == 0xaa0103e9u);
+    CHECK(word(0x80) == 0xf9400c09u);  // ldr x9, [x0, #0x18]
+    // The table: count, then the horses (0 and past kMaxHorses left out).
+    std::vector<std::uint64_t> horses{0x1000, 0, 0x2000};
+    for (int i = 0; i < 10; ++i) horses.push_back(0x3000 + i);
+    const auto t = hg::Table(horses);
+    std::uint32_t count = 0;
+    std::memcpy(&count, t.data(), 4);
+    CHECK(count == hg::kMaxHorses);
+    std::uint64_t first = 0, second = 0;
+    std::memcpy(&first, t.data() + 8, 8);
+    std::memcpy(&second, t.data() + 16, 8);
+    CHECK(first == 0x1000);
+    CHECK(second == 0x2000);
+    CHECK(hg::Table({})[0] == 0);
+}
+
+TEST_CASE("native-seat P2: the guard is patched with the switch and its table written each game frame (source)") {
+    auto read = [](const char* rel) {
+        std::string path = std::string(COOP_TEST_SOURCE_DIR) + rel;
+        std::FILE* f = std::fopen(path.c_str(), "rb");
+        REQUIRE(f != nullptr);
+        std::string s;
+        char buf[4096];
+        for (std::size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) s.append(buf, n);
+        std::fclose(f);
+        return s;
+    };
+    const std::string svc = read("/../lichii/hook/coop_svc.cpp");
+    CHECK(svc.find("if (EnvOn(\"LICHII_COOP_HORSE_SEAT\")) {\n        namespace hg = CoopHorseGuard;") != std::string::npos);
+    CHECK(read("/../lichii/hook/coop_objects.cpp").find("CoopHorseGuard::Table(CoopRide::CopyHorseActors())") !=
+          std::string::npos);
+}
+
+// design-epona-native-seat-0144 P3: the rider's Link copy is seated on their horse copy by the game's own ride call.
+// Before: the puppet was put at a seat offset by us (floating), and nothing kept the horse under a Rider.
+TEST_CASE("native-seat P3: the game's ride call seats the copy (Rider, cell, mode 1, seat 0, the GOT's arg), off mode 3") {
+    namespace st = CoopLiftPlayer::seat;
+    const auto ride = CoopPuppet::HorseRideArgs(0x80020000, 0x5000, 0x6000, false, 0x7000);
+    CHECK(ride.function == 0x80020000 + st::kRide);
+    CHECK(st::kRide == 0x2e9d5c0);
+    CHECK(ride.x[0] == 0x5000);  // the copy's own Rider ([[actor+0x270]+0x3a8])
+    CHECK(ride.x[1] == 0x6000);  // the link cell naming the horse copy
+    CHECK(ride.x[2] == 1);
+    CHECK(ride.x[3] == 0);
+    CHECK(ride.x[4] == 0x7000);  // [main+0x4c7e618], as every caller of the ride passes
+    CHECK(st::kRideArgGot == 0x4c7e618);
+    const auto off = CoopPuppet::HorseRideArgs(0x80020000, 0x5000, 0x6000, true, 0x7000);
+    CHECK(off.x[2] == 3);
+}
+
+TEST_CASE("native-seat P3: SeatRide's steps: bind, one call, no unbind while pending, off before the unbind") {
+    using Do = CoopLiftPlayer::SeatRide::Do;
+    CoopLiftPlayer::SeatRide s;
+    // Our cutscene (busy): no first step.
+    CHECK(s.Frame(true, false, false, true, true) == Do::nothing);
+    CHECK(s.Frame(true, false, false) == Do::bind);
+    CHECK(s.Frame(true, false, false) == Do::ride);
+    // Pending (the Rider not idle): no second call, and an end now waits (never an unbind under a pending Rider).
+    CHECK(s.Frame(true, false, false, false) == Do::nothing);
+    CHECK(s.Frame(false, false, false, false) == Do::nothing);
+    CHECK(s.Bound());
+    CHECK(s.HoldsDelete());  // the copy's delete waits too
+    // It lands while the ride is wanted again: mounted, held.
+    CHECK(s.Frame(true, true, true, false) == Do::nothing);
+    CHECK(s.Mounted());
+    // The ride is over (off heard): the game's get-off, then the unbind once idle and riding nothing.
+    CHECK(s.Frame(false, true, true, false) == Do::get_off);
+    CHECK(s.Frame(false, true, true, false) == Do::nothing);
+    CHECK(s.Frame(false, false, false, false) == Do::nothing);  // not idle yet: no unbind
+    CHECK(s.Frame(false, false, false, true) == Do::unbind);
+    CHECK(s.GotOff());
+    CHECK_FALSE(s.Bound());
+    CHECK_FALSE(s.HoldsDelete());
+}
+
+TEST_CASE("native-seat P3: the horse copy stays under a seated rider after the ride ends, until the seat lets go") {
+    CoopRide::Rider rider;
+    const Vec3 there{10.0f, 0.0f, 10.0f};
+    HorseSeen horse;
+    horse.address = 0x1;
+    horse.position = {10.0f, -1.0f, 10.3f};
+    auto sent = rider.Tick(true, there, Yaw(0.0f), {horse}, 5'000'000);
+    REQUIRE(sent);
+    const std::optional<std::string> scene = std::string("HyruleField");
+    CoopRide::Rides rides;
+    rides.SetNative(true);
+    rides.Receive(Relayed(*sent), 5'000'000);
+    const auto on = rides.Plan(scene, false, {Rider(there, Yaw(0.0f))}, kP2Live, 5'010'000);
+    REQUIRE(on.size() == 1);
+    REQUIRE(rides.RiddenKeys().count(2) == 1);
+    CHECK(rides.RiddenKeys().at(2) == on[0].key);  // the seat's horse (CoopPuppet::SetHorseRideHost)
+    (void)rides.Changes();
+    // Off heard while P2's Link copy is still seated (bit 2): the same copy, where it was drawn; not a ridden one.
+    proto::PlayerRide off;
+    rides.Receive(Relayed(off), 5'100'000);
+    rides.SetSeated(1u << 2);
+    const auto kept = rides.Plan(scene, false, {Rider(there, Yaw(0.0f), "Wait")}, kP2Live, 5'110'000);
+    REQUIRE(kept.size() == 1);
+    CHECK(kept[0].key == on[0].key);
+    CHECK(kept[0].real);
+    CHECK(Near(kept[0].position, on[0].position));
+    CHECK(rides.RiddenKeys().empty());  // the seat's host is 0 now: the game's get-off is asked
+    // Our cutscene or their puppet gone: still kept while seated.
+    CHECK(rides.Plan(scene, true, {}, 0, 5'120'000).size() == 1);
+    const auto changes = rides.Changes();
+    REQUIRE_FALSE(changes.empty());
+    CHECK(changes[0].find("stays until their Link copy is off its seat") != std::string::npos);
+    // The seat let go (unbind): the copy goes.
+    rides.SetSeated(0);
+    CHECK(rides.Plan(scene, false, {Rider(there, Yaw(0.0f), "Wait")}, kP2Live, 5'130'000).empty());
+    CHECK(rides.Changes() == std::vector<std::string>{"P2 off the horse (copy deleted)"});
+    // Switch off (the stand-in): the seat is never bound, nothing is kept.
+    CoopRide::Rides off_rides;
+    off_rides.Receive(Relayed(*sent), 6'000'000);
+    REQUIRE(off_rides.Plan(scene, false, {Rider(there, Yaw(0.0f))}, kP2Live, 6'010'000).size() == 1);
+    CHECK_FALSE(off_rides.Plan(scene, false, {Rider(there, Yaw(0.0f))}, kP2Live, 6'020'000)[0].real);
+}
+
+TEST_CASE("native-seat P3: the director seats only with the switch, writes no place while seated, deletes after (source)") {
+    auto read = [](const char* rel) {
+        std::string path = std::string(COOP_TEST_SOURCE_DIR) + rel;
+        std::FILE* f = std::fopen(path.c_str(), "rb");
+        REQUIRE(f != nullptr);
+        std::string s;
+        char buf[4096];
+        for (std::size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) s.append(buf, n);
+        std::fclose(f);
+        return s;
+    };
+    const std::string src = read("/../lichii/hook/coop_puppet.cpp");
+    // No place of ours while the cell is bound (the 'left' rule returns before the place write).
+    CHECK(src.find("slot.grab_ride.Bound() || slot.horse_ride.Bound();") != std::string::npos);
+    // Off before delete: the call first, then the delete waits for the unbind (bounded).
+    const auto call = src.find("if (auto c = HorseRideCall(slot, guest, going)) return c;");
+    const auto hold = src.find("if (going && slot.horse_ride.HoldsDelete()) return std::nullopt;");
+    REQUIRE(call != std::string::npos);
+    REQUIRE(hold != std::string::npos);
+    CHECK(call < hold);
+    // Switch off: no host is ever set (the ride module publishes hosts only with native copies), so no read or call.
+    const std::string ride = read("/../lichii/hook/coop_ride.cpp");
+    CHECK(ride.find("if (rides_.Native()) {\n            const auto live = CoopSpawn::TheDirector().Live();\n            for (const auto& [number, key] : rides_.RiddenKeys())") != std::string::npos);
+    CHECK(src.find("const auto step = slot.horse_ride.Frame(want, riding_host, riding_any, rider_state == 0, input_.local_event);") != std::string::npos);
 }

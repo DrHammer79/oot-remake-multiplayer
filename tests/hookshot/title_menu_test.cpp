@@ -652,6 +652,26 @@ TEST_CASE("title menu: players on the map are on unless turned off: off writes 0
     CHECK(Options::Read("", "LICHII_COOP_MAP=1\r\n").map_players);
 }
 
+TEST_CASE("title menu: enemy hearts are off unless turned on: on writes 1, off takes the line away") {
+    Options o;
+    CHECK_FALSE(o.enemy_hearts);   // (design-enemy-health-display question 1: off by default)
+    CHECK_FALSE(Options::Read("", "").enemy_hearts);
+    std::string c, opt;
+    o.enemy_hearts = true;
+    o.Write(c, opt);
+    CHECK(IniGet(opt, "LICHII_COOP_ENEMY_HEARTS") == "1");
+    CHECK(Options::Read("", opt).enemy_hearts);
+    bool seen = false;
+    for (const auto& [k, v] : o.Environment()) {
+        if (k == "LICHII_COOP_ENEMY_HEARTS") seen = v == "1";
+    }
+    CHECK(seen);
+    o.enemy_hearts = false;
+    o.Write(c, opt);
+    CHECK_FALSE(IniGet(opt, "LICHII_COOP_ENEMY_HEARTS").has_value());
+    CHECK_FALSE(Options::Read("", "LICHII_COOP_ENEMY_HEARTS=0\r\n").enemy_hearts);
+}
+
 TEST_CASE("title menu: voice chat is off unless turned on: on writes open, ptt stays ptt, off writes off") {
     Options o;
     CHECK_FALSE(o.voice);       // off by default (row 401, owner 2026-12-02 "mic should stay off for default")
@@ -1754,4 +1774,24 @@ TEST_CASE("title menu: hv_place (Heroes vs Villains setup Phase 2) is read and w
     o.hv.place.clear();
     o.Write(coop, options);
     CHECK_FALSE(IniGet(options, "hv_place").has_value());
+}
+
+TEST_CASE("title menu: Come back where I left is on unless coop-options.ini says 0, and a hand-set start is kept") {
+    CHECK(Options::Read("", "").come_back);
+    CHECK_FALSE(Options::Read("", "LICHII_COOP_COME_BACK=0\r\n").come_back);
+    Options o = Options::Read("", "LICHII_COOP_COME_BACK=start\r\n");
+    CHECK(o.come_back);
+    CHECK(o.come_back_start);
+    std::string coop, opt = "LICHII_COOP_COME_BACK=start\r\n";
+    o.Write(coop, opt);
+    CHECK(IniGet(opt, "LICHII_COOP_COME_BACK") == "start");
+    o.come_back = false;
+    o.Write(coop, opt);
+    CHECK(IniGet(opt, "LICHII_COOP_COME_BACK") == "0");
+    bool seen = false;
+    for (const auto& [k, v] : o.Environment()) seen |= k == "LICHII_COOP_COME_BACK" && v == "0";
+    CHECK(seen);
+    o = Options::Read("", "");
+    o.Write(coop, opt);
+    CHECK_FALSE(IniGet(opt, "LICHII_COOP_COME_BACK").has_value());
 }
