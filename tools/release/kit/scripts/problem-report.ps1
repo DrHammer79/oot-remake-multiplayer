@@ -322,10 +322,27 @@ function Read-ProblemRun([string]$Path, [hashtable]$Mask, [string]$UserName = $e
 # time); the others are still read. The state's runs and sent are brought up to date (the caller writes it).
 # $Names: the players' names met (filled; problem-send.ps1 masks the crash records with them). $CrashTails: filled with the
 # crashed runs' lines under their heading, also when no report is made (problem-send.ps1 then sends them with the record).
+# fix-pack-make-crash-0144: the failed puppet pack make's own last lines (puppet-pack.ps1 Save-SquadalaPackFailTail,
+# <kit>\logs\pack-make-failed.txt), masked, under their heading when a reported line is the game's 'no puppet pack' one
+# (its why line holds 240 characters at most; a crash leaves the step it was on only here). Not counted. @() when none.
+$script:ProblemPackTailHeading = "The puppet pack make's last lines (it failed; not counted):"
+function Get-ProblemPackTail([string]$File, [string[]]$Shown, [hashtable]$Mask, [string]$UserName, [string]$PcName) {
+    if (-not $File -or -not (@($Shown) -match 'coop: look: no puppet pack')) { return @() }
+    try { $l = @(Get-Content -LiteralPath $File -TotalCount 60 -ErrorAction Stop) } catch { return @() }
+    $out = @('', $script:ProblemPackTailHeading)
+    foreach ($x in $l) {
+        if (-not "$x".Trim()) { continue }
+        $m = Protect-LogText "$x" $Mask $UserName $PcName
+        $out += $(if ($m.Length -gt 300) { $m.Substring(0, 300) + '...' } else { $m })
+    }
+    return $out
+}
+
 function New-ProblemReport([string[]]$Logs, [hashtable]$State, [string]$OutDir, [string]$Version = '',
                            [string]$UserName = $env:USERNAME, [string]$PcName = $env:COMPUTERNAME,
                            [System.Collections.Generic.HashSet[string]]$Names = $null, $Installed = $null,
-                           [System.Collections.Generic.List[string]]$CrashTails = $null, [switch]$HasCrash) {
+                           [System.Collections.Generic.List[string]]$CrashTails = $null, [switch]$HasCrash,
+                           [string]$PackTailFile = '') {
     if ($null -eq $Names) { $Names = New-Object 'System.Collections.Generic.HashSet[string]' }
     $mask = New-MaskState
     $new = [ordered]@{}
@@ -408,6 +425,7 @@ function New-ProblemReport([string[]]$Logs, [hashtable]$State, [string]$OutDir, 
         $census = @($new.Values | Where-Object { $_.Kind -eq 'census' } | ForEach-Object { $_.Line })
         if ($census.Count) { $lines += ''; $lines += 'Flags no list has (the flag census; not problems):'; $lines += $census }
         if ($tails.Count) { $lines += ''; $lines += $tails }
+        $lines += @(Get-ProblemPackTail $PackTailFile @($rows | ForEach-Object { $_.Line }) $mask $UserName $PcName)
         [System.IO.File]::WriteAllText((Join-Path $stage 'problem-report.txt'), ($lines -join "`r`n") + "`r`n",
             (New-Object System.Text.UTF8Encoding $false))
         $zip = Join-Path $OutDir ('coop-report-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.zip')
@@ -490,7 +508,7 @@ if ($AtStart -and $state.choice -ne 'on') { return }
 $version = ''
 try { $version = (Get-Content -LiteralPath (Join-Path $kit 'VERSION.txt') -TotalCount 1 -ErrorAction Stop) } catch { }
 try {
-    $report = New-ProblemReport @(Get-ProblemLogs $kit) $state (Join-Path $kit 'logs') $version $env:USERNAME $env:COMPUTERNAME $null (Get-ProblemInstalled $kit)
+    $report = New-ProblemReport @(Get-ProblemLogs $kit) $state (Join-Path $kit 'logs') $version $env:USERNAME $env:COMPUTERNAME $null (Get-ProblemInstalled $kit) -PackTailFile (Join-Path $kit 'logs\pack-make-failed.txt')
     Write-ProblemState $stateFile $state
 } finally { try { $lock.ReleaseMutex() } catch { } }
 if ($report) {

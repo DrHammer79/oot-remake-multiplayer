@@ -1367,5 +1367,33 @@ class Note(unittest.TestCase):
         self.assertEqual((calls, len(sent)), ([], 1))
 
 
+class PackTail(unittest.TestCase):
+    """fix-pack-make-crash-0144: the failed pack make's kept lines (longshot-install.sh squadala_pack_fail_tail) go into a
+    report that has the game's 'no puppet pack' line, masked, under their heading; never into one without it."""
+
+    def test_pack_tail(self):
+        with tempfile.TemporaryDirectory() as d:
+            tail = Path(d) / "pack-make-failed.txt"
+            tail.write_text("why: the make crashed (signal 6, SIGABRT: its Python or a native part stopped itself)\n"
+                            "pack-make.log (last lines):\n"
+                            '  File "/home/testuser/Squadala/data/tools/puppet_pack/bfres.py", line 120 in read\n', encoding="utf-8")
+            log = Path(d) / "longshot_log.txt"
+            log.write_text("[hos host] run_id: abcf3030abcf3030abcf3030abcf3030\n[hos host] coop: look: no puppet pack at <profile>/mods/"
+                           "coop-puppet (Longshot 4): no such folder; the kit's start said: the make failed: it crashed (signal 6)\n", encoding="utf-8")
+            state = {"choice": "on", "runs": [], "sent": {}}
+            rep = pr.new_report([str(log)], state, Path(d), "", USER, PC, pack_tail_file=tail)
+            self.assertIsNotNone(rep)
+            self.assertEqual(rep[1], 1)
+            self.assertIn(pr.PACK_TAIL_HEADING, rep[2])
+            self.assertIn('bfres.py", line 120 in read', rep[2])
+            self.assertNotIn("testuser", rep[2])
+            log2 = Path(d) / "longshot_log.1.txt"
+            log2.write_text("[hos host] run_id: abd03030abd03030abd03030abd03030\n[hos host] coop: boss: could not move into the boss "
+                            "room after 5 tries; giving up\n", encoding="utf-8")
+            rep2 = pr.new_report([str(log2)], {"choice": "on", "runs": [], "sent": {}}, Path(d), "", USER, PC, pack_tail_file=tail)
+            self.assertIsNotNone(rep2)
+            self.assertNotIn(pr.PACK_TAIL_HEADING, rep2[2])
+
+
 if __name__ == "__main__":
     unittest.main()
