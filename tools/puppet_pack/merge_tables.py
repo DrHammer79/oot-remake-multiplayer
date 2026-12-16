@@ -53,6 +53,7 @@ Prints what it did, one line each. Exit 0 also when there is nothing to do; 1 wh
 (said why; the game starts anyway and the module says the puppets are off).
 """
 import argparse
+import contextlib
 import copy
 import fnmatch
 import glob
@@ -497,11 +498,73 @@ def fnv64_bytes(data):
     return f"{h:016x}"
 
 
+# speed-game-boot-0144: the stamps name each file by its FNV-1a 64, which pure Python makes at about 6 MB a second; a
+# later start, every file as the earlier start left it, hashed 21 MB again here (3-6 s; the menus' texture archive alone
+# is some 70 MB where it is merged). A file's hash is kept with its size, write time (ns) and file id in
+# <mods>/coop-file-hashes.txt (main: hashes_load / hashes_save), and a file whose three are the same is not read
+# again: the trust the kit's start already gives Longshot's files (kit-paths.ps1 coop-build-checked.txt: size and
+# mtime_ns). A file this tool writes is a new file (write_atomic, replace_settled: a new id and time), so its hash is
+# made again.
+HASHES_FILE = "coop-file-hashes.txt"
+HASHES_HEAD = "coop-file-hashes 1"
+_hashes = {"path": None, "known": {}, "changed": False}
+
+
+def _stat_key(st):
+    return (st.st_size, st.st_mtime_ns, st.st_ino)
+
+
+def hashes_load(root):
+    """Hashes kept by an earlier run on mods folder `root` (read once; a broken or old file is no hashes)."""
+    _hashes.update(path=os.path.join(root, HASHES_FILE), known={}, changed=False)
+    try:
+        text = read_text(_hashes["path"])
+    except ValueError:   # (not UTF-8: no hashes)
+        text = None
+    lines = (text or "").split("\n")
+    if lines[0] != HASHES_HEAD:
+        return
+    for line in lines[1:]:
+        parts = line.split("\t")
+        if len(parts) == 5 and all(p.isdigit() for p in parts[:3]) and len(parts[3]) == 16:
+            _hashes["known"][parts[4]] = ((int(parts[0]), int(parts[1]), int(parts[2])), parts[3])
+
+
+def hashes_save():
+    """Writes the hashes of the files that are still there (when one was made this run); no file is no harm."""
+    path = _hashes["path"]
+    if path is None or not _hashes["changed"]:
+        return
+    lines = [HASHES_HEAD]
+    for key, ((size, mtime, ino), h) in sorted(_hashes["known"].items()):
+        try:
+            if _stat_key(os.stat(key)) != (size, mtime, ino):
+                continue
+        except OSError:
+            continue
+        lines.append(f"{size}\t{mtime}\t{ino}\t{h}\t{key}")
+    try:
+        write_atomic(path, ("\n".join(lines) + "\n").encode("utf-8"))
+    except OSError:
+        pass
+    _hashes["changed"] = False
+
+
 def fnv64(path):
     """(FNV-1a 64 hex of the file's bytes, its length)."""
+    key = os.path.normcase(os.path.abspath(path))
+    before = _stat_key(os.stat(path)) if _hashes["path"] is not None else None
+    had = _hashes["known"].get(key)
+    if before is not None and had is not None and had[0] == before:
+        return had[1], before[0]
     with open(path, "rb") as f:
         data = f.read()
-    return fnv64_bytes(data), len(data)
+    h = fnv64_bytes(data)
+    # (kept only when the file did not change while it was read)
+    if before is not None and before[0] == len(data) and _stat_key(os.stat(path)) == before:
+        _hashes["known"][key] = (before, h)
+        _hashes["changed"] = True
+    return h, len(data)
 
 
 def file_line(root, path):
@@ -651,11 +714,87 @@ SETTLE_WAITS = (0.05, 0.1, 0.2, 0.4, 0.8, 1.6)   # seconds between tries of a re
 _settle_sleep = None   # (tests: no real wait)
 
 
+# speed-game-boot-0144: at every start the game runs this merge on its main thread before the title (coop_start_merge_module),
+# and on a later start, with every file "merged at an earlier start", it still took 4-91 s in the players' logs (median
+# about 12 s). 32 of 40 s were os.path.isfile: merge_members asks it for every archive of every mod in both its steps
+# (36771 calls here, 0.3-1.4 ms each on Windows), where listing each mod's romfs once takes 0.02-0.2 s. While
+# merge_members runs (tree_index) such questions are answered from one listing of each folder asked about, and every
+# write this tool makes under a listed folder (write_atomic, replace_settled, remove_settled) drops that folder's listing,
+# so a later question lists it again: the answers are the file system's, as before.
+_TREES = None   # {normcased folder: {its files' paths under it with '/', folded as the file system compares them}}
+
+
+def _fold(rel):
+    return rel.lower() if os.name == "nt" else rel
+
+
+def _tree_files(base):
+    """The files under folder `base` (paths with '/', _fold): its listing, links followed as os.path.isfile follows them."""
+    out, stack, seen = set(), [(base, "")], set()
+    while stack:
+        d, prefix = stack.pop()
+        try:
+            it = os.scandir(d)
+        except OSError:
+            continue
+        with it:
+            for e in it:
+                try:
+                    if e.is_dir():
+                        if e.is_symlink():
+                            real = os.path.realpath(e.path)
+                            if real in seen:
+                                continue
+                            seen.add(real)
+                        stack.append((e.path, prefix + e.name + "/"))
+                    elif e.is_file():
+                        out.add(_fold(prefix + e.name))
+                except OSError:
+                    pass
+    return out
+
+
+def tree_has(base, rel):
+    """os.path.isfile(<base>/<rel>) (rel with '/'), from base's listing while tree_index is on."""
+    if _TREES is None:
+        return os.path.isfile(os.path.join(base, *rel.split("/")))
+    key = os.path.normcase(os.path.abspath(base))
+    files = _TREES.get(key)
+    if files is None:
+        files = _TREES[key] = _tree_files(base)
+    return _fold(rel) in files
+
+
+def _tree_dirty(*paths):
+    """A file or folder at `paths` was written, moved or removed: the listings it is in (or under it) are listed again."""
+    if not _TREES:
+        return
+    for path in paths:
+        p = os.path.normcase(os.path.abspath(path))
+        for k in [k for k in _TREES if p == k or p.startswith(k.rstrip(os.sep) + os.sep) or k.startswith(p + os.sep)]:
+            del _TREES[k]
+
+
+@contextlib.contextmanager
+def tree_index():
+    """tree_has answers from folder listings inside this block (nested blocks share the outer one's)."""
+    global _TREES
+    outer = _TREES
+    if outer is None:
+        _TREES = {}
+    try:
+        yield
+    finally:
+        if outer is None:
+            _TREES = None
+
+
 def replace_settled(src, dst):
     """os.replace(src, dst), tried again for a few seconds while Windows refuses it (PermissionError: WinError 5 access
     denied / 32 in use). A file or folder written moments before is often still open in a virus scanner or the search
     indexer, and Windows refuses to rename a folder while any file under it is open (row 1045: the game files' folder
     rename refused once, the start merged without them). Raises the last error when it is still refused."""
+    _tree_dirty(src, dst)
     for pause in SETTLE_WAITS + (None,):
         try:
             os.replace(src, dst)
@@ -668,6 +807,7 @@ def replace_settled(src, dst):
 
 def remove_settled(path):
     """shutil.rmtree(path), tried again like replace_settled while a file under it is held; whether it is gone."""
+    _tree_dirty(path)
     for pause in SETTLE_WAITS + (None,):
         shutil.rmtree(path, ignore_errors=True)
         if not os.path.lexists(path):
@@ -679,6 +819,7 @@ def remove_settled(path):
 
 def write_atomic(path, data):
     tmp = path + ".tmp"
+    _tree_dirty(tmp, path)
     with open(tmp, "wb") as f:
         f.write(data)
     replace_settled(tmp, path)
@@ -1087,12 +1228,24 @@ def is_barslist(rel):
 def barslist_files(mod_path):
     """The sound list tables a mod ships (romfs paths with '/'), [] when none."""
     d = os.path.join(mod_path, "romfs", *BARSLIST_DIR.split("/"))
+    return [f"{BARSLIST_DIR}/{n}" for n in files_in(d) if is_barslist(f"{BARSLIST_DIR}/{n}")]
+
+
+def files_in(d):
+    """The names of the files in folder `d` (sorted; [] when it cannot be listed): one listing, where os.listdir and an
+    os.path.isfile for each name asked Windows once more for every file (speed-game-boot-0144)."""
     try:
-        names = sorted(os.listdir(d))
+        with os.scandir(d) as it:
+            return sorted(e.name for e in it if _is_file(e))
     except OSError:
         return []
-    return [f"{BARSLIST_DIR}/{n}" for n in names
-            if is_barslist(f"{BARSLIST_DIR}/{n}") and os.path.isfile(os.path.join(d, n))]
+
+
+def _is_file(entry):
+    try:
+        return entry.is_file()
+    except OSError:
+        return False
 
 
 def merge_barslist(win, game, theirs, pack_last=False):
@@ -1236,6 +1389,11 @@ def menus_first(files):
 
 
 def merge_members(root, romfs, say=print):
+    with tree_index():   # (speed-game-boot-0144: the mods' files from one listing each)
+        return _merge_members(root, romfs, say)
+
+
+def _merge_members(root, romfs, say=print):
     """The pack's menu archives (build.py --title-rows / --pause-tab: each language's Mals archive, the Title and Common
     layout archives) where another mod ships the same file and wins it (the Character Select mod: Mals/USen, Mals/EUen,
     UI/Layout2Archive/Common, for its own page, picker and header). Longshot serves the winner's whole file, so the
@@ -1255,14 +1413,13 @@ def merge_members(root, romfs, say=print):
     # category table only here)
     files = [rel for rel in menu_files(pack_path)
              if (rel.endswith(ARCHIVE_TAILS) or rel == CATEGORY_FILE)
-             and os.path.isfile(os.path.join(pack_path, "romfs", *rel.split("/")))] if pack_path else []
+             and tree_has(os.path.join(pack_path, "romfs"), rel)] if pack_path else []
     # Row 419: the pack's liftable Player_Child pack (PACK_ARCHIVES), when the pack ships it.
     files += [rel for rel in PACK_ARCHIVES if pack_path and rel not in files
-              and os.path.isfile(os.path.join(pack_path, "romfs", *rel.split("/")))]
+              and tree_has(os.path.join(pack_path, "romfs"), rel)]
     # The archives two other mods share too (SHARED_NOTE: a seed's and the Character Select mod's messages).
     files += sorted({rel for _, p in order for rel in archives_of(p)} - set(files))
-    if CATEGORY_FILE not in files and any(os.path.isfile(os.path.join(p, "romfs", *CATEGORY_FILE.split("/")))
-                                          for _, p in order):
+    if CATEGORY_FILE not in files and any(tree_has(os.path.join(p, "romfs"), CATEGORY_FILE) for _, p in order):
         files.append(CATEGORY_FILE)
     # fix-puppet-voices-0144: the pack's sound list table (each puppet's own voice list), where another mod wins it.
     files += [rel for rel in (barslist_files(pack_path) if pack_path else []) if rel not in files]
@@ -1277,7 +1434,7 @@ def merge_members(root, romfs, say=print):
             put_back_stale(root, MEMBERS_KEEP, lambda path, rel: os.path.join(path, "romfs", rel), touched,
                            say, "Menus")
         for rel in files:
-            real = [(n, p) for n, p in order if os.path.isfile(os.path.join(p, "romfs", *rel.split("/")))]
+            real = [(n, p) for n, p in order if tree_has(os.path.join(p, "romfs"), rel)]
             if real and between_mods_only(rel) and pack_path is not None:
                 # (ACTOR_PACKS_NOTE, TEXTURES_NOTE: between the other mods only. The puppet pack's own copies stay as
                 # they were: served when it wins one, else the winner's whole)
@@ -1621,11 +1778,7 @@ def archives_of(path):
     out = []
     for parts, tails in [(parts, ARCHIVE_TAILS) for parts in ARCHIVE_DIRS] + [(ACTOR_PACKS, (ACTOR_PACK_TAIL,))]:
         d = os.path.join(path, "romfs", *parts)
-        try:
-            out += ["/".join(parts + (f,)) for f in sorted(os.listdir(d))
-                    if f.endswith(tails) and os.path.isfile(os.path.join(d, f))]
-        except OSError:
-            pass
+        out += ["/".join(parts + (f,)) for f in files_in(d) if f.endswith(tails)]
     return out + texture_archives_of(path)
 
 
@@ -1878,7 +2031,7 @@ ENGLISH = (("US", ("USen", "EUen")), ("", ("EUen", "USen")))   # (language prefi
 def stand_in(path, rel, romfs=None):
     """The English message archive ("Mals/USen..." or "Mals/EUen...") a mod gives for `rel`, a Mals archive of a language
     it ships none of; None when it ships `rel`, no English one, or the game has no English copy to tell its changes."""
-    if not rel.startswith("Mals/") or not romfs or os.path.isfile(os.path.join(path, "romfs", *rel.split("/"))):
+    if not rel.startswith("Mals/") or not romfs or tree_has(os.path.join(path, "romfs"), rel):
         return None
     lang = ui_pack.language_of(rel)
     tail = rel.split("/", 1)[1][len(lang):]
@@ -1886,7 +2039,7 @@ def stand_in(path, rel, romfs=None):
         if lang.startswith(prefix):
             for en in names:
                 cand = "Mals/" + en + tail
-                if (cand != rel and os.path.isfile(os.path.join(path, "romfs", *cand.split("/")))
+                if (cand != rel and tree_has(os.path.join(path, "romfs"), cand)
                         and os.path.isfile(os.path.join(romfs, *cand.split("/")))):
                     return cand
             return None
@@ -2392,11 +2545,7 @@ def _stat_line(root, path):
 
 
 def _actor_packs(path):
-    d = os.path.join(path, "romfs", "Pack", "Actor")
-    try:
-        return sorted(f for f in os.listdir(d) if f.endswith(".pack.zs") and os.path.isfile(os.path.join(d, f)))
-    except OSError:
-        return []
+    return [f for f in files_in(os.path.join(path, "romfs", "Pack", "Actor")) if f.endswith(".pack.zs")]
 
 
 def other_actor_fit(root, romfs, order, codec, say=print):
@@ -3333,6 +3482,66 @@ def charsel_added_values(codec, own_raw, game_raw):
     return out
 
 
+# speed-game-boot-0144: charsel_added_values unpacks and reads both saved values lists (the game's and Character Select's,
+# some 85000 nodes) at every start, 3.8 of a later start's 18 s, though the two lists are the same files as at the start
+# before. Its answer is kept in <mods>/coop-charsel-memo.txt under the FNV-1a 64 of the two files (fnv64: the kept hash
+# of a file unchanged since, else read again), so the same two lists are read only once; any change makes new hashes.
+CHARSEL_MEMO = "coop-charsel-memo.txt"
+CHARSEL_MEMO_HEAD = "coop-charsel-memo 1"
+CHARSEL_MEMO_KEEP = 8   # (lines kept: the newest first)
+_charsel_memo_tool = None
+
+
+def charsel_memo_head():
+    """The memo's first line: CHARSEL_MEMO_HEAD and the FNV-1a 64 of this file, so a release that reads the lists
+    otherwise (saved_of, charsel_added_values) reads them again once instead of keeping an older one's answer."""
+    global _charsel_memo_tool
+    if _charsel_memo_tool is None:
+        try:
+            _charsel_memo_tool = fnv64(os.path.abspath(__file__))[0]
+        except OSError:
+            _charsel_memo_tool = "-"
+    return f"{CHARSEL_MEMO_HEAD} {_charsel_memo_tool}"
+
+
+def _charsel_memo_lines(root):
+    try:
+        text = read_text(os.path.join(root, CHARSEL_MEMO))
+    except (OSError, ValueError):
+        return []
+    lines = (text or "").split("\n")
+    return [line for line in lines[1:] if line.count("\t") == 2] if lines[0] == charsel_memo_head() else []
+
+
+def charsel_memo_get(root, key):
+    """The [(hash, type)] kept for the two lists of hashes `key` (own, game); None when none is kept."""
+    for line in _charsel_memo_lines(root):
+        own, game, values = line.split("\t")
+        if (own, game) == key:
+            out = []
+            for item in values.split(" ") if values else []:
+                h, _, kind = item.partition(":")
+                if kind not in CHARSEL_VALUE_TYPES or not h.startswith("0x"):
+                    return None
+                try:
+                    out.append((int(h, 16), kind))
+                except ValueError:
+                    return None
+            return out
+    return None
+
+
+def charsel_memo_put(root, key, values):
+    """Keeps `values` for `key` (newest first, CHARSEL_MEMO_KEEP lines); a file that cannot be written is no harm."""
+    line = f"{key[0]}\t{key[1]}\t" + " ".join(f"0x{h:x}:{kind}" for h, kind in values)
+    rest = [x for x in _charsel_memo_lines(root) if not x.startswith(f"{key[0]}\t{key[1]}\t")]
+    try:
+        write_atomic(os.path.join(root, CHARSEL_MEMO),
+                     ("\n".join([charsel_memo_head(), line] + rest[:CHARSEL_MEMO_KEEP - 1]) + "\n").encode("utf-8"))
+    except OSError:
+        pass
+
+
 def write_charsel_values(root, romfs, codec, order, say=print):
     """CHARSEL_VALUES for the mods that are on: written whole (tmp + rename) when Character Select (ships_snail_layout)
     has a saved values list and the game's own is there to tell his additions; removed when he is off or has none.
@@ -3355,11 +3564,17 @@ def write_charsel_values(root, romfs, codec, order, say=print):
             game = os.path.join(romfs, "GameData", fname) if romfs else ""
             if not os.path.isfile(game):
                 return
-            with open(gamedata_own_copy(root, p, fname), "rb") as f:
-                own_raw = f.read()
-            with open(game, "rb") as f:
-                game_raw = f.read()
-            values += [v for v in charsel_added_values(codec, own_raw, game_raw) if v not in values]
+            own = gamedata_own_copy(root, p, fname)
+            key = (fnv64(own)[0], fnv64(game)[0])
+            added = charsel_memo_get(root, key)
+            if added is None:
+                with open(own, "rb") as f:
+                    own_raw = f.read()
+                with open(game, "rb") as f:
+                    game_raw = f.read()
+                added = charsel_added_values(codec, own_raw, game_raw)
+                charsel_memo_put(root, key, added)
+            values += [v for v in added if v not in values]
         text = CHARSEL_VALUES_HEAD + "\n" + "".join(f"0x{h:x} {kind}\n" for h, kind in values)
         if read_text(path) == text:
             return
@@ -4245,8 +4460,11 @@ def main(argv=None):
               f"{LOCK_WAIT:.0f} s).")
         return 1
     try:
+        hashes_load(a.mods)
         return _main(a)
     finally:
+        hashes_save()
+        _hashes.update(path=None, known={}, changed=False)
         if lock:
             lock.close()
 

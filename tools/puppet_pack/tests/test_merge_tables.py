@@ -2030,6 +2030,36 @@ class CharselValuesTest(unittest.TestCase):
         self.merge()
         self.assertTrue(read(self.values).decode("utf-8").startswith("coop-charsel-values 1\n0xd6b580ea Bool\n0x384 Int\n"))
 
+    def test_the_same_two_lists_are_read_once(self):
+        # (speed-game-boot-0144: a later start with the same lists takes the kept answer; a changed list is read again)
+        self.merge()
+        self.assertTrue(os.path.isfile(os.path.join(self.mods, mt.CHARSEL_MEMO)))
+        os.remove(self.values)
+        with mock.patch.object(mt, "charsel_added_values", side_effect=AssertionError("read again")):
+            self.merge()
+        self.assertEqual(read(self.values).decode("utf-8"), "coop-charsel-values 1\n0xd6b580ea Bool\n0x384 Int\n")
+        cs = self.game_list()
+        cs["Data"]["Int"].append({"Hash": byml.UInt(901), "DefaultValue": 0})
+        cs["MetaData"]["AllDataSaveSize"] = 116
+        self.put(os.path.join(self.mods, self.CS, "romfs", "GameData", GD), cs)
+        self.merge()
+        self.assertEqual(read(self.values).decode("utf-8"), "coop-charsel-values 1\n0x385 Int\n")
+        with open(os.path.join(self.mods, mt.CHARSEL_MEMO), "wb") as f:
+            f.write(b"\xff broken")
+        os.remove(self.values)
+        self.merge()   # (a broken memo: read again, no error)
+        self.assertEqual(read(self.values).decode("utf-8"), "coop-charsel-values 1\n0x385 Int\n")
+
+    def test_a_memo_of_another_release_is_not_used(self):
+        # (the memo names this file's hash: a release that reads the lists otherwise reads them again once)
+        self.merge()
+        os.remove(self.values)
+        with mock.patch.object(mt, "_charsel_memo_tool", "0123456789abcdef"), \
+                mock.patch.object(mt, "charsel_added_values", return_value=[(0x999, "Int")]) as read_again:
+            self.merge()
+        self.assertEqual(read_again.call_count, 1)
+        self.assertEqual(read(self.values).decode("utf-8"), "coop-charsel-values 1\n0x999 Int\n")
+
     def test_no_file_when_character_select_is_off(self):
         self.merge()
         self.assertTrue(os.path.isfile(self.values))
@@ -3392,6 +3422,85 @@ class MergeMembersTest(unittest.TestCase):
         self.assertEqual(self.served_by(PACK, title)[tm.TITLE_LAYOUT], b"seed title+rows")
         line = next(l for l in self.lines if title in l)
         self.assertIn("Both changed %s: co-op's part made on a-menu-mod's (both kept)." % tm.TITLE_LAYOUT, line)
+
+
+
+class BootSpeedTest(unittest.TestCase):
+    """speed-game-boot-0144: a later start (every file merged at an earlier one) asked Windows os.path.isfile for every
+    archive of every mod in both of merge_members' steps (36771 calls, 32 of 40 s in one player's mods folder), and
+    hashed every stamped file again in pure Python. Now one listing a folder, and a kept hash for an unchanged file."""
+
+    MOD = MergeMembersTest.MOD
+    setUp = MergeMembersTest.setUp
+    tearDown = MergeMembersTest.tearDown
+    put = staticmethod(MergeMembersTest.put)
+    archive = staticmethod(MergeMembersTest.archive)
+    merge = MergeMembersTest.merge
+    served = MergeMembersTest.served
+
+    def test_a_later_start_lists_each_mod_once_not_a_question_a_file(self):
+        for m in range(30):   # (mods of their own archives: each one mod's only, nothing to merge)
+            for k in range(6):
+                self.put(os.path.join(self.mods, f"extra-{m:02d}", "romfs", "Mals", f"EU{m:02d}{k}.Product.100.sarc.zs"),
+                         b"x")
+        self.assertEqual(self.merge()[0], 0)
+        real = os.path.isfile
+        with mock.patch.object(mt.os.path, "isfile", side_effect=real) as asked:
+            failed, _ = self.merge()
+        self.assertEqual(failed, 0)
+        self.assertIn("already", self.lines[0])
+        self.assertEqual(self.served()["A.msbt"], b"pack A")
+        # (before: 180 archives x 32 mods x 2 steps; now the game's copies and the kept files only)
+        self.assertLess(asked.call_count, 60, asked.call_count)
+
+    def test_the_listing_sees_every_write_this_tool_makes(self):
+        base = os.path.join(self.mod, "romfs")
+        new = os.path.join(base, "Mals", "New.Product.100.sarc.zs")
+        with mt.tree_index():
+            self.assertTrue(mt.tree_has(base, MALS))
+            self.assertFalse(mt.tree_has(base, "Mals/New.Product.100.sarc.zs"))
+            mt.write_atomic(new, b"n")
+            self.assertTrue(mt.tree_has(base, "Mals/New.Product.100.sarc.zs"))
+            with mt.tree_index():   # (an inner block shares the outer listing)
+                self.assertTrue(mt.tree_has(base, "Mals/New.Product.100.sarc.zs"))
+            mt.replace_settled(new, new + ".moved")
+            self.assertFalse(mt.tree_has(base, "Mals/New.Product.100.sarc.zs"))
+            self.assertTrue(mt.remove_settled(os.path.join(base, "Mals")))
+            self.assertFalse(mt.tree_has(base, MALS))
+        self.assertIsNone(mt._TREES)
+        self.assertFalse(mt.tree_has(base, MALS))   # (outside the block: the file system itself)
+
+    def test_a_kept_hash_is_used_only_for_the_same_file(self):
+        path = os.path.join(self.dir, "t.bin")
+        self.put(path, b"abcd")
+        want = mt.fnv64_bytes(b"abcd")
+        mt.hashes_load(self.dir)
+        try:
+            self.assertEqual(mt.fnv64(path), (want, 4))
+            mt.hashes_save()
+            self.assertTrue(os.path.isfile(os.path.join(self.dir, mt.HASHES_FILE)))
+            mt.hashes_load(self.dir)
+            with mock.patch.object(mt, "fnv64_bytes", side_effect=AssertionError("read again")):
+                self.assertEqual(mt.fnv64(path), (want, 4))   # the next run: not read
+            st = os.stat(path)
+            with open(path, "r+b") as f:   # (same size, same file, a new write time)
+                f.write(b"wxyz")
+            os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+            self.assertEqual(mt.fnv64(path), (mt.fnv64_bytes(b"wxyz"), 4))
+            mt.write_atomic(path, b"0123")   # (this tool's write: a new file)
+            self.assertEqual(mt.fnv64(path), (mt.fnv64_bytes(b"0123"), 4))
+            with open(os.path.join(self.dir, mt.HASHES_FILE), "wb") as f:
+                f.write(b"\xff\xfe broken")
+            mt.hashes_load(self.dir)   # (a broken file: no hashes, no error)
+            self.assertEqual(mt._hashes["known"], {})
+        finally:
+            mt._hashes.update(path=None, known={}, changed=False)
+
+    def test_without_a_run_nothing_is_kept(self):
+        path = os.path.join(self.dir, "t.bin")
+        self.put(path, b"abcd")
+        self.assertEqual(mt.fnv64(path), (mt.fnv64_bytes(b"abcd"), 4))
+        self.assertEqual(mt._hashes["known"], {})
 
 
 class SnailCustomizeTest(MergeMembersTest):
