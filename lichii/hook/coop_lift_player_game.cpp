@@ -166,10 +166,16 @@ void CarriedPose(const std::optional<coop::host::PlayerReading>& reading) {
     }
     const bool held_free = HeldFree();
     const std::string own = reading->animation ? reading->animation->name : std::string("(not read)");
-    const std::string said = own + (held_free ? " (free)" : "");
+    // fix-carry-npc-horizontal-0144 (CoopLiftPlayer::held_probe): and whether our own Link's body is tipped on our
+    // own screen (its rotation as read), said with the command whenever either changes.
+    namespace hp = CoopLiftPlayer::held_probe;
+    const std::optional<float> tilt = reading->rotation ? hp::TiltOfQuat(*reading->rotation) : std::nullopt;
+    const std::string said = own + (held_free ? " (free)" : "") + "|" + hp::TiltWord(tilt);
     if (said != own_logged) {
-        LOG_INFO(Core, "coop: lift: carried{}: our own Link plays '{}' and sends it (its copies play it)",
-                 held_free ? ": held free" : " (not held free: thrown, or out of the hands)", own);
+        LOG_INFO(Core, "coop: lift: carried{}: our own Link plays '{}' and sends it (its copies play it); its body "
+                       "tilt {}: {}",
+                 held_free ? ": held free" : " (not held free: thrown, or out of the hands)", own,
+                 tilt ? std::to_string(static_cast<int>(*tilt + 0.5f)) + " deg" : std::string("?"), hp::TiltWord(tilt));
         own_logged = said;
     }
 }
