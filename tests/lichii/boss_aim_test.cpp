@@ -110,3 +110,59 @@ TEST_CASE("boss aim: quarters are capped at the wire's most") {
     REQUIRE(out);
     CHECK(out->hits[0].quarters == proto::kMaxBossAimQuarters);
 }
+
+TEST_CASE("boss aim P2: the last hitter for 4 s, a stunned boss the nearest") {
+    Policy p;
+    const proto::Vec3 boss{0, 0, 0};
+    std::vector<Candidate> c{At(0, 3.0f), At(2, 12.0f), At(3, 50.0f)};
+    // Nearest: our Link.
+    auto pick = p.Choose(kBoss, boss, c);
+    REQUIRE(pick);
+    CHECK(pick->player == 0);
+    CHECK(pick->why == CoopBossAim::Why::nearest);
+    // P2 hit her: she turns to P2, far as P2 is.
+    CoopBossAim::Mood mood;
+    mood.hitter = 2;
+    pick = p.Choose(kBoss, boss, c, mood);
+    REQUIRE(pick);
+    CHECK(pick->player == 2);
+    CHECK(pick->changed);
+    CHECK(pick->why == CoopBossAim::Why::hitter);
+    // Stunned: the nearest again, hitter or not.
+    mood.stunned = true;
+    pick = p.Choose(kBoss, boss, c, mood);
+    REQUIRE(pick);
+    CHECK(pick->player == 0);
+    CHECK(pick->changed);
+    CHECK(pick->why == CoopBossAim::Why::stunned);
+    // A hitter outside her area (P3, 50 m) or not ok is never chosen.
+    mood = {};
+    mood.hitter = 3;
+    pick = p.Choose(kBoss, boss, c, mood);
+    REQUIRE(pick);
+    CHECK(pick->player == 0);
+    c[1].ok = false;
+    mood.hitter = 2;
+    pick = p.Choose(kBoss, boss, c, mood);
+    REQUIRE(pick);
+    CHECK(pick->player == 0);
+}
+
+TEST_CASE("boss aim P2: the board keeps the hitter for kHitterUs and the stun as last said") {
+    Board b;
+    CHECK_FALSE(b.MoodOf(kBoss, 10).hitter);
+    b.Stunned(kBoss, false);  // nothing kept for a boss never marked
+    b.HitBy(kBoss, 2, 1000);
+    CHECK(b.MoodOf(kBoss, 1000).hitter == std::optional<std::uint8_t>(2));
+    CHECK(b.MoodOf(kBoss, 1000 + CoopBossAim::kHitterUs - 1).hitter == std::optional<std::uint8_t>(2));
+    CHECK_FALSE(b.MoodOf(kBoss, 1000 + CoopBossAim::kHitterUs).hitter);
+    b.HitBy(kBoss, 0, 2000);  // our Link
+    CHECK(b.MoodOf(kBoss, 2000).hitter == std::optional<std::uint8_t>(0));
+    b.Stunned(kBoss, true);
+    CHECK(b.MoodOf(kBoss, 2000).stunned);
+    b.Stunned(kBoss, false);
+    CHECK_FALSE(b.MoodOf(kBoss, 2000).stunned);
+    // A boss no longer steered here: forgotten.
+    b.KeepOwned({});
+    CHECK_FALSE(b.MoodOf(kBoss, 2000).hitter);
+}
