@@ -221,7 +221,7 @@ void EnetServer::handle(const ENetEvent& event) {
         break;
       }
       ConnectionId id = next_id_++;
-      if (!session_.connected(id, now_us(), event.peer->address.host)) {
+      if (!session_.connected(id, now_us(), event.peer->address.host, event.peer->address.port)) {
         // Too many connections from this address without HELLO: drop it at
         // once, freeing its ENet slot. ENet reports no DISCONNECT for it.
         event.peer->data = nullptr;

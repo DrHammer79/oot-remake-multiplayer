@@ -611,6 +611,10 @@ void Menu::RunHost(HostJob job, const std::atomic<bool>& stop) {
             }
             if (steam) {
                 for (const std::string& line : steam->Service(0)) {
+                    // Steam guest links (design-steam-relay-0144 phase 5): which 127.0.0.1 port is which Steam player.
+                    std::uint16_t peer_port = 0;
+                    std::uint64_t member = 0;
+                    if (CoopSteamLink::ParsePeerLine(line, peer_port, member)) host.set_steam_member(peer_port, member);
                     if (!SteamHostLine(line)) {
                         steam.reset();
                         break;
@@ -951,7 +955,10 @@ bool Menu::SteamHostLine(const std::string& line) {
         Say("coop: host: Steam: off (" + (rest.empty() ? std::string("the Steam link ended") : rest) + ")");
         return false;
     } else if (head == "PEER") {
-        Say("coop: host: Steam: player link " + rest);
+        // "<n> in|out" only: the port and the Steam member id stay out of the log.
+        const std::size_t second = rest.find(' ');
+        const std::size_t third = second == std::string::npos ? std::string::npos : rest.find(' ', second + 1);
+        Say("coop: host: Steam: player link " + rest.substr(0, third));
     } else if (head == "PING") {
         Say("coop: host: Steam: round trip to Steam player " + rest + " ms");
     } else if (head == "RELAY") {
@@ -987,11 +994,11 @@ void Menu::RunSteamJoin(SteamJoinJob job, const std::atomic<bool>& stop) {
         bool connected = false;
         while (!stop) {
             for (const std::string& line : steam.Service(kRoundMs)) {
-                if (line.rfind("OPEN ", 0) == 0 && !connected) {
-                    const unsigned long port = std::strtoul(line.c_str() + 5, nullptr, 10);
-                    const bool ok = port > 0 && port <= 65535 && hooks_.connect &&
-                                    hooks_.connect(Target{"127.0.0.1", static_cast<std::uint16_t>(port), job.name,
-                                                          job.password});
+                std::uint16_t port = 0, link_port = 0;
+                if (!connected && CoopSteamLink::ParseOpenLine(line, port, link_port)) {
+                    Target target{"127.0.0.1", port, job.name, job.password};
+                    target.steam_link_port = link_port;   // (Steam guest links; 0: an older helper)
+                    const bool ok = hooks_.connect && hooks_.connect(target);
                     if (!ok) {
                         Fail("this game's co-op did not start (see the log)", HOS_COOP_PROBLEM_CLIENT_FAILED);
                         return;
