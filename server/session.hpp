@@ -24,6 +24,7 @@
 #include "coop/protocol/codec.hpp"
 #include "boss_parts.hpp"
 #include "coop/protocol/messages.hpp"
+#include "coop/protocol/spawn_guard.hpp"
 #include "coop/protocol/difficulty.hpp"
 #include "coop/protocol/traffic_crypto.hpp"
 #include "heroes_villains.hpp"
@@ -684,6 +685,7 @@ struct Stats {
   std::uint64_t boss_to_finder = 0;      // row 303: a boss in its pre-battle wait asked to the player whose copy claims it
   std::uint64_t boss_kept_after_event = 0;  // issue 150 (NEXT2-54): ticks a boss just out of its owner's event was kept (boss_after_event_hold_us)
   std::uint64_t boss_kept_in_event = 0;  // issue 150: ticks a boss playing its owner's event (its intro) was not asked away by a near player or a chase
+  std::uint64_t boss_stun_kept = 0;   // fix-dodongo-roll-0144: a stun by a copy kept with the owner (stun_stays)
   std::uint64_t boss_stalled = 0;       // row 149: a boss held one move boss_stall_us: its fight lock freed
   std::uint64_t parts_to_root = 0;      // row 149: a fresh group member given its root's owner at the link
   std::uint64_t damage_dropped = 0;     // DAMAGE with no owner, or from it
@@ -738,6 +740,25 @@ struct Stats {
   std::uint64_t owners_held = 0;          // objects given their first owner after owner_hold_us
   std::uint64_t ownerless_taken = 0;      // an object left with no owner, given one again (adopt_ownerless)
   std::uint64_t spawn_held = 0;           // a placed OBJECT_SPAWN kept through the owner hold, relayed after it
+  // fix-spawn-grief-0144 (coop/protocol/spawn_guard.hpp): OBJECT_SPAWNs refused, not relayed. actor: no actor a
+  // player's game makes for the others (a boss, an NPC, any other name; a placed one's announce too); many: its
+  // maker has the most of that kind alive already; fast: over its maker's spawn rate.
+  std::uint64_t spawn_refused_actor = 0;
+  std::uint64_t spawn_refused_many = 0;
+  std::uint64_t spawn_refused_fast = 0;
+  std::uint64_t spawn_refused_far = 0;  // review-0144-bj: its place over kSpawnReachM from the sender's Link
+  // Item 3 (audit-join-access-0144): DROP_SPAWN of no shared pickup, for another scene, or over kDropBurst/refill;
+  // room events over kRoomEventBurst/refill; a boss death (BOSS_SCENE outro_start) from a game not in that scene,
+  // relayed but not kept for joiners.
+  std::uint64_t drop_refused = 0;
+  std::uint64_t room_event_flood = 0;
+  std::uint64_t boss_death_unkept = 0;
+  // WORLD_BREAK/PLACE/HIT/MOVE, SIGN_CUT, GRASS_CUT refused: for a scene that is not the sender's (nor the one it just
+  // left), far from its Link (kWorldReachM), or over its rate (kWorldBurst / kWorldMoveBurst).
+  std::uint64_t world_change_refused = 0;
+  // A placed OBJECT_SPAWN (announce) refused: it renamed an object already named, or its owner's first announces were
+  // over kPlacedAnnounceLive / the rate (review-0144-bj).
+  std::uint64_t placed_announce_refused = 0;
   std::uint64_t dead_reset = 0;           // a respawn found the killed object still kept (a slower game's dying copy)
   std::uint64_t stale_scenes = 0;
   // fix-scene-relay-order-0143: a DUNGEON_EVENT, SWITCH_STATE, PLATFORM_CLOCK or PLATFORM_COUNTER naming a scene its
@@ -877,6 +898,9 @@ class Session {
   std::optional<std::uint8_t> player_number(ConnectionId id) const;
   // Shared objects the server keeps track of.
   std::size_t object_count() const { return objects_.size(); }
+  // fix-spawn-grief-0144: the guard's refusals of the player with this number since it joined (0: no such player),
+  // for moderation (an auto-kick on a flood: fix-public-automod-0144).
+  std::uint64_t guard_refusals(std::uint8_t number) const;
   // An object's owner (0: nobody) and epoch; none when it is not known.
   std::optional<std::pair<std::uint8_t, std::uint16_t>> object_owner(
       const protocol::ObjectId& id) const;
@@ -966,6 +990,19 @@ class Session {
     ModDataValues mod_data;
     ModDataValues mod_data_shown;
     std::uint64_t mod_data_due_us = 0;
+    // fix-spawn-grief-0144: its made spawns' budget (coop/protocol/spawn_guard.hpp), and its refusals since its last
+    // 'spawn guard:' log line (one a minute at most, naming the player and the actor).
+    protocol::spawn_guard::Budget spawn_budget;
+    std::uint64_t spawn_refused_logged_us = 0;
+    std::uint64_t spawn_refused_unlogged = 0;
+    // Item 3: its DROP_SPAWNs' and its room events' (DUNGEON_EVENT, SWITCH_STATE, STORY_END) rates, and every refusal
+    // of the guard it took (spawns, drops, floods, unkept boss deaths), for moderation (guard_refusals).
+    protocol::spawn_guard::Rate drop_rate;
+    protocol::spawn_guard::Rate room_event_rate;
+    protocol::spawn_guard::Rate world_rate;
+    protocol::spawn_guard::Rate world_move_rate;
+    protocol::spawn_guard::Rate placed_announce_rate;
+    std::uint64_t guard_refused = 0;
     std::deque<std::pair<std::string, std::string>> mod_data_held;
     // The scene the player is in, from its latest OBJECT_PRESENT or
     // PLAYER_SAMPLE scene; empty while not known.
@@ -1099,6 +1136,8 @@ class Session {
     // enters the scene later. Empty for a placed object nobody announced.
     std::string actor;
     std::uint8_t spawn_flags = 0;
+    // fix-spawn-grief-0144: a made one's class (spawn_guard::Kind), for its maker's live count.
+    protocol::spawn_guard::Kind spawn_kind = protocol::spawn_guard::Kind::refused;
     std::uint32_t serial = 0;  // the group number when it is a group's root
     std::optional<protocol::ObjectId> root;  // the group it follows
     std::set<protocol::ObjectId> members;    // the objects that follow it
@@ -1191,6 +1230,10 @@ class Session {
                     refused_finish = 0;
       // fix-boss-sync-0144: refused stuns asked again (boss_stun_retry_us): given, met by the owner's own stun, lapsed.
       std::uint32_t again_given = 0, again_met = 0, again_lapsed = 0;
+      // fix-dodongo-roll-0144: stuns by a copy kept with the owner by its row (TurnRule::stun_stays): the owner's game
+      // replays them. one_owner_said: its log line said this fight.
+      std::uint32_t kept_one_owner = 0;
+      bool one_owner_said = false;
       std::uint64_t said_at = 0;
       bool changed = false;  // since its last line
       bool ended = false;    // its end line said (until it is alive again)
@@ -1595,6 +1638,22 @@ class Session {
   void send_streamed(ConnectionId from, const Connection& sender, std::uint8_t channel,
                      const protocol::Message& m, std::uint64_t now_us);
   void log(const std::string& line) const;
+  // fix-spawn-grief-0144: whether the host's Trial of Courage run is on (its MOD_DATA "coop" "trial_run").
+  bool trial_run_on() const;
+  // fix-spawn-grief-0144: a made OBJECT_SPAWN's check (spawn_guard): false = refused, counted, logged once a minute.
+  bool spawn_allowed(Connection& c, const protocol::ObjectSpawn& spawn, protocol::spawn_guard::Kind kind,
+                     std::uint64_t now_us);
+  // One refusal of the guard: counted on the player (guard_refusals) and logged once a minute per player.
+  void guard_refused(Connection& c, const std::string& what, std::uint64_t now_us);
+  // fix-spawn-grief-0144 (coordinator 19:40): a change to the world of the sender's scene, from that scene (or the one
+  // it just left), near its Link (at: the place it names, none: not judged), at a game's rate. False = refused.
+  bool world_allowed(Connection& c, const std::string& scene, const protocol::Vec3* at, bool move, const char* what,
+                     std::uint64_t now_us);
+  // review-0144-bj: a placed announce from its owner: never a rename; a first one within its owner's cap and rate.
+  bool placed_announce_allowed(ConnectionId id, Connection& c, const Object& o, const protocol::ObjectSpawn& spawn,
+                               std::uint64_t now_us);
+  // review-0144-bj: whether a spawn's place is too far from the sender's fresh Link place (kSpawnReachM) or not finite.
+  bool spawn_far(const Connection& c, const protocol::ObjectSpawn& spawn, std::uint64_t now_us) const;
  public:
   // The client a joiner runs, for the server's log (docs/crossplay.md): its HELLO's build_id, printable ASCII only, at
   // most 48 characters; "unnamed" when none.
