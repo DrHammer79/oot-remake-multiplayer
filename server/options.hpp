@@ -96,6 +96,8 @@ struct CommandLine {
   bool dbno = true;
   // --boss-one-owner on|off: SessionConfig::boss_one_owner (design-boss-owner-model-0144 P1a); on by default.
   bool boss_one_owner = true;
+  // --boss-parts-follow-root on|off: SessionConfig::boss_parts_follow_root (design-boss-owner-model-0144 P4); on.
+  bool boss_parts_follow_root = true;
   // --approve-joins: the host lets each new player in (docs/protocol.md,
   // "Host approval"); off by default.
   bool approve_joins = false;

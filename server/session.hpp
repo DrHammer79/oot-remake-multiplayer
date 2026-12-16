@@ -407,6 +407,12 @@ struct SessionConfig {
   // over until phase 3 (logged 'stun exception'). false (coop_server --boss-one-owner off): turns and rotations as
   // before.
   bool boss_one_owner = true;
+  // design-boss-owner-model-0144 P4 (rule 5): a boss's own parts (object_group::own_owner: Morpha's tentacles, Bongo
+  // Bongo's hands, Barinade's parts, Twinrova's sisters) follow their root's owner as its plain parts do, so one game
+  // runs the whole boss; a part mid-attack (a grab, a slam) ends it first, and one the root's owner has not loaded
+  // keeps part_owner's first pick and owner-unfit rules. false (coop_server --boss-parts-follow-root off): a player of
+  // their own (part_owner), as before.
+  bool boss_parts_follow_root = true;
   // Never mid-attack (enemy survey, 2026-11-21): while an enemy's owner says its attack runs, no rule but a turn
   // (which waits for the attack's end) and an unfit owner moves it: not a nearer player, not a chase, not the
   // near rule. A grab or hold (Like Like, Redead, Wallmaster, Floormaster, Dead Hand, a Bubble) stays on the
