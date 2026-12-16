@@ -41,8 +41,11 @@ inline constexpr std::uint32_t kSetsPerSecond = 4;
 // Phase 2: the player who last hit the boss is gone at for this long (design: "last hitter for 4 s").
 inline constexpr std::uint64_t kHitterUs = 4'000'000;
 
-// The bosses in kSteeredBosses (their N4 rows are clean, docs/boss-multiplayer.md "Boss target steer"). The server's
-// no-turn row (server/boss_turns.hpp TurnRule::steered) names the same bosses.
+// The bosses in kSteeredBosses (their N4 rows are clean, docs/boss-multiplayer.md "Boss target steer"), and with
+// all (design-boss-owner-model-0144 phase 1b, switch CoopCoreSwitches::BossSteerAll, key boss_steer_all) those in
+// kSteeredAllBosses too. The one-argument form reads the switch. The server's no-turn row
+// (server/boss_turns.hpp TurnRule::steered; every boss with boss_one_owner, phase 1a) is the server's own.
+bool Steered(std::string_view actor, bool all);
 bool Steered(std::string_view actor);
 // The bosses steered so far (one added per phase 3 commit, each a clean N4 row).
 inline constexpr std::string_view kSteeredBosses[] = {
@@ -57,6 +60,54 @@ inline constexpr std::string_view kSteeredBosses[] = {
     "Enemy_DungeonBoss_Ganon_SecondHalfBattle",
     "Enemy_DungeonBoss_Gohma",  // phase 1; N4 clean (only her event's OneShotSetOwnAsInstrumentPlayer)
 };
+// design-boss-owner-model-0144 phase 1b: the N4 check of every other boss (docs/boss-multiplayer.md "Boss target
+// steer", phase 1b). Passes: none of its AI nodes reads a Player-only state of its TARGET that picks an attack or acts
+// on a player; its target reads are place, direction, validity, sameness or defeat (they read a real-Player copy as
+// well as our Link). A read of OUR Player (lens of truth, hiding hole, out of room) does not depend on the target and
+// is the same steered or not.
+inline constexpr std::string_view kSteeredAllBosses[] = {
+    // No target state node; his flying and land attacks read the target's place only. His rally ball is each game's
+    // own shot until phase 4 (the copy player returns their own game's ball, as Barinade's beam).
+    "Enemy_DungeonBoss_PhantomGanon",
+    // Ganondorf_Common_IsSpecialAttackForNearPlayer is a board bool his punch sets from the distance to his target.
+    "Enemy_DungeonBoss_Ganondorf",
+    // His body reads only QueryTargetIsValid (QueryGetPlayerStatusIsActiveGlassTruth is our own Player's lens). His
+    // hands fail (below) and are parts of their own: not steered here (phase 4 steers parts).
+    "Enemy_DungeonBoss_BongoBongo",
+    // Mid-bosses: only the common enemy nodes (TargetIsValid / IsDefeated / IsInaccessible) and their events.
+    "Enemy_MiddleBoss_BigOcto",
+    "Enemy_MiddleBoss_Poe_Meg",
+    "Enemy_MiddleBoss_FlareDancer",  // IsCheckPlayerAttackOnly is a param of her hookshot-hit sensor (false)
+    // QueryTargetIsSameTarget (sameness) and the pair's CoopSwitch read places; ContactSurfaceMaterial is physics.
+    "Enemy_MiddleBoss_Lizalfos",
+    // QueryTargetIsSameTarget; ForbidAttackPermission is the game's per-target attack slot (any target);
+    // QueryTargetGetIsActiveSkipASEvent only sets his own IsTargetPosLock during a large attack (a copy: no lock, the
+    // swing still goes at its place).
+    "Enemy_MiddleBoss_IronKnuckle_Nabooru",
+};
+// The bosses whose N4 check FAILED (phase 1b): they keep one owner unsteered (they go at the owner's Link). Said once
+// per fight in the owner's game ('boss aim: <boss> not steered').
+struct NotSteered {
+    std::string_view actor;
+    std::string_view why;
+};
+inline constexpr NotSteered kNotSteered[] = {
+    {"Enemy_DungeonBoss_Morpha", "QueryTargetIsSwim picks her attack from the target's swimming"},
+    {"Enemy_DungeonBoss_Twinrova", "QueryTargetGetTargetEquipedMirrorShieldAbsorbElement picks her element"},
+    {"Enemy_DungeonBoss_Kotake", "QueryKotakeKoumeGetBattleTargetMirrorShieldState picks her shot"},
+    {"Enemy_DungeonBoss_Koume", "QueryKotakeKoumeGetBattleTargetMirrorShieldState picks her shot"},
+    {"Enemy_KotakeKoumeBattleManager", "the sisters read the target's Mirror Shield state"},
+    {"Enemy_DungeonBoss_BongoBongo_LeftHand", "grab: OneShotEnemyRequestPredationEatDamageToPlayer, catch position"},
+    {"Enemy_DungeonBoss_BongoBongo_RightHand", "grab: OneShotEnemyRequestPredationEatDamageToPlayer, catch position"},
+    {"Enemy_DeadHand", "his hands' grab acts on the Player (PredationEatDamageToPlayer, QueryIsPlayerChild)"},
+    {"Enemy_MiddleBoss_GerudoThief", "QueryPlayerGetCurrentActionVerb / TargetIsInAttackMotionLastFrame pick her counter"},
+    {"Enemy_MiddleBoss_GerudoThief_02", "QueryPlayerGetCurrentActionVerb / TargetIsInAttackMotionLastFrame pick her counter"},
+    {"Enemy_MiddleBoss_GerudoThief_03", "QueryPlayerGetCurrentActionVerb / TargetIsInAttackMotionLastFrame pick her counter"},
+    {"Enemy_MiddleBoss_GerudoThief_04", "QueryPlayerGetCurrentActionVerb / TargetIsInAttackMotionLastFrame pick her counter"},
+    {"Enemy_MiddleBoss_DarkLink", "his mirror copy runs its own AI by design (outside the owner model)"},
+};
+// Why a boss is not steered (a kNotSteered row), none for a steered or unknown name.
+std::optional<std::string_view> NotSteeredWhy(std::string_view actor);
 
 // One player who may be gone at. player 0 = our own Link (the owner's), else the other player's number.
 struct Candidate {

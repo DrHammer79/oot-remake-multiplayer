@@ -2,6 +2,8 @@
 // design-boss-target-steer-0142 phase 1: the boss aim rules (coop_boss_aim.h).
 #include "coop_boss_aim.h"
 
+#include "coop_core_switches.h"
+
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -9,13 +11,29 @@
 namespace CoopBossAim {
 namespace proto = coop::protocol;
 
-bool Steered(std::string_view actor) {
-    // docs/boss-multiplayer.md "Boss target steer, phase 0 proof", N4 per boss: only the clean rows. Open (not
-    // steered, they keep turns): Phantom Ganon, Morpha, Bongo Bongo, Twinrova, Ganondorf, Dead Hand.
+bool Steered(std::string_view actor, bool all) {
+    // docs/boss-multiplayer.md "Boss target steer", N4 per boss: only the clean rows (phase 1b: kSteeredAllBosses
+    // too; the failed ones are kNotSteered).
     for (const std::string_view steered : kSteeredBosses) {
         if (actor == steered) return true;
     }
+    if (!all) return false;
+    for (const std::string_view steered : kSteeredAllBosses) {
+        if (actor == steered) return true;
+    }
     return false;
+}
+
+bool Steered(std::string_view actor) {
+    static const bool all = CoopCoreSwitches::BossSteerAll();  // read once, as every switch
+    return Steered(actor, all);
+}
+
+std::optional<std::string_view> NotSteeredWhy(std::string_view actor) {
+    for (const NotSteered& n : kNotSteered) {
+        if (actor == n.actor) return n.why;
+    }
+    return std::nullopt;
 }
 
 float Distance(const proto::Vec3& a, const proto::Vec3& b) {

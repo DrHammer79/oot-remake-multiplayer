@@ -32,5 +32,8 @@ inline bool Puppets() { return EnvOnUnlessOff("LICHII_COOP_PUPPET"); }
 inline bool Objects() { return EnvOnUnlessOff("LICHII_COOP_OBJECTS"); }
 // Objects a player makes (seeds, nuts, bombs, arrows) shown in the other games (coop_spawn.cpp).
 inline bool Spawn() { return EnvOnUnlessOff("LICHII_COOP_SPAWN"); }
+// design-boss-owner-model-0144 phase 1b (key boss_steer_all): every boss whose N4 check passed is steered
+// (CoopBossAim::kSteeredAllBosses), not only the first six. "0"/"off": only the first six, as before.
+inline bool BossSteerAll() { return EnvOnUnlessOff("LICHII_COOP_BOSS_STEER_ALL"); }
 
 }  // namespace CoopCoreSwitches

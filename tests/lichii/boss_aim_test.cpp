@@ -23,11 +23,32 @@ TEST_CASE("boss aim: the bosses with a clean N4 row are steered, the others not"
     CHECK(CoopBossAim::Steered("Enemy_DungeonBoss_Volvagia"));
     CHECK(CoopBossAim::Steered("Enemy_DungeonBoss_Ganon"));
     CHECK(CoopBossAim::Steered("Enemy_DungeonBoss_Ganon_SecondHalfBattle"));
-    // Open N4 rows: they keep turns.
-    for (const char* open : {"Enemy_DungeonBoss_PhantomGanon", "Enemy_DungeonBoss_Morpha", "Enemy_DungeonBoss_BongoBongo",
-                             "Enemy_DungeonBoss_Twinrova", "Enemy_DungeonBoss_Ganondorf", "Enemy_MiddleBoss_DeadHand"}) {
-        CHECK_FALSE(CoopBossAim::Steered(open));
+    // Phase 1b's rows: steered only with boss_steer_all; the first six either way.
+    for (const auto all : CoopBossAim::kSteeredAllBosses) {
+        CHECK(CoopBossAim::Steered(all, true));
+        CHECK_FALSE(CoopBossAim::Steered(all, false));
+        CHECK_FALSE(CoopBossAim::NotSteeredWhy(all).has_value());
     }
+    for (const auto first : CoopBossAim::kSteeredBosses) {
+        CHECK(CoopBossAim::Steered(first, false));
+        CHECK(CoopBossAim::Steered(first, true));
+    }
+    for (const char* name : {"Enemy_DungeonBoss_PhantomGanon", "Enemy_DungeonBoss_Ganondorf", "Enemy_DungeonBoss_BongoBongo",
+                             "Enemy_MiddleBoss_IronKnuckle_Nabooru", "Enemy_MiddleBoss_Lizalfos"}) {
+        CHECK(CoopBossAim::Steered(name, true));
+    }
+    // Failed N4 checks: never steered, each with its reason.
+    for (const auto& n : CoopBossAim::kNotSteered) {
+        CHECK_FALSE(CoopBossAim::Steered(n.actor, true));
+        REQUIRE(CoopBossAim::NotSteeredWhy(n.actor).has_value());
+        CHECK_FALSE(CoopBossAim::NotSteeredWhy(n.actor)->empty());
+    }
+    for (const char* open : {"Enemy_DungeonBoss_Morpha", "Enemy_DungeonBoss_Twinrova", "Enemy_DeadHand",
+                             "Enemy_DungeonBoss_BongoBongo_LeftHand", "Enemy_MiddleBoss_GerudoThief"}) {
+        CHECK_FALSE(CoopBossAim::Steered(open, true));
+        CHECK(CoopBossAim::NotSteeredWhy(open).has_value());
+    }
+    CHECK_FALSE(CoopBossAim::NotSteeredWhy("Enemy_DungeonBoss_Gohma").has_value());
 }
 
 TEST_CASE("boss aim: the nearest, kept until another is 2 m nearer") {
