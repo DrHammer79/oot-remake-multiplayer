@@ -20,15 +20,21 @@ struct Side {
   std::vector<Frame> frames;
   std::vector<PeerLink> told;
   std::vector<std::string> logs;
+  std::uint64_t server_now = 0;   // the server clock (0: unknown, no lateness check)
   PeerLinks links;
-  Side()
-      : links([this] {
+  explicit Side(std::uint32_t pose_cap = 160'000)
+      : links([this, pose_cap] {
           PeerLinksConfig c;
           c.to_helper = [this](std::span<const std::uint8_t> f) { frames.emplace_back(f.begin(), f.end()); };
           c.to_server = [this](const PeerLink& l) { told.push_back(l); };
           c.log = [this](const std::string& s) { logs.push_back(s); };
+          c.server_now_us = [this] { return server_now; };
+          c.pose_cap_bytes_per_second = pose_cap;
           return c;
         }()) {}
+  bool logged(const std::string& part) const {
+    return std::any_of(logs.begin(), logs.end(), [&](const std::string& l) { return l.find(part) != std::string::npos; });
+  }
   std::vector<Frame> take(std::uint8_t kind) {
     std::vector<Frame> out, rest;
     for (Frame& f : frames) (f[0] == kind ? out : rest).push_back(std::move(f));
@@ -177,6 +183,163 @@ TEST_CASE("peer links: poses go every one while near, every far_pose_every-th wh
   a.frames.clear();
   for (int i = 0; i < 9; ++i) a.links.send(Message{pose});
   CHECK(a.take(static_cast<std::uint8_t>(LinkFrame::data)).size() == 9);
+}
+
+namespace {
+PlayerPose a_pose() {
+  PlayerPose pose;
+  pose.skeleton = 7;
+  PoseBone bone;
+  bone.bone = 3;
+  bone.rotation = std::uint32_t{0xDFF7FDFFu};
+  pose.bones.push_back(bone);
+  return pose;
+}
+
+// One step of A's samples, stamped at t (server clock): B hears it by the server at t + by_server and by the link at
+// t + by_link (us), and judges at the later one.
+void both_paths(Side& a, Side& b, std::uint32_t seq, std::uint64_t t, std::uint64_t by_server, std::uint64_t by_link) {
+  PlayerSample s = sample(seq);
+  s.time.server_time_us = t;
+  s.player_number = 2;
+  b.server_now = t + by_server;
+  b.links.heard(Message{s});
+  a.links.send(Message{s});
+  b.server_now = t + by_link;
+  for (const Frame& f : a.take(static_cast<std::uint8_t>(LinkFrame::data))) REQUIRE(b.links.receive(f, b.server_now));
+  b.links.tick(std::max(t + by_server, t + by_link));
+}
+}  // namespace
+
+TEST_CASE("peer links: a link later than the server path for 5 s is put down, one line with both latenesses") {
+  Side a, b;
+  a.links.offer(offer_of(3, 0xB0B), 2);
+  b.links.offer(offer_of(2, 0xA11), 3);
+  a.frames.clear();
+  b.frames.clear();
+  std::uint64_t t = 10'000'000;
+  std::uint32_t seq = 1;
+  // Better by the link for 6 s: kept.
+  for (int i = 0; i < 120; ++i, t += 50'000) both_paths(a, b, seq++, t, 60'000, 20'000);
+  CHECK_FALSE(b.links.empty());
+  CHECK(std::none_of(b.told.begin(), b.told.end(), [](const PeerLink& l) { return l.worse; }));
+  // Later by the link for 4.5 s, then better again: the 5 s start over.
+  for (int i = 0; i < 90; ++i, t += 50'000) both_paths(a, b, seq++, t, 30'000, 90'000);
+  for (int i = 0; i < 40; ++i, t += 50'000) both_paths(a, b, seq++, t, 30'000, 5'000);
+  CHECK_FALSE(b.links.empty());
+  // Later by the link for 5 s: put down, PEER_LINK worse, CLOSE to the helper, one line.
+  for (int i = 0; i < 110 && !b.links.empty(); ++i, t += 50'000) both_paths(a, b, seq++, t, 30'000, 90'000);
+  CHECK(b.links.empty());
+  REQUIRE_FALSE(b.told.empty());
+  CHECK(b.told.back().worse);
+  CHECK_FALSE(b.told.back().up);
+  CHECK(b.told.back().link == 9);
+  CHECK(b.take(static_cast<std::uint8_t>(LinkFrame::close)).size() == 1);
+  const auto put = std::count_if(b.logs.begin(), b.logs.end(),
+                                 [](const std::string& l) { return l.find("put down") != std::string::npos; });
+  CHECK(put == 1);
+  CHECK(b.logged("Steam link with P2 put down: later than the server path for 5 s (link "));
+  CHECK(b.logged(" ms, server "));
+  CHECK_FALSE(b.logged("closed ("));   // (the put-down line is the only one)
+  // The server's PEER_END that follows changes nothing.
+  b.links.end(PeerEnd{2, 9});
+  CHECK(b.frames.empty());
+}
+
+TEST_CASE("peer links: no lateness check without the server clock or samples by both paths") {
+  Side a, b;
+  a.links.offer(offer_of(3, 0xB0B), 2);
+  b.links.offer(offer_of(2, 0xA11), 3);
+  a.frames.clear();
+  std::uint64_t t = 10'000'000;
+  // Link samples only (the server stopped relaying before any came by it): nothing to compare.
+  for (std::uint32_t i = 1; i <= 200; ++i, t += 50'000) {
+    PlayerSample s = sample(i);
+    s.time.server_time_us = t;
+    a.links.send(Message{s});
+    b.server_now = t + 200'000;
+    for (const Frame& f : a.take(static_cast<std::uint8_t>(LinkFrame::data))) REQUIRE(b.links.receive(f, t));
+    b.links.tick(t);
+  }
+  CHECK_FALSE(b.links.empty());
+}
+
+TEST_CASE("peer links: pose upload over the cap -> far poses on every link, then poses by the server, once each") {
+  Side a(/*pose_cap*/ 300), b;
+  a.links.offer(offer_of(3, 0xB0B), 2);
+  b.links.offer(offer_of(2, 0xA11), 3);
+  // A's link is up (8 of B's samples came over it).
+  for (std::uint32_t i = 1; i <= 8; ++i) {
+    b.links.send(Message{sample(i)});
+    for (const Frame& f : b.take(static_cast<std::uint8_t>(LinkFrame::data))) REQUIRE(a.links.receive(f, 1000));
+  }
+  REQUIRE(a.links.up(3));
+  a.frames.clear();
+  a.told.clear();
+  const PlayerPose pose = a_pose();
+  std::uint64_t now = 1'000;
+  std::uint32_t seq = 9;
+  const auto second = [&](int poses) {   // 50 poses in one second; B's samples keep A's link up
+    std::size_t sent = 0;
+    for (int i = 0; i < poses; ++i) {
+      a.links.send(Message{pose});
+      sent += a.take(static_cast<std::uint8_t>(LinkFrame::data)).size();
+      now += 1'000'000 / static_cast<std::uint64_t>(poses);
+      b.links.send(Message{sample(seq++)});
+      for (const Frame& f : b.take(static_cast<std::uint8_t>(LinkFrame::data))) REQUIRE(a.links.receive(f, now));
+      a.links.tick(now);
+    }
+    return sent;
+  };
+  a.links.tick(now);   // (the window opens)
+  CHECK(second(50) == 50);   // near (no position known): every one
+  CHECK(a.links.pose_step() == 1);
+  CHECK(a.logged("Steam links pose upload "));
+  CHECK(a.logged("KB/s cap: every link gets far poses only"));
+  CHECK(a.told.empty());
+  CHECK(second(50) == 17);   // every 3rd (pose counts 50-99), still over the cap
+  CHECK(a.links.pose_step() == 2);
+  CHECK(a.logged("poses go through the server again"));
+  REQUIRE(a.told.size() == 1);
+  CHECK(a.told[0].up);
+  CHECK(a.told[0].poses_by_server);
+  CHECK(second(50) == 0);
+  // Samples and Navi stay on the link.
+  a.links.send(Message{sample(1)});
+  a.links.send(Message{NaviSample{}});
+  CHECK(a.take(static_cast<std::uint8_t>(LinkFrame::data)).size() == 2);
+  const auto lines = std::count_if(a.logs.begin(), a.logs.end(),
+                                   [](const std::string& l) { return l.find("pose upload") != std::string::npos; });
+  CHECK(lines == 2);
+  // A quiet second says down with poses still by the server; every link closed: judged afresh.
+  a.links.tick(now + 2'000'000);
+  REQUIRE(a.told.size() == 2);
+  CHECK_FALSE(a.told[1].up);
+  CHECK(a.told[1].poses_by_server);
+  a.links.clear();
+  CHECK(a.links.pose_step() == 0);
+}
+
+TEST_CASE("peer links: PEER_LINK flags byte round-trips, the 4-byte form reads as no flags") {
+  for (const PeerLink& l : {PeerLink{3, 9, true, true, false}, PeerLink{3, 9, false, false, true},
+                            PeerLink{3, 9, false, true, true}, PeerLink{3, 9, true}}) {
+    Frame bytes;
+    REQUIRE(encode(Message{l}, bytes) == Error::none);
+    Message back;
+    REQUIRE(decode(bytes, back) == Error::none);
+    CHECK(std::get<PeerLink>(back) == l);
+  }
+  Frame plain, flagged;
+  REQUIRE(encode(Message{PeerLink{3, 9, true}}, plain) == Error::none);
+  REQUIRE(encode(Message{PeerLink{3, 9, true, true}}, flagged) == Error::none);
+  CHECK(flagged.size() == plain.size() + 1);
+  // up with worse is no word a game says; unknown flag bits are refused.
+  Frame bad = flagged;
+  bad.back() = 2;
+  Message out;
+  CHECK(decode(bad, out) != Error::none);
+  bad.back() = 4;
+  CHECK(decode(bad, out) != Error::none);
 }
 
 TEST_CASE("peer links: PEER_OFFER, PEER_LINK and PEER_END round-trip, by their senders and channel only") {

@@ -41,6 +41,26 @@ void PeerLinks::frame(LinkFrame kind, std::uint16_t link, std::span<const std::u
   config_.to_helper(out);
 }
 
+void PeerLinks::link_says(std::uint8_t other, const Link& l, bool up, bool worse) {
+  if (!config_.to_server) return;
+  proto::PeerLink m{other, l.number, up};
+  m.poses_by_server = pose_step_ >= 2;
+  m.worse = worse;
+  config_.to_server(m);
+}
+
+std::optional<double> PeerLinks::late_us(const proto::Message& m) const {
+  const auto* s = std::get_if<proto::PlayerSample>(&m);
+  if (s == nullptr || !config_.server_now_us) return std::nullopt;
+  const std::uint64_t now = config_.server_now_us();
+  if (now == 0 || s->time.server_time_us == 0) return std::nullopt;
+  return static_cast<double>(now) - static_cast<double>(s->time.server_time_us);
+}
+
+namespace {
+void smooth(std::optional<double>& into, double v) { into = into ? *into + (v - *into) / 8.0 : v; }
+}  // namespace
+
 bool PeerLinks::up(std::uint8_t other) const {
   const auto it = links_.find(other);
   return it != links_.end() && it->second.up;
@@ -66,8 +86,13 @@ void PeerLinks::close(std::uint8_t other, const char* why) {
   const auto it = links_.find(other);
   if (it == links_.end()) return;
   frame(LinkFrame::close, it->second.number, {});
-  say("coop: net: Steam link with P" + std::to_string(other) + " closed (" + why + ")");
+  if (why != nullptr) say("coop: net: Steam link with P" + std::to_string(other) + " closed (" + why + ")");
   links_.erase(it);
+  if (links_.empty()) {   // (a new place, new links: the pose upload is judged again from the start)
+    pose_step_ = 0;
+    pose_window_us_ = 0;
+    pose_bytes_ = 0;
+  }
 }
 
 void PeerLinks::end(const proto::PeerEnd& end) {
@@ -98,6 +123,8 @@ void PeerLinks::send(const proto::Message& message) {
         const float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
         near = dx * dx + dy * dy + dz * dz <= l.near_distance * l.near_distance;
       }
+      if (pose_step_ >= 2) continue;   // (over the cap: poses by the server)
+      if (pose_step_ == 1) near = false;   // (over the cap: every link as far)
       const bool take = near || l.far_pose_every <= 1 || l.pose_count % l.far_pose_every == 0;
       ++l.pose_count;
       if (!take) continue;
@@ -105,7 +132,17 @@ void PeerLinks::send(const proto::Message& message) {
     const auto sealed = l.cipher->seal(proto::kChannelPlayerSamples, plain);
     if (!sealed) continue;
     frame(LinkFrame::data, l.number, *sealed);
+    if (pose) pose_bytes_ += 3 + sealed->size();
   }
+}
+
+void PeerLinks::heard(const proto::Message& message) {
+  if (!std::holds_alternative<proto::PlayerSample>(message)) return;
+  const auto from = proto::sender_of(message);
+  if (!from) return;
+  const auto it = links_.find(*from);
+  if (it == links_.end()) return;
+  if (const auto late = late_us(message)) smooth(it->second.server_late_us, *late);
 }
 
 std::optional<proto::Message> PeerLinks::receive(std::span<const std::uint8_t> bytes, std::uint64_t now_us) {
@@ -124,22 +161,67 @@ std::optional<proto::Message> PeerLinks::receive(std::span<const std::uint8_t> b
   // The sender's own player field is never trusted: the link says who it is (as the server's set_sender).
   if (!proto::set_sender(m, it->first)) return std::nullopt;
   if (const auto* s = std::get_if<proto::PlayerSample>(&m); s != nullptr && s->position) l.position = s->position;
+  if (const auto late = late_us(m)) smooth(l.link_late_us, *late);
   l.last_us = now_us;
   if (!l.up && ++l.received >= config_.up_after) {
     l.up = true;
-    if (config_.to_server) config_.to_server(proto::PeerLink{it->first, l.number, true});
+    link_says(it->first, l, true);
     say("coop: net: Steam link with P" + std::to_string(it->first) + " up");
   }
   return m;
 }
 
 void PeerLinks::tick(std::uint64_t now_us) {
+  std::vector<std::uint8_t> worse;
   for (auto& [other, l] : links_) {
+    // Later than the server path (both smoothed): for worse_for_us, put down (one line, both latenesses).
+    if (l.link_late_us && l.server_late_us && *l.link_late_us > *l.server_late_us) {
+      if (l.worse_since_us == 0) l.worse_since_us = now_us == 0 ? 1 : now_us;
+      if (now_us >= l.worse_since_us + config_.worse_for_us) {
+        worse.push_back(other);
+        continue;
+      }
+    } else {
+      l.worse_since_us = 0;
+    }
     if (!l.up || now_us < l.last_us + config_.silent_us) continue;
     l.up = false;
     l.received = 0;
-    if (config_.to_server) config_.to_server(proto::PeerLink{other, l.number, false});
+    link_says(other, l, false);
     say("coop: net: Steam link with P" + std::to_string(other) + " down (quiet 1 s): through the server again");
+  }
+  for (const std::uint8_t other : worse) {
+    const Link& l = links_.at(other);
+    const auto ms = [](double us) { return std::to_string(static_cast<long long>(us / 1000.0)); };
+    say("coop: net: Steam link with P" + std::to_string(other) + " put down: later than the server path for " +
+        std::to_string(config_.worse_for_us / 1'000'000) + " s (link " + ms(*l.link_late_us) + " ms, server " +
+        ms(*l.server_late_us) + " ms): through the server again");
+    link_says(other, l, false, true);
+    close(other, nullptr);
+  }
+  // Pose upload share: one window a second while links are open.
+  if (links_.empty() || config_.pose_cap_bytes_per_second == 0 || pose_step_ >= 2) return;
+  if (pose_window_us_ == 0) {
+    pose_window_us_ = now_us == 0 ? 1 : now_us;
+    pose_bytes_ = 0;
+    return;
+  }
+  if (now_us < pose_window_us_ + 1'000'000) return;
+  const std::uint64_t per_second = pose_bytes_ * 1'000'000 / (now_us - pose_window_us_);
+  pose_window_us_ = now_us;
+  pose_bytes_ = 0;
+  if (per_second <= config_.pose_cap_bytes_per_second) return;
+  ++pose_step_;
+  const std::string head = "coop: net: Steam links pose upload " + std::to_string(per_second / 1000) +
+                           " KB/s over the " + std::to_string(config_.pose_cap_bytes_per_second / 1000) +
+                           " KB/s cap: ";
+  if (pose_step_ == 1) {
+    say(head + "every link gets far poses only");
+    return;
+  }
+  say(head + "poses go through the server again");
+  for (const auto& [other, l] : links_) {
+    if (l.up) link_says(other, l, true);   // (the server relays this game's poses to the linked ones again)
   }
 }
 
