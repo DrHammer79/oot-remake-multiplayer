@@ -156,6 +156,8 @@ float Distance(const coop::protocol::Vec3& a, const coop::protocol::Vec3& b);
 inline constexpr std::uint64_t kIdleUs = 15'000'000;
 inline constexpr std::uint64_t kIdleAvoidUs = 10'000'000;
 inline constexpr std::uint64_t kLostUs = 3'000'000;
+// A boss that moved this far from where it last acted acts too (a walk or a circle in one looping animation).
+inline constexpr float kMovedM = 1.0f;
 class Keeper {
 public:
     struct Seen {
@@ -164,6 +166,7 @@ public:
         bool actor_target = false;     // slot 0 holds an actor (kind 2) whose link still holds
         std::optional<std::uint8_t> aimed;  // whom the policy has it go at now
         std::uint8_t kind = 0;         // slot 0's kind byte (said with a loss)
+        std::optional<coop::protocol::Vec3> at;  // its place (moved kMovedM = it acts)
     };
     struct Said {
         bool idle = false;
@@ -189,6 +192,7 @@ private:
         bool held = false;  // slot 0 held an actor this fight
         std::uint64_t lost_at = 0;
         bool lost_said = false;
+        std::optional<coop::protocol::Vec3> moved_from;  // its place when it last acted or moved
     };
     std::map<std::uint64_t, State> state_;
 };

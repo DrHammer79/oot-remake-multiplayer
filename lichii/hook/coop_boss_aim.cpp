@@ -40,9 +40,11 @@ Keeper::Said Keeper::See(std::uint64_t boss, std::uint64_t now_us, const Seen& s
     Said said;
     auto [it, fresh] = state_.try_emplace(boss);
     State& s = it->second;
-    if (fresh || seen.sign != s.sign || seen.hit) {
+    const bool moved = seen.at && (!s.moved_from || Distance(*seen.at, *s.moved_from) >= kMovedM);
+    if (fresh || seen.sign != s.sign || seen.hit || moved) {
         s.sign = seen.sign;
         s.active_at = now_us;
+        if (seen.at) s.moved_from = seen.at;
     }
     if (seen.actor_target) {
         s.held = true;

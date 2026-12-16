@@ -1164,6 +1164,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             if (r.who == CoopBossWatch::AimWho::ours) seen.aimed = 0;
             if (r.who == CoopBossWatch::AimWho::copy) seen.aimed = r.player;
             seen.kind = r.kind;
+            seen.at = *boss_at;
             const auto said = TheAimKeeper().See(r.key, now_us, seen);
             const auto name = [](std::optional<std::uint8_t> p) {
                 return !p ? std::string("nobody") : *p == 0 ? std::string("our Link") : "P" + std::to_string(*p);
