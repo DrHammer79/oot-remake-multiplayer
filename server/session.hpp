@@ -745,6 +745,12 @@ struct Stats {
   std::uint64_t spawn_refused_actor = 0;
   std::uint64_t spawn_refused_many = 0;
   std::uint64_t spawn_refused_fast = 0;
+  // Item 3 (audit-join-access-0144): DROP_SPAWN of no shared pickup, for another scene, or over kDropBurst/refill;
+  // room events over kRoomEventBurst/refill; a boss death (BOSS_SCENE outro_start) from a game not in that scene,
+  // relayed but not kept for joiners.
+  std::uint64_t drop_refused = 0;
+  std::uint64_t room_event_flood = 0;
+  std::uint64_t boss_death_unkept = 0;
   std::uint64_t dead_reset = 0;           // a respawn found the killed object still kept (a slower game's dying copy)
   std::uint64_t stale_scenes = 0;
   // fix-scene-relay-order-0143: a DUNGEON_EVENT, SWITCH_STATE, PLATFORM_CLOCK or PLATFORM_COUNTER naming a scene its
@@ -884,6 +890,9 @@ class Session {
   std::optional<std::uint8_t> player_number(ConnectionId id) const;
   // Shared objects the server keeps track of.
   std::size_t object_count() const { return objects_.size(); }
+  // fix-spawn-grief-0144: the guard's refusals of the player with this number since it joined (0: no such player),
+  // for moderation (an auto-kick on a flood: fix-public-automod-0144).
+  std::uint64_t guard_refusals(std::uint8_t number) const;
   // An object's owner (0: nobody) and epoch; none when it is not known.
   std::optional<std::pair<std::uint8_t, std::uint16_t>> object_owner(
       const protocol::ObjectId& id) const;
@@ -978,6 +987,11 @@ class Session {
     protocol::spawn_guard::Budget spawn_budget;
     std::uint64_t spawn_refused_logged_us = 0;
     std::uint64_t spawn_refused_unlogged = 0;
+    // Item 3: its DROP_SPAWNs' and its room events' (DUNGEON_EVENT, SWITCH_STATE, STORY_END) rates, and every refusal
+    // of the guard it took (spawns, drops, floods, unkept boss deaths), for moderation (guard_refusals).
+    protocol::spawn_guard::Rate drop_rate;
+    protocol::spawn_guard::Rate room_event_rate;
+    std::uint64_t guard_refused = 0;
     std::deque<std::pair<std::string, std::string>> mod_data_held;
     // The scene the player is in, from its latest OBJECT_PRESENT or
     // PLAYER_SAMPLE scene; empty while not known.
@@ -1614,6 +1628,8 @@ class Session {
   // fix-spawn-grief-0144: a made OBJECT_SPAWN's check (spawn_guard): false = refused, counted, logged once a minute.
   bool spawn_allowed(Connection& c, const protocol::ObjectSpawn& spawn, protocol::spawn_guard::Kind kind,
                      std::uint64_t now_us);
+  // One refusal of the guard: counted on the player (guard_refusals) and logged once a minute per player.
+  void guard_refused(Connection& c, const std::string& what, std::uint64_t now_us);
  public:
   // The client a joiner runs, for the server's log (docs/crossplay.md): its HELLO's build_id, printable ASCII only, at
   // most 48 characters; "unnamed" when none.
