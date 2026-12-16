@@ -252,12 +252,14 @@ std::string RelayShareLine(std::string_view relay_line, std::string_view passwor
 // The code a host gives its friends: its relay room line, else the relay's join code line, else the invite code (which
 // holds its password); "" none yet. `copied` (the clipboard) puts the join password after a relay line
 // (RelayShareLine); shown (the Host page's Code row) it is bare: the password is shown only when the player asks.
+// The host's Steam code (hos_coop_host.h steam_code, design-steam-relay-0144) comes first when there is one (owner,
+// 12-16: "Steam code first on the Host screen when Steam runs"), with the join password after it when copied.
 std::string HostShareText(std::string_view relay_room, std::string_view relay_code, std::string_view invite,
-                          std::string_view password, bool copied);
+                          std::string_view password, bool copied, std::string_view steam_code = {});
 // What HostShareText's line is, for the note after a copy: "room name", "join code" or "invite code". Every Copy row
 // of the host's code takes its text from HostShareText and its words from here, so the clipboard always holds the
 // code the row shows (fix-copy-code-wrong-0143: one row showed the relay's code and copied the invite code).
-const char* HostShareWords(std::string_view relay_room, std::string_view relay_code);
+const char* HostShareWords(std::string_view relay_room, std::string_view relay_code, std::string_view steam_code = {});
 // A Join line that names a relay room or join code ("<room or code>@<relay>") but no join password after it: the line
 // an older host copied. Join cannot use it alone; the guest types the host's password.
 bool RelayLineWithoutPassword(std::string_view join_line);

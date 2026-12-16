@@ -13,6 +13,7 @@
 // - settings: coop.ini (CoopFiles::CoopIni: v4 the bridge's choice, the profile's first), then the LICHII_COOP_* variables,
 //   as in the emulator (the kit's launcher sets them from coop-options.ini).
 #include "coop_hookshot.h"
+#include "coop_steam_link.h"
 #include "coop_game_clock.h"
 #include "coop_log_quiet.h"
 
@@ -1704,6 +1705,7 @@ CoopHostMenu::Menu& HostMenu() {
         h.client_id = [] { return CoopTitle::ClientId(); };
         h.ngplus_level = [] { return CoopNgPlus::Level(); };  // (Navi) New Game+ for our server
         h.password_changed = [](const std::string& password) { CoopHook::SetJoinPassword(password); };
+        h.steam_helper = [] { return CoopSteamLink::HelperFile(); };   // (design-steam-relay-0144)
         h.log = [](const std::string& line) { LOG_INFO(Core, "{}", line); };
         h.warn = [](const std::string& line) { LOG_WARNING(Core, "{}", line); };
         h.default_name = [] {
