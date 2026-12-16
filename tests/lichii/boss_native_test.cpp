@@ -6861,7 +6861,7 @@ TEST_CASE("native boss: fix-enemy-group-glitch-0144: 12 copies of a big fight st
     // Another player's door opens here: the game runs every enemy on (its gate refused their pause) but the one the
     // event's camera looks at (its cast).
     const std::uint64_t cast = kActor + 0x1000 * 5;
-    const auto keeps = [cast](std::uint64_t a) { return a != cast; };
+    const auto keeps = [=](std::uint64_t a) { return a != cast; };  // ([=]: clang -Wunused-lambda-capture on [cast])
     Frames(t, g, 30, true, keeps);
     const auto own = t.CopiesRunningOwn();
     REQUIRE(own.size() == 1);
@@ -6913,7 +6913,7 @@ TEST_CASE("native boss: fix-enemy-group-glitch-0144: owners of a big fight go on
     t.Publish(BigFight(Role::owner));
     FakeGuest g;
     const std::uint64_t cast = kActor + 0x1000 * 3;
-    const auto keeps = [cast](std::uint64_t a) { return a != cast; };
+    const auto keeps = [=](std::uint64_t a) { return a != cast; };  // ([=]: clang -Wunused-lambda-capture on [cast])
     Frames(t, g, 3, true, keeps);
     for (std::size_t i = 0; i < kGroup; ++i) {
         CHECK_FALSE(t.OnBrainVerb(kBsa + 0x1000 * i, 7, true, false));
