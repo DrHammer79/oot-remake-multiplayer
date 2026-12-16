@@ -63,6 +63,8 @@ struct Mods {
     bool embrace = false;
     std::uint32_t magnet_dm = 0;
     std::uint32_t stride_pct = 100;
+    // P2c shatter's partner ice_arrow: our Link's own hits on a frozen enemy (100: none; the Life step, with Might).
+    std::uint32_t frost_pct = 100;
     // A timed Link row's cooldown with Haste.
     std::uint32_t Cooldown(std::uint32_t ms) const;
     // The Runner's make rows: Haste x Bloom, in thousandths.

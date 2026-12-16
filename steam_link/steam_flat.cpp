@@ -318,8 +318,11 @@ void FlatSteam::poll(std::vector<SteamEvent>& out) {
     } else if ((msg.callback == kSessionRequest || msg.callback == kSessionFailed) && p != nullptr &&
                size >= 16) {
       // Both start with the peer's identity (a SteamNetConnectionInfo_t's first field for the failed one).
+      // (field by field: Identity has member initializers, so gcc -Wclass-memaccess refuses a memcpy into it)
       Identity who;
-      std::memcpy(&who, p, 16);
+      std::memcpy(&who.type, p, 4);
+      std::memcpy(&who.size, p + 4, 4);
+      std::memcpy(&who.steam_id, p + 8, 8);
       if (who.type == kIdentitySteamId) {
         SteamEvent e;
         e.kind = msg.callback == kSessionRequest ? SteamEvent::Kind::kSessionRequest

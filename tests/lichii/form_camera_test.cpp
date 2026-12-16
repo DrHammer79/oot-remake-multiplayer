@@ -292,3 +292,22 @@ TEST_CASE("form move P1: one 'form view' line per form, with the shift's mean an
     CHECK(*line == "form view: shift mean 0.30 max 0.40 m over 2 frames");
     CHECK_FALSE(log.Step(0, std::nullopt));
 }
+
+// design-forms-camera-458 phase 2 (N2 guess): the stretch stays on a lock-on; the fallback eases it to rest.
+TEST_CASE("form camera P2: a lock-on keeps the stretch unless the ease fallback is on") {
+    const std::optional<float> big = 5.5f;
+    CHECK(RadiusFor(big, false, false) == big);
+    CHECK(RadiusFor(big, true, false) == big);     // (the guess: the game's lock framing, stretched)
+    CHECK_FALSE(RadiusFor(big, true, true));       // (the fallback: rest while locked)
+    CHECK(RadiusFor(big, false, true) == big);     // (no lock: the form's, either way)
+    CHECK_FALSE(RadiusFor(std::nullopt, true, false));
+    // Eased: the glide goes to rest in kGlideMs and comes back to the form's after the lock.
+    Glide g;
+    g.Step(big, false, 0);
+    const Factors full = g.Step(big, false, kGlideMs + 1);
+    CHECK(full.k > 2.5f);
+    g.Step(RadiusFor(big, true, true), false, kGlideMs + 2);
+    CHECK(g.Step(RadiusFor(big, true, true), false, 2 * kGlideMs + 3).AtRest());
+    g.Step(RadiusFor(big, false, true), false, 2 * kGlideMs + 4);
+    CHECK(g.Step(RadiusFor(big, false, true), false, 3 * kGlideMs + 5).k == doctest::Approx(full.k));
+}

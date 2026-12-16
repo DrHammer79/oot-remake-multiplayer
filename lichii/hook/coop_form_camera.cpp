@@ -5,9 +5,33 @@
 #include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <limits>
 
 namespace CoopFormCamera {
+
+std::optional<float> RadiusFor(std::optional<float> radius, bool locked, bool ease_on_lock) {
+    return locked && ease_on_lock ? std::nullopt : radius;
+}
+
+bool LockEases() {
+    static const bool on = [] {
+#ifdef _WIN32
+        char* value = nullptr;
+        std::size_t size = 0;
+        if (_dupenv_s(&value, &size, "LICHII_COOP_FORM_CAMERA_LOCK_EASE") != 0 || value == nullptr) {
+            return false;
+        }
+        const bool yes = value[0] == '1';
+        std::free(value);
+        return yes;
+#else
+        const char* value = std::getenv("LICHII_COOP_FORM_CAMERA_LOCK_EASE");  // NOLINT(concurrency-mt-unsafe): once
+        return value != nullptr && value[0] == '1';
+#endif
+    }();
+    return on;
+}
 
 Factors FromRadius(float radius_m) {
     Factors f;

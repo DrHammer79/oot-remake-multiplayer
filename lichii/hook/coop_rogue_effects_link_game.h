@@ -66,6 +66,7 @@ std::optional<CoopPuppet::Call> After(CoopPuppet::Guest& guest, std::uint64_t re
 // The Life step (any thread), after P0a's own judgement: `ours`: the record's attacker is one of the Runner's made
 // actors (P0a scaled or dropped it already).
 std::int32_t OnOurLink(std::int32_t sum, std::uint64_t attacker, bool ours);
-std::int32_t OnOther(std::uint64_t life, std::int32_t sum, std::uint64_t attacker, bool ours);
+// `frozen`: `life`'s enemy is frozen now (P2c: ice_arrow's percent on our Link's own hits).
+std::int32_t OnOther(std::uint64_t life, std::int32_t sum, std::uint64_t attacker, bool ours, bool frozen = false);
 
 }  // namespace CoopRogueEffectsLinkGame

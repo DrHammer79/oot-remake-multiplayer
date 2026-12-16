@@ -667,6 +667,15 @@ $brTail = @((Read-ProblemRun (New-Log 'crash_brain.txt' 'acac0000acac0000acac000
 Check ($brTail.Count -eq 89 -and $brTail[-32] -like "*brain verb is 0, the owner's 18*" -and $brTail[-31] -like '*put back 3 times, refused*' -and $brTail[-30] -like '*step 12 end' -and $brTail[-1] -like '*brain verb is 12,*') 'the boss brain lines before the crash, then the last 30, each once in order'
 Check ($brTail[0] -like '*brain verb is 113,*' -and -not ($brTail -match 'brain verb is 112,|action stream|\(after\)')) 'the newest 60 brain lines; no other boss line, none after the crash'
 
+# fix-crash-record-fatal-text-0144: the start's switched ExeFS patch lines go with a crashed run's lines, first, in order
+$exLines = @('[hos host] mods: OoT Character Select: its ExeFS patches are on at this start (built in behind a switch)',
+    '[hos host] mods: ExeFS patches: 1 of 1 switched mods on; 12 bytes of the game''s data set to match') + @(1..40 | ForEach-Object { "[hos host] coop: menu: step $_ end" }) + @(
+    '[hos host] CRASH: exception 0xc0000005 (read 0x1f) at longshot.exe+0x1a2b3c',
+    '[hos host] mods: Late Mod: its ExeFS patches are off at this start (built in behind a switch)')
+$exTail = @((Read-ProblemRun (New-Log 'crash_exefs.txt' 'aeae0000aeae0000aeae0000aeae0000' $exLines) (New-MaskState) 'Testuser' 'TESTPC-01').CrashTail)
+Check ($exTail.Count -eq 32 -and $exTail[0] -like '*OoT Character Select: its ExeFS patches are on at this start*' -and $exTail[1] -like '*1 of 1 switched mods on*' -and $exTail[2] -like '*step 11 end') 'the switched ExeFS patch lines, then the last 30 coop: lines'
+Check (-not ($exTail -match 'Late Mod')) 'no switch line after the crash'
+
 $bare = New-Log 'crash_bare.txt' 'ffff0000ffff0000ffff0000ffff0000' @('[hos host] CRASH: exception 0xc0000005')
 $short = New-Log 'crash_short.txt' 'abab0000abab0000abab0000abab0000' @(
     '[hos host] coop: multiplayer tab: join_lan: joining Saria''s game on this network (5 ms after the start)',

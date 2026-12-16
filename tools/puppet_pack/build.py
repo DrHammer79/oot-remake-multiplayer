@@ -3136,7 +3136,7 @@ def forms_game_files(game_reader):
     """RomFS paths write_enemy_forms reads: each enemy_forms.FORMS enemy's pack, the packs of the forms' attack files
     (Link's sword's collection, the SensorHitParams) and the newest AI.Global pack."""
     rels = [f"Pack/Actor/{source}.pack.zs" for source, _name in enemy_forms.FORMS]
-    rels += [f"Pack/Actor/{shot}.pack.zs" for shot in enemy_forms.FORM_SHOTS.values()]  # (R3: the shooters' shots)
+    rels += [f"Pack/Actor/{shot}.pack.zs" for shot in enemy_forms.form_shot_packs()]  # (R3 + actions-all P4: the shots)
     rels += [enemy_forms.FORM_ATTACK_COLLECTION_PACK, enemy_forms.FORM_SENSOR_HIT_PACK]
     globals_ = sorted(game_reader.glob(f"Pack/{enemy_forms.AI_GLOBAL_GLOB}"),
                       key=lambda r: enemy_forms._product(r.split("/")[-1]) or 0)
@@ -3213,17 +3213,29 @@ def write_enemy_forms(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, 
                                            ai_global, shared)
             # design-form-kinds-families-0143 R3 (phase 4): a shooter's own shot and its copy's; none made: the kind
             # is left out (its Shooter would make the enemy's shot, which hurts players and not enemies).
-            shot_source = enemy_forms.FORM_SHOTS.get(name)
+            # design-form-actions-all P4: a holder's shot (the Big Octo's bubble) the same way, on the player's side.
+            shot_source = enemy_forms.form_shot_source(name)
             shot_members, shots = None, {}
             if shot_source:
                 shot_src = os.path.join(romfs, "Pack", "Actor", f"{shot_source}.pack.zs")
                 if not os.path.isfile(shot_src) or shot_source not in ai_rows:
                     raise enemy_forms.FormError(f"no {shot_source} (its shot) in this romfs")
                 shot_members = sarc.read(dicts.decompress(read(shot_src)))
+                parent = enemy_forms.FORM_SHOT_PARENTS.get(shot_source)
+                if parent:
+                    parent_src = os.path.join(romfs, "Pack", "Actor", f"{parent}.pack.zs")
+                    if not os.path.isfile(parent_src):
+                        raise enemy_forms.FormError(f"no {parent} (its shot's parent) in this romfs")
+                    for k, v in sarc.read(dicts.decompress(read(parent_src))).items():
+                        shot_members.setdefault(k, v)
                 shot_shared = {**{k: player_members[k] for k in (enemy_forms.FORM_TARGET_COLLECTION,)
                                   if k in player_members}, **shared}
+                holder_shot = name in enemy_forms.FORM_HOLDER_SHOTS
+                aff = player_components.get("AffiliationRef") if holder_shot else None
+                aff_files = (collect_members(player_members, {"r": aff})
+                             if aff and ref_to_member(aff) in player_members else {})
                 shots = enemy_forms.build_shots(shot_members, shot_source, name, flatten_actor_param,
-                                                ref_to_member, actor_param_path, shot_shared)
+                                                ref_to_member, actor_param_path, shot_shared, aff, aff_files)
         except (enemy_forms.FormError, BuildError, byml.BymlError) as e:
             log(f"{name}: left out: {e}")
             continue
@@ -3258,7 +3270,12 @@ def write_enemy_forms(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, 
             # R3: its own ShooterParam (the enemy's, its shot repointed) and each shot pack, sized as the form's files.
             shooter_src = ref_to_member(flatten_actor_param(members, source).get("ShooterRef"))
             own_shooter = enemy_forms.shooter_path(name)
-            table.add_new(own_shooter, chain_entry(table, [shooter_src], files[own_shooter], members))
+            if own_shooter in files:
+                table.add_new(own_shooter, chain_entry(table, [shooter_src], files[own_shooter], members))
+            holder_src = enemy_forms.holder_source(members, source, flatten_actor_param, ref_to_member)
+            own_holder = enemy_forms._own_like(holder_src, name) if holder_src else None
+            if own_holder in files:  # (actions-all P4: its own ActorHolderParam, the bubble repointed)
+                table.add_new(own_holder, chain_entry(table, [holder_src], files[own_holder], members))
             shot_chain = [path for path, _ in actor_param_chain(shot_members, shot_source)]
             shot_attack = enemy_forms.shot_attack_sources(shot_members, shot_source, name, flatten_actor_param,
                                                           ref_to_member, shot_shared)
@@ -3298,6 +3315,10 @@ def write_enemy_forms(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, 
             table.add_new(strip_zs(copy_rel), ((len(copy_pack) + 0x1F) & ~0x1F) + PACK_SIZE_MARGIN)
             table.add_new(actor_param_path(copy),
                           chain_entry(table, ap_chain, copy_files[actor_param_path(copy)], members))
+            copy_holder_src = enemy_forms.holder_source(members, source, flatten_actor_param, ref_to_member)
+            copy_holder = enemy_forms._own_like(copy_holder_src, copy) if copy_holder_src else None
+            if copy_holder in copy_files:  # (actions-all P4: the copy's own ActorHolderParam, the bubble's copy)
+                table.add_new(copy_holder, chain_entry(table, [copy_holder_src], copy_files[copy_holder], members))
             if enemy_forms.shooter_path(copy) in copy_files:  # (R3: the copy's own ShooterParam, its shot's copy)
                 table.add_new(enemy_forms.shooter_path(copy),
                               chain_entry(table, [ref_to_member(flatten_actor_param(members, source).get("ShooterRef"))],
@@ -4378,7 +4399,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
          "perception": perception, "cloth": cloth, "effects": effects, "characters": characters, "mod": mod_key,
          "link_projects": link_projects, "voices": sorted(voiced["lists"]) if voiced else None,
          "carry_seat": carry_seat},
-        reads=("tunics", "look", "characters"))
+        reads=parts.READS["puppets"])
     made, sound_lists = made_puppets["actors"], made_puppets["sound_lists"]
     any_body, pvp_failed = made_puppets["body"], made_puppets["pvp_failed"]
     pvp_on = bool(clients and not pvp_failed)
@@ -4386,7 +4407,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     made_native = part("native", lambda out, say, rec: make_native(
         out, say, rec, romfs, dicts, ai_rows, sp, characters, cloth, link_projects, pvp_on, sound, player_footsteps),
         {"characters": characters, "mod": mod_key, "cloth": cloth, "link_projects": link_projects, "pvp": pvp_on,
-         "sound": sound, "player_footsteps": player_footsteps}, reads=("characters",))
+         "sound": sound, "player_footsteps": player_footsteps}, reads=parts.READS["native"])
     native_copies = made_native["native_copies"]
     stages.start("actors-small")
     if enemy_forms_on and game_reader is not None:   # (the forms' game files into the romfs folder: the part's input)
@@ -4411,7 +4432,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     made_ui = part("ui", ui,
                    {"title_rows": bool(title_rows), "pause_tab": bool(pause_tab), "charsel_native": bool(charsel_native),
                     "data": ui_data_key() if parts_store is not None else None},
-                   reads=("characters", "actors-small")) or ui_made
+                   reads=parts.READS["ui"]) or ui_made
     if not made_ui["charsel_native"]:
         charsel_ui.remove_code_patch(mod_dir)   # (none written by the part: none from an older make either)
     charsel_files, title_files, pause_files, icon_files = (made_ui[k] for k in ("charsel_native", "title_menu",
@@ -4569,6 +4590,13 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     # The "maps" part (parts.py; parts_store: its kept copy is used again while its key holds).
     manifest.update(parts.run("maps", lambda out, say: write_maps(romfs, out, dicts, say), mod_dir,
                               store=parts_store, game=game_key, log=log))
+    # design-pack-parts-0144 phase 3: the pack's format (format.json; the kit's plan waits for a make only when the
+    # module cannot use the pack in place) and, with a store, what it was assembled from (parts.plan_pack).
+    manifest["format"] = parts.pack_format()[0]
+    if parts_store is not None:
+        manifest["parts"] = dict(parts_store.keys)
+        manifest["part_code"] = parts.part_codes()
+        manifest["game_key"] = game_key
     manifest["tool_sha256"] = tool_hash()  # the kit compares it with its own tool (Get-PuppetPackHint)
     write(os.path.join(mod_dir, "coop_puppet.json"), json.dumps(manifest, indent=1).encode())
     stages.end()
@@ -4704,7 +4732,46 @@ def main(argv=None):
     ap.add_argument("--parts-store", metavar="DIR",
                     help="keep each part of the pack here and use it again while its key holds (parts.py; "
                          "without it every part is made)")
+    ap.add_argument("--repair", action="store_true",
+                    help="empty the --parts-store first: every part is made again (Start Squadala.bat -Repair)")
+    ap.add_argument("--plan", action="store_true",
+                    help="make nothing: print what a make of the pack in --mod-dir would be, as JSON (parts.plan_pack: "
+                         "answer none / refresh / wait, the parts made again, about how many seconds)")
+    ap.add_argument("--lock", metavar="FILE",
+                    help="hold FILE locked while the make runs and say in it how it ended (parts.MakeLock: a make the "
+                         "kit started beside the game)")
     a = ap.parse_args(argv)
+    if a.plan:
+        return _main_plan(a)
+    if a.lock:
+        try:
+            lock = parts.MakeLock(a.lock, a.mod_dir or a.user_dir)
+        except parts.LockHeld:
+            print(f"error: another make of the puppet pack is running (it holds {a.lock})", file=sys.stderr)
+            return 3
+        code = 1
+        try:
+            code = _main_make(a)
+            return code
+        finally:
+            lock.close(code == 0)
+    return _main_make(a)
+
+
+def _main_plan(a):
+    """--plan: one line of JSON (parts.plan_pack) for the pack in --mod-dir; the game's file only by its key."""
+    if not a.mod_dir:
+        print("error: --plan needs --mod-dir (the pack in place)", file=sys.stderr)
+        return 2
+    game = parts.game_key(a.romfs) if os.path.exists(a.romfs) else None
+    print(json.dumps(parts.plan_pack(a.mod_dir, game, a.parts_store, tool_hash())))
+    return 0
+
+
+def _main_make(a):
+    if a.repair and a.parts_store and os.path.isdir(a.parts_store):
+        shutil.rmtree(a.parts_store, ignore_errors=True)
+        print(f"repair: every kept part removed ({a.parts_store}); all are made again")
     from_nup = os.path.isfile(a.romfs) and nup.is_nup(a.romfs)
     if from_nup:
         problems = dumpcheck.check_nup(a.romfs, a.any_version)
