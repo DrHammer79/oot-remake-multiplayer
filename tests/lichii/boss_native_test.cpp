@@ -7244,11 +7244,12 @@ TEST_CASE("design-boss-owner-model-0144 P1c: moving, hit, stunned, past the watc
         CHECK(t.Totals().takeover_stuck == 0);
     }
     {
-        Table t;  // still only after the watch's 10 s: row 149's check alone
+        Table t;  // still only after the watch's 10 s: the idle watch's 20 s, not 180 frames
         KdMadeOurs(t, g);
         CHECK_FALSE(KdFor(t, g, Table::kTakeoverWatchSteps, "Walk", 0.0f, 0.05f));
-        CHECK_FALSE(KdFor(t, g, Table::kTakeoverStillSteps * 2, "Walk", 1.0f));
+        CHECK_FALSE(KdFor(t, g, Table::kIdleStillSteps - 5, "Walk", 1.0f));
         CHECK(t.Totals().takeover_stuck == 0);
+        CHECK(t.Totals().idle_stuck == 0);
     }
     {
         Table t;  // the fallback key
@@ -7258,9 +7259,63 @@ TEST_CASE("design-boss-owner-model-0144 P1c: moving, hit, stunned, past the watc
         CHECK(t.Totals().takeover_stuck == 0);
     }
     {
-        Table t;  // ours from the start: no take-over to watch
+        Table t;  // ours from the start: no take-over to watch, only the idle watch's 20 s
         t.SetOn(true, true);
         CHECK_FALSE(KdFor(t, g, Table::kTakeoverStillSteps * 2, "Walk", 3.0f));
         CHECK(t.Totals().takeover_stuck == 0);
     }
+}
+
+TEST_CASE("design-boss-owner-model-0144 P1c: a boss of ours idle 20 s in one place with no hit chooses again (Ganondorf)") {
+    // bubba000 12-15: Ganondorf in 'Wait' for ~3 min hitting nobody; only a ground pound under him woke his AI.
+    FakeGuest g;
+    const std::int32_t brain = 14;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    const auto dorf = [](float x, std::int32_t life = 30) {
+        Boss b{kActor, kBsa, Role::owner, "Enemy_DungeonBoss_Ganondorf", 1};
+        b.animation = "Wait";
+        b.life = life;
+        b.position = coop::protocol::Vec3{x, 2.0f, 0.0f};
+        return b;
+    };
+    const auto hold = [&](Table& t, std::uint64_t steps, float x, std::int32_t life = 30) {
+        for (std::uint64_t i = 0; i < steps; ++i) {
+            t.Publish({dorf(x, life)});
+            if (auto c = t.Step(g, false, 0, kMain)) {
+                return std::optional<CoopPuppet::Call>(c);
+            }
+        }
+        return std::optional<CoopPuppet::Call>();
+    };
+    Table t;
+    t.SetOn(true, true);
+    CHECK_FALSE(hold(t, Table::kIdleStillSteps - 1, 0.0f));
+    (void)t.TakeNotes();
+    const auto c = hold(t, 3, 0.0f);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kSetBrainVerb);
+    CHECK(t.Totals().idle_stuck == 1);
+    const auto notes = t.TakeNotes();
+    CHECK(std::any_of(notes.begin(), notes.end(),
+                      [](const std::string& n) { return n.find("idle: restarted ('Wait'") != std::string::npos; }));
+    CHECK_FALSE(t.OnBrainVerb(kBsa, brain, true, true));
+    CHECK_FALSE(t.Step(g, true, 0, kMain));
+    // Still idle: again every 20 s, up to 3 times in one still stretch; then left.
+    for (int i = 0; i < 2; ++i) {
+        REQUIRE(hold(t, Table::kIdleStillSteps + 2, 0.0f));
+        CHECK_FALSE(t.OnBrainVerb(kBsa, brain, true, true));
+        CHECK_FALSE(t.Step(g, true, 0, kMain));
+    }
+    CHECK_FALSE(hold(t, Table::kIdleStillSteps * 2, 0.0f));
+    CHECK(t.Totals().idle_stuck == 3);
+    // Moved: a new stretch, judged again.
+    CHECK_FALSE(hold(t, 2, 4.0f));
+    REQUIRE(hold(t, Table::kIdleStillSteps + 2, 4.0f));
+    CHECK(t.Totals().idle_stuck == 4);
+    // Off: never.
+    Table off;
+    off.SetOn(true, true);
+    off.SetTakeoverWatch(false);
+    CHECK_FALSE(hold(off, Table::kIdleStillSteps * 2, 0.0f));
+    CHECK(off.Totals().idle_stuck == 0);
 }

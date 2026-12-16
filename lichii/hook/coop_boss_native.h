@@ -598,7 +598,8 @@ struct Counts {
     std::uint64_t made_ours_own_other = 0;
     // Row 361: made ours mid-roll: its roll went on to its old owner's target place (PlanMadeOurs roll_on).
     std::uint64_t made_ours_mid_roll = 0;
-    std::uint64_t takeover_stuck = 0;  // design-boss-owner-model-0144 P1c: stuck soon after its take-over: re-chosen
+    std::uint64_t takeover_stuck = 0;
+    std::uint64_t idle_stuck = 0;  // design-boss-owner-model-0144 P1c: still kIdleStillSteps with no hit: re-chosen  // design-boss-owner-model-0144 P1c: stuck soon after its take-over: re-chosen
     std::uint64_t made_ours_mid_stun = 0;  // fix-kd-down-stall-0144: made ours in its old owner's stun: re-chosen
     // ... and of those, chosen again at the roll's end (its own AI's last ask was another move).
     std::uint64_t mid_roll_rechosen = 0;
@@ -670,9 +671,9 @@ public:
     // FightsPlayerOnly's two (Phantom Ganon, Ganondorf), as before.
     void SetTurns(bool on);
     bool TurnsOn() const;
-    // design-boss-owner-model-0144 P1c (LICHII_COOP_BOSS_TAKEOVER_WATCH, TakeoverWatchSwitch): a boss made ours that
-    // holds one animation, does not move and takes no hit for kTakeoverStillSteps within kTakeoverWatchSteps of its
-    // take-over chooses again from its root brain verb (TakeoverWatch). Off: only row 149's stall check, as before.
+    // design-boss-owner-model-0144 P1c (LICHII_COOP_BOSS_TAKEOVER_WATCH, TakeoverWatchSwitch): our boss that holds one
+    // animation, does not move and takes no hit for kTakeoverStillSteps within kTakeoverWatchSteps of its take-over,
+    // or kIdleStillSteps at any time, chooses again from its root brain verb (StillWatch). Off: only row 149's check.
     void SetTakeoverWatch(bool on);
     bool TakeoverWatchOn() const;
     // enemy-sync phase 2, held from the first frame (always on; tests turn it off to pin the old order): our boss
@@ -1041,6 +1042,10 @@ public:
     static constexpr std::uint64_t kTakeoverStillSteps = 180;
     static constexpr float kTakeoverStillM = 0.15f;
     static constexpr int kMaxTakeoverRechoices = 2;
+    // Out of a take-over's window (the whole fight): kIdleStillSteps (20 s) still with no hit is an AI that lost its
+    // fight (Ganondorf in 'Wait' for minutes, bubba000 12-15); at most kMaxIdleRechoices per still stretch.
+    static constexpr std::uint64_t kIdleStillSteps = 1200;
+    static constexpr int kMaxIdleRechoices = 3;
     // Row 178's fall guard: our own boss (never a plain enemy, not dying, not in our event) whose place is this
     // far below its first seen place (its fight start: no boss room's floor is 40 m under its boss's start;
     // free fall covers it in under 3 s) fell out of its room: its AI chooses again once per fall (its brain
@@ -1203,6 +1208,7 @@ private:
         std::optional<coop::protocol::Vec3> still_at;
         std::optional<std::int32_t> still_life;
         int takeover_rechoices = 0;
+        int idle_rechoices = 0;
         // Row 178: a copy made ours in the middle of a move (put_action) whose AI did not run its body: that move
         // asked again as ours with kReqStartOver, naming the node its own AI names for it (restart_ask), so its
         // module runs it from its start in our game (its own sub-state, physics and animation events) and its AI
@@ -1296,7 +1302,7 @@ private:
         bool no_node_noted = false;
     };
     void EndStartHold(Entry& e, const char* why);  // (says the hold's asks again; clears it)
-    void TakeoverWatch(Entry& e, const Boss& b, bool member_waits);  // P1c: the take-over stuck watch (Publish)
+    void StillWatch(Entry& e, const Boss& b, bool member_waits);  // P1c: the take-over and idle stuck watch (Publish)
     void Hold(Entry& e, const Boss& b, bool member_waits, std::uint64_t stall_steps = kStallSteps,
               int max_rechoices = kMaxStallRechoices);   // the owner's stall check (Publish)
     void Fall(Entry& e, const Boss& b);   // row 178's fall guard (Publish; a boss, owner or copy: its start)
