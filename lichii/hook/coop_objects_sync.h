@@ -2337,6 +2337,9 @@ private:
         // bound to it (then the director never makes it: Creates).
         std::optional<coop::protocol::ObjectSlot> slot;
         bool slot_bound = false;
+        // fix-spawn-grief-0144 (review-0144-bj): made from another game's announce of a placement we lacked (a late
+        // encounter, a Gold Skulltula): what its owner's announce cap counts.
+        bool announced = false;
     };
     // design-child-ids-0142 phase 1: what a fresh child with a slot read is (SlotCallOf).
     enum class SlotCall { none, bind, share, hold, refuse };
