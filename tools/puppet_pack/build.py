@@ -4211,7 +4211,8 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
           look_copies=look_items.COPIES, perception=True, blade_copies=look_items.BLADE_COPIES,
           skins=(), test_skin=None, game_has=None, game_read=None, game_reader=None, skin_effects=False, body=False, liftable=False,
           pvp=False, characters=None, charsel_native=False, cloth=True, effects=True, carry=False,
-          enemy_forms_on=False, voice_cache_dir=None, parts_store=None, game_key=None, stages=None, carry_seat=False):
+          enemy_forms_on=False, voice_cache_dir=None, parts_store=None, game_key=None, stages=None, carry_seat=False,
+          only=None, side=None):
     """`game_reader`: the game as a hud reader (hud.NupReader for a .nup build, whose extracted `romfs` holds no sound
     file): the Character Select voices' game files are read through it (character_voices).
     `voice_cache_dir`: the kit's voice cache folder (`--voice-cache`, voice_cache.py, row 490; None: no cache, the
@@ -4240,7 +4241,12 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     `liftable`: every puppet, young and adult, gets Ruto's LiftableRef (`--puppet-liftable`, liftable_param; on in the kit).
     `pvp`: every puppet gets a `_Pvp` copy beside it (`--puppet-pvp`, add_pvp; on in the kit); the manifest
     then says "pvp": true.
-    `stages`: a StageClock for the "stage <name> <s>" lines (None: one on `log`)."""
+    `stages`: a StageClock for the "stage <name> <s>" lines (None: one on `log`).
+    `side` (design-pack-parts-0144 phase 5, with a store): called once the "characters" part is in the store; it starts
+    the SIDE_PARTS in a process of their own (_start_side) and returns a wait function, called before the first of them
+    here: they are then found in the store (made there, from the same keys) and placed as a reuse.
+    `only` (that process): only these parts are made (and "characters", found in the store); every other part gives an
+    empty piece, no voices, no tables, no manifest: the make ends after the last of them (returns None)."""
     stages = stages or StageClock(log)
     stages.start("setup")
     heaps = heaps or {}
@@ -4276,10 +4282,15 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         """One part of the make (parts.py; parts_store: its kept copy is used again while its key holds). make(out, log,
         rec) writes under out and sizes and rows through rec (parts.Recorder); flags: every value it takes beside the
         game and its code; reads: the parts whose key goes into its own."""
+        if only is not None and name not in only and name != "characters":
+            return _Skipped()
+        if side_wait and name in SIDE_PARTS:
+            side_wait.pop()()
         keys = [parts_store.keys.get(r) for r in reads] if parts_store is not None else ()
         return parts.run(name, make, mod_dir, store=parts_store, game=game_key, flags=flags, reads=keys, log=log,
                          table=table, rows=(new_ai, new_gai))
 
+    side_wait = []   # (the side process's wait, once started: called before the first side part)
     tunics_off = not tunics  # --tunics none: on purpose, the kit says nothing (kit-paths.ps1)
     stages.start("tunics")
     made_tunics = part("tunics", lambda out, say, rec: make_tunics(out, say, rec, romfs, dicts, tunics),
@@ -4303,10 +4314,14 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     stages.start("characters")
     link_projects = part("characters", lambda out, say, rec: make_characters(out, say, rec, romfs, dicts)
                          )["link_projects"] if characters else {}
+    if side is not None and parts_store is not None and only is None:
+        wait = side()
+        if wait is not None:
+            side_wait.append(wait)
     # The Character Select mod's voices: each puppet its own sound list (character_voices; none: as before). The
-    # --sound-user test switch names one for all.
+    # --sound-user test switch names one for all. (not in the side process: no part it makes reads them)
     voices = (character_voices(characters, romfs, dicts, log, game=game_reader, voice_cache_dir=voice_cache_dir)
-              if characters and sound and not sound_user else None)
+              if characters and sound and not sound_user and only is None else None)
     voiced = voices if voices and "lists" in voices else None
     # The mod inputs beside the game: the Character Select mod's and each skin's folder (parts.game_key: every file's
     # path, size and time), only with a store (no key is made without one).
@@ -4356,6 +4371,9 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
                                                                                 "pause_menu", "form_icons"))
     coop_screen, talk_window, chat_log, form_swap = (made_ui[k] for k in ("coop_screen", "talk_window", "chat_log",
                                                                           "form_swap"))
+    if only is not None:
+        stages.end()
+        return None
 
     stages.start("tables")
     if characters:
@@ -4795,6 +4813,74 @@ def _main_build(a, romfs, hud_reader=None):
             longpath.drop_long(mod_dir)
 
 
+# Phase 5 (design-pack-parts-0144): the parts made in a second process beside the make's own, on a make with a store.
+# They read no other part's piece but "characters" (made first, here): "actors-small" (its flags are the make's own) and
+# "ui" (it reads the characters and actors-small keys and the forms). Their size-table entries are checked on the replay
+# (parts.Recorder): one that read an entry an earlier part set here is made again here, never used wrong.
+SIDE_PARTS = ("actors-small", "ui")
+
+
+class _Skipped(dict):
+    """A part the side process does not make: every key reads as empty."""
+
+    def __missing__(self, key):
+        return {}
+
+
+def _side_parts(romfs, game, store_root, game_key, kwargs):
+    """build() in the side process: SIDE_PARTS only, into a folder thrown away (the store keeps them). game: the .nup or
+    the romfs folder (for its reader). Its lines are not said: the make's process says each part's kept lines on the
+    reuse."""
+    lines = []
+
+    def say(*args):
+        lines.append(" ".join(str(x) for x in args))
+
+    out = tempfile.mkdtemp(prefix="coop-side-")
+    try:
+        def go(reader):
+            build(romfs, out, log=say, parts_store=parts.Store(store_root, log=say), game_key=game_key, only=SIDE_PARTS,
+                  game_has=(lambda path: _reader_has(reader, path)) if reader is not None else None,
+                  game_read=reader.read if reader is not None else None, game_reader=reader,
+                  stages=StageClock(say), **kwargs)
+
+        if os.path.isfile(game) and nup.is_nup(game):
+            with nup.Nup(game) as n:
+                go(hud.NupReader(n))
+        else:
+            go(hud.DirReader(game))
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+    return len(lines)
+
+
+def _start_side(a, romfs, kwargs):
+    """Starts _side_parts in one more process; -> a wait function for build(), or None (PUPPET_PACK_JOBS of 2 or less, one
+    CPU, or no process could be started: they are made here, in turn, as before)."""
+    want = os.environ.get("PUPPET_PACK_JOBS", "").strip()
+    if (want.isdigit() and int(want) <= 2) or (os.cpu_count() or 1) < 2:
+        return None
+    try:
+        from concurrent.futures import ProcessPoolExecutor
+        pool = ProcessPoolExecutor(max_workers=1)
+        job = pool.submit(_side_parts, romfs, a.romfs, a.parts_store, a.game_key, kwargs)
+    except Exception as e:   # (ImportError, OSError, a pickling error)
+        print(f"side parts: made here, in turn ({e.__class__.__name__}: {e})")
+        return None
+    print(f"side parts: {', '.join(SIDE_PARTS)} made in a process of their own beside the rest")
+
+    def wait():
+        t = time.monotonic()
+        try:
+            job.result()
+        except Exception as e:   # (it died, or its make raised: the parts are made here)
+            print(f"side parts: their process failed ({e.__class__.__name__}: {e}); made here")
+        finally:
+            pool.shutdown(wait=True, cancel_futures=True)
+        print(f"side parts: waited {time.monotonic() - t:.1f} s for them")
+    return wait
+
+
 def _hud_beside(game, mod_dir, store_root, game_key, lang):
     """The hud part in a process of its own, beside build() (design-pack-parts-0144 phase 5: it reads the game through
     its own reader and writes only its own folder; no size-table entry, no row). game: the .nup or the romfs folder.
@@ -4860,21 +4946,25 @@ def _main_build_run(a, romfs, hud_reader, mod_dir, heaps, skins):
     made = False
     try:
         tunics = [] if a.tunics.strip().lower() == "none" else [c.strip() for c in a.tunics.split(",") if c.strip()]
-        build(romfs, mod_dir, heaps=heaps, sound=not a.no_sound, effects=not a.no_effects,
-              player_footsteps=a.player_footsteps,
-              sound_user=a.sound_user, tunics=tunics, test_tunic=a.test_tunic,
-              stand_in_effects=not a.no_seed_trail, basic_xlink=a.basic_xlink,
-              title_rows=a.title_rows, pause_tab=a.pause_tab, look_copies=max(0, min(a.look_copies, look_items.MAX_COPIES)),
-              perception=not a.no_perception,
-              blade_copies=max(0, min(a.blade_copies, look_items.BLADE_COPIES)), skins=skins, test_skin=a.test_skin,
-              skin_effects=a.skin_effects,
-              game_has=(lambda path: _reader_has(hud_reader, path)) if hud_reader is not None else None,
+        # (every value but the game's reader and the store: the side process takes the same, _start_side)
+        kwargs = dict(heaps=heaps, sound=not a.no_sound, effects=not a.no_effects,
+                      player_footsteps=a.player_footsteps,
+                      sound_user=a.sound_user, tunics=tunics, test_tunic=a.test_tunic,
+                      stand_in_effects=not a.no_seed_trail, basic_xlink=a.basic_xlink,
+                      title_rows=a.title_rows, pause_tab=a.pause_tab,
+                      look_copies=max(0, min(a.look_copies, look_items.MAX_COPIES)),
+                      perception=not a.no_perception,
+                      blade_copies=max(0, min(a.blade_copies, look_items.BLADE_COPIES)), skins=skins,
+                      test_skin=a.test_skin, skin_effects=a.skin_effects,
+                      body=a.puppet_body, cloth=not a.no_cloth, liftable=a.puppet_liftable, pvp=a.puppet_pvp,
+                      carry=a.puppet_carry, carry_seat=a.puppet_carry_seat,
+                      enemy_forms_on=a.enemy_forms, voice_cache_dir=a.voice_cache,
+                      characters=None if a.no_characters else find_characters(mod_dir),
+                      charsel_native=charsel_native_wanted(mod_dir))
+        build(romfs, mod_dir, game_has=(lambda path: _reader_has(hud_reader, path)) if hud_reader is not None else None,
               game_read=hud_reader.read if hud_reader is not None else None, game_reader=hud_reader,
-              body=a.puppet_body, cloth=not a.no_cloth, liftable=a.puppet_liftable, pvp=a.puppet_pvp, carry=a.puppet_carry,
-              carry_seat=a.puppet_carry_seat,
-              enemy_forms_on=a.enemy_forms, voice_cache_dir=a.voice_cache,
-              characters=None if a.no_characters else find_characters(mod_dir),
-              charsel_native=charsel_native_wanted(mod_dir), parts_store=store, game_key=a.game_key)
+              parts_store=store, game_key=a.game_key,
+              side=(lambda: _start_side(a, romfs, kwargs)) if store is not None else None, **kwargs)
         made = True
     except BuildError as e:
         print(f"error: {e}", file=sys.stderr)
