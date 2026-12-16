@@ -77,7 +77,7 @@ bool Finite(const std::array<float, N>& v) {
 std::optional<coop::protocol::NaviSample> NaviSender::Tick(const NaviSeen& navi,
                                                            const std::optional<Vec3>& link_position,
                                                            const std::optional<CoopPuppet::Quat>& link_rotation,
-                                                           std::uint64_t now_ms) {
+                                                           std::uint64_t now_ms, std::optional<float> nearest_m) {
     namespace proto = coop::protocol;
     if (!link_position || !Finite(*link_position)) {
         return std::nullopt;
@@ -103,7 +103,7 @@ std::optional<coop::protocol::NaviSample> NaviSender::Tick(const NaviSeen& navi,
     }
     const bool changed = !sent_ || m.flags != last_.flags;
     const bool moved = Distance(*link_position, link_at_) > kStillM || Distance(m.offset, last_.offset) > kStillM;
-    const std::uint64_t every = moved ? kEveryMs : kStillEveryMs;
+    const std::uint64_t every = EveryMs(moved, nearest_m);
     if (!changed && now_ms < last_ms_ + every) {
         return std::nullopt;
     }
@@ -111,6 +111,39 @@ std::optional<coop::protocol::NaviSample> NaviSender::Tick(const NaviSeen& navi,
     last_ms_ = now_ms;
     last_ = m;
     link_at_ = *link_position;
+    return m;
+}
+
+std::uint64_t NaviSender::EveryMs(bool moved, std::optional<float> nearest_m) {
+    const std::uint64_t base = moved ? kEveryMs : kStillEveryMs;
+    if (!nearest_m || !std::isfinite(*nearest_m) || *nearest_m > kFarM) return kFarEveryMs;
+    if (*nearest_m > kMidM) return std::max(base, kStillEveryMs);
+    if (*nearest_m > kNearM) return std::max(base, kMidEveryMs);
+    return base;
+}
+
+std::optional<float> NearestOther(const std::vector<CoopPuppet::Target>& targets, const std::optional<Vec3>& local) {
+    if (!local || !Finite(*local)) return std::nullopt;
+    std::optional<float> best;
+    for (const CoopPuppet::Target& t : targets) {
+        if (t.number == 0 || !Finite(t.position)) continue;  // the debug puppet is nobody's
+        const float d = Distance(t.position, *local);
+        if (!best || d < *best) best = d;
+    }
+    return best;
+}
+
+namespace {
+std::atomic<float> g_nearest_other{-1.0f};  // < 0: none
+}  // namespace
+
+void SetNearestOther(std::optional<float> metres) {
+    g_nearest_other.store(metres ? *metres : -1.0f, std::memory_order_relaxed);
+}
+
+std::optional<float> NearestOtherM() {
+    const float m = g_nearest_other.load(std::memory_order_relaxed);
+    if (m < 0.0f) return std::nullopt;
     return m;
 }
 
@@ -238,6 +271,7 @@ CoopPuppet::Input Follower::Follow(const CoopPuppet::Input& puppets, std::uint64
     CoopPuppet::Input out;
     out.main_base = puppets.main_base;
     out.scene = puppets.scene;
+    SetNearestOther(NearestOther(puppets.targets, local));  // build-sync-net-lanes-0144 P3: ShareNavi's rate
     // The puppets' wait for the drawing after a load: a fairy made during the
     // loading screen is refused or never drawn (issue 93), so she waits too.
     out.camera = puppets.camera;
@@ -1426,7 +1460,7 @@ void ShareNavi(Core::System& system, std::uint64_t main_base, coop::host::Sessio
                        guest.Read(s.navi + pa::kActorRotation, seen.rotation.data(), sizeof seen.rotation);
     }
     ShareNaviState(guest, s, session, main_base, seen, now_ms);
-    const auto m = s.sender.Tick(seen, link_position, link_rotation, now_ms);
+    const auto m = s.sender.Tick(seen, link_position, link_rotation, now_ms, NearestOtherM());  // P3: by distance
     if (!m) {
         return;
     }
