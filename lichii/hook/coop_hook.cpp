@@ -15,6 +15,7 @@
 #include "coop_freeze_watch.h"  // fix-native-adopt-freeze-0144
 #include "coop_mem_probe.h"
 #include "coop_fresh.h"
+#include "coop/protocol/join_password.hpp"
 #include "coop/protocol/scene_place.hpp"
 #include "coop_caller_orders.h"
 
@@ -3082,6 +3083,15 @@ public:
         return number ? SendWhisper(*number, ask.text) : Refuse(CoopChat::NotSent::no_such_player);
     }
 
+    bool InPublicGame() {
+        bool out = false;
+        session_->with_client([&](coop::net::Client& c) {
+            out = c.state() == coop::net::State::connected &&
+                  coop::protocol::is_public_join_password(c.join_password());
+        });
+        return out;
+    }
+
     std::vector<std::uint8_t> WhisperTargets() {
         const std::vector<std::uint8_t> seats = CoopLocalNet::SeatNumbers();
         std::vector<std::uint8_t> out;
@@ -4097,6 +4107,10 @@ private:
                       true);
             break;
         case EventKind::chat:
+            if (event.player == 0) {  // the server's own line (a vote, a kick: fix-public-automod-0144)
+                chat_.Add("server: " + event.text, true);
+                break;
+            }
             if (!CoopLobby::ChatHidden(event.player)) {  // the Lobby: muted by us
                 chat_.Add(name(event.player, {}) + ": " + event.text, false, CoopChat::Channel::all, event.player, 0);
             }
@@ -6353,6 +6367,11 @@ bool SendWhisper(std::uint8_t number, const std::string& text) {
     }
     SayNotSent();
     return false;
+}
+
+bool InPublicGame() {
+    auto* coop = g_mod_refused ? nullptr : Get();
+    return coop != nullptr && coop->InPublicGame();
 }
 
 std::vector<std::uint8_t> WhisperTargets() {

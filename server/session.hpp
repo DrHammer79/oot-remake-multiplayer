@@ -146,6 +146,17 @@ struct SessionConfig {
   // answers, no PvP, down-but-not-out or difficulty change. Moderation is the console's (admin) alone; the session
   // keeps the server's settings. (MOD_SETTINGS stay the save host's: they belong to the save's mods.)
   bool dedicated = false;
+  // A public game (HostServiceConfig::public_game: anyone joins from the room list, relay only;
+  // fix-public-kick-ban-0144): a joiner without a player key is refused (no_player_key: nothing to ban it by), and a
+  // kick holds that player's key, relay source and address out for kick_hold_us instead of letting it straight back.
+  bool public_game = false;
+  std::uint64_t kick_hold_us = 600'000'000;
+  // fix-public-automod-0144, public and dedicated games only (nobody may be there to kick): a player whose game sends
+  // auto_kick_refusals messages the server refuses as no honest game sends them (Session::note_refused: a spawn the
+  // spawn guard refuses, a host-only message from a guest) within auto_kick_window_us, or that changes its MOD_LIST
+  // mid-game, is kicked by the server (held out as any public kick). 0: off.
+  std::uint32_t auto_kick_refusals = 20;
+  std::uint64_t auto_kick_window_us = 60'000'000;
   // Bans the host made in earlier sessions, kept by their player key (lobby
   // ids "k:<hex>", the host's ban file): in force from the start and kept when
   // the session empties. Names are never kept (one is easy to change, and
@@ -608,6 +619,12 @@ struct Stats {
   std::uint64_t lobby_bad_key = 0;   // a sealed player key that did not open: the player is known by name
   std::uint64_t lobby_shared_key = 0;  // a player key another player in has too (a copied kit): by name
   std::uint64_t lobby_mutes_kept = 0;  // ... from the same address: it kept that player's mutes (a restart)
+  std::uint64_t kick_held = 0;       // HELLOs refused: kicked from this public game within kick_hold_us
+  std::uint64_t auto_kicks = 0;      // players the server kicked: refused-message floods, a mid-game MOD_LIST change
+  std::uint64_t votes_started = 0;   // /votekick: votes started
+  std::uint64_t votes_passed = 0;    // ... that kicked their target
+  std::uint64_t votes_refused = 0;   // /votekick not taken (a private game, no such player, the host, too soon ...)
+  std::uint64_t keyless_refused = 0;  // HELLOs refused in a public game: no player key (no_player_key)
   // Host approval (SessionConfig::approve_joins).
   std::uint64_t joins_held = 0;        // joiners held and the host asked (JOIN_KNOCK)
   std::uint64_t joins_allowed = 0;     // ... the host let in
@@ -845,7 +862,9 @@ class Session {
   // max_half_open_per_address connections waiting for HELLO: the session
   // then keeps nothing of it, queues nothing for it, and the transport must
   // close it at once and not report it again.
-  // `port`: the transport's port of the peer (host order); only a 127.0.0.1 one is ever used (set_steam_member).
+  // `port`: the peer's port (host order). At this PC's own address (127.0.0.1) it names the relay flow whose source
+  // tag (set_relay_source) the bans and the wrong-password count go by (fix-public-kick-ban-0144), or a Steam guest
+  // (set_steam_member).
   bool connected(ConnectionId id, std::uint64_t now_us,
                  std::optional<std::uint32_t> address = std::nullopt,
                  std::optional<std::uint16_t> port = std::nullopt);
@@ -855,6 +874,12 @@ class Session {
   // and such a port is a Steam guest (SessionConfig::steam_links). Port 0: the helper is gone, every port is
   // forgotten (its freed ports may come back as a relay-room guest's). Never logged.
   void set_steam_member(std::uint16_t port, std::uint64_t member);
+
+  // fix-public-kick-ban-0144: the relay link's source tag of the guest sending from 127.0.0.1:port (RelayLink::
+  // source_of_port; none: not a relayed guest, or an old relay). With it a ban, a public game's kick hold and the
+  // wrong-password count hold one relayed guest, not "this PC" (every relayed guest).
+  using RelaySource = std::function<std::optional<std::array<std::uint8_t, 16>>(std::uint16_t port)>;
+  void set_relay_source(RelaySource source) { relay_source_ = std::move(source); }
 
   // One packet from a connection on a channel.
   void received(ConnectionId id, std::uint8_t channel,
@@ -996,7 +1021,15 @@ class Session {
     double byte_budget = 0;
     std::uint64_t budget_time = 0;
     std::optional<std::uint32_t> address;
-    std::uint16_t port = 0;   // the transport's port of it (0: not told); see set_steam_member
+    std::optional<std::uint16_t> port;   // the transport's port of it (none: not told); see set_steam_member
+    // A relayed guest's source tag ("s:" + hex, Session::source_of; empty: none): its bans, kick hold and
+    // wrong-password count go by it, as a direct guest's go by its address.
+    std::string source;
+    // fix-public-automod-0144: refused messages in the window that began at refusals_since (note_refused), and why
+    // the server kicks it at the next tick (empty: it does not).
+    std::uint32_t refusals = 0;
+    std::uint64_t refusals_since = 0;
+    std::string auto_kick_why;
     // While awaiting_proof or held: the HELLO to admit; the nonce it was sent.
     std::optional<protocol::Hello> pending_hello;
     // While held: its knock (JOIN_KNOCK) and since when it waits.
@@ -1432,10 +1465,33 @@ class Session {
   std::string lobby_id(const Connection& c) const;
   // Whether this player may use the host's powers over the session (SessionConfig::dedicated: nobody may).
   bool hosts_rules(ConnectionId id) const { return !config_.dedicated && host_ && *host_ == id; }
+  // fix-public-automod-0144: whether the server moderates by itself (auto-kick, /votekick): a public or dedicated game.
+  bool self_moderated() const { return config_.public_game || config_.dedicated; }
+  // A message refused that no honest game sends (what: "spawns", "host-only messages" ...): counted against the
+  // player; at auto_kick_refusals in auto_kick_window_us the next tick kicks its game.
+  void note_refused(Connection& c, const char* what, std::uint64_t now_us);
+  // The kicks note_refused and on_mods asked for, by the server; and the votes whose time ran out.
+  void run_auto_kicks(std::uint64_t now_us);
+  void run_votes(std::uint64_t now_us);
+  // A line from the server to every game in (CHAT with player 0: a game before 0.14.4 drops it), and the log.
+  void say_to_all(const std::string& text);
+  void say_to(ConnectionId id, const std::string& text);
+  // /votekick N (or a name), a CHAT line the server takes (fix-public-automod-0144); never relayed.
+  void on_vote_kick(ConnectionId id, Connection& c, const std::string& text, std::uint64_t now_us);
+  // The game a connection belongs to (its parent for a split-screen seat).
+  ConnectionId game_of(ConnectionId id) const;
   // A ban of a player known by name (no key, or a key another player had)
   // holds for that name whatever key comes with it.
   bool lobby_banned(const std::string& id, const std::string& nickname,
-                    std::optional<std::uint32_t> address) const;
+                    std::optional<std::uint32_t> address, const std::string& source = {}) const;
+  // fix-public-kick-ban-0144: a relayed guest's source tag ("s:" + hex), or empty (not this PC's address, no port,
+  // no relay link, or an old relay that sends none).
+  std::string source_of(std::optional<std::uint32_t> address, std::optional<std::uint16_t> port) const;
+  // Whether a public game's kick still holds this key, source or address out (kick_holds_).
+  bool kick_held(const std::string& id, const std::string& source, std::optional<std::uint32_t> address,
+                 std::uint64_t now_us) const;
+  // What the wrong-password count goes by: the relay source, else "a:" + the address; empty: nothing.
+  static std::string guess_key(std::optional<std::uint32_t> address, const std::string& source);
   void on_pvp_hit(ConnectionId id, Connection& c, protocol::Message& message, std::uint64_t now_us);
   // Heroes vs Villains (docs/heroes-villains.md): sides, takes and rounds in hv_.
   void on_possess_ask(ConnectionId id, Connection& c, const protocol::PossessAsk& m, std::uint64_t now_us);
@@ -1758,6 +1814,22 @@ class Session {
   std::map<std::string, std::uint8_t> lobby_mutes_;
   std::set<std::string> banned_ids_;
   std::set<std::uint32_t> banned_addresses_;
+  // fix-public-kick-ban-0144: banned relayed guests by source tag (cleared with the bans), and a public game's kick
+  // holds: lobby id, "s:" source or "a:" address -> until when (kept when the session empties; they run out).
+  std::set<std::string> banned_sources_;
+  std::map<std::string, std::uint64_t> kick_holds_;
+  // fix-public-automod-0144: running /votekick votes, by the target's game; one each.
+  struct KickVote {
+    std::uint8_t number = 0;        // the target game's player number, as voted
+    std::set<ConnectionId> voters;  // the voters' games
+    std::uint64_t until = 0;
+  };
+  std::map<ConnectionId, KickVote> votes_;
+  std::map<std::string, std::uint64_t> vote_starts_;  // a voter's source (relay tag, address) -> its last start
+  static constexpr std::uint64_t kVoteWindowUs = 60'000'000;
+  static constexpr std::uint64_t kVoteStartEveryUs = 120'000'000;
+  static constexpr std::size_t kMaxKickHolds = 1024;
+  RelaySource relay_source_;
   // Host approval, by lobby_id of a player key (never a name: a name is easy
   // to take): the keys the host let in (JOIN_KNOCK's known), and those it
   // said to remember, which get in without asking. Kept when the host
@@ -1910,7 +1982,7 @@ class Session {
     std::uint64_t first_at = 0;       // the first wrong guess of this window
     std::uint64_t blocked_until = 0;  // 0: not blocked
   };
-  std::map<std::uint32_t, WrongGuesses> wrong_guesses_;
+  std::map<std::string, WrongGuesses> wrong_guesses_;  // by guess_key
   // The host changed the join password (set_join_password): for each player in
   // then (by its rejoin token), the password its game knows. Taken only with
   // that token; a player that left or was kicked loses it; at most
@@ -1945,7 +2017,7 @@ class Session {
   void forget_old_password(const protocol::RejoinTokenBytes& token);
   static constexpr std::size_t kMaxWrongGuessAddresses = 4096;
   // Counts a wrong proof from `address`; blocks it at the limit.
-  void note_wrong_password(std::optional<std::uint32_t> address, std::uint64_t now_us);
+  void note_wrong_password(const Connection& c, std::uint64_t now_us);
 };
 
 }  // namespace coop::server

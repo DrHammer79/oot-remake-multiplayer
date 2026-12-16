@@ -191,6 +191,7 @@ bool HostService::start(std::string& error) {
     config_.upnp = false;
     config_.invite = false;
     config_.session.same_network_open = false;
+    config_.session.public_game = true;  // (keyless joins refused, kicks held: fix-public-kick-ban-0144)
     // design-mods-match-host-0144: a public game lets in only players whose mods match the host's after their grace.
     config_.session.mods_gate = true;
     config_.bind = 0x7F000001u;
@@ -371,6 +372,10 @@ bool HostService::start(std::string& error) {
         set_message("relay: " + why, HostProblem::kRelay);
         link_.reset();
       } else {
+        // fix-public-kick-ban-0144: each relayed guest's source tag, by the local port its flow sends from.
+        server_->session().set_relay_source([this](std::uint16_t port) -> std::optional<relay::GuestSource> {
+          return link_ ? link_->source_of_port(port) : std::nullopt;
+        });
         say("relay: asking " + config_.relay_via + " for a join code" +
             (config_.relay_room.empty() ? std::string() : " and room \"" + config_.relay_room + "\"") +
             (c.listing ? std::string(", listed on its room list") : std::string()));
