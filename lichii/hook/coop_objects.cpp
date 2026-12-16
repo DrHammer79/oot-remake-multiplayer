@@ -8076,11 +8076,11 @@ private:
         if (!rogue_run_.Running() || !rogue_roll_dead_.insert(address).second) {
             return;
         }
-        const auto* row = CoopRogueWaves::FindKind(name);
-        if (row == nullptr) {
+        const auto index = CoopRogueWaves::IndexOf(name);
+        if (!index) {
             return;
         }
-        const auto kind = static_cast<std::uint8_t>(row - CoopRogueWaves::kKinds.data());
+        const std::uint8_t kind = *index;
         const u64 key = (u64{1} << 62) | ++rogue_roll_kills_;
         if (const auto kill = rogue_run_.DiedKey(key, kind, false, rogue_run_.Wave())) {
             LOG_INFO(Core, "coop: rogue: a roll of the game's own died: counted");
@@ -8168,11 +8168,12 @@ private:
             counts.total = sc.total + unbound;
         }
         const bool swap = CoopRogueArena::SwapNightKind(circle, CoopTime::ClockSeconds(), share.n);
+        rogue_run_.SetPlanOptions({run.bosses, run.arena}, run.owner);  // design-rogue-bosses B1
         const std::vector<CoopRogueDirector::Ask> asks =
             rogue_run_.Tick(now, run.wave, run.players, counts, caps, share, swap);
         for (const CoopRogueDirector::Ask& a : asks) {
-            if (a.kind < CoopRogueWaves::kKinds.size()) {
-                rogue_.AddRun(scene, CoopRogueWaves::kKinds[a.kind], a.tag, now);
+            if (const CoopRogueWaves::KindRow* row = CoopRogueWaves::RowAt(a.kind)) {
+                rogue_.AddRun(scene, *row, a.tag, now);  // (design-rogue-bosses B1: a boss entry too)
             }
         }
         if (!asks.empty() && CoopRogueSpawn::IsFieldScene(scene) && walk.link) {
@@ -8182,7 +8183,8 @@ private:
     }
     void RogueKill(const CoopRogueDirector::Kill& kill) {
         CoopRogueDirector::PostKill(kill);
-        LOG_INFO(Core, "coop: rogue: kill {} wave {} xp {} (kills {})", CoopRogueWaves::kKinds[kill.kind].actor,
+        const CoopRogueWaves::KindRow* row = CoopRogueWaves::RowAt(kill.kind);
+        LOG_INFO(Core, "coop: rogue: kill {} wave {} xp {} (kills {})", row != nullptr ? row->actor : "?",
                  kill.wave, kill.xp, rogue_run_.Kills());
     }
     // The made list's word on the run's entries. Solo counts a death from our walk (life 0); a session counts the
@@ -8365,11 +8367,11 @@ private:
         // P1: in a session the host counts each rogue id's death once, ours or another owner's (Sync's deaths).
         // (F2: a guest's director runs for its share in a circle arena; only the run's owner counts the kills.)
         for (const Sync::RogueDeath& d : sync_.TakeRogueDeaths()) {
-            const auto* row = CoopRogueWaves::FindKind(d.name);
-            if (!rogue_run_.Running() || !run.owner || row == nullptr) {
+            const auto index = CoopRogueWaves::IndexOf(d.name);  // (design-rogue-bosses B1: a boss too)
+            if (!rogue_run_.Running() || !run.owner || !index) {
                 continue;
             }
-            const auto kind = static_cast<std::uint8_t>(row - CoopRogueWaves::kKinds.data());
+            const std::uint8_t kind = *index;
             const u64 key = (u64{d.id.maker} << 48) ^ d.id.value;
             if (const auto kill = rogue_run_.DiedKey(key, kind, false, rogue_run_.Wave())) {
                 RogueKill(*kill);
