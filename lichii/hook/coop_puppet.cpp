@@ -1998,12 +1998,26 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     for (std::size_t n = 0; n < seen_actors.size(); ++n) live_seen_actor_[n].store(seen_actors[n], std::memory_order_relaxed);
     // gear-refused-0130 (patch 0058, DressedByUs): every actor whose gear we wear, the same rule as Next's Equip
     // (a puppet or donor, or another player's real Player; a local co-op player's real Player wears its own save).
+    // design-carry-slot P3a: their item (PLAYER_EQUIP item), published beside the actor for another player's real
+    // Player only (ItemOf): kept by player, so a new actor of theirs has it at once.
+    std::array<std::optional<std::int32_t>, coop::protocol::kMaxPlayers + 1> items{};
+    for (const auto& t : input_.targets) {
+        if (t.number >= 1 && t.number <= coop::protocol::kMaxPlayers) items[t.number] = t.item;
+    }
     std::size_t dressed = 0;
     for (const auto& slot : slots_) {
         if (dressed < dressed_actor_.size() && slot.actor != 0 &&
             (slot.phase == Phase::creating || slot.phase == Phase::live) && (!slot.native || RemoteNative(slot)) &&
             !CoopStandIn::IsStandIn(slot.actor_name)) {  // (design-no-pack-visible-players-0143: never dressed by us)
-            dressed_actor_[dressed++].store(slot.actor, std::memory_order_relaxed);
+            const bool real = slot.native && slot.number >= 1 && slot.number <= coop::protocol::kMaxPlayers;
+            const std::optional<std::int32_t> item = real ? items[slot.number] : std::nullopt;
+            // (ItemOf reads actor, item, actor again: an entry taking another actor is emptied first, so a reader
+            // never pairs one actor with the item of the actor that replaces it)
+            if (dressed_actor_[dressed].load(std::memory_order_relaxed) != slot.actor) {
+                dressed_actor_[dressed].store(0, std::memory_order_release);
+            }
+            dressed_item_[dressed].store(item ? *item : kNoItem, std::memory_order_release);
+            dressed_actor_[dressed++].store(slot.actor, std::memory_order_release);
         }
     }
     for (; dressed < dressed_actor_.size(); ++dressed) dressed_actor_[dressed].store(0, std::memory_order_relaxed);
@@ -8909,6 +8923,7 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
         DressInTwins(t.gear, settings_.look_twins, settings_.blade_twins);   // (row 320; the Director may undo it)
         t.drawn = r.drawn;
         t.lit = r.lit;
+        t.item = r.item;
         t.ocarina = r.ocarina;
         t.effects_heard = show != Show::hide && CoopLinkSound::InHearing(position, r.position);
         // design-ocarina-songs-heard: their songs start under the Link-sound rule, and stop when hidden or past 40 m.
@@ -9935,6 +9950,7 @@ std::array<std::uint32_t, kNumbers> g_anim_serials{};         // the same; guard
 std::array<Gear, kNumbers> g_gear;                         // the same; guarded
 std::array<std::optional<std::uint8_t>, kNumbers> g_drawn;  // the same; guarded
 std::array<std::optional<std::uint8_t>, kNumbers> g_lit;    // the same; guarded (issue 248)
+std::array<std::optional<std::int32_t>, kNumbers> g_item;   // the same; guarded (design-carry-slot P3a)
 std::array<std::optional<std::uint32_t>, kNumbers> g_color; // the same; guarded
 std::array<bool, kNumbers> g_equip_heard{};   // their PLAYER_EQUIP came (g_color says their colour); guarded
 std::optional<std::uint32_t> g_own_color;                    // ours; guarded
@@ -10012,6 +10028,7 @@ void OnEvent(const coop::net::Event& event) {
         g_gear = {};
         g_drawn = {};
         g_lit = {};
+        g_item = {};
         g_color = {};
         g_equip_heard = {};
         g_ocarina = {};
@@ -10026,6 +10043,7 @@ void OnEvent(const coop::net::Event& event) {
         g_gear[event.player] = {};
         g_drawn[event.player].reset();
         g_lit[event.player].reset();
+        g_item[event.player].reset();
         g_color[event.player].reset();
         g_equip_heard[event.player] = false;
         g_ocarina[event.player] = {};
@@ -10041,11 +10059,13 @@ void OnEvent(const coop::net::Event& event) {
                          "' 1 '" + e.sub_weapon.value_or("?") + "' 2 '" +
                          e.third_weapon.value_or("?") + "' 5 '" + e.tool.value_or("?") + "' 6 '" +
                          e.sub_tool.value_or("?") + "', hand '" + e.hand.value_or("?") + "'" +
-                         (e.lit ? ", lit " + std::to_string(*e.lit) : std::string()));
+                         (e.lit ? ", lit " + std::to_string(*e.lit) : std::string()) +
+                         (e.item ? ", item " + std::to_string(*e.item) : std::string()));
         std::lock_guard lock(g_anim_mutex);
         g_gear[event.player] = GearOf(e);
         g_drawn[event.player] = e.drawn;
         g_lit[event.player] = e.lit;
+        if (e.item) g_item[event.player] = e.item;   // (left out: an older sender, or not read: kept)
         g_color[event.player] = e.color;
         g_equip_heard[event.player] = true;
     } else if (const auto* note = std::get_if<coop::protocol::OcarinaNote>(&event.message);
@@ -10790,6 +10810,7 @@ void CollectDressed(std::vector<Remote>& remotes, const ShowTimes& show_us) {
             r.gear = g_gear[r.number];
             r.drawn = g_drawn[r.number];
             r.lit = g_lit[r.number];
+            r.item = g_item[r.number];
             r.color = g_color[r.number];
             r.tunic_copy = TunicCopyOf(r.number);
             r.ocarina = g_ocarina[r.number];

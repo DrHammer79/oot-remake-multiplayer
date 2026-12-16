@@ -143,6 +143,9 @@ class PlayerReader {
   // Bit i set: the piece in drawn slot i burns (its ELink user plays
   // Chemical_Fire; issue 248). Only the bits of `drawn` are looked at.
   std::uint8_t read_lit(std::uint8_t drawn);
+  // design-carry-slot P3a: our Link's current item (Player component +0x358, item object +0x7c0, +0x10); nullopt
+  // when not read.
+  std::optional<std::int32_t> read_item();
   // Whether the actor's ELink user plays a call with this key now.
   bool plays_effect(std::uint64_t actor, std::string_view key);
   // The actor name of the piece in an equipment slot (3: slingshot, bow);

@@ -5975,6 +5975,35 @@ TEST_CASE("native looks (design-look-mismatch): a piece the game took off a real
     CHECK(g_native_fails.empty());
 }
 
+TEST_CASE("native looks (design-carry-slot P3a): their item is published for their real Player only") {
+    NativeReset reset;
+    g_native_fails.clear();
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    CoopPuppet::SetNativeFail(&RecordNativeFail);
+    Game g;
+    Director d([](const std::string&) {});
+    Target t = At(1, 0, 0, 0, "Player_Child");
+    MakeNativeLive(d, g, t, kBase + addr::kActorVtable, true);
+    REQUIRE(d.Slots()[0].actor == kActor);
+    std::uint64_t now = 300;
+    const auto run = [&](std::uint64_t until) {
+        for (; now < until; now += 33) Frame(d, g, now);
+    };
+    run(now + 100);
+    CHECK(d.DressedByUs(kActor));
+    CHECK_FALSE(d.ItemOf(kActor));   // not known (an older sender)
+    t.item = 0x2e;
+    d.SetInput(Wants({t}));
+    run(now + 100);
+    CHECK(d.ItemOf(kActor) == 0x2e);
+    CHECK_FALSE(d.ItemOf(0));
+    CHECK_FALSE(d.ItemOf(kActor + 0x1000));   // another actor (ours, a seat's, nobody's)
+    t.item = -1;
+    d.SetInput(Wants({t}));
+    run(now + 100);
+    CHECK(d.ItemOf(kActor) == -1);
+}
+
 TEST_CASE("native moves: the real Player shows standing and moving, the puppet everything else") {
     using CoopPuppet::Planner;
     CoopPuppet::Remote r;
