@@ -4404,6 +4404,8 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
          "sound": sound, "player_footsteps": player_footsteps}, reads=parts.READS["native"])
     native_copies = made_native["native_copies"]
     stages.start("actors-small")
+    if side_wait:   # (the side process fetches the same forms' files into the same romfs folder: none written by both)
+        side_wait.pop()()
     if enemy_forms_on and game_reader is not None:   # (the forms' game files into the romfs folder: the part's input)
         fetch_from_game(romfs, game_reader, forms_game_files(game_reader))
         fetch_from_game(romfs, game_reader, [f"Pack/Actor/{spirit_fairy.SPIRIT_SOURCE}.pack.zs"])
