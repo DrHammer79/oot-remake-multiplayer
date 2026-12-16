@@ -401,6 +401,7 @@ int Menu::HostStart(const HosCoopHostOptions* o) {
         return 0;
     }
     job.public_game = COOP_HAS(o, HosCoopHostOptions, public_game) && o->public_game != 0;
+    job.open_joins = job.public_game && COOP_HAS(o, HosCoopHostOptions, open_joins) && o->open_joins != 0;
     job.bans_file = COOP_HAS(o, HosCoopHostOptions, bans_file) ? Text(o->bans_file) : std::string();
     if (job.public_game) {
         // (HostServiceConfig::public_game: the relay only, the password the room's)
@@ -476,6 +477,7 @@ void Menu::RunHost(HostJob job, const std::atomic<bool>& stop) {
         config.relay_room = job.relay_via.empty() ? std::string() : job.relay_room;
         config.relay_list = config.relay_room.empty() ? std::string() : job.relay_list;   // (the public list: opt-in)
         config.public_game = job.public_game;
+        config.public_open_joins = job.open_joins;   // (else start() holds a public game's joiners for the host)
         // The host's kept bans (player keys; HosCoopHostOptions::bans_file): in force from the start.
         std::vector<std::string> bans = coop::server::read_ban_file(job.bans_file);
         config.session.kept_bans = bans;

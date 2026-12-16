@@ -252,6 +252,20 @@ TEST_CASE("command line: --approve-joins, off by default (docs/protocol.md, Host
   CHECK(std::string(usage()).find("--approve-joins") != std::string::npos);
 }
 
+TEST_CASE("command line: --open-joins only with --public and without --approve-joins (fix-public-join-guard-0144)") {
+  std::string error;
+  CHECK_FALSE(parse_command_line({}, error)->open_joins);
+  auto pub = parse_command_line({"--relay-via", "relay.example.net", "--relay-room", "forest-4821", "--public",
+                                 "--open-joins"}, error);
+  REQUIRE(pub.has_value());
+  CHECK(pub->open_joins);
+  CHECK_FALSE(parse_command_line({"--open-joins"}, error).has_value());
+  CHECK(error.find("--public") != std::string::npos);
+  CHECK_FALSE(parse_command_line({"--relay-via", "relay.example.net", "--relay-room", "forest-4821", "--public",
+                                  "--open-joins", "--approve-joins"}, error).has_value());
+  CHECK(std::string(usage()).find("--open-joins") != std::string::npos);
+}
+
 TEST_CASE("command line: --same-network-open, off by default (docs/protocol.md, Same network)") {
   std::string error;
   CHECK_FALSE(parse_command_line({}, error)->same_network_open);

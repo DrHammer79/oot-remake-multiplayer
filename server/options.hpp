@@ -97,6 +97,9 @@ struct CommandLine {
   // --approve-joins: the host lets each new player in (docs/protocol.md,
   // "Host approval"); off by default.
   bool approve_joins = false;
+  // --open-joins: with --public (not --dedicated, which has no host to answer), new players join at once. Without it a
+  // public game holds each new player for the host's answer (HostServiceConfig::public_open_joins).
+  bool open_joins = false;
   // --same-network-open: players from a private address join without the
   // join password (docs/protocol.md "Same network").
   bool same_network_open = false;
