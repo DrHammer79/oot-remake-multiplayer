@@ -448,9 +448,13 @@ const std::vector<PartRule>& PartRules() {
         // ever grabbed. Morpha's copy in game i still sends tentacle i the owner's attack (carried keys, M1).
         // An older server ignores the bit: the tentacles follow Morpha's owner as before.
         r.push_back({"Enemy_DungeonBoss_Morpha_Tentacle", GroupPart{{"Enemy_DungeonBoss_Morpha"}, kAny, true, true}});
-        boss("Enemy_DungeonBoss_BongoBongo",
-             {"Enemy_DungeonBoss_BongoBongo_LeftHand", "Enemy_DungeonBoss_BongoBongo_RightHand"},
-             kAny);
+        // design-boss-part-targets P6b: each hand has a player of its own (SH5 own_owner, the server's part_owner, S1
+        // rotation), not the body's owner: a hand's target search runs in the game that runs it, so with both hands in
+        // the body's owner's game only that player was ever attacked. The body's owner still decides each hand's orders
+        // (S4, coop_boss_orders.h: wraps 60/61, patch 0099) and takes their answers; the clap joins both hands in its
+        // game (object_state::parts_join, 6a). An older server ignores the bit: the hands follow the body as before.
+        r.push_back({"Enemy_DungeonBoss_BongoBongo_LeftHand", GroupPart{{"Enemy_DungeonBoss_BongoBongo"}, kAny, true, true}});
+        r.push_back({"Enemy_DungeonBoss_BongoBongo_RightHand", GroupPart{{"Enemy_DungeonBoss_BongoBongo"}, kAny, true, true}});
         boss("Enemy_DungeonBoss_Ganon",
              {"Enemy_DungeonBoss_Ganon_Attention", "Enemy_DungeonBoss_Ganon_Crystal",
               "Enemy_DungeonBoss_Ganon_LegAttention", "Enemy_DungeonBoss_Ganon_SecondHalfBattle"},

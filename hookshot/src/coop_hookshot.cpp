@@ -209,6 +209,7 @@
 #include "hos_coop_boss_orders.h"
 #include "hos_coop_boss_shield.h"
 #include "hos_coop_boss_tiles.h"
+#include "hos_coop_boss_hands.h"  // design-boss-part-targets P6b (patch 0099): Bongo Bongo's hands
 #include "hos_coop_boss_shooter.h"
 #include "hos_coop_crawl.h"
 #include "hos_coop_pose_play.h"
@@ -672,6 +673,10 @@ void SetBossOrders() {
              WrapIn(HOS_COOP_WRAP_BOSS_ORDER) ? (on ? "wrapped" : "wrapped, off by LICHII_COOP_BOSS_ORDERS")
                                               : "not wrapped in this hookshot.exe",
              WrapIn(HOS_COOP_WRAP_BOSS_TILE) ? "wrapped (patch 0081)" : "not wrapped: each game's own");
+    LOG_INFO(Core, "coop: bosses: Bongo Bongo's hands {}",
+             WrapIn(HOS_COOP_WRAP_BOSS_HAND) && WrapIn(HOS_COOP_WRAP_BOSS_BODY)
+                 ? "wrapped (patch 0099): the body's owner orders, each hand's owner answers"
+                 : "not wrapped in this hookshot.exe: each game's own body and hands");
     LOG_INFO(Core, "coop: bosses: Twinrova's Mirror Shield query {}",
              WrapIn(HOS_COOP_WRAP_BOSS_SHIELD) ? "wrapped (patch 0083 / patches-v4 0037): a copy answers its player's shield"
                                                : "not wrapped in this hookshot.exe: each game's own shields");
@@ -5284,6 +5289,50 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             }
         }
         return 0;
+    }
+    if ((id == HOS_COOP_WRAP_BOSS_HAND || id == HOS_COOP_WRAP_BOSS_BODY) && phase == 0) {
+        // design-boss-part-targets P6b (coop_boss_orders.h): Bongo Bongo's hand handler (x0 its node, x1 the message:
+        // +0 the sender's actor id, +4 type, +0x10 the payload) takes the body's orders; the body's handler its hands'
+        // answers. A game that does not decide skips its own once the deciding game's came (1: the handler does not
+        // run; x0 1, the message taken).
+        CoopBossOrders::Table& t = CoopBossOrders::TheTable();
+        namespace oa = CoopBossOrders::addr;
+        std::uint32_t type = 0;
+        if (x[1] == 0 || !CoopRuntime::Read(x[1] + oa::kMessageType, &type, sizeof type) || !t.On()) {
+            return 0;
+        }
+        const bool hand = id == HOS_COOP_WRAP_BOSS_HAND;
+        if (hand ? !CoopBossOrders::IsHandOrder(type) : !CoopBossOrders::IsHandAnswer(type)) {
+            return 0;
+        }
+        std::uint64_t context = 0, owner = 0, actor = 0;
+        if (!CoopRuntime::Read(x[0] + oa::kNodeContext, &context, sizeof context) || context == 0 ||
+            !CoopRuntime::Read(context + oa::kContextOwner, &owner, sizeof owner) || owner == 0 ||
+            !CoopRuntime::Read(owner + oa::kOwnerActor, &actor, sizeof actor)) {
+            actor = 0;
+        }
+        bool skip = false;
+        if (hand) {
+            std::array<std::uint8_t, oa::kHandOrderPayload> payload{};
+            std::uint64_t payload_at = 0;
+            const bool read = CoopRuntime::Read(x[1] + oa::kMessagePayload, &payload_at, sizeof payload_at) &&
+                              payload_at != 0 && CoopRuntime::Read(payload_at, payload.data(), payload.size());
+            if (!read && type == oa::kTypeHandOrder) {
+                return 0;  // (no StateId or matrix to keep: runs, as before)
+            }
+            skip = t.OnHandReceive(x[0], actor, type, payload, t_own_call);
+        } else {
+            std::uint32_t sender = 0;
+            if (!CoopRuntime::Read(x[1] + oa::kMessageSender, &sender, sizeof sender)) {
+                return 0;
+            }
+            skip = t.OnBodyReceive(x[0], actor, sender, type, t_own_call);
+        }
+        if (!skip) {
+            return 0;
+        }
+        x[0] = 1;
+        return 1;
     }
     if (id == HOS_COOP_WRAP_BOSS_TILE && phase == 0) {
         // Ganondorf's floor tiles (P3, coop_boss_orders.h): a tile's handler (x0 its node, x1 the message: +4 type).
