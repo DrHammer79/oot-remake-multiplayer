@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Longshot's own Rust crate tests on our patched tree (row tooling-ci-longshot-crates-0144).
+
+  python3 -I tools/ci/longshot_crate_tests.py <patched Longshot source> --patches hookshot/patches-v4 --cache <folder>
+         [--work <folder>] [--jobs N] [--list]
+
+Runs `cargo test -p <crate>` for crash and for every Longshot crate a patch of --patches touches (the paths in its
+diff headers: builder/crates/<dir>/ or game/crates/<dir>/), one crate per invocation (modtool turns on features the game's
+crates must not see, so crates are never unified), with the pinned Rust and the crates Cargo.lock pins, offline, as
+Longshot's own scripts/longshot_builder.py packages (same toolchain, linker, sysroot, shaderc). Every crate is run even
+when an earlier one fails; exits 1 if any failed, naming each one. --list prints the crates and runs nothing.
+Python's standard library only (plus Longshot's scripts/, put on the path here)."""
+import argparse
+import glob
+import os
+import re
+import sys
+
+ALWAYS = ("crash",)
+DIR_RE = re.compile(r"^(?:---|\+\+\+) [ab]/((?:builder|game)/crates/[^/\s]+)/")
+NAME_RE = re.compile(r"^name\s*=\s*\"([^\"]+)\"", re.M)
+
+
+def touched_dirs(patch_dir):
+    """The crate folders (builder/crates/<dir>, crates/<dir>) any patch in patch_dir has a diff header in, sorted"""
+    found = set()
+    for path in sorted(glob.glob(os.path.join(patch_dir, "*.patch"))):
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                m = DIR_RE.match(line)
+                if m:
+                    found.add(m.group(1))
+    return sorted(found)
+
+
+def package_name(source, folder):
+    """The [package] name in folder's Cargo.toml, or None when the folder has none (a crate the patch adds is there
+    after patching; a missing one is a pin the patches no longer fit)"""
+    toml = os.path.join(source, folder, "Cargo.toml")
+    if not os.path.isfile(toml):
+        return None
+    with open(toml, encoding="utf-8") as f:
+        text = f.read()
+    package = text.split("[package]", 1)
+    if len(package) < 2:
+        return None
+    m = NAME_RE.search(package[1])
+    return m.group(1) if m else None
+
+
+def crates(source, patch_dir):
+    """(names to test, folders without a Cargo.toml): crash first, then what the patches touch"""
+    names, missing = [], []
+    for folder in ["builder/crates/" + c for c in ALWAYS] + touched_dirs(patch_dir):
+        name = package_name(source, folder)
+        if name is None:
+            missing.append(folder)
+        elif name not in names:
+            names.append(name)
+    return names, missing
+
+
+def cargo_env(lb, rt, cache, work):
+    """The environment and cargo path of longshot_builder.cmd_packager (pinned Rust, offline crates, tools.lock's clang
+    against its sysroot), for tests: same linker and shaderc, so what links in the packager links here"""
+    triple = lb.TARGETS["linux"]
+    tools = os.path.join(cache, "link-tools")
+    linker = os.path.join(lb.lock_tool("llvm", "linux-x64", os.path.join(tools, "llvm"), cache), "bin", "clang")
+    sysroot = lb.lock_tool("sysroot", "linux-x64", os.path.join(tools, "sysroot"), cache)
+    bin_dir = rt.toolchain(cache, "linux")
+    home = lb.offline_cargo_home(cache, work)
+    under = triple.replace("-", "_")
+    flags, cxx = lb.linux_link(linker, sysroot, work, under)
+    env = dict(os.environ)
+    env.update({
+        "PATH": os.pathsep.join([bin_dir, env.get("PATH", "")]),
+        "RUSTC": os.path.join(bin_dir, "rustc"),
+        "CARGO_HOME": home,
+        "CARGO_TARGET_DIR": os.path.join(work, "target"),
+        "CARGO_TARGET_%s_LINKER" % under.upper(): linker,
+        "CXXSTDLIB_" + under: "",
+        "SHADERC_LIB_DIR": lb.shaderc_lib("linux", cache),
+        "CARGO_PROFILE_TEST_DEBUG": "false",
+        "CARGO_PROFILE_DEV_DEBUG": "false",
+        "CARGO_ENCODED_RUSTFLAGS": "\x1f".join(["-C", "link-arg=-Wl,--build-id=none"] + flags),
+    })
+    env.update(cxx)
+    for k in ("RUSTUP_TOOLCHAIN", "CARGO_BUILD_TARGET", "RUSTFLAGS"):
+        env.pop(k, None)
+    return os.path.join(bin_dir, "cargo"), triple, env
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("source", help="Longshot's source with our patches applied")
+    p.add_argument("--patches", default="hookshot/patches-v4")
+    p.add_argument("--cache", default="")
+    p.add_argument("--work", default="")
+    p.add_argument("--jobs", type=int, default=0)
+    p.add_argument("--list", action="store_true")
+    a = p.parse_args(argv)
+    source = os.path.abspath(a.source)
+    names, missing = crates(source, a.patches)
+    for folder in missing:
+        print("longshot_crate_tests: %s has no Cargo.toml in the patched tree (skipped)" % folder)
+    print("longshot_crate_tests: %d crates: %s" % (len(names), " ".join(names)), flush=True)
+    if a.list:
+        return 0
+    if not names or "crash" not in names:
+        print("::error::no crash crate in the patched tree: the pin and the patches no longer fit")
+        return 1
+    if not a.cache:
+        print("--cache is needed to run")
+        return 2
+    import subprocess
+    sys.path.insert(0, os.path.join(source, "scripts"))
+    import longshot_builder as lb  # noqa: E402
+    import rust_toolchain as rt  # noqa: E402
+    cache = os.path.abspath(a.cache)
+    work = os.path.abspath(a.work or cache + "-work")
+    cargo, triple, env = cargo_env(lb, rt, cache, work)
+    failed = []
+    for name in names:
+        cmd = [cargo, "test", "--locked", "--offline", "-p", name, "--target", triple] + (
+            ["--jobs", str(a.jobs)] if a.jobs else [])
+        print("::group::cargo test -p %s" % name, flush=True)
+        code = subprocess.run(cmd, cwd=source, env=env).returncode
+        print("::endgroup::", flush=True)
+        if code:
+            failed.append(name)
+            print("::error::cargo test -p %s failed (exit %d)" % (name, code), flush=True)
+    print("longshot_crate_tests: %d of %d crates passed%s" % (
+        len(names) - len(failed), len(names), "; FAILED: " + " ".join(failed) if failed else ""))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
