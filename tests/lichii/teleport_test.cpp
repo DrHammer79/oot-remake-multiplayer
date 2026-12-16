@@ -1781,3 +1781,97 @@ TEST_CASE("unstuck fall loop: the chat line of its placing") {
     p.kind = UnstuckPlan::Kind::fight_arrival;
     CHECK(CoopTeleport::FallDoneLine(p) == "unstuck: you kept falling: at your spot in the boss room");
 }
+
+TEST_CASE("come back (design-join-load-place-0142 phase 3): the kept place, its age, a day, the dungeon entrance") {
+    using CoopTeleport::ComeBackIn;
+    using CoopTeleport::ComeBackNo;
+    using CoopTeleport::ComeBackPlan;
+    constexpr std::int64_t kNow = 1'800'000'000'000;
+    const auto In = [](const char* scene, const char* start, float x, float y, float z) {
+        ComeBackIn in;
+        in.scene = scene;
+        in.start = start;
+        in.at = Vec{x, y, z};
+        in.age = proto::Age::adult;
+        in.written_ms = kNow - 60'000;
+        in.now_ms = kNow;
+        in.local.scene = "HyruleField";
+        in.local.position = Vec{0, 0, 0};
+        in.local.age = proto::Age::adult;
+        return in;
+    };
+    const auto No = [](const ComeBackIn& in) -> std::optional<ComeBackNo> {
+        const auto r = CoopTeleport::PlanComeBack(in);
+        if (const auto* no = std::get_if<ComeBackNo>(&r)) return *no;
+        return std::nullopt;
+    };
+    const auto Plan = [](const ComeBackIn& in) { return std::get<ComeBackPlan>(CoopTeleport::PlanComeBack(in)); };
+
+    // another scene: the map change to the kept start point, then the place move to the kept place
+    const ComeBackIn ok = In("DeathMountainCrater_Adult", "Crater_GoronCitySide", -50.0f, 121.0f, -18.0f);
+    REQUIRE_FALSE(No(ok));
+    CHECK(Plan(ok).map_change);
+    CHECK(Plan(ok).start == "Crater_GoronCitySide");
+    REQUIRE(Plan(ok).place);
+    CHECK(Plan(ok).place->x == doctest::Approx(-50.0f));
+    // a start the table lacks: the nearest one of that scene
+    ComeBackIn in = ok;
+    in.start = "-";
+    CHECK(Plan(in).start == "Crater_GoronCitySide");
+    // the fallback switch: the start point only
+    in = ok;
+    in.place_move = false;
+    CHECK_FALSE(Plan(in).place);
+    CHECK(Plan(in).map_change);
+    // off
+    in = ok;
+    in.on = false;
+    CHECK(No(in) == ComeBackNo::off);
+    // a day: 24 h is used, a minute more is not; a record from a clock far ahead is not
+    in = ok;
+    in.written_ms = kNow - CoopTeleport::kComeBackMaxAgeMs;
+    CHECK_FALSE(No(in));
+    in.written_ms -= 60'000;
+    CHECK(No(in) == ComeBackNo::old);
+    in.written_ms = kNow + CoopTeleport::kComeBackClockSlackMs + 1;
+    CHECK(No(in) == ComeBackNo::old);
+    in.written_ms = 0;
+    CHECK(No(in) == ComeBackNo::old);
+    // the other age: kept as a child, or a place of the other age's scene
+    in = ok;
+    in.age = proto::Age::child;
+    CHECK(No(in) == ComeBackNo::other_age);
+    in = ok;
+    in.local.age = proto::Age::child;
+    in.age.reset();
+    CHECK(No(in) == ComeBackNo::other_age);  // (DeathMountainCrater_Adult is an adult's scene)
+    // a scene with no start point of ours, and a boss stage (never)
+    in = ok;
+    in.scene = "NoSuchScene";
+    CHECK(No(in) == ComeBackNo::no_start);
+    in = ok;
+    in.scene = "BarinadeStage";
+    in.start = "BarinadeStage";
+    CHECK(No(in) == ComeBackNo::boss_stage);
+    // a dungeon: its entrance start only (never a back door), no place move
+    in = ok;
+    in.scene = "IceCavern";
+    in.start = "IceCavern_FromZoraFountain_Backdoor";
+    in.at = Vec{-40.0f, 98.0f, 60.0f};
+    CHECK(Plan(in).dungeon);
+    CHECK(Plan(in).start == "IceCavern_FromZoraFountain");
+    CHECK_FALSE(Plan(in).place);
+    CHECK(Plan(in).map_change);
+    in.local.scene = "IceCavern";  // the load put Link in that dungeon already
+    CHECK(No(in) == ComeBackNo::here);
+    CHECK(CoopTeleport::DungeonEntranceStart("SpiritTemple") == std::optional<std::string>("SpiritTemple_Entrance"));
+    // the same scene: the place move alone, unless Link already stands there
+    in = ok;
+    in.local.scene = "DeathMountainCrater_Adult";
+    in.local.position = Vec{0, 0, 0};
+    REQUIRE_FALSE(No(in));
+    CHECK_FALSE(Plan(in).map_change);
+    CHECK(Plan(in).place);
+    in.local.position = Vec{-49.0f, 121.0f, -18.0f};
+    CHECK(No(in) == ComeBackNo::here);
+}
