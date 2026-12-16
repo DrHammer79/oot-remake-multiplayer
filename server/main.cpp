@@ -372,6 +372,7 @@ int main(int argc, char** argv) {
     config.session.difficulty = line->difficulty;
     config.session.dbno.on = line->dbno;
     config.session.boss_one_owner = line->boss_one_owner;
+    config.session.boss_parts_follow_root = line->boss_parts_follow_root;
     config.session.approve_joins = line->approve_joins;
     config.session.dedicated = line->dedicated;
     config.session.same_network_open = line->same_network_open;

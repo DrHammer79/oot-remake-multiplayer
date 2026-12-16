@@ -347,7 +347,8 @@ function Read-KitHostSession([string]$Kit, $Servers) {
 # without a pvp line (row 309: PvP is on by default, as the game's own Host) or for 'pvp = on' (or yes, 1, true);
 # any other value on a pvp line is off. PartyWait: $true (wait for the party, docs/party-wait.md, on as the game's own
 # Host) unless 'party_wait = off' (or no, false, 0). BossOneOwner: $true (one owner per boss for the whole fight,
-# coop_server --boss-one-owner) unless 'boss_one_owner = off' (or no, false, 0): the way back. Relay: the project's own
+# coop_server --boss-one-owner) unless 'boss_one_owner = off' (or no, false, 0): the way back. BossPartsFollowRoot: the same for a boss's own parts
+# (coop_server --boss-parts-follow-root, 'boss_parts_follow_root = off'). Relay: the project's own
 # ($script:KitDefaultRelay, as the game's CoopTitleMenu::kDefaultRelay) without a relay line, or with an empty one: it is
 # never removed. SameNetworkOpen: players on this network join without the password, unless 'same_network_password =
 # on' (docs/protocol.md, "Same network").
@@ -367,7 +368,7 @@ function Get-KitPublicRoom($Access, [string]$Override = '') {
     return '{0}-{1}' -f ($words | Get-Random), (Get-Random -Minimum 1000 -Maximum 10000)
 }
 function Read-KitServerAccess([string]$Path) {
-    $access = [ordered]@{ Allow = ''; Bind = ''; Password = $null; Upnp = $true; Invite = $true; Stun = ''; Relay = $script:KitDefaultRelay; RelayKey = ''; RelayRoom = ''; ApproveJoins = $false; Pvp = $true; PartyWait = $true; BossOneOwner = $true; SameNetworkOpen = $true; PublicGame = $false }
+    $access = [ordered]@{ Allow = ''; Bind = ''; Password = $null; Upnp = $true; Invite = $true; Stun = ''; Relay = $script:KitDefaultRelay; RelayKey = ''; RelayRoom = ''; ApproveJoins = $false; Pvp = $true; PartyWait = $true; BossOneOwner = $true; BossPartsFollowRoot = $true; SameNetworkOpen = $true; PublicGame = $false }
     if (-not (Test-Path -LiteralPath $Path)) { return $access }
     foreach ($line in [System.IO.File]::ReadAllLines($Path)) {
         if ($line -match '^\s*server_allow\s*=\s*(.*?)\s*$') { $access.Allow = $Matches[1] }
@@ -384,6 +385,7 @@ function Read-KitServerAccess([string]$Path) {
         elseif ($line -match '^\s*pvp\s*=\s*(.*?)\s*$') { $access.Pvp = $Matches[1] -match '^(on|yes|1|true)$' }
         elseif ($line -match '^\s*party_wait\s*=\s*(.*?)\s*$') { $access.PartyWait = $Matches[1] -notmatch '^(off|no|false|0)$' }
         elseif ($line -match '^\s*boss_one_owner\s*=\s*(.*?)\s*$') { $access.BossOneOwner = $Matches[1] -notmatch '^(off|no|false|0)$' }
+        elseif ($line -match '^\s*boss_parts_follow_root\s*=\s*(.*?)\s*$') { $access.BossPartsFollowRoot = $Matches[1] -notmatch '^(off|no|false|0)$' }
         elseif ($line -match '^\s*public_game\s*=\s*(.*?)\s*$') { $access.PublicGame = $Matches[1] -match '^(on|yes|1|true)$' }
     }
     return $access

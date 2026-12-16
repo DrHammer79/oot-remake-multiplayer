@@ -4514,6 +4514,18 @@ void Session::run_ownership(std::uint64_t now_us) {
         }
         if (!busy_part) r->second.join_hold = false;
       }
+      // design-boss-owner-model-0144 P4 (boss_parts_follow_root): the root's owner runs it, as a plain part.
+      if (config_.boss_parts_follow_root) {
+        if (auto r = objects_.find(*o.root); r != objects_.end() && r->second.owner && has_loaded(*r->second.owner, o)) {
+          const ConnectionId root_owner = *r->second.owner;
+          if (root_owner != owner && !r->second.ask &&
+              ask_handover(oid, o, root_owner, now_us, "a boss part follows its root's owner (one owner)")) {
+            ++stats_.boss_part_moves;
+            log_part_move(o, root_owner, "follows its root's owner");
+          }
+          continue;
+        }
+      }
       if (const auto pick = part_owner(o, owner, now_us); pick.to && *pick.to != owner) {
         std::string why = boss_parts::why_text(pick.why);
         if (pick.why == boss_parts::Why::owner_unfit) {
