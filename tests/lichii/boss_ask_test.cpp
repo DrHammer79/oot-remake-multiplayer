@@ -53,6 +53,17 @@ TEST_CASE("boss ask P1: never stuck, never another request, ours passes, no copy
     CHECK(b.Gate(kDie, 4 * kS) == Verdict::pass);
 }
 
+TEST_CASE("boss ask P1: our scene glue's own ask of a death another game started passes for 30 s") {
+    Book b;
+    const std::vector<Boss> bosses{{kGohma, "Enemy_DungeonBoss_Gohma", true}};
+    b.Publish(bosses);
+    b.Allow("InsideTheDekuTree_BossDie", 5 * kS);
+    CHECK(b.Gate(kDie, 5 * kS) == Verdict::glue_asked);
+    CHECK(b.Gate(kDie, 5 * kS + CoopBossAsk::kGlueAskUs - 1) == Verdict::glue_asked);
+    CHECK(b.Gate(kDie, 5 * kS + CoopBossAsk::kGlueAskUs) == Verdict::hold);
+    CHECK(b.Gate("InsideTheDekuTree_BossAppear", 6 * kS) == Verdict::hold);  // another scene: not allowed
+}
+
 TEST_CASE("boss ask P2/P3: the sisters' merge, Ganon's bind and Gohma's appear are boss-asked too") {
     Book b;
     const std::vector<Boss> bosses{{1, "Enemy_DungeonBoss_Kotake", true}, {2, "Enemy_DungeonBoss_Ganon_SecondHalfBattle", true},

@@ -730,6 +730,7 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
         LOG_INFO(Core, "coop: boss: {}", line);
     }
     if (a.play) {
+        CoopBossAsk::TheBook().Allow(*a.play, CoopEvery::NowUs());  // design-boss-event-flag-0142: our glue's own ask
         wanted.push_back(std::move(*a.play));
     }
     for (const auto& line : a.door_log) {
