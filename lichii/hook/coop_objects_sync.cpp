@@ -5358,7 +5358,8 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             if (sample->state.aim) {  // design-boss-target-steer-0142 P1: the owner's pick; its hits on our Link
                 const proto::Vec3 from =
                     sample->state.position && Finite(*sample->state.position) ? *sample->state.position : o->position;
-                CoopBossAim::TheBoard().In(o->address, *sample->state.aim, self, from);
+                CoopBossAim::TheBoard().In(o->address, *sample->state.aim, self, from,
+                                           own != owners_.end() ? own->second.player : 0);
             }
             if (sample->state.strike && sample->state.strike->seq != o->strike_seq_in) {
                 // Row 230: the owner's Link was frozen by this one's scream: ours too when it stands in its reach.
