@@ -2894,6 +2894,9 @@ std::vector<Director::DressView> DressTargets();
 std::vector<Remote> Collect(coop::host::Session* session, std::uint64_t server_now_us);
 // Issue 86: the players whose DBNO state is not up (bit n: player n), from CoopDbno's frame. Any thread.
 void SetDownedPlayers(std::uint32_t bits);
+// design-boss-target-steer-0142 (design 4.4): the players no steered boss may go at (bit n: player n): downed (DBNO
+// not up) or away (paused, loading, a cutscene, a menu, dead), as of the last Publish. Any thread.
+std::uint32_t UnfightablePlayers();
 // Collect from a presence the caller holds (its lock taken); the same list.
 std::vector<Remote> CollectFrom(coop::presence::Presence& presence, std::uint64_t server_now_us);
 // Publish only (the one owner of the hand-out): moves each remote's received sounds (LINK_SOUND / LINK_EFFECT, kept

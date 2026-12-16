@@ -1044,11 +1044,12 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         const auto boss_at = PlaceOf(guest, r.key);
         if (!boss_at) continue;
         std::vector<CoopBossAim::Candidate> candidates;
+        const std::uint32_t unfightable = CoopPuppet::UnfightablePlayers();  // design 4.4: downed or away
         if (const auto at = PlaceOf(guest, link)) candidates.push_back({0, *at, true});
         for (const auto& b : bodies) {
             // Only a real-Player copy wearing their look (NativeDressedActor): never a pack puppet, a _Pvp donor or a
             // parked body (design 4.4).
-            if (!b.real) continue;
+            if (!b.real || (b.player < 32 && (unfightable >> b.player & 1u) != 0)) continue;
             if (const auto at = PlaceOf(guest, b.actor)) candidates.push_back({b.player, *at, true});
         }
         const auto pick =
