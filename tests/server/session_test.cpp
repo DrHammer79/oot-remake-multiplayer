@@ -8379,6 +8379,24 @@ TEST_CASE("local players: a seat gets its own number, the others meet it, its ow
   CHECK(nothing_to_local_players(h));
 }
 
+TEST_CASE("local players: with max_guest_seats a guest's game adds that many seats, the host's game more") {
+  SessionConfig config;
+  config.max_guest_seats = 1;   // (a public game's: HostServiceConfig::kPublicGuestSeats)
+  Harness h(config);
+  h.join(1, "Link");   // the host
+  h.join(2, "Zelda");
+  h.clear();
+  h.receive(2, LocalJoin{1, "Saria"}, kChannelSession);
+  CHECK(local_joined_to(h, 2).player_number != 0);
+  h.clear();
+  h.receive(2, LocalJoin{2, "Mido"}, kChannelSession);
+  CHECK(local_joined_to(h, 2) == LocalJoined{2, 0, RefuseReason::server_full});
+  CHECK(messages_of<PlayerJoined>(h, 1).empty());
+  h.receive(1, LocalJoin{1, "Malon"}, kChannelSession);
+  h.receive(1, LocalJoin{2, "Talon"}, kChannelSession);
+  CHECK(h.session.player_count() == 5);
+}
+
 TEST_CASE("local players: what its game sends in the envelope reaches the others as the local player's") {
   Harness h;
   h.join(1, "Link");

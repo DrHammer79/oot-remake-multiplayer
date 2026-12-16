@@ -81,6 +81,8 @@ struct HostServiceConfig {
   // true: the host chose to let them in at once (coop_server --open-joins, HosCoopHostOptions::open_joins). A
   // dedicated session (no host to answer, docs/official-game.md) is never held.
   bool public_open_joins = false;
+  // A public game's SessionConfig::max_guest_seats: one split-screen player besides each guest's own.
+  static constexpr std::uint8_t kPublicGuestSeats = 1;
   // The official game's key (coop_server --official-key-file, docs/official-game.md): with a public game, each
   // listing goes with a fresh signed proof (protocol::official_sign: room, listing version, time), so kits show the
   // room as the official public game. Never logged.

@@ -189,6 +189,8 @@ bool HostService::start(std::string& error) {
     config_.session.same_network_open = false;
     config_.bind = 0x7F000001u;
     if (!config_.session.dedicated && !config_.public_open_joins) config_.session.approve_joins = true;
+    // (a stranger's game adds one split-screen seat at most, so it cannot fill the room: SessionConfig::max_guest_seats)
+    config_.session.max_guest_seats = HostServiceConfig::kPublicGuestSeats;
   } else if (protocol::is_public_join_password(config_.session.join_password)) {
     return fail("that join password is kept for public games; choose another one", HostProblem::kNoPassword);
   }
