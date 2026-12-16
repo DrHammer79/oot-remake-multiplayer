@@ -1094,6 +1094,15 @@ class Kit(unittest.TestCase):
         for part in ("the host banned you", "its AI chooses again", "autosave cooldown for longer", "reason 3", "could not send our save"):
             self.assertIn(part, text)
 
+    def test_filter29_designed_notes(self):
+        for line in ["[hos sead::MainThread] warning: coop: server refused: the host did not let you in (they said no, did not answer in time, or left): ask them, then join again","[hos host] coop: host: refused a connection, reason 5: the game speaks protocol 12, older than this server's 14 (the host runs co-op v0.14.3): that player runs Update.bat in their kit","[hos Presentation Thread] warning: coop: look: no puppet pack at <profile>/mods/coop-puppet (Longshot 4): no such folder; a whole new pack waits in _coop-puppet.new (made while a game ran: the next start puts it in)","[hos Presentation Thread] warning: coop: look: no puppet pack at <profile>/mods/coop-puppet (Longshot 4): no such folder; the kit's start said: made while a Squadala game was running","[hos sead::MainThread] warning: coop: voice: microphone USB Audio Device (only silence): the others hear nothing"]:
+            self.assertEqual(pr.line_kind(line), "context", line)
+        for line in ["[hos Presentation Thread] warning: coop: look: no puppet pack at <profile>/mods/coop-puppet (Longshot 4): no such folder", "[hos host] warning: coop: server refused: wrong game build"]:
+            self.assertEqual(pr.line_kind(line), "problem", line)
+        state = pr.read_report_state(self.kit.report_state)
+        path = self.log("longshot_log.w29.txt", "a" * 32, ["[hos sead::MainThread] warning: coop: server refused: the host did not let you in (they said no, did not answer in time, or left): ask them, then join again","[hos host] coop: host: refused a connection, reason 5: the game speaks protocol 12, older than this server's 14 (the host runs co-op v0.14.3): that player runs Update.bat in their kit","[hos Presentation Thread] warning: coop: look: no puppet pack at <profile>/mods/coop-puppet (Longshot 4): no such folder; a whole new pack waits in _coop-puppet.new (made while a game ran: the next start puts it in)","[hos Presentation Thread] warning: coop: look: no puppet pack at <profile>/mods/coop-puppet (Longshot 4): no such folder; the kit's start said: made while a Squadala game was running","[hos sead::MainThread] warning: coop: voice: microphone USB Audio Device (only silence): the others hear nothing"])
+        self.assertIsNone(pr.new_report([path], state, self.kit.logs, "kit: Squadala-v0.14.3", USER, PC, None, None))
+
     def test_filter28_designed_notes(self):
         for line in [
             "[hos host] coop: horse hit: horse copy hit (P2's Epona, counted 4): not sent: not ours (an enemy's or another player's) (3 so far)",
