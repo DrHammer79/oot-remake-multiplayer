@@ -33,6 +33,16 @@ const char* password_problem(std::string_view password) {
   return nullptr;
 }
 
+const char* host_password_problem(std::string_view password) {
+  if (const char* why = password_problem(password)) return why;
+  std::size_t chars = 0;
+  for (const char ch : password) {
+    if ((static_cast<unsigned char>(ch) & 0xC0) != 0x80) ++chars;   // (UTF-8: a character's first byte)
+  }
+  if (chars < kMinHostPasswordChars) return "shorter than 6 characters";
+  return nullptr;
+}
+
 std::optional<protocol::DifficultyChoice> parse_difficulty(const std::string& text) {
   using protocol::DifficultyPreset;
   protocol::DifficultyChoice c;
@@ -229,6 +239,8 @@ std::optional<CommandLine> parse_command_line(const std::vector<std::string>& ar
       ++i;
     } else if (arg == "--approve-joins") {
       line.approve_joins = true;
+    } else if (arg == "--open-joins") {
+      line.open_joins = true;
     } else if (arg == "--same-network-open") {
       line.same_network_open = true;
     } else if (arg == "--password" || arg == "--password-env") {
@@ -238,7 +250,7 @@ std::optional<CommandLine> parse_command_line(const std::vector<std::string>& ar
       }
       const std::string& value = args[++i];
       if (arg == "--password") {
-        if (const char* why = password_problem(value)) {
+        if (const char* why = host_password_problem(value)) {
           error = std::string("--password: ") + why;
           return std::nullopt;
         }
@@ -353,6 +365,11 @@ std::optional<CommandLine> parse_command_line(const std::vector<std::string>& ar
     error = "--dedicated has no host to let players in: leave out --approve-joins";
     return std::nullopt;
   }
+  if (line.open_joins && (!line.public_game || line.approve_joins)) {
+    error = "--open-joins lets a --public game's players in without the host's answer: it needs --public and no "
+            "--approve-joins";
+    return std::nullopt;
+  }
   if (line.dedicated && line.invite) {
     error = "--dedicated reads commands from its console: leave out --invite";
     return std::nullopt;
@@ -402,7 +419,7 @@ const char* usage() {
          "                   [--game-build ID] [--max-players N] [--max-half-open N]\n"
          "                   [--pose-upload-kbps N] [--run-for-ms N]\n"
          "                   [--password TEXT | --password-env NAME] [--pvp on|off] [--party-wait on|off]\n"
-         "                   [--difficulty WHICH] [--dbno on|off] [--approve-joins] [--same-network-open]\n"
+         "                   [--difficulty WHICH] [--dbno on|off] [--approve-joins] [--open-joins] [--same-network-open]\n"
          "                   [--boss-one-owner on|off] [--boss-parts-follow-root on|off]\n"
          "  --port N         UDP port to listen on (default 27510, 0 for any)\n"
          "  --bind ADDRESS   listen only on this IPv4 address of this PC, for\n"
@@ -483,6 +500,8 @@ const char* usage() {
          "  --approve-joins  each new player waits until the host lets them in\n"
          "                   (/allow or /deny in the game chat; no answer in\n"
          "                   60 s: turned away). The first player in hosts\n"
+         "  --open-joins     a --public game lets new players in at once; without\n"
+         "                   it each one waits for the host's answer\n"
          "  --same-network-open  players on this network (a private address)\n"
          "                   join without the join password\n"
          "  --test-delay-ms N --test-jitter-ms J  TESTS ONLY (needs OOT_COOP_TEST=1):\n"

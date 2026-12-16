@@ -6133,6 +6133,12 @@ void Session::local_join(ConnectionId id, Connection& c, const LocalJoin& j, std
     answer.reason = RefuseReason::banned;
   } else if (player_count() >= max_players()) {
     answer.reason = RefuseReason::server_full;
+  } else if (config_.max_guest_seats && !hosts_rules(id) &&
+             std::count_if(connections_.begin(), connections_.end(),
+                           [&](const auto& e) { return e.second.parent == id; }) >= *config_.max_guest_seats) {
+    answer.reason = RefuseReason::server_full;   // (SessionConfig::max_guest_seats: this game has its seats)
+    log("split-screen player refused: " + j.nickname + " (player " + std::to_string(c.number) +
+        "'s game has the most seats a guest's game may add here)");
   } else {
     Connection local;
     local.state = State::joined;
