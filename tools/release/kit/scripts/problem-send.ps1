@@ -545,7 +545,7 @@ function Get-ProblemOotrrText([string]$Path, $Mask, [string]$UserName, [string]$
 }
 
 # fix-crash-record-fatal-text-0144 (rca-crash-hos-fatal-ai-0144): beside a crash record, the game folder's exefs_switch.txt
-# (<game>\[diagnostics\]bug-reports\pending\<record>): its header and its 'switch <n> <mod>' lines only (which mods'
+# (in the game's pending bug report folder, beside the record): its header and its 'switch <n> <mod>' lines only (which mods'
 # ExeFS patches the build put behind a switch; the 'write' lines after them are bytes, not read), masked as the record.
 # Read at the send: a rebuild since the crash may have changed it, which the heading says. At most $ProblemExefsSwitchMax.
 $script:ProblemExefsSwitchMax = 64

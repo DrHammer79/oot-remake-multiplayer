@@ -140,12 +140,6 @@ CoopPuppet::Call Emit(State& s, std::size_t slot, std::uint64_t now_ms, std::uin
     return c;
 }
 
-std::string IdText(const proto::ObjectId& id) {
-    return std::string(id.kind == proto::ObjectKind::made ? "made " : "") +
-           (id.kind == proto::ObjectKind::made ? std::to_string(id.maker) + ":" : std::string()) +
-           std::to_string(id.value);
-}
-
 }  // namespace
 
 void SetOurs(std::vector<Ours> ours) {

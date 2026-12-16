@@ -689,9 +689,13 @@ class MakeLockTest(unittest.TestCase):
     def test_held_by_another_process_ready_after(self):
         import subprocess
         note = os.path.join(self.dir, "make.txt")
+        # (read by another process, as the kit does: on Linux a POSIX lock goes when this process closes ANY handle on
+        # the file, so an open()/close() here would let go of the lock the test holds)
+        reader = "import sys; sys.stdout.write(open(sys.argv[1], encoding='utf-8').read())"
+        read_note = lambda: subprocess.run([sys.executable, "-c", reader, note],
+                                           capture_output=True, text=True, check=True).stdout
         lock = parts.MakeLock(note, "PACK")
-        with open(note, encoding="utf-8") as f:       # (readable while held: the lock is past the text)
-            self.assertEqual(f.read(), f"{os.getpid()}\nPACK\n")
+        self.assertEqual(read_note(), f"{os.getpid()}\nPACK\n")   # (readable while held: the lock is past the text)
         root = os.path.dirname(parts.FOLDER)
         try_lock = ("import sys; sys.path.insert(0, sys.argv[1]); from puppet_pack import parts\n"
                     "try:\n parts.MakeLock(sys.argv[2], 'X')\nexcept parts.LockHeld:\n sys.exit(3)\n")
