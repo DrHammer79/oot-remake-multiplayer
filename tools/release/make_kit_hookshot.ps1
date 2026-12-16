@@ -1,6 +1,7 @@
 # Builds the Hookshot-only co-op kit (no emulator): one folder (and a zip of it) a player unzips and starts with
-# "Start Squadala.bat". No emulator, Fritchii or Lichii file goes in: each player builds the Hookshot game on
-# their own PC from their own game (scripts\hookshot-build.ps1), and Host and Join are in the game itself.
+# "Start Squadala.bat". No emulator, Fritchii or Lichii file goes in: each player's start puts Squadala onto their own
+# Longshot 4 (scripts\longshot-install.ps1: Squadala's builder from the list -Builders gives, built on their own game), and
+# Host and Join are in the game itself. Longshot 4 only (design-longshot4-install I6): no Longshot 3 build is in the kit.
 # This is the only Windows kit builder: the emulator kit builder (make_kit.ps1) was removed in 0.11.12 with the emulator.
 #
 #   powershell -ExecutionPolicy Bypass -File tools\release\make_kit_hookshot.ps1 -Release <tag>
@@ -19,16 +20,16 @@
 #   coop-options.ini        the player's switches (the co-op module reads and writes it)
 #   start-server.cmd        a dedicated server, for those who want one; with server\ it also marks the kit
 #                           folder for the module (hookshot/src/coop_title.cpp, FindKit)
-#   make-puppet-pack.cmd    the puppet pack made again on its own (Longshot 4: puppet-pack.ps1 -Squadala; else hookshot-build.ps1 -PackOnly; the start makes it too)
-#   NVIDIA DLSS.bat         the game built again with NVIDIA DLSS, after NVIDIA's license (hookshot-build.ps1 -Dlss)
-#   AMD FSR 4.bat           the game built again with AMD FSR 4 and its native AA, after AMD's license (hookshot-build.ps1 -Fsr4)
-#   Intel XeSS.bat          Intel's XeSS library put beside the game, after Intel's license (hookshot-build.ps1 -Xess; no build)
+#   make-puppet-pack.cmd    the puppet pack made again on its own (puppet-pack.ps1 -Squadala; the start makes it too)
+#   NVIDIA DLSS.bat         the game built again with NVIDIA DLSS, after NVIDIA's license (upscaler.ps1 -Dlss)
+#   AMD FSR 4.bat           the game built again with AMD FSR 4 and its native AA, after AMD's license (upscaler.ps1 -Fsr4)
+#   Intel XeSS.bat          the game built again with Intel XeSS, after Intel's license (upscaler.ps1 -Xess)
 #   Uninstall Character Select.bat, Reinstall Character Select.bat   Snail's mod out of the game, or made again (asks about
 #                           the NPC characters): scripts\character-select.ps1 sets the answer, then Start Squadala.bat runs
 #   Uninstall Squadala.bat  Squadala's Longshot 4 install off this PC (scripts\uninstall.ps1; asks to keep the saves)
 #   Choose Game File.bat    another game file (.nup) for the game: Start Squadala.bat -ChooseGame (a list of the .nup files found, or one dragged in)
 #   server\                 coop_server.exe and the Visual C++ runtime
-#   hookshot\               hookshot_coop.dll (the co-op module), the runtime, PIN, TOOLS.txt, patches\
+#   hookshot\               hookshot_coop.dll (the co-op module), the runtime, TOOLS.txt (the pack tool's Python), OOTRR.txt, CHARACTER-SELECT.txt
 #   scripts\                everything else the launcher runs; collect-logs.cmd for bug reports
 #   tools\puppet_pack\      builds the other players' Link from the player's own game
 #   nucleus\                OoTCoop.js, the Nucleus Co-op split-screen handler (tools\nucleus), and README.txt: how
@@ -52,8 +53,8 @@
 #               longshot4\Longshot.exe with longshot4\squadala-program.json (made_for = hookshot/PIN-v4's tag, bases = its
 #               builder's SHA-256); Start Squadala.bat then installs onto the player's Longshot (scripts\longshot-install.ps1)
 # -Builders     squadala-builders.json from CI's squadala-builder workflow for this release (design-longshot4-install I2):
-#               put in scripts\ with longshot-delta.ps1 and the kit's zstd.exe (PIN-v4's zstd-windows-x64). None: no
-#               builder list (a kit of the v3 build)
+#               put in scripts\ with longshot-delta.ps1 and the kit's zstd.exe (PIN-v4's zstd-windows-x64). Required:
+#               the kit is Longshot 4 only (design-longshot4-install I6)
 param(
     [string]$BuildDir = '',
     [string]$HookshotDll = '',
@@ -119,9 +120,9 @@ $KitTools = @('README.txt', 'Revert.bat', 'NVIDIA DLSS.bat', 'AMD FSR 4.bat', 'I
 $KitHomeTop = @('start-server.cmd', 'make-puppet-pack.cmd', 'coop-options.ini')
 $KitHomeName = 'Squadala files'
 $KitScripts = @('start.ps1', 'start-checks.ps1', 'play.ps1', 'coop-ini.ps1', 'kit-paths.ps1', 'hosting.ps1', 'relay-join.ps1',
-    'invite.ps1', 'hookshot-build.ps1', 'apply_patch.py', 'discord_status.py', 'update.ps1', 'start-server.ps1', 'collect-logs.ps1', 'collect-logs.cmd', 'problem-report.ps1', 'problem-report.cmd', 'problem-send.ps1', 'problem-send-url.txt', 'game-core-files.txt',
+    'invite.ps1', 'discord_status.py', 'update.ps1', 'start-server.ps1', 'collect-logs.ps1', 'collect-logs.cmd', 'problem-report.ps1', 'problem-report.cmd', 'problem-send.ps1', 'problem-send-url.txt',
     'log-mask.ps1', 'windows-checks.ps1', 'console-mode.ps1', 'local-coop.ps1', 'local-coop-start.ps1', 'local-setup.ps1', 'local-pads.ps1', 'character-select.ps1', 'kit-v4-home.ps1',
-    'longshot-find.ps1', 'longshot-install.ps1', 'uninstall.ps1', 'puppet-pack.ps1', 'kit-layout.ps1', 'check-hosting.ps1', 'upscalers-v4.ps1')
+    'longshot-find.ps1', 'longshot-install.ps1', 'uninstall.ps1', 'puppet-pack.ps1', 'kit-layout.ps1', 'check-hosting.ps1', 'upscalers-v4.ps1', 'upscaler.ps1')
 $KitDocs = @(@('setup.md', 'SETUP.md'), @('known-issues.md', 'KNOWN-ISSUES.md'))
 # Never in this kit (emulator kits only); make_kit_hookshot refuses a kit that has one.
 $EmulatorOnly = '(?i)(^|\\)(emulator\\|lichii|fritchii|.*\.nx2recipe$|Host\.bat$|Join\.bat$|Host-Hookshot\.bat$|Join-Hookshot\.bat$|Play-OoT-Coop\.bat$|Build-Hookshot-Coop\.bat$|play\.cmd$|start-join\.cmd$|start-relay\.cmd$|qt6|Qt6|SDL2\.dll$)'
@@ -148,14 +149,13 @@ if (-not $HookshotDll) {
 }
 if (-not $HookshotDll -or -not (Test-Path -LiteralPath $HookshotDll)) { throw 'No hookshot_coop.dll: build the hookshot_coop target (Release) or pass -HookshotDll.' }
 if (Test-BinaryHas $HookshotDll 'VCRUNTIME140D.dll') { throw "$HookshotDll is a Debug build; build Release." }
-$hsPin = Join-Path $repo 'hookshot\PIN'
-if (-not (Test-Path $hsPin)) { throw 'No hookshot\PIN in the repo.' }
-$hsPatches = @(Get-ChildItem (Join-Path $repo 'hookshot\patches') -Filter '*.patch' -File | Sort-Object Name)
-if (-not $hsPatches) { throw 'hookshot\patches has no .patch.' }
+# Longshot 4 only (design-longshot4-install I6): the kit is made with Squadala's builder list, never without.
+if (-not $Builders) { throw 'No -Builders: the kit is Longshot 4 only. Give the squadala-builders.json of the squadala-builder workflow for this commit.' }
 $pin = @{}
-Get-Content $hsPin | ForEach-Object { if ($_ -match '^(\w+)=(.*)$') { $pin[$Matches[1]] = $Matches[2].Trim() } }
+Get-Content (Join-Path $repo 'hookshot\PIN-v4') | ForEach-Object { if ($_ -match '^(\w+)=(.*)$') { $pin[$Matches[1]] = $Matches[2].Trim() } }
+if (-not $pin.commit -or -not $pin.repo -or -not $pin.tag) { throw 'hookshot\PIN-v4 has no repo, commit or tag' }
 
-# The Visual C++ runtime, beside the server and the module (hookshot-build.ps1 puts it beside hookshot.exe too):
+# The Visual C++ runtime, beside the server and the module (longshot-install.ps1 puts it beside the game too):
 # the kit refuses to be made without it, as a PC without it could not run co-op.
 $crt = $null
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
@@ -249,11 +249,10 @@ $srv = Join-Path $kit 'server'
 New-Item -ItemType Directory -Force -Path $srv | Out-Null
 Copy-Item $server $srv
 $hsKit = Join-Path $kit 'hookshot'
-New-Item -ItemType Directory -Force -Path (Join-Path $hsKit 'patches') | Out-Null
+New-Item -ItemType Directory -Force -Path $hsKit | Out-Null
 Copy-Item -LiteralPath $HookshotDll -Destination $hsKit
 foreach ($dir in $srv, $hsKit) { Get-ChildItem $crt.FullName -Filter '*.dll' | Copy-Item -Destination $dir }
-Copy-Text $hsPin (Join-Path $hsKit 'PIN')
-Copy-Text (Join-Path $src 'hookshot\TOOLS.txt') (Join-Path $hsKit 'TOOLS.txt')
+Copy-Text (Join-Path $src 'hookshot\TOOLS.txt') (Join-Path $hsKit 'TOOLS.txt')   # (the pack tool's Python: puppet-pack.ps1)
 Copy-Text (Join-Path $src 'hookshot\OOTRR.txt') (Join-Path $hsKit 'OOTRR.txt')   # (the randomizer the build fetches)
 Copy-Text (Join-Path $src 'hookshot\CHARACTER-SELECT.txt') (Join-Path $hsKit 'CHARACTER-SELECT.txt')   # (Snail's mod the start fetches, asked first)
 # (build-legacy-glitches-0144: the mods the kit carries whole, byte for byte: hookshot\mods\<folder>, Legacy Glitches by
@@ -268,7 +267,6 @@ if (Test-Path -LiteralPath $bundledSrc -PathType Container) {
         if (Test-Path -LiteralPath $code -PathType Container) { Rename-Item -LiteralPath $code -NewName 'exefs' }
     }
 }
-foreach ($p in $hsPatches) { Copy-Item -LiteralPath $p.FullName -Destination (Join-Path $hsKit "patches\$($p.Name)") }   # (byte for byte)
 # Row 342 redo (forms-342-next, P0): a module built with enemy forms in (CMake COOP_ENEMY_FORMS_BUILT=ON, read from the
 # CMakeCache of the build that made the DLL, else -BuildDir's: kit.ps1 passes a staged copy of it) gets hookshot\ENEMY-FORMS.txt, which kit-paths.ps1 Get-KitFormsPackArgs
 # turns into the pack's --enemy-forms. A normal build: no file.
@@ -280,7 +278,7 @@ if ($formsCache -and (Select-String -LiteralPath $formsCache -Pattern '^COOP_ENE
     Write-Host "Enemy forms: ON in this module ($formsCache): hookshot\ENEMY-FORMS.txt written."
 }
 
-# The puppet pack tool (hookshot-build.ps1 runs it with Hookshot's own Python): its modules, strings and data folders
+# The puppet pack tool (puppet-pack.ps1 runs it with the Python TOOLS.txt pins): its modules, strings and data folders
 # (kit_pack.ps1, which tests\kit_pack_test.ps1 checks on its own in CI).
 Mark-KitStep 'binaries'
 $null = Copy-KitPack $repo $kit $Port
@@ -307,11 +305,10 @@ $commit = Invoke-Git $repo rev-parse HEAD
     "  https://github.com/daurosk/oot-remake-multiplayer/tree/$commit",
     "  $(if ($Release) { "(tag $Release) " })commit $commit; hookshot\hookshot_coop.dll is its CMake target hookshot_coop.",
     '',
-    'Longshot: Team MagicBean''s static recompilation, GPL-3.0. Not in this kit: "Start Squadala.bat" downloads it and builds',
-    'it on your PC from your own game:',
+    'Longshot: Team MagicBean''s static recompilation, GPL-3.0. Squadala''s Longshot program (scripts\squadala-builders.json),',
+    "which ""Start Squadala.bat"" downloads and builds your game with, is Longshot $($pin.tag):",
     "  $($pin.repo)/src/commit/$($pin.commit)",
-    '  with the patches in hookshot\patches (also hookshot/patches in the co-op repo), and the build tools of the',
-    '  Longshot release named in hookshot\TOOLS.txt.',
+    '  with the patches in hookshot/patches-v4 of the co-op repo at the commit above.',
     '',
     'If a link stops working, open an issue on the co-op repo and the source will be sent to you.'))
 [System.IO.File]::WriteAllLines((Join-Path $kit 'VERSION.txt'), [string[]]@(

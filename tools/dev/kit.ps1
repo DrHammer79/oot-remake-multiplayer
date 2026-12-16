@@ -279,18 +279,19 @@ elseif ($linSrc -eq 'wsl') {
 }
 else { Say "  linux:   NONE: $artWhy" }
 Say ("  cache:   {0}" -f $(if ($NoCache) { 'off (-NoCache)' } else { $cacheRoot }))
-Say ("  builders: {0}" -f $(if ($Builders) { $Builders } else { 'none (a kit without the Squadala builder list)' }))
+Say ("  builders: {0}" -f $(if ($Builders) { $Builders } else { 'NONE: no kit (the kits are Longshot 4 only, design-longshot4-install I6: give -Builders, or -Tag with a stored list)' }))
 Say '  compiles: none (no ninja build, no cl.exe; the kit scripts only copy, stamp and zip)'
 $prevTag = Get-PrevReleaseTag $Worktree $Tag   # row bs-17: the cost for players, before the go
 $prevList = if ($prevTag) { Join-Path $coord "offline\builders-$prevTag\squadala-builders.json" } else { '' }
 Say ('  program: ' + (Get-ProgramChangeLine $Worktree $prevTag $full $prevList $Builders))
-$exitPlan = if ($refuse) { 2 } elseif (-not $NoLinux -and -not $linSrc) { 3 } else { 0 }
+$exitPlan = if ($refuse) { 2 } elseif (-not $Builders -or (-not $NoLinux -and -not $linSrc)) { 3 } else { 0 }
 if ($WhatIf) {
     Drop-Lock
     Say ("TIMES " + ($steps -join ' '))
     Say ("KIT PLAN {0} tree={1} release={2} exit={3} total={4:N1}s (-WhatIf: nothing made)" -f $sha8, $tree12, $release, $exitPlan, $sw.Elapsed.TotalSeconds)
     exit $exitPlan
 }
+if (-not $Builders) { Stop-Kit 3 'kit: no squadala-builders.json: the kits are Longshot 4 only (design-longshot4-install I6). Give -Builders, or -Tag with a stored list.' }
 if ($exitPlan -eq 3) { Drop-Lock; Stop-Kit 3 "no Linux module for code tree $tree12 ($artWhy). Run the Build on a branch at the candidate (linux-longshot uploads $($artName.Substring(0, 30))...), give -LinuxRun <id>, -LinuxFrom auto|wsl (built in WSL), or -NoLinux" }
 
 # ---------- stage the binaries (under build-dev's lock: no build changes them mid-copy) ----------
