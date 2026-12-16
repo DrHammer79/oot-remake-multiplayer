@@ -670,3 +670,17 @@ TEST_CASE("pause world: a menu an event opened keeps the game's pause (#emerald)
     CHECK(P::GateFor(K::kMenu, false, false).menu_up == P::GateFor(K::kMenu, false).menu_up);
     CHECK(P::GateFor(K::kNone, true, false).tail == P::GateFor(K::kNone, true).tail);
 }
+
+// fix-quickswitch-camera-0144 (dauro 12-16): only the R item choice keeps the camera stick from the camera (its cursor
+// reads that stick; it takes no hold, so the world and the camera run under it, solo too). The + / - menus, the
+// ocarina's notes and the forms strip are covered elsewhere (their holds and InputOff, the songs, the strip's own pad).
+TEST_CASE("pause world: the camera's input is off under the R item choice only") {
+    using K = P::MenuKind;
+    CHECK(P::CameraOff(K::kQuick));
+    CHECK_FALSE(P::CameraOff(K::kNone));
+    CHECK_FALSE(P::CameraOff(K::kMenu));
+    CHECK_FALSE(P::CameraOff(K::kOcarina));
+    CHECK_FALSE(P::CameraOff(K::kForms));
+    // (and nothing about it changes InputOff: the move stick and the buttons keep their own rules)
+    CHECK_FALSE(P::InputOff(false, K::kQuick));
+}

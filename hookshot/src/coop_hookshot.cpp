@@ -4721,17 +4721,24 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             // The ocarina's notes keep our Link's pad (CoopPauseWorld::OurInputOff): the songs are played with it.
             const bool menu_off = CoopPauseWorld::OurInputOff();
             const bool ours_off = (CoopLiftPlayerGame::On() && CoopLiftPlayerGame::OurInputOff()) || menu_off;
+            // fix-quickswitch-camera-0144: under the R item choice (no hold taken, the world runs, solo too) the
+            // camera stick (s12/s11) is zeroed for our Link: the item choice's cursor reads it, the camera must not.
+            const bool camera_off = id == CoopPlayerInput::kPadSticks && CoopPauseWorld::CameraInputOff();
             std::uint64_t actor = 0;
-            const auto link = ours_off ? CoopObjects::OurLinkActor() : std::nullopt;
+            const auto link = ours_off || camera_off ? CoopObjects::OurLinkActor() : std::nullopt;
             if (link && CoopRuntime::Read(x[19] + a::kComponentActor, &actor, 8) && actor == *link) {
                 // throw-fable-2: thrown and out of the hands, our Link's buttons reach it (the game's own jump
                 // attack out of Fall); never under a game menu over a running world. design-carry-free-actions P1:
                 // held free, the buttons and the camera stick (s12/s11) reach it, the move stick (s0/s1) does not
                 // (the aim fallback aside): CoopLiftPlayer::PadWhileOff.
-                const bool held_free = !menu_off && HeldFreeHere();
                 const bool sticks = id != CoopPlayerInput::kPadButtons;
-                const CoopLiftPlayer::HeldPad off = CoopLiftPlayer::PadWhileOff(
-                    menu_off, CoopLiftPlayerGame::OurFlightButtons(), held_free, sticks && HeldAimPass(held_free));
+                CoopLiftPlayer::HeldPad while_off{};
+                if (ours_off) {
+                    const bool held_free = !menu_off && HeldFreeHere();
+                    while_off = CoopLiftPlayer::PadWhileOff(menu_off, CoopLiftPlayerGame::OurFlightButtons(), held_free,
+                                                            sticks && HeldAimPass(held_free));
+                }
+                const CoopLiftPlayer::HeldPad off = CoopLiftPlayer::PadSiteOff(ours_off, while_off, camera_off);
                 if (!sticks) {
                     if (off.buttons) {
                         x[10] = 0, x[9] = 0, x[8] = 0;
@@ -7051,7 +7058,11 @@ COOP_HOOKSHOT_EXPORT int hos_coop_turn(float* yaw, float* pitch, int state) {
     CoopFrameTop::Timed timed("turn", -1);  // fix-event-start-stutter-283-0141
     return CoopExportGuard::Guard(site, static_cast<int>(0), [&]() -> int {
         // (also with co-op off: a camera still turned is put back once)
-        return CoopLookView::Turn(yaw, pitch, state, g_on) ? 1 : 0;
+        if (CoopLookView::Turn(yaw, pitch, state, g_on)) return 1;
+        // fix-quickswitch-camera-0144: under the R item choice the mouse camera stays still too: the camera keeps its
+        // own angles this update (the host skips its mouse turn while the module turns it). States 3 and 4 only, never
+        // on the host's wake question (yaw and pitch NULL).
+        return yaw != nullptr && pitch != nullptr && (state == 3 || state == 4) && CoopPauseWorld::CameraInputOff() ? 1 : 0;
     });
 }
 // The gameplay camera (hos_coop_view.h, patch 0019): around your own Link while the Customize page shows him.
