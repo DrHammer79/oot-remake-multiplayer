@@ -60,6 +60,16 @@ inline constexpr std::uint64_t kDropRefillUs = 100'000;
 inline constexpr std::uint32_t kRoomEventBurst = 40;
 inline constexpr std::uint64_t kRoomEventRefillUs = 50'000;
 
+// WORLD_BREAK/PLACE/HIT, SIGN_CUT, GRASS_CUT per player: 64 at once, then 20 a second; WORLD_MOVE (about 20 a
+// second per moving object): 120 at once, then 100 a second. Each only in the sender's scene (or the one it just
+// left: a late one) and, with its Link's place known there, within kWorldReachM of it (an arrow's or a bomb's reach).
+inline constexpr std::uint32_t kWorldBurst = 64;
+inline constexpr std::uint64_t kWorldRefillUs = 50'000;
+inline constexpr std::uint32_t kWorldMoveBurst = 120;
+inline constexpr std::uint64_t kWorldMoveRefillUs = 10'000;
+inline constexpr float kWorldReachM = 80.0f;
+inline constexpr std::uint64_t kWorldPlaceFreshUs = 3'000'000;  // a Link place older than this is not judged
+
 // One maker's spawn budget. Not thread safe.
 class Budget {
  public:
