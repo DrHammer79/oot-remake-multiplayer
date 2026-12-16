@@ -203,7 +203,8 @@ std::string_view refuse_text(const Event& event) {
   return refuse_reason_text(event.refuse_reason);
 }
 
-Client::Client(ClientConfig config) : config_(sanitised(std::move(config))) {}
+Client::Client(ClientConfig config)
+    : config_(sanitised(std::move(config))), budget_(config_.send_cap_bytes_per_second) {}
 
 Client::~Client() {
   stop();
@@ -478,6 +479,7 @@ void Client::service(std::uint32_t wait_ms) {
         next_ping_us_ = now + ms_to_us(config_.ping_interval_ms);
       }
       check_join_timeouts(now);
+      if (ring_moved_ && now >= next_ring_us_) send_ring(now);
       break;
     case State::waiting_retry:
       if (now >= retry_at_us_) begin_attempt();
@@ -530,6 +532,7 @@ LinkInfo Client::link() const {
 void Client::on_receive(const std::uint8_t* data, std::size_t size,
                         std::uint8_t channel) {
   received_by_type_.add(std::span<const std::uint8_t>(data, size));
+  lanes_.received(lane_of_type(size >= 2 ? static_cast<std::uint16_t>(data[0] | (data[1] << 8)) : 0), size);
   proto::Message message;
   if (proto::decode(std::span<const std::uint8_t>(data, size), message) !=
           proto::Error::none ||
@@ -647,6 +650,20 @@ void Client::on_connected_message(proto::Message message, std::uint8_t channel) 
   if (race_ && proto::race_private(message)) {
     ++race_dropped_;
     return;
+  }
+  // build-sync-net-lanes-0144 P1: ring lanes counted by sender; a ring says what never came (the lane lines' lost).
+  if (const auto* ring = std::get_if<proto::EventRing>(&message)) {
+    const auto lost = rings_.ring(*ring);
+    for (std::size_t i = 0; i < lost.size(); ++i) {
+      if (lost[i] != 0) lanes_.lost(lane_of_ring(static_cast<proto::RingLane>(i)), lost[i]);
+    }
+    return;
+  }
+  if (const auto ring_lane = proto::ring_lane_of(proto::type_of(message))) {
+    if (const auto from = proto::sender_of(message)) rings_.received(*from, *ring_lane);
+  }
+  if (const auto* sample = std::get_if<proto::PlayerSample>(&message); sample != nullptr && sample->scene) {
+    rings_.scene(sample->player_number, *sample->scene);
   }
   if (const auto* pong = std::get_if<proto::Pong>(&message)) {
     // Only an echo of a PING sent on this connection counts.
@@ -769,6 +786,7 @@ bool Client::apply_room(const proto::Message& message, std::uint8_t channel,
     event.nickname = known->nickname;
     event.leave_reason = left->reason;
     std::erase_if(players_, [&](const Player& p) { return p.number == left->player_number; });
+    rings_.forget(left->player_number);
     std::erase_if(their_joins_, [&](const OpenJoin& j) { return j.player == left->player_number; });
   } else if (const auto* status = std::get_if<proto::PlayerStatus>(&message)) {
     Player* known = player_entry(status->player_number);
@@ -830,6 +848,10 @@ void Client::on_welcome(const proto::Welcome& welcome) {
 
   players_.clear();
   clear_shared();
+  rings_.clear();  // a new connection: the server counts our ring and its drops anew
+  ring_sent_ = {};
+  ring_moved_ = false;
+  next_ring_us_ = now + ms_to_us(config_.ring_interval_ms);
   Player self;
   self.number = welcome.player_number;
   self.nickname = hello_name_;
@@ -889,7 +911,16 @@ bool Client::send_on(const proto::Message& message, std::uint8_t channel) {
       proto::Error::none) {
     return false;
   }
+  // build-sync-net-lanes-0144 P1: over the send cap the least needed lanes wait for the next (lanes.hpp).
+  const Lane lane = lane_of(proto::type_of(message));
+  if (sheddable(message) && !budget_.allow(shed_tier(lane), now_us())) {
+    lanes_.skipped(lane);
+    return false;
+  }
   if (!send_raw(message, channel)) return false;
+  if (const auto* sample = std::get_if<proto::PlayerSample>(&message); sample != nullptr && sample->scene) {
+    rings_.scene(0, *sample->scene);
+  }
   if (const auto* mods = std::get_if<proto::ModSettings>(&message)) {  // the host's own race setting
     if (const auto race = proto::race_of(mods->settings)) race_ = *race;
   }
@@ -1018,7 +1049,23 @@ bool Client::send_packet(std::span<const std::uint8_t> plain, std::uint8_t chann
   link_.largest_sent = std::max<std::uint32_t>(link_.largest_sent,
                                                static_cast<std::uint32_t>(bytes.size()));
   sent_by_type_.add(plain);
+  const std::uint16_t type = plain.size() >= 2 ? static_cast<std::uint16_t>(plain[0] | (plain[1] << 8)) : 0;
+  lanes_.sent(lane_of_type(type), bytes.size());
+  budget_.charge(bytes.size(), now_us());
+  if (const auto ring = proto::ring_lane_of(static_cast<proto::MessageType>(type))) {
+    ++ring_sent_[static_cast<std::size_t>(*ring)];
+    ring_moved_ = true;
+  }
   return true;
+}
+
+void Client::send_ring(std::uint64_t now) {
+  proto::EventRing ring;
+  for (std::size_t i = 0; i < ring_sent_.size(); ++i) {
+    ring.lanes.push_back({static_cast<std::uint8_t>(i), ring_sent_[i]});
+  }
+  if (send_raw(ring, proto::kChannelSession)) ring_moved_ = false;
+  next_ring_us_ = now + ms_to_us(config_.ring_interval_ms);
 }
 
 Traffic Client::traffic() {
@@ -1028,6 +1075,7 @@ Traffic Client::traffic() {
   out.refused = rejected_ - rejected_taken_;  // rejected_ only grows
   rejected_taken_ = rejected_;
   out.skipped = skipped_untaken_;  // (link_.unreliable_skipped starts again at each connection)
+  out.lanes = lanes_.take();
   skipped_untaken_ = 0;
   return out;
 }
