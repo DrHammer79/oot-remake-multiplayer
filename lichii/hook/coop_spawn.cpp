@@ -332,6 +332,7 @@ void Sync::Apply(std::uint64_t now_us) {
             r.animation = s->state.animation;
             r.animation_at = s->state.time.server_time_us;
             r.effect = std::string(OwnMadeEffect(s->actor, s->flags));  // design-farore-puppet: played once
+            r.rogue_effect = (s->flags & proto::object_spawn::effect) != 0;  // Trial of Courage P1b (N4)
             copies_.emplace(s->id, std::move(r));
         } else if (const auto* p = std::get_if<proto::ObjectSample>(&m)) {
             auto it = copies_.find(p->id);
@@ -673,10 +674,11 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             }
         }
         // A copy the director made but has not reported yet: the nearest
-        // unclaimed copy of that name.
+        // unclaimed copy of that name. Trial of Courage P1b: never one our Effect Runner made (ours, below).
+        const bool runner = runner_made_.count(s.address) != 0;
         bool claimed = false;
         for (auto& [id, r] : copies_) {
-            if (enemy_shot || s.flower) {
+            if (enemy_shot || s.flower || runner) {
                 break;  // (row 332: a lifted bomb flower is ours, never another player's copy)
             }
             if (r.address == 0 && r.actor == s.name && Distance(r.Position(), s.position) < kClaimDistance) {
@@ -687,7 +689,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             }
         }
         for (Carrier& c : carriers_) {  // issue 166: made, not reported yet
-            if (!claimed && !enemy_shot && !s.flower && c.address == 0 && c.actor == s.name &&
+            if (!claimed && !runner && !enemy_shot && !s.flower && c.address == 0 && c.actor == s.name &&
                 Distance(c.position, s.position) < kClaimDistance) {
                 c.address = s.address;
                 copy_addresses_.insert(s.address);
@@ -714,6 +716,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         m.vtable = s.vtable;
         m.flower = s.flower;
         m.actor_id = s.actor_id;  // row 390
+        m.rogue_effect = runner;  // Trial of Courage P1b
         if (bomb_share_ && CoopBombShare::IsBomb(s.name) && !s.flower) {
             CoopBombShare::TheOwnBombs().Note(m.id, true);  // its HANDOVER_ASK is ours to answer
         }
@@ -722,6 +725,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         out.id = m.id;
         out.actor = s.name;
         out.flags = Flies(s.name) ? proto::object_spawn::projectile : 0;
+        if (m.rogue_effect) {
+            out.flags |= proto::object_spawn::effect;  // P1b: a run's effect actor (design N4 on the copies)
+        }
         if (const auto first = first_own_.find(s.address); first != first_own_.end()) {
             out.flags |= first->second;  // design-farore-puppet: was there at the first walk (else: just set)
             first_own_.erase(first);
@@ -801,6 +807,10 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             out.reason = CoopBombShare::GoneReason(true, m.blown, pouch_.RoseNear(now_us), otherwise);
             bomb_notes_.push_back("our taken bomb #" + Hex(m.id.value) + " gone, reason " +
                                   std::to_string(static_cast<int>(out.reason)));
+        } else if (m.rogue_effect && Explodes(m.name)) {
+            // Trial of Courage P1b: the Runner's bomb is set off on its first live frame (a bombchu runs until it
+            // hits): exploded however young, so every copy goes off where it did.
+            out.reason = proto::RemoveReason::exploded;
         } else if (m.touched) {
             // fix-owner5b-u4: blown at a puppet's touch (above): exploded however young (GoneReason says gone under
             // kExplodeMinUs, which deletes the copies with no blast).
@@ -1575,6 +1585,26 @@ std::optional<CoopPuppet::Call> Director::NextDoomed(CoopPuppet::Guest& guest, s
         return c;
     }
     return std::nullopt;
+}
+
+std::set<std::uint64_t> Director::RogueAddresses(const std::map<std::uint64_t, std::uint64_t>& live) {
+    std::set<std::uint64_t> out;
+    for (const auto& [key, actor] : live) {
+        if ((key & kRogueKeyBit) != 0 && actor != 0) {
+            out.insert(actor);
+        }
+    }
+    return out;
+}
+
+std::set<std::uint64_t> Sync::EffectCopyAddresses() const {
+    std::set<std::uint64_t> out;
+    for (const auto& [id, r] : copies_) {
+        if (r.rogue_effect && r.live && r.address != 0) {
+            out.insert(r.address);
+        }
+    }
+    return out;
 }
 
 std::map<std::uint64_t, std::uint64_t> Director::Live() const {
@@ -3026,6 +3056,7 @@ Director& TheDirector() {
 #include "coop_pvp_game.h"
 #include "coop_core_switches.h"
 #include "coop_svc.h"
+#include "coop_rogue_effects_make.h"  // Trial of Courage P1b: effect copies (N4)
 
 namespace CoopSpawn {
 namespace {
@@ -3063,6 +3094,7 @@ public:
             }
             if (active_) {
                 sync_.Reset();
+                CoopRogueMake::TheEffectCopies().Set({});  // Trial of Courage P1b: no copies of effect actors now
                 CoopShotReflect::TheQueue().Reset();
                 CoopProjectiles::TheLures().Set({});
                 CoopPose::SetSources(CoopPose::SourceKind::shot, {});  // anim-sync-all P2
@@ -3122,7 +3154,13 @@ public:
         sync_.SetOurHeld(TheDirector().OurHeld());  // row 390: our own bombs' hold, the game's word
         sync_.SetHeldStandIns(TheDirector().HeldStandInsLive());  // row 501 F3a
         sync_.SetHeldChuStandIn(TheDirector().HeldStandInReady("Item_Bombchu"));  // fix-owner5c-u6
-        sync_.Tick(*scene, self, now_us, seen, TheDirector().Live(), send, copies);
+        const auto live = TheDirector().Live();
+        sync_.SetRunnerMade(Director::RogueAddresses(live));  // Trial of Courage P1b: the Runner's own (empty: no run)
+        sync_.Tick(*scene, self, now_us, seen, live, send, copies);
+        CoopRogueMake::TheEffectCopies().Set(sync_.EffectCopyAddresses());  // P1b (N4): read by the Life step
+        for (const std::int32_t dropped : CoopRogueMake::TheEffectCopies().TakeDropped()) {
+            LOG_INFO(Core, "coop: rogue: a copy of another player's effect hit our Link: dropped {} (PvP off)", dropped);
+        }
         // Row 177 (coop_shot_reflect.h): shots sent back. Ours in another game: the game's own call here (the
         // caller below); another player's sent back by our Link here: told to its owner.
         TheDirector().SetOurLink(CoopObjects::OurLinkActor().value_or(0));
