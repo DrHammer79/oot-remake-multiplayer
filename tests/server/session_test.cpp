@@ -4226,7 +4226,7 @@ TEST_CASE("fix-528: a stun while another stun's ask is pending, or in her finish
   REQUIRE(fight != lines.end());
   CHECK(fight->find("owner changes 1 (turn 0, stun 1, finder 0, unready 0, other 0)") != std::string::npos);
   CHECK(fight->find("stuns asked 3 given 1, refused: cooldown 0, owner hit 0, ask pending 1, stunner unfit 0, "
-                    "finish 1; refused stuns asked again: given 0, owner stunned too 1, lapsed 0 (its end)") !=
+                    "finish 1; refused stuns asked again: given 0, owner stunned too 1, lapsed 0; kept with the owner 0 (its end)") !=
         std::string::npos);
 }
 
@@ -12111,6 +12111,81 @@ TEST_CASE("bpt S2: the turn table off gives Gohma today's rule (every attack end
   h.run(250'000);
   CHECK(h.root_asks(1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
   CHECK(said(lines, "boss turns: Enemy_DungeonBoss_Gohma of player 1: its attack ended: to player 2 (turn 1)"));
+}
+
+// fix-dodongo-roll-0144 (issue 437; design-boss-owner-model rules 1 and 4): King Dodongo ate a bomb in a copy's game
+// only; its stun (DAMAGE 0) handed him to that player mid-roll or mid-move, and the new owner's body (where its copy ate
+// the bomb) took the old owner's roll corner and target: his next roll aimed across the lava pit, where no wall ends
+// it. His row keeps a stun by a copy with his owner (TurnRule::stun_stays): the DAMAGE goes to the owner's game, which
+// replays it, and no hand-over is asked, also not again later (boss_stun_retry_us).
+TEST_CASE("fix-dodongo-roll-0144: a stun by a copy keeps King Dodongo with his owner, mid-roll too, the owner gets it") {
+  std::vector<std::string> lines;
+  TableHarness h("Enemy_DungeonBoss_Dodongo", quiet_config(), &lines);
+  REQUIRE(h.session.object_owner(placed(7)) == owned(1, 0));
+  h.run(5 * kSecond);
+  h.receive(1, ObjectSample{0, placed(7), 0, boss_state("Rolling_Loop")}, kChannelObjectSamples);  // his owner's roll
+  h.clear();
+  h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);  // a bomb he ate in player 2's game only
+  CHECK(h.root_asks(1).empty());
+  CHECK(messages_to<Damage>(h, 1).size() == 1);  // to the owner's game, which replays it
+  CHECK(h.session.stats().boss_stun_kept == 1);
+  CHECK(h.session.stats().boss_to_hitter == 0);
+  h.run(3 * kSecond);  // (past boss_stun_retry_us: nothing asked again)
+  CHECK(h.root_asks(1).empty());
+  h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);  // his next stun there: the same
+  h.run(kSecond);
+  CHECK(h.root_asks(1).empty());
+  CHECK(h.session.stats().boss_stun_kept == 2);
+  CHECK(h.session.object_owner(placed(7)) == owned(1, 0));
+  const auto kept = std::count_if(lines.begin(), lines.end(), [](const std::string& l) {
+    return l.rfind("boss stun: Enemy_DungeonBoss_Dodongo in ", 0) == 0 &&
+           l.find("player 2's stun stays with its owner player 1 (one owner for the fight)") != std::string::npos;
+  });
+  CHECK(kept == 1);  // once a fight
+}
+
+TEST_CASE("fix-dodongo-roll-0144: 3 players: stuns by both copies keep King Dodongo with his owner") {
+  OwnerHarness h(quiet_config());
+  h.join(3, "Saria");
+  h.receive(3, present_in("Field", {placed(7)}), kChannelOwnership);
+  const std::vector<ObjectId> ids{placed(7)};
+  for (ConnectionId id : {1, 2, 3}) {
+    h.receive(id, turns_present("Field", ids), kChannelOwnership);
+    h.stand(id, static_cast<float>(id * 5));
+  }
+  h.receive(1, ObjectSpawn{0, placed(7), "Enemy_DungeonBoss_Dodongo", 0, attack_state(11, false)}, kChannelOwnership);
+  h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
+  h.run(5 * kSecond);
+  REQUIRE(h.session.object_owner(placed(7)) == owned(1, 0));
+  h.clear();
+  h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);
+  h.run(2 * kSecond);
+  h.receive(3, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);
+  h.run(2 * kSecond);
+  CHECK(messages_to<HandoverAsk>(h, 1).empty());
+  CHECK(h.session.stats().boss_stun_kept == 2);
+  CHECK(h.session.object_owner(placed(7)) == owned(1, 0));
+}
+
+TEST_CASE("fix-dodongo-roll-0144: the turn table off (the way back) hands King Dodongo to his stunner, Gohma as before") {
+  {
+    SessionConfig config = quiet_config();
+    config.boss_turn_table = false;
+    TableHarness h("Enemy_DungeonBoss_Dodongo", config);
+    h.run(5 * kSecond);
+    h.clear();
+    h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);
+    CHECK(h.root_asks(1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+    CHECK(h.session.stats().boss_stun_kept == 0);
+  }
+  {
+    TableHarness h("Enemy_DungeonBoss_Gohma", quiet_config());  // (her row has no stun_stays)
+    h.run(5 * kSecond);
+    h.clear();
+    h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);
+    CHECK(h.root_asks(1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+    CHECK(h.session.stats().boss_stun_kept == 0);
+  }
 }
 
 TEST_CASE("bpt S2: the fused Twinrova (her own root) turns after 4 attack ends and 12 s, a boss not listed at 1") {
