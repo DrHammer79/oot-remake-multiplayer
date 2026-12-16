@@ -2487,6 +2487,8 @@ private:
     std::map<std::uint64_t, std::string> share_made_;      // ShareMade: actor to its name, until its first walk
     std::set<coop::protocol::ObjectId> rogue_ids_;         // IsRogue
     bool rogue_run_on_ = false;                            // SetRogueRun
+    // fix-spawn-grief-0144: when each maker's refused made spawn was last noted (one note a minute per maker).
+    std::map<std::uint8_t, std::uint64_t> spawn_guard_noted_;
     std::uint8_t rogue_arena_ = 0;
     std::vector<RogueDeath> rogue_deaths_;                 // TakeRogueDeaths
     std::set<coop::protocol::ObjectId> rogue_dead_;        // (each id's death once)

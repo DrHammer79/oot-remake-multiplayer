@@ -24,6 +24,7 @@
 #include "coop/protocol/codec.hpp"
 #include "boss_parts.hpp"
 #include "coop/protocol/messages.hpp"
+#include "coop/protocol/spawn_guard.hpp"
 #include "coop/protocol/difficulty.hpp"
 #include "coop/protocol/traffic_crypto.hpp"
 #include "heroes_villains.hpp"
@@ -738,6 +739,12 @@ struct Stats {
   std::uint64_t owners_held = 0;          // objects given their first owner after owner_hold_us
   std::uint64_t ownerless_taken = 0;      // an object left with no owner, given one again (adopt_ownerless)
   std::uint64_t spawn_held = 0;           // a placed OBJECT_SPAWN kept through the owner hold, relayed after it
+  // fix-spawn-grief-0144 (coop/protocol/spawn_guard.hpp): OBJECT_SPAWNs refused, not relayed. actor: no actor a
+  // player's game makes for the others (a boss, an NPC, any other name; a placed one's announce too); many: its
+  // maker has the most of that kind alive already; fast: over its maker's spawn rate.
+  std::uint64_t spawn_refused_actor = 0;
+  std::uint64_t spawn_refused_many = 0;
+  std::uint64_t spawn_refused_fast = 0;
   std::uint64_t dead_reset = 0;           // a respawn found the killed object still kept (a slower game's dying copy)
   std::uint64_t stale_scenes = 0;
   // fix-scene-relay-order-0143: a DUNGEON_EVENT, SWITCH_STATE, PLATFORM_CLOCK or PLATFORM_COUNTER naming a scene its
@@ -966,6 +973,11 @@ class Session {
     ModDataValues mod_data;
     ModDataValues mod_data_shown;
     std::uint64_t mod_data_due_us = 0;
+    // fix-spawn-grief-0144: its made spawns' budget (coop/protocol/spawn_guard.hpp), and its refusals since its last
+    // 'spawn guard:' log line (one a minute at most, naming the player and the actor).
+    protocol::spawn_guard::Budget spawn_budget;
+    std::uint64_t spawn_refused_logged_us = 0;
+    std::uint64_t spawn_refused_unlogged = 0;
     std::deque<std::pair<std::string, std::string>> mod_data_held;
     // The scene the player is in, from its latest OBJECT_PRESENT or
     // PLAYER_SAMPLE scene; empty while not known.
@@ -1099,6 +1111,8 @@ class Session {
     // enters the scene later. Empty for a placed object nobody announced.
     std::string actor;
     std::uint8_t spawn_flags = 0;
+    // fix-spawn-grief-0144: a made one's class (spawn_guard::Kind), for its maker's live count.
+    protocol::spawn_guard::Kind spawn_kind = protocol::spawn_guard::Kind::refused;
     std::uint32_t serial = 0;  // the group number when it is a group's root
     std::optional<protocol::ObjectId> root;  // the group it follows
     std::set<protocol::ObjectId> members;    // the objects that follow it
@@ -1595,6 +1609,11 @@ class Session {
   void send_streamed(ConnectionId from, const Connection& sender, std::uint8_t channel,
                      const protocol::Message& m, std::uint64_t now_us);
   void log(const std::string& line) const;
+  // fix-spawn-grief-0144: whether the host's Trial of Courage run is on (its MOD_DATA "coop" "trial_run").
+  bool trial_run_on() const;
+  // fix-spawn-grief-0144: a made OBJECT_SPAWN's check (spawn_guard): false = refused, counted, logged once a minute.
+  bool spawn_allowed(Connection& c, const protocol::ObjectSpawn& spawn, protocol::spawn_guard::Kind kind,
+                     std::uint64_t now_us);
  public:
   // The client a joiner runs, for the server's log (docs/crossplay.md): its HELLO's build_id, printable ASCII only, at
   // most 48 characters; "unnamed" when none.
