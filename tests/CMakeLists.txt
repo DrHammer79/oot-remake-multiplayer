@@ -169,6 +169,7 @@ add_executable(coop_tests
   lichii/boss_beaten_test.cpp
   lichii/core_switches_test.cpp
   lichii/boss_native_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_native.cpp
+  lichii/copy_delay_test.cpp
   lichii/enemy_forms_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_enemy_forms.cpp
   lichii/enemy_forms_unlock_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_enemy_forms_unlock.cpp
   lichii/form_unlock_notice_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_form_unlock_notice.cpp

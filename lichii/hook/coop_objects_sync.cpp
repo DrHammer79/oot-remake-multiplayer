@@ -5277,6 +5277,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                     o->received.clear();
                 }
                 if (o->received.empty() || t > o->received.back().time) {
+                    // build-sync-enemies-0144 P3: its lateness and spacing, for the owner's copy delay.
+                    CoopCopyDelay::Instance().Sample(own != owners_.end() ? own->second.player : 0, t, now_us,
+                                                     o->received.empty() ? 0 : o->received.back().time);
                     // Report 109: since when the owner shows this animation.
                     const auto& was = o->received.empty() ? std::nullopt : o->received.back().animation;
                     const auto& now_anim = sample->state.animation;
@@ -6033,6 +6036,12 @@ void Sync::Poses(std::uint64_t now_us, std::vector<PoseWrite>& out) const {
         w.address = address;
         const Received& last = o.received.back();
         std::optional<proto::Quat> rotation;
+        // build-sync-enemies-0144 P3: a moving copy drawn past its newest sample is starved (coop_copy_delay.h).
+        if (last.velocity && Finite(*last.velocity) &&
+            (*last.velocity)[0] * (*last.velocity)[0] + (*last.velocity)[1] * (*last.velocity)[1] +
+                    (*last.velocity)[2] * (*last.velocity)[2] > kCopyMovingSq) {
+            CoopCopyDelay::Instance().Show(owner->second.player, t > last.time, now_us);
+        }
         if (t >= last.time) {
             const float ahead =
                 static_cast<float>(std::min(t - last.time, kExtrapolateUs)) / 1e6f;
