@@ -115,6 +115,11 @@ except the split shots below.
 - **Ceiling / wander:** she crawls toward her target and drops eggs. With turns she goes after each player; the
   eggs hatch in every game. Fun: yes, one player stuns the eye with the slingshot, the others slash.
 - **Change:** none needed. Later: more eggs with more players (the enemies scale says 125%).
+- **Her surface on a copy (fix-gohma-walls-0144):** her CCT move state (2 ceiling, 1 climb, 0 ground) is changed by
+  her brain, which a copy skips; a copy's body stayed in the ceiling state the whole fight and went through walls
+  and into the ceiling, and a game made her owner ran her on it. A copy now follows its owner's move state through
+  the game's own change (`CoopMoveState::CopyFollowsOwner`, `CopyPlan`), so a hand-over finds her on the right
+  surface. Test: `tests/lichii/brain_state_test.cpp`, "fix-gohma-walls-0144".
 - **No split shot (from the game's files):** Queen Gohma has no spit or other shot. Her pack's `ActorHolderParam` holds one made actor, `Enemy_DungeonBoss_Gohma_Egg` (her eggs, made by `DungeonBossGohma.action.spawn` through `OneShotActorHolderTryRequestCreateActor`, from the boss owner only, #178), and no `*_Bullet_*` actor of the game is hers. Her attacks are the claw (`action.basicattack`) and the jump off the ceiling, both on her own body.
 
 ### King Dodongo (Dodongo's Cavern, child)
