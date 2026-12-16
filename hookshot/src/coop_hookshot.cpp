@@ -624,6 +624,10 @@ void SetCopyCtx() {
     LOG_INFO(Core, "coop: copy ctx guess: a copy needs none of its save writes (allow list empty, N5); confirmed by "
              "\"copy ctx: copy ... wrote ... (refused)\" lines with the other Link still moving right, overturned by a "
              "copy misbehaving after such a line (that key goes on kCopyAllow)");
+    LOG_INFO(Core, "coop: copy ctx guess: another player's copy asks our pad, camera and HUD for nothing we should feel "
+             "(rumble, camera shake, HUD notice refused in a copy's update; no play counted them yet): confirmed by "
+             "\"feel: copy ... (refused: ...)\" lines while your own landing still rumbles; overturned by a feel of your "
+             "own lost (that row's refuse goes off in coop_copy_feel.h); needs patch 0096 in hookshot.exe");
     LOG_INFO(Core, "coop: copy ctx: {} (LICHII_COOP_COPY_CTX); the actor update {}, the save setters {}", on ? "on" : "off",
              WrapIn(HOS_COOP_WRAP_COPY_UPDATE) ? "wrapped" : "not wrapped in this hookshot.exe (patch 0089)",
              WrapIn(HOS_COOP_WRAP_SAVE_SET_W3) ? "wrapped" : "not wrapped");
@@ -6630,19 +6634,22 @@ void CopyCtxSay(const CoopCopyCtx::NewKey& k) {
 }
 // design-copy-feel-guards-0142 phase 1 (patch 0092): the first feel request of each (request, caller, kind).
 void CopyCtxFeelSay(const CoopCopyFeel::NewCaller& k) {
-    LOG_INFO(Core, "coop: copy ctx: feel: {} asked {} at {} (counted; it ran as shipped)", CopyCtxActor(k.kind, k.actor),
-             CoopCopyFeel::kRows[k.row].name, CopyCtxFrom(k.caller));
+    LOG_INFO(Core, "coop: copy ctx: feel: {} asked {} at {} ({})", CopyCtxActor(k.kind, k.actor),
+             CoopCopyFeel::kRows[k.row].name, CopyCtxFrom(k.caller),
+             k.refused ? "refused: skipped with its own nothing answer" : "counted; it ran as shipped");
 }
-// The setters' and the feel requests' one way in (0089's filter calls it only while a note is open).
+// The setters' and the feel requests' one way in (0089's filter calls it only while a note is open). 1 = a feel
+// request refused (patch 0096's filter skips the game's function; x0 holds its "nothing" answer); else 0.
 int CopyCtxWrite(uint32_t id, uint64_t* x, void* ctx) {
     static CoopBoundary::Site site{"hos_coop_copy_ctx.write"};
     return CoopExportGuard::Guard(site, 0, [&]() -> int {
         CoopCopyCtx::Table& t = CoopCopyCtx::TheTable();
         if (CoopCopyFeel::RowOf(id)) {
-            if (auto k = t.Feel(id, x, ctx)) CopyCtxFeelSay(*k);
-        } else if (auto k = t.Write(id, x, ctx)) {
-            CopyCtxSay(*k);
+            bool skip = false;
+            if (auto k = t.Feel(id, x, ctx, &skip)) CopyCtxFeelSay(*k);
+            return skip ? 1 : 0;
         }
+        if (auto k = t.Write(id, x, ctx)) CopyCtxSay(*k);
         return 0;
     });
 }
