@@ -14,7 +14,7 @@
 #include <string>
 #include <vector>
 
-#include "coop/protocol/messages.hpp"
+#include "coop/protocol/messages/player.hpp"
 #include "coop_ocarina_sound.h"
 #include "coop_link_sound.h"  // build-sync-net-lanes-0144: the block's end
 #include "coop_puppet.h"

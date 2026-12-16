@@ -13,6 +13,7 @@
 #include "coop_pause_tab.h"
 #include "coop_tab_layout.h"
 #include "coop/protocol/messages.hpp"
+#include "coop/protocol/difficulty.hpp"
 #include "coop_room_list.h"
 
 using namespace CoopLobbyTab;

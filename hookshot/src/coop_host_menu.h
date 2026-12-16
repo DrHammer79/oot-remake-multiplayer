@@ -22,6 +22,7 @@
 
 #include "hos_coop_host.h"
 #include "nat_codes.hpp"
+#include "coop/protocol/difficulty.hpp"
 
 namespace coop::protocol {
 struct DifficultyChoice;

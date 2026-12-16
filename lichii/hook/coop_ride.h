@@ -46,7 +46,7 @@
 #include <string_view>
 #include <vector>
 
-#include "coop/protocol/messages.hpp"
+#include "coop/protocol/messages/player.hpp"
 #include "coop_pose.h"
 #include "coop_puppet.h"
 #include "coop_spawn.h"
