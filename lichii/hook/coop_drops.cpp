@@ -89,6 +89,15 @@ bool SharesPlacedPickup(std::string_view name) {
     return IsDrop(name) && name != "Obj_Rupee_Silver";
 }
 
+bool OwnerRollOn() {
+    // design-drop-owner-roll-0142 P1 kill switch (until phase 2): LICHII_COOP_DROPS_OWNER_ROLL=0.
+    static const bool on = [] {
+        const char* v = std::getenv("LICHII_COOP_DROPS_OWNER_ROLL");
+        return v == nullptr || std::string_view(v) != "0";
+    }();
+    return on;
+}
+
 bool IsSupply(std::string_view name) {
     // The kinds DropGlobalParam's lottery picks from the player's own stock (its DekuStickActor,
     // DekuNutActor, DekuSeedActor, ArrowActor, BombActor, BombchuActor and the heart and magic
@@ -215,6 +224,10 @@ void Sync::Queue(proto::Message message) {
 }
 
 bool Sync::Matches(const Drop& a, const Drop& b) {
+    // design-drop-owner-roll-0142 P1: a sourced common drop is its roller's word: never paired by place and time.
+    if ((a.source && !IsSupply(a.name)) || (b.source && !IsSupply(b.name))) {
+        return false;
+    }
     return a.id.maker != b.id.maker && Apart(a.time_us, b.time_us) < kMatchUs &&
            Distance(a.origin, b.origin) < kMatchM;
 }
@@ -327,6 +340,25 @@ void Sync::Lose(Drop& d, Drop* winner, State state, std::uint64_t now_us,
     d.made = false;
 }
 
+void Sync::AddRolls(std::vector<RollSource> rolls) {
+    for (RollSource& r : rolls) {
+        if (rolls_.size() >= Makers::kMaxRolls) rolls_.erase(rolls_.begin());
+        rolls_.emplace_back(std::move(r), last_now_);
+    }
+}
+
+std::optional<proto::ObjectId> Sync::TakeSource(const std::string& name, const Vec3& at) {
+    std::erase_if(rolls_, [this](const auto& r) { return last_now_ > r.second + kRollKeepUs; });
+    for (auto it = rolls_.begin(); it != rolls_.end(); ++it) {
+        if (it->first.name == name && Distance(it->first.at, at) < kRollAtM) {
+            const proto::ObjectId source = it->first.source;
+            rolls_.erase(it);
+            return source;
+        }
+    }
+    return std::nullopt;
+}
+
 void Sync::Learn(const proto::DropSpawn& spawn, std::uint64_t now_us,
                  std::vector<Remove>& removes) {
     Drop d;
@@ -337,7 +369,23 @@ void Sync::Learn(const proto::DropSpawn& spawn, std::uint64_t now_us,
     d.owned = (spawn.flags & proto::drop_spawn::owned) != 0;
     d.got_us = now_us;
     d.wait_us = (spawn.flags & proto::drop_spawn::again) != 0 ? 0 : kAdoptWaitUs;
+    if ((spawn.flags & proto::drop_spawn::sourced) != 0) {
+        d.source = spawn.source;
+    }
     Drop& x = drops_.emplace(spawn.id, std::move(d)).first->second;
+    // design-drop-owner-roll-0142 P1: a common drop its roller announced with its source. Our copy's own roll for it was
+    // stopped at the create, so nothing waits to be adopted and nothing is paired by place: it is made here as told.
+    // Our own sourced roll for the same source (two kills inside one round trip) goes: the server relayed theirs first.
+    if (x.source && !IsSupply(x.name)) {
+        x.wait_us = 0;
+        for (auto& [id, other] : drops_) {
+            if (id != x.id && other.state == State::live && other.source == x.source && other.id.maker == self_) {
+                Lose(other, &x, State::lost, now_us, removes);
+                Note(Tag(other.id) + " " + other.name + ": the roller's drop for its source came first: ours goes");
+            }
+        }
+        return;
+    }
     // Row 168: a supply roll against another kind for the same thing is its own player's (both directions).
     Sort(x, now_us, removes);
     if (x.personal) {
@@ -684,6 +732,45 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         mine.owned = std::any_of(sources_.begin(), sources_.end(), [&](const auto& src) {
             return Distance(src.first, s.position) < kSourceM;
         });
+        // design-drop-owner-roll-0142 P1: a common roll our game made as its thing's roller (the create wrap let it
+        // through and named its source): announced with that source, never paired by place. The roller's drop for the
+        // same source from another game came first (a race): ours goes, theirs is made here.
+        if (const auto source = TakeSource(s.name, s.position); source && !IsSupply(s.name)) {
+            const auto theirs = std::find_if(drops_.begin(), drops_.end(), [&](const auto& e) {
+                return e.second.state == State::live && e.second.source == source && e.second.id.maker != self;
+            });
+            if (theirs != drops_.end()) {
+                if (theirs->second.address == 0 && theirs->second.key == 0 && theirs->second.name == s.name) {
+                    Bind(theirs->second, s.address);  // the same kind: ours is shown as theirs
+                } else {
+                    Delete(s.address, s.name, now_us, removes);
+                }
+                Note("own " + s.name + " rolled by " + Tag(*source) + ": the roller's drop for it came first");
+                continue;
+            }
+            if (drops_.size() >= kMaxDrops) {
+                continue;
+            }
+            if (counter_ == 0) {
+                counter_ = now_us;
+            }
+            mine.id.value = ++counter_;
+            mine.source = source;
+            Drop& d = drops_.emplace(mine.id, mine).first->second;
+            Bind(d, s.address);
+            proto::DropSpawn out;
+            out.id = d.id;
+            out.scene = scene_;
+            out.actor = d.name;
+            out.position = d.position;
+            out.time_us = d.time_us;
+            out.flags = static_cast<std::uint8_t>(proto::drop_spawn::sourced | (d.owned ? proto::drop_spawn::owned : 0));
+            out.source = *source;
+            Queue(std::move(out));
+            ++sourced_;
+            Note("own " + s.name + " rolled by " + Tag(*source) + ": announced as its roller's drop");
+            continue;
+        }
         // A copy being made, or a winner that waits for our own roll.
         Drop* fits = nullptr;
         float best = kMatchM;
@@ -815,6 +902,10 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             out.time_us = d.time_us;
             out.flags = static_cast<std::uint8_t>(proto::drop_spawn::again |
                                                   (d.owned ? proto::drop_spawn::owned : 0));
+            if (d.source && !IsSupply(d.name)) {  // design-drop-owner-roll-0142 P1
+                out.flags = static_cast<std::uint8_t>(out.flags | proto::drop_spawn::sourced);
+                out.source = *d.source;
+            }
             Queue(std::move(out));
         }
     }
@@ -1082,7 +1173,13 @@ public:
         if (sync_.Watching()) {
             sync_.Actors(std::move(actors));
         }
+        sync_.AddRolls(TheMakers().TakeRolls(SteadyMs()));  // design-drop-owner-roll-0142 P1: our rolls' sources
         sync_.Tick(*scene, self, now_us, seen, player, owned, made, send, creates, removes);
+        if (sync_.Sourced() != sourced_logged_) {
+            sourced_logged_ = sync_.Sourced();
+            LOG_INFO(Core, "coop: drops: {} own common rolls announced as their roller's (design-drop-owner-roll P1)",
+                     sourced_logged_);
+        }
         for (auto& p : sync_.TakePicked()) {  // design-shared-pickups-0143 P2 (CoopDrops::TakePicked)
             if (picked_.size() < Sync::kMaxDrops) picked_.push_back(std::move(p));
         }
@@ -1340,6 +1437,7 @@ private:
     std::size_t live_logged_ = 0;
     std::size_t refused_logged_ = 0;
     std::size_t adopted_logged_ = 0;
+    std::size_t sourced_logged_ = 0;
 };
 
 Glue& TheGlue() {

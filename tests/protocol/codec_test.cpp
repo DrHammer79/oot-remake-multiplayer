@@ -2493,6 +2493,23 @@ TEST_CASE("the drop messages have their numbers, channel and layout") {
   CHECK(must_encode(DropAsk{0, "Graveyard"}).size() == kHeaderSize + 1 + 2 + 9);
 }
 
+TEST_CASE("a sourced drop names the thing that left it (design-drop-owner-roll-0142 P1, protocol 27)") {
+  CHECK(kProtocolVersion >= 27);
+  const ObjectId id{ObjectKind::made, 2, 7};
+  DropSpawn s{0, id, "Graveyard", "Obj_Rupee_Blue", {1.0f, 2.0f, 3.0f}, 99, drop_spawn::sourced};
+  s.source = ObjectId{ObjectKind::placed, 0, 0x1234};
+  const Bytes b = must_encode(s);
+  CHECK(b.size() == kHeaderSize + 1 + 10 + (2 + 9) + (2 + 14) + 12 + 8 + 1 + 10);
+  Message back;
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(std::get<DropSpawn>(back) == s);
+  Bytes out;
+  s.source = ObjectId{ObjectKind::placed, 3, 0x1234};  // a placed id with a maker: refused
+  CHECK(encode(s, out) == Error::bad_value);
+  s.flags = 1u << 3;  // still no other bit
+  CHECK(encode(s, out) == Error::bad_value);
+}
+
 TEST_CASE("bad drop messages are refused") {
   const ObjectId made{ObjectKind::made, 2, 7};
   const ObjectId placed{ObjectKind::placed, 0, 7};
@@ -2500,7 +2517,7 @@ TEST_CASE("bad drop messages are refused") {
   CHECK(encode(DropSpawn{0, placed, "s", "Obj_Heart", {}, 0, 0}, out) == Error::bad_value);
   CHECK(encode(DropSpawn{0, made, "", "Obj_Heart", {}, 0, 0}, out) == Error::bad_value);
   CHECK(encode(DropSpawn{0, made, "s", "", {}, 0, 0}, out) == Error::bad_value);
-  CHECK(encode(DropSpawn{0, made, "s", "Obj_Heart", {}, 0, 4}, out) == Error::bad_value);
+  CHECK(encode(DropSpawn{0, made, "s", "Obj_Heart", {}, 0, 8}, out) == Error::bad_value);  // bit 2 is sourced since 27
   CHECK(encode(DropSpawn{0, made, "s", "Obj_Heart", {std::numeric_limits<float>::infinity(), 0, 0}, 0, 0},
                out) == Error::bad_value);
   CHECK(encode(DropSpawn{17, made, "s", "Obj_Heart", {}, 0, 0}, out) == Error::bad_value);

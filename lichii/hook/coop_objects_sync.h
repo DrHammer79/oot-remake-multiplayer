@@ -1326,6 +1326,17 @@ public:
     // loading or retrying; the director's key is decided_'s key | kEnemyKey, coop_objects.cpp Creates). A roll near
     // one is not judged ours while it is, past kCreateWaitUs too.
     void SetBeingMade(std::set<std::uint64_t> keys) { being_made_ = std::move(keys); }
+    // design-drop-owner-roll-0142 phase 1: every shared thing of the last walk whose owner is known, for the drop
+    // verdict table (CoopDrops::Makers): owned by us, lifeless (no life read, not a boss or part), and told dead by its
+    // roller's word (another game's OBJECT_REMOVE dead for it).
+    struct DropMaker {
+        std::uint64_t address = 0;
+        coop::protocol::ObjectId id;
+        bool owned = false;
+        bool lifeless = false;
+        bool died_by_word = false;
+    };
+    std::vector<DropMaker> DropMakers() const;
     // design-child-ids-0142 phase 1: a made child is named by its maker slot (on by default; the kill switch
     // LICHII_COOP_CHILD_SLOTS=0 turns it off until phase 2 removes the old rules).
     void SetChildSlots(bool on) { child_slots_on_ = on; }
@@ -2227,6 +2238,7 @@ private:
     bool child_slots_on_ = true;  // SetChildSlots (LICHII_COOP_CHILD_SLOTS=0 off until phase 2)
     std::map<std::uint64_t, std::uint64_t> slot_bound_;       // our actor in an announced slot -> decided key
     std::map<std::uint64_t, std::uint64_t> slot_first_seen_;  // a copy maker's own fill held -> first seen
+    std::set<std::uint64_t> word_dead_;  // design-drop-owner-roll P1: told dead by another game's OBJECT_REMOVE dead
     // Row 348: another game's spawn stands for our fresh one `s` (IsRunTimeSpawn): true, and it is taken.
     bool SpawnTwin(std::uint8_t self, const Seen& s, std::uint64_t now_us);
     static constexpr std::uint64_t kTwinRetired = ~std::uint64_t{0};

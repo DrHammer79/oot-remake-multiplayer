@@ -1637,3 +1637,115 @@ TEST_CASE("drops: TakePicked names nothing for a take called off (an unload, Lin
     CHECK(Of<proto::DropTake>(a.send).empty());
     CHECK(a.sync.TakePicked().empty());
 }
+
+// design-drop-owner-roll-0142 phase 1: the owner's roll is the drop.
+TEST_CASE("drops: the roller verdict, one rule each (design-drop-owner-roll-0142 P1)") {
+    using CoopDrops::MakerRow;
+    using CoopDrops::Verdict;
+    using CoopDrops::VerdictOf;
+    using CoopDrops::Stops;
+    // 1. no shared thing (solo, an unshared actor): the game's own roll passes.
+    CHECK(VerdictOf(nullptr) == Verdict::unshared);
+    CHECK_FALSE(Stops(Verdict::unshared));
+    MakerRow r;
+    r.id = {proto::ObjectKind::placed, 0, 0x99};
+    // 7. a copy (killed by the owner's write, by its own hand, a crate, a Mover-missed own death): stopped.
+    CHECK(VerdictOf(&r) == Verdict::copy);
+    CHECK(Stops(VerdictOf(&r)));
+    // 6. a lifeless copy dies by our hand: we roll.
+    r.lifeless = true;
+    CHECK(VerdictOf(&r) == Verdict::lifeless);
+    CHECK_FALSE(Stops(VerdictOf(&r)));
+    // 5. ours: we roll.
+    r.lifeless = false;
+    r.owned = true;
+    CHECK(VerdictOf(&r) == Verdict::owned);
+    CHECK_FALSE(Stops(VerdictOf(&r)));
+    // 4. another game's Link moves it (a thrown pot), even when we own it: stopped, the mover rolls where it lands.
+    r.moved_by_other = true;
+    CHECK(VerdictOf(&r) == Verdict::moved_elsewhere);
+    CHECK(Stops(VerdictOf(&r)));
+    // 3. our Link moves it: we roll.
+    r.moved_by_us = true;
+    CHECK(VerdictOf(&r) == Verdict::moved_here);
+    CHECK_FALSE(Stops(VerdictOf(&r)));
+    // 2. its roller's word said it dead first (an owner's OBJECT_REMOVE dead, a mover's break): stopped, before rule 6.
+    r = MakerRow{};
+    r.lifeless = true;
+    r.died_by_word = true;
+    CHECK(VerdictOf(&r) == Verdict::by_word);
+    CHECK(Stops(VerdictOf(&r)));
+}
+
+TEST_CASE("drops: the maker is the shared thing nearest the create argument in its caller's frame (P1 guess)") {
+    std::map<std::uint64_t, std::uint64_t> words;  // a fake stack, u64 words
+    const auto read = [&words](std::uint64_t at, void* out, std::size_t size) {
+        auto* w = static_cast<std::uint64_t*>(out);
+        for (std::size_t i = 0; i < size / 8; ++i) {
+            const auto it = words.find(at + i * 8);
+            w[i] = it == words.end() ? 0 : it->second;
+        }
+        return true;
+    };
+    CoopDrops::Makers makers;
+    const std::uint64_t arg = 0x7f0000100;
+    words[arg + 0x40] = 0x1111000;   // a pot we own, 0x40 above
+    words[arg - 0x18] = 0x2222000;   // an enemy copy, 0x18 below: nearer
+    words[arg + 0x8] = 0x3333000;    // not a shared thing
+    std::map<std::uint64_t, CoopDrops::MakerRow> rows;
+    rows[0x1111000].owned = true;
+    rows[0x2222000].id = {proto::ObjectKind::placed, 0, 0x22};
+    makers.Publish(rows);
+    const auto found = makers.InFrame(read, arg);
+    REQUIRE(found);
+    CHECK(found->address == 0x2222000);
+    CHECK(found->offset == -0x18);
+    CHECK(CoopDrops::Stops(CoopDrops::VerdictOf(&found->row)));
+    words.erase(arg - 0x18);
+    REQUIRE(makers.InFrame(read, arg));
+    CHECK(makers.InFrame(read, arg)->address == 0x1111000);
+    makers.Clear();
+    CHECK_FALSE(makers.InFrame(read, arg));  // nothing published: the game's own roll (rule 1)
+}
+
+TEST_CASE("drops: our roller's common roll is told with its source, never paired by place (P1)") {
+    Game a(1);
+    a.Tick();
+    const proto::ObjectId pot{proto::ObjectKind::placed, 0, 0x55};
+    a.sync.AddRolls({{kBlue, {2.0f, 0.0f, 0.0f}, pot, 0}});
+    a.seen = {Lying(0x100, 2.2f, kBlue)};
+    a.Tick();
+    const auto told = Of<proto::DropSpawn>(a.send);
+    REQUIRE(told.size() == 1);
+    CHECK((told[0].flags & proto::drop_spawn::sourced) != 0);
+    CHECK(told[0].source == pot);
+    CHECK(a.sync.Sourced() == 1);
+    // Another game's unsourced roll beside it (an older pairing) never takes its place.
+    a.sync.Receive(Told(2, 9, 2.0f, a.now, kBlue, proto::drop_spawn::owned));
+    a.Tick();
+    CHECK(a.removes.empty());
+}
+
+TEST_CASE("drops: the roller's sourced drop is made at once, and beats our own for the same source (P1)") {
+    const proto::ObjectId pot{proto::ObjectKind::placed, 0, 0x55};
+    // A copy here: our own roll was stopped at the create; the roller's drop is made with no adopt wait.
+    Game b(2);
+    b.Tick();
+    proto::DropSpawn theirs = Told(1, 7, 3.0f, b.now, kBlue, proto::drop_spawn::sourced);
+    theirs.source = pot;
+    b.sync.Receive(theirs);
+    b.Tick();
+    REQUIRE(b.creates.size() == 1);
+    CHECK(b.creates[0].name == kBlue);
+    // A race: we rolled for the same source too and told it; the roller's came first (the server withheld ours).
+    Game c(3);
+    c.Tick();
+    c.sync.AddRolls({{kBlue, {3.0f, 0.0f, 0.0f}, pot, 0}});
+    c.seen = {Lying(0x300, 3.0f, kBlue)};
+    c.Tick();
+    REQUIRE(Of<proto::DropSpawn>(c.send).size() == 1);
+    c.sync.Receive(theirs);
+    c.Tick();
+    // Ours is kept as theirs (the same kind) or deleted: never two.
+    CHECK(c.sync.Live() == 1);
+}

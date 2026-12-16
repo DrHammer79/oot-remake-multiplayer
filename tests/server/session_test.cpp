@@ -2802,6 +2802,39 @@ TEST_CASE("a grass cut goes to the players in its scene, once") {
   CHECK(h.session.stats().grass_repeated == 1);
 }
 
+TEST_CASE("a source's sourced drops come from its first game only (design-drop-owner-roll-0142 P1)") {
+  ObjectHarness h;
+  h.receive(1, sample_in("Graveyard"), kChannelPlayerSamples);
+  h.receive(2, sample_in("Graveyard"), kChannelPlayerSamples);
+  h.receive(3, sample_in("Graveyard"), kChannelPlayerSamples);
+  h.clear();
+  const ObjectId source{ObjectKind::placed, 0, 0x77};
+  const auto drop = [&](std::uint64_t n, std::uint8_t flags) {
+    DropSpawn d{0, ObjectId{ObjectKind::made, 1, n}, "Graveyard", "Obj_Rupee_Blue", {1.0f, 0.0f, 0.0f}, 5, flags};
+    d.source = source;
+    return d;
+  };
+  h.receive(1, drop(1, drop_spawn::sourced), kChannelOwnership);
+  CHECK(messages_to<DropSpawn>(h, 3).size() == 1);
+  // Another game's sourced drop for the same thing (a race): withheld.
+  h.clear();
+  DropSpawn other = drop(2, drop_spawn::sourced);
+  other.id.maker = 2;
+  h.receive(2, other, kChannelOwnership);
+  CHECK(messages_to<DropSpawn>(h, 1).empty());
+  CHECK(messages_to<DropSpawn>(h, 3).empty());
+  CHECK(h.session.stats().drop_source_withheld == 1);
+  // The roller's second drop for it, and anyone's unsourced drop: relayed.
+  h.clear();
+  h.receive(1, drop(3, drop_spawn::sourced), kChannelOwnership);
+  CHECK(messages_to<DropSpawn>(h, 3).size() == 1);
+  h.clear();
+  DropSpawn plain = drop(4, 0);
+  plain.id.maker = 2;
+  h.receive(2, plain, kChannelOwnership);
+  CHECK(messages_to<DropSpawn>(h, 3).size() == 1);
+}
+
 TEST_CASE("a player who enters a scene gets the grass cut there before") {
   ObjectHarness h;
   h.receive(1, sample_in("HyruleField_Child"), kChannelPlayerSamples);
