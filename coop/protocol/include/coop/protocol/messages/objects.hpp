@@ -73,6 +73,9 @@ enum class ObjectComponent : std::uint16_t {
   // design-child-ids-0142 phase 1: a made child's place in its maker's ActorHolder (ObjectSlot below), on its
   // OBJECT_SPAWN only. Older builds skip it by its length.
   slot = 37,
+  // design-boss-owner-model-0144 P2: the owner's boss's "takes no hit now" (object_guard bits, one byte). Older builds
+  // skip it by its length (no version change); an older server drops it (its copies then take hits as before).
+  guard = 38,
 };
 
 struct ObjectLife {
@@ -80,6 +83,12 @@ struct ObjectLife {
   std::int32_t max = 0;
   bool operator==(const ObjectLife&) const = default;
 };
+
+// design-boss-owner-model-0144 P2 (component 38): the owner's boss as its own game judges hits on it now.
+namespace object_guard {
+// Its game takes no hit on it now: an invincibility, or every rigid body in no-hit mode (CoopBossNative::HitGuard).
+inline constexpr std::uint8_t takes_no_hit = 1u << 0;
+}  // namespace object_guard
 
 namespace object_state {
 inline constexpr std::uint8_t in_fight = 1u << 0;
@@ -440,6 +449,7 @@ struct ObjectState {
   std::optional<BossAim> aim;                       // design-boss-target-steer-0142 P1: the boss's pick + hits (35)
   std::optional<BossAskMark> ask;                   // design-boss-event-flag-0142 P1: its owner's scene ask (36)
   std::optional<ObjectSlot> slot{};                 // design-child-ids-0142 P1: a made child's maker slot (37)
+  std::optional<std::uint8_t> guard{};              // design-boss-owner-model-0144 P2: object_guard bits (38)
   bool operator==(const ObjectState&) const = default;
 };
 // The server's keep rule for components 25-28: each of s's keyed lists merged onto kept's (MergeKeyed); a list s

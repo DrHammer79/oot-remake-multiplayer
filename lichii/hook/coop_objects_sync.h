@@ -167,6 +167,9 @@ struct Seen {
     std::optional<coop::protocol::ObjectLook> look;
     // design-enemy-status-looks P1: its bad condition as its game has it (CoopStatus::ReadStatus), only when mapped.
     std::optional<coop::protocol::StatusLook> status;
+    // design-boss-owner-model-0144 P2: a boss or part's own "takes no hit now" (CoopBossNative::HitGuard::TakesNoHit),
+    // when its Life component was read.
+    std::optional<bool> guard;
     // Where a boss copy's own new hit landed (its game's hit record, +0x27c; IsBoss only, never one we replayed,
     // checked near the boss): sent with our DAMAGE so the owner's replay lands there (boss-intro).
     std::optional<coop::protocol::Vec3> hit_at{};
@@ -1608,6 +1611,7 @@ public:
     // copy delay behind (another floor, a warp) and it is left where it stands (noted).
     static constexpr float kTakeoverPlaceMaxM = 8.0f;
     static constexpr float kTakeoverPlaceMinM = 0.05f;
+    static constexpr std::size_t kGuardKeep = 16;  // design-boss-owner-model-0144 P2: an owner's guard changes kept
     // design-150-darklink-mirror-0141 (Table::SetMirror): the mirror boss (Dark Link) takes no turns and its copy's
     // stun is said to nobody (no DAMAGE 0 hand-over): every game fights its own, only its life is judged by one.
     void SetMirrorBoss(bool on) { mirror_boss_ = on; }
@@ -1701,6 +1705,15 @@ public:
         std::optional<coop::protocol::ObjectLook> look;
     };
     void Looks(std::uint64_t now_us, std::vector<LookWant>& out) const;
+
+    // design-boss-owner-model-0144 P2, present thread, every frame: each boss and part the walk knows and whether its
+    // copy is held unhittable now: its owner's guard (component 38) as late as its pose is shown (BehindUs); ours,
+    // nobody's or none heard: false (CoopBossGuard lets go of what it held).
+    struct GuardWant {
+        std::uint64_t address = 0;
+        bool closed = false;
+    };
+    void Guards(std::uint64_t now_us, std::vector<GuardWant>& out) const;
 
     // design-enemy-status-looks P1, present thread, every frame: each enemy the walk knows, with whose its shown
     // condition is: from 0 (owner): a copy of another player's with a fresh sample, status = that sample's (shown as
@@ -2087,6 +2100,11 @@ private:
         // design-boss-owner-model-0144 P1c: its old owner's last place, to put it at once it is ours (0: none).
         std::optional<PoseWrite> take_place;
         std::uint64_t take_place_at = 0;
+        // design-boss-owner-model-0144 P2: ours as last read (sent on a change), and its owner's changes in (its
+        // sample time, closed), the newest kGuardKeep.
+        std::optional<bool> no_hit;
+        std::optional<bool> sent_no_hit;
+        std::deque<std::pair<std::uint64_t, bool>> no_hit_in;
         std::uint64_t react_at = 0;  // a copy: our last hit on it, or the owner's replayed, or its own stun (kHitNoWakeUs)
         // design-enemy-sync phase 4 (step 1): a copy's new hit id of our own game's with no fall (a stun), when seen
         // and its hit record; a DAMAGE 0 with that record goes out kZeroHitWaitUs later unless a fall came.
