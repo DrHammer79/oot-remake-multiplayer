@@ -576,7 +576,7 @@ class CheckFormTest(unittest.TestCase):
         for _, actor in enemy_forms.FORMS[20:24]:
             self.assertEqual(enemy_forms.MOVES[actor], (("Walk", 1, False), ("BasicAttack", 112, False)))
         self.assertEqual(enemy_forms.COMMON_MOVES, (("Wait", 40, False),))  # (every row's rest, unchanged)
-        self.assertEqual(len(enemy_forms.KINDS), 36)  # (+ phase 2's five floaters, phase 3's three ground kinds, phase 4's four)
+        self.assertEqual(len(enemy_forms.KINDS), 38)  # (+ phase 2's five floaters, phase 3's three ground kinds, phase 4's four)
 
     def test_the_floaters_ask_their_own_moves(self):
         # design-form-kinds-families-0143 phase 2 (appendix B): the five floaters, after the flyers.
@@ -645,6 +645,17 @@ class CheckFormTest(unittest.TestCase):
         self.assertEqual(enemy_forms.shot_copy_name("CoopForm_Octorok"), "CoopFormShotCopy_Octorok")
         with self.assertRaises(enemy_forms.FormError):
             enemy_forms.shot_name("Enemy_Octorok")
+
+    def test_the_water_kinds_ask_their_own_moves(self):
+        # design-form-kinds-families-0143 phase 5 (appendix E): Stinger and Shell Blade after the shooters, each mapping
+        # only what its own AI asks (N6 guessed: the hook logs it); no shot, no root-only move.
+        self.assertEqual([a for _, a in enemy_forms.FORMS[36:38]], ["CoopForm_Stinger", "CoopForm_ShellBlade"])
+        self.assertEqual(enemy_forms.MOVES["CoopForm_Stinger"],
+                         (("Walk", 1, False), ("BasicAttack", 112, False), ("Dive", 93, False), ("JumpOut", 91, False)))
+        self.assertEqual(enemy_forms.MOVES["CoopForm_ShellBlade"], (("Swim", 84, False), ("BasicAttack", 112, False)))
+        for actor in ("CoopForm_Stinger", "CoopForm_ShellBlade"):
+            self.assertNotIn(actor, enemy_forms.FORM_SHOTS)
+            self.assertNotIn(actor, enemy_forms.REST_ROOT_ONLY)
 
     def test_the_rest_is_root_only_only_for_rest_root_only_kinds(self):
         # design-form-kinds-families-0143 R1: Wait 40 stays every kind's rest; check_form takes it as root_only only

@@ -109,6 +109,12 @@
 // Bubble_Green_Bullet_Aura (EnemyAttack -> PlayerAttack). Peahat is left out: check_form refuses it (no EnemyAttack
 // body sensor, as the Leevers); Skull Kid stays a candidate (no Walk asked). Camera radius: each Enemy_<X>_Dictionary
 // (Octorok 2.1, club 3.6, Green Bubble 1.4, Deku Baba 2.0).
+// design-form-kinds-families-0143 phase 5 (appendix E; the dump romfs read 2026-12-16): the water kinds. Asked: Stinger
+// Walk 1, BasicAttack 112, Dive 93, JumpOut 91, WaterJump 168, Wait 40; Shell Blade Swim 84, BasicAttack 112, Wait 40.
+// Both pass check_form; no mapped move reaches a node that ends the actor (R2). Not read (N6): either made on land and
+// its carried Link under water; built by the guess rule (owner 12-08), each logs kWaterGuess once per form. The
+// Stinger's A is its hide pair Dive / JumpOut (both asked). Camera radius: Enemy_<X>_Dictionary (Stinger 1.5, Shell
+// Blade 1.9).
 // Every kind is held in the fight brain verb LandBattle (860217336, kDrivenBrainVerb), whose AI names the node our
 // moves are asked with. Every ask node passes a TargetPos (the node's input of that name, same files): the moves get
 // a place ahead of the form (`places`), where the enemy's AI puts its foe.
@@ -248,7 +254,14 @@ inline constexpr std::string_view kShotGuess =
     "form shot guess: verb 112 asked blind shoots the pack's CoopFormShot (N4); confirmed by 'form move: verb 112 "
     "played' with a shot seen, overturned by no shot (then the attack needs a ZL target)";
 
-inline constexpr std::array<Kind, 36> kKinds{{
+// design-form-kinds-families-0143 phase 5 (N6, not read): a water kind made on land (at Link's feet) still moves by its
+// own Walk / Swim. Confirmed by "form loco:" lines with a body speed above 0; overturned by "form loco: STALLED" or a
+// body speed of 0 (then: the kind is made only in water, design-form-world-parity's rule, a row change).
+inline constexpr std::string_view kWaterGuess =
+    "form water guess: a water kind made on land moves by its own Walk / Swim (N6); confirmed by 'form loco:' with "
+    "body speed above 0, overturned by 'form loco: STALLED' or speed 0 (then it is made only in water)";
+
+inline constexpr std::array<Kind, 38> kKinds{{
     // design-form-move P1 (3) R1: run 0 (its AS has no Run clip, design-form-kinds-a R1).
     {.enemy = "Enemy_Stalchild", .actor = "CoopForm_Stalchild", .age = Age::child, .walk = 1, .run = 0,
      .attack = {.verb = 112}, .sink = 96, .rise = 95,
@@ -468,6 +481,16 @@ inline constexpr std::array<Kind, 36> kKinds{{
      .attack = {.verb = 112}, .jump = {.verb = 93},
      .places = true, .reach_m = 2.0f, .camera_radius_m = 2.0f, .appear = 0,
      .attack_frames = 90, .a_frames = 72, .r_frames = 0},
+    // design-form-kinds-families-0143 phase 5: the water kinds (appendix E; N6 guessed, kWaterGuess). Stinger: Walk, Y
+    // BasicAttack, A its hide pair Dive 93 / JumpOut 91. Shell Blade: its stick is its own Swim 84 (asked; no Walk).
+    {.enemy = "Enemy_Stinger", .actor = "CoopForm_Stinger", .age = Age::any, .walk = 1, .run = 0,
+     .attack = {.verb = 112}, .sink = 93, .rise = 91,
+     .places = true, .reach_m = 2.0f, .camera_radius_m = 1.5f, .appear = 0,
+     .attack_frames = 90, .a_frames = 72, .r_frames = 0, .guess = kWaterGuess},
+    {.enemy = "Enemy_ShellBlade", .actor = "CoopForm_ShellBlade", .age = Age::any, .walk = 84, .run = 0,
+     .attack = {.verb = 112},
+     .places = true, .reach_m = 2.0f, .camera_radius_m = 1.9f, .appear = 0,
+     .attack_frames = 90, .a_frames = 0, .r_frames = 0, .guess = kWaterGuess},
 }};
 
 // The row of form actor `actor` (none: not a kind).

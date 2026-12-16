@@ -1139,7 +1139,7 @@ TEST_CASE("enemy forms kinds P6: each new kind maps only moves its own AI asks (
 }
 
 TEST_CASE("enemy forms kinds P7: Big Octo maps only moves its own AI asks (coop_enemy_forms_kinds.h top)") {
-    CHECK(kKinds.size() == 36);  // (design-form-kinds-families-0143 phases 1, 2, 3 and 4 add 4 + 5 + 3 + 4 rows after them)
+    CHECK(kKinds.size() == 38);  // (design-form-kinds-families-0143 phases 1, 2, 3 and 4 add 4 + 5 + 3 + 4 rows after them)
     const Kind& octo = Row("CoopForm_MiddleBoss_BigOcto");
     CHECK(octo.walk == verb::kWalk);
     CHECK(octo.run == 0);  // no Run asked: the stick walks
@@ -1164,7 +1164,7 @@ TEST_CASE("enemy forms kinds P7: Big Octo maps only moves its own AI asks (coop_
 
 TEST_CASE("enemy forms kinds families P1: the flyers ask their own Walk, swoop and Wait, nothing else") {
     // design-form-kinds-families-0143 phase 1 (appendix A): rows 20-23, after the 20 shipped ones (unchanged).
-    REQUIRE(kKinds.size() == 36);
+    REQUIRE(kKinds.size() == 38);
     CHECK(kKinds[19].actor == "CoopForm_MiddleBoss_BigOcto");
     const char* const flyers[] = {"CoopForm_Keese", "CoopForm_Keese_Fire", "CoopForm_Keese_Ice", "CoopForm_Guay"};
     for (std::size_t i = 0; i < 4; ++i) {
@@ -1211,7 +1211,7 @@ TEST_CASE("enemy forms kinds families P1: the flyers ask their own Walk, swoop a
 
 TEST_CASE("enemy forms kinds families P2: the floaters ask their own Walk, attack and A / ZR move, nothing else") {
     // design-form-kinds-families-0143 phase 2 (appendix B): rows 24-28, after the flyers (unchanged).
-    REQUIRE(kKinds.size() == 36);
+    REQUIRE(kKinds.size() == 38);
     CHECK(kKinds[23].actor == "CoopForm_Guay");
     const char* const floaters[] = {"CoopForm_Bubble_Blue", "CoopForm_Bubble_White", "CoopForm_Bubble_Red",
                                     "CoopForm_Poe", "CoopForm_Biri"};
@@ -1275,7 +1275,7 @@ TEST_CASE("enemy forms kinds families P2: the floaters ask their own Walk, attac
 
 TEST_CASE("enemy forms kinds families P3: the ground kinds ask their own walk and a root-only attack, no A") {
     // design-form-kinds-families-0143 phase 3 (appendix C): rows 29-31, after the floaters (unchanged).
-    REQUIRE(kKinds.size() == 36);
+    REQUIRE(kKinds.size() == 38);
     CHECK(kKinds[28].actor == "CoopForm_Biri");
     const char* const ground[] = {"CoopForm_Floormaster", "CoopForm_Gohma_Larva", "CoopForm_Amos"};
     for (std::size_t i = 0; i < 3; ++i) {
@@ -1333,7 +1333,7 @@ TEST_CASE("enemy forms kinds families P3: the ground kinds ask their own walk an
 
 TEST_CASE("enemy forms kinds families P4: the shooters and turrets turn with their own Turn and say their guess") {
     // design-form-kinds-families-0143 phase 4 (appendix D): rows 32-35, after the ground kinds (unchanged).
-    REQUIRE(kKinds.size() == 36);
+    REQUIRE(kKinds.size() >= 36);
     CHECK(kKinds[31].actor == "CoopForm_Amos");
     const char* const shooters[] = {"CoopForm_Octorok", "CoopForm_Moblin_Club", "CoopForm_Bubble_Green",
                                     "CoopForm_Dekubaba"};
@@ -1391,6 +1391,38 @@ TEST_CASE("enemy forms kinds families P4: the shooters and turrets turn with the
     CHECK(kShotGuess.starts_with("form shot guess: "));
     // Left out: check_form refuses the Peahat (no EnemyAttack body sensor).
     CHECK(KindOf("CoopForm_Peahat") == nullptr);
+}
+
+TEST_CASE("enemy forms kinds families P5: the water kinds ask their own Walk / Swim and say their guess") {
+    // design-form-kinds-families-0143 phase 5 (appendix E): rows 36-37, after the shooters (unchanged).
+    REQUIRE(kKinds.size() >= 38);
+    CHECK(kKinds[35].actor == "CoopForm_Dekubaba");
+    CHECK(kKinds[36].actor == "CoopForm_Stinger");
+    CHECK(kKinds[37].actor == "CoopForm_ShellBlade");
+    for (std::size_t i = 36; i < 38; ++i) {
+        const Kind& k = kKinds[i];
+        CAPTURE(k.actor);
+        CHECK(k.attack == Ask{.verb = verb::kBasicAttack});
+        CHECK(k.run == 0);
+        CHECK(k.places);
+        CHECK_FALSE(k.air);
+        CHECK_FALSE(k.drowns);
+        CHECK(k.age == Age::any);
+        CHECK(k.guess == kWaterGuess);
+        CHECK(KindOf(k.actor) == &k);
+    }
+    const Kind& stinger = Row("CoopForm_Stinger");
+    CHECK(stinger.walk == verb::kWalk);
+    CHECK(stinger.Hides());
+    CHECK(stinger.sink == 93);  // Dive
+    CHECK(stinger.rise == 91);  // JumpOut
+    CHECK(stinger.camera_radius_m == 1.5f);
+    const Kind& blade = Row("CoopForm_ShellBlade");
+    CHECK(blade.walk == 84);  // Swim, its only travel move
+    CHECK_FALSE(blade.Hides());
+    CHECK(blade.jump == Ask{});
+    CHECK(blade.camera_radius_m == 1.9f);
+    CHECK(kWaterGuess.starts_with("form water guess: "));
 }
 
 TEST_CASE("enemy forms P2: a do-action prompt ends the form only with A") {
