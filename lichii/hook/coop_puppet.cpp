@@ -1931,6 +1931,26 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                 Say(*line);
             }
         }
+        // design-enemy-status-looks P2: each player's condition on their shown body that can wear it (U4 in the 12-15
+        // logs: twin and foe cond=yes; donor and puppet cond=no, nothing shown on them), the game's own start / heal.
+        static CoopStatus::PlayerBodies status_bodies;
+        static CoopStatus::StatusLooks status_looks;
+        std::vector<std::uint64_t> wearers(pvp_aim.size(), 0);
+        for (std::size_t n = 1; n < pvp_aim.size(); ++n) {
+            if (aim_kind[n] == CoopStatus::Body::twin || aim_kind[n] == CoopStatus::Body::foe) wearers[n] = pvp_aim[n];
+        }
+        const auto wants = status_bodies.Wants(wearers, CoopStatus::ThePlayerStatuses());
+        const auto body_alive = [&](std::uint64_t actor) {
+            if (actor == 0) return false;
+            for (std::size_t n = 0; n < pvp_aim.size(); ++n) {
+                if (pvp_aim[n] == actor || pvp_actors[n] == actor || pvp_parked[n] == actor) return true;
+                for (const std::uint64_t parked : pvp_parked_all[n]) {
+                    if (parked == actor) return true;
+                }
+            }
+            return false;
+        };
+        for (const auto& line : status_looks.Show(guest, wants, body_alive, now_ms)) Say(line);
     }
     for (std::size_t n = 0; n < pvp_parked_all.size(); ++n) {
         for (std::size_t i = 0; i < kPvpParkedMax; ++i) {
@@ -10590,6 +10610,15 @@ std::vector<Remote> CollectShown(coop::presence::Presence& p, std::uint64_t serv
             r.status = player->flags();
             r.adult = player->age() == coop::protocol::Age::adult;
             r.young = player->age() == coop::protocol::Age::child;
+            // design-enemy-status-looks P2: their condition in the sample shown now (as late as their pose).
+            std::optional<coop::protocol::StatusLook> shown_status;
+            bool shown_any = false;
+            for (const auto& sample : player->samples()) {
+                if (shown_any && sample.time.server_time_us > pose->at_us) break;
+                shown_status = sample.status;
+                shown_any = true;
+            }
+            CoopStatus::ThePlayerStatuses().Set(n, shown_status);
         }
         remotes.push_back(std::move(r));
     }

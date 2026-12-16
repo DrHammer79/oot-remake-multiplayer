@@ -157,6 +157,8 @@ struct Seen {
     bool parts_join = false;
     // Row 344: its model's stun look as its game draws it (CoopColors::ReadStun), only when not 0.
     std::optional<coop::protocol::ObjectLook> look;
+    // design-enemy-status-looks P1: its bad condition as its game has it (CoopStatus::ReadStatus), only when mapped.
+    std::optional<coop::protocol::StatusLook> status;
     // Where a boss copy's own new hit landed (its game's hit record, +0x27c; IsBoss only, never one we replayed,
     // checked near the boss): sent with our DAMAGE so the owner's replay lands there (boss-intro).
     std::optional<coop::protocol::Vec3> hit_at{};
@@ -1651,6 +1653,23 @@ public:
     };
     void Looks(std::uint64_t now_us, std::vector<LookWant>& out) const;
 
+    // design-enemy-status-looks P1, present thread, every frame: each enemy the walk knows, with whose its shown
+    // condition is: from 0 (owner): a copy of another player's with a fresh sample, status = that sample's (shown as
+    // late as its pose, BehindUs; none: no condition); 1 (ours): ours or nobody's; 2 (stale): another player's with no
+    // fresh sample. For CoopStatus::StatusLooks::Show.
+    struct StatusWant {
+        std::uint64_t address = 0;
+        std::uint8_t from = 1;
+        std::optional<coop::protocol::StatusLook> status;
+        std::string name;
+    };
+    void Statuses(std::uint64_t now_us, std::vector<StatusWant>& out) const;
+    // The copies wearing a condition this game started (CoopStatus::StatusLooks::Worn), each game frame: a life drop on
+    // one with no new hit record of ours is the condition's tick (BurnContinuousDamage, FrozenDamage), not a hit: not
+    // sent, and its life comes back to its owner's with the samples. StatusTicks counts the life kept back so.
+    void SetStatusWorn(const std::vector<std::uint64_t>& worn);
+    std::size_t StatusTicks() const { return status_ticks_; }
+
     // Present thread: a chest's open idle from Plays was not sent this frame
     // (CoopGuard holds plays near our Link in an event). Its show-open clock
     // starts again, so a long event never turns it into a remove (review of
@@ -1932,6 +1951,7 @@ private:
         std::optional<coop::protocol::Animation> animation;
         std::vector<coop::protocol::SlotAnimation> slots;  // issue 150
         std::optional<coop::protocol::ObjectLook> look;     // row 344: none: the owner's model shows no stun
+        std::optional<coop::protocol::StatusLook> status;   // design-enemy-status-looks P1: none: no condition
     };
     struct Object {
         coop::protocol::ObjectId id;
@@ -1955,6 +1975,10 @@ private:
         std::optional<coop::protocol::BossPartOrders> part_orders_in;  // S4: a root's copy, the owner's latest
         std::optional<coop::protocol::BossShooterCalls> shooter;     // rows 222, 286: ours, as last read
         std::optional<coop::protocol::ObjectLook> look;              // row 344: ours, as last read (not 0)
+        std::optional<coop::protocol::StatusLook> status;            // design-enemy-status-looks P1: ours, as last read
+        // design-enemy-status-looks P1: a copy wearing a condition this game started (SetStatusWorn): its life drops
+        // with no new hit record of ours are the condition's own ticks, not hits (StatusTicks).
+        bool status_worn = false;
         std::optional<coop::protocol::BossShooterCalls> shooter_in;  // rows 222, 286: a copy's, the owner's latest
         std::optional<coop::protocol::KeyedValues> brain;       // row 149: ours, as last read
         // Row 149: the last owner's blackboard move state, from its samples or the hand-over state. Kept across
@@ -1980,6 +2004,7 @@ private:
         coop::protocol::Vec3 sent_position{};
         std::optional<coop::protocol::Quat> sent_rotation;
         std::optional<coop::protocol::ObjectLook> sent_look;  // row 344
+        std::optional<coop::protocol::StatusLook> sent_status;  // design-enemy-status-looks P1
         std::string sent_animation;
         std::string sent_slots;  // issue 150: the slot names last sent
         std::optional<std::uint32_t> sent_bsa_seq;  // native boss sync: the boss verbs' seq last sent
@@ -2607,6 +2632,7 @@ private:
     BlastNear blast_near_;
     BlastNear shot_hit_near_;
     std::size_t blast_drops_ = 0;
+    std::size_t status_ticks_ = 0;  // design-enemy-status-looks P1: condition ticks kept back
 
     mutable std::mutex inbox_mutex_;
     std::vector<coop::protocol::Message> inbox_;

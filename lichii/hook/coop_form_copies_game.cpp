@@ -37,6 +37,7 @@
 #include "coop_brain_state.h"
 #include "coop_navi_pos.h"
 #include "coop_pvp_native.h"
+#include "coop_status.h"  // design-enemy-status-looks P3
 #include "coop_dbno_game.h"  // design-form-grab phase 2: our Link's life over a hold (NG5)
 #include "coop_form_grab.h"
 #include "coop_hv_mode.h"
@@ -2019,6 +2020,11 @@ std::vector<proto::PvpHurt> TakeFoeHurts() {
             const auto reaction = status == fc::HitStatus::frozen ? CoopPvpStun::Reaction::frozen
                                                                   : CoopPvpStun::Reaction::burning;
             const bool held = CoopPvpStunGame::Start(h.player, 0, CoopEnemyFormsGame::OurFormOn(), true, reaction);
+            // design-enemy-status-looks P3: and the game's own condition on our shown body (its ice / fire look, sent
+            // to the others in our samples), one frame on and only if the hit or the verb set none (no stacking).
+            CoopStatus::TheSelfStarts().Ask(
+                status == fc::HitStatus::frozen ? CoopStatus::Kind::frozen : CoopStatus::Kind::burning,
+                "P" + std::to_string(h.player) + "'s " + kind + " hit");
             Say("form foe: P" + std::to_string(h.player) + "'s " + kind + " hit (verb " + std::to_string(h.verb) +
                 ") is " + std::string(fc::HitStatusName(status)) + ": our Link " +
                 (held ? "held in " + std::string(CoopPvpStun::RuleOf(reaction).name) + " " +

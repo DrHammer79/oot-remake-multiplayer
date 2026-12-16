@@ -210,6 +210,7 @@ SampleResult Player::add(const protocol::PlayerSample& in) {
   s.velocity = in.velocity;
   s.rotation = rotation;
   s.guard_state = in.guard_state;
+  s.status = in.status;  // design-enemy-status-looks P2
   const auto at = std::upper_bound(
       samples_.begin(), samples_.end(), t,
       [](const protocol::SampleTime& key, const Sample& x) { return earlier(key, x.time); });
