@@ -65,7 +65,7 @@ def put_in_place(piece):
 # GameData lists and the UI archives it merged into): written by the make's last steps (ui, assemble), never by a part.
 MERGED_IN_PLACE = ("romfs/System/Resource/", "romfs/RSDB/", "romfs/GameData/", "romfs/UI/", "romfs/Mals/")
 
-# The make's order. Phase 3 adds ui (after actors-small) and assemble.
+# The make's order (assemble, the tables and the manifest, is never kept: build() runs it on every make).
 # The actor parts start from their make_* function in build.py; puppets, native and actors-small also from
 # _setup_pieces (the game's pieces they share, read on every make).
 _SHARED = ("build", "_setup_pieces")
@@ -76,6 +76,9 @@ PARTS = (
     Part("puppets", (("build", "make_puppets"), _SHARED), copy=put_in_place),
     Part("native", (("build", "make_native"), _SHARED)),
     Part("actors-small", (("build", "make_actors_small"), _SHARED)),
+    # The menus and screens: a copy part (the start merge rewrites their files in place); its data files are a flag
+    # (build.ui_data_key).
+    Part("ui", (("build", "make_ui"),), copy=True),
     # build.write_maps reads the scene and map files extract_nup takes out of a .nup (nup_scene_files) and the fonts
     # talk_marks reads: what is taken out is part of what it reads.
     Part("maps", (("build", "write_maps"), ("build", "extract_nup")), copy=True),
@@ -179,12 +182,17 @@ def _dump(node):
     return ast.dump(node, annotate_fields=True, include_attributes=False)
 
 
-def _dynamic(node, modules):
+def _dynamic(node, modules, package=()):
     """Whether a definition reaches package names by a string (getattr on a package module, globals(), vars(),
-    importlib, __import__): its part then hashes every file it reached."""
+    importlib, __import__): its part then hashes every file it reached. __import__("numpy"), a constant name outside
+    the package (package: its module names), reaches no package code and is not."""
     for sub in ast.walk(node):
         if isinstance(sub, ast.Call):
             f = sub.func
+            if isinstance(f, ast.Name) and f.id == "__import__" and sub.args and isinstance(sub.args[0], ast.Constant) \
+                    and isinstance(sub.args[0].value, str) and not sub.args[0].value.startswith((".", "puppet_pack")) \
+                    and sub.args[0].value.split(".")[0] not in package:
+                continue
             if isinstance(f, ast.Name) and f.id in ("globals", "vars", "__import__"):
                 return True
             if isinstance(f, ast.Name) and f.id in ("getattr", "setattr", "hasattr") and sub.args \
@@ -229,7 +237,7 @@ def reach(entries, folder=None):
                     _add_import(local, sub)
             imports = {**m.imports, **local}
             mod_aliases = {k for k, v in imports.items() if v[0] == "mod"}
-            dynamic = dynamic or _dynamic(node, mod_aliases)
+            dynamic = dynamic or _dynamic(node, mod_aliases, index)
             in_attr = set()
             for sub in ast.walk(node):
                 if isinstance(sub, ast.Attribute) and isinstance(sub.value, ast.Name) \

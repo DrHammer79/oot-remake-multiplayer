@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// design-battle-stance-per-player-0142 P0: the log-only probe of the game's "in battle" state
-// (lichii/hook/coop_stance_probe.h), on a fake guest.
+// design-battle-stance-per-player-0142 P0 + P1: the look at the game's "in battle" state and our Link's answer word
+// for Hookshot's guard (lichii/hook/coop_stance.h), on a fake guest.
 #include <doctest/doctest.h>
 
 #include <array>
@@ -10,11 +10,11 @@
 #include <string>
 #include <vector>
 
-#include "../../lichii/hook/coop_stance_probe.h"
+#include "../../lichii/hook/coop_stance.h"
 
 namespace {
 
-using namespace CoopStanceProbe;
+using namespace CoopStance;
 
 constexpr std::uint64_t kMain = 0x100000;               // main_base in the fake
 constexpr std::uint64_t kHolder = 0x200000;
@@ -132,7 +132,7 @@ TEST_CASE("stance probe: not in battle, an empty list, an unread holder") {
 TEST_CASE("stance probe: session only, the site checked once, one counted line every 30 s") {
     Memory m;
     m.Battle(1, {kLizalfos});
-    Probe p;
+    Stance p;
     // Solo: nothing published, nothing read or said.
     p.Frame(m.reader(), kMain, kLink, 1000);
     CHECK(p.TakeLines().empty());
@@ -144,7 +144,7 @@ TEST_CASE("stance probe: session only, the site checked once, one counted line e
     std::vector<std::string> lines = p.TakeLines();
     REQUIRE(lines.size() == 1);
     CHECK(lines[0].find("is this build's") != std::string::npos);
-    for (; t <= 1000 + Probe::kLineMs - Probe::kLookMs; t += Probe::kLookMs) {
+    for (; t <= 1000 + Stance::kLineMs - Stance::kLookMs; t += Stance::kLookMs) {
         if ((t - 1000) % 1000 == 0) {
             p.Publish({Copy(kLizalfos, "Enemy_Lizalfos", 2)}, t);  // the walk keeps it fresh
         }
@@ -154,16 +154,17 @@ TEST_CASE("stance probe: session only, the site checked once, one counted line e
     CHECK(p.GetCounts().ready == p.GetCounts().looks);
     CHECK(p.GetCounts().others_only == p.GetCounts().looks);
     p.Publish({Copy(kLizalfos, "Enemy_Lizalfos", 2)}, t);
-    p.Frame(m.reader(), kMain, kLink, 1000 + Probe::kLineMs);
+    p.Frame(m.reader(), kMain, kLink, 1000 + Stance::kLineMs);
     lines = p.TakeLines();
     REQUIRE(lines.size() == 1);
-    CHECK(lines[0].starts_with("stance: 300 of 300 looks in battle, 300 held only by others' copies (targeting_us=0); "
+    CHECK(lines[0].starts_with("stance guess: 300 of 300 looks in battle, 300 held only by others' copies "
+                               "(targeting_us=0), 300 answered 'not in battle' for our Link at main+0xbbca0; "
                                "last: ready=1 nearest fighting Enemy_Lizalfos 8.0 m owner 2"));
-    CHECK(p.GetCounts() == Probe::Counts{1, 1, 1});  // the look at the line's time opens the next window
+    CHECK(p.GetCounts() == Stance::Counts{1, 1, 1, 1});  // the look at the line's time opens the next window
 
     // The session ends: nothing more is looked at.
-    p.Publish({}, 1000 + Probe::kLineMs);
-    p.Frame(m.reader(), kMain, kLink, 1000 + Probe::kLineMs + Probe::kLookMs);
+    p.Publish({}, 1000 + Stance::kLineMs);
+    p.Frame(m.reader(), kMain, kLink, 1000 + Stance::kLineMs + Stance::kLookMs);
     CHECK(p.GetCounts().looks == 1);  // still only the look at the line's time
 }
 
@@ -171,7 +172,7 @@ TEST_CASE("stance probe: another build's words at the read site: said once, noth
     Memory m;
     m.Battle(1, {kLizalfos});
     m.Put<std::uint32_t>(kMain + addr::kStanceTest, 0xd503201f);
-    Probe p;
+    Stance p;
     p.Publish({Copy(kLizalfos, "Enemy_Lizalfos", 2)}, 1000);
     p.Frame(m.reader(), kMain, kLink, 1000);
     p.Frame(m.reader(), kMain, kLink, 1200);
@@ -179,4 +180,117 @@ TEST_CASE("stance probe: another build's words at the read site: said once, noth
     REQUIRE(lines.size() == 1);
     CHECK(lines[0].find("another build, nothing is looked at") != std::string::npos);
     CHECK(p.GetCounts().looks == 0);
+}
+
+TEST_CASE("stance answer: the table (solo, ours, targeting, boss, copy only, off, not in battle)") {
+    // The game's word passes in every case but one: set, held only by others' copies, the answer on.
+    CHECK(StanceAnswer(1, false, true) == 1);   // solo / ours / targeting us / a boss: not others only
+    CHECK(StanceAnswer(1, true, true) == 0);    // copy only: "not in battle" for our Link
+    CHECK(StanceAnswer(1, true, false) == 1);   // LICHII_COOP_STANCE=0
+    CHECK(StanceAnswer(0, true, true) == 0);    // not in battle stays not in battle (never the reverse)
+    CHECK(StanceAnswer(0, false, true) == 0);
+    CHECK(StanceAnswer(2, true, true) == 2);    // a word that is not 1 is the game's (the test compares == 1)
+
+    Memory m;
+    const std::vector<Fight> none;
+    std::vector<Fight> fights{Copy(kLizalfos, "Enemy_Lizalfos", 2)};
+    m.Battle(1, {kLizalfos});
+    CHECK(ReadLook(m.reader(), kMain, kLink, fights).others_only);
+    CHECK_FALSE(ReadLook(m.reader(), kMain, kLink, none).others_only);                          // solo: no copies
+    fights[0].ours = true;
+    CHECK_FALSE(ReadLook(m.reader(), kMain, kLink, fights).others_only);                        // owned
+    fights[0] = Copy(kLizalfos, "Enemy_Lizalfos", 2, true);
+    CHECK_FALSE(ReadLook(m.reader(), kMain, kLink, fights).others_only);                        // targeting us
+    fights[0] = Copy(kLizalfos, "Enemy_Lizalfos", 2);
+    fights[0].boss = true;
+    CHECK_FALSE(ReadLook(m.reader(), kMain, kLink, fights).others_only);                        // a boss
+    // A list the look did not follow to its end (the count says more) is never others only.
+    fights[0] = Copy(kLizalfos, "Enemy_Lizalfos", 2);
+    m.Put<std::int32_t>(kHolder + addr::kBattleListCount, 2);
+    CHECK_FALSE(ReadLook(m.reader(), kMain, kLink, fights).others_only);
+}
+
+TEST_CASE("stance answer: the word names our Link only while others' copies alone hold the state") {
+    Memory m;
+    m.Battle(1, {kLizalfos});
+    Stance s;
+    CHECK(s.Word() == 0);
+    CHECK(*s.Words() == 0);
+    // Solo: nothing published, the word stays 0.
+    s.Frame(m.reader(), kMain, kLink, 1000);
+    CHECK(s.Word() == 0);
+
+    s.Publish({Copy(kLizalfos, "Enemy_Lizalfos", 2)}, 1000);
+    s.Frame(m.reader(), kMain, kLink, 1000);
+    CHECK(s.Word() == kLink);
+    CHECK(*s.Words() == kLink);
+
+    // The copy turns on us (the chase / wake rule's flag): the game's answer from the next look.
+    s.Publish({Copy(kLizalfos, "Enemy_Lizalfos", 2, true)}, 1050);
+    s.Frame(m.reader(), kMain, kLink, 1050);
+    CHECK(s.Word() == kLink);  // (between looks the last answer stands: at most kLookMs)
+    s.Frame(m.reader(), kMain, kLink, 1100);
+    CHECK(s.Word() == 0);
+
+    // One of ours joins a copy's fight: the game's answer.
+    s.Publish({Copy(kLizalfos, "Enemy_Lizalfos", 2), {kStalfos, "Enemy_Stalfos", true, 1, false, false}}, 1200);
+    m.Battle(1, {kLizalfos, kStalfos});
+    s.Frame(m.reader(), kMain, kLink, 1200);
+    CHECK(s.Word() == 0);
+
+    // Back to the copy alone, then the battle ends: 0.
+    s.Publish({Copy(kLizalfos, "Enemy_Lizalfos", 2)}, 1300);
+    m.Battle(1, {kLizalfos});
+    s.Frame(m.reader(), kMain, kLink, 1300);
+    CHECK(s.Word() == kLink);
+    m.Battle(0, {});
+    s.Frame(m.reader(), kMain, kLink, 1400);
+    CHECK(s.Word() == 0);
+
+    // No Link known: 0.
+    m.Battle(1, {kLizalfos});
+    s.Frame(m.reader(), kMain, 0, 1500);
+    CHECK(s.Word() == 0);
+    s.Frame(m.reader(), kMain, kLink, 1600);
+    CHECK(s.Word() == kLink);
+
+    // Off (LICHII_COOP_STANCE=0): 0 at once and after each look; the looks go on.
+    s.SetOn(false);
+    CHECK_FALSE(s.On());
+    CHECK(s.Word() == 0);
+    s.Frame(m.reader(), kMain, kLink, 1700);
+    CHECK(s.Word() == 0);
+    CHECK(s.GetCounts().others_only > 0);
+    s.SetOn(true);
+    s.Frame(m.reader(), kMain, kLink, 1800);
+    CHECK(s.Word() == kLink);
+
+    // The walk stalls (no publish for kFreshMs): 0.
+    s.Frame(m.reader(), kMain, kLink, 1300 + Stance::kFreshMs + 1);
+    CHECK(s.Word() == 0);
+
+    // The session ends: 0.
+    s.Publish({Copy(kLizalfos, "Enemy_Lizalfos", 2)}, 4000);
+    s.Frame(m.reader(), kMain, kLink, 4000);
+    CHECK(s.Word() == kLink);
+    s.Publish({}, 4050);
+    CHECK(s.Word() == 0);
+
+    // Reset: 0.
+    s.Publish({Copy(kLizalfos, "Enemy_Lizalfos", 2)}, 5000);
+    s.Frame(m.reader(), kMain, kLink, 5000);
+    CHECK(s.Word() == kLink);
+    s.Reset();
+    CHECK(s.Word() == 0);
+}
+
+TEST_CASE("stance answer: another build's words at the read site: the word stays 0") {
+    Memory m;
+    m.Battle(1, {kLizalfos});
+    m.Put<std::uint32_t>(kMain + addr::kStanceRead, 0xd503201f);
+    Stance s;
+    s.Publish({Copy(kLizalfos, "Enemy_Lizalfos", 2)}, 1000);
+    s.Frame(m.reader(), kMain, kLink, 1000);
+    s.Frame(m.reader(), kMain, kLink, 1200);
+    CHECK(s.Word() == 0);
 }

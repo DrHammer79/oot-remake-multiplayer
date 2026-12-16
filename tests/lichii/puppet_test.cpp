@@ -5912,35 +5912,96 @@ TEST_CASE("native looks (design-look-mismatch): a piece the game took off a real
         for (const auto& line : log) n += line.find("its slot is empty (taken off by the game") != std::string::npos ? 1 : 0;
         return n;
     };
+    const std::uint64_t held = kEu + addr::kEquipSlots + addr::kEquipSlotStride * 3;
+    const auto made = [&](bool on) {   // (the game made the piece in the held slot, or it is gone)
+        g.guest.Set(held + addr::kEquipSlotId, on ? std::uint32_t{0x30} : std::uint32_t{0xFFFFFFFF});
+        g.guest.Set(held + addr::kEquipSlotHolder, on ? kEu + 0x2800 : std::uint64_t{0});
+        g.guest.Set(kEu + 0x2800 + addr::kHolderActor, on ? kEu + 0x2900 : std::uint64_t{0});
+    };
     run(now + 3000);
     REQUIRE(equips == 1);   // worn once; the slot stays empty in this fake, and nothing asks again by itself
     CHECK(said() == 0);
-    // The look compare tells handle 3 (the held slot) differs: worn again, kRewearMs apart, kRewearTries at most.
+    // design-carry-slot P2: asked for, not made yet (a fresh real Player, Biggoron slow to make), and the look
+    // compare's bit set for 5 s: waiting, no line and no wear (the old cover re-wore it 3 times and restarted it).
     d.SetNativeUndressed(1, 1u << 3);
-    run(now + 500);
-    CHECK(equips == 2);
-    run(now + 10000);
+    run(now + 5000);
+    CHECK(equips == 1);
+    CHECK(said() == 0);
+    // Made, then emptied by the game: worn again, kRewearMs apart, kRewearTries at most (each try needs the piece
+    // seen made again since its wear).
+    for (int k = 0; k < Director::kRewearTries + 1; ++k) {
+        made(true);
+        run(now + 100);
+        made(false);
+        run(now + 1100);
+    }
     CHECK(equips == 1 + Director::kRewearTries);
     CHECK(said() == Director::kRewearTries);
     // It matched again (bit 0), then our next item switch empties it again: tried anew (not a cap for the session).
     d.SetNativeUndressed(1, 0);
+    made(true);
     run(now + 200);
+    made(false);
     d.SetNativeUndressed(1, 1u << 3);
     run(now + 500);
     CHECK(equips == 2 + Director::kRewearTries);
+    // The selected-item step wrapped (patch 0066): one wear and one "unexpected" line, then left as it is.
+    d.SetItemStepWrapped(true);
+    d.SetNativeUndressed(1, 0);
+    made(true);
+    run(now + 200);
+    made(false);
+    d.SetNativeUndressed(1, 1u << 3);
+    run(now + 500);
+    CHECK(equips == 3 + Director::kRewearTries);
+    made(true);
+    run(now + 100);
+    made(false);
+    run(now + 5000);
+    CHECK(equips == 3 + Director::kRewearTries);
+    int unexpected = 0;
+    for (const auto& line : log) unexpected += line.find("with the item step skipped (unexpected)") != std::string::npos ? 1 : 0;
+    CHECK(unexpected == 1);
+    d.SetItemStepWrapped(false);
     // A slot that holds a piece is not ours to wear again (the other side's difference).
     d.SetNativeUndressed(1, 0);
     run(now + 200);
-    const std::uint64_t link = kEu + addr::kEquipSlots + addr::kEquipSlotStride * 3;
-    g.guest.Set(link + addr::kEquipSlotId, std::uint32_t{0x30});
-    g.guest.Set(link + addr::kEquipSlotHolder, kEu + 0x2800);
-    g.guest.Set(kEu + 0x2800 + addr::kHolderActor, kEu + 0x2900);
+    made(true);
     d.SetNativeUndressed(1, 1u << 3);
     const int before = equips;
     run(now + 3000);
     CHECK(equips == before);
     CHECK(d.Slots()[0].actor == kActor);   // never made again or dropped for it
     CHECK(g_native_fails.empty());
+}
+
+TEST_CASE("native looks (design-carry-slot P3a): their item is published for their real Player only") {
+    NativeReset reset;
+    g_native_fails.clear();
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    CoopPuppet::SetNativeFail(&RecordNativeFail);
+    Game g;
+    Director d([](const std::string&) {});
+    Target t = At(1, 0, 0, 0, "Player_Child");
+    MakeNativeLive(d, g, t, kBase + addr::kActorVtable, true);
+    REQUIRE(d.Slots()[0].actor == kActor);
+    std::uint64_t now = 300;
+    const auto run = [&](std::uint64_t until) {
+        for (; now < until; now += 33) Frame(d, g, now);
+    };
+    run(now + 100);
+    CHECK(d.DressedByUs(kActor));
+    CHECK_FALSE(d.ItemOf(kActor));   // not known (an older sender)
+    t.item = 0x2e;
+    d.SetInput(Wants({t}));
+    run(now + 100);
+    CHECK(d.ItemOf(kActor) == 0x2e);
+    CHECK_FALSE(d.ItemOf(0));
+    CHECK_FALSE(d.ItemOf(kActor + 0x1000));   // another actor (ours, a seat's, nobody's)
+    t.item = -1;
+    d.SetInput(Wants({t}));
+    run(now + 100);
+    CHECK(d.ItemOf(kActor) == -1);
 }
 
 TEST_CASE("native moves: the real Player shows standing and moving, the puppet everything else") {
@@ -8372,9 +8433,9 @@ TEST_CASE("puppet stand-in rule (a): no pack known at start names the stand-in a
         said += l == "coop: puppet: P2: body none -> stand-in (PouchPlayer_Child): no puppet pack (no coop-puppet folder)";
     }
     CHECK(said == 1);
-    CHECK(d.StandInNotice().made);
-    CHECK_FALSE(d.StandInNotice().names_only);
-    CHECK_FALSE(d.StandInNotice().off);
+    CHECK(d.StandInNotice(0).made);
+    CHECK_FALSE(d.StandInNotice(0).names_only);
+    CHECK_FALSE(d.StandInNotice(0).off);
     // No manifest at all (Lichii: PackMissingWhy is ""): the same, with its reason.
     Director e;
     e.SetStandInSwitch(CoopStandIn::Switch::unset);
@@ -8383,7 +8444,7 @@ TEST_CASE("puppet stand-in rule (a): no pack known at start names the stand-in a
     // Switch 0: never, pack or not (names only, as before).
     e.SetStandInSwitch(CoopStandIn::Switch::off);
     CHECK(e.StandInAges() == 0);
-    CHECK(e.StandInNotice().off);
+    CHECK(e.StandInNotice(0).off);
 }
 
 TEST_CASE("puppet stand-in rule (b): the chain's last name refused with a streak of 6 opens it for that age only") {
@@ -8467,8 +8528,8 @@ TEST_CASE("puppet stand-in rung 4: the stand-in refused 6x ends at the name tag 
     Game g;
     CHECK(RefuseFor(d, g, "PouchPlayer_Child", 0, 120000) == CoopStandIn::kStandInRefused);
     CHECK(d.StandInEnded(false));
-    CHECK(d.StandInNotice().names_only);
-    CHECK_FALSE(d.StandInNotice().made);
+    CHECK(d.StandInNotice(0).names_only);
+    CHECK_FALSE(d.StandInNotice(0).made);
 }
 
 TEST_CASE("puppet: DropFallback steps a body the game drops here down one name at a time (fix-players-invisible-until-load-0144)") {

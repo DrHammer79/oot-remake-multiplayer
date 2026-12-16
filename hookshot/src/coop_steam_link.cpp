@@ -1,0 +1,245 @@
+#include "coop_steam_link.h"
+
+#include <algorithm>
+#include <cctype>
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <iterator>
+#include <thread>
+
+#include <enet/enet.h>
+
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#include <spawn.h>
+#include <sys/wait.h>
+extern char** environ;
+#endif
+
+namespace CoopSteamLink {
+namespace {
+
+constexpr std::string_view kPrefix = "SQSL 1 ";
+constexpr std::uint64_t kAliveEveryMs = 2000;
+constexpr std::uint64_t kFirstLineMs = 10000;
+
+std::uint64_t NowMs() {
+    return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                          std::chrono::steady_clock::now().time_since_epoch())
+                                          .count());
+}
+
+ENetSocket Sock(std::intptr_t s) { return static_cast<ENetSocket>(s); }
+
+int SymbolValue(char c) {
+    static constexpr std::string_view kSymbols = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    if (c == 'O') return 0;
+    if (c == 'I' || c == 'L') return 1;
+    const auto at = kSymbols.find(c);
+    return at == std::string_view::npos ? -1 : static_cast<int>(at);
+}
+
+std::filesystem::path ThisModuleFolder() {
+#ifdef _WIN32
+    HMODULE self = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCWSTR>(&ThisModuleFolder), &self)) {
+        return {};
+    }
+    wchar_t path[MAX_PATH * 4] = {};
+    const DWORD n = GetModuleFileNameW(self, path, static_cast<DWORD>(std::size(path)));
+    return n == 0 ? std::filesystem::path() : std::filesystem::path(std::wstring(path, n)).parent_path();
+#else
+    Dl_info info{};
+    if (dladdr(reinterpret_cast<void*>(&ThisModuleFolder), &info) == 0 || info.dli_fname == nullptr) {
+        return {};
+    }
+    return std::filesystem::path(info.dli_fname).parent_path();
+#endif
+}
+
+std::string Utf8(const std::filesystem::path& p) {
+    const std::u8string s = p.u8string();
+    return std::string(s.begin(), s.end());
+}
+
+}  // namespace
+
+bool IsSteamCode(std::string_view text) {
+    while (!text.empty() && text.front() == ' ') text.remove_prefix(1);
+    while (!text.empty() && text.back() == ' ') text.remove_suffix(1);
+    if (text.size() < 2 || (text[0] != 'S' && text[0] != 's') || text[1] != '-') {
+        return false;
+    }
+    int count = 0;
+    for (const char c : text.substr(2)) {
+        if (c == '-') continue;
+        const int v = SymbolValue(c);
+        if (v < 0 || (count == 0 && v > 15)) return false;   // (13 symbols hold 65 bits: the first holds 4)
+        ++count;
+    }
+    return count == 13;
+}
+
+std::string HelperFile() {
+    if (const char* v = std::getenv("LICHII_COOP_STEAM")) {
+        std::string s = v;
+        std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (s == "0" || s == "no" || s == "off" || s == "false") return {};
+    }
+    const std::filesystem::path folder = ThisModuleFolder();
+    if (folder.empty()) return {};
+#ifdef _WIN32
+    const std::filesystem::path file = folder / "squadala-steam-link.exe";
+#else
+    const std::filesystem::path file = folder / "squadala-steam-link";
+#endif
+    std::error_code ec;
+    return std::filesystem::is_regular_file(file, ec) ? Utf8(file) : std::string();
+}
+
+bool SpawnProcess(const std::vector<std::string>& args, std::string& why) {
+    if (args.empty()) {
+        why = "nothing to start";
+        return false;
+    }
+#ifdef _WIN32
+    const auto wide = [](const std::string& a) {
+        const int n = MultiByteToWideChar(CP_UTF8, 0, a.data(), static_cast<int>(a.size()), nullptr, 0);
+        std::wstring w(static_cast<std::size_t>(n), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, a.data(), static_cast<int>(a.size()), w.data(), n);
+        return w;
+    };
+    std::wstring line;
+    for (const std::string& a : args) {
+        if (!line.empty()) line += L' ';
+        line += L'"' + wide(a) + L'"';   // (no argument here holds a quote: a path, flags, numbers)
+    }
+    const std::filesystem::path program(wide(args[0]));
+    const std::wstring folder = program.parent_path().wstring();
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(program.wstring().c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
+                        folder.empty() ? nullptr : folder.c_str(), &si, &pi)) {
+        why = "the Steam link program did not start (error " + std::to_string(GetLastError()) + ")";
+        return false;
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+#else
+    std::vector<char*> argv;
+    for (const std::string& a : args) argv.push_back(const_cast<char*>(a.c_str()));
+    argv.push_back(nullptr);
+    pid_t pid = 0;
+    if (posix_spawn(&pid, args[0].c_str(), nullptr, nullptr, argv.data(), environ) != 0) {
+        why = "the Steam link program did not start";
+        return false;
+    }
+    std::thread([pid] { waitpid(pid, nullptr, 0); }).detach();   // (reaped when it ends: no zombie)
+    return true;
+#endif
+}
+
+Helper::Helper(std::string program, Spawn spawn) : program_(std::move(program)), spawn_(std::move(spawn)) {}
+
+Helper::~Helper() { Stop(); }
+
+bool Helper::Start(std::string& why) {
+    const ENetSocket s = enet_socket_create(ENET_SOCKET_TYPE_DATAGRAM);
+    if (s == ENET_SOCKET_NULL) {
+        why = "no socket for the Steam link";
+        return false;
+    }
+    ENetAddress local{};
+    local.host = ENET_HOST_TO_NET_32(0x7F000001u);
+    local.port = 0;
+    ENetAddress got{};
+    if (enet_socket_bind(s, &local) != 0 || enet_socket_get_address(s, &got) != 0) {
+        enet_socket_destroy(s);
+        why = "no 127.0.0.1 port for the Steam link";
+        return false;
+    }
+    enet_socket_set_option(s, ENET_SOCKOPT_NONBLOCK, 1);
+    socket_ = static_cast<std::intptr_t>(s);
+    const std::vector<std::string> args = {program_, "--control", std::to_string(got.port)};
+    const bool ok = spawn_ ? spawn_(args, why) : SpawnProcess(args, why);
+    if (!ok) {
+        enet_socket_destroy(s);
+        socket_ = kNoSocket;
+        return false;
+    }
+    started_ms_ = alive_ms_ = NowMs();
+    return true;
+}
+
+void Helper::SendNow(const std::string& line) {
+    if (!Started() || helper_port_ == 0) return;
+    const std::string text = std::string(kPrefix) + line;
+    ENetAddress to{};
+    to.host = ENET_HOST_TO_NET_32(0x7F000001u);
+    to.port = helper_port_;
+    ENetBuffer b;
+    b.data = const_cast<char*>(text.data());
+    b.dataLength = text.size();
+    enet_socket_send(Sock(socket_), &to, &b, 1);
+}
+
+void Helper::Send(const std::string& line) {
+    if (helper_port_ == 0) {
+        held_.push_back(line);
+    } else {
+        SendNow(line);
+    }
+}
+
+std::vector<std::string> Helper::Service(std::uint32_t wait_ms) {
+    std::vector<std::string> lines;
+    if (!Started()) return lines;
+    enet_uint32 condition = ENET_SOCKET_WAIT_RECEIVE;
+    if (wait_ms > 0) enet_socket_wait(Sock(socket_), &condition, wait_ms);
+    char data[1024];
+    for (int n = 0; n < 32; ++n) {
+        ENetAddress from{};
+        ENetBuffer b;
+        b.data = data;
+        b.dataLength = sizeof data;
+        const int size = enet_socket_receive(Sock(socket_), &from, &b, 1);
+        if (size <= 0) break;
+        if (from.host != ENET_HOST_TO_NET_32(0x7F000001u)) continue;
+        if (helper_port_ != 0 && from.port != helper_port_) continue;   // (only the program this game started)
+        std::string text(data, static_cast<std::size_t>(size));
+        if (text.rfind(kPrefix, 0) != 0) continue;
+        if (helper_port_ == 0) {
+            helper_port_ = from.port;
+            for (const std::string& h : held_) SendNow(h);
+            held_.clear();
+        }
+        lines.push_back(text.substr(kPrefix.size()));
+    }
+    const std::uint64_t now = NowMs();
+    if (helper_port_ == 0 && !said_no_start_ && now - started_ms_ > kFirstLineMs) {
+        said_no_start_ = true;
+        lines.push_back("FAIL the Steam link program did not answer");
+    }
+    if (helper_port_ != 0 && now - alive_ms_ >= kAliveEveryMs) {
+        alive_ms_ = now;
+        SendNow("ALIVE");
+    }
+    return lines;
+}
+
+void Helper::Stop() {
+    if (!Started()) return;
+    SendNow("QUIT");
+    enet_socket_destroy(Sock(socket_));
+    socket_ = kNoSocket;
+    helper_port_ = 0;
+}
+
+}  // namespace CoopSteamLink

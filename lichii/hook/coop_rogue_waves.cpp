@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <cctype>
 
+#include "coop_rogue_elite.h"
+
 namespace CoopRogueWaves {
 
 namespace {
@@ -48,20 +50,36 @@ std::vector<Make> Plan(std::uint64_t seed, unsigned wave, unsigned players) {
     unsigned left = Budget(w, players);
     std::vector<Make> out;
     std::vector<std::uint8_t> fits;
-    for (;;) {
+    const auto pick_from = [&](bool champion) -> std::optional<std::uint8_t> {
         fits.clear();
         for (std::size_t i = 0; i < kKinds.size(); ++i) {
             const KindRow& k = kKinds[i];
-            if (k.phase == 1 && k.first_wave <= w && k.cost <= left) {
+            if (InPlan(k) && (k.tier == Tier::champion) == champion && k.first_wave <= w && k.cost <= left) {
                 fits.push_back(static_cast<std::uint8_t>(i));
             }
         }
         if (fits.empty()) {
+            return std::nullopt;
+        }
+        return fits[SplitMix64(rng) % fits.size()];
+    };
+    // P2: a champion wave opens with one champion (its cost from the budget; never an elite).
+    if (CoopRogueElite::ChampionWave(w)) {
+        if (const auto champion = pick_from(true)) {
+            out.push_back({*champion, false});
+            left -= kKinds[*champion].cost;
+        }
+    }
+    for (;;) {
+        const auto pick = pick_from(false);
+        if (!pick) {
             return out;
         }
-        const std::uint8_t pick = fits[SplitMix64(rng) % fits.size()];
-        out.push_back({pick, false});
-        left -= kKinds[pick].cost;
+        const unsigned cost = kKinds[*pick].cost;
+        const bool elite =
+            CoopRogueElite::IsElite(seed, w, static_cast<std::uint32_t>(out.size()), cost, left);
+        out.push_back({*pick, elite});
+        left -= CoopRogueElite::Spend(cost, elite);
     }
 }
 
