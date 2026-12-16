@@ -461,6 +461,11 @@ foreach ($c in @(
     @{ l = '[hos host] coop: pvp: our Link''s life 12 -> 8 (the game''s hit was not taken)'; k = '' }
     @{ l = '[hos host] coop: save: our game''s gate took the autosave ask after 3 refusals: it saves at its own next step'; k = '' }
     @{ l = '[hos host] coop: save: our game''s gate took the autosave ask (an earlier ask was still marked) after 3 refusals: it saves at its own next step'; k = '' }
+    @{ l = '[hos host] coop: look: the tunic wardrobe''s step failed (bad allocation): tried again at the next step'; k = 'context' }
+    @{ l = '[hos host] coop: look: the gear wardrobe''s step failed (bad allocation): tried again at the next step (said no more)'; k = 'context' }
+    @{ l = '[hos host] coop: look: the look worker''s pass failed (bad allocation): tried again at the next one'; k = 'context' }
+    @{ l = '[hos host] coop: look: the tunic wardrobe''s step failed (vector too long): tried again at the next step'; k = 'problem' }
+    @{ l = '[hos host] coop: look: the gear wardrobe''s step failed (invalid map<K, T> key): tried again at the next step'; k = 'problem' }
     @{ l = '[hos host] warning: coop: memory: low: This PC is almost out of memory (312 MB left). The game may close: close other programs, or make the page file larger.'; k = 'context' }
     @{ l = '[hos host] warning: coop: this game''s network thread ran 812 ms late (a long load or a busy PC held it up)'; k = 'context' }
     @{ l = '[hos host] warning: coop: no packets from the server for 5003 ms (round trip 40 ms, loss 0%, datagram 1392 bytes): a firewall or VPN may be dropping them'; k = 'context' }
@@ -735,6 +740,20 @@ foreach ($l in @(
     '[hos host] warning: coop: save: our game''s own gate refused the autosave the whole window: the test''s autosave is not asked',
     '[hos host] coop: multiplayer tab: local co-op: launcher: 1 started, 0 ran already, 0 did not start; restart asked [], restarted [], lost [2], not refit [1]: Not enough free memory for 1 game (about 6 GB needed, 3 GB free: RAM + page file). The game may close: close other programs.'
 )) { Check ((Get-ProblemKind $l) -eq 'problem') "filter-27 problem: $l" }
+# filter-29 (0144): a host's choice, the other player's old kit, a pack waiting for the next start and a silent microphone are designed notes
+$ctx29 = @(
+    '[hos sead::MainThread] warning: coop: server refused: the host did not let you in (they said no, did not answer in time, or left): ask them, then join again',
+    '[hos host] coop: host: refused a connection, reason 5: the game speaks protocol 12, older than this server''s 14 (the host runs co-op v0.14.3): that player runs Update.bat in their kit',
+    '[hos Presentation Thread] warning: coop: look: no puppet pack at <profile>/mods/coop-puppet (Longshot 4): no such folder; a whole new pack waits in _coop-puppet.new (made while a game ran: the next start puts it in)',
+    '[hos Presentation Thread] warning: coop: look: no puppet pack at <profile>/mods/coop-puppet (Longshot 4): no such folder; the kit''s start said: made while a Squadala game was running',
+    '[hos sead::MainThread] warning: coop: voice: microphone USB Audio Device (only silence): the others hear nothing'
+)
+foreach ($l in $ctx29) { Check ((Get-ProblemKind $l) -eq 'context') "filter-29 context: $l" }
+foreach ($l in @('[hos Presentation Thread] warning: coop: look: no puppet pack at <profile>/mods/coop-puppet (Longshot 4): no such folder', '[hos host] warning: coop: server refused: wrong game build')) { Check ((Get-ProblemKind $l) -eq 'problem') "filter-29 problem: $l" }
+$s29 = @{ choice = 'on'; runs = @(); sent = [ordered]@{} }
+$log29 = New-Log 'filter29_log.txt' 'abcd2929abcd2929abcd2929abcd2929' $ctx29
+Check ($null -eq (New-ProblemReport @($log29) $s29 (Join-Path $tmp 'f29') '' 'Testuser' 'TESTPC-01')) 'filter-29: these lines alone make no report'
+
 $s27 = @{ choice = 'on'; runs = @(); sent = [ordered]@{} }
 $log27 = New-Log 'filter27_log.txt' 'abcd2727abcd2727abcd2727abcd2727' $ctx27
 Check ($null -eq (New-ProblemReport @($log27) $s27 (Join-Path $tmp 'f27') '' 'Testuser' 'TESTPC-01')) 'filter-27: these lines alone make no report'

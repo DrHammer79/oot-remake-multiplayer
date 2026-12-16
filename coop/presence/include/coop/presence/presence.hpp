@@ -83,6 +83,7 @@ struct Sample {
   std::optional<Vec3> velocity;
   std::optional<Quat> rotation;
   std::optional<std::uint8_t> guard_state;  // PLAYER_SAMPLE component 12 (build-pvp-shield-block-p1)
+  std::optional<protocol::StatusLook> status;  // PLAYER_SAMPLE component 13 (design-enemy-status-looks P2)
 };
 
 // What happened to a PLAYER_SAMPLE handed to Presence.

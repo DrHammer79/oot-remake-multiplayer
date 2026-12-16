@@ -1265,7 +1265,7 @@ class NoFairyTest(unittest.TestCase):
     def test_every_scenario_chat_line_fits_the_protocol(self):
         # A chat line over coop::protocol::kMaxChatChars (200 characters) is refused by the client ("NOT sent"):
         # proof-01112-c run 3 lost its long line that way (236 characters).
-        header = os.path.join(HERE, "..", "..", "..", "coop", "protocol", "include", "coop", "protocol", "messages.hpp")
+        header = os.path.join(HERE, "..", "..", "..", "coop", "protocol", "include", "coop", "protocol", "messages", "base.hpp")
         with open(header, encoding="utf-8") as h:
             limit = int(re.search(r"kMaxChatChars = (\d+);", h.read()).group(1))
         for f in sorted(glob.glob(os.path.join(HERE, "..", "scenarios", "*.txt"))):

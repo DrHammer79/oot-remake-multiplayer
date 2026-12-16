@@ -2,6 +2,8 @@
 
 #include "relay_wire.hpp"
 
+#include "coop/protocol/join_password.hpp"
+
 #include <algorithm>
 #include <charconv>
 #include <string_view>
