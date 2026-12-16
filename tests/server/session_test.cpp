@@ -3149,6 +3149,40 @@ TEST_CASE("the breaks and places of a scene end when its last player leaves") {
   CHECK(messages_to<WorldPlace>(h, 3).empty());
 }
 
+TEST_CASE("fix-gold-twin-look-sync-0144: a gold twin's break is kept while anyone is in, for a return, a joiner and a rejoin") {
+  // The server knows no actor names: a randomizer gold twin's break is a pot's (flags 0, not kept), so it lasts
+  // exactly until the scene's last player leaves ("the area resets"); each game then breaks its twin by life 0.
+  constexpr std::uint64_t kTwin = 0x5eed0001;
+  ObjectHarness h;
+  h.receive(1, sample_in("Kakariko"), kChannelPlayerSamples);
+  h.receive(2, sample_in("Kakariko"), kChannelPlayerSamples);
+  h.clear();
+  h.receive(1, broke("Kakariko", kTwin), kChannelSession);
+  CHECK(messages_to<WorldBreak>(h, 2).size() == 1);  // live, once
+  // The breaker goes and comes back while player 2 stays: its respawned twin is broken again.
+  h.receive(1, sample_in("Market"), kChannelPlayerSamples);
+  h.clear();
+  h.receive(1, sample_in("Kakariko"), kChannelPlayerSamples);
+  REQUIRE(messages_to<WorldBreak>(h, 1).size() == 1);
+  CHECK(messages_to<WorldBreak>(h, 1)[0].hash == kTwin);
+  // A late joiner, and player 2 rejoining (player 1 still there): both get it.
+  h.clear();
+  h.receive(3, sample_in("Kakariko"), kChannelPlayerSamples);
+  CHECK(messages_to<WorldBreak>(h, 3).size() == 1);
+  h.session.disconnected(2, h.now);
+  h.join(2, "Zelda");
+  h.clear();
+  h.receive(2, sample_in("Kakariko"), kChannelPlayerSamples);
+  CHECK(messages_to<WorldBreak>(h, 2).size() == 1);
+  // Everyone leaves: the area resets, the twin is whole for the next one in.
+  for (std::uint8_t p : {1, 2, 3}) {
+    h.receive(p, sample_in("Market"), kChannelPlayerSamples);
+  }
+  h.clear();
+  h.receive(1, sample_in("Kakariko"), kChannelPlayerSamples);
+  CHECK(messages_to<WorldBreak>(h, 1).empty());
+}
+
 TEST_CASE("sword hits on a sign are passed on and the last four kept for those who come later") {
   ObjectHarness h;
   h.receive(2, sample_in("Kakariko"), kChannelPlayerSamples);
