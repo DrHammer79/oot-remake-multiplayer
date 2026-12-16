@@ -843,6 +843,21 @@ bool DownVerb(std::optional<std::int32_t> verb) {
 
 } // namespace
 
+bool UnstuckVerbFree(const UnstuckIn& in) {
+    if (CoopBoss::MovableVerb(in.main_verb)) {
+        return true;
+    }
+    if (!in.swim_fall) {
+        return false;
+    }
+    const std::int32_t verb = *in.main_verb;  // (MovableVerb is true for an unread verb)
+    if (verb == 84 || verb == 18) {
+        return true;  // Swim, WaterDive
+    }
+    return verb == 33 && in.verb_since_us != 0 && in.now_us >= in.verb_since_us &&
+           in.now_us - in.verb_since_us >= kUnstuckLongFallUs;  // a Fall held 3 s
+}
+
 std::variant<UnstuckPlan, UnstuckNo> PlanUnstuck(const UnstuckIn& in) {
     const Local& l = in.local;
     if (!l.scene || !l.position || l.loading_banc || LoadReserved(l)) {
@@ -871,7 +886,7 @@ std::variant<UnstuckPlan, UnstuckNo> PlanUnstuck(const UnstuckIn& in) {
     if (in.last_move_us != 0 && in.now_us >= in.last_move_us && in.now_us - in.last_move_us < kUnstuckCooldownUs) {
         return UnstuckNo::cooldown;
     }
-    if (!CoopBoss::MovableVerb(in.main_verb)) {
+    if (!UnstuckVerbFree(in)) {
         return UnstuckNo::not_ground;
     }
     UnstuckPlan plan;
@@ -1025,6 +1040,9 @@ std::optional<FallOther> NearestPartner(const Local& local, std::span<const Fall
 }
 
 bool FallHeld(const UnstuckIn& in) {
+    if (!CoopBoss::MovableVerb(in.main_verb)) {
+        return true;  // the fall loop waits for a ground verb (the game's own respawn ended); phase 3 is the row's only
+    }
     UnstuckIn free = in;
     free.last_move_us = 0;  // the fall loop ignores the cooldown
     const auto plan = PlanUnstuck(free);
