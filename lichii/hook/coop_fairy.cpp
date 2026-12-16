@@ -845,6 +845,7 @@ struct Glue {
         director = std::make_unique<CoopPuppet::Director>(
             [](const std::string& line) { LOG_INFO(Core, "fairy {}", line); },
             EnvOn("LICHII_COOP_DEBUG_PUPPET"));
+        director->SetCreateGate(CoopCreateGate::Shared());  // fix-create-oom-crash-0144: the puppets' gate (one per scene)
         // Navi has a physics body: a plain write of her place is undone.
         director->SetMatrixCall(true);
         director->SetRefusedWhy(pack_missing);  // fix-fairy-no-pack-0142: a refusal names it, no guess

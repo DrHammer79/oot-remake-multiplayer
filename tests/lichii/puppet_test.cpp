@@ -679,7 +679,7 @@ TEST_CASE("puppet: a young lifting copy the game drops 3x switches to its no-lif
     for (int drop = 1; drop <= Director::kLiftDropsFallback; ++drop) {
         CHECK(d.FailedLifts().empty());
         DropCreate(d, g, Frame(d, g, t), t + 100);
-        t += 5200;
+        t += 100 + CoopCreateGate::kMaxWaitMs;  // (the scene's create gate: fix-create-oom-crash-0144)
     }
     CHECK(d.FailedLifts() == std::vector<std::string>{"CoopPuppet_Child_Red"});
     // The planner then asks for the twin (the next create is CoopPuppet_Child_Red_NoLift).
@@ -698,7 +698,7 @@ TEST_CASE("puppet: no switch without a twin in the pack, or for an actor that wa
         Director d;  // a pack without twins (lifting off, or an older pack)
         d.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Child_Red")}));
         std::uint64_t t = 0;
-        for (int drop = 0; drop < 2 * Director::kLiftDropsFallback; ++drop, t += 5200) {
+        for (int drop = 0; drop < 2 * Director::kLiftDropsFallback; ++drop, t += 100 + CoopCreateGate::kMaxWaitMs) {
             DropCreate(d, g, Frame(d, g, t), t + 100);
         }
         CHECK(d.FailedLifts().empty());
@@ -719,7 +719,7 @@ TEST_CASE("puppet: no switch without a twin in the pack, or for an actor that wa
         std::uint64_t t = 20;
         for (int drop = 0; drop < 2 * Director::kLiftDropsFallback; ++drop) {  // ... and dropped while it loads
             DropCreate(d, g, calls, t + 100);
-            t += 5200;
+            t += 100 + CoopCreateGate::kMaxWaitMs;  // (the scene's create gate)
             calls = Frame(d, g, t);
         }
         CHECK(d.FailedLifts().empty());
@@ -2599,7 +2599,7 @@ TEST_CASE("puppet join: deleted by a load before the camera goes, made again aft
     CHECK(calls[0].function == kBase + addr::kCreate);
 }
 
-TEST_CASE("puppet join: a dropped create of the wrong age is followed by the right one at once") {
+TEST_CASE("puppet join: a dropped create of the wrong age is followed by the right one once the scene's gate opens") {
     Game g;
     Director d;
     d.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Adult")}));
@@ -2613,9 +2613,11 @@ TEST_CASE("puppet join: a dropped create of the wrong age is followed by the rig
     REQUIRE(d.Slots()[0].phase == Phase::idle);
     // The same actor waits 5 s...
     CHECK(Frame(d, g, 200).empty());
-    // ...the child, now that the age is read right, does not.
+    // ...the child, now that the age is read right, as soon as the scene's create gate opens (fix-create-oom-crash-0144:
+    // a drop means the game is short of actor memory here, whichever body is asked next).
     d.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Child")}));
-    calls = Frame(d, g, 300);
+    CHECK(Frame(d, g, 300).empty());
+    calls = Frame(d, g, 100 + CoopCreateGate::kFirstWaitMs);
     REQUIRE(calls.size() == 1);
     CHECK(calls[0].function == kBase + addr::kCreate);
     CHECK(d.Slots()[0].actor_name == "CoopPuppet_Child");
@@ -5540,7 +5542,7 @@ TEST_CASE("native look: the Director keeps the donor made and parked, and lets i
     }
 
     SUBCASE("the donor (stand-in or hidden) wears its player's look: eyes, hair, the same player") {
-        // (looks-native-0130 G1: the donor's own number kDonorBase + 1 has no look; it was dressed with "none" and
+        // (looks-native-0130 G1: the donor's own number CoopPuppet::kDonorBase + 1 has no look; it was dressed with "none" and
         // every action's stand-in showed the game's own eyes, hair and grip)
         coop::net::Client client{coop::net::ClientConfig{}};   // (never started: nothing sent)
         coop::net::Event look;
@@ -6846,7 +6848,7 @@ TEST_CASE("form copies native P1: HideFormed hides every body of a formed player
     real.actor = "Player";
     real.donor = "CoopPuppet_Child_Blue";
     Target pvp;  // a body of player 1's under a donor number
-    pvp.number = static_cast<std::uint8_t>(kDonorBase + 1);
+    pvp.number = static_cast<std::uint8_t>(CoopPuppet::kDonorBase + 1);
     pvp.actor = "CoopPuppet_Child_Blue_Pvp";
     Target other;  // player 2: untouched
     other.number = 2;
@@ -6876,7 +6878,7 @@ TEST_CASE("form damage D3: HideFormed hides a formed player's _Pvp bodies too, t
     twin.actor = "CoopNative_Child_Pvp";
     twin.donor = "CoopPuppet_Child_Red_Pvp";
     Target spare;  // another body of player 1's (a lift's fresh spare)
-    spare.number = static_cast<std::uint8_t>(kDonorBase + 1);
+    spare.number = static_cast<std::uint8_t>(CoopPuppet::kDonorBase + 1);
     spare.actor = "CoopPuppet_Child_Red_Pvp";
     Target plain;  // player 2's plain _Pvp puppet (not native)
     plain.number = 2;
@@ -8217,13 +8219,13 @@ TEST_CASE("puppet: a body the game drops twice in a scene is listed until the ne
     d.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Child_Red")}));
     std::uint64_t t = 0;
     DropCreate(d, g, Frame(d, g, t), t + 100);
-    CHECK(d.DroppedHere().empty());  // one drop: asked again soon, not 5 s later
-    t += 100 + Director::kDropRetryMs + 50;
+    CHECK(d.DroppedHere().empty());  // one drop: asked again (once the scene's create gate opens: fix-create-oom-crash-0144)
+    t += 100 + CoopCreateGate::kFirstWaitMs + 50;
     DropCreate(d, g, Frame(d, g, t), t + 100);
     CHECK(d.DroppedHere() == std::vector<std::string>{"CoopPuppet_Child_Red"});
-    // The planner names the next body down; it is asked kDropFellMs later.
+    // The planner names the next body down; it is asked once the gate's second wait (10 s) is over.
     d.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Child")}));
-    const auto calls = Frame(d, g, t + 100 + Director::kDropFellMs + 10);
+    const auto calls = Frame(d, g, t + 100 + 2 * CoopCreateGate::kFirstWaitMs + 10);
     bool asked = false;
     for (const auto& c : calls) asked = asked || c.function == kBase + addr::kCreate;
     CHECK(asked);
@@ -8232,6 +8234,112 @@ TEST_CASE("puppet: a body the game drops twice in a scene is listed until the ne
     d.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Child_Red")}, "HyruleField_Child"));
     Frame(d, g, t + 1000);
     CHECK(d.DroppedHere().empty());
+}
+
+TEST_CASE("puppet: the create gate's back-off: 5 s, 10, 20, 40 s at most, a new scene starts again (fix-create-oom-crash-0144)") {
+    CoopCreateGate::Gate gate;
+    CHECK(gate.WaitLeft("CastleTownMarket", 0) == 0);
+    CHECK(gate.Dropped("CastleTownMarket", 0).wait_ms == 5000);
+    CHECK(gate.WaitLeft("CastleTownMarket", 1000) == 4000);
+    CHECK(gate.WaitLeft("", 1000) == 4000);  // a load's empty name is no new scene
+    CHECK(gate.Dropped("CastleTownMarket", 6000).wait_ms == 10000);
+    CHECK(gate.Dropped("CastleTownMarket", 17000).wait_ms == 20000);
+    CHECK(gate.Dropped("CastleTownMarket", 40000).wait_ms == 40000);
+    const auto fifth = gate.Dropped("CastleTownMarket", 90000);
+    CHECK(fifth.wait_ms == 40000);
+    CHECK(fifth.drops == 5);
+    CHECK(gate.WaitLeft("HyruleField_Child", 90001) == 0);  // the load freed the memory
+    CHECK(gate.DropsHere() == 0);
+    CHECK(gate.Dropped("HyruleField_Child", 91000).wait_ms == 5000);
+    // One heavy create in flight, of any Director sharing the gate; a claim never given back ends by itself.
+    int a = 0, b = 0;
+    CHECK(gate.Claim(&a, 1, 0));
+    CHECK(gate.Claim(&a, 1, 10));
+    CHECK_FALSE(gate.Claim(&a, 2, 10));
+    CHECK_FALSE(gate.Claim(&b, 1, 10));
+    CHECK(gate.Claim(&b, 1, 10 + CoopCreateGate::kClaimMaxMs));
+    gate.Release(&a, 1);  // not a's any more: kept
+    CHECK(gate.Holds(&b, 1));
+    gate.Release(&b, 1);
+    CHECK(gate.Claim(&a, 2, 10 + CoopCreateGate::kClaimMaxMs + 1));
+}
+
+TEST_CASE("puppet: a state-4 drop makes every slot's create in the scene wait, not only the dropped one's (fix-create-oom-crash-0144)") {
+    Game g;
+    Director d;
+    // (light bodies: only the back-off is looked at here)
+    d.SetInput(Wants({At(1, 0, 0, 0)}));
+    const auto creates = [&](std::uint64_t from, std::uint64_t to) {
+        int n = 0;
+        for (std::uint64_t s = from; s < to; s += 100) n += Count(Frame(d, g, s), kBase + addr::kCreate);
+        return n;
+    };
+    // The game drops the last create of `calls` (state 4) at `at`.
+    const auto drop = [&](const std::vector<Call>& calls, std::uint64_t at) {
+        std::uint64_t handle = 0;
+        for (const auto& c : calls) {
+            if (c.function == kBase + addr::kCreate) handle = c.x[3];
+        }
+        REQUIRE(handle != 0);
+        g.Request(handle);
+        g.guest.Set(kRequest, std::uint32_t{addr::kRequestDrop});
+        CHECK(Count(Frame(d, g, at), kBase + addr::kDropCreate) == 1);
+    };
+    const auto first = Frame(d, g, 0);
+    REQUIRE(Count(first, kBase + addr::kCreate) == 1);
+    drop(first, 100);
+    CHECK(d.CreateGate().DropsHere() == 1);
+    // A third player arrives: it waits too (before the fix: each slot on its own clock, the others at once).
+    d.SetInput(Wants({At(1, 0, 0, 0), At(2, 0, 0, 0), At(3, 0, 0, 0)}));
+    CHECK(creates(200, 100 + CoopCreateGate::kFirstWaitMs) == 0);
+    std::uint64_t t = 100 + CoopCreateGate::kFirstWaitMs;
+    auto again = Frame(d, g, t);
+    REQUIRE(Count(again, kBase + addr::kCreate) >= 1);
+    // A second drop: 10 s for everyone.
+    drop(again, t + 100);
+    CHECK(d.CreateGate().DropsHere() == 2);
+    CHECK(creates(t + 200, t + 100 + 2 * CoopCreateGate::kFirstWaitMs) == 0);
+    // Our next scene: asked at once.
+    d.SetInput(Wants({At(1, 0, 0, 0), At(2, 0, 0, 0), At(3, 0, 0, 0)}, "HyruleField_Child"));
+    t += 2 * CoopCreateGate::kFirstWaitMs;  // (still inside the Market's wait)
+    CHECK(creates(t, t + 1000) >= 1);
+    CHECK(d.CreateGate().DropsHere() == 0);
+}
+
+TEST_CASE("puppet: never two heavy creates in flight, a donor's copy after its player's own body (fix-create-oom-crash-0144)") {
+    Game g;  // the create answers; the game makes the actor only when the test says so
+    Director d;
+    d.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Child_Red"), At(2, 0, 0, 0, "CoopPuppet_Child_Blue")}));
+    const auto first = Frame(d, g, 0);
+    REQUIRE(Count(first, kBase + addr::kCreate) == 1);  // before the fix: 2 at once
+    std::uint64_t handle = 0;
+    for (const auto& c : first) {
+        if (c.function == kBase + addr::kCreate) handle = c.x[3];
+    }
+    for (std::uint64_t t = 100; t < 3000; t += 100) CHECK(Count(Frame(d, g, t), kBase + addr::kCreate) == 0);
+    // The first is made (taken): the second goes.
+    g.Spawn(handle);
+    int later = 0;
+    for (std::uint64_t t = 3000; t < 4000; t += 100) later += Count(Frame(d, g, t), kBase + addr::kCreate);
+    CHECK(later == 1);
+
+    // A donor (kDonorBase + n) waits while its player's own heavy body is not live: here refused, asked again soon.
+    Game g2;
+    g2.create_result = 0;
+    Director d2;
+    d2.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Child_Red"), At(CoopPuppet::kDonorBase + 1, 0, 0, 0, "CoopPuppet_Child_Red_Carry")}));
+    for (std::uint64_t t = 0; t < 3000; t += 100) Frame(d2, g2, t);
+    for (const auto& s : d2.Slots()) {
+        if (s.number == CoopPuppet::kDonorBase + 1) CHECK(s.actor_name.empty());  // never asked (before the fix: asked, refused too)
+        if (s.number == 1) CHECK(s.actor_name == "CoopPuppet_Child_Red");
+    }
+    // ... but not for ever: kDonorAfterOwnMs after the own body was wanted it is asked.
+    bool donor = false;
+    for (std::uint64_t t = 3000; t < Director::kDonorAfterOwnMs + 10000 && !donor; t += 100) {
+        Frame(d2, g2, t);
+        for (const auto& s : d2.Slots()) donor = donor || (s.number == CoopPuppet::kDonorBase + 1 && !s.actor_name.empty());
+    }
+    CHECK(donor);
 }
 
 TEST_CASE("puppet: a create refused after our scene changed is the load's: not counted (fix-players-invisible-until-load-0144)") {
