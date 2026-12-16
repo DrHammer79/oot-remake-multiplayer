@@ -635,6 +635,40 @@ squadala_pack_step() {   # the make (squadala_pack_make), then the pack in place
 # fix-v4-pack-missing-0141: why this start has no pack, handed to the game by start.sh as SQUADALA_PACK_WHY (the module's
 # "no puppet pack at ..." line says it: a problem report carries no line of this window). Empty: none said.
 SQUADALA_PACK_WHY=
+# fix-pack-make-crash-0144: squadala_pack_last_error LOG: the make's last word for the why line (160 characters at most):
+# a Python that stopped itself (-X faulthandler) says its fatal line, then its stack newest call first: that line and its
+# newest frame ('Fatal Python error: Aborted @ bfres.py:120 in read'); else the last line that is not empty.
+squadala_pack_last_error() {
+    local fatal frame
+    fatal=$(grep -E '^Fatal Python error:' "$1" 2>/dev/null | tail -n 1)
+    if [[ -n $fatal ]]; then
+        frame=$(sed -n '/^Fatal Python error:/,$p' "$1" 2>/dev/null | grep -m1 -E '^ *File "[^"]+", line [0-9]+ in ' |
+            sed -E 's|^ *File "([^"]*/)?([^"/]+)", line ([0-9]+) in (.*)$|\2:\3 in \4|')
+        printf '%s' "$fatal${frame:+ @ $frame}" | cut -c1-160
+    else
+        grep -v '^[[:space:]]*$' "$1" 2>/dev/null | tail -n 1 | cut -c1-160
+    fi
+}
+squadala_signal_words() {   # N: ', SIGABRT: ...' for the signals a crash ends with, '' for others
+    case $1 in
+        6) printf ', SIGABRT: its Python or a native part stopped itself' ;;
+        11) printf ', SIGSEGV: a bad memory access in its Python or a native part' ;;
+        9) printf ', SIGKILL: stopped from outside (out of memory?)' ;;
+        4) printf ', SIGILL: a native part needs a CPU feature this PC lacks' ;;
+        7) printf ', SIGBUS' ;;
+    esac
+}
+# squadala_pack_fail_tail KIT WHY: the failed make's own last lines (the why, then pack-make.log's last 30), kept in
+# data/logs/pack-make-failed.txt for the problem report (problem_report.py new_report pack_tail_file) and collect-logs:
+# the game's log only has the why line (240 characters). A whole pack made removes it. Never stops the start.
+squadala_pack_fail_tail() {
+    local f=$1/data/logs/pack-make-failed.txt
+    mkdir -p "$1/data/logs" 2>/dev/null || return 0
+    {
+        printf 'why: %s\nwhen: %s UTC\npack-make.log (last lines):\n' "$2" "$(date -u '+%Y-%m-%d %H:%M:%S')"
+        grep -v '^[[:space:]]*$' "$1/data/pack-make.log" 2>/dev/null | tail -n 30 | cut -c1-300 | sed 's/^/  /'
+    } >"$f" 2>/dev/null || true
+}
 squadala_pack_make() {
     SQUADALA_PACK_MADE=0 SQUADALA_PACK_WHY=
     local kit=$1 profile=$2 cache=$3 game=$4 tool=$1/data/tools/puppet_pack py stamp mod new old rc had=0 gap
@@ -674,13 +708,20 @@ squadala_pack_make() {
     mkdir -p "$profile/mods" "$kit/data/voice-cache"
     rc=$kit/data/pack-make.rc
     rm -f "$rc"
-    { "$py" -I -B -u "$tool/build.py" --romfs "$game" --mod-dir "$new" --title-rows --pause-tab --puppet-body=auto \
+    { "$py" -I -B -u -X faulthandler "$tool/build.py" --romfs "$game" --mod-dir "$new" --title-rows --pause-tab --puppet-body=auto \
             --puppet-liftable=auto --puppet-pvp=auto --enemy-forms --puppet-carry --voice-cache "$kit/data/voice-cache" \
             </dev/null 9>&- 2>&1 && echo 0 >"$rc" || echo $? >"$rc"; } | tee "$kit/data/pack-make.log" | sed 's/^/    /'   # (the make's own exit code, not sed's)
     if [[ $(cat "$rc" 2>/dev/null) != 0 || ! -f $new/coop_puppet.json ]]; then
-        local last
-        last=$(grep -v '^[[:space:]]*$' "$kit/data/pack-make.log" 2>/dev/null | tail -n 1 | cut -c1-160) || last=
-        SQUADALA_PACK_WHY="the make failed (code $(cat "$rc" 2>/dev/null || echo '?'))${last:+; it said: $last}"
+        local last code what
+        last=$(squadala_pack_last_error "$kit/data/pack-make.log")
+        code=$(cat "$rc" 2>/dev/null || echo '?')
+        what="the make failed (code $code)"
+        # (fix-pack-make-crash-0144: 128+N is bash's code for a make killed by signal N: a crash, named as one)
+        if [[ $code =~ ^[0-9]+$ ]] && ((code > 128 && code < 160)); then
+            what="the make failed: it crashed (signal $((code - 128))$(squadala_signal_words $((code - 128))))"
+        fi
+        SQUADALA_PACK_WHY="$what${last:+; it said: $last}"
+        squadala_pack_fail_tail "$kit" "$SQUADALA_PACK_WHY"
         rm -f "$rc"
         rm -rf "$new"
         if ((had)); then say '  The puppet pack could not be made (the lines above say why): the one from before stays. Every start tries again.'
@@ -704,6 +745,7 @@ squadala_pack_make() {
         return 0
     fi
     rm -rf "$old"
+    rm -f "$kit/data/logs/pack-make-failed.txt"
     SQUADALA_PACK_MADE=1
     say '  Puppet pack: made.'
     return 0

@@ -420,6 +420,17 @@ mkdir -p "$pk2/data/tools/puppet_pack"; : >"$pk2/data/tools/puppet_pack/build.py
 check 'pack: no Python that can make it: says the title has no Multiplayer row and what to install; the why reaches the game' bash -c '
     grep -q "the title has no Multiplayer row" "$1" && grep -q "python3-zstandard" "$1" && grep -q "^made=0 why=.*needs zstandard" "$1"' _ "$tmp/py5.out"
 
+# fix-pack-make-crash-0144: a crashed make's last word (-X faulthandler: the fatal line and its newest frame), the signal
+# named, and its own last lines kept in data/logs/pack-make-failed.txt for the problem report.
+printf 'voices: 3 of 9\nFatal Python error: Aborted\n\nCurrent thread 0x00007f (most recent call first):\n  File "/k/data/tools/puppet_pack/bfres.py", line 120 in read\n  File "/k/build.py", line 9 in <module>\n' >"$tmp/pm.log"
+check 'pack crash: the fatal line and its newest frame' bash -c '. "$1/lib.sh"; . "$1/longshot-install.sh"
+    [[ $(squadala_pack_last_error "$2") == "Fatal Python error: Aborted @ bfres.py:120 in read" ]]' _ "$scripts" "$tmp/pm.log"
+check 'pack crash: SIGABRT named' bash -c '. "$1/lib.sh"; . "$1/longshot-install.sh"; [[ $(squadala_signal_words 6) == ", SIGABRT:"* && -z $(squadala_signal_words 1) ]]' _ "$scripts"
+mkdir -p "$tmp/pmk/data"; cp "$tmp/pm.log" "$tmp/pmk/data/pack-make.log"
+check 'pack crash: its own last lines kept for the problem report' bash -c '. "$1/lib.sh"; . "$1/longshot-install.sh"
+    squadala_pack_fail_tail "$2" "the make failed: it crashed (signal 6)"
+    grep -q "^why: the make failed: it crashed (signal 6)" "$2/data/logs/pack-make-failed.txt" && grep -q "^  Fatal Python error: Aborted" "$2/data/logs/pack-make-failed.txt"' _ "$scripts" "$tmp/pmk"
+
 # --- fix-linux-v4-charsel: Character Select on Longshot 4, the 0.13 start's own step (scripts/charsel.sh) on Squadala's
 # profile mods: asked (no terminal: the Characters page alone), his release from the downloads (offline here: zip and
 # characters.json already in <home>/downloads/charsel), switched on with Longshot's `mod enable` before the code

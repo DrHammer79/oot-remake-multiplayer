@@ -682,6 +682,20 @@ $log26r = New-Log 'filter26_real_log.txt' 'abce2626abce2626abce2626abce2626' ($c
 $r26 = New-ProblemReport @($log26r) $s26 (Join-Path $tmp 'f26real') '' 'Testuser' 'TESTPC-01'
 Check ($null -ne $r26 -and (Read-ReportZip $r26.Zip) -match 'not taken again: no load followed' -and (Read-ReportZip $r26.Zip) -match 'never showed the stun pose' -and (Read-ReportZip $r26.Zip) -match 'enemy that was not here was lost') 'filter-26: beside a real problem they stay in the text'
 
+# fix-pack-make-crash-0144: the failed pack make's kept lines (puppet-pack.ps1 Save-SquadalaPackFailTail) go into a report
+# that has the game's 'no puppet pack' line, masked, under their heading; never into one without it, never counted.
+$packFail = Join-Path $tmp 'pack-make-failed.txt'
+[System.IO.File]::WriteAllText($packFail, "why: the make crashed (0xC0000409, fail-fast: its Python or a native part stopped itself)`r`nmake.err (last 1 lines):`r`n  File ""C:\Users\Testuser\Squadala\tools\puppet_pack\bfres.py"", line 120 in read`r`n")
+$sPk = @{ choice = 'on'; runs = @(); sent = [ordered]@{} }
+$logPk = New-Log 'pack_log.txt' 'abcf3030abcf3030abcf3030abcf3030' @('[hos host] coop: look: no puppet pack at <profile>/mods/coop-puppet (Longshot 4): no such folder; the kit''s start said: the make failed: it crashed (0xC0000409, fail-fast)')
+$rPk = New-ProblemReport @($logPk) $sPk (Join-Path $tmp 'pk') '' 'Testuser' 'TESTPC-01' -PackTailFile $packFail
+$tPk = if ($rPk) { Read-ReportZip $rPk.Zip } else { '' }
+Check ($null -ne $rPk -and $rPk.Count -eq 1 -and $tPk.Contains($script:ProblemPackTailHeading) -and $tPk -match 'bfres\.py", line 120 in read' -and $tPk -notmatch 'Testuser') "pack tail: a 'no puppet pack' report carries the make's own last lines, masked, not counted [$tPk]"
+$sPk2 = @{ choice = 'on'; runs = @(); sent = [ordered]@{} }
+$logPk2 = New-Log 'pack2_log.txt' 'abd03030abd03030abd03030abd03030' @('[hos Presentation Thread] coop: boss: could not move into the boss room of InsideTheDekuTree after 5 tries; giving up')
+$rPk2 = New-ProblemReport @($logPk2) $sPk2 (Join-Path $tmp 'pk2') '' 'Testuser' 'TESTPC-01' -PackTailFile $packFail
+Check ($null -ne $rPk2 -and -not (Read-ReportZip $rPk2.Zip).Contains($script:ProblemPackTailHeading)) 'pack tail: a report without the no puppet pack line has none'
+
 Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 if ($failed) { Write-Host "$failed check(s) failed"; exit 1 }
 Write-Host 'problem report tests: all passed'

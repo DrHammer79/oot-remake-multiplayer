@@ -532,7 +532,30 @@ def installed_time(kit_dir):
     return at
 
 
-def new_report(logs, state, out_dir, version="", user="", pc="", names=None, installed=None, crash_tails=None, has_crash=False):
+# fix-pack-make-crash-0144: the failed puppet pack make's own last lines (longshot-install.sh squadala_pack_fail_tail,
+# data/logs/pack-make-failed.txt), masked, under their heading when a reported line is the game's 'no puppet pack' one (its
+# why line holds 240 characters at most; a crash leaves the step it was on only here). Not counted. [] when none.
+PACK_TAIL_HEADING = "The puppet pack make's last lines (it failed; not counted):"
+
+
+def pack_tail(path, shown, mask, user, pc):
+    if not path or not any("coop: look: no puppet pack" in s for s in shown):
+        return []
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            got = [line.rstrip("\r\n") for line in f][:60]
+    except OSError:
+        return []
+    out = ["", PACK_TAIL_HEADING]
+    for line in got:
+        if line.strip():
+            m = protect(line, mask, user, pc)
+            out.append(m[:300] + "..." if len(m) > 300 else m)
+    return out
+
+
+def new_report(logs, state, out_dir, version="", user="", pc="", names=None, installed=None, crash_tails=None, has_crash=False,
+               pack_tail_file=None):
     """The new problems of the logs not read before: (zip path, count, text) or None. state is brought up to date;
     names gets the players' names met (the crash records are masked with them). crash_tails (a list) gets the crashed
     runs' lines under their heading, also when no report is made (they are then sent with the record)."""
@@ -611,6 +634,7 @@ def new_report(logs, state, out_dir, version="", user="", pc="", names=None, ins
         lines += ["", "Flags no list has (the flag census; not problems):"] + census
     if tails:
         lines += [""] + tails
+    lines += pack_tail(pack_tail_file, [e["line"] for e in rows], mask, user, pc)
     text = "\r\n".join(lines) + "\r\n"
     zip_path = Path(out_dir) / f"coop-report-{time.strftime('%Y%m%d-%H%M%S')}.zip"
     write_zip({"problem-report.txt": text}, zip_path)
@@ -1071,7 +1095,8 @@ def add_report(kit, version="", logs=None, game_dirs=None, user="", pc="", wait=
         tails = []
         old = []
         crashes = crash_records(game_dirs, ss["crashes"], version, installed, old)
-        rep = new_report(logs, rs, kit.logs, version, user, pc, names, installed, tails, bool(crashes))
+        rep = new_report(logs, rs, kit.logs, version, user, pc, names, installed, tails, bool(crashes),
+                         kit.logs / "pack-make-failed.txt")
         if old:   # (known from now on: counted in one zip's header at most, never read again)
             ss["crashes"] = ss["crashes"] + [c.name for c in old]
             write_send_state(kit.send_state, ss)
@@ -1542,7 +1567,8 @@ def main(argv=None):
     # at-start with local reports on, or now: the local report
     with Lock(kit.logs, "reports", 30):
         rs = read_report_state(kit.report_state)
-        rep = new_report(kit.logs_to_read(), rs, kit.logs, version, user, pc, None, installed_time(kit.kit))
+        rep = new_report(kit.logs_to_read(), rs, kit.logs, version, user, pc, None, installed_time(kit.kit),
+                         pack_tail_file=kit.logs / "pack-make-failed.txt")
         write_report_state(kit.report_state, rs)
     if rep:
         print(f"Problem report: {rep[1]} new problem(s) in {rep[0]}")
