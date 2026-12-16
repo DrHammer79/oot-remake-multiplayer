@@ -147,6 +147,9 @@ TRANSIENT_ACTORS = re.compile(r"AirWall|^Area$")
 # outputs are set as the event's own flow sets them (EventTriggerSetEventBool), so both games hold the same inputs.
 LOCK_ACTORS = re.compile(r"Shutter")
 LOCK_INPUTS = ("LockPlusZ", "LockMinusZ", "Open")
+# What an enemy-clear lock shows on a door, and its open value: a shutter's lock side (0) and the enemy counter on it
+# (Finish, 1).
+DOOR_INPUTS = {"LockPlusZ": 0, "LockMinusZ": 0, "Finish": 1}
 
 
 def _leaf(kind, what, plug, neg, under_or):
@@ -408,9 +411,12 @@ def switch_events(romfs, dicts=None, wiring=None, askers=None, world=None, perfo
                             delete = leaves(pre, g_, a, b, 0, set())
                     if askers is not None:
                         per = {}
+                        doors = set()  # (shutter or enemy counter, its place, the input the asker drives)
                         for out in ASKER_OUTPUTS:
                             if out in node["out"]["bool"]:
                                 got = forward(pre, g_, index, node["out"]["bool"].index(out), 0, set())
+                                doors |= {(str(w.get("Gyaml")), _place(w), d[0]) for k, w, d in got
+                                          if k == "actor" and d[0] in DOOR_INPUTS}
                                 got = sorted({(k, str(w.get("Gyaml")) if k == "actor" else w, d) for k, w, d in got
                                               if not (k == "actor" and w is asker)})
                                 if got:
@@ -418,6 +424,7 @@ def switch_events(romfs, dicts=None, wiring=None, askers=None, world=None, perfo
                         askers[(str(event), scene, _place(asker))] = {
                             "actor": str(asker.get("Gyaml")), "outputs": per,
                             "results": sorted({r for v in per.values() for r in v}),
+                            "doors": sorted(doors),
                             "delete": sorted({w for k, w, _, ng, _ in delete if k == "flag" and not ng}),
                             "trigger": sorted({_leaf(k, w, plug, ng, uo) for k, w, plug, ng, uo in trigger})}
                     switches = [t for t in trigger if t[0] == "actor" and SWITCH.match(str(t[1].get("Gyaml", ""))) and t[2]]
@@ -627,6 +634,16 @@ def lock_only(key, wire, shared, plays=()):
     w = {"on": [], "results": wire["results"], "delete": wire["delete"]}
     line = (event, scene, "", at, "", at)
     return classify(line, w, shared)[0] == "A" and classify(line, w, shared, locks=True)[0] == "B"
+
+
+def enemy_clear(wire):
+    """Whether the asker's room is locked until all its enemies are dead: every actor its trigger reads is an enemy, or
+    it reads no actor and the room has an enemy counter (the Flare Dancers' rooms, whose counter sets the flag). A
+    switch (press, hit, eye, sun, hammer) on the trigger: no."""
+    actors = [what for kind, what, *_ in wire["trigger"] if kind in ("actor", "node")]
+    if actors:
+        return all(str(a).startswith("Enemy_") for a in actors)
+    return any(str(name).startswith("Obj_EnemyCounter") for name, _, _ in wire["doors"])
 
 
 def asker_class(key, wire, shared, plays=()):
@@ -881,6 +898,11 @@ def main(argv=None):
             print(f'    {{"{event}", "{scene}", {{0.0f, 0.0f, 0.0f}}, ""}},  // live (no asker actor: a field asks it)')
         print("// kLocks (class asker only for a shutter's lock, row 336: a set given up lands their flags as class live)")
         for event, scene in sorted(set(locks)):
+            print(f'    {{"{event}", "{scene}"}},')
+        print("// kClears (generated with kLocks: the kLocks events that are all-enemies-dead clears; IsEnemyClear, "
+              "owner option A)")
+        clears = {(str(k[0]), k[1]) for k in askers if (str(k[0]), k[1]) in set(locks) and enemy_clear(askers[k])}
+        for event, scene in sorted(clears):
             print(f'    {{"{event}", "{scene}"}},')
         print("// kPlays (event, scene, performer, its place, the AS our performer plays: row 165)")
         for event, scene, actor, place, asname in sorted(all_plays):
