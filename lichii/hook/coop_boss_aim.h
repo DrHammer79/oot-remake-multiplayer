@@ -48,6 +48,7 @@ bool Steered(std::string_view actor);
 inline constexpr std::string_view kSteeredBosses[] = {
     "Enemy_DungeonBoss_Dodongo",  // phase 3; N4 clean: QueryPerceptionFilterConditionIsPlayerInteracted is his bomb pick, not his target; his roll corner stays slot 1
     "Enemy_DungeonBoss_Barinade",  // phase 3; N4 clean (no Player-only node); her parts with own owners keep their own targets
+    "Enemy_DungeonBoss_Volvagia",  // phase 3; N4 clean (event only)
     "Enemy_DungeonBoss_Gohma",  // phase 1; N4 clean (only her event's OneShotSetOwnAsInstrumentPlayer)
 };
 
