@@ -5,6 +5,7 @@
 
 #include <cstdio>  // std::snprintf (TurnLine)
 #include "coop/protocol/animation_words.hpp"
+#include "coop/protocol/spawn_guard.hpp"  // fix-spawn-grief-0144
 #include "coop_core_switches.h"
 #include "coop_seen.h"
 #include "coop_sensor_claim.h"
@@ -5088,6 +5089,32 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                            IsSplitPart(spawn->actor) || !MinionMaker(spawn->actor).empty() ||
                            IsRunTimeSpawn(spawn->actor)))) {
                 continue;
+            }
+            if (made) {
+                // fix-spawn-grief-0144 (coop/protocol/spawn_guard.hpp): what a player's game makes for the others, as
+                // the server checks it (an old or modified server may not): a regular enemy, a boss's minion, a made
+                // child by its maker slot; never a boss body, an NPC or an object; at most its live count per maker
+                // (no rate here: a scene's replay comes at once). Refused: no copy made, noted once a minute.
+                namespace guard = coop::protocol::spawn_guard;
+                const guard::Kind kind = guard::KindOf(spawn->actor, by_slot);
+                std::size_t live = 0;
+                for (const auto& [key, d] : decided_) {
+                    if (!d.removed && d.id.kind == proto::ObjectKind::made && d.id.maker == spawn->id.maker) ++live;
+                }
+                constexpr std::size_t kSlack = 8;  // a remove that comes after the next spawn
+                const bool refuse = kind != guard::Kind::enemy ||
+                                    live >= guard::LimitsFor(kind, rogue_run_on_).live + kSlack;
+                if (refuse) {
+                    std::uint64_t& noted = spawn_guard_noted_[spawn->id.maker];
+                    if (noted == 0 || now_us - noted >= 60'000'000) {
+                        noted = now_us == 0 ? 1 : now_us;
+                        notes_.emplace_back("spawn guard: player " + std::to_string(spawn->id.maker) + "'s " +
+                                            spawn->actor.substr(0, 64) + " refused: " +
+                                            (kind != guard::Kind::enemy ? "actor not allowed"
+                                                                        : "too many alive (" + std::to_string(live) + ")"));
+                    }
+                    continue;
+                }
             }
             if (made && IsRolled(spawn->actor) && CoopRogueArena::RollIsRogue(rogue_run_on_, rogue_arena_, spawn->actor)) {
                 rogue_ids_.insert(spawn->id);  // field arena F1: another roller's roll is a run enemy too (rule 4)

@@ -2637,7 +2637,7 @@ TEST_CASE("a made object belongs to its maker, it goes on every screen when the 
   h.clear();
 
   const ObjectId bomb{ObjectKind::made, 1, 1};
-  ObjectSpawn spawn{0, bomb, "Bomb", object_spawn::projectile, state_at(3, 1)};
+  ObjectSpawn spawn{0, bomb, "Item_Bomb", object_spawn::projectile, state_at(3, 1)};
   h.receive(1, spawn, kChannelOwnership);
   REQUIRE(h.sent.size() == 1);
   CHECK(h.sent[0].to == 2);
@@ -2647,8 +2647,8 @@ TEST_CASE("a made object belongs to its maker, it goes on every screen when the 
 
   // Not twice, and not with another maker's number.
   h.clear();
-  h.receive(1, ObjectSpawn{0, bomb, "Bomb", 0, state_at(3, 1)}, kChannelOwnership);
-  h.receive(2, ObjectSpawn{0, ObjectId{ObjectKind::made, 1, 2}, "Bomb", 0, state_at(3, 1)},
+  h.receive(1, ObjectSpawn{0, bomb, "Item_Bomb", 0, state_at(3, 1)}, kChannelOwnership);
+  h.receive(2, ObjectSpawn{0, ObjectId{ObjectKind::made, 1, 2}, "Item_Bomb", 0, state_at(3, 1)},
             kChannelOwnership);
   CHECK(h.sent.empty());
   CHECK(h.session.stats().object_refused == 2);
@@ -2698,7 +2698,7 @@ TEST_CASE("the maker's remove of a made object is relayed and forgets it") {
   h.receive(1, present_in("Graveyard", {}), kChannelOwnership);
   h.receive(2, present_in("Graveyard", {}), kChannelOwnership);
   const ObjectId arrow{ObjectKind::made, 1, 5};
-  h.receive(1, ObjectSpawn{0, arrow, "Arrow", object_spawn::projectile, state_at(0, 1)},
+  h.receive(1, ObjectSpawn{0, arrow, "NormalArrow", object_spawn::projectile, state_at(0, 1)},
             kChannelOwnership);
   h.clear();
   h.receive(1, ObjectRemove{0, arrow, 0, RemoveReason::hit, {}}, kChannelOwnership);
@@ -13161,4 +13161,123 @@ TEST_CASE("an event ring goes to the sender's scene less the server's own drops 
   CHECK(got.front().lanes[1] == RingCount{1, 2});  // 3 sent, 1 never meant to arrive
   CHECK(messages_to<EventRing>(h, 3).empty());
   CHECK(messages_to<EventRing>(h, 1).empty());
+}
+
+// ---- fix-spawn-grief-0144: a player's made OBJECT_SPAWN is checked (coop/protocol/spawn_guard.hpp) ----
+
+namespace {
+struct GuardHarness : Harness {
+  std::vector<std::string> lines;
+  GuardHarness() : Harness(guard_config(lines)) {
+    join(1, "Link");
+    join(2, "Zelda");
+    join(3, "Grief");
+    receive(1, present_in("Graveyard", {}), kChannelOwnership);
+    receive(2, present_in("Graveyard", {}), kChannelOwnership);
+    receive(3, present_in("Graveyard", {}), kChannelOwnership);
+    clear();
+  }
+  static SessionConfig guard_config(std::vector<std::string>& lines) {
+    SessionConfig config;
+    config.log = [&lines](const std::string& line) { lines.push_back(line); };
+    return config;
+  }
+  std::size_t said(const std::string& part) const {
+    return static_cast<std::size_t>(std::count_if(lines.begin(), lines.end(), [&](const std::string& l) {
+      return l.starts_with("spawn guard: ") && l.find(part) != std::string::npos;
+    }));
+  }
+};
+}  // namespace
+
+TEST_CASE("fix-spawn-grief-0144: a boss, an NPC or any other actor made by a player is refused, never relayed") {
+  GuardHarness h;
+  std::uint64_t n = 0;
+  for (const char* actor : {"Enemy_DungeonBoss_Ganon", "Enemy_MiddleBoss_Poe_Meg", "Npc_Malon", "Obj_Chest",
+                            "Enemy_Stalchild_Dictionary", "Enemy_KotakeKoumeBattleManager"}) {
+    h.receive(3, ObjectSpawn{0, ObjectId{ObjectKind::made, 3, ++n}, actor, 0, state_at(1, 1)}, kChannelOwnership);
+  }
+  CHECK(h.sent.empty());
+  CHECK(h.session.object_count() == 0);
+  CHECK(h.session.stats().spawn_refused_actor == n);
+  // One line a minute per player, naming the player and the actor.
+  CHECK(h.said("refused player 3 (Grief) Enemy_DungeonBoss_Ganon in Graveyard: actor not allowed") == 1);
+  CHECK(h.said("") == 1);
+  h.now += 61'000'000;
+  h.receive(3, ObjectSpawn{0, ObjectId{ObjectKind::made, 3, ++n}, "Npc_Malon", 0, state_at(1, 1)}, kChannelOwnership);
+  CHECK(h.said("Npc_Malon in Graveyard: actor not allowed") == 1);
+  CHECK(h.said("6 refused since the last line") == 1);
+}
+
+TEST_CASE("fix-spawn-grief-0144: legit made spawns pass (a shot, a bomb, a rolled enemy, a minion, a slot child)") {
+  GuardHarness h;
+  const auto made = [](std::uint64_t v) { return ObjectId{ObjectKind::made, 1, v}; };
+  h.receive(1, ObjectSpawn{0, made(1), "Item_Bomb", object_spawn::projectile, state_at(1, 1)}, kChannelOwnership);
+  h.receive(1, ObjectSpawn{0, made(2), "NormalArrow", object_spawn::projectile, state_at(1, 1)}, kChannelOwnership);
+  h.receive(1, ObjectSpawn{0, made(3), "Octorok_Bullet", object_spawn::projectile, state_at(1, 1)},
+            kChannelOwnership);
+  h.receive(1, ObjectSpawn{0, made(4), "Enemy_Stalchild", 0, state_at(1, 1)}, kChannelOwnership);
+  h.receive(1, ObjectSpawn{0, made(5), "Enemy_DungeonBoss_Gohma_Egg", 0, state_at(1, 1)}, kChannelOwnership);
+  ObjectState slot = state_at(1, 1);
+  slot.slot = ObjectSlot{};
+  h.receive(1, ObjectSpawn{0, made(6), "Weapon_PoeCantera", 0, slot}, kChannelOwnership);
+  CHECK(h.session.object_count() == 6);
+  CHECK(messages_to<ObjectSpawn>(h, 2).size() == 6);
+  CHECK(h.session.stats().spawn_refused_actor + h.session.stats().spawn_refused_many +
+            h.session.stats().spawn_refused_fast ==
+        0);
+  // A slot child's name without its slot is no made spawn (a boss part, an object).
+  h.receive(1, ObjectSpawn{0, made(7), "Weapon_PoeCantera", 0, state_at(1, 1)}, kChannelOwnership);
+  h.receive(1, ObjectSpawn{0, made(8), "Enemy_DungeonBoss_Morpha_Tentacle", 0, state_at(1, 1)}, kChannelOwnership);
+  CHECK(h.session.stats().spawn_refused_actor == 2);
+}
+
+TEST_CASE("fix-spawn-grief-0144: a flood of made enemies is capped by rate and by live count") {
+  GuardHarness h;
+  std::uint64_t n = 0;
+  // A burst of 16 at once, then one each 500 ms.
+  for (int i = 0; i < 20; ++i) {
+    h.receive(3, ObjectSpawn{0, ObjectId{ObjectKind::made, 3, ++n}, "Enemy_IronKnuckle_White", 0, state_at(1, 1)},
+              kChannelOwnership);
+  }
+  CHECK(h.session.object_count() == 16);
+  CHECK(h.session.stats().spawn_refused_fast == 4);
+  CHECK(h.said("Enemy_IronKnuckle_White in Graveyard: too fast") == 1);
+  // Spread out over time: at most 24 alive.
+  for (int i = 0; i < 20; ++i) {
+    h.now += 1'000'000;
+    h.receive(3, ObjectSpawn{0, ObjectId{ObjectKind::made, 3, ++n}, "Enemy_IronKnuckle_White", 0, state_at(1, 1)},
+              kChannelOwnership);
+  }
+  CHECK(h.session.object_count() == 24);
+  CHECK(h.session.stats().spawn_refused_many == 12);
+  // One removed: one more may come.
+  h.receive(3, ObjectRemove{0, ObjectId{ObjectKind::made, 3, 1}, 0, RemoveReason::dead, {}}, kChannelOwnership);
+  h.now += 1'000'000;
+  h.receive(3, ObjectSpawn{0, ObjectId{ObjectKind::made, 3, ++n}, "Enemy_IronKnuckle_White", 0, state_at(1, 1)},
+            kChannelOwnership);
+  CHECK(h.session.stats().spawn_refused_many == 12);
+  // Another player's own budget is untouched.
+  h.receive(2, ObjectSpawn{0, ObjectId{ObjectKind::made, 2, 1}, "Enemy_Stalchild", 0, state_at(1, 1)},
+            kChannelOwnership);
+  CHECK(messages_to<ObjectSpawn>(h, 1).back().id == ObjectId{ObjectKind::made, 2, 1});
+}
+
+TEST_CASE("fix-spawn-grief-0144: the host's Trial run raises the enemy caps, a guest's own trial_run does not") {
+  GuardHarness h;
+  h.receive(3, ModData{0, "coop", "trial_run", {1, 2, 3}}, kChannelSession);  // a guest's: not the host's
+  std::uint64_t n = 0;
+  for (int i = 0; i < 20; ++i) {
+    h.receive(3, ObjectSpawn{0, ObjectId{ObjectKind::made, 3, ++n}, "Enemy_Moblin", 0, state_at(1, 1)},
+              kChannelOwnership);
+  }
+  CHECK(h.session.stats().spawn_refused_fast == 4);
+  h.receive(1, ModData{0, "coop", "trial_run", {1, 2, 3}}, kChannelSession);  // the host's run is on
+  h.now += 10'000'000;
+  for (int i = 0; i < 32; ++i) {
+    h.receive(3, ObjectSpawn{0, ObjectId{ObjectKind::made, 3, ++n}, "Enemy_Moblin", 0, state_at(1, 1)},
+              kChannelOwnership);
+  }
+  CHECK(h.session.stats().spawn_refused_fast == 4);
+  CHECK(h.session.object_count() == 48);
 }

@@ -94,7 +94,7 @@ std::string version_note(std::uint16_t theirs, const std::string& host_release =
 std::uint64_t Stats::dropped() const {
   std::uint64_t total = before_welcome + repeated_hello + after_refused + rate_limited +
                         join_dropped + flag_refused + object_refused + damage_dropped +
-                        group_refused;
+                        group_refused + spawn_refused_actor + spawn_refused_many + spawn_refused_fast;
   for (std::uint64_t n : by_error) total += n;
   return total;
 }
@@ -2657,6 +2657,9 @@ void Session::on_object_message(ConnectionId id, Connection& c, std::uint8_t cha
       ++stats_.object_refused;
       return;
     }
+    // fix-spawn-grief-0144: only what a player's game makes for the others, at its rate and count.
+    const auto kind = protocol::spawn_guard::KindOf(spawn->actor, spawn->state.slot.has_value());
+    if (!spawn_allowed(c, *spawn, kind, now_us)) return;
     if (objects_.size() >= config_.max_objects) {
       ++stats_.object_table_full;
       return;
@@ -2667,6 +2670,7 @@ void Session::on_object_message(ConnectionId id, Connection& c, std::uint8_t cha
     o.first_at = stamp(now_us);
     o.owner = id;
     o.made = true;
+    o.spawn_kind = kind;
     o.projectile = (spawn->flags & object_spawn::projectile) != 0;
     o.actor = spawn->actor;
     o.spawn_flags = spawn->flags;
@@ -6075,6 +6079,50 @@ void Session::send_streamed(ConnectionId from, const Connection& sender, std::ui
     stats_.stream_bytes += bytes.size();
     actions_.push_back(SendAction{id, channel, bytes});
   }
+}
+
+bool Session::trial_run_on() const {
+  const auto on = [](const Connection& c) {
+    const auto* run = mod_data_value(c.mod_data, "coop", "trial_run");
+    return run != nullptr && !run->empty();
+  };
+  if (host_) {
+    const auto host = connections_.find(*host_);
+    return host != connections_.end() && on(host->second);
+  }
+  // No host (a dedicated server before anyone hosts): any player's run.
+  return std::any_of(connections_.begin(), connections_.end(), [&](const auto& e) { return on(e.second); });
+}
+
+bool Session::spawn_allowed(Connection& c, const ObjectSpawn& spawn, protocol::spawn_guard::Kind kind,
+                            std::uint64_t now_us) {
+  namespace guard = protocol::spawn_guard;
+  std::size_t live = 0;
+  if (kind != guard::Kind::refused) {
+    for (const auto& [oid, o] : objects_) {
+      if (o.made && !o.removed && oid.kind == ObjectKind::made && oid.maker == c.number && o.spawn_kind == kind) {
+        ++live;
+      }
+    }
+  }
+  const bool trial = kind == guard::Kind::enemy && trial_run_on();
+  const guard::Verdict v = c.spawn_budget.Take(kind, trial, live, now_us);
+  if (v == guard::Verdict::ok) return true;
+  if (v == guard::Verdict::actor) ++stats_.spawn_refused_actor;
+  if (v == guard::Verdict::many) ++stats_.spawn_refused_many;
+  if (v == guard::Verdict::fast) ++stats_.spawn_refused_fast;
+  ++c.spawn_refused_unlogged;
+  constexpr std::uint64_t kLogEveryUs = 60'000'000;
+  if (c.spawn_refused_logged_us == 0 || now_us - c.spawn_refused_logged_us >= kLogEveryUs) {
+    log("spawn guard: refused player " + std::to_string(c.number) + " (" + c.nickname + ") " +
+        (spawn.actor.size() <= 64 ? spawn.actor : spawn.actor.substr(0, 64) + "...") + " in " +
+        (c.scene.empty() ? std::string("?") : c.scene) + ": " + std::string(guard::Text(v)) + " (live " +
+        std::to_string(live) + (trial ? ", trial run on" : "") + "), " + std::to_string(c.spawn_refused_unlogged) +
+        " refused since the last line");
+    c.spawn_refused_logged_us = now_us == 0 ? 1 : now_us;
+    c.spawn_refused_unlogged = 0;
+  }
+  return false;
 }
 
 void Session::log(const std::string& line) const {
