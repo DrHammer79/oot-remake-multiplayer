@@ -1068,6 +1068,7 @@ TEST_CASE("design-boss-event-flag-0142 P3: the boss-asked settings come from the
     CHECK(OfEvent("InsideGanonCastle_Dungeon_BossBind0") == std::optional(std::pair<std::uint8_t, Kind>{12, Kind::intro}));
     // Mini-bosses have no row.
     CHECK_FALSE(OfEvent("SageOfSpirit_MiddleBossEnd"));
+}
 
 TEST_CASE("fix-ganon-p2-black-0144: a mid-fight stage change is never skipped (Ganon's Master Sword moment)") {
     constexpr std::uint8_t kSword = 11;
