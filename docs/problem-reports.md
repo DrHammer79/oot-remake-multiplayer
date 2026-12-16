@@ -81,6 +81,8 @@ Filter-17 (0142) quiets `server refused: the host took you out of the game` (the
 
 Filter-20 (0143) quiets a replayed ocarina sound not sent (`a replay (its cell is in a puppet block)`; `not sent (limiter)` stays), `the mover put it down whole: ours not sent`, `pvp: our Link's life N -> M (the game's hit was not taken)` and the autosave gate taking the ask after any number of refusals. It makes these context: `memory: low`, the network thread running late, `no packets from the server`, `connection lost; reconnecting` and `host: player N left: ... (timed out`.
 
+Filter-30 (0144) makes these context: the look wardrobes' `step failed (bad allocation)` and the look worker's `pass failed (bad allocation)` (the PC ran out of memory; the next step or pass paints again). Any other reason in those lines stays a problem.
+
 Filter-22 (0143) makes these context (the text of a report sent for other lines keeps them; alone they make none): a join turned away for a wrong join password (the client's `server refused`, `join was turned away` and Multiplayer page lines, also the same-network password ask), the host's `refused a connection, reason 6` and `too many wrong join passwords from one address` (the relay variant stays a problem), and the router not removing a UPnP forward at exit (`remove it in the router's page`).
 
 Filter-24 (0143) makes two more UPnP router answers context: `could not forward UDP port <n>: the router already forwards it to another device` (the Host page already says so) and `could not renew the forward; trying again in 60 seconds` (one missed renew, asked again).

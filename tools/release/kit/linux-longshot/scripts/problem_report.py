@@ -72,6 +72,7 @@ PROBLEM_ROUTINE = re.compile(
 # kept in the text of a report sent for other lines (it explains stale-pack lines). PAIR lines: a problem only when the
 # same report also has PAIR_NEEDS (the create's abandon line); alone they are routine.
 PROBLEM_CONTEXT = re.compile(
+    r"coop: look: the \S+ wardrobe's step failed \(bad allocation\): tried again at the next step|coop: look: the look worker's pass failed \(bad allocation\): tried again at the next one|"
     r"warning: coop: the game was not started with Start Squadala|warning: coop: memory: low: |warning: coop: this game's network thread ran \d+ ms late|"
     r"warning: coop: no packets from the server for \d+ ms|warning: coop: connection lost; reconnecting|coop: host: player \d+ left: .*\(timed out|"
     r"(?:server refused: |Multiplayer page says: Turned away: |the join was turned away \()(?:wrong join password|this host asks for its join password on its own network too)|"
