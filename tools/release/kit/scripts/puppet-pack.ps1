@@ -17,7 +17,7 @@ param([string]$Romfs = '', [switch]$Squadala)
 # WHOLE new pack replaces the one in place (a rename in the same folder), so a window closed during the ~20 min first
 # voice make leaves the pack from before in play (design-fix-526 fault 3); the voices made so far stay in the voice
 # cache's partial folder (voice_cache.Partial, row 526 phase 2) and the next start carries on from them.
-# State, <Squadala home>\pack\: voice-cache\, parts\ (the pack's parts kept for the next make, parts.py), variants\ (packs kept for other Character Select sets, Save-KitPuppetPack),
+# State, <Squadala home>\pack\: voice-cache\, parts\ (the pack's parts kept for the next make, parts.py), variants\ (whole packs kept per Character Select set until 0.14.3: removed by Start-SquadalaPackMake),
 # make.txt (a make running: its Python's process id, its folder), make.out / make.err (the pack tool's lines).
 function Get-SquadalaPackPaths([string]$SqHome, [string]$ProfileDir) {
     $st = Join-Path $SqHome 'pack'
@@ -163,7 +163,7 @@ function Write-SquadalaTimeLine([string]$What, [DateTime]$Since) {
 }
 function Install-SquadalaPackNew([string]$Kit, $Paths) {
     $t0 = [DateTime]::UtcNow
-    $ok = Switch-KitPuppetPack $Kit $Paths.Mod $Paths.New $Paths.Variants
+    $ok = Switch-KitPuppetPack $Kit $Paths.Mod $Paths.New -NoKeep
     Write-SquadalaTimeLine 'pack switch-in' $t0
     return $ok
 }
@@ -319,20 +319,11 @@ function Start-SquadalaPackMake([string]$Kit, [string]$SqHome, [string]$ProfileD
         Write-Host '  puppet pack: up to date (made again only when the pack tool, the Character Select characters or a pack file change)'
         return $null
     }
-    if (-not $Force) {
-        # (the pack in place changes only with no Squadala game running: one running reads it and holds its files. The
-        # pack kept for these characters then waits for the next start, no make for it; with none kept the make below
-        # runs into _coop-puppet.new and Complete-SquadalaPackMake leaves it waiting)
-        if (Test-SquadalaGameRunning $p) {
-            if (Get-KitPuppetPackKept $Kit $p.Mod $toolDir $p.Variants) {
-                Write-Host '  Puppet pack: the one made before for these characters goes back in at the next start with no Squadala game running (one runs now and uses the pack in place).'
-                $script:SquadalaPackWhy = 'a Squadala game was running: the kept pack goes back in at the next start'
-                return $null
-            }
-        } else {
-            $back = Restore-KitPuppetPack $Kit $p.Mod $toolDir $p.Variants
-            if ($back) { Write-Host $back; return $null }
-        }
+    # design-pack-parts-0144 phase 5: whole packs are no longer kept per Character Select set (pack-variants): the parts
+    # store keeps the newest 2 keys of each part, so switching back is an assemble. The old kept packs go (up to 3 GB).
+    if (Test-Path -LiteralPath $p.Variants) {
+        Remove-Item -LiteralPath $p.Variants -Recurse -Force -ErrorAction SilentlyContinue
+        if (-not (Test-Path -LiteralPath $p.Variants)) { Write-Host '  Puppet pack: the whole packs kept from before (pack\variants) are removed; its parts are kept instead.' }
     }
     if (-not $Game -or -not (Test-Path -LiteralPath $Game)) {
         Write-Host '  No puppet pack this time (no game file to make it from): the other players show as names only.' -ForegroundColor Yellow

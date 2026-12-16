@@ -1188,22 +1188,23 @@ $m = Start-SquadalaPackMake $Kit $Sq $Prof $Game -Force
         Check ($line -match 'could not be put in place yet' -and (Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -eq '{"made": 2}' -and (Read-Text (Join-Path $pp.New 'coop_puppet.json')) -eq '{"made": 4}' -and (Read-Text $pp.Note) -match '^ready' -and -not (Test-Path -LiteralPath (Join-Path $prof 'mods\_coop-puppet.old'))) "i6 round 2: a held file -> the pack in place whole, the ready one kept [$line]"
         $line = Stop-SquadalaPackLeftover $pp $pkit
         Check ($line -match 'in place now' -and -not (Test-Path -LiteralPath (Join-Path $prof 'mods\_coop-puppet.old')) -and (Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -eq '{"made": 4}' -and -not (Test-Path -LiteralPath $pp.New) -and -not (Test-Path -LiteralPath $pp.Note)) "i6 game running: the next start puts the waiting pack in [$line]"
-        # (c) A game running and a pack kept for these characters: no restore (it moves the pack in place), no make for it.
-        $realKept = ${function:Get-KitPuppetPackKept}; $realRestore = ${function:Restore-KitPuppetPack}
-        $script:i6restored = $false
-        function Get-KitPuppetPackKept { return 'kept-for-these' }
-        function Restore-KitPuppetPack { $script:i6restored = $true; return 'x' }
-        function Test-SquadalaGameRunning { return $true }
+        # (c) design-pack-parts-0144 phase 5: no whole pack is kept or put back any more (pack-variants removed); the old
+        # kept packs are removed at the next start, and a pack switched in leaves nothing in variants.
+        New-Item -ItemType Directory -Force -Path (Join-Path $pp.Variants 'abc\coop-puppet') | Out-Null
+        Write-File (Join-Path $pp.Variants 'abc\key.txt') 'tool=x'
         Write-File (Join-Path $pp.Mod 'coop_puppet.json') '{"old": 2}'   # (stale: Test-KitPuppetPackStale)
-        try { $out = @(& { $script:i6m4 = Start-SquadalaPackMake $pkit $sqh $prof $game } 6>&1 | ForEach-Object { "$_" }) }
-        finally { ${function:Test-SquadalaGameRunning} = $realGame; ${function:Get-KitPuppetPackKept} = $realKept; ${function:Restore-KitPuppetPack} = $realRestore }
-        Check ($null -eq $script:i6m4 -and -not $script:i6restored -and ($out -match 'goes back in at the next start') -and (Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -eq '{"old": 2}' -and -not (Test-Path -LiteralPath $pp.New) -and -not (Test-Path -LiteralPath $pp.Note)) "i6 round 2: a game running -> no restore of the kept pack, no make [$($out -join ' / ')]"
+        $realGame = ${function:Test-SquadalaGameRunning}
+        function Test-SquadalaGameRunning { return $true }
+        try { $out = @(& { $script:i6m4 = Start-SquadalaPackMake $pkit $sqh $prof '' } 6>&1 | ForEach-Object { "$_" }) }
+        finally { ${function:Test-SquadalaGameRunning} = $realGame }
+        Check (-not (Test-Path -LiteralPath $pp.Variants) -and ($out -match 'kept from before \(pack\\variants\) are removed') -and (Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -eq '{"old": 2}') "p5 variants: the kept whole packs removed, the pack in place untouched [$($out -join ' / ')]"
         # (d) A make that ends with no game but a held file in the pack in place: the new pack is kept "ready", not lost.
         $hold = [System.IO.File]::Open((Join-Path $pp.Mod 'coop_puppet.json'), 'Open', 'Read', 'Read')
         try { $out = @(& { $mm = Start-SquadalaPackMake $pkit $sqh $prof $game -Force; $script:i6ok = Wait-SquadalaPackMake $mm } 6>&1 | ForEach-Object { "$_" }) } finally { $hold.Dispose() }
         Check (-not $script:i6ok -and ($out -match 'could not be put in place yet.*pack from before') -and (Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -eq '{"old": 2}' -and (Test-Path -LiteralPath (Join-Path $pp.New 'coop_puppet.json')) -and (Read-Text $pp.Note) -match '^ready') "i6 round 2: made, held file -> kept ready for the next start [$($out -join ' / ')]"
         $line = Stop-SquadalaPackLeftover $pp $pkit
         Check ($line -match 'in place now' -and (Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -match '^\{"made"' -and -not (Test-Path -LiteralPath $pp.New)) "i6 round 2: the next start puts it in [$line]"
+        Check (-not (Test-Path -LiteralPath $pp.Variants)) 'p5 variants: a pack switched in keeps no whole pack aside'
         # design-pack-parts-0144 phase 4: REFRESH. The tool's plan says the pack in place can be played: the make runs in a
         # process of its own (it holds make.txt), the start goes on with the pack in place, a start while it runs makes none
         # over it, and the next start after it puts the new one in. WAIT (another format): made beside the build as before.

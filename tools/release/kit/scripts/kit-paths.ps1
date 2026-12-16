@@ -4172,7 +4172,8 @@ function Exit-KitModsMergeLock($Lock) {
 # from and the pack before back in (no pack lost; $script:KitPackSwitchRejected).
 $script:KitPackSwitchMerging = $false
 $script:KitPackSwitchRejected = $false
-function Switch-KitPuppetPack([string]$Kit, [string]$Mod, [string]$From, [string]$KeepRoot = '', [scriptblock]$Accept = $null) {
+# -NoKeep (Longshot 4, design-pack-parts-0144 phase 5): the one aside is removed, never kept (its parts are in the store).
+function Switch-KitPuppetPack([string]$Kit, [string]$Mod, [string]$From, [string]$KeepRoot = '', [scriptblock]$Accept = $null, [switch]$NoKeep) {
     $script:KitPackSwitchMerging = $false
     $script:KitPackSwitchRejected = $false
     $lock = Enter-KitModsMergeLock (Get-KitModsRootOf $Mod)
@@ -4196,7 +4197,7 @@ function Switch-KitPuppetPack([string]$Kit, [string]$Mod, [string]$From, [string
             return $false
         }
         if ($had) {
-            [void](Save-KitPuppetPack $Kit $aside 2 $KeepRoot -NoLock)
+            if (-not $NoKeep) { [void](Save-KitPuppetPack $Kit $aside 2 $KeepRoot -NoLock) }
             if (Test-Path -LiteralPath $aside) { Remove-Item -LiteralPath $aside -Recurse -Force -ErrorAction SilentlyContinue }
         }
         return $true
