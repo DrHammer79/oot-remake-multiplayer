@@ -1,0 +1,231 @@
+// Trial of Courage P2 (lichii/hook/coop_rogue_combos.h; design-rogue-arsenal appendix A3 / A4): the combo rows, their
+// parts and rules, the Runner's ward gates and the Link side's combo rows.
+#include <doctest/doctest.h>
+
+#include <cmath>
+#include <set>
+#include <string>
+#include <utility>
+
+#include "coop_rogue_arsenal.h"
+#include "coop_rogue_combos.h"
+#include "coop_rogue_effects.h"
+#include "coop_rogue_effects_link.h"
+
+namespace ra = CoopRogueArsenal;
+namespace rc = CoopRogueCombos;
+namespace re = CoopRogueEffects;
+namespace rl = CoopRogueEffectsLink;
+
+TEST_CASE("rogue combos: appendix A4 rows, partners at level 5, no pair twice, live only without an open N-line") {
+    std::set<std::pair<std::string_view, std::string_view>> pairs;
+    int combos = 0;
+    for (const auto& r : ra::kRows) {
+        if (r.kind != ra::Kind::combo) {
+            continue;
+        }
+        CAPTURE(r.id);
+        ++combos;
+        const ra::Row* a = ra::Find(r.partner_a);
+        const ra::Row* b = ra::Find(r.partner_b);
+        REQUIRE(a != nullptr);
+        REQUIRE(b != nullptr);
+        CHECK(a->max_level == 5);
+        CHECK(b->max_level == 5);
+        CHECK(r.max_level == 1);
+        const auto key = r.partner_a < r.partner_b ? std::pair{r.partner_a, r.partner_b} : std::pair{r.partner_b, r.partner_a};
+        CHECK(pairs.insert(key).second);
+        // a combo whose partner is still a trial row (N1 / N2) is a trial row itself
+        CHECK(r.trial == (a->trial || b->trial));
+        CHECK(r.live == !r.trial);
+        if (r.block == ra::Block::make) {
+            CHECK(rc::Count(r) == r.count[0]);
+        }
+    }
+    CHECK(combos == 9);  // appendix A4's ten, shatter waiting (its partner is no row of the table)
+    CHECK(ra::Find("shatter") == nullptr);
+    for (const char* id : {"fairy_fountain", "embrace", "iron_hide"}) {
+        CHECK(ra::Find(id)->live);
+    }
+    for (const char* id : {"magnet", "swiftness"}) {
+        CHECK(ra::Find(id)->trial);  // N5 guesses: never offered
+    }
+}
+
+TEST_CASE("rogue combos: Ready at both partners' max level only") {
+    const ra::Row& roar = *ra::Find("mountain_roar");
+    CHECK(rc::Ready(roar, 5, 5));
+    CHECK_FALSE(rc::Ready(roar, 5, 4));
+    CHECK_FALSE(rc::Ready(roar, 1, 5));
+    CHECK_FALSE(rc::Ready(*ra::Find("bomb_bloom"), 5, 5));
+}
+
+TEST_CASE("rogue combos: mountain_roar is a tremor then six blasts round the ring, cut to the room under the cap") {
+    const ra::Row& roar = *ra::Find("mountain_roar");
+    const re::Vec3 link{10.0f, 0.0f, 20.0f};
+    const auto all = rc::Orders(roar, link, 0.0f, {}, 99);
+    REQUIRE(all.size() == 7);
+    CHECK(all[0].thing == "PlayerShockWave");
+    CHECK_FALSE(all[0].set_off);
+    CHECK(all[0].order.delay_ms == 0);
+    for (std::size_t k = 1; k < all.size(); ++k) {
+        CAPTURE(k);
+        CHECK(all[k].thing == "Item_Bomb");
+        CHECK(all[k].set_off);
+        CHECK(all[k].order.delay_ms == 150 * k);
+        CHECK(std::hypot(all[k].order.at[0] - link[0], all[k].order.at[2] - link[2]) == doctest::Approx(2.0f).epsilon(0.05));
+    }
+    const auto cut = rc::Orders(roar, link, 0.0f, {}, 3);
+    REQUIRE(cut.size() == 3);
+    CHECK(cut[0].thing == "PlayerShockWave");
+    CHECK(cut[2].thing == "Item_Bomb");
+}
+
+TEST_CASE("rogue combos: sunburst's dome follows its flash, forest_ambush's blasts land on the nuts' spots") {
+    const re::Vec3 link{0.0f, 5.0f, 0.0f};
+    const auto sun = rc::Orders(*ra::Find("sunburst"), link, 0.0f, {}, 99);
+    REQUIRE(sun.size() == 2);
+    CHECK(sun[0].thing == "Item_DekuNut");
+    CHECK(sun[0].order.at[1] == doctest::Approx(6.0f));  // made 1 m up, lands on Link's spot
+    CHECK(sun[1].thing == "ExpandFireField");
+    CHECK(sun[1].order.delay_ms == 500);
+    const auto ambush = rc::Orders(*ra::Find("forest_ambush"), link, 0.0f, {}, 99);
+    REQUIRE(ambush.size() == 10);
+    for (std::size_t k = 0; k < 5; ++k) {
+        CAPTURE(k);
+        CHECK(ambush[k].thing == "Item_DekuNut");
+        CHECK(ambush[k + 5].thing == "Item_Bomb");
+        CHECK(ambush[k + 5].set_off);
+        CHECK(ambush[k + 5].order.delay_ms == 700);
+        CHECK(ambush[k + 5].order.at[0] == doctest::Approx(ambush[k].order.at[0]));
+        CHECK(ambush[k + 5].order.at[2] == doctest::Approx(ambush[k].order.at[2]));
+    }
+    // a combo with no parts is its own one part (the fire's count, as the Runner gives it)
+    const auto chus = rc::Orders(*ra::Find("chu_stampede"), link, 0.0f, {re::Vec3{0.0f, 5.0f, 6.0f}}, 5);
+    REQUIRE(chus.size() == 5);
+    for (const auto& o : chus) {
+        CHECK(o.thing == "Item_Bombchu");
+        CHECK_FALSE(o.set_off);
+    }
+}
+
+TEST_CASE("rogue combos: embrace, iron_hide, magnet and swiftness rules") {
+    CHECK_FALSE(rc::Embrace(20, 5).saved);
+    CHECK(rc::Embrace(20, 5).took == 5);
+    CHECK(rc::Embrace(20, 20).saved);
+    CHECK(rc::Embrace(20, 20).took == 8);   // left at 3 hearts
+    CHECK(rc::Embrace(8, 30).took == 0);    // at or below 3 hearts: the blow is dropped (the fill follows)
+    CHECK_FALSE(rc::Embrace(0, 4).saved);   // (already down)
+    CHECK_FALSE(rc::IronDrops(9, 10));
+    CHECK(rc::IronDrops(10, 10));
+    CHECK(rc::IronDrops(20, 10));
+    CHECK_FALSE(rc::IronDrops(10, 0));
+    const re::Vec3 link{0.0f, 0.0f, 0.0f};
+    const auto pulled = rc::Pull(re::Vec3{3.0f, 0.0f, 0.0f}, link, 4.5f);
+    REQUIRE(pulled);
+    CHECK((*pulled)[0] == doctest::Approx(3.0f - rc::kMagnetStepM));
+    CHECK_FALSE(rc::Pull(re::Vec3{5.0f, 0.0f, 0.0f}, link, 4.5f));   // out of reach
+    CHECK_FALSE(rc::Pull(re::Vec3{0.2f, 0.0f, 0.0f}, link, 4.5f));   // at his feet: the game's pickup
+    const auto last = rc::Pull(re::Vec3{0.4f, 0.0f, 0.0f}, link, 4.5f);
+    REQUIRE(last);
+    CHECK((*last)[0] == doctest::Approx(rc::kMagnetNearM));          // never past his feet
+    const auto extra = rc::Stride(re::Vec3{0.0f, 0.0f, 0.0f}, re::Vec3{0.1f, 0.3f, 0.0f}, 125);
+    CHECK(extra[0] == doctest::Approx(0.025f));
+    CHECK(extra[1] == 0.0f);
+    CHECK(rc::Stride(link, link, 125)[0] == 0.0f);                              // standing
+    CHECK(rc::Stride(link, re::Vec3{2.0f, 0.0f, 0.0f}, 125)[0] == 0.0f);        // a warp or a load
+    CHECK(rc::Stride(link, re::Vec3{0.1f, 0.0f, 0.0f}, 100)[0] == 0.0f);
+}
+
+TEST_CASE("rogue combos: the Runner's ward gates (goddess_wrath while up, ward_breaker on a poke)") {
+    re::Runner r;
+    REQUIRE(r.Arm("goddess_wrath", 1) == re::Runner::Armed::ok);
+    CHECK_FALSE(r.Step(0, {}, 0, 12));
+    r.SetWard(true);
+    auto f = r.Step(0, {}, 0, 12);
+    REQUIRE(f);
+    CHECK(f->row->id == "goddess_wrath");
+    CHECK_FALSE(r.Step(1499, {}, 0, 12));
+    CHECK(r.Step(1500, {}, 0, 12));
+    r.Disarm();
+    REQUIRE(r.Arm("ward_breaker", 1) == re::Runner::Armed::ok);
+    CHECK_FALSE(r.Step(0, {}, 0, 12));   // no hit taken yet
+    r.Poke();
+    f = r.Step(0, {}, 0, 12);
+    REQUIRE(f);
+    CHECK(f->row->id == "ward_breaker");
+    CHECK_FALSE(r.Step(10, {}, 0, 12));  // one poke, one tremor
+    r.Poke();
+    CHECK_FALSE(r.Step(399, {}, 0, 12)); // the least gap; the poke is kept
+    CHECK(r.Step(400, {}, 0, 12));
+}
+
+TEST_CASE("rogue combos: the Link side's combo rows") {
+    rl::Vitals v;
+    v.life = 20;
+    v.max = 40;
+    SUBCASE("fairy_fountain: a quarter every 4 s, a 0.5 s ward with each heal") {
+        rl::Loadout l;
+        REQUIRE(l.Arm("fairy_fountain", 1) == rl::Loadout::Armed::ok);
+        auto o = l.Step(0, {}, v);
+        REQUIRE(o.life);
+        CHECK(*o.life == 21);
+        REQUIRE(o.ward_up_ms);
+        CHECK(*o.ward_up_ms == 500);
+        v.life = 21;
+        CHECK_FALSE(l.Step(3999, {}, v).life);
+        CHECK(l.Step(4000, {}, v).life);
+    }
+    SUBCASE("embrace: ready once a wave, a turned blow brings a 3 s ward, the full-heal look and 3 hearts") {
+        rl::Loadout l;
+        REQUIRE(l.Arm("embrace", 1) == rl::Loadout::Armed::ok);
+        CHECK(l.TakeEmbraceReady());
+        CHECK_FALSE(l.TakeEmbraceReady());
+        CHECK(l.mods().embrace);
+        CHECK(l.mods().vessel_quarters == 24);  // the Heart Vessel's hearts stay
+        (void)l.Step(0, {}, v);                 // (the vessel's hearts put in force)
+        l.Embraced();
+        v.life = 0;
+        const auto o = l.Step(10, {}, v);
+        REQUIRE(o.ward_up_ms);
+        CHECK(*o.ward_up_ms == 3000);
+        REQUIRE(o.life);
+        CHECK(*o.life == rc::kEmbraceQuarters);
+        CHECK(std::find(o.keys.begin(), o.keys.end(), rl::kHealFullKey) != o.keys.end());
+        CHECK_FALSE(l.TakeEmbraceReady());
+        l.Wave();
+        (void)l.Step(20, {}, v);
+        CHECK(l.TakeEmbraceReady());
+    }
+    SUBCASE("iron_hide: Might and Fortitude in one, every 10th hit") {
+        rl::Loadout l;
+        REQUIRE(l.Arm("iron_hide", 1) == rl::Loadout::Armed::ok);
+        const auto m = l.mods();
+        CHECK(m.might_pct == 230);
+        CHECK(m.fortitude_pct == 40);
+        CHECK(m.iron_every == 10);
+    }
+    SUBCASE("a make combo's own ward is the Link side's, with its looks, plain make rows are not") {
+        rl::Loadout l;
+        CHECK(l.Arm("mountain_roar", 1) == rl::Loadout::Armed::make);
+        REQUIRE(l.Arm("goddess_wrath", 1) == rl::Loadout::Armed::ok);
+        const auto o = l.Step(0, {}, v);
+        REQUIRE(o.ward_up_ms);
+        CHECK(*o.ward_up_ms == 3000);
+        CHECK(std::find(o.keys.begin(), o.keys.end(), "NayruTrigger") != o.keys.end());
+        CHECK(std::find(o.keys.begin(), o.keys.end(), "FaroreTrigger") != o.keys.end());
+        CHECK_FALSE(l.Step(11999, {}, v).ward_up_ms);
+        CHECK(l.Step(12000, {}, v).ward_up_ms);
+    }
+    SUBCASE("magnet and swiftness (trial guesses) arm by the dev command, Disarm(id) takes one row") {
+        rl::Loadout l;
+        REQUIRE(l.Arm("magnet", 2) == rl::Loadout::Armed::ok);
+        REQUIRE(l.Arm("swiftness", 5) == rl::Loadout::Armed::ok);
+        CHECK(l.mods().magnet_dm == 45);
+        CHECK(l.mods().stride_pct == 125);
+        l.Disarm("magnet");
+        CHECK(l.Level("magnet") == 0);
+        CHECK(l.Level("swiftness") == 5);
+        CHECK(l.mods().magnet_dm == 0);
+    }
+}

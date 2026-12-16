@@ -939,7 +939,8 @@ TEST_CASE("enemy forms kinds: one row per kind, row 0 is P1's Stalchild, kForms 
     CHECK_FALSE(s.places);
     CHECK(Driver().kind().actor == "CoopForm_Stalchild");
     // Verbs (the game's enum, coop_enemy_forms_kinds.h top): each is one the enemy's own AI asks.
-    CHECK(KindOf("CoopForm_Moblin_Club") == nullptr);  // none of its AI asks Walk or Run
+    // The Moblin with club: none of its AI asks Walk or Run; a turret since design-form-kinds-families-0143 phase 4.
+    CHECK(Row("CoopForm_Moblin_Club").walk == 22);
     CHECK(s.run == 0);  // design-form-move P1 (3) R1: no Run clip in its AS (enemy_forms.py P1_KEPT now empty)
     CHECK(Row("CoopForm_Moblin").attack.verb == 116);  // RushAttack (its only attack, T1)
     CHECK(Row("CoopForm_Moblin").special.verb == 118);  // DodgeAttack (ZR on both kinds that have it, T1)
@@ -1139,7 +1140,7 @@ TEST_CASE("enemy forms kinds P6: each new kind maps only moves its own AI asks (
 }
 
 TEST_CASE("enemy forms kinds P7: Big Octo maps only moves its own AI asks (coop_enemy_forms_kinds.h top)") {
-    CHECK(kKinds.size() == 32);  // (design-form-kinds-families-0143 phases 1, 2 and 3 add 4 + 5 + 3 rows after them)
+    CHECK(kKinds.size() == 45);  // (design-form-kinds-families-0143 phases 1-7 add 4 + 5 + 3 + 4 + 2 + 2 + 5 rows after them)
     const Kind& octo = Row("CoopForm_MiddleBoss_BigOcto");
     CHECK(octo.walk == verb::kWalk);
     CHECK(octo.run == 0);  // no Run asked: the stick walks
@@ -1154,9 +1155,8 @@ TEST_CASE("enemy forms kinds P7: Big Octo maps only moves its own AI asks (coop_
     // Left out: their AI starts an event or writes GameData (enemy_forms.py FORM_REFUSED_NODES), or the reasons at
     // the top of coop_enemy_forms_kinds.h.
     for (const char* out : {"CoopForm_MiddleBoss_IronKnuckle_Nabooru", "CoopForm_MiddleBoss_GerudoThief",
-                            "CoopForm_Leever_Big", "CoopForm_MiddleBoss_DarkLink", "CoopForm_MiddleBoss_FlareDancer",
-                            "CoopForm_MiddleBoss_Poe_Meg", "CoopForm_Stinger"}) {  // (Poe: phase 2's row)
-        // (Keese: a row since design-form-kinds-families-0143 phase 1)
+                            "CoopForm_Leever_Big", "CoopForm_MiddleBoss_FlareDancer"}) {  // (Poe: phase 2's row)
+        // (Keese: a row since design-form-kinds-families-0143 phase 1; Stinger phase 5; Dark Link and Meg phase 7)
         CAPTURE(out);
         CHECK(KindOf(out) == nullptr);
     }
@@ -1164,7 +1164,7 @@ TEST_CASE("enemy forms kinds P7: Big Octo maps only moves its own AI asks (coop_
 
 TEST_CASE("enemy forms kinds families P1: the flyers ask their own Walk, swoop and Wait, nothing else") {
     // design-form-kinds-families-0143 phase 1 (appendix A): rows 20-23, after the 20 shipped ones (unchanged).
-    REQUIRE(kKinds.size() == 32);
+    REQUIRE(kKinds.size() == 45);
     CHECK(kKinds[19].actor == "CoopForm_MiddleBoss_BigOcto");
     const char* const flyers[] = {"CoopForm_Keese", "CoopForm_Keese_Fire", "CoopForm_Keese_Ice", "CoopForm_Guay"};
     for (std::size_t i = 0; i < 4; ++i) {
@@ -1211,7 +1211,7 @@ TEST_CASE("enemy forms kinds families P1: the flyers ask their own Walk, swoop a
 
 TEST_CASE("enemy forms kinds families P2: the floaters ask their own Walk, attack and A / ZR move, nothing else") {
     // design-form-kinds-families-0143 phase 2 (appendix B): rows 24-28, after the flyers (unchanged).
-    REQUIRE(kKinds.size() == 32);
+    REQUIRE(kKinds.size() == 45);
     CHECK(kKinds[23].actor == "CoopForm_Guay");
     const char* const floaters[] = {"CoopForm_Bubble_Blue", "CoopForm_Bubble_White", "CoopForm_Bubble_Red",
                                     "CoopForm_Poe", "CoopForm_Biri"};
@@ -1275,7 +1275,7 @@ TEST_CASE("enemy forms kinds families P2: the floaters ask their own Walk, attac
 
 TEST_CASE("enemy forms kinds families P3: the ground kinds ask their own walk and a root-only attack, no A") {
     // design-form-kinds-families-0143 phase 3 (appendix C): rows 29-31, after the floaters (unchanged).
-    REQUIRE(kKinds.size() == 32);
+    REQUIRE(kKinds.size() == 45);
     CHECK(kKinds[28].actor == "CoopForm_Biri");
     const char* const ground[] = {"CoopForm_Floormaster", "CoopForm_Gohma_Larva", "CoopForm_Amos"};
     for (std::size_t i = 0; i < 3; ++i) {
@@ -1328,6 +1328,177 @@ TEST_CASE("enemy forms kinds families P3: the ground kinds ask their own walk an
     for (const char* out : {"CoopForm_Leever", "CoopForm_Leever_Big", "CoopForm_Floormaster_Little"}) {
         CAPTURE(out);
         CHECK(KindOf(out) == nullptr);
+    }
+}
+
+TEST_CASE("enemy forms kinds families P4: the shooters and turrets turn with their own Turn and say their guess") {
+    // design-form-kinds-families-0143 phase 4 (appendix D): rows 32-35, after the ground kinds (unchanged).
+    REQUIRE(kKinds.size() >= 36);
+    CHECK(kKinds[31].actor == "CoopForm_Amos");
+    const char* const shooters[] = {"CoopForm_Octorok", "CoopForm_Moblin_Club", "CoopForm_Bubble_Green",
+                                    "CoopForm_Dekubaba"};
+    for (std::size_t i = 0; i < 4; ++i) {
+        const Kind& k = kKinds[32 + i];
+        CAPTURE(k.actor);
+        CHECK(k.actor == shooters[i]);
+        CHECK(k.enemy == "Enemy_" + std::string(k.actor.substr(std::string_view("CoopForm_").size())));
+        CHECK(k.attack == Ask{.verb = verb::kBasicAttack});  // (asked by its own AI; the shot: the pack's, R3)
+        CHECK(k.run == 0);
+        CHECK(k.places);
+        CHECK_FALSE(k.air);
+        CHECK(k.appear == 0);
+        CHECK_FALSE(k.hop);
+        CHECK(k.age == Age::any);
+        CHECK(KindOf(k.actor) == &k);
+    }
+    // A turret never walks (design Q3): its stick asks its own Turn 22.
+    for (const char* turret : {"CoopForm_Octorok", "CoopForm_Moblin_Club", "CoopForm_Dekubaba"}) {
+        CAPTURE(turret);
+        const Kind& k = Row(turret);
+        CHECK(k.walk == 22);
+        Driver d(k);
+        CHECK(d.WantFor(0.5f) == 22);
+        CHECK(d.WantFor(1.0f) == 22);
+    }
+    const Kind& octo = Row("CoopForm_Octorok");
+    CHECK(octo.Hides());
+    CHECK(octo.sink == 92);  // Hide
+    CHECK(octo.rise == verb::kWait);  // (its root has no Appear)
+    CHECK(octo.camera_radius_m == 2.1f);
+    const Kind& club = Row("CoopForm_Moblin_Club");
+    REQUIRE(club.PoseCount() == 1);
+    CHECK(club.poses[0] == Pose{.ask = {.verb = 73}});  // Search
+    CHECK(club.camera_radius_m == 3.6f);
+    const Kind& green = Row("CoopForm_Bubble_Green");
+    CHECK(green.walk == verb::kWalk);
+    CHECK(green.special == Ask{.verb = 169, .variant = "Patrol"});
+    CHECK(green.camera_radius_m == 1.4f);
+    const Kind& baba = Row("CoopForm_Dekubaba");
+    CHECK(baba.jump == Ask{.verb = 93});  // Dive
+    CHECK_FALSE(baba.Hides());
+    CHECK(baba.camera_radius_m == 2.0f);
+    // N4's guess is said by the three shooters only (the Deku Baba bites with its body); no older row has a guess.
+    for (const Kind& k : kKinds) {
+        CAPTURE(k.actor);
+        const bool shoots = k.actor == "CoopForm_Octorok" || k.actor == "CoopForm_Moblin_Club" ||
+                            k.actor == "CoopForm_Bubble_Green";
+        if (shoots) {
+            CHECK(k.guess == kShotGuess);
+        } else if (&k < &kKinds[32]) {
+            CHECK(k.guess.empty());
+        }
+    }
+    CHECK(kShotGuess.starts_with("form shot guess: "));
+    // Left out: check_form refuses the Peahat (no EnemyAttack body sensor).
+    CHECK(KindOf("CoopForm_Peahat") == nullptr);
+}
+
+TEST_CASE("enemy forms kinds families P5: the water kinds ask their own Walk / Swim and say their guess") {
+    // design-form-kinds-families-0143 phase 5 (appendix E): rows 36-37, after the shooters (unchanged).
+    REQUIRE(kKinds.size() >= 38);
+    CHECK(kKinds[35].actor == "CoopForm_Dekubaba");
+    CHECK(kKinds[36].actor == "CoopForm_Stinger");
+    CHECK(kKinds[37].actor == "CoopForm_ShellBlade");
+    for (std::size_t i = 36; i < 38; ++i) {
+        const Kind& k = kKinds[i];
+        CAPTURE(k.actor);
+        CHECK(k.attack == Ask{.verb = verb::kBasicAttack});
+        CHECK(k.run == 0);
+        CHECK(k.places);
+        CHECK_FALSE(k.air);
+        CHECK_FALSE(k.drowns);
+        CHECK(k.age == Age::any);
+        CHECK(k.guess == kWaterGuess);
+        CHECK(KindOf(k.actor) == &k);
+    }
+    const Kind& stinger = Row("CoopForm_Stinger");
+    CHECK(stinger.walk == verb::kWalk);
+    CHECK(stinger.Hides());
+    CHECK(stinger.sink == 93);  // Dive
+    CHECK(stinger.rise == 91);  // JumpOut
+    CHECK(stinger.camera_radius_m == 1.5f);
+    const Kind& blade = Row("CoopForm_ShellBlade");
+    CHECK(blade.walk == 84);  // Swim, its only travel move
+    CHECK_FALSE(blade.Hides());
+    CHECK(blade.jump == Ask{});
+    CHECK(blade.camera_radius_m == 1.9f);
+    CHECK(kWaterGuess.starts_with("form water guess: "));
+}
+
+TEST_CASE("enemy forms kinds families P6: the wall and thread kinds turn with their root's Turn and say their guess") {
+    // design-form-kinds-families-0143 phase 6 (appendix F): rows 38-39, after the water kinds (unchanged).
+    REQUIRE(kKinds.size() >= 40);
+    CHECK(kKinds[37].actor == "CoopForm_ShellBlade");
+    const char* const wall[] = {"CoopForm_Skullwalltula", "CoopForm_Skulltula"};
+    for (std::size_t i = 0; i < 2; ++i) {
+        const Kind& k = kKinds[38 + i];
+        CAPTURE(k.actor);
+        CHECK(k.actor == wall[i]);
+        CHECK(k.walk == 22);  // Turn: a turret never walks (design Q3)
+        Driver d(k);
+        CHECK(d.WantFor(0.5f) == 22);
+        CHECK(d.WantFor(1.0f) == 22);
+        CHECK(k.attack == Ask{.verb = verb::kBasicAttack});
+        REQUIRE(k.PoseCount() == 1);
+        CHECK(k.poses[0] == Pose{.ask = {.verb = 65}});  // LockOnWait
+        CHECK_FALSE(k.Hides());
+        CHECK(k.jump == Ask{});
+        CHECK(k.guess == kWallGuess);
+        CHECK(KindOf(k.actor) == &k);
+    }
+    CHECK(Row("CoopForm_Skullwalltula").camera_radius_m == 1.3f);
+    CHECK(Row("CoopForm_Skulltula").camera_radius_m == 2.2f);
+    CHECK(kWallGuess.starts_with("form wall guess: "));
+}
+
+TEST_CASE("enemy forms kinds families P7: the mini-bosses ask their own moves, the root-only ones say their guess") {
+    // design-form-kinds-families-0143 phase 7 (appendix G): rows 40-44, after the wall kinds (unchanged).
+    REQUIRE(kKinds.size() == 45);
+    CHECK(kKinds[39].actor == "CoopForm_Skulltula");
+    const char* const bosses[] = {"CoopForm_MiddleBoss_DarkLink", "CoopForm_MiddleBoss_Poe_Meg", "CoopForm_Poe_Amy",
+                                  "CoopForm_Poe_Beth", "CoopForm_Poe_Joelle"};
+    for (std::size_t i = 0; i < 5; ++i) {
+        const Kind& k = kKinds[40 + i];
+        CAPTURE(k.actor);
+        CHECK(k.actor == bosses[i]);
+        CHECK(k.walk == verb::kWalk);
+        CHECK(k.run == 0);
+        CHECK(k.attack.verb == verb::kBasicAttack);
+        CHECK_FALSE(k.Hides());  // (Meg's Disappear makes her dummies: not mapped)
+        CHECK(k.age == Age::any);
+        CHECK(KindOf(k.actor) == &k);
+    }
+    const Kind& dark = Row("CoopForm_MiddleBoss_DarkLink");
+    CHECK(dark.attack == Ask{.verb = verb::kBasicAttack, .root_only = true});
+    CHECK(dark.attack2 == Ask{.verb = 67, .root_only = true});    // Charge
+    CHECK(dark.special == Ask{.verb = 169});                      // Dash (asked)
+    CHECK(dark.jump == Ask{.verb = 114, .root_only = true});      // JumpAttack: every jump attack on A
+    CHECK(dark.evade == Ask{.verb = 10, .root_only = true});      // BackFlip
+    CHECK(dark.evade_left == Ask{.verb = 8, .variant = "Left", .root_only = true});  // SideStep:Left (as the Stalfos)
+    CHECK(dark.evade_right == Ask{.verb = 8, .variant = "Right", .root_only = true});
+    CHECK(dark.evade_fwd == Ask{.verb = 99});                     // Rolling (asked)
+    CHECK(dark.guess == kRootGuess);
+    const Kind& meg = Row("CoopForm_MiddleBoss_Poe_Meg");
+    REQUIRE(meg.PoseCount() == 2);
+    CHECK(meg.poses[0] == Pose{.ask = {.verb = 80}});  // Provoke
+    CHECK(meg.poses[1] == Pose{.ask = {.verb = 89}});  // Cower
+    CHECK(meg.jump == Ask{});
+    CHECK(meg.guess == kRootGuess);
+    const Kind& poe = Row("CoopForm_Poe");
+    for (const char* sister : {"CoopForm_Poe_Amy", "CoopForm_Poe_Beth", "CoopForm_Poe_Joelle"}) {
+        CAPTURE(sister);
+        const Kind& k = Row(sister);
+        CHECK(k.attack == poe.attack);
+        CHECK(k.jump == poe.jump);  // Transform
+        CHECK(k.guess.empty());
+    }
+    CHECK(Row("CoopForm_Poe_Amy").camera_radius_m == 1.4f);
+    CHECK(kRootGuess.starts_with("form root guess: "));
+    // Every guessed row names one of the four guesses; the rows before phase 4 guess nothing.
+    for (const Kind& k : kKinds) {
+        CAPTURE(k.actor);
+        CHECK((k.guess.empty() || k.guess == kShotGuess || k.guess == kWaterGuess || k.guess == kWallGuess ||
+               k.guess == kRootGuess));
     }
 }
 
@@ -4566,4 +4737,85 @@ TEST_CASE("form player lock-on 0144: LockOrHold, the hold's place with ZL and no
     a = LockOrHold(std::nullopt, false, held, 0x20, foe, 0x30);  // no ZL: today (no lock place)
     CHECK_FALSE(a.at);
     CHECK_FALSE(a.by_hold);
+}
+
+// design-form-move-p1b-0144 (P1b "turn first", N10): no Turn (22) ask of ours; the owner8 heading is the turn from rest.
+namespace {
+// Stick 1.0 straight behind a still body, 12 frames, the facing fed from the head; the asks and heads, per frame.
+struct P1bFrame {
+    std::optional<Move> ask;
+    CoopFormDrive::Out drive;
+    float facing = 0.0f;
+};
+std::vector<P1bFrame> P1bRun(const Kind& k) {
+    constexpr float kBehind = 3.14159265f;
+    Driver d(k);
+    std::vector<P1bFrame> out;
+    float facing = 0.0f;
+    std::int32_t now = verb::kWait;
+    for (std::uint64_t f = 1; f <= 12; ++f) {
+        Pad p = LinkPad(1.0f, kBehind);
+        p.body_facing_yaw = facing;
+        P1bFrame fr;
+        fr.facing = facing;
+        fr.ask = d.Step(p, f, Slot{now, false});
+        fr.drive = d.Drive();
+        if (fr.ask) {
+            d.Answer(true, f);
+            now = fr.ask->verb;
+        }
+        if (fr.drive.want == CoopFormDrive::Want::head) {
+            facing = std::atan2(fr.drive.dir[0], fr.drive.dir[2]);
+        }
+        out.push_back(fr);
+    }
+    return out;
+}
+}  // namespace
+
+TEST_CASE("form move P1b: every walking kind from rest with the stick behind: never Turn (22), a place within turn_deg of the facing") {
+    int walkers = 0;
+    for (const Kind& k : kKinds) {
+        if (k.hop || k.head_off || k.walk == verb::kTurn) {
+            continue;   // (a turret's stick asks its own Turn 22: it never walks, design-form-kinds-families-0143 Q3)
+        }
+        CAPTURE(k.actor);
+        ++walkers;
+        const float cap = k.turn_deg > 0.0f ? k.turn_deg : CoopFormDrive::kTurnDegPerFrame;
+        int asks = 0;
+        for (const P1bFrame& fr : P1bRun(k)) {
+            REQUIRE(fr.drive.want == CoopFormDrive::Want::head);
+            CHECK(CoopFormDrive::AngleDeg(std::atan2(fr.drive.dir[0], fr.drive.dir[2]), fr.facing) <= cap + 1e-3f);
+            if (!fr.ask) {
+                continue;
+            }
+            ++asks;
+            CHECK(fr.ask->verb != verb::kTurn);
+            CHECK((fr.ask->verb == k.walk || fr.ask->verb == k.run));
+            REQUIRE(fr.ask->place);
+            const auto& pl = *fr.ask->place;  // (the body is at the origin)
+            CHECK(std::hypot(pl[0], pl[2]) == doctest::Approx(Driver::kLeadM).epsilon(1e-3));
+            CHECK(CoopFormDrive::AngleDeg(std::atan2(pl[0], pl[2]), fr.facing) <= cap + 0.05f);
+        }
+        CHECK(asks > 0);
+    }
+    CHECK(walkers > 0);
+}
+
+TEST_CASE("form move P1b: hop kinds and head_off kinds are never headed, and never asked Turn (22)") {
+    int rows = 0;
+    for (const Kind& k : kKinds) {
+        if (!k.hop && !k.head_off) {
+            continue;
+        }
+        CAPTURE(k.actor);
+        ++rows;
+        for (const P1bFrame& fr : P1bRun(k)) {
+            CHECK(fr.drive.want != CoopFormDrive::Want::head);
+            if (fr.ask) {
+                CHECK(fr.ask->verb != verb::kTurn);
+            }
+        }
+    }
+    CHECK(rows >= 3);  // (two Tektites and the Big Octo)
 }

@@ -45,7 +45,7 @@
 #include "coop_menu_tint.h"
 #include "coop_puppet.h"
 #include "coop/protocol/join_password.hpp"
-#include "coop/protocol/messages.hpp"
+#include "coop/protocol/messages/session.hpp"
 #include "coop_lan.h"
 #include "coop_map_page.h"
 #include "coop_native_ui.h"   // ScreenLive: the strip calls into the pages' screen only while it is live
@@ -2292,7 +2292,7 @@ void LookMinusPage(void* ctx, std::uint64_t layout, std::uint64_t gen) {
     if (g_minus_deco != 0) SetVisible(ctx, g_minus_deco, false), g_minus_deco_vis = {};   // (the foot line: shown with FOOT)
     // (row 339b, 2b: the Players rows' hearts; the heart inside each is stored hidden in the game's layout: shown here
     // once, the part itself hidden until a row names a player)
-    int hearts = 0;
+    int hearts = 0, stored_visible = 0;
     g_minus_hearts_want = {}, g_minus_hearts_lit = {};
     for (int i = 0; i < CoopPauseTab::kHeartRows; ++i) {
         char name[24];
@@ -2307,22 +2307,26 @@ void LookMinusPage(void* ctx, std::uint64_t layout, std::uint64_t gen) {
             h = 0;   // (not the heart this was made for: none, as an older pack)
             continue;
         }
-        // (row 434: the node and whole heart an older pack stores hidden, made visible only while the part is hidden,
-        // so they are first drawn after a calc; the part itself is put out by its own alpha, never hidden)
+        // (row 434: the node and whole heart are stored hidden in the game's own heart layout (its file select uses it
+        // too), so they are made visible here; the part itself is put out by its own alpha, never hidden. A part stored
+        // visible at alpha 0 (the pack since design-heart-ring-434 P2) is calculated every frame, but inner panes shown
+        // now were skipped by the last calc: the heart is lit only after a present went by (state 2, as a primed one),
+        // so they are never drawn uncalculated)
         const bool part_up = (Read<std::uint32_t>(h + 0xa8) & 1u) != 0;
+        bool inner_shown = false;
         for (const std::uint64_t in : {node, whole}) {
             if ((Read<std::uint32_t>(in + 0xa8) & 1u) != 0) continue;
-            if (part_up) LOG_INFO(Core, "coop: pause tab: {} has a hidden inner pane under a visible part (shown now)", name);
-            SetVisible(ctx, in, true);
+            SetVisible(ctx, in, true), inner_shown = true;
         }
         HeartLit& lit = g_minus_hearts_lit[static_cast<std::size_t>(i)];
-        lit.vis = part_up ? 1 : 0;
+        lit.vis = !part_up ? 0 : inner_shown ? 2 : 1;
+        lit.primed = CoopFresh::Presents();
         CallAlpha(ctx, h, 0.0f), lit.alpha = 0.0f;
-        ++hearts;
+        ++hearts, stored_visible += part_up ? 1 : 0;
     }
     if (hearts != CoopPauseTab::kHeartRows) g_minus_hearts.fill(0);   // (all or none: never a heart on some rows only)
-    LOG_INFO(Core, "coop: pause tab: the - menu's page: the Players rows' hearts {}",
-             hearts == CoopPauseTab::kHeartRows ? "found" : "not in the pack (or not whole)");
+    LOG_INFO(Core, "coop: pause tab: the - menu's page: the Players rows' hearts {} ({} stored visible at alpha 0)",
+             hearts == CoopPauseTab::kHeartRows ? "found" : "not in the pack (or not whole)", stored_visible);
     // (row 339b: the page's title, the game's item-name heading; its caption under the name is not ours: hidden for
     // good, so the heading's alignment stacks the name and its underline alone. Hidden until its words are set)
     g_minus_title = PaneIn(ctx, part, "Pa_CoopTitle_00"), g_minus_title_text.clear(), g_minus_title_vis = {};

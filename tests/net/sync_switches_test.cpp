@@ -45,7 +45,8 @@ TEST_CASE("sync switches: from the lines, the types a switched-off feature neith
   // Carry is a step in the game (our Link refuses every lift), not a type: its asks and answers still go.
   CHECK(s.off_types() == std::vector<std::uint16_t>{static_cast<std::uint16_t>(MessageType::door_play),
                                                     static_cast<std::uint16_t>(MessageType::link_sound),
-                                                    static_cast<std::uint16_t>(MessageType::link_effect)});
+                                                    static_cast<std::uint16_t>(MessageType::link_effect),
+                                                    static_cast<std::uint16_t>(MessageType::enemy_sound)});
   // None set: everything on, nothing kept back.
   const auto all = SyncSwitches::from([](const char*) -> const char* { return nullptr; });
   CHECK(all.off_types().empty());

@@ -4,10 +4,11 @@
 #include <chrono>
 #include <initializer_list>
 #include <random>
+#include <span>
 #include <utility>
 
 #include "bind_host.hpp"
-#include "coop/protocol/messages.hpp"
+#include "coop/protocol/messages/base.hpp"
 #include "local_net.hpp"
 #include "nat_net.hpp"
 

@@ -18,7 +18,7 @@
 #include <string>
 #include <vector>
 
-#include "coop/protocol/messages.hpp"
+#include "coop/protocol/messages/session.hpp"
 #include "coop_chat_history.h"
 #include "coop_pause_menu.h"
 #include "hos_coop_menu.h"

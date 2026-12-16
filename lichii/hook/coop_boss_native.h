@@ -54,7 +54,7 @@
 #include <variant>
 #include <vector>
 
-#include "coop/protocol/messages.hpp"
+#include "coop/protocol/messages/objects.hpp"
 #include "coop_boss_mirror.h"
 #include "coop_caller_orders.h"
 #include "coop_puppet.h"
@@ -1232,9 +1232,17 @@ private:
         std::optional<bool> seen_attacking;
         bool released = false;
         std::uint64_t released_at = 0;
-        // B3 (design-b3-skulltula 3.2): owner: our own game asked a move since this entry became ours (mine.action
-        // before that is the old owner's state, a move our game never asked: our first ask is always a change).
-        bool mine_asked = false;
+        // B3 (design-b3-skulltula 3.2): owner: our own game's last ask in each action slot since this entry became ours
+        // (its move and variation; mine.action before that is the old owner's state, a move our game never asked: our
+        // first ask in a slot is always a change). fix-boss-change-window-0144: per slot, as the game keeps one request
+        // per slot (main+0xcb9c0): a boss running moves in two slots at once (Ganon's main + sub, action verbs
+        // "41 134 0 0 0") asks both every frame; compared with the last ask of any slot each was a change, ~10 a
+        // sample, more than kMaxBossChanges: its copies never joined the stream and started again every sample.
+        struct SlotAsk {
+            BossAction action;
+            std::optional<std::string> variant;
+        };
+        std::map<std::int32_t, SlotAsk> mine_slot_asks;
         // B3 (3.3): copy: the game took put_action (its answer); the heal's asks of it for wanted->seq heal_seq, and
         // the step it may ask next.
         bool put_taken = false;

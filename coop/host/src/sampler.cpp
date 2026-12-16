@@ -162,6 +162,13 @@ bool Sampler::should_send(const PlayerReading& reading, std::uint64_t now) const
   // build-pvp-shield-block-p1: a shield raised or lowered while standing still (the others' games judge their
   // strikes' flinch by it, PLAYER_SAMPLE component 12).
   if (reading.guard_state != last_sent_->guard_state) return true;
+  // design-enemy-status-looks P2: a condition begun, ended, of another kind or refreshed (left_ms grew by more than
+  // 100 ms) goes at once; its count down rides the samples sent anyway.
+  if (reading.status.has_value() != last_sent_->status.has_value()) return true;
+  if (reading.status && (reading.status->kind != last_sent_->status->kind ||
+                         reading.status->left_ms > last_sent_->status->left_ms + 100)) {
+    return true;
+  }
   return false;
 }
 
@@ -267,6 +274,7 @@ std::vector<Outgoing> Sampler::frame(const std::optional<PlayerReading>& reading
     sample.as_vars = reading->as_vars;
     sample.shield_state = reading->shield_state;
     sample.guard_state = reading->guard_state;
+    sample.status = reading->status;
     ++sequence_;
     push(out, sample);
     last_sent_ = std::move(sample);

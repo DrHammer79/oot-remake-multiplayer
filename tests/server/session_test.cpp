@@ -14,6 +14,9 @@
 #include <vector>
 
 #include "coop/protocol/codec.hpp"
+#include "coop/protocol/difficulty.hpp"
+#include "coop/protocol/join_password.hpp"
+#include "coop/protocol/traffic_crypto.hpp"
 #include "session.hpp"
 #include "world.hpp"
 
@@ -13104,6 +13107,19 @@ TEST_CASE("a Link's sounds and effects and its Navi go to the others in its plac
   CHECK(messages_to<LinkSound>(h, 3).empty());
   CHECK(messages_to<NaviSample>(h, 3).empty());
   CHECK(h.session.stats().interest_skipped >= 2);
+  // P3: her Navi's voice (LINK_SOUND piece kLinkEffectNavi) keeps its piece and goes the same way.
+  h.clear();
+  h.receive(1, LinkSound{0, "Voice_LockOnEnemy_Hey", kLinkEffectNavi}, kChannelSession);
+  REQUIRE(messages_to<LinkSound>(h, 2).size() == 1);
+  CHECK(messages_to<LinkSound>(h, 2).front().piece == kLinkEffectNavi);
+  CHECK(messages_to<LinkSound>(h, 3).empty());
+  // P3: an owner's enemy sound (ENEMY_SOUND) goes to its place only, with its sender's number.
+  h.clear();
+  h.receive(1, EnemySound{0, ObjectId{ObjectKind::placed, 0, 77}, "Enemy_Keese_Fly"}, kChannelSession);
+  REQUIRE(messages_to<EnemySound>(h, 2).size() == 1);
+  CHECK(messages_to<EnemySound>(h, 2).front().player_number == 1);
+  CHECK(messages_to<EnemySound>(h, 2).front().id.value == 77);
+  CHECK(messages_to<EnemySound>(h, 3).empty());
   // A chat line or an emote is still everyone's.
   h.receive(1, Emote{0, 1}, kChannelSession);
   CHECK(messages_to<Emote>(h, 3).size() == 1);

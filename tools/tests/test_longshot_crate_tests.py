@@ -1,0 +1,54 @@
+"""tools/ci/longshot_crate_tests.py: which crates it tests (made-up tree and patches; no Rust, no network)."""
+import os
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "ci"))
+import longshot_crate_tests as t  # noqa: E402
+
+PATCH = """diff --git a/builder/crates/sites/src/a.rs b/builder/crates/sites/src/a.rs
+--- a/builder/crates/sites/src/a.rs
++++ b/builder/crates/sites/src/a.rs
+diff --git a/crates/host-sys/src/x.rs b/game/crates/host-sys/src/x.rs
+--- /dev/null
++++ b/game/crates/host-sys/src/x.rs
+diff --git a/host/coop_bridge.c b/host/coop_bridge.c
+--- a/host/coop_bridge.c
++++ b/host/coop_bridge.c
+diff --git a/crates/gone/src/y.rs b/game/crates/gone/src/y.rs
+--- a/crates/gone/src/y.rs
++++ b/game/crates/gone/src/y.rs
+"""
+
+
+def crate(root, folder, name):
+    os.makedirs(os.path.join(root, folder))
+    with open(os.path.join(root, folder, "Cargo.toml"), "w") as f:
+        f.write('[package]\nname = "%s"\nversion = "0.1.0"\n\n[dependencies]\nname = "no"\n' % name)
+
+
+class CrateList(unittest.TestCase):
+    def test_crash_plus_touched_crates(self):
+        with tempfile.TemporaryDirectory() as d:
+            src, pat = os.path.join(d, "src"), os.path.join(d, "patches")
+            os.makedirs(pat)
+            with open(os.path.join(pat, "0001-x.patch"), "w") as f:
+                f.write(PATCH)
+            crate(src, "builder/crates/crash", "crash")
+            crate(src, "builder/crates/sites", "longshot-sites")
+            crate(src, "game/crates/host-sys", "host-sys")
+            self.assertEqual(t.touched_dirs(pat), ["builder/crates/sites", "game/crates/gone", "game/crates/host-sys"])
+            names, missing = t.crates(src, pat)
+            self.assertEqual(names, ["crash", "longshot-sites", "host-sys"])
+            self.assertEqual(missing, ["game/crates/gone"])
+
+    def test_no_crash_crate(self):
+        with tempfile.TemporaryDirectory() as d:
+            names, missing = t.crates(d, d)
+            self.assertEqual((names, missing), ([], ["builder/crates/crash"]))
+
+
+if __name__ == "__main__":
+    unittest.main()
