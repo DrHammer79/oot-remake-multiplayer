@@ -69,7 +69,12 @@ $script:ProblemSessionsListed = 20
 # newest $ProblemCrashTailRuns crashed runs of one report)
 $script:ProblemCrashTailLines = 30
 $script:ProblemCrashTailRuns = 3
-$script:ProblemCrashTailHeading = "Before the crash (the last $($script:ProblemCrashTailLines) coop: lines of each crashed run, not counted):"
+# (tooling-crash-record-boss-brains-0144, row 1313: every boss brain line of the run before the crash goes with them, the
+# newest $ProblemCrashBrainLines, in the log's order: the 523 discriminator "a copy's brain verb is N, the owner's M", "its
+# own AI started again (brain 0)", "put back ... refused", "held from the owner's first state", "ours held ... (brain N")
+$script:ProblemCrashBrainLines = 60
+$script:ProblemCrashBrainRx = [regex]'coop: bosses: .*(?:brain verb|\(brain \d|started again|put back|owner''s first state)'
+$script:ProblemCrashTailHeading = "Before the crash (the last $($script:ProblemCrashTailLines) coop: lines of each crashed run, with every boss brain line before them (the newest $($script:ProblemCrashBrainLines)), not counted):"
 # Where the module writes a player's name: player 2 joined: Mido, player 2 left: Mido (...) (the server), player 2 'Mido'
 # joined (a game), Mods: player 2 (Mido), name 'Mido' (our own)
 $script:ProblemNameAt = 'player \d+ (?:joined|left): (?<n>[^(]+?)(?= \(|$)|player \d+ ''(?<n>[^'']+)''|' +
@@ -249,15 +254,27 @@ function Read-ProblemRun([string]$Path, [hashtable]$Mask, [string]$UserName = $e
         $module = ''   # 'v0.14.1 (protocol 25)' from the module's start line, '' when the log has none (an older module)
         $mergeTail = New-Object 'System.Collections.Generic.List[string]'
         $seenKinds = @{}   # (report-seen-tally: 'coop: seen:' lines, the first of each kind with its count, 40 kinds; context)
-        $coopTail = New-Object 'System.Collections.Generic.Queue[string]'
+        $coopTail = New-Object 'System.Collections.Generic.Queue[System.Tuple[long,string]]'
+        $brainTail = New-Object 'System.Collections.Generic.Queue[System.Tuple[long,string]]'   # (row 1313)
+        $lineNo = [long]0
         $crashTail = $null   # set at the run's first CRASH line: the coop: lines before it
         try {
             while ($null -ne ($line = $reader.ReadLine())) {
                 if ($null -eq $crashTail) {
-                    if ($line.Contains('CRASH:')) { $crashTail = $coopTail.ToArray() }
+                    $lineNo++
+                    if ($line.Contains('CRASH:')) {
+                        # (the last coop: lines and the boss brain lines, each once, in the log's order)
+                        $before = New-Object 'System.Collections.Generic.SortedDictionary[long,string]'
+                        foreach ($q in @($coopTail) + @($brainTail)) { $before[$q.Item1] = $q.Item2 }
+                        $crashTail = @($before.Values)
+                    }
                     elseif ($line.Contains('coop:')) {
-                        $coopTail.Enqueue($line)
+                        $coopTail.Enqueue([System.Tuple]::Create($lineNo, $line))
                         if ($coopTail.Count -gt $script:ProblemCrashTailLines) { [void]$coopTail.Dequeue() }
+                        if ($line.Contains('coop: bosses: ') -and $script:ProblemCrashBrainRx.IsMatch($line)) {
+                            $brainTail.Enqueue([System.Tuple]::Create($lineNo, $line))
+                            if ($brainTail.Count -gt $script:ProblemCrashBrainLines) { [void]$brainTail.Dequeue() }
+                        }
                     }
                 }
                 # (Test-ProblemLine, inline: a call a line is most of the time on a large log)

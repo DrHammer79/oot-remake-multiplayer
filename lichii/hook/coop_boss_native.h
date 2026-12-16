@@ -937,6 +937,14 @@ public:
 
     // Lines for the log since the last call (first sightings, first applies).
     std::vector<std::string> TakeNotes();
+    // tooling-crash-record-boss-brains-0144 (reports/rca-crash-null-node-800e9a54-0144.md, rows 1313/1281/1296/523): the
+    // table as the next crash record's note (patch-v4 0068 hos_crash_note, the record's coop_note lines): a head line
+    // "bosses n=<entries> step=<steps> zero_fixes=<all>", then one line an entry, the copies first: name, role (ours or
+    // copy=<owner>), bsa=, actor=, brain= (the verb its last step read; ? none), wanted= (the owner's verb we hold
+    // for it; - none), starts= / skipped= (its own starts run, own sets skipped), zero= (steps read at verb 0),
+    // drift_fixes=, and dying / plain / held / mirror when so. Lines are whole: one that would pass `cap` bytes is left
+    // out with the rest ("+<k> more"). No ':' or '/': the record's label() would redact the line. Empty: no entry.
+    std::string CrashNote(std::size_t cap) const;
     // B3 (3.4): the BSAs whose early asks are kept now (tests).
     std::size_t EarlyBsas() const;
     // Everything forgotten, the block too (tests; co-op off).
