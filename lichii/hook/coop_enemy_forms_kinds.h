@@ -536,13 +536,13 @@ inline constexpr std::array<Kind, 45> kKinds{{
      .places = true, .reach_m = 2.0f, .camera_radius_m = 2.2f, .appear = 0,
      .attack_frames = 90, .a_frames = 0, .r_frames = 0, .guess = kWallGuess},
     // design-form-kinds-families-0143 phase 7: the mini-bosses (appendix G). Dark Link: Walk, ZR Dash (asked); Y / B
-    // BasicAttack, X Charge, A JumpAttack (every jump attack on A), R BackFlip at rest or back, SideStep left or right
+    // BasicAttack, X Charge, A JumpAttack (every jump attack on A), R BackFlip at rest or back, SideStep:Left / :Right
     // (all root only, kRootGuess), R forward its Rolling (asked).
     {.enemy = "Enemy_MiddleBoss_DarkLink", .actor = "CoopForm_MiddleBoss_DarkLink", .age = Age::any, .walk = 1,
      .run = 0, .attack = {.verb = 112, .root_only = true}, .attack2 = {.verb = 67, .root_only = true},
      .special = {.verb = 169}, .jump = {.verb = 114, .root_only = true},
-     .evade = {.verb = 10, .root_only = true}, .evade_left = {.verb = 8, .root_only = true},
-     .evade_right = {.verb = 8, .root_only = true}, .evade_fwd = {.verb = 99},
+     .evade = {.verb = 10, .root_only = true}, .evade_left = {.verb = 8, .variant = "Left", .root_only = true},
+     .evade_right = {.verb = 8, .variant = "Right", .root_only = true}, .evade_fwd = {.verb = 99},
      .places = true, .reach_m = 2.0f, .camera_radius_m = 1.5f, .appear = 0,
      .attack_frames = 90, .a_frames = 90, .r_frames = 60, .guess = kRootGuess},
     // Poe Meg: Walk root only (kRootGuess), Y / B BasicAttack, L Provoke, Cower. No A: her Disappear makes her dummies.

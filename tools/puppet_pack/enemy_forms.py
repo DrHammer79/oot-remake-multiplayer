@@ -180,7 +180,8 @@ KINDS = (
     # (it makes her MegDummy copies, her ActorHolder). Amy, Beth, Joelle: the Poe's moves, all asked.
     ("Enemy_MiddleBoss_DarkLink", "CoopForm_MiddleBoss_DarkLink",
      (("Walk", 1, False), ("BasicAttack", 112, _R), ("Charge", 67, _R), ("Dash", 169, False), ("JumpAttack", 114, _R),
-      ("BackFlip", 10, _R), ("SideStep", 8, _R), ("Rolling", 99, False))),
+      ("BackFlip", 10, _R), ("SideStep:Left", 8, _R), ("SideStep:Right", 8, _R),
+      ("Rolling", 99, False))),
     ("Enemy_MiddleBoss_Poe_Meg", "CoopForm_MiddleBoss_Poe_Meg",
      (("Walk", 1, _R), ("BasicAttack", 112, False), ("Provoke", 80, False), ("Cower", 89, False))),
     ("Enemy_Poe_Amy", "CoopForm_Poe_Amy", (("Walk", 1, False), ("BasicAttack", 112, False), ("Transform", 100, False))),
