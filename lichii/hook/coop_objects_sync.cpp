@@ -747,7 +747,27 @@ std::string_view PackFamily(std::string_view name) {
     if (name.starts_with("Enemy_MiddleBoss_Lizalfos")) return "middleboss_lizalfos";
     if (name.starts_with("Enemy_Stalfos")) return "stalfos";
     if (name.starts_with("Enemy_Wolfos")) return "wolfos";
+    // fix-ironknuckle-sit-0144 (Inside Ganon's Castle room 24, and the IronKnuckleBlackStage hall): the Black and White
+    // knuckle sit on their thrones linked to each other by a Reference link (Banc InsideGanonCastle_Static), and the
+    // seated one's Sit module (Enemy_IronKnuckle.action.Sit: QueryActorGetReferenceLinkDstActor -> QueryLifeGetLifeByActor
+    // -> SelectorMathLessOrEqualS32) stands it up from its partner's life in ITS OWN game. With an owner each (turns,
+    // fewer-fighting-enemies pick, chases) the partner died in one game while the seated one's owner was another: there
+    // its partner's life never fell (a copy, asleep or far), so it stayed seated for good, and every copy followed its
+    // owner's Sit (verb 189). One family: one owner for the pair, the partner's death and the stand-up in one game.
+    // (Spirit Temple's Silver knuckles sit alone, no Reference: a lone one sends nothing. Nabooru's is a mid-boss.)
+    if (name.starts_with("Enemy_IronKnuckle_")) return "ironknuckle";
     return {};
+}
+
+bool SeatedTakesNoHit(std::string_view name, std::string_view animation) {
+    // Only the Reference-linked throne pair (Black, White): it stands up from its partner's life, never from a hit.
+    // A lone Silver (Spirit Temple) or another knuckle keeps the plain N4 rule: the hand-over to its hitter as before.
+    if (PackFamily(name) != "ironknuckle" || !(name.starts_with("Enemy_IronKnuckle_Black") ||
+                                               name.starts_with("Enemy_IronKnuckle_White"))) {
+        return false;
+    }
+    const std::string_view base = AnimationBase(animation);
+    return base == "Sit" || base == "StandUp";
 }
 
 bool KeepsTarget(std::string_view name) {
@@ -3438,8 +3458,20 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 // (a nut, the boomerang, the hookshot). Its own reaction is refused or put back (the gate, the
                 // Mover); the owner's game makes the stun. Waits kZeroHitWaitUs for a fall read late.
                 const auto own = owners_.find(o.id);
-                if (own != owners_.end() && own->second.player != 0 && own->second.player != self && o.reacts &&
-                    !o.guard && !o.npc && !IsBossOrPart(o.name)) {
+                // fix-ironknuckle-sit-0144: a knuckle on its throne ('Sit', and its 'StandUp' off it) takes no life
+                // from any hit; that is no stun. Said as one, every sword hit of every player on the seated one
+                // handed it to the hitter (bubba000 1215-185830 longshot_log.1.txt:34671-35184: P2, P3, P4 and the
+                // host by turns, each for well under a second), so no game kept it long enough to stand it up.
+                const std::string_view own_anim = o.animation ? std::string_view(o.animation->name) : std::string_view();
+                const std::string_view owner_anim = !o.received.empty() && o.received.back().animation
+                                                        ? std::string_view(o.received.back().animation->name)
+                                                        : std::string_view();
+                const bool seated = SeatedTakesNoHit(o.name, own_anim) || SeatedTakesNoHit(o.name, owner_anim);
+                if (seated && own != owners_.end() && own->second.player != 0 && own->second.player != self) {
+                    notes_.emplace_back("N4: a hit of ours on the copy of " + o.name +
+                                        " on its throne took no life: no stun, nothing said (its owner stands it up)");
+                } else if (own != owners_.end() && own->second.player != 0 && own->second.player != self && o.reacts &&
+                           !o.guard && !o.npc && !IsBossOrPart(o.name)) {
                     o.zero_hit_at = std::max<std::uint64_t>(now_us, 1);
                     o.zero_hit_record = s.hit_record;
                 }
