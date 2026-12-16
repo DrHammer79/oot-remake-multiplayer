@@ -7143,3 +7143,124 @@ TEST_CASE("native boss: design-150 phase 2: no attack while unfit says 'no', the
     liz.Publish({Boss{kActor, kBsa, Role::copy, "Enemy_MiddleBoss_Lizalfos", 2, 0}});
     CHECK(liz.CopiesGatedIdle().empty());  // other mid-bosses unchanged
 }
+
+namespace {
+
+Boss KdOwnerAt(std::string animation, float x, std::int32_t life = 19) {
+    Boss b{kActor, kBsa, Role::owner, "Enemy_DungeonBoss_Dodongo", 1};
+    b.animation = std::move(animation);
+    b.life = life;
+    b.position = coop::protocol::Vec3{x, 0.0f, 0.0f};
+    return b;
+}
+
+// A King Dodongo copy made ours, its hand-over's own re-choice taken: the take-over watch's start.
+void KdMadeOurs(Table& t, FakeGuest& g) {
+    t.SetOn(true, true);
+    Boss copy{kActor, kBsa, Role::copy, "Enemy_DungeonBoss_Dodongo", 2};
+    copy.animation = "Walk";
+    copy.life = 19;
+    copy.position = coop::protocol::Vec3{0.0f, 0.0f, 0.0f};
+    t.Publish({copy});
+    t.Receive(kActor, BossBsa{3, 4, std::nullopt, {}});
+    while (t.Step(g, false, 0, kMain)) {
+        CHECK_FALSE(t.Step(g, true, 0, kMain));
+    }
+    t.Publish({KdOwnerAt("Walk", 0.0f)});
+    if (t.Step(g, false, 0, kMain)) {
+        CHECK_FALSE(t.OnBrainVerb(kBsa, 4, true, true));
+        CHECK_FALSE(t.Step(g, true, 0, kMain));
+    }
+}
+
+// Frames of our boss in one state; the first call Step gives back.
+std::optional<CoopPuppet::Call> KdFor(Table& t, FakeGuest& g, std::uint64_t steps, const char* animation,
+                                      float x0, float dx = 0.0f, std::int32_t life = 19) {
+    for (std::uint64_t i = 0; i < steps; ++i) {
+        t.Publish({KdOwnerAt(animation, x0 + dx * static_cast<float>(i), life)});
+        if (auto c = t.Step(g, false, 0, kMain)) {
+            return c;
+        }
+    }
+    return std::nullopt;
+}
+
+}  // namespace
+
+TEST_CASE("design-boss-owner-model-0144 P1c: a boss made ours held still in one move chooses again, logged") {
+    CHECK(TakeoverWatchSwitch(""));
+    CHECK(TakeoverWatchSwitch("1"));
+    CHECK_FALSE(TakeoverWatchSwitch("0"));
+    CHECK_FALSE(TakeoverWatchSwitch("off"));
+    FakeGuest g;
+    const std::int32_t brain = 4;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    Table t;
+    CHECK(t.TakeoverWatchOn());
+    KdMadeOurs(t, g);
+    (void)t.TakeNotes();
+    // King Dodongo walking into a wall: 'Walk', the same place, no hit.
+    CHECK_FALSE(KdFor(t, g, Table::kTakeoverStillSteps - 1, "Walk", 3.0f));
+    const auto c = KdFor(t, g, 3, "Walk", 3.0f);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kSetBrainVerb);
+    CHECK(c->x[0] == kBsa);
+    CHECK(t.Totals().takeover_stuck == 1);
+    const auto notes = t.TakeNotes();
+    CHECK(std::any_of(notes.begin(), notes.end(), [](const std::string& n) {
+        return n.find("take-over stuck: restarted") != std::string::npos;
+    }));
+    CHECK_FALSE(t.OnBrainVerb(kBsa, brain, true, true));
+    CHECK_FALSE(t.Step(g, true, 0, kMain));
+    // Still stuck: once more, then left (row 149's check and the server's rules are next).
+    REQUIRE(KdFor(t, g, Table::kTakeoverStillSteps + 2, "Walk", 3.0f));
+    CHECK_FALSE(t.OnBrainVerb(kBsa, brain, true, true));
+    CHECK_FALSE(t.Step(g, true, 0, kMain));
+    CHECK_FALSE(KdFor(t, g, Table::kTakeoverStillSteps * 2, "Walk", 3.0f));
+    CHECK(t.Totals().takeover_stuck == 2);
+}
+
+TEST_CASE("design-boss-owner-model-0144 P1c: moving, hit, stunned, past the watch or switched off: never judged") {
+    FakeGuest g;
+    const std::int32_t brain = 4;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    {
+        Table t;  // a walk that goes somewhere
+        KdMadeOurs(t, g);
+        CHECK_FALSE(KdFor(t, g, Table::kTakeoverStillSteps * 2, "Walk", 0.0f, 0.05f));
+        CHECK(t.Totals().takeover_stuck == 0);
+    }
+    {
+        Table t;  // his own stun: 'Down' is 180 frames of his chance time
+        KdMadeOurs(t, g);
+        CHECK_FALSE(KdFor(t, g, Table::kTakeoverStillSteps * 2, "Down", 1.0f));
+        CHECK(t.Totals().takeover_stuck == 0);
+    }
+    {
+        Table t;  // a hit takes life: its fight goes on, counted anew
+        KdMadeOurs(t, g);
+        CHECK_FALSE(KdFor(t, g, Table::kTakeoverStillSteps - 10, "Walk", 1.0f, 0.0f, 19));
+        CHECK_FALSE(KdFor(t, g, Table::kTakeoverStillSteps - 10, "Walk", 1.0f, 0.0f, 17));
+        CHECK(t.Totals().takeover_stuck == 0);
+    }
+    {
+        Table t;  // still only after the watch's 10 s: row 149's check alone
+        KdMadeOurs(t, g);
+        CHECK_FALSE(KdFor(t, g, Table::kTakeoverWatchSteps, "Walk", 0.0f, 0.05f));
+        CHECK_FALSE(KdFor(t, g, Table::kTakeoverStillSteps * 2, "Walk", 1.0f));
+        CHECK(t.Totals().takeover_stuck == 0);
+    }
+    {
+        Table t;  // the fallback key
+        t.SetTakeoverWatch(false);
+        KdMadeOurs(t, g);
+        CHECK_FALSE(KdFor(t, g, Table::kTakeoverStillSteps * 2, "Walk", 3.0f));
+        CHECK(t.Totals().takeover_stuck == 0);
+    }
+    {
+        Table t;  // ours from the start: no take-over to watch
+        t.SetOn(true, true);
+        CHECK_FALSE(KdFor(t, g, Table::kTakeoverStillSteps * 2, "Walk", 3.0f));
+        CHECK(t.Totals().takeover_stuck == 0);
+    }
+}

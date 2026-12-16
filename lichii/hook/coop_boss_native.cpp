@@ -545,6 +545,8 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 e.stall_rechoices = 0;  // (another game's turn since: judged anew)
                 // build-sync-enemies-0144 P1: a plain enemy is watched for a stall for a while after it became ours.
                 e.made_ours_at = b.role == Role::owner && e.role == Role::copy ? steps_ : 0;
+                e.still_since = 0;  // (design-boss-owner-model-0144 P1c: its take-over watch starts anew)
+                e.takeover_rechoices = 0;
                 // (own asks kept across a role change: all learnt as a copy, the owner learns none; a brain
                 // change puts them away under its verb, as an owner too (SwitchOwnAsks). NEXT29 and NEXT36b: a copy that had them forgotten put
                 // its attacks in through another move's node, no bullet.)
@@ -694,6 +696,10 @@ void Table::Publish(const std::vector<Boss>& bosses) {
             }
             if (b.role == Role::owner) {
                 Hold(e, b, member_waits(b));
+                if (takeover_watch_ && e.made_ours_at != 0 && steps_ - e.made_ours_at <= kTakeoverWatchSteps &&
+                    !e.rechoose) {
+                    TakeoverWatch(e, b, member_waits(b));
+                }
             }
             if (e.dying) {
                 e.restart_action.reset();
@@ -752,6 +758,43 @@ void Table::Publish(const std::vector<Boss>& bosses) {
             held_life_[i].store(want[i], std::memory_order_release);
         }
     }
+}
+
+// design-boss-owner-model-0144 P1c (rule 2): our boss just made ours, held still in one animation with no hit, chooses
+// again from its root brain verb (Entry::rechoose, Step), logged 'take-over stuck: restarted'. Row 149's stall check
+// (Hold) needs 25 s and its AI asking; a body stuck in a move its own AI never chose (King Dodongo walking into a
+// wall, his roll's end against a pit edge) shows as one animation that goes nowhere.
+void Table::TakeoverWatch(Entry& e, const Boss& b, bool member_waits) {
+    const bool judged = b.position && !e.event_held && !e.dying && !(NotBegun(b.name) && !e.hit) &&
+                        StallJudged(b.animation, b.life) && !coop::protocol::anim::IsStun(b.animation) &&
+                        !member_waits && e.takeover_rechoices < kMaxTakeoverRechoices;
+    const auto moved = [&] {
+        float d2 = 0.0f;
+        for (std::size_t i = 0; i < 3; ++i) {
+            const float d = (*b.position)[i] - (*e.still_at)[i];
+            d2 += d * d;
+        }
+        return d2 > kTakeoverStillM * kTakeoverStillM;
+    };
+    if (!judged || e.still_since == 0 || !e.still_at || b.animation != e.still_animation || b.life != e.still_life ||
+        moved()) {
+        e.still_since = judged ? steps_ : 0;
+        e.still_animation = b.animation;
+        e.still_at = b.position;
+        e.still_life = b.life;
+        return;
+    }
+    if (steps_ - e.still_since < kTakeoverStillSteps) {
+        return;
+    }
+    ++e.takeover_rechoices;
+    ++counts_.takeover_stuck;
+    e.still_since = 0;
+    e.rechoose = true;
+    Note(b.name + ": take-over stuck: restarted ('" + b.animation + "' " + std::to_string(kTakeoverStillSteps) +
+         " frames in one place with no hit, " + std::to_string((steps_ - e.made_ours_at) / 60) +
+         " s after it was made ours): its AI chooses again from its root (" + std::to_string(e.takeover_rechoices) +
+         " of " + std::to_string(kMaxTakeoverRechoices) + ")");
 }
 
 void Table::Hold(Entry& e, const Boss& b, bool member_waits, std::uint64_t stall_steps, int max_rechoices) {
@@ -1857,6 +1900,16 @@ void Table::SetTurns(bool on) {
 bool Table::TurnsOn() const {
     std::lock_guard lock(mutex_);
     return turns_;
+}
+
+void Table::SetTakeoverWatch(bool on) {
+    std::lock_guard lock(mutex_);
+    takeover_watch_ = on;
+}
+
+bool Table::TakeoverWatchOn() const {
+    std::lock_guard lock(mutex_);
+    return takeover_watch_;
 }
 
 void Table::SetHeldFromFirst(bool on) {
