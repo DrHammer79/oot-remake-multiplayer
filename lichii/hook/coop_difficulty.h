@@ -257,14 +257,8 @@ public:
             return sum;
         }
         const Kind kind = static_cast<Kind>(s->kind.load(std::memory_order_acquire));
-        if (kind == Kind::enemy_life || kind == Kind::folded_enemy_life || kind == Kind::boss_life ||
-            kind == Kind::rogue_enemy_life) {
-            const std::uint16_t pct =
-                kind == Kind::enemy_life        ? values.hp_pct
-                : kind == Kind::boss_life       ? values.boss_hp_pct
-                : kind == Kind::rogue_enemy_life ? RogueHpPct(s->fold_key.load(std::memory_order_acquire))
-                                                : Folded(values.hp_pct,
-                                                         FoldCount(s->fold_key.load(std::memory_order_acquire), values.count_pct));
+        if (const auto life_pct = LifePct(*s, values)) {
+            const std::uint16_t pct = *life_pct;
             const std::int32_t passed = Passed(*s, sum, now_ms);
             const std::int32_t took =
                 passed == sum ? sum : passed + Scaled(*s, sum - passed, pct, &EnemyTakes, kEnemyFirstCarry, enemy_hits_);
@@ -292,6 +286,14 @@ public:
         }
         return sum;
     }
+    // design-enemy-health-display P2 (hookshot/src/coop_enemy_hp.h): the percent Step takes `component`'s damage at
+    // (the SAME choice as Step: enemy hp_pct, boss boss_hp_pct, rogue, folded), so its life counts as life x pct / 100
+    // hits; 100 for an address with no life Kind (solo, not marked, not an enemy). Any thread; reads only.
+    std::uint16_t PctFor(std::uint64_t component, const Values& values) const noexcept {
+        const Slot* s = Find(component);
+        const auto pct = s == nullptr ? std::nullopt : LifePct(*s, values);
+        return pct ? *pct : std::uint16_t{100};
+    }
     // How many hits Step changed: on enemies, on our Link (for the log).
     std::uint64_t EnemyHits() const noexcept { return enemy_hits_.load(std::memory_order_relaxed); }
     std::uint64_t LinkHits() const noexcept { return link_hits_.load(std::memory_order_relaxed); }
@@ -317,6 +319,18 @@ private:
         std::atomic<std::int32_t> pass{0};
         std::atomic<std::uint64_t> pass_until{0};
     };
+    // A life Kind's percent (Step and PctFor: the one switch); none for any other Kind.
+    static std::optional<std::uint16_t> LifePct(const Slot& s, const Values& values) noexcept {
+        const Kind kind = static_cast<Kind>(s.kind.load(std::memory_order_acquire));
+        switch (kind) {
+        case Kind::enemy_life: return values.hp_pct;
+        case Kind::boss_life: return values.boss_hp_pct;
+        case Kind::rogue_enemy_life: return RogueHpPct(s.fold_key.load(std::memory_order_acquire));
+        case Kind::folded_enemy_life:
+            return Folded(values.hp_pct, FoldCount(s.fold_key.load(std::memory_order_acquire), values.count_pct));
+        default: return std::nullopt;
+        }
+    }
     using Rule = std::int32_t (*)(std::int32_t, std::uint16_t, std::int32_t&);
     // `first`: the carry a hit starts from, per point of it, when the slot has none at `pct`.
     static std::int32_t Scaled(Slot& s, std::int32_t sum, std::uint16_t pct, Rule rule, std::int32_t first,

@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -12282,4 +12283,56 @@ TEST_CASE("objects: fix-lost-kill-split-0143, a DAMAGE for our enemy not on our 
         Own(owner, id, 1, 3);
         CHECK(Tick(owner, 2700 * kMs, {Enemy(0x100, 0x11, 4)}).writes.empty());
     }
+}
+
+TEST_CASE("objects: boss copies publish their owner's life by Life component, ours never (enemy hearts P2)") {
+    const std::string twinrova = "Enemy_DungeonBoss_Twinrova";
+    Sync owner;
+    Seen e = Enemy(0x100, 0x11, 12, 0.0f, twinrova);
+    Tick(owner, 0, {e});
+    const proto::ObjectId id = *owner.IdOf(0x100);
+    Own(owner, id, 1, 4);
+    const auto samples = All<proto::ObjectSample>(Tick(owner, 10 * kMs, {e}));
+    REQUIRE(samples.size() == 1);
+    CHECK(owner.BossCopyLives().empty());  // (no player number: nothing is anyone's copy)
+
+    Sync copy;
+    Seen c = Enemy(0x200, 0x11, 12, 0.0f, twinrova);
+    Tick(copy, 0, {c}, 2);
+    Own(copy, id, 1, 4);
+    Tick(copy, 1000 * kMs, {c}, 2);
+    CHECK(copy.BossCopyLives().empty());  // a copy with no sample yet: no owner life, nothing (never a guess)
+    proto::ObjectSample s = samples[0];
+    s.player_number = 1;
+    s.state.life = proto::ObjectLife{4, 12};
+    s.state.time = {1100 * kMs, 1};
+    copy.Receive(s);
+    Tick(copy, 1110 * kMs, {c}, 2);
+    CHECK(copy.BossCopyLives() == std::map<std::uint64_t, std::int32_t>{{0x200, 4}});
+    // Hand-over: the boss turns ours (player 2): our own life from then on, not published.
+    Own(copy, id, 2, 5);
+    Tick(copy, 1120 * kMs, {c}, 2);
+    CHECK(copy.BossCopyLives().empty());
+}
+
+TEST_CASE("objects: OwnerLives answers by component, a torn-free whole table, nothing once stale") {
+    using CoopObjects::OwnerLives;
+    auto lives = std::make_unique<OwnerLives>();
+    CHECK_FALSE(lives->Of(0x10, 0));  // never published
+    const std::vector<OwnerLives::Entry> two{{0x10, 7}, {0x20, 30}, {0, 99}};
+    lives->Publish(two, 1000);
+    CHECK(lives->Of(0x10, 1000) == 7);
+    CHECK(lives->Of(0x20, 1500) == 30);
+    CHECK_FALSE(lives->Of(0x30, 1000));
+    CHECK_FALSE(lives->Of(0, 1000));
+    CHECK(lives->Of(0x10, 1000 + OwnerLives::kStaleMs) == 7);
+    CHECK_FALSE(lives->Of(0x10, 1001 + OwnerLives::kStaleMs));  // the walk stopped: the local read again
+    lives->Publish(std::vector<OwnerLives::Entry>{{0x20, 25}}, 4000);  // 0x10 turned ours (or left)
+    CHECK_FALSE(lives->Of(0x10, 4000));
+    CHECK(lives->Of(0x20, 4000) == 25);
+    std::vector<OwnerLives::Entry> many;
+    for (std::uint64_t i = 1; i <= OwnerLives::kSlots + 5; ++i) many.push_back({i, static_cast<std::int32_t>(i)});
+    lives->Publish(many, 5000);
+    CHECK(lives->Of(OwnerLives::kSlots, 5000) == static_cast<std::int32_t>(OwnerLives::kSlots));
+    CHECK_FALSE(lives->Of(OwnerLives::kSlots + 1, 5000));  // (a full table keeps the first kSlots)
 }
