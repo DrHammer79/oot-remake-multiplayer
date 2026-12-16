@@ -74,6 +74,8 @@
 //   or Run asked), the water ones (Stinger: Walk, BasicAttack, Wait: a water form puts Link in deep water, design-form-
 //   kinds-families-0143 phase 5, N6). Biri (no Wait asked),
 //   Peahat (no attack), Shell Blade (Swim only), Octorok/Skulltula/Amos/Deku Baba (no Walk or Run asked).
+//   (These lists are history: design-form-kinds-families-0143 phases 1-7 made most of them rows by its later rules
+//   (root_only, turrets, shots, guesses); each phase's note below says which, and why the rest stay out.)
 // design-form-kinds-families-0143 phase 1 (coord reports/design-form-kinds-families-0143.md + appendix A; the dump
 // romfs read 2026-12-13): the flyers Keese, Fire Keese, Ice Keese, Guay. Their own AI asks Walk 1, BasicAttack 112 and
 // Wait 40; their Walk module flies them (ExecutePhysicsSetForwardDirY; the Keese's also SetMoveUpDir) and Wait hovers,
@@ -122,6 +124,15 @@
 // (ExecuteSkullwalltulaAttackMove, QuerySkullwalltulaFrontWallCheck) work on a body made at Link's feet, off its wall
 // or thread; built by the guess rule, each logs kWallGuess once per form. Camera radius: Enemy_<X>_Dictionary
 // (Skullwalltula 1.3, Skulltula 2.2).
+// design-form-kinds-families-0143 phase 7 (appendix G; the dump romfs read 2026-12-16): the mini-bosses. Dark Link
+// asks Walk 1, Dash 169, Rolling 99, LockOnMove 66, Wait 40, Hide 92, Appear 95; its swings are root only (no AI asks
+// them: it mirrors Link): BasicAttack 112, Charge 67, JumpAttack 114, SideStep 8, BackFlip 10. Its sword and shield
+// come with its own EquipmentUser (kept by the form). Poe Meg asks BasicAttack, Appear, Disappear, Provoke 80, Cower
+// 89, Wait; Walk is root only. Her Disappear is not mapped: it splits her into MegDummy copies (her ActorHolder),
+// which would exist on the owner's game only. Amy, Beth, Joelle ask Walk, BasicAttack, Transform 100, Wait: the Poe's
+// row. All pass check_form. Not read: that a root-only swing or walk plays when asked (phase 7's read; the game code
+// is not on this PC); built by the guess rule, Dark Link and Meg log kRootGuess once per form. Camera radius:
+// Enemy_<X>_Dictionary (Dark Link 1.5, Meg 1.5, Amy 1.4, Beth 1.5, Joelle 1.5).
 // Every kind is held in the fight brain verb LandBattle (860217336, kDrivenBrainVerb), whose AI names the node our
 // moves are asked with. Every ask node passes a TargetPos (the node's input of that name, same files): the moves get
 // a place ahead of the form (`places`), where the enemy's AI puts its foe.
@@ -275,7 +286,14 @@ inline constexpr std::string_view kWallGuess =
     "form wall guess: a wall / thread body made on the ground turns and bites (N5); confirmed by 'form move: slot B "
     "verb 112 asked and taken' with a bite seen, overturned by it refused or the body falling (then not kinds)";
 
-inline constexpr std::array<Kind, 40> kKinds{{
+// design-form-kinds-families-0143 phase 7 (not read): a root-only move no AI of the kind asks (Dark Link's swings, Poe
+// Meg's Walk) plays when we ask it. Confirmed by "form move: slot B verb 112 asked and taken" with the swing seen;
+// overturned by it refused or ending at once (then: the row is out, design phase 7's fallback).
+inline constexpr std::string_view kRootGuess =
+    "form root guess: a root-only move no AI asks plays when asked (phase 7); confirmed by 'form move: slot B verb "
+    "112 asked and taken' with the swing seen, overturned by it refused or ending at once (then the row is out)";
+
+inline constexpr std::array<Kind, 45> kKinds{{
     // design-form-move P1 (3) R1: run 0 (its AS has no Run clip, design-form-kinds-a R1).
     {.enemy = "Enemy_Stalchild", .actor = "CoopForm_Stalchild", .age = Age::child, .walk = 1, .run = 0,
      .attack = {.verb = 112}, .sink = 96, .rise = 95,
@@ -517,6 +535,35 @@ inline constexpr std::array<Kind, 40> kKinds{{
      .poses = {{{.ask = {.verb = 65}}}},
      .places = true, .reach_m = 2.0f, .camera_radius_m = 2.2f, .appear = 0,
      .attack_frames = 90, .a_frames = 0, .r_frames = 0, .guess = kWallGuess},
+    // design-form-kinds-families-0143 phase 7: the mini-bosses (appendix G). Dark Link: Walk, ZR Dash (asked); Y / B
+    // BasicAttack, X Charge, A JumpAttack (every jump attack on A), R BackFlip at rest or back, SideStep left or right
+    // (all root only, kRootGuess), R forward its Rolling (asked).
+    {.enemy = "Enemy_MiddleBoss_DarkLink", .actor = "CoopForm_MiddleBoss_DarkLink", .age = Age::any, .walk = 1,
+     .run = 0, .attack = {.verb = 112, .root_only = true}, .attack2 = {.verb = 67, .root_only = true},
+     .special = {.verb = 169}, .jump = {.verb = 114, .root_only = true},
+     .evade = {.verb = 10, .root_only = true}, .evade_left = {.verb = 8, .root_only = true},
+     .evade_right = {.verb = 8, .root_only = true}, .evade_fwd = {.verb = 99},
+     .places = true, .reach_m = 2.0f, .camera_radius_m = 1.5f, .appear = 0,
+     .attack_frames = 90, .a_frames = 90, .r_frames = 60, .guess = kRootGuess},
+    // Poe Meg: Walk root only (kRootGuess), Y / B BasicAttack, L Provoke, Cower. No A: her Disappear makes her dummies.
+    {.enemy = "Enemy_MiddleBoss_Poe_Meg", .actor = "CoopForm_MiddleBoss_Poe_Meg", .age = Age::any, .walk = 1, .run = 0,
+     .attack = {.verb = 112},
+     .poses = {{{.ask = {.verb = 80}}, {.ask = {.verb = 89}}}},
+     .places = true, .reach_m = 2.0f, .camera_radius_m = 1.5f, .appear = 0,
+     .attack_frames = 90, .a_frames = 0, .r_frames = 0, .guess = kRootGuess},
+    // Amy, Beth, Joelle: the Poe's row (Walk, BasicAttack, A Transform: the fade), all asked.
+    {.enemy = "Enemy_Poe_Amy", .actor = "CoopForm_Poe_Amy", .age = Age::any, .walk = 1, .run = 0,
+     .attack = {.verb = 112}, .jump = {.verb = 100},
+     .places = true, .reach_m = 2.0f, .camera_radius_m = 1.4f, .appear = 0,
+     .attack_frames = 90, .a_frames = 90, .r_frames = 0},
+    {.enemy = "Enemy_Poe_Beth", .actor = "CoopForm_Poe_Beth", .age = Age::any, .walk = 1, .run = 0,
+     .attack = {.verb = 112}, .jump = {.verb = 100},
+     .places = true, .reach_m = 2.0f, .camera_radius_m = 1.5f, .appear = 0,
+     .attack_frames = 90, .a_frames = 90, .r_frames = 0},
+    {.enemy = "Enemy_Poe_Joelle", .actor = "CoopForm_Poe_Joelle", .age = Age::any, .walk = 1, .run = 0,
+     .attack = {.verb = 112}, .jump = {.verb = 100},
+     .places = true, .reach_m = 2.0f, .camera_radius_m = 1.5f, .appear = 0,
+     .attack_frames = 90, .a_frames = 90, .r_frames = 0},
 }};
 
 // The row of form actor `actor` (none: not a kind).

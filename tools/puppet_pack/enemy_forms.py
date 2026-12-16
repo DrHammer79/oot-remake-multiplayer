@@ -175,6 +175,18 @@ KINDS = (
     ("Enemy_Skullwalltula", "CoopForm_Skullwalltula",
      (("Turn", 22, _R), ("BasicAttack", 112, False), ("LockOnWait", 65, False))),
     ("Enemy_Skulltula", "CoopForm_Skulltula", (("Turn", 22, _R), ("BasicAttack", 112, False), ("LockOnWait", 65, False))),
+    # design-form-kinds-families-0143 phase 7 (appendix G): the mini-bosses. Dark Link's swings are root_only (it mirrors
+    # Link: no AI asks them); its Walk, Dash, Rolling are asked. Poe Meg's Walk is root_only; her Disappear is not mapped
+    # (it makes her MegDummy copies, her ActorHolder). Amy, Beth, Joelle: the Poe's moves, all asked.
+    ("Enemy_MiddleBoss_DarkLink", "CoopForm_MiddleBoss_DarkLink",
+     (("Walk", 1, False), ("BasicAttack", 112, _R), ("Charge", 67, _R), ("Dash", 169, False), ("JumpAttack", 114, _R),
+      ("BackFlip", 10, _R), ("SideStep", 8, _R), ("Rolling", 99, False))),
+    ("Enemy_MiddleBoss_Poe_Meg", "CoopForm_MiddleBoss_Poe_Meg",
+     (("Walk", 1, _R), ("BasicAttack", 112, False), ("Provoke", 80, False), ("Cower", 89, False))),
+    ("Enemy_Poe_Amy", "CoopForm_Poe_Amy", (("Walk", 1, False), ("BasicAttack", 112, False), ("Transform", 100, False))),
+    ("Enemy_Poe_Beth", "CoopForm_Poe_Beth", (("Walk", 1, False), ("BasicAttack", 112, False), ("Transform", 100, False))),
+    ("Enemy_Poe_Joelle", "CoopForm_Poe_Joelle",
+     (("Walk", 1, False), ("BasicAttack", 112, False), ("Transform", 100, False))),
 )
 # (the enemy's actor, the form's actor). The hook (coop_enemy_forms.h kForms) makes these same ones.
 FORMS = tuple((enemy, actor) for enemy, actor, _ in KINDS)

@@ -576,7 +576,7 @@ class CheckFormTest(unittest.TestCase):
         for _, actor in enemy_forms.FORMS[20:24]:
             self.assertEqual(enemy_forms.MOVES[actor], (("Walk", 1, False), ("BasicAttack", 112, False)))
         self.assertEqual(enemy_forms.COMMON_MOVES, (("Wait", 40, False),))  # (every row's rest, unchanged)
-        self.assertEqual(len(enemy_forms.KINDS), 40)  # (+ phase 2's five floaters, phase 3's three ground kinds, phase 4's four)
+        self.assertEqual(len(enemy_forms.KINDS), 45)  # (+ phase 2's five floaters, phase 3's three ground kinds, phase 4's four)
 
     def test_the_floaters_ask_their_own_moves(self):
         # design-form-kinds-families-0143 phase 2 (appendix B): the five floaters, after the flyers.
@@ -665,6 +665,22 @@ class CheckFormTest(unittest.TestCase):
             self.assertEqual(enemy_forms.MOVES[actor],
                              (("Turn", 22, True), ("BasicAttack", 112, False), ("LockOnWait", 65, False)), actor)
             self.assertNotIn(actor, enemy_forms.FORM_SHOTS)
+
+    def test_the_mini_bosses_ask_their_own_moves(self):
+        # design-form-kinds-families-0143 phase 7 (appendix G): Dark Link, Poe Meg, Amy, Beth, Joelle after the wall
+        # kinds. Dark Link's swings root_only (no AI asks them); Meg's Walk root_only and her Disappear not mapped (it makes
+        # her MegDummy copies); the three sisters ask the Poe's moves.
+        self.assertEqual([a for _, a in enemy_forms.FORMS[40:45]],
+                         ["CoopForm_MiddleBoss_DarkLink", "CoopForm_MiddleBoss_Poe_Meg", "CoopForm_Poe_Amy",
+                          "CoopForm_Poe_Beth", "CoopForm_Poe_Joelle"])
+        self.assertEqual(enemy_forms.MOVES["CoopForm_MiddleBoss_DarkLink"],
+                         (("Walk", 1, False), ("BasicAttack", 112, True), ("Charge", 67, True), ("Dash", 169, False),
+                          ("JumpAttack", 114, True), ("BackFlip", 10, True), ("SideStep", 8, True), ("Rolling", 99, False)))
+        self.assertEqual(enemy_forms.MOVES["CoopForm_MiddleBoss_Poe_Meg"],
+                         (("Walk", 1, True), ("BasicAttack", 112, False), ("Provoke", 80, False), ("Cower", 89, False)))
+        for sister in ("CoopForm_Poe_Amy", "CoopForm_Poe_Beth", "CoopForm_Poe_Joelle"):
+            self.assertEqual(enemy_forms.MOVES[sister], enemy_forms.MOVES["CoopForm_Poe"], sister)
+        self.assertEqual(len(enemy_forms.KINDS), 45)
 
     def test_the_rest_is_root_only_only_for_rest_root_only_kinds(self):
         # design-form-kinds-families-0143 R1: Wait 40 stays every kind's rest; check_form takes it as root_only only
