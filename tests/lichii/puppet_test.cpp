@@ -6183,6 +6183,7 @@ TEST_CASE("native moves: a player whose poses come is shown by their look donor 
     using CoopPuppet::Planner;
     CoopPuppet::PlannerSettings s;
     s.native_player = true;
+    s.native_body = false;  // design-native-copies-default-0144 P1: LICHII_COOP_NATIVE_BODY=0 gives the row-431 rule
     Planner p(s);
     std::vector<CoopPuppet::Remote> remotes(1);
     remotes[0].number = 2;
@@ -6238,6 +6239,93 @@ TEST_CASE("native moves: a player whose poses come is shown by their look donor 
     CHECK_FALSE(plan(late + Planner::kNativeBackMs).native_parked);
     // A pose from another time (a leaked track) never counts.
     CHECK_FALSE(CoopPose::Comes(2, 1000));
+}
+
+// design-native-copies-default-0144 P1: while their poses come, a player in PLAIN MOVE (standing or moving, nothing in
+// hand, a fresh sample) is shown by their real Player; an action, something drawn or a late sample is their donor's pose.
+TEST_CASE("native body: plain move shows the real Player while poses come, an action their look donor") {
+    NativeReset reset;
+    using CoopPuppet::Planner;
+    CoopPuppet::PlannerSettings s;
+    s.native_player = true;
+    REQUIRE(s.native_body);  // on by default
+    Planner p(s);
+    std::vector<CoopPuppet::Remote> remotes(1);
+    remotes[0].number = 2;
+    remotes[0].young = true;
+    remotes[0].scene = "Kokiri";
+    remotes[0].anim = CoopPuppet::Anim{"Move"};
+    remotes[0].position = {10.0f, 0.0f, 10.0f};
+    CoopPuppet::SetNativeAllowed(1u << 2);
+    const std::string native = CoopNativePlayer::RemoteActorFor(false);
+    const auto plan = [&](std::uint64_t now) {
+        coop::protocol::PlayerPose m;
+        m.player_number = 2;
+        m.skeleton = CoopPose::SkeletonId(120, "Player_Child");
+        CoopPose::Receive(m, now - 10);  // their poses come
+        auto in = p.Plan(kBase, std::string("Kokiri"), CoopPuppet::Vec3{60.0f, 0, 10}, false, remotes, now);  // 50 m
+        REQUIRE(in.targets.size() == 1);
+        CHECK(in.targets[0].actor == native);  // the real Player is kept either way
+        return in.targets[0];
+    };
+    std::uint64_t now = 200'000;
+    CHECK_FALSE(plan(now).native_parked);                  // walking, nothing drawn: live
+    remotes[0].anim = CoopPuppet::Anim{"Wait"};
+    CHECK_FALSE(plan(now += 20).native_parked);            // standing: live
+    remotes[0].drawn = std::uint8_t{0};
+    CHECK_FALSE(plan(now += 20).native_parked);            // drawn bits known, none set: live
+    remotes[0].drawn = std::uint8_t{1};                    // sword out
+    auto t = plan(now += 20);
+    CHECK(t.native_parked);
+    CHECK(t.park_why == std::string("an action: their look donor shows their pose"));
+    remotes[0].drawn = std::uint8_t{0};
+    remotes[0].anim = CoopPuppet::Anim{"AttackA"};          // a swing: their pose
+    CHECK(plan(now += 20).native_parked);
+    remotes[0].anim = CoopPuppet::Anim{"Move"};             // walking again: back after kNativeBackMs, not at once
+    CHECK(plan(now += 20).native_parked);
+    CHECK(plan(now += Planner::kNativeBackMs - 1).native_parked);
+    CHECK_FALSE(plan(now += 1).native_parked);
+    remotes[0].sample_age_ms = CoopNativeKeep::kFreshMs + 1;  // a late sample: their donor
+    t = plan(now += 20);
+    CHECK(t.native_parked);
+    CHECK(t.park_why == std::string("their sample is late: their look donor shows their pose"));
+    remotes[0].sample_age_ms = CoopNativeKeep::kFreshMs;
+    CHECK(plan(now += 20).native_parked);                  // fresh again: back after kNativeBackMs
+    CHECK_FALSE(plan(now += Planner::kNativeBackMs).native_parked);
+    // A holder keeps its rule (rows 435/436): its real Player, whatever it does.
+    remotes[0].anim = CoopPuppet::Anim{"LiftReady"};
+    remotes[0].drawn = std::uint8_t{1};
+    CHECK_FALSE(plan(now += 20).native_parked);
+    remotes[0].anim = CoopPuppet::Anim{"Move"};
+    remotes[0].drawn = std::uint8_t{0};
+    // The 5 s line: swaps and late frames were counted.
+    p.TakeNotes();
+    plan(now += 5000);
+    bool said = false;
+    for (const auto& line : p.TakeNotes()) {
+        if (line.rfind("native body: P2 shown live ", 0) == 0) {
+            said = true;
+            CHECK(line.find(" swaps (gap max ") != std::string::npos);
+            CHECK(line.find("fresh-test drops 1") != std::string::npos);
+        }
+    }
+    CHECK(said);
+}
+
+TEST_CASE("native body: PlainMove") {
+    using CoopPuppet::Planner;
+    CoopPuppet::Remote r;
+    CHECK(Planner::PlainMove(r));  // nothing known: moves, nothing drawn, age unknown
+    r.anim = CoopPuppet::Anim{"Turn"};
+    CHECK(Planner::PlainMove(r));
+    r.drawn = std::uint8_t{2};  // shield on the arm
+    CHECK_FALSE(Planner::PlainMove(r));
+    r.drawn = std::uint8_t{0};
+    r.sample_age_ms = CoopNativeKeep::kFreshMs + 1;
+    CHECK_FALSE(Planner::PlainMove(r));
+    r.sample_age_ms = 16;
+    r.anim = CoopPuppet::Anim{"Roll"};
+    CHECK_FALSE(Planner::PlainMove(r));
 }
 
 // rc4 tour (the Kakariko gate): a hold, our cutscene or a ride only parks the real Player (their donor stands in);
