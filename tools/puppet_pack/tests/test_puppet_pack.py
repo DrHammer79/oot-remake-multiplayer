@@ -6073,11 +6073,14 @@ class CarrySeat(unittest.TestCase):
         own = "Component/RidableParam/CoopPuppet_Child.game__component__RidableParam.bgyml"
         self.assertEqual(byml.loads(ap)["Components"]["RidableRef"], "?" + own)
         self.assertEqual(byml.loads(sarc.read(pack)[own]), byml.loads(byml.dumps(build.carry_seat_param())))
-        # (no lifting, no seat: the option alone gives none; an adult copy never has one)
+        # (no lifting, no seat: the option alone gives none; an adult copy has one only where adults lift:
+        # LIFTABLE_VARIANTS, ("Child", "Adult") once build-carry-any-age-0144 is in)
         _, plain, _, _ = build.build_pack(fake_player_pack("Child"), "Child", carry_seat=True)
         self.assertNotIn("RidableRef", byml.loads(plain)["Components"])
         _, adult, _, _ = build.build_pack(fake_player_pack("Adult"), "Adult", liftable=lift, carry_seat=True)
-        self.assertNotIn("RidableRef", byml.loads(adult)["Components"])
+        self.assertEqual("RidableRef" in byml.loads(adult)["Components"], "Adult" in build.LIFTABLE_VARIANTS)
+        _, adult, _, _ = build.build_pack(fake_player_pack("Adult"), "Adult", liftable=lift)
+        self.assertNotIn("RidableRef", byml.loads(adult)["Components"])   # the default build: no seat at any age
 
 
 class NupFilesCoverTest(unittest.TestCase):
