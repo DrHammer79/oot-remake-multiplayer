@@ -460,6 +460,7 @@ Options Options::Read(std::string_view coop_ini, std::string_view options_ini, b
     o.floor_switches = IniGet(options_ini, "floor_switches").value_or("") != "off";
     o.pickups_shared = IniGet(options_ini, "pickups").value_or("") == "shared";
     o.pause_world = !Off(IniGet(options_ini, "pause_world"));   // (on unless turned off: owner 2026-11-29)
+    o.trial_arena = IniGet(options_ini, "trial_arena").value_or("");   // (design-rogue-core 3; "": BarinadeStage)
     {   // Heroes vs Villains: the same keys and values as the host's MOD_SETTINGS (coop/protocol/heroes_villains.hpp)
         std::vector<coop::protocol::ModSetting> hv;
         for (const auto& e : coop::protocol::hv_setting_entries(coop::protocol::HvSettings{.hero_respawns = 0})) {
@@ -582,6 +583,8 @@ void Options::Write(std::string& coop_ini, std::string& options_ini) const {
     }
     o = gold_own ? IniSet(o, "gold_skulltulas", "own", true) : IniUnset(o, "gold_skulltulas");
     o = race ? IniSet(o, "race", "on", true) : IniUnset(o, "race");
+    // (design-rogue-field-arena F1: the menu's Arena row; the first arena, BarinadeStage: no line)
+    o = trial_arena.empty() ? IniUnset(o, "trial_arena") : IniSet(o, "trial_arena", trial_arena, true);
     o = floor_switches ? IniUnset(o, "floor_switches") : IniSet(o, "floor_switches", "off", true);
     o = pickups_shared ? IniSet(o, "pickups", "shared", true) : IniUnset(o, "pickups");   // (not shared: no line)
     o = pause_world ? IniUnset(o, "pause_world") : IniSet(o, "pause_world", "off", true);   // (on, the default: no line)

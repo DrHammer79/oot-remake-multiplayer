@@ -2033,6 +2033,31 @@ class OneTimeKeysTest(unittest.TestCase):
         self.assertEqual(self.run_it(), 0)
         self.assertEqual(self.listed(), ("served - -", [0x10, 0x16, 0x17, 0x19], []))
 
+    def test_base_and_update_lists_the_newest_one(self):
+        """fix-one-time-list-missing-0144 (rows 1317-1356): a .nup with the base game and an update (or a dump of both)
+        keeps the base's GameDataList.Product.100 beside the update's: the list is the update's, never none."""
+        older = {"Data": {"Bool64bitKey": [], "Bool": []}}
+        self.put(os.path.join(self.romfs, "GameData", "GameDataList.Product.100.byml.zs"), older)
+        self.assertEqual(self.run_it(), 0)
+        self.assertEqual(self.listed(), ("served - -", [0x10, 0x16, 0x17, 0x19], []))
+        self.assertIn(f"The game's list: {GD} (GameDataList.Product.100.byml.zs beside it", self.lines[0])
+        self.assertEqual(mt.game_saved_list(["GameDataList.Product.111.byml.zs", "GameDataList.Product.99.byml.zs",
+                                             "GameDataList.Product.110.byml.zs"]), "GameDataList.Product.111.byml.zs")
+        self.assertEqual(mt.game_saved_list(["GameDataList.byml.zs"]), "GameDataList.byml.zs")
+        self.assertIsNone(mt.game_saved_list([]))
+
+    def test_not_listed_says_which_game_file_is_missing(self):
+        shutil.rmtree(os.path.join(self.romfs, "Banc"))
+        self.assertEqual(self.run_it(), 0)
+        self.assertEqual(self.lines, [f"One-time pickups: not listed: no Banc folder in the game's files ({self.romfs}): "
+                                      "each is shared once seen in a game, as before."])
+        shutil.rmtree(os.path.join(self.romfs, "GameData"))
+        self.run_it()
+        self.assertIn("not listed: no GameData/GameDataList in the game's files", self.lines[0])
+        self.run_it(romfs="")
+        self.assertIn("not listed: the game's own files were not read (--romfs)", self.lines[0])
+        self.assertFalse(os.path.exists(os.path.join(self.mods, mt.ONE_TIME_FILE)))
+
     def test_heart_pieces_and_containers_are_named_for_the_heart_check(self):
         """Rows 514/515: the host's save check counts the taken heart pieces and containers from these lines."""
         self.assertEqual(self.run_it(), 0)
@@ -2660,9 +2685,10 @@ class MergeMembersTest(unittest.TestCase):
         self.assertEqual(got["Phive/His.bgyml"], b"his own")
 
     def test_the_puppet_packs_own_actor_packs_are_left_as_before(self):
-        # (Player_Adult: a pack the puppet pack ships whose members are merged on purpose, as for its liftable
-        # Player_Child, is not this test's case)
-        self.ACTOR = "Pack/Actor/Player_Adult.pack.zs"
+        # (Player_Child and Player_Adult: packs the puppet pack ships whose members are merged on purpose for their
+        # LiftableRef, PACK_ARCHIVES, are not this test's case: any other actor pack it ships is)
+        self.assertNotIn("Pack/Actor/Npc_Zora_Ruto_Child_001.pack.zs", mt.PACK_ARCHIVES)
+        self.ACTOR = "Pack/Actor/Npc_Zora_Ruto_Child_001.pack.zs"
         game = self.actor_packs()
         shutil.rmtree(self.seed)
         pack_pack = self.archive(dict(game, **{"AI/Player.action.walk.module.ainb": b"pack walk"}))
@@ -4466,6 +4492,35 @@ class ProfileOrderTest(unittest.TestCase):
         self.assertEqual(self.order(), ["c", "a", "d"])   # (the last one's file wins: lower in the list wins)
         self.write_profile([{"id": "local/c", "path": "mods/c"}], mods_recorded=True)
         self.assertEqual(self.order(), ["c"])             # (recorded: a folder it does not name was copied in since)
+
+    def test_row_1224_a_nested_unnamed_folder_wins_over_a_listed_one_as_v4_orders(self):
+        # (fix-rows-winner-mod-order-0144, row 1224: 'Fierce Deity Mask - OG' listed, the nested
+        # MajorasMask-v1.0.2/MajorasMask-v1.0.2/MajorasMask dropped in and not named, both ship RSDB/ActorInfo: v4 puts the
+        # rows the list names first and the others after them by id, the last one's file wins; the module's
+        # LongshotOrder orders the same, mods_v4_test "row 1224")
+        fierce, nested = "Fierce Deity Mask - OG", "MajorasMask-v1.0.2/MajorasMask-v1.0.2/MajorasMask"
+        for m in (fierce, nested):
+            self.put_table(m, {1: 1})
+        self.write_profile([{"id": f"local/{fierce}", "path": f"mods/{fierce}"}])
+        self.assertEqual(self.order(), [fierce, nested])
+        self.write_profile([{"id": f"local/{nested}", "path": f"mods/{nested}"}])
+        self.assertEqual(self.order(), [nested, fierce])
+        self.write_profile([])
+        self.assertEqual(self.order(), [fierce, nested])   # (both unnamed: by id, local/majoras... last)
+        self.write_profile([{"id": f"local/{fierce}", "path": f"mods/{fierce}"}], mods_recorded=True)
+        self.assertEqual(self.order(), [fierce])            # (recorded: the nested one was copied in since: off)
+
+    def test_a_folder_under_a_mod_toml_folder_is_no_mod(self):
+        # (Longshot v4 code_mods::walk and the module's Find stop at a folder with mod.toml: a romfs under it is never
+        # served, so the merge must not take its tables as the winner's)
+        self.put_table("Fierce Deity Mask - OG", {1: 1})
+        self.put_table("MajorasMask-v1.0.2/MajorasMask", {1: 1})
+        with open(self.path("MajorasMask-v1.0.2", "mod.toml"), "w") as f:
+            f.write('name = "Majora"\n')
+        self.put_table(".hidden/x", {1: 1})
+        self.assertEqual(sorted(mt.find_mods(self.mods)), ["Fierce Deity Mask - OG"])
+        self.write_profile([])
+        self.assertEqual(self.order(), ["Fierce Deity Mask - OG"])
 
     def test_a_folder_is_switched_by_its_exact_id_only(self):
         # (review CHANGES round 4: Longshot v4 loader/mod.rs read_state, the module's FromList + TomlRows, kit-paths.ps1

@@ -198,6 +198,20 @@ constexpr bool InputOff(bool world_runs, MenuKind k, bool picture_live = false) 
 constexpr bool FormsInputOff(MenuKind k, bool world_free) {
     return k == MenuKind::kForms && world_free;
 }
+// fix-quickswitch-camera-0144 (dauro 12-16: "turn off camera controls when navigating the quick switch menu for gear"):
+// the R item choice (UIShortCutScreen, also what the D-pad's quick gear switching opens) moves its cursor with the right
+// stick, which the screen reads from the controller itself. It takes none of the menu's holds, so the world and the
+// player camera's update (f_80644c80) run under it, solo and in a session alike: nothing is let go for it, WorldRuns
+// stays false and InputOff never covers it. The camera takes that same stick from our Link's pad read (main+0x574f68:
+// controller +0x128 into s12/s11, stored to the Player's blackboard; the camera reads it at blackboard +0x538/+0x53c
+// and scales it by its turn speeds f_80643f10 / f_80643b60), so it turned with the cursor. While the item choice is in
+// front the camera stick is zeroed at that read (the screen still reads the controller) and the module's camera turn
+// keeps the mouse camera's angles (hos_coop_turn); the move stick and the buttons keep their own rules. Only the item
+// choice: the + / - menus take holds (solo: the world stops; a session: InputOff zeroes the whole pad), the forms strip
+// zeroes both sticks before the game gets them, and the ocarina's notes keep our Link's pad for the songs.
+constexpr bool CameraOff(MenuKind k) {
+    return k == MenuKind::kQuick;
+}
 // The ocarina's notes screen is open (design-pause-run-v2 phase 1a), read as QuickSwitchOpen reads the R item choice
 // (coop_map_page.h): one of the screens patch 0018 says ran in the last 100 ms has the class UIOcarinaScreen's vtable
 // (0x84c0a4f8, named by its factory 0x84c0a860 slot 2: tools/game_scan/vtables.py on main 1.1.1, 2026-12-03;
@@ -507,6 +521,10 @@ void OnScreen(void* ctx, MenuKind (*kind_now)()) noexcept;
 bool WorldRuns() noexcept;
 // InputOff(WorldRuns(), the menu kind the world runs under): what both input-off wraps read. Any thread.
 bool OurInputOff() noexcept;
+// fix-quickswitch-camera-0144: CameraOff(the menu kind the last screen update saw in front), while that update is
+// Fresh: the pad site zeroes our Link's camera stick and hos_coop_turn keeps the camera's angles. Solo, co-op idle and
+// a session alike (no setting: the item choice never stops the world). Any thread.
+bool CameraInputOff() noexcept;
 // fix-tp-event: RefuseMapChangeUnderMenu(event_name, WorldRuns()), for the request wrap. Any thread.
 bool RefuseMapChangeNow(std::string_view event_name) noexcept;
 // The menu kind in front as the screen update last saw it (OurInputOff's), for log lines (coop_scene_flow.h). Any thread.

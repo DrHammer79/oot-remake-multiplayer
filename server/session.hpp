@@ -279,6 +279,13 @@ struct SessionConfig {
   // chase change left the stunner's copy stunned while the owner's enemy kept attacking (geno-polish-ai). A stun
   // cannot shuttle: a copy that shows its owner's stun never asks, so a new ask needs a new stun.
   std::uint64_t stun_handover_cooldown_us = 1'000'000;
+  // fix-boss-sync-0144 (issues 150, 437): a boss stun by a copy that a passing term refused (this cooldown, another
+  // ask still pending; not an unfit stunner's) is asked again once that term ends, for this long after the
+  // stun. Before, it was dropped: the stunner's boss lay stunned (Gohma's eye open, King Dodongo 'Down' after his
+  // bomb) while the owner's went on moving, and only the owner could hurt it. Not asked again once the owner's boss
+  // shows a stun too (both games agree), in its finish, or when it is the stunner's already. Inside the copy's own
+  // late window (CoopBossNative kHitLateSteps, 60 steps): its stun's asks are made late as ours. 0: off.
+  std::uint64_t boss_stun_retry_us = 1'500'000;
   // Issue 101: a game that is not the owner says its copy chases its own
   // Link (OBJECT_PRESENT flag targeting). Its game is the only one whose
   // enemy moves right, so out of a fight the object goes to that player once
@@ -703,7 +710,7 @@ struct Stats {
   std::uint64_t lifts_watched = 0;        // LIFT_PLACE / LIFT_ANSWER copies to a third sharing game in the scene
   std::uint64_t lifts_not_sharing = 0;    // LIFT_ASK answered not_sharing by the server
   std::uint64_t lifts_unplaced = 0;       // LIFT_ASK answered too_far: the lifter's place not known there
-  std::uint64_t lifts_not_young = 0;      // LIFT_ASK answered not_young / LIFT_PLACE dropped: not a child Link
+  std::uint64_t lifts_not_young = 0;      // LIFT_ASK answered not_young / LIFT_PLACE dropped: no age read yet
   std::uint64_t pvp_strikes_relayed = 0;  // PVP_STRIKE passed on to its victim
   std::uint64_t pvp_strikes_dropped = 0;  // PvP off, not native, other scene, no fresh place, not its object
   std::uint64_t pvp_strikes_flood = 0;    // past kPvpStrikesPerSecond from one attacker
@@ -1160,6 +1167,14 @@ class Session {
     // fix-kd-down-stall-0144 (boss_stun_hold_max_us): the same for its stun (anim::IsStun).
     std::uint64_t stun_since = 0;
     bool stun_hold_said = false;
+    // fix-boss-sync-0144 (boss_stun_retry_us): a boss root's stun by a copy that a passing term refused, asked again
+    // by run_ownership (retry_boss_stun) once the term ends. `why`: the last term that held it.
+    struct StunRetry {
+      ConnectionId stunner = 0;
+      std::uint64_t at = 0;
+      std::string why;
+    };
+    std::optional<StunRetry> stun_retry;
     // Boss turns (boss_turn_us): when its current fight began; 0: not in one.
     std::uint64_t fight_began = 0;
     // fix-528 phase 1: a boss root's fight, for its `boss fight:` line (every boss_fight_line_us while it changes, and
@@ -1170,6 +1185,8 @@ class Session {
       std::uint32_t stuns_asked = 0, stuns_given = 0;
       std::uint32_t refused_cooldown = 0, refused_owner_hit = 0, refused_pending = 0, refused_unfit = 0,
                     refused_finish = 0;
+      // fix-boss-sync-0144: refused stuns asked again (boss_stun_retry_us): given, met by the owner's own stun, lapsed.
+      std::uint32_t again_given = 0, again_met = 0, again_lapsed = 0;
       std::uint64_t said_at = 0;
       bool changed = false;  // since its last line
       bool ended = false;    // its end line said (until it is alive again)
@@ -1491,6 +1508,8 @@ class Session {
   bool keeps_roll(Object& o, const Connection& owner, bool owner_cut, std::uint64_t now_us);
   // fix-kd-down-stall-0144: the same for a boss in its stun (anim::IsStun), up to boss_stun_hold_max_us.
   bool keeps_stun(Object& o, const Connection& owner, bool owner_cut, std::uint64_t now_us);
+  // fix-boss-sync-0144: a refused boss stun asked again (Object::stun_retry, boss_stun_retry_us); true: asked now.
+  bool retry_boss_stun(const protocol::ObjectId& oid, Object& o, std::uint64_t now_us);
   // The same for the owner of a boss or of an enemy in its fight, sooner (fight_owner_dead_us, fight_owner_paused_us).
   // Row 222 (option C): a boss group's root that a game says is a battle manager (object_presence::battle_manager:
   // Twinrova's KotakeKoumeBattleManager), with no root of its own. It changes owner only when its owner is

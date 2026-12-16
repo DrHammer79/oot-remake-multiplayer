@@ -6,6 +6,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <iterator>
 #include <mutex>
@@ -56,6 +57,7 @@ namespace {
 
 std::atomic<std::uint64_t> g_our_user{0};
 std::atomic<std::uint64_t> g_our_effect_user{0};
+std::atomic<std::uint64_t> g_our_effect_xlink{0};  // fix-puppet-link-effects-0144: its property names
 std::array<std::atomic<std::uint64_t>, kPieces> g_our_piece_users{};
 std::atomic<std::uint64_t> g_our_navi_user{0};
 std::atomic<std::uint64_t> g_our_navi_sound_user{0};  // build-sync-net-lanes-0144 P3: her voice
@@ -216,14 +218,12 @@ std::size_t SlotFor(const Player& player, std::string_view name, bool& kill) {
 // owner5c U2 (symptom 1: Nayru's Love not on puppets): the Link effect Player's receiver outcomes, ungated, once per
 // key and outcome on this Player (kReportedMax in all). Until now only "has no effect user" was said; a refused search
 // or a start was said only with the debug switch, so a held key that never showed left no line at all.
-bool LinkEffectCells(const Player& player) {
-    return player.cells.handle == block::kEffectHandle;
-}
 // The key is the name and the whole outcome; only 'detail' (a value that differs each time, as the emit result) is
 // left out of it (owner5c U2 review 1: each refusal reason is its own outcome).
 void ReportEffect(Player& player, const std::string& who, const Say& say, std::string_view name,
                   std::string_view outcome, std::string_view detail = {}) {
-    if (!LinkEffectCells(player) || player.reported.size() >= kReportedMax) {
+    // fix-puppet-link-effects-0144: every effect Player (the Link's, held pieces', Navi's), not the sound one.
+    if (std::string_view(player.cells.what) == "sound" || player.reported.size() >= kReportedMax) {
         return;
     }
     const std::string& label = player.who.empty() ? who : player.who;
@@ -233,7 +233,7 @@ void ReportEffect(Player& player, const std::string& who, const Say& say, std::s
     if (!player.reported.insert(std::move(key)).second) {
         return;
     }
-    say("link effect: '" + std::string(name) + "' of " + label + " " + std::string(outcome) + std::string(detail) +
+    say("link " + std::string(player.cells.what) + ": '" + std::string(name) + "' of " + label + " " + std::string(outcome) + std::string(detail) +
         ", effect user " + Hex(player.user) + " '" + player.user_name + "' (owner5c U2; once per key)");
 }
 // Whether a name a search did not find on this user is looked for again now (kMissingRetryMs).
@@ -251,6 +251,13 @@ struct Counters {
     std::atomic<std::uint64_t> kept{0}, kept_sound{0};
 };
 Counters g_count;
+// fix-puppet-link-effects-0144: the effect cells' counts (EffectCounts), any thread.
+struct EffectCounters {
+    std::atomic<std::uint64_t> started{0}, at_once{0}, never{0}, stale{0}, budget_waits{0};
+    std::atomic<std::uint64_t> killed_by_end{0}, killed_age_sum{0}, killed_age_max{0}, killed_young{0};
+};
+EffectCounters g_effect;
+std::optional<std::string> g_effect_line;  // the frame's thread only: the last window's line, not yet taken
 std::mutex g_kept_event_mutex;  // tried only (the pause wrap never waits)
 std::string g_kept_event;       // under g_kept_event_mutex
 std::array<std::atomic<std::uint64_t>, kCopyUsersMax> g_copy_users{};
@@ -285,6 +292,8 @@ std::optional<CoopPuppet::Call> Emit(Player& player, CoopPuppet::Guest& guest, s
     player.started[slot] = {player.name, now_ms};
     if (SoundCells(player) && g_copy_any.load(std::memory_order_relaxed)) {
         g_count.relayed_started.fetch_add(1, std::memory_order_relaxed);  // design-fix-coop-sfx-dropout: R
+    } else if (!SoundCells(player)) {
+        g_effect.started.fetch_add(1, std::memory_order_relaxed);  // fix-puppet-link-effects-0144
     }
     CoopPuppet::Call c;
     c.function = main_base + addr::kEmit;
@@ -324,7 +333,8 @@ std::uint64_t OurUser() {
     return g_our_user.load(std::memory_order_relaxed);
 }
 
-void SetOurEffectUser(std::uint64_t user) {
+void SetOurEffectUser(std::uint64_t user, std::uint64_t xlink) {
+    g_our_effect_xlink.store(xlink, std::memory_order_relaxed);
     g_our_effect_user.store(user, std::memory_order_relaxed);
 }
 
@@ -527,6 +537,65 @@ std::vector<std::uint64_t> EventsOf(std::uint64_t user, std::uint64_t asset, con
 }
 }  // namespace
 
+// fix-puppet-link-effects-0144: our Link's property values (OnEmit) and the readers.
+namespace {
+std::mutex& OurPropsMutex() {
+    static std::mutex m;
+    return m;
+}
+std::map<std::string, PropSnapshot, std::less<>>& OurPropsMap() {  // under OurPropsMutex
+    static std::map<std::string, PropSnapshot, std::less<>> m;
+    return m;
+}
+struct NamesCache {  // under OurPropsMutex: our xlink's names, read once per xlink
+    std::uint64_t xlink = 0;
+    std::vector<std::string> names;
+};
+NamesCache& OurNames() {
+    static NamesCache c;
+    return c;
+}
+std::vector<std::string> PropNames(const std::function<bool(std::uint64_t, void*, std::size_t)>& read,
+                                   std::uint64_t xlink) {
+    namespace na = CoopNaviState::addr;
+    std::vector<std::string> out;
+    const auto scan = [&](std::uint64_t table, std::uint64_t count_at, std::uint64_t entries_at) {
+        std::int32_t count = 0;
+        std::uint64_t entries = 0;
+        if (table == 0 || !read(table + count_at, &count, sizeof count) || count <= 0 ||
+            !read(table + entries_at, &entries, sizeof entries) || entries == 0) {
+            return;
+        }
+        for (std::int32_t i = 0; i < count && out.size() < kPropsMax; ++i) {
+            std::uint64_t entry = 0, chars = 0;
+            std::int32_t size = 0;
+            std::array<char, 64> text{};
+            if (read(entries + 8u * static_cast<std::uint64_t>(i), &entry, sizeof entry) && entry != 0 &&
+                read(entry + na::kEntryName, &chars, sizeof chars) && chars != 0 &&
+                read(entry + na::kEntrySize, &size, sizeof size) && size > 0) {
+                read(chars, text.data(), std::min<std::size_t>(static_cast<std::size_t>(size), text.size() - 1));
+            }
+            out.emplace_back(text.data());  // (unreadable: "", so the indices stay the game's)
+        }
+    };
+    std::uint64_t first = 0, second = 0;
+    if (xlink == 0 || !read(xlink + na::kNames, &first, sizeof first)) return out;
+    scan(first, na::kNamesCount, na::kNamesEntries);
+    if (read(xlink + na::kNames2, &second, sizeof second)) scan(second, na::kNames2Count, na::kNames2Entries);
+    return out;
+}
+std::vector<std::uint32_t> PropValues(const std::function<bool(std::uint64_t, void*, std::size_t)>& read,
+                                      std::uint64_t user, std::size_t count) {
+    std::uint64_t values = 0;
+    std::vector<std::uint32_t> out(count, 0);
+    if (count == 0 || user == 0 || !read(user + addr::kUserFloats, &values, sizeof values) || values == 0 ||
+        !read(values, out.data(), 4 * count)) {
+        return {};
+    }
+    return out;
+}
+}  // namespace
+
 void EmitBegin() {
     ++t_depth;
 }
@@ -670,6 +739,17 @@ bool OnEmit(std::uint64_t user, std::uint64_t asset_cell, const Read& read) {
         }
         NoteFirst(piece, name);
         OurEnds(piece).Started(name, SteadyMs());
+        if (piece == 0 && PropKey(name)) {  // fix-puppet-link-effects-0144: our values, for the receiver's props line
+            const std::uint64_t xlink = g_our_effect_xlink.load(std::memory_order_relaxed);
+            PropSnapshot snap;
+            {
+                std::lock_guard names_lock(OurPropsMutex());
+                if (OurNames().xlink != xlink) OurNames() = NamesCache{xlink, PropNames(read, xlink)};
+                snap.names = OurNames().names;
+            }
+            snap.values = PropValues(read, user, snap.names.size());
+            if (!snap.values.empty()) NoteOurProps(name, std::move(snap));
+        }
         CaughtEffects().push_back(EffectOut{std::move(name), false, piece});
         return true;
     }
@@ -759,6 +839,94 @@ std::string SoundCountLine(const SoundCounts& c) {
     return line + "; copy event asks refused " + std::to_string(c.refused) + " ('" + c.refused_event + "')";
 }
 
+std::string EffectCountLine(const EffectCounts& c) {
+    std::string line = "coop: link effect count " + std::to_string(kSoundCountEveryMs / 1000) + " s: started " +
+                       std::to_string(c.started) + " (in its user's list at once " + std::to_string(c.at_once) +
+                       " / never in it " + std::to_string(c.never) + "), dropped stale " + std::to_string(c.stale) +
+                       " (older than " + std::to_string(kHeardStaleMs) + " ms), budget waits " +
+                       std::to_string(c.budget_waits) + ", killed by the sender's end " +
+                       std::to_string(c.killed_by_end);
+    if (c.killed_by_end != 0) {
+        line += " (age avg " + std::to_string(c.killed_age_sum / c.killed_by_end) + " ms, max " +
+                std::to_string(c.killed_age_max) + " ms, under " + std::to_string(kEndAfterMs) + " ms " +
+                std::to_string(c.killed_young) + ")";
+    }
+    return line + " (fix-puppet-link-effects-0144)";
+}
+
+std::optional<std::string> TakeEffectCountLine() {
+    return std::exchange(g_effect_line, std::nullopt);
+}
+
+
+PropSnapshot ReadProps(const std::function<bool(std::uint64_t, void*, std::size_t)>& read, std::uint64_t xlink,
+                       std::uint64_t user) {
+    PropSnapshot s;
+    s.names = PropNames(read, xlink);
+    s.values = PropValues(read, user, s.names.size());
+    if (s.values.empty()) s.names.clear();
+    return s;
+}
+
+std::string PropText(std::uint32_t bits) {
+    if (bits != 0 && bits < 0x10000) return std::to_string(bits);  // an integer (as a float it would be denormal)
+    float f = 0.0f;
+    std::memcpy(&f, &bits, sizeof f);
+    char buf[32];
+    std::snprintf(buf, sizeof buf, "%g", static_cast<double>(f));
+    return buf;
+}
+
+std::string PropsLine(std::string_view name, std::string_view body, const PropSnapshot& theirs,
+                      const std::optional<PropSnapshot>& ours, bool in_list) {
+    std::string line = "link effect props: '" + std::string(name) + "' of " + std::string(body) +
+                       (in_list ? " (in its list at once): " : " (never in its list): ");
+    if (theirs.values.empty()) return line + "its user's properties not readable (fix-puppet-link-effects-0144)";
+    std::size_t listed = 0, differ = 0;
+    std::string items;
+    const bool compare = ours && ours->names == theirs.names && ours->values.size() == theirs.values.size();
+    for (std::size_t i = 0; i < theirs.values.size(); ++i) {
+        if (compare && ours->values[i] == theirs.values[i]) continue;
+        ++differ;
+        if (listed >= kPropsListMax) continue;
+        ++listed;
+        items += (items.empty() ? "" : ", ") + (theirs.names[i].empty() ? "#" + std::to_string(i) : theirs.names[i]) +
+                 "=" + PropText(theirs.values[i]) + (compare ? " (ours " + PropText(ours->values[i]) + ")" : "");
+    }
+    line += std::to_string(theirs.values.size()) + " properties; ";
+    if (compare) {
+        line += std::to_string(differ) + " differ from ours at our last emit of it" + (differ ? ": " + items : "");
+    } else {
+        line += std::string(ours ? "ours have other names" : "ours not known (we did not emit it yet)") +
+                "; theirs: " + items;
+    }
+    if (differ > listed) line += ", ... (" + std::to_string(differ - listed) + " more)";
+    return line + " (fix-puppet-link-effects-0144; once per key)";
+}
+
+void NoteOurProps(std::string_view name, PropSnapshot snap) {
+    std::lock_guard lock(OurPropsMutex());
+    auto& m = OurPropsMap();
+    if (const auto it = m.find(name); it != m.end()) {
+        it->second = std::move(snap);
+    } else if (m.size() < kPropKeys.size()) {
+        m.emplace(std::string(name), std::move(snap));
+    }
+}
+
+std::optional<PropSnapshot> OurProps(std::string_view name) {
+    std::lock_guard lock(OurPropsMutex());
+    const auto it = OurPropsMap().find(name);
+    if (it == OurPropsMap().end()) return std::nullopt;
+    return it->second;
+}
+
+void ForgetOurProps() {
+    std::lock_guard lock(OurPropsMutex());
+    OurPropsMap().clear();
+    OurNames() = NamesCache{};
+}
+
 std::optional<std::string> SoundCountDue(std::uint64_t now_ms, bool world_runs, const TakeRefused& take_refused) {
     bool any = false;
     for (std::size_t i = 0; i < kCopyUsersMax; ++i) {
@@ -793,6 +961,19 @@ std::optional<std::string> SoundCountDue(std::uint64_t now_ms, bool world_runs, 
         c.kept_event = std::exchange(g_kept_event, {});
     }
     if (take_refused) std::tie(c.refused, c.refused_event) = take_refused();
+    {  // fix-puppet-link-effects-0144: the effect cells' window (no copy needed: puppets and donors play them too)
+        EffectCounts e;
+        e.started = g_effect.started.exchange(0, std::memory_order_relaxed);
+        e.at_once = g_effect.at_once.exchange(0, std::memory_order_relaxed);
+        e.never = g_effect.never.exchange(0, std::memory_order_relaxed);
+        e.stale = g_effect.stale.exchange(0, std::memory_order_relaxed);
+        e.budget_waits = g_effect.budget_waits.exchange(0, std::memory_order_relaxed);
+        e.killed_by_end = g_effect.killed_by_end.exchange(0, std::memory_order_relaxed);
+        e.killed_age_sum = g_effect.killed_age_sum.exchange(0, std::memory_order_relaxed);
+        e.killed_age_max = g_effect.killed_age_max.exchange(0, std::memory_order_relaxed);
+        e.killed_young = g_effect.killed_young.exchange(0, std::memory_order_relaxed);
+        g_effect_line = e.Any() ? std::optional<std::string>(EffectCountLine(e)) : std::nullopt;
+    }
     if (!g_copy_seen.exchange(any, std::memory_order_relaxed)) return std::nullopt;  // no copy this window: no line
     return SoundCountLine(c);
 }
@@ -805,6 +986,12 @@ void ResetSoundCounts() {
     g_copy_any.store(false, std::memory_order_relaxed);
     g_copy_seen.store(false, std::memory_order_relaxed);
     g_window_ms = 0;
+    g_effect_line.reset();
+    for (auto* a : {&g_effect.started, &g_effect.at_once, &g_effect.never, &g_effect.stale, &g_effect.budget_waits,
+                    &g_effect.killed_by_end, &g_effect.killed_age_sum, &g_effect.killed_age_max,
+                    &g_effect.killed_young}) {
+        a->store(0, std::memory_order_relaxed);
+    }
     for (auto* a : {&g_count.ours, &g_count.ours_steps, &g_count.copies, &g_count.copy_steps, &g_count.relayed_started,
                     &g_count.relayed_playing, &g_count.relayed_dropped, &g_count.kept, &g_count.kept_sound}) {
         a->store(0, std::memory_order_relaxed);
@@ -1116,10 +1303,12 @@ std::optional<CoopPuppet::Call> Next(Player& player, Budget& budget, CoopPuppet:
             const std::uint64_t now = p.heard.Dropped();
             if (now > before && SoundCells(p) && g_copy_any.load(std::memory_order_relaxed)) {
                 g_count.relayed_dropped.fetch_add(now - before, std::memory_order_relaxed);
+            } else if (now > before && !SoundCells(p)) {
+                g_effect.stale.fetch_add(now - before, std::memory_order_relaxed);  // fix-puppet-link-effects-0144
             }
         }
     } drop_count{player, player.heard.Dropped()};
-    if (LinkEffectCells(player)) player.who = who;
+    if (!SoundCells(player)) player.who = who;
     if (actor != player.actor || user != player.user) {
         // Made again (or its user changed): the assets found belong to the old user.
         player.actor = actor;
@@ -1132,6 +1321,7 @@ std::optional<CoopPuppet::Call> Next(Player& player, Budget& budget, CoopPuppet:
         player.missing_ms.clear();
         player.reported.clear();  // owner5c U2 review 2: a new body (a remake, a scene load) says its outcomes again
         player.verify_ms.clear();
+        player.verify_held_ms.clear();
     }
     if (main_base == 0 || actor == 0 || block == 0) {
         return std::nullopt;
@@ -1144,6 +1334,17 @@ std::optional<CoopPuppet::Call> Next(Player& player, Budget& budget, CoopPuppet:
                 if (debug) {
                     say(who + " " + player.cells.what + " '" + name + "' ended");
                 }
+                if (!SoundCells(player)) {  // fix-puppet-link-effects-0144: a start cut short by the sender's end?
+                    const std::uint64_t age = now_ms >= player.started[i].at_ms ? now_ms - player.started[i].at_ms : 0;
+                    g_effect.killed_by_end.fetch_add(1, std::memory_order_relaxed);
+                    g_effect.killed_age_sum.fetch_add(age, std::memory_order_relaxed);
+                    if (age < kEndAfterMs) g_effect.killed_young.fetch_add(1, std::memory_order_relaxed);
+                    for (std::uint64_t m = g_effect.killed_age_max.load(std::memory_order_relaxed);
+                         age > m && !g_effect.killed_age_max.compare_exchange_weak(m, age, std::memory_order_relaxed);) {
+                    }
+                    ReportEffect(player, who, say, name, "killed by the sender's end",
+                                 " (" + std::to_string(age) + " ms after our emit)");
+                }
                 return Kill(player, main_base, block, i);  // the sender's game no longer plays it
             }
         }
@@ -1152,18 +1353,63 @@ std::optional<CoopPuppet::Call> Next(Player& player, Budget& budget, CoopPuppet:
         ReportEffect(player, who, say, player.started[*old].name, "stopped (no new start for 30 s)");
         return Kill(player, main_base, block, *old);  // not counted in the budget: it starts nothing
     }
-    // owner5c U2 review 3: kRefreshEveryMs after a start, whether this body's effect user lists the key: separates
-    // "the emit made an effect that is not drawn" (playing) from "the emit made nothing" (not playing).
-    if (const auto due = std::find_if(player.verify_ms.begin(), player.verify_ms.end(),
-                                      [now_ms](const auto& v) { return now_ms < v.second ||
-                                                                       now_ms - v.second >= kRefreshEveryMs; });
-        due != player.verify_ms.end()) {
-        const std::string name = due->first;
-        player.verify_ms.erase(due);
-        ReportEffect(player, who, say, name,
-                     AlreadyPlaying(playing(), name)
-                         ? "started and playing 2 s later (the effect runs: if unseen, it is not drawn on this body)"
-                         : "started but not playing 2 s later (the emit made no effect)");
+    // fix-puppet-link-effects-0144 (was owner5c U2 review 3's one read kRefreshEveryMs after the start, by which every
+    // one-shot has ended on any body): each start is read on the first pass kTrackEveryMs after it. Listed then: the
+    // emit made its event; never listed: it made none. Only a held key (Casting) listed then is read again at 2 s.
+    const auto due = [now_ms](const auto& v, std::uint64_t after) {
+        return now_ms < v.second || now_ms - v.second >= after;
+    };
+    if (std::any_of(player.verify_ms.begin(), player.verify_ms.end(),
+                    [&due](const auto& v) { return due(v, kTrackEveryMs); }) ||
+        std::any_of(player.verify_held_ms.begin(), player.verify_held_ms.end(),
+                    [&due](const auto& v) { return due(v, kRefreshEveryMs); })) {
+        const std::string list = playing();
+        std::vector<Cast> held;
+        if (player.cast_of != 0) held = Casting(player.cast_of, now_ms);
+        for (auto it = player.verify_ms.begin(); it != player.verify_ms.end();) {
+            if (!due(*it, kTrackEveryMs)) {
+                ++it;
+                continue;
+            }
+            const std::string name = it->first;
+            const std::uint64_t at = it->second;
+            it = player.verify_ms.erase(it);
+            const bool in = AlreadyPlaying(list, name);
+            (in ? g_effect.at_once : g_effect.never).fetch_add(1, std::memory_order_relaxed);
+            ReportEffect(player, who, say, name,
+                         in ? "in its user's list at once (the emit made its event)"
+                            : "never in its user's list (the emit made no event)",
+                         " (read " + std::to_string(now_ms >= at ? now_ms - at : 0) + " ms after the start)");
+            // review-0144-t: the props line for either outcome (a property-chosen asset may make no event at all).
+            if (PropKey(name) && player.reported.size() < kReportedMax &&
+                player.reported.insert("props|" + name).second) {
+                std::uint64_t holder = 0, xlink = 0;
+                if (guest.Read(actor + CoopNaviState::addr::kActorXLinkRef, &holder, sizeof holder) && holder != 0 &&
+                    guest.Read(holder + CoopNaviState::addr::kXLinkObject, &xlink, sizeof xlink) && xlink != 0) {
+                    const auto snap = ReadProps(
+                        [&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); }, xlink,
+                        user);
+                    say(PropsLine(name, player.who.empty() ? who : player.who, snap, OurProps(name), in));
+                }
+            }
+            if (!in) continue;
+            if (std::any_of(held.begin(), held.end(), [&name](const Cast& c) { return c.name == name; }) &&
+                player.verify_held_ms.size() < kReportedMax) {
+                player.verify_held_ms[name] = at;
+            }
+        }
+        for (auto it = player.verify_held_ms.begin(); it != player.verify_held_ms.end();) {
+            if (!due(*it, kRefreshEveryMs)) {
+                ++it;
+                continue;
+            }
+            const std::string name = it->first;
+            it = player.verify_held_ms.erase(it);
+            ReportEffect(player, who, say, name,
+                         AlreadyPlaying(list, name)
+                             ? "held key still playing 2 s later (the effect runs: if unseen, it is not drawn on this body)"
+                             : "held key not playing 2 s later (its user dropped it)");
+        }
     }
     if (player.heard.Empty() && !player.found) {
         return std::nullopt;
@@ -1214,6 +1460,9 @@ std::optional<CoopPuppet::Call> Next(Player& player, Budget& budget, CoopPuppet:
         return std::nullopt;  // its own animation started it: not twice
     }
     if (!budget.Take(now_ms)) {
+        if (!SoundCells(player) && !std::exchange(sound->waited, true)) {
+            g_effect.budget_waits.fetch_add(1, std::memory_order_relaxed);  // fix-puppet-link-effects-0144
+        }
         player.heard.PushFront(std::move(*sound));  // a later frame, its age kept
         return std::nullopt;
     }
@@ -1687,7 +1936,7 @@ void Finish(Player& player, std::uint64_t result, CoopPuppet::Guest& guest, std:
     }
     if (done == Player::Step::emit) {
         ReportEffect(player, who, say, player.name, "started", " (the game's emit returned " + Hex(result) + ")");
-        if (LinkEffectCells(player) && player.verify_ms.size() < kReportedMax) {
+        if (!SoundCells(player) && player.verify_ms.size() < kReportedMax) {
             for (const auto& st : player.started) {
                 if (st.name == player.name) player.verify_ms[player.name] = st.at_ms;  // (Emit set it)
             }
@@ -1892,6 +2141,7 @@ void Frame(coop::host::Session* session, std::uint64_t now_ms) {
     for (const auto& line : TakeFormLines()) {  // design-form-sound: what our form body and the copies emit
         LOG_INFO(Core, "{}", line);
     }
+    if (const auto line = TakeEffectCountLine()) LOG_INFO(Core, "{}", *line);  // fix-puppet-link-effects-0144
     // design-fix-coop-sfx-dropout phase 1: the count line while co-op is live (a copy listed in the window).
     static bool live = false;  // the frame's thread only
     if (session != nullptr) {

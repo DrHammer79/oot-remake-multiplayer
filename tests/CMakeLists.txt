@@ -78,6 +78,7 @@ add_executable(coop_tests
   lichii/settings_test.cpp
   lichii/puppet_test.cpp
   lichii/puppet_standin_test.cpp
+  lichii/elink_heap_test.cpp
   lichii/puppet_config_test.cpp
   lichii/manifest_cache_test.cpp
   lichii/background_scan_test.cpp
@@ -160,6 +161,7 @@ add_executable(coop_tests
   lichii/time_test.cpp
   lichii/every_test.cpp
   lichii/frame_top_test.cpp
+  lichii/freeze_watch_test.cpp
   lichii/seen_test.cpp
   lichii/digest_test.cpp
   lichii/log_quiet_test.cpp
@@ -171,6 +173,7 @@ add_executable(coop_tests
   lichii/boss_beaten_test.cpp
   lichii/core_switches_test.cpp
   lichii/boss_native_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_native.cpp
+  lichii/copy_delay_test.cpp
   lichii/enemy_forms_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_enemy_forms.cpp
   lichii/enemy_forms_unlock_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_enemy_forms_unlock.cpp
   lichii/form_unlock_notice_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_form_unlock_notice.cpp
@@ -225,12 +228,15 @@ add_executable(coop_tests
   lichii/cheat_give_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_cheat_give.cpp
   lichii/rogue_kit_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_kit.cpp
   lichii/rogue_run_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_run.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_records.cpp
   lichii/rogue_level_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_level.cpp
   lichii/rogue_grants_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_grants.cpp
   lichii/rogue_pick_test.cpp
   lichii/rogue_waves_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_waves.cpp
   lichii/rogue_spawn_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_spawn.cpp
   lichii/rogue_director_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_director.cpp
+  lichii/rogue_arena_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_arena.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_records.cpp
   lichii/heart_restore_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_heart_restore.cpp
   # These hook files have no emulator code, so they are tested on their own.
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss.cpp
@@ -274,6 +280,7 @@ add_executable(coop_tests
   lichii/native_look_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_native_look.cpp
   lichii/gear_params_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_gear_params.cpp
   lichii/charsel_tidy_test.cpp
+  lichii/charsel_swap_watch_test.cpp
   lichii/char_slots_test.cpp
   lichii/char_ages_test.cpp
   lichii/eye_switch_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_eye_switch.cpp

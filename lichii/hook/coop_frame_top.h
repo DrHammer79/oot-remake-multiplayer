@@ -32,6 +32,8 @@
 #include <string>
 #include <string_view>
 
+#include "coop_freeze_watch.h"
+
 namespace CoopFrameTop {
 
 inline constexpr std::uint64_t kSlowUs = 25'000;       // as coop_frame_cost.h: a frame and a half at 60 Hz
@@ -219,9 +221,14 @@ inline unsigned& Depth() noexcept {
 class Timed {
 public:
     Timed(const char* kind, int id) noexcept
-        : kind_(kind), id_(id), began_us_(Depth()++ == 0 && kind != nullptr && TheWindow().Armed() ? NowUs() : 0) {}
+        : kind_(kind), id_(id), outer_(Depth()++ == 0),
+          began_us_(outer_ && kind != nullptr && TheWindow().Armed() ? NowUs() : 0) {
+        // fix-native-adopt-freeze-0144: which co-op call the game's main thread is in (coop_freeze_watch.h)
+        if (outer_) CoopFreezeWatch::The().EnterHere(kind, id);
+    }
     ~Timed() {
         --Depth();
+        if (outer_) CoopFreezeWatch::The().Leave();
         if (began_us_ != 0) TheOutside().Add(kind_, id_, NowUs() - began_us_);
     }
     Timed(const Timed&) = delete;
@@ -230,6 +237,7 @@ public:
 private:
     const char* kind_;
     int id_;
+    bool outer_;
     std::uint64_t began_us_;
 };
 

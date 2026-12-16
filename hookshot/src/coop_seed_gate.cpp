@@ -40,8 +40,17 @@ std::string Named(const std::string& name, const std::string& rest) {
 
 }  // namespace
 
-Offer Plan(const proto::JoinWorld& world, const std::vector<proto::ModEntry>& mine, const std::string& own_release) {
+Offer Plan(const proto::JoinWorld& world, const std::vector<proto::ModEntry>& mine, const std::string& own_release,
+           const std::vector<std::string>& by_hand) {
     (void)mine;
+    // A seed folder of OOTRR's own put in by hand (OOTRR-JS5B4LSQ beside the host's randomizer-JS5B4LSQ-...): co-op never
+    // counts it, so it is said plainly, in the place of the blank line before Yes (the title's buttons are few).
+    const auto hand_lines = [&](std::vector<std::string>& lines) {
+        if (by_hand.empty()) return;
+        if (!lines.empty() && lines.back().empty()) lines.pop_back();
+        lines.insert(lines.begin() + 2, {FitLine("Your " + by_hand.front() + " (put in by hand)"),
+                                         "does not count: Yes turns it off."});
+    };
     Offer o;
     o.host_name = world.host_name.empty() ? std::string("the host") : world.host_name;
     const std::string host = o.host_name;
@@ -54,6 +63,7 @@ Offer Plan(const proto::JoinWorld& world, const std::vector<proto::ModEntry>& mi
         o.lines = {Named(host, "is not using a randomizer."), "You'll need to turn yours off to join.",
                    "Then Squadala will need to restart.", "Is this okay?", ""};
         o.yes = "Yes";
+        hand_lines(o.lines);
         return o;
     }
 
@@ -118,6 +128,7 @@ Offer Plan(const proto::JoinWorld& world, const std::vector<proto::ModEntry>& mi
     o.lines = {Named(host, "is playing a randomizer."), "You'll need to build the seed to join.",
                "This will take a minute or two.", "Then Squadala will need to restart.", "Is this okay?", ""};
     o.yes = "Yes";
+    hand_lines(o.lines);
     return o;
 }
 

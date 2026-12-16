@@ -442,6 +442,8 @@ jobs:
         run: python tools/hookshot/tests/test_puppet_bow_guard.py -v
       - name: Pool heap guard (Longshot patch 0076, rows 448 and 500) tests
         run: python tools/hookshot/tests/test_heap_null_guard.py -v
+      - name: Create memory guard (Longshot patch 0094, fix-create-oom-crash-0144) tests
+        run: python tools/hookshot/tests/test_create_oom_guard.py -v
       - name: Draw slot guard (Longshot patch 0077, row 502) tests
         run: python tools/hookshot/tests/test_cmdbuf_slot_guard.py -v
       - name: Loading screen kept (Longshot patch 0079, rows 516 to 518) tests
@@ -470,12 +472,18 @@ jobs:
         run: python tools/hookshot/tests/test_devlost_gap_markers_v4.py -v
       - name: Renderer version line from its own sources on v4 (patches-v4 0061, bs-16) tests
         run: python tools/hookshot/tests/test_renderer_version_v4.py -v
+      - name: Crash note, the boss brain table in the crash record on v4 (patches-v4 0068, row 1313) tests
+        run: python tools/hookshot/tests/test_crash_note_v4.py -v
       - name: Chat box mouse wheel on v4 (patches-v4 0063) tests
         run: python tools/hookshot/tests/test_chat_wheel_v4.py -v
+      - name: Start mode memory on v4 (patches-v4 0066) tests
+        run: python tools/hookshot/tests/test_start_mode_memory_v4.py -v
       - name: Hook API PR 7a on v4 (patches-v4 0062) tests
         run: python tools/hookshot/tests/test_hook_api_7a_v4.py -v
       - name: Local co-op music only in game 1 on v4 (patches-v4 0064, design-local-coop-music-0144) tests
         run: python tools/hookshot/tests/test_coop_music_v4.py -v
+      - name: Crash evidence on v4, the heap registers 0x200 bytes and the abort/terminate record (patches-v4 0067, fix-crash-evidence-0144) tests
+        run: python tools/hookshot/tests/test_crash_evidence_v4.py -v
       - name: Hook site signature check tool (fix-title-step-sig) tests
         run: python tools/hookshot/tests/test_check_site_signatures.py -v
       - name: Native copies' contact guard (Longshot patch 0053) tests

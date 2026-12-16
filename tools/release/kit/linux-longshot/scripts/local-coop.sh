@@ -19,11 +19,12 @@
 
 # Every variable a game of the session starts with (Set-KitLocalEnvironment's run keys; Linux has no
 # HOS_WINDOW_NOACTIVATE / HOS_COOP_WINDOW_RECT: host/posix/display_sdl.c reads neither; local_place.py places the
-# windows instead, phase 2). OOT_COOP_RESTART_LOOP is never set for a local game: the menu's Restart restarts that game
+# windows instead, phase 2). HOS_COOP_WINDOW_STATE: window memory (design-local-coop-remember-0143 phase 4, patch-v4
+# 0065): a seat on X writes its window's place to <profile>/squadala/window-now.txt; local_place.py plan folds it. OOT_COOP_RESTART_LOOP is never set for a local game: the menu's Restart restarts that game
 # as before (Windows: known-issues 291). LONGSHOT_KEEP / _BASE: each game's own (local_coop_launch).
 LOCAL_COOP_RUN_KEYS=(LICHII_COOP_PAD LICHII_COOP_KEYBOARD LICHII_COOP_COLOR OOT_COOP_LOCAL_HOST HOS_FULLSCREEN HOS_FPS_MAX
     HOS_ASPECT HOS_OUTPUT_RES HOS_WINDOW_SIZE HOS_FOV_DEFAULT LONGSHOT_SET OOT_COOP_RESTART_LOOP LONGSHOT_KEEP LONGSHOT_KEEP_BASE
-    LICHII_COOP_MUSIC)
+    LICHII_COOP_MUSIC HOS_COOP_WINDOW_STATE)
 # The placer beside this file (design-linux-local-coop phase 2: layouts, a monitor per player, full screen per seat).
 LOCAL_COOP_PLACE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/local_place.py
 # The run value every session start sets (local-coop.ps1 KitSkipTitleOff, design-longshot4-ui 0028): the title waits.
@@ -143,7 +144,8 @@ local_coop_copy_mod() {
 # Player N's mods/ made player 1's (Sync-KitV4LocalMods): Longshot 4 never follows a link (api disk.rs: a symlink is
 # EntryKind::Other), so every mod of player 1's (each folder and .lsmod in mods/ but _* ones, which Longshot skips) is
 # mirrored at the same name; a mirror whose listing is player 1's stays; a mod player 1 no longer has goes; files at
-# the top of mods/ (the module's own coop-mods.settings.json) are player N's own and stay.
+# the top of mods/ (the module's own coop-mods.settings.json) are player N's own and stay, but for the settings the
+# host decides (local_coop_shared_settings: player 1's at every start).
 local_coop_sync_mods() {
     local src=$1/mods dst=$2/mods p=$3 i name to tmp label
     local -A want=()
@@ -182,6 +184,58 @@ local_coop_sync_mods() {
     return 0
 }
 
+# fix-local-coop-join-wait-0144 (Sync-KitV4LocalSharedSettings): player N's mods/coop-mods.settings.json is its own, but
+# its SHARED settings (each mod's mod.json "shared": true: the randomizer's on/seed/preset/settings) are the host's in
+# co-op and player 1 hosts every local session: at every start they become player 1's (one player 1 has not set: player
+# N's goes too); the others stay. Player 1's file not readable: left as it is. A stale seed there made game 2 build a
+# seed nobody played for a minute before its join went out (Wolf, 0.14.2).
+local_coop_shared_settings() {   # MAIN DIR PLAYER PYTHON
+    local n
+    n=$("$4" -I -B -c 'import json, os, sys
+m1, mn = os.path.join(sys.argv[1], "mods"), os.path.join(sys.argv[2], "mods")
+if not os.path.isdir(mn): print(0); sys.exit(0)
+shared = {}
+for d in sorted(os.listdir(m1)) if os.path.isdir(m1) else []:
+    if d.startswith("_"): continue
+    try:
+        with open(os.path.join(m1, d, "mod.json"), encoding="utf-8") as f: man = json.load(f)
+    except Exception: continue
+    if not isinstance(man, dict) or not isinstance(man.get("id"), str) or not man["id"]: continue
+    keys = [s["key"] for s in man.get("settings") or [] if isinstance(s, dict) and s.get("shared") is True and isinstance(s.get("key"), str)]
+    if keys: shared[man["id"]] = keys
+if not shared: print(0); sys.exit(0)
+def table(path):
+    with open(path, encoding="utf-8") as f: doc = json.load(f)
+    s = doc.get("settings") if isinstance(doc, dict) else None
+    if not isinstance(s, dict): raise ValueError("no settings")
+    return {i: {k: v for k, v in (vals.items() if isinstance(vals, dict) else []) if isinstance(v, str)} for i, vals in s.items()}
+f1, fn = os.path.join(m1, "coop-mods.settings.json"), os.path.join(mn, "coop-mods.settings.json")
+one = {}
+if os.path.isfile(f1):
+    try: one = table(f1)
+    except Exception: print(0); sys.exit(0)
+try: allv = table(fn) if os.path.isfile(fn) else {}
+except Exception: allv = {}
+changed = 0
+for i in sorted(shared):
+    src, to = one.get(i, {}), allv.setdefault(i, {})
+    for k in shared[i]:
+        if k in src:
+            if to.get(k) != src[k]: to[k] = src[k]; changed += 1
+        elif k in to: del to[k]; changed += 1
+    if not to: del allv[i]
+if changed:
+    with open(fn + ".new", "w", encoding="utf-8") as f: f.write(json.dumps({"settings": allv}, indent=2) + "\n")
+    os.replace(fn + ".new", fn)
+print(changed)' "$1" "$2") || n=x
+    if [[ $n == x ]]; then
+        warn "Local co-op: player $3: the host's mod settings were not taken from player 1's; game $3 keeps its own until it joins."
+    elif [[ $n != 0 ]]; then
+        say "Local co-op: player $3: $n of the host's mod settings (the randomizer's seed among them) taken from player 1's."
+    fi
+    return 0
+}
+
 # Player N's profile (Initialize-KitV4LocalProfile): profile.json written at every start from player 1's (the same game
 # and mods list, its own name), settings/ copied once, trust.json as player 1's, mods/ mirrored; its own saves.
 local_coop_profile() {   # MAIN DIR PLAYER PYTHON
@@ -202,6 +256,7 @@ with open(sys.argv[2] + ".new", "w", encoding="utf-8") as f: f.write(json.dumps(
     [[ -L $dir/mods ]] && rm -f -- "$dir/mods"
     local_coop_sync_mods "$main" "$dir" "$p" ||
         warn "Local co-op: player $p: player 1's mods were not copied; game $p starts without them."
+    local_coop_shared_settings "$main" "$dir" "$p" "$py"
     return 0
 }
 
@@ -330,7 +385,8 @@ local_coop_wait_host() {
 # fix-v4-restart-runset): the builder drops LONGSHOT_SET when Longshot restarts the game itself, the kept entries
 # bring the seat back with its window size, camera and cap (a change the player saves in the game wins). PLACED=1: the
 # window is placed by local_place.py, which X does (SDL_VIDEODRIVER=x11: an X11 session or XWayland; on Wayland a
-# client has no place of its own). Games 2..N have no voice chat (LICHII_COOP_VOICE=off: one PC, one microphone,
+# client has no place of its own). Placed, or on X: HOS_COOP_WINDOW_STATE=<profile>/squadala/window-now.txt (window
+# memory, patch-v4 0065: the game writes its window's place there; never on a solo start). Games 2..N have no voice chat (LICHII_COOP_VOICE=off: one PC, one microphone,
 # design-voice-linux phase 2: voice is game 1's) and no music (LICHII_COOP_MUSIC=off: one track, played once, by game 1;
 # their sound effects play: design-local-coop-music-0144; local_music = all in coop-options.ini: every game's music,
 # LOCAL_COOP_MUSIC, local_coop_music).
@@ -362,6 +418,7 @@ local_coop_launch() {
         done <<<"$shape"
         export HOS_WINDOW_TITLE=$title LONGSHOT_CACHE=$SQUADALA_CACHE LONGSHOT_KEEP=$list LONGSHOT_KEEP_BASE=$base
         [[ $placed == 1 ]] && export SDL_VIDEODRIVER=x11
+        [[ $placed == 1 || -n ${x11-} ]] && export HOS_COOP_WINDOW_STATE=$prof/squadala/window-now.txt
         ((p > 1)) && export LICHII_COOP_VOICE=off
         ((p > 1)) && [[ ${LOCAL_COOP_MUSIC-one} != all ]] && export LICHII_COOP_MUSIC=off   # (music: game 1's alone, patch-v4 0064)
         if ((p == 1)); then
@@ -377,9 +434,11 @@ local_coop_launch() {
 
 # local_coop_plan_seats N: phase 2's monitors and the setup's layout for N parts of the screen (local_place.py plan; exit
 # 3 = no X to ask: as phase 1, its line says why), into the CALLER's shapes[p], placed[p], x11 and pcode (local_coop_start
-# and local_coop_add, each with its own; py, planf and framef are theirs too).
+# and local_coop_add, each with its own; py, planf and framef are theirs too). Window memory: the CALLER's own[p] = the
+# profile of each seat about to start (its window-now.txt folded, its own place looked up; none: a seat that runs).
 local_coop_plan_seats() {
-    local n=$1 line p screen
+    local n=$1 line p screen profs=
+    for ((p = 1; p <= n; p++)); do profs+=${own[p]-}$'\n'; done
     if [[ -f $LOCAL_COOP_PLACE ]]; then
         pcode=
         while IFS= read -r line; do
@@ -391,7 +450,8 @@ local_coop_plan_seats() {
                 x11) x11=1 ;;
                 code:*) pcode=${line#code:} ;;
             esac
-        done < <("$py" -I -B "$LOCAL_COOP_PLACE" plan --data "$DATA" --players "$n" --frame "$framef" --out "$planf" 2>&1; echo "code:$?")
+        done < <("$py" -I -B "$LOCAL_COOP_PLACE" plan --data "$DATA" --players "$n" --frame "$framef" --out "$planf" \
+            --profiles "$profs" 2>&1; echo "code:$?")
     else
         local_coop_log 'Local co-op: scripts/local_place.py is not in this kit: the windows are where your desktop puts them.'
     fi
@@ -408,10 +468,11 @@ local_coop_plan_seats() {
         local_coop_log 'Local co-op: each window goes to its place once it shows (asked and got: data/logs/local-coop.log).'
     fi
 }
-# local_coop_placer PLAYER BUILDER: seat PLAYER's placer, beside its builder until it ends (Longshot's own restart too).
+# local_coop_placer PLAYER BUILDER PROFILE: seat PLAYER's placer, beside its builder until it ends (Longshot's own restart
+# too: at the place its window-now.txt has, window memory).
 local_coop_placer() {
     "$py" -I -B "$LOCAL_COOP_PLACE" place --plan "$planf" --player "$1" --pid "$2" --log "$LOGS/local-coop.log" \
-        --frame "$framef" </dev/null >/dev/null 2>&1 9>&- &
+        --frame "$framef" --state "$3/squadala/window-now.txt" </dev/null >/dev/null 2>&1 9>&- &
 }
 
 # local_coop_start N: the whole start (Start-KitLocalCoopV4). Its exit code: game 1's (any number, 2 too). When it could
@@ -419,7 +480,7 @@ local_coop_placer() {
 # no exit code of game 1 can be mistaken for it).
 local_coop_start() {
     local n=$1 py main dir port pw fps screen p shape code=0 alive t line pcode=3 x11=
-    local -a dirs=() logs=() pids=() closed=() shapes=() placed=()
+    local -a dirs=() logs=() pids=() closed=() shapes=() placed=() own=()
     LOCAL_COOP_SOLO=
     py=$(command -v python3 || true)
     if [[ -z $py ]]; then
@@ -463,12 +524,13 @@ local_coop_start() {
         '  In each game, load your save or press Continue as usual. Closing game 1 ends the session.'
     # (phase 2: the monitors and the setup's layout; no X: phase 1's sizes)
     local planf=$LOGS/local-place-plan.json framef=$LOGS/local-place-frame.txt
+    for ((p = 1; p <= n; p++)); do own[p]=${dirs[p]}; done   # (window memory: every seat starts now)
     local_coop_plan_seats "$n"
     for ((p = 1; p <= n; p++)); do
         logs[p]=$LOGS/game-output-player$p.log
         local_coop_launch "$p" "${dirs[p]}" "${logs[p]}" "$port" "$pw" "$fps" "${shapes[p]-}" "${placed[p]-}"
         pids[p]=$LOCAL_COOP_PID
-        [[ -n $x11 && ${placed[p]-} == 1 ]] && local_coop_placer "$p" "${pids[p]}"
+        [[ -n $x11 && ${placed[p]-} == 1 ]] && local_coop_placer "$p" "${pids[p]}" "${dirs[p]}"
         ((p > 1)) && { local_coop_log "Local co-op: game $p started (its log: ${logs[p]})."; continue; }
         local_coop_log "Local co-op: game 1 started; waiting for it before games 2-$n ..."
         if ! local_coop_wait_host "${pids[1]}"; then
@@ -1014,7 +1076,7 @@ local_coop_add_paths() {
 # local_coop_add: the --add start (LA_* from the command line). Its exit code: 0 (the answer says what happened).
 local_coop_add() {
     local n=$LA_PLAYERS port=$LA_PORT pw=$LA_PASSWORD py main dir p g t fps last problem= pcode=3 x11= v
-    local -a running=() started=() failed=() dirs=() shapes=() placed=() logs=() pids=() notrefit=()
+    local -a running=() started=() failed=() dirs=() shapes=() placed=() logs=() pids=() notrefit=() own=()
     LOCAL_COOP_RESULT=$LA_RESULT
     [[ $n =~ ^[0-9]+$ ]] || n=2
     ((n < 2)) && n=2
@@ -1072,6 +1134,7 @@ local_coop_add() {
     fi
     # (the plan of every running seat and the new ones; game 1 and the running games stay where they are)
     local planf=$LOGS/local-place-plan.json framef=$LOGS/local-place-frame.txt
+    for ((p = 2; p <= n; p++)); do local_setup_is "$p" "${running[@]}" || own[p]=${dirs[p]}; done   # (window memory: the new seats)
     local_coop_plan_seats "$last"
     # (free memory for the games about to start, not the ones that run)
     local memory new=0
@@ -1091,7 +1154,7 @@ local_coop_add() {
         logs[p]=$LOGS/game-output-player$p.log
         local_coop_launch "$p" "${dirs[p]}" "${logs[p]}" "$port" "$pw" "$fps" "${shapes[p]-}" "${placed[p]-}"
         pids[p]=$LOCAL_COOP_PID
-        [[ -n $x11 && ${placed[p]-} == 1 ]] && local_coop_placer "$p" "${pids[p]}"
+        [[ -n $x11 && ${placed[p]-} == 1 ]] && local_coop_placer "$p" "${pids[p]}" "${dirs[p]}"
         # (its game shows within KIT_LOCAL_WAIT s, as Get-KitV4GameProcess: else it failed, its log named)
         g=
         for ((t = 0; t < ${KIT_LOCAL_WAIT:-120}; t++)); do

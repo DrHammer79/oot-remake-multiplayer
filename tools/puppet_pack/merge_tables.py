@@ -143,7 +143,10 @@ def fold(name):
 
 
 def find_mods(root):
-    """Every mod folder (a folder holding romfs or exefs) under root: {name with '/': path}."""
+    """Every mod folder (a folder holding romfs or exefs) under root: {name with '/': path}. The walk stops where the
+    game's does (Longshot v4 code_mods::walk, the module's coop_mod_library.cpp Find): at a mod folder, and at a folder
+    with a mod.toml (a manifest mod: a folder under it is no mod of its own, the game never serves it; row 1224's merge
+    put the puppet rows into such a folder's table); a name starting with '.', '-' or '_' is left out."""
     out = {}
 
     def walk(path, rel, depth):
@@ -152,11 +155,13 @@ def find_mods(root):
         except OSError:
             return
         for e in entries:
-            if not e.is_dir() or e.name[:1] in "-_":
+            if not e.is_dir() or e.name[:1] in ".-_":
                 continue
             name = f"{rel}/{e.name}" if rel else e.name
             if os.path.isdir(os.path.join(e.path, "romfs")) or os.path.isdir(os.path.join(e.path, "exefs")):
                 out[name] = e.path
+            elif os.path.isfile(os.path.join(e.path, "mod.toml")):
+                continue
             elif depth < MAX_DEPTH:
                 walk(e.path, name, depth + 1)
 
@@ -323,7 +328,7 @@ def profile_order(root, profile_dir):
         if d and (os.path.isdir(os.path.join(d, "romfs")) or os.path.isdir(os.path.join(d, "exefs"))):
             order.append((e["id"], d))
             _profile["store"].add(e["id"])
-    for name in sorted(folders, key=lambda n: n.lower()):
+    for name in sorted(folders, key=fold):   # (v4 sorts the rows by id, ASCII case folded: local/<folder>)
         if name in named or not profile_switch([], recorded, root, name):
             continue
         order.append((name, folders[name]))
@@ -1418,14 +1423,19 @@ ARCHIVE_TAILS = (".sarc.zs", ".blarc.zs")
 # liftable. merge_members gives the winner's copy the pack's changed members (the ActorParam's LiftableRef, the
 # LiftableParam file) where the winner left them as the game has them (his changes are cloth, controller and
 # animation params: both kept), as for the menu archives.
-PACK_ARCHIVES = ("Pack/Actor/Player_Child.pack.zs",)
+# build-carry-any-age-0144 (owner 2026-12-14: every age carries every age): Player_Adult's pack the same way.
+PACK_ARCHIVES = ("Pack/Actor/Player_Child.pack.zs", "Pack/Actor/Player_Adult.pack.zs")
 LIFT_NOTE = "other players cannot carry this Link"
+
+
+def pack_actor(rel):
+    """The actor a PACK_ARCHIVES pack is: Pack/Actor/Player_Adult.pack.zs -> Player_Adult."""
+    return rel.rsplit("/", 1)[-1][:-len(ACTOR_PACK_TAIL)]
 
 
 def player_actor_param(rel):
     """The ActorParam member of a PACK_ARCHIVES pack (build.py actor_param_path)."""
-    actor = rel.rsplit("/", 1)[-1][:-len(ACTOR_PACK_TAIL)]
-    return f"Actor/{actor}.engine__actor__ActorParam.bgyml"
+    return f"Actor/{pack_actor(rel)}.engine__actor__ActorParam.bgyml"
 
 
 def liftable_ref_of(data):
@@ -1982,7 +1992,7 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
             say(f"Actor packs: {win_name}'s {rel} has no LiftableRef though merged at an earlier start: merged again.")
         else:
             say(f"{area_of(rel)}: {win_name}'s {rel} has {whose} members already (merged at an earlier start)."
-                + (" Its Player_Child gives Link his Liftable (checked)." if lift_check else ""))
+                + (f" Its {pack_actor(rel)} gives Link his Liftable (checked)." if lift_check else ""))
             return next((int(l.split()[2]) for l in old.split("\n") if l.startswith("fit ") and len(l.split()) == 3), 0)
     ours = stamp_names(old, file_line(root, path)) and os.path.isfile(orig_path)
     if not ours:  # (the mod's own archive: the first start with it, or a new copy of the mod)
@@ -2199,9 +2209,10 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
     lift_check = rel in PACK_ARCHIVES and own_file is not None and player_liftable(codec, own_file, rel) is True
     if lift_check and player_liftable(codec, path, rel) is False:
         # Row 511 G3 (iii): still none after the merge (the edit raised, or the winner's ActorParam unreadable).
-        say(f"Actor packs: {win_name}'s Player_Child has no LiftableRef: {LIFT_NOTE} (every carry of it is refused).")
-    elif lift_check:   # (said before the merge line: the hook's lift line quotes the first Player_Child line)
-        say(f"Actor packs: {win_name}'s Player_Child gives Link his Liftable (checked"
+        say(f"Actor packs: {win_name}'s {pack_actor(rel)} has no LiftableRef: {LIFT_NOTE} (every carry of it is "
+            "refused).")
+    elif lift_check:   # (said before the merge line: the hook's lift line quotes the first line of its actor)
+        say(f"Actor packs: {win_name}'s {pack_actor(rel)} gives Link his Liftable (checked"
             + (", put back on it" if lifted else "") + ").")
     lost = "other mod's change" if is_actor_pack(rel) or pack_wins else "co-op part"
     say(f"{area_of(rel)}: the game reads {win_name}'s {rel}; merged in {whose} members ({len(take)}: "
@@ -2392,7 +2403,9 @@ def other_actor_fit(root, romfs, order, codec, say=print):
 
     game_dir = os.path.join(romfs, "Pack", "Actor")
     game_packs = read_packs(game_dir, sorted(f for f in os.listdir(game_dir) if f.endswith(".pack.zs")))
-    mod_packs = [(n, dict(read_packs(os.path.join(p, "romfs", "Pack", "Actor"), fs_))) for n, p, fs_ in scanned]
+    # (fix-size-tables-memory-0144: lazy, one pack in memory at a time; other_shorts keeps a small record per member
+    # with an entry, never the bytes. Every member of every pack at once ran out of memory with large mods.)
+    mod_packs = ((n, read_packs(os.path.join(p, "romfs", "Pack", "Actor"), fs_)) for n, p, fs_ in scanned)
     shorts = size_guard.other_shorts(game_packs, game_table, mod_packs, entry_of)
     fit, per_mod = {}, {}
     for s in shorts:
@@ -3727,6 +3740,19 @@ def gold_twins(actors, game_rows, served_rows, game_bools, served_bools):
     return sorted(twins), sorted(flags), unmatched
 
 
+def game_saved_list(names):
+    """The game's own saved values list among the GameDataList files of its GameData, or None for none: the newest
+    version's (GameDataList.Product.<version>.byml.zs). fix-one-time-list-missing-0144 (rows 1317-1356, 9 installs):
+    a RomFS taken out of a .nup that holds the base game and an update (nup.py lays the update's tree over the base's,
+    as the emulator does), or dumped from both, keeps the base's Product.100 beside the update's Product.110; the game
+    reads its own version's. one_time_keys asked for exactly one and wrote no list for those games (no heart check,
+    no one-time pickups shared from the start)."""
+    def version(name):
+        m = re.fullmatch(r"GameDataList\.Product\.(\d+)" + re.escape(GAMEDATA_TAIL), name)
+        return (1, int(m.group(1))) if m else (0, 0)
+    return max(names, key=lambda n: (version(n), n)) if names else None
+
+
 def one_time_keys(root, romfs, say=print, keep=False):
     """Row 219 (#84): the 64-bit keys of every placement the game, as it is served, gives once, written to
     `<mods>/coop-one-time-keys.txt` for the co-op module, which shares them from the session's start (the host's
@@ -3750,7 +3776,8 @@ def one_time_keys(root, romfs, say=print, keep=False):
     gd = os.path.join(romfs, *GAMEDATA[1:]) if romfs else ""
     lists = sorted(f for f in os.listdir(gd) if f.startswith("GameDataList") and f.endswith(GAMEDATA_TAIL)) \
         if gd and os.path.isdir(gd) else []
-    if len(lists) != 1 or not os.path.isdir(os.path.join(romfs, BANC)):
+    fname = game_saved_list(lists)
+    if fname is None or not os.path.isdir(os.path.join(romfs, BANC)):
         if keep and not romfs and os.path.isfile(out_path):
             # (fix-start-merge-essentials-0142: the game's files could not be read this start, said by game_romfs; the
             # list an earlier start made of the same profile's game stays: the module checks its served line)
@@ -3758,10 +3785,12 @@ def one_time_keys(root, romfs, say=print, keep=False):
             return 0
         if os.path.isfile(out_path):
             os.remove(out_path)   # (no game files: an old list must not stay)
-        say("One-time pickups: not listed without the game's own GameData and Banc (--romfs): each is shared once "
-            "seen in a game, as before.")
+        # (fix-one-time-list-missing-0144: which of the game's files is missing, so the module's refusal line says it)
+        why = ("the game's own files were not read (--romfs)" if not romfs
+               else f"no GameData/GameDataList in the game's files ({romfs})" if fname is None
+               else f"no Banc folder in the game's files ({romfs})")
+        say(f"One-time pickups: not listed: {why}: each is shared once seen in a game, as before.")
         return 0
-    fname = lists[0]
     game_path = os.path.join(gd, fname)
     having = [p for _, p in load_order(root) if fname in gamedata_of(p)]
     served_path = os.path.join(having[-1], *GAMEDATA, fname) if having else game_path
@@ -3801,13 +3830,15 @@ def one_time_keys(root, romfs, say=print, keep=False):
                      + [f"twin {h:016x}" for h in twins]
                      + [f"flag {f:08x}" for f in flags]) + "\n"
     write_atomic(out_path, text.encode("utf-8"))
+    beside = [f for f in lists if f != fname]
     say(f"One-time pickups: {len(pickups)} placed pickups, {len(holders)} one-time holders and {len(twins)} gold-twin "
         f"pickups, {len(flags)} gold-twin flags{' of ' + served_rel if having else ''} listed for co-op "
         f"(heart sources: {sum(1 for _, k in hearts if k != 'container')} heart pieces "
         f"({sum(1 for _, k in hearts if k == 'chest')} in chests, {sum(1 for _, k in hearts if k == 'reward')} rewards), "
         f"{sum(1 for _, k in hearts if k == 'container')} heart containers; {anchors_unmatched} heart map anchors not "
         f"matched) "
-        f"({ONE_TIME_FILE}); {unmatched} new saved-once rows of {served_rel if having else 'the game'} not matched.")
+        f"({ONE_TIME_FILE}); {unmatched} new saved-once rows of {served_rel if having else 'the game'} not matched."
+        + (f" The game's list: {fname} ({', '.join(beside)} beside it, an older version's: not read)." if beside else ""))
     return 0
 
 

@@ -2098,7 +2098,8 @@ function Get-KitV4LocalSet([int]$Player, [int]$Fps, [switch]$Full) {
 # else copies (one line, after a free-space check). Player 1's files are never written in place by the start (the pack
 # is swapped in by a rename, puppet-pack.ps1), so a remade pack shows as a changed listing and is mirrored again.
 # A folder whose listing (name, size, time of each file) is player 1's is left as it is; a mod player 1 no longer has
-# goes; files at the top of mods\ (the module's own coop-mods.settings.json) are player N's own and stay.
+# goes; files at the top of mods\ (the module's own coop-mods.settings.json) are player N's own and stay, but for the
+# settings the host decides (Sync-KitV4LocalSharedSettings: player 1's at every start).
 $script:KitLocalLinkFiles = $true   # (tests: $false = no hard links, copies)
 $script:KitLocalFreeBytes = -1      # (tests: the free space of player N's disk; -1 = ask the disk)
 
@@ -2201,6 +2202,79 @@ function Sync-KitV4LocalMods([string]$Main, [string]$Dir, [int]$Player) {
     return $done
 }
 
+# fix-local-coop-join-wait-0144 (Wolf, 0.14.2: game 2 made a seed nobody played for a minute before its join went out):
+# coop-mods.settings.json at the top of mods\ is player N's own (Sync-KitV4LocalMods leaves it), but its SHARED settings
+# (each mod's mod.json: "shared": true, the randomizer's on/seed/preset/settings) are the host's in co-op, and player 1
+# hosts every local session. Player N kept an older session's seed there while profile.json (player 1's, above) had
+# player 1's on, so at its start game 2's randomizer planned its own seed again (coop_rando Plan: "is made again for
+# the other mods' size tables", ~1 min) and switched rows the host's values then took back. At every start player N's
+# shared values become player 1's (a value player 1 has not set: player N's goes too, so both have the mod's default);
+# its other settings stay its own. Player 1's file not readable: left as it is (the welcome's host values still win).
+# Returns how many values changed.
+function ConvertTo-KitLocalSettingsTable($Object) {
+    $t = [ordered]@{}
+    if ($Object -is [System.Management.Automation.PSCustomObject]) {
+        foreach ($p in $Object.PSObject.Properties) {
+            $one = [ordered]@{}
+            if ($p.Value -is [System.Management.Automation.PSCustomObject]) {
+                foreach ($q in $p.Value.PSObject.Properties) { if ($q.Value -is [string]) { $one[$q.Name] = $q.Value } }
+            }
+            $t[$p.Name] = $one
+        }
+    }
+    return $t
+}
+
+function Sync-KitV4LocalSharedSettings([string]$Main, [string]$Dir, [int]$Player) {
+    $m1 = Join-Path $Main 'mods'
+    $mN = Join-Path $Dir 'mods'
+    if (-not (Test-Path -LiteralPath $mN -PathType Container)) { return 0 }
+    $shared = @{}
+    foreach ($d in @(Get-ChildItem -LiteralPath $m1 -Directory -Force -ErrorAction SilentlyContinue)) {
+        if ($d.Name.StartsWith('_')) { continue }
+        $mj = Join-Path $d.FullName 'mod.json'
+        if (-not (Test-Path -LiteralPath $mj -PathType Leaf)) { continue }
+        try { $man = [System.IO.File]::ReadAllText($mj) | ConvertFrom-Json } catch { continue }
+        if (-not $man -or -not ($man.id -is [string]) -or -not $man.id) { continue }
+        $keys = @(foreach ($s in @($man.settings)) { if ($s -and $s.shared -eq $true -and $s.key -is [string]) { $s.key } })
+        if ($keys.Count) { $shared[$man.id] = $keys }
+    }
+    if (-not $shared.Count) { return 0 }
+    $f1 = Join-Path $m1 'coop-mods.settings.json'
+    $fN = Join-Path $mN 'coop-mods.settings.json'
+    $one = [ordered]@{}
+    if (Test-Path -LiteralPath $f1 -PathType Leaf) {
+        try { $j1 = [System.IO.File]::ReadAllText($f1) | ConvertFrom-Json } catch { return 0 }
+        if (-not $j1 -or -not ($j1.settings -is [System.Management.Automation.PSCustomObject])) { return 0 }
+        $one = ConvertTo-KitLocalSettingsTable $j1.settings
+    }
+    $all = [ordered]@{}
+    if (Test-Path -LiteralPath $fN -PathType Leaf) {
+        try { $jN = [System.IO.File]::ReadAllText($fN) | ConvertFrom-Json } catch { $jN = $null }
+        if ($jN -and $jN.settings -is [System.Management.Automation.PSCustomObject]) { $all = ConvertTo-KitLocalSettingsTable $jN.settings }
+    }
+    $changed = 0
+    foreach ($id in @($shared.Keys | Sort-Object)) {
+        $from = if ($one.Contains($id)) { $one[$id] } else { [ordered]@{} }
+        if (-not $all.Contains($id)) { $all[$id] = [ordered]@{} }
+        $to = $all[$id]
+        foreach ($k in $shared[$id]) {
+            if ($from.Contains($k)) {
+                if (-not $to.Contains($k) -or $to[$k] -cne $from[$k]) { $to[$k] = $from[$k]; $changed++ }
+            } elseif ($to.Contains($k)) {
+                $to.Remove($k); $changed++
+            }
+        }
+        if (-not $to.Count) { $all.Remove($id) }
+    }
+    if (-not $changed) { return 0 }
+    $text = (ConvertTo-Json -InputObject ([ordered]@{ settings = $all }) -Depth 4) + "`n"
+    [System.IO.File]::WriteAllText("$fN.new", $text, (New-Object System.Text.UTF8Encoding($false)))
+    Move-Item -LiteralPath "$fN.new" -Destination $fN -Force
+    Write-Host "Local co-op: player ${Player}: $changed of the host's mod settings (the randomizer's seed among them) taken from player 1's."
+    return $changed
+}
+
 # Player N's profile: profile.json written at every start from player 1's (the same game and upscalers, so the same
 # game folder; the same mods list, whose paths Sync-KitV4LocalMods makes true in player N's mods\; its own name),
 # trust.json as player 1's (what player 1 accepted for those mods), settings\ copied once from player 1's, its own saves.
@@ -2222,13 +2296,19 @@ function Initialize-KitV4LocalProfile($Install, [int]$Player) {
     # junction is "no mods" to the game. One an older kit made is removed: our module's ModsRoot follows it and would
     # list player 1's mods. Only the link goes; Directory.Delete with recursive off never touches the folder it points to.)
     $mods = Join-Path $dir 'mods'
-    try {
-        $it = Get-Item -LiteralPath $mods -Force -ErrorAction Stop
-        if ($it.LinkType -eq 'Junction') { [System.IO.Directory]::Delete($mods, $false) }
-    } catch { }
+    # (Test-Path first: a first start has no mods\ yet, and Get-Item's error was a TerminatingError line in the start's
+    # transcript, logs\local-coop-start.log, though caught: Wolf's "Cannot find path ...\profileB\mods")
+    if (Test-Path -LiteralPath $mods) {
+        try {
+            $it = Get-Item -LiteralPath $mods -Force -ErrorAction Stop
+            if ($it.LinkType -eq 'Junction') { [System.IO.Directory]::Delete($mods, $false) }
+        } catch { }
+    }
     # (then player 1's mods into player N's own mods\: the co-op pack, Character Select, randomizer seeds, the player's own)
     try { [void](Sync-KitV4LocalMods $main $dir $Player) }
     catch { Write-Host "Local co-op: player ${Player}: player 1's mods were not copied ($($_.Exception.Message)); game $Player starts without them." -ForegroundColor Yellow }
+    try { [void](Sync-KitV4LocalSharedSettings $main $dir $Player) }
+    catch { Write-Host "Local co-op: player ${Player}: the host's mod settings were not taken from player 1's ($($_.Exception.Message)); game $Player keeps its own until it joins." -ForegroundColor Yellow }
     return $dir
 }
 

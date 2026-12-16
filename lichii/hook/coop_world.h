@@ -83,6 +83,10 @@ bool IsBlockAnchor(std::string_view name);
 // the MovableBox family and the slider box, not the Armos statue.
 bool IsPushBlock(std::string_view name);
 
+// build-sync-world-0144 P3: a movable our Link pushes or pulls (blocks, statues, graves; not a roller, which moves by
+// itself): its move is sent only by the game whose Link is at it when it starts (the pusher's game owns it).
+bool IsPushedByLink(std::string_view name);
+
 // Grass that is an actor: a tuft that is cut is deleted at once in the other
 // games (writing life 0 did not remove it, run of 2026-11-09).
 bool IsGrassActor(std::string_view name);
@@ -595,8 +599,13 @@ public:
     static constexpr std::uint64_t kPlaceAfterUs = kRestUs - kStampSlackUs;
     static constexpr std::uint64_t kQuietUs = 1'500'000;     // after following: no claim while it settles
     static constexpr float kAtBlockM = 2.0f;                  // push diagnostics: our Link this near a block
+    // build-sync-world-0144 P3: a block, statue or grave Link pushes or pulls is owned by the pusher's game: its move
+    // is ours to send only when it starts with our Link at it (across, not up: a block is up to ~2 m wide).
+    static constexpr float kPusherM = 3.0f;
+    static constexpr std::uint64_t kSelfMoveNoteUs = 10'000'000;  // "moved by itself here": said at most this often
     static constexpr std::uint64_t kAtBlockNoteUs = 10'000'000;
     static constexpr std::uint64_t kBehindUs = 100'000;      // copies show the mover this late
+    static constexpr float kSeedNearM = 2.0f;  // a new run of moves starts from our copy this near its first move
     static constexpr std::size_t kKeepSamples = 24;  // row 392: > the longest show delay (static_assert in .cpp)
     static constexpr float kSignReachM = 1.5f;  // a swing this near a sign (level) is sent
     static constexpr float kSignHighM = 2.5f;   // and no more than this above or below its foot
@@ -827,6 +836,7 @@ private:
         std::uint64_t newest_move_us = 0;
         std::uint8_t newest_mover = 0;
         std::optional<std::uint64_t> place_after_us;
+        bool seed = false;  // fix-box-sync-0144: a new run of moves: our copy's place goes first (WorldSync::Move)
     };
     struct Object {
         std::uint64_t address = 0;
@@ -876,6 +886,7 @@ private:
         std::uint8_t seen_player = 0;
         bool contested = false;            // row 166: our own move of it gave way to another game's (this follow)
         std::uint64_t at_it_noted_us = 0;  // our Link at it while it follows another's move: last noted (push diagnostics)
+        std::uint64_t self_moved_noted_us = 0;  // P3: it moved here with no Link of ours at it: last noted
         std::uint64_t settle_us = 0;       // when we took it
         std::uint64_t quiet_until = 0;
         // deku-visuals-b: where it rested before the last followed push

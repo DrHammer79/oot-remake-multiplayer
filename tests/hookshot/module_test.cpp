@@ -1051,7 +1051,11 @@ TEST_CASE("hookshot: the module may turn the player camera's yaw and pitch (patc
     CHECK(module.find("COOP_HOOKSHOT_EXPORT int hos_coop_turn(float* yaw, float* pitch, int state)") !=
           std::string::npos);
     // Asked with co-op off too, so a camera still turned is put back (review of fd5949c1).
-    CHECK(module.find("return CoopLookView::Turn(yaw, pitch, state, g_on) ? 1 : 0;") != std::string::npos);
+    CHECK(module.find("if (CoopLookView::Turn(yaw, pitch, state, g_on)) return 1;") != std::string::npos);
+    // fix-quickswitch-camera-0144: under the R item choice the camera keeps its own angles (the mouse stays still),
+    // only in states 3 and 4 and never on the wake question.
+    CHECK(module.find("return yaw != nullptr && pitch != nullptr && (state == 3 || state == 4) && "
+                      "CoopPauseWorld::CameraInputOff() ? 1 : 0;") != std::string::npos);
     const std::string live = ReadFile(kRepo / "hookshot" / "src" / "coop_look_live.cpp");
     CHECK(live.find("g_steer.Command({*yaw, *pitch}, state, coop_on && g_orbit.Asked(NowMs()))") != std::string::npos);
 }
@@ -3665,4 +3669,18 @@ TEST_CASE("Twinrova's Mirror Shield query follows one player's whole shield cycl
     CHECK(f.Answer(seats, 3, s17, 0) == 4u);
     CHECK(f.Held() == s18);
     CHECK(CoopBossShield::kMaxCandidates >= 1 + CoopNativeGuard::kSlots + CoopNativeGuard::kSeatSlots);
+}
+
+TEST_CASE("hookshot: native-puppets phase 4: the U5/U6 probe lines and the attacker's log-only recoil are gone, the "
+          "guard's real lines stay") {
+    const std::string game = ReadFile(kRepo / "lichii" / "hook" / "coop_pvp_native_game.cpp");
+    const std::string rule = ReadFile(kRepo / "lichii" / "hook" / "coop_pvp_native.h");
+    CHECK(game.find("U5 bits at P") == std::string::npos);
+    CHECK(game.find("our Link's main AS at a strike") == std::string::npos);
+    CHECK(game.find("guard_names") == std::string::npos);
+    CHECK(game.find("attacker_recoil") == std::string::npos);
+    CHECK(rule.find("attacker_recoil") == std::string::npos);
+    // The guard itself is still judged by the game's bit, and a withheld flinch still settles (phase 1).
+    CHECK(game.find("CoopObjects::OurLinkGuardWords()") != std::string::npos);
+    CHECK(game.find("CoopPvpNative::SettleWithheld(g.withheld, r, self)") != std::string::npos);
 }

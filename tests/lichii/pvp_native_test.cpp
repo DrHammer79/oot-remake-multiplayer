@@ -913,7 +913,7 @@ TEST_CASE("pvp native: what a game that is not the victim does with a result") {
     r.outcome = proto::PvpOutcome::guard_broken;
     CHECK(PlayResult(r, 3) == ResultPlay::replay_on_copy);
     r.outcome = proto::PvpOutcome::guarded;
-    CHECK(PlayResult(r, 1) == ResultPlay::attacker_recoil);
+    CHECK(PlayResult(r, 1) == ResultPlay::none);  // the attacker: the game's own recoil (p3), nothing to play
     CHECK(PlayResult(r, 3) == ResultPlay::none);
     for (auto o : {proto::PvpOutcome::invincible, proto::PvpOutcome::late, proto::PvpOutcome::out_of_reach,
                    proto::PvpOutcome::kept_off}) {
@@ -2268,7 +2268,7 @@ TEST_CASE("pvp shield block: forget and the bound drop withheld strikes, a third
     // Third games: no replay on guarded, a replay on taken, as before.
     CHECK(PlayResult(BlockResult(2, 1, 5, O::guarded), 3) == ResultPlay::none);
     CHECK(PlayResult(BlockResult(2, 1, 5, O::taken), 3) == ResultPlay::replay_on_copy);
-    CHECK(PlayResult(BlockResult(2, 1, 5, O::guarded), 1) == ResultPlay::attacker_recoil);
+    CHECK(PlayResult(BlockResult(2, 1, 5, O::guarded), 1) == ResultPlay::none);
 }
 
 TEST_CASE("pvp native: p2b: a shield fails only where its BadConditionAttackGuard says (no guard break by weapon)") {
