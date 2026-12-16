@@ -30,6 +30,9 @@ struct Settings {
     // This game hosts (Hookshot's menu started our own server): the seed gate never checks its first player, so its
     // HELLO names the seeds known now and waits for no hash (docs/seed-gate.md). Not read from coop.ini.
     bool hosting = false;
+    // Joined through the Steam link: its link port for Steam guest links (coop::net::ClientConfig::steam_link_port);
+    // 0 none. Not read from coop.ini.
+    std::uint16_t steam_link_port = 0;
     bool enabled() const { return !server.empty(); }
 };
 

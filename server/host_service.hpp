@@ -150,6 +150,9 @@ class HostService {
   // (Navi) New Game+: the hosting game's level (Session::set_ngplus). Between
   // service() calls, on the same thread.
   void set_ngplus(std::uint8_t level);
+  // The host's Steam helper's "PEER <n> in <port> <member>" / "out" (Session::set_steam_member; member 0 forgets).
+  // Between service() calls, on the same thread.
+  void set_steam_member(std::uint16_t port, std::uint64_t member);
   // The host changes the join password while hosting: new joins need the new
   // one (players already in stay in), answer codes and punches are signed with
   // it, and the invite code is made again with it. False (and `error` says why)

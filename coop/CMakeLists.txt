@@ -21,6 +21,7 @@ add_library(coop_net STATIC
   net/src/client.cpp
   net/src/traffic.cpp
   net/src/lanes.cpp
+  net/src/peer_links.cpp
   net/src/sync_switches.cpp
 )
 target_include_directories(coop_net PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/net/include")

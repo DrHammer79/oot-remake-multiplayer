@@ -16,6 +16,14 @@ namespace CoopSteamLink {
 // inside ignored). A join line of this shape goes through Steam, never to a name lookup.
 bool IsSteamCode(std::string_view text);
 
+// The host helper's "PEER <n> in <port> <member>" (member set) or "PEER <n> out <port>" (member 0), without
+// "SQSL 1 ": the 127.0.0.1 port it gave that Steam player toward our server (design-steam-relay-0144 phase 5).
+// False for any other line, or an older helper's "PEER <n> in" with no port.
+bool ParsePeerLine(const std::string& line, std::uint16_t& port, std::uint64_t& member);
+// The guest helper's "OPEN <game port> [<link port>]": the game's port, and the link port for Steam guest links (0:
+// an older helper without one). False for any other line.
+bool ParseOpenLine(const std::string& line, std::uint16_t& game_port, std::uint16_t& link_port);
+
 // squadala-steam-link(.exe) next to this module; "" when it is not there or LICHII_COOP_STEAM is 0/no/off/false
 // (coop-options.ini steam = off, as the kit's launcher sets the switches).
 std::string HelperFile();
