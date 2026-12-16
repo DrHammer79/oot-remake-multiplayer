@@ -115,3 +115,31 @@ TEST_CASE("boss ask P1: the owner's mark rides the samples for 10 s, fresh once 
     b.Publish({});
     CHECK_FALSE(b.OutFor(kGohma, 20 * kS, &fresh));
 }
+
+TEST_CASE("boss ask: a new owner's first ask is new, and an owner's count never restarts") {
+    // review-0144-ay: each owner game counts its own asks from 1; after a hand-over (owner down, away, left) the new
+    // owner's seq 1 equals the copy's last seq from the old owner and was taken as "the same mark again": lost.
+    Book b;
+    const std::vector<Boss> copy{{kGohma, "Enemy_DungeonBoss_Gohma", true}};
+    b.Publish(copy);
+    b.MarkIn(kGohma, 1, 3 * kS, 1);
+    CHECK(b.Gate(kDie, 3 * kS) == Verdict::owner_asked);
+    b.MarkIn(kGohma, 1, 20 * kS, 3);  // player 3's game owns her now: its own first ask
+    CHECK(b.Gate(kDie, 20 * kS) == Verdict::owner_asked);
+
+    // The owner side: her entry is dropped while she is a copy a moment; the next rise is not seq 1 again.
+    Book o;
+    const std::vector<Boss> ours{{kGohma, "Enemy_DungeonBoss_Gohma", false}};
+    o.Publish(ours);
+    o.OwnerRose(kGohma, 1 * kS);
+    bool fresh = false;
+    const auto first = o.OutFor(kGohma, 1 * kS, &fresh);
+    REQUIRE(first);
+    o.Publish(copy);
+    o.Publish(ours);
+    o.OwnerRose(kGohma, 30 * kS);
+    const auto second = o.OutFor(kGohma, 30 * kS, &fresh);
+    REQUIRE(second);
+    CHECK(*second != *first);
+    CHECK(fresh);
+}

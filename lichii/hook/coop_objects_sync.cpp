@@ -5352,7 +5352,8 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             if (sample->state.ask && CoopBossAsk::On()) {
                 // design-boss-event-flag-0142 P1: its owner's boss asked for a scene (samples only: a spawn's or a
                 // hand-over's kept mark is an old ask, never a new one).
-                CoopBossAsk::TheBook().MarkIn(o->address, sample->state.ask->seq, now_us);
+                CoopBossAsk::TheBook().MarkIn(o->address, sample->state.ask->seq, now_us,
+                                              own != owners_.end() ? own->second.player : 0);
             }
             if (sample->state.aim) {  // design-boss-target-steer-0142 P1: the owner's pick; its hits on our Link
                 const proto::Vec3 from =
