@@ -114,6 +114,14 @@ inline std::optional<coop::protocol::Vec3> CheckedHitPlace(const std::array<floa
     return coop::protocol::Vec3{at[0], at[1], at[2]};
 }
 
+// design-child-ids-0142 phase 1: where a made child sits in its maker, as the walk read it from the maker's memory
+// (coop_child_probe.h FindSlot): the maker actor, the holder's name hash (coop_holders.inc) and the item.
+struct ChildSlotSeen {
+    std::uint64_t maker = 0;
+    std::uint32_t holder = 0;
+    std::uint8_t item = 0;
+};
+
 struct Seen {
     std::uint64_t address = 0;  // the actor, in guest memory
     std::string name;           // the game's actor name
@@ -186,6 +194,8 @@ struct Seen {
     // Row 138(8) (coop_sensor_claim.h): whether our Link is in its area by its own logic input (the game's own
     // sensor of our Link: Jabu-Jabu's IsInOpenMouthArea ...); nullopt when it has none of them.
     std::optional<bool> sensor_in_area;
+    // design-child-ids-0142 phase 1: a made child of a holder kind, found in a live maker's holder (no placement hash).
+    std::optional<ChildSlotSeen> child_slot;
 };
 
 // An animation a copy should play (the owner's AS slot 0 command). The
@@ -951,6 +961,9 @@ struct GroupInput {
     coop::protocol::ObjectId id;
     std::string_view name;
     coop::protocol::Vec3 position{};
+    // design-child-ids-0142 phase 1: a made child's maker, by its slot (ObjectSlot): a part with one follows that
+    // maker while it is in the walk, at any distance (the link is the game's own, not a guess by place).
+    std::optional<coop::protocol::ObjectId> maker;
 };
 // A part keeps the root it was linked to while within this many times the
 // rule's reach, so one near the edge does not flip between groups.
@@ -1313,6 +1326,12 @@ public:
     // loading or retrying; the director's key is decided_'s key | kEnemyKey, coop_objects.cpp Creates). A roll near
     // one is not judged ours while it is, past kCreateWaitUs too.
     void SetBeingMade(std::set<std::uint64_t> keys) { being_made_ = std::move(keys); }
+    // design-child-ids-0142 phase 1: a made child is named by its maker slot (on by default; the kill switch
+    // LICHII_COOP_CHILD_SLOTS=0 turns it off until phase 2 removes the old rules).
+    void SetChildSlots(bool on) { child_slots_on_ = on; }
+    // A copy maker's own fill of a slot waits this long for the owner's word (bound to it), then is deleted; an
+    // announced slot that our game has not filled by then is made by the director by name.
+    static constexpr std::uint64_t kSlotWaitUs = 1'500'000;
     void SetEvent(bool in_event, std::uint64_t now_us = 0, bool ours = true) {
         if (in_event && !in_event_) {
             event_since_ = now_us;
@@ -1853,6 +1872,7 @@ private:
     struct Object {
         coop::protocol::ObjectId id;
         std::uint64_t address = 0;
+        std::optional<coop::protocol::ObjectSlot> slot;  // design-child-ids-0142 P1: a made child's maker slot
         std::optional<std::int32_t> life;  // as last read or written
         std::int32_t max = 0;
         coop::protocol::Vec3 position{};
@@ -2195,7 +2215,18 @@ private:
         // where its maker made it (position moves with the copy).
         std::uint64_t twin = 0;  // kTwinRetired once that actor left our walk (the game may reuse the address)
         coop::protocol::Vec3 spawned_at{};
+        // design-child-ids-0142 phase 1: its maker slot (component 34), and whether our own actor in that slot was
+        // bound to it (then the director never makes it: Creates).
+        std::optional<coop::protocol::ObjectSlot> slot;
+        bool slot_bound = false;
     };
+    // design-child-ids-0142 phase 1: what a fresh child with a slot read is (SlotCallOf).
+    enum class SlotCall { none, bind, share, hold, refuse };
+    SlotCall SlotCallOf(std::uint8_t self, const Seen& s, std::uint64_t now_us, std::uint64_t& key,
+                        std::optional<coop::protocol::ObjectSlot>& slot);
+    bool child_slots_on_ = true;  // SetChildSlots (LICHII_COOP_CHILD_SLOTS=0 off until phase 2)
+    std::map<std::uint64_t, std::uint64_t> slot_bound_;       // our actor in an announced slot -> decided key
+    std::map<std::uint64_t, std::uint64_t> slot_first_seen_;  // a copy maker's own fill held -> first seen
     // Row 348: another game's spawn stands for our fresh one `s` (IsRunTimeSpawn): true, and it is taken.
     bool SpawnTwin(std::uint8_t self, const Seen& s, std::uint64_t now_us);
     static constexpr std::uint64_t kTwinRetired = ~std::uint64_t{0};

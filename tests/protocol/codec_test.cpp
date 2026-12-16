@@ -4866,6 +4866,31 @@ TEST_CASE("horse hits: type 575, round-trip and refuse bad values") {
   CHECK(std::get<HorseHit>(relayed).player_number == 1);
 }
 
+TEST_CASE("a made child's spawn names its maker slot, component 34 (design-child-ids-0142 P1)") {
+  CHECK(static_cast<int>(ObjectComponent::slot) == 34);
+  ObjectSpawn s;
+  s.player_number = 0;
+  s.id = ObjectId{ObjectKind::made, 2, 7};
+  s.actor = "Enemy_Floormaster_Little";
+  s.state.time = {100, 1};
+  s.state.position = Vec3{1.0f, 2.0f, 3.0f};
+  s.state.slot = ObjectSlot{test::kPlacedId, 0xabf86a0du, 2};
+  Message back;
+  const Bytes wire = must_encode(s);
+  REQUIRE(decode(wire, back) == Error::none);
+  CHECK(std::get<ObjectSpawn>(back) == s);
+  // 2 + 2 header + 10 (id) + 4 + 1 bytes over the plain spawn.
+  ObjectSpawn plain = s;
+  plain.state.slot.reset();
+  CHECK(wire.size() == must_encode(plain).size() + 19);
+  REQUIRE(decode(must_encode(plain), back) == Error::none);
+  CHECK_FALSE(std::get<ObjectSpawn>(back).state.slot);
+  // A maker id the object id rules refuse is refused here too.
+  Bytes out;
+  s.state.slot->maker = ObjectId{ObjectKind::made, 0, 7};
+  CHECK(encode(s, out) == Error::bad_value);
+}
+
 TEST_CASE("object samples carry a root's orders to each of its parts, component 32 (design-boss-part-targets S4)") {
   CHECK(static_cast<int>(ObjectComponent::part_orders) == 32);
   // A protocol 21 server re-encodes samples without 32 (relay and kept state): it needs protocol 22.

@@ -1234,6 +1234,10 @@ enum class ObjectComponent : std::uint16_t {
   // design-boss-part-targets S4 (0.14.1): a group root's orders to each of its parts, in the root's samples
   // (BossPartOrders below). The first id over 31: read_object_state's seen mask is 64 bits wide.
   part_orders = 32,
+  // 33: kept for ocarina-songs-p1 (protocol 22's note).
+  // design-child-ids-0142 phase 1: a made child's place in its maker's ActorHolder (ObjectSlot below), on its
+  // OBJECT_SPAWN only. Older builds skip it by its length.
+  slot = 34,
 };
 
 struct ObjectLife {
@@ -1535,6 +1539,18 @@ bool ValidShotName(std::string_view name);
 
 // The components of OBJECT_SAMPLE, OBJECT_SPAWN and HANDOVER_STATE. time is
 // always sent; the others when the sender has them. Floats must be finite.
+// Component 34 (design-child-ids-0142 phase 1): a made child named by its slot in its maker: the maker's object
+// id, the Murmur3 x86 32 hash of the holder's name in the maker's pack (ActorHolderParam, coop_holders.inc) and
+// the item (the child's word in the maker's holder block, the same in every game for the same child place). Sent
+// by the maker's owner on the child's OBJECT_SPAWN, once per child life; 15 bytes.
+struct ObjectSlot {
+  ObjectId maker;
+  std::uint32_t holder = 0;
+  std::uint8_t item = 0;
+  bool operator==(const ObjectSlot&) const = default;
+  auto operator<=>(const ObjectSlot&) const = default;
+};
+
 struct ObjectState {
   SampleTime time;
   std::optional<Vec3> position;
@@ -1558,6 +1574,7 @@ struct ObjectState {
   std::optional<BossShooterCalls> shooter;          // rows 222, 286: its Shooter's calls (component 30)
   std::optional<ObjectLook> look;                   // row 344: its model's stun look (component 31)
   std::optional<BossPartOrders> part_orders;        // design-boss-part-targets S4: a root's orders per part (32)
+  std::optional<ObjectSlot> slot;                   // design-child-ids-0142 P1: a made child's maker slot (34)
   bool operator==(const ObjectState&) const = default;
 };
 // The server's keep rule for components 25-28: each of s's keyed lists merged onto kept's (MergeKeyed); a list s
