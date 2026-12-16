@@ -243,6 +243,7 @@ CoopPuppet::Input Follower::Follow(const CoopPuppet::Input& puppets, std::uint64
     out.camera = puppets.camera;
     out.drawn_since_ms = puppets.drawn_since_ms;
     out.settle_ms = puppets.settle_ms;
+    out.link_gate = puppets.link_gate;   // fix-charsel-black-screen-0144: she waits for our Link as they do
     if (puppets.scene != scene_) {
         scene_ = puppets.scene;
         tracks_.clear();

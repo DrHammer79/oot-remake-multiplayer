@@ -140,6 +140,7 @@
 #include "coop_link_sound.h"
 #include "coop_char_colours.h"
 #include "coop_charsel_tidy.h"
+#include "coop_charsel_swap_watch.h"
 #include "coop_look_share.h"
 #include "coop/host/save_transfer.hpp"
 #include "coop_ocarina_sound.h"
@@ -2451,6 +2452,25 @@ public:
                                      : coop::host::GameFlags::set_int(tidy_memory, hash, v);
                 });
             for (const auto& line : lines) LOG_INFO(Core, "coop: {}", line);
+            // fix-charsel-black-screen-0144 (coop_charsel_swap_watch.h): each step of his swap, and his field swap's
+            // wait for our new Link, in the log (reads only).
+            static CoopCharselSwapWatch::Watch swap_watch;
+            const auto get_bool = [&](std::string_view name) -> std::optional<std::int32_t> {
+                const auto b = coop::host::GameFlags(tidy_memory).get_bool(coop::host::flag_hash(name));
+                return b ? std::optional<std::int32_t>(*b ? 1 : 0) : std::nullopt;
+            };
+            CoopCharselSwapWatch::Values swap_values;
+            swap_values.field_swap = get_bool("CharacterMenu_FieldSwapPending");
+            if (swap_values.field_swap) {
+                swap_values.page_open = get_bool("CharacterMenu_IsPageOpen");
+                swap_values.keep_camera = get_bool("CharacterMenu_KeepUICamera");
+                swap_values.pick = coop::host::GameFlags(tidy_memory).get_int(
+                    coop::host::flag_hash("CharacterMenu_SelectedCharacter"));
+            }
+            swap_values.link = static_cast<bool>(reading);
+            const auto swap_now_ms = static_cast<std::uint64_t>(
+                std::chrono::duration_cast<std::chrono::milliseconds>(view.at.time_since_epoch()).count());
+            for (const auto& line : swap_watch.Frame(swap_values, swap_now_ms)) LOG_INFO(Core, "coop: {}", line);
         }
         // The character picked in the Character Select mod, when that mod is installed (coop_look_share.h): its
         // saved Int, read twice a second while a game runs. No such flag (no mod): Link.

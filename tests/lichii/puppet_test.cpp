@@ -8259,3 +8259,66 @@ TEST_CASE("puppet: a create refused after our scene changed is the load's: not c
     CHECK_FALSE(unknown);
     CHECK(d.FailedTunics().empty());
 }
+
+namespace {
+// fix-charsel-black-screen-0144: the scene module's chain down to our Link (CoopPose::FindPlayer, as fairy_test's
+// MakePlayerChain), away from the Game's pages; `state` is the Link actor's state (4: there).
+void PutOurLink(FakeGuest& g, std::uint64_t actor, std::uint32_t state) {
+    const std::uint64_t scene = 0x510000000, table = scene + 0x1000, array = scene + 0x2000,
+                        manager = scene + 0x3000, link = scene + 0x4000, holder = scene + 0x5000;
+    g.Map(kBase + 0x4e97648, 8);
+    for (std::uint64_t at : {scene, table, array, manager, link, holder, actor}) g.Map(at, 0x400);
+    g.Set(kBase + 0x4e97648, scene);
+    g.Set(scene + 0x1f0, table);
+    g.Set(table + 0x50, std::uint32_t{0x10});
+    g.Set(table + 0x58, array);
+    g.Set(array + 0x78, manager);
+    g.Set(manager + 0x30, std::uint64_t{1});
+    g.Set(manager + 0x40, link);
+    g.Set(link + 0x10, std::uint32_t{5});
+    g.Set(link + 0x8, holder);
+    g.Set(holder + 0x48, std::uint32_t{5});
+    g.Set(holder + 0x40, actor);
+    g.Set(actor + 0x2c, state);
+}
+}  // namespace
+
+TEST_CASE("puppet join: no create while the game has no Link of ours (Character Select's field swap), at once after") {
+    Game g;
+    std::vector<std::string> log;
+    Director d([&](const std::string& line) { log.push_back(line); });
+    auto in = Wants({At(1, 0, 0, 0)});
+    in.link_gate = true;
+    d.SetInput(in);
+    // Our old Link deleted, the new one not made yet (his fade is up): the block only, no create.
+    auto calls = Frame(d, g, 0);
+    REQUIRE(calls.size() == 1);
+    CHECK(calls[0].function == kBase + addr::kMalloc);
+    CHECK(Frame(d, g, 1000).empty());
+    CHECK(Frame(d, g, 9000).empty());
+    CHECK(d.Slots()[0].phase == Phase::idle);
+    // A Link actor being made (not state 4 yet): still none.
+    const std::uint64_t link = 0x520000000;
+    PutOurLink(g.guest, link, 2);
+    CHECK(Frame(d, g, 9100).empty());
+    // The game made our new Link: the copy is asked for at once.
+    PutOurLink(g.guest, link, 4);
+    calls = Frame(d, g, 9200);
+    REQUIRE(calls.size() == 1);
+    CHECK(calls[0].function == kBase + addr::kCreate);
+    const auto said = [&](const char* text) {
+        return std::count_if(log.begin(), log.end(), [&](const std::string& l) { return l.find(text) != std::string::npos; });
+    };
+    CHECK(said("creates wait: the game has no Link of ours") == 1);   // once per wait
+    CHECK(said("creates go on: our Link is there again") == 1);
+}
+
+TEST_CASE("puppet join: without the Link gate (a test, no game) a create goes as before") {
+    Game g;
+    Director d;
+    d.SetInput(Wants({At(1, 0, 0, 0)}));   // link_gate off: no Link of ours anywhere, created all the same
+    const auto calls = Frame(d, g, 0);   // the block and the create in one frame, as before
+    REQUIRE(calls.size() == 2);
+    CHECK(calls[0].function == kBase + addr::kMalloc);
+    CHECK(calls[1].function == kBase + addr::kCreate);
+}
