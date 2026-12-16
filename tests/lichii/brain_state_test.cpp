@@ -1120,6 +1120,105 @@ TEST_CASE("boss-copy-sync: the copy plan puts back only s32 and bool keys that d
     CHECK(differ.empty());
 }
 
+// fix-gohma-walls-0144: Queen Gohma's copy stayed in its ceiling state (2) the whole fight while its owner's went to
+// climb (1) and ground (0): her brain alone changes it, and a copy's brain is skipped.
+TEST_CASE("fix-gohma-walls-0144: only Gohma's copy follows its owner's CCT move state, by the copy plan's frames") {
+    CHECK(CoopMoveState::CopyFollowsOwner("Enemy_DungeonBoss_Gohma"));
+    CHECK_FALSE(CoopMoveState::CopyFollowsOwner("Enemy_DungeonBoss_Gohma_Egg"));
+    CHECK_FALSE(CoopMoveState::CopyFollowsOwner(kKing));
+    CHECK_FALSE(CoopMoveState::CopyFollowsOwner("Enemy_DungeonBoss_PhantomGanon"));
+    const std::vector<Key> keys = KeysOf("Enemy_DungeonBoss_Gohma");
+    const BrainValue m1{kCctMoveKey.id, 1};
+    std::map<std::uint32_t, std::uint64_t> differ;
+    const BrainState theirs = State({m1});
+    const BrainState ours = State({{kCctMoveKey.id, 2}});
+    CHECK(CopyPlan(keys, theirs, ours, differ, 10, true).empty());
+    CHECK(CopyPlan(keys, theirs, ours, differ, 10 + kCopyBackFrames - 1, true).empty());
+    CHECK(CopyPlan(keys, theirs, ours, differ, 10 + kCopyBackFrames, true) == std::vector<BrainValue>{m1});
+    // Not followed: never (the old rule), and never a state the game has no slot for.
+    differ.clear();
+    CHECK(CopyPlan(keys, theirs, ours, differ, 10, false).empty());
+    CHECK(CopyPlan(keys, theirs, ours, differ, 10 + kCopyBackFrames, false).empty());
+    CHECK(differ.empty());
+    CHECK(CopyPlan(keys, State({{kCctMoveKey.id, 3}}), ours, differ, 10, true).empty());
+    CHECK(CopyPlan(keys, State({{kCctMoveKey.id, 3}}), ours, differ, 10 + kCopyBackFrames, true).empty());
+    CHECK(CopyPlan(keys, State({{kCctMoveKey.id, 2}}), ours, differ, 10 + kCopyBackFrames, true).empty());
+}
+
+TEST_CASE("fix-gohma-walls-0144: Gohma's copy is put in her owner's surface state through the game's own change") {
+    constexpr char kGohma[] = "Enemy_DungeonBoss_Gohma";
+    constexpr std::uint64_t kQueen = 0x6000000;
+    constexpr std::uint64_t kQueenCct = 0x7000000;
+    const auto run = [](Table& t, FakeGuest& g, int frames) {
+        std::size_t calls = 0;
+        for (int i = 0; i < frames; ++i) {
+            calls += Frame(t, g).size();
+        }
+        return calls;
+    };
+    {
+        // The copy's body sat on the ceiling state (2); its owner climbs (1), then walks the ground (0).
+        Table t;
+        FakeGuest g;
+        g.Cct(kQueen, kQueenCct, 2);
+        Publish(t, Theirs(kQueen, kGohma));
+        t.Receive(kQueen, State({{kCctMoveKey.id, 1}}));
+        (void)run(t, g, static_cast<int>(kCopyBackFrames) + 2);
+        CHECK(g.MoveState(kQueenCct) == 1);
+        CHECK(t.GetCounts().moves == 1);
+        CHECK(t.GetCounts().copy_back == 1);
+        t.Receive(kQueen, State({{kCctMoveKey.id, 0}}));
+        (void)run(t, g, static_cast<int>(kCopyBackFrames) + 2);
+        CHECK(g.MoveState(kQueenCct) == 0);
+        CHECK(t.GetCounts().moves == 2);
+        // In step: nothing more asked.
+        CHECK(run(t, g, 20) == 0);
+        // Made ours mid-climb: her body is in her old owner's state already, nothing to put in.
+        Publish(t, Ours(kQueen, kGohma));
+        (void)run(t, g, 2);
+        CHECK(g.MoveState(kQueenCct) == 0);
+        CHECK(t.GetCounts().moves == 2);
+    }
+    {
+        // While the copy runs its own (our event, its death): its own state stays.
+        Table t;
+        FakeGuest g;
+        g.Cct(kQueen, kQueenCct, 2);
+        Member own = Theirs(kQueen, kGohma);
+        own.runs_own = true;
+        Publish(t, own);
+        t.Receive(kQueen, State({{kCctMoveKey.id, 0}}));
+        CHECK(run(t, g, static_cast<int>(kCopyBackFrames) + 4) <= 1);  // (at most the block's malloc)
+        CHECK(g.MoveState(kQueenCct) == 2);
+    }
+    {
+        // Another boss's copy (no such row): its move state is left to its own actions, as before.
+        Table t;
+        FakeGuest g;
+        g.Cct(kQueen, kQueenCct, 2);
+        Publish(t, Theirs(kQueen, kKoume));
+        t.Receive(kQueen, State({{kCctMoveKey.id, 0}}));
+        (void)run(t, g, static_cast<int>(kCopyBackFrames) + 4);
+        CHECK(g.MoveState(kQueenCct) == 2);
+        CHECK(t.GetCounts().moves == 0);
+    }
+    {
+        // The game refuses the change: asked once, again only when the owner's state changes.
+        Table t;
+        FakeGuest g;
+        g.move_refused = true;
+        g.Cct(kQueen, kQueenCct, 2);
+        Publish(t, Theirs(kQueen, kGohma));
+        t.Receive(kQueen, State({{kCctMoveKey.id, 1}}));
+        (void)run(t, g, static_cast<int>(kCopyBackFrames) + 2);
+        CHECK(t.GetCounts().copy_refused == 1);
+        CHECK(run(t, g, 20) == 0);
+        t.Receive(kQueen, State({{kCctMoveKey.id, 0}}));
+        (void)run(t, g, static_cast<int>(kCopyBackFrames) + 2);
+        CHECK(t.GetCounts().copy_refused == 2);
+    }
+}
+
 TEST_CASE("boss-copy-sync: a copy's own blackboard write is put back to its owner's value through the game's setters") {
     Table t;
     FakeGuest g;

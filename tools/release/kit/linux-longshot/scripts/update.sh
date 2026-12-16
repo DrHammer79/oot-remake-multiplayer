@@ -251,8 +251,9 @@ same_version_text() {
 game_change() {
     local a b x y
     x=$(kit_root_of "$1")/data y=$(kit_root_of "$2")/data
-    a=$(cat "$x/longshot/PIN" "$x/longshot/LINUX.txt" 2>/dev/null | tr -d '\r' | grep -E '^(release|commit|tag)=' || true)
-    b=$(cat "$y/longshot/PIN" "$y/longshot/LINUX.txt" 2>/dev/null | tr -d '\r' | grep -E '^(release|commit|tag)=' || true)
+    # (PIN + LINUX.txt: a 0.13 kit's Longshot 3 build; PIN-v4: the Longshot a 0.14.4+ kit's program is made from)
+    a=$(cat "$x/longshot/PIN" "$x/longshot/PIN-v4" "$x/longshot/LINUX.txt" 2>/dev/null | tr -d '\r' | grep -E '^(release|commit|tag)=' || true)
+    b=$(cat "$y/longshot/PIN" "$y/longshot/PIN-v4" "$y/longshot/LINUX.txt" 2>/dev/null | tr -d '\r' | grep -E '^(release|commit|tag)=' || true)
     if [[ $a != "$b" ]]; then echo pin; return; fi
     a=$(cat "$x"/longshot/patches/*.patch 2>/dev/null | sha256sum | cut -d" " -f1)
     b=$(cat "$y"/longshot/patches/*.patch 2>/dev/null | sha256sum | cut -d" " -f1)

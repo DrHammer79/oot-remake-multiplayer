@@ -34,6 +34,7 @@ add_executable(coop_tests
   protocol/mod_world_test.cpp
   protocol/official_mark_test.cpp
   protocol/race_test.cpp
+  protocol/spawn_guard_test.cpp
   protocol/traffic_crypto_test.cpp
   net/clock_test.cpp
   net/client_test.cpp
@@ -123,6 +124,7 @@ add_executable(coop_tests
   lichii/event_member_test.cpp
   lichii/snap_test.cpp
   lichii/child_probe_test.cpp
+  lichii/spawn_guard_tables_test.cpp
   lichii/puppet_body_test.cpp
   lichii/follow_test.cpp
   lichii/rejoin_ease_test.cpp

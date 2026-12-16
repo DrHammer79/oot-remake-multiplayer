@@ -28,6 +28,7 @@
 #include "coop/net/client.hpp"
 #include "coop_actor_events.h"
 #include "coop_boss.h"
+#include "coop_core_switches.h"  // design-boss-owner-model-0144 P5: the boss_down_spectate key
 #include "coop_dbno_body.h"
 #include "coop_emote_body.h"
 #include "coop_objects.h"
@@ -445,6 +446,9 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     in.game_over = game_overs != std::exchange(g.game_overs, game_overs);
     // design-dbno-boss-revive-grow-0142: our boss fight runs (present thread, as CoopBoss::Frame before us).
     in.boss_fight = CoopBoss::Fighting();
+    // design-boss-owner-model-0144 P5: downed players spectate until the boss falls (key boss_down_spectate).
+    static const bool boss_down_spectate = CoopCoreSwitches::EnvOnUnlessOff("LICHII_COOP_BOSS_DOWN_SPECTATE");
+    in.boss_spectate = in.boss_fight && boss_down_spectate;
     const Output out = g.machine.Frame(in);
     if (out.all_down) CoopRogue::NoteAllDown();   // (design-rogue-core 4.4: nobody standing = the run's over)
     g.own_number.store(self, std::memory_order_relaxed);
