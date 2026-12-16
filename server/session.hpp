@@ -289,6 +289,12 @@ struct SessionConfig {
   // shows a stun too (both games agree), in its finish, or when it is the stunner's already. Inside the copy's own
   // late window (CoopBossNative kHitLateSteps, 60 steps): its stun's asks are made late as ours. 0: off.
   std::uint64_t boss_stun_retry_us = 1'500'000;
+  // design-boss-owner-model-0144 P3 (rule 4, fallback key): a stun by a copy (DAMAGE 0) on any boss or part stays with
+  // its owner, whose game replays the stun's own hit record on its boss (the client's ReplayStuns: the game's own Life
+  // step takes it, so its own AI runs the weak-point interrupt and chance time, every copy follows its verbs). No
+  // stun hand-over, so nothing to retry (boss_stun_retry_us unused). False: the way back (the stunner gets the boss,
+  // except rows with TurnRule::stun_stays).
+  bool boss_stun_to_owner = true;
   // Issue 101: a game that is not the owner says its copy chases its own
   // Link (OBJECT_PRESENT flag targeting). Its game is the only one whose
   // enemy moves right, so out of a fight the object goes to that player once
