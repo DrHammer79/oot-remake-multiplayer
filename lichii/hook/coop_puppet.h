@@ -865,6 +865,8 @@ struct Target {
     // PLAYER_EQUIP's lit bits (issue 248): bit i set when the piece in their
     // slot i burns. Unset: not known (an older build), as 0.
     std::optional<std::uint8_t> lit;
+    // design-carry-slot P3a: PLAYER_EQUIP's item, their own Link's current item number (-1 none). Unset: not known.
+    std::optional<std::int32_t> item;
     // The player's colour, 0xRRGGBB (coop_colors.h): the puppet is tinted
     // with it while live. Unset: no tint.
     std::optional<std::uint32_t> color;
@@ -1233,6 +1235,20 @@ public:
         }
         return false;
     }
+    // Any thread (design-carry-slot P3): the item number of the player whose real Player `actor` is (PLAYER_EQUIP
+    // item, their own game's), as of the last calc frame; nullopt for any other actor (a puppet, a donor, our Link, a
+    // local co-op player's) or when not known (an older sender).
+    std::optional<std::int32_t> ItemOf(std::uint64_t actor) const {
+        if (actor == 0) return std::nullopt;
+        for (std::size_t i = 0; i < dressed_actor_.size(); ++i) {
+            if (dressed_actor_[i].load(std::memory_order_relaxed) != actor) continue;
+            const std::int64_t item = dressed_item_[i].load(std::memory_order_relaxed);
+            if (item == kNoItem) return std::nullopt;
+            return static_cast<std::int32_t>(item);
+        }
+        return std::nullopt;
+    }
+    static constexpr std::int64_t kNoItem = INT64_MIN;   // (dressed_item_: none known)
     static constexpr std::size_t kDressedMax = 32;   // published actors (slots with an actor; more are not skipped)
     // Any thread (row 499, the bridge's 'equip_slot_ours'): 1 when the game's one registered player's EquipmentUser
     // ([[main+0x4c7e0d0]]+0x470) names our own Link's, 0 when it names another or none, -1 not known (no Link/game).
@@ -2216,6 +2232,7 @@ private:
         live_pvp_parked_all_{};  // LivePvpParkedActors() (row 433)
     std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1> live_seen_actor_{};  // LiveSeenActor()
     std::array<std::atomic<std::uint64_t>, kDressedMax> dressed_actor_{};  // DressedByUs()
+    std::array<std::atomic<std::int64_t>, kDressedMax> dressed_item_{};    // ItemOf(): beside dressed_actor_
     std::uint64_t equip_coop_link_ = 0;   // row 499: our Link while another player's actor was dressed in its life
     EquipGuard equip_guard_;              // row 499 / review C1: no write back of a Link being torn down
     std::uint64_t equip_written_link_ = 0;   // design 3a G3: the Link, eu and pair of our last write (0: none)
@@ -2286,6 +2303,7 @@ struct Remote {
     Gear gear;  // as Target::gear
     std::optional<std::uint8_t> drawn;               // as Target::drawn
     std::optional<std::uint8_t> lit;                 // as Target::lit
+    std::optional<std::int32_t> item;                // as Target::item
     // PLAYER_EQUIP's colour; unset: the player chose none, and Plan gives the
     // player's slot colour (coop::protocol::slot_color).
     std::optional<std::uint32_t> color;

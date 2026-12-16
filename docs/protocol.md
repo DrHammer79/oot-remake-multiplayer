@@ -442,8 +442,9 @@ Components, as in `PLAYER_SAMPLE` (id, length, data; unknown ids skipped, a know
 | 15 | `sub_tool` | string: the actor in slot 6 (SubTool); bit 6 | the same |
 | 16 | `color` | 3 bytes: red, green, blue. The player's colour; others dress that player's puppet in the tunic of the nearest colour ([puppet.md](puppet.md#colour)). Left out: the player chose none, and a receiver uses the player number's colour | `coop-options.ini` `color` (`LICHII_COOP_COLOR`) |
 | 17 | `lit` | `u8`: bit *i* set when the piece in drawn slot *i* burns (a lit Deku stick). 0 when none burns. Others show the piece's own flame on the puppet, as a picture only ([puppet.md](puppet.md#a-lit-deku-stick-issue-248)) | the piece's ELink user plays `Chemical_Fire` (`PlayerReader::read_lit`) |
+| 18 | `item` | `s32`: the player's own Link's current item number as its game holds it (what its game derived from its save's selected item); -1 none. Others keep it on that player's real Player, which never reads their own save's item for it (design-carry-slot P3). Left out by older builds: the receiver keeps the game's own (no version bump; unknown ids are skipped) | the Player component (component table +0x358): its item object at +0x7c0, +0x10 (`PlayerReader::read_item`) |
 
-Each string (all but `drawn` and `color`) is the game's actor name of the piece, for example `Weapon_Sword_Kokiri` or `Armor_Adult_Goron`; an empty string means nothing in that slot. A component that is left out is unknown (the sender could not read it): the receiver keeps what it had for it (`merge_equipment` in the code). Age is not here: it is in `PLAYER_SAMPLE`.
+Each string (all but `drawn`, `color`, `lit` and `item`) is the game's actor name of the piece, for example `Weapon_Sword_Kokiri` or `Armor_Adult_Goron`; an empty string means nothing in that slot. A component that is left out is unknown (the sender could not read it): the receiver keeps what it had for it (`merge_equipment` in the code). Age is not here: it is in `PLAYER_SAMPLE`.
 
 How it moves:
 
