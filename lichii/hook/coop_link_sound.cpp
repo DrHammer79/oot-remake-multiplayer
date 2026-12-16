@@ -2174,12 +2174,13 @@ void Frame(coop::host::Session* session, std::uint64_t now_ms) {
             said = n.caught + n.heard + enemy_sent;
             LOG_INFO(Core,
                      "coop: enemy sounds: caught {}, sent {}, heard {}, played {}, already the copy's own {}, copy's own "
-                     "answered {}, no copy {}, not in its user {}, stale {}",
-                     n.caught, enemy_sent, n.heard, n.played, n.same, n.answered, n.no_copy, n.missing, n.stale);
+                     "answered {}, no copy {}, not in its user {}, stale {}, stopped {}",
+                     n.caught, enemy_sent, n.heard, n.played, n.same, n.answered, n.no_copy, n.missing, n.stale,
+                     n.stopped);
         }
     }
     if (session == nullptr) {
-        CoopEnemySound::Reset();  // co-op idle: nothing shared, nothing waits
+        CoopEnemySound::Reset(true);  // co-op idle: nothing shared, nothing waits (replays playing still stop)
     }
     if ((names.empty() && effects.empty() && navi_voices.empty() && enemy.empty()) || session == nullptr) {
         return;

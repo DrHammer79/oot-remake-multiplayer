@@ -48,12 +48,20 @@ struct State {
     std::set<std::string> missing_said;
     std::vector<std::string> notes;
     // The calc thread's call state.
-    enum class Pending : std::uint8_t { none, malloc, search, emit } pending = Pending::none;
+    enum class Pending : std::uint8_t { none, malloc, search, emit, kill } pending = Pending::none;
     std::uint64_t block = 0;
     Wait playing;
     std::uint64_t playing_user = 0;
-    std::size_t handle = 0;
     std::size_t tried = 0;  // searches this frame
+    // review-0144-af: the replay started on each handle cell (empty name: free), stopped by the game's kill.
+    struct Started {
+        std::uint64_t user = 0;
+        std::string name;
+        std::uint64_t at_ms = 0;
+    };
+    std::array<Started, kHandles> started{};
+    std::size_t killing = 0;      // the handle of the kill call made
+    bool emit_after_kill = false;  // the found asset is emitted on that handle once it is free
 };
 
 State& S() {
@@ -85,6 +93,51 @@ void Note(State& s, std::string text) {  // under the mutex
 std::uint64_t Pointer(CoopPuppet::Guest& guest, std::uint64_t address) {
     std::uint64_t value = 0;
     return address != 0 && guest.Read(address, &value, sizeof value) ? value : 0;
+}
+
+// review-0144-af: where a replay of (user, name) starts: the handle still playing that name on that user, else a free
+// one, else the oldest; `kill` when it must be stopped first.
+std::size_t SlotFor(const State& s, std::uint64_t user, const std::string& name, bool& kill) {
+    std::size_t free = s.started.size(), oldest = 0;
+    for (std::size_t i = 0; i < s.started.size(); ++i) {
+        const auto& st = s.started[i];
+        if (!st.name.empty() && st.user == user && st.name == name) {
+            kill = true;
+            return i;
+        }
+        if (st.name.empty()) {
+            free = std::min(free, i);
+        } else if (s.started[oldest].name.empty() || st.at_ms < s.started[oldest].at_ms) {
+            oldest = i;
+        }
+    }
+    kill = free == s.started.size();
+    return kill ? oldest : free;
+}
+
+CoopPuppet::Call Kill(State& s, std::size_t slot, std::uint64_t main_base, bool emit_after) {  // under the mutex
+    s.killing = slot;
+    s.emit_after_kill = emit_after;
+    s.pending = State::Pending::kill;
+    CoopPuppet::Call c;
+    c.function = main_base + CoopPuppetSound::addr::kKill;
+    c.x[0] = s.block + kHandlesAt + 8 * slot;
+    return c;
+}
+
+CoopPuppet::Call Emit(State& s, std::size_t slot, std::uint64_t now_ms, std::uint64_t main_base) {  // under the mutex
+    CoopPuppet::Call c;
+    c.function = main_base + CoopLinkSound::addr::kEmit;
+    c.x[0] = s.playing_user;
+    c.x[1] = s.block + kAssetAt;
+    c.x[2] = s.block + kHandlesAt + 8 * slot;
+    s.started[slot] = State::Started{s.playing_user, s.playing.name, now_ms};
+    s.pending = State::Pending::emit;
+    Forget(s.replay_ms, now_ms);
+    s.replay_ms[UserName{s.playing_user, s.playing.name}] = now_ms;
+    s.played_ms.push_back(now_ms);
+    ++s.counts.played;
+    return c;
 }
 
 std::string IdText(const proto::ObjectId& id) {
@@ -192,9 +245,10 @@ Counts CountsNow() {
     return s.counts;
 }
 
-void Reset() {
+void Reset(bool keep_playing) {
     State& s = S();
     std::lock_guard lock(s.mutex);
+    if (!keep_playing) s.started = {};
     s.ours.clear();
     s.copies.clear();
     s.copy_users.clear();
@@ -228,26 +282,32 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
         s.block = result != 0 && guest.Write(result, clean.data(), clean.size()) ? result : 0;
         g_block.store(s.block, std::memory_order_relaxed);
         if (s.block == 0) return std::nullopt;  // (no memory: next frame)
+    } else if (was == State::Pending::kill) {
+        s.started[s.killing] = {};
+        ++s.counts.stopped;
+        if (std::exchange(s.emit_after_kill, false) && main_base != 0) {
+            return Emit(s, s.killing, now_ms, main_base);  // the asset found before the kill is still in the block
+        }
     } else if (was == State::Pending::search) {
         const std::uint64_t asset = (result & 1) != 0 ? Pointer(guest, s.block + kAssetAt) : 0;
         if (asset != 0) {
-            CoopPuppet::Call c;
-            c.function = main_base + CoopLinkSound::addr::kEmit;
-            c.x[0] = s.playing_user;
-            c.x[1] = s.block + kAssetAt;
-            c.x[2] = s.block + kHandlesAt + 8 * s.handle;
-            s.handle = (s.handle + 1) % kHandles;
-            s.pending = State::Pending::emit;
-            Forget(s.replay_ms, now_ms);
-            s.replay_ms[UserName{s.playing_user, s.playing.name}] = now_ms;
-            s.played_ms.push_back(now_ms);
-            ++s.counts.played;
-            return c;
+            bool kill = false;
+            const std::size_t slot = SlotFor(s, s.playing_user, s.playing.name, kill);
+            return kill ? Kill(s, slot, main_base, true) : Emit(s, slot, now_ms, main_base);
         }
         ++s.counts.missing;
         if (s.missing_said.size() < kNotesMax && s.missing_said.insert(s.playing.name).second) {
             Note(s, "coop: enemy sound '" + s.playing.name + "' is not in the copy's sound user '" +
                         CoopPuppetSound::UserName(guest, s.playing_user) + "' (first time)");
+        }
+    }
+    if (main_base != 0 && s.block != 0) {
+        // review-0144-af: a replay older than kLongestMs is stopped (a looped asset never gets the owner's stop).
+        for (std::size_t i = 0; i < s.started.size(); ++i) {
+            const auto& st = s.started[i];
+            if (!st.name.empty() && now_ms - std::min(now_ms, st.at_ms) >= kLongestMs) {
+                return Kill(s, i, main_base, false);
+            }
         }
     }
     if (main_base == 0 || s.queue.empty()) {

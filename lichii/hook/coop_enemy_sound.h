@@ -46,6 +46,10 @@ inline constexpr std::uint32_t kPlayPerSecond = 24;  // started per second, all 
 inline constexpr std::uint64_t kSameMs = 500;        // a copy's own start and a replay of one name this close: one
 inline constexpr std::size_t kPlaysPerFrame = 2;     // searches started per game frame
 inline constexpr std::size_t kNotesMax = 32;         // distinct "not in its user" names said
+// review-0144-af: the owner's stop of a looped asset is not sent, so a replay is stopped by the game's own handle kill
+// after kLongestMs (as the Link copies' sounds, CoopLinkSound::kLongestMs), when the same name starts again on that
+// copy, or when its handle is needed for a newer one; a one-shot has ended by then (the kill does nothing).
+inline constexpr std::uint64_t kLongestMs = 3000;
 
 using Read = std::function<bool(std::uint64_t address, void* out, std::size_t size)>;
 
@@ -91,10 +95,12 @@ void Heard(const coop::protocol::EnemySound& m, std::uint64_t now_ms);
 
 struct Counts {
     std::uint64_t caught = 0, heard = 0, played = 0, same = 0, no_copy = 0, missing = 0, stale = 0, answered = 0;
+    std::uint64_t stopped = 0;  // review-0144-af: replays stopped by a handle kill (kLongestMs, restart, reuse)
 };
 Counts CountsNow();
-// Everything back to nothing (a session's end; tests). The block stays (the game's memory).
-void Reset();
+// Everything back to nothing (a session's end; tests). The block stays (the game's memory). With keep_playing the
+// replays still playing stay listed, so they are still stopped after kLongestMs (co-op went idle meanwhile).
+void Reset(bool keep_playing = false);
 
 // The next game call (CoopCallers::Caller), the calc thread.
 std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
