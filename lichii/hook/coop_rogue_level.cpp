@@ -63,11 +63,26 @@ const Row* RowOf(std::span<const Row> table, std::uint8_t id) {
     return nullptr;
 }
 
+// Appendix A4 (design-rogue-arsenal): a combo I own replaced both its partners. Such a partner is offered no more
+// (its next level would arm it again beside the combo) and holds no slot.
+bool ReplacedByMine(std::uint8_t id, const Me& me, std::span<const Row> table) {
+    for (const Row& c : table) {
+        if (c.kind == Kind::combo && (c.partner_a == id || c.partner_b == id) && me.Owned(c.id) > 0) return true;
+    }
+    return false;
+}
+
+// Appendix A4: a partner at its max level (an unknown partner never is).
+bool AtMax(std::uint8_t id, const Me& me, std::span<const Row> table) {
+    const Row* r = RowOf(table, id);
+    return r != nullptr && me.Owned(id) >= r->max_level;
+}
+
 int Used(const Me& me, std::span<const Row> table, Kind kind) {
     int n = 0;
     for (const auto& [id, level] : me.owned) {
         const Row* r = RowOf(table, id);
-        if (r != nullptr && r->kind == kind && level > 0) ++n;
+        if (r != nullptr && r->kind == kind && level > 0 && !ReplacedByMine(id, me, table)) ++n;
     }
     return n;
 }
@@ -94,7 +109,8 @@ std::uint32_t Weight(const Row& row, const Me& me, std::span<const Row> table) {
     }
     if (have == 0 && row.kind == Kind::weapon && Used(me, table, Kind::weapon) >= me.weapon_slots) return 0;
     if (have == 0 && row.kind == Kind::ability && Used(me, table, Kind::ability) >= me.ability_slots) return 0;
-    if (row.kind == Kind::combo && (me.Owned(row.partner_a) == 0 || me.Owned(row.partner_b) == 0)) return 0;
+    if (row.kind == Kind::combo && (!AtMax(row.partner_a, me, table) || !AtMax(row.partner_b, me, table))) return 0;
+    if (row.kind != Kind::combo && ReplacedByMine(row.id, me, table)) return 0;
     std::uint32_t w = 10;
     if (have > 0) w *= 2;
     if (PairsWithMine(row, me, table)) w *= 3;

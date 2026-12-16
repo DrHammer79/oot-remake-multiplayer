@@ -56,6 +56,12 @@ public:
     std::optional<Binding> Due(const Input& in) const;
     // Due, then the game read through `read` and its record written when it changed. Returns a line to log (or "").
     std::string Frame(const Input& in, const coop::host::save::OwnReader& read);
+    // design-join-load-place-0142 phase 3 (own place): the co-op slot the game plays now as a guest (never a host's own
+    // playthrough; nothing during a load): the place record is written for it.
+    std::optional<Binding> Guest() const;
+    // The come-back of a rejoin: armed at the title (and at the start), taken once by the first load that ends bound to
+    // a co-op slot. Any load ends the arming, so a host's reload mid-play (no title between) never brings one.
+    std::optional<Binding> TakeComeBack();
 
 private:
     std::optional<Binding> written_;   // the last co-op slot written (and its id)
@@ -66,6 +72,8 @@ private:
     std::optional<Binding> last_bound_;
     std::optional<coop::host::save::OwnRecord> last_;
     bool said_fail_ = false;
+    bool from_title_ = true;              // no load has ended since the title (or the start)
+    std::optional<Binding> come_back_;    // armed by that first load, until taken or the title
 };
 
 // The game's one writer (any thread: a mutex inside).
@@ -74,5 +82,7 @@ void OnLoadStart();
 void OnLoadEnd(const std::string& dir_now);
 void OnTitle();
 std::string Frame(const Input& in, const coop::host::save::OwnReader& read);
+std::optional<Binding> Guest();
+std::optional<Binding> TakeComeBack();
 
 }  // namespace CoopOwnRecord

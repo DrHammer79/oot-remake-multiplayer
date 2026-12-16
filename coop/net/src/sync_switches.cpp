@@ -19,7 +19,8 @@ bool switch_on(const char* value) {
 std::span<const MessageType> types_of(SyncFeature feature) {
   static constexpr MessageType kHorses[] = {MessageType::player_ride, MessageType::horse_hit};
   static constexpr MessageType kDoors[] = {MessageType::door_play};
-  static constexpr MessageType kSounds[] = {MessageType::link_sound, MessageType::link_effect};
+  static constexpr MessageType kSounds[] = {MessageType::link_sound, MessageType::link_effect,
+                                            MessageType::enemy_sound};
   static constexpr MessageType kNavi[] = {MessageType::navi_sample, MessageType::navi_state};
   switch (feature) {
     case SyncFeature::horses: return kHorses;

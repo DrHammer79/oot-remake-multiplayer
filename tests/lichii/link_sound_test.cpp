@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-#include "coop/protocol/messages.hpp"
+#include "coop/protocol/messages/player.hpp"
 #include "coop_form_swap_effect.h"
 #include "coop_link_sound.h"
 #include "coop_puppet.h"
@@ -96,8 +96,10 @@ void Reset() {
     SetOurEffectUser(0);
     SetOurPieceEffectUsers({});
     SetOurNaviEffectUser(0);
+    SetOurNaviSoundUser(0);
     SetProbe(false);
     TakeCaught();
+    TakeCaughtNaviVoices();
     TrackOurEffects("", ~std::uint64_t{0});  // every watched key ends
     for (std::uint8_t piece = 1; piece <= kNaviPiece; ++piece) {
         TrackOurEffects("", ~std::uint64_t{0}, piece);
@@ -1090,6 +1092,43 @@ TEST_CASE("navi red: a fairy of the game's own file (no commands) is never asked
     CHECK(red.unable == kRedFairy);
     CHECK_FALSE(NaviRedNext(red, g, kRedMain, kRedFairy, kRedBlock, 1100).has_value());
     CHECK_FALSE(red.shown);
+}
+
+TEST_CASE("navi voice: her call on her own sound user is caught apart from our Link's, her other sounds are not (build-sync-net-lanes-0144 P3)") {
+    Clean clean;
+    FakeGuest g;
+    constexpr std::uint64_t kOurSounds = 0x10000;
+    constexpr std::uint64_t kNaviSounds = 0x14000;
+    SetOurUser(kOurSounds);
+    PutAsset(g, "Voice_LockOnEnemy_Hey");
+    CHECK_FALSE(OnEmit(kNaviSounds, kCell, g.AsRead()));  // her user not known (she is not out): not ours
+    CHECK(TakeCaughtNaviVoices().empty());
+    SetOurNaviSoundUser(kNaviSounds);
+    CHECK(OurNaviSoundUser() == kNaviSounds);
+    REQUIRE(OnEmit(kNaviSounds, kCell, g.AsRead()));
+    CHECK(TakeCaughtNaviVoices() == std::vector<std::string>{"Voice_LockOnEnemy_Hey"});
+    CHECK(TakeCaught().empty());           // not our Link's sound
+    CHECK(TakeCaughtEffects().empty());    // nor an effect key
+    PutAsset(g, "Fly_Loop");               // her wings: each screen's fairy makes its own
+    CHECK_FALSE(OnEmit(kNaviSounds, kCell, g.AsRead()));
+    CHECK(TakeCaughtNaviVoices().empty());
+    PutAsset(g, "Pl_Voice_Attack");        // our Link's voice stays our Link's
+    REQUIRE(OnEmit(kOurSounds, kCell, g.AsRead()));
+    CHECK(TakeCaught() == std::vector<std::string>{"Pl_Voice_Attack"});
+    CHECK(TakeCaughtNaviVoices().empty());
+    CHECK(NaviVoice("Voice_Listen"));
+    CHECK_FALSE(NaviVoice("Voice_"));
+    CHECK_FALSE(NaviVoice("LockOn_St"));
+}
+
+TEST_CASE("navi voice: its Player has its own cells at the end of the puppet's block (build-sync-net-lanes-0144 P3)") {
+    const Player p = NaviVoicePlayer();
+    CHECK(p.cells.asset == block::kNaviVoiceAsset);
+    CHECK(p.cells.text == block::kNaviVoiceText);
+    CHECK(p.cells.handle == block::kNaviVoiceHandle);
+    CHECK(p.cells.longest_ms == kLongestMs);
+    CHECK(block::kNaviVoiceAsset >= block::kNaviRedEnd);
+    CHECK(block::kNaviVoiceEnd == CoopPuppet::block::kSize);
 }
 
 TEST_CASE("navi red: its cells sit after the Navi's effect cells, inside the puppet's block") {

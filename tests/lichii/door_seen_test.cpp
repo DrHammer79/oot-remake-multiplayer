@@ -71,6 +71,10 @@ TEST_CASE("door seen: the table and its commands (romfs: AS/Door and AS/DoorKoki
     CHECK(AsOf("Obj_Kakariko_Door_A_05") == "Door");
     CHECK(AsOf("Obj_Graveyard_Door_A_01") == "Door");
     CHECK(AsOf("Obj_Door_A_05").empty());  // NPC only
+    CHECK(AsOf("Obj_Door_ShopMask") == "Door");  // Market shop doors (restricted)
+    CHECK(AsOf("Obj_Door_NPCHouseA") == "Door");
+    CHECK(AsOf("Obj_Door_PodsRoom") == "Door");
+    CHECK(AsOf("Obj_Door_Shop").empty());  // a prefix is no name
     CHECK(AsOf("Obj_TimeTemple_Door_A_01").empty());  // a gate with its own AS
     CHECK(AsOf("Obj_Kakariko_Door_A_09").empty());    // a frame: never opens
     CHECK(ShuttingOf("Push_L") == "Close_L");

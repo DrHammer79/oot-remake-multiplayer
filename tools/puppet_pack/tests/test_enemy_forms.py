@@ -576,7 +576,7 @@ class CheckFormTest(unittest.TestCase):
         for _, actor in enemy_forms.FORMS[20:24]:
             self.assertEqual(enemy_forms.MOVES[actor], (("Walk", 1, False), ("BasicAttack", 112, False)))
         self.assertEqual(enemy_forms.COMMON_MOVES, (("Wait", 40, False),))  # (every row's rest, unchanged)
-        self.assertEqual(len(enemy_forms.KINDS), 32)  # (+ phase 2's five floaters, phase 3's three ground kinds)
+        self.assertEqual(len(enemy_forms.KINDS), 45)  # (+ phase 2's five floaters, phase 3's three ground kinds, phase 4's four)
 
     def test_the_floaters_ask_their_own_moves(self):
         # design-form-kinds-families-0143 phase 2 (appendix B): the five floaters, after the flyers.
@@ -605,7 +605,7 @@ class CheckFormTest(unittest.TestCase):
         # design-form-kinds-families-0143 phase 3 (appendix C): Floormaster, Gohma Larva, Armos after the floaters;
         # each attack root_only (F3). Floormaster maps no Hide (its tree reaches OneShotDeathRequestDeath, R2); the
         # Leevers are left out (check_form: no EnemyAttack body sensor) and no row maps Disappear but the shipped sinks.
-        self.assertEqual([a for _, a in enemy_forms.FORMS[29:]],
+        self.assertEqual([a for _, a in enemy_forms.FORMS[29:32]],
                          ["CoopForm_Floormaster", "CoopForm_Gohma_Larva", "CoopForm_Amos"])
         self.assertEqual(enemy_forms.MOVES["CoopForm_Floormaster"],
                          (("Walk", 1, False), ("Run", 4, False), ("RushAttack", 116, True)))
@@ -620,6 +620,68 @@ class CheckFormTest(unittest.TestCase):
             if any(c == "Disappear" for c, _, _ in moves):
                 self.assertIn(actor, ("CoopForm_Stalchild", "CoopForm_Freezard"), actor)
         self.assertEqual(enemy_forms.REST_ROOT_ONLY, ("CoopForm_Biri",))  # (the Leevers' rows are out)
+
+    def test_the_shooters_and_turrets_ask_their_own_turn_and_attack(self):
+        # design-form-kinds-families-0143 phase 4 (appendix D): Octorok, Moblin with club, Green Bubble, Deku Baba after
+        # the ground kinds. A turret's stick is its own Turn (root_only where none of its AI asks it); three shoot
+        # (FORM_SHOTS, R3); the Peahat is left out (no EnemyAttack body sensor).
+        self.assertEqual([a for _, a in enemy_forms.FORMS[32:36]],
+                         ["CoopForm_Octorok", "CoopForm_Moblin_Club", "CoopForm_Bubble_Green", "CoopForm_Dekubaba"])
+        self.assertEqual(enemy_forms.MOVES["CoopForm_Octorok"],
+                         (("Turn", 22, True), ("BasicAttack", 112, False), ("Hide", 92, False), ("Wait", 40, False)))
+        self.assertEqual(enemy_forms.MOVES["CoopForm_Moblin_Club"],
+                         (("Turn", 22, True), ("BasicAttack", 112, False), ("Search", 73, False)))
+        self.assertEqual(enemy_forms.MOVES["CoopForm_Bubble_Green"],
+                         (("Walk", 1, False), ("BasicAttack", 112, False), ("Dash:Patrol", 169, False)))
+        self.assertEqual(enemy_forms.MOVES["CoopForm_Dekubaba"],
+                         (("Turn", 22, False), ("BasicAttack", 112, False), ("Dive", 93, False)))
+        self.assertNotIn("CoopForm_Peahat", enemy_forms.MOVES)
+        self.assertEqual(enemy_forms.FORM_SHOTS, {"CoopForm_Octorok": "Octorok_Bullet",
+                                                  "CoopForm_Moblin_Club": "Enemy_MoblinClub_ShockWave",
+                                                  "CoopForm_Bubble_Green": "Bubble_Green_Bullet_Aura"})
+        for name in enemy_forms.FORM_SHOTS:
+            self.assertIn(name, enemy_forms.MOVES)
+        self.assertEqual(enemy_forms.shot_name("CoopForm_Octorok"), "CoopFormShot_Octorok")
+        self.assertEqual(enemy_forms.shot_copy_name("CoopForm_Octorok"), "CoopFormShotCopy_Octorok")
+        with self.assertRaises(enemy_forms.FormError):
+            enemy_forms.shot_name("Enemy_Octorok")
+
+    def test_the_water_kinds_ask_their_own_moves(self):
+        # design-form-kinds-families-0143 phase 5 (appendix E): Stinger and Shell Blade after the shooters, each mapping
+        # only what its own AI asks (N6 guessed: the hook logs it); no shot, no root-only move.
+        self.assertEqual([a for _, a in enemy_forms.FORMS[36:38]], ["CoopForm_Stinger", "CoopForm_ShellBlade"])
+        self.assertEqual(enemy_forms.MOVES["CoopForm_Stinger"],
+                         (("Walk", 1, False), ("BasicAttack", 112, False), ("Dive", 93, False), ("JumpOut", 91, False)))
+        self.assertEqual(enemy_forms.MOVES["CoopForm_ShellBlade"], (("Swim", 84, False), ("BasicAttack", 112, False)))
+        for actor in ("CoopForm_Stinger", "CoopForm_ShellBlade"):
+            self.assertNotIn(actor, enemy_forms.FORM_SHOTS)
+            self.assertNotIn(actor, enemy_forms.REST_ROOT_ONLY)
+
+    def test_the_wall_and_thread_kinds_turn_and_bite(self):
+        # design-form-kinds-families-0143 phase 6 (appendix F): Skullwalltula and Skulltula after the water kinds; their
+        # stick is the root's Turn (root_only: none of their AI asks it), L their asked LockOnWait.
+        self.assertEqual([a for _, a in enemy_forms.FORMS[38:40]], ["CoopForm_Skullwalltula", "CoopForm_Skulltula"])
+        for actor in ("CoopForm_Skullwalltula", "CoopForm_Skulltula"):
+            self.assertEqual(enemy_forms.MOVES[actor],
+                             (("Turn", 22, True), ("BasicAttack", 112, False), ("LockOnWait", 65, False)), actor)
+            self.assertNotIn(actor, enemy_forms.FORM_SHOTS)
+
+    def test_the_mini_bosses_ask_their_own_moves(self):
+        # design-form-kinds-families-0143 phase 7 (appendix G): Dark Link, Poe Meg, Amy, Beth, Joelle after the wall
+        # kinds. Dark Link's swings root_only (no AI asks them); Meg's Walk root_only and her Disappear not mapped (it makes
+        # her MegDummy copies); the three sisters ask the Poe's moves.
+        self.assertEqual([a for _, a in enemy_forms.FORMS[40:45]],
+                         ["CoopForm_MiddleBoss_DarkLink", "CoopForm_MiddleBoss_Poe_Meg", "CoopForm_Poe_Amy",
+                          "CoopForm_Poe_Beth", "CoopForm_Poe_Joelle"])
+        self.assertEqual(enemy_forms.MOVES["CoopForm_MiddleBoss_DarkLink"],
+                         (("Walk", 1, False), ("BasicAttack", 112, True), ("Charge", 67, True), ("Dash", 169, False),
+                          ("JumpAttack", 114, True), ("BackFlip", 10, True), ("SideStep:Left", 8, True), ("SideStep:Right", 8, True),
+                          ("Rolling", 99, False)))
+        self.assertEqual(enemy_forms.MOVES["CoopForm_MiddleBoss_Poe_Meg"],
+                         (("Walk", 1, True), ("BasicAttack", 112, False), ("Provoke", 80, False), ("Cower", 89, False)))
+        for sister in ("CoopForm_Poe_Amy", "CoopForm_Poe_Beth", "CoopForm_Poe_Joelle"):
+            self.assertEqual(enemy_forms.MOVES[sister], enemy_forms.MOVES["CoopForm_Poe"], sister)
+        self.assertEqual(len(enemy_forms.KINDS), 45)
 
     def test_the_rest_is_root_only_only_for_rest_root_only_kinds(self):
         # design-form-kinds-families-0143 R1: Wait 40 stays every kind's rest; check_form takes it as root_only only
@@ -1891,6 +1953,7 @@ class FormsFromNupTest(unittest.TestCase):
         game = {f"Pack/{enemy_forms.AI_GLOBAL_GLOB.replace('*', n)}": b"" for n in ("100", "110", "99")}
         rels = build.forms_game_files(_FakeNupReader(game))
         self.assertEqual(rels[:-1], [f"Pack/Actor/{s}.pack.zs" for s, _n in enemy_forms.FORMS]
+                         + [f"Pack/Actor/{s}.pack.zs" for s in enemy_forms.FORM_SHOTS.values()]  # (R3: the shots)
                          + ["Pack/Actor/Weapon_Sword_Kokiri.pack.zs", "Pack/ResidentCommon.pack.zs"])
         self.assertEqual(rels[-1], f"Pack/{enemy_forms.AI_GLOBAL_GLOB.replace('*', '110')}")
 
@@ -1941,6 +2004,122 @@ class SpiritFairyTest(unittest.TestCase):
         files[own] = byml.dumps({"Components": {"PhysicsRef": "?x"}})
         with self.assertRaisesRegex(ValueError, "PhysicsRef"):
             spirit_fairy.check_spirit(files, build.actor_param_path)
+
+
+SHOOTER = "Component/ShooterParam/Enemy_Stalchild.game__component__ShooterParam.bgyml"
+SHOT_AP = "Actor/Fake_Bullet.engine__actor__ActorParam.bgyml"
+
+
+def shooter_members(shot="Fake_Bullet"):
+    """enemy_members() with a Shooter making \"shot\" (as Enemy_Octorok's ShooterParam: one ShootableActorSettings)."""
+    m = enemy_members()
+    ap = byml.loads(m[AP])
+    ap["Components"]["ShooterRef"] = "?" + SHOOTER
+    m[AP] = byml.dumps(ap)
+    m[SHOOTER] = byml.dumps({"ShootableActorSettings": [
+        {"Actor": f"Work/Actor/{shot}.engine__actor__ActorParam.gyml", "KeyHash": byml.UInt(2822385070), "MaxActors": 2}]})
+    return m
+
+
+def shot_members():
+    """A shot's pack (Enemy_MoblinClub_ShockWave's shape): its ActorParam and an EnemyAttack body sensor."""
+    m = attack_members()
+    m[SHOT_AP] = byml.dumps({"Components": {"PhysicsRef": "?" + PHYS, "SensorHitRef": "?" + SENSOR_HIT,
+                                            "ShootableRef": "?Component/ShootableParam/X.game__component__ShootableParam.bgyml"}})
+    return m
+
+
+class FormShotTest(unittest.TestCase):
+    """design-form-kinds-families-0143 R3 (phase 4): the form's Shooter makes its own shot (the attack re-authored as
+    the form's body), the copy's the shot's copy (no hits), the Foe and the Villain the enemy's own."""
+
+    def setUp(self):
+        from unittest import mock
+        p = mock.patch.dict(enemy_forms.FORM_SHOTS, {"CoopForm_Stalchild": "Fake_Bullet"})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_the_form_shoots_its_own_shot(self):
+        m = shooter_members()
+        files = form(m)
+        own = enemy_forms.shooter_path("CoopForm_Stalchild")
+        comps = byml.loads(files["Actor/CoopForm_Stalchild.engine__actor__ActorParam.bgyml"])["Components"]
+        self.assertEqual(comps["ShooterRef"], "?" + own)
+        doc = byml.loads(files[own])
+        self.assertEqual(doc["ShootableActorSettings"][0]["Actor"],
+                         "Work/Actor/CoopFormShot_Stalchild.engine__actor__ActorParam.gyml")
+        self.assertEqual(doc["ShootableActorSettings"][0]["MaxActors"], 2)  # (the rest as the enemy's)
+        self.assertEqual(files[SHOOTER], m[SHOOTER])  # the enemy's own file unchanged
+        name, copy = enemy_forms.make_copy_variant(files, "CoopForm_Stalchild", build.actor_param_path)
+        ccomps = byml.loads(copy[build.actor_param_path(name)])["Components"]
+        self.assertEqual(ccomps["ShooterRef"], "?" + enemy_forms.shooter_path(name))
+        self.assertEqual(byml.loads(copy[enemy_forms.shooter_path(name)])["ShootableActorSettings"][0]["Actor"],
+                         "Work/Actor/CoopFormShotCopy_Stalchild.engine__actor__ActorParam.gyml")
+        foe, foe_files = enemy_forms.make_foe_variant(files, "CoopForm_Stalchild", m, "Enemy_Stalchild",
+                                                      build.flatten_actor_param, build.ref_to_member,
+                                                      build.actor_param_path, shared_members())
+        self.assertEqual(byml.loads(foe_files[build.actor_param_path(foe)])["Components"]["ShooterRef"], "?" + SHOOTER)
+        villain, villain_files = enemy_forms.make_villain_variant(files, "CoopForm_Stalchild", m, "Enemy_Stalchild",
+                                                                  build.flatten_actor_param, build.ref_to_member,
+                                                                  build.actor_param_path)
+        self.assertEqual(byml.loads(villain_files[build.actor_param_path(villain)])["Components"]["ShooterRef"],
+                         "?" + SHOOTER)
+
+    def test_a_kind_with_no_shot_keeps_the_enemys_shooter(self):
+        from unittest import mock
+        m = shooter_members()
+        with mock.patch.dict(enemy_forms.FORM_SHOTS, {}, clear=True):
+            files = form(m)
+        comps = byml.loads(files["Actor/CoopForm_Stalchild.engine__actor__ActorParam.bgyml"])["Components"]
+        self.assertEqual(comps["ShooterRef"], "?" + SHOOTER)
+        self.assertNotIn(enemy_forms.shooter_path("CoopForm_Stalchild"), files)
+
+    def test_a_shooter_making_another_shot_leaves_the_kind_out(self):
+        with self.assertRaisesRegex(enemy_forms.FormError, "not Fake_Bullet"):
+            form(shooter_members(shot="Other_Bullet"))
+        m = enemy_members()  # (no Shooter at all)
+        with self.assertRaisesRegex(enemy_forms.FormError, "makes \\[\\], not Fake_Bullet"):
+            form(m)
+
+    def test_the_shot_hits_as_the_form_and_its_copy_hits_nothing(self):
+        s = shot_members()
+        before = dict(s)
+        shared = {**shared_members(), enemy_forms.FORM_TARGET_COLLECTION: player()[0][enemy_forms.FORM_TARGET_COLLECTION]}
+        shots = enemy_forms.build_shots(s, "Fake_Bullet", "CoopForm_Stalchild", build.flatten_actor_param,
+                                        build.ref_to_member, build.actor_param_path, shared)
+        self.assertEqual(s, before)
+        self.assertEqual(sorted(shots), ["CoopFormShotCopy_Stalchild", "CoopFormShot_Stalchild"])
+        own = shots["CoopFormShot_Stalchild"]
+        self.assertNotIn(SHOT_AP, own)
+        self.assertGreater(enemy_forms.check_form_attack(own, "CoopFormShot_Stalchild", build.actor_param_path,
+                                                         build.ref_to_member, shared), 0)
+        comps = byml.loads(own[build.actor_param_path("CoopFormShot_Stalchild")])["Components"]
+        self.assertEqual(comps["ShootableRef"], byml.loads(s[SHOT_AP])["Components"]["ShootableRef"])
+        copy = shots["CoopFormShotCopy_Stalchild"]
+        ccomps = byml.loads(copy[build.actor_param_path("CoopFormShotCopy_Stalchild")])["Components"]
+        self.assertNotIn("SensorHitRef", ccomps)
+        self.assertEqual(ccomps["PhysicsRef"], comps["PhysicsRef"])
+        self.assertTrue(enemy_forms.shot_attack_sources(s, "Fake_Bullet", "CoopForm_Stalchild",
+                                                        build.flatten_actor_param, build.ref_to_member, shared))
+
+    def test_an_attack_all_shot_keeps_its_sensors(self):
+        # (Octorok_Bullet: its Body sensor is AttackAll, it hits enemies and players alike)
+        s = shot_members()
+        for path in (ATK_0, ATK_BASE):
+            doc = byml.loads(s[path])
+            doc["LayerSensor"] = "AttackAll"
+            s[path] = byml.dumps(doc)
+        shots = enemy_forms.build_shots(s, "Fake_Bullet", "CoopForm_Stalchild", build.flatten_actor_param,
+                                        build.ref_to_member, build.actor_param_path, shared_members())
+        comps = byml.loads(shots["CoopFormShot_Stalchild"][build.actor_param_path("CoopFormShot_Stalchild")])["Components"]
+        self.assertEqual(comps["PhysicsRef"], "?" + PHYS)
+        self.assertEqual(comps["SensorHitRef"], "?" + SENSOR_HIT)
+        self.assertEqual(enemy_forms.shot_attack_sources(s, "Fake_Bullet", "CoopForm_Stalchild",
+                                                         build.flatten_actor_param, build.ref_to_member,
+                                                         shared_members()), {})
+        ccomps = byml.loads(shots["CoopFormShotCopy_Stalchild"][
+            build.actor_param_path("CoopFormShotCopy_Stalchild")])["Components"]
+        self.assertNotIn("SensorHitRef", ccomps)
 
 
 if __name__ == "__main__":

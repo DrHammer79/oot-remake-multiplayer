@@ -18,7 +18,7 @@
 #include <string_view>
 #include <utility>
 #include <vector>
-#include "coop/protocol/messages.hpp"
+#include "coop/protocol/messages/session.hpp"
 
 namespace coop::host {
 class Session;

@@ -91,12 +91,14 @@ TEST_CASE("heroes villains: the host's settings from MOD_SETTINGS, defaults, ran
   // design-hv-villain-world-0143 V3: the phase 3 kinds and the White Wolfos; never a mini-boss, an Iron Knuckle or the
   // Like Like (its Foe swings no attack), nor an enemy with no forms row.
   for (const char* k : {"Enemy_Wolfos_White", "Enemy_TorchSlug", "Enemy_ReDead", "Enemy_Gibdo", "Enemy_Dodongo",
-                        "Enemy_BabyDodongo", "Enemy_Freezard", "Enemy_Tektite_Blue", "Enemy_Tektite_Red"}) {
+                        "Enemy_BabyDodongo", "Enemy_Freezard", "Enemy_Tektite_Blue", "Enemy_Tektite_Red",
+                        // design-form-kinds-families-0143 phases 4-7 (the mini-bosses Dark Link and Meg are not).
+                        "Enemy_Octorok", "Enemy_Dekubaba", "Enemy_Stinger", "Enemy_Skulltula", "Enemy_Poe_Joelle"}) {
     CHECK_MESSAGE(hv_kind(k), k);
   }
   for (const char* k : {"Enemy_MiddleBoss_Lizalfos", "Enemy_MiddleBoss_BigOcto", "Enemy_IronKnuckle_Black",
-                        "Enemy_IronKnuckle_Silver", "Enemy_IronKnuckle_White", "Enemy_LikeLike", "Enemy_Skulltula",
-                        "Enemy_DekuBaba", ""}) {
+                        "Enemy_IronKnuckle_Silver", "Enemy_IronKnuckle_White", "Enemy_LikeLike",
+                        "Enemy_MiddleBoss_DarkLink", "Enemy_MiddleBoss_Poe_Meg", "Enemy_Peahat", "Enemy_DekuBaba", ""}) {
     CHECK_FALSE_MESSAGE(hv_kind(k), k);
   }
 }
