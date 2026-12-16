@@ -691,6 +691,16 @@ void SetBossNative() {
 // Row 222 (coop_boss_orders.h): one battle manager for every game, when this hookshot.exe wraps the sisters' message
 // handler (patch 0036, row 25) and LICHII_COOP_BOSS_ORDERS is not 0. Asked with SetBossNative.
 void SetBossOrders() {
+    // design-boss-part-targets P6b: the hands are a player each only when this hookshot.exe carries both hand wraps
+    // (v3 patch 0099, patches-v4 0076); else the body's owner keeps them (no game waits on a copy hand's answers).
+    const bool hand_wraps = WrapIn(HOS_COOP_WRAP_BOSS_HAND) && WrapIn(HOS_COOP_WRAP_BOSS_BODY);
+    if (CoopObjects::BongoHandWraps() != hand_wraps) {
+        CoopObjects::SetBongoHandWraps(hand_wraps);
+        LOG_INFO(Core, "coop: bosses: Bongo Bongo's hands {}",
+                 hand_wraps ? "wrapped (patch 0099 / patches-v4 0076): a player each, the body's owner orders, each "
+                              "hand's owner answers"
+                            : "not wrapped in this hookshot.exe: the body's owner keeps both hands");
+    }
     const bool on = WrapIn(HOS_COOP_WRAP_BOSS_ORDER) && Env("LICHII_COOP_BOSS_ORDERS") != "0";
     CoopBossOrders::Table& t = CoopBossOrders::TheTable();
     if (t.On() == on) {
@@ -702,10 +712,6 @@ void SetBossOrders() {
              WrapIn(HOS_COOP_WRAP_BOSS_ORDER) ? (on ? "wrapped" : "wrapped, off by LICHII_COOP_BOSS_ORDERS")
                                               : "not wrapped in this hookshot.exe",
              WrapIn(HOS_COOP_WRAP_BOSS_TILE) ? "wrapped (patch 0081)" : "not wrapped: each game's own");
-    LOG_INFO(Core, "coop: bosses: Bongo Bongo's hands {}",
-             WrapIn(HOS_COOP_WRAP_BOSS_HAND) && WrapIn(HOS_COOP_WRAP_BOSS_BODY)
-                 ? "wrapped (patch 0099): the body's owner orders, each hand's owner answers"
-                 : "not wrapped in this hookshot.exe: each game's own body and hands");
     LOG_INFO(Core, "coop: bosses: Twinrova's Mirror Shield query {}",
              WrapIn(HOS_COOP_WRAP_BOSS_SHIELD) ? "wrapped (patch 0083 / patches-v4 0037): a copy answers its player's shield"
                                                : "not wrapped in this hookshot.exe: each game's own shields");
