@@ -185,6 +185,15 @@ Now (`IsRunTimeSpawn`, `Sync::SpawnTwin`; tested in `objects_test.cpp`, row 348 
 - Not: bosses, mini-bosses, their parts and battle managers (the boss sync), group parts made with their root (Attention actors, flocks; only the Peahat's larvae count), Gohma's eggs and larvae (their hatch rules above), enemy shots, puzzles, picture book actors, Gold Skulltulas.
 - No duplicates, no lost enemy: our own spawn is deleted only when another game's spawn of the same name still alive here, within 20 m (`kSpawnTwinReachM`) of where it was made or where it is now, stands for it (no time limit: our Link may set off the same spawner long after the maker's), each of theirs for one of ours (`spawned here too, another player's spawn is the one: ours deleted`). A fresh one within 4 m of a copy still being made waits 3 s first (it may be that copy). Two games that shared the same one at once (within 5 s, `kSpawnTwinUs`) keep the lower player number's: the higher one removes its own (`OBJECT_REMOVE` gone) and makes the lower one's.
 
+### Children named by their maker's slot (design-child-ids-0142 phase 1)
+
+A maker's pack names the children it holds (`ActorHolderParam`: the Floormaster's Littles, the Big Leever's Leevers, Gohma's eggs; the list is `lichii/hook/coop_holders.inc`, made from the romfs by `tools/puppet_pack/holders.py`). Each walk, a fresh hashless actor of such a child kind is looked for in the live makers of its kind (nearest first, within 60 m): the pointer path from the maker to the word that holds the child's handle (`coop_child_probe.h` `FindSlot`; the first path a bounded search finds, then learned per maker kind and holder, one block read for its later children). That is its slot: the maker's object id, the holder's name hash and the item (the word). Then (`Sync::SlotCallOf`):
+- the maker is ours: the child is shared with its slot (object component 34 on its `OBJECT_SPAWN`; log `child slot: shared <name> item <n>`);
+- another game announced that slot: our own maker's actor there is that child (bound, never made twice; `child slot: our maker's own <name> in item <n> is player <p>'s`);
+- a copy maker's own fill with no word yet waits 1.5 s (`kSlotWaitUs`), then is deleted (`... no owner's word: deleted`); an announced slot our maker has not filled by then is made by name by the spawn director, as before.
+- A child named by its slot follows the maker that holds it in the groups (any distance), not the nearest maker of its kind.
+A child found in no live maker's holder keeps the rules above (`coop: child-slot: <name> found in no live maker's holder`). The path is a guess until the phase 0 probe lines of two games agree (`coop: child-slot guess: ...`, once per maker kind and holder). Kill switch `LICHII_COOP_CHILD_SLOTS=0` (until phase 2 removes the name and distance rules).
+
 ## Design
 
 ### Projectiles

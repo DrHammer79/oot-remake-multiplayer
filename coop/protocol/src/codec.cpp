@@ -968,6 +968,7 @@ Error check_object_state(const ObjectState& s) {
       before = v.seq;
     }
   }
+  if (s.slot) COOP_TRY(check_object_id(s.slot->maker));  // design-child-ids-0142 P1
   if (s.shots) {
     if (s.shots->recent.size() > kMaxBossShots) return Error::bad_value;
     std::uint32_t before = 0;
@@ -1130,6 +1131,13 @@ void write_object_state(const ObjectState& s, Writer& w) {
         w.u8(p.to);
         write_orders(p.orders, w);
       }
+    });
+  }
+  if (s.slot) {
+    component(ObjectComponent::slot, [&] {  // design-child-ids-0142 P1: maker id, holder hash, item (15 bytes)
+      write_object_id(s.slot->maker, w);
+      w.u32(s.slot->holder);
+      w.u8(s.slot->item);
     });
   }
   if (s.shots) {
@@ -2240,6 +2248,13 @@ Error decode_component(ObjectComponent id, Reader& c, ObjectState& s, bool& know
         if (std::exchange(seen[part.to], true)) return Error::bad_value;
         COOP_TRY(read_orders(c, part.orders));
       }
+      return Error::none;
+    }
+    case ObjectComponent::slot: {  // design-child-ids-0142 P1
+      ObjectSlot& slot = s.slot.emplace();
+      COOP_TRY(read_object_id(c, slot.maker));
+      COOP_READ(c.u32(slot.holder));
+      COOP_READ(c.u8(slot.item));
       return Error::none;
     }
     case ObjectComponent::look: {

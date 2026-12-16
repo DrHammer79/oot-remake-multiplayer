@@ -7,6 +7,7 @@
 #include <cstring>
 #include <map>
 #include <string>
+#include <vector>
 
 #include "coop_child_probe.h"
 
@@ -92,3 +93,34 @@ TEST_CASE("child probe: the line names child, maker, holder, item, state") {
                "(0xabf86a0d, max 3, recreate) item +0x270>+0x40>+0x18>+0x8 back none state 6 after maker 1500 ms");
 }
 
+// design-child-ids-0142 phase 1: the slot read. The search's first path is the slot (prefix + item); a learned prefix
+// finds a later sibling with one block read; a stranger is in no slot.
+TEST_CASE("child slot: found by search, then through the learned prefix") {
+    Fake m;
+    const std::uint64_t maker = 0x10000000, table = 0x20000000, holder = 0x30000000, slots = 0x40000000;
+    const std::uint64_t a = 0x50000000, b = 0x50001000;
+    m.Put(maker, 1);
+    m.Put(maker + 0x270, table);
+    m.Put(table + 0x40, holder);
+    m.Put(holder + 0x18, slots);
+    m.Put(slots + 0x08, a);  // item 1 (word 1)
+    m.Put(slots + 0x38, b);  // item 7
+    m.Put(a, 2);
+    m.Put(b, 3);
+    const auto limits = CoopChildProbe::SlotLimits();
+    const auto sa = CoopChildProbe::FindSlot(m, maker, a, nullptr, limits);
+    REQUIRE(sa);
+    CHECK(sa->prefix == std::vector<std::uint64_t>{0x270, 0x40, 0x18});
+    CHECK(sa->item == 1);
+    const auto sb = CoopChildProbe::FindSlot(m, maker, b, &sa->prefix, limits);
+    REQUIRE(sb);
+    CHECK(sb->prefix == sa->prefix);
+    CHECK(sb->item == 7);
+    CHECK(CoopChildProbe::FollowPrefix(m, maker, sa->prefix) == slots);
+    CHECK_FALSE(CoopChildProbe::FindSlot(m, maker, 0x77777000, &sa->prefix, limits));
+    // A learned prefix that leads nowhere for this maker: the search still finds it.
+    const std::vector<std::uint64_t> wrong{0x270, 0x48};
+    const auto again = CoopChildProbe::FindSlot(m, maker, b, &wrong, limits);
+    REQUIRE(again);
+    CHECK(again->item == 7);
+}

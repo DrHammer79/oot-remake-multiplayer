@@ -3179,6 +3179,9 @@ public:
             return;
         }
         CoopFrameTop::Here("objects-collect-walk");  // fix-283: the part that just ran (coop_frame_top.h)
+        if (child_slots_) {
+            ChildSlots(r, seen);  // design-child-ids-0142 phase 1: each made child's maker slot
+        }
         // Issue 200, row 97: our event's actors become ours (Sync::SetEvent).
         // G1: another player's event here: its bound actors act for it, none is claimed.
         sync_.SetEvent(TheLocalEvent().load(), server_now_us, TheOwnEvent().load());
@@ -3367,6 +3370,7 @@ public:
             }
             sync_.SetBeingMade(std::move(being_made));
         }
+        sync_.SetChildSlots(child_slots_);  // design-child-ids-0142 P1 kill switch (LICHII_COOP_CHILD_SLOTS=0)
         sync_.Tick(*scene, self, server_now_us, seen, send, writes);
         {
             // bsc-watch (design-boss-sync-complete phase 1): this walk's bosses for coop_boss_game's watch.
@@ -4478,6 +4482,16 @@ public:
     bool hit_probe_on_ = false;  // LICHII_COOP_HIT_PROBE=1: a fall given in place of a replay never taken, said
     std::size_t hit_probe_lines_ = 0;
     bool child_probe_ = false;  // LICHII_COOP_CHILD_PROBE=1 (design-child-ids-0142 phase 0: opt-in, read only)
+    // design-child-ids-0142 phase 1 (ChildSlots): on unless LICHII_COOP_CHILD_SLOTS=0 (the kill switch until phase 2).
+    bool child_slots_ = true;
+    struct SlotReadState {
+        std::optional<ChildSlotSeen> slot;
+        int tries = 0;
+    };
+    static constexpr int kSlotTries = 3;  // walks a fresh child is looked for in its makers (its handle may come late)
+    std::unordered_map<u64, SlotReadState> slot_reads_;                 // child actor -> its slot read
+    std::map<std::string, std::vector<std::uint64_t>> slot_learned_;   // "maker/holder" -> the holder block's path
+    std::set<std::string> slot_said_;                                  // kinds said once: no slot found
     std::vector<CoopLiftRide::Lift> ride_lifts_;  // jabu-lifts (#65): this walk's lifts
     bool lift_ride_on_ = true;                    // LICHII_COOP_LIFT_RIDE=0 turns it off
     bool puppet_carry_on_ = true;                 // N5: LICHII_COOP_PUPPET_CARRY=0 turns it off
@@ -9366,6 +9380,76 @@ private:
                             CoopMemProbe::TableBytes(actors_) + CoopMemProbe::TableBytes(anim_logged_)});
     }
 
+    // design-child-ids-0142 phase 1 (coop_child_probe.h FindSlot): each made actor of a holder child kind (no placement
+    // hash) is looked for in the live makers of its kind in this walk, nearest first; where it sits (the holder's
+    // block, the item) is its slot (Seen::child_slot), read once per child life. The first path found for a maker kind
+    // and holder is learned (one block read for its later children) and said once as a guess.
+    void ChildSlots(Reader& r, std::vector<Seen>& seen) {
+        const auto read = [&r](u64 at, void* out, std::size_t size) { return r.Read(at, out, size); };
+        const CoopChildProbe::Limits limits = CoopChildProbe::SlotLimits();
+        std::unordered_set<u64> now;
+        for (Seen& s : seen) {
+            now.insert(s.address);
+            if (s.hash != 0 && s.hash != ~u64{0}) continue;
+            const auto rows = CoopChildProbe::MakersOf(s.name);
+            if (rows.empty()) continue;
+            SlotReadState& st = slot_reads_[s.address];
+            if (!st.slot && st.tries < kSlotTries) {
+                ++st.tries;
+                std::vector<std::pair<float, const Seen*>> makers;
+                for (const Seen& m : seen) {
+                    if (m.address == s.address) continue;
+                    const bool kind = std::any_of(rows.begin(), rows.end(),
+                                                  [&m](const CoopChildProbe::Holder* h) { return h->maker == m.name; });
+                    if (!kind) continue;
+                    float d2 = 0.0f;
+                    for (std::size_t i = 0; i < 3; ++i) {
+                        const float d = m.position[i] - s.position[i];
+                        d2 += d * d;
+                    }
+                    if (std::isfinite(d2) && d2 <= kSlotMakerReachM * kSlotMakerReachM) makers.emplace_back(d2, &m);
+                }
+                std::sort(makers.begin(), makers.end(),
+                          [](const auto& a, const auto& b) { return a.first < b.first; });
+                for (const auto& [d2, m] : makers) {
+                    for (const CoopChildProbe::Holder* h : rows) {
+                        if (h->maker != m->name) continue;
+                        const std::string key = std::string(h->maker) + "/" + std::string(h->holder);
+                        const auto learned = slot_learned_.find(key);
+                        const auto got = CoopChildProbe::FindSlot(
+                            read, m->address, s.address, learned != slot_learned_.end() ? &learned->second : nullptr,
+                            limits);
+                        if (!got) continue;
+                        st.slot = ChildSlotSeen{m->address, h->hash, got->item};
+                        if (learned == slot_learned_.end() || learned->second != got->prefix) {
+                            std::string path;
+                            for (const u64 off : got->prefix) path += CoopChildProbe::Hex(off) + ">";
+                            LOG_INFO(Core,
+                                     "coop: child-slot guess: {} of {} holder {} sits at {}[item {}] (the holder's slot "
+                                     "block; confirm: the 'coop: child-probe: child' item paths agree on both games; "
+                                     "overturn: they differ, or 'in no live maker's memory'; switch "
+                                     "LICHII_COOP_CHILD_SLOTS=0)",
+                                     s.name, m->name, h->holder, path.empty() ? std::string("the maker") : path,
+                                     got->item);
+                            slot_learned_[key] = got->prefix;
+                        }
+                        break;
+                    }
+                    if (st.slot) break;
+                }
+                if (!st.slot && st.tries == kSlotTries && slot_said_.insert(s.name).second) {
+                    LOG_INFO(Core, "coop: child-slot: {} found in no live maker's holder ({} walks): today's rule for it",
+                             s.name, kSlotTries);
+                }
+            }
+            if (st.slot) s.child_slot = st.slot;
+        }
+        for (auto it = slot_reads_.begin(); it != slot_reads_.end();) {
+            it = now.contains(it->first) ? std::next(it) : slot_reads_.erase(it);
+        }
+    }
+    static constexpr float kSlotMakerReachM = 60.0f;  // makers further than this from a fresh child are not searched
+
     // design-child-ids-0142 phase 0 (coop_child_probe.h): each holder maker (coop_holders.inc) is noted when first
     // seen; each made child of a holder kind (no placement hash) first seen gets one line naming the maker whose
     // memory holds it and where (the item), the path back, its state and how long after its maker it came; a child's
@@ -9766,6 +9850,8 @@ Objects& Instance() {
     static const bool once = [] {
         objects.debug_ = EnvFlag("LICHII_COOP_DEBUG_OBJECTS");
         objects.child_probe_ = EnvFlag("LICHII_COOP_CHILD_PROBE");  // design-child-ids-0142 phase 0: log only
+        // design-child-ids-0142 phase 1: the kill switch (on unless LICHII_COOP_CHILD_SLOTS=0).
+        objects.child_slots_ = EnvOnUnlessZero("LICHII_COOP_CHILD_SLOTS");
         objects.aggro_ = EnvFlag("LICHII_COOP_DEBUG_AGGRO");
         objects.cheat_ = EnvFlag("LICHII_COOP_OBJECTS_CHEAT");
         objects.share_ = CoopCoreSwitches::Objects();  // on unless =0 (coop_core_switches.h)

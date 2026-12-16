@@ -2698,6 +2698,9 @@ void Session::on_object_message(ConnectionId id, Connection& c, std::uint8_t cha
     // lacks stays), so the last state holds all of them; the sample is relayed as it came.
     ObjectState next = sample->state;
     stats_.keyed_dropped += KeepKeyed(o.last_state ? &*o.last_state : nullptr, next);
+    // design-child-ids-0142 P1: a made child's maker slot (component 34) comes once, on its spawn: kept for the
+    // replay to a later player.
+    if (!next.slot && o.last_state) next.slot = o.last_state->slot;
     o.last_state = std::move(next);
   } else {
     auto& remove = std::get<ObjectRemove>(message);
@@ -4102,6 +4105,7 @@ void Session::finish_handover(const ObjectId& oid, Object& o, const ObjectState*
       if (!s.animation) s.animation = old.animation;
       if (!s.life) s.life = old.life;
       if (!s.fuse) s.fuse = old.fuse;  // a bomb's (BOMB_TAKE); enemies have none
+      if (!s.slot) s.slot = old.slot;  // design-child-ids-0142 P1: its spawn's maker slot
     }
     stats_.keyed_dropped += KeepKeyed(o.last_state ? &*o.last_state : nullptr, s);  // protocol 18: 25-28
     // The answer's life is the owner's with every DAMAGE it had when it read
