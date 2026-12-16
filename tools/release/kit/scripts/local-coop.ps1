@@ -1,6 +1,7 @@
 # Local co-op: 2 to 4 games on this PC from one start of "Start Squadala.bat", one per player, each with its own
 # controller (docs/play-lan.md, "Two to four players on one PC"). Dot-sourced by play.ps1, which asks how many players
-# (Read-KitLocalPlayers) after its update and game build, then calls Start-KitLocalCoop instead of starting one game.
+# (Read-KitLocalPlayers) after its update, then calls Start-KitLocalCoopV4 instead of starting one game (the 0.13 game's
+# Start-KitLocalCoop went with design-longshot4-install I6; Add-KitLocalCoop and the v3 layouts are still here).
 #
 # What it does:
 #  - Game 1 is the kit's own game (its own saves, coop.ini, logs). It HOSTS the session itself at its start
