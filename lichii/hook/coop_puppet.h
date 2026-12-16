@@ -1725,6 +1725,12 @@ private:
         CoopFormGrab::CopyRideGate grab_gate;
         std::uint64_t grab_host = 0;  // the actor the cell was bound to (0: none)
         bool grab_said = false;
+        // design-epona-native-seat-0144 P3 (a copy only, LICHII_COOP_HORSE_SEAT): this player's Link copy rides its
+        // horse copy (the game's own Epona, coop_ride.h) by the game's own ride call (HorseRideCall), the same steps
+        // on the same cell (kThirdLink).
+        CoopLiftPlayer::SeatRide horse_ride;
+        std::uint64_t horse_host = 0;  // the horse the cell was bound to (0: none)
+        bool horse_said = false;
         bool third_going = false;      // (a donor) to be deleted or parked while held: the carrier lets go first
         bool third_event_said = false;  // row 448: 'no let-go until our event ends' logged for this hold
         bool third_hold_event_said = false;  // row 448: 'no carrier call until it ends' logged (ThirdHoldCall)
@@ -2008,6 +2014,8 @@ private:
     std::optional<Call> SeatRideCall(Slot& slot, Guest& guest, bool ending);
     // design-form-grab step 2b: this player's Link copy rides the seat of the form holding them (SetGrabRideHost).
     std::optional<Call> GrabRideCall(Slot& slot, Guest& guest, bool ending);
+    // design-epona-native-seat-0144 P3: this player's Link copy rides its horse copy (SetHorseRideHost).
+    std::optional<Call> HorseRideCall(Slot& slot, Guest& guest, bool ending);
     std::optional<Call> ObjectHoldCall(Slot& slot, Guest& guest, const Target* target, bool ending);  // row 414
     // lift-anim-0131 order 2 (CoopCarriedPose::Carriers): that carrier's real Player plays its player's sampled carry
     // (Lift*) on slot 0 while its Lifter holds the donor; its AI's own slot-0 plays are skipped meanwhile.
@@ -2736,6 +2744,15 @@ void SetGrabCopyRide(bool on);
 // Link copy rides now, 0 none (no hold, the switch off, no session). Any thread.
 void SetGrabRideHost(std::uint8_t victim, std::uint64_t host);
 std::uint64_t GrabRideHost(std::uint8_t victim);
+// design-epona-native-seat-0144 P3 (coop_ride.h, LICHII_COOP_HORSE_SEAT): player `player`'s horse copy while they ride
+// it (0: on foot, no copy, or the switch off), set by the ride module each frame; their Link copy is seated on it by
+// the game's own ride (Director::HorseRideCall). HorseSeated: bit n while player n's copy's cell is bound to their
+// horse (mounting, riding or getting off): the ride module keeps that horse copy until it is let go. Any thread.
+void SetHorseRideHost(std::uint8_t player, std::uint64_t horse);
+// The ride call (main+0x2e9d5c0): (rider, cell, mode 1 ride / 3 off, seat 0, x4 = [main+0x4c7e618]).
+Call HorseRideArgs(std::uint64_t main_base, std::uint64_t rider, std::uint64_t cell, bool off, std::uint64_t arg);
+std::uint64_t HorseRideHost(std::uint8_t player);
+std::uint32_t HorseSeated();
 // Step 2b: a Link copy's cell is bound to ACTOR's seat now (bind .. unbind): that actor's delete waits (A3m 1c's
 // held delete, coop_form_copies_game.cpp), never a host deleted under a riding copy. Any thread.
 bool GrabCopyRidesHost(std::uint64_t actor);

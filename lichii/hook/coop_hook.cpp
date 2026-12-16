@@ -5108,6 +5108,11 @@ private:
         for (const auto& line : asker.TakeNotes()) {
             LOG_INFO(Core, "coop: story: {}", line);
         }
+        // design-epona-native-seat-0144 read guard (c): the horse copies live here, and those the manager linked.
+        asker.SetCopies(CoopRide::CopyHorseActors());
+        for (const std::uint64_t refused : asker.TakeRefused()) {
+            CoopRide::RefuseCopyHorse(refused);
+        }
         // U14: once per area load, one line on whether Epona's Song finds her here (CoopHorseCall::Asker::Probe).
         if (scene && *scene != horse_probe_scene_) {
             horse_probe_scene_ = *scene;

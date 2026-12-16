@@ -165,6 +165,7 @@
 #include "coop_local_pace.h"
 #include "coop_pose.h"
 #include "coop_ride.h"
+#include "hos_coop_horse_guard.h"   // design-epona-native-seat-0144 P2 (patch 0095)
 #include "coop_spawn.h"
 #include "coop_chat_history.h"
 #include "coop_puppet.h"
@@ -623,6 +624,14 @@ void SetCopyCtx() {
              WrapIn(HOS_COOP_WRAP_FEEL_RUMBLE) && WrapIn(HOS_COOP_WRAP_FEEL_SHAKE) && WrapIn(HOS_COOP_WRAP_FEEL_NOTICE)
                  ? "wrapped: counted inside another player's update (count only)"
                  : "not all wrapped in this hookshot.exe (patch 0092)");
+    if (CoopRide::HorseSeatOn()) {
+        // design-epona-native-seat-0144 P2 (patch 0095): without the wraps the read guard (coop_horse_call.h) stays.
+        LOG_INFO(Core, "coop: ride: horse guard (LICHII_COOP_HORSE_SEAT): {}",
+                 WrapIn(HOS_COOP_WRAP_HORSE_LAST_RIDDEN) && WrapIn(HOS_COOP_WRAP_HORSE_COPY_OWNED) &&
+                         WrapIn(HOS_COOP_WRAP_HORSE_REGISTER)
+                     ? "wrapped: another player's horse copy is never last ridden or owned"
+                     : "not all wrapped in this hookshot.exe (patch 0095): the read guard deletes a linked copy");
+    }
 }
 void SetBossNative() {
     const bool brain = WrapIn(HOS_COOP_WRAP_BRAIN_VERB) && Env("LICHII_COOP_BOSS_NATIVE") != "0";
@@ -3480,7 +3489,8 @@ bool Start(const HosCoopApi* api) {
     if (direct) {
         LOG_WARNING(Core, "coop: the game was not started with Start Squadala (the kit's start file): the title and the chat say so");
     }
-    g_hold = EnvOn("LICHII_COOP_OBJECTS_AI_HOLD");
+    // design-epona-native-seat-0144: LICHII_COOP_HORSE_SEAT holds another player's horse copy (coop_ride.h).
+    g_hold = EnvOn("LICHII_COOP_OBJECTS_AI_HOLD") || EnvOn("LICHII_COOP_HORSE_SEAT");
     CoopLinkSound::SetProbe(EnvOn("LICHII_COOP_DEBUG_SOUND"));  // every user's sounds named once in the log
     // Flags through the game's own functions (coop_flag_native.h): its writes as events from the applier's wrap, ours
     // through its setters on the calc thread. LICHII_COOP_FLAG_EVENTS=0 / LICHII_COOP_FLAG_SETTERS=0: as on the
@@ -4674,6 +4684,30 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         // design-pause-run-v2 phase 1 (patch 0067, hos_coop_event_pause.h): the game's pause of one actor (x0 the
         // actor, w1 the kind). Hot (every pause of every actor): first here, one atomic read when not in force.
         return CoopEventRun::Wrap(id, phase, x);
+    }
+    if (id >= HOS_COOP_WRAP_HORSE_FIRST && id <= HOS_COOP_WRAP_HORSE_LAST) {
+        // design-epona-native-seat-0144 P2 (patch 0095, hos_coop_horse_guard.h): last ridden (56, x1), copy into the
+        // owned list (57, x1), register as owned (58, [x0+0x18]). Another player's horse copy (CoopRide::IsCopyHorse,
+        // the game's own Epona with LICHII_COOP_HORSE_SEAT): the game's function is not run (each returns nothing).
+        if (phase != 0) return 0;
+        std::uint64_t horse = x[1];
+        if (id == HOS_COOP_WRAP_HORSE_REGISTER) {
+            horse = 0;
+            BridgeGuest guest;
+            if (x[0] < 0x100000 || !guest.Read(x[0] + 0x18, &horse, sizeof horse)) return 0;
+        }
+        if (horse == 0 || !CoopRide::IsCopyHorse(horse)) return 0;
+        static std::atomic<std::uint32_t> refused{0};
+        const std::uint32_t n = refused.fetch_add(1) + 1;
+        if (n <= 8 || n % 100 == 0) {
+            LOG_WARNING(Core, "coop: ride: horse guard: the game's {} refused for another player's horse copy {:#x} "
+                              "(refusal {})",
+                        id == HOS_COOP_WRAP_HORSE_LAST_RIDDEN ? "last-ridden link"
+                        : id == HOS_COOP_WRAP_HORSE_COPY_OWNED ? "copy into the owned list"
+                                                               : "owned register",
+                        horse, n);
+        }
+        return 1;
     }
     if (id == HOS_COOP_WRAP_LOCAL_LAYERS) {
         // Split screen's views (patch 0052, coop_local_layer.h SetUp): the game's scene set-up, once at boot. Only a
@@ -6337,12 +6371,18 @@ void DressCharacters(void* ctx) {
             static std::uint64_t horse = 0, search_ms = 0;
             static bool searched = false;
             BridgeGuest guest;
-            if (horse != 0 && !CoopFairy::ActorNamed(guest, horse, "Animal_Epona_Adult")) horse = 0;
+            // (design-epona-native-seat-0144: another player's horse copy is the game's own Epona too; never ours)
+            if (horse != 0 && (!CoopFairy::ActorNamed(guest, horse, "Animal_Epona_Adult") || CoopRide::IsCopyHorse(horse))) {
+                horse = 0;
+            }
             const std::uint64_t now_ms = SteadyMs();
             if (horse == 0 && (!searched || now_ms - std::min(now_ms, search_ms) >= 500)) {
                 searched = true;
                 search_ms = now_ms;
-                horse = CoopFairy::FindActor(guest, g.main_base, "Animal_Epona_Adult");
+                horse = CoopFairy::WalkActors(guest, g.main_base, [&guest](std::uint64_t a) {
+                    return CoopFairy::ActorPresent(guest, a) && CoopFairy::ActorNamed(guest, a, "Animal_Epona_Adult") &&
+                           !CoopRide::IsCopyHorse(a);
+                });
             }
             if (horse != 0) own.Frame(g, horse, cell(7), mine);
         }
