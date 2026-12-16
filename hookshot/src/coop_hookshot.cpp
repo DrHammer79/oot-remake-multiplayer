@@ -218,6 +218,8 @@
 #include "hos_coop_pose_play2.h"
 #include "hos_coop_equip_skip.h"
 #include "hos_coop_item_step.h"
+#include "hos_coop_item_read.h"   // (patch 0098, design-carry-slot P3b)
+#include "coop_item_read.h"
 #include "hos_coop_pose_slot.h"
 #include "hos_coop_crawl_camera.h"
 #include "hos_coop_event_pause.h"
@@ -3873,6 +3875,10 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                      WrapIn(HOS_COOP_WRAP_ITEM_STEP)
                          ? "wrapped (my item switch leaves another player's held item in their hands)"
                          : "not wrapped in this hookshot.exe (patch 0066): a held piece my item switch takes off is worn again");
+            LOG_INFO(Core, "coop: puppets: the game's saved item read {}",
+                     WrapIn(HOS_COOP_WRAP_ITEM_READ)
+                         ? "wrapped (another player's Link aims and holds by their own item)"
+                         : "not wrapped in this hookshot.exe (patch 0098): another player's aim/hold pose follows my item");
             LOG_INFO(Core, "coop: down but not out: the game's slot play {}",
                      WrapIn(HOS_COOP_WRAP_POSE_SLOT) ? "wrapped (the Player's own state steps do not stand a held Link up)"
                                                      : "not wrapped in this hookshot.exe (patch 0059)");
@@ -4655,6 +4661,14 @@ void SayOurRefusedRequest(std::uint64_t arg, const char* name) {
              name, *link, w30, (w30 >> 16) & 1, w4ac, w4ac & 3, c10, b0, cb0, b5, b8);
 }
 
+// design-carry-slot P3b (wrap 42's branch): their item object takes their item by the game's own set item's stores
+// (coop_item_read.h SetTheirs), on the game's thread inside their real Player's item step.
+static void SetTheirItem(std::uint64_t item_object, std::int32_t theirs) {
+    CoopItemRead::SetTheirs([](std::uint64_t a, auto& v) { return CoopRuntime::Read(a, &v, sizeof v); },
+                            [](std::uint64_t a, const auto& v) { return CoopRuntime::Write(a, &v, sizeof v); },
+                            item_object, theirs);
+}
+
 int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
     if (!g_on || x == nullptr) {
         return 0;
@@ -5431,8 +5445,23 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
                          actor, item, code);
             }
         }
+        // design-carry-slot P3b: their item object takes THEIR item (PLAYER_EQUIP item), as the game's own set item
+        // main+0x945fd0 stores it; the game's main+0x30157a0 derives its code (+0x44) the same frame. Unknown (an
+        // older peer): left as it is (P1).
+        if (const auto theirs = CoopPuppet::TheDirector().ItemOf(actor)) {
+            SetTheirItem(x[0], *theirs);
+        }
         x[0] = 0;
         return 1;
+    }
+    if (id == HOS_COOP_WRAP_ITEM_READ && phase == 0) {
+        // design-carry-slot P3b (patch 0098, hos_coop_item_read.h): the save's selected item read main+0x17b6e0.
+        // Hookshot calls here only while a copy context note is open (another player's actor in its update); inside
+        // their real Player's update the read is theirs (the aim/hold tests main+0xc03ab0 / main+0x5ea5dc), not ours.
+        std::optional<std::uint64_t> note_actor;
+        if (const auto note = CoopCopyCtx::TheTable().Now(ctx)) note_actor = note->actor;
+        return CoopItemRead::Answer(note_actor,
+                                    [](std::uint64_t a) { return CoopPuppet::TheDirector().ItemOf(a); }, x);
     }
     if (id == HOS_COOP_WRAP_EQUIP_SKIP && phase == 0) {
         // gear-refused-0130 (patch 0058, hos_coop_equip_skip.h): the game's equip from the save (x0 an EquipmentUser,
