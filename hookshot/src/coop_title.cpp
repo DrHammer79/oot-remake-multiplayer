@@ -1651,11 +1651,18 @@ void ApplyKitOptions() {
 
 void OnTitle(void* ctx, std::uint64_t screen, int event) {
     if (event == HOS_COOP_TITLE_GONE) {
+        // fix-stuck-load-title-subscreen-0144: the screen is deleted when a file's load starts (CloseTitle.module's
+        // SeqExecuteCloseAndUnloadScreen Title_00, before ChangeBanc's new scene) or at the game's end; a page of the
+        // title (Options) only hides it. Once a title: the stuck-load watch counts a load only from here.
         std::uint64_t was = screen;
-        g_screen.compare_exchange_strong(was, 0);
+        if (g_screen.compare_exchange_strong(was, 0)) {
+            CoopSave::NoteTitleScreen(false);
+            LOG_INFO(Core, "coop: title: the title screen is gone (a file's load starts, or the game ends; the focus "
+                           "was last on button {})", CoopSave::TitleFocus());
+        }
         return;
     }
-    g_screen = screen;
+    if (g_screen.exchange(screen) != screen) CoopSave::NoteTitleScreen(true);
     if (event == HOS_COOP_TITLE_SETUP) {
         g_title_set_up = true;
         LogButtons(screen);
@@ -1699,6 +1706,7 @@ void OnTitle(void* ctx, std::uint64_t screen, int event) {
         std::lock_guard lock(g_mutex);
         if (f != g_focus_logged) {
             g_focus_logged = f;
+            CoopSave::NoteTitleFocus(f);
             LOG_INFO(Core, "coop: title: the title's focus is on button {}", f);
         }
     }
