@@ -363,6 +363,42 @@ class Masking(unittest.TestCase):
             self.assertIn("brain verb is 113,", tail[0])   # (the newest 60 brain lines: 113..169 and the three Guay ones)
             self.assertFalse(any("brain verb is 112," in t for t in tail))
 
+    def test_crash_context_keeps_the_switched_exefs_lines(self):
+        # fix-crash-record-fatal-text-0144: the start's switched ExeFS patch lines go with a crashed run's lines, first
+        lines = (["[hos host] mods: OoT Character Select: its ExeFS patches are on at this start (built in behind a switch)",
+                  "[hos host] mods: ExeFS patches: 1 of 1 switched mods on; 12 bytes of the game's data set to match"]
+                 + ["[hos host] coop: menu: step %d end" % i for i in range(1, 41)]
+                 + ["[hos host] CRASH: exception 0xc0000005 (read 0x1f) at longshot.exe+0x1a2b3c",
+                    "[hos host] mods: Late Mod: its ExeFS patches are off at this start (built in behind a switch)"])
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d) / "longshot_log.txt"
+            log.write_text("\n".join(["[hos host] run_id: %032d" % 8] + lines) + "\n", encoding="utf-8")
+            tail = []
+            pr.read_run(str(log), pr.Mask(), USER, PC, [], None, tail)
+            self.assertEqual(len(tail), 32, tail[:3])
+            self.assertIn("OoT Character Select: its ExeFS patches are on at this start", tail[0])
+            self.assertIn("1 of 1 switched mods on", tail[1])
+            self.assertEqual(tail[2], "[hos host] coop: menu: step 11 end")
+            self.assertFalse(any("Late Mod" in t for t in tail))
+
+    def test_exefs_switch_text_beside_a_crash_record(self):
+        # fix-crash-record-fatal-text-0144: the game folder's switch table: header and switch lines only, masked, both
+        # layouts
+        with tempfile.TemporaryDirectory() as d:
+            for game, pending in ((Path(d) / "flat", Path(d) / "flat" / "bug-reports" / "pending"),
+                                  (Path(d) / "org", Path(d) / "org" / "diagnostics" / "bug-reports" / "pending")):
+                pending.mkdir(parents=True)
+                rec = pending / "crash-20261121T180000Z.txt"
+                self.assertIn("exefs_switch.txt: none", pr.exefs_switch_text(rec, pr.Mask(), USER, PC))
+                (game / "exefs_switch.txt").write_text(
+                    "# exefs_switch.txt 2 2 4\nswitch\t0\tOoT Character Select\nswitch\t1\t/home/testuser/mods/cheat menu\n"
+                    "write\t3c462f0\t00\tgame\nwrite\t3c462f0\t1f\t0\nswitch\t9\tlate\n", encoding="utf-8")
+                text = pr.exefs_switch_text(rec, pr.Mask(), USER, PC)
+                self.assertIn("2 switch(es)", text)
+                self.assertIn("# exefs_switch.txt 2 2 4\r\nswitch 0 OoT Character Select\r\nswitch 1 /home/<user>/mods", text)
+                for gone in ("write", "3c462f0", "testuser", "switch 9"):
+                    self.assertNotIn(gone, text, gone)
+
     def test_crash_context_short_and_no_log(self):
         with tempfile.TemporaryDirectory() as d:
             state = pr.read_report_state(Path(d) / "state.json")
@@ -681,6 +717,7 @@ class Kit(unittest.TestCase):
         for name in ("Mido", "Ruto", "Darunia"):   # from the logs, and the record's own name line
             self.assertNotIn(name, crash, name)
         self.assertIn("last peer <name>, then <name>", crash)
+        self.assertIn("The game folder's exefs_switch.txt: none", crash)   # (fix-crash-record-fatal-text-0144)
         self.assertEqual(pr.check_zip(z, USER, PC), "")
         self.assertEqual(len(list(self.kit.logs.glob("coop-report-*.zip"))), 1)
         # never twice
