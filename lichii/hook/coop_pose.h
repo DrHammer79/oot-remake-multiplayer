@@ -237,10 +237,11 @@ std::optional<Quat> HeardRotation(std::uint8_t number, std::uint32_t skeleton, s
 // presence shows the place Settings::show_delay_us (100 ms) behind the server
 // clock, and the pose was blended by its ARRIVAL, about one interval behind:
 // the limbs ran ahead of the body's place and played unevenly with the
-// network's jitter. Timed poses are kept (kKeepPoses, 0.5 s at 15 Hz) and the
-// two around now - kShowDelayMs blended.
+// network's jitter. Timed poses are kept (kKeepPoses) and the
+// two around now - kShowDelayMs blended. fix-players-choppy-0144: 16 (about 1 s at 15 Hz) so the
+// longest delay (ShowDelay::kMaxUs, 600 ms) still has a pose on both sides; 8 was 0.5 s.
 inline constexpr std::uint64_t kShowDelayMs = 100;  // coop/presence Settings::show_delay_us
-inline constexpr std::size_t kKeepPoses = 8;
+inline constexpr std::size_t kKeepPoses = 16;
 
 // idle-twitch (owner: "other puppets still twitch a little while standing still"). About 300 of
 // Link's bones move and a pose carries at most kMaxSendBones (48), so while he stands breathing
@@ -261,7 +262,9 @@ class Track {
 public:
     // `made_ms`: when the sender's game made it, on our steady clock (the
     // sample time through the clock offset); 0: not known, shown by arrival.
-    void Push(Pose pose, std::uint64_t now_ms, std::uint64_t made_ms = 0);
+    // `sent`: the bones the sender really sent in it (the rest Fill's copies); nullptr: every bone.
+    void Push(Pose pose, std::uint64_t now_ms, std::uint64_t made_ms = 0,
+              const std::vector<std::uint16_t>* sent = nullptr);
     // idle-twitch: a received pose (the bones sent) filled (Fill), its slow bones eased
     // (kRampAfterMs), and pushed. Returns how many bones are being eased.
     std::size_t Add(Pose sent, std::uint64_t now_ms, std::uint64_t made_ms);
@@ -284,6 +287,13 @@ private:
     std::uint64_t older_ms_ = 0;
     std::uint64_t newest_ms_ = 0;
     std::vector<std::pair<std::uint64_t, Pose>> timed_;  // by made time, oldest first
+    // fix-players-choppy-0144: per timed pose, the bones its sender sent (sorted; nullopt: all). At 4+ watchers a
+    // pose carries ~60 of Link's ~120 moving bones, so a fast bone goes every 2nd-4th pose and Fill holds it between:
+    // drawn held, then jumped (the log's "limbs: ... jumps 17-220/s"). At() blends such a bone between the poses
+    // around the shown time that carried it (SpanBones).
+    std::vector<std::optional<std::vector<std::uint16_t>>> timed_sent_;
+    bool SentIn(std::size_t i, std::uint16_t bone) const;
+    void SpanBones(Pose& out, std::uint64_t show, std::uint64_t delay_ms, std::size_t i) const;
     // idle-twitch: when each bone was last sent (made time), and the slow ones being eased.
     struct Ramp {
         BonePose from;

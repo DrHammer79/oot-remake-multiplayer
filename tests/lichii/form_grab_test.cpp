@@ -1,8 +1,15 @@
 // design-form-grab phase 1: the pure rules (lichii/hook/coop_form_grab.h) and Copies::HoldBack (coop_form_copies.h).
 #include <doctest/doctest.h>
 
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+#include "../coop_test_paths.hpp"
+
 #include "../../lichii/hook/coop_form_copies.h"
 #include "../../lichii/hook/coop_form_grab.h"
+#include "../../lichii/hook/coop_puppet.h"
 #include "coop/protocol/codec.hpp"
 
 using namespace CoopFormGrab;
@@ -256,4 +263,100 @@ TEST_CASE("form grab P2: a sender reset mid-session keeps its seq, so the others
     p.Apply(1, out[0], 3000);
     REQUIRE(p.Of(1));
     CHECK(p.Of(1)->holder == 3);
+}
+
+// ---- step 2b: the copy ride (off by default: LICHII_COOP_GRAB_COPY_RIDE=1) ----
+namespace {
+std::string GrabSourceOf(const char* file) {
+    std::ifstream f(std::filesystem::path(COOP_TEST_SOURCE_DIR) / ".." / "lichii" / "hook" / file, std::ios::binary);
+    std::stringstream ss;
+    ss << f.rdbuf();
+    return ss.str();
+}
+}  // namespace
+
+TEST_CASE("form grab 2b: the copy ride's switch is off unless LICHII_COOP_GRAB_COPY_RIDE is exactly 1") {
+    CHECK_FALSE(CopyRideOfEnv(nullptr));
+    CHECK_FALSE(CopyRideOfEnv(""));
+    CHECK_FALSE(CopyRideOfEnv("0"));
+    CHECK_FALSE(CopyRideOfEnv("on"));
+    CHECK_FALSE(CopyRideOfEnv("11"));
+    CHECK(CopyRideOfEnv("1"));
+    CHECK(std::string(kCopyRideSwitch) == "LICHII_COOP_GRAB_COPY_RIDE");
+}
+
+TEST_CASE("form grab 2b: whose seat a held player's copy rides: switch off = none") {
+    const std::optional<Pairs::Pair> by2 = Pairs::Pair{2, 7, 0};
+    // switch off: never a host, whoever holds whom
+    CHECK(CopyRideHost(false, by2, 1, 2, true, 7) == RideHost::none);
+    CHECK(CopyRideHost(false, by2, 1, 3, false, 0) == RideHost::none);
+    // on: we (2) hold P1 with our live form of that epoch -> our form; another epoch or no form -> none
+    CHECK(CopyRideHost(true, by2, 1, 2, true, 7) == RideHost::our_form);
+    CHECK(CopyRideHost(true, by2, 1, 2, true, 8) == RideHost::none);
+    CHECK(CopyRideHost(true, by2, 1, 2, false, 7) == RideHost::none);
+    // a third game (3) -> the holder's foe copy
+    CHECK(CopyRideHost(true, by2, 1, 3, false, 0) == RideHost::holder_copy);
+    // our own Link held (we are the victim): the game's own hold, never a copy ride; no pair: none
+    CHECK(CopyRideHost(true, by2, 1, 1, false, 0) == RideHost::none);
+    CHECK(CopyRideHost(true, std::nullopt, 1, 3, false, 0) == RideHost::none);
+    CHECK(CopyRideHost(true, by2, 1, 0, false, 0) == RideHost::none);  // (self not known yet)
+}
+
+TEST_CASE("form grab 2b: ONE ride call a hold: a refused call or the game's own let-go is not asked again") {
+    const std::uint64_t host = 0x1000;
+    {  // refused: the one call stays idle for kRefusedFrames
+        CopyRideGate g;
+        CHECK(g.Want(host, false, 0, true, false));  // bind
+        CHECK(g.Want(host, true, 1, true, false));   // called, idle 1
+        CHECK(g.Want(host, true, 1, true, false));   // idle 2
+        CHECK_FALSE(g.Want(host, true, 1, true, false));  // idle 3: spent
+        CHECK(g.TakeRefused());
+        CHECK_FALSE(g.TakeRefused());
+        CHECK_FALSE(g.Want(host, false, 0, true, false));  // unbound, same hold: no new call
+    }
+    {  // pending, mounted, the game lets go: spent, not refused
+        CopyRideGate g;
+        CHECK(g.Want(host, false, 0, true, false));  // bind
+        CHECK(g.Want(host, true, 1, false, false));  // pending (state 1)
+        CHECK(g.Want(host, true, 1, false, true));   // on the seat
+        CHECK_FALSE(g.Want(host, true, 1, true, false));  // let go by the game
+        CHECK_FALSE(g.TakeRefused());
+        CHECK_FALSE(g.Want(host, false, 0, true, false));
+        // the pair ends (host 0), a new hold of the same form: a new call
+        CHECK_FALSE(g.Want(0, false, 0, true, false));
+        CHECK(g.Want(host, false, 0, true, false));
+    }
+    {  // another host while bound: off first, then the new one
+        CopyRideGate g;
+        CHECK(g.Want(host, false, 0, true, false));  // bind
+        CHECK(g.Want(host, true, 1, false, true));   // on the seat
+        CHECK_FALSE(g.Want(0x2000, true, 1, false, true));
+        CHECK(g.Want(0x2000, false, 0, true, false));
+    }
+}
+
+TEST_CASE("form grab 2b: switch off = no ride call (the puppet director returns before any read, bind or call)") {
+    CoopPuppet::SetGrabCopyRide(false);
+    CHECK_FALSE(CoopPuppet::GrabCopyRide());
+    const std::string src = GrabSourceOf("coop_puppet.cpp");
+    const auto a = src.find("std::optional<Call> Director::GrabRideCall(Slot& slot, Guest& guest, bool ending) {");
+    REQUIRE(a != std::string::npos);
+    const auto b = src.find("\n}\n", a);
+    REQUIRE(b != std::string::npos);
+    const std::string fn = src.substr(a, b - a);
+    const auto off = fn.find("if (!GrabCopyRide() && !slot.grab_ride.Bound()) return std::nullopt;");
+    REQUIRE(off != std::string::npos);
+    CHECK(off < fn.find("ReadValue("));
+    CHECK(off < fn.find("th::kBind"));
+    CHECK(off < fn.find("st::kRide;"));
+    // the host is never asked with the switch off, and a copy only (never our real Link, never a real Player)
+    CHECK(fn.find("ending || !GrabCopyRide() ? 0 : GrabRideHost(victim)") != std::string::npos);
+    CHECK(fn.find("if (slot.native ||") != std::string::npos);
+    CHECK(fn.find("CoopPose::FindPlayer") == std::string::npos);
+    CHECK(fn.find("slot.grab_ride.Frame(want, riding_host, riding_any, rider_state == 0)") != std::string::npos);
+    CHECK(src.find("if (going && slot.grab_ride.HoldsDelete()) return std::nullopt;") != std::string::npos);
+    // the form copies side publishes no host with the switch off (CopyRideHost(false, ...) is none, tested above)
+    const std::string game = GrabSourceOf("coop_form_copies_game.cpp");
+    CHECK(game.find("cg::CopyRideHost(ride_on, pair, v, s.self, s.ours_on, s.ours_epoch)") != std::string::npos);
+    CHECK(game.find("const bool ride_on = CoopPuppet::GrabCopyRide();") != std::string::npos);
 }

@@ -2835,10 +2835,18 @@ void Session::on_damage(ConnectionId id, Connection& c, Damage& d, std::uint64_t
       Object::FightLog& f = root->fight_log;
       ++f.stuns_asked;
       f.changed = true;
+      // fix-boss-sync-0144: a term that passes (a non-turn ask pending, the cooldown) keeps the stun to be asked
+      // again (retry_boss_stun); a stun given, an unfit stunner's (its game busy, not loaded or not begun: no fight
+      // of its own to hand over) or her finish ends any older one.
+      auto keep = [&](const char* why) {
+        if (config_.boss_stun_retry_us != 0) root->stun_retry = Object::StunRetry{id, stamp(now_us), why};
+      };
       if (busy(c) || !has_loaded(id, *root) || root->unready.contains(id)) {
         ++f.refused_unfit;
+        root->stun_retry.reset();
       } else if (keeps_finish(*root, id)) {  // (its row 215 count and line, as ask_handover's)
         root->candidate.reset();
+        root->stun_retry.reset();
         ++f.refused_finish;
       } else if (root->ask) {
         if (root->ask->turn && !root->ask->bomb) {
@@ -2851,14 +2859,18 @@ void Session::on_damage(ConnectionId id, Connection& c, Damage& d, std::uint64_t
           root->ask->why = "a stun by a copy over a turn";
           ++f.stuns_given;
           ++stats_.boss_to_hitter;
+          root->stun_retry.reset();
         } else {
           ++f.refused_pending;  // another stun, an unready owner, a finder: kept as it is
+          keep("another hand-over was pending");
         }
       } else if (root->changed_at != 0 && now_us - root->changed_at < config_.stun_handover_cooldown_us) {
         ++f.refused_cooldown;
+        keep("its owner had just changed");
       } else if (ask_handover(root_id, *root, id, now_us, "a stun by a copy (issue 150)")) {
         ++f.stuns_given;
         ++stats_.boss_to_hitter;
+        root->stun_retry.reset();
       }
       return;  // a boss is not moved by the distance rule below
     }
@@ -3775,6 +3787,59 @@ bool Session::plays_event(const Object& o) {
 // keeps every boss's finish (Ganon, Ganondorf, Twinrova and her sisters, Bongo Bongo, Volvagia, Morpha, Barinade,
 // King Dodongo, Gohma, Phantom Ganon, a mid-boss with the boss flag) in the game that runs it. A part follows its
 // boss, never the other way: a part's own death (a Bongo Bongo hand, a Barinade arm) does not hold its boss.
+// fix-boss-sync-0144 (issues 150, 437): a boss stun by a copy refused by a term that passes is asked again here once
+// it ends, while boss_stun_retry_us lasts. The stun is in the stunner's game only (a seed in Gohma's eye, a bomb King
+// Dodongo ate there): until the boss is that game's, the stunner's boss lies stunned while every other game's moves
+// on, and a hit there is judged by an owner whose boss is not in its chance time. Dropped when the owner's own boss
+// shows a stun too (both games agree: no change of owner cuts it), when it is the stunner's already, in its finish, or
+// when the stunner is gone.
+bool Session::retry_boss_stun(const ObjectId& oid, Object& o, std::uint64_t now_us) {
+  Object::StunRetry& r = *o.stun_retry;
+  Object::FightLog& f = o.fight_log;
+  auto stunner = connections_.find(r.stunner);
+  if (!o.boss || o.root || !o.owner || *o.owner == r.stunner || stunner == connections_.end() ||
+      config_.boss_stun_retry_us == 0) {
+    o.stun_retry.reset();
+    return false;
+  }
+  if (o.stun_since != 0) {  // the owner's boss is in a stun too (its replay of the stun, or a stun of its own)
+    ++f.again_met;
+    f.changed = true;
+    o.stun_retry.reset();
+    return false;
+  }
+  if (now_us - r.at >= config_.boss_stun_retry_us) {
+    ++f.again_lapsed;
+    f.changed = true;
+    log("boss stun: " + (o.actor.empty() ? std::string("a boss") : o.actor) + " in " + o.scene + ": player " +
+        std::to_string(stunner->second.number) + "'s stun was not handed over within " +
+        std::to_string(config_.boss_stun_retry_us / 1000) + " ms (" + r.why + ")");
+    o.stun_retry.reset();
+    return false;
+  }
+  if (busy(stunner->second) || !has_loaded(r.stunner, o) || o.unready.contains(r.stunner)) {
+    o.stun_retry.reset();  // (unfit since: as a stun refused unfit, not asked)
+    return false;
+  }
+  if (o.changed_at != 0 && now_us - o.changed_at < config_.stun_handover_cooldown_us) {
+    r.why = "its owner had just changed";
+    return false;
+  }
+  if (orders_root(o)) {
+    o.stun_retry.reset();
+    return false;
+  }
+  const ConnectionId to = r.stunner;
+  o.stun_retry.reset();
+  if (!ask_handover(oid, o, to, now_us, "a stun by a copy, asked again once its hold ended (fix-boss-sync-0144)")) {
+    return false;  // (its finish, a Villain's or a logic owner's hold: not asked again)
+  }
+  ++f.stuns_given;
+  ++f.again_given;
+  ++stats_.boss_to_hitter;
+  return true;
+}
+
 bool Session::keeps_finish(Object& o, ConnectionId to) {
   Object* root = &o;
   if (o.root) {
@@ -3823,7 +3888,8 @@ void Session::log_boss_fight(Object& o, std::uint64_t now_us, bool end) {
       std::to_string(f.stuns_given) + ", refused: cooldown " + std::to_string(f.refused_cooldown) + ", owner hit " +
       std::to_string(f.refused_owner_hit) + ", ask pending " + std::to_string(f.refused_pending) +
       ", stunner unfit " + std::to_string(f.refused_unfit) + ", finish " + std::to_string(f.refused_finish) +
-      (end ? " (its end)" : ""));
+      "; refused stuns asked again: given " + std::to_string(f.again_given) + ", owner stunned too " +
+      std::to_string(f.again_met) + ", lapsed " + std::to_string(f.again_lapsed) + (end ? " (its end)" : ""));
   if (end) {
     f = Object::FightLog{};
     f.ended = true;  // no more lines in this finish
@@ -4284,6 +4350,7 @@ void Session::run_ownership(std::uint64_t now_us) {
       }
       continue;
     }
+    if (o.stun_retry.has_value() && retry_boss_stun(oid, o, now_us)) continue;
     if (o.projectile) continue;
 
     // Row 212: owned by a game whose logic did not make it (handed on before that game said so, or by an older

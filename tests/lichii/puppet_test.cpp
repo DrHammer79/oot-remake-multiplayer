@@ -8184,3 +8184,83 @@ TEST_CASE("puppet stand-in rung 4: the stand-in refused 6x ends at the name tag 
     CHECK(d.StandInNotice().names_only);
     CHECK_FALSE(d.StandInNotice().made);
 }
+
+TEST_CASE("puppet: DropFallback steps a body the game drops here down one name at a time (fix-players-invisible-until-load-0144)") {
+    using CoopPuppet::DropFallback;
+    const std::vector<std::string> none;
+    CHECK(DropFallback("CoopPuppet_Child_C098_Carry", "", false, none, true) == "CoopPuppet_Child_C098_Carry");
+    // The owner's 12-14 run (velvet longshot_log.4): P2's carry twin dropped all scene long -> its copy -> the plain
+    // copy -> the game's own stand-in, each only once the one before is dropped here too.
+    std::vector<std::string> d{"CoopPuppet_Child_C098_Carry"};
+    CHECK(DropFallback("CoopPuppet_Child_C098_Carry", "", false, d, true) == "CoopPuppet_Child_C098");
+    d.push_back("CoopPuppet_Child_C098");
+    CHECK(DropFallback("CoopPuppet_Child_C098_Carry", "", false, d, true) == "CoopPuppet_Child");
+    d.push_back("CoopPuppet_Child");
+    CHECK(DropFallback("CoopPuppet_Child_C098_Carry", "", false, d, true) == CoopStandIn::ActorFor(false));
+    CHECK(DropFallback("CoopPuppet_Child_C098_Carry", "", false, d, false) == "CoopPuppet_Child");  // stand-in off
+    // A real Player -> its look donor's copy, then that copy's own steps.
+    CHECK(DropFallback("CoopNative_Child_C095", "CoopPuppet_Child_C095_Carry", false, {"CoopNative_Child_C095"},
+                       true) == "CoopPuppet_Child_C095_Carry");
+    CHECK(DropFallback("CoopNative_Child_C095", "CoopPuppet_Child_C095_Carry", false,
+                       {"CoopNative_Child_C095", "CoopPuppet_Child_C095_Carry"}, true) == "CoopPuppet_Child_C095");
+    CHECK(DropFallback("CoopNative_Child", "", false, {"CoopNative_Child"}, true) == "CoopPuppet_Child");
+    // _Pvp and quiet kept; the adult's names.
+    CHECK(DropFallback("CoopPuppet_Adult_C099_Pvp", "", true, {"CoopPuppet_Adult_C099_Pvp"}, true) ==
+          "CoopPuppet_Adult_Pvp");
+    CHECK(DropFallback("CoopPuppet_ChildQuiet_Red", "", false, {"CoopPuppet_ChildQuiet_Red"}, true) ==
+          "CoopPuppet_ChildQuiet");
+    CHECK(DropFallback("CoopPuppet_Child_Red_NoLift", "", false, {"CoopPuppet_Child_Red_NoLift"}, true) ==
+          "CoopPuppet_Child_NoLift");
+    // Nothing below the game's own stand-in: it keeps being asked.
+    CHECK(DropFallback(CoopStandIn::ActorFor(true), "", true, {CoopStandIn::ActorFor(true)}, true) ==
+          CoopStandIn::ActorFor(true));
+}
+
+TEST_CASE("puppet: a body the game drops twice in a scene is listed until the next scene (fix-players-invisible-until-load-0144)") {
+    Game g;
+    Director d;
+    d.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Child_Red")}));
+    std::uint64_t t = 0;
+    DropCreate(d, g, Frame(d, g, t), t + 100);
+    CHECK(d.DroppedHere().empty());  // one drop: asked again soon, not 5 s later
+    t += 100 + Director::kDropRetryMs + 50;
+    DropCreate(d, g, Frame(d, g, t), t + 100);
+    CHECK(d.DroppedHere() == std::vector<std::string>{"CoopPuppet_Child_Red"});
+    // The planner names the next body down; it is asked kDropFellMs later.
+    d.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Child")}));
+    const auto calls = Frame(d, g, t + 100 + Director::kDropFellMs + 10);
+    bool asked = false;
+    for (const auto& c : calls) asked = asked || c.function == kBase + addr::kCreate;
+    CHECK(asked);
+    CHECK(d.Slots()[0].actor_name == "CoopPuppet_Child");
+    // Our next scene asks every body again.
+    d.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Child_Red")}, "HyruleField_Child"));
+    Frame(d, g, t + 1000);
+    CHECK(d.DroppedHere().empty());
+}
+
+TEST_CASE("puppet: a create refused after our scene changed is the load's: not counted (fix-players-invisible-until-load-0144)") {
+    Game g;
+    g.create_result = 0;
+    std::vector<std::string> lines;
+    Director d([&lines](const std::string& l) { lines.push_back(l); });
+    d.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Child_Blue")}));
+    auto c = d.Step(g.guest, false, 0, 0);
+    REQUIRE(c);
+    REQUIRE(c->function == kBase + addr::kMalloc);
+    c = d.Step(g.guest, true, kHeap, 0);
+    REQUIRE(c);
+    REQUIRE(c->function == kBase + addr::kCreate);
+    // Our scene changes before the game's answer (a refusal) is read.
+    d.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Child_Blue")}, "HyruleField_Child"));
+    d.Step(g.guest, true, 0, 10);
+    bool load = false;
+    bool unknown = false;
+    for (const auto& l : lines) {
+        load = load || l.find("refused after the scene changed") != std::string::npos;
+        unknown = unknown || l.find("does not know") != std::string::npos;
+    }
+    CHECK(load);
+    CHECK_FALSE(unknown);
+    CHECK(d.FailedTunics().empty());
+}

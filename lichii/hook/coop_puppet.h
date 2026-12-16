@@ -36,6 +36,7 @@
 #include "coop_ocarina.h"
 #include "coop_follow.h"
 #include "coop_lift_player.h"
+#include "coop_form_grab.h"  // design-form-grab step 2b: CopyRideGate
 #include "coop_magic_record.h"  // owner5c U1: every real Player's magic record mirrors into PlayerStatus.MP
 #include "coop_puppet_body.h"
 #include "coop_snap.h"
@@ -1230,6 +1231,25 @@ public:
         return {lift_failed_.begin(), lift_failed_.end()};
     }
     static constexpr int kLiftDropsFallback = 3;
+    // fix-players-invisible-until-load-0144: actors whose create the game dropped (state 4) kDropsHere times in a row in
+    // THIS scene, none of that name made here since. The game drops every create of some bodies for the rest of a
+    // scene (owner 12-14 runs: "request ... dropped (state 4); trying again in 5 s" 12x to 26x per player, the
+    // player unseen until a load); the planner shows the next body down for them (DropFallback) until our next scene
+    // load, which empties the list. Any thread.
+    std::vector<std::string> DroppedHere() const {
+        std::lock_guard lock(tunic_mutex_);
+        return {dropped_here_.begin(), dropped_here_.end()};
+    }
+    // The game's own stand-in may close DropFallback's chain (LICHII_COOP_STANDIN=0 turns it off). Any thread.
+    bool StandInAllowed() const {
+        std::lock_guard lock(tunic_mutex_);
+        return standin_switch_ != CoopStandIn::Switch::off;
+    }
+    static constexpr int kDropsHere = 2;
+    // A drop is asked again after this (5 s once the name is on DroppedHere: nothing below it is left to try).
+    static constexpr std::uint64_t kDropRetryMs = 1000;
+    // Once listed: the next create waits this long, so the planner (another thread) names the next body down first.
+    static constexpr std::uint64_t kDropFellMs = 200;
     // Row 7 (puppet-carry-0121): the pack's carry twins (PlannerSettings::carry_actors, PackCarryActors), the young
     // copies with Ruto's carried pose. While no carry twin was ever made, the first state-4 drop of one, its
     // kCarryTimeouts-th create timeout or kRefusedFast-th refusal turns the pose off for the session (CarryOff): the
@@ -1444,6 +1464,12 @@ private:
         std::uint64_t missing_ms = 0; // when its player left the plan; 0 wanted
         std::uint64_t lost_ms = 0;    // when the engine deleted it (a load, often)
         bool wait_said = false;       // "waiting for the game to draw" logged
+        // fix-crash-as-custom-param-0144 (coop_elink_heap.h): no Player-effect create before this (a wait for room in
+        // the game's ELinkUserCreate heap), when the wait line was last said (0 never), and the heap's free bytes
+        // read right before this slot's last such create (0 none: nothing to learn from).
+        std::uint64_t elink_wait_until = 0;
+        std::uint64_t elink_wait_said_ms = 0;
+        std::uint64_t elink_free_before = 0;
         std::string wanted_actor;     // the actor its target asked for, last seen
         std::uint64_t wanted_since_ms = 0;  // since when (Input::settle_ms)
         int refused = 0;                    // creates refused in a row
@@ -1652,6 +1678,12 @@ private:
         // player carries us (SeatRideCall).
         CoopLiftPlayer::SeatRide seat_ride;
         bool seat_said = false;
+        // design-form-grab step 2b (a copy only, off by default: GrabCopyRide): this player's Link copy rides the
+        // seat of the form holding them (GrabRideCall), the same steps on the same cell (kThirdLink).
+        CoopLiftPlayer::SeatRide grab_ride;
+        CoopFormGrab::CopyRideGate grab_gate;
+        std::uint64_t grab_host = 0;  // the actor the cell was bound to (0: none)
+        bool grab_said = false;
         bool third_going = false;      // (a donor) to be deleted or parked while held: the carrier lets go first
         bool third_event_said = false;  // row 448: 'no let-go until our event ends' logged for this hold
         bool third_hold_event_said = false;  // row 448: 'no carrier call until it ends' logged (ThirdHoldCall)
@@ -1805,6 +1837,12 @@ private:
     void Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms);
     std::optional<Call> Next(Slot& slot, Guest& guest, std::uint64_t now_ms);
     std::optional<Call> Create(Slot& slot, const Target& target, Guest& guest);
+    // fix-crash-as-custom-param-0144: true = the Player-effect body `target` waits for room in the game's
+    // ELinkUserCreate heap (asked again later); false = make it now. Says the heap line before each such create.
+    bool ELinkRoomWait(Slot& slot, const Target& target, Guest& guest, std::uint64_t now_ms);
+    // The same, once a slot's such body is live: what it took, and the need raised to it (CoopELinkHeap::Learn).
+    void ELinkTook(Slot& slot, Guest& guest);
+    int LivePlayerEffectBodies() const;
     std::uint64_t Resolve(Slot& slot, Guest& guest);
     std::optional<Call> Animate(Slot& slot, const Target& target, Guest& guest,
                                 std::uint64_t now_ms);
@@ -1924,6 +1962,8 @@ private:
     std::optional<Call> ThrowFlyCall(Slot& slot, Guest& guest);  // throw-c: our thrown Link's mover, once a frame
     // carry-fable S2: our real Link rides the seat on the copy of the player carrying it (CoopLiftPlayer::SeatRide).
     std::optional<Call> SeatRideCall(Slot& slot, Guest& guest, bool ending);
+    // design-form-grab step 2b: this player's Link copy rides the seat of the form holding them (SetGrabRideHost).
+    std::optional<Call> GrabRideCall(Slot& slot, Guest& guest, bool ending);
     std::optional<Call> ObjectHoldCall(Slot& slot, Guest& guest, const Target* target, bool ending);  // row 414
     // lift-anim-0131 order 2 (CoopCarriedPose::Carriers): that carrier's real Player plays its player's sampled carry
     // (Lift*) on slot 0 while its Lifter holds the donor; its AI's own slot-0 plays are skipped meanwhile.
@@ -2017,8 +2057,12 @@ private:
     std::vector<std::string> no_lift_actors_;      // SetNoLiftActors (sorted)
     std::set<std::string> lift_failed_;            // guarded by tunic_mutex_
     std::map<std::string, int> lift_drops_;        // by actor name: state-4 drops before it was ever taken
+    std::map<std::string, int> drops_here_;        // by actor name: state-4 drops in a row in this scene (calc thread)
+    std::set<std::string> dropped_here_;           // DroppedHere; guarded by tunic_mutex_
     std::set<std::string> lift_taken_;             // actors taken once: their drops are a load's, never the pack's
     void LiftDropped(const std::string& actor, const std::string& who);
+    // fix-players-invisible-until-load-0144: counts a state-4 drop in this scene; true when it put `actor` on DroppedHere.
+    bool DroppedInScene(const std::string& actor, const std::string& who);
     std::vector<std::string> carry_actors_;        // SetCarryActors (sorted)
     std::atomic<bool> carry_off_{false};
     bool carry_made_ = false;                      // a carry twin was taken once: the game makes them
@@ -2036,6 +2080,9 @@ private:
     Input input_;
     CoopFollow::Cadence cadence_;  // jitter-2: the game frames' time made even (coop_follow.h)
     std::vector<Slot> slots_;
+    std::uint64_t elink_need_ = 0;        // fix-crash-as-custom-param-0144: one Player user's room (0: kNeedDefault)
+    std::uint64_t elink_said_ms_ = 0;     // the last heap line before a create (kELinkLineMs apart)
+    bool elink_unknown_said_ = false;     // "not readable" said once a run
     std::string NativeOffWords(const Slot& slot, Guest& guest, std::uint32_t state) const;
     CoopLinkSound::Budget sound_budget_;  // every puppet's sound starts together
     CoopLinkSound::Budget effect_budget_;  // every puppet's effect starts together (row 310)
@@ -2341,6 +2388,13 @@ std::vector<std::string> PackNoLiftActors(std::string_view manifest);
 // CoopPuppet_Child_Carry_Pvp. A twin's name as it is.
 std::string CarryActor(std::string_view actor);
 bool IsCarryActor(std::string_view actor);
+// fix-players-invisible-until-load-0144: the body shown for `actor` while the game drops its create in this scene
+// (`dropped`: Director::DroppedHere). One step at a time, each only while the name it reaches is on `dropped` too:
+// a carry or no-lift twin -> the copy itself; a real Player (CoopNative_*) -> `donor` (its look donor's copy; the
+// plain puppet when none); a colour, character or green copy -> the plain CoopPuppet_<Age> (quiet kept, _Pvp kept);
+// the plain one -> the game's own stand-in when `standin_ok`. A name not on `dropped` comes back as it is.
+std::string DropFallback(const std::string& actor, const std::string& donor, bool adult,
+                         const std::vector<std::string>& dropped, bool standin_ok);
 // The carry twins a manifest names (build.py "actors" entries), sorted.
 std::vector<std::string> PackCarryActors(std::string_view manifest);
 
@@ -2446,6 +2500,11 @@ public:
     void SetFailedTunics(std::vector<std::string> names) { failed_tunics_ = std::move(names); }
     // Lifting actors whose creates the game drops (Director::FailedLifts): their no-lift twin (NoLiftActor).
     void SetFailedLifts(std::vector<std::string> names) { failed_lifts_ = std::move(names); }
+    // fix-players-invisible-until-load-0144 (Director::DroppedHere, StandInAllowed): DropFallback's list.
+    void SetDroppedHere(std::vector<std::string> names, bool standin_ok) {
+        dropped_here_ = std::move(names);
+        standin_ok_ = standin_ok;
+    }
     // Row 7: the carry twins do not work here (Director::CarryOff): the plain copies.
     void SetCarryOff(bool off) { carry_off_ = off; }
     // design-no-pack-visible-players-0143 (Director::StandInAges): bit 0 child, bit 1 adult: ActorFor names the game's
@@ -2457,6 +2516,8 @@ private:
     PlannerSettings settings_;
     std::vector<std::string> failed_tunics_;
     std::vector<std::string> failed_lifts_;
+    std::vector<std::string> dropped_here_;  // SetDroppedHere
+    bool standin_ok_ = true;
     bool carry_off_ = false;
     std::uint8_t standin_ages_ = 0;
     std::string scene_;
@@ -2582,6 +2643,18 @@ std::uint8_t OurLinkThrownState();
 // LICHII_COOP_CARRY_SEAT; SetCarrySeat is for the tests. Any thread.
 std::optional<std::int32_t> CarrySeat();
 void SetCarrySeat(std::optional<std::int32_t> seat);
+// design-form-grab step 2b switch (CoopFormGrab::CopyRideOfEnv): the held player's Link copy rides the holder's form
+// on the holder's and third games. Off (the default; NG3 unproven, P0b): no ride call. First read from
+// LICHII_COOP_GRAB_COPY_RIDE; SetGrabCopyRide is for the tests. Any thread.
+bool GrabCopyRide();
+void SetGrabCopyRide(bool on);
+// design-form-grab step 2b (coop_form_copies_game.cpp GrabFrame, each frame): the actor whose seat that player's
+// Link copy rides now, 0 none (no hold, the switch off, no session). Any thread.
+void SetGrabRideHost(std::uint8_t victim, std::uint64_t host);
+std::uint64_t GrabRideHost(std::uint8_t victim);
+// Step 2b: a Link copy's cell is bound to ACTOR's seat now (bind .. unbind): that actor's delete waits (A3m 1c's
+// held delete, coop_form_copies_game.cpp), never a host deleted under a riding copy. Any thread.
+bool GrabCopyRidesHost(std::uint64_t actor);
 // Row 419: the carrier copy's Lifter held our real Link when last read (the game's own state; false once it let go).
 // Any thread.
 bool OurLinkLifterHeld();

@@ -76,6 +76,7 @@ add_executable(coop_tests
   lichii/settings_test.cpp
   lichii/puppet_test.cpp
   lichii/puppet_standin_test.cpp
+  lichii/elink_heap_test.cpp
   lichii/puppet_config_test.cpp
   lichii/manifest_cache_test.cpp
   lichii/background_scan_test.cpp
@@ -158,6 +159,7 @@ add_executable(coop_tests
   lichii/time_test.cpp
   lichii/every_test.cpp
   lichii/frame_top_test.cpp
+  lichii/freeze_watch_test.cpp
   lichii/seen_test.cpp
   lichii/digest_test.cpp
   lichii/log_quiet_test.cpp
