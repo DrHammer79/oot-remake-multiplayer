@@ -2042,6 +2042,24 @@ TEST_CASE("link effect: fix-puppet-link-effects-0144: a start is read on the fir
         CHECK_FALSE(Next(p, b, g, kMain, kNActor, kNUser, kBlock, 5000, list, "P2 on P2", say, false));
         CHECK(said.size() == 3);
     }
+    {  // review-0144-t: never listed: the props line too (an asset that chose no child by its properties)
+        Player p = EffectPlayer();
+        Budget b;
+        std::vector<std::string> said;
+        const auto say = [&said](const std::string& s) { said.push_back(s); };
+        const auto list = [] { return std::string("Other"); };
+        CHECK_FALSE(Next(p, b, g, kMain, kNActor, kNUser, kBlock, 1000, list, "P2 on P2", say, false));
+        p.assets["LandGround"] = 0xa11;
+        p.heard.Push("LandGround", 1000);
+        REQUIRE(Next(p, b, g, kMain, kNActor, kNUser, kBlock, 1000, list, "P2 on P2", say, false));
+        Finish(p, 1, g, kBlock, "P2 on P2", say, false);
+        CHECK_FALSE(Next(p, b, g, kMain, kNActor, kNUser, kBlock, 1000 + kTrackEveryMs, list, "P2 on P2", say, false));
+        REQUIRE(said.size() == 3);
+        CHECK(said[1].find("never in its user's list (the emit made no event)") != std::string::npos);
+        CHECK(said[2] == "link effect props: 'LandGround' of P2 on P2 (never in its list): 2 properties; 1 differ "
+                         "from ours at our last emit of it: other0=2 (ours 5) (fix-puppet-link-effects-0144; once per key)");
+        CHECK(p.verify_held_ms.empty());
+    }
     ForgetOurProps();
 }
 
