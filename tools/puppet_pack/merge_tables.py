@@ -1338,14 +1338,19 @@ ARCHIVE_TAILS = (".sarc.zs", ".blarc.zs")
 # liftable. merge_members gives the winner's copy the pack's changed members (the ActorParam's LiftableRef, the
 # LiftableParam file) where the winner left them as the game has them (his changes are cloth, controller and
 # animation params: both kept), as for the menu archives.
-PACK_ARCHIVES = ("Pack/Actor/Player_Child.pack.zs",)
+# build-carry-any-age-0144 (owner 2026-12-14: every age carries every age): Player_Adult's pack the same way.
+PACK_ARCHIVES = ("Pack/Actor/Player_Child.pack.zs", "Pack/Actor/Player_Adult.pack.zs")
 LIFT_NOTE = "other players cannot carry this Link"
+
+
+def pack_actor(rel):
+    """The actor a PACK_ARCHIVES pack is: Pack/Actor/Player_Adult.pack.zs -> Player_Adult."""
+    return rel.rsplit("/", 1)[-1][:-len(ACTOR_PACK_TAIL)]
 
 
 def player_actor_param(rel):
     """The ActorParam member of a PACK_ARCHIVES pack (build.py actor_param_path)."""
-    actor = rel.rsplit("/", 1)[-1][:-len(ACTOR_PACK_TAIL)]
-    return f"Actor/{actor}.engine__actor__ActorParam.bgyml"
+    return f"Actor/{pack_actor(rel)}.engine__actor__ActorParam.bgyml"
 
 
 def liftable_ref_of(data):
@@ -1894,7 +1899,7 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
             say(f"Actor packs: {win_name}'s {rel} has no LiftableRef though merged at an earlier start: merged again.")
         else:
             say(f"{area_of(rel)}: {win_name}'s {rel} has {whose} members already (merged at an earlier start)."
-                + (" Its Player_Child gives Link his Liftable (checked)." if lift_check else ""))
+                + (f" Its {pack_actor(rel)} gives Link his Liftable (checked)." if lift_check else ""))
             return next((int(l.split()[2]) for l in old.split("\n") if l.startswith("fit ") and len(l.split()) == 3), 0)
     ours = stamp_names(old, file_line(root, path)) and os.path.isfile(orig_path)
     if not ours:  # (the mod's own archive: the first start with it, or a new copy of the mod)
@@ -2087,9 +2092,10 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
     lift_check = rel in PACK_ARCHIVES and own_file is not None and player_liftable(codec, own_file, rel) is True
     if lift_check and player_liftable(codec, path, rel) is False:
         # Row 511 G3 (iii): still none after the merge (the edit raised, or the winner's ActorParam unreadable).
-        say(f"Actor packs: {win_name}'s Player_Child has no LiftableRef: {LIFT_NOTE} (every carry of it is refused).")
-    elif lift_check:   # (said before the merge line: the hook's lift line quotes the first Player_Child line)
-        say(f"Actor packs: {win_name}'s Player_Child gives Link his Liftable (checked"
+        say(f"Actor packs: {win_name}'s {pack_actor(rel)} has no LiftableRef: {LIFT_NOTE} (every carry of it is "
+            "refused).")
+    elif lift_check:   # (said before the merge line: the hook's lift line quotes the first line of its actor)
+        say(f"Actor packs: {win_name}'s {pack_actor(rel)} gives Link his Liftable (checked"
             + (", put back on it" if lifted else "") + ").")
     lost = "other mod's change" if is_actor_pack(rel) or pack_wins else "co-op part"
     say(f"{area_of(rel)}: the game reads {win_name}'s {rel}; merged in {whose} members ({len(take)}: "
