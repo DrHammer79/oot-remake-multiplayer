@@ -665,7 +665,7 @@ struct DropSpawn {
   Vec3 position{};
   std::uint64_t time_us = 0;  // server time when its maker first saw it
   std::uint8_t flags = 0;     // drop_spawn bits
-  ObjectId source;            // with drop_spawn::sourced: the shared thing whose death rolled it (its roller's word)
+  ObjectId source{};          // with drop_spawn::sourced: the shared thing whose death rolled it (its roller's word)
   bool operator==(const DropSpawn&) const = default;
 };
 
