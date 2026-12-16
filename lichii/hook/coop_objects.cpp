@@ -82,7 +82,7 @@
 #include "coop_time.h"                // field arena F2: the night swap reads the game's clock (ClockSeconds)
 #include "coop_teleport.h"            // Grounded: where our Link stood on the floor (the rogue's learned points)
 #include "coop_shooter_probe.h"
-#include "coop_stance_probe.h"
+#include "coop_stance.h"
 #include "coop_puppet.h"
 #include "coop_shot_reflect.h"
 #include "coop_pvp.h"
@@ -3104,7 +3104,7 @@ public:
                 CoopBossShooter::TheTable().Publish({});  // rows 222, 286: our bosses' AI shoots again
                 CoopBrainState::TheTable().Publish({});   // row 149: nothing to hand over
                 CoopShooterProbe::TheProbe().Publish({});
-                CoopStanceProbe::TheProbe().Publish({}, SteadyNowMs());  // (design-battle-stance P0: nothing looked at)
+                CoopStance::TheStance().Publish({}, SteadyNowMs());  // (design-battle-stance P1: the answer word 0)
                 TheMover().EndStuns();  // row 344: no copy shows another game's stun look any more
                 CoopBossShots::TheTable().Leave();       // no owner or copy: no shot is sent or counted
                 sharing_ = false;
@@ -3192,16 +3192,16 @@ public:
         // fix-527-boss K2: our room (coop_fairy publishes it), stamped on the same clock as the walk's deletes.
         sync_.SetOurRoom(TheOurRoom().load(), server_now_us);
         NoteBosses(seen, sync_.Owned(), *scene);
-        {  // design-battle-stance-per-player-0142 P0 (coop_stance_probe.h, log only): the walk's enemies, whose they are
-           // and whether they are on us, for the probe of the game's "in battle" state.
-            std::vector<CoopStanceProbe::Fight> fights;
+        {  // design-battle-stance-per-player-0142 P1 (coop_stance.h): the walk's enemies, whose they are and whether
+           // they are on us, for our Link's answer to the game's "in battle" state.
+            std::vector<CoopStance::Fight> fights;
             for (const Seen& s : seen) {
                 if (s.name.starts_with("Enemy_")) {
                     fights.push_back({s.address, s.name, sync_.Ours(s.address), sync_.OwnerOf(s.address),
                                       sync_.TargetingUs(s.address, server_now_us), IsBossOrPart(s.name)});
                 }
             }
-            CoopStanceProbe::TheProbe().Publish(std::move(fights), SteadyNowMs());
+            CoopStance::TheStance().Publish(std::move(fights), SteadyNowMs());
         }
         const u8 self =
             session->with_client([](coop::net::Client& c) { return c.player_number(); });
