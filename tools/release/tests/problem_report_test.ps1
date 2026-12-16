@@ -461,6 +461,11 @@ foreach ($c in @(
     @{ l = '[hos host] coop: pvp: our Link''s life 12 -> 8 (the game''s hit was not taken)'; k = '' }
     @{ l = '[hos host] coop: save: our game''s gate took the autosave ask after 3 refusals: it saves at its own next step'; k = '' }
     @{ l = '[hos host] coop: save: our game''s gate took the autosave ask (an earlier ask was still marked) after 3 refusals: it saves at its own next step'; k = '' }
+    @{ l = '[hos host] coop: look: the tunic wardrobe''s step failed (bad allocation): tried again at the next step'; k = 'context' }
+    @{ l = '[hos host] coop: look: the gear wardrobe''s step failed (bad allocation): tried again at the next step (said no more)'; k = 'context' }
+    @{ l = '[hos host] coop: look: the look worker''s pass failed (bad allocation): tried again at the next one'; k = 'context' }
+    @{ l = '[hos host] coop: look: the tunic wardrobe''s step failed (vector too long): tried again at the next step'; k = 'problem' }
+    @{ l = '[hos host] coop: look: the gear wardrobe''s step failed (invalid map<K, T> key): tried again at the next step'; k = 'problem' }
     @{ l = '[hos host] warning: coop: memory: low: This PC is almost out of memory (312 MB left). The game may close: close other programs, or make the page file larger.'; k = 'context' }
     @{ l = '[hos host] warning: coop: this game''s network thread ran 812 ms late (a long load or a busy PC held it up)'; k = 'context' }
     @{ l = '[hos host] warning: coop: no packets from the server for 5003 ms (round trip 40 ms, loss 0%, datagram 1392 bytes): a firewall or VPN may be dropping them'; k = 'context' }
