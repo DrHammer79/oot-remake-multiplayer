@@ -59,30 +59,45 @@ struct Fire {
     std::uint32_t pct = 100;
 };
 
+// Appendix A1: 4 weapons / abilities a player; the Runner holds at most this many make rows at once (P1b).
+inline constexpr std::size_t kMakeSlots = 4;
+
 class Runner {
 public:
-    enum class Armed : std::uint8_t { ok, unknown, not_live };
-    // Arms `id` at `level` (clamped to the row's levels) for our Link; it fires at the next Step. One row in P0a: a
-    // new arm replaces the old one. A make row that is live, or a P0b trial row (its proof run).
+    enum class Armed : std::uint8_t { ok, unknown, not_live, full };
+    // Arms `id` at `level` (clamped to the row's levels) for our Link. P1b: every make row a player owns runs at once,
+    // each on its own timer (P0a held one): a new row is added (it fires at the next Step; kMakeSlots at most, then
+    // full); a row armed already takes the new level and its timer runs on. A make row that is live, or a trial row
+    // (the dev command's proof run).
     Armed Arm(std::string_view id, int level);
-    void Disarm();
-    bool On() const { return row_ != nullptr; }
-    const Row* row() const { return row_; }
-    int level() const { return level_; }
-    // A scene swap: the timer starts again at a full cooldown from `now_ms`.
+    void Disarm();                     // every row
+    void Disarm(std::string_view id);  // one row (a combo replaces its partners, P2)
+    bool On() const { return !armed_.empty(); }
+    // The first row armed (P0 callers) and its level.
+    const Row* row() const { return armed_.empty() ? nullptr : armed_.front().row; }
+    int level() const { return armed_.empty() ? 1 : armed_.front().level; }
+    int Level(std::string_view id) const;  // 0: not armed
+    std::size_t Size() const { return armed_.size(); }
+    std::string Show() const;              // "bomb_bloom 2, chu_pack 1" (none: empty)
+    // A scene swap: every timer starts again at a full cooldown from `now_ms`.
     void Rearm(std::uint64_t now_ms);
     // P1a upgrades: the cooldown in thousandths (Zora's Haste x Kokiri Bloom) and more actors a fire (Kokiri Bloom).
     void Tune(std::uint32_t cooldown_permille, std::uint32_t extra) {
         cooldown_permille_ = cooldown_permille == 0 ? 1000 : cooldown_permille;
         extra_ = extra;
     }
-    // The fire due at `now_ms`, if any. `live`: our made actors still live; `cap`: LiveCap.
+    // The fire due at `now_ms`, if any (one a Step: the rows take turns, so one row never starves another under the
+    // cap). `live`: our made actors still live; `cap`: LiveCap.
     std::optional<Fire> Step(std::uint64_t now_ms, const Hold& hold, std::size_t live, std::size_t cap);
 
 private:
-    const Row* row_ = nullptr;
-    int level_ = 1;
-    std::optional<std::uint64_t> last_;  // the last fire (or re-arm); none: ready
+    struct Entry {
+        const Row* row = nullptr;
+        int level = 1;
+        std::optional<std::uint64_t> last;  // the last fire (or re-arm); none: ready
+    };
+    std::vector<Entry> armed_;
+    std::size_t next_ = 0;  // the row asked first at the next Step
     std::uint32_t cooldown_permille_ = 1000;
     std::uint32_t extra_ = 0;
 };

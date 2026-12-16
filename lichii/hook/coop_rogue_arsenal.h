@@ -74,6 +74,11 @@ struct Row {
     //   most magic back every cooldown_ms
     Levels amount{};
     Levels ward_ms{};
+    // P1b (make rows): a key started on our own Link's effect user at each fire (the KEY block, coop_link_sound's emit
+    // wrap sends it to every other screen as LINK_EFFECT). megaton_tremor: ShockWave_Ground (the hammer's ground wave,
+    // Player_Adult's user; a child Link's user has no such key: the tremor hits all the same, the look is logged
+    // missing once); dins_ember: DinTrigger (appendix A2 "MAKE ExpandFireField + KEY DinTrigger").
+    std::string_view look{};
     // Every table fills a Row by field name (designated initializers): a new field can never shift another's numbers.
 };
 
@@ -103,11 +108,12 @@ inline constexpr std::array kRows{
         .block = Block::make, .thing = "PlayerShockWave", .cooldown_ms = Levels{4000, 3600, 3200, 2800, 2400},
         .count = Levels{1, 1, 1, 2, 2}, .radius_dm = Levels{0, 0, 0, 0, 0}, .pct = Levels{100, 130, 160, 160, 200},
         .ages = Ages::both, .live = false, .proof = "fact 11, N1 (P0b)", .aim = Aim::at_link, .stagger_ms = 400,
-        .trial = true},
+        .trial = true, .look = "ShockWave_Ground"},
     Row{.id = "dins_ember", .name = "Din's Ember", .kind = Kind::weapon, .max_level = kMaxLevel, .block = Block::make,
         .thing = "ExpandFireField", .cooldown_ms = Levels{9000, 8000, 7000, 6000, 5500},
         .count = Levels{1, 1, 1, 1, 1}, .radius_dm = Levels{0, 0, 0, 0, 0}, .pct = Levels{67, 83, 100, 117, 133},
-        .ages = Ages::both, .live = false, .proof = "facts 12-13, N1 (P0b)", .aim = Aim::at_link, .trial = true},
+        .ages = Ages::both, .live = false, .proof = "facts 12-13, N1 (P0b)", .aim = Aim::at_link, .trial = true,
+        .look = "DinTrigger"},
     Row{.id = "nut_burst", .name = "Nut Burst", .kind = Kind::weapon, .max_level = kMaxLevel, .block = Block::make,
         .thing = "Item_DekuNut", .cooldown_ms = Levels{7000, 6500, 6000, 5500, 5000}, .count = Levels{1, 2, 3, 4, 5},
         .radius_dm = Levels{0, 0, 0, 0, 0}, .pct = Levels{100, 100, 100, 100, 100}, .ages = Ages::both, .live = false,
@@ -179,8 +185,8 @@ constexpr bool RowOk(const Row& r) {
     if (((r.block == Block::make || r.block == Block::key) && r.thing.empty()) || (r.live && r.trial)) {
         return false;
     }
-    if (r.block != Block::make && r.set_off) {
-        return false;  // (only a made actor is set off)
+    if (r.block != Block::make && (r.set_off || !r.look.empty())) {
+        return false;  // (only a made actor is set off; a make row's look goes with its fire)
     }
     for (int l = 1; l <= r.max_level; ++l) {
         const auto i = static_cast<std::size_t>(l - 1);

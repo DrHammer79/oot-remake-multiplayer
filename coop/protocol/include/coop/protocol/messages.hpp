@@ -1652,6 +1652,10 @@ inline constexpr std::uint8_t projectile = 1u << 0;
 // just set (the set flash).
 inline constexpr std::uint8_t settled = 1u << 1;
 inline constexpr std::uint8_t arrived = 1u << 2;
+// Trial of Courage P1b (design-rogue-arsenal 3 "Wire"): a made actor of the maker's Effect Runner (a run's bomb, bombchu
+// or nut that goes off by itself). Its copies are told apart from a thrown one's: a copy's hit on the Link of the game
+// it is in is dropped (PvP off; design N4). An older game ignores the bit.
+inline constexpr std::uint8_t effect = 1u << 3;
 }  // namespace object_spawn
 
 // OBJECT_SPAWN: the maker made it (kind made, maker = the sender's number).

@@ -292,6 +292,13 @@ void Wave() {
     s.loadout.Wave();
 }
 
+void Look(std::string_view key) {
+    State& s = TheState();
+    std::lock_guard lock(s.mutex);
+    Push(s, Job{Job::Kind::look, std::string(key)});
+    g_busy.store(true, std::memory_order_release);
+}
+
 std::string Show() {
     State& s = TheState();
     std::lock_guard lock(s.mutex);
