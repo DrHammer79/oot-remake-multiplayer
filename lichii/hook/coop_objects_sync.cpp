@@ -5221,6 +5221,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             o->owner_max.reset();
             o->most_differs_since = 0;
             o->most_noted = false;
+            o->most_asked = 0;  // (P1: a write on its way is still read back by nobody: the new owner's samples decide)
+            o->most_tries = 0;
+            o->most_given_up = false;
             if (owner->owner == self) {
                 // Ours now, where it stands here: nothing pulls it. A hit of
                 // ours not yet sent is already in its life, and the others
@@ -5387,14 +5390,14 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 o->refill_behind = o->owner_life_rose;
             }
             o->owner_life = life;
-            NoteMost(*o, sample->state.life->max, now_us);  // design-copy-most-life-0142 P0 (count only)
+            const bool holding =
+                o->hit_sum > 0 || now_us - o->hit_at < AnswerHoldUs(kHitHoldUs, sample->player_number);
+            NoteMost(*o, sample->state.life->max, holding, now_us);  // design-copy-most-life-0142 P0 + P1
             const std::int32_t have = o->hurt_until != 0 ? o->hurt_target : *o->life;
             if (life <= have) {
                 o->owner_life_rose = false;  // (nothing to raise: its own game refilled it too, or never fell)
                 o->refill_behind = false;
             }
-            const bool holding =
-                o->hit_sum > 0 || now_us - o->hit_at < AnswerHoldUs(kHitHoldUs, sample->player_number);
             // Protocol 14: the hit the owner's game took, once per seq (its samples carry it a while).
             std::optional<proto::HitRecord> record;
             if (sample->state.hit && sample->state.hit->seq != o->hit_seq_in) {
@@ -5773,12 +5776,45 @@ bool Sync::TestStun(std::string_view name, const std::optional<proto::Vec3>& nea
 // owner's? A raise through the copy's Life step (the refill raise above) cannot pass the copy's own most, so a copy
 // whose most is lower stays behind its owner for the whole fight. Counted per boss / boss-part copy (the raise's
 // scope; a plain enemy copy follows its owner only down): a difference held kMostHoldUs is said once, and its end.
-void Sync::NoteMost(Object& o, std::int32_t owner_max, std::uint64_t now_us) {
+//
+// P1 (follow; LICHII_COOP_MOST_FOLLOW=0: count only): a noted difference where the owner's most is HIGHER is written
+// into the copy's Life component once (MostWrite; not while a hit of ours is on its way, not while it dies), then read
+// back over kMostCheckUs (the walk reads the copy's most each pass): "kept" marks the copy behind its owner's life so
+// the existing raise through its own Life step levels its current life; "put back" (the game wrote its own most again)
+// is tried again, kMostTries in all, then left (P0's count goes on). A LOWER owner's most is logged only: that the
+// game's Life step clamps current life to a lowered most is not proven (Not proven 3), and current life is never
+// written.
+void Sync::NoteMost(Object& o, std::int32_t owner_max, bool holding, std::uint64_t now_us) {
     if (!IsBossOrPart(o.name) || owner_max <= 0 || o.max <= 0) {
         return;  // (an older owner's or a lifeless sample: no most to compare)
     }
     o.owner_max = owner_max;
     const bool dying = o.dead_at != 0 || o.owner_life_zero || (o.life && *o.life <= 0);
+    if (o.most_asked != 0 && owner_max != o.most_asked) {
+        o.most_asked = 0;  // (the owner's most moved: the read-back of the old one no longer matters)
+    }
+    if (o.most_asked != 0) {
+        // P1's read-back: the walk has read the copy's most since the write was asked.
+        if (o.max == o.most_asked) {
+            ++most_kept_;
+            notes_.emplace_back("copy most " + std::to_string(o.max) + " kept (its owner's): " + o.name);
+            o.most_asked = 0;
+            o.most_tries = 0;
+            if (o.owner_life && o.life && *o.owner_life > *o.life) {
+                o.owner_life_rose = true;  // (the raise through its own Life step levels its current life now)
+                o.refill_behind = true;
+            }
+        } else if (now_us - o.most_asked_at >= kMostCheckUs) {
+            ++most_put_back_;
+            o.most_given_up = o.most_tries >= kMostTries;
+            notes_.emplace_back("copy most " + std::to_string(o.most_asked) + " put back to " + std::to_string(o.max) +
+                                " by the game (try " + std::to_string(o.most_tries) + ")" +
+                                (o.most_given_up ? ": left as the game keeps it" : "") + ": " + o.name);
+            o.most_asked = 0;
+        } else {
+            return;  // (on its way)
+        }
+    }
     if (owner_max == o.max) {
         if (o.most_noted) {
             ++most_level_again_;
@@ -5798,6 +5834,19 @@ void Sync::NoteMost(Object& o, std::int32_t owner_max, std::uint64_t now_us) {
         ++most_differs_;
         notes_.emplace_back("copy most " + std::to_string(o.max) + ", its owner's " + std::to_string(owner_max) +
                             ": " + o.name);
+        if (most_follow_ && owner_max < o.max) {
+            notes_.emplace_back("copy most above its owner's: left (lowering not proven): " + o.name);
+        }
+    }
+    // P1: follow a higher owner's most, once per noted difference (again after a put back, kMostTries in all).
+    if (most_follow_ && o.most_noted && owner_max > o.max && !holding && !o.most_given_up && o.address != 0) {
+        most_writes_.push_back({o.address, owner_max});
+        ++most_written_;
+        ++o.most_tries;
+        o.most_asked = owner_max;
+        o.most_asked_at = std::max<std::uint64_t>(now_us, 1);
+        notes_.emplace_back("copy most " + std::to_string(o.max) + " -> " + std::to_string(owner_max) +
+                            " (its owner's): written: " + o.name);
     }
 }
 

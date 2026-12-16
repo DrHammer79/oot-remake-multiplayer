@@ -3315,6 +3315,7 @@ public:
             (void)registered;
             CoopSpawn::UseDirector();  // makes the rolled enemies another game decided
             sync_.SetHurt(hurt_);
+            sync_.SetMostFollow(most_follow_);  // design-copy-most-life-0142 P1: LICHII_COOP_MOST_FOLLOW=0 turns it off
             sync_.SetWake(wake_);  // issue 132: LICHII_COOP_OBJECTS_WAKE=0 turns it off
             // A projectile copy's blast here is not our hit (docs/objects.md, "Projectiles").
             sync_.SetBlastNear([](const coop::protocol::Vec3& at, std::uint64_t now) {
@@ -4222,6 +4223,15 @@ public:
         for (const LifeWrite& w : writes) {
             WriteLife(system.ApplicationMemory(), r, w);
         }
+        // design-copy-most-life-0142 P1: a boss copy's most set to its owner's (as our Link's from MaxLife); the next
+        // walks read it back (Sync::NoteMost: kept, or put back by the game).
+        for (const MostWrite& m : sync_.TakeMostWrites()) {
+            auto& memory = system.ApplicationMemory();
+            const auto value = LifeValue(r, m.address);
+            if (value && memory.IsValidVirtualAddressRange(value->second + 8, 4)) {
+                memory.Write32(value->second + 8, static_cast<u32>(m.most));
+            }
+        }
         if (switch_share_mode_ != 0) {
             // Row 164 follow-up: the players whose world stands still (paused, the quick-switch menu, loading); their
             // presses are not held meanwhile.
@@ -4885,6 +4895,7 @@ public:
     s32 flag_max_logged_ = -1;
     s32 lower_logged_ = -1;   // row 238: the held value whose "already there" was logged (-1: none)
     bool hearts_to_link_ = true;  // LICHII_COOP_HEARTS_TO_LINK, on unless =0 (issue 88)
+    bool most_follow_ = true;     // LICHII_COOP_MOST_FOLLOW, on unless =0 (design-copy-most-life-0142 P1)
     // PvP hurts being given to our Link (GivePvp, CoopPvp::FollowLife).
     std::vector<CoopPvp::PendingGive> pvp_;
     s32 pvp_life_ = -1;  // our Link's life at the last GivePvp (after its write); -1: none (a new scene)
@@ -9797,6 +9808,11 @@ Objects& Instance() {
         objects.test_take_ = EnvHex("LICHII_COOP_OBJECTS_TEST_TAKE");
         objects.drive_mode_ = objects.drive_ ? EnvNumber("LICHII_COOP_OBJECTS_TEST_DRIVE") : 0;
         objects.hearts_to_link_ = EnvOnUnlessZero("LICHII_COOP_HEARTS_TO_LINK");
+        objects.most_follow_ = EnvOnUnlessZero("LICHII_COOP_MOST_FOLLOW");
+        LOG_INFO(Core, "coop: objects: copy most guess: a boss copy's most life below its owner's is kept once written "
+                       "(design-copy-most-life-0142 P1, LICHII_COOP_MOST_FOLLOW {}): confirmed by \"copy most N kept\" "
+                       "lines, overturned by \"put back ... by the game\" (left after 3 tries); no play has shown a "
+                       "difference yet (\"copy most N, its owner's M\")", objects.most_follow_ ? "on" : "off");
         objects.wake_ = EnvOnUnlessZero("LICHII_COOP_OBJECTS_WAKE");
         objects.release_ = EnvOnUnlessZero("LICHII_COOP_OBJECTS_RELEASE");
         CoopCopyDelay::Table::SetOn(EnvOnUnlessZero("LICHII_COOP_COPY_DELAY"));  // build-sync-enemies-0144 P3
