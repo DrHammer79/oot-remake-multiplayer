@@ -200,17 +200,25 @@ std::vector<BrainValue> Plan(std::span<const Key> keys, const BrainState& theirs
 }
 
 std::vector<BrainValue> CopyPlan(std::span<const Key> keys, const BrainState& theirs, const BrainState& ours,
-                                 std::map<std::uint32_t, std::uint64_t>& differ, std::uint64_t frame) {
+                                 std::map<std::uint32_t, std::uint64_t>& differ, std::uint64_t frame,
+                                 bool follow_move) {
     std::vector<BrainValue> out;
     std::map<std::uint32_t, std::uint64_t> still;
     for (const Key& k : keys) {
-        if (k.kind != Kind::s32 && k.kind != Kind::boolean) {
-            continue;  // (the CCT move state and the target place follow the owner's motion, not put back here)
+        const bool move = k.kind == Kind::cct_move && follow_move;
+        if (k.kind != Kind::s32 && k.kind != Kind::boolean && !move) {
+            // (the target place follows the owner's motion; the CCT move state too, unless follow_move: a boss whose
+            // brain alone changes it, fix-gohma-walls-0144)
+            continue;
         }
         const BrainValue* want = ValueOf(theirs, k.id);
         const BrainValue* have = ValueOf(ours, k.id);
         if (want == nullptr || have == nullptr) {
             continue;
+        }
+        if (move && (have->value < 0 || !CoopMoveState::AtMadeOurs(static_cast<std::uint32_t>(have->value),
+                                                                   static_cast<std::uint32_t>(want->value)))) {
+            continue;  // (the same state, or one the game has no slot for: never asked)
         }
         const std::int32_t value = k.kind == Kind::boolean ? (want->value != 0 ? 1 : 0) : want->value;
         const std::int32_t now = k.kind == Kind::boolean ? (have->value != 0 ? 1 : 0) : have->value;
@@ -656,7 +664,31 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 e.todo.erase(e.todo.begin());
                 const std::optional<BrainState> now = ReadValues(guest, e);
                 const BrainValue* have = now ? ValueOf(*now, asked.key) : nullptr;
-                if (e.copy_todo) {
+                if (e.copy_todo && asked.key == kCctMoveKey.id) {
+                    // fix-gohma-walls-0144: a copy's body put in its owner's move state (her surface: ceiling, climb,
+                    // ground), by the game's own change.
+                    const bool in = have != nullptr && have->value == asked.value;
+                    if (in) {
+                        ++counts_.copy_back;
+                        ++counts_.moves;
+                        ++e.back_by_key[asked.key];
+                        ++counts_.per_key[asked.key].back;
+                        ++e.key_counts[asked.key].back;
+                    } else {
+                        ++counts_.copy_refused;
+                        ++counts_.per_key[asked.key].refused;
+                        ++e.key_counts[asked.key].refused;
+                        e.left.push_back(asked);  // (asked again once the owner's state changes, Receive)
+                        if (have != nullptr) {
+                            e.left_own[asked.key] = have->value;
+                        }
+                    }
+                    Note(e.member.name + ": a copy: CCT move state " +
+                         (e.copy_own.count(asked.key) != 0 ? std::to_string(e.copy_own[asked.key]) : std::string("?")) +
+                         " -> its owner's " + std::to_string(asked.value) + ": " + (in ? "in" : "NOT in") +
+                         " (fix-gohma-walls-0144)");
+                    e.differ.erase(asked.key);
+                } else if (e.copy_todo) {
                     // boss-copy-sync: a copy's own write put back to its owner's value.
                     const auto own_at = e.copy_own.find(asked.key);
                     const std::optional<std::int32_t> own =
@@ -836,7 +868,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                     return std::none_of(e.left.begin(), e.left.end(),
                                         [&kv](const BrainValue& v) { return v.key == kv.first; });
                 });
-                e.todo = CopyPlan(keys, e.in, *ours, e.differ, frame_);
+                e.todo = CopyPlan(keys, e.in, *ours, e.differ, frame_, CoopMoveState::CopyFollowsOwner(e.member.name));
                 std::erase_if(e.todo, [&e](const BrainValue& v) {
                     return std::find(e.left.begin(), e.left.end(), v) != e.left.end();
                 });
@@ -856,6 +888,11 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                     if (std::any_of(e.todo.begin(), e.todo.end(), [key](const BrainValue& v) { return v.key == key; })) {
                         e.copy_own[key] = value;
                     }
+                }
+                if (const BrainValue* own = ValueOf(*ours, kCctMoveKey.id);
+                    own != nullptr && std::any_of(e.todo.begin(), e.todo.end(),
+                                                  [](const BrainValue& v) { return v.key == kCctMoveKey.id; })) {
+                    e.copy_own[kCctMoveKey.id] = own->value;  // (fix-gohma-walls-0144: its note's own state)
                 }
                 e.copy_todo = !e.todo.empty();
             }
@@ -994,6 +1031,22 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
 std::optional<CoopPuppet::Call> Table::SetCall(CoopPuppet::Guest& guest, std::uint64_t actor, Entry& e,
                                                std::uint64_t main_base) {
     const BrainValue v = e.todo.front();
+    if (v.key == kCctMoveKey.id) {
+        // fix-gohma-walls-0144: a copy's move state, through the game's own change with a node block of ours (as a
+        // hand-over's, row 287).
+        const std::uint64_t node = block_ + addr::kNodeAt;
+        const auto bytes = CoopMoveState::Block(node, actor, static_cast<std::uint32_t>(v.value));
+        if (!bytes || !guest.Write(node, bytes->data(), bytes->size())) {
+            e.todo.erase(e.todo.begin());
+            return std::nullopt;
+        }
+        CoopPuppet::Call c;
+        c.function = main_base + CoopMoveState::kChangeExecute;
+        c.x[0] = node;
+        pending_ = Pending::set;
+        pending_actor_ = actor;
+        return c;
+    }
     const auto slot = std::find_if(e.slots.begin(), e.slots.end(), [&v](const Slot& s) {
         return s.key.id == v.key && s.name_at != 0 && (s.key.kind == Kind::s32 || s.key.kind == Kind::boolean);
     });
