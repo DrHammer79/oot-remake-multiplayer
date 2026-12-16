@@ -327,6 +327,9 @@ enum class EquipComponent : std::uint16_t {
   // the owner's game shows it. Others play the piece's own flame effect on
   // their puppet's piece, as a picture only (docs/puppet.md, "A lit Deku stick").
   lit = 17,
+  // design-carry-slot P3a: the sender's own Link's current item (its item object +0x10: what its game derived from
+  // its save's selected item), s32, -1 none. Another player's real Player on a receiver keeps it (not ours).
+  item = 18,
 };
 
 // Longest equipped actor name: the game keeps each in a String64 flag.
@@ -1125,6 +1128,9 @@ struct Equipment {
   // Bit i set: the piece in slot i burns (its ELink user plays Chemical_Fire,
   // the flame the game's chemistry starts on a lit Deku stick). 0 when none.
   std::optional<std::uint8_t> lit;
+  // design-carry-slot P3a: the player's own Link's current item number, as its game holds it (the item object
+  // +0x10 of its Player component); -1 none. Unset: not known (an older sender).
+  std::optional<std::int32_t> item;
   bool operator==(const Equipment&) const = default;
 };
 
@@ -1153,6 +1159,7 @@ inline Equipment merge_equipment(const Equipment& before, const Equipment& now) 
   keep(e.sub_tool, before.sub_tool);
   keep(e.color, before.color);
   keep(e.lit, before.lit);
+  keep(e.item, before.item);
   return e;
 }
 

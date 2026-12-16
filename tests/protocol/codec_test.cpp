@@ -1118,6 +1118,22 @@ TEST_CASE("player equip: unknown components are skipped, bad ones refused") {
   CHECK(must_encode(lit) == Bytes{17, 0, 11, 0, 0, 9, 0, 1, 0, 1, 17, 0, 1, 0, 1});
   REQUIRE(decode(must_encode(lit), back) == Error::none);
   CHECK(std::get<PlayerEquip>(back) == lit);
+  // Item (18, design-carry-slot P3a): an s32, -1 none.
+  CHECK(decode(Bytes{17, 0, 9, 0, 0, 18, 0, 4, 0, 0xFF, 0xFF, 0xFF, 0xFF}, back) == Error::none);
+  CHECK(std::get<PlayerEquip>(back).equipment.item == -1);
+  CHECK_FALSE(std::get<PlayerEquip>(back).equipment.lit);
+  CHECK(decode_bytes(Bytes{17, 0, 8, 0, 0, 18, 0, 3, 0, 1, 2, 3}) == Error::bad_length);
+  CHECK(decode_bytes(Bytes{17, 0, 17, 0, 0, 18, 0, 4, 0, 1, 0, 0, 0, 18, 0, 4, 0, 1, 0, 0, 0}) ==
+        Error::duplicate_component);
+  PlayerEquip item;
+  item.equipment.held = "Weapon_Range_Bow";
+  item.equipment.item = 0x2e;
+  REQUIRE(decode(must_encode(item), back) == Error::none);
+  CHECK(std::get<PlayerEquip>(back) == item);
+  // A reader that does not know a component skips it by its length (as an older build skips 18).
+  CHECK(decode(Bytes{17, 0, 14, 0, 0, 30, 0, 4, 0, 1, 2, 3, 4, 17, 0, 1, 0, 0x01}, back) == Error::none);
+  CHECK(std::get<PlayerEquip>(back).equipment.lit == 1);
+  CHECK_FALSE(std::get<PlayerEquip>(back).equipment.item);
   // The same component twice.
   CHECK(decode_bytes(Bytes{17, 0, 11, 0, 0, 9, 0, 1, 0, 1, 9, 0, 1, 0, 1}) ==
         Error::duplicate_component);
@@ -1174,6 +1190,11 @@ TEST_CASE("merge_equipment keeps what a message leaves out") {
   CHECK(merge_equipment(before, now).lit == 1);
   now.lit = 0;
   CHECK(merge_equipment(before, now).lit == 0);
+  // Item too (design-carry-slot P3a).
+  before.item = 5;
+  CHECK(merge_equipment(before, now).item == 5);
+  now.item = -1;
+  CHECK(merge_equipment(before, now).item == -1);
 }
 
 TEST_CASE("slot_color gives each player number its own colour") {
