@@ -1569,6 +1569,49 @@ void Session::on_mods(ConnectionId id, Connection& c, Message& message, std::uin
   hv_recheck(now_us);
   // Seed gate: the host's list (or settings) came: the joiners who wait for its seed check are let in or refused now.
   if (host_ && *host_ == id) recheck_world_waits(now_us);
+  if (std::holds_alternative<ModList>(message)) {
+    // Mods gate: a new host list starts every player's grace again (their games match the new list at their title).
+    if (host_ && *host_ == id) {
+      for (auto& [cid, other] : connections_) other.mods_differ_since = 0;
+    }
+    mods_gate_check(now_us);
+  }
+}
+
+void Session::mods_gate_check(std::uint64_t now_us) {
+  if (!config_.mods_gate || !host_) return;
+  const auto host = connections_.find(*host_);
+  if (host == connections_.end() || !host->second.mods) return;   // (the host's list not in yet: nobody is checked)
+  const ModList& host_mods = *host->second.mods;
+  std::vector<ConnectionId> over;
+  for (auto& [cid, c] : connections_) {
+    if (cid == *host_ || c.state != State::joined || c.parent || !c.mods) continue;
+    bool differs = false;
+    for (const ModDiff& d : mod_diffs(host_mods, *c.mods)) {
+      // (hashes made another way: one kit is older, which wrong_coop_version already turns away)
+      differs = differs || (d.kind != ModDiffKind::host_kit_older && d.kind != ModDiffKind::own_kit_older);
+    }
+    if (!differs) {
+      if (c.mods_differ_since != 0) log("player " + std::to_string(c.number) + "'s mods match the host's now");
+      c.mods_differ_since = 0;
+    } else if (c.mods_differ_since == 0) {
+      c.mods_differ_since = now_us == 0 ? 1 : now_us;
+      log("player " + std::to_string(c.number) + "'s mods differ from the host's: " +
+          std::to_string(config_.mods_grace_us / 1'000'000) + " s to match them (public game)");
+    } else if (now_us - c.mods_differ_since >= config_.mods_grace_us) {
+      over.push_back(cid);
+    }
+  }
+  for (const ConnectionId cid : over) {
+    const auto it = connections_.find(cid);
+    if (it == connections_.end()) continue;
+    ++stats_.mods_differ;
+    send(cid, kChannelSession, Refused{RefuseReason::mods_differ});
+    actions_.push_back(DisconnectAction{cid});
+    remove_player(cid, LeaveReason::kicked, now_us,
+                  "mods still differ from the host's after " + std::to_string(config_.mods_grace_us / 1'000'000) +
+                      " s (public game)");
+  }
 }
 
 // Seed gate (SessionConfig::seed_gate, docs/seed-gate.md). The first player in hosts and is never checked.
@@ -2992,7 +3035,7 @@ void Session::on_damage(ConnectionId id, Connection& c, Damage& d, std::uint64_t
       return;  // a boss is not moved by the distance rule below
     }
     // A hit that takes life stays with the owner (gohma-sync): only a stun (above). With boss_hit_handover: both holds.
-    if (d.amount != 0 && config_.boss_hit_handover && root->owner && *root->owner != id && !orders_root(*root) &&
+    if (d.amount != 0 && config_.boss_hit_handover && !config_.boss_one_owner && root->owner && *root->owner != id && !orders_root(*root) &&
         !root->ask && !busy(c) &&
         has_loaded(id, *root) && !root->unready.contains(id) &&
         (root->hitter_changed_at == 0 || now_us - root->hitter_changed_at >= config_.boss_hitter_cooldown_us) &&
@@ -3472,6 +3515,7 @@ boss_parts::Pick Session::part_owner(const Object& o, ConnectionId owner, std::u
   v.reach_m = config_.boss_turn_m;
   v.join = root.parts_join;  // 6a
   v.hold = root.join_hold;
+  v.one_owner = config_.boss_one_owner;  // design-boss-owner-model-0144 P1a: first pick and owner unfit only
   for (ConnectionId id : o.present) {
     const auto it = connections_.find(id);
     if (it == connections_.end()) continue;
@@ -3590,6 +3634,41 @@ bool Session::keeps_stun(Object& o, const Connection& owner, bool owner_cut, std
   return true;
 }
 
+bool Session::keeps_busy(Object& o, const Connection& owner, bool owner_cut, std::uint64_t now_us) {
+  if (keeps_roll(o, owner, owner_cut, now_us)) {
+    ++stats_.boss_kept_mid_roll;
+    return true;
+  }
+  if (keeps_stun(o, owner, owner_cut, now_us)) {
+    ++stats_.boss_kept_mid_stun;
+    return true;
+  }
+  // design-boss-owner-model-0144 P1a: any attack of its own, as a roll and a stun. Handed over mid-attack, the new
+  // owner's AI chose again from its copy's place; an owner whose game still runs the attack ends it first.
+  if (!o.boss || o.root || (owner.status & status::loading) != 0 || owner.paused_since != 0 || owner_cut) return false;
+  if (!mid_attack(o, now_us)) return false;
+  ++stats_.boss_kept_mid_attack;
+  if (o.busy_said_at != o.attack_began_at) {
+    o.busy_said_at = o.attack_began_at;
+    log("boss one owner: " + (o.actor.empty() ? std::string("a boss") : o.actor) + " of player " +
+        std::to_string(owner.number) + " attacks on in its owner's game (" + unfit_why(owner, now_us) +
+        "): no hand-over until the attack ends");
+  }
+  return true;
+}
+
+bool Session::one_owner_fight(Object& o, ConnectionId owner, std::uint64_t now_us) {
+  if (!config_.boss_one_owner || !o.boss || o.root) return false;
+  if (!in_fight(o, now_us)) {
+    o.one_owner_fight = 0;
+    return false;
+  }
+  if (o.one_owner_fight == 0 && !pre_battle(o) && !plays_event(o) && !o.unready.contains(owner)) {
+    o.one_owner_fight = stamp(now_us);
+  }
+  return o.one_owner_fight != 0;
+}
+
 bool Session::unfit_owner(const Connection& c, std::uint64_t now_us) const {
   if (c.status & status::loading) return true;
   // Downed (or out): its enemies go to a player still up, whose game's AI
@@ -3685,6 +3764,7 @@ std::optional<ConnectionId> Session::next_turn(Object& o, ConnectionId owner, st
   const TurnRule rule = o.boss ? turn_rule(o.actor, config_.boss_turn_us, config_.boss_turn_table)
                                : TurnRule{1, config_.boss_turn_us, false};
   if (rule.steered) return std::nullopt;  // design-boss-target-steer-0142: one owner, the boss goes at each player
+  if (o.boss && config_.boss_one_owner) return std::nullopt;  // design-boss-owner-model-0144 P1a: every boss
   if (now_us - turn_began < rule.min_us) return std::nullopt;
   // A plain enemy (ai-turns): only a kind its owner's game lists (takes_turns: the hook's big melee kinds), and at
   // most one move per enemy_turn_gap_us (report 138's shuttle).
@@ -4029,7 +4109,11 @@ void Session::log_boss_fight(Object& o, std::uint64_t now_us, bool end) {
       ", stunner unfit " + std::to_string(f.refused_unfit) + ", finish " + std::to_string(f.refused_finish) +
       "; refused stuns asked again: given " + std::to_string(f.again_given) + ", owner stunned too " +
       std::to_string(f.again_met) + ", lapsed " + std::to_string(f.again_lapsed) + "; kept with the owner " +
-      std::to_string(f.kept_one_owner) + (end ? " (its end)" : ""));
+      std::to_string(f.kept_one_owner) + (end ? " (its end)" : "") +
+      (config_.boss_one_owner ? "; one owner: hand-overs " + std::to_string(changes) + " (unfit " +
+                                    std::to_string(f.unfit) + ", gone " + std::to_string(f.gone) + ", stun " +
+                                    std::to_string(f.stun) + ", turns " + std::to_string(f.turn) + ")"
+                              : std::string()));
   if (end) {
     f = Object::FightLog{};
     f.ended = true;  // no more lines in this finish
@@ -4266,6 +4350,17 @@ void Session::change_owner(const ObjectId& oid, Object& o, std::optional<Connect
       ++f.unready;
     } else {
       ++f.other;
+      if (why.rfind("its owner let go of it", 0) == 0) {
+        ++f.gone;
+      } else if (why.rfind("its owner is unfit", 0) == 0 || why.find("cutscene of its own") != std::string::npos) {
+        ++f.unfit;
+      }
+    }
+    if (config_.boss_one_owner && why.rfind("a stun by a copy", 0) == 0) {
+      const auto to = connections_.find(*next);
+      log("boss one owner: stun exception: " + (o.actor.empty() ? std::string("a boss") : o.actor) + " -> player " +
+          (to != connections_.end() ? std::to_string(to->second.number) : std::string("?")) +
+          " (a stun by a copy still hands it over until the owner applies stuns)");
     }
     f.changed = true;
   }
@@ -4543,6 +4638,18 @@ void Session::run_ownership(std::uint64_t now_us) {
         }
         if (!busy_part) r->second.join_hold = false;
       }
+      // design-boss-owner-model-0144 P4 (boss_parts_follow_root): the root's owner runs it, as a plain part.
+      if (config_.boss_parts_follow_root) {
+        if (auto r = objects_.find(*o.root); r != objects_.end() && r->second.owner && has_loaded(*r->second.owner, o)) {
+          const ConnectionId root_owner = *r->second.owner;
+          if (root_owner != owner && !r->second.ask &&
+              ask_handover(oid, o, root_owner, now_us, "a boss part follows its root's owner (one owner)")) {
+            ++stats_.boss_part_moves;
+            log_part_move(o, root_owner, "follows its root's owner");
+          }
+          continue;
+        }
+      }
       if (const auto pick = part_owner(o, owner, now_us); pick.to && *pick.to != owner) {
         std::string why = boss_parts::why_text(pick.why);
         if (pick.why == boss_parts::Why::owner_unfit) {
@@ -4577,13 +4684,20 @@ void Session::run_ownership(std::uint64_t now_us) {
     // An owner whose game stands still gives it up, fight or not; a boss's sooner (its AI fights its Link alone).
     // A boss also leaves an owner held in a cutscene of its own game (row 164 follow-up), for a game in none.
     const bool owner_cut = owner_in_own_cutscene(owner, oc, o, now_us);
+    // design-boss-owner-model-0144 P1a (boss_one_owner): once a boss's fight began, only the unfit rule below (and
+    // its owner leaving) moves it; the first-pick rules (unready, pre-battle finder, grab, near) are off.
+    const bool fought = one_owner_fight(o, owner, now_us);
     if (unfit_owner(oc, now_us) || ((o.boss || in_fight(o, now_us)) && unfit_fight_owner(oc, now_us)) || owner_cut) {
-      if (keeps_roll(o, oc, owner_cut, now_us)) {
+      if (config_.boss_one_owner && o.boss) {
+        if (keeps_busy(o, oc, owner_cut, now_us)) {
+          o.candidate.reset();
+          continue;
+        }
+      } else if (keeps_roll(o, oc, owner_cut, now_us)) {
         ++stats_.boss_kept_mid_roll;
         o.candidate.reset();
         continue;
-      }
-      if (keeps_stun(o, oc, owner_cut, now_us)) {
+      } else if (keeps_stun(o, oc, owner_cut, now_us)) {
         ++stats_.boss_kept_mid_stun;
         o.candidate.reset();
         continue;
@@ -4621,7 +4735,7 @@ void Session::run_ownership(std::uint64_t now_us) {
     // intro, is put back into the owner's pre-battle phase when the intro
     // ends, and its own AI asks the intro again: the copy stays at the intro
     // spot (boss-copy-b).
-    if (o.boss && o.unready.contains(owner)) {
+    if (o.boss && !fought && o.unready.contains(owner)) {
       if (auto next = best_other(o, owner, true, now_us); next && !o.unready.contains(*next)) {
         if (ask_handover(oid, o, *next, now_us, "its owner's game has not begun the fight (unready: intro or event)")) {
           ++stats_.boss_to_ready;
@@ -4637,7 +4751,7 @@ void Session::run_ownership(std::uint64_t now_us) {
     // (targeting, the hook's WaitsOnCeilingForLink) marks a fight, and a chase is heard only out of one. The player
     // whose copy claims it in that wait (held handover_chased_us, chased_by: never a game whose own intro has not
     // played) gets it, its game's AI finds its own Link and the fight begins there, as for a solo player.
-    if (o.boss && pre_battle(o)) {
+    if (o.boss && !fought && pre_battle(o)) {
       if (auto finder = chased_by(o, owner, now_us); finder && !hands_back_soon(o, *finder, now_us)) {
         if (ask_handover(oid, o, *finder, now_us, "its pre-battle wait: another player found it (row 303)")) {
           ++stats_.boss_to_finder;
@@ -4693,7 +4807,7 @@ void Session::run_ownership(std::uint64_t now_us) {
     // Row 232: a summoned piece of this boss (Dead Hand's hand) holds another game's own Link while its owner's game
     // is not held: his AI rises only for a grab in his own game, so that game takes him (once his attack in his
     // owner's game has ended, above). Two held games: he stays, and his turns pass him on.
-    if (auto grabbed = grab_owner(o, owner, now_us)) {
+    if (auto grabbed = fought ? std::nullopt : grab_owner(o, owner, now_us)) {
       if (ask_handover(oid, o, *grabbed, now_us, "its piece holds that game's Link (row 232)")) {
         ++stats_.boss_to_grabbed;
         const auto to = connections_.find(*grabbed);
@@ -4725,7 +4839,7 @@ void Session::run_ownership(std::uint64_t now_us) {
 
     // A boss in a fight: the player clearly nearer it than its owner (issue
     // 150). Its AI chases only its owner's Link, so the near one gets it.
-    if (o.boss && config_.boss_near_hold_us != 0 && in_fight(o, now_us)) {
+    if (o.boss && config_.boss_near_hold_us != 0 && !fought && in_fight(o, now_us)) {
       std::optional<ConnectionId> want;
       const bool may = (o.changed_at == 0 ||
                         now_us - o.changed_at >= config_.boss_hitter_cooldown_us) &&
@@ -5490,6 +5604,7 @@ void Session::tick(std::uint64_t now_us, std::uint64_t stood_still_us, std::size
   run_deferred(now_us);  // reliable messages that waited for their sender's rate
   run_held_mod_data(now_us);  // MOD_DATA changes that waited for their sender's budget
   hv_send(hv_.tick(now_us));   // Heroes vs Villains: a round's clock
+  mods_gate_check(now_us);     // public games: a player whose mods still differ after its grace (cheap: no list, no work)
   if (hv_pending_ && now_us - hv_told_us_ >= kHvPreflightGapUs) hv_recheck(now_us);   // a held preflight (<= 1/s)
   ledger_close(now_us);       // bsc-scenes-ledger: fights whose death's wait is over
   // Scenes kept for a dropped player's rejoin whose window is over.

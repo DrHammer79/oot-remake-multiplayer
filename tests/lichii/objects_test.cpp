@@ -4331,6 +4331,41 @@ TEST_CASE("objects: a pair or pack of one family is one group under its lowest i
     CHECK(CoopObjects::MiddleBossPair(CoopObjects::PackFamily("Enemy_MiddleBoss_Lizalfos")));
     CHECK_FALSE(CoopObjects::MiddleBossPair(CoopObjects::PackFamily("Enemy_Lizalfos")));
     CHECK(CoopObjects::PackFamily("Enemy_Keese").empty());
+    // fix-ironknuckle-sit-0144: the Reference-linked throne pair (Black + White) is one family; the Silver too (alone in
+    // its rooms: nothing sent); never Nabooru's mid-boss knuckle, the forms or the dictionary models.
+    CHECK(CoopObjects::PackFamily("Enemy_IronKnuckle_Black") == "ironknuckle");
+    CHECK(CoopObjects::PackFamily("Enemy_IronKnuckle_White") == "ironknuckle");
+    CHECK(CoopObjects::PackFamily("Enemy_IronKnuckle_Silver") == "ironknuckle");
+    CHECK(CoopObjects::PackFamily("Enemy_MiddleBoss_IronKnuckle_Nabooru").empty());
+    CHECK(CoopObjects::PackFamily("Enemy_IronKnuckle_Black_Dictionary").empty());
+    CHECK(CoopObjects::PackFamily("CoopForm_IronKnuckle_Black").empty());
+    {  // fix-ironknuckle-sit-0144: Inside Ganon's Castle room 24's thrones (Banc places, 8 m apart): one group under the
+       // White's lower id, no boss bit, so one game owns both and the seated one stands up where its partner died.
+        const proto::ObjectId white = id(0x489228920fa0060bull);
+        const proto::ObjectId black = id(0x6b81391bef01efe8ull);
+        const std::vector<GroupInput> walk{{black, "Enemy_IronKnuckle_Black", {-4.756f, 149.647f, -20.678f}},
+                                           {white, "Enemy_IronKnuckle_White", {-4.756f, 149.647f, -28.654f}}};
+        const auto g = CoopObjects::GroupsOf(walk);
+        REQUIRE(g.size() == 1);
+        CHECK(g[0] == proto::ObjectGroupEntry{black, white, 0});
+        // The White dead and gone first: the Black is on its own again (said once), with the owner it had.
+        const std::vector<GroupInput> alone{{black, "Enemy_IronKnuckle_Black", {-4.756f, 149.647f, -20.678f}}};
+        const std::map<proto::ObjectId, proto::ObjectId> linked{{black, white}};
+        const auto a = CoopObjects::GroupsOf(alone, linked);
+        REQUIRE(a.size() == 1);
+        CHECK(a[0] == proto::ObjectGroupEntry{black, black, 0});
+        // On the throne a knuckle takes no life: a hit there is no stun (N4 says nothing); off it, as any enemy.
+        CHECK(CoopObjects::SeatedTakesNoHit("Enemy_IronKnuckle_White", "Sit"));
+        CHECK(CoopObjects::SeatedTakesNoHit("Enemy_IronKnuckle_Black", "StandUp"));
+        CHECK_FALSE(CoopObjects::SeatedTakesNoHit("Enemy_IronKnuckle_Black", "Walk"));
+        CHECK_FALSE(CoopObjects::SeatedTakesNoHit("Enemy_IronKnuckle_Black", ""));
+        CHECK_FALSE(CoopObjects::SeatedTakesNoHit("Enemy_Redead", "Sit"));
+        CHECK_FALSE(CoopObjects::SeatedTakesNoHit("Enemy_MiddleBoss_IronKnuckle_Nabooru", "Sit"));
+        // Spirit Temple's lone Silver keeps the plain N4 rule (a hit on its seated copy hands it over, as before).
+        CHECK_FALSE(CoopObjects::SeatedTakesNoHit("Enemy_IronKnuckle_Silver", "Sit"));
+        // A Spirit Temple Silver alone in its room: nothing sent.
+        CHECK(CoopObjects::GroupsOf(std::vector<GroupInput>{{id(3), "Enemy_IronKnuckle_Silver", {0, 0, 0}}}).empty());
+    }
     {  // a Lizalfos pair 5 m apart: one group, never the boss bit (geno-fix-0119); one 40 m off stays alone (nothing sent)
         const std::vector<GroupInput> walk{{id(4), "Enemy_Lizalfos", {0, 0, 0}},
                                            {id(9), "Enemy_Dinolfos", {5, 0, 0}},
@@ -4969,6 +5004,48 @@ TEST_CASE("objects: a copy Gohma in her owner's pre-battle ceiling wait with our
     CHECK(run(1.0f, "Pre_Battle_Ceiling_Wait"));        // under her: the server gives her to us (row 303)
     CHECK_FALSE(run(6.0f, "Pre_Battle_Ceiling_Wait"));  // 6 m across: not under her
     CHECK_FALSE(run(1.0f, "Pre_Battle_Ceiling_Wait", 1));  // ours already: our own AI finds our Link
+}
+
+TEST_CASE("objects: fix-gohma-start-0144: a copy Gohma whose own AI found our Link in her owner's ceiling wait is "
+          "flagged targeting from anywhere in the room") {
+    static constexpr const char* kGohma = "Enemy_DungeonBoss_Gohma";
+    // Our Link 20 m across from her (not under her: row 303's rule alone says nothing), looking up.
+    auto run = [&](bool found, const std::string& owners, std::uint8_t owner = 2,
+                  const char* name = kGohma) {
+        Sync sync;
+        sync.SetPlayer(proto::Vec3{20.0f, 0.0f, 0.0f});
+        auto seen = [&] {
+            Seen s = Acting(0x100, 0x11, 2, 0.0f, owners, name);
+            s.position[1] = 13.0f;
+            return s;
+        };
+        Tick(sync, 0, {seen()});
+        const proto::ObjectId id = *sync.IdOf(0x100);
+        Own(sync, id, owner);
+        std::optional<std::uint8_t> flags;
+        for (std::uint64_t t = 10; t < 1500; t += 66) {
+            proto::ObjectSample s = OwnerSample(id, owner, t * kMs, 0.0f, 2, owners);
+            s.state.position = proto::Vec3{0.0f, 13.0f, 0.0f};
+            sync.Receive(s);
+            if (found && t >= 100 && t < 400) {
+                sync.NoteOwnFind(0x100, t * kMs);  // her brain here asked its find (Table::TakeOwnFinds)
+            }
+            for (const auto& p : All<proto::ObjectPresent>(Tick(sync, t * kMs, {seen()}))) {
+                flags = p.objects[0].flags;
+            }
+        }
+        return flags && (*flags & kTargeting) != 0;
+    };
+    CHECK(run(true, "Pre_Battle_Ceiling_Wait"));         // found here: the server gives her to us (row 303)
+    CHECK_FALSE(run(false, "Pre_Battle_Ceiling_Wait"));  // not found, not under her: the owner keeps her
+    CHECK_FALSE(run(true, "Walk"));                      // her fight runs: a copy's own other move claims nothing
+    // review-0144-bt: the owner's own AI found its Link (her turn / find): a copy's own ask back to its wait is no find.
+    CHECK_FALSE(run(true, "Pre_Battle_Ceiling_Find"));
+    CHECK_FALSE(run(true, "Pre_Battle_Ceiling_Turn"));
+    CHECK(CoopObjects::WaitsUnfoundOnCeiling(kGohma, "Pre_Battle_Ceiling_Wait"));
+    CHECK_FALSE(CoopObjects::WaitsUnfoundOnCeiling(kGohma, "Pre_Battle_Ceiling_Find_LOD"));
+    CHECK_FALSE(run(true, "Pre_Battle_Ceiling_Wait", 1));  // ours already: our own AI runs her find
+    CHECK_FALSE(run(true, "Pre_Battle_Ceiling_Wait", 2, "Enemy_Gohma_Larva"));  // no boss
 }
 
 TEST_CASE("objects: a copy whose wake the Mover put back once is flagged targeting (issue 157)") {
@@ -12492,4 +12569,58 @@ TEST_CASE("objects: OwnerLives answers by component, a torn-free whole table, no
     lives->Publish(many, 5000);
     CHECK(lives->Of(OwnerLives::kSlots, 5000) == static_cast<std::int32_t>(OwnerLives::kSlots));
     CHECK_FALSE(lives->Of(OwnerLives::kSlots + 1, 5000));  // (a full table keeps the first kSlots)
+}
+
+TEST_CASE("objects: design-boss-owner-model-0144 P1c: a boss handed to us is put at its old owner's last place, once") {
+    const std::string kBoss = "Enemy_DungeonBoss_Dodongo";
+    const auto handed = [](const proto::ObjectId& id, float x) {
+        proto::HandoverState h;
+        h.player_number = 2;
+        h.id = id;
+        h.epoch = 1;
+        h.state.position = proto::Vec3{x, 0.0f, 0.0f};
+        h.state.rotation = proto::Quat{0, 0, 0, 1};
+        return h;
+    };
+    for (const bool on : {true, false}) {
+        CAPTURE(on);
+        Sync sync;
+        sync.SetTakeoverPlace(on);
+        Tick(sync, 0, {Enemy(0x200, 0x11, 21, 0.0f, kBoss)});
+        const proto::ObjectId id = *sync.IdOf(0x200);
+        Own(sync, id, 2);
+        Tick(sync, 100 * kMs, {Enemy(0x200, 0x11, 21, 0.3f, kBoss)});  // (drawn a copy delay behind)
+        sync.Receive(handed(id, 1.5f));
+        Own(sync, id, 1, 1);
+        Tick(sync, 110 * kMs, {Enemy(0x200, 0x11, 21, 0.3f, kBoss)});
+        std::vector<CoopObjects::PoseWrite> poses;
+        sync.TakeTakeoverPlaces(110 * kMs, poses);
+        if (!on) {
+            CHECK(poses.empty());
+            continue;
+        }
+        REQUIRE(poses.size() == 1);
+        CHECK(poses[0].address == 0x200);
+        CHECK(poses[0].position[0] == doctest::Approx(1.5f));
+        CHECK(poses[0].rotation);
+        poses.clear();
+        sync.TakeTakeoverPlaces(120 * kMs, poses);
+        CHECK(poses.empty());  // once
+    }
+    // Far from its copy (another floor, a warp): left where it stands. Not a boss: never put.
+    Sync far;
+    Tick(far, 0, {Enemy(0x200, 0x11, 21, 0.0f, kBoss), Enemy(0x300, 0x12, 4, 0.0f)});
+    const proto::ObjectId boss = *far.IdOf(0x200);
+    const proto::ObjectId baba = *far.IdOf(0x300);
+    Own(far, boss, 2);
+    Own(far, baba, 2);
+    Tick(far, 100 * kMs, {Enemy(0x200, 0x11, 21, 0.0f, kBoss), Enemy(0x300, 0x12, 4, 0.0f)});
+    far.Receive(handed(boss, 40.0f));
+    far.Receive(handed(baba, 1.0f));
+    Own(far, boss, 1, 1);
+    Own(far, baba, 1, 1);
+    Tick(far, 110 * kMs, {Enemy(0x200, 0x11, 21, 0.0f, kBoss), Enemy(0x300, 0x12, 4, 0.0f)});
+    std::vector<CoopObjects::PoseWrite> poses;
+    far.TakeTakeoverPlaces(110 * kMs, poses);
+    CHECK(poses.empty());
 }

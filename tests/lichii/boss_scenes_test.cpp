@@ -526,15 +526,21 @@ TEST_CASE("boss scenes: another's death is asked as the boss's own death setting
         b.Receive(death);
         CHECK(b.Tick(At(kInRoom, 2), {}, 1'000'000).play == std::optional<std::string>("Dm_Deku_BossOut"));
     }
-    SUBCASE("the boss rush and Ganondorf: the death flow, as before") {
+    SUBCASE("the boss rush: the death flow, as before, and Ganondorf in his castle: his own death setting") {
         Director b;
         const Vec starter{0.0f, 0.0f, 0.0f};
         b.Receive(Scene(1, kGohma, proto::BossSceneKind::outro_start, starter, "GohmaStage"));
         CHECK(b.Tick(with_boss(At(Vec{10.0f, 0.0f, 0.0f}, 2, false, "GohmaStage")), {}, 1'000'000).play ==
               std::optional<std::string>("Dm_Deku_BossOut"));
+        // fix-ganondorf-end-black-0144: the flow alone ended black with no collapse in every game but the owner's.
         Director g;
         g.Receive(Scene(1, kGanondorf, proto::BossSceneKind::outro_start, starter, "InsideGanonCastle"));
         CHECK(g.Tick(with_boss(At(Vec{10.0f, 0.0f, 0.0f}, 2, false, "InsideGanonCastle")), {}, 1'000'000).play ==
+              std::optional<std::string>("InsideGanonCastle_Dungeon_BossDie_1"));
+        // Ganondorf in a boss rush stage (not his death scene): the death flow, as before.
+        Director r;
+        r.Receive(Scene(1, kGanondorf, proto::BossSceneKind::outro_start, starter, "GanondorfStage"));
+        CHECK(r.Tick(with_boss(At(Vec{10.0f, 0.0f, 0.0f}, 2, false, "GanondorfStage")), {}, 1'000'000).play ==
               std::optional<std::string>("Dm_InsideGanonCastle_BossOut"));
     }
 }
@@ -1128,5 +1134,114 @@ TEST_CASE("fix-ganon-p2-black-0144: a mid-fight stage change is never skipped (G
         b.Tick(At(kInRoom, 1, true), Took("Dm_Deku_BossIn"), 1'200'000);
         b.Receive(Scene(2, kGohma, proto::BossSceneKind::intro_end, kInRoom));
         CHECK(b.Tick(At(kInRoom, 1, true), {}, 20'000'000).skip);
+    }
+}
+
+TEST_CASE("fix-ganondorf-end-black-0144: every game asks Ganondorf's and Ganon's own death setting, never the flow alone") {
+    // Owner 12-16: after Ganondorf's defeat the cutscene played and every game but the final hitter's went black.
+    // The followers got Dm_InsideGanonCastle_BossOut alone (a timeline, no stage change: guest log 12-15 142472 'playing
+    // it here too'); the collapse comes from the boss's own death setting InsideGanonCastle_Dungeon_BossDie_1, which
+    // their copy's late ask could not start (refused once the flow played: 142619 'its death cutscene played here
+    // already'), or held by the copy ask gate (design-boss-event-flag-0142) until it was too late.
+    const Vec owner_at{0.0f, 0.0f, 0.0f};
+    const Vec near{12.0f, 0.0f, 0.0f};
+    const auto said = [](const Actions& out, const char* text) {
+        return std::any_of(out.log.begin(), out.log.end(),
+                           [&](const std::string& l) { return l.find(text) != std::string::npos; });
+    };
+    const auto copy = [](Local l, std::optional<bool> lives) {
+        l.boss_ours = false;
+        l.boss_alive = lives;
+        return l;
+    };
+    const std::string die1 = "InsideGanonCastle_Dungeon_BossDie_1";
+    const std::string castle = "InsideGanonCastle";
+    SUBCASE("2 to 5 players: each follower waits for its copy to die, then asks the setting") {
+        for (std::uint8_t players = 2; players <= 5; ++players) {
+            for (std::uint8_t self = 2; self <= players; ++self) {
+                Director d;
+                d.Receive(Scene(1, kGanondorf, proto::BossSceneKind::outro_start, owner_at, castle));
+                Actions out = d.Tick(copy(At(near, self, false, castle), true), {}, 1'000'000);
+                CHECK_FALSE(out.play);
+                CHECK(said(out, "waiting for it to die here"));
+                out = d.Tick(copy(At(near, self, false, castle), false), {}, 1'300'000);
+                CHECK(out.play == std::optional<std::string>(die1));
+                out = d.Tick(copy(At(near, self, true, castle), false), Took(die1.c_str()), 1'400'000);
+                CHECK_FALSE(out.play);
+                CHECK(d.phase(kGanondorf) == Phase::outro);
+                CHECK(out.refuse_deaths == 0);
+            }
+        }
+    }
+    SUBCASE("the copy's own ask held by the gate meanwhile: no flow alone, the setting once it reads dead") {
+        Director d;
+        d.Receive(Scene(1, kGanondorf, proto::BossSceneKind::outro_start, owner_at, castle));
+        d.Tick(copy(At(near, 2, false, castle), true), {}, 1'000'000);
+        // (the same tick our copy reads dead: the setting, asked by us, so the gate lets it through)
+        Actions out = d.Tick(copy(At(near, 2, false, castle), false), {Request{die1, false}}, 1'100'000);
+        CHECK(out.play == std::optional<std::string>(die1));
+        CHECK(out.refuse_deaths == 0);  // nothing played here yet: never refused
+        out = d.Tick(copy(At(near, 2, true, castle), false), Took(die1.c_str()), 1'200'000);
+        CHECK_FALSE(out.play);
+        CHECK(d.phase(kGanondorf) == Phase::outro);
+    }
+    SUBCASE("our ask refused: asked again (10 s at most), never the flow alone") {
+        Director d;
+        d.Receive(Scene(1, kGanondorf, proto::BossSceneKind::outro_start, owner_at, castle));
+        CHECK(d.Tick(copy(At(near, 2, false, castle), false), {}, 1'000'000).play == std::optional<std::string>(die1));
+        std::uint64_t t = 1'100'000;
+        for (; t < 1'000'000 + Director::kStageAskForUs; t += 100'000) {
+            Actions out = d.Tick(copy(At(near, 2, false, castle), false), {Request{die1, false}}, t);
+            CHECK(out.play == std::optional<std::string>(die1));
+        }
+        Actions out = d.Tick(copy(At(near, 2, false, castle), false), {Request{die1, false}}, t + 200'000);
+        CHECK_FALSE(out.play);
+        CHECK(said(out, "nothing more asked"));
+        // Taken in time (another try): played, one death here.
+        Director e;
+        e.Receive(Scene(1, kGanondorf, proto::BossSceneKind::outro_start, owner_at, castle));
+        e.Tick(copy(At(near, 3, false, castle), false), {}, 1'000'000);
+        e.Tick(copy(At(near, 3, false, castle), false), {Request{die1, false}}, 1'100'000);
+        out = e.Tick(copy(At(near, 3, true, castle), false), Took(die1.c_str()), 1'200'000);
+        CHECK_FALSE(out.play);
+        CHECK(e.phase(kGanondorf) == Phase::outro);
+    }
+    SUBCASE("the copy still alive: a longer wait, then the setting anyway (never the flow alone)") {
+        Director d;
+        d.Receive(Scene(1, kGanondorf, proto::BossSceneKind::outro_start, owner_at, castle));
+        d.Tick(copy(At(near, 2, false, castle), true), {}, 1'000'000);
+        CHECK_FALSE(d.Tick(copy(At(near, 2, false, castle), true), {}, 1'000'000 + Director::kCopyWaitUs).play);
+        CHECK_FALSE(d.Tick(copy(At(near, 2, false, castle), true), {}, 1'000'000 + Director::kStageDeathWaitUs - 1).play);
+        Actions out = d.Tick(copy(At(near, 2, false, castle), true), {}, 1'000'000 + Director::kStageDeathWaitUs);
+        CHECK(out.play == std::optional<std::string>(die1));
+        CHECK(said(out, "asking its own death anyway"));
+    }
+    SUBCASE("the owner (host or guest, the final hitter) runs its own death, a hand-over in flight asks the setting") {
+        Director o;
+        Local owner = At(near, 1, true, castle);
+        owner.boss_ours = true;
+        Actions out = o.Tick(owner, Took(die1.c_str()), 1'000'000);
+        CHECK(o.phase(kGanondorf) == Phase::outro);
+        CHECK_FALSE(out.send.empty());  // its outro_start goes to the others
+        Director h;
+        h.Receive(Scene(3, kGanondorf, proto::BossSceneKind::outro_start, owner_at, castle));
+        Local mine = At(near, 1, false, castle);
+        mine.boss_ours = true;
+        mine.boss_alive = true;
+        CHECK(h.Tick(mine, {}, 1'000'000).play == std::optional<std::string>(die1));
+    }
+    SUBCASE("Ganon's end in his field: BossDie_2, the Master Sword moment stays its own row") {
+        Director g;
+        g.Receive(Scene(1, 9, proto::BossSceneKind::outro_start, owner_at, "FinalBattleField"));
+        CHECK(g.Tick(copy(At(near, 2, false, "FinalBattleField"), false), {}, 1'000'000).play ==
+              std::optional<std::string>("InsideGanonCastle_Dungeon_BossDie_2"));
+        const auto sword = CoopBossScenes::OfEvent("InsideGanonCastle_Dungeon_Boss_GetMasterSword");
+        REQUIRE(sword);
+        CHECK(sword->first != 9);
+    }
+    SUBCASE("far from the death (another room): a chat line, nothing played") {
+        Director d;
+        d.Receive(Scene(1, kGanondorf, proto::BossSceneKind::outro_start, owner_at, castle));
+        CHECK_FALSE(d.Tick(copy(At(near, 2, false, "Kakariko"), false), {}, 1'000'000).play);
     }
 }
