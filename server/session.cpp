@@ -5195,6 +5195,7 @@ void Session::run_auto_kicks(std::uint64_t now_us) {
 }
 
 void Session::run_votes(std::uint64_t now_us) {
+  std::erase_if(vote_starts_, [&](const auto& s) { return now_us - s.second >= kVoteStartEveryUs; });
   for (auto it = votes_.begin(); it != votes_.end();) {
     const auto target = connections_.find(it->first);
     if (target == connections_.end() || target->second.state != State::joined ||
@@ -5249,25 +5250,38 @@ void Session::on_vote_kick(ConnectionId id, Connection& c, const std::string& te
     return;
   }
   const Connection& t = connections_.at(game);
-  // Who may vote: every other game in (a game's split-screen seats are one vote), never the target's.
+  // Who may vote: every other game in (a game's split-screen seats are one vote), never the target's. Games from one
+  // source (relay tag, else address; review-0144-bz) are one vote: a griefer's second game on the same PC is no
+  // second vote, and cannot vote an honest player out of a small game alone.
+  const auto voice_of = [&](ConnectionId g) {
+    const Connection& oc = connections_.at(g);
+    if (!oc.source.empty()) return oc.source;
+    if (oc.address && (ipv4_of(*oc.address) >> 24) != 127) return "a:" + std::to_string(*oc.address);
+    return "g:" + std::to_string(g);
+  };
   std::set<ConnectionId> games;
+  std::set<std::string> voices;
   for (const auto& [other, oc] : connections_) {
-    if (oc.state == State::joined && !oc.parent && other != game) games.insert(other);
+    if (oc.state == State::joined && !oc.parent && other != game) {
+      games.insert(other);
+      voices.insert(voice_of(other));
+    }
   }
-  if (games.size() < 2) {
+  if (voices.size() < 2) {
     refuse_vote("/votekick: a vote needs at least 2 other players in the game");
     return;
   }
-  const std::size_t needed = std::max<std::size_t>(2, games.size() / 2 + 1);
+  const std::size_t needed = std::max<std::size_t>(2, voices.size() / 2 + 1);
   auto vote = votes_.find(game);
   if (vote == votes_.end()) {
-    Connection& v = connections_.at(voter);
-    if (v.vote_started_us != 0 && now_us - v.vote_started_us < kVoteStartEveryUs) {
+    // One start per 2 min per source: coming back under a new connection does not start another.
+    const std::string starter = voice_of(voter);
+    if (const auto s = vote_starts_.find(starter); s != vote_starts_.end() && now_us - s->second < kVoteStartEveryUs) {
       refuse_vote("/votekick: you started a vote a short while ago: wait " +
-                  std::to_string((kVoteStartEveryUs - (now_us - v.vote_started_us)) / 1'000'000 + 1) + " s");
+                  std::to_string((kVoteStartEveryUs - (now_us - s->second)) / 1'000'000 + 1) + " s");
       return;
     }
-    v.vote_started_us = now_us;
+    vote_starts_[starter] = now_us;
     ++stats_.votes_started;
     vote = votes_.emplace(game, KickVote{t.number, {}, now_us + kVoteWindowUs}).first;
   } else if (vote->second.voters.contains(voter)) {
@@ -5275,8 +5289,11 @@ void Session::on_vote_kick(ConnectionId id, Connection& c, const std::string& te
     return;
   }
   vote->second.voters.insert(voter);
-  std::size_t votes = 0;
-  for (const ConnectionId g : vote->second.voters) votes += games.contains(g) ? 1 : 0;
+  std::set<std::string> said_yes;
+  for (const ConnectionId g : vote->second.voters) {
+    if (games.contains(g)) said_yes.insert(voice_of(g));
+  }
+  const std::size_t votes = said_yes.size();
   const std::string count = std::to_string(votes) + " of " + std::to_string(needed);
   const std::string name = t.nickname;
   const std::uint8_t number = t.number;

@@ -981,7 +981,6 @@ class Session {
     std::uint32_t refusals = 0;
     std::uint64_t refusals_since = 0;
     std::string auto_kick_why;
-    std::uint64_t vote_started_us = 0;  // when this game last started a /votekick (kVoteStartEveryUs)
     // While awaiting_proof or held: the HELLO to admit; the nonce it was sent.
     std::optional<protocol::Hello> pending_hello;
     // While held: its knock (JOIN_KNOCK) and since when it waits.
@@ -1741,6 +1740,7 @@ class Session {
     std::uint64_t until = 0;
   };
   std::map<ConnectionId, KickVote> votes_;
+  std::map<std::string, std::uint64_t> vote_starts_;  // a voter's source (relay tag, address) -> its last start
   static constexpr std::uint64_t kVoteWindowUs = 60'000'000;
   static constexpr std::uint64_t kVoteStartEveryUs = 120'000'000;
   static constexpr std::size_t kMaxKickHolds = 1024;

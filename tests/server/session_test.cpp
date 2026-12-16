@@ -13403,6 +13403,23 @@ TEST_CASE("votekick: a majority of the other games kicks the player, held out, t
   CHECK(join_relayed(h, 5, "Grief", 5, 40202) == Refused{RefuseReason::kicked});
 }
 
+TEST_CASE("votekick: games from one source are one vote, so a griefer and its second game cannot vote a player out") {
+  Harness h(public_config());
+  fake_relay(h);
+  REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+  REQUIRE_FALSE(join_relayed(h, 2, "Darunia", 2, 40101));
+  REQUIRE_FALSE(join_relayed(h, 3, "Grief", 3, 40201));
+  REQUIRE_FALSE(join_relayed(h, 4, "Grief2", 4, 40205));  // the same PC (same relay source), another key
+  h.clear();
+  h.receive(3, Chat{0, "/votekick 2"}, kChannelSession);
+  CHECK(said(h, 1, "Grief started a vote to kick Darunia: 1 of 2 votes"));
+  h.receive(4, Chat{0, "/votekick 2"}, kChannelSession);
+  CHECK(h.session.player_count() == 4);  // still 1 of 2: its second game is no second vote
+  CHECK(h.session.stats().votes_passed == 0);
+  h.receive(1, Chat{0, "/votekick 2"}, kChannelSession);
+  CHECK(h.session.player_count() == 3);  // another source agrees: out
+}
+
 TEST_CASE("votekick: the host's game, your own game, too few players, a private game and a second start are refused") {
   {
     Harness h(public_config());
