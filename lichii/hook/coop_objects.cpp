@@ -1324,6 +1324,9 @@ public:
                     status_looks_.EndAll(guest, alive);  // design-enemy-status-looks P1
                 }
                 // design-enemy-status-looks P1: the owners' conditions on our copies (the game's own start / heal).
+                if (!status_wants_.empty() && !std::exchange(status_guess_said_, true)) {
+                    for (const char* guess : CoopStatus::kGuessLines) LOG_INFO(Core, "coop: {}", guess);
+                }
                 for (const auto& line : status_looks_.Show(guest, status_wants_, alive, SteadyMs())) {
                     LOG_INFO(Core, "coop: objects: {}", line);
                 }
@@ -2119,6 +2122,7 @@ private:
     std::vector<CoopColors::StunLooks::Want> stun_wants_;  // row 344: the latest (WantStuns)
     CoopColors::StunLooks stun_looks_;                     // row 344: the looks we wrote (calc thread)
     std::vector<CoopStatus::StatusLooks::Want> status_wants_;  // design-enemy-status-looks P1: the latest
+    bool status_guess_said_ = false;  // design-enemy-status-looks: kGuessLines logged (calc thread)
     CoopStatus::StatusLooks status_looks_;                 // design-enemy-status-looks P1: what we started (calc thread)
     std::vector<std::pair<u64, CoopStatus::Kind>> status_worn_;  // design-enemy-status-looks P1: its Worn (mutex_)
     bool stun_end_ = false;                                // row 344: EndStuns asked
