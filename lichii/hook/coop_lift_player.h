@@ -569,6 +569,23 @@ inline constexpr std::uint32_t kTakeLogFrames = 15;
 inline bool CarrierReady(bool native, bool parked, std::uint32_t live_frames) {
     return !native || (!parked && live_frames >= kCarrierReadyFrames);
 }
+// fix-carry-npc-horizontal-0144-3 (dauro: "the player is in the player's right hand and just floating there
+// horizontally"): the game's Lifter pins the held body at Ruto's offset from the CARRIER's hand bone (Weapon_R),
+// with that hand's orientation; overhead and upright only while the carrier's arms are in Pose_Ruto. A Character
+// Select carrier's real Player (or a character puppet) takes no bones (Director::HolderTakesPose / PoseFrame: none
+// of its player's poses come, design-fix-501 2.4, and its skeleton is the character's), so its arms come ONLY from
+// the game's own AS: 'CommonUpper' with its player's carry variables (CarrierPoseCall). Those were asked only once
+// the Lifter held (third_last_held), so the bind and lift ran on a carrier with its arms down: the body on the right
+// hand, lying. Row 501 F1 (object_hold::ArmsReady) is now the player carry's too for such a carrier: ARMING (the
+// carry variables written, 'CommonUpper' asked) before the bind, which waits (no try spent) until the arms show and
+// the variables read back, or object_hold::kArmsFirstFrames passed. Every screen calls this one path: the held
+// player's (our Link, kSelf) and a third game's (a donor). A Link carrier is unchanged (its player's poses come).
+inline bool CarrierArmsFirst(bool character) { return character; }
+// Whether this frame's bind waits for the arms: wanted, not held yet, the carrier ready (else 'busy' waits anyway),
+// arms first for it, and not yet ready ('arms_ready': object_hold::ArmsReady's answer), and no link cell bound.
+inline bool ArmsWait(bool want, bool held, bool busy, bool arms_first, bool arms_ready, bool bound) {
+    return want && !held && !busy && arms_first && !arms_ready && !bound;
+}
 }  // namespace third_hold
 
 // throw-c (owner on rc0130-cand 988aa6111: "throw still does not work ... an invisible wall blocking the player from
@@ -2721,5 +2738,78 @@ inline bool FreshSwapNow(bool copy_live, bool spare_live_parked, std::uint32_t p
 inline bool OurLinkInLift(const Victim& v, const Victim::Step& s) {
     return v.By() != 0 || v.Carried() || s.input_off || s.flying;
 }
+
+
+// fix-carry-npc-horizontal-0144 (dauro 12-16: "when someone pickups a npc character, the person getting held looks
+// completely horizontal"). Not reproduced from code: a Link copy and a Character Select character's copy take the same
+// lift (Ruto's LiftableParam: LiftPosOffset/PutPosOffset, LiftRotationFrame 5, no bone or rotation of the held body's
+// own), and while carried neither takes bones (CoopPose::AsShown: its AS plays its player's sampled command, 'Wait'
+// held). What differs for a character copy is its model (Snail's NPC rig, IsRetarget sets) and that the director writes
+// its player's AS variables on it (row 307: InAir, InWater, LiftableType ...), which a Link copy never takes. The probe
+// says which one tips the body: the body's matrix (a tilt here, the game's or our write) or its pose (no tilt, the AS).
+namespace held_probe {
+inline constexpr float kPi = 3.14159265358979f;
+inline constexpr float kLeanDeg = 15.0f;  // the body's up axis this far off world up: leaning
+inline constexpr float kFlatDeg = 60.0f;  // ... this far: lying (the owner's "completely horizontal")
+inline std::optional<float> TiltOfUp(float x, float y, float z) {
+    const float len = std::sqrt(x * x + y * y + z * z);
+    if (!std::isfinite(len) || len < 1e-3f) return std::nullopt;
+    return std::acos(std::clamp(y / len, -1.0f, 1.0f)) * 180.0f / kPi;
+}
+// An actor's tilt from its rotation rows (+0x328, row-major 3x3 as the Mover writes it): its up axis is column 1.
+inline std::optional<float> TiltOfRows(const std::array<float, 9>& m) { return TiltOfUp(m[1], m[4], m[7]); }
+// The same from a rotation quaternion (x, y, z, w; PlayerReading::rotation): (0, 1, 0) turned by it.
+inline std::optional<float> TiltOfQuat(const std::array<float, 4>& q) {
+    const float x = q[0], y = q[1], z = q[2], w = q[3];
+    return TiltOfUp(2.0f * (x * y - w * z), 1.0f - 2.0f * (x * x + z * z), 2.0f * (y * z + w * x));
+}
+inline const char* TiltWord(std::optional<float> deg) {
+    if (!deg) return "tilt not read";
+    return *deg >= kFlatDeg ? "lying (its matrix is tipped)" : *deg >= kLeanDeg ? "leaning" : "upright";
+}
+// When a probe line is due: the hold starting, the tilt word or the AS command changing (at most one a kGapMs), and
+// once when it ends. Pure (tests).
+class Watch {
+public:
+    static constexpr std::uint64_t kGapMs = 250;
+    enum class Say : std::uint8_t { nothing, start, change, end };
+    Say Frame(bool held, std::optional<float> tilt, std::string_view slot0, std::uint64_t now_ms) {
+        if (!held) {
+            const bool was = held_;
+            held_ = false;
+            return was ? Say::end : Say::nothing;
+        }
+        const std::string key = std::string(TiltWord(tilt)) + "|" + std::string(slot0);
+        if (!held_) {
+            held_ = true;
+            key_ = key;
+            said_ms_ = now_ms;
+            return Say::start;
+        }
+        if (key == key_ || now_ms - std::min(now_ms, said_ms_) < kGapMs) return Say::nothing;
+        key_ = key;
+        said_ms_ = now_ms;
+        return Say::change;
+    }
+
+private:
+    bool held_ = false;
+    std::string key_;
+    std::uint64_t said_ms_ = 0;
+};
+// fix-carry-npc-horizontal-0144-2 (round 2, the owner bug loop's probable cause; the probe above stays to tell it):
+// whether a copy's AS takes its player's sampled AS variables (row 307 Writer) now. A Link copy never does (its pose
+// copy shows its player's blend). A Character Select character's copy does, EXCEPT while carried
+// (CoopPose::AsShown): then, as its bones already are not, nothing of ours drives its AS but its player's command, so
+// it shows the carried stand exactly as a Link copy does. Why (Player_Child.root.asb, the AS both copies run, walked
+// node by node): the carried player's own game samples its Link held off the ground, so InAir is expected to arrive 1
+// (and LinearVelXZ the carrier's walk) for the whole hold (the probe line prints it), and the commands a carried player plays read it: WeaponEquipOn /
+// Off (+Upper), GuardNayru / GuardBreak, DamageS, DamageLStand, Knockback, WallOff, GrabEd and more pick their AIR
+// variants on InAir; Move, Land, Rolling, SlippingDown pick swim/water ones on InWater; 'Wait' itself reads neither
+// InAir nor a lying clip (1618 nodes: InWater only picks a Wait_Service_LookAround variant, LiftableType 8 the
+// empty-handed stand). A Link copy keeps its ground values there. Once the carry ends its writes go on from its
+// player's samples (the Writer writes what differs), so nothing is left behind.
+inline bool CopyTakesAsVars(bool character_copy, bool carried) { return character_copy && !carried; }
+}  // namespace held_probe
 
 } // namespace CoopLiftPlayer
