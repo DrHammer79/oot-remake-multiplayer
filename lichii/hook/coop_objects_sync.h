@@ -2337,6 +2337,9 @@ private:
         // bound to it (then the director never makes it: Creates).
         std::optional<coop::protocol::ObjectSlot> slot;
         bool slot_bound = false;
+        // fix-spawn-grief-0144 (review-0144-bj): made from another game's announce of a placement we lacked (a late
+        // encounter, a Gold Skulltula): what its owner's announce cap counts.
+        bool announced = false;
     };
     // design-child-ids-0142 phase 1: what a fresh child with a slot read is (SlotCallOf).
     enum class SlotCall { none, bind, share, hold, refuse };
@@ -2487,6 +2490,8 @@ private:
     std::map<std::uint64_t, std::string> share_made_;      // ShareMade: actor to its name, until its first walk
     std::set<coop::protocol::ObjectId> rogue_ids_;         // IsRogue
     bool rogue_run_on_ = false;                            // SetRogueRun
+    // fix-spawn-grief-0144: when each maker's refused made spawn was last noted (one note a minute per maker).
+    std::map<std::uint8_t, std::uint64_t> spawn_guard_noted_;
     std::uint8_t rogue_arena_ = 0;
     std::vector<RogueDeath> rogue_deaths_;                 // TakeRogueDeaths
     std::set<coop::protocol::ObjectId> rogue_dead_;        // (each id's death once)
