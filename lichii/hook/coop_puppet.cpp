@@ -2479,6 +2479,7 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
         }
         if (made || (held && *held == slot.equip_name)) {
             slot.worn[i] = slot.equip_name;
+            if (made) slot.undressed_made[i] = false;   // (design-carry-slot P2: a new piece asked for; a returned-0 keeps it)
             slot.worn_ms[i] = now_ms;   // (no refusal reading in this frame: RefusedCopy, TwinCheck)
             slot.equip_tries[i] = 0;
             slot.equip_tried[i].clear();
@@ -3399,6 +3400,7 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     slot.equip_tried = {};
     slot.undressed_tries = {};
     slot.undressed_ms = {};
+    slot.undressed_made = {};
     slot.refused_since_ms = {};   // (a new actor: no reading of the old one's pieces carries over)
     slot.refused_for = {};
     slot.twin_since_ms = {};
@@ -3822,6 +3824,7 @@ std::optional<Call> Director::Equip(Slot& slot, const Target& target, Guest& gue
     }
     if (target.show == Show::hide && slot.number < kDonorBase) {
         slot.equip_tries = {};   // (a refused wear is asked anew once shown again: fix-puppet-gear-rewear-refused-0144)
+        slot.undressed_made = {};   // (design-carry-slot P2: seen made again once shown)
         return std::nullopt;  // parked: a piece made now would stay down there
     }
     // (row 11 looks: a donor is never shown; it wears its player's pieces under the floor, so the real Player
@@ -4136,19 +4139,27 @@ void Director::Undressed(Slot& slot, const Target& target, Guest& guest, std::ui
         return;   // (only a real Player and its look donor are compared)
     }
     const std::uint32_t handles = native_undressed_[player].load(std::memory_order_relaxed);
+    // design-carry-slot P2 (reports/design-carry-slot-r2-0144-2.md Q1): the look compare's bit is a level that is
+    // also set for a piece the Director itself just asked for and the game has not made yet (a fresh real Player,
+    // the donor wearing first, Biggoron slow to make). Only a piece seen MADE since its wear and now gone is taken
+    // off; requested-not-made is waiting (no line, no wear: each re-wear asked for the piece again and restarted it).
+    // With the selected-item step wrapped (patch 0066) the game has no known take-off left: one wear, one line.
+    const std::uint8_t tries = item_step_wrapped_.load(std::memory_order_relaxed) ? 1 : kRewearTries;
     std::uint64_t parts = 0;
     std::uint64_t eu = 0;
     for (std::size_t i = 0; i < kGearSlots.size() && i < target.gear.size(); ++i) {
         const int s = kGearSlots[i];
         if (s < 0) continue;
-        if (((handles >> s) & 1u) == 0) {
+        const bool differs = ((handles >> s) & 1u) != 0;
+        if (!differs) {
             slot.undressed_tries[i] = 0;   // it matches (again): a later take-off is tried anew
-            continue;
         }
         const std::optional<std::string> want = Wearable(target.gear[i]);
-        if (!want || want->empty() || LeftOff(*want) || slot.worn[i] != *want ||   // (not worn yet: Equip asks)
-            slot.undressed_tries[i] >= kRewearTries || now_ms < slot.undressed_ms[i]) {
-            continue;
+        if (!want || want->empty() || LeftOff(*want) || slot.worn[i] != *want) {
+            continue;   // (not worn yet: Equip asks)
+        }
+        if (!differs && slot.undressed_made[i]) {
+            continue;   // (made and matching: nothing to read)
         }
         if (eu == 0 && (!ReadValue(guest, slot.actor + addr::kActorParts, parts) || parts == 0 ||
                         !ReadValue(guest, parts + addr::kPartsEquipmentUser, eu) || eu == 0)) {
@@ -4161,13 +4172,20 @@ void Director::Undressed(Slot& slot, const Target& target, Guest& guest, std::ui
         if (!ReadValue(guest, link + addr::kEquipSlotId, id)) continue;
         if (id != 0xFFFFFFFFu && ReadValue(guest, link + addr::kEquipSlotHolder, holder) && holder != 0 &&
             ReadValue(guest, holder + addr::kHolderActor, piece) && piece != 0) {
+            slot.undressed_made[i] = true;
             continue;   // its slot holds a piece: the other side's difference, or another item (RefusedCopy)
+        }
+        if (!differs || !slot.undressed_made[i] ||   // (requested, not made yet: waiting)
+            slot.undressed_tries[i] >= tries || now_ms < slot.undressed_ms[i]) {
+            continue;
         }
         ++slot.undressed_tries[i];
         slot.undressed_ms[i] = now_ms + kRewearMs;
         Say("P" + std::to_string(slot.number) + " " + kGearNames[i] + " '" + slot.worn[i] +
-            "': its slot is empty (taken off by the game: a real Player follows our own gear changes): worn again");
+            (tries == 1 ? "': taken off by the game with the item step skipped (unexpected): worn again"
+                        : "': its slot is empty (taken off by the game: a real Player follows our own gear changes): worn again"));
         slot.worn[i].clear();   // Equip asks for it again
+        slot.undressed_made[i] = false;
     }
 }
 
@@ -10527,6 +10545,10 @@ std::vector<Director::LookView> NativeLooks() {
 
 void NativeDressed(std::uint8_t number, std::uint64_t actor) {
     if (g_configured && g_director) g_director->SetNativeDressed(number, actor);
+}
+
+void ItemStepWrapped(bool on) {
+    if (g_configured && g_director) g_director->SetItemStepWrapped(on);
 }
 
 void NativeUndressed(std::uint8_t number, std::uint32_t handles) {

@@ -3902,6 +3902,7 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                      WrapIn(HOS_COOP_WRAP_EQUIP_SKIP)
                          ? "wrapped (our copies of Link keep their players' gear)"
                          : "not wrapped in this hookshot.exe (patch 0058): a copy's gear is worn again once if replaced");
+            CoopPuppet::ItemStepWrapped(WrapIn(HOS_COOP_WRAP_ITEM_STEP));   // (design-carry-slot P2)
             LOG_INFO(Core, "coop: puppets: the game's selected-item step {}",
                      WrapIn(HOS_COOP_WRAP_ITEM_STEP)
                          ? "wrapped (my item switch leaves another player's held item in their hands)"
