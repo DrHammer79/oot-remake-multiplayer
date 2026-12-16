@@ -665,6 +665,12 @@ void SetBossNative() {
         t.SetTurns(turns);
         LOG_INFO(Core, "coop: bosses: turns {} (LICHII_COOP_BOSS_TURNS)", turns ? "on" : "off");
     }
+    // design-boss-owner-model-0144 P1c: the take-over stuck watch and the old owner's last place (fallback key).
+    const bool watch = CoopBossNative::TakeoverWatchSwitch(Env("LICHII_COOP_BOSS_TAKEOVER_WATCH"));
+    if (t.TakeoverWatchOn() != watch) {
+        t.SetTakeoverWatch(watch);
+        LOG_INFO(Core, "coop: bosses: take-over watch {} (LICHII_COOP_BOSS_TAKEOVER_WATCH)", watch ? "on" : "off");
+    }
     // enemy-sync phase 2: copies are held from their owner's first state (Table::held_from_first_, always on since
     // phase 7 removed the LICHII_COOP_COPY_BODY kill switch).
     // design-150-darklink-mirror-0141: each game's Dark Link mirrors its own Link (kill switch).
