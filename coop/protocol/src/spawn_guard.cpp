@@ -92,6 +92,25 @@ Limits LimitsFor(Kind kind, bool trial) {
   return {};
 }
 
+// coop_drops.cpp kDrops.
+constexpr std::array<std::string_view, 21> kDrops{{
+    "Obj_Rupee_Green", "Obj_Rupee_Blue", "Obj_Rupee_Red", "Obj_Rupee_Purple", "Obj_Rupee_Silver", "Obj_Rupee_Gold",
+    "Obj_Heart", "Obj_Heart_InWater", "Obj_Heart_Shootable", "Obj_MagicJar_Small", "Obj_MagicJar_Large",
+    "Obj_ArrowBundle_Small", "Obj_ArrowBundle_Medium", "Obj_ArrowBundle_Large", "Obj_Bomb", "Obj_Bombchu",
+    "Obj_DekuNut", "Obj_DekuSeed", "Obj_DekuStick", "Obj_Arrow_Fire", "Obj_Fairy",
+}};
+
+bool IsDropActor(std::string_view actor) { return In(kDrops, actor); }
+std::span<const std::string_view> DropActors() { return kDrops; }
+
+bool Rate::Take(std::uint64_t now_us, std::uint32_t burst, std::uint64_t refill_us) {
+  if (burst == 0) return false;
+  const std::uint64_t from = std::max(due_us_, now_us);
+  if (from - now_us > refill_us * (burst - 1)) return false;
+  due_us_ = from + refill_us;
+  return true;
+}
+
 std::string_view Text(Verdict v) {
   switch (v) {
     case Verdict::ok:
@@ -110,11 +129,8 @@ Verdict Budget::Take(Kind kind, bool trial, std::size_t live, std::uint64_t now_
   if (kind == Kind::refused) return Verdict::actor;
   const Limits l = LimitsFor(kind, trial);
   if (live >= l.live) return Verdict::many;
-  std::uint64_t& due = kind == Kind::shot ? shot_due_us_ : enemy_due_us_;
-  const std::uint64_t from = std::max(due, now_us);
-  if (from - now_us > l.refill_us * (l.burst - 1)) return Verdict::fast;
-  due = from + l.refill_us;
-  return Verdict::ok;
+  Rate& rate = kind == Kind::shot ? shots_ : enemies_;
+  return rate.Take(now_us, l.burst, l.refill_us) ? Verdict::ok : Verdict::fast;
 }
 
 }  // namespace coop::protocol::spawn_guard

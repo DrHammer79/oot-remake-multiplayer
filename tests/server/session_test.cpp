@@ -1967,6 +1967,12 @@ TEST_CASE("rejoin after a host load and a boss beaten since: BOSS_ALIVE has it b
   zelda_drops(h);
   h.receive(1, FlagReset{0, {flag(5, 0)}}, kChannelProgress);   // the host loads a save: Gohma (0) and 1 alive
   h.receive(1, BossAlive{0, 0x0003, 0x0003}, kChannelProgress);
+  {
+    PlayerSample there;  // fix-spawn-grief-0144: a boss death is kept only from a game in that scene
+    there.time.server_time_us = 1;
+    there.scene = "InsideTheDekuTree";
+    h.receive(1, there, kChannelPlayerSamples);
+  }
   h.receive(1, BossScene{0, "InsideTheDekuTree", 0, BossSceneKind::outro_start, {}}, kChannelSession);  // beaten again
   h.clear();
   auto msgs = rejoin_on(h, 9, "Zelda", kHomePc, token_of(h, 2));
@@ -9483,6 +9489,8 @@ TEST_CASE("boss beaten: a game's own death of a boss is told to a player who joi
   h.join(1, "Link");
   h.join(2, "Zelda");
   h.clear();
+  h.receive(2, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);  // fix-spawn-grief-0144: kept from that scene
+  h.clear();
   h.receive(2, BossScene{0, "InsideTheDekuTree", 0, BossSceneKind::outro_start, {1.0f, 2.0f, 3.0f}}, kChannelSession);
   CHECK(only_message_to<BossScene>(h, 1).has_value());  // relayed as before
   h.receive(2, BossScene{0, "InsideTheDekuTree", 0, BossSceneKind::outro_start, {1.0f, 2.0f, 3.0f}}, kChannelSession);
@@ -13201,12 +13209,14 @@ TEST_CASE("fix-spawn-grief-0144: a boss, an NPC or any other actor made by a pla
   CHECK(h.session.object_count() == 0);
   CHECK(h.session.stats().spawn_refused_actor == n);
   // One line a minute per player, naming the player and the actor.
-  CHECK(h.said("refused player 3 (Grief) Enemy_DungeonBoss_Ganon in Graveyard: actor not allowed") == 1);
+  CHECK(h.said("refused player 3 (Grief) in Graveyard: Enemy_DungeonBoss_Ganon: actor not allowed") == 1);
   CHECK(h.said("") == 1);
   h.now += 61'000'000;
   h.receive(3, ObjectSpawn{0, ObjectId{ObjectKind::made, 3, ++n}, "Npc_Malon", 0, state_at(1, 1)}, kChannelOwnership);
-  CHECK(h.said("Npc_Malon in Graveyard: actor not allowed") == 1);
-  CHECK(h.said("6 refused since the last line") == 1);
+  CHECK(h.said("in Graveyard: Npc_Malon: actor not allowed") == 1);
+  CHECK(h.said("6 refused since the last line, 7 since it joined") == 1);
+  CHECK(h.session.guard_refusals(3) == 7);
+  CHECK(h.session.guard_refusals(1) == 0);
 }
 
 TEST_CASE("fix-spawn-grief-0144: legit made spawns pass (a shot, a bomb, a rolled enemy, a minion, a slot child)") {
@@ -13242,7 +13252,7 @@ TEST_CASE("fix-spawn-grief-0144: a flood of made enemies is capped by rate and b
   }
   CHECK(h.session.object_count() == 16);
   CHECK(h.session.stats().spawn_refused_fast == 4);
-  CHECK(h.said("Enemy_IronKnuckle_White in Graveyard: too fast") == 1);
+  CHECK(h.said("in Graveyard: Enemy_IronKnuckle_White: too fast") == 1);
   // Spread out over time: at most 24 alive.
   for (int i = 0; i < 20; ++i) {
     h.now += 1'000'000;
@@ -13280,4 +13290,54 @@ TEST_CASE("fix-spawn-grief-0144: the host's Trial run raises the enemy caps, a g
   }
   CHECK(h.session.stats().spawn_refused_fast == 4);
   CHECK(h.session.object_count() == 48);
+}
+
+TEST_CASE("fix-spawn-grief-0144: DROP_SPAWN only of a shared pickup, in the sender's scene, at a game's rate") {
+  ObjectHarness h;
+  h.receive(1, sample_in("Graveyard"), kChannelPlayerSamples);
+  h.receive(2, sample_in("Graveyard"), kChannelPlayerSamples);
+  h.receive(3, sample_in("Graveyard"), kChannelPlayerSamples);
+  h.clear();
+  std::uint64_t n = 0;
+  const auto drop = [&](const char* scene, const char* actor) {
+    return DropSpawn{0, ObjectId{ObjectKind::made, 3, ++n}, scene, actor, {1.0f, 0.0f, 0.0f}, 5, 0};
+  };
+  h.receive(3, drop("Graveyard", "Enemy_Moblin"), kChannelOwnership);
+  h.receive(3, drop("Graveyard", "Obj_HeartContainer"), kChannelOwnership);
+  h.receive(3, drop("Kakariko", "Obj_Rupee_Gold"), kChannelOwnership);
+  CHECK(messages_to<DropSpawn>(h, 1).empty());
+  CHECK(h.session.stats().drop_refused == 3);
+  for (int i = 0; i < 40; ++i) h.receive(3, drop("Graveyard", "Obj_Rupee_Gold"), kChannelOwnership);
+  CHECK(messages_to<DropSpawn>(h, 1).size() == 32);
+  CHECK(h.session.stats().drop_refused == 11);
+  h.now += 1'000'000;
+  h.receive(3, drop("Graveyard", "Obj_Heart"), kChannelOwnership);
+  CHECK(messages_to<DropSpawn>(h, 1).size() == 33);
+  CHECK(h.session.guard_refusals(3) == 11);
+}
+
+TEST_CASE("fix-spawn-grief-0144: a flood of DUNGEON_EVENT / SWITCH_STATE / STORY_END is capped per player") {
+  ObjectHarness h;
+  h.receive(1, sample_in("Graveyard"), kChannelPlayerSamples);
+  h.receive(3, sample_in("Graveyard"), kChannelPlayerSamples);
+  h.clear();
+  for (int i = 0; i < 50; ++i) h.receive(3, StoryEnd{0, 7, 0}, kChannelSession);
+  CHECK(messages_to<StoryEnd>(h, 1).size() == 40);
+  CHECK(h.session.stats().room_event_flood == 10);
+  h.now += 1'000'000;
+  h.receive(3, StoryEnd{0, 7, 0}, kChannelSession);
+  CHECK(messages_to<StoryEnd>(h, 1).size() == 41);
+}
+
+TEST_CASE("fix-spawn-grief-0144: a boss death from a game not in that scene is relayed but never kept for joiners") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Grief");
+  h.receive(2, sample_in("HyruleField"), kChannelPlayerSamples);
+  h.clear();
+  h.receive(2, BossScene{0, "InsideTheDekuTree", 0, BossSceneKind::outro_start, {}}, kChannelSession);
+  CHECK(h.session.stats().boss_death_unkept == 1);
+  h.clear();
+  h.join(3, "Saria");
+  CHECK(messages_to<BossScene>(h, 3).empty());
 }

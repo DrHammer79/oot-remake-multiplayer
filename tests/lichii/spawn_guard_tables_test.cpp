@@ -6,6 +6,7 @@
 #include <string>
 
 #include "coop_child_probe.h"
+#include "coop_drops.h"
 #include "coop_enemy_shots.h"
 #include "coop_spawn.h"
 #include "coop/protocol/spawn_guard.hpp"
@@ -37,4 +38,12 @@ TEST_CASE("fix-spawn-grief-0144: the guard's shot lists are the module's shots")
                            "Weapon_SinkingLure", "FaroreWindWarpPoint"}) {
     CHECK(CoopSpawn::IsShared(name));
   }
+}
+
+TEST_CASE("fix-spawn-grief-0144: the guard's drops are the module's (CoopDrops::IsDrop)") {
+  for (const std::string_view name : guard::DropActors()) {
+    INFO(std::string(name));
+    CHECK(CoopDrops::IsDrop(name));
+  }
+  CHECK_FALSE(guard::IsDropActor("Obj_HeartContainer"));
 }

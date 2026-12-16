@@ -41,6 +41,25 @@ Limits LimitsFor(Kind kind, bool trial);
 enum class Verdict : std::uint8_t { ok = 0, actor = 1, many = 2, fast = 3 };
 std::string_view Text(Verdict v);  // "ok", "actor not allowed", "too many alive", "too fast"
 
+// DROP_SPAWN (fix-spawn-grief-0144 item 3): the pickups a game shares (coop_drops.cpp kDrops); anything else refused.
+bool IsDropActor(std::string_view actor);
+std::span<const std::string_view> DropActors();
+
+// A plain rate: a burst, then one each refill_us (the theoretical arrival time of the next one). Not thread safe.
+class Rate {
+ public:
+  bool Take(std::uint64_t now_us, std::uint32_t burst, std::uint64_t refill_us);
+
+ private:
+  std::uint64_t due_us_ = 0;
+};
+// DROP_SPAWN per player: a pot row, a boss's drop shower (32 at once), then 10 a second.
+inline constexpr std::uint32_t kDropBurst = 32;
+inline constexpr std::uint64_t kDropRefillUs = 100'000;
+// DUNGEON_EVENT, SWITCH_STATE, STORY_END per player: 40 at once, then 20 a second (a room's switches as it loads).
+inline constexpr std::uint32_t kRoomEventBurst = 40;
+inline constexpr std::uint64_t kRoomEventRefillUs = 50'000;
+
 // One maker's spawn budget. Not thread safe.
 class Budget {
  public:
@@ -48,8 +67,8 @@ class Budget {
   Verdict Take(Kind kind, bool trial, std::size_t live, std::uint64_t now_us);
 
  private:
-  std::uint64_t shot_due_us_ = 0;
-  std::uint64_t enemy_due_us_ = 0;
+  Rate shots_;
+  Rate enemies_;
 };
 
 }  // namespace coop::protocol::spawn_guard

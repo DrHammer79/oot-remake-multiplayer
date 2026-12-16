@@ -94,7 +94,8 @@ std::string version_note(std::uint16_t theirs, const std::string& host_release =
 std::uint64_t Stats::dropped() const {
   std::uint64_t total = before_welcome + repeated_hello + after_refused + rate_limited +
                         join_dropped + flag_refused + object_refused + damage_dropped +
-                        group_refused + spawn_refused_actor + spawn_refused_many + spawn_refused_fast;
+                        group_refused + spawn_refused_actor + spawn_refused_many + spawn_refused_fast + drop_refused +
+                        room_event_flood;
   for (std::uint64_t n : by_error) total += n;
   return total;
 }
@@ -1140,6 +1141,21 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     ++stats_.relayed;
     return;
   }
+  if (std::holds_alternative<DungeonEvent>(message) || std::holds_alternative<SwitchState>(message) ||
+      std::holds_alternative<StoryEnd>(message)) {
+    // fix-spawn-grief-0144 item 3: a player's room events at a game's rate, not a flood forced on its scene.
+    if (!c.room_event_rate.Take(now_us, protocol::spawn_guard::kRoomEventBurst,
+                                protocol::spawn_guard::kRoomEventRefillUs)) {
+      ++stats_.room_event_flood;
+      guard_refused(c,
+                    std::string(std::holds_alternative<DungeonEvent>(message)  ? "DUNGEON_EVENT"
+                                : std::holds_alternative<SwitchState>(message) ? "SWITCH_STATE"
+                                                                               : "STORY_END") +
+                        ": too fast",
+                    now_us);
+      return;
+    }
+  }
   if (std::holds_alternative<DungeonEvent>(message) || std::holds_alternative<SwitchState>(message)) {
     // deku-dungeon-2, room-objects: relayed to the others in the sender's scene, never kept.
     set_sender(message, c.number);
@@ -1228,6 +1244,20 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
   // design-drop-owner-roll-0142 P1: a source's sourced drops come from one game, the first that sent one for it in
   // the scene (its roller). Another game's for the same source (two kills inside one round trip) are withheld; that
   // game deletes its own when the roller's arrives.
+  if (const auto* drop = std::get_if<DropSpawn>(&message)) {
+    // fix-spawn-grief-0144 item 3: a pickup the games share, in the sender's own scene, at a game's rate.
+    const char* why = !protocol::spawn_guard::IsDropActor(drop->actor) ? "no shared pickup"
+                      : drop->scene != c.scene                         ? "another scene"
+                      : !c.drop_rate.Take(now_us, protocol::spawn_guard::kDropBurst,
+                                          protocol::spawn_guard::kDropRefillUs)
+                          ? "too fast"
+                          : nullptr;
+    if (why != nullptr) {
+      ++stats_.drop_refused;
+      guard_refused(c, "drop " + drop->actor.substr(0, 64) + ": " + why, now_us);
+      return;
+    }
+  }
   if (const auto* drop = std::get_if<DropSpawn>(&message);
       drop != nullptr && (drop->flags & drop_spawn::sourced) != 0) {
     auto& sources = drop_sources_[drop->scene];
@@ -1268,7 +1298,13 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
       death != nullptr && death->kind == BossSceneKind::outro_start) {
     BossScene kept = *death;  // the sender's number is set above
     kept.kind = BossSceneKind::outro_end;
-    if (boss_beaten_.size() < 64 && boss_beaten_.emplace(std::pair{death->boss, death->scene}, kept).second) {
+    if (death->scene != c.scene) {
+      // fix-spawn-grief-0144 item 3: only a game in that boss's scene took its death; a claim from anywhere else is
+      // relayed as it came (each game judges it by its own scene) but never kept as progress for joiners.
+      ++stats_.boss_death_unkept;
+      guard_refused(c, "boss " + std::to_string(death->boss) + " death in " + death->scene + ": not in that scene",
+                    now_us);
+    } else if (boss_beaten_.size() < 64 && boss_beaten_.emplace(std::pair{death->boss, death->scene}, kept).second) {
       log("boss " + std::to_string(death->boss) + " died in " + death->scene + " (player " + std::to_string(c.number) +
           "'s game took its death): kept for players who join");
     }
@@ -6086,12 +6122,11 @@ bool Session::trial_run_on() const {
     const auto* run = mod_data_value(c.mod_data, "coop", "trial_run");
     return run != nullptr && !run->empty();
   };
-  if (host_) {
-    const auto host = connections_.find(*host_);
-    return host != connections_.end() && on(host->second);
-  }
-  // No host (a dedicated server before anyone hosts): any player's run.
-  return std::any_of(connections_.begin(), connections_.end(), [&](const auto& e) { return on(e.second); });
+  // The official (dedicated) game has no host: its first joiner holds host_ but no host's powers (hosts_rules), so a
+  // stranger's trial_run never raises the caps there.
+  if (config_.dedicated || !host_) return false;
+  const auto host = connections_.find(*host_);
+  return host != connections_.end() && on(host->second);
 }
 
 bool Session::spawn_allowed(Connection& c, const ObjectSpawn& spawn, protocol::spawn_guard::Kind kind,
@@ -6111,18 +6146,33 @@ bool Session::spawn_allowed(Connection& c, const ObjectSpawn& spawn, protocol::s
   if (v == guard::Verdict::actor) ++stats_.spawn_refused_actor;
   if (v == guard::Verdict::many) ++stats_.spawn_refused_many;
   if (v == guard::Verdict::fast) ++stats_.spawn_refused_fast;
+  guard_refused(c,
+                (spawn.actor.size() <= 64 ? spawn.actor : spawn.actor.substr(0, 64) + "...") + ": " +
+                    std::string(guard::Text(v)) + " (live " + std::to_string(live) + (trial ? ", trial run on" : "") +
+                    ")",
+                now_us);
+  return false;
+}
+
+void Session::guard_refused(Connection& c, const std::string& what, std::uint64_t now_us) {
+  ++c.guard_refused;
   ++c.spawn_refused_unlogged;
   constexpr std::uint64_t kLogEveryUs = 60'000'000;
   if (c.spawn_refused_logged_us == 0 || now_us - c.spawn_refused_logged_us >= kLogEveryUs) {
-    log("spawn guard: refused player " + std::to_string(c.number) + " (" + c.nickname + ") " +
-        (spawn.actor.size() <= 64 ? spawn.actor : spawn.actor.substr(0, 64) + "...") + " in " +
-        (c.scene.empty() ? std::string("?") : c.scene) + ": " + std::string(guard::Text(v)) + " (live " +
-        std::to_string(live) + (trial ? ", trial run on" : "") + "), " + std::to_string(c.spawn_refused_unlogged) +
-        " refused since the last line");
+    log("spawn guard: refused player " + std::to_string(c.number) + " (" + c.nickname + ") in " +
+        (c.scene.empty() ? std::string("?") : c.scene) + ": " + what + "; " +
+        std::to_string(c.spawn_refused_unlogged) + " refused since the last line, " + std::to_string(c.guard_refused) +
+        " since it joined");
     c.spawn_refused_logged_us = now_us == 0 ? 1 : now_us;
     c.spawn_refused_unlogged = 0;
   }
-  return false;
+}
+
+std::uint64_t Session::guard_refusals(std::uint8_t number) const {
+  for (const auto& [id, c] : connections_) {
+    if (c.number == number && c.state == State::joined) return c.guard_refused;
+  }
+  return 0;
 }
 
 void Session::log(const std::string& line) const {
