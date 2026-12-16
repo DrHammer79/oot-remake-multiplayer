@@ -4195,7 +4195,7 @@ TEST_CASE("enemy forms keep: the again rule table") {
     struct KeepRuleRow { Leave l; Again plain; };
     const KeepRuleRow rows[] = {
         {Leave::scene, Again::on_arrival},     {Leave::form_gone, Again::if_load}, {Leave::void_out, Again::if_load},
-        {Leave::event, Again::if_load},        {Leave::do_action, Again::never},   {Leave::button, Again::never},
+        {Leave::event, Again::after_event},    {Leave::do_action, Again::never},   {Leave::button, Again::never},
         {Leave::link_dead, Again::never},      {Leave::form_dead, Again::never},   {Leave::switch_off, Again::never},
         {Leave::not_made, Again::never},       {Leave::no_driver, Again::never},   {Leave::none, Again::never},
     };
@@ -4204,7 +4204,7 @@ TEST_CASE("enemy forms keep: the again rule table") {
         CHECK(AgainFor(r.l, false, false) == r.plain);
         CHECK(AgainFor(r.l, true, false) == Again::never);  // a possession is never owed
     }
-    CHECK(AgainFor(Leave::do_action, false, true) == Again::after_act);  // (Phase 3, off until the owner's yes)
+    CHECK(AgainFor(Leave::do_action, false, true) == Again::after_act);  // (Phase 3, LICHII_COOP_FORM_KEEP_ACTS)
 
     // The verdict while owed, by what is seen (design 3.1's second table).
     CHECK(KeepVerdict(KeepOk(), KeepHere()).verdict == KeepWait::start);
@@ -4373,8 +4373,8 @@ TEST_CASE("enemy forms keep: one try") {
         CHECK_FALSE(h.Ended(Leave::scene, true, 2, false, 0).owed);
         CHECK(h.Idle());
     }
-    SUBCASE("form gone / void / event: owed only when a load follows within kGoneLoadMs") {
-        for (Leave l : {Leave::form_gone, Leave::void_out, Leave::event}) {
+    SUBCASE("form gone / void: owed only when a load follows within kGoneLoadMs") {
+        for (Leave l : {Leave::form_gone, Leave::void_out}) {
             CAPTURE(LeaveName(l));
             Keep h;
             CHECK_FALSE(h.Ended(l, false, 2, true, 0).owed);
@@ -4396,6 +4396,139 @@ TEST_CASE("enemy forms keep: one try") {
             CHECK_FALSE(h.Ended(l, false, 2, false, 0).owed);
             CHECK(h.Idle());
         }
+    }
+}
+
+// design-form-keep-over-load-0143 Phase 2: Link plays the event (never hidden), the same kind kEventSettle frames after.
+TEST_CASE("enemy forms keep: after an event, chained events take once") {
+    StartWorld ev = KeepOk();
+    ev.event = true;
+    Keep k;
+    auto o = k.Ended(Leave::event, false, 4, true, 0);
+    CHECK(o.owed);
+    CHECK(k.Mode() == Again::after_event);
+    CHECK_FALSE(k.Hide());
+    std::uint64_t t = 0;
+    int starts = 0;
+    // Two chained events with a 15-frame gap (shorter than the settle): no take in the gap.
+    for (int i = 0; i < 30; ++i) starts += k.Step(ev, KeepHere(), t += 33).start;
+    for (int i = 0; i < Keep::kEventSettle - 5; ++i) starts += k.Step(KeepOk(), KeepHere(), t += 33).start;
+    for (int i = 0; i < 30; ++i) starts += k.Step(ev, KeepHere(), t += 33).start;
+    CHECK(starts == 0);
+    CHECK_FALSE(k.Hide());
+    int frames = 0;
+    bool started = false;
+    while (!started && frames < 100) {
+        ++frames;
+        started = k.Step(KeepOk(), KeepHere(), t += 33).start;
+        CHECK_FALSE(k.Hide());  // (Link is never hidden for an event)
+    }
+    CHECK(started);
+    CHECK(frames == Keep::kEventSettle);
+    KeepSeen live = KeepHere();
+    live.form_on = live.form_live = true;
+    CHECK(k.Step(KeepOk(), live, t += 33).taken);
+    CHECK(k.Idle());
+
+    SUBCASE("a load during the event (a zone's walk): taken as a scene change, Link hidden") {
+        Keep h;
+        h.Ended(Leave::event, false, 4, true, 0);
+        CHECK_FALSE(h.Hide());
+        h.Step(ev, KeepHere(), 10);
+        h.Step(KeepOk(), KeepLoad(), 20);
+        CHECK(h.Mode() == Again::on_arrival);
+        CHECK(h.Hide());
+        int n = 0;
+        bool s2 = false;
+        while (!s2 && n < 100) {
+            ++n;
+            s2 = h.Step(KeepOk(), KeepHere(), 30 + n).start;
+        }
+        CHECK(n == Keep::kArriveSettle);
+    }
+    SUBCASE("an event and a load in the same frame: a scene change") {
+        Keep h;
+        CHECK(h.Ended(Leave::event, false, 4, false, 0).owed);
+        CHECK(h.Mode() == Again::on_arrival);
+        CHECK(h.Hide());
+    }
+    SUBCASE("downed or the player's own input during the event drops it") {
+        Keep h;
+        h.Ended(Leave::event, false, 4, true, 0);
+        StartWorld down = KeepOk();
+        down.downed = true;
+        CHECK(h.Step(down, KeepHere(), 10).dropped);
+        Keep p;
+        p.Ended(Leave::event, false, 4, true, 0);
+        KeepSeen in = KeepHere();
+        in.player_input = true;
+        CHECK(p.Step(ev, in, 10).dropped);
+    }
+    SUBCASE("a possession's event end is never owed") {
+        Keep h;
+        CHECK_FALSE(h.Ended(Leave::event, true, 4, true, 0).owed);
+        CHECK(h.Idle());
+    }
+}
+
+// design-form-keep-over-load-0143 Phase 3 (guess: Q1 yes; NP3 the act is over = Link on the ground, LinkState 0, and
+// his prompt no longer the one A was pressed at).
+TEST_CASE("enemy forms keep: after Link's own act") {
+    constexpr std::uint32_t kOpen = 33;
+    constexpr std::uint32_t kClimb = 30;
+    Keep off;
+    CHECK_FALSE(off.Ended(Leave::do_action, false, 5, true, 0, false, kOpen).owed);  // the switch off: never
+    CHECK(off.Idle());
+
+    Keep k;
+    CHECK(k.Ended(Leave::do_action, false, 5, true, 0, true, kClimb).owed);
+    CHECK(k.Mode() == Again::after_act);
+    CHECK_FALSE(k.Hide());
+    std::uint64_t t = 0;
+    KeepSeen climbing = KeepHere();
+    climbing.link_state = 3;  // (on the ladder)
+    climbing.do_action = action::kNone;
+    for (int i = 0; i < 60; ++i) CHECK_FALSE(k.Step(KeepOk(), climbing, t += 33).start);
+    KeepSeen still = KeepHere();
+    still.link_state = 0;
+    still.do_action = kClimb;  // (on the ground, still at the ladder's prompt)
+    for (int i = 0; i < 60; ++i) CHECK_FALSE(k.Step(KeepOk(), still, t += 33).start);
+    KeepSeen done = KeepHere();
+    done.link_state = 0;
+    done.do_action = action::kNone;
+    int frames = 0;
+    bool started = false;
+    while (!started && frames < 100) {
+        ++frames;
+        started = k.Step(KeepOk(), done, t += 33).start;
+        CHECK_FALSE(k.Hide());
+    }
+    CHECK(started);
+    CHECK(frames == Keep::kEventSettle);
+
+    SUBCASE("a door into another scene: the load makes it an arrival") {
+        Keep h;
+        h.Ended(Leave::do_action, false, 5, true, 0, true, kOpen);
+        StartWorld ev = KeepOk();
+        ev.event = true;
+        h.Step(ev, climbing, 10);
+        h.Step(KeepOk(), KeepLoad(), 20);
+        CHECK(h.Mode() == Again::on_arrival);
+        CHECK(h.Hide());
+    }
+    SUBCASE("an act not over in kActMostMs is dropped, a talk's text keeps it waiting") {
+        Keep h;
+        h.Ended(Leave::do_action, false, 5, true, 0, true, kOpen);
+        StartWorld talk = KeepOk();
+        talk.event = true;
+        CHECK_FALSE(h.Step(talk, climbing, Keep::kActMostMs + 10).dropped);  // (the text box: the act runs on)
+        CHECK_FALSE(h.Step(KeepOk(), climbing, Keep::kActMostMs + 20).dropped);
+        CHECK(h.Step(KeepOk(), climbing, 2 * Keep::kActMostMs + 10).dropped);
+        CHECK(h.Idle());
+    }
+    SUBCASE("a possession's act is never owed") {
+        Keep h;
+        CHECK_FALSE(h.Ended(Leave::do_action, true, 5, true, 0, true, kOpen).owed);
     }
 }
 

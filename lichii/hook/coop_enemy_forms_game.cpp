@@ -2,6 +2,7 @@
 //
 // Enemy forms, the game's side (coop_enemy_forms_game.h; the rules: coop_enemy_forms.h).
 
+#include "coop_core_switches.h"
 #include "coop_enemy_forms_game.h"
 
 #include <array>
@@ -172,6 +173,32 @@ void Say(const std::string& text) {
     LOG_INFO(Core, "coop: enemy form: {}", text);
 }
 
+// design-form-keep-over-load-0143 Phase 3 (Q1, built on the recommended yes as a guess): the form comes back after
+// Link's own door, ladder, crawlspace or talk. LICHII_COOP_FORM_KEEP_ACTS=0 (read once) keeps them Link's (the
+// design's fallback: "doors stay Link until picked again").
+bool KeepActsAgain() {
+    static const bool on = CoopCoreSwitches::EnvOnUnlessOff("LICHII_COOP_FORM_KEEP_ACTS");
+    return on;
+}
+
+// The phases' guesses, one line each a run, the first time the kind is owed that way (owner rule 12-08).
+void SayKeepGuess(ef::Again mode) {
+    static bool event_said = false;
+    static bool act_said = false;
+    if (mode == ef::Again::after_event && !event_said) {
+        event_said = true;
+        Say("keep guess: the form comes back after every event, long or short (Q2, the recommended answer); "
+            "confirmed by 'taken again (..., after an event ...)' after a story scene the owner wants it back from, "
+            "overturned if he wants Link kept after long ones");
+    } else if (mode == ef::Again::after_act && !act_said) {
+        act_said = true;
+        Say("keep guess: after Link's own act (Q1 yes) the act is over at Link state 0 with a prompt other than the "
+            "pressed one; confirmed by 'after act: event 0, Link state 0, prompt <other>' then 'taken again (..., after "
+            "a door, ladder, crawlspace or talk)', overturned by 'not taken again: Link's own act did not end in 30 s' "
+            "after a door or ladder; LICHII_COOP_FORM_KEEP_ACTS=0 turns it off");
+    }
+}
+
 // What the threads share.
 struct Shared {
     // The pad (input thread).
@@ -209,6 +236,8 @@ struct Shared {
     // old Link stays hidden (keep_hidden) and the arriving Link is hidden from the frame he is found until the re-taken
     // form is live (3 s at most after he is found).
     std::atomic<bool> keeping{false};
+    // design-forms-camera-458 Phase 2: our form's live lock-on (the caller, each frame; CameraLock).
+    std::atomic<bool> form_lock{false};
     // (the caller, each frame: our Link's controller move state, Anchor::LinkState; -1 not read; the end facts line)
     std::atomic<std::int32_t> link_state{-1};
     std::optional<ui::Entry> pick;      // (pad_mutex) the strip's pick, taken by the frame
@@ -930,6 +959,9 @@ private:
         const bool keep_hidden = s.switching.load(std::memory_order_acquire) || keeping;
         std::optional<std::uint32_t> live_lock;
         std::optional<std::array<float, 3>> live_at;  // the live lock's target place (read once, before Begin)
+        if (form == 0) {
+            s.form_lock.store(false, std::memory_order_release);  // (one store a frame: the view hook reads it mid-frame)
+        }
         if (form != 0) {
             // design-fix-493-2 phase 1: the live lock = our Navi's LockingOn 1 (read by ShareNavi earlier this frame,
             // no session needed) AND the Navi manager's target id; never the cursor link (our own Link by default).
@@ -937,6 +969,7 @@ private:
             const std::uint32_t navi_id = CoopNaviState::NaviTarget(read, main, {}).navi_id;
             live_lock = CoopFormAnchor::LiveLock(CoopFairy::OwnLockingOn(), navi_id);
             anchor_.SetLiveLock(live_lock);
+            s.form_lock.store(live_lock.has_value(), std::memory_order_release);  // (camera-458 P2: CameraLock)
             // design-forms-known-issues-0141 phase 1: while ZL is held our hidden Link stands outside the form's body
             // (the kind's own radius + 0.25 m, cap 2.5 m), on the line to the live lock's target when there is one.
             // ZL counts only as it reaches Link (OnPad), never under a menu, an event or a cutscene.
@@ -3836,6 +3869,8 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         seen.player_input = in.toggle || player_pick || strip_open;
         seen.form_on = f.session.On();
         seen.form_live = s.form_live.load(std::memory_order_acquire);
+        seen.link_state = s.link_state.load(std::memory_order_acquire);  // (Phase 3: the act's end)
+        seen.do_action = s.do_action.load(std::memory_order_acquire);
         const std::size_t kept = std::min(f.keep.Kind(), ef::kKinds.size() - 1);
         const ef::Leave after = f.keep.Reason();
         auto k = f.keep.Step(start_for(ef::kKinds[kept]), seen, now_ms);
@@ -4050,13 +4085,18 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     if (out.left != ef::Leave::none) {
         s.last_leave.store(static_cast<std::uint8_t>(out.left), std::memory_order_release);
         // design-form-keep-over-load-0143: the end's facts (NP1/NP3: which end a loading zone fires first), then
-        // whether the kind is owed again (Keep: only over a load in Phase 1).
+        // whether the kind is owed again (Keep: a load, an event, Link's own act with KeepActsAgain).
         Say("form end facts: " + std::string(ef::LeaveName(out.left)) + ", reading " +
             std::to_string(scene.has_value() ? 1 : 0) + ", event " + std::to_string(event ? 1 : 0) + ", form live " +
             std::to_string(in.form_live ? 1 : 0) + ", Link state " +
             std::to_string(s.link_state.load(std::memory_order_acquire)));
         const ef::Leave after = out.left;
-        keep_say(f.keep.Ended(out.left, possession, kind_at, scene.has_value(), now_ms), kind_at, after);
+        const auto ended = f.keep.Ended(out.left, possession, kind_at, scene.has_value(), now_ms, KeepActsAgain(),
+                                        in.do_action);
+        keep_say(ended, kind_at, after);
+        if (ended.owed) {
+            SayKeepGuess(f.keep.Mode());
+        }
         s.keeping.store(f.keep.Hide(), std::memory_order_release);
         f.after_act_frames = out.left == ef::Leave::do_action ? 90 : 0;  // (3 s of module frames)
     }
@@ -4291,6 +4331,10 @@ std::string_view CameraKind() noexcept {
         return {};
     }
     return ef::kKinds[std::min(s.form_kind.load(std::memory_order_acquire), ef::kKinds.size() - 1)].actor;
+}
+
+bool CameraLock() noexcept {
+    return TheShared().form_lock.load(std::memory_order_acquire);
 }
 
 bool CameraEvent() noexcept {
