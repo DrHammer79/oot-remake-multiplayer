@@ -5732,7 +5732,8 @@ TEST_CASE("native moves: the planner parks the real Player at once and shows it 
 // Row 312 (lift-child-312, rc17f hand-shots-0121-6 p4/lift2-before-A): a young player standing next to our Link was
 // their real Player, which has no Lift prompt and is never lifted: A did nothing. With lifting on (a connected
 // session) and a pack that lifts, a young player within reach is shown by their donor (the young puppet with Lift);
-// out of reach, the real Player again after kNativeBackMs. An adult never; lifting off or a pack without it: never.
+// out of reach, the real Player again after kNativeBackMs. An adult too (owner 2026-12-14: every age is lifted); an age
+// not known yet, lifting off or a pack without it: never.
 TEST_CASE("native moves: a young player near our Link is shown by their liftable donor (row 312)") {
     NativeReset reset;
     using CoopPuppet::Planner;
@@ -5746,7 +5747,11 @@ TEST_CASE("native moves: a young player near our Link is shown by their liftable
     CHECK_FALSE(Planner::LiftNear(false, true, r, std::nullopt));  // our Link not read
     CoopPuppet::Remote adult = r;
     adult.young = false;
-    CHECK_FALSE(Planner::LiftNear(false, true, adult, ours));  // adults are never lifted (owner rule 11-19)
+    adult.adult = true;
+    CHECK(Planner::LiftNear(false, true, adult, ours));        // an adult is lifted too (owner 2026-12-14)
+    CoopPuppet::Remote unknown = r;
+    unknown.young = false;
+    CHECK_FALSE(Planner::LiftNear(false, true, unknown, ours));  // age not known yet: never
     r.position = {2.3f, 0.0f, 0.0f};
     CHECK_FALSE(Planner::LiftNear(false, true, r, ours));      // 2.3 m coming in: not yet
     CHECK(Planner::LiftNear(true, true, r, ours));             // 2.3 m going out: still near (no flicker)

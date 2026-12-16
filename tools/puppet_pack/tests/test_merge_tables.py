@@ -2685,9 +2685,10 @@ class MergeMembersTest(unittest.TestCase):
         self.assertEqual(got["Phive/His.bgyml"], b"his own")
 
     def test_the_puppet_packs_own_actor_packs_are_left_as_before(self):
-        # (Player_Adult: a pack the puppet pack ships whose members are merged on purpose, as for its liftable
-        # Player_Child, is not this test's case)
-        self.ACTOR = "Pack/Actor/Player_Adult.pack.zs"
+        # (Player_Child and Player_Adult: packs the puppet pack ships whose members are merged on purpose for their
+        # LiftableRef, PACK_ARCHIVES, are not this test's case: any other actor pack it ships is)
+        self.assertNotIn("Pack/Actor/Npc_Zora_Ruto_Child_001.pack.zs", mt.PACK_ARCHIVES)
+        self.ACTOR = "Pack/Actor/Npc_Zora_Ruto_Child_001.pack.zs"
         game = self.actor_packs()
         shutil.rmtree(self.seed)
         pack_pack = self.archive(dict(game, **{"AI/Player.action.walk.module.ainb": b"pack walk"}))
