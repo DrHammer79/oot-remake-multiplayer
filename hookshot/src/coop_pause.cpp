@@ -1274,6 +1274,7 @@ void Save() {
     CoopHookshot::SetMapOptions(g_menu.options().map_players, g_menu.options().map_names);   // at once too
     CoopHookshot::SetEnemyHearts(g_menu.options().enemy_hearts);   // (design-enemy-health-display P3: at once)
     g_auto_rejoin_on = g_menu.options().auto_rejoin;   // (the Auto-rejoin row: counts at once, as the files have it now)
+    CoopTeleport::SetComeBack(g_menu.options().come_back);   // design-join-load-place-0142 phase 3: at once too
     CoopDifficulty::SetDamageTaken(g_menu.options().damage_taken);
     g_reconnect_on = g_menu.options().reconnect;
     {   // Original game (coop_original.h): the mods list follows the switch now; the rest counts from the next start
