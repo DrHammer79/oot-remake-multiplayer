@@ -65,6 +65,8 @@ if ($kitAccess.RelayKey) { $env:OOT_COOP_RELAY_KEY = $kitAccess.RelayKey }
 $access += @('--pvp', $(if ($kitAccess.Pvp) { 'on' } else { 'off' }))
 # Wait for the party (coop-options.ini party_wait = off turns it off; on by default, as the game's own Host).
 $access += @('--party-wait', $(if ($kitAccess.PartyWait) { 'on' } else { 'off' }))
+# One owner per boss for the whole fight (coop-options.ini boss_one_owner = off: the turns as before).
+$access += @('--boss-one-owner', $(if ($kitAccess.BossOneOwner) { 'on' } else { 'off' }))
 
 $logs = Join-Path $kit 'logs'
 New-Item -ItemType Directory -Force -Path $logs | Out-Null
