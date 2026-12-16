@@ -1589,6 +1589,73 @@ TEST_CASE("row 344: object samples carry the owner's model stun look, component 
   CHECK(encode(s, out) == Error::bad_value);
 }
 
+TEST_CASE("design-enemy-status-looks P1/P2: object component 34 and player component 13 carry a body's bad condition") {
+  CHECK(static_cast<int>(ObjectComponent::status) == 34);
+  CHECK(static_cast<int>(SampleComponent::status) == 13);
+  ObjectSample s{0, test::kPlacedId, 3, {}};
+  s.state.time = {100, 1};
+  s.state.status = StatusLook{status_kind::frozen, 1500};
+  const Bytes b = must_encode(s);
+  Message back;
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(std::get<ObjectSample>(back) == s);
+  ObjectSample plain{0, test::kPlacedId, 3, {}};
+  plain.state.time = {100, 1};
+  const Bytes none = must_encode(plain);
+  CHECK(b.size() == none.size() + 4 + 4);  // id, length; kind, flags, left_ms
+  // A kind this build does not know is no status (not a refusal); flags are ignored.
+  Bytes later = none;
+  put_u16(later, 34);
+  put_u16(later, 4);
+  later.push_back(9);
+  later.push_back(0x55);
+  put_u16(later, 100);
+  fix_length(later);
+  REQUIRE(decode(later, back) == Error::none);
+  CHECK_FALSE(std::get<ObjectSample>(back).state.status.has_value());
+  // Wrong length refused; a second 34 refused.
+  Bytes shortish = none;
+  put_u16(shortish, 34);
+  put_u16(shortish, 3);
+  shortish.push_back(1);
+  shortish.push_back(0);
+  shortish.push_back(0);
+  fix_length(shortish);
+  CHECK(decode(shortish, back) == Error::bad_length);
+  Bytes twice = b;
+  put_u16(twice, 34);
+  put_u16(twice, 4);
+  twice.push_back(1);
+  twice.push_back(0);
+  put_u16(twice, 10);
+  fix_length(twice);
+  CHECK(decode(twice, back) == Error::duplicate_component);
+  // A sender never puts none, an unknown kind or a time over 60 s (but 0xFFFF, no timer, goes).
+  Bytes out;
+  s.state.status = StatusLook{status_kind::none, 0};
+  CHECK(encode(s, out) == Error::bad_value);
+  s.state.status = StatusLook{6, 0};
+  CHECK(encode(s, out) == Error::bad_value);
+  s.state.status = StatusLook{status_kind::burning, 60'001};
+  CHECK(encode(s, out) == Error::bad_value);
+  s.state.status = StatusLook{status_kind::burning, kStatusNoTimer};
+  CHECK(encode(s, out) == Error::none);
+  // The player's: round trip, and a second 13 refused.
+  PlayerSample p = test::full_sample();
+  p.status = StatusLook{status_kind::shocked, 900};
+  const Bytes pb = must_encode(p);
+  REQUIRE(decode(pb, back) == Error::none);
+  CHECK(std::get<PlayerSample>(back).status == p.status);
+  Bytes ptwice = pb;
+  put_u16(ptwice, 13);
+  put_u16(ptwice, 4);
+  ptwice.push_back(1);
+  ptwice.push_back(0);
+  put_u16(ptwice, 10);
+  fix_length(ptwice);
+  CHECK(decode(ptwice, back) == Error::duplicate_component);
+}
+
 TEST_CASE("row 349: the look component carries the owner's hit flash and damage look, each group when not 0") {
   ObjectSample plain{0, test::kPlacedId, 3, {}};
   plain.state.time = {100, 1};

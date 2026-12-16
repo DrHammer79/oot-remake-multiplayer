@@ -139,6 +139,7 @@
 #include "coop_session_end.h"
 #include "coop_boss_native.h"
 #include "coop_objects.h"
+#include "coop_status.h"  // design-enemy-status-looks P2
 #include "coop_link_sound.h"
 #include "coop_char_colours.h"
 #include "coop_charsel_tidy.h"
@@ -3714,6 +3715,8 @@ private:
                                                   : "playing");
                 }
             }
+            // design-enemy-status-looks P2: our shown body's bad condition (the objects walk's read), component 13.
+            reading->status = CoopStatus::TheOurStatus().Get();
         }
         return reading;
     }
