@@ -125,7 +125,10 @@ void OnEvent(const coop::net::Event& event) {
         std::lock_guard lock(g.mutex);
         frames = g.receivers[m->player_number].Accept(*m, g.ours);
     }
-    if (!frames.empty()) g.input.Receive(m->player_number, frames);
+    if (!frames.empty()) {
+        CoopPuppet::NativeInputHeard(m->player_number);  // fix-native-player-far-fallback-0144: their input is on time
+        g.input.Receive(m->player_number, frames);
+    }
 }
 
 void Frame(coop::host::Session* session, std::uint64_t main_base) {
