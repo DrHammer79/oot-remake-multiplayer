@@ -837,6 +837,23 @@ public static class KitLocalWin32 {
     [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint cmd);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
     [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, int[] r, uint c);
+    // (row 1507: every top-level window of the process in z-order, "handle|class|visible 1/0|owned 1/0|disabled 1/0")
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetClassNameW")] static extern int ClassName(IntPtr h, System.Text.StringBuilder s, int n);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] static extern int StyleOf(IntPtr h, int index);
+    public static string[] WindowsOf(uint pid) {
+        System.Collections.Generic.List<string> list = new System.Collections.Generic.List<string>();
+        EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p);
+            if (p == pid) {
+                System.Text.StringBuilder cls = new System.Text.StringBuilder(128); ClassName(h, cls, cls.Capacity);
+                list.Add(string.Join("|", new string[] { h.ToInt64().ToString(), cls.ToString().Replace("|", " "), IsWindowVisible(h) ? "1" : "0",
+                    GetWindow(h, 4) != IntPtr.Zero ? "1" : "0", (StyleOf(h, -16) & 0x08000000) != 0 ? "1" : "0" }));
+            }
+            return true; }, IntPtr.Zero);
+        return list.ToArray();
+    }
+    // (the window's close button: WM_CLOSE posted. 0 when posted, else Windows' error, at least 1)
+    [DllImport("user32.dll", EntryPoint = "PostMessageW", SetLastError = true)] static extern bool PostClose(IntPtr h, uint msg, IntPtr w, IntPtr l);
+    public static int Close(IntPtr h) { return PostClose(h, 0x0010, IntPtr.Zero, IntPtr.Zero) ? 0 : Math.Max(1, Marshal.GetLastWin32Error()); }
     public static IntPtr MainWindow(uint pid) {
         IntPtr found = IntPtr.Zero;
         EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p);
@@ -1468,6 +1485,49 @@ function Get-KitLocalWindowMove([bool]$Free, [bool]$IsFull, [bool]$SlotFull, [bo
 
 function Get-KitLocalWindowOf([int]$ProcessId) { return [KitLocalWin32]::MainWindow([uint32]$ProcessId) }
 
+# Row 1507 (a game 1 that "did not take the close"): .NET's Process.CloseMainWindow asks only the first visible,
+# unowned window of the process in z-order, and says no (posts nothing) when there is none or that one is disabled; it
+# never looks further, and a box of the game's own (MessageBoxA(NULL): Longshot's AV1 or graphics card warning) in front
+# of the game window takes the close instead of the game. So the close goes to the game's own window, by its class
+# (Longshot host/display.c "Longshot", or "Hookshot": the module's rule, coop_window_brand.cpp IsGameWindowClass),
+# as its close button does: WM_CLOSE, which the game's window takes even disabled (display.c wndproc: the game exits).
+# A process with no such window (another kind of game) gets CloseMainWindow as before.
+# $Windows: the process's top-level windows, KitLocalWin32.WindowsOf lines ("handle|class|visible|owned|disabled").
+# The window to close, or $null. Pure.
+function Select-KitLocalCloseWindow([string[]]$Windows) {
+    $all = @(@($Windows) | Where-Object { $_ } | ForEach-Object {
+        $f = "$_".Split('|')
+        if ($f.Count -ge 5) { [pscustomobject]@{ Handle = [long]$f[0]; Class = $f[1]; Visible = $f[2] -eq '1'; Owned = $f[3] -eq '1'; Disabled = $f[4] -eq '1' } }
+    })
+    $game = @($all | Where-Object { $_.Class -ceq 'Longshot' -or $_.Class -ceq 'Hookshot' })
+    $pick = @($game | Where-Object { $_.Visible }) + $game
+    if ($pick.Count) { return $pick[0] }
+    return $null
+}
+
+# Asks game $Process to close as its window's close button does (Select-KitLocalCloseWindow). Returns @{ Asked = $true
+# when asked; Why = '' or which case it was when not: no window of its process, the game window refused the post (Windows'
+# error), or .NET's main window none or disabled }. $List (tests): the process id -> its WindowsOf lines; $Post (tests):
+# a window -> 0 posted or Windows' error.
+function Request-KitLocalGameClose($Process, [scriptblock]$List = $null, [scriptblock]$Post = $null) {
+    $id = 0; try { $id = [int]$Process.Id } catch { }
+    $lines = @()
+    try { $lines = @(if ($List) { & $List $id } else { Initialize-KitLocalWin32; [KitLocalWin32]::WindowsOf([uint32]$id) }) } catch { }
+    $w = Select-KitLocalCloseWindow $lines
+    if ($w) {
+        $err = -1
+        try { $err = if ($Post) { [int](& $Post $w) } else { [KitLocalWin32]::Close([IntPtr]$w.Handle) } } catch { }
+        if ($err -eq 0) { return @{ Asked = $true; Why = '' } }
+        return @{ Asked = $false; Why = "its window ($($w.Class)$(if (-not $w.Visible) { ', hidden' })$(if ($w.Disabled) { ', disabled' })) refused the close (Windows error $err)" }
+    }
+    $main = $false
+    try { $Process.Refresh() } catch { }
+    try { $main = [bool]$Process.CloseMainWindow() } catch { }
+    if ($main) { return @{ Asked = $true; Why = '' } }
+    if (-not $lines.Count) { return @{ Asked = $false; Why = "no window of its process $id was found" } }
+    return @{ Asked = $false; Why = "none of its $($lines.Count) windows is the game's (visible: $(@($lines | Where-Object { "$_".Split('|')[2] -eq '1' }).Count))" }
+}
+
 # @{ Full = in the game's full screen now; Monitor = [left, top, right, bottom] of the window's monitor }.
 function Get-KitLocalWindowState([IntPtr]$Handle) {
     return @{ Full = ([KitLocalWin32]::FillsScreen($Handle) -and [KitLocalWin32]::FullScreenShown($Handle)); Monitor = [KitLocalWin32]::MonitorOf($Handle) }
@@ -1891,7 +1951,7 @@ function Start-KitLocalSplit([string]$Kit, [string]$Exe, [int]$Players, [int]$Wa
     Write-Host "Local co-op: split screen did not start ($why), so each player gets a window of their own instead." -ForegroundColor Yellow
     if (-not $g.HasExited) {
         if ($Close) { & $Close $g } else {
-            try { [void]$g.CloseMainWindow() } catch { }
+            [void](Request-KitLocalGameClose $g)   # (row 1507: its own window; killed below when it does not end)
             try { if (-not $g.WaitForExit(15000)) { $g.Kill() } } catch { }
         }
     }
@@ -2479,9 +2539,10 @@ function Restart-KitLocalHost([string]$Exe, [int]$HostPid, [int]$Port, [string]$
     if (-not $same) {
         return @{ State = 'kept'; Game = $null; Why = 'Game 1 was not restarted (another program has its process number).' }
     }
-    $asked = $false
-    try { $asked = if ($Close) { [bool](& $Close $old) } else { $old.CloseMainWindow() } } catch { }
-    if (-not $asked) { return @{ State = 'kept'; Game = $null; Why = 'This game did not take the close, so it keeps its picture (bars in its part).' } }
+    # (row 1507: the game's own window, not .NET's first window of the process: Request-KitLocalGameClose)
+    $ask = @{ Asked = $false; Why = 'the close said no' }
+    if ($Close) { try { $ask.Asked = [bool](& $Close $old) } catch { } } else { $ask = Request-KitLocalGameClose $old }
+    if (-not $ask.Asked) { return @{ State = 'kept'; Game = $null; Why = "This game did not take the close ($($ask.Why)), so it keeps its picture (bars in its part)." } }
     $ended = $false
     try { $ended = $old.WaitForExit($CloseSeconds * 1000) } catch { }
     if (-not $ended) { return @{ State = 'kept'; Game = $null; Why = "This game did not close in $CloseSeconds s, so it keeps its picture (bars in its part)." } }
@@ -2757,9 +2818,10 @@ function Restart-KitLocalSeatV4($Layout, [int]$Player, [int]$GamePid, [int]$Port
         $b = Get-Process -Id $pp -ErrorAction Stop
         if ($b.ProcessName -ieq 'Longshot') { $builder = $b }
     } catch { }
-    $asked = $false
-    try { $asked = if ($Close) { [bool](& $Close $old) } else { $old.CloseMainWindow() } } catch { }
-    if (-not $asked) { return @{ State = 'kept'; Game = $null; Why = 'This game did not take the close, so it keeps its picture (bars in its part).' } }
+    # (row 1507: the game's own window, not .NET's first window of the process: Request-KitLocalGameClose)
+    $ask = @{ Asked = $false; Why = 'the close said no' }
+    if ($Close) { try { $ask.Asked = [bool](& $Close $old) } catch { } } else { $ask = Request-KitLocalGameClose $old }
+    if (-not $ask.Asked) { return @{ State = 'kept'; Game = $null; Why = "This game did not take the close ($($ask.Why)), so it keeps its picture (bars in its part)." } }
     $ended = $false
     try { $ended = $old.WaitForExit($CloseSeconds * 1000) } catch { }
     if (-not $ended) { return @{ State = 'kept'; Game = $null; Why = "This game did not close in $CloseSeconds s, so it keeps its picture (bars in its part)." } }
