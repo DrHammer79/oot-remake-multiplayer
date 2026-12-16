@@ -1118,6 +1118,37 @@ TEST_CASE("native boss: a plain enemy copy skips its own brain, takes the owner'
     CHECK(b.TakeOwnWants().empty());
 }
 
+TEST_CASE("native boss: fix-gohma-start-0144: a boss copy's own other brain verb is told as a find, the owner's not") {
+    Table b;
+    b.SetOn(true, true);
+    b.Publish({Gohma(Role::copy)});
+    CHECK_FALSE(b.OnBrainVerb(kBsa, 2, false, false));  // no owner's state yet: runs, nothing told
+    CHECK(b.TakeOwnFinds().empty());
+    b.Receive(kActor, BossBsa{5, 4, std::nullopt, {}});
+    CHECK(b.OnBrainVerb(kBsa, 4, false, false));  // the owner's phase (her ceiling wait): skipped, no find
+    CHECK(b.TakeOwnFinds().empty());
+    CHECK(b.OnBrainVerb(kBsa, 2, false, false));  // its own other phase (our Link looked up): skipped and told
+    CHECK(b.OnBrainVerb(kBsa, 2, false, false));  // (told once)
+    const auto finds = b.TakeOwnFinds();
+    REQUIRE(finds.size() == 1);
+    CHECK(finds[0] == kActor);
+    CHECK(b.TakeOwnFinds().empty());
+    CHECK(b.TakeOwnWants().empty());  // the plain enemies' wants stay theirs
+    // A plain enemy's other phase is a want, never a find.
+    Table p;
+    p.SetOn(true, true);
+    p.Publish({Baba(Role::copy)});
+    p.Receive(kActor, BossBsa{5, 4, std::nullopt, {}});
+    CHECK(p.OnBrainVerb(kBsa, 2, false, false));
+    CHECK(p.TakeOwnFinds().empty());
+    // Our own boss: its verbs are sent, nothing told.
+    Table o;
+    o.SetOn(true, true);
+    o.Publish({Gohma(Role::owner)});
+    CHECK_FALSE(o.OnBrainVerb(kBsa, 2, false, false));
+    CHECK(o.TakeOwnFinds().empty());
+}
+
 TEST_CASE("native boss: the owner's brain verbs a copy is given are counted, also the ones it was in already") {
     // g4-enemies probe: Deku Tree copies showed 0 brain verbs put in; a resync whose verb the copy is in makes
     // no call, so the count alone could not tell 'never came' from 'came, already so'.

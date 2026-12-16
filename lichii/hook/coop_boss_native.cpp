@@ -926,6 +926,9 @@ bool Table::OnBrainVerb(std::uint64_t bsa, std::int32_t verb, bool force, bool o
             wants_.push_back(e->actor);
         }
     }
+    if (!e->plain && verb != e->wanted->brain_verb) {
+        NoteFind(*e);  // fix-gohma-start-0144
+    }
     return true;
 }
 
@@ -1185,6 +1188,10 @@ bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed
     if (auto a = ActionFromRequest(request)) {
         a->changed = changed;
         Keep(*e, std::move(*a));
+    }
+    if (!e->plain && changed &&
+        !(e->put_action && e->put_action->slot == ask_slot && e->put_action->verb == ask_verb)) {
+        NoteFind(*e);  // fix-gohma-start-0144: its own start of another move than the owner's
     }
     ++counts_.copy_skipped;
     return true;
@@ -2000,6 +2007,18 @@ bool Table::TestMove(std::string_view name, std::int32_t verb) {
 std::vector<std::uint64_t> Table::TakeOwnWants() {
     std::lock_guard lock(mutex_);
     return std::exchange(wants_, {});
+}
+
+std::vector<std::uint64_t> Table::TakeOwnFinds() {
+    std::lock_guard lock(mutex_);
+    return std::exchange(finds_, {});
+}
+
+void Table::NoteFind(const Entry& e) {
+    // (mutex_ held by the wrap)
+    if (finds_.size() < kMaxWants && std::find(finds_.begin(), finds_.end(), e.actor) == finds_.end()) {
+        finds_.push_back(e.actor);
+    }
 }
 
 std::vector<std::pair<std::uint64_t, coop::protocol::Vec3>> Table::TakeReturns() {
@@ -3113,6 +3132,7 @@ void Table::Reset() {
     by_bsa_.clear();
     early_.clear();  // B3 (3.4)
     wants_.clear();
+    finds_.clear();
     served_ = 0;
     counts_ = {};
     for (auto& slot : held_life_) {
