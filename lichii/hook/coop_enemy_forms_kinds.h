@@ -24,7 +24,8 @@
 // - Stalfos: 3, 4, 8, 9, 13, 22, 40, 78, 80, 95, 112 (AI.Global Enemy_Stalfos_LandBattle.actionseq.root, 14 ask
 //   nodes). No Walk: the stick runs.
 // - Wolfos: 1, 4, 9, 10, 13, 22, 31, 40, 80, 95, 112, 174, 188, 202 (AI.Global Enemy_Wolfos_LandBattle, 19 nodes).
-// - Not a kind: the Moblin with club (Enemy_Moblin_Club): its AI asks only 40, 73, 112, no Walk or Run.
+// - Not a kind: the Moblin with club (Enemy_Moblin_Club): its AI asks only 40, 73, 112, no Walk or Run (a turret
+//   since design-form-kinds-families-0143 phase 4: its stick turns it, below).
 // P4 (forms-kinds-p4, the dump romfs read 2026-11-30; each passes check_form, with this many ask nodes in its fight
 // AI): the moves its own AI asks that its action root has as a plain command (reports/forms-kinds-342-p4-tools
 // p4-scan.txt); the rows map only a walk, an attack and at most two more of them.
@@ -101,6 +102,13 @@
 // Leever are left out: check_form refuses them (no EnemyAttack body sensor: their ControllerSet has only Tgt and
 // Chemical sensors), and their Disappear ends the actor (OneShotActorSleepThis). Camera radius: each
 // Enemy_<X>_Dictionary (Floormaster 1.9, Gohma Larva 1.7, Armos 2.0).
+// design-form-kinds-families-0143 phase 4 (appendix D; the dump romfs read 2026-12-16): the shooters and turrets.
+// Asked (asked_verbs): Octorok 112, 92, 40, 90, 38; Moblin with club 112, 73, 40; Green Bubble 1, 112, 169, 40; Deku
+// Baba 22, 112, 93, 40. Root only: the Octorok's and the club's Turn 22 (their stick: a turret never walks, design Q3).
+// Shots (Shooter, enemy_forms.py FORM_SHOTS, R3): Octorok_Bullet (AttackAll: kept), Enemy_MoblinClub_ShockWave and
+// Bubble_Green_Bullet_Aura (EnemyAttack -> PlayerAttack). Peahat is left out: check_form refuses it (no EnemyAttack
+// body sensor, as the Leevers); Skull Kid stays a candidate (no Walk asked). Camera radius: each Enemy_<X>_Dictionary
+// (Octorok 2.1, club 3.6, Green Bubble 1.4, Deku Baba 2.0).
 // Every kind is held in the fight brain verb LandBattle (860217336, kDrivenBrainVerb), whose AI names the node our
 // moves are asked with. Every ask node passes a TargetPos (the node's input of that name, same files): the moves get
 // a place ahead of the form (`places`), where the enemy's AI puts its foe.
@@ -215,6 +223,10 @@ struct Kind {
     // design-form-kinds-families-0143 phase 1: a flyer (its own module keeps it off the ground). Log only: the caller's
     // "form air:" line (N1's check); nothing is driven by it.
     bool air = false;
+    // design-form-kinds-families-0143 phases 4-7 (guess rule, owner 12-08): the row rests on a game fact not read
+    // (design N4-N6, phase 7): the caller logs this once per form ("form <family> guess: ..., confirmed by <line>,
+    // overturned by <line>"); empty: nothing guessed. Log only.
+    std::string_view guess{};
     constexpr bool Hides() const { return sink != 0; }
     constexpr std::size_t PoseCount() const {
         std::size_t n = 0;
@@ -228,7 +240,15 @@ struct Kind {
 // The rows (tools/puppet_pack/enemy_forms.py KINDS, the same asks: tests/test_enemy_forms.py). Row 0 is the default
 // kind (P1's Stalchild, unchanged); the others are made only once a kind is chosen (CoopEnemyFormsGame::ChooseKind).
 // The asks: coord reports/design-form-actions-all-appendix.md T1, one row each, in its column order.
-inline constexpr std::array<Kind, 32> kKinds{{
+// design-form-kinds-families-0143 phase 4 (N4, not read: the generated main is not on this PC): a shooter's attack
+// asked with no target actor (ZL free: the place ahead only) still shoots (OneShotShooterShoot), and its Shooter makes
+// the shot the pack names (CoopFormShot_<X>). Confirmed by "form move: verb 112 played ..." with the shot seen leaving
+// the body; overturned by the move ending with no shot (then: needs_target on the attack, a row change).
+inline constexpr std::string_view kShotGuess =
+    "form shot guess: verb 112 asked blind shoots the pack's CoopFormShot (N4); confirmed by 'form move: verb 112 "
+    "played' with a shot seen, overturned by no shot (then the attack needs a ZL target)";
+
+inline constexpr std::array<Kind, 36> kKinds{{
     // design-form-move P1 (3) R1: run 0 (its AS has no Run clip, design-form-kinds-a R1).
     {.enemy = "Enemy_Stalchild", .actor = "CoopForm_Stalchild", .age = Age::child, .walk = 1, .run = 0,
      .attack = {.verb = 112}, .sink = 96, .rise = 95,
@@ -423,6 +443,31 @@ inline constexpr std::array<Kind, 32> kKinds{{
      .poses = {{{.ask = {.verb = 262}, .leave = {.verb = 90}}}},
      .places = true, .reach_m = 2.0f, .camera_radius_m = 2.0f, .appear = 0,
      .attack_frames = 90, .a_frames = 0, .r_frames = 0},
+    // design-form-kinds-families-0143 phase 4: the shooters and turrets (appendix D). A turret's stick asks its own Turn
+    // 22 (it never walks: design Q3; root-only on the Octorok and the Moblin with club, enemy_forms.py KINDS). The
+    // Octorok's, the club's and the Green Bubble's attack is a shot their Shooter makes: the pack names the form's own
+    // shot (enemy_forms.py FORM_SHOTS, R3), nothing here. Move times: 90 frames when unread (a CHOICE, as above).
+    // Octorok: A hides (Hide 92) and, hidden, A rises it (Wait 40: its root has no Appear; appendix D).
+    {.enemy = "Enemy_Octorok", .actor = "CoopForm_Octorok", .age = Age::any, .walk = 22, .run = 0,
+     .attack = {.verb = 112}, .sink = 92, .rise = 40,
+     .places = true, .reach_m = 2.0f, .camera_radius_m = 2.1f, .appear = 0,
+     .attack_frames = 90, .a_frames = 72, .r_frames = 0, .guess = kShotGuess},
+    // Moblin with club: L its Search 73 (asked by its AI); Y / B the club's slam and its shock wave.
+    {.enemy = "Enemy_Moblin_Club", .actor = "CoopForm_Moblin_Club", .age = Age::any, .walk = 22, .run = 0,
+     .attack = {.verb = 112},
+     .poses = {{{.ask = {.verb = 73}}}},
+     .places = true, .reach_m = 4.0f, .camera_radius_m = 3.6f, .appear = 0,
+     .attack_frames = 108, .a_frames = 0, .r_frames = 0, .guess = kShotGuess},
+    // Green Bubble: as the Blue and White ones (Walk, ZR Dash:Patrol); Y / B its aura shot.
+    {.enemy = "Enemy_Bubble_Green", .actor = "CoopForm_Bubble_Green", .age = Age::any, .walk = 1, .run = 0,
+     .attack = {.verb = 112}, .special = {.verb = 169, .variant = "Patrol"},
+     .places = true, .reach_m = 2.0f, .camera_radius_m = 1.4f, .appear = 0,
+     .attack_frames = 90, .a_frames = 0, .r_frames = 0, .guess = kShotGuess},
+    // Deku Baba: its bite is a body sensor (no shot); A its Dive 93 (asked; ExecuteInvincible).
+    {.enemy = "Enemy_Dekubaba", .actor = "CoopForm_Dekubaba", .age = Age::any, .walk = 22, .run = 0,
+     .attack = {.verb = 112}, .jump = {.verb = 93},
+     .places = true, .reach_m = 2.0f, .camera_radius_m = 2.0f, .appear = 0,
+     .attack_frames = 90, .a_frames = 72, .r_frames = 0},
 }};
 
 // The row of form actor `actor` (none: not a kind).

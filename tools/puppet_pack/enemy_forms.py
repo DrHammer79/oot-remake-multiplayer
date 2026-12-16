@@ -43,8 +43,8 @@ from .boss_beaten import murmur3
 # move. root_only (design N3): in the action root, asked by none of the kind's AI (its "asked:" list in coord
 # reports/design-form-actions-all-tools/actscan.txt); the game's request function does not look at who asks (design
 # F2), so a bare ask starts it.
-# (Not a kind: the Moblin with club, Enemy_Moblin_Club: none of its AI asks Walk or Run, only Wait 40, Search 73 and
-# BasicAttack 112, so it could not be moved with its own asked moves.)
+# (The Moblin with club, Enemy_Moblin_Club: none of its AI asks Walk or Run, only Wait 40, Search 73 and BasicAttack
+# 112; since design-form-kinds-families-0143 phase 4 it is a turret, its stick its root-only Turn: below.)
 _R = True  # root_only
 KINDS = (
     # design-form-move P1 (3): the Stalchild has no Run (R1), the Torch Slug no Walk (R2), the Tektites no Walk (C3):
@@ -150,6 +150,19 @@ KINDS = (
     ("Enemy_Gohma_Larva", "CoopForm_Gohma_Larva", (("Walk", 1, False), ("BasicAttack", 112, _R))),
     ("Enemy_Amos", "CoopForm_Amos",
      (("BattleRun", 203, _R), ("BasicAttack", 112, _R), ("Rest", 262, False), ("GetUp", 90, False))),
+    # design-form-kinds-families-0143 phase 4 (appendix D): the shooters and turrets. A turret's stick asks its own Turn
+    # 22 (root_only on the Octorok and the Moblin with club: in the root, asked by none of their AI; the Deku Baba's AI
+    # asks it): it never walks (design Q3). Octorok: A hides (Hide 92) and, hidden, Wait rises it. Moblin with club: L
+    # its Search. Green Bubble: Walk, ZR Dash:Patrol as the other Bubbles. Deku Baba: its bite is a body sensor, A Dive
+    # 93. The Octorok's, the club's and the Green Bubble's attack is a shot: FORM_SHOTS (R3). Peahat is left out:
+    # check_form refuses it (no EnemyAttack body sensor, as the Leevers).
+    ("Enemy_Octorok", "CoopForm_Octorok",
+     (("Turn", 22, _R), ("BasicAttack", 112, False), ("Hide", 92, False), ("Wait", 40, False))),
+    ("Enemy_Moblin_Club", "CoopForm_Moblin_Club",
+     (("Turn", 22, _R), ("BasicAttack", 112, False), ("Search", 73, False))),
+    ("Enemy_Bubble_Green", "CoopForm_Bubble_Green",
+     (("Walk", 1, False), ("BasicAttack", 112, False), ("Dash:Patrol", 169, False))),
+    ("Enemy_Dekubaba", "CoopForm_Dekubaba", (("Turn", 22, False), ("BasicAttack", 112, False), ("Dive", 93, False))),
 )
 # (the enemy's actor, the form's actor). The hook (coop_enemy_forms.h kForms) makes these same ones.
 FORMS = tuple((enemy, actor) for enemy, actor, _ in KINDS)
@@ -853,6 +866,10 @@ def build_form(members, source, name, player_members, player_components, flatten
     _, world = player_world_damage(player_members, player_components, ref_to_member, shared)
     life, comps["LifeRef"] = form_life_files(members, life_plan_, world, ref_to_member, shared)
     files.update(life)
+    shooter = form_shooter_files(members, source, name, flatten, ref_to_member)  # (R3: FORM_SHOTS kinds only)
+    if shooter:
+        files[shooter[0]] = shooter[1]
+        comps["ShooterRef"] = "?" + shooter[0]
     files[actor_param_path(name)] = byml.dumps({"Components": comps})
     check_form_attack(files, name, actor_param_path, ref_to_member, shared)
     check_defeat(files, name, actor_param_path, ref_to_member)
@@ -1241,8 +1258,122 @@ def make_copy_variant(files, form_name, actor_param_path):
     for k in COPY_DROP_COMPONENTS:
         comps.pop(k, None)
     out = {k: v for k, v in files.items() if k != form_ap}
+    own_shooter = shooter_path(form_name)
+    if own_shooter in files and comps.get("ShooterRef") == "?" + own_shooter:
+        # (R3: the copy shoots the shot's copy, which hits nothing)
+        out[shooter_path(name)] = _repoint_shooter(byml.loads(files[own_shooter]), shot_copy_name(form_name))
+        comps["ShooterRef"] = "?" + shooter_path(name)
     out[actor_param_path(name)] = byml.dumps({"Components": comps})
     return name, out
+
+
+# design-form-kinds-families-0143 R3 (F7, phase 4): a shooter's shot is a second actor its Shooter component makes
+# (ShooterParam ShootableActorSettings[].Actor; the attack command runs ExecuteShooterPrepareWithTarget + OneShotShooterShoot).
+# The form's Shooter names its own shot, CoopFormShot_<X>: the shot's pack with its attack re-authored as the form's
+# body is (attack_plan / form_attack_files: EnemyAttack -> PlayerAttack, its own SensorHitParam); a shot whose sensor
+# is AttackAll (the Octorok's nut: it already hits enemies and players alike, as a reflected nut does) keeps it. The
+# copy's Shooter names CoopFormShotCopy_<X> (no SensorHitRef: it hits nothing, as the copy); the Foe and the Villain
+# keep the enemy's own Shooter (FOE_KEEP_COMPONENTS, VILLAIN_KEEP_COMPONENTS). One shot per kind, named here so the
+# build can fetch its pack (forms_game_files); a Shooter naming another shot leaves the kind out (FormError).
+FORM_SHOTS = {
+    "CoopForm_Octorok": "Octorok_Bullet",
+    "CoopForm_Moblin_Club": "Enemy_MoblinClub_ShockWave",
+    "CoopForm_Bubble_Green": "Bubble_Green_Bullet_Aura",
+}
+SHOOTER_DIR, SHOOTER_SUFFIX = "Component/ShooterParam/", ".game__component__ShooterParam.bgyml"
+SHOT_ACTOR_REF = "Work/Actor/{}.engine__actor__ActorParam.gyml"
+
+
+def shot_name(form_name):
+    """CoopForm_<X> -> CoopFormShot_<X> (the form's own shot)."""
+    prefix = "CoopForm_"
+    if not form_name.startswith(prefix):
+        raise FormError(f"{form_name} is not a form actor name")
+    return "CoopFormShot_" + form_name[len(prefix):]
+
+
+def shot_copy_name(form_name):
+    """CoopForm_<X> -> CoopFormShotCopy_<X> (the copy's shot: no hits)."""
+    return "CoopFormShotCopy_" + shot_name(form_name)[len("CoopFormShot_"):]
+
+
+def shooter_path(actor):
+    """The ShooterParam member of the actor's own Shooter."""
+    return f"{SHOOTER_DIR}{actor}{SHOOTER_SUFFIX}"
+
+
+def _repoint_shooter(doc, actor):
+    """ShooterParam doc (merged) with every ShootableActorSettings entry naming actor, as bytes."""
+    doc = dict(doc)
+    doc["ShootableActorSettings"] = [dict(e, Actor=SHOT_ACTOR_REF.format(actor)) if isinstance(e, dict) else e
+                                     for e in doc.get("ShootableActorSettings") or []]
+    return byml.dumps(doc)
+
+
+def shooter_actors(members, source, flatten, ref_to_member):
+    """The actors enemy source's Shooter makes (its merged ShooterParam's ShootableActorSettings, by name); [] when it
+    has no Shooter."""
+    src = ref_to_member(dict(flatten(members, source)).get("ShooterRef"))
+    if not src:
+        return []
+    if src not in members:
+        raise FormError(f"{source}'s ShooterParam is not in its pack")
+    out = []
+    for e in _merged(src, ref_to_member, members).get("ShootableActorSettings") or []:
+        actor = ref_to_member(e.get("Actor")) if isinstance(e, dict) else None
+        out.append(actor.split("/")[-1].split(".")[0] if actor else None)
+    return out
+
+
+def form_shooter_files(members, source, name, flatten, ref_to_member):
+    """(member, bytes) of form name's own ShooterParam naming its shot (R3), for a FORM_SHOTS kind; else None.
+    FormError when the enemy's Shooter does not make exactly the shot FORM_SHOTS names."""
+    want = FORM_SHOTS.get(name)
+    if not want:
+        return None
+    shots = shooter_actors(members, source, flatten, ref_to_member)
+    if shots != [want]:
+        raise FormError(f"{source}'s Shooter makes {shots}, not {want} (FORM_SHOTS)")
+    src = ref_to_member(dict(flatten(members, source))["ShooterRef"])
+    return shooter_path(name), _repoint_shooter(_merged(src, ref_to_member, members), shot_name(name))
+
+
+def build_shots(shot_members, shot_source, form_name, flatten, ref_to_member, actor_param_path, shared=None):
+    """{shot actor: {member path: bytes}} of form form_name's shot (shot_name) and its copy's (shot_copy_name), from the
+    game's shot shot_source (its pack shot_members): the shot's files less its own ActorParam, a flat ActorParam of its
+    own; the form's shot has its EnemyAttack sensors re-authored as the form's body (attack_plan, form_attack_files;
+    shared as build_form's), the copy's has no COPY_DROP_COMPONENTS. A shot with no EnemyAttack sensor (AttackAll: it
+    hits enemies already) keeps its sensors."""
+    shared = shared or {}
+    comps = dict(flatten(shot_members, shot_source))
+    if not comps.get("PhysicsRef"):
+        raise FormError(f"{shot_source} has no PhysicsParam (not a shot this rule knows)")
+    name = shot_name(form_name)
+    files = {k: v for k, v in shot_members.items() if k != actor_param_path(shot_source)}
+    try:
+        plan = attack_plan(shot_members, shot_source, name, flatten, ref_to_member, shared)
+    except FormError:
+        plan = None  # (AttackAll: kept as the game authors it)
+    if plan:
+        attack, comps["PhysicsRef"], comps["SensorHitRef"] = form_attack_files(shot_members, plan, shared,
+                                                                               ref_to_member)
+        files.update(attack)
+    form_files = dict(files)
+    form_files[actor_param_path(name)] = byml.dumps({"Components": comps})
+    if plan:
+        check_form_attack(form_files, name, actor_param_path, ref_to_member, shared)
+    copy_comps = {k: v for k, v in comps.items() if k not in COPY_DROP_COMPONENTS}
+    copy_files = dict(files)
+    copy_files[actor_param_path(shot_copy_name(form_name))] = byml.dumps({"Components": copy_comps})
+    return {name: form_files, shot_copy_name(form_name): copy_files}
+
+
+def shot_attack_sources(shot_members, shot_source, form_name, flatten, ref_to_member, shared=None):
+    """attack_sources of form form_name's shot (none when it keeps the game's sensors)."""
+    try:
+        return attack_sources(shot_members, shot_source, shot_name(form_name), flatten, ref_to_member, shared)
+    except FormError:
+        return {}
 
 
 # The strip's names (A #105 01:35): each form's enemy as the game itself names it, in every language the romfs has.
@@ -1298,7 +1429,9 @@ FOE_MAX_LIFE = 1000
 LIFE_PARAM_DIR, LIFE_PARAM_SUFFIX = "Component/LifeParam/", ".game__component__LifeParam.bgyml"
 ATTACK_PARAM_DIR, ATTACK_PARAM_SUFFIX = "GameBalance/AttackParam/", ".game__gamebalance__AttackParam.bgyml"
 LIFE_PARAMETERS_DIR, LIFE_PARAMETERS_SUFFIX = "Life/LifeParameters/", ".game__life__LifeParameters.bgyml"
-FOE_KEEP_COMPONENTS = ("SensorHitRef", "AffiliationRef", "AttentionSenderRef")  # the enemy's own
+# design-form-kinds-families-0143 R3: and its Shooter (a FORM_SHOTS kind's Foe shoots the enemy's own shot: the victim's
+# game owns a PvP hit, design 4.1); no change for a kind whose form keeps the enemy's Shooter.
+FOE_KEEP_COMPONENTS = ("SensorHitRef", "AffiliationRef", "AttentionSenderRef", "ShooterRef")  # the enemy's own
 # K2b (fable-gate-0140c-2): a Foe is never liftable either (as COPY_DROP_COMPONENTS' LiftableRef: no kind has one today).
 FOE_DROP_COMPONENTS = ("LiftableRef",)
 
@@ -1315,7 +1448,7 @@ def foe_name(form_name):
 # is the form itself (its driver, verbs, anchor-facing ActorParam, own SensorHitRef with IsThroughSameAffiliation false, so
 # a Hero's PvP strike still lands) with the enemy's own AffiliationRef and AttentionSenderRef kept back as the Foe keeps
 # them: the real enemies treat it as one of their own and the player's lock-on and Navi pick the body.
-VILLAIN_KEEP_COMPONENTS = ("AffiliationRef", "AttentionSenderRef")  # the enemy's own
+VILLAIN_KEEP_COMPONENTS = ("AffiliationRef", "AttentionSenderRef", "ShooterRef")  # the enemy's own (R3: its shot too)
 FOE_REFUSED = ()  # kinds with no Foe, so no Villain; none today (Like Like has a Foe that swings no attack, FOE_ATTACK_OFF)
 
 
