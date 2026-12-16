@@ -2487,6 +2487,14 @@ inline constexpr HeldPad PadWhileOff(bool menu_off, bool flight_buttons, bool he
     // throw-fable-2: thrown and out of the hands, the buttons reach it (the game's own jump attack out of Fall)
     return HeldPad{!flight_buttons, true, true};
 }
+// fix-quickswitch-camera-0144: what the pad site zeroes for our Link: PadWhileOff's answer while its input is off
+// (`ours_off`), nothing otherwise; the camera stick also while a game screen reads that stick for itself
+// (`camera_off`: CoopPauseWorld::CameraInputOff, the R item choice), so the camera does not turn with its cursor.
+inline constexpr HeldPad PadSiteOff(bool ours_off, HeldPad while_off, bool camera_off) {
+    HeldPad p = ours_off ? while_off : HeldPad{false, false, false};
+    p.camera_stick = p.camera_stick || camera_off;
+    return p;
+}
 // Break free (Victim::Struggle): the pad bits that count as struggle presses (hos_coop_pad's bits, coop_pause_tab.h:
 // A 0, B 1, X 2, Y 3, stick left 16, up 17, right 18, down 19; coop_hookshot.cpp static_asserts them). Held free: the
 // move stick only (the buttons are the items now), and none while the aim fallback lets the stick aim (review B1).
