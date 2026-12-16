@@ -8851,8 +8851,14 @@ private:
                 plays.push_back(std::move(w));
             }
         }
-        if (ai_hold_ != 0) {
-            TheMover().Hold(sync_.Holds(now_us), CoopHold::MasksFor(ai_hold_));
+        if (ai_hold_ != 0 || CoopRide::HorseSeatOn()) {
+            // design-epona-native-seat-0144 P1: another player's horse copy (the game's own Epona) is held from its
+            // first frame (brain skip), with or without the enemies' hold.
+            std::vector<u64> held = ai_hold_ != 0 ? sync_.Holds(now_us) : std::vector<u64>{};
+            for (const u64 horse : CoopRide::CopyHorseActors()) {
+                held.push_back(horse);
+            }
+            TheMover().Hold(std::move(held), CoopHold::MasksFor(ai_hold_ != 0 ? ai_hold_ : 1));
         }
         if (const auto ours = sync_.TakeOursNow(); release_ && !ours.empty()) {
             std::vector<u64> no_replay;
