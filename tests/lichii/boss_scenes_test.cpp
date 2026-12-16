@@ -1049,3 +1049,23 @@ TEST_CASE("bsc-scenes-fix-close-0144: a fight first heard at its death is late, 
         CHECK_FALSE(late.DeathBegun(kGohma));
     }
 }
+
+TEST_CASE("design-boss-event-flag-0142 P3: the boss-asked settings come from the boss's own table, not the name list") {
+    using CoopBossScenes::Kind;
+    using CoopBossScenes::OfEvent;
+    CHECK(OfEvent("InsideTheDekuTree_BossAppear") == std::optional(std::pair<std::uint8_t, Kind>{0, Kind::intro}));
+    CHECK(OfEvent("InsideTheDekuTree_BossDie") == std::optional(std::pair<std::uint8_t, Kind>{0, Kind::outro}));
+    CHECK(OfEvent("InsideTheDekuTree_BossDie_DreamWorld") == std::optional(std::pair<std::uint8_t, Kind>{0, Kind::outro}));
+    CHECK(OfEvent("Get_StoneOfFire_DefeatBoss") == std::optional(std::pair<std::uint8_t, Kind>{1, Kind::outro}));
+    CHECK(OfEvent("Get_StoneOfFire_AppearBoss") == std::optional(std::pair<std::uint8_t, Kind>{1, Kind::intro}));  // listed
+    CHECK(OfEvent("SageOfSpirit_BossEnd") == std::optional(std::pair<std::uint8_t, Kind>{7, Kind::outro}));
+    CHECK(OfEvent("InsideGanonCastle_Dungeon_BossDie_1") == std::optional(std::pair<std::uint8_t, Kind>{8, Kind::outro}));
+    CHECK(OfEvent("InsideGanonCastle_Dungeon_BossDie_2") == std::optional(std::pair<std::uint8_t, Kind>{9, Kind::outro}));
+    // Ganon's sword moment is its own row's intro, never his death; the sisters' merge and his bind theirs.
+    CHECK(OfEvent("InsideGanonCastle_Dungeon_Boss_GetMasterSword") ==
+          std::optional(std::pair<std::uint8_t, Kind>{11, Kind::intro}));
+    CHECK(OfEvent("SageOfSpirit_BossChange") == std::optional(std::pair<std::uint8_t, Kind>{10, Kind::intro}));
+    CHECK(OfEvent("InsideGanonCastle_Dungeon_BossBind0") == std::optional(std::pair<std::uint8_t, Kind>{12, Kind::intro}));
+    // Mini-bosses have no row.
+    CHECK_FALSE(OfEvent("SageOfSpirit_MiddleBossEnd"));
+}

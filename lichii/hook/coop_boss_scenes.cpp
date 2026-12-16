@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "coop_boss_scenes.h"
 
+#include "coop_boss_watch.h"  // design-boss-event-flag-0142 P3: kAskScenes
+
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -24,25 +26,18 @@ namespace {
 // shutter asks Get_StoneOfWater_BossAppear at every pass (NomralEvent and ShutterEvent), and after the fight's start
 // (Get_StoneOfWater_IsAfter_Step13_01_Exp) that flow only opens the door: no intro, so the name cannot say one.
 constexpr std::array<Boss, kBossCount> kBosses{{
-    {"Queen Gohma", "Dm_Deku_BossIn", "Dm_Deku_BossOut", 0, {"InsideTheDekuTree_BossAppear"},
-     {"InsideTheDekuTree_BossDie", "InsideTheDekuTree_BossDie_DreamWorld"}},
-    {"King Dodongo", "Dm_DodongoCave_BossIn", "Dm_DodongoCave_BossOut", 1, {"Get_StoneOfFire_AppearBoss"},
-     {"Get_StoneOfFire_DefeatBoss"}},
-    {"Barinade", "Dm_InsideJabu_Jabu_BossIn", "Dm_InsideJabu_Jabu_BossOut", 2, {}, {"Get_StoneOfWater_DestroyBoss"}},
+    {"Queen Gohma", "Dm_Deku_BossIn", "Dm_Deku_BossOut", 0, {}, {}},  // her appear and death: boss-asked (kBossActors)
+    {"King Dodongo", "Dm_DodongoCave_BossIn", "Dm_DodongoCave_BossOut", 1, {"Get_StoneOfFire_AppearBoss"}, {}},
+    {"Barinade", "Dm_InsideJabu_Jabu_BossIn", "Dm_InsideJabu_Jabu_BossOut", 2, {}, {}},
     {"Phantom Ganon", "Dm_ForestTemple_BossIn", "Dm_ForestTemple_BossOut", 3,
-     {"ForestTemple_SageOfForest_PhantomGanonAppearance"},
-     {"ForestTemple_SageOfForest_PhantomGanonDefeat"}},
-    {"Volvagia", "Dm_FireTemple_BossIn", "Dm_FireTemple_BossOut", 4, {"SageOfFire_BossAppear"}, {"SageOfFire_DefeatBoss"}},
-    {"Morpha", "Dm_WaterTemple_BossIn", "Dm_WaterTemple_BossOut", 5, {"Demo_SageOfWater_BossAppears"},
-     {"Demo_SageOfWater_BossDefeat"}},
-    {"Bongo Bongo", "Dm_ShadowTemple_BossIn", "Dm_ShadowTemple_BossOut", 6, {"ShadowTemple_BossAppear"},
-     {"ShadowTemple_BossWin"}},
-    {"Twinrova", "Dm_SpiritTemple_BossIn", "Dm_SpiritTemple_BossOut", 7, {"SageOfSpirit_BossStart"},
-     {"SageOfSpirit_BossEnd"}},
-    {"Ganondorf", "Dm_InsideGanonCastle_BossIn", "Dm_InsideGanonCastle_BossOut", -1, {},
-     {"InsideGanonCastle_Dungeon_BossDie_1"}},
+     {"ForestTemple_SageOfForest_PhantomGanonAppearance"}, {}},
+    {"Volvagia", "Dm_FireTemple_BossIn", "Dm_FireTemple_BossOut", 4, {"SageOfFire_BossAppear"}, {}},
+    {"Morpha", "Dm_WaterTemple_BossIn", "Dm_WaterTemple_BossOut", 5, {"Demo_SageOfWater_BossAppears"}, {}},
+    {"Bongo Bongo", "Dm_ShadowTemple_BossIn", "Dm_ShadowTemple_BossOut", 6, {"ShadowTemple_BossAppear"}, {}},
+    {"Twinrova", "Dm_SpiritTemple_BossIn", "Dm_SpiritTemple_BossOut", 7, {"SageOfSpirit_BossStart"}, {}},
+    {"Ganondorf", "Dm_InsideGanonCastle_BossIn", "Dm_InsideGanonCastle_BossOut", -1, {}, {}},
     // (Ganon's first half asks InsideGanonCastle_Dungeon_Boss_GetMasterSword at 1% life: mid-fight, not its death)
-    {"Ganon", "Dm_FinalBattle_BossIn", "Dm_FinalBattle_BossOut", -1, {}, {"InsideGanonCastle_Dungeon_BossDie_2"}},
+    {"Ganon", "Dm_FinalBattle_BossIn", "Dm_FinalBattle_BossOut", -1, {}, {}},
     // Mid-fight cutscenes that make the next stage (2026-11-21): shared as an "intro" of their own, with no room
     // (nobody is moved: the area is near the starter). Koume and Kotake dead, the game asks SageOfSpirit_BossChange,
     // whose flow makes the merged Twinrova: in a two-game run only one game asked it, and the other never had a
@@ -54,6 +49,39 @@ constexpr std::array<Boss, kBossCount> kBosses{{
     // blow): played in one game only, the other's Ganon was never bound.
     {"Ganon (bound for the last blow)", "InsideGanonCastle_Dungeon_BossBind0", "", -1, {}, {}},
 }};
+
+// design-boss-event-flag-0142 phase 3: each row's actor, whose own scenes (BossCommon.StartEvent: its Appear and Die,
+// CoopBossWatch::kAskScenes, docs/boss-multiplayer.md "Who asks which scene") are this row's intro and death settings
+// too; their names left intro_asks / outro_asks (one table, the boss's own). A setting that is another row's intro
+// (Ganon's GetMasterSword at 1% life, the sisters' merge, Ganon's bind) is that row's, never derived. Empty: none.
+constexpr std::array<std::string_view, kBossCount> kBossActors{
+    "Enemy_DungeonBoss_Gohma",    "Enemy_DungeonBoss_Dodongo",  "Enemy_DungeonBoss_Barinade",
+    "Enemy_DungeonBoss_PhantomGanon", "Enemy_DungeonBoss_Volvagia", "Enemy_DungeonBoss_Morpha",
+    "Enemy_DungeonBoss_BongoBongo", "Enemy_DungeonBoss_Twinrova", "Enemy_DungeonBoss_Ganondorf",
+    "Enemy_DungeonBoss_Ganon",    "",                           "",
+    "",
+};
+
+bool AnyRowIntro(std::string_view setting) {
+    return std::any_of(kBosses.begin(), kBosses.end(), [setting](const Boss& b) { return b.intro == setting; });
+}
+
+// The boss-asked setting of row i with this StartEvent key ("Appear", "Die"), n-th (nothing: none).
+std::string_view AskedSetting(std::size_t i, std::string_view key, std::size_t n = 0) {
+    if (i >= kBossActors.size() || kBossActors[i].empty()) return {};
+    for (const CoopBossWatch::AskScene& s : CoopBossWatch::kAskScenes) {
+        if (s.actor == kBossActors[i] && s.key == key && !AnyRowIntro(s.setting) && n-- == 0) return s.setting;
+    }
+    return {};
+}
+
+bool IsAsked(std::size_t i, std::string_view key, std::string_view name) {
+    for (std::size_t n = 0;; ++n) {
+        const std::string_view s = AskedSetting(i, key, n);
+        if (s.empty()) return false;
+        if (s == name) return true;
+    }
+}
 
 const CoopBoss::Room* RoomOf(const Boss& b) {
     return b.room < 0 ? nullptr : CoopBoss::RoomByIndex(static_cast<std::uint8_t>(b.room));
@@ -71,10 +99,12 @@ const CoopBoss::Room* RoomOf(const Boss& b) {
 // have no room) the death flow, as before.
 std::string_view DeathToAsk(const Boss& b, const std::optional<std::string>& scene) {
     const CoopBoss::Room* room = RoomOf(b);
-    if (room == nullptr || !scene || *scene != room->scene || b.outro_asks[0].empty()) {
+    const std::size_t i = static_cast<std::size_t>(&b - kBosses.data());
+    const std::string_view asked = !b.outro_asks[0].empty() ? b.outro_asks[0] : AskedSetting(i, "Die");
+    if (room == nullptr || !scene || *scene != room->scene || asked.empty()) {
         return b.outro;
     }
-    return b.outro_asks[0];
+    return asked;
 }
 
 bool Finite(const Vec& p) {
@@ -96,10 +126,10 @@ std::optional<std::pair<std::uint8_t, Kind>> OfEvent(std::string_view name) {
         const auto asks = [&](const std::array<std::string_view, 2>& list) {
             return std::find(list.begin(), list.end(), name) != list.end() && !name.empty();
         };
-        if (name == b.intro || asks(b.intro_asks)) {
+        if (name == b.intro || asks(b.intro_asks) || IsAsked(i, "Appear", name)) {
             return std::pair{static_cast<std::uint8_t>(i), Kind::intro};
         }
-        if (name == b.outro || asks(b.outro_asks)) {
+        if (name == b.outro || asks(b.outro_asks) || IsAsked(i, "Die", name)) {
             return std::pair{static_cast<std::uint8_t>(i), Kind::outro};
         }
     }

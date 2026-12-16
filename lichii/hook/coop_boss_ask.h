@@ -39,8 +39,10 @@ enum class Verdict : std::uint8_t {
     pass,         // not a boss-asked scene, or no copy of its boss here, or ours: the game decides
     owner_asked,  // a copy's request, its owner asked within kOwnerAskUs: let through
     hold,         // a copy's request before its owner's ask: "not taken"
-    held_too_long // held kHoldMaxUs: let through (the line says so)
+    held_too_long, // held kHoldMaxUs: let through (the line says so)
+    glue_asked     // our scene glue asks it (another game started that scene: its owner asked): let through
 };
+inline constexpr std::uint64_t kGlueAskUs = 30'000'000;  // a scene our glue asks passes the gate this long
 std::string_view VerdictName(Verdict v);
 
 class Book {
@@ -57,6 +59,8 @@ public:
     void CopyRose(std::uint64_t key, std::uint64_t now_us);
     // The copies whose flag is to be set now (each owner ask at most once), with their names.
     std::vector<Boss> Due(std::uint64_t now_us);
+    // Our scene glue asks for `request` itself now (coop_boss_scenes.h Actions::play: another game started it).
+    void Allow(std::string_view request, std::uint64_t now_us);
     // The wrap (any game thread): our game asks for the event `request`.
     Verdict Gate(std::string_view request, std::uint64_t now_us);
     // The gate's lines since the last take ("boss ask: ...").
@@ -80,6 +84,7 @@ private:
     std::map<std::uint64_t, Copy> copies_;
     std::map<std::uint64_t, Owned> owned_;
     std::map<std::string, std::uint64_t, std::less<>> held_since_;  // by setting
+    std::map<std::string, std::uint64_t, std::less<>> allowed_;     // by setting: our glue asked it then
     std::map<std::string, std::uint32_t, std::less<>> said_;        // lines per setting and verdict (bounded)
     std::vector<std::string> lines_;
     void Say(std::string line);

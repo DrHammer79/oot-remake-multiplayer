@@ -16,6 +16,7 @@ std::string_view VerdictName(Verdict v) {
         case Verdict::owner_asked: return "let through (owner asked)";
         case Verdict::hold: return "held (no owner ask yet)";
         case Verdict::held_too_long: return "let through (held 90 s)";
+        case Verdict::glue_asked: return "let through (our scene glue asked it: another game started it)";
     }
     return "pass";
 }
@@ -118,6 +119,11 @@ Verdict Book::Gate(std::string_view request, std::uint64_t now_us) {
         }
     }
     if (!copy_here) return Verdict::pass;
+    if (const auto a = allowed_.find(setting);
+        a != allowed_.end() && now_us >= a->second && now_us - a->second < kGlueAskUs) {
+        held_since_.erase(std::string(setting));
+        return Verdict::glue_asked;  // (no line: the glue's own line says it)
+    }
     const auto said = [&](Verdict v) {
         const std::string tag = std::string(setting) + "/" + std::string(VerdictName(v));
         std::uint32_t& n = said_[tag];
@@ -138,6 +144,11 @@ Verdict Book::Gate(std::string_view request, std::uint64_t now_us) {
     return said(Verdict::hold);
 }
 
+void Book::Allow(std::string_view request, std::uint64_t now_us) {
+    std::lock_guard lock(mutex_);
+    allowed_[std::string(CoopBossWatch::SettingOf(request))] = std::max<std::uint64_t>(now_us, 1);
+}
+
 void Book::Say(std::string line) {
     if (lines_.size() < 64) lines_.push_back(std::move(line));
 }
@@ -153,6 +164,7 @@ void Book::Forget() {
     copies_.clear();
     owned_.clear();
     held_since_.clear();
+    allowed_.clear();
     said_.clear();
     lines_.clear();
 }
