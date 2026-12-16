@@ -4427,8 +4427,8 @@ public:
     std::mutex platforms_mutex_;
     std::vector<coop::protocol::PlatformClock> platforms_in_;  // under platforms_mutex_
     std::vector<coop::protocol::PlatformCounter> counters_in_;  // under platforms_mutex_
-    // design-door-open-seen-0142 (LICHII_COOP_DOOR_SEEN, off unless 1 until the owner's hand check): another
-    // player's door seen opening here (coop_door_seen.h).
+    // design-door-open-seen-0142 + build-sync-world-0144 P1 (LICHII_COOP_DOOR_SEEN=0 turns it off): another
+    // player's door open here as that player's (coop_door_seen.h).
     bool door_seen_on_ = false;
     std::mutex doors_mutex_;
     std::vector<coop::protocol::DoorPlay> doors_in_;  // under doors_mutex_
@@ -9554,7 +9554,7 @@ Objects& Instance() {
             objects.switch_share_mode_ = share == "0" ? 0 : share == "probe" ? 2 : 1;
         }
         objects.scrubs_on_ = EnvOnUnlessZero("LICHII_COOP_SCRUBS");  // issue 149, on unless =0
-        objects.door_seen_on_ = EnvText("LICHII_COOP_DOOR_SEEN") == "1";  // design-door-open-seen-0142: off unless 1
+        objects.door_seen_on_ = EnvText("LICHII_COOP_DOOR_SEEN") != "0";  // build-sync-world-0144 P1: on unless 0
         objects.ocarina_probe_on_ = EnvFlag("LICHII_COOP_OCARINA_PROBE");  // issue 152, reads only
         // On by default (=0 turns it off): a life an enemy must lose is given
         // to the game as a whole hit, so it flinches, is knocked back and a
