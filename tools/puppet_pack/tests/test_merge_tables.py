@@ -4393,6 +4393,35 @@ class ProfileOrderTest(unittest.TestCase):
         self.write_profile([{"id": "local/c", "path": "mods/c"}], mods_recorded=True)
         self.assertEqual(self.order(), ["c"])             # (recorded: a folder it does not name was copied in since)
 
+    def test_row_1224_a_nested_unnamed_folder_wins_over_a_listed_one_as_v4_orders(self):
+        # (fix-rows-winner-mod-order-0144, row 1224: 'Fierce Deity Mask - OG' listed, the nested
+        # MajorasMask-v1.0.2/MajorasMask-v1.0.2/MajorasMask dropped in and not named, both ship RSDB/ActorInfo: v4 puts the
+        # rows the list names first and the others after them by id, the last one's file wins; the module's
+        # LongshotOrder orders the same, mods_v4_test "row 1224")
+        fierce, nested = "Fierce Deity Mask - OG", "MajorasMask-v1.0.2/MajorasMask-v1.0.2/MajorasMask"
+        for m in (fierce, nested):
+            self.put_table(m, {1: 1})
+        self.write_profile([{"id": f"local/{fierce}", "path": f"mods/{fierce}"}])
+        self.assertEqual(self.order(), [fierce, nested])
+        self.write_profile([{"id": f"local/{nested}", "path": f"mods/{nested}"}])
+        self.assertEqual(self.order(), [nested, fierce])
+        self.write_profile([])
+        self.assertEqual(self.order(), [fierce, nested])   # (both unnamed: by id, local/majoras... last)
+        self.write_profile([{"id": f"local/{fierce}", "path": f"mods/{fierce}"}], mods_recorded=True)
+        self.assertEqual(self.order(), [fierce])            # (recorded: the nested one was copied in since: off)
+
+    def test_a_folder_under_a_mod_toml_folder_is_no_mod(self):
+        # (Longshot v4 code_mods::walk and the module's Find stop at a folder with mod.toml: a romfs under it is never
+        # served, so the merge must not take its tables as the winner's)
+        self.put_table("Fierce Deity Mask - OG", {1: 1})
+        self.put_table("MajorasMask-v1.0.2/MajorasMask", {1: 1})
+        with open(self.path("MajorasMask-v1.0.2", "mod.toml"), "w") as f:
+            f.write('name = "Majora"\n')
+        self.put_table(".hidden/x", {1: 1})
+        self.assertEqual(sorted(mt.find_mods(self.mods)), ["Fierce Deity Mask - OG"])
+        self.write_profile([])
+        self.assertEqual(self.order(), ["Fierce Deity Mask - OG"])
+
     def test_a_folder_is_switched_by_its_exact_id_only(self):
         # (review CHANGES round 4: Longshot v4 loader/mod.rs read_state, the module's FromList + TomlRows, kit-paths.ps1
         # Test-KitModListOff: only the first entry with the folder's exact id switches it; a mod.toml folder with no

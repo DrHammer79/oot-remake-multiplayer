@@ -18,6 +18,7 @@
 #include <string_view>
 #include <vector>
 
+#include "coop/presence/presence.hpp"
 #include "coop/protocol/codec.hpp"
 #include "coop_form_copies_game.h"
 #include "coop_pose.h"
@@ -2398,4 +2399,145 @@ TEST_CASE("pose: rot32 on a captured pose stream (POSE_CAPTURE=<file of LICHII_C
     CHECK(bone_deg < 0.2);
     CHECK(limb_off < 0.006);
     CHECK(flips_off_zero == 0);
+}
+
+// fix-players-choppy-0144: at 4+ watchers a pose carries ~60 of Link's ~120 moving bones, so a fast bone comes in
+// every 2nd-4th pose. Fill held it between (drawn still for 2-4 intervals, then a jump: the 5-player log's "limbs:
+// uneven 0.3-0.6, jumps 17-220/s"); now it is blended between the poses that carried it. Bone 1 goes in every pose,
+// bone 2 (a limb's swing, 0.8 rad once a second: past idle-twitch's slow ramp) in every 3rd; 15 poses a second, each
+// 120 ms old when it comes; drawn every 16 ms. Before: at the samples' delay (230 ms). After: blended by bone, at the
+// delay that covers the bone's resend gap (338 ms); at 230 ms blending by bone alone is worse (checked).
+TEST_CASE("pose: a fast bone left out of poses is drawn between its own sends, not held and jumped") {
+    auto angle_of = [](const CoopPose::Quat& q) { return 2.0f * std::atan2(q[2], q[3]); };
+    auto quat = [](float a) { return CoopPose::Quat{0.0f, 0.0f, std::sin(a / 2), std::cos(a / 2)}; };
+    struct Out {
+        float worst_step = 0.0f;   // the largest frame step of bone 2 (radians)
+        float worst_error = 0.0f;  // the largest distance from where it really was at the shown time
+        int held_then_jumped = 0;  // frames bone 2 moved after 3+ still frames
+    };
+    auto run = [&](bool tell_sent, std::uint64_t delay_ms) {
+        CoopPose::Track t;
+        const std::uint64_t interval = 66;
+        const std::uint64_t start = 10'000;
+        std::uint64_t made = start;
+        int k = 0;
+        Out o;
+        std::optional<float> last;
+        int still = 0;
+        // Each pose comes 120 ms after it was made; a frame every 16 ms draws now - 230 ms.
+        for (std::uint64_t now = start; now < start + 3'000; now += 16) {
+            for (; made + 120 <= now; made += interval, ++k) {
+                CoopPose::Pose p;
+                p.skeleton = 7;
+                // a limb's swing: 0.8 rad either way, once a second (a run's step)
+                const float a = 0.8f * std::sin(6.2831853f * static_cast<float>(made - start) / 1000.0f);
+                CoopPose::BonePose b1;
+                b1.bone = 1;
+                b1.rotation = quat(a);
+                p.bones.push_back(b1);
+                if (k % 3 == 0) {
+                    CoopPose::BonePose b2;
+                    b2.bone = 2;
+                    b2.rotation = quat(a);
+                    p.bones.push_back(b2);
+                }
+                if (tell_sent) {
+                    t.Add(std::move(p), now, made);
+                } else {
+                    t.Push(t.Fill(std::move(p)), now, made);  // the old way: every bone of the filled pose counts
+                }
+            }
+            if (now < start + 600) continue;  // settled
+            const auto shown = t.At(now, delay_ms);
+            REQUIRE(shown);
+            REQUIRE(shown->bones.size() == 2);
+            const float a = angle_of(*shown->bones[1].rotation);
+            const float truth = 0.8f * std::sin(6.2831853f * static_cast<float>(now - delay_ms - start) / 1000.0f);
+            o.worst_error = std::max(o.worst_error, std::fabs(a - truth));
+            if (last) {
+                const float step = std::fabs(a - *last);
+                o.worst_step = std::max(o.worst_step, step);
+                if (step < 1e-5f) {
+                    ++still;
+                } else {
+                    if (still >= 3) ++o.held_then_jumped;
+                    still = 0;
+                }
+            }
+            last = a;
+        }
+        return o;
+    };
+    const Out before = run(false, 230);
+    const Out after_230 = run(true, 230);
+    // The delay the fix sets for this stream (ShowDelay: 90th percentile age 120 + the bone's resend gap 198 +
+    // kPoseMarginUs 20).
+    const Out after = run(true, 338);
+    MESSAGE("same 230 ms delay, blended by bone: worst step " << after_230.worst_step << " rad, "
+                                                              << after_230.held_then_jumped << " held-then-jumped");
+    MESSAGE("bone sent every 3rd pose: worst frame step " << before.worst_step << " rad, " << before.held_then_jumped
+                                                           << " held-then-jumped, worst error " << before.worst_error
+                                                           << " rad -> " << after.worst_step << " rad, "
+                                                           << after.held_then_jumped << ", " << after.worst_error << " rad");
+    CHECK(before.held_then_jumped > 5);
+    CHECK(after.held_then_jumped == 0);
+    CHECK(after.worst_step < before.worst_step);
+    CHECK(after.worst_error < before.worst_error);
+}
+
+// fix-players-choppy-0144 (review): the delay Presence sets for the stream Link's own picker makes (BonePicker, PlanFor):
+// 300 bones, 120 of them swinging `swing` rad once a second, the rest breathing (0.02 rad every 4 s). Slow bones go
+// every 100-500 ms (their change is under a packed step for long) and are eased by the track: they must not set the
+// delay, or every session's players, and the enemies they own, are drawn later for bones that need none of it.
+TEST_CASE("pose: only bones that really move set the show delay: a small or still session keeps the samples' aim") {
+    auto delay_ms = [](std::size_t watchers, std::uint64_t age_us, float swing) {
+        coop::presence::Presence p;
+        coop::protocol::Welcome w;
+        w.player_number = 1;
+        p.on_welcome(w);
+        coop::protocol::PlayerJoined join;
+        join.player_number = 2;
+        join.nickname = "Zelda";
+        REQUIRE(p.on_joined(join));
+        const CoopPose::StreamPlan plan = CoopPose::PlanFor(watchers);
+        CoopPose::BonePicker picker;
+        std::uint32_t seq = 0;
+        for (std::uint64_t ms = 100'000; ms < 110'000; ms += plan.IntervalMs()) {
+            const float t = static_cast<float>(ms - 100'000) / 1000.0f;
+            coop::protocol::PlayerPose pose;
+            for (std::uint16_t i = 0; i < 300; ++i) {
+                const float breath = 0.02f * std::sin(1.5708f * t + 0.1f * i);
+                const float a = i < 120 && swing > 0.0f ? swing * std::sin(6.2832f * t + 0.3f * i) : breath;
+                coop::protocol::PoseBone b;
+                b.bone = i;
+                b.rotation = CoopPose::PackRot32({0.0f, 0.0f, std::sin(a / 2), std::cos(a / 2)});
+                pose.bones.push_back(b);
+            }
+            pose.bones = picker.Pick(7, pose.bones, ms, plan.bytes - CoopPose::kPoseHeaderBytes);
+            const std::uint64_t made = ms * 1000, now = made + age_us;
+            coop::protocol::PlayerSample s;
+            s.player_number = 2;
+            s.position = coop::protocol::Vec3{0, 0, 0};
+            s.time = {made, ++seq};
+            p.on_sample(s);
+            p.seen(2, made, now);
+            pose.player_number = 2;
+            pose.skeleton = 7;
+            pose.time = {made, seq};
+            p.seen_pose(2, pose, now);
+            p.shown(2, now);
+        }
+        return p.show_delay_us(2) / 1000;
+    };
+    const auto lan_still = delay_ms(1, 5'000, 0.0f), lan_run = delay_ms(1, 5'000, 0.8f);
+    const auto net_still = delay_ms(4, 120'000, 0.0f), net_run = delay_ms(4, 120'000, 0.8f);
+    MESSAGE("delay ms: 2 players still " << lan_still << ", running " << lan_run << "; 5 players still " << net_still
+                                          << ", running " << net_run);
+    CHECK(lan_still <= 100);   // the samples' aim: 5 + 60, or presence's floor
+    CHECK(lan_run <= 100);
+    CHECK(net_still == 180);   // 120 + 60
+    CHECK(net_run > 220);      // a bone in every 2nd-4th pose: its gap is covered
+    CHECK(net_run <= 120 + 250 + 20);
+    static_assert(coop::presence::ShowDelay::kFastRad == CoopPose::kRampRad);
+    static_assert(coop::presence::ShowDelay::kFastUnit == CoopPose::kRampUnit);
 }

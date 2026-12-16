@@ -660,6 +660,28 @@ Check ((Read-ReportZip $shRep.Zip) -notmatch 'Before the crash' -and $shTails.Co
 [void](New-ProblemReport @($short) @{ choice = 'on'; runs = @(); sent = [ordered]@{} } (Join-Path $tmp 'sh2') '' 'Testuser' 'TESTPC-01' $null $null $shTails)
 Check ($shTails.Count -eq 3 -and $shTails[2] -like '*joining <name>''s game*') 'a short log: its one line, the LAN host''s name masked'
 
+# filter-26 (0144): a kept enemy form not taken again, a stun look never shown and a dropped kept hit are designed notes
+$ctx26 = @(
+    '[hos Presentation Thread] coop: enemy form: not taken again: no load followed the end (Enemy_Stalchild, after the form''s actor went)',
+    '[hos Presentation Thread] coop: enemy form: not taken again: no load followed the end (Enemy_Freezard, after an event)',
+    '[hos Presentation Thread] coop: enemy form: not taken again: the re-take was refused (Enemy_Stalchild, after a loading zone)',
+    '[hos Presentation Thread] coop: enemy form: not taken again: forms are off',
+    '[hos sead::MainThread] coop: pvp stun: P1''s copy never showed the stun pose in 2000 ms (last no shown body): no boomerang stun look (refused, or the shown body never played it)',
+    '[hos Presentation Thread] coop: objects: share a hit for our enemy that was not here was lost (1 from player 2)'
+)
+foreach ($l in $ctx26) { Check ((Get-ProblemKind $l) -eq 'context') "filter-26 context: $l" }
+foreach ($l in @(
+    '[hos host] coop: enemy form: the start was refused',
+    '[hos host] coop: pvp native: the client refused the hit',
+    '[hos host] coop: objects: share damage to our enemy was lost'
+)) { Check ((Get-ProblemKind $l) -eq 'problem') "filter-26 problem: $l" }
+$s26 = @{ choice = 'on'; runs = @(); sent = [ordered]@{} }
+$log26 = New-Log 'filter26_log.txt' 'abcd2626abcd2626abcd2626abcd2626' $ctx26
+Check ($null -eq (New-ProblemReport @($log26) $s26 (Join-Path $tmp 'f26') '' 'Testuser' 'TESTPC-01')) 'filter-26: these lines alone make no report'
+$log26r = New-Log 'filter26_real_log.txt' 'abce2626abce2626abce2626abce2626' ($ctx26 + '[hos host] coop: enemy form: the start was refused')
+$r26 = New-ProblemReport @($log26r) $s26 (Join-Path $tmp 'f26real') '' 'Testuser' 'TESTPC-01'
+Check ($null -ne $r26 -and (Read-ReportZip $r26.Zip) -match 'not taken again: no load followed' -and (Read-ReportZip $r26.Zip) -match 'never showed the stun pose' -and (Read-ReportZip $r26.Zip) -match 'enemy that was not here was lost') 'filter-26: beside a real problem they stay in the text'
+
 Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 if ($failed) { Write-Host "$failed check(s) failed"; exit 1 }
 Write-Host 'problem report tests: all passed'

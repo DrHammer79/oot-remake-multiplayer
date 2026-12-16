@@ -1851,7 +1851,7 @@ enum class HoldBlock : std::uint8_t {
     bodies_held,        // no real Player of the carrier because the module holds player bodies (SetCreatesHeld)
     no_carrier,         // no live real Player of the carrier here (only a look donor, or none yet)
     carrier_no_lifter,  // its real Player's Lifter does not read
-    no_liftable,        // our Link has no Liftable (a mod's Player_Child pack without the LiftableRef)
+    no_liftable,        // our Link has no Liftable (a mod's Player_Child or Player_Adult pack without the LiftableRef)
 };
 
 // The rule. `seat`: the carry seat ride is on (needs neither the Lifter nor the Liftable). `liftable` unset: not read
@@ -1874,7 +1874,7 @@ inline const char* HoldBlockText(HoldBlock b) {
     case HoldBlock::bodies_held: return "our game holds player bodies (restart the game)";
     case HoldBlock::no_carrier: return "our game has no real Player of the carrier";
     case HoldBlock::carrier_no_lifter: return "the carrier's real Player here has no Lifter read";
-    case HoldBlock::no_liftable: return "our Link has no Liftable (a mod's Player_Child pack)";
+    case HoldBlock::no_liftable: return "our Link has no Liftable (a mod's Player_Child or Player_Adult pack)";
     }
     return "?";
 }

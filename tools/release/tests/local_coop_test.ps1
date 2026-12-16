@@ -1348,6 +1348,21 @@ try {
     $null = cmd /c mklink /J (Join-Path $p3 'mods') $m1
     [void](Initialize-KitV4LocalProfile $inst 3 6>$null)
     Check (-not (Test-Link (Join-Path $p3 'mods')) -and (Read-File (Join-Path $p3 'mods\coop-puppet\coop_puppet.json')) -eq '{ "pack": 3 }' -and (Read-File (Join-Path $m1 'coop-mods.settings.json')) -eq 'p1 settings') 'local pack: an older junction is replaced by a real copy, player 1''s mods untouched'
+    # --- fix-local-coop-join-wait-0144: the host's shared mod settings (the randomizer's seed) are player 1's in player N's ---
+    Write-File (Join-Path $m1 'oot-remake-randomizer\mod.json') '{ "id": "oot-remake-randomizer", "settings": [ { "key": "on", "shared": true }, { "key": "seed", "shared": true }, { "key": "look" } ] }'
+    Write-File (Join-Path $m1 'coop-mods.settings.json') '{ "settings": { "oot-remake-randomizer": { "on": "1", "seed": "P1SEED" } } }'
+    Write-File (Join-Path $m2 'coop-mods.settings.json') '{ "settings": { "oot-remake-randomizer": { "seed": "OLDSEED", "look": "mine" }, "other": { "k": "v" } } }'
+    $out = (Initialize-KitV4LocalProfile $inst 2 6>&1 | Out-String)
+    $s2 = ([System.IO.File]::ReadAllText((Join-Path $m2 'coop-mods.settings.json')) | ConvertFrom-Json).settings
+    Check ($s2.'oot-remake-randomizer'.seed -eq 'P1SEED' -and $s2.'oot-remake-randomizer'.on -eq '1' -and $s2.'oot-remake-randomizer'.look -eq 'mine' -and $s2.other.k -eq 'v' -and $out -match 'player 2: 2 of the host''s mod settings') 'shared settings: player 2 takes player 1''s seed and switch (an older session''s seed made game 2 build a seed nobody played), its own settings stay'
+    Check (@(Sync-KitV4LocalSharedSettings (Join-Path $vh 'profile') $p2 2 6>$null)[-1] -eq 0) 'shared settings: the same again: nothing written'
+    Write-File (Join-Path $m1 'coop-mods.settings.json') '{ "settings": {} }'
+    Check (@(Sync-KitV4LocalSharedSettings (Join-Path $vh 'profile') $p2 2 6>$null)[-1] -eq 2) 'shared settings: player 1 has none set: player 2''s go too (both the mod''s default)'
+    $s2 = ([System.IO.File]::ReadAllText((Join-Path $m2 'coop-mods.settings.json')) | ConvertFrom-Json).settings
+    Check ($null -eq $s2.'oot-remake-randomizer'.seed -and $s2.'oot-remake-randomizer'.look -eq 'mine' -and $s2.other.k -eq 'v') 'shared settings: only the shared ones went'
+    Write-File (Join-Path $m1 'coop-mods.settings.json') 'not json'
+    $before = Read-File (Join-Path $m2 'coop-mods.settings.json')
+    Check (@(Sync-KitV4LocalSharedSettings (Join-Path $vh 'profile') $p2 2 6>$null)[-1] -eq 0 -and (Read-File (Join-Path $m2 'coop-mods.settings.json')) -eq $before) 'shared settings: player 1''s file not readable: player 2''s left as it is'
     $script:KitLocalProtectedOf = $null; $script:KitLocalBlockEvents = $null
     # --- Named setups (design-local-display-361 row R4: local_preset_1..3, the setup window's Save as / Delete) ---
     $kitP = Join-Path $root 'kitP'
