@@ -270,6 +270,10 @@ TEST_CASE("boss aim keeper: idle for kIdleUs -> another player for a while, the 
     seen.hit = true;
     CHECK_FALSE(k.See(kBoss, 2 * CoopBossAim::kIdleUs - 2, seen).idle);
     seen.hit = false;
+    // Its first place is acting; a bob under kMovedM is not (moving kMovedM is: the test below).
+    seen.at = coop::protocol::Vec3{0.0f, 0.0f, 0.0f};
+    CHECK_FALSE(k.See(kBoss, 2 * CoopBossAim::kIdleUs - 1, seen).idle);
+    seen.at = coop::protocol::Vec3{0.5f, 0.2f, 0.0f};
     const std::uint64_t t = 3 * CoopBossAim::kIdleUs;
     const auto said = k.See(kBoss, t, seen);
     REQUIRE(said.idle);
@@ -323,4 +327,17 @@ TEST_CASE("boss aim keeper: a lost target is said once per loss, only after it h
     const std::uint64_t other = 0x2000;
     k.Keep(std::span<const std::uint64_t>(&other, 1));
     CHECK_FALSE(k.TakeForce(kBoss));
+}
+
+TEST_CASE("boss aim keeper: a boss that moves kMovedM in one looping animation is acting, not idle") {
+    using CoopBossAim::Keeper;
+    Keeper k;
+    Keeper::Seen seen;
+    seen.sign = 1;
+    seen.actor_target = true;
+    seen.at = coop::protocol::Vec3{0.0f, 0.0f, 0.0f};
+    k.See(kBoss, 0, seen);
+    seen.at = coop::protocol::Vec3{CoopBossAim::kMovedM, 0.0f, 0.0f};
+    CHECK_FALSE(k.See(kBoss, CoopBossAim::kIdleUs, seen).idle);  // it walked: acting
+    CHECK(k.See(kBoss, 2 * CoopBossAim::kIdleUs, seen).idle);    // stood there since
 }
