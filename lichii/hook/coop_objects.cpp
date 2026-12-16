@@ -6233,7 +6233,7 @@ private:
                     // longer plays (a held spin charge let go) goes again as an end, read every kTrackEveryMs.
                     const u64 effects =
                         xlink ? r.Get<u64>(xlink + CoopPuppetSound::addr::kXLinkEffectUser).value_or(0) : 0;
-                    CoopLinkSound::SetOurEffectUser(effects);
+                    CoopLinkSound::SetOurEffectUser(effects, xlink);
                     // And the ELink users of the pieces it holds (the sword's has the trail `Blur_Default`), by
                     // equipment slot, read as the puppet director reads a puppet's (Director::PieceIn).
                     std::array<u64, CoopLinkSound::kPieces> piece_users{};
