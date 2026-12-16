@@ -796,6 +796,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     {
         // Row 953: what of ours is in the game now (coop_body_count.h), for the physics load line.
         std::uint64_t live = 0, natives = 0, strays = 0, late = 0;
+        std::uint32_t holders = 0;  // fix-native-adopt-freeze-cause-0144: NativeHolders
         for (const Slot& s : slots_) {
             if (s.taken != 0) {
                 ++live;
@@ -803,7 +804,12 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
             }
             strays += s.strays.size();
             late += s.late.size();
+            if (s.native && s.number >= 1 && s.number < 32 &&
+                (s.phase == Phase::creating || s.phase == Phase::live || s.phase == Phase::deleting)) {
+                holders |= 1u << s.number;
+            }
         }
+        native_holders_.store(holders, std::memory_order_relaxed);
         CoopBodyCount::Set(CoopBodyCount::Field::puppets, live);
         CoopBodyCount::Set(CoopBodyCount::Field::natives, natives);
         CoopBodyCount::Set(CoopBodyCount::Field::strays, strays);
@@ -2651,6 +2657,21 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             // has room for its effect user (else the game's own setup writes through NULL); else it waits, retried.
             if (ELinkRoomWait(slot, *t, guest, now_ms)) {
                 return std::nullopt;
+            }
+            // fix-native-adopt-freeze-cause-0144: never a real Player past kMaxNativeBodies (the game's main thread hung
+            // after the take of a 5th). The Planner keeps to it; this covers its lag (a body still being deleted, a seat
+            // that just joined): the slot waits, retried each frame, no create and so no native timeout counted.
+            if (CoopNativePlayer::IsPlayerActor(t->actor)) {
+                if (const std::size_t bodies = NativeBodies(); bodies >= kMaxNativeBodies) {
+                    if (native_cap_said_.insert(slot.number).second) {
+                        Say("P" + std::to_string(slot.number) + ": its real Link (" + t->actor + ") waits: " +
+                            std::to_string(bodies) + " real Links of other players are in the game, which holds at most " +
+                            std::to_string(kMaxNativeBodies));
+                    }
+                    slot.retry_ms = now_ms;
+                    return std::nullopt;
+                }
+                native_cap_said_.erase(slot.number);
             }
             auto c = Create(slot, *t, guest);
             if (c) {
@@ -7877,6 +7898,24 @@ void Director::CreateEndedByLoad(Slot& slot, Guest& guest, std::uint64_t now_ms)
     slot.take = slot.drop = false;  // never a take or drop on the old scene's request
 }
 
+std::size_t Director::NativeBodies() const {
+    std::size_t n = 0;
+    for (const Slot& s : slots_) {
+        const bool own = s.native && (s.phase == Phase::creating || s.phase == Phase::live || s.phase == Phase::deleting);
+        if (own) ++n;
+        for (const auto& stray : s.strays) {
+            if (CoopNativePlayer::IsPlayerActor(stray.name)) ++n;
+        }
+        // A timed-out create the game may still make (Slot::Late) lands as this slot's body (adopted) or is deleted at
+        // once: one at most per slot, and none beside a body of its own (a game that never makes it never frees it).
+        if (!own && std::any_of(s.late.begin(), s.late.end(),
+                                [](const Slot::Late& l) { return CoopNativePlayer::IsPlayerActor(l.name); })) {
+            ++n;
+        }
+    }
+    return n;
+}
+
 void Director::Abandon(Slot& slot, Guest& guest, std::uint64_t now_ms, const char* why) {
     const std::uint64_t actor = slot.taken;
     if (actor == 0 || slot.vtable == 0) {
@@ -8341,6 +8380,7 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
         }
         in.targets.push_back(std::move(t));
     }
+    CapNatives(in);
     if (settings_.debug && position && now_ms - scene_since_ms_ >= settings_.debug_delay_ms) {
         if (!debug_spot_) {
             debug_spot_ = Vec3{(*position)[0] + settings_.debug_offset[0],
@@ -8503,6 +8543,54 @@ std::vector<std::string> PackCarryActors(std::string_view manifest) {
     std::sort(out.begin(), out.end());
     out.erase(std::unique(out.begin(), out.end()), out.end());
     return out;
+}
+
+// fix-native-adopt-freeze-cause-0144: at most kMaxNativeBodies real Players, seat Links counted first. The players who
+// hold one (Director::NativeHolders: creating, live or being deleted; or given one by the last plan, not made yet) keep
+// it, then the rest by number; every other player is shown by its look donor's copy (the donor IS the body, as
+// DropFallback does for a native). One log line when a player is capped or given its real Player again.
+void Planner::CapNatives(Input& in) {
+    std::vector<Target*> want;
+    for (Target& t : in.targets) {
+        if (t.number >= 1 && t.number < 32 && CoopNativePlayer::IsPlayerActor(t.actor)) want.push_back(&t);
+    }
+    const std::uint32_t held = native_held_ | native_given_;
+    std::stable_sort(want.begin(), want.end(), [held](const Target* a, const Target* b) {
+        const bool ha = (held & (1u << a->number)) != 0, hb = (held & (1u << b->number)) != 0;
+        return ha != hb ? ha : a->number < b->number;
+    });
+    const std::size_t room = kMaxNativeBodies > seat_links_ ? kMaxNativeBodies - seat_links_ : 0;
+    std::uint32_t given = 0, capped = 0;
+    for (std::size_t i = 0; i < want.size(); ++i) {
+        Target& t = *want[i];
+        const std::uint32_t bit = 1u << t.number;
+        if (i < room) {
+            given |= bit;
+            if ((native_capped_ & bit) != 0) {
+                notes_.push_back("P" + std::to_string(t.number) + ": its real Link again (" + t.actor +
+                                 "): a real Link freed room (" + std::to_string(want.size()) + " want one, " +
+                                 std::to_string(seat_links_) + " local seat(s))");
+            }
+            continue;
+        }
+        capped |= bit;
+        std::string copy = !t.donor.empty()
+                               ? t.donor
+                               : ActorFor(t.actor.find("Adult") != std::string::npos, t.color, 0, std::nullopt, false);
+        if ((native_capped_ & bit) == 0) {
+            notes_.push_back("P" + std::to_string(t.number) + ": shown by its copy (" + copy +
+                             "): the game holds at most " + std::to_string(kMaxNativeBodies) +
+                             " other players' real Links (" + std::to_string(want.size()) + " want one, " +
+                             std::to_string(seat_links_) + " local seat(s))");
+        }
+        t.actor = std::move(copy);
+        t.donor.clear();  // the donor's copy IS the body now
+        t.native_parked = false;
+        t.look_key = 0;
+        t.park_why = "";
+    }
+    native_given_ = given;
+    native_capped_ = capped;
 }
 
 std::string DropFallback(const std::string& actor, const std::string& donor, bool adult,
@@ -10067,8 +10155,17 @@ void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
     g_planner->SetDroppedHere(g_director->DroppedHere(), g_director->StandInAllowed());
     g_planner->SetCarryOff(g_director->CarryOff());
     g_planner->SetStandInAges(g_director->StandInAges());  // design-no-pack-visible-players-0143
+    // fix-native-adopt-freeze-cause-0144: local co-op's seat Links are real Players too, counted first under
+    // kMaxNativeBodies; the planner gives the remote players the rest.
+    Input seats;
+    if (main_base != 0) CoopLocalGame::AddTargets(seats);   // local co-op's players (coop_local_game.h)
+    const auto seat_links = static_cast<std::size_t>(std::count_if(
+        seats.targets.begin(), seats.targets.end(),
+        [](const Target& t) { return CoopNativePlayer::IsPlayerActor(t.actor); }));
+    g_planner->SetNativeHeld(g_director->NativeHolders(), seat_links);
     auto input = g_planner->Plan(main_base, scene, position, local_event, remotes, now_ms, own_gear, own_drawn, own_color);
-    if (main_base != 0) CoopLocalGame::AddTargets(input);   // local co-op's players (coop_local_game.h)
+    for (const std::string& line : g_planner->TakeNotes()) g_director->Note(line);
+    for (Target& t : seats.targets) input.targets.push_back(std::move(t));
     {
         // design-forms-native-463 P1 (b): a formed player's every body hidden (the enemy copy is them here).
         std::set<std::uint8_t> formed;
