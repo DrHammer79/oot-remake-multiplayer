@@ -156,6 +156,7 @@
 #include "coop_rejoin_ease.h"
 #include "coop_frame_clock.h"
 #include "coop_link_sound.h"
+#include "coop_enemy_sound.h"  // build-sync-net-lanes-0144 P3
 #include "coop_pose.h"  // row 316: OurNavi (her effects)
 #include "coop_ocarina.h"
 #include "coop_puppet_sound.h"
@@ -3242,6 +3243,27 @@ public:
             session->with_client([](coop::net::Client& c) { return c.player_number(); });
         if (self == 0) {
             return;
+        }
+        {  // build-sync-net-lanes-0144 P3 (coop_enemy_sound.h): the sound users of our shared enemies (their starts go
+           // to the others) and of our copies of the others' (the owner's starts are replayed on them).
+            std::vector<CoopEnemySound::Ours> ours;
+            std::vector<CoopEnemySound::Copy> copies;
+            const auto read = [&r](std::uint64_t a, void* o, std::size_t n) { return r.Read(a, o, n); };
+            for (const Seen& s : seen) {
+                if (!CoopDifficulty::IsEnemy(s.name, false)) continue;
+                const auto ours_now = sync_.Ours(s.address);
+                const auto id = ours_now ? sync_.IdOf(s.address) : std::nullopt;
+                if (!id) continue;  // not shared (no owner yet)
+                const u64 user = CoopLinkSound::SoundUserOf(s.address, read);
+                if (user == 0) continue;
+                if (*ours_now) {
+                    ours.push_back({user, *id});
+                } else {
+                    copies.push_back({*id, s.address, user});
+                }
+            }
+            CoopEnemySound::SetOurs(std::move(ours));
+            CoopEnemySound::SetCopies(std::move(copies));
         }
         if (!sharing_) {
             static const bool registered = [] {
@@ -6330,6 +6352,12 @@ private:
                     const u64 navi_user =
                         navi_xlink ? r.Get<u64>(navi_xlink + CoopPuppetSound::addr::kXLinkEffectUser).value_or(0) : 0;
                     CoopLinkSound::SetOurNaviEffectUser(navi_user != effects ? navi_user : 0);
+                    // build-sync-net-lanes-0144 P3: and her sound user (her voice: the game's call), sent as LINK_SOUND
+                    // piece kNaviPiece and started on our fairy's own sound user there.
+                    const u64 navi_sounds =
+                        navi_xlink ? r.Get<u64>(navi_xlink + CoopPuppetSound::addr::kXLinkSoundUser).value_or(0) : 0;
+                    CoopLinkSound::SetOurNaviSoundUser(
+                        navi_sounds != CoopLinkSound::OurUser() && navi_sounds != effects ? navi_sounds : 0);
                     static u64 tracked_ms = 0;  // the walk's thread only
                     const u64 now = SteadyNowMs();
                     if (effects != 0 && now >= tracked_ms + CoopLinkSound::kTrackEveryMs) {
@@ -7424,6 +7452,16 @@ private:
             return true;
         }();
         (void)emote_caller;
+        // build-sync-net-lanes-0144 P3: the owners' enemy sounds on our copies (coop_enemy_sound.h); no call or memory
+        // until one is heard.
+        static const bool enemy_sound_caller = [] {
+            CoopSvc::AddCaller(CoopCallerOrders::kEnemySound, [](CoopPuppet::Guest& guest, bool after_call,
+                                                                 std::uint64_t result, std::uint64_t now_ms) {
+                return CoopEnemySound::Next(guest, after_call, result, now_ms, TheBossMain().load());
+            });
+            return true;
+        }();
+        (void)enemy_sound_caller;
         const auto want = CoopDbno::TakeLifeWrite();
         if (!want || life < 0 || *want == life || memory_ == nullptr ||
             !memory_->IsValidVirtualAddressRange(life_at, 4)) {

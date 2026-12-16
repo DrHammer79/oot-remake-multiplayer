@@ -2131,10 +2131,27 @@ TEST_CASE("a Link sound has its number, channel and layout, and only the game's 
   CHECK(sender_of(n) == 16);
   const std::string longest(kMaxLinkSoundChars, 'a');
   const Bytes b = must_encode(LinkSound{0, longest});
-  REQUIRE(b.size() == kHeaderSize + 1 + 2 + kMaxLinkSoundChars);
+  REQUIRE(b.size() == kHeaderSize + 1 + 2 + kMaxLinkSoundChars + 1);  // player, the name, piece (protocol 27)
   Message back;
   REQUIRE(decode(b, back) == Error::none);
   CHECK(std::get<LinkSound>(back).name == longest);
+  CHECK(std::get<LinkSound>(back).piece == 0);
+  // build-sync-net-lanes-0144 P3: her Navi's voice rides piece kLinkEffectNavi; any other piece is refused.
+  const Bytes navi = must_encode(LinkSound{0, "Voice_LockOnEnemy_Hey", kLinkEffectNavi});
+  REQUIRE(decode(navi, back) == Error::none);
+  CHECK(std::get<LinkSound>(back) == LinkSound{0, "Voice_LockOnEnemy_Hey", kLinkEffectNavi});
+  {
+    Bytes o;
+    CHECK(encode(LinkSound{0, "Ocarina_D", 1}, o) == Error::bad_value);
+    CHECK(encode(LinkSound{0, "Ocarina_D", kLinkEffectNavi + 1}, o) == Error::bad_value);
+    Bytes held = navi;
+    held.back() = 1;  // a held piece has no sound user of its own
+    Message m1;
+    CHECK(decode(held, m1) == Error::bad_value);
+    Bytes cut = navi;
+    cut.pop_back();  // a build before protocol 27: no piece byte
+    CHECK(decode(cut, m1) != Error::none);
+  }
   Bytes out;
   CHECK(encode(LinkSound{0, ""}, out) == Error::bad_value);
   CHECK(encode(LinkSound{0, longest + "a"}, out) == Error::bad_value);

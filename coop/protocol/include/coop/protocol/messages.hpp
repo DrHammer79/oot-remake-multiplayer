@@ -243,6 +243,7 @@ enum class MessageType : std::uint16_t {
   player_look = 430,  // 430 to 434: a look of several parts (docs/protocol.md, "Looks")
   link_sound = 500,  // 500 to 509: the other Links' sounds (docs/protocol.md, "Link sounds")
   link_effect = 501,  // the other Links' effects (row 310; docs/protocol.md, "Link effects")
+  enemy_sound = 502,  // build-sync-net-lanes-0144: a shared enemy's sound, by its owner (docs/protocol.md, "Enemy sounds")
   boss_scene = 520,  // 520 to 524: boss intro and death cutscenes (docs/protocol.md, "Boss cutscenes")
   boss_heart = 521,
   boss_alive = 522,
@@ -1928,9 +1929,12 @@ struct PlayerLook {
   bool operator==(const PlayerLook&) const = default;
 };
 
+// build-sync-net-lanes-0144 (protocol 27): `piece` 0 the sender's Link's SLink user; kLinkEffectNavi her own Navi's
+// sound user (her voice, the game's call: "Voice_*" names), played on that player's fairy. Any other piece is refused.
 struct LinkSound {
   std::uint8_t player_number = kPlayerSelf;  // 0 from a client, 1 to 16 relayed
   std::string name;                          // the asset's name
+  std::uint8_t piece = 0;                    // 0 the Link; kLinkEffectNavi (declared below) her Navi's voice
   bool operator==(const LinkSound&) const = default;
 };
 // LINK_EFFECT (501, row 310): an effect the game itself started on the
@@ -1954,6 +1958,16 @@ struct LinkEffect {
   std::string name;                          // the effect's key
   std::uint8_t piece = 0;                    // 0 the Link; 1 to kLinkEffectPieces a held slot + 1; kLinkEffectNavi
   bool operator==(const LinkEffect&) const = default;
+};
+// ENEMY_SOUND (502, build-sync-net-lanes-0144, protocol 27): a sound the owner's game itself started on a shared
+// enemy it owns (the enemy's SLink user), by the asset's name (the LINK_SOUND name rule); relayed to the others in
+// the sender's place, whose game starts the same name on its copy of that enemy. Only the owner sends: a copy's own
+// starts are never sent.
+struct EnemySound {
+  std::uint8_t player_number = kPlayerSelf;  // 0 from a client, 1 to 16 relayed
+  ObjectId id;                               // the shared enemy
+  std::string name;                          // the asset's name
+  bool operator==(const EnemySound&) const = default;
 };
 inline bool valid_link_sound_name(std::string_view name) {
   if (name.empty() || name.size() > kMaxLinkSoundChars) return false;
@@ -3287,7 +3301,7 @@ using Message = std::variant<Hello, Welcome, Refused, PlayerJoined, PlayerLeft,
                              PlayerInput, PlayerForm, FormMoves, KillCredit, HorseHit, PlayerName,
                              OcarinaSound, SidePick, SideState, PossessAsk, PossessState, RoundState, SideSet, HvScore,
                              OcarinaBend, StoryEnd, Whisper, FlagDigest, FlagDigestAsk, PickupShare, FlagLoad,
-                             HvReady, HvPreflight, HvSetup, GrabState, EventRing>;
+                             HvReady, HvPreflight, HvSetup, GrabState, EventRing, EnemySound>;
 
 MessageType type_of(const Message& message);
 // A message type's name as docs/protocol.md writes it (PLAYER_POSE); "type N" for a number this build does not name.
@@ -3295,7 +3309,7 @@ MessageType type_of(const Message& message);
 std::string type_name(std::uint16_t type);
 
 // The ring lanes (EVENT_RING): events every game in the sender's scene gets, so a gap is a loss. sounds: LINK_SOUND,
-// LINK_EFFECT, EMOTE; world: WORLD_BREAK, WORLD_PLACE, WORLD_HIT, SIGN_CUT, GRASS_CUT, DOOR_PLAY, DUNGEON_EVENT,
+// LINK_EFFECT, EMOTE, ENEMY_SOUND; world: WORLD_BREAK, WORLD_PLACE, WORLD_HIT, SIGN_CUT, GRASS_CUT, DOOR_PLAY, DUNGEON_EVENT,
 // SWITCH_STATE. Nothing else has a ring (a DAMAGE goes to one owner only; a stream's next sample replaces it).
 enum class RingLane : std::uint8_t { sounds = 0, world = 1 };
 inline constexpr std::size_t kRingLanes = 2;
