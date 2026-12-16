@@ -261,7 +261,7 @@ build_one() {
   export FULL="$O/$full"
 
   step "$PLATFORM" deltas-manifest bash -c 'set -eu
-    W="$1" P="$2" V="$3" O="$4" FULL="$5" URL="$6" PRIOR="$7" OUT="$8"
+    W="$1" P="$2" V="$3" O="$4" FULL="$5" URL="$6" PRIOR="$7" OUT="$8" TRAIN="$9"
     # (one delta per base, side by side: each is one single-threaded zstd -19 of several minutes; same command as CI)
     pids=""
     while read -r p tag sha file; do
@@ -287,8 +287,8 @@ build_one() {
     for pid in $pids; do wait "$pid"; done
     python3 -I tools/release/squadala_builder.py manifest --pin hookshot/PIN-v4 --version "$V" --platform "$P" --full "$FULL" \
       --deltas "$O" --release-url "$URL" --out "$O/squadala-builders.json" --squadala-ui "$(python3 -I tools/squadala_ui_mod.py --stamp)" \
-      --train "$KEY" --extra-bases "$W/prior/prior.txt"' \
-    _ "$W" "$PLATFORM" "$VERSION" "$O" "$O/$full" "$RELEASE_URL" "$PRIOR" "$OUT"
+      --train "$TRAIN" --extra-bases "$W/prior/prior.txt"' \
+    _ "$W" "$PLATFORM" "$VERSION" "$O" "$O/$full" "$RELEASE_URL" "$PRIOR" "$OUT" "$KEY"
 
   if [ "$PLATFORM" = linux-x64 ]; then
     step "$PLATFORM" kit-fetch-check bash -c 'set -eu
