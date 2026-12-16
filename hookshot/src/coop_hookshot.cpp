@@ -630,7 +630,7 @@ void SetCopyCtx() {
                  WrapIn(HOS_COOP_WRAP_HORSE_LAST_RIDDEN) && WrapIn(HOS_COOP_WRAP_HORSE_COPY_OWNED) &&
                          WrapIn(HOS_COOP_WRAP_HORSE_REGISTER)
                      ? "wrapped: another player's horse copy is never last ridden or owned"
-                     : "not all wrapped in this hookshot.exe (patch 0095): the read guard deletes a linked copy");
+                     : "not all wrapped in this hookshot.exe (patch 0095, v4 0069): the read guard deletes a linked copy");
     }
 }
 void SetBossNative() {

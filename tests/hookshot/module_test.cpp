@@ -3243,6 +3243,28 @@ TEST_CASE("hookshot: patch 0095 (horse guard): the header is the module's, three
     CHECK(module.find("if (horse == 0 || !CoopRide::IsCopyHorse(horse)) return 0;") != std::string::npos);
 }
 
+TEST_CASE("hookshot: patch-v4 0069 (horse guard, v3 0095 on v4): three wrap sites 56-58, the module's ids, the mask bits") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches-v4" / "0069-coop-v4-horse-guard.patch");
+    const std::string ids = ReadFile(kRepo / "hookshot" / "src" / "hos_coop_horse_guard.h");
+    CHECK(ids.find("HOS_COOP_WRAP_HORSE_LAST_RIDDEN 56u") != std::string::npos);
+    CHECK(ids.find("HOS_COOP_WRAP_HORSE_COPY_OWNED 57u") != std::string::npos);
+    CHECK(ids.find("HOS_COOP_WRAP_HORSE_REGISTER 58u") != std::string::npos);
+    for (const char* row : {"name = \"coop.wrap.horseLastRidden\"", "wrapper = \"hos_coop_wrap_56\"", "f_832bf0c0",
+                            "name = \"coop.wrap.horseCopyOwned\"", "wrapper = \"hos_coop_wrap_57\"", "f_832bd500",
+                            "name = \"coop.wrap.horseRegister\"", "wrapper = \"hos_coop_wrap_58\"", "f_82e5d170",
+                            "+coop.wrap.horseLastRidden\tcore", "+coop.wrap.horseCopyOwned\tcore",
+                            "+coop.wrap.horseRegister\tcore", "+COOP_WRAPPER(56) COOP_WRAPPER(57) COOP_WRAPPER(58)",
+                            "COOP_BITS(56, 58)"})
+        CHECK(patch.find(row) != std::string::npos);
+    // (three words inside each function, at signature_offset 0x1c / 0x14 / 0x34; the v3 table checks its entry words)
+    CHECK(patch.find("signature = \"b9401828 b940b269 6b09011f\"") != std::string::npos);
+    CHECK(patch.find("signature = \"a90e4ff4 910303fd f9413828\"") != std::string::npos);
+    CHECK(patch.find("signature = \"aa0003f3 910023e1 910043e2\"") != std::string::npos);
+    // (the module answers all three through its one hos_coop_wrap, as v3's 0095)
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    CHECK(module.find("if (id >= HOS_COOP_WRAP_HORSE_FIRST && id <= HOS_COOP_WRAP_HORSE_LAST) {") != std::string::npos);
+}
+
 TEST_CASE("hookshot: patch-v4 0030 (row 521 seat case): the seat bodies' header is the module's, the export and the five areas are there") {
     const std::string patch = ReadFile(kRepo / "hookshot" / "patches-v4" / "0030-coop-v4-area-own-link.patch");
     CHECK(NewFile(patch, "host/hos_coop_seat_bodies.h") ==
