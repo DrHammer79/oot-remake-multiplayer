@@ -108,6 +108,17 @@ bool IsLive(std::string_view event);
 // played flag waiting here), its played flag and result guards land as a class-live event's did, never worse.
 bool IsLockOnly(std::string_view event);
 inline constexpr std::uint64_t kLockFallbackMs = 10000;
+// Owner 06:06 UTC 2026-12-15 (option A, an exception to row 98(2); plates and switches stay result only): a lock-only
+// event whose room locks until all its enemies are dead (generated kClears, eye_switches.py enemy_clear: every actor its
+// trigger reads is an enemy, or none and an enemy counter drives its doors: the Flare Dancers', Dead Hand's rooms).
+// Every game runs the room's own clear, camera and all: none of its triggers waits (TriggerWaits: its kills and shared
+// trigger flags land live, so our own asker asks the event), and no result of ours is set (Setter::Want: false). Before,
+// our result's EventFinish raised the clear flag, which deleted our last enemy (its kill kept) and our asker before the
+// room counted the death: the locks stayed until a load (Forest Temple room 4, owner play 2026-12-14). Its played flag
+// and result guards (the clear flag) still wait until our game played it; the row 336 fallback for these is
+// kClearFallbackMs, started again while our Link is in an event (a kill near it waits then: issue 144).
+bool IsEnemyClear(std::string_view event);
+inline constexpr std::uint64_t kClearFallbackMs = 30000;
 // The names in `outputs` ("EventBool+EventFinish"), in order.
 std::vector<std::string_view> SplitOutputs(std::string_view outputs);
 
@@ -293,7 +304,8 @@ public:
     // Row 336 (pure but for the clock): the lock-only events (IsLockOnly) of this visit whose set is given up: ended
     // without a set, or `held` (their played flag waits here: another player played them) for kLockFallbackMs from the
     // first frame seen held without a set. Each is noted once ("its flags land as a class-live event's").
-    std::set<std::string> GivenUp(const std::vector<std::string>& held, std::uint64_t now_ms);
+    // An enemy clear (IsEnemyClear) waits kClearFallbackMs instead, its clock started again while `in_event`.
+    std::set<std::string> GivenUp(const std::vector<std::string>& held, std::uint64_t now_ms, bool in_event = false);
     // The calc thread (CoopSvc caller contract).
     std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
                                          std::uint64_t main, std::uint64_t now_ms);
