@@ -669,6 +669,12 @@ bool LifelessKillHere(std::string_view name, bool reacts, bool life_read, bool o
 // (DAMAGE cause killed, as issue 133's lifeless kill), the owner's animation no longer goes on ours, and the owner's
 // "dead" leaves ours to its own game (its death runs the room logic here). Phantom Ganon's performers are his fight's
 // (the boss sync): never.
+// fix-forest-painting-enemies-0144: a Poe sister in her painting (Enemy_GhostPicturePerformer_Poe_*; Phantom Ganon's
+// performers are his fight's). Each game's picture manager shows her in the painting away from ITS Link, so her owner's
+// manager picks the painting for all: never woken or event-claimed to another game. Killed in any game, she dies by her
+// own death in every game (Sync::StartPictureDeath), so each game's room logic goes on.
+bool IsPicturePerformer(std::string_view name);
+
 bool PictureDeathHere(std::string_view name, bool life_read, bool owned_by_other, std::string_view own_animation,
                       std::string_view owner_animation);
 
@@ -1080,6 +1086,10 @@ public:
     // Row 175 (run 20261119-232719): the owner's play handed over before our painting's death was read cut it off
     // ('Pct_Wait' at once, the room logic stalled). Its own death is played again over it this long after.
     static constexpr std::uint64_t kPictureReplayUs = 3'000'000;
+    // fix-forest-painting-enemies-0144: a painting killed in another game dies here by its own death (StartPictureDeath):
+    // its death animation when none was seen (reports/forest-0118-6.md: 'Pct_Die'), and how long before the delete.
+    static constexpr std::string_view kPictureDie = "Pct_Die";
+    static constexpr std::uint64_t kPictureDeathGraceUs = 10'000'000;
     static constexpr std::size_t kKeepSamples = 24;  // row 392: > the longest show delay (static_assert in .cpp)
     static constexpr std::uint64_t kLateSampleUs = 2'000'000;  // an OBJECT_SAMPLE this far behind at most is late
     static constexpr std::uint64_t kSceneStaleUs = 5'000'000;  // a player's scene, from its samples
@@ -2080,6 +2090,8 @@ private:
     // Row 175: `own` (its own animation, seen in a walk or by the Mover) is its own death here (o.own_death_at),
     // and a painting's death here goes to its owner (PictureDeathHere).
     void MarkOwnDeath(Object& o, std::string_view own, std::uint64_t now_us, std::uint8_t self);
+    // fix-forest-painting-enemies-0144: a painting's Poe killed in another game dies here by its own death.
+    void StartPictureDeath(Object& o, std::uint64_t now_us, const char* why);
     void DeadByWrite(Object& o, std::uint16_t epoch, std::uint64_t now_us,
                      std::vector<coop::protocol::Message>& send, const char* why);
     // Row 342 P3: another player's DAMAGE took our enemy `o` to 0 (its death runs here, so only our kill record goes
