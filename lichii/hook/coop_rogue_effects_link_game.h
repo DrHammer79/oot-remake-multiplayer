@@ -39,6 +39,8 @@ using Armed = CoopRogueEffectsLink::Loadout::Armed;
 Armed Arm(std::string_view id, int level);
 void Disarm();
 void Wave();
+// P1b: a one-shot look on our Link's effect user (a make row's Row::look at its fire); started with the next Step.
+void Look(std::string_view key);
 std::string Show();   // the rows owned (empty: none)
 // Any thread.
 bool Busy();

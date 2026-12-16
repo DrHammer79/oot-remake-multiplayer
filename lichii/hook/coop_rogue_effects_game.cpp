@@ -21,6 +21,7 @@
 #include "coop_boss_native.h"
 #include "coop_caller_orders.h"
 #include "coop_difficulty.h"
+#include "coop_rogue_effects_make.h"
 #include "coop_enemy_forms_game.h"
 #include "coop_fairy.h"
 #include "coop_puppet.h"
@@ -250,9 +251,10 @@ void Finish(Calc& c, std::uint64_t now_ms) {
                      why);
         }
         if (auto f = h.fires.find(b.fire); f != h.fires.end() && --f->second.bombs == 0) {
-            // (P0a / P0b, solo: made by the copy director, so no spawn sync message was sent for it; P1b shares them)
-            LOG_INFO(Core, "coop: rogue: effect {} fired, hit {} (level {}, {} made; no remove sent: not shared in P0)",
-                     f->second.id, f->second.hits, f->second.level, f->second.made);
+            // (P1b: in a session the spawn sync shared each made bomb, bombchu and nut with the effect bit and removed a
+            // bomb as exploded; the dome went as our cast field, the tremor's look as LINK_EFFECT)
+            LOG_INFO(Core, "coop: rogue: effect {} fired, hit {} (level {}, {} made)", f->second.id, f->second.hits,
+                     f->second.level, f->second.made);
             h.fires.erase(f);
         }
         it = c.bombs.erase(it);
@@ -408,6 +410,9 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
                      (o.delay_ms != 0 ? " +" + std::to_string(o.delay_ms) + " ms" : "");
         }
         g_last_fire_ms.store(now_ms, std::memory_order_release);
+        if (!fire->row->look.empty()) {
+            CoopRogueEffectsLinkGame::Look(fire->row->look);  // P1b: the row's look on our Link (LINK_EFFECT to others)
+        }
         if (id <= 20 || id % 20 == 0) {
             LOG_INFO(Core, "coop: rogue: effect {} fire {} (level {}, {} enemies within {} m): {} {} {}", fire->row->id,
                      id, fire->level, foes.size(), re::kAimRangeM, orders.size(), fire->row->thing, where);
@@ -471,11 +476,13 @@ std::string ArmRow(Calc& c, const std::string& id, int level) {
         return "rogue: no effect '" + id + "'; " + re::Usage();
     case re::Runner::Armed::not_live:
         return "rogue: " + id + " is not in v1 (its proof failed) or not a make row yet";
+    case re::Runner::Armed::full:
+        return "rogue: " + id + ": every weapon slot is taken (" + c.runner.Show() + ")";
     case re::Runner::Armed::ok:
         break;
     }
-    const re::Row& row = *c.runner.row();
-    const int armed = c.runner.level();
+    const re::Row& row = *CoopRogueArsenal::Find(id);
+    const int armed = c.runner.Level(id);
     UseCaller();
     g_active.store(true, std::memory_order_release);
     const std::string line = "rogue: effect " + std::string(row.id) + " armed, level " + std::to_string(armed) +
@@ -510,8 +517,8 @@ std::optional<std::string> OnChat(std::string_view text) {
     switch (command->kind) {
     case re::Command::Kind::show: {
         std::string armed = CoopRogueEffectsLinkGame::Show();
-        if (const auto* row = c.runner.row()) {
-            armed = std::string(row->id) + " " + std::to_string(c.runner.level()) + (armed.empty() ? "" : ", ") + armed;
+        if (c.runner.On()) {
+            armed = c.runner.Show() + (armed.empty() ? "" : ", ") + armed;
         }
         return "rogue: " + (armed.empty() ? std::string("nothing armed") : armed + " armed") + "; " + re::Usage();
     }
@@ -573,6 +580,16 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
 }
 
 std::int32_t LifeStep(std::uint64_t life, std::int32_t sum, const std::function<std::uint64_t()>& attacker) {
+    if (sum > 0 && CoopRogueMake::TheEffectCopies().Any()) {
+        // P1b (design N4): a live copy of another player's effect actor (a run's bomb, bombchu or nut) hit our own
+        // Link here: dropped, PvP off. By the record's attacker only (an enemy's hit in the same frames is taken).
+        auto& copies = CoopRogueMake::TheEffectCopies();
+        if (CoopRogueMake::DropOnOurLink(CoopDifficulty::TheKinds().Of(life) == CoopDifficulty::Kind::our_link_life,
+                                         copies.Holds(attacker()), CoopPvp::On(), sum)) {
+            copies.NoteDropped(sum);
+            return 0;
+        }
+    }
     if (!g_active.load(std::memory_order_acquire) || sum <= 0) {
         return sum;
     }

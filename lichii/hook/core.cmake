@@ -85,6 +85,7 @@ target_sources(core PRIVATE
     "${_coop_hook}/coop_difficulty_game.cpp"
     "${_coop_hook}/coop_rogue_effects.cpp"
     "${_coop_hook}/coop_rogue_effects_game.cpp"
+    "${_coop_hook}/coop_rogue_effects_make.cpp"
     "${_coop_hook}/coop_rogue_spawn.cpp"
     "${_coop_hook}/coop_rogue_director.cpp"
     "${_coop_hook}/coop_rogue_arena.cpp"

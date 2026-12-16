@@ -22,44 +22,78 @@ Runner::Armed Runner::Arm(std::string_view id, int level) {
     if (!(row->live || row->trial) || row->block != CoopRogueArsenal::Block::make) {
         return Armed::not_live;  // (P0a / P0b: only make rows the table marks live, or trial for their proof)
     }
-    row_ = row;
-    level_ = CoopRogueArsenal::ClampLevel(*row, level);
-    last_.reset();
+    for (Entry& e : armed_) {
+        if (e.row == row) {
+            e.level = CoopRogueArsenal::ClampLevel(*row, level);  // (its timer runs on)
+            return Armed::ok;
+        }
+    }
+    if (armed_.size() >= kMakeSlots) {
+        return Armed::full;
+    }
+    armed_.push_back(Entry{row, CoopRogueArsenal::ClampLevel(*row, level), std::nullopt});
     return Armed::ok;
 }
 
 void Runner::Disarm() {
-    row_ = nullptr;
-    level_ = 1;
-    last_.reset();
+    armed_.clear();
+    next_ = 0;
+}
+
+void Runner::Disarm(std::string_view id) {
+    std::erase_if(armed_, [id](const Entry& e) { return e.row->id == id; });
+    if (next_ >= armed_.size()) {
+        next_ = 0;
+    }
+}
+
+int Runner::Level(std::string_view id) const {
+    for (const Entry& e : armed_) {
+        if (e.row->id == id) {
+            return e.level;
+        }
+    }
+    return 0;
+}
+
+std::string Runner::Show() const {
+    std::string out;
+    for (const Entry& e : armed_) {
+        out += (out.empty() ? "" : ", ") + std::string(e.row->id) + " " + std::to_string(e.level);
+    }
+    return out;
 }
 
 void Runner::Rearm(std::uint64_t now_ms) {
-    if (row_ != nullptr) {
-        last_ = now_ms;
+    for (Entry& e : armed_) {
+        e.last = now_ms;
     }
 }
 
 std::optional<Fire> Runner::Step(std::uint64_t now_ms, const Hold& hold, std::size_t live, std::size_t cap) {
-    if (row_ == nullptr || hold.Any()) {
-        return std::nullopt;
+    if (armed_.empty() || hold.Any() || live >= cap) {
+        return std::nullopt;  // (over the cap: skipped, every timer kept ready)
     }
-    const auto cooldown = static_cast<std::uint32_t>(
-        static_cast<std::uint64_t>(CoopRogueArsenal::At(*row_, row_->cooldown_ms, level_)) * cooldown_permille_ / 1000);
-    if (last_ && now_ms - *last_ < cooldown) {
-        return std::nullopt;
+    for (std::size_t n = 0; n < armed_.size(); ++n) {
+        const std::size_t i = (next_ + n) % armed_.size();
+        Entry& e = armed_[i];
+        const Row& row = *e.row;
+        const auto cooldown = static_cast<std::uint32_t>(
+            static_cast<std::uint64_t>(CoopRogueArsenal::At(row, row.cooldown_ms, e.level)) * cooldown_permille_ / 1000);
+        if (e.last && now_ms - *e.last < cooldown) {
+            continue;
+        }
+        Fire f;
+        f.row = e.row;
+        f.level = e.level;
+        f.count = std::min<std::uint32_t>(CoopRogueArsenal::At(row, row.count, e.level) + extra_,
+                                          static_cast<std::uint32_t>(cap - live));
+        f.pct = CoopRogueArsenal::At(row, row.pct, e.level);
+        e.last = now_ms;
+        next_ = (i + 1) % armed_.size();
+        return f;
     }
-    if (live >= cap) {
-        return std::nullopt;  // over the cap: skipped, the timer kept ready
-    }
-    Fire f;
-    f.row = row_;
-    f.level = level_;
-    f.count = std::min<std::uint32_t>(CoopRogueArsenal::At(*row_, row_->count, level_) + extra_,
-                                      static_cast<std::uint32_t>(cap - live));
-    f.pct = CoopRogueArsenal::At(*row_, row_->pct, level_);
-    last_ = now_ms;
-    return f;
+    return std::nullopt;
 }
 
 namespace {
