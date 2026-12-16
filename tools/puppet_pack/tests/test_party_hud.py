@@ -28,10 +28,27 @@ def status():
 class PartyHudTest(unittest.TestCase):
     def test_names(self):
         names = ph.names()
-        self.assertEqual(len(names), ph.SLOTS * (ph.HEARTS + 2) + 2)
+        self.assertEqual(len(names), ph.SLOTS * (ph.HEARTS + 2) + 2 + ph.HEARTS + 2)
         self.assertEqual(len(set(names)), len(names))
         for s in range(ph.SLOTS):   # (a slot's part heart after its whole hearts: drawn over them)
             self.assertGreater(names.index(ph.gauge(s)), names.index(ph.heart(s, ph.HEARTS - 1)))
+        # the enemy hearts' set last: its line, its 20 hearts, its part heart over them (design-enemy-health-display P3)
+        self.assertEqual(names[-(ph.HEARTS + 2):], ph.foe_names())
+        self.assertEqual(ph.foe_names()[0], "Pa_CoopFoeName_0")
+        self.assertEqual(ph.foe_names()[1], "Pa_CoopFoeHeart_00")
+        self.assertEqual(ph.foe_names()[-1], "Pa_CoopFoeGauge_0")
+
+    def test_an_older_packs_layout_gets_the_enemy_set_alone(self):
+        older = ui_pack.clone_parts(status(), [ph._copy(n) for n in ph.party_names()], out_of_order=True)
+        n = ph.add_party(older)
+        before, _ = ui_pack.read_layout(older)
+        panes, _ = ui_pack.read_layout(n)
+        self.assertEqual([p.name for p in panes], [p.name for p in before] + ph.foe_names())
+        self.assertEqual(ph.add_party(n), n)
+        shows = dict(ui_pack.part_layouts(n))
+        self.assertEqual(shows["Pa_CoopFoeHeart_07"], ph.WHOLE)
+        self.assertEqual(shows["Pa_CoopFoeGauge_0"], ph.PART)
+        self.assertEqual(shows["Pa_CoopFoeName_0"], ph.LABEL)
 
     def test_the_copies(self):
         d = status()
@@ -69,6 +86,9 @@ class PartyHudTest(unittest.TestCase):
         some = ui_pack.clone_parts(status(), [ui_pack.Copy("Pa_HeartGauge_00", ph.MORE)], out_of_order=True)
         with self.assertRaises(ui_pack.UiPackError):
             ph.add_party(some)
+        some_foe = ui_pack.clone_parts(status(), [ph._copy(ph.FOE_NAME)], out_of_order=True)
+        with self.assertRaises(ui_pack.UiPackError):   # (the enemy's set there in part)
+            ph.add_party(some_foe)
 
     def test_the_archive_must_hold_the_part_layouts(self):
         d = status()
