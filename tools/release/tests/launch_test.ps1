@@ -266,6 +266,10 @@ try {
     $vcAt = [array]::IndexOf($vcArgs, '--voice-cache')
     Check ($vcAt -ge 0 -and $vcArgs[$vcAt + 1] -eq 'X:\kit\hookshot\voice-cache') "the kit's pack command: --voice-cache <folder> when given (row 490) [$vcArgs]"
     Check (-not (@(Get-KitPackArgs '' '' '') -contains '--voice-cache')) 'the pack command with three arguments: no --voice-cache (row 490)'
+    $psArgs = @(Get-KitPackArgs '' '' '' 'X:\vc' 'X:\home\pack\parts')
+    $psAt = [array]::IndexOf($psArgs, '--parts-store')
+    Check ($psAt -ge 0 -and $psArgs[$psAt + 1] -eq 'X:\home\pack\parts') "the kit's pack command: --parts-store <folder> when given (speed-pack-install-0144) [$psArgs]"
+    Check (-not (@(Get-KitPackArgs '' '' '' 'X:\vc') -contains '--parts-store')) 'the pack command without a parts store: no --parts-store'
     # Row 526: the pack tool's lines reach the window at once (-u: a piped stdout is block-buffered without it), and
     # the texts say the first make with Character Select takes about 20 minutes.
     $pa526 = @(Get-KitPackArgs 'T' '' '')

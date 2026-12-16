@@ -4815,9 +4815,13 @@ function Get-KitFormsPackArgs([string]$HookshotDir) {
 
 # $VoiceCache (row 490): the kit's voice cache folder (hookshot\voice-cache, outside every MANIFEST so an update keeps it);
 # the Character Select voices made once are put back from it instead of made again (~20 min). Empty: no cache (lanes).
-function Get-KitPackArgs([string]$Tool, [string]$From, [string]$Mod, [string]$VoiceCache = '') {
+# $PartsStore (speed-pack-install-0144, design-pack-parts-0144): the pack's parts store (<Squadala home>\pack\parts, outside
+# every MANIFEST): each part whose key still holds after an update (its code, the game, its flags) is linked back from it
+# instead of made again (parts.py). Empty: every part is made (lanes, hand builds).
+function Get-KitPackArgs([string]$Tool, [string]$From, [string]$Mod, [string]$VoiceCache = '', [string]$PartsStore = '') {
     $a = @('-I', '-B', '-u', $Tool, '--romfs', $From, '--mod-dir', $Mod, '--title-rows', '--pause-tab', '--puppet-body=auto', '--puppet-liftable=auto', '--puppet-pvp=auto', '--enemy-forms', '--puppet-carry')
     if ($VoiceCache) { $a += @('--voice-cache', $VoiceCache) }
+    if ($PartsStore) { $a += @('--parts-store', $PartsStore) }
     return $a
 }
 
