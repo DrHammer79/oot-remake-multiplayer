@@ -13162,3 +13162,118 @@ TEST_CASE("an event ring goes to the sender's scene less the server's own drops 
   CHECK(messages_to<EventRing>(h, 3).empty());
   CHECK(messages_to<EventRing>(h, 1).empty());
 }
+
+// fix-public-kick-ban-0144: relayed guests are all 127.0.0.1; the relay link's source tag tells them apart.
+namespace {
+constexpr std::uint32_t kLoopback = 0x0100007F;  // 127.0.0.1 in ENet's memory order
+// A fake relay link: the ports 40000 to 49999 are relayed guests, one source per hundred ports (a guest that comes
+// back from a new port in the same hundred is the same guest); other ports have none (an old relay, the host's game).
+void fake_relay(Harness& h) {
+  h.session.set_relay_source([](std::uint16_t port) -> std::optional<std::array<std::uint8_t, 16>> {
+    if (port < 40000 || port > 49999) return std::nullopt;
+    std::array<std::uint8_t, 16> tag{};
+    tag[0] = static_cast<std::uint8_t>(port / 100);
+    tag[1] = 0x5a;
+    return tag;
+  });
+}
+std::optional<Refused> join_relayed(Harness& h, ConnectionId id, const std::string& name,
+                                    std::optional<std::uint8_t> key, std::uint16_t port) {
+  REQUIRE(h.session.connected(id, h.now, kLoopback, port));
+  h.collect();
+  if (key) h.player_keys[id] = key_of(*key);
+  h.receive(id, hello_from(name), kChannelSession);
+  const auto refused = all_to<Refused>(h, id);
+  if (!refused.empty()) return refused.front();
+  REQUIRE_FALSE(all_to<Welcome>(h, id).empty());
+  return std::nullopt;
+}
+SessionConfig public_config() {
+  SessionConfig c;
+  c.public_game = true;
+  return c;
+}
+}  // namespace
+
+TEST_CASE("lobby: a ban holds a relayed guest by its relay source, whatever key or name it comes back with") {
+  Harness h;
+  fake_relay(h);
+  REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+  REQUIRE_FALSE(join_relayed(h, 2, "Grief", 2, 40001));
+  REQUIRE_FALSE(join_relayed(h, 3, "Friend", 3, 40101));
+  h.clear();
+  h.receive(1, LobbyAction{LobbyActionKind::ban, 2}, kChannelSession);
+  CHECK(h.session.player_count() == 2);
+  h.clear();
+  // A new key and name from the same guest (a new port): still out.
+  CHECK(join_relayed(h, 4, "Grief2", 4, 40002) == Refused{RefuseReason::banned});
+  h.clear();
+  // Another relayed guest (all are 127.0.0.1): in. The friend already in stays.
+  CHECK_FALSE(join_relayed(h, 5, "Saria", 5, 40201));
+  CHECK(h.session.player_count() == 3);
+  CHECK(h.session.stats().lobby_banned == 1);
+  // An old relay (no source): today's rule, by key only; 127.0.0.1 is never banned.
+  CHECK_FALSE(join_relayed(h, 6, "Old", 6, 30000));
+}
+
+TEST_CASE("public game: a kick holds the player out for kick_hold_us under a new key and name, others get in") {
+  Harness h(public_config());
+  fake_relay(h);
+  REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+  REQUIRE_FALSE(join_relayed(h, 2, "Grief", 2, 40001));
+  h.clear();
+  h.receive(1, LobbyAction{LobbyActionKind::kick, 2}, kChannelSession);
+  CHECK(h.session.player_count() == 1);
+  h.clear();
+  CHECK(join_relayed(h, 3, "Grief2", 3, 40002) == Refused{RefuseReason::kicked});   // same source, new key
+  h.clear();
+  CHECK(join_relayed(h, 4, "Grief", 2, 41001) == Refused{RefuseReason::kicked});    // same key, new source
+  h.clear();
+  CHECK_FALSE(join_relayed(h, 5, "Saria", 5, 40201));
+  CHECK(h.session.stats().kick_held == 2);
+  // The hold runs out: back in.
+  h.run(600'000'000);
+  h.clear();
+  CHECK_FALSE(join_relayed(h, 6, "Grief", 2, 40003));
+}
+
+TEST_CASE("private game: a kick is not held (the player may join again at once)") {
+  Harness h;
+  fake_relay(h);
+  REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+  REQUIRE_FALSE(join_relayed(h, 2, "Zelda", 2, 40001));
+  h.receive(1, LobbyAction{LobbyActionKind::kick, 2}, kChannelSession);
+  h.clear();
+  CHECK_FALSE(join_relayed(h, 3, "Zelda", 2, 40002));
+  CHECK(h.session.stats().kick_held == 0);
+}
+
+TEST_CASE("public game: a joiner without a player key is refused (no_player_key), the first player in hosts") {
+  Harness h(public_config());
+  fake_relay(h);
+  CHECK_FALSE(join_relayed(h, 1, "Link", std::nullopt, 30000));
+  CHECK(join_relayed(h, 2, "Nokey", std::nullopt, 40001) == Refused{RefuseReason::no_player_key});
+  CHECK(h.session.stats().keyless_refused == 1);
+  CHECK_FALSE(join_relayed(h, 3, "Keyed", 3, 40101));
+}
+
+TEST_CASE("join password: wrong guesses from one relayed guest block that guest only, not every relayed player") {
+  Harness h(with_password("hunter2"));
+  fake_relay(h);
+  ConnectionId next = 1;
+  for (int i = 0; i < 5; ++i) {
+    const ConnectionId id = next++;
+    REQUIRE(h.session.connected(id, h.now, kLoopback, static_cast<std::uint16_t>(40001 + i)));
+    h.collect();
+    h.clear();
+    h.receive(id, hello_from("Ganon"), kChannelSession);
+    auto challenge = only_message_to<JoinChallenge>(h, id);
+    REQUIRE(challenge);
+    h.receive(id, JoinProof{h.proof("guess" + std::to_string(i), challenge->nonce)}, kChannelSession);
+  }
+  CHECK(h.session.stats().bad_password == 5);
+  CHECK(h.session.wrong_guess_addresses() == 1);
+  CHECK_FALSE(h.session.connected(next++, h.now, kLoopback, 40009));  // the guesser, from a new port
+  CHECK(h.session.stats().password_blocked == 1);
+  CHECK(h.session.connected(next++, h.now, kLoopback, 40101));        // another relayed player
+}

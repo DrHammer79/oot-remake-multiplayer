@@ -217,7 +217,7 @@ TEST_CASE("relay: a host holds a room name and a guest joins with it in any case
   CHECK(f.lookup_room("forest-gang") == LookupResult::kOk);
   const std::vector<std::uint8_t> enet_datagram = {0x80, 0x00, 0x12, 0x34};
   auto out = f.relay.received(kGuest, enet_datagram, 10);
-  REQUIRE(out.size() == 1);
+  REQUIRE(out.size() == 2);  // the data, then the guest's source tag (kGuestSource)
   CHECK(out[0].to == kHost);
   CHECK(decoded(out[0]).payload == enet_datagram);
   CHECK(f.lookup_room("  FOREST-GANG ", Endpoint{0x0600000Au, 1}) == LookupResult::kOk);
@@ -398,8 +398,9 @@ TEST_CASE("relay: a host gets a code, and a guest with it reaches the host and b
 
   CHECK(f.lookup(code) == LookupResult::kOk);
   auto out = f.relay.received(kGuest, enet_datagram, 20);
-  REQUIRE(out.size() == 1);
+  REQUIRE(out.size() == 2);  // the data, then the guest's source tag (kGuestSource)
   CHECK(out[0].to == kHost);
+  CHECK(decoded(out[1]).kind == Kind::kGuestSource);
   Message to_host = decoded(out[0]);
   CHECK(to_host.kind == Kind::kRelayData);
   CHECK(to_host.payload == enet_datagram);
@@ -418,7 +419,7 @@ TEST_CASE("relay: a host gets a code, and a guest with it reaches the host and b
   // A second game from the same address (another port) is another flow.
   const Endpoint second{kGuest.host, 50001};
   out = f.relay.received(second, enet_datagram, 40);
-  REQUIRE(out.size() == 1);
+  REQUIRE(out.size() == 2);  // (+ its kGuestSource: the same address's tag)
   CHECK(decoded(out[0]).flow != to_host.flow);
   CHECK(f.relay.flows() == 2);
 
@@ -453,7 +454,7 @@ TEST_CASE("relay: a quiet host's code ends, and keepalives keep it and follow a 
   Fixture f;
   const std::string code = f.register_host(5);
   CHECK(f.lookup(code) == LookupResult::kOk);
-  CHECK(f.relay.received(kGuest, std::vector<std::uint8_t>{0x80, 1}, 0).size() == 1);
+  CHECK(f.relay.received(kGuest, std::vector<std::uint8_t>{0x80, 1}, 0).size() == 2);  // + kGuestSource
 
   // The host's router gave it another port: the token says it is the same.
   const Endpoint moved{kHost.host, 40001};
@@ -464,7 +465,7 @@ TEST_CASE("relay: a quiet host's code ends, and keepalives keep it and follow a 
   REQUIRE(out.size() == 1);
   CHECK(decoded(out[0]).code == code);
   out = f.relay.received(kGuest, std::vector<std::uint8_t>{0x80, 2}, 20'000);
-  REQUIRE(out.size() == 1);
+  REQUIRE(out.size() == 2);  // (+ kGuestSource: the flow's second datagram)
   CHECK(out[0].to == moved);
 
   // The guest went quiet for a minute: its flow closes and the host hears it.
@@ -1855,7 +1856,7 @@ TEST_CASE("relay: a host with the most guest flows takes no new one, says so onc
   CHECK(static_cast<LookupResult>(decoded(out[0]).status) == LookupResult::kOk);
 
   const std::vector<std::uint8_t> enet_datagram = {0x80, 0x00, 0x12, 0x34, 0x56};
-  CHECK(relay.received(kGuest, enet_datagram, 10).size() == 1);
+  CHECK(relay.received(kGuest, enet_datagram, 10).size() == 2);  // + kGuestSource
   const Endpoint other_port{kGuest.host, 50001};
   CHECK(relay.received(other_port, enet_datagram, 20).empty());
   CHECK(relay.received(other_port, enet_datagram, 30).empty());
@@ -1939,3 +1940,66 @@ TEST_CASE("relay loopback: a host link full of guests says so once and counts th
   CHECK(full_lines == 1);
   link.stop();
 }
+
+namespace guest_source_tests {
+using coop::server::relay::decode;
+using coop::server::relay::encode;
+using Message = coop::server::relay::Message;
+
+TEST_CASE("relay: each guest's source tag goes to the host with its flow's first datagrams (fix-public-kick-ban-0144)") {
+  Fixture f;
+  const std::string code = f.register_host(9);
+  CHECK(f.lookup(code) == LookupResult::kOk);
+  const std::vector<std::uint8_t> d = {0x80, 0x00, 0x12, 0x34};
+  std::optional<GuestSource> first;
+  for (int i = 0; i < 6; ++i) {
+    auto out = f.relay.received(kGuest, d, 10 + static_cast<std::uint64_t>(i));
+    REQUIRE(out.size() == (i < kGuestSourceRepeats ? 2u : 1u));
+    CHECK(decoded(out[0]).kind == Kind::kRelayData);
+    if (out.size() == 2) {
+      CHECK(out[1].to == kHost);
+      const Message tag = decoded(out[1]);
+      CHECK(tag.kind == Kind::kGuestSource);
+      CHECK(tag.flow == decoded(out[0]).flow);
+      if (first) {
+        CHECK(tag.source == *first);
+      } else {
+        first = tag.source;
+      }
+    }
+  }
+  REQUIRE(first);
+  // The same address from another port (a new flow): the same tag. Another address: another one.
+  const Endpoint same{kGuest.host, 50002};
+  auto out = f.relay.received(same, d, 30);
+  REQUIRE(out.size() == 2);
+  CHECK(decoded(out[1]).source == *first);
+  const Endpoint other{0x0700000Au, 1};
+  CHECK(f.lookup(code, other) == LookupResult::kOk);
+  out = f.relay.received(other, d, 40);
+  REQUIRE(out.size() == 2);
+  CHECK(decoded(out[1]).source != *first);
+  // Another relay (another secret): another tag for the same address.
+  Fixture g;
+  const std::string code2 = g.register_host(9);
+  CHECK(g.lookup(code2) == LookupResult::kOk);
+  out = g.relay.received(kGuest, d, 10);
+  REQUIRE(out.size() == 2);
+  CHECK(decoded(out[1]).source != *first);
+}
+
+TEST_CASE("relay wire: kGuestSource round trip, a short one is not a message") {
+  Message m;
+  m.kind = Kind::kGuestSource;
+  m.flow = 513;
+  for (std::size_t i = 0; i < m.source.size(); ++i) m.source[i] = static_cast<std::uint8_t>(i * 7 + 1);
+  const auto bytes = encode(m);
+  const auto back = decode(bytes);
+  REQUIRE(back);
+  CHECK(back->kind == Kind::kGuestSource);
+  CHECK(back->flow == 513);
+  CHECK(back->source == m.source);
+  CHECK_FALSE(decode(std::span<const std::uint8_t>(bytes.data(), bytes.size() - 1)));
+}
+
+}  // namespace guest_source_tests

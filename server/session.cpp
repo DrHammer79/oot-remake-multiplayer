@@ -121,7 +121,7 @@ std::vector<std::string> Session::key_bans() const {
 }
 
 bool Session::connected(ConnectionId id, std::uint64_t now_us,
-                        std::optional<std::uint32_t> address) {
+                        std::optional<std::uint32_t> address, std::optional<std::uint16_t> port) {
   if (id >= kLocalPlayerIds) return false;  // (the local players' numbers)
   if (!config_.allowed.empty()) {
     const bool ok = address && std::any_of(config_.allowed.begin(), config_.allowed.end(),
@@ -133,8 +133,10 @@ bool Session::connected(ConnectionId id, std::uint64_t now_us,
       return false;
     }
   }
-  if (address) {
-    if (auto it = wrong_guesses_.find(*address);
+  // (a relayed guest by its relay source, so one guesser no longer blocks every relayed player: fix-public-kick-ban)
+  const std::string source = source_of(address, port);
+  if (const std::string key = guess_key(address, source); !key.empty()) {
+    if (auto it = wrong_guesses_.find(key);
         it != wrong_guesses_.end() && now_us < it->second.blocked_until) {
       ++stats_.password_blocked;
       return false;
@@ -149,8 +151,39 @@ bool Session::connected(ConnectionId id, std::uint64_t now_us,
   c.connected_at = now_us;
   c.last_heard = now_us;
   c.address = address;
+  c.port = port;
+  c.source = source;
   connections_[id] = std::move(c);
   return true;
+}
+
+std::string Session::source_of(std::optional<std::uint32_t> address, std::optional<std::uint16_t> port) const {
+  if (!relay_source_ || !address || !port || ipv4_of(*address) != 0x7F000001u) return {};
+  const auto tag = relay_source_(*port);
+  if (!tag) return {};
+  static constexpr char kHex[] = "0123456789abcdef";
+  std::string out = "s:";
+  for (const std::uint8_t b : *tag) {
+    out += kHex[b >> 4];
+    out += kHex[b & 15];
+  }
+  return out;
+}
+
+std::string Session::guess_key(std::optional<std::uint32_t> address, const std::string& source) {
+  if (!source.empty()) return source;
+  return address ? "a:" + std::to_string(*address) : std::string();
+}
+
+bool Session::kick_held(const std::string& id, const std::string& source, std::optional<std::uint32_t> address,
+                        std::uint64_t now_us) const {
+  if (kick_holds_.empty()) return false;
+  const auto held = [&](const std::string& key) {
+    const auto it = kick_holds_.find(key);
+    return it != kick_holds_.end() && now_us < it->second;
+  };
+  return held(id) || (!source.empty() && held(source)) ||
+         (address && (ipv4_of(*address) >> 24) != 127 && held("a:" + std::to_string(*address)));
 }
 
 std::size_t Session::half_open_count(std::uint32_t address) const {
@@ -311,9 +344,11 @@ void Session::on_join_proof(ConnectionId id, Connection& c, const JoinProof& pro
   c.key_pair.reset();
   c.hello_packet.clear();
   c.challenge_packet.clear();
+  // The relay's source tag may come a moment after the first datagram: looked up again before it is needed.
+  if (c.source.empty()) c.source = source_of(c.address, c.port);
   if (!right) {
     ++stats_.bad_password;
-    note_wrong_password(c.address, now_us);
+    note_wrong_password(c, now_us);
     refuse(id, c, RefuseReason::bad_password, now_us, "wrong join password");
     return;
   }
@@ -354,14 +389,15 @@ void Session::on_join_proof(ConnectionId id, Connection& c, const JoinProof& pro
   }
 }
 
-void Session::note_wrong_password(std::optional<std::uint32_t> address, std::uint64_t now_us) {
-  if (!address || config_.max_wrong_passwords == 0) return;
+void Session::note_wrong_password(const Connection& c, std::uint64_t now_us) {
+  const std::string key = guess_key(c.address, c.source);
+  if (key.empty() || config_.max_wrong_passwords == 0) return;
   // A hard cap besides the sweep in tick: ENet's connect handshake means
   // each entry is a real address that answered, but keep memory bounded.
-  if (wrong_guesses_.size() >= kMaxWrongGuessAddresses && !wrong_guesses_.contains(*address)) {
+  if (wrong_guesses_.size() >= kMaxWrongGuessAddresses && !wrong_guesses_.contains(key)) {
     return;
   }
-  WrongGuesses& g = wrong_guesses_[*address];
+  WrongGuesses& g = wrong_guesses_[key];
   if (g.count == 0 || now_us - g.first_at >= config_.wrong_password_window_us) {
     g.count = 0;
     g.first_at = now_us;
@@ -370,11 +406,12 @@ void Session::note_wrong_password(std::optional<std::uint32_t> address, std::uin
     g.blocked_until = now_us + config_.wrong_password_block_us;
     g.count = 0;
     // No address in the log: the log may be sent to others (collect-logs).
-    log("too many wrong join passwords from one address: it is turned away for " +
-        std::to_string(config_.wrong_password_block_us / 1'000'000) + " s" +
-        // Through a relay every guest is this PC (relay_link.hpp): name it,
+    log(std::string(c.source.empty() ? "too many wrong join passwords from one address"
+                                      : "too many wrong join passwords from one relayed player") +
+        ": it is turned away for " + std::to_string(config_.wrong_password_block_us / 1'000'000) + " s" +
+        // Through a relay without source tags (an old relay) every guest is this PC (relay_link.hpp): name it,
         // since the block then turns away all new relayed players.
-        (*address == 0x7F000001u
+        (c.source.empty() && c.address && ipv4_of(*c.address) == 0x7F000001u
              ? std::string(" (it is this PC's own address: with a relay that is every relayed player, "
                            "so new ones wait too; players already in stay)")
              : std::string()));
@@ -405,10 +442,24 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
     refuse(id, c, RefuseReason::bad_name, now_us);
     return;
   }
-  if (lobby_banned(lobby_id(hello.nickname, player_key, std::nullopt, 0), hello.nickname, c.address)) {
+  if (lobby_banned(lobby_id(hello.nickname, player_key, std::nullopt, 0), hello.nickname, c.address, c.source)) {
     ++stats_.lobby_banned;
     refuse(id, c, RefuseReason::banned, now_us, "banned by the host");
     return;
+  }
+  // A public game (fix-public-kick-ban-0144): a kicked player waits out its hold, under any name or key from the
+  // same source; and nobody joins without a key (nothing to keep it out by). The first player in hosts.
+  if (config_.public_game && (config_.dedicated || player_count() != 0)) {
+    if (kick_held(lobby_id(hello.nickname, player_key, std::nullopt, 0), c.source, c.address, now_us)) {
+      ++stats_.kick_held;
+      refuse(id, c, RefuseReason::kicked, now_us, "kicked a short while ago: held out of this public game");
+      return;
+    }
+    if (!player_key) {
+      ++stats_.keyless_refused;
+      refuse(id, c, RefuseReason::no_player_key, now_us, "no player key: a public game takes only players with one");
+      return;
+    }
   }
   // Seed gate (docs/seed-gate.md): only the host's randomizer seed, exactly, or none when the host plays none. Before
   // a rejoin takes an old place and before the host is asked: the host is never asked about a game it can't play with.
@@ -4937,12 +4988,26 @@ std::optional<LobbyResultCode> Session::apply_lobby(const LobbyAction& a, std::o
     const bool ban = a.action == LobbyActionKind::ban;
     // A kicked player is asked about again (a let-in holds for the hosting, not past a kick); "always" stays.
     allowed_ids_.erase(key);
+    // fix-public-kick-ban-0144: what the player cannot change goes with its key: a relayed guest's source tag, and
+    // a direct guest's address (never this PC's own, 127.x: an old relay's guests or the host's own game). In a
+    // private game a keyed player's address is not kept (a housemate with their own key still gets in, as before);
+    // in a public game, and for a player without a key, it is. A seat goes by its game's key and seat alone.
+    const bool own_address = t.address && (ipv4_of(*t.address) >> 24) == 127;
     if (ban) {
       banned_ids_.insert(key);
-      // Without a key (and so by name): the address too, as a last resort.
-      if (!t.player_key && !t.parent && t.address && (ipv4_of(*t.address) >> 24) != 127) {
+      if (!t.parent && !t.source.empty()) banned_sources_.insert(t.source);
+      if (!t.parent && t.address && !own_address && (config_.public_game || !t.player_key)) {
         banned_addresses_.insert(*t.address);
       }
+    } else if (config_.public_game) {
+      // A public game's kick holds the player out for kick_hold_us (it was straight back with a new key or name).
+      const std::uint64_t until = now_us + config_.kick_hold_us;
+      const auto hold = [&](const std::string& k) {
+        if (kick_holds_.size() < kMaxKickHolds || kick_holds_.contains(k)) kick_holds_[k] = until;
+      };
+      hold(key);
+      if (!t.parent && !t.source.empty()) hold(t.source);
+      if (!t.parent && t.address && !own_address) hold("a:" + std::to_string(*t.address));
     }
     if (t.parent) {
       // A split-screen seat: its game stays; it is told its seat left (the
@@ -5086,9 +5151,9 @@ std::string Session::lobby_id(const Connection& c) const {
 }
 
 bool Session::lobby_banned(const std::string& id, const std::string& nickname,
-                           std::optional<std::uint32_t> address) const {
+                           std::optional<std::uint32_t> address, const std::string& source) const {
   return banned_ids_.contains(id) || banned_ids_.contains("n:" + name_key(nickname)) ||
-         (address && banned_addresses_.contains(*address));
+         (address && banned_addresses_.contains(*address)) || (!source.empty() && banned_sources_.contains(source));
 }
 
 std::optional<ConnectionId> Session::connection_of(std::uint8_t number) const {
@@ -5313,6 +5378,7 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
       if (id.rfind("k:", 0) == 0) banned_ids_.insert(id);
     }
     banned_addresses_.clear();
+    banned_sources_.clear();
     allowed_ids_.clear();
     remembered_ids_.clear();
     flags_.clear();
@@ -5417,6 +5483,8 @@ void Session::tick(std::uint64_t now_us, std::uint64_t stood_still_us, std::size
     ++it;
     forget_dropped_scene(scene);
   }
+  // A public game's kick holds that ran out.
+  std::erase_if(kick_holds_, [&](const auto& h) { return now_us >= h.second; });
   // Wrong-password counts whose window and block are both over.
   for (auto it = wrong_guesses_.begin(); it != wrong_guesses_.end();) {
     const WrongGuesses& g = it->second;

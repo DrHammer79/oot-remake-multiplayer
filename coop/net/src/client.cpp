@@ -179,6 +179,9 @@ std::string_view refuse_reason_text(proto::RefuseReason reason) {
              "does not): only games on the host's seed join";
     case proto::RefuseReason::world_not_ready:
       return "the host's game is still checking its randomizer seed: join again in a moment";
+    case proto::RefuseReason::no_player_key:
+      return "public games need this game's player key (player-key.txt in the kit), and it sent none: "
+             "start the game again so it makes one, then join again";
     case proto::RefuseReason::wrong_coop_version:
       return "another co-op version: this game and the host's are different releases; "
              "run Update.bat in the older kit so both have the newest";

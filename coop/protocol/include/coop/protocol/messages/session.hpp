@@ -187,6 +187,9 @@ enum class RefuseReason : std::uint8_t {
   // Seed gate: the host's own seed is not checked yet (its game is still hashing its files, or its MOD_LIST has not
   // come), and it did not come within the server's wait (SessionConfig::world_wait_us). Try again in a moment.
   world_not_ready = 12,
+  // A public game (fix-public-kick-ban-0144): the game sent no player key (player-key.txt), so the host could not
+  // keep it out once kicked or banned. Older games show it as an unknown reason; the raw value is kept on decode.
+  no_player_key = 13,
   // Never sent: the game's own refusal of a server that did not encrypt
   // although the game has a join password (docs/protocol.md "Encrypted
   // traffic"), so nobody on the path can stand in for a no-password server.
