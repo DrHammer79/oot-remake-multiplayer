@@ -1623,6 +1623,16 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                 // following them until the spare is swapped in. Only the mode it no longer has is not given out:
                 // a downed player's old _Pvp copy is no target or hitter for those frames.
                 const bool kind_left = t->actor != slot.actor_name && !CoopPvpNative::IsPvpActor(t->actor);
+                // fix-navi-puppet-frozen-0144: run by the game again after a stop (below): drawn at their place from
+                // this frame (NativeUnhide below, then DrawAt; its smoother was kept on their place meanwhile).
+                if (slot.native_off_all != 0) {
+                    if (slot.native_hidden) {
+                        Say("P" + std::to_string(slot.number) + " " + slot.actor_name +
+                            " is run by the game again after " + std::to_string(slot.native_off_all) +
+                            " frame(s) not run: drawn at their place");
+                    }
+                    slot.native_off_frames = slot.native_off_all = 0;
+                }
                 if (const Show seen = t->show; seen != slot.seen) {
                     if (slot.seen == Show::hide) {
                         slot.meter_skip = true;  // issue 194: it was parked, not drawn
@@ -1790,6 +1800,38 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                     for (std::uint64_t note = 0; note < 32; ++note) {
                         seen_.Forget(CoopSeen::Key(seen_player, kSeenNote, note));
                     }
+                }
+            } else if (const Target* t = Wanted(slot.number);
+                       t != nullptr && state != addr::kStatePresent && !CoopStandIn::IsStandIn(slot.actor_name)) {
+                // fix-navi-puppet-frozen-0144 (owner 0.14.3 play 12-14, 5 players: "other players' Navi puppets are
+                // sometimes frozen in the air"; squadala-run.log 45770-46241: P1's body copy no longer built, 'no copy
+                // here (not live 15 s)', and P1's fairy at the same (-83.76, 120.36, 24.95) to the hundredth for
+                // 50 s, 'show', with no show/hide line of hers though her follower hid her, then showed her by the
+                // name tag: P1 went on elsewhere). A copy the game no longer runs (its actor state not 'present' and
+                // not a delete's: the game's suspend, state 5, or another request) is skipped by the branch above, so
+                // nothing of ours moved it, parked it or hid it: it stayed drawn where it was, a fairy hanging in the
+                // air. Now it is not drawn while the game does not run it (the real Player's rule and counts,
+                // pickup-invis-fable-2: a suspend of a frame or two, or one the game is waking, changes nothing), and
+                // its smoother stays on their place, so it shows there once the game runs it again (above). Not in
+                // LiveMask meanwhile: a body copy not run hides its fairy too (Follower, issue 145).
+                std::uint32_t request = 0;
+                const bool have_request = ReadValue(guest, slot.actor + addr::kActorRequest, request);
+                ++slot.native_off_all;
+                if (!NativeWaking(state, have_request, request)) ++slot.native_off_frames;
+                if (!slot.native_hidden && NativeOffLong(state, slot.native_off_frames, slot.native_off_all)) {
+                    slot.native_hid_said = true;  // (its own line here, not the parked real Player's)
+                    NativeHide(slot, guest);
+                    Say("P" + std::to_string(slot.number) + " " + slot.actor_name +
+                        " is not run by the game (state " + std::to_string(state) +
+                        (have_request ? ", request word " + Hex(request) : std::string(", request word not read")) +
+                        "; frame " + std::to_string(slot.native_off_all) +
+                        " of it): not drawn until it runs again (it would hang where it was)");
+                }
+                if (slot.native_hidden) {
+                    slot.smooth.Set(t->position);  // (as a hide: comes back where they are)
+                    slot.follow.Reset();
+                    slot.meter.Reset();
+                    slot.meter_skip = true;  // (issue 194: not drawn meanwhile, no snap to measure)
                 }
             }
             break;
