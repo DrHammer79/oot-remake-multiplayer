@@ -5124,6 +5124,31 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         return 0;
     }
     if (id == HOS_COOP_WRAP_BRAIN_VERB && phase == 0) {
+        // Rows 791 1281 1296 (rca-crash-brain-verbsetter-null-0144): a set on no BSA. The game's callers pass the BSA
+        // ([[actor + 0x270] + 0x188]) unchecked (OneShotBSABrainVerbSetter main+0x673320 passes 0 itself when the table
+        // is 0, main+0x67339c) and this function writes the verb at BSA + 0x28 (main+0x673408): with x0 0 that write is
+        // the crash (guest 0x28; the null page makes the reads before it give 0). No BSA has no verb to set: skipped (x0
+        // stays 0, no caller reads it). Once a run the asking node's actor (x3, [[[node + 8] + 8] + 0x1f0]) is named.
+        if (x[0] == 0) {
+            static std::atomic<bool> said_no_bsa{false};
+            if (!said_no_bsa.exchange(true)) {
+                const auto read = [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); };
+                std::uint64_t context = 0, holder = 0, actor = 0, table = 0;
+                if (x[3] != 0 && read(x[3] + 8, &context, 8) && context != 0 && read(context + 8, &holder, 8) &&
+                    holder != 0 && read(holder + 0x1f0, &actor, 8) && actor != 0) {
+                    read(actor + CoopBossNative::addr::kActorComponents, &table, 8);
+                }
+                std::string name;
+                const std::string who = actor == 0 ? std::string("none")
+                                        : CoopEventRun::ReadActorName(read, actor, &name) ? "'" + name + "'"
+                                                                                           : std::string("unnamed");
+                LOG_WARNING(Core, "coop: bosses: brain verb {} set on no BSA, skipped (the game's set writes at 0x28); "
+                                  "caller main+{:#x}, the asking node's actor {}, its component table {} (once a run)",
+                            static_cast<std::int32_t>(x[1]), x[30] - CoopRuntime::MainBase(), who,
+                            table != 0 ? "set" : "none");
+            }
+            return 1;
+        }
         // Native boss sync: a boss's brain verb change (x0 BSA, w1 verb, w2 force). A copy's own is skipped
         // once the owner's verbs have come (1: the game's function does not run; x0 0 as a defined result, though
         // no caller reads one). Row 342 P3: the others' forms' copies' own brain changes are refused while in their
