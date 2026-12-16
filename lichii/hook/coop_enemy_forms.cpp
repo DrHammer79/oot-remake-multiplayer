@@ -1223,8 +1223,8 @@ Again AgainFor(Leave l, bool possession, bool acts_again) {
     switch (l) {
     case Leave::scene: return Again::on_arrival;
     case Leave::form_gone:
-    case Leave::void_out:
-    case Leave::event: return Again::if_load;  // (NP1: which end a loading zone fires first; Phase 2: event after_event)
+    case Leave::void_out: return Again::if_load;  // (NP1: which end a loading zone fires first)
+    case Leave::event: return Again::after_event;  // (Phase 2; a zone's walk event: the load that follows = a scene)
     case Leave::do_action: return acts_again ? Again::after_act : Again::never;
     default: return Again::never;  // button, link_dead, form_dead, switch_off, not_made, no_driver
     }
@@ -1310,11 +1310,12 @@ Keep::Out Keep::Drop(std::string_view why, NoStart no_start) {
     return out;
 }
 
-Keep::Out Keep::Ended(Leave left, bool possession, std::size_t kind, bool reading, std::uint64_t now_ms) {
+Keep::Out Keep::Ended(Leave left, bool possession, std::size_t kind, bool reading, std::uint64_t now_ms,
+                      bool acts_again, std::uint32_t pressed) {
     const bool tried = state_ == State::started;
-    const Again again = AgainFor(left, possession, false);
-    if (again != Again::on_arrival && again != Again::if_load) {
-        // (Phase 1: only a load owes the kind again. A re-taken form that ends before it is live is one try.)
+    const Again again = AgainFor(left, possession, acts_again);
+    if (again == Again::never) {
+        // (A re-taken form that ends before it is live is one try.)
         if (tried) {
             return Drop("one try: the re-taken form ended before it was live");
         }
@@ -1326,12 +1327,19 @@ Keep::Out Keep::Ended(Leave left, bool possession, std::size_t kind, bool readin
     reason_ = left;
     since_ms_ = now_ms;
     last_reading_ms_ = now_ms;
+    act_busy_ms_ = now_ms;
+    pressed_ = pressed;
+    again_ = again;
     if (again == Again::if_load && reading) {
         state_ = State::pending;  // (owed only if no reading follows within kGoneLoadMs)
         return {};
     }
     state_ = State::owed;
-    hide_ = true;
+    // A load: the arrival (Link hidden). An event or Link's own act with a reading: Link plays it, never hidden; the
+    // same end with no reading already (the load in the same frame) is a scene change.
+    const bool load = again == Again::on_arrival || again == Again::if_load || !reading;
+    again_ = load ? Again::on_arrival : again;
+    hide_ = load;
     Out out;
     out.owed = true;
     return out;
@@ -1347,6 +1355,7 @@ Keep::Out Keep::Step(const StartWorld& w, const KeepSeen& seen, std::uint64_t no
     if (state_ == State::pending) {
         if (seen.in_game && !seen.reading) {
             state_ = State::owed;  // (a load followed the end: as a scene change)
+            again_ = Again::on_arrival;
             hide_ = true;
             last_reading_ms_ = now_ms;
             out.owed = true;
@@ -1383,6 +1392,13 @@ Keep::Out Keep::Step(const StartWorld& w, const KeepSeen& seen, std::uint64_t no
         return out;
     }
     // owed
+    if (!seen.reading && seen.in_game && again_ != Again::on_arrival) {
+        // A load while waiting out an event or Link's own act (a zone's walk, a door into a house): as a scene change.
+        again_ = Again::on_arrival;
+        hide_ = true;
+        found_ = false;
+        settle_ = 0;
+    }
     if (seen.reading) {
         last_reading_ms_ = now_ms;
     } else if (now_ms - last_reading_ms_ >= kLoadMostMs) {
@@ -1401,12 +1417,26 @@ Keep::Out Keep::Step(const StartWorld& w, const KeepSeen& seen, std::uint64_t no
     if (hide_ && found_ && now_ms - found_ms_ > kHideMostMs) {
         hide_ = false;  // (3 s at most after he was found: Link shown, the kind stays owed)
     }
-    if (v.verdict == KeepWait::wait) {
+    KeepVerdictOut verdict = v;
+    if (again_ == Again::after_act) {
+        if (v.no_start == NoStart::event || v.no_start == NoStart::menu) {
+            act_busy_ms_ = now_ms;  // (a talk's text, a door's own scene: the act runs on)
+        } else if (now_ms - act_busy_ms_ >= kActMostMs) {
+            return Drop("Link's own act did not end in 30 s");
+        }
+        // Phase 3 (NP3 guess): the act is over when Link is on the ground (LinkState 0) and his prompt is no longer
+        // the one A was pressed at; until then, a wait like an event's.
+        if (verdict.verdict == KeepWait::start && (seen.link_state != 0 || seen.do_action == pressed_)) {
+            verdict = KeepVerdictOut{KeepWait::wait, "Link's own act runs", false, NoStart::none};
+        }
+    }
+    const int settle_most = again_ == Again::on_arrival ? kArriveSettle : kEventSettle;
+    if (verdict.verdict == KeepWait::wait) {
         settle_ = 0;
-        if (!v.load) {
+        if (!verdict.load) {
             hide_ = false;  // (an event, a menu, ...: Link shown at once, the kind stays owed)
         }
-    } else if (++settle_ >= kArriveSettle) {
+    } else if (++settle_ >= settle_most) {
         out.start = true;
         state_ = State::started;
         since_ms_ = now_ms;

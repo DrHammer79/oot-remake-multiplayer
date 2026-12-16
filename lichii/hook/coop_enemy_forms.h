@@ -1562,17 +1562,20 @@ private:
     std::optional<std::string> scene_;
 };
 
-// design-form-keep-over-load-0143 (Phase 1, loading zones): a form that a loading zone ended is taken again on arrival,
+// design-form-keep-over-load-0143 (Phase 1 loading zones, Phase 2 events, Phase 3 Link's own acts): a form that a
+// loading zone ended is taken again on arrival,
 // by the start path a button press takes (a new epoch at Link's place), not kept through the load (its actor is the
 // old scene's). Pure rules: no game reads.
 // The form-to-form switch's hide cap (design-form-unlock-counts phase 4), shared with the arrival's hide.
 inline constexpr std::uint64_t kSwitchHoldMs = 3000;
 // What follows a form's end: never; taken on arrival (a load); taken on arrival only when a load follows within
 // Keep::kGoneLoadMs (if_load: the form's actor went, a void, or an event that may be a loading zone's walk, NP1);
-// after the event (Phase 2); after Link's own act (Phase 3).
+// after the event (Phase 2: Link plays it, the form comes back kEventSettle frames after it); after Link's own act
+// (Phase 3: a door, ladder, crawlspace or talk; a load before either is taken as a scene change).
 enum class Again : std::uint8_t { never, on_arrival, if_load, after_event, after_act };
 // The rule table (design 3.1). A possession (Heroes vs Villains, Shared::skip_gate at the end) is never owed.
-// `acts_again`: Phase 3's do_action rule (false until the owner's yes, Q1).
+// `acts_again`: Phase 3's do_action rule (Q1, built on the recommended yes as a guess: the switch
+// LICHII_COOP_FORM_KEEP_ACTS=0 turns it off, doors then stay Link's until the player picks again).
 Again AgainFor(Leave l, bool possession, bool acts_again);
 std::string_view AgainName(Again a);
 
@@ -1584,6 +1587,8 @@ struct KeepSeen {
     bool player_input = false;  // the forms button's toggle, a strip pick, the strip open: the player chooses
     bool form_on = false;       // the Session is on (a possession, any start)
     bool form_live = false;     // the made form is on the actor list
+    std::int32_t link_state = -1;   // our Link's controller move state (Anchor::LinkState; 0 ground, -1 not read)
+    std::uint32_t do_action = 0;    // Link's do-action prompt this frame (action::k*)
 };
 enum class KeepWait : std::uint8_t { start, wait, drop };
 struct KeepVerdictOut {
@@ -1598,9 +1603,13 @@ KeepVerdictOut KeepVerdict(const StartWorld& w, const KeepSeen& seen);
 class Keep {
 public:
     static constexpr int kArriveSettle = 10;              // module frames of CanStart none before the take
+    static constexpr int kEventSettle = 20;               // the same after an event or Link's own act (chained: once)
     static constexpr std::uint64_t kGoneLoadMs = 2000;    // an if_load end counts as a load when no reading follows
     static constexpr std::uint64_t kLoadMostMs = 60000;   // no reading this long while owed: dropped
     static constexpr std::uint64_t kHideMostMs = kSwitchHoldMs;  // Link hidden at most this long after he is found
+    // Phase 3: an act not over this long after its end (or after its last event / menu wait) is dropped, so an owed
+    // kind never starts minutes later (builder's choice inside the design: the design names no cap).
+    static constexpr std::uint64_t kActMostMs = 30000;
     struct Out {
         bool start = false;     // raise the Session's toggle for kind() this frame
         bool owed = false;      // a kind became owed this call (the "owed again" line)
@@ -1615,8 +1624,10 @@ public:
         std::uint64_t live_after_ms = 0;
     };
     // The end of our form this frame (Session::Out::left), `kind` the kKinds row of the form that ended, `reading`
-    // whether the player reading is there in that frame.
-    Out Ended(Leave left, bool possession, std::size_t kind, bool reading, std::uint64_t now_ms);
+    // whether the player reading is there in that frame; `acts_again` AgainFor's (Phase 3 switch), `pressed` the
+    // do-action prompt A was pressed at (Leave::do_action: the act is over once Link's prompt is another).
+    Out Ended(Leave left, bool possession, std::size_t kind, bool reading, std::uint64_t now_ms, bool acts_again = false,
+              std::uint32_t pressed = 0);
     // Each module frame before the Session's Step (after the strip's pick and the forms button were read).
     Out Step(const StartWorld& w, const KeepSeen& seen, std::uint64_t now_ms);
     void Clear() { *this = Keep(); }
@@ -1626,12 +1637,17 @@ public:
     bool Hide() const { return state_ != State::idle && state_ != State::pending && hide_; }
     std::size_t Kind() const { return kind_; }
     Leave Reason() const { return reason_; }
+    // What the owed kind waits for (on_arrival once a load came; after_event / after_act until then).
+    Again Mode() const { return again_; }
 
 private:
     enum class State : std::uint8_t { idle, pending, owed, started };
     State state_ = State::idle;
     std::size_t kind_ = 0;
     Leave reason_ = Leave::none;
+    Again again_ = Again::never;
+    std::uint32_t pressed_ = 0;
+    std::uint64_t act_busy_ms_ = 0;      // (after_act) the end, or the last event / menu wait
     bool hide_ = false;
     bool found_ = false;
     int settle_ = 0;
