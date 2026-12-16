@@ -3809,11 +3809,43 @@ class SelfModelsTest(unittest.TestCase):
                                       "given co-op's own tunic names (expected 1..1): with it on, your Link's tunic "
                                       "colour does not change."))   # (a real failure stays counted)
 
-    def test_a_model_with_two_of_the_games_tunic_names_is_still_a_failure(self):
-        twice = self.child + b"Angin_Tile_A_Alb\x00"
+    def test_a_model_naming_the_tunic_texture_twice_gets_your_names_in_both_and_undo_puts_them_back(self):
+        # fix-tunic-names-count-0144 (rows 1438/1466: a mod's Player_Adult named 'Angin_Tile_A_Alb' twice, "expected
+        # 1..1 ... found 2", and the whole start merge read as failed): each string-table entry of the name is renamed
+        entry = lambda s: struct.pack("<H", len(s)) + s.encode() + b"\x00"
+        twice = b"FRES" + bytes(12) + entry("Angin_Tile_A_Alb") + entry("Mt_Vest_Player_Adult_Alb") + bytes(2) + \
+            entry("Angin_Tile_A_Alb")
+        self.put(os.path.join(self.top, "romfs", *mt.SELF_MODELS["Adult"].split("/")), twice)
+        self.assertEqual(mt.merge_self_models(self.mods, "", self.lines.append), 0)
+        adult = self.model(self.top, "Adult")
+        own = self.tunic.tile_name("green", self.tunic.SELF_LETTER).encode() + b"\x00"
+        self.assertEqual(adult.count(own), 2)
+        self.assertNotIn(b"Angin_Tile_A_Alb\x00", adult)
+        self.assertEqual(len(adult), len(twice))
+        self.assertFalse(any("could not be given" in l or "kept as the mod ships it" in l for l in self.lines))
+        mt.undo(self.mods, say=self.lines.append)
+        self.assertEqual(self.model(self.top, "Adult"), twice)
+
+    def test_a_model_this_cannot_rename_is_kept_said_once_and_no_failure(self):
+        import importlib.util
+        here = os.path.dirname(os.path.abspath(__file__))
+        path = os.path.join(here, "..", "..", "release", "kit", "linux-longshot", "scripts", "problem_report.py")
+        spec = importlib.util.spec_from_file_location("problem_report_tunic_count", path)
+        pr = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pr)
+        twice = self.child + b"Angin_Tile_A_Alb\x00"   # (two copies, neither a string-table entry: not readable)
         self.put(os.path.join(self.top, "romfs", *mt.SELF_MODELS["Child"].split("/")), twice)
-        self.assertGreaterEqual(mt.merge_self_models(self.mods, "", self.lines.append), 1)
-        self.assertTrue(any("could not be given" in l for l in self.lines))
+        self.assertEqual(mt.merge_self_models(self.mods, "", self.lines.append), 0)
+        said = [l for l in self.lines if "kept as the mod ships it" in l]
+        self.assertEqual(len(said), 1)
+        self.assertIn("OoT Character Select's " + mt.SELF_MODELS["Child"], said[0])
+        self.assertFalse(pr.is_problem("[hos sead::MainThread] coop: merge: " + said[0]))
+        self.assertEqual(self.model(self.top, "Child"), twice)   # (the mod's own, untouched)
+        self.lines = []
+        self.assertEqual(mt.merge_self_models(self.mods, "", self.lines.append), 0)
+        self.assertFalse(any("kept as the mod ships it" in l for l in self.lines))   # (the next start: silent)
+        mt.undo(self.mods, say=self.lines.append)
+        self.assertEqual(self.model(self.top, "Child"), twice)
 
 
 class MergeGameDataUnderContentsTest(MergeGameDataTest):
@@ -4763,7 +4795,7 @@ class StartMergeEssentialsTest(ProfileGameNupTest):
     Link): the co-op lists run whatever the size-table steps do; the game files survive a killed start and are taken
     out once for a home's games; a relative profile "game"."""
 
-    def run_steps(self, won=(), raising=()):
+    def run_steps(self, won=(), raising=(), models=0):
         from unittest import mock
         ran = []
 
@@ -4780,7 +4812,7 @@ class StartMergeEssentialsTest(ProfileGameNupTest):
                 mock.patch.object(mt, "merge_gamedata", fake("gamedata", {})), \
                 mock.patch.object(mt, "one_time_keys", fake("once", 0)), \
                 mock.patch.object(mt, "merge_members", fake("members", (0, {}))), \
-                mock.patch.object(mt, "merge_self_models", fake("models", 0)), \
+                mock.patch.object(mt, "merge_self_models", fake("models", models)), \
                 mock.patch.object(mt, "merge_mods", fake("mods", 0)), \
                 mock.patch.object(mt, "guard_menus", fake("guard", 0)), \
                 mock.patch.object(mt, "park_menus", fake("park", 0)):
@@ -4808,6 +4840,14 @@ class StartMergeEssentialsTest(ProfileGameNupTest):
         self.assertEqual(ran, ["rows", "gamedata", "once", "members", "models", "mods", "park"])
         self.assertIn("One-time pickups: not listed (MergeError: once broke).", said)
         self.assertEqual(self.run_steps()[:2], (0, ["rows", "gamedata", "once", "members", "models", "mods", "guard"]))
+
+    def test_a_self_model_miss_is_said_not_a_failed_merge(self):
+        # fix-tunic-names-count-0144 (rows 1438/1466): one Link model not given co-op's tunic names changes only your
+        # own Link's colour; it made the start's merge "ended with 1 (failed)" beside tables that all merged
+        self.assertEqual(self.run_steps(models=1)[0], 0)
+        code, ran, said = self.run_steps(raising=("models",))
+        self.assertEqual((code, ran), (0, ["rows", "gamedata", "once", "members", "models", "mods", "guard"]))
+        self.assertIn("Self models: not merged (MergeError: models broke).", said)
 
     def test_a_relative_game_is_the_profile_folder_s(self):
         self.write_profile(os.path.join("..", "..", "OoT.nup"))
