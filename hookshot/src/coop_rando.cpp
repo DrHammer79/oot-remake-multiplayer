@@ -8,11 +8,13 @@
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <chrono>
 #include <cwchar>
 #include <fstream>
 #include <iterator>
 #include <sstream>
 #include <system_error>
+#include <thread>
 #include <utility>
 
 #ifdef _WIN32
@@ -2786,9 +2788,64 @@ void Rando::Build(const Plan& plan, const Want& want) {
     }
     const int built = hooks_.run(*ootrr, BuildArgs(seed_file, *game, stage, plan.folder), log);
     const fs::path made_at = stage / CoopMods::FromUtf8(plan.folder);
+    // A built seed into the mods folder (player row 1296: the move's error went unchecked, so a seed folder held
+    // by another program, or a move that cannot be done, read as "could not build the seed (exit 0)"). A target left
+    // from before (its remove above failed) goes first; a move a scanner holds for a moment is tried again; one that
+    // cannot be done (another volume) is a copy. "" when the seed is there, else why not (the held file named).
+    const auto MoveBuiltSeed = [&](const fs::path& from, const fs::path& to) -> std::string {
+        std::error_code why;
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            if (attempt > 0) std::this_thread::sleep_for(std::chrono::milliseconds(300 * attempt));
+            std::error_code rec;
+            if (fs::exists(to, rec)) fs::remove_all(to, rec);
+            if (fs::exists(to, rec)) {
+                why = rec ? rec : std::make_error_code(std::errc::directory_not_empty);
+                continue;  // (still there: held)
+            }
+            why.clear();
+            if (hooks_.rename) {
+                hooks_.rename(from, to, why);
+            } else {
+                fs::rename(from, to, why);
+            }
+            if (!why) return {};
+        }
+        std::error_code rec;
+        if (fs::exists(to, rec)) {
+            // Something in it is open in another program: named, so the player knows what to close.
+            for (fs::recursive_directory_iterator f(to, rec), last; !rec && f != last; f.increment(rec)) {
+                std::error_code fec;
+                if (!f->is_regular_file(fec)) continue;
+                if (!fs::remove(f->path(), fec) && fec) {
+                    return CoopMods::ToUtf8(f->path()) + " is held open by another program (close it, then start "
+                           "the game again)";
+                }
+            }
+            return "its old folder could not be removed (" + why.message() + ")";
+        }
+        std::error_code cec;
+        if (hooks_.copy) {
+            hooks_.copy(from, to, cec);
+        } else {
+            fs::copy(from, to, fs::copy_options::recursive | fs::copy_options::overwrite_existing, cec);
+        }
+        if (!cec && fs::is_regular_file(to / kSeedFile, rec)) {
+            if (hooks_.log) hooks_.log("randomizer: " + plan.folder + " copied in (its move failed: " + why.message() + ")");
+            return {};
+        }
+        return "the move failed (" + why.message() + ") and so did a copy (" +
+               (cec ? cec.message() : std::string("no ") + kSeedFile + " after it") + ")";
+    };
     bool table_changed = false;
     bool copied = true;
-    if (built == 0 && refresh) {
+    // OOTRR's exit 0 with no seed in its folder (its stage): not built, whatever its exit says (player row 1296).
+    // Said as that, not as "could not build (exit 0)", and a refresh keeps the seed's tables as they were.
+    std::error_code mec;
+    const bool made_seed = built == 0 && fs::is_regular_file(made_at / kSeedFile, mec);
+    std::string move_failed;  // why the built seed could not go into target (it named the held file when one is)
+    if (built == 0 && !made_seed) {
+        copied = false;
+    } else if (built == 0 && refresh) {
         // Only the new size table(s) over the seed's: its other files are the same seed's (and the game may be
         // reading them now); Longshot opens the table at its start, so this one plays after a restart.
         const fs::path from = made_at / "romfs" / "System" / "Resource";
@@ -2803,7 +2860,6 @@ void Rando::Build(const Plan& plan, const Want& want) {
             table_changed = true;
             changed.push_back(f->path().filename());
         }
-        if (!fs::is_regular_file(made_at / kSeedFile, fec)) copied = false;
         // The kit merged the pack's rows into this seed's actor tables and raised their sizes in the table just
         // replaced (merge_tables.py merge_rows, player report 144/145): their own copies go back, so the seed's files
         // agree again (the game is not left reading a merged table with too small a size); the kit's next start
@@ -2828,12 +2884,23 @@ void Rando::Build(const Plan& plan, const Want& want) {
             }
         }
     } else if (built == 0) {
-        fs::rename(made_at, target, ec);
+        move_failed = MoveBuiltSeed(made_at, target);
     }
     fs::remove_all(stage, ec);
     if (built == kStopped) {
         if (!refresh) fs::remove_all(target, ec);  // (a refresh keeps the seed as it was; the stage went above)
         return closed(refresh ? "refresh" : "build");
+    }
+    if (built == 0 && !made_seed) {
+        if (!refresh) fs::remove_all(target, ec);  // (a refresh keeps the seed as it was)
+        const std::string head = "OOTRR said it built the seed (exit 0) but wrote no " + std::string(kSeedFile) +
+                                 " into " + plan.folder;
+        return ootrr_failed(head, "OOTRR's build made no seed", read_log());
+    }
+    if (!move_failed.empty()) {
+        fs::remove_all(target, ec);  // (only a new seed moves: a refresh copies its tables above)
+        return fail("the built seed could not be moved into " + CoopMods::ToUtf8(target) + ": " + move_failed,
+                    "the built seed could not be moved into the mods folder");
     }
     if (refresh && built == 0 && !copied) {
         return fail("the seed's new size table could not be copied into " + CoopMods::ToUtf8(target),

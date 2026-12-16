@@ -29,6 +29,7 @@
 #include <utility>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <thread>
 #include <map>
 #include <vector>
@@ -518,6 +519,12 @@ public:
         // Row 288: whose Characters tab code this game holds (its exefs_patches.txt; coop_pause_tab.h
         // SnailCodeBuiltIn / CharselCodeBuiltIn). Asked once, at Start. Empty: none.
         std::function<CharactersCode()> characters_code;
+        // The move of a built seed from its stage into the mods folder, and the copy tried when it fails (tests: a
+        // move or copy that fails). Empty: fs::rename / fs::copy (recursive).
+        std::function<void(const std::filesystem::path& from, const std::filesystem::path& to, std::error_code& ec)>
+            rename;
+        std::function<void(const std::filesystem::path& from, const std::filesystem::path& to, std::error_code& ec)>
+            copy;
         // Longshot 4: Squadala home (two folders above the module home <version>\squadala), where the v4 start keeps
         // OOTRR (tools\ootrr) and its setup result. Empty: v3 (the game folder's tools\ootrr).
         std::filesystem::path squadala_home;
